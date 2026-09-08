@@ -1,0 +1,104 @@
+{
+  "file": "prog.c",
+  "functions": [
+    {
+      "body": [
+        {
+          "kind": "decl",
+          "name": "r",
+          "type": "int"
+        },
+        {
+          "cond": {
+            "kind": "binop",
+            "l": {
+              "kind": "var",
+              "name": "x"
+            },
+            "op": "<",
+            "r": {
+              "kind": "intlit",
+              "value": 0
+            }
+          },
+          "else": [
+            {
+              "cond": {
+                "kind": "binop",
+                "l": {
+                  "kind": "var",
+                  "name": "x"
+                },
+                "op": ">",
+                "r": {
+                  "kind": "intlit",
+                  "value": 1
+                }
+              },
+              "else": [
+                {
+                  "kind": "assign",
+                  "lhs": {
+                    "kind": "var",
+                    "name": "r"
+                  },
+                  "op": "=",
+                  "rhs": {
+                    "kind": "var",
+                    "name": "x"
+                  }
+                }
+              ],
+              "kind": "if",
+              "then": [
+                {
+                  "kind": "assign",
+                  "lhs": {
+                    "kind": "var",
+                    "name": "r"
+                  },
+                  "op": "=",
+                  "rhs": {
+                    "kind": "intlit",
+                    "value": 1
+                  }
+                }
+              ]
+            }
+          ],
+          "kind": "if",
+          "then": [
+            {
+              "kind": "assign",
+              "lhs": {
+                "kind": "var",
+                "name": "r"
+              },
+              "op": "=",
+              "rhs": {
+                "kind": "intlit",
+                "value": 0
+              }
+            }
+          ]
+        },
+        {
+          "kind": "return",
+          "value": {
+            "kind": "var",
+            "name": "r"
+          }
+        }
+      ],
+      "kind": "func",
+      "name": "clamp01",
+      "params": [
+        {
+          "name": "x",
+          "type": "int"
+        }
+      ],
+      "ret": "int"
+    }
+  ]
+}

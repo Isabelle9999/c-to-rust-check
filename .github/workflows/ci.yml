@@ -12,3 +12,43 @@ jobs:
       - uses: actions/checkout@v4
       - name: forbid sorry and admit in lean sources
         run: "! grep -rnE '\\b(sorry|admit)\\b' --include='*.lean' --exclude-dir=.lake ."
+  python-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt
+      - run: ruff check frontend/ tests/
+      - run: ruff format --check frontend/ tests/
+      - run: pyright frontend/
+  python-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt
+      - run: pytest tests/ -v
+  oracle-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt
+      - name: smoke max2
+        run: |
+          out=$(printf '3 5\n' | bash oracle/run_native.sh bench/corpus/max2)
+          [ "$out" = "5" ] || { echo "max2: expected 5, got $out"; exit 1; }
+      - name: smoke sum_array
+        run: |
+          out=$(printf '5  2 4 6 8 10\n' | bash oracle/run_native.sh bench/corpus/sum_array)
+          [ "$out" = "30" ] || { echo "sum_array: expected 30, got $out"; exit 1; }
+      - name: smoke pow2sum
+        run: |
+          out=$(printf '3\n' | bash oracle/run_native.sh bench/corpus/pow2sum)
+          [ "$out" = "7" ] || { echo "pow2sum: expected 7, got $out"; exit 1; }

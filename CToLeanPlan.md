@@ -611,20 +611,20 @@ Update in every PR.
 
 | Construct | Tier | Elab/Step | step_iff | Diff tests | Status | Notes |
 |---|---|---|---|---|---|---|
-| int literals, vars | core 1 | — | — | — | Not started | M3 |
-| arithmetic ops | core 1 | — | — | — | Not started | M3; wrap semantics (E2) |
-| div/mod/shift traps | core 1 | — | — | — | Not started | M3 |
-| if/else | core 1 | — | — | — | Not started | M3 |
-| while | core 1 | — | — | — | Not started | M3 |
-| return | core 1 | — | — | — | Not started | M3 |
-| arrays r/w | core 1 | — | — | — | Not started | M5; OOB trap |
-| direct calls | core 1 | — | — | — | Not started | M5 |
-| for / do-while | surface | — | n/a | — | Not started | M2 elaborator |
-| compound assign | surface | — | n/a | — | Not started | M2 elaborator |
-| ++ / -- | surface | — | n/a | — | Not started | M2 elaborator |
-| ?: and comma | surface | — | n/a | — | Not started | M2 elaborator |
-| switch | surface | — | n/a | — | Not started | M2 elaborator |
-| side-effectful exprs | surface | — | n/a | — | Not started | M2; E17 rule class |
+| int literals, vars | core 1 | — | — | max2, clamp01, abs_i, fact, gcd, sum_array, bsearch, weekday, accumulate, min3, pow2sum | Not started | M3 |
+| arithmetic ops | core 1 | — | — | max2, clamp01, abs_i, fact, gcd, sum_array, bsearch, accumulate, min3, pow2sum | Not started | M3; wrap semantics (E2) |
+| div/mod/shift traps | core 1 | — | — | gcd, bsearch, pow2sum | Not started | M3 |
+| if/else | core 1 | — | — | max2, clamp01, abs_i, bsearch, weekday | Not started | M3 |
+| while | core 1 | — | — | fact, gcd, sum_array, bsearch, accumulate, pow2sum | Not started | M3 |
+| return | core 1 | — | — | max2, clamp01, abs_i, fact, gcd, sum_array, bsearch, weekday, accumulate, min3, pow2sum | Not started | M3 |
+| arrays r/w | core 1 | — | — | sum_array, bsearch, accumulate | Not started | M5; OOB trap |
+| direct calls | core 1 | — | — | pow2sum | Not started | M5 |
+| for / do-while | surface | — | n/a | bsearch, accumulate, pow2sum | Not started | M2 elaborator |
+| compound assign | surface | — | n/a | accumulate, pow2sum | Not started | M2 elaborator |
+| ++ / -- | surface | — | n/a | accumulate, pow2sum | Not started | M2 elaborator |
+| ?: and comma | surface | — | n/a | bsearch, min3 | Not started | M2 elaborator |
+| switch | surface | — | n/a | weekday | Not started | M2 elaborator |
+| side-effectful exprs | surface | — | n/a | accumulate, min3 | Not started | M2; E17 rule class |
 | structs | core 2 | — | — | — | Not started | M7 |
 | pointers (stack) | core 2 | — | — | — | Not started | M7 |
 | heap malloc/free | core 3 | — | — | — | Planned | M8; trap discipline |

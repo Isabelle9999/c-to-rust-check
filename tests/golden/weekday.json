@@ -1,0 +1,217 @@
+{
+  "file": "prog.c",
+  "functions": [
+    {
+      "body": [
+        {
+          "kind": "decl",
+          "name": "r",
+          "type": "int"
+        },
+        {
+          "cases": [
+            {
+              "body": [
+                {
+                  "kind": "assign",
+                  "lhs": {
+                    "kind": "var",
+                    "name": "r"
+                  },
+                  "op": "=",
+                  "rhs": {
+                    "kind": "intlit",
+                    "value": 0
+                  }
+                },
+                {
+                  "kind": "break"
+                }
+              ],
+              "vals": [
+                0
+              ]
+            },
+            {
+              "body": [
+                {
+                  "kind": "assign",
+                  "lhs": {
+                    "kind": "var",
+                    "name": "r"
+                  },
+                  "op": "=",
+                  "rhs": {
+                    "kind": "intlit",
+                    "value": 1
+                  }
+                },
+                {
+                  "kind": "break"
+                }
+              ],
+              "vals": [
+                1
+              ]
+            },
+            {
+              "body": [
+                {
+                  "kind": "assign",
+                  "lhs": {
+                    "kind": "var",
+                    "name": "r"
+                  },
+                  "op": "=",
+                  "rhs": {
+                    "kind": "intlit",
+                    "value": 1
+                  }
+                },
+                {
+                  "kind": "break"
+                }
+              ],
+              "vals": [
+                2
+              ]
+            },
+            {
+              "body": [
+                {
+                  "kind": "assign",
+                  "lhs": {
+                    "kind": "var",
+                    "name": "r"
+                  },
+                  "op": "=",
+                  "rhs": {
+                    "kind": "intlit",
+                    "value": 1
+                  }
+                },
+                {
+                  "kind": "break"
+                }
+              ],
+              "vals": [
+                3
+              ]
+            },
+            {
+              "body": [
+                {
+                  "kind": "assign",
+                  "lhs": {
+                    "kind": "var",
+                    "name": "r"
+                  },
+                  "op": "=",
+                  "rhs": {
+                    "kind": "intlit",
+                    "value": 1
+                  }
+                },
+                {
+                  "kind": "break"
+                }
+              ],
+              "vals": [
+                4
+              ]
+            },
+            {
+              "body": [
+                {
+                  "kind": "assign",
+                  "lhs": {
+                    "kind": "var",
+                    "name": "r"
+                  },
+                  "op": "=",
+                  "rhs": {
+                    "kind": "intlit",
+                    "value": 1
+                  }
+                },
+                {
+                  "kind": "break"
+                }
+              ],
+              "vals": [
+                5
+              ]
+            },
+            {
+              "body": [
+                {
+                  "kind": "assign",
+                  "lhs": {
+                    "kind": "var",
+                    "name": "r"
+                  },
+                  "op": "=",
+                  "rhs": {
+                    "kind": "intlit",
+                    "value": 0
+                  }
+                },
+                {
+                  "kind": "break"
+                }
+              ],
+              "vals": [
+                6
+              ]
+            },
+            {
+              "body": [
+                {
+                  "kind": "assign",
+                  "lhs": {
+                    "kind": "var",
+                    "name": "r"
+                  },
+                  "op": "=",
+                  "rhs": {
+                    "e": {
+                      "kind": "intlit",
+                      "value": 1
+                    },
+                    "kind": "unop",
+                    "op": "-"
+                  }
+                },
+                {
+                  "kind": "break"
+                }
+              ],
+              "vals": "default"
+            }
+          ],
+          "kind": "switch",
+          "scrut": {
+            "kind": "var",
+            "name": "d"
+          }
+        },
+        {
+          "kind": "return",
+          "value": {
+            "kind": "var",
+            "name": "r"
+          }
+        }
+      ],
+      "kind": "func",
+      "name": "weekday",
+      "params": [
+        {
+          "name": "d",
+          "type": "int"
+        }
+      ],
+      "ret": "int"
+    }
+  ]
+}

@@ -1,0 +1,130 @@
+{
+  "file": "prog.c",
+  "functions": [
+    {
+      "body": [
+        {
+          "kind": "return",
+          "value": {
+            "kind": "binop",
+            "l": {
+              "kind": "var",
+              "name": "x"
+            },
+            "op": "<<",
+            "r": {
+              "kind": "intlit",
+              "value": 1
+            }
+          }
+        }
+      ],
+      "kind": "func",
+      "name": "twice",
+      "params": [
+        {
+          "name": "x",
+          "type": "int"
+        }
+      ],
+      "ret": "int"
+    },
+    {
+      "body": [
+        {
+          "init": {
+            "kind": "intlit",
+            "value": 0
+          },
+          "kind": "decl",
+          "name": "total",
+          "type": "int"
+        },
+        {
+          "init": {
+            "kind": "intlit",
+            "value": 1
+          },
+          "kind": "decl",
+          "name": "p",
+          "type": "int"
+        },
+        {
+          "body": [
+            {
+              "kind": "assign",
+              "lhs": {
+                "kind": "var",
+                "name": "total"
+              },
+              "op": "+=",
+              "rhs": {
+                "kind": "var",
+                "name": "p"
+              }
+            },
+            {
+              "kind": "assign",
+              "lhs": {
+                "kind": "var",
+                "name": "p"
+              },
+              "op": "=",
+              "rhs": {
+                "args": [
+                  {
+                    "kind": "var",
+                    "name": "p"
+                  }
+                ],
+                "kind": "call",
+                "name": "twice"
+              }
+            },
+            {
+              "expr": {
+                "kind": "incdec",
+                "op": "--",
+                "pos": "post",
+                "target": {
+                  "kind": "var",
+                  "name": "n"
+                }
+              },
+              "kind": "exprstmt"
+            }
+          ],
+          "cond": {
+            "kind": "binop",
+            "l": {
+              "kind": "var",
+              "name": "n"
+            },
+            "op": ">",
+            "r": {
+              "kind": "intlit",
+              "value": 0
+            }
+          },
+          "kind": "dowhile"
+        },
+        {
+          "kind": "return",
+          "value": {
+            "kind": "var",
+            "name": "total"
+          }
+        }
+      ],
+      "kind": "func",
+      "name": "pow2sum",
+      "params": [
+        {
+          "name": "n",
+          "type": "int"
+        }
+      ],
+      "ret": "int"
+    }
+  ]
+}

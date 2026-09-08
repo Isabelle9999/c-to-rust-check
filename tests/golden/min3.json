@@ -1,0 +1,127 @@
+{
+  "file": "prog.c",
+  "functions": [
+    {
+      "body": [
+        {
+          "kind": "decl",
+          "name": "t",
+          "type": "int"
+        },
+        {
+          "kind": "decl",
+          "name": "r",
+          "type": "int"
+        },
+        {
+          "kind": "assign",
+          "lhs": {
+            "kind": "var",
+            "name": "r"
+          },
+          "op": "=",
+          "rhs": {
+            "first": {
+              "kind": "assign",
+              "lhs": {
+                "kind": "var",
+                "name": "t"
+              },
+              "op": "=",
+              "rhs": {
+                "kind": "var",
+                "name": "c"
+              }
+            },
+            "kind": "comma",
+            "second": {
+              "cond": {
+                "kind": "binop",
+                "l": {
+                  "kind": "var",
+                  "name": "a"
+                },
+                "op": "<",
+                "r": {
+                  "kind": "var",
+                  "name": "b"
+                }
+              },
+              "f": {
+                "cond": {
+                  "kind": "binop",
+                  "l": {
+                    "kind": "var",
+                    "name": "b"
+                  },
+                  "op": "<",
+                  "r": {
+                    "kind": "var",
+                    "name": "t"
+                  }
+                },
+                "f": {
+                  "kind": "var",
+                  "name": "t"
+                },
+                "kind": "ternary",
+                "t": {
+                  "kind": "var",
+                  "name": "b"
+                }
+              },
+              "kind": "ternary",
+              "t": {
+                "cond": {
+                  "kind": "binop",
+                  "l": {
+                    "kind": "var",
+                    "name": "a"
+                  },
+                  "op": "<",
+                  "r": {
+                    "kind": "var",
+                    "name": "t"
+                  }
+                },
+                "f": {
+                  "kind": "var",
+                  "name": "t"
+                },
+                "kind": "ternary",
+                "t": {
+                  "kind": "var",
+                  "name": "a"
+                }
+              }
+            }
+          }
+        },
+        {
+          "kind": "return",
+          "value": {
+            "kind": "var",
+            "name": "r"
+          }
+        }
+      ],
+      "kind": "func",
+      "name": "min3",
+      "params": [
+        {
+          "name": "a",
+          "type": "int"
+        },
+        {
+          "name": "b",
+          "type": "int"
+        },
+        {
+          "name": "c",
+          "type": "int"
+        }
+      ],
+      "ret": "int"
+    }
+  ]
+}
