@@ -6,3 +6,4 @@ pycparser: 3.00
 pytest: 8.3.5
 pyright: 1.1.391
 ruff: 0.8.6
+oracle gcc invocation: gcc -std=c11 -Wall -Wextra -Werror -O0
