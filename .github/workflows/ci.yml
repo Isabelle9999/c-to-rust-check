@@ -1,8 +1,14 @@
 name: ci
 on: [push, pull_request]
 jobs:
-  build:
+  lean-build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: leanprover/lean-action@v1
+  no-sorry:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: forbid sorry and admit in lean sources
+        run: "! grep -rnE '\\b(sorry|admit)\\b' --include='*.lean' --exclude-dir=.lake ."
