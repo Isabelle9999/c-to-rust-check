@@ -1,0 +1,7 @@
+name = "CSemantics"
+version = "0.1.0"
+defaultTargets = ["CSemantics"]
+
+[[lean_lib]]
+name = "CSemantics"
+moreLeanArgs = ["-DwarningAsError=true"]
