@@ -1,0 +1,129 @@
+{
+  "file": "prog.c",
+  "functions": [
+    {
+      "body": [
+        {
+          "kind": "decl",
+          "name": "s",
+          "type": "int"
+        },
+        {
+          "kind": "decl",
+          "name": "i",
+          "type": "int"
+        },
+        {
+          "kind": "assign",
+          "lhs": {
+            "kind": "var",
+            "name": "s"
+          },
+          "op": "=",
+          "rhs": {
+            "kind": "intlit",
+            "value": 0
+          }
+        },
+        {
+          "kind": "assign",
+          "lhs": {
+            "kind": "var",
+            "name": "i"
+          },
+          "op": "=",
+          "rhs": {
+            "kind": "intlit",
+            "value": 0
+          }
+        },
+        {
+          "body": [
+            {
+              "kind": "assign",
+              "lhs": {
+                "kind": "var",
+                "name": "s"
+              },
+              "op": "=",
+              "rhs": {
+                "kind": "binop",
+                "l": {
+                  "kind": "var",
+                  "name": "s"
+                },
+                "op": "+",
+                "r": {
+                  "base": {
+                    "kind": "var",
+                    "name": "a"
+                  },
+                  "idx": {
+                    "kind": "var",
+                    "name": "i"
+                  },
+                  "kind": "index"
+                }
+              }
+            },
+            {
+              "kind": "assign",
+              "lhs": {
+                "kind": "var",
+                "name": "i"
+              },
+              "op": "=",
+              "rhs": {
+                "kind": "binop",
+                "l": {
+                  "kind": "var",
+                  "name": "i"
+                },
+                "op": "+",
+                "r": {
+                  "kind": "intlit",
+                  "value": 1
+                }
+              }
+            }
+          ],
+          "cond": {
+            "kind": "binop",
+            "l": {
+              "kind": "var",
+              "name": "i"
+            },
+            "op": "<",
+            "r": {
+              "kind": "var",
+              "name": "len"
+            }
+          },
+          "kind": "while"
+        },
+        {
+          "kind": "return",
+          "value": {
+            "kind": "var",
+            "name": "s"
+          }
+        }
+      ],
+      "kind": "func",
+      "name": "sum_array",
+      "params": [
+        {
+          "name": "a",
+          "type": {
+            "array": "int"
+          }
+        },
+        {
+          "name": "len",
+          "type": "int"
+        }
+      ],
+      "ret": "int"
+    }
+  ]
+}

@@ -12,3 +12,23 @@ jobs:
       - uses: actions/checkout@v4
       - name: forbid sorry and admit in lean sources
         run: "! grep -rnE '\\b(sorry|admit)\\b' --include='*.lean' --exclude-dir=.lake ."
+  python-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt
+      - run: ruff check frontend/ tests/
+      - run: ruff format --check frontend/ tests/
+      - run: pyright frontend/
+  python-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt
+      - run: pytest tests/ -v

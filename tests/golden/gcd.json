@@ -1,0 +1,95 @@
+{
+  "file": "prog.c",
+  "functions": [
+    {
+      "body": [
+        {
+          "kind": "decl",
+          "name": "t",
+          "type": "int"
+        },
+        {
+          "body": [
+            {
+              "kind": "assign",
+              "lhs": {
+                "kind": "var",
+                "name": "t"
+              },
+              "op": "=",
+              "rhs": {
+                "kind": "var",
+                "name": "b"
+              }
+            },
+            {
+              "kind": "assign",
+              "lhs": {
+                "kind": "var",
+                "name": "b"
+              },
+              "op": "=",
+              "rhs": {
+                "kind": "binop",
+                "l": {
+                  "kind": "var",
+                  "name": "a"
+                },
+                "op": "%",
+                "r": {
+                  "kind": "var",
+                  "name": "b"
+                }
+              }
+            },
+            {
+              "kind": "assign",
+              "lhs": {
+                "kind": "var",
+                "name": "a"
+              },
+              "op": "=",
+              "rhs": {
+                "kind": "var",
+                "name": "t"
+              }
+            }
+          ],
+          "cond": {
+            "kind": "binop",
+            "l": {
+              "kind": "var",
+              "name": "b"
+            },
+            "op": "!=",
+            "r": {
+              "kind": "intlit",
+              "value": 0
+            }
+          },
+          "kind": "while"
+        },
+        {
+          "kind": "return",
+          "value": {
+            "kind": "var",
+            "name": "a"
+          }
+        }
+      ],
+      "kind": "func",
+      "name": "gcd",
+      "params": [
+        {
+          "name": "a",
+          "type": "int"
+        },
+        {
+          "name": "b",
+          "type": "int"
+        }
+      ],
+      "ret": "int"
+    }
+  ]
+}
