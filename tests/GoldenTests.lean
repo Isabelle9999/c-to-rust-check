@@ -1,5 +1,6 @@
 import CSemantics.FromJson
 import CSemantics.Validate
+import CSemantics.Elab
 
 private def ofExcept {α : Type} : Except String α → IO α
   | .ok v    => pure v
@@ -209,5 +210,48 @@ def main : IO Unit := do
       if !cfg.calls.isEmpty then
         throw (IO.userError "initConfig: calls not empty")
       IO.println "initConfig max2: ok"
+
+  -- fresh name generator: three successive calls yield __ct0, __ct1, __ct2
+  let (n0, c1) := fresh 0
+  let (n1, c2) := fresh c1
+  let (n2, _)  := fresh c2
+  if !(n0 == "__ct0" && n1 == "__ct1" && n2 == "__ct2") then
+    throw (IO.userError s!"fresh: expected __ct0/__ct1/__ct2, got {n0}/{n1}/{n2}")
+  IO.println "elab fresh names: deterministic and distinct ok"
+
+  -- hand-built program with a for loop and a do-while
+  let handProg : CProgram := {
+    file := "test.c",
+    functions := [{
+      name := "f", ret := .int, params := [],
+      body := [
+        .decl "x" .int .none,
+        .for_ (.some (.decl "i" .int (.some (.intlit 0))))
+              (.some (.binop "<" (.var "i") (.intlit 5)))
+              (.some (.exprstmt (.incdec "++" "post" (.var "i"))))
+              [.assign "=" (.var "x") (.binop "+" (.var "x") (.var "i"))],
+        .dowhile (.binop ">" (.var "x") (.intlit 0))
+                 [.assign "=" (.var "x") (.binop "-" (.var "x") (.intlit 1))],
+        .ret (.some (.var "x"))
+      ]
+    }]
+  }
+  let handElab := elabProg handProg
+  if progHasStmt (fun | .for_ _ _ _ _ => true | _ => false) handElab then
+    throw (IO.userError "elab hand-built: for_ found after elaboration")
+  if progHasStmt (fun | .dowhile _ _ => true | _ => false) handElab then
+    throw (IO.userError "elab hand-built: dowhile found after elaboration")
+  IO.println "elab hand-built: no for_ or dowhile ok"
+
+  -- corpus programs known to contain for/do-while: elaboration eliminates them
+  -- not asserting full coreNF here: other surface constructs remain (incdec, etc.)
+  for name in (["bsearch", "accumulate", "pow2sum"] : List String) do
+    let prog ← parseGolden name
+    let elabbed := elabProg prog
+    if progHasStmt (fun | .for_ _ _ _ _ => true | _ => false) elabbed then
+      throw (IO.userError s!"elab {name}: for_ found after elaboration")
+    if progHasStmt (fun | .dowhile _ _ => true | _ => false) elabbed then
+      throw (IO.userError s!"elab {name}: dowhile found after elaboration")
+    IO.println s!"elab {name}: no for_ or dowhile ok"
 
   IO.println "all tests passed"
