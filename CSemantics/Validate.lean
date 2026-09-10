@@ -27,43 +27,73 @@ structure ValidatedProgram where
 -- coreNF: true iff program uses only core constructs
 -- surface exprs rejected: assign, incdec, ternary, comma
 -- surface stmts rejected: dowhile, for_, switch
-private partial def coreNFExpr : CExpr → Bool
+private def coreNFExpr : CExpr → Bool
   | .intlit _    => true
   | .var _       => true
   | .binop _ l r => coreNFExpr l && coreNFExpr r
   | .unop _ e    => coreNFExpr e
   | .index b i   => coreNFExpr b && coreNFExpr i
-  | .call _ args => args.all coreNFExpr
-  | _            => false
+  | .call _ args => args.attach.all (fun ⟨a, _⟩ => coreNFExpr a)
+  | .assign _ _ _  => false
+  | .incdec _ _ _  => false
+  | .ternary _ _ _ => false
+  | .comma _ _     => false
+termination_by e => sizeOf e
 
-private partial def coreNFStmt : CStmt → Bool
+private def coreNFStmt : CStmt → Bool
   | .decl _ _ init => init.all coreNFExpr
   | .assign _ l r  => coreNFExpr l && coreNFExpr r
-  | .ite e thn els => coreNFExpr e && thn.all coreNFStmt &&
-                      (els.getD []).all coreNFStmt
-  | .whl e body    => coreNFExpr e && body.all coreNFStmt
+  | .ite e thn els =>
+      coreNFExpr e &&
+      thn.attach.all (fun ⟨s, _⟩ => coreNFStmt s) &&
+      (match els with
+       | .none    => true
+       | .some ls => ls.attach.all (fun ⟨s, _⟩ => coreNFStmt s))
+  | .whl e body    => coreNFExpr e && body.attach.all (fun ⟨s, _⟩ => coreNFStmt s)
   | .ret v         => v.all coreNFExpr
   | .brk           => true
   | .exprstmt e    => coreNFExpr e
-  | _              => false
+  | .dowhile _ _   => false
+  | .for_ _ _ _ _  => false
+  | .switch _ _    => false
+termination_by s => sizeOf s
 
 def coreNF (prog : CProgram) : Bool :=
   prog.functions.all fun f => f.body.all coreNFStmt
 
--- collect declared variable names anywhere in a statement (flow-insensitive)
-private partial def collectDecls : CStmt → List String
+-- all names declared anywhere in a statement; flow-insensitive, no ordering check
+private def declaredNames : CStmt → List String
   | .decl n _ _   => [n]
-  | .ite _ thn els  => (thn ++ els.getD []).flatMap collectDecls
-  | .whl _ body     => body.flatMap collectDecls
-  | .dowhile _ body => body.flatMap collectDecls
+  | .ite _ thn els =>
+      thn.attach.flatMap (fun ⟨s, _⟩ => declaredNames s) ++
+      (match els with
+       | .none    => []
+       | .some ls => ls.attach.flatMap (fun ⟨s, _⟩ => declaredNames s))
+  | .whl _ body     => body.attach.flatMap (fun ⟨s, _⟩ => declaredNames s)
+  | .dowhile _ body => body.attach.flatMap (fun ⟨s, _⟩ => declaredNames s)
   | .for_ ini _ _ body =>
-    ini.elim [] collectDecls ++ body.flatMap collectDecls
+      (match ini with | .none => [] | .some s => declaredNames s) ++
+      body.attach.flatMap (fun ⟨s, _⟩ => declaredNames s)
   | .switch _ cases =>
-    cases.flatMap (fun | .mk _ body => body.flatMap collectDecls)
+      cases.attach.flatMap (fun ⟨c, _⟩ =>
+        match c with
+        | .mk _ body => body.attach.flatMap (fun ⟨s, _⟩ => declaredNames s))
   | _ => []
+termination_by s => sizeOf s
+decreasing_by
+  -- switch inner goal has BOTH s ∈ body (List CStmt) and CCase.mk _ body ∈ cases
+  -- (List CCase); type-annotating the list lets ‹_ ∈ (_ : T)› pick the right one
+  all_goals first
+    | (have h1 := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›
+       have h2 := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CCase)›
+       simp at h1 h2 ⊢; omega)
+    | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›; simp at h ⊢; omega)
+    | (simp_wf; omega)
 
--- check variable references and calls in an expression
-private partial def checkExpr (funs : Std.HashMap String CFunc)
+-- scope: params plus all names declared anywhere in the function (flow-insensitive)
+-- verifies each name resolves to a param or a declaration somewhere in the function;
+-- use-before-declaration and cross-branch use are accepted; ordering not checked
+private def checkExpr (funs : Std.HashMap String CFunc)
     (scope : List String) (fn : String) : CExpr → Except ValidationError Unit
   | .intlit _ => .ok ()
   | .var n =>
@@ -87,12 +117,15 @@ private partial def checkExpr (funs : Std.HashMap String CFunc)
       if args.length ≠ cf.params.length then
         .error (.ArityMismatch callee cf.params.length args.length)
       else
-        args.forM (checkExpr funs scope fn)
+        args.attach.forM (fun ⟨a, _⟩ => checkExpr funs scope fn a)
   | .assign _ l r =>
     checkExpr funs scope fn l *> checkExpr funs scope fn r
+termination_by e => sizeOf e
 
--- check variable references and calls in a statement
-private partial def checkStmt (funs : Std.HashMap String CFunc)
+-- scope: params plus all names declared anywhere in the function (flow-insensitive)
+-- verifies each name resolves to a param or a declaration somewhere in the function;
+-- use-before-declaration and cross-branch use are accepted; ordering not checked
+private def checkStmt (funs : Std.HashMap String CFunc)
     (scope : List String) (fn : String) : CStmt → Except ValidationError Unit
   | .decl _ _ init =>
     init.elim (.ok ()) (checkExpr funs scope fn)
@@ -100,27 +133,44 @@ private partial def checkStmt (funs : Std.HashMap String CFunc)
     checkExpr funs scope fn l *> checkExpr funs scope fn r
   | .ite e thn els =>
     checkExpr funs scope fn e *>
-    thn.forM (checkStmt funs scope fn) *>
-    (els.getD []).forM (checkStmt funs scope fn)
+    thn.attach.forM (fun ⟨s, _⟩ => checkStmt funs scope fn s) *>
+    (match els with
+     | .none    => .ok ()
+     | .some ls => ls.attach.forM (fun ⟨s, _⟩ => checkStmt funs scope fn s))
   | .whl e body =>
-    checkExpr funs scope fn e *> body.forM (checkStmt funs scope fn)
+    checkExpr funs scope fn e *>
+    body.attach.forM (fun ⟨s, _⟩ => checkStmt funs scope fn s)
   | .dowhile e body =>
-    checkExpr funs scope fn e *> body.forM (checkStmt funs scope fn)
+    checkExpr funs scope fn e *>
+    body.attach.forM (fun ⟨s, _⟩ => checkStmt funs scope fn s)
   | .for_ ini con stp body =>
-    ini.elim (.ok ()) (checkStmt funs scope fn) *>
+    (match ini with | .none => .ok () | .some s => checkStmt funs scope fn s) *>
     con.elim (.ok ()) (checkExpr funs scope fn) *>
-    stp.elim (.ok ()) (checkStmt funs scope fn) *>
-    body.forM (checkStmt funs scope fn)
+    (match stp with | .none => .ok () | .some s => checkStmt funs scope fn s) *>
+    body.attach.forM (fun ⟨s, _⟩ => checkStmt funs scope fn s)
   | .switch e cases =>
     checkExpr funs scope fn e *>
-    cases.forM (fun | .mk _ body => body.forM (checkStmt funs scope fn))
+    cases.attach.forM (fun ⟨c, _⟩ =>
+      match c with
+      | .mk _ body => body.attach.forM (fun ⟨s, _⟩ => checkStmt funs scope fn s))
   | .brk => .ok ()
   | .ret v => v.elim (.ok ()) (checkExpr funs scope fn)
   | .exprstmt e => checkExpr funs scope fn e
+termination_by s => sizeOf s
+decreasing_by
+  -- switch inner goal has BOTH s ∈ body (List CStmt) and CCase.mk _ body ∈ cases
+  -- (List CCase); type-annotating the list lets ‹_ ∈ (_ : T)› pick the right one
+  all_goals first
+    | (have h1 := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›
+       have h2 := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CCase)›
+       simp at h1 h2 ⊢; omega)
+    | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›; simp at h ⊢; omega)
+    | (simp_wf; omega)
 
+-- flow-insensitive name check: scope is params + all decls; ordering not enforced
 private def validateFunc (funs : Std.HashMap String CFunc)
     (f : CFunc) : Except ValidationError Unit :=
-  let scope := f.params.map (·.name) ++ f.body.flatMap collectDecls
+  let scope := f.params.map (·.name) ++ f.body.flatMap declaredNames
   f.body.forM (checkStmt funs scope f.name)
 
 -- validate: resolution and well-formedness check; surface constructs allowed

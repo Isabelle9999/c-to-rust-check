@@ -83,7 +83,9 @@ private def max2Ast : CProgram := {
   }]
 }
 
-#eval max2Ast
+#guard (match max2Ast.functions with
+        | [f] => f.name == "max2" && f.params.length == 2
+        | _   => false)
 
 -- switch sanity: one explicit case (vals [0]) and a default
 private def switchEx : CStmt :=
@@ -92,4 +94,6 @@ private def switchEx : CStmt :=
     .mk .dflt           [.assign "=" (.var "r") (.intlit (-1)), .brk]
   ]
 
-#eval switchEx
+#guard (match switchEx with
+        | .switch _ [_, .mk .dflt _] => true
+        | _ => false)
