@@ -1,7 +1,12 @@
 name = "CSemantics"
 version = "0.1.0"
 defaultTargets = ["CSemantics"]
+testDriver = "GoldenTests"
 
 [[lean_lib]]
 name = "CSemantics"
 moreLeanArgs = ["-DwarningAsError=true"]
+
+[[lean_exe]]
+name = "GoldenTests"
+root = "tests.GoldenTests"
