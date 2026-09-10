@@ -10,6 +10,10 @@ private def optF {α : Type} (j : Json) (k : String)
   | .ok v    => (f v).map .some
   | .error _ => .ok .none
 
+-- deserializers below are intentionally partial: they recurse on Json sub-fields
+-- extracted via getObjVal?, which is not provably decreasing; correctness is
+-- established by the round-trip tests, not proofs, so partial is the right choice
+
 -- CType: string scalar or {"array": scalar}
 private partial def parseCType? (j : Json) : Except String CType := do
   match j with
@@ -150,7 +154,7 @@ instance : Lean.FromJson CProgram where
 
 -- ToJson: supports the stability check (fromJson? ∘ toJson ∘ fromJson? = fromJson?)
 
-private partial def toJsonCType : CType → Json
+private def toJsonCType : CType → Json
   | .int     => .str "int"
   | .long    => .str "long"
   | .uint    => .str "uint"
@@ -159,7 +163,7 @@ private partial def toJsonCType : CType → Json
 
 instance : Lean.ToJson CType where toJson := toJsonCType
 
-private partial def toJsonCExpr : CExpr → Json
+private def toJsonCExpr : CExpr → Json
   | .intlit v        => Json.mkObj [("kind", .str "intlit"), ("value", Lean.toJson v)]
   | .var n           => Json.mkObj [("kind", .str "var"), ("name", .str n)]
   | .binop op l r    =>
@@ -182,7 +186,7 @@ private partial def toJsonCExpr : CExpr → Json
 instance : Lean.ToJson CExpr where toJson := toJsonCExpr
 
 mutual
-  private partial def toJsonCStmt : CStmt → Json
+  private def toJsonCStmt : CStmt → Json
     | .decl n ty init =>
       Json.mkObj ([("kind", .str "decl"), ("name", .str n), ("type", Lean.toJson ty)] ++
         match init with | .none => [] | .some e => [("init", toJsonCExpr e)])
@@ -210,16 +214,19 @@ mutual
         match v with | .none => [] | .some e => [("value", toJsonCExpr e)])
     | .exprstmt e =>
       Json.mkObj [("expr", toJsonCExpr e), ("kind", .str "exprstmt")]
+  termination_by s => sizeOf s
 
-  private partial def toJsonCStmts : List CStmt → Json
+  private def toJsonCStmts : List CStmt → Json
     | ss => .arr (ss.map toJsonCStmt).toArray
+  termination_by ss => sizeOf ss
 
-  private partial def toJsonCCase : CCase → Json
+  private def toJsonCCase : CCase → Json
     | .mk label body =>
       let vals : Json := match label with
         | .explicit vs => .arr (vs.map Lean.toJson).toArray
         | .dflt        => .str "default"
       Json.mkObj [("body", toJsonCStmts body), ("vals", vals)]
+  termination_by c => sizeOf c
 end
 
 instance : Lean.ToJson CStmt where toJson := toJsonCStmt

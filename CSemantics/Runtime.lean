@@ -47,4 +47,5 @@ private def exConfig : Config := {
   calls := []
 }
 
-#eval exConfig
+#guard exConfig.calls.isEmpty &&
+       exConfig.env.scalars.get? "x" == .some (.int32 42)
