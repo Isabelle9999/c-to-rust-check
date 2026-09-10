@@ -1,8 +1,13 @@
 import CSemantics.FromJson
+import CSemantics.Validate
 
 private def ofExcept {α : Type} : Except String α → IO α
   | .ok v    => pure v
   | .error s => throw (IO.userError s)
+
+private def parseGolden (name : String) : IO CProgram := do
+  let text ← IO.FS.readFile s!"tests/golden/{name}.json"
+  ofExcept (Lean.Json.parse text >>= Lean.fromJson?)
 
 -- Search expression tree for any node satisfying pred
 private partial def anyInExpr (pred : CExpr → Bool) : CExpr → Bool
@@ -100,20 +105,19 @@ def main : IO Unit := do
   let names : List String :=
     ["abs_i", "accumulate", "bsearch", "clamp01", "fact",
      "gcd", "max2", "min3", "pow2sum", "sum_array", "weekday"]
+
+  -- structural round-trip: deserialize(serialize(v0)) == v0 via derived BEq
   for name in names do
     let text ← IO.FS.readFile s!"tests/golden/{name}.json"
     let j    ← ofExcept (Lean.Json.parse text)
     let v0 : CProgram ← ofExcept (Lean.fromJson? j)
-    -- structural round-trip: deserialize(serialize(v0)) == v0 via derived BEq
     let v1 : CProgram ← ofExcept (Lean.fromJson? (Lean.toJson v0))
     if !(v0 == v1) then
       IO.eprintln s!"{name}: structural round-trip FAILED"
       IO.Process.exit 1
     IO.println s!"{name}: round-trip ok"
+
   -- targeted field-survival checks for three goldens
-  let parseGolden (name : String) : IO CProgram := do
-    let text ← IO.FS.readFile s!"tests/golden/{name}.json"
-    ofExcept (Lean.Json.parse text >>= Lean.fromJson?)
   checkWeekday  (← parseGolden "weekday")
   IO.println "weekday: field checks ok"
   checkMin3     (← parseGolden "min3")
@@ -121,3 +125,89 @@ def main : IO Unit := do
   checkPow2sum  (← parseGolden "pow2sum")
   IO.println "pow2sum: field checks ok"
   IO.println "all 11 goldens passed"
+
+  -- coreNF: six core programs must classify true
+  for name in (["abs_i", "clamp01", "fact", "gcd", "max2", "sum_array"] : List String) do
+    let prog ← parseGolden name
+    if !coreNF prog then
+      throw (IO.userError s!"coreNF: expected true for core program {name}")
+    IO.println s!"{name}: coreNF=true ok"
+
+  -- coreNF: five surface programs must classify false
+  for name in (["accumulate", "bsearch", "min3", "pow2sum", "weekday"] : List String) do
+    let prog ← parseGolden name
+    if coreNF prog then
+      throw (IO.userError s!"coreNF: expected false for surface program {name}")
+    IO.println s!"{name}: coreNF=false ok"
+
+  -- validate: all eleven goldens must pass well-formedness check
+  for name in names do
+    let prog ← parseGolden name
+    match validate prog with
+    | .ok _ => IO.println s!"{name}: validates ok"
+    | .error e => throw (IO.userError s!"{name}: validate failed: {repr e}")
+
+  -- negative validate: unbound variable
+  let ubProg : CProgram := {
+    file := "t.c", functions := [{
+      name := "f", ret := .int, params := [],
+      body := [.ret (.some (.var "x"))] }] }
+  match validate ubProg with
+  | .error (.UnboundVar _ _) => IO.println "neg unbound-var: ok"
+  | .ok _   => throw (IO.userError "neg unbound-var: expected error, got ok")
+  | .error e => throw (IO.userError s!"neg unbound-var: wrong error: {repr e}")
+
+  -- negative validate: call to unknown function
+  let ukProg : CProgram := {
+    file := "t.c", functions := [{
+      name := "f", ret := .int, params := [],
+      body := [.ret (.some (.call "g" []))] }] }
+  match validate ukProg with
+  | .error (.UnknownFunction _ _) => IO.println "neg unknown-fn: ok"
+  | .ok _    => throw (IO.userError "neg unknown-fn: expected error, got ok")
+  | .error e => throw (IO.userError s!"neg unknown-fn: wrong error: {repr e}")
+
+  -- negative validate: arity mismatch (g takes 1 param, called with 0)
+  let arProg : CProgram := {
+    file := "t.c", functions := [
+      { name := "g", ret := .int, params := [⟨"x", .int⟩],
+        body := [.ret (.some (.intlit 0))] },
+      { name := "f", ret := .int, params := [],
+        body := [.ret (.some (.call "g" []))] }] }
+  match validate arProg with
+  | .error (.ArityMismatch _ _ _) => IO.println "neg arity-mismatch: ok"
+  | .ok _    => throw (IO.userError "neg arity-mismatch: expected error, got ok")
+  | .error e => throw (IO.userError s!"neg arity-mismatch: wrong error: {repr e}")
+
+  -- negative validate: duplicate function name
+  let dupProg : CProgram := {
+    file := "t.c", functions := [
+      { name := "f", ret := .int, params := [], body := [.ret (.some (.intlit 0))] },
+      { name := "f", ret := .int, params := [], body := [.ret (.some (.intlit 1))] }] }
+  match validate dupProg with
+  | .error (.DuplicateFunction _) => IO.println "neg dup-fn: ok"
+  | .ok _    => throw (IO.userError "neg dup-fn: expected error, got ok")
+  | .error e => throw (IO.userError s!"neg dup-fn: wrong error: {repr e}")
+
+  -- initConfig: max2 with x=3, y=5 yields correct Config
+  let max2Prog ← parseGolden "max2"
+  match validate max2Prog with
+  | .error e => throw (IO.userError s!"initConfig: validate max2 failed: {repr e}")
+  | .ok vp =>
+    match initConfig vp "max2" [.int32 3, .int32 5] with
+    | .error e => throw (IO.userError s!"initConfig: init failed: {repr e}")
+    | .ok cfg =>
+      let max2Func ← match max2Prog.functions.head? with
+        | .some f => pure f
+        | .none   => throw (IO.userError "initConfig: max2 has no functions")
+      if !(cfg.stmt == max2Func.body) then
+        throw (IO.userError "initConfig: stmt does not match max2 body")
+      if !(cfg.env.scalars.get? "x" == .some (.int32 3)) then
+        throw (IO.userError "initConfig: x not bound to int32 3")
+      if !(cfg.env.scalars.get? "y" == .some (.int32 5)) then
+        throw (IO.userError "initConfig: y not bound to int32 5")
+      if !cfg.calls.isEmpty then
+        throw (IO.userError "initConfig: calls not empty")
+      IO.println "initConfig max2: ok"
+
+  IO.println "all tests passed"
