@@ -647,3 +647,10 @@ explicit build step, gating all remaining elaborator work:
 Behavior preservation via the oracle, not coreNF, is the real correctness
 criterion for the elaborator. coreNF remains a secondary check (confirms
 core-form output); the differential harness is the primary gate.
+
+## Prompting rule 9 (added): engineering reflection before every prompt
+Before writing any prompt, reflect explicitly on whether the proposed method
+is good engineering practice, whether a stronger practitioner would do it
+differently, and whether a better or more standard approach exists (with
+evidence). The reflection precedes the prompt; its conclusions shape the
+prompt. This is a check on the planner, not on the executor.
