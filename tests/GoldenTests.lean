@@ -400,4 +400,85 @@ def main : IO Unit := do
     throw (IO.userError "elab pure whl: pure condition was spuriously restructured")
   IO.println "elab pure whl: pure condition unchanged ok"
 
+  -- ternary structure: y = (a < b ? a : b) lowers to decl+ite with both arms assigning temp
+  let ternCond : CExpr := .binop "<" (.var "a") (.var "b")
+  let ternBodySrc : List CStmt := [.assign "=" (.var "y") (.ternary ternCond (.var "a") (.var "b"))]
+  let ternFuncSrc : CFunc := { name := "f", ret := .int, params := [], body := ternBodySrc }
+  let ternProgSrc : CProgram := { file := "t.c", functions := [ternFuncSrc] }
+  let ternElab := elabProg ternProgSrc
+  if progHasExpr (fun | .ternary _ _ _ => true | _ => false) ternElab then
+    throw (IO.userError "elab ternary structure: ternary found after elaboration")
+  let ternElabBody := (ternElab.functions.head?.map (·.body)).getD []
+  match ternElabBody with
+  | [CStmt.decl r .int .none, CStmt.ite _ thn (.some els), CStmt.assign "=" (CExpr.var "y") (CExpr.var rRef)] =>
+    if rRef != r then
+      throw (IO.userError "elab ternary structure: final assign does not use temp")
+    if !thn.any (fun | .assign "=" (.var n) _ => n == r | _ => false) then
+      throw (IO.userError "elab ternary structure: then-arm does not assign temp")
+    if !els.any (fun | .assign "=" (.var n) _ => n == r | _ => false) then
+      throw (IO.userError "elab ternary structure: else-arm does not assign temp")
+  | _ => throw (IO.userError s!"elab ternary structure: unexpected body {repr ternElabBody}")
+  IO.println "elab ternary structure: decl+ite with both arms assigning temp ok"
+
+  -- ternary short-circuit: y = (c ? x++ : z++) must not run both increments
+  -- x++ prelude must be inside the then-arm; z++ prelude must be inside the else-arm
+  let xInc : CExpr := .incdec "++" "post" (.var "x")
+  let zInc : CExpr := .incdec "++" "post" (.var "z")
+  let scBodySrc : List CStmt := [.assign "=" (.var "y") (.ternary (.var "c") xInc zInc)]
+  let scFuncSrc : CFunc := { name := "f", ret := .int, params := [], body := scBodySrc }
+  let scProgSrc : CProgram := { file := "t.c", functions := [scFuncSrc] }
+  let scElab := elabProg scProgSrc
+  if progHasExpr (fun | .ternary _ _ _ => true | _ => false) scElab then
+    throw (IO.userError "elab ternary sc: ternary found after elaboration")
+  let scElabBody := (scElab.functions.head?.map (·.body)).getD []
+  match scElabBody with
+  | [CStmt.decl _ .int .none, CStmt.ite _ thn (.some els), CStmt.assign "=" (CExpr.var "y") _] =>
+    if !thn.any (fun | .assign "=" (.var "x") _ => true | _ => false) then
+      throw (IO.userError "elab ternary sc: x increment not in then-arm")
+    if thn.any (fun | .assign "=" (.var "z") _ => true | _ => false) then
+      throw (IO.userError "elab ternary sc: z increment leaked into then-arm")
+    if !els.any (fun | .assign "=" (.var "z") _ => true | _ => false) then
+      throw (IO.userError "elab ternary sc: z increment not in else-arm")
+    if els.any (fun | .assign "=" (.var "x") _ => true | _ => false) then
+      throw (IO.userError "elab ternary sc: x increment leaked into else-arm")
+  | _ => throw (IO.userError s!"elab ternary sc: unexpected body {repr scElabBody}")
+  IO.println "elab ternary sc: branch preludes inside arms only ok"
+
+  -- comma: y = (a, b) lowers to no comma; y assigned from b
+  let commaBodySrc : List CStmt := [.assign "=" (.var "y") (.comma (.var "a") (.var "b"))]
+  let commaFuncSrc : CFunc := { name := "f", ret := .int, params := [], body := commaBodySrc }
+  let commaProgSrc : CProgram := { file := "t.c", functions := [commaFuncSrc] }
+  let commaElab := elabProg commaProgSrc
+  if progHasExpr (fun | .comma _ _ => true | _ => false) commaElab then
+    throw (IO.userError "elab comma: comma found after elaboration")
+  let commaElabBody := (commaElab.functions.head?.map (·.body)).getD []
+  match commaElabBody with
+  | [CStmt.exprstmt (CExpr.var "a"), CStmt.assign "=" (CExpr.var "y") (CExpr.var "b")] => pure ()
+  | _ => throw (IO.userError s!"elab comma: unexpected body {repr commaElabBody}")
+  IO.println "elab comma: no comma, y assigned from b ok"
+
+  -- comma ordering: y = (x++, x) - x increment must precede y assignment
+  let commaOrdExpr : CExpr := .comma (.incdec "++" "post" (.var "x")) (.var "x")
+  let commaOrdBodySrc : List CStmt := [.assign "=" (.var "y") commaOrdExpr]
+  let commaOrdFuncSrc : CFunc := { name := "f", ret := .int, params := [], body := commaOrdBodySrc }
+  let commaOrdProgSrc : CProgram := { file := "t.c", functions := [commaOrdFuncSrc] }
+  let commaOrdElab := elabProg commaOrdProgSrc
+  let commaOrdBody := (commaOrdElab.functions.head?.map (·.body)).getD []
+  match commaOrdBody with
+  | [_, CStmt.assign "=" (CExpr.var "x") _, _, CStmt.assign "=" (CExpr.var "y") _] => pure ()
+  | _ => throw (IO.userError s!"elab comma ordering: unexpected body {repr commaOrdBody}")
+  IO.println "elab comma ordering: x increment precedes y assignment ok"
+
+  -- corpus: min3 uses nested ternary and comma; after elaboration neither should remain
+  -- expression-position assign (CExpr.assign) remains inside exprstmt (handled by later rule)
+  let min3Src ← parseGolden "min3"
+  let min3ElabProg := elabProg min3Src
+  if progHasExpr (fun | .ternary _ _ _ => true | _ => false) min3ElabProg then
+    throw (IO.userError "elab min3: ternary found after elaboration")
+  if progHasExpr (fun | .comma _ _ => true | _ => false) min3ElabProg then
+    throw (IO.userError "elab min3: comma found after elaboration")
+  if !progHasExpr (fun | .assign _ _ _ => true | _ => false) min3ElabProg then
+    throw (IO.userError "elab min3: no CExpr.assign found (should remain for later rule)")
+  IO.println "elab min3: no ternary, no comma; CExpr.assign remains ok"
+
   IO.println "all tests passed"

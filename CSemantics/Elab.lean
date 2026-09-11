@@ -67,14 +67,22 @@ private def elabExpr : CExpr → Nat → List CStmt × CExpr × Nat
       let (pre2, rhs', n2) := elabExpr rhs n1
       (pre1 ++ pre2, .assign op lhs' rhs', n2)
   | .ternary c t f, n =>
-      let (pre1, c', n1) := elabExpr c n
-      let (pre2, t', n2) := elabExpr t n1
-      let (pre3, f', n3) := elabExpr f n2
-      (pre1 ++ pre2 ++ pre3, .ternary c' t' f', n3)
+      -- branch preludes inside arms to preserve single-branch evaluation
+      let (condPre, c', n1) := elabExpr c n
+      let (r, n2)           := fresh n1
+      let (tPre, t', n3)    := elabExpr t n2
+      let (fPre, f', n4)    := elabExpr f n3
+      (condPre ++ [.decl r .int .none,
+                   .ite c'
+                     (tPre ++ [.assign "=" (.var r) t'])
+                     (.some (fPre ++ [.assign "=" (.var r) f']))],
+       .var r, n4)
   | .comma a b, n =>
-      let (pre1, a', n1) := elabExpr a n
-      let (pre2, b', n2) := elabExpr b n1
-      (pre1 ++ pre2, .comma a' b', n2)
+      -- comma correctness for side-effecting first that is a bare assign
+      -- is completed by the assignment-lifting rule
+      let (firstPre, first', n1) := elabExpr a n
+      let (secondPre, b', n2)    := elabExpr b n1
+      (firstPre ++ [.exprstmt first'] ++ secondPre, b', n2)
   | .incdec op pos target, n =>
       let (tPre, target', n0) := elabExpr target n
       let delta := if op == "++" then "+" else "-"
