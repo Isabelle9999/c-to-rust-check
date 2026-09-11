@@ -254,4 +254,33 @@ def main : IO Unit := do
       throw (IO.userError s!"elab {name}: dowhile found after elaboration")
     IO.println s!"elab {name}: no for_ or dowhile ok"
 
+  -- compound assignment: each of the five ops maps to the correct binop
+  let compoundOps : List (String × String) :=
+    [("+=", "+"), ("-=", "-"), ("*=", "*"), ("/=", "/"), ("%=", "%")]
+  for (cop, expectedBop) in compoundOps do
+    let body : List CStmt := [.assign cop (.var "a") (.var "b")]
+    let f : CFunc := { name := "f", ret := .int, params := [], body := body }
+    let p : CProgram := { file := "t.c", functions := [f] }
+    let firstStmt : Option CStmt :=
+      (elabProg p).functions.head?.bind (fun f => f.body.head?)
+    match firstStmt with
+    | .some (CStmt.assign "=" _ rhs) =>
+      match rhs with
+      | CExpr.binop bop _ _ =>
+        if bop != expectedBop then
+          throw (IO.userError s!"compound {cop}: wrong binop {bop}, want {expectedBop}")
+        IO.println s!"elab compound {cop}: ok"
+      | _ => throw (IO.userError s!"compound {cop}: rhs not a binop: {repr rhs}")
+    | other => throw (IO.userError s!"compound {cop}: unexpected {repr other}")
+
+  -- corpus: no compound-op assign remains after elaboration
+  -- not asserting full coreNF: incdec and other surface constructs remain in both programs
+  let compoundOpSet : List String := ["+=", "-=", "*=", "/=", "%="]
+  for name in (["accumulate", "pow2sum"] : List String) do
+    let prog ← parseGolden name
+    let elabbed := elabProg prog
+    if progHasStmt (fun | .assign op _ _ => compoundOpSet.contains op | _ => false) elabbed then
+      throw (IO.userError s!"elab {name}: compound assign found after elaboration")
+    IO.println s!"elab {name}: no compound assign ok"
+
   IO.println "all tests passed"

@@ -28,6 +28,15 @@ def initCounter (prog : CProgram) : Nat :=
 -- elabExpr: identity for now; expression rules extend this later
 def elabExpr (e : CExpr) : CExpr := e
 
+-- maps compound-assignment op to its matching binary op; none for unrecognized
+private def compoundToBinop : String → Option String
+  | "+=" => .some "+"
+  | "-=" => .some "-"
+  | "*=" => .some "*"
+  | "/=" => .some "/"
+  | "%=" => .some "%"
+  | _    => .none
+
 mutual
 
 -- elabStmt: for_ and dowhile eliminated; all other statements recurse into children
@@ -61,6 +70,14 @@ private def elabStmt : CStmt → Nat → List CStmt × Nat
   | .switch e cases, n =>
       let (cases', n') := elabCases cases n
       ([.switch e cases'], n')
+  | .assign op lhs rhs, n =>
+      -- lhs appears twice: intentional for pure lvalues (var, index with pure index expr);
+      -- c evaluates lhs once strictly, so side-effecting lvalues would be wrong here
+      let lhs' := elabExpr lhs
+      let rhs' := elabExpr rhs
+      match compoundToBinop op with
+      | .some bop => ([.assign "=" lhs' (.binop bop lhs' rhs')], n)
+      | .none     => ([.assign op lhs' rhs'], n)
   | other, n => ([other], n)
 termination_by s _ => sizeOf s
 
