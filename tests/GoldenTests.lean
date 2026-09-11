@@ -283,4 +283,121 @@ def main : IO Unit := do
       throw (IO.userError s!"elab {name}: compound assign found after elaboration")
     IO.println s!"elab {name}: no compound assign ok"
 
+  -- incdec: no incdec expression remains in hand-built program after elaboration
+  if progHasExpr (fun | .incdec _ _ _ => true | _ => false) handElab then
+    throw (IO.userError "elab hand-built: incdec found after elaboration")
+  IO.println "elab hand-built: no incdec ok"
+
+  -- incdec: expression-position pre-increment (++x)
+  -- assign "=" y (++x)  elaborates to: [x = x+1; y = x]
+  let preIncBody : List CStmt := [
+    .decl "x" .int (.some (.intlit 3)),
+    .decl "y" .int .none,
+    .assign "=" (.var "y") (.incdec "++" "pre" (.var "x")),
+    .ret (.some (.var "y")) ]
+  let preIncF : CFunc := { name := "f", ret := .int, params := [], body := preIncBody }
+  let preIncProg : CProgram := { file := "t.c", functions := [preIncF] }
+  let preIncElab := elabProg preIncProg
+  if progHasExpr (fun | .incdec _ _ _ => true | _ => false) preIncElab then
+    throw (IO.userError "elab pre-inc expr: incdec found after elaboration")
+  IO.println "elab pre-inc expr: no incdec ok"
+
+  -- incdec: expression-position post-increment (x++)
+  -- assign "=" y (x++)  elaborates to: [decl __ctN = x; x = x+1; y = __ctN]
+  let postIncBody : List CStmt := [
+    .decl "x" .int (.some (.intlit 3)),
+    .decl "y" .int .none,
+    .assign "=" (.var "y") (.incdec "++" "post" (.var "x")),
+    .ret (.some (.var "y")) ]
+  let postIncF : CFunc := { name := "f", ret := .int, params := [], body := postIncBody }
+  let postIncProg : CProgram := { file := "t.c", functions := [postIncF] }
+  let postIncElab := elabProg postIncProg
+  if progHasExpr (fun | .incdec _ _ _ => true | _ => false) postIncElab then
+    throw (IO.userError "elab post-inc expr: incdec found after elaboration")
+  if !progHasStmt (fun | .decl n _ (.some _) => n.startsWith "__ct" | _ => false) postIncElab then
+    throw (IO.userError "elab post-inc expr: no __ct temp decl found")
+  IO.println "elab post-inc expr: no incdec, temp decl present ok"
+
+  -- incdec: expression-position pre-decrement (--x)
+  -- assign "=" y (--x)  elaborates to: [x = x-1; y = x]
+  let preDecBody : List CStmt := [
+    .decl "x" .int (.some (.intlit 3)),
+    .decl "y" .int .none,
+    .assign "=" (.var "y") (.incdec "--" "pre" (.var "x")),
+    .ret (.some (.var "y")) ]
+  let preDecF : CFunc := { name := "f", ret := .int, params := [], body := preDecBody }
+  let preDecProg : CProgram := { file := "t.c", functions := [preDecF] }
+  let preDecElab := elabProg preDecProg
+  if progHasExpr (fun | .incdec _ _ _ => true | _ => false) preDecElab then
+    throw (IO.userError "elab pre-dec expr: incdec found after elaboration")
+  IO.println "elab pre-dec expr: no incdec ok"
+
+  -- incdec: expression-position post-decrement (x--)
+  -- assign "=" y (x--)  elaborates to: [decl __ctN = x; x = x-1; y = __ctN]
+  let postDecBody : List CStmt := [
+    .decl "x" .int (.some (.intlit 3)),
+    .decl "y" .int .none,
+    .assign "=" (.var "y") (.incdec "--" "post" (.var "x")),
+    .ret (.some (.var "y")) ]
+  let postDecF : CFunc := { name := "f", ret := .int, params := [], body := postDecBody }
+  let postDecProg : CProgram := { file := "t.c", functions := [postDecF] }
+  let postDecElab := elabProg postDecProg
+  if progHasExpr (fun | .incdec _ _ _ => true | _ => false) postDecElab then
+    throw (IO.userError "elab post-dec expr: incdec found after elaboration")
+  if !progHasStmt (fun | .decl n _ (.some _) => n.startsWith "__ct" | _ => false) postDecElab then
+    throw (IO.userError "elab post-dec expr: no __ct temp decl found")
+  IO.println "elab post-dec expr: no incdec, temp decl present ok"
+
+  -- corpus: pow2sum uses n-- (statement-position post-decrement); none should remain after elab
+  let pow2sumProg ← parseGolden "pow2sum"
+  let pow2sumElab := elabProg pow2sumProg
+  if progHasExpr (fun | .incdec _ _ _ => true | _ => false) pow2sumElab then
+    throw (IO.userError "elab pow2sum: incdec found after elaboration")
+  IO.println "elab pow2sum: no incdec ok"
+
+  -- elab: while with side-effecting condition (i++ < n) is restructured
+  -- expected form: while(1) { condPre; if cond' then () else break }
+  let whlSEBody : List CStmt := [
+    .decl "i" .int (.some (.intlit 0)),
+    .decl "n" .int (.some (.intlit 5)),
+    .whl (.binop "<" (.incdec "++" "post" (.var "i")) (.var "n")) [],
+    .ret (.some (.var "i")) ]
+  let whlSEF : CFunc := { name := "f", ret := .int, params := [], body := whlSEBody }
+  let whlSEProg : CProgram := { file := "t.c", functions := [whlSEF] }
+  let whlSEElab := elabProg whlSEProg
+  if progHasExpr (fun | .incdec _ _ _ => true | _ => false) whlSEElab then
+    throw (IO.userError "elab whl side-eff: incdec found after elaboration")
+  if !progHasStmt (fun | .brk => true | _ => false) whlSEElab then
+    throw (IO.userError "elab whl side-eff: no brk found in restructured loop")
+  IO.println "elab whl side-eff cond: no incdec, brk present ok"
+
+  -- elab: if with side-effecting condition (x++ > 0) elaborates condPre before ite
+  let ifSEBody : List CStmt := [
+    .decl "x" .int (.some (.intlit 5)),
+    .ite (.binop ">" (.incdec "++" "post" (.var "x")) (.intlit 0))
+         [.ret (.some (.intlit 1))]
+         (.some [.ret (.some (.intlit 0))]),
+    .ret (.some (.intlit 0)) ]
+  let ifSEF : CFunc := { name := "f", ret := .int, params := [], body := ifSEBody }
+  let ifSEProg : CProgram := { file := "t.c", functions := [ifSEF] }
+  let ifSEElab := elabProg ifSEProg
+  if progHasExpr (fun | .incdec _ _ _ => true | _ => false) ifSEElab then
+    throw (IO.userError "elab if side-eff: incdec found after elaboration")
+  IO.println "elab if side-eff cond: no incdec ok"
+
+  -- elab: pure while condition is preserved exactly (no spurious restructuring)
+  let pureWBody : List CStmt := [
+    .decl "x" .int (.some (.intlit 0)),
+    .whl (.binop "<" (.var "x") (.intlit 5))
+         [.assign "=" (.var "x") (.binop "+" (.var "x") (.intlit 1))],
+    .ret (.some (.var "x")) ]
+  let pureWF : CFunc := { name := "f", ret := .int, params := [], body := pureWBody }
+  let pureWProg : CProgram := { file := "t.c", functions := [pureWF] }
+  let pureWElab := elabProg pureWProg
+  if !progHasStmt (fun | .whl (.binop "<" (.var "x") (.intlit 5)) _ => true | _ => false) pureWElab then
+    throw (IO.userError "elab pure whl: pure condition was not preserved")
+  if progHasStmt (fun | .whl (.intlit 1) _ => true | _ => false) pureWElab then
+    throw (IO.userError "elab pure whl: pure condition was spuriously restructured")
+  IO.println "elab pure whl: pure condition unchanged ok"
+
   IO.println "all tests passed"
