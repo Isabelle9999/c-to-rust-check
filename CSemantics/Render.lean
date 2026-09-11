@@ -1,0 +1,136 @@
+import CSemantics.Ast
+
+private def renderType : CType → String
+  | .int   => "int"
+  | .long  => "long"
+  | .uint  => "unsigned int"
+  | .char  => "char"
+  | .array _ => "#error array type outside parameter position"
+
+private def renderParam (p : Param) : String :=
+  match p.ty with
+  | .array e => renderType e ++ " " ++ p.name ++ "[]"
+  | ty       => renderType ty ++ " " ++ p.name
+
+private def commas (xs : List String) : String :=
+  xs.foldl (fun acc s => if acc.isEmpty then s else acc ++ ", " ++ s) ""
+
+private def renderExpr : CExpr → String
+  | .intlit i        => toString i
+  | .var n           => n
+  | .binop op l r    => "(" ++ renderExpr l ++ " " ++ op ++ " " ++ renderExpr r ++ ")"
+  | .unop op e       => "(" ++ op ++ renderExpr e ++ ")"
+  | .incdec op pos t =>
+      if pos == "pre" then "(" ++ op ++ renderExpr t ++ ")"
+      else                  "(" ++ renderExpr t ++ op ++ ")"
+  | .ternary c t f   =>
+      "(" ++ renderExpr c ++ " ? " ++ renderExpr t ++ " : " ++ renderExpr f ++ ")"
+  | .comma a b       => "(" ++ renderExpr a ++ ", " ++ renderExpr b ++ ")"
+  | .index b i       => "(" ++ renderExpr b ++ "[" ++ renderExpr i ++ "])"
+  | .call n args     =>
+      let argStrs := args.attach.map fun ⟨e, _⟩ => renderExpr e
+      n ++ "(" ++ commas argStrs ++ ")"
+  | .assign op l r   => "(" ++ renderExpr l ++ " " ++ op ++ " " ++ renderExpr r ++ ")"
+termination_by e => sizeOf e
+decreasing_by
+  all_goals first
+    | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CExpr)›; simp at h ⊢; omega)
+    | simp_wf; omega
+
+-- Render for-init or for-step without trailing semicolon.
+-- unsupported for-header statements must fail compilation rather than vanish
+private def renderForPart : CStmt → String
+  | .decl n ty (.some e) => renderType ty ++ " " ++ n ++ " = " ++ renderExpr e
+  | .decl n ty .none     => renderType ty ++ " " ++ n
+  | .assign op l r       => renderExpr l ++ " " ++ op ++ " " ++ renderExpr r
+  | .exprstmt e          => renderExpr e
+  | .ite _ _ _           => "#error unsupported for-header statement"
+  | .whl _ _             => "#error unsupported for-header statement"
+  | .dowhile _ _         => "#error unsupported for-header statement"
+  | .for_ _ _ _ _        => "#error unsupported for-header statement"
+  | .switch _ _          => "#error unsupported for-header statement"
+  | .brk                 => "#error unsupported for-header statement"
+  | .ret _               => "#error unsupported for-header statement"
+
+mutual
+
+private def renderStmt : String → CStmt → String
+  | ind, .decl n ty (.some e) =>
+      ind ++ renderType ty ++ " " ++ n ++ " = " ++ renderExpr e ++ ";\n"
+  | ind, .decl n ty .none =>
+      ind ++ renderType ty ++ " " ++ n ++ ";\n"
+  | ind, .assign op l r =>
+      ind ++ renderExpr l ++ " " ++ op ++ " " ++ renderExpr r ++ ";\n"
+  | ind, .ite c thn .none =>
+      let ind1 := ind ++ "    "
+      ind ++ "if (" ++ renderExpr c ++ ") {\n" ++
+      renderStmts ind1 thn ++
+      ind ++ "}\n"
+  | ind, .ite c thn (.some els) =>
+      let ind1 := ind ++ "    "
+      ind ++ "if (" ++ renderExpr c ++ ") {\n" ++
+      renderStmts ind1 thn ++
+      ind ++ "} else {\n" ++
+      renderStmts ind1 els ++
+      ind ++ "}\n"
+  | ind, .whl c body =>
+      let ind1 := ind ++ "    "
+      ind ++ "while (" ++ renderExpr c ++ ") {\n" ++
+      renderStmts ind1 body ++
+      ind ++ "}\n"
+  | ind, .dowhile c body =>
+      let ind1 := ind ++ "    "
+      ind ++ "do {\n" ++
+      renderStmts ind1 body ++
+      ind ++ "} while (" ++ renderExpr c ++ ");\n"
+  | ind, .for_ ini cond step body =>
+      let ind1    := ind ++ "    "
+      let iniStr  : String := match ini  with | .none => "" | .some s => renderForPart s
+      let condStr : String := match cond with | .none => "" | .some e => renderExpr e
+      let stepStr : String := match step with | .none => "" | .some s => renderForPart s
+      ind ++ "for (" ++ iniStr ++ "; " ++ condStr ++ "; " ++ stepStr ++ ") {\n" ++
+      renderStmts ind1 body ++
+      ind ++ "}\n"
+  | ind, .switch scrut cases =>
+      let ind1 := ind ++ "    "
+      ind ++ "switch (" ++ renderExpr scrut ++ ") {\n" ++
+      renderCases ind1 cases ++
+      ind ++ "}\n"
+  | ind, .brk           => ind ++ "break;\n"
+  | ind, .ret (.some e) => ind ++ "return " ++ renderExpr e ++ ";\n"
+  | ind, .ret .none     => ind ++ "return;\n"
+  | ind, .exprstmt e    => ind ++ renderExpr e ++ ";\n"
+termination_by _ s => sizeOf s
+
+private def renderStmts : String → List CStmt → String
+  | _,   []      => ""
+  | ind, s :: ss => renderStmt ind s ++ renderStmts ind ss
+termination_by _ ss => sizeOf ss
+
+private def renderCase : String → CCase → String
+  | ind, .mk (.explicit vals) body =>
+      let ind1   := ind ++ "    "
+      let labels := vals.foldl (fun acc v => acc ++ ind ++ "case " ++ toString v ++ ":\n") ""
+      labels ++ renderStmts ind1 body
+  | ind, .mk .dflt body =>
+      let ind1 := ind ++ "    "
+      ind ++ "default:\n" ++ renderStmts ind1 body
+termination_by _ c => sizeOf c
+
+private def renderCases : String → List CCase → String
+  | _,   []      => ""
+  | ind, c :: cs => renderCase ind c ++ renderCases ind cs
+termination_by _ cs => sizeOf cs
+
+end
+
+private def renderFuncDef (f : CFunc) : String :=
+  renderType f.ret ++ " " ++ f.name ++ "(" ++ commas (f.params.map renderParam) ++ ") {\n" ++
+  renderStmts "    " f.body ++ "}\n"
+
+-- Render a CProgram to compilable C.
+-- Functions are emitted in their original order; callee-before-caller order
+-- is preserved from the source, keeping compatibility with c_to_json.py's
+-- FuncDef-only top-level requirement.
+def render (prog : CProgram) : String :=
+  String.join (prog.functions.map renderFuncDef)

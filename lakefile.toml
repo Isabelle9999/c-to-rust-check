@@ -10,3 +10,7 @@ moreLeanArgs = ["-DwarningAsError=true"]
 [[lean_exe]]
 name = "GoldenTests"
 root = "tests.GoldenTests"
+
+[[lean_exe]]
+name = "elabcheck"
+root = "ElabCheck"
