@@ -481,4 +481,75 @@ def main : IO Unit := do
     throw (IO.userError "elab min3: no CExpr.assign found (should remain for later rule)")
   IO.println "elab min3: no ternary, no comma; CExpr.assign remains ok"
 
+  -- switch: break-terminated single-value cases lower to no switch, no brk
+  let swBreakBody : List CStmt := [
+    .decl "y" .int .none,
+    .switch (.var "x") [
+      .mk (.explicit [1]) [.assign "=" (.var "y") (.intlit 10), .brk],
+      .mk (.explicit [2]) [.assign "=" (.var "y") (.intlit 20), .brk],
+      .mk .dflt           [.assign "=" (.var "y") (.intlit 0),  .brk]
+    ],
+    .ret (.some (.var "y")) ]
+  let swBreakF : CFunc := { name := "f", ret := .int, params := [⟨"x", .int⟩], body := swBreakBody }
+  let swBreakProg : CProgram := { file := "t.c", functions := [swBreakF] }
+  let swBreakElab := elabProg swBreakProg
+  if progHasStmt (fun | .switch _ _ => true | _ => false) swBreakElab then
+    throw (IO.userError "elab switch break: switch found after elaboration")
+  if progHasStmt (fun | .brk => true | _ => false) swBreakElab then
+    throw (IO.userError "elab switch break: brk found after elaboration")
+  IO.println "elab switch break-terminated: no switch, no brk ok"
+
+  -- switch: multi-value case [1,2,3] produces || chain in the if condition
+  let swMultiBody : List CStmt := [
+    .decl "y" .int .none,
+    .switch (.var "x") [
+      .mk (.explicit [1, 2, 3]) [.assign "=" (.var "y") (.intlit 1), .brk],
+      .mk .dflt                 [.assign "=" (.var "y") (.intlit 0), .brk]
+    ],
+    .ret (.some (.var "y")) ]
+  let swMultiF : CFunc := { name := "f", ret := .int, params := [⟨"x", .int⟩], body := swMultiBody }
+  let swMultiProg : CProgram := { file := "t.c", functions := [swMultiF] }
+  let swMultiElab := elabProg swMultiProg
+  if progHasStmt (fun | .switch _ _ => true | _ => false) swMultiElab then
+    throw (IO.userError "elab switch multi: switch found after elaboration")
+  if !progHasExpr (fun | .binop "||" _ _ => true | _ => false) swMultiElab then
+    throw (IO.userError "elab switch multi: no || in elaborated program")
+  IO.println "elab switch multi-value: no switch, || chain present ok"
+
+  -- switch: fall-through (no trailing brk in first case) rejected by elabCheck
+  let swFallBody : List CStmt := [
+    .switch (.var "x") [
+      .mk (.explicit [1]) [.assign "=" (.var "y") (.intlit 10)],
+      .mk (.explicit [2]) [.assign "=" (.var "y") (.intlit 20), .brk]
+    ] ]
+  let swFallF : CFunc := { name := "f", ret := .int, params := [⟨"x", .int⟩, ⟨"y", .int⟩], body := swFallBody }
+  let swFallProg : CProgram := { file := "t.c", functions := [swFallF] }
+  match elabCheck swFallProg with
+  | .error _ => IO.println "elab switch fall-through: elabCheck rejects ok"
+  | .ok _    => throw (IO.userError "elab switch fall-through: elabCheck should have rejected")
+
+  -- switch: nested free break (brk inside inner ite, targets switch) rejected by elabCheck
+  let swNestBody : List CStmt := [
+    .switch (.var "x") [
+      .mk (.explicit [1]) [
+        .ite (.binop ">" (.var "x") (.intlit 0)) [.brk] .none,
+        .assign "=" (.var "y") (.intlit 10),
+        .brk
+      ]
+    ] ]
+  let swNestF : CFunc := { name := "f", ret := .int, params := [⟨"x", .int⟩, ⟨"y", .int⟩], body := swNestBody }
+  let swNestProg : CProgram := { file := "t.c", functions := [swNestF] }
+  match elabCheck swNestProg with
+  | .error _ => IO.println "elab switch nested-break: elabCheck rejects ok"
+  | .ok _    => throw (IO.userError "elab switch nested-break: elabCheck should have rejected")
+
+  -- corpus: weekday switch lowers fully; no switch or brk after elaboration
+  let weekdaySrc ← parseGolden "weekday"
+  let weekdayElab := elabProg weekdaySrc
+  if progHasStmt (fun | .switch _ _ => true | _ => false) weekdayElab then
+    throw (IO.userError "elab weekday: switch found after elaboration")
+  if progHasStmt (fun | .brk => true | _ => false) weekdayElab then
+    throw (IO.userError "elab weekday: brk found after elaboration")
+  IO.println "elab weekday: no switch, no brk ok"
+
   IO.println "all tests passed"

@@ -99,6 +99,53 @@ decreasing_by
     | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CExpr)›; simp at h ⊢; omega)
     | simp_wf; omega
 
+-- hasFreeBreak: true if s contains a break targeting the enclosing switch
+-- does not descend into whl/dowhile/for_/switch (those intercept break)
+private def hasFreeBreak : CStmt → Bool
+  | .brk                   => true
+  | .ite _ thn .none       =>
+      thn.attach.any (fun ⟨s, _⟩ => hasFreeBreak s)
+  | .ite _ thn (.some els) =>
+      thn.attach.any (fun ⟨s, _⟩ => hasFreeBreak s) ||
+      els.attach.any (fun ⟨s, _⟩ => hasFreeBreak s)
+  | _                      => false
+termination_by s => sizeOf s
+decreasing_by
+  all_goals first
+    | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›; simp at h ⊢; omega)
+    | simp_wf; omega
+
+-- caseOk: body ends in brk with no other free break
+private def caseOk (body : List CStmt) : Bool :=
+  match body.getLast? with
+  | .some .brk => !(body.dropLast.any hasFreeBreak)
+  | _          => false
+
+private def allCasesOk (cases : List CCase) : Bool :=
+  cases.all (fun | .mk _ body => caseOk body)
+
+-- buildOr: (t == v1) || (t == v2) || ... for a list of switch case values
+private def buildOr (t : String) : List Int → CExpr
+  | []        => .intlit 0
+  | [v]       => .binop "==" (.var t) (.intlit v)
+  | v :: rest => .binop "||" (.binop "==" (.var t) (.intlit v)) (buildOr t rest)
+
+-- buildSwitchChain: nested ite from (label, stripped body) list
+-- explicit cases form the if-chain in source order; dflt is the final else
+private def buildSwitchChain (t : String) (lowered : List (CaseLabel × List CStmt)) : List CStmt :=
+  let explicit := lowered.filterMap fun pair =>
+    match pair with
+    | (.explicit vals, body) => .some (vals, body)
+    | _                      => .none
+  let dflt := (lowered.filterMap fun pair =>
+    match pair with
+    | (.dflt, body) => .some body
+    | _             => .none).head?
+  explicit.foldr
+    (fun (vals, body) acc =>
+      [.ite (buildOr t vals) body (if acc.isEmpty then dflt else .some acc)])
+    (dflt.getD [])
+
 -- whlWithCond: build a while from (condPre, cond', body).
 -- pure condition (empty condPre) keeps the simple form unchanged.
 -- side-effecting condition restructures so condPre runs each iteration:
@@ -169,11 +216,15 @@ private def elabStmt : CStmt → Nat → List CStmt × Nat
       let (bodySs, n') := elabStmts body n0
       (whlWithCond condPre c' bodySs, n')
   | .switch e cases, n =>
-      -- scrutinee evaluated once; ePre runs before the switch
-      let (ePre, e', n0) : List CStmt × CExpr × Nat := elabExpr e n
-      let (cases', n') := elabCases cases n0
-      let switchSs : List CStmt := [CStmt.switch e' cases']
-      (ePre ++ switchSs, n')
+      if !allCasesOk cases then
+        -- not break-terminated or has nested free break; leave unchanged for elabCheck
+        ([.switch e cases], n)
+      else
+        let (sPre, s', n1) : List CStmt × CExpr × Nat := elabExpr e n
+        let (tName, n2)    := fresh n1
+        let (lowered, n3)  := lowerCases cases n2
+        let chain          := buildSwitchChain tName lowered
+        (sPre ++ [.decl tName .int (.some s')] ++ chain, n3)
   | .assign op lhs rhs, n =>
       -- lhs appears twice: intentional for pure lvalues (var, index with pure index expr);
       -- c evaluates lhs once strictly, so side-effecting lvalues would be wrong here
@@ -193,18 +244,14 @@ private def elabStmts : List CStmt → Nat → List CStmt × Nat
       (sSs ++ rest', n2)
 termination_by ss _ => sizeOf ss
 
-private def elabCase : CCase → Nat → CCase × Nat
-  | .mk label body, n =>
-      let (bodySs, n') := elabStmts body n
-      (.mk label bodySs, n')
-termination_by c _ => sizeOf c
 
-private def elabCases : List CCase → Nat → List CCase × Nat
-  | [],        n => ([], n)
-  | c :: rest, n =>
-      let (c',    n1) := elabCase c n
-      let (rest', n2) := elabCases rest n1
-      (c' :: rest', n2)
+-- lowerCases: elaborate each case body, strip trailing brk from elaborated output
+private def lowerCases : List CCase → Nat → List (CaseLabel × List CStmt) × Nat
+  | [],                   n => ([], n)
+  | .mk lbl body :: rest, n =>
+      let (bodySs, n1) := elabStmts body n
+      let (rest', n2)  := lowerCases rest n1
+      ((lbl, bodySs.dropLast) :: rest', n2)
 termination_by cs _ => sizeOf cs
 
 end
@@ -219,3 +266,28 @@ private def elabFuncs : List CFunc → Nat → List CFunc × Nat
 def elabProg (prog : CProgram) : CProgram :=
   let (fns', _) := elabFuncs prog.functions (initCounter prog)
   { prog with functions := fns' }
+
+-- hasSwitch: true if s contains any CStmt.switch anywhere in the tree
+private def hasSwitch : CStmt → Bool
+  | .switch _ _            => true
+  | .ite _ thn .none       =>
+      thn.attach.any (fun ⟨s, _⟩ => hasSwitch s)
+  | .ite _ thn (.some els) =>
+      thn.attach.any (fun ⟨s, _⟩ => hasSwitch s) ||
+      els.attach.any (fun ⟨s, _⟩ => hasSwitch s)
+  | .whl _ body            => body.attach.any (fun ⟨s, _⟩ => hasSwitch s)
+  | .dowhile _ body        => body.attach.any (fun ⟨s, _⟩ => hasSwitch s)
+  | .for_ _ _ _ body       => body.attach.any (fun ⟨s, _⟩ => hasSwitch s)
+  | _                      => false
+termination_by s => sizeOf s
+decreasing_by
+  all_goals first
+    | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›; simp at h ⊢; omega)
+    | simp_wf; omega
+
+-- elabCheck: run elabProg; return error if any CStmt.switch remains (fall-through or nested break)
+def elabCheck (prog : CProgram) : Except String CProgram :=
+  let elaborated := elabProg prog
+  match elaborated.functions.find? (fun f => f.body.any hasSwitch) with
+  | .none   => .ok elaborated
+  | .some f => .error s!"function '{f.name}' contains unlowered switch (fall-through or nested break)"
