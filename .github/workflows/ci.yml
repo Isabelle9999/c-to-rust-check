@@ -52,3 +52,14 @@ jobs:
         run: |
           out=$(printf '3\n' | bash oracle/run_native.sh bench/corpus/pow2sum)
           [ "$out" = "7" ] || { echo "pow2sum: expected 7, got $out"; exit 1; }
+  translation-validation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: leanprover/lean-action@v1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt
+      - name: run translation validation
+        run: bash scripts/translation_validate.sh

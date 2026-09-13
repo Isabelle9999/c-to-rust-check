@@ -630,3 +630,27 @@ Update in every PR.
 | heap malloc/free | core 3 | — | — | — | Planned | M8; trap discipline |
 | CIL front door | pipeline | — | n/a | — | Planned | M8; E16 |
 | goto, floats, VLAs, unions, threads | — | — | — | — | Excluded v1 | documented table |
+
+## M2 correction: behavior-preservation gate (added mid-milestone)
+
+The original M2 exit check ("coreNF holds on every elaborated output") is
+necessary but not sufficient: it proves surface constructs were removed, not
+that the elaborated program computes the same result as the original. A rule
+that deleted a condition would pass coreNF while being semantically wrong.
+
+M2 therefore adds a differential elaborator-correctness harness as an
+explicit build step, gating all remaining elaborator work:
+- an AST-to-C renderer (CStmt/CExpr/CProgram back to compilable C text);
+- a script that, per corpus program, elaborates it, renders BOTH the
+  original and the elaborated AST to C, runs both through the gcc oracle on
+  the committed baseline inputs, and requires byte-identical output.
+Behavior preservation via the oracle, not coreNF, is the real correctness
+criterion for the elaborator. coreNF remains a secondary check (confirms
+core-form output); the differential harness is the primary gate.
+
+## Prompting rule 9 (added): engineering reflection before every prompt
+Before writing any prompt, reflect explicitly on whether the proposed method
+is good engineering practice, whether a stronger practitioner would do it
+differently, and whether a better or more standard approach exists (with
+evidence). The reflection precedes the prompt; its conclusions shape the
+prompt. This is a check on the planner, not on the executor.

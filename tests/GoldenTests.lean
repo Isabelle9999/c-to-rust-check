@@ -1,5 +1,6 @@
 import CSemantics.FromJson
 import CSemantics.Validate
+import CSemantics.Elab
 
 private def ofExcept {α : Type} : Except String α → IO α
   | .ok v    => pure v
@@ -126,19 +127,19 @@ def main : IO Unit := do
   IO.println "pow2sum: field checks ok"
   IO.println "all 11 goldens passed"
 
-  -- coreNF: six core programs must classify true
+  -- input classification: six core programs must classify true
   for name in (["abs_i", "clamp01", "fact", "gcd", "max2", "sum_array"] : List String) do
     let prog ← parseGolden name
     if !coreNF prog then
       throw (IO.userError s!"coreNF: expected true for core program {name}")
-    IO.println s!"{name}: coreNF=true ok"
+    IO.println s!"{name}: input coreNF=true (core) ok"
 
-  -- coreNF: five surface programs must classify false
+  -- input classification: five surface programs must classify false
   for name in (["accumulate", "bsearch", "min3", "pow2sum", "weekday"] : List String) do
     let prog ← parseGolden name
     if coreNF prog then
       throw (IO.userError s!"coreNF: expected false for surface program {name}")
-    IO.println s!"{name}: coreNF=false ok"
+    IO.println s!"{name}: input coreNF=false (surface) ok"
 
   -- validate: all eleven goldens must pass well-formedness check
   for name in names do
@@ -209,5 +210,427 @@ def main : IO Unit := do
       if !cfg.calls.isEmpty then
         throw (IO.userError "initConfig: calls not empty")
       IO.println "initConfig max2: ok"
+
+  -- fresh name generator: three successive calls yield __ct0, __ct1, __ct2
+  let (n0, c1) := fresh 0
+  let (n1, c2) := fresh c1
+  let (n2, _)  := fresh c2
+  if !(n0 == "__ct0" && n1 == "__ct1" && n2 == "__ct2") then
+    throw (IO.userError s!"fresh: expected __ct0/__ct1/__ct2, got {n0}/{n1}/{n2}")
+  IO.println "elab fresh names: deterministic and distinct ok"
+
+  -- hand-built program with a for loop and a do-while
+  let handProg : CProgram := {
+    file := "test.c",
+    functions := [{
+      name := "f", ret := .int, params := [],
+      body := [
+        .decl "x" .int .none,
+        .for_ (.some (.decl "i" .int (.some (.intlit 0))))
+              (.some (.binop "<" (.var "i") (.intlit 5)))
+              (.some (.exprstmt (.incdec "++" "post" (.var "i"))))
+              [.assign "=" (.var "x") (.binop "+" (.var "x") (.var "i"))],
+        .dowhile (.binop ">" (.var "x") (.intlit 0))
+                 [.assign "=" (.var "x") (.binop "-" (.var "x") (.intlit 1))],
+        .ret (.some (.var "x"))
+      ]
+    }]
+  }
+  let handElab := elabProg handProg
+  if progHasStmt (fun | .for_ _ _ _ _ => true | _ => false) handElab then
+    throw (IO.userError "elab hand-built: for_ found after elaboration")
+  if progHasStmt (fun | .dowhile _ _ => true | _ => false) handElab then
+    throw (IO.userError "elab hand-built: dowhile found after elaboration")
+  IO.println "elab hand-built: no for_ or dowhile ok"
+
+  -- dowhile single-body: body with value-used post-increment declares temp exactly once
+  -- old duplication emitted bodySs twice; the temp decl inside bodySs would appear in two scopes
+  let dwTempBody : List CStmt := [
+    .dowhile (.binop "<" (.var "x") (.intlit 10))
+             [.assign "=" (.var "y") (.incdec "++" "post" (.var "x"))] ]
+  let dwTempF : CFunc := { name := "f", ret := .int, params := [⟨"x", .int⟩, ⟨"y", .int⟩], body := dwTempBody }
+  let dwTempProg : CProgram := { file := "t.c", functions := [dwTempF] }
+  let dwTempElab := elabProg dwTempProg
+  if progHasStmt (fun | .dowhile _ _ => true | _ => false) dwTempElab then
+    throw (IO.userError "elab dowhile temp: dowhile found after elaboration")
+  let dwElabBody := (dwTempElab.functions.head?.map (·.body)).getD []
+  match dwElabBody with
+  | [CStmt.whl (CExpr.intlit 1) whlBody] =>
+    let ctDecls := whlBody.filter (fun | .decl n _ _ => n.startsWith "__ct" | _ => false)
+    if ctDecls.length != 1 then
+      throw (IO.userError s!"elab dowhile temp: expected 1 __ct decl in loop body, got {ctDecls.length}")
+    IO.println "elab dowhile temp: no dowhile, temp declared exactly once ok"
+  | _ => throw (IO.userError s!"elab dowhile temp: unexpected body {repr dwElabBody}")
+
+  -- corpus programs known to contain for/do-while: elaboration eliminates them
+  -- not asserting full coreNF here: other surface constructs remain (incdec, etc.)
+  for name in (["bsearch", "accumulate", "pow2sum"] : List String) do
+    let prog ← parseGolden name
+    let elabbed := elabProg prog
+    if progHasStmt (fun | .for_ _ _ _ _ => true | _ => false) elabbed then
+      throw (IO.userError s!"elab {name}: for_ found after elaboration")
+    if progHasStmt (fun | .dowhile _ _ => true | _ => false) elabbed then
+      throw (IO.userError s!"elab {name}: dowhile found after elaboration")
+    IO.println s!"elab {name}: no for_ or dowhile ok"
+
+  -- compound assignment: each of the five ops maps to the correct binop
+  let compoundOps : List (String × String) :=
+    [("+=", "+"), ("-=", "-"), ("*=", "*"), ("/=", "/"), ("%=", "%")]
+  for (cop, expectedBop) in compoundOps do
+    let body : List CStmt := [.assign cop (.var "a") (.var "b")]
+    let f : CFunc := { name := "f", ret := .int, params := [], body := body }
+    let p : CProgram := { file := "t.c", functions := [f] }
+    let firstStmt : Option CStmt :=
+      (elabProg p).functions.head?.bind (fun f => f.body.head?)
+    match firstStmt with
+    | .some (CStmt.assign "=" _ rhs) =>
+      match rhs with
+      | CExpr.binop bop _ _ =>
+        if bop != expectedBop then
+          throw (IO.userError s!"compound {cop}: wrong binop {bop}, want {expectedBop}")
+        IO.println s!"elab compound {cop}: ok"
+      | _ => throw (IO.userError s!"compound {cop}: rhs not a binop: {repr rhs}")
+    | other => throw (IO.userError s!"compound {cop}: unexpected {repr other}")
+
+  -- corpus: no compound-op assign remains after elaboration
+  -- not asserting full coreNF: incdec and other surface constructs remain in both programs
+  let compoundOpSet : List String := ["+=", "-=", "*=", "/=", "%="]
+  for name in (["accumulate", "pow2sum"] : List String) do
+    let prog ← parseGolden name
+    let elabbed := elabProg prog
+    if progHasStmt (fun | .assign op _ _ => compoundOpSet.contains op | _ => false) elabbed then
+      throw (IO.userError s!"elab {name}: compound assign found after elaboration")
+    IO.println s!"elab {name}: no compound assign ok"
+
+  -- incdec: no incdec expression remains in hand-built program after elaboration
+  if progHasExpr (fun | .incdec _ _ _ => true | _ => false) handElab then
+    throw (IO.userError "elab hand-built: incdec found after elaboration")
+  IO.println "elab hand-built: no incdec ok"
+
+  -- incdec: expression-position pre-increment (++x)
+  -- assign "=" y (++x)  elaborates to: [x = x+1; y = x]
+  let preIncBody : List CStmt := [
+    .decl "x" .int (.some (.intlit 3)),
+    .decl "y" .int .none,
+    .assign "=" (.var "y") (.incdec "++" "pre" (.var "x")),
+    .ret (.some (.var "y")) ]
+  let preIncF : CFunc := { name := "f", ret := .int, params := [], body := preIncBody }
+  let preIncProg : CProgram := { file := "t.c", functions := [preIncF] }
+  let preIncElab := elabProg preIncProg
+  if progHasExpr (fun | .incdec _ _ _ => true | _ => false) preIncElab then
+    throw (IO.userError "elab pre-inc expr: incdec found after elaboration")
+  IO.println "elab pre-inc expr: no incdec ok"
+
+  -- incdec: expression-position post-increment (x++)
+  -- assign "=" y (x++)  elaborates to: [decl __ctN = x; x = x+1; y = __ctN]
+  let postIncBody : List CStmt := [
+    .decl "x" .int (.some (.intlit 3)),
+    .decl "y" .int .none,
+    .assign "=" (.var "y") (.incdec "++" "post" (.var "x")),
+    .ret (.some (.var "y")) ]
+  let postIncF : CFunc := { name := "f", ret := .int, params := [], body := postIncBody }
+  let postIncProg : CProgram := { file := "t.c", functions := [postIncF] }
+  let postIncElab := elabProg postIncProg
+  if progHasExpr (fun | .incdec _ _ _ => true | _ => false) postIncElab then
+    throw (IO.userError "elab post-inc expr: incdec found after elaboration")
+  if !progHasStmt (fun | .decl n _ (.some _) => n.startsWith "__ct" | _ => false) postIncElab then
+    throw (IO.userError "elab post-inc expr: no __ct temp decl found")
+  IO.println "elab post-inc expr: no incdec, temp decl present ok"
+
+  -- incdec: expression-position pre-decrement (--x)
+  -- assign "=" y (--x)  elaborates to: [x = x-1; y = x]
+  let preDecBody : List CStmt := [
+    .decl "x" .int (.some (.intlit 3)),
+    .decl "y" .int .none,
+    .assign "=" (.var "y") (.incdec "--" "pre" (.var "x")),
+    .ret (.some (.var "y")) ]
+  let preDecF : CFunc := { name := "f", ret := .int, params := [], body := preDecBody }
+  let preDecProg : CProgram := { file := "t.c", functions := [preDecF] }
+  let preDecElab := elabProg preDecProg
+  if progHasExpr (fun | .incdec _ _ _ => true | _ => false) preDecElab then
+    throw (IO.userError "elab pre-dec expr: incdec found after elaboration")
+  IO.println "elab pre-dec expr: no incdec ok"
+
+  -- incdec: expression-position post-decrement (x--)
+  -- assign "=" y (x--)  elaborates to: [decl __ctN = x; x = x-1; y = __ctN]
+  let postDecBody : List CStmt := [
+    .decl "x" .int (.some (.intlit 3)),
+    .decl "y" .int .none,
+    .assign "=" (.var "y") (.incdec "--" "post" (.var "x")),
+    .ret (.some (.var "y")) ]
+  let postDecF : CFunc := { name := "f", ret := .int, params := [], body := postDecBody }
+  let postDecProg : CProgram := { file := "t.c", functions := [postDecF] }
+  let postDecElab := elabProg postDecProg
+  if progHasExpr (fun | .incdec _ _ _ => true | _ => false) postDecElab then
+    throw (IO.userError "elab post-dec expr: incdec found after elaboration")
+  if !progHasStmt (fun | .decl n _ (.some _) => n.startsWith "__ct" | _ => false) postDecElab then
+    throw (IO.userError "elab post-dec expr: no __ct temp decl found")
+  IO.println "elab post-dec expr: no incdec, temp decl present ok"
+
+  -- corpus: pow2sum uses n-- (statement-position post-decrement); none should remain after elab
+  let pow2sumProg ← parseGolden "pow2sum"
+  let pow2sumElab := elabProg pow2sumProg
+  if progHasExpr (fun | .incdec _ _ _ => true | _ => false) pow2sumElab then
+    throw (IO.userError "elab pow2sum: incdec found after elaboration")
+  IO.println "elab pow2sum: no incdec ok"
+
+  -- elab: while with side-effecting condition (i++ < n) is restructured
+  -- expected form: while(1) { condPre; if cond' then () else break }
+  let whlSEBody : List CStmt := [
+    .decl "i" .int (.some (.intlit 0)),
+    .decl "n" .int (.some (.intlit 5)),
+    .whl (.binop "<" (.incdec "++" "post" (.var "i")) (.var "n")) [],
+    .ret (.some (.var "i")) ]
+  let whlSEF : CFunc := { name := "f", ret := .int, params := [], body := whlSEBody }
+  let whlSEProg : CProgram := { file := "t.c", functions := [whlSEF] }
+  let whlSEElab := elabProg whlSEProg
+  if progHasExpr (fun | .incdec _ _ _ => true | _ => false) whlSEElab then
+    throw (IO.userError "elab whl side-eff: incdec found after elaboration")
+  if !progHasStmt (fun | .brk => true | _ => false) whlSEElab then
+    throw (IO.userError "elab whl side-eff: no brk found in restructured loop")
+  IO.println "elab whl side-eff cond: no incdec, brk present ok"
+
+  -- elab: if with side-effecting condition (x++ > 0) elaborates condPre before ite
+  let ifSEBody : List CStmt := [
+    .decl "x" .int (.some (.intlit 5)),
+    .ite (.binop ">" (.incdec "++" "post" (.var "x")) (.intlit 0))
+         [.ret (.some (.intlit 1))]
+         (.some [.ret (.some (.intlit 0))]),
+    .ret (.some (.intlit 0)) ]
+  let ifSEF : CFunc := { name := "f", ret := .int, params := [], body := ifSEBody }
+  let ifSEProg : CProgram := { file := "t.c", functions := [ifSEF] }
+  let ifSEElab := elabProg ifSEProg
+  if progHasExpr (fun | .incdec _ _ _ => true | _ => false) ifSEElab then
+    throw (IO.userError "elab if side-eff: incdec found after elaboration")
+  IO.println "elab if side-eff cond: no incdec ok"
+
+  -- elab: pure while condition is preserved exactly (no spurious restructuring)
+  let pureWBody : List CStmt := [
+    .decl "x" .int (.some (.intlit 0)),
+    .whl (.binop "<" (.var "x") (.intlit 5))
+         [.assign "=" (.var "x") (.binop "+" (.var "x") (.intlit 1))],
+    .ret (.some (.var "x")) ]
+  let pureWF : CFunc := { name := "f", ret := .int, params := [], body := pureWBody }
+  let pureWProg : CProgram := { file := "t.c", functions := [pureWF] }
+  let pureWElab := elabProg pureWProg
+  if !progHasStmt (fun | .whl (.binop "<" (.var "x") (.intlit 5)) _ => true | _ => false) pureWElab then
+    throw (IO.userError "elab pure whl: pure condition was not preserved")
+  if progHasStmt (fun | .whl (.intlit 1) _ => true | _ => false) pureWElab then
+    throw (IO.userError "elab pure whl: pure condition was spuriously restructured")
+  IO.println "elab pure whl: pure condition unchanged ok"
+
+  -- ternary structure: y = (a < b ? a : b) lowers to decl+ite with both arms assigning temp
+  let ternCond : CExpr := .binop "<" (.var "a") (.var "b")
+  let ternBodySrc : List CStmt := [.assign "=" (.var "y") (.ternary ternCond (.var "a") (.var "b"))]
+  let ternFuncSrc : CFunc := { name := "f", ret := .int, params := [], body := ternBodySrc }
+  let ternProgSrc : CProgram := { file := "t.c", functions := [ternFuncSrc] }
+  let ternElab := elabProg ternProgSrc
+  if progHasExpr (fun | .ternary _ _ _ => true | _ => false) ternElab then
+    throw (IO.userError "elab ternary structure: ternary found after elaboration")
+  let ternElabBody := (ternElab.functions.head?.map (·.body)).getD []
+  match ternElabBody with
+  | [CStmt.decl r .int .none, CStmt.ite _ thn (.some els), CStmt.assign "=" (CExpr.var "y") (CExpr.var rRef)] =>
+    if rRef != r then
+      throw (IO.userError "elab ternary structure: final assign does not use temp")
+    if !thn.any (fun | .assign "=" (.var n) _ => n == r | _ => false) then
+      throw (IO.userError "elab ternary structure: then-arm does not assign temp")
+    if !els.any (fun | .assign "=" (.var n) _ => n == r | _ => false) then
+      throw (IO.userError "elab ternary structure: else-arm does not assign temp")
+  | _ => throw (IO.userError s!"elab ternary structure: unexpected body {repr ternElabBody}")
+  IO.println "elab ternary structure: decl+ite with both arms assigning temp ok"
+
+  -- ternary short-circuit: y = (c ? x++ : z++) must not run both increments
+  -- x++ prelude must be inside the then-arm; z++ prelude must be inside the else-arm
+  let xInc : CExpr := .incdec "++" "post" (.var "x")
+  let zInc : CExpr := .incdec "++" "post" (.var "z")
+  let scBodySrc : List CStmt := [.assign "=" (.var "y") (.ternary (.var "c") xInc zInc)]
+  let scFuncSrc : CFunc := { name := "f", ret := .int, params := [], body := scBodySrc }
+  let scProgSrc : CProgram := { file := "t.c", functions := [scFuncSrc] }
+  let scElab := elabProg scProgSrc
+  if progHasExpr (fun | .ternary _ _ _ => true | _ => false) scElab then
+    throw (IO.userError "elab ternary sc: ternary found after elaboration")
+  let scElabBody := (scElab.functions.head?.map (·.body)).getD []
+  match scElabBody with
+  | [CStmt.decl _ .int .none, CStmt.ite _ thn (.some els), CStmt.assign "=" (CExpr.var "y") _] =>
+    if !thn.any (fun | .assign "=" (.var "x") _ => true | _ => false) then
+      throw (IO.userError "elab ternary sc: x increment not in then-arm")
+    if thn.any (fun | .assign "=" (.var "z") _ => true | _ => false) then
+      throw (IO.userError "elab ternary sc: z increment leaked into then-arm")
+    if !els.any (fun | .assign "=" (.var "z") _ => true | _ => false) then
+      throw (IO.userError "elab ternary sc: z increment not in else-arm")
+    if els.any (fun | .assign "=" (.var "x") _ => true | _ => false) then
+      throw (IO.userError "elab ternary sc: x increment leaked into else-arm")
+  | _ => throw (IO.userError s!"elab ternary sc: unexpected body {repr scElabBody}")
+  IO.println "elab ternary sc: branch preludes inside arms only ok"
+
+  -- comma: y = (a, b) lowers to no comma; y assigned from b
+  let commaBodySrc : List CStmt := [.assign "=" (.var "y") (.comma (.var "a") (.var "b"))]
+  let commaFuncSrc : CFunc := { name := "f", ret := .int, params := [], body := commaBodySrc }
+  let commaProgSrc : CProgram := { file := "t.c", functions := [commaFuncSrc] }
+  let commaElab := elabProg commaProgSrc
+  if progHasExpr (fun | .comma _ _ => true | _ => false) commaElab then
+    throw (IO.userError "elab comma: comma found after elaboration")
+  let commaElabBody := (commaElab.functions.head?.map (·.body)).getD []
+  match commaElabBody with
+  | [CStmt.assign "=" (CExpr.var "y") (CExpr.var "b")] => pure ()
+  | _ => throw (IO.userError s!"elab comma: unexpected body {repr commaElabBody}")
+  IO.println "elab comma: no comma, y assigned from b ok"
+
+  -- comma ordering: y = (x++, x) - x increment must precede y assignment
+  let commaOrdExpr : CExpr := .comma (.incdec "++" "post" (.var "x")) (.var "x")
+  let commaOrdBodySrc : List CStmt := [.assign "=" (.var "y") commaOrdExpr]
+  let commaOrdFuncSrc : CFunc := { name := "f", ret := .int, params := [], body := commaOrdBodySrc }
+  let commaOrdProgSrc : CProgram := { file := "t.c", functions := [commaOrdFuncSrc] }
+  let commaOrdElab := elabProg commaOrdProgSrc
+  let commaOrdBody := (commaOrdElab.functions.head?.map (·.body)).getD []
+  match commaOrdBody with
+  | [_, CStmt.assign "=" (CExpr.var "x") _, CStmt.assign "=" (CExpr.var "y") _] => pure ()
+  | _ => throw (IO.userError s!"elab comma ordering: unexpected body {repr commaOrdBody}")
+  IO.println "elab comma ordering: x increment precedes y assignment ok"
+
+  -- corpus: min3 uses nested ternary, comma, and expression-position assign; all eliminated after elab
+  let min3Src ← parseGolden "min3"
+  let min3ElabProg := elabProg min3Src
+  if progHasExpr (fun | .ternary _ _ _ => true | _ => false) min3ElabProg then
+    throw (IO.userError "elab min3: ternary found after elaboration")
+  if progHasExpr (fun | .comma _ _ => true | _ => false) min3ElabProg then
+    throw (IO.userError "elab min3: comma found after elaboration")
+  if progHasExpr (fun | .assign _ _ _ => true | _ => false) min3ElabProg then
+    throw (IO.userError "elab min3: CExpr.assign found after elaboration")
+  if !coreNF min3ElabProg then
+    throw (IO.userError "elab min3: not in coreNF after elaboration")
+  IO.println "elab min3: no ternary, no comma, no CExpr.assign; coreNF ok"
+
+  -- switch: break-terminated single-value cases lower to no switch, no brk
+  let swBreakBody : List CStmt := [
+    .decl "y" .int .none,
+    .switch (.var "x") [
+      .mk (.explicit [1]) [.assign "=" (.var "y") (.intlit 10), .brk],
+      .mk (.explicit [2]) [.assign "=" (.var "y") (.intlit 20), .brk],
+      .mk .dflt           [.assign "=" (.var "y") (.intlit 0),  .brk]
+    ],
+    .ret (.some (.var "y")) ]
+  let swBreakF : CFunc := { name := "f", ret := .int, params := [⟨"x", .int⟩], body := swBreakBody }
+  let swBreakProg : CProgram := { file := "t.c", functions := [swBreakF] }
+  let swBreakElab := elabProg swBreakProg
+  if progHasStmt (fun | .switch _ _ => true | _ => false) swBreakElab then
+    throw (IO.userError "elab switch break: switch found after elaboration")
+  if progHasStmt (fun | .brk => true | _ => false) swBreakElab then
+    throw (IO.userError "elab switch break: brk found after elaboration")
+  IO.println "elab switch break-terminated: no switch, no brk ok"
+
+  -- switch: multi-value case [1,2,3] produces || chain in the if condition
+  let swMultiBody : List CStmt := [
+    .decl "y" .int .none,
+    .switch (.var "x") [
+      .mk (.explicit [1, 2, 3]) [.assign "=" (.var "y") (.intlit 1), .brk],
+      .mk .dflt                 [.assign "=" (.var "y") (.intlit 0), .brk]
+    ],
+    .ret (.some (.var "y")) ]
+  let swMultiF : CFunc := { name := "f", ret := .int, params := [⟨"x", .int⟩], body := swMultiBody }
+  let swMultiProg : CProgram := { file := "t.c", functions := [swMultiF] }
+  let swMultiElab := elabProg swMultiProg
+  if progHasStmt (fun | .switch _ _ => true | _ => false) swMultiElab then
+    throw (IO.userError "elab switch multi: switch found after elaboration")
+  if !progHasExpr (fun | .binop "||" _ _ => true | _ => false) swMultiElab then
+    throw (IO.userError "elab switch multi: no || in elaborated program")
+  IO.println "elab switch multi-value: no switch, || chain present ok"
+
+  -- switch: fall-through (no trailing brk in first case) rejected by elabCheck
+  let swFallBody : List CStmt := [
+    .switch (.var "x") [
+      .mk (.explicit [1]) [.assign "=" (.var "y") (.intlit 10)],
+      .mk (.explicit [2]) [.assign "=" (.var "y") (.intlit 20), .brk]
+    ] ]
+  let swFallF : CFunc := { name := "f", ret := .int, params := [⟨"x", .int⟩, ⟨"y", .int⟩], body := swFallBody }
+  let swFallProg : CProgram := { file := "t.c", functions := [swFallF] }
+  match elabCheck swFallProg with
+  | .error _ => IO.println "elab switch fall-through: elabCheck rejects ok"
+  | .ok _    => throw (IO.userError "elab switch fall-through: elabCheck should have rejected")
+
+  -- switch: nested free break (brk inside inner ite, targets switch) rejected by elabCheck
+  let swNestBody : List CStmt := [
+    .switch (.var "x") [
+      .mk (.explicit [1]) [
+        .ite (.binop ">" (.var "x") (.intlit 0)) [.brk] .none,
+        .assign "=" (.var "y") (.intlit 10),
+        .brk
+      ]
+    ] ]
+  let swNestF : CFunc := { name := "f", ret := .int, params := [⟨"x", .int⟩, ⟨"y", .int⟩], body := swNestBody }
+  let swNestProg : CProgram := { file := "t.c", functions := [swNestF] }
+  match elabCheck swNestProg with
+  | .error _ => IO.println "elab switch nested-break: elabCheck rejects ok"
+  | .ok _    => throw (IO.userError "elab switch nested-break: elabCheck should have rejected")
+
+  -- corpus: weekday switch lowers fully; no switch or brk after elaboration
+  let weekdaySrc ← parseGolden "weekday"
+  let weekdayElab := elabProg weekdaySrc
+  if progHasStmt (fun | .switch _ _ => true | _ => false) weekdayElab then
+    throw (IO.userError "elab weekday: switch found after elaboration")
+  if progHasStmt (fun | .brk => true | _ => false) weekdayElab then
+    throw (IO.userError "elab weekday: brk found after elaboration")
+  IO.println "elab weekday: no switch, no brk ok"
+
+  -- expr-assign: y = (x = 5) lowers to [x = 5; y = x]; residual is lvalue x, not rhs 5
+  let ea1Body : List CStmt := [.assign "=" (.var "y") (.assign "=" (.var "x") (.intlit 5))]
+  let ea1F : CFunc := { name := "f", ret := .int, params := [⟨"x", .int⟩, ⟨"y", .int⟩], body := ea1Body }
+  let ea1Prog : CProgram := { file := "t.c", functions := [ea1F] }
+  let ea1Elab := elabProg ea1Prog
+  if progHasExpr (fun | .assign _ _ _ => true | _ => false) ea1Elab then
+    throw (IO.userError "elab expr-assign simple: CExpr.assign found after elaboration")
+  let ea1Body' := (ea1Elab.functions.head?.map (·.body)).getD []
+  match ea1Body' with
+  | [CStmt.assign "=" (CExpr.var "x") (CExpr.intlit 5),
+     CStmt.assign "=" (CExpr.var "y") (CExpr.var "x")] =>
+    IO.println "elab expr-assign simple: x=5 then y=x ok"
+  | _ => throw (IO.userError s!"elab expr-assign simple: unexpected body {repr ea1Body'}")
+
+  -- expr-assign: y = (x = g()) call appears once; y gets lvalue x, not re-evaluated call
+  let ea2Body : List CStmt := [.assign "=" (.var "y") (.assign "=" (.var "x") (.call "g" []))]
+  let ea2F : CFunc := { name := "h", ret := .int, params := [⟨"x", .int⟩, ⟨"y", .int⟩], body := ea2Body }
+  let ea2Prog : CProgram := { file := "t.c", functions := [ea2F] }
+  let ea2Elab := elabProg ea2Prog
+  if progHasExpr (fun | .assign _ _ _ => true | _ => false) ea2Elab then
+    throw (IO.userError "elab expr-assign call: CExpr.assign found after elaboration")
+  let ea2Body' := (ea2Elab.functions.head?.map (·.body)).getD []
+  match ea2Body' with
+  | [CStmt.assign "=" (CExpr.var "x") (CExpr.call "g" []),
+     CStmt.assign "=" (CExpr.var "y") (CExpr.var "x")] =>
+    IO.println "elab expr-assign call: call once, y from lvalue x ok"
+  | _ => throw (IO.userError s!"elab expr-assign call: unexpected body {repr ea2Body'}")
+
+  -- expr-assign compound: y = (x += 2) lowers to [x = x+2; y = x]
+  let ea3Body : List CStmt := [.assign "=" (.var "y") (.assign "+=" (.var "x") (.intlit 2))]
+  let ea3F : CFunc := { name := "f", ret := .int, params := [⟨"x", .int⟩, ⟨"y", .int⟩], body := ea3Body }
+  let ea3Prog : CProgram := { file := "t.c", functions := [ea3F] }
+  let ea3Elab := elabProg ea3Prog
+  if progHasExpr (fun | .assign _ _ _ => true | _ => false) ea3Elab then
+    throw (IO.userError "elab expr-assign compound: CExpr.assign found after elaboration")
+  let ea3Body' := (ea3Elab.functions.head?.map (·.body)).getD []
+  match ea3Body' with
+  | [CStmt.assign "=" (CExpr.var "x") (CExpr.binop "+" (CExpr.var "x") (CExpr.intlit 2)),
+     CStmt.assign "=" (CExpr.var "y") (CExpr.var "x")] =>
+    IO.println "elab expr-assign compound: x=x+2 then y=x ok"
+  | _ => throw (IO.userError s!"elab expr-assign compound: unexpected body {repr ea3Body'}")
+
+  -- gate: all eleven corpus programs must be in coreNF and pass elabCheck after elaboration
+  for name in names do
+    let src ← parseGolden name
+    let elaborated := elabProg src
+    if !coreNF elaborated then
+      let hasAssign  := progHasExpr (fun | .assign _ _ _ => true | _ => false) elaborated
+      let hasIncdec  := progHasExpr (fun | .incdec _ _ _ => true | _ => false) elaborated
+      let hasTernary := progHasExpr (fun | .ternary _ _ _ => true | _ => false) elaborated
+      let hasComma   := progHasExpr (fun | .comma _ _ => true | _ => false) elaborated
+      let hasFor_    := progHasStmt (fun | .for_ _ _ _ _ => true | _ => false) elaborated
+      let hasDow     := progHasStmt (fun | .dowhile _ _ => true | _ => false) elaborated
+      let hasSw      := progHasStmt (fun | .switch _ _ => true | _ => false) elaborated
+      throw (IO.userError s!"coreNF gate: {name} not core: assign={hasAssign} incdec={hasIncdec} ternary={hasTernary} comma={hasComma} for={hasFor_} dowhile={hasDow} switch={hasSw}")
+    match elabCheck src with
+    | .error e => throw (IO.userError s!"elabCheck gate: {name}: {e}")
+    | .ok _    => pure ()
+    IO.println s!"coreNF gate: {name}: elaborated coreNF=true ok"
+  IO.println "coreNF gate: all eleven programs in core form, elabCheck ok"
 
   IO.println "all tests passed"
