@@ -586,7 +586,7 @@ def main : IO Unit := do
     IO.println "elab expr-assign simple: x=5 then y=x ok"
   | _ => throw (IO.userError s!"elab expr-assign simple: unexpected body {repr ea1Body'}")
 
-  -- expr-assign: y = (x = g()) call appears once; y gets lvalue x, not re-evaluated call
+  -- expr-assign: y = (x = g()) — g() lifted to __ctN; x from temp; y from lvalue x
   let ea2Body : List CStmt := [.assign "=" (.var "y") (.assign "=" (.var "x") (.call "g" []))]
   let ea2F : CFunc := { name := "h", ret := .int, params := [⟨"x", .int⟩, ⟨"y", .int⟩], body := ea2Body }
   let ea2Prog : CProgram := { file := "t.c", functions := [ea2F] }
@@ -595,9 +595,10 @@ def main : IO Unit := do
     throw (IO.userError "elab expr-assign call: CExpr.assign found after elaboration")
   let ea2Body' := (ea2Elab.functions.head?.map (·.body)).getD []
   match ea2Body' with
-  | [CStmt.assign "=" (CExpr.var "x") (CExpr.call "g" []),
+  | [CStmt.decl _ .int (.some (CExpr.call "g" [])),
+     CStmt.assign "=" (CExpr.var "x") _,
      CStmt.assign "=" (CExpr.var "y") (CExpr.var "x")] =>
-    IO.println "elab expr-assign call: call once, y from lvalue x ok"
+    IO.println "elab expr-assign call: g() lifted to temp, x from temp, y from lvalue x ok"
   | _ => throw (IO.userError s!"elab expr-assign call: unexpected body {repr ea2Body'}")
 
   -- expr-assign compound: y = (x += 2) lowers to [x = x+2; y = x]
@@ -632,5 +633,120 @@ def main : IO Unit := do
     | .ok _    => pure ()
     IO.println s!"coreNF gate: {name}: elaborated coreNF=true ok"
   IO.println "coreNF gate: all eleven programs in core form, elabCheck ok"
+
+  -- ── Guarantee 1: call lifting ─────────────────────────────────────────
+
+  -- call lift nested: y = f(x)+1 → decl __ctN = f(x); y = __ctN + 1
+  let clProg1 : CProgram := {
+    file := "t.c", functions := [
+      { name := "f", ret := .int, params := [⟨"a", .int⟩],
+        body := [.ret (.some (.var "a"))] },
+      { name := "g", ret := .int, params := [⟨"x", .int⟩, ⟨"y", .int⟩],
+        body := [.assign "=" (.var "y") (.binop "+" (.call "f" [.var "x"]) (.intlit 1)),
+                 .ret (.some (.var "y"))] }] }
+  let clElab1 := elabProg clProg1
+  let clGBody1 := ((clElab1.functions.find? (·.name == "g")).map (·.body)).getD []
+  match clGBody1 with
+  | [CStmt.decl t .int (.some (CExpr.call "f" [CExpr.var "x"])),
+     CStmt.assign "=" (CExpr.var "y") (CExpr.binop "+" (CExpr.var t') (CExpr.intlit 1)),
+     CStmt.ret _] =>
+    if t != t' then
+      throw (IO.userError s!"elab call lift nested: temp mismatch: decl {t} but binop uses {t'}")
+    IO.println "elab call lift nested: y=f(x)+1 → decl __ctN=f(x); y=__ctN+1 ok"
+  | _ => throw (IO.userError s!"elab call lift nested: unexpected body {repr clGBody1}")
+
+  -- call-in-arg: y = f(g(x)) — inner g(x) lifted to temp; outer f stays in call-position
+  let clProg2 : CProgram := {
+    file := "t.c", functions := [
+      { name := "g2", ret := .int, params := [⟨"a", .int⟩],
+        body := [.ret (.some (.var "a"))] },
+      { name := "f2", ret := .int, params := [⟨"a", .int⟩],
+        body := [.ret (.some (.var "a"))] },
+      { name := "h2", ret := .int, params := [⟨"x", .int⟩, ⟨"y", .int⟩],
+        body := [.assign "=" (.var "y") (.call "f2" [.call "g2" [.var "x"]]),
+                 .ret (.some (.var "y"))] }] }
+  let clElab2 := elabProg clProg2
+  let clHBody2 := ((clElab2.functions.find? (·.name == "h2")).map (·.body)).getD []
+  match clHBody2 with
+  | [CStmt.decl t .int (.some (CExpr.call "g2" [CExpr.var "x"])),
+     CStmt.assign "=" (CExpr.var "y") (CExpr.call "f2" [CExpr.var t']),
+     CStmt.ret _] =>
+    if t != t' then
+      throw (IO.userError s!"elab call-in-arg: temp mismatch: decl {t} but call-arg uses {t'}")
+    IO.println "elab call-in-arg: y=f(g(x)) → decl __ctN=g(x); y=f(__ctN) ok"
+  | _ => throw (IO.userError s!"elab call-in-arg: unexpected body {repr clHBody2}")
+
+  -- call-position preserved: p = twice(p) stays unchanged in elaborated pow2sum
+  let pow2SrcCP ← parseGolden "pow2sum"
+  let pow2ElabCP := elabProg pow2SrcCP
+  if !progHasStmt (fun | .assign "=" _ (CExpr.call "twice" _) => true | _ => false) pow2ElabCP then
+    throw (IO.userError "elab call-pos preserved: p=twice(p) not found after elaboration")
+  if progHasStmt (fun | .decl _ .int (.some (.call "twice" _)) => true | _ => false) pow2ElabCP then
+    throw (IO.userError "elab call-pos preserved: unexpected temp decl introduced for twice()")
+  IO.println "elab call-pos preserved: p=twice(p) unchanged in call-position ok"
+
+  -- call in return: return f(x) lifts call to temp then returns temp
+  let retCallProg : CProgram := {
+    file := "t.c", functions := [
+      { name := "fRet", ret := .int, params := [⟨"a", .int⟩],
+        body := [.ret (.some (.var "a"))] },
+      { name := "gRet", ret := .int, params := [⟨"x", .int⟩],
+        body := [.ret (.some (.call "fRet" [.var "x"]))] }] }
+  let retCallElab := elabProg retCallProg
+  let retCallGBody := ((retCallElab.functions.find? (·.name == "gRet")).map (·.body)).getD []
+  match retCallGBody with
+  | [CStmt.decl t .int (.some (CExpr.call "fRet" [CExpr.var "x"])),
+     CStmt.ret (.some (CExpr.var t'))] =>
+    if t != t' then
+      throw (IO.userError s!"elab call ret: temp mismatch: decl {t} but ret uses {t'}")
+    IO.println "elab call ret: return f(x) → decl __ctN=f(x); return __ctN ok"
+  | _ => throw (IO.userError s!"elab call ret: unexpected body {repr retCallGBody}")
+
+  -- ── Guarantee 2: coreNF matches semantics contract ────────────────────
+
+  -- coreNF: call nested in binop is NOT core; same program after elaboration IS core
+  let coreNFTestProg : CProgram := {
+    file := "t.c", functions := [
+      { name := "fCNF", ret := .int, params := [⟨"a", .int⟩],
+        body := [.ret (.some (.var "a"))] },
+      { name := "gCNF", ret := .int, params := [⟨"x", .int⟩, ⟨"y", .int⟩],
+        body := [.assign "=" (.var "y") (.binop "+" (.call "fCNF" [.var "x"]) (.intlit 1)),
+                 .ret (.some (.var "y"))] }] }
+  if coreNF coreNFTestProg then
+    throw (IO.userError "coreNF pre-elab: expected non-core (call nested in binop)")
+  if !coreNF (elabProg coreNFTestProg) then
+    throw (IO.userError "coreNF post-elab: expected core after elaboration")
+  IO.println "coreNF: call-in-binop not core before elab; core after elab ok"
+
+  -- validate elab: all eleven elaborated programs pass well-formedness check
+  for name in names do
+    let src ← parseGolden name
+    let elaborated := elabProg src
+    match validate elaborated with
+    | .ok _  => IO.println s!"validate elab {name}: ok"
+    | .error e => throw (IO.userError s!"validate elab {name}: {repr e}")
+  IO.println "validate elab: all eleven elaborated programs well-formed ok"
+
+  -- ── Guarantee 3: no shadowing ─────────────────────────────────────────
+
+  -- redeclaration: two declarations of x in the same function body
+  let redecl1Prog : CProgram := {
+    file := "t.c", functions := [{
+      name := "f", ret := .int, params := [],
+      body := [.decl "x" .int .none, .decl "x" .int .none, .ret (.some (.intlit 0))] }] }
+  match validate redecl1Prog with
+  | .error (.Redeclaration "x" "f") => IO.println "neg redeclaration body: ok"
+  | .ok _    => throw (IO.userError "neg redeclaration body: expected Redeclaration, got ok")
+  | .error e => throw (IO.userError s!"neg redeclaration body: wrong error: {repr e}")
+
+  -- redeclaration: parameter x redeclared in the body
+  let redecl2Prog : CProgram := {
+    file := "t.c", functions := [{
+      name := "f", ret := .int, params := [⟨"x", .int⟩],
+      body := [.decl "x" .int .none, .ret (.some (.var "x"))] }] }
+  match validate redecl2Prog with
+  | .error (.Redeclaration "x" "f") => IO.println "neg redeclaration param: ok"
+  | .ok _    => throw (IO.userError "neg redeclaration param: expected Redeclaration, got ok")
+  | .error e => throw (IO.userError s!"neg redeclaration param: wrong error: {repr e}")
 
   IO.println "all tests passed"

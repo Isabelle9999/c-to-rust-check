@@ -8,6 +8,7 @@ inductive ValidationError where
   | UnknownFunction   (callee caller : String)
   | ArityMismatch     (callee : String) (expected got : Nat)
   | UnboundVar        (name fn : String)
+  | Redeclaration     (name fn : String)
   deriving Repr
 
 -- array params in entry position: the runner layer defines the passing convention
@@ -33,16 +34,22 @@ private def coreNFExpr : CExpr → Bool
   | .binop _ l r => coreNFExpr l && coreNFExpr r
   | .unop _ e    => coreNFExpr e
   | .index b i   => coreNFExpr b && coreNFExpr i
-  | .call _ args => args.attach.all (fun ⟨a, _⟩ => coreNFExpr a)
+  | .call _ _    => false
   | .assign _ _ _  => false
   | .incdec _ _ _  => false
   | .ternary _ _ _ => false
   | .comma _ _     => false
 termination_by e => sizeOf e
 
+-- true iff e is a call whose every argument is a core expression
+private def isCallWithCoreArgs : CExpr → Bool
+  | .call _ args => args.attach.all (fun ⟨a, _⟩ => coreNFExpr a)
+  | _            => false
+
 private def coreNFStmt : CStmt → Bool
-  | .decl _ _ init => init.all coreNFExpr
-  | .assign _ l r  => coreNFExpr l && coreNFExpr r
+  | .decl _ _ init => init.all (fun e => coreNFExpr e || isCallWithCoreArgs e)
+  | .assign "=" l r => coreNFExpr l && (coreNFExpr r || isCallWithCoreArgs r)
+  | .assign _ _ _   => false
   | .ite e thn els =>
       coreNFExpr e &&
       thn.attach.all (fun ⟨s, _⟩ => coreNFStmt s) &&
@@ -52,7 +59,7 @@ private def coreNFStmt : CStmt → Bool
   | .whl e body    => coreNFExpr e && body.attach.all (fun ⟨s, _⟩ => coreNFStmt s)
   | .ret v         => v.all coreNFExpr
   | .brk           => true
-  | .exprstmt e    => coreNFExpr e
+  | .exprstmt e    => coreNFExpr e || isCallWithCoreArgs e
   | .dowhile _ _   => false
   | .for_ _ _ _ _  => false
   | .switch _ _    => false
@@ -170,8 +177,13 @@ decreasing_by
 -- flow-insensitive name check: scope is params + all decls; ordering not enforced
 private def validateFunc (funs : Std.HashMap String CFunc)
     (f : CFunc) : Except ValidationError Unit :=
-  let scope := f.params.map (·.name) ++ f.body.flatMap declaredNames
-  f.body.forM (checkStmt funs scope f.name)
+  let paramNames := f.params.map (·.name)
+  let bodyDecls  := f.body.flatMap declaredNames
+  let allNames   := paramNames ++ bodyDecls
+  match allNames.find? (fun n => (allNames.filter (· == n)).length > 1) with
+  | .some dup => .error (.Redeclaration dup f.name)
+  | .none     =>
+    f.body.forM (checkStmt funs allNames f.name)
 
 -- validate: resolution and well-formedness check; surface constructs allowed
 def validate (prog : CProgram) : Except ValidationError ValidatedProgram := do
