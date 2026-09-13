@@ -654,3 +654,34 @@ is good engineering practice, whether a stronger practitioner would do it
 differently, and whether a better or more standard approach exists (with
 evidence). The reflection precedes the prompt; its conclusions shape the
 prompt. This is a check on the planner, not on the executor.
+
+## M3 corrections (pre-M3 read against M1.5/M2 lessons)
+
+- M4's runner, differential harness, and CI are merged into M3: M3's exit
+  checks require the runner. M5-M9 keep their numbers.
+- Continuation shape: StmtCont becomes a Clight-style continuation type
+  (Kstop | Kseq stmts k | Kloop cond body k | Kcall frame k) so break
+  unwinds to the enclosing loop and return to the enclosing call. Core form
+  contains brk (from effectful-condition restructuring), so a flat statement
+  list is insufficient.
+- Call position: calls are statements (Clight). Core form permits a call only
+  as the entire rhs of an assign or decl initializer, or as an exprstmt. The
+  elaborator lifts nested calls to temporaries; coreNF rejects calls in any
+  other position and requires assign op "=". evalExpr therefore never
+  evaluates a call; its .call branch returns a structured trap that is
+  unreachable for coreNF programs.
+- Shadowing: the validator rejects duplicate declarations within a function
+  (parameters and decls unique), making the flat name-keyed Env sound. This
+  completes the scope item deferred from the foundation review.
+- Uninitialized reads: a declaration without initializer binds the name as
+  declared-but-unassigned; reading it traps (uninitRead), stricter than
+  native, which reads indeterminate memory. Documented as a deviation.
+- Logical && and || short-circuit in evalExpr so an unevaluated operand
+  cannot trap (0 && (1/0) does not trap in C).
+- Mixed-type binops follow C11 usual arithmetic conversions (6.3.1.8):
+  int8 promotes to int32; int32 with int64 -> int64; int32 with uint32 ->
+  uint32. Comparison and logical results are int32 0/1.
+- The Lean-side differential gate is validated against an injected bug
+  before it gates anything, as the elaborator gate was.
+- Every transition family lands Step, step?, and its step_iff proof in a
+  single prompt; proofs are never deferred against a moving definition.
