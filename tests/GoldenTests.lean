@@ -127,19 +127,19 @@ def main : IO Unit := do
   IO.println "pow2sum: field checks ok"
   IO.println "all 11 goldens passed"
 
-  -- coreNF: six core programs must classify true
+  -- input classification: six core programs must classify true
   for name in (["abs_i", "clamp01", "fact", "gcd", "max2", "sum_array"] : List String) do
     let prog ← parseGolden name
     if !coreNF prog then
       throw (IO.userError s!"coreNF: expected true for core program {name}")
-    IO.println s!"{name}: coreNF=true ok"
+    IO.println s!"{name}: input coreNF=true (core) ok"
 
-  -- coreNF: five surface programs must classify false
+  -- input classification: five surface programs must classify false
   for name in (["accumulate", "bsearch", "min3", "pow2sum", "weekday"] : List String) do
     let prog ← parseGolden name
     if coreNF prog then
       throw (IO.userError s!"coreNF: expected false for surface program {name}")
-    IO.println s!"{name}: coreNF=false ok"
+    IO.println s!"{name}: input coreNF=false (surface) ok"
 
   -- validate: all eleven goldens must pass well-formedness check
   for name in names do
@@ -242,6 +242,25 @@ def main : IO Unit := do
   if progHasStmt (fun | .dowhile _ _ => true | _ => false) handElab then
     throw (IO.userError "elab hand-built: dowhile found after elaboration")
   IO.println "elab hand-built: no for_ or dowhile ok"
+
+  -- dowhile single-body: body with value-used post-increment declares temp exactly once
+  -- old duplication emitted bodySs twice; the temp decl inside bodySs would appear in two scopes
+  let dwTempBody : List CStmt := [
+    .dowhile (.binop "<" (.var "x") (.intlit 10))
+             [.assign "=" (.var "y") (.incdec "++" "post" (.var "x"))] ]
+  let dwTempF : CFunc := { name := "f", ret := .int, params := [⟨"x", .int⟩, ⟨"y", .int⟩], body := dwTempBody }
+  let dwTempProg : CProgram := { file := "t.c", functions := [dwTempF] }
+  let dwTempElab := elabProg dwTempProg
+  if progHasStmt (fun | .dowhile _ _ => true | _ => false) dwTempElab then
+    throw (IO.userError "elab dowhile temp: dowhile found after elaboration")
+  let dwElabBody := (dwTempElab.functions.head?.map (·.body)).getD []
+  match dwElabBody with
+  | [CStmt.whl (CExpr.intlit 1) whlBody] =>
+    let ctDecls := whlBody.filter (fun | .decl n _ _ => n.startsWith "__ct" | _ => false)
+    if ctDecls.length != 1 then
+      throw (IO.userError s!"elab dowhile temp: expected 1 __ct decl in loop body, got {ctDecls.length}")
+    IO.println "elab dowhile temp: no dowhile, temp declared exactly once ok"
+  | _ => throw (IO.userError s!"elab dowhile temp: unexpected body {repr dwElabBody}")
 
   -- corpus programs known to contain for/do-while: elaboration eliminates them
   -- not asserting full coreNF here: other surface constructs remain (incdec, etc.)
@@ -453,7 +472,7 @@ def main : IO Unit := do
     throw (IO.userError "elab comma: comma found after elaboration")
   let commaElabBody := (commaElab.functions.head?.map (·.body)).getD []
   match commaElabBody with
-  | [CStmt.exprstmt (CExpr.var "a"), CStmt.assign "=" (CExpr.var "y") (CExpr.var "b")] => pure ()
+  | [CStmt.assign "=" (CExpr.var "y") (CExpr.var "b")] => pure ()
   | _ => throw (IO.userError s!"elab comma: unexpected body {repr commaElabBody}")
   IO.println "elab comma: no comma, y assigned from b ok"
 
@@ -465,21 +484,22 @@ def main : IO Unit := do
   let commaOrdElab := elabProg commaOrdProgSrc
   let commaOrdBody := (commaOrdElab.functions.head?.map (·.body)).getD []
   match commaOrdBody with
-  | [_, CStmt.assign "=" (CExpr.var "x") _, _, CStmt.assign "=" (CExpr.var "y") _] => pure ()
+  | [_, CStmt.assign "=" (CExpr.var "x") _, CStmt.assign "=" (CExpr.var "y") _] => pure ()
   | _ => throw (IO.userError s!"elab comma ordering: unexpected body {repr commaOrdBody}")
   IO.println "elab comma ordering: x increment precedes y assignment ok"
 
-  -- corpus: min3 uses nested ternary and comma; after elaboration neither should remain
-  -- expression-position assign (CExpr.assign) remains inside exprstmt (handled by later rule)
+  -- corpus: min3 uses nested ternary, comma, and expression-position assign; all eliminated after elab
   let min3Src ← parseGolden "min3"
   let min3ElabProg := elabProg min3Src
   if progHasExpr (fun | .ternary _ _ _ => true | _ => false) min3ElabProg then
     throw (IO.userError "elab min3: ternary found after elaboration")
   if progHasExpr (fun | .comma _ _ => true | _ => false) min3ElabProg then
     throw (IO.userError "elab min3: comma found after elaboration")
-  if !progHasExpr (fun | .assign _ _ _ => true | _ => false) min3ElabProg then
-    throw (IO.userError "elab min3: no CExpr.assign found (should remain for later rule)")
-  IO.println "elab min3: no ternary, no comma; CExpr.assign remains ok"
+  if progHasExpr (fun | .assign _ _ _ => true | _ => false) min3ElabProg then
+    throw (IO.userError "elab min3: CExpr.assign found after elaboration")
+  if !coreNF min3ElabProg then
+    throw (IO.userError "elab min3: not in coreNF after elaboration")
+  IO.println "elab min3: no ternary, no comma, no CExpr.assign; coreNF ok"
 
   -- switch: break-terminated single-value cases lower to no switch, no brk
   let swBreakBody : List CStmt := [
@@ -551,5 +571,66 @@ def main : IO Unit := do
   if progHasStmt (fun | .brk => true | _ => false) weekdayElab then
     throw (IO.userError "elab weekday: brk found after elaboration")
   IO.println "elab weekday: no switch, no brk ok"
+
+  -- expr-assign: y = (x = 5) lowers to [x = 5; y = x]; residual is lvalue x, not rhs 5
+  let ea1Body : List CStmt := [.assign "=" (.var "y") (.assign "=" (.var "x") (.intlit 5))]
+  let ea1F : CFunc := { name := "f", ret := .int, params := [⟨"x", .int⟩, ⟨"y", .int⟩], body := ea1Body }
+  let ea1Prog : CProgram := { file := "t.c", functions := [ea1F] }
+  let ea1Elab := elabProg ea1Prog
+  if progHasExpr (fun | .assign _ _ _ => true | _ => false) ea1Elab then
+    throw (IO.userError "elab expr-assign simple: CExpr.assign found after elaboration")
+  let ea1Body' := (ea1Elab.functions.head?.map (·.body)).getD []
+  match ea1Body' with
+  | [CStmt.assign "=" (CExpr.var "x") (CExpr.intlit 5),
+     CStmt.assign "=" (CExpr.var "y") (CExpr.var "x")] =>
+    IO.println "elab expr-assign simple: x=5 then y=x ok"
+  | _ => throw (IO.userError s!"elab expr-assign simple: unexpected body {repr ea1Body'}")
+
+  -- expr-assign: y = (x = g()) call appears once; y gets lvalue x, not re-evaluated call
+  let ea2Body : List CStmt := [.assign "=" (.var "y") (.assign "=" (.var "x") (.call "g" []))]
+  let ea2F : CFunc := { name := "h", ret := .int, params := [⟨"x", .int⟩, ⟨"y", .int⟩], body := ea2Body }
+  let ea2Prog : CProgram := { file := "t.c", functions := [ea2F] }
+  let ea2Elab := elabProg ea2Prog
+  if progHasExpr (fun | .assign _ _ _ => true | _ => false) ea2Elab then
+    throw (IO.userError "elab expr-assign call: CExpr.assign found after elaboration")
+  let ea2Body' := (ea2Elab.functions.head?.map (·.body)).getD []
+  match ea2Body' with
+  | [CStmt.assign "=" (CExpr.var "x") (CExpr.call "g" []),
+     CStmt.assign "=" (CExpr.var "y") (CExpr.var "x")] =>
+    IO.println "elab expr-assign call: call once, y from lvalue x ok"
+  | _ => throw (IO.userError s!"elab expr-assign call: unexpected body {repr ea2Body'}")
+
+  -- expr-assign compound: y = (x += 2) lowers to [x = x+2; y = x]
+  let ea3Body : List CStmt := [.assign "=" (.var "y") (.assign "+=" (.var "x") (.intlit 2))]
+  let ea3F : CFunc := { name := "f", ret := .int, params := [⟨"x", .int⟩, ⟨"y", .int⟩], body := ea3Body }
+  let ea3Prog : CProgram := { file := "t.c", functions := [ea3F] }
+  let ea3Elab := elabProg ea3Prog
+  if progHasExpr (fun | .assign _ _ _ => true | _ => false) ea3Elab then
+    throw (IO.userError "elab expr-assign compound: CExpr.assign found after elaboration")
+  let ea3Body' := (ea3Elab.functions.head?.map (·.body)).getD []
+  match ea3Body' with
+  | [CStmt.assign "=" (CExpr.var "x") (CExpr.binop "+" (CExpr.var "x") (CExpr.intlit 2)),
+     CStmt.assign "=" (CExpr.var "y") (CExpr.var "x")] =>
+    IO.println "elab expr-assign compound: x=x+2 then y=x ok"
+  | _ => throw (IO.userError s!"elab expr-assign compound: unexpected body {repr ea3Body'}")
+
+  -- gate: all eleven corpus programs must be in coreNF and pass elabCheck after elaboration
+  for name in names do
+    let src ← parseGolden name
+    let elaborated := elabProg src
+    if !coreNF elaborated then
+      let hasAssign  := progHasExpr (fun | .assign _ _ _ => true | _ => false) elaborated
+      let hasIncdec  := progHasExpr (fun | .incdec _ _ _ => true | _ => false) elaborated
+      let hasTernary := progHasExpr (fun | .ternary _ _ _ => true | _ => false) elaborated
+      let hasComma   := progHasExpr (fun | .comma _ _ => true | _ => false) elaborated
+      let hasFor_    := progHasStmt (fun | .for_ _ _ _ _ => true | _ => false) elaborated
+      let hasDow     := progHasStmt (fun | .dowhile _ _ => true | _ => false) elaborated
+      let hasSw      := progHasStmt (fun | .switch _ _ => true | _ => false) elaborated
+      throw (IO.userError s!"coreNF gate: {name} not core: assign={hasAssign} incdec={hasIncdec} ternary={hasTernary} comma={hasComma} for={hasFor_} dowhile={hasDow} switch={hasSw}")
+    match elabCheck src with
+    | .error e => throw (IO.userError s!"elabCheck gate: {name}: {e}")
+    | .ok _    => pure ()
+    IO.println s!"coreNF gate: {name}: elaborated coreNF=true ok"
+  IO.println "coreNF gate: all eleven programs in core form, elabCheck ok"
 
   IO.println "all tests passed"

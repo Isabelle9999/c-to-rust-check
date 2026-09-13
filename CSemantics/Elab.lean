@@ -5,17 +5,34 @@ import CSemantics.Ast
 def fresh (n : Nat) : String × Nat := (s!"__ct{n}", n + 1)
 
 -- collect decl names to scan for __ct<k> collisions
-private partial def ctIdsInStmt : CStmt → List String
-  | .decl n _ _        => [n]
+private def ctIdsInStmt : CStmt → List String
+  | .decl n _ _    => [n]
+  | .assign _ _ _  => []
+  | .ite _ thn els =>
+      thn.attach.flatMap (fun ⟨s, _⟩ => ctIdsInStmt s) ++
+      (match els with
+       | .none    => []
+       | .some ls => ls.attach.flatMap (fun ⟨s, _⟩ => ctIdsInStmt s))
+  | .whl _ body     => body.attach.flatMap (fun ⟨s, _⟩ => ctIdsInStmt s)
+  | .dowhile _ body => body.attach.flatMap (fun ⟨s, _⟩ => ctIdsInStmt s)
   | .for_ ini _ _ body =>
-      (ini.map ctIdsInStmt).getD [] ++ body.flatMap ctIdsInStmt
-  | .ite _ thn els     =>
-      thn.flatMap ctIdsInStmt ++ (els.getD []).flatMap ctIdsInStmt
-  | .whl _ body        => body.flatMap ctIdsInStmt
-  | .dowhile _ body    => body.flatMap ctIdsInStmt
-  | .switch _ cases    =>
-      cases.flatMap (fun | .mk _ body => body.flatMap ctIdsInStmt)
-  | _                  => []
+      (match ini with | .none => [] | .some s => ctIdsInStmt s) ++
+      body.attach.flatMap (fun ⟨s, _⟩ => ctIdsInStmt s)
+  | .switch _ cases =>
+      cases.attach.flatMap (fun ⟨c, _⟩ =>
+        match c with
+        | .mk _ body => body.attach.flatMap (fun ⟨s, _⟩ => ctIdsInStmt s))
+  | .brk            => []
+  | .ret _          => []
+  | .exprstmt _     => []
+termination_by s => sizeOf s
+decreasing_by
+  all_goals first
+    | (have h1 := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›
+       have h2 := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CCase)›
+       simp at h1 h2 ⊢; omega)
+    | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›; simp at h ⊢; omega)
+    | simp_wf; omega
 
 -- start counter above any existing __ct<k> suffix to avoid collisions
 def initCounter (prog : CProgram) : Nat :=
@@ -33,6 +50,15 @@ private def compoundToBinop : String → Option String
   | "/=" => .some "/"
   | "%=" => .some "%"
   | _    => .none
+
+-- residuals from elabExpr are pure except for calls; comma discards first's value
+-- but must still call it when it contains a call
+private def containsCall : CExpr → Bool
+  | .call _ _    => true
+  | .binop _ l r => containsCall l || containsCall r
+  | .unop _ e    => containsCall e
+  | .index b i   => containsCall b || containsCall i
+  | _            => false
 
 -- elabExpr: recurse through expression tree; elaborate incdec into plain assigns.
 -- Returns (prelude statements, pure residual expression, updated counter).
@@ -63,9 +89,13 @@ private def elabExpr : CExpr → Nat → List CStmt × CExpr × Nat
         ([], [], n)
       (pre, .call f args', n')
   | .assign op lhs rhs, n =>
-      let (pre1, lhs', n1) := elabExpr lhs n
-      let (pre2, rhs', n2) := elabExpr rhs n1
-      (pre1 ++ pre2, .assign op lhs' rhs', n2)
+      -- lvalues are pure (var or index with pure index) in accepted surface; lPre empty in practice
+      let (lPre, l', n1) := elabExpr lhs n
+      let (rPre, r', n2) := elabExpr rhs n1
+      let stmt := match compoundToBinop op with
+        | .some bop => CStmt.assign "=" l' (.binop bop l' r')
+        | .none     => CStmt.assign op l' r'
+      (rPre ++ lPre ++ [stmt], l', n2)
   | .ternary c t f, n =>
       -- branch preludes inside arms to preserve single-branch evaluation
       let (condPre, c', n1) := elabExpr c n
@@ -78,11 +108,11 @@ private def elabExpr : CExpr → Nat → List CStmt × CExpr × Nat
                      (.some (fPre ++ [.assign "=" (.var r) f']))],
        .var r, n4)
   | .comma a b, n =>
-      -- comma correctness for side-effecting first that is a bare assign
-      -- is completed by the assignment-lifting rule
+      -- CExpr.assign lifting handles bare assign first: l' is pure lvalue; only emit exprstmt for calls
       let (firstPre, first', n1) := elabExpr a n
       let (secondPre, b', n2)    := elabExpr b n1
-      (firstPre ++ [.exprstmt first'] ++ secondPre, b', n2)
+      let fDiscard : List CStmt  := if containsCall first' then [.exprstmt first'] else []
+      (firstPre ++ fDiscard ++ secondPre, b', n2)
   | .incdec op pos target, n =>
       let (tPre, target', n0) := elabExpr target n
       let delta := if op == "++" then "+" else "-"
@@ -197,10 +227,11 @@ private def elabStmt : CStmt → Nat → List CStmt × Nat
         | .some st => elabStmt st n3
       (iniSs ++ whlWithCond condPre condExpr (bodySs ++ stepSs), n4)
   | .dowhile cond body, n =>
-      -- body runs first, then while; effectful condition restructured via whlWithCond
+      -- while(1) { body; condPre; if cond' {} else { break } } — single body, test after
       let (condPre, cond', n0) : List CStmt × CExpr × Nat := elabExpr cond n
       let (bodySs, n') := elabStmts body n0
-      (bodySs ++ whlWithCond condPre cond' bodySs, n')
+      ([CStmt.whl (.intlit 1)
+          (bodySs ++ condPre ++ [CStmt.ite cond' [] (.some [CStmt.brk])])], n')
   | .ite c thn els, n =>
       -- condition evaluated once; condPre runs before the branch
       let (condPre, c', n0) : List CStmt × CExpr × Nat := elabExpr c n
