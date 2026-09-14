@@ -1,6 +1,8 @@
 import CSemantics.FromJson
 import CSemantics.Validate
 import CSemantics.Elab
+import CSemantics.Eval
+import CSemantics.Step
 
 private def ofExcept {α : Type} : Except String α → IO α
   | .ok v    => pure v
@@ -102,6 +104,603 @@ private def checkPow2sum (prog : CProgram) : IO Unit := do
   if !progHasStmt (fun | .decl _ _ (.some _) => true | _ => false) prog then
     throw (IO.userError "pow2sum: no CStmt.decl with init=some found")
 
+-- LCG step: Knuth 64-bit multiplicative
+private def lcgStep (s : UInt64) : UInt64 :=
+  s * 6364136223846793005 + 1442695040888963407
+
+-- render Int32 as a C literal that is safe for all values including INT_MIN
+private def i32ToLit (v : Int32) : String :=
+  if v == Int32.ofInt (-2147483648) then "(-2147483647-1)" else toString v.toInt
+
+-- C expression string for binary op on two int32_t variables a and b
+private def cExprI32 (op : String) : String :=
+  match op with
+  | "+" | "-" | "*" => s!"(int32_t)((uint32_t)a {op} (uint32_t)b)"
+  | "/" | "%"       => s!"a {op} b"
+  | "<" | "<=" | ">" | ">=" | "==" | "!=" => s!"(int32_t)(a {op} b)"
+  | "&" | "|" | "^" => s!"a {op} b"
+  | "<<"  => "(int32_t)((uint32_t)a << (unsigned int)b)"
+  | ">>"  => "a >> b"
+  | "&&" | "||" => s!"(int32_t)(a {op} b)"
+  | _     => "0"
+
+-- compare two Except Trap Value results
+private def excEq (a b : Except Trap Value) : Bool :=
+  match a, b with
+  | .ok va,    .ok vb    => va == vb
+  | .error ta, .error tb => ta == tb
+  | _,         _         => false
+
+-- unit tests: hand-written edge cases for evalExpr
+private def runEvalUnitTests : IO Unit := do
+  let emp : Env := { scalars := ∅, arrays := ∅ }
+  let i32 := fun (n : Int) => @id CExpr (.intlit n)
+  let check (desc : String) (e : CExpr) (expected : Except Trap Value) : IO Unit := do
+    let got := evalExpr emp e
+    if !excEq got expected then
+      throw (IO.userError s!"eval unit: {desc}: expected {repr expected} got {repr got}")
+
+  -- truncating division: -7/2 = -3, -7%2 = -1
+  check "-7/2=-3"  (.binop "/" (i32 (-7)) (i32 2)) (.ok (.int32 (-3)))
+  check "-7%2=-1"  (.binop "%" (i32 (-7)) (i32 2)) (.ok (.int32 (-1)))
+
+  -- INT_MIN / -1 → divOverflow
+  check "INT_MIN/-1 div" (.binop "/" (i32 (-2147483648)) (i32 (-1))) (.error .divOverflow)
+  check "INT_MIN/-1 mod" (.binop "%" (i32 (-2147483648)) (i32 (-1))) (.error .divOverflow)
+
+  -- 1<<31 wraps to INT_MIN
+  check "1<<31=INT_MIN" (.binop "<<" (i32 1) (i32 31)) (.ok (.int32 (Int32.ofInt (-2147483648))))
+
+  -- uint32 max > int32 zero: uint32 wins common type → both uint32
+  let envU : Env := {
+    scalars := Std.HashMap.ofList [("u", .some (.uint32 0xFFFFFFFF)), ("z", .some (.int32 0))],
+    arrays := ∅
+  }
+  let gotU := evalExpr envU (.binop ">" (.var "u") (.var "z"))
+  if !excEq gotU (.ok (.int32 1)) then
+    throw (IO.userError s!"eval unit: uint32 max > int32 0: expected ok(int32 1) got {repr gotU}")
+
+  -- short-circuit &&: 0 && (1/0) = 0, no trap
+  check "0&&(1/0)=0" (.binop "&&" (i32 0) (.binop "/" (i32 1) (i32 0))) (.ok (.int32 0))
+  -- short-circuit ||: 1 || (1/0) = 1, no trap
+  check "1||(1/0)=1" (.binop "||" (i32 1) (.binop "/" (i32 1) (i32 0))) (.ok (.int32 1))
+
+  -- uninitialized read traps
+  let envUninit : Env := { scalars := Std.HashMap.ofList [("x", .none)], arrays := ∅ }
+  let gotUninit := evalExpr envUninit (.var "x")
+  if !excEq gotUninit (.error (.uninitRead "x")) then
+    throw (IO.userError s!"eval unit: uninit read: expected uninitRead got {repr gotUninit}")
+
+  -- OOB array access traps
+  let envArr : Env := { scalars := ∅, arrays := Std.HashMap.ofList [("a", #[.int32 0, .int32 1])] }
+  let gotOOB := evalExpr envArr (.index (.var "a") (i32 2))
+  if !excEq gotOOB (.error (.indexOOB "a" 2 2)) then
+    throw (IO.userError s!"eval unit: OOB: expected indexOOB got {repr gotOOB}")
+  -- negative index also traps
+  let gotNeg := evalExpr envArr (.index (.var "a") (i32 (-1)))
+  if !excEq gotNeg (.error (.indexOOB "a" (-1) 2)) then
+    throw (IO.userError s!"eval unit: neg index: expected indexOOB got {repr gotNeg}")
+
+  -- -1 (int32) < 1 (uint32) = 0: int32 -1 is reinterpreted as uint32 UINT_MAX
+  let envLtU : Env := {
+    scalars := Std.HashMap.ofList [("u1", .some (.uint32 1))], arrays := ∅ }
+  let gotLtU := evalExpr envLtU (.binop "<" (.intlit (-1)) (.var "u1"))
+  if !excEq gotLtU (.ok (.int32 0)) then
+    throw (IO.userError s!"eval unit: -1 < 1u: expected int32 0 got {repr gotLtU}")
+  -- int8(100) + int8(100) = 200, not -56: int8 promotes to int32 before arithmetic
+  let envI8x : Env := {
+    scalars := Std.HashMap.ofList [("p", .some (.int8 100)), ("q", .some (.int8 100))],
+    arrays := ∅ }
+  let gotI8x := evalExpr envI8x (.binop "+" (.var "p") (.var "q"))
+  if !excEq gotI8x (.ok (.int32 200)) then
+    throw (IO.userError s!"eval unit: int8 100+100: expected int32 200 got {repr gotI8x}")
+
+  IO.println "evalExpr unit tests: ok"
+
+-- differential test: compare evalExpr int32 results against gcc
+private def runArithDiffTest : IO Unit := do
+  -- boundary values
+  let boundary : List Int32 :=
+    [0, 1, -1, 2147483647, Int32.ofInt (-2147483648), 2, -2,
+     100, -100, 127, -128, 255, -256, 32767, -32768]
+  -- 200 seeded random pairs
+  let mut rPairs : List (Int32 × Int32) := []
+  let mut s : UInt64 := 42
+  for _ in List.range 200 do
+    let s1 := lcgStep s
+    let s2 := lcgStep s1
+    let a := Int32.ofInt (Int.ofNat s1.toUInt32.toNat)
+    let b := Int32.ofInt (Int.ofNat s2.toUInt32.toNat)
+    rPairs := (a, b) :: rPairs
+    s := s2
+  let bPairs : List (Int32 × Int32) :=
+    boundary.flatMap (fun a => boundary.map (fun b => (a, b)))
+  let allPairs := bPairs ++ rPairs
+
+  let ops : List String := ["+", "-", "*", "/", "%",
+    "<", "<=", ">", ">=", "==", "!=",
+    "&", "|", "^", "<<", ">>", "&&", "||"]
+
+  let emp : Env := { scalars := ∅, arrays := ∅ }
+  let mut cLines  : List String := []
+  let mut expList : List String := []
+  let mut trapCnt : Nat := 0
+
+  for op in ops do
+    for pair in allPairs do
+      let (a, b) := pair
+      let e : CExpr := .binop op (.intlit a.toInt) (.intlit b.toInt)
+      match evalExpr emp e with
+      | .error _ => trapCnt := trapCnt + 1
+      | .ok v =>
+          let vs := match v with
+            | .int32 n  => toString n.toInt
+            | .int64 n  => toString n.toInt
+            | .uint32 n => toString n.toNat
+            | .int8 n   => toString n.toInt
+          expList := expList ++ [vs]
+          let al := i32ToLit a
+          let bl := i32ToLit b
+          let expr := cExprI32 op
+          -- use ++ to avoid Lean's s!"{}" interpolation issues with C braces
+          let cLine := "  { int32_t a=(" ++ al ++ "); int32_t b=(" ++ bl ++
+                        "); printf(\"%d\\n\"," ++ expr ++ "); }"
+          cLines := cLines ++ [cLine]
+
+  let cSrc :=
+    "#include <stdio.h>\n#include <stdint.h>\nint main(void) {\n" ++
+    String.join (cLines.map (· ++ "\n")) ++
+    "  return 0;\n}\n"
+
+  let tmpDir := "/tmp/lean_arith_diff"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
+  IO.FS.writeFile s!"{tmpDir}/t.c" cSrc
+  let cc ← IO.Process.output {
+    cmd  := "gcc",
+    args := #["-std=c11", "-Wall", "-Wextra", "-Werror", "-O0",
+              "-o", s!"{tmpDir}/t", s!"{tmpDir}/t.c"]
+  }
+  if cc.exitCode != 0 then
+    throw (IO.userError s!"arith-diff: gcc failed:\n{cc.stderr}")
+
+  let run ← IO.Process.output { cmd := s!"{tmpDir}/t", args := #[] }
+  if run.exitCode != 0 then
+    throw (IO.userError "arith-diff: C binary failed")
+
+  let cOut := run.stdout.splitOn "\n" |>.filter (!·.isEmpty)
+  if cOut.length != expList.length then
+    throw (IO.userError
+      s!"arith-diff: count mismatch: expected {expList.length} got {cOut.length}")
+
+  let mut failCnt : Nat := 0
+  for (got, exp) in cOut.zip expList do
+    if got != exp then
+      failCnt := failCnt + 1
+      IO.eprintln s!"arith-diff: expected {exp} got {got}"
+  if failCnt > 0 then
+    throw (IO.userError s!"arith-diff int32: {failCnt} failures out of {expList.length}")
+  IO.println s!"arith-diff int32: {expList.length} passed, 0 failed (skipped {trapCnt} traps)"
+
+-- render Int64 as a C long long literal safe for LONG_MIN
+private def i64ToLit (v : Int64) : String :=
+  if v.toInt == -9223372036854775808 then "(-9223372036854775807LL-1)"
+  else toString v.toInt ++ "LL"
+
+-- render UInt32 as an unsigned C literal
+private def u32ToLit (v : UInt32) : String := toString v.toNat ++ "u"
+
+-- render Int8 as a C int8_t cast literal
+private def i8ToLit (v : Int8) : String := "(int8_t)(" ++ toString v.toInt ++ ")"
+
+-- differential test: int32 × int64 (C: int op long; result long or int)
+private def runDiffI32I64 : IO Unit := do
+  let boundA : List Int32 :=
+    [2147483647, Int32.ofInt (-2147483648), 0, 1, -1, 2, -2, 100]
+  let boundB : List Int64 :=
+    [Int64.ofInt 9223372036854775807, Int64.ofInt (-9223372036854775808),
+     Int64.ofInt 2147483647, Int64.ofInt (-2147483648), 0, 1, -1, 2, -2, 100]
+  let mut rPairs : List (Int32 × Int64) := []
+  let mut s : UInt64 := 101
+  for _ in List.range 100 do
+    let s1 := lcgStep s
+    let s2 := lcgStep s1
+    rPairs := (Int32.ofInt (Int.ofNat s1.toUInt32.toNat),
+               Int64.ofInt (Int.ofNat s2.toNat)) :: rPairs
+    s := s2
+  let allPairs :=
+    boundA.flatMap (fun a => boundB.map (fun b => (a, b))) ++ rPairs
+  let ops : List String := ["+", "-", "*", "/", "%", "<", "==", "&", "<<", ">>"]
+  let mut cLines  : List String := []
+  let mut expList : List String := []
+  let mut trapCnt : Nat := 0
+  for op in ops do
+    for pair in allPairs do
+      let (a, b) := pair
+      let env : Env := {
+        scalars := Std.HashMap.ofList [("a", .some (.int32 a)), ("b", .some (.int64 b))],
+        arrays := ∅ }
+      match evalExpr env (.binop op (.var "a") (.var "b")) with
+      | .error _ => trapCnt := trapCnt + 1
+      | .ok v =>
+          let (fmt, vs) := match v with
+            | .int64 n  => ("%lld", toString n.toInt)
+            | .int32 n  => ("%d",   toString n.toInt)
+            | .uint32 n => ("%u",   toString n.toNat)
+            | .int8  n  => ("%d",   toString n.toInt)
+          expList := expList ++ [vs]
+          let expr := match op with
+            | "+"  => "(long long)((int64_t)((uint64_t)(int64_t)a + (uint64_t)b))"
+            | "-"  => "(long long)((int64_t)((uint64_t)(int64_t)a - (uint64_t)b))"
+            | "*"  => "(long long)((int64_t)((uint64_t)(int64_t)a * (uint64_t)b))"
+            | "/"  => "(long long)((int64_t)a / b)"
+            | "%"  => "(long long)((int64_t)a % b)"
+            | "<"  => "(int)((int64_t)a < b)"
+            | "==" => "(int)((int64_t)a == b)"
+            | "&"  => "(long long)((int64_t)a & b)"
+            | "<<" => "(long long)((int64_t)((uint64_t)(int64_t)a << (uint64_t)b))"
+            | ">>" => "(long long)((int64_t)a >> b)"
+            | _    => "0"
+          let cLine :=
+            "  { int32_t a=(" ++ i32ToLit a ++ "); int64_t b=(" ++ i64ToLit b ++
+            "); printf(\"" ++ fmt ++ "\\n\"," ++ expr ++ "); }"
+          cLines := cLines ++ [cLine]
+  let cSrc :=
+    "#include <stdio.h>\n#include <stdint.h>\nint main(void) {\n" ++
+    String.join (cLines.map (· ++ "\n")) ++
+    "  return 0;\n}\n"
+  let tmpDir := "/tmp/lean_arith_diff"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
+  IO.FS.writeFile s!"{tmpDir}/t64.c" cSrc
+  let cc ← IO.Process.output {
+    cmd  := "gcc",
+    args := #["-std=c11", "-Wall", "-Wextra", "-Werror", "-O0",
+              "-o", s!"{tmpDir}/t64", s!"{tmpDir}/t64.c"]
+  }
+  if cc.exitCode != 0 then
+    throw (IO.userError s!"arith-diff i32×i64: gcc failed:\n{cc.stderr}")
+  let run ← IO.Process.output { cmd := s!"{tmpDir}/t64", args := #[] }
+  if run.exitCode != 0 then
+    throw (IO.userError "arith-diff i32×i64: C binary failed")
+  let cOut := run.stdout.splitOn "\n" |>.filter (!·.isEmpty)
+  if cOut.length != expList.length then
+    throw (IO.userError
+      s!"arith-diff i32×i64: count mismatch: expected {expList.length} got {cOut.length}")
+  let mut failCnt : Nat := 0
+  for (got, exp) in cOut.zip expList do
+    if got != exp then
+      failCnt := failCnt + 1
+      IO.eprintln s!"arith-diff i32×i64: expected {exp} got {got}"
+  if failCnt > 0 then
+    throw (IO.userError s!"arith-diff i32×i64: {failCnt} failures out of {expList.length}")
+  IO.println s!"arith-diff i32×i64: {expList.length} passed, 0 failed (skipped {trapCnt} traps)"
+
+-- differential test: int32 × uint32 (C: int op unsigned; -1 < 1u must be 0)
+private def runDiffI32U32 : IO Unit := do
+  let boundA : List Int32 :=
+    [-1, Int32.ofInt (-2147483648), 2147483647, 0, 1, 2, -2, 100]
+  let boundB : List UInt32 := [4294967295, 0, 1, 2, 100]
+  let mut rPairs : List (Int32 × UInt32) := []
+  let mut s : UInt64 := 202
+  for _ in List.range 100 do
+    let s1 := lcgStep s
+    let s2 := lcgStep s1
+    rPairs := (Int32.ofInt (Int.ofNat s1.toUInt32.toNat), s2.toUInt32) :: rPairs
+    s := s2
+  let allPairs :=
+    boundA.flatMap (fun a => boundB.map (fun b => (a, b))) ++ rPairs
+  let ops : List String := ["+", "-", "*", "/", "%", "<", ">", "==", "&", ">>"]
+  let mut cLines  : List String := []
+  let mut expList : List String := []
+  let mut trapCnt : Nat := 0
+  for op in ops do
+    for pair in allPairs do
+      let (a, b) := pair
+      let env : Env := {
+        scalars := Std.HashMap.ofList [("a", .some (.int32 a)), ("b", .some (.uint32 b))],
+        arrays := ∅ }
+      match evalExpr env (.binop op (.var "a") (.var "b")) with
+      | .error _ => trapCnt := trapCnt + 1
+      | .ok v =>
+          let (fmt, vs) := match v with
+            | .uint32 n => ("%u",   toString n.toNat)
+            | .int32 n  => ("%d",   toString n.toInt)
+            | .int64 n  => ("%lld", toString n.toInt)
+            | .int8  n  => ("%d",   toString n.toInt)
+          expList := expList ++ [vs]
+          let expr := match op with
+            | "+"  => "((uint32_t)a + b)"
+            | "-"  => "((uint32_t)a - b)"
+            | "*"  => "((uint32_t)a * b)"
+            | "/"  => "((uint32_t)a / b)"
+            | "%"  => "((uint32_t)a % b)"
+            | "<"  => "(int)((uint32_t)a < b)"
+            | ">"  => "(int)((uint32_t)a > b)"
+            | "==" => "(int)((uint32_t)a == b)"
+            | "&"  => "((uint32_t)a & b)"
+            | ">>" => "((uint32_t)a >> b)"
+            | _    => "0"
+          let cLine :=
+            "  { int32_t a=(" ++ i32ToLit a ++ "); uint32_t b=(" ++ u32ToLit b ++
+            "); printf(\"" ++ fmt ++ "\\n\"," ++ expr ++ "); }"
+          cLines := cLines ++ [cLine]
+  let cSrc :=
+    "#include <stdio.h>\n#include <stdint.h>\nint main(void) {\n" ++
+    String.join (cLines.map (· ++ "\n")) ++
+    "  return 0;\n}\n"
+  let tmpDir := "/tmp/lean_arith_diff"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
+  IO.FS.writeFile s!"{tmpDir}/tu32.c" cSrc
+  let cc ← IO.Process.output {
+    cmd  := "gcc",
+    args := #["-std=c11", "-Wall", "-Wextra", "-Werror", "-O0",
+              "-o", s!"{tmpDir}/tu32", s!"{tmpDir}/tu32.c"]
+  }
+  if cc.exitCode != 0 then
+    throw (IO.userError s!"arith-diff i32×u32: gcc failed:\n{cc.stderr}")
+  let run ← IO.Process.output { cmd := s!"{tmpDir}/tu32", args := #[] }
+  if run.exitCode != 0 then
+    throw (IO.userError "arith-diff i32×u32: C binary failed")
+  let cOut := run.stdout.splitOn "\n" |>.filter (!·.isEmpty)
+  if cOut.length != expList.length then
+    throw (IO.userError
+      s!"arith-diff i32×u32: count mismatch: expected {expList.length} got {cOut.length}")
+  let mut failCnt : Nat := 0
+  for (got, exp) in cOut.zip expList do
+    if got != exp then
+      failCnt := failCnt + 1
+      IO.eprintln s!"arith-diff i32×u32: expected {exp} got {got}"
+  if failCnt > 0 then
+    throw (IO.userError s!"arith-diff i32×u32: {failCnt} failures out of {expList.length}")
+  IO.println s!"arith-diff i32×u32: {expList.length} passed, 0 failed (skipped {trapCnt} traps)"
+
+-- differential test: int8 × int8 and int8 × int32 (C: char arith promotes to int)
+private def runDiffI8 : IO Unit := do
+  -- sub-test A: int8 × int8 (100+100=200, not -56)
+  let bound8 : List Int8 :=
+    [Int8.ofInt (-128), 127, 0, -1, 1, 100, -100]
+  let mut rPairs8 : List (Int8 × Int8) := []
+  let mut s : UInt64 := 303
+  for _ in List.range 100 do
+    let s1 := lcgStep s
+    let s2 := lcgStep s1
+    rPairs8 := (Int8.ofInt (Int.ofNat (s1.toNat % 256)),
+                Int8.ofInt (Int.ofNat (s2.toNat % 256))) :: rPairs8
+    s := s2
+  let allPairs8 :=
+    bound8.flatMap (fun a => bound8.map (fun b => (a, b))) ++ rPairs8
+  let ops8 : List String := ["+", "-", "*", "/", "%", "<", "=="]
+  let mut cLines8  : List String := []
+  let mut expList8 : List String := []
+  let mut trapCnt8 : Nat := 0
+  for op in ops8 do
+    for pair in allPairs8 do
+      let (a, b) := pair
+      let env : Env := {
+        scalars := Std.HashMap.ofList [("a", .some (.int8 a)), ("b", .some (.int8 b))],
+        arrays := ∅ }
+      match evalExpr env (.binop op (.var "a") (.var "b")) with
+      | .error _ => trapCnt8 := trapCnt8 + 1
+      | .ok v =>
+          let vs := match v with
+            | .int32 n  => toString n.toInt
+            | .uint32 n => toString n.toNat
+            | .int64 n  => toString n.toInt
+            | .int8  n  => toString n.toInt
+          expList8 := expList8 ++ [vs]
+          let expr := match op with
+            | "+"  => "(a + b)"
+            | "-"  => "(a - b)"
+            | "*"  => "(a * b)"
+            | "/"  => "(a / b)"
+            | "%"  => "(a % b)"
+            | "<"  => "(a < b)"
+            | "==" => "(a == b)"
+            | _    => "0"
+          let cLine :=
+            "  { int8_t a=" ++ i8ToLit a ++ "; int8_t b=" ++ i8ToLit b ++
+            "; printf(\"%d\\n\"," ++ expr ++ "); }"
+          cLines8 := cLines8 ++ [cLine]
+  -- sub-test B: int8 × int32
+  let bound8b  : List Int8  := [Int8.ofInt (-128), 127, 0, -1, 1]
+  let bound32b : List Int32 := [2147483647, Int32.ofInt (-2147483648), 0, 1, -1, 100]
+  let mut rPairsB : List (Int8 × Int32) := []
+  s := 404
+  for _ in List.range 100 do
+    let s1 := lcgStep s
+    let s2 := lcgStep s1
+    rPairsB := (Int8.ofInt (Int.ofNat (s1.toNat % 256)),
+                Int32.ofInt (Int.ofNat s2.toUInt32.toNat)) :: rPairsB
+    s := s2
+  let allPairsB :=
+    bound8b.flatMap (fun a => bound32b.map (fun b => (a, b))) ++ rPairsB
+  let opsB : List String := ["+", "-", "*", "/", "%", "<", "=="]
+  let mut cLinesB  : List String := []
+  let mut expListB : List String := []
+  let mut trapCntB : Nat := 0
+  for op in opsB do
+    for pair in allPairsB do
+      let (a, b) := pair
+      let env : Env := {
+        scalars := Std.HashMap.ofList [("a", .some (.int8 a)), ("b", .some (.int32 b))],
+        arrays := ∅ }
+      match evalExpr env (.binop op (.var "a") (.var "b")) with
+      | .error _ => trapCntB := trapCntB + 1
+      | .ok v =>
+          let vs := match v with
+            | .int32 n  => toString n.toInt
+            | .uint32 n => toString n.toNat
+            | .int64 n  => toString n.toInt
+            | .int8  n  => toString n.toInt
+          expListB := expListB ++ [vs]
+          let expr := match op with
+            | "+"  => "(int32_t)((uint32_t)(int32_t)(int8_t)a + (uint32_t)b)"
+            | "-"  => "(int32_t)((uint32_t)(int32_t)(int8_t)a - (uint32_t)b)"
+            | "*"  => "(int32_t)((uint32_t)(int32_t)(int8_t)a * (uint32_t)b)"
+            | "/"  => "(int32_t)(int8_t)a / b"
+            | "%"  => "(int32_t)(int8_t)a % b"
+            | "<"  => "(int)((int32_t)(int8_t)a < b)"
+            | "==" => "(int)((int32_t)(int8_t)a == b)"
+            | _    => "0"
+          let cLine :=
+            "  { int8_t a=" ++ i8ToLit a ++ "; int32_t b=(" ++ i32ToLit b ++
+            "); printf(\"%d\\n\"," ++ expr ++ "); }"
+          cLinesB := cLinesB ++ [cLine]
+  -- compile and run sub-test A: int8 × int8
+  let cSrcA :=
+    "#include <stdio.h>\n#include <stdint.h>\nint main(void) {\n" ++
+    String.join (cLines8.map (· ++ "\n")) ++
+    "  return 0;\n}\n"
+  let tmpDir := "/tmp/lean_arith_diff"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
+  IO.FS.writeFile s!"{tmpDir}/t8a.c" cSrcA
+  let ccA ← IO.Process.output {
+    cmd  := "gcc",
+    args := #["-std=c11", "-Wall", "-Wextra", "-Werror", "-O0",
+              "-o", s!"{tmpDir}/t8a", s!"{tmpDir}/t8a.c"]
+  }
+  if ccA.exitCode != 0 then
+    throw (IO.userError s!"arith-diff i8×i8: gcc failed:\n{ccA.stderr}")
+  let runA ← IO.Process.output { cmd := s!"{tmpDir}/t8a", args := #[] }
+  if runA.exitCode != 0 then
+    throw (IO.userError "arith-diff i8×i8: C binary failed")
+  let cOutA := runA.stdout.splitOn "\n" |>.filter (!·.isEmpty)
+  if cOutA.length != expList8.length then
+    throw (IO.userError
+      s!"arith-diff i8×i8: count mismatch: expected {expList8.length} got {cOutA.length}")
+  let mut failCntA : Nat := 0
+  for (got, exp) in cOutA.zip expList8 do
+    if got != exp then
+      failCntA := failCntA + 1
+      IO.eprintln s!"arith-diff i8×i8: expected {exp} got {got}"
+  if failCntA > 0 then
+    throw (IO.userError s!"arith-diff i8×i8: {failCntA} failures out of {expList8.length}")
+  IO.println s!"arith-diff i8×i8: {expList8.length} passed, 0 failed (skipped {trapCnt8} traps)"
+  -- compile and run sub-test B: int8 × int32
+  let cSrcB :=
+    "#include <stdio.h>\n#include <stdint.h>\nint main(void) {\n" ++
+    String.join (cLinesB.map (· ++ "\n")) ++
+    "  return 0;\n}\n"
+  IO.FS.writeFile s!"{tmpDir}/t8b.c" cSrcB
+  let ccB ← IO.Process.output {
+    cmd  := "gcc",
+    args := #["-std=c11", "-Wall", "-Wextra", "-Werror", "-O0",
+              "-o", s!"{tmpDir}/t8b", s!"{tmpDir}/t8b.c"]
+  }
+  if ccB.exitCode != 0 then
+    throw (IO.userError s!"arith-diff i8×i32: gcc failed:\n{ccB.stderr}")
+  let runB ← IO.Process.output { cmd := s!"{tmpDir}/t8b", args := #[] }
+  if runB.exitCode != 0 then
+    throw (IO.userError "arith-diff i8×i32: C binary failed")
+  let cOutB := runB.stdout.splitOn "\n" |>.filter (!·.isEmpty)
+  if cOutB.length != expListB.length then
+    throw (IO.userError
+      s!"arith-diff i8×i32: count mismatch: expected {expListB.length} got {cOutB.length}")
+  let mut failCntB : Nat := 0
+  for (got, exp) in cOutB.zip expListB do
+    if got != exp then
+      failCntB := failCntB + 1
+      IO.eprintln s!"arith-diff i8×i32: expected {exp} got {got}"
+  if failCntB > 0 then
+    throw (IO.userError s!"arith-diff i8×i32: {failCntB} failures out of {expListB.length}")
+  IO.println s!"arith-diff i8×i32: {expListB.length} passed, 0 failed (skipped {trapCntB} traps)"
+
+-- apply step? repeatedly until halt, returning the Outcome (or error if stuck/out-of-fuel)
+private def runToHalt (c : Config) (fuel : Nat) : IO Outcome := do
+  match fuel with
+  | 0     => throw (IO.userError "step test: out of fuel")
+  | n + 1 =>
+    match step? c with
+    | .none            => throw (IO.userError "step test: stuck")
+    | .some (.halt o)  => pure o
+    | .some (.cont c') => runToHalt c' n
+
+private def check (desc : String) (o : Outcome) (expected : Outcome) : IO Unit := do
+  if o != expected then
+    throw (IO.userError s!"step test {desc}: expected {repr expected} got {repr o}")
+
+private def runStepTests : IO Unit := do
+  -- helper: build a simple env from scalar pairs
+  let mkEnv (pairs : List (String × Value)) : Env :=
+    { scalars := Std.HashMap.ofList (pairs.map (fun (n, v) => (n, .some v))), arrays := ∅ }
+
+  -- max2(1, 2): ite-false (1 >= 2 = 0) → ret y = 2
+  let max2Body : List CStmt :=
+    [.ite (.binop ">=" (.var "x") (.var "y"))
+          [.ret (.some (.var "x"))]
+          (.some [.ret (.some (.var "y"))])]
+  let max2Cfg12 : Config := { cont := .seq max2Body .stop, env := mkEnv [("x", .int32 1), ("y", .int32 2)], calls := [] }
+  -- assert step 1: ite-false, step 2: ret y
+  match step? max2Cfg12 with
+  | .some (.cont cfg1) =>
+    match step? cfg1 with
+    | .some (.halt o) => check "max2(1,2)" o (.done (.some (.int32 2)))
+    | other => throw (IO.userError s!"max2(1,2) step2: unexpected {repr other}")
+  | other => throw (IO.userError s!"max2(1,2) step1: unexpected {repr other}")
+  IO.println "step test max2(1,2): ok"
+
+  -- max2(3, 2): ite-true (3 >= 2 = 1) → ret x = 3
+  let max2Cfg32 : Config := { cont := .seq max2Body .stop, env := mkEnv [("x", .int32 3), ("y", .int32 2)], calls := [] }
+  check "max2(3,2)" (← runToHalt max2Cfg32 10) (.done (.some (.int32 3)))
+  IO.println "step test max2(3,2): ok"
+
+  -- abs_i(-5): ite-true (-5 < 0), ret -(-5) = 5
+  let absBody : List CStmt :=
+    [.ite (.binop "<" (.var "x") (.intlit 0))
+          [.ret (.some (.unop "-" (.var "x")))]
+          .none,
+     .ret (.some (.var "x"))]
+  let absCfg : Config := { cont := .seq absBody .stop, env := mkEnv [("x", .int32 (-5))], calls := [] }
+  check "abs_i(-5)" (← runToHalt absCfg 10) (.done (.some (.int32 5)))
+  IO.println "step test abs_i(-5): ok"
+
+  -- abs_i(3): ite-false, ret x = 3
+  let absCfg3 : Config := { cont := .seq absBody .stop, env := mkEnv [("x", .int32 3)], calls := [] }
+  check "abs_i(3)" (← runToHalt absCfg3 10) (.done (.some (.int32 3)))
+  IO.println "step test abs_i(3): ok"
+
+  -- clamp01(5): decl r, ite false (5 < 0), ite true (5 > 1), assign r=1, ret r=1
+  let clamp01Body : List CStmt :=
+    [.decl "r" .int .none,
+     .ite (.binop "<" (.var "x") (.intlit 0))
+          [.assign "=" (.var "r") (.intlit 0)]
+          (.some [.ite (.binop ">" (.var "x") (.intlit 1))
+                       [.assign "=" (.var "r") (.intlit 1)]
+                       (.some [.assign "=" (.var "r") (.var "x")])]),
+     .ret (.some (.var "r"))]
+  let clamp01Cfg5 : Config := { cont := .seq clamp01Body .stop, env := mkEnv [("x", .int32 5)], calls := [] }
+  check "clamp01(5)" (← runToHalt clamp01Cfg5 20) (.done (.some (.int32 1)))
+  IO.println "step test clamp01(5): ok"
+
+  -- clamp01(0): r = 0 (no branch taken for < or >, assign r = x = 0)
+  let clamp01Cfg0 : Config := { cont := .seq clamp01Body .stop, env := mkEnv [("x", .int32 0)], calls := [] }
+  check "clamp01(0)" (← runToHalt clamp01Cfg0 20) (.done (.some (.int32 0)))
+  IO.println "step test clamp01(0): ok"
+
+  -- decl without init then read → trapped uninitRead
+  let uninitBody : List CStmt :=
+    [.decl "y" .int .none, .ret (.some (.var "y"))]
+  let uninitCfg : Config := { cont := .seq uninitBody .stop, env := { scalars := ∅, arrays := ∅ }, calls := [] }
+  check "uninit-read" (← runToHalt uninitCfg 10) (.trapped (.uninitRead "y"))
+  IO.println "step test uninit-read: ok"
+
+  -- assign to undeclared name → trapped unboundVar
+  let unboundBody : List CStmt :=
+    [.assign "=" (.var "z") (.intlit 1)]
+  let unboundCfg : Config := { cont := .seq unboundBody .stop, env := { scalars := ∅, arrays := ∅ }, calls := [] }
+  check "unbound-var" (← runToHalt unboundCfg 10) (.trapped (.unboundVar "z"))
+  IO.println "step test unbound-var: ok"
+
+  -- division by zero in assign rhs → trapped divByZero
+  let divzeroBody : List CStmt :=
+    [.decl "x" .int (.some (.intlit 0)),
+     .decl "r" .int .none,
+     .assign "=" (.var "r") (.binop "/" (.intlit 1) (.var "x"))]
+  let divzeroCfg : Config := { cont := .seq divzeroBody .stop, env := { scalars := ∅, arrays := ∅ }, calls := [] }
+  check "div-by-zero" (← runToHalt divzeroCfg 10) (.trapped .divByZero)
+  IO.println "step test div-by-zero: ok"
+
+  IO.println "all step? tests passed"
+
 def main : IO Unit := do
   let names : List String :=
     ["abs_i", "accumulate", "bsearch", "clamp01", "fact",
@@ -201,11 +800,11 @@ def main : IO Unit := do
       let max2Func ← match max2Prog.functions.head? with
         | .some f => pure f
         | .none   => throw (IO.userError "initConfig: max2 has no functions")
-      if !(cfg.stmt == max2Func.body) then
-        throw (IO.userError "initConfig: stmt does not match max2 body")
-      if !(cfg.env.scalars.get? "x" == .some (.int32 3)) then
+      if !(cfg.cont == .seq max2Func.body .stop) then
+        throw (IO.userError "initConfig: cont does not match max2 body")
+      if !(cfg.env.scalars.get? "x" == .some (.some (.int32 3))) then
         throw (IO.userError "initConfig: x not bound to int32 3")
-      if !(cfg.env.scalars.get? "y" == .some (.int32 5)) then
+      if !(cfg.env.scalars.get? "y" == .some (.some (.int32 5))) then
         throw (IO.userError "initConfig: y not bound to int32 5")
       if !cfg.calls.isEmpty then
         throw (IO.userError "initConfig: calls not empty")
@@ -748,5 +1347,15 @@ def main : IO Unit := do
   | .error (.Redeclaration "x" "f") => IO.println "neg redeclaration param: ok"
   | .ok _    => throw (IO.userError "neg redeclaration param: expected Redeclaration, got ok")
   | .error e => throw (IO.userError s!"neg redeclaration param: wrong error: {repr e}")
+
+  -- ── evalExpr: unit tests and differential arithmetic test ────────────────
+  runEvalUnitTests
+  runArithDiffTest
+  runDiffI32I64
+  runDiffI32U32
+  runDiffI8
+
+  -- ── step? stepping tests ─────────────────────────────────────────────────
+  runStepTests
 
   IO.println "all tests passed"

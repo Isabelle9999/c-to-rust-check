@@ -209,5 +209,5 @@ def initConfig (vp : ValidatedProgram) (fn : String) (args : List Value)
     .error (.ArgCountMismatch f.params.length args.length)
   if let .some p := f.params.find? (fun p => isArrayTy p.ty) then
     .error (.ArgTypeUnsupported p.name)
-  let scalars := Std.HashMap.ofList ((f.params.map (·.name)).zip args)
-  return { stmt := f.body, env := { scalars, arrays := ∅ }, calls := [] }
+  let scalars := Std.HashMap.ofList ((f.params.map (·.name)).zip (args.map .some))
+  return { cont := .seq f.body .stop, env := { scalars, arrays := ∅ }, calls := [] }
