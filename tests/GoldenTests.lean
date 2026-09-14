@@ -3,6 +3,7 @@ import CSemantics.Validate
 import CSemantics.Elab
 import CSemantics.Eval
 import CSemantics.Step
+import CSemantics.Run
 
 private def ofExcept {α : Type} : Except String α → IO α
   | .ok v    => pure v
@@ -699,6 +700,17 @@ private def runStepTests : IO Unit := do
   check "div-by-zero" (← runToHalt divzeroCfg 10) (.trapped .divByZero)
   IO.println "step test div-by-zero: ok"
 
+  -- run with no applicable rule yields .stuck (whl has no rule yet)
+  let stuckBody : List CStmt := [.whl (.intlit 1) []]
+  let stuckCfg : Config := {
+    cont  := .seq stuckBody .stop
+    env   := { scalars := ∅, arrays := ∅ }
+    calls := []
+  }
+  match run stuckCfg 10 with
+  | .stuck _ => IO.println "run stuck: ok"
+  | r        => throw (IO.userError s!"run stuck: expected .stuck, got {repr r}")
+
   IO.println "all step? tests passed"
 
 def main : IO Unit := do
@@ -1357,5 +1369,13 @@ def main : IO Unit := do
 
   -- ── step? stepping tests ─────────────────────────────────────────────────
   runStepTests
+
+  -- ── lean differential gate ───────────────────────────────────────────────
+  let diffOut ← IO.Process.output { cmd := "bash", args := #["scripts/lean_diff.sh"] }
+  IO.print diffOut.stdout
+  if diffOut.exitCode ≠ 0 then
+    IO.eprint diffOut.stderr
+    throw (IO.userError "lean differential gate: FAIL")
+  IO.println "lean differential: PASS"
 
   IO.println "all tests passed"

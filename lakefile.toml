@@ -14,3 +14,7 @@ root = "tests.GoldenTests"
 [[lean_exe]]
 name = "elabcheck"
 root = "ElabCheck"
+
+[[lean_exe]]
+name = "lean_diff"
+root = "LeanDiff"
