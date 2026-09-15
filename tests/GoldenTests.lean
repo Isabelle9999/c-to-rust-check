@@ -700,16 +700,64 @@ private def runStepTests : IO Unit := do
   check "div-by-zero" (← runToHalt divzeroCfg 10) (.trapped .divByZero)
   IO.println "step test div-by-zero: ok"
 
-  -- run with no applicable rule yields .stuck (whl has no rule yet)
-  let stuckBody : List CStmt := [.whl (.intlit 1) []]
-  let stuckCfg : Config := {
-    cont  := .seq stuckBody .stop
+  -- whl(1) with empty body runs forever: outOfFuel under small fuel (not stuck)
+  let infloopCfg : Config := {
+    cont  := .seq [.whl (.intlit 1) []] .stop
     env   := { scalars := ∅, arrays := ∅ }
     calls := []
   }
-  match run stuckCfg 10 with
-  | .stuck _ => IO.println "run stuck: ok"
-  | r        => throw (IO.userError s!"run stuck: expected .stuck, got {repr r}")
+  match run infloopCfg 5 with
+  | .outOfFuel => IO.println "whl(1) no break: outOfFuel ok"
+  | r          => throw (IO.userError s!"whl(1) no break: expected .outOfFuel, got {repr r}")
+
+  -- whl: count from 0 to 3; exits when i reaches 3, returns done(.int32 3)
+  let whlCountBody : List CStmt := [
+    .decl "i" .int (.some (.intlit 0)),
+    .whl (.binop "<" (.var "i") (.intlit 3))
+         [.assign "=" (.var "i") (.binop "+" (.var "i") (.intlit 1))],
+    .ret (.some (.var "i"))
+  ]
+  let whlCountCfg : Config := {
+    cont  := .seq whlCountBody .stop
+    env   := { scalars := ∅, arrays := ∅ }
+    calls := []
+  }
+  check "whl count to 3" (← runToHalt whlCountCfg 50) (.done (.some (.int32 3)))
+  IO.println "whl count to 3: ok"
+
+  -- whl(1) with if-guarded brk (effectful-condition shape the elaborator emits)
+  -- while(1) { if (x < 3) { x = x + 1; } else { brk; } }; starts x=0, exits with x=3
+  let whlBrkCfg : Config := {
+    cont := .seq [
+      .decl "x" .int (.some (.intlit 0)),
+      .whl (.intlit 1) [
+        .ite (.binop "<" (.var "x") (.intlit 3))
+             [.assign "=" (.var "x") (.binop "+" (.var "x") (.intlit 1))]
+             (.some [.brk])
+      ],
+      .ret (.some (.var "x"))
+    ] .stop
+    env   := { scalars := ∅, arrays := ∅ }
+    calls := []
+  }
+  check "whl(1) if-guarded brk" (← runToHalt whlBrkCfg 50) (.done (.some (.int32 3)))
+  IO.println "whl(1) if-guarded brk: ok"
+
+  -- brk nested inside ite inside whl exits the whl, not just the ite
+  -- while(1) { if (1) { brk } }; exits immediately, returns 0
+  let brkInIteCfg : Config := {
+    cont := .seq [
+      .decl "r" .int (.some (.intlit 0)),
+      .whl (.intlit 1) [
+        .ite (.intlit 1) [.brk] .none
+      ],
+      .ret (.some (.var "r"))
+    ] .stop
+    env   := { scalars := ∅, arrays := ∅ }
+    calls := []
+  }
+  check "brk in ite in whl" (← runToHalt brkInIteCfg 20) (.done (.some (.int32 0)))
+  IO.println "brk in ite in whl: ok"
 
   IO.println "all step? tests passed"
 
@@ -800,6 +848,16 @@ def main : IO Unit := do
   | .error (.DuplicateFunction _) => IO.println "neg dup-fn: ok"
   | .ok _    => throw (IO.userError "neg dup-fn: expected error, got ok")
   | .error e => throw (IO.userError s!"neg dup-fn: wrong error: {repr e}")
+
+  -- negative validate: brk outside any loop context
+  let brkOutProg : CProgram := {
+    file := "t.c", functions := [{
+      name := "f", ret := .int, params := [],
+      body := [.brk, .ret (.some (.intlit 0))] }] }
+  match validate brkOutProg with
+  | .error (.BreakOutsideLoop _) => IO.println "neg brk-outside-loop: ok"
+  | .ok _    => throw (IO.userError "neg brk-outside-loop: expected error, got ok")
+  | .error e => throw (IO.userError s!"neg brk-outside-loop: wrong error: {repr e}")
 
   -- initConfig: max2 with x=3, y=5 yields correct Config
   let max2Prog ← parseGolden "max2"

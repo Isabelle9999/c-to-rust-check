@@ -9,6 +9,17 @@ private def noncall : CExpr → Bool
 private def arrSet (arr : Array Value) (idx : Int) (v : Value) : Array Value :=
   arr.set! idx.toNat v
 
+-- seqCanPop: false for loop frames; seq-empty rule must not fire at loop-retest
+private def seqCanPop : Cont → Bool
+  | .loop _ _ _ => false
+  | _           => true
+
+-- unwindToLoop: skip seq frames to find the nearest enclosing loop's exit continuation
+private def unwindToLoop : Cont → Option Cont
+  | .stop        => none
+  | .loop _ _ k' => some k'
+  | .seq _ k     => unwindToLoop k
+
 -- step result: next config or terminal outcome
 inductive Next where
   | cont (c : Config)
@@ -20,8 +31,21 @@ def step? (c : Config) : Option Next :=
   match c.cont with
   | .stop =>
       if c.calls.isEmpty then some (.halt (.done .none)) else none
+  | .loop _ _ _ => none
   | .seq [] k =>
-      some (.cont { c with cont := k })
+      match k with
+      | .loop cond body k' =>
+          match evalExpr c.env cond with
+          | .error t => some (.halt (.trapped t))
+          | .ok v    =>
+              if isZero v then
+                some (.cont { c with cont := k' })
+              else
+                some (.cont { c with cont := .seq body (.loop cond body k') })
+      | .stop =>
+          some (.cont { c with cont := k })
+      | .seq _ _ =>
+          some (.cont { c with cont := k })
   | .seq (s :: rest) k =>
       match s with
       | .decl name _ .none =>
@@ -94,12 +118,23 @@ def step? (c : Config) : Option Next :=
               | .error t => some (.halt (.trapped t))
               | .ok v    =>
                   if c.calls.isEmpty then some (.halt (.done (.some v))) else none
-      | .whl _ _       => none   -- loop family, later
-      | .brk           => none   -- loop family, later
+      | .whl cond body =>
+          match evalExpr c.env cond with
+          | .error t => some (.halt (.trapped t))
+          | .ok v    =>
+              if isZero v then
+                some (.cont { c with cont := .seq rest k })
+              else
+                some (.cont { c with cont := .seq body (.loop cond body (.seq rest k)) })
+      | .brk =>
+          -- after elaboration, all brk are inside whl bodies (switch breaks stripped)
+          -- validate rejects brk outside any loop
+          match unwindToLoop k with
+          | some k' => some (.cont { c with cont := k' })
+          | none    => none
       | .dowhile _ _   => none   -- surface only, not in core
       | .for_ _ _ _ _  => none   -- surface only, not in core
       | .switch _ _    => none   -- surface only, not in core
-  | .loop _ _ _ => none          -- loop family, later
 
 -- relational small-step semantics; one constructor per step? leaf
 inductive Step : Config → Next → Prop
@@ -108,7 +143,22 @@ inductive Step : Config → Next → Prop
       Step c (.halt (.done .none))
   | seqEmpty {c k} :
       c.cont = .seq [] k →
+      seqCanPop k = true →
       Step c (.cont { c with cont := k })
+  | loopRetestTrap {c cond body k' t} :
+      c.cont = .seq [] (.loop cond body k') →
+      evalExpr c.env cond = .error t →
+      Step c (.halt (.trapped t))
+  | loopRetestExit {c cond body k' v} :
+      c.cont = .seq [] (.loop cond body k') →
+      evalExpr c.env cond = .ok v →
+      isZero v = true →
+      Step c (.cont { c with cont := k' })
+  | loopRetestLoop {c cond body k' v} :
+      c.cont = .seq [] (.loop cond body k') →
+      evalExpr c.env cond = .ok v →
+      isZero v = false →
+      Step c (.cont { c with cont := .seq body (.loop cond body k') })
   | declNone {c name ty rest k} :
       c.cont = .seq (.decl name ty .none :: rest) k →
       Step c (.cont { c with
@@ -217,11 +267,28 @@ inductive Step : Config → Next → Prop
       evalExpr c.env e = .ok v →
       c.calls.isEmpty = true →
       Step c (.halt (.done (.some v)))
+  | whlEnterTrap {c cond body rest k t} :
+      c.cont = .seq (.whl cond body :: rest) k →
+      evalExpr c.env cond = .error t →
+      Step c (.halt (.trapped t))
+  | whlEnterSkip {c cond body rest k v} :
+      c.cont = .seq (.whl cond body :: rest) k →
+      evalExpr c.env cond = .ok v →
+      isZero v = true →
+      Step c (.cont { c with cont := .seq rest k })
+  | whlEnterLoop {c cond body rest k v} :
+      c.cont = .seq (.whl cond body :: rest) k →
+      evalExpr c.env cond = .ok v →
+      isZero v = false →
+      Step c (.cont { c with cont := .seq body (.loop cond body (.seq rest k)) })
+  | brkUnwind {c rest k k'} :
+      c.cont = .seq (.brk :: rest) k →
+      unwindToLoop k = some k' →
+      Step c (.cont { c with cont := k' })
 
 -- soundness: step? gives some n implies Step holds
 theorem step?_sound : ∀ c n, step? c = some n → Step c n := by
   intro c n h
-  -- we split on c.cont then on the statement
   match hcont : c.cont with
   | .loop _ _ _ =>
       simp [step?, hcont] at h
@@ -233,9 +300,33 @@ theorem step?_sound : ∀ c n, step? c = some n → Step c n := by
         exact Step.stop hcont hempty
       · simp at h
   | .seq [] k =>
-      simp only [step?, hcont] at h
-      cases Option.some.inj h
-      exact Step.seqEmpty hcont
+      -- case-split k first so simp can fully evaluate step?
+      cases k with
+      | stop =>
+          simp only [step?, hcont] at h
+          cases Option.some.inj h
+          exact Step.seqEmpty hcont (by simp [seqCanPop])
+      | seq rest k' =>
+          simp only [step?, hcont] at h
+          cases Option.some.inj h
+          exact Step.seqEmpty hcont (by simp [seqCanPop])
+      | loop cond body k' =>
+          simp only [step?, hcont] at h
+          split at h
+          · rename_i t heval
+            cases Option.some.inj h
+            exact Step.loopRetestTrap hcont heval
+          · rename_i v heval
+            split at h
+            · rename_i hzero
+              cases Option.some.inj h
+              exact Step.loopRetestExit hcont heval hzero
+            · rename_i hnonzero
+              cases hiz : isZero v with
+              | true => exact absurd hiz hnonzero
+              | false =>
+                cases Option.some.inj h
+                exact Step.loopRetestLoop hcont heval hiz
   | .seq (s :: rest) k =>
       match s with
       | .decl name ty .none =>
@@ -368,7 +459,31 @@ theorem step?_sound : ∀ c n, step? c = some n → Step c n := by
               cases Option.some.inj h
               exact Step.retOk hcont heval hempty
             · simp at h
-      | .whl _ _ | .brk | .dowhile _ _ | .for_ _ _ _ _ | .switch _ _ =>
+      | .whl cond body =>
+          simp only [step?, hcont] at h
+          split at h
+          · rename_i t heval
+            cases Option.some.inj h
+            exact Step.whlEnterTrap hcont heval
+          · rename_i v heval
+            split at h
+            · rename_i hzero
+              cases Option.some.inj h
+              exact Step.whlEnterSkip hcont heval hzero
+            · rename_i hnonzero
+              cases hiz : isZero v with
+              | true => exact absurd hiz hnonzero
+              | false =>
+                cases Option.some.inj h
+                exact Step.whlEnterLoop hcont heval hiz
+      | .brk =>
+          simp only [step?, hcont] at h
+          split at h
+          · rename_i k' hunwind
+            cases Option.some.inj h
+            exact Step.brkUnwind hcont hunwind
+          · simp at h
+      | .dowhile _ _ | .for_ _ _ _ _ | .switch _ _ =>
           simp only [step?, hcont] at h; simp at h
 
 -- completeness: Step implies step? gives the same result
@@ -377,8 +492,18 @@ theorem step?_complete : ∀ c n, Step c n → step? c = some n := by
   cases h with
   | stop hcont hcalls =>
       simp [step?, hcont, hcalls]
-  | seqEmpty hcont =>
-      simp [step?, hcont]
+  | seqEmpty hcont hpop =>
+      rename_i k
+      cases k with
+      | stop    => simp [step?, hcont]
+      | seq _ _ => simp [step?, hcont]
+      | loop cond body k' => simp [seqCanPop] at hpop
+  | loopRetestTrap hcont heval =>
+      simp [step?, hcont, heval]
+  | loopRetestExit hcont heval hzero =>
+      simp [step?, hcont, heval, hzero]
+  | loopRetestLoop hcont heval hnonzero =>
+      simp [step?, hcont, heval, hnonzero]
   | declNone hcont =>
       simp [step?, hcont]
   | declTrap hcont heval =>
@@ -417,6 +542,14 @@ theorem step?_complete : ∀ c n, Step c n → step? c = some n := by
       simp [step?, hcont, heval]
   | retOk hcont heval hcalls =>
       simp [step?, hcont, heval, hcalls]
+  | whlEnterTrap hcont heval =>
+      simp [step?, hcont, heval]
+  | whlEnterSkip hcont heval hzero =>
+      simp [step?, hcont, heval, hzero]
+  | whlEnterLoop hcont heval hnonzero =>
+      simp [step?, hcont, heval, hnonzero]
+  | brkUnwind hcont hunwind =>
+      simp [step?, hcont, hunwind]
 
 theorem step_iff : ∀ c n, step? c = some n ↔ Step c n :=
   fun c n => ⟨step?_sound c n, step?_complete c n⟩
@@ -432,8 +565,35 @@ theorem halt_no_step : ∀ c o, step? c = some (.halt o) → ∀ c', ¬ Step c (
   rw [hhalt] at this
   exact absurd this (by simp)
 
+-- structural witness: k reaches .loop cond body k' through zero or more seq frames
+private inductive EnclosedBy : Cont → CExpr → List CStmt → Cont → Prop where
+  | base (cond body k') : EnclosedBy (.loop cond body k') cond body k'
+  | seq  {rest k cond body k'} :
+      EnclosedBy k cond body k' → EnclosedBy (.seq rest k) cond body k'
+
+-- brk correctness: unwindToLoop k = some k' means k encloses a loop with exit k'
+theorem unwindToLoop_spec {k k' : Cont} :
+    unwindToLoop k = some k' → ∃ cond body, EnclosedBy k cond body k' := by
+  induction k with
+  | stop =>
+      simp [unwindToLoop]
+  | loop cond body k'' _ =>
+      simp only [unwindToLoop]
+      intro h
+      refine ⟨cond, body, ?_⟩
+      have heq := Option.some.inj h
+      rw [← heq]
+      exact EnclosedBy.base cond body k''
+  | seq rest k ih =>
+      simp only [unwindToLoop]
+      intro h
+      obtain ⟨cond, body, henc⟩ := ih h
+      exact ⟨cond, body, EnclosedBy.seq henc⟩
+
 -- axiom guards: confirm no sorryAx
 /-- info: 'step_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms step_iff
 /-- info: 'step_det' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms step_det
+/-- info: 'unwindToLoop_spec' depends on axioms: [propext] -/
+#guard_msgs in #print axioms unwindToLoop_spec

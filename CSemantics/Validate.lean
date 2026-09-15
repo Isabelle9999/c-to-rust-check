@@ -9,6 +9,7 @@ inductive ValidationError where
   | ArityMismatch     (callee : String) (expected got : Nat)
   | UnboundVar        (name fn : String)
   | Redeclaration     (name fn : String)
+  | BreakOutsideLoop  (fn : String)
   deriving Repr
 
 -- array params in entry position: the runner layer defines the passing convention
@@ -174,6 +175,36 @@ decreasing_by
     | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›; simp at h ⊢; omega)
     | (simp_wf; omega)
 
+-- brk is valid only when nested (at any depth of ite) inside whl/dowhile/for_/switch
+-- after elaboration all remaining brk are inside whl bodies (switch breaks stripped)
+private def checkBreaks (fn : String) (inLoop : Bool) : CStmt → Except ValidationError Unit
+  | .brk =>
+    if inLoop then .ok () else .error (.BreakOutsideLoop fn)
+  | .decl _ _ _ | .ret _ | .exprstmt _ | .assign _ _ _ => .ok ()
+  | .ite _ thn els =>
+    thn.attach.forM (fun ⟨s, _⟩ => checkBreaks fn inLoop s) *>
+    (match els with
+     | .none    => .ok ()
+     | .some ls => ls.attach.forM (fun ⟨s, _⟩ => checkBreaks fn inLoop s))
+  | .whl _ body =>
+    body.attach.forM (fun ⟨s, _⟩ => checkBreaks fn true s)
+  | .dowhile _ body =>
+    body.attach.forM (fun ⟨s, _⟩ => checkBreaks fn true s)
+  | .for_ _ _ _ body =>
+    body.attach.forM (fun ⟨s, _⟩ => checkBreaks fn true s)
+  | .switch _ cases =>
+    cases.attach.forM (fun ⟨c, _⟩ =>
+      match c with
+      | .mk _ body => body.attach.forM (fun ⟨s, _⟩ => checkBreaks fn true s))
+termination_by s => sizeOf s
+decreasing_by
+  all_goals first
+    | (have h1 := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›
+       have h2 := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CCase)›
+       simp at h1 h2 ⊢; omega)
+    | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›; simp at h ⊢; omega)
+    | (simp_wf; omega)
+
 -- flow-insensitive name check: scope is params + all decls; ordering not enforced
 private def validateFunc (funs : Std.HashMap String CFunc)
     (f : CFunc) : Except ValidationError Unit :=
@@ -183,6 +214,7 @@ private def validateFunc (funs : Std.HashMap String CFunc)
   match allNames.find? (fun n => (allNames.filter (· == n)).length > 1) with
   | .some dup => .error (.Redeclaration dup f.name)
   | .none     =>
+    f.body.forM (checkBreaks f.name false) *>
     f.body.forM (checkStmt funs allNames f.name)
 
 -- validate: resolution and well-formedness check; surface constructs allowed
