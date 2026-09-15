@@ -761,6 +761,69 @@ private def runStepTests : IO Unit := do
 
   IO.println "all step? tests passed"
 
+-- stuck-freedom: seven corpus programs must reach .done on valid inputs
+-- (not .stuck, not .outOfFuel, not .trapped)
+private def runStuckFreedomTests : IO Unit := do
+  let runOne (name : String) (fn : String) (args : List Value) : IO Unit := do
+    let prog ← parseGolden name
+    let _   ← ofExcept (validate prog  |>.mapError (fun e => s!"validate: {repr e}"))
+    let elaborated := elabProg prog
+    let vp  ← ofExcept (validate elaborated |>.mapError (fun e => s!"validate-elab: {repr e}"))
+    match runProgram vp fn args 100000 with
+    | .error e         => throw (IO.userError s!"stuck-free {name}: init error {repr e}")
+    | .ok (.done _)    => IO.println s!"stuck-free {name}: done ok"
+    | .ok (.stuck _)   => throw (IO.userError s!"stuck-free {name}: unexpected .stuck")
+    | .ok .outOfFuel   => throw (IO.userError s!"stuck-free {name}: unexpected .outOfFuel")
+    | .ok (.trapped t) => throw (IO.userError s!"stuck-free {name}: unexpected .trapped {repr t}")
+  runOne "abs_i"   "abs_i"   [.int32 5]
+  runOne "clamp01" "clamp01" [.int32 2]
+  runOne "max2"    "max2"    [.int32 3, .int32 5]
+  runOne "fact"    "fact"    [.int32 5]
+  runOne "gcd"     "gcd"     [.int32 12, .int32 8]
+  runOne "min3"    "min3"    [.int32 3, .int32 1, .int32 2]
+  runOne "weekday" "weekday" [.int32 3]
+  IO.println "stuck-freedom: all 7 done ok"
+
+-- trap-path differential: three scalar programs that trigger defined trap outcomes
+-- native C behavior for these inputs is undefined; the Lean semantics deliberately
+-- traps with an explicit constructor instead
+private def runTrapTests : IO Unit := do
+  let mkEnv (pairs : List (String × Value)) : Env :=
+    { scalars := Std.HashMap.ofList (pairs.map (fun (n, v) => (n, .some v))), arrays := ∅ }
+
+  -- 1. division by zero: 5 / x with x = 0 → .trapped .divByZero
+  let divzeroBody : List CStmt :=
+    [.ret (.some (.binop "/" (.intlit 5) (.var "x")))]
+  let divzeroCfg : Config := {
+    cont  := .seq divzeroBody .stop
+    env   := mkEnv [("x", .int32 0)]
+    calls := [] }
+  check "trap div-by-zero" (← runToHalt divzeroCfg 10) (.trapped .divByZero)
+  IO.println "trap test div-by-zero: ok"
+
+  -- 2. INT_MIN / -1 signed overflow → .trapped .divOverflow
+  let i32Min : Value := .int32 (Int32.ofInt (-2147483648))
+  let divoverBody : List CStmt :=
+    [.ret (.some (.binop "/" (.var "a") (.var "b")))]
+  let divoverCfg : Config := {
+    cont  := .seq divoverBody .stop
+    env   := mkEnv [("a", i32Min), ("b", .int32 (-1))]
+    calls := [] }
+  check "trap div-overflow" (← runToHalt divoverCfg 10) (.trapped .divOverflow)
+  IO.println "trap test div-overflow (INT_MIN / -1): ok"
+
+  -- 3. modulo by zero: 5 % x with x = 0 → .trapped .modByZero
+  let modzeroBody : List CStmt :=
+    [.ret (.some (.binop "%" (.intlit 5) (.var "x")))]
+  let modzeroCfg : Config := {
+    cont  := .seq modzeroBody .stop
+    env   := mkEnv [("x", .int32 0)]
+    calls := [] }
+  check "trap mod-by-zero" (← runToHalt modzeroCfg 10) (.trapped .modByZero)
+  IO.println "trap test mod-by-zero: ok"
+
+  IO.println "trap tests: all 3 ok"
+
 def main : IO Unit := do
   let names : List String :=
     ["abs_i", "accumulate", "bsearch", "clamp01", "fact",
@@ -1427,6 +1490,12 @@ def main : IO Unit := do
 
   -- ── step? stepping tests ─────────────────────────────────────────────────
   runStepTests
+
+  -- ── stuck-freedom: 7 corpus programs reach .done ─────────────────────────
+  runStuckFreedomTests
+
+  -- ── trap-path differential: 3 scalar programs reach defined traps ─────────
+  runTrapTests
 
   -- ── lean differential gate ───────────────────────────────────────────────
   let diffOut ← IO.Process.output { cmd := "bash", args := #["scripts/lean_diff.sh"] }

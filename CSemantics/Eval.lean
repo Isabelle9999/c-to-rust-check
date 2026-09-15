@@ -141,13 +141,13 @@ private def evalUnop (op : String) (v : Value) : Except Trap Value :=
              | .int32  a => return .int32 (-a)
              | .int64  a => return .int64 (-a)
              | .uint32 a => return .uint32 (-a)
-             | .int8   _ => throw (.notCore "unop-neg-int8")
+             | .int8   _ => throw (.notCore "unreachable: promote-returned-int8")  -- promote never returns int8
   | "!" => return .int32 (if isZero v then 1 else 0)
   | "~" => match v with
              | .int32  a => return .int32 (~~~a)
              | .int64  a => return .int64 (~~~a)
              | .uint32 a => return .uint32 (~~~a)
-             | .int8   _ => throw (.notCore "unop-bitnot-int8")
+             | .int8   _ => throw (.notCore "unreachable: promote-returned-int8")  -- promote never returns int8
   | _   => throw (.notCore op)
 
 -- pure evaluator for core-form expressions (no call/assign/incdec/ternary/comma)

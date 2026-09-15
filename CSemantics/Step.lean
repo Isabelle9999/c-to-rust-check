@@ -5,9 +5,9 @@ private def noncall : CExpr → Bool
   | .call _ _ => false
   | _         => true
 
--- safe array element write; assumes caller has checked bounds
-private def arrSet (arr : Array Value) (idx : Int) (v : Value) : Array Value :=
-  arr.set! idx.toNat v
+-- total array write; caller supplies bounds proof
+private def arrSet (arr : Array Value) (i : Nat) (h : i < arr.size) (v : Value) : Array Value :=
+  arr.set i v h
 
 -- seqCanPop: false for loop frames; seq-empty rule must not fire at loop-retest
 private def seqCanPop : Cont → Bool
@@ -30,8 +30,9 @@ inductive Next where
 def step? (c : Config) : Option Next :=
   match c.cont with
   | .stop =>
-      if c.calls.isEmpty then some (.halt (.done .none)) else none
-  | .loop _ _ _ => none
+      if c.calls.isEmpty then some (.halt (.done .none))
+      else none  -- c.calls non-empty; call-return family not yet implemented
+  | .loop _ _ _ => none  -- top-level loop frame; unreachable for valid programs
   | .seq [] k =>
       match k with
       | .loop cond body k' =>
@@ -82,7 +83,7 @@ def step? (c : Config) : Option Next :=
                 | .error t => some (.halt (.trapped t))
                 | .ok iv   =>
                     let idx := toInt iv
-                    if idx < 0 ∨ idx.toNat ≥ arr.size then
+                    if hOOB : idx < 0 ∨ idx.toNat ≥ arr.size then
                       some (.halt (.trapped (.indexOOB a idx arr.size)))
                     else
                       match evalExpr c.env e with
@@ -91,7 +92,9 @@ def step? (c : Config) : Option Next :=
                           some (.cont { c with
                             cont := .seq rest k
                             env  := { c.env with
-                              arrays := c.env.arrays.insert a (arrSet arr idx v) } })
+                              arrays := c.env.arrays.insert a
+                                (arrSet arr idx.toNat
+                                  (Nat.lt_of_not_ge (fun h => hOOB (Or.inr h))) v) } })
           else none
       | .assign _ _ _ => none  -- non-"=", non-core lhs, or call-assign; later
       | .exprstmt e =>
@@ -112,12 +115,14 @@ def step? (c : Config) : Option Next :=
       | .ret v? =>
           match v? with
           | .none   =>
-              if c.calls.isEmpty then some (.halt (.done .none)) else none
+              if c.calls.isEmpty then some (.halt (.done .none))
+              else none  -- call-return family not yet implemented
           | .some e =>
               match evalExpr c.env e with
               | .error t => some (.halt (.trapped t))
               | .ok v    =>
-                  if c.calls.isEmpty then some (.halt (.done (.some v))) else none
+                  if c.calls.isEmpty then some (.halt (.done (.some v)))
+                  else none  -- call-return family not yet implemented
       | .whl cond body =>
           match evalExpr c.env cond with
           | .error t => some (.halt (.trapped t))
@@ -224,12 +229,14 @@ inductive Step : Config → Next → Prop
       noncall e = true →
       c.env.arrays[a]? = .some arr →
       evalExpr c.env i = .ok iv →
-      ¬(toInt iv < 0 ∨ (toInt iv).toNat ≥ arr.size) →
+      (hbounds : ¬(toInt iv < 0 ∨ (toInt iv).toNat ≥ arr.size)) →
       evalExpr c.env e = .ok v →
       Step c (.cont { c with
         cont := .seq rest k
         env  := { c.env with
-          arrays := c.env.arrays.insert a (arrSet arr (toInt iv) v) } })
+          arrays := c.env.arrays.insert a
+            (arrSet arr (toInt iv).toNat
+              (Nat.lt_of_not_ge (fun h => hbounds (Or.inr h))) v) } })
   | exprstmtTrap {c e rest k t} :
       c.cont = .seq (.exprstmt e :: rest) k →
       noncall e = true →
@@ -521,11 +528,11 @@ theorem step?_complete : ∀ c n, Step c n → step? c = some n := by
   | assignArrIdxTrap hcont hnc harr heval_i =>
       simp [step?, hcont, hnc, harr, heval_i]
   | assignArrOOB hcont hnc harr heval_i hoob =>
-      simp [step?, hcont, hnc, harr, heval_i, if_pos hoob]
+      simp [step?, hcont, hnc, harr, heval_i, dif_pos hoob]
   | assignArrValTrap hcont hnc harr heval_i hbounds heval_e =>
-      simp [step?, hcont, hnc, harr, heval_i, if_neg hbounds, heval_e]
+      simp [step?, hcont, hnc, harr, heval_i, dif_neg hbounds, heval_e]
   | assignArr hcont hnc harr heval_i hbounds heval_e =>
-      simp [step?, hcont, hnc, harr, heval_i, if_neg hbounds, heval_e]
+      simp [step?, hcont, hnc, harr, heval_i, dif_neg hbounds, heval_e]
   | exprstmtTrap hcont hnc heval =>
       simp [step?, hcont, hnc, heval]
   | exprstmtOk hcont hnc heval =>
@@ -591,9 +598,15 @@ theorem unwindToLoop_spec {k k' : Cont} :
       exact ⟨cond, body, EnclosedBy.seq henc⟩
 
 -- axiom guards: confirm no sorryAx
+/-- info: 'step?_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms step?_sound
+/-- info: 'step?_complete' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms step?_complete
 /-- info: 'step_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms step_iff
 /-- info: 'step_det' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms step_det
+/-- info: 'halt_no_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms halt_no_step
 /-- info: 'unwindToLoop_spec' depends on axioms: [propext] -/
 #guard_msgs in #print axioms unwindToLoop_spec
