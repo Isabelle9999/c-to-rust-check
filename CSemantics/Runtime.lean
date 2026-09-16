@@ -9,43 +9,58 @@ inductive Value where
   | int8   (v : Int8)    -- char (signed; documented deviation from iso c)
   deriving Repr, BEq
 
+instance : Inhabited Value := ⟨.int32 0⟩
+
 -- rung-1 state: name-owned arrays, no addresses, no aliasing
+-- scalars: none = declared but not yet assigned (reading traps)
 structure Env where
-  scalars : Std.HashMap String Value
+  scalars : Std.HashMap String (Option Value)
   arrays  : Std.HashMap String (Array Value)
   deriving Repr, BEq
 
 -- structured trap reasons; never strings
 inductive Trap where
   | divByZero | modByZero | shiftOverflow
-  | indexOOB  (name : String) (idx : Int) (len : Nat)
-  | unboundVar (name : String)
+  | divOverflow                               -- INT_MIN / -1 for signed types
+  | indexOOB   (name : String) (idx : Int) (len : Nat)
+  | unboundVar  (name : String)
+  | uninitRead  (name : String)               -- declared but never assigned
+  | notCore     (constructor : String)        -- surface-only in evalExpr
   deriving Repr, BEq
 
--- statement continuation: remaining statements to execute
--- the stepping layer may later revise this to a richer continuation shape
-abbrev StmtCont := List CStmt
+-- continuation frames (Clight-style)
+inductive Cont where
+  | stop
+  | seq  (rest : List CStmt) (k : Cont)
+  | loop (cond : CExpr) (body : List CStmt) (k : Cont)
+  deriving Repr, BEq
+
+-- terminal result
+inductive Outcome where
+  | done    (v : Option Value)
+  | trapped (t : Trap)
+  deriving Repr, BEq
 
 -- suspended caller frame
 structure Frame where
-  cont : StmtCont      -- caller's remaining statements
-  env  : Env           -- caller's saved environment
-  dest : Option String -- variable to receive the returned value
+  cont : Cont           -- caller's continuation
+  env  : Env
+  dest : Option String
   deriving Repr, BEq
 
 -- machine configuration
 structure Config where
-  stmt  : StmtCont
+  cont  : Cont
   env   : Env
   calls : List Frame
   deriving Repr, BEq
 
 -- construction sanity: empty call stack, one scalar binding, one statement
 private def exConfig : Config := {
-  stmt  := [.ret (.some (.var "x"))]
-  env   := { scalars := Std.HashMap.ofList [("x", .int32 42)], arrays := ∅ }
+  cont  := .seq [.ret (.some (.var "x"))] .stop
+  env   := { scalars := Std.HashMap.ofList [("x", .some (.int32 42))], arrays := ∅ }
   calls := []
 }
 
 #guard exConfig.calls.isEmpty &&
-       exConfig.env.scalars.get? "x" == .some (.int32 42)
+       exConfig.env.scalars.get? "x" == .some (.some (.int32 42))

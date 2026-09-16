@@ -7,3 +7,6 @@ import CSemantics.FromJson
 import CSemantics.Validate
 import CSemantics.Elab
 import CSemantics.Render
+import CSemantics.Eval
+import CSemantics.Step
+import CSemantics.Run

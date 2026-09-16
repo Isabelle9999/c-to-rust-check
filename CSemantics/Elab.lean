@@ -81,13 +81,16 @@ private def elabExpr : CExpr → Nat → List CStmt × CExpr × Nat
       let (pre2, i', n2) := elabExpr i n1
       (pre1 ++ pre2, .index b' i', n2)
   | .call f args, n =>
-      let (pre, args', n') := args.attach.foldl
+      -- elaborate args left-to-right; lift call to a fresh temp
+      -- call-position statements (assign/decl/exprstmt) handled in elabStmt before reaching here
+      let (pre, args', n1) := args.attach.foldl
         (fun (acc : List CStmt × List CExpr × Nat) ⟨e, _⟩ =>
           let (preAcc, esAcc, nAcc) := acc
           let (pre1, e', n1) := elabExpr e nAcc
           (preAcc ++ pre1, esAcc ++ [e'], n1))
         ([], [], n)
-      (pre, .call f args', n')
+      let (t, n2) := fresh n1
+      (pre ++ [.decl t .int (.some (.call f args'))], .var t, n2)
   | .assign op lhs rhs, n =>
       -- lvalues are pure (var or index with pure index) in accepted surface; lPre empty in practice
       let (lPre, l', n1) := elabExpr lhs n
@@ -189,6 +192,16 @@ private def whlWithCond (condPre : List CStmt) (cond' : CExpr)
     [CStmt.whl (.intlit 1)
       (condPre ++ [CStmt.ite cond' [] (.some [CStmt.brk])] ++ body)]
 
+-- elaborate a list of call arguments left-to-right; inner calls lifted by elabExpr
+-- used by call-position cases in elabStmt to keep the outer call in place
+private def elabCallArgs (args : List CExpr) (n : Nat) : List CStmt × List CExpr × Nat :=
+  args.attach.foldl
+    (fun (acc : List CStmt × List CExpr × Nat) ⟨e, _⟩ =>
+      let (preAcc, esAcc, nAcc) := acc
+      let (pre1, e', n1) := elabExpr e nAcc
+      (preAcc ++ pre1, esAcc ++ [e'], n1))
+    ([], [], n)
+
 mutual
 
 -- elabStmt: for_ and dowhile eliminated; incdec and compound-assign elaborated;
@@ -200,9 +213,17 @@ private def elabStmt : CStmt → Nat → List CStmt × Nat
       let delta := if op == "++" then "+" else "-"
       let (tPre, target', n') := elabExpr target n
       (tPre ++ [.assign "=" target' (.binop delta target' (.intlit 1))], n')
+  -- call-position: entire exprstmt is a call; elaborate args only, keep call in place
+  | .exprstmt (.call f args), n =>
+      let (pre, args', n') := elabCallArgs args n
+      (pre ++ [.exprstmt (.call f args')], n')
   | .exprstmt e, n =>
       let (pre, e', n') := elabExpr e n
       (pre ++ [.exprstmt e'], n')
+  -- call-position: decl initializer is a call; elaborate args only, keep call in place
+  | .decl name ty (.some (.call f args)), n =>
+      let (pre, args', n') := elabCallArgs args n
+      (pre ++ [.decl name ty (.some (.call f args'))], n')
   | .decl name ty (.some e), n =>
       let (pre, e', n') := elabExpr e n
       (pre ++ [.decl name ty (.some e')], n')
@@ -256,6 +277,13 @@ private def elabStmt : CStmt → Nat → List CStmt × Nat
         let (lowered, n3)  := lowerCases cases n2
         let chain          := buildSwitchChain tName lowered
         (sPre ++ [.decl tName .int (.some s')] ++ chain, n3)
+  -- call-position: plain assign whose entire rhs is a call; elaborate args only, keep call in place
+  -- compound ops fall through to generic (they expand to binop, not call-position)
+  -- this keeps p = twice(p) unchanged (pow2sum pattern; no type info needed; arg is pure var)
+  | .assign "=" lhs (.call f args), n =>
+      let (lhsPre, lhs', n0) := elabExpr lhs n
+      let (pre, args', n1) := elabCallArgs args n0
+      (lhsPre ++ pre ++ [.assign "=" lhs' (.call f args')], n1)
   | .assign op lhs rhs, n =>
       -- lhs appears twice: intentional for pure lvalues (var, index with pure index expr);
       -- c evaluates lhs once strictly, so side-effecting lvalues would be wrong here

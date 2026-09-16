@@ -8,6 +8,8 @@ inductive ValidationError where
   | UnknownFunction   (callee caller : String)
   | ArityMismatch     (callee : String) (expected got : Nat)
   | UnboundVar        (name fn : String)
+  | Redeclaration     (name fn : String)
+  | BreakOutsideLoop  (fn : String)
   deriving Repr
 
 -- array params in entry position: the runner layer defines the passing convention
@@ -33,16 +35,22 @@ private def coreNFExpr : CExpr → Bool
   | .binop _ l r => coreNFExpr l && coreNFExpr r
   | .unop _ e    => coreNFExpr e
   | .index b i   => coreNFExpr b && coreNFExpr i
-  | .call _ args => args.attach.all (fun ⟨a, _⟩ => coreNFExpr a)
+  | .call _ _    => false
   | .assign _ _ _  => false
   | .incdec _ _ _  => false
   | .ternary _ _ _ => false
   | .comma _ _     => false
 termination_by e => sizeOf e
 
+-- true iff e is a call whose every argument is a core expression
+private def isCallWithCoreArgs : CExpr → Bool
+  | .call _ args => args.attach.all (fun ⟨a, _⟩ => coreNFExpr a)
+  | _            => false
+
 private def coreNFStmt : CStmt → Bool
-  | .decl _ _ init => init.all coreNFExpr
-  | .assign _ l r  => coreNFExpr l && coreNFExpr r
+  | .decl _ _ init => init.all (fun e => coreNFExpr e || isCallWithCoreArgs e)
+  | .assign "=" l r => coreNFExpr l && (coreNFExpr r || isCallWithCoreArgs r)
+  | .assign _ _ _   => false
   | .ite e thn els =>
       coreNFExpr e &&
       thn.attach.all (fun ⟨s, _⟩ => coreNFStmt s) &&
@@ -52,7 +60,7 @@ private def coreNFStmt : CStmt → Bool
   | .whl e body    => coreNFExpr e && body.attach.all (fun ⟨s, _⟩ => coreNFStmt s)
   | .ret v         => v.all coreNFExpr
   | .brk           => true
-  | .exprstmt e    => coreNFExpr e
+  | .exprstmt e    => coreNFExpr e || isCallWithCoreArgs e
   | .dowhile _ _   => false
   | .for_ _ _ _ _  => false
   | .switch _ _    => false
@@ -167,11 +175,47 @@ decreasing_by
     | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›; simp at h ⊢; omega)
     | (simp_wf; omega)
 
+-- brk is valid only when nested (at any depth of ite) inside whl/dowhile/for_/switch
+-- after elaboration all remaining brk are inside whl bodies (switch breaks stripped)
+private def checkBreaks (fn : String) (inLoop : Bool) : CStmt → Except ValidationError Unit
+  | .brk =>
+    if inLoop then .ok () else .error (.BreakOutsideLoop fn)
+  | .decl _ _ _ | .ret _ | .exprstmt _ | .assign _ _ _ => .ok ()
+  | .ite _ thn els =>
+    thn.attach.forM (fun ⟨s, _⟩ => checkBreaks fn inLoop s) *>
+    (match els with
+     | .none    => .ok ()
+     | .some ls => ls.attach.forM (fun ⟨s, _⟩ => checkBreaks fn inLoop s))
+  | .whl _ body =>
+    body.attach.forM (fun ⟨s, _⟩ => checkBreaks fn true s)
+  | .dowhile _ body =>
+    body.attach.forM (fun ⟨s, _⟩ => checkBreaks fn true s)
+  | .for_ _ _ _ body =>
+    body.attach.forM (fun ⟨s, _⟩ => checkBreaks fn true s)
+  | .switch _ cases =>
+    cases.attach.forM (fun ⟨c, _⟩ =>
+      match c with
+      | .mk _ body => body.attach.forM (fun ⟨s, _⟩ => checkBreaks fn true s))
+termination_by s => sizeOf s
+decreasing_by
+  all_goals first
+    | (have h1 := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›
+       have h2 := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CCase)›
+       simp at h1 h2 ⊢; omega)
+    | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›; simp at h ⊢; omega)
+    | (simp_wf; omega)
+
 -- flow-insensitive name check: scope is params + all decls; ordering not enforced
 private def validateFunc (funs : Std.HashMap String CFunc)
     (f : CFunc) : Except ValidationError Unit :=
-  let scope := f.params.map (·.name) ++ f.body.flatMap declaredNames
-  f.body.forM (checkStmt funs scope f.name)
+  let paramNames := f.params.map (·.name)
+  let bodyDecls  := f.body.flatMap declaredNames
+  let allNames   := paramNames ++ bodyDecls
+  match allNames.find? (fun n => (allNames.filter (· == n)).length > 1) with
+  | .some dup => .error (.Redeclaration dup f.name)
+  | .none     =>
+    f.body.forM (checkBreaks f.name false) *>
+    f.body.forM (checkStmt funs allNames f.name)
 
 -- validate: resolution and well-formedness check; surface constructs allowed
 def validate (prog : CProgram) : Except ValidationError ValidatedProgram := do
@@ -197,5 +241,5 @@ def initConfig (vp : ValidatedProgram) (fn : String) (args : List Value)
     .error (.ArgCountMismatch f.params.length args.length)
   if let .some p := f.params.find? (fun p => isArrayTy p.ty) then
     .error (.ArgTypeUnsupported p.name)
-  let scalars := Std.HashMap.ofList ((f.params.map (·.name)).zip args)
-  return { stmt := f.body, env := { scalars, arrays := ∅ }, calls := [] }
+  let scalars := Std.HashMap.ofList ((f.params.map (·.name)).zip (args.map .some))
+  return { cont := .seq f.body .stop, env := { scalars, arrays := ∅ }, calls := [] }
