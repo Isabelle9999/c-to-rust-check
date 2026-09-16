@@ -6,7 +6,7 @@ private def noncall : CExpr → Bool
   | _         => true
 
 -- total array write; caller supplies bounds proof
-private def arrSet (arr : Array Value) (i : Nat) (h : i < arr.size) (v : Value) : Array Value :=
+def arrSet (arr : Array Value) (i : Nat) (h : i < arr.size) (v : Value) : Array Value :=
   arr.set i v h
 
 -- seqCanPop: false for loop frames; seq-empty rule must not fire at loop-retest
