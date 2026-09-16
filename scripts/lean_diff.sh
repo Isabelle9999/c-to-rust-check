@@ -10,7 +10,7 @@ BASELINE_DIR="$REPO/bench/baseline"
 FUEL="${LEAN_DIFF_FUEL:-100000}"
 
 # programs currently runnable by the Lean semantics
-PROGRAMS=(max2 clamp01 abs_i fact gcd min3 weekday)
+PROGRAMS=(max2 clamp01 abs_i fact gcd min3 weekday sum_array bsearch accumulate)
 
 pass=0
 fail=0

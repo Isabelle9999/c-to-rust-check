@@ -11,7 +11,7 @@ private def parseDecInt (s : String) : Option Int :=
   else
     s.toNat?.map (fun n => (n : Int))
 
--- parse a Value from a string token according to CType
+-- parse a scalar Value from a string token according to CType
 private def parseValue (ty : CType) (tok : String) : Option Value := do
   let i ← parseDecInt tok
   match ty with
@@ -19,13 +19,39 @@ private def parseValue (ty : CType) (tok : String) : Option Value := do
   | .long  => some (.int64  (Int64.ofInt i))
   | .uint  => some (.uint32 (UInt32.ofNat i.toNat))
   | .char  => some (.int8   (Int8.ofInt i))
-  | _      => none  -- array params not handled
+  | _      => none
 
--- parse whitespace-separated tokens into Values using param types
-private def parseInputs (params : List Param) (tokens : List String)
-    : Option (List Value) :=
-  if params.length != tokens.length then none
-  else (params.zip tokens).mapM (fun (p, tok) => parseValue p.ty tok)
+-- parse whitespace-separated tokens into Args walking the parameter list.
+-- array param: consumes <L> then L element tokens; the immediately following
+-- scalar param (the length) is bound to L without consuming another token.
+private def parseArgs (params : List Param) (tokens : List String)
+    : Option (List Arg) :=
+  go params tokens
+where
+  go : List Param → List String → Option (List Arg)
+  | [],     []      => some []
+  | [],     _ :: _  => none
+  | _ :: _, []      => none
+  | { ty := .array _, .. } :: lenP :: restP, tok :: restToks => do
+      let L ← parseDecInt tok
+      if L < 0 then none
+      else
+        let n := L.toNat
+        if restToks.length < n then none
+        else
+          let elemToks := restToks.take n
+          let restToks' := restToks.drop n
+          let vs ← elemToks.mapM (fun t => do
+            let i ← parseDecInt t; some (.int32 (Int32.ofInt i)))
+          let arrArg : Arg := .array vs.toArray
+          let lenArg : Arg := .scalar (← parseValue lenP.ty (toString L))
+          let rest ← go restP restToks'
+          some (arrArg :: lenArg :: rest)
+  | { ty := .array _, .. } :: [], _ => none
+  | p :: restP, tok :: restToks => do
+      let v ← parseValue p.ty tok
+      let rest ← go restP restToks
+      some (.scalar v :: rest)
 
 def main (args : List String) : IO Unit := do
   if args.length < 2 then
@@ -59,11 +85,11 @@ def main (args : List String) : IO Unit := do
     let input := cols.head?.getD ""
     let tokens := (input.split Char.isWhitespace).toArray.toList.map (·.toString)
                     |>.filter fun s => !s.isEmpty
-    match parseInputs params tokens with
+    match parseArgs params tokens with
     | none =>
       IO.eprintln s!"parse error: {input}"
       IO.Process.exit 1
-    | some vals =>
-      match runProgram vp fn vals fuel with
+    | some args =>
+      match runProgram vp fn args fuel with
       | .error e => IO.println s!"INITERROR {repr e}"
       | .ok r    => IO.println (renderResult r)

@@ -764,7 +764,7 @@ private def runStepTests : IO Unit := do
 -- stuck-freedom: seven corpus programs must reach .done on valid inputs
 -- (not .stuck, not .outOfFuel, not .trapped)
 private def runStuckFreedomTests : IO Unit := do
-  let runOne (name : String) (fn : String) (args : List Value) : IO Unit := do
+  let runOne (name : String) (fn : String) (args : List Arg) : IO Unit := do
     let prog ← parseGolden name
     let _   ← ofExcept (validate prog  |>.mapError (fun e => s!"validate: {repr e}"))
     let elaborated := elabProg prog
@@ -775,14 +775,17 @@ private def runStuckFreedomTests : IO Unit := do
     | .ok (.stuck _)   => throw (IO.userError s!"stuck-free {name}: unexpected .stuck")
     | .ok .outOfFuel   => throw (IO.userError s!"stuck-free {name}: unexpected .outOfFuel")
     | .ok (.trapped t) => throw (IO.userError s!"stuck-free {name}: unexpected .trapped {repr t}")
-  runOne "abs_i"   "abs_i"   [.int32 5]
-  runOne "clamp01" "clamp01" [.int32 2]
-  runOne "max2"    "max2"    [.int32 3, .int32 5]
-  runOne "fact"    "fact"    [.int32 5]
-  runOne "gcd"     "gcd"     [.int32 12, .int32 8]
-  runOne "min3"    "min3"    [.int32 3, .int32 1, .int32 2]
-  runOne "weekday" "weekday" [.int32 3]
-  IO.println "stuck-freedom: all 7 done ok"
+  runOne "abs_i"      "abs_i"      [.scalar (.int32 5)]
+  runOne "clamp01"    "clamp01"    [.scalar (.int32 2)]
+  runOne "max2"       "max2"       [.scalar (.int32 3), .scalar (.int32 5)]
+  runOne "fact"       "fact"       [.scalar (.int32 5)]
+  runOne "gcd"        "gcd"        [.scalar (.int32 12), .scalar (.int32 8)]
+  runOne "min3"       "min3"       [.scalar (.int32 3), .scalar (.int32 1), .scalar (.int32 2)]
+  runOne "weekday"    "weekday"    [.scalar (.int32 3)]
+  runOne "sum_array"  "sum_array"  [.array #[.int32 1, .int32 2, .int32 3], .scalar (.int32 3)]
+  runOne "bsearch"    "bsearch"    [.array #[.int32 0], .scalar (.int32 1), .scalar (.int32 0)]
+  runOne "accumulate" "accumulate" [.array #[.int32 1, .int32 2, .int32 3], .scalar (.int32 3)]
+  IO.println "stuck-freedom: all 10 done ok"
 
 -- trap-path differential: three scalar programs that trigger defined trap outcomes
 -- native C behavior for these inputs is undefined; the Lean semantics deliberately
@@ -822,7 +825,41 @@ private def runTrapTests : IO Unit := do
   check "trap mod-by-zero" (← runToHalt modzeroCfg 10) (.trapped .modByZero)
   IO.println "trap test mod-by-zero: ok"
 
-  IO.println "trap tests: all 3 ok"
+  -- 4. array read at index == len → .trapped (.indexOOB "a" 2 2)
+  let arrReadOOBBody : List CStmt :=
+    [.ret (.some (.index (.var "a") (.intlit 2)))]
+  let arrReadOOBCfg : Config := {
+    cont   := .seq arrReadOOBBody .stop
+    env    := { scalars := ∅, arrays := Std.HashMap.ofList [("a", #[.int32 10, .int32 20])] }
+    calls  := [] }
+  check "trap arr-read-oob-at-len"
+    (← runToHalt arrReadOOBCfg 10) (.trapped (.indexOOB "a" 2 2))
+  IO.println "trap test arr-read-oob (index==len): ok"
+
+  -- 5. array read at index == -1 → .trapped (.indexOOB "a" (-1) 2)
+  let arrReadNegBody : List CStmt :=
+    [.ret (.some (.index (.var "a") (.intlit (-1))))]
+  let arrReadNegCfg : Config := {
+    cont   := .seq arrReadNegBody .stop
+    env    := { scalars := ∅, arrays := Std.HashMap.ofList [("a", #[.int32 10, .int32 20])] }
+    calls  := [] }
+  check "trap arr-read-neg"
+    (← runToHalt arrReadNegCfg 10) (.trapped (.indexOOB "a" (-1) 2))
+  IO.println "trap test arr-read-oob (index==-1): ok"
+
+  -- 6. array write at index == len → .trapped (.indexOOB "a" 2 2)
+  let arrWriteOOBBody : List CStmt :=
+    [.assign "=" (.index (.var "a") (.intlit 2)) (.intlit 99),
+     .ret (.some (.intlit 0))]
+  let arrWriteOOBCfg : Config := {
+    cont   := .seq arrWriteOOBBody .stop
+    env    := { scalars := ∅, arrays := Std.HashMap.ofList [("a", #[.int32 10, .int32 20])] }
+    calls  := [] }
+  check "trap arr-write-oob-at-len"
+    (← runToHalt arrWriteOOBCfg 10) (.trapped (.indexOOB "a" 2 2))
+  IO.println "trap test arr-write-oob (index==len): ok"
+
+  IO.println "trap tests: all 6 ok"
 
 def main : IO Unit := do
   let names : List String :=
@@ -927,7 +964,7 @@ def main : IO Unit := do
   match validate max2Prog with
   | .error e => throw (IO.userError s!"initConfig: validate max2 failed: {repr e}")
   | .ok vp =>
-    match initConfig vp "max2" [.int32 3, .int32 5] with
+    match initConfig vp "max2" [.scalar (.int32 3), .scalar (.int32 5)] with
     | .error e => throw (IO.userError s!"initConfig: init failed: {repr e}")
     | .ok cfg =>
       let max2Func ← match max2Prog.functions.head? with
