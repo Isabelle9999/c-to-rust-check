@@ -22,10 +22,13 @@ structure Env where
 inductive Trap where
   | divByZero | modByZero | shiftOverflow
   | divOverflow                               -- INT_MIN / -1 for signed types
-  | indexOOB   (name : String) (idx : Int) (len : Nat)
-  | unboundVar  (name : String)
-  | uninitRead  (name : String)               -- declared but never assigned
-  | notCore     (constructor : String)        -- surface-only in evalExpr
+  | indexOOB        (name : String) (idx : Int) (len : Nat)
+  | unboundVar      (name : String)
+  | uninitRead      (name : String)           -- declared but never assigned
+  | notCore         (constructor : String)    -- surface-only in evalExpr
+  | unknownFunction (name : String)           -- call to undeclared function
+  | badArrayArg     (param : String)          -- array param got non-array-var arg
+  | noReturnValue   (fn : String)             -- dest=some but callee returned void
   deriving Repr, BEq
 
 -- continuation frames (Clight-style)
@@ -43,9 +46,11 @@ inductive Outcome where
 
 -- suspended caller frame
 structure Frame where
-  cont : Cont           -- caller's continuation
-  env  : Env
-  dest : Option String
+  cont    : Cont          -- caller's continuation
+  env     : Env
+  dest    : Option String
+  callee  : String                  -- name of the function called
+  aliases : List (String × String)  -- (param name, caller array name)
   deriving Repr, BEq
 
 -- machine configuration
@@ -53,6 +58,7 @@ structure Config where
   cont  : Cont
   env   : Env
   calls : List Frame
+  funcs : Std.HashMap String CFunc := ∅
   deriving Repr, BEq
 
 -- construction sanity: empty call stack, one scalar binding, one statement

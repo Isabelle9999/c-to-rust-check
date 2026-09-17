@@ -248,4 +248,4 @@ def initConfig (vp : ValidatedProgram) (fn : String) (args : List Arg)
       | _,        .scalar v => .ok (sc.insert p.name (.some v), ar)
       | _,        .array _  => .error (.ArgTypeMismatch p.name))
     ((∅ : Std.HashMap String (Option Value)), (∅ : Std.HashMap String (Array Value)))
-  return { cont := .seq f.body .stop, env := { scalars, arrays }, calls := [] }
+  return { cont := .seq f.body .stop, env := { scalars, arrays }, calls := [], funcs := vp.funs }

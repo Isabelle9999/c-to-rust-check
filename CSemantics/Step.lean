@@ -1,6 +1,6 @@
 import CSemantics.Eval
 
--- noncall: guards call-rhs/exprstmt families (handled later)
+-- noncall: true for any rhs that is NOT a call expression
 private def noncall : CExpr → Bool
   | .call _ _ => false
   | _         => true
@@ -20,6 +20,34 @@ private def unwindToLoop : Cont → Option Cont
   | .loop _ _ k' => some k'
   | .seq _ k     => unwindToLoop k
 
+-- evalCallArgs: process params×args returning (scalars, arrays, aliases) or a Trap
+private def evalCallArgs (env : Env) (params : List Param) (args : List CExpr)
+    : Except Trap (Std.HashMap String (Option Value) × Std.HashMap String (Array Value) × List (String × String)) :=
+  (params.zip args).foldlM (fun (sc, ar, al) (p, e) =>
+    match p.ty with
+    | .array _ =>
+        match e with
+        | .var a =>
+            match env.arrays.get? a with
+            | .none     => .error (.badArrayArg p.name)
+            | .some arr => .ok (sc, ar.insert p.name arr, al ++ [(p.name, a)])
+        | _ => .error (.badArrayArg p.name)
+    | _ =>
+        match evalExpr env e with
+        | .error t => .error t
+        | .ok v    => .ok (sc.insert p.name (.some v), ar, al))
+  ((∅ : Std.HashMap String (Option Value)), (∅ : Std.HashMap String (Array Value)), [])
+
+-- propagateArrays: apply aliases to copy callee array writes back to caller env
+private def propagateArrays (aliases : List (String × String))
+    (calleeArrays callerArrays : Std.HashMap String (Array Value))
+    : Std.HashMap String (Array Value) :=
+  aliases.foldl (fun ar (p, a) =>
+    match calleeArrays.get? p with
+    | .none     => ar
+    | .some arr => ar.insert a arr)
+  callerArrays
+
 -- step result: next config or terminal outcome
 inductive Next where
   | cont (c : Config)
@@ -30,9 +58,18 @@ inductive Next where
 def step? (c : Config) : Option Next :=
   match c.cont with
   | .stop =>
-      if c.calls.isEmpty then some (.halt (.done .none))
-      else none  -- c.calls non-empty; call-return family not yet implemented
-  | .loop _ _ _ => none  -- top-level loop frame; unreachable for valid programs
+      match c.calls with
+      | [] => some (.halt (.done .none))
+      | fr :: more =>
+          match fr.dest with
+          | .none   =>
+              some (.cont { c with
+                cont  := fr.cont
+                env   := { scalars := fr.env.scalars
+                           arrays  := propagateArrays fr.aliases c.env.arrays fr.env.arrays }
+                calls := more })
+          | .some _ => some (.halt (.trapped (.noReturnValue fr.callee)))
+  | .loop _ _ _ => none
   | .seq [] k =>
       match k with
       | .loop cond body k' =>
@@ -54,14 +91,32 @@ def step? (c : Config) : Option Next :=
             cont := .seq rest k
             env  := { c.env with scalars := c.env.scalars.insert name .none } })
       | .decl name _ (.some e) =>
-          match evalExpr c.env e with
-          | .error t => some (.halt (.trapped t))
-          | .ok v    =>
-              some (.cont { c with
-                cont := .seq rest k
-                env  := { c.env with scalars := c.env.scalars.insert name (.some v) } })
+          if noncall e then
+            match evalExpr c.env e with
+            | .error t => some (.halt (.trapped t))
+            | .ok v    =>
+                some (.cont { c with
+                  cont := .seq rest k
+                  env  := { c.env with scalars := c.env.scalars.insert name (.some v) } })
+          else
+            match e with
+            | .call f args =>
+                match c.funcs[f]? with
+                | .none     => some (.halt (.trapped (.unknownFunction f)))
+                | .some cf  =>
+                    match evalCallArgs c.env cf.params args with
+                    | .error t          => some (.halt (.trapped t))
+                    | .ok (sc, ar, al) =>
+                        some (.cont { c with
+                          cont  := .seq cf.body .stop
+                          env   := { scalars := sc, arrays := ar }
+                          calls := { cont    := .seq rest k
+                                     env     := { c.env with scalars := c.env.scalars.insert name .none }
+                                     dest    := .some name
+                                     callee  := f
+                                     aliases := al } :: c.calls })
+            | _ => none
       | .assign op (.var x) e =>
-          -- call rhs handled later
           if op == "=" && noncall e then
             if !c.env.scalars.contains x then
               some (.halt (.trapped (.unboundVar x)))
@@ -72,9 +127,29 @@ def step? (c : Config) : Option Next :=
                   some (.cont { c with
                     cont := .seq rest k
                     env  := { c.env with scalars := c.env.scalars.insert x (.some v) } })
+          else if op == "=" then
+            if !c.env.scalars.contains x then
+              some (.halt (.trapped (.unboundVar x)))
+            else
+              match e with
+              | .call f args =>
+                  match c.funcs[f]? with
+                  | .none     => some (.halt (.trapped (.unknownFunction f)))
+                  | .some cf  =>
+                      match evalCallArgs c.env cf.params args with
+                      | .error t          => some (.halt (.trapped t))
+                      | .ok (sc, ar, al) =>
+                          some (.cont { c with
+                            cont  := .seq cf.body .stop
+                            env   := { scalars := sc, arrays := ar }
+                            calls := { cont    := .seq rest k
+                                       env     := c.env
+                                       dest    := .some x
+                                       callee  := f
+                                       aliases := al } :: c.calls })
+              | _ => none
           else none
       | .assign op (.index (.var a) i) e =>
-          -- call rhs handled later
           if op == "=" && noncall e then
             match c.env.arrays[a]? with
             | .none     => some (.halt (.trapped (.unboundVar a)))
@@ -96,14 +171,30 @@ def step? (c : Config) : Option Next :=
                                 (arrSet arr idx.toNat
                                   (Nat.lt_of_not_ge (fun h => hOOB (Or.inr h))) v) } })
           else none
-      | .assign _ _ _ => none  -- non-"=", non-core lhs, or call-assign; later
+      | .assign _ _ _ => none
       | .exprstmt e =>
-          -- call exprstmt handled later
           if noncall e then
             match evalExpr c.env e with
             | .error t => some (.halt (.trapped t))
             | .ok _    => some (.cont { c with cont := .seq rest k })
-          else none
+          else
+            match e with
+            | .call f args =>
+                match c.funcs[f]? with
+                | .none     => some (.halt (.trapped (.unknownFunction f)))
+                | .some cf  =>
+                    match evalCallArgs c.env cf.params args with
+                    | .error t          => some (.halt (.trapped t))
+                    | .ok (sc, ar, al) =>
+                        some (.cont { c with
+                          cont  := .seq cf.body .stop
+                          env   := { scalars := sc, arrays := ar }
+                          calls := { cont    := .seq rest k
+                                     env     := c.env
+                                     dest    := .none
+                                     callee  := f
+                                     aliases := al } :: c.calls })
+            | _ => none
       | .ite cond thn els =>
           match evalExpr c.env cond with
           | .error t => some (.halt (.trapped t))
@@ -115,14 +206,37 @@ def step? (c : Config) : Option Next :=
       | .ret v? =>
           match v? with
           | .none   =>
-              if c.calls.isEmpty then some (.halt (.done .none))
-              else none  -- call-return family not yet implemented
+              match c.calls with
+              | [] => some (.halt (.done .none))
+              | fr :: more =>
+                  match fr.dest with
+                  | .none   =>
+                      some (.cont { c with
+                        cont  := fr.cont
+                        env   := { scalars := fr.env.scalars
+                                   arrays  := propagateArrays fr.aliases c.env.arrays fr.env.arrays }
+                        calls := more })
+                  | .some _ => some (.halt (.trapped (.noReturnValue fr.callee)))
           | .some e =>
               match evalExpr c.env e with
               | .error t => some (.halt (.trapped t))
               | .ok v    =>
-                  if c.calls.isEmpty then some (.halt (.done (.some v)))
-                  else none  -- call-return family not yet implemented
+                  match c.calls with
+                  | [] => some (.halt (.done (.some v)))
+                  | fr :: more =>
+                      let callerArrays := propagateArrays fr.aliases c.env.arrays fr.env.arrays
+                      match fr.dest with
+                      | .none   =>
+                          some (.cont { c with
+                            cont  := fr.cont
+                            env   := { scalars := fr.env.scalars, arrays := callerArrays }
+                            calls := more })
+                      | .some x =>
+                          some (.cont { c with
+                            cont  := fr.cont
+                            env   := { scalars := fr.env.scalars.insert x (.some v)
+                                       arrays  := callerArrays }
+                            calls := more })
       | .whl cond body =>
           match evalExpr c.env cond with
           | .error t => some (.halt (.trapped t))
@@ -132,20 +246,28 @@ def step? (c : Config) : Option Next :=
               else
                 some (.cont { c with cont := .seq body (.loop cond body (.seq rest k)) })
       | .brk =>
-          -- after elaboration, all brk are inside whl bodies (switch breaks stripped)
-          -- validate rejects brk outside any loop
           match unwindToLoop k with
           | some k' => some (.cont { c with cont := k' })
           | none    => none
-      | .dowhile _ _   => none   -- surface only, not in core
-      | .for_ _ _ _ _  => none   -- surface only, not in core
-      | .switch _ _    => none   -- surface only, not in core
+      | .dowhile _ _   => none
+      | .for_ _ _ _ _  => none
+      | .switch _ _    => none
 
--- relational small-step semantics; one constructor per step? leaf
+-- relational small-step semantics
 inductive Step : Config → Next → Prop
   | stop {c} :
-      c.cont = .stop → c.calls.isEmpty = true →
+      c.cont = .stop → c.calls = [] →
       Step c (.halt (.done .none))
+  | stopFrame {c fr more} :
+      c.cont = .stop → c.calls = fr :: more → fr.dest = .none →
+      Step c (.cont { c with
+        cont  := fr.cont
+        env   := { scalars := fr.env.scalars
+                   arrays  := propagateArrays fr.aliases c.env.arrays fr.env.arrays }
+        calls := more })
+  | stopFrameNoReturn {c fr more x} :
+      c.cont = .stop → c.calls = fr :: more → fr.dest = .some x →
+      Step c (.halt (.trapped (.noReturnValue fr.callee)))
   | seqEmpty {c k} :
       c.cont = .seq [] k →
       seqCanPop k = true →
@@ -171,14 +293,37 @@ inductive Step : Config → Next → Prop
         env  := { c.env with scalars := c.env.scalars.insert name .none } })
   | declTrap {c name ty e rest k t} :
       c.cont = .seq (.decl name ty (.some e) :: rest) k →
+      noncall e = true →
       evalExpr c.env e = .error t →
       Step c (.halt (.trapped t))
   | declOk {c name ty e rest k v} :
       c.cont = .seq (.decl name ty (.some e) :: rest) k →
+      noncall e = true →
       evalExpr c.env e = .ok v →
       Step c (.cont { c with
         cont := .seq rest k
         env  := { c.env with scalars := c.env.scalars.insert name (.some v) } })
+  | callDeclUnknown {c name ty f args rest k} :
+      c.cont = .seq (.decl name ty (.some (.call f args)) :: rest) k →
+      c.funcs[f]? = none →
+      Step c (.halt (.trapped (.unknownFunction f)))
+  | callDeclArgTrap {c name ty f args rest k cf t} :
+      c.cont = .seq (.decl name ty (.some (.call f args)) :: rest) k →
+      c.funcs[f]? = some cf →
+      evalCallArgs c.env cf.params args = .error t →
+      Step c (.halt (.trapped t))
+  | callDecl {c name ty f args rest k cf sc ar al} :
+      c.cont = .seq (.decl name ty (.some (.call f args)) :: rest) k →
+      c.funcs[f]? = some cf →
+      evalCallArgs c.env cf.params args = .ok (sc, ar, al) →
+      Step c (.cont { c with
+        cont  := .seq cf.body .stop
+        env   := { scalars := sc, arrays := ar }
+        calls := { cont    := .seq rest k
+                   env     := { c.env with scalars := c.env.scalars.insert name .none }
+                   dest    := .some name
+                   callee  := f
+                   aliases := al } :: c.calls })
   | assignScalarUnbound {c x e rest k} :
       c.cont = .seq (.assign "=" (.var x) e :: rest) k →
       noncall e = true →
@@ -198,6 +343,34 @@ inductive Step : Config → Next → Prop
       Step c (.cont { c with
         cont := .seq rest k
         env  := { c.env with scalars := c.env.scalars.insert x (.some v) } })
+  | callAssignUnbound {c x f args rest k} :
+      c.cont = .seq (.assign "=" (.var x) (.call f args) :: rest) k →
+      c.env.scalars.contains x = false →
+      Step c (.halt (.trapped (.unboundVar x)))
+  | callAssignUnknown {c x f args rest k} :
+      c.cont = .seq (.assign "=" (.var x) (.call f args) :: rest) k →
+      c.env.scalars.contains x = true →
+      c.funcs[f]? = none →
+      Step c (.halt (.trapped (.unknownFunction f)))
+  | callAssignArgTrap {c x f args rest k cf t} :
+      c.cont = .seq (.assign "=" (.var x) (.call f args) :: rest) k →
+      c.env.scalars.contains x = true →
+      c.funcs[f]? = some cf →
+      evalCallArgs c.env cf.params args = .error t →
+      Step c (.halt (.trapped t))
+  | callAssign {c x f args rest k cf sc ar al} :
+      c.cont = .seq (.assign "=" (.var x) (.call f args) :: rest) k →
+      c.env.scalars.contains x = true →
+      c.funcs[f]? = some cf →
+      evalCallArgs c.env cf.params args = .ok (sc, ar, al) →
+      Step c (.cont { c with
+        cont  := .seq cf.body .stop
+        env   := { scalars := sc, arrays := ar }
+        calls := { cont    := .seq rest k
+                   env     := c.env
+                   dest    := .some x
+                   callee  := f
+                   aliases := al } :: c.calls })
   | assignArrUnbound {c a i e rest k} :
       c.cont = .seq (.assign "=" (.index (.var a) i) e :: rest) k →
       noncall e = true →
@@ -247,6 +420,27 @@ inductive Step : Config → Next → Prop
       noncall e = true →
       evalExpr c.env e = .ok v →
       Step c (.cont { c with cont := .seq rest k })
+  | callExprstmtUnknown {c f args rest k} :
+      c.cont = .seq (.exprstmt (.call f args) :: rest) k →
+      c.funcs[f]? = none →
+      Step c (.halt (.trapped (.unknownFunction f)))
+  | callExprstmtArgTrap {c f args rest k cf t} :
+      c.cont = .seq (.exprstmt (.call f args) :: rest) k →
+      c.funcs[f]? = some cf →
+      evalCallArgs c.env cf.params args = .error t →
+      Step c (.halt (.trapped t))
+  | callExprstmt {c f args rest k cf sc ar al} :
+      c.cont = .seq (.exprstmt (.call f args) :: rest) k →
+      c.funcs[f]? = some cf →
+      evalCallArgs c.env cf.params args = .ok (sc, ar, al) →
+      Step c (.cont { c with
+        cont  := .seq cf.body .stop
+        env   := { scalars := sc, arrays := ar }
+        calls := { cont    := .seq rest k
+                   env     := c.env
+                   dest    := .none
+                   callee  := f
+                   aliases := al } :: c.calls })
   | iteTrap {c cond thn els rest k t} :
       c.cont = .seq (.ite cond thn els :: rest) k →
       evalExpr c.env cond = .error t →
@@ -263,8 +457,20 @@ inductive Step : Config → Next → Prop
       Step c (.cont { c with cont := .seq thn (.seq rest k) })
   | retNone {c rest k} :
       c.cont = .seq (.ret .none :: rest) k →
-      c.calls.isEmpty = true →
+      c.calls = [] →
       Step c (.halt (.done .none))
+  | retFrameNone {c fr more rest k} :
+      c.cont = .seq (.ret .none :: rest) k →
+      c.calls = fr :: more → fr.dest = .none →
+      Step c (.cont { c with
+        cont  := fr.cont
+        env   := { scalars := fr.env.scalars
+                   arrays  := propagateArrays fr.aliases c.env.arrays fr.env.arrays }
+        calls := more })
+  | retFrameNoReturn {c fr more x rest k} :
+      c.cont = .seq (.ret .none :: rest) k →
+      c.calls = fr :: more → fr.dest = .some x →
+      Step c (.halt (.trapped (.noReturnValue fr.callee)))
   | retTrap {c e rest k t} :
       c.cont = .seq (.ret (.some e) :: rest) k →
       evalExpr c.env e = .error t →
@@ -272,8 +478,26 @@ inductive Step : Config → Next → Prop
   | retOk {c e rest k v} :
       c.cont = .seq (.ret (.some e) :: rest) k →
       evalExpr c.env e = .ok v →
-      c.calls.isEmpty = true →
+      c.calls = [] →
       Step c (.halt (.done (.some v)))
+  | retFrameOk {c fr more e v x rest k} :
+      c.cont = .seq (.ret (.some e) :: rest) k →
+      evalExpr c.env e = .ok v →
+      c.calls = fr :: more → fr.dest = .some x →
+      Step c (.cont { c with
+        cont  := fr.cont
+        env   := { scalars := fr.env.scalars.insert x (.some v)
+                   arrays  := propagateArrays fr.aliases c.env.arrays fr.env.arrays }
+        calls := more })
+  | retFrameVoid {c fr more e v rest k} :
+      c.cont = .seq (.ret (.some e) :: rest) k →
+      evalExpr c.env e = .ok v →
+      c.calls = fr :: more → fr.dest = .none →
+      Step c (.cont { c with
+        cont  := fr.cont
+        env   := { scalars := fr.env.scalars
+                   arrays  := propagateArrays fr.aliases c.env.arrays fr.env.arrays }
+        calls := more })
   | whlEnterTrap {c cond body rest k t} :
       c.cont = .seq (.whl cond body :: rest) k →
       evalExpr c.env cond = .error t →
@@ -301,83 +525,101 @@ theorem step?_sound : ∀ c n, step? c = some n → Step c n := by
       simp [step?, hcont] at h
   | .stop =>
       simp only [step?, hcont] at h
-      split at h
-      · rename_i hempty
-        cases Option.some.inj h
-        exact Step.stop hcont hempty
-      · simp at h
+      cases hcalls : c.calls with
+      | nil =>
+          simp only [hcalls] at h; cases Option.some.inj h
+          exact Step.stop hcont hcalls
+      | cons fr more =>
+          simp only [hcalls] at h
+          cases hdest : fr.dest with
+          | none =>
+              simp only [hdest] at h; cases Option.some.inj h
+              exact Step.stopFrame hcont hcalls hdest
+          | some x =>
+              simp only [hdest] at h; cases Option.some.inj h
+              exact Step.stopFrameNoReturn hcont hcalls hdest
   | .seq [] k =>
-      -- case-split k first so simp can fully evaluate step?
       cases k with
       | stop =>
-          simp only [step?, hcont] at h
-          cases Option.some.inj h
+          simp only [step?, hcont] at h; cases Option.some.inj h
           exact Step.seqEmpty hcont (by simp [seqCanPop])
       | seq rest k' =>
-          simp only [step?, hcont] at h
-          cases Option.some.inj h
+          simp only [step?, hcont] at h; cases Option.some.inj h
           exact Step.seqEmpty hcont (by simp [seqCanPop])
       | loop cond body k' =>
           simp only [step?, hcont] at h
           split at h
-          · rename_i t heval
-            cases Option.some.inj h
+          · rename_i t heval; cases Option.some.inj h
             exact Step.loopRetestTrap hcont heval
           · rename_i v heval
             split at h
-            · rename_i hzero
-              cases Option.some.inj h
+            · rename_i hzero; cases Option.some.inj h
               exact Step.loopRetestExit hcont heval hzero
             · rename_i hnonzero
               cases hiz : isZero v with
-              | true => exact absurd hiz hnonzero
-              | false =>
-                cases Option.some.inj h
-                exact Step.loopRetestLoop hcont heval hiz
+              | true  => exact absurd hiz hnonzero
+              | false => cases Option.some.inj h; exact Step.loopRetestLoop hcont heval hiz
   | .seq (s :: rest) k =>
       match s with
       | .decl name ty .none =>
-          simp only [step?, hcont] at h
-          cases Option.some.inj h
+          simp only [step?, hcont] at h; cases Option.some.inj h
           exact Step.declNone hcont
       | .decl name ty (.some e) =>
-          simp only [step?, hcont] at h
-          split at h
-          · rename_i t heval
-            cases Option.some.inj h
-            exact Step.declTrap hcont heval
-          · rename_i v heval
-            cases Option.some.inj h
-            exact Step.declOk hcont heval
+          cases e with
+          | call f args =>
+              simp [step?, hcont, noncall] at h
+              split at h
+              · rename_i hfunc; cases Option.some.inj h
+                exact Step.callDeclUnknown hcont hfunc
+              · rename_i cf hfunc; split at h
+                · rename_i t hargs; cases Option.some.inj h
+                  exact Step.callDeclArgTrap hcont hfunc hargs
+                · rename_i sc ar al hargs; cases Option.some.inj h
+                  exact Step.callDecl hcont hfunc hargs
+          | intlit _ | var _ | binop _ _ _ | unop _ _ | index _ _ | assign _ _ _ | incdec _ _ _ | ternary _ _ _ | comma _ _ =>
+              simp [step?, hcont, noncall] at h
+              split at h
+              · rename_i t heval; cases Option.some.inj h
+                exact Step.declTrap hcont (by simp [noncall]) heval
+              · rename_i v heval; cases Option.some.inj h
+                exact Step.declOk hcont (by simp [noncall]) heval
       | .assign op (.var x) e =>
-          simp only [step?, hcont] at h
-          split at h
-          · rename_i hboth
-            rw [Bool.and_eq_true] at hboth
-            obtain ⟨hop, hnc⟩ := hboth
-            have hop' : op = "=" := beq_iff_eq.mp hop
-            subst hop'
-            cases hx : c.env.scalars.contains x with
-            | false =>
-              split at h
-              · rename_i _hub
-                cases Option.some.inj h
-                exact Step.assignScalarUnbound hcont hnc hx
-              · rename_i hb
-                simp [hx] at hb
-            | true =>
-              split at h
-              · rename_i hub
-                simp [hx] at hub
-              · rename_i _hb
-                split at h
-                · rename_i t heval
-                  cases Option.some.inj h
-                  exact Step.assignScalarTrap hcont hnc hx heval
-                · rename_i v heval
-                  cases Option.some.inj h
-                  exact Step.assignScalar hcont hnc hx heval
-          · simp at h
+          cases e with
+          | call f args =>
+              by_cases hop : op = "="
+              · subst hop
+                cases hx : c.env.scalars.contains x with
+                | false =>
+                    simp [step?, hcont, noncall, hx] at h
+                    subst h
+                    exact Step.callAssignUnbound hcont hx
+                | true =>
+                    simp [step?, hcont, noncall, hx] at h
+                    split at h
+                    · rename_i hfunc; cases Option.some.inj h
+                      exact Step.callAssignUnknown hcont hx hfunc
+                    · rename_i cf hfunc; split at h
+                      · rename_i t hargs; cases Option.some.inj h
+                        exact Step.callAssignArgTrap hcont hx hfunc hargs
+                      · rename_i sc ar al hargs; cases Option.some.inj h
+                        exact Step.callAssign hcont hx hfunc hargs
+              · simp [step?, hcont, noncall, hop] at h
+          | intlit _ | var _ | binop _ _ _ | unop _ _ | index _ _ | assign _ _ _ | incdec _ _ _ | ternary _ _ _ | comma _ _ =>
+              by_cases hop : op = "="
+              · subst hop
+                cases hx : c.env.scalars.contains x with
+                | false =>
+                    simp [step?, hcont, noncall, hx] at h
+                    subst h
+                    exact Step.assignScalarUnbound hcont (by simp [noncall]) hx
+                | true =>
+                    simp [step?, hcont, noncall, hx] at h
+                    split at h
+                    · rename_i t heval; cases Option.some.inj h
+                      exact Step.assignScalarTrap hcont (by simp [noncall]) hx heval
+                    · rename_i v heval; cases Option.some.inj h
+                      exact Step.assignScalar hcont (by simp [noncall]) hx heval
+              · simp [step?, hcont, noncall, hop] at h
       | .assign op (.index (.var a) i) e =>
           simp only [step?, hcont] at h
           split at h
@@ -387,26 +629,21 @@ theorem step?_sound : ∀ c n, step? c = some n → Step c n := by
             have hop' : op = "=" := beq_iff_eq.mp hop
             subst hop'
             split at h
-            · rename_i harr
-              cases Option.some.inj h
+            · rename_i harr; cases Option.some.inj h
               exact Step.assignArrUnbound hcont hnc harr
             · rename_i arr harr
               split at h
-              · rename_i t heval_i
-                cases Option.some.inj h
+              · rename_i t heval_i; cases Option.some.inj h
                 exact Step.assignArrIdxTrap hcont hnc harr heval_i
               · rename_i iv heval_i
                 split at h
-                · rename_i hoob
-                  cases Option.some.inj h
+                · rename_i hoob; cases Option.some.inj h
                   exact Step.assignArrOOB hcont hnc harr heval_i hoob
                 · rename_i hbounds
                   split at h
-                  · rename_i t heval_e
-                    cases Option.some.inj h
+                  · rename_i t heval_e; cases Option.some.inj h
                     exact Step.assignArrValTrap hcont hnc harr heval_i hbounds heval_e
-                  · rename_i v heval_e
-                    cases Option.some.inj h
+                  · rename_i v heval_e; cases Option.some.inj h
                     exact Step.assignArr hcont hnc harr heval_i hbounds heval_e
           · simp at h
       | .assign _ (.intlit _) _ | .assign _ (.binop _ _ _) _ | .assign _ (.unop _ _) _
@@ -419,75 +656,88 @@ theorem step?_sound : ∀ c n, step? c = some n → Step c n := by
       | .assign _ (.index (.comma _ _) _) _ =>
           simp only [step?, hcont] at h; simp at h
       | .exprstmt e =>
-          simp only [step?, hcont] at h
-          split at h
-          · rename_i hnc
-            split at h
-            · rename_i t heval
-              cases Option.some.inj h
-              exact Step.exprstmtTrap hcont hnc heval
-            · rename_i v heval
-              cases Option.some.inj h
-              exact Step.exprstmtOk hcont hnc heval
-          · simp at h
+          cases e with
+          | call f args =>
+              simp [step?, hcont, noncall] at h
+              split at h
+              · rename_i hfunc; cases Option.some.inj h
+                exact Step.callExprstmtUnknown hcont hfunc
+              · rename_i cf hfunc; split at h
+                · rename_i t hargs; cases Option.some.inj h
+                  exact Step.callExprstmtArgTrap hcont hfunc hargs
+                · rename_i sc ar al hargs; cases Option.some.inj h
+                  exact Step.callExprstmt hcont hfunc hargs
+          | intlit _ | var _ | binop _ _ _ | unop _ _ | index _ _ | assign _ _ _ | incdec _ _ _ | ternary _ _ _ | comma _ _ =>
+              simp [step?, hcont, noncall] at h
+              split at h
+              · rename_i t heval; cases Option.some.inj h
+                exact Step.exprstmtTrap hcont (by simp [noncall]) heval
+              · rename_i v heval; cases Option.some.inj h
+                exact Step.exprstmtOk hcont (by simp [noncall]) heval
       | .ite cond thn els =>
           simp only [step?, hcont] at h
           split at h
-          · rename_i t heval
-            cases Option.some.inj h
+          · rename_i t heval; cases Option.some.inj h
             exact Step.iteTrap hcont heval
           · rename_i v heval
             split at h
-            · rename_i hzero
-              cases Option.some.inj h
+            · rename_i hzero; cases Option.some.inj h
               exact Step.iteFalse hcont heval hzero
             · rename_i hnonzero
               cases hiz : isZero v with
-              | true => exact absurd hiz hnonzero
-              | false =>
-                cases Option.some.inj h
-                exact Step.iteTrue hcont heval hiz
+              | true  => exact absurd hiz hnonzero
+              | false => cases Option.some.inj h; exact Step.iteTrue hcont heval hiz
       | .ret .none =>
           simp only [step?, hcont] at h
-          split at h
-          · rename_i hempty
-            cases Option.some.inj h
-            exact Step.retNone hcont hempty
-          · simp at h
+          cases hcalls : c.calls with
+          | nil =>
+              simp only [hcalls] at h; cases Option.some.inj h
+              exact Step.retNone hcont hcalls
+          | cons fr more =>
+              simp only [hcalls] at h
+              cases hdest : fr.dest with
+              | none =>
+                  simp only [hdest] at h; cases Option.some.inj h
+                  exact Step.retFrameNone hcont hcalls hdest
+              | some x =>
+                  simp only [hdest] at h; cases Option.some.inj h
+                  exact Step.retFrameNoReturn hcont hcalls hdest
       | .ret (.some e) =>
           simp only [step?, hcont] at h
           split at h
-          · rename_i t heval
-            cases Option.some.inj h
+          · rename_i t heval; cases Option.some.inj h
             exact Step.retTrap hcont heval
           · rename_i v heval
-            split at h
-            · rename_i hempty
-              cases Option.some.inj h
-              exact Step.retOk hcont heval hempty
-            · simp at h
+            cases hcalls : c.calls with
+            | nil =>
+                simp only [hcalls] at h; cases Option.some.inj h
+                exact Step.retOk hcont heval hcalls
+            | cons fr more =>
+                simp only [hcalls] at h
+                cases hdest : fr.dest with
+                | none =>
+                    simp only [hdest] at h; cases Option.some.inj h
+                    exact Step.retFrameVoid hcont heval hcalls hdest
+                | some x =>
+                    simp only [hdest] at h; cases Option.some.inj h
+                    exact Step.retFrameOk hcont heval hcalls hdest
       | .whl cond body =>
           simp only [step?, hcont] at h
           split at h
-          · rename_i t heval
-            cases Option.some.inj h
+          · rename_i t heval; cases Option.some.inj h
             exact Step.whlEnterTrap hcont heval
           · rename_i v heval
             split at h
-            · rename_i hzero
-              cases Option.some.inj h
+            · rename_i hzero; cases Option.some.inj h
               exact Step.whlEnterSkip hcont heval hzero
             · rename_i hnonzero
               cases hiz : isZero v with
-              | true => exact absurd hiz hnonzero
-              | false =>
-                cases Option.some.inj h
-                exact Step.whlEnterLoop hcont heval hiz
+              | true  => exact absurd hiz hnonzero
+              | false => cases Option.some.inj h; exact Step.whlEnterLoop hcont heval hiz
       | .brk =>
           simp only [step?, hcont] at h
           split at h
-          · rename_i k' hunwind
-            cases Option.some.inj h
+          · rename_i k' hunwind; cases Option.some.inj h
             exact Step.brkUnwind hcont hunwind
           · simp at h
       | .dowhile _ _ | .for_ _ _ _ _ | .switch _ _ =>
@@ -499,6 +749,10 @@ theorem step?_complete : ∀ c n, Step c n → step? c = some n := by
   cases h with
   | stop hcont hcalls =>
       simp [step?, hcont, hcalls]
+  | stopFrame hcont hcalls hdest =>
+      simp [step?, hcont, hcalls, hdest]
+  | stopFrameNoReturn hcont hcalls hdest =>
+      simp [step?, hcont, hcalls, hdest]
   | seqEmpty hcont hpop =>
       rename_i k
       cases k with
@@ -513,16 +767,30 @@ theorem step?_complete : ∀ c n, Step c n → step? c = some n := by
       simp [step?, hcont, heval, hnonzero]
   | declNone hcont =>
       simp [step?, hcont]
-  | declTrap hcont heval =>
-      simp [step?, hcont, heval]
-  | declOk hcont heval =>
-      simp [step?, hcont, heval]
+  | declTrap hcont hnc heval =>
+      simp [step?, hcont, hnc, heval]
+  | declOk hcont hnc heval =>
+      simp [step?, hcont, hnc, heval]
+  | callDeclUnknown hcont hfunc =>
+      simp [step?, hcont, noncall, hfunc]
+  | callDeclArgTrap hcont hfunc hargs =>
+      simp [step?, hcont, noncall, hfunc, hargs]
+  | callDecl hcont hfunc hargs =>
+      simp [step?, hcont, noncall, hfunc, hargs]
   | assignScalarUnbound hcont hnc hub =>
       simp [step?, hcont, hnc, hub]
   | assignScalarTrap hcont hnc hb heval =>
       simp [step?, hcont, hnc, hb, heval]
   | assignScalar hcont hnc hb heval =>
       simp [step?, hcont, hnc, hb, heval]
+  | callAssignUnbound hcont hub =>
+      simp [step?, hcont, noncall, hub]
+  | callAssignUnknown hcont hbound hfunc =>
+      simp [step?, hcont, noncall, hbound, hfunc]
+  | callAssignArgTrap hcont hbound hfunc hargs =>
+      simp [step?, hcont, noncall, hbound, hfunc, hargs]
+  | callAssign hcont hbound hfunc hargs =>
+      simp [step?, hcont, noncall, hbound, hfunc, hargs]
   | assignArrUnbound hcont hnc harr =>
       simp [step?, hcont, hnc, harr]
   | assignArrIdxTrap hcont hnc harr heval_i =>
@@ -537,6 +805,12 @@ theorem step?_complete : ∀ c n, Step c n → step? c = some n := by
       simp [step?, hcont, hnc, heval]
   | exprstmtOk hcont hnc heval =>
       simp [step?, hcont, hnc, heval]
+  | callExprstmtUnknown hcont hfunc =>
+      simp [step?, hcont, noncall, hfunc]
+  | callExprstmtArgTrap hcont hfunc hargs =>
+      simp [step?, hcont, noncall, hfunc, hargs]
+  | callExprstmt hcont hfunc hargs =>
+      simp [step?, hcont, noncall, hfunc, hargs]
   | iteTrap hcont heval =>
       simp [step?, hcont, heval]
   | iteFalse hcont heval hzero =>
@@ -545,10 +819,18 @@ theorem step?_complete : ∀ c n, Step c n → step? c = some n := by
       simp [step?, hcont, heval, hnonzero]
   | retNone hcont hcalls =>
       simp [step?, hcont, hcalls]
+  | retFrameNone hcont hcalls hdest =>
+      simp [step?, hcont, hcalls, hdest]
+  | retFrameNoReturn hcont hcalls hdest =>
+      simp [step?, hcont, hcalls, hdest]
   | retTrap hcont heval =>
       simp [step?, hcont, heval]
   | retOk hcont heval hcalls =>
       simp [step?, hcont, heval, hcalls]
+  | retFrameOk hcont heval hcalls hdest =>
+      simp [step?, hcont, heval, hcalls, hdest]
+  | retFrameVoid hcont heval hcalls hdest =>
+      simp [step?, hcont, heval, hcalls, hdest]
   | whlEnterTrap hcont heval =>
       simp [step?, hcont, heval]
   | whlEnterSkip hcont heval hzero =>
@@ -565,20 +847,17 @@ theorem step_det : ∀ c n₁ n₂, Step c n₁ → Step c n₂ → n₁ = n₂ 
   intro c n₁ n₂ h₁ h₂
   exact Option.some.inj ((step?_complete c n₁ h₁).symm.trans (step?_complete c n₂ h₂))
 
--- if step? gives a halt, no cont step can exist
 theorem halt_no_step : ∀ c o, step? c = some (.halt o) → ∀ c', ¬ Step c (.cont c') := by
   intro c o hhalt c' hcont
   have := step?_complete c (.cont c') hcont
   rw [hhalt] at this
   exact absurd this (by simp)
 
--- structural witness: k reaches .loop cond body k' through zero or more seq frames
 private inductive EnclosedBy : Cont → CExpr → List CStmt → Cont → Prop where
   | base (cond body k') : EnclosedBy (.loop cond body k') cond body k'
   | seq  {rest k cond body k'} :
       EnclosedBy k cond body k' → EnclosedBy (.seq rest k) cond body k'
 
--- brk correctness: unwindToLoop k = some k' means k encloses a loop with exit k'
 theorem unwindToLoop_spec {k k' : Cont} :
     unwindToLoop k = some k' → ∃ cond body, EnclosedBy k cond body k' := by
   induction k with
@@ -597,8 +876,7 @@ theorem unwindToLoop_spec {k k' : Cont} :
       obtain ⟨cond, body, henc⟩ := ih h
       exact ⟨cond, body, EnclosedBy.seq henc⟩
 
--- axiom guards: confirm no sorryAx
-/-- info: 'step?_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'step?_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms step?_sound
 /-- info: 'step?_complete' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms step?_complete

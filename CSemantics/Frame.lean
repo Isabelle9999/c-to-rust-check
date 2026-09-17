@@ -24,38 +24,63 @@ theorem arrWrite_other_arrays (env : Env) (a b : String) (arr' : Array Value)
   simp [Ne.symm hne]
 
 -- ── writesArray predicate ──────────────────────────────────────────────────────
+-- conservative: returns true for call statements (they may alias-write via params)
 
 def writesArray : CStmt → String → Bool
   | .assign "=" (.index (.var b) _) _, a => b == a
+  | .assign "=" (.var _) (.call _ args), a =>
+      args.any (fun e => match e with | .var x => x == a | _ => false)
+  | .decl _ _ (.some (.call _ args)), a =>
+      args.any (fun e => match e with | .var x => x == a | _ => false)
+  | .exprstmt (.call _ args), a =>
+      args.any (fun e => match e with | .var x => x == a | _ => false)
   | _, _ => false
 
 instance (s : CStmt) (a : String) : Decidable (writesArray s a = false) :=
   inferInstanceAs (Decidable ((writesArray s a) = false))
 
 -- ── Group 2 cont: step-level frame ────────────────────────────────────────────
+-- hncall guards out call-entry and call-return steps (their calls stack changes)
 
 theorem step_preserves_untouched_array {c c' : Config} (a : String)
     (hstep : Step c (.cont c'))
+    (hncall : c'.calls = c.calls)
     (hnw : ∀ s rest k, c.cont = .seq (s :: rest) k → writesArray s a = false) :
     c'.env.arrays.get? a = c.env.arrays.get? a := by
   cases hstep with
-  | seqEmpty _ _              => rfl
-  | loopRetestExit _ _ _      => rfl
-  | loopRetestLoop _ _ _      => rfl
-  | declNone _                => rfl
-  | declOk _ _                => rfl
-  | assignScalar _ _ _ _      => rfl
-  | assignArr hcont _ _ _ _ _ =>
+  | seqEmpty _ _                           => rfl
+  | loopRetestExit _ _ _                   => rfl
+  | loopRetestLoop _ _ _                   => rfl
+  | declNone _                             => rfl
+  | declOk _ _ _                           => rfl
+  | callDecl _ _ _ =>
+      -- c'.calls = newFrame :: c.calls ≠ c.calls
+      simp at hncall
+  | assignScalar _ _ _ _                   => rfl
+  | callAssign _ _ _ _ =>
+      simp at hncall
+  | assignArr hcont _ harr heval_i hbounds heval_e =>
       have hw := hnw _ _ _ hcont
       simp only [writesArray] at hw
       rw [Std.HashMap.get?_insert]
       simp [hw]
-  | exprstmtOk _ _ _          => rfl
-  | iteFalse _ _ _            => rfl
-  | iteTrue _ _ _             => rfl
-  | whlEnterSkip _ _ _        => rfl
-  | whlEnterLoop _ _ _        => rfl
-  | brkUnwind _ _             => rfl
+  | exprstmtOk _ _ _                       => rfl
+  | callExprstmt _ _ _ =>
+      simp at hncall
+  | iteFalse _ _ _                         => rfl
+  | iteTrue _ _ _                          => rfl
+  | stopFrame hcont hcalls hdest =>
+      -- c'.calls = more, c.calls = fr :: more → hncall : more = fr :: more → absurd
+      simp [hcalls] at hncall
+  | retFrameNone hcont hcalls hdest =>
+      simp [hcalls] at hncall
+  | retFrameOk hcont heval hcalls hdest =>
+      simp [hcalls] at hncall
+  | retFrameVoid hcont heval hcalls hdest =>
+      simp [hcalls] at hncall
+  | whlEnterSkip _ _ _                     => rfl
+  | whlEnterLoop _ _ _                     => rfl
+  | brkUnwind _ _                          => rfl
 
 -- ── Group 3: scalar/array independence ────────────────────────────────────────
 
@@ -64,6 +89,11 @@ theorem scalar_assign_preserves_arrays (env : Env) (sc : Std.HashMap String (Opt
 
 theorem array_assign_preserves_scalars (env : Env) (ar : Std.HashMap String (Array Value)) :
     { env with arrays := ar }.scalars = env.scalars := rfl
+
+-- ── funcs_unchanged: every step leaves funcs intact ───────────────────────────
+
+theorem funcs_unchanged {c c' : Config} (h : Step c (.cont c')) : c'.funcs = c.funcs := by
+  cases h <;> rfl
 
 -- ── axiom guards ──────────────────────────────────────────────────────────────
 
@@ -81,3 +111,5 @@ theorem array_assign_preserves_scalars (env : Env) (ar : Std.HashMap String (Arr
 #guard_msgs in #print axioms scalar_assign_preserves_arrays
 /-- info: 'array_assign_preserves_scalars' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms array_assign_preserves_scalars
+/-- info: 'funcs_unchanged' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms funcs_unchanged

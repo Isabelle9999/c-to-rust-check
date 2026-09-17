@@ -785,7 +785,8 @@ private def runStuckFreedomTests : IO Unit := do
   runOne "sum_array"  "sum_array"  [.array #[.int32 1, .int32 2, .int32 3], .scalar (.int32 3)]
   runOne "bsearch"    "bsearch"    [.array #[.int32 0], .scalar (.int32 1), .scalar (.int32 0)]
   runOne "accumulate" "accumulate" [.array #[.int32 1, .int32 2, .int32 3], .scalar (.int32 3)]
-  IO.println "stuck-freedom: all 10 done ok"
+  runOne "pow2sum"    "pow2sum"    [.scalar (.int32 5)]
+  IO.println "stuck-freedom: all 11 done ok"
 
 -- trap-path differential: three scalar programs that trigger defined trap outcomes
 -- native C behavior for these inputs is undefined; the Lean semantics deliberately
@@ -860,6 +861,89 @@ private def runTrapTests : IO Unit := do
   IO.println "trap test arr-write-oob (index==len): ok"
 
   IO.println "trap tests: all 6 ok"
+
+-- call-family tests: verify call semantics including return, scalar isolation,
+-- array aliasing, noReturnValue trap, and pow2sum differential correctness
+private def runCallTests : IO Unit := do
+  let mkCfg (funcs : Std.HashMap String CFunc) (body : List CStmt)
+      (scalars : List (String × Option Value)) : Config := {
+    cont  := .seq body .stop
+    env   := { scalars := Std.HashMap.ofList scalars, arrays := ∅ }
+    calls := []
+    funcs }
+
+  -- helper: build a minimal one-function program and run it
+  let runFn (fns : List CFunc) (fn : String) (args : List Arg) : IO RunResult := do
+    let prog : CProgram := { file := "t.c", functions := fns }
+    let vp ← IO.ofExcept (validate prog |>.mapError (fun e => s!"validate: {repr e}"))
+    match runProgram vp fn args 100000 with
+    | .error e => throw (IO.userError s!"init error: {repr e}")
+    | .ok r    => return r
+
+  -- 1. pow2sum output correctness: pow2sum(n) = 2^(n+1)-1 via dowhile + calls
+  let prog ← parseGolden "pow2sum"
+  let elaborated := elabProg prog
+  let vp ← IO.ofExcept (validate elaborated |>.mapError (fun e => s!"validate-elab: {repr e}"))
+  let checkPow2 (n : Int32) (expected : Int32) : IO Unit := do
+    let r := runProgram vp "pow2sum" [.scalar (.int32 n)] 100000
+    match r with
+    | .error e => throw (IO.userError s!"pow2sum({n}): init error {repr e}")
+    | .ok (.done (.some (.int32 v))) =>
+        if v ≠ expected then
+          throw (IO.userError s!"pow2sum({n}): expected {expected}, got {v}")
+    | .ok r => throw (IO.userError s!"pow2sum({n}): unexpected {repr r}")
+  checkPow2 0  1
+  checkPow2 1  1
+  checkPow2 3  7
+  checkPow2 5  31
+  checkPow2 10 1023
+  IO.println "call test pow2sum differential: ok"
+
+  -- 2. scalar isolation: callee modifying its own param does not affect caller's variable
+  -- double(x) { x = x + x; return x } — x in caller is unchanged
+  let doubleFn : CFunc := {
+    name := "double", ret := .int, params := [⟨"x", .int⟩],
+    body := [.assign "=" (.var "x") (.binop "+" (.var "x") (.var "x")),
+             .ret (.some (.var "x"))] }
+  -- caller: decl a = 5; decl b = double(a); return a  (should be 5, not 10)
+  let callerBody : List CStmt := [
+    .decl "a" .int (.some (.intlit 5)),
+    .decl "b" .int (.some (.call "double" [.var "a"])),
+    .ret (.some (.var "a")) ]
+  let callerFn : CFunc := {
+    name := "caller", ret := .int, params := [], body := callerBody }
+  let r ← runFn [doubleFn, callerFn] "caller" []
+  match r with
+  | .done (.some (.int32 5)) => IO.println "call test scalar isolation: ok"
+  | _ => throw (IO.userError s!"call test scalar isolation: expected 5, got {repr r}")
+
+  -- 3. noReturnValue trap: call a void-returning function in value position
+  -- voidFn() { return; }   caller: decl x = voidFn()  → noReturnValue trap
+  let voidFn : CFunc := {
+    name := "voidFn", ret := .int, params := [],
+    body := [.ret .none] }
+  let callVoidBody : List CStmt := [
+    .decl "x" .int (.some (.call "voidFn" [])),
+    .ret (.some (.var "x")) ]
+  let callVoidFn : CFunc := {
+    name := "callVoidFn", ret := .int, params := [], body := callVoidBody }
+  let r2 ← runFn [voidFn, callVoidFn] "callVoidFn" []
+  match r2 with
+  | .trapped (.noReturnValue "voidFn") => IO.println "call test noReturnValue trap: ok"
+  | _ => throw (IO.userError s!"call test noReturnValue: expected trap, got {repr r2}")
+
+  -- 4. unknownFunction trap via Config.funcs lookup (step? directly, no validation bypass)
+  --    Build a raw Config with an empty funcs map and a call statement
+  let rawCfg : Config := {
+    cont  := .seq [.exprstmt (.call "missing" [])] .stop
+    env   := { scalars := ∅, arrays := ∅ }
+    calls := []
+    funcs := ∅ }
+  let r3 ← runToHalt rawCfg 10
+  check "call test unknownFunction raw" r3 (.trapped (.unknownFunction "missing"))
+  IO.println "call test unknownFunction trap (raw): ok"
+
+  IO.println "call tests: all ok"
 
 def main : IO Unit := do
   let names : List String :=
@@ -1533,6 +1617,9 @@ def main : IO Unit := do
 
   -- ── trap-path differential: 3 scalar programs reach defined traps ─────────
   runTrapTests
+
+  -- ── call-family: return, isolation, noReturnValue, unknownFunction ─────────
+  runCallTests
 
   -- ── lean differential gate ───────────────────────────────────────────────
   let diffOut ← IO.Process.output { cmd := "bash", args := #["scripts/lean_diff.sh"] }
