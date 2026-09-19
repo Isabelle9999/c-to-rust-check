@@ -54,13 +54,14 @@ where
       some (.scalar v :: rest)
 
 def main (args : List String) : IO Unit := do
-  if args.length < 2 then
-    IO.eprintln "usage: lean_diff <golden.json> <baseline.txt> [fuel]"
+  if args.length < 3 then
+    IO.eprintln "usage: lean_diff <golden.json> <baseline.txt> <fn_name> [fuel]"
     IO.Process.exit 1
   let goldenPath   := args[0]!
   let baselinePath := args[1]!
+  let fnName       := args[2]!
   let fuel : Nat :=
-    if args.length >= 3 then (args[2]!.toNat?).getD 100000 else 100000
+    if args.length >= 4 then (args[3]!.toNat?).getD 100000 else 100000
   -- deserialize
   let raw  ← IO.FS.readFile goldenPath
   let json ← IO.ofExcept (Lean.Json.parse raw)
@@ -69,13 +70,12 @@ def main (args : List String) : IO Unit := do
   let _   ← IO.ofExcept (validate prog  |>.mapError (fun e => s!"validate: {repr e}"))
   let elaborated := elabProg prog
   let vp  ← IO.ofExcept (validate elaborated  |>.mapError (fun e => s!"validate-elab: {repr e}"))
-  -- target function: first function in the elaborated program
-  let fn  ← match vp.prog.functions.head? with
-    | some f => pure f.name
-    | none   => IO.eprintln "no functions in program" *> IO.Process.exit 1
-  let params := match vp.prog.functions.head? with
-    | some f => f.params
-    | none   => []
+  -- target function: look up by name
+  let entry ← match vp.prog.functions.find? (·.name == fnName) with
+    | some f => pure f
+    | none   => IO.eprintln s!"no function named '{fnName}'" *> IO.Process.exit 1
+  let fn     := fnName
+  let params := entry.params
   -- process baseline
   let baseline ← IO.FS.readFile baselinePath
   for line in baseline.splitOn "\n" do

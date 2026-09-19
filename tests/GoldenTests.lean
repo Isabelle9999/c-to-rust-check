@@ -865,7 +865,7 @@ private def runTrapTests : IO Unit := do
 -- call-family tests: verify call semantics including return, scalar isolation,
 -- array aliasing, noReturnValue trap, and pow2sum differential correctness
 private def runCallTests : IO Unit := do
-  let mkCfg (funcs : Std.HashMap String CFunc) (body : List CStmt)
+  let _mkCfg (funcs : Std.HashMap String CFunc) (body : List CStmt)
       (scalars : List (String × Option Value)) : Config := {
     cont  := .seq body .stop
     env   := { scalars := Std.HashMap.ofList scalars, arrays := ∅ }
@@ -942,6 +942,71 @@ private def runCallTests : IO Unit := do
   let r3 ← runToHalt rawCfg 10
   check "call test unknownFunction raw" r3 (.trapped (.unknownFunction "missing"))
   IO.println "call test unknownFunction trap (raw): ok"
+
+  -- 5. recursive factorial: fact(n) calls fact(n-1); fact(5) = 120
+  let factRec : CFunc := {
+    name := "fact", ret := .int, params := [⟨"n", .int⟩],
+    body := [.ite (.binop "==" (.var "n") (.intlit 0))
+                 [.ret (.some (.intlit 1))]
+                 (.some [.decl "__t" .int (.some (.call "fact" [.binop "-" (.var "n") (.intlit 1)])),
+                         .ret (.some (.binop "*" (.var "n") (.var "__t")))])] }
+  let rFact ← runFn [factRec] "fact" [.scalar (.int32 5)]
+  match rFact with
+  | .done (.some (.int32 120)) => IO.println "call test recursive fact(5)=120: ok"
+  | _ => throw (IO.userError s!"call test recursive fact: expected 120, got {repr rFact}")
+
+  -- 6. by-reference array write: setfirst writes a[0]=42; caller reads back a[0]
+  let setfirstFn : CFunc := {
+    name := "setfirst", ret := .int,
+    params := [⟨"a", .array .int⟩, ⟨"len", .int⟩],
+    body := [.assign "=" (.index (.var "a") (.intlit 0)) (.intlit 42),
+             .ret (.some (.intlit 0))] }
+  let arrCallerFn : CFunc := {
+    name := "arrCaller", ret := .int,
+    params := [⟨"a", .array .int⟩, ⟨"len", .int⟩],
+    body := [.exprstmt (.call "setfirst" [.var "a", .var "len"]),
+             .ret (.some (.index (.var "a") (.intlit 0)))] }
+  let rArr ← runFn [setfirstFn, arrCallerFn] "arrCaller"
+                   [.array #[.int32 10, .int32 20, .int32 30], .scalar (.int32 3)]
+  match rArr with
+  | .done (.some (.int32 42)) => IO.println "call test array by-ref write a[0]=42: ok"
+  | _ => throw (IO.userError s!"call test array by-ref: expected 42, got {repr rArr}")
+
+  -- 7. deep recursion: countdown(n) calls countdown(n-1) until 0;
+  --    fuel=5000 must yield outOfFuel (not stuck); fuel=1_000_000 must yield done
+  let countdownFn : CFunc := {
+    name := "countdown", ret := .int, params := [⟨"n", .int⟩],
+    body := [.ite (.binop "==" (.var "n") (.intlit 0))
+                 [.ret (.some (.intlit 0))]
+                 (.some [.decl "__r" .int (.some (.call "countdown" [.binop "-" (.var "n") (.intlit 1)])),
+                         .ret (.some (.var "__r"))])] }
+  let cdProg : CProgram := { file := "t.c", functions := [countdownFn] }
+  let cdVp ← IO.ofExcept (validate cdProg |>.mapError (fun e => s!"validate countdown: {repr e}"))
+  match runProgram cdVp "countdown" [.scalar (.int32 10000)] 5000 with
+  | .error e     => throw (IO.userError s!"call test deep recursion init: {repr e}")
+  | .ok .outOfFuel => IO.println "call test deep recursion outOfFuel: ok"
+  | .ok r        => throw (IO.userError s!"call test deep recursion low fuel: expected outOfFuel, got {repr r}")
+  match runProgram cdVp "countdown" [.scalar (.int32 10000)] 1000000 with
+  | .error e          => throw (IO.userError s!"call test deep recursion init: {repr e}")
+  | .ok (.done _)     => IO.println "call test deep recursion done: ok"
+  | .ok r             => throw (IO.userError s!"call test deep recursion high fuel: expected done, got {repr r}")
+
+  -- 8. call from within while: sum of fact(i) for i in 0..3 = 1+1+2+6 = 10
+  let sumFactsFn : CFunc := {
+    name := "sumFacts", ret := .int, params := [],
+    body := [
+      .decl "sum" .int (.some (.intlit 0)),
+      .decl "i"   .int (.some (.intlit 0)),
+      .whl (.binop "<=" (.var "i") (.intlit 3)) [
+        .decl "__t" .int (.some (.call "fact" [.var "i"])),
+        .assign "=" (.var "sum") (.binop "+" (.var "sum") (.var "__t")),
+        .assign "=" (.var "i")   (.binop "+" (.var "i")   (.intlit 1))
+      ],
+      .ret (.some (.var "sum")) ] }
+  let rSum ← runFn [factRec, sumFactsFn] "sumFacts" []
+  match rSum with
+  | .done (.some (.int32 10)) => IO.println "call test call-in-while sum(fact 0..3)=10: ok"
+  | _ => throw (IO.userError s!"call test call-in-while: expected 10, got {repr rSum}")
 
   IO.println "call tests: all ok"
 
