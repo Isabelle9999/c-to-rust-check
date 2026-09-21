@@ -109,7 +109,7 @@ theorem run_stuck_stable {c c0 : Config} {n : Nat}
   run_stuck_stable' n c0 c h
 
 -- entry point: build initial config and run with given fuel
-def runProgram (prog : ValidatedProgram) (fn : String) (args : List Value)
+def runProgram (prog : ValidatedProgram) (fn : String) (args : List Arg)
     (fuel : Nat) : Except InitError RunResult :=
   (initConfig prog fn args).map (run · fuel)
 

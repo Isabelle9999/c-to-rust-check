@@ -764,7 +764,7 @@ private def runStepTests : IO Unit := do
 -- stuck-freedom: seven corpus programs must reach .done on valid inputs
 -- (not .stuck, not .outOfFuel, not .trapped)
 private def runStuckFreedomTests : IO Unit := do
-  let runOne (name : String) (fn : String) (args : List Value) : IO Unit := do
+  let runOne (name : String) (fn : String) (args : List Arg) : IO Unit := do
     let prog ← parseGolden name
     let _   ← ofExcept (validate prog  |>.mapError (fun e => s!"validate: {repr e}"))
     let elaborated := elabProg prog
@@ -775,14 +775,18 @@ private def runStuckFreedomTests : IO Unit := do
     | .ok (.stuck _)   => throw (IO.userError s!"stuck-free {name}: unexpected .stuck")
     | .ok .outOfFuel   => throw (IO.userError s!"stuck-free {name}: unexpected .outOfFuel")
     | .ok (.trapped t) => throw (IO.userError s!"stuck-free {name}: unexpected .trapped {repr t}")
-  runOne "abs_i"   "abs_i"   [.int32 5]
-  runOne "clamp01" "clamp01" [.int32 2]
-  runOne "max2"    "max2"    [.int32 3, .int32 5]
-  runOne "fact"    "fact"    [.int32 5]
-  runOne "gcd"     "gcd"     [.int32 12, .int32 8]
-  runOne "min3"    "min3"    [.int32 3, .int32 1, .int32 2]
-  runOne "weekday" "weekday" [.int32 3]
-  IO.println "stuck-freedom: all 7 done ok"
+  runOne "abs_i"      "abs_i"      [.scalar (.int32 5)]
+  runOne "clamp01"    "clamp01"    [.scalar (.int32 2)]
+  runOne "max2"       "max2"       [.scalar (.int32 3), .scalar (.int32 5)]
+  runOne "fact"       "fact"       [.scalar (.int32 5)]
+  runOne "gcd"        "gcd"        [.scalar (.int32 12), .scalar (.int32 8)]
+  runOne "min3"       "min3"       [.scalar (.int32 3), .scalar (.int32 1), .scalar (.int32 2)]
+  runOne "weekday"    "weekday"    [.scalar (.int32 3)]
+  runOne "sum_array"  "sum_array"  [.array #[.int32 1, .int32 2, .int32 3], .scalar (.int32 3)]
+  runOne "bsearch"    "bsearch"    [.array #[.int32 0], .scalar (.int32 1), .scalar (.int32 0)]
+  runOne "accumulate" "accumulate" [.array #[.int32 1, .int32 2, .int32 3], .scalar (.int32 3)]
+  runOne "pow2sum"    "pow2sum"    [.scalar (.int32 5)]
+  IO.println "stuck-freedom: all 11 done ok"
 
 -- trap-path differential: three scalar programs that trigger defined trap outcomes
 -- native C behavior for these inputs is undefined; the Lean semantics deliberately
@@ -822,7 +826,189 @@ private def runTrapTests : IO Unit := do
   check "trap mod-by-zero" (← runToHalt modzeroCfg 10) (.trapped .modByZero)
   IO.println "trap test mod-by-zero: ok"
 
-  IO.println "trap tests: all 3 ok"
+  -- 4. array read at index == len → .trapped (.indexOOB "a" 2 2)
+  let arrReadOOBBody : List CStmt :=
+    [.ret (.some (.index (.var "a") (.intlit 2)))]
+  let arrReadOOBCfg : Config := {
+    cont   := .seq arrReadOOBBody .stop
+    env    := { scalars := ∅, arrays := Std.HashMap.ofList [("a", #[.int32 10, .int32 20])] }
+    calls  := [] }
+  check "trap arr-read-oob-at-len"
+    (← runToHalt arrReadOOBCfg 10) (.trapped (.indexOOB "a" 2 2))
+  IO.println "trap test arr-read-oob (index==len): ok"
+
+  -- 5. array read at index == -1 → .trapped (.indexOOB "a" (-1) 2)
+  let arrReadNegBody : List CStmt :=
+    [.ret (.some (.index (.var "a") (.intlit (-1))))]
+  let arrReadNegCfg : Config := {
+    cont   := .seq arrReadNegBody .stop
+    env    := { scalars := ∅, arrays := Std.HashMap.ofList [("a", #[.int32 10, .int32 20])] }
+    calls  := [] }
+  check "trap arr-read-neg"
+    (← runToHalt arrReadNegCfg 10) (.trapped (.indexOOB "a" (-1) 2))
+  IO.println "trap test arr-read-oob (index==-1): ok"
+
+  -- 6. array write at index == len → .trapped (.indexOOB "a" 2 2)
+  let arrWriteOOBBody : List CStmt :=
+    [.assign "=" (.index (.var "a") (.intlit 2)) (.intlit 99),
+     .ret (.some (.intlit 0))]
+  let arrWriteOOBCfg : Config := {
+    cont   := .seq arrWriteOOBBody .stop
+    env    := { scalars := ∅, arrays := Std.HashMap.ofList [("a", #[.int32 10, .int32 20])] }
+    calls  := [] }
+  check "trap arr-write-oob-at-len"
+    (← runToHalt arrWriteOOBCfg 10) (.trapped (.indexOOB "a" 2 2))
+  IO.println "trap test arr-write-oob (index==len): ok"
+
+  IO.println "trap tests: all 6 ok"
+
+-- call-family tests: verify call semantics including return, scalar isolation,
+-- array aliasing, noReturnValue trap, and pow2sum differential correctness
+private def runCallTests : IO Unit := do
+  let _mkCfg (funcs : Std.HashMap String CFunc) (body : List CStmt)
+      (scalars : List (String × Option Value)) : Config := {
+    cont  := .seq body .stop
+    env   := { scalars := Std.HashMap.ofList scalars, arrays := ∅ }
+    calls := []
+    funcs }
+
+  -- helper: build a minimal one-function program and run it
+  let runFn (fns : List CFunc) (fn : String) (args : List Arg) : IO RunResult := do
+    let prog : CProgram := { file := "t.c", functions := fns }
+    let vp ← IO.ofExcept (validate prog |>.mapError (fun e => s!"validate: {repr e}"))
+    match runProgram vp fn args 100000 with
+    | .error e => throw (IO.userError s!"init error: {repr e}")
+    | .ok r    => return r
+
+  -- 1. pow2sum output correctness: pow2sum(n) = 2^(n+1)-1 via dowhile + calls
+  let prog ← parseGolden "pow2sum"
+  let elaborated := elabProg prog
+  let vp ← IO.ofExcept (validate elaborated |>.mapError (fun e => s!"validate-elab: {repr e}"))
+  let checkPow2 (n : Int32) (expected : Int32) : IO Unit := do
+    let r := runProgram vp "pow2sum" [.scalar (.int32 n)] 100000
+    match r with
+    | .error e => throw (IO.userError s!"pow2sum({n}): init error {repr e}")
+    | .ok (.done (.some (.int32 v))) =>
+        if v ≠ expected then
+          throw (IO.userError s!"pow2sum({n}): expected {expected}, got {v}")
+    | .ok r => throw (IO.userError s!"pow2sum({n}): unexpected {repr r}")
+  checkPow2 0  1
+  checkPow2 1  1
+  checkPow2 3  7
+  checkPow2 5  31
+  checkPow2 10 1023
+  IO.println "call test pow2sum differential: ok"
+
+  -- 2. scalar isolation: callee modifying its own param does not affect caller's variable
+  -- double(x) { x = x + x; return x } — x in caller is unchanged
+  let doubleFn : CFunc := {
+    name := "double", ret := .int, params := [⟨"x", .int⟩],
+    body := [.assign "=" (.var "x") (.binop "+" (.var "x") (.var "x")),
+             .ret (.some (.var "x"))] }
+  -- caller: decl a = 5; decl b = double(a); return a  (should be 5, not 10)
+  let callerBody : List CStmt := [
+    .decl "a" .int (.some (.intlit 5)),
+    .decl "b" .int (.some (.call "double" [.var "a"])),
+    .ret (.some (.var "a")) ]
+  let callerFn : CFunc := {
+    name := "caller", ret := .int, params := [], body := callerBody }
+  let r ← runFn [doubleFn, callerFn] "caller" []
+  match r with
+  | .done (.some (.int32 5)) => IO.println "call test scalar isolation: ok"
+  | _ => throw (IO.userError s!"call test scalar isolation: expected 5, got {repr r}")
+
+  -- 3. noReturnValue trap: call a void-returning function in value position
+  -- voidFn() { return; }   caller: decl x = voidFn()  → noReturnValue trap
+  let voidFn : CFunc := {
+    name := "voidFn", ret := .int, params := [],
+    body := [.ret .none] }
+  let callVoidBody : List CStmt := [
+    .decl "x" .int (.some (.call "voidFn" [])),
+    .ret (.some (.var "x")) ]
+  let callVoidFn : CFunc := {
+    name := "callVoidFn", ret := .int, params := [], body := callVoidBody }
+  let r2 ← runFn [voidFn, callVoidFn] "callVoidFn" []
+  match r2 with
+  | .trapped (.noReturnValue "voidFn") => IO.println "call test noReturnValue trap: ok"
+  | _ => throw (IO.userError s!"call test noReturnValue: expected trap, got {repr r2}")
+
+  -- 4. unknownFunction trap via Config.funcs lookup (step? directly, no validation bypass)
+  --    Build a raw Config with an empty funcs map and a call statement
+  let rawCfg : Config := {
+    cont  := .seq [.exprstmt (.call "missing" [])] .stop
+    env   := { scalars := ∅, arrays := ∅ }
+    calls := []
+    funcs := ∅ }
+  let r3 ← runToHalt rawCfg 10
+  check "call test unknownFunction raw" r3 (.trapped (.unknownFunction "missing"))
+  IO.println "call test unknownFunction trap (raw): ok"
+
+  -- 5. recursive factorial: fact(n) calls fact(n-1); fact(5) = 120
+  let factRec : CFunc := {
+    name := "fact", ret := .int, params := [⟨"n", .int⟩],
+    body := [.ite (.binop "==" (.var "n") (.intlit 0))
+                 [.ret (.some (.intlit 1))]
+                 (.some [.decl "__t" .int (.some (.call "fact" [.binop "-" (.var "n") (.intlit 1)])),
+                         .ret (.some (.binop "*" (.var "n") (.var "__t")))])] }
+  let rFact ← runFn [factRec] "fact" [.scalar (.int32 5)]
+  match rFact with
+  | .done (.some (.int32 120)) => IO.println "call test recursive fact(5)=120: ok"
+  | _ => throw (IO.userError s!"call test recursive fact: expected 120, got {repr rFact}")
+
+  -- 6. by-reference array write: setfirst writes a[0]=42; caller reads back a[0]
+  let setfirstFn : CFunc := {
+    name := "setfirst", ret := .int,
+    params := [⟨"a", .array .int⟩, ⟨"len", .int⟩],
+    body := [.assign "=" (.index (.var "a") (.intlit 0)) (.intlit 42),
+             .ret (.some (.intlit 0))] }
+  let arrCallerFn : CFunc := {
+    name := "arrCaller", ret := .int,
+    params := [⟨"a", .array .int⟩, ⟨"len", .int⟩],
+    body := [.exprstmt (.call "setfirst" [.var "a", .var "len"]),
+             .ret (.some (.index (.var "a") (.intlit 0)))] }
+  let rArr ← runFn [setfirstFn, arrCallerFn] "arrCaller"
+                   [.array #[.int32 10, .int32 20, .int32 30], .scalar (.int32 3)]
+  match rArr with
+  | .done (.some (.int32 42)) => IO.println "call test array by-ref write a[0]=42: ok"
+  | _ => throw (IO.userError s!"call test array by-ref: expected 42, got {repr rArr}")
+
+  -- 7. deep recursion: countdown(n) calls countdown(n-1) until 0;
+  --    fuel=5000 must yield outOfFuel (not stuck); fuel=1_000_000 must yield done
+  let countdownFn : CFunc := {
+    name := "countdown", ret := .int, params := [⟨"n", .int⟩],
+    body := [.ite (.binop "==" (.var "n") (.intlit 0))
+                 [.ret (.some (.intlit 0))]
+                 (.some [.decl "__r" .int (.some (.call "countdown" [.binop "-" (.var "n") (.intlit 1)])),
+                         .ret (.some (.var "__r"))])] }
+  let cdProg : CProgram := { file := "t.c", functions := [countdownFn] }
+  let cdVp ← IO.ofExcept (validate cdProg |>.mapError (fun e => s!"validate countdown: {repr e}"))
+  match runProgram cdVp "countdown" [.scalar (.int32 10000)] 5000 with
+  | .error e     => throw (IO.userError s!"call test deep recursion init: {repr e}")
+  | .ok .outOfFuel => IO.println "call test deep recursion outOfFuel: ok"
+  | .ok r        => throw (IO.userError s!"call test deep recursion low fuel: expected outOfFuel, got {repr r}")
+  match runProgram cdVp "countdown" [.scalar (.int32 10000)] 1000000 with
+  | .error e          => throw (IO.userError s!"call test deep recursion init: {repr e}")
+  | .ok (.done _)     => IO.println "call test deep recursion done: ok"
+  | .ok r             => throw (IO.userError s!"call test deep recursion high fuel: expected done, got {repr r}")
+
+  -- 8. call from within while: sum of fact(i) for i in 0..3 = 1+1+2+6 = 10
+  let sumFactsFn : CFunc := {
+    name := "sumFacts", ret := .int, params := [],
+    body := [
+      .decl "sum" .int (.some (.intlit 0)),
+      .decl "i"   .int (.some (.intlit 0)),
+      .whl (.binop "<=" (.var "i") (.intlit 3)) [
+        .decl "__t" .int (.some (.call "fact" [.var "i"])),
+        .assign "=" (.var "sum") (.binop "+" (.var "sum") (.var "__t")),
+        .assign "=" (.var "i")   (.binop "+" (.var "i")   (.intlit 1))
+      ],
+      .ret (.some (.var "sum")) ] }
+  let rSum ← runFn [factRec, sumFactsFn] "sumFacts" []
+  match rSum with
+  | .done (.some (.int32 10)) => IO.println "call test call-in-while sum(fact 0..3)=10: ok"
+  | _ => throw (IO.userError s!"call test call-in-while: expected 10, got {repr rSum}")
+
+  IO.println "call tests: all ok"
 
 def main : IO Unit := do
   let names : List String :=
@@ -927,7 +1113,7 @@ def main : IO Unit := do
   match validate max2Prog with
   | .error e => throw (IO.userError s!"initConfig: validate max2 failed: {repr e}")
   | .ok vp =>
-    match initConfig vp "max2" [.int32 3, .int32 5] with
+    match initConfig vp "max2" [.scalar (.int32 3), .scalar (.int32 5)] with
     | .error e => throw (IO.userError s!"initConfig: init failed: {repr e}")
     | .ok cfg =>
       let max2Func ← match max2Prog.functions.head? with
@@ -1481,6 +1667,33 @@ def main : IO Unit := do
   | .ok _    => throw (IO.userError "neg redeclaration param: expected Redeclaration, got ok")
   | .error e => throw (IO.userError s!"neg redeclaration param: wrong error: {repr e}")
 
+  -- ── Guarantee 4: no duplicate array arguments ────────────────────────────
+
+  -- negative: same array variable passed to two array params → DuplicateArrayArg
+  let dupArrCallee : CFunc := {
+    name := "g", ret := .int,
+    params := [⟨"p", .array .int⟩, ⟨"q", .array .int⟩],
+    body := [.ret (.some (.intlit 0))] }
+  let dupArrCaller : CFunc := {
+    name := "h", ret := .int,
+    params := [⟨"a", .array .int⟩],
+    body := [.exprstmt (.call "g" [.var "a", .var "a"]), .ret (.some (.intlit 0))] }
+  let dupArrProg : CProgram := { file := "t.c", functions := [dupArrCallee, dupArrCaller] }
+  match validate dupArrProg with
+  | .error (.DuplicateArrayArg _ "a") => IO.println "neg dup-array-arg: ok"
+  | .ok _    => throw (IO.userError "neg dup-array-arg: expected error, got ok")
+  | .error e => throw (IO.userError s!"neg dup-array-arg: wrong error: {repr e}")
+
+  -- positive: f(a, b) with distinct array vars → validates ok
+  let distArrCaller : CFunc := {
+    name := "h2", ret := .int,
+    params := [⟨"a", .array .int⟩, ⟨"b", .array .int⟩],
+    body := [.exprstmt (.call "g" [.var "a", .var "b"]), .ret (.some (.intlit 0))] }
+  let distArrProg : CProgram := { file := "t.c", functions := [dupArrCallee, distArrCaller] }
+  match validate distArrProg with
+  | .ok _    => IO.println "pos distinct-array-args: ok"
+  | .error e => throw (IO.userError s!"pos distinct-array-args: expected ok, got {repr e}")
+
   -- ── evalExpr: unit tests and differential arithmetic test ────────────────
   runEvalUnitTests
   runArithDiffTest
@@ -1496,6 +1709,9 @@ def main : IO Unit := do
 
   -- ── trap-path differential: 3 scalar programs reach defined traps ─────────
   runTrapTests
+
+  -- ── call-family: return, isolation, noReturnValue, unknownFunction ─────────
+  runCallTests
 
   -- ── lean differential gate ───────────────────────────────────────────────
   let diffOut ← IO.Process.output { cmd := "bash", args := #["scripts/lean_diff.sh"] }

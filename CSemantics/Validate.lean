@@ -10,13 +10,19 @@ inductive ValidationError where
   | UnboundVar        (name fn : String)
   | Redeclaration     (name fn : String)
   | BreakOutsideLoop  (fn : String)
+  | DuplicateArrayArg (fn arrayVar : String)
   deriving Repr
+
+-- argument to an entry function: scalar or array
+inductive Arg where
+  | scalar (v : Value)
+  | array  (vs : Array Value)
 
 -- array params in entry position: the runner layer defines the passing convention
 inductive InitError where
-  | NoSuchFunction     (name : String)
-  | ArgCountMismatch   (expected got : Nat)
-  | ArgTypeUnsupported (param : String)
+  | NoSuchFunction   (name : String)
+  | ArgCountMismatch (expected got : Nat)
+  | ArgTypeMismatch  (name : String)
   deriving Repr
 
 -- constructor private: only validate can produce a ValidatedProgram
@@ -125,7 +131,13 @@ private def checkExpr (funs : Std.HashMap String CFunc)
       if args.length ≠ cf.params.length then
         .error (.ArityMismatch callee cf.params.length args.length)
       else
-        args.attach.forM (fun ⟨a, _⟩ => checkExpr funs scope fn a)
+        let arrayArgs := (cf.params.zip args).filterMap fun (p, e) =>
+          match p.ty, e with
+          | .array _, .var a => some a
+          | _, _ => none
+        match arrayArgs.find? (fun a => (arrayArgs.filter (· == a)).length > 1) with
+        | .some dup => .error (.DuplicateArrayArg fn dup)
+        | .none     => args.attach.forM (fun ⟨a, _⟩ => checkExpr funs scope fn a)
   | .assign _ l r =>
     checkExpr funs scope fn l *> checkExpr funs scope fn r
 termination_by e => sizeOf e
@@ -226,20 +238,21 @@ def validate (prog : CProgram) : Except ValidationError ValidatedProgram := do
   let _ ← prog.functions.mapM (validateFunc funs)
   return { prog, funs }
 
-private def isArrayTy : CType → Bool
-  | .array _ => true
-  | _ => false
-
 -- initConfig: build starting Config for a validated program's entry function
--- array-parameter entry points rejected; the runner layer defines array passing
-def initConfig (vp : ValidatedProgram) (fn : String) (args : List Value)
+-- each Arg must match its corresponding Param type (scalar↔scalar, array↔array)
+def initConfig (vp : ValidatedProgram) (fn : String) (args : List Arg)
     : Except InitError Config := do
   let f ← match vp.funs.get? fn with
     | .none   => .error (.NoSuchFunction fn)
     | .some f => .ok f
   if args.length ≠ f.params.length then
     .error (.ArgCountMismatch f.params.length args.length)
-  if let .some p := f.params.find? (fun p => isArrayTy p.ty) then
-    .error (.ArgTypeUnsupported p.name)
-  let scalars := Std.HashMap.ofList ((f.params.map (·.name)).zip (args.map .some))
-  return { cont := .seq f.body .stop, env := { scalars, arrays := ∅ }, calls := [] }
+  let (scalars, arrays) ← (f.params.zip args).foldlM
+    (fun (sc, ar) (p, arg) =>
+      match p.ty, arg with
+      | .array _, .array vs => .ok (sc, ar.insert p.name vs)
+      | .array _, .scalar _ => .error (.ArgTypeMismatch p.name)
+      | _,        .scalar v => .ok (sc.insert p.name (.some v), ar)
+      | _,        .array _  => .error (.ArgTypeMismatch p.name))
+    ((∅ : Std.HashMap String (Option Value)), (∅ : Std.HashMap String (Array Value)))
+  return { cont := .seq f.body .stop, env := { scalars, arrays }, calls := [], funcs := vp.funs }

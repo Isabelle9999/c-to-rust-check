@@ -33,10 +33,6 @@ and rewrites `for_`, `dowhile`, and `switch` to `whl`/`ite`/`brk` chains.
 including any `brk` not enclosed by a `whl` body (`BreakOutsideLoop`
 error).
 
-The call family's `Step` rules are pending; `step?` returns `none` for
-call-containing configurations.  Consequently the seven programs currently
-in the differential gate contain no calls.
-
 Design rationale: keeping the executable fragment small (no compound
 operators, no pointer arithmetic, calls only in statement position) makes it
 possible to state and machine-check the full step-iff theorem relating the
@@ -53,10 +49,15 @@ The interpreter state is a `Config`:
 
 ```
 structure Config where
-  cont  : Cont          -- what to do next
-  env   : Env           -- scalar and array bindings
-  calls : List Frame    -- call stack (currently always empty; call family pending)
+  cont  : Cont                      -- what to do next
+  env   : Env                       -- scalar and array bindings
+  calls : List Frame                -- call stack; empty at program entry
+  funcs : Std.HashMap String CFunc  -- function table; fixed for the run
 ```
+
+`funcs` carries the program's function table, populated by `validate`; no
+step modifies it.  `funcs_unchanged` (Frame.lean) proves
+`Step c (.cont c') → c'.funcs = c.funcs`.
 
 `Cont` is a three-constructor inductive:
 
@@ -86,14 +87,59 @@ continuation design from Clight (CompCert, Leroy et al.).
 
 ---
 
-## 3. Runner outcomes
+## 3. Calls and arrays
+
+Scalars are passed **by value**: the callee receives a fresh copy of each
+scalar argument in its own `Env.scalars`; modifications to a parameter do
+not affect the caller's variables.
+
+Arrays are passed **copy-in / copy-out**: `evalCallArgs` creates a fresh
+copy of the caller's array for each array parameter and records an alias
+pair `(param, callerVar)`.  On return, `propagateArrays` writes the
+callee's (possibly modified) array back into the caller's environment under
+the original name.  A callee write through an array parameter is therefore
+visible to the caller after return — for distinct arrays this yields C's
+by-reference behavior.
+
+Copy-in/copy-out cannot model C pointer aliasing.  If the same caller
+variable were passed to two array parameters, the two copies would diverge
+after the first write through either, and `propagateArrays` would silently
+discard one update on return.  `validate` therefore rejects any call that
+passes the same array-typed variable to more than one array parameter,
+returning `DuplicateArrayArg (fn, arrayVar)`.  See §5 for the entry.
+
+The suspended-caller state is a **frame**:
+
+```
+structure Frame where
+  cont    : Cont                    -- caller's continuation after the call
+  env     : Env                     -- caller's scalar and array bindings
+  dest    : Option String           -- destination variable (none for exprstmt)
+  callee  : String                  -- name of the callee
+  aliases : List (String × String)  -- (callee param, caller array variable)
+```
+
+**Return** restores the caller's scalars, propagates the aliased arrays, and
+binds the return value into the destination if `dest = some x`.  If the
+callee returns void (`ret .none`) but the frame expects a value
+(`dest = some _`), execution traps with `.noReturnValue callee` rather than
+leaving the destination unbound.  **Recursion** is bounded only by the fuel
+counter; no separate depth limit exists.
+
+This follows Clight's **Kcall continuation** (CompCert, Leroy et al.),
+which records the caller's continuation and local state in a frame on a call
+stack and propagates results back on return.
+
+---
+
+## 4. Runner outcomes
 
 `run (c : Config) (fuel : Nat) : RunResult` produces one of four outcomes:
 
 | Outcome | Meaning |
 |---|---|
 | `.done (v : Option Value)` | Program halted normally; `v` is the return value (`.none` for void). |
-| `.trapped (t : Trap)` | A defined-trap condition was hit; `t` names the cause (see §4). |
+| `.trapped (t : Trap)` | A defined-trap condition was hit; `t` names the cause (see §5). |
 | `.outOfFuel` | The fuel counter hit zero before halting. Increase fuel or check for divergence. |
 | `.stuck (c : Config)` | `step?` returned `none` for a non-halted config. Should not occur for validated core programs. |
 
@@ -101,7 +147,7 @@ continuation design from Clight (CompCert, Leroy et al.).
 program that passes `validate` on elaborated core form, `step?` is total on
 reachable configs: the `step_iff` theorem proves `step? c = some n ↔ Step c n`,
 and the stuck-freedom test (`runStuckFreedomTests` in `tests/GoldenTests.lean`)
-exercises all seven corpus programs with 100 000 fuel and asserts `.done`.
+exercises all eleven corpus programs with 100 000 fuel and asserts `.done`.
 
 `outOfFuel` is distinct from `stuck` so that divergent programs (infinite
 loops) are distinguishable from genuinely stuck states.  `run_halt_stable`
@@ -110,7 +156,7 @@ fuel.
 
 ---
 
-## 4. Integer semantics and deviations from ISO C
+## 5. Integer semantics and deviations from ISO C
 
 All arithmetic uses fixed-width Lean types (`Int32`, `Int64`, `UInt32`,
 `Int8`) with the usual arithmetic conversions (C11 §6.3.1.8): `int8`
@@ -132,6 +178,10 @@ not portable; the Lean column states what this interpreter does.
 | Array index out of bounds | Undefined behavior | `.trapped (.indexOOB name idx len)` |
 | Expression evaluation order | Unspecified | Fixed left-to-right (elaborator makes all side-effecting subexpressions explicit before evaluation) |
 | Right-shift of negative signed integer | Implementation-defined | Arithmetic (sign-extending) shift; Lean's `Int32.shiftRight` is arithmetic |
+| Call to undeclared function | Undefined behavior | `.trapped (.unknownFunction name)` |
+| Array parameter given non-array-variable argument | Constraint violation | `.trapped (.badArrayArg param)` |
+| Callee returns void; caller expects a value | Undefined behavior | `.trapped (.noReturnValue fn)` |
+| Same array variable passed to two array parameters | Undefined behavior (aliased writes) | Rejected by `validate`; `ValidationError.DuplicateArrayArg (fn, arrayVar)` |
 
 The divergence from ISO C is intentional and follows the same philosophy as
 CompCert: prefer a precise, testable specification over undefined behavior
@@ -142,11 +192,11 @@ modulo-by-zero inputs.
 
 ---
 
-## 5. Running the differential gate
+## 6. Running the differential gate
 
 The differential gate compares the Lean runner's output against `gcc`
-baselines compiled and run on the host.  It covers the seven programs
-currently in core form after elaboration.
+baselines compiled and run on the host.  It covers all eleven programs
+in the corpus.
 
 **One-shot run:**
 
@@ -181,35 +231,38 @@ without errors.
 2. Add `<name>` to the `PROGRAMS` array in `scripts/lean_diff.sh`.
 3. Add a `runOne "name" "fn" [args]` call in `runStuckFreedomTests` in
    `tests/GoldenTests.lean`.
-4. Run `lake test` to confirm 7-of-N pass before and N-of-N after.
-
-Programs with calls, `for_`, or array parameters that `validate` still
-rejects are listed in the corpus but not yet in `PROGRAMS`.  They move
-into the gate when the corresponding language feature lands in `step?` and
-`Step`.
+4. Run `lake test` to confirm it passes.
 
 ---
 
-## 6. Theorem inventory
+## 7. Theorem inventory
 
 All core theorems are axiom-guarded with `#guard_msgs in #print axioms`.
 No `sorryAx` appears anywhere in the build.
 
 | Theorem | File | Axioms |
 |---|---|---|
-| `step?_sound` | `Step.lean` | `[propext, Quot.sound]` |
+| `step?_sound` | `Step.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `step?_complete` | `Step.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `step_iff` | `Step.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `step_det` | `Step.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `halt_no_step` | `Step.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `unwindToLoop_spec` | `Step.lean` | `[propext]` |
+| `arrWrite_length` | `Frame.lean` | `[propext]` |
+| `arrWrite_get_same` | `Frame.lean` | `[propext]` |
+| `arrWrite_get_other` | `Frame.lean` | `[propext]` |
+| `arrWrite_other_arrays` | `Frame.lean` | `[propext, Classical.choice, Quot.sound]` |
+| `step_preserves_untouched_array` | `Frame.lean` | `[propext, Classical.choice, Quot.sound]` |
+| `scalar_assign_preserves_arrays` | `Frame.lean` | `[propext, Quot.sound]` |
+| `array_assign_preserves_scalars` | `Frame.lean` | `[propext, Quot.sound]` |
+| `funcs_unchanged` | `Frame.lean` | `[propext, Quot.sound]` |
 | `run_zero` | `Run.lean` | `[propext, Quot.sound]` |
 | `run_mono_of_cont` | `Run.lean` | `[propext, Quot.sound]` |
 | `run_halt_stable` | `Run.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `run_stuck_stable` | `Run.lean` | `[propext, Classical.choice, Quot.sound]` |
 
-`Classical.choice` appears in completeness and stability proofs because
-`cases` on inductive types under dependent pattern matching uses it
+`Classical.choice` appears in soundness, completeness, and stability proofs
+because `cases` on inductive types under dependent pattern matching uses it
 internally.  `Quot.sound` is required by `BEq` instances derived from
 `DecidableEq` on `HashMap`-backed types.  `propext` is required by `simp`
 lemmas that rewrite propositions.  None of these is a proof-irrelevance or

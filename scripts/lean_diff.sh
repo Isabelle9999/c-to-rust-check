@@ -10,7 +10,7 @@ BASELINE_DIR="$REPO/bench/baseline"
 FUEL="${LEAN_DIFF_FUEL:-100000}"
 
 # programs currently runnable by the Lean semantics
-PROGRAMS=(max2 clamp01 abs_i fact gcd min3 weekday)
+PROGRAMS=(max2 clamp01 abs_i fact gcd min3 weekday sum_array bsearch accumulate pow2sum)
 
 pass=0
 fail=0
@@ -19,7 +19,7 @@ for name in "${PROGRAMS[@]}"; do
   golden="$GOLDEN_DIR/${name}.json"
   baseline="$BASELINE_DIR/${name}.txt"
 
-  lean_out=$(cd "$REPO" && lake exe lean_diff "$golden" "$baseline" "$FUEL")
+  lean_out=$(cd "$REPO" && lake exe lean_diff "$golden" "$baseline" "$name" "$FUEL")
   expected=$(grep -v '^#' "$baseline" | awk -F'\t' '{print $2}')
 
   if [[ "$lean_out" == "$expected" ]]; then
