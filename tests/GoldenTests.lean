@@ -1667,6 +1667,33 @@ def main : IO Unit := do
   | .ok _    => throw (IO.userError "neg redeclaration param: expected Redeclaration, got ok")
   | .error e => throw (IO.userError s!"neg redeclaration param: wrong error: {repr e}")
 
+  -- ── Guarantee 4: no duplicate array arguments ────────────────────────────
+
+  -- negative: same array variable passed to two array params → DuplicateArrayArg
+  let dupArrCallee : CFunc := {
+    name := "g", ret := .int,
+    params := [⟨"p", .array .int⟩, ⟨"q", .array .int⟩],
+    body := [.ret (.some (.intlit 0))] }
+  let dupArrCaller : CFunc := {
+    name := "h", ret := .int,
+    params := [⟨"a", .array .int⟩],
+    body := [.exprstmt (.call "g" [.var "a", .var "a"]), .ret (.some (.intlit 0))] }
+  let dupArrProg : CProgram := { file := "t.c", functions := [dupArrCallee, dupArrCaller] }
+  match validate dupArrProg with
+  | .error (.DuplicateArrayArg _ "a") => IO.println "neg dup-array-arg: ok"
+  | .ok _    => throw (IO.userError "neg dup-array-arg: expected error, got ok")
+  | .error e => throw (IO.userError s!"neg dup-array-arg: wrong error: {repr e}")
+
+  -- positive: f(a, b) with distinct array vars → validates ok
+  let distArrCaller : CFunc := {
+    name := "h2", ret := .int,
+    params := [⟨"a", .array .int⟩, ⟨"b", .array .int⟩],
+    body := [.exprstmt (.call "g" [.var "a", .var "b"]), .ret (.some (.intlit 0))] }
+  let distArrProg : CProgram := { file := "t.c", functions := [dupArrCallee, distArrCaller] }
+  match validate distArrProg with
+  | .ok _    => IO.println "pos distinct-array-args: ok"
+  | .error e => throw (IO.userError s!"pos distinct-array-args: expected ok, got {repr e}")
+
   -- ── evalExpr: unit tests and differential arithmetic test ────────────────
   runEvalUnitTests
   runArithDiffTest

@@ -115,7 +115,9 @@ def step? (c : Config) : Option Next :=
                                      dest    := .some name
                                      callee  := f
                                      aliases := al } :: c.calls })
-            | _ => none
+            -- noncall = true for all; unreachable since noncall e = false iff e = .call
+            | .intlit _ | .var _ | .binop _ _ _ | .unop _ _ | .index _ _
+            | .assign _ _ _ | .incdec _ _ _ | .ternary _ _ _ | .comma _ _ => none
       | .assign op (.var x) e =>
           if op == "=" && noncall e then
             if !c.env.scalars.contains x then
@@ -147,7 +149,9 @@ def step? (c : Config) : Option Next :=
                                        dest    := .some x
                                        callee  := f
                                        aliases := al } :: c.calls })
-              | _ => none
+              -- noncall = true for all; unreachable since noncall e = false iff e = .call
+              | .intlit _ | .var _ | .binop _ _ _ | .unop _ _ | .index _ _
+              | .assign _ _ _ | .incdec _ _ _ | .ternary _ _ _ | .comma _ _ => none
           else none
       | .assign op (.index (.var a) i) e =>
           if op == "=" && noncall e then
@@ -194,7 +198,9 @@ def step? (c : Config) : Option Next :=
                                      dest    := .none
                                      callee  := f
                                      aliases := al } :: c.calls })
-            | _ => none
+            -- noncall = true for all; unreachable since noncall e = false iff e = .call
+            | .intlit _ | .var _ | .binop _ _ _ | .unop _ _ | .index _ _
+            | .assign _ _ _ | .incdec _ _ _ | .ternary _ _ _ | .comma _ _ => none
       | .ite cond thn els =>
           match evalExpr c.env cond with
           | .error t => some (.halt (.trapped t))

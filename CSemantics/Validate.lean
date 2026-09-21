@@ -10,6 +10,7 @@ inductive ValidationError where
   | UnboundVar        (name fn : String)
   | Redeclaration     (name fn : String)
   | BreakOutsideLoop  (fn : String)
+  | DuplicateArrayArg (fn arrayVar : String)
   deriving Repr
 
 -- argument to an entry function: scalar or array
@@ -130,7 +131,13 @@ private def checkExpr (funs : Std.HashMap String CFunc)
       if args.length ≠ cf.params.length then
         .error (.ArityMismatch callee cf.params.length args.length)
       else
-        args.attach.forM (fun ⟨a, _⟩ => checkExpr funs scope fn a)
+        let arrayArgs := (cf.params.zip args).filterMap fun (p, e) =>
+          match p.ty, e with
+          | .array _, .var a => some a
+          | _, _ => none
+        match arrayArgs.find? (fun a => (arrayArgs.filter (· == a)).length > 1) with
+        | .some dup => .error (.DuplicateArrayArg fn dup)
+        | .none     => args.attach.forM (fun ⟨a, _⟩ => checkExpr funs scope fn a)
   | .assign _ l r =>
     checkExpr funs scope fn l *> checkExpr funs scope fn r
 termination_by e => sizeOf e
