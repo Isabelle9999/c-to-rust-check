@@ -21,11 +21,22 @@ VERSIONS.md       <- pinned lean-toolchain, gcc + flags, python, pycparser
 ## Build / run / verify
 
 ```bash
-lake build                              # build all Lean
-lake exe diff -- bench/corpus           # differential suite vs gcc oracle
-python frontend/c_to_json.py <file.c>   # parse one file to JSON
-bash oracle/run_native.sh <bench_dir>   # native baseline for one benchmark
+lake build                                          # build all Lean
+lake exe diff -- bench/corpus                       # differential suite vs gcc oracle
+python frontend/c_to_json.py <file.c>               # parse one file to JSON
+bash oracle/run_native.sh gcc "" <bench_dir>        # plain-gcc run for one benchmark
+bash oracle/run_native.sh clang "" <bench_dir>      # plain-clang run
+bash oracle/run_native.sh gcc \
+  "-fsanitize=undefined,address -fno-sanitize-recover=all -g" <bench_dir>  # gcc+ubsan+asan
+bash oracle/run_native.sh clang \
+  "-fsanitize=memory -fno-sanitize-recover=all -g" <bench_dir>             # clang+msan
+python3 bench/gen_baselines.py                      # regenerate all baselines (five builds)
+pytest tests/ -v                                    # python tests incl. oracle harness tests
+bash scripts/lean_diff.sh                           # lean differential gate
+bash scripts/translation_validate.sh                # elaborator translation validation
 ```
+
+`oracle/run_native.sh` requires compiler and sanitizer-flag set as explicit required arguments; no default silently picks gcc.  `bench/gen_baselines.py` compiles five build variants per program and classifies each input as DEFINED, UB, RESOURCE, or DISAGREE.  `bench/baseline/oracle-env.json` records compiler versions and flags.
 
 A clean `lake build` plus a zero-divergence differential run is the CI gate. Warnings are errors.
 

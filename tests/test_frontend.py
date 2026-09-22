@@ -20,7 +20,7 @@ _PROGRAMS = [
     "fact",
     "gcd",
     "sum_array",
-    "bsearch",
+    "bin_search",
     "weekday",
     "accumulate",
     "min3",

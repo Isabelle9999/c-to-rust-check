@@ -783,7 +783,7 @@ private def runStuckFreedomTests : IO Unit := do
   runOne "min3"       "min3"       [.scalar (.int32 3), .scalar (.int32 1), .scalar (.int32 2)]
   runOne "weekday"    "weekday"    [.scalar (.int32 3)]
   runOne "sum_array"  "sum_array"  [.array #[.int32 1, .int32 2, .int32 3], .scalar (.int32 3)]
-  runOne "bsearch"    "bsearch"    [.array #[.int32 0], .scalar (.int32 1), .scalar (.int32 0)]
+  runOne "bin_search" "bin_search" [.array #[.int32 0], .scalar (.int32 1), .scalar (.int32 0)]
   runOne "accumulate" "accumulate" [.array #[.int32 1, .int32 2, .int32 3], .scalar (.int32 3)]
   runOne "pow2sum"    "pow2sum"    [.scalar (.int32 5)]
   IO.println "stuck-freedom: all 11 done ok"
@@ -1012,7 +1012,7 @@ private def runCallTests : IO Unit := do
 
 def main : IO Unit := do
   let names : List String :=
-    ["abs_i", "accumulate", "bsearch", "clamp01", "fact",
+    ["abs_i", "accumulate", "bin_search", "clamp01", "fact",
      "gcd", "max2", "min3", "pow2sum", "sum_array", "weekday"]
 
   -- structural round-trip: deserialize(serialize(v0)) == v0 via derived BEq
@@ -1043,7 +1043,7 @@ def main : IO Unit := do
     IO.println s!"{name}: input coreNF=true (core) ok"
 
   -- input classification: five surface programs must classify false
-  for name in (["accumulate", "bsearch", "min3", "pow2sum", "weekday"] : List String) do
+  for name in (["accumulate", "bin_search", "min3", "pow2sum", "weekday"] : List String) do
     let prog ← parseGolden name
     if coreNF prog then
       throw (IO.userError s!"coreNF: expected false for surface program {name}")
@@ -1182,7 +1182,7 @@ def main : IO Unit := do
 
   -- corpus programs known to contain for/do-while: elaboration eliminates them
   -- not asserting full coreNF here: other surface constructs remain (incdec, etc.)
-  for name in (["bsearch", "accumulate", "pow2sum"] : List String) do
+  for name in (["bin_search", "accumulate", "pow2sum"] : List String) do
     let prog ← parseGolden name
     let elabbed := elabProg prog
     if progHasStmt (fun | .for_ _ _ _ _ => true | _ => false) elabbed then

@@ -1,8 +1,8 @@
-# Oracle: native gcc reference runner
+# Oracle: five-build native reference runner
 
-This directory provides a native gcc oracle for differential testing of the Lean C semantics.  Given a corpus program and an input tuple, the oracle compiles and runs the program with the pinned gcc invocation and prints the canonical integer result.  The Lean evaluator is correct when its output matches the oracle's output byte-for-byte on every input.
+This directory provides a native oracle for differential testing of the Lean C semantics.  Given a corpus program and an input tuple, the oracle compiles the program with five build variants and classifies each input as DEFINED, UB, RESOURCE, or DISAGREE.  The Lean evaluator is correct when its output matches the oracle's output byte-for-byte on every DEFINED input.
 
-This methodology follows differential-testing practice established by Cedar (Amazon Web Services formal-methods team), KCC (Ellison & Roşu 2012, "An Executable Formal Semantics of C with Applications"), and Csmith (Yang et al. 2011, "Finding and Understanding Bugs in C Compilers").
+This methodology follows differential-testing practice established by Cedar (Amazon Web Services formal-methods team), KCC (Ellison & Roşu 2012, "An Executable Formal Semantics of C with Applications"), and Csmith (Yang et al. 2011, "Finding and Understanding Bugs in C Compilers").  Runtime sanitizers detect undefined behavior on concrete inputs following standard practice for differential C testing.
 
 ---
 
@@ -23,10 +23,14 @@ Exits nonzero and prints a diagnostic to stderr if the header is malformed, the 
 ### `run_native.sh`
 
 ```
-bash oracle/run_native.sh <bench-dir> [<input-file>]
+bash oracle/run_native.sh <compiler> <san-flags> <bench-dir> [<input-file>]
 ```
 
-Generates the harness for `<bench-dir>/prog.c`, compiles it with the pinned invocation, and runs it.  Input is read from stdin by default.  Pass a file path as an optional second argument to read from that file instead; pass `"-"` to force stdin explicitly.  Only a real path argument (not absent, not `"-"`) is checked for existence.
+Generates the harness for `<bench-dir>/prog.c`, compiles it with the pinned base flags plus any sanitizer flags, and runs it.  Both `<compiler>` and `<san-flags>` are required; there is no default that silently picks `gcc`.  Pass `""` as `<san-flags>` for a plain (non-sanitized) build.
+
+Input is read from stdin by default.  Pass a file path as an optional fourth argument to read from that file instead; pass `"-"` to force stdin explicitly.
+
+`UBSAN_OPTIONS=report_error_type=1:print_summary=1` is exported before running the binary so each sanitizer report ends with a `SUMMARY:` line.
 
 Named error messages on stderr:
 
@@ -37,13 +41,57 @@ Named error messages on stderr:
 
 ---
 
-## Pinned gcc invocation
+## Five build variants
+
+| Name | Compiler | Extra flags |
+|------|----------|-------------|
+| gcc | gcc | (none) |
+| clang | clang | (none) |
+| gcc_san | gcc | `-fsanitize=undefined,address -fno-sanitize-recover=all -g` |
+| clang_san | clang | `-fsanitize=undefined,address -fno-sanitize-recover=all -g` |
+| clang_msan | clang | `-fsanitize=memory -fno-sanitize-recover=all -g` |
+
+All builds use the pinned base flags: `-std=c11 -Wall -Wextra -Werror -O0`.
+
+The five builds and their flags are fixed.  Changing any build requires regenerating every baseline (`bench/baseline/`) and updating `VERSIONS.md`.
+
+---
+
+## Input classification
+
+Each input is classified in this order:
+
+| Class | Condition |
+|-------|-----------|
+| **UB** | any sanitizer build exits nonzero with a `SUMMARY:` line; the check name is extracted from that line |
+| **RESOURCE** | any build is killed by a signal without a `SUMMARY:` line, or exceeds the per-input timeout (10 s) |
+| **DEFINED** | both plain builds exit 0 with identical stdout; all three sanitizer builds exit 0 with that same stdout; and a second run of the plain-gcc binary produces the same output (non-determinism check) |
+| **DISAGREE** | plain gcc and plain clang produce different stdout while every sanitizer build is clean; generation fails and reports the program, input, and both outputs |
+
+A program whose output differs between two runs of the plain-gcc binary (e.g., prints a pointer address) would otherwise be classified DEFINED but is instead reported as non-deterministic, causing generation to fail.  The detection approach is two separate runs; the second run's output is compared to the first.
+
+---
+
+## Baseline output files
+
+| File | Contents |
+|------|----------|
+| `bench/baseline/<name>.txt` | DEFINED cases only, tab-separated `input<TAB>output` (same format as before) |
+| `bench/baseline/<name>.sha256` | SHA-256 digest of the `.txt` file |
+| `bench/baseline/<name>.ub.txt` | UB cases: `input<TAB>check-name` (created only when non-empty) |
+| `bench/baseline/<name>.resource.txt` | RESOURCE cases: `input<TAB>reason` (created only when non-empty) |
+| `bench/baseline/oracle-env.json` | compiler versions and exact flags per build |
+
+---
+
+## Pinned base invocation
 
 ```
-gcc -std=c11 -Wall -Wextra -Werror -O0
+gcc  -std=c11 -Wall -Wextra -Werror -O0
+clang -std=c11 -Wall -Wextra -Werror -O0
 ```
 
-Flags are fixed.  `-O0` disables all optimisation so the compiled output is maximally predictable and reproducible.  `-Werror` turns every warning into an error, rejecting harnesses that compile with undefined-behaviour-adjacent constructs.  Do not add sanitizers, additional flags, or optimisation levels.
+`-O0` disables all optimisation.  `-Werror` turns every warning into an error.  If clang rejects a corpus program through `-Werror`, generation stops and reports the warning.
 
 ---
 
@@ -69,39 +117,38 @@ Remaining scalar parameters follow after the array block.
 
 ## Worked examples
 
-### max2 — two scalar parameters
+### max2 — two scalar parameters (plain gcc)
 
 ```
-$ printf '3 5\n' | bash oracle/run_native.sh bench/corpus/max2
+$ printf '3 5\n' | bash oracle/run_native.sh gcc "" bench/corpus/max2
 5
 ```
 
 `max2(3, 5)` returns 5.
 
-### sum_array — array + length
+### sum_array — array + length (plain gcc)
 
 ```
-$ printf '5  2 4 6 8 10\n' | bash oracle/run_native.sh bench/corpus/sum_array
+$ printf '5  2 4 6 8 10\n' | bash oracle/run_native.sh gcc "" bench/corpus/sum_array
 30
 ```
 
 Length is 5; elements are 2 4 6 8 10.  `sum_array([2,4,6,8,10], 5)` returns 30.
 
-### pow2sum — one scalar parameter, helper function included
+### pow2sum — one scalar parameter (plain gcc)
 
 ```
-$ printf '3\n' | bash oracle/run_native.sh bench/corpus/pow2sum
+$ printf '3\n' | bash oracle/run_native.sh gcc "" bench/corpus/pow2sum
 7
 ```
 
-`pow2sum(3)` accumulates powers of 2: 1 + 2 + 4 = 7.  `prog.c` defines a helper `twice` that is included automatically via `#include`.
+`pow2sum(3)` accumulates powers of 2: 1 + 2 + 4 = 7.
 
-### File-based invocation
-
-A file path may be passed as a second argument when the input is on disk:
+### max2 with sanitizers (clang + ubsan/asan)
 
 ```
-$ bash oracle/run_native.sh bench/corpus/max2 inputs/max2_case1.txt
+$ printf '3 5\n' | bash oracle/run_native.sh clang \
+    "-fsanitize=undefined,address -fno-sanitize-recover=all -g" bench/corpus/max2
 5
 ```
 
@@ -111,7 +158,7 @@ $ bash oracle/run_native.sh bench/corpus/max2 inputs/max2_case1.txt
 
 The oracle prints exactly one line: the decimal representation of the return value followed by a newline (`\n`).  No leading zeros, no extra whitespace, no trailing characters.
 
-The Lean evaluator must produce output that is **byte-for-byte identical** to the oracle's output.  Any difference in whitespace, sign representation, or newline convention is a failure.
+The Lean evaluator must produce output that is **byte-for-byte identical** to the oracle's output on every DEFINED input.  Any difference in whitespace, sign representation, or newline convention is a failure.
 
 ---
 

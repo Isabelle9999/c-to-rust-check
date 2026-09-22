@@ -1,5 +1,5 @@
-/* surface | bsearch | int bsearch(int a[], int len, int key) */
-int bsearch(int a[], int len, int key) {
+/* surface | bin_search | int bin_search(int a[], int len, int key) */
+int bin_search(int a[], int len, int key) {
     int lo;
     int hi;
     int mid;

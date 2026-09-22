@@ -272,7 +272,7 @@
         }
       ],
       "kind": "func",
-      "name": "bsearch",
+      "name": "bin_search",
       "params": [
         {
           "name": "a",

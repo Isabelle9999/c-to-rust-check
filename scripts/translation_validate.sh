@@ -11,7 +11,7 @@ GOLDEN_DIR="$REPO/tests/golden"
 BASELINE_DIR="$REPO/bench/baseline"
 CORPUS_DIR="$REPO/bench/corpus"
 
-PROGRAMS=(abs_i accumulate bsearch clamp01 fact gcd max2 min3 pow2sum sum_array weekday)
+PROGRAMS=(abs_i accumulate bin_search clamp01 fact gcd max2 min3 pow2sum sum_array weekday)
 
 pass=0
 fail=0
@@ -36,7 +36,7 @@ for name in "${PROGRAMS[@]}"; do
       [[ "${input:0:1}" == '#' ]] && continue
 
       printf '%s\n' "$input" > "$progdir/input.txt"
-      actual=$(bash "$REPO/oracle/run_native.sh" "$progdir" \
+      actual=$(bash "$REPO/oracle/run_native.sh" gcc "" "$progdir" \
                     "$progdir/input.txt" 2>&1 || true)
 
       if [[ "$actual" != "$expected" ]]; then
