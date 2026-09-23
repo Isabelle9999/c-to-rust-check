@@ -5,11 +5,19 @@
       "body": [
         {
           "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 3
+          },
           "name": "r",
           "type": "int"
         },
         {
           "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 4
+          },
           "name": "i",
           "type": "int"
         },
@@ -18,6 +26,10 @@
           "lhs": {
             "kind": "var",
             "name": "r"
+          },
+          "loc": {
+            "col": 5,
+            "line": 5
           },
           "op": "=",
           "rhs": {
@@ -30,6 +42,10 @@
           "lhs": {
             "kind": "var",
             "name": "i"
+          },
+          "loc": {
+            "col": 5,
+            "line": 6
           },
           "op": "=",
           "rhs": {
@@ -44,6 +60,10 @@
               "lhs": {
                 "kind": "var",
                 "name": "r"
+              },
+              "loc": {
+                "col": 9,
+                "line": 8
               },
               "op": "=",
               "rhs": {
@@ -64,6 +84,10 @@
               "lhs": {
                 "kind": "var",
                 "name": "i"
+              },
+              "loc": {
+                "col": 9,
+                "line": 9
               },
               "op": "=",
               "rhs": {
@@ -92,10 +116,18 @@
               "name": "n"
             }
           },
-          "kind": "while"
+          "kind": "while",
+          "loc": {
+            "col": 5,
+            "line": 7
+          }
         },
         {
           "kind": "return",
+          "loc": {
+            "col": 5,
+            "line": 11
+          },
           "value": {
             "kind": "var",
             "name": "r"
@@ -103,6 +135,10 @@
         }
       ],
       "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 2
+      },
       "name": "fact",
       "params": [
         {
@@ -112,5 +148,6 @@
       ],
       "ret": "int"
     }
-  ]
+  ],
+  "schema_version": 2
 }

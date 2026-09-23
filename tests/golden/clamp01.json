@@ -5,6 +5,10 @@
       "body": [
         {
           "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 3
+          },
           "name": "r",
           "type": "int"
         },
@@ -42,6 +46,10 @@
                     "kind": "var",
                     "name": "r"
                   },
+                  "loc": {
+                    "col": 9,
+                    "line": 9
+                  },
                   "op": "=",
                   "rhs": {
                     "kind": "var",
@@ -50,12 +58,20 @@
                 }
               ],
               "kind": "if",
+              "loc": {
+                "col": 12,
+                "line": 6
+              },
               "then": [
                 {
                   "kind": "assign",
                   "lhs": {
                     "kind": "var",
                     "name": "r"
+                  },
+                  "loc": {
+                    "col": 9,
+                    "line": 7
                   },
                   "op": "=",
                   "rhs": {
@@ -67,12 +83,20 @@
             }
           ],
           "kind": "if",
+          "loc": {
+            "col": 5,
+            "line": 4
+          },
           "then": [
             {
               "kind": "assign",
               "lhs": {
                 "kind": "var",
                 "name": "r"
+              },
+              "loc": {
+                "col": 9,
+                "line": 5
               },
               "op": "=",
               "rhs": {
@@ -84,6 +108,10 @@
         },
         {
           "kind": "return",
+          "loc": {
+            "col": 5,
+            "line": 11
+          },
           "value": {
             "kind": "var",
             "name": "r"
@@ -91,6 +119,10 @@
         }
       ],
       "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 2
+      },
       "name": "clamp01",
       "params": [
         {
@@ -100,5 +132,6 @@
       ],
       "ret": "int"
     }
-  ]
+  ],
+  "schema_version": 2
 }

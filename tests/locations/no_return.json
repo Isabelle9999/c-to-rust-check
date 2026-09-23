@@ -1,0 +1,62 @@
+{
+  "file": "no_return.c",
+  "functions": [
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 16,
+            "line": 1
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 1
+      },
+      "name": "voidFn",
+      "params": [],
+      "ret": "int"
+    },
+    {
+      "body": [
+        {
+          "init": {
+            "args": [],
+            "kind": "call",
+            "name": "voidFn"
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 3
+          },
+          "name": "x",
+          "type": "int"
+        },
+        {
+          "kind": "return",
+          "loc": {
+            "col": 5,
+            "line": 4
+          },
+          "value": {
+            "kind": "var",
+            "name": "x"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 2
+      },
+      "name": "caller",
+      "params": [],
+      "ret": "int"
+    }
+  ],
+  "schema_version": 2
+}

@@ -32,10 +32,11 @@ inductive Trap where
   deriving Repr, BEq
 
 -- continuation frames (Clight-style)
+-- loop carries the location where the while was entered (for loop-retest trap reporting)
 inductive Cont where
   | stop
   | seq  (rest : List CStmt) (k : Cont)
-  | loop (cond : CExpr) (body : List CStmt) (k : Cont)
+  | loop (cond : CExpr) (body : List CStmt) (k : Cont) (loc : Option Loc)
   deriving Repr, BEq
 
 -- terminal result
@@ -46,19 +47,21 @@ inductive Outcome where
 
 -- suspended caller frame
 structure Frame where
-  cont    : Cont          -- caller's continuation
-  env     : Env
-  dest    : Option String
-  callee  : String                  -- name of the function called
-  aliases : List (String × String)  -- (param name, caller array name)
+  cont      : Cont
+  env       : Env
+  dest      : Option String
+  callee    : String                  -- name of the function called
+  aliases   : List (String × String)  -- (param name, caller array name)
+  callerLoc : Option Loc := none      -- curLoc saved at call entry
   deriving Repr, BEq
 
 -- machine configuration
 structure Config where
-  cont  : Cont
-  env   : Env
-  calls : List Frame
-  funcs : Std.HashMap String CFunc := ∅
+  cont    : Cont
+  env     : Env
+  calls   : List Frame
+  funcs   : Std.HashMap String CFunc := ∅
+  curLoc  : Option Loc := none        -- location of the most recent codeLoc step
   deriving Repr, BEq
 
 -- construction sanity: empty call stack, one scalar binding, one statement

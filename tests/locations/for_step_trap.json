@@ -1,0 +1,153 @@
+{
+  "file": "for_step_trap.c",
+  "functions": [
+    {
+      "body": [
+        {
+          "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 2
+          },
+          "name": "i",
+          "type": "int"
+        },
+        {
+          "init": {
+            "kind": "intlit",
+            "value": 0
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 3
+          },
+          "name": "s",
+          "type": "int"
+        },
+        {
+          "body": [
+            {
+              "kind": "assign",
+              "lhs": {
+                "kind": "var",
+                "name": "s"
+              },
+              "loc": {
+                "col": 9,
+                "line": 5
+              },
+              "op": "=",
+              "rhs": {
+                "kind": "binop",
+                "l": {
+                  "kind": "var",
+                  "name": "s"
+                },
+                "op": "+",
+                "r": {
+                  "kind": "var",
+                  "name": "i"
+                }
+              }
+            }
+          ],
+          "cond": {
+            "kind": "binop",
+            "l": {
+              "kind": "var",
+              "name": "i"
+            },
+            "op": "<",
+            "r": {
+              "kind": "var",
+              "name": "n"
+            }
+          },
+          "init": {
+            "kind": "assign",
+            "lhs": {
+              "kind": "var",
+              "name": "i"
+            },
+            "loc": {
+              "col": 10,
+              "line": 4
+            },
+            "op": "=",
+            "rhs": {
+              "kind": "intlit",
+              "value": 0
+            }
+          },
+          "kind": "for",
+          "loc": {
+            "col": 5,
+            "line": 4
+          },
+          "step": {
+            "kind": "assign",
+            "lhs": {
+              "kind": "var",
+              "name": "i"
+            },
+            "loc": {
+              "col": 24,
+              "line": 4
+            },
+            "op": "=",
+            "rhs": {
+              "kind": "binop",
+              "l": {
+                "kind": "var",
+                "name": "i"
+              },
+              "op": "+",
+              "r": {
+                "kind": "binop",
+                "l": {
+                  "kind": "intlit",
+                  "value": 10
+                },
+                "op": "/",
+                "r": {
+                  "kind": "var",
+                  "name": "d"
+                }
+              }
+            }
+          }
+        },
+        {
+          "kind": "return",
+          "loc": {
+            "col": 5,
+            "line": 6
+          },
+          "value": {
+            "kind": "var",
+            "name": "s"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 1
+      },
+      "name": "f",
+      "params": [
+        {
+          "name": "n",
+          "type": "int"
+        },
+        {
+          "name": "d",
+          "type": "int"
+        }
+      ],
+      "ret": "int"
+    }
+  ],
+  "schema_version": 2
+}

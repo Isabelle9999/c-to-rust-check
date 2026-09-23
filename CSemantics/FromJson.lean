@@ -10,6 +10,16 @@ private def optF {α : Type} (j : Json) (k : String)
   | .ok v    => (f v).map .some
   | .error _ => .ok .none
 
+-- parse optional "loc" field; returns none when absent
+private def parseLocOpt? (j : Json) : Except String (Option Loc) :=
+  match j.getObjVal? "loc" with
+  | .error _ => .ok .none
+  | .ok locJ => do
+    let line ← locJ.getObjValAs? Nat "line"
+    let file ← optF locJ "file" Lean.fromJson?
+    let col  ← optF locJ "col"  Lean.fromJson?
+    return some { file, line, col }
+
 -- deserializers below are intentionally partial: they recurse on Json sub-fields
 -- extracted via getObjVal?, which is not provably decreasing; correctness is
 -- established by the round-trip tests, not proofs, so partial is the right choice
@@ -79,7 +89,8 @@ instance : Lean.FromJson CaseLabel where fromJson? := parseCaseLabel?
 
 -- CStmt / CCase: mutually recursive
 mutual
-  private partial def fromJsonCStmt? (j : Json) : Except String CStmt := do
+  -- parse the inner statement node (without loc wrapping)
+  private partial def fromJsonCStmtRaw? (j : Json) : Except String CStmt := do
     let kind ← j.getObjValAs? String "kind"
     match kind with
     | "decl"     =>
@@ -116,6 +127,14 @@ mutual
     | "exprstmt" => return .exprstmt (← j.getObjVal? "expr" >>= fromJsonCExpr?)
     | k          => .error s!"CStmt: unknown kind \"{k}\""
 
+  -- parse statement; if a "loc" field is present, wrap the result in codeLoc
+  private partial def fromJsonCStmt? (j : Json) : Except String CStmt := do
+    let stmt ← fromJsonCStmtRaw? j
+    let loc  ← parseLocOpt? j
+    match loc with
+    | .none   => return stmt
+    | .some l => return .codeLoc l stmt
+
   private partial def fromJsonCStmts? (j : Json) : Except String (List CStmt) := do
     let arr ← j.getArr?
     arr.toList.mapM fromJsonCStmt?
@@ -143,9 +162,10 @@ instance : Lean.FromJson CFunc where
     let ret    ← j.getObjValAs? CType         "ret"
     let params ← j.getObjValAs? (List Param)  "params"
     let body   ← j.getObjVal?   "body"       >>= fromJsonCStmts?
-    return { name, ret, params, body }
+    let loc    ← parseLocOpt? j
+    return { name, ret, params, body, loc }
 
--- CProgram
+-- CProgram: accepts schema_version field (ignored; both v1 and v2 accepted)
 instance : Lean.FromJson CProgram where
   fromJson? j := do
     let file      ← j.getObjValAs? String       "file"
@@ -214,6 +234,7 @@ mutual
         match v with | .none => [] | .some e => [("value", toJsonCExpr e)])
     | .exprstmt e =>
       Json.mkObj [("expr", toJsonCExpr e), ("kind", .str "exprstmt")]
+    | .codeLoc _ s => toJsonCStmt s
   termination_by s => sizeOf s
 
   private def toJsonCStmts : List CStmt → Json
@@ -248,5 +269,6 @@ instance : Lean.ToJson CFunc where toJson := toJsonCFunc
 
 instance : Lean.ToJson CProgram where
   toJson p :=
-    Json.mkObj [("file",      .str p.file),
-                ("functions", .arr (p.functions.map toJsonCFunc).toArray)]
+    Json.mkObj [("file",           .str p.file),
+                ("functions",      .arr (p.functions.map toJsonCFunc).toArray),
+                ("schema_version", .num 2)]

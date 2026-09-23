@@ -81,6 +81,7 @@ theorem step_preserves_untouched_array {c c' : Config} (a : String)
   | whlEnterSkip _ _ _                     => rfl
   | whlEnterLoop _ _ _                     => rfl
   | brkUnwind _ _                          => rfl
+  | codeLoc _                              => rfl
 
 -- ── Group 3: scalar/array independence ────────────────────────────────────────
 

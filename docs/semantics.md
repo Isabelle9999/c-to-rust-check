@@ -267,3 +267,65 @@ internally.  `Quot.sound` is required by `BEq` instances derived from
 `DecidableEq` on `HashMap`-backed types.  `propext` is required by `simp`
 lemmas that rewrite propositions.  None of these is a proof-irrelevance or
 excluded-middle assumption about the semantics itself.
+
+---
+
+## 8. Source locations
+
+The front end (`frontend/c_to_json.py`) emits a `"loc"` field on every
+statement node and every function definition it serializes to JSON.  The
+schema version is bumped to **2** (field `schema_version: 2` in the top-level
+object).  The Lean importer accepts both versions; the field is silently
+ignored by parsers that do not use it.
+
+### Loc structure
+
+```
+{ file : Option String, line : Nat, col : Option Nat }
+```
+
+`file` is the source path as emitted by pycparser, normalized to be relative
+to the repository root via `os.path.relpath`.  `col` uses 1-based column
+numbers matching pycparser's `Coord.column` attribute.  Both fields are
+optional so that hand-constructed programs (unit tests, bench programs) can
+omit them without issue.
+
+### How locations propagate at runtime
+
+`CStmt.codeLoc l s` is a pure annotation wrapper: its step fires once,
+sets `c.curLoc := some l`, and replaces itself with the inner statement `s`.
+Subsequent steps inherit that `curLoc` until another `codeLoc` fires.
+
+When the runner raises a trap, `trapLoc c t` selects the reported location:
+
+| Case | Location used |
+|---|---|
+| `noReturnValue f` | `c.calls.head?.bind (·.callerLoc)` — the call site |
+| Any trap at loop retest (`c.cont = .seq [] (.loop _ _ _ loc)`) | `loc` — the loop-entry location stored when the loop first entered its body |
+| All other traps | `c.curLoc` — the most recent `codeLoc` annotation |
+
+`outOfFuel` always uses `c.curLoc`.
+
+### Rendered output format
+
+When `loc = some l`, results are prefixed in GNU format:
+
+```
+file:line:col: TRAP ...
+file:line: TRAP ...          (when col is absent)
+file:line:col: OUTOFFUEL
+```
+
+When `loc = none` (hand-constructed programs, schema v1 inputs), the prefix
+is omitted and output is identical to the pre-location format.
+
+### Front-end rejection format
+
+Rejections from the front end also use GNU format:
+
+```
+file:line:col: RejectName
+```
+
+The rejection name is unchanged; only a location prefix is prepended when
+coordinate information is available from pycparser.

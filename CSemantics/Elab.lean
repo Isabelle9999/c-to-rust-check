@@ -25,6 +25,7 @@ private def ctIdsInStmt : CStmt → List String
   | .brk            => []
   | .ret _          => []
   | .exprstmt _     => []
+  | .codeLoc _ s    => ctIdsInStmt s
 termination_by s => sizeOf s
 decreasing_by
   all_goals first
@@ -141,6 +142,7 @@ private def hasFreeBreak : CStmt → Bool
   | .ite _ thn (.some els) =>
       thn.attach.any (fun ⟨s, _⟩ => hasFreeBreak s) ||
       els.attach.any (fun ⟨s, _⟩ => hasFreeBreak s)
+  | .codeLoc _ s           => hasFreeBreak s
   | _                      => false
 termination_by s => sizeOf s
 decreasing_by
@@ -148,9 +150,9 @@ decreasing_by
     | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›; simp at h ⊢; omega)
     | simp_wf; omega
 
--- caseOk: body ends in brk with no other free break
+-- caseOk: body ends in brk with no other free break; transparent to codeLoc
 private def caseOk (body : List CStmt) : Bool :=
-  match body.getLast? with
+  match body.getLast?.map unLoc with
   | .some .brk => !(body.dropLast.any hasFreeBreak)
   | _          => false
 
@@ -292,6 +294,9 @@ private def elabStmt : CStmt → Nat → List CStmt × Nat
       match compoundToBinop op with
       | .some bop => (lhsPre ++ rhsPre ++ [.assign "=" lhs' (.binop bop lhs' rhs')], n1)
       | .none     => (lhsPre ++ rhsPre ++ [.assign op lhs' rhs'], n1)
+  | .codeLoc l s, n =>
+      let (stmts, n') := elabStmt s n
+      (stmts.map (.codeLoc l), n')
   | other, n => ([other], n)
 termination_by s _ => sizeOf s
 
@@ -337,6 +342,7 @@ private def hasSwitch : CStmt → Bool
   | .whl _ body            => body.attach.any (fun ⟨s, _⟩ => hasSwitch s)
   | .dowhile _ body        => body.attach.any (fun ⟨s, _⟩ => hasSwitch s)
   | .for_ _ _ _ body       => body.attach.any (fun ⟨s, _⟩ => hasSwitch s)
+  | .codeLoc _ s           => hasSwitch s
   | _                      => false
 termination_by s => sizeOf s
 decreasing_by
@@ -344,9 +350,28 @@ decreasing_by
     | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›; simp at h ⊢; omega)
     | simp_wf; omega
 
+-- findSwitchLoc: return the Loc of the first switch wrapped in codeLoc, if any
+private partial def findSwitchLoc : CStmt → Option Loc
+  | .codeLoc l (.switch _ _) => some l
+  | .codeLoc _ s             => findSwitchLoc s
+  | .ite _ thn els           =>
+    thn.findSome? findSwitchLoc |>.orElse (fun _ => (els.getD []).findSome? findSwitchLoc)
+  | .whl _ body              => body.findSome? findSwitchLoc
+  | .dowhile _ body          => body.findSome? findSwitchLoc
+  | .for_ _ _ _ body         => body.findSome? findSwitchLoc
+  | _                        => none
+
 -- elabCheck: run elabProg; return error if any CStmt.switch remains (fall-through or nested break)
+-- error message includes source location when available (GNU format: file:line:col)
 def elabCheck (prog : CProgram) : Except String CProgram :=
   let elaborated := elabProg prog
   match elaborated.functions.find? (fun f => f.body.any hasSwitch) with
   | .none   => .ok elaborated
-  | .some f => .error s!"function '{f.name}' contains unlowered switch (fall-through or nested break)"
+  | .some f =>
+    let locStr := match f.body.findSome? findSwitchLoc with
+      | .none => ""
+      | .some l =>
+        let fileStr := l.file.getD "<unknown>"
+        let colStr  := match l.col with | .none => "" | .some c => s!":{c}"
+        s!"{fileStr}:{l.line}{colStr}: "
+    .error s!"{locStr}function '{f.name}' contains unlowered switch (fall-through or nested break)"

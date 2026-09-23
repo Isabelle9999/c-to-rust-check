@@ -41,6 +41,18 @@ class Reject(Exception):
     pass
 
 
+def _loc_str(path: str, coord: object | None) -> str:
+    """GNU-format location string: file:line:col or file:line."""
+    if coord is None:
+        return ""
+    line = getattr(coord, "line", None)
+    col = getattr(coord, "column", None)
+    if line is None:
+        return ""
+    col_part = f":{col}" if col is not None else ""
+    return f"{path}:{line}{col_part}"
+
+
 # ── integer constant parsing ──────────────────────────────────────────────────
 
 _INT_SUFFIX = re.compile(r"[uUlL]+$")
@@ -54,12 +66,39 @@ def _parse_int(value: str) -> int:
 
 
 class Exporter:
+    def __init__(self) -> None:
+        self._path = ""
+
+    def _loc_dict(self, coord: object) -> dict:  # type: ignore[type-arg]
+        """Return a loc dict from a pycparser Coord, or empty dict if absent."""
+        if coord is None:
+            return {}
+        line = getattr(coord, "line", None)
+        col = getattr(coord, "column", None)
+        file_ = getattr(coord, "file", None)
+        if line is None:
+            return {}
+        result: dict = {"line": line}  # type: ignore[type-arg]
+        if file_:
+            basename = os.path.basename(file_)
+            if basename != os.path.basename(self._path):
+                result["file"] = basename
+        if col:
+            result["col"] = col
+        return result
+
+    def _reject(self, coord: object, msg: str) -> None:
+        """Raise Reject with GNU-format location prefix when coord is available."""
+        loc = _loc_str(self._path, coord)
+        raise Reject(f"{loc}: {msg}" if loc else msg)
+
     def export(self, path: str) -> dict:  # type: ignore[type-arg]
+        self._path = path
         src = open(path).read()
         # reject preprocessor directives before stripping comments
-        for line in src.splitlines():
+        for i, line in enumerate(src.splitlines(), 1):
             if line.lstrip().startswith("#"):
-                raise Reject("RejectPreprocessor")
+                raise Reject(f"{path}:{i}: RejectPreprocessor")
         stripped = _strip_comments(src)
         parser = CParser()
         try:
@@ -71,8 +110,9 @@ class Exporter:
             if isinstance(node, c_ast.FuncDef):
                 funcs.append(self._func(node))
             else:
-                raise Reject(f"RejectUnsupported({type(node).__name__})")
-        return {"file": os.path.basename(path), "functions": funcs}
+                coord = getattr(node, "coord", None)
+                self._reject(coord, f"RejectUnsupported({type(node).__name__})")
+        return {"file": os.path.basename(path), "functions": funcs, "schema_version": 2}
 
     # ── function ──────────────────────────────────────────────────────────────
 
@@ -82,13 +122,17 @@ class Exporter:
         ret = self._scalar_type(func_decl.type)  # TypeDecl
         params = self._params(func_decl.args)
         body = self._block(node.body)
-        return {
+        result: dict = {  # type: ignore[type-arg]
             "kind": "func",
             "name": decl.name,
             "ret": ret,
             "params": params,
             "body": body,
         }
+        loc = self._loc_dict(getattr(decl, "coord", None))
+        if loc:
+            result["loc"] = loc
+        return result
 
     # ── types ─────────────────────────────────────────────────────────────────
 
@@ -96,6 +140,7 @@ class Exporter:
         return self._ident_type(node.type)
 
     def _ident_type(self, node: object) -> str:
+        coord = getattr(node, "coord", None)
         if isinstance(node, c_ast.IdentifierType):
             names = node.names
             ns = tuple(sorted(names))
@@ -108,39 +153,44 @@ class Exporter:
             if ns in (("char",), ("char", "signed")):
                 return "char"
             if any(x in names for x in ("float", "double")):
-                raise Reject("RejectFloat")
-            raise Reject(f"RejectUnsupported(IdentifierType({names}))")
+                self._reject(coord, "RejectFloat")
+            self._reject(coord, f"RejectUnsupported(IdentifierType({names}))")
         if isinstance(node, c_ast.Struct):
             for d in node.decls or []:
                 if isinstance(d, c_ast.Decl) and d.bitsize is not None:
-                    raise Reject("RejectBitfield")
-            raise Reject("RejectStruct")
+                    self._reject(coord, "RejectBitfield")
+            self._reject(coord, "RejectStruct")
         if isinstance(node, c_ast.Union):
-            raise Reject("RejectUnion")
-        raise Reject(f"RejectUnsupported({type(node).__name__})")
+            self._reject(coord, "RejectUnion")
+        self._reject(coord, f"RejectUnsupported({type(node).__name__})")
+        raise Reject("unreachable")
 
     def _param_type(self, node: object) -> object:
+        coord = getattr(node, "coord", None)
         if isinstance(node, c_ast.TypeDecl):
             return self._ident_type(node.type)
         if isinstance(node, c_ast.ArrayDecl):
             if node.dim is not None and not isinstance(node.dim, c_ast.Constant):
-                raise Reject("RejectVLA")
+                self._reject(coord, "RejectVLA")
             inner = self._ident_type(node.type.type)
             return {"array": inner}
         if isinstance(node, c_ast.PtrDecl):
-            raise Reject("RejectPointer")
-        raise Reject(f"RejectUnsupported({type(node).__name__})")
+            self._reject(coord, "RejectPointer")
+        self._reject(coord, f"RejectUnsupported({type(node).__name__})")
+        raise Reject("unreachable")
 
     def _local_type(self, node: object) -> str:
+        coord = getattr(node, "coord", None)
         if isinstance(node, c_ast.TypeDecl):
             return self._ident_type(node.type)
         if isinstance(node, c_ast.ArrayDecl):
             if node.dim is not None and not isinstance(node.dim, c_ast.Constant):
-                raise Reject("RejectVLA")
-            raise Reject("RejectUnsupported(ArrayDecl)")
+                self._reject(coord, "RejectVLA")
+            self._reject(coord, "RejectUnsupported(ArrayDecl)")
         if isinstance(node, c_ast.PtrDecl):
-            raise Reject("RejectPointer")
-        raise Reject(f"RejectUnsupported({type(node).__name__})")
+            self._reject(coord, "RejectPointer")
+        self._reject(coord, f"RejectUnsupported({type(node).__name__})")
+        raise Reject("unreachable")
 
     # ── params ────────────────────────────────────────────────────────────────
 
@@ -166,32 +216,41 @@ class Exporter:
         return [self._stmt(node)]
 
     def _stmt(self, node: object) -> dict:  # type: ignore[type-arg]
+        coord = getattr(node, "coord", None)
         if isinstance(node, c_ast.Decl):
-            return self._decl_stmt(node)
-        if isinstance(node, c_ast.Assignment):
-            return self._assign_stmt(node)
-        if isinstance(node, c_ast.If):
-            return self._if_stmt(node)
-        if isinstance(node, c_ast.While):
-            return self._while_stmt(node)
-        if isinstance(node, c_ast.DoWhile):
-            return self._dowhile_stmt(node)
-        if isinstance(node, c_ast.For):
-            return self._for_stmt(node)
-        if isinstance(node, c_ast.Switch):
-            return self._switch_stmt(node)
-        if isinstance(node, c_ast.Break):
-            return {"kind": "break"}
-        if isinstance(node, c_ast.Return):
-            return self._return_stmt(node)
-        if isinstance(node, c_ast.Goto):
-            raise Reject("RejectGoto")
-        if isinstance(node, c_ast.Continue):
-            raise Reject("RejectContinue")
-        if isinstance(node, c_ast.EmptyStatement):
-            raise Reject("RejectUnsupported(EmptyStatement)")
-        # expression-as-statement
-        return {"kind": "exprstmt", "expr": self._expr(node)}
+            result = self._decl_stmt(node)
+        elif isinstance(node, c_ast.Assignment):
+            result = self._assign_stmt(node)
+        elif isinstance(node, c_ast.If):
+            result = self._if_stmt(node)
+        elif isinstance(node, c_ast.While):
+            result = self._while_stmt(node)
+        elif isinstance(node, c_ast.DoWhile):
+            result = self._dowhile_stmt(node)
+        elif isinstance(node, c_ast.For):
+            result = self._for_stmt(node)
+        elif isinstance(node, c_ast.Switch):
+            result = self._switch_stmt(node)
+        elif isinstance(node, c_ast.Break):
+            result = {"kind": "break"}
+        elif isinstance(node, c_ast.Return):
+            result = self._return_stmt(node)
+        elif isinstance(node, c_ast.Goto):
+            self._reject(coord, "RejectGoto")
+            raise Reject("unreachable")
+        elif isinstance(node, c_ast.Continue):
+            self._reject(coord, "RejectContinue")
+            raise Reject("unreachable")
+        elif isinstance(node, c_ast.EmptyStatement):
+            self._reject(coord, "RejectUnsupported(EmptyStatement)")
+            raise Reject("unreachable")
+        else:
+            # expression-as-statement
+            result = {"kind": "exprstmt", "expr": self._expr(node)}
+        loc = self._loc_dict(coord)
+        if loc:
+            result["loc"] = loc  # type: ignore[assignment]
+        return result
 
     def _decl_stmt(self, node: c_ast.Decl) -> dict:  # type: ignore[type-arg]
         if node.bitsize is not None:
@@ -250,12 +309,18 @@ class Exporter:
 
     def _expr_as_stmt(self, node: object) -> dict:  # type: ignore[type-arg]
         if isinstance(node, c_ast.Assignment):
-            return self._assign_stmt(node)
-        if isinstance(node, c_ast.Decl):
-            return self._decl_stmt(node)
-        if isinstance(node, c_ast.DeclList):
+            result = self._assign_stmt(node)
+        elif isinstance(node, c_ast.Decl):
+            result = self._decl_stmt(node)
+        elif isinstance(node, c_ast.DeclList):
             raise Reject("RejectUnsupported(DeclList)")
-        return {"kind": "exprstmt", "expr": self._expr(node)}
+        else:
+            result = {"kind": "exprstmt", "expr": self._expr(node)}
+        coord = getattr(node, "coord", None)
+        loc = self._loc_dict(coord)
+        if loc:
+            result["loc"] = loc
+        return result
 
     def _switch_stmt(self, node: c_ast.Switch) -> dict:  # type: ignore[type-arg]
         if not isinstance(node.stmt, c_ast.Compound):
@@ -415,9 +480,12 @@ class Exporter:
             }
 
         if isinstance(node, c_ast.Cast):
-            raise Reject("RejectUnsupported(Cast)")
+            self._reject(getattr(node, "coord", None), "RejectUnsupported(Cast)")
 
-        raise Reject(f"RejectUnsupported({type(node).__name__})")
+        self._reject(
+            getattr(node, "coord", None), f"RejectUnsupported({type(node).__name__})"
+        )
+        raise Reject("unreachable")
 
     def _unary_expr(self, node: c_ast.UnaryOp) -> dict:  # type: ignore[type-arg]
         op = node.op

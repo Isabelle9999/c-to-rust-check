@@ -47,6 +47,7 @@ private partial def anyExprInStmt (pred : CExpr → Bool) : CStmt → Bool
     cases.any (fun | .mk _ body => body.any (anyExprInStmt pred))
   | .ret (.some e)  => anyInExpr pred e
   | .exprstmt e     => anyInExpr pred e
+  | .codeLoc _ s    => anyExprInStmt pred s
   | _               => false
 
 -- Search statement tree for any statement satisfying pred
@@ -64,6 +65,7 @@ private partial def anyInStmt (pred : CStmt → Bool) : CStmt → Bool
       body.any (anyInStmt pred)
     | .switch _ cases =>
       cases.any (fun | .mk _ body => body.any (anyInStmt pred))
+    | .codeLoc _ s    => anyInStmt pred s
     | _ => false
 
 private def progHasExpr (pred : CExpr → Bool) (prog : CProgram) : Bool :=
@@ -79,7 +81,22 @@ private partial def switchCasesInStmt : CStmt → List CCase
   | .whl _ body      => body.flatMap switchCasesInStmt
   | .dowhile _ body  => body.flatMap switchCasesInStmt
   | .for_ _ _ _ body => body.flatMap switchCasesInStmt
+  | .codeLoc _ s     => switchCasesInStmt s
   | _                => []
+
+-- strip codeLoc nodes and CFunc.loc from an entire program (for round-trip comparison)
+-- toJson strips both: toJsonCStmt drops codeLoc wrappers; toJsonCFunc omits the loc field
+private def stripLocsProgram (p : CProgram) : CProgram :=
+  { p with functions := p.functions.map fun f =>
+      { f with body := f.body.map stripLocs, loc := .none } }
+
+-- compare RunResult outcomes ignoring the optional location field
+private def runResultEqIgnoreLoc : RunResult → RunResult → Bool
+  | .done v1,       .done v2       => v1 == v2
+  | .trapped t1 _,  .trapped t2 _  => t1 == t2
+  | .outOfFuel _,   .outOfFuel _   => true
+  | .stuck c1,      .stuck c2      => c1 == c2
+  | _,              _              => false
 
 private def allSwitchCases (prog : CProgram) : List CCase :=
   prog.functions.flatMap fun f => f.body.flatMap switchCasesInStmt
@@ -707,8 +724,8 @@ private def runStepTests : IO Unit := do
     calls := []
   }
   match run infloopCfg 5 with
-  | .outOfFuel => IO.println "whl(1) no break: outOfFuel ok"
-  | r          => throw (IO.userError s!"whl(1) no break: expected .outOfFuel, got {repr r}")
+  | .outOfFuel _ => IO.println "whl(1) no break: outOfFuel ok"
+  | r            => throw (IO.userError s!"whl(1) no break: expected .outOfFuel, got {repr r}")
 
   -- whl: count from 0 to 3; exits when i reaches 3, returns done(.int32 3)
   let whlCountBody : List CStmt := [
@@ -766,15 +783,15 @@ private def runStepTests : IO Unit := do
 private def runStuckFreedomTests : IO Unit := do
   let runOne (name : String) (fn : String) (args : List Arg) : IO Unit := do
     let prog ← parseGolden name
-    let _   ← ofExcept (validate prog  |>.mapError (fun e => s!"validate: {repr e}"))
+    let _   ← ofExcept (validate prog  |>.mapError (fun le => s!"validate: {repr le.err}"))
     let elaborated := elabProg prog
-    let vp  ← ofExcept (validate elaborated |>.mapError (fun e => s!"validate-elab: {repr e}"))
+    let vp  ← ofExcept (validate elaborated |>.mapError (fun le => s!"validate-elab: {repr le.err}"))
     match runProgram vp fn args 100000 with
     | .error e         => throw (IO.userError s!"stuck-free {name}: init error {repr e}")
-    | .ok (.done _)    => IO.println s!"stuck-free {name}: done ok"
-    | .ok (.stuck _)   => throw (IO.userError s!"stuck-free {name}: unexpected .stuck")
-    | .ok .outOfFuel   => throw (IO.userError s!"stuck-free {name}: unexpected .outOfFuel")
-    | .ok (.trapped t) => throw (IO.userError s!"stuck-free {name}: unexpected .trapped {repr t}")
+    | .ok (.done _)      => IO.println s!"stuck-free {name}: done ok"
+    | .ok (.stuck _)     => throw (IO.userError s!"stuck-free {name}: unexpected .stuck")
+    | .ok (.outOfFuel _) => throw (IO.userError s!"stuck-free {name}: unexpected .outOfFuel")
+    | .ok (.trapped t _) => throw (IO.userError s!"stuck-free {name}: unexpected .trapped {repr t}")
   runOne "abs_i"      "abs_i"      [.scalar (.int32 5)]
   runOne "clamp01"    "clamp01"    [.scalar (.int32 2)]
   runOne "max2"       "max2"       [.scalar (.int32 3), .scalar (.int32 5)]
@@ -875,7 +892,7 @@ private def runCallTests : IO Unit := do
   -- helper: build a minimal one-function program and run it
   let runFn (fns : List CFunc) (fn : String) (args : List Arg) : IO RunResult := do
     let prog : CProgram := { file := "t.c", functions := fns }
-    let vp ← IO.ofExcept (validate prog |>.mapError (fun e => s!"validate: {repr e}"))
+    let vp ← IO.ofExcept (validate prog |>.mapError (fun le => s!"validate: {repr le.err}"))
     match runProgram vp fn args 100000 with
     | .error e => throw (IO.userError s!"init error: {repr e}")
     | .ok r    => return r
@@ -883,7 +900,7 @@ private def runCallTests : IO Unit := do
   -- 1. pow2sum output correctness: pow2sum(n) = 2^(n+1)-1 via dowhile + calls
   let prog ← parseGolden "pow2sum"
   let elaborated := elabProg prog
-  let vp ← IO.ofExcept (validate elaborated |>.mapError (fun e => s!"validate-elab: {repr e}"))
+  let vp ← IO.ofExcept (validate elaborated |>.mapError (fun le => s!"validate-elab: {repr le.err}"))
   let checkPow2 (n : Int32) (expected : Int32) : IO Unit := do
     let r := runProgram vp "pow2sum" [.scalar (.int32 n)] 100000
     match r with
@@ -929,7 +946,7 @@ private def runCallTests : IO Unit := do
     name := "callVoidFn", ret := .int, params := [], body := callVoidBody }
   let r2 ← runFn [voidFn, callVoidFn] "callVoidFn" []
   match r2 with
-  | .trapped (.noReturnValue "voidFn") => IO.println "call test noReturnValue trap: ok"
+  | .trapped (.noReturnValue "voidFn") _ => IO.println "call test noReturnValue trap: ok"
   | _ => throw (IO.userError s!"call test noReturnValue: expected trap, got {repr r2}")
 
   -- 4. unknownFunction trap via Config.funcs lookup (step? directly, no validation bypass)
@@ -981,10 +998,10 @@ private def runCallTests : IO Unit := do
                  (.some [.decl "__r" .int (.some (.call "countdown" [.binop "-" (.var "n") (.intlit 1)])),
                          .ret (.some (.var "__r"))])] }
   let cdProg : CProgram := { file := "t.c", functions := [countdownFn] }
-  let cdVp ← IO.ofExcept (validate cdProg |>.mapError (fun e => s!"validate countdown: {repr e}"))
+  let cdVp ← IO.ofExcept (validate cdProg |>.mapError (fun le => s!"validate countdown: {repr le.err}"))
   match runProgram cdVp "countdown" [.scalar (.int32 10000)] 5000 with
   | .error e     => throw (IO.userError s!"call test deep recursion init: {repr e}")
-  | .ok .outOfFuel => IO.println "call test deep recursion outOfFuel: ok"
+  | .ok (.outOfFuel _) => IO.println "call test deep recursion outOfFuel: ok"
   | .ok r        => throw (IO.userError s!"call test deep recursion low fuel: expected outOfFuel, got {repr r}")
   match runProgram cdVp "countdown" [.scalar (.int32 10000)] 1000000 with
   | .error e          => throw (IO.userError s!"call test deep recursion init: {repr e}")
@@ -1010,18 +1027,312 @@ private def runCallTests : IO Unit := do
 
   IO.println "call tests: all ok"
 
+-- ── source location tests (a–f) ──────────────────────────────────────────────────────────
+
+-- a. trap location: codeLoc-wrapped statement sets curLoc; trap renderResult shows file:line:col
+private def runLocTestA : IO Unit := do
+  let loc : Loc := { file := .some "test.c", line := 5, col := .some 3 }
+  let f : CFunc := {
+    name := "f", ret := .int, params := [],
+    body := [.decl "r" .int .none,
+             .codeLoc loc (.assign "=" (.var "r") (.binop "/" (.intlit 1) (.intlit 0))),
+             .ret (.some (.var "r"))] }
+  let prog : CProgram := { file := "test.c", functions := [f] }
+  let vp ← IO.ofExcept (validate prog |>.mapError (fun le => s!"validate: {repr le.err}"))
+  match runProgram vp "f" [] 1000 with
+  | .ok (.trapped .divByZero (.some l)) =>
+    if l != loc then throw (IO.userError s!"loc test a: got loc {repr l}, expected {repr loc}")
+    let s := renderResult (.trapped .divByZero (.some l))
+    if !s.startsWith "test.c:5:3: " then
+      throw (IO.userError s!"loc test a: bad prefix in {repr s}")
+    IO.println "loc test a (trap location): ok"
+  | .ok r => throw (IO.userError s!"loc test a: expected divByZero, got {repr r}")
+  | .error e => throw (IO.userError s!"loc test a: init error {repr e}")
+
+-- b. outOfFuel location: curLoc is set by codeLoc when fuel runs out in infinite loop
+private def runLocTestB : IO Unit := do
+  let loc : Loc := { file := .some "loop.c", line := 7, col := .some 1 }
+  let f : CFunc := {
+    name := "f", ret := .int, params := [],
+    body := [.codeLoc loc (.whl (.intlit 1) [])] }
+  let prog : CProgram := { file := "loop.c", functions := [f] }
+  let vp ← IO.ofExcept (validate prog |>.mapError (fun le => s!"validate: {repr le.err}"))
+  match runProgram vp "f" [] 10 with
+  | .ok (.outOfFuel (.some l)) =>
+    if l.line != 7 then throw (IO.userError s!"loc test b: expected line 7, got {l.line}")
+    let s := renderResult (.outOfFuel (.some l))
+    if !s.startsWith "loop.c:7:1: " then
+      throw (IO.userError s!"loc test b: bad prefix in {repr s}")
+    IO.println "loc test b (outOfFuel location): ok"
+  | .ok r => throw (IO.userError s!"loc test b: expected outOfFuel, got {repr r}")
+  | .error e => throw (IO.userError s!"loc test b: init error {repr e}")
+
+-- c. loop retest location: trapLoc at loop retest uses the stored loop-entry loc, not curLoc
+-- body has its own codeLoc updating curLoc to bodyLoc; at retest, trap uses loopLoc
+private def runLocTestC : IO Unit := do
+  let loopLoc : Loc := { file := .some "t.c", line := 3, col := .some 1 }
+  let bodyLoc : Loc := { file := .some "t.c", line := 4, col := .some 5 }
+  -- while (1/x) { x = x-1 }; x starts at 1; after one body x=0; retest 1/0 → divByZero
+  -- at retest, trapLoc returns the stored loopLoc, not bodyLoc
+  let f : CFunc := {
+    name := "f", ret := .int, params := [],
+    body := [.decl "x" .int (.some (.intlit 1)),
+             .codeLoc loopLoc (.whl (.binop "/" (.intlit 1) (.var "x")) [
+               .codeLoc bodyLoc (.assign "=" (.var "x") (.binop "-" (.var "x") (.intlit 1)))
+             ])] }
+  let prog : CProgram := { file := "t.c", functions := [f] }
+  let vp ← IO.ofExcept (validate prog |>.mapError (fun le => s!"validate: {repr le.err}"))
+  match runProgram vp "f" [] 1000 with
+  | .ok (.trapped .divByZero (.some l)) =>
+    if l != loopLoc then
+      throw (IO.userError s!"loc test c: expected loopLoc {repr loopLoc}, got {repr l}")
+    IO.println "loc test c (loop retest uses loop-entry loc): ok"
+  | .ok r => throw (IO.userError s!"loc test c: expected divByZero, got {repr r}")
+  | .error e => throw (IO.userError s!"loc test c: init error {repr e}")
+
+-- d. noReturnValue: trap location is the caller's curLoc at the call site (callerLoc)
+private def runLocTestD : IO Unit := do
+  let callLoc : Loc := { file := .some "t.c", line := 10, col := .some 3 }
+  let voidFn : CFunc := { name := "voidFn", ret := .int, params := [], body := [.ret .none] }
+  let callerFn : CFunc := {
+    name := "caller", ret := .int, params := [],
+    body := [.codeLoc callLoc (.decl "x" .int (.some (.call "voidFn" []))),
+             .ret (.some (.var "x"))] }
+  let prog : CProgram := { file := "t.c", functions := [voidFn, callerFn] }
+  let vp ← IO.ofExcept (validate prog |>.mapError (fun le => s!"validate: {repr le.err}"))
+  match runProgram vp "caller" [] 1000 with
+  | .ok (.trapped (.noReturnValue "voidFn") (.some l)) =>
+    if l != callLoc then
+      throw (IO.userError s!"loc test d: expected callLoc {repr callLoc}, got {repr l}")
+    IO.println "loc test d (noReturnValue uses callerLoc): ok"
+  | .ok r => throw (IO.userError s!"loc test d: expected noReturnValue trap, got {repr r}")
+  | .error e => throw (IO.userError s!"loc test d: init error {repr e}")
+
+-- e. invariance: stripping codeLoc nodes gives the same run outcome
+-- (codeLoc only affects location fields, not value or trap)
+private def runLocTestE : IO Unit := do
+  let testCases : List (String × String × List Arg) :=
+    [("abs_i", "abs_i", [.scalar (.int32 (-5))]),
+     ("max2",  "max2",  [.scalar (.int32 3), .scalar (.int32 5)]),
+     ("fact",  "fact",  [.scalar (.int32 5)])]
+  for (name, fn, args) in testCases do
+    let prog ← parseGolden name
+    let r1 ← match validate prog with
+      | .ok vp  => match runProgram vp fn args 100000 with
+                   | .ok r   => pure r
+                   | .error e => throw (IO.userError s!"loc test e: init error {repr e}")
+      | .error le => throw (IO.userError s!"loc test e: validate error {repr le.err}")
+    let progStripped := stripLocsProgram prog
+    let r2 ← match validate progStripped with
+      | .ok vp  => match runProgram vp fn args 100000 with
+                   | .ok r   => pure r
+                   | .error e => throw (IO.userError s!"loc test e: stripped init error {repr e}")
+      | .error le => throw (IO.userError s!"loc test e: stripped validate error {repr le.err}")
+    if !runResultEqIgnoreLoc r1 r2 then
+      throw (IO.userError s!"loc test e: invariance failed for {name}: {repr r1} vs {repr r2}")
+    IO.println s!"loc test e (invariance): {name} ok"
+  IO.println "loc test e (invariance): all ok"
+
+-- helper to read a location fixture JSON
+private def readLocFixture (name : String) : IO CProgram := do
+  let text ← IO.FS.readFile s!"tests/locations/{name}.json"
+  ofExcept (Lean.Json.parse text >>= Lean.fromJson?)
+
+-- fixture a: div_zero — divByZero in an assignment statement; trap at that statement's line
+private def runLocFixtureA : IO Unit := do
+  let prog ← readLocFixture "div_zero"
+  let elaborated := elabProg prog
+  let vp ← IO.ofExcept (validate elaborated |>.mapError (fun le => s!"fixture a validate: {repr le.err}"))
+  match runProgram vp "f" [.scalar (.int32 0)] 1000 with
+  | .ok (.trapped .divByZero (.some l)) =>
+    if l.line != 3 then
+      throw (IO.userError s!"fixture a: expected line 3, got {l.line}")
+    IO.println "fixture a (div_zero: divByZero at line 3): ok"
+  | .ok r => throw (IO.userError s!"fixture a: expected divByZero, got {repr r}")
+  | .error e => throw (IO.userError s!"fixture a: init error {repr e}")
+
+-- fixture b: loop_retest — divByZero on re-test after body; trap uses loop-entry loc
+private def runLocFixtureB : IO Unit := do
+  let prog ← readLocFixture "loop_retest"
+  let elaborated := elabProg prog
+  let vp ← IO.ofExcept (validate elaborated |>.mapError (fun le => s!"fixture b validate: {repr le.err}"))
+  match runProgram vp "f" [.scalar (.int32 1)] 1000 with
+  | .ok (.trapped .divByZero (.some l)) =>
+    if l.line != 2 then
+      throw (IO.userError s!"fixture b: expected loop line 2, got {l.line}")
+    IO.println "fixture b (loop_retest: divByZero at loop line 2): ok"
+  | .ok r => throw (IO.userError s!"fixture b: expected divByZero, got {repr r}")
+  | .error e => throw (IO.userError s!"fixture b: init error {repr e}")
+
+-- fixture c: no_return — noReturnValue trap at the call site's line
+private def runLocFixtureC : IO Unit := do
+  let prog ← readLocFixture "no_return"
+  let elaborated := elabProg prog
+  let vp ← IO.ofExcept (validate elaborated |>.mapError (fun le => s!"fixture c validate: {repr le.err}"))
+  match runProgram vp "caller" [] 1000 with
+  | .ok (.trapped (.noReturnValue "voidFn") (.some l)) =>
+    if l.line != 3 then
+      throw (IO.userError s!"fixture c: expected line 3, got {l.line}")
+    IO.println "fixture c (no_return: noReturnValue at line 3): ok"
+  | .ok r => throw (IO.userError s!"fixture c: expected noReturnValue, got {repr r}")
+  | .error e => throw (IO.userError s!"fixture c: init error {repr e}")
+
+-- fixture d: temp_trap — trap in elaborator-created temp uses the surface statement's line
+private def runLocFixtureD : IO Unit := do
+  let prog ← readLocFixture "temp_trap"
+  let elaborated := elabProg prog
+  let vp ← IO.ofExcept (validate elaborated |>.mapError (fun le => s!"fixture d validate: {repr le.err}"))
+  match runProgram vp "g" [.scalar (.int32 1), .scalar (.int32 0)] 1000 with
+  | .ok (.trapped .divByZero (.some l)) =>
+    if l.line != 4 then
+      throw (IO.userError s!"fixture d: expected line 4, got {l.line}")
+    IO.println "fixture d (temp_trap: divByZero at surface stmt line 4): ok"
+  | .ok r => throw (IO.userError s!"fixture d: expected divByZero, got {repr r}")
+  | .error e => throw (IO.userError s!"fixture d: init error {repr e}")
+
+-- fixture e: unbound — validation error at the statement's line
+private def runLocFixtureE : IO Unit := do
+  let prog ← readLocFixture "unbound"
+  match validate prog with
+  | .error le =>
+    match le.err with
+    | .UnboundVar "x" "f" =>
+      match le.loc with
+      | .some l =>
+        if l.line != 2 then
+          throw (IO.userError s!"fixture e: expected line 2, got {l.line}")
+        IO.println "fixture e (unbound: UnboundVar x at line 2): ok"
+      | .none => throw (IO.userError "fixture e: expected loc, got none")
+    | e => throw (IO.userError s!"fixture e: expected UnboundVar x f, got {repr e}")
+  | .ok _ => throw (IO.userError "fixture e: expected validation error, got ok")
+
+-- fixture f: fallthrough — elabCheck rejection names the switch's line
+private def runLocFixtureF : IO Unit := do
+  let prog ← readLocFixture "fallthrough"
+  let _ ← IO.ofExcept (validate prog |>.mapError (fun le => s!"fixture f validate: {repr le.err}"))
+  match elabCheck prog with
+  | .error e =>
+    if !e.contains ":3:" then
+      throw (IO.userError s!"fixture f: expected ':3:' in elabCheck error, got: {e}")
+    IO.println "fixture f (fallthrough: elabCheck rejects switch at line 3): ok"
+  | .ok _ => throw (IO.userError "fixture f: elabCheck should reject fall-through switch")
+
+-- fixture g: for_step_trap — divByZero in the for-step expression; trap at step's line,
+-- not the body's last statement's line.  d=0 causes 10/d to trap on the first step.
+private def runLocFixtureG : IO Unit := do
+  let prog ← readLocFixture "for_step_trap"
+  let elaborated := elabProg prog
+  let vp ← IO.ofExcept (validate elaborated |>.mapError (fun le => s!"fixture g validate: {repr le.err}"))
+  match runProgram vp "f" [.scalar (.int32 3), .scalar (.int32 0)] 1000 with
+  | .ok (.trapped .divByZero (.some l)) =>
+    if l.line != 4 then
+      throw (IO.userError s!"fixture g: expected step line 4, got {l.line}")
+    if l.line == 5 then
+      throw (IO.userError "fixture g: trap incorrectly attributed to body (line 5)")
+    IO.println "fixture g (for_step_trap: divByZero at step line 4): ok"
+  | .ok r => throw (IO.userError s!"fixture g: expected divByZero, got {repr r}")
+  | .error e => throw (IO.userError s!"fixture g: init error {repr e}")
+
+-- invariance: coreNF, validate outcome, elabCheck acceptance, and run result are
+-- identical for each corpus program and for stripLocs of it
+private def runLocInvariance : IO Unit := do
+  let testInputs : List (String × String × List Arg) := [
+    ("abs_i",      "abs_i",      [.scalar (.int32 5)]),
+    ("clamp01",    "clamp01",    [.scalar (.int32 2)]),
+    ("max2",       "max2",       [.scalar (.int32 3), .scalar (.int32 5)]),
+    ("fact",       "fact",       [.scalar (.int32 5)]),
+    ("gcd",        "gcd",        [.scalar (.int32 12), .scalar (.int32 8)]),
+    ("min3",       "min3",       [.scalar (.int32 3), .scalar (.int32 1), .scalar (.int32 2)]),
+    ("weekday",    "weekday",    [.scalar (.int32 3)]),
+    ("sum_array",  "sum_array",  [.array #[.int32 1, .int32 2, .int32 3], .scalar (.int32 3)]),
+    ("bin_search", "bin_search", [.array #[.int32 0], .scalar (.int32 1), .scalar (.int32 0)]),
+    ("accumulate", "accumulate", [.array #[.int32 1, .int32 2, .int32 3], .scalar (.int32 3)]),
+    ("pow2sum",    "pow2sum",    [.scalar (.int32 5)])]
+  for (name, fn, args) in testInputs do
+    let prog ← parseGolden name
+    let stripped := stripLocsProgram prog
+    if coreNF prog != coreNF stripped then
+      throw (IO.userError s!"invariance {name}: coreNF differs")
+    let valOk := (validate prog).isOk
+    let valOkS := (validate stripped).isOk
+    if valOk != valOkS then
+      throw (IO.userError s!"invariance {name}: validate outcome differs: {valOk} vs {valOkS}")
+    let elabOk := (elabCheck prog).isOk
+    let elabOkS := (elabCheck stripped).isOk
+    if elabOk != elabOkS then
+      throw (IO.userError s!"invariance {name}: elabCheck outcome differs: {elabOk} vs {elabOkS}")
+    let vp1 ← IO.ofExcept (validate (elabProg prog) |>.mapError (fun le => s!"invariance {name}: {repr le.err}"))
+    let vp2 ← IO.ofExcept (validate (elabProg stripped) |>.mapError (fun le => s!"invariance {name} stripped: {repr le.err}"))
+    match runProgram vp1 fn args 100000, runProgram vp2 fn args 100000 with
+    | .ok r1, .ok r2 =>
+      if !runResultEqIgnoreLoc r1 r2 then
+        throw (IO.userError s!"invariance {name}: run result differs: {repr r1} vs {repr r2}")
+    | .error e, _ => throw (IO.userError s!"invariance {name}: init error: {repr e}")
+    | _, .error e => throw (IO.userError s!"invariance {name} stripped: init error: {repr e}")
+    IO.println s!"invariance: {name} ok"
+  IO.println "invariance: all 11 programs identical with/without locs"
+
+-- coverage check.  strict=true (while bodies, function bodies): every statement
+-- must be a codeLoc, a switch-chain/dowhile continuation ite, or a dowhile brk.
+-- strict=false (ite branches): also allows naked assigns/decls from ternary and
+-- complex-expression elaboration.
+-- for-init and for-step now carry their own locs and appear as codeLoc-wrapped
+-- statements in while bodies; naked assign/decl in a while body means a missing loc.
+private partial def covOk (strict : Bool) (stmts : List CStmt) : Bool :=
+  stmts.all fun s => match s with
+    | .codeLoc _ inner =>
+      match inner with
+      | .whl _ body => covOk true body
+      | .ite _ thn els =>
+        covOk false thn && (match els with | .none => true | .some ls => covOk false ls)
+      | _ => true
+    | .ite _ thn els =>   -- switch-chain continuation ite / dowhile test
+      covOk false thn && (match els with | .none => true | .some ls => covOk false ls)
+    | .brk => true        -- dowhile-generated break inside test ite
+    | .decl _ _ _ | .assign _ _ _ | .ret _ | .exprstmt _ => !strict
+    | _ => false
+
+-- coverage: in every elaborated corpus program, every statement in function bodies
+-- is codeLoc-wrapped or is a switch-chain continuation ite in an else branch
+private def runLocCoverage : IO Unit := do
+  let names : List String :=
+    ["abs_i", "accumulate", "bin_search", "clamp01", "fact",
+     "gcd", "max2", "min3", "pow2sum", "sum_array", "weekday"]
+  for name in names do
+    let prog ← parseGolden name
+    let elaborated := elabProg prog
+    for f in elaborated.functions do
+      if !covOk true f.body then
+        throw (IO.userError s!"coverage {name}: function {f.name} has uncovered statement")
+    IO.println s!"coverage: {name} ok"
+  IO.println "coverage: all 11 programs satisfy codeLoc coverage"
+
+-- f. coverage: every corpus program has codeLoc nodes (goldens emit loc fields)
+private def runLocTestF : IO Unit := do
+  let names : List String :=
+    ["abs_i", "accumulate", "bin_search", "clamp01", "fact",
+     "gcd", "max2", "min3", "pow2sum", "sum_array", "weekday"]
+  for name in names do
+    let prog ← parseGolden name
+    let hasLoc := prog.functions.any fun f =>
+      f.body.any (anyInStmt (fun | .codeLoc _ _ => true | _ => false))
+    if !hasLoc then
+      throw (IO.userError s!"loc test f: {name} has no codeLoc nodes")
+    IO.println s!"loc test f (coverage): {name} has codeLoc ok"
+  IO.println "loc test f (coverage invariant): all 11 programs have codeLoc nodes"
+
 def main : IO Unit := do
   let names : List String :=
     ["abs_i", "accumulate", "bin_search", "clamp01", "fact",
      "gcd", "max2", "min3", "pow2sum", "sum_array", "weekday"]
 
-  -- structural round-trip: deserialize(serialize(v0)) == v0 via derived BEq
+  -- structural round-trip: toJson strips codeLoc nodes; compare stripLocsProgram v0 == v1
   for name in names do
     let text ← IO.FS.readFile s!"tests/golden/{name}.json"
     let j    ← ofExcept (Lean.Json.parse text)
     let v0 : CProgram ← ofExcept (Lean.fromJson? j)
     let v1 : CProgram ← ofExcept (Lean.fromJson? (Lean.toJson v0))
-    if !(v0 == v1) then
+    if !(stripLocsProgram v0 == v1) then
       IO.eprintln s!"{name}: structural round-trip FAILED"
       IO.Process.exit 1
     IO.println s!"{name}: round-trip ok"
@@ -1054,7 +1365,7 @@ def main : IO Unit := do
     let prog ← parseGolden name
     match validate prog with
     | .ok _ => IO.println s!"{name}: validates ok"
-    | .error e => throw (IO.userError s!"{name}: validate failed: {repr e}")
+    | .error le => throw (IO.userError s!"{name}: validate failed: {repr le.err}")
 
   -- negative validate: unbound variable
   let ubProg : CProgram := {
@@ -1062,9 +1373,9 @@ def main : IO Unit := do
       name := "f", ret := .int, params := [],
       body := [.ret (.some (.var "x"))] }] }
   match validate ubProg with
-  | .error (.UnboundVar _ _) => IO.println "neg unbound-var: ok"
-  | .ok _   => throw (IO.userError "neg unbound-var: expected error, got ok")
-  | .error e => throw (IO.userError s!"neg unbound-var: wrong error: {repr e}")
+  | .error { err := .UnboundVar _ _, .. } => IO.println "neg unbound-var: ok"
+  | .ok _    => throw (IO.userError "neg unbound-var: expected error, got ok")
+  | .error le => throw (IO.userError s!"neg unbound-var: wrong error: {repr le.err}")
 
   -- negative validate: call to unknown function
   let ukProg : CProgram := {
@@ -1072,9 +1383,9 @@ def main : IO Unit := do
       name := "f", ret := .int, params := [],
       body := [.ret (.some (.call "g" []))] }] }
   match validate ukProg with
-  | .error (.UnknownFunction _ _) => IO.println "neg unknown-fn: ok"
+  | .error { err := .UnknownFunction _ _, .. } => IO.println "neg unknown-fn: ok"
   | .ok _    => throw (IO.userError "neg unknown-fn: expected error, got ok")
-  | .error e => throw (IO.userError s!"neg unknown-fn: wrong error: {repr e}")
+  | .error le => throw (IO.userError s!"neg unknown-fn: wrong error: {repr le.err}")
 
   -- negative validate: arity mismatch (g takes 1 param, called with 0)
   let arProg : CProgram := {
@@ -1084,9 +1395,9 @@ def main : IO Unit := do
       { name := "f", ret := .int, params := [],
         body := [.ret (.some (.call "g" []))] }] }
   match validate arProg with
-  | .error (.ArityMismatch _ _ _) => IO.println "neg arity-mismatch: ok"
+  | .error { err := .ArityMismatch _ _ _, .. } => IO.println "neg arity-mismatch: ok"
   | .ok _    => throw (IO.userError "neg arity-mismatch: expected error, got ok")
-  | .error e => throw (IO.userError s!"neg arity-mismatch: wrong error: {repr e}")
+  | .error le => throw (IO.userError s!"neg arity-mismatch: wrong error: {repr le.err}")
 
   -- negative validate: duplicate function name
   let dupProg : CProgram := {
@@ -1094,9 +1405,9 @@ def main : IO Unit := do
       { name := "f", ret := .int, params := [], body := [.ret (.some (.intlit 0))] },
       { name := "f", ret := .int, params := [], body := [.ret (.some (.intlit 1))] }] }
   match validate dupProg with
-  | .error (.DuplicateFunction _) => IO.println "neg dup-fn: ok"
+  | .error { err := .DuplicateFunction _, .. } => IO.println "neg dup-fn: ok"
   | .ok _    => throw (IO.userError "neg dup-fn: expected error, got ok")
-  | .error e => throw (IO.userError s!"neg dup-fn: wrong error: {repr e}")
+  | .error le => throw (IO.userError s!"neg dup-fn: wrong error: {repr le.err}")
 
   -- negative validate: brk outside any loop context
   let brkOutProg : CProgram := {
@@ -1104,14 +1415,14 @@ def main : IO Unit := do
       name := "f", ret := .int, params := [],
       body := [.brk, .ret (.some (.intlit 0))] }] }
   match validate brkOutProg with
-  | .error (.BreakOutsideLoop _) => IO.println "neg brk-outside-loop: ok"
+  | .error { err := .BreakOutsideLoop _, .. } => IO.println "neg brk-outside-loop: ok"
   | .ok _    => throw (IO.userError "neg brk-outside-loop: expected error, got ok")
-  | .error e => throw (IO.userError s!"neg brk-outside-loop: wrong error: {repr e}")
+  | .error le => throw (IO.userError s!"neg brk-outside-loop: wrong error: {repr le.err}")
 
   -- initConfig: max2 with x=3, y=5 yields correct Config
   let max2Prog ← parseGolden "max2"
   match validate max2Prog with
-  | .error e => throw (IO.userError s!"initConfig: validate max2 failed: {repr e}")
+  | .error le => throw (IO.userError s!"initConfig: validate max2 failed: {repr le.err}")
   | .ok vp =>
     match initConfig vp "max2" [.scalar (.int32 3), .scalar (.int32 5)] with
     | .error e => throw (IO.userError s!"initConfig: init failed: {repr e}")
@@ -1642,7 +1953,7 @@ def main : IO Unit := do
     let elaborated := elabProg src
     match validate elaborated with
     | .ok _  => IO.println s!"validate elab {name}: ok"
-    | .error e => throw (IO.userError s!"validate elab {name}: {repr e}")
+    | .error le => throw (IO.userError s!"validate elab {name}: {repr le.err}")
   IO.println "validate elab: all eleven elaborated programs well-formed ok"
 
   -- ── Guarantee 3: no shadowing ─────────────────────────────────────────
@@ -1653,9 +1964,9 @@ def main : IO Unit := do
       name := "f", ret := .int, params := [],
       body := [.decl "x" .int .none, .decl "x" .int .none, .ret (.some (.intlit 0))] }] }
   match validate redecl1Prog with
-  | .error (.Redeclaration "x" "f") => IO.println "neg redeclaration body: ok"
+  | .error { err := .Redeclaration "x" "f", .. } => IO.println "neg redeclaration body: ok"
   | .ok _    => throw (IO.userError "neg redeclaration body: expected Redeclaration, got ok")
-  | .error e => throw (IO.userError s!"neg redeclaration body: wrong error: {repr e}")
+  | .error le => throw (IO.userError s!"neg redeclaration body: wrong error: {repr le.err}")
 
   -- redeclaration: parameter x redeclared in the body
   let redecl2Prog : CProgram := {
@@ -1663,9 +1974,9 @@ def main : IO Unit := do
       name := "f", ret := .int, params := [⟨"x", .int⟩],
       body := [.decl "x" .int .none, .ret (.some (.var "x"))] }] }
   match validate redecl2Prog with
-  | .error (.Redeclaration "x" "f") => IO.println "neg redeclaration param: ok"
+  | .error { err := .Redeclaration "x" "f", .. } => IO.println "neg redeclaration param: ok"
   | .ok _    => throw (IO.userError "neg redeclaration param: expected Redeclaration, got ok")
-  | .error e => throw (IO.userError s!"neg redeclaration param: wrong error: {repr e}")
+  | .error le => throw (IO.userError s!"neg redeclaration param: wrong error: {repr le.err}")
 
   -- ── Guarantee 4: no duplicate array arguments ────────────────────────────
 
@@ -1680,9 +1991,9 @@ def main : IO Unit := do
     body := [.exprstmt (.call "g" [.var "a", .var "a"]), .ret (.some (.intlit 0))] }
   let dupArrProg : CProgram := { file := "t.c", functions := [dupArrCallee, dupArrCaller] }
   match validate dupArrProg with
-  | .error (.DuplicateArrayArg _ "a") => IO.println "neg dup-array-arg: ok"
+  | .error { err := .DuplicateArrayArg _ "a", .. } => IO.println "neg dup-array-arg: ok"
   | .ok _    => throw (IO.userError "neg dup-array-arg: expected error, got ok")
-  | .error e => throw (IO.userError s!"neg dup-array-arg: wrong error: {repr e}")
+  | .error le => throw (IO.userError s!"neg dup-array-arg: wrong error: {repr le.err}")
 
   -- positive: f(a, b) with distinct array vars → validates ok
   let distArrCaller : CFunc := {
@@ -1692,7 +2003,7 @@ def main : IO Unit := do
   let distArrProg : CProgram := { file := "t.c", functions := [dupArrCallee, distArrCaller] }
   match validate distArrProg with
   | .ok _    => IO.println "pos distinct-array-args: ok"
-  | .error e => throw (IO.userError s!"pos distinct-array-args: expected ok, got {repr e}")
+  | .error le => throw (IO.userError s!"pos distinct-array-args: expected ok, got {repr le.err}")
 
   -- ── evalExpr: unit tests and differential arithmetic test ────────────────
   runEvalUnitTests
@@ -1712,6 +2023,29 @@ def main : IO Unit := do
 
   -- ── call-family: return, isolation, noReturnValue, unknownFunction ─────────
   runCallTests
+
+  -- ── source location tests (a–f) ─────────────────────────────────────────
+  runLocTestA
+  runLocTestB
+  runLocTestC
+  runLocTestD
+  runLocTestE
+  runLocTestF
+
+  -- ── location fixture tests (a–f via JSON) ────────────────────────────────
+  runLocFixtureA
+  runLocFixtureB
+  runLocFixtureC
+  runLocFixtureD
+  runLocFixtureE
+  runLocFixtureF
+  runLocFixtureG
+
+  -- ── location invariance: locs don't affect coreNF/validate/elabCheck/run ─
+  runLocInvariance
+
+  -- ── coverage: elaborated programs have codeLoc-wrapped statements ─────────
+  runLocCoverage
 
   -- ── lean differential gate ───────────────────────────────────────────────
   let diffOut ← IO.Process.output { cmd := "bash", args := #["scripts/lean_diff.sh"] }

@@ -1,0 +1,79 @@
+{
+  "file": "loop_retest.c",
+  "functions": [
+    {
+      "body": [
+        {
+          "body": [
+            {
+              "kind": "assign",
+              "lhs": {
+                "kind": "var",
+                "name": "x"
+              },
+              "loc": {
+                "col": 9,
+                "line": 3
+              },
+              "op": "=",
+              "rhs": {
+                "kind": "binop",
+                "l": {
+                  "kind": "var",
+                  "name": "x"
+                },
+                "op": "-",
+                "r": {
+                  "kind": "intlit",
+                  "value": 1
+                }
+              }
+            }
+          ],
+          "cond": {
+            "kind": "binop",
+            "l": {
+              "kind": "intlit",
+              "value": 1
+            },
+            "op": "/",
+            "r": {
+              "kind": "var",
+              "name": "x"
+            }
+          },
+          "kind": "while",
+          "loc": {
+            "col": 5,
+            "line": 2
+          }
+        },
+        {
+          "kind": "return",
+          "loc": {
+            "col": 5,
+            "line": 5
+          },
+          "value": {
+            "kind": "intlit",
+            "value": 0
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 1
+      },
+      "name": "f",
+      "params": [
+        {
+          "name": "x",
+          "type": "int"
+        }
+      ],
+      "ret": "int"
+    }
+  ],
+  "schema_version": 2
+}

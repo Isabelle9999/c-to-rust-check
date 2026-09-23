@@ -33,6 +33,14 @@ inductive CaseLabel where
   | dflt
   deriving Repr, BEq
 
+-- source location in GNU error-message format (file:line:col)
+-- file = none means the program's own file; col = none when unknown
+structure Loc where
+  file : Option String
+  line : Nat
+  col  : Option Nat
+  deriving Repr, BEq
+
 mutual
 
 inductive CStmt where
@@ -48,6 +56,8 @@ inductive CStmt where
   | brk
   | ret      (value : Option CExpr)
   | exprstmt (expr : CExpr)
+  -- source location wrapper; invariant: never directly wraps codeLoc
+  | codeLoc  (loc : Loc) (s : CStmt)
 
 -- single case shape: label (explicit or default) + body; mirrors frontend "vals" field
 inductive CCase where
@@ -63,12 +73,36 @@ structure CFunc where
   ret    : CType
   params : List Param
   body   : List CStmt
+  loc    : Option Loc := none
   deriving Repr, BEq
 
 structure CProgram where
   file      : String
   functions : List CFunc
   deriving Repr, BEq
+
+-- strip outermost codeLoc wrapper; identity on non-codeLoc statements
+def unLoc : CStmt → CStmt
+  | .codeLoc _ s => s
+  | s            => s
+
+-- strip codeLoc everywhere in the statement tree (used in tests only, not in proofs)
+mutual
+  partial def stripLocs : CStmt → CStmt
+    | .codeLoc _ s   => stripLocs s
+    | .ite c thn els =>
+        .ite c (thn.map stripLocs)
+               (els.map (List.map stripLocs))
+    | .whl c body    => .whl c (body.map stripLocs)
+    | .dowhile c b   => .dowhile c (b.map stripLocs)
+    | .for_ i c st b =>
+        .for_ (i.map stripLocs) c (st.map stripLocs) (b.map stripLocs)
+    | .switch e cs   => .switch e (cs.map stripLocsCase)
+    | s              => s
+
+  partial def stripLocsCase : CCase → CCase
+    | .mk l body => .mk l (body.map stripLocs)
+end
 
 -- construction sanity: max2 program
 private def max2Ast : CProgram := {
@@ -97,3 +131,7 @@ private def switchEx : CStmt :=
 #guard (match switchEx with
         | .switch _ [_, .mk .dflt _] => true
         | _ => false)
+
+-- unLoc sanity
+#guard (unLoc (.codeLoc ⟨none, 1, none⟩ .brk) == .brk)
+#guard (unLoc .brk == .brk)

@@ -5,21 +5,37 @@
       "body": [
         {
           "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 3
+          },
           "name": "lo",
           "type": "int"
         },
         {
           "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 4
+          },
           "name": "hi",
           "type": "int"
         },
         {
           "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 5
+          },
           "name": "mid",
           "type": "int"
         },
         {
           "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 6
+          },
           "name": "found",
           "type": "int"
         },
@@ -28,6 +44,10 @@
           "lhs": {
             "kind": "var",
             "name": "hi"
+          },
+          "loc": {
+            "col": 5,
+            "line": 7
           },
           "op": "=",
           "rhs": {
@@ -49,6 +69,10 @@
             "kind": "var",
             "name": "mid"
           },
+          "loc": {
+            "col": 5,
+            "line": 8
+          },
           "op": "=",
           "rhs": {
             "kind": "intlit",
@@ -60,6 +84,10 @@
           "lhs": {
             "kind": "var",
             "name": "found"
+          },
+          "loc": {
+            "col": 5,
+            "line": 9
           },
           "op": "=",
           "rhs": {
@@ -74,6 +102,10 @@
               "lhs": {
                 "kind": "var",
                 "name": "mid"
+              },
+              "loc": {
+                "col": 9,
+                "line": 11
               },
               "op": "=",
               "rhs": {
@@ -153,6 +185,10 @@
                         "kind": "var",
                         "name": "hi"
                       },
+                      "loc": {
+                        "col": 13,
+                        "line": 17
+                      },
                       "op": "=",
                       "rhs": {
                         "kind": "binop",
@@ -169,12 +205,20 @@
                     }
                   ],
                   "kind": "if",
+                  "loc": {
+                    "col": 16,
+                    "line": 14
+                  },
                   "then": [
                     {
                       "kind": "assign",
                       "lhs": {
                         "kind": "var",
                         "name": "lo"
+                      },
+                      "loc": {
+                        "col": 13,
+                        "line": 15
                       },
                       "op": "=",
                       "rhs": {
@@ -194,12 +238,20 @@
                 }
               ],
               "kind": "if",
+              "loc": {
+                "col": 9,
+                "line": 12
+              },
               "then": [
                 {
                   "kind": "assign",
                   "lhs": {
                     "kind": "var",
                     "name": "found"
+                  },
+                  "loc": {
+                    "col": 13,
+                    "line": 13
                   },
                   "op": "=",
                   "rhs": {
@@ -240,16 +292,28 @@
               "kind": "var",
               "name": "lo"
             },
+            "loc": {
+              "col": 10,
+              "line": 10
+            },
             "op": "=",
             "rhs": {
               "kind": "intlit",
               "value": 0
             }
           },
-          "kind": "for"
+          "kind": "for",
+          "loc": {
+            "col": 5,
+            "line": 10
+          }
         },
         {
           "kind": "return",
+          "loc": {
+            "col": 5,
+            "line": 20
+          },
           "value": {
             "cond": {
               "kind": "var",
@@ -272,6 +336,10 @@
         }
       ],
       "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 2
+      },
       "name": "bin_search",
       "params": [
         {
@@ -291,5 +359,6 @@
       ],
       "ret": "int"
     }
-  ]
+  ],
+  "schema_version": 2
 }

@@ -5,11 +5,19 @@
       "body": [
         {
           "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 3
+          },
           "name": "t",
           "type": "int"
         },
         {
           "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 4
+          },
           "name": "r",
           "type": "int"
         },
@@ -18,6 +26,10 @@
           "lhs": {
             "kind": "var",
             "name": "r"
+          },
+          "loc": {
+            "col": 5,
+            "line": 5
           },
           "op": "=",
           "rhs": {
@@ -99,6 +111,10 @@
         },
         {
           "kind": "return",
+          "loc": {
+            "col": 5,
+            "line": 6
+          },
           "value": {
             "kind": "var",
             "name": "r"
@@ -106,6 +122,10 @@
         }
       ],
       "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 2
+      },
       "name": "min3",
       "params": [
         {
@@ -123,5 +143,6 @@
       ],
       "ret": "int"
     }
-  ]
+  ],
+  "schema_version": 2
 }
