@@ -132,10 +132,7 @@ private def locToString (l : Loc) : String :=
 -- traps and out-of-fuel include location when available (GNU format: file:line:col: ...)
 def renderResult (r : RunResult) : String :=
   match r with
-  | .done (.some (.int32  v)) => s!"{v.toInt}"
-  | .done (.some (.int64  v)) => s!"{v.toInt}"
-  | .done (.some (.uint32 v)) => s!"{v.toNat}"
-  | .done (.some (.int8   v)) => s!"{v.toInt}"
+  | .done (.some (.int _ v)) => toString v
   | .done .none               => "DONE_VOID"
   | .trapped t loc            =>
     let locPfx := match loc with | .none => "" | .some l => locToString l ++ ": "

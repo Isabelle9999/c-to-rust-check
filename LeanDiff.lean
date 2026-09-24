@@ -15,10 +15,10 @@ private def parseDecInt (s : String) : Option Int :=
 private def parseValue (ty : CType) (tok : String) : Option Value := do
   let i ← parseDecInt tok
   match ty with
-  | .int   => some (.int32  (Int32.ofInt i))
-  | .long  => some (.int64  (Int64.ofInt i))
-  | .uint  => some (.uint32 (UInt32.ofNat i.toNat))
-  | .char  => some (.int8   (Int8.ofInt i))
+  | .int   => some (mkVal ⟨true,  .int_⟩  i)
+  | .long  => some (mkVal ⟨true,  .long_⟩ i)
+  | .uint  => some (mkVal ⟨false, .int_⟩  i)
+  | .char  => some (mkVal ⟨true,  .char_⟩ i)
   | _      => none
 
 -- parse whitespace-separated tokens into Args walking the parameter list.
@@ -42,7 +42,7 @@ where
           let elemToks := restToks.take n
           let restToks' := restToks.drop n
           let vs ← elemToks.mapM (fun t => do
-            let i ← parseDecInt t; some (.int32 (Int32.ofInt i)))
+            let i ← parseDecInt t; some (mkVal ⟨true, .int_⟩ i))
           let arrArg : Arg := .array vs.toArray
           let lenArg : Arg := .scalar (← parseValue lenP.ty (toString L))
           let rest ← go restP restToks'
