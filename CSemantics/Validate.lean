@@ -42,12 +42,13 @@ structure ValidatedProgram where
 -- surface exprs rejected: assign, incdec, ternary, comma
 -- surface stmts rejected: dowhile, for_, switch
 private def coreNFExpr : CExpr → Bool
-  | .intlit _    => true
-  | .var _       => true
-  | .binop _ l r => coreNFExpr l && coreNFExpr r
-  | .unop _ e    => coreNFExpr e
-  | .index b i   => coreNFExpr b && coreNFExpr i
-  | .call _ _    => false
+  | .intlit _ _ _ => true
+  | .var _        => true
+  | .binop _ l r  => coreNFExpr l && coreNFExpr r
+  | .unop _ e     => coreNFExpr e
+  | .index b i    => coreNFExpr b && coreNFExpr i
+  | .cast _ e     => coreNFExpr e
+  | .call _ _      => false
   | .assign _ _ _  => false
   | .incdec _ _ _  => false
   | .ternary _ _ _ => false
@@ -117,7 +118,7 @@ decreasing_by
 private def checkExpr (funs : Std.HashMap String CFunc)
     (scope : List String) (fn : String) (curLoc : Option Loc) :
     CExpr → Except (Located ValidationError) Unit
-  | .intlit _ => .ok ()
+  | .intlit _ _ _ => .ok ()
   | .var n =>
     if scope.contains n then .ok () else .error ⟨curLoc, .UnboundVar n fn⟩
   | .binop _ l r =>
@@ -148,6 +149,7 @@ private def checkExpr (funs : Std.HashMap String CFunc)
         | .none     => args.attach.forM (fun ⟨a, _⟩ => checkExpr funs scope fn curLoc a)
   | .assign _ l r =>
     checkExpr funs scope fn curLoc l *> checkExpr funs scope fn curLoc r
+  | .cast _ e => checkExpr funs scope fn curLoc e
 termination_by e => sizeOf e
 
 -- curLoc: updated on entry to each codeLoc node

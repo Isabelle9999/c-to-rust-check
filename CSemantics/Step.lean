@@ -120,8 +120,8 @@ def step? (c : Config) : Option Next :=
                                      aliases   := al
                                      callerLoc := c.curLoc } :: c.calls })
             -- noncall = true for all; unreachable since noncall e = false iff e = .call
-            | .intlit _ | .var _ | .binop _ _ _ | .unop _ _ | .index _ _
-            | .assign _ _ _ | .incdec _ _ _ | .ternary _ _ _ | .comma _ _ => none
+            | .intlit _ _ _ | .var _ | .binop _ _ _ | .unop _ _ | .index _ _
+            | .assign _ _ _ | .incdec _ _ _ | .ternary _ _ _ | .comma _ _ | .cast _ _ => none
       | .assign op (.var x) e =>
           if op == "=" && noncall e then
             if !c.env.scalars.contains x then
@@ -155,8 +155,8 @@ def step? (c : Config) : Option Next :=
                                        aliases   := al
                                        callerLoc := c.curLoc } :: c.calls })
               -- noncall = true for all; unreachable since noncall e = false iff e = .call
-              | .intlit _ | .var _ | .binop _ _ _ | .unop _ _ | .index _ _
-              | .assign _ _ _ | .incdec _ _ _ | .ternary _ _ _ | .comma _ _ => none
+              | .intlit _ _ _ | .var _ | .binop _ _ _ | .unop _ _ | .index _ _
+              | .assign _ _ _ | .incdec _ _ _ | .ternary _ _ _ | .comma _ _ | .cast _ _ => none
           else none
       | .assign op (.index (.var a) i) e =>
           if op == "=" && noncall e then
@@ -205,8 +205,8 @@ def step? (c : Config) : Option Next :=
                                      aliases   := al
                                      callerLoc := c.curLoc } :: c.calls })
             -- noncall = true for all; unreachable since noncall e = false iff e = .call
-            | .intlit _ | .var _ | .binop _ _ _ | .unop _ _ | .index _ _
-            | .assign _ _ _ | .incdec _ _ _ | .ternary _ _ _ | .comma _ _ => none
+            | .intlit _ _ _ | .var _ | .binop _ _ _ | .unop _ _ | .index _ _
+            | .assign _ _ _ | .incdec _ _ _ | .ternary _ _ _ | .comma _ _ | .cast _ _ => none
       | .ite cond thn els =>
           match evalExpr c.env cond with
           | .error t => some (.halt (.trapped t))
@@ -604,7 +604,7 @@ theorem step?_sound : ∀ c n, step? c = some n → Step c n := by
                   exact Step.callDeclArgTrap hcont hfunc hargs
                 · rename_i sc ar al hargs; cases Option.some.inj h
                   exact Step.callDecl hcont hfunc hargs
-          | intlit _ | var _ | binop _ _ _ | unop _ _ | index _ _ | assign _ _ _ | incdec _ _ _ | ternary _ _ _ | comma _ _ =>
+          | intlit _ _ _ | var _ | binop _ _ _ | unop _ _ | index _ _ | assign _ _ _ | incdec _ _ _ | ternary _ _ _ | comma _ _ | cast _ _ =>
               simp [step?, hcont, noncall] at h
               split at h
               · rename_i t heval; cases Option.some.inj h
@@ -632,7 +632,7 @@ theorem step?_sound : ∀ c n, step? c = some n → Step c n := by
                       · rename_i sc ar al hargs; cases Option.some.inj h
                         exact Step.callAssign hcont hx hfunc hargs
               · simp [step?, hcont, noncall, hop] at h
-          | intlit _ | var _ | binop _ _ _ | unop _ _ | index _ _ | assign _ _ _ | incdec _ _ _ | ternary _ _ _ | comma _ _ =>
+          | intlit _ _ _ | var _ | binop _ _ _ | unop _ _ | index _ _ | assign _ _ _ | incdec _ _ _ | ternary _ _ _ | comma _ _ | cast _ _ =>
               by_cases hop : op = "="
               · subst hop
                 cases hx : c.env.scalars.contains x with
@@ -674,14 +674,14 @@ theorem step?_sound : ∀ c n, step? c = some n → Step c n := by
                   · rename_i v heval_e; cases Option.some.inj h
                     exact Step.assignArr hcont hnc harr heval_i hbounds heval_e
           · simp at h
-      | .assign _ (.intlit _) _ | .assign _ (.binop _ _ _) _ | .assign _ (.unop _ _) _
+      | .assign _ (.intlit _ _ _) _ | .assign _ (.binop _ _ _) _ | .assign _ (.unop _ _) _
       | .assign _ (.call _ _) _ | .assign _ (.assign _ _ _) _ | .assign _ (.incdec _ _ _) _
-      | .assign _ (.ternary _ _ _) _ | .assign _ (.comma _ _) _
-      | .assign _ (.index (.intlit _) _) _ | .assign _ (.index (.binop _ _ _) _) _
+      | .assign _ (.ternary _ _ _) _ | .assign _ (.comma _ _) _ | .assign _ (.cast _ _) _
+      | .assign _ (.index (.intlit _ _ _) _) _ | .assign _ (.index (.binop _ _ _) _) _
       | .assign _ (.index (.unop _ _) _) _ | .assign _ (.index (.index _ _) _) _
       | .assign _ (.index (.call _ _) _) _ | .assign _ (.index (.assign _ _ _) _) _
       | .assign _ (.index (.incdec _ _ _) _) _ | .assign _ (.index (.ternary _ _ _) _) _
-      | .assign _ (.index (.comma _ _) _) _ =>
+      | .assign _ (.index (.comma _ _) _) _ | .assign _ (.index (.cast _ _) _) _ =>
           simp only [step?, hcont] at h; simp at h
       | .exprstmt e =>
           cases e with
@@ -695,7 +695,7 @@ theorem step?_sound : ∀ c n, step? c = some n → Step c n := by
                   exact Step.callExprstmtArgTrap hcont hfunc hargs
                 · rename_i sc ar al hargs; cases Option.some.inj h
                   exact Step.callExprstmt hcont hfunc hargs
-          | intlit _ | var _ | binop _ _ _ | unop _ _ | index _ _ | assign _ _ _ | incdec _ _ _ | ternary _ _ _ | comma _ _ =>
+          | intlit _ _ _ | var _ | binop _ _ _ | unop _ _ | index _ _ | assign _ _ _ | incdec _ _ _ | ternary _ _ _ | comma _ _ | cast _ _ =>
               simp [step?, hcont, noncall] at h
               split at h
               · rename_i t heval; cases Option.some.inj h

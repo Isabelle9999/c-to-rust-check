@@ -4,6 +4,7 @@ import CSemantics.Elab
 import CSemantics.Eval
 import CSemantics.Step
 import CSemantics.Run
+import CSemantics.Render
 
 private def ofExcept {α : Type} : Except String α → IO α
   | .ok v    => pure v
@@ -321,7 +322,7 @@ private def excEq (a b : Except Trap Value) : Bool :=
 -- unit tests: hand-written edge cases for evalExpr
 private def runEvalUnitTests : IO Unit := do
   let emp : Env := { scalars := ∅, arrays := ∅ }
-  let i32 := fun (n : Int) => @id CExpr (.intlit n)
+  let i32 := fun (n : Int) => @id CExpr (.intlit n .dec "")
   let check (desc : String) (e : CExpr) (expected : Except Trap Value) : IO Unit := do
     let got := evalExpr emp e
     if !excEq got expected then
@@ -371,7 +372,7 @@ private def runEvalUnitTests : IO Unit := do
   -- -1 (int32) < 1 (uint32) = 0: int32 -1 is reinterpreted as uint32 UINT_MAX
   let envLtU : Env := {
     scalars := Std.HashMap.ofList [("u1", .some (vu32 1))], arrays := ∅ }
-  let gotLtU := evalExpr envLtU (.binop "<" (.intlit (-1)) (.var "u1"))
+  let gotLtU := evalExpr envLtU (.binop "<" (.intlit (-1) .dec "") (.var "u1"))
   if !excEq gotLtU (.ok (vi32 0)) then
     throw (IO.userError s!"eval unit: -1 < 1u: expected vi32 0 got {repr gotLtU}")
   -- int8(100) + int8(100) = 200, not -56: int8 promotes to int32 before arithmetic
@@ -438,7 +439,7 @@ private def runArithDiffTest : IO Unit := do
   for op in ops do
     for pair in allPairs do
       let (a, b) := pair
-      let e : CExpr := .binop op (.intlit a) (.intlit b)
+      let e : CExpr := .binop op (.intlit a .dec "") (.intlit b .dec "")
       match evalExpr emp e with
       | .error _ => trapCnt := trapCnt + 1
       | .ok v =>
@@ -861,7 +862,7 @@ private def runNamedCases : IO Unit := do
         throw (IO.userError s!"named: {desc}: got {repr t}, want {repr expected}")
     | .ok v => throw (IO.userError s!"named: {desc}: expected trap, got {repr v}")
   -- INT_MIN / -1 → divOverflow
-  assertTrap "INT_MIN/-1" (.binop "/" (.intlit (-2147483648)) (.intlit (-1))) .divOverflow
+  assertTrap "INT_MIN/-1" (.binop "/" (.intlit (-2147483648) .dec "") (.intlit (-1) .dec "")) .divOverflow
   -- LLONG_MIN / -1 → divOverflow (use llong variable so conv gives llong type)
   let envLL : Env := { scalars := Std.HashMap.ofList [("a", .some (vllong (-9223372036854775808))), ("b", .some (vi32 (-1)))], arrays := ∅ }
   match evalExpr envLL (.binop "/" (.var "a") (.var "b")) with
@@ -870,10 +871,10 @@ private def runNamedCases : IO Unit := do
   -- shift by exactly width traps
   let envI  : Env := { scalars := Std.HashMap.ofList [("x", .some (vi32 1))],    arrays := ∅ }
   let envLLL: Env := { scalars := Std.HashMap.ofList [("x", .some (vllong 1))],  arrays := ∅ }
-  match evalExpr envI   (.binop "<<" (.var "x") (.intlit 32)) with
+  match evalExpr envI   (.binop "<<" (.var "x") (.intlit 32 .dec "")) with
   | .error .shiftOverflow => pure ()
   | r => throw (IO.userError s!"named: int<<32: {repr r}")
-  match evalExpr envLLL (.binop "<<" (.var "x") (.intlit 64)) with
+  match evalExpr envLLL (.binop "<<" (.var "x") (.intlit 64 .dec "")) with
   | .error .shiftOverflow => pure ()
   | r => throw (IO.userError s!"named: llong<<64: {repr r}")
   -- Lean value assertions
@@ -1075,7 +1076,7 @@ private def runStepTests : IO Unit := do
 
   -- abs_i(-5): ite-true (-5 < 0), ret -(-5) = 5
   let absBody : List CStmt :=
-    [.ite (.binop "<" (.var "x") (.intlit 0))
+    [.ite (.binop "<" (.var "x") (.intlit 0 .dec ""))
           [.ret (.some (.unop "-" (.var "x")))]
           .none,
      .ret (.some (.var "x"))]
@@ -1090,11 +1091,11 @@ private def runStepTests : IO Unit := do
 
   -- clamp01(5): decl r, ite false (5 < 0), ite true (5 > 1), assign r=1, ret r=1
   let clamp01Body : List CStmt :=
-    [.decl "r" .int .none,
-     .ite (.binop "<" (.var "x") (.intlit 0))
-          [.assign "=" (.var "r") (.intlit 0)]
-          (.some [.ite (.binop ">" (.var "x") (.intlit 1))
-                       [.assign "=" (.var "r") (.intlit 1)]
+    [.decl "r" (.scalar ⟨true, .int_⟩ false) .none,
+     .ite (.binop "<" (.var "x") (.intlit 0 .dec ""))
+          [.assign "=" (.var "r") (.intlit 0 .dec "")]
+          (.some [.ite (.binop ">" (.var "x") (.intlit 1 .dec ""))
+                       [.assign "=" (.var "r") (.intlit 1 .dec "")]
                        (.some [.assign "=" (.var "r") (.var "x")])]),
      .ret (.some (.var "r"))]
   let clamp01Cfg5 : Config := { cont := .seq clamp01Body .stop, env := mkEnv [("x", vi32 5)], calls := [] }
@@ -1108,30 +1109,30 @@ private def runStepTests : IO Unit := do
 
   -- decl without init then read → trapped uninitRead
   let uninitBody : List CStmt :=
-    [.decl "y" .int .none, .ret (.some (.var "y"))]
+    [.decl "y" (.scalar ⟨true, .int_⟩ false) .none, .ret (.some (.var "y"))]
   let uninitCfg : Config := { cont := .seq uninitBody .stop, env := { scalars := ∅, arrays := ∅ }, calls := [] }
   check "uninit-read" (← runToHalt uninitCfg 10) (.trapped (.uninitRead "y"))
   IO.println "step test uninit-read: ok"
 
   -- assign to undeclared name → trapped unboundVar
   let unboundBody : List CStmt :=
-    [.assign "=" (.var "z") (.intlit 1)]
+    [.assign "=" (.var "z") (.intlit 1 .dec "")]
   let unboundCfg : Config := { cont := .seq unboundBody .stop, env := { scalars := ∅, arrays := ∅ }, calls := [] }
   check "unbound-var" (← runToHalt unboundCfg 10) (.trapped (.unboundVar "z"))
   IO.println "step test unbound-var: ok"
 
   -- division by zero in assign rhs → trapped divByZero
   let divzeroBody : List CStmt :=
-    [.decl "x" .int (.some (.intlit 0)),
-     .decl "r" .int .none,
-     .assign "=" (.var "r") (.binop "/" (.intlit 1) (.var "x"))]
+    [.decl "x" (.scalar ⟨true, .int_⟩ false) (.some (.intlit 0 .dec "")),
+     .decl "r" (.scalar ⟨true, .int_⟩ false) .none,
+     .assign "=" (.var "r") (.binop "/" (.intlit 1 .dec "") (.var "x"))]
   let divzeroCfg : Config := { cont := .seq divzeroBody .stop, env := { scalars := ∅, arrays := ∅ }, calls := [] }
   check "div-by-zero" (← runToHalt divzeroCfg 10) (.trapped .divByZero)
   IO.println "step test div-by-zero: ok"
 
   -- whl(1) with empty body runs forever: outOfFuel under small fuel (not stuck)
   let infloopCfg : Config := {
-    cont  := .seq [.whl (.intlit 1) []] .stop
+    cont  := .seq [.whl (.intlit 1 .dec "") []] .stop
     env   := { scalars := ∅, arrays := ∅ }
     calls := []
   }
@@ -1141,9 +1142,9 @@ private def runStepTests : IO Unit := do
 
   -- whl: count from 0 to 3; exits when i reaches 3, returns done(.int32 3)
   let whlCountBody : List CStmt := [
-    .decl "i" .int (.some (.intlit 0)),
-    .whl (.binop "<" (.var "i") (.intlit 3))
-         [.assign "=" (.var "i") (.binop "+" (.var "i") (.intlit 1))],
+    .decl "i" (.scalar ⟨true, .int_⟩ false) (.some (.intlit 0 .dec "")),
+    .whl (.binop "<" (.var "i") (.intlit 3 .dec ""))
+         [.assign "=" (.var "i") (.binop "+" (.var "i") (.intlit 1 .dec ""))],
     .ret (.some (.var "i"))
   ]
   let whlCountCfg : Config := {
@@ -1158,10 +1159,10 @@ private def runStepTests : IO Unit := do
   -- while(1) { if (x < 3) { x = x + 1; } else { brk; } }; starts x=0, exits with x=3
   let whlBrkCfg : Config := {
     cont := .seq [
-      .decl "x" .int (.some (.intlit 0)),
-      .whl (.intlit 1) [
-        .ite (.binop "<" (.var "x") (.intlit 3))
-             [.assign "=" (.var "x") (.binop "+" (.var "x") (.intlit 1))]
+      .decl "x" (.scalar ⟨true, .int_⟩ false) (.some (.intlit 0 .dec "")),
+      .whl (.intlit 1 .dec "") [
+        .ite (.binop "<" (.var "x") (.intlit 3 .dec ""))
+             [.assign "=" (.var "x") (.binop "+" (.var "x") (.intlit 1 .dec ""))]
              (.some [.brk])
       ],
       .ret (.some (.var "x"))
@@ -1176,9 +1177,9 @@ private def runStepTests : IO Unit := do
   -- while(1) { if (1) { brk } }; exits immediately, returns 0
   let brkInIteCfg : Config := {
     cont := .seq [
-      .decl "r" .int (.some (.intlit 0)),
-      .whl (.intlit 1) [
-        .ite (.intlit 1) [.brk] .none
+      .decl "r" (.scalar ⟨true, .int_⟩ false) (.some (.intlit 0 .dec "")),
+      .whl (.intlit 1 .dec "") [
+        .ite (.intlit 1 .dec "") [.brk] .none
       ],
       .ret (.some (.var "r"))
     ] .stop
@@ -1226,7 +1227,7 @@ private def runTrapTests : IO Unit := do
 
   -- 1. division by zero: 5 / x with x = 0 → .trapped .divByZero
   let divzeroBody : List CStmt :=
-    [.ret (.some (.binop "/" (.intlit 5) (.var "x")))]
+    [.ret (.some (.binop "/" (.intlit 5 .dec "") (.var "x")))]
   let divzeroCfg : Config := {
     cont  := .seq divzeroBody .stop
     env   := mkEnv [("x", vi32 0)]
@@ -1247,7 +1248,7 @@ private def runTrapTests : IO Unit := do
 
   -- 3. modulo by zero: 5 % x with x = 0 → .trapped .modByZero
   let modzeroBody : List CStmt :=
-    [.ret (.some (.binop "%" (.intlit 5) (.var "x")))]
+    [.ret (.some (.binop "%" (.intlit 5 .dec "") (.var "x")))]
   let modzeroCfg : Config := {
     cont  := .seq modzeroBody .stop
     env   := mkEnv [("x", vi32 0)]
@@ -1257,7 +1258,7 @@ private def runTrapTests : IO Unit := do
 
   -- 4. array read at index == len → .trapped (.indexOOB "a" 2 2)
   let arrReadOOBBody : List CStmt :=
-    [.ret (.some (.index (.var "a") (.intlit 2)))]
+    [.ret (.some (.index (.var "a") (.intlit 2 .dec "")))]
   let arrReadOOBCfg : Config := {
     cont   := .seq arrReadOOBBody .stop
     env    := { scalars := ∅, arrays := Std.HashMap.ofList [("a", #[vi32 10, vi32 20])] }
@@ -1268,7 +1269,7 @@ private def runTrapTests : IO Unit := do
 
   -- 5. array read at index == -1 → .trapped (.indexOOB "a" (-1) 2)
   let arrReadNegBody : List CStmt :=
-    [.ret (.some (.index (.var "a") (.intlit (-1))))]
+    [.ret (.some (.index (.var "a") (.intlit (-1) .dec "")))]
   let arrReadNegCfg : Config := {
     cont   := .seq arrReadNegBody .stop
     env    := { scalars := ∅, arrays := Std.HashMap.ofList [("a", #[vi32 10, vi32 20])] }
@@ -1279,8 +1280,8 @@ private def runTrapTests : IO Unit := do
 
   -- 6. array write at index == len → .trapped (.indexOOB "a" 2 2)
   let arrWriteOOBBody : List CStmt :=
-    [.assign "=" (.index (.var "a") (.intlit 2)) (.intlit 99),
-     .ret (.some (.intlit 0))]
+    [.assign "=" (.index (.var "a") (.intlit 2 .dec "")) (.intlit 99 .dec ""),
+     .ret (.some (.intlit 0 .dec ""))]
   let arrWriteOOBCfg : Config := {
     cont   := .seq arrWriteOOBBody .stop
     env    := { scalars := ∅, arrays := Std.HashMap.ofList [("a", #[vi32 10, vi32 20])] }
@@ -1331,16 +1332,16 @@ private def runCallTests : IO Unit := do
   -- 2. scalar isolation: callee modifying its own param does not affect caller's variable
   -- double(x) { x = x + x; return x } — x in caller is unchanged
   let doubleFn : CFunc := {
-    name := "double", ret := .int, params := [⟨"x", .int⟩],
+    name := "double", ret := .scalar ⟨true, .int_⟩ false, params := [⟨"x", .scalar ⟨true, .int_⟩ false⟩],
     body := [.assign "=" (.var "x") (.binop "+" (.var "x") (.var "x")),
              .ret (.some (.var "x"))] }
   -- caller: decl a = 5; decl b = double(a); return a  (should be 5, not 10)
   let callerBody : List CStmt := [
-    .decl "a" .int (.some (.intlit 5)),
-    .decl "b" .int (.some (.call "double" [.var "a"])),
+    .decl "a" (.scalar ⟨true, .int_⟩ false) (.some (.intlit 5 .dec "")),
+    .decl "b" (.scalar ⟨true, .int_⟩ false) (.some (.call "double" [.var "a"])),
     .ret (.some (.var "a")) ]
   let callerFn : CFunc := {
-    name := "caller", ret := .int, params := [], body := callerBody }
+    name := "caller", ret := .scalar ⟨true, .int_⟩ false, params := [], body := callerBody }
   let r ← runFn [doubleFn, callerFn] "caller" []
   match r with
   | .done (.some (.int _ 5)) => IO.println "call test scalar isolation: ok"
@@ -1349,13 +1350,13 @@ private def runCallTests : IO Unit := do
   -- 3. noReturnValue trap: call a void-returning function in value position
   -- voidFn() { return; }   caller: decl x = voidFn()  → noReturnValue trap
   let voidFn : CFunc := {
-    name := "voidFn", ret := .int, params := [],
+    name := "voidFn", ret := .scalar ⟨true, .int_⟩ false, params := [],
     body := [.ret .none] }
   let callVoidBody : List CStmt := [
-    .decl "x" .int (.some (.call "voidFn" [])),
+    .decl "x" (.scalar ⟨true, .int_⟩ false) (.some (.call "voidFn" [])),
     .ret (.some (.var "x")) ]
   let callVoidFn : CFunc := {
-    name := "callVoidFn", ret := .int, params := [], body := callVoidBody }
+    name := "callVoidFn", ret := .scalar ⟨true, .int_⟩ false, params := [], body := callVoidBody }
   let r2 ← runFn [voidFn, callVoidFn] "callVoidFn" []
   match r2 with
   | .trapped (.noReturnValue "voidFn") _ => IO.println "call test noReturnValue trap: ok"
@@ -1374,10 +1375,10 @@ private def runCallTests : IO Unit := do
 
   -- 5. recursive factorial: fact(n) calls fact(n-1); fact(5) = 120
   let factRec : CFunc := {
-    name := "fact", ret := .int, params := [⟨"n", .int⟩],
-    body := [.ite (.binop "==" (.var "n") (.intlit 0))
-                 [.ret (.some (.intlit 1))]
-                 (.some [.decl "__t" .int (.some (.call "fact" [.binop "-" (.var "n") (.intlit 1)])),
+    name := "fact", ret := .scalar ⟨true, .int_⟩ false, params := [⟨"n", .scalar ⟨true, .int_⟩ false⟩],
+    body := [.ite (.binop "==" (.var "n") (.intlit 0 .dec ""))
+                 [.ret (.some (.intlit 1 .dec ""))]
+                 (.some [.decl "__t" (.scalar ⟨true, .int_⟩ false) (.some (.call "fact" [.binop "-" (.var "n") (.intlit 1 .dec "")])),
                          .ret (.some (.binop "*" (.var "n") (.var "__t")))])] }
   let rFact ← runFn [factRec] "fact" [.scalar (vi32 5)]
   match rFact with
@@ -1386,15 +1387,15 @@ private def runCallTests : IO Unit := do
 
   -- 6. by-reference array write: setfirst writes a[0]=42; caller reads back a[0]
   let setfirstFn : CFunc := {
-    name := "setfirst", ret := .int,
-    params := [⟨"a", .array .int⟩, ⟨"len", .int⟩],
-    body := [.assign "=" (.index (.var "a") (.intlit 0)) (.intlit 42),
-             .ret (.some (.intlit 0))] }
+    name := "setfirst", ret := .scalar ⟨true, .int_⟩ false,
+    params := [⟨"a", .array ⟨true, .int_⟩⟩, ⟨"len", .scalar ⟨true, .int_⟩ false⟩],
+    body := [.assign "=" (.index (.var "a") (.intlit 0 .dec "")) (.intlit 42 .dec ""),
+             .ret (.some (.intlit 0 .dec ""))] }
   let arrCallerFn : CFunc := {
-    name := "arrCaller", ret := .int,
-    params := [⟨"a", .array .int⟩, ⟨"len", .int⟩],
+    name := "arrCaller", ret := .scalar ⟨true, .int_⟩ false,
+    params := [⟨"a", .array ⟨true, .int_⟩⟩, ⟨"len", .scalar ⟨true, .int_⟩ false⟩],
     body := [.exprstmt (.call "setfirst" [.var "a", .var "len"]),
-             .ret (.some (.index (.var "a") (.intlit 0)))] }
+             .ret (.some (.index (.var "a") (.intlit 0 .dec "")))] }
   let rArr ← runFn [setfirstFn, arrCallerFn] "arrCaller"
                    [.array #[vi32 10, vi32 20, vi32 30], .scalar (vi32 3)]
   match rArr with
@@ -1404,10 +1405,10 @@ private def runCallTests : IO Unit := do
   -- 7. deep recursion: countdown(n) calls countdown(n-1) until 0;
   --    fuel=5000 must yield outOfFuel (not stuck); fuel=1_000_000 must yield done
   let countdownFn : CFunc := {
-    name := "countdown", ret := .int, params := [⟨"n", .int⟩],
-    body := [.ite (.binop "==" (.var "n") (.intlit 0))
-                 [.ret (.some (.intlit 0))]
-                 (.some [.decl "__r" .int (.some (.call "countdown" [.binop "-" (.var "n") (.intlit 1)])),
+    name := "countdown", ret := .scalar ⟨true, .int_⟩ false, params := [⟨"n", .scalar ⟨true, .int_⟩ false⟩],
+    body := [.ite (.binop "==" (.var "n") (.intlit 0 .dec ""))
+                 [.ret (.some (.intlit 0 .dec ""))]
+                 (.some [.decl "__r" (.scalar ⟨true, .int_⟩ false) (.some (.call "countdown" [.binop "-" (.var "n") (.intlit 1 .dec "")])),
                          .ret (.some (.var "__r"))])] }
   let cdProg : CProgram := { file := "t.c", functions := [countdownFn] }
   let cdVp ← IO.ofExcept (validate cdProg |>.mapError (fun le => s!"validate countdown: {repr le.err}"))
@@ -1422,14 +1423,14 @@ private def runCallTests : IO Unit := do
 
   -- 8. call from within while: sum of fact(i) for i in 0..3 = 1+1+2+6 = 10
   let sumFactsFn : CFunc := {
-    name := "sumFacts", ret := .int, params := [],
+    name := "sumFacts", ret := .scalar ⟨true, .int_⟩ false, params := [],
     body := [
-      .decl "sum" .int (.some (.intlit 0)),
-      .decl "i"   .int (.some (.intlit 0)),
-      .whl (.binop "<=" (.var "i") (.intlit 3)) [
-        .decl "__t" .int (.some (.call "fact" [.var "i"])),
+      .decl "sum" (.scalar ⟨true, .int_⟩ false) (.some (.intlit 0 .dec "")),
+      .decl "i"   (.scalar ⟨true, .int_⟩ false) (.some (.intlit 0 .dec "")),
+      .whl (.binop "<=" (.var "i") (.intlit 3 .dec "")) [
+        .decl "__t" (.scalar ⟨true, .int_⟩ false) (.some (.call "fact" [.var "i"])),
         .assign "=" (.var "sum") (.binop "+" (.var "sum") (.var "__t")),
-        .assign "=" (.var "i")   (.binop "+" (.var "i")   (.intlit 1))
+        .assign "=" (.var "i")   (.binop "+" (.var "i")   (.intlit 1 .dec ""))
       ],
       .ret (.some (.var "sum")) ] }
   let rSum ← runFn [factRec, sumFactsFn] "sumFacts" []
@@ -1445,9 +1446,9 @@ private def runCallTests : IO Unit := do
 private def runLocTestA : IO Unit := do
   let loc : Loc := { file := .some "test.c", line := 5, col := .some 3 }
   let f : CFunc := {
-    name := "f", ret := .int, params := [],
-    body := [.decl "r" .int .none,
-             .codeLoc loc (.assign "=" (.var "r") (.binop "/" (.intlit 1) (.intlit 0))),
+    name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [],
+    body := [.decl "r" (.scalar ⟨true, .int_⟩ false) .none,
+             .codeLoc loc (.assign "=" (.var "r") (.binop "/" (.intlit 1 .dec "") (.intlit 0 .dec ""))),
              .ret (.some (.var "r"))] }
   let prog : CProgram := { file := "test.c", functions := [f] }
   let vp ← IO.ofExcept (validate prog |>.mapError (fun le => s!"validate: {repr le.err}"))
@@ -1465,8 +1466,8 @@ private def runLocTestA : IO Unit := do
 private def runLocTestB : IO Unit := do
   let loc : Loc := { file := .some "loop.c", line := 7, col := .some 1 }
   let f : CFunc := {
-    name := "f", ret := .int, params := [],
-    body := [.codeLoc loc (.whl (.intlit 1) [])] }
+    name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [],
+    body := [.codeLoc loc (.whl (.intlit 1 .dec "") [])] }
   let prog : CProgram := { file := "loop.c", functions := [f] }
   let vp ← IO.ofExcept (validate prog |>.mapError (fun le => s!"validate: {repr le.err}"))
   match runProgram vp "f" [] 10 with
@@ -1487,10 +1488,10 @@ private def runLocTestC : IO Unit := do
   -- while (1/x) { x = x-1 }; x starts at 1; after one body x=0; retest 1/0 → divByZero
   -- at retest, trapLoc returns the stored loopLoc, not bodyLoc
   let f : CFunc := {
-    name := "f", ret := .int, params := [],
-    body := [.decl "x" .int (.some (.intlit 1)),
-             .codeLoc loopLoc (.whl (.binop "/" (.intlit 1) (.var "x")) [
-               .codeLoc bodyLoc (.assign "=" (.var "x") (.binop "-" (.var "x") (.intlit 1)))
+    name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [],
+    body := [.decl "x" (.scalar ⟨true, .int_⟩ false) (.some (.intlit 1 .dec "")),
+             .codeLoc loopLoc (.whl (.binop "/" (.intlit 1 .dec "") (.var "x")) [
+               .codeLoc bodyLoc (.assign "=" (.var "x") (.binop "-" (.var "x") (.intlit 1 .dec "")))
              ])] }
   let prog : CProgram := { file := "t.c", functions := [f] }
   let vp ← IO.ofExcept (validate prog |>.mapError (fun le => s!"validate: {repr le.err}"))
@@ -1505,10 +1506,10 @@ private def runLocTestC : IO Unit := do
 -- d. noReturnValue: trap location is the caller's curLoc at the call site (callerLoc)
 private def runLocTestD : IO Unit := do
   let callLoc : Loc := { file := .some "t.c", line := 10, col := .some 3 }
-  let voidFn : CFunc := { name := "voidFn", ret := .int, params := [], body := [.ret .none] }
+  let voidFn : CFunc := { name := "voidFn", ret := .scalar ⟨true, .int_⟩ false, params := [], body := [.ret .none] }
   let callerFn : CFunc := {
-    name := "caller", ret := .int, params := [],
-    body := [.codeLoc callLoc (.decl "x" .int (.some (.call "voidFn" []))),
+    name := "caller", ret := .scalar ⟨true, .int_⟩ false, params := [],
+    body := [.codeLoc callLoc (.decl "x" (.scalar ⟨true, .int_⟩ false) (.some (.call "voidFn" []))),
              .ret (.some (.var "x"))] }
   let prog : CProgram := { file := "t.c", functions := [voidFn, callerFn] }
   let vp ← IO.ofExcept (validate prog |>.mapError (fun le => s!"validate: {repr le.err}"))
@@ -1733,6 +1734,209 @@ private def runLocTestF : IO Unit := do
     IO.println s!"loc test f (coverage): {name} has codeLoc ok"
   IO.println "loc test f (coverage invariant): all 11 programs have codeLoc nodes"
 
+-- ── type-fixture tests: radix, suffix, const, cast field-survival ────────────
+
+-- Parse a type fixture JSON and return the single CProgram.
+private def parseTypeFixture (name : String) : IO CProgram := do
+  let text ← IO.FS.readFile s!"tests/types/{name}.json"
+  ofExcept (Lean.Json.parse text >>= Lean.fromJson?)
+
+-- round-trip a type fixture: parse → toJson → parse must be identical (mod locs)
+private def roundTripTypeFixture (name : String) : IO Unit := do
+  let text ← IO.FS.readFile s!"tests/types/{name}.json"
+  let j    ← ofExcept (Lean.Json.parse text)
+  let v0 : CProgram ← ofExcept (Lean.fromJson? j)
+  let v1 : CProgram ← ofExcept (Lean.fromJson? (Lean.toJson v0))
+  if !(stripLocsProgram v0 == v1) then
+    IO.eprintln s!"type fixture {name}: round-trip FAILED"
+    IO.Process.exit 1
+  IO.println s!"type fixture {name}: round-trip ok"
+
+-- find the first intlit in any expr of the program
+private partial def firstIntlit : CProgram → Option (Int × LitRadix × String) :=
+  fun prog =>
+    prog.functions.findSome? fun f =>
+      f.body.findSome? findIntlitStmt
+where
+  findIntlitExpr : CExpr → Option (Int × LitRadix × String)
+    | .intlit v r s => some (v, r, s)
+    | .binop _ l r  => findIntlitExpr l |>.orElse (fun () => findIntlitExpr r)
+    | .unop _ e     => findIntlitExpr e
+    | .cast _ e     => findIntlitExpr e
+    | .ternary c t f => findIntlitExpr c |>.orElse (fun () =>
+        findIntlitExpr t |>.orElse (fun () => findIntlitExpr f))
+    | .assign _ l r => findIntlitExpr l |>.orElse (fun () => findIntlitExpr r)
+    | .comma a b    => findIntlitExpr a |>.orElse (fun () => findIntlitExpr b)
+    | .index b i    => findIntlitExpr b |>.orElse (fun () => findIntlitExpr i)
+    | .call _ args  => args.findSome? findIntlitExpr
+    | .incdec _ _ _ | .var _ => none
+  findIntlitStmt : CStmt → Option (Int × LitRadix × String)
+    | .decl _ _ (.some e)   => findIntlitExpr e
+    | .assign _ _ r         => findIntlitExpr r
+    | .ite e thn els =>
+        findIntlitExpr e |>.orElse (fun () =>
+          thn.findSome? findIntlitStmt |>.orElse (fun () =>
+            (els.getD []).findSome? findIntlitStmt))
+    | .whl e body           => findIntlitExpr e |>.orElse (fun () => body.findSome? findIntlitStmt)
+    | .dowhile e body       => findIntlitExpr e |>.orElse (fun () => body.findSome? findIntlitStmt)
+    | .for_ ini _ stp body  =>
+        (ini.bind findIntlitStmt).orElse (fun () =>
+          (stp.bind findIntlitStmt).orElse (fun () => body.findSome? findIntlitStmt))
+    | .switch e cases =>
+        findIntlitExpr e |>.orElse (fun () =>
+          cases.findSome? (fun | .mk _ body => body.findSome? findIntlitStmt))
+    | .ret (.some e)        => findIntlitExpr e
+    | .exprstmt e           => findIntlitExpr e
+    | .codeLoc _ s          => findIntlitStmt s
+    | _                     => none
+
+-- find the first cast in any expr of the program
+private partial def firstCastExpr : CProgram → Option (CType × CExpr) :=
+  fun prog =>
+    prog.functions.findSome? fun f => f.body.findSome? findCastStmt
+where
+  findCastExpr : CExpr → Option (CType × CExpr)
+    | .cast ty e   => some (ty, e)
+    | .binop _ l r => findCastExpr l |>.orElse (fun () => findCastExpr r)
+    | .unop _ e    => findCastExpr e
+    | .ternary c t f => findCastExpr c |>.orElse (fun () =>
+        findCastExpr t |>.orElse (fun () => findCastExpr f))
+    | .assign _ l r => findCastExpr l |>.orElse (fun () => findCastExpr r)
+    | .comma a b    => findCastExpr a |>.orElse (fun () => findCastExpr b)
+    | .index b i    => findCastExpr b |>.orElse (fun () => findCastExpr i)
+    | .call _ args  => args.findSome? findCastExpr
+    | _             => none
+  findCastStmt : CStmt → Option (CType × CExpr)
+    | .decl _ _ (.some e) => findCastExpr e
+    | .assign _ _ r       => findCastExpr r
+    | .ret (.some e)      => findCastExpr e
+    | .exprstmt e         => findCastExpr e
+    | .codeLoc _ s        => findCastStmt s
+    | _                   => none
+
+-- schema_version gate: v2 and missing-version docs must be rejected with a
+-- clear error naming found and expected versions, before any field is read
+private def runSchemaVersionTest : IO Unit := do
+  -- schema_version 2: error must name both versions, not mention "radix"
+  let sv2doc := "{\"schema_version\": 2, \"file\": \"t.c\", \"functions\": []}"
+  let j ← ofExcept (Lean.Json.parse sv2doc)
+  match (Lean.fromJson? j : Except String CProgram) with
+  | .ok _  => throw (IO.userError "schema_version gate: v2 doc unexpectedly accepted")
+  | .error msg =>
+    if !msg.startsWith "schema_version:" then
+      throw (IO.userError s!"schema_version gate: error has wrong prefix: {msg}")
+    if (msg.splitOn "2").length < 2 then
+      throw (IO.userError s!"schema_version gate: error does not name found version 2: {msg}")
+    if (msg.splitOn "3").length < 2 then
+      throw (IO.userError s!"schema_version gate: error does not name expected version 3: {msg}")
+    if (msg.splitOn "radix").length > 1 then
+      throw (IO.userError s!"schema_version gate: error mentions 'radix' (too late): {msg}")
+    IO.println s!"schema_version gate (v2 rejected): {msg}"
+  -- missing schema_version: also rejected before field parsing
+  let nodoc := "{\"file\": \"t.c\", \"functions\": []}"
+  let j2 ← ofExcept (Lean.Json.parse nodoc)
+  match (Lean.fromJson? j2 : Except String CProgram) with
+  | .ok _  => throw (IO.userError "schema_version gate: missing-version doc unexpectedly accepted")
+  | .error msg2 =>
+    if !msg2.startsWith "schema_version:" then
+      throw (IO.userError s!"schema_version gate: missing-version error has wrong prefix: {msg2}")
+    if (msg2.splitOn "3").length < 2 then
+      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 3: {msg2}")
+    if (msg2.splitOn "radix").length > 1 then
+      throw (IO.userError s!"schema_version gate: missing-version error mentions 'radix': {msg2}")
+    IO.println s!"schema_version gate (missing rejected): {msg2}"
+  IO.println "schema_version gate: ok"
+
+private def runTypeFixtureTests : IO Unit := do
+  -- round-trip all 8 type fixtures
+  for name in (["all_types", "type_spellings", "typedef_basic", "typedef_chain",
+                "const_param", "restrict_drop", "cast_expr", "lit_radix"] : List String) do
+    roundTripTypeFixture name
+
+  -- all_types: 12 canonical param types survive round-trip
+  let allTypes ← parseTypeFixture "all_types"
+  let paramTypes := allTypes.functions.map fun f => f.params.head?.map (·.ty)
+  let expectedTypes : List CType := [
+    .scalar ⟨false, .bool_⟩ false,
+    .scalar mkCharType false,
+    .scalar ⟨true,  .char_⟩ false,
+    .scalar ⟨false, .char_⟩ false,
+    .scalar ⟨true,  .short_⟩ false,
+    .scalar ⟨false, .short_⟩ false,
+    .scalar ⟨true,  .int_⟩ false,
+    .scalar ⟨false, .int_⟩ false,
+    .scalar ⟨true,  .long_⟩ false,
+    .scalar ⟨false, .long_⟩ false,
+    .scalar ⟨true,  .longLong_⟩ false,
+    .scalar ⟨false, .longLong_⟩ false,
+  ]
+  let pairs := paramTypes.zip expectedTypes
+  for (got, expected) in pairs do
+    if got != .some expected then
+      throw (IO.userError s!"all_types: expected param {repr expected}, got {repr got}")
+  IO.println "all_types: 12 canonical types ok"
+
+  -- const_param: const survives round-trip
+  let constProg ← parseTypeFixture "const_param"
+  let constFunc ← match constProg.functions with
+    | f :: _ => pure f
+    | [] => throw (IO.userError "const_param: no functions")
+  let paramTy ← match constFunc.params with
+    | p :: _ => pure p.ty
+    | [] => throw (IO.userError "const_param: no params")
+  if paramTy != .scalar ⟨true, .int_⟩ true then
+    throw (IO.userError s!"const_param: expected const int, got {repr paramTy}")
+  IO.println "const_param: const=true survives round-trip ok"
+
+  -- cast_expr: cast node survives with correct type
+  let castProg ← parseTypeFixture "cast_expr"
+  match firstCastExpr castProg with
+  | .none => throw (IO.userError "cast_expr: no cast found")
+  | .some (ty, _) =>
+    if ty != .scalar ⟨true, .long_⟩ false then
+      throw (IO.userError s!"cast_expr: expected cast type=long, got {repr ty}")
+    IO.println "cast_expr: cast type survives round-trip ok"
+
+  -- lit_radix: radix and suffix survive round-trip
+  let radixProg ← parseTypeFixture "lit_radix"
+  -- first function is f_dec (radix=.dec, suffix="")
+  match firstIntlit radixProg with
+  | .none => throw (IO.userError "lit_radix: no intlit found")
+  | .some (v, r, s) =>
+    if r != .dec then throw (IO.userError s!"lit_radix: expected .dec radix, got {repr r}")
+    if v != 42 then throw (IO.userError s!"lit_radix: expected value 42, got {v}")
+    if s != "" then throw (IO.userError s!"lit_radix: expected suffix=\"\", got {repr s}")
+    IO.println "lit_radix: dec radix/value/suffix survive round-trip ok"
+
+  IO.println "all type fixture tests passed"
+
+-- compile rendered C with gcc or clang; write src to a temp .c file first
+private def compileRendered (src : String) (name compiler : String) : IO (Nat × String) := do
+  let srcPath := s!"/tmp/render_check_{name}.c"
+  let outPath := s!"/tmp/render_check_{name}_{compiler}.o"
+  IO.FS.writeFile srcPath src
+  let res ← IO.Process.output {
+    cmd  := compiler
+    args := #["-std=c11", "-Wall", "-Wextra", "-Werror", "-O0",
+              "-c", srcPath, "-o", outPath] }
+  return (res.exitCode.toNat, res.stderr)
+
+private def runRenderCheck : IO Unit := do
+  let fixtures : List String :=
+    ["all_types", "type_spellings", "typedef_basic", "typedef_chain",
+     "const_param", "restrict_drop", "cast_expr", "lit_radix"]
+  for name in fixtures do
+    let prog ← parseTypeFixture name
+    let src  := render prog
+    for compiler in (["gcc", "clang"] : List String) do
+      let (code, stderr) ← compileRendered src name compiler
+      if code ≠ 0 then
+        IO.eprintln s!"render-check {name} [{compiler}]: compile FAILED"
+        IO.eprintln stderr
+        IO.Process.exit 1
+      IO.println s!"render-check {name} [{compiler}]: ok"
+  IO.println "render check: all type fixtures compile ok"
+
 def main : IO Unit := do
   let names : List String :=
     ["abs_i", "accumulate", "bin_search", "clamp01", "fact",
@@ -1782,7 +1986,7 @@ def main : IO Unit := do
   -- negative validate: unbound variable
   let ubProg : CProgram := {
     file := "t.c", functions := [{
-      name := "f", ret := .int, params := [],
+      name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [],
       body := [.ret (.some (.var "x"))] }] }
   match validate ubProg with
   | .error { err := .UnboundVar _ _, .. } => IO.println "neg unbound-var: ok"
@@ -1792,7 +1996,7 @@ def main : IO Unit := do
   -- negative validate: call to unknown function
   let ukProg : CProgram := {
     file := "t.c", functions := [{
-      name := "f", ret := .int, params := [],
+      name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [],
       body := [.ret (.some (.call "g" []))] }] }
   match validate ukProg with
   | .error { err := .UnknownFunction _ _, .. } => IO.println "neg unknown-fn: ok"
@@ -1802,9 +2006,9 @@ def main : IO Unit := do
   -- negative validate: arity mismatch (g takes 1 param, called with 0)
   let arProg : CProgram := {
     file := "t.c", functions := [
-      { name := "g", ret := .int, params := [⟨"x", .int⟩],
-        body := [.ret (.some (.intlit 0))] },
-      { name := "f", ret := .int, params := [],
+      { name := "g", ret := .scalar ⟨true, .int_⟩ false, params := [⟨"x", .scalar ⟨true, .int_⟩ false⟩],
+        body := [.ret (.some (.intlit 0 .dec ""))] },
+      { name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [],
         body := [.ret (.some (.call "g" []))] }] }
   match validate arProg with
   | .error { err := .ArityMismatch _ _ _, .. } => IO.println "neg arity-mismatch: ok"
@@ -1814,8 +2018,8 @@ def main : IO Unit := do
   -- negative validate: duplicate function name
   let dupProg : CProgram := {
     file := "t.c", functions := [
-      { name := "f", ret := .int, params := [], body := [.ret (.some (.intlit 0))] },
-      { name := "f", ret := .int, params := [], body := [.ret (.some (.intlit 1))] }] }
+      { name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [], body := [.ret (.some (.intlit 0 .dec ""))] },
+      { name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [], body := [.ret (.some (.intlit 1 .dec ""))] }] }
   match validate dupProg with
   | .error { err := .DuplicateFunction _, .. } => IO.println "neg dup-fn: ok"
   | .ok _    => throw (IO.userError "neg dup-fn: expected error, got ok")
@@ -1824,8 +2028,8 @@ def main : IO Unit := do
   -- negative validate: brk outside any loop context
   let brkOutProg : CProgram := {
     file := "t.c", functions := [{
-      name := "f", ret := .int, params := [],
-      body := [.brk, .ret (.some (.intlit 0))] }] }
+      name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [],
+      body := [.brk, .ret (.some (.intlit 0 .dec ""))] }] }
   match validate brkOutProg with
   | .error { err := .BreakOutsideLoop _, .. } => IO.println "neg brk-outside-loop: ok"
   | .ok _    => throw (IO.userError "neg brk-outside-loop: expected error, got ok")
@@ -1864,15 +2068,15 @@ def main : IO Unit := do
   let handProg : CProgram := {
     file := "test.c",
     functions := [{
-      name := "f", ret := .int, params := [],
+      name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [],
       body := [
-        .decl "x" .int .none,
-        .for_ (.some (.decl "i" .int (.some (.intlit 0))))
-              (.some (.binop "<" (.var "i") (.intlit 5)))
+        .decl "x" (.scalar ⟨true, .int_⟩ false) .none,
+        .for_ (.some (.decl "i" (.scalar ⟨true, .int_⟩ false) (.some (.intlit 0 .dec ""))))
+              (.some (.binop "<" (.var "i") (.intlit 5 .dec "")))
               (.some (.exprstmt (.incdec "++" "post" (.var "i"))))
               [.assign "=" (.var "x") (.binop "+" (.var "x") (.var "i"))],
-        .dowhile (.binop ">" (.var "x") (.intlit 0))
-                 [.assign "=" (.var "x") (.binop "-" (.var "x") (.intlit 1))],
+        .dowhile (.binop ">" (.var "x") (.intlit 0 .dec ""))
+                 [.assign "=" (.var "x") (.binop "-" (.var "x") (.intlit 1 .dec ""))],
         .ret (.some (.var "x"))
       ]
     }]
@@ -1887,16 +2091,16 @@ def main : IO Unit := do
   -- dowhile single-body: body with value-used post-increment declares temp exactly once
   -- old duplication emitted bodySs twice; the temp decl inside bodySs would appear in two scopes
   let dwTempBody : List CStmt := [
-    .dowhile (.binop "<" (.var "x") (.intlit 10))
+    .dowhile (.binop "<" (.var "x") (.intlit 10 .dec ""))
              [.assign "=" (.var "y") (.incdec "++" "post" (.var "x"))] ]
-  let dwTempF : CFunc := { name := "f", ret := .int, params := [⟨"x", .int⟩, ⟨"y", .int⟩], body := dwTempBody }
+  let dwTempF : CFunc := { name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [⟨"x", .scalar ⟨true, .int_⟩ false⟩, ⟨"y", .scalar ⟨true, .int_⟩ false⟩], body := dwTempBody }
   let dwTempProg : CProgram := { file := "t.c", functions := [dwTempF] }
   let dwTempElab := elabProg dwTempProg
   if progHasStmt (fun | .dowhile _ _ => true | _ => false) dwTempElab then
     throw (IO.userError "elab dowhile temp: dowhile found after elaboration")
   let dwElabBody := (dwTempElab.functions.head?.map (·.body)).getD []
   match dwElabBody with
-  | [CStmt.whl (CExpr.intlit 1) whlBody] =>
+  | [CStmt.whl (CExpr.intlit 1 .dec "") whlBody] =>
     let ctDecls := whlBody.filter (fun | .decl n _ _ => n.startsWith "__ct" | _ => false)
     if ctDecls.length != 1 then
       throw (IO.userError s!"elab dowhile temp: expected 1 __ct decl in loop body, got {ctDecls.length}")
@@ -1919,7 +2123,7 @@ def main : IO Unit := do
     [("+=", "+"), ("-=", "-"), ("*=", "*"), ("/=", "/"), ("%=", "%")]
   for (cop, expectedBop) in compoundOps do
     let body : List CStmt := [.assign cop (.var "a") (.var "b")]
-    let f : CFunc := { name := "f", ret := .int, params := [], body := body }
+    let f : CFunc := { name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [], body := body }
     let p : CProgram := { file := "t.c", functions := [f] }
     let firstStmt : Option CStmt :=
       (elabProg p).functions.head?.bind (fun f => f.body.head?)
@@ -1951,11 +2155,11 @@ def main : IO Unit := do
   -- incdec: expression-position pre-increment (++x)
   -- assign "=" y (++x)  elaborates to: [x = x+1; y = x]
   let preIncBody : List CStmt := [
-    .decl "x" .int (.some (.intlit 3)),
-    .decl "y" .int .none,
+    .decl "x" (.scalar ⟨true, .int_⟩ false) (.some (.intlit 3 .dec "")),
+    .decl "y" (.scalar ⟨true, .int_⟩ false) .none,
     .assign "=" (.var "y") (.incdec "++" "pre" (.var "x")),
     .ret (.some (.var "y")) ]
-  let preIncF : CFunc := { name := "f", ret := .int, params := [], body := preIncBody }
+  let preIncF : CFunc := { name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [], body := preIncBody }
   let preIncProg : CProgram := { file := "t.c", functions := [preIncF] }
   let preIncElab := elabProg preIncProg
   if progHasExpr (fun | .incdec _ _ _ => true | _ => false) preIncElab then
@@ -1965,11 +2169,11 @@ def main : IO Unit := do
   -- incdec: expression-position post-increment (x++)
   -- assign "=" y (x++)  elaborates to: [decl __ctN = x; x = x+1; y = __ctN]
   let postIncBody : List CStmt := [
-    .decl "x" .int (.some (.intlit 3)),
-    .decl "y" .int .none,
+    .decl "x" (.scalar ⟨true, .int_⟩ false) (.some (.intlit 3 .dec "")),
+    .decl "y" (.scalar ⟨true, .int_⟩ false) .none,
     .assign "=" (.var "y") (.incdec "++" "post" (.var "x")),
     .ret (.some (.var "y")) ]
-  let postIncF : CFunc := { name := "f", ret := .int, params := [], body := postIncBody }
+  let postIncF : CFunc := { name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [], body := postIncBody }
   let postIncProg : CProgram := { file := "t.c", functions := [postIncF] }
   let postIncElab := elabProg postIncProg
   if progHasExpr (fun | .incdec _ _ _ => true | _ => false) postIncElab then
@@ -1981,11 +2185,11 @@ def main : IO Unit := do
   -- incdec: expression-position pre-decrement (--x)
   -- assign "=" y (--x)  elaborates to: [x = x-1; y = x]
   let preDecBody : List CStmt := [
-    .decl "x" .int (.some (.intlit 3)),
-    .decl "y" .int .none,
+    .decl "x" (.scalar ⟨true, .int_⟩ false) (.some (.intlit 3 .dec "")),
+    .decl "y" (.scalar ⟨true, .int_⟩ false) .none,
     .assign "=" (.var "y") (.incdec "--" "pre" (.var "x")),
     .ret (.some (.var "y")) ]
-  let preDecF : CFunc := { name := "f", ret := .int, params := [], body := preDecBody }
+  let preDecF : CFunc := { name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [], body := preDecBody }
   let preDecProg : CProgram := { file := "t.c", functions := [preDecF] }
   let preDecElab := elabProg preDecProg
   if progHasExpr (fun | .incdec _ _ _ => true | _ => false) preDecElab then
@@ -1995,11 +2199,11 @@ def main : IO Unit := do
   -- incdec: expression-position post-decrement (x--)
   -- assign "=" y (x--)  elaborates to: [decl __ctN = x; x = x-1; y = __ctN]
   let postDecBody : List CStmt := [
-    .decl "x" .int (.some (.intlit 3)),
-    .decl "y" .int .none,
+    .decl "x" (.scalar ⟨true, .int_⟩ false) (.some (.intlit 3 .dec "")),
+    .decl "y" (.scalar ⟨true, .int_⟩ false) .none,
     .assign "=" (.var "y") (.incdec "--" "post" (.var "x")),
     .ret (.some (.var "y")) ]
-  let postDecF : CFunc := { name := "f", ret := .int, params := [], body := postDecBody }
+  let postDecF : CFunc := { name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [], body := postDecBody }
   let postDecProg : CProgram := { file := "t.c", functions := [postDecF] }
   let postDecElab := elabProg postDecProg
   if progHasExpr (fun | .incdec _ _ _ => true | _ => false) postDecElab then
@@ -2018,11 +2222,11 @@ def main : IO Unit := do
   -- elab: while with side-effecting condition (i++ < n) is restructured
   -- expected form: while(1) { condPre; if cond' then () else break }
   let whlSEBody : List CStmt := [
-    .decl "i" .int (.some (.intlit 0)),
-    .decl "n" .int (.some (.intlit 5)),
+    .decl "i" (.scalar ⟨true, .int_⟩ false) (.some (.intlit 0 .dec "")),
+    .decl "n" (.scalar ⟨true, .int_⟩ false) (.some (.intlit 5 .dec "")),
     .whl (.binop "<" (.incdec "++" "post" (.var "i")) (.var "n")) [],
     .ret (.some (.var "i")) ]
-  let whlSEF : CFunc := { name := "f", ret := .int, params := [], body := whlSEBody }
+  let whlSEF : CFunc := { name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [], body := whlSEBody }
   let whlSEProg : CProgram := { file := "t.c", functions := [whlSEF] }
   let whlSEElab := elabProg whlSEProg
   if progHasExpr (fun | .incdec _ _ _ => true | _ => false) whlSEElab then
@@ -2033,12 +2237,12 @@ def main : IO Unit := do
 
   -- elab: if with side-effecting condition (x++ > 0) elaborates condPre before ite
   let ifSEBody : List CStmt := [
-    .decl "x" .int (.some (.intlit 5)),
-    .ite (.binop ">" (.incdec "++" "post" (.var "x")) (.intlit 0))
-         [.ret (.some (.intlit 1))]
-         (.some [.ret (.some (.intlit 0))]),
-    .ret (.some (.intlit 0)) ]
-  let ifSEF : CFunc := { name := "f", ret := .int, params := [], body := ifSEBody }
+    .decl "x" (.scalar ⟨true, .int_⟩ false) (.some (.intlit 5 .dec "")),
+    .ite (.binop ">" (.incdec "++" "post" (.var "x")) (.intlit 0 .dec ""))
+         [.ret (.some (.intlit 1 .dec ""))]
+         (.some [.ret (.some (.intlit 0 .dec ""))]),
+    .ret (.some (.intlit 0 .dec "")) ]
+  let ifSEF : CFunc := { name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [], body := ifSEBody }
   let ifSEProg : CProgram := { file := "t.c", functions := [ifSEF] }
   let ifSEElab := elabProg ifSEProg
   if progHasExpr (fun | .incdec _ _ _ => true | _ => false) ifSEElab then
@@ -2047,30 +2251,30 @@ def main : IO Unit := do
 
   -- elab: pure while condition is preserved exactly (no spurious restructuring)
   let pureWBody : List CStmt := [
-    .decl "x" .int (.some (.intlit 0)),
-    .whl (.binop "<" (.var "x") (.intlit 5))
-         [.assign "=" (.var "x") (.binop "+" (.var "x") (.intlit 1))],
+    .decl "x" (.scalar ⟨true, .int_⟩ false) (.some (.intlit 0 .dec "")),
+    .whl (.binop "<" (.var "x") (.intlit 5 .dec ""))
+         [.assign "=" (.var "x") (.binop "+" (.var "x") (.intlit 1 .dec ""))],
     .ret (.some (.var "x")) ]
-  let pureWF : CFunc := { name := "f", ret := .int, params := [], body := pureWBody }
+  let pureWF : CFunc := { name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [], body := pureWBody }
   let pureWProg : CProgram := { file := "t.c", functions := [pureWF] }
   let pureWElab := elabProg pureWProg
-  if !progHasStmt (fun | .whl (.binop "<" (.var "x") (.intlit 5)) _ => true | _ => false) pureWElab then
+  if !progHasStmt (fun | .whl (.binop "<" (.var "x") (.intlit 5 .dec "")) _ => true | _ => false) pureWElab then
     throw (IO.userError "elab pure whl: pure condition was not preserved")
-  if progHasStmt (fun | .whl (.intlit 1) _ => true | _ => false) pureWElab then
+  if progHasStmt (fun | .whl (.intlit 1 .dec "") _ => true | _ => false) pureWElab then
     throw (IO.userError "elab pure whl: pure condition was spuriously restructured")
   IO.println "elab pure whl: pure condition unchanged ok"
 
   -- ternary structure: y = (a < b ? a : b) lowers to decl+ite with both arms assigning temp
   let ternCond : CExpr := .binop "<" (.var "a") (.var "b")
   let ternBodySrc : List CStmt := [.assign "=" (.var "y") (.ternary ternCond (.var "a") (.var "b"))]
-  let ternFuncSrc : CFunc := { name := "f", ret := .int, params := [], body := ternBodySrc }
+  let ternFuncSrc : CFunc := { name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [], body := ternBodySrc }
   let ternProgSrc : CProgram := { file := "t.c", functions := [ternFuncSrc] }
   let ternElab := elabProg ternProgSrc
   if progHasExpr (fun | .ternary _ _ _ => true | _ => false) ternElab then
     throw (IO.userError "elab ternary structure: ternary found after elaboration")
   let ternElabBody := (ternElab.functions.head?.map (·.body)).getD []
   match ternElabBody with
-  | [CStmt.decl r .int .none, CStmt.ite _ thn (.some els), CStmt.assign "=" (CExpr.var "y") (CExpr.var rRef)] =>
+  | [CStmt.decl r (.scalar ⟨true, .int_⟩ false) .none, CStmt.ite _ thn (.some els), CStmt.assign "=" (CExpr.var "y") (CExpr.var rRef)] =>
     if rRef != r then
       throw (IO.userError "elab ternary structure: final assign does not use temp")
     if !thn.any (fun | .assign "=" (.var n) _ => n == r | _ => false) then
@@ -2085,14 +2289,14 @@ def main : IO Unit := do
   let xInc : CExpr := .incdec "++" "post" (.var "x")
   let zInc : CExpr := .incdec "++" "post" (.var "z")
   let scBodySrc : List CStmt := [.assign "=" (.var "y") (.ternary (.var "c") xInc zInc)]
-  let scFuncSrc : CFunc := { name := "f", ret := .int, params := [], body := scBodySrc }
+  let scFuncSrc : CFunc := { name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [], body := scBodySrc }
   let scProgSrc : CProgram := { file := "t.c", functions := [scFuncSrc] }
   let scElab := elabProg scProgSrc
   if progHasExpr (fun | .ternary _ _ _ => true | _ => false) scElab then
     throw (IO.userError "elab ternary sc: ternary found after elaboration")
   let scElabBody := (scElab.functions.head?.map (·.body)).getD []
   match scElabBody with
-  | [CStmt.decl _ .int .none, CStmt.ite _ thn (.some els), CStmt.assign "=" (CExpr.var "y") _] =>
+  | [CStmt.decl _ (.scalar ⟨true, .int_⟩ false) .none, CStmt.ite _ thn (.some els), CStmt.assign "=" (CExpr.var "y") _] =>
     if !thn.any (fun | .assign "=" (.var "x") _ => true | _ => false) then
       throw (IO.userError "elab ternary sc: x increment not in then-arm")
     if thn.any (fun | .assign "=" (.var "z") _ => true | _ => false) then
@@ -2106,7 +2310,7 @@ def main : IO Unit := do
 
   -- comma: y = (a, b) lowers to no comma; y assigned from b
   let commaBodySrc : List CStmt := [.assign "=" (.var "y") (.comma (.var "a") (.var "b"))]
-  let commaFuncSrc : CFunc := { name := "f", ret := .int, params := [], body := commaBodySrc }
+  let commaFuncSrc : CFunc := { name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [], body := commaBodySrc }
   let commaProgSrc : CProgram := { file := "t.c", functions := [commaFuncSrc] }
   let commaElab := elabProg commaProgSrc
   if progHasExpr (fun | .comma _ _ => true | _ => false) commaElab then
@@ -2120,7 +2324,7 @@ def main : IO Unit := do
   -- comma ordering: y = (x++, x) - x increment must precede y assignment
   let commaOrdExpr : CExpr := .comma (.incdec "++" "post" (.var "x")) (.var "x")
   let commaOrdBodySrc : List CStmt := [.assign "=" (.var "y") commaOrdExpr]
-  let commaOrdFuncSrc : CFunc := { name := "f", ret := .int, params := [], body := commaOrdBodySrc }
+  let commaOrdFuncSrc : CFunc := { name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [], body := commaOrdBodySrc }
   let commaOrdProgSrc : CProgram := { file := "t.c", functions := [commaOrdFuncSrc] }
   let commaOrdElab := elabProg commaOrdProgSrc
   let commaOrdBody := (commaOrdElab.functions.head?.map (·.body)).getD []
@@ -2144,14 +2348,14 @@ def main : IO Unit := do
 
   -- switch: break-terminated single-value cases lower to no switch, no brk
   let swBreakBody : List CStmt := [
-    .decl "y" .int .none,
+    .decl "y" (.scalar ⟨true, .int_⟩ false) .none,
     .switch (.var "x") [
-      .mk (.explicit [1]) [.assign "=" (.var "y") (.intlit 10), .brk],
-      .mk (.explicit [2]) [.assign "=" (.var "y") (.intlit 20), .brk],
-      .mk .dflt           [.assign "=" (.var "y") (.intlit 0),  .brk]
+      .mk (.explicit [1]) [.assign "=" (.var "y") (.intlit 10 .dec ""), .brk],
+      .mk (.explicit [2]) [.assign "=" (.var "y") (.intlit 20 .dec ""), .brk],
+      .mk .dflt           [.assign "=" (.var "y") (.intlit 0 .dec ""),  .brk]
     ],
     .ret (.some (.var "y")) ]
-  let swBreakF : CFunc := { name := "f", ret := .int, params := [⟨"x", .int⟩], body := swBreakBody }
+  let swBreakF : CFunc := { name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [⟨"x", .scalar ⟨true, .int_⟩ false⟩], body := swBreakBody }
   let swBreakProg : CProgram := { file := "t.c", functions := [swBreakF] }
   let swBreakElab := elabProg swBreakProg
   if progHasStmt (fun | .switch _ _ => true | _ => false) swBreakElab then
@@ -2162,13 +2366,13 @@ def main : IO Unit := do
 
   -- switch: multi-value case [1,2,3] produces || chain in the if condition
   let swMultiBody : List CStmt := [
-    .decl "y" .int .none,
+    .decl "y" (.scalar ⟨true, .int_⟩ false) .none,
     .switch (.var "x") [
-      .mk (.explicit [1, 2, 3]) [.assign "=" (.var "y") (.intlit 1), .brk],
-      .mk .dflt                 [.assign "=" (.var "y") (.intlit 0), .brk]
+      .mk (.explicit [1, 2, 3]) [.assign "=" (.var "y") (.intlit 1 .dec ""), .brk],
+      .mk .dflt                 [.assign "=" (.var "y") (.intlit 0 .dec ""), .brk]
     ],
     .ret (.some (.var "y")) ]
-  let swMultiF : CFunc := { name := "f", ret := .int, params := [⟨"x", .int⟩], body := swMultiBody }
+  let swMultiF : CFunc := { name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [⟨"x", .scalar ⟨true, .int_⟩ false⟩], body := swMultiBody }
   let swMultiProg : CProgram := { file := "t.c", functions := [swMultiF] }
   let swMultiElab := elabProg swMultiProg
   if progHasStmt (fun | .switch _ _ => true | _ => false) swMultiElab then
@@ -2180,10 +2384,10 @@ def main : IO Unit := do
   -- switch: fall-through (no trailing brk in first case) rejected by elabCheck
   let swFallBody : List CStmt := [
     .switch (.var "x") [
-      .mk (.explicit [1]) [.assign "=" (.var "y") (.intlit 10)],
-      .mk (.explicit [2]) [.assign "=" (.var "y") (.intlit 20), .brk]
+      .mk (.explicit [1]) [.assign "=" (.var "y") (.intlit 10 .dec "")],
+      .mk (.explicit [2]) [.assign "=" (.var "y") (.intlit 20 .dec ""), .brk]
     ] ]
-  let swFallF : CFunc := { name := "f", ret := .int, params := [⟨"x", .int⟩, ⟨"y", .int⟩], body := swFallBody }
+  let swFallF : CFunc := { name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [⟨"x", .scalar ⟨true, .int_⟩ false⟩, ⟨"y", .scalar ⟨true, .int_⟩ false⟩], body := swFallBody }
   let swFallProg : CProgram := { file := "t.c", functions := [swFallF] }
   match elabCheck swFallProg with
   | .error _ => IO.println "elab switch fall-through: elabCheck rejects ok"
@@ -2193,12 +2397,12 @@ def main : IO Unit := do
   let swNestBody : List CStmt := [
     .switch (.var "x") [
       .mk (.explicit [1]) [
-        .ite (.binop ">" (.var "x") (.intlit 0)) [.brk] .none,
-        .assign "=" (.var "y") (.intlit 10),
+        .ite (.binop ">" (.var "x") (.intlit 0 .dec "")) [.brk] .none,
+        .assign "=" (.var "y") (.intlit 10 .dec ""),
         .brk
       ]
     ] ]
-  let swNestF : CFunc := { name := "f", ret := .int, params := [⟨"x", .int⟩, ⟨"y", .int⟩], body := swNestBody }
+  let swNestF : CFunc := { name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [⟨"x", .scalar ⟨true, .int_⟩ false⟩, ⟨"y", .scalar ⟨true, .int_⟩ false⟩], body := swNestBody }
   let swNestProg : CProgram := { file := "t.c", functions := [swNestF] }
   match elabCheck swNestProg with
   | .error _ => IO.println "elab switch nested-break: elabCheck rejects ok"
@@ -2214,44 +2418,44 @@ def main : IO Unit := do
   IO.println "elab weekday: no switch, no brk ok"
 
   -- expr-assign: y = (x = 5) lowers to [x = 5; y = x]; residual is lvalue x, not rhs 5
-  let ea1Body : List CStmt := [.assign "=" (.var "y") (.assign "=" (.var "x") (.intlit 5))]
-  let ea1F : CFunc := { name := "f", ret := .int, params := [⟨"x", .int⟩, ⟨"y", .int⟩], body := ea1Body }
+  let ea1Body : List CStmt := [.assign "=" (.var "y") (.assign "=" (.var "x") (.intlit 5 .dec ""))]
+  let ea1F : CFunc := { name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [⟨"x", .scalar ⟨true, .int_⟩ false⟩, ⟨"y", .scalar ⟨true, .int_⟩ false⟩], body := ea1Body }
   let ea1Prog : CProgram := { file := "t.c", functions := [ea1F] }
   let ea1Elab := elabProg ea1Prog
   if progHasExpr (fun | .assign _ _ _ => true | _ => false) ea1Elab then
     throw (IO.userError "elab expr-assign simple: CExpr.assign found after elaboration")
   let ea1Body' := (ea1Elab.functions.head?.map (·.body)).getD []
   match ea1Body' with
-  | [CStmt.assign "=" (CExpr.var "x") (CExpr.intlit 5),
+  | [CStmt.assign "=" (CExpr.var "x") (CExpr.intlit 5 .dec ""),
      CStmt.assign "=" (CExpr.var "y") (CExpr.var "x")] =>
     IO.println "elab expr-assign simple: x=5 then y=x ok"
   | _ => throw (IO.userError s!"elab expr-assign simple: unexpected body {repr ea1Body'}")
 
   -- expr-assign: y = (x = g()) — g() lifted to __ctN; x from temp; y from lvalue x
   let ea2Body : List CStmt := [.assign "=" (.var "y") (.assign "=" (.var "x") (.call "g" []))]
-  let ea2F : CFunc := { name := "h", ret := .int, params := [⟨"x", .int⟩, ⟨"y", .int⟩], body := ea2Body }
+  let ea2F : CFunc := { name := "h", ret := .scalar ⟨true, .int_⟩ false, params := [⟨"x", .scalar ⟨true, .int_⟩ false⟩, ⟨"y", .scalar ⟨true, .int_⟩ false⟩], body := ea2Body }
   let ea2Prog : CProgram := { file := "t.c", functions := [ea2F] }
   let ea2Elab := elabProg ea2Prog
   if progHasExpr (fun | .assign _ _ _ => true | _ => false) ea2Elab then
     throw (IO.userError "elab expr-assign call: CExpr.assign found after elaboration")
   let ea2Body' := (ea2Elab.functions.head?.map (·.body)).getD []
   match ea2Body' with
-  | [CStmt.decl _ .int (.some (CExpr.call "g" [])),
+  | [CStmt.decl _ (.scalar ⟨true, .int_⟩ false) (.some (CExpr.call "g" [])),
      CStmt.assign "=" (CExpr.var "x") _,
      CStmt.assign "=" (CExpr.var "y") (CExpr.var "x")] =>
     IO.println "elab expr-assign call: g() lifted to temp, x from temp, y from lvalue x ok"
   | _ => throw (IO.userError s!"elab expr-assign call: unexpected body {repr ea2Body'}")
 
   -- expr-assign compound: y = (x += 2) lowers to [x = x+2; y = x]
-  let ea3Body : List CStmt := [.assign "=" (.var "y") (.assign "+=" (.var "x") (.intlit 2))]
-  let ea3F : CFunc := { name := "f", ret := .int, params := [⟨"x", .int⟩, ⟨"y", .int⟩], body := ea3Body }
+  let ea3Body : List CStmt := [.assign "=" (.var "y") (.assign "+=" (.var "x") (.intlit 2 .dec ""))]
+  let ea3F : CFunc := { name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [⟨"x", .scalar ⟨true, .int_⟩ false⟩, ⟨"y", .scalar ⟨true, .int_⟩ false⟩], body := ea3Body }
   let ea3Prog : CProgram := { file := "t.c", functions := [ea3F] }
   let ea3Elab := elabProg ea3Prog
   if progHasExpr (fun | .assign _ _ _ => true | _ => false) ea3Elab then
     throw (IO.userError "elab expr-assign compound: CExpr.assign found after elaboration")
   let ea3Body' := (ea3Elab.functions.head?.map (·.body)).getD []
   match ea3Body' with
-  | [CStmt.assign "=" (CExpr.var "x") (CExpr.binop "+" (CExpr.var "x") (CExpr.intlit 2)),
+  | [CStmt.assign "=" (CExpr.var "x") (CExpr.binop "+" (CExpr.var "x") (CExpr.intlit 2 .dec "")),
      CStmt.assign "=" (CExpr.var "y") (CExpr.var "x")] =>
     IO.println "elab expr-assign compound: x=x+2 then y=x ok"
   | _ => throw (IO.userError s!"elab expr-assign compound: unexpected body {repr ea3Body'}")
@@ -2280,16 +2484,16 @@ def main : IO Unit := do
   -- call lift nested: y = f(x)+1 → decl __ctN = f(x); y = __ctN + 1
   let clProg1 : CProgram := {
     file := "t.c", functions := [
-      { name := "f", ret := .int, params := [⟨"a", .int⟩],
+      { name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [⟨"a", .scalar ⟨true, .int_⟩ false⟩],
         body := [.ret (.some (.var "a"))] },
-      { name := "g", ret := .int, params := [⟨"x", .int⟩, ⟨"y", .int⟩],
-        body := [.assign "=" (.var "y") (.binop "+" (.call "f" [.var "x"]) (.intlit 1)),
+      { name := "g", ret := .scalar ⟨true, .int_⟩ false, params := [⟨"x", .scalar ⟨true, .int_⟩ false⟩, ⟨"y", .scalar ⟨true, .int_⟩ false⟩],
+        body := [.assign "=" (.var "y") (.binop "+" (.call "f" [.var "x"]) (.intlit 1 .dec "")),
                  .ret (.some (.var "y"))] }] }
   let clElab1 := elabProg clProg1
   let clGBody1 := ((clElab1.functions.find? (·.name == "g")).map (·.body)).getD []
   match clGBody1 with
-  | [CStmt.decl t .int (.some (CExpr.call "f" [CExpr.var "x"])),
-     CStmt.assign "=" (CExpr.var "y") (CExpr.binop "+" (CExpr.var t') (CExpr.intlit 1)),
+  | [CStmt.decl t (.scalar ⟨true, .int_⟩ false) (.some (CExpr.call "f" [CExpr.var "x"])),
+     CStmt.assign "=" (CExpr.var "y") (CExpr.binop "+" (CExpr.var t') (CExpr.intlit 1 .dec "")),
      CStmt.ret _] =>
     if t != t' then
       throw (IO.userError s!"elab call lift nested: temp mismatch: decl {t} but binop uses {t'}")
@@ -2299,17 +2503,17 @@ def main : IO Unit := do
   -- call-in-arg: y = f(g(x)) — inner g(x) lifted to temp; outer f stays in call-position
   let clProg2 : CProgram := {
     file := "t.c", functions := [
-      { name := "g2", ret := .int, params := [⟨"a", .int⟩],
+      { name := "g2", ret := .scalar ⟨true, .int_⟩ false, params := [⟨"a", .scalar ⟨true, .int_⟩ false⟩],
         body := [.ret (.some (.var "a"))] },
-      { name := "f2", ret := .int, params := [⟨"a", .int⟩],
+      { name := "f2", ret := .scalar ⟨true, .int_⟩ false, params := [⟨"a", .scalar ⟨true, .int_⟩ false⟩],
         body := [.ret (.some (.var "a"))] },
-      { name := "h2", ret := .int, params := [⟨"x", .int⟩, ⟨"y", .int⟩],
+      { name := "h2", ret := .scalar ⟨true, .int_⟩ false, params := [⟨"x", .scalar ⟨true, .int_⟩ false⟩, ⟨"y", .scalar ⟨true, .int_⟩ false⟩],
         body := [.assign "=" (.var "y") (.call "f2" [.call "g2" [.var "x"]]),
                  .ret (.some (.var "y"))] }] }
   let clElab2 := elabProg clProg2
   let clHBody2 := ((clElab2.functions.find? (·.name == "h2")).map (·.body)).getD []
   match clHBody2 with
-  | [CStmt.decl t .int (.some (CExpr.call "g2" [CExpr.var "x"])),
+  | [CStmt.decl t (.scalar ⟨true, .int_⟩ false) (.some (CExpr.call "g2" [CExpr.var "x"])),
      CStmt.assign "=" (CExpr.var "y") (CExpr.call "f2" [CExpr.var t']),
      CStmt.ret _] =>
     if t != t' then
@@ -2322,21 +2526,21 @@ def main : IO Unit := do
   let pow2ElabCP := elabProg pow2SrcCP
   if !progHasStmt (fun | .assign "=" _ (CExpr.call "twice" _) => true | _ => false) pow2ElabCP then
     throw (IO.userError "elab call-pos preserved: p=twice(p) not found after elaboration")
-  if progHasStmt (fun | .decl _ .int (.some (.call "twice" _)) => true | _ => false) pow2ElabCP then
+  if progHasStmt (fun | .decl _ (.scalar ⟨true, .int_⟩ false) (.some (.call "twice" _)) => true | _ => false) pow2ElabCP then
     throw (IO.userError "elab call-pos preserved: unexpected temp decl introduced for twice()")
   IO.println "elab call-pos preserved: p=twice(p) unchanged in call-position ok"
 
   -- call in return: return f(x) lifts call to temp then returns temp
   let retCallProg : CProgram := {
     file := "t.c", functions := [
-      { name := "fRet", ret := .int, params := [⟨"a", .int⟩],
+      { name := "fRet", ret := .scalar ⟨true, .int_⟩ false, params := [⟨"a", .scalar ⟨true, .int_⟩ false⟩],
         body := [.ret (.some (.var "a"))] },
-      { name := "gRet", ret := .int, params := [⟨"x", .int⟩],
+      { name := "gRet", ret := .scalar ⟨true, .int_⟩ false, params := [⟨"x", .scalar ⟨true, .int_⟩ false⟩],
         body := [.ret (.some (.call "fRet" [.var "x"]))] }] }
   let retCallElab := elabProg retCallProg
   let retCallGBody := ((retCallElab.functions.find? (·.name == "gRet")).map (·.body)).getD []
   match retCallGBody with
-  | [CStmt.decl t .int (.some (CExpr.call "fRet" [CExpr.var "x"])),
+  | [CStmt.decl t (.scalar ⟨true, .int_⟩ false) (.some (CExpr.call "fRet" [CExpr.var "x"])),
      CStmt.ret (.some (CExpr.var t'))] =>
     if t != t' then
       throw (IO.userError s!"elab call ret: temp mismatch: decl {t} but ret uses {t'}")
@@ -2348,10 +2552,10 @@ def main : IO Unit := do
   -- coreNF: call nested in binop is NOT core; same program after elaboration IS core
   let coreNFTestProg : CProgram := {
     file := "t.c", functions := [
-      { name := "fCNF", ret := .int, params := [⟨"a", .int⟩],
+      { name := "fCNF", ret := .scalar ⟨true, .int_⟩ false, params := [⟨"a", .scalar ⟨true, .int_⟩ false⟩],
         body := [.ret (.some (.var "a"))] },
-      { name := "gCNF", ret := .int, params := [⟨"x", .int⟩, ⟨"y", .int⟩],
-        body := [.assign "=" (.var "y") (.binop "+" (.call "fCNF" [.var "x"]) (.intlit 1)),
+      { name := "gCNF", ret := .scalar ⟨true, .int_⟩ false, params := [⟨"x", .scalar ⟨true, .int_⟩ false⟩, ⟨"y", .scalar ⟨true, .int_⟩ false⟩],
+        body := [.assign "=" (.var "y") (.binop "+" (.call "fCNF" [.var "x"]) (.intlit 1 .dec "")),
                  .ret (.some (.var "y"))] }] }
   if coreNF coreNFTestProg then
     throw (IO.userError "coreNF pre-elab: expected non-core (call nested in binop)")
@@ -2373,8 +2577,8 @@ def main : IO Unit := do
   -- redeclaration: two declarations of x in the same function body
   let redecl1Prog : CProgram := {
     file := "t.c", functions := [{
-      name := "f", ret := .int, params := [],
-      body := [.decl "x" .int .none, .decl "x" .int .none, .ret (.some (.intlit 0))] }] }
+      name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [],
+      body := [.decl "x" (.scalar ⟨true, .int_⟩ false) .none, .decl "x" (.scalar ⟨true, .int_⟩ false) .none, .ret (.some (.intlit 0 .dec ""))] }] }
   match validate redecl1Prog with
   | .error { err := .Redeclaration "x" "f", .. } => IO.println "neg redeclaration body: ok"
   | .ok _    => throw (IO.userError "neg redeclaration body: expected Redeclaration, got ok")
@@ -2383,8 +2587,8 @@ def main : IO Unit := do
   -- redeclaration: parameter x redeclared in the body
   let redecl2Prog : CProgram := {
     file := "t.c", functions := [{
-      name := "f", ret := .int, params := [⟨"x", .int⟩],
-      body := [.decl "x" .int .none, .ret (.some (.var "x"))] }] }
+      name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [⟨"x", .scalar ⟨true, .int_⟩ false⟩],
+      body := [.decl "x" (.scalar ⟨true, .int_⟩ false) .none, .ret (.some (.var "x"))] }] }
   match validate redecl2Prog with
   | .error { err := .Redeclaration "x" "f", .. } => IO.println "neg redeclaration param: ok"
   | .ok _    => throw (IO.userError "neg redeclaration param: expected Redeclaration, got ok")
@@ -2394,13 +2598,13 @@ def main : IO Unit := do
 
   -- negative: same array variable passed to two array params → DuplicateArrayArg
   let dupArrCallee : CFunc := {
-    name := "g", ret := .int,
-    params := [⟨"p", .array .int⟩, ⟨"q", .array .int⟩],
-    body := [.ret (.some (.intlit 0))] }
+    name := "g", ret := .scalar ⟨true, .int_⟩ false,
+    params := [⟨"p", .array ⟨true, .int_⟩⟩, ⟨"q", .array ⟨true, .int_⟩⟩],
+    body := [.ret (.some (.intlit 0 .dec ""))] }
   let dupArrCaller : CFunc := {
-    name := "h", ret := .int,
-    params := [⟨"a", .array .int⟩],
-    body := [.exprstmt (.call "g" [.var "a", .var "a"]), .ret (.some (.intlit 0))] }
+    name := "h", ret := .scalar ⟨true, .int_⟩ false,
+    params := [⟨"a", .array ⟨true, .int_⟩⟩],
+    body := [.exprstmt (.call "g" [.var "a", .var "a"]), .ret (.some (.intlit 0 .dec ""))] }
   let dupArrProg : CProgram := { file := "t.c", functions := [dupArrCallee, dupArrCaller] }
   match validate dupArrProg with
   | .error { err := .DuplicateArrayArg _ "a", .. } => IO.println "neg dup-array-arg: ok"
@@ -2409,9 +2613,9 @@ def main : IO Unit := do
 
   -- positive: f(a, b) with distinct array vars → validates ok
   let distArrCaller : CFunc := {
-    name := "h2", ret := .int,
-    params := [⟨"a", .array .int⟩, ⟨"b", .array .int⟩],
-    body := [.exprstmt (.call "g" [.var "a", .var "b"]), .ret (.some (.intlit 0))] }
+    name := "h2", ret := .scalar ⟨true, .int_⟩ false,
+    params := [⟨"a", .array ⟨true, .int_⟩⟩, ⟨"b", .array ⟨true, .int_⟩⟩],
+    body := [.exprstmt (.call "g" [.var "a", .var "b"]), .ret (.some (.intlit 0 .dec ""))] }
   let distArrProg : CProgram := { file := "t.c", functions := [dupArrCallee, distArrCaller] }
   match validate distArrProg with
   | .ok _    => IO.println "pos distinct-array-args: ok"
@@ -2471,6 +2675,15 @@ def main : IO Unit := do
 
   -- ── coverage: elaborated programs have codeLoc-wrapped statements ─────────
   runLocCoverage
+
+  -- ── schema_version gate ──────────────────────────────────────────────────
+  runSchemaVersionTest
+
+  -- ── type fixture tests: radix, suffix, const, cast field-survival ─────────
+  runTypeFixtureTests
+
+  -- ── render check: type fixtures compile under gcc and clang ────────────────
+  runRenderCheck
 
   -- ── lean differential gate ───────────────────────────────────────────────
   let diffOut ← IO.Process.output { cmd := "bash", args := #["scripts/lean_diff.sh"] }

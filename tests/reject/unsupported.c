@@ -1,1 +1,1 @@
-int foo(int x) { return (long)x; }
+int foo(int x) { return sizeof(x); }

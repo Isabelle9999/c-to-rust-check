@@ -1,0 +1,102 @@
+{
+  "file": "cast_expr.c",
+  "functions": [
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 22,
+            "line": 1
+          },
+          "value": {
+            "e": {
+              "kind": "var",
+              "name": "x"
+            },
+            "kind": "cast",
+            "type": "long"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 6,
+        "line": 1
+      },
+      "name": "f_cast",
+      "params": [
+        {
+          "name": "x",
+          "type": "int"
+        }
+      ],
+      "ret": "long"
+    },
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 35,
+            "line": 2
+          },
+          "value": {
+            "e": {
+              "kind": "var",
+              "name": "x"
+            },
+            "kind": "cast",
+            "type": "uint"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 14,
+        "line": 2
+      },
+      "name": "f_cast_uint",
+      "params": [
+        {
+          "name": "x",
+          "type": "int"
+        }
+      ],
+      "ret": "uint"
+    },
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 33,
+            "line": 3
+          },
+          "value": {
+            "e": {
+              "kind": "var",
+              "name": "x"
+            },
+            "kind": "cast",
+            "type": "llong"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 11,
+        "line": 3
+      },
+      "name": "f_cast_llong",
+      "params": [
+        {
+          "name": "x",
+          "type": "int"
+        }
+      ],
+      "ret": "llong"
+    }
+  ],
+  "schema_version": 3
+}

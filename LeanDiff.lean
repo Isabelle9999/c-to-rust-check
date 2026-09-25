@@ -15,11 +15,8 @@ private def parseDecInt (s : String) : Option Int :=
 private def parseValue (ty : CType) (tok : String) : Option Value := do
   let i ← parseDecInt tok
   match ty with
-  | .int   => some (mkVal ⟨true,  .int_⟩  i)
-  | .long  => some (mkVal ⟨true,  .long_⟩ i)
-  | .uint  => some (mkVal ⟨false, .int_⟩  i)
-  | .char  => some (mkVal ⟨true,  .char_⟩ i)
-  | _      => none
+  | .scalar it _ => some (mkVal it i)
+  | .array _     => none
 
 -- parse whitespace-separated tokens into Args walking the parameter list.
 -- array param: consumes <L> then L element tokens; the immediately following

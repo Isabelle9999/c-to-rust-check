@@ -1,0 +1,57 @@
+{
+  "file": "restrict_drop.c",
+  "functions": [
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 42,
+            "line": 1
+          },
+          "value": {
+            "kind": "binop",
+            "l": {
+              "base": {
+                "kind": "var",
+                "name": "a"
+              },
+              "idx": {
+                "kind": "intlit",
+                "radix": 10,
+                "suffix": "",
+                "value": 0
+              },
+              "kind": "index"
+            },
+            "op": "+",
+            "r": {
+              "kind": "var",
+              "name": "n"
+            }
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 1
+      },
+      "name": "f_restrict",
+      "params": [
+        {
+          "name": "a",
+          "type": {
+            "array": "int"
+          }
+        },
+        {
+          "name": "n",
+          "type": "int"
+        }
+      ],
+      "ret": "int"
+    }
+  ],
+  "schema_version": 3
+}

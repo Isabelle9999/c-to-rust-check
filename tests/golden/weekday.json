@@ -29,6 +29,8 @@
                   "op": "=",
                   "rhs": {
                     "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
                     "value": 0
                   }
                 },
@@ -59,6 +61,8 @@
                   "op": "=",
                   "rhs": {
                     "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
                     "value": 1
                   }
                 },
@@ -89,6 +93,8 @@
                   "op": "=",
                   "rhs": {
                     "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
                     "value": 1
                   }
                 },
@@ -119,6 +125,8 @@
                   "op": "=",
                   "rhs": {
                     "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
                     "value": 1
                   }
                 },
@@ -149,6 +157,8 @@
                   "op": "=",
                   "rhs": {
                     "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
                     "value": 1
                   }
                 },
@@ -179,6 +189,8 @@
                   "op": "=",
                   "rhs": {
                     "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
                     "value": 1
                   }
                 },
@@ -209,6 +221,8 @@
                   "op": "=",
                   "rhs": {
                     "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
                     "value": 0
                   }
                 },
@@ -240,6 +254,8 @@
                   "rhs": {
                     "e": {
                       "kind": "intlit",
+                      "radix": 10,
+                      "suffix": "",
                       "value": 1
                     },
                     "kind": "unop",
@@ -294,5 +310,5 @@
       "ret": "int"
     }
   ],
-  "schema_version": 2
+  "schema_version": 3
 }

@@ -59,6 +59,7 @@ private def containsCall : CExpr → Bool
   | .binop _ l r => containsCall l || containsCall r
   | .unop _ e    => containsCall e
   | .index b i   => containsCall b || containsCall i
+  | .cast _ e    => containsCall e
   | _            => false
 
 -- elabExpr: recurse through expression tree; elaborate incdec into plain assigns.
@@ -68,7 +69,7 @@ private def containsCall : CExpr → Bool
 -- post-incdec temp declared as int; elaborator has no type information.
 -- Call args elaborated via List.attach so membership proof enables termination.
 private def elabExpr : CExpr → Nat → List CStmt × CExpr × Nat
-  | .intlit i, n  => ([], .intlit i, n)
+  | .intlit i _ _, n  => ([], .intlit i .dec "", n)
   | .var v, n     => ([], .var v, n)
   | .binop op l r, n =>
       let (pre1, l', n1) := elabExpr l n
@@ -91,7 +92,7 @@ private def elabExpr : CExpr → Nat → List CStmt × CExpr × Nat
           (preAcc ++ pre1, esAcc ++ [e'], n1))
         ([], [], n)
       let (t, n2) := fresh n1
-      (pre ++ [.decl t .int (.some (.call f args'))], .var t, n2)
+      (pre ++ [.decl t (.scalar ⟨true, .int_⟩ false) (.some (.call f args'))], .var t, n2)
   | .assign op lhs rhs, n =>
       -- lvalues are pure (var or index with pure index) in accepted surface; lPre empty in practice
       let (lPre, l', n1) := elabExpr lhs n
@@ -106,7 +107,7 @@ private def elabExpr : CExpr → Nat → List CStmt × CExpr × Nat
       let (r, n2)           := fresh n1
       let (tPre, t', n3)    := elabExpr t n2
       let (fPre, f', n4)    := elabExpr f n3
-      (condPre ++ [.decl r .int .none,
+      (condPre ++ [.decl r (.scalar ⟨true, .int_⟩ false) .none,
                    .ite c'
                      (tPre ++ [.assign "=" (.var r) t'])
                      (.some (fPre ++ [.assign "=" (.var r) f']))],
@@ -121,12 +122,15 @@ private def elabExpr : CExpr → Nat → List CStmt × CExpr × Nat
       let (tPre, target', n0) := elabExpr target n
       let delta := if op == "++" then "+" else "-"
       if pos == "pre" then
-        (tPre ++ [.assign "=" target' (.binop delta target' (.intlit 1))], target', n0)
+        (tPre ++ [.assign "=" target' (.binop delta target' (.intlit 1 .dec ""))], target', n0)
       else
         let (t, n') := fresh n0
-        (tPre ++ [.decl t .int (.some target'),
-                  .assign "=" target' (.binop delta target' (.intlit 1))],
+        (tPre ++ [.decl t (.scalar ⟨true, .int_⟩ false) (.some target'),
+                  .assign "=" target' (.binop delta target' (.intlit 1 .dec ""))],
          .var t, n')
+  | .cast ty e, n =>
+      let (pre, e', n') := elabExpr e n
+      (pre, .cast ty e', n')
 termination_by e _ => sizeOf e
 decreasing_by
   all_goals first
@@ -161,9 +165,9 @@ private def allCasesOk (cases : List CCase) : Bool :=
 
 -- buildOr: (t == v1) || (t == v2) || ... for a list of switch case values
 private def buildOr (t : String) : List Int → CExpr
-  | []        => .intlit 0
-  | [v]       => .binop "==" (.var t) (.intlit v)
-  | v :: rest => .binop "||" (.binop "==" (.var t) (.intlit v)) (buildOr t rest)
+  | []        => .intlit 0 .dec ""
+  | [v]       => .binop "==" (.var t) (.intlit v .dec "")
+  | v :: rest => .binop "||" (.binop "==" (.var t) (.intlit v .dec "")) (buildOr t rest)
 
 -- buildSwitchChain: nested ite from (label, stripped body) list
 -- explicit cases form the if-chain in source order; dflt is the final else
@@ -191,7 +195,7 @@ private def whlWithCond (condPre : List CStmt) (cond' : CExpr)
   if condPre.isEmpty then
     [CStmt.whl cond' body]
   else
-    [CStmt.whl (.intlit 1)
+    [CStmt.whl (.intlit 1 .dec "")
       (condPre ++ [CStmt.ite cond' [] (.some [CStmt.brk])] ++ body)]
 
 -- elaborate a list of call arguments left-to-right; inner calls lifted by elabExpr
@@ -214,7 +218,7 @@ private def elabStmt : CStmt → Nat → List CStmt × Nat
       -- value discarded; pos irrelevant at statement position
       let delta := if op == "++" then "+" else "-"
       let (tPre, target', n') := elabExpr target n
-      (tPre ++ [.assign "=" target' (.binop delta target' (.intlit 1))], n')
+      (tPre ++ [.assign "=" target' (.binop delta target' (.intlit 1 .dec ""))], n')
   -- call-position: entire exprstmt is a call; elaborate args only, keep call in place
   | .exprstmt (.call f args), n =>
       let (pre, args', n') := elabCallArgs args n
@@ -242,7 +246,7 @@ private def elabStmt : CStmt → Nat → List CStmt × Nat
         | .none   => ([], n)
         | .some i => elabStmt i n
       let (condPre, condExpr, n2) : List CStmt × CExpr × Nat := match cond with
-        | .none   => ([], CExpr.intlit 1, n1)
+        | .none   => ([], CExpr.intlit 1 .dec "", n1)
         | .some c => elabExpr c n1
       let (bodySs, n3) := elabStmts body n2
       let (stepSs, n4) := match step with
@@ -253,7 +257,7 @@ private def elabStmt : CStmt → Nat → List CStmt × Nat
       -- while(1) { body; condPre; if cond' {} else { break } } — single body, test after
       let (condPre, cond', n0) : List CStmt × CExpr × Nat := elabExpr cond n
       let (bodySs, n') := elabStmts body n0
-      ([CStmt.whl (.intlit 1)
+      ([CStmt.whl (.intlit 1 .dec "")
           (bodySs ++ condPre ++ [CStmt.ite cond' [] (.some [CStmt.brk])])], n')
   | .ite c thn els, n =>
       -- condition evaluated once; condPre runs before the branch
@@ -278,7 +282,7 @@ private def elabStmt : CStmt → Nat → List CStmt × Nat
         let (tName, n2)    := fresh n1
         let (lowered, n3)  := lowerCases cases n2
         let chain          := buildSwitchChain tName lowered
-        (sPre ++ [.decl tName .int (.some s')] ++ chain, n3)
+        (sPre ++ [.decl tName (.scalar ⟨true, .int_⟩ false) (.some s')] ++ chain, n3)
   -- call-position: plain assign whose entire rhs is a call; elaborate args only, keep call in place
   -- compound ops fall through to generic (they expand to binop, not call-position)
   -- this keeps p = twice(p) unchanged (pow2sum pattern; no type info needed; arg is pure var)

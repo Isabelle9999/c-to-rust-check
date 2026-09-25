@@ -108,9 +108,14 @@ private def evalUnop (op : String) (v : Value) : Except Trap Value :=
                return mkVal ty (Int.ofNat (m.toNat - 1 - ua))
   | _   => throw (.notCore op)
 
+-- extract IntType from a CType; none for array (not a scalar)
+private def ctypeToIntType : CType → Option IntType
+  | .scalar it _ => some it
+  | .array _     => none
+
 -- pure evaluator for core-form expressions (no call/assign/incdec/ternary/comma)
 def evalExpr (env : Env) : CExpr → Except Trap Value
-  | .intlit i => return mkVal ⟨true, .int_⟩ i
+  | .intlit i _ _ => return mkVal ⟨true, .int_⟩ i
   | .var n =>
       match env.scalars.get? n with
       | .none            => throw (.unboundVar n)
@@ -145,6 +150,10 @@ def evalExpr (env : Env) : CExpr → Except Trap Value
       let rv ← evalExpr env r
       let (lc, rc) := conv lv rv
       applyBinop op lc rc
+  | .cast ty e =>
+      match ctypeToIntType ty with
+      | .none    => throw (.notCore "cast-array")
+      | .some it => do let v ← evalExpr env e; return convert x86_64 it v
   | .call _ _      => throw (.notCore "call")
   | .assign _ _ _  => throw (.notCore "assign")
   | .incdec _ _ _  => throw (.notCore "incdec")

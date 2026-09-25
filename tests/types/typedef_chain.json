@@ -1,0 +1,74 @@
+{
+  "file": "typedef_chain.c",
+  "functions": [
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 22,
+            "line": 3
+          },
+          "value": {
+            "kind": "var",
+            "name": "x"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 3
+      },
+      "name": "f_chain",
+      "params": [
+        {
+          "name": "x",
+          "type": {
+            "type": "llong",
+            "typedef": "i64"
+          }
+        }
+      ],
+      "ret": {
+        "type": "llong",
+        "typedef": "i64"
+      }
+    },
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 23,
+            "line": 4
+          },
+          "value": {
+            "kind": "var",
+            "name": "x"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 4
+      },
+      "name": "f_chain2",
+      "params": [
+        {
+          "name": "x",
+          "type": {
+            "type": "ullong",
+            "typedef": "u64"
+          }
+        }
+      ],
+      "ret": {
+        "type": "ullong",
+        "typedef": "u64"
+      }
+    }
+  ],
+  "schema_version": 3
+}

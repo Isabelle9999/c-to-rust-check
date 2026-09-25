@@ -1,9 +1,25 @@
 -- AST inductives mirroring the JSON schema emitted by frontend/c_to_json.py
 
--- scalar and array types; array elem is always scalar in v1 frontend
+-- integer rank in the C type hierarchy
+inductive Rank where
+  | bool_ | char_ | plainChar_ | short_ | int_ | long_ | longLong_
+  deriving Repr, BEq, DecidableEq
+
+-- C integer type: signedness + rank
+structure IntType where
+  signed : Bool
+  rank   : Rank
+  deriving Repr, BEq
+
+-- literal radix; char_ for character-constant literals
+inductive LitRadix where
+  | dec | hex | oct | char_
+  deriving Repr, BEq
+
+-- scalar and array types; array elem is always a scalar IntType
 inductive CType where
-  | int | long | uint | char
-  | array (elem : CType)
+  | scalar (ty : IntType) (isConst : Bool)
+  | array  (elem : IntType)
   deriving Repr, BEq
 
 -- function parameter
@@ -14,7 +30,7 @@ structure Param where
 
 -- lvalues reuse CExpr (.var / .index); the frontend's _lv emits the same JSON shape
 inductive CExpr where
-  | intlit  (value : Int)
+  | intlit  (value : Int) (radix : LitRadix) (suffix : String)
   | var     (name : String)
   | binop   (op : String) (l r : CExpr)
   | unop    (op : String) (e : CExpr)
@@ -25,6 +41,8 @@ inductive CExpr where
   | call    (name : String) (args : List CExpr)
   -- surface: assign in expression position; elaborator lifts to CStmt.assign
   | assign  (op : String) (lhs : CExpr) (rhs : CExpr)
+  -- explicit type conversion; evaluates operand then applies convert to target type
+  | cast    (ty : CType) (e : CExpr)
   deriving Repr, BEq
 
 -- switch case label: explicit integer list or default
@@ -109,8 +127,8 @@ private def max2Ast : CProgram := {
   file := "max2.c"
   functions := [{
     name   := "max2"
-    ret    := .int
-    params := [⟨"x", .int⟩, ⟨"y", .int⟩]
+    ret    := .scalar ⟨true, .int_⟩ false
+    params := [⟨"x", .scalar ⟨true, .int_⟩ false⟩, ⟨"y", .scalar ⟨true, .int_⟩ false⟩]
     body   := [.ite (.binop ">=" (.var "x") (.var "y"))
                     [.ret (.some (.var "x"))]
                     (.some [.ret (.some (.var "y"))])]
@@ -124,8 +142,8 @@ private def max2Ast : CProgram := {
 -- switch sanity: one explicit case (vals [0]) and a default
 private def switchEx : CStmt :=
   .switch (.var "d") [
-    .mk (.explicit [0]) [.assign "=" (.var "r") (.intlit 0), .brk],
-    .mk .dflt           [.assign "=" (.var "r") (.intlit (-1)), .brk]
+    .mk (.explicit [0]) [.assign "=" (.var "r") (.intlit 0 .dec ""), .brk],
+    .mk .dflt           [.assign "=" (.var "r") (.intlit (-1) .dec ""), .brk]
   ]
 
 #guard (match switchEx with

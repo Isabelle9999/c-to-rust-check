@@ -1,0 +1,37 @@
+{
+  "file": "const_param.c",
+  "functions": [
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 28,
+            "line": 1
+          },
+          "value": {
+            "kind": "var",
+            "name": "x"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 1
+      },
+      "name": "f_const",
+      "params": [
+        {
+          "name": "x",
+          "type": {
+            "const": true,
+            "type": "int"
+          }
+        }
+      ],
+      "ret": "int"
+    }
+  ],
+  "schema_version": 3
+}

@@ -1,5 +1,5 @@
 import Lean.Data.Json
-import CSemantics.Ast
+import CSemantics.Runtime
 
 open Lean (Json)
 
@@ -20,28 +20,71 @@ private def parseLocOpt? (j : Json) : Except String (Option Loc) :=
     let col  ← optF locJ "col"  Lean.fromJson?
     return some { file, line, col }
 
+-- map the 12 canonical type-name strings to IntType
+private def parseIntTypeStr? (s : String) : Except String IntType :=
+  match s with
+  | "bool"   => .ok ⟨false, .bool_⟩
+  | "char"   => .ok mkCharType
+  | "schar"  => .ok ⟨true,  .char_⟩
+  | "uchar"  => .ok ⟨false, .char_⟩
+  | "short"  => .ok ⟨true,  .short_⟩
+  | "ushort" => .ok ⟨false, .short_⟩
+  | "int"    => .ok ⟨true,  .int_⟩
+  | "uint"   => .ok ⟨false, .int_⟩
+  | "long"   => .ok ⟨true,  .long_⟩
+  | "ulong"  => .ok ⟨false, .long_⟩
+  | "llong"  => .ok ⟨true,  .longLong_⟩
+  | "ullong" => .ok ⟨false, .longLong_⟩
+  | s        => .error s!"CType: unknown type name \"{s}\""
+
+-- CType: string (non-const scalar), {"array": string} (array), or {"type": string, "const"?: bool}
+private partial def parseCType? (j : Json) : Except String CType := do
+  match j with
+  | .str s   =>
+    let it ← parseIntTypeStr? s
+    return .scalar it false
+  | .obj _   =>
+    match j.getObjVal? "array" with
+    | .ok arrJ =>
+      let s  ← arrJ.getStr?
+      let it ← parseIntTypeStr? s
+      return .array it
+    | .error _ =>
+      let tyStr   ← j.getObjValAs? String "type"
+      let it      ← parseIntTypeStr? tyStr
+      let isConst := match j.getObjValAs? Bool "const" with
+        | .ok b    => b
+        | .error _ => false
+      return .scalar it isConst
+  | _ => .error "CType: expected string or object"
+
+instance : Lean.FromJson CType where fromJson? := parseCType?
+
+-- LitRadix: numeric 10/8/16 or string "char"
+private def parseLitRadix? (j : Json) : Except String LitRadix :=
+  match j.getInt? with
+  | .ok 10 => .ok .dec
+  | .ok 8  => .ok .oct
+  | .ok 16 => .ok .hex
+  | .ok n  => .error s!"LitRadix: unknown radix {n}"
+  | .error _ =>
+    match j with
+    | .str "char" => .ok .char_
+    | _ => .error "LitRadix: expected 10, 8, 16, or \"char\""
+
 -- deserializers below are intentionally partial: they recurse on Json sub-fields
 -- extracted via getObjVal?, which is not provably decreasing; correctness is
 -- established by the round-trip tests, not proofs, so partial is the right choice
-
--- CType: string scalar or {"array": scalar}
-private partial def parseCType? (j : Json) : Except String CType := do
-  match j with
-  | .str "int"  => return .int
-  | .str "long" => return .long
-  | .str "uint" => return .uint
-  | .str "char" => return .char
-  | .str s      => .error s!"CType: unknown \"{s}\""
-  | .obj _      => return .array (← parseCType? (← j.getObjVal? "array"))
-  | _           => .error "CType: expected string or {\"array\":...} object"
-
-instance : Lean.FromJson CType where fromJson? := parseCType?
 
 -- CExpr: dispatched on "kind"; self-recursive
 private partial def fromJsonCExpr? (j : Json) : Except String CExpr := do
   let kind ← j.getObjValAs? String "kind"
   match kind with
-  | "intlit"  => return .intlit (← j.getObjValAs? Int "value")
+  | "intlit"  =>
+    let value  ← j.getObjValAs? Int "value"
+    let radix  ← j.getObjVal? "radix" >>= parseLitRadix?
+    let suffix ← j.getObjValAs? String "suffix"
+    return .intlit value radix suffix
   | "var"     => return .var    (← j.getObjValAs? String "name")
   | "binop"   =>
     return .binop (← j.getObjValAs? String "op")
@@ -69,11 +112,14 @@ private partial def fromJsonCExpr? (j : Json) : Except String CExpr := do
     let argsArr ← j.getObjVal? "args" >>= Json.getArr?
     let args    ← argsArr.toList.mapM fromJsonCExpr?
     return .call name args
-  -- assign in expression position (e.g. inside comma); see min3.json
+  -- assign in expression position (e.g. inside comma in min3)
   | "assign"  =>
     return .assign (← j.getObjValAs? String "op")
                    (← j.getObjVal? "lhs" >>= fromJsonCExpr?)
                    (← j.getObjVal? "rhs" >>= fromJsonCExpr?)
+  | "cast"    =>
+    return .cast (← j.getObjValAs? CType "type")
+                 (← j.getObjVal? "e" >>= fromJsonCExpr?)
   | k => .error s!"CExpr: unknown kind \"{k}\""
 
 instance : Lean.FromJson CExpr where fromJson? := fromJsonCExpr?
@@ -165,26 +211,52 @@ instance : Lean.FromJson CFunc where
     let loc    ← parseLocOpt? j
     return { name, ret, params, body, loc }
 
--- CProgram: accepts schema_version field (ignored; both v1 and v2 accepted)
+-- CProgram: schema_version must be exactly 3; checked before any other field
 instance : Lean.FromJson CProgram where
   fromJson? j := do
+    let sv ← match j.getObjVal? "schema_version" with
+      | .error _ => .error "schema_version: missing, expected 3"
+      | .ok v    => v.getInt?
+    if sv ≠ 3 then .error s!"schema_version: expected 3, got {sv}"
+    else do
     let file      ← j.getObjValAs? String       "file"
     let functions ← j.getObjValAs? (List CFunc) "functions"
     return { file, functions }
 
 -- ToJson: supports the stability check (fromJson? ∘ toJson ∘ fromJson? = fromJson?)
 
+-- map IntType back to the canonical 12 type-name strings
+private def intTypeToStr : IntType → String
+  | ⟨_, .bool_⟩         => "bool"
+  | ⟨_, .plainChar_⟩    => "char"
+  | ⟨true,  .char_⟩     => "schar"
+  | ⟨false, .char_⟩     => "uchar"
+  | ⟨true,  .short_⟩    => "short"
+  | ⟨false, .short_⟩    => "ushort"
+  | ⟨true,  .int_⟩      => "int"
+  | ⟨false, .int_⟩      => "uint"
+  | ⟨true,  .long_⟩     => "long"
+  | ⟨false, .long_⟩     => "ulong"
+  | ⟨true,  .longLong_⟩ => "llong"
+  | ⟨false, .longLong_⟩ => "ullong"
+
 private def toJsonCType : CType → Json
-  | .int     => .str "int"
-  | .long    => .str "long"
-  | .uint    => .str "uint"
-  | .char    => .str "char"
-  | .array e => Json.mkObj [("array", toJsonCType e)]
+  | .scalar it false => .str (intTypeToStr it)
+  | .scalar it true  => Json.mkObj [("const", .bool true), ("type", .str (intTypeToStr it))]
+  | .array  it       => Json.mkObj [("array", .str (intTypeToStr it))]
 
 instance : Lean.ToJson CType where toJson := toJsonCType
 
+private def toJsonLitRadix : LitRadix → Json
+  | .dec   => Lean.toJson (10 : Int)
+  | .oct   => Lean.toJson (8  : Int)
+  | .hex   => Lean.toJson (16 : Int)
+  | .char_ => .str "char"
+
 private def toJsonCExpr : CExpr → Json
-  | .intlit v        => Json.mkObj [("kind", .str "intlit"), ("value", Lean.toJson v)]
+  | .intlit v r s    =>
+    Json.mkObj [("kind", .str "intlit"), ("radix", toJsonLitRadix r),
+                ("suffix", .str s), ("value", Lean.toJson v)]
   | .var n           => Json.mkObj [("kind", .str "var"), ("name", .str n)]
   | .binop op l r    =>
     Json.mkObj [("kind", .str "binop"), ("l", toJsonCExpr l), ("op", .str op), ("r", toJsonCExpr r)]
@@ -202,6 +274,8 @@ private def toJsonCExpr : CExpr → Json
     Json.mkObj [("args", .arr (args.map toJsonCExpr).toArray), ("kind", .str "call"), ("name", .str n)]
   | .assign op l r   =>
     Json.mkObj [("kind", .str "assign"), ("lhs", toJsonCExpr l), ("op", .str op), ("rhs", toJsonCExpr r)]
+  | .cast ty e       =>
+    Json.mkObj [("e", toJsonCExpr e), ("kind", .str "cast"), ("type", Lean.toJson ty)]
 
 instance : Lean.ToJson CExpr where toJson := toJsonCExpr
 
@@ -271,4 +345,4 @@ instance : Lean.ToJson CProgram where
   toJson p :=
     Json.mkObj [("file",           .str p.file),
                 ("functions",      .arr (p.functions.map toJsonCFunc).toArray),
-                ("schema_version", .num 2)]
+                ("schema_version", .num 3)]

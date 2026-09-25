@@ -1,0 +1,10 @@
+int f_dec(int x) { return x + 42; }
+int f_hex(int x) { return x + 0x2a; }
+int f_oct(int x) { return x + 052; }
+int f_char(int x) { return x + '*'; }
+int f_char_escape(int x) { return x + '\n'; }
+int f_suffix_u(int x) { return x + 42u; }
+int f_suffix_l(int x) { return x + 42l; }
+int f_suffix_ul(int x) { return x + 42ul; }
+int f_suffix_ll(int x) { return x + 42ll; }
+int f_suffix_ull(int x) { return x + 42ull; }

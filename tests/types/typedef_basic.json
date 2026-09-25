@@ -1,0 +1,74 @@
+{
+  "file": "typedef_basic.c",
+  "functions": [
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 26,
+            "line": 3
+          },
+          "value": {
+            "kind": "var",
+            "name": "x"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 7,
+        "line": 3
+      },
+      "name": "f_myint",
+      "params": [
+        {
+          "name": "x",
+          "type": {
+            "type": "int",
+            "typedef": "myint"
+          }
+        }
+      ],
+      "ret": {
+        "type": "int",
+        "typedef": "myint"
+      }
+    },
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 32,
+            "line": 4
+          },
+          "value": {
+            "kind": "var",
+            "name": "x"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 9,
+        "line": 4
+      },
+      "name": "f_myulong",
+      "params": [
+        {
+          "name": "x",
+          "type": {
+            "type": "ulong",
+            "typedef": "myulong"
+          }
+        }
+      ],
+      "ret": {
+        "type": "ulong",
+        "typedef": "myulong"
+      }
+    }
+  ],
+  "schema_version": 3
+}

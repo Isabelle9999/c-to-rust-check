@@ -29,6 +29,8 @@
                   "op": "=",
                   "rhs": {
                     "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
                     "value": 10
                   }
                 }
@@ -52,6 +54,8 @@
                   "op": "=",
                   "rhs": {
                     "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
                     "value": 20
                   }
                 },
@@ -105,5 +109,5 @@
       "ret": "int"
     }
   ],
-  "schema_version": 2
+  "schema_version": 3
 }

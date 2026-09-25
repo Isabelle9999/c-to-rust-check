@@ -53,13 +53,127 @@ def _loc_str(path: str, coord: object | None) -> str:
     return f"{path}:{line}{col_part}"
 
 
+# ── integer type specifier table ─────────────────────────────────────────────
+# Maps sorted tuple of specifier keywords to canonical JSON type name.
+# Covers all 12 integer types and their C spelling variants.
+
+_ITYPE_MAP: dict[tuple[str, ...], str] = {
+    # bool
+    ("_Bool",): "bool",
+    # plain char
+    ("char",): "char",
+    # signed char
+    ("char", "signed"): "schar",
+    # unsigned char
+    ("char", "unsigned"): "uchar",
+    # signed short
+    ("short",): "short",
+    ("short", "signed"): "short",
+    ("int", "short"): "short",
+    ("int", "short", "signed"): "short",
+    # unsigned short
+    ("short", "unsigned"): "ushort",
+    ("int", "short", "unsigned"): "ushort",
+    # signed int
+    ("int",): "int",
+    ("signed",): "int",
+    ("int", "signed"): "int",
+    # unsigned int
+    ("unsigned",): "uint",
+    ("int", "unsigned"): "uint",
+    # signed long
+    ("long",): "long",
+    ("long", "signed"): "long",
+    ("int", "long"): "long",
+    ("int", "long", "signed"): "long",
+    # unsigned long
+    ("long", "unsigned"): "ulong",
+    ("int", "long", "unsigned"): "ulong",
+    # signed long long
+    ("long", "long"): "llong",
+    ("long", "long", "signed"): "llong",
+    ("int", "long", "long"): "llong",
+    ("int", "long", "long", "signed"): "llong",
+    # unsigned long long
+    ("long", "long", "unsigned"): "ullong",
+    ("int", "long", "long", "unsigned"): "ullong",
+}
+
 # ── integer constant parsing ──────────────────────────────────────────────────
 
-_INT_SUFFIX = re.compile(r"[uUlL]+$")
+_INT_SUFFIX_RE = re.compile(r"[uUlLfF]*$")
+
+# C11 6.4.4.4 single-character escape sequences
+_ESCAPE_MAP: dict[str, int] = {
+    "a": 7,
+    "b": 8,
+    "f": 12,
+    "n": 10,
+    "r": 13,
+    "t": 9,
+    "v": 11,
+    "'": 39,
+    '"': 34,
+    "\\": 92,
+    "?": 63,
+    "0": 0,
+}
 
 
-def _parse_int(value: str) -> int:
-    return int(_INT_SUFFIX.sub("", value), 0)
+def _parse_char_const(raw: str) -> int:
+    """Parse a C character constant (without outer single quotes) to its integer value."""
+    if raw.startswith("\\"):
+        esc = raw[1:]
+        if esc in _ESCAPE_MAP:
+            return _ESCAPE_MAP[esc]
+        if esc.startswith("x"):
+            return int(esc[1:], 16)
+        if esc[0].isdigit():
+            return int(esc, 8)
+        raise Reject(f"RejectUnsupported(char escape '\\{esc}')")
+    if len(raw) != 1:
+        raise Reject("RejectUnsupported(multi-char constant)")
+    return ord(raw)
+
+
+def _parse_int_literal(node_type: str, value: str) -> dict:  # type: ignore[type-arg]
+    """Parse a pycparser Constant to {value, radix, suffix} dict."""
+    # Character constant
+    if node_type == "char":
+        # pycparser delivers value as 'x' or '\n' (with surrounding single quotes)
+        inner = value[1:-1]
+        ival = _parse_char_const(inner)
+        return {"value": ival, "radix": "char", "suffix": ""}
+
+    # Integer literal: strip suffix, detect radix
+    m = _INT_SUFFIX_RE.search(value)
+    suffix_raw = m.group(0) if m else ""
+    digits = value[: len(value) - len(suffix_raw)]
+
+    # Normalize suffix: collapse to u/l/ul/ll/ull (lowercase, u before l)
+    sl = suffix_raw.lower()
+    u_count = sl.count("u")
+    l_count = sl.count("l")
+    if u_count > 1 or l_count > 2:
+        raise Reject(f"RejectUnsupported(integer suffix '{suffix_raw}')")
+    if l_count == 0:
+        norm = "u" * u_count
+    elif l_count == 1:
+        norm = ("u" if u_count else "") + "l"
+    else:
+        norm = ("u" if u_count else "") + "ll"
+
+    if digits.startswith("0x") or digits.startswith("0X"):
+        radix = 16
+        ival = int(digits, 16)
+    elif digits.startswith("0") and len(digits) > 1:
+        radix = 8
+        ival = int(digits, 8)
+    else:
+        radix = 10
+        ival = int(digits, 10)
+
+    return {"value": ival, "radix": radix, "suffix": norm}
 
 
 # ── exporter ──────────────────────────────────────────────────────────────────
@@ -68,6 +182,8 @@ def _parse_int(value: str) -> int:
 class Exporter:
     def __init__(self) -> None:
         self._path = ""
+        self._typedefs: dict[str, object] = {}  # name -> resolved type JSON or dict
+        self._restrict_count: int = 0
 
     def _loc_dict(self, coord: object) -> dict:  # type: ignore[type-arg]
         """Return a loc dict from a pycparser Coord, or empty dict if absent."""
@@ -94,6 +210,8 @@ class Exporter:
 
     def export(self, path: str) -> dict:  # type: ignore[type-arg]
         self._path = path
+        self._typedefs = {}
+        self._restrict_count = 0
         src = open(path).read()
         # reject preprocessor directives before stripping comments
         for i, line in enumerate(src.splitlines(), 1):
@@ -109,52 +227,100 @@ class Exporter:
         for node in tree.ext:
             if isinstance(node, c_ast.FuncDef):
                 funcs.append(self._func(node))
+            elif isinstance(node, c_ast.Decl) and isinstance(node.type, c_ast.TypeDecl):
+                # typedef declaration at file scope
+                if "typedef" in (node.quals or []) or (
+                    node.storage and "typedef" in node.storage
+                ):
+                    self._register_typedef(node)
+                else:
+                    coord = getattr(node, "coord", None)
+                    self._reject(coord, f"RejectUnsupported({type(node).__name__})")
+            elif isinstance(node, c_ast.Typedef):
+                self._register_typedef_node(node)
             else:
                 coord = getattr(node, "coord", None)
                 self._reject(coord, f"RejectUnsupported({type(node).__name__})")
-        return {"file": os.path.basename(path), "functions": funcs, "schema_version": 2}
+        return {"file": os.path.basename(path), "functions": funcs, "schema_version": 3}
 
-    # ── function ──────────────────────────────────────────────────────────────
+    def _register_typedef(self, node: c_ast.Decl) -> None:
+        """Register a typedef from a Decl node with storage=["typedef"]."""
+        name = node.name
+        coord = getattr(node, "coord", None)
+        ty_node = node.type
+        if isinstance(ty_node, c_ast.TypeDecl):
+            try:
+                ty_json = self._ident_type_json(ty_node.type, coord, typedef_name=None)
+            except Reject:
+                self._reject(coord, f"RejectUnsupported(typedef to non-scalar: {name})")
+                raise
+            self._typedefs[name] = ty_json
+        else:
+            self._reject(coord, f"RejectUnsupported(typedef to non-scalar: {name})")
 
-    def _func(self, node: c_ast.FuncDef) -> dict:  # type: ignore[type-arg]
-        decl = node.decl
-        func_decl = decl.type  # FuncDecl
-        ret = self._scalar_type(func_decl.type)  # TypeDecl
-        params = self._params(func_decl.args)
-        body = self._block(node.body)
-        result: dict = {  # type: ignore[type-arg]
-            "kind": "func",
-            "name": decl.name,
-            "ret": ret,
-            "params": params,
-            "body": body,
-        }
-        loc = self._loc_dict(getattr(decl, "coord", None))
-        if loc:
-            result["loc"] = loc
-        return result
+    def _register_typedef_node(self, node: c_ast.Typedef) -> None:
+        """Register a typedef from a Typedef AST node."""
+        name = node.name
+        coord = getattr(node, "coord", None)
+        ty_node = node.type
+        if isinstance(ty_node, c_ast.TypeDecl):
+            try:
+                ty_json = self._ident_type_json(ty_node.type, coord, typedef_name=None)
+            except Reject:
+                self._reject(coord, f"RejectUnsupported(typedef to non-scalar: {name})")
+                raise
+            self._typedefs[name] = ty_json
+        else:
+            self._reject(coord, f"RejectUnsupported(typedef to non-scalar: {name})")
 
     # ── types ─────────────────────────────────────────────────────────────────
 
-    def _scalar_type(self, node: c_ast.TypeDecl) -> str:
-        return self._ident_type(node.type)
+    def _quals_extract(self, quals: list | None, coord: object) -> bool:
+        """Process qualifier list; return True if const, drop restrict (counting), reject volatile."""
+        is_const = False
+        for q in quals or []:
+            if q == "const":
+                is_const = True
+            elif q == "restrict":
+                self._restrict_count += 1
+            elif q == "volatile":
+                self._reject(coord, "RejectVolatile")
+        return is_const
 
-    def _ident_type(self, node: object) -> str:
-        coord = getattr(node, "coord", None)
+    def _ident_type_json(
+        self, node: object, coord: object, typedef_name: str | None
+    ) -> object:
+        """Return the JSON type value (string or dict) for an identifier type node.
+
+        typedef_name: when not None, record it as "typedef" metadata in the result.
+        """
         if isinstance(node, c_ast.IdentifierType):
             names = node.names
+            # Check if this is a typedef reference
+            if len(names) == 1 and names[0] in self._typedefs:
+                tname = names[0]
+                resolved = self._typedefs[tname]
+                # Record typedef name at use site
+                if isinstance(resolved, str):
+                    return {"type": resolved, "typedef": tname}
+                elif isinstance(resolved, dict):
+                    result = dict(resolved)
+                    result["typedef"] = tname
+                    return result
+                return resolved
             ns = tuple(sorted(names))
-            if ns == ("int",):
-                return "int"
-            if ns in (("long",), ("int", "long")):
-                return "long"
-            if ns in (("unsigned",), ("int", "unsigned")):
-                return "uint"
-            if ns in (("char",), ("char", "signed")):
-                return "char"
+            if ns in _ITYPE_MAP:
+                type_str = _ITYPE_MAP[ns]
+                if typedef_name is not None:
+                    return {"type": type_str, "typedef": typedef_name}
+                return type_str
             if any(x in names for x in ("float", "double")):
                 self._reject(coord, "RejectFloat")
+            if isinstance(node.coord, object):
+                coord = node.coord
             self._reject(coord, f"RejectUnsupported(IdentifierType({names}))")
+        if isinstance(node, c_ast.Enum):
+            self._reject(coord, "RejectUnsupported(Enum)")
         if isinstance(node, c_ast.Struct):
             for d in node.decls or []:
                 if isinstance(d, c_ast.Decl) and d.bitsize is not None:
@@ -165,24 +331,61 @@ class Exporter:
         self._reject(coord, f"RejectUnsupported({type(node).__name__})")
         raise Reject("unreachable")
 
+    def _type_with_const(self, ty_json: object, is_const: bool) -> object:
+        """Add const:true to a type JSON value if needed."""
+        if not is_const:
+            return ty_json
+        if isinstance(ty_json, str):
+            return {"const": True, "type": ty_json}
+        elif isinstance(ty_json, dict):
+            result = dict(ty_json)
+            result["const"] = True
+            return result
+        return ty_json
+
+    def _scalar_type(self, node: c_ast.TypeDecl) -> object:
+        """Return JSON type for a scalar TypeDecl (return type, non-array param)."""
+        coord = getattr(node, "coord", None)
+        is_const = self._quals_extract(node.quals, coord)
+        ty_json = self._ident_type_json(node.type, coord, typedef_name=None)
+        return self._type_with_const(ty_json, is_const)
+
     def _param_type(self, node: object) -> object:
         coord = getattr(node, "coord", None)
         if isinstance(node, c_ast.TypeDecl):
-            return self._ident_type(node.type)
+            is_const = self._quals_extract(node.quals, coord)
+            ty_json = self._ident_type_json(node.type, coord, typedef_name=None)
+            return self._type_with_const(ty_json, is_const)
         if isinstance(node, c_ast.ArrayDecl):
             if node.dim is not None and not isinstance(node.dim, c_ast.Constant):
                 self._reject(coord, "RejectVLA")
-            inner = self._ident_type(node.type.type)
-            return {"array": inner}
+            inner_node = node.type
+            inner_coord = getattr(inner_node, "coord", coord)
+            is_const = self._quals_extract(
+                getattr(inner_node, "quals", None), inner_coord
+            )
+            elem_json = self._ident_type_json(
+                inner_node.type, inner_coord, typedef_name=None
+            )
+            # Arrays don't support const element in this subset; reject const array elem
+            if is_const:
+                self._reject(inner_coord, "RejectUnsupported(const array element)")
+            if isinstance(elem_json, str):
+                return {"array": elem_json}
+            elif isinstance(elem_json, dict) and "type" in elem_json:
+                return {"array": elem_json["type"]}
+            return {"array": elem_json}
         if isinstance(node, c_ast.PtrDecl):
             self._reject(coord, "RejectPointer")
         self._reject(coord, f"RejectUnsupported({type(node).__name__})")
         raise Reject("unreachable")
 
-    def _local_type(self, node: object) -> str:
+    def _local_type(self, node: object) -> object:
         coord = getattr(node, "coord", None)
         if isinstance(node, c_ast.TypeDecl):
-            return self._ident_type(node.type)
+            is_const = self._quals_extract(node.quals, coord)
+            ty_json = self._ident_type_json(node.type, coord, typedef_name=None)
+            return self._type_with_const(ty_json, is_const)
         if isinstance(node, c_ast.ArrayDecl):
             if node.dim is not None and not isinstance(node.dim, c_ast.Constant):
                 self._reject(coord, "RejectVLA")
@@ -203,6 +406,26 @@ class Exporter:
                 raise Reject("RejectUnsupported(EllipsisParam)")
             ty = self._param_type(p.type)
             result.append({"name": p.name, "type": ty})
+        return result
+
+    # ── function ──────────────────────────────────────────────────────────────
+
+    def _func(self, node: c_ast.FuncDef) -> dict:  # type: ignore[type-arg]
+        decl = node.decl
+        func_decl = decl.type  # FuncDecl
+        ret = self._scalar_type(func_decl.type)  # TypeDecl
+        params = self._params(func_decl.args)
+        body = self._block(node.body)
+        result: dict = {  # type: ignore[type-arg]
+            "kind": "func",
+            "name": decl.name,
+            "ret": ret,
+            "params": params,
+            "body": body,
+        }
+        loc = self._loc_dict(getattr(decl, "coord", None))
+        if loc:
+            result["loc"] = loc
         return result
 
     # ── statements ────────────────────────────────────────────────────────────
@@ -360,13 +583,13 @@ class Exporter:
 
     def _case_val(self, node: object) -> int:
         if isinstance(node, c_ast.Constant):
-            return _parse_int(node.value)
+            return _parse_int_literal("int", node.value)["value"]
         if (
             isinstance(node, c_ast.UnaryOp)
             and node.op == "-"
             and isinstance(node.expr, c_ast.Constant)
         ):
-            return -_parse_int(node.expr.value)
+            return -_parse_int_literal("int", node.expr.value)["value"]
         raise Reject(f"RejectUnsupported(case_expr:{type(node).__name__})")
 
     def _return_stmt(self, node: c_ast.Return) -> dict:  # type: ignore[type-arg]
@@ -392,13 +615,19 @@ class Exporter:
 
     def _expr(self, node: object) -> dict:  # type: ignore[type-arg]
         if isinstance(node, c_ast.Constant):
-            if any(x in node.type for x in ("float", "double")):
+            ntype = node.type
+            if any(x in ntype for x in ("float", "double")):
                 raise Reject("RejectFloat")
             try:
-                val = _parse_int(node.value)
+                lit = _parse_int_literal(ntype, node.value)
             except ValueError:
-                raise Reject(f"RejectUnsupported(Constant.{node.type})")
-            return {"kind": "intlit", "value": val}
+                raise Reject(f"RejectUnsupported(Constant.{ntype})")
+            return {
+                "kind": "intlit",
+                "radix": lit["radix"],
+                "suffix": lit["suffix"],
+                "value": lit["value"],
+            }
 
         if isinstance(node, c_ast.ID):
             return {"kind": "var", "name": node.name}
@@ -480,7 +709,22 @@ class Exporter:
             }
 
         if isinstance(node, c_ast.Cast):
-            self._reject(getattr(node, "coord", None), "RejectUnsupported(Cast)")
+            coord = getattr(node, "coord", None)
+            # Resolve the target type
+            type_node = node.to_type
+            if not isinstance(type_node, c_ast.Typename):
+                self._reject(coord, "RejectUnsupported(Cast.to_type)")
+            decl_node = type_node.type
+            if not isinstance(decl_node, c_ast.TypeDecl):
+                self._reject(coord, "RejectUnsupported(Cast to non-scalar)")
+            is_const = self._quals_extract(decl_node.quals, coord)
+            ty_json = self._ident_type_json(decl_node.type, coord, typedef_name=None)
+            ty_final = self._type_with_const(ty_json, is_const)
+            return {
+                "e": self._expr(node.expr),
+                "kind": "cast",
+                "type": ty_final,
+            }
 
         self._reject(
             getattr(node, "coord", None), f"RejectUnsupported({type(node).__name__})"

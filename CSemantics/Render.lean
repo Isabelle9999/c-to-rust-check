@@ -1,22 +1,35 @@
-import CSemantics.Ast
+import CSemantics.Runtime
+
+private def renderIntType : IntType → String
+  | ⟨_, .bool_⟩         => "_Bool"
+  | ⟨true,  .plainChar_⟩ => "char"
+  | ⟨false, .plainChar_⟩ => "char"
+  | ⟨true,  .char_⟩     => "signed char"
+  | ⟨false, .char_⟩     => "unsigned char"
+  | ⟨true,  .short_⟩    => "short"
+  | ⟨false, .short_⟩    => "unsigned short"
+  | ⟨true,  .int_⟩      => "int"
+  | ⟨false, .int_⟩      => "unsigned int"
+  | ⟨true,  .long_⟩     => "long"
+  | ⟨false, .long_⟩     => "unsigned long"
+  | ⟨true,  .longLong_⟩ => "long long"
+  | ⟨false, .longLong_⟩ => "unsigned long long"
 
 private def renderType : CType → String
-  | .int   => "int"
-  | .long  => "long"
-  | .uint  => "unsigned int"
-  | .char  => "char"
-  | .array _ => "#error array type outside parameter position"
+  | .scalar it false => renderIntType it
+  | .scalar it true  => "const " ++ renderIntType it
+  | .array _         => "#error array type outside parameter position"
 
 private def renderParam (p : Param) : String :=
   match p.ty with
-  | .array e => renderType e ++ " " ++ p.name ++ "[]"
+  | .array e => renderIntType e ++ " " ++ p.name ++ "[]"
   | ty       => renderType ty ++ " " ++ p.name
 
 private def commas (xs : List String) : String :=
   xs.foldl (fun acc s => if acc.isEmpty then s else acc ++ ", " ++ s) ""
 
 private def renderExpr : CExpr → String
-  | .intlit i        => toString i
+  | .intlit i _ _    => toString i
   | .var n           => n
   | .binop op l r    => "(" ++ renderExpr l ++ " " ++ op ++ " " ++ renderExpr r ++ ")"
   | .unop op e       => "(" ++ op ++ renderExpr e ++ ")"
@@ -31,6 +44,7 @@ private def renderExpr : CExpr → String
       let argStrs := args.attach.map fun ⟨e, _⟩ => renderExpr e
       n ++ "(" ++ commas argStrs ++ ")"
   | .assign op l r   => "(" ++ renderExpr l ++ " " ++ op ++ " " ++ renderExpr r ++ ")"
+  | .cast ty e       => "((" ++ renderType ty ++ ")(" ++ renderExpr e ++ "))"
 termination_by e => sizeOf e
 decreasing_by
   all_goals first

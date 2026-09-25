@@ -1,17 +1,6 @@
 import Std.Data.HashMap
 import CSemantics.Ast
 
--- integer rank in the C type hierarchy
-inductive Rank where
-  | bool_ | char_ | plainChar_ | short_ | int_ | long_ | longLong_
-  deriving Repr, BEq, DecidableEq
-
--- C integer type: signedness + rank
-structure IntType where
-  signed : Bool
-  rank   : Rank
-  deriving Repr, BEq
-
 -- target ABI: per-rank widths and properties
 structure Target where
   charWidth     : Nat   -- bits
@@ -31,6 +20,9 @@ def x86_64 : Target where
   longLongWidth := 64
   charSigned    := true
   arithRShift   := true
+
+-- plain char: signedness from target; never construct unsigned plainChar_ on x86_64
+def mkCharType : IntType := ⟨x86_64.charSigned, .plainChar_⟩
 
 -- width in bits per rank
 def rankWidth (t : Target) : Rank → Nat

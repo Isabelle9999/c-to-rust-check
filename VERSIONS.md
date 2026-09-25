@@ -1,11 +1,23 @@
 # VERSIONS
-JSON AST schema: 2
-Semantics version: 2
+JSON AST schema: 3
+Semantics version: 3
 
-Schema v1 → v2 migration: statements and function definitions now carry an optional
-`"loc": {"line": N, "file": "...", "col": N}` field.  Parsers that ignore unknown
-fields accept both versions.  `schema_version: 2` is emitted by the front end and
-accepted (but not required) by the Lean importer.
+The Lean importer accepts only schema_version 3.  Documents with a missing or
+different schema_version are rejected before any other field is read, with an error
+naming the found and expected versions.
+
+Schema v2 → v3: integer types are now represented by one of 12 canonical strings
+(bool, char, schar, uchar, short, ushort, int, uint, long, ulong, llong, ullong)
+instead of the single string "int".  Const scalars use `{"const": true, "type":
+"..."}`.  Array elements use `{"array": "..."}`.  Integer literal nodes
+(`"kind": "intlit"`) now carry `"radix"` (10, 8, 16, or "char") and `"suffix"` ("",
+"u", "l", "ul", "ll", or "ull").  Cast expressions are now emitted as `{"kind":
+"cast", "type": T, "e": E}` instead of being rejected.  Typedef references carry a
+`"typedef": name` annotation at use sites.
+
+Schema v1 → v2: statements and function definitions now carry an optional `"loc":
+{"line": N, "file": "...", "col": N}` field.  Earlier versions are rejected by the
+current importer.
 
 lean-toolchain: leanprover/lean4:v4.33.1
 gcc: gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0

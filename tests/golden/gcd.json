@@ -80,6 +80,8 @@
             "op": "!=",
             "r": {
               "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
               "value": 0
             }
           },
@@ -120,5 +122,5 @@
       "ret": "int"
     }
   ],
-  "schema_version": 2
+  "schema_version": 3
 }

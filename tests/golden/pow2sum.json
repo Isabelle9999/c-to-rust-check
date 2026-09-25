@@ -18,6 +18,8 @@
             "op": "<<",
             "r": {
               "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
               "value": 1
             }
           }
@@ -42,6 +44,8 @@
         {
           "init": {
             "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
             "value": 0
           },
           "kind": "decl",
@@ -55,6 +59,8 @@
         {
           "init": {
             "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
             "value": 1
           },
           "kind": "decl",
@@ -131,6 +137,8 @@
             "op": ">",
             "r": {
               "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
               "value": 0
             }
           },
@@ -167,5 +175,5 @@
       "ret": "int"
     }
   ],
-  "schema_version": 2
+  "schema_version": 3
 }
