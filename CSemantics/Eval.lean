@@ -1,4 +1,4 @@
-import CSemantics.Runtime
+import CSemantics.LitType
 
 -- extract the stored integer (works for the single Value constructor)
 def toInt : Value → Int
@@ -108,14 +108,17 @@ private def evalUnop (op : String) (v : Value) : Except Trap Value :=
                return mkVal ty (Int.ofNat (m.toNat - 1 - ua))
   | _   => throw (.notCore op)
 
--- extract IntType from a CType; none for array (not a scalar)
+-- extract IntType from a CType; none for array or enum (not directly scalar)
 private def ctypeToIntType : CType → Option IntType
   | .scalar it _ => some it
   | .array _     => none
+  | .enum _      => none
 
 -- pure evaluator for core-form expressions (no call/assign/incdec/ternary/comma)
 def evalExpr (env : Env) : CExpr → Except Trap Value
-  | .intlit i _ _ => return mkVal ⟨true, .int_⟩ i
+  | .intlit v r s => match literalType x86_64 r s v with
+      | .some ty => return mkVal ty v
+      | .none    => throw (.unrepresentableLiteral v r s)
   | .var n =>
       match env.scalars.get? n with
       | .none            => throw (.unboundVar n)
@@ -159,4 +162,6 @@ def evalExpr (env : Env) : CExpr → Except Trap Value
   | .incdec _ _ _  => throw (.notCore "incdec")
   | .ternary _ _ _ => throw (.notCore "ternary")
   | .comma _ _     => throw (.notCore "comma")
+  -- unreachable after resolveEnumsProg; present for exhaustiveness
+  | .enumConst _   => throw (.notCore "enumConst")
 termination_by e => sizeOf e

@@ -16,10 +16,17 @@ inductive LitRadix where
   | dec | hex | oct | char_
   deriving Repr, BEq
 
--- scalar and array types; array elem is always a scalar IntType
+-- enum definition: tag name + ordered (enumerator, value) list
+structure CEnumDef where
+  name    : String
+  members : List (String × Int)
+  deriving Repr, BEq, Inhabited
+
+-- scalar, array, and enum types; array elem is always a scalar IntType
 inductive CType where
   | scalar (ty : IntType) (isConst : Bool)
   | array  (elem : IntType)
+  | enum   (name : String)
   deriving Repr, BEq
 
 -- function parameter
@@ -42,7 +49,9 @@ inductive CExpr where
   -- surface: assign in expression position; elaborator lifts to CStmt.assign
   | assign  (op : String) (lhs : CExpr) (rhs : CExpr)
   -- explicit type conversion; evaluates operand then applies convert to target type
-  | cast    (ty : CType) (e : CExpr)
+  | cast      (ty : CType) (e : CExpr)
+  -- enum constant reference; resolveEnumsProg substitutes this with intlit before elab
+  | enumConst (name : String)
   deriving Repr, BEq
 
 -- switch case label: explicit integer list or default
@@ -97,6 +106,7 @@ structure CFunc where
 structure CProgram where
   file      : String
   functions : List CFunc
+  enums     : List CEnumDef := []
   deriving Repr, BEq
 
 -- strip outermost codeLoc wrapper; identity on non-codeLoc statements

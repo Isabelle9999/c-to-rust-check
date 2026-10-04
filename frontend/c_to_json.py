@@ -182,8 +182,10 @@ def _parse_int_literal(node_type: str, value: str) -> dict:  # type: ignore[type
 class Exporter:
     def __init__(self) -> None:
         self._path = ""
-        self._typedefs: dict[str, object] = {}  # name -> resolved type JSON or dict
+        self._typedefs: dict[str, object] = {}
         self._restrict_count: int = 0
+        self._enums: dict[str, list] = {}  # tag → [{name, value}, ...]
+        self._enum_consts: dict[str, int] = {}  # enumerator → value
 
     def _loc_dict(self, coord: object) -> dict:  # type: ignore[type-arg]
         """Return a loc dict from a pycparser Coord, or empty dict if absent."""
@@ -208,10 +210,56 @@ class Exporter:
         loc = _loc_str(self._path, coord)
         raise Reject(f"{loc}: {msg}" if loc else msg)
 
+    def _eval_const_expr(self, node: object, coord: object) -> int:
+        """Evaluate a constant integer expression (for enum member values)."""
+        if isinstance(node, c_ast.Constant) and node.type in (
+            "int",
+            "unsigned int",
+            "long",
+            "long int",
+        ):
+            return _parse_int_literal(node.type, node.value)["value"]
+        if isinstance(node, c_ast.UnaryOp) and node.op == "-":
+            return -self._eval_const_expr(node.expr, coord)
+        if isinstance(node, c_ast.BinaryOp):
+            lv = self._eval_const_expr(node.left, coord)
+            rv = self._eval_const_expr(node.right, coord)
+            if node.op == "+":
+                return lv + rv
+            if node.op == "-":
+                return lv - rv
+            if node.op == "*":
+                return lv * rv
+        if isinstance(node, c_ast.ID) and node.name in self._enum_consts:
+            return self._enum_consts[node.name]
+        self._reject(
+            coord, f"RejectUnsupported(enum const expr: {type(node).__name__})"
+        )
+        raise Reject("unreachable")
+
+    def _register_enum(self, node: c_ast.Enum, coord: object) -> str:
+        """Process an enum definition; register members; return tag name."""
+        tag = node.name or f"__anon{len(self._enums)}"
+        if tag in self._enums:
+            return tag
+        members: list = []
+        val = 0
+        for e in node.values.enumerators if node.values else []:
+            ec = getattr(e, "coord", coord)
+            if e.value is not None:
+                val = self._eval_const_expr(e.value, ec)
+            members.append({"name": e.name, "value": val})
+            self._enum_consts[e.name] = val
+            val += 1
+        self._enums[tag] = members
+        return tag
+
     def export(self, path: str) -> dict:  # type: ignore[type-arg]
         self._path = path
         self._typedefs = {}
         self._restrict_count = 0
+        self._enums = {}
+        self._enum_consts = {}
         src = open(path).read()
         # reject preprocessor directives before stripping comments
         for i, line in enumerate(src.splitlines(), 1):
@@ -228,11 +276,19 @@ class Exporter:
             if isinstance(node, c_ast.FuncDef):
                 funcs.append(self._func(node))
             elif isinstance(node, c_ast.Decl) and isinstance(node.type, c_ast.TypeDecl):
-                # typedef declaration at file scope
+                # typedef or bare enum definition at file scope
                 if "typedef" in (node.quals or []) or (
                     node.storage and "typedef" in node.storage
                 ):
                     self._register_typedef(node)
+                elif (
+                    isinstance(node.type.type, c_ast.Enum)
+                    and node.type.type.values is not None
+                    and not node.name
+                ):
+                    # bare enum definition: enum E { A, B };
+                    coord = getattr(node, "coord", None)
+                    self._register_enum(node.type.type, coord)
                 else:
                     coord = getattr(node, "coord", None)
                     self._reject(coord, f"RejectUnsupported({type(node).__name__})")
@@ -241,7 +297,16 @@ class Exporter:
             else:
                 coord = getattr(node, "coord", None)
                 self._reject(coord, f"RejectUnsupported({type(node).__name__})")
-        return {"file": os.path.basename(path), "functions": funcs, "schema_version": 3}
+        result: dict = {
+            "file": os.path.basename(path),
+            "functions": funcs,
+            "schema_version": 3,
+        }
+        if self._enums:
+            result["enums"] = [
+                {"members": v, "name": k} for k, v in self._enums.items()
+            ]
+        return result
 
     def _register_typedef(self, node: c_ast.Decl) -> None:
         """Register a typedef from a Decl node with storage=["typedef"]."""
@@ -320,7 +385,17 @@ class Exporter:
                 coord = node.coord
             self._reject(coord, f"RejectUnsupported(IdentifierType({names}))")
         if isinstance(node, c_ast.Enum):
-            self._reject(coord, "RejectUnsupported(Enum)")
+            if node.values is not None:
+                tag = self._register_enum(node, coord)
+            else:
+                tag = node.name or ""
+            if not tag:
+                self._reject(
+                    coord, "RejectUnsupported(anonymous enum without definition)"
+                )
+            if typedef_name is not None:
+                return {"enum": tag, "typedef": typedef_name}
+            return {"enum": tag}
         if isinstance(node, c_ast.Struct):
             for d in node.decls or []:
                 if isinstance(d, c_ast.Decl) and d.bitsize is not None:
@@ -398,10 +473,24 @@ class Exporter:
     # ── params ────────────────────────────────────────────────────────────────
 
     def _params(self, param_list: Any) -> list:  # type: ignore[type-arg]
+        # () is unspecified in standard C; in a single-translation-unit setting
+        # there are no external callers to satisfy, so treat it as no parameters.
         if param_list is None:
             return []
+        params = param_list.params
+        # C11 6.7.6.3p10: (void) means no parameters.
+        if len(params) == 1:
+            p = params[0]
+            if (
+                not isinstance(p, c_ast.EllipsisParam)
+                and p.name is None
+                and isinstance(p.type, c_ast.TypeDecl)
+                and isinstance(p.type.type, c_ast.IdentifierType)
+                and p.type.type.names == ["void"]
+            ):
+                return []
         result = []
-        for p in param_list.params:
+        for p in params:
             if isinstance(p, c_ast.EllipsisParam):
                 raise Reject("RejectUnsupported(EllipsisParam)")
             ty = self._param_type(p.type)
@@ -590,6 +679,8 @@ class Exporter:
             and isinstance(node.expr, c_ast.Constant)
         ):
             return -_parse_int_literal("int", node.expr.value)["value"]
+        if isinstance(node, c_ast.ID) and node.name in self._enum_consts:
+            return self._enum_consts[node.name]
         raise Reject(f"RejectUnsupported(case_expr:{type(node).__name__})")
 
     def _return_stmt(self, node: c_ast.Return) -> dict:  # type: ignore[type-arg]
@@ -630,6 +721,8 @@ class Exporter:
             }
 
         if isinstance(node, c_ast.ID):
+            if node.name in self._enum_consts:
+                return {"kind": "enumconst", "name": node.name}
             return {"kind": "var", "name": node.name}
 
         if isinstance(node, c_ast.BinaryOp):
@@ -767,9 +860,12 @@ class Exporter:
                 "pos": "pre",
                 "target": self._lv(node.expr),
             }
+        coord = getattr(node, "coord", None)
         if op in ("*", "&"):
-            raise Reject("RejectPointer")
-        raise Reject(f"RejectUnsupported(UnaryOp.op={op})")
+            self._reject(coord, "RejectPointer")
+            raise Reject("unreachable")
+        self._reject(coord, f"RejectUnsupported(UnaryOp.op={op})")
+        raise Reject("unreachable")
 
 
 # ── main ──────────────────────────────────────────────────────────────────────

@@ -221,6 +221,8 @@ _TYPE_FIXTURES = [
     "restrict_drop",
     "cast_expr",
     "lit_radix",
+    "enum",
+    "void_params",
 ]
 
 
@@ -370,6 +372,69 @@ def test_lit_radix_fields() -> None:
     assert ret_lit("f_dec")["value"] == 42
     assert ret_lit("f_hex")["value"] == 42
     assert ret_lit("f_char")["value"] == 42  # ord('*')
+
+
+def test_enum_table_present() -> None:
+    """enum.c: top-level 'enums' key is present and contains the direction enum."""
+    with open(os.path.join(_TYPES, "enum.json")) as f:
+        data = json.load(f)
+    assert "enums" in data, "expected 'enums' key in output"
+    enums_by_name = {e["name"]: e for e in data["enums"]}
+    assert "direction" in enums_by_name, "expected enum 'direction'"
+    members = {m["name"]: m["value"] for m in enums_by_name["direction"]["members"]}
+    assert members == {"NORTH": 0, "SOUTH": 1, "EAST": 2, "WEST": 3}
+
+
+def _collect_exprs(obj: Any) -> list[dict]:  # type: ignore[type-arg]
+    """Recursively collect all expression-shaped dicts with a 'kind' field."""
+    exprs: list[dict] = []  # type: ignore[type-arg]
+    if isinstance(obj, dict):
+        if "kind" in obj and obj["kind"] not in _STMT_KINDS:
+            exprs.append(obj)
+        for v in obj.values():
+            exprs.extend(_collect_exprs(v))
+    elif isinstance(obj, list):
+        for item in obj:
+            exprs.extend(_collect_exprs(item))
+    return exprs
+
+
+def test_enum_enumconst_nodes() -> None:
+    """enum.c: expression tree contains enumconst nodes for NORTH/SOUTH/EAST/WEST."""
+    with open(os.path.join(_TYPES, "enum.json")) as f:
+        data = json.load(f)
+    exprs = _collect_exprs(data)
+    enumconst_names = {e["name"] for e in exprs if e.get("kind") == "enumconst"}
+    assert "NORTH" in enumconst_names, "expected enumconst NORTH"
+    assert "SOUTH" in enumconst_names, "expected enumconst SOUTH"
+    assert "EAST" in enumconst_names, "expected enumconst EAST"
+    assert "WEST" in enumconst_names, "expected enumconst WEST"
+
+
+def test_enum_type_in_param() -> None:
+    """enum.c: f_dir's parameter d has type {"enum": "direction", "typedef": "direction_t"}."""
+    with open(os.path.join(_TYPES, "enum.json")) as f:
+        data = json.load(f)
+    funcs = {func["name"]: func for func in data["functions"]}
+    param_ty = funcs["f_dir"]["params"][0]["type"]
+    assert isinstance(param_ty, dict), f"expected dict type, got {param_ty!r}"
+    assert param_ty.get("enum") == "direction", f"wrong enum field: {param_ty}"
+    assert param_ty.get("typedef") == "direction_t", f"wrong typedef field: {param_ty}"
+
+
+def test_void_params_empty() -> None:
+    """void_params.c: f_void(void) and g_empty() both parse to empty params arrays."""
+    with open(os.path.join(_TYPES, "void_params.json")) as f:
+        data = json.load(f)
+    funcs = {fn["name"]: fn for fn in data["functions"]}
+    assert "f_void" in funcs, "f_void not found in void_params.json"
+    assert "g_empty" in funcs, "g_empty not found in void_params.json"
+    assert (
+        funcs["f_void"]["params"] == []
+    ), f"f_void params not empty: {funcs['f_void']['params']}"
+    assert (
+        funcs["g_empty"]["params"] == []
+    ), f"g_empty params not empty: {funcs['g_empty']['params']}"
 
 
 def test_volatile_rejected() -> None:

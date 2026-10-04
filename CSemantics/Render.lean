@@ -19,11 +19,13 @@ private def renderType : CType → String
   | .scalar it false => renderIntType it
   | .scalar it true  => "const " ++ renderIntType it
   | .array _         => "#error array type outside parameter position"
+  | .enum n          => "enum " ++ n
 
 private def renderParam (p : Param) : String :=
   match p.ty with
-  | .array e => renderIntType e ++ " " ++ p.name ++ "[]"
-  | ty       => renderType ty ++ " " ++ p.name
+  | .array e  => renderIntType e ++ " " ++ p.name ++ "[]"
+  | .enum n   => "enum " ++ n ++ " " ++ p.name
+  | ty        => renderType ty ++ " " ++ p.name
 
 private def commas (xs : List String) : String :=
   xs.foldl (fun acc s => if acc.isEmpty then s else acc ++ ", " ++ s) ""
@@ -45,6 +47,7 @@ private def renderExpr : CExpr → String
       n ++ "(" ++ commas argStrs ++ ")"
   | .assign op l r   => "(" ++ renderExpr l ++ " " ++ op ++ " " ++ renderExpr r ++ ")"
   | .cast ty e       => "((" ++ renderType ty ++ ")(" ++ renderExpr e ++ "))"
+  | .enumConst n     => n
 termination_by e => sizeOf e
 decreasing_by
   all_goals first
@@ -144,9 +147,15 @@ private def renderFuncDef (f : CFunc) : String :=
   renderType f.ret ++ " " ++ f.name ++ "(" ++ commas (f.params.map renderParam) ++ ") {\n" ++
   renderStmts "    " f.body ++ "}\n"
 
+private def renderEnumDef (e : CEnumDef) : String :=
+  let n    := e.members.length
+  let rows := e.members.mapIdx (fun i (nm, v) =>
+    "  " ++ nm ++ " = " ++ toString v ++ (if i + 1 < n then "," else "") ++ "\n")
+  "enum " ++ e.name ++ " {\n" ++ String.join rows ++ "};\n"
+
 -- Render a CProgram to compilable C.
--- Functions are emitted in their original order; callee-before-caller order
--- is preserved from the source, keeping compatibility with c_to_json.py's
--- FuncDef-only top-level requirement.
+-- Enum definitions are emitted first, then functions in their original order.
 def render (prog : CProgram) : String :=
-  String.join (prog.functions.map renderFuncDef)
+  let enumPart := String.join (prog.enums.map renderEnumDef)
+  let funcPart := String.join (prog.functions.map renderFuncDef)
+  enumPart ++ funcPart

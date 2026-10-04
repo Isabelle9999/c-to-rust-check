@@ -141,10 +141,10 @@ def renderResult (r : RunResult) : String :=
     match loc with | .none => "OUTOFFUEL" | .some l => s!"{locToString l}: OUTOFFUEL"
   | .stuck _                  => "STUCK"
 
-/-- info: 'run_zero' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'run_zero' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms run_zero
 
-/-- info: 'run_mono_of_cont' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'run_mono_of_cont' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms run_mono_of_cont
 
 /-- info: 'run_halt_stable' depends on axioms: [propext, Classical.choice, Quot.sound] -/

@@ -3,6 +3,8 @@
 import CSemantics.Basic
 import CSemantics.Ast
 import CSemantics.Runtime
+import CSemantics.LitType
+import CSemantics.Types
 import CSemantics.FromJson
 import CSemantics.Validate
 import CSemantics.Elab

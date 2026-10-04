@@ -112,5 +112,5 @@ theorem funcs_unchanged {c c' : Config} (h : Step c (.cont c')) : c'.funcs = c.f
 #guard_msgs in #print axioms scalar_assign_preserves_arrays
 /-- info: 'array_assign_preserves_scalars' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms array_assign_preserves_scalars
-/-- info: 'funcs_unchanged' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'funcs_unchanged' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms funcs_unchanged

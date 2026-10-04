@@ -1,6 +1,6 @@
 # VERSIONS
 JSON AST schema: 3
-Semantics version: 3
+Semantics version: 4
 
 The Lean importer accepts only schema_version 3.  Documents with a missing or
 different schema_version are rejected before any other field is read, with an error

@@ -1,0 +1,124 @@
+{
+  "enums": [
+    {
+      "members": [
+        {
+          "name": "NORTH",
+          "value": 0
+        },
+        {
+          "name": "SOUTH",
+          "value": 1
+        },
+        {
+          "name": "EAST",
+          "value": 2
+        },
+        {
+          "name": "WEST",
+          "value": 3
+        }
+      ],
+      "name": "direction"
+    }
+  ],
+  "file": "enum.c",
+  "functions": [
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 28,
+            "line": 2
+          },
+          "value": {
+            "kind": "binop",
+            "l": {
+              "e": {
+                "kind": "var",
+                "name": "d"
+              },
+              "kind": "cast",
+              "type": "int"
+            },
+            "op": "+",
+            "r": {
+              "kind": "enumconst",
+              "name": "NORTH"
+            }
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 2
+      },
+      "name": "f_dir",
+      "params": [
+        {
+          "name": "d",
+          "type": {
+            "enum": "direction",
+            "typedef": "direction_t"
+          }
+        }
+      ],
+      "ret": "int"
+    },
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 20,
+            "line": 3
+          },
+          "value": {
+            "kind": "binop",
+            "l": {
+              "kind": "binop",
+              "l": {
+                "kind": "binop",
+                "l": {
+                  "kind": "var",
+                  "name": "n"
+                },
+                "op": "+",
+                "r": {
+                  "kind": "enumconst",
+                  "name": "SOUTH"
+                }
+              },
+              "op": "+",
+              "r": {
+                "kind": "enumconst",
+                "name": "EAST"
+              }
+            },
+            "op": "+",
+            "r": {
+              "kind": "enumconst",
+              "name": "WEST"
+            }
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 3
+      },
+      "name": "g_dir",
+      "params": [
+        {
+          "name": "n",
+          "type": "int"
+        }
+      ],
+      "ret": "int"
+    }
+  ],
+  "schema_version": 3
+}

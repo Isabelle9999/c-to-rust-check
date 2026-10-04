@@ -221,7 +221,8 @@ inductive Trap where
   | notCore         (constructor : String)    -- surface-only in evalExpr
   | unknownFunction (name : String)           -- call to undeclared function
   | badArrayArg     (param : String)          -- array param got non-array-var arg
-  | noReturnValue   (fn : String)             -- dest=some but callee returned void
+  | noReturnValue          (fn : String)             -- dest=some but callee returned void
+  | unrepresentableLiteral (v : Int) (radix : LitRadix) (suffix : String)
   deriving Repr, BEq
 
 -- continuation frames (Clight-style)
