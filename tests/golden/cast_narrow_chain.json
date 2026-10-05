@@ -1,0 +1,121 @@
+{
+  "file": "prog.c",
+  "functions": [
+    {
+      "body": [
+        {
+          "kind": "decl",
+          "loc": {
+            "col": 11,
+            "line": 4
+          },
+          "name": "s",
+          "type": "short"
+        },
+        {
+          "kind": "decl",
+          "loc": {
+            "col": 19,
+            "line": 5
+          },
+          "name": "c",
+          "type": "uchar"
+        },
+        {
+          "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 6
+          },
+          "name": "r",
+          "type": "int"
+        },
+        {
+          "kind": "assign",
+          "lhs": {
+            "kind": "var",
+            "name": "s"
+          },
+          "loc": {
+            "col": 5,
+            "line": 7
+          },
+          "op": "=",
+          "rhs": {
+            "e": {
+              "kind": "var",
+              "name": "x"
+            },
+            "kind": "cast",
+            "type": "short"
+          }
+        },
+        {
+          "kind": "assign",
+          "lhs": {
+            "kind": "var",
+            "name": "c"
+          },
+          "loc": {
+            "col": 5,
+            "line": 8
+          },
+          "op": "=",
+          "rhs": {
+            "e": {
+              "kind": "var",
+              "name": "s"
+            },
+            "kind": "cast",
+            "type": "uchar"
+          }
+        },
+        {
+          "kind": "assign",
+          "lhs": {
+            "kind": "var",
+            "name": "r"
+          },
+          "loc": {
+            "col": 5,
+            "line": 9
+          },
+          "op": "=",
+          "rhs": {
+            "e": {
+              "kind": "var",
+              "name": "c"
+            },
+            "kind": "cast",
+            "type": "int"
+          }
+        },
+        {
+          "kind": "return",
+          "loc": {
+            "col": 5,
+            "line": 10
+          },
+          "value": {
+            "kind": "var",
+            "name": "r"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 3
+      },
+      "name": "cast_narrow_chain",
+      "params": [
+        {
+          "name": "x",
+          "type": "int"
+        }
+      ],
+      "ret": "int"
+    }
+  ],
+  "schema_version": 3
+}

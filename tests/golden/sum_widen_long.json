@@ -1,0 +1,133 @@
+{
+  "file": "prog.c",
+  "functions": [
+    {
+      "body": [
+        {
+          "kind": "decl",
+          "loc": {
+            "col": 10,
+            "line": 4
+          },
+          "name": "la",
+          "type": "long"
+        },
+        {
+          "kind": "decl",
+          "loc": {
+            "col": 10,
+            "line": 5
+          },
+          "name": "lb",
+          "type": "long"
+        },
+        {
+          "kind": "decl",
+          "loc": {
+            "col": 10,
+            "line": 6
+          },
+          "name": "sum",
+          "type": "long"
+        },
+        {
+          "kind": "assign",
+          "lhs": {
+            "kind": "var",
+            "name": "la"
+          },
+          "loc": {
+            "col": 5,
+            "line": 7
+          },
+          "op": "=",
+          "rhs": {
+            "e": {
+              "kind": "var",
+              "name": "a"
+            },
+            "kind": "cast",
+            "type": "long"
+          }
+        },
+        {
+          "kind": "assign",
+          "lhs": {
+            "kind": "var",
+            "name": "lb"
+          },
+          "loc": {
+            "col": 5,
+            "line": 8
+          },
+          "op": "=",
+          "rhs": {
+            "e": {
+              "kind": "var",
+              "name": "b"
+            },
+            "kind": "cast",
+            "type": "long"
+          }
+        },
+        {
+          "kind": "assign",
+          "lhs": {
+            "kind": "var",
+            "name": "sum"
+          },
+          "loc": {
+            "col": 5,
+            "line": 9
+          },
+          "op": "=",
+          "rhs": {
+            "kind": "binop",
+            "l": {
+              "kind": "var",
+              "name": "la"
+            },
+            "op": "+",
+            "r": {
+              "kind": "var",
+              "name": "lb"
+            }
+          }
+        },
+        {
+          "kind": "return",
+          "loc": {
+            "col": 5,
+            "line": 10
+          },
+          "value": {
+            "e": {
+              "kind": "var",
+              "name": "sum"
+            },
+            "kind": "cast",
+            "type": "int"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 3
+      },
+      "name": "sum_widen_long",
+      "params": [
+        {
+          "name": "a",
+          "type": "int"
+        },
+        {
+          "name": "b",
+          "type": "int"
+        }
+      ],
+      "ret": "int"
+    }
+  ],
+  "schema_version": 3
+}

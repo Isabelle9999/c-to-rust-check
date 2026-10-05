@@ -18,3 +18,7 @@ root = "ElabCheck"
 [[lean_exe]]
 name = "lean_diff"
 root = "LeanDiff"
+
+[[lean_exe]]
+name = "crun"
+root = "Crun"

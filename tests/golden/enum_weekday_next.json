@@ -1,0 +1,188 @@
+{
+  "enums": [
+    {
+      "members": [
+        {
+          "name": "MON",
+          "value": 0
+        },
+        {
+          "name": "TUE",
+          "value": 1
+        },
+        {
+          "name": "WED",
+          "value": 2
+        },
+        {
+          "name": "THU",
+          "value": 3
+        },
+        {
+          "name": "FRI",
+          "value": 4
+        },
+        {
+          "name": "SAT",
+          "value": 5
+        },
+        {
+          "name": "SUN",
+          "value": 6
+        }
+      ],
+      "name": "Weekday"
+    }
+  ],
+  "file": "prog.c",
+  "functions": [
+    {
+      "body": [
+        {
+          "kind": "decl",
+          "loc": {
+            "col": 84,
+            "line": 4
+          },
+          "name": "w",
+          "type": {
+            "enum": "Weekday"
+          }
+        },
+        {
+          "kind": "decl",
+          "loc": {
+            "col": 18,
+            "line": 5
+          },
+          "name": "nxt",
+          "type": {
+            "enum": "Weekday"
+          }
+        },
+        {
+          "kind": "assign",
+          "lhs": {
+            "kind": "var",
+            "name": "w"
+          },
+          "loc": {
+            "col": 5,
+            "line": 6
+          },
+          "op": "=",
+          "rhs": {
+            "e": {
+              "kind": "var",
+              "name": "d"
+            },
+            "kind": "cast",
+            "type": {
+              "enum": "Weekday"
+            }
+          }
+        },
+        {
+          "cond": {
+            "kind": "binop",
+            "l": {
+              "kind": "var",
+              "name": "w"
+            },
+            "op": "==",
+            "r": {
+              "kind": "enumconst",
+              "name": "SUN"
+            }
+          },
+          "else": [
+            {
+              "kind": "assign",
+              "lhs": {
+                "kind": "var",
+                "name": "nxt"
+              },
+              "loc": {
+                "col": 9,
+                "line": 10
+              },
+              "op": "=",
+              "rhs": {
+                "e": {
+                  "kind": "binop",
+                  "l": {
+                    "kind": "var",
+                    "name": "w"
+                  },
+                  "op": "+",
+                  "r": {
+                    "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
+                    "value": 1
+                  }
+                },
+                "kind": "cast",
+                "type": {
+                  "enum": "Weekday"
+                }
+              }
+            }
+          ],
+          "kind": "if",
+          "loc": {
+            "col": 5,
+            "line": 7
+          },
+          "then": [
+            {
+              "kind": "assign",
+              "lhs": {
+                "kind": "var",
+                "name": "nxt"
+              },
+              "loc": {
+                "col": 9,
+                "line": 8
+              },
+              "op": "=",
+              "rhs": {
+                "kind": "enumconst",
+                "name": "MON"
+              }
+            }
+          ]
+        },
+        {
+          "kind": "return",
+          "loc": {
+            "col": 5,
+            "line": 12
+          },
+          "value": {
+            "e": {
+              "kind": "var",
+              "name": "nxt"
+            },
+            "kind": "cast",
+            "type": "int"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 3
+      },
+      "name": "enum_weekday_next",
+      "params": [
+        {
+          "name": "d",
+          "type": "int"
+        }
+      ],
+      "ret": "int"
+    }
+  ],
+  "schema_version": 3
+}

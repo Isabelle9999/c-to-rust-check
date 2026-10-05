@@ -1,0 +1,85 @@
+# crun — the Lean C-semantics runner CLI
+
+`crun` runs a single entry function of a C file through the full pipeline
+(front-end parse, validate, type-check, elaborate, run) and prints the
+canonical result, or a located diagnostic. It is built by `lake build crun`
+and run as `lake exe crun ...` from the repository root (it shells out to
+`frontend/c_to_json.py` by a path relative to the current directory, exactly
+as the other scripts in this repository do).
+
+## Usage
+
+```
+lake exe crun <file.c> <fn> [--fuel N] [--steps] <arg>...
+```
+
+- `<file.c>` — a C source file, in the same supported fragment as
+  `bench/corpus/` (see `docs/semantics.md` §1 and the type set in §5).
+- `<fn>` — the name of the function to call.
+- `<arg>...` — one decimal integer token per scalar parameter, in
+  declaration order. An array parameter is given as `<len> <elem0> <elem1>
+  ...`, consuming the length token, that many element tokens, and binding
+  the array's trailing scalar length parameter to `<len>` without consuming
+  an extra token (the same convention as `bench/baseline/*.txt` and
+  `LeanDiff.lean`). Array elements are always read as plain `int`
+  regardless of the array's declared element type, mirroring
+  `LeanDiff.lean`'s existing `parseArgs`.
+- `--fuel N` — fuel passed to the runner (default `100000`).
+- `--steps` — print `STEPS <n>` to stderr before the result, where `<n>` is
+  the number of `step?` transitions taken. stdout is unaffected by this
+  flag; it is what `scripts/bench_perf.sh` uses to build the performance
+  baseline.
+
+## Pipeline and exit codes
+
+| Step | On failure |
+|---|---|
+| 1. parse (`frontend/c_to_json.py`, then JSON deserialize) | exit **1**: the front-end's own `file:line:col: RejectXxx` message, or a deserialize error |
+| 2. `validate` (surface form) | exit **3**: `ValidationError`, located when available |
+| 3. type-check (`CSemantics.Types.typeOf` over every expression in the surface form) | exit **2**: `TypeError`, located when available |
+| 4. `elabProg`, then `validate` again (mechanically required: `ValidatedProgram`'s constructor is private to `validate`, and the runner needs one built from the elaborated, core-form program) | exit **3**: `ValidationError` |
+| entry-function lookup / argument binding | exit **4**: no such function, or an argument/arity mismatch |
+| 5. run (`step?`-bounded by fuel) | result-dependent, see below |
+
+Run-phase outcomes, matching `CSemantics/Run.lean`'s `RunResult` and
+`renderResult`:
+
+| Outcome | stdout | exit code |
+|---|---|---|
+| `.done v` | the decimal value (or `DONE_VOID`) | **0** |
+| `.trapped t loc` | `[file:line:col: ]TRAP <constructor>` | **5** |
+| `.outOfFuel loc` | `[file:line:col: ]OUTOFFUEL` | **6** |
+| `.stuck c` | `STUCK` | **7** — diagnostic only; should not occur for a validated, elaborated core program (see `docs/semantics.md` §4) |
+
+A location prefix (`file:line:col:` or `file:line:`) is included whenever
+the diagnostic or trap carries one; `file` is `<unknown>` when the
+per-statement `loc` has no file (the frontend never fills a per-statement
+`loc.file`, only the top-level program `file` field — see
+`docs/semantics.md` §8).
+
+## Examples
+
+```
+$ lake exe crun bench/corpus/max2/prog.c max2 3 5
+5
+$ echo $?
+0
+
+$ lake exe crun bench/corpus/sum_array/prog.c sum_array 5 2 4 6 8 10
+30
+
+$ lake exe crun tests/locations/div_zero.c f 0
+<unknown>:3:5: TRAP Trap.divByZero
+$ echo $?
+5
+
+$ lake exe crun bench/corpus/gcd/prog.c gcd 12 8 --steps
+STEPS 19          # stderr
+4                 # stdout
+```
+
+## Test
+
+`tests/crun_test.sh` drives `crun` on three corpus programs (`max2`, `gcd`,
+`popcount32`) and on the trapping fixture `tests/locations/div_zero.c`,
+checking both stdout and exit code for each.

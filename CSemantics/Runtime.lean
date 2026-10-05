@@ -46,6 +46,41 @@ def IntType.minVal (t : Target) (it : IntType) : Int :=
 def IntType.maxVal (t : Target) (it : IntType) : Int :=
   if it.signed then it.modulus t / 2 - 1 else it.modulus t - 1
 
+-- rank order for already-promoted types (int ≤ long ≤ long long); the
+-- sub-int ranks never occur here since promotion eliminates them first.
+private def rankOrd : Rank → Nat
+  | .bool_      => 0
+  | .char_      => 1
+  | .plainChar_ => 1
+  | .short_     => 2
+  | .int_       => 3
+  | .long_      => 4
+  | .longLong_  => 5
+
+-- C11 6.3.1.8 usual arithmetic conversions: the common result type of two
+-- already-promoted operand types. Shared by Eval.lean's conv (dynamic) and
+-- Types.lean's convType (static) so the two cannot drift. The "signed type
+-- can represent all values of the unsigned type" test compares WIDTHS
+-- (IntType.maxVal), not rank: on this target long and long long share a
+-- width (64 bits), so rank alone does not decide representability.
+def usualArithType (t : Target) (a b : IntType) : IntType :=
+  if a == b then a
+  else if a.signed == b.signed then
+    -- same signedness: lower rank converts to higher rank
+    if rankOrd a.rank ≤ rankOrd b.rank then b else a
+  else
+    -- different signedness: ts = signed operand, tu = unsigned operand
+    let (ts, tu) := if a.signed then (a, b) else (b, a)
+    if rankOrd tu.rank ≥ rankOrd ts.rank then
+      -- unsigned rank ≥ signed rank: signed converts to unsigned type
+      tu
+    else if ts.maxVal t ≥ tu.maxVal t then
+      -- signed type can represent all values of unsigned type
+      ts
+    else
+      -- neither: both convert to the unsigned version of the signed type
+      ⟨false, ts.rank⟩
+
 -- v is always in [minVal x86_64 ty, maxVal x86_64 ty]; use mkVal to construct
 inductive Value where
   | int (ty : IntType) (v : Int)

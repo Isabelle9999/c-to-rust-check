@@ -12,8 +12,10 @@ to run the differential correctness gate.
 The interpreter operates on a strict subset of C called **core form**.
 A program is in core form when:
 
-- **Expressions** are `intlit`, `var`, `binop`, `unop`, and `index` only.
-  No `assign`, `incdec`, `ternary`, `comma`, or `call` in expression position.
+- **Expressions** are `intlit`, `var`, `binop`, `unop`, `index`, and `cast`
+  only.  No `assign`, `incdec`, `ternary`, `comma`, `call`, or `enumConst` in
+  expression position (`enumConst` is eliminated earlier still, by the enum
+  pre-pass — see below).
 - **Statements** are `decl`, `assign` with a plain `=` operator, `exprstmt`,
   `ite`, `ret`, `whl`, and `brk`.  The right-hand side of an `assign`, the
   initializer of a `decl`, and the expression of an `exprstmt` may be a `call`
@@ -22,6 +24,15 @@ A program is in core form when:
 - **Assignments** target either a bare variable (`x`) or an array cell
   (`a[i]`).  No compound operators (`+=`, `-=`, …), no nested lvalue
   expressions.
+- **Types** (`CType`) are `scalar (ty : IntType) (isConst : Bool)`, `array
+  (elem : IntType)`, or `enum (name : String)`.  `IntType` is a
+  signedness/rank pair (§5) — core form places no further restriction on
+  which of the twelve integer types a declaration, parameter, array element,
+  or cast target uses, nor on `const`.  Before validation, a separate enum
+  pre-pass (`resolveEnumsProg`) substitutes every `enumConst` with its
+  literal integer value and every `enum` `CType` with `scalar ⟨true, int_⟩
+  false`, so no `enum` type or `enumConst` expression survives into
+  elaboration, `coreNF`, or `evalExpr`.
 
 The **elaborator** (`CSemantics/Elab.lean`) translates surface C to core
 form before validation: it lifts calls that appear inside a larger expression
@@ -147,7 +158,7 @@ stack and propagates results back on return.
 program that passes `validate` on elaborated core form, `step?` is total on
 reachable configs: the `step_iff` theorem proves `step? c = some n ↔ Step c n`,
 and the stuck-freedom test (`runStuckFreedomTests` in `tests/GoldenTests.lean`)
-exercises all eleven corpus programs with 100 000 fuel and asserts `.done`.
+exercises all 31 corpus programs with 100 000 fuel and asserts `.done`.
 
 `outOfFuel` is distinct from `stuck` so that divergent programs (infinite
 loops) are distinguishable from genuinely stuck states.  `run_halt_stable`
@@ -158,9 +169,47 @@ fuel.
 
 ## 5. Integer semantics and deviations from ISO C
 
-All arithmetic uses fixed-width Lean types (`Int32`, `Int64`, `UInt32`,
-`Int8`) with the usual arithmetic conversions (C11 §6.3.1.8): `int8`
-promotes to `int32` first; then `int64 > uint32 > int32` by rank.
+Arithmetic is **not** pinned to fixed-width Lean types.  `CSemantics/Ast.lean`
+defines a `Rank` (`bool_`, `char_`, `plainChar_`, `short_`, `int_`, `long_`,
+`longLong_`) and an `IntType` (`signed : Bool`, `rank : Rank`) covering the
+twelve canonical C integer types: `bool`, `char`, `schar`, `uchar`, `short`,
+`ushort`, `int`, `uint`, `long`, `ulong`, `llong`, `ullong`.  Every value
+(`Value.int (ty : IntType) (v : Int)`) carries its own `IntType`; there is no
+single fixed-width representation.
+
+A `Target` (`CSemantics/Runtime.lean`) records a width in bits per rank,
+whether plain `char` is signed, and whether a signed right-shift is
+arithmetic; `x86_64` (System V LP64: `char`/`short`/`int`/`long`/`long long`
+= 8/16/32/64/64 bits, signed `char`, arithmetic right-shift) is the only
+`Target` instantiated today, and is hardwired into `mkVal`, `evalExpr`, and
+`typeOf`.  `mkValFor t ty v` reduces `v` modulo `ty.modulus t` (`2^width`)
+and re-centers it into `[minVal, maxVal]` when `ty.signed`; `mkVal := mkValFor
+x86_64`.  `convert t dst v := mkValFor t dst v.toIntVal` is the C11 §6.3.1.3
+conversion — for every destination type, in-range or out, signed or
+unsigned.  `mkVal_inRange`/`mkVal_idem`/`convert_x86_inRange`/`convert_idem`
+(§7) prove this wrapping is always in range and idempotent.
+
+`promoteType`/`promote` (C11 §6.3.1.1): any rank below `int_` (`bool_`,
+`char_`, `plainChar_`, `short_`) promotes unconditionally to signed `int`,
+regardless of its own signedness — `int` can represent every value of those
+ranks on this target, so there is no "promotes to `unsigned int`" case here.
+`convType`/`conv` (C11 §6.3.1.8, usual arithmetic conversions): after
+promotion, equal types are left alone; equal rank with mixed signedness
+converts the signed operand to unsigned; otherwise the operand of lower rank
+converts to the higher-rank type, unless the lower-rank operand is unsigned
+and the higher-rank signed type cannot represent its whole range, in which
+case both convert to the unsigned version of the higher-rank type.  Every
+binary operator applies `conv` to its operands first, then dispatches on the
+now-equal `IntType`; relational and equality operators always yield a plain
+signed `int` (`0` or `1`) regardless of their operands' type.
+
+Integer literals (`CSemantics/LitType.lean`, `literalType`) pick the first
+type from the C11 §6.4.4.1 Table 6 candidate list (keyed by radix and
+suffix) that can represent the literal's value; a character-constant literal
+(`radix = .char_`) is always type `int` (C11 §6.4.4.4p10); a literal with no
+candidate wide enough to hold it is `.trapped (.unrepresentableLiteral v
+radix suffix)` at evaluation and `TypeError.Unrepresentable` at type-check
+(§5.1).
 
 The following behaviors are **defined** in this semantics but are
 **undefined behavior** in ISO C.  Code that relies on the C-UB column is
@@ -168,20 +217,30 @@ not portable; the Lean column states what this interpreter does.
 
 | Scenario | ISO C | This semantics |
 |---|---|---|
-| Signed integer overflow | Undefined behavior | Wraps modulo 2³² (or 2⁶⁴ for `long`); Lean's `Int32`/`Int64` arithmetic wraps |
-| `INT_MIN / -1` | Undefined behavior | `.trapped .divOverflow` |
+| Signed integer overflow | Undefined behavior | Wraps modulo `2^width` for the operand's own `IntType` (`int` → 2³², `long`/`long long` → 2⁶⁴, `short` → 2¹⁶, `char` → 2⁸, …); `mkVal` wraps every arithmetic result |
+| `INT_MIN / -1` (and the same for any signed type's minimum) | Undefined behavior | `.trapped .divOverflow` |
 | `INT_MIN % -1` | Undefined behavior | `.trapped .divOverflow` |
 | Division by zero | Undefined behavior | `.trapped .divByZero` |
 | Modulo by zero | Undefined behavior | `.trapped .modByZero` |
-| Shift by ≥ width | Undefined behavior | `.trapped .shiftOverflow` |
+| Shift by ≥ the operand type's width, or negative | Undefined behavior | `.trapped .shiftOverflow` |
 | Read of uninitialized variable | Undefined behavior | `.trapped (.uninitRead name)` |
 | Array index out of bounds | Undefined behavior | `.trapped (.indexOOB name idx len)` |
 | Expression evaluation order | Unspecified | Fixed left-to-right (elaborator makes all side-effecting subexpressions explicit before evaluation) |
-| Right-shift of negative signed integer | Implementation-defined | Arithmetic (sign-extending) shift; Lean's `Int32.shiftRight` is arithmetic |
+| Right-shift of negative signed integer | Implementation-defined | Arithmetic (sign-extending) shift on every signed type, since `x86_64.arithRShift = true` |
 | Call to undeclared function | Undefined behavior | `.trapped (.unknownFunction name)` |
 | Array parameter given non-array-variable argument | Constraint violation | `.trapped (.badArrayArg param)` |
 | Callee returns void; caller expects a value | Undefined behavior | `.trapped (.noReturnValue fn)` |
 | Same array variable passed to two array parameters | Undefined behavior (aliased writes) | Rejected by `validate`; `ValidationError.DuplicateArrayArg (fn, arrayVar)` |
+
+Two related behaviors are standard-compliant, not deviations, and are listed
+here only because they are easy to mistake for one: converting an
+out-of-range value to an **unsigned** type is well-defined in ISO C (reduced
+modulo `2^width`, C11 §6.3.1.3p2) and is exactly what `mkVal`/`convert` do;
+converting an out-of-range value to a **signed** type is *implementation-defined*
+(not undefined) in ISO C (§6.3.1.3p3), and this semantics picks the same
+two's-complement truncation gcc and clang use, via the same `mkVal`/`convert`
+wrap — so a narrowing cast's result matches the native oracle byte-for-byte
+without itself being a deviation.
 
 The divergence from ISO C is intentional and follows the same philosophy as
 CompCert: prefer a precise, testable specification over undefined behavior
@@ -190,12 +249,44 @@ trap-path suite (`runTrapTests` in `tests/GoldenTests.lean`), which asserts
 exact trap constructors for division-by-zero, `INT_MIN/-1`, and
 modulo-by-zero inputs.
 
+### 5.1 Static type checker
+
+`CSemantics/Types.lean` provides `typeOf (ctx : TyCtx) (enumConsts enumTypes
+: List String) : CExpr → Except TypeError CType`, a static type-of-expression
+function over the **surface** grammar (it accepts `assign`, `incdec`,
+`ternary`, `comma`, and `call` in expression position; it does not require
+`coreNF`).  `TyCtx` is `{ vars : List (String × CType), funcs : List (String
+× CFunc) }`.  `enumConsts` is the program's enumerator member names and
+`enumTypes` its enum tag names (`CProgram.enums`, flattened the same way as
+`Validate.lean`'s `validate`); `resolveIntType` resolves an `.enum tag`
+`CType` to the signed-`int` `IntType` when `tag` is in `enumTypes` (C11
+6.4.4.3 / 6.7.2.2), and `.enumConst` looks `name` up in `enumConsts`.
+`typeOf` is a pure function; it does not itself walk a whole `CProgram` or
+`CFunc` body — `Crun.lean`'s `typeCheckProg` does that, calling `typeOf` at
+every expression position in every statement (`docs/cli.md`).
+
+Constraint list (`TypeError`, each the exact condition `typeOf` reports it
+under):
+
+| Constructor | Condition |
+|---|---|
+| `UnboundVar name` | a `var` (or `call`) name not in `ctx.vars` / `ctx.funcs` |
+| `UnknownEnum name` | an `enumConst` not in `enumConsts`, or an `enum` `CType` whose tag is not in `enumTypes` |
+| `NotScalar ty` | an array (or non-integer) type used where a scalar is required: index base, arithmetic operand, ternary/assign operand |
+| `NotArithmetic ty` | reserved; not currently produced by any `typeOf` case |
+| `NotLvalue e` | the left-hand side of an `assign` is not a `var` or `index` |
+| `ArityMismatch callee expected got` | a `call`'s argument count doesn't match the callee's parameter count |
+| `ArgType callee i` | argument `i` is an array where the parameter is scalar (or vice versa), or the two array element types differ |
+| `BadCast ty` | a `cast` whose target type is an array |
+| `Unrepresentable v radix suffix` | an integer literal with no candidate type wide enough to hold it (§5) |
+| `AssignToConst name` | an `assign` or `incdec` whose target is a `const`-qualified variable |
+
 ---
 
 ## 6. Running the differential gate
 
 The differential gate compares the Lean runner's output against `gcc`
-baselines compiled and run on the host.  It covers all eleven programs
+baselines compiled and run on the host.  It covers all 31 programs
 in the corpus.
 
 **One-shot run:**
@@ -260,6 +351,13 @@ No `sorryAx` appears anywhere in the build.
 | `run_mono_of_cont` | `Run.lean` | `[propext, Quot.sound]` |
 | `run_halt_stable` | `Run.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `run_stuck_stable` | `Run.lean` | `[propext, Classical.choice, Quot.sound]` |
+| `mkVal_inRange` | `Runtime.lean` | `[propext, Classical.choice, Quot.sound]` |
+| `mkVal_idem` | `Runtime.lean` | `[propext, Classical.choice, Quot.sound]` |
+| `mkVal_unsigned_mod` | `Runtime.lean` | `[propext]` |
+| `convert_x86_inRange` | `Runtime.lean` | `[propext, Classical.choice, Quot.sound]` |
+| `mkVal_id_of_inRange` | `Runtime.lean` | `[propext, Quot.sound]` |
+| `convert_idem` | `Runtime.lean` | `[propext, Classical.choice, Quot.sound]` |
+| `convert_id_of_inRange` | `Runtime.lean` | `[propext, Quot.sound]` |
 
 `Classical.choice` appears in soundness, completeness, and stability proofs
 because `cases` on inductive types under dependent pattern matching uses it
@@ -268,15 +366,46 @@ internally.  `Quot.sound` is required by `BEq` instances derived from
 lemmas that rewrite propositions.  None of these is a proof-irrelevance or
 excluded-middle assumption about the semantics itself.
 
+`#print axioms literalType` and `#print axioms evalExpr` (both plain
+`def`s, not theorems) report the same three axioms, confirmed directly:
+
+```
+'literalType' depends on axioms: [propext, Classical.choice, Quot.sound]
+'evalExpr' depends on axioms: [propext, Classical.choice, Quot.sound]
+```
+
+checked alongside every arithmetic primitive they call —
+`IntType.minVal`/`maxVal`/`width`/`modulus`, `rankWidth`, and `mkVal`/
+`mkValFor` all report "does not depend on any axioms".  `evalExpr` is
+defined with `termination_by e => sizeOf e`: Lean 4 compiles
+non-structural (well-founded) recursion through `WellFounded.fix`, and the
+equation lemmas proving that the compiled function unfolds as written are
+themselves proved using `Classical.choice`/`propext`/`Quot.sound` — a proof
+obligation about the *definition*, not a computational step the running
+program performs.  `literalType` is not recursive, but exhibits the same
+axiom set for the same underlying reason: `CSemantics/Types.lean`'s
+`convType`/`promoteType` (also non-recursive, checked the same way) already
+carry a `[propext]` dependency from their own nested pattern matches, which
+is the same elaborator-generated-equation-lemma mechanism at smaller scale.
+None of these axioms appear in the compiled, kernel-reducible code that
+actually executes; they are artifacts of *proving things about* the
+definitions, erased at runtime, and are not a soundness or computability
+assumption about the semantics.
+
 ---
 
 ## 8. Source locations
 
 The front end (`frontend/c_to_json.py`) emits a `"loc"` field on every
-statement node and every function definition it serializes to JSON.  The
-schema version is bumped to **2** (field `schema_version: 2` in the top-level
-object).  The Lean importer accepts both versions; the field is silently
-ignored by parsers that do not use it.
+statement node and every function definition it serializes to JSON, since
+schema version 2.  The current schema version is **3** (field
+`schema_version: 3` in the top-level object); the Lean importer accepts only
+3 and rejects anything else with an error naming the found and expected
+versions.  Schema v3 is the one carrying the full integer type set described
+in §5: the twelve canonical type strings, `const`/array-element type shapes,
+integer-literal `radix`/`suffix` metadata, `cast` expression nodes, and
+typedef-reference annotations — see `VERSIONS.md` for the exact v2→v3 and
+v1→v2 changelogs.
 
 ### Loc structure
 
@@ -316,8 +445,9 @@ file:line: TRAP ...          (when col is absent)
 file:line:col: OUTOFFUEL
 ```
 
-When `loc = none` (hand-constructed programs, schema v1 inputs), the prefix
-is omitted and output is identical to the pre-location format.
+When `loc = none` (hand-constructed programs that omit the optional `loc`
+field), the prefix is omitted and output is identical to the pre-location
+format.
 
 ### Front-end rejection format
 

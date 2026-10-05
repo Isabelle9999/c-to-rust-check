@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 from typing import Any
 
 import pytest
@@ -16,6 +17,10 @@ _GOLDENS = os.path.join(_ROOT, "tests", "golden")
 _REJECTS = os.path.join(_ROOT, "tests", "reject")
 _LOCATIONS = os.path.join(_ROOT, "tests", "locations")
 _TYPES = os.path.join(_ROOT, "tests", "types")
+
+sys.path.insert(0, os.path.join(_ROOT, "frontend"))
+
+from c_to_json import _parse_int_literal  # noqa: E402
 
 _PROGRAMS = [
     "max2",
@@ -372,6 +377,33 @@ def test_lit_radix_fields() -> None:
     assert ret_lit("f_dec")["value"] == 42
     assert ret_lit("f_hex")["value"] == 42
     assert ret_lit("f_char")["value"] == 42  # ord('*')
+
+
+# (text, expected value, expected radix, expected suffix)
+_INT_LITERAL_CASES = [
+    ("0xFF", 0xFF, 16, ""),  # final hex digit F, no suffix: must not be eaten
+    ("0xFFFFFFFF", 0xFFFFFFFF, 16, ""),
+    ("0xDEADBEEF", 0xDEADBEEF, 16, ""),
+    ("0xabcdef", 0xABCDEF, 16, ""),
+    ("0x1F", 0x1F, 16, ""),
+    ("0x10U", 0x10, 16, "u"),
+    ("0x20ul", 0x20, 16, "ul"),
+    ("0xFFull", 0xFF, 16, "ull"),
+    ("0b1010", 10, 2, ""),
+    ("42u", 42, 10, "u"),
+    ("42ULL", 42, 10, "ull"),
+    ("0", 0, 10, ""),
+    ("0xFFu", 0xFF, 16, "u"),  # real suffix after an F digit
+]
+
+
+@pytest.mark.parametrize("text,value,radix,suffix", _INT_LITERAL_CASES)
+def test_parse_int_literal_boundary(
+    text: str, value: int, radix: int, suffix: str
+) -> None:
+    """_parse_int_literal: hex digit runs ending in u/U/l/L must not be misread as a suffix."""
+    got = _parse_int_literal("int", text)
+    assert got == {"value": value, "radix": radix, "suffix": suffix}, f"{text}: {got}"
 
 
 def test_enum_table_present() -> None:

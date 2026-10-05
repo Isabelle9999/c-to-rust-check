@@ -21,39 +21,15 @@ private def ctdiv (a b : Int) : Int :=
 
 private def ctmod (a b : Int) : Int := a - b * ctdiv a b
 
--- rank as a natural number for ordering comparisons
-private def rankOrd : Rank → Nat
-  | .bool_      => 0
-  | .char_      => 1
-  | .plainChar_ => 1
-  | .short_     => 2
-  | .int_       => 3
-  | .long_      => 4
-  | .longLong_  => 5
-
--- C11 6.3.1.8 usual arithmetic conversions (after promotion, rank ≥ int)
+-- C11 6.3.1.8 usual arithmetic conversions (after promotion, rank ≥ int).
+-- usualArithType (Runtime.lean) picks the common result type; shared with
+-- Types.lean's convType so the static and dynamic results cannot drift.
 private def conv (a b : Value) : Value × Value :=
   let a := promote a; let b := promote b
   match a, b with
   | .int ta _, .int tb _ =>
-    if ta == tb then (a, b)
-    else if ta.signed == tb.signed then
-      -- same signedness: lower rank converts to higher rank
-      if rankOrd ta.rank ≤ rankOrd tb.rank then (mkVal tb a.toIntVal, b)
-      else (a, mkVal ta b.toIntVal)
-    else
-      -- different signedness: ts=signed operand, tu=unsigned operand
-      let (ts, tu) := if ta.signed then (ta, tb) else (tb, ta)
-      if rankOrd tu.rank ≥ rankOrd ts.rank then
-        -- unsigned rank ≥ signed rank: signed converts to unsigned type
-        (mkVal tu a.toIntVal, mkVal tu b.toIntVal)
-      else if ts.maxVal x86_64 ≥ tu.maxVal x86_64 then
-        -- signed type can represent all values of unsigned type: unsigned converts to signed
-        (mkVal ts a.toIntVal, mkVal ts b.toIntVal)
-      else
-        -- neither: both convert to unsigned version of signed type
-        let tus : IntType := ⟨false, ts.rank⟩
-        (mkVal tus a.toIntVal, mkVal tus b.toIntVal)
+    let ty := usualArithType x86_64 ta tb
+    (mkVal ty a.toIntVal, mkVal ty b.toIntVal)
 
 -- unified arithmetic for all integer types; a b are already same type ty
 private def applyBinopSame (op : String) (ty : IntType) (a b : Int) : Except Trap Value := do

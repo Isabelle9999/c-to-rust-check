@@ -25,45 +25,22 @@ def promoteType (it : IntType) : IntType :=
   | .bool_ | .char_ | .plainChar_ | .short_ => ⟨true, .int_⟩
   | _                                         => it
 
--- Usual arithmetic conversions (C11 6.3.1.8): promote both, pick wider/unsigned
+-- Usual arithmetic conversions (C11 6.3.1.8): promote both, then the common
+-- result type from Runtime.lean's usualArithType — shared with Eval.lean's
+-- conv so the static and dynamic results cannot drift.
 def convType (a b : IntType) : IntType :=
-  let a' := promoteType a
-  let b' := promoteType b
-  if a' == b' then a'
-  else
-    -- rank ordering: int < long < longLong
-    let rankOrd : Rank → Nat
-      | .bool_      => 0
-      | .char_      => 1
-      | .plainChar_ => 1
-      | .short_     => 2
-      | .int_       => 3
-      | .long_      => 4
-      | .longLong_  => 5
-    let ra := rankOrd a'.rank
-    let rb := rankOrd b'.rank
-    if ra == rb then
-      -- same rank: if either is unsigned, result is unsigned
-      ⟨a'.signed && b'.signed, a'.rank⟩
-    else if ra > rb then
-      -- a has higher rank: if a is unsigned, result unsigned a; else if b unsigned and same width, unsigned a
-      if !a'.signed then a'
-      else if !b'.signed then ⟨false, a'.rank⟩
-      else a'
-    else
-      -- b has higher rank (symmetric)
-      if !b'.signed then b'
-      else if !a'.signed then ⟨false, b'.rank⟩
-      else b'
+  usualArithType x86_64 (promoteType a) (promoteType b)
 
--- Resolve a CType to its effective scalar IntType (enum → int)
-private def resolveIntType (enums : List (String × Int)) (ty : CType) :
+-- Resolve a CType to its effective scalar IntType (enum → int, C11 6.7.2.2):
+-- enumTypes is the program's enum tag names (CProgram.enums, by .name), not
+-- enumerator member names — mirrors Validate.lean's checkCType/enumTypes.
+private def resolveIntType (enumTypes : List String) (ty : CType) :
     Except TypeError IntType :=
   match ty with
   | .scalar it _  => .ok it
   | .array _      => .error (.NotScalar ty)
   | .enum n       =>
-    if enums.any (fun p => p.1 == n) then .ok ⟨true, .int_⟩
+    if enumTypes.contains n then .ok ⟨true, .int_⟩
     else .error (.UnknownEnum n)
 
 -- Check call argument types against parameter types; ArgType on mismatch
@@ -81,8 +58,12 @@ private def checkCallArgs (name : String) (params : List Param)
   | _, _ => .ok ()
 
 -- Static type of an expression; does NOT require core-normal form.
+-- enumConsts: enumerator member names (for .enumConst lookup).
+-- enumTypes: enum tag names (for resolving .enum CType to an IntType).
+-- Both are flattened once from CProgram.enums by the caller, same split as
+-- Validate.lean's validate (enumConsts/enumTypes there).
 -- termination: call args handled via List.attach membership proof.
-def typeOf (ctx : TyCtx) (enums : List (String × Int)) :
+def typeOf (ctx : TyCtx) (enumConsts enumTypes : List String) :
     CExpr → Except TypeError CType
   | .intlit v r s =>
     match literalType x86_64 r s v with
@@ -93,45 +74,45 @@ def typeOf (ctx : TyCtx) (enums : List (String × Int)) :
     | .some (_, ty) => .ok ty
     | .none         => .error (.UnboundVar n)
   | .enumConst n =>
-    if enums.any (fun p => p.1 == n) then .ok (.scalar ⟨true, .int_⟩ false)
+    if enumConsts.contains n then .ok (.scalar ⟨true, .int_⟩ false)
     else .error (.UnboundVar n)
   | .cast ty e =>
     -- cast to a scalar type is always valid if operand is scalar
     match ty with
     | .scalar _ _ | .enum _ =>
-      typeOf ctx enums e >>= fun srcTy =>
-        resolveIntType enums srcTy *> .ok ty
+      typeOf ctx enumConsts enumTypes e >>= fun srcTy =>
+        resolveIntType enumTypes srcTy *> .ok ty
     | .array _ => .error (.BadCast ty)
   | .binop _ l r =>
-    typeOf ctx enums l >>= fun lTy =>
-    typeOf ctx enums r >>= fun rTy =>
-    resolveIntType enums lTy >>= fun li =>
-    resolveIntType enums rTy >>= fun ri =>
+    typeOf ctx enumConsts enumTypes l >>= fun lTy =>
+    typeOf ctx enumConsts enumTypes r >>= fun rTy =>
+    resolveIntType enumTypes lTy >>= fun li =>
+    resolveIntType enumTypes rTy >>= fun ri =>
     .ok (.scalar (convType li ri) false)
   | .unop _ e =>
-    typeOf ctx enums e >>= fun ty =>
-    resolveIntType enums ty >>= fun it =>
+    typeOf ctx enumConsts enumTypes e >>= fun ty =>
+    resolveIntType enumTypes ty >>= fun it =>
     .ok (.scalar (promoteType it) false)
   | .index b i =>
-    typeOf ctx enums b >>= fun ty =>
+    typeOf ctx enumConsts enumTypes b >>= fun ty =>
     match ty with
     | .array it =>
-      typeOf ctx enums i >>= fun iTy =>
-      resolveIntType enums iTy *>
+      typeOf ctx enumConsts enumTypes i >>= fun iTy =>
+      resolveIntType enumTypes iTy *>
       .ok (.scalar it false)
     | _ => .error (.NotScalar ty)
   | .ternary c t f =>
-    typeOf ctx enums c >>= fun cTy =>
-    resolveIntType enums cTy *>
-    typeOf ctx enums t >>= fun tTy =>
-    typeOf ctx enums f >>= fun fTy =>
-    resolveIntType enums tTy >>= fun ti =>
-    resolveIntType enums fTy >>= fun fi =>
+    typeOf ctx enumConsts enumTypes c >>= fun cTy =>
+    resolveIntType enumTypes cTy *>
+    typeOf ctx enumConsts enumTypes t >>= fun tTy =>
+    typeOf ctx enumConsts enumTypes f >>= fun fTy =>
+    resolveIntType enumTypes tTy >>= fun ti =>
+    resolveIntType enumTypes fTy >>= fun fi =>
     .ok (.scalar (convType ti fi) false)
-  | .comma _ b => typeOf ctx enums b
+  | .comma _ b => typeOf ctx enumConsts enumTypes b
   | .incdec _ _ tgt =>
-    typeOf ctx enums tgt >>= fun ty =>
-    resolveIntType enums ty >>= fun it =>
+    typeOf ctx enumConsts enumTypes tgt >>= fun ty =>
+    resolveIntType enumTypes ty >>= fun it =>
     (match ty with
      | .scalar _ true =>
        match tgt with
@@ -144,10 +125,10 @@ def typeOf (ctx : TyCtx) (enums : List (String × Int)) :
     (match lhs with
      | .var _ | .index _ _ => .ok ()
      | e => .error (.NotLvalue e)) *>
-    typeOf ctx enums lhs >>= fun lTy =>
-    typeOf ctx enums rhs >>= fun rTy =>
-    resolveIntType enums lTy *>
-    resolveIntType enums rTy *>
+    typeOf ctx enumConsts enumTypes lhs >>= fun lTy =>
+    typeOf ctx enumConsts enumTypes rhs >>= fun rTy =>
+    resolveIntType enumTypes lTy *>
+    resolveIntType enumTypes rTy *>
     -- const-target check
     (match lTy with
      | .scalar _ true =>
@@ -162,7 +143,8 @@ def typeOf (ctx : TyCtx) (enums : List (String × Int)) :
       if args.length ≠ cf.params.length then
         .error (.ArityMismatch name cf.params.length args.length)
       else
-        (args.attach.mapM (fun ⟨a, _⟩ => typeOf ctx enums a) : Except TypeError (List CType)) >>=
+        (args.attach.mapM (fun ⟨a, _⟩ => typeOf ctx enumConsts enumTypes a) :
+            Except TypeError (List CType)) >>=
         fun argTys =>
         checkCallArgs name cf.params argTys 0 *>
         .ok cf.ret

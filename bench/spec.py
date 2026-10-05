@@ -103,4 +103,99 @@ PROGRAMS = [
         "weekday",
         [{"kind": "scalar", "lo": 0, "hi": 6}],
     ),
+    (
+        "popcount32",
+        [{"kind": "scalar", "lo": -2147483648, "hi": 2147483647}],
+    ),
+    (
+        "next_pow2_32",
+        [{"kind": "scalar", "lo": 0, "hi": 1000000}],
+    ),
+    (
+        "clz32",
+        [{"kind": "scalar", "lo": -2147483648, "hi": 2147483647}],
+    ),
+    (
+        "ctz32",
+        [{"kind": "scalar", "lo": -2147483648, "hi": 2147483647}],
+    ),
+    (
+        "reverse_bits8",
+        [{"kind": "scalar", "lo": -2147483648, "hi": 2147483647}],
+    ),
+    (
+        "is_digit_c",
+        [{"kind": "scalar", "lo": -5, "hi": 260}],
+    ),
+    (
+        "is_alpha_c",
+        [{"kind": "scalar", "lo": -5, "hi": 200}],
+    ),
+    (
+        "fls32",
+        [{"kind": "scalar", "lo": -2147483648, "hi": 2147483647}],
+    ),
+    (
+        "ffs32",
+        [{"kind": "scalar", "lo": -2147483648, "hi": 2147483647}],
+    ),
+    (
+        "ffs_linear",
+        [{"kind": "scalar", "lo": -2147483648, "hi": 2147483647}],
+    ),
+    (
+        "u8_wrap_add",
+        [
+            {"kind": "scalar", "lo": 0, "hi": 255},
+            {"kind": "scalar", "lo": 0, "hi": 255},
+        ],
+    ),
+    (
+        "u16_mul_wrap",
+        [
+            {"kind": "scalar", "lo": 0, "hi": 46340},
+            {"kind": "scalar", "lo": 0, "hi": 46340},
+        ],
+    ),
+    (
+        "cast_narrow_chain",
+        [{"kind": "scalar", "lo": -2147483648, "hi": 2147483647}],
+    ),
+    (
+        "enum_weekday_next",
+        [{"kind": "scalar", "lo": -5, "hi": 10}],
+    ),
+    (
+        "sum_widen_long",
+        [
+            {"kind": "scalar", "lo": -2147483648, "hi": 2147483647},
+            {"kind": "scalar", "lo": -2147483648, "hi": 2147483647},
+        ],
+    ),
+    (
+        "gcd_rec",
+        [
+            {"kind": "scalar", "lo": 1, "hi": 10000},
+            {"kind": "scalar", "lo": 1, "hi": 10000},
+        ],
+    ),
+    (
+        "fact_rec",
+        [{"kind": "scalar", "lo": 0, "hi": 12}],
+    ),
+    (
+        "const_scale",
+        [{"kind": "scalar", "lo": -700000000, "hi": 700000000}],
+    ),
+    (
+        "mixed_width_promote",
+        [
+            {"kind": "scalar", "lo": -2147483648, "hi": 2147483647},
+            {"kind": "scalar", "lo": -2147483648, "hi": 2147483647},
+        ],
+    ),
+    (
+        "hex_digit_value",
+        [{"kind": "scalar", "lo": -20, "hi": 300}],
+    ),
 ]

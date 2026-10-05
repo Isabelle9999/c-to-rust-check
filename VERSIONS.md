@@ -32,3 +32,13 @@ oracle clang invocation: clang -std=c11 -Wall -Wextra -Werror -O0
 oracle gcc+ubsan+asan: gcc -std=c11 -Wall -Wextra -Werror -O0 -fsanitize=undefined,address -fno-sanitize-recover=all -g
 oracle clang+ubsan+asan: clang -std=c11 -Wall -Wextra -Werror -O0 -fsanitize=undefined,address -fno-sanitize-recover=all -g
 oracle clang+msan: clang -std=c11 -Wall -Wextra -Werror -O0 -fsanitize=memory -fno-sanitize-recover=all -g
+
+exact apt package versions on the machine the above was recorded on (for the
+Dockerfile and the `pinned-toolchain-gates` CI job): gcc-15=15.2.0-16ubuntu1,
+clang-21=1:21.1.8-6ubuntu1, libclang-rt-21-dev=1:21.1.8-6ubuntu1.  These are
+Ubuntu-release-specific micro-versions; the Dockerfile and CI job pin the
+major version (gcc-15, clang-21) via the ubuntu-toolchain-r PPA and
+apt.llvm.org respectively, which is the strongest pin available from a
+stable public Ubuntu base image — see the Dockerfile's header comment and
+`docs/cli.md`/`bench/README.md` for related notes found while expanding the
+corpus.

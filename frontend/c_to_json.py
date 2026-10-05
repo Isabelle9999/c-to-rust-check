@@ -101,7 +101,10 @@ _ITYPE_MAP: dict[tuple[str, ...], str] = {
 
 # ── integer constant parsing ──────────────────────────────────────────────────
 
-_INT_SUFFIX_RE = re.compile(r"[uUlLfF]*$")
+_HEX_DIGITS = "0123456789abcdefABCDEF"
+_OCT_DIGITS = "01234567"
+_BIN_DIGITS = "01"
+_DEC_DIGITS = "0123456789"
 
 # C11 6.4.4.4 single-character escape sequences
 _ESCAPE_MAP: dict[str, int] = {
@@ -145,10 +148,24 @@ def _parse_int_literal(node_type: str, value: str) -> dict:  # type: ignore[type
         ival = _parse_char_const(inner)
         return {"value": ival, "radix": "char", "suffix": ""}
 
-    # Integer literal: strip suffix, detect radix
-    m = _INT_SUFFIX_RE.search(value)
-    suffix_raw = m.group(0) if m else ""
-    digits = value[: len(value) - len(suffix_raw)]
+    # Integer literal: determine radix from the prefix, consume exactly the
+    # digits valid for that radix, then whatever remains is the suffix. A
+    # trailing-strip regex would also eat hex digits 'a'-'f'/'A'-'F' that look
+    # like suffix letters; walking the digit run from the front cannot.
+    if value[:2] in ("0x", "0X"):
+        radix, digit_chars, start = 16, _HEX_DIGITS, 2
+    elif value[:2] in ("0b", "0B"):
+        radix, digit_chars, start = 2, _BIN_DIGITS, 2
+    elif value.startswith("0") and len(value) > 1 and value[1] not in "uUlL":
+        radix, digit_chars, start = 8, _OCT_DIGITS, 1
+    else:
+        radix, digit_chars, start = 10, _DEC_DIGITS, 0
+
+    i = start
+    while i < len(value) and value[i] in digit_chars:
+        i += 1
+    digits = value[:i]
+    suffix_raw = value[i:]
 
     # Normalize suffix: collapse to u/l/ul/ll/ull (lowercase, u before l)
     sl = suffix_raw.lower()
@@ -163,16 +180,7 @@ def _parse_int_literal(node_type: str, value: str) -> dict:  # type: ignore[type
     else:
         norm = ("u" if u_count else "") + "ll"
 
-    if digits.startswith("0x") or digits.startswith("0X"):
-        radix = 16
-        ival = int(digits, 16)
-    elif digits.startswith("0") and len(digits) > 1:
-        radix = 8
-        ival = int(digits, 8)
-    else:
-        radix = 10
-        ival = int(digits, 10)
-
+    ival = int(digits, radix)
     return {"value": ival, "radix": radix, "suffix": norm}
 
 
@@ -289,6 +297,15 @@ class Exporter:
                     # bare enum definition: enum E { A, B };
                     coord = getattr(node, "coord", None)
                     self._register_enum(node.type.type, coord)
+                else:
+                    coord = getattr(node, "coord", None)
+                    self._reject(coord, f"RejectUnsupported({type(node).__name__})")
+            elif isinstance(node, c_ast.Decl) and isinstance(node.type, c_ast.Enum):
+                # bare enum definition at file scope: enum E { A, B };
+                # current pycparser gives Decl.type = Enum directly (no TypeDecl wrapper)
+                if node.type.values is not None and not node.name:
+                    coord = getattr(node, "coord", None)
+                    self._register_enum(node.type, coord)
                 else:
                     coord = getattr(node, "coord", None)
                     self._reject(coord, f"RejectUnsupported({type(node).__name__})")

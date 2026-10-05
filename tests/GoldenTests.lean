@@ -1218,7 +1218,27 @@ private def runStuckFreedomTests : IO Unit := do
   runOne "bin_search" "bin_search" [.array #[vi32 0], .scalar (vi32 1), .scalar (vi32 0)]
   runOne "accumulate" "accumulate" [.array #[vi32 1, vi32 2, vi32 3], .scalar (vi32 3)]
   runOne "pow2sum"    "pow2sum"    [.scalar (vi32 5)]
-  IO.println "stuck-freedom: all 11 done ok"
+  runOne "popcount32"          "popcount32"          [.scalar (vi32 7)]
+  runOne "next_pow2_32"        "next_pow2_32"        [.scalar (vi32 5)]
+  runOne "clz32"                "clz32"              [.scalar (vi32 1)]
+  runOne "ctz32"                "ctz32"              [.scalar (vi32 8)]
+  runOne "reverse_bits8"        "reverse_bits8"       [.scalar (vi32 1)]
+  runOne "is_digit_c"           "is_digit_c"          [.scalar (vi32 53)]
+  runOne "is_alpha_c"           "is_alpha_c"          [.scalar (vi32 90)]
+  runOne "fls32"                "fls32"               [.scalar (vi32 1)]
+  runOne "ffs32"                "ffs32"               [.scalar (vi32 8)]
+  runOne "ffs_linear"           "ffs_linear"          [.scalar (vi32 8)]
+  runOne "u8_wrap_add"          "u8_wrap_add"         [.scalar (vi32 200), .scalar (vi32 100)]
+  runOne "u16_mul_wrap"         "u16_mul_wrap"        [.scalar (vi32 300), .scalar (vi32 300)]
+  runOne "cast_narrow_chain"    "cast_narrow_chain"   [.scalar (vi32 70000)]
+  runOne "enum_weekday_next"    "enum_weekday_next"   [.scalar (vi32 6)]
+  runOne "sum_widen_long"       "sum_widen_long"      [.scalar (vi32 2000000000), .scalar (vi32 2000000000)]
+  runOne "gcd_rec"              "gcd_rec"             [.scalar (vi32 12), .scalar (vi32 8)]
+  runOne "fact_rec"             "fact_rec"            [.scalar (vi32 5)]
+  runOne "const_scale"          "const_scale"         [.scalar (vi32 10)]
+  runOne "mixed_width_promote"  "mixed_width_promote" [.scalar (vi32 (-1)), .scalar (vi32 0)]
+  runOne "hex_digit_value"      "hex_digit_value"     [.scalar (vi32 97)]
+  IO.println "stuck-freedom: all 31 done ok"
 
 -- trap-path differential: three scalar programs that trigger defined trap outcomes
 -- native C behavior for these inputs is undefined; the Lean semantics deliberately
@@ -1712,7 +1732,12 @@ private partial def covOk (strict : Bool) (stmts : List CStmt) : Bool :=
 private def runLocCoverage : IO Unit := do
   let names : List String :=
     ["abs_i", "accumulate", "bin_search", "clamp01", "fact",
-     "gcd", "max2", "min3", "pow2sum", "sum_array", "weekday"]
+     "gcd", "max2", "min3", "pow2sum", "sum_array", "weekday",
+     "popcount32", "next_pow2_32", "clz32", "ctz32", "reverse_bits8",
+     "is_digit_c", "is_alpha_c", "fls32", "ffs32", "ffs_linear",
+     "u8_wrap_add", "u16_mul_wrap", "cast_narrow_chain", "enum_weekday_next",
+     "sum_widen_long", "gcd_rec", "fact_rec", "const_scale",
+     "mixed_width_promote", "hex_digit_value"]
   for name in names do
     let prog ← parseGolden name
     let elaborated := elabProg prog
@@ -1720,13 +1745,18 @@ private def runLocCoverage : IO Unit := do
       if !covOk true f.body then
         throw (IO.userError s!"coverage {name}: function {f.name} has uncovered statement")
     IO.println s!"coverage: {name} ok"
-  IO.println "coverage: all 11 programs satisfy codeLoc coverage"
+  IO.println "coverage: all 31 programs satisfy codeLoc coverage"
 
 -- f. coverage: every corpus program has codeLoc nodes (goldens emit loc fields)
 private def runLocTestF : IO Unit := do
   let names : List String :=
     ["abs_i", "accumulate", "bin_search", "clamp01", "fact",
-     "gcd", "max2", "min3", "pow2sum", "sum_array", "weekday"]
+     "gcd", "max2", "min3", "pow2sum", "sum_array", "weekday",
+     "popcount32", "next_pow2_32", "clz32", "ctz32", "reverse_bits8",
+     "is_digit_c", "is_alpha_c", "fls32", "ffs32", "ffs_linear",
+     "u8_wrap_add", "u16_mul_wrap", "cast_narrow_chain", "enum_weekday_next",
+     "sum_widen_long", "gcd_rec", "fact_rec", "const_scale",
+     "mixed_width_promote", "hex_digit_value"]
   for name in names do
     let prog ← parseGolden name
     let hasLoc := prog.functions.any fun f =>
@@ -1734,7 +1764,7 @@ private def runLocTestF : IO Unit := do
     if !hasLoc then
       throw (IO.userError s!"loc test f: {name} has no codeLoc nodes")
     IO.println s!"loc test f (coverage): {name} has codeLoc ok"
-  IO.println "loc test f (coverage invariant): all 11 programs have codeLoc nodes"
+  IO.println "loc test f (coverage invariant): all 31 programs have codeLoc nodes"
 
 -- ── type-fixture tests: radix, suffix, const, cast field-survival ────────────
 
@@ -1982,6 +2012,28 @@ private def runEnumFixtureTest : IO Unit := do
   if hasEnumConstAfter then
     throw (IO.userError "enum fixture: enumConst still present after resolveEnumsProg")
   IO.println "enum fixture: resolveEnumsProg removes all enumConst ok"
+  -- static checker: enum arithmetic type-checks to int (regression test for
+  -- resolveIntType's .enum case, which used to check the tag against the flat
+  -- member-name list instead of the enum tag list, rejecting every arithmetic
+  -- use of an enum-typed value with UnknownEnum)
+  let enumConsts := prog.enums.flatMap (fun e => e.members.map (·.1))
+  let enumTypes  := prog.enums.map (·.name)
+  let fDir ← match prog.functions.find? (·.name == "f_dir") with
+    | .some f => pure f
+    | .none   => throw (IO.userError "enum fixture: f_dir not found")
+  let retExpr ← match fDir.body.findSome? (fun s => match unLoc s with
+      | .ret (.some e) => some e
+      | _              => none) with
+    | .some e => pure e
+    | .none   => throw (IO.userError "enum fixture: f_dir has no return expr")
+  let ctx : TyCtx := { vars := fDir.params.map (fun p => (p.name, p.ty)), funcs := [] }
+  match typeOf ctx enumConsts enumTypes retExpr with
+  | .ok ty =>
+    if ty != .scalar ⟨true, .int_⟩ false then
+      throw (IO.userError s!"enum fixture: f_dir return expr typed {repr ty}, expected int")
+    IO.println "enum fixture: enum arithmetic ((int)d + NORTH) type-checks to int ok"
+  | .error e =>
+    throw (IO.userError s!"enum fixture: f_dir return expr failed to type-check: {repr e}")
   IO.println "all enum fixture tests passed"
 
   -- void_params: f_void(void) and g_empty() both parse to empty params
@@ -2007,39 +2059,39 @@ private def runTypeCheckerTests : IO Unit := do
   let int_ : CType := .scalar ⟨true, .int_⟩ false
   let ctx0 : TyCtx := { vars := [], funcs := [] }
   -- intlit 42 → .scalar int false
-  match typeOf ctx0 [] (.intlit 42 .dec "") with
+  match typeOf ctx0 [] [] (.intlit 42 .dec "") with
   | .ok ty => if ty != int_ then throw (IO.userError s!"typeOf intlit: wrong type {repr ty}")
   | .error e => throw (IO.userError s!"typeOf intlit: error {repr e}")
   IO.println "typeOf intlit 42: ok"
 
   -- var "x" with x:int in ctx → .scalar int false
   let ctx1 : TyCtx := { vars := [("x", int_)], funcs := [] }
-  match typeOf ctx1 [] (.var "x") with
+  match typeOf ctx1 [] [] (.var "x") with
   | .ok ty => if ty != int_ then throw (IO.userError s!"typeOf var: wrong type {repr ty}")
   | .error e => throw (IO.userError s!"typeOf var: error {repr e}")
   IO.println "typeOf var x:int: ok"
 
   -- var unbound → UnboundVar
-  match typeOf ctx0 [] (.var "z") with
+  match typeOf ctx0 [] [] (.var "z") with
   | .error (.UnboundVar _) => IO.println "typeOf unbound var: ok"
   | .ok ty   => throw (IO.userError s!"typeOf unbound var: expected error, got {repr ty}")
   | .error e => throw (IO.userError s!"typeOf unbound var: wrong error {repr e}")
 
   -- binop adds two ints → int
-  match typeOf ctx1 [] (.binop "+" (.var "x") (.intlit 1 .dec "")) with
+  match typeOf ctx1 [] [] (.binop "+" (.var "x") (.intlit 1 .dec "")) with
   | .ok ty => if ty != int_ then throw (IO.userError s!"typeOf binop: wrong type {repr ty}")
   | .error e => throw (IO.userError s!"typeOf binop: error {repr e}")
   IO.println "typeOf binop x+1: ok"
 
   -- enumConst NORTH in enums table → int
-  let enumFlat : List (String × Int) := [("NORTH", 0), ("SOUTH", 1)]
-  match typeOf ctx0 enumFlat (.enumConst "NORTH") with
+  let enumConstNames : List String := ["NORTH", "SOUTH"]
+  match typeOf ctx0 enumConstNames [] (.enumConst "NORTH") with
   | .ok ty => if ty != int_ then throw (IO.userError s!"typeOf enumConst: wrong type {repr ty}")
   | .error e => throw (IO.userError s!"typeOf enumConst: error {repr e}")
   IO.println "typeOf enumConst NORTH: ok"
 
   -- enumConst unknown → UnboundVar
-  match typeOf ctx0 [] (.enumConst "UNKNOWN") with
+  match typeOf ctx0 [] [] (.enumConst "UNKNOWN") with
   | .error (.UnboundVar _) => IO.println "typeOf unknown enumConst: ok"
   | .ok ty   => throw (IO.userError s!"typeOf unknown enumConst: expected error, got {repr ty}")
   | .error e => throw (IO.userError s!"typeOf unknown enumConst: wrong error {repr e}")
@@ -2047,7 +2099,7 @@ private def runTypeCheckerTests : IO Unit := do
   -- arity mismatch: call g() where g : (int) → int, called with 0 args
   let cf : CFunc := { name := "g", ret := int_, params := [⟨"a", int_⟩], body := [.ret (.some (.intlit 0 .dec ""))] }
   let ctx2 : TyCtx := { vars := [], funcs := [("g", cf)] }
-  match typeOf ctx2 [] (.call "g" []) with
+  match typeOf ctx2 [] [] (.call "g" []) with
   | .error (.ArityMismatch _ 1 0) => IO.println "typeOf arity mismatch: ok"
   | .ok ty   => throw (IO.userError s!"typeOf arity mismatch: expected error, got {repr ty}")
   | .error e => throw (IO.userError s!"typeOf arity mismatch: wrong error {repr e}")
@@ -2056,80 +2108,80 @@ private def runTypeCheckerTests : IO Unit := do
 
   -- 1. non-integer operand in binop (array in arithmetic)
   let arrCtx : TyCtx := { vars := [("arr", .array ⟨true, .int_⟩)], funcs := [] }
-  match typeOf arrCtx [] (.binop "+" (.var "arr") (.intlit 1 .dec "")) with
+  match typeOf arrCtx [] [] (.binop "+" (.var "arr") (.intlit 1 .dec "")) with
   | .error (.NotScalar _) => IO.println "typeOf array-in-arith: ok"
   | r => throw (IO.userError s!"typeOf array-in-arith: expected NotScalar, got {repr r}")
 
   -- 2. array assigned to scalar (RHS is array)
-  match typeOf arrCtx [] (.assign "=" (.var "x") (.var "arr")) with
+  match typeOf arrCtx [] [] (.assign "=" (.var "x") (.var "arr")) with
   | .error (.UnboundVar _) => IO.println "typeOf array-rhs (unbound x caught first): ok"
   | r => throw (IO.userError s!"typeOf array-rhs: expected error, got {repr r}")
   -- test with x in scope: RHS array → NotScalar
   let mixCtx : TyCtx := { vars := [("x", int_), ("arr", .array ⟨true, .int_⟩)], funcs := [] }
-  match typeOf mixCtx [] (.assign "=" (.var "x") (.var "arr")) with
+  match typeOf mixCtx [] [] (.assign "=" (.var "x") (.var "arr")) with
   | .error (.NotScalar _) => IO.println "typeOf array-assigned-to-scalar: ok"
   | r => throw (IO.userError s!"typeOf array-assigned-to-scalar: expected NotScalar, got {repr r}")
 
   -- 3. index base not array
-  match typeOf ctx1 [] (.index (.var "x") (.intlit 0 .dec "")) with
+  match typeOf ctx1 [] [] (.index (.var "x") (.intlit 0 .dec "")) with
   | .error (.NotScalar _) => IO.println "typeOf index-base-not-array: ok"
   | r => throw (IO.userError s!"typeOf index-base-not-array: expected NotScalar, got {repr r}")
 
   -- 4. index not integer (array used as index)
   let arr2Ctx : TyCtx := { vars := [("arr", .array ⟨true, .int_⟩), ("arr2", .array ⟨true, .int_⟩)], funcs := [] }
-  match typeOf arr2Ctx [] (.index (.var "arr") (.var "arr2")) with
+  match typeOf arr2Ctx [] [] (.index (.var "arr") (.var "arr2")) with
   | .error (.NotScalar _) => IO.println "typeOf index-not-integer: ok"
   | r => throw (IO.userError s!"typeOf index-not-integer: expected NotScalar, got {repr r}")
 
   -- 5. non-lvalue assignment target (intlit on left)
-  match typeOf ctx0 [] (.assign "=" (.intlit 1 .dec "") (.intlit 2 .dec "")) with
+  match typeOf ctx0 [] [] (.assign "=" (.intlit 1 .dec "") (.intlit 2 .dec "")) with
   | .error (.NotLvalue _) => IO.println "typeOf non-lvalue target: ok"
   | r => throw (IO.userError s!"typeOf non-lvalue target: expected NotLvalue, got {repr r}")
 
   -- 6. const target (const local assigned)
   let constCtx : TyCtx := { vars := [("c", .scalar ⟨true, .int_⟩ true)], funcs := [] }
-  match typeOf constCtx [] (.assign "=" (.var "c") (.intlit 2 .dec "")) with
+  match typeOf constCtx [] [] (.assign "=" (.var "c") (.intlit 2 .dec "")) with
   | .error (.AssignToConst "c") => IO.println "typeOf const-assign: ok"
   | r => throw (IO.userError s!"typeOf const-assign: expected AssignToConst, got {repr r}")
 
   -- 7. const target via incdec
-  match typeOf constCtx [] (.incdec "++" "pre" (.var "c")) with
+  match typeOf constCtx [] [] (.incdec "++" "pre" (.var "c")) with
   | .error (.AssignToConst "c") => IO.println "typeOf const-incdec: ok"
   | r => throw (IO.userError s!"typeOf const-incdec: expected AssignToConst, got {repr r}")
 
   -- 8. scalar/array param mismatch (passing array where scalar expected)
   let cfSc : CFunc := { name := "h", ret := int_, params := [⟨"x", int_⟩], body := [] }
   let ctx3 : TyCtx := { vars := [("arr", .array ⟨true, .int_⟩)], funcs := [("h", cfSc)] }
-  match typeOf ctx3 [] (.call "h" [.var "arr"]) with
+  match typeOf ctx3 [] [] (.call "h" [.var "arr"]) with
   | .error (.ArgType "h" 0) => IO.println "typeOf scalar-param-gets-array: ok"
   | r => throw (IO.userError s!"typeOf scalar-param-gets-array: expected ArgType, got {repr r}")
 
   -- 9. array element type mismatch (passing int[] where short[] expected)
   let cfArr : CFunc := { name := "k", ret := int_, params := [⟨"a", .array ⟨true, .short_⟩⟩, ⟨"n", int_⟩], body := [] }
   let ctx4 : TyCtx := { vars := [("arr", .array ⟨true, .int_⟩), ("n", int_)], funcs := [("k", cfArr)] }
-  match typeOf ctx4 [] (.call "k" [.var "arr", .var "n"]) with
+  match typeOf ctx4 [] [] (.call "k" [.var "arr", .var "n"]) with
   | .error (.ArgType "k" 0) => IO.println "typeOf array-elem-type-mismatch: ok"
   | r => throw (IO.userError s!"typeOf array-elem-type-mismatch: expected ArgType, got {repr r}")
 
   -- 10. array returned from scalar function (result used in arithmetic → NotScalar)
   let cfRet : CFunc := { name := "m", ret := .array ⟨true, .int_⟩, params := [], body := [] }
   let ctx5 : TyCtx := { vars := [], funcs := [("m", cfRet)] }
-  match typeOf ctx5 [] (.binop "+" (.call "m" []) (.intlit 1 .dec "")) with
+  match typeOf ctx5 [] [] (.binop "+" (.call "m" []) (.intlit 1 .dec "")) with
   | .error (.NotScalar _) => IO.println "typeOf array-return-in-arith: ok"
   | r => throw (IO.userError s!"typeOf array-return-in-arith: expected NotScalar, got {repr r}")
 
   -- 11. non-integer condition (array in ternary condition)
-  match typeOf arrCtx [] (.ternary (.var "arr") (.intlit 1 .dec "") (.intlit 0 .dec "")) with
+  match typeOf arrCtx [] [] (.ternary (.var "arr") (.intlit 1 .dec "") (.intlit 0 .dec "")) with
   | .error (.NotScalar _) => IO.println "typeOf non-integer-condition: ok"
   | r => throw (IO.userError s!"typeOf non-integer-condition: expected NotScalar, got {repr r}")
 
   -- 12. cast to non-scalar type
-  match typeOf ctx0 [] (.cast (.array ⟨true, .int_⟩) (.intlit 1 .dec "")) with
+  match typeOf ctx0 [] [] (.cast (.array ⟨true, .int_⟩) (.intlit 1 .dec "")) with
   | .error (.BadCast _) => IO.println "typeOf cast-to-non-scalar: ok"
   | r => throw (IO.userError s!"typeOf cast-to-non-scalar: expected BadCast, got {repr r}")
 
   -- 13. literal not representable (2^64 exceeds all types)
-  match typeOf ctx0 [] (.intlit 18446744073709551616 .dec "") with
+  match typeOf ctx0 [] [] (.intlit 18446744073709551616 .dec "") with
   | .error (.Unrepresentable _ _ _) => IO.println "typeOf unrepresentable-literal: ok"
   | r => throw (IO.userError s!"typeOf unrepresentable-literal: expected Unrepresentable, got {repr r}")
 
@@ -2293,7 +2345,7 @@ private def runConsistencyTest : IO Unit := do
     for b in boundary do
       for op in ops do
         let e : CExpr := .binop op (.intlit a .dec "") (.intlit b .dec "")
-        match typeOf ctx0 [] e, evalExpr emp e with
+        match typeOf ctx0 [] [] e, evalExpr emp e with
         | .ok (.scalar tyChk _), .ok (.int tyEval _) =>
           if tyChk != tyEval then
             throw (IO.userError
@@ -2306,7 +2358,7 @@ private def runConsistencyTest : IO Unit := do
     [0, 1, 127, 2147483647, 2147483648, 4294967295, 9223372036854775807]
   for lv in litVals do
     let e : CExpr := .intlit lv .dec ""
-    match typeOf ctx0 [] e, evalExpr emp e with
+    match typeOf ctx0 [] [] e, evalExpr emp e with
     | .ok (.scalar tyChk _), .ok (.int tyEval _) =>
       if tyChk != tyEval then
         throw (IO.userError
@@ -2317,7 +2369,12 @@ private def runConsistencyTest : IO Unit := do
   -- Part 3: corpus programs — declared return type matches run-result IntType
   let corpusNames : List String :=
     ["abs_i", "accumulate", "bin_search", "clamp01", "fact",
-     "gcd", "max2", "min3", "pow2sum", "sum_array", "weekday"]
+     "gcd", "max2", "min3", "pow2sum", "sum_array", "weekday",
+     "popcount32", "next_pow2_32", "clz32", "ctz32", "reverse_bits8",
+     "is_digit_c", "is_alpha_c", "fls32", "ffs32", "ffs_linear",
+     "u8_wrap_add", "u16_mul_wrap", "cast_narrow_chain", "enum_weekday_next",
+     "sum_widen_long", "gcd_rec", "fact_rec", "const_scale",
+     "mixed_width_promote", "hex_digit_value"]
   for name in corpusNames do
     let prog ← parseGolden name
     let elaborated := elabProg prog
@@ -2330,7 +2387,7 @@ private def runConsistencyTest : IO Unit := do
       | other        => throw (IO.userError s!"consistency {name}: non-scalar return {repr other}")
     let baseline ← IO.FS.readFile s!"bench/baseline/{name}.txt"
     for line in baseline.splitOn "\n" do
-      let line := line.trim
+      let line := line.trimAscii.toString
       if line.isEmpty || line.startsWith "#" then continue
       let cols := line.splitOn "\t"
       let inputStr := cols.head?.getD ""
@@ -2349,6 +2406,42 @@ private def runConsistencyTest : IO Unit := do
         | .ok _ => pure ()  -- void/trap/fuel: skip
 
   IO.println s!"consistency: {cnt} type agreements verified, 0 mismatches"
+
+-- convType (static) vs conv (dynamic, exercised through evalExpr) result-type
+-- agreement over every ordered pair of the 12 canonical integer types (144
+-- pairs: 12×12 — the 12 types are bool, char, schar, uchar, short, ushort,
+-- int, uint, long, ulong, llong, ullong, the same set frontend/c_to_json.py
+-- and runFullMatrix use; 12 types give 144 ordered pairs, not 121).
+-- Regression test for convType picking the common type by rank alone: long
+-- and long long share a width on this target, so "can the signed type
+-- represent all values of the unsigned type" (C11 6.3.1.8) needs a width
+-- check, not just a rank check.
+private def runConvTypeMatrixTest : IO Unit := do
+  let allTypes : List IntType :=
+    [ ⟨false, .bool_⟩,  ⟨true,  .plainChar_⟩,
+      ⟨true,  .char_⟩,  ⟨false, .char_⟩,
+      ⟨true,  .short_⟩, ⟨false, .short_⟩,
+      ⟨true,  .int_⟩,   ⟨false, .int_⟩,
+      ⟨true,  .long_⟩,  ⟨false, .long_⟩,
+      ⟨true,  .longLong_⟩, ⟨false, .longLong_⟩ ]
+  let mut cnt : Nat := 0
+  for tyA in allTypes do
+    for tyB in allTypes do
+      let env : Env := {
+        scalars := Std.HashMap.ofList [("a", .some (mkVal tyA 1)), ("b", .some (mkVal tyB 1))]
+        arrays  := ∅ }
+      match evalExpr env (.binop "+" (.var "a") (.var "b")) with
+      | .ok (.int tyDyn _) =>
+        let tyStatic := convType tyA tyB
+        if tyStatic != tyDyn then
+          throw (IO.userError
+            s!"convType/conv disagree on {cTypeName tyA} + {cTypeName tyB}: convType={repr tyStatic} conv={repr tyDyn}")
+        cnt := cnt + 1
+      | .error e =>
+        throw (IO.userError
+          s!"convType matrix: unexpected trap for {cTypeName tyA} + {cTypeName tyB}: {repr e}")
+  IO.println
+    s!"convType/conv matrix: {cnt} of {allTypes.length * allTypes.length} ordered type pairs agree, 0 mismatches"
 
 -- compile rendered C with gcc or clang; write src to a temp .c file first
 private def compileRendered (src : String) (name compiler : String) : IO (Nat × String) := do
@@ -2381,7 +2474,12 @@ private def runRenderCheck : IO Unit := do
 def main : IO Unit := do
   let names : List String :=
     ["abs_i", "accumulate", "bin_search", "clamp01", "fact",
-     "gcd", "max2", "min3", "pow2sum", "sum_array", "weekday"]
+     "gcd", "max2", "min3", "pow2sum", "sum_array", "weekday",
+     "popcount32", "next_pow2_32", "clz32", "ctz32", "reverse_bits8",
+     "is_digit_c", "is_alpha_c", "fls32", "ffs32", "ffs_linear",
+     "u8_wrap_add", "u16_mul_wrap", "cast_narrow_chain", "enum_weekday_next",
+     "sum_widen_long", "gcd_rec", "fact_rec", "const_scale",
+     "mixed_width_promote", "hex_digit_value"]
 
   -- structural round-trip: toJson strips codeLoc nodes; compare stripLocsProgram v0 == v1
   for name in names do
@@ -2401,7 +2499,7 @@ def main : IO Unit := do
   IO.println "min3: field checks ok"
   checkPow2sum  (← parseGolden "pow2sum")
   IO.println "pow2sum: field checks ok"
-  IO.println "all 11 goldens passed"
+  IO.println "all 31 goldens passed"
 
   -- input classification: six core programs must classify true
   for name in (["abs_i", "clamp01", "fact", "gcd", "max2", "sum_array"] : List String) do
@@ -2417,7 +2515,7 @@ def main : IO Unit := do
       throw (IO.userError s!"coreNF: expected false for surface program {name}")
     IO.println s!"{name}: input coreNF=false (surface) ok"
 
-  -- validate: all eleven goldens must pass well-formedness check
+  -- validate: all 31 goldens must pass well-formedness check
   for name in names do
     let prog ← parseGolden name
     match validate prog with
@@ -2940,7 +3038,7 @@ def main : IO Unit := do
     IO.println "elab expr-assign compound: x=x+2 then y=x ok"
   | _ => throw (IO.userError s!"elab expr-assign compound: unexpected body {repr ea3Body'}")
 
-  -- gate: all eleven corpus programs must be in coreNF and pass elabCheck after elaboration
+  -- gate: all 31 corpus programs must be in coreNF and pass elabCheck after elaboration
   for name in names do
     let src ← parseGolden name
     let elaborated := elabProg src
@@ -2957,7 +3055,7 @@ def main : IO Unit := do
     | .error e => throw (IO.userError s!"elabCheck gate: {name}: {e}")
     | .ok _    => pure ()
     IO.println s!"coreNF gate: {name}: elaborated coreNF=true ok"
-  IO.println "coreNF gate: all eleven programs in core form, elabCheck ok"
+  IO.println "coreNF gate: all 31 programs in core form, elabCheck ok"
 
   -- ── Guarantee 1: call lifting ─────────────────────────────────────────
 
@@ -3043,14 +3141,14 @@ def main : IO Unit := do
     throw (IO.userError "coreNF post-elab: expected core after elaboration")
   IO.println "coreNF: call-in-binop not core before elab; core after elab ok"
 
-  -- validate elab: all eleven elaborated programs pass well-formedness check
+  -- validate elab: all 31 elaborated programs pass well-formedness check
   for name in names do
     let src ← parseGolden name
     let elaborated := elabProg src
     match validate elaborated with
     | .ok _  => IO.println s!"validate elab {name}: ok"
     | .error le => throw (IO.userError s!"validate elab {name}: {repr le.err}")
-  IO.println "validate elab: all eleven elaborated programs well-formed ok"
+  IO.println "validate elab: all 31 elaborated programs well-formed ok"
 
   -- ── Guarantee 3: no shadowing ─────────────────────────────────────────
 
@@ -3176,6 +3274,9 @@ def main : IO Unit := do
 
   -- ── type-vs-eval consistency ───────────────────────────────────────────────
   runConsistencyTest
+
+  -- ── convType vs conv: exhaustive 12×12 integer-type matrix ─────────────────
+  runConvTypeMatrixTest
 
   -- ── render check: type fixtures compile under gcc and clang ────────────────
   runRenderCheck

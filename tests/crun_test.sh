@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Smoke test for the crun CLI: three corpus programs plus one trapping program,
+# checking both stdout and exit code.
+set -euo pipefail
+
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$REPO"
+
+pass=0
+fail=0
+
+check() {
+  local desc="$1" expected_out="$2" expected_code="$3"
+  shift 3
+  local actual_out actual_code
+  actual_out=$(lake exe crun "$@" 2>&1) && actual_code=0 || actual_code=$?
+  if [[ "$actual_out" == "$expected_out" && "$actual_code" == "$expected_code" ]]; then
+    printf 'PASS: %s\n' "$desc"
+    pass=$((pass + 1))
+  else
+    printf 'FAIL: %s\n  expected: out=%q code=%s\n  got:      out=%q code=%s\n' \
+      "$desc" "$expected_out" "$expected_code" "$actual_out" "$actual_code"
+    fail=$((fail + 1))
+  fi
+}
+
+check "max2(3,5)"      "5"  "0" bench/corpus/max2/prog.c max2 3 5
+check "gcd(12,8)"      "4"  "0" bench/corpus/gcd/prog.c gcd 12 8
+check "popcount32(7)"  "3"  "0" bench/corpus/popcount32/prog.c popcount32 7
+check "div_zero(0) traps" "<unknown>:3:5: TRAP Trap.divByZero" "5" \
+  tests/locations/div_zero.c f 0
+
+printf '\nResults: %d passed, %d failed\n' "$pass" "$fail"
+[[ $fail -eq 0 ]]
