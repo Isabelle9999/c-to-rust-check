@@ -1,0 +1,248 @@
+"""pytest tests for the five-build oracle classification.
+
+Programs live in tests/oracle/ and are compiled with the same five builds
+used by bench/gen_baselines.py.  Each test verifies one classification
+outcome.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import tempfile
+
+import pytest
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_ROOT = os.path.dirname(_HERE)
+sys.path.insert(0, os.path.join(_ROOT, "bench"))
+
+from gen_baselines import (  # noqa: E402
+    _BASE_FLAGS,
+    _BUILDS,
+    _classify_input,
+    _classify_results,
+    _compile_one,
+)
+
+_ORACLE = os.path.join(_HERE, "oracle")
+
+
+def _build_all(src: str, td: str) -> dict[str, str]:
+    exes: dict[str, str] = {}
+    for bname, compiler, extra_flags in _BUILDS:
+        exe = os.path.join(td, f"prog_{bname}")
+        _compile_one(compiler[0], _BASE_FLAGS + extra_flags, src, exe)
+        exes[bname] = exe
+    return exes
+
+
+# ---------------------------------------------------------------------------
+# overflow: signed-integer-overflow is UB for INT_MAX, DEFINED for 0
+# ---------------------------------------------------------------------------
+
+
+def test_overflow_ub() -> None:
+    src = os.path.join(_ORACLE, "overflow.c")
+    with tempfile.TemporaryDirectory() as td:
+        exes = _build_all(src, td)
+        kind, data = _classify_input(exes, "2147483647")
+    assert kind == "UB", f"expected UB, got {kind!r} ({data!r})"
+    assert (
+        isinstance(data, str) and "overflow" in data.lower()
+    ), f"expected overflow check name, got {data!r}"
+
+
+def test_overflow_defined() -> None:
+    src = os.path.join(_ORACLE, "overflow.c")
+    with tempfile.TemporaryDirectory() as td:
+        exes = _build_all(src, td)
+        kind, data = _classify_input(exes, "0")
+    assert kind == "DEFINED", f"expected DEFINED, got {kind!r} ({data!r})"
+    assert data == "1", f"expected output '1', got {data!r}"
+
+
+# ---------------------------------------------------------------------------
+# oob: out-of-bounds read is UB (ASan check name)
+# ---------------------------------------------------------------------------
+
+
+def test_oob_ub() -> None:
+    src = os.path.join(_ORACLE, "oob.c")
+    with tempfile.TemporaryDirectory() as td:
+        exes = _build_all(src, td)
+        kind, data = _classify_input(exes, "5")
+    assert kind == "UB", f"expected UB, got {kind!r} ({data!r})"
+    # ASan reports a buffer-overflow variant
+    assert isinstance(data, str) and (
+        "buffer-overflow" in data.lower() or "out-of-bounds" in data.lower()
+    ), f"expected ASan check name, got {data!r}"
+
+
+# ---------------------------------------------------------------------------
+# recurse: unbounded recursion is RESOURCE (stack overflow / signal)
+# ---------------------------------------------------------------------------
+
+
+def test_recurse_resource() -> None:
+    src = os.path.join(_ORACLE, "recurse.c")
+    with tempfile.TemporaryDirectory() as td:
+        exes = _build_all(src, td)
+        kind, data = _classify_input(exes, "")
+    assert kind == "RESOURCE", f"expected RESOURCE, got {kind!r} ({data!r})"
+
+
+# ---------------------------------------------------------------------------
+# uninit: reading uninitialized heap memory is UB under MSan
+# ---------------------------------------------------------------------------
+
+
+def test_uninit_ub() -> None:
+    src = os.path.join(_ORACLE, "uninit.c")
+    with tempfile.TemporaryDirectory() as td:
+        exes = _build_all(src, td)
+        kind, data = _classify_input(exes, "")
+    assert kind == "UB", f"expected UB, got {kind!r} ({data!r})"
+    assert (
+        isinstance(data, str) and "uninit" in data.lower()
+    ), f"expected uninitialized-memory check name, got {data!r}"
+
+
+# ---------------------------------------------------------------------------
+# pointer_val: output differs between runs under ASLR -> fails generation
+#
+# Approach: two separate runs of the gcc-plain binary.  The program is never
+# classified DEFINED because either:
+#   - gcc and clang receive different stack addresses from ASLR (DISAGREE), or
+#   - they happen to agree on one run but a second gcc run differs
+#     (NONDETERMINISTIC).
+# Both outcomes cause generation to fail; the test verifies DEFINED is not
+# returned.  If ASLR is disabled the addresses are stable and both builds
+# agree on every run, so the test is skipped.
+# ---------------------------------------------------------------------------
+
+
+def test_pointer_nondeterministic() -> None:
+    va_space = "/proc/sys/kernel/randomize_va_space"
+    if os.path.exists(va_space):
+        with open(va_space) as f:
+            level = f.read().strip()
+        if level == "0":
+            pytest.skip("ASLR disabled (randomize_va_space=0); skip non-det test")
+
+    src = os.path.join(_ORACLE, "pointer_val.c")
+    with tempfile.TemporaryDirectory() as td:
+        exes = _build_all(src, td)
+
+        # confirm the binary itself is non-deterministic (two runs differ)
+        r1 = subprocess.run([exes["gcc"]], input="\n", capture_output=True, text=True)
+        r2 = subprocess.run([exes["gcc"]], input="\n", capture_output=True, text=True)
+        if r1.stdout == r2.stdout:
+            pytest.skip(
+                "two gcc runs produced identical output; "
+                "ASLR may be suppressed in this environment"
+            )
+
+        kind, data = _classify_input(exes, "")
+
+    # generation must fail: the program must not be classified DEFINED.
+    # under ASLR, gcc and clang each run as separate processes so they usually
+    # get different addresses -> DISAGREE; if by chance they agree on one run,
+    # the second-gcc-run non-determinism check fires -> NONDETERMINISTIC.
+    assert kind in ("NONDETERMINISTIC", "DISAGREE"), (
+        f"expected generation failure (NONDETERMINISTIC or DISAGREE), "
+        f"got {kind!r} ({data!r})"
+    )
+
+
+# ---------------------------------------------------------------------------
+# unit tests: _classify_results on synthetic run data, no compilation
+# ---------------------------------------------------------------------------
+
+# (returncode, stdout, stderr, timed_out)
+_OK = (0, "42", "", False)
+_OK_EMPTY = (0, "", "", False)
+
+
+def _mk(
+    *,
+    gcc: tuple[int, str, str, bool] = _OK,
+    clang: tuple[int, str, str, bool] = _OK,
+    gcc_san: tuple[int, str, str, bool] = _OK,
+    clang_san: tuple[int, str, str, bool] = _OK,
+    clang_msan: tuple[int, str, str, bool] = _OK,
+) -> dict[str, tuple[int, str, str, bool]]:
+    return {
+        "gcc": gcc,
+        "clang": clang,
+        "gcc_san": gcc_san,
+        "clang_san": clang_san,
+        "clang_msan": clang_msan,
+    }
+
+
+def test_unit_ub_summary() -> None:
+    # sanitizer SUMMARY line -> UB with check name
+    err = "SUMMARY: UndefinedBehaviorSanitizer: signed-integer-overflow foo.c:1"
+    results = _mk(gcc_san=(1, "", err, False))
+    kind, data = _classify_results(results, None)
+    assert kind == "UB"
+    assert data == "signed-integer-overflow"
+
+
+def test_unit_resource_stack_overflow() -> None:
+    # ASan stack-overflow SUMMARY -> RESOURCE (not UB)
+    err = "SUMMARY: AddressSanitizer: stack-overflow foo.c:1"
+    results = _mk(clang_san=(1, "", err, False))
+    kind, data = _classify_results(results, None)
+    assert kind == "RESOURCE"
+    assert isinstance(data, str) and "stack-overflow" in data
+
+
+def test_unit_resource_signal() -> None:
+    # signal without SUMMARY -> RESOURCE
+    results = _mk(gcc=(-11, "", "", False))
+    kind, data = _classify_results(results, None)
+    assert kind == "RESOURCE"
+    assert isinstance(data, str) and "signal" in data
+
+
+def test_unit_resource_timeout() -> None:
+    # timeout -> RESOURCE
+    results = _mk(clang=(-1, "", "", True))
+    kind, data = _classify_results(results, None)
+    assert kind == "RESOURCE"
+    assert isinstance(data, str) and "timeout" in data
+
+
+def test_unit_nondeterministic() -> None:
+    # gcc run1 matches clang, gcc run2 differs -> NONDETERMINISTIC
+    results = _mk()  # all agree on "42"
+    gcc_run2 = (0, "99", "", False)
+    kind, data = _classify_results(results, gcc_run2)
+    assert kind == "NONDETERMINISTIC"
+    assert data is None
+
+
+def test_unit_disagree() -> None:
+    # gcc differs from clang, all sanitizers clean -> DISAGREE
+    results = _mk(
+        gcc=(0, "42", "", False),
+        clang=(0, "99", "", False),
+        gcc_san=_OK_EMPTY,
+        clang_san=_OK_EMPTY,
+        clang_msan=_OK_EMPTY,
+    )
+    kind, data = _classify_results(results, None)
+    assert kind == "DISAGREE"
+    assert data == ("42", "99")
+
+
+def test_unit_defined() -> None:
+    # everything agrees and clean, second gcc run matches -> DEFINED
+    results = _mk()  # all agree on "42"
+    gcc_run2 = (0, "42", "", False)
+    kind, data = _classify_results(results, gcc_run2)
+    assert kind == "DEFINED"
+    assert data == "42"

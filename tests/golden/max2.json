@@ -5,6 +5,10 @@
       "body": [
         {
           "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 3
+          },
           "name": "r",
           "type": "int"
         },
@@ -28,6 +32,10 @@
                 "kind": "var",
                 "name": "r"
               },
+              "loc": {
+                "col": 9,
+                "line": 7
+              },
               "op": "=",
               "rhs": {
                 "kind": "var",
@@ -36,12 +44,20 @@
             }
           ],
           "kind": "if",
+          "loc": {
+            "col": 5,
+            "line": 4
+          },
           "then": [
             {
               "kind": "assign",
               "lhs": {
                 "kind": "var",
                 "name": "r"
+              },
+              "loc": {
+                "col": 9,
+                "line": 5
               },
               "op": "=",
               "rhs": {
@@ -53,6 +69,10 @@
         },
         {
           "kind": "return",
+          "loc": {
+            "col": 5,
+            "line": 9
+          },
           "value": {
             "kind": "var",
             "name": "r"
@@ -60,6 +80,10 @@
         }
       ],
       "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 2
+      },
       "name": "max2",
       "params": [
         {
@@ -73,5 +97,6 @@
       ],
       "ret": "int"
     }
-  ]
+  ],
+  "schema_version": 3
 }

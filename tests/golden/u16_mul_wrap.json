@@ -1,0 +1,137 @@
+{
+  "file": "prog.c",
+  "functions": [
+    {
+      "body": [
+        {
+          "kind": "decl",
+          "loc": {
+            "col": 20,
+            "line": 4
+          },
+          "name": "ua",
+          "type": "ushort"
+        },
+        {
+          "kind": "decl",
+          "loc": {
+            "col": 20,
+            "line": 5
+          },
+          "name": "ub",
+          "type": "ushort"
+        },
+        {
+          "kind": "decl",
+          "loc": {
+            "col": 20,
+            "line": 6
+          },
+          "name": "r",
+          "type": "ushort"
+        },
+        {
+          "kind": "assign",
+          "lhs": {
+            "kind": "var",
+            "name": "ua"
+          },
+          "loc": {
+            "col": 5,
+            "line": 7
+          },
+          "op": "=",
+          "rhs": {
+            "e": {
+              "kind": "var",
+              "name": "a"
+            },
+            "kind": "cast",
+            "type": "ushort"
+          }
+        },
+        {
+          "kind": "assign",
+          "lhs": {
+            "kind": "var",
+            "name": "ub"
+          },
+          "loc": {
+            "col": 5,
+            "line": 8
+          },
+          "op": "=",
+          "rhs": {
+            "e": {
+              "kind": "var",
+              "name": "b"
+            },
+            "kind": "cast",
+            "type": "ushort"
+          }
+        },
+        {
+          "kind": "assign",
+          "lhs": {
+            "kind": "var",
+            "name": "r"
+          },
+          "loc": {
+            "col": 5,
+            "line": 9
+          },
+          "op": "=",
+          "rhs": {
+            "e": {
+              "kind": "binop",
+              "l": {
+                "kind": "var",
+                "name": "ua"
+              },
+              "op": "*",
+              "r": {
+                "kind": "var",
+                "name": "ub"
+              }
+            },
+            "kind": "cast",
+            "type": "ushort"
+          }
+        },
+        {
+          "kind": "return",
+          "loc": {
+            "col": 5,
+            "line": 10
+          },
+          "value": {
+            "e": {
+              "kind": "var",
+              "name": "r"
+            },
+            "kind": "cast",
+            "type": "int"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 3
+      },
+      "name": "u16_mul_wrap",
+      "params": [
+        {
+          "name": "a",
+          "type": "int"
+        },
+        {
+          "name": "b",
+          "type": "int"
+        }
+      ],
+      "ret": "int"
+    }
+  ],
+  "schema_version": 3
+}

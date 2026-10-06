@@ -5,6 +5,10 @@
       "body": [
         {
           "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 4
+          },
           "name": "r",
           "type": "int"
         },
@@ -18,6 +22,8 @@
             "op": "<",
             "r": {
               "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
               "value": 0
             }
           },
@@ -28,6 +34,10 @@
                 "kind": "var",
                 "name": "r"
               },
+              "loc": {
+                "col": 9,
+                "line": 8
+              },
               "op": "=",
               "rhs": {
                 "kind": "var",
@@ -36,12 +46,20 @@
             }
           ],
           "kind": "if",
+          "loc": {
+            "col": 5,
+            "line": 5
+          },
           "then": [
             {
               "kind": "assign",
               "lhs": {
                 "kind": "var",
                 "name": "r"
+              },
+              "loc": {
+                "col": 9,
+                "line": 6
               },
               "op": "=",
               "rhs": {
@@ -57,6 +75,10 @@
         },
         {
           "kind": "return",
+          "loc": {
+            "col": 5,
+            "line": 10
+          },
           "value": {
             "kind": "var",
             "name": "r"
@@ -64,6 +86,10 @@
         }
       ],
       "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 3
+      },
       "name": "abs_i",
       "params": [
         {
@@ -73,5 +99,6 @@
       ],
       "ret": "int"
     }
-  ]
+  ],
+  "schema_version": 3
 }

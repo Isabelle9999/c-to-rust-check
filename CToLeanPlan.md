@@ -373,7 +373,7 @@ Tasks:
   - six core-form (Clight-discipline) seeds: max2, clamp01, abs_i, fact,
     gcd, sum_array;
   - four surface-form seeds exercising the elaborator target set:
-    bsearch (`for`, `?:`), weekday (`switch`), accumulate (`+=`, `++`
+    bin_search (`for`, `?:`), weekday (`switch`), accumulate (`+=`, `++`
     inside a `for`), min3 (nested `?:`, comma).
 - `frontend/c_to_json.py`: pycparser → JSON AST accepting the full v1
   SURFACE; named rejections only for out-of-scope constructs (goto,
@@ -611,18 +611,18 @@ Update in every PR.
 
 | Construct | Tier | Elab/Step | step_iff | Diff tests | Status | Notes |
 |---|---|---|---|---|---|---|
-| int literals, vars | core 1 | — | — | max2, clamp01, abs_i, fact, gcd, sum_array, bsearch, weekday, accumulate, min3, pow2sum | Not started | M3 |
-| arithmetic ops | core 1 | — | — | max2, clamp01, abs_i, fact, gcd, sum_array, bsearch, accumulate, min3, pow2sum | Not started | M3; wrap semantics (E2) |
-| div/mod/shift traps | core 1 | — | — | gcd, bsearch, pow2sum | Not started | M3 |
-| if/else | core 1 | — | — | max2, clamp01, abs_i, bsearch, weekday | Not started | M3 |
-| while | core 1 | — | — | fact, gcd, sum_array, bsearch, accumulate, pow2sum | Not started | M3 |
-| return | core 1 | — | — | max2, clamp01, abs_i, fact, gcd, sum_array, bsearch, weekday, accumulate, min3, pow2sum | Not started | M3 |
-| arrays r/w | core 1 | — | — | sum_array, bsearch, accumulate | Not started | M5; OOB trap |
+| int literals, vars | core 1 | — | — | max2, clamp01, abs_i, fact, gcd, sum_array, bin_search, weekday, accumulate, min3, pow2sum | Not started | M3 |
+| arithmetic ops | core 1 | — | — | max2, clamp01, abs_i, fact, gcd, sum_array, bin_search, accumulate, min3, pow2sum | Not started | M3; wrap semantics (E2) |
+| div/mod/shift traps | core 1 | — | — | gcd, bin_search, pow2sum | Not started | M3 |
+| if/else | core 1 | — | — | max2, clamp01, abs_i, bin_search, weekday | Not started | M3 |
+| while | core 1 | — | — | fact, gcd, sum_array, bin_search, accumulate, pow2sum | Not started | M3 |
+| return | core 1 | — | — | max2, clamp01, abs_i, fact, gcd, sum_array, bin_search, weekday, accumulate, min3, pow2sum | Not started | M3 |
+| arrays r/w | core 1 | — | — | sum_array, bin_search, accumulate | Not started | M5; OOB trap |
 | direct calls | core 1 | — | — | pow2sum | Not started | M5 |
-| for / do-while | surface | — | n/a | bsearch, accumulate, pow2sum | Not started | M2 elaborator |
+| for / do-while | surface | — | n/a | bin_search, accumulate, pow2sum | Not started | M2 elaborator |
 | compound assign | surface | — | n/a | accumulate, pow2sum | Not started | M2 elaborator |
 | ++ / -- | surface | — | n/a | accumulate, pow2sum | Not started | M2 elaborator |
-| ?: and comma | surface | — | n/a | bsearch, min3 | Not started | M2 elaborator |
+| ?: and comma | surface | — | n/a | bin_search, min3 | Not started | M2 elaborator |
 | switch | surface | — | n/a | weekday | Not started | M2 elaborator |
 | side-effectful exprs | surface | — | n/a | accumulate, min3 | Not started | M2; E17 rule class |
 | structs | core 2 | — | — | — | Not started | M7 |

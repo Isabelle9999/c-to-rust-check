@@ -5,6 +5,10 @@
       "body": [
         {
           "kind": "return",
+          "loc": {
+            "col": 5,
+            "line": 3
+          },
           "value": {
             "kind": "binop",
             "l": {
@@ -14,12 +18,18 @@
             "op": "<<",
             "r": {
               "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
               "value": 1
             }
           }
         }
       ],
       "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 2
+      },
       "name": "twice",
       "params": [
         {
@@ -34,18 +44,30 @@
         {
           "init": {
             "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
             "value": 0
           },
           "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 7
+          },
           "name": "total",
           "type": "int"
         },
         {
           "init": {
             "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
             "value": 1
           },
           "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 8
+          },
           "name": "p",
           "type": "int"
         },
@@ -56,6 +78,10 @@
               "lhs": {
                 "kind": "var",
                 "name": "total"
+              },
+              "loc": {
+                "col": 9,
+                "line": 10
               },
               "op": "+=",
               "rhs": {
@@ -68,6 +94,10 @@
               "lhs": {
                 "kind": "var",
                 "name": "p"
+              },
+              "loc": {
+                "col": 9,
+                "line": 11
               },
               "op": "=",
               "rhs": {
@@ -91,7 +121,11 @@
                   "name": "n"
                 }
               },
-              "kind": "exprstmt"
+              "kind": "exprstmt",
+              "loc": {
+                "col": 9,
+                "line": 12
+              }
             }
           ],
           "cond": {
@@ -103,13 +137,23 @@
             "op": ">",
             "r": {
               "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
               "value": 0
             }
           },
-          "kind": "dowhile"
+          "kind": "dowhile",
+          "loc": {
+            "col": 5,
+            "line": 9
+          }
         },
         {
           "kind": "return",
+          "loc": {
+            "col": 5,
+            "line": 14
+          },
           "value": {
             "kind": "var",
             "name": "total"
@@ -117,6 +161,10 @@
         }
       ],
       "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 6
+      },
       "name": "pow2sum",
       "params": [
         {
@@ -126,5 +174,6 @@
       ],
       "ret": "int"
     }
-  ]
+  ],
+  "schema_version": 3
 }

@@ -1,0 +1,85 @@
+{
+  "file": "prog.c",
+  "functions": [
+    {
+      "body": [
+        {
+          "init": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 3
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 15,
+            "line": 4
+          },
+          "name": "factor",
+          "type": {
+            "const": true,
+            "type": "int"
+          }
+        },
+        {
+          "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 5
+          },
+          "name": "r",
+          "type": "int"
+        },
+        {
+          "kind": "assign",
+          "lhs": {
+            "kind": "var",
+            "name": "r"
+          },
+          "loc": {
+            "col": 5,
+            "line": 6
+          },
+          "op": "=",
+          "rhs": {
+            "kind": "binop",
+            "l": {
+              "kind": "var",
+              "name": "x"
+            },
+            "op": "*",
+            "r": {
+              "kind": "var",
+              "name": "factor"
+            }
+          }
+        },
+        {
+          "kind": "return",
+          "loc": {
+            "col": 5,
+            "line": 7
+          },
+          "value": {
+            "kind": "var",
+            "name": "r"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 3
+      },
+      "name": "const_scale",
+      "params": [
+        {
+          "name": "x",
+          "type": "int"
+        }
+      ],
+      "ret": "int"
+    }
+  ],
+  "schema_version": 3
+}

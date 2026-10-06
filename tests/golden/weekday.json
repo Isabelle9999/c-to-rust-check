@@ -5,6 +5,10 @@
       "body": [
         {
           "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 3
+          },
           "name": "r",
           "type": "int"
         },
@@ -18,14 +22,24 @@
                     "kind": "var",
                     "name": "r"
                   },
+                  "loc": {
+                    "col": 17,
+                    "line": 5
+                  },
                   "op": "=",
                   "rhs": {
                     "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
                     "value": 0
                   }
                 },
                 {
-                  "kind": "break"
+                  "kind": "break",
+                  "loc": {
+                    "col": 24,
+                    "line": 5
+                  }
                 }
               ],
               "vals": [
@@ -40,14 +54,24 @@
                     "kind": "var",
                     "name": "r"
                   },
+                  "loc": {
+                    "col": 17,
+                    "line": 6
+                  },
                   "op": "=",
                   "rhs": {
                     "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
                     "value": 1
                   }
                 },
                 {
-                  "kind": "break"
+                  "kind": "break",
+                  "loc": {
+                    "col": 24,
+                    "line": 6
+                  }
                 }
               ],
               "vals": [
@@ -62,14 +86,24 @@
                     "kind": "var",
                     "name": "r"
                   },
+                  "loc": {
+                    "col": 17,
+                    "line": 7
+                  },
                   "op": "=",
                   "rhs": {
                     "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
                     "value": 1
                   }
                 },
                 {
-                  "kind": "break"
+                  "kind": "break",
+                  "loc": {
+                    "col": 24,
+                    "line": 7
+                  }
                 }
               ],
               "vals": [
@@ -84,14 +118,24 @@
                     "kind": "var",
                     "name": "r"
                   },
+                  "loc": {
+                    "col": 17,
+                    "line": 8
+                  },
                   "op": "=",
                   "rhs": {
                     "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
                     "value": 1
                   }
                 },
                 {
-                  "kind": "break"
+                  "kind": "break",
+                  "loc": {
+                    "col": 24,
+                    "line": 8
+                  }
                 }
               ],
               "vals": [
@@ -106,14 +150,24 @@
                     "kind": "var",
                     "name": "r"
                   },
+                  "loc": {
+                    "col": 17,
+                    "line": 9
+                  },
                   "op": "=",
                   "rhs": {
                     "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
                     "value": 1
                   }
                 },
                 {
-                  "kind": "break"
+                  "kind": "break",
+                  "loc": {
+                    "col": 24,
+                    "line": 9
+                  }
                 }
               ],
               "vals": [
@@ -128,14 +182,24 @@
                     "kind": "var",
                     "name": "r"
                   },
+                  "loc": {
+                    "col": 17,
+                    "line": 10
+                  },
                   "op": "=",
                   "rhs": {
                     "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
                     "value": 1
                   }
                 },
                 {
-                  "kind": "break"
+                  "kind": "break",
+                  "loc": {
+                    "col": 24,
+                    "line": 10
+                  }
                 }
               ],
               "vals": [
@@ -150,14 +214,24 @@
                     "kind": "var",
                     "name": "r"
                   },
+                  "loc": {
+                    "col": 17,
+                    "line": 11
+                  },
                   "op": "=",
                   "rhs": {
                     "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
                     "value": 0
                   }
                 },
                 {
-                  "kind": "break"
+                  "kind": "break",
+                  "loc": {
+                    "col": 24,
+                    "line": 11
+                  }
                 }
               ],
               "vals": [
@@ -172,10 +246,16 @@
                     "kind": "var",
                     "name": "r"
                   },
+                  "loc": {
+                    "col": 18,
+                    "line": 12
+                  },
                   "op": "=",
                   "rhs": {
                     "e": {
                       "kind": "intlit",
+                      "radix": 10,
+                      "suffix": "",
                       "value": 1
                     },
                     "kind": "unop",
@@ -183,13 +263,21 @@
                   }
                 },
                 {
-                  "kind": "break"
+                  "kind": "break",
+                  "loc": {
+                    "col": 26,
+                    "line": 12
+                  }
                 }
               ],
               "vals": "default"
             }
           ],
           "kind": "switch",
+          "loc": {
+            "col": 5,
+            "line": 4
+          },
           "scrut": {
             "kind": "var",
             "name": "d"
@@ -197,6 +285,10 @@
         },
         {
           "kind": "return",
+          "loc": {
+            "col": 5,
+            "line": 14
+          },
           "value": {
             "kind": "var",
             "name": "r"
@@ -204,6 +296,10 @@
         }
       ],
       "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 2
+      },
       "name": "weekday",
       "params": [
         {
@@ -213,5 +309,6 @@
       ],
       "ret": "int"
     }
-  ]
+  ],
+  "schema_version": 3
 }

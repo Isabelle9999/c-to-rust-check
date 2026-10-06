@@ -1,25 +1,30 @@
 #!/usr/bin/env bash
-# oracle/run_native.sh <bench-dir> [<input-file>]
+# oracle/run_native.sh <compiler> <san-flags> <bench-dir> [<input-file>]
 #
-# Generates a C harness for bench-dir/prog.c, compiles it with the pinned gcc
-# invocation, and runs it with the input tuple read from stdin, printing one
-# decimal line.
+# Generates a C harness for bench-dir/prog.c, compiles it with the pinned
+# base flags plus any sanitizer flags, and runs it printing one decimal line.
 #
-# Input source: stdin by default.  Pass a file path as the optional second
-# argument to read from that file instead; pass "-" to force stdin explicitly.
-# Only a real path argument (not absent, not "-") is stat-checked for existence.
+# <compiler>   required: compiler binary, e.g. gcc or clang
+# <san-flags>  required: extra flags string (may be empty ""), e.g.
+#              "-fsanitize=undefined,address -fno-sanitize-recover=all -g"
+# <bench-dir>  required: directory containing prog.c
+# <input-file> optional: read input from file instead of stdin; "-" = stdin
+#
+# UBSAN_OPTIONS is exported for sanitizer builds (harmless for plain builds).
 #
 # Exit codes:
 #   0  success (output already printed)
 #   1  CompileError or RuntimeError (named message on stderr)
 set -euo pipefail
 
-if [ $# -lt 1 ] || [ $# -gt 2 ]; then
-    echo "usage: run_native.sh <bench-dir> [<input-file>]" >&2
+if [ $# -lt 3 ] || [ $# -gt 4 ]; then
+    echo "usage: run_native.sh <compiler> <san-flags> <bench-dir> [<input-file>]" >&2
     exit 1
 fi
 
-BENCH_DIR="$1"
+COMPILER="$1"
+SAN_FLAGS="$2"
+BENCH_DIR="$3"
 PROG_C="$BENCH_DIR/prog.c"
 
 if [ ! -f "$PROG_C" ]; then
@@ -27,15 +32,14 @@ if [ ! -f "$PROG_C" ]; then
     exit 1
 fi
 
-# Redirect fd 0 from a real file path when one is given (not absent, not "-").
-if [ $# -eq 2 ] && [ "$2" != "-" ]; then
-    if [ ! -e "$2" ]; then
-        echo "RunNativeError: input file not found: $2" >&2
+# redirect fd 0 from a real file path when one is given (not absent, not "-")
+if [ $# -eq 4 ] && [ "$4" != "-" ]; then
+    if [ ! -e "$4" ]; then
+        echo "RunNativeError: input file not found: $4" >&2
         exit 1
     fi
-    exec 0< "$2"
+    exec 0< "$4"
 fi
-# From here fd 0 is the input source, whether inherited stdin or the file.
 
 WORKDIR=$(mktemp -d)
 trap 'rm -rf "$WORKDIR"' EXIT
@@ -46,10 +50,16 @@ BINARY="$WORKDIR/prog"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 python3 "$SCRIPT_DIR/gen_harness.py" "$PROG_C" "$WORKDIR" > "$HARNESS"
 
-if ! gcc -std=c11 -Wall -Wextra -Werror -O0 -o "$BINARY" "$HARNESS"; then
+# split san-flags into an array (word-splitting is correct for these flags)
+read -ra san_arr <<< "$SAN_FLAGS"
+
+if ! "$COMPILER" -std=c11 -Wall -Wextra -Werror -O0 "${san_arr[@]}" \
+        -o "$BINARY" "$HARNESS"; then
     echo "CompileError: failed to compile harness for $PROG_C" >&2
     exit 1
 fi
+
+export UBSAN_OPTIONS="report_error_type=1:print_summary=1"
 
 "$BINARY" || {
     status=$?

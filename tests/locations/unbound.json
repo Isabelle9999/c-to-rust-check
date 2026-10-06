@@ -1,0 +1,29 @@
+{
+  "file": "unbound.c",
+  "functions": [
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 5,
+            "line": 2
+          },
+          "value": {
+            "kind": "var",
+            "name": "x"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 1
+      },
+      "name": "f",
+      "params": [],
+      "ret": "int"
+    }
+  ],
+  "schema_version": 3
+}

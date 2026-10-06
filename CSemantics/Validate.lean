@@ -11,6 +11,15 @@ inductive ValidationError where
   | Redeclaration     (name fn : String)
   | BreakOutsideLoop  (fn : String)
   | DuplicateArrayArg (fn arrayVar : String)
+  | UnknownEnumConst  (name fn : String)
+  | UnknownEnumType   (name fn : String)
+  | AssignToConst     (name fn : String)
+  deriving Repr
+
+-- validation error paired with an optional source location
+structure Located (α : Type) where
+  loc : Option Loc
+  err : α
   deriving Repr
 
 -- argument to an entry function: scalar or array
@@ -36,16 +45,18 @@ structure ValidatedProgram where
 -- surface exprs rejected: assign, incdec, ternary, comma
 -- surface stmts rejected: dowhile, for_, switch
 private def coreNFExpr : CExpr → Bool
-  | .intlit _    => true
-  | .var _       => true
-  | .binop _ l r => coreNFExpr l && coreNFExpr r
-  | .unop _ e    => coreNFExpr e
-  | .index b i   => coreNFExpr b && coreNFExpr i
-  | .call _ _    => false
+  | .intlit _ _ _ => true
+  | .var _        => true
+  | .binop _ l r  => coreNFExpr l && coreNFExpr r
+  | .unop _ e     => coreNFExpr e
+  | .index b i    => coreNFExpr b && coreNFExpr i
+  | .cast _ e     => coreNFExpr e
+  | .call _ _      => false
   | .assign _ _ _  => false
   | .incdec _ _ _  => false
   | .ternary _ _ _ => false
   | .comma _ _     => false
+  | .enumConst _   => false
 termination_by e => sizeOf e
 
 -- true iff e is a call whose every argument is a core expression
@@ -70,6 +81,7 @@ private def coreNFStmt : CStmt → Bool
   | .dowhile _ _   => false
   | .for_ _ _ _ _  => false
   | .switch _ _    => false
+  | .codeLoc _ s   => coreNFStmt s
 termination_by s => sizeOf s
 
 def coreNF (prog : CProgram) : Bool :=
@@ -92,6 +104,7 @@ private def declaredNames : CStmt → List String
       cases.attach.flatMap (fun ⟨c, _⟩ =>
         match c with
         | .mk _ body => body.attach.flatMap (fun ⟨s, _⟩ => declaredNames s))
+  | .codeLoc _ s => declaredNames s
   | _ => []
 termination_by s => sizeOf s
 decreasing_by
@@ -104,78 +117,158 @@ decreasing_by
     | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›; simp at h ⊢; omega)
     | (simp_wf; omega)
 
+-- names of const-typed scalars declared anywhere in a statement (flow-insensitive)
+private def constDeclNames : CStmt → List String
+  | .decl n (.scalar _ true) _ => [n]
+  | .ite _ thn els =>
+      thn.attach.flatMap (fun ⟨s, _⟩ => constDeclNames s) ++
+      (match els with
+       | .none    => []
+       | .some ls => ls.attach.flatMap (fun ⟨s, _⟩ => constDeclNames s))
+  | .whl _ body     => body.attach.flatMap (fun ⟨s, _⟩ => constDeclNames s)
+  | .dowhile _ body => body.attach.flatMap (fun ⟨s, _⟩ => constDeclNames s)
+  | .for_ ini _ _ body =>
+      (match ini with | .none => [] | .some s => constDeclNames s) ++
+      body.attach.flatMap (fun ⟨s, _⟩ => constDeclNames s)
+  | .switch _ cases =>
+      cases.attach.flatMap (fun ⟨c, _⟩ =>
+        match c with
+        | .mk _ body => body.attach.flatMap (fun ⟨s, _⟩ => constDeclNames s))
+  | .codeLoc _ s => constDeclNames s
+  | _ => []
+termination_by s => sizeOf s
+decreasing_by
+  all_goals first
+    | (have h1 := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›
+       have h2 := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CCase)›
+       simp at h1 h2 ⊢; omega)
+    | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›; simp at h ⊢; omega)
+    | (simp_wf; omega)
+
+private def checkCType (enumTypes : List String) (fn : String) (curLoc : Option Loc)
+    (ty : CType) : Except (Located ValidationError) Unit :=
+  match ty with
+  | .enum n => if enumTypes.contains n then .ok () else .error ⟨curLoc, .UnknownEnumType n fn⟩
+  | _       => .ok ()
+
 -- scope: params plus all names declared anywhere in the function (flow-insensitive)
--- verifies each name resolves to a param or a declaration somewhere in the function;
--- use-before-declaration and cross-branch use are accepted; ordering not checked
+-- constVars: names of const-typed scalars (subset of scope)
+-- curLoc: updated as we descend into codeLoc nodes
 private def checkExpr (funs : Std.HashMap String CFunc)
-    (scope : List String) (fn : String) : CExpr → Except ValidationError Unit
-  | .intlit _ => .ok ()
+    (scope : List String) (constVars : List String) (fn : String) (curLoc : Option Loc)
+    (enumConsts : List String) (enumTypes : List String) :
+    CExpr → Except (Located ValidationError) Unit
+  | .intlit _ _ _ => .ok ()
   | .var n =>
-    if scope.contains n then .ok () else .error (.UnboundVar n fn)
+    if scope.contains n then .ok () else .error ⟨curLoc, .UnboundVar n fn⟩
   | .binop _ l r =>
-    checkExpr funs scope fn l *> checkExpr funs scope fn r
-  | .unop _ e => checkExpr funs scope fn e
-  | .incdec _ _ t => checkExpr funs scope fn t
+    checkExpr funs scope constVars fn curLoc enumConsts enumTypes l *>
+    checkExpr funs scope constVars fn curLoc enumConsts enumTypes r
+  | .unop _ e => checkExpr funs scope constVars fn curLoc enumConsts enumTypes e
+  | .incdec _ _ t =>
+    (match t with
+     | .var n =>
+       if constVars.contains n then .error ⟨curLoc, .AssignToConst n fn⟩ else .ok ()
+     | .index (.var n) _ =>
+       if constVars.contains n then .error ⟨curLoc, .AssignToConst n fn⟩ else .ok ()
+     | _ => .ok ()) *>
+    checkExpr funs scope constVars fn curLoc enumConsts enumTypes t
   | .ternary c t f =>
-    checkExpr funs scope fn c *>
-    checkExpr funs scope fn t *>
-    checkExpr funs scope fn f
+    checkExpr funs scope constVars fn curLoc enumConsts enumTypes c *>
+    checkExpr funs scope constVars fn curLoc enumConsts enumTypes t *>
+    checkExpr funs scope constVars fn curLoc enumConsts enumTypes f
   | .comma a b =>
-    checkExpr funs scope fn a *> checkExpr funs scope fn b
+    checkExpr funs scope constVars fn curLoc enumConsts enumTypes a *>
+    checkExpr funs scope constVars fn curLoc enumConsts enumTypes b
   | .index b i =>
-    checkExpr funs scope fn b *> checkExpr funs scope fn i
+    checkExpr funs scope constVars fn curLoc enumConsts enumTypes b *>
+    checkExpr funs scope constVars fn curLoc enumConsts enumTypes i
   | .call callee args =>
     match funs.get? callee with
-    | .none => .error (.UnknownFunction callee fn)
+    | .none => .error ⟨curLoc, .UnknownFunction callee fn⟩
     | .some cf =>
       if args.length ≠ cf.params.length then
-        .error (.ArityMismatch callee cf.params.length args.length)
+        .error ⟨curLoc, .ArityMismatch callee cf.params.length args.length⟩
       else
         let arrayArgs := (cf.params.zip args).filterMap fun (p, e) =>
           match p.ty, e with
           | .array _, .var a => some a
           | _, _ => none
         match arrayArgs.find? (fun a => (arrayArgs.filter (· == a)).length > 1) with
-        | .some dup => .error (.DuplicateArrayArg fn dup)
-        | .none     => args.attach.forM (fun ⟨a, _⟩ => checkExpr funs scope fn a)
+        | .some dup => .error ⟨curLoc, .DuplicateArrayArg fn dup⟩
+        | .none     => args.attach.forM
+            (fun ⟨a, _⟩ => checkExpr funs scope constVars fn curLoc enumConsts enumTypes a)
   | .assign _ l r =>
-    checkExpr funs scope fn l *> checkExpr funs scope fn r
+    (match l with
+     | .var n =>
+       if constVars.contains n then .error ⟨curLoc, .AssignToConst n fn⟩ else .ok ()
+     | .index (.var n) _ =>
+       if constVars.contains n then .error ⟨curLoc, .AssignToConst n fn⟩ else .ok ()
+     | _ => .ok ()) *>
+    checkExpr funs scope constVars fn curLoc enumConsts enumTypes l *>
+    checkExpr funs scope constVars fn curLoc enumConsts enumTypes r
+  | .cast ty e =>
+    checkCType enumTypes fn curLoc ty *>
+    checkExpr funs scope constVars fn curLoc enumConsts enumTypes e
+  | .enumConst n =>
+    if enumConsts.contains n then .ok () else .error ⟨curLoc, .UnknownEnumConst n fn⟩
 termination_by e => sizeOf e
 
--- scope: params plus all names declared anywhere in the function (flow-insensitive)
--- verifies each name resolves to a param or a declaration somewhere in the function;
--- use-before-declaration and cross-branch use are accepted; ordering not checked
+-- curLoc: updated on entry to each codeLoc node
 private def checkStmt (funs : Std.HashMap String CFunc)
-    (scope : List String) (fn : String) : CStmt → Except ValidationError Unit
-  | .decl _ _ init =>
-    init.elim (.ok ()) (checkExpr funs scope fn)
+    (scope : List String) (constVars : List String) (fn : String) (curLoc : Option Loc)
+    (enumConsts : List String) (enumTypes : List String) :
+    CStmt → Except (Located ValidationError) Unit
+  | .decl _ ty init =>
+    checkCType enumTypes fn curLoc ty *>
+    init.elim (.ok ()) (checkExpr funs scope constVars fn curLoc enumConsts enumTypes)
   | .assign _ l r =>
-    checkExpr funs scope fn l *> checkExpr funs scope fn r
+    (match l with
+     | .var n =>
+       if constVars.contains n then .error ⟨curLoc, .AssignToConst n fn⟩ else .ok ()
+     | .index (.var n) _ =>
+       if constVars.contains n then .error ⟨curLoc, .AssignToConst n fn⟩ else .ok ()
+     | _ => .ok ()) *>
+    checkExpr funs scope constVars fn curLoc enumConsts enumTypes l *>
+    checkExpr funs scope constVars fn curLoc enumConsts enumTypes r
   | .ite e thn els =>
-    checkExpr funs scope fn e *>
-    thn.attach.forM (fun ⟨s, _⟩ => checkStmt funs scope fn s) *>
+    checkExpr funs scope constVars fn curLoc enumConsts enumTypes e *>
+    thn.attach.forM (fun ⟨s, _⟩ => checkStmt funs scope constVars fn curLoc enumConsts enumTypes s) *>
     (match els with
      | .none    => .ok ()
-     | .some ls => ls.attach.forM (fun ⟨s, _⟩ => checkStmt funs scope fn s))
+     | .some ls => ls.attach.forM (fun ⟨s, _⟩ => checkStmt funs scope constVars fn curLoc enumConsts enumTypes s))
   | .whl e body =>
-    checkExpr funs scope fn e *>
-    body.attach.forM (fun ⟨s, _⟩ => checkStmt funs scope fn s)
+    checkExpr funs scope constVars fn curLoc enumConsts enumTypes e *>
+    body.attach.forM (fun ⟨s, _⟩ => checkStmt funs scope constVars fn curLoc enumConsts enumTypes s)
   | .dowhile e body =>
-    checkExpr funs scope fn e *>
-    body.attach.forM (fun ⟨s, _⟩ => checkStmt funs scope fn s)
-  | .for_ ini con stp body =>
-    (match ini with | .none => .ok () | .some s => checkStmt funs scope fn s) *>
-    con.elim (.ok ()) (checkExpr funs scope fn) *>
-    (match stp with | .none => .ok () | .some s => checkStmt funs scope fn s) *>
-    body.attach.forM (fun ⟨s, _⟩ => checkStmt funs scope fn s)
+    checkExpr funs scope constVars fn curLoc enumConsts enumTypes e *>
+    body.attach.forM (fun ⟨s, _⟩ => checkStmt funs scope constVars fn curLoc enumConsts enumTypes s)
+  | .for_ (.some ini) con (.some stp) body =>
+    checkStmt funs scope constVars fn curLoc enumConsts enumTypes ini *>
+    con.elim (.ok ()) (checkExpr funs scope constVars fn curLoc enumConsts enumTypes) *>
+    checkStmt funs scope constVars fn curLoc enumConsts enumTypes stp *>
+    body.attach.forM (fun ⟨s, _⟩ => checkStmt funs scope constVars fn curLoc enumConsts enumTypes s)
+  | .for_ (.some ini) con .none body =>
+    checkStmt funs scope constVars fn curLoc enumConsts enumTypes ini *>
+    con.elim (.ok ()) (checkExpr funs scope constVars fn curLoc enumConsts enumTypes) *>
+    body.attach.forM (fun ⟨s, _⟩ => checkStmt funs scope constVars fn curLoc enumConsts enumTypes s)
+  | .for_ .none con (.some stp) body =>
+    con.elim (.ok ()) (checkExpr funs scope constVars fn curLoc enumConsts enumTypes) *>
+    checkStmt funs scope constVars fn curLoc enumConsts enumTypes stp *>
+    body.attach.forM (fun ⟨s, _⟩ => checkStmt funs scope constVars fn curLoc enumConsts enumTypes s)
+  | .for_ .none con .none body =>
+    con.elim (.ok ()) (checkExpr funs scope constVars fn curLoc enumConsts enumTypes) *>
+    body.attach.forM (fun ⟨s, _⟩ => checkStmt funs scope constVars fn curLoc enumConsts enumTypes s)
   | .switch e cases =>
-    checkExpr funs scope fn e *>
+    checkExpr funs scope constVars fn curLoc enumConsts enumTypes e *>
     cases.attach.forM (fun ⟨c, _⟩ =>
       match c with
-      | .mk _ body => body.attach.forM (fun ⟨s, _⟩ => checkStmt funs scope fn s))
+      | .mk _ body => body.attach.forM
+          (fun ⟨s, _⟩ => checkStmt funs scope constVars fn curLoc enumConsts enumTypes s))
   | .brk => .ok ()
-  | .ret v => v.elim (.ok ()) (checkExpr funs scope fn)
-  | .exprstmt e => checkExpr funs scope fn e
+  | .ret v => v.elim (.ok ()) (checkExpr funs scope constVars fn curLoc enumConsts enumTypes)
+  | .exprstmt e => checkExpr funs scope constVars fn curLoc enumConsts enumTypes e
+  | .codeLoc l s => checkStmt funs scope constVars fn (some l) enumConsts enumTypes s
 termination_by s => sizeOf s
 decreasing_by
   -- switch inner goal has BOTH s ∈ body (List CStmt) and CCase.mk _ body ∈ cases
@@ -189,25 +282,28 @@ decreasing_by
 
 -- brk is valid only when nested (at any depth of ite) inside whl/dowhile/for_/switch
 -- after elaboration all remaining brk are inside whl bodies (switch breaks stripped)
-private def checkBreaks (fn : String) (inLoop : Bool) : CStmt → Except ValidationError Unit
+-- curLoc: updated on entry to each codeLoc node
+private def checkBreaks (fn : String) (inLoop : Bool) (curLoc : Option Loc) :
+    CStmt → Except (Located ValidationError) Unit
   | .brk =>
-    if inLoop then .ok () else .error (.BreakOutsideLoop fn)
+    if inLoop then .ok () else .error ⟨curLoc, .BreakOutsideLoop fn⟩
   | .decl _ _ _ | .ret _ | .exprstmt _ | .assign _ _ _ => .ok ()
   | .ite _ thn els =>
-    thn.attach.forM (fun ⟨s, _⟩ => checkBreaks fn inLoop s) *>
+    thn.attach.forM (fun ⟨s, _⟩ => checkBreaks fn inLoop curLoc s) *>
     (match els with
      | .none    => .ok ()
-     | .some ls => ls.attach.forM (fun ⟨s, _⟩ => checkBreaks fn inLoop s))
+     | .some ls => ls.attach.forM (fun ⟨s, _⟩ => checkBreaks fn inLoop curLoc s))
   | .whl _ body =>
-    body.attach.forM (fun ⟨s, _⟩ => checkBreaks fn true s)
+    body.attach.forM (fun ⟨s, _⟩ => checkBreaks fn true curLoc s)
   | .dowhile _ body =>
-    body.attach.forM (fun ⟨s, _⟩ => checkBreaks fn true s)
+    body.attach.forM (fun ⟨s, _⟩ => checkBreaks fn true curLoc s)
   | .for_ _ _ _ body =>
-    body.attach.forM (fun ⟨s, _⟩ => checkBreaks fn true s)
+    body.attach.forM (fun ⟨s, _⟩ => checkBreaks fn true curLoc s)
   | .switch _ cases =>
     cases.attach.forM (fun ⟨c, _⟩ =>
       match c with
-      | .mk _ body => body.attach.forM (fun ⟨s, _⟩ => checkBreaks fn true s))
+      | .mk _ body => body.attach.forM (fun ⟨s, _⟩ => checkBreaks fn true curLoc s))
+  | .codeLoc l s => checkBreaks fn inLoop (some l) s
 termination_by s => sizeOf s
 decreasing_by
   all_goals first
@@ -218,24 +314,31 @@ decreasing_by
     | (simp_wf; omega)
 
 -- flow-insensitive name check: scope is params + all decls; ordering not enforced
+-- function-level errors (Redeclaration) use f.loc; statement errors use curLoc
 private def validateFunc (funs : Std.HashMap String CFunc)
-    (f : CFunc) : Except ValidationError Unit :=
-  let paramNames := f.params.map (·.name)
-  let bodyDecls  := f.body.flatMap declaredNames
-  let allNames   := paramNames ++ bodyDecls
+    (enumConsts enumTypes : List String)
+    (f : CFunc) : Except (Located ValidationError) Unit :=
+  let paramNames  := f.params.map (·.name)
+  let bodyDecls   := f.body.flatMap declaredNames
+  let allNames    := paramNames ++ bodyDecls
+  let constParams := f.params.filter (fun p => match p.ty with | .scalar _ true => true | _ => false) |>.map (·.name)
+  let constBody   := f.body.flatMap constDeclNames
+  let constVars   := constParams ++ constBody
   match allNames.find? (fun n => (allNames.filter (· == n)).length > 1) with
-  | .some dup => .error (.Redeclaration dup f.name)
+  | .some dup => .error ⟨f.loc, .Redeclaration dup f.name⟩
   | .none     =>
-    f.body.forM (checkBreaks f.name false) *>
-    f.body.forM (checkStmt funs allNames f.name)
+    f.body.forM (checkBreaks f.name false .none) *>
+    f.body.forM (checkStmt funs allNames constVars f.name .none enumConsts enumTypes)
 
 -- validate: resolution and well-formedness check; surface constructs allowed
-def validate (prog : CProgram) : Except ValidationError ValidatedProgram := do
+def validate (prog : CProgram) : Except (Located ValidationError) ValidatedProgram := do
   let funs ← prog.functions.foldlM (fun m f =>
-      if m.contains f.name then .error (.DuplicateFunction f.name)
+      if m.contains f.name then .error ⟨.none, .DuplicateFunction f.name⟩
       else .ok (m.insert f.name f))
     (∅ : Std.HashMap String CFunc)
-  let _ ← prog.functions.mapM (validateFunc funs)
+  let enumConsts := prog.enums.flatMap (fun e => e.members.map (·.1))
+  let enumTypes  := prog.enums.map (·.name)
+  let _ ← prog.functions.mapM (validateFunc funs enumConsts enumTypes)
   return { prog, funs }
 
 -- initConfig: build starting Config for a validated program's entry function

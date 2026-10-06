@@ -1,158 +1,100 @@
-import CSemantics.Runtime
+import CSemantics.LitType
 
--- extract signed integer for index arithmetic or truthiness checks
+-- extract the stored integer (works for the single Value constructor)
 def toInt : Value → Int
-  | .int32  v => v.toInt
-  | .int64  v => v.toInt
-  | .uint32 v => v.toNat
-  | .int8   v => v.toInt
+  | .int _ v => v
 
 -- zero test used for logical ops and short-circuit
 def isZero : Value → Bool
-  | .int32  v => v == 0
-  | .int64  v => v == 0
-  | .uint32 v => v == 0
-  | .int8   v => v == 0
+  | .int _ v => v == 0
 
--- integer promotion: int8 → int32; all others unchanged
+-- C11 6.3.1.1 integer promotions: ranks below int → promote to signed int
 private def promote : Value → Value
-  | .int8 i => .int32 i.toInt32
-  | v       => v
+  | .int ty v => match ty.rank with
+    | .char_ | .plainChar_ | .short_ | .bool_ => mkVal ⟨true, .int_⟩ v
+    | _ => .int ty v
 
--- widen to int64: sign-extend int32/int8, zero-extend uint32
-private def asInt64 : Value → Value
-  | .int32  v => .int64 (Int64.ofInt v.toInt)
-  | .uint32 v => .int64 (Int64.ofNat v.toNat)
-  | .int64  v => .int64 v
-  | .int8   v => .int64 (Int64.ofInt v.toInt)
+-- C-style truncated division (toward zero); Lean's Int./ is floor division
+private def ctdiv (a b : Int) : Int :=
+  let q := a.natAbs / b.natAbs
+  if (a ≥ 0) == (b ≥ 0) then Int.ofNat q else -Int.ofNat q
 
--- widen/reinterpret to uint32: bitcast from int32, id from uint32
-private def asUInt32 : Value → Value
-  | .int32  v => .uint32 v.toUInt32
-  | .uint32 v => .uint32 v
-  | .int8   v => .uint32 v.toInt32.toUInt32
-  | .int64  v => .uint32 v.toUInt64.toUInt32
+private def ctmod (a b : Int) : Int := a - b * ctdiv a b
 
--- C11 6.3.1.8 usual arithmetic conversions
--- int8 promotes first; then int64 > uint32 > int32
+-- C11 6.3.1.8 usual arithmetic conversions (after promotion, rank ≥ int).
+-- usualArithType (Runtime.lean) picks the common result type; shared with
+-- Types.lean's convType so the static and dynamic results cannot drift.
 private def conv (a b : Value) : Value × Value :=
-  let a := promote a
-  let b := promote b
+  let a := promote a; let b := promote b
   match a, b with
-  | .int64 _,  _        => (a, asInt64 b)
-  | _,         .int64 _ => (asInt64 a, b)
-  | .uint32 _, _        => (a, asUInt32 b)
-  | _,         .uint32 _ => (asUInt32 a, b)
-  | _,         _         => (a, b)
+  | .int ta _, .int tb _ =>
+    let ty := usualArithType x86_64 ta tb
+    (mkVal ty a.toIntVal, mkVal ty b.toIntVal)
 
-private def i32Min : Int32 := Int32.ofInt (-2147483648)
-private def i64Min : Int64 := Int64.ofInt (-9223372036854775808)
-
-private def applyI32 (op : String) (a b : Int32) : Except Trap Value := do
+-- unified arithmetic for all integer types; a b are already same type ty
+private def applyBinopSame (op : String) (ty : IntType) (a b : Int) : Except Trap Value := do
+  let m := ty.modulus x86_64
+  let w := ty.width x86_64
   match op with
-  | "+"  => return .int32 (a + b)
-  | "-"  => return .int32 (a - b)
-  | "*"  => return .int32 (a * b)
+  | "+"  => return mkVal ty (a + b)
+  | "-"  => return mkVal ty (a - b)
+  | "*"  => return mkVal ty (a * b)
   | "/"  => if b == 0 then throw .divByZero
-             if a == i32Min && b == -1 then throw .divOverflow
-             return .int32 (a / b)
+             if ty.signed && a == ty.minVal x86_64 && b == -1 then throw .divOverflow
+             return mkVal ty (ctdiv a b)
   | "%"  => if b == 0 then throw .modByZero
-             if a == i32Min && b == -1 then throw .divOverflow
-             return .int32 (a % b)
-  | "<"  => return .int32 (if a < b then 1 else 0)
-  | "<=" => return .int32 (if a <= b then 1 else 0)
-  | ">"  => return .int32 (if a > b then 1 else 0)
-  | ">=" => return .int32 (if a >= b then 1 else 0)
-  | "==" => return .int32 (if a == b then 1 else 0)
-  | "!=" => return .int32 (if a != b then 1 else 0)
-  | "&"  => return .int32 (a &&& b)
-  | "|"  => return .int32 (a ||| b)
-  | "^"  => return .int32 (a ^^^ b)
-  | "<<" => let n := b.toInt
-             if n < 0 || n ≥ 32 then throw .shiftOverflow
-             return .int32 (a <<< b)
-  | ">>" => let n := b.toInt
-             if n < 0 || n ≥ 32 then throw .shiftOverflow
-             return .int32 (a >>> b)
-  | _    => throw (.notCore op)
-
-private def applyI64 (op : String) (a b : Int64) : Except Trap Value := do
-  match op with
-  | "+"  => return .int64 (a + b)
-  | "-"  => return .int64 (a - b)
-  | "*"  => return .int64 (a * b)
-  | "/"  => if b == 0 then throw .divByZero
-             if a == i64Min && b == -1 then throw .divOverflow
-             return .int64 (a / b)
-  | "%"  => if b == 0 then throw .modByZero
-             if a == i64Min && b == -1 then throw .divOverflow
-             return .int64 (a % b)
-  | "<"  => return .int32 (if a < b then 1 else 0)
-  | "<=" => return .int32 (if a <= b then 1 else 0)
-  | ">"  => return .int32 (if a > b then 1 else 0)
-  | ">=" => return .int32 (if a >= b then 1 else 0)
-  | "==" => return .int32 (if a == b then 1 else 0)
-  | "!=" => return .int32 (if a != b then 1 else 0)
-  | "&"  => return .int64 (a &&& b)
-  | "|"  => return .int64 (a ||| b)
-  | "^"  => return .int64 (a ^^^ b)
-  | "<<" => let n := b.toInt
-             if n < 0 || n ≥ 64 then throw .shiftOverflow
-             return .int64 (a <<< b)
-  | ">>" => let n := b.toInt
-             if n < 0 || n ≥ 64 then throw .shiftOverflow
-             return .int64 (a >>> b)
-  | _    => throw (.notCore op)
-
-private def applyU32 (op : String) (a b : UInt32) : Except Trap Value := do
-  match op with
-  | "+"  => return .uint32 (a + b)
-  | "-"  => return .uint32 (a - b)
-  | "*"  => return .uint32 (a * b)
-  | "/"  => if b == 0 then throw .divByZero
-             return .uint32 (a / b)
-  | "%"  => if b == 0 then throw .modByZero
-             return .uint32 (a % b)
-  | "<"  => return .int32 (if a < b then 1 else 0)
-  | "<=" => return .int32 (if a <= b then 1 else 0)
-  | ">"  => return .int32 (if a > b then 1 else 0)
-  | ">=" => return .int32 (if a >= b then 1 else 0)
-  | "==" => return .int32 (if a == b then 1 else 0)
-  | "!=" => return .int32 (if a != b then 1 else 0)
-  | "&"  => return .uint32 (a &&& b)
-  | "|"  => return .uint32 (a ||| b)
-  | "^"  => return .uint32 (a ^^^ b)
-  | "<<" => if b.toNat ≥ 32 then throw .shiftOverflow
-             return .uint32 (a <<< b)
-  | ">>" => if b.toNat ≥ 32 then throw .shiftOverflow
-             return .uint32 (a >>> b)
+             if ty.signed && a == ty.minVal x86_64 && b == -1 then throw .divOverflow
+             return mkVal ty (ctmod a b)
+  | "<"  => return mkVal ⟨true, .int_⟩ (if a < b then 1 else 0)
+  | "<=" => return mkVal ⟨true, .int_⟩ (if a ≤ b then 1 else 0)
+  | ">"  => return mkVal ⟨true, .int_⟩ (if a > b then 1 else 0)
+  | ">=" => return mkVal ⟨true, .int_⟩ (if a ≥ b then 1 else 0)
+  | "==" => return mkVal ⟨true, .int_⟩ (if a == b then 1 else 0)
+  | "!=" => return mkVal ⟨true, .int_⟩ (if a != b then 1 else 0)
+  | "&"  => let ua := (a % m).toNat
+             let ub := (b % m).toNat
+             return mkVal ty (Int.ofNat (ua &&& ub))
+  | "|"  => let ua := (a % m).toNat
+             let ub := (b % m).toNat
+             return mkVal ty (Int.ofNat (ua ||| ub))
+  | "^"  => let ua := (a % m).toNat
+             let ub := (b % m).toNat
+             return mkVal ty (Int.ofNat (ua ^^^ ub))
+  | "<<" => if b < 0 || b ≥ (w : Int) then throw .shiftOverflow
+             return mkVal ty (a * (2 : Int) ^ b.toNat)
+  | ">>" => if b < 0 || b ≥ (w : Int) then throw .shiftOverflow
+             return mkVal ty (a / (2 : Int) ^ b.toNat)
   | _    => throw (.notCore op)
 
 private def applyBinop (op : String) : Value → Value → Except Trap Value
-  | .int32  a, .int32  b => applyI32 op a b
-  | .int64  a, .int64  b => applyI64 op a b
-  | .uint32 a, .uint32 b => applyU32 op a b
-  | _,         _         => throw (.notCore "type-mismatch")
+  | .int ta a, .int tb b =>
+    if ta == tb then applyBinopSame op ta a b
+    else throw (.notCore "type-mismatch")
 
 private def evalUnop (op : String) (v : Value) : Except Trap Value :=
   let v := promote v
   match op with
   | "-" => match v with
-             | .int32  a => return .int32 (-a)
-             | .int64  a => return .int64 (-a)
-             | .uint32 a => return .uint32 (-a)
-             | .int8   _ => throw (.notCore "unreachable: promote-returned-int8")  -- promote never returns int8
-  | "!" => return .int32 (if isZero v then 1 else 0)
+             | .int ty a => return mkVal ty (-a)
+  | "!" => return mkVal ⟨true, .int_⟩ (if isZero v then 1 else 0)
   | "~" => match v with
-             | .int32  a => return .int32 (~~~a)
-             | .int64  a => return .int64 (~~~a)
-             | .uint32 a => return .uint32 (~~~a)
-             | .int8   _ => throw (.notCore "unreachable: promote-returned-int8")  -- promote never returns int8
+             | .int ty a =>
+               let m := ty.modulus x86_64
+               let ua := (a % m).toNat
+               return mkVal ty (Int.ofNat (m.toNat - 1 - ua))
   | _   => throw (.notCore op)
+
+-- extract IntType from a CType; none for array or enum (not directly scalar)
+private def ctypeToIntType : CType → Option IntType
+  | .scalar it _ => some it
+  | .array _     => none
+  | .enum _      => none
 
 -- pure evaluator for core-form expressions (no call/assign/incdec/ternary/comma)
 def evalExpr (env : Env) : CExpr → Except Trap Value
-  | .intlit i => return .int32 (Int32.ofInt i)
+  | .intlit v r s => match literalType x86_64 r s v with
+      | .some ty => return mkVal ty v
+      | .none    => throw (.unrepresentableLiteral v r s)
   | .var n =>
       match env.scalars.get? n with
       | .none            => throw (.unboundVar n)
@@ -174,22 +116,28 @@ def evalExpr (env : Env) : CExpr → Except Trap Value
       evalUnop op v
   | .binop "&&" l r => do
       let lv ← evalExpr env l
-      if isZero lv then return .int32 0
+      if isZero lv then return mkVal ⟨true, .int_⟩ 0
       let rv ← evalExpr env r
-      return .int32 (if isZero rv then 0 else 1)
+      return mkVal ⟨true, .int_⟩ (if isZero rv then 0 else 1)
   | .binop "||" l r => do
       let lv ← evalExpr env l
-      if !isZero lv then return .int32 1
+      if !isZero lv then return mkVal ⟨true, .int_⟩ 1
       let rv ← evalExpr env r
-      return .int32 (if isZero rv then 0 else 1)
+      return mkVal ⟨true, .int_⟩ (if isZero rv then 0 else 1)
   | .binop op l r => do
       let lv ← evalExpr env l
       let rv ← evalExpr env r
       let (lc, rc) := conv lv rv
       applyBinop op lc rc
+  | .cast ty e =>
+      match ctypeToIntType ty with
+      | .none    => throw (.notCore "cast-array")
+      | .some it => do let v ← evalExpr env e; return convert x86_64 it v
   | .call _ _      => throw (.notCore "call")
   | .assign _ _ _  => throw (.notCore "assign")
   | .incdec _ _ _  => throw (.notCore "incdec")
   | .ternary _ _ _ => throw (.notCore "ternary")
   | .comma _ _     => throw (.notCore "comma")
+  -- unreachable after resolveEnumsProg; present for exhaustiveness
+  | .enumConst _   => throw (.notCore "enumConst")
 termination_by e => sizeOf e

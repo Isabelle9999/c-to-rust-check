@@ -25,6 +25,7 @@ private def ctIdsInStmt : CStmt → List String
   | .brk            => []
   | .ret _          => []
   | .exprstmt _     => []
+  | .codeLoc _ s    => ctIdsInStmt s
 termination_by s => sizeOf s
 decreasing_by
   all_goals first
@@ -58,6 +59,7 @@ private def containsCall : CExpr → Bool
   | .binop _ l r => containsCall l || containsCall r
   | .unop _ e    => containsCall e
   | .index b i   => containsCall b || containsCall i
+  | .cast _ e    => containsCall e
   | _            => false
 
 -- elabExpr: recurse through expression tree; elaborate incdec into plain assigns.
@@ -67,7 +69,7 @@ private def containsCall : CExpr → Bool
 -- post-incdec temp declared as int; elaborator has no type information.
 -- Call args elaborated via List.attach so membership proof enables termination.
 private def elabExpr : CExpr → Nat → List CStmt × CExpr × Nat
-  | .intlit i, n  => ([], .intlit i, n)
+  | .intlit i r s, n  => ([], .intlit i r s, n)
   | .var v, n     => ([], .var v, n)
   | .binop op l r, n =>
       let (pre1, l', n1) := elabExpr l n
@@ -90,7 +92,7 @@ private def elabExpr : CExpr → Nat → List CStmt × CExpr × Nat
           (preAcc ++ pre1, esAcc ++ [e'], n1))
         ([], [], n)
       let (t, n2) := fresh n1
-      (pre ++ [.decl t .int (.some (.call f args'))], .var t, n2)
+      (pre ++ [.decl t (.scalar ⟨true, .int_⟩ false) (.some (.call f args'))], .var t, n2)
   | .assign op lhs rhs, n =>
       -- lvalues are pure (var or index with pure index) in accepted surface; lPre empty in practice
       let (lPre, l', n1) := elabExpr lhs n
@@ -105,7 +107,7 @@ private def elabExpr : CExpr → Nat → List CStmt × CExpr × Nat
       let (r, n2)           := fresh n1
       let (tPre, t', n3)    := elabExpr t n2
       let (fPre, f', n4)    := elabExpr f n3
-      (condPre ++ [.decl r .int .none,
+      (condPre ++ [.decl r (.scalar ⟨true, .int_⟩ false) .none,
                    .ite c'
                      (tPre ++ [.assign "=" (.var r) t'])
                      (.some (fPre ++ [.assign "=" (.var r) f']))],
@@ -120,12 +122,17 @@ private def elabExpr : CExpr → Nat → List CStmt × CExpr × Nat
       let (tPre, target', n0) := elabExpr target n
       let delta := if op == "++" then "+" else "-"
       if pos == "pre" then
-        (tPre ++ [.assign "=" target' (.binop delta target' (.intlit 1))], target', n0)
+        (tPre ++ [.assign "=" target' (.binop delta target' (.intlit 1 .dec ""))], target', n0)
       else
         let (t, n') := fresh n0
-        (tPre ++ [.decl t .int (.some target'),
-                  .assign "=" target' (.binop delta target' (.intlit 1))],
+        (tPre ++ [.decl t (.scalar ⟨true, .int_⟩ false) (.some target'),
+                  .assign "=" target' (.binop delta target' (.intlit 1 .dec ""))],
          .var t, n')
+  | .cast ty e, n =>
+      let (pre, e', n') := elabExpr e n
+      (pre, .cast ty e', n')
+  -- unreachable after resolveEnumsProg; kept for exhaustiveness
+  | .enumConst _, n => ([], .intlit 0 .dec "", n)
 termination_by e _ => sizeOf e
 decreasing_by
   all_goals first
@@ -141,6 +148,7 @@ private def hasFreeBreak : CStmt → Bool
   | .ite _ thn (.some els) =>
       thn.attach.any (fun ⟨s, _⟩ => hasFreeBreak s) ||
       els.attach.any (fun ⟨s, _⟩ => hasFreeBreak s)
+  | .codeLoc _ s           => hasFreeBreak s
   | _                      => false
 termination_by s => sizeOf s
 decreasing_by
@@ -148,9 +156,9 @@ decreasing_by
     | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›; simp at h ⊢; omega)
     | simp_wf; omega
 
--- caseOk: body ends in brk with no other free break
+-- caseOk: body ends in brk with no other free break; transparent to codeLoc
 private def caseOk (body : List CStmt) : Bool :=
-  match body.getLast? with
+  match body.getLast?.map unLoc with
   | .some .brk => !(body.dropLast.any hasFreeBreak)
   | _          => false
 
@@ -159,9 +167,9 @@ private def allCasesOk (cases : List CCase) : Bool :=
 
 -- buildOr: (t == v1) || (t == v2) || ... for a list of switch case values
 private def buildOr (t : String) : List Int → CExpr
-  | []        => .intlit 0
-  | [v]       => .binop "==" (.var t) (.intlit v)
-  | v :: rest => .binop "||" (.binop "==" (.var t) (.intlit v)) (buildOr t rest)
+  | []        => .intlit 0 .dec ""
+  | [v]       => .binop "==" (.var t) (.intlit v .dec "")
+  | v :: rest => .binop "||" (.binop "==" (.var t) (.intlit v .dec "")) (buildOr t rest)
 
 -- buildSwitchChain: nested ite from (label, stripped body) list
 -- explicit cases form the if-chain in source order; dflt is the final else
@@ -189,7 +197,7 @@ private def whlWithCond (condPre : List CStmt) (cond' : CExpr)
   if condPre.isEmpty then
     [CStmt.whl cond' body]
   else
-    [CStmt.whl (.intlit 1)
+    [CStmt.whl (.intlit 1 .dec "")
       (condPre ++ [CStmt.ite cond' [] (.some [CStmt.brk])] ++ body)]
 
 -- elaborate a list of call arguments left-to-right; inner calls lifted by elabExpr
@@ -212,7 +220,7 @@ private def elabStmt : CStmt → Nat → List CStmt × Nat
       -- value discarded; pos irrelevant at statement position
       let delta := if op == "++" then "+" else "-"
       let (tPre, target', n') := elabExpr target n
-      (tPre ++ [.assign "=" target' (.binop delta target' (.intlit 1))], n')
+      (tPre ++ [.assign "=" target' (.binop delta target' (.intlit 1 .dec ""))], n')
   -- call-position: entire exprstmt is a call; elaborate args only, keep call in place
   | .exprstmt (.call f args), n =>
       let (pre, args', n') := elabCallArgs args n
@@ -240,7 +248,7 @@ private def elabStmt : CStmt → Nat → List CStmt × Nat
         | .none   => ([], n)
         | .some i => elabStmt i n
       let (condPre, condExpr, n2) : List CStmt × CExpr × Nat := match cond with
-        | .none   => ([], CExpr.intlit 1, n1)
+        | .none   => ([], CExpr.intlit 1 .dec "", n1)
         | .some c => elabExpr c n1
       let (bodySs, n3) := elabStmts body n2
       let (stepSs, n4) := match step with
@@ -251,7 +259,7 @@ private def elabStmt : CStmt → Nat → List CStmt × Nat
       -- while(1) { body; condPre; if cond' {} else { break } } — single body, test after
       let (condPre, cond', n0) : List CStmt × CExpr × Nat := elabExpr cond n
       let (bodySs, n') := elabStmts body n0
-      ([CStmt.whl (.intlit 1)
+      ([CStmt.whl (.intlit 1 .dec "")
           (bodySs ++ condPre ++ [CStmt.ite cond' [] (.some [CStmt.brk])])], n')
   | .ite c thn els, n =>
       -- condition evaluated once; condPre runs before the branch
@@ -276,7 +284,7 @@ private def elabStmt : CStmt → Nat → List CStmt × Nat
         let (tName, n2)    := fresh n1
         let (lowered, n3)  := lowerCases cases n2
         let chain          := buildSwitchChain tName lowered
-        (sPre ++ [.decl tName .int (.some s')] ++ chain, n3)
+        (sPre ++ [.decl tName (.scalar ⟨true, .int_⟩ false) (.some s')] ++ chain, n3)
   -- call-position: plain assign whose entire rhs is a call; elaborate args only, keep call in place
   -- compound ops fall through to generic (they expand to binop, not call-position)
   -- this keeps p = twice(p) unchanged (pow2sum pattern; no type info needed; arg is pure var)
@@ -292,6 +300,9 @@ private def elabStmt : CStmt → Nat → List CStmt × Nat
       match compoundToBinop op with
       | .some bop => (lhsPre ++ rhsPre ++ [.assign "=" lhs' (.binop bop lhs' rhs')], n1)
       | .none     => (lhsPre ++ rhsPre ++ [.assign op lhs' rhs'], n1)
+  | .codeLoc l s, n =>
+      let (stmts, n') := elabStmt s n
+      (stmts.map (.codeLoc l), n')
   | other, n => ([other], n)
 termination_by s _ => sizeOf s
 
@@ -322,9 +333,106 @@ private def elabFuncs : List CFunc → Nat → List CFunc × Nat
       let (fs',   n2) := elabFuncs fs n1
       ({ f with body := body' } :: fs', n2)
 
+-- enum pre-pass: substitute enumConst and enum type references before elaboration
+
+private def enumValFlat (enums : List CEnumDef) : List (String × Int) :=
+  enums.flatMap (fun e => e.members)
+
+private def enumValOf (flat : List (String × Int)) (name : String) : Int :=
+  (flat.find? (fun p => p.1 == name)).map (·.2) |>.getD 0
+
+private def resolveEnumsType (ty : CType) : CType :=
+  match ty with
+  | .enum _ => .scalar ⟨true, .int_⟩ false
+  | other   => other
+
+private def resolveEnumsExpr (flat : List (String × Int)) : CExpr → CExpr
+  | .enumConst n    => .intlit (enumValOf flat n) .dec ""
+  | .binop op l r   => .binop op (resolveEnumsExpr flat l) (resolveEnumsExpr flat r)
+  | .unop op e      => .unop op (resolveEnumsExpr flat e)
+  | .index b i      => .index (resolveEnumsExpr flat b) (resolveEnumsExpr flat i)
+  | .ternary c t f  => .ternary (resolveEnumsExpr flat c)
+                                (resolveEnumsExpr flat t)
+                                (resolveEnumsExpr flat f)
+  | .comma a b      => .comma (resolveEnumsExpr flat a) (resolveEnumsExpr flat b)
+  | .incdec op p e  => .incdec op p (resolveEnumsExpr flat e)
+  | .cast ty e      => .cast (resolveEnumsType ty) (resolveEnumsExpr flat e)
+  | .assign op l r  => .assign op (resolveEnumsExpr flat l) (resolveEnumsExpr flat r)
+  | .call f args    => .call f (args.attach.map (fun ⟨e, _⟩ => resolveEnumsExpr flat e))
+  | other           => other
+termination_by e => sizeOf e
+decreasing_by
+  all_goals first
+    | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CExpr)›; simp at h ⊢; omega)
+    | simp_wf; omega
+
+mutual
+
+private def resolveEnumsStmt (flat : List (String × Int)) : CStmt → CStmt
+  | .decl n ty init =>
+      .decl n (resolveEnumsType ty) (init.map (resolveEnumsExpr flat))
+  | .assign op lhs rhs =>
+      .assign op (resolveEnumsExpr flat lhs) (resolveEnumsExpr flat rhs)
+  | .ite c thn els =>
+      .ite (resolveEnumsExpr flat c)
+           (thn.attach.map (fun ⟨s, _⟩ => resolveEnumsStmt flat s))
+           (match els with
+            | .none    => .none
+            | .some ls => .some (ls.attach.map (fun ⟨s, _⟩ => resolveEnumsStmt flat s)))
+  | .whl c body =>
+      .whl (resolveEnumsExpr flat c) (body.attach.map (fun ⟨s, _⟩ => resolveEnumsStmt flat s))
+  | .dowhile c body =>
+      .dowhile (resolveEnumsExpr flat c) (body.attach.map (fun ⟨s, _⟩ => resolveEnumsStmt flat s))
+  | .for_ (.some ini) cond (.some stp) body =>
+      .for_ (.some (resolveEnumsStmt flat ini)) (cond.map (resolveEnumsExpr flat))
+            (.some (resolveEnumsStmt flat stp)) (body.attach.map (fun ⟨s, _⟩ => resolveEnumsStmt flat s))
+  | .for_ (.some ini) cond .none body =>
+      .for_ (.some (resolveEnumsStmt flat ini)) (cond.map (resolveEnumsExpr flat))
+            .none (body.attach.map (fun ⟨s, _⟩ => resolveEnumsStmt flat s))
+  | .for_ .none cond (.some stp) body =>
+      .for_ .none (cond.map (resolveEnumsExpr flat))
+            (.some (resolveEnumsStmt flat stp)) (body.attach.map (fun ⟨s, _⟩ => resolveEnumsStmt flat s))
+  | .for_ .none cond .none body =>
+      .for_ .none (cond.map (resolveEnumsExpr flat))
+            .none (body.attach.map (fun ⟨s, _⟩ => resolveEnumsStmt flat s))
+  | .switch scrut cases =>
+      .switch (resolveEnumsExpr flat scrut)
+              (cases.attach.map (fun ⟨c, _⟩ => resolveEnumsCase flat c))
+  | .ret v      => .ret (v.map (resolveEnumsExpr flat))
+  | .exprstmt e => .exprstmt (resolveEnumsExpr flat e)
+  | .codeLoc l s => .codeLoc l (resolveEnumsStmt flat s)
+  | .brk => .brk
+termination_by s => sizeOf s
+decreasing_by
+  all_goals first
+    | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CCase)›; simp at h ⊢; omega)
+    | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›; simp at h ⊢; omega)
+    | simp_wf; omega
+
+private def resolveEnumsCase (flat : List (String × Int)) : CCase → CCase
+  | .mk lbl body => .mk lbl (body.attach.map (fun ⟨s, _⟩ => resolveEnumsStmt flat s))
+termination_by c => sizeOf c
+decreasing_by
+  all_goals first
+    | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›; simp at h ⊢; omega)
+    | simp_wf; omega
+
+end
+
+private def resolveEnumsFunc (flat : List (String × Int)) (f : CFunc) : CFunc :=
+  { f with
+    ret    := resolveEnumsType f.ret
+    params := f.params.map (fun p => { p with ty := resolveEnumsType p.ty })
+    body   := f.body.map (resolveEnumsStmt flat) }
+
+def resolveEnumsProg (prog : CProgram) : CProgram :=
+  let flat := enumValFlat prog.enums
+  { prog with functions := prog.functions.map (resolveEnumsFunc flat) }
+
 def elabProg (prog : CProgram) : CProgram :=
-  let (fns', _) := elabFuncs prog.functions (initCounter prog)
-  { prog with functions := fns' }
+  let prog' := resolveEnumsProg prog
+  let (fns', _) := elabFuncs prog'.functions (initCounter prog')
+  { prog' with functions := fns' }
 
 -- hasSwitch: true if s contains any CStmt.switch anywhere in the tree
 private def hasSwitch : CStmt → Bool
@@ -337,6 +445,7 @@ private def hasSwitch : CStmt → Bool
   | .whl _ body            => body.attach.any (fun ⟨s, _⟩ => hasSwitch s)
   | .dowhile _ body        => body.attach.any (fun ⟨s, _⟩ => hasSwitch s)
   | .for_ _ _ _ body       => body.attach.any (fun ⟨s, _⟩ => hasSwitch s)
+  | .codeLoc _ s           => hasSwitch s
   | _                      => false
 termination_by s => sizeOf s
 decreasing_by
@@ -344,9 +453,28 @@ decreasing_by
     | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›; simp at h ⊢; omega)
     | simp_wf; omega
 
+-- findSwitchLoc: return the Loc of the first switch wrapped in codeLoc, if any
+private partial def findSwitchLoc : CStmt → Option Loc
+  | .codeLoc l (.switch _ _) => some l
+  | .codeLoc _ s             => findSwitchLoc s
+  | .ite _ thn els           =>
+    thn.findSome? findSwitchLoc |>.orElse (fun _ => (els.getD []).findSome? findSwitchLoc)
+  | .whl _ body              => body.findSome? findSwitchLoc
+  | .dowhile _ body          => body.findSome? findSwitchLoc
+  | .for_ _ _ _ body         => body.findSome? findSwitchLoc
+  | _                        => none
+
 -- elabCheck: run elabProg; return error if any CStmt.switch remains (fall-through or nested break)
+-- error message includes source location when available (GNU format: file:line:col)
 def elabCheck (prog : CProgram) : Except String CProgram :=
   let elaborated := elabProg prog
   match elaborated.functions.find? (fun f => f.body.any hasSwitch) with
   | .none   => .ok elaborated
-  | .some f => .error s!"function '{f.name}' contains unlowered switch (fall-through or nested break)"
+  | .some f =>
+    let locStr := match f.body.findSome? findSwitchLoc with
+      | .none => ""
+      | .some l =>
+        let fileStr := l.file.getD "<unknown>"
+        let colStr  := match l.col with | .none => "" | .some c => s!":{c}"
+        s!"{fileStr}:{l.line}{colStr}: "
+    .error s!"{locStr}function '{f.name}' contains unlowered switch (fall-through or nested break)"

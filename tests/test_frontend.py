@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
+import sys
+from typing import Any
 
 import pytest
 
@@ -12,6 +15,12 @@ _FRONTEND = os.path.join(_ROOT, "frontend", "c_to_json.py")
 _CORPUS = os.path.join(_ROOT, "bench", "corpus")
 _GOLDENS = os.path.join(_ROOT, "tests", "golden")
 _REJECTS = os.path.join(_ROOT, "tests", "reject")
+_LOCATIONS = os.path.join(_ROOT, "tests", "locations")
+_TYPES = os.path.join(_ROOT, "tests", "types")
+
+sys.path.insert(0, os.path.join(_ROOT, "frontend"))
+
+from c_to_json import _parse_int_literal  # noqa: E402
 
 _PROGRAMS = [
     "max2",
@@ -20,7 +29,7 @@ _PROGRAMS = [
     "fact",
     "gcd",
     "sum_array",
-    "bsearch",
+    "bin_search",
     "weekday",
     "accumulate",
     "min3",
@@ -37,8 +46,33 @@ _REJECTIONS = [
     ("vla", "RejectVLA"),
     ("bitfield", "RejectBitfield"),
     ("continue", "RejectContinue"),
-    ("unsupported", "RejectUnsupported(Cast)"),
+    ("unsupported", "RejectUnsupported(UnaryOp.op=sizeof)"),
+    ("volatile", "RejectVolatile"),
 ]
+
+_LOCATION_FIXTURES = [
+    "div_zero",
+    "loop_retest",
+    "no_return",
+    "temp_trap",
+    "unbound",
+    "fallthrough",
+    "for_step_trap",
+]
+
+# statement kind strings emitted by the frontend
+_STMT_KINDS = {
+    "decl",
+    "assign",
+    "if",
+    "while",
+    "return",
+    "break",
+    "exprstmt",
+    "switch",
+    "dowhile",
+    "for",
+}
 
 
 @pytest.mark.parametrize("name", _PROGRAMS)
@@ -67,6 +101,380 @@ def test_reject(name: str, error: str) -> None:
     assert (
         result.returncode == 2
     ), f"expected exit 2, got {result.returncode}; stderr={result.stderr!r}"
+    stderr = result.stderr.strip()
+    # Accept GNU-format prefix (file:line:col: Error) or bare error name
+    assert stderr == error or stderr.endswith(
+        f": {error}"
+    ), f"expected {error!r} (possibly with location prefix), got {stderr!r}"
+
+
+def test_golden_schema_version() -> None:
+    """Every golden JSON must carry schema_version: 3."""
+    for name in _PROGRAMS:
+        golden = os.path.join(_GOLDENS, f"{name}.json")
+        with open(golden) as f:
+            data = json.load(f)
+        assert data.get("schema_version") == 3, f"{name}.json missing schema_version: 3"
+
+
+def test_reject_goto_full_message() -> None:
+    """goto rejection emits an exact GNU-format error with file:line:col."""
+    result = subprocess.run(
+        ["python3", _FRONTEND, "tests/reject/goto.c"],
+        capture_output=True,
+        text=True,
+        cwd=_ROOT,
+    )
+    assert result.returncode == 2
+    stderr = result.stderr.strip()
     assert (
-        result.stderr.strip() == error
-    ), f"expected {error!r}, got {result.stderr.strip()!r}"
+        stderr == "tests/reject/goto.c:3:9: RejectGoto"
+    ), f"unexpected full message: {stderr!r}"
+
+
+def _collect_stmts(obj: Any) -> list[dict]:  # type: ignore[type-arg]
+    """Collect body-position statements from a parsed JSON program.
+
+    Recurses into statement-container fields only: body/then/else/cases, plus
+    for-header init and step (which are statements, not expressions).
+    Never descends into expression sub-fields like rhs/lhs/cond/first/second.
+    """
+    stmts: list[dict] = []  # type: ignore[type-arg]
+    if isinstance(obj, dict):
+        if obj.get("kind") in _STMT_KINDS:
+            stmts.append(obj)
+            # recurse into nested statement-list fields
+            for key in ("body", "then", "else"):
+                if key in obj:
+                    stmts.extend(_collect_stmts(obj[key]))
+            for case in obj.get("cases", []):
+                if isinstance(case, dict) and "body" in case:
+                    stmts.extend(_collect_stmts(case["body"]))
+            # for-header statements (init/step are statements, not expressions)
+            for key in ("init", "step"):
+                if key in obj:
+                    stmts.extend(_collect_stmts(obj[key]))
+        else:
+            # top-level program or function: walk into functions/body
+            for key in ("functions", "body"):
+                if key in obj:
+                    stmts.extend(_collect_stmts(obj[key]))
+    elif isinstance(obj, list):
+        for item in obj:
+            stmts.extend(_collect_stmts(item))
+    return stmts
+
+
+@pytest.mark.parametrize("name", _PROGRAMS)
+def test_golden_all_stmts_have_loc(name: str) -> None:
+    """Every statement object in every corpus golden must have a 'loc' field."""
+    with open(os.path.join(_GOLDENS, f"{name}.json")) as f:
+        data = json.load(f)
+    stmts = _collect_stmts(data)
+    for s in stmts:
+        assert (
+            "loc" in s
+        ), f"{name}.json: statement kind={s.get('kind')!r} has no loc: {s}"
+    assert len(stmts) > 0, f"{name}.json: no statements found"
+
+
+def test_div_zero_loc_line_col() -> None:
+    """div_zero.c: three statements have exactly the expected line and column."""
+    golden = os.path.join(_LOCATIONS, "div_zero.json")
+    with open(golden) as f:
+        data = json.load(f)
+    body = data["functions"][0]["body"]
+    assert len(body) == 3, f"expected 3 statements, got {len(body)}"
+    # decl r at line 2
+    assert body[0]["kind"] == "decl"
+    assert body[0]["loc"]["line"] == 2
+    assert body[0]["loc"]["col"] == 9
+    # assign r = 1/x at line 3
+    assert body[1]["kind"] == "assign"
+    assert body[1]["loc"]["line"] == 3
+    assert body[1]["loc"]["col"] == 5
+    # return r at line 4
+    assert body[2]["kind"] == "return"
+    assert body[2]["loc"]["line"] == 4
+    assert body[2]["loc"]["col"] == 5
+
+
+@pytest.mark.parametrize("name", _LOCATION_FIXTURES)
+def test_location_fixture_golden(name: str) -> None:
+    """Each location fixture regenerates byte-identically from its .c source."""
+    src = os.path.join(_LOCATIONS, f"{name}.c")
+    golden = os.path.join(_LOCATIONS, f"{name}.json")
+    result = subprocess.run(
+        ["python3", _FRONTEND, src],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, f"exporter failed for {name}: {result.stderr}"
+    with open(golden) as f:
+        expected = f.read()
+    assert result.stdout == expected, f"output mismatch for {name}"
+
+
+# ── type fixture helpers ──────────────────────────────────────────────────────
+
+_TYPE_FIXTURES = [
+    "all_types",
+    "type_spellings",
+    "typedef_basic",
+    "typedef_chain",
+    "const_param",
+    "restrict_drop",
+    "cast_expr",
+    "lit_radix",
+    "enum",
+    "void_params",
+]
+
+
+@pytest.mark.parametrize("name", _TYPE_FIXTURES)
+def test_type_fixture_golden(name: str) -> None:
+    """Each type fixture regenerates byte-identically from its .c source."""
+    src = os.path.join(_TYPES, f"{name}.c")
+    golden = os.path.join(_TYPES, f"{name}.json")
+    result = subprocess.run(
+        ["python3", _FRONTEND, src],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, f"exporter failed for {name}: {result.stderr}"
+    with open(golden) as f:
+        expected = f.read()
+    assert result.stdout == expected, f"output mismatch for {name}"
+
+
+def test_all_types_canonical() -> None:
+    """all_types.c: each function's param and return type matches the 12 canonical names."""
+    expected = {
+        "f_bool": "bool",
+        "f_char": "char",
+        "f_schar": "schar",
+        "f_uchar": "uchar",
+        "f_short": "short",
+        "f_ushort": "ushort",
+        "f_int": "int",
+        "f_uint": "uint",
+        "f_long": "long",
+        "f_ulong": "ulong",
+        "f_llong": "llong",
+        "f_ullong": "ullong",
+    }
+    with open(os.path.join(_TYPES, "all_types.json")) as f:
+        data = json.load(f)
+    for func in data["functions"]:
+        name = func["name"]
+        ty = expected[name]
+        assert func["ret"] == ty, f"{name}: ret={func['ret']!r}, want {ty!r}"
+        assert (
+            func["params"][0]["type"] == ty
+        ), f"{name}: param type={func['params'][0]['type']!r}, want {ty!r}"
+
+
+def test_type_spellings_canonical() -> None:
+    """type_spellings.c: alternate C spellings all map to the same canonical type."""
+    # short variants → "short"
+    short_fns = {"f_short_int", "f_signed_short", "f_ssi"}
+    # unsigned short → "ushort"
+    ushort_fns = {"f_usi"}
+    # int variants → "int"
+    int_fns = {"f_signed_int", "f_signed"}
+    # unsigned int → "uint"
+    uint_fns = {"f_unsigned_int", "f_unsigned"}
+    # long → "long"
+    long_fns = {"f_long_int", "f_signed_long", "f_sli"}
+    # ulong → "ulong"
+    ulong_fns = {"f_uli"}
+    # llong → "llong"
+    llong_fns = {"f_lli", "f_sll", "f_slli"}
+    # ullong → "ullong"
+    ullong_fns = {"f_ulli"}
+    mapping = (
+        list((n, "short") for n in short_fns)
+        + list((n, "ushort") for n in ushort_fns)
+        + list((n, "int") for n in int_fns)
+        + list((n, "uint") for n in uint_fns)
+        + list((n, "long") for n in long_fns)
+        + list((n, "ulong") for n in ulong_fns)
+        + list((n, "llong") for n in llong_fns)
+        + list((n, "ullong") for n in ullong_fns)
+    )
+    with open(os.path.join(_TYPES, "type_spellings.json")) as f:
+        data = json.load(f)
+    funcs = {func["name"]: func for func in data["functions"]}
+    for fname, expected_ty in mapping:
+        assert fname in funcs, f"function {fname!r} not found"
+        param_ty = funcs[fname]["params"][0]["type"]
+        assert (
+            param_ty == expected_ty
+        ), f"{fname}: param={param_ty!r}, want {expected_ty!r}"
+
+
+def test_typedef_name_recorded() -> None:
+    """typedef_basic.c: use sites carry 'typedef' field naming the alias."""
+    with open(os.path.join(_TYPES, "typedef_basic.json")) as f:
+        data = json.load(f)
+    funcs = {func["name"]: func for func in data["functions"]}
+    p_myint = funcs["f_myint"]["params"][0]["type"]
+    assert isinstance(p_myint, dict), f"expected dict, got {p_myint!r}"
+    assert p_myint.get("type") == "int", f"resolved type wrong: {p_myint}"
+    assert p_myint.get("typedef") == "myint", f"typedef name wrong: {p_myint}"
+    p_myulong = funcs["f_myulong"]["params"][0]["type"]
+    assert p_myulong.get("type") == "ulong", f"resolved type wrong: {p_myulong}"
+    assert p_myulong.get("typedef") == "myulong", f"typedef name wrong: {p_myulong}"
+
+
+def test_const_type_field() -> None:
+    """const_param.c: const parameter emits {'const': true, 'type': 'int'}."""
+    with open(os.path.join(_TYPES, "const_param.json")) as f:
+        data = json.load(f)
+    func = data["functions"][0]
+    param_ty = func["params"][0]["type"]
+    assert isinstance(param_ty, dict), f"expected dict for const type, got {param_ty!r}"
+    assert param_ty.get("const") is True, f"const field wrong: {param_ty}"
+    assert param_ty.get("type") == "int", f"base type wrong: {param_ty}"
+
+
+def test_cast_kind_and_type() -> None:
+    """cast_expr.c: cast node has kind='cast', type, and e sub-expression."""
+    with open(os.path.join(_TYPES, "cast_expr.json")) as f:
+        data = json.load(f)
+    func = data["functions"][0]  # f_cast: return (long)x
+    ret_val = func["body"][0]["value"]
+    assert ret_val["kind"] == "cast", f"expected cast kind, got {ret_val['kind']!r}"
+    assert ret_val["type"] == "long", f"expected type='long', got {ret_val['type']!r}"
+    assert ret_val["e"]["kind"] == "var", "expected var sub-expr"
+    assert ret_val["e"]["name"] == "x"
+
+
+def test_lit_radix_fields() -> None:
+    """lit_radix.c: intlit nodes carry correct radix and suffix fields."""
+    with open(os.path.join(_TYPES, "lit_radix.json")) as f:
+        data = json.load(f)
+    funcs = {func["name"]: func for func in data["functions"]}
+
+    def ret_lit(name: str) -> dict:  # type: ignore[type-arg]
+        # body[0] is "return x + <literal>"; the literal is binop.r
+        ret = funcs[name]["body"][0]["value"]
+        assert ret["kind"] == "binop" and ret["op"] == "+", f"unexpected shape: {ret}"
+        return ret["r"]
+
+    assert ret_lit("f_dec")["radix"] == 10
+    assert ret_lit("f_hex")["radix"] == 16
+    assert ret_lit("f_oct")["radix"] == 8
+    assert ret_lit("f_char")["radix"] == "char"
+    assert ret_lit("f_char_escape")["radix"] == "char"
+    assert ret_lit("f_char_escape")["value"] == 10  # '\n'
+    assert ret_lit("f_suffix_u")["suffix"] == "u"
+    assert ret_lit("f_suffix_l")["suffix"] == "l"
+    assert ret_lit("f_suffix_ul")["suffix"] == "ul"
+    assert ret_lit("f_suffix_ll")["suffix"] == "ll"
+    assert ret_lit("f_suffix_ull")["suffix"] == "ull"
+    # every intlit has value 42 (or 10 for '\n')
+    assert ret_lit("f_dec")["value"] == 42
+    assert ret_lit("f_hex")["value"] == 42
+    assert ret_lit("f_char")["value"] == 42  # ord('*')
+
+
+# (text, expected value, expected radix, expected suffix)
+_INT_LITERAL_CASES = [
+    ("0xFF", 0xFF, 16, ""),  # final hex digit F, no suffix: must not be eaten
+    ("0xFFFFFFFF", 0xFFFFFFFF, 16, ""),
+    ("0xDEADBEEF", 0xDEADBEEF, 16, ""),
+    ("0xabcdef", 0xABCDEF, 16, ""),
+    ("0x1F", 0x1F, 16, ""),
+    ("0x10U", 0x10, 16, "u"),
+    ("0x20ul", 0x20, 16, "ul"),
+    ("0xFFull", 0xFF, 16, "ull"),
+    ("0b1010", 10, 2, ""),
+    ("42u", 42, 10, "u"),
+    ("42ULL", 42, 10, "ull"),
+    ("0", 0, 10, ""),
+    ("0xFFu", 0xFF, 16, "u"),  # real suffix after an F digit
+]
+
+
+@pytest.mark.parametrize("text,value,radix,suffix", _INT_LITERAL_CASES)
+def test_parse_int_literal_boundary(
+    text: str, value: int, radix: int, suffix: str
+) -> None:
+    """_parse_int_literal: hex digit runs ending in u/U/l/L must not be misread as a suffix."""
+    got = _parse_int_literal("int", text)
+    assert got == {"value": value, "radix": radix, "suffix": suffix}, f"{text}: {got}"
+
+
+def test_enum_table_present() -> None:
+    """enum.c: top-level 'enums' key is present and contains the direction enum."""
+    with open(os.path.join(_TYPES, "enum.json")) as f:
+        data = json.load(f)
+    assert "enums" in data, "expected 'enums' key in output"
+    enums_by_name = {e["name"]: e for e in data["enums"]}
+    assert "direction" in enums_by_name, "expected enum 'direction'"
+    members = {m["name"]: m["value"] for m in enums_by_name["direction"]["members"]}
+    assert members == {"NORTH": 0, "SOUTH": 1, "EAST": 2, "WEST": 3}
+
+
+def _collect_exprs(obj: Any) -> list[dict]:  # type: ignore[type-arg]
+    """Recursively collect all expression-shaped dicts with a 'kind' field."""
+    exprs: list[dict] = []  # type: ignore[type-arg]
+    if isinstance(obj, dict):
+        if "kind" in obj and obj["kind"] not in _STMT_KINDS:
+            exprs.append(obj)
+        for v in obj.values():
+            exprs.extend(_collect_exprs(v))
+    elif isinstance(obj, list):
+        for item in obj:
+            exprs.extend(_collect_exprs(item))
+    return exprs
+
+
+def test_enum_enumconst_nodes() -> None:
+    """enum.c: expression tree contains enumconst nodes for NORTH/SOUTH/EAST/WEST."""
+    with open(os.path.join(_TYPES, "enum.json")) as f:
+        data = json.load(f)
+    exprs = _collect_exprs(data)
+    enumconst_names = {e["name"] for e in exprs if e.get("kind") == "enumconst"}
+    assert "NORTH" in enumconst_names, "expected enumconst NORTH"
+    assert "SOUTH" in enumconst_names, "expected enumconst SOUTH"
+    assert "EAST" in enumconst_names, "expected enumconst EAST"
+    assert "WEST" in enumconst_names, "expected enumconst WEST"
+
+
+def test_enum_type_in_param() -> None:
+    """enum.c: f_dir's parameter d has type {"enum": "direction", "typedef": "direction_t"}."""
+    with open(os.path.join(_TYPES, "enum.json")) as f:
+        data = json.load(f)
+    funcs = {func["name"]: func for func in data["functions"]}
+    param_ty = funcs["f_dir"]["params"][0]["type"]
+    assert isinstance(param_ty, dict), f"expected dict type, got {param_ty!r}"
+    assert param_ty.get("enum") == "direction", f"wrong enum field: {param_ty}"
+    assert param_ty.get("typedef") == "direction_t", f"wrong typedef field: {param_ty}"
+
+
+def test_void_params_empty() -> None:
+    """void_params.c: f_void(void) and g_empty() both parse to empty params arrays."""
+    with open(os.path.join(_TYPES, "void_params.json")) as f:
+        data = json.load(f)
+    funcs = {fn["name"]: fn for fn in data["functions"]}
+    assert "f_void" in funcs, "f_void not found in void_params.json"
+    assert "g_empty" in funcs, "g_empty not found in void_params.json"
+    assert (
+        funcs["f_void"]["params"] == []
+    ), f"f_void params not empty: {funcs['f_void']['params']}"
+    assert (
+        funcs["g_empty"]["params"] == []
+    ), f"g_empty params not empty: {funcs['g_empty']['params']}"
+
+
+def test_volatile_rejected() -> None:
+    """volatile qualifier is always rejected with RejectVolatile."""
+    result = subprocess.run(
+        ["python3", _FRONTEND, os.path.join(_ROOT, "tests", "reject", "volatile.c")],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 2
+    assert "RejectVolatile" in result.stderr

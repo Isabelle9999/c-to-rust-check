@@ -5,11 +5,19 @@
       "body": [
         {
           "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 3
+          },
           "name": "s",
           "type": "int"
         },
         {
           "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 4
+          },
           "name": "i",
           "type": "int"
         },
@@ -19,9 +27,15 @@
             "kind": "var",
             "name": "s"
           },
+          "loc": {
+            "col": 5,
+            "line": 5
+          },
           "op": "=",
           "rhs": {
             "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
             "value": 0
           }
         },
@@ -31,9 +45,15 @@
             "kind": "var",
             "name": "i"
           },
+          "loc": {
+            "col": 5,
+            "line": 6
+          },
           "op": "=",
           "rhs": {
             "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
             "value": 0
           }
         },
@@ -44,6 +64,10 @@
               "lhs": {
                 "kind": "var",
                 "name": "s"
+              },
+              "loc": {
+                "col": 9,
+                "line": 8
               },
               "op": "=",
               "rhs": {
@@ -72,6 +96,10 @@
                 "kind": "var",
                 "name": "i"
               },
+              "loc": {
+                "col": 9,
+                "line": 9
+              },
               "op": "=",
               "rhs": {
                 "kind": "binop",
@@ -82,6 +110,8 @@
                 "op": "+",
                 "r": {
                   "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
                   "value": 1
                 }
               }
@@ -99,10 +129,18 @@
               "name": "len"
             }
           },
-          "kind": "while"
+          "kind": "while",
+          "loc": {
+            "col": 5,
+            "line": 7
+          }
         },
         {
           "kind": "return",
+          "loc": {
+            "col": 5,
+            "line": 11
+          },
           "value": {
             "kind": "var",
             "name": "s"
@@ -110,6 +148,10 @@
         }
       ],
       "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 2
+      },
       "name": "sum_array",
       "params": [
         {
@@ -125,5 +167,6 @@
       ],
       "ret": "int"
     }
-  ]
+  ],
+  "schema_version": 3
 }

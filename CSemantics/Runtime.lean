@@ -1,15 +1,243 @@
 import Std.Data.HashMap
 import CSemantics.Ast
 
--- one value per scalar CType; no array or pointer value at rung 1
+-- target ABI: per-rank widths and properties
+structure Target where
+  charWidth     : Nat   -- bits
+  shortWidth    : Nat
+  intWidth      : Nat
+  longWidth     : Nat
+  longLongWidth : Nat
+  charSigned    : Bool  -- whether plain char is signed
+  arithRShift   : Bool  -- signed >> is arithmetic (fills sign bit)
+
+-- x86-64 System V LP64
+def x86_64 : Target where
+  charWidth     := 8
+  shortWidth    := 16
+  intWidth      := 32
+  longWidth     := 64
+  longLongWidth := 64
+  charSigned    := true
+  arithRShift   := true
+
+-- plain char: signedness from target; never construct unsigned plainChar_ on x86_64
+def mkCharType : IntType := ⟨x86_64.charSigned, .plainChar_⟩
+
+-- width in bits per rank
+def rankWidth (t : Target) : Rank → Nat
+  | .bool_      => 1
+  | .char_      => t.charWidth
+  | .plainChar_ => t.charWidth
+  | .short_     => t.shortWidth
+  | .int_       => t.intWidth
+  | .long_      => t.longWidth
+  | .longLong_  => t.longLongWidth
+
+def IntType.width (t : Target) (it : IntType) : Nat := rankWidth t it.rank
+
+-- 2^width
+def IntType.modulus (t : Target) (it : IntType) : Int := 2 ^ it.width t
+
+-- representable range
+def IntType.minVal (t : Target) (it : IntType) : Int :=
+  if it.signed then -(it.modulus t / 2) else 0
+
+def IntType.maxVal (t : Target) (it : IntType) : Int :=
+  if it.signed then it.modulus t / 2 - 1 else it.modulus t - 1
+
+-- rank order for already-promoted types (int ≤ long ≤ long long); the
+-- sub-int ranks never occur here since promotion eliminates them first.
+private def rankOrd : Rank → Nat
+  | .bool_      => 0
+  | .char_      => 1
+  | .plainChar_ => 1
+  | .short_     => 2
+  | .int_       => 3
+  | .long_      => 4
+  | .longLong_  => 5
+
+-- C11 6.3.1.8 usual arithmetic conversions: the common result type of two
+-- already-promoted operand types. Shared by Eval.lean's conv (dynamic) and
+-- Types.lean's convType (static) so the two cannot drift. The "signed type
+-- can represent all values of the unsigned type" test compares WIDTHS
+-- (IntType.maxVal), not rank: on this target long and long long share a
+-- width (64 bits), so rank alone does not decide representability.
+def usualArithType (t : Target) (a b : IntType) : IntType :=
+  if a == b then a
+  else if a.signed == b.signed then
+    -- same signedness: lower rank converts to higher rank
+    if rankOrd a.rank ≤ rankOrd b.rank then b else a
+  else
+    -- different signedness: ts = signed operand, tu = unsigned operand
+    let (ts, tu) := if a.signed then (a, b) else (b, a)
+    if rankOrd tu.rank ≥ rankOrd ts.rank then
+      -- unsigned rank ≥ signed rank: signed converts to unsigned type
+      tu
+    else if ts.maxVal t ≥ tu.maxVal t then
+      -- signed type can represent all values of unsigned type
+      ts
+    else
+      -- neither: both convert to the unsigned version of the signed type
+      ⟨false, ts.rank⟩
+
+-- v is always in [minVal x86_64 ty, maxVal x86_64 ty]; use mkVal to construct
 inductive Value where
-  | int32  (v : Int32)   -- int
-  | int64  (v : Int64)   -- long
-  | uint32 (v : UInt32)  -- unsigned
-  | int8   (v : Int8)    -- char (signed; documented deviation from iso c)
+  | int (ty : IntType) (v : Int)
   deriving Repr, BEq
 
-instance : Inhabited Value := ⟨.int32 0⟩
+instance : Inhabited Value := ⟨.int ⟨true, .int_⟩ 0⟩
+
+-- extract the stored integer
+def Value.toIntVal : Value → Int
+  | .int _ v => v
+
+-- wrap v into ty's range using x86_64 widths.
+-- Int.% is Euclidean: r ∈ [0, m).  Nested if lets proofs split on ty.signed first,
+-- then on the Prop `r ≥ m/2`, without any Bool.&& / decide round-trip.
+def mkValFor (t : Target) (ty : IntType) (v : Int) : Value :=
+  let m := ty.modulus t
+  let r := v % m    -- in [0, m) since Int.% is Euclidean and modulus > 0
+  .int ty (if ty.signed then (if r ≥ m / 2 then r - m else r) else r)
+
+def mkVal (ty : IntType) (v : Int) : Value := mkValFor x86_64 ty v
+
+-- C11 6.3.1.3 conversion; out-of-range signed wraps (documented deviation from ISO C)
+def convert (t : Target) (dst : IntType) (v : Value) : Value :=
+  mkValFor t dst v.toIntVal
+
+-- Reduce the five concrete powers to numerals so omega can handle modular arithmetic.
+-- rfl suffices because Lean's kernel evaluates these definitionally.
+@[simp] private theorem two_pow_1  : (2 : Int) ^ (1  : Nat) = 2                    := rfl
+@[simp] private theorem two_pow_8  : (2 : Int) ^ (8  : Nat) = 256                  := rfl
+@[simp] private theorem two_pow_16 : (2 : Int) ^ (16 : Nat) = 65536                := rfl
+@[simp] private theorem two_pow_32 : (2 : Int) ^ (32 : Nat) = 4294967296           := rfl
+@[simp] private theorem two_pow_64 : (2 : Int) ^ (64 : Nat) = 18446744073709551616 := rfl
+
+-- `if (false : Bool) then a else b` and `if (true : Bool) then a else b` are definitionally
+-- equal to `b` and `a` respectively (kernel ι-reduces the DecidableEq Bool instance).
+-- simp only [..] does not automatically apply these via whnf alone, so we register them.
+@[simp] private theorem if_false_bool {α : Sort u} (a b : α) :
+    (if (false : Bool) then a else b) = b := rfl
+@[simp] private theorem if_true_bool {α : Sort u} (a b : α) :
+    (if (true : Bool) then a else b) = a := rfl
+
+-- in-range invariant for mkVal on x86_64.
+-- mkValFor uses nested if: cases signed reduces the outer Bool ite; cases rank + two_pow_*
+-- yield concrete modulii; split on the Prop ite `r ≥ m/2`, then omega closes both branches.
+theorem mkVal_inRange (ty : IntType) (v : Int) :
+    ty.minVal x86_64 ≤ (mkVal ty v).toIntVal ∧ (mkVal ty v).toIntVal ≤ ty.maxVal x86_64 := by
+  rcases ty with ⟨signed, rank⟩
+  cases signed
+  · -- unsigned: if_false_bool needed; Bool→Prop coercion makes if(false:Bool) into
+    -- (false=true:Prop) which ite_false doesn't match without this helper.
+    cases rank <;>
+      simp only [mkVal, mkValFor, Value.toIntVal, IntType.minVal, IntType.maxVal, IntType.modulus,
+                 IntType.width, rankWidth, x86_64, if_false_bool,
+                 two_pow_1, two_pow_8, two_pow_16, two_pow_32, two_pow_64] <;>
+      omega
+  · -- signed: eq_self_iff_true reduces (true:Bool)=true → True; if_true then reduces
+    -- the outer ite; omega handles the remaining Prop ite on r ≥ m/2.
+    cases rank <;>
+      simp only [mkVal, mkValFor, Value.toIntVal, IntType.minVal, IntType.maxVal, IntType.modulus,
+                 IntType.width, rankWidth, x86_64, if_true,
+                 two_pow_1, two_pow_8, two_pow_16, two_pow_32, two_pow_64] <;>
+      omega
+
+/-- info: 'mkVal_inRange' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms mkVal_inRange
+
+-- idempotence: wrapping an already-in-range value is identity.
+-- hlo/hhi give omega the range of (mkVal ty v).toIntVal; split on `r ≥ m/2` in the outer
+-- mkVal, and omega uses those bounds to prove both branches equal the original value.
+theorem mkVal_idem (ty : IntType) (v : Int) :
+    mkVal ty (mkVal ty v).toIntVal = mkVal ty v := by
+  have ⟨hlo, hhi⟩ := mkVal_inRange ty v
+  rcases ty with ⟨signed, rank⟩
+  cases signed
+  · cases rank <;>
+      simp only [mkVal, mkValFor, Value.toIntVal, IntType.minVal, IntType.maxVal, IntType.modulus,
+                 IntType.width, rankWidth, x86_64, if_false_bool,
+                 Value.int.injEq, true_and,
+                 two_pow_1, two_pow_8, two_pow_16, two_pow_32, two_pow_64] at * <;>
+      omega
+  · cases rank <;>
+      simp only [mkVal, mkValFor, Value.toIntVal, IntType.minVal, IntType.maxVal, IntType.modulus,
+                 IntType.width, rankWidth, x86_64, if_true,
+                 Value.int.injEq, true_and,
+                 two_pow_1, two_pow_8, two_pow_16, two_pow_32, two_pow_64] at * <;>
+      omega
+
+/-- info: 'mkVal_idem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms mkVal_idem
+
+-- for unsigned types, the stored value equals v reduced modulo the type's modulus.
+theorem mkVal_unsigned_mod (ty : IntType) (hS : ty.signed = false) (v : Int) :
+    (mkVal ty v).toIntVal = v % ty.modulus x86_64 := by
+  rcases ty with ⟨signed, rank⟩
+  cases signed
+  · cases rank <;>
+      simp only [mkVal, mkValFor, Value.toIntVal, IntType.modulus, IntType.width, rankWidth, x86_64,
+                 if_false_bool, two_pow_1, two_pow_8, two_pow_16, two_pow_32, two_pow_64] <;>
+      omega
+  · simp at hS
+
+/-- info: 'mkVal_unsigned_mod' depends on axioms: [propext] -/
+#guard_msgs in #print axioms mkVal_unsigned_mod
+
+-- convert_inRange: in-range guarantee for convert on x86_64
+theorem convert_x86_inRange (dst : IntType) (v : Value) :
+    dst.minVal x86_64 ≤ (convert x86_64 dst v).toIntVal ∧
+    (convert x86_64 dst v).toIntVal ≤ dst.maxVal x86_64 :=
+  mkVal_inRange dst v.toIntVal
+
+/-- info: 'convert_x86_inRange' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms convert_x86_inRange
+
+-- mkVal_id_of_inRange: mkVal is the identity when v is already in the type's range.
+-- x86_64 only: proof reduces 2^w to concrete values via two_pow_* so omega can handle
+-- the modular identity.  A general-Target version would need Int.emod_eq_of_lt for
+-- abstract 2^w, which is not in the current import set.
+theorem mkVal_id_of_inRange (ty : IntType) (v : Int)
+    (hlo : ty.minVal x86_64 ≤ v) (hhi : v ≤ ty.maxVal x86_64) :
+    mkVal ty v = .int ty v := by
+  rcases ty with ⟨signed, rank⟩
+  cases signed
+  · cases rank <;>
+      simp only [mkVal, mkValFor, IntType.minVal, IntType.maxVal, IntType.modulus,
+                 IntType.width, rankWidth, x86_64, if_false_bool,
+                 Value.int.injEq, true_and,
+                 two_pow_1, two_pow_8, two_pow_16, two_pow_32, two_pow_64] at * <;>
+      omega
+  · cases rank <;>
+      simp only [mkVal, mkValFor, IntType.minVal, IntType.maxVal, IntType.modulus,
+                 IntType.width, rankWidth, x86_64, if_true,
+                 Value.int.injEq, true_and,
+                 two_pow_1, two_pow_8, two_pow_16, two_pow_32, two_pow_64] at * <;>
+      omega
+
+/-- info: 'mkVal_id_of_inRange' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms mkVal_id_of_inRange
+
+-- convert_idem: convert on x86_64 is idempotent.
+-- convert x86_64 dst v = mkVal dst v.toIntVal, so the result is mkVal-wrapped; mkVal_idem
+-- says wrapping an already-wrapped value is the identity.
+theorem convert_idem (dst : IntType) (v : Value) :
+    convert x86_64 dst (convert x86_64 dst v) = convert x86_64 dst v :=
+  mkVal_idem dst v.toIntVal
+
+/-- info: 'convert_idem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms convert_idem
+
+-- convert_id_of_inRange: convert is the identity when the value is already in the
+-- destination type's range.  x86_64 only for the same reason as mkVal_id_of_inRange.
+theorem convert_id_of_inRange (dst : IntType) (v : Value)
+    (hlo : dst.minVal x86_64 ≤ v.toIntVal) (hhi : v.toIntVal ≤ dst.maxVal x86_64) :
+    convert x86_64 dst v = .int dst v.toIntVal :=
+  mkVal_id_of_inRange dst v.toIntVal hlo hhi
+
+/-- info: 'convert_id_of_inRange' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms convert_id_of_inRange
 
 -- rung-1 state: name-owned arrays, no addresses, no aliasing
 -- scalars: none = declared but not yet assigned (reading traps)
@@ -28,14 +256,16 @@ inductive Trap where
   | notCore         (constructor : String)    -- surface-only in evalExpr
   | unknownFunction (name : String)           -- call to undeclared function
   | badArrayArg     (param : String)          -- array param got non-array-var arg
-  | noReturnValue   (fn : String)             -- dest=some but callee returned void
+  | noReturnValue          (fn : String)             -- dest=some but callee returned void
+  | unrepresentableLiteral (v : Int) (radix : LitRadix) (suffix : String)
   deriving Repr, BEq
 
 -- continuation frames (Clight-style)
+-- loop carries the location where the while was entered (for loop-retest trap reporting)
 inductive Cont where
   | stop
   | seq  (rest : List CStmt) (k : Cont)
-  | loop (cond : CExpr) (body : List CStmt) (k : Cont)
+  | loop (cond : CExpr) (body : List CStmt) (k : Cont) (loc : Option Loc)
   deriving Repr, BEq
 
 -- terminal result
@@ -46,27 +276,30 @@ inductive Outcome where
 
 -- suspended caller frame
 structure Frame where
-  cont    : Cont          -- caller's continuation
-  env     : Env
-  dest    : Option String
-  callee  : String                  -- name of the function called
-  aliases : List (String × String)  -- (param name, caller array name)
+  cont      : Cont
+  env       : Env
+  dest      : Option String
+  callee    : String                  -- name of the function called
+  aliases   : List (String × String)  -- (param name, caller array name)
+  callerLoc : Option Loc := none      -- curLoc saved at call entry
   deriving Repr, BEq
 
 -- machine configuration
 structure Config where
-  cont  : Cont
-  env   : Env
-  calls : List Frame
-  funcs : Std.HashMap String CFunc := ∅
+  cont    : Cont
+  env     : Env
+  calls   : List Frame
+  funcs   : Std.HashMap String CFunc := ∅
+  curLoc  : Option Loc := none        -- location of the most recent codeLoc step
   deriving Repr, BEq
 
 -- construction sanity: empty call stack, one scalar binding, one statement
 private def exConfig : Config := {
   cont  := .seq [.ret (.some (.var "x"))] .stop
-  env   := { scalars := Std.HashMap.ofList [("x", .some (.int32 42))], arrays := ∅ }
+  env   := { scalars := Std.HashMap.ofList [("x", .some (mkVal ⟨true, .int_⟩ 42))],
+             arrays := ∅ }
   calls := []
 }
 
 #guard exConfig.calls.isEmpty &&
-       exConfig.env.scalars.get? "x" == .some (.some (.int32 42))
+       exConfig.env.scalars.get? "x" == .some (.some (mkVal ⟨true, .int_⟩ 42))

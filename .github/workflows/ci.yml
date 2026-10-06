@@ -20,9 +20,9 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install -r requirements.txt
-      - run: ruff check frontend/ tests/
-      - run: ruff format --check frontend/ tests/
-      - run: pyright frontend/
+      - run: ruff check frontend/ tests/ bench/ oracle/
+      - run: ruff format --check frontend/ tests/ bench/ oracle/
+      - run: pyright frontend/ tests/ bench/ oracle/
   python-test:
     runs-on: ubuntu-latest
     steps:
@@ -42,16 +42,64 @@ jobs:
       - run: pip install -r requirements.txt
       - name: smoke max2
         run: |
-          out=$(printf '3 5\n' | bash oracle/run_native.sh bench/corpus/max2)
+          out=$(printf '3 5\n' | bash oracle/run_native.sh gcc "" bench/corpus/max2)
           [ "$out" = "5" ] || { echo "max2: expected 5, got $out"; exit 1; }
       - name: smoke sum_array
         run: |
-          out=$(printf '5  2 4 6 8 10\n' | bash oracle/run_native.sh bench/corpus/sum_array)
+          out=$(printf '5  2 4 6 8 10\n' | bash oracle/run_native.sh gcc "" bench/corpus/sum_array)
           [ "$out" = "30" ] || { echo "sum_array: expected 30, got $out"; exit 1; }
       - name: smoke pow2sum
         run: |
-          out=$(printf '3\n' | bash oracle/run_native.sh bench/corpus/pow2sum)
+          out=$(printf '3\n' | bash oracle/run_native.sh gcc "" bench/corpus/pow2sum)
           [ "$out" = "7" ] || { echo "pow2sum: expected 7, got $out"; exit 1; }
+  baseline-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt
+      - name: verify clang and sanitizer runtimes
+        run: |
+          clang --version
+          clang -fsanitize=undefined,address -fno-sanitize-recover=all \
+            -x c -o /dev/null - <<'EOF'
+          int main(void){return 0;}
+          EOF
+          echo "ubsan+asan runtime: ok"
+          clang -fsanitize=memory -fno-sanitize-recover=all \
+            -x c -o /dev/null - <<'EOF'
+          int main(void){return 0;}
+          EOF
+          echo "msan runtime: ok"
+      - name: regenerate baselines and check for drift
+        run: |
+          # save committed DEFINED transcripts before regeneration
+          cp bench/baseline/*.txt /tmp/committed-baselines 2>/dev/null || true
+          mkdir -p /tmp/committed-baselines
+          for f in bench/baseline/*.txt; do
+            cp "$f" "/tmp/committed-baselines/$(basename "$f")"
+          done
+          # regenerate (fails on DISAGREE or NONDETERMINISTIC)
+          python3 bench/gen_baselines.py
+          # fail if any DEFINED data line changed
+          diff_found=0
+          for f in bench/baseline/*.txt; do
+            name=$(basename "$f")
+            committed="/tmp/committed-baselines/$name"
+            if [ -f "$committed" ]; then
+              if ! diff -q "$f" "$committed" > /dev/null 2>&1; then
+                echo "DRIFT: $name differs from committed baseline"
+                diff "$committed" "$f" || true
+                diff_found=1
+              fi
+            else
+              echo "NEW: $name (no committed version)"
+              diff_found=1
+            fi
+          done
+          [ "$diff_found" -eq 0 ] || { echo "baseline drift detected"; exit 1; }
   translation-validation:
     runs-on: ubuntu-latest
     steps:
@@ -70,3 +118,44 @@ jobs:
       - uses: leanprover/lean-action@v1
       - name: run lean differential
         run: bash scripts/lean_diff.sh
+  pinned-toolchain-gates:
+    # Explicit pinned-version install rather than building Dockerfile in CI:
+    # a from-scratch image build (apt installs + elan toolchain download)
+    # could not be measured here (no docker daemon available while writing
+    # this), so this job pins gcc-15/clang-21 directly on the runner instead
+    # and documents the reproducibility caveat below. The Dockerfile is
+    # committed for local/self-hosted use where the build cost is paid once.
+    # Pins the *major* gcc/clang version (15 / 21), matching VERSIONS.md;
+    # the exact micro-version strings there were recorded on a point-in-time
+    # snapshot of a newer Ubuntu release and can drift as the PPA / LLVM apt
+    # repo serve whatever micro-version is current — a failure in the
+    # "install pinned" steps below is the intended signal to revisit this
+    # job and VERSIONS.md together, not a flake to retry past.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: leanprover/lean-action@v1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt
+      - name: install pinned gcc-15
+        run: |
+          sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
+          sudo apt-get update
+          sudo apt-get install -y gcc-15 g++-15
+          sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-15 100
+      - name: install pinned clang-21
+        run: |
+          wget -O /tmp/llvm.sh https://apt.llvm.org/llvm.sh
+          chmod +x /tmp/llvm.sh
+          sudo /tmp/llvm.sh 21
+          sudo update-alternatives --install /usr/bin/clang clang /usr/bin/clang-21 100
+      - name: record installed versions
+        run: |
+          gcc --version
+          clang --version
+          python3 --version
+      - run: lake build
+      - run: lake test
+      - run: bash scripts/translation_validate.sh

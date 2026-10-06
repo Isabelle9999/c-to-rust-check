@@ -5,6 +5,10 @@
       "body": [
         {
           "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 3
+          },
           "name": "t",
           "type": "int"
         },
@@ -15,6 +19,10 @@
               "lhs": {
                 "kind": "var",
                 "name": "t"
+              },
+              "loc": {
+                "col": 9,
+                "line": 5
               },
               "op": "=",
               "rhs": {
@@ -27,6 +35,10 @@
               "lhs": {
                 "kind": "var",
                 "name": "b"
+              },
+              "loc": {
+                "col": 9,
+                "line": 6
               },
               "op": "=",
               "rhs": {
@@ -48,6 +60,10 @@
                 "kind": "var",
                 "name": "a"
               },
+              "loc": {
+                "col": 9,
+                "line": 7
+              },
               "op": "=",
               "rhs": {
                 "kind": "var",
@@ -64,13 +80,23 @@
             "op": "!=",
             "r": {
               "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
               "value": 0
             }
           },
-          "kind": "while"
+          "kind": "while",
+          "loc": {
+            "col": 5,
+            "line": 4
+          }
         },
         {
           "kind": "return",
+          "loc": {
+            "col": 5,
+            "line": 9
+          },
           "value": {
             "kind": "var",
             "name": "a"
@@ -78,6 +104,10 @@
         }
       ],
       "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 2
+      },
       "name": "gcd",
       "params": [
         {
@@ -91,5 +121,6 @@
       ],
       "ret": "int"
     }
-  ]
+  ],
+  "schema_version": 3
 }

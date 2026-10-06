@@ -127,10 +127,11 @@ def _gen_harness(
             lp = params[i + 1]
             lv = f"_i{arr_idx}"
             arr_idx += 1
+            # allocate at least 1 element to avoid a zero-length VLA (UB in C11 6.7.6.2p5)
             setup += [
                 f"    int {lp['name']};",
                 f"    if (scanf(\"%d\", &{lp['name']}) != 1) return 1;",
-                f"    int {p['name']}[{lp['name']}];",
+                f"    int {p['name']}[{lp['name']} > 0 ? {lp['name']} : 1];",
                 f"    for (int {lv} = 0; {lv} < {lp['name']}; {lv}++) {{",
                 f"        if (scanf(\"%d\", &{p['name']}[{lv}]) != 1) return 1;",
                 "    }",

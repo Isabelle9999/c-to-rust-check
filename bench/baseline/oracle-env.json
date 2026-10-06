@@ -1,0 +1,66 @@
+{
+  "gcc_version": "gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0",
+  "clang_version": "Ubuntu clang version 21.1.8 (6ubuntu1)",
+  "builds": {
+    "gcc": {
+      "compiler": "gcc",
+      "flags": [
+        "-std=c11",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-O0"
+      ]
+    },
+    "clang": {
+      "compiler": "clang",
+      "flags": [
+        "-std=c11",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-O0"
+      ]
+    },
+    "gcc_san": {
+      "compiler": "gcc",
+      "flags": [
+        "-std=c11",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-O0",
+        "-fsanitize=undefined,address",
+        "-fno-sanitize-recover=all",
+        "-g"
+      ]
+    },
+    "clang_san": {
+      "compiler": "clang",
+      "flags": [
+        "-std=c11",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-O0",
+        "-fsanitize=undefined,address",
+        "-fno-sanitize-recover=all",
+        "-g"
+      ]
+    },
+    "clang_msan": {
+      "compiler": "clang",
+      "flags": [
+        "-std=c11",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-O0",
+        "-fsanitize=memory",
+        "-fno-sanitize-recover=all",
+        "-g"
+      ]
+    }
+  },
+  "timeout_seconds": 10
+}

@@ -1,9 +1,44 @@
 # VERSIONS
+JSON AST schema: 3
+Semantics version: 4
+
+The Lean importer accepts only schema_version 3.  Documents with a missing or
+different schema_version are rejected before any other field is read, with an error
+naming the found and expected versions.
+
+Schema v2 → v3: integer types are now represented by one of 12 canonical strings
+(bool, char, schar, uchar, short, ushort, int, uint, long, ulong, llong, ullong)
+instead of the single string "int".  Const scalars use `{"const": true, "type":
+"..."}`.  Array elements use `{"array": "..."}`.  Integer literal nodes
+(`"kind": "intlit"`) now carry `"radix"` (10, 8, 16, or "char") and `"suffix"` ("",
+"u", "l", "ul", "ll", or "ull").  Cast expressions are now emitted as `{"kind":
+"cast", "type": T, "e": E}` instead of being rejected.  Typedef references carry a
+`"typedef": name` annotation at use sites.
+
+Schema v1 → v2: statements and function definitions now carry an optional `"loc":
+{"line": N, "file": "...", "col": N}` field.  Earlier versions are rejected by the
+current importer.
+
 lean-toolchain: leanprover/lean4:v4.33.1
 gcc: gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0
+clang: Ubuntu clang version 21.1.8 (6ubuntu1)
 python: Python 3.13.13
 pycparser: 3.00
 pytest: 8.3.5
 pyright: 1.1.391
 ruff: 0.8.6
 oracle gcc invocation: gcc -std=c11 -Wall -Wextra -Werror -O0
+oracle clang invocation: clang -std=c11 -Wall -Wextra -Werror -O0
+oracle gcc+ubsan+asan: gcc -std=c11 -Wall -Wextra -Werror -O0 -fsanitize=undefined,address -fno-sanitize-recover=all -g
+oracle clang+ubsan+asan: clang -std=c11 -Wall -Wextra -Werror -O0 -fsanitize=undefined,address -fno-sanitize-recover=all -g
+oracle clang+msan: clang -std=c11 -Wall -Wextra -Werror -O0 -fsanitize=memory -fno-sanitize-recover=all -g
+
+exact apt package versions on the machine the above was recorded on (for the
+Dockerfile and the `pinned-toolchain-gates` CI job): gcc-15=15.2.0-16ubuntu1,
+clang-21=1:21.1.8-6ubuntu1, libclang-rt-21-dev=1:21.1.8-6ubuntu1.  These are
+Ubuntu-release-specific micro-versions; the Dockerfile and CI job pin the
+major version (gcc-15, clang-21) via the ubuntu-toolchain-r PPA and
+apt.llvm.org respectively, which is the strongest pin available from a
+stable public Ubuntu base image — see the Dockerfile's header comment and
+`docs/cli.md`/`bench/README.md` for related notes found while expanding the
+corpus.

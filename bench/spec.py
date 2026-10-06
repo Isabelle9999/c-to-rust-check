@@ -13,7 +13,7 @@ even-indexed cases draw the key from the sampled array (guaranteed hit),
 odd-indexed cases draw it uniformly from [lo, hi]. Boundary cases always
 use the scalar's own interesting values regardless.
 
-bsearch requires a sorted ascending array; mark with "sorted": True so
+bin_search requires a sorted ascending array; mark with "sorted": True so
 the generator sorts the sampled element list before encoding.
 """
 
@@ -27,14 +27,28 @@ PROGRAMS = [
     ),
     (
         "accumulate",
-        [{"kind": "array", "lo_len": 0, "hi_len": 8,
-          "lo_elem": -100, "hi_elem": 100, "sorted": False}],
+        [
+            {
+                "kind": "array",
+                "lo_len": 0,
+                "hi_len": 8,
+                "lo_elem": -100,
+                "hi_elem": 100,
+                "sorted": False,
+            }
+        ],
     ),
     (
-        "bsearch",
+        "bin_search",
         [
-            {"kind": "array", "lo_len": 0, "hi_len": 8,
-             "lo_elem": -100, "hi_elem": 100, "sorted": True},
+            {
+                "kind": "array",
+                "lo_len": 0,
+                "hi_len": 8,
+                "lo_elem": -100,
+                "hi_elem": 100,
+                "sorted": True,
+            },
             {"kind": "scalar", "lo": -100, "hi": 100, "hit_key": True},
         ],
     ),
@@ -74,11 +88,114 @@ PROGRAMS = [
     ),
     (
         "sum_array",
-        [{"kind": "array", "lo_len": 0, "hi_len": 8,
-          "lo_elem": -100, "hi_elem": 100, "sorted": False}],
+        [
+            {
+                "kind": "array",
+                "lo_len": 0,
+                "hi_len": 8,
+                "lo_elem": -100,
+                "hi_elem": 100,
+                "sorted": False,
+            }
+        ],
     ),
     (
         "weekday",
         [{"kind": "scalar", "lo": 0, "hi": 6}],
+    ),
+    (
+        "popcount32",
+        [{"kind": "scalar", "lo": -2147483648, "hi": 2147483647}],
+    ),
+    (
+        "next_pow2_32",
+        [{"kind": "scalar", "lo": 0, "hi": 1000000}],
+    ),
+    (
+        "clz32",
+        [{"kind": "scalar", "lo": -2147483648, "hi": 2147483647}],
+    ),
+    (
+        "ctz32",
+        [{"kind": "scalar", "lo": -2147483648, "hi": 2147483647}],
+    ),
+    (
+        "reverse_bits8",
+        [{"kind": "scalar", "lo": -2147483648, "hi": 2147483647}],
+    ),
+    (
+        "is_digit_c",
+        [{"kind": "scalar", "lo": -5, "hi": 260}],
+    ),
+    (
+        "is_alpha_c",
+        [{"kind": "scalar", "lo": -5, "hi": 200}],
+    ),
+    (
+        "fls32",
+        [{"kind": "scalar", "lo": -2147483648, "hi": 2147483647}],
+    ),
+    (
+        "ffs32",
+        [{"kind": "scalar", "lo": -2147483648, "hi": 2147483647}],
+    ),
+    (
+        "ffs_linear",
+        [{"kind": "scalar", "lo": -2147483648, "hi": 2147483647}],
+    ),
+    (
+        "u8_wrap_add",
+        [
+            {"kind": "scalar", "lo": 0, "hi": 255},
+            {"kind": "scalar", "lo": 0, "hi": 255},
+        ],
+    ),
+    (
+        "u16_mul_wrap",
+        [
+            {"kind": "scalar", "lo": 0, "hi": 46340},
+            {"kind": "scalar", "lo": 0, "hi": 46340},
+        ],
+    ),
+    (
+        "cast_narrow_chain",
+        [{"kind": "scalar", "lo": -2147483648, "hi": 2147483647}],
+    ),
+    (
+        "enum_weekday_next",
+        [{"kind": "scalar", "lo": -5, "hi": 10}],
+    ),
+    (
+        "sum_widen_long",
+        [
+            {"kind": "scalar", "lo": -2147483648, "hi": 2147483647},
+            {"kind": "scalar", "lo": -2147483648, "hi": 2147483647},
+        ],
+    ),
+    (
+        "gcd_rec",
+        [
+            {"kind": "scalar", "lo": 1, "hi": 10000},
+            {"kind": "scalar", "lo": 1, "hi": 10000},
+        ],
+    ),
+    (
+        "fact_rec",
+        [{"kind": "scalar", "lo": 0, "hi": 12}],
+    ),
+    (
+        "const_scale",
+        [{"kind": "scalar", "lo": -700000000, "hi": 700000000}],
+    ),
+    (
+        "mixed_width_promote",
+        [
+            {"kind": "scalar", "lo": -2147483648, "hi": 2147483647},
+            {"kind": "scalar", "lo": -2147483648, "hi": 2147483647},
+        ],
+    ),
+    (
+        "hex_digit_value",
+        [{"kind": "scalar", "lo": -20, "hi": 300}],
     ),
 ]

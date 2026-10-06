@@ -1,0 +1,342 @@
+{
+  "file": "all_types.c",
+  "functions": [
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 25,
+            "line": 1
+          },
+          "value": {
+            "kind": "var",
+            "name": "x"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 7,
+        "line": 1
+      },
+      "name": "f_bool",
+      "params": [
+        {
+          "name": "x",
+          "type": "bool"
+        }
+      ],
+      "ret": "bool"
+    },
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 23,
+            "line": 2
+          },
+          "value": {
+            "kind": "var",
+            "name": "x"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 6,
+        "line": 2
+      },
+      "name": "f_char",
+      "params": [
+        {
+          "name": "x",
+          "type": "char"
+        }
+      ],
+      "ret": "char"
+    },
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 38,
+            "line": 3
+          },
+          "value": {
+            "kind": "var",
+            "name": "x"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 13,
+        "line": 3
+      },
+      "name": "f_schar",
+      "params": [
+        {
+          "name": "x",
+          "type": "schar"
+        }
+      ],
+      "ret": "schar"
+    },
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 42,
+            "line": 4
+          },
+          "value": {
+            "kind": "var",
+            "name": "x"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 15,
+        "line": 4
+      },
+      "name": "f_uchar",
+      "params": [
+        {
+          "name": "x",
+          "type": "uchar"
+        }
+      ],
+      "ret": "uchar"
+    },
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 26,
+            "line": 5
+          },
+          "value": {
+            "kind": "var",
+            "name": "x"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 7,
+        "line": 5
+      },
+      "name": "f_short",
+      "params": [
+        {
+          "name": "x",
+          "type": "short"
+        }
+      ],
+      "ret": "short"
+    },
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 45,
+            "line": 6
+          },
+          "value": {
+            "kind": "var",
+            "name": "x"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 16,
+        "line": 6
+      },
+      "name": "f_ushort",
+      "params": [
+        {
+          "name": "x",
+          "type": "ushort"
+        }
+      ],
+      "ret": "ushort"
+    },
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 20,
+            "line": 7
+          },
+          "value": {
+            "kind": "var",
+            "name": "x"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 7
+      },
+      "name": "f_int",
+      "params": [
+        {
+          "name": "x",
+          "type": "int"
+        }
+      ],
+      "ret": "int"
+    },
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 39,
+            "line": 8
+          },
+          "value": {
+            "kind": "var",
+            "name": "x"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 14,
+        "line": 8
+      },
+      "name": "f_uint",
+      "params": [
+        {
+          "name": "x",
+          "type": "uint"
+        }
+      ],
+      "ret": "uint"
+    },
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 23,
+            "line": 9
+          },
+          "value": {
+            "kind": "var",
+            "name": "x"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 6,
+        "line": 9
+      },
+      "name": "f_long",
+      "params": [
+        {
+          "name": "x",
+          "type": "long"
+        }
+      ],
+      "ret": "long"
+    },
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 42,
+            "line": 10
+          },
+          "value": {
+            "kind": "var",
+            "name": "x"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 15,
+        "line": 10
+      },
+      "name": "f_ulong",
+      "params": [
+        {
+          "name": "x",
+          "type": "ulong"
+        }
+      ],
+      "ret": "ulong"
+    },
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 34,
+            "line": 11
+          },
+          "value": {
+            "kind": "var",
+            "name": "x"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 11,
+        "line": 11
+      },
+      "name": "f_llong",
+      "params": [
+        {
+          "name": "x",
+          "type": "llong"
+        }
+      ],
+      "ret": "llong"
+    },
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 53,
+            "line": 12
+          },
+          "value": {
+            "kind": "var",
+            "name": "x"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 20,
+        "line": 12
+      },
+      "name": "f_ullong",
+      "params": [
+        {
+          "name": "x",
+          "type": "ullong"
+        }
+      ],
+      "ret": "ullong"
+    }
+  ],
+  "schema_version": 3
+}

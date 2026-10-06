@@ -1,0 +1,113 @@
+{
+  "file": "fallthrough.c",
+  "functions": [
+    {
+      "body": [
+        {
+          "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 2
+          },
+          "name": "y",
+          "type": "int"
+        },
+        {
+          "cases": [
+            {
+              "body": [
+                {
+                  "kind": "assign",
+                  "lhs": {
+                    "kind": "var",
+                    "name": "y"
+                  },
+                  "loc": {
+                    "col": 17,
+                    "line": 4
+                  },
+                  "op": "=",
+                  "rhs": {
+                    "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
+                    "value": 10
+                  }
+                }
+              ],
+              "vals": [
+                1
+              ]
+            },
+            {
+              "body": [
+                {
+                  "kind": "assign",
+                  "lhs": {
+                    "kind": "var",
+                    "name": "y"
+                  },
+                  "loc": {
+                    "col": 17,
+                    "line": 5
+                  },
+                  "op": "=",
+                  "rhs": {
+                    "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
+                    "value": 20
+                  }
+                },
+                {
+                  "kind": "break",
+                  "loc": {
+                    "col": 25,
+                    "line": 5
+                  }
+                }
+              ],
+              "vals": [
+                2
+              ]
+            }
+          ],
+          "kind": "switch",
+          "loc": {
+            "col": 5,
+            "line": 3
+          },
+          "scrut": {
+            "kind": "var",
+            "name": "x"
+          }
+        },
+        {
+          "kind": "return",
+          "loc": {
+            "col": 5,
+            "line": 7
+          },
+          "value": {
+            "kind": "var",
+            "name": "y"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 1
+      },
+      "name": "f",
+      "params": [
+        {
+          "name": "x",
+          "type": "int"
+        }
+      ],
+      "ret": "int"
+    }
+  ],
+  "schema_version": 3
+}

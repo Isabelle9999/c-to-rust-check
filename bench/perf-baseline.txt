@@ -1,0 +1,38 @@
+# perf baseline
+# machine: Linux 6.6.114.1-microsoft-standard-WSL2 x86_64 GNU/Linux
+# lean: Lean (version 4.33.1, x86_64-unknown-linux-gnu, commit 819816b2e0a3bf405af45ae5c7af2491d8f5bee6, Release)
+# gcc: gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0
+# generated: 2026-10-04T17:50:15Z
+# program  steps  wall_ms
+max2                        8      199.0
+clamp01                     8      190.4
+abs_i                       8      185.3
+fact                       11      189.6
+gcd                        12      187.4
+min3                       19      187.5
+weekday                    10      185.3
+sum_array                  11      185.1
+bin_search                 26      188.1
+accumulate                 12      189.2
+pow2sum                    17      189.7
+popcount32                 16      185.3
+next_pow2_32               19      189.3
+clz32                      27      188.1
+ctz32                      42      186.2
+reverse_bits8              95      185.8
+is_digit_c                  5      188.0
+is_alpha_c                  5      192.0
+fls32                      27      186.6
+ffs32                      47      186.7
+ffs_linear                169      186.7
+u8_wrap_add                13      186.3
+u16_mul_wrap               13      188.4
+cast_narrow_chain          13      185.9
+enum_weekday_next    n/a (<unknown>:7:5: TypeError TypeError.UnknownEnum "Weekday")      186.6
+sum_widen_long             13      185.3
+gcd_rec                    17      186.9
+fact_rec                    8      184.9
+const_scale                 7      185.9
+mixed_width_promote         9      187.2
+hex_digit_value            18      187.7
+TOTAL                       -     5816.4
