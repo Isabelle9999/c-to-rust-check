@@ -1,8 +1,8 @@
 /* core | fls32 | int fls32(int x) */
-/* adapted from NetBSD sys/sys/bitops.h, fls32() (2-clause BSD, The NetBSD
-   Foundation, commit 37caa6a62450429dc22bdf5fd7bc7c998c6db339); unsigned-int
-   binary-search shift-left method, unchanged except for the int signature
-   boundary. */
+/* adapted; see THIRD_PARTY_NOTICES. an unsigned-int binary-search,
+   shift-left method for finding the last set bit; unchanged
+   except for widening the original unsigned-int signature to int
+   at the function boundary. */
 int fls32(int x) {
     unsigned int v;
     int r;

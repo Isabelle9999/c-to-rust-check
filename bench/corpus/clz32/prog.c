@@ -1,9 +1,9 @@
 /* core | clz32 | int clz32(int x) */
-/* adapted from Bit Twiddling Hacks (Sean Eron Anderson, Stanford, public
-   domain), "Find the log base 2 of an integer" binary-search method,
-   inverted to count leading zeros; rewritten with if-statements in place of
-   the page's branchless array-indexed form, since this fragment has no
-   array literals. */
+/* adapted; see THIRD_PARTY_NOTICES. the original binary-search
+   method for finding the integer log base two is inverted here to
+   count leading zeros instead; rewritten with if-statements in
+   place of a branchless, array-indexed form, since this fragment
+   has no array literals. */
 int clz32(int x) {
     unsigned int v;
     int n;

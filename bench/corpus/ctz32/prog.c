@@ -1,8 +1,8 @@
 /* core | ctz32 | int ctz32(int x) */
-/* adapted from Bit Twiddling Hacks (Sean Eron Anderson, Stanford, public
-   domain), "Count the consecutive zero bits (trailing) on the right"
-   binary-search method; rewritten with if-statements in place of the
-   page's branchless array-indexed form. */
+/* adapted; see THIRD_PARTY_NOTICES. the original binary-search
+   method for counting trailing zero bits; rewritten with
+   if-statements in place of a branchless, array-indexed form,
+   since this fragment has no array literals. */
 int ctz32(int x) {
     unsigned int v;
     int c;

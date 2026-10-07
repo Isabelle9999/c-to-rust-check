@@ -1,8 +1,8 @@
 /* core | reverse_bits8 | int reverse_bits8(int x) */
-/* adapted from Bit Twiddling Hacks (Sean Eron Anderson, Stanford, public
-   domain), "Reverse bits the obvious way": narrowed from the page's
-   variable-width version to a fixed 8-iteration loop over a single byte
-   extracted via cast. */
+/* adapted; see THIRD_PARTY_NOTICES. reverses bits by shifting one
+   bit at a time; narrowed from a variable-width version to a fixed
+   8-iteration loop over a single byte extracted via cast.
+   */
 int reverse_bits8(int x) {
     unsigned char v;
     unsigned char r;

@@ -260,7 +260,7 @@ inductive Trap where
   | unrepresentableLiteral (v : Int) (radix : LitRadix) (suffix : String)
   deriving Repr, BEq
 
--- continuation frames (Clight-style)
+-- continuation frames
 -- loop carries the location where the while was entered (for loop-retest trap reporting)
 inductive Cont where
   | stop
