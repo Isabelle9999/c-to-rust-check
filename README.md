@@ -1,3 +1,31 @@
 # lean-c-semantics
 
-An executable, proved-sound C-subset interpreter in Lean 4.
+An executable, proved-sound semantics of C in Lean 4, built as a trusted
+reference for C to Rust migration.
+
+Moving C code to Rust is now funded and backed by government policy, and
+automatic translators exist, but a translation is still judged by its tests.
+Test-based evidence is bounded by test coverage, and tests cannot score inputs
+whose behavior is undefined in C, because such inputs have no correct expected
+output. This project supplies the missing reference.
+
+- **Run.** Executes C and matches gcc and clang on every defined input in its
+  test corpus, checked on every change.
+- **Trap.** Stops on division by zero, invalid shifts, out-of-bounds array
+  access, and reads of uninitialized variables, with a source location. Signed
+  overflow wraps and is listed as a deviation in `docs/semantics.md`; a
+  detection mode that reports it and other undefined behavior is planned.
+- **Prove.** The executable step function is proved equivalent to a
+  relational small-step semantics, and deterministic, so the code that runs in
+  tests is the object the theorems are about. The surface-to-core elaborator
+  is validated by differential testing, not proved.
+
+Where it is going: checking Rust translations against the C original beyond
+their tests, labeling undefined behavior in migration test suites
+automatically, and proving that safe Rust translations, once modeled in Lean,
+refine the original C. See `docs/adr/0001-direction.md`.
+
+Current coverage: all 12 integer types (x86-64 LP64), C11 promotions and
+conversions, control flow, arrays, function calls and recursion, enums, casts,
+typedefs, a static type checker, and the `crun` CLI. Pointers, structs, and the
+memory model are next.
