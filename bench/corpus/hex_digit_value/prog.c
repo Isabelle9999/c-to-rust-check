@@ -1,8 +1,8 @@
 /* core | hex_digit_value | int hex_digit_value(int c) */
-/* hand-written: hex-digit-to-value decoding, logically the same table as
-   musl's src/internal/intscan.c digit-value table, rewritten as range
-   comparisons since this fragment allows no static array literals (and no
-   globals) to hold a lookup table. */
+/* hand-written: hex-digit-to-value decoding, rewritten as range
+   comparisons since this fragment allows no static array literals
+   (and no globals) to hold a lookup table.
+   */
 int hex_digit_value(int c) {
     unsigned char uc;
     int v;

@@ -1,8 +1,8 @@
 /* core | ffs32 | int ffs32(int x) */
-/* adapted from NetBSD sys/sys/bitops.h, ffs32() (2-clause BSD, The NetBSD
-   Foundation, commit 37caa6a62450429dc22bdf5fd7bc7c998c6db339); unsigned-int
-   binary-search shift-right method, unchanged except for the int signature
-   boundary. */
+/* adapted; see THIRD_PARTY_NOTICES. an unsigned-int binary-search,
+   shift-right method for finding the first set bit; unchanged
+   except for widening the original unsigned-int signature to int
+   at the function boundary. */
 int ffs32(int x) {
     unsigned int v;
     int r;

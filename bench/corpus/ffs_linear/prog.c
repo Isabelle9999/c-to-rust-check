@@ -1,10 +1,10 @@
 /* core | ffs_linear | int ffs_linear(int x) */
-/* adapted from NetBSD common/lib/libc/string/ffs.c, revision 1.1 (2005-12-20,
-   commit 9382df1cc06626da662b871712677558c35959a7), the original
-   linear-scan ffs() before the 2011 switch to the binary-search ffs32
-   (BSD-3-Clause, The Regents of the University of California); `mask >>= 1`
-   rewritten as an explicit assignment since this fragment's compound
-   assignment set is limited to +=, -=, *=, /=, %=. */
+/* adapted; see THIRD_PARTY_NOTICES. the original linear-scan
+   find-first-set-bit method, predating a later binary-search
+   version (see ffs32); `mask >>= 1` rewritten as an explicit
+   assignment since this fragment's compound-assignment set is
+   limited to +=, -=, *=, /=, %=.
+   */
 int ffs_linear(int x) {
     int mask;
     int bit;

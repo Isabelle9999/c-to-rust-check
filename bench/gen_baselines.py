@@ -31,8 +31,8 @@ bench/baseline/<name>.ub.txt holds UB cases (input TAB check-name).
 bench/baseline/<name>.resource.txt holds RESOURCE cases (input TAB reason).
 bench/baseline/oracle-env.json records compiler versions and exact flags.
 
-Methodology: Cedar (AWS) committed differential-test corpora and Csmith
-(Yang et al., PLDI 2011) seeded randomized differential testing.
+Methodology: a committed differential-test corpus, plus seeded randomized
+differential testing of program inputs.
 """
 
 from __future__ import annotations

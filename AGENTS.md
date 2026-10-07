@@ -4,9 +4,23 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-An **executable, proved-sound C-subset interpreter in Lean 4** (`lean-c-semantics`). Preprocessed C source is parsed to a JSON AST (pycparser front-end), deserialized into Lean inductives, validated, ELABORATED from a broad procedural surface (for/do-while, compound assignment, ++/--, ?:, comma, switch, side-effectful expressions) down to a Clight-discipline core (expressions pure, side effects in statements), then executed by a fuel-bounded runner over an executable step function `step?` that is proved equivalent (`step_iff`) to a relational small-step semantics `Step`. The core is verified; the elaborator is validated end-to-end by differential testing against gcc-native execution of the ORIGINAL programs, in the style of Cedar's Lean-model DRT and KCC's gcc-suite validation.
+`lean-c-semantics` is an executable, proved-sound semantics of C in Lean 4,
+built as a trusted reference for C to Rust migration. Its purpose: run C as
+the oracle a Rust translation is checked against, label undefined behavior
+with a location and C11 Annex J.2 entry, and be the C side of proofs that a
+safe Rust translation, once modeled in Lean, refines the original. Most of
+this is not built yet; README.md lists what exists today. Direction:
+`docs/adr/0001-direction.md`.
 
-Each task prompt is self-contained and states the design decisions it relies on. Planning documents are not inputs for code changes; do not read or edit them.
+Pipeline: preprocessed C is parsed to a JSON AST by `frontend/c_to_json.py`
+(pycparser), deserialized into Lean, type-checked, validated, elaborated from
+the surface language to a core where expressions are pure and side effects
+happen only in statements, and run by a fuel-bounded runner over an
+executable step function `step?` proved equivalent (`step_iff`) to a
+relational small-step semantics `Step`. The core is proved; the elaborator is
+validated end to end by differential testing against gcc and clang.
+
+Each task prompt is self-contained. Do not read or create planning documents.
 
 ## Repository layout
 CSemantics/       <- Lean source (AST, semantics, runner, validation)
@@ -20,7 +34,7 @@ VERSIONS.md       <- pinned lean-toolchain, gcc + flags, python, pycparser
 
 ```bash
 lake build                                          # build all Lean
-lake exe diff -- bench/corpus                       # differential suite vs gcc oracle
+lake exe lean_diff <golden.json> <baseline.txt> <name> <fuel>  # one program vs its committed baseline
 python frontend/c_to_json.py <file.c>               # parse one file to JSON
 bash oracle/run_native.sh gcc "" <bench_dir>        # plain-gcc run for one benchmark
 bash oracle/run_native.sh clang "" <bench_dir>      # plain-clang run
@@ -44,7 +58,7 @@ Layers:
 
 - **Front-end.** `frontend/c_to_json.py` (pycparser) emits JSON for the full v1 surface; Lean `fromJson?` deserializes to `CProgram`. Rejections happen here or in `validate`, never at runtime.
 - **Elaborator.** Surface-to-core lowering in Lean: desugaring plus temporary introduction with fixed left-to-right order. Output satisfies `coreNF`; validated end-to-end by the differential harness (gcc runs originals, Lean runs elaborated).
-- **Semantics.** Relational `Step` over `Config`; executable `step?`; `step_iff` proved per transition family; determinism and terminal theorems. Expressions are evaluated by a pure total `evalExpr` (licensed by the Clight fragment rule).
+- **Semantics.** Relational `Step` over `Config`; executable `step?`; `step_iff` proved per transition family; determinism and terminal theorems. Expressions are evaluated by a pure total `evalExpr` (licensed by the core's pure-expressions, side-effects-in-statements rule).
 - **Runner.** Fuel iterator over `step?` with four-way result: done / trapped / invalid / outOfFuel. Fuel exhaustion is never a semantic state.
 - **Validation.** Differential harnesses compare the Lean runner and the elaborated programs against the multi-oracle baselines (gcc, clang, sanitizers).
 
@@ -61,7 +75,9 @@ semantics changes require a differential run on affected corpus functions before
 bench/corpus files are evidence. never modify a benchmark to make a test pass; fix the semantics or record the divergence for discussion.
 deviations from ISO C (signed-overflow wrap, OOB trap) live in the deviation table in docs/semantics.md. adding a deviation updates that table in the same PR.
 new C constructs are documented in docs/semantics.md in the same PR.
-gcc torture tests are fetched by pinned script, never vendored (GPL).
+a change to a public interface or to the semantics gets an ADR in docs/adr/.
+gcc torture tests, when added, are fetched by a pinned script, never vendored (GPL).
+public text names no companies, organizations, other projects, papers, or people. allowed: tools, dependencies, and data the repo runs or downloads; the c standard and the x86-64 system v abi; license notices in THIRD_PARTY_NOTICES.
 
 ## behavior
 do not guess silently. state assumptions before acting.
@@ -93,5 +109,5 @@ identify local conventions before introducing new patterns.
 before defining anything new, search for an existing equivalent and show the raw search output.
 name the existing artifact in this repo whose shape you are mirroring.
 if nothing in the repo resembles your new definition, treat that as a design defect until proved otherwise.
-precedence for design decisions: this repo first, then established libraries (Lean core, Std, Mathlib, pycparser), then papers cited by name in the task prompt. never lift a shape from a paper into this codebase without checking how this codebase already expresses it.
+precedence for design decisions: this repo first, then Lean and pycparser, then design precedent cited by name in the task prompt. never lift a shape from an external source into this codebase without checking how this codebase already expresses it.
 if context is missing, say so.

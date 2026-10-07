@@ -2,7 +2,7 @@
 
 This directory provides a native oracle for differential testing of the Lean C semantics.  Given a corpus program and an input tuple, the oracle compiles the program with five build variants and classifies each input as DEFINED, UB, RESOURCE, or DISAGREE.  The Lean evaluator is correct when its output matches the oracle's output byte-for-byte on every DEFINED input.
 
-This methodology follows differential-testing practice established by Cedar (Amazon Web Services formal-methods team), KCC (Ellison & Roşu 2012, "An Executable Formal Semantics of C with Applications"), and Csmith (Yang et al. 2011, "Finding and Understanding Bugs in C Compilers").  Runtime sanitizers detect undefined behavior on concrete inputs following standard practice for differential C testing.
+This methodology follows established differential-testing practice for C implementations: compile each program under multiple compilers and sanitizer configurations, and treat agreement across all of them as the ground truth.  Runtime sanitizers detect undefined behavior on concrete inputs following standard practice for differential C testing.
 
 ---
 
@@ -159,11 +159,3 @@ $ printf '3 5\n' | bash oracle/run_native.sh clang \
 The oracle prints exactly one line: the decimal representation of the return value followed by a newline (`\n`).  No leading zeros, no extra whitespace, no trailing characters.
 
 The Lean evaluator must produce output that is **byte-for-byte identical** to the oracle's output on every DEFINED input.  Any difference in whitespace, sign representation, or newline convention is a failure.
-
----
-
-## References
-
-- Ellison, C. and Roşu, G. (2012). "An Executable Formal Semantics of C with Applications." *POPL 2012*.
-- Yang, X., Chen, Y., Eide, E., and Regehr, J. (2011). "Finding and Understanding Bugs in C Compilers." *PLDI 2011*.
-- Amazon Web Services. Cedar formal verification: differential testing of the Cedar policy evaluator against its Lean specification.

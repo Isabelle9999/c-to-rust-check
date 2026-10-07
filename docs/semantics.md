@@ -3,13 +3,14 @@
 This document describes the formal small-step semantics implemented in
 `CSemantics/Step.lean`, how the fuel-bounded runner maps those steps to
 observable outcomes, the integer-arithmetic deviations from ISO C, and how
-to run the differential correctness gate.
+to run the differential correctness gate. It is the reference semantics
+described in `docs/adr/0001-direction.md`.
 
 ---
 
 ## 1. Core form
 
-The interpreter operates on a strict subset of C called **core form**.
+The semantics operates on a strict subset of C called **core form**.
 A program is in core form when:
 
 - **Expressions** are `intlit`, `var`, `binop`, `unop`, `index`, and `cast`
@@ -48,15 +49,15 @@ Design rationale: keeping the executable fragment small (no compound
 operators, no pointer arithmetic, calls only in statement position) makes it
 possible to state and machine-check the full step-iff theorem relating the
 executable `step?` function to the relational `Step` inductive without
-resorting to sorry.  The approach follows the style of CompCert C (Leroy et
-al.), which similarly isolates a core expression language and proves a
-correctness theorem for it before extending the surface.
+resorting to sorry.  This mirrors a staged-verification strategy: isolate a
+core expression language, prove a correctness theorem for it, then extend
+the surface.
 
 ---
 
 ## 2. Continuation design
 
-The interpreter state is a `Config`:
+The machine state is a `Config`:
 
 ```
 structure Config where
@@ -93,8 +94,8 @@ loop-retest (zero):    seq [] (loop c b k')     →  cont k'
 `loop`. The `unwindToLoop_spec` theorem proves that a `some` result
 always corresponds to an `EnclosedBy` witness.
 
-This is a standard continuation-passing style following the Kseq/Kloop
-continuation design from Clight (CompCert, Leroy et al.).
+This is a standard continuation-passing style: one frame kind holds a
+pending statement sequence, another holds a loop's retest point.
 
 ---
 
@@ -137,9 +138,9 @@ callee returns void (`ret .none`) but the frame expects a value
 leaving the destination unbound.  **Recursion** is bounded only by the fuel
 counter; no separate depth limit exists.
 
-This follows Clight's **Kcall continuation** (CompCert, Leroy et al.),
-which records the caller's continuation and local state in a frame on a call
-stack and propagates results back on return.
+A call pushes a frame recording the caller's continuation and local state
+onto the call stack; return pops it, propagates results, and resumes the
+caller.
 
 ---
 
@@ -213,7 +214,7 @@ radix suffix)` at evaluation and `TypeError.Unrepresentable` at type-check
 
 The following behaviors are **defined** in this semantics but are
 **undefined behavior** in ISO C.  Code that relies on the C-UB column is
-not portable; the Lean column states what this interpreter does.
+not portable; the Lean column states what this semantics does.
 
 | Scenario | ISO C | This semantics |
 |---|---|---|
@@ -242,9 +243,9 @@ two's-complement truncation gcc and clang use, via the same `mkVal`/`convert`
 wrap — so a narrowing cast's result matches the native oracle byte-for-byte
 without itself being a deviation.
 
-The divergence from ISO C is intentional and follows the same philosophy as
-CompCert: prefer a precise, testable specification over undefined behavior
-that silently produces surprising values.  The deviations are tested by the
+The divergence from ISO C is intentional: prefer a precise, testable
+specification over undefined behavior that silently produces surprising
+values.  The deviations are tested by the
 trap-path suite (`runTrapTests` in `tests/GoldenTests.lean`), which asserts
 exact trap constructors for division-by-zero, `INT_MIN/-1`, and
 modulo-by-zero inputs.
@@ -323,6 +324,17 @@ without errors.
 3. Add a `runOne "name" "fn" [args]` call in `runStuckFreedomTests` in
    `tests/GoldenTests.lean`.
 4. Run `lake test` to confirm it passes.
+
+### Outcome classes
+
+The oracle classifies every input as DEFINED, UB, RESOURCE, or DISAGREE (see
+`bench/README.md`). UB inputs are never compared as values: in C they have no
+correct expected output, which is also why test-based evaluation of
+translations cannot score them. Here the classification is automatic.
+Sanitizers do not detect every kind of undefined behavior, so DEFINED means no
+sanitizer reported any, not that none exists; the planned detection mode
+narrows that gap. On DEFINED inputs this semantics must match both gcc and
+clang.
 
 ---
 

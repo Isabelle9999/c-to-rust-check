@@ -1,8 +1,8 @@
 /* core | popcount32 | int popcount32(int x) */
-/* adapted from Bit Twiddling Hacks (Sean Eron Anderson, Stanford, public
-   domain), "Counting bits set, Brian Kernighan's way": the source for-loop
-   is rewritten as a while loop (this fragment has no for), and the
-   unsigned-int parameter is widened to int at the signature boundary and
+/* adapted; see THIRD_PARTY_NOTICES. a clear-lowest-set-bit loop for
+   counting set bits; the source for-loop is rewritten as a while
+   loop since this fragment has no for, and the unsigned-int
+   parameter is widened to int at the signature boundary and
    narrowed back internally via cast. */
 int popcount32(int x) {
     unsigned int v;
