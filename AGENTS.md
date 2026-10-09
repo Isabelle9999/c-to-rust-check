@@ -77,7 +77,7 @@ deviations from ISO C (signed-overflow wrap, OOB trap) live in the deviation tab
 new C constructs are documented in docs/semantics.md in the same PR.
 a change to a public interface or to the semantics gets an ADR in docs/adr/.
 gcc torture tests, when added, are fetched by a pinned script, never vendored (GPL).
-public text names no companies, organizations, other projects, papers, or people. allowed: tools, dependencies, and data the repo runs or downloads; the c standard and the x86-64 system v abi; license notices in THIRD_PARTY_NOTICES.
+public text names no companies, organizations, other projects, papers, or people. allowed: tools, dependencies, and data the repo runs or downloads; the C standard (ISO/IEC 9899 and ISO/IEC TS 6010) and the x86-64 System V ABI; license notices in THIRD_PARTY_NOTICES.
 
 ## behavior
 do not guess silently. state assumptions before acting.
