@@ -370,6 +370,21 @@ No `sorryAx` appears anywhere in the build.
 | `mkVal_id_of_inRange` | `Runtime.lean` | `[propext, Quot.sound]` |
 | `convert_idem` | `Runtime.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `convert_id_of_inRange` | `Runtime.lean` | `[propext, Quot.sound]` |
+| `decode_encode` | `Memory.lean` | `[propext, Quot.sound]` |
+| `wf_empty` | `Memory.lean` | `[propext, Quot.sound]` |
+| `alloc_wf` | `Memory.lean` | `[propext, Quot.sound]` |
+| `free_wf` | `Memory.lean` | `[propext]` |
+| `setReadOnly_wf` | `Memory.lean` | `[propext]` |
+| `store_wf` | `Memory.lean` | `[propext, Quot.sound]` |
+| `storeBytes_wf` | `Memory.lean` | `[propext, Quot.sound]` |
+| `load_store_same` | `Memory.lean` | `[propext, Quot.sound]` |
+| `load_store_other` | `Memory.lean` | `[propext, Quot.sound]` |
+| `loadBytes_storeBytes_same` | `Memory.lean` | `[propext, Quot.sound]` |
+| `loadBytes_storeBytes_other` | `Memory.lean` | `[propext, Quot.sound]` |
+| `load_alloc_unchanged` | `Memory.lean` | `[propext, Quot.sound]` |
+| `load_alloc_same` | `Memory.lean` | `[propext, Classical.choice, Quot.sound]` |
+| `load_free` | `Memory.lean` | `[propext]` |
+| `load_free_other` | `Memory.lean` | `[propext, Quot.sound]` |
 
 `Classical.choice` appears in soundness, completeness, and stability proofs
 because `cases` on inductive types under dependent pattern matching uses it
