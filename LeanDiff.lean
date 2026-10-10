@@ -64,10 +64,10 @@ def main (args : List String) : IO Unit := do
   let raw  ← IO.FS.readFile goldenPath
   let json ← IO.ofExcept (Lean.Json.parse raw)
   let prog ← IO.ofExcept (Lean.fromJson? json : Except String CProgram)
-  -- validate, elaborate, validate
-  let _   ← IO.ofExcept (validate prog  |>.mapError (fun e => s!"validate: {repr e}"))
-  let elaborated := elabProg prog
-  let vp  ← IO.ofExcept (validate elaborated  |>.mapError (fun e => s!"validate-elab: {repr e}"))
+  -- validate (surface) → type-check → elaborate → validate (elaborated) →
+  -- check conversions: CSemantics/Run.lean's fullPipeline, shared with
+  -- Crun.lean and tests/GoldenTests.lean
+  let vp ← IO.ofExcept (fullPipeline prog |>.mapError (fun e => s!"fullPipeline: {repr e}"))
   -- target function: look up by name
   let entry ← match vp.prog.functions.find? (·.name == fnName) with
     | some f => pure f

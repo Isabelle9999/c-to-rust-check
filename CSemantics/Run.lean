@@ -1,5 +1,6 @@
 import CSemantics.Step
 import CSemantics.Validate
+import CSemantics.Elab
 
 -- four-outcome result; outOfFuel and stuck are distinct from semantic outcomes
 inductive RunResult where
@@ -152,3 +153,88 @@ def renderResult (r : RunResult) : String :=
 
 /-- info: 'run_stuck_stable' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms run_stuck_stable
+
+-- whole-program static type-check: calls Types.typeOf on every expression
+-- position, mirroring Validate.lean's checkStmt traversal (curLoc threaded
+-- through codeLoc nodes) but reporting a located TypeError. Types.lean's
+-- typeOf itself carries no location, so the location is tracked here, in
+-- the pipeline glue, rather than in CSemantics/Types.lean. enumConsts/
+-- enumTypes mirror Validate.lean's validate: enumerator member names vs.
+-- enum tag names.
+private def typeCheckExpr (ctx : TyCtx) (enumConsts enumTypes : List String)
+    (curLoc : Option Loc) (e : CExpr) : Except (Option Loc × TypeError) Unit :=
+  match typeOf ctx enumConsts enumTypes e with
+  | .ok _    => .ok ()
+  | .error t => .error (curLoc, t)
+
+private def typeCheckStmt (ctx : TyCtx) (enumConsts enumTypes : List String)
+    (curLoc : Option Loc) : CStmt → Except (Option Loc × TypeError) Unit
+  | .decl _ _ init  => init.elim (.ok ()) (typeCheckExpr ctx enumConsts enumTypes curLoc)
+  | .assign _ l r   =>
+      typeCheckExpr ctx enumConsts enumTypes curLoc l *>
+      typeCheckExpr ctx enumConsts enumTypes curLoc r
+  | .ite e thn els  =>
+      typeCheckExpr ctx enumConsts enumTypes curLoc e *>
+      thn.attach.forM (fun ⟨s, _⟩ => typeCheckStmt ctx enumConsts enumTypes curLoc s) *>
+      (match els with
+       | .none    => .ok ()
+       | .some ls => ls.attach.forM (fun ⟨s, _⟩ => typeCheckStmt ctx enumConsts enumTypes curLoc s))
+  | .whl e body     =>
+      typeCheckExpr ctx enumConsts enumTypes curLoc e *>
+      body.attach.forM (fun ⟨s, _⟩ => typeCheckStmt ctx enumConsts enumTypes curLoc s)
+  | .dowhile e body =>
+      typeCheckExpr ctx enumConsts enumTypes curLoc e *>
+      body.attach.forM (fun ⟨s, _⟩ => typeCheckStmt ctx enumConsts enumTypes curLoc s)
+  | .for_ ini cond step body =>
+      (match ini with | .none => .ok () | .some s => typeCheckStmt ctx enumConsts enumTypes curLoc s) *>
+      cond.elim (.ok ()) (typeCheckExpr ctx enumConsts enumTypes curLoc) *>
+      (match step with | .none => .ok () | .some s => typeCheckStmt ctx enumConsts enumTypes curLoc s) *>
+      body.attach.forM (fun ⟨s, _⟩ => typeCheckStmt ctx enumConsts enumTypes curLoc s)
+  | .switch e cases =>
+      typeCheckExpr ctx enumConsts enumTypes curLoc e *>
+      cases.attach.forM (fun ⟨c, _⟩ => match c with
+        | .mk _ body => body.attach.forM (fun ⟨s, _⟩ => typeCheckStmt ctx enumConsts enumTypes curLoc s))
+  | .brk            => .ok ()
+  | .ret v          => v.elim (.ok ()) (typeCheckExpr ctx enumConsts enumTypes curLoc)
+  | .exprstmt e     => typeCheckExpr ctx enumConsts enumTypes curLoc e
+  | .codeLoc l s    => typeCheckStmt ctx enumConsts enumTypes (some l) s
+termination_by s => sizeOf s
+decreasing_by
+  all_goals first
+    | (have h1 := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›
+       have h2 := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CCase)›
+       simp at h1 h2 ⊢; omega)
+    | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›; simp at h ⊢; omega)
+    | (simp_wf; omega)
+
+private def typeCheckProg (prog : CProgram) (enumConsts enumTypes : List String) :
+    Except (Option Loc × TypeError) Unit :=
+  prog.functions.forM fun f =>
+    let scope := f.params.map (fun p => (p.name, p.ty)) ++ f.body.flatMap declaredTypes
+    let ctx : TyCtx := { vars := scope, funcs := prog.functions.map (fun g => (g.name, g)) }
+    f.body.forM (typeCheckStmt ctx enumConsts enumTypes f.loc)
+
+-- one stage of the pipeline below failed; each variant carries exactly what
+-- that stage's own Except carries, so a caller can report it the same way
+-- it always has (location + repr).
+inductive PipelineError where
+  | validation (e : Located ValidationError)
+  | typeError  (loc : Option Loc) (e : TypeError)
+  deriving Repr
+
+-- the full sequence crun runs on a freshly-parsed program: validate the
+-- surface form, type-check it, elaborate to core form, validate the
+-- elaborated form, then check that the elaborator inserted a conversion
+-- wherever one was needed (CSemantics/Validate.lean's checkConversions).
+-- Shared by Crun.lean, LeanDiff.lean, and any test needing the same
+-- sequence, so the three can't drift from each other — see
+-- docs/adr/0003-implicit-conversions.md.
+def fullPipeline (prog : CProgram) : Except PipelineError ValidatedProgram := do
+  let _ ← (validate prog).mapError .validation
+  let enumConsts := prog.enums.flatMap (fun e => e.members.map (·.1))
+  let enumTypes  := prog.enums.map (·.name)
+  let _ ← (typeCheckProg prog enumConsts enumTypes).mapError (fun (loc, e) => .typeError loc e)
+  let elaborated := elabProg prog
+  let vp ← (validate elaborated).mapError .validation
+  let _ ← (checkConversions vp.funs enumConsts enumTypes elaborated).mapError .validation
+  return vp

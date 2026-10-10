@@ -45,6 +45,46 @@ and rewrites `for_`, `dowhile`, and `switch` to `whl`/`ite`/`brk` chains.
 including any `brk` not enclosed by a `whl` body (`BreakOutsideLoop`
 error).
 
+The elaborator also makes every implicit conversion explicit at the four
+points C11 performs one: assignment (6.5.16.1), initialization (6.7.9p11),
+argument passing (6.5.2.2p7), and return (6.8.6.4p3), and types the `?:` and
+`switch` temporaries it introduces by C11's own rules rather than a fixed
+guess — see `docs/adr/0003-implicit-conversions.md` for the design record.
+At each of the four sites, it compares the source expression's static type
+(`CSemantics/Types.lean`'s `typeOf`) against the destination's — the
+assignment target's or array element's own type, the declared type of a
+`decl`'s initializer, the callee's parameter type, or the enclosing
+function's return type — and wraps the source in `.cast destTy e` whenever
+they differ.  Compound assignment and `incdec` need no separate handling:
+both already desugar to a plain assignment (`x = x op e`), so the general
+assignment rule casts their write-back to `x`'s own type.  The `?:`
+temporary is typed with the usual arithmetic conversion of its two arms'
+own types (6.5.15p5, matching `typeOf`'s `.ternary` rule exactly) rather
+than a fixed `int`, so a `long long`-ranged chosen arm reaches its
+destination unnarrowed; the `switch` scrutinee's temporary is typed with
+the controlling expression's own promoted type (6.8.4.2p5), and each case
+constant converts to that same type in the comparison chain, rather than
+both narrowing to a fixed `int`.  A call whose return type doesn't match
+the destination can't be cast in place — `.cast` wrapping a bare call
+would violate core form, since a call may only occupy a full statement
+position — so `T v = f(args);` or `v = f(args);` with a mismatched `f` is
+rewritten into a same-typed temporary holding the call's result, followed
+by a cast assignment into `v`.  `CSemantics/Validate.lean`'s
+`checkConversions` checks the result on an already-elaborated program: it
+recomputes the same static-type comparison at each of the four sites (plus
+each call argument) and raises `ValidationError.ConversionMismatch` naming
+the site and both types if the elaborator omitted a needed cast, so an
+elaborator bug is rejected rather than silently computing with a
+mismatched type.  This is a separate pass from `validate` itself, run only
+after elaboration (mirroring `typeCheckProg`, which is likewise run on the
+surface program and not inside `validate`) — `validate` alone still accepts
+the pre-elaboration surface program, where a legal implicit conversion has
+not yet been made explicit and so is not yet type-exact.  `CSemantics/
+Run.lean`'s `fullPipeline` runs the whole sequence — validate the surface
+program, type-check it, elaborate, validate the elaborated program,
+check conversions — once, shared by `Crun.lean`, `LeanDiff.lean`, and
+`tests/GoldenTests.lean`.
+
 Design rationale: keeping the executable fragment small (no compound
 operators, no pointer arithmetic, calls only in statement position) makes it
 possible to state and machine-check the full step-iff theorem relating the
@@ -185,10 +225,14 @@ arithmetic; `x86_64` (System V LP64: `char`/`short`/`int`/`long`/`long long`
 `Target` instantiated today, and is hardwired into `mkVal`, `evalExpr`, and
 `typeOf`.  `mkValFor t ty v` reduces `v` modulo `ty.modulus t` (`2^width`)
 and re-centers it into `[minVal, maxVal]` when `ty.signed`; `mkVal := mkValFor
-x86_64`.  `convert t dst v := mkValFor t dst v.toIntVal` is the C11 §6.3.1.3
-conversion — for every destination type, in-range or out, signed or
-unsigned.  `mkVal_inRange`/`mkVal_idem`/`convert_x86_inRange`/`convert_idem`
-(§7) prove this wrapping is always in range and idempotent.
+x86_64`.  `convert t dst v := mkValFor t dst (convertSrc dst v)` is the C11
+§6.3.1.3 conversion — for every destination type, in-range or out, signed or
+unsigned.  `convertSrc` is the identity (`v.toIntVal`) for every rank except
+`bool_`: converting to `_Bool` compares the source with zero (C11 §6.3.1.2)
+rather than reducing its bit pattern modulo 2, so e.g. `2`, `256`, and
+`4294967296` all convert to `1`, not `0`.  `mkVal_inRange`/`mkVal_idem`/
+`convert_x86_inRange`/`convert_idem`/`convert_bool` (§7) prove this wrapping
+is always in range, idempotent, and (for `_Bool`) the zero-compare rule.
 
 `promoteType`/`promote` (C11 §6.3.1.1): any rank below `int_` (`bool_`,
 `char_`, `plainChar_`, `short_`) promotes unconditionally to signed `int`,
@@ -263,8 +307,9 @@ function over the **surface** grammar (it accepts `assign`, `incdec`,
 `CType` to the signed-`int` `IntType` when `tag` is in `enumTypes` (C11
 6.4.4.3 / 6.7.2.2), and `.enumConst` looks `name` up in `enumConsts`.
 `typeOf` is a pure function; it does not itself walk a whole `CProgram` or
-`CFunc` body — `Crun.lean`'s `typeCheckProg` does that, calling `typeOf` at
-every expression position in every statement (`docs/cli.md`).
+`CFunc` body — `CSemantics/Run.lean`'s `typeCheckProg` does that (run as
+part of `fullPipeline`, §1), calling `typeOf` at every expression position
+in every statement (`docs/cli.md`).
 
 Constraint list (`TypeError`, each the exact condition `typeOf` reports it
 under):
@@ -370,6 +415,7 @@ No `sorryAx` appears anywhere in the build.
 | `mkVal_id_of_inRange` | `Runtime.lean` | `[propext, Quot.sound]` |
 | `convert_idem` | `Runtime.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `convert_id_of_inRange` | `Runtime.lean` | `[propext, Quot.sound]` |
+| `convert_bool` | `Runtime.lean` | `[propext, Quot.sound]` |
 | `decode_encode` | `Memory.lean` | `[propext, Quot.sound]` |
 | `wf_empty` | `Memory.lean` | `[propext, Quot.sound]` |
 | `alloc_wf` | `Memory.lean` | `[propext, Quot.sound]` |

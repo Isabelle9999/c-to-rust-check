@@ -298,6 +298,138 @@ private def runCompilerPair (tag tmpFile : String)
       throw (IO.userError s!"{tag}: {compilerName}: {failCnt} failures")
   IO.println s!"{tag}: {expList.length} passed, 0 failed (skipped {trapCnt} traps) [gcc, clang]"
 
+-- Compile cSrc with gcc (-Wall -Wextra -Werror -O0 plus gccExtraFlag, e.g.
+-- "-Wno-error=bool-operation", to relax exactly the one warning the test's
+-- own construct trips unconditionally) and with clang (the same flags,
+-- unmodified — clang has no equivalent warning), run each binary on every
+-- input in sequence (argv, one per line of stdout), and compare every line
+-- against `runProgram vp fn [x] ...`. Shared by runBoolIncDecDiffTest and
+-- runMixedSignTernaryDiffTest, which differ only in the program, its
+-- source, the inputs, and which warning needs relaxing.
+private def runProgramDiffTest (tag : String) (vp : ValidatedProgram) (fn : String)
+    (cSrc : String) (inputs : List Int) (gccExtraFlag : String) : IO Unit := do
+  let tmpDir := s!"/tmp/lean_{fn}_diff"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
+  IO.FS.writeFile s!"{tmpDir}/t.c" cSrc
+  let argStrs : Array String := (inputs.map toString).toArray
+  let compilers : List (String × String × Array String) := [
+    ("/usr/bin/gcc", "gcc", #["-std=c11", "-Wall", "-Wextra", "-Werror", gccExtraFlag, "-O0"]),
+    ("/usr/bin/clang", "clang", #["-std=c11", "-Wall", "-Wextra", "-Werror", "-O0"]) ]
+  for (compilerPath, compilerName, flags) in compilers do
+    if !(← System.FilePath.pathExists compilerPath) then
+      throw (IO.userError s!"{tag}: compiler not found: {compilerPath}")
+    let binFile := s!"{tmpDir}/t_{compilerName}"
+    let cc ← IO.Process.output { cmd := compilerPath, args := flags ++ #["-o", binFile, s!"{tmpDir}/t.c"] }
+    if cc.exitCode != 0 then
+      throw (IO.userError s!"{tag}: {compilerName} compile failed:\n{cc.stderr}")
+    let run ← IO.Process.output { cmd := binFile, args := argStrs }
+    if run.exitCode != 0 then
+      throw (IO.userError s!"{tag}: {compilerName} run failed")
+    let cOut := run.stdout.splitOn "\n" |>.filter (!·.isEmpty)
+    if cOut.length != inputs.length then
+      throw (IO.userError
+        s!"{tag}: {compilerName}: got {cOut.length} lines, expected {inputs.length}")
+    for (x, expStr) in inputs.zip cOut do
+      match runProgram vp fn [.scalar (vi32 x)] 1000 with
+      | .error e => throw (IO.userError s!"{tag}: x={x}: init error {repr e}")
+      | .ok (.done (.some (.int _ v))) =>
+          if toString v != expStr then
+            throw (IO.userError s!"{tag}: x={x}: lean={v} {compilerName}={expStr}")
+      | .ok other => throw (IO.userError s!"{tag}: x={x}: unexpected {repr other}")
+  IO.println s!"{tag}: {inputs.length} inputs match gcc and clang"
+
+-- _Bool ++/-- differential test: C11 6.3.1.2's compare-with-zero rule applies
+-- to the write-back of ++/-- on a _Bool target, same as any other assignment
+-- (CSemantics/Elab.lean's mkAssign). Built by hand rather than via
+-- bench/corpus because gcc's -Wbool-operation -- which fires on any ++/--
+-- applied to a _Bool lvalue, independent of value -- can't be suppressed
+-- from the C source itself: frontend/c_to_json.py rejects any remaining
+-- preprocessor directive, including #pragma, so no per-file escape exists.
+-- gcc is compiled here with that one check downgraded to a non-fatal
+-- warning (-Wno-error=bool-operation); every other warning still aborts the
+-- build. clang has no such warning and compiles under the unmodified flags.
+private def runBoolIncDecDiffTest : IO Unit := do
+  let body : List CStmt := [
+    .decl "b" (.scalar ⟨false, .bool_⟩ false) (.some (.var "x")),
+    .exprstmt (.incdec "++" "post" (.var "b")),
+    .decl "r1" (.scalar ⟨true, .int_⟩ false) (.some (.var "b")),
+    .exprstmt (.incdec "--" "post" (.var "b")),
+    .decl "r2" (.scalar ⟨true, .int_⟩ false) (.some (.var "b")),
+    .ret (.some (.binop "+" (.binop "*" (.var "r1") (.intlit 10 .dec "")) (.var "r2"))) ]
+  let f : CFunc := { name := "bool_incdec", ret := .scalar ⟨true, .int_⟩ false,
+                      params := [⟨"x", .scalar ⟨true, .int_⟩ false⟩], body := body }
+  let prog : CProgram := { file := "t.c", functions := [f] }
+  let vp ← IO.ofExcept (fullPipeline prog |>.mapError (fun e => s!"bool incdec diff: {repr e}"))
+  let cSrc :=
+    "#include <stdio.h>\n" ++
+    "int bool_incdec(int x) {\n" ++
+    "    _Bool b = x;\n" ++
+    "    b++;\n" ++
+    "    int r1 = b;\n" ++
+    "    b--;\n" ++
+    "    int r2 = b;\n" ++
+    "    return r1 * 10 + r2;\n" ++
+    "}\n" ++
+    "int main(int argc, char **argv) {\n" ++
+    "    (void)argc;\n" ++
+    "    for (int i = 1; i < argc; i++) {\n" ++
+    "        int x = 0;\n" ++
+    "        sscanf(argv[i], \"%d\", &x);\n" ++
+    "        printf(\"%d\\n\", bool_incdec(x));\n" ++
+    "    }\n" ++
+    "    return 0;\n" ++
+    "}\n"
+  runProgramDiffTest "bool incdec diff" vp "bool_incdec" cSrc [0, 1, 2, 256, -1]
+    "-Wno-error=bool-operation"
+
+-- ?: mixing unsigned and a negative int differential test: C11 6.3.1.8's
+-- usual arithmetic conversions give the ?: a common type of unsigned, and
+-- the chosen (possibly negative) arm converts to it as part of producing
+-- the ?:'s own value (CSemantics/Elab.lean's resultTy in the .ternary
+-- case), not afterward. Built by hand rather than via bench/corpus because
+-- gcc's -Wsign-compare (part of -Wextra) flags any ?: whose operands
+-- differ in signedness, unconditionally — the same kind of unsuppressible,
+-- value-independent warning runBoolIncDecDiffTest above works around for
+-- -Wbool-operation, and for the same reason (no #pragma escape through
+-- frontend/c_to_json.py). The ?: itself is compared, not stored into an
+-- explicitly unsigned variable first: storing it would convert an
+-- int-typed temporary's value back to the same unsigned value regardless
+-- of what type the elaborator gave the temporary, making the test pass
+-- whether or not the ?: is typed correctly. -2147482648 (not INT_MIN)
+-- is the lowest input: x - 1000 at INT_MIN itself underflows int, which
+-- C leaves undefined, so the compilers' answer there would not be a
+-- reference.
+private def runMixedSignTernaryDiffTest : IO Unit := do
+  let body : List CStmt := [
+    .decl "ua" (.scalar ⟨false, .int_⟩ false)
+      (.some (.binop "+" (.cast (.scalar ⟨false, .int_⟩ false) (.var "x")) (.intlit 1000 .dec "u"))),
+    .decl "negb" (.scalar ⟨true, .int_⟩ false) (.some (.binop "-" (.var "x") (.intlit 1000 .dec ""))),
+    .ret (.some (.binop ">"
+      (.ternary (.binop ">=" (.var "x") (.intlit 0 .dec "")) (.var "ua") (.var "negb"))
+      (.intlit 0 .dec ""))) ]
+  let f : CFunc := { name := "mixed_sign_ternary", ret := .scalar ⟨true, .int_⟩ false,
+                      params := [⟨"x", .scalar ⟨true, .int_⟩ false⟩], body := body }
+  let prog : CProgram := { file := "t.c", functions := [f] }
+  let vp ← IO.ofExcept (fullPipeline prog |>.mapError (fun e => s!"mixed-sign ternary diff: {repr e}"))
+  let cSrc :=
+    "#include <stdio.h>\n" ++
+    "int mixed_sign_ternary(int x) {\n" ++
+    "    unsigned ua = (unsigned)x + 1000u;\n" ++
+    "    int negb = x - 1000;\n" ++
+    "    return ((x >= 0) ? ua : negb) > 0;\n" ++
+    "}\n" ++
+    "int main(int argc, char **argv) {\n" ++
+    "    (void)argc;\n" ++
+    "    for (int i = 1; i < argc; i++) {\n" ++
+    "        int x = 0;\n" ++
+    "        sscanf(argv[i], \"%d\", &x);\n" ++
+    "        printf(\"%d\\n\", mixed_sign_ternary(x));\n" ++
+    "    }\n" ++
+    "    return 0;\n" ++
+    "}\n"
+  runProgramDiffTest "mixed-sign ternary diff" vp "mixed_sign_ternary" cSrc
+    [-5, -1, 0, 1, 5, 2147483647, -2147482648] "-Wno-error=sign-compare"
+
 -- render an Int as a C int32_t literal safe for INT_MIN
 private def i32ToLit (v : Int) : String :=
   if v == -2147483648 then "(-2147483647-1)" else toString v
@@ -1238,7 +1370,9 @@ private def runStuckFreedomTests : IO Unit := do
   runOne "const_scale"          "const_scale"         [.scalar (vi32 10)]
   runOne "mixed_width_promote"  "mixed_width_promote" [.scalar (vi32 (-1)), .scalar (vi32 0)]
   runOne "hex_digit_value"      "hex_digit_value"     [.scalar (vi32 97)]
-  IO.println "stuck-freedom: all 31 done ok"
+  runOne "conv_sites"           "conv_sites"          [.scalar (vi32 0)]
+  runOne "ternary_switch_conv"  "ternary_switch_conv" [.scalar (vi32 0)]
+  IO.println "stuck-freedom: all 33 done ok"
 
 -- trap-path differential: three scalar programs that trigger defined trap outcomes
 -- native C behavior for these inputs is undefined; the Lean semantics deliberately
@@ -3280,6 +3414,12 @@ def main : IO Unit := do
 
   -- ── render check: type fixtures compile under gcc and clang ────────────────
   runRenderCheck
+
+  -- ── _Bool ++/-- differential: C11 6.3.1.2 write-back vs gcc and clang ──────
+  runBoolIncDecDiffTest
+
+  -- ── ?: mixing unsigned and a negative int vs gcc and clang ─────────────────
+  runMixedSignTernaryDiffTest
 
   -- ── lean differential gate ───────────────────────────────────────────────
   let diffOut ← IO.Process.output { cmd := "bash", args := #["scripts/lean_diff.sh"] }

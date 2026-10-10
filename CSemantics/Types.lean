@@ -5,6 +5,37 @@ structure TyCtx where
   vars  : List (String × CType)
   funcs : List (String × CFunc)
 
+-- declared (name, type) pairs anywhere in a statement; flow-insensitive, no
+-- ordering check. Seeds a function's TyCtx.vars (Elab.lean's elaborator,
+-- Validate.lean's checkConversions); Validate.lean's declaredNames (names
+-- only, for its scope check) is defined from this.
+def declaredTypes : CStmt → List (String × CType)
+  | .decl n ty _   => [(n, ty)]
+  | .ite _ thn els =>
+      thn.attach.flatMap (fun ⟨s, _⟩ => declaredTypes s) ++
+      (match els with
+       | .none    => []
+       | .some ls => ls.attach.flatMap (fun ⟨s, _⟩ => declaredTypes s))
+  | .whl _ body     => body.attach.flatMap (fun ⟨s, _⟩ => declaredTypes s)
+  | .dowhile _ body => body.attach.flatMap (fun ⟨s, _⟩ => declaredTypes s)
+  | .for_ ini _ _ body =>
+      (match ini with | .none => [] | .some s => declaredTypes s) ++
+      body.attach.flatMap (fun ⟨s, _⟩ => declaredTypes s)
+  | .switch _ cases =>
+      cases.attach.flatMap (fun ⟨c, _⟩ =>
+        match c with
+        | .mk _ body => body.attach.flatMap (fun ⟨s, _⟩ => declaredTypes s))
+  | .codeLoc _ s => declaredTypes s
+  | _ => []
+termination_by s => sizeOf s
+decreasing_by
+  all_goals first
+    | (have h1 := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›
+       have h2 := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CCase)›
+       simp at h1 h2 ⊢; omega)
+    | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›; simp at h ⊢; omega)
+    | simp_wf; omega
+
 -- Static type errors
 inductive TypeError where
   | UnboundVar      (name : String)
@@ -34,7 +65,7 @@ def convType (a b : IntType) : IntType :=
 -- Resolve a CType to its effective scalar IntType (enum → int, C11 6.7.2.2):
 -- enumTypes is the program's enum tag names (CProgram.enums, by .name), not
 -- enumerator member names — mirrors Validate.lean's checkCType/enumTypes.
-private def resolveIntType (enumTypes : List String) (ty : CType) :
+def resolveIntType (enumTypes : List String) (ty : CType) :
     Except TypeError IntType :=
   match ty with
   | .scalar it _  => .ok it

@@ -198,4 +198,12 @@ PROGRAMS = [
         "hex_digit_value",
         [{"kind": "scalar", "lo": -20, "hi": 300}],
     ),
+    (
+        "conv_sites",
+        [{"kind": "scalar", "lo": -5, "hi": 5}],
+    ),
+    (
+        "ternary_switch_conv",
+        [{"kind": "scalar", "lo": -5, "hi": 5}],
+    ),
 ]

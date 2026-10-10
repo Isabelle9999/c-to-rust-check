@@ -102,9 +102,17 @@ def mkValFor (t : Target) (ty : IntType) (v : Int) : Value :=
 
 def mkVal (ty : IntType) (v : Int) : Value := mkValFor x86_64 ty v
 
--- C11 6.3.1.3 conversion; out-of-range signed wraps (documented deviation from ISO C)
+-- C11 6.3.1.3 conversion; out-of-range signed wraps (documented deviation from ISO C).
+-- _Bool destination (6.3.1.2): compares the source with zero instead of wrapping
+-- the bit pattern, so convert always ends by passing a {0,1}-or-unchanged source
+-- through mkValFor; this keeps convert_x86_inRange a direct mkVal_inRange instance.
+private def convertSrc (dst : IntType) (v : Value) : Int :=
+  match dst.rank with
+  | .bool_ => if v.toIntVal == 0 then 0 else 1
+  | _      => v.toIntVal
+
 def convert (t : Target) (dst : IntType) (v : Value) : Value :=
-  mkValFor t dst v.toIntVal
+  mkValFor t dst (convertSrc dst v)
 
 -- Reduce the five concrete powers to numerals so omega can handle modular arithmetic.
 -- rfl suffices because Lean's kernel evaluates these definitionally.
@@ -189,7 +197,7 @@ theorem mkVal_unsigned_mod (ty : IntType) (hS : ty.signed = false) (v : Int) :
 theorem convert_x86_inRange (dst : IntType) (v : Value) :
     dst.minVal x86_64 ≤ (convert x86_64 dst v).toIntVal ∧
     (convert x86_64 dst v).toIntVal ≤ dst.maxVal x86_64 :=
-  mkVal_inRange dst v.toIntVal
+  mkVal_inRange dst (convertSrc dst v)
 
 /-- info: 'convert_x86_inRange' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms convert_x86_inRange
@@ -219,12 +227,36 @@ theorem mkVal_id_of_inRange (ty : IntType) (v : Int)
 /-- info: 'mkVal_id_of_inRange' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms mkVal_id_of_inRange
 
+-- convertSrc_stable_inRange: once a value's toIntVal already lies in dst's range,
+-- convertSrc's bool-rank zero-compare picks out the same wrapped value as the
+-- identity branch does on every other rank (the 1-bit type only ever stores
+-- "zero" or "nonzero", and mkValFor's own wraparound reconstructs whichever of
+-- the two dst already represents).  This is what lets convert_idem and
+-- convert_id_of_inRange go through unchanged despite the bool_ special case.
+private theorem convertSrc_stable_inRange (dst : IntType) (x : Value)
+    (hlo : dst.minVal x86_64 ≤ x.toIntVal) (hhi : x.toIntVal ≤ dst.maxVal x86_64) :
+    mkVal dst (convertSrc dst x) = mkVal dst x.toIntVal := by
+  rcases dst with ⟨signed, rank⟩
+  cases rank with
+  | bool_ =>
+      cases signed <;>
+        (simp only [IntType.minVal, IntType.maxVal, IntType.modulus, IntType.width, rankWidth,
+                    if_false_bool, two_pow_1] at hlo hhi
+         simp only [convertSrc]
+         rcases (by omega : x.toIntVal = 0 ∨ x.toIntVal = 1 ∨ x.toIntVal = -1) with h | h | h <;>
+           (rw [h]; rfl))
+  | char_ | plainChar_ | short_ | int_ | long_ | longLong_ =>
+      simp only [convertSrc]
+
 -- convert_idem: convert on x86_64 is idempotent.
--- convert x86_64 dst v = mkVal dst v.toIntVal, so the result is mkVal-wrapped; mkVal_idem
--- says wrapping an already-wrapped value is the identity.
+-- convert x86_64 dst v = mkVal dst (convertSrc dst v); convertSrc_stable_inRange collapses
+-- the re-converted source back to the plain toIntVal, then mkVal_idem finishes as before.
 theorem convert_idem (dst : IntType) (v : Value) :
-    convert x86_64 dst (convert x86_64 dst v) = convert x86_64 dst v :=
-  mkVal_idem dst v.toIntVal
+    convert x86_64 dst (convert x86_64 dst v) = convert x86_64 dst v := by
+  show mkVal dst (convertSrc dst (mkVal dst (convertSrc dst v))) = mkVal dst (convertSrc dst v)
+  rw [convertSrc_stable_inRange dst (mkVal dst (convertSrc dst v))
+        (mkVal_inRange dst (convertSrc dst v)).1 (mkVal_inRange dst (convertSrc dst v)).2]
+  exact mkVal_idem dst (convertSrc dst v)
 
 /-- info: 'convert_idem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms convert_idem
@@ -233,11 +265,28 @@ theorem convert_idem (dst : IntType) (v : Value) :
 -- destination type's range.  x86_64 only for the same reason as mkVal_id_of_inRange.
 theorem convert_id_of_inRange (dst : IntType) (v : Value)
     (hlo : dst.minVal x86_64 ≤ v.toIntVal) (hhi : v.toIntVal ≤ dst.maxVal x86_64) :
-    convert x86_64 dst v = .int dst v.toIntVal :=
-  mkVal_id_of_inRange dst v.toIntVal hlo hhi
+    convert x86_64 dst v = .int dst v.toIntVal := by
+  show mkVal dst (convertSrc dst v) = .int dst v.toIntVal
+  rw [convertSrc_stable_inRange dst v hlo hhi]
+  exact mkVal_id_of_inRange dst v.toIntVal hlo hhi
 
 /-- info: 'convert_id_of_inRange' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms convert_id_of_inRange
+
+-- convert_bool: C11 6.3.1.2 — converting to the canonical (unsigned) _Bool type
+-- compares the source with zero, rather than reducing its bit pattern modulo 2
+-- (so e.g. 2, 256, and 4294967296 all convert to 1, not 0).
+theorem convert_bool (dst : IntType) (v : Value)
+    (hb : dst.rank = .bool_) (hs : dst.signed = false) :
+    (convert x86_64 dst v).toIntVal = if v.toIntVal = 0 then 0 else 1 := by
+  rcases dst with ⟨signed, rank⟩
+  subst hb; subst hs
+  simp [convert, convertSrc, mkValFor, Value.toIntVal, IntType.modulus, IntType.width,
+        rankWidth, two_pow_1]
+  split <;> simp_all
+
+/-- info: 'convert_bool' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms convert_bool
 
 -- rung-1 state: name-owned arrays, no addresses, no aliasing
 -- scalars: none = declared but not yet assigned (reading traps)
