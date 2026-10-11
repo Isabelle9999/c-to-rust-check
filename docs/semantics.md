@@ -245,8 +245,16 @@ converts to the higher-rank type, unless the lower-rank operand is unsigned
 and the higher-rank signed type cannot represent its whole range, in which
 case both convert to the unsigned version of the higher-rank type.  Every
 binary operator applies `conv` to its operands first, then dispatches on the
-now-equal `IntType`; relational and equality operators always yield a plain
-signed `int` (`0` or `1`) regardless of their operands' type.
+now-equal `IntType`.  The relational operators `<`/`<=`/`>`/`>=` (C11
+§6.5.8p6), the equality operators `==`/`!=` (§6.5.9p3), `&&` (§6.5.13p3),
+`||` (§6.5.14p3), and unary `!` (§6.5.3.3p5) always have type plain `int`
+(value `0` or `1`), statically (`typeOf`) as well as at run time
+(`evalExpr`), regardless of their operands' type — `conv`'s common type
+plays no part in their own result type, only in how their operands compare.
+The shift operators `<<`/`>>` are the exception to `conv` from the other
+side (C11 §6.5.7p3): each operand is promoted separately instead, and the
+result has the *promoted left* operand's type — the right operand (the
+count) contributes only its value, never its type.
 
 Integer literals (`CSemantics/LitType.lean`, `literalType`) pick the first
 type from the C11 §6.4.4.1 Table 6 candidate list (keyed by radix and
@@ -267,7 +275,8 @@ not portable; the Lean column states what this semantics does.
 | `INT_MIN % -1` | Undefined behavior | `.trapped .divOverflow` |
 | Division by zero | Undefined behavior | `.trapped .divByZero` |
 | Modulo by zero | Undefined behavior | `.trapped .modByZero` |
-| Shift by ≥ the operand type's width, or negative | Undefined behavior | `.trapped .shiftOverflow` |
+| Shift count ≥ the promoted left operand's width, or negative | Undefined behavior | `.trapped .shiftOverflow` |
+| Signed `<<` with a negative left operand, or a result that doesn't fit the promoted left operand's type (C11 §6.5.7p4) | Undefined behavior | Same as signed integer overflow above: `a * 2^count` wraps modulo `2^width` for the promoted left operand's own `IntType`; no trap |
 | Read of uninitialized variable | Undefined behavior | `.trapped (.uninitRead name)` |
 | Array index out of bounds | Undefined behavior | `.trapped (.indexOOB name idx len)` |
 | Expression evaluation order | Unspecified | Fixed left-to-right (elaborator makes all side-effecting subexpressions explicit before evaluation) |
@@ -332,7 +341,7 @@ under):
 ## 6. Running the differential gate
 
 The differential gate compares the Lean runner's output against `gcc`
-baselines compiled and run on the host.  It covers all 31 programs
+baselines compiled and run on the host.  It covers all 34 programs
 in the corpus.
 
 **One-shot run:**

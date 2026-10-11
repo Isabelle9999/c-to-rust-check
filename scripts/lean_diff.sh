@@ -14,7 +14,7 @@ PROGRAMS=(max2 clamp01 abs_i fact gcd min3 weekday sum_array bin_search accumula
           popcount32 next_pow2_32 clz32 ctz32 reverse_bits8 is_digit_c is_alpha_c fls32
           ffs32 ffs_linear u8_wrap_add u16_mul_wrap cast_narrow_chain enum_weekday_next
           sum_widen_long gcd_rec fact_rec const_scale mixed_width_promote hex_digit_value
-          conv_sites ternary_switch_conv)
+          conv_sites ternary_switch_conv operator_types)
 
 pass=0
 fail=0

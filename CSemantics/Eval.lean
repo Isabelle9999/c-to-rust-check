@@ -34,7 +34,6 @@ private def conv (a b : Value) : Value × Value :=
 -- unified arithmetic for all integer types; a b are already same type ty
 private def applyBinopSame (op : String) (ty : IntType) (a b : Int) : Except Trap Value := do
   let m := ty.modulus x86_64
-  let w := ty.width x86_64
   match op with
   | "+"  => return mkVal ty (a + b)
   | "-"  => return mkVal ty (a - b)
@@ -60,16 +59,24 @@ private def applyBinopSame (op : String) (ty : IntType) (a b : Int) : Except Tra
   | "^"  => let ua := (a % m).toNat
              let ub := (b % m).toNat
              return mkVal ty (Int.ofNat (ua ^^^ ub))
-  | "<<" => if b < 0 || b ≥ (w : Int) then throw .shiftOverflow
-             return mkVal ty (a * (2 : Int) ^ b.toNat)
-  | ">>" => if b < 0 || b ≥ (w : Int) then throw .shiftOverflow
-             return mkVal ty (a / (2 : Int) ^ b.toNat)
   | _    => throw (.notCore op)
 
 private def applyBinop (op : String) : Value → Value → Except Trap Value
   | .int ta a, .int tb b =>
     if ta == tb then applyBinopSame op ta a b
     else throw (.notCore "type-mismatch")
+
+-- C11 6.5.7p3: each operand promoted separately (not conv's common type);
+-- the result has the promoted left operand's type; overflow is checked
+-- against that type's width, not a common type's
+private def evalShift (shl : Bool) (lv rv : Value) : Except Trap Value := do
+  match promote lv with
+  | .int lty a =>
+    let b := toInt (promote rv)
+    let w := lty.width x86_64
+    if b < 0 || b ≥ (w : Int) then throw .shiftOverflow
+    if shl then return mkVal lty (a * (2 : Int) ^ b.toNat)
+    else return mkVal lty (a / (2 : Int) ^ b.toNat)
 
 private def evalUnop (op : String) (v : Value) : Except Trap Value :=
   let v := promote v
@@ -124,6 +131,14 @@ def evalExpr (env : Env) : CExpr → Except Trap Value
       if !isZero lv then return mkVal ⟨true, .int_⟩ 1
       let rv ← evalExpr env r
       return mkVal ⟨true, .int_⟩ (if isZero rv then 0 else 1)
+  | .binop "<<" l r => do
+      let lv ← evalExpr env l
+      let rv ← evalExpr env r
+      evalShift true lv rv
+  | .binop ">>" l r => do
+      let lv ← evalExpr env l
+      let rv ← evalExpr env r
+      evalShift false lv rv
   | .binop op l r => do
       let lv ← evalExpr env l
       let rv ← evalExpr env r

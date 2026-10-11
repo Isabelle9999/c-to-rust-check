@@ -206,4 +206,8 @@ PROGRAMS = [
         "ternary_switch_conv",
         [{"kind": "scalar", "lo": -5, "hi": 5}],
     ),
+    (
+        "operator_types",
+        [{"kind": "scalar", "lo": -5, "hi": 5}],
+    ),
 ]

@@ -213,7 +213,16 @@ private def cExprForOp (op : String) (ct : IntType) : String :=
   | "<"  => s!"(int)({cn}a < {cn}b)"
   | "==" => s!"(int)({cn}a == {cn}b)"
   | "&"  => s!"{cn}({cn}a & {cn}b)"
-  | ">>" => s!"{cn}({cn}a >> (int){cn}b)"
+  -- shifts: ct here is the promoted *left* operand's type (C11 6.5.7p3), not
+  -- the usual-arithmetic-conversions common type the other ops above use.
+  -- "<<": a is widened to unsigned first so the C reference is well-defined
+  -- (6.5.7p4) for every nonnegative a, matching mkVal's wrap exactly; the
+  -- caller excludes negative a, so no UB is left to rely on.
+  -- ">>": arithmetic right-shift of a negative signed value is merely
+  -- implementation-defined (not UB) and matches gcc/clang (docs/semantics.md
+  -- §5), so no such cast is needed here.
+  | "<<" => s!"{cn}({wu}{cn}a << b)"
+  | ">>" => s!"{cn}({cn}a >> b)"
   | _    => "0"
 
 -- Build C lines and expected-output list for a type-pair differential.
@@ -238,6 +247,9 @@ private def buildPairTest
     match evalExpr e0 (.binop "+" (.var "a") (.var "b")) with
     | .ok (.int ty _) => ty
     | _               => ⟨true, .int_⟩
+  -- shifts (C11 6.5.7p3): result type is the promoted left operand's type,
+  -- not conv's common type ct
+  let sct : IntType := promoteType tyA
   let cta := cTypeName tyA
   let ctb := cTypeName tyB
   let mut cLines  : List String := []
@@ -245,12 +257,16 @@ private def buildPairTest
   let mut trapCnt : Nat := 0
   for op in ops do
     for (a, b) in allPairs do
+      -- 6.5.7p4: a negative left operand of << is undefined in ISO C; skip
+      -- so the generated C reference never relies on that undefined result
+      if op == "<<" && a < 0 then continue
       let env : Env := { scalars := Std.HashMap.ofList [("a", .some (mkVal tyA a)), ("b", .some (mkVal tyB b))], arrays := ∅ }
       match evalExpr env (.binop op (.var "a") (.var "b")) with
       | .error _ => trapCnt := trapCnt + 1
       | .ok (.int ty n) =>
           let fmt  := fmtFor ty
-          let expr := cExprForOp op ct
+          let rty  := if op == "<<" || op == ">>" then sct else ct
+          let expr := cExprForOp op rty
           let la   := cLiteralFor tyA a
           let lb   := cLiteralFor tyB b
           expList := expList ++ [toString n]
@@ -625,6 +641,9 @@ private def runDiffI32I64 : IO Unit := do
   for op in ops do
     for pair in allPairs do
       let (a, b) := pair
+      -- 6.5.7p4: a negative left operand of << is undefined in ISO C; skip
+      -- so the generated C reference never relies on that undefined result
+      if op == "<<" && a < 0 then continue
       let env : Env := {
         scalars := Std.HashMap.ofList [("a", .some (vi32 a)), ("b", .some (vi64 b))],
         arrays := ∅ }
@@ -637,6 +656,10 @@ private def runDiffI32I64 : IO Unit := do
               else if ty == (⟨false, .int_⟩ : IntType) then ("%u", toString n)
               else ("%d", toString n)
           expList := expList ++ [vs]
+          -- shifts (C11 6.5.7p3): a is int32 already (rank ≥ int), so
+          -- promotion is a no-op and the result stays int32, regardless of
+          -- b's (int64) type — unlike every op above, which converts both
+          -- operands to the usual-arithmetic-conversions common type long long
           let expr := match op with
             | "+"  => "(long long)((int64_t)((uint64_t)(int64_t)a + (uint64_t)b))"
             | "-"  => "(long long)((int64_t)((uint64_t)(int64_t)a - (uint64_t)b))"
@@ -646,8 +669,8 @@ private def runDiffI32I64 : IO Unit := do
             | "<"  => "(int)((int64_t)a < b)"
             | "==" => "(int)((int64_t)a == b)"
             | "&"  => "(long long)((int64_t)a & b)"
-            | "<<" => "(long long)((int64_t)((uint64_t)(int64_t)a << (uint64_t)b))"
-            | ">>" => "(long long)((int64_t)a >> b)"
+            | "<<" => "(int)((unsigned int)a << b)"
+            | ">>" => "(int)(a >> b)"
             | _    => "0"
           let cLine :=
             "  { int32_t a=(" ++ i32ToLit a ++ "); int64_t b=(" ++ i64ToLit b ++
@@ -670,13 +693,16 @@ private def runDiffI32U32 : IO Unit := do
     s := s2
   let allPairs :=
     boundA.flatMap (fun a => boundB.map (fun b => (a, b))) ++ rPairs
-  let ops : List String := ["+", "-", "*", "/", "%", "<", ">", "==", "&", ">>"]
+  let ops : List String := ["+", "-", "*", "/", "%", "<", ">", "==", "&", "<<", ">>"]
   let mut cLines  : List String := []
   let mut expList : List String := []
   let mut trapCnt : Nat := 0
   for op in ops do
     for pair in allPairs do
       let (a, b) := pair
+      -- 6.5.7p4: a negative left operand of << is undefined in ISO C; skip
+      -- so the generated C reference never relies on that undefined result
+      if op == "<<" && a < 0 then continue
       let env : Env := {
         scalars := Std.HashMap.ofList [("a", .some (vi32 a)), ("b", .some (vu32 b))],
         arrays := ∅ }
@@ -689,6 +715,10 @@ private def runDiffI32U32 : IO Unit := do
               else if ty == (⟨true, .long_⟩ : IntType) then ("%lld", toString n)
               else ("%d", toString n)
           expList := expList ++ [vs]
+          -- shifts (C11 6.5.7p3): a is int32 already (rank ≥ int); the
+          -- result stays signed int32, unlike every op above, which converts
+          -- both operands to the usual-arithmetic-conversions common type
+          -- uint32 (int/uint same rank, mixed sign: unsigned wins)
           let expr := match op with
             | "+"  => "((uint32_t)a + b)"
             | "-"  => "((uint32_t)a - b)"
@@ -699,7 +729,8 @@ private def runDiffI32U32 : IO Unit := do
             | ">"  => "(int)((uint32_t)a > b)"
             | "==" => "(int)((uint32_t)a == b)"
             | "&"  => "((uint32_t)a & b)"
-            | ">>" => "((uint32_t)a >> b)"
+            | "<<" => "(int)((unsigned int)a << b)"
+            | ">>" => "a >> b"
             | _    => "0"
           let cLine :=
             "  { int32_t a=(" ++ i32ToLit a ++ "); uint32_t b=(" ++ u32ToLit b ++
@@ -940,7 +971,7 @@ private def runDiffUintInt : IO Unit := do
 -- CI matrix: 18 type pairs against both gcc and clang
 -- covers every integer-promotion path including same-rank mixed-sign 64-bit pairs
 private def runMatrixCITests : IO Unit := do
-  let ops := ["+", "-", "*", "/", "%", "<", "==", "&", ">>"]
+  let ops := ["+", "-", "*", "/", "%", "<", "==", "&", "<<", ">>"]
   let bBool : List Int := [0, 1]
   let bI8   : List Int := [-128, -1, 0, 1, 127]
   let bU8   : List Int := [0, 1, 127, 128, 255]
@@ -1372,7 +1403,8 @@ private def runStuckFreedomTests : IO Unit := do
   runOne "hex_digit_value"      "hex_digit_value"     [.scalar (vi32 97)]
   runOne "conv_sites"           "conv_sites"          [.scalar (vi32 0)]
   runOne "ternary_switch_conv"  "ternary_switch_conv" [.scalar (vi32 0)]
-  IO.println "stuck-freedom: all 33 done ok"
+  runOne "operator_types"      "operator_types"      [.scalar (vi32 3)]
+  IO.println "stuck-freedom: all 34 done ok"
 
 -- trap-path differential: three scalar programs that trigger defined trap outcomes
 -- native C behavior for these inputs is undefined; the Lean semantics deliberately
@@ -1446,7 +1478,19 @@ private def runTrapTests : IO Unit := do
     (← runToHalt arrWriteOOBCfg 10) (.trapped (.indexOOB "a" 2 2))
   IO.println "trap test arr-write-oob (index==len): ok"
 
-  IO.println "trap tests: all 6 ok"
+  -- 7. int 1 << (long long)40: count checked against the promoted left
+  -- operand's width (32), not the long long count operand's width (64)
+  let shiftWidthBody : List CStmt :=
+    [.ret (.some (.binop "<<" (.var "x") (.var "n")))]
+  let shiftWidthCfg : Config := {
+    cont  := .seq shiftWidthBody .stop
+    env   := mkEnv [("x", vi32 1), ("n", vllong 40)]
+    calls := [] }
+  check "trap shift-overflow (int<<40 llong count)"
+    (← runToHalt shiftWidthCfg 10) (.trapped .shiftOverflow)
+  IO.println "trap test shift-overflow (int<<40 llong count): ok"
+
+  IO.println "trap tests: all 7 ok"
 
 -- call-family tests: verify call semantics including return, scalar isolation,
 -- array aliasing, noReturnValue trap, and pow2sum differential correctness
@@ -2465,27 +2509,14 @@ where
 
 -- Consistency: typeOf type == evalExpr IntType for arithmetic expressions;
 -- declared return type == run-result IntType for every corpus/baseline input.
+-- Part 1 (arithmetic differential expressions, int-only) was removed: it
+-- only ever exercised int-op-int (every op here yields int for that pair
+-- regardless of op), a case runOperatorTypeOracleTest already covers as one
+-- of its 144 type pairs, checked against a compiler rather than itself.
 private def runConsistencyTest : IO Unit := do
   let emp : Env := { scalars := ∅, arrays := ∅ }
   let ctx0 : TyCtx := { vars := [], funcs := [] }
   let mut cnt : Nat := 0
-
-  -- Part 1: arithmetic differential expressions (same boundary/op matrix)
-  let boundary : List Int :=
-    [0, 1, -1, 2147483647, -2147483648, 2, -2, 100, -100, 127, -128, 255]
-  let ops : List String := ["+", "-", "*", "/", "%",
-    "<", "<=", ">", ">=", "==", "!=", "&", "|", "^", "<<", ">>", "&&", "||"]
-  for a in boundary do
-    for b in boundary do
-      for op in ops do
-        let e : CExpr := .binop op (.intlit a .dec "") (.intlit b .dec "")
-        match typeOf ctx0 [] [] e, evalExpr emp e with
-        | .ok (.scalar tyChk _), .ok (.int tyEval _) =>
-          if tyChk != tyEval then
-            throw (IO.userError
-              s!"consistency arith: type mismatch {op}({a},{b}): typeOf={repr tyChk} eval={repr tyEval}")
-          cnt := cnt + 1
-        | _, _ => pure ()  -- one or both error: skip
 
   -- Part 2: literal type consistency
   let litVals : List Int :=
@@ -2541,16 +2572,37 @@ private def runConsistencyTest : IO Unit := do
 
   IO.println s!"consistency: {cnt} type agreements verified, 0 mismatches"
 
--- convType (static) vs conv (dynamic, exercised through evalExpr) result-type
--- agreement over every ordered pair of the 12 canonical integer types (144
--- pairs: 12×12 — the 12 types are bool, char, schar, uchar, short, ushort,
--- int, uint, long, ulong, llong, ullong, the same set frontend/c_to_json.py
--- and runFullMatrix use; 12 types give 144 ordered pairs, not 121).
--- Regression test for convType picking the common type by rank alone: long
+-- compiler-oracle test for result types: one C file that, for every ordered
+-- pair of the 12 canonical integer types (144 pairs: 12×12 — bool, char,
+-- schar, uchar, short, ushort, int, uint, long, ulong, llong, ullong, the
+-- same set frontend/c_to_json.py and runFullMatrix use), declares variables
+-- a and b of those types holding 1 and prints the _Generic-detected result
+-- type of a op b for every op below (the same list runConsistencyTest's
+-- Part 1 used before it was folded into this test) and of 1 ? a : b, plus,
+-- per type, of -a, ~a and !a (36 more cases; 2592 + 144 + 36 = 2772 total).
+-- gcc and clang must agree on every line; typeOf must match that compiler
+-- ground truth for every binop, unop and ternary case (2736); evalExpr must
+-- match it for every binop and unop case (2628) — not ?:, which the
+-- elaborator lowers into a decl/ite rather than evaluating directly.
+-- Regression test for: convType picking the common type by rank alone (long
 -- and long long share a width on this target, so "can the signed type
--- represent all values of the unsigned type" (C11 6.3.1.8) needs a width
--- check, not just a rank check.
-private def runConvTypeMatrixTest : IO Unit := do
+-- represent all values of the unsigned type", C11 6.3.1.8, needs a width
+-- check, not just a rank check); the shift result type being the promoted
+-- left operand's type (C11 6.5.7p3); and <, <=, >, >=, ==, !=, &&, || and !
+-- always having type int (C11 6.5.8p6, 6.5.9p3, 6.5.13p3, 6.5.14p3,
+-- 6.5.3.3p5) regardless of their operands' type.
+private def oracleBinops : List String :=
+  ["+", "-", "*", "/", "%", "<", "<=", ">", ">=", "==", "!=", "&", "|", "^", "<<", ">>", "&&", "||"]
+
+-- print expr's _Generic-detected type; every op below always yields a result
+-- of rank ≥ int, so these six alternatives are always exhaustive
+private def genericTypePrint (expr : String) : String :=
+  "printf(\"%s\\n\", _Generic((" ++ expr ++ "), " ++
+  "int: \"int\", unsigned int: \"unsigned int\", long: \"long\", " ++
+  "unsigned long: \"unsigned long\", long long: \"long long\", " ++
+  "unsigned long long: \"unsigned long long\"));"
+
+private def runOperatorTypeOracleTest : IO Unit := do
   let allTypes : List IntType :=
     [ ⟨false, .bool_⟩,  ⟨true,  .plainChar_⟩,
       ⟨true,  .char_⟩,  ⟨false, .char_⟩,
@@ -2558,24 +2610,99 @@ private def runConvTypeMatrixTest : IO Unit := do
       ⟨true,  .int_⟩,   ⟨false, .int_⟩,
       ⟨true,  .long_⟩,  ⟨false, .long_⟩,
       ⟨true,  .longLong_⟩, ⟨false, .longLong_⟩ ]
-  let mut cnt : Nat := 0
+  -- cases, built in lockstep with cLines: tag "bin"/"tern"/"un"; tyB and op
+  -- are unused (tyA repeated, op "?:") for the "tern"/"un" tags respectively
+  let mut cLines : List String := []
+  let mut cases  : List (String × IntType × IntType × String) := []
   for tyA in allTypes do
     for tyB in allTypes do
-      let env : Env := {
-        scalars := Std.HashMap.ofList [("a", .some (mkVal tyA 1)), ("b", .some (mkVal tyB 1))]
-        arrays  := ∅ }
-      match evalExpr env (.binop "+" (.var "a") (.var "b")) with
-      | .ok (.int tyDyn _) =>
-        let tyStatic := convType tyA tyB
-        if tyStatic != tyDyn then
-          throw (IO.userError
-            s!"convType/conv disagree on {cTypeName tyA} + {cTypeName tyB}: convType={repr tyStatic} conv={repr tyDyn}")
-        cnt := cnt + 1
-      | .error e =>
-        throw (IO.userError
-          s!"convType matrix: unexpected trap for {cTypeName tyA} + {cTypeName tyB}: {repr e}")
+      let decl := s!"{cTypeName tyA} a={cLiteralFor tyA 1}; {cTypeName tyB} b={cLiteralFor tyB 1};"
+      for op in oracleBinops do
+        cLines := cLines ++ ["  { " ++ decl ++ " " ++ genericTypePrint s!"a {op} b" ++ " }"]
+        cases  := cases ++ [("bin", tyA, tyB, op)]
+      cLines := cLines ++ ["  { " ++ decl ++ " " ++ genericTypePrint "1 ? a : b" ++ " }"]
+      cases  := cases ++ [("tern", tyA, tyB, "?:")]
+  for ty in allTypes do
+    let decl := s!"{cTypeName ty} a={cLiteralFor ty 1};"
+    for op in (["-", "~", "!"] : List String) do
+      cLines := cLines ++ ["  { " ++ decl ++ " " ++ genericTypePrint s!"{op}a" ++ " }"]
+      cases  := cases ++ [("un", ty, ty, op)]
+
+  let cSrc :=
+    "#include <stdio.h>\n#include <stdint.h>\nint main(void) {\n" ++
+    String.join (cLines.map (· ++ "\n")) ++
+    "  return 0;\n}\n"
+  let tmpDir := "/tmp/lean_operator_type_oracle"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
+  IO.FS.writeFile s!"{tmpDir}/t.c" cSrc
+  -- gcc: -Wno-error=bool-operation for ~ on _Bool, the same relaxation
+  -- runBoolIncDecDiffTest uses; clang has no equivalent warning
+  let compilers : List (String × String × Array String) := [
+    ("/usr/bin/gcc", "gcc",
+      #["-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-error=bool-operation", "-O0"]),
+    ("/usr/bin/clang", "clang",
+      #["-std=c11", "-Wall", "-Wextra", "-Werror", "-O0"]) ]
+  let mut outs : List (String × List String) := []
+  for (compilerPath, compilerName, flags) in compilers do
+    if !(← System.FilePath.pathExists compilerPath) then
+      throw (IO.userError s!"operator type oracle: compiler not found: {compilerPath}")
+    let binFile := s!"{tmpDir}/t_{compilerName}"
+    let cc ← IO.Process.output { cmd := compilerPath, args := flags ++ #["-o", binFile, s!"{tmpDir}/t.c"] }
+    if cc.exitCode != 0 then
+      throw (IO.userError s!"operator type oracle: {compilerName} compile failed:\n{cc.stderr}")
+    let run ← IO.Process.output { cmd := binFile, args := #[] }
+    if run.exitCode != 0 then
+      throw (IO.userError s!"operator type oracle: {compilerName} run failed")
+    let lines := run.stdout.splitOn "\n" |>.filter (!·.isEmpty)
+    if lines.length != cLines.length then
+      throw (IO.userError
+        s!"operator type oracle: {compilerName}: got {lines.length} lines, expected {cLines.length}")
+    outs := outs ++ [(compilerName, lines)]
+  let gccLines   := (outs.find? (fun p => p.1 == "gcc")).map (·.2)   |>.getD []
+  let clangLines := (outs.find? (fun p => p.1 == "clang")).map (·.2) |>.getD []
+  let mut agreeMismatch : Nat := 0
+  for (g, c) in gccLines.zip clangLines do
+    if g != c then agreeMismatch := agreeMismatch + 1
+  if agreeMismatch > 0 then
+    throw (IO.userError s!"operator type oracle: gcc/clang disagree on {agreeMismatch} of {cLines.length} cases")
+
+  let ctx (tyA tyB : IntType) : TyCtx :=
+    { vars := [("a", .scalar tyA false), ("b", .scalar tyB false)], funcs := [] }
+  let env (tyA tyB : IntType) : Env :=
+    { scalars := Std.HashMap.ofList [("a", .some (mkVal tyA 1)), ("b", .some (mkVal tyB 1))]
+      arrays  := ∅ }
+  let mut typeOfMismatch : Nat := 0
+  let mut evalMismatch   : Nat := 0
+  let mut typeOfChecked  : Nat := 0
+  let mut evalChecked    : Nat := 0
+  for ((tag, tyA, tyB, op), compilerTy) in cases.zip gccLines do
+    let e : CExpr := match tag with
+      | "bin"  => .binop op (.var "a") (.var "b")
+      | "tern" => .ternary (.intlit 1 .dec "") (.var "a") (.var "b")
+      | _      => .unop op (.var "a")
+    match typeOf (ctx tyA tyB) [] [] e with
+    | .ok (.scalar tyChk _) => do
+        typeOfChecked := typeOfChecked + 1
+        if cTypeName tyChk != compilerTy then
+          typeOfMismatch := typeOfMismatch + 1
+          IO.eprintln
+            s!"typeOf mismatch: {tag} {cTypeName tyA} {op} {cTypeName tyB}: typeOf={cTypeName tyChk} compiler={compilerTy}"
+    | r => throw (IO.userError s!"operator type oracle: typeOf error on {tag} {op}: {repr r}")
+    if tag != "tern" then
+      match evalExpr (env tyA tyB) e with
+      | .ok (.int tyEval _) => do
+          evalChecked := evalChecked + 1
+          if cTypeName tyEval != compilerTy then
+            evalMismatch := evalMismatch + 1
+            IO.eprintln
+              s!"evalExpr mismatch: {tag} {cTypeName tyA} {op} {cTypeName tyB}: eval={cTypeName tyEval} compiler={compilerTy}"
+      | r => throw (IO.userError s!"operator type oracle: evalExpr error on {tag} {op}: {repr r}")
+  if typeOfMismatch > 0 || evalMismatch > 0 then
+    throw (IO.userError
+      s!"operator type oracle: {typeOfMismatch} typeOf mismatches, {evalMismatch} evalExpr mismatches")
   IO.println
-    s!"convType/conv matrix: {cnt} of {allTypes.length * allTypes.length} ordered type pairs agree, 0 mismatches"
+    s!"operator type oracle: {cLines.length} cases ({gccLines.length} gcc/clang agree), \
+       typeOf {typeOfChecked} checked 0 mismatches, evalExpr {evalChecked} checked 0 mismatches"
 
 -- compile rendered C with gcc or clang; write src to a temp .c file first
 private def compileRendered (src : String) (name compiler : String) : IO (Nat × String) := do
@@ -3409,8 +3536,8 @@ def main : IO Unit := do
   -- ── type-vs-eval consistency ───────────────────────────────────────────────
   runConsistencyTest
 
-  -- ── convType vs conv: exhaustive 12×12 integer-type matrix ─────────────────
-  runConvTypeMatrixTest
+  -- ── operator type oracle: typeOf/evalExpr vs gcc/clang, 12×12 types ─────────
+  runOperatorTypeOracleTest
 
   -- ── render check: type fixtures compile under gcc and clang ────────────────
   runRenderCheck

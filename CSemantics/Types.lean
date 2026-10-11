@@ -114,16 +114,25 @@ def typeOf (ctx : TyCtx) (enumConsts enumTypes : List String) :
       typeOf ctx enumConsts enumTypes e >>= fun srcTy =>
         resolveIntType enumTypes srcTy *> .ok ty
     | .array _ => .error (.BadCast ty)
-  | .binop _ l r =>
+  | .binop op l r =>
     typeOf ctx enumConsts enumTypes l >>= fun lTy =>
     typeOf ctx enumConsts enumTypes r >>= fun rTy =>
     resolveIntType enumTypes lTy >>= fun li =>
     resolveIntType enumTypes rTy >>= fun ri =>
-    .ok (.scalar (convType li ri) false)
-  | .unop _ e =>
+    -- C11 6.5.7p3: shifts promote each operand separately; the result has
+    -- the promoted left operand's type, not conv's common type.
+    -- C11 6.5.8p6/6.5.9p3/6.5.13p3/6.5.14p3: relational, equality, && and ||
+    -- always yield plain int, regardless of their operands' common type.
+    .ok (.scalar
+      (if op == "<<" || op == ">>" then promoteType li
+       else if op == "<" || op == "<=" || op == ">" || op == ">=" ||
+               op == "==" || op == "!=" || op == "&&" || op == "||" then ⟨true, .int_⟩
+       else convType li ri) false)
+  | .unop op e =>
     typeOf ctx enumConsts enumTypes e >>= fun ty =>
     resolveIntType enumTypes ty >>= fun it =>
-    .ok (.scalar (promoteType it) false)
+    -- C11 6.5.3.3p5: logical negation ! always yields plain int
+    .ok (.scalar (if op == "!" then ⟨true, .int_⟩ else promoteType it) false)
   | .index b i =>
     typeOf ctx enumConsts enumTypes b >>= fun ty =>
     match ty with
