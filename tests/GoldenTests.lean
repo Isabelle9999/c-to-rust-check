@@ -16,6 +16,72 @@ private def parseGolden (name : String) : IO CProgram := do
   let text ← IO.FS.readFile s!"tests/golden/{name}.json"
   ofExcept (Lean.Json.parse text >>= Lean.fromJson?)
 
+-- corpus program names, sorted
+private def corpusNames : IO (List String) := do
+  let entries ← System.FilePath.readDir "bench/corpus"
+  let mut names : List String := []
+  for e in entries do
+    if ← System.FilePath.pathExists (e.path / "prog.c") then
+      names := names ++ [e.fileName]
+  pure names.mergeSort
+
+-- Parse a decimal integer string (positive or negative)
+private def parseDecIntLocal (s : String) : Option Int :=
+  if s.startsWith "-" then
+    (s.drop 1).toNat?.map (fun n => -(n : Int))
+  else
+    s.toNat?.map (fun n => (n : Int))
+
+-- Parse whitespace-separated tokens into Args per parameter list.
+-- array param: consumes <L> then L element tokens; the immediately following
+-- scalar param (the length) is bound to L without consuming another token.
+private def parseArgsLocal (params : List Param) (tokens : List String)
+    : Option (List Arg) :=
+  go params tokens
+where
+  go : List Param → List String → Option (List Arg)
+  | [],     []       => some []
+  | [],     _ :: _   => none
+  | _ :: _, []       => none
+  | { ty := .array _, .. } :: lenP :: restP, tok :: restToks => do
+      let L ← parseDecIntLocal tok
+      if L < 0 then none
+      else
+        let n := L.toNat
+        if restToks.length < n then none
+        else
+          let elemToks := restToks.take n
+          let restToks' := restToks.drop n
+          let vs ← elemToks.mapM (fun t => do
+            let i ← parseDecIntLocal t; some (mkVal ⟨true, .int_⟩ i))
+          let arrArg : Arg := .array vs.toArray
+          let lenArg : Arg := .scalar (← match lenP.ty with
+            | .scalar it _ => some (mkVal it L)
+            | _            => none)
+          let rest ← go restP restToks'
+          some (arrArg :: lenArg :: rest)
+  | { ty := .array _, .. } :: [], _ => none
+  | p :: restP, tok :: restToks => do
+      let i ← parseDecIntLocal tok
+      let v ← match p.ty with
+        | .scalar it _ => some (mkVal it i)
+        | _            => none
+      let rest ← go restP restToks
+      some (.scalar v :: rest)
+
+-- args from the first baseline input
+private def firstBaselineArgs (name : String) (params : List Param) : IO (List Arg) := do
+  let baseline ← IO.FS.readFile s!"bench/baseline/{name}.txt"
+  let dataLines := (baseline.splitOn "\n").filter (fun l => !l.isEmpty && !l.startsWith "#")
+  let line ← match dataLines.head? with
+    | some l => pure l
+    | none   => throw (IO.userError s!"{name}: no baseline input")
+  let inputStr := (line.splitOn "\t").head?.getD ""
+  let tokens := (inputStr.split Char.isWhitespace).toList.map (·.toString) |>.filter (!·.isEmpty)
+  match parseArgsLocal params tokens with
+  | some args => pure args
+  | none      => throw (IO.userError s!"{name}: cannot parse baseline input {inputStr}")
+
 -- Search expression tree for any node satisfying pred
 private partial def anyInExpr (pred : CExpr → Bool) : CExpr → Bool
   | e =>
@@ -1356,55 +1422,24 @@ private def runStepTests : IO Unit := do
 
   IO.println "all step? tests passed"
 
--- stuck-freedom: seven corpus programs must reach .done on valid inputs
+-- stuck-freedom: every corpus program reaches .done on its first baseline input
 -- (not .stuck, not .outOfFuel, not .trapped)
 private def runStuckFreedomTests : IO Unit := do
-  let runOne (name : String) (fn : String) (args : List Arg) : IO Unit := do
+  let names ← corpusNames
+  for name in names do
     let prog ← parseGolden name
-    let _   ← ofExcept (validate prog  |>.mapError (fun le => s!"validate: {repr le.err}"))
-    let elaborated := elabProg prog
-    let vp  ← ofExcept (validate elaborated |>.mapError (fun le => s!"validate-elab: {repr le.err}"))
-    match runProgram vp fn args 100000 with
+    let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"stuck-free {name}: {repr e}"))
+    let entry ← match vp.prog.functions.find? (·.name == name) with
+      | some f => pure f
+      | none   => throw (IO.userError s!"stuck-free {name}: no function named {name}")
+    let args ← firstBaselineArgs name entry.params
+    match runProgram vp name args 100000 with
     | .error e         => throw (IO.userError s!"stuck-free {name}: init error {repr e}")
     | .ok (.done _)      => IO.println s!"stuck-free {name}: done ok"
     | .ok (.stuck _)     => throw (IO.userError s!"stuck-free {name}: unexpected .stuck")
     | .ok (.outOfFuel _) => throw (IO.userError s!"stuck-free {name}: unexpected .outOfFuel")
     | .ok (.trapped t _) => throw (IO.userError s!"stuck-free {name}: unexpected .trapped {repr t}")
-  runOne "abs_i"      "abs_i"      [.scalar (vi32 5)]
-  runOne "clamp01"    "clamp01"    [.scalar (vi32 2)]
-  runOne "max2"       "max2"       [.scalar (vi32 3), .scalar (vi32 5)]
-  runOne "fact"       "fact"       [.scalar (vi32 5)]
-  runOne "gcd"        "gcd"        [.scalar (vi32 12), .scalar (vi32 8)]
-  runOne "min3"       "min3"       [.scalar (vi32 3), .scalar (vi32 1), .scalar (vi32 2)]
-  runOne "weekday"    "weekday"    [.scalar (vi32 3)]
-  runOne "sum_array"  "sum_array"  [.array #[vi32 1, vi32 2, vi32 3], .scalar (vi32 3)]
-  runOne "bin_search" "bin_search" [.array #[vi32 0], .scalar (vi32 1), .scalar (vi32 0)]
-  runOne "accumulate" "accumulate" [.array #[vi32 1, vi32 2, vi32 3], .scalar (vi32 3)]
-  runOne "pow2sum"    "pow2sum"    [.scalar (vi32 5)]
-  runOne "popcount32"          "popcount32"          [.scalar (vi32 7)]
-  runOne "next_pow2_32"        "next_pow2_32"        [.scalar (vi32 5)]
-  runOne "clz32"                "clz32"              [.scalar (vi32 1)]
-  runOne "ctz32"                "ctz32"              [.scalar (vi32 8)]
-  runOne "reverse_bits8"        "reverse_bits8"       [.scalar (vi32 1)]
-  runOne "is_digit_c"           "is_digit_c"          [.scalar (vi32 53)]
-  runOne "is_alpha_c"           "is_alpha_c"          [.scalar (vi32 90)]
-  runOne "fls32"                "fls32"               [.scalar (vi32 1)]
-  runOne "ffs32"                "ffs32"               [.scalar (vi32 8)]
-  runOne "ffs_linear"           "ffs_linear"          [.scalar (vi32 8)]
-  runOne "u8_wrap_add"          "u8_wrap_add"         [.scalar (vi32 200), .scalar (vi32 100)]
-  runOne "u16_mul_wrap"         "u16_mul_wrap"        [.scalar (vi32 300), .scalar (vi32 300)]
-  runOne "cast_narrow_chain"    "cast_narrow_chain"   [.scalar (vi32 70000)]
-  runOne "enum_weekday_next"    "enum_weekday_next"   [.scalar (vi32 6)]
-  runOne "sum_widen_long"       "sum_widen_long"      [.scalar (vi32 2000000000), .scalar (vi32 2000000000)]
-  runOne "gcd_rec"              "gcd_rec"             [.scalar (vi32 12), .scalar (vi32 8)]
-  runOne "fact_rec"             "fact_rec"            [.scalar (vi32 5)]
-  runOne "const_scale"          "const_scale"         [.scalar (vi32 10)]
-  runOne "mixed_width_promote"  "mixed_width_promote" [.scalar (vi32 (-1)), .scalar (vi32 0)]
-  runOne "hex_digit_value"      "hex_digit_value"     [.scalar (vi32 97)]
-  runOne "conv_sites"           "conv_sites"          [.scalar (vi32 0)]
-  runOne "ternary_switch_conv"  "ternary_switch_conv" [.scalar (vi32 0)]
-  runOne "operator_types"      "operator_types"      [.scalar (vi32 3)]
-  IO.println "stuck-freedom: all 34 done ok"
+  IO.println s!"stuck-freedom: all {names.length} done ok"
 
 -- trap-path differential: three scalar programs that trigger defined trap outcomes
 -- native C behavior for these inputs is undefined; the Lean semantics deliberately
@@ -1849,19 +1884,8 @@ private def runLocFixtureG : IO Unit := do
 -- invariance: coreNF, validate outcome, elabCheck acceptance, and run result are
 -- identical for each corpus program and for stripLocs of it
 private def runLocInvariance : IO Unit := do
-  let testInputs : List (String × String × List Arg) := [
-    ("abs_i",      "abs_i",      [.scalar (vi32 5)]),
-    ("clamp01",    "clamp01",    [.scalar (vi32 2)]),
-    ("max2",       "max2",       [.scalar (vi32 3), .scalar (vi32 5)]),
-    ("fact",       "fact",       [.scalar (vi32 5)]),
-    ("gcd",        "gcd",        [.scalar (vi32 12), .scalar (vi32 8)]),
-    ("min3",       "min3",       [.scalar (vi32 3), .scalar (vi32 1), .scalar (vi32 2)]),
-    ("weekday",    "weekday",    [.scalar (vi32 3)]),
-    ("sum_array",  "sum_array",  [.array #[vi32 1, vi32 2, vi32 3], .scalar (vi32 3)]),
-    ("bin_search", "bin_search", [.array #[vi32 0], .scalar (vi32 1), .scalar (vi32 0)]),
-    ("accumulate", "accumulate", [.array #[vi32 1, vi32 2, vi32 3], .scalar (vi32 3)]),
-    ("pow2sum",    "pow2sum",    [.scalar (vi32 5)])]
-  for (name, fn, args) in testInputs do
+  let names ← corpusNames
+  for name in names do
     let prog ← parseGolden name
     let stripped := stripLocsProgram prog
     if coreNF prog != coreNF stripped then
@@ -1876,14 +1900,18 @@ private def runLocInvariance : IO Unit := do
       throw (IO.userError s!"invariance {name}: elabCheck outcome differs: {elabOk} vs {elabOkS}")
     let vp1 ← IO.ofExcept (validate (elabProg prog) |>.mapError (fun le => s!"invariance {name}: {repr le.err}"))
     let vp2 ← IO.ofExcept (validate (elabProg stripped) |>.mapError (fun le => s!"invariance {name} stripped: {repr le.err}"))
-    match runProgram vp1 fn args 100000, runProgram vp2 fn args 100000 with
+    let entry ← match vp1.prog.functions.find? (·.name == name) with
+      | some f => pure f
+      | none   => throw (IO.userError s!"invariance {name}: no function named {name}")
+    let args ← firstBaselineArgs name entry.params
+    match runProgram vp1 name args 100000, runProgram vp2 name args 100000 with
     | .ok r1, .ok r2 =>
       if !runResultEqIgnoreLoc r1 r2 then
         throw (IO.userError s!"invariance {name}: run result differs: {repr r1} vs {repr r2}")
     | .error e, _ => throw (IO.userError s!"invariance {name}: init error: {repr e}")
     | _, .error e => throw (IO.userError s!"invariance {name} stripped: init error: {repr e}")
     IO.println s!"invariance: {name} ok"
-  IO.println "invariance: all 11 programs identical with/without locs"
+  IO.println s!"invariance: all {names.length} programs identical with/without locs"
 
 -- coverage check.  strict=true (while bodies, function bodies): every statement
 -- must be a codeLoc, a switch-chain/dowhile continuation ite, or a dowhile brk.
@@ -1908,14 +1936,7 @@ private partial def covOk (strict : Bool) (stmts : List CStmt) : Bool :=
 -- coverage: in every elaborated corpus program, every statement in function bodies
 -- is codeLoc-wrapped or is a switch-chain continuation ite in an else branch
 private def runLocCoverage : IO Unit := do
-  let names : List String :=
-    ["abs_i", "accumulate", "bin_search", "clamp01", "fact",
-     "gcd", "max2", "min3", "pow2sum", "sum_array", "weekday",
-     "popcount32", "next_pow2_32", "clz32", "ctz32", "reverse_bits8",
-     "is_digit_c", "is_alpha_c", "fls32", "ffs32", "ffs_linear",
-     "u8_wrap_add", "u16_mul_wrap", "cast_narrow_chain", "enum_weekday_next",
-     "sum_widen_long", "gcd_rec", "fact_rec", "const_scale",
-     "mixed_width_promote", "hex_digit_value"]
+  let names ← corpusNames
   for name in names do
     let prog ← parseGolden name
     let elaborated := elabProg prog
@@ -1923,18 +1944,11 @@ private def runLocCoverage : IO Unit := do
       if !covOk true f.body then
         throw (IO.userError s!"coverage {name}: function {f.name} has uncovered statement")
     IO.println s!"coverage: {name} ok"
-  IO.println "coverage: all 31 programs satisfy codeLoc coverage"
+  IO.println s!"coverage: all {names.length} programs satisfy codeLoc coverage"
 
 -- f. coverage: every corpus program has codeLoc nodes (goldens emit loc fields)
 private def runLocTestF : IO Unit := do
-  let names : List String :=
-    ["abs_i", "accumulate", "bin_search", "clamp01", "fact",
-     "gcd", "max2", "min3", "pow2sum", "sum_array", "weekday",
-     "popcount32", "next_pow2_32", "clz32", "ctz32", "reverse_bits8",
-     "is_digit_c", "is_alpha_c", "fls32", "ffs32", "ffs_linear",
-     "u8_wrap_add", "u16_mul_wrap", "cast_narrow_chain", "enum_weekday_next",
-     "sum_widen_long", "gcd_rec", "fact_rec", "const_scale",
-     "mixed_width_promote", "hex_digit_value"]
+  let names ← corpusNames
   for name in names do
     let prog ← parseGolden name
     let hasLoc := prog.functions.any fun f =>
@@ -1942,7 +1956,7 @@ private def runLocTestF : IO Unit := do
     if !hasLoc then
       throw (IO.userError s!"loc test f: {name} has no codeLoc nodes")
     IO.println s!"loc test f (coverage): {name} has codeLoc ok"
-  IO.println "loc test f (coverage invariant): all 31 programs have codeLoc nodes"
+  IO.println s!"loc test f (coverage invariant): all {names.length} programs have codeLoc nodes"
 
 -- ── type-fixture tests: radix, suffix, const, cast field-survival ────────────
 
@@ -2463,50 +2477,6 @@ private def runLitDiffTest : IO Unit := do
 
 -- ── type-vs-eval consistency test ──────────────────────────────────────────────
 
--- Parse a decimal integer string (positive or negative)
-private def parseDecIntLocal (s : String) : Option Int :=
-  if s.startsWith "-" then
-    (s.drop 1).toNat?.map (fun n => -(n : Int))
-  else
-    s.toNat?.map (fun n => (n : Int))
-
--- Parse whitespace-separated tokens into Args per parameter list.
--- array param: consumes <L> then L element tokens; the immediately following
--- scalar param (the length) is bound to L without consuming another token.
-private def parseArgsLocal (params : List Param) (tokens : List String)
-    : Option (List Arg) :=
-  go params tokens
-where
-  go : List Param → List String → Option (List Arg)
-  | [],     []       => some []
-  | [],     _ :: _   => none
-  | _ :: _, []       => none
-  | { ty := .array _, .. } :: lenP :: restP, tok :: restToks => do
-      let L ← parseDecIntLocal tok
-      if L < 0 then none
-      else
-        let n := L.toNat
-        if restToks.length < n then none
-        else
-          let elemToks := restToks.take n
-          let restToks' := restToks.drop n
-          let vs ← elemToks.mapM (fun t => do
-            let i ← parseDecIntLocal t; some (mkVal ⟨true, .int_⟩ i))
-          let arrArg : Arg := .array vs.toArray
-          let lenArg : Arg := .scalar (← match lenP.ty with
-            | .scalar it _ => some (mkVal it L)
-            | _            => none)
-          let rest ← go restP restToks'
-          some (arrArg :: lenArg :: rest)
-  | { ty := .array _, .. } :: [], _ => none
-  | p :: restP, tok :: restToks => do
-      let i ← parseDecIntLocal tok
-      let v ← match p.ty with
-        | .scalar it _ => some (mkVal it i)
-        | _            => none
-      let rest ← go restP restToks
-      some (.scalar v :: rest)
-
 -- Consistency: typeOf type == evalExpr IntType for arithmetic expressions;
 -- declared return type == run-result IntType for every corpus/baseline input.
 -- Part 1 (arithmetic differential expressions, int-only) was removed: it
@@ -2532,18 +2502,10 @@ private def runConsistencyTest : IO Unit := do
     | _, _ => pure ()
 
   -- Part 3: corpus programs — declared return type matches run-result IntType
-  let corpusNames : List String :=
-    ["abs_i", "accumulate", "bin_search", "clamp01", "fact",
-     "gcd", "max2", "min3", "pow2sum", "sum_array", "weekday",
-     "popcount32", "next_pow2_32", "clz32", "ctz32", "reverse_bits8",
-     "is_digit_c", "is_alpha_c", "fls32", "ffs32", "ffs_linear",
-     "u8_wrap_add", "u16_mul_wrap", "cast_narrow_chain", "enum_weekday_next",
-     "sum_widen_long", "gcd_rec", "fact_rec", "const_scale",
-     "mixed_width_promote", "hex_digit_value"]
-  for name in corpusNames do
+  let names ← corpusNames
+  for name in names do
     let prog ← parseGolden name
-    let elaborated := elabProg prog
-    let vp ← ofExcept (validate elaborated |>.mapError (fun le => s!"consistency {name}: {repr le.err}"))
+    let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"consistency {name}: {repr e}"))
     let entry ← match vp.prog.functions.head? with
       | some f => pure f
       | none   => throw (IO.userError s!"consistency {name}: no functions")
@@ -2733,14 +2695,7 @@ private def runRenderCheck : IO Unit := do
   IO.println "render check: all type fixtures compile ok"
 
 def main : IO Unit := do
-  let names : List String :=
-    ["abs_i", "accumulate", "bin_search", "clamp01", "fact",
-     "gcd", "max2", "min3", "pow2sum", "sum_array", "weekday",
-     "popcount32", "next_pow2_32", "clz32", "ctz32", "reverse_bits8",
-     "is_digit_c", "is_alpha_c", "fls32", "ffs32", "ffs_linear",
-     "u8_wrap_add", "u16_mul_wrap", "cast_narrow_chain", "enum_weekday_next",
-     "sum_widen_long", "gcd_rec", "fact_rec", "const_scale",
-     "mixed_width_promote", "hex_digit_value"]
+  let names ← corpusNames
 
   -- structural round-trip: toJson strips codeLoc nodes; compare stripLocsProgram v0 == v1
   for name in names do
@@ -2760,7 +2715,7 @@ def main : IO Unit := do
   IO.println "min3: field checks ok"
   checkPow2sum  (← parseGolden "pow2sum")
   IO.println "pow2sum: field checks ok"
-  IO.println "all 31 goldens passed"
+  IO.println s!"all {names.length} goldens passed"
 
   -- input classification: six core programs must classify true
   for name in (["abs_i", "clamp01", "fact", "gcd", "max2", "sum_array"] : List String) do
@@ -2776,7 +2731,7 @@ def main : IO Unit := do
       throw (IO.userError s!"coreNF: expected false for surface program {name}")
     IO.println s!"{name}: input coreNF=false (surface) ok"
 
-  -- validate: all 31 goldens must pass well-formedness check
+  -- validate: every golden must pass well-formedness check
   for name in names do
     let prog ← parseGolden name
     match validate prog with
@@ -3299,7 +3254,7 @@ def main : IO Unit := do
     IO.println "elab expr-assign compound: x=x+2 then y=x ok"
   | _ => throw (IO.userError s!"elab expr-assign compound: unexpected body {repr ea3Body'}")
 
-  -- gate: all 31 corpus programs must be in coreNF and pass elabCheck after elaboration
+  -- gate: every corpus program must be in coreNF and pass elabCheck after elaboration
   for name in names do
     let src ← parseGolden name
     let elaborated := elabProg src
@@ -3316,7 +3271,7 @@ def main : IO Unit := do
     | .error e => throw (IO.userError s!"elabCheck gate: {name}: {e}")
     | .ok _    => pure ()
     IO.println s!"coreNF gate: {name}: elaborated coreNF=true ok"
-  IO.println "coreNF gate: all 31 programs in core form, elabCheck ok"
+  IO.println s!"coreNF gate: all {names.length} programs in core form, elabCheck ok"
 
   -- ── Guarantee 1: call lifting ─────────────────────────────────────────
 
@@ -3402,14 +3357,14 @@ def main : IO Unit := do
     throw (IO.userError "coreNF post-elab: expected core after elaboration")
   IO.println "coreNF: call-in-binop not core before elab; core after elab ok"
 
-  -- validate elab: all 31 elaborated programs pass well-formedness check
+  -- validate elab: every elaborated program passes well-formedness check
   for name in names do
     let src ← parseGolden name
     let elaborated := elabProg src
     match validate elaborated with
     | .ok _  => IO.println s!"validate elab {name}: ok"
     | .error le => throw (IO.userError s!"validate elab {name}: {repr le.err}")
-  IO.println "validate elab: all 31 elaborated programs well-formed ok"
+  IO.println s!"validate elab: all {names.length} elaborated programs well-formed ok"
 
   -- ── Guarantee 3: no shadowing ─────────────────────────────────────────
 

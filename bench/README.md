@@ -27,6 +27,16 @@ where `tier` is `core` or `surface`, `name` is the function name, and `signature
 
 No program uses `goto`, `#include`, floating-point types, variable-length arrays, unions, or `main`.
 
+## adding a program
+
+`bench/corpus` is the single source of truth for "every program": the
+differential gate, the translation-validation harness, and the test suites
+all read this directory instead of keeping their own lists. Adding a program
+takes its directory (`bench/corpus/<name>/prog.c`), its `bench/spec.py`
+entry (its input sampling domain), and its generated golden
+(`tests/golden/<name>.json`) and baseline (`bench/baseline/<name>.txt` and
+`.sha256`, from `python3 bench/gen_baselines.py`) — and nothing else.
+
 ## input classification
 
 Each input is classified by running five build variants (gcc plain, clang plain, gcc+ubsan+asan, clang+ubsan+asan, clang+msan) and applying these rules in order:

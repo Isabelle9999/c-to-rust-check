@@ -199,7 +199,8 @@ caller.
 program that passes `validate` on elaborated core form, `step?` is total on
 reachable configs: the `step_iff` theorem proves `step? c = some n ↔ Step c n`,
 and the stuck-freedom test (`runStuckFreedomTests` in `tests/GoldenTests.lean`)
-exercises all 31 corpus programs with 100 000 fuel and asserts `.done`.
+runs every corpus program on its first baseline input with 100 000 fuel and
+asserts `.done`.
 
 `outOfFuel` is distinct from `stuck` so that divergent programs (infinite
 loops) are distinguishable from genuinely stuck states.  `run_halt_stable`
@@ -341,8 +342,8 @@ under):
 ## 6. Running the differential gate
 
 The differential gate compares the Lean runner's output against `gcc`
-baselines compiled and run on the host.  It covers all 34 programs
-in the corpus.
+baselines compiled and run on the host.  It covers every program in
+`bench/corpus`.
 
 **One-shot run:**
 
@@ -371,13 +372,10 @@ without errors.
 
 **Adding a program to the gate:**
 
-1. Add a `tests/golden/<name>.json` file (produced by the C-to-JSON
-   front-end) and a `bench/baseline/<name>.txt` file (tab-separated
-   `input<TAB>expected_output` lines, `#`-prefixed comment lines ignored).
-2. Add `<name>` to the `PROGRAMS` array in `scripts/lean_diff.sh`.
-3. Add a `runOne "name" "fn" [args]` call in `runStuckFreedomTests` in
-   `tests/GoldenTests.lean`.
-4. Run `lake test` to confirm it passes.
+`scripts/lean_diff.sh`, `scripts/translation_validate.sh`, and the test
+suites all read `bench/corpus` directly, so a new program just needs its
+directory, a `bench/spec.py` entry, and its generated golden and baseline
+(see `bench/README.md`). Run `lake test` to confirm it passes.
 
 ### Outcome classes
 

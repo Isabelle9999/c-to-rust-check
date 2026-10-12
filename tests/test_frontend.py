@@ -22,19 +22,11 @@ sys.path.insert(0, os.path.join(_ROOT, "frontend"))
 
 from c_to_json import _parse_int_literal  # noqa: E402
 
-_PROGRAMS = [
-    "max2",
-    "clamp01",
-    "abs_i",
-    "fact",
-    "gcd",
-    "sum_array",
-    "bin_search",
-    "weekday",
-    "accumulate",
-    "min3",
-    "pow2sum",
-]
+_PROGRAMS = sorted(
+    name
+    for name in os.listdir(_CORPUS)
+    if os.path.isfile(os.path.join(_CORPUS, name, "prog.c"))
+)
 
 _REJECTIONS = [
     ("goto", "RejectGoto"),
