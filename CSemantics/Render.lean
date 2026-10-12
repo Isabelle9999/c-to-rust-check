@@ -126,14 +126,19 @@ private def renderStmts : String → List CStmt → String
   | ind, s :: ss => renderStmt ind s ++ renderStmts ind ss
 termination_by _ ss => sizeOf ss
 
+-- a /* fall through */ comment on its own line right before each case's
+-- labels: gcc's -Wimplicit-fallthrough (part of -Wall -Wextra -Werror in
+-- the oracle builds) rejects C that falls into a label unless that comment
+-- comes right before it; before the first label or right after a break it
+-- is harmless (checked with gcc and clang)
 private def renderCase : String → CCase → String
   | ind, .mk (.explicit vals) body =>
       let ind1   := ind ++ "    "
       let labels := vals.foldl (fun acc v => acc ++ ind ++ "case " ++ toString v ++ ":\n") ""
-      labels ++ renderStmts ind1 body
+      ind ++ "/* fall through */\n" ++ labels ++ renderStmts ind1 body
   | ind, .mk .dflt body =>
       let ind1 := ind ++ "    "
-      ind ++ "default:\n" ++ renderStmts ind1 body
+      ind ++ "/* fall through */\n" ++ "default:\n" ++ renderStmts ind1 body
 termination_by _ c => sizeOf c
 
 private def renderCases : String → List CCase → String

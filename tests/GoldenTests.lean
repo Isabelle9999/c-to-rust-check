@@ -1690,7 +1690,7 @@ private def runLocTestA : IO Unit := do
   match runProgram vp "f" [] 1000 with
   | .ok (.trapped .divByZero (.some l)) =>
     if l != loc then throw (IO.userError s!"loc test a: got loc {repr l}, expected {repr loc}")
-    let s := renderResult (.trapped .divByZero (.some l))
+    let s := renderResult prog.file (.trapped .divByZero (.some l))
     if !s.startsWith "test.c:5:3: " then
       throw (IO.userError s!"loc test a: bad prefix in {repr s}")
     IO.println "loc test a (trap location): ok"
@@ -1708,7 +1708,7 @@ private def runLocTestB : IO Unit := do
   match runProgram vp "f" [] 10 with
   | .ok (.outOfFuel (.some l)) =>
     if l.line != 7 then throw (IO.userError s!"loc test b: expected line 7, got {l.line}")
-    let s := renderResult (.outOfFuel (.some l))
+    let s := renderResult prog.file (.outOfFuel (.some l))
     if !s.startsWith "loop.c:7:1: " then
       throw (IO.userError s!"loc test b: bad prefix in {repr s}")
     IO.println "loc test b (outOfFuel location): ok"
@@ -1795,6 +1795,12 @@ private def runLocFixtureA : IO Unit := do
   | .ok (.trapped .divByZero (.some l)) =>
     if l.line != 3 then
       throw (IO.userError s!"fixture a: expected line 3, got {l.line}")
+    -- the fixture's own locs carry no file (the frontend omits it when it
+    -- matches the program's own file); rendered with the program's own
+    -- file name, the result still starts with that file's name
+    let s := renderResult prog.file (.trapped .divByZero (.some l))
+    if !s.startsWith "div_zero.c:3:5: " then
+      throw (IO.userError s!"fixture a: bad prefix in {repr s}")
     IO.println "fixture a (div_zero: divByZero at line 3): ok"
   | .ok r => throw (IO.userError s!"fixture a: expected divByZero, got {repr r}")
   | .error e => throw (IO.userError s!"fixture a: init error {repr e}")
@@ -1854,16 +1860,24 @@ private def runLocFixtureE : IO Unit := do
     | e => throw (IO.userError s!"fixture e: expected UnboundVar x f, got {repr e}")
   | .ok _ => throw (IO.userError "fixture e: expected validation error, got ok")
 
--- fixture f: fallthrough — elabCheck rejection names the switch's line
+-- fixture f: fallthrough — every switch shape runs now, through fullPipeline:
+-- f(1) falls from case 1 (no break) into case 2 (y=20); f(3) matches
+-- neither case (no default), so y is never assigned and the return at
+-- line 7 traps uninitRead
 private def runLocFixtureF : IO Unit := do
   let prog ← readLocFixture "fallthrough"
-  let _ ← IO.ofExcept (validate prog |>.mapError (fun le => s!"fixture f validate: {repr le.err}"))
-  match elabCheck prog with
-  | .error e =>
-    if !e.contains ":3:" then
-      throw (IO.userError s!"fixture f: expected ':3:' in elabCheck error, got: {e}")
-    IO.println "fixture f (fallthrough: elabCheck rejects switch at line 3): ok"
-  | .ok _ => throw (IO.userError "fixture f: elabCheck should reject fall-through switch")
+  let vp ← IO.ofExcept (fullPipeline prog |>.mapError (fun e => s!"fixture f: {repr e}"))
+  match runProgram vp "f" [.scalar (vi32 1)] 1000 with
+  | .ok (.done (.some (.int _ 20))) => IO.println "fixture f (fallthrough): f(1)=20 ok"
+  | .ok r => throw (IO.userError s!"fixture f: f(1): expected done 20, got {repr r}")
+  | .error e => throw (IO.userError s!"fixture f: f(1): init error {repr e}")
+  match runProgram vp "f" [.scalar (vi32 3)] 1000 with
+  | .ok (.trapped (.uninitRead "y") (.some l)) =>
+    if l.line != 7 then
+      throw (IO.userError s!"fixture f: f(3): expected line 7, got {l.line}")
+    IO.println "fixture f (fallthrough): f(3) traps uninitRead y at line 7 ok"
+  | .ok r => throw (IO.userError s!"fixture f: f(3): expected uninitRead y, got {repr r}")
+  | .error e => throw (IO.userError s!"fixture f: f(3): init error {repr e}")
 
 -- fixture g: for_step_trap — divByZero in the for-step expression; trap at step's line,
 -- not the body's last statement's line.  d=0 causes 10/d to trap on the first step.
@@ -1894,10 +1908,6 @@ private def runLocInvariance : IO Unit := do
     let valOkS := (validate stripped).isOk
     if valOk != valOkS then
       throw (IO.userError s!"invariance {name}: validate outcome differs: {valOk} vs {valOkS}")
-    let elabOk := (elabCheck prog).isOk
-    let elabOkS := (elabCheck stripped).isOk
-    if elabOk != elabOkS then
-      throw (IO.userError s!"invariance {name}: elabCheck outcome differs: {elabOk} vs {elabOkS}")
     let vp1 ← IO.ofExcept (validate (elabProg prog) |>.mapError (fun le => s!"invariance {name}: {repr le.err}"))
     let vp2 ← IO.ofExcept (validate (elabProg stripped) |>.mapError (fun le => s!"invariance {name} stripped: {repr le.err}"))
     let entry ← match vp1.prog.functions.find? (·.name == name) with
@@ -1914,11 +1924,15 @@ private def runLocInvariance : IO Unit := do
   IO.println s!"invariance: all {names.length} programs identical with/without locs"
 
 -- coverage check.  strict=true (while bodies, function bodies): every statement
--- must be a codeLoc, a switch-chain/dowhile continuation ite, or a dowhile brk.
+-- must be a codeLoc, a dowhile-continuation/switch-guard ite, or a
+-- dowhile/switch-loop-exit brk.
 -- strict=false (ite branches): also allows naked assigns/decls from ternary and
 -- complex-expression elaboration.
 -- for-init and for-step now carry their own locs and appear as codeLoc-wrapped
 -- statements in while bodies; naked assign/decl in a while body means a missing loc.
+-- the bare-ite/bare-brk allowance also covers the lowered switch's own
+-- while(1) body: the "if (k <= i) { ... }" guards cascading through its
+-- numbered cases, and the loop's own closing break that exits it.
 private partial def covOk (strict : Bool) (stmts : List CStmt) : Bool :=
   stmts.all fun s => match s with
     | .codeLoc _ inner =>
@@ -3140,24 +3154,6 @@ def main : IO Unit := do
     throw (IO.userError "elab min3: not in coreNF after elaboration")
   IO.println "elab min3: no ternary, no comma, no CExpr.assign; coreNF ok"
 
-  -- switch: break-terminated single-value cases lower to no switch, no brk
-  let swBreakBody : List CStmt := [
-    .decl "y" (.scalar ⟨true, .int_⟩ false) .none,
-    .switch (.var "x") [
-      .mk (.explicit [1]) [.assign "=" (.var "y") (.intlit 10 .dec ""), .brk],
-      .mk (.explicit [2]) [.assign "=" (.var "y") (.intlit 20 .dec ""), .brk],
-      .mk .dflt           [.assign "=" (.var "y") (.intlit 0 .dec ""),  .brk]
-    ],
-    .ret (.some (.var "y")) ]
-  let swBreakF : CFunc := { name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [⟨"x", .scalar ⟨true, .int_⟩ false⟩], body := swBreakBody }
-  let swBreakProg : CProgram := { file := "t.c", functions := [swBreakF] }
-  let swBreakElab := elabProg swBreakProg
-  if progHasStmt (fun | .switch _ _ => true | _ => false) swBreakElab then
-    throw (IO.userError "elab switch break: switch found after elaboration")
-  if progHasStmt (fun | .brk => true | _ => false) swBreakElab then
-    throw (IO.userError "elab switch break: brk found after elaboration")
-  IO.println "elab switch break-terminated: no switch, no brk ok"
-
   -- switch: multi-value case [1,2,3] produces || chain in the if condition
   let swMultiBody : List CStmt := [
     .decl "y" (.scalar ⟨true, .int_⟩ false) .none,
@@ -3174,42 +3170,6 @@ def main : IO Unit := do
   if !progHasExpr (fun | .binop "||" _ _ => true | _ => false) swMultiElab then
     throw (IO.userError "elab switch multi: no || in elaborated program")
   IO.println "elab switch multi-value: no switch, || chain present ok"
-
-  -- switch: fall-through (no trailing brk in first case) rejected by elabCheck
-  let swFallBody : List CStmt := [
-    .switch (.var "x") [
-      .mk (.explicit [1]) [.assign "=" (.var "y") (.intlit 10 .dec "")],
-      .mk (.explicit [2]) [.assign "=" (.var "y") (.intlit 20 .dec ""), .brk]
-    ] ]
-  let swFallF : CFunc := { name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [⟨"x", .scalar ⟨true, .int_⟩ false⟩, ⟨"y", .scalar ⟨true, .int_⟩ false⟩], body := swFallBody }
-  let swFallProg : CProgram := { file := "t.c", functions := [swFallF] }
-  match elabCheck swFallProg with
-  | .error _ => IO.println "elab switch fall-through: elabCheck rejects ok"
-  | .ok _    => throw (IO.userError "elab switch fall-through: elabCheck should have rejected")
-
-  -- switch: nested free break (brk inside inner ite, targets switch) rejected by elabCheck
-  let swNestBody : List CStmt := [
-    .switch (.var "x") [
-      .mk (.explicit [1]) [
-        .ite (.binop ">" (.var "x") (.intlit 0 .dec "")) [.brk] .none,
-        .assign "=" (.var "y") (.intlit 10 .dec ""),
-        .brk
-      ]
-    ] ]
-  let swNestF : CFunc := { name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [⟨"x", .scalar ⟨true, .int_⟩ false⟩, ⟨"y", .scalar ⟨true, .int_⟩ false⟩], body := swNestBody }
-  let swNestProg : CProgram := { file := "t.c", functions := [swNestF] }
-  match elabCheck swNestProg with
-  | .error _ => IO.println "elab switch nested-break: elabCheck rejects ok"
-  | .ok _    => throw (IO.userError "elab switch nested-break: elabCheck should have rejected")
-
-  -- corpus: weekday switch lowers fully; no switch or brk after elaboration
-  let weekdaySrc ← parseGolden "weekday"
-  let weekdayElab := elabProg weekdaySrc
-  if progHasStmt (fun | .switch _ _ => true | _ => false) weekdayElab then
-    throw (IO.userError "elab weekday: switch found after elaboration")
-  if progHasStmt (fun | .brk => true | _ => false) weekdayElab then
-    throw (IO.userError "elab weekday: brk found after elaboration")
-  IO.println "elab weekday: no switch, no brk ok"
 
   -- expr-assign: y = (x = 5) lowers to [x = 5; y = x]; residual is lvalue x, not rhs 5
   let ea1Body : List CStmt := [.assign "=" (.var "y") (.assign "=" (.var "x") (.intlit 5 .dec ""))]
@@ -3254,7 +3214,7 @@ def main : IO Unit := do
     IO.println "elab expr-assign compound: x=x+2 then y=x ok"
   | _ => throw (IO.userError s!"elab expr-assign compound: unexpected body {repr ea3Body'}")
 
-  -- gate: every corpus program must be in coreNF and pass elabCheck after elaboration
+  -- gate: every corpus program must be in coreNF after elaboration
   for name in names do
     let src ← parseGolden name
     let elaborated := elabProg src
@@ -3267,11 +3227,36 @@ def main : IO Unit := do
       let hasDow     := progHasStmt (fun | .dowhile _ _ => true | _ => false) elaborated
       let hasSw      := progHasStmt (fun | .switch _ _ => true | _ => false) elaborated
       throw (IO.userError s!"coreNF gate: {name} not core: assign={hasAssign} incdec={hasIncdec} ternary={hasTernary} comma={hasComma} for={hasFor_} dowhile={hasDow} switch={hasSw}")
-    match elabCheck src with
-    | .error e => throw (IO.userError s!"elabCheck gate: {name}: {e}")
-    | .ok _    => pure ()
     IO.println s!"coreNF gate: {name}: elaborated coreNF=true ok"
-  IO.println s!"coreNF gate: all {names.length} programs in core form, elabCheck ok"
+  IO.println s!"coreNF gate: all {names.length} programs in core form ok"
+
+  -- checkCoreForm: weekday's golden (unelaborated, surface) still has its
+  -- switch, so checkCoreForm rejects it located at the function's own
+  -- f.loc (line 2); elabProg lowers the switch, so checkCoreForm then
+  -- passes
+  let weekdaySrcCF ← parseGolden "weekday"
+  match checkCoreForm weekdaySrcCF with
+  | .error ⟨.some l, .NotCoreForm "weekday"⟩ =>
+    if l.line != 2 then
+      throw (IO.userError s!"checkCoreForm weekday pre-elab: expected line 2, got {l.line}")
+    IO.println "checkCoreForm weekday (pre-elab): NotCoreForm at line 2 ok"
+  | r => throw (IO.userError s!"checkCoreForm weekday pre-elab: expected NotCoreForm at line 2, got {repr r}")
+  match checkCoreForm (elabProg weekdaySrcCF) with
+  | .ok () => IO.println "checkCoreForm weekday (post-elab): ok"
+  | .error e => throw (IO.userError s!"checkCoreForm weekday post-elab: expected ok, got {repr e}")
+
+  -- const long y = g(41) with int g: the call result reaches y through one
+  -- cast-initialized declaration, so AssignToConst has nothing to reject
+  let constSplitG : CFunc := { name := "g", ret := .scalar ⟨true, .int_⟩ false, params := [⟨"x", .scalar ⟨true, .int_⟩ false⟩], body := [.ret (.some (.binop "+" (.var "x") (.intlit 1 .dec "")))] }
+  let constSplitF : CFunc := { name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [], body := [.decl "y" (.scalar ⟨true, .long_⟩ true) (.some (.call "g" [.intlit 41 .dec ""])), .ret (.some (.var "y"))] }
+  let constSplitProg : CProgram := { file := "t.c", functions := [constSplitG, constSplitF] }
+  let vpConstSplit ← IO.ofExcept
+    (fullPipeline constSplitProg |>.mapError (fun e => s!"const split: {repr e}"))
+  match runProgram vpConstSplit "f" [] 1000 with
+  | .ok (.done (.some (.int _ 42))) =>
+    IO.println "const split (decl-with-call, const, mismatched ret): f()=42 ok"
+  | .ok r => throw (IO.userError s!"const split: expected done 42, got {repr r}")
+  | .error e => throw (IO.userError s!"const split: init error {repr e}")
 
   -- ── Guarantee 1: call lifting ─────────────────────────────────────────
 
@@ -3464,7 +3449,7 @@ def main : IO Unit := do
   runLocFixtureF
   runLocFixtureG
 
-  -- ── location invariance: locs don't affect coreNF/validate/elabCheck/run ─
+  -- ── location invariance: locs don't affect coreNF/validate/run ─
   runLocInvariance
 
   -- ── coverage: elaborated programs have codeLoc-wrapped statements ─────────

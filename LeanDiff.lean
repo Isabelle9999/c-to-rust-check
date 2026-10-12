@@ -90,4 +90,4 @@ def main (args : List String) : IO Unit := do
     | some args =>
       match runProgram vp fn args fuel with
       | .error e => IO.println s!"INITERROR {repr e}"
-      | .ok r    => IO.println (renderResult r)
+      | .ok r    => IO.println (renderResult prog.file r)

@@ -210,4 +210,8 @@ PROGRAMS = [
         "operator_types",
         [{"kind": "scalar", "lo": -5, "hi": 5}],
     ),
+    (
+        "switch_forms",
+        [{"kind": "scalar", "lo": -3, "hi": 12}],
+    ),
 ]

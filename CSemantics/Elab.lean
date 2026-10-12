@@ -220,31 +220,36 @@ decreasing_by
     | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CExpr)›; simp at h ⊢; omega)
     | simp_wf; omega
 
--- hasFreeBreak: true if s contains a break targeting the enclosing switch
--- does not descend into whl/dowhile/for_/switch (those intercept break)
-private def hasFreeBreak : CStmt → Bool
-  | .brk                   => true
-  | .ite _ thn .none       =>
-      thn.attach.any (fun ⟨s, _⟩ => hasFreeBreak s)
-  | .ite _ thn (.some els) =>
-      thn.attach.any (fun ⟨s, _⟩ => hasFreeBreak s) ||
-      els.attach.any (fun ⟨s, _⟩ => hasFreeBreak s)
-  | .codeLoc _ s           => hasFreeBreak s
-  | _                      => false
-termination_by s => sizeOf s
-decreasing_by
-  all_goals first
-    | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›; simp at h ⊢; omega)
-    | simp_wf; omega
+-- drop const from a declared scalar type: a hoisted declaration (split from
+-- its initializer, see hoistTop) carries no initializer, so it cannot stay
+-- const
+private def dropConstTy : CType → CType
+  | .scalar it _ => .scalar it false
+  | other        => other
 
--- caseOk: body ends in brk with no other free break; transparent to codeLoc
-private def caseOk (body : List CStmt) : Bool :=
-  match body.getLast?.map unLoc with
-  | .some .brk => !(body.dropLast.any hasFreeBreak)
-  | _          => false
+-- hoistTop: a declaration at the top level of a (already-elaborated) case
+-- body becomes a bare, non-const redeclaration — hoisted ahead of the
+-- switch's dispatch, so the object exists even when control jumps to a
+-- later case (C11 6.8.4.2p7's example; 6.2.4p6: the object's lifetime is
+-- the enclosing block's, not the declaration's) — plus, left in the body's
+-- own place, an assignment of its initializer (nothing, if it had none).
+-- Dropping const is safe: the surface program already passed the const
+-- check, so nothing else in the function ever assigns to this name; the
+-- hoisted name is assigned only here, where it was initialized. Only a
+-- top-level decl is hoisted; one nested inside an inner if/while/etc. keeps
+-- its own scope and is left alone.
+private def hoistTop : CStmt → List CStmt × List CStmt
+  | .decl n ty (.some e)              => ([.assign "=" (.var n) e], [.decl n (dropConstTy ty) .none])
+  | .decl n ty .none                  => ([], [.decl n (dropConstTy ty) .none])
+  | .codeLoc l (.decl n ty (.some e)) => ([.codeLoc l (.assign "=" (.var n) e)], [.decl n (dropConstTy ty) .none])
+  | .codeLoc _ (.decl n ty .none)     => ([], [.decl n (dropConstTy ty) .none])
+  | other                             => ([other], [])
 
-private def allCasesOk (cases : List CCase) : Bool :=
-  cases.all (fun | .mk _ body => caseOk body)
+-- hoistBody: apply hoistTop to every top-level statement of an already-
+-- elaborated case body, in order; returns (the case's own residual body,
+-- the declarations hoisted out of it)
+private def hoistBody (body : List CStmt) : List CStmt × List CStmt :=
+  (body.flatMap (fun s => (hoistTop s).1), body.flatMap (fun s => (hoistTop s).2))
 
 -- buildOr: (t == (ty)v1) || (t == (ty)v2) || ... for a list of switch case
 -- values; each case constant converts to the controlling expression's own
@@ -254,22 +259,18 @@ private def buildOr (t : String) (ty : CType) : List Int → CExpr
   | [v]       => .binop "==" (.var t) (.cast ty (.intlit v .dec ""))
   | v :: rest => .binop "||" (.binop "==" (.var t) (.cast ty (.intlit v .dec ""))) (buildOr t ty rest)
 
--- buildSwitchChain: nested ite from (label, stripped body) list
--- explicit cases form the if-chain in source order; dflt is the final else
-private def buildSwitchChain (t : String) (ty : CType)
-    (lowered : List (CaseLabel × List CStmt)) : List CStmt :=
-  let explicit := lowered.filterMap fun pair =>
-    match pair with
-    | (.explicit vals, body) => .some (vals, body)
-    | _                      => .none
-  let dflt := (lowered.filterMap fun pair =>
-    match pair with
-    | (.dflt, body) => .some body
-    | _             => .none).head?
-  explicit.foldr
-    (fun (vals, body) acc =>
-      [.ite (buildOr t ty vals) body (if acc.isEmpty then dflt else .some acc)])
-    (dflt.getD [])
+-- buildKChain: if (t==c1) k=1; else if (t==c2) k=2; ... — explicit cases
+-- only, in source order, each setting k to its own 1-based position. A
+-- default case contributes no branch: k keeps its initializer (the
+-- default's own position) when nothing explicit matches.
+private def buildKChain (ctx : TyCtx) (t : String) (ty : CType) (kName : String) :
+    List (Nat × CaseLabel) → List CStmt
+  | []                  => []
+  | (_, .dflt) :: rest  => buildKChain ctx t ty kName rest
+  | (i, .explicit vals) :: rest =>
+    let elseBranch := buildKChain ctx t ty kName rest
+    [.ite (buildOr t ty vals) [mkAssign ctx (.var kName) (.intlit (i : Int) .dec "")]
+          (if elseBranch.isEmpty then .none else .some elseBranch)]
 
 -- whlWithCond: build a while from (condPre, cond', body).
 -- pure condition (empty condPre) keeps the simple form unchanged.
@@ -320,8 +321,12 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
   -- call-position: decl initializer is a call. args are cast per callee's params;
   -- if the callee's return type differs from name's declared type, the call's
   -- result can't be cast in place (a bare call must stay in statement position,
-  -- never nested inside a .cast), so it's decomposed into a same-typed temp decl
-  -- followed by a cast-assignment into name.
+  -- never nested inside a .cast), so it's decomposed into a same-typed temp
+  -- decl followed by name's own decl, cast-initialized from the temp — one
+  -- declaration, not a bare decl plus a separate assignment: the latter
+  -- would be rejected as AssignToConst when name is const, even though a
+  -- decl's own initializer (unlike an assignment) is never subject to that
+  -- check, and this is name's one and only initialization either way.
   | .decl name ty (.some (.call f args)), n =>
       let (pre, args', n1, ctx1) := elabCallArgs ctx f args n
       match ctx1.funcs.find? (fun p => p.1 == f) with
@@ -335,8 +340,7 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
             let ctx2 := addVar ctx1 t cf.ret
             let ctx3 := addVar ctx2 name ty
             (pre ++ [.decl t cf.ret (.some (.call f args')),
-                     .decl name ty .none,
-                     mkAssign ctx3 (.var name) (.var t)],
+                     mkDecl ctx3 name ty (.var t)],
              n2, ctx3)
   | .decl name ty (.some e), n =>
       let (pre, e', n', ctx') := elabExpr ctx e n
@@ -381,25 +385,54 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
       let (condPre, c', n0, ctx0) : List CStmt × CExpr × Nat × TyCtx := elabExpr ctx c n
       let (bodySs, n', ctx') := elabStmts retTy ctx0 body n0
       (whlWithCond condPre c' bodySs, n', ctx')
+  -- one lowering for every switch (C11 6.8.4.2), no matter its case shapes:
+  --   T t = <scrutinee>; U x; ...; int k = d;
+  --   if (t == (T)c1) k = 1; else if (t == (T)c2) k = 2; ...
+  --   while (1) { if (k <= 1) { body1 } ... if (k <= n) { bodyn } break; }
+  -- cases are numbered 1..n in source order, default included; the if-chain
+  -- only sets k for explicit cases, so k keeps its initializer — the
+  -- default's own position, or n+1 if there is none — when nothing
+  -- explicit matches. Execution enters at the first matching case (or the
+  -- default, wherever it sits) and the "k <= i" guards (not "k == i") keep
+  -- every later case's body running too, until a break leaves the one-pass
+  -- loop (C11 6.8.6.3) or a return leaves the function; break and return
+  -- inside a body are elaborated as written and stay. A continue would be
+  -- caught by this same loop rather than an enclosing one, but the front
+  -- end rejects continue (frontend/c_to_json.py), so this never arises.
   | .switch e cases, n =>
-      if !allCasesOk cases then
-        -- not break-terminated or has nested free break; leave unchanged for elabCheck
-        ([.switch e cases], n, ctx)
-      else
-        -- tName's type is the controlling expression's own integer-promoted
-        -- type (C11 6.8.4.2p5), not a hardcoded int: an already-≥-int
-        -- scrutinee (long, long long, unsigned) keeps its own width, and a
-        -- narrower one still promotes to int as it always did.
-        let (sPre, s', n1, ctx1) : List CStmt × CExpr × Nat × TyCtx := elabExpr ctx e n
-        let (tName, n2)    := fresh n1
-        let scrutTy : CType :=
-          match exprIntType ctx1 s' with
-          | some it => .scalar (promoteType it) false
-          | none    => .scalar ⟨true, .int_⟩ false
-        let ctx1'          := addVar ctx1 tName scrutTy
-        let (lowered, n3, ctx2)  := lowerCases retTy ctx1' cases n2
-        let chain          := buildSwitchChain tName scrutTy lowered
-        (sPre ++ [mkDecl ctx1 tName scrutTy s'] ++ chain, n3, ctx2)
+      -- tName's type is the controlling expression's own integer-promoted
+      -- type (C11 6.8.4.2p5), not a hardcoded int: an already-≥-int
+      -- scrutinee (long, long long, unsigned) keeps its own width, and a
+      -- narrower one still promotes to int as it always did. kName selects
+      -- which numbered case the while-loop's cascade enters at.
+      let (sPre, s', n1, ctx1) : List CStmt × CExpr × Nat × TyCtx := elabExpr ctx e n
+      let (tName, n2) := fresh n1
+      let scrutTy : CType :=
+        match exprIntType ctx1 s' with
+        | some it => .scalar (promoteType it) false
+        | none    => .scalar ⟨true, .int_⟩ false
+      let ctx1' := addVar ctx1 tName scrutTy
+      let (kName, n3) := fresh n2
+      let kTy : CType := .scalar ⟨true, .int_⟩ false
+      let ctx2 := addVar ctx1' kName kTy
+      let (lowered, n4, ctx3) := lowerCases retTy ctx2 cases n3
+      -- number every case entry (default included) 1..n in source order;
+      -- an empty body (pycparser's stacked-label shape) is just a body
+      let numbered := lowered.mapIdx (fun idx (lbl, body) => (idx + 1, lbl, body))
+      let total : Nat := numbered.length
+      let d : Int := (numbered.find? (fun (_, lbl, _) => lbl == .dflt)).map (fun (i, _, _) => (i : Int))
+        |>.getD ((total : Int) + 1)
+      let kDecl := mkDecl ctx1' kName kTy (.intlit d .dec "")
+      let withHoist := numbered.map (fun (i, lbl, body) => (i, lbl, hoistBody body))
+      let hoisted := withHoist.flatMap (fun (_, _, (_, decls)) => decls)
+      let ifChain := buildKChain ctx2 tName scrutTy kName (withHoist.map (fun (i, lbl, _) => (i, lbl)))
+      let loopBody :=
+        withHoist.map (fun (i, _, (resid, _)) =>
+          CStmt.ite (.binop "<=" (.var kName) (.intlit (i : Int) .dec "")) resid .none) ++
+        [CStmt.brk]
+      let whileLoop := CStmt.whl (.intlit 1 .dec "") loopBody
+      (sPre ++ [mkDecl ctx1 tName scrutTy s'] ++ hoisted ++ [kDecl] ++ ifChain ++ [whileLoop],
+       n4, ctx3)
   -- call-position: plain assign whose entire rhs is a call; args cast per callee's
   -- params; result decomposed through a temp when the callee's return type
   -- differs from lhs's static type (same reasoning as the decl-init-call case)
@@ -445,14 +478,15 @@ private def elabStmts (retTy : CType) (ctx : TyCtx) : List CStmt → Nat → Lis
 termination_by ss _ => sizeOf ss
 
 
--- lowerCases: elaborate each case body, strip trailing brk from elaborated output
+-- lowerCases: elaborate each case body as written; break and return stay
+-- (the uniform switch lowering above numbers and dispatches to them)
 private def lowerCases (retTy : CType) (ctx : TyCtx) :
     List CCase → Nat → List (CaseLabel × List CStmt) × Nat × TyCtx
   | [],                   n => ([], n, ctx)
   | .mk lbl body :: rest, n =>
       let (bodySs, n1, ctx1) := elabStmts retTy ctx body n
       let (rest', n2, ctx2)  := lowerCases retTy ctx1 rest n1
-      ((lbl, bodySs.dropLast) :: rest', n2, ctx2)
+      ((lbl, bodySs) :: rest', n2, ctx2)
 termination_by cs _ => sizeOf cs
 
 end
@@ -567,48 +601,3 @@ def elabProg (prog : CProgram) : CProgram :=
   let funcTable := prog'.functions.map (fun f => (f.name, f))
   let (fns', _) := elabFuncs funcTable prog'.functions (initCounter prog')
   { prog' with functions := fns' }
-
--- hasSwitch: true if s contains any CStmt.switch anywhere in the tree
-private def hasSwitch : CStmt → Bool
-  | .switch _ _            => true
-  | .ite _ thn .none       =>
-      thn.attach.any (fun ⟨s, _⟩ => hasSwitch s)
-  | .ite _ thn (.some els) =>
-      thn.attach.any (fun ⟨s, _⟩ => hasSwitch s) ||
-      els.attach.any (fun ⟨s, _⟩ => hasSwitch s)
-  | .whl _ body            => body.attach.any (fun ⟨s, _⟩ => hasSwitch s)
-  | .dowhile _ body        => body.attach.any (fun ⟨s, _⟩ => hasSwitch s)
-  | .for_ _ _ _ body       => body.attach.any (fun ⟨s, _⟩ => hasSwitch s)
-  | .codeLoc _ s           => hasSwitch s
-  | _                      => false
-termination_by s => sizeOf s
-decreasing_by
-  all_goals first
-    | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›; simp at h ⊢; omega)
-    | simp_wf; omega
-
--- findSwitchLoc: return the Loc of the first switch wrapped in codeLoc, if any
-private partial def findSwitchLoc : CStmt → Option Loc
-  | .codeLoc l (.switch _ _) => some l
-  | .codeLoc _ s             => findSwitchLoc s
-  | .ite _ thn els           =>
-    thn.findSome? findSwitchLoc |>.orElse (fun _ => (els.getD []).findSome? findSwitchLoc)
-  | .whl _ body              => body.findSome? findSwitchLoc
-  | .dowhile _ body          => body.findSome? findSwitchLoc
-  | .for_ _ _ _ body         => body.findSome? findSwitchLoc
-  | _                        => none
-
--- elabCheck: run elabProg; return error if any CStmt.switch remains (fall-through or nested break)
--- error message includes source location when available (GNU format: file:line:col)
-def elabCheck (prog : CProgram) : Except String CProgram :=
-  let elaborated := elabProg prog
-  match elaborated.functions.find? (fun f => f.body.any hasSwitch) with
-  | .none   => .ok elaborated
-  | .some f =>
-    let locStr := match f.body.findSome? findSwitchLoc with
-      | .none => ""
-      | .some l =>
-        let fileStr := l.file.getD "<unknown>"
-        let colStr  := match l.col with | .none => "" | .some c => s!":{c}"
-        s!"{fileStr}:{l.line}{colStr}: "
-    .error s!"{locStr}function '{f.name}' contains unlowered switch (fall-through or nested break)"

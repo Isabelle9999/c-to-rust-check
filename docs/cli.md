@@ -37,7 +37,7 @@ lake exe crun <file.c> <fn> [--fuel N] [--steps] <arg>...
 | 1. parse (`frontend/c_to_json.py`, then JSON deserialize) | exit **1**: the front-end's own `file:line:col: RejectXxx` message, or a deserialize error |
 | 2. `validate` (surface form) | exit **3**: `ValidationError`, located when available |
 | 3. type-check (`CSemantics.Types.typeOf` over every expression in the surface form) | exit **2**: `TypeError`, located when available |
-| 4. `elabProg`, then `validate` again (mechanically required: `ValidatedProgram`'s constructor is private to `validate`, and the runner needs one built from the elaborated, core-form program) | exit **3**: `ValidationError` |
+| 4. `elabProg`, then `validate`, `checkCoreForm`, `checkConversions` (`CSemantics/Run.lean`'s `fullPipeline`; `validate` again is mechanically required — `ValidatedProgram`'s constructor is private to it, and the runner needs one built from the elaborated, core-form program) | exit **3**: `ValidationError` |
 | entry-function lookup / argument binding | exit **4**: no such function, or an argument/arity mismatch |
 | 5. run (`step?`-bounded by fuel) | result-dependent, see below |
 
@@ -52,10 +52,9 @@ Run-phase outcomes, matching `CSemantics/Run.lean`'s `RunResult` and
 | `.stuck c` | `STUCK` | **7** — diagnostic only; should not occur for a validated, elaborated core program (see `docs/semantics.md` §4) |
 
 A location prefix (`file:line:col:` or `file:line:`) is included whenever
-the diagnostic or trap carries one; `file` is `<unknown>` when the
-per-statement `loc` has no file (the frontend never fills a per-statement
-`loc.file`, only the top-level program `file` field — see
-`docs/semantics.md` §8).
+the diagnostic or trap carries one; `file` is the per-statement `loc`'s own
+file when set, else the program's own file name (see `docs/semantics.md`
+§8).
 
 ## Examples
 
@@ -69,7 +68,7 @@ $ lake exe crun bench/corpus/sum_array/prog.c sum_array 5 2 4 6 8 10
 30
 
 $ lake exe crun tests/locations/div_zero.c f 0
-<unknown>:3:5: TRAP Trap.divByZero
+div_zero.c:3:5: TRAP Trap.divByZero
 $ echo $?
 5
 

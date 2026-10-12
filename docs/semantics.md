@@ -40,10 +40,24 @@ form before validation: it lifts calls that appear inside a larger expression
 (i.e., in expression position) into a fresh temporary, leaving calls that
 already occupy a full statement position in place.  It also lifts compound
 assignments, `incdec`, `ternary`, and `comma` to explicit statement sequences,
-and rewrites `for_`, `dowhile`, and `switch` to `whl`/`ite`/`brk` chains.
-`validate` enforces core form and rejects programs that violate it,
-including any `brk` not enclosed by a `whl` body (`BreakOutsideLoop`
-error).
+and rewrites `for_`, `dowhile`, and `switch` to `whl`/`ite`/`brk` chains. One
+lowering handles every `switch`, regardless of case shape (fall-through,
+stacked labels, a `break` inside an `if` or a nested loop, a `return` from a
+case, a case with no trailing `break`): it numbers the cases 1..n in source
+order, dispatches through a selector variable set either by an `if`-chain
+matching the controlling expression against each case's constants or, when
+none match, by the default's own position (or `n + 1` with no default), and
+runs the numbered bodies in a one-pass `while (1)` loop whose guards
+(`k <= i`, not `k == i`) let execution fall through case to case until a
+`break` or `return`. A declaration made directly in a case's statements
+moves ahead of the dispatch without its initializer, which stays in place
+as an assignment, so a jump to a later case skips only the initializer
+(C11 6.8.4.2p7) — see `docs/adr/0004-switch-lowering.md`.
+`fullPipeline` (`CSemantics/Run.lean`) enforces core form on the elaborated
+program via `checkCoreForm`, rejecting any function the elaborator left not
+fully reduced (`NotCoreForm` error, located at the function's own `f.loc`).
+`validate` itself still rejects any `brk` not enclosed by a `whl` body
+(`BreakOutsideLoop` error), independent of that gate.
 
 The elaborator also makes every implicit conversion explicit at the four
 points C11 performs one: assignment (6.5.16.1), initialization (6.7.9p11),
@@ -81,9 +95,9 @@ surface program and not inside `validate`) — `validate` alone still accepts
 the pre-elaboration surface program, where a legal implicit conversion has
 not yet been made explicit and so is not yet type-exact.  `CSemantics/
 Run.lean`'s `fullPipeline` runs the whole sequence — validate the surface
-program, type-check it, elaborate, validate the elaborated program,
-check conversions — once, shared by `Crun.lean`, `LeanDiff.lean`, and
-`tests/GoldenTests.lean`.
+program, type-check it, elaborate, validate the elaborated program, check
+core form, check conversions — once, shared by `Crun.lean`,
+`LeanDiff.lean`, and `tests/GoldenTests.lean`.
 
 Design rationale: keeping the executable fragment small (no compound
 operators, no pointer arithmetic, calls only in statement position) makes it
@@ -493,8 +507,10 @@ v1→v2 changelogs.
 { file : Option String, line : Nat, col : Option Nat }
 ```
 
-`file` is the source path as emitted by pycparser, normalized to be relative
-to the repository root via `os.path.relpath`.  `col` uses 1-based column
+`file` is `none` when the location is in the program's own file — the
+common case — and otherwise the basename of the other file pycparser names
+(a `#include`d header, were one ever accepted); the front end never
+emits a full or repository-relative path.  `col` uses 1-based column
 numbers matching pycparser's `Coord.column` attribute.  Both fields are
 optional so that hand-constructed programs (unit tests, bench programs) can
 omit them without issue.
@@ -524,6 +540,11 @@ file:line:col: TRAP ...
 file:line: TRAP ...          (when col is absent)
 file:line:col: OUTOFFUEL
 ```
+
+`file` here is `l.file`, or (the common case) the program's own file name
+(`CProgram.file`) when `l.file` is `none` — `renderResult`/`locToString`
+(`CSemantics/Run.lean`) take that name as a parameter, so a trap or
+`outOfFuel` in the program's own file is never rendered with a placeholder.
 
 When `loc = none` (hand-constructed programs that omit the optional `loc`
 field), the prefix is omitted and output is identical to the pre-location

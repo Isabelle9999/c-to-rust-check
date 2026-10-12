@@ -15,6 +15,10 @@ inductive ValidationError where
   | UnknownEnumConst  (name fn : String)
   | UnknownEnumType   (name fn : String)
   | AssignToConst     (name fn : String)
+  -- fullPipeline's post-elaboration gate: a function the elaborator did not
+  -- reduce to core form (checkCoreForm). A located rejection in place of a
+  -- `step?` stuck state, for any future elaborator gap.
+  | NotCoreForm       (fn : String)
   -- C11 6.5.16.1 (assignment), 6.7.9p11 (initialization), 6.5.2.2p7 (argument
   -- passing), 6.8.6.4p3 (return): the elaborated source's type must equal the
   -- destination's exactly. `site` names where: "assign", "init", "return", or
@@ -97,6 +101,14 @@ termination_by s => sizeOf s
 
 def coreNF (prog : CProgram) : Bool :=
   prog.functions.all fun f => f.body.all coreNFStmt
+
+-- checkCoreForm: the elaborated program must be entirely in core form; the
+-- first function whose body isn't fails at its own f.loc (function-level
+-- errors use f.loc, as Redeclaration does)
+def checkCoreForm (prog : CProgram) : Except (Located ValidationError) Unit :=
+  match prog.functions.find? (fun f => !f.body.all coreNFStmt) with
+  | .none   => .ok ()
+  | .some f => .error ⟨f.loc, .NotCoreForm f.name⟩
 
 -- all names declared anywhere in a statement; flow-insensitive, no ordering
 -- check. Same walk as Types.lean's declaredTypes, dropping each pair's type.

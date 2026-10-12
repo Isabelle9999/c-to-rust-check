@@ -5,16 +5,10 @@ import CSemantics.Run
 import CSemantics.Types
 import Lean.Data.Json
 
--- mirrors Run.lean's private locToString (not importable: that def is private there)
-private def locToString (l : Loc) : String :=
-  let fileStr := l.file.getD "<unknown>"
-  let colStr  := match l.col with | .none => "" | .some c => s!":{c}"
-  s!"{fileStr}:{l.line}{colStr}"
-
-private def withLoc (loc : Option Loc) (msg : String) : String :=
+private def withLoc (file : String) (loc : Option Loc) (msg : String) : String :=
   match loc with
   | .none   => msg
-  | .some l => s!"{locToString l}: {msg}"
+  | .some l => s!"{locToString file l}: {msg}"
 
 private def exitWith {α : Type} (code : UInt8) (msg : String) : IO α := do
   IO.eprintln msg
@@ -122,11 +116,11 @@ def main (args : List String) : IO Unit := do
     | .error e => exitWith 1 s!"crun: parse error: {e}"
 
   -- 2-4b. validate (surface) → type-check (surface) → elaborate → validate
-  -- (elaborated) → check conversions (CSemantics/Run.lean's fullPipeline;
-  -- also used by LeanDiff.lean and tests/GoldenTests.lean)
+  -- (elaborated) → check core form → check conversions (CSemantics/Run.lean's
+  -- fullPipeline; also used by LeanDiff.lean and tests/GoldenTests.lean)
   let vp ← match fullPipeline prog with
-    | .error (.validation le)  => exitWith 3 (withLoc le.loc s!"ValidationError {repr le.err}")
-    | .error (.typeError loc e) => exitWith 2 (withLoc loc s!"TypeError {repr e}")
+    | .error (.validation le)  => exitWith 3 (withLoc prog.file le.loc s!"ValidationError {repr le.err}")
+    | .error (.typeError loc e) => exitWith 2 (withLoc prog.file loc s!"TypeError {repr e}")
     | .ok vp => pure vp
 
   let entry ← match vp.prog.functions.find? (·.name == fn) with
@@ -142,7 +136,7 @@ def main (args : List String) : IO Unit := do
   | .ok c0 =>
     let (n, r) := runCounted c0 fuel
     if steps then IO.eprintln s!"STEPS {n}"
-    IO.println (renderResult r)
+    IO.println (renderResult prog.file r)
     match r with
     | .done _      => IO.Process.exit 0
     | .trapped _ _ => IO.Process.exit 5

@@ -123,23 +123,25 @@ def runProgram (prog : ValidatedProgram) (fn : String) (args : List Arg)
     (fuel : Nat) : Except InitError RunResult :=
   (initConfig prog fn args).map (run · fuel)
 
--- format a Loc in GNU error format: file:line:col or file:line
-private def locToString (l : Loc) : String :=
-  let fileStr := l.file.getD "<unknown>"
+-- format a Loc in GNU error format: file:line:col or file:line. A Loc
+-- whose file is none is in the program's own file (CSemantics/Ast.lean);
+-- the caller passes that name as `file`.
+def locToString (file : String) (l : Loc) : String :=
+  let fileStr := l.file.getD file
   let colStr  := match l.col with | .none => "" | .some c => s!":{c}"
   s!"{fileStr}:{l.line}{colStr}"
 
 -- canonical result renderer matching oracle printf("%d\n", _result)
 -- traps and out-of-fuel include location when available (GNU format: file:line:col: ...)
-def renderResult (r : RunResult) : String :=
+def renderResult (file : String) (r : RunResult) : String :=
   match r with
   | .done (.some (.int _ v)) => toString v
   | .done .none               => "DONE_VOID"
   | .trapped t loc            =>
-    let locPfx := match loc with | .none => "" | .some l => locToString l ++ ": "
+    let locPfx := match loc with | .none => "" | .some l => locToString file l ++ ": "
     s!"{locPfx}TRAP {repr t}"
   | .outOfFuel loc            =>
-    match loc with | .none => "OUTOFFUEL" | .some l => s!"{locToString l}: OUTOFFUEL"
+    match loc with | .none => "OUTOFFUEL" | .some l => s!"{locToString file l}: OUTOFFUEL"
   | .stuck _                  => "STUCK"
 
 /-- info: 'run_zero' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -224,11 +226,13 @@ inductive PipelineError where
 
 -- the full sequence crun runs on a freshly-parsed program: validate the
 -- surface form, type-check it, elaborate to core form, validate the
--- elaborated form, then check that the elaborator inserted a conversion
--- wherever one was needed (CSemantics/Validate.lean's checkConversions).
--- Shared by Crun.lean, LeanDiff.lean, and any test needing the same
--- sequence, so the three can't drift from each other — see
--- docs/adr/0003-implicit-conversions.md.
+-- elaborated form, check that it is in core form (checkCoreForm: anything
+-- the elaborator failed to lower is a located rejection here, never a
+-- stuck run), then check that the elaborator inserted a conversion
+-- wherever one was needed
+-- (CSemantics/Validate.lean's checkConversions). Shared by Crun.lean,
+-- LeanDiff.lean, and any test needing the same sequence, so the three can't
+-- drift from each other — see docs/adr/0003-implicit-conversions.md.
 def fullPipeline (prog : CProgram) : Except PipelineError ValidatedProgram := do
   let _ ← (validate prog).mapError .validation
   let enumConsts := prog.enums.flatMap (fun e => e.members.map (·.1))
@@ -236,5 +240,6 @@ def fullPipeline (prog : CProgram) : Except PipelineError ValidatedProgram := do
   let _ ← (typeCheckProg prog enumConsts enumTypes).mapError (fun (loc, e) => .typeError loc e)
   let elaborated := elabProg prog
   let vp ← (validate elaborated).mapError .validation
+  let _ ← (checkCoreForm elaborated).mapError .validation
   let _ ← (checkConversions vp.funs enumConsts enumTypes elaborated).mapError .validation
   return vp
