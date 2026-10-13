@@ -71,18 +71,25 @@ def promoteType (it : IntType) : IntType :=
 def convType (a b : IntType) : IntType :=
   usualArithType x86_64 (promoteType a) (promoteType b)
 
--- Resolve a CType to its effective scalar IntType (enum → int, C11 6.7.2.2):
--- enumTypes is the program's enum tag names (CProgram.enums, by .name), not
--- enumerator member names — mirrors Validate.lean's checkCType/enumTypes.
-def resolveIntType (enumTypes : List String) (ty : CType) :
+-- C11 6.7.2.2p4: an enum's integer type is implementation-defined; gcc and
+-- clang on x86-64 choose unsigned int when no enumerator is negative, else int
+def enumIntType (members : List (String × Int)) : IntType :=
+  if members.any (fun m => m.2 < 0) then ⟨true, .int_⟩ else ⟨false, .int_⟩
+
+-- Resolve a CType to its effective scalar IntType (C11 6.7.2.2p4: an enum
+-- resolves to its own integer type, via enumIntType); enumTypes is the
+-- program's enum definitions (CProgram.enums) — mirrors Validate.lean's
+-- checkCType/enumTypes.
+def resolveIntType (enumTypes : List CEnumDef) (ty : CType) :
     Except TypeError IntType :=
   match ty with
   | .scalar it _  => .ok it
   | .array _      => .error (.NotScalar ty)
   | .ptr _ _      => .error (.NotScalar ty)
-  | .enum n       =>
-    if enumTypes.contains n then .ok ⟨true, .int_⟩
-    else .error (.UnknownEnum n)
+  | .enum n _     =>
+    match enumTypes.find? (fun e => e.name == n) with
+    | .some def_ => .ok (enumIntType def_.members)
+    | .none      => .error (.UnknownEnum n)
 
 -- C11 6.3.2.3p3: an integer literal whose value is 0, any radix or suffix
 def isNullPtrConst : CExpr → Bool
@@ -92,6 +99,7 @@ def isNullPtrConst : CExpr → Bool
 -- a type's own top-level const (the scalar's, or the pointer's own)
 def topConst : CType → Bool
   | .scalar _ c => c
+  | .enum _ c   => c
   | .ptr _ c    => c
   | _           => false
 
@@ -100,18 +108,30 @@ def topConst : CType → Bool
 -- with only their own top-level const removed, matching exactly any deeper
 def stripTopConst : CType → CType
   | .scalar it _ => .scalar it false
+  | .enum n _    => .enum n false
   | .ptr p _     => .ptr p false
   | other        => other
+
+-- C11 6.2.7p1 (compatible types), 6.7.3p10 (qualified types), 6.7.6.1p2
+-- (pointer types): used to compare two pointees. Two pointers are compatible
+-- when their own consts match and their pointees are compatible; an enum is
+-- compatible with its own integer type (6.7.2.2p4), either order, but never
+-- with another enum; anything else must be equal.
+def compatible (enumTypes : List CEnumDef) : CType → CType → Bool
+  | .ptr p1 c1, .ptr p2 c2 => c1 == c2 && compatible enumTypes p1 p2
+  | .enum n c, .scalar it d | .scalar it d, .enum n c =>
+    c == d && (resolveIntType enumTypes (.enum n c)).toOption == some it
+  | a, b => a == b
 
 -- C11 6.5.16.1p1 (assignment) / 6.7.9p11 (init) / 6.5.2.2p7 (arg) / 6.8.6.4p3
 -- (return): is source expression sExpr of type sTy assignable to destination
 -- type d? Both arithmetic; or d a pointer and sExpr a null pointer constant;
 -- or both pointers whose pointees, each with only its own top-level const
--- removed, are equal, and d's pointee is const if sTy's is. An array on
+-- removed, are compatible, and d's pointee is const if sTy's is. An array on
 -- either side goes through resolveIntType, as today, so it still reports
 -- NotScalar rather than NotAssignable; everything else that isn't one of the
 -- above is NotAssignable.
-def checkAssignable (enumTypes : List String) (d : CType) (sExpr : CExpr) (sTy : CType) :
+def checkAssignable (enumTypes : List CEnumDef) (d : CType) (sExpr : CExpr) (sTy : CType) :
     Except TypeError Unit :=
   match d, sTy with
   | .array _, _ | _, .array _ => resolveIntType enumTypes d *> resolveIntType enumTypes sTy *> .ok ()
@@ -119,7 +139,7 @@ def checkAssignable (enumTypes : List String) (d : CType) (sExpr : CExpr) (sTy :
     if isNullPtrConst sExpr then .ok ()
     else match sTy with
       | .ptr sPointee _ =>
-        if stripTopConst dPointee == stripTopConst sPointee &&
+        if compatible enumTypes (stripTopConst dPointee) (stripTopConst sPointee) &&
            (!topConst sPointee || topConst dPointee)
         then .ok ()
         else .error (.NotAssignable d sTy)
@@ -138,22 +158,22 @@ def checkModifiable (ty : CType) (tgt : CExpr) : Except TypeError Unit :=
 
 -- C11 6.5.3.3p1 (!), 6.5.13p2 (&&), 6.5.14p2 (||), condition of if/while/
 -- for/do/?: — a pointer operand is accepted alongside arithmetic ones
-def checkTruthy (enumTypes : List String) (ty : CType) : Except TypeError Unit :=
+def checkTruthy (enumTypes : List CEnumDef) (ty : CType) : Except TypeError Unit :=
   match ty with
   | .ptr _ _ => .ok ()
   | _        => resolveIntType enumTypes ty *> .ok ()
 
 -- C11 6.5.9p2: == / != operand compatibility — both arithmetic; or both
--- pointers whose pointees are equal up to their own top-level const
+-- pointers whose pointees are compatible up to their own top-level const
 -- (symmetric, no direction); or a pointer and a null pointer constant
-private def checkEqOperands (enumTypes : List String) (op : String)
+private def checkEqOperands (enumTypes : List CEnumDef) (op : String)
     (l : CExpr) (lTy : CType) (r : CExpr) (rTy : CType) : Except TypeError Unit :=
   match resolveIntType enumTypes lTy, resolveIntType enumTypes rTy with
   | .ok _, .ok _ => .ok ()
   | _, _ =>
     match lTy, rTy with
     | .ptr lp _, .ptr rp _ =>
-      if stripTopConst lp == stripTopConst rp then .ok () else .error (.BadOperands op lTy rTy)
+      if compatible enumTypes (stripTopConst lp) (stripTopConst rp) then .ok () else .error (.BadOperands op lTy rTy)
     | .ptr _ _, _ =>
       if isNullPtrConst r then .ok () else .error (.BadOperands op lTy rTy)
     | _, .ptr _ _ =>
@@ -161,13 +181,13 @@ private def checkEqOperands (enumTypes : List String) (op : String)
     | _, _ => .error (.BadOperands op lTy rTy)
 
 -- C11 6.5.15p3, p6: ?: with a pointer arm — both pointers whose pointees are
--- equal up to their own top-level const (the result's pointee is const if
+-- compatible up to their own top-level const (the result's pointee is const if
 -- either arm's is); or a pointer and a null pointer constant, either order
 -- (the pointer arm's own const dropped); anything else is BadOperands
-private def checkTernaryPtrs (tTy fTy : CType) (t f : CExpr) : Except TypeError CType :=
+private def checkTernaryPtrs (enumTypes : List CEnumDef) (tTy fTy : CType) (t f : CExpr) : Except TypeError CType :=
   match tTy, fTy with
   | .ptr tp _, .ptr fp _ =>
-    if stripTopConst tp == stripTopConst fp
+    if compatible enumTypes (stripTopConst tp) (stripTopConst fp)
     then .ok (.ptr (if topConst tp then tp else fp) false)
     else .error (.BadOperands "?:" tTy fTy)
   | .ptr _ _, _ =>
@@ -180,7 +200,7 @@ private def checkTernaryPtrs (tTy fTy : CType) (t f : CExpr) : Except TypeError 
 -- statement-position (CStmt.assign) assignment, given each side's already-
 -- computed type: C11 6.5.16.1 ("=") / 6.5.16.2p1 (compound, checked as its
 -- binary operator would be) plus the modifiable-lvalue rule (6.5.16p2)
-def checkAssignStmt (enumTypes : List String) (op : String)
+def checkAssignStmt (enumTypes : List CEnumDef) (op : String)
     (lhs : CExpr) (lTy : CType) (rhs : CExpr) (rTy : CType) : Except TypeError Unit := do
   (match lhs with
    | .var _ | .index _ _ | .deref _ => .ok ()
@@ -192,7 +212,7 @@ def checkAssignStmt (enumTypes : List String) (op : String)
 -- Check call argument types against parameter types; C11 6.5.2.2p2's own
 -- array rule keeps ArgType, every other parameter goes through the general
 -- assignability check (checkAssignable), producing NotAssignable instead
-private def checkCallArgs (enumTypes : List String) (name : String) (params : List Param)
+private def checkCallArgs (enumTypes : List CEnumDef) (name : String) (params : List Param)
     (args : List CExpr) (argTys : List CType) (i : Nat) : Except TypeError Unit :=
   match params, args, argTys with
   | [], [], [] => .ok ()
@@ -207,11 +227,11 @@ private def checkCallArgs (enumTypes : List String) (name : String) (params : Li
 
 -- Static type of an expression; does NOT require core-normal form.
 -- enumConsts: enumerator member names (for .enumConst lookup).
--- enumTypes: enum tag names (for resolving .enum CType to an IntType).
--- Both are flattened once from CProgram.enums by the caller, same split as
--- Validate.lean's validate (enumConsts/enumTypes there).
+-- enumTypes: enum definitions (for resolving .enum CType to an IntType).
+-- enumConsts is flattened once from CProgram.enums by the caller, same split
+-- as Validate.lean's validate (enumConsts/enumTypes there).
 -- termination: call args handled via List.attach membership proof.
-def typeOf (ctx : TyCtx) (enumConsts enumTypes : List String) :
+def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) :
     CExpr → Except TypeError CType
   | .intlit v r s =>
     match literalType x86_64 r s v with
@@ -233,11 +253,11 @@ def typeOf (ctx : TyCtx) (enumConsts enumTypes : List String) :
       if isNullPtrConst e then .ok ty
       else match srcTy with
         | .ptr srcPointee _ =>
-          if stripTopConst destPointee == stripTopConst srcPointee then .ok ty
+          if compatible enumTypes (stripTopConst destPointee) (stripTopConst srcPointee) then .ok ty
           else .error (.BadCast ty)
         | _ => .error (.BadCast ty)
     | .array _ => .error (.BadCast ty)
-    | .scalar _ _ | .enum _ =>
+    | .scalar _ _ | .enum _ _ =>
       match srcTy with
       | .ptr _ _ =>
         -- C11 6.3.1.2, 6.5.4: a pointer may be cast to _Bool (compared with
@@ -289,7 +309,7 @@ def typeOf (ctx : TyCtx) (enumConsts enumTypes : List String) :
     typeOf ctx enumConsts enumTypes f >>= fun fTy =>
     match tTy, fTy with
     -- C11 6.5.15p3, p6: a pointer arm; otherwise the arithmetic rule
-    | .ptr _ _, _ | _, .ptr _ _ => checkTernaryPtrs tTy fTy t f
+    | .ptr _ _, _ | _, .ptr _ _ => checkTernaryPtrs enumTypes tTy fTy t f
     | _, _ =>
       resolveIntType enumTypes tTy >>= fun ti =>
       resolveIntType enumTypes fTy >>= fun fi =>

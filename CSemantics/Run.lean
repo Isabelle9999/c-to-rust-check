@@ -162,8 +162,8 @@ def renderResult (file : String) (r : RunResult) : String :=
 -- typeOf itself carries no location, so the location is tracked here, in
 -- the pipeline glue, rather than in CSemantics/Types.lean. enumConsts/
 -- enumTypes mirror Validate.lean's validate: enumerator member names vs.
--- enum tag names.
-private def typeCheckExpr (ctx : TyCtx) (enumConsts enumTypes : List String)
+-- enum definitions.
+private def typeCheckExpr (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef)
     (curLoc : Option Loc) (e : CExpr) : Except (Option Loc × TypeError) Unit :=
   match typeOf ctx enumConsts enumTypes e with
   | .ok _    => .ok ()
@@ -175,7 +175,7 @@ private def wrapTE {α : Type} (curLoc : Option Loc) : Except TypeError α → E
   | .error e => .error (curLoc, e)
 
 -- checkAssignable, run here where e's static type is already in hand
-private def typeCheckAssign (ctx : TyCtx) (enumConsts enumTypes : List String)
+private def typeCheckAssign (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef)
     (curLoc : Option Loc) (d : CType) (e : CExpr) : Except (Option Loc × TypeError) Unit :=
   match typeOf ctx enumConsts enumTypes e with
   | .error t => .error (curLoc, t)
@@ -183,7 +183,7 @@ private def typeCheckAssign (ctx : TyCtx) (enumConsts enumTypes : List String)
 
 -- retTy: the enclosing function's declared return type, fixed for the whole
 -- traversal (C11 6.8.6.4p3), mirroring Elab.lean's elabStmt
-private def typeCheckStmt (ctx : TyCtx) (enumConsts enumTypes : List String) (retTy : CType)
+private def typeCheckStmt (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) (retTy : CType)
     (curLoc : Option Loc) : CStmt → Except (Option Loc × TypeError) Unit
   -- C11 6.7.9p11: the initializer must be assignable to the declared type
   | .decl _ ty init => init.elim (.ok ()) (typeCheckAssign ctx enumConsts enumTypes curLoc ty)
@@ -227,7 +227,7 @@ decreasing_by
     | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›; simp at h ⊢; omega)
     | (simp_wf; omega)
 
-private def typeCheckProg (prog : CProgram) (enumConsts enumTypes : List String) :
+private def typeCheckProg (prog : CProgram) (enumConsts : List String) (enumTypes : List CEnumDef) :
     Except (Option Loc × TypeError) Unit :=
   prog.functions.forM fun f =>
     let scope := f.params.map (fun p => (p.name, p.ty)) ++ f.body.flatMap declaredTypes
@@ -256,7 +256,7 @@ inductive PipelineError where
 def fullPipeline (prog : CProgram) : Except PipelineError ValidatedProgram := do
   let _ ← (validate prog).mapError .validation
   let enumConsts := prog.enums.flatMap (fun e => e.members.map (·.1))
-  let enumTypes  := prog.enums.map (·.name)
+  let enumTypes  := prog.enums
   let _ ← (typeCheckProg prog enumConsts enumTypes).mapError (fun (loc, e) => .typeError loc e)
   let elaborated := elabProg prog
   let vp ← (validate elaborated).mapError .validation

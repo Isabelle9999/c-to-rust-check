@@ -19,14 +19,14 @@ private def renderType : CType → String
   | .scalar it false => renderIntType it
   | .scalar it true  => "const " ++ renderIntType it
   | .array _         => "#error array type outside parameter position"
-  | .enum n          => "enum " ++ n
+  | .enum n false    => "enum " ++ n
+  | .enum n true     => "const enum " ++ n
   | .ptr pointee isConst =>
       renderType pointee ++ " *" ++ (if isConst then " const" else "")
 
 private def renderParam (p : Param) : String :=
   match p.ty with
   | .array e  => renderIntType e ++ " " ++ p.name ++ "[]"
-  | .enum n   => "enum " ++ n ++ " " ++ p.name
   | ty        => renderType ty ++ " " ++ p.name
 
 private def commas (xs : List String) : String :=

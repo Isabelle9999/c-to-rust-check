@@ -2224,7 +2224,7 @@ private def runEnumFixtureTest : IO Unit := do
   -- member-name list instead of the enum tag list, rejecting every arithmetic
   -- use of an enum-typed value with UnknownEnum)
   let enumConsts := prog.enums.flatMap (fun e => e.members.map (·.1))
-  let enumTypes  := prog.enums.map (·.name)
+  let enumTypes  := prog.enums
   let fDir ← match prog.functions.find? (·.name == "f_dir") with
     | .some f => pure f
     | .none   => throw (IO.userError "enum fixture: f_dir not found")
@@ -2709,11 +2709,11 @@ private def runRenderCheck : IO Unit := do
       IO.println s!"render-check {name} [{compiler}]: ok"
   IO.println "render check: all type fixtures compile ok"
 
--- ── pointer accept/reject oracle (ADR 0002 D2, D8, D9) ──────────────────────
+-- ── accept/reject oracle (ADR 0002 D2, D8, D9; ADR 0005) ────────────────────
 -- each entry's Bool is C's own verdict (true = accept, false = reject);
 -- gcc 13.3 and clang 18.1 agree with every one under
 -- -std=c11 -pedantic-errors -Wall -Wextra -Werror -c
-private def ptrOracleCases : List (Bool × String) := [
+private def oracleCases : List (Bool × String) := [
   (true,  "int f(void){ int x = 1; int *p = &x; return *p; }"),
   (true,  "int f(void){ int x = 1; const int *p = &x; return *p; }"),
   (true,  "int f(void){ const int x = 1; const int *p = &x; return *p; }"),
@@ -2758,7 +2758,17 @@ private def ptrOracleCases : List (Bool × String) := [
   (false, "int f(void){ int c = 1; int x = 1; int *p = c ? &x : 1; return *p; }"),
   (true,  "int f(void){ int x = 1; int *p = &x; _Bool b = p; return b; }"),
   (true,  "int f(void){ int x = 1; int *p = &x; return (_Bool)p; }"),
-  (true,  "_Bool g(int *p){ return p; } int f(void){ int x = 1; return g(&x); }")]
+  (true,  "_Bool g(int *p){ return p; } int f(void){ int x = 1; return g(&x); }"),
+  (false, "enum E { A, B }; int f(void){ const enum E x = A; x = B; return x; }"),
+  (false, "enum E { A, B }; int f(void){ enum E e = A; const enum E *p = &e; *p = B; return e; }"),
+  (true,  "enum E { A, B }; int f(void){ enum E e = B; unsigned *p = &e; return *p == 1; }"),
+  (false, "enum E { A, B }; int f(void){ enum E e = B; int *p = &e; return *p; }"),
+  (true,  "enum S { M = -1, N }; int f(void){ enum S s = N; int *p = &s; return *p; }"),
+  (false, "enum E { A }; enum F { C }; int f(void){ enum E e = A; enum F *p = &e; return *p; }"),
+  (false, "enum E { X = 2147483647, Y }; int f(void){ return Y > 0; }"),
+  (true,  "enum E { X = 2147483647 }; int f(void){ return X > 0; }"),
+  (false, "enum E { X = -2147483649L }; int f(void){ return X < 0; }"),
+  (true,  "enum E { X = -2147483647 - 1 }; int f(void){ return X < 0; }")]
 
 -- our own verdict: frontend-reject or any error besides NotCoreForm means
 -- reject; a parsed program that's .ok or stops at NotCoreForm means accept
@@ -2778,7 +2788,7 @@ private def pipelineAccepts (src : String) (path : String) : IO Bool := do
     | .error (.validation { err := .NotCoreForm _, .. }) => return true
     | .error _                                         => return false
 
-private def runPointerOracleTest : IO Unit := do
+private def runOracleTest : IO Unit := do
   let tmpDir := "/tmp/lean_ptr_oracle"
   let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
   -- runProgramDiffTest's compiler list, with -pedantic-errors -c as specified
@@ -2789,7 +2799,7 @@ private def runPointerOracleTest : IO Unit := do
       #["-std=c11", "-pedantic-errors", "-Wall", "-Wextra", "-Werror", "-c"]) ]
   let mut idx : Nat := 0
   let mut failures : Nat := 0
-  for (expectAccept, src) in ptrOracleCases do
+  for (expectAccept, src) in oracleCases do
     let path := s!"{tmpDir}/case_{idx}.c"
     let ourVerdict ← pipelineAccepts src path
     let mut compilerVerdicts : List (String × Bool) := []
@@ -2801,12 +2811,12 @@ private def runPointerOracleTest : IO Unit := do
                  compilerVerdicts.all (fun (_, v) => v == expectAccept)
     if !allOk then
       failures := failures + 1
-      IO.eprintln s!"pointer oracle case {idx} MISMATCH (expected {expectAccept}): \
+      IO.eprintln s!"accept/reject oracle case {idx} MISMATCH (expected {expectAccept}): \
         ours={ourVerdict} compilers={repr compilerVerdicts}\n  src: {src}"
     idx := idx + 1
   if failures > 0 then
-    throw (IO.userError s!"pointer oracle: {failures} of {idx} cases disagree with C")
-  IO.println s!"pointer oracle: all {idx} cases match C's verdict (pipeline, gcc, clang)"
+    throw (IO.userError s!"accept/reject oracle: {failures} of {idx} cases disagree with C")
+  IO.println s!"accept/reject oracle: all {idx} cases match C's verdict (pipeline, gcc, clang)"
 
 def main : IO Unit := do
   let names ← corpusNames
@@ -3582,8 +3592,8 @@ def main : IO Unit := do
   -- ── render check: type fixtures compile under gcc and clang ────────────────
   runRenderCheck
 
-  -- ── pointer accept/reject oracle vs gcc and clang (ADR 0002 D2, D8, D9) ────
-  runPointerOracleTest
+  -- ── accept/reject oracle vs gcc and clang (ADR 0002 D2, D8, D9; ADR 0005) ──
+  runOracleTest
 
   -- ── _Bool ++/-- differential: C11 6.3.1.2 write-back vs gcc and clang ──────
   runBoolIncDecDiffTest

@@ -95,7 +95,7 @@ private def evalUnop (op : String) (v : Value) : Except Trap Value :=
 private def ctypeToIntType : CType → Option IntType
   | .scalar it _ => some it
   | .array _     => none
-  | .enum _      => none
+  | .enum _ _    => none
   | .ptr _ _     => none
 
 -- pure evaluator for core-form expressions (no call/assign/incdec/ternary/comma)

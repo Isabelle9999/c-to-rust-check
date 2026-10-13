@@ -17,7 +17,7 @@ private def parseValue (ty : CType) (tok : String) : Option Value := do
   match ty with
   | .scalar it _ => some (mkVal it i)
   | .array _     => none
-  | .enum _      => none
+  | .enum _ _    => none
   | .ptr _ _     => none
 
 -- parse whitespace-separated tokens into Args walking the parameter list.

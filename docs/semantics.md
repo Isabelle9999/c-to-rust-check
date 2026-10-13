@@ -33,15 +33,16 @@ A program is in core form when:
   (`a[i]`).  No compound operators (`+=`, `-=`, …), no nested lvalue
   expressions.
 - **Types** (`CType`) are `scalar (ty : IntType) (isConst : Bool)`, `array
-  (elem : IntType)`, `enum (name : String)`, or `ptr (pointee : CType)
-  (isConst : Bool)` (§5.2).  `IntType` is a signedness/rank pair (§5) — core
-  form places no further restriction on which of the twelve integer types a
-  declaration, parameter, array element, or cast target uses, nor on
-  `const`.  Before validation, a separate enum pre-pass (`resolveEnumsProg`)
-  substitutes every `enumConst` with its literal integer value and every
-  `enum` `CType` with `scalar ⟨true, int_⟩ false` (recursing into a pointer's
-  pointee), so no `enum` type or `enumConst` expression survives into
-  elaboration, `coreNF`, or `evalExpr`.
+  (elem : IntType)`, `enum (name : String) (isConst : Bool)`, or `ptr
+  (pointee : CType) (isConst : Bool)` (§5.2).  `IntType` is a
+  signedness/rank pair (§5) — core form places no further restriction on
+  which of the twelve integer types a declaration, parameter, array element,
+  or cast target uses, nor on `const`.  Before validation, a separate enum
+  pre-pass (`resolveEnumsProg`) substitutes every `enumConst` with its
+  literal integer value and every `enum` `CType` with its own integer type
+  (§5), keeping its `const` (recursing into a pointer's pointee), so no
+  `enum` type or `enumConst` expression survives into elaboration, `coreNF`,
+  or `evalExpr`.
 
 The **elaborator** (`CSemantics/Elab.lean`) translates surface C to core
 form before validation: it lifts calls that appear inside a larger expression
@@ -263,6 +264,21 @@ rather than reducing its bit pattern modulo 2, so e.g. `2`, `256`, and
 `convert_x86_inRange`/`convert_idem`/`convert_bool` (§7) prove this wrapping
 is always in range, idempotent, and (for `_Bool`) the zero-compare rule.
 
+An enum type (`.enum name isConst`) resolves to its own integer type (C11
+§6.7.2.2p4): `enumIntType` gives `unsigned int` when no enumerator's value is
+negative, else `int` — the same rule gcc and clang use on x86-64.  An
+enumeration constant (`.enumConst`) is always type `int` (§6.7.2.2p3),
+regardless of its enum's own integer type.  Every enumerator's value must
+fit in `int` (§6.7.2.2p2); `validate` rejects one that doesn't with
+`ValidationError.EnumValueRange`.  `isConst` is kept across resolution, the
+same as for a scalar.  Two types are `compatible` (§6.2.7p1, 6.7.3p10,
+6.7.6.1p2) when: two pointers, their own consts match and their pointees are
+compatible; an enum and a scalar, their consts match and the scalar is the
+enum's own integer type — in either order; anything else, when equal.  An
+enum is never compatible with another enum, even one sharing its integer
+type: `enum E *p; enum F *q = p;` is rejected the same as any other
+pointee-type mismatch.
+
 `promoteType`/`promote` (C11 §6.3.1.1): any rank below `int_` (`bool_`,
 `char_`, `plainChar_`, `short_`) promotes unconditionally to signed `int`,
 regardless of its own signedness — `int` can represent every value of those
@@ -310,6 +326,7 @@ not portable; the Lean column states what this semantics does.
 | Array index out of bounds | Undefined behavior | `.trapped (.indexOOB name idx len)` |
 | Expression evaluation order | Unspecified | Fixed left-to-right (elaborator makes all side-effecting subexpressions explicit before evaluation) |
 | Right-shift of negative signed integer | Implementation-defined | Arithmetic (sign-extending) shift on every signed type, since `x86_64.arithRShift = true` |
+| Enum's integer type | Implementation-defined | `unsigned int` when no enumerator is negative, else `int` |
 | Call to undeclared function | Undefined behavior | `.trapped (.unknownFunction name)` |
 | Array parameter given non-array-variable argument | Constraint violation | `.trapped (.badArrayArg param)` |
 | Callee returns void; caller expects a value | Undefined behavior | `.trapped (.noReturnValue fn)` |
@@ -334,16 +351,18 @@ modulo-by-zero inputs.
 
 ### 5.1 Static type checker
 
-`CSemantics/Types.lean` provides `typeOf (ctx : TyCtx) (enumConsts enumTypes
-: List String) : CExpr → Except TypeError CType`, a static type-of-expression
-function over the **surface** grammar (it accepts `assign`, `incdec`,
-`ternary`, `comma`, and `call` in expression position; it does not require
-`coreNF`).  `TyCtx` is `{ vars : List (String × CType), funcs : List (String
-× CFunc) }`.  `enumConsts` is the program's enumerator member names and
-`enumTypes` its enum tag names (`CProgram.enums`, flattened the same way as
-`Validate.lean`'s `validate`); `resolveIntType` resolves an `.enum tag`
-`CType` to the signed-`int` `IntType` when `tag` is in `enumTypes` (C11
-6.4.4.3 / 6.7.2.2), and `.enumConst` looks `name` up in `enumConsts`.
+`CSemantics/Types.lean` provides `typeOf (ctx : TyCtx) (enumConsts : List
+String) (enumTypes : List CEnumDef) : CExpr → Except TypeError CType`, a
+static type-of-expression function over the **surface** grammar (it accepts
+`assign`, `incdec`, `ternary`, `comma`, and `call` in expression position; it
+does not require `coreNF`).  `TyCtx` is `{ vars : List (String × CType),
+funcs : List (String × CFunc) }`.  `enumConsts` is the program's enumerator
+member names, flattened from `CProgram.enums` the same way as
+`Validate.lean`'s `validate`; `enumTypes` is `CProgram.enums` itself, the
+enum definitions.  `resolveIntType` resolves an `.enum tag` `CType` to
+`tag`'s own integer type (`enumIntType`, C11 6.7.2.2p4) when `tag` is found
+in `enumTypes`, and `.enumConst` looks `name` up in `enumConsts` (always
+`int`, C11 6.7.2.2p3).
 `typeOf` is a pure function; it does not itself walk a whole `CProgram` or
 `CFunc` body — `CSemantics/Run.lean`'s `typeCheckProg` does that (run as
 part of `fullPipeline`, §1), calling `typeOf` at every expression position
@@ -401,30 +420,32 @@ that turn a pointer into `_Bool`.
   declaration's initializer (6.7.9p11), an argument (6.5.2.2p2), and return
   (6.8.6.4p3): destination `D`, source `S` — both arithmetic; or `D` a
   pointer and the source a null pointer constant; or both pointers whose
-  pointees, each with only its own top-level `const` removed, are equal
-  (a deeper `const` must match exactly), and `D`'s pointee is `const` if
-  `S`'s is; or `D` is `_Bool` and `S` is a pointer (6.3.1.2, 6.5.16.1p1 last
-  bullet).  Anything else is `NotAssignable want got`.  Compound
-  assignment checks its operands as the binary operator would (6.5.16.2p1),
-  so `p += 1` stays rejected.
+  pointees, each with only its own top-level `const` removed, are
+  `compatible` (a deeper `const` must match exactly), and `D`'s pointee is
+  `const` if `S`'s is; or `D` is `_Bool` and `S` is a pointer (6.3.1.2,
+  6.5.16.1p1 last bullet).  Anything else is `NotAssignable want got`.
+  Compound assignment checks its operands as the binary operator would
+  (6.5.16.2p1), so `p += 1` stays rejected.
 - Modifiable lvalue (6.5.16p2, 6.5.2.4p1, 6.5.3.1p1): `=`, compound
   assignment, or `++`/`--` on an lvalue of `const` type — a `const`
   variable, a `const` pointer variable, or `*p` through a pointer to
   `const` — is `AssignToConst target`, for every lvalue form.
 - `==`/`!=` (6.5.9p2): both arithmetic; or both pointers whose pointees are
-  equal up to their own top-level `const` (no direction, unlike
+  `compatible` up to their own top-level `const` (no direction, unlike
   assignability); or a pointer and a null pointer constant.  Anything else
   is `BadOperands op l r`.  The result is always `int`.
 - `!`, `&&`, `||` accept a pointer operand, and `?:`'s condition accepts a
   pointer; result types are unchanged (6.5.3.3p1, 6.5.13p2, 6.5.14p2,
   6.5.15p2).  `?:`'s arms (6.5.15p3, p6): both arithmetic (the usual
   arithmetic conversion, 6.5.15p5); or both pointers whose pointees are
-  equal up to their own top-level `const`, giving a pointer to that
+  `compatible` up to their own top-level `const`, giving a pointer to that
   pointee, `const` if either arm's is; or a pointer arm and a null pointer
   constant, giving the pointer arm's type with its own `const` dropped.
+  `compatible` (§5) lets an enum pointee match its own integer type, never
+  another enum.
   Anything else with a pointer arm is `BadOperands "?:" l r`.
 - A cast to a pointer type is valid only from a pointer whose pointee
-  differs from the destination's only in its own top-level `const`, or
+  is `compatible` with the destination's up to its own top-level `const`, or
   from a null pointer constant; a cast from a pointer to `_Bool` is valid
   (6.3.1.2: compared with null, not truncated); every other cast to or
   from a pointer is `BadCast ty`.

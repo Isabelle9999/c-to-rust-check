@@ -38,7 +38,7 @@ private def parseIntTypeStr? (s : String) : Except String IntType :=
   | s        => .error s!"CType: unknown type name \"{s}\""
 
 -- CType: string (non-const scalar), {"ptr": CType, "const"?: bool},
--- {"array": string}, {"enum": string}, or {"type": string, "const"?: bool}
+-- {"array": string}, {"enum": string, "const"?: bool}, or {"type": string, "const"?: bool}
 private partial def parseCType? (j : Json) : Except String CType := do
   match j with
   | .str s   =>
@@ -56,7 +56,10 @@ private partial def parseCType? (j : Json) : Except String CType := do
     match j.getObjVal? "enum" with
     | .ok enumJ =>
       let n ← enumJ.getStr?
-      return .enum n
+      let isConst := match j.getObjValAs? Bool "const" with
+        | .ok b    => b
+        | .error _ => false
+      return .enum n isConst
     | .error _ =>
     match j.getObjVal? "array" with
     | .ok arrJ =>
@@ -280,7 +283,8 @@ private def toJsonCType : CType → Json
   | .scalar it false => .str (intTypeToStr it)
   | .scalar it true  => Json.mkObj [("const", .bool true), ("type", .str (intTypeToStr it))]
   | .array  it       => Json.mkObj [("array", .str (intTypeToStr it))]
-  | .enum   n        => Json.mkObj [("enum", .str n)]
+  | .enum   n false  => Json.mkObj [("enum", .str n)]
+  | .enum   n true   => Json.mkObj [("const", .bool true), ("enum", .str n)]
   | .ptr    p false  => Json.mkObj [("ptr", toJsonCType p)]
   | .ptr    p true   => Json.mkObj [("const", .bool true), ("ptr", toJsonCType p)]
 

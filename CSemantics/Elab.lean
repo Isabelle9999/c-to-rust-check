@@ -549,26 +549,26 @@ private def enumValFlat (enums : List CEnumDef) : List (String × Int) :=
 private def enumValOf (flat : List (String × Int)) (name : String) : Int :=
   (flat.find? (fun p => p.1 == name)).map (·.2) |>.getD 0
 
-private def resolveEnumsType : CType → CType
-  | .enum _  => .scalar ⟨true, .int_⟩ false
-  | .ptr p c => .ptr (resolveEnumsType p) c
-  | other    => other
+private def resolveEnumsType (enums : List CEnumDef) : CType → CType
+  | .enum n c => .scalar ((resolveIntType enums (.enum n c)).toOption.getD ⟨true, .int_⟩) c
+  | .ptr p c  => .ptr (resolveEnumsType enums p) c
+  | other     => other
 
-private def resolveEnumsExpr (flat : List (String × Int)) : CExpr → CExpr
-  | .enumConst n    => .intlit (enumValOf flat n) .dec ""
-  | .binop op l r   => .binop op (resolveEnumsExpr flat l) (resolveEnumsExpr flat r)
-  | .unop op e      => .unop op (resolveEnumsExpr flat e)
-  | .index b i      => .index (resolveEnumsExpr flat b) (resolveEnumsExpr flat i)
-  | .ternary c t f  => .ternary (resolveEnumsExpr flat c)
-                                (resolveEnumsExpr flat t)
-                                (resolveEnumsExpr flat f)
-  | .comma a b      => .comma (resolveEnumsExpr flat a) (resolveEnumsExpr flat b)
-  | .incdec op p e  => .incdec op p (resolveEnumsExpr flat e)
-  | .cast ty e      => .cast (resolveEnumsType ty) (resolveEnumsExpr flat e)
-  | .assign op l r  => .assign op (resolveEnumsExpr flat l) (resolveEnumsExpr flat r)
-  | .call f args    => .call f (args.attach.map (fun ⟨e, _⟩ => resolveEnumsExpr flat e))
-  | .addrOf e       => .addrOf (resolveEnumsExpr flat e)
-  | .deref e        => .deref (resolveEnumsExpr flat e)
+private def resolveEnumsExpr (enums : List CEnumDef) : CExpr → CExpr
+  | .enumConst n    => .intlit (enumValOf (enumValFlat enums) n) .dec ""
+  | .binop op l r   => .binop op (resolveEnumsExpr enums l) (resolveEnumsExpr enums r)
+  | .unop op e      => .unop op (resolveEnumsExpr enums e)
+  | .index b i      => .index (resolveEnumsExpr enums b) (resolveEnumsExpr enums i)
+  | .ternary c t f  => .ternary (resolveEnumsExpr enums c)
+                                (resolveEnumsExpr enums t)
+                                (resolveEnumsExpr enums f)
+  | .comma a b      => .comma (resolveEnumsExpr enums a) (resolveEnumsExpr enums b)
+  | .incdec op p e  => .incdec op p (resolveEnumsExpr enums e)
+  | .cast ty e      => .cast (resolveEnumsType enums ty) (resolveEnumsExpr enums e)
+  | .assign op l r  => .assign op (resolveEnumsExpr enums l) (resolveEnumsExpr enums r)
+  | .call f args    => .call f (args.attach.map (fun ⟨e, _⟩ => resolveEnumsExpr enums e))
+  | .addrOf e       => .addrOf (resolveEnumsExpr enums e)
+  | .deref e        => .deref (resolveEnumsExpr enums e)
   | other           => other
 termination_by e => sizeOf e
 decreasing_by
@@ -579,39 +579,39 @@ decreasing_by
 
 mutual
 
-private def resolveEnumsStmt (flat : List (String × Int)) : CStmt → CStmt
+private def resolveEnumsStmt (enums : List CEnumDef) : CStmt → CStmt
   | .decl n ty init =>
-      .decl n (resolveEnumsType ty) (init.map (resolveEnumsExpr flat))
+      .decl n (resolveEnumsType enums ty) (init.map (resolveEnumsExpr enums))
   | .assign op lhs rhs =>
-      .assign op (resolveEnumsExpr flat lhs) (resolveEnumsExpr flat rhs)
+      .assign op (resolveEnumsExpr enums lhs) (resolveEnumsExpr enums rhs)
   | .ite c thn els =>
-      .ite (resolveEnumsExpr flat c)
-           (thn.attach.map (fun ⟨s, _⟩ => resolveEnumsStmt flat s))
+      .ite (resolveEnumsExpr enums c)
+           (thn.attach.map (fun ⟨s, _⟩ => resolveEnumsStmt enums s))
            (match els with
             | .none    => .none
-            | .some ls => .some (ls.attach.map (fun ⟨s, _⟩ => resolveEnumsStmt flat s)))
+            | .some ls => .some (ls.attach.map (fun ⟨s, _⟩ => resolveEnumsStmt enums s)))
   | .whl c body =>
-      .whl (resolveEnumsExpr flat c) (body.attach.map (fun ⟨s, _⟩ => resolveEnumsStmt flat s))
+      .whl (resolveEnumsExpr enums c) (body.attach.map (fun ⟨s, _⟩ => resolveEnumsStmt enums s))
   | .dowhile c body =>
-      .dowhile (resolveEnumsExpr flat c) (body.attach.map (fun ⟨s, _⟩ => resolveEnumsStmt flat s))
+      .dowhile (resolveEnumsExpr enums c) (body.attach.map (fun ⟨s, _⟩ => resolveEnumsStmt enums s))
   | .for_ (.some ini) cond (.some stp) body =>
-      .for_ (.some (resolveEnumsStmt flat ini)) (cond.map (resolveEnumsExpr flat))
-            (.some (resolveEnumsStmt flat stp)) (body.attach.map (fun ⟨s, _⟩ => resolveEnumsStmt flat s))
+      .for_ (.some (resolveEnumsStmt enums ini)) (cond.map (resolveEnumsExpr enums))
+            (.some (resolveEnumsStmt enums stp)) (body.attach.map (fun ⟨s, _⟩ => resolveEnumsStmt enums s))
   | .for_ (.some ini) cond .none body =>
-      .for_ (.some (resolveEnumsStmt flat ini)) (cond.map (resolveEnumsExpr flat))
-            .none (body.attach.map (fun ⟨s, _⟩ => resolveEnumsStmt flat s))
+      .for_ (.some (resolveEnumsStmt enums ini)) (cond.map (resolveEnumsExpr enums))
+            .none (body.attach.map (fun ⟨s, _⟩ => resolveEnumsStmt enums s))
   | .for_ .none cond (.some stp) body =>
-      .for_ .none (cond.map (resolveEnumsExpr flat))
-            (.some (resolveEnumsStmt flat stp)) (body.attach.map (fun ⟨s, _⟩ => resolveEnumsStmt flat s))
+      .for_ .none (cond.map (resolveEnumsExpr enums))
+            (.some (resolveEnumsStmt enums stp)) (body.attach.map (fun ⟨s, _⟩ => resolveEnumsStmt enums s))
   | .for_ .none cond .none body =>
-      .for_ .none (cond.map (resolveEnumsExpr flat))
-            .none (body.attach.map (fun ⟨s, _⟩ => resolveEnumsStmt flat s))
+      .for_ .none (cond.map (resolveEnumsExpr enums))
+            .none (body.attach.map (fun ⟨s, _⟩ => resolveEnumsStmt enums s))
   | .switch scrut cases =>
-      .switch (resolveEnumsExpr flat scrut)
-              (cases.attach.map (fun ⟨c, _⟩ => resolveEnumsCase flat c))
-  | .ret v      => .ret (v.map (resolveEnumsExpr flat))
-  | .exprstmt e => .exprstmt (resolveEnumsExpr flat e)
-  | .codeLoc l s => .codeLoc l (resolveEnumsStmt flat s)
+      .switch (resolveEnumsExpr enums scrut)
+              (cases.attach.map (fun ⟨c, _⟩ => resolveEnumsCase enums c))
+  | .ret v      => .ret (v.map (resolveEnumsExpr enums))
+  | .exprstmt e => .exprstmt (resolveEnumsExpr enums e)
+  | .codeLoc l s => .codeLoc l (resolveEnumsStmt enums s)
   | .brk => .brk
 termination_by s => sizeOf s
 decreasing_by
@@ -620,8 +620,8 @@ decreasing_by
     | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›; simp at h ⊢; omega)
     | simp_wf; omega
 
-private def resolveEnumsCase (flat : List (String × Int)) : CCase → CCase
-  | .mk lbl body => .mk lbl (body.attach.map (fun ⟨s, _⟩ => resolveEnumsStmt flat s))
+private def resolveEnumsCase (enums : List CEnumDef) : CCase → CCase
+  | .mk lbl body => .mk lbl (body.attach.map (fun ⟨s, _⟩ => resolveEnumsStmt enums s))
 termination_by c => sizeOf c
 decreasing_by
   all_goals first
@@ -630,15 +630,14 @@ decreasing_by
 
 end
 
-private def resolveEnumsFunc (flat : List (String × Int)) (f : CFunc) : CFunc :=
+private def resolveEnumsFunc (enums : List CEnumDef) (f : CFunc) : CFunc :=
   { f with
-    ret    := resolveEnumsType f.ret
-    params := f.params.map (fun p => { p with ty := resolveEnumsType p.ty })
-    body   := f.body.map (resolveEnumsStmt flat) }
+    ret    := resolveEnumsType enums f.ret
+    params := f.params.map (fun p => { p with ty := resolveEnumsType enums p.ty })
+    body   := f.body.map (resolveEnumsStmt enums) }
 
 def resolveEnumsProg (prog : CProgram) : CProgram :=
-  let flat := enumValFlat prog.enums
-  { prog with functions := prog.functions.map (resolveEnumsFunc flat) }
+  { prog with functions := prog.functions.map (resolveEnumsFunc prog.enums) }
 
 def elabProg (prog : CProgram) : CProgram :=
   let prog' := resolveEnumsProg prog

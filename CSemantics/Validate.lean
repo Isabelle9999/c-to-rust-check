@@ -29,6 +29,8 @@ inductive ValidationError where
   | ConversionCheckFailed (fn site : String)
   -- C11 6.2.5p6: _Bool is unsigned; ⟨true, .bool_⟩ is not a valid C type.
   | SignedBool (fn : String)
+  -- C11 6.7.2.2p2: an enumerator's value must fit in int.
+  | EnumValueRange (name : String) (value : Int)
   deriving Repr
 
 -- validation error paired with an optional source location
@@ -133,6 +135,7 @@ private def declaredNames (s : CStmt) : List String := (declaredTypes s).map (·
 -- names of const-typed scalars declared anywhere in a statement (flow-insensitive)
 private def constDeclNames : CStmt → List String
   | .decl n (.scalar _ true) _ => [n]
+  | .decl n (.enum _ true) _   => [n]
   | .decl n (.ptr _ true) _    => [n]
   | .ite _ thn els =>
       thn.attach.flatMap (fun ⟨s, _⟩ => constDeclNames s) ++
@@ -168,11 +171,12 @@ private def checkNotSignedBool (fn : String) (curLoc : Option Loc) (ty : CType) 
   | .array  ⟨true, .bool_⟩   => .error ⟨curLoc, .SignedBool fn⟩
   | _                         => .ok ()
 
-private def checkCType (enumTypes : List String) (fn : String) (curLoc : Option Loc)
+private def checkCType (enumTypes : List CEnumDef) (fn : String) (curLoc : Option Loc)
     (ty : CType) : Except (Located ValidationError) Unit :=
   checkNotSignedBool fn curLoc ty *>
   match ty with
-  | .enum n        => if enumTypes.contains n then .ok () else .error ⟨curLoc, .UnknownEnumType n fn⟩
+  | .enum n _      =>
+    if enumTypes.any (·.name == n) then .ok () else .error ⟨curLoc, .UnknownEnumType n fn⟩
   | .ptr pointee _ => checkCType enumTypes fn curLoc pointee
   | _              => .ok ()
 
@@ -181,7 +185,7 @@ private def checkCType (enumTypes : List String) (fn : String) (curLoc : Option 
 -- curLoc: updated as we descend into codeLoc nodes
 private def checkExpr (funs : Std.HashMap String CFunc)
     (scope : List String) (constVars : List String) (fn : String) (curLoc : Option Loc)
-    (enumConsts : List String) (enumTypes : List String) :
+    (enumConsts : List String) (enumTypes : List CEnumDef) :
     CExpr → Except (Located ValidationError) Unit
   | .intlit _ _ _ => .ok ()
   | .var n =>
@@ -244,7 +248,7 @@ termination_by e => sizeOf e
 -- curLoc: updated on entry to each codeLoc node
 private def checkStmt (funs : Std.HashMap String CFunc)
     (scope : List String) (constVars : List String) (fn : String) (curLoc : Option Loc)
-    (enumConsts : List String) (enumTypes : List String) :
+    (enumConsts : List String) (enumTypes : List CEnumDef) :
     CStmt → Except (Located ValidationError) Unit
   | .decl _ ty init =>
     checkCType enumTypes fn curLoc ty *>
@@ -344,7 +348,7 @@ decreasing_by
 -- exactly: for a pointer, pointee-exact (the pointer's own const, like a
 -- scalar's, is irrelevant to representation); otherwise IntType-exact (so
 -- const differences, which carry no representation change, are ignored)
-private def checkConvExpr (ctx : TyCtx) (enumConsts enumTypes : List String)
+private def checkConvExpr (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef)
     (fn site : String) (curLoc : Option Loc) (want : CType) (e : CExpr) :
     Except (Located ValidationError) Unit :=
   match typeOf ctx enumConsts enumTypes e with
@@ -362,7 +366,7 @@ private def checkConvExpr (ctx : TyCtx) (enumConsts enumTypes : List String)
 
 -- checkConvArgsAt: args[i]'s type must equal params[i]'s type exactly, for
 -- every non-array parameter (array parameters take no conversion)
-private def checkConvArgsAt (ctx : TyCtx) (enumConsts enumTypes : List String)
+private def checkConvArgsAt (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef)
     (fn : String) (curLoc : Option Loc) (callee : String) :
     List Param → List CExpr → Nat → Except (Located ValidationError) Unit
   | [], [], _ => .ok ()
@@ -375,7 +379,7 @@ private def checkConvArgsAt (ctx : TyCtx) (enumConsts enumTypes : List String)
 
 -- checkConvCall: look up callee, then check every argument against its parameter
 private def checkConvCall (funs : Std.HashMap String CFunc) (ctx : TyCtx)
-    (enumConsts enumTypes : List String) (fn : String) (curLoc : Option Loc)
+    (enumConsts : List String) (enumTypes : List CEnumDef) (fn : String) (curLoc : Option Loc)
     (callee : String) (args : List CExpr) : Except (Located ValidationError) Unit :=
   match funs.get? callee with
   | .none    => .ok ()  -- unknown-function already reported by validate
@@ -384,7 +388,7 @@ private def checkConvCall (funs : Std.HashMap String CFunc) (ctx : TyCtx)
 -- checkConvSite: e's type must equal destTy exactly (assign / init / return);
 -- when e is itself a call, also check its arguments
 private def checkConvSite (funs : Std.HashMap String CFunc) (ctx : TyCtx)
-    (enumConsts enumTypes : List String) (fn site : String) (curLoc : Option Loc)
+    (enumConsts : List String) (enumTypes : List CEnumDef) (fn site : String) (curLoc : Option Loc)
     (destTy : CType) (e : CExpr) : Except (Located ValidationError) Unit :=
   (match destTy with
    | .array _ => .ok ()
@@ -397,7 +401,7 @@ private def checkConvSite (funs : Std.HashMap String CFunc) (ctx : TyCtx)
 -- four conversion sites: decl-init, assign, return, and call arguments.
 -- curLoc: updated on entry to each codeLoc node, matching checkStmt.
 private def checkConvStmt (funs : Std.HashMap String CFunc) (ctx : TyCtx)
-    (enumConsts enumTypes : List String) (fn : String) (retTy : CType) (curLoc : Option Loc) :
+    (enumConsts : List String) (enumTypes : List CEnumDef) (fn : String) (retTy : CType) (curLoc : Option Loc) :
     CStmt → Except (Located ValidationError) Unit
   | .decl _ ty (.some e) => checkConvSite funs ctx enumConsts enumTypes fn "init" curLoc ty e
   | .decl _ _ .none      => .ok ()
@@ -443,7 +447,7 @@ decreasing_by
 -- ValidatedProgram), mirroring Run.lean's typeCheckProg, which is run on the
 -- surface program the same way.
 def checkConversions (funs : Std.HashMap String CFunc)
-    (enumConsts enumTypes : List String) (prog : CProgram) :
+    (enumConsts : List String) (enumTypes : List CEnumDef) (prog : CProgram) :
     Except (Located ValidationError) Unit :=
   prog.functions.forM fun f =>
     let varTypes := f.params.map (fun p => (p.name, p.ty)) ++ f.body.flatMap declaredTypes
@@ -453,12 +457,12 @@ def checkConversions (funs : Std.HashMap String CFunc)
 -- flow-insensitive name check: scope is params + all decls; ordering not enforced
 -- function-level errors (Redeclaration) use f.loc; statement errors use curLoc
 private def validateFunc (funs : Std.HashMap String CFunc)
-    (enumConsts enumTypes : List String)
+    (enumConsts : List String) (enumTypes : List CEnumDef)
     (f : CFunc) : Except (Located ValidationError) Unit :=
   let paramNames  := f.params.map (·.name)
   let bodyDecls   := f.body.flatMap declaredNames
   let allNames    := paramNames ++ bodyDecls
-  let constParams := f.params.filter (fun p => match p.ty with | .scalar _ true | .ptr _ true => true | _ => false) |>.map (·.name)
+  let constParams := f.params.filter (fun p => match p.ty with | .scalar _ true | .enum _ true | .ptr _ true => true | _ => false) |>.map (·.name)
   let constBody   := f.body.flatMap constDeclNames
   let constVars   := constParams ++ constBody
   match allNames.find? (fun n => (allNames.filter (· == n)).length > 1) with
@@ -481,7 +485,12 @@ def validate (prog : CProgram) : Except (Located ValidationError) ValidatedProgr
       else .ok (m.insert f.name f))
     (∅ : Std.HashMap String CFunc)
   let enumConsts := prog.enums.flatMap (fun e => e.members.map (·.1))
-  let enumTypes  := prog.enums.map (·.name)
+  let enumTypes  := prog.enums
+  -- C11 6.7.2.2p2: every enumerator's value must fit in int
+  prog.enums.forM (fun e => e.members.forM (fun (name, value) =>
+    if value < IntType.minVal x86_64 ⟨true, .int_⟩ || value > IntType.maxVal x86_64 ⟨true, .int_⟩
+    then .error ⟨.none, .EnumValueRange name value⟩
+    else .ok ()))
   let _ ← prog.functions.mapM (validateFunc funs enumConsts enumTypes)
   return { prog, funs }
 

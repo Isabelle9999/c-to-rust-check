@@ -162,6 +162,10 @@ PROGRAMS = [
         [{"kind": "scalar", "lo": -2147483648, "hi": 2147483647}],
     ),
     (
+        "enum_underlying",
+        [{"kind": "scalar", "lo": -2147483648, "hi": 2147483647}],
+    ),
+    (
         "enum_weekday_next",
         [{"kind": "scalar", "lo": -5, "hi": 10}],
     ),

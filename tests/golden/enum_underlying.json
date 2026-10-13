@@ -1,0 +1,214 @@
+{
+  "enums": [
+    {
+      "members": [
+        {
+          "name": "LOW",
+          "value": 0
+        },
+        {
+          "name": "MID",
+          "value": 1
+        },
+        {
+          "name": "HIGH",
+          "value": 2
+        }
+      ],
+      "name": "Level"
+    },
+    {
+      "members": [
+        {
+          "name": "DOWN",
+          "value": -1
+        },
+        {
+          "name": "SAME",
+          "value": 0
+        },
+        {
+          "name": "UP",
+          "value": 1
+        }
+      ],
+      "name": "Delta"
+    }
+  ],
+  "file": "prog.c",
+  "functions": [
+    {
+      "body": [
+        {
+          "kind": "decl",
+          "loc": {
+            "col": 35,
+            "line": 4
+          },
+          "name": "e",
+          "type": {
+            "enum": "Level"
+          }
+        },
+        {
+          "kind": "decl",
+          "loc": {
+            "col": 40,
+            "line": 5
+          },
+          "name": "s",
+          "type": {
+            "enum": "Delta"
+          }
+        },
+        {
+          "kind": "assign",
+          "lhs": {
+            "kind": "var",
+            "name": "e"
+          },
+          "loc": {
+            "col": 5,
+            "line": 6
+          },
+          "op": "=",
+          "rhs": {
+            "e": {
+              "kind": "var",
+              "name": "d"
+            },
+            "kind": "cast",
+            "type": {
+              "enum": "Level"
+            }
+          }
+        },
+        {
+          "kind": "assign",
+          "lhs": {
+            "kind": "var",
+            "name": "s"
+          },
+          "loc": {
+            "col": 5,
+            "line": 7
+          },
+          "op": "=",
+          "rhs": {
+            "e": {
+              "kind": "var",
+              "name": "d"
+            },
+            "kind": "cast",
+            "type": {
+              "enum": "Delta"
+            }
+          }
+        },
+        {
+          "kind": "return",
+          "loc": {
+            "col": 5,
+            "line": 8
+          },
+          "value": {
+            "kind": "binop",
+            "l": {
+              "kind": "binop",
+              "l": {
+                "kind": "binop",
+                "l": {
+                  "kind": "binop",
+                  "l": {
+                    "kind": "var",
+                    "name": "e"
+                  },
+                  "op": "-",
+                  "r": {
+                    "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
+                    "value": 1
+                  }
+                },
+                "op": ">",
+                "r": {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 0
+                }
+              },
+              "op": "+",
+              "r": {
+                "kind": "binop",
+                "l": {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 2
+                },
+                "op": "*",
+                "r": {
+                  "kind": "binop",
+                  "l": {
+                    "kind": "var",
+                    "name": "s"
+                  },
+                  "op": "<",
+                  "r": {
+                    "kind": "enumconst",
+                    "name": "SAME"
+                  }
+                }
+              }
+            },
+            "op": "+",
+            "r": {
+              "kind": "binop",
+              "l": {
+                "kind": "intlit",
+                "radix": 10,
+                "suffix": "",
+                "value": 4
+              },
+              "op": "*",
+              "r": {
+                "e": {
+                  "kind": "binop",
+                  "l": {
+                    "kind": "var",
+                    "name": "e"
+                  },
+                  "op": "%",
+                  "r": {
+                    "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
+                    "value": 7
+                  }
+                },
+                "kind": "cast",
+                "type": "int"
+              }
+            }
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 3
+      },
+      "name": "enum_underlying",
+      "params": [
+        {
+          "name": "d",
+          "type": "int"
+        }
+      ],
+      "ret": "int"
+    }
+  ],
+  "schema_version": 4
+}

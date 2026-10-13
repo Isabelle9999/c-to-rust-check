@@ -27,7 +27,7 @@ structure CEnumDef where
 inductive CType where
   | scalar (ty : IntType) (isConst : Bool)
   | array  (elem : IntType)
-  | enum   (name : String)
+  | enum   (name : String) (isConst : Bool)
   | ptr    (pointee : CType) (isConst : Bool)
   deriving Repr, BEq
 
