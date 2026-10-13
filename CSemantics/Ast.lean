@@ -22,11 +22,13 @@ structure CEnumDef where
   members : List (String × Int)
   deriving Repr, BEq, Inhabited
 
--- scalar, array, and enum types; array elem is always a scalar IntType
+-- scalar, array, enum, and pointer types; array elem is always a scalar IntType.
+-- ptr's isConst is the pointer's own constness; pointee carries its own.
 inductive CType where
   | scalar (ty : IntType) (isConst : Bool)
   | array  (elem : IntType)
   | enum   (name : String)
+  | ptr    (pointee : CType) (isConst : Bool)
   deriving Repr, BEq
 
 -- function parameter
@@ -52,6 +54,10 @@ inductive CExpr where
   | cast      (ty : CType) (e : CExpr)
   -- enum constant reference; resolveEnumsProg substitutes this with intlit before elab
   | enumConst (name : String)
+  -- &e; e must be a variable or a deref (C11 6.5.3.2p1)
+  | addrOf    (e : CExpr)
+  -- *e; e must be a pointer (C11 6.5.3.2p2); also usable as an lvalue
+  | deref     (e : CExpr)
   deriving Repr, BEq
 
 -- switch case label: explicit integer list or default

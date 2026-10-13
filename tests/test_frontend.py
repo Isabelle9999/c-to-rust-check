@@ -101,12 +101,12 @@ def test_reject(name: str, error: str) -> None:
 
 
 def test_golden_schema_version() -> None:
-    """Every golden JSON must carry schema_version: 3."""
+    """Every golden JSON must carry schema_version: 4."""
     for name in _PROGRAMS:
         golden = os.path.join(_GOLDENS, f"{name}.json")
         with open(golden) as f:
             data = json.load(f)
-        assert data.get("schema_version") == 3, f"{name}.json missing schema_version: 3"
+        assert data.get("schema_version") == 4, f"{name}.json missing schema_version: 4"
 
 
 def test_reject_goto_full_message() -> None:
@@ -220,6 +220,7 @@ _TYPE_FIXTURES = [
     "lit_radix",
     "enum",
     "void_params",
+    "pointer_types",
 ]
 
 

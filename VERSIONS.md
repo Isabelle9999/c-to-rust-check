@@ -1,10 +1,19 @@
 # VERSIONS
-JSON AST schema: 3
+JSON AST schema: 4
 Semantics version: 4
 
-The Lean importer accepts only schema_version 3.  Documents with a missing or
+The Lean importer accepts only schema_version 4.  Documents with a missing or
 different schema_version are rejected before any other field is read, with an error
 naming the found and expected versions.
+
+Schema v3 → v4: pointer types and pointer expressions are now accepted (syntax and
+static type checking only; running a pointer program is not yet supported).  A
+pointer type is `{"ptr": T, "const"?: true}`, where `T` is the pointee type and the
+pointer's own constness is recorded in `"const"` (the pointee's own constness, if
+any, is recorded on `T` itself, the same as elsewhere).  A pointer type can
+carry a `"typedef"` field at its use site, the same as any other typedef'd
+type.  `&e` is emitted as `{"kind": "addrof", "e": E}` and `*e` as
+`{"kind": "deref", "e": E}`, both mirroring unop's existing `"e"` field.
 
 Schema v2 → v3: integer types are now represented by one of 12 canonical strings
 (bool, char, schar, uchar, short, ushort, int, uint, long, ulong, llong, ullong)

@@ -321,7 +321,10 @@ is gone.
 covered by D2's qualifier-only case: the grammar has no integer-pointer
 casts, no general pointer-to-pointer casts, no `void *`, no `%p`, and no
 character-typed access to a pointer's own bytes today, so nothing can
-expose or synthesize yet. Once unions exist (D6), a union of a pointer
+expose or synthesize yet. Converting a pointer to `_Bool` is the one
+exception: it only compares the pointer with null (6.3.1.2) and exposes
+nothing, so it is accepted and is not one of the deferred integer-pointer
+casts. Once unions exist (D6), a union of a pointer
 and an `unsigned char` array (`union { int *p; unsigned char b[8]; }`)
 would give exactly that access — already specified by D1's cross-type
 read, not by anything this decision adds. When general pointer casts

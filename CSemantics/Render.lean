@@ -20,6 +20,8 @@ private def renderType : CType → String
   | .scalar it true  => "const " ++ renderIntType it
   | .array _         => "#error array type outside parameter position"
   | .enum n          => "enum " ++ n
+  | .ptr pointee isConst =>
+      renderType pointee ++ " *" ++ (if isConst then " const" else "")
 
 private def renderParam (p : Param) : String :=
   match p.ty with
@@ -48,11 +50,14 @@ private def renderExpr : CExpr → String
   | .assign op l r   => "(" ++ renderExpr l ++ " " ++ op ++ " " ++ renderExpr r ++ ")"
   | .cast ty e       => "((" ++ renderType ty ++ ")(" ++ renderExpr e ++ "))"
   | .enumConst n     => n
+  | .addrOf e        => "(&" ++ renderExpr e ++ ")"
+  | .deref e         => "(*" ++ renderExpr e ++ ")"
 termination_by e => sizeOf e
 decreasing_by
   all_goals first
     | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CExpr)›; simp at h ⊢; omega)
     | simp_wf; omega
+    | simp_wf
 
 -- Render for-init or for-step without trailing semicolon.
 -- unsupported for-header statements must fail compilation rather than vanish

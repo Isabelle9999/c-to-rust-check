@@ -169,37 +169,55 @@ private def typeCheckExpr (ctx : TyCtx) (enumConsts enumTypes : List String)
   | .ok _    => .ok ()
   | .error t => .error (curLoc, t)
 
-private def typeCheckStmt (ctx : TyCtx) (enumConsts enumTypes : List String)
+-- wrap a pure Types.lean result with the current location
+private def wrapTE {α : Type} (curLoc : Option Loc) : Except TypeError α → Except (Option Loc × TypeError) α
+  | .ok a    => .ok a
+  | .error e => .error (curLoc, e)
+
+-- checkAssignable, run here where e's static type is already in hand
+private def typeCheckAssign (ctx : TyCtx) (enumConsts enumTypes : List String)
+    (curLoc : Option Loc) (d : CType) (e : CExpr) : Except (Option Loc × TypeError) Unit :=
+  match typeOf ctx enumConsts enumTypes e with
+  | .error t => .error (curLoc, t)
+  | .ok eTy  => wrapTE curLoc (checkAssignable enumTypes d e eTy)
+
+-- retTy: the enclosing function's declared return type, fixed for the whole
+-- traversal (C11 6.8.6.4p3), mirroring Elab.lean's elabStmt
+private def typeCheckStmt (ctx : TyCtx) (enumConsts enumTypes : List String) (retTy : CType)
     (curLoc : Option Loc) : CStmt → Except (Option Loc × TypeError) Unit
-  | .decl _ _ init  => init.elim (.ok ()) (typeCheckExpr ctx enumConsts enumTypes curLoc)
-  | .assign _ l r   =>
-      typeCheckExpr ctx enumConsts enumTypes curLoc l *>
-      typeCheckExpr ctx enumConsts enumTypes curLoc r
+  -- C11 6.7.9p11: the initializer must be assignable to the declared type
+  | .decl _ ty init => init.elim (.ok ()) (typeCheckAssign ctx enumConsts enumTypes curLoc ty)
+  | .assign op l r  =>
+      match typeOf ctx enumConsts enumTypes l, typeOf ctx enumConsts enumTypes r with
+      | .error t, _ => .error (curLoc, t)
+      | _, .error t => .error (curLoc, t)
+      | .ok lTy, .ok rTy => wrapTE curLoc (checkAssignStmt enumTypes op l lTy r rTy)
   | .ite e thn els  =>
       typeCheckExpr ctx enumConsts enumTypes curLoc e *>
-      thn.attach.forM (fun ⟨s, _⟩ => typeCheckStmt ctx enumConsts enumTypes curLoc s) *>
+      thn.attach.forM (fun ⟨s, _⟩ => typeCheckStmt ctx enumConsts enumTypes retTy curLoc s) *>
       (match els with
        | .none    => .ok ()
-       | .some ls => ls.attach.forM (fun ⟨s, _⟩ => typeCheckStmt ctx enumConsts enumTypes curLoc s))
+       | .some ls => ls.attach.forM (fun ⟨s, _⟩ => typeCheckStmt ctx enumConsts enumTypes retTy curLoc s))
   | .whl e body     =>
       typeCheckExpr ctx enumConsts enumTypes curLoc e *>
-      body.attach.forM (fun ⟨s, _⟩ => typeCheckStmt ctx enumConsts enumTypes curLoc s)
+      body.attach.forM (fun ⟨s, _⟩ => typeCheckStmt ctx enumConsts enumTypes retTy curLoc s)
   | .dowhile e body =>
       typeCheckExpr ctx enumConsts enumTypes curLoc e *>
-      body.attach.forM (fun ⟨s, _⟩ => typeCheckStmt ctx enumConsts enumTypes curLoc s)
+      body.attach.forM (fun ⟨s, _⟩ => typeCheckStmt ctx enumConsts enumTypes retTy curLoc s)
   | .for_ ini cond step body =>
-      (match ini with | .none => .ok () | .some s => typeCheckStmt ctx enumConsts enumTypes curLoc s) *>
+      (match ini with | .none => .ok () | .some s => typeCheckStmt ctx enumConsts enumTypes retTy curLoc s) *>
       cond.elim (.ok ()) (typeCheckExpr ctx enumConsts enumTypes curLoc) *>
-      (match step with | .none => .ok () | .some s => typeCheckStmt ctx enumConsts enumTypes curLoc s) *>
-      body.attach.forM (fun ⟨s, _⟩ => typeCheckStmt ctx enumConsts enumTypes curLoc s)
+      (match step with | .none => .ok () | .some s => typeCheckStmt ctx enumConsts enumTypes retTy curLoc s) *>
+      body.attach.forM (fun ⟨s, _⟩ => typeCheckStmt ctx enumConsts enumTypes retTy curLoc s)
   | .switch e cases =>
       typeCheckExpr ctx enumConsts enumTypes curLoc e *>
       cases.attach.forM (fun ⟨c, _⟩ => match c with
-        | .mk _ body => body.attach.forM (fun ⟨s, _⟩ => typeCheckStmt ctx enumConsts enumTypes curLoc s))
+        | .mk _ body => body.attach.forM (fun ⟨s, _⟩ => typeCheckStmt ctx enumConsts enumTypes retTy curLoc s))
   | .brk            => .ok ()
-  | .ret v          => v.elim (.ok ()) (typeCheckExpr ctx enumConsts enumTypes curLoc)
+  -- C11 6.8.6.4p3: the returned value must be assignable to the function's return type
+  | .ret v          => v.elim (.ok ()) (typeCheckAssign ctx enumConsts enumTypes curLoc retTy)
   | .exprstmt e     => typeCheckExpr ctx enumConsts enumTypes curLoc e
-  | .codeLoc l s    => typeCheckStmt ctx enumConsts enumTypes (some l) s
+  | .codeLoc l s    => typeCheckStmt ctx enumConsts enumTypes retTy (some l) s
 termination_by s => sizeOf s
 decreasing_by
   all_goals first
@@ -214,7 +232,7 @@ private def typeCheckProg (prog : CProgram) (enumConsts enumTypes : List String)
   prog.functions.forM fun f =>
     let scope := f.params.map (fun p => (p.name, p.ty)) ++ f.body.flatMap declaredTypes
     let ctx : TyCtx := { vars := scope, funcs := prog.functions.map (fun g => (g.name, g)) }
-    f.body.forM (typeCheckStmt ctx enumConsts enumTypes f.loc)
+    f.body.forM (typeCheckStmt ctx enumConsts enumTypes f.ret f.loc)
 
 -- one stage of the pipeline below failed; each variant carries exactly what
 -- that stage's own Except carries, so a caller can report it the same way
@@ -226,11 +244,13 @@ inductive PipelineError where
 
 -- the full sequence crun runs on a freshly-parsed program: validate the
 -- surface form, type-check it, elaborate to core form, validate the
--- elaborated form, check that it is in core form (checkCoreForm: anything
--- the elaborator failed to lower is a located rejection here, never a
--- stuck run), then check that the elaborator inserted a conversion
--- wherever one was needed
--- (CSemantics/Validate.lean's checkConversions). Shared by Crun.lean,
+-- elaborated form, check that the elaborator inserted a conversion wherever
+-- one was needed (CSemantics/Validate.lean's checkConversions), then check
+-- that it is in core form (checkCoreForm: anything the elaborator failed to
+-- lower is a located rejection here, never a stuck run). checkConversions
+-- runs before checkCoreForm so a not-yet-executable construct (pointers) is
+-- still elaborated, validated, and conversion-checked in full, and only then
+-- stopped — never earlier, and never at runtime. Shared by Crun.lean,
 -- LeanDiff.lean, and any test needing the same sequence, so the three can't
 -- drift from each other — see docs/adr/0003-implicit-conversions.md.
 def fullPipeline (prog : CProgram) : Except PipelineError ValidatedProgram := do
@@ -240,6 +260,6 @@ def fullPipeline (prog : CProgram) : Except PipelineError ValidatedProgram := do
   let _ ← (typeCheckProg prog enumConsts enumTypes).mapError (fun (loc, e) => .typeError loc e)
   let elaborated := elabProg prog
   let vp ← (validate elaborated).mapError .validation
-  let _ ← (checkCoreForm elaborated).mapError .validation
   let _ ← (checkConversions vp.funs enumConsts enumTypes elaborated).mapError .validation
+  let _ ← (checkCoreForm elaborated).mapError .validation
   return vp

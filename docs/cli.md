@@ -37,7 +37,7 @@ lake exe crun <file.c> <fn> [--fuel N] [--steps] <arg>...
 | 1. parse (`frontend/c_to_json.py`, then JSON deserialize) | exit **1**: the front-end's own `file:line:col: RejectXxx` message, or a deserialize error |
 | 2. `validate` (surface form) | exit **3**: `ValidationError`, located when available |
 | 3. type-check (`CSemantics.Types.typeOf` over every expression in the surface form) | exit **2**: `TypeError`, located when available |
-| 4. `elabProg`, then `validate`, `checkCoreForm`, `checkConversions` (`CSemantics/Run.lean`'s `fullPipeline`; `validate` again is mechanically required — `ValidatedProgram`'s constructor is private to it, and the runner needs one built from the elaborated, core-form program) | exit **3**: `ValidationError` |
+| 4. `elabProg`, then `validate`, `checkConversions`, `checkCoreForm` (`CSemantics/Run.lean`'s `fullPipeline`; `validate` again is mechanically required — `ValidatedProgram`'s constructor is private to it, and the runner needs one built from the elaborated, core-form program; `checkConversions` runs before `checkCoreForm` so a not-yet-executable construct, such as a pointer, is still elaborated, validated, and conversion-checked in full before being stopped) | exit **3**: `ValidationError` |
 | entry-function lookup / argument binding | exit **4**: no such function, or an argument/arity mismatch |
 | 5. run (`step?`-bounded by fuel) | result-dependent, see below |
 

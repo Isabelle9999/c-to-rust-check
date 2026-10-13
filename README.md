@@ -27,5 +27,6 @@ refine the original C. See `docs/adr/0001-direction.md`.
 
 Current coverage: all 12 integer types (x86-64 LP64), C11 promotions and
 conversions, control flow, arrays, function calls and recursion, enums, casts,
-typedefs, a static type checker, and the `crun` CLI. Pointers, structs, and the
-memory model are next.
+typedefs, a static type checker, and the `crun` CLI. Pointer syntax and its
+static type checking are in; running a pointer program is not yet supported.
+Structs and the memory model are next.

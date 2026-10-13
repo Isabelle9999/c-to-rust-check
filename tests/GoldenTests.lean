@@ -2007,6 +2007,7 @@ where
     | .comma a b    => findIntlitExpr a |>.orElse (fun () => findIntlitExpr b)
     | .index b i    => findIntlitExpr b |>.orElse (fun () => findIntlitExpr i)
     | .call _ args  => args.findSome? findIntlitExpr
+    | .addrOf e | .deref e => findIntlitExpr e
     | .incdec _ _ _ | .var _ | .enumConst _ => none
   findIntlitStmt : CStmt → Option (Int × LitRadix × String)
     | .decl _ _ (.some e)   => findIntlitExpr e
@@ -2052,24 +2053,24 @@ where
     | .codeLoc _ s        => findCastStmt s
     | _                   => none
 
--- schema_version gate: v2 and missing-version docs must be rejected with a
+-- schema_version gate: v3 and missing-version docs must be rejected with a
 -- clear error naming found and expected versions, before any field is read
 private def runSchemaVersionTest : IO Unit := do
-  -- schema_version 2: error must name both versions, not mention "radix"
-  let sv2doc := "{\"schema_version\": 2, \"file\": \"t.c\", \"functions\": []}"
-  let j ← ofExcept (Lean.Json.parse sv2doc)
+  -- schema_version 3: error must name both versions, not mention "radix"
+  let sv3doc := "{\"schema_version\": 3, \"file\": \"t.c\", \"functions\": []}"
+  let j ← ofExcept (Lean.Json.parse sv3doc)
   match (Lean.fromJson? j : Except String CProgram) with
-  | .ok _  => throw (IO.userError "schema_version gate: v2 doc unexpectedly accepted")
+  | .ok _  => throw (IO.userError "schema_version gate: v3 doc unexpectedly accepted")
   | .error msg =>
     if !msg.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: error has wrong prefix: {msg}")
-    if (msg.splitOn "2").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name found version 2: {msg}")
     if (msg.splitOn "3").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name expected version 3: {msg}")
+      throw (IO.userError s!"schema_version gate: error does not name found version 3: {msg}")
+    if (msg.splitOn "4").length < 2 then
+      throw (IO.userError s!"schema_version gate: error does not name expected version 4: {msg}")
     if (msg.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: error mentions 'radix' (too late): {msg}")
-    IO.println s!"schema_version gate (v2 rejected): {msg}"
+    IO.println s!"schema_version gate (v3 rejected): {msg}"
   -- missing schema_version: also rejected before field parsing
   let nodoc := "{\"file\": \"t.c\", \"functions\": []}"
   let j2 ← ofExcept (Lean.Json.parse nodoc)
@@ -2078,18 +2079,18 @@ private def runSchemaVersionTest : IO Unit := do
   | .error msg2 =>
     if !msg2.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: missing-version error has wrong prefix: {msg2}")
-    if (msg2.splitOn "3").length < 2 then
-      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 3: {msg2}")
+    if (msg2.splitOn "4").length < 2 then
+      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 4: {msg2}")
     if (msg2.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: missing-version error mentions 'radix': {msg2}")
     IO.println s!"schema_version gate (missing rejected): {msg2}"
   IO.println "schema_version gate: ok"
 
 private def runTypeFixtureTests : IO Unit := do
-  -- round-trip all 10 type fixtures (including enum and void_params)
+  -- round-trip all 11 type fixtures (including enum, void_params, pointer_types)
   for name in (["all_types", "type_spellings", "typedef_basic", "typedef_chain",
                 "const_param", "restrict_drop", "cast_expr", "lit_radix", "enum",
-                "void_params"] : List String) do
+                "void_params", "pointer_types"] : List String) do
     roundTripTypeFixture name
 
   -- all_types: 12 canonical param types survive round-trip
@@ -2347,12 +2348,12 @@ private def runTypeCheckerTests : IO Unit := do
   -- 6. const target (const local assigned)
   let constCtx : TyCtx := { vars := [("c", .scalar ⟨true, .int_⟩ true)], funcs := [] }
   match typeOf constCtx [] [] (.assign "=" (.var "c") (.intlit 2 .dec "")) with
-  | .error (.AssignToConst "c") => IO.println "typeOf const-assign: ok"
+  | .error (.AssignToConst (.var "c")) => IO.println "typeOf const-assign: ok"
   | r => throw (IO.userError s!"typeOf const-assign: expected AssignToConst, got {repr r}")
 
   -- 7. const target via incdec
   match typeOf constCtx [] [] (.incdec "++" "pre" (.var "c")) with
-  | .error (.AssignToConst "c") => IO.println "typeOf const-incdec: ok"
+  | .error (.AssignToConst (.var "c")) => IO.println "typeOf const-incdec: ok"
   | r => throw (IO.userError s!"typeOf const-incdec: expected AssignToConst, got {repr r}")
 
   -- 8. scalar/array param mismatch (passing array where scalar expected)
@@ -2695,7 +2696,7 @@ private def runRenderCheck : IO Unit := do
   let fixtures : List String :=
     ["all_types", "type_spellings", "typedef_basic", "typedef_chain",
      "const_param", "restrict_drop", "cast_expr", "lit_radix", "enum",
-     "void_params"]
+     "void_params", "pointer_types"]
   for name in fixtures do
     let prog ← parseTypeFixture name
     let src  := render prog
@@ -2707,6 +2708,105 @@ private def runRenderCheck : IO Unit := do
         IO.Process.exit 1
       IO.println s!"render-check {name} [{compiler}]: ok"
   IO.println "render check: all type fixtures compile ok"
+
+-- ── pointer accept/reject oracle (ADR 0002 D2, D8, D9) ──────────────────────
+-- each entry's Bool is C's own verdict (true = accept, false = reject);
+-- gcc 13.3 and clang 18.1 agree with every one under
+-- -std=c11 -pedantic-errors -Wall -Wextra -Werror -c
+private def ptrOracleCases : List (Bool × String) := [
+  (true,  "int f(void){ int x = 1; int *p = &x; return *p; }"),
+  (true,  "int f(void){ int x = 1; const int *p = &x; return *p; }"),
+  (true,  "int f(void){ const int x = 1; const int *p = &x; return *p; }"),
+  (true,  "int f(void){ int x = 1; int *const p = &x; *p = 2; return x; }"),
+  (true,  "int f(void){ int *p = 0; return p == 0; }"),
+  (true,  "int f(void){ int x = 1; int *p = &x; int **pp = &p; return **pp; }"),
+  (true,  "int f(void){ int x = 1; int *p = &x; return !p; }"),
+  (true,  "int f(void){ int x = 1; int *p = &x; const int *q = p; return p == q; }"),
+  (true,  "int g(const int *p){ return *p; } int f(void){ int x = 3; return g(&x); }"),
+  (true,  "int *g(int *p){ return p; } int f(void){ int x = 3; return *g(&x); }"),
+  (true,  "int f(void){ int x = 1; int *p = &x; const int *q = (const int *)p; return *q; }"),
+  (true,  "int f(void){ int *p = (int *)0; return p == 0; }"),
+  (true,  "int f(void){ int x = 1; int *p = &x; return *&*p; }"),
+  (true,  "int f(void){ int x = 1; int *p = &x; return p && 1; }"),
+  (true,  "int f(void){ int x = 1; int *p = &x; return 0 != p; }"),
+  (true,  "int f(void){ int x = 1; int *p = &x; if (p) { return 1; } return 0; }"),
+  (true,  "int f(void){ int x = 1; const int *p = &x; int *q = (int *)p; return *q; }"),
+  (false, "int f(void){ const int x = 1; int *p = &x; return *p; }"),
+  (false, "int f(void){ int x = 1; int *p = x; return *p; }"),
+  (false, "int f(void){ int x = 1; int *p = &x; int y = p; return y; }"),
+  (false, "int f(void){ long x = 1; int *p = &x; return *p; }"),
+  (false, "int f(void){ int x = 1; const int *p = &x; *p = 2; return x; }"),
+  (false, "int f(void){ int x = 1; int y = 2; int *const p = &x; p = &y; return *p; }"),
+  (false, "int f(void){ int x = 1; return *x; }"),
+  (false, "int f(void){ int x = 1; int *p = &x; return p == 1; }"),
+  (false, "int f(void){ int x = 1; return &(x + 1) != 0; }"),
+  (false, "int f(void){ int x = 1; long *q = 0; int *p = &x; return p == q; }"),
+  (false, "int g(int *p){ return *p; } int f(void){ const int x = 3; return g(&x); }"),
+  (false, "int *g(void){ return 1; } int f(void){ return *g(); }"),
+  (false, "int f(void){ unsigned x = 1; int *p = &x; return *p; }"),
+  (false, "int f(void){ int x = 1; int *p = &x; const int **pp = &p; return **pp; }"),
+  (true,  "typedef int *ip; int f(void){ int x = 1; ip p = &x; return *p; }"),
+  (false, "typedef const int *cip; int f(void){ int x = 1; cip p = &x; *p = 2; return x; }"),
+  (true,  "typedef int *ip; int f(void){ int x = 1; const ip p = &x; *p = 2; return x; }"),
+  (false, "typedef int *ip; int f(void){ int x = 1; int y = 2; const ip p = &x; p = &y; return *p; }"),
+  (true,  "int f(void){ int c = 1; int x = 1; int y = 2; int *p = c ? &x : &y; return *p; }"),
+  (true,  "int f(void){ int c = 1; int x = 1; const int *q = &x; const int *p = c ? &x : q; return *p; }"),
+  (false, "int f(void){ int c = 1; int x = 1; const int *q = &x; int *p = c ? &x : q; return *p; }"),
+  (true,  "int f(void){ int c = 1; int x = 1; int *p = c ? &x : 0; return p != 0; }"),
+  (true,  "int f(void){ int c = 0; int x = 1; int *p = c ? 0 : &x; return *p; }"),
+  (false, "int f(void){ int c = 1; int x = 1; long y = 2; return *(c ? &x : &y) != 0; }"),
+  (false, "int f(void){ int c = 1; int x = 1; int *p = c ? &x : 1; return *p; }"),
+  (true,  "int f(void){ int x = 1; int *p = &x; _Bool b = p; return b; }"),
+  (true,  "int f(void){ int x = 1; int *p = &x; return (_Bool)p; }"),
+  (true,  "_Bool g(int *p){ return p; } int f(void){ int x = 1; return g(&x); }")]
+
+-- our own verdict: frontend-reject or any error besides NotCoreForm means
+-- reject; a parsed program that's .ok or stops at NotCoreForm means accept
+-- (pointers are not yet executable, so NotCoreForm is the expected stop)
+private def pipelineAccepts (src : String) (path : String) : IO Bool := do
+  -- C11 5.1.1.2p2: a source file ends in a new-line
+  IO.FS.writeFile path (src ++ "\n")
+  let feOut ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  if feOut.exitCode ≠ 0 then return false
+  match (do
+      let j ← Lean.Json.parse feOut.stdout
+      (Lean.fromJson? j : Except String CProgram)) with
+  | .error _ => return false
+  | .ok prog =>
+    match fullPipeline prog with
+    | .ok _                                           => return true
+    | .error (.validation { err := .NotCoreForm _, .. }) => return true
+    | .error _                                         => return false
+
+private def runPointerOracleTest : IO Unit := do
+  let tmpDir := "/tmp/lean_ptr_oracle"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
+  -- runProgramDiffTest's compiler list, with -pedantic-errors -c as specified
+  let compilers : List (String × String × Array String) := [
+    ("/usr/bin/gcc", "gcc",
+      #["-std=c11", "-pedantic-errors", "-Wall", "-Wextra", "-Werror", "-c"]),
+    ("/usr/bin/clang", "clang",
+      #["-std=c11", "-pedantic-errors", "-Wall", "-Wextra", "-Werror", "-c"]) ]
+  let mut idx : Nat := 0
+  let mut failures : Nat := 0
+  for (expectAccept, src) in ptrOracleCases do
+    let path := s!"{tmpDir}/case_{idx}.c"
+    let ourVerdict ← pipelineAccepts src path
+    let mut compilerVerdicts : List (String × Bool) := []
+    for (compilerPath, compilerName, flags) in compilers do
+      let objPath := s!"{tmpDir}/case_{idx}_{compilerName}.o"
+      let cc ← IO.Process.output { cmd := compilerPath, args := flags ++ #[path, "-o", objPath] }
+      compilerVerdicts := compilerVerdicts ++ [(compilerName, cc.exitCode == 0)]
+    let allOk := ourVerdict == expectAccept &&
+                 compilerVerdicts.all (fun (_, v) => v == expectAccept)
+    if !allOk then
+      failures := failures + 1
+      IO.eprintln s!"pointer oracle case {idx} MISMATCH (expected {expectAccept}): \
+        ours={ourVerdict} compilers={repr compilerVerdicts}\n  src: {src}"
+    idx := idx + 1
+  if failures > 0 then
+    throw (IO.userError s!"pointer oracle: {failures} of {idx} cases disagree with C")
+  IO.println s!"pointer oracle: all {idx} cases match C's verdict (pipeline, gcc, clang)"
 
 def main : IO Unit := do
   let names ← corpusNames
@@ -3481,6 +3581,9 @@ def main : IO Unit := do
 
   -- ── render check: type fixtures compile under gcc and clang ────────────────
   runRenderCheck
+
+  -- ── pointer accept/reject oracle vs gcc and clang (ADR 0002 D2, D8, D9) ────
+  runPointerOracleTest
 
   -- ── _Bool ++/-- differential: C11 6.3.1.2 write-back vs gcc and clang ──────
   runBoolIncDecDiffTest

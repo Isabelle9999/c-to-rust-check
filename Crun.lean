@@ -50,6 +50,7 @@ private def parseValue (ty : CType) (tok : String) : Option Value := do
   | .scalar it _ => some (mkVal it i)
   | .array _     => none
   | .enum _      => none
+  | .ptr _ _     => none
 
 -- parse whitespace-already-split tokens into Args walking the parameter
 -- list: an array param consumes <L> then L element tokens; the immediately

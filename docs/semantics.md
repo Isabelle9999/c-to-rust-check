@@ -16,23 +16,31 @@ A program is in core form when:
 - **Expressions** are `intlit`, `var`, `binop`, `unop`, `index`, and `cast`
   only.  No `assign`, `incdec`, `ternary`, `comma`, `call`, or `enumConst` in
   expression position (`enumConst` is eliminated earlier still, by the enum
-  pre-pass — see below).
+  pre-pass — see below).  `addrOf` and `deref` (§5.2) are excluded for now,
+  as is a `cast` to a pointer type: pointers are accepted syntax and are
+  fully type-checked, but are not yet executable.
 - **Statements** are `decl`, `assign` with a plain `=` operator, `exprstmt`,
   `ite`, `ret`, `whl`, and `brk`.  The right-hand side of an `assign`, the
   initializer of a `decl`, and the expression of an `exprstmt` may be a `call`
   expression — calls are permitted in statement position only.  Surface forms
-  `for_`, `dowhile`, and `switch` are rejected.
+  `for_`, `dowhile`, and `switch` are rejected.  A `decl` of pointer type is
+  excluded for now, for the same reason as `addrOf`/`deref` above — and so,
+  separately, is a pointer-typed parameter or return type, checked alongside
+  a function's body rather than within it, since a pointer value can escape
+  a function through either without the body itself containing an excluded
+  construct (e.g. `int *f(int *p) { return p; }`).
 - **Assignments** target either a bare variable (`x`) or an array cell
   (`a[i]`).  No compound operators (`+=`, `-=`, …), no nested lvalue
   expressions.
 - **Types** (`CType`) are `scalar (ty : IntType) (isConst : Bool)`, `array
-  (elem : IntType)`, or `enum (name : String)`.  `IntType` is a
-  signedness/rank pair (§5) — core form places no further restriction on
-  which of the twelve integer types a declaration, parameter, array element,
-  or cast target uses, nor on `const`.  Before validation, a separate enum
-  pre-pass (`resolveEnumsProg`) substitutes every `enumConst` with its
-  literal integer value and every `enum` `CType` with `scalar ⟨true, int_⟩
-  false`, so no `enum` type or `enumConst` expression survives into
+  (elem : IntType)`, `enum (name : String)`, or `ptr (pointee : CType)
+  (isConst : Bool)` (§5.2).  `IntType` is a signedness/rank pair (§5) — core
+  form places no further restriction on which of the twelve integer types a
+  declaration, parameter, array element, or cast target uses, nor on
+  `const`.  Before validation, a separate enum pre-pass (`resolveEnumsProg`)
+  substitutes every `enumConst` with its literal integer value and every
+  `enum` `CType` with `scalar ⟨true, int_⟩ false` (recursing into a pointer's
+  pointee), so no `enum` type or `enumConst` expression survives into
   elaboration, `coreNF`, or `evalExpr`.
 
 The **elaborator** (`CSemantics/Elab.lean`) translates surface C to core
@@ -72,10 +80,12 @@ function's return type — and wraps the source in `.cast destTy e` whenever
 they differ.  Compound assignment and `incdec` need no separate handling:
 both already desugar to a plain assignment (`x = x op e`), so the general
 assignment rule casts their write-back to `x`'s own type.  The `?:`
-temporary is typed with the usual arithmetic conversion of its two arms'
-own types (6.5.15p5, matching `typeOf`'s `.ternary` rule exactly) rather
-than a fixed `int`, so a `long long`-ranged chosen arm reaches its
-destination unnarrowed; the `switch` scrutinee's temporary is typed with
+temporary is typed by calling `typeOf` on the elaborated ternary itself
+(6.5.15p5, p6), not a fixed `int`: the usual arithmetic conversion of its
+two arms' own types, so a `long long`-ranged chosen arm reaches its
+destination unnarrowed, or — when an arm is a pointer (§5.2) — that
+`.ternary` rule's own pointer result, so the rule exists only once; the
+`switch` scrutinee's temporary is typed with
 the controlling expression's own promoted type (6.8.4.2p5), and each case
 constant converts to that same type in the comparison chain, rather than
 both narrowing to a fixed `int`.  A call whose return type doesn't match
@@ -96,8 +106,12 @@ the pre-elaboration surface program, where a legal implicit conversion has
 not yet been made explicit and so is not yet type-exact.  `CSemantics/
 Run.lean`'s `fullPipeline` runs the whole sequence — validate the surface
 program, type-check it, elaborate, validate the elaborated program, check
-core form, check conversions — once, shared by `Crun.lean`,
-`LeanDiff.lean`, and `tests/GoldenTests.lean`.
+conversions, check core form — once, shared by `Crun.lean`,
+`LeanDiff.lean`, and `tests/GoldenTests.lean`.  Conversions are checked
+*before* core form so that a not-yet-executable construct (today, a
+pointer — §5.2) is still elaborated, validated, and conversion-checked in
+full, and is stopped by `NotCoreForm` only at the very end, never earlier
+and never at runtime.
 
 Design rationale: keeping the executable fragment small (no compound
 operators, no pointer arithmetic, calls only in statement position) makes it
@@ -344,12 +358,104 @@ under):
 | `UnknownEnum name` | an `enumConst` not in `enumConsts`, or an `enum` `CType` whose tag is not in `enumTypes` |
 | `NotScalar ty` | an array (or non-integer) type used where a scalar is required: index base, arithmetic operand, ternary/assign operand |
 | `NotArithmetic ty` | reserved; not currently produced by any `typeOf` case |
-| `NotLvalue e` | the left-hand side of an `assign` is not a `var` or `index` |
+| `NotLvalue e` | the left-hand side of an `assign` is not a `var`, `index`, or `deref`, or the operand of `&` is not a `var` or `deref` (§5.2) |
 | `ArityMismatch callee expected got` | a `call`'s argument count doesn't match the callee's parameter count |
-| `ArgType callee i` | argument `i` is an array where the parameter is scalar (or vice versa), or the two array element types differ |
-| `BadCast ty` | a `cast` whose target type is an array |
+| `ArgType callee i` | argument `i` is an array where the parameter is scalar or pointer (or vice versa), or the two array element types differ |
+| `BadCast ty` | a `cast` whose target type is an array, or a cast to or from a pointer other than the pointer-cast forms §5.2 allows |
 | `Unrepresentable v radix suffix` | an integer literal with no candidate type wide enough to hold it (§5) |
-| `AssignToConst name` | an `assign` or `incdec` whose target is a `const`-qualified variable |
+| `AssignToConst target` | an `assign` or `incdec` whose target (a `var`, `index`, or `deref`) has `const`-qualified type — see §5.2 |
+| `NotPointer ty` | unop `*`'s operand is not a pointer (§5.2) |
+| `NotAssignable want got` | a non-array, non-arithmetic, non-pointer-compatible assignment/initialization/argument/return pairing (§5.2) |
+| `BadOperands op l r` | `==`/`!=`, or `?:`'s arms, between operand types that are neither both arithmetic nor pointer-compatible (§5.2) |
+
+---
+
+## 5.2 Pointers
+
+Pointer syntax and C11's static rules for it are accepted and fully
+type-checked (ADR `0002-memory-model.md`, decisions D2, D8, D9); running a
+pointer program is not yet supported — see §1's core-form exclusions.
+
+**Accepted syntax.** A pointer declarator for a parameter, local, or return
+type, where the pointee is an integer type, an enum, a typedef'd integer
+type, or another pointer; `const` may sit at any level (`const int *`,
+`int *const`, `const int *const *`), including through a typedef naming a
+pointer type.  `&e` and `*e`; `*e` also as the target of `=`, compound
+assignment, and `++`/`--`.  `==`/`!=` between two pointers, or between a
+pointer and a null pointer constant (an integer literal whose value is `0`,
+any radix or suffix — C11 6.3.2.3p3).  A pointer as a condition (`if`,
+`while`, `for`, `do`, `!`, `&&`, `||`, and the condition of `?:`), and as
+either or both arms of `?:` itself.  Casts that change only the pointee's
+own top-level `const`, that turn a null pointer constant into a pointer, or
+that turn a pointer into `_Bool`.
+
+**Static rules** (`CSemantics/Types.lean`'s `typeOf`):
+
+- `&e` (6.5.3.2p1): `e` must be a variable (of integer, enum, or pointer
+  type) or a `*e`; anything else is `NotLvalue`, and an array-typed
+  variable is `NotScalar`.  The result is a pointer to `e`'s own type with
+  its qualifiers kept.
+- `*e` (6.5.3.2p2): `e` must be a pointer, else `NotPointer ty`; the result
+  is the pointee type.
+- Assignability (6.5.16.1p1), checked identically at assignment, a
+  declaration's initializer (6.7.9p11), an argument (6.5.2.2p2), and return
+  (6.8.6.4p3): destination `D`, source `S` — both arithmetic; or `D` a
+  pointer and the source a null pointer constant; or both pointers whose
+  pointees, each with only its own top-level `const` removed, are equal
+  (a deeper `const` must match exactly), and `D`'s pointee is `const` if
+  `S`'s is; or `D` is `_Bool` and `S` is a pointer (6.3.1.2, 6.5.16.1p1 last
+  bullet).  Anything else is `NotAssignable want got`.  Compound
+  assignment checks its operands as the binary operator would (6.5.16.2p1),
+  so `p += 1` stays rejected.
+- Modifiable lvalue (6.5.16p2, 6.5.2.4p1, 6.5.3.1p1): `=`, compound
+  assignment, or `++`/`--` on an lvalue of `const` type — a `const`
+  variable, a `const` pointer variable, or `*p` through a pointer to
+  `const` — is `AssignToConst target`, for every lvalue form.
+- `==`/`!=` (6.5.9p2): both arithmetic; or both pointers whose pointees are
+  equal up to their own top-level `const` (no direction, unlike
+  assignability); or a pointer and a null pointer constant.  Anything else
+  is `BadOperands op l r`.  The result is always `int`.
+- `!`, `&&`, `||` accept a pointer operand, and `?:`'s condition accepts a
+  pointer; result types are unchanged (6.5.3.3p1, 6.5.13p2, 6.5.14p2,
+  6.5.15p2).  `?:`'s arms (6.5.15p3, p6): both arithmetic (the usual
+  arithmetic conversion, 6.5.15p5); or both pointers whose pointees are
+  equal up to their own top-level `const`, giving a pointer to that
+  pointee, `const` if either arm's is; or a pointer arm and a null pointer
+  constant, giving the pointer arm's type with its own `const` dropped.
+  Anything else with a pointer arm is `BadOperands "?:" l r`.
+- A cast to a pointer type is valid only from a pointer whose pointee
+  differs from the destination's only in its own top-level `const`, or
+  from a null pointer constant; a cast from a pointer to `_Bool` is valid
+  (6.3.1.2: compared with null, not truncated); every other cast to or
+  from a pointer is `BadCast ty`.
+- Everything else on pointers keeps today's errors and stays unsupported:
+  arithmetic, relational comparison, subtraction, `p[i]`, and `++`/`--` on
+  a pointer (`NotScalar`, through `resolveIntType`).
+
+**Conversions** (`CSemantics/Elab.lean`'s `castIfNeeded`): at the four
+assignability sites above, when the source's type differs from the
+destination's up to the destination's own top-level `const` — a null
+pointer constant, a pointee gaining `const`, or a `_Bool` destination with
+a pointer source — the source is wrapped in `.cast destTy e`, the same
+mechanism §1 describes for arithmetic conversions, so core form stays
+type-exact at every site.  `&*e` elaborates to `e` directly (6.5.3.2p3:
+neither operator is evaluated).  A null pointer constant compared with a
+pointer is cast to that pointer's type (6.5.9p5).  The `?:` temporary
+(§1) is typed by calling `typeOf` on the elaborated ternary itself, so this
+arm rule is not duplicated in the elaborator.
+
+**The stop.** `checkCoreForm` rejects `addrOf`, `deref`, a pointer-typed
+`decl`, and a cast to a pointer type within a function's body, and a
+pointer-typed parameter or return type on the function itself — the
+pointer-related forms `coreNF` excludes (§1) — with `NotCoreForm`, after
+elaboration, validation, and conversion-checking all complete;
+`evalExpr`/`step?` never see one.
+
+**Not yet supported**: running a pointer program (D1, D3–D7, D10 of the
+ADR — blocks, objects, lifetimes, indeterminate values, layout, aliasing,
+the structured view); pointer arithmetic, relational comparison, and
+subtraction; subscripting through a pointer; integer–pointer casts and
+general pointer-to-pointer casts (D9); `void *`.
 
 ---
 
@@ -492,14 +598,18 @@ assumption about the semantics.
 
 The front end (`frontend/c_to_json.py`) emits a `"loc"` field on every
 statement node and every function definition it serializes to JSON, since
-schema version 2.  The current schema version is **3** (field
-`schema_version: 3` in the top-level object); the Lean importer accepts only
-3 and rejects anything else with an error naming the found and expected
-versions.  Schema v3 is the one carrying the full integer type set described
-in §5: the twelve canonical type strings, `const`/array-element type shapes,
-integer-literal `radix`/`suffix` metadata, `cast` expression nodes, and
-typedef-reference annotations — see `VERSIONS.md` for the exact v2→v3 and
-v1→v2 changelogs.
+schema version 2.  The current schema version is **4** (field
+`schema_version: 4` in the top-level object); the Lean importer accepts only
+4 and rejects anything else with an error naming the found and expected
+versions.  Schema v4 adds the pointer type and expression shapes described
+in §5.2: `{"ptr": T, "const"?: true}`, `{"kind": "addrof", "e": E}`, and
+`{"kind": "deref", "e": E}`.  A pointer type can carry a `"typedef"` field
+at its use site like any other typedef'd type (§5).  Schema v3 is the one
+carrying the full integer type set described in §5: the twelve canonical
+type strings, `const`/array-element type shapes, integer-literal
+`radix`/`suffix` metadata, `cast` expression nodes, and typedef-reference
+annotations — see `VERSIONS.md` for the exact v3→v4, v2→v3, and v1→v2
+changelogs.
 
 ### Loc structure
 

@@ -317,7 +317,7 @@ class Exporter:
         result: dict = {
             "file": os.path.basename(path),
             "functions": funcs,
-            "schema_version": 3,
+            "schema_version": 4,
         }
         if self._enums:
             result["enums"] = [
@@ -337,6 +337,8 @@ class Exporter:
                 self._reject(coord, f"RejectUnsupported(typedef to non-scalar: {name})")
                 raise
             self._typedefs[name] = ty_json
+        elif isinstance(ty_node, c_ast.PtrDecl):
+            self._typedefs[name] = self._ptr_type(ty_node)
         else:
             self._reject(coord, f"RejectUnsupported(typedef to non-scalar: {name})")
 
@@ -352,6 +354,8 @@ class Exporter:
                 self._reject(coord, f"RejectUnsupported(typedef to non-scalar: {name})")
                 raise
             self._typedefs[name] = ty_json
+        elif isinstance(ty_node, c_ast.PtrDecl):
+            self._typedefs[name] = self._ptr_type(ty_node)
         else:
             self._reject(coord, f"RejectUnsupported(typedef to non-scalar: {name})")
 
@@ -442,6 +446,31 @@ class Exporter:
         ty_json = self._ident_type_json(node.type, coord, typedef_name=None)
         return self._type_with_const(ty_json, is_const)
 
+    def _ptr_type(self, node: c_ast.PtrDecl) -> object:
+        """Return {"ptr": pointee, "const": true?} for a PtrDecl.
+
+        The pointee is an integer type, an enum, a typedef'd integer type, or
+        another pointer (recurses); a pointer to an array or to a function
+        (ArrayDecl / FuncDecl under this PtrDecl) still gives RejectPointer.
+        """
+        coord = getattr(node, "coord", None)
+        is_const = self._quals_extract(node.quals, coord)
+        inner = node.type
+        if isinstance(inner, c_ast.PtrDecl):
+            pointee = self._ptr_type(inner)
+        elif isinstance(inner, c_ast.TypeDecl):
+            inner_coord = getattr(inner, "coord", coord)
+            inner_const = self._quals_extract(inner.quals, inner_coord)
+            ty_json = self._ident_type_json(inner.type, inner_coord, typedef_name=None)
+            pointee = self._type_with_const(ty_json, inner_const)
+        else:
+            self._reject(coord, "RejectPointer")
+            raise Reject("unreachable")
+        result: dict = {"ptr": pointee}
+        if is_const:
+            result["const"] = True
+        return result
+
     def _param_type(self, node: object) -> object:
         coord = getattr(node, "coord", None)
         if isinstance(node, c_ast.TypeDecl):
@@ -462,13 +491,16 @@ class Exporter:
             # Arrays don't support const element in this subset; reject const array elem
             if is_const:
                 self._reject(inner_coord, "RejectUnsupported(const array element)")
+            # Arrays don't support a pointer element either (a typedef'd pointer)
+            if isinstance(elem_json, dict) and "ptr" in elem_json:
+                self._reject(inner_coord, "RejectPointer")
             if isinstance(elem_json, str):
                 return {"array": elem_json}
             elif isinstance(elem_json, dict) and "type" in elem_json:
                 return {"array": elem_json["type"]}
             return {"array": elem_json}
         if isinstance(node, c_ast.PtrDecl):
-            self._reject(coord, "RejectPointer")
+            return self._ptr_type(node)
         self._reject(coord, f"RejectUnsupported({type(node).__name__})")
         raise Reject("unreachable")
 
@@ -483,7 +515,7 @@ class Exporter:
                 self._reject(coord, "RejectVLA")
             self._reject(coord, "RejectUnsupported(ArrayDecl)")
         if isinstance(node, c_ast.PtrDecl):
-            self._reject(coord, "RejectPointer")
+            return self._ptr_type(node)
         self._reject(coord, f"RejectUnsupported({type(node).__name__})")
         raise Reject("unreachable")
 
@@ -519,7 +551,12 @@ class Exporter:
     def _func(self, node: c_ast.FuncDef) -> dict:  # type: ignore[type-arg]
         decl = node.decl
         func_decl = decl.type  # FuncDecl
-        ret = self._scalar_type(func_decl.type)  # TypeDecl
+        ret_decl = func_decl.type  # TypeDecl or PtrDecl
+        ret = (
+            self._ptr_type(ret_decl)
+            if isinstance(ret_decl, c_ast.PtrDecl)
+            else self._scalar_type(ret_decl)
+        )
         params = self._params(func_decl.args)
         body = self._block(node.body)
         result: dict = {  # type: ignore[type-arg]
@@ -717,6 +754,8 @@ class Exporter:
                 "idx": self._expr(node.subscript),
                 "kind": "index",
             }
+        if isinstance(node, c_ast.UnaryOp) and node.op == "*":
+            return {"e": self._expr(node.expr), "kind": "deref"}
         raise Reject(f"RejectUnsupported(lvalue:{type(node).__name__})")
 
     # ── expressions ───────────────────────────────────────────────────────────
@@ -825,11 +864,17 @@ class Exporter:
             if not isinstance(type_node, c_ast.Typename):
                 self._reject(coord, "RejectUnsupported(Cast.to_type)")
             decl_node = type_node.type
-            if not isinstance(decl_node, c_ast.TypeDecl):
+            if isinstance(decl_node, c_ast.PtrDecl):
+                ty_final = self._ptr_type(decl_node)
+            elif isinstance(decl_node, c_ast.TypeDecl):
+                is_const = self._quals_extract(decl_node.quals, coord)
+                ty_json = self._ident_type_json(
+                    decl_node.type, coord, typedef_name=None
+                )
+                ty_final = self._type_with_const(ty_json, is_const)
+            else:
                 self._reject(coord, "RejectUnsupported(Cast to non-scalar)")
-            is_const = self._quals_extract(decl_node.quals, coord)
-            ty_json = self._ident_type_json(decl_node.type, coord, typedef_name=None)
-            ty_final = self._type_with_const(ty_json, is_const)
+                raise Reject("unreachable")
             return {
                 "e": self._expr(node.expr),
                 "kind": "cast",
@@ -878,9 +923,12 @@ class Exporter:
                 "target": self._lv(node.expr),
             }
         coord = getattr(node, "coord", None)
-        if op in ("*", "&"):
-            self._reject(coord, "RejectPointer")
-            raise Reject("unreachable")
+        if op == "&":
+            if isinstance(node.expr, c_ast.ArrayRef):
+                self._reject(coord, "RejectUnsupported(addrof of subscript)")
+            return {"e": self._expr(node.expr), "kind": "addrof"}
+        if op == "*":
+            return {"e": self._expr(node.expr), "kind": "deref"}
         self._reject(coord, f"RejectUnsupported(UnaryOp.op={op})")
         raise Reject("unreachable")
 

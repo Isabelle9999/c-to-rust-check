@@ -37,13 +37,22 @@ private def parseIntTypeStr? (s : String) : Except String IntType :=
   | "ullong" => .ok ⟨false, .longLong_⟩
   | s        => .error s!"CType: unknown type name \"{s}\""
 
--- CType: string (non-const scalar), {"array": string}, {"enum": string}, or {"type": string, "const"?: bool}
+-- CType: string (non-const scalar), {"ptr": CType, "const"?: bool},
+-- {"array": string}, {"enum": string}, or {"type": string, "const"?: bool}
 private partial def parseCType? (j : Json) : Except String CType := do
   match j with
   | .str s   =>
     let it ← parseIntTypeStr? s
     return .scalar it false
   | .obj _   =>
+    match j.getObjVal? "ptr" with
+    | .ok ptrJ =>
+      let pointee ← parseCType? ptrJ
+      let isConst := match j.getObjValAs? Bool "const" with
+        | .ok b    => b
+        | .error _ => false
+      return .ptr pointee isConst
+    | .error _ =>
     match j.getObjVal? "enum" with
     | .ok enumJ =>
       let n ← enumJ.getStr?
@@ -127,6 +136,10 @@ private partial def fromJsonCExpr? (j : Json) : Except String CExpr := do
                  (← j.getObjVal? "e" >>= fromJsonCExpr?)
   | "enumconst" =>
     return .enumConst (← j.getObjValAs? String "name")
+  | "addrof" =>
+    return .addrOf (← j.getObjVal? "e" >>= fromJsonCExpr?)
+  | "deref" =>
+    return .deref (← j.getObjVal? "e" >>= fromJsonCExpr?)
   | k => .error s!"CExpr: unknown kind \"{k}\""
 
 instance : Lean.FromJson CExpr where fromJson? := fromJsonCExpr?
@@ -231,13 +244,13 @@ instance : Lean.FromJson CEnumDef where
     let members ← membArr.toList.mapM parseCEnumMember?
     return { name, members }
 
--- CProgram: schema_version must be exactly 3; checked before any other field
+-- CProgram: schema_version must be exactly 4; checked before any other field
 instance : Lean.FromJson CProgram where
   fromJson? j := do
     let sv ← match j.getObjVal? "schema_version" with
-      | .error _ => .error "schema_version: missing, expected 3"
+      | .error _ => .error "schema_version: missing, expected 4"
       | .ok v    => v.getInt?
-    if sv ≠ 3 then .error s!"schema_version: expected 3, got {sv}"
+    if sv ≠ 4 then .error s!"schema_version: expected 4, got {sv}"
     else do
     let file      ← j.getObjValAs? String       "file"
     let functions ← j.getObjValAs? (List CFunc) "functions"
@@ -268,6 +281,8 @@ private def toJsonCType : CType → Json
   | .scalar it true  => Json.mkObj [("const", .bool true), ("type", .str (intTypeToStr it))]
   | .array  it       => Json.mkObj [("array", .str (intTypeToStr it))]
   | .enum   n        => Json.mkObj [("enum", .str n)]
+  | .ptr    p false  => Json.mkObj [("ptr", toJsonCType p)]
+  | .ptr    p true   => Json.mkObj [("const", .bool true), ("ptr", toJsonCType p)]
 
 instance : Lean.ToJson CType where toJson := toJsonCType
 
@@ -302,6 +317,10 @@ private def toJsonCExpr : CExpr → Json
     Json.mkObj [("e", toJsonCExpr e), ("kind", .str "cast"), ("type", Lean.toJson ty)]
   | .enumConst n     =>
     Json.mkObj [("kind", .str "enumconst"), ("name", .str n)]
+  | .addrOf e        =>
+    Json.mkObj [("e", toJsonCExpr e), ("kind", .str "addrof")]
+  | .deref e         =>
+    Json.mkObj [("e", toJsonCExpr e), ("kind", .str "deref")]
 
 instance : Lean.ToJson CExpr where toJson := toJsonCExpr
 
@@ -378,7 +397,7 @@ instance : Lean.ToJson CProgram where
   toJson p :=
     let base := [("file",           .str p.file),
                  ("functions",      .arr (p.functions.map toJsonCFunc).toArray),
-                 ("schema_version", .num 3)]
+                 ("schema_version", .num 4)]
     let withEnums := if p.enums.isEmpty then base
       else base ++ [("enums", .arr (p.enums.map toJsonCEnumDef).toArray)]
     Json.mkObj withEnums

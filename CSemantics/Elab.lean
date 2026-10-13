@@ -63,6 +63,8 @@ private def containsCall : CExpr → Bool
   | .unop _ e    => containsCall e
   | .index b i   => containsCall b || containsCall i
   | .cast _ e    => containsCall e
+  | .addrOf e    => containsCall e
+  | .deref e     => containsCall e
   | _            => false
 
 -- TyCtx (Types.lean) carries each function's variable types — grown with
@@ -84,18 +86,38 @@ private def exprIntType (ctx : TyCtx) (e : CExpr) : Option IntType :=
   | .error _ => none
   | .ok ty   => destIntType ty
 
+-- e's own static CType, unreduced; used for pointer destinations, where the
+-- pointee's identity (not just its width/signedness) must be compared
+private def exprCType (ctx : TyCtx) (e : CExpr) : Option CType :=
+  (typeOf ctx [] [] e).toOption
+
 private def addVar (ctx : TyCtx) (n : String) (ty : CType) : TyCtx :=
   { ctx with vars := (n, ty) :: ctx.vars }
 
 -- wrap e in a cast to destTy when e's static type differs from destTy (C11
 -- 6.5.16.1 assignment / 6.7.9p11 initialization / 6.5.2.2p7 argument passing /
--- 6.8.6.4p3 return); left alone when either side isn't a resolvable scalar
--- IntType (array; or a typeOf failure, which validate's own checks reject
--- separately).
+-- 6.8.6.4p3 return). For a pointer destTy, a cast is wrapped only when e is a
+-- null pointer constant, or its pointee gains destTy's own top-level const
+-- (ADR 0002 D2); already-equal pointers are left alone, as is anything
+-- checkAssignable has already rejected upstream. Left alone when either side
+-- isn't a resolvable scalar IntType (array; or a typeOf failure, which
+-- validate's own checks reject separately).
 private def castIfNeeded (ctx : TyCtx) (destTy : CType) (e : CExpr) : CExpr :=
-  match destIntType destTy, exprIntType ctx e with
-  | some want, some got => if got == want then e else .cast destTy e
-  | _, _                 => e
+  match destTy, exprCType ctx e with
+  | .ptr destPointee _, srcTy =>
+    if isNullPtrConst e then .cast destTy e
+    else match srcTy with
+      | some (.ptr srcPointee _) =>
+        if stripTopConst destPointee == stripTopConst srcPointee && destPointee != srcPointee
+        then .cast destTy e
+        else e
+      | _ => e
+  -- C11 6.3.1.2: a pointer source is compared with null, not truncated
+  | .scalar ⟨_, .bool_⟩ _, some (.ptr _ _) => .cast destTy e
+  | _, _ =>
+    match destIntType destTy, exprIntType ctx e with
+    | some want, some got => if got == want then e else .cast destTy e
+    | _, _                 => e
 
 -- cast e to lhs's own static type; used at assignment sites, where the
 -- destination is an expression (a variable or array element) rather than a
@@ -139,7 +161,17 @@ private def elabExpr (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × Na
   | .binop op l r, n =>
       let (pre1, l', n1, ctx1) := elabExpr ctx l n
       let (pre2, r', n2, ctx2) := elabExpr ctx1 r n1
-      (pre1 ++ pre2, .binop op l' r', n2, ctx2)
+      -- C11 6.5.9p5: a null pointer constant compared with a pointer is
+      -- cast to that pointer's own type
+      if op == "==" || op == "!=" then
+        match exprCType ctx2 l', exprCType ctx2 r' with
+        | some (.ptr p c), _ =>
+          (pre1 ++ pre2, .binop op l' (if isNullPtrConst r' then .cast (.ptr p c) r' else r'), n2, ctx2)
+        | _, some (.ptr p c) =>
+          (pre1 ++ pre2, .binop op (if isNullPtrConst l' then .cast (.ptr p c) l' else l') r', n2, ctx2)
+        | _, _ => (pre1 ++ pre2, .binop op l' r', n2, ctx2)
+      else
+        (pre1 ++ pre2, .binop op l' r', n2, ctx2)
   | .unop op e, n =>
       let (pre, e', n', ctx') := elabExpr ctx e n
       (pre, .unop op e', n', ctx')
@@ -173,18 +205,17 @@ private def elabExpr (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × Na
       (rPre ++ lPre ++ [stmt], l', n2, ctx2)
   | .ternary c t f, n =>
       -- branch preludes inside arms to preserve single-branch evaluation.
-      -- r's type is the usual arithmetic conversion of the arms' own types
-      -- (C11 6.5.15p5), matching Types.typeOf's .ternary rule exactly, so
-      -- the chosen arm's value survives into r unnarrowed; only then is r
+      -- r's type is whatever Types.typeOf's own .ternary rule gives the
+      -- elaborated ternary — the usual arithmetic conversion of the arms'
+      -- own types (C11 6.5.15p5), or the pointer-arm result (p3, p6) — read
+      -- back from typeOf itself so the rule exists only once; only then is r
       -- registered, so the arms' own elaboration can't see it.
       let (condPre, c', n1, ctx1) := elabExpr ctx c n
       let (r, n2)              := fresh n1
       let (tPre, t', n3, ctx3) := elabExpr ctx1 t n2
       let (fPre, f', n4, ctx4) := elabExpr ctx3 f n3
       let resultTy : CType :=
-        match exprIntType ctx4 t', exprIntType ctx4 f' with
-        | some ti, some fi => .scalar (convType ti fi) false
-        | _, _              => .scalar ⟨true, .int_⟩ false
+        (typeOf ctx4 [] [] (.ternary c' t' f')).toOption.getD (.scalar ⟨true, .int_⟩ false)
       let ctx5 := addVar ctx4 r resultTy
       (condPre ++ [.decl r resultTy .none,
                    .ite c'
@@ -214,17 +245,27 @@ private def elabExpr (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × Na
       (pre, .cast ty e', n', ctx')
   -- unreachable after resolveEnumsProg; kept for exhaustiveness
   | .enumConst _, n => ([], .intlit 0 .dec "", n, ctx)
+  -- C11 6.5.3.2p3: &*e is equivalent to e; neither operator is evaluated
+  | .addrOf (.deref inner), n => elabExpr ctx inner n
+  | .addrOf e, n =>
+      let (pre, e', n', ctx') := elabExpr ctx e n
+      (pre, .addrOf e', n', ctx')
+  | .deref e, n =>
+      let (pre, e', n', ctx') := elabExpr ctx e n
+      (pre, .deref e', n', ctx')
 termination_by e _ => sizeOf e
 decreasing_by
   all_goals first
     | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CExpr)›; simp at h ⊢; omega)
     | simp_wf; omega
+    | simp_wf
 
 -- drop const from a declared scalar type: a hoisted declaration (split from
 -- its initializer, see hoistTop) carries no initializer, so it cannot stay
 -- const
 private def dropConstTy : CType → CType
   | .scalar it _ => .scalar it false
+  | .ptr p _     => .ptr p false
   | other        => other
 
 -- hoistTop: a declaration at the top level of a (already-elaborated) case
@@ -508,10 +549,10 @@ private def enumValFlat (enums : List CEnumDef) : List (String × Int) :=
 private def enumValOf (flat : List (String × Int)) (name : String) : Int :=
   (flat.find? (fun p => p.1 == name)).map (·.2) |>.getD 0
 
-private def resolveEnumsType (ty : CType) : CType :=
-  match ty with
-  | .enum _ => .scalar ⟨true, .int_⟩ false
-  | other   => other
+private def resolveEnumsType : CType → CType
+  | .enum _  => .scalar ⟨true, .int_⟩ false
+  | .ptr p c => .ptr (resolveEnumsType p) c
+  | other    => other
 
 private def resolveEnumsExpr (flat : List (String × Int)) : CExpr → CExpr
   | .enumConst n    => .intlit (enumValOf flat n) .dec ""
@@ -526,12 +567,15 @@ private def resolveEnumsExpr (flat : List (String × Int)) : CExpr → CExpr
   | .cast ty e      => .cast (resolveEnumsType ty) (resolveEnumsExpr flat e)
   | .assign op l r  => .assign op (resolveEnumsExpr flat l) (resolveEnumsExpr flat r)
   | .call f args    => .call f (args.attach.map (fun ⟨e, _⟩ => resolveEnumsExpr flat e))
+  | .addrOf e       => .addrOf (resolveEnumsExpr flat e)
+  | .deref e        => .deref (resolveEnumsExpr flat e)
   | other           => other
 termination_by e => sizeOf e
 decreasing_by
   all_goals first
     | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CExpr)›; simp at h ⊢; omega)
     | simp_wf; omega
+    | simp_wf
 
 mutual
 
