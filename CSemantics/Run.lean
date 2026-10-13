@@ -210,7 +210,9 @@ private def typeCheckStmt (ctx : TyCtx) (enumConsts : List String) (enumTypes : 
       (match step with | .none => .ok () | .some s => typeCheckStmt ctx enumConsts enumTypes retTy curLoc s) *>
       body.attach.forM (fun ⟨s, _⟩ => typeCheckStmt ctx enumConsts enumTypes retTy curLoc s)
   | .switch e cases =>
-      typeCheckExpr ctx enumConsts enumTypes curLoc e *>
+      (match typeOf ctx enumConsts enumTypes e with
+       | .error t => .error (curLoc, t)
+       | .ok eTy  => wrapTE curLoc (checkSwitchLabels enumTypes eTy cases)) *>
       cases.attach.forM (fun ⟨c, _⟩ => match c with
         | .mk _ body => body.attach.forM (fun ⟨s, _⟩ => typeCheckStmt ctx enumConsts enumTypes retTy curLoc s))
   | .brk            => .ok ()

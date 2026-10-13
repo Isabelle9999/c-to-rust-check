@@ -1895,6 +1895,26 @@ private def runLocFixtureG : IO Unit := do
   | .ok r => throw (IO.userError s!"fixture g: expected divByZero, got {repr r}")
   | .error e => throw (IO.userError s!"fixture g: init error {repr e}")
 
+-- fixture h: switch_prelabel — a declaration before a switch's first case
+-- label is in scope in every case but its own position is never reached
+-- (C11 6.8.4.2p7); f(0) matches case 0, so the leading "int i = 4" never
+-- runs and i is read uninitialized; f(1) matches no case, so the default
+-- (not the leading case) returns 1
+private def runLocFixtureH : IO Unit := do
+  let prog ← readLocFixture "switch_prelabel"
+  let vp ← IO.ofExcept (fullPipeline prog |>.mapError (fun e => s!"fixture h: {repr e}"))
+  match runProgram vp "f" [.scalar (vi32 0)] 1000 with
+  | .ok (.trapped (.uninitRead "i") (.some l)) =>
+    if l.line != 4 then
+      throw (IO.userError s!"fixture h: f(0): expected line 4, got {l.line}")
+    IO.println "fixture h (switch_prelabel): f(0) traps uninitRead i at line 4 ok"
+  | .ok r => throw (IO.userError s!"fixture h: f(0): expected uninitRead i, got {repr r}")
+  | .error e => throw (IO.userError s!"fixture h: f(0): init error {repr e}")
+  match runProgram vp "f" [.scalar (vi32 1)] 1000 with
+  | .ok (.done (.some (.int _ 1))) => IO.println "fixture h (switch_prelabel): f(1)=1 ok"
+  | .ok r => throw (IO.userError s!"fixture h: f(1): expected done 1, got {repr r}")
+  | .error e => throw (IO.userError s!"fixture h: f(1): init error {repr e}")
+
 -- invariance: coreNF, validate outcome, elabCheck acceptance, and run result are
 -- identical for each corpus program and for stripLocs of it
 private def runLocInvariance : IO Unit := do
@@ -2709,7 +2729,7 @@ private def runRenderCheck : IO Unit := do
       IO.println s!"render-check {name} [{compiler}]: ok"
   IO.println "render check: all type fixtures compile ok"
 
--- ── accept/reject oracle (ADR 0002 D2, D8, D9; ADR 0005) ────────────────────
+-- ── accept/reject oracle (ADR 0002 D2, D8, D9; ADR 0004; ADR 0005) ──────────
 -- each entry's Bool is C's own verdict (true = accept, false = reject);
 -- gcc 13.3 and clang 18.1 agree with every one under
 -- -std=c11 -pedantic-errors -Wall -Wextra -Werror -c
@@ -2768,7 +2788,12 @@ private def oracleCases : List (Bool × String) := [
   (false, "enum E { X = 2147483647, Y }; int f(void){ return Y > 0; }"),
   (true,  "enum E { X = 2147483647 }; int f(void){ return X > 0; }"),
   (false, "enum E { X = -2147483649L }; int f(void){ return X < 0; }"),
-  (true,  "enum E { X = -2147483647 - 1 }; int f(void){ return X < 0; }")]
+  (true,  "enum E { X = -2147483647 - 1 }; int f(void){ return X < 0; }"),
+  (false, "int f(int x){ int y = 0; switch (x) { case 1: y = 1; break; case 1: y = 2; break; } return y; }"),
+  (false, "int f(int x){ int y = 0; switch (x) { default: y = 1; break; default: y = 2; break; } return y; }"),
+  (false, "int f(unsigned u){ int y = 0; switch (u) { case -1: y = 1; break; case 4294967295u: y = 2; break; } return y; }"),
+  (true,  "int f(long long w){ int y = 0; switch (w) { case 1: y = 1; break; case 4294967297LL: y = 2; break; } return y; }"),
+  (true,  "int f(int x){ int y = 0; switch (x) { int t; case 1: t = 2; y = t; break; default: y = 3; } return y; }")]
 
 -- our own verdict: frontend-reject or any error besides NotCoreForm means
 -- reject; a parsed program that's .ok or stops at NotCoreForm means accept
@@ -3558,6 +3583,7 @@ def main : IO Unit := do
   runLocFixtureE
   runLocFixtureF
   runLocFixtureG
+  runLocFixtureH
 
   -- ── location invariance: locs don't affect coreNF/validate/run ─
   runLocInvariance
@@ -3592,7 +3618,7 @@ def main : IO Unit := do
   -- ── render check: type fixtures compile under gcc and clang ────────────────
   runRenderCheck
 
-  -- ── accept/reject oracle vs gcc and clang (ADR 0002 D2, D8, D9; ADR 0005) ──
+  -- ── accept/reject oracle vs gcc and clang (ADR 0002 D2, D8, D9; ADR 0004; ADR 0005) ──
   runOracleTest
 
   -- ── _Bool ++/-- differential: C11 6.3.1.2 write-back vs gcc and clang ──────

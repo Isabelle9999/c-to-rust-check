@@ -50,6 +50,7 @@ _LOCATION_FIXTURES = [
     "unbound",
     "fallthrough",
     "for_step_trap",
+    "switch_prelabel",
 ]
 
 # statement kind strings emitted by the frontend

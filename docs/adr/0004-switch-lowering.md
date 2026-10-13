@@ -49,6 +49,17 @@ this lowering nothing the front end accepts should reach the runner not in
 core form, and this makes any future gap a located rejection (exit 3)
 instead of a `step?` stuck state.
 
+Items before the switch's first case label become a leading, unlabeled
+case entry of their own (C11 6.8.4.2p7's own example): numbered like any
+other, but the if-chain and the default's own position never select it,
+so it never runs — the lowering still hoists any declaration out of it the
+usual way. Three checks run on the surface switch before any of this
+(`CSemantics/Types.lean`'s `checkSwitchLabels`): the controlling
+expression must be of integer type (`NotScalar` otherwise, 6.8.4.2p1);
+after converting every case constant to that expression's own promoted
+type, no two may be equal (`DuplicateCase`, 6.8.4.2p3); and no switch may
+carry more than one `default` (`DuplicateDefault`, 6.8.4.2p3).
+
 ## Grounds
 
 C11 6.8.4.2p4 (a switch jumps to, into, or past its body according to the

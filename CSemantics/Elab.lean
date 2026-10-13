@@ -308,6 +308,7 @@ private def buildKChain (ctx : TyCtx) (t : String) (ty : CType) (kName : String)
     List (Nat × CaseLabel) → List CStmt
   | []                  => []
   | (_, .dflt) :: rest  => buildKChain ctx t ty kName rest
+  | (_, .explicit []) :: rest => buildKChain ctx t ty kName rest
   | (i, .explicit vals) :: rest =>
     let elseBranch := buildKChain ctx t ty kName rest
     [.ite (buildOr t ty vals) [mkAssign ctx (.var kName) (.intlit (i : Int) .dec "")]

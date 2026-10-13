@@ -37,6 +37,11 @@ for name in "${PROGRAMS[@]}"; do
       [[ "${input:0:1}" == '#' ]] && continue
 
       printf '%s\n' "$input" > "$progdir/input.txt"
+      # gcc only: clang -Werror rejects some renders for their shape, not
+      # their meaning — -Wparentheses-equality on the renderer's own
+      # "((a == b))" conditions (9 identity, 11 elaborated renders), and
+      # -Wsometimes-uninitialized on the switch lowering's "k <= i" guards
+      # (2 elaborated renders).
       actual=$(bash "$REPO/oracle/run_native.sh" gcc "" "$progdir" \
                     "$progdir/input.txt" 2>&1 || true)
 

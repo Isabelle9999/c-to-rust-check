@@ -6,6 +6,8 @@ set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO"
 
+lake build crun >/dev/null
+
 pass=0
 fail=0
 

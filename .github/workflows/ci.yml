@@ -126,6 +126,8 @@ jobs:
       - uses: leanprover/lean-action@v1
       - name: run lean differential
         run: bash scripts/lean_diff.sh
+      - name: run crun smoke test
+        run: bash tests/crun_test.sh
   pinned-toolchain-gates:
     # Explicit pinned-version install rather than building Dockerfile in CI:
     # a from-scratch image build (apt installs + elan toolchain download)

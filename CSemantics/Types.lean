@@ -57,6 +57,11 @@ inductive TypeError where
   | NotAssignable   (want got : CType)
   -- C11 6.5.9p2: == or != between incompatible operand types
   | BadOperands     (op : String) (l r : CType)
+  -- C11 6.8.4.2p3: two case constants equal after conversion to the switch's
+  -- own promoted controlling type
+  | DuplicateCase   (v : Int)
+  -- C11 6.8.4.2p3: a switch with more than one default label
+  | DuplicateDefault
   deriving Repr
 
 -- C11 6.3.1.1 integer promotion: sub-int ranks → signed int
@@ -195,6 +200,24 @@ private def checkTernaryPtrs (enumTypes : List CEnumDef) (tTy fTy : CType) (t f 
   | _, .ptr _ _ =>
     if isNullPtrConst t then .ok (stripTopConst fTy) else .error (.BadOperands "?:" tTy fTy)
   | _, _ => .error (.BadOperands "?:" tTy fTy)
+
+-- C11 6.8.4.2p1, p3: the controlling expression must be of integer type
+-- (NotScalar otherwise); every explicit case constant converts to that
+-- type's own promotion (6.8.4.2p5, as the lowering's own cast does) before
+-- comparison, and no two may convert to the same value; at most one
+-- default label is allowed
+def checkSwitchLabels (enumTypes : List CEnumDef) (ty : CType) (cases : List CCase) :
+    Except TypeError Unit := do
+  let it ← resolveIntType enumTypes ty
+  let pty := promoteType it
+  let vals := cases.flatMap (fun c => match c with
+    | .mk (.explicit vs) _ => vs.map (fun v => (mkVal pty v).toIntVal)
+    | .mk .dflt _          => [])
+  match vals.find? (fun v => (vals.filter (· == v)).length > 1) with
+  | .some dup => .error (.DuplicateCase dup)
+  | .none =>
+    let dflts := cases.filter (fun c => match c with | .mk .dflt _ => true | _ => false)
+    if dflts.length > 1 then .error .DuplicateDefault else .ok ()
 
 -- shared assignment check, for both expression-position (CExpr.assign) and
 -- statement-position (CStmt.assign) assignment, given each side's already-

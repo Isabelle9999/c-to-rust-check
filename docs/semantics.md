@@ -61,7 +61,11 @@ runs the numbered bodies in a one-pass `while (1)` loop whose guards
 `break` or `return`. A declaration made directly in a case's statements
 moves ahead of the dispatch without its initializer, which stays in place
 as an assignment, so a jump to a later case skips only the initializer
-(C11 6.8.4.2p7) — see `docs/adr/0004-switch-lowering.md`.
+(C11 6.8.4.2p7). Statements before a switch's first case label become a
+leading case of their own, numbered the same way but never selected by the
+`if`-chain or the default — it is never entered — though a declaration
+there still hoists, and still loses only its initializer, like any other
+case's — see `docs/adr/0004-switch-lowering.md`.
 `fullPipeline` (`CSemantics/Run.lean`) enforces core form on the elaborated
 program via `checkCoreForm`, rejecting any function the elaborator left not
 fully reduced (`NotCoreForm` error, located at the function's own `f.loc`).
@@ -375,7 +379,7 @@ under):
 |---|---|
 | `UnboundVar name` | a `var` (or `call`) name not in `ctx.vars` / `ctx.funcs` |
 | `UnknownEnum name` | an `enumConst` not in `enumConsts`, or an `enum` `CType` whose tag is not in `enumTypes` |
-| `NotScalar ty` | an array (or non-integer) type used where a scalar is required: index base, arithmetic operand, ternary/assign operand |
+| `NotScalar ty` | an array (or non-integer) type used where a scalar is required: index base, arithmetic operand, ternary/assign operand, switch controlling expression (6.8.4.2p1) |
 | `NotArithmetic ty` | reserved; not currently produced by any `typeOf` case |
 | `NotLvalue e` | the left-hand side of an `assign` is not a `var`, `index`, or `deref`, or the operand of `&` is not a `var` or `deref` (§5.2) |
 | `ArityMismatch callee expected got` | a `call`'s argument count doesn't match the callee's parameter count |
@@ -386,6 +390,8 @@ under):
 | `NotPointer ty` | unop `*`'s operand is not a pointer (§5.2) |
 | `NotAssignable want got` | a non-array, non-arithmetic, non-pointer-compatible assignment/initialization/argument/return pairing (§5.2) |
 | `BadOperands op l r` | `==`/`!=`, or `?:`'s arms, between operand types that are neither both arithmetic nor pointer-compatible (§5.2) |
+| `DuplicateCase v` | two switch case constants equal after conversion to the switch's own promoted controlling type (6.8.4.2p3) |
+| `DuplicateDefault` | a switch with more than one `default` label (6.8.4.2p3) |
 
 ---
 

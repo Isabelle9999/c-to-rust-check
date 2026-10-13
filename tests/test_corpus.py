@@ -14,6 +14,7 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _CORPUS = os.path.join(_ROOT, "bench", "corpus")
 _GOLDENS = os.path.join(_ROOT, "tests", "golden")
 _BASELINE = os.path.join(_ROOT, "bench", "baseline")
+_PERF_BASELINE = os.path.join(_ROOT, "bench", "perf-baseline.txt")
 
 sys.path.insert(0, os.path.join(_ROOT, "bench"))
 
@@ -49,3 +50,21 @@ def test_every_program_has_golden_and_baseline() -> None:
         if not os.path.isfile(os.path.join(_BASELINE, f"{name}.sha256")):
             missing.append(f"bench/baseline/{name}.sha256")
     assert not missing, f"missing generated files: {missing}"
+
+
+def test_perf_baseline_matches_corpus() -> None:
+    with open(_PERF_BASELINE) as f:
+        rows = [ln.rstrip("\n") for ln in f if ln.strip() and not ln.startswith("#")]
+    names = set()
+    for row in rows:
+        assert "n/a" not in row, f"bench/perf-baseline.txt row has n/a: {row!r}"
+        name = row.split()[0]
+        if name != "TOTAL":
+            names.add(name)
+    corpus_names = _corpus_names()
+    only_in_perf = sorted(names - corpus_names)
+    only_in_corpus = sorted(corpus_names - names)
+    assert not only_in_perf and not only_in_corpus, (
+        f"bench/perf-baseline.txt and bench/corpus disagree: "
+        f"only in perf-baseline.txt={only_in_perf}, only in corpus={only_in_corpus}"
+    )

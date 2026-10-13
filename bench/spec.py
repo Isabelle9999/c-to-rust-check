@@ -218,4 +218,8 @@ PROGRAMS = [
         "switch_forms",
         [{"kind": "scalar", "lo": -3, "hi": 12}],
     ),
+    (
+        "switch_prelabel",
+        [{"kind": "scalar", "lo": -5, "hi": 10}],
+    ),
 ]

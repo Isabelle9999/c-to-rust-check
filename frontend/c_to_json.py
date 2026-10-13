@@ -699,10 +699,22 @@ class Exporter:
 
     def _switch_cases(self, items: list) -> list:  # type: ignore[type-arg]
         result = []
-        for item in items:
+        i = 0
+        # items before the first label: never entered (6.8.4.2p7)
+        leading = []
+        while i < len(items) and not isinstance(items[i], (c_ast.Case, c_ast.Default)):
+            leading.append(items[i])
+            i += 1
+        if leading:
+            result.append({"body": [self._stmt(s) for s in leading], "vals": []})
+        for item in items[i:]:
             if isinstance(item, c_ast.Case):
-                vals, stmts = self._collect_case(item)
-                result.append({"body": [self._stmt(s) for s in stmts], "vals": vals})
+                result.append(
+                    {
+                        "body": [self._stmt(s) for s in (item.stmts or [])],
+                        "vals": [self._case_val(item.expr)],
+                    }
+                )
             elif isinstance(item, c_ast.Default):
                 result.append(
                     {
@@ -713,16 +725,6 @@ class Exporter:
             else:
                 raise Reject(f"RejectUnsupported({type(item).__name__})")
         return result
-
-    def _collect_case(self, node: c_ast.Case) -> tuple:  # type: ignore[type-arg]
-        vals = [self._case_val(node.expr)]
-        stmts = node.stmts or []
-        # flatten fallthrough: Case(expr, stmts=[Case(...)])
-        while len(stmts) == 1 and isinstance(stmts[0], c_ast.Case):
-            inner = stmts[0]
-            vals.append(self._case_val(inner.expr))
-            stmts = inner.stmts or []
-        return vals, stmts
 
     def _case_val(self, node: object) -> int:
         if isinstance(node, c_ast.Constant):
