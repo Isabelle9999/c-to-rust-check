@@ -89,9 +89,13 @@ inductive CStmt where
   | brk
   | ret      (value : Option CExpr)
   | exprstmt (expr : CExpr)
-  -- compound statement { ... } (C11 6.8.2); surface only: names are unique
-  -- per function, so the elaborator splices its body into the enclosing list
+  -- compound statement { ... } (C11 6.8.2); the elaborator keeps one that
+  -- declares a memory object and splices any other (names are unique per
+  -- function)
   | block    (body : List CStmt)
+  -- core only: declaration of a memory object (an address-taken variable),
+  -- allocated on entry to the block whose body holds it
+  | obj      (name : String) (ty : CType) (init : Option CExpr)
   -- source location wrapper; invariant: never directly wraps codeLoc
   | codeLoc  (loc : Loc) (s : CStmt)
 
@@ -122,6 +126,12 @@ structure CProgram where
 def unLoc : CStmt → CStmt
   | .codeLoc _ s => s
   | s            => s
+
+-- the objects declared directly in a statement list
+def blockObjs (body : List CStmt) : List (String × CType) :=
+  body.filterMap (fun s => match unLoc s with
+    | .obj n ty _ => some (n, ty)
+    | _           => none)
 
 -- strip codeLoc everywhere in the statement tree (used in tests only, not in proofs)
 mutual

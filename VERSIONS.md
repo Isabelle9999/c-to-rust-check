@@ -6,8 +6,7 @@ The Lean importer accepts only schema_version 4.  Documents with a missing or
 different schema_version are rejected before any other field is read, with an error
 naming the found and expected versions.
 
-Schema v3 → v4: pointer types and pointer expressions are now accepted (syntax and
-static type checking only; running a pointer program is not yet supported).  A
+Schema v3 → v4: pointer types and pointer expressions are now accepted.  A
 pointer type is `{"ptr": T, "const"?: true}`, where `T` is the pointee type and the
 pointer's own constness is recorded in `"const"` (the pointee's own constness, if
 any, is recorded on `T` itself, the same as elsewhere).  A pointer type can

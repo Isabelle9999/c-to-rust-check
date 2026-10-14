@@ -239,4 +239,8 @@ PROGRAMS = [
         "block_scopes",
         [{"kind": "scalar", "lo": -1000, "hi": 1000}],
     ),
+    (
+        "pointer_ops",
+        [{"kind": "scalar", "lo": -1000, "hi": 1000}],
+    ),
 ]

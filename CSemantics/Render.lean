@@ -62,8 +62,8 @@ decreasing_by
 -- Render for-init or for-step without trailing semicolon.
 -- unsupported for-header statements must fail compilation rather than vanish
 private def renderForPart : CStmt → String
-  | .decl n ty (.some e) => renderType ty ++ " " ++ n ++ " = " ++ renderExpr e
-  | .decl n ty .none     => renderType ty ++ " " ++ n
+  | .decl n ty (.some e) | .obj n ty (.some e) => renderType ty ++ " " ++ n ++ " = " ++ renderExpr e
+  | .decl n ty .none | .obj n ty .none => renderType ty ++ " " ++ n
   | .assign op l r       => renderExpr l ++ " " ++ op ++ " " ++ renderExpr r
   | .exprstmt e          => renderExpr e
   | .ite _ _ _           => "#error unsupported for-header statement"
@@ -79,9 +79,9 @@ private def renderForPart : CStmt → String
 mutual
 
 private def renderStmt : String → CStmt → String
-  | ind, .decl n ty (.some e) =>
+  | ind, .decl n ty (.some e) | ind, .obj n ty (.some e) =>
       ind ++ renderType ty ++ " " ++ n ++ " = " ++ renderExpr e ++ ";\n"
-  | ind, .decl n ty .none =>
+  | ind, .decl n ty .none | ind, .obj n ty .none =>
       ind ++ renderType ty ++ " " ++ n ++ ";\n"
   | ind, .assign op l r =>
       ind ++ renderExpr l ++ " " ++ op ++ " " ++ renderExpr r ++ ";\n"

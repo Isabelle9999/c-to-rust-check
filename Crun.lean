@@ -31,6 +31,7 @@ private def runCounted (c : Config) : Nat → Nat × RunResult
                  | .seq [] (.loop _ _ _ l) => l
                  | _                       => c.curLoc
         (0, .trapped t loc)
+    | some (.halt .outOfMemory) => (0, .outOfMemory c.curLoc)
     | some (.cont c')           =>
         let (k, r) := runCounted c' n
         (k + 1, r)
@@ -143,3 +144,4 @@ def main (args : List String) : IO Unit := do
     | .trapped _ _ => IO.Process.exit 5
     | .outOfFuel _ => IO.Process.exit 6
     | .stuck _     => IO.Process.exit 7
+    | .outOfMemory _ => IO.Process.exit 8

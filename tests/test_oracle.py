@@ -110,6 +110,26 @@ def test_uninit_ub() -> None:
 
 
 # ---------------------------------------------------------------------------
+# dangling: dereferencing null, or an object whose block ended or whose
+# function returned, is UB (UBSan and ASan check names)
+# ---------------------------------------------------------------------------
+
+
+def test_dangling_ub() -> None:
+    src = os.path.join(_ORACLE, "dangling.c")
+    with tempfile.TemporaryDirectory() as td:
+        exes = _build_all(src, td)
+        got = [_classify_input(exes, k) for k in ("1", "2", "3")]
+    for (kind, data), check in zip(
+        got, ("null", "use-after-scope", "use-after-return"), strict=True
+    ):
+        assert kind == "UB", f"expected UB, got {kind!r} ({data!r})"
+        assert (
+            isinstance(data, str) and check in data.lower()
+        ), f"expected a {check} check name, got {data!r}"
+
+
+# ---------------------------------------------------------------------------
 # pointer_val: output differs between runs under ASLR -> fails generation
 #
 # Approach: two separate runs of the gcc-plain binary.  The program is never
