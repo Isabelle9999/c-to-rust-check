@@ -222,4 +222,17 @@ PROGRAMS = [
         "switch_prelabel",
         [{"kind": "scalar", "lo": -5, "hi": 10}],
     ),
+    (
+        "call_into_array",
+        [
+            {
+                "kind": "array",
+                "lo_len": 0,
+                "hi_len": 8,
+                "lo_elem": -100,
+                "hi_elem": 100,
+                "sorted": False,
+            }
+        ],
+    ),
 ]

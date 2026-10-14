@@ -489,7 +489,9 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
           match typeOf ctx1 [] [] lhs' with
           | .error _  => (lhsPre ++ pre ++ [.assign "=" lhs' (.call f args')], n1, ctx1)
           | .ok lhsTy =>
-              if destIntType lhsTy == destIntType cf.ret then
+              -- only a variable takes a call result directly
+              if (match lhs' with | .var _ => true | _ => false) &&
+                 destIntType lhsTy == destIntType cf.ret then
                 (lhsPre ++ pre ++ [.assign "=" lhs' (.call f args')], n1, ctx1)
               else
                 let (t, n2) := fresh n1

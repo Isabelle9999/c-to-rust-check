@@ -63,7 +63,7 @@ structure ValidatedProgram where
 -- surface stmts rejected: dowhile, for_, switch
 -- pointers are not executable yet: addrOf, deref, and a cast to a pointer
 -- type are excluded from core form (lifted once the memory model runs)
-private def coreNFExpr : CExpr → Bool
+def coreNFExpr : CExpr → Bool
   | .intlit _ _ _ => true
   | .var _        => true
   | .binop _ l r  => coreNFExpr l && coreNFExpr r
@@ -85,26 +85,29 @@ private def isCallWithCoreArgs : CExpr → Bool
   | .call _ args => args.attach.all (fun ⟨a, _⟩ => coreNFExpr a)
   | _            => false
 
-private def coreNFStmt : CStmt → Bool
+-- inLoop: some enclosing whl catches a brk
+def coreNFStmt (inLoop : Bool) : CStmt → Bool
   -- a pointer-typed declaration is not core form yet (pointers aren't executable)
   | .decl _ (.ptr _ _) _ => false
   | .decl _ _ init => init.all (fun e => coreNFExpr e || isCallWithCoreArgs e)
-  | .assign "=" l r => coreNFExpr l && (coreNFExpr r || isCallWithCoreArgs r)
+  -- a call result goes only into a variable
+  | .assign "=" (.var _) r => coreNFExpr r || isCallWithCoreArgs r
+  | .assign "=" (.index (.var _) i) r => coreNFExpr i && coreNFExpr r
   | .assign _ _ _   => false
   | .ite e thn els =>
       coreNFExpr e &&
-      thn.attach.all (fun ⟨s, _⟩ => coreNFStmt s) &&
+      thn.attach.all (fun ⟨s, _⟩ => coreNFStmt inLoop s) &&
       (match els with
        | .none    => true
-       | .some ls => ls.attach.all (fun ⟨s, _⟩ => coreNFStmt s))
-  | .whl e body    => coreNFExpr e && body.attach.all (fun ⟨s, _⟩ => coreNFStmt s)
+       | .some ls => ls.attach.all (fun ⟨s, _⟩ => coreNFStmt inLoop s))
+  | .whl e body    => coreNFExpr e && body.attach.all (fun ⟨s, _⟩ => coreNFStmt true s)
   | .ret v         => v.all coreNFExpr
-  | .brk           => true
+  | .brk           => inLoop
   | .exprstmt e    => coreNFExpr e || isCallWithCoreArgs e
   | .dowhile _ _   => false
   | .for_ _ _ _ _  => false
   | .switch _ _    => false
-  | .codeLoc _ s   => coreNFStmt s
+  | .codeLoc _ s   => coreNFStmt inLoop s
 termination_by s => sizeOf s
 
 -- a pointer-typed parameter or return type also isn't core form yet, even
@@ -114,8 +117,8 @@ private def isPtrTy : CType → Bool
   | .ptr _ _ => true
   | _        => false
 
-private def coreNFFunc (f : CFunc) : Bool :=
-  !f.params.any (fun p => isPtrTy p.ty) && !isPtrTy f.ret && f.body.all coreNFStmt
+def coreNFFunc (f : CFunc) : Bool :=
+  !f.params.any (fun p => isPtrTy p.ty) && !isPtrTy f.ret && f.body.all (coreNFStmt false)
 
 def coreNF (prog : CProgram) : Bool :=
   prog.functions.all coreNFFunc

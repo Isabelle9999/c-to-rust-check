@@ -49,7 +49,7 @@ Run-phase outcomes, matching `CSemantics/Run.lean`'s `RunResult` and
 | `.done v` | the decimal value (or `DONE_VOID`) | **0** |
 | `.trapped t loc` | `[file:line:col: ]TRAP <constructor>` | **5** |
 | `.outOfFuel loc` | `[file:line:col: ]OUTOFFUEL` | **6** |
-| `.stuck c` | `STUCK` | **7** — diagnostic only; should not occur for a validated, elaborated core program (see `docs/semantics.md` §4) |
+| `.stuck c` | `STUCK` | **7** — diagnostic only; never produced for a program the pipeline accepts (`run_not_stuck`, see `docs/semantics.md` §4) |
 
 A location prefix (`file:line:col:` or `file:line:`) is included whenever
 the diagnostic or trap carries one; `file` is the per-statement `loc`'s own

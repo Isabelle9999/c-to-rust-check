@@ -20,9 +20,10 @@ A program is in core form when:
   as is a `cast` to a pointer type: pointers are accepted syntax and are
   fully type-checked, but are not yet executable.
 - **Statements** are `decl`, `assign` with a plain `=` operator, `exprstmt`,
-  `ite`, `ret`, `whl`, and `brk`.  The right-hand side of an `assign`, the
-  initializer of a `decl`, and the expression of an `exprstmt` may be a `call`
-  expression — calls are permitted in statement position only.  Surface forms
+  `ite`, `ret`, `whl`, and `brk` (only inside a `whl` body).  The
+  right-hand side of an `assign` to a bare variable, the initializer of a
+  `decl`, and the expression of an `exprstmt` may be a `call` expression —
+  calls are permitted in statement position only.  Surface forms
   `for_`, `dowhile`, and `switch` are rejected.  A `decl` of pointer type is
   excluded for now, for the same reason as `addrOf`/`deref` above — and so,
   separately, is a pointer-typed parameter or return type, checked alongside
@@ -30,8 +31,8 @@ A program is in core form when:
   a function through either without the body itself containing an excluded
   construct (e.g. `int *f(int *p) { return p; }`).
 - **Assignments** target either a bare variable (`x`) or an array cell
-  (`a[i]`).  No compound operators (`+=`, `-=`, …), no nested lvalue
-  expressions.
+  (`a[i]`, `a` a variable).  No compound operators (`+=`, `-=`, …), no
+  nested lvalue expressions.
 - **Types** (`CType`) are `scalar (ty : IntType) (isConst : Bool)`, `array
   (elem : IntType)`, `enum (name : String) (isConst : Bool)`, or `ptr
   (pointee : CType) (isConst : Bool)` (§5.2).  `IntType` is a
@@ -47,7 +48,9 @@ A program is in core form when:
 The **elaborator** (`CSemantics/Elab.lean`) translates surface C to core
 form before validation: it lifts calls that appear inside a larger expression
 (i.e., in expression position) into a fresh temporary, leaving calls that
-already occupy a full statement position in place.  It also lifts compound
+already occupy a full statement position in place, except a call whose
+result is assigned to an array element, which also goes through a
+temporary.  It also lifts compound
 assignments, `incdec`, `ternary`, and `comma` to explicit statement sequences,
 and rewrites `for_`, `dowhile`, and `switch` to `whl`/`ite`/`brk` chains. One
 lowering handles every `switch`, regardless of case shape (fall-through,
@@ -69,8 +72,10 @@ case's — see `docs/adr/0004-switch-lowering.md`.
 `fullPipeline` (`CSemantics/Run.lean`) enforces core form on the elaborated
 program via `checkCoreForm`, rejecting any function the elaborator left not
 fully reduced (`NotCoreForm` error, located at the function's own `f.loc`).
-`validate` itself still rejects any `brk` not enclosed by a `whl` body
-(`BreakOutsideLoop` error), independent of that gate.
+`validate` itself still rejects any `brk` not enclosed by a loop or
+`switch` body (`BreakOutsideLoop` error), before that gate; core form
+repeats the condition so that core form alone is what `run_not_stuck`
+(§4) needs.
 
 The elaborator also makes every implicit conversion explicit at the four
 points C11 performs one: assignment (6.5.16.1), initialization (6.7.9p11),
@@ -98,7 +103,8 @@ the destination can't be cast in place — `.cast` wrapping a bare call
 would violate core form, since a call may only occupy a full statement
 position — so `T v = f(args);` or `v = f(args);` with a mismatched `f` is
 rewritten into a same-typed temporary holding the call's result, followed
-by a cast assignment into `v`.  `CSemantics/Validate.lean`'s
+by a cast assignment into `v`; `a[i] = f(args);` goes through such a
+temporary whatever `f` returns.  `CSemantics/Validate.lean`'s
 `checkConversions` checks the result on an already-elaborated program: it
 recomputes the same static-type comparison at each of the four sites (plus
 each call argument) and raises `ValidationError.ConversionMismatch` naming
@@ -226,14 +232,22 @@ caller.
 | `.done (v : Option Value)` | Program halted normally; `v` is the return value (`.none` for void). |
 | `.trapped (t : Trap)` | A defined-trap condition was hit; `t` names the cause (see §5). |
 | `.outOfFuel` | The fuel counter hit zero before halting. Increase fuel or check for divergence. |
-| `.stuck (c : Config)` | `step?` returned `none` for a non-halted config. Should not occur for validated core programs. |
+| `.stuck (c : Config)` | `step?` returned `none` for a non-halted config. Never produced for a program `fullPipeline` accepts (`run_not_stuck`). |
 
-`stuck` is a diagnostic escape hatch, not a semantic outcome.  For any
-program that passes `validate` on elaborated core form, `step?` is total on
-reachable configs: the `step_iff` theorem proves `step? c = some n ↔ Step c n`,
-and the stuck-freedom test (`runStuckFreedomTests` in `tests/GoldenTests.lean`)
-runs every corpus program on its first baseline input with 100 000 fuel and
-asserts `.done`.
+`stuck` is a diagnostic escape hatch, not a semantic outcome.
+`run_not_stuck` (`CSemantics/Run.lean`) proves that for a program
+`fullPipeline` accepts, `runProgram` never returns it, for any entry
+function, arguments and fuel.  The proof is an invariant, `Runnable`:
+every statement left to run — in the continuation, in each suspended
+caller's continuation, and in every function body — is core form, each
+`brk` among them has a `loop` frame below it (`contOK`), and a `loop` frame
+sits only under a `seq`.  `initConfig` gives a `Runnable` config for such a
+program (`checkCoreForm` passed on every function in `validate`'s table),
+`step_runnable` proves every `Step` keeps a config `Runnable`, and
+`step_progress` proves `step?` is never `none` on a `Runnable` config.  The
+stuck-freedom test (`runStuckFreedomTests` in `tests/GoldenTests.lean`)
+also runs every corpus program on its first baseline input with 100 000
+fuel and asserts `.done`.
 
 `outOfFuel` is distinct from `stuck` so that divergent programs (infinite
 loops) are distinguishable from genuinely stuck states.  `run_halt_stable`
@@ -521,8 +535,9 @@ without errors.
 
 `scripts/lean_diff.sh`, `scripts/translation_validate.sh`, and the test
 suites all read `bench/corpus` directly, so a new program just needs its
-directory, a `bench/spec.py` entry, and its generated golden and baseline
-(see `bench/README.md`). Run `lake test` to confirm it passes.
+directory, a `bench/spec.py` entry, its generated golden and baseline, and
+a regenerated `bench/perf-baseline.txt` (see `bench/README.md`). Run
+`lake test` to confirm it passes.
 
 ### Outcome classes
 
@@ -557,11 +572,14 @@ No `sorryAx` appears anywhere in the build.
 | `step_preserves_untouched_array` | `Frame.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `scalar_assign_preserves_arrays` | `Frame.lean` | `[propext, Quot.sound]` |
 | `array_assign_preserves_scalars` | `Frame.lean` | `[propext, Quot.sound]` |
-| `funcs_unchanged` | `Frame.lean` | `[propext, Quot.sound]` |
-| `run_zero` | `Run.lean` | `[propext, Quot.sound]` |
-| `run_mono_of_cont` | `Run.lean` | `[propext, Quot.sound]` |
+| `funcs_unchanged` | `Frame.lean` | `[propext, Classical.choice, Quot.sound]` |
+| `run_zero` | `Run.lean` | `[propext, Classical.choice, Quot.sound]` |
+| `run_mono_of_cont` | `Run.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `run_halt_stable` | `Run.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `run_stuck_stable` | `Run.lean` | `[propext, Classical.choice, Quot.sound]` |
+| `step_progress` | `Run.lean` | `[propext, Classical.choice, Quot.sound]` |
+| `step_runnable` | `Run.lean` | `[propext, Classical.choice, Quot.sound]` |
+| `run_not_stuck` | `Run.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `mkVal_inRange` | `Runtime.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `mkVal_idem` | `Runtime.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `mkVal_unsigned_mod` | `Runtime.lean` | `[propext]` |

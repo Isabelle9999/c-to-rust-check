@@ -265,3 +265,276 @@ def fullPipeline (prog : CProgram) : Except PipelineError ValidatedProgram := do
   let _ ← (checkConversions vp.funs enumConsts enumTypes elaborated).mapError .validation
   let _ ← (checkCoreForm elaborated).mapError .validation
   return vp
+
+-- core form left to run: a brk only above a loop frame, a loop frame only
+-- under a seq
+def contOK : Cont → Bool
+  | .stop            => true
+  | .seq ss k        => ss.all (coreNFStmt (unwindToLoop k).isSome) && contOK k
+  | .loop _ body k _ => body.all (coreNFStmt true) && seqCanPop k && contOK k
+
+-- progress invariant: the continuation, suspended callers, function bodies
+def Runnable (c : Config) : Prop :=
+  contOK c.cont ∧ seqCanPop c.cont ∧
+  (∀ fr ∈ c.calls, contOK fr.cont ∧ seqCanPop fr.cont) ∧
+  ∀ (n : String) (f : CFunc), c.funcs[n]? = some f → f.body.all (coreNFStmt false)
+
+private theorem contOK_unwind {k k' : Cont} (hk : contOK k) (hu : unwindToLoop k = some k') :
+    contOK k' ∧ seqCanPop k' := by
+  induction k with
+  | stop => simp [unwindToLoop] at hu
+  | loop cond body k'' l ih =>
+      simp only [unwindToLoop, Option.some.injEq] at hu; subst hu
+      simp only [contOK, Bool.and_eq_true] at hk
+      exact ⟨hk.2, hk.1.2⟩
+  | seq ss k ih =>
+      simp only [unwindToLoop] at hu
+      simp only [contOK, Bool.and_eq_true] at hk
+      exact ih hk.2 hu
+
+private theorem contOK_tail {s : CStmt} {rest : List CStmt} {k : Cont}
+    (h : contOK (.seq (s :: rest) k)) :
+    coreNFStmt (unwindToLoop k).isSome s ∧ contOK (.seq rest k) := by
+  simp only [contOK, List.all_cons, Bool.and_eq_true] at h ⊢
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private theorem coreNF_assign {b : Bool} {op : String} {l r : CExpr}
+    (h : coreNFStmt b (.assign op l r) = true) :
+    op = "=" ∧ ((∃ x, l = .var x) ∨ (∃ a i, l = .index (.var a) i ∧ noncall r = true)) := by
+  unfold coreNFStmt at h
+  split at h <;> simp_all
+  rename_i r' _
+  cases r' <;> simp_all [coreNFExpr, noncall]
+
+-- a runnable config always steps
+theorem step_progress {c : Config} (h : Runnable c) : step? c ≠ none := by
+  obtain ⟨hk, hpop, -, -⟩ := h
+  match hc : c.cont with
+  | .stop =>
+      simp only [step?, hc]
+      repeat' split
+      all_goals simp
+  | .loop _ _ _ _ => simp [hc, seqCanPop] at hpop
+  | .seq [] k =>
+      simp only [step?, hc]
+      repeat' split
+      all_goals simp
+  | .seq (s :: rest) k =>
+      simp only [hc, contOK, List.all_cons, Bool.and_eq_true] at hk
+      have hs := hk.1.1
+      cases s with
+      | assign op l r =>
+          obtain ⟨rfl, ⟨x, rfl⟩ | ⟨a, i, rfl, hr⟩⟩ := coreNF_assign hs
+          · cases r <;> simp only [step?, hc, noncall] <;> repeat' split
+            all_goals simp_all
+          · simp only [step?, hc, hr]
+            repeat' split
+            all_goals simp_all
+      | brk =>
+          simp only [coreNFStmt, Option.isSome_iff_exists] at hs
+          obtain ⟨k', hk'⟩ := hs
+          simp [step?, hc, hk']
+      | dowhile _ _ | for_ _ _ _ _ | switch _ _ => simp [coreNFStmt] at hs
+      | decl _ _ init =>
+          cases init with
+          | none => simp [step?, hc]
+          | some e =>
+              cases e <;> simp only [step?, hc, noncall, Bool.false_eq_true, ↓reduceIte] <;>
+                repeat' split
+              all_goals simp_all
+      | exprstmt e =>
+          cases e <;> simp only [step?, hc, noncall, Bool.false_eq_true, ↓reduceIte] <;>
+            repeat' split
+          all_goals simp_all
+      | _ =>
+          simp only [step?, hc]
+          repeat' split
+          all_goals simp_all
+
+-- every step keeps a config runnable
+theorem step_runnable {c c' : Config} (h : Runnable c) (hs : Step c (.cont c')) :
+    Runnable c' := by
+  obtain ⟨hk, hpop, hfr, hf⟩ := h
+  cases hs with
+  | stopFrame _ hcalls _ | retFrameNone _ hcalls _ | retFrameOk _ _ hcalls _
+  | retFrameVoid _ _ hcalls _ =>
+      rw [hcalls] at hfr
+      obtain ⟨h1, h2⟩ := hfr _ List.mem_cons_self
+      exact ⟨h1, h2, fun fr hm => hfr fr (List.mem_cons_of_mem _ hm), hf⟩
+  | seqEmpty hcont hpop' =>
+      rw [hcont] at hk
+      simp only [contOK, List.all_nil, Bool.true_and] at hk
+      exact ⟨hk, hpop', hfr, hf⟩
+  | loopRetestExit hcont _ _ =>
+      rw [hcont] at hk
+      simp only [contOK, List.all_nil, Bool.true_and, Bool.and_eq_true] at hk
+      exact ⟨hk.2, hk.1.2, hfr, hf⟩
+  | loopRetestLoop hcont _ _ =>
+      rw [hcont] at hk
+      simp only [contOK, List.all_nil, Bool.true_and, Bool.and_eq_true] at hk
+      refine ⟨?_, rfl, hfr, hf⟩
+      simp only [contOK, unwindToLoop, Option.isSome_some, Bool.and_eq_true]
+      exact ⟨hk.1.1, hk⟩
+  | codeLoc hcont =>
+      rw [hcont] at hk
+      obtain ⟨hs, hr⟩ := contOK_tail hk
+      refine ⟨?_, rfl, hfr, hf⟩
+      simp only [coreNFStmt] at hs
+      simp only [contOK, List.all_cons, Bool.and_eq_true] at hr ⊢
+      exact ⟨⟨hs, hr.1⟩, hr.2⟩
+  | declNone hcont | declOk hcont _ _ | assignScalar hcont _ _ _ | assignArr hcont _ _ _ _ _
+  | exprstmtOk hcont _ _ | whlEnterSkip hcont _ _ =>
+      rw [hcont] at hk
+      exact ⟨(contOK_tail hk).2, rfl, hfr, hf⟩
+  | brkUnwind hcont hu =>
+      rw [hcont] at hk
+      obtain ⟨h1, h2⟩ := contOK_unwind (contOK_tail hk).2 hu
+      exact ⟨h1, h2, hfr, hf⟩
+  | callDecl hcont hfunc _ | callAssign hcont _ hfunc _ | callExprstmt hcont hfunc _ =>
+      rw [hcont] at hk
+      refine ⟨?_, rfl, ?_, hf⟩
+      · simp only [contOK, unwindToLoop, Option.isSome_none, Bool.and_true]
+        exact hf _ _ hfunc
+      · intro fr hm
+        simp only [List.mem_cons] at hm
+        rcases hm with rfl | hm
+        · exact ⟨(contOK_tail hk).2, rfl⟩
+        · exact hfr fr hm
+  | @iteFalse _ _ els _ _ _ hcont _ _ =>
+      rw [hcont] at hk
+      obtain ⟨hs, hr⟩ := contOK_tail hk
+      refine ⟨?_, rfl, hfr, hf⟩
+      cases els <;> simp_all [coreNFStmt, contOK, unwindToLoop]
+  | @iteTrue _ _ els _ _ _ hcont _ _ =>
+      rw [hcont] at hk
+      obtain ⟨hs, hr⟩ := contOK_tail hk
+      refine ⟨?_, rfl, hfr, hf⟩
+      cases els <;> simp_all [coreNFStmt, contOK, unwindToLoop]
+  | whlEnterLoop hcont _ _ =>
+      rw [hcont] at hk
+      obtain ⟨hs, hr⟩ := contOK_tail hk
+      refine ⟨?_, rfl, hfr, hf⟩
+      simp_all [coreNFStmt, contOK, unwindToLoop, seqCanPop]
+
+private theorem run_runnable {c : Config} (h : Runnable c) (n : Nat) (c0 : Config) :
+    run c n ≠ .stuck c0 := by
+  induction n generalizing c with
+  | zero => simp [run]
+  | succ n ih =>
+      cases hs : step? c with
+      | none => exact absurd hs (step_progress h)
+      | some nx =>
+          cases nx with
+          | halt o => cases o <;> simp [run, hs]
+          | cont c' =>
+              rw [run_mono_of_cont hs]
+              exact ih (step_runnable h (step?_sound c _ hs))
+
+private theorem bind_ok {ε α β : Type} {x : Except ε α} {f : α → Except ε β} {b : β}
+    (h : x >>= f = .ok b) : ∃ a, x = .ok a ∧ f a = .ok b := by
+  cases x with
+  | error e => cases h
+  | ok a => exact ⟨a, rfl, h⟩
+
+private theorem mapError_ok {ε ε' α : Type} {x : Except ε α} {f : ε → ε'} {a : α}
+    (h : x.mapError f = .ok a) : x = .ok a := by
+  cases x <;> simp_all [Except.mapError]
+
+private theorem pipeline_ok {prog : CProgram} {vp : ValidatedProgram}
+    (h : fullPipeline prog = .ok vp) :
+    validate (elabProg prog) = .ok vp ∧ checkCoreForm (elabProg prog) = .ok () := by
+  simp only [fullPipeline] at h
+  obtain ⟨_, -, h⟩ := bind_ok h
+  obtain ⟨_, -, h⟩ := bind_ok h
+  obtain ⟨_, hv, h⟩ := bind_ok h
+  obtain ⟨_, -, h⟩ := bind_ok h
+  obtain ⟨_, hc, h⟩ := bind_ok h
+  cases h
+  exact ⟨mapError_ok hv, mapError_ok hc⟩
+
+private theorem foldl_funs (fs : List CFunc) (m r : Std.HashMap String CFunc)
+    (h : fs.foldlM (fun m f => if m.contains f.name then
+            (.error ⟨.none, .DuplicateFunction f.name⟩ : Except (Located ValidationError) _)
+          else .ok (m.insert f.name f)) m = .ok r)
+    (n : String) (g : CFunc) (hg : r[n]? = some g) : m[n]? = some g ∨ g ∈ fs := by
+  induction fs generalizing m with
+  | nil =>
+      simp only [List.foldlM_nil] at h
+      cases h; exact .inl hg
+  | cons f fs ih =>
+      simp only [List.foldlM_cons] at h
+      split at h
+      · simp [bind, Except.bind] at h
+      · rcases ih _ h with h1 | h1
+        · rw [Std.HashMap.getElem?_insert] at h1
+          split at h1
+          · cases h1; exact .inr List.mem_cons_self
+          · exact .inl h1
+        · exact .inr (List.mem_cons_of_mem _ h1)
+
+private theorem validate_funs {prog : CProgram} {vp : ValidatedProgram}
+    (h : validate prog = .ok vp) {n : String} {f : CFunc} (hf : vp.funs[n]? = some f) :
+    f ∈ prog.functions := by
+  unfold validate at h
+  simp only [bind, Except.bind] at h
+  split at h
+  · simp at h
+  · rename_i funs hfold
+    repeat' split at h
+    all_goals cases h
+    rcases foldl_funs _ _ _ hfold n f hf with h | h
+    · simp at h
+    · exact h
+
+private theorem checkCoreForm_body {prog : CProgram} (h : checkCoreForm prog = .ok ())
+    {f : CFunc} (hf : f ∈ prog.functions) : f.body.all (coreNFStmt false) = true := by
+  unfold checkCoreForm at h
+  split at h
+  · rename_i hn
+    have := List.find?_eq_none.mp hn f hf
+    simp [coreNFFunc] at this
+    exact List.all_eq_true.mpr this.2
+  · cases h
+
+private theorem initConfig_runnable {vp : ValidatedProgram} {fn : String} {args : List Arg}
+    {c : Config} (hf : ∀ (n : String) (f : CFunc), vp.funs[n]? = some f →
+      f.body.all (coreNFStmt false) = true)
+    (h : initConfig vp fn args = .ok c) : Runnable c := by
+  unfold initConfig at h
+  simp only [Std.HashMap.get?_eq_getElem?] at h
+  split at h
+  · cases h
+  · rename_i f hget
+    obtain ⟨_, hg, h⟩ := bind_ok h
+    cases hg
+    split at h
+    · obtain ⟨_, h1, -⟩ := bind_ok h
+      cases h1
+    · obtain ⟨_, -, h⟩ := bind_ok h
+      cases h
+      refine ⟨?_, rfl, by simp, hf⟩
+      simp only [contOK, unwindToLoop, Option.isSome_none, Bool.and_true]
+      exact hf _ _ hget
+
+-- a program fullPipeline accepts never gets stuck
+theorem run_not_stuck {prog : CProgram} {vp : ValidatedProgram} {fn : String}
+    {args : List Arg} {fuel : Nat} {r : RunResult} (hp : fullPipeline prog = .ok vp)
+    (hr : runProgram vp fn args fuel = .ok r) (c : Config) : r ≠ .stuck c := by
+  obtain ⟨hv, hc⟩ := pipeline_ok hp
+  unfold runProgram at hr
+  cases hi : initConfig vp fn args with
+  | error e => simp [hi, Except.map] at hr
+  | ok c0 =>
+      simp only [hi, Except.map, Except.ok.injEq] at hr
+      subst hr
+      exact run_runnable (initConfig_runnable
+        (fun _ _ hf => checkCoreForm_body hc (validate_funs hv hf)) hi) fuel c
+
+/-- info: 'step_progress' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms step_progress
+
+/-- info: 'step_runnable' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms step_runnable
+
+/-- info: 'run_not_stuck' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms run_not_stuck

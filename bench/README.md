@@ -35,7 +35,9 @@ all read this directory instead of keeping their own lists. Adding a program
 takes its directory (`bench/corpus/<name>/prog.c`), its `bench/spec.py`
 entry (its input sampling domain), and its generated golden
 (`tests/golden/<name>.json`) and baseline (`bench/baseline/<name>.txt` and
-`.sha256`, from `python3 bench/gen_baselines.py`) — and nothing else.
+`.sha256`, from `python3 bench/gen_baselines.py`), and a regenerated
+`bench/perf-baseline.txt` (`bash scripts/bench_perf.sh`; a test checks it
+lists exactly the corpus programs) — and nothing else.
 
 ## input classification
 

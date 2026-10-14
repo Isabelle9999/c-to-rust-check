@@ -1,7 +1,7 @@
 import CSemantics.Eval
 
 -- noncall: true for any rhs that is NOT a call expression
-private def noncall : CExpr → Bool
+def noncall : CExpr → Bool
   | .call _ _ => false
   | _         => true
 
@@ -10,12 +10,12 @@ def arrSet (arr : Array Value) (i : Nat) (h : i < arr.size) (v : Value) : Array 
   arr.set i v h
 
 -- seqCanPop: false for loop frames; seq-empty rule must not fire at loop-retest
-private def seqCanPop : Cont → Bool
+def seqCanPop : Cont → Bool
   | .loop _ _ _ _ => false
   | _             => true
 
 -- unwindToLoop: skip seq frames to find the nearest enclosing loop's exit continuation
-private def unwindToLoop : Cont → Option Cont
+def unwindToLoop : Cont → Option Cont
   | .stop           => none
   | .loop _ _ k' _ => some k'
   | .seq _ k        => unwindToLoop k
@@ -54,7 +54,7 @@ inductive Next where
   | halt (o : Outcome)
   deriving Repr, BEq
 
--- executable step; none = stuck (unreachable for validated core programs)
+-- executable step; none = stuck (never for a program fullPipeline accepts)
 def step? (c : Config) : Option Next :=
   match c.cont with
   | .stop =>
