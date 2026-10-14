@@ -331,7 +331,7 @@ instance : Lean.ToJson CExpr where toJson := toJsonCExpr
 
 mutual
   private def toJsonCStmt : CStmt → Json
-    | .decl n ty init =>
+    | .decl n ty init | .obj n ty init =>
       Json.mkObj ([("kind", .str "decl"), ("name", .str n), ("type", Lean.toJson ty)] ++
         match init with | .none => [] | .some e => [("init", toJsonCExpr e)])
     | .assign op l r =>

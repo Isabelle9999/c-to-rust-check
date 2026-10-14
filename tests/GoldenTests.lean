@@ -164,6 +164,7 @@ private def runResultEqIgnoreLoc : RunResult → RunResult → Bool
   | .done v1,       .done v2       => v1 == v2
   | .trapped t1 _,  .trapped t2 _  => t1 == t2
   | .outOfFuel _,   .outOfFuel _   => true
+  | .outOfMemory _, .outOfMemory _ => true
   | .stuck c1,      .stuck c2      => c1 == c2
   | _,              _              => false
 
@@ -310,7 +311,7 @@ private def buildPairTest
   -- determine common result type by evaluating 0+0 (never traps)
   let ct : IntType :=
     let e0 : Env := { scalars := Std.HashMap.ofList [("a", .some (mkVal tyA 0)), ("b", .some (mkVal tyB 0))], arrays := ∅ }
-    match evalExpr e0 (.binop "+" (.var "a") (.var "b")) with
+    match evalExpr Mem.empty e0 (.binop "+" (.var "a") (.var "b")) with
     | .ok (.int ty _) => ty
     | _               => ⟨true, .int_⟩
   -- shifts (C11 6.5.7p3): result type is the promoted left operand's type,
@@ -327,8 +328,8 @@ private def buildPairTest
       -- so the generated C reference never relies on that undefined result
       if op == "<<" && a < 0 then continue
       let env : Env := { scalars := Std.HashMap.ofList [("a", .some (mkVal tyA a)), ("b", .some (mkVal tyB b))], arrays := ∅ }
-      match evalExpr env (.binop op (.var "a") (.var "b")) with
-      | .error _ => trapCnt := trapCnt + 1
+      match evalExpr Mem.empty env (.binop op (.var "a") (.var "b")) with
+      | .error _ | .ok (.ptr _ _) => trapCnt := trapCnt + 1
       | .ok (.int ty n) =>
           let fmt  := fmtFor ty
           let rty  := if op == "<<" || op == ">>" then sct else ct
@@ -540,7 +541,7 @@ private def runEvalUnitTests : IO Unit := do
   let emp : Env := { scalars := ∅, arrays := ∅ }
   let i32 := fun (n : Int) => @id CExpr (.intlit n .dec "")
   let check (desc : String) (e : CExpr) (expected : Except Trap Value) : IO Unit := do
-    let got := evalExpr emp e
+    let got := evalExpr Mem.empty emp e
     if !excEq got expected then
       throw (IO.userError s!"eval unit: {desc}: expected {repr expected} got {repr got}")
 
@@ -560,7 +561,7 @@ private def runEvalUnitTests : IO Unit := do
     scalars := Std.HashMap.ofList [("u", .some (vu32 0xFFFFFFFF)), ("z", .some (vi32 0))],
     arrays := ∅
   }
-  let gotU := evalExpr envU (.binop ">" (.var "u") (.var "z"))
+  let gotU := evalExpr Mem.empty envU (.binop ">" (.var "u") (.var "z"))
   if !excEq gotU (.ok (vi32 1)) then
     throw (IO.userError s!"eval unit: uint32 max > int32 0: expected ok(vi32 1) got {repr gotU}")
 
@@ -571,53 +572,53 @@ private def runEvalUnitTests : IO Unit := do
 
   -- uninitialized read traps
   let envUninit : Env := { scalars := Std.HashMap.ofList [("x", .none)], arrays := ∅ }
-  let gotUninit := evalExpr envUninit (.var "x")
+  let gotUninit := evalExpr Mem.empty envUninit (.var "x")
   if !excEq gotUninit (.error (.uninitRead "x")) then
     throw (IO.userError s!"eval unit: uninit read: expected uninitRead got {repr gotUninit}")
 
   -- OOB array access traps
   let envArr : Env := { scalars := ∅, arrays := Std.HashMap.ofList [("a", #[vi32 0, vi32 1])] }
-  let gotOOB := evalExpr envArr (.index (.var "a") (i32 2))
+  let gotOOB := evalExpr Mem.empty envArr (.index (.var "a") (i32 2))
   if !excEq gotOOB (.error (.indexOOB "a" 2 2)) then
     throw (IO.userError s!"eval unit: OOB: expected indexOOB got {repr gotOOB}")
   -- negative index also traps
-  let gotNeg := evalExpr envArr (.index (.var "a") (i32 (-1)))
+  let gotNeg := evalExpr Mem.empty envArr (.index (.var "a") (i32 (-1)))
   if !excEq gotNeg (.error (.indexOOB "a" (-1) 2)) then
     throw (IO.userError s!"eval unit: neg index: expected indexOOB got {repr gotNeg}")
 
   -- -1 (int32) < 1 (uint32) = 0: int32 -1 is reinterpreted as uint32 UINT_MAX
   let envLtU : Env := {
     scalars := Std.HashMap.ofList [("u1", .some (vu32 1))], arrays := ∅ }
-  let gotLtU := evalExpr envLtU (.binop "<" (.intlit (-1) .dec "") (.var "u1"))
+  let gotLtU := evalExpr Mem.empty envLtU (.binop "<" (.intlit (-1) .dec "") (.var "u1"))
   if !excEq gotLtU (.ok (vi32 0)) then
     throw (IO.userError s!"eval unit: -1 < 1u: expected vi32 0 got {repr gotLtU}")
   -- int8(100) + int8(100) = 200, not -56: int8 promotes to int32 before arithmetic
   let envI8x : Env := {
     scalars := Std.HashMap.ofList [("p", .some (vi8 100)), ("q", .some (vi8 100))],
     arrays := ∅ }
-  let gotI8x := evalExpr envI8x (.binop "+" (.var "p") (.var "q"))
+  let gotI8x := evalExpr Mem.empty envI8x (.binop "+" (.var "p") (.var "q"))
   if !excEq gotI8x (.ok (vi32 200)) then
     throw (IO.userError s!"eval unit: int8 100+100: expected vi32 200 got {repr gotI8x}")
 
   -- conv branch tests (C11 6.3.1.8 four different-sign cases, LP64):
   -- branch b (signed can represent all unsigned): long + unsigned int → long
   let envLUI : Env := { scalars := Std.HashMap.ofList [("a", .some (vi64 100)), ("b", .some (vu32 1))], arrays := ∅ }
-  match evalExpr envLUI (.binop "+" (.var "a") (.var "b")) with
+  match evalExpr Mem.empty envLUI (.binop "+" (.var "a") (.var "b")) with
   | .ok (.int ⟨true, .long_⟩ _) => pure ()
   | r => throw (IO.userError s!"conv: long+uint→long: got {repr r}")
   -- branch a (unsigned rank > signed rank): long + unsigned long long → unsigned long long
   let envLULL : Env := { scalars := Std.HashMap.ofList [("a", .some (vi64 100)), ("b", .some (vullong 1))], arrays := ∅ }
-  match evalExpr envLULL (.binop "+" (.var "a") (.var "b")) with
+  match evalExpr Mem.empty envLULL (.binop "+" (.var "a") (.var "b")) with
   | .ok (.int ⟨false, .longLong_⟩ _) => pure ()
   | r => throw (IO.userError s!"conv: long+ullong→ullong: got {repr r}")
   -- branch c (neither): long long + unsigned long → unsigned long long
   let envLLUL : Env := { scalars := Std.HashMap.ofList [("a", .some (vllong 100)), ("b", .some (vu64 1))], arrays := ∅ }
-  match evalExpr envLLUL (.binop "+" (.var "a") (.var "b")) with
+  match evalExpr Mem.empty envLLUL (.binop "+" (.var "a") (.var "b")) with
   | .ok (.int ⟨false, .longLong_⟩ _) => pure ()
   | r => throw (IO.userError s!"conv: llong+ulong→ullong: got {repr r}")
   -- branch a (unsigned rank = signed rank): int + unsigned int → unsigned int
   let envIUI : Env := { scalars := Std.HashMap.ofList [("a", .some (vi32 1)), ("b", .some (vu32 1))], arrays := ∅ }
-  match evalExpr envIUI (.binop "+" (.var "a") (.var "b")) with
+  match evalExpr Mem.empty envIUI (.binop "+" (.var "a") (.var "b")) with
   | .ok (.int ⟨false, .int_⟩ _) => pure ()
   | r => throw (IO.userError s!"conv: int+uint→uint: got {repr r}")
 
@@ -656,11 +657,12 @@ private def runArithDiffTest : IO Unit := do
     for pair in allPairs do
       let (a, b) := pair
       let e : CExpr := .binop op (.intlit a .dec "") (.intlit b .dec "")
-      match evalExpr emp e with
+      match evalExpr Mem.empty emp e with
       | .error _ => trapCnt := trapCnt + 1
       | .ok v =>
           let vs := match v with
             | .int _ n => toString n
+            | .ptr _ _ => "ptr"
           expList := expList ++ [vs]
           let al := i32ToLit a
           let bl := i32ToLit b
@@ -713,7 +715,7 @@ private def runDiffI32I64 : IO Unit := do
       let env : Env := {
         scalars := Std.HashMap.ofList [("a", .some (vi32 a)), ("b", .some (vi64 b))],
         arrays := ∅ }
-      match evalExpr env (.binop op (.var "a") (.var "b")) with
+      match evalExpr Mem.empty env (.binop op (.var "a") (.var "b")) with
       | .error _ => trapCnt := trapCnt + 1
       | .ok v =>
           let (fmt, vs) := match v with
@@ -721,6 +723,7 @@ private def runDiffI32I64 : IO Unit := do
               if ty == (⟨true, .long_⟩ : IntType) then ("%lld", toString n)
               else if ty == (⟨false, .int_⟩ : IntType) then ("%u", toString n)
               else ("%d", toString n)
+            | .ptr _ _ => ("%d", "ptr")
           expList := expList ++ [vs]
           -- shifts (C11 6.5.7p3): a is int32 already (rank ≥ int), so
           -- promotion is a no-op and the result stays int32, regardless of
@@ -772,7 +775,7 @@ private def runDiffI32U32 : IO Unit := do
       let env : Env := {
         scalars := Std.HashMap.ofList [("a", .some (vi32 a)), ("b", .some (vu32 b))],
         arrays := ∅ }
-      match evalExpr env (.binop op (.var "a") (.var "b")) with
+      match evalExpr Mem.empty env (.binop op (.var "a") (.var "b")) with
       | .error _ => trapCnt := trapCnt + 1
       | .ok v =>
           let (fmt, vs) := match v with
@@ -780,6 +783,7 @@ private def runDiffI32U32 : IO Unit := do
               if ty == (⟨false, .int_⟩ : IntType) then ("%u", toString n)
               else if ty == (⟨true, .long_⟩ : IntType) then ("%lld", toString n)
               else ("%d", toString n)
+            | .ptr _ _ => ("%d", "ptr")
           expList := expList ++ [vs]
           -- shifts (C11 6.5.7p3): a is int32 already (rank ≥ int); the
           -- result stays signed int32, unlike every op above, which converts
@@ -829,11 +833,12 @@ private def runDiffI8 : IO Unit := do
       let env : Env := {
         scalars := Std.HashMap.ofList [("a", .some (vi8 a)), ("b", .some (vi8 b))],
         arrays := ∅ }
-      match evalExpr env (.binop op (.var "a") (.var "b")) with
+      match evalExpr Mem.empty env (.binop op (.var "a") (.var "b")) with
       | .error _ => trapCnt8 := trapCnt8 + 1
       | .ok v =>
           let vs := match v with
             | .int _ n => toString n
+            | .ptr _ _ => "ptr"
           expList8 := expList8 ++ [vs]
           let expr := match op with
             | "+"  => "(a + b)"
@@ -871,11 +876,12 @@ private def runDiffI8 : IO Unit := do
       let env : Env := {
         scalars := Std.HashMap.ofList [("a", .some (vi8 a)), ("b", .some (vi32 b))],
         arrays := ∅ }
-      match evalExpr env (.binop op (.var "a") (.var "b")) with
+      match evalExpr Mem.empty env (.binop op (.var "a") (.var "b")) with
       | .error _ => trapCntB := trapCntB + 1
       | .ok v =>
           let vs := match v with
             | .int _ n => toString n
+            | .ptr _ _ => "ptr"
           expListB := expListB ++ [vs]
           let expr := match op with
             | "+"  => "(int32_t)((uint32_t)(int32_t)(int8_t)a + (uint32_t)b)"
@@ -917,10 +923,10 @@ private def runDiffIntChar : IO Unit := do
       let env : Env := {
         scalars := Std.HashMap.ofList [("a", .some (vi32 a)), ("b", .some (vi8 b))],
         arrays := ∅ }
-      match evalExpr env (.binop op (.var "a") (.var "b")) with
+      match evalExpr Mem.empty env (.binop op (.var "a") (.var "b")) with
       | .error _ => trapCnt := trapCnt + 1
       | .ok v =>
-          let vs := match v with | .int _ n => toString n
+          let vs := match v with | .int _ n => toString n | .ptr _ _ => "ptr"
           expList := expList ++ [vs]
           let expr := match op with
             | "+"  => "(int32_t)((uint32_t)a + (uint32_t)(int32_t)(int8_t)b)"
@@ -960,13 +966,14 @@ private def runDiffUintUint : IO Unit := do
       let env : Env := {
         scalars := Std.HashMap.ofList [("a", .some (vu32 a)), ("b", .some (vu32 b))],
         arrays := ∅ }
-      match evalExpr env (.binop op (.var "a") (.var "b")) with
+      match evalExpr Mem.empty env (.binop op (.var "a") (.var "b")) with
       | .error _ => trapCnt := trapCnt + 1
       | .ok v =>
           let (fmt, vs) := match v with
             | .int ty n =>
               if ty == (⟨false, .int_⟩ : IntType) then ("%u", toString n)
               else ("%d", toString n)
+            | .ptr _ _ => ("%d", "ptr")
           expList := expList ++ [vs]
           let expr := match op with
             | "+"  => "(a + b)"
@@ -1010,13 +1017,14 @@ private def runDiffUintInt : IO Unit := do
       let env : Env := {
         scalars := Std.HashMap.ofList [("a", .some (vu32 a)), ("b", .some (vi32 b))],
         arrays := ∅ }
-      match evalExpr env (.binop op (.var "a") (.var "b")) with
+      match evalExpr Mem.empty env (.binop op (.var "a") (.var "b")) with
       | .error _ => trapCnt := trapCnt + 1
       | .ok v =>
           let (fmt, vs) := match v with
             | .int ty n =>
               if ty == (⟨false, .int_⟩ : IntType) then ("%u", toString n)
               else ("%d", toString n)
+            | .ptr _ _ => ("%d", "ptr")
           expList := expList ++ [vs]
           let expr := match op with
             | "+"  => "(a + (uint32_t)b)"
@@ -1087,7 +1095,7 @@ private def runNamedCases : IO Unit := do
   -- Lean trap assertions (UB in C; verify Lean traps correctly)
   let emp : Env := { scalars := ∅, arrays := ∅ }
   let assertTrap (desc : String) (e : CExpr) (expected : Trap) : IO Unit := do
-    match evalExpr emp e with
+    match evalExpr Mem.empty emp e with
     | .error t =>
       if t != expected then
         throw (IO.userError s!"named: {desc}: got {repr t}, want {repr expected}")
@@ -1096,37 +1104,37 @@ private def runNamedCases : IO Unit := do
   assertTrap "INT_MIN/-1" (.binop "/" (.intlit (-2147483648) .dec "") (.intlit (-1) .dec "")) .divOverflow
   -- LLONG_MIN / -1 → divOverflow (use llong variable so conv gives llong type)
   let envLL : Env := { scalars := Std.HashMap.ofList [("a", .some (vllong (-9223372036854775808))), ("b", .some (vi32 (-1)))], arrays := ∅ }
-  match evalExpr envLL (.binop "/" (.var "a") (.var "b")) with
+  match evalExpr Mem.empty envLL (.binop "/" (.var "a") (.var "b")) with
   | .error .divOverflow => pure ()
   | r => throw (IO.userError s!"named: LLONG_MIN/-1: {repr r}")
   -- shift by exactly width traps
   let envI  : Env := { scalars := Std.HashMap.ofList [("x", .some (vi32 1))],    arrays := ∅ }
   let envLLL: Env := { scalars := Std.HashMap.ofList [("x", .some (vllong 1))],  arrays := ∅ }
-  match evalExpr envI   (.binop "<<" (.var "x") (.intlit 32 .dec "")) with
+  match evalExpr Mem.empty envI   (.binop "<<" (.var "x") (.intlit 32 .dec "")) with
   | .error .shiftOverflow => pure ()
   | r => throw (IO.userError s!"named: int<<32: {repr r}")
-  match evalExpr envLLL (.binop "<<" (.var "x") (.intlit 64 .dec "")) with
+  match evalExpr Mem.empty envLLL (.binop "<<" (.var "x") (.intlit 64 .dec "")) with
   | .error .shiftOverflow => pure ()
   | r => throw (IO.userError s!"named: llong<<64: {repr r}")
   -- Lean value assertions
   -- unsigned wraparound: uint UINT_MAX+1=0
   let envUW : Env := { scalars := Std.HashMap.ofList [("a", .some (vu32 4294967295)), ("b", .some (vu32 1))], arrays := ∅ }
-  match evalExpr envUW (.binop "+" (.var "a") (.var "b")) with
+  match evalExpr Mem.empty envUW (.binop "+" (.var "a") (.var "b")) with
   | .ok (.int _ 0) => pure ()
   | r => throw (IO.userError s!"named: uint UINT_MAX+1: {repr r}")
   -- ullong wraparound
   let envULW : Env := { scalars := Std.HashMap.ofList [("a", .some (vullong 18446744073709551615)), ("b", .some (vullong 1))], arrays := ∅ }
-  match evalExpr envULW (.binop "+" (.var "a") (.var "b")) with
+  match evalExpr Mem.empty envULW (.binop "+" (.var "a") (.var "b")) with
   | .ok (.int _ 0) => pure ()
   | r => throw (IO.userError s!"named: ullong ULLONG_MAX+1: {repr r}")
   -- char+char=200 (promotes to int, not wrapped at 8-bit)
   let envCC : Env := { scalars := Std.HashMap.ofList [("a", .some (vi8 100)), ("b", .some (vi8 100))], arrays := ∅ }
-  match evalExpr envCC (.binop "+" (.var "a") (.var "b")) with
+  match evalExpr Mem.empty envCC (.binop "+" (.var "a") (.var "b")) with
   | .ok (.int _ 200) => pure ()
   | r => throw (IO.userError s!"named: schar 100+100: {repr r}")
   -- -1 < 1u = 0 (int -1 converts to UINT_MAX when common type is uint)
   let envLTU : Env := { scalars := Std.HashMap.ofList [("a", .some (vi32 (-1))), ("b", .some (vu32 1))], arrays := ∅ }
-  match evalExpr envLTU (.binop "<" (.var "a") (.var "b")) with
+  match evalExpr Mem.empty envLTU (.binop "<" (.var "a") (.var "b")) with
   | .ok (.int _ 0) => pure ()
   | r => throw (IO.userError s!"named: -1 < 1u: {repr r}")
   -- _Bool conversion: any nonzero → 1, zero → 0
@@ -1438,6 +1446,7 @@ private def runStuckFreedomTests : IO Unit := do
     | .ok (.done _)      => IO.println s!"stuck-free {name}: done ok"
     | .ok (.stuck _)     => throw (IO.userError s!"stuck-free {name}: unexpected .stuck")
     | .ok (.outOfFuel _) => throw (IO.userError s!"stuck-free {name}: unexpected .outOfFuel")
+    | .ok (.outOfMemory _) => throw (IO.userError s!"stuck-free {name}: unexpected .outOfMemory")
     | .ok (.trapped t _) => throw (IO.userError s!"stuck-free {name}: unexpected .trapped {repr t}")
   IO.println s!"stuck-freedom: all {names.length} done ok"
 
@@ -1915,6 +1924,35 @@ private def runLocFixtureH : IO Unit := do
   | .ok r => throw (IO.userError s!"fixture h: f(1): expected done 1, got {repr r}")
   | .error e => throw (IO.userError s!"fixture h: f(1): init error {repr e}")
 
+-- fixture i: ptr_traps — a dereference traps on null, on an object whose
+-- block or loop iteration or switch ended or whose function returned, a
+-- store on a const object through a cast pointer, and a read of
+-- never-written bytes; the same functions run to a value otherwise
+private def runLocFixtureI : IO Unit := do
+  let prog ← readLocFixture "ptr_traps"
+  let vp ← IO.ofExcept (fullPipeline prog |>.mapError (fun e => s!"fixture i: {repr e}"))
+  let traps : List (String × Int × Trap × Nat) :=
+    [("null_deref", 0, .nullDeref, 4), ("after_scope", 3, .deadDeref, 12),
+     ("after_return", 3, .deadDeref, 21), ("const_write", 3, .constWrite, 26),
+     ("uninit", 0, .indetUse, 33), ("after_switch", 1, .deadDeref, 43),
+     ("in_loop", 3, .deadDeref, 51)]
+  for (fn, a, t, line) in traps do
+    match runProgram vp fn [.scalar (vi32 a)] 1000 with
+    | .ok (.trapped t' (.some l)) =>
+      if t' != t || l.line != line then
+        throw (IO.userError s!"fixture i: {fn}({a}): expected {repr t} at line {line}, got {repr t'} at line {l.line}")
+    | .ok r => throw (IO.userError s!"fixture i: {fn}({a}): expected {repr t}, got {repr r}")
+    | .error e => throw (IO.userError s!"fixture i: {fn}({a}): init error {repr e}")
+  let dones : List (String × Int × Int) :=
+    [("null_deref", 4, 4), ("uninit", 6, 6), ("after_switch", 2, 2), ("in_loop", 1, 0)]
+  for (fn, a, v) in dones do
+    match runProgram vp fn [.scalar (vi32 a)] 1000 with
+    | .ok (.done (.some (.int _ v'))) =>
+      if v' != v then throw (IO.userError s!"fixture i: {fn}({a}): expected {v}, got {v'}")
+    | .ok r => throw (IO.userError s!"fixture i: {fn}({a}): expected done {v}, got {repr r}")
+    | .error e => throw (IO.userError s!"fixture i: {fn}({a}): init error {repr e}")
+  IO.println "fixture i (ptr_traps): 7 traps at their lines, 4 runs to a value ok"
+
 -- invariance: coreNF, validate outcome, elabCheck acceptance, and run result are
 -- identical for each corpus program and for stripLocs of it
 private def runLocInvariance : IO Unit := do
@@ -1964,6 +2002,7 @@ private partial def covOk (strict : Bool) (stmts : List CStmt) : Bool :=
     | .ite _ thn els =>   -- switch-chain continuation ite / dowhile test
       covOk false thn && (match els with | .none => true | .some ls => covOk false ls)
     | .brk => true        -- dowhile-generated break inside test ite
+    | .block body => covOk strict body  -- a block of memory objects
     | .decl _ _ _ | .assign _ _ _ | .ret _ | .exprstmt _ => !strict
     | _ => false
 
@@ -2491,8 +2530,8 @@ private def runLitDiffTest : IO Unit := do
             let shiftExpr : CExpr :=
               .cast (.scalar ⟨true, .longLong_⟩ false)
                     (.binop ">>" (.intlit v r suf) (.intlit 33 .dec ""))
-            match evalExpr emp shiftExpr with
-            | .error _ => skipCnt := skipCnt + 1
+            match evalExpr Mem.empty emp shiftExpr with
+            | .error _ | .ok (.ptr _ _) => skipCnt := skipCnt + 1
             | .ok (.int _ n) =>
               let cLineII :=
                 "  { long long _sr = (long long)((" ++ cLit ++ ") >> 33); printf(\"%lld\\n\", _sr); }"
@@ -2501,8 +2540,8 @@ private def runLitDiffTest : IO Unit := do
           -- (iii) value fidelity: (long long)(L)
           let castExpr : CExpr :=
             .cast (.scalar ⟨true, .longLong_⟩ false) (.intlit v r suf)
-          match evalExpr emp castExpr with
-          | .error _ => skipCnt := skipCnt + 1
+          match evalExpr Mem.empty emp castExpr with
+          | .error _ | .ok (.ptr _ _) => skipCnt := skipCnt + 1
           | .ok (.int _ n) =>
             let cLineIII := "  printf(\"%lld\\n\", (long long)(" ++ cLit ++ "));"
             cLines := cLines ++ [cLineIII]
@@ -2528,7 +2567,7 @@ private def runConsistencyTest : IO Unit := do
     [0, 1, 127, 2147483647, 2147483648, 4294967295, 9223372036854775807]
   for lv in litVals do
     let e : CExpr := .intlit lv .dec ""
-    match typeOf ctx0 [] [] e, evalExpr emp e with
+    match typeOf ctx0 [] [] e, evalExpr Mem.empty emp e with
     | .ok (.scalar tyChk _), .ok (.int tyEval _) =>
       if tyChk != tyEval then
         throw (IO.userError
@@ -2686,7 +2725,7 @@ private def runOperatorTypeOracleTest : IO Unit := do
             s!"typeOf mismatch: {tag} {cTypeName tyA} {op} {cTypeName tyB}: typeOf={cTypeName tyChk} compiler={compilerTy}"
     | r => throw (IO.userError s!"operator type oracle: typeOf error on {tag} {op}: {repr r}")
     if tag != "tern" then
-      match evalExpr (env tyA tyB) e with
+      match evalExpr Mem.empty (env tyA tyB) e with
       | .ok (.int tyEval _) => do
           evalChecked := evalChecked + 1
           if cTypeName tyEval != compilerTy then
@@ -2802,9 +2841,7 @@ private def oracleCases : List (Bool × String) := [
   (false, "int f(int x){ int x = 1; return x; }"),
   (false, "int f(void){ int x = 1; int x = 2; return x; }")]
 
--- our own verdict: frontend-reject or any error besides NotCoreForm means
--- reject; a parsed program that's .ok or stops at NotCoreForm means accept
--- (pointers are not yet executable, so NotCoreForm is the expected stop)
+-- our own verdict: frontend-reject or any pipeline error means reject
 private def pipelineAccepts (src : String) (path : String) : IO Bool := do
   -- C11 5.1.1.2p2: a source file ends in a new-line
   IO.FS.writeFile path (src ++ "\n")
@@ -2816,9 +2853,8 @@ private def pipelineAccepts (src : String) (path : String) : IO Bool := do
   | .error _ => return false
   | .ok prog =>
     match fullPipeline prog with
-    | .ok _                                           => return true
-    | .error (.validation { err := .NotCoreForm _, .. }) => return true
-    | .error _                                         => return false
+    | .ok _    => return true
+    | .error _ => return false
 
 private def runOracleTest : IO Unit := do
   let tmpDir := "/tmp/lean_ptr_oracle"
@@ -3591,6 +3627,7 @@ def main : IO Unit := do
   runLocFixtureF
   runLocFixtureG
   runLocFixtureH
+  runLocFixtureI
 
   -- ── location invariance: locs don't affect coreNF/validate/run ─
   runLocInvariance

@@ -1,4 +1,5 @@
 import CSemantics.Eval
+import CSemantics.Types
 
 -- noncall: true for any rhs that is NOT a call expression
 def noncall : CExpr → Bool
@@ -9,19 +10,30 @@ def noncall : CExpr → Bool
 def arrSet (arr : Array Value) (i : Nat) (h : i < arr.size) (v : Value) : Array Value :=
   arr.set i v h
 
--- seqCanPop: false for loop frames; seq-empty rule must not fire at loop-retest
+-- seqCanPop: false for loop and scope frames; seq-empty must not fire at
+-- loop-retest or scope exit
 def seqCanPop : Cont → Bool
   | .loop _ _ _ _ => false
+  | .scope _ _    => false
   | _             => true
 
--- unwindToLoop: skip seq frames to find the nearest enclosing loop's exit continuation
+-- unwindToLoop: skip seq and scope frames to find the nearest enclosing loop's exit continuation
 def unwindToLoop : Cont → Option Cont
   | .stop           => none
   | .loop _ _ k' _ => some k'
   | .seq _ k        => unwindToLoop k
+  | .scope _ k      => unwindToLoop k
+
+-- blocks of the scope frames in k, up to the nearest loop frame (toLoop) or
+-- to the end of the activation
+def scopes (toLoop : Bool) : Cont → List BlockId
+  | .stop         => []
+  | .seq _ k      => scopes toLoop k
+  | .loop _ _ k _ => if toLoop then [] else scopes toLoop k
+  | .scope ids k  => ids ++ scopes toLoop k
 
 -- evalCallArgs: process params×args returning (scalars, arrays, aliases) or a Trap
-private def evalCallArgs (env : Env) (params : List Param) (args : List CExpr)
+private def evalCallArgs (mem : Mem) (env : Env) (params : List Param) (args : List CExpr)
     : Except Trap (Std.HashMap String (Option Value) × Std.HashMap String (Array Value) × List (String × String)) :=
   (params.zip args).foldlM (fun (sc, ar, al) (p, e) =>
     match p.ty with
@@ -33,7 +45,7 @@ private def evalCallArgs (env : Env) (params : List Param) (args : List CExpr)
             | .some arr => .ok (sc, ar.insert p.name arr, al ++ [(p.name, a)])
         | _ => .error (.badArrayArg p.name)
     | _ =>
-        match evalExpr env e with
+        match evalExpr mem env e with
         | .error t => .error t
         | .ok v    => .ok (sc.insert p.name (.some v), ar, al))
   ((∅ : Std.HashMap String (Option Value)), (∅ : Std.HashMap String (Array Value)), [])
@@ -47,6 +59,50 @@ private def propagateArrays (aliases : List (String × String))
     | .none     => ar
     | .some arr => ar.insert a arr)
   callerArrays
+
+def storeVal (mem : Mem) (p : Ptr) (v : Value) : Except Trap Mem :=
+  let s : Scalar := match v with
+    | .int ty n => .int ty n
+    | .ptr _ q  => .ptr q
+  (store mem p s).mapError memTrap
+
+-- *pe = e: the pointer, then the value (C11 6.5.16p3 leaves the order open)
+def storeAt (mem : Mem) (env : Env) (pe e : CExpr) : Except Trap Mem := do
+  let pv ← evalExpr mem env pe
+  let v ← evalExpr mem env e
+  match pv with
+  | .ptr _ p => storeVal mem p v
+  | .int _ _ => throw (.notCore "deref")
+
+-- an obj statement: store the initializer in the object's block, then a
+-- const object turns read-only (D1); without one, the block is still as
+-- allocated, never written
+def initObj (mem : Mem) (env : Env) (x : String) (ty : CType) (init : Option CExpr) :
+    Except Trap Mem := do
+  let b ← match env.objs[x]? with
+    | .some (_, b) => pure b
+    | .none        => throw (.unboundVar x)
+  let m ← match init with
+    | .none   => pure mem
+    | .some e => do let v ← evalExpr mem env e; storeVal mem (objPtr mem b) v
+  return if topConst ty then setReadOnly m b else m
+
+-- one block per object, sized and aligned by its chunk (on x86-64 a
+-- scalar's alignment is its size), each name bound to its block; none: the
+-- allocator ran out of addresses
+def allocObjs (m : Mem) (os : Std.HashMap String (CType × BlockId)) :
+    List (String × CType) → Option (Mem × Std.HashMap String (CType × BlockId) × List BlockId)
+  | [] => some (m, os, [])
+  | (n, ty) :: rest =>
+      match alloc m (chunkOfType ty).size (chunkOfType ty).size with
+      | none         => none
+      | some (m1, b) =>
+          match allocObjs m1 (os.insert n (ty, b)) rest with
+          | none                => none
+          | some (m2, os2, ids) => some (m2, os2, b :: ids)
+
+def freeAll (m : Mem) (ids : List BlockId) : Mem :=
+  ids.foldl (fun m b => (free m b).getD m) m
 
 -- step result: next config or terminal outcome
 inductive Next where
@@ -65,16 +121,18 @@ def step? (c : Config) : Option Next :=
           | .none   =>
               some (.cont { c with
                 cont   := fr.cont
-                env    := { scalars := fr.env.scalars
-                            arrays  := propagateArrays fr.aliases c.env.arrays fr.env.arrays }
+                env    := { fr.env with arrays := propagateArrays fr.aliases c.env.arrays fr.env.arrays }
                 calls  := more
                 curLoc := fr.callerLoc })
           | .some _ => some (.halt (.trapped (.noReturnValue fr.callee)))
   | .loop _ _ _ _ => none
+  | .scope _ _ => none
   | .seq [] k =>
       match k with
+      | .scope ids k' =>
+          some (.cont { c with cont := .seq [] k', mem := freeAll c.mem ids })
       | .loop cond body k' l =>
-          match evalExpr c.env cond with
+          match evalExpr c.mem c.env cond with
           | .error t => some (.halt (.trapped t))
           | .ok v    =>
               if isZero v then
@@ -95,7 +153,7 @@ def step? (c : Config) : Option Next :=
             env  := { c.env with scalars := c.env.scalars.insert name .none } })
       | .decl name _ (.some e) =>
           if noncall e then
-            match evalExpr c.env e with
+            match evalExpr c.mem c.env e with
             | .error t => some (.halt (.trapped t))
             | .ok v    =>
                 some (.cont { c with
@@ -107,7 +165,7 @@ def step? (c : Config) : Option Next :=
                 match c.funcs[f]? with
                 | .none     => some (.halt (.trapped (.unknownFunction f)))
                 | .some cf  =>
-                    match evalCallArgs c.env cf.params args with
+                    match evalCallArgs c.mem c.env cf.params args with
                     | .error t          => some (.halt (.trapped t))
                     | .ok (sc, ar, al) =>
                         some (.cont { c with
@@ -128,7 +186,7 @@ def step? (c : Config) : Option Next :=
             if !c.env.scalars.contains x then
               some (.halt (.trapped (.unboundVar x)))
             else
-              match evalExpr c.env e with
+              match evalExpr c.mem c.env e with
               | .error t => some (.halt (.trapped t))
               | .ok v    =>
                   some (.cont { c with
@@ -143,7 +201,7 @@ def step? (c : Config) : Option Next :=
                   match c.funcs[f]? with
                   | .none     => some (.halt (.trapped (.unknownFunction f)))
                   | .some cf  =>
-                      match evalCallArgs c.env cf.params args with
+                      match evalCallArgs c.mem c.env cf.params args with
                       | .error t          => some (.halt (.trapped t))
                       | .ok (sc, ar, al) =>
                           some (.cont { c with
@@ -165,14 +223,14 @@ def step? (c : Config) : Option Next :=
             match c.env.arrays[a]? with
             | .none     => some (.halt (.trapped (.unboundVar a)))
             | .some arr =>
-                match evalExpr c.env i with
+                match evalExpr c.mem c.env i with
                 | .error t => some (.halt (.trapped t))
                 | .ok iv   =>
                     let idx := toInt iv
                     if hOOB : idx < 0 ∨ idx.toNat ≥ arr.size then
                       some (.halt (.trapped (.indexOOB a idx arr.size)))
                     else
-                      match evalExpr c.env e with
+                      match evalExpr c.mem c.env e with
                       | .error t => some (.halt (.trapped t))
                       | .ok v    =>
                           some (.cont { c with
@@ -182,10 +240,16 @@ def step? (c : Config) : Option Next :=
                                 (arrSet arr idx.toNat
                                   (Nat.lt_of_not_ge (fun h => hOOB (Or.inr h))) v) } })
           else none
+      | .assign op (.deref pe) e =>
+          if op == "=" then
+            match storeAt c.mem c.env pe e with
+            | .error t => some (.halt (.trapped t))
+            | .ok m    => some (.cont { c with cont := .seq rest k, mem := m })
+          else none
       | .assign _ _ _ => none
       | .exprstmt e =>
           if noncall e then
-            match evalExpr c.env e with
+            match evalExpr c.mem c.env e with
             | .error t => some (.halt (.trapped t))
             | .ok _    => some (.cont { c with cont := .seq rest k })
           else
@@ -194,7 +258,7 @@ def step? (c : Config) : Option Next :=
                 match c.funcs[f]? with
                 | .none     => some (.halt (.trapped (.unknownFunction f)))
                 | .some cf  =>
-                    match evalCallArgs c.env cf.params args with
+                    match evalCallArgs c.mem c.env cf.params args with
                     | .error t          => some (.halt (.trapped t))
                     | .ok (sc, ar, al) =>
                         some (.cont { c with
@@ -211,7 +275,7 @@ def step? (c : Config) : Option Next :=
             | .assign _ _ _ | .incdec _ _ _ | .ternary _ _ _ | .comma _ _ | .cast _ _ | .enumConst _
             | .addrOf _ | .deref _ => none
       | .ite cond thn els =>
-          match evalExpr c.env cond with
+          match evalExpr c.mem c.env cond with
           | .error t => some (.halt (.trapped t))
           | .ok v    =>
               if isZero v then
@@ -228,13 +292,13 @@ def step? (c : Config) : Option Next :=
                   | .none   =>
                       some (.cont { c with
                         cont   := fr.cont
-                        env    := { scalars := fr.env.scalars
-                                    arrays  := propagateArrays fr.aliases c.env.arrays fr.env.arrays }
+                        env    := { fr.env with arrays := propagateArrays fr.aliases c.env.arrays fr.env.arrays }
                         calls  := more
-                        curLoc := fr.callerLoc })
+                        curLoc := fr.callerLoc
+                        mem    := freeAll c.mem (scopes false k) })
                   | .some _ => some (.halt (.trapped (.noReturnValue fr.callee)))
           | .some e =>
-              match evalExpr c.env e with
+              match evalExpr c.mem c.env e with
               | .error t => some (.halt (.trapped t))
               | .ok v    =>
                   match c.calls with
@@ -245,18 +309,20 @@ def step? (c : Config) : Option Next :=
                       | .none   =>
                           some (.cont { c with
                             cont   := fr.cont
-                            env    := { scalars := fr.env.scalars, arrays := callerArrays }
+                            env    := { fr.env with arrays := callerArrays }
                             calls  := more
-                            curLoc := fr.callerLoc })
+                            curLoc := fr.callerLoc
+                            mem    := freeAll c.mem (scopes false k) })
                       | .some x =>
                           some (.cont { c with
                             cont   := fr.cont
-                            env    := { scalars := fr.env.scalars.insert x (.some v)
-                                        arrays  := callerArrays }
+                            env    := { fr.env with scalars := fr.env.scalars.insert x (.some v)
+                                                    arrays  := callerArrays }
                             calls  := more
-                            curLoc := fr.callerLoc })
+                            curLoc := fr.callerLoc
+                            mem    := freeAll c.mem (scopes false k) })
       | .whl cond body =>
-          match evalExpr c.env cond with
+          match evalExpr c.mem c.env cond with
           | .error t => some (.halt (.trapped t))
           | .ok v    =>
               if isZero v then
@@ -265,12 +331,24 @@ def step? (c : Config) : Option Next :=
                 some (.cont { c with cont := .seq body (.loop cond body (.seq rest k) c.curLoc) })
       | .brk =>
           match unwindToLoop k with
-          | some k' => some (.cont { c with cont := k' })
+          | some k' => some (.cont { c with cont := k', mem := freeAll c.mem (scopes true k) })
           | none    => none
+      -- entering a block allocates its objects (C11 6.2.4p6, D4)
+      | .block body =>
+          match allocObjs c.mem c.env.objs (blockObjs body) with
+          | none              => some (.halt .outOfMemory)
+          | some (m, os, ids) =>
+              some (.cont { c with
+                cont := .seq body (.scope ids (.seq rest k))
+                env  := { c.env with objs := os }
+                mem  := m })
+      | .obj name ty init =>
+          match initObj c.mem c.env name ty init with
+          | .error t => some (.halt (.trapped t))
+          | .ok m    => some (.cont { c with cont := .seq rest k, mem := m })
       | .dowhile _ _   => none
       | .for_ _ _ _ _  => none
       | .switch _ _    => none
-      | .block _       => none
 
 -- relational small-step semantics
 inductive Step : Config → Next → Prop
@@ -281,8 +359,7 @@ inductive Step : Config → Next → Prop
       c.cont = .stop → c.calls = fr :: more → fr.dest = .none →
       Step c (.cont { c with
         cont   := fr.cont
-        env    := { scalars := fr.env.scalars
-                    arrays  := propagateArrays fr.aliases c.env.arrays fr.env.arrays }
+        env    := { fr.env with arrays := propagateArrays fr.aliases c.env.arrays fr.env.arrays }
         calls  := more
         curLoc := fr.callerLoc })
   | stopFrameNoReturn {c fr more x} :
@@ -292,18 +369,21 @@ inductive Step : Config → Next → Prop
       c.cont = .seq [] k →
       seqCanPop k = true →
       Step c (.cont { c with cont := k })
+  | scopeExit {c ids k} :
+      c.cont = .seq [] (.scope ids k) →
+      Step c (.cont { c with cont := .seq [] k, mem := freeAll c.mem ids })
   | loopRetestTrap {c cond body k' l t} :
       c.cont = .seq [] (.loop cond body k' l) →
-      evalExpr c.env cond = .error t →
+      evalExpr c.mem c.env cond = .error t →
       Step c (.halt (.trapped t))
   | loopRetestExit {c cond body k' l v} :
       c.cont = .seq [] (.loop cond body k' l) →
-      evalExpr c.env cond = .ok v →
+      evalExpr c.mem c.env cond = .ok v →
       isZero v = true →
       Step c (.cont { c with cont := k' })
   | loopRetestLoop {c cond body k' l v} :
       c.cont = .seq [] (.loop cond body k' l) →
-      evalExpr c.env cond = .ok v →
+      evalExpr c.mem c.env cond = .ok v →
       isZero v = false →
       Step c (.cont { c with cont := .seq body (.loop cond body k' l) })
   | codeLoc {c l s rest k} :
@@ -317,12 +397,12 @@ inductive Step : Config → Next → Prop
   | declTrap {c name ty e rest k t} :
       c.cont = .seq (.decl name ty (.some e) :: rest) k →
       noncall e = true →
-      evalExpr c.env e = .error t →
+      evalExpr c.mem c.env e = .error t →
       Step c (.halt (.trapped t))
   | declOk {c name ty e rest k v} :
       c.cont = .seq (.decl name ty (.some e) :: rest) k →
       noncall e = true →
-      evalExpr c.env e = .ok v →
+      evalExpr c.mem c.env e = .ok v →
       Step c (.cont { c with
         cont := .seq rest k
         env  := { c.env with scalars := c.env.scalars.insert name (.some v) } })
@@ -333,12 +413,12 @@ inductive Step : Config → Next → Prop
   | callDeclArgTrap {c name ty f args rest k cf t} :
       c.cont = .seq (.decl name ty (.some (.call f args)) :: rest) k →
       c.funcs[f]? = some cf →
-      evalCallArgs c.env cf.params args = .error t →
+      evalCallArgs c.mem c.env cf.params args = .error t →
       Step c (.halt (.trapped t))
   | callDecl {c name ty f args rest k cf sc ar al} :
       c.cont = .seq (.decl name ty (.some (.call f args)) :: rest) k →
       c.funcs[f]? = some cf →
-      evalCallArgs c.env cf.params args = .ok (sc, ar, al) →
+      evalCallArgs c.mem c.env cf.params args = .ok (sc, ar, al) →
       Step c (.cont { c with
         cont  := .seq cf.body .stop
         env   := { scalars := sc, arrays := ar }
@@ -357,13 +437,13 @@ inductive Step : Config → Next → Prop
       c.cont = .seq (.assign "=" (.var x) e :: rest) k →
       noncall e = true →
       c.env.scalars.contains x = true →
-      evalExpr c.env e = .error t →
+      evalExpr c.mem c.env e = .error t →
       Step c (.halt (.trapped t))
   | assignScalar {c x e rest k v} :
       c.cont = .seq (.assign "=" (.var x) e :: rest) k →
       noncall e = true →
       c.env.scalars.contains x = true →
-      evalExpr c.env e = .ok v →
+      evalExpr c.mem c.env e = .ok v →
       Step c (.cont { c with
         cont := .seq rest k
         env  := { c.env with scalars := c.env.scalars.insert x (.some v) } })
@@ -380,13 +460,13 @@ inductive Step : Config → Next → Prop
       c.cont = .seq (.assign "=" (.var x) (.call f args) :: rest) k →
       c.env.scalars.contains x = true →
       c.funcs[f]? = some cf →
-      evalCallArgs c.env cf.params args = .error t →
+      evalCallArgs c.mem c.env cf.params args = .error t →
       Step c (.halt (.trapped t))
   | callAssign {c x f args rest k cf sc ar al} :
       c.cont = .seq (.assign "=" (.var x) (.call f args) :: rest) k →
       c.env.scalars.contains x = true →
       c.funcs[f]? = some cf →
-      evalCallArgs c.env cf.params args = .ok (sc, ar, al) →
+      evalCallArgs c.mem c.env cf.params args = .ok (sc, ar, al) →
       Step c (.cont { c with
         cont  := .seq cf.body .stop
         env   := { scalars := sc, arrays := ar }
@@ -405,45 +485,53 @@ inductive Step : Config → Next → Prop
       c.cont = .seq (.assign "=" (.index (.var a) i) e :: rest) k →
       noncall e = true →
       c.env.arrays[a]? = .some arr →
-      evalExpr c.env i = .error t →
+      evalExpr c.mem c.env i = .error t →
       Step c (.halt (.trapped t))
   | assignArrOOB {c a arr i e rest k iv} :
       c.cont = .seq (.assign "=" (.index (.var a) i) e :: rest) k →
       noncall e = true →
       c.env.arrays[a]? = .some arr →
-      evalExpr c.env i = .ok iv →
+      evalExpr c.mem c.env i = .ok iv →
       (toInt iv < 0 ∨ (toInt iv).toNat ≥ arr.size) →
       Step c (.halt (.trapped (.indexOOB a (toInt iv) arr.size)))
   | assignArrValTrap {c a arr i e rest k iv t} :
       c.cont = .seq (.assign "=" (.index (.var a) i) e :: rest) k →
       noncall e = true →
       c.env.arrays[a]? = .some arr →
-      evalExpr c.env i = .ok iv →
+      evalExpr c.mem c.env i = .ok iv →
       ¬(toInt iv < 0 ∨ (toInt iv).toNat ≥ arr.size) →
-      evalExpr c.env e = .error t →
+      evalExpr c.mem c.env e = .error t →
       Step c (.halt (.trapped t))
   | assignArr {c a arr i e rest k iv v} :
       c.cont = .seq (.assign "=" (.index (.var a) i) e :: rest) k →
       noncall e = true →
       c.env.arrays[a]? = .some arr →
-      evalExpr c.env i = .ok iv →
+      evalExpr c.mem c.env i = .ok iv →
       (hbounds : ¬(toInt iv < 0 ∨ (toInt iv).toNat ≥ arr.size)) →
-      evalExpr c.env e = .ok v →
+      evalExpr c.mem c.env e = .ok v →
       Step c (.cont { c with
         cont := .seq rest k
         env  := { c.env with
           arrays := c.env.arrays.insert a
             (arrSet arr (toInt iv).toNat
               (Nat.lt_of_not_ge (fun h => hbounds (Or.inr h))) v) } })
+  | assignDerefTrap {c pe e rest k t} :
+      c.cont = .seq (.assign "=" (.deref pe) e :: rest) k →
+      storeAt c.mem c.env pe e = .error t →
+      Step c (.halt (.trapped t))
+  | assignDeref {c pe e rest k m} :
+      c.cont = .seq (.assign "=" (.deref pe) e :: rest) k →
+      storeAt c.mem c.env pe e = .ok m →
+      Step c (.cont { c with cont := .seq rest k, mem := m })
   | exprstmtTrap {c e rest k t} :
       c.cont = .seq (.exprstmt e :: rest) k →
       noncall e = true →
-      evalExpr c.env e = .error t →
+      evalExpr c.mem c.env e = .error t →
       Step c (.halt (.trapped t))
   | exprstmtOk {c e rest k v} :
       c.cont = .seq (.exprstmt e :: rest) k →
       noncall e = true →
-      evalExpr c.env e = .ok v →
+      evalExpr c.mem c.env e = .ok v →
       Step c (.cont { c with cont := .seq rest k })
   | callExprstmtUnknown {c f args rest k} :
       c.cont = .seq (.exprstmt (.call f args) :: rest) k →
@@ -452,12 +540,12 @@ inductive Step : Config → Next → Prop
   | callExprstmtArgTrap {c f args rest k cf t} :
       c.cont = .seq (.exprstmt (.call f args) :: rest) k →
       c.funcs[f]? = some cf →
-      evalCallArgs c.env cf.params args = .error t →
+      evalCallArgs c.mem c.env cf.params args = .error t →
       Step c (.halt (.trapped t))
   | callExprstmt {c f args rest k cf sc ar al} :
       c.cont = .seq (.exprstmt (.call f args) :: rest) k →
       c.funcs[f]? = some cf →
-      evalCallArgs c.env cf.params args = .ok (sc, ar, al) →
+      evalCallArgs c.mem c.env cf.params args = .ok (sc, ar, al) →
       Step c (.cont { c with
         cont  := .seq cf.body .stop
         env   := { scalars := sc, arrays := ar }
@@ -469,16 +557,16 @@ inductive Step : Config → Next → Prop
                    callerLoc := c.curLoc } :: c.calls })
   | iteTrap {c cond thn els rest k t} :
       c.cont = .seq (.ite cond thn els :: rest) k →
-      evalExpr c.env cond = .error t →
+      evalExpr c.mem c.env cond = .error t →
       Step c (.halt (.trapped t))
   | iteFalse {c cond thn els rest k v} :
       c.cont = .seq (.ite cond thn els :: rest) k →
-      evalExpr c.env cond = .ok v →
+      evalExpr c.mem c.env cond = .ok v →
       isZero v = true →
       Step c (.cont { c with cont := .seq (els.getD []) (.seq rest k) })
   | iteTrue {c cond thn els rest k v} :
       c.cont = .seq (.ite cond thn els :: rest) k →
-      evalExpr c.env cond = .ok v →
+      evalExpr c.mem c.env cond = .ok v →
       isZero v = false →
       Step c (.cont { c with cont := .seq thn (.seq rest k) })
   | retNone {c rest k} :
@@ -490,67 +578,87 @@ inductive Step : Config → Next → Prop
       c.calls = fr :: more → fr.dest = .none →
       Step c (.cont { c with
         cont   := fr.cont
-        env    := { scalars := fr.env.scalars
-                    arrays  := propagateArrays fr.aliases c.env.arrays fr.env.arrays }
+        env    := { fr.env with arrays := propagateArrays fr.aliases c.env.arrays fr.env.arrays }
         calls  := more
-        curLoc := fr.callerLoc })
+        curLoc := fr.callerLoc
+        mem    := freeAll c.mem (scopes false k) })
   | retFrameNoReturn {c fr more x rest k} :
       c.cont = .seq (.ret .none :: rest) k →
       c.calls = fr :: more → fr.dest = .some x →
       Step c (.halt (.trapped (.noReturnValue fr.callee)))
   | retTrap {c e rest k t} :
       c.cont = .seq (.ret (.some e) :: rest) k →
-      evalExpr c.env e = .error t →
+      evalExpr c.mem c.env e = .error t →
       Step c (.halt (.trapped t))
   | retOk {c e rest k v} :
       c.cont = .seq (.ret (.some e) :: rest) k →
-      evalExpr c.env e = .ok v →
+      evalExpr c.mem c.env e = .ok v →
       c.calls = [] →
       Step c (.halt (.done (.some v)))
   | retFrameOk {c fr more e v x rest k} :
       c.cont = .seq (.ret (.some e) :: rest) k →
-      evalExpr c.env e = .ok v →
+      evalExpr c.mem c.env e = .ok v →
       c.calls = fr :: more → fr.dest = .some x →
       Step c (.cont { c with
         cont   := fr.cont
-        env    := { scalars := fr.env.scalars.insert x (.some v)
-                    arrays  := propagateArrays fr.aliases c.env.arrays fr.env.arrays }
+        env    := { fr.env with scalars := fr.env.scalars.insert x (.some v)
+                                arrays  := propagateArrays fr.aliases c.env.arrays fr.env.arrays }
         calls  := more
-        curLoc := fr.callerLoc })
+        curLoc := fr.callerLoc
+        mem    := freeAll c.mem (scopes false k) })
   | retFrameVoid {c fr more e v rest k} :
       c.cont = .seq (.ret (.some e) :: rest) k →
-      evalExpr c.env e = .ok v →
+      evalExpr c.mem c.env e = .ok v →
       c.calls = fr :: more → fr.dest = .none →
       Step c (.cont { c with
         cont   := fr.cont
-        env    := { scalars := fr.env.scalars
-                    arrays  := propagateArrays fr.aliases c.env.arrays fr.env.arrays }
+        env    := { fr.env with arrays := propagateArrays fr.aliases c.env.arrays fr.env.arrays }
         calls  := more
-        curLoc := fr.callerLoc })
+        curLoc := fr.callerLoc
+        mem    := freeAll c.mem (scopes false k) })
   | whlEnterTrap {c cond body rest k t} :
       c.cont = .seq (.whl cond body :: rest) k →
-      evalExpr c.env cond = .error t →
+      evalExpr c.mem c.env cond = .error t →
       Step c (.halt (.trapped t))
   | whlEnterSkip {c cond body rest k v} :
       c.cont = .seq (.whl cond body :: rest) k →
-      evalExpr c.env cond = .ok v →
+      evalExpr c.mem c.env cond = .ok v →
       isZero v = true →
       Step c (.cont { c with cont := .seq rest k })
   | whlEnterLoop {c cond body rest k v} :
       c.cont = .seq (.whl cond body :: rest) k →
-      evalExpr c.env cond = .ok v →
+      evalExpr c.mem c.env cond = .ok v →
       isZero v = false →
       Step c (.cont { c with cont := .seq body (.loop cond body (.seq rest k) c.curLoc) })
   | brkUnwind {c rest k k'} :
       c.cont = .seq (.brk :: rest) k →
       unwindToLoop k = some k' →
-      Step c (.cont { c with cont := k' })
+      Step c (.cont { c with cont := k', mem := freeAll c.mem (scopes true k) })
+  | blockEnter {c body rest k m os ids} :
+      c.cont = .seq (.block body :: rest) k →
+      allocObjs c.mem c.env.objs (blockObjs body) = some (m, os, ids) →
+      Step c (.cont { c with
+        cont := .seq body (.scope ids (.seq rest k))
+        env  := { c.env with objs := os }
+        mem  := m })
+  | blockOutOfMemory {c body rest k} :
+      c.cont = .seq (.block body :: rest) k →
+      allocObjs c.mem c.env.objs (blockObjs body) = none →
+      Step c (.halt .outOfMemory)
+  | objTrap {c name ty init rest k t} :
+      c.cont = .seq (.obj name ty init :: rest) k →
+      initObj c.mem c.env name ty init = .error t →
+      Step c (.halt (.trapped t))
+  | objOk {c name ty init rest k m} :
+      c.cont = .seq (.obj name ty init :: rest) k →
+      initObj c.mem c.env name ty init = .ok m →
+      Step c (.cont { c with cont := .seq rest k, mem := m })
 
 -- soundness: step? gives some n implies Step holds
 theorem step?_sound : ∀ c n, step? c = some n → Step c n := by
   intro c n h
   match hcont : c.cont with
-  | .loop _ _ _ _ =>
+  | .loop _ _ _ _ | .scope _ _ =>
       simp [step?, hcont] at h
   | .stop =>
       simp only [step?, hcont] at h
@@ -575,6 +683,9 @@ theorem step?_sound : ∀ c n, step? c = some n → Step c n := by
       | seq rest k' =>
           simp only [step?, hcont] at h; cases Option.some.inj h
           exact Step.seqEmpty hcont (by simp [seqCanPop])
+      | scope ids k' =>
+          simp only [step?, hcont] at h; cases Option.some.inj h
+          exact Step.scopeExit hcont
       | loop cond body k' l =>
           simp only [step?, hcont] at h
           split at h
@@ -678,10 +789,22 @@ theorem step?_sound : ∀ c n, step? c = some n → Step c n := by
                   · rename_i v heval_e; cases Option.some.inj h
                     exact Step.assignArr hcont hnc harr heval_i hbounds heval_e
           · simp at h
+      | .assign op (.deref pe) e =>
+          simp only [step?, hcont] at h
+          split at h
+          · rename_i hop
+            have hop' : op = "=" := beq_iff_eq.mp hop
+            subst hop'
+            split at h
+            · rename_i t hs; cases Option.some.inj h
+              exact Step.assignDerefTrap hcont hs
+            · rename_i m hs; cases Option.some.inj h
+              exact Step.assignDeref hcont hs
+          · simp at h
       | .assign _ (.intlit _ _ _) _ | .assign _ (.binop _ _ _) _ | .assign _ (.unop _ _) _
       | .assign _ (.call _ _) _ | .assign _ (.assign _ _ _) _ | .assign _ (.incdec _ _ _) _
       | .assign _ (.ternary _ _ _) _ | .assign _ (.comma _ _) _ | .assign _ (.cast _ _) _
-      | .assign _ (.enumConst _) _ | .assign _ (.addrOf _) _ | .assign _ (.deref _) _
+      | .assign _ (.enumConst _) _ | .assign _ (.addrOf _) _
       | .assign _ (.index (.intlit _ _ _) _) _ | .assign _ (.index (.binop _ _ _) _) _
       | .assign _ (.index (.unop _ _) _) _ | .assign _ (.index (.index _ _) _) _
       | .assign _ (.index (.call _ _) _) _ | .assign _ (.index (.assign _ _ _) _) _
@@ -775,7 +898,21 @@ theorem step?_sound : ∀ c n, step? c = some n → Step c n := by
           · rename_i k' hunwind; cases Option.some.inj h
             exact Step.brkUnwind hcont hunwind
           · simp at h
-      | .dowhile _ _ | .for_ _ _ _ _ | .switch _ _ | .block _ =>
+      | .block body =>
+          simp only [step?, hcont] at h
+          split at h
+          · rename_i halloc; cases Option.some.inj h
+            exact Step.blockOutOfMemory hcont halloc
+          · rename_i m os ids halloc; cases Option.some.inj h
+            exact Step.blockEnter hcont halloc
+      | .obj name ty init =>
+          simp only [step?, hcont] at h
+          split at h
+          · rename_i t hi; cases Option.some.inj h
+            exact Step.objTrap hcont hi
+          · rename_i m hi; cases Option.some.inj h
+            exact Step.objOk hcont hi
+      | .dowhile _ _ | .for_ _ _ _ _ | .switch _ _ =>
           simp only [step?, hcont] at h; simp at h
 
 -- completeness: Step implies step? gives the same result
@@ -794,6 +931,9 @@ theorem step?_complete : ∀ c n, Step c n → step? c = some n := by
       | stop    => simp [step?, hcont]
       | seq _ _ => simp [step?, hcont]
       | loop cond body k' _ => simp [seqCanPop] at hpop
+      | scope _ _ => simp [seqCanPop] at hpop
+  | scopeExit hcont =>
+      simp [step?, hcont]
   | loopRetestTrap hcont heval =>
       simp [step?, hcont, heval]
   | loopRetestExit hcont heval hzero =>
@@ -838,6 +978,10 @@ theorem step?_complete : ∀ c n, Step c n → step? c = some n := by
       simp [step?, hcont, hnc, harr, heval_i, dif_neg hbounds, heval_e]
   | assignArr hcont hnc harr heval_i hbounds heval_e =>
       simp [step?, hcont, hnc, harr, heval_i, dif_neg hbounds, heval_e]
+  | assignDerefTrap hcont hs =>
+      simp [step?, hcont, hs]
+  | assignDeref hcont hs =>
+      simp [step?, hcont, hs]
   | exprstmtTrap hcont hnc heval =>
       simp [step?, hcont, hnc, heval]
   | exprstmtOk hcont hnc heval =>
@@ -876,6 +1020,14 @@ theorem step?_complete : ∀ c n, Step c n → step? c = some n := by
       simp [step?, hcont, heval, hnonzero]
   | brkUnwind hcont hunwind =>
       simp [step?, hcont, hunwind]
+  | blockEnter hcont halloc =>
+      simp [step?, hcont, halloc]
+  | blockOutOfMemory hcont halloc =>
+      simp [step?, hcont, halloc]
+  | objTrap hcont hi =>
+      simp [step?, hcont, hi]
+  | objOk hcont hi =>
+      simp [step?, hcont, hi]
 
 theorem step_iff : ∀ c n, step? c = some n ↔ Step c n :=
   fun c n => ⟨step?_sound c n, step?_complete c n⟩
@@ -894,6 +1046,8 @@ private inductive EnclosedBy : Cont → CExpr → List CStmt → Cont → Prop w
   | base (cond body k' loc) : EnclosedBy (.loop cond body k' loc) cond body k'
   | seq  {rest k cond body k'} :
       EnclosedBy k cond body k' → EnclosedBy (.seq rest k) cond body k'
+  | scope {ids k cond body k'} :
+      EnclosedBy k cond body k' → EnclosedBy (.scope ids k) cond body k'
 
 theorem unwindToLoop_spec {k k' : Cont} :
     unwindToLoop k = some k' → ∃ cond body, EnclosedBy k cond body k' := by
@@ -912,6 +1066,11 @@ theorem unwindToLoop_spec {k k' : Cont} :
       intro h
       obtain ⟨cond, body, henc⟩ := ih h
       exact ⟨cond, body, EnclosedBy.seq henc⟩
+  | scope ids k ih =>
+      simp only [unwindToLoop]
+      intro h
+      obtain ⟨cond, body, henc⟩ := ih h
+      exact ⟨cond, body, EnclosedBy.scope henc⟩
 
 /-- info: 'step?_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms step?_sound
