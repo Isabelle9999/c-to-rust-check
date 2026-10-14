@@ -73,6 +73,7 @@ private def renderForPart : CStmt → String
   | .switch _ _          => "#error unsupported for-header statement"
   | .brk                 => "#error unsupported for-header statement"
   | .ret _               => "#error unsupported for-header statement"
+  | .block _             => "#error unsupported for-header statement"
   | .codeLoc _ s         => renderForPart s
 
 mutual
@@ -123,6 +124,7 @@ private def renderStmt : String → CStmt → String
   | ind, .ret (.some e) => ind ++ "return " ++ renderExpr e ++ ";\n"
   | ind, .ret .none     => ind ++ "return;\n"
   | ind, .exprstmt e    => ind ++ renderExpr e ++ ";\n"
+  | ind, .block body    => ind ++ "{\n" ++ renderStmts (ind ++ "    ") body ++ ind ++ "}\n"
   | ind, .codeLoc _ s   => renderStmt ind s
 termination_by _ s => sizeOf s
 

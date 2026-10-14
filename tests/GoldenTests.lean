@@ -2729,7 +2729,7 @@ private def runRenderCheck : IO Unit := do
       IO.println s!"render-check {name} [{compiler}]: ok"
   IO.println "render check: all type fixtures compile ok"
 
--- ── accept/reject oracle (ADR 0002 D2, D8, D9; ADR 0004; ADR 0005) ──────────
+-- ── accept/reject oracle (ADR 0002 D2, D8, D9; ADR 0004; ADR 0005; ADR 0007) ─
 -- each entry's Bool is C's own verdict (true = accept, false = reject);
 -- gcc 13.3 and clang 18.1 agree with every one under
 -- -std=c11 -pedantic-errors -Wall -Wextra -Werror -c
@@ -2793,7 +2793,14 @@ private def oracleCases : List (Bool × String) := [
   (false, "int f(int x){ int y = 0; switch (x) { default: y = 1; break; default: y = 2; break; } return y; }"),
   (false, "int f(unsigned u){ int y = 0; switch (u) { case -1: y = 1; break; case 4294967295u: y = 2; break; } return y; }"),
   (true,  "int f(long long w){ int y = 0; switch (w) { case 1: y = 1; break; case 4294967297LL: y = 2; break; } return y; }"),
-  (true,  "int f(int x){ int y = 0; switch (x) { int t; case 1: t = 2; y = t; break; default: y = 3; } return y; }")]
+  (true,  "int f(int x){ int y = 0; switch (x) { int t; case 1: t = 2; y = t; break; default: y = 3; } return y; }"),
+  (true,  "int f(int c){ int s = 0; if (c) { int t = 1; s = t; } else { int t = 2; s = t; } return s; }"),
+  (true,  "int f(int n){ int s = 0; for (int i = 0; i < n; i++) s += i; for (int i = 0; i < n; i++) s += i; return s; }"),
+  (true,  "int f(int n){ int s = 0; for (int i = 0, j = n; i < j; i++) s += j; return s; }"),
+  (true,  "int f(int n){ int x = n; { int x = 1; n = x; } return x + n; }"),
+  (true,  "int f(int n){ switch (n) { case 1: { int t = 1; return t; } default: { int t = 2; return t; } } }"),
+  (false, "int f(int x){ int x = 1; return x; }"),
+  (false, "int f(void){ int x = 1; int x = 2; return x; }")]
 
 -- our own verdict: frontend-reject or any error besides NotCoreForm means
 -- reject; a parsed program that's .ok or stops at NotCoreForm means accept
@@ -3486,7 +3493,7 @@ def main : IO Unit := do
     | .error le => throw (IO.userError s!"validate elab {name}: {repr le.err}")
   IO.println s!"validate elab: all {names.length} elaborated programs well-formed ok"
 
-  -- ── Guarantee 3: no shadowing ─────────────────────────────────────────
+  -- ── Guarantee 3: one declaration per name in a function ───────────────
 
   -- redeclaration: two declarations of x in the same function body
   let redecl1Prog : CProgram := {
@@ -3618,7 +3625,7 @@ def main : IO Unit := do
   -- ── render check: type fixtures compile under gcc and clang ────────────────
   runRenderCheck
 
-  -- ── accept/reject oracle vs gcc and clang (ADR 0002 D2, D8, D9; ADR 0004; ADR 0005) ──
+  -- ── accept/reject oracle vs gcc and clang (ADR 0002 D2, D8, D9; ADR 0004; ADR 0005; ADR 0007) ──
   runOracleTest
 
   -- ── _Bool ++/-- differential: C11 6.3.1.2 write-back vs gcc and clang ──────

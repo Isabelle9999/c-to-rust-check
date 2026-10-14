@@ -23,8 +23,8 @@ A program is in core form when:
   `ite`, `ret`, `whl`, and `brk` (only inside a `whl` body).  The
   right-hand side of an `assign` to a bare variable, the initializer of a
   `decl`, and the expression of an `exprstmt` may be a `call` expression —
-  calls are permitted in statement position only.  Surface forms
-  `for_`, `dowhile`, and `switch` are rejected.  A `decl` of pointer type is
+  calls are permitted in statement position only.  Surface forms `for_`,
+  `dowhile`, `switch`, and `block` are rejected.  A `decl` of pointer type is
   excluded for now, for the same reason as `addrOf`/`deref` above — and so,
   separately, is a pointer-typed parameter or return type, checked alongside
   a function's body rather than within it, since a pointer value can escape
@@ -52,7 +52,9 @@ already occupy a full statement position in place, except a call whose
 result is assigned to an array element, which also goes through a
 temporary.  It also lifts compound
 assignments, `incdec`, `ternary`, and `comma` to explicit statement sequences,
-and rewrites `for_`, `dowhile`, and `switch` to `whl`/`ite`/`brk` chains. One
+rewrites `for_`, `dowhile`, and `switch` to `whl`/`ite`/`brk` chains, and
+splices a `block`'s statements into the enclosing list (sound because
+every declaration in a function has its own name, below). One
 lowering handles every `switch`, regardless of case shape (fall-through,
 stacked labels, a `break` inside an `if` or a nested loop, a `return` from a
 case, a case with no trailing `break`): it numbers the cases 1..n in source
@@ -76,6 +78,21 @@ fully reduced (`NotCoreForm` error, located at the function's own `f.loc`).
 `switch` body (`BreakOutsideLoop` error), before that gate; core form
 repeats the condition so that core form alone is what `run_not_stuck`
 (§4) needs.
+
+**Names.** C lets a name be declared again in another block of a function,
+hiding the outer declaration until that block ends (C11 6.2.1p4). The
+frontend (`frontend/c_to_json.py`) resolves each identifier against the
+blocks in scope where it appears, and gives every declaration in a
+function its own name: the first declaration of a name keeps it, and one
+in another block gets a numbered name (`x_1`, never one the function
+already uses). The innermost declaration in scope wins, so a local or
+parameter hides an enumeration constant of the same name. Two
+declarations of one name in the same block keep their name, and
+`validate` rejects them (`Redeclaration`, 6.7p3), as gcc and clang do. A
+`for` whose init declares variables arrives as a `block` holding those
+declarations and then the loop (6.8.5p5). Validation, type checking and
+elaboration can therefore treat a function's names as unique — see
+`docs/adr/0007-block-scopes.md`.
 
 The elaborator also makes every implicit conversion explicit at the four
 points C11 performs one: assignment (6.5.16.1), initialization (6.7.9p11),

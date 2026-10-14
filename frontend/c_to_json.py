@@ -187,6 +187,18 @@ def _parse_int_literal(node_type: str, value: str) -> dict:  # type: ignore[type
 # ── exporter ──────────────────────────────────────────────────────────────────
 
 
+def _names(node: Any) -> set[str]:
+    """Every identifier declared or referenced under node."""
+    out: set[str] = set()
+    stack = [node]
+    while stack:
+        n = stack.pop()
+        if isinstance(n, (c_ast.Decl, c_ast.ID)) and n.name:
+            out.add(n.name)
+        stack.extend(child for _, child in n.children())
+    return out
+
+
 class Exporter:
     def __init__(self) -> None:
         self._path = ""
@@ -194,6 +206,9 @@ class Exporter:
         self._restrict_count: int = 0
         self._enums: dict[str, list] = {}  # tag → [{name, value}, ...]
         self._enum_consts: dict[str, int] = {}  # enumerator → value
+        self._scopes: list[dict[str, str]] = []  # source name → emitted name
+        self._used: set[str] = set()  # emitted declaration names, this function
+        self._taken: set[str] = set()  # every name this function mentions
 
     def _loc_dict(self, coord: object) -> dict:  # type: ignore[type-arg]
         """Return a loc dict from a pycparser Coord, or empty dict if absent."""
@@ -217,6 +232,27 @@ class Exporter:
         """Raise Reject with GNU-format location prefix when coord is available."""
         loc = _loc_str(self._path, coord)
         raise Reject(f"{loc}: {msg}" if loc else msg)
+
+    def _declare(self, name: str) -> str:
+        """Bind name in the innermost scope; a name another scope of this
+        function already declared gets a fresh one (C11 6.2.1p4), so names
+        stay unique per function."""
+        scope = self._scopes[-1]
+        if name in scope:
+            return scope[name]  # same scope twice: validation rejects it
+        new, k = name, 0
+        while new in self._used or (k > 0 and new in self._taken):
+            k += 1
+            new = f"{name}_{k}"
+        self._used.add(new)
+        scope[name] = new
+        return new
+
+    def _resolve(self, name: str) -> str | None:
+        for scope in reversed(self._scopes):
+            if name in scope:
+                return scope[name]
+        return None
 
     def _eval_const_expr(self, node: object, coord: object) -> int:
         """Evaluate a constant integer expression (for enum member values)."""
@@ -543,7 +579,8 @@ class Exporter:
             if isinstance(p, c_ast.EllipsisParam):
                 raise Reject("RejectUnsupported(EllipsisParam)")
             ty = self._param_type(p.type)
-            result.append({"name": p.name, "type": ty})
+            name = self._declare(p.name) if p.name is not None else None
+            result.append({"name": name, "type": ty})
         return result
 
     # ── function ──────────────────────────────────────────────────────────────
@@ -557,6 +594,9 @@ class Exporter:
             if isinstance(ret_decl, c_ast.PtrDecl)
             else self._scalar_type(ret_decl)
         )
+        self._scopes = [{}]
+        self._used = set()
+        self._taken = _names(node) | set(self._enum_consts) | set(self._typedefs)
         params = self._params(func_decl.args)
         body = self._block(node.body)
         result: dict = {  # type: ignore[type-arg]
@@ -577,9 +617,14 @@ class Exporter:
         return [self._stmt(item) for item in (node.block_items or [])]
 
     def _block_or_single(self, node: object) -> list:  # type: ignore[type-arg]
+        # a loop or if substatement is a block (C11 6.8.4p3, 6.8.5p5)
+        self._scopes.append({})
         if isinstance(node, c_ast.Compound):
-            return self._block(node)
-        return [self._stmt(node)]
+            body = self._block(node)
+        else:
+            body = [self._stmt(node)]
+        self._scopes.pop()
+        return body
 
     def _stmt(self, node: object) -> dict:  # type: ignore[type-arg]
         coord = getattr(node, "coord", None)
@@ -597,6 +642,10 @@ class Exporter:
             result = self._for_stmt(node)
         elif isinstance(node, c_ast.Switch):
             result = self._switch_stmt(node)
+        elif isinstance(node, c_ast.Compound):
+            self._scopes.append({})
+            result = {"body": self._block(node), "kind": "block"}
+            self._scopes.pop()
         elif isinstance(node, c_ast.Break):
             result = {"kind": "break"}
         elif isinstance(node, c_ast.Return):
@@ -622,7 +671,8 @@ class Exporter:
         if node.bitsize is not None:
             raise Reject("RejectBitfield")
         ty = self._local_type(node.type)
-        result: dict = {"kind": "decl", "name": node.name, "type": ty}  # type: ignore[type-arg]
+        name = self._declare(node.name)
+        result: dict = {"kind": "decl", "name": name, "type": ty}  # type: ignore[type-arg]
         if node.init is not None:
             result["init"] = self._expr(node.init)
         return result
@@ -663,23 +713,33 @@ class Exporter:
         }
 
     def _for_stmt(self, node: c_ast.For) -> dict:  # type: ignore[type-arg]
+        # init declarations scope the loop (C11 6.8.5p5): a block holds them,
+        # then the loop
+        self._scopes.append({})
+        decls = []
         result: dict = {"kind": "for"}  # type: ignore[type-arg]
-        if node.init is not None:
+        if isinstance(node.init, c_ast.DeclList):
+            decls = [self._stmt(d) for d in node.init.decls]
+        elif node.init is not None:
             result["init"] = self._expr_as_stmt(node.init)
         if node.cond is not None:
             result["cond"] = self._expr(node.cond)
         if node.next is not None:
             result["step"] = self._expr_as_stmt(node.next)
         result["body"] = self._block_or_single(node.stmt)
-        return result
+        self._scopes.pop()
+        if not decls:
+            return result
+        loc = self._loc_dict(getattr(node, "coord", None))
+        if loc:
+            result["loc"] = loc
+        return {"body": decls + [result], "kind": "block"}
 
     def _expr_as_stmt(self, node: object) -> dict:  # type: ignore[type-arg]
         if isinstance(node, c_ast.Assignment):
             result = self._assign_stmt(node)
         elif isinstance(node, c_ast.Decl):
             result = self._decl_stmt(node)
-        elif isinstance(node, c_ast.DeclList):
-            raise Reject("RejectUnsupported(DeclList)")
         else:
             result = {"kind": "exprstmt", "expr": self._expr(node)}
         coord = getattr(node, "coord", None)
@@ -691,11 +751,11 @@ class Exporter:
     def _switch_stmt(self, node: c_ast.Switch) -> dict:  # type: ignore[type-arg]
         if not isinstance(node.stmt, c_ast.Compound):
             raise Reject(f"RejectUnsupported(Switch.stmt={type(node.stmt).__name__})")
-        return {
-            "cases": self._switch_cases(node.stmt.block_items or []),
-            "kind": "switch",
-            "scrut": self._expr(node.cond),
-        }
+        scrut = self._expr(node.cond)
+        self._scopes.append({})
+        cases = self._switch_cases(node.stmt.block_items or [])
+        self._scopes.pop()
+        return {"cases": cases, "kind": "switch", "scrut": scrut}
 
     def _switch_cases(self, items: list) -> list:  # type: ignore[type-arg]
         result = []
@@ -749,7 +809,7 @@ class Exporter:
 
     def _lv(self, node: object) -> dict:  # type: ignore[type-arg]
         if isinstance(node, c_ast.ID):
-            return {"kind": "var", "name": node.name}
+            return {"kind": "var", "name": self._resolve(node.name) or node.name}
         if isinstance(node, c_ast.ArrayRef):
             return {
                 "base": self._expr(node.name),
@@ -779,9 +839,10 @@ class Exporter:
             }
 
         if isinstance(node, c_ast.ID):
-            if node.name in self._enum_consts:
+            local = self._resolve(node.name)
+            if local is None and node.name in self._enum_consts:
                 return {"kind": "enumconst", "name": node.name}
-            return {"kind": "var", "name": node.name}
+            return {"kind": "var", "name": local or node.name}
 
         if isinstance(node, c_ast.BinaryOp):
             valid = {

@@ -21,9 +21,9 @@ where `tier` is `core` or `surface`, `name` is the function name, and `signature
 
 ## tier rules
 
-**core** — follows a discipline where all expressions are pure and terminate; assignments and function calls appear only as statements; no side effects occur inside expressions; only `while` loops are used. The constructs `for`, `do-while`, compound assignment, `++`/`--`, `?:`, comma, and `switch` do not appear.
+**core** — follows a discipline where all expressions are pure and terminate; assignments and function calls appear only as statements; no side effects occur inside expressions; only `while` loops are used. The constructs `for`, `do-while`, compound assignment, `++`/`--`, `?:`, comma, `switch`, and a nested block (`{ ... }`) do not appear.
 
-**surface** — uses one or more constructs from the elaborator target set: `for`/`do-while`, compound assignment, `++`/`--`, `?:`, comma, or `switch`. The harness runs gcc on the original surface program and the Lean runner on the elaborated core output, validating the elaborator end-to-end. The elaboration architecture moves side-effecting subexpressions into explicit statement sequences before evaluation.
+**surface** — uses one or more constructs from the elaborator target set: `for`/`do-while`, compound assignment, `++`/`--`, `?:`, comma, `switch`, or a nested block. The harness runs gcc on the original surface program and the Lean runner on the elaborated core output, validating the elaborator end-to-end. The elaboration architecture moves side-effecting subexpressions into explicit statement sequences before evaluation.
 
 No program uses `goto`, `#include`, floating-point types, variable-length arrays, unions, or `main`.
 

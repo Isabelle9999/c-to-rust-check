@@ -89,6 +89,9 @@ inductive CStmt where
   | brk
   | ret      (value : Option CExpr)
   | exprstmt (expr : CExpr)
+  -- compound statement { ... } (C11 6.8.2); surface only: names are unique
+  -- per function, so the elaborator splices its body into the enclosing list
+  | block    (body : List CStmt)
   -- source location wrapper; invariant: never directly wraps codeLoc
   | codeLoc  (loc : Loc) (s : CStmt)
 
@@ -132,6 +135,7 @@ mutual
     | .for_ i c st b =>
         .for_ (i.map stripLocs) c (st.map stripLocs) (b.map stripLocs)
     | .switch e cs   => .switch e (cs.map stripLocsCase)
+    | .block body    => .block (body.map stripLocs)
     | s              => s
 
   partial def stripLocsCase : CCase → CCase

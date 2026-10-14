@@ -107,6 +107,7 @@ def coreNFStmt (inLoop : Bool) : CStmt → Bool
   | .dowhile _ _   => false
   | .for_ _ _ _ _  => false
   | .switch _ _    => false
+  | .block _       => false
   | .codeLoc _ s   => coreNFStmt inLoop s
 termination_by s => sizeOf s
 
@@ -154,6 +155,7 @@ private def constDeclNames : CStmt → List String
       cases.attach.flatMap (fun ⟨c, _⟩ =>
         match c with
         | .mk _ body => body.attach.flatMap (fun ⟨s, _⟩ => constDeclNames s))
+  | .block body => body.attach.flatMap (fun ⟨s, _⟩ => constDeclNames s)
   | .codeLoc _ s => constDeclNames s
   | _ => []
 termination_by s => sizeOf s
@@ -302,6 +304,8 @@ private def checkStmt (funs : Std.HashMap String CFunc)
   | .brk => .ok ()
   | .ret v => v.elim (.ok ()) (checkExpr funs scope constVars fn curLoc enumConsts enumTypes)
   | .exprstmt e => checkExpr funs scope constVars fn curLoc enumConsts enumTypes e
+  | .block body =>
+    body.attach.forM (fun ⟨s, _⟩ => checkStmt funs scope constVars fn curLoc enumConsts enumTypes s)
   | .codeLoc l s => checkStmt funs scope constVars fn (some l) enumConsts enumTypes s
 termination_by s => sizeOf s
 decreasing_by
@@ -337,6 +341,8 @@ private def checkBreaks (fn : String) (inLoop : Bool) (curLoc : Option Loc) :
     cases.attach.forM (fun ⟨c, _⟩ =>
       match c with
       | .mk _ body => body.attach.forM (fun ⟨s, _⟩ => checkBreaks fn true curLoc s))
+  | .block body =>
+    body.attach.forM (fun ⟨s, _⟩ => checkBreaks fn inLoop curLoc s)
   | .codeLoc l s => checkBreaks fn inLoop (some l) s
 termination_by s => sizeOf s
 decreasing_by
@@ -431,6 +437,7 @@ private def checkConvStmt (funs : Std.HashMap String CFunc) (ctx : TyCtx)
   | .ret .none     => .ok ()
   | .exprstmt (.call callee args) => checkConvCall funs ctx enumConsts enumTypes fn curLoc callee args
   | .exprstmt _                   => .ok ()
+  | .block body => body.attach.forM (fun ⟨s, _⟩ => checkConvStmt funs ctx enumConsts enumTypes fn retTy curLoc s)
   | .codeLoc l s => checkConvStmt funs ctx enumConsts enumTypes fn retTy (some l) s
 termination_by s => sizeOf s
 decreasing_by

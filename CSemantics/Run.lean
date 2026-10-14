@@ -219,6 +219,7 @@ private def typeCheckStmt (ctx : TyCtx) (enumConsts : List String) (enumTypes : 
   -- C11 6.8.6.4p3: the returned value must be assignable to the function's return type
   | .ret v          => v.elim (.ok ()) (typeCheckAssign ctx enumConsts enumTypes curLoc retTy)
   | .exprstmt e     => typeCheckExpr ctx enumConsts enumTypes curLoc e
+  | .block body     => body.attach.forM (fun ⟨s, _⟩ => typeCheckStmt ctx enumConsts enumTypes retTy curLoc s)
   | .codeLoc l s    => typeCheckStmt ctx enumConsts enumTypes retTy (some l) s
 termination_by s => sizeOf s
 decreasing_by
@@ -334,7 +335,7 @@ theorem step_progress {c : Config} (h : Runnable c) : step? c ≠ none := by
           simp only [coreNFStmt, Option.isSome_iff_exists] at hs
           obtain ⟨k', hk'⟩ := hs
           simp [step?, hc, hk']
-      | dowhile _ _ | for_ _ _ _ _ | switch _ _ => simp [coreNFStmt] at hs
+      | dowhile _ _ | for_ _ _ _ _ | switch _ _ | block _ => simp [coreNFStmt] at hs
       | decl _ _ init =>
           cases init with
           | none => simp [step?, hc]

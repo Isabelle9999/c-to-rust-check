@@ -14,6 +14,9 @@ any, is recorded on `T` itself, the same as elsewhere).  A pointer type can
 carry a `"typedef"` field at its use site, the same as any other typedef'd
 type.  `&e` is emitted as `{"kind": "addrof", "e": E}` and `*e` as
 `{"kind": "deref", "e": E}`, both mirroring unop's existing `"e"` field.
+Schema 4 also has `{"kind": "block", "body": [S, ...]}`, a compound statement;
+a `for` whose init declares variables is emitted as a block holding those
+declarations and then the loop.
 
 Schema v2 → v3: integer types are now represented by one of 12 canonical strings
 (bool, char, schar, uchar, short, ushort, int, uint, long, ulong, llong, ullong)

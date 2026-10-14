@@ -25,6 +25,7 @@ def declaredTypes : CStmt → List (String × CType)
       cases.attach.flatMap (fun ⟨c, _⟩ =>
         match c with
         | .mk _ body => body.attach.flatMap (fun ⟨s, _⟩ => declaredTypes s))
+  | .block body => body.attach.flatMap (fun ⟨s, _⟩ => declaredTypes s)
   | .codeLoc _ s => declaredTypes s
   | _ => []
 termination_by s => sizeOf s

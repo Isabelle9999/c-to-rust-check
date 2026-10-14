@@ -25,6 +25,7 @@ private def ctIdsInStmt : CStmt → List String
   | .brk            => []
   | .ret _          => []
   | .exprstmt _     => []
+  | .block body     => body.attach.flatMap (fun ⟨s, _⟩ => ctIdsInStmt s)
   | .codeLoc _ s    => ctIdsInStmt s
 termination_by s => sizeOf s
 decreasing_by
@@ -507,6 +508,8 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
       match compoundToBinop op with
       | .some bop => (lhsPre ++ rhsPre ++ [mkAssign ctx1 lhs' (.binop bop lhs' rhs')], n1, ctx1)
       | .none     => (lhsPre ++ rhsPre ++ [mkAssign ctx1 lhs' rhs'], n1, ctx1)
+  -- a block's statements each carry their own location
+  | .block body, n | .codeLoc _ (.block body), n => elabStmts retTy ctx body n
   | .codeLoc l s, n =>
       let (stmts, n', ctx') := elabStmt retTy ctx s n
       (stmts.map (.codeLoc l), n', ctx')
@@ -614,6 +617,7 @@ private def resolveEnumsStmt (enums : List CEnumDef) : CStmt → CStmt
               (cases.attach.map (fun ⟨c, _⟩ => resolveEnumsCase enums c))
   | .ret v      => .ret (v.map (resolveEnumsExpr enums))
   | .exprstmt e => .exprstmt (resolveEnumsExpr enums e)
+  | .block body => .block (body.attach.map (fun ⟨s, _⟩ => resolveEnumsStmt enums s))
   | .codeLoc l s => .codeLoc l (resolveEnumsStmt enums s)
   | .brk => .brk
 termination_by s => sizeOf s

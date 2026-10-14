@@ -194,6 +194,7 @@ mutual
     | "break"    => return .brk
     | "return"   => return .ret (← optF j "value" fromJsonCExpr?)
     | "exprstmt" => return .exprstmt (← j.getObjVal? "expr" >>= fromJsonCExpr?)
+    | "block"    => return .block (← j.getObjVal? "body" >>= fromJsonCStmts?)
     | k          => .error s!"CStmt: unknown kind \"{k}\""
 
   -- parse statement; if a "loc" field is present, wrap the result in codeLoc
@@ -357,6 +358,8 @@ mutual
         match v with | .none => [] | .some e => [("value", toJsonCExpr e)])
     | .exprstmt e =>
       Json.mkObj [("expr", toJsonCExpr e), ("kind", .str "exprstmt")]
+    | .block body =>
+      Json.mkObj [("body", toJsonCStmts body), ("kind", .str "block")]
     | .codeLoc _ s => toJsonCStmt s
   termination_by s => sizeOf s
 

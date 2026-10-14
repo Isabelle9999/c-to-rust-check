@@ -65,6 +65,7 @@ _STMT_KINDS = {
     "switch",
     "dowhile",
     "for",
+    "block",
 }
 
 

@@ -235,4 +235,8 @@ PROGRAMS = [
             }
         ],
     ),
+    (
+        "block_scopes",
+        [{"kind": "scalar", "lo": -1000, "hi": 1000}],
+    ),
 ]
