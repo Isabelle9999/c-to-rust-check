@@ -2,12 +2,14 @@ import CSemantics.Step
 import CSemantics.Validate
 import CSemantics.Elab
 
--- four-outcome result; outOfFuel and stuck are distinct from semantic outcomes
+-- five-outcome result; outOfFuel, outOfMemory and stuck are distinct from
+-- semantic outcomes
 inductive RunResult where
-  | done      (v : Option Value)
-  | trapped   (t : Trap) (loc : Option Loc)
-  | outOfFuel (loc : Option Loc)
-  | stuck     (c : Config)
+  | done        (v : Option Value)
+  | trapped     (t : Trap) (loc : Option Loc)
+  | outOfFuel   (loc : Option Loc)
+  | outOfMemory (loc : Option Loc)
+  | stuck       (c : Config)
   deriving Repr, BEq
 
 -- pick the right location for a trap about to be raised from config c
@@ -26,6 +28,7 @@ def run (c : Config) : Nat → RunResult
              | none                      => .stuck c
              | some (.halt (.done v))    => .done v
              | some (.halt (.trapped t)) => .trapped t (trapLoc c t)
+             | some (.halt .outOfMemory) => .outOfMemory c.curLoc
              | some (.cont c')           => run c' n
 
 theorem run_zero (c : Config) : run c 0 = .outOfFuel c.curLoc := rfl
@@ -35,8 +38,8 @@ theorem run_mono_of_cont {c c' : Config} {n : Nat}
   simp [run, hs]
 
 private def isTerminal : RunResult → Bool
-  | .done _ | .trapped _ _ => true
-  | _                      => false
+  | .done _ | .trapped _ _ | .outOfMemory _ => true
+  | _                                       => false
 
 -- helper with explicit n for induction
 private theorem run_halt_stable' (n : Nat) :
@@ -62,6 +65,12 @@ private theorem run_halt_stable' (n : Nat) :
           | succ j => simp [run, hs]
         | trapped t =>
           have hrk : run c (k + 1) = .trapped t (trapLoc c t) := by simp [run, hs]
+          rw [hrk] at h; rw [hrk]
+          cases m with
+          | zero  => omega
+          | succ j => simp [run, hs]
+        | outOfMemory =>
+          have hrk : run c (k + 1) = .outOfMemory c.curLoc := by simp [run, hs]
           rw [hrk] at h; rw [hrk]
           cases m with
           | zero  => omega
@@ -104,6 +113,7 @@ private theorem run_stuck_stable' (n : Nat) (c0 : Config) :
         cases o with
         | done v    => simp [run, hs] at h
         | trapped t => simp [run, hs] at h
+        | outOfMemory => simp [run, hs] at h
       | cont c' =>
         simp only [run, hs] at h
         cases m with
@@ -136,12 +146,15 @@ def locToString (file : String) (l : Loc) : String :=
 def renderResult (file : String) (r : RunResult) : String :=
   match r with
   | .done (.some (.int _ v)) => toString v
+  | .done (.some (.ptr _ p)) => s!"PTR {p.addr}"
   | .done .none               => "DONE_VOID"
   | .trapped t loc            =>
     let locPfx := match loc with | .none => "" | .some l => locToString file l ++ ": "
     s!"{locPfx}TRAP {repr t}"
   | .outOfFuel loc            =>
     match loc with | .none => "OUTOFFUEL" | .some l => s!"{locToString file l}: OUTOFFUEL"
+  | .outOfMemory loc          =>
+    match loc with | .none => "OUTOFMEMORY" | .some l => s!"{locToString file l}: OUTOFMEMORY"
   | .stuck _                  => "STUCK"
 
 /-- info: 'run_zero' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -186,7 +199,7 @@ private def typeCheckAssign (ctx : TyCtx) (enumConsts : List String) (enumTypes 
 private def typeCheckStmt (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) (retTy : CType)
     (curLoc : Option Loc) : CStmt → Except (Option Loc × TypeError) Unit
   -- C11 6.7.9p11: the initializer must be assignable to the declared type
-  | .decl _ ty init => init.elim (.ok ()) (typeCheckAssign ctx enumConsts enumTypes curLoc ty)
+  | .decl _ ty init | .obj _ ty init => init.elim (.ok ()) (typeCheckAssign ctx enumConsts enumTypes curLoc ty)
   | .assign op l r  =>
       match typeOf ctx enumConsts enumTypes l, typeOf ctx enumConsts enumTypes r with
       | .error t, _ => .error (curLoc, t)
@@ -251,9 +264,9 @@ inductive PipelineError where
 -- one was needed (CSemantics/Validate.lean's checkConversions), then check
 -- that it is in core form (checkCoreForm: anything the elaborator failed to
 -- lower is a located rejection here, never a stuck run). checkConversions
--- runs before checkCoreForm so a not-yet-executable construct (pointers) is
--- still elaborated, validated, and conversion-checked in full, and only then
--- stopped — never earlier, and never at runtime. Shared by Crun.lean,
+-- runs before checkCoreForm so such a construct is still elaborated,
+-- validated, and conversion-checked in full, and only then stopped — never
+-- earlier, and never at runtime. Shared by Crun.lean,
 -- LeanDiff.lean, and any test needing the same sequence, so the three can't
 -- drift from each other — see docs/adr/0003-implicit-conversions.md.
 def fullPipeline (prog : CProgram) : Except PipelineError ValidatedProgram := do
@@ -273,6 +286,7 @@ def contOK : Cont → Bool
   | .stop            => true
   | .seq ss k        => ss.all (coreNFStmt (unwindToLoop k).isSome) && contOK k
   | .loop _ body k _ => body.all (coreNFStmt true) && seqCanPop k && contOK k
+  | .scope _ k       => contOK k
 
 -- progress invariant: the continuation, suspended callers, function bodies
 def Runnable (c : Config) : Prop :=
@@ -292,6 +306,10 @@ private theorem contOK_unwind {k k' : Cont} (hk : contOK k) (hu : unwindToLoop k
       simp only [unwindToLoop] at hu
       simp only [contOK, Bool.and_eq_true] at hk
       exact ih hk.2 hu
+  | scope ids k ih =>
+      simp only [unwindToLoop] at hu
+      simp only [contOK] at hk
+      exact ih hk hu
 
 private theorem contOK_tail {s : CStmt} {rest : List CStmt} {k : Cont}
     (h : contOK (.seq (s :: rest) k)) :
@@ -301,7 +319,8 @@ private theorem contOK_tail {s : CStmt} {rest : List CStmt} {k : Cont}
 
 private theorem coreNF_assign {b : Bool} {op : String} {l r : CExpr}
     (h : coreNFStmt b (.assign op l r) = true) :
-    op = "=" ∧ ((∃ x, l = .var x) ∨ (∃ a i, l = .index (.var a) i ∧ noncall r = true)) := by
+    op = "=" ∧ ((∃ x, l = .var x) ∨ (∃ a i, l = .index (.var a) i ∧ noncall r = true) ∨
+      (∃ p, l = .deref p)) := by
   unfold coreNFStmt at h
   split at h <;> simp_all
   rename_i r' _
@@ -315,7 +334,7 @@ theorem step_progress {c : Config} (h : Runnable c) : step? c ≠ none := by
       simp only [step?, hc]
       repeat' split
       all_goals simp
-  | .loop _ _ _ _ => simp [hc, seqCanPop] at hpop
+  | .loop _ _ _ _ | .scope _ _ => simp [hc, seqCanPop] at hpop
   | .seq [] k =>
       simp only [step?, hc]
       repeat' split
@@ -325,17 +344,20 @@ theorem step_progress {c : Config} (h : Runnable c) : step? c ≠ none := by
       have hs := hk.1.1
       cases s with
       | assign op l r =>
-          obtain ⟨rfl, ⟨x, rfl⟩ | ⟨a, i, rfl, hr⟩⟩ := coreNF_assign hs
+          obtain ⟨rfl, ⟨x, rfl⟩ | ⟨a, i, rfl, hr⟩ | ⟨p, rfl⟩⟩ := coreNF_assign hs
           · cases r <;> simp only [step?, hc, noncall] <;> repeat' split
             all_goals simp_all
           · simp only [step?, hc, hr]
+            repeat' split
+            all_goals simp_all
+          · simp only [step?, hc]
             repeat' split
             all_goals simp_all
       | brk =>
           simp only [coreNFStmt, Option.isSome_iff_exists] at hs
           obtain ⟨k', hk'⟩ := hs
           simp [step?, hc, hk']
-      | dowhile _ _ | for_ _ _ _ _ | switch _ _ | block _ => simp [coreNFStmt] at hs
+      | dowhile _ _ | for_ _ _ _ _ | switch _ _ => simp [coreNFStmt] at hs
       | decl _ _ init =>
           cases init with
           | none => simp [step?, hc]
@@ -366,6 +388,10 @@ theorem step_runnable {c c' : Config} (h : Runnable c) (hs : Step c (.cont c')) 
       rw [hcont] at hk
       simp only [contOK, List.all_nil, Bool.true_and] at hk
       exact ⟨hk, hpop', hfr, hf⟩
+  | scopeExit hcont =>
+      rw [hcont] at hk
+      simp only [contOK, List.all_nil, Bool.true_and] at hk ⊢
+      exact ⟨hk, rfl, hfr, hf⟩
   | loopRetestExit hcont _ _ =>
       rw [hcont] at hk
       simp only [contOK, List.all_nil, Bool.true_and, Bool.and_eq_true] at hk
@@ -384,7 +410,7 @@ theorem step_runnable {c c' : Config} (h : Runnable c) (hs : Step c (.cont c')) 
       simp only [contOK, List.all_cons, Bool.and_eq_true] at hr ⊢
       exact ⟨⟨hs, hr.1⟩, hr.2⟩
   | declNone hcont | declOk hcont _ _ | assignScalar hcont _ _ _ | assignArr hcont _ _ _ _ _
-  | exprstmtOk hcont _ _ | whlEnterSkip hcont _ _ =>
+  | exprstmtOk hcont _ _ | whlEnterSkip hcont _ _ | assignDeref hcont _ | objOk hcont _ =>
       rw [hcont] at hk
       exact ⟨(contOK_tail hk).2, rfl, hfr, hf⟩
   | brkUnwind hcont hu =>
@@ -416,6 +442,11 @@ theorem step_runnable {c c' : Config} (h : Runnable c) (hs : Step c (.cont c')) 
       obtain ⟨hs, hr⟩ := contOK_tail hk
       refine ⟨?_, rfl, hfr, hf⟩
       simp_all [coreNFStmt, contOK, unwindToLoop, seqCanPop]
+  | blockEnter hcont _ =>
+      rw [hcont] at hk
+      obtain ⟨hs, hr⟩ := contOK_tail hk
+      refine ⟨?_, rfl, hfr, hf⟩
+      simp_all [coreNFStmt, contOK, unwindToLoop]
 
 private theorem run_runnable {c : Config} (h : Runnable c) (n : Nat) (c0 : Config) :
     run c n ≠ .stuck c0 := by
@@ -494,7 +525,7 @@ private theorem checkCoreForm_body {prog : CProgram} (h : checkCoreForm prog = .
   · rename_i hn
     have := List.find?_eq_none.mp hn f hf
     simp [coreNFFunc] at this
-    exact List.all_eq_true.mpr this.2
+    exact List.all_eq_true.mpr this
   · cases h
 
 private theorem initConfig_runnable {vp : ValidatedProgram} {fn : String} {args : List Arg}

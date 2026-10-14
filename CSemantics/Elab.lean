@@ -6,7 +6,7 @@ def fresh (n : Nat) : String × Nat := (s!"__ct{n}", n + 1)
 
 -- collect decl names to scan for __ct<k> collisions
 private def ctIdsInStmt : CStmt → List String
-  | .decl n _ _    => [n]
+  | .decl n _ _ | .obj n _ _ => [n]
   | .assign _ _ _  => []
   | .ite _ thn els =>
       thn.attach.flatMap (fun ⟨s, _⟩ => ctIdsInStmt s) ++
@@ -27,6 +27,61 @@ private def ctIdsInStmt : CStmt → List String
   | .exprstmt _     => []
   | .block body     => body.attach.flatMap (fun ⟨s, _⟩ => ctIdsInStmt s)
   | .codeLoc _ s    => ctIdsInStmt s
+termination_by s => sizeOf s
+decreasing_by
+  all_goals first
+    | (have h1 := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›
+       have h2 := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CCase)›
+       simp at h1 h2 ⊢; omega)
+    | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›; simp at h ⊢; omega)
+    | simp_wf; omega
+
+-- names whose address & takes (ADR 0002 D3); the elaborator adds and drops
+-- no & on a variable, so the surface body names the same ones
+private def addrTakenExpr : CExpr → List String
+  | .addrOf (.var n) => [n]
+  | .binop _ l r     => addrTakenExpr l ++ addrTakenExpr r
+  | .unop _ e        => addrTakenExpr e
+  | .incdec _ _ t    => addrTakenExpr t
+  | .ternary c t f   => addrTakenExpr c ++ addrTakenExpr t ++ addrTakenExpr f
+  | .comma a b       => addrTakenExpr a ++ addrTakenExpr b
+  | .index b i       => addrTakenExpr b ++ addrTakenExpr i
+  | .call _ args     => args.attach.flatMap (fun ⟨e, _⟩ => addrTakenExpr e)
+  | .assign _ l r    => addrTakenExpr l ++ addrTakenExpr r
+  | .cast _ e        => addrTakenExpr e
+  | .addrOf e        => addrTakenExpr e
+  | .deref e         => addrTakenExpr e
+  | _                => []
+termination_by e => sizeOf e
+decreasing_by
+  all_goals first
+    | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CExpr)›; simp at h ⊢; omega)
+    | simp_wf; omega
+    | simp_wf
+
+private def addrTaken : CStmt → List String
+  | .decl _ _ init | .obj _ _ init => init.elim [] addrTakenExpr
+  | .assign _ l r  => addrTakenExpr l ++ addrTakenExpr r
+  | .ite c thn els =>
+      addrTakenExpr c ++ thn.attach.flatMap (fun ⟨s, _⟩ => addrTaken s) ++
+      (match els with
+       | .none    => []
+       | .some ls => ls.attach.flatMap (fun ⟨s, _⟩ => addrTaken s))
+  | .whl c body     => addrTakenExpr c ++ body.attach.flatMap (fun ⟨s, _⟩ => addrTaken s)
+  | .dowhile c body => addrTakenExpr c ++ body.attach.flatMap (fun ⟨s, _⟩ => addrTaken s)
+  | .for_ ini c st body =>
+      (match ini with | .none => [] | .some s => addrTaken s) ++ c.elim [] addrTakenExpr ++
+      (match st with | .none => [] | .some s => addrTaken s) ++
+      body.attach.flatMap (fun ⟨s, _⟩ => addrTaken s)
+  | .switch e cases =>
+      addrTakenExpr e ++ cases.attach.flatMap (fun ⟨c, _⟩ =>
+        match c with
+        | .mk _ body => body.attach.flatMap (fun ⟨s, _⟩ => addrTaken s))
+  | .brk            => []
+  | .ret v          => v.elim [] addrTakenExpr
+  | .exprstmt e     => addrTakenExpr e
+  | .block body     => body.attach.flatMap (fun ⟨s, _⟩ => addrTaken s)
+  | .codeLoc _ s    => addrTaken s
 termination_by s => sizeOf s
 decreasing_by
   all_goals first
@@ -95,6 +150,13 @@ private def exprCType (ctx : TyCtx) (e : CExpr) : Option CType :=
 private def addVar (ctx : TyCtx) (n : String) (ty : CType) : TyCtx :=
   { ctx with vars := (n, ty) :: ctx.vars }
 
+-- a value of type b goes into type a with no conversion (checkConversions'
+-- test: pointers by pointee, integers by integer type)
+private def sameType (a b : CType) : Bool :=
+  match a, b with
+  | .ptr p _, .ptr q _ => p == q
+  | _, _               => destIntType a == destIntType b
+
 -- wrap e in a cast to destTy when e's static type differs from destTy (C11
 -- 6.5.16.1 assignment / 6.7.9p11 initialization / 6.5.2.2p7 argument passing /
 -- 6.8.6.4p3 return). For a pointer destTy, a cast is wrapped only when e is a
@@ -131,8 +193,10 @@ private def castToExprType (ctx : TyCtx) (lhs e : CExpr) : CExpr :=
 private def mkAssign (ctx : TyCtx) (lhs rhs : CExpr) : CStmt :=
   .assign "=" lhs (castToExprType ctx lhs rhs)
 
+-- a memory object is declared by obj, every other variable by decl
 private def mkDecl (ctx : TyCtx) (name : String) (ty : CType) (e : CExpr) : CStmt :=
-  .decl name ty (.some (castIfNeeded ctx ty e))
+  if ctx.objs.contains name then .obj name ty (.some (castIfNeeded ctx ty e))
+  else .decl name ty (.some (castIfNeeded ctx ty e))
 
 -- cast args[i] to params[i]'s type for every scalar parameter; array
 -- parameters take no conversion. Length-preserving even when args and params
@@ -158,7 +222,8 @@ private def castArgsTo (ctx : TyCtx) (callee : String) (args : List CExpr) : Lis
 -- Call args elaborated via List.attach so membership proof enables termination.
 private def elabExpr (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × Nat × TyCtx
   | .intlit i r s, n  => ([], .intlit i r s, n, ctx)
-  | .var v, n     => ([], .var v, n, ctx)
+  -- a memory object is read and written as *&v (C11 6.5.3.2p3's own equivalence)
+  | .var v, n     => ([], if ctx.objs.contains v then .deref (.addrOf (.var v)) else .var v, n, ctx)
   | .binop op l r, n =>
       let (pre1, l', n1, ctx1) := elabExpr ctx l n
       let (pre2, r', n2, ctx2) := elabExpr ctx1 r n1
@@ -248,6 +313,7 @@ private def elabExpr (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × Na
   | .enumConst _, n => ([], .intlit 0 .dec "", n, ctx)
   -- C11 6.5.3.2p3: &*e is equivalent to e; neither operator is evaluated
   | .addrOf (.deref inner), n => elabExpr ctx inner n
+  | .addrOf (.var v), n => ([], .addrOf (.var v), n, ctx)
   | .addrOf e, n =>
       let (pre, e', n', ctx') := elabExpr ctx e n
       (pre, .addrOf e', n', ctx')
@@ -285,6 +351,10 @@ private def hoistTop : CStmt → List CStmt × List CStmt
   | .decl n ty .none                  => ([], [.decl n (dropConstTy ty) .none])
   | .codeLoc l (.decl n ty (.some e)) => ([.codeLoc l (.assign "=" (.var n) e)], [.decl n (dropConstTy ty) .none])
   | .codeLoc _ (.decl n ty .none)     => ([], [.decl n (dropConstTy ty) .none])
+  | .obj n ty (.some e)               => ([.assign "=" (.deref (.addrOf (.var n))) e], [.obj n (dropConstTy ty) .none])
+  | .obj n ty .none                   => ([], [.obj n (dropConstTy ty) .none])
+  | .codeLoc l (.obj n ty (.some e))  => ([.codeLoc l (.assign "=" (.deref (.addrOf (.var n))) e)], [.obj n (dropConstTy ty) .none])
+  | .codeLoc _ (.obj n ty .none)      => ([], [.obj n (dropConstTy ty) .none])
   | other                             => ([other], [])
 
 -- hoistBody: apply hoistTop to every top-level statement of an already-
@@ -327,6 +397,11 @@ private def whlWithCond (condPre : List CStmt) (cond' : CExpr)
   else
     [CStmt.whl (.intlit 1 .dec "")
       (condPre ++ [CStmt.ite cond' [] (.some [CStmt.brk])] ++ body)]
+
+-- a list that declares a memory object becomes a block, so the objects
+-- die with it (C11 6.2.4p6); any other list stays as it is
+private def wrapObjs (ss : List CStmt) : List CStmt :=
+  if (blockObjs ss).isEmpty then ss else [.block ss]
 
 -- elaborate a list of call arguments left-to-right; inner calls lifted by elabExpr;
 -- each argument is then cast to its parameter's type (C11 6.5.2.2p7).
@@ -376,7 +451,7 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
       | .none =>
           (pre ++ [.decl name ty (.some (.call f args'))], n1, addVar ctx1 name ty)
       | .some (_, cf) =>
-          if destIntType ty == destIntType cf.ret then
+          if !ctx1.objs.contains name && sameType ty cf.ret then
             (pre ++ [.decl name ty (.some (.call f args'))], n1, addVar ctx1 name ty)
           else
             let (t, n2) := fresh n1
@@ -389,7 +464,8 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
       let (pre, e', n', ctx') := elabExpr ctx e n
       (pre ++ [mkDecl ctx' name ty e'], n', addVar ctx' name ty)
   | .decl name ty .none, n =>
-      ([.decl name ty .none], n, addVar ctx name ty)
+      ([if ctx.objs.contains name then .obj name ty .none else .decl name ty .none],
+       n, addVar ctx name ty)
   | .ret (.some e), n =>
       let (pre, e', n', ctx') := elabExpr ctx e n
       (pre ++ [.ret (.some (castIfNeeded ctx' retTy e'))], n', ctx')
@@ -407,27 +483,27 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
       let (stepSs, n4, ctx4) := match step with
         | .none    => ([], n3, ctx3)
         | .some st => elabStmt retTy ctx3 st n3
-      (iniSs ++ whlWithCond condPre condExpr (bodySs ++ stepSs), n4, ctx4)
+      (iniSs ++ whlWithCond condPre condExpr (wrapObjs bodySs ++ stepSs), n4, ctx4)
   | .dowhile cond body, n =>
       -- while(1) { body; condPre; if cond' {} else { break } } — single body, test after
       let (condPre, cond', n0, ctx0) : List CStmt × CExpr × Nat × TyCtx := elabExpr ctx cond n
       let (bodySs, n', ctx') := elabStmts retTy ctx0 body n0
       ([CStmt.whl (.intlit 1 .dec "")
-          (bodySs ++ condPre ++ [CStmt.ite cond' [] (.some [CStmt.brk])])], n', ctx')
+          (wrapObjs bodySs ++ condPre ++ [CStmt.ite cond' [] (.some [CStmt.brk])])], n', ctx')
   | .ite c thn els, n =>
       -- condition evaluated once; condPre runs before the branch
       let (condPre, c', n0, ctx0) : List CStmt × CExpr × Nat × TyCtx := elabExpr ctx c n
       let (thnSs, n1, ctx1) := elabStmts retTy ctx0 thn n0
       let (els', n2, ctx2) : Option (List CStmt) × Nat × TyCtx := match els with
         | .none    => (.none, n1, ctx1)
-        | .some ls => let (lsSs, n', ctx') := elabStmts retTy ctx1 ls n1; (.some lsSs, n', ctx')
-      let iteSs : List CStmt := [CStmt.ite c' thnSs els']
+        | .some ls => let (lsSs, n', ctx') := elabStmts retTy ctx1 ls n1; (.some (wrapObjs lsSs), n', ctx')
+      let iteSs : List CStmt := [CStmt.ite c' (wrapObjs thnSs) els']
       (condPre ++ iteSs, n2, ctx2)
   | .whl c body, n =>
       -- condition re-evaluated each iteration; effectful condition restructured
       let (condPre, c', n0, ctx0) : List CStmt × CExpr × Nat × TyCtx := elabExpr ctx c n
       let (bodySs, n', ctx') := elabStmts retTy ctx0 body n0
-      (whlWithCond condPre c' bodySs, n', ctx')
+      (whlWithCond condPre c' (wrapObjs bodySs), n', ctx')
   -- one lowering for every switch (C11 6.8.4.2), no matter its case shapes:
   --   T t = <scrutinee>; U x; ...; int k = d;
   --   if (t == (T)c1) k = 1; else if (t == (T)c2) k = 2; ...
@@ -474,7 +550,8 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
           CStmt.ite (.binop "<=" (.var kName) (.intlit (i : Int) .dec "")) resid .none) ++
         [CStmt.brk]
       let whileLoop := CStmt.whl (.intlit 1 .dec "") loopBody
-      (sPre ++ [mkDecl ctx1 tName scrutTy s'] ++ hoisted ++ [kDecl] ++ ifChain ++ [whileLoop],
+      -- in a block when an object is hoisted, so it dies with the switch
+      (wrapObjs (sPre ++ [mkDecl ctx1 tName scrutTy s'] ++ hoisted ++ [kDecl] ++ ifChain ++ [whileLoop]),
        n4, ctx3)
   -- call-position: plain assign whose entire rhs is a call; args cast per callee's
   -- params; result decomposed through a temp when the callee's return type
@@ -491,8 +568,7 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
           | .error _  => (lhsPre ++ pre ++ [.assign "=" lhs' (.call f args')], n1, ctx1)
           | .ok lhsTy =>
               -- only a variable takes a call result directly
-              if (match lhs' with | .var _ => true | _ => false) &&
-                 destIntType lhsTy == destIntType cf.ret then
+              if (match lhs' with | .var _ => true | _ => false) && sameType lhsTy cf.ret then
                 (lhsPre ++ pre ++ [.assign "=" lhs' (.call f args')], n1, ctx1)
               else
                 let (t, n2) := fresh n1
@@ -509,10 +585,15 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
       | .some bop => (lhsPre ++ rhsPre ++ [mkAssign ctx1 lhs' (.binop bop lhs' rhs')], n1, ctx1)
       | .none     => (lhsPre ++ rhsPre ++ [mkAssign ctx1 lhs' rhs'], n1, ctx1)
   -- a block's statements each carry their own location
-  | .block body, n | .codeLoc _ (.block body), n => elabStmts retTy ctx body n
+  | .block body, n | .codeLoc _ (.block body), n =>
+      let (ss, n', ctx') := elabStmts retTy ctx body n
+      (wrapObjs ss, n', ctx')
   | .codeLoc l s, n =>
       let (stmts, n', ctx') := elabStmt retTy ctx s n
-      (stmts.map (.codeLoc l), n', ctx')
+      -- a switch's block: the location goes on the statements inside
+      (stmts.map (fun t => match t with
+         | .block ss => .block (ss.map (.codeLoc l))
+         | t         => .codeLoc l t), n', ctx')
   | other, n => ([other], n, ctx)
 termination_by s _ => sizeOf s
 
@@ -541,11 +622,23 @@ end
 private def elabFuncs (funcTable : List (String × CFunc)) : List CFunc → Nat → List CFunc × Nat
   | [],      n => ([], n)
   | f :: fs, n =>
-      let initVars := f.params.map (fun p => (p.name, p.ty)) ++ f.body.flatMap declaredTypes
-      let ctx : TyCtx := { vars := initVars, funcs := funcTable }
-      let (body', n1, _) := elabStmts f.ret ctx f.body n
-      let (fs',   n2) := elabFuncs funcTable fs n1
-      ({ f with body := body' } :: fs', n2)
+      let objs := f.body.flatMap addrTaken
+      -- an address-taken parameter is an object too (D3): it is renamed,
+      -- and the body starts by declaring the object from it, at the
+      -- function's own location
+      let atLoc (s : CStmt) : CStmt := match f.loc with | some l => .codeLoc l s | none => s
+      let (params, pre, n1) := f.params.foldl (fun (ps, pre, m) p =>
+          if objs.contains p.name then
+            let (t, m') := fresh m
+            (ps ++ [{ p with name := t }], pre ++ [atLoc (.obj p.name p.ty (.some (.var t)))], m')
+          else (ps ++ [p], pre, m))
+        ([], [], n)
+      let initVars := params.map (fun p => (p.name, p.ty)) ++
+        f.params.map (fun p => (p.name, p.ty)) ++ f.body.flatMap declaredTypes
+      let ctx : TyCtx := { vars := initVars, funcs := funcTable, objs := objs }
+      let (body', n2, _) := elabStmts f.ret ctx f.body n1
+      let (fs',   n3) := elabFuncs funcTable fs n2
+      ({ f with params := params, body := wrapObjs (pre ++ body') } :: fs', n3)
 
 -- enum pre-pass: substitute enumConst and enum type references before elaboration
 
@@ -588,6 +681,8 @@ mutual
 private def resolveEnumsStmt (enums : List CEnumDef) : CStmt → CStmt
   | .decl n ty init =>
       .decl n (resolveEnumsType enums ty) (init.map (resolveEnumsExpr enums))
+  | .obj n ty init =>
+      .obj n (resolveEnumsType enums ty) (init.map (resolveEnumsExpr enums))
   | .assign op lhs rhs =>
       .assign op (resolveEnumsExpr enums lhs) (resolveEnumsExpr enums rhs)
   | .ite c thn els =>

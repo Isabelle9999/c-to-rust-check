@@ -81,16 +81,29 @@ def usualArithType (t : Target) (a b : IntType) : IntType :=
       -- neither: both convert to the unsigned version of the signed type
       ⟨false, ts.rank⟩
 
--- v is always in [minVal x86_64 ty, maxVal x86_64 ty]; use mkVal to construct
+-- block identifier: index into Mem.blocks
+abbrev BlockId := Nat
+
+-- pointer value: address and provenance (D2); pointee type comes from the access
+structure Ptr where
+  addr : Nat
+  prov : Option BlockId
+  deriving Repr, BEq, DecidableEq
+
+-- int: v is always in [minVal x86_64 ty, maxVal x86_64 ty]; use mkVal to construct
+-- ptr: the pointee type its loads and stores use
 inductive Value where
   | int (ty : IntType) (v : Int)
+  | ptr (pointee : CType) (p : Ptr)
   deriving Repr, BEq
 
 instance : Inhabited Value := ⟨.int ⟨true, .int_⟩ 0⟩
 
--- extract the stored integer
+-- extract the stored integer; a pointer gives its address, so converting
+-- one to _Bool compares it with null (6.3.1.2)
 def Value.toIntVal : Value → Int
   | .int _ v => v
+  | .ptr _ p => p.addr
 
 -- wrap v into ty's range using x86_64 widths.
 -- Int.% is Euclidean: r ∈ [0, m).  Nested if lets proofs split on ty.signed first,
@@ -281,18 +294,20 @@ theorem convert_bool (dst : IntType) (v : Value)
     (convert x86_64 dst v).toIntVal = if v.toIntVal = 0 then 0 else 1 := by
   rcases dst with ⟨signed, rank⟩
   subst hb; subst hs
-  simp [convert, convertSrc, mkValFor, Value.toIntVal, IntType.modulus, IntType.width,
+  simp [convert, convertSrc, mkValFor, Value.toIntVal.eq_1, IntType.modulus, IntType.width,
         rankWidth, two_pow_1]
   split <;> simp_all
 
 /-- info: 'convert_bool' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms convert_bool
 
--- rung-1 state: name-owned arrays, no addresses, no aliasing
 -- scalars: none = declared but not yet assigned (reading traps)
+-- arrays: name-owned, copied in and out of calls
+-- objs: memory objects (address-taken variables) and their blocks
 structure Env where
   scalars : Std.HashMap String (Option Value)
   arrays  : Std.HashMap String (Array Value)
+  objs    : Std.HashMap String (CType × BlockId) := ∅
   deriving Repr, BEq
 
 -- structured trap reasons; never strings
@@ -307,6 +322,9 @@ inductive Trap where
   | badArrayArg     (param : String)          -- array param got non-array-var arg
   | noReturnValue          (fn : String)             -- dest=some but callee returned void
   | unrepresentableLiteral (v : Int) (radix : LitRadix) (suffix : String)
+  | nullDeref | deadDeref | oobDeref | constWrite
+  | invalidBool                               -- a _Bool object's byte is not 0 or 1
+  | indetUse                                  -- read of a memory object's never-written bytes
   deriving Repr, BEq
 
 -- continuation frames
@@ -315,12 +333,16 @@ inductive Cont where
   | stop
   | seq  (rest : List CStmt) (k : Cont)
   | loop (cond : CExpr) (body : List CStmt) (k : Cont) (loc : Option Loc)
+  -- blocks a statement list allocated; freed when it ends, by any exit
+  | scope (ids : List BlockId) (k : Cont)
   deriving Repr, BEq
 
--- terminal result
+-- terminal result; outOfMemory: the allocator ran out of addresses (D2),
+-- a resource limit like fuel, not a trap
 inductive Outcome where
   | done    (v : Option Value)
   | trapped (t : Trap)
+  | outOfMemory
   deriving Repr, BEq
 
 -- suspended caller frame
@@ -333,6 +355,30 @@ structure Frame where
   callerLoc : Option Loc := none      -- curLoc saved at call entry
   deriving Repr, BEq
 
+-- memory byte cell (D1): never written, a plain byte, or the i-th byte
+-- of a stored pointer. Fin 256 (not UInt8): omega works on Fin's Nat val
+-- directly, UInt8 wraps BitVec 8 which omega does not reason about.
+inductive Memval where
+  | undef
+  | byte (b : Fin 256)
+  | frag (p : Ptr) (i : Fin 8)
+  deriving Repr, BEq, DecidableEq
+
+structure Block where
+  base     : Nat
+  size     : Nat
+  live     : Bool
+  readOnly : Bool
+  bytes    : Array Memval
+  deriving Repr, BEq
+
+structure Mem where
+  blocks : Array Block
+  next   : Nat
+  deriving Repr, BEq
+
+def Mem.empty : Mem := { blocks := #[], next := 4096 }
+
 -- machine configuration
 structure Config where
   cont    : Cont
@@ -340,6 +386,7 @@ structure Config where
   calls   : List Frame
   funcs   : Std.HashMap String CFunc := ∅
   curLoc  : Option Loc := none        -- location of the most recent codeLoc step
+  mem     : Mem := Mem.empty
   deriving Repr, BEq
 
 -- construction sanity: empty call stack, one scalar binding, one statement

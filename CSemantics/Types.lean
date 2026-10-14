@@ -1,16 +1,18 @@
 import CSemantics.LitType
 
--- Static type context
+-- Static type context; objs: the elaborator's memory objects (address-taken
+-- names, ADR 0002 D3), unused by typeOf
 structure TyCtx where
   vars  : List (String × CType)
   funcs : List (String × CFunc)
+  objs  : List String := []
 
 -- declared (name, type) pairs anywhere in a statement; flow-insensitive, no
 -- ordering check. Seeds a function's TyCtx.vars (Elab.lean's elaborator,
 -- Validate.lean's checkConversions); Validate.lean's declaredNames (names
 -- only, for its scope check) is defined from this.
 def declaredTypes : CStmt → List (String × CType)
-  | .decl n ty _   => [(n, ty)]
+  | .decl n ty _ | .obj n ty _ => [(n, ty)]
   | .ite _ thn els =>
       thn.attach.flatMap (fun ⟨s, _⟩ => declaredTypes s) ++
       (match els with

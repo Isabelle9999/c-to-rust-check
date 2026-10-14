@@ -61,23 +61,23 @@ structure ValidatedProgram where
 -- coreNF: true iff program uses only core constructs
 -- surface exprs rejected: assign, incdec, ternary, comma
 -- surface stmts rejected: dowhile, for_, switch
--- pointers are not executable yet: addrOf, deref, and a cast to a pointer
--- type are excluded from core form (lifted once the memory model runs)
+-- & applies to a variable only (the elaborator turns &*e into e)
 def coreNFExpr : CExpr → Bool
   | .intlit _ _ _ => true
   | .var _        => true
   | .binop _ l r  => coreNFExpr l && coreNFExpr r
   | .unop _ e     => coreNFExpr e
   | .index b i    => coreNFExpr b && coreNFExpr i
-  | .cast ty e    => (match ty with | .ptr _ _ => false | _ => true) && coreNFExpr e
+  | .cast _ e     => coreNFExpr e
   | .call _ _      => false
   | .assign _ _ _  => false
   | .incdec _ _ _  => false
   | .ternary _ _ _ => false
   | .comma _ _     => false
   | .enumConst _   => false
+  | .addrOf (.var _) => true
   | .addrOf _      => false
-  | .deref _       => false
+  | .deref e       => coreNFExpr e
 termination_by e => sizeOf e
 
 -- true iff e is a call whose every argument is a core expression
@@ -87,12 +87,12 @@ private def isCallWithCoreArgs : CExpr → Bool
 
 -- inLoop: some enclosing whl catches a brk
 def coreNFStmt (inLoop : Bool) : CStmt → Bool
-  -- a pointer-typed declaration is not core form yet (pointers aren't executable)
-  | .decl _ (.ptr _ _) _ => false
   | .decl _ _ init => init.all (fun e => coreNFExpr e || isCallWithCoreArgs e)
+  | .obj _ _ init  => init.all coreNFExpr
   -- a call result goes only into a variable
   | .assign "=" (.var _) r => coreNFExpr r || isCallWithCoreArgs r
   | .assign "=" (.index (.var _) i) r => coreNFExpr i && coreNFExpr r
+  | .assign "=" (.deref p) r => coreNFExpr p && coreNFExpr r
   | .assign _ _ _   => false
   | .ite e thn els =>
       coreNFExpr e &&
@@ -107,19 +107,12 @@ def coreNFStmt (inLoop : Bool) : CStmt → Bool
   | .dowhile _ _   => false
   | .for_ _ _ _ _  => false
   | .switch _ _    => false
-  | .block _       => false
+  | .block body    => body.attach.all (fun ⟨s, _⟩ => coreNFStmt inLoop s)
   | .codeLoc _ s   => coreNFStmt inLoop s
 termination_by s => sizeOf s
 
--- a pointer-typed parameter or return type also isn't core form yet, even
--- when the body never dereferences it (CSemantics/Eval.lean has no way to
--- evaluate a pointer value): checked alongside the body, not just within it
-private def isPtrTy : CType → Bool
-  | .ptr _ _ => true
-  | _        => false
-
 def coreNFFunc (f : CFunc) : Bool :=
-  !f.params.any (fun p => isPtrTy p.ty) && !isPtrTy f.ret && f.body.all (coreNFStmt false)
+  f.body.all (coreNFStmt false)
 
 def coreNF (prog : CProgram) : Bool :=
   prog.functions.all coreNFFunc
@@ -255,7 +248,7 @@ private def checkStmt (funs : Std.HashMap String CFunc)
     (scope : List String) (constVars : List String) (fn : String) (curLoc : Option Loc)
     (enumConsts : List String) (enumTypes : List CEnumDef) :
     CStmt → Except (Located ValidationError) Unit
-  | .decl _ ty init =>
+  | .decl _ ty init | .obj _ ty init =>
     checkCType enumTypes fn curLoc ty *>
     init.elim (.ok ()) (checkExpr funs scope constVars fn curLoc enumConsts enumTypes)
   | .assign _ l r =>
@@ -325,7 +318,7 @@ private def checkBreaks (fn : String) (inLoop : Bool) (curLoc : Option Loc) :
     CStmt → Except (Located ValidationError) Unit
   | .brk =>
     if inLoop then .ok () else .error ⟨curLoc, .BreakOutsideLoop fn⟩
-  | .decl _ _ _ | .ret _ | .exprstmt _ | .assign _ _ _ => .ok ()
+  | .decl _ _ _ | .obj _ _ _ | .ret _ | .exprstmt _ | .assign _ _ _ => .ok ()
   | .ite _ thn els =>
     thn.attach.forM (fun ⟨s, _⟩ => checkBreaks fn inLoop curLoc s) *>
     (match els with
@@ -412,8 +405,8 @@ private def checkConvSite (funs : Std.HashMap String CFunc) (ctx : TyCtx)
 private def checkConvStmt (funs : Std.HashMap String CFunc) (ctx : TyCtx)
     (enumConsts : List String) (enumTypes : List CEnumDef) (fn : String) (retTy : CType) (curLoc : Option Loc) :
     CStmt → Except (Located ValidationError) Unit
-  | .decl _ ty (.some e) => checkConvSite funs ctx enumConsts enumTypes fn "init" curLoc ty e
-  | .decl _ _ .none      => .ok ()
+  | .decl _ ty (.some e) | .obj _ ty (.some e) => checkConvSite funs ctx enumConsts enumTypes fn "init" curLoc ty e
+  | .decl _ _ .none | .obj _ _ .none => .ok ()
   | .assign _ lhs rhs =>
     (match typeOf ctx enumConsts enumTypes lhs with
      | .error _  => .error ⟨curLoc, .ConversionCheckFailed fn "assign"⟩

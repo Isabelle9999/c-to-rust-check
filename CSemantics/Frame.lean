@@ -49,6 +49,7 @@ theorem step_preserves_untouched_array {c c' : Config} (a : String)
     c'.env.arrays.get? a = c.env.arrays.get? a := by
   cases hstep with
   | seqEmpty _ _                           => rfl
+  | scopeExit _                            => rfl
   | loopRetestExit _ _ _                   => rfl
   | loopRetestLoop _ _ _                   => rfl
   | declNone _                             => rfl
@@ -64,6 +65,7 @@ theorem step_preserves_untouched_array {c c' : Config} (a : String)
       simp only [writesArray] at hw
       rw [Std.HashMap.get?_insert]
       simp [hw]
+  | assignDeref _ _                        => rfl
   | exprstmtOk _ _ _                       => rfl
   | callExprstmt _ _ _ =>
       simp at hncall
@@ -82,6 +84,8 @@ theorem step_preserves_untouched_array {c c' : Config} (a : String)
   | whlEnterLoop _ _ _                     => rfl
   | brkUnwind _ _                          => rfl
   | codeLoc _                              => rfl
+  | blockEnter _ _                         => rfl
+  | objOk _ _                              => rfl
 
 -- ── Group 3: scalar/array independence ────────────────────────────────────────
 

@@ -1,23 +1,5 @@
 import CSemantics.Runtime
 
--- block identifier: index into Mem.blocks
-abbrev BlockId := Nat
-
--- pointer value: address and provenance (D2); pointee type comes from the access
-structure Ptr where
-  addr : Nat
-  prov : Option BlockId
-  deriving Repr, BEq, DecidableEq
-
--- memory byte cell (D1): never written, a plain byte, or the i-th byte
--- of a stored pointer. Fin 256 (not UInt8): omega works on Fin's Nat val
--- directly, UInt8 wraps BitVec 8 which omega does not reason about.
-inductive Memval where
-  | undef
-  | byte (b : Fin 256)
-  | frag (p : Ptr) (i : Fin 8)
-  deriving Repr, BEq, DecidableEq
-
 -- a chunk is what a load/store reads/writes: an integer type or a pointer
 inductive Chunk where
   | int (ty : IntType)
@@ -200,21 +182,6 @@ theorem decode_encode (s : Scalar) (h : s.wf) :
 
 /-- info: 'decode_encode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms decode_encode
-
-structure Block where
-  base     : Nat
-  size     : Nat
-  live     : Bool
-  readOnly : Bool
-  bytes    : Array Memval
-  deriving Repr, BEq
-
-structure Mem where
-  blocks : Array Block
-  next   : Nat
-  deriving Repr, BEq
-
-def Mem.empty : Mem := { blocks := #[], next := 4096 }
 
 -- base rounded up to align; align a power of two ≥ 1
 -- none: base + size would reach or pass the largest representable address
