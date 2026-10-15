@@ -17,14 +17,15 @@ lake exe crun <file.c> <fn> [--fuel N] [--steps] <arg>...
   `bench/corpus/` (see `docs/semantics.md` §1 and the type set in §5).
 - `<fn>` — the name of the function to call.
 - `<arg>...` — one decimal integer token per scalar parameter, in
-  declaration order. An array parameter is given as `<len> <elem0> <elem1>
-  ...`, consuming the length token, that many element tokens, and binding
-  the array's trailing scalar length parameter to `<len>` without consuming
-  an extra token (the same convention as `bench/baseline/*.txt` and
-  `LeanDiff.lean`). Array elements are always read as plain `int`
-  regardless of the array's declared element type, mirroring
-  `LeanDiff.lean`'s existing `parseArgs`. A pointer parameter takes no
-  token, so an entry function with one is an argument mismatch (exit 4).
+  declaration order. A pointer-to-integer parameter followed by a scalar
+  one takes an array, given as `<len> <elem0> <elem1> ...`: the length
+  token, that many element tokens, and the trailing scalar length
+  parameter bound to `<len>` without an extra token (the same convention
+  as `bench/baseline/*.txt` and `LeanDiff.lean`). The elements, read as
+  the pointer's element type, are placed in a block of their own, and the
+  parameter gets the first one's address. Any other pointer parameter
+  takes no token, so an entry function with one is an argument mismatch
+  (exit 4).
 - `--fuel N` — fuel passed to the runner (default `100000`).
 - `--steps` — print `STEPS <n>` to stderr before the result, where `<n>` is
   the number of `step?` transitions taken. stdout is unaffected by this

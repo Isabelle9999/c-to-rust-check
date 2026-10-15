@@ -14,7 +14,7 @@ The semantics operates on a strict subset of C called **core form**.
 A program is in core form when:
 
 - **Expressions** are `intlit`, `var`, `binop`, `unop`, `index`, `cast`,
-  `addrOf` of a variable, and `deref` (§5.2).  No `assign`, `incdec`,
+  `addrOf` of a variable or an array element, and `deref` (§5.2).  No `assign`, `incdec`,
   `ternary`, `comma`, `call`, or `enumConst` in expression position
   (`enumConst` is eliminated earlier still, by the enum pre-pass — see
   below).
@@ -26,11 +26,12 @@ A program is in core form when:
   `exprstmt` may be a `call` expression — calls are permitted in statement
   position only.  Surface forms `for_`, `dowhile`, and `switch` are
   rejected.
-- **Assignments** target a bare variable (`x`), an array cell (`a[i]`, `a`
-  a variable), or `*e`.  No compound operators (`+=`, `-=`, …).
+- **Assignments** target a bare variable (`x`), an array element (`a[i]`,
+  `a` an array: a variable, an element of an enclosing array, or `*p`), or
+  `*e`.  No compound operators (`+=`, `-=`, …).
 - **Types** (`CType`) are `scalar (ty : IntType) (isConst : Bool)`, `array
-  (elem : IntType)`, `enum (name : String) (isConst : Bool)`, or `ptr
-  (pointee : CType) (isConst : Bool)` (§5.2).  `IntType` is a
+  (elem : CType) (len : Nat)`, `enum (name : String) (isConst : Bool)`, or
+  `ptr (pointee : CType) (isConst : Bool)` (§3, §5.2).  `IntType` is a
   signedness/rank pair (§5) — core form places no further restriction on
   which of the twelve integer types a declaration, parameter, array element,
   or cast target uses, nor on `const`.  Before validation, a separate enum
@@ -155,7 +156,7 @@ The machine state is a `Config`:
 ```
 structure Config where
   cont  : Cont                      -- what to do next
-  env   : Env                       -- scalar, array and memory-object bindings
+  env   : Env                       -- scalar and memory-object bindings
   calls : List Frame                -- call stack; empty at program entry
   funcs : Std.HashMap String CFunc  -- function table; fixed for the run
   mem   : Mem                       -- memory blocks (§5.2)
@@ -209,40 +210,32 @@ third the memory blocks a statement list allocated.
 
 ## 3. Calls and arrays
 
-Scalars are passed **by value**: the callee receives a fresh copy of each
-scalar argument in its own `Env.scalars`; modifications to a parameter do
-not affect the caller's variables.  A pointer is a scalar: the callee gets
-the address, and the object it points to lives in the configuration's
-memory, shared by every frame (§5.2).
+Arguments are passed **by value**: the callee receives a fresh copy of
+each argument in its own `Env.scalars`; modifications to a parameter do not
+affect the caller's variables.  A pointer is a scalar: the callee gets the
+address, and the object it points to lives in the configuration's memory,
+shared by every frame (§5.2).
 
-Arrays are passed **copy-in / copy-out**: `evalCallArgs` creates a fresh
-copy of the caller's array for each array parameter and records an alias
-pair `(param, callerVar)`.  On return, `propagateArrays` writes the
-callee's (possibly modified) array back into the caller's environment under
-the original name.  A callee write through an array parameter is therefore
-visible to the caller after return — for distinct arrays this yields C's
-by-reference behavior.
-
-Copy-in/copy-out cannot model C pointer aliasing.  If the same caller
-variable were passed to two array parameters, the two copies would diverge
-after the first write through either, and `propagateArrays` would silently
-discard one update on return.  `validate` therefore rejects any call that
-passes the same array-typed variable to more than one array parameter,
-returning `DuplicateArrayArg (fn, arrayVar)`.  See §5 for the entry.
+An array is a memory object (§5.2) whose type, `CType.array elem len`,
+carries its length; the element may be any type, an array included, so
+`int a[4][5]` is 4 arrays of 5 ints.  A parameter declared as an array is a
+pointer to its element (C11 6.7.6.3p7), and an array used as a value is its
+first element's address (6.3.2.1p3), so a call passes that address: the
+callee's writes land in the caller's array, and two parameters may point
+into the same one — see `docs/adr/0011-arrays-as-objects.md`.
 
 The suspended-caller state is a **frame**:
 
 ```
 structure Frame where
   cont    : Cont                    -- caller's continuation after the call
-  env     : Env                     -- caller's scalar and array bindings
+  env     : Env                     -- caller's scalar and memory-object bindings
   dest    : Option String           -- destination variable (none for exprstmt)
   callee  : String                  -- name of the callee
-  aliases : List (String × String)  -- (callee param, caller array variable)
 ```
 
-**Return** restores the caller's scalars, propagates the aliased arrays, and
-binds the return value into the destination if `dest = some x`.  If the
+**Return** restores the caller's bindings and binds the return value into
+the destination if `dest = some x`.  If the
 callee returns void (`ret .none`) but the frame expects a value
 (`dest = some _`), execution traps with `.noReturnValue callee` rather than
 leaving the destination unbound.  **Recursion** is bounded only by the fuel
@@ -263,7 +256,7 @@ caller.
 | `.done (v : Option Value)` | Program halted normally; `v` is the return value (`.none` for void). |
 | `.trapped (t : Trap)` | A defined-trap condition was hit; `t` names the cause (see §5). |
 | `.outOfFuel` | The fuel counter hit zero before halting. Increase fuel or check for divergence. |
-| `.outOfMemory` | An allocation would have passed the largest address (§5.2): a resource limit, like fuel, not a trap. |
+| `.outOfMemory` | An allocation would have passed the largest address, or an object is over 16 MiB, beyond any native stack (§5.2): a resource limit, like fuel, not a trap. |
 | `.stuck (c : Config)` | `step?` returned `none` for a non-halted config. Never produced for a program `fullPipeline` accepts (`run_not_stuck`). |
 
 `stuck` is a diagnostic escape hatch, not a semantic outcome.
@@ -388,7 +381,10 @@ not portable; the Lean column states what this semantics does.
 | Signed `<<` with a negative left operand, or a result that doesn't fit the promoted left operand's type (C11 §6.5.7p4) | Undefined behavior | Same as signed integer overflow above: `a * 2^count` wraps modulo `2^width` for the promoted left operand's own `IntType`; no trap |
 | Read of uninitialized variable | Undefined behavior | `.trapped (.uninitRead name)` |
 | Use of an indeterminate value: a memory object's never-written bytes, or a value computed from them (§5.2) | Undefined behavior where it is used | `.trapped .indetUse` where it decides a condition, computes an address, divides, or crosses a call; a copy or an operation on it gives another indeterminate value |
-| Array index out of bounds | Undefined behavior | `.trapped (.indexOOB name idx len)` |
+| Subscript of an array outside its length, also inside the enclosing array (`a[1][7]` in `int a[4][5]`) | Undefined behavior | `.trapped (.indexOOB name idx len)`, against the subscripted array type's own length |
+| Pointer arithmetic leaving its array (start to one past the end), or from a null pointer | Undefined behavior | `.trapped .ptrArithOOB` at the arithmetic, whether or not the result is dereferenced |
+| Pointer arithmetic on a pointer to an object whose lifetime ended | Undefined behavior | `.trapped .deadPtrUse` |
+| Pointer arithmetic leaving a row but staying in its enclosing array (`int *p = a[1]; p[7]` in `int a[4][5]`) | Undefined behavior | Checked against the whole block, so no trap: a pointer does not carry its row's length (D8) |
 | Dereference of a null pointer | Undefined behavior | `.trapped .nullDeref` |
 | Dereference of a pointer to an object whose lifetime ended | Undefined behavior | `.trapped .deadDeref` |
 | Store to a `const` object through a pointer that casts `const` away | Undefined behavior | `.trapped .constWrite`; except an object declared directly in a `switch` case's statements, which the switch lowering hoists without `const`: the store happens |
@@ -397,9 +393,7 @@ not portable; the Lean column states what this semantics does.
 | Right-shift of negative signed integer | Implementation-defined | Arithmetic (sign-extending) shift on every signed type, since `x86_64.arithRShift = true` |
 | Enum's integer type | Implementation-defined | `unsigned int` when no enumerator is negative, else `int` |
 | Call to undeclared function | Undefined behavior | `.trapped (.unknownFunction name)` |
-| Array parameter given non-array-variable argument | Constraint violation | `.trapped (.badArrayArg param)` |
 | Callee returns void; caller expects a value | Undefined behavior | `.trapped (.noReturnValue fn)` |
-| Same array variable passed to two array parameters | Undefined behavior (aliased writes) | Rejected by `validate`; `ValidationError.DuplicateArrayArg (fn, arrayVar)` |
 
 Two related behaviors are standard-compliant, not deviations, and are listed
 here only because they are easy to mistake for one: converting an
@@ -444,11 +438,10 @@ under):
 |---|---|
 | `UnboundVar name` | a `var` (or `call`) name not in `ctx.vars` / `ctx.funcs` |
 | `UnknownEnum name` | an `enumConst` not in `enumConsts`, or an `enum` `CType` whose tag is not in `enumTypes` |
-| `NotScalar ty` | an array (or non-integer) type used where a scalar is required: index base, arithmetic operand, ternary/assign operand, switch controlling expression (6.8.4.2p1) |
+| `NotScalar ty` | a type that is not an integer where one is required: an arithmetic operand (a pointer only under `+` and `-`, §5.2), an index, an index base other than an array or a pointer, a switch controlling expression (6.8.4.2p1); or an array as an assignment destination (6.5.16p2) |
 | `NotArithmetic ty` | reserved; not currently produced by any `typeOf` case |
-| `NotLvalue e` | the left-hand side of an `assign` is not a `var`, `index`, or `deref`, or the operand of `&` is not a `var` or `deref` (§5.2) |
+| `NotLvalue e` | the left-hand side of an `assign` is not a `var`, `index`, or `deref`, or the operand of `&` is not a `var`, `index` or `deref` (§5.2) |
 | `ArityMismatch callee expected got` | a `call`'s argument count doesn't match the callee's parameter count |
-| `ArgType callee i` | argument `i` is an array where the parameter is scalar or pointer (or vice versa), or the two array element types differ |
 | `BadCast ty` | a `cast` whose target type is an array, or a cast to or from a pointer other than the pointer-cast forms §5.2 allows |
 | `Unrepresentable v radix suffix` | an integer literal with no candidate type wide enough to hold it (§5) |
 | `AssignToConst target` | an `assign` or `incdec` whose target (a `var`, `index`, or `deref`) has `const`-qualified type — see §5.2 |
@@ -470,7 +463,7 @@ pointers to variables run (ADR `0008-pointers-at-run-time.md`, below).
 
 **Accepted syntax.** A pointer declarator for a parameter, local, or return
 type, where the pointee is an integer type, an enum, a typedef'd integer
-type, or another pointer; `const` may sit at any level (`const int *`,
+type, another pointer, or an array; `const` may sit at any level (`const int *`,
 `int *const`, `const int *const *`), including through a typedef naming a
 pointer type.  `&e` and `*e`; `*e` also as the target of `=`, compound
 assignment, and `++`/`--`.  `==`/`!=` between two pointers, or between a
@@ -483,10 +476,10 @@ that turn a pointer into `_Bool`.
 
 **Static rules** (`CSemantics/Types.lean`'s `typeOf`):
 
-- `&e` (6.5.3.2p1): `e` must be a variable (of integer, enum, or pointer
-  type) or a `*e`; anything else is `NotLvalue`, and an array-typed
-  variable is `NotScalar`.  The result is a pointer to `e`'s own type with
-  its qualifiers kept.
+- `&e` (6.5.3.2p1): `e` must be a variable, an element `a[i]`, or a `*e`;
+  anything else is `NotLvalue`.  The result is a pointer to `e`'s own type
+  with its qualifiers kept, so `&a` for an array points to the whole array
+  (6.5.3.2p3).
 - `*e` (6.5.3.2p2): `e` must be a pointer, else `NotPointer ty`; the result
   is the pointee type.
 - Assignability (6.5.16.1p1), checked identically at assignment, a
@@ -522,9 +515,11 @@ that turn a pointer into `_Bool`.
   from a null pointer constant; a cast from a pointer to `_Bool` is valid
   (6.3.1.2: compared with null, not truncated); every other cast to or
   from a pointer is `BadCast ty`.
-- Everything else on pointers keeps today's errors and stays unsupported:
-  arithmetic, relational comparison, subtraction, `p[i]`, and `++`/`--` on
-  a pointer (`NotScalar`, through `resolveIntType`).
+- Arithmetic (6.5.6p2, p8): a pointer plus or minus an integer, or an
+  integer plus a pointer, has the pointer's type; `p[i]` is `*(p + i)`
+  (6.5.2.1p2); `++`, `--`, `+=` and `-=` move a pointer.  An array operand
+  is its first element's address (6.3.2.1p3).  Relational comparison and
+  subtraction of pointers stay unsupported (`NotScalar`).
 
 **Conversions** (`CSemantics/Elab.lean`'s `castIfNeeded`): at the four
 assignability sites above, when the source's type differs from the
@@ -545,17 +540,19 @@ list of blocks of byte cells; a block is allocated at address 4096 or
 above, with a free byte after it, and is never reused, so a dangling
 pointer always finds its dead block.
 
-- **Memory objects.** A variable whose address `&` takes anywhere in its
-  function is a memory object, parameters included (D3); every other
-  variable stays in `Env.scalars`.  The elaborator declares an object with
-  `obj` instead of `decl`, reads and writes it as `*&x` (6.5.3.2p3), and
-  stores a call result into it through a temporary.  An address-taken
+- **Memory objects.** An array, and a variable whose address `&` takes
+  anywhere in its function, is a memory object, parameters included (D3);
+  every other variable stays in `Env.scalars`.  The elaborator declares an
+  object with `obj` instead of `decl`, reads and writes a scalar one as
+  `*&x` (6.5.3.2p3), and stores a call result into it through a
+  temporary.  An address-taken
   parameter is renamed, and the function body starts by declaring the
   object from it.
 - **Lifetimes** (6.2.4p6).  A statement list that declares an object
   directly is a `block`: entering it allocates one block per such object,
   in order, sized and aligned by the object's type (on x86-64 a scalar's
-  alignment is its size), and binds its name in `Env.objs`; `obj` stores
+  alignment is its size, an array's its element's), and binds its name in
+  `Env.objs`; `obj` stores
   the initializer, after which a `const` object is read-only.  The blocks
   are freed when the list ends, when a `brk` leaves it, or when the
   function returns (§2).  Each loop iteration enters its body again, so it
@@ -587,12 +584,25 @@ pointer always finds its dead block.
   use traps here.  A temporary declared and never assigned
   still traps `uninitRead` when read; one assigned an indeterminate value
   holds it.
-- **Out of memory.** An allocation past the largest address ends the run
-  with `.outOfMemory` (§4).
+- **Arrays** (ADR `0011-arrays-as-objects.md`).  Every array is a memory
+  object, sized its length times its element's size, with its element's
+  alignment (`typeSize`, `typeAlign`).  A subscript `a[i]` whose base has
+  array type checks `i` against that type's own length — below it for an
+  access, up to it for `&a[i]` (6.5.3.2p3) — and traps `indexOOB`
+  otherwise, so `a[1][7]` in `int a[4][5]` traps inside the block (D8,
+  Annex J.2); an element that is itself an array is its first element's
+  address, and `*p` for a pointer to an array requires the whole array in
+  `p`'s live block.  A `const` array is read-only once declared.  `a[i] =
+  e` is the `assignIndex` rule.  `p + n`, `n + p` and
+  `p - n` move by `n` elements and trap `ptrArithOOB` when the result
+  leaves the block (start to one past the end) or `p` is null, and
+  `deadPtrUse` when `p` points into a freed block.
+- **Out of memory.** An allocation past the largest address, or of an
+  object over 16 MiB, ends the run with `.outOfMemory` (§4).
 
-**Not yet supported**: pointer arithmetic, relational comparison, and
-subtraction; subscripting through a pointer; `&a[i]` and arrays as
-objects; trapping a comparison of a dangling pointer (D8's `deadPtrUse`);
+**Not yet supported**: relational comparison and subtraction of pointers,
+and trapping a comparison of a dangling pointer (D8's `crossObjectPtrOp`
+and `deadPtrUse`); array initializers; `sizeof` and `_Alignof`;
 integer–pointer casts and general pointer-to-pointer casts (D9); `void *`.
 
 ---
@@ -662,13 +672,6 @@ No `sorryAx` appears anywhere in the build.
 | `step_det` | `Step.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `halt_no_step` | `Step.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `unwindToLoop_spec` | `Step.lean` | `[propext]` |
-| `arrWrite_length` | `Frame.lean` | `[propext]` |
-| `arrWrite_get_same` | `Frame.lean` | `[propext]` |
-| `arrWrite_get_other` | `Frame.lean` | `[propext]` |
-| `arrWrite_other_arrays` | `Frame.lean` | `[propext, Classical.choice, Quot.sound]` |
-| `step_preserves_untouched_array` | `Frame.lean` | `[propext, Classical.choice, Quot.sound]` |
-| `scalar_assign_preserves_arrays` | `Frame.lean` | `[propext, Quot.sound]` |
-| `array_assign_preserves_scalars` | `Frame.lean` | `[propext, Quot.sound]` |
 | `funcs_unchanged` | `Frame.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `run_zero` | `Run.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `run_mono_of_cont` | `Run.lean` | `[propext, Classical.choice, Quot.sound]` |
@@ -741,10 +744,11 @@ assumption about the semantics.
 
 The front end (`frontend/c_to_json.py`) emits a `"loc"` field on every
 statement node and every function definition it serializes to JSON, since
-schema version 2.  The current schema version is **5** (field
-`schema_version: 5` in the top-level object); the Lean importer accepts only
-5 and rejects anything else with an error naming the found and expected
-versions.  Schema v5 carries case labels, enumerator values and
+schema version 2.  The current schema version is **6** (field
+`schema_version: 6` in the top-level object); the Lean importer accepts only
+6 and rejects anything else with an error naming the found and expected
+versions.  Schema v6 gives an array type its length, `{"array": T, "len":
+E}` (§3).  Schema v5 carries case labels, enumerator values and
 `_Static_assert` conditions as expressions, each an integer constant
 expression (§5).  Schema v4 added the pointer type and expression shapes described
 in §5.2: `{"ptr": T, "const"?: true}`, `{"kind": "addrof", "e": E}`, and
@@ -753,8 +757,8 @@ at its use site like any other typedef'd type (§5).  Schema v3 is the one
 carrying the full integer type set described in §5: the twelve canonical
 type strings, `const`/array-element type shapes, integer-literal
 `radix`/`suffix` metadata, `cast` expression nodes, and typedef-reference
-annotations — see `VERSIONS.md` for the exact v4→v5, v3→v4, v2→v3, and
-v1→v2 changelogs.
+annotations — see `VERSIONS.md` for the exact v5→v6, v4→v5, v3→v4,
+v2→v3, and v1→v2 changelogs.
 
 ### Loc structure
 

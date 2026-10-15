@@ -49,14 +49,14 @@ private def parseValue (ty : CType) (tok : String) : Option Value := do
   let i ← parseDecInt tok
   match ty with
   | .scalar it _ => some (mkVal it i)
-  | .array _     => none
+  | .array _ _   => none
   | .enum _ _    => none
   | .ptr _ _     => none
 
 -- parse whitespace-already-split tokens into Args walking the parameter
--- list: an array param consumes <L> then L element tokens; the immediately
--- following scalar param (the length) binds to L without consuming another
--- token. mirrors LeanDiff.lean's parseArgs exactly.
+-- list: a pointer-to-integer param takes an array, <L> then L element
+-- tokens; the immediately following scalar param (the length) binds to L
+-- without consuming another token. mirrors LeanDiff.lean's parseArgs exactly.
 private def parseArgs (params : List Param) (tokens : List String) : Option (List Arg) :=
   go params tokens
 where
@@ -64,7 +64,7 @@ where
   | [],     []      => some []
   | [],     _ :: _  => none
   | _ :: _, []      => none
-  | { ty := .array _, .. } :: lenP :: restP, tok :: restToks => do
+  | { ty := .ptr (.scalar it _) _, .. } :: lenP :: restP, tok :: restToks => do
       let L ← parseDecInt tok
       if L < 0 then none
       else
@@ -74,12 +74,11 @@ where
           let elemToks := restToks.take n
           let restToks' := restToks.drop n
           let vs ← elemToks.mapM (fun t => do
-            let i ← parseDecInt t; some (mkVal ⟨true, .int_⟩ i))
+            let i ← parseDecInt t; some (mkVal it i))
           let arrArg : Arg := .array vs.toArray
           let lenArg : Arg := .scalar (← parseValue lenP.ty (toString L))
           let rest ← go restP restToks'
           some (arrArg :: lenArg :: rest)
-  | { ty := .array _, .. } :: [], _ => none
   | p :: restP, tok :: restToks => do
       let v ← parseValue p.ty tok
       let rest ← go restP restToks

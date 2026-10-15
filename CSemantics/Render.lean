@@ -15,19 +15,18 @@ private def renderIntType : IntType → String
   | ⟨true,  .longLong_⟩ => "long long"
   | ⟨false, .longLong_⟩ => "unsigned long long"
 
-private def renderType : CType → String
-  | .scalar it false => renderIntType it
-  | .scalar it true  => "const " ++ renderIntType it
-  | .array _         => "#error array type outside parameter position"
-  | .enum n false    => "enum " ++ n
-  | .enum n true     => "const enum " ++ n
-  | .ptr pointee isConst =>
-      renderType pointee ++ " *" ++ (if isConst then " const" else "")
+-- a declaration of d at type ty (C11 6.7.6): an array's length follows the
+-- declarator and a pointer's star precedes it, in parentheses when the
+-- pointer points to an array; renderType is the abstract form, d empty
+private def renderDecl : CType → String → String
+  | .scalar it c, d => (if c then "const " else "") ++ renderIntType it ++ (if d.isEmpty then "" else " " ++ d)
+  | .enum n c, d    => (if c then "const " else "") ++ "enum " ++ n ++ (if d.isEmpty then "" else " " ++ d)
+  | .array e len, d => renderDecl e (d ++ "[" ++ toString len ++ "]")
+  | .ptr p c, d     =>
+      let d := "*" ++ (if c then " const" ++ (if d.isEmpty then "" else " " ++ d) else d)
+      renderDecl p (match p with | .array _ _ => "(" ++ d ++ ")" | _ => d)
 
-private def renderParam (p : Param) : String :=
-  match p.ty with
-  | .array e  => renderIntType e ++ " " ++ p.name ++ "[]"
-  | ty        => renderType ty ++ " " ++ p.name
+private def renderType (ty : CType) : String := renderDecl ty ""
 
 private def commas (xs : List String) : String :=
   xs.foldl (fun acc s => if acc.isEmpty then s else acc ++ ", " ++ s) ""
@@ -65,8 +64,8 @@ decreasing_by
 -- Render for-init or for-step without trailing semicolon.
 -- unsupported for-header statements must fail compilation rather than vanish
 private def renderForPart : CStmt → String
-  | .decl n ty (.some e) | .obj n ty (.some e) => renderType ty ++ " " ++ n ++ " = " ++ renderExpr e
-  | .decl n ty .none | .obj n ty .none => renderType ty ++ " " ++ n
+  | .decl n ty (.some e) | .obj n ty (.some e) => renderDecl ty n ++ " = " ++ renderExpr e
+  | .decl n ty .none | .obj n ty .none => renderDecl ty n
   | .assign op l r       => renderExpr l ++ " " ++ op ++ " " ++ renderExpr r
   | .exprstmt e          => renderExpr e
   | .ite _ _ _           => "#error unsupported for-header statement"
@@ -83,9 +82,9 @@ mutual
 
 private def renderStmt : String → CStmt → String
   | ind, .decl n ty (.some e) | ind, .obj n ty (.some e) =>
-      ind ++ renderType ty ++ " " ++ n ++ " = " ++ renderExpr e ++ ";\n"
+      ind ++ renderDecl ty n ++ " = " ++ renderExpr e ++ ";\n"
   | ind, .decl n ty .none | ind, .obj n ty .none =>
-      ind ++ renderType ty ++ " " ++ n ++ ";\n"
+      ind ++ renderDecl ty n ++ ";\n"
   | ind, .assign op l r =>
       ind ++ renderExpr l ++ " " ++ op ++ " " ++ renderExpr r ++ ";\n"
   | ind, .ite c thn .none =>
@@ -159,7 +158,7 @@ termination_by _ cs => sizeOf cs
 end
 
 private def renderFuncDef (f : CFunc) : String :=
-  renderType f.ret ++ " " ++ f.name ++ "(" ++ commas (f.params.map renderParam) ++ ") {\n" ++
+  renderDecl f.ret (f.name ++ "(" ++ commas (f.params.map (fun p => renderDecl p.ty p.name)) ++ ")") ++ " {\n" ++
   renderStmts "    " f.body ++ "}\n"
 
 private def renderEnumDef (e : CEnumDef) : String :=

@@ -251,4 +251,16 @@ PROGRAMS = [
         "const_exprs",
         [{"kind": "scalar", "lo": -3, "hi": 130}],
     ),
+    (
+        "sieve",
+        [{"kind": "scalar", "lo": -5, "hi": 250}],
+    ),
+    (
+        "matrix_trace",
+        [{"kind": "scalar", "lo": -1000, "hi": 1000}],
+    ),
+    (
+        "rotate_ptrs",
+        [{"kind": "scalar", "lo": -1000, "hi": 1000}],
+    ),
 ]

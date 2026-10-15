@@ -141,17 +141,28 @@ private def evalUnop (op : String) (v : Value) : Except Trap Value :=
 -- extract IntType from a CType; none for array, enum, or ptr (not directly scalar)
 private def ctypeToIntType : CType → Option IntType
   | .scalar it _ => some it
-  | .array _     => none
+  | .array _ _   => none
   | .enum _ _    => none
   | .ptr _ _     => none
 
--- the chunk a load or store of an object of type ty moves; enum and array
--- never reach it (enums are resolved first, arrays are not objects yet)
+-- the chunk a load or store of an object of type ty moves; an enum is
+-- resolved first, and an array is never loaded whole, so its chunk is its
+-- element's
 def chunkOfType : CType → Chunk
   | .scalar it _ => .int it
   | .ptr _ _     => .ptr
   | .enum _ _    => .int ⟨true, .int_⟩
-  | .array it    => .int it
+  | .array e _   => chunkOfType e
+
+-- size and alignment in bytes (ABI 3.1.2): a scalar's alignment is its
+-- size, and an array has its element's alignment and len times its size
+def typeSize : CType → Nat
+  | .array e len => len * typeSize e
+  | ty           => (chunkOfType ty).size
+
+def typeAlign : CType → Nat
+  | .array e _ => typeAlign e
+  | ty         => (chunkOfType ty).size
 
 def memTrap : MemError → Trap
   | .null        => .nullDeref
@@ -164,6 +175,38 @@ def memTrap : MemError → Trap
 def objPtr (mem : Mem) (b : BlockId) : Ptr :=
   ⟨(mem.blocks[b]?.map (·.base)).getD 0, some b⟩
 
+-- the element k of an array of len elements of type e at p (C11 6.5.2.1):
+-- k must lie below len, or at it for an address alone (6.5.3.2p3, D8), so
+-- a[1][7] in int a[4][5] traps though it stays inside the block
+def elemPtr (name : String) (p : Ptr) (e : CType) (len : Nat) (iv : Value) (past : Bool) :
+    Except Trap Ptr := do
+  -- D5: an index computes an address
+  if let .indet _ := iv then throw .indetUse
+  let k := toInt iv
+  if k < 0 || k > len || (k == len && !past) then throw (.indexOOB name k len)
+  return ⟨p.addr + k.toNat * typeSize e, p.prov⟩
+
+-- *p for a pointer p to an array designates the whole array, which must lie
+-- in p's live block (C11 6.5.3.2p4, 6.5.6p8, D8)
+def arrayAt (mem : Mem) (ty : CType) (p : Ptr) : Except Trap Unit := do
+  let _ ← (loadBytes mem p (typeSize ty)).mapError memTrap
+
+-- p + k elements of type ty (C11 6.5.6p8, D8): the result stays within p's
+-- block or one past its end; a null or dangling p traps
+def ptrAdd (mem : Mem) (ty : CType) (p : Ptr) (k : Int) : Except Trap Value := do
+  let some b := p.prov | throw .ptrArithOOB
+  let some blk := mem.blocks[b]? | throw .ptrArithOOB
+  if !blk.live then throw .deadPtrUse
+  let a : Int := p.addr + k * typeSize ty
+  if a < blk.base || a > blk.base + blk.size then throw .ptrArithOOB
+  return .ptr ty ⟨a.toNat, p.prov⟩
+
+-- a pointer operand's type, determinate or not
+private def ptrTy? : Value → Option CType
+  | .ptr ty _          => some (.ptr ty false)
+  | .indet (.ptr ty c) => some (.ptr ty c)
+  | _                  => none
+
 -- a load at type ty; never-written bytes give an indeterminate value (D5)
 def loadVal (mem : Mem) (ty : CType) (p : Ptr) : Except Trap Value := do
   match ← (load mem (chunkOfType ty) p).mapError memTrap, ty with
@@ -172,6 +215,30 @@ def loadVal (mem : Mem) (ty : CType) (p : Ptr) : Except Trap Value := do
   | .ptr _, _         => throw (.notCore "ptr-load")
   | .indet _, _       => return .indet ty
 
+mutual
+
+-- an array lvalue (C11 6.3.2.1p3): the address of its first element, its
+-- element type and length, and the variable it is reached from
+def evalArr (mem : Mem) (env : Env) : CExpr → Except Trap (Ptr × CType × Nat × String)
+  | .var n =>
+      match env.objs[n]? with
+      | some (.array e len, b) => return (objPtr mem b, e, len, n)
+      | _                      => throw (.notCore "index-base")
+  | .index b i => do
+      let (p, e, len, n) ← evalArr mem env b
+      let q ← elemPtr n p e len (← evalExpr mem env i) false
+      match e with
+      | .array e2 len2 => return (q, e2, len2, n)
+      | _              => throw (.notCore "index-base")
+  | .deref pe => do
+      let n := match pe with | .var n | .binop _ (.var n) _ => n | _ => ""
+      match ← evalExpr mem env pe with
+      | .ptr (.array e len) p => do arrayAt mem (.array e len) p; return (p, e, len, n)
+      | .indet _              => throw .indetUse
+      | _                     => throw (.notCore "index-base")
+  | _ => throw (.notCore "index-base")
+termination_by e => sizeOf e
+
 -- pure evaluator for core-form expressions (no call/assign/incdec/ternary/comma)
 def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
   | .intlit v r s => match literalType x86_64 r s v with
@@ -179,22 +246,19 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
       | .none    => throw (.unrepresentableLiteral v r s)
   | .var n =>
       match env.scalars.get? n with
-      | .none            => throw (.unboundVar n)
+      | .none            =>
+          -- an array is its first element's address (C11 6.3.2.1p3)
+          match env.objs[n]? with
+          | some (.array e _, b) => return .ptr e (objPtr mem b)
+          | _                    => throw (.unboundVar n)
       | .some .none      => throw (.uninitRead n)
       | .some (.some v)  => return v
-  | .index (.var name) idx => do
-      let arr ← match env.arrays.get? name with
-        | .none   => throw (.unboundVar name)
-        | .some a => pure a
-      let iv ← evalExpr mem env idx
-      -- D5: an index computes an address
-      if let .indet _ := iv then throw .indetUse
-      let i := toInt iv
-      if i < 0 then throw (.indexOOB name i arr.size)
-      match arr[i.toNat]? with
-      | none   => throw (.indexOOB name i arr.size)
-      | some v => return v
-  | .index _ _ => throw (.notCore "index-nonvar-base")
+  | .index b i => do
+      let (p, e, len, n) ← evalArr mem env b
+      let q ← elemPtr n p e len (← evalExpr mem env i) false
+      match e with
+      | .array e2 _ => return .ptr e2 q
+      | _           => loadVal mem e q
   | .unop op e => do
       let v ← evalExpr mem env e
       evalUnop op v
@@ -231,10 +295,20 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
           if op == "==" then return mkVal ⟨true, .int_⟩ (if p.addr == q.addr then 1 else 0)
           else if op == "!=" then return mkVal ⟨true, .int_⟩ (if p.addr == q.addr then 0 else 1)
           else throw (.notCore "ptr-op")
-      | .indet (.ptr _ _), _ | _, .indet (.ptr _ _) => return .indet (.scalar ⟨true, .int_⟩ false)
+      | .ptr ty p, .int _ k =>
+          if op == "+" then ptrAdd mem ty p k
+          else if op == "-" then ptrAdd mem ty p (-k)
+          else throw (.notCore "ptr-op")
+      | .int _ k, .ptr ty p =>
+          if op == "+" then ptrAdd mem ty p k else throw (.notCore "ptr-op")
       | _, _ =>
-          let (lc, rc) := conv lv rv
-          applyBinop op lc rc
+          -- D5: with an indeterminate operand, + and - on a pointer give an
+          -- indeterminate pointer, and a comparison an indeterminate int
+          match (ptrTy? lv).orElse (fun _ => ptrTy? rv) with
+          | some ty => return .indet (if op == "+" || op == "-" then ty else .scalar ⟨true, .int_⟩ false)
+          | none    =>
+              let (lc, rc) := conv lv rv
+              applyBinop op lc rc
   | .cast ty e =>
       match ty with
       -- a qualifier-only cast keeps address and provenance; 0 becomes null
@@ -259,6 +333,9 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
   | .comma _ _     => throw (.notCore "comma")
   -- unreachable after resolveEnumsProg; present for exhaustiveness
   | .enumConst _   => throw (.notCore "enumConst")
+  | .addrOf (.index b i) => do
+      let (p, e, len, n) ← evalArr mem env b
+      return .ptr e (← elemPtr n p e len (← evalExpr mem env i) true)
   -- the elaborator reads and writes a memory object x only as *&x
   | .addrOf (.var n) =>
       match env.objs[n]? with
@@ -268,11 +345,15 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
   | .deref e => do
       let v ← evalExpr mem env e
       match v with
+      -- an array is its first element's address (C11 6.3.2.1p3)
+      | .ptr (.array e2 len) p => do arrayAt mem (.array e2 len) p; return .ptr e2 p
       | .ptr ty p => loadVal mem ty p
       | .int _ _  => throw (.notCore "deref")
       -- D5: the address of a load
       | .indet _  => throw .indetUse
 termination_by e => sizeOf e
+
+end
 
 -- a value D5 requires determinate: a condition, an index, a call argument,
 -- a returned value

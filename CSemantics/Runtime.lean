@@ -314,11 +314,9 @@ theorem convert_bool (dst : IntType) (v : Value)
 #guard_msgs in #print axioms convert_bool
 
 -- scalars: none = declared but not yet assigned (reading traps)
--- arrays: name-owned, copied in and out of calls
--- objs: memory objects (address-taken variables) and their blocks
+-- objs: memory objects (arrays and address-taken variables) and their blocks
 structure Env where
   scalars : Std.HashMap String (Option Value)
-  arrays  : Std.HashMap String (Array Value)
   objs    : Std.HashMap String (CType × BlockId) := ∅
   deriving Repr, BEq
 
@@ -331,12 +329,13 @@ inductive Trap where
   | uninitRead      (name : String)           -- declared but never assigned
   | notCore         (constructor : String)    -- surface-only in evalExpr
   | unknownFunction (name : String)           -- call to undeclared function
-  | badArrayArg     (param : String)          -- array param got non-array-var arg
   | noReturnValue          (fn : String)             -- dest=some but callee returned void
   | unrepresentableLiteral (v : Int) (radix : LitRadix) (suffix : String)
   | nullDeref | deadDeref | oobDeref | constWrite
   | invalidBool                               -- a _Bool object's byte is not 0 or 1
   | indetUse                                  -- an indeterminate value used (D5)
+  | ptrArithOOB                               -- arithmetic leaves the block (D8)
+  | deadPtrUse                                -- arithmetic on a dangling pointer (D8)
   deriving Repr, BEq
 
 -- continuation frames
@@ -363,7 +362,6 @@ structure Frame where
   env       : Env
   dest      : Option String
   callee    : String                  -- name of the function called
-  aliases   : List (String × String)  -- (param name, caller array name)
   callerLoc : Option Loc := none      -- curLoc saved at call entry
   deriving Repr, BEq
 
@@ -404,8 +402,7 @@ structure Config where
 -- construction sanity: empty call stack, one scalar binding, one statement
 private def exConfig : Config := {
   cont  := .seq [.ret (.some (.var "x"))] .stop
-  env   := { scalars := Std.HashMap.ofList [("x", .some (mkVal ⟨true, .int_⟩ 42))],
-             arrays := ∅ }
+  env   := { scalars := Std.HashMap.ofList [("x", .some (mkVal ⟨true, .int_⟩ 42))] }
   calls := []
 }
 

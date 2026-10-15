@@ -37,9 +37,24 @@ private def parseIntTypeStr? (s : String) : Except String IntType :=
   | "ullong" => .ok ⟨false, .longLong_⟩
   | s        => .error s!"CType: unknown type name \"{s}\""
 
+-- LitRadix: numeric 10/8/16 or string "char"
+private def parseLitRadix? (j : Json) : Except String LitRadix :=
+  match j.getInt? with
+  | .ok 10 => .ok .dec
+  | .ok 8  => .ok .oct
+  | .ok 16 => .ok .hex
+  | .ok n  => .error s!"LitRadix: unknown radix {n}"
+  | .error _ =>
+    match j with
+    | .str "char" => .ok .char_
+    | _ => .error "LitRadix: expected 10, 8, 16, or \"char\""
+
 -- CType: string (non-const scalar), {"ptr": CType, "const"?: bool},
--- {"array": string}, {"enum": string, "const"?: bool}, or {"type": string, "const"?: bool}
-private partial def parseCType? (j : Json) : Except String CType := do
+-- {"array": CType, "len": expr}, {"enum": string, "const"?: bool}, or
+-- {"type": string, "const"?: bool}; an array's length is an integer constant
+-- expression over the program's enumerators, above 0 (C11 6.7.6.2p1)
+mutual
+private partial def parseCType? (enums : List CEnumDef) (j : Json) : Except String CType := do
   match j with
   | .str s   =>
     let it ← parseIntTypeStr? s
@@ -47,7 +62,7 @@ private partial def parseCType? (j : Json) : Except String CType := do
   | .obj _   =>
     match j.getObjVal? "ptr" with
     | .ok ptrJ =>
-      let pointee ← parseCType? ptrJ
+      let pointee ← parseCType? enums ptrJ
       let isConst := match j.getObjValAs? Bool "const" with
         | .ok b    => b
         | .error _ => false
@@ -63,9 +78,10 @@ private partial def parseCType? (j : Json) : Except String CType := do
     | .error _ =>
     match j.getObjVal? "array" with
     | .ok arrJ =>
-      let s  ← arrJ.getStr?
-      let it ← parseIntTypeStr? s
-      return .array it
+      let elem ← parseCType? enums arrJ
+      match constValue enums (← j.getObjVal? "len" >>= fromJsonCExpr? enums) with
+      | some n => if n > 0 then return .array elem n.toNat else .error s!"array length {n} is not above 0"
+      | none   => .error "array length is not an integer constant expression"
     | .error _ =>
       let tyStr   ← j.getObjValAs? String "type"
       let it      ← parseIntTypeStr? tyStr
@@ -75,26 +91,13 @@ private partial def parseCType? (j : Json) : Except String CType := do
       return .scalar it isConst
   | _ => .error "CType: expected string or object"
 
-instance : Lean.FromJson CType where fromJson? := parseCType?
-
--- LitRadix: numeric 10/8/16 or string "char"
-private def parseLitRadix? (j : Json) : Except String LitRadix :=
-  match j.getInt? with
-  | .ok 10 => .ok .dec
-  | .ok 8  => .ok .oct
-  | .ok 16 => .ok .hex
-  | .ok n  => .error s!"LitRadix: unknown radix {n}"
-  | .error _ =>
-    match j with
-    | .str "char" => .ok .char_
-    | _ => .error "LitRadix: expected 10, 8, 16, or \"char\""
 
 -- deserializers below are intentionally partial: they recurse on Json sub-fields
 -- extracted via getObjVal?, which is not provably decreasing; correctness is
 -- established by the round-trip tests, not proofs, so partial is the right choice
 
 -- CExpr: dispatched on "kind"; self-recursive
-private partial def fromJsonCExpr? (j : Json) : Except String CExpr := do
+private partial def fromJsonCExpr? (enums : List CEnumDef) (j : Json) : Except String CExpr := do
   let kind ← j.getObjValAs? String "kind"
   match kind with
   | "intlit"  =>
@@ -105,135 +108,144 @@ private partial def fromJsonCExpr? (j : Json) : Except String CExpr := do
   | "var"     => return .var    (← j.getObjValAs? String "name")
   | "binop"   =>
     return .binop (← j.getObjValAs? String "op")
-                  (← j.getObjVal? "l" >>= fromJsonCExpr?)
-                  (← j.getObjVal? "r" >>= fromJsonCExpr?)
+                  (← j.getObjVal? "l" >>= fromJsonCExpr? enums)
+                  (← j.getObjVal? "r" >>= fromJsonCExpr? enums)
   | "unop"    =>
     return .unop (← j.getObjValAs? String "op")
-                 (← j.getObjVal? "e" >>= fromJsonCExpr?)
+                 (← j.getObjVal? "e" >>= fromJsonCExpr? enums)
   | "incdec"  =>
     return .incdec (← j.getObjValAs? String "op")
                    (← j.getObjValAs? String "pos")
-                   (← j.getObjVal? "target" >>= fromJsonCExpr?)
+                   (← j.getObjVal? "target" >>= fromJsonCExpr? enums)
   | "ternary" =>
-    return .ternary (← j.getObjVal? "cond" >>= fromJsonCExpr?)
-                    (← j.getObjVal? "t"    >>= fromJsonCExpr?)
-                    (← j.getObjVal? "f"    >>= fromJsonCExpr?)
+    return .ternary (← j.getObjVal? "cond" >>= fromJsonCExpr? enums)
+                    (← j.getObjVal? "t"    >>= fromJsonCExpr? enums)
+                    (← j.getObjVal? "f"    >>= fromJsonCExpr? enums)
   | "comma"   =>
-    return .comma (← j.getObjVal? "first"  >>= fromJsonCExpr?)
-                  (← j.getObjVal? "second" >>= fromJsonCExpr?)
+    return .comma (← j.getObjVal? "first"  >>= fromJsonCExpr? enums)
+                  (← j.getObjVal? "second" >>= fromJsonCExpr? enums)
   | "index"   =>
-    return .index (← j.getObjVal? "base" >>= fromJsonCExpr?)
-                  (← j.getObjVal? "idx"  >>= fromJsonCExpr?)
+    return .index (← j.getObjVal? "base" >>= fromJsonCExpr? enums)
+                  (← j.getObjVal? "idx"  >>= fromJsonCExpr? enums)
   | "call"    =>
     let name    ← j.getObjValAs? String "name"
     let argsArr ← j.getObjVal? "args" >>= Json.getArr?
-    let args    ← argsArr.toList.mapM fromJsonCExpr?
+    let args    ← argsArr.toList.mapM (fromJsonCExpr? enums)
     return .call name args
   -- assign in expression position (e.g. inside comma in min3)
   | "assign"  =>
     return .assign (← j.getObjValAs? String "op")
-                   (← j.getObjVal? "lhs" >>= fromJsonCExpr?)
-                   (← j.getObjVal? "rhs" >>= fromJsonCExpr?)
+                   (← j.getObjVal? "lhs" >>= fromJsonCExpr? enums)
+                   (← j.getObjVal? "rhs" >>= fromJsonCExpr? enums)
   | "cast"      =>
-    return .cast (← j.getObjValAs? CType "type")
-                 (← j.getObjVal? "e" >>= fromJsonCExpr?)
+    return .cast (← j.getObjVal? "type" >>= parseCType? enums)
+                 (← j.getObjVal? "e" >>= fromJsonCExpr? enums)
   | "enumconst" =>
     return .enumConst (← j.getObjValAs? String "name")
   | "addrof" =>
-    return .addrOf (← j.getObjVal? "e" >>= fromJsonCExpr?)
+    return .addrOf (← j.getObjVal? "e" >>= fromJsonCExpr? enums)
   | "deref" =>
-    return .deref (← j.getObjVal? "e" >>= fromJsonCExpr?)
+    return .deref (← j.getObjVal? "e" >>= fromJsonCExpr? enums)
   | k => .error s!"CExpr: unknown kind \"{k}\""
+end
 
-instance : Lean.FromJson CExpr where fromJson? := fromJsonCExpr?
+instance : Lean.FromJson CType where fromJson? := parseCType? []
+instance : Lean.FromJson CExpr where fromJson? := fromJsonCExpr? []
 
 -- CaseLabel: expression array → explicit; string "default" → dflt
-private def parseCaseLabel? (j : Json) : Except String CaseLabel :=
+private def parseCaseLabel? (enums : List CEnumDef) (j : Json) : Except String CaseLabel :=
   match j with
   | .str "default" => .ok .dflt
-  | .arr a         => (a.toList.mapM fromJsonCExpr?).map .explicit
+  | .arr a         => (a.toList.mapM (fromJsonCExpr? enums)).map .explicit
   | _              => .error "CaseLabel: expected expression array or \"default\""
 
-instance : Lean.FromJson CaseLabel where fromJson? := parseCaseLabel?
+instance : Lean.FromJson CaseLabel where fromJson? := parseCaseLabel? []
 
 -- CStmt / CCase: mutually recursive
 mutual
   -- parse the inner statement node (without loc wrapping)
-  private partial def fromJsonCStmtRaw? (j : Json) : Except String CStmt := do
+  private partial def fromJsonCStmtRaw? (enums : List CEnumDef) (j : Json) : Except String CStmt := do
     let kind ← j.getObjValAs? String "kind"
     match kind with
     | "decl"     =>
       return .decl (← j.getObjValAs? String "name")
-                   (← j.getObjValAs? CType  "type")
-                   (← optF j "init" fromJsonCExpr?)
+                   (← j.getObjVal? "type" >>= parseCType? enums)
+                   (← optF j "init" (fromJsonCExpr? enums))
     -- statement assign; "kind":"assign" in statement position
     | "assign"   =>
       return .assign (← j.getObjValAs? String "op")
-                     (← j.getObjVal? "lhs" >>= fromJsonCExpr?)
-                     (← j.getObjVal? "rhs" >>= fromJsonCExpr?)
+                     (← j.getObjVal? "lhs" >>= fromJsonCExpr? enums)
+                     (← j.getObjVal? "rhs" >>= fromJsonCExpr? enums)
     | "if"       =>
-      return .ite (← j.getObjVal? "cond" >>= fromJsonCExpr?)
-                  (← j.getObjVal? "then" >>= fromJsonCStmts?)
-                  (← optF j "else" fromJsonCStmts?)
+      return .ite (← j.getObjVal? "cond" >>= fromJsonCExpr? enums)
+                  (← j.getObjVal? "then" >>= fromJsonCStmts? enums)
+                  (← optF j "else" (fromJsonCStmts? enums))
     | "while"    =>
-      return .whl (← j.getObjVal? "cond" >>= fromJsonCExpr?)
-                  (← j.getObjVal? "body" >>= fromJsonCStmts?)
+      return .whl (← j.getObjVal? "cond" >>= fromJsonCExpr? enums)
+                  (← j.getObjVal? "body" >>= fromJsonCStmts? enums)
     | "dowhile"  =>
-      return .dowhile (← j.getObjVal? "cond" >>= fromJsonCExpr?)
-                      (← j.getObjVal? "body" >>= fromJsonCStmts?)
+      return .dowhile (← j.getObjVal? "cond" >>= fromJsonCExpr? enums)
+                      (← j.getObjVal? "body" >>= fromJsonCStmts? enums)
     | "for"      =>
-      return .for_ (← optF j "init" fromJsonCStmt?)
-                   (← optF j "cond" fromJsonCExpr?)
-                   (← optF j "step" fromJsonCStmt?)
-                   (← j.getObjVal? "body" >>= fromJsonCStmts?)
+      return .for_ (← optF j "init" (fromJsonCStmt? enums))
+                   (← optF j "cond" (fromJsonCExpr? enums))
+                   (← optF j "step" (fromJsonCStmt? enums))
+                   (← j.getObjVal? "body" >>= fromJsonCStmts? enums)
     | "switch"   =>
-      let scrut    ← j.getObjVal? "scrut" >>= fromJsonCExpr?
+      let scrut    ← j.getObjVal? "scrut" >>= fromJsonCExpr? enums
       let casesArr ← j.getObjVal? "cases" >>= Json.getArr?
-      let cases    ← casesArr.toList.mapM fromJsonCCase?
+      let cases    ← casesArr.toList.mapM (fromJsonCCase? enums)
       return .switch scrut cases
     | "break"    => return .brk
-    | "return"   => return .ret (← optF j "value" fromJsonCExpr?)
-    | "exprstmt" => return .exprstmt (← j.getObjVal? "expr" >>= fromJsonCExpr?)
-    | "block"    => return .block (← j.getObjVal? "body" >>= fromJsonCStmts?)
+    | "return"   => return .ret (← optF j "value" (fromJsonCExpr? enums))
+    | "exprstmt" => return .exprstmt (← j.getObjVal? "expr" >>= fromJsonCExpr? enums)
+    | "block"    => return .block (← j.getObjVal? "body" >>= fromJsonCStmts? enums)
     | k          => .error s!"CStmt: unknown kind \"{k}\""
 
   -- parse statement; if a "loc" field is present, wrap the result in codeLoc
-  private partial def fromJsonCStmt? (j : Json) : Except String CStmt := do
-    let stmt ← fromJsonCStmtRaw? j
+  private partial def fromJsonCStmt? (enums : List CEnumDef) (j : Json) : Except String CStmt := do
+    let stmt ← fromJsonCStmtRaw? enums j
     let loc  ← parseLocOpt? j
     match loc with
     | .none   => return stmt
     | .some l => return .codeLoc l stmt
 
-  private partial def fromJsonCStmts? (j : Json) : Except String (List CStmt) := do
+  private partial def fromJsonCStmts? (enums : List CEnumDef) (j : Json) : Except String (List CStmt) := do
     let arr ← j.getArr?
-    arr.toList.mapM fromJsonCStmt?
+    arr.toList.mapM (fromJsonCStmt? enums)
 
-  private partial def fromJsonCCase? (j : Json) : Except String CCase := do
-    let label ← j.getObjVal? "vals" >>= parseCaseLabel?
-    let body  ← j.getObjVal? "body" >>= fromJsonCStmts?
+  private partial def fromJsonCCase? (enums : List CEnumDef) (j : Json) : Except String CCase := do
+    let label ← j.getObjVal? "vals" >>= parseCaseLabel? enums
+    let body  ← j.getObjVal? "body" >>= fromJsonCStmts? enums
     return .mk label body
 end
 
-instance : Lean.FromJson CStmt where fromJson? := fromJsonCStmt?
-instance : Lean.FromJson CCase where fromJson? := fromJsonCCase?
+instance : Lean.FromJson CStmt where fromJson? := fromJsonCStmt? []
+instance : Lean.FromJson CCase where fromJson? := fromJsonCCase? []
 
--- Param
-instance : Lean.FromJson Param where
-  fromJson? j := do
-    let name ← j.getObjValAs? String "name"
-    let ty   ← j.getObjValAs? CType  "type"
-    return { name, ty }
+-- a parameter declared as an array is a pointer to its element (C11
+-- 6.7.6.3p7), once its length, if given, passes the array length check; a
+-- const in its brackets is the pointer's own
+private def parseParam? (enums : List CEnumDef) (j : Json) : Except String Param := do
+  let name ← j.getObjValAs? String "name"
+  let tj ← j.getObjVal? "type"
+  match tj.getObjVal? "array" with
+  | .ok ej =>
+    if (tj.getObjVal? "len").toOption.isSome then discard <| parseCType? enums tj
+    let c := (tj.getObjValAs? Bool "const").toOption.getD false
+    return { name, ty := .ptr (← parseCType? enums ej) c }
+  | .error _ => return { name, ty := ← parseCType? enums tj }
 
--- CFunc
-instance : Lean.FromJson CFunc where
-  fromJson? j := do
-    let name   ← j.getObjValAs? String       "name"
-    let ret    ← j.getObjValAs? CType         "ret"
-    let params ← j.getObjValAs? (List Param)  "params"
-    let body   ← j.getObjVal?   "body"       >>= fromJsonCStmts?
-    let loc    ← parseLocOpt? j
-    return { name, ret, params, body, loc }
+private def parseCFunc? (enums : List CEnumDef) (j : Json) : Except String CFunc := do
+  let name   ← j.getObjValAs? String "name"
+  let ret    ← j.getObjVal? "ret" >>= parseCType? enums
+  let params ← (← j.getObjVal? "params" >>= Json.getArr?).toList.mapM (parseParam? enums)
+  let body   ← j.getObjVal? "body" >>= fromJsonCStmts? enums
+  let loc    ← parseLocOpt? j
+  return { name, ret, params, body, loc }
+
+instance : Lean.FromJson Param where fromJson? := parseParam? []
+instance : Lean.FromJson CFunc where fromJson? := parseCFunc? []
 
 -- enums: [{"name": string, "members": [{"name": string, "value"?: expr}]}];
 -- a value is an integer constant expression (C11 6.7.2.2p2) over the
@@ -248,31 +260,33 @@ private def parseCEnumDefs? (j : Json) : Except String (List CEnumDef) := do
       let v ← match m.getObjVal? "value" with
         | .error _ => pure ((ms.getLast?.map (·.2 + 1)).getD 0)
         | .ok vj   => do
-          match constValue (done ++ [{ name, members := ms }]) (← fromJsonCExpr? vj) with
+          let enums := done ++ [{ name, members := ms }]
+          match constValue enums (← fromJsonCExpr? enums vj) with
           | some v => pure v
           | none   => .error s!"enum {name}: {n}'s value is not an integer constant expression"
       return ms ++ [(n, v)]) []
     return done ++ [({ name, members } : CEnumDef)]) []
 
 -- asserts: [{"cond": expr, "loc"?: loc}], each _Static_assert (C11 6.7.10)
-private def parseAssert? (j : Json) : Except String (CExpr × Option Loc) := do
-  return (← j.getObjVal? "cond" >>= fromJsonCExpr?, ← parseLocOpt? j)
+private def parseAssert? (enums : List CEnumDef) (j : Json) : Except String (CExpr × Option Loc) := do
+  return (← j.getObjVal? "cond" >>= fromJsonCExpr? enums, ← parseLocOpt? j)
 
--- CProgram: schema_version must be exactly 5; checked before any other field
+-- CProgram: schema_version must be exactly 6; checked before any other
+-- field; the enumerators come first, for the array lengths and assertions
 instance : Lean.FromJson CProgram where
   fromJson? j := do
     let sv ← match j.getObjVal? "schema_version" with
-      | .error _ => .error "schema_version: missing, expected 5"
+      | .error _ => .error "schema_version: missing, expected 6"
       | .ok v    => v.getInt?
-    if sv ≠ 5 then .error s!"schema_version: expected 5, got {sv}"
+    if sv ≠ 6 then .error s!"schema_version: expected 6, got {sv}"
     else do
     let file      ← j.getObjValAs? String       "file"
-    let functions ← j.getObjValAs? (List CFunc) "functions"
     let enums     ← match j.getObjVal? "enums" with
       | .ok es   => parseCEnumDefs? es
       | .error _ => pure []
+    let functions ← (← j.getObjVal? "functions" >>= Json.getArr?).toList.mapM (parseCFunc? enums)
     let asserts   ← match j.getObjVal? "asserts" with
-      | .ok as   => (← as.getArr?).toList.mapM parseAssert?
+      | .ok as   => (← as.getArr?).toList.mapM (parseAssert? enums)
       | .error _ => pure []
     return { file, functions, enums, asserts }
 
@@ -296,7 +310,8 @@ private def intTypeToStr : IntType → String
 private def toJsonCType : CType → Json
   | .scalar it false => .str (intTypeToStr it)
   | .scalar it true  => Json.mkObj [("const", .bool true), ("type", .str (intTypeToStr it))]
-  | .array  it       => Json.mkObj [("array", .str (intTypeToStr it))]
+  | .array e len     => Json.mkObj [("array", toJsonCType e), ("len", Json.mkObj
+      [("kind", .str "intlit"), ("radix", (10 : Nat)), ("suffix", .str ""), ("value", len)])]
   | .enum   n false  => Json.mkObj [("enum", .str n)]
   | .enum   n true   => Json.mkObj [("const", .bool true), ("enum", .str n)]
   | .ptr    p false  => Json.mkObj [("ptr", toJsonCType p)]
@@ -417,7 +432,7 @@ instance : Lean.ToJson CProgram where
   toJson p :=
     let base := [("file",           .str p.file),
                  ("functions",      .arr (p.functions.map toJsonCFunc).toArray),
-                 ("schema_version", .num 5)]
+                 ("schema_version", .num 6)]
     let withEnums := if p.enums.isEmpty then base
       else base ++ [("enums", .arr (p.enums.map toJsonCEnumDef).toArray)]
     let withAsserts := if p.asserts.isEmpty then withEnums

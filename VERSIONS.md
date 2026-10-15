@@ -1,10 +1,16 @@
 # VERSIONS
-JSON AST schema: 5
+JSON AST schema: 6
 Semantics version: 4
 
-The Lean importer accepts only schema_version 5.  Documents with a missing or
+The Lean importer accepts only schema_version 6.  Documents with a missing or
 different schema_version are rejected before any other field is read, with an error
 naming the found and expected versions.
+
+Schema v5 → v6: an array type is `{"array": T, "len": E}`, where `T` is any type,
+an array included, and `E` the length, an integer constant expression; a
+parameter declared as an array may omit `"len"` and carry `"const": true` for
+a const in its brackets, and is read as the pointer it is adjusted to (C11
+6.7.6.3p7).
 
 Schema v4 → v5: a case label's `"vals"` holds expressions instead of integers;
 an enumerator's `"value"` is an expression, absent when the source gives none;

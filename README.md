@@ -12,9 +12,9 @@ output. This project supplies the missing reference.
 - **Run.** Executes C and matches gcc and clang on every defined input in its
   test corpus, checked on every change.
 - **Trap.** Stops on division by zero, invalid shifts, out-of-bounds array
-  access, reads of uninitialized variables, uses of uninitialized memory,
-  dereferences of null or dangling pointers, and stores to const objects,
-  with a source location. Signed
+  access, pointer arithmetic that leaves its object, reads of uninitialized
+  variables, uses of uninitialized memory, dereferences of null or dangling
+  pointers, and stores to const objects, with a source location. Signed
   overflow wraps and is listed as a deviation in `docs/semantics.md`; a
   detection mode that reports it and other undefined behavior is planned.
 - **Prove.** The executable step function is proved equivalent to a
@@ -28,10 +28,11 @@ automatically, and proving that safe Rust translations, once modeled in Lean,
 refine the original C. See `docs/adr/0001-direction.md`.
 
 Current coverage: all 12 integer types (x86-64 LP64), C11 promotions and
-conversions, control flow, arrays, function calls and recursion, enums, casts,
+conversions, control flow, function calls and recursion, enums, casts,
 typedefs, integer constant expressions and `_Static_assert`, a static type
-checker, the `crun` CLI, and pointers to variables
-(address-of, dereference, loads and stores through them, pointer parameters
-and returns) over a byte-level memory with block lifetimes, where a value
-read from uninitialized memory is carried until it is used. Arrays in that
-memory, pointer arithmetic, and structs are next.
+checker, the `crun` CLI, and pointers (address-of, dereference, arithmetic
+within an array, loads and stores through them, pointer parameters and
+returns) over a byte-level memory with block lifetimes, where arrays,
+multidimensional ones included, live as objects and a value read from
+uninitialized memory is carried until it is used. Pointer comparison and
+subtraction, `sizeof`, and structs are next.

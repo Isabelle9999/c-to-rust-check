@@ -344,7 +344,7 @@ class Exporter:
         result: dict = {
             "file": os.path.basename(path),
             "functions": funcs,
-            "schema_version": 5,
+            "schema_version": 6,
         }
         if self._enums:
             result["enums"] = [
@@ -478,9 +478,9 @@ class Exporter:
     def _ptr_type(self, node: c_ast.PtrDecl) -> object:
         """Return {"ptr": pointee, "const": true?} for a PtrDecl.
 
-        The pointee is an integer type, an enum, a typedef'd integer type, or
-        another pointer (recurses); a pointer to an array or to a function
-        (ArrayDecl / FuncDecl under this PtrDecl) still gives RejectPointer.
+        The pointee is an integer type, an enum, a typedef'd integer type,
+        another pointer (recurses), or an array; a pointer to a function
+        (FuncDecl under this PtrDecl) still gives RejectPointer.
         """
         coord = getattr(node, "coord", None)
         is_const = self._quals_extract(node.quals, coord)
@@ -492,6 +492,8 @@ class Exporter:
             inner_const = self._quals_extract(inner.quals, inner_coord)
             ty_json = self._ident_type_json(inner.type, inner_coord, typedef_name=None)
             pointee = self._type_with_const(ty_json, inner_const)
+        elif isinstance(inner, c_ast.ArrayDecl):
+            pointee = self._local_type(inner)
         else:
             self._reject(coord, "RejectPointer")
             raise Reject("unreachable")
@@ -507,31 +509,25 @@ class Exporter:
             ty_json = self._ident_type_json(node.type, coord, typedef_name=None)
             return self._type_with_const(ty_json, is_const)
         if isinstance(node, c_ast.ArrayDecl):
-            if node.dim is not None and not isinstance(node.dim, c_ast.Constant):
-                self._reject(coord, "RejectVLA")
-            inner_node = node.type
-            inner_coord = getattr(inner_node, "coord", coord)
-            is_const = self._quals_extract(
-                getattr(inner_node, "quals", None), inner_coord
-            )
-            elem_json = self._ident_type_json(
-                inner_node.type, inner_coord, typedef_name=None
-            )
-            # Arrays don't support const element in this subset; reject const array elem
-            if is_const:
-                self._reject(inner_coord, "RejectUnsupported(const array element)")
-            # Arrays don't support a pointer element either (a typedef'd pointer)
-            if isinstance(elem_json, dict) and "ptr" in elem_json:
-                self._reject(inner_coord, "RejectPointer")
-            if isinstance(elem_json, str):
-                return {"array": elem_json}
-            elif isinstance(elem_json, dict) and "type" in elem_json:
-                return {"array": elem_json["type"]}
-            return {"array": elem_json}
+            # read as the pointer it is adjusted to (C11 6.7.6.3p7), after
+            # its length's check; a const in the brackets is the pointer's
+            ty: dict = {"array": self._local_type(node.type)}  # type: ignore[type-arg]
+            if node.dim is not None:
+                self._check_dim(node.dim, coord)
+                ty["len"] = self._expr(node.dim)
+            if self._quals_extract(node.dim_quals, coord):
+                ty["const"] = True
+            return ty
         if isinstance(node, c_ast.PtrDecl):
             return self._ptr_type(node)
         self._reject(coord, f"RejectUnsupported({type(node).__name__})")
         raise Reject("unreachable")
+
+    def _check_dim(self, dim: object, coord: object) -> None:
+        """An array length naming anything but an enumeration constant makes
+        a variable length array, which is not supported."""
+        if any(n not in self._enum_consts for n in _names(dim)):
+            self._reject(coord, "RejectVLA")
 
     def _local_type(self, node: object) -> object:
         coord = getattr(node, "coord", None)
@@ -540,9 +536,10 @@ class Exporter:
             ty_json = self._ident_type_json(node.type, coord, typedef_name=None)
             return self._type_with_const(ty_json, is_const)
         if isinstance(node, c_ast.ArrayDecl):
-            if node.dim is not None and not isinstance(node.dim, c_ast.Constant):
-                self._reject(coord, "RejectVLA")
-            self._reject(coord, "RejectUnsupported(ArrayDecl)")
+            if node.dim is None:
+                self._reject(coord, "RejectUnsupported(ArrayDecl without length)")
+            self._check_dim(node.dim, coord)
+            return {"array": self._local_type(node.type), "len": self._expr(node.dim)}
         if isinstance(node, c_ast.PtrDecl):
             return self._ptr_type(node)
         self._reject(coord, f"RejectUnsupported({type(node).__name__})")
@@ -983,8 +980,6 @@ class Exporter:
             }
         coord = getattr(node, "coord", None)
         if op == "&":
-            if isinstance(node.expr, c_ast.ArrayRef):
-                self._reject(coord, "RejectUnsupported(addrof of subscript)")
             return {"e": self._expr(node.expr), "kind": "addrof"}
         if op == "*":
             return {"e": self._expr(node.expr), "kind": "deref"}

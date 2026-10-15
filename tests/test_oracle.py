@@ -151,6 +151,29 @@ def test_indet_checkpoints() -> None:
 
 
 # ---------------------------------------------------------------------------
+# arrays: some sanitizer build reports each undefined case of
+# tests/oracle/arrays.c (1-10, 18) and none reports a defined one;
+# GoldenTests' fixture k runs the same f through the semantics
+# ---------------------------------------------------------------------------
+
+
+def test_array_traps() -> None:
+    src = os.path.join(_ORACLE, "arrays.c")
+    marks = ("runtime error", "AddressSanitizer", "use-of-uninitialized-value")
+    with tempfile.TemporaryDirectory() as td:
+        exes = []
+        for bname, compiler, flags in _BUILDS:
+            if bname in ("gcc_san", "clang_san", "clang_msan"):
+                exe = os.path.join(td, f"prog_{bname}")
+                _compile_one(compiler[0], _BASE_FLAGS + flags, src, exe)
+                exes.append(exe)
+        for k in range(1, 21):
+            errs = [_run_binary(exe, str(k))[2] for exe in exes]
+            reported = any(m in err for err in errs for m in marks)
+            assert reported == (k <= 10 or k == 18), f"case {k}: reported={reported}"
+
+
+# ---------------------------------------------------------------------------
 # pointer_val: output differs between runs under ASLR -> fails generation
 #
 # Approach: two separate runs of the gcc-plain binary.  The program is never

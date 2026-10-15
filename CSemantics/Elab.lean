@@ -131,7 +131,7 @@ private def containsCall : CExpr → Bool
 -- elaborator to resolve.
 
 -- IntType underlying a scalar CType; none for array (never a conversion
--- destination here) or enum (unreachable post resolveEnumsProg)
+-- destination here), pointer, or enum (unreachable post resolveEnumsProg)
 private def destIntType (ty : CType) : Option IntType :=
   match resolveIntType [] ty with
   | .ok it   => some it
@@ -147,6 +147,12 @@ private def exprIntType (ctx : TyCtx) (e : CExpr) : Option IntType :=
 private def exprCType (ctx : TyCtx) (e : CExpr) : Option CType :=
   (typeOf ctx [] [] e).toOption
 
+-- e has pointer type, so e[i] is *(e + i) (C11 6.5.2.1p2)
+private def isPtr (ctx : TyCtx) (e : CExpr) : Bool :=
+  match exprCType ctx e with
+  | some (.ptr _ _) => true
+  | _               => false
+
 -- an integer literal of value v; past long long's range it takes a u
 -- suffix, and so the type unsigned long (C11 6.4.4.1p5)
 private def litOf (v : Int) : CExpr :=
@@ -158,7 +164,7 @@ private def addVar (ctx : TyCtx) (n : String) (ty : CType) : TyCtx :=
 -- a value of type b goes into type a with no conversion (checkConversions'
 -- test: pointers by pointee, integers by integer type)
 private def sameType (a b : CType) : Bool :=
-  match a, b with
+  match decay a, decay b with
   | .ptr p _, .ptr q _ => p == q
   | _, _               => destIntType a == destIntType b
 
@@ -171,7 +177,7 @@ private def sameType (a b : CType) : Bool :=
 -- isn't a resolvable scalar IntType (array; or a typeOf failure, which
 -- validate's own checks reject separately).
 private def castIfNeeded (ctx : TyCtx) (destTy : CType) (e : CExpr) : CExpr :=
-  match destTy, exprCType ctx e with
+  match destTy, (exprCType ctx e).map decay with
   | .ptr destPointee _, srcTy =>
     if isNullPtrConst [] e then .cast destTy e
     else match srcTy with
@@ -203,16 +209,12 @@ private def mkDecl (ctx : TyCtx) (name : String) (ty : CType) (e : CExpr) : CStm
   if ctx.objs.contains name then .obj name ty (.some (castIfNeeded ctx ty e))
   else .decl name ty (.some (castIfNeeded ctx ty e))
 
--- cast args[i] to params[i]'s type for every scalar parameter; array
--- parameters take no conversion. Length-preserving even when args and params
--- differ in length (an arity mismatch validate rejects separately).
+-- cast args[i] to params[i]'s type. Length-preserving even when args and
+-- params differ in length (an arity mismatch validate rejects separately).
 private def castArgsAt (ctx : TyCtx) : List Param → List CExpr → List CExpr
   | [], args => args
   | _,  []   => []
-  | p :: ps, a :: as' =>
-      (match p.ty with
-       | .array _ => a
-       | _        => castIfNeeded ctx p.ty a) :: castArgsAt ctx ps as'
+  | p :: ps, a :: as' => castIfNeeded ctx p.ty a :: castArgsAt ctx ps as'
 
 private def castArgsTo (ctx : TyCtx) (callee : String) (args : List CExpr) : List CExpr :=
   match ctx.funcs.find? (fun p => p.1 == callee) with
@@ -227,15 +229,18 @@ private def castArgsTo (ctx : TyCtx) (callee : String) (args : List CExpr) : Lis
 -- Call args elaborated via List.attach so membership proof enables termination.
 private def elabExpr (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × Nat × TyCtx
   | .intlit i r s, n  => ([], .intlit i r s, n, ctx)
-  -- a memory object is read and written as *&v (C11 6.5.3.2p3's own equivalence)
-  | .var v, n     => ([], if ctx.objs.contains v then .deref (.addrOf (.var v)) else .var v, n, ctx)
+  -- a memory object is read and written as *&v (C11 6.5.3.2p3's own
+  -- equivalence); an array stays itself, its first element's address
+  | .var v, n     =>
+      let arr := match ctx.vars.lookup v with | some (.array _ _) => true | _ => false
+      ([], if ctx.objs.contains v && !arr then .deref (.addrOf (.var v)) else .var v, n, ctx)
   | .binop op l r, n =>
       let (pre1, l', n1, ctx1) := elabExpr ctx l n
       let (pre2, r', n2, ctx2) := elabExpr ctx1 r n1
       -- C11 6.5.9p5: a null pointer constant compared with a pointer is
       -- cast to that pointer's own type
       if op == "==" || op == "!=" then
-        match exprCType ctx2 l', exprCType ctx2 r' with
+        match (exprCType ctx2 l').map decay, (exprCType ctx2 r').map decay with
         | some (.ptr p c), _ =>
           (pre1 ++ pre2, .binop op l' (if isNullPtrConst [] r' then .cast (.ptr p c) r' else r'), n2, ctx2)
         | _, some (.ptr p c) =>
@@ -249,7 +254,7 @@ private def elabExpr (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × Na
   | .index b i, n =>
       let (pre1, b', n1, ctx1) := elabExpr ctx b n
       let (pre2, i', n2, ctx2) := elabExpr ctx1 i n1
-      (pre1 ++ pre2, .index b' i', n2, ctx2)
+      (pre1 ++ pre2, if isPtr ctx2 b' then .deref (.binop "+" b' i') else .index b' i', n2, ctx2)
   | .call f args, n =>
       -- elaborate args left-to-right; lift call to a fresh temp typed as f's
       -- own return type (not a guess); call-position statements (assign/decl/
@@ -326,7 +331,8 @@ private def elabExpr (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × Na
   | .addrOf (.var v), n => ([], .addrOf (.var v), n, ctx)
   | .addrOf e, n =>
       let (pre, e', n', ctx') := elabExpr ctx e n
-      (pre, .addrOf e', n', ctx')
+      -- &p[i] is p + i, as &*e is e
+      (pre, (match e' with | .deref x => x | _ => .addrOf e'), n', ctx')
   | .deref e, n =>
       let (pre, e', n', ctx') := elabExpr ctx e n
       (pre, .deref e', n', ctx')
@@ -632,7 +638,9 @@ end
 private def elabFuncs (funcTable : List (String × CFunc)) : List CFunc → Nat → List CFunc × Nat
   | [],      n => ([], n)
   | f :: fs, n =>
-      let objs := f.body.flatMap addrTaken
+      -- every array is an object too (D3)
+      let objs := f.body.flatMap addrTaken ++ (f.body.flatMap declaredTypes).filterMap
+        (fun (x, ty) => match ty with | .array _ _ => some x | _ => none)
       -- an address-taken parameter is an object too (D3): it is renamed,
       -- and the body starts by declaring the object from it, at the
       -- function's own location
@@ -661,6 +669,7 @@ private def enumValOf (flat : List (String × Int)) (name : String) : Int :=
 private def resolveEnumsType (enums : List CEnumDef) : CType → CType
   | .enum n c => .scalar ((resolveIntType enums (.enum n c)).toOption.getD ⟨true, .int_⟩) c
   | .ptr p c  => .ptr (resolveEnumsType enums p) c
+  | .array e n => .array (resolveEnumsType enums e) n
   | other     => other
 
 private def resolveEnumsExpr (enums : List CEnumDef) : CExpr → CExpr

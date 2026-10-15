@@ -33,8 +33,9 @@ private def parseDecIntLocal (s : String) : Option Int :=
     s.toNat?.map (fun n => (n : Int))
 
 -- Parse whitespace-separated tokens into Args per parameter list.
--- array param: consumes <L> then L element tokens; the immediately following
--- scalar param (the length) is bound to L without consuming another token.
+-- a pointer-to-integer param takes an array: <L> then L element tokens; the
+-- immediately following scalar param (the length) is bound to L without
+-- consuming another token.
 private def parseArgsLocal (params : List Param) (tokens : List String)
     : Option (List Arg) :=
   go params tokens
@@ -43,7 +44,7 @@ where
   | [],     []       => some []
   | [],     _ :: _   => none
   | _ :: _, []       => none
-  | { ty := .array _, .. } :: lenP :: restP, tok :: restToks => do
+  | { ty := .ptr (.scalar it _) _, .. } :: lenP :: restP, tok :: restToks => do
       let L ← parseDecIntLocal tok
       if L < 0 then none
       else
@@ -53,14 +54,13 @@ where
           let elemToks := restToks.take n
           let restToks' := restToks.drop n
           let vs ← elemToks.mapM (fun t => do
-            let i ← parseDecIntLocal t; some (mkVal ⟨true, .int_⟩ i))
+            let i ← parseDecIntLocal t; some (mkVal it i))
           let arrArg : Arg := .array vs.toArray
           let lenArg : Arg := .scalar (← match lenP.ty with
             | .scalar it _ => some (mkVal it L)
             | _            => none)
           let rest ← go restP restToks'
           some (arrArg :: lenArg :: rest)
-  | { ty := .array _, .. } :: [], _ => none
   | p :: restP, tok :: restToks => do
       let i ← parseDecIntLocal tok
       let v ← match p.ty with
@@ -312,7 +312,7 @@ private def buildPairTest
   let allPairs := boundsA.flatMap (fun a => boundsB.map (a, ·)) ++ rPairs
   -- determine common result type by evaluating 0+0 (never traps)
   let ct : IntType :=
-    let e0 : Env := { scalars := Std.HashMap.ofList [("a", .some (mkVal tyA 0)), ("b", .some (mkVal tyB 0))], arrays := ∅ }
+    let e0 : Env := { scalars := Std.HashMap.ofList [("a", .some (mkVal tyA 0)), ("b", .some (mkVal tyB 0))] }
     match evalExpr Mem.empty e0 (.binop "+" (.var "a") (.var "b")) with
     | .ok (.int ty _) => ty
     | _               => ⟨true, .int_⟩
@@ -329,7 +329,7 @@ private def buildPairTest
       -- 6.5.7p4: a negative left operand of << is undefined in ISO C; skip
       -- so the generated C reference never relies on that undefined result
       if op == "<<" && a < 0 then continue
-      let env : Env := { scalars := Std.HashMap.ofList [("a", .some (mkVal tyA a)), ("b", .some (mkVal tyB b))], arrays := ∅ }
+      let env : Env := { scalars := Std.HashMap.ofList [("a", .some (mkVal tyA a)), ("b", .some (mkVal tyB b))] }
       match evalExpr Mem.empty env (.binop op (.var "a") (.var "b")) with
       | .error _ | .ok (.ptr _ _) | .ok (.indet _) => trapCnt := trapCnt + 1
       | .ok (.int ty n) =>
@@ -539,8 +539,17 @@ private def excEq (a b : Except Trap Value) : Bool :=
   | _,         _         => false
 
 -- unit tests: hand-written edge cases for evalExpr
+-- an int array object "a" holding vs, in a block of its own
+private def arrObj (vs : List Int) : Env × Mem := Id.run do
+  let ty : CType := .array (.scalar ⟨true, .int_⟩ false) vs.length
+  let some (m, b) := alloc Mem.empty (typeSize ty) 4 | return ({ scalars := ∅ }, Mem.empty)
+  let p := objPtr m b
+  let m := vs.zipIdx.foldl (fun m (v, i) =>
+    (store m ⟨p.addr + 4 * i, p.prov⟩ (.int ⟨true, .int_⟩ v)).toOption.getD m) m
+  return ({ scalars := ∅, objs := Std.HashMap.ofList [("a", (ty, b))] }, m)
+
 private def runEvalUnitTests : IO Unit := do
-  let emp : Env := { scalars := ∅, arrays := ∅ }
+  let emp : Env := { scalars := ∅ }
   let i32 := fun (n : Int) => @id CExpr (.intlit n .dec "")
   let check (desc : String) (e : CExpr) (expected : Except Trap Value) : IO Unit := do
     let got := evalExpr Mem.empty emp e
@@ -560,9 +569,7 @@ private def runEvalUnitTests : IO Unit := do
 
   -- uint32 max > int32 zero: uint32 wins common type → both uint32
   let envU : Env := {
-    scalars := Std.HashMap.ofList [("u", .some (vu32 0xFFFFFFFF)), ("z", .some (vi32 0))],
-    arrays := ∅
-  }
+    scalars := Std.HashMap.ofList [("u", .some (vu32 0xFFFFFFFF)), ("z", .some (vi32 0))] }
   let gotU := evalExpr Mem.empty envU (.binop ">" (.var "u") (.var "z"))
   if !excEq gotU (.ok (vi32 1)) then
     throw (IO.userError s!"eval unit: uint32 max > int32 0: expected ok(vi32 1) got {repr gotU}")
@@ -571,58 +578,60 @@ private def runEvalUnitTests : IO Unit := do
   check "0&&(1/0)=0" (.binop "&&" (i32 0) (.binop "/" (i32 1) (i32 0))) (.ok (vi32 0))
   -- short-circuit ||: 1 || (1/0) = 1, no trap
   check "1||(1/0)=1" (.binop "||" (i32 1) (.binop "/" (i32 1) (i32 0))) (.ok (vi32 1))
-  -- an integer with a pointer is not core form, not an indeterminate value
-  check "1+null" (.binop "+" (i32 1) (.cast (.ptr (.scalar ⟨true, .int_⟩ false) false) (i32 0)))
+  -- an integer times a pointer is not core form, not an indeterminate value
+  check "1*null" (.binop "*" (i32 1) (.cast (.ptr (.scalar ⟨true, .int_⟩ false) false) (i32 0)))
     (.error (.notCore "ptr-op"))
+  -- arithmetic on a null pointer traps (D8)
+  check "1+null" (.binop "+" (i32 1) (.cast (.ptr (.scalar ⟨true, .int_⟩ false) false) (i32 0)))
+    (.error .ptrArithOOB)
 
   -- uninitialized read traps
-  let envUninit : Env := { scalars := Std.HashMap.ofList [("x", .none)], arrays := ∅ }
+  let envUninit : Env := { scalars := Std.HashMap.ofList [("x", .none)] }
   let gotUninit := evalExpr Mem.empty envUninit (.var "x")
   if !excEq gotUninit (.error (.uninitRead "x")) then
     throw (IO.userError s!"eval unit: uninit read: expected uninitRead got {repr gotUninit}")
 
   -- OOB array access traps
-  let envArr : Env := { scalars := ∅, arrays := Std.HashMap.ofList [("a", #[vi32 0, vi32 1])] }
-  let gotOOB := evalExpr Mem.empty envArr (.index (.var "a") (i32 2))
+  let (envArr, memArr) := arrObj [0, 1]
+  let gotOOB := evalExpr memArr envArr (.index (.var "a") (i32 2))
   if !excEq gotOOB (.error (.indexOOB "a" 2 2)) then
     throw (IO.userError s!"eval unit: OOB: expected indexOOB got {repr gotOOB}")
   -- negative index also traps
-  let gotNeg := evalExpr Mem.empty envArr (.index (.var "a") (i32 (-1)))
+  let gotNeg := evalExpr memArr envArr (.index (.var "a") (i32 (-1)))
   if !excEq gotNeg (.error (.indexOOB "a" (-1) 2)) then
     throw (IO.userError s!"eval unit: neg index: expected indexOOB got {repr gotNeg}")
 
   -- -1 (int32) < 1 (uint32) = 0: int32 -1 is reinterpreted as uint32 UINT_MAX
   let envLtU : Env := {
-    scalars := Std.HashMap.ofList [("u1", .some (vu32 1))], arrays := ∅ }
+    scalars := Std.HashMap.ofList [("u1", .some (vu32 1))] }
   let gotLtU := evalExpr Mem.empty envLtU (.binop "<" (.intlit (-1) .dec "") (.var "u1"))
   if !excEq gotLtU (.ok (vi32 0)) then
     throw (IO.userError s!"eval unit: -1 < 1u: expected vi32 0 got {repr gotLtU}")
   -- int8(100) + int8(100) = 200, not -56: int8 promotes to int32 before arithmetic
   let envI8x : Env := {
-    scalars := Std.HashMap.ofList [("p", .some (vi8 100)), ("q", .some (vi8 100))],
-    arrays := ∅ }
+    scalars := Std.HashMap.ofList [("p", .some (vi8 100)), ("q", .some (vi8 100))] }
   let gotI8x := evalExpr Mem.empty envI8x (.binop "+" (.var "p") (.var "q"))
   if !excEq gotI8x (.ok (vi32 200)) then
     throw (IO.userError s!"eval unit: int8 100+100: expected vi32 200 got {repr gotI8x}")
 
   -- conv branch tests (C11 6.3.1.8 four different-sign cases, LP64):
   -- branch b (signed can represent all unsigned): long + unsigned int → long
-  let envLUI : Env := { scalars := Std.HashMap.ofList [("a", .some (vi64 100)), ("b", .some (vu32 1))], arrays := ∅ }
+  let envLUI : Env := { scalars := Std.HashMap.ofList [("a", .some (vi64 100)), ("b", .some (vu32 1))] }
   match evalExpr Mem.empty envLUI (.binop "+" (.var "a") (.var "b")) with
   | .ok (.int ⟨true, .long_⟩ _) => pure ()
   | r => throw (IO.userError s!"conv: long+uint→long: got {repr r}")
   -- branch a (unsigned rank > signed rank): long + unsigned long long → unsigned long long
-  let envLULL : Env := { scalars := Std.HashMap.ofList [("a", .some (vi64 100)), ("b", .some (vullong 1))], arrays := ∅ }
+  let envLULL : Env := { scalars := Std.HashMap.ofList [("a", .some (vi64 100)), ("b", .some (vullong 1))] }
   match evalExpr Mem.empty envLULL (.binop "+" (.var "a") (.var "b")) with
   | .ok (.int ⟨false, .longLong_⟩ _) => pure ()
   | r => throw (IO.userError s!"conv: long+ullong→ullong: got {repr r}")
   -- branch c (neither): long long + unsigned long → unsigned long long
-  let envLLUL : Env := { scalars := Std.HashMap.ofList [("a", .some (vllong 100)), ("b", .some (vu64 1))], arrays := ∅ }
+  let envLLUL : Env := { scalars := Std.HashMap.ofList [("a", .some (vllong 100)), ("b", .some (vu64 1))] }
   match evalExpr Mem.empty envLLUL (.binop "+" (.var "a") (.var "b")) with
   | .ok (.int ⟨false, .longLong_⟩ _) => pure ()
   | r => throw (IO.userError s!"conv: llong+ulong→ullong: got {repr r}")
   -- branch a (unsigned rank = signed rank): int + unsigned int → unsigned int
-  let envIUI : Env := { scalars := Std.HashMap.ofList [("a", .some (vi32 1)), ("b", .some (vu32 1))], arrays := ∅ }
+  let envIUI : Env := { scalars := Std.HashMap.ofList [("a", .some (vi32 1)), ("b", .some (vu32 1))] }
   match evalExpr Mem.empty envIUI (.binop "+" (.var "a") (.var "b")) with
   | .ok (.int ⟨false, .int_⟩ _) => pure ()
   | r => throw (IO.userError s!"conv: int+uint→uint: got {repr r}")
@@ -653,7 +662,7 @@ private def runArithDiffTest : IO Unit := do
     "<", "<=", ">", ">=", "==", "!=",
     "&", "|", "^", "<<", ">>", "&&", "||"]
 
-  let emp : Env := { scalars := ∅, arrays := ∅ }
+  let emp : Env := { scalars := ∅ }
   let mut cLines  : List String := []
   let mut expList : List String := []
   let mut trapCnt : Nat := 0
@@ -718,8 +727,7 @@ private def runDiffI32I64 : IO Unit := do
       -- so the generated C reference never relies on that undefined result
       if op == "<<" && a < 0 then continue
       let env : Env := {
-        scalars := Std.HashMap.ofList [("a", .some (vi32 a)), ("b", .some (vi64 b))],
-        arrays := ∅ }
+        scalars := Std.HashMap.ofList [("a", .some (vi32 a)), ("b", .some (vi64 b))] }
       match evalExpr Mem.empty env (.binop op (.var "a") (.var "b")) with
       | .error _ => trapCnt := trapCnt + 1
       | .ok v =>
@@ -778,8 +786,7 @@ private def runDiffI32U32 : IO Unit := do
       -- so the generated C reference never relies on that undefined result
       if op == "<<" && a < 0 then continue
       let env : Env := {
-        scalars := Std.HashMap.ofList [("a", .some (vi32 a)), ("b", .some (vu32 b))],
-        arrays := ∅ }
+        scalars := Std.HashMap.ofList [("a", .some (vi32 a)), ("b", .some (vu32 b))] }
       match evalExpr Mem.empty env (.binop op (.var "a") (.var "b")) with
       | .error _ => trapCnt := trapCnt + 1
       | .ok v =>
@@ -836,8 +843,7 @@ private def runDiffI8 : IO Unit := do
     for pair in allPairs8 do
       let (a, b) := pair
       let env : Env := {
-        scalars := Std.HashMap.ofList [("a", .some (vi8 a)), ("b", .some (vi8 b))],
-        arrays := ∅ }
+        scalars := Std.HashMap.ofList [("a", .some (vi8 a)), ("b", .some (vi8 b))] }
       match evalExpr Mem.empty env (.binop op (.var "a") (.var "b")) with
       | .error _ => trapCnt8 := trapCnt8 + 1
       | .ok v =>
@@ -879,8 +885,7 @@ private def runDiffI8 : IO Unit := do
     for pair in allPairsB do
       let (a, b) := pair
       let env : Env := {
-        scalars := Std.HashMap.ofList [("a", .some (vi8 a)), ("b", .some (vi32 b))],
-        arrays := ∅ }
+        scalars := Std.HashMap.ofList [("a", .some (vi8 a)), ("b", .some (vi32 b))] }
       match evalExpr Mem.empty env (.binop op (.var "a") (.var "b")) with
       | .error _ => trapCntB := trapCntB + 1
       | .ok v =>
@@ -926,8 +931,7 @@ private def runDiffIntChar : IO Unit := do
     for pair in allPairs do
       let (a, b) := pair
       let env : Env := {
-        scalars := Std.HashMap.ofList [("a", .some (vi32 a)), ("b", .some (vi8 b))],
-        arrays := ∅ }
+        scalars := Std.HashMap.ofList [("a", .some (vi32 a)), ("b", .some (vi8 b))] }
       match evalExpr Mem.empty env (.binop op (.var "a") (.var "b")) with
       | .error _ => trapCnt := trapCnt + 1
       | .ok v =>
@@ -969,8 +973,7 @@ private def runDiffUintUint : IO Unit := do
     for pair in allPairs do
       let (a, b) := pair
       let env : Env := {
-        scalars := Std.HashMap.ofList [("a", .some (vu32 a)), ("b", .some (vu32 b))],
-        arrays := ∅ }
+        scalars := Std.HashMap.ofList [("a", .some (vu32 a)), ("b", .some (vu32 b))] }
       match evalExpr Mem.empty env (.binop op (.var "a") (.var "b")) with
       | .error _ => trapCnt := trapCnt + 1
       | .ok v =>
@@ -1020,8 +1023,7 @@ private def runDiffUintInt : IO Unit := do
     for pair in allPairs do
       let (a, b) := pair
       let env : Env := {
-        scalars := Std.HashMap.ofList [("a", .some (vu32 a)), ("b", .some (vi32 b))],
-        arrays := ∅ }
+        scalars := Std.HashMap.ofList [("a", .some (vu32 a)), ("b", .some (vi32 b))] }
       match evalExpr Mem.empty env (.binop op (.var "a") (.var "b")) with
       | .error _ => trapCnt := trapCnt + 1
       | .ok v =>
@@ -1098,7 +1100,7 @@ private def runMatrixCITests : IO Unit := do
 -- Lean trap assertions + C comparison for the non-UB named cases.
 private def runNamedCases : IO Unit := do
   -- Lean trap assertions (UB in C; verify Lean traps correctly)
-  let emp : Env := { scalars := ∅, arrays := ∅ }
+  let emp : Env := { scalars := ∅ }
   let assertTrap (desc : String) (e : CExpr) (expected : Trap) : IO Unit := do
     match evalExpr Mem.empty emp e with
     | .error t =>
@@ -1108,13 +1110,13 @@ private def runNamedCases : IO Unit := do
   -- INT_MIN / -1 → divOverflow
   assertTrap "INT_MIN/-1" (.binop "/" (.intlit (-2147483648) .dec "") (.intlit (-1) .dec "")) .divOverflow
   -- LLONG_MIN / -1 → divOverflow (use llong variable so conv gives llong type)
-  let envLL : Env := { scalars := Std.HashMap.ofList [("a", .some (vllong (-9223372036854775808))), ("b", .some (vi32 (-1)))], arrays := ∅ }
+  let envLL : Env := { scalars := Std.HashMap.ofList [("a", .some (vllong (-9223372036854775808))), ("b", .some (vi32 (-1)))] }
   match evalExpr Mem.empty envLL (.binop "/" (.var "a") (.var "b")) with
   | .error .divOverflow => pure ()
   | r => throw (IO.userError s!"named: LLONG_MIN/-1: {repr r}")
   -- shift by exactly width traps
-  let envI  : Env := { scalars := Std.HashMap.ofList [("x", .some (vi32 1))],    arrays := ∅ }
-  let envLLL: Env := { scalars := Std.HashMap.ofList [("x", .some (vllong 1))],  arrays := ∅ }
+  let envI  : Env := { scalars := Std.HashMap.ofList [("x", .some (vi32 1))] }
+  let envLLL: Env := { scalars := Std.HashMap.ofList [("x", .some (vllong 1))] }
   match evalExpr Mem.empty envI   (.binop "<<" (.var "x") (.intlit 32 .dec "")) with
   | .error .shiftOverflow => pure ()
   | r => throw (IO.userError s!"named: int<<32: {repr r}")
@@ -1123,22 +1125,22 @@ private def runNamedCases : IO Unit := do
   | r => throw (IO.userError s!"named: llong<<64: {repr r}")
   -- Lean value assertions
   -- unsigned wraparound: uint UINT_MAX+1=0
-  let envUW : Env := { scalars := Std.HashMap.ofList [("a", .some (vu32 4294967295)), ("b", .some (vu32 1))], arrays := ∅ }
+  let envUW : Env := { scalars := Std.HashMap.ofList [("a", .some (vu32 4294967295)), ("b", .some (vu32 1))] }
   match evalExpr Mem.empty envUW (.binop "+" (.var "a") (.var "b")) with
   | .ok (.int _ 0) => pure ()
   | r => throw (IO.userError s!"named: uint UINT_MAX+1: {repr r}")
   -- ullong wraparound
-  let envULW : Env := { scalars := Std.HashMap.ofList [("a", .some (vullong 18446744073709551615)), ("b", .some (vullong 1))], arrays := ∅ }
+  let envULW : Env := { scalars := Std.HashMap.ofList [("a", .some (vullong 18446744073709551615)), ("b", .some (vullong 1))] }
   match evalExpr Mem.empty envULW (.binop "+" (.var "a") (.var "b")) with
   | .ok (.int _ 0) => pure ()
   | r => throw (IO.userError s!"named: ullong ULLONG_MAX+1: {repr r}")
   -- char+char=200 (promotes to int, not wrapped at 8-bit)
-  let envCC : Env := { scalars := Std.HashMap.ofList [("a", .some (vi8 100)), ("b", .some (vi8 100))], arrays := ∅ }
+  let envCC : Env := { scalars := Std.HashMap.ofList [("a", .some (vi8 100)), ("b", .some (vi8 100))] }
   match evalExpr Mem.empty envCC (.binop "+" (.var "a") (.var "b")) with
   | .ok (.int _ 200) => pure ()
   | r => throw (IO.userError s!"named: schar 100+100: {repr r}")
   -- -1 < 1u = 0 (int -1 converts to UINT_MAX when common type is uint)
-  let envLTU : Env := { scalars := Std.HashMap.ofList [("a", .some (vi32 (-1))), ("b", .some (vu32 1))], arrays := ∅ }
+  let envLTU : Env := { scalars := Std.HashMap.ofList [("a", .some (vi32 (-1))), ("b", .some (vu32 1))] }
   match evalExpr Mem.empty envLTU (.binop "<" (.var "a") (.var "b")) with
   | .ok (.int _ 0) => pure ()
   | r => throw (IO.userError s!"named: -1 < 1u: {repr r}")
@@ -1296,7 +1298,7 @@ private def check (desc : String) (o : Outcome) (expected : Outcome) : IO Unit :
 private def runStepTests : IO Unit := do
   -- helper: build a simple env from scalar pairs
   let mkEnv (pairs : List (String × Value)) : Env :=
-    { scalars := Std.HashMap.ofList (pairs.map (fun (n, v) => (n, .some v))), arrays := ∅ }
+    { scalars := Std.HashMap.ofList (pairs.map (fun (n, v) => (n, .some v))) }
 
   -- max2(1, 2): ite-false (1 >= 2 = 0) → ret y = 2
   let max2Body : List CStmt :=
@@ -1354,14 +1356,14 @@ private def runStepTests : IO Unit := do
   -- decl without init then read → trapped uninitRead
   let uninitBody : List CStmt :=
     [.decl "y" (.scalar ⟨true, .int_⟩ false) .none, .ret (.some (.var "y"))]
-  let uninitCfg : Config := { cont := .seq uninitBody .stop, env := { scalars := ∅, arrays := ∅ }, calls := [] }
+  let uninitCfg : Config := { cont := .seq uninitBody .stop, env := { scalars := ∅ }, calls := [] }
   check "uninit-read" (← runToHalt uninitCfg 10) (.trapped (.uninitRead "y"))
   IO.println "step test uninit-read: ok"
 
   -- assign to undeclared name → trapped unboundVar
   let unboundBody : List CStmt :=
     [.assign "=" (.var "z") (.intlit 1 .dec "")]
-  let unboundCfg : Config := { cont := .seq unboundBody .stop, env := { scalars := ∅, arrays := ∅ }, calls := [] }
+  let unboundCfg : Config := { cont := .seq unboundBody .stop, env := { scalars := ∅ }, calls := [] }
   check "unbound-var" (← runToHalt unboundCfg 10) (.trapped (.unboundVar "z"))
   IO.println "step test unbound-var: ok"
 
@@ -1370,14 +1372,14 @@ private def runStepTests : IO Unit := do
     [.decl "x" (.scalar ⟨true, .int_⟩ false) (.some (.intlit 0 .dec "")),
      .decl "r" (.scalar ⟨true, .int_⟩ false) .none,
      .assign "=" (.var "r") (.binop "/" (.intlit 1 .dec "") (.var "x"))]
-  let divzeroCfg : Config := { cont := .seq divzeroBody .stop, env := { scalars := ∅, arrays := ∅ }, calls := [] }
+  let divzeroCfg : Config := { cont := .seq divzeroBody .stop, env := { scalars := ∅ }, calls := [] }
   check "div-by-zero" (← runToHalt divzeroCfg 10) (.trapped .divByZero)
   IO.println "step test div-by-zero: ok"
 
   -- whl(1) with empty body runs forever: outOfFuel under small fuel (not stuck)
   let infloopCfg : Config := {
     cont  := .seq [.whl (.intlit 1 .dec "") []] .stop
-    env   := { scalars := ∅, arrays := ∅ }
+    env   := { scalars := ∅ }
     calls := []
   }
   match run infloopCfg 5 with
@@ -1393,7 +1395,7 @@ private def runStepTests : IO Unit := do
   ]
   let whlCountCfg : Config := {
     cont  := .seq whlCountBody .stop
-    env   := { scalars := ∅, arrays := ∅ }
+    env   := { scalars := ∅ }
     calls := []
   }
   check "whl count to 3" (← runToHalt whlCountCfg 50) (.done (.some (vi32 3)))
@@ -1411,7 +1413,7 @@ private def runStepTests : IO Unit := do
       ],
       .ret (.some (.var "x"))
     ] .stop
-    env   := { scalars := ∅, arrays := ∅ }
+    env   := { scalars := ∅ }
     calls := []
   }
   check "whl(1) if-guarded brk" (← runToHalt whlBrkCfg 50) (.done (.some (vi32 3)))
@@ -1427,7 +1429,7 @@ private def runStepTests : IO Unit := do
       ],
       .ret (.some (.var "r"))
     ] .stop
-    env   := { scalars := ∅, arrays := ∅ }
+    env   := { scalars := ∅ }
     calls := []
   }
   check "brk in ite in whl" (← runToHalt brkInIteCfg 20) (.done (.some (vi32 0)))
@@ -1460,7 +1462,7 @@ private def runStuckFreedomTests : IO Unit := do
 -- traps with an explicit constructor instead
 private def runTrapTests : IO Unit := do
   let mkEnv (pairs : List (String × Value)) : Env :=
-    { scalars := Std.HashMap.ofList (pairs.map (fun (n, v) => (n, .some v))), arrays := ∅ }
+    { scalars := Std.HashMap.ofList (pairs.map (fun (n, v) => (n, .some v))) }
 
   -- 1. division by zero: 5 / x with x = 0 → .trapped .divByZero
   let divzeroBody : List CStmt :=
@@ -1496,9 +1498,11 @@ private def runTrapTests : IO Unit := do
   -- 4. array read at index == len → .trapped (.indexOOB "a" 2 2)
   let arrReadOOBBody : List CStmt :=
     [.ret (.some (.index (.var "a") (.intlit 2 .dec "")))]
+  let (envA, memA) := arrObj [10, 20]
   let arrReadOOBCfg : Config := {
     cont   := .seq arrReadOOBBody .stop
-    env    := { scalars := ∅, arrays := Std.HashMap.ofList [("a", #[vi32 10, vi32 20])] }
+    env    := envA
+    mem    := memA
     calls  := [] }
   check "trap arr-read-oob-at-len"
     (← runToHalt arrReadOOBCfg 10) (.trapped (.indexOOB "a" 2 2))
@@ -1509,7 +1513,8 @@ private def runTrapTests : IO Unit := do
     [.ret (.some (.index (.var "a") (.intlit (-1) .dec "")))]
   let arrReadNegCfg : Config := {
     cont   := .seq arrReadNegBody .stop
-    env    := { scalars := ∅, arrays := Std.HashMap.ofList [("a", #[vi32 10, vi32 20])] }
+    env    := envA
+    mem    := memA
     calls  := [] }
   check "trap arr-read-neg"
     (← runToHalt arrReadNegCfg 10) (.trapped (.indexOOB "a" (-1) 2))
@@ -1521,7 +1526,8 @@ private def runTrapTests : IO Unit := do
      .ret (.some (.intlit 0 .dec ""))]
   let arrWriteOOBCfg : Config := {
     cont   := .seq arrWriteOOBBody .stop
-    env    := { scalars := ∅, arrays := Std.HashMap.ofList [("a", #[vi32 10, vi32 20])] }
+    env    := envA
+    mem    := memA
     calls  := [] }
   check "trap arr-write-oob-at-len"
     (← runToHalt arrWriteOOBCfg 10) (.trapped (.indexOOB "a" 2 2))
@@ -1547,7 +1553,7 @@ private def runCallTests : IO Unit := do
   let _mkCfg (funcs : Std.HashMap String CFunc) (body : List CStmt)
       (scalars : List (String × Option Value)) : Config := {
     cont  := .seq body .stop
-    env   := { scalars := Std.HashMap.ofList scalars, arrays := ∅ }
+    env   := { scalars := Std.HashMap.ofList scalars }
     calls := []
     funcs }
 
@@ -1615,7 +1621,7 @@ private def runCallTests : IO Unit := do
   --    Build a raw Config with an empty funcs map and a call statement
   let rawCfg : Config := {
     cont  := .seq [.exprstmt (.call "missing" [])] .stop
-    env   := { scalars := ∅, arrays := ∅ }
+    env   := { scalars := ∅ }
     calls := []
     funcs := ∅ }
   let r3 ← runToHalt rawCfg 10
@@ -1634,17 +1640,20 @@ private def runCallTests : IO Unit := do
   | .done (.some (.int _ 120)) => IO.println "call test recursive fact(5)=120: ok"
   | _ => throw (IO.userError s!"call test recursive fact: expected 120, got {repr rFact}")
 
-  -- 6. by-reference array write: setfirst writes a[0]=42; caller reads back a[0]
+  -- 6. by-reference array write: setfirst writes a[0]=42 through its
+  -- pointer parameter; the caller reads back a[0] from the same block
+  let ip : CType := .ptr (.scalar ⟨true, .int_⟩ false) false
+  let a0 : CExpr := .deref (.binop "+" (.var "a") (.intlit 0 .dec ""))
   let setfirstFn : CFunc := {
     name := "setfirst", ret := .scalar ⟨true, .int_⟩ false,
-    params := [⟨"a", .array ⟨true, .int_⟩⟩, ⟨"len", .scalar ⟨true, .int_⟩ false⟩],
-    body := [.assign "=" (.index (.var "a") (.intlit 0 .dec "")) (.intlit 42 .dec ""),
+    params := [⟨"a", ip⟩, ⟨"len", .scalar ⟨true, .int_⟩ false⟩],
+    body := [.assign "=" a0 (.intlit 42 .dec ""),
              .ret (.some (.intlit 0 .dec ""))] }
   let arrCallerFn : CFunc := {
     name := "arrCaller", ret := .scalar ⟨true, .int_⟩ false,
-    params := [⟨"a", .array ⟨true, .int_⟩⟩, ⟨"len", .scalar ⟨true, .int_⟩ false⟩],
+    params := [⟨"a", ip⟩, ⟨"len", .scalar ⟨true, .int_⟩ false⟩],
     body := [.exprstmt (.call "setfirst" [.var "a", .var "len"]),
-             .ret (.some (.index (.var "a") (.intlit 0 .dec "")))] }
+             .ret (.some a0)] }
   let rArr ← runFn [setfirstFn, arrCallerFn] "arrCaller"
                    [.array #[vi32 10, vi32 20, vi32 30], .scalar (vi32 3)]
   match rArr with
@@ -1983,6 +1992,54 @@ private def runLocFixtureJ : IO Unit := do
     | .error e => throw (IO.userError s!"fixture j: f({k}): init error {repr e}")
   IO.println "fixture j (indet): 16 traps at their lines, 8 runs to a value ok"
 
+-- run a C source text's f through the front end and the pipeline
+private def runSrc (src : String) (args : List Arg) : IO RunResult := do
+  let path := "/tmp/lean_run_src.c"
+  IO.FS.writeFile path (src ++ "\n")
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← IO.ofExcept (fullPipeline prog |>.mapError (fun e => s!"runSrc: {repr e}"))
+  IO.ofExcept (runProgram vp "f" args 10000 |>.mapError (fun e => s!"runSrc: {repr e}"))
+
+-- fixture k: arrays as objects (tests/locations/arrays.c); case k of f is on
+-- line 31 + k, and case 6 traps in row, on line 9
+private def runLocFixtureK : IO Unit := do
+  let prog ← readLocFixture "arrays"
+  let vp ← IO.ofExcept (fullPipeline prog |>.mapError (fun e => s!"fixture k: {repr e}"))
+  let traps : List (Nat × Trap) := [
+    (1, .indexOOB "a" 3 3), (2, .indexOOB "a" 2 2), (3, .indexOOB "a" (-1) 3), (4, .ptrArithOOB),
+    (5, .oobDeref), (6, .oobDeref), (7, .indexOOB "v" 4 3), (8, .indetUse), (9, .deadPtrUse),
+    (10, .deadDeref), (18, .oobDeref)]
+  for (k, t) in traps do
+    let line := if k == 6 then 9 else 31 + k
+    match runProgram vp "f" [.scalar (vi32 k)] 10000 with
+    | .ok (.trapped t' (.some l)) =>
+      if t' != t || l.line != line then
+        throw (IO.userError s!"fixture k: f({k}): expected {repr t} at line {line}, got {repr t'} at line {l.line}")
+    | .ok r => throw (IO.userError s!"fixture k: f({k}): expected {repr t}, got {repr r}")
+    | .error e => throw (IO.userError s!"fixture k: f({k}): init error {repr e}")
+  let runs : List (Nat × Int) :=
+    [(11, 6), (12, 20), (13, 4), (14, 8), (15, 30), (16, 12), (17, 2), (19, 2), (20, 9)]
+  for (k, v) in runs do
+    match runProgram vp "f" [.scalar (vi32 k)] 10000 with
+    | .ok (.done (.some (.int _ v'))) =>
+      if v' != v then throw (IO.userError s!"fixture k: f({k}): expected {v}, got {v'}")
+    | .ok r => throw (IO.userError s!"fixture k: f({k}): expected {v}, got {repr r}")
+    | .error e => throw (IO.userError s!"fixture k: f({k}): init error {repr e}")
+  -- a const array is read-only once declared (C11 6.7.3p9); an object over
+  -- 16 MiB ends the run, a resource limit (no native stack holds one)
+  match ← runSrc "int f(int k) { const int c[2]; int *q = (int *)c; q[0] = k; return 0; }" [.scalar (vi32 1)] with
+  | .trapped .constWrite _ => pure ()
+  | r => throw (IO.userError s!"fixture k: const array: expected constWrite, got {repr r}")
+  -- *p for a pointer to an array requires the array in a live block
+  match ← runSrc "int f(int k) { int (*p)[5] = 0; int *q = &(*p)[k]; return q != 0; }" [.scalar (vi32 1)] with
+  | .trapped .nullDeref _ => pure ()
+  | r => throw (IO.userError s!"fixture k: null pointer to an array: expected nullDeref, got {repr r}")
+  match ← runSrc "int f(int k) { char big[16777217]; big[0] = 1; return big[0] + k; }" [.scalar (vi32 1)] with
+  | .outOfMemory _ => pure ()
+  | r => throw (IO.userError s!"fixture k: 16 MiB object: expected outOfMemory, got {repr r}")
+  IO.println "fixture k (arrays): 11 traps at their lines, 9 runs to a value, three limits ok"
+
 -- invariance: coreNF, validate outcome, elabCheck acceptance, and run result are
 -- identical for each corpus program and for stripLocs of it
 private def runLocInvariance : IO Unit := do
@@ -2142,24 +2199,24 @@ where
     | .codeLoc _ s        => findCastStmt s
     | _                   => none
 
--- schema_version gate: v4 and missing-version docs must be rejected with a
+-- schema_version gate: v5 and missing-version docs must be rejected with a
 -- clear error naming found and expected versions, before any field is read
 private def runSchemaVersionTest : IO Unit := do
-  -- schema_version 4: error must name both versions, not mention "radix"
-  let sv4doc := "{\"schema_version\": 4, \"file\": \"t.c\", \"functions\": []}"
-  let j ← ofExcept (Lean.Json.parse sv4doc)
+  -- schema_version 5: error must name both versions, not mention "radix"
+  let sv5doc := "{\"schema_version\": 5, \"file\": \"t.c\", \"functions\": []}"
+  let j ← ofExcept (Lean.Json.parse sv5doc)
   match (Lean.fromJson? j : Except String CProgram) with
-  | .ok _  => throw (IO.userError "schema_version gate: v4 doc unexpectedly accepted")
+  | .ok _  => throw (IO.userError "schema_version gate: v5 doc unexpectedly accepted")
   | .error msg =>
     if !msg.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: error has wrong prefix: {msg}")
-    if (msg.splitOn "4").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name found version 4: {msg}")
     if (msg.splitOn "5").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name expected version 5: {msg}")
+      throw (IO.userError s!"schema_version gate: error does not name found version 5: {msg}")
+    if (msg.splitOn "6").length < 2 then
+      throw (IO.userError s!"schema_version gate: error does not name expected version 6: {msg}")
     if (msg.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: error mentions 'radix' (too late): {msg}")
-    IO.println s!"schema_version gate (v4 rejected): {msg}"
+    IO.println s!"schema_version gate (v5 rejected): {msg}"
   -- missing schema_version: also rejected before field parsing
   let nodoc := "{\"file\": \"t.c\", \"functions\": []}"
   let j2 ← ofExcept (Lean.Json.parse nodoc)
@@ -2168,8 +2225,8 @@ private def runSchemaVersionTest : IO Unit := do
   | .error msg2 =>
     if !msg2.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: missing-version error has wrong prefix: {msg2}")
-    if (msg2.splitOn "5").length < 2 then
-      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 5: {msg2}")
+    if (msg2.splitOn "6").length < 2 then
+      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 6: {msg2}")
     if (msg2.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: missing-version error mentions 'radix': {msg2}")
     IO.println s!"schema_version gate (missing rejected): {msg2}"
@@ -2403,20 +2460,25 @@ private def runTypeCheckerTests : IO Unit := do
   -- ── negative test per constraint family ─────────────────────────────────────
 
   -- 1. non-integer operand in binop (array in arithmetic)
-  let arrCtx : TyCtx := { vars := [("arr", .array ⟨true, .int_⟩)], funcs := [] }
-  match typeOf arrCtx [] [] (.binop "+" (.var "arr") (.intlit 1 .dec "")) with
+  let intArr : CType := .array int_ 3
+  let arrCtx : TyCtx := { vars := [("arr", intArr)], funcs := [] }
+  match typeOf arrCtx [] [] (.binop "*" (.var "arr") (.intlit 1 .dec "")) with
   | .error (.NotScalar _) => IO.println "typeOf array-in-arith: ok"
   | r => throw (IO.userError s!"typeOf array-in-arith: expected NotScalar, got {repr r}")
+  -- an array plus an integer is a pointer to its element type
+  match typeOf arrCtx [] [] (.binop "+" (.var "arr") (.intlit 1 .dec "")) with
+  | .ok (.ptr (.scalar ⟨true, .int_⟩ false) false) => IO.println "typeOf array-plus-int: ok"
+  | r => throw (IO.userError s!"typeOf array-plus-int: expected int *, got {repr r}")
 
   -- 2. array assigned to scalar (RHS is array)
   match typeOf arrCtx [] [] (.assign "=" (.var "x") (.var "arr")) with
   | .error (.UnboundVar _) => IO.println "typeOf array-rhs (unbound x caught first): ok"
   | r => throw (IO.userError s!"typeOf array-rhs: expected error, got {repr r}")
-  -- test with x in scope: RHS array → NotScalar
-  let mixCtx : TyCtx := { vars := [("x", int_), ("arr", .array ⟨true, .int_⟩)], funcs := [] }
+  -- test with x in scope: RHS array is a pointer → NotAssignable
+  let mixCtx : TyCtx := { vars := [("x", int_), ("arr", intArr)], funcs := [] }
   match typeOf mixCtx [] [] (.assign "=" (.var "x") (.var "arr")) with
-  | .error (.NotScalar _) => IO.println "typeOf array-assigned-to-scalar: ok"
-  | r => throw (IO.userError s!"typeOf array-assigned-to-scalar: expected NotScalar, got {repr r}")
+  | .error (.NotAssignable _ _) => IO.println "typeOf array-assigned-to-scalar: ok"
+  | r => throw (IO.userError s!"typeOf array-assigned-to-scalar: expected NotAssignable, got {repr r}")
 
   -- 3. index base not array
   match typeOf ctx1 [] [] (.index (.var "x") (.intlit 0 .dec "")) with
@@ -2424,7 +2486,7 @@ private def runTypeCheckerTests : IO Unit := do
   | r => throw (IO.userError s!"typeOf index-base-not-array: expected NotScalar, got {repr r}")
 
   -- 4. index not integer (array used as index)
-  let arr2Ctx : TyCtx := { vars := [("arr", .array ⟨true, .int_⟩), ("arr2", .array ⟨true, .int_⟩)], funcs := [] }
+  let arr2Ctx : TyCtx := { vars := [("arr", intArr), ("arr2", intArr)], funcs := [] }
   match typeOf arr2Ctx [] [] (.index (.var "arr") (.var "arr2")) with
   | .error (.NotScalar _) => IO.println "typeOf index-not-integer: ok"
   | r => throw (IO.userError s!"typeOf index-not-integer: expected NotScalar, got {repr r}")
@@ -2445,34 +2507,36 @@ private def runTypeCheckerTests : IO Unit := do
   | .error (.AssignToConst (.var "c")) => IO.println "typeOf const-incdec: ok"
   | r => throw (IO.userError s!"typeOf const-incdec: expected AssignToConst, got {repr r}")
 
-  -- 8. scalar/array param mismatch (passing array where scalar expected)
+  -- 8. scalar/array param mismatch (passing an array, a pointer, where an
+  -- int is expected)
   let cfSc : CFunc := { name := "h", ret := int_, params := [⟨"x", int_⟩], body := [] }
-  let ctx3 : TyCtx := { vars := [("arr", .array ⟨true, .int_⟩)], funcs := [("h", cfSc)] }
+  let ctx3 : TyCtx := { vars := [("arr", intArr)], funcs := [("h", cfSc)] }
   match typeOf ctx3 [] [] (.call "h" [.var "arr"]) with
-  | .error (.ArgType "h" 0) => IO.println "typeOf scalar-param-gets-array: ok"
-  | r => throw (IO.userError s!"typeOf scalar-param-gets-array: expected ArgType, got {repr r}")
+  | .error (.NotAssignable _ _) => IO.println "typeOf scalar-param-gets-array: ok"
+  | r => throw (IO.userError s!"typeOf scalar-param-gets-array: expected NotAssignable, got {repr r}")
 
-  -- 9. array element type mismatch (passing int[] where short[] expected)
-  let cfArr : CFunc := { name := "k", ret := int_, params := [⟨"a", .array ⟨true, .short_⟩⟩, ⟨"n", int_⟩], body := [] }
-  let ctx4 : TyCtx := { vars := [("arr", .array ⟨true, .int_⟩), ("n", int_)], funcs := [("k", cfArr)] }
+  -- 9. array element type mismatch (passing int[] where short * expected)
+  let shortPtr : CType := .ptr (.scalar ⟨true, .short_⟩ false) false
+  let cfArr : CFunc := { name := "k", ret := int_, params := [⟨"a", shortPtr⟩, ⟨"n", int_⟩], body := [] }
+  let ctx4 : TyCtx := { vars := [("arr", intArr), ("n", int_)], funcs := [("k", cfArr)] }
   match typeOf ctx4 [] [] (.call "k" [.var "arr", .var "n"]) with
-  | .error (.ArgType "k" 0) => IO.println "typeOf array-elem-type-mismatch: ok"
-  | r => throw (IO.userError s!"typeOf array-elem-type-mismatch: expected ArgType, got {repr r}")
+  | .error (.NotAssignable _ _) => IO.println "typeOf array-elem-type-mismatch: ok"
+  | r => throw (IO.userError s!"typeOf array-elem-type-mismatch: expected NotAssignable, got {repr r}")
 
-  -- 10. array returned from scalar function (result used in arithmetic → NotScalar)
-  let cfRet : CFunc := { name := "m", ret := .array ⟨true, .int_⟩, params := [], body := [] }
+  -- 10. a pointer result in multiplication → NotScalar
+  let cfRet : CFunc := { name := "m", ret := .ptr int_ false, params := [], body := [] }
   let ctx5 : TyCtx := { vars := [], funcs := [("m", cfRet)] }
-  match typeOf ctx5 [] [] (.binop "+" (.call "m" []) (.intlit 1 .dec "")) with
-  | .error (.NotScalar _) => IO.println "typeOf array-return-in-arith: ok"
-  | r => throw (IO.userError s!"typeOf array-return-in-arith: expected NotScalar, got {repr r}")
+  match typeOf ctx5 [] [] (.binop "*" (.call "m" []) (.intlit 1 .dec "")) with
+  | .error (.NotScalar _) => IO.println "typeOf pointer-return-in-arith: ok"
+  | r => throw (IO.userError s!"typeOf pointer-return-in-arith: expected NotScalar, got {repr r}")
 
-  -- 11. non-integer condition (array in ternary condition)
+  -- 11. an array as a condition is its address, compared with null
   match typeOf arrCtx [] [] (.ternary (.var "arr") (.intlit 1 .dec "") (.intlit 0 .dec "")) with
-  | .error (.NotScalar _) => IO.println "typeOf non-integer-condition: ok"
-  | r => throw (IO.userError s!"typeOf non-integer-condition: expected NotScalar, got {repr r}")
+  | .ok (.scalar ⟨true, .int_⟩ false) => IO.println "typeOf array-condition: ok"
+  | r => throw (IO.userError s!"typeOf array-condition: expected int, got {repr r}")
 
   -- 12. cast to non-scalar type
-  match typeOf ctx0 [] [] (.cast (.array ⟨true, .int_⟩) (.intlit 1 .dec "")) with
+  match typeOf ctx0 [] [] (.cast (.array int_ 2) (.intlit 1 .dec "")) with
   | .error (.BadCast _) => IO.println "typeOf cast-to-non-scalar: ok"
   | r => throw (IO.userError s!"typeOf cast-to-non-scalar: expected BadCast, got {repr r}")
 
@@ -2534,7 +2598,7 @@ private def runLitDiffTest : IO Unit := do
   ]
   let radixes  : List LitRadix := [.dec, .hex, .oct]
   let suffixes : List String   := ["", "u", "U", "l", "L", "ul", "UL", "lu", "LU", "ll", "LL", "ull", "ULL"]
-  let emp : Env := { scalars := ∅, arrays := ∅ }
+  let emp : Env := { scalars := ∅ }
   let mut cLines  : List String := []
   let mut expList : List String := []
   let mut skipCnt : Nat := 0
@@ -2588,7 +2652,7 @@ private def runLitDiffTest : IO Unit := do
 -- regardless of op), a case runOperatorTypeOracleTest already covers as one
 -- of its 144 type pairs, checked against a compiler rather than itself.
 private def runConsistencyTest : IO Unit := do
-  let emp : Env := { scalars := ∅, arrays := ∅ }
+  let emp : Env := { scalars := ∅ }
   let ctx0 : TyCtx := { vars := [], funcs := [] }
   let mut cnt : Nat := 0
 
@@ -2735,8 +2799,7 @@ private def runOperatorTypeOracleTest : IO Unit := do
   let ctx (tyA tyB : IntType) : TyCtx :=
     { vars := [("a", .scalar tyA false), ("b", .scalar tyB false)], funcs := [] }
   let env (tyA tyB : IntType) : Env :=
-    { scalars := Std.HashMap.ofList [("a", .some (mkVal tyA 1)), ("b", .some (mkVal tyB 1))]
-      arrays  := ∅ }
+    { scalars := Std.HashMap.ofList [("a", .some (mkVal tyA 1)), ("b", .some (mkVal tyB 1))] }
   let mut typeOfMismatch : Nat := 0
   let mut evalMismatch   : Nat := 0
   let mut typeOfChecked  : Nat := 0
@@ -2894,6 +2957,9 @@ private def oracleCases : List (Bool × String) := [
   (true,  "int f(int x){ switch (x) { _Static_assert(1, \"a\"); case 1: x = 2; _Static_assert(1, \"b\"); return x; } return 0; }"),
   (true,  "int g(int N){ int MAX = N; return MAX; } enum { N = 3, MAX = 10, LIMIT = MAX * 2 }; _Static_assert(N == 3, \"n\"); int f(int x){ return x + LIMIT; }"),
   (true,  "int f(int n){ int x = n; int *p = &x; int *r = (int *)(1 ? 0 : 0); int *s = n ? &x : (1 ? 0 : 0); return (p == (1 ? 0 : 0)) + ((0 ? 1 : 0) == p) + (r == 0) + (s == p); }"),
+  (false, "int f(int a[const 3], int n){ a = a + 1; return n; }"),
+  (false, "int f(int a[-1], int n){ return n; }"),
+  (false, "int f(int a[0], int n){ return n; }"),
   (false, "int f(int x){ switch (x) { case (1 ? 2 : x): return 1; } return 0; }")]
 
 -- our own verdict: frontend-reject or any pipeline error means reject
@@ -3608,30 +3674,21 @@ def main : IO Unit := do
 
   -- ── Guarantee 4: no duplicate array arguments ────────────────────────────
 
-  -- negative: same array variable passed to two array params → DuplicateArrayArg
+  -- positive: the same pointer passed to two pointer params (an array
+  -- shared by both) → validates ok
+  let ip : CType := .ptr (.scalar ⟨true, .int_⟩ false) false
   let dupArrCallee : CFunc := {
     name := "g", ret := .scalar ⟨true, .int_⟩ false,
-    params := [⟨"p", .array ⟨true, .int_⟩⟩, ⟨"q", .array ⟨true, .int_⟩⟩],
+    params := [⟨"p", ip⟩, ⟨"q", ip⟩],
     body := [.ret (.some (.intlit 0 .dec ""))] }
   let dupArrCaller : CFunc := {
     name := "h", ret := .scalar ⟨true, .int_⟩ false,
-    params := [⟨"a", .array ⟨true, .int_⟩⟩],
+    params := [⟨"a", ip⟩],
     body := [.exprstmt (.call "g" [.var "a", .var "a"]), .ret (.some (.intlit 0 .dec ""))] }
   let dupArrProg : CProgram := { file := "t.c", functions := [dupArrCallee, dupArrCaller] }
   match validate dupArrProg with
-  | .error { err := .DuplicateArrayArg _ "a", .. } => IO.println "neg dup-array-arg: ok"
-  | .ok _    => throw (IO.userError "neg dup-array-arg: expected error, got ok")
-  | .error le => throw (IO.userError s!"neg dup-array-arg: wrong error: {repr le.err}")
-
-  -- positive: f(a, b) with distinct array vars → validates ok
-  let distArrCaller : CFunc := {
-    name := "h2", ret := .scalar ⟨true, .int_⟩ false,
-    params := [⟨"a", .array ⟨true, .int_⟩⟩, ⟨"b", .array ⟨true, .int_⟩⟩],
-    body := [.exprstmt (.call "g" [.var "a", .var "b"]), .ret (.some (.intlit 0 .dec ""))] }
-  let distArrProg : CProgram := { file := "t.c", functions := [dupArrCallee, distArrCaller] }
-  match validate distArrProg with
-  | .ok _    => IO.println "pos distinct-array-args: ok"
-  | .error le => throw (IO.userError s!"pos distinct-array-args: expected ok, got {repr le.err}")
+  | .ok _    => IO.println "pos shared-array-args: ok"
+  | .error le => throw (IO.userError s!"pos shared-array-args: expected ok, got {repr le.err}")
 
   -- ── evalExpr: unit tests and differential arithmetic test ────────────────
   runEvalUnitTests
@@ -3684,6 +3741,7 @@ def main : IO Unit := do
   runLocFixtureH
   runLocFixtureI
   runLocFixtureJ
+  runLocFixtureK
 
   -- ── location invariance: locs don't affect coreNF/validate/run ─
   runLocInvariance

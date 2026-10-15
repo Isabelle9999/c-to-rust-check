@@ -327,12 +327,9 @@ private theorem contOK_tail {s : CStmt} {rest : List CStmt} {k : Cont}
 
 private theorem coreNF_assign {b : Bool} {op : String} {l r : CExpr}
     (h : coreNFStmt b (.assign op l r) = true) :
-    op = "=" ∧ ((∃ x, l = .var x) ∨ (∃ a i, l = .index (.var a) i ∧ noncall r = true) ∨
-      (∃ p, l = .deref p)) := by
+    op = "=" ∧ ((∃ x, l = .var x) ∨ (∃ b i, l = .index b i) ∨ (∃ p, l = .deref p)) := by
   unfold coreNFStmt at h
   split at h <;> simp_all
-  rename_i r' _
-  cases r' <;> simp_all [coreNFExpr, noncall]
 
 -- a runnable config always steps
 theorem step_progress {c : Config} (h : Runnable c) : step? c ≠ none := by
@@ -352,10 +349,10 @@ theorem step_progress {c : Config} (h : Runnable c) : step? c ≠ none := by
       have hs := hk.1.1
       cases s with
       | assign op l r =>
-          obtain ⟨rfl, ⟨x, rfl⟩ | ⟨a, i, rfl, hr⟩ | ⟨p, rfl⟩⟩ := coreNF_assign hs
+          obtain ⟨rfl, ⟨x, rfl⟩ | ⟨a, i, rfl⟩ | ⟨p, rfl⟩⟩ := coreNF_assign hs
           · cases r <;> simp only [step?, hc, noncall] <;> repeat' split
             all_goals simp_all
-          · simp only [step?, hc, hr]
+          · simp only [step?, hc]
             repeat' split
             all_goals simp_all
           · simp only [step?, hc]
@@ -417,7 +414,7 @@ theorem step_runnable {c c' : Config} (h : Runnable c) (hs : Step c (.cont c')) 
       simp only [coreNFStmt] at hs
       simp only [contOK, List.all_cons, Bool.and_eq_true] at hr ⊢
       exact ⟨⟨hs, hr.1⟩, hr.2⟩
-  | declNone hcont | declOk hcont _ _ | assignScalar hcont _ _ _ | assignArr hcont _ _ _ _ _
+  | declNone hcont | declOk hcont _ _ | assignScalar hcont _ _ _ | assignIndex hcont _
   | exprstmtOk hcont _ _ | whlEnterSkip hcont _ _ | assignDeref hcont _ | objOk hcont _ =>
       rw [hcont] at hk
       exact ⟨(contOK_tail hk).2, rfl, hfr, hf⟩

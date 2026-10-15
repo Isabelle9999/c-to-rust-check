@@ -53,6 +53,7 @@ _LOCATION_FIXTURES = [
     "switch_prelabel",
     "ptr_traps",
     "indet",
+    "arrays",
 ]
 
 # statement kind strings emitted by the frontend
@@ -105,12 +106,12 @@ def test_reject(name: str, error: str) -> None:
 
 
 def test_golden_schema_version() -> None:
-    """Every golden JSON must carry schema_version: 5."""
+    """Every golden JSON must carry schema_version: 6."""
     for name in _PROGRAMS:
         golden = os.path.join(_GOLDENS, f"{name}.json")
         with open(golden) as f:
             data = json.load(f)
-        assert data.get("schema_version") == 5, f"{name}.json missing schema_version: 5"
+        assert data.get("schema_version") == 6, f"{name}.json missing schema_version: 6"
 
 
 def test_reject_goto_full_message() -> None:

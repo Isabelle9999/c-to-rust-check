@@ -22,11 +22,12 @@ structure CEnumDef where
   members : List (String × Int)
   deriving Repr, BEq, Inhabited
 
--- scalar, array, enum, and pointer types; array elem is always a scalar IntType.
+-- scalar, array, enum, and pointer types; an array's length is part of its
+-- type, and a parameter declared as an array is a pointer (C11 6.7.6.3p7).
 -- ptr's isConst is the pointer's own constness; pointee carries its own.
 inductive CType where
   | scalar (ty : IntType) (isConst : Bool)
-  | array  (elem : IntType)
+  | array  (elem : CType) (len : Nat)
   | enum   (name : String) (isConst : Bool)
   | ptr    (pointee : CType) (isConst : Bool)
   deriving Repr, BEq
