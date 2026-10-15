@@ -46,6 +46,7 @@ python3 bench/gen_baselines.py                      # regenerate all baselines (
 pytest tests/ -v                                    # python tests incl. oracle harness tests
 bash scripts/lean_diff.sh                           # lean differential gate
 bash scripts/translation_validate.sh [name ...]     # elaborator translation validation
+bash scripts/ci_local.sh [job ...]                  # every CI job, run on this machine
 ```
 
 `oracle/run_native.sh` requires compiler and sanitizer-flag set as explicit required arguments; no default silently picks gcc.  `bench/gen_baselines.py` compiles five build variants per program and classifies each input as DEFINED, UB, RESOURCE, or DISAGREE.  `bench/baseline/oracle-env.json` records compiler versions and flags.
