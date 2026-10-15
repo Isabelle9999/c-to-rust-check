@@ -7,8 +7,9 @@ Run from the repository root:
 Each program is compiled with five builds:
   gcc         plain gcc
   clang       plain clang
-  gcc_san     gcc -fsanitize=undefined,address -fno-sanitize-recover=all -g
-  clang_san   clang -fsanitize=undefined,address -fno-sanitize-recover=all -g
+  gcc_san     gcc -fsanitize=undefined,address,pointer-compare,pointer-subtract
+              -fno-sanitize-recover=all -g
+  clang_san   clang, the same flags
   clang_msan  clang -fsanitize=memory -fno-sanitize-recover=all -g
 
 Each input is classified as:
@@ -55,6 +56,9 @@ from spec import N_RANDOM, PROGRAMS, SEED  # noqa: E402
 
 _BASE_FLAGS = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-O0"]
 
+# address sanitizer checks pointer pairs: <, <=, >, >= and - across objects
+_SAN = "-fsanitize=undefined,address,pointer-compare,pointer-subtract"
+
 # (build-name, compiler, extra-flags)
 _BUILDS: list[tuple[str, list[str], list[str]]] = [
     ("gcc", ["gcc"], []),
@@ -62,17 +66,21 @@ _BUILDS: list[tuple[str, list[str], list[str]]] = [
     (
         "gcc_san",
         ["gcc"],
-        ["-fsanitize=undefined,address", "-fno-sanitize-recover=all", "-g"],
+        [_SAN, "-fno-sanitize-recover=all", "-g"],
     ),
     (
         "clang_san",
         ["clang"],
-        ["-fsanitize=undefined,address", "-fno-sanitize-recover=all", "-g"],
+        [_SAN, "-fno-sanitize-recover=all", "-g"],
     ),
     ("clang_msan", ["clang"], ["-fsanitize=memory", "-fno-sanitize-recover=all", "-g"]),
 ]
 
-_UBSAN_ENV = {"UBSAN_OPTIONS": "report_error_type=1:print_summary=1"}
+# detect_invalid_pointer_pairs=2: pointer pairs checked, null ones included
+_SAN_ENV = {
+    "UBSAN_OPTIONS": "report_error_type=1:print_summary=1",
+    "ASAN_OPTIONS": "detect_invalid_pointer_pairs=2",
+}
 
 _SUMMARY_RE = re.compile(r"SUMMARY:\s+\S+:\s+(\S+)")
 
@@ -261,7 +269,7 @@ def _classify_input(exes: dict[str, str], stdin_str: str) -> tuple[str, object]:
     """Classify a single input across all five builds."""
     results: dict[str, tuple[int, str, str, bool]] = {}
     for bname, _, extra_flags in _BUILDS:
-        env = _UBSAN_ENV if extra_flags else None
+        env = _SAN_ENV if extra_flags else None
         results[bname] = _run_binary(exes[bname], stdin_str, env)
 
     # run gcc a second time only when plain builds agree and sanitizers are clean
@@ -295,6 +303,7 @@ def _write_env_json(outdir: str) -> None:
             }
             for bname, cc, xf in _BUILDS
         },
+        "sanitizer_env": _SAN_ENV,
         "timeout_seconds": _TIMEOUT,
     }
     path = os.path.join(outdir, "oracle-env.json")

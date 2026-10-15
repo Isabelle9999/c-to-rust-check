@@ -21,6 +21,7 @@ sys.path.insert(0, os.path.join(_ROOT, "bench"))
 from gen_baselines import (  # noqa: E402
     _BASE_FLAGS,
     _BUILDS,
+    _SAN_ENV,
     _classify_input,
     _classify_results,
     _compile_one,
@@ -152,8 +153,8 @@ def test_indet_checkpoints() -> None:
 
 # ---------------------------------------------------------------------------
 # arrays: some sanitizer build reports each undefined case of
-# tests/oracle/arrays.c (1-10, 18) and none reports a defined one;
-# GoldenTests' fixture k runs the same f through the semantics
+# tests/oracle/arrays.c it checks (1-10, 18, 21-23, 25, 40) and none reports
+# the others; GoldenTests' fixture k runs the same f through the semantics
 # ---------------------------------------------------------------------------
 
 
@@ -167,10 +168,11 @@ def test_array_traps() -> None:
                 exe = os.path.join(td, f"prog_{bname}")
                 _compile_one(compiler[0], _BASE_FLAGS + flags, src, exe)
                 exes.append(exe)
-        for k in range(1, 21):
-            errs = [_run_binary(exe, str(k))[2] for exe in exes]
+        for k in range(1, 42):
+            errs = [_run_binary(exe, str(k), _SAN_ENV)[2] for exe in exes]
             reported = any(m in err for err in errs for m in marks)
-            assert reported == (k <= 10 or k == 18), f"case {k}: reported={reported}"
+            expect = k <= 10 or k in (18, 21, 22, 23, 25, 40)
+            assert reported == expect, f"case {k}: reported={reported}"
 
 
 # ---------------------------------------------------------------------------

@@ -1,9 +1,13 @@
 #include <stdio.h>
-/* reads one int k and prints f(k): cases 1-10 and 18 are undefined (an
-   index past its array, pointer arithmetic or a read outside the block,
-   an indeterminate element, a dangling pointer, a row past the array) and
-   some sanitizer build reports each; the others are defined; f is
-   tests/locations/arrays.c's */
+/* reads one int k and prints f(k): cases 1-10, 18, 21-23, 25 and 40 are
+   undefined (an index past its array, pointer arithmetic or a read outside
+   the block, an indeterminate element, a dangling pointer, a row past the
+   array, pointers into different objects or a null pointer compared or
+   subtracted) and some sanitizer build reports each; 24, 26-31, 36-39 and
+   41 are undefined too (two null pointers subtracted, a dangling pointer
+   compared for equality or tested), but no sanitizer checks them; 35
+   copies a dangling pointer, undefined in C but not trapped here; the
+   others are defined; f is tests/locations/arrays.c's */
 enum hue { RED, GREEN, BLUE };
 int sum(const int *p, int n) {
     int s = 0;
@@ -55,6 +59,27 @@ int f(int k) {
     if (k == 18) { int (*rp)[3] = a + 2; r = (*rp)[k - 18]; }
     if (k == 19) { enum hue c[3]; c[1] = BLUE; r = c[1]; }
     if (k == 20) r = setfirst(v, 9);
+    if (k == 21) r = b[0] < a[1];
+    if (k == 22) r = (int)(a[1] - b[1]);
+    if (k == 23) { int *n = 0; r = b[1] >= n; }
+    if (k == 24) { int *n = 0; int *m = 0; r = (int)(n - m); }
+    if (k == 25) r = d > b[0];
+    if (k == 26) r = d == b[0];
+    if (k == 27) { if (d) r = 1; }
+    if (k == 28) r = !d;
+    if (k == 29) r = d && k;
+    if (k == 30) r = d || k;
+    if (k == 31) r = (_Bool)d;
+    if (k == 32) r = (int)(&v[2] - b[0]) + 10 * (b[1] > b[0]) + 100 * (b[0] <= &v[0]);
+    if (k == 33) { int (*rp)[3] = a + 2; r = (int)(rp - a) + 10 * (rp >= a + 1); }
+    if (k == 34) r = (b[0] - b[1]) - 1u < 0;
+    if (k == 35) { int *e = d; e = b[1]; r = *e; }
+    if (k == 36) r = b[0] == d;
+    if (k == 37) r = k && d;
+    if (k == 38) r = !k || d;
+    if (k == 39) { int *q = b[0]; int i = 0; while (q) { if (i == 1) break; int w[1]; q = w; i++; } }
+    if (k == 40) { int *u[2]; u[0] = d; r = d == u[k - 39]; }
+    if (k == 41) while (d) break;
     return r;
 }
 int main(void) {

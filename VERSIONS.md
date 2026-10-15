@@ -53,9 +53,10 @@ pyright: 1.1.391
 ruff: 0.8.6
 oracle gcc invocation: gcc -std=c11 -Wall -Wextra -Werror -O0
 oracle clang invocation: clang -std=c11 -Wall -Wextra -Werror -O0
-oracle gcc+ubsan+asan: gcc -std=c11 -Wall -Wextra -Werror -O0 -fsanitize=undefined,address -fno-sanitize-recover=all -g
-oracle clang+ubsan+asan: clang -std=c11 -Wall -Wextra -Werror -O0 -fsanitize=undefined,address -fno-sanitize-recover=all -g
+oracle gcc+ubsan+asan: gcc -std=c11 -Wall -Wextra -Werror -O0 -fsanitize=undefined,address,pointer-compare,pointer-subtract -fno-sanitize-recover=all -g
+oracle clang+ubsan+asan: clang -std=c11 -Wall -Wextra -Werror -O0 -fsanitize=undefined,address,pointer-compare,pointer-subtract -fno-sanitize-recover=all -g
 oracle clang+msan: clang -std=c11 -Wall -Wextra -Werror -O0 -fsanitize=memory -fno-sanitize-recover=all -g
+oracle sanitizer runs: UBSAN_OPTIONS=report_error_type=1:print_summary=1 ASAN_OPTIONS=detect_invalid_pointer_pairs=2
 
 exact apt package versions on the machine the above was recorded on (for the
 Dockerfile and the `pinned-toolchain-gates` CI job): gcc-15=15.2.0-16ubuntu1,

@@ -122,7 +122,7 @@ def step? (c : Config) : Option Next :=
       | .scope ids k' =>
           some (.cont { c with cont := .seq [] k', mem := freeAll c.mem ids })
       | .loop cond body k' l =>
-          match evalDet c.mem c.env cond with
+          match evalCond c.mem c.env cond with
           | .error t => some (.halt (.trapped t))
           | .ok v    =>
               if isZero v then
@@ -246,7 +246,7 @@ def step? (c : Config) : Option Next :=
             | .assign _ _ _ | .incdec _ _ _ | .ternary _ _ _ | .comma _ _ | .cast _ _ | .enumConst _
             | .addrOf _ | .deref _ => none
       | .ite cond thn els =>
-          match evalDet c.mem c.env cond with
+          match evalCond c.mem c.env cond with
           | .error t => some (.halt (.trapped t))
           | .ok v    =>
               if isZero v then
@@ -291,7 +291,7 @@ def step? (c : Config) : Option Next :=
                             curLoc := fr.callerLoc
                             mem    := freeAll c.mem (scopes false k) })
       | .whl cond body =>
-          match evalDet c.mem c.env cond with
+          match evalCond c.mem c.env cond with
           | .error t => some (.halt (.trapped t))
           | .ok v    =>
               if isZero v then
@@ -343,16 +343,16 @@ inductive Step : Config → Next → Prop
       Step c (.cont { c with cont := .seq [] k, mem := freeAll c.mem ids })
   | loopRetestTrap {c cond body k' l t} :
       c.cont = .seq [] (.loop cond body k' l) →
-      evalDet c.mem c.env cond = .error t →
+      evalCond c.mem c.env cond = .error t →
       Step c (.halt (.trapped t))
   | loopRetestExit {c cond body k' l v} :
       c.cont = .seq [] (.loop cond body k' l) →
-      evalDet c.mem c.env cond = .ok v →
+      evalCond c.mem c.env cond = .ok v →
       isZero v = true →
       Step c (.cont { c with cont := k' })
   | loopRetestLoop {c cond body k' l v} :
       c.cont = .seq [] (.loop cond body k' l) →
-      evalDet c.mem c.env cond = .ok v →
+      evalCond c.mem c.env cond = .ok v →
       isZero v = false →
       Step c (.cont { c with cont := .seq body (.loop cond body k' l) })
   | codeLoc {c l s rest k} :
@@ -492,16 +492,16 @@ inductive Step : Config → Next → Prop
                    callerLoc := c.curLoc } :: c.calls })
   | iteTrap {c cond thn els rest k t} :
       c.cont = .seq (.ite cond thn els :: rest) k →
-      evalDet c.mem c.env cond = .error t →
+      evalCond c.mem c.env cond = .error t →
       Step c (.halt (.trapped t))
   | iteFalse {c cond thn els rest k v} :
       c.cont = .seq (.ite cond thn els :: rest) k →
-      evalDet c.mem c.env cond = .ok v →
+      evalCond c.mem c.env cond = .ok v →
       isZero v = true →
       Step c (.cont { c with cont := .seq (els.getD []) (.seq rest k) })
   | iteTrue {c cond thn els rest k v} :
       c.cont = .seq (.ite cond thn els :: rest) k →
-      evalDet c.mem c.env cond = .ok v →
+      evalCond c.mem c.env cond = .ok v →
       isZero v = false →
       Step c (.cont { c with cont := .seq thn (.seq rest k) })
   | retNone {c rest k} :
@@ -552,16 +552,16 @@ inductive Step : Config → Next → Prop
         mem    := freeAll c.mem (scopes false k) })
   | whlEnterTrap {c cond body rest k t} :
       c.cont = .seq (.whl cond body :: rest) k →
-      evalDet c.mem c.env cond = .error t →
+      evalCond c.mem c.env cond = .error t →
       Step c (.halt (.trapped t))
   | whlEnterSkip {c cond body rest k v} :
       c.cont = .seq (.whl cond body :: rest) k →
-      evalDet c.mem c.env cond = .ok v →
+      evalCond c.mem c.env cond = .ok v →
       isZero v = true →
       Step c (.cont { c with cont := .seq rest k })
   | whlEnterLoop {c cond body rest k v} :
       c.cont = .seq (.whl cond body :: rest) k →
-      evalDet c.mem c.env cond = .ok v →
+      evalCond c.mem c.env cond = .ok v →
       isZero v = false →
       Step c (.cont { c with cont := .seq body (.loop cond body (.seq rest k) c.curLoc) })
   | brkUnwind {c rest k k'} :

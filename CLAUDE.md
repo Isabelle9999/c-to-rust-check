@@ -39,7 +39,7 @@ python frontend/c_to_json.py <file.c>               # parse one file to JSON
 bash oracle/run_native.sh gcc "" <bench_dir>        # plain-gcc run for one benchmark
 bash oracle/run_native.sh clang "" <bench_dir>      # plain-clang run
 bash oracle/run_native.sh gcc \
-  "-fsanitize=undefined,address -fno-sanitize-recover=all -g" <bench_dir>  # gcc+ubsan+asan
+  "-fsanitize=undefined,address,pointer-compare,pointer-subtract -fno-sanitize-recover=all -g" <bench_dir>  # gcc+ubsan+asan
 bash oracle/run_native.sh clang \
   "-fsanitize=memory -fno-sanitize-recover=all -g" <bench_dir>             # clang+msan
 python3 bench/gen_baselines.py                      # regenerate all baselines (five builds)

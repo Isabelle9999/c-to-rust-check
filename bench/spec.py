@@ -263,4 +263,8 @@ PROGRAMS = [
         "rotate_ptrs",
         [{"kind": "scalar", "lo": -1000, "hi": 1000}],
     ),
+    (
+        "partition_ptrs",
+        [{"kind": "scalar", "lo": -1000, "hi": 1000}],
+    ),
 ]

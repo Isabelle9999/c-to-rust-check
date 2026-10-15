@@ -383,12 +383,13 @@ not portable; the Lean column states what this semantics does.
 | Use of an indeterminate value: a memory object's never-written bytes, or a value computed from them (§5.2) | Undefined behavior where it is used | `.trapped .indetUse` where it decides a condition, computes an address, divides, or crosses a call; a copy or an operation on it gives another indeterminate value |
 | Subscript of an array outside its length, also inside the enclosing array (`a[1][7]` in `int a[4][5]`) | Undefined behavior | `.trapped (.indexOOB name idx len)`, against the subscripted array type's own length |
 | Pointer arithmetic leaving its array (start to one past the end), or from a null pointer | Undefined behavior | `.trapped .ptrArithOOB` at the arithmetic, whether or not the result is dereferenced |
-| Pointer arithmetic on a pointer to an object whose lifetime ended | Undefined behavior | `.trapped .deadPtrUse` |
-| Pointer arithmetic leaving a row but staying in its enclosing array (`int *p = a[1]; p[7]` in `int a[4][5]`) | Undefined behavior | Checked against the whole block, so no trap: a pointer does not carry its row's length (D8) |
+| Arithmetic, comparison, subtraction or truth test of a pointer to an object whose lifetime ended | Undefined behavior | `.trapped .deadPtrUse` |
+| Copy of a pointer to an object whose lifetime ended (assignment, argument, returned value) | Undefined behavior (its value is indeterminate, 6.2.4p2) | Copied; no trap (D8) |
+| `<`, `<=`, `>`, `>=` or `-` on two pointers into different objects, or on a null pointer | Undefined behavior | `.trapped .crossObjectPtrOp` |
+| Pointer arithmetic or subtraction leaving a row but staying in its enclosing array (`int *p = a[1]; p[7]`, or `a[1] - a[0]`, in `int a[4][5]`) | Undefined behavior | Checked against the whole block, so no trap: a pointer does not carry its row's length (D8) |
 | Dereference of a null pointer | Undefined behavior | `.trapped .nullDeref` |
 | Dereference of a pointer to an object whose lifetime ended | Undefined behavior | `.trapped .deadDeref` |
 | Store to a `const` object through a pointer that casts `const` away | Undefined behavior | `.trapped .constWrite`; except an object declared directly in a `switch` case's statements, which the switch lowering hoists without `const`: the store happens |
-| Comparison or truth test of a pointer to an object whose lifetime ended | Undefined behavior | Compares its address; no trap |
 | Expression evaluation order | Unspecified | Fixed left-to-right (elaborator makes all side-effecting subexpressions explicit before evaluation) |
 | Right-shift of negative signed integer | Implementation-defined | Arithmetic (sign-extending) shift on every signed type, since `x86_64.arithRShift = true` |
 | Enum's integer type | Implementation-defined | `unsigned int` when no enumerator is negative, else `int` |
@@ -438,7 +439,7 @@ under):
 |---|---|
 | `UnboundVar name` | a `var` (or `call`) name not in `ctx.vars` / `ctx.funcs` |
 | `UnknownEnum name` | an `enumConst` not in `enumConsts`, or an `enum` `CType` whose tag is not in `enumTypes` |
-| `NotScalar ty` | a type that is not an integer where one is required: an arithmetic operand (a pointer only under `+` and `-`, §5.2), an index, an index base other than an array or a pointer, a switch controlling expression (6.8.4.2p1); or an array as an assignment destination (6.5.16p2) |
+| `NotScalar ty` | a type that is not an integer where one is required: an arithmetic operand (a pointer only under `+` and `-`, or `<`, `<=`, `>` and `>=` against a pointer, §5.2), an index, an index base other than an array or a pointer, a switch controlling expression (6.8.4.2p1); or an array as an assignment destination (6.5.16p2) |
 | `NotArithmetic ty` | reserved; not currently produced by any `typeOf` case |
 | `NotLvalue e` | the left-hand side of an `assign` is not a `var`, `index`, or `deref`, or the operand of `&` is not a `var`, `index` or `deref` (§5.2) |
 | `ArityMismatch callee expected got` | a `call`'s argument count doesn't match the callee's parameter count |
@@ -447,7 +448,7 @@ under):
 | `AssignToConst target` | an `assign` or `incdec` whose target (a `var`, `index`, or `deref`) has `const`-qualified type — see §5.2 |
 | `NotPointer ty` | unop `*`'s operand is not a pointer (§5.2) |
 | `NotAssignable want got` | a non-array, non-arithmetic, non-pointer-compatible assignment/initialization/argument/return pairing (§5.2) |
-| `BadOperands op l r` | `==`/`!=`, or `?:`'s arms, between operand types that are neither both arithmetic nor pointer-compatible (§5.2) |
+| `BadOperands op l r` | `==`/`!=`, or `?:`'s arms, between operand types that are neither both arithmetic nor pointer-compatible; or `-`, `<`, `<=`, `>` or `>=` between two pointers whose pointees are not compatible (§5.2) |
 | `DuplicateCase v` | two switch case constants equal after conversion to the switch's own promoted controlling type (6.8.4.2p3) |
 | `DuplicateDefault` | a switch with more than one `default` label (6.8.4.2p3) |
 | `NotConstant e` | a case label or `_Static_assert` condition that is not an integer constant expression, or whose evaluation traps or overflows (6.6p4, p6; §5) |
@@ -468,7 +469,8 @@ type, another pointer, or an array; `const` may sit at any level (`const int *`,
 pointer type.  `&e` and `*e`; `*e` also as the target of `=`, compound
 assignment, and `++`/`--`.  `==`/`!=` between two pointers, or between a
 pointer and a null pointer constant (an integer constant expression whose
-value is 0, §5 — C11 6.3.2.3p3).  A pointer as a condition (`if`,
+value is 0, §5 — C11 6.3.2.3p3); `<`, `<=`, `>`, `>=` and `-` between two
+pointers.  A pointer as a condition (`if`,
 `while`, `for`, `do`, `!`, `&&`, `||`, and the condition of `?:`), and as
 either or both arms of `?:` itself.  Casts that change only the pointee's
 own top-level `const`, that turn a null pointer constant into a pointer, or
@@ -518,8 +520,12 @@ that turn a pointer into `_Bool`.
 - Arithmetic (6.5.6p2, p8): a pointer plus or minus an integer, or an
   integer plus a pointer, has the pointer's type; `p[i]` is `*(p + i)`
   (6.5.2.1p2); `++`, `--`, `+=` and `-=` move a pointer.  An array operand
-  is its first element's address (6.3.2.1p3).  Relational comparison and
-  subtraction of pointers stay unsupported (`NotScalar`).
+  is its first element's address (6.3.2.1p3).
+- Relational comparison and subtraction (6.5.8p2, 6.5.6p3, p9): two
+  pointers whose pointees are `compatible` up to their own top-level
+  `const`; `<`, `<=`, `>` and `>=` give an `int`, and `p - q` a `long`,
+  x86-64's `ptrdiff_t`.  Two other pointers are `BadOperands`; a pointer
+  against an integer, a null pointer constant included, is `NotScalar`.
 
 **Conversions** (`CSemantics/Elab.lean`'s `castIfNeeded`): at the four
 assignability sites above, when the source's type differs from the
@@ -563,13 +569,25 @@ pointer always finds its dead block.
   address by e's pointee type, and `*e = v` stores there; `*e op= v` and
   `(*e)++` elaborate to a load and a store through the same pointer.
   `==`/`!=` compare addresses (6.5.9p6); a pointer used as a condition, or
-  converted to `_Bool`, is compared with null (6.3.1.2).  A cast that
+  converted to `_Bool`, is compared with null (6.3.1.2).  `<`, `<=`, `>`
+  and `>=` compare the addresses of two pointers into one block, and
+  `p - q` gives the number of elements from `q` to `p` (6.5.8p5, 6.5.6p9;
+  ADR `0012-pointer-comparison.md`).  A cast that
   changes only qualifiers keeps address and provenance; a null pointer
   constant cast to a pointer type is the null pointer.
 - **Traps** (D8).  A load or store at the null pointer is `nullDeref`, in
   a freed block `deadDeref`, outside its block `oobDeref` (nothing reaches
   it before pointer arithmetic); a store to a read-only block is
-  `constWrite`.
+  `constWrite`.  `<`, `<=`, `>`, `>=` or `-` on pointers into different
+  blocks, or on a null pointer, is `crossObjectPtrOp`.  A pointer into a
+  freed block may be copied, by assignment, as an argument or as a
+  returned value; any other use is `deadPtrUse`: arithmetic, a
+  comparison, a subtraction, a condition, `!`, `&&`, `||`, a conversion
+  to `_Bool`, also beside an indeterminate operand.  The sanitizer builds
+  report pointers into two objects compared or subtracted, a null pointer
+  against a non-null one, and a dangling pointer against a live one;
+  nothing reports two null pointers, or a dangling pointer's equality or
+  truth test (`tests/oracle/arrays.c`).
 - **Indeterminate values** (D5, ADR `0009-indeterminate-values.md`).  A
   load of never-written bytes gives an indeterminate value
   (`Value.indet ty`), not a trap.  Assignment, initialization and stores
@@ -600,9 +618,7 @@ pointer always finds its dead block.
 - **Out of memory.** An allocation past the largest address, or of an
   object over 16 MiB, ends the run with `.outOfMemory` (§4).
 
-**Not yet supported**: relational comparison and subtraction of pointers,
-and trapping a comparison of a dangling pointer (D8's `crossObjectPtrOp`
-and `deadPtrUse`); array initializers; `sizeof` and `_Alignof`;
+**Not yet supported**: array initializers; `sizeof` and `_Alignof`;
 integer–pointer casts and general pointer-to-pointer casts (D9); `void *`.
 
 ---

@@ -2009,7 +2009,11 @@ private def runLocFixtureK : IO Unit := do
   let traps : List (Nat × Trap) := [
     (1, .indexOOB "a" 3 3), (2, .indexOOB "a" 2 2), (3, .indexOOB "a" (-1) 3), (4, .ptrArithOOB),
     (5, .oobDeref), (6, .oobDeref), (7, .indexOOB "v" 4 3), (8, .indetUse), (9, .deadPtrUse),
-    (10, .deadDeref), (18, .oobDeref)]
+    (10, .deadDeref), (18, .oobDeref), (21, .crossObjectPtrOp), (22, .crossObjectPtrOp),
+    (23, .crossObjectPtrOp), (24, .crossObjectPtrOp), (25, .deadPtrUse), (26, .deadPtrUse),
+    (27, .deadPtrUse), (28, .deadPtrUse), (29, .deadPtrUse), (30, .deadPtrUse), (31, .deadPtrUse),
+    (36, .deadPtrUse), (37, .deadPtrUse), (38, .deadPtrUse), (39, .deadPtrUse), (40, .deadPtrUse),
+    (41, .deadPtrUse)]
   for (k, t) in traps do
     let line := if k == 6 then 9 else 31 + k
     match runProgram vp "f" [.scalar (vi32 k)] 10000 with
@@ -2019,7 +2023,8 @@ private def runLocFixtureK : IO Unit := do
     | .ok r => throw (IO.userError s!"fixture k: f({k}): expected {repr t}, got {repr r}")
     | .error e => throw (IO.userError s!"fixture k: f({k}): init error {repr e}")
   let runs : List (Nat × Int) :=
-    [(11, 6), (12, 20), (13, 4), (14, 8), (15, 30), (16, 12), (17, 2), (19, 2), (20, 9)]
+    [(11, 6), (12, 20), (13, 4), (14, 8), (15, 30), (16, 12), (17, 2), (19, 2), (20, 9),
+     (32, 112), (33, 12), (34, 1), (35, 3)]
   for (k, v) in runs do
     match runProgram vp "f" [.scalar (vi32 k)] 10000 with
     | .ok (.done (.some (.int _ v'))) =>
@@ -2038,7 +2043,7 @@ private def runLocFixtureK : IO Unit := do
   match ← runSrc "int f(int k) { char big[16777217]; big[0] = 1; return big[0] + k; }" [.scalar (vi32 1)] with
   | .outOfMemory _ => pure ()
   | r => throw (IO.userError s!"fixture k: 16 MiB object: expected outOfMemory, got {repr r}")
-  IO.println "fixture k (arrays): 11 traps at their lines, 9 runs to a value, three limits ok"
+  IO.println "fixture k (arrays): 28 traps at their lines, 13 runs to a value, three limits ok"
 
 -- invariance: coreNF, validate outcome, elabCheck acceptance, and run result are
 -- identical for each corpus program and for stripLocs of it
@@ -2469,6 +2474,10 @@ private def runTypeCheckerTests : IO Unit := do
   match typeOf arrCtx [] [] (.binop "+" (.var "arr") (.intlit 1 .dec "")) with
   | .ok (.ptr (.scalar ⟨true, .int_⟩ false) false) => IO.println "typeOf array-plus-int: ok"
   | r => throw (IO.userError s!"typeOf array-plus-int: expected int *, got {repr r}")
+  -- two pointers subtract to a long, x86-64's ptrdiff_t (C11 6.5.6p9)
+  match typeOf arrCtx [] [] (.binop "-" (.var "arr") (.var "arr")) with
+  | .ok (.scalar ⟨true, .long_⟩ false) => IO.println "typeOf pointer-difference: ok"
+  | r => throw (IO.userError s!"typeOf pointer-difference: expected long, got {repr r}")
 
   -- 2. array assigned to scalar (RHS is array)
   match typeOf arrCtx [] [] (.assign "=" (.var "x") (.var "arr")) with
@@ -2960,7 +2969,14 @@ private def oracleCases : List (Bool × String) := [
   (false, "int f(int a[const 3], int n){ a = a + 1; return n; }"),
   (false, "int f(int a[-1], int n){ return n; }"),
   (false, "int f(int a[0], int n){ return n; }"),
-  (false, "int f(int x){ switch (x) { case (1 ? 2 : x): return 1; } return 0; }")]
+  (false, "int f(int x){ switch (x) { case (1 ? 2 : x): return 1; } return 0; }"),
+  (true,  "long f(int *p, const int *q){ return p - q; }"),
+  (true,  "int f(const int *p, int *q){ return (p < q) + (p >= q); }"),
+  (false, "int f(int *p, long *q){ return p < q; }"),
+  (false, "long f(int *p, unsigned *q){ return p - q; }"),
+  (false, "int f(int (*p)[3], int (*q)[4]){ return p <= q; }"),
+  (false, "int f(int *p){ return p > 0; }"),
+  (false, "long f(int *p, int n){ return n - p; }")]
 
 -- our own verdict: frontend-reject or any pipeline error means reject
 private def pipelineAccepts (src : String) (path : String) : IO Bool := do

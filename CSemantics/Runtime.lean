@@ -335,7 +335,8 @@ inductive Trap where
   | invalidBool                               -- a _Bool object's byte is not 0 or 1
   | indetUse                                  -- an indeterminate value used (D5)
   | ptrArithOOB                               -- arithmetic leaves the block (D8)
-  | deadPtrUse                                -- arithmetic on a dangling pointer (D8)
+  | deadPtrUse                                -- a dangling pointer used, not copied (D8)
+  | crossObjectPtrOp                          -- <, <=, >, >= or - across objects (D8)
   deriving Repr, BEq
 
 -- continuation frames

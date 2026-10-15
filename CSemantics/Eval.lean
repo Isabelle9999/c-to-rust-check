@@ -201,6 +201,11 @@ def ptrAdd (mem : Mem) (ty : CType) (p : Ptr) (k : Int) : Except Trap Value := d
   if a < blk.base || a > blk.base + blk.size then throw .ptrArithOOB
   return .ptr ty ⟨a.toNat, p.prov⟩
 
+-- D8: a pointer into a freed block may be copied, nothing else (C11 6.2.4p2)
+def notDead (mem : Mem) : Value → Except Trap Unit
+  | .ptr _ ⟨_, some b⟩ => if mem.blocks[b]?.any (!·.live) then throw .deadPtrUse else pure ()
+  | _                  => pure ()
+
 -- a pointer operand's type, determinate or not
 private def ptrTy? : Value → Option CType
   | .ptr ty _          => some (.ptr ty false)
@@ -261,22 +266,28 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
       | _           => loadVal mem e q
   | .unop op e => do
       let v ← evalExpr mem env e
+      -- !p compares p with 0 (6.5.3.3p5)
+      if op == "!" then notDead mem v
       evalUnop op v
   -- D5: the left operand decides what is evaluated next; the right one
   -- only gives the value
   | .binop "&&" l r => do
       let lv ← evalExpr mem env l
       if let .indet _ := lv then throw .indetUse
+      notDead mem lv
       if isZero lv then return mkVal ⟨true, .int_⟩ 0
       let rv ← evalExpr mem env r
       if let .indet _ := rv then return .indet (.scalar ⟨true, .int_⟩ false)
+      notDead mem rv
       return mkVal ⟨true, .int_⟩ (if isZero rv then 0 else 1)
   | .binop "||" l r => do
       let lv ← evalExpr mem env l
       if let .indet _ := lv then throw .indetUse
+      notDead mem lv
       if !isZero lv then return mkVal ⟨true, .int_⟩ 1
       let rv ← evalExpr mem env r
       if let .indet _ := rv then return .indet (.scalar ⟨true, .int_⟩ false)
+      notDead mem rv
       return mkVal ⟨true, .int_⟩ (if isZero rv then 0 else 1)
   | .binop "<<" l r => do
       let lv ← evalExpr mem env l
@@ -290,23 +301,34 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
       let lv ← evalExpr mem env l
       let rv ← evalExpr mem env r
       match lv, rv with
-      -- C11 6.5.9p6: pointers compare by address
-      | .ptr _ p, .ptr _ q =>
+      -- == and != compare addresses (C11 6.5.9p6); <, <=, >, >= and -
+      -- need both in one object (6.5.8p5, 6.5.6p9, D8), and - counts
+      -- elements, a long (ptrdiff_t)
+      | .ptr ty p, .ptr _ q => do
+          notDead mem lv; notDead mem rv
           if op == "==" then return mkVal ⟨true, .int_⟩ (if p.addr == q.addr then 1 else 0)
-          else if op == "!=" then return mkVal ⟨true, .int_⟩ (if p.addr == q.addr then 0 else 1)
-          else throw (.notCore "ptr-op")
+          if op == "!=" then return mkVal ⟨true, .int_⟩ (if p.addr == q.addr then 0 else 1)
+          if !["-", "<", "<=", ">", ">="].contains op then throw (.notCore "ptr-op")
+          if p.prov.isNone || p.prov != q.prov then throw .crossObjectPtrOp
+          if op == "-" then return mkVal ⟨true, .long_⟩ ((p.addr - q.addr : Int) / typeSize ty)
+          applyBinopSame op ⟨true, .long_⟩ p.addr q.addr
       | .ptr ty p, .int _ k =>
           if op == "+" then ptrAdd mem ty p k
           else if op == "-" then ptrAdd mem ty p (-k)
           else throw (.notCore "ptr-op")
       | .int _ k, .ptr ty p =>
           if op == "+" then ptrAdd mem ty p k else throw (.notCore "ptr-op")
-      | _, _ =>
+      | _, _ => do
+          -- D8 first: a dangling operand traps beside an indeterminate one
+          notDead mem lv; notDead mem rv
           -- D5: with an indeterminate operand, + and - on a pointer give an
-          -- indeterminate pointer, and a comparison an indeterminate int
-          match (ptrTy? lv).orElse (fun _ => ptrTy? rv) with
-          | some ty => return .indet (if op == "+" || op == "-" then ty else .scalar ⟨true, .int_⟩ false)
-          | none    =>
+          -- indeterminate pointer, a comparison an indeterminate int, and
+          -- p - q an indeterminate long
+          match ptrTy? lv, ptrTy? rv with
+          | some _, some _ => return .indet (.scalar ⟨true, if op == "-" then .long_ else .int_⟩ false)
+          | some ty, none | none, some ty =>
+              return .indet (if op == "+" || op == "-" then ty else .scalar ⟨true, .int_⟩ false)
+          | none, none =>
               let (lc, rc) := conv lv rv
               applyBinop op lc rc
   | .cast ty e =>
@@ -325,6 +347,8 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
         | .some it => do
             let v ← evalExpr mem env e
             if let .indet _ := v then return .indet ty
+            -- a pointer to _Bool compares it with 0 (6.3.1.2)
+            notDead mem v
             return convert x86_64 it v
   | .call _ _      => throw (.notCore "call")
   | .assign _ _ _  => throw (.notCore "assign")
@@ -361,3 +385,10 @@ def evalDet (mem : Mem) (env : Env) (e : CExpr) : Except Trap Value := do
   match ← evalExpr mem env e with
   | .indet _ => throw .indetUse
   | v        => return v
+
+-- a condition, compared with 0 (C11 6.8.4.1p2, 6.8.5p4), so not a dangling
+-- pointer (D8)
+def evalCond (mem : Mem) (env : Env) (e : CExpr) : Except Trap Value := do
+  let v ← evalDet mem env e
+  notDead mem v
+  return v

@@ -392,9 +392,17 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
     typeOf ctx enumConsts enumTypes l >>= fun lTy =>
     typeOf ctx enumConsts enumTypes r >>= fun rTy =>
     let (lTy, rTy) := (decay lTy, decay rTy)
+    -- C11 6.5.6p3, p9, 6.5.8p2: two pointers to compatible types, each up
+    -- to its own top-level const, subtract to a ptrdiff_t, long on x86-64,
+    -- or compare to an int
+    match op, lTy, rTy with
+    | "-", .ptr p _, .ptr q _ | "<", .ptr p _, .ptr q _ | "<=", .ptr p _, .ptr q _
+    | ">", .ptr p _, .ptr q _ | ">=", .ptr p _, .ptr q _ =>
+      if compatible enumTypes (stripTopConst p) (stripTopConst q)
+      then .ok (.scalar ⟨true, if op == "-" then .long_ else .int_⟩ false)
+      else .error (.BadOperands op lTy rTy)
     -- C11 6.5.6p2, p3, p8: a pointer plus or minus an integer, or an
     -- integer plus a pointer, is a pointer of the same type
-    match op, lTy, rTy with
     | "+", .ptr p _, _ | "-", .ptr p _, _ => resolveIntType enumTypes rTy *> .ok (.ptr p false)
     | "+", _, .ptr p _ => resolveIntType enumTypes lTy *> .ok (.ptr p false)
     | _, _, _ =>
