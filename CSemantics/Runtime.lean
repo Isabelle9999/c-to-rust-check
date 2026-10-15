@@ -57,6 +57,13 @@ private def rankOrd : Rank → Nat
   | .long_      => 4
   | .longLong_  => 5
 
+-- C11 6.3.1.1 integer promotion: sub-int ranks → signed int. Shared by
+-- Eval.lean's promote (dynamic) and Types.lean (static).
+def promoteType (it : IntType) : IntType :=
+  match it.rank with
+  | .bool_ | .char_ | .plainChar_ | .short_ => ⟨true, .int_⟩
+  | _                                         => it
+
 -- C11 6.3.1.8 usual arithmetic conversions: the common result type of two
 -- already-promoted operand types. Shared by Eval.lean's conv (dynamic) and
 -- Types.lean's convType (static) so the two cannot drift. The "signed type
@@ -92,18 +99,23 @@ structure Ptr where
 
 -- int: v is always in [minVal x86_64 ty, maxVal x86_64 ty]; use mkVal to construct
 -- ptr: the pointee type its loads and stores use
+-- indet: an indeterminate value of type ty (D5), read from never-written
+-- bytes; it is copied and computed with until a use traps
 inductive Value where
   | int (ty : IntType) (v : Int)
   | ptr (pointee : CType) (p : Ptr)
+  | indet (ty : CType)
   deriving Repr, BEq
 
 instance : Inhabited Value := ⟨.int ⟨true, .int_⟩ 0⟩
 
 -- extract the stored integer; a pointer gives its address, so converting
--- one to _Bool compares it with null (6.3.1.2)
+-- one to _Bool compares it with null (6.3.1.2); an indeterminate value has
+-- none, and every caller handles it first
 def Value.toIntVal : Value → Int
   | .int _ v => v
   | .ptr _ p => p.addr
+  | .indet _ => 0
 
 -- wrap v into ty's range using x86_64 widths.
 -- Int.% is Euclidean: r ∈ [0, m).  Nested if lets proofs split on ty.signed first,
@@ -324,7 +336,7 @@ inductive Trap where
   | unrepresentableLiteral (v : Int) (radix : LitRadix) (suffix : String)
   | nullDeref | deadDeref | oobDeref | constWrite
   | invalidBool                               -- a _Bool object's byte is not 0 or 1
-  | indetUse                                  -- read of a memory object's never-written bytes
+  | indetUse                                  -- an indeterminate value used (D5)
   deriving Repr, BEq
 
 -- continuation frames

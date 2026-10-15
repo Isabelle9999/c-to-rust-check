@@ -243,4 +243,8 @@ PROGRAMS = [
         "pointer_ops",
         [{"kind": "scalar", "lo": -1000, "hi": 1000}],
     ),
+    (
+        "stale_read",
+        [{"kind": "scalar", "lo": -1000, "hi": 1000}],
+    ),
 ]

@@ -67,12 +67,6 @@ inductive TypeError where
   | DuplicateDefault
   deriving Repr
 
--- C11 6.3.1.1 integer promotion: sub-int ranks → signed int
-def promoteType (it : IntType) : IntType :=
-  match it.rank with
-  | .bool_ | .char_ | .plainChar_ | .short_ => ⟨true, .int_⟩
-  | _                                         => it
-
 -- Usual arithmetic conversions (C11 6.3.1.8): promote both, then the common
 -- result type from Runtime.lean's usualArithType — shared with Eval.lean's
 -- conv so the static and dynamic results cannot drift.

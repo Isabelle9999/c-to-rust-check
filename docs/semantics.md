@@ -374,7 +374,7 @@ not portable; the Lean column states what this semantics does.
 | Shift count ≥ the promoted left operand's width, or negative | Undefined behavior | `.trapped .shiftOverflow` |
 | Signed `<<` with a negative left operand, or a result that doesn't fit the promoted left operand's type (C11 §6.5.7p4) | Undefined behavior | Same as signed integer overflow above: `a * 2^count` wraps modulo `2^width` for the promoted left operand's own `IntType`; no trap |
 | Read of uninitialized variable | Undefined behavior | `.trapped (.uninitRead name)` |
-| Read of a memory object's never-written bytes (§5.2) | Indeterminate value; undefined behavior where it is used | `.trapped .indetUse`, at the read |
+| Use of an indeterminate value: a memory object's never-written bytes, or a value computed from them (§5.2) | Undefined behavior where it is used | `.trapped .indetUse` where it decides a condition, computes an address, divides, or crosses a call; a copy or an operation on it gives another indeterminate value |
 | Array index out of bounds | Undefined behavior | `.trapped (.indexOOB name idx len)` |
 | Dereference of a null pointer | Undefined behavior | `.trapped .nullDeref` |
 | Dereference of a pointer to an object whose lifetime ended | Undefined behavior | `.trapped .deadDeref` |
@@ -557,16 +557,28 @@ pointer always finds its dead block.
 - **Traps** (D8).  A load or store at the null pointer is `nullDeref`, in
   a freed block `deadDeref`, outside its block `oobDeref` (nothing reaches
   it before pointer arithmetic); a store to a read-only block is
-  `constWrite`.  A load of never-written bytes is `indetUse` at the load
-  (D5's indeterminate values, which travel until used, are not built yet).
+  `constWrite`.
+- **Indeterminate values** (D5, ADR `0009-indeterminate-values.md`).  A
+  load of never-written bytes gives an indeterminate value
+  (`Value.indet ty`), not a trap.  Assignment, initialization and stores
+  copy it, and casts, arithmetic, comparisons and shifts on it give
+  another, of the result's type.  It traps `indetUse` where it is used:
+  as the condition of `if`, `while`, `do`, `for`, `?:` or `switch`, or the
+  left operand of `&&` or `||`; to compute the address of a load or store
+  (`*p`, an array index); as a divisor; and as a call argument or a
+  returned value — the uses clang's memory sanitizer reports
+  (`tests/oracle/indet.c`), though the sanitizer tracks single bits, so
+  it passes a value no indeterminate bit decides, such as `x & 0`, whose
+  use traps here.  A temporary declared and never assigned
+  still traps `uninitRead` when read; one assigned an indeterminate value
+  holds it.
 - **Out of memory.** An allocation past the largest address ends the run
   with `.outOfMemory` (§4).
 
 **Not yet supported**: pointer arithmetic, relational comparison, and
 subtraction; subscripting through a pointer; `&a[i]` and arrays as
 objects; trapping a comparison of a dangling pointer (D8's `deadPtrUse`);
-indeterminate values that travel until used (D5); integer–pointer casts
-and general pointer-to-pointer casts (D9); `void *`.
+integer–pointer casts and general pointer-to-pointer casts (D9); `void *`.
 
 ---
 
@@ -698,10 +710,11 @@ equation lemmas proving that the compiled function unfolds as written are
 themselves proved using `Classical.choice`/`propext`/`Quot.sound` — a proof
 obligation about the *definition*, not a computational step the running
 program performs.  `literalType` is not recursive, but exhibits the same
-axiom set for the same underlying reason: `CSemantics/Types.lean`'s
-`convType`/`promoteType` (also non-recursive, checked the same way) already
-carry a `[propext]` dependency from their own nested pattern matches, which
-is the same elaborator-generated-equation-lemma mechanism at smaller scale.
+axiom set for the same underlying reason: `convType` (`CSemantics/Types.lean`)
+and `promoteType` (`CSemantics/Runtime.lean`), also non-recursive and checked
+the same way, already carry a `[propext]` dependency from their own nested
+pattern matches, which is the same elaborator-generated-equation-lemma
+mechanism at smaller scale.
 None of these axioms appear in the compiled, kernel-reducible code that
 actually executes; they are artifacts of *proving things about* the
 definitions, erased at runtime, and are not a soundness or computability

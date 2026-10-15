@@ -147,6 +147,8 @@ def renderResult (file : String) (r : RunResult) : String :=
   match r with
   | .done (.some (.int _ v)) => toString v
   | .done (.some (.ptr _ p)) => s!"PTR {p.addr}"
+  -- unreachable: returning an indeterminate value traps (D5)
+  | .done (.some (.indet _)) => "INDET"
   | .done .none               => "DONE_VOID"
   | .trapped t loc            =>
     let locPfx := match loc with | .none => "" | .some l => locToString file l ++ ": "

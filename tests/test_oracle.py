@@ -24,6 +24,7 @@ from gen_baselines import (  # noqa: E402
     _classify_input,
     _classify_results,
     _compile_one,
+    _run_binary,
 )
 
 _ORACLE = os.path.join(_HERE, "oracle")
@@ -127,6 +128,26 @@ def test_dangling_ub() -> None:
         assert (
             isinstance(data, str) and check in data.lower()
         ), f"expected a {check} check name, got {data!r}"
+
+
+# ---------------------------------------------------------------------------
+# indet: clang's memory sanitizer reports an indeterminate value where it
+# decides a condition, computes an address, divides, or crosses a call
+# (cases 1-16), and not where it is only copied or computed with (17-24);
+# GoldenTests' fixture j runs the same f through the semantics
+# ---------------------------------------------------------------------------
+
+
+def test_indet_checkpoints() -> None:
+    src = os.path.join(_ORACLE, "indet.c")
+    _, compiler, flags = next(b for b in _BUILDS if b[0] == "clang_msan")
+    with tempfile.TemporaryDirectory() as td:
+        exe = os.path.join(td, "prog_msan")
+        _compile_one(compiler[0], _BASE_FLAGS + flags, src, exe)
+        errs = [_run_binary(exe, str(k))[2] for k in range(1, 25)]
+    for k, err in enumerate(errs, start=1):
+        reported = "use-of-uninitialized-value" in err
+        assert reported == (k <= 16), f"case {k}: reported={reported}"
 
 
 # ---------------------------------------------------------------------------

@@ -52,6 +52,7 @@ _LOCATION_FIXTURES = [
     "for_step_trap",
     "switch_prelabel",
     "ptr_traps",
+    "indet",
 ]
 
 # statement kind strings emitted by the frontend

@@ -329,7 +329,7 @@ private def buildPairTest
       if op == "<<" && a < 0 then continue
       let env : Env := { scalars := Std.HashMap.ofList [("a", .some (mkVal tyA a)), ("b", .some (mkVal tyB b))], arrays := ∅ }
       match evalExpr Mem.empty env (.binop op (.var "a") (.var "b")) with
-      | .error _ | .ok (.ptr _ _) => trapCnt := trapCnt + 1
+      | .error _ | .ok (.ptr _ _) | .ok (.indet _) => trapCnt := trapCnt + 1
       | .ok (.int ty n) =>
           let fmt  := fmtFor ty
           let rty  := if op == "<<" || op == ">>" then sct else ct
@@ -569,6 +569,9 @@ private def runEvalUnitTests : IO Unit := do
   check "0&&(1/0)=0" (.binop "&&" (i32 0) (.binop "/" (i32 1) (i32 0))) (.ok (vi32 0))
   -- short-circuit ||: 1 || (1/0) = 1, no trap
   check "1||(1/0)=1" (.binop "||" (i32 1) (.binop "/" (i32 1) (i32 0))) (.ok (vi32 1))
+  -- an integer with a pointer is not core form, not an indeterminate value
+  check "1+null" (.binop "+" (i32 1) (.cast (.ptr (.scalar ⟨true, .int_⟩ false) false) (i32 0)))
+    (.error (.notCore "ptr-op"))
 
   -- uninitialized read traps
   let envUninit : Env := { scalars := Std.HashMap.ofList [("x", .none)], arrays := ∅ }
@@ -662,7 +665,7 @@ private def runArithDiffTest : IO Unit := do
       | .ok v =>
           let vs := match v with
             | .int _ n => toString n
-            | .ptr _ _ => "ptr"
+            | .ptr _ _ | .indet _ => "ptr"
           expList := expList ++ [vs]
           let al := i32ToLit a
           let bl := i32ToLit b
@@ -723,7 +726,7 @@ private def runDiffI32I64 : IO Unit := do
               if ty == (⟨true, .long_⟩ : IntType) then ("%lld", toString n)
               else if ty == (⟨false, .int_⟩ : IntType) then ("%u", toString n)
               else ("%d", toString n)
-            | .ptr _ _ => ("%d", "ptr")
+            | .ptr _ _ | .indet _ => ("%d", "ptr")
           expList := expList ++ [vs]
           -- shifts (C11 6.5.7p3): a is int32 already (rank ≥ int), so
           -- promotion is a no-op and the result stays int32, regardless of
@@ -783,7 +786,7 @@ private def runDiffI32U32 : IO Unit := do
               if ty == (⟨false, .int_⟩ : IntType) then ("%u", toString n)
               else if ty == (⟨true, .long_⟩ : IntType) then ("%lld", toString n)
               else ("%d", toString n)
-            | .ptr _ _ => ("%d", "ptr")
+            | .ptr _ _ | .indet _ => ("%d", "ptr")
           expList := expList ++ [vs]
           -- shifts (C11 6.5.7p3): a is int32 already (rank ≥ int); the
           -- result stays signed int32, unlike every op above, which converts
@@ -838,7 +841,7 @@ private def runDiffI8 : IO Unit := do
       | .ok v =>
           let vs := match v with
             | .int _ n => toString n
-            | .ptr _ _ => "ptr"
+            | .ptr _ _ | .indet _ => "ptr"
           expList8 := expList8 ++ [vs]
           let expr := match op with
             | "+"  => "(a + b)"
@@ -881,7 +884,7 @@ private def runDiffI8 : IO Unit := do
       | .ok v =>
           let vs := match v with
             | .int _ n => toString n
-            | .ptr _ _ => "ptr"
+            | .ptr _ _ | .indet _ => "ptr"
           expListB := expListB ++ [vs]
           let expr := match op with
             | "+"  => "(int32_t)((uint32_t)(int32_t)(int8_t)a + (uint32_t)b)"
@@ -926,7 +929,7 @@ private def runDiffIntChar : IO Unit := do
       match evalExpr Mem.empty env (.binop op (.var "a") (.var "b")) with
       | .error _ => trapCnt := trapCnt + 1
       | .ok v =>
-          let vs := match v with | .int _ n => toString n | .ptr _ _ => "ptr"
+          let vs := match v with | .int _ n => toString n | .ptr _ _ | .indet _ => "ptr"
           expList := expList ++ [vs]
           let expr := match op with
             | "+"  => "(int32_t)((uint32_t)a + (uint32_t)(int32_t)(int8_t)b)"
@@ -973,7 +976,7 @@ private def runDiffUintUint : IO Unit := do
             | .int ty n =>
               if ty == (⟨false, .int_⟩ : IntType) then ("%u", toString n)
               else ("%d", toString n)
-            | .ptr _ _ => ("%d", "ptr")
+            | .ptr _ _ | .indet _ => ("%d", "ptr")
           expList := expList ++ [vs]
           let expr := match op with
             | "+"  => "(a + b)"
@@ -1024,7 +1027,7 @@ private def runDiffUintInt : IO Unit := do
             | .int ty n =>
               if ty == (⟨false, .int_⟩ : IntType) then ("%u", toString n)
               else ("%d", toString n)
-            | .ptr _ _ => ("%d", "ptr")
+            | .ptr _ _ | .indet _ => ("%d", "ptr")
           expList := expList ++ [vs]
           let expr := match op with
             | "+"  => "(a + (uint32_t)b)"
@@ -1926,7 +1929,7 @@ private def runLocFixtureH : IO Unit := do
 
 -- fixture i: ptr_traps — a dereference traps on null, on an object whose
 -- block or loop iteration or switch ended or whose function returned, a
--- store on a const object through a cast pointer, and a read of
+-- store on a const object through a cast pointer, and a return of
 -- never-written bytes; the same functions run to a value otherwise
 private def runLocFixtureI : IO Unit := do
   let prog ← readLocFixture "ptr_traps"
@@ -1952,6 +1955,31 @@ private def runLocFixtureI : IO Unit := do
     | .ok r => throw (IO.userError s!"fixture i: {fn}({a}): expected done {v}, got {repr r}")
     | .error e => throw (IO.userError s!"fixture i: {fn}({a}): init error {repr e}")
   IO.println "fixture i (ptr_traps): 7 traps at their lines, 4 runs to a value ok"
+
+-- fixture j: indet — an indeterminate value traps where it decides a
+-- condition, computes an address, divides, or crosses a call (cases 1-16),
+-- and is copied and computed with otherwise (17-24); tests/oracle/indet.c
+-- runs the same f under clang's memory sanitizer
+private def runLocFixtureJ : IO Unit := do
+  let prog ← readLocFixture "indet"
+  let vp ← IO.ofExcept (fullPipeline prog |>.mapError (fun e => s!"fixture j: {repr e}"))
+  let run (k : Nat) :=
+    runProgram vp "f" [.array #[vi32 1, vi32 2, vi32 3, vi32 4], .scalar (vi32 4), .scalar (vi32 k)] 1000
+  -- case k is on line 16 + k; case 16 traps at ret_indet's return, line 8
+  for k in List.range' 1 16 do
+    let line := if k == 16 then 8 else 16 + k
+    match run k with
+    | .ok (.trapped .indetUse (.some l)) =>
+      if l.line != line then
+        throw (IO.userError s!"fixture j: f({k}): expected Trap.indetUse at line {line}, got line {l.line}")
+    | .ok r => throw (IO.userError s!"fixture j: f({k}): expected Trap.indetUse, got {repr r}")
+    | .error e => throw (IO.userError s!"fixture j: f({k}): init error {repr e}")
+  for k in List.range' 17 8 do
+    match run k with
+    | .ok (.done (.some (.int _ 4))) => pure ()
+    | .ok r => throw (IO.userError s!"fixture j: f({k}): expected done 4, got {repr r}")
+    | .error e => throw (IO.userError s!"fixture j: f({k}): init error {repr e}")
+  IO.println "fixture j (indet): 16 traps at their lines, 8 runs to a value ok"
 
 -- invariance: coreNF, validate outcome, elabCheck acceptance, and run result are
 -- identical for each corpus program and for stripLocs of it
@@ -2531,7 +2559,7 @@ private def runLitDiffTest : IO Unit := do
               .cast (.scalar ⟨true, .longLong_⟩ false)
                     (.binop ">>" (.intlit v r suf) (.intlit 33 .dec ""))
             match evalExpr Mem.empty emp shiftExpr with
-            | .error _ | .ok (.ptr _ _) => skipCnt := skipCnt + 1
+            | .error _ | .ok (.ptr _ _) | .ok (.indet _) => skipCnt := skipCnt + 1
             | .ok (.int _ n) =>
               let cLineII :=
                 "  { long long _sr = (long long)((" ++ cLit ++ ") >> 33); printf(\"%lld\\n\", _sr); }"
@@ -2541,7 +2569,7 @@ private def runLitDiffTest : IO Unit := do
           let castExpr : CExpr :=
             .cast (.scalar ⟨true, .longLong_⟩ false) (.intlit v r suf)
           match evalExpr Mem.empty emp castExpr with
-          | .error _ | .ok (.ptr _ _) => skipCnt := skipCnt + 1
+          | .error _ | .ok (.ptr _ _) | .ok (.indet _) => skipCnt := skipCnt + 1
           | .ok (.int _ n) =>
             let cLineIII := "  printf(\"%lld\\n\", (long long)(" ++ cLit ++ "));"
             cLines := cLines ++ [cLineIII]
@@ -3628,6 +3656,7 @@ def main : IO Unit := do
   runLocFixtureG
   runLocFixtureH
   runLocFixtureI
+  runLocFixtureJ
 
   -- ── location invariance: locs don't affect coreNF/validate/run ─
   runLocInvariance
