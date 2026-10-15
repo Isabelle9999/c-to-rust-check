@@ -1,9 +1,43 @@
-import CSemantics.LitType
+import CSemantics.Eval
 
--- Static type context
+-- Static type context; objs: the elaborator's memory objects (address-taken
+-- names, ADR 0002 D3), unused by typeOf
 structure TyCtx where
   vars  : List (String × CType)
   funcs : List (String × CFunc)
+  objs  : List String := []
+
+-- declared (name, type) pairs anywhere in a statement; flow-insensitive, no
+-- ordering check. Seeds a function's TyCtx.vars (Elab.lean's elaborator,
+-- Validate.lean's checkConversions); Validate.lean's declaredNames (names
+-- only, for its scope check) is defined from this.
+def declaredTypes : CStmt → List (String × CType)
+  | .decl n ty _ | .obj n ty _ => [(n, ty)]
+  | .ite _ thn els =>
+      thn.attach.flatMap (fun ⟨s, _⟩ => declaredTypes s) ++
+      (match els with
+       | .none    => []
+       | .some ls => ls.attach.flatMap (fun ⟨s, _⟩ => declaredTypes s))
+  | .whl _ body     => body.attach.flatMap (fun ⟨s, _⟩ => declaredTypes s)
+  | .dowhile _ body => body.attach.flatMap (fun ⟨s, _⟩ => declaredTypes s)
+  | .for_ ini _ _ body =>
+      (match ini with | .none => [] | .some s => declaredTypes s) ++
+      body.attach.flatMap (fun ⟨s, _⟩ => declaredTypes s)
+  | .switch _ cases =>
+      cases.attach.flatMap (fun ⟨c, _⟩ =>
+        match c with
+        | .mk _ body => body.attach.flatMap (fun ⟨s, _⟩ => declaredTypes s))
+  | .block body => body.attach.flatMap (fun ⟨s, _⟩ => declaredTypes s)
+  | .codeLoc _ s => declaredTypes s
+  | _ => []
+termination_by s => sizeOf s
+decreasing_by
+  all_goals first
+    | (have h1 := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›
+       have h2 := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CCase)›
+       simp at h1 h2 ⊢; omega)
+    | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›; simp at h ⊢; omega)
+    | simp_wf; omega
 
 -- Static type errors
 inductive TypeError where
@@ -13,17 +47,29 @@ inductive TypeError where
   | NotArithmetic   (ty : CType)
   | NotLvalue       (e : CExpr)
   | ArityMismatch   (callee : String) (expected got : Nat)
-  | ArgType         (callee : String) (i : Nat)
   | BadCast         (ty : CType)
   | Unrepresentable (v : Int) (radix : LitRadix) (suffix : String)
-  | AssignToConst   (name : String)
+  -- C11 6.5.16p2, 6.5.2.4p1, 6.5.3.1p1: modifiable-lvalue violation; target is
+  -- the whole lvalue expression (a var, an index, or a deref), not just a name
+  | AssignToConst   (target : CExpr)
+  -- C11 6.5.3.2p2: unop * on a non-pointer
+  | NotPointer      (ty : CType)
+  -- C11 6.5.16.1p1 / 6.7.9p11 / 6.5.2.2p7 / 6.8.6.4p3: assignment, initializer,
+  -- argument, or return source type S is not assignable to destination D
+  | NotAssignable   (want got : CType)
+  -- C11 6.5.9p2: == or != between incompatible operand types
+  | BadOperands     (op : String) (l r : CType)
+  -- C11 6.8.4.2p3: two case constants equal after conversion to the switch's
+  -- own promoted controlling type
+  | DuplicateCase   (v : Int)
+  -- C11 6.8.4.2p3: a switch with more than one default label
+  | DuplicateDefault
+  -- C11 6.6: not an integer constant expression, or one whose value is
+  -- out of its type's range (6.6p4), where one is required
+  | NotConstant     (e : CExpr)
+  -- C11 6.7.10p2: a _Static_assert whose constant expression is 0
+  | StaticAssert    (e : CExpr)
   deriving Repr
-
--- C11 6.3.1.1 integer promotion: sub-int ranks → signed int
-def promoteType (it : IntType) : IntType :=
-  match it.rank with
-  | .bool_ | .char_ | .plainChar_ | .short_ => ⟨true, .int_⟩
-  | _                                         => it
 
 -- Usual arithmetic conversions (C11 6.3.1.8): promote both, then the common
 -- result type from Runtime.lean's usualArithType — shared with Eval.lean's
@@ -31,39 +77,281 @@ def promoteType (it : IntType) : IntType :=
 def convType (a b : IntType) : IntType :=
   usualArithType x86_64 (promoteType a) (promoteType b)
 
--- Resolve a CType to its effective scalar IntType (enum → int, C11 6.7.2.2):
--- enumTypes is the program's enum tag names (CProgram.enums, by .name), not
--- enumerator member names — mirrors Validate.lean's checkCType/enumTypes.
-private def resolveIntType (enumTypes : List String) (ty : CType) :
+-- C11 6.7.2.2p4: an enum's integer type is implementation-defined; gcc and
+-- clang on x86-64 choose unsigned int when no enumerator is negative, else int
+def enumIntType (members : List (String × Int)) : IntType :=
+  if members.any (fun m => m.2 < 0) then ⟨true, .int_⟩ else ⟨false, .int_⟩
+
+-- Resolve a CType to its effective scalar IntType (C11 6.7.2.2p4: an enum
+-- resolves to its own integer type, via enumIntType); enumTypes is the
+-- program's enum definitions (CProgram.enums) — mirrors Validate.lean's
+-- checkCType/enumTypes.
+def resolveIntType (enumTypes : List CEnumDef) (ty : CType) :
     Except TypeError IntType :=
   match ty with
   | .scalar it _  => .ok it
-  | .array _      => .error (.NotScalar ty)
-  | .enum n       =>
-    if enumTypes.contains n then .ok ⟨true, .int_⟩
-    else .error (.UnknownEnum n)
+  | .array _ _    => .error (.NotScalar ty)
+  | .ptr _ _      => .error (.NotScalar ty)
+  | .enum n _     =>
+    match enumTypes.find? (fun e => e.name == n) with
+    | .some def_ => .ok (enumIntType def_.members)
+    | .none      => .error (.UnknownEnum n)
 
--- Check call argument types against parameter types; ArgType on mismatch
-private def checkCallArgs (name : String) (params : List Param)
-    (argTys : List CType) (i : Nat) : Except TypeError Unit :=
-  match params, argTys with
-  | [], [] => .ok ()
-  | p :: ps, t :: ts =>
-    (match p.ty, t with
-     | .array _, .scalar _ _ | .scalar _ _, .array _ => .error (.ArgType name i)
-     | .array pElem, .array aElem =>
-       if pElem == aElem then .ok () else .error (.ArgType name i)
-     | _, _ => .ok ()) *>
-    checkCallArgs name ps ts (i + 1)
-  | _, _ => .ok ()
+-- C11 6.6p6: an integer constant expression's operands are integer,
+-- character and enumeration constants, and casts to integer types; its
+-- type by typeOf's rules, or none if e is not one, found without evaluating
+-- e (6.5.15p4: the arm of ?: not chosen is not evaluated)
+private def iceType (enums : List CEnumDef) : CExpr → Option IntType
+  | .intlit v r s  => literalType x86_64 r s v
+  | .enumConst n   =>
+      if enums.any (fun d => d.members.any (·.1 == n)) then some ⟨true, .int_⟩ else none
+  | .unop op e     => do
+      let it ← iceType enums e
+      return if op == "!" then ⟨true, .int_⟩ else promoteType it
+  | .binop op l r  => do
+      let (li, ri) := (← iceType enums l, ← iceType enums r)
+      return if op == "<<" || op == ">>" then promoteType li
+        else if ["<", "<=", ">", ">=", "==", "!=", "&&", "||"].contains op then ⟨true, .int_⟩
+        else convType li ri
+  | .ternary c t f => do
+      let _ ← iceType enums c
+      return convType (← iceType enums t) (← iceType enums f)
+  | .cast ty e     => do
+      let _ ← iceType enums e
+      (resolveIntType enums ty).toOption
+  | _              => none
+
+private def ev (e : CExpr) : Except Trap Value :=
+  evalExpr Mem.empty { scalars := ∅ } e
+
+-- 6.6p4: a signed +, -, *, << or unary - whose exact result is outside its
+-- type, which evalExpr wraps as it does at run time
+private def overflows : CExpr → Bool
+  | .binop op l r =>
+      overflows l ||
+      -- 6.5.13p4, 6.5.14p4: a right operand not evaluated does not overflow
+      ((match op, ev l with
+        | "&&", .ok v => !isZero v
+        | "||", .ok v => isZero v
+        | _, _        => true) && overflows r) ||
+      match ev (.binop op l r), ev l, ev r with
+      | .ok (.int ty _), .ok (.int _ a), .ok (.int _ b) =>
+        let out (v : Int) := v < ty.minVal x86_64 || v > ty.maxVal x86_64
+        ty.signed && match op with
+          | "+"  => out (a + b)
+          | "-"  => out (a - b)
+          | "*"  => out (a * b)
+          | "<<" => a < 0 || out (a * 2 ^ b.toNat)
+          | _    => false
+      | _, _, _ => false
+  | .unop op e =>
+      overflows e ||
+      match op, ev (.unop op e), ev e with
+      | "-", .ok (.int ty _), .ok (.int _ a) => ty.signed && -a > ty.maxVal x86_64
+      | _, _, _ => false
+  | .cast _ e => overflows e
+  | _ => false
+
+-- e with each enumeration constant replaced by its value (an int,
+-- 6.7.2.2p3) and each ?: by its chosen arm cast to the ?:'s type (6.5.15p5),
+-- which evalExpr leaves to the elaborator; a condition that traps or
+-- overflows is kept, so the ?: fails only if it is evaluated
+private def foldICE (enums : List CEnumDef) : CExpr → Option CExpr
+  | .enumConst n => do
+      let v ← (enums.flatMap (·.members)).lookup n
+      return .intlit v .dec ""
+  | .unop op e => return .unop op (← foldICE enums e)
+  | .binop op l r => return .binop op (← foldICE enums l) (← foldICE enums r)
+  | .ternary c t f => do
+      let ty ← iceType enums (.ternary c t f)
+      let (c, t, f) := (← foldICE enums c, ← foldICE enums t, ← foldICE enums f)
+      let arm := match ev c with
+        | .ok cv   => if overflows c then c else if isZero cv then f else t
+        | .error _ => c
+      return .cast (.scalar ty false) arm
+  | .cast (.enum n c) e => do
+      let it ← (resolveIntType enums (.enum n c)).toOption
+      return .cast (.scalar it c) (← foldICE enums e)
+  | .cast ty e => return .cast ty (← foldICE enums e)
+  | e => return e
+
+-- C11 6.6: the value of an integer constant expression, evaluated by
+-- evalExpr (6.6p11: by the rules for any expression); none if e is not one,
+-- or its evaluation traps or overflows (6.6p4)
+def constValue (enums : List CEnumDef) (e : CExpr) : Option Int := do
+  let _ ← iceType enums e
+  let e ← foldICE enums e
+  if overflows e then none
+  match ev e with
+  | .ok (.int _ v) => some v
+  | _              => none
+
+-- C11 6.3.2.3p3: an integer constant expression whose value is 0
+def isNullPtrConst (enums : List CEnumDef) (e : CExpr) : Bool :=
+  constValue enums e == some 0
+
+-- a type's own top-level const (the scalar's, or the pointer's own; an
+-- array's qualifiers are its elements', C11 6.7.3p9)
+def topConst : CType → Bool
+  | .scalar _ c => c
+  | .enum _ c   => c
+  | .ptr _ c    => c
+  | .array e _  => topConst e
+
+-- drop only a type's own top-level const; nested consts (a pointer's pointee)
+-- are untouched, since 6.5.16.1p1 pointer compatibility compares pointees
+-- with only their own top-level const removed, matching exactly any deeper
+def stripTopConst : CType → CType
+  | .scalar it _ => .scalar it false
+  | .enum n _    => .enum n false
+  | .ptr p _     => .ptr p false
+  | other        => other
+
+-- C11 6.3.2.1p3: an array used as a value is a pointer to its first element
+def decay : CType → CType
+  | .array e _ => .ptr e false
+  | ty         => ty
+
+-- C11 6.2.7p1 (compatible types), 6.7.3p10 (qualified types), 6.7.6.1p2
+-- (pointer types): used to compare two pointees. Two pointers are compatible
+-- when their own consts match and their pointees are compatible; an enum is
+-- compatible with its own integer type (6.7.2.2p4), either order, but never
+-- with another enum; anything else must be equal.
+def compatible (enumTypes : List CEnumDef) : CType → CType → Bool
+  | .ptr p1 c1, .ptr p2 c2 => c1 == c2 && compatible enumTypes p1 p2
+  | .enum n c, .scalar it d | .scalar it d, .enum n c =>
+    c == d && (resolveIntType enumTypes (.enum n c)).toOption == some it
+  | a, b => a == b
+
+-- C11 6.5.16.1p1 (assignment) / 6.7.9p11 (init) / 6.5.2.2p7 (arg) / 6.8.6.4p3
+-- (return): is source expression sExpr of type sTy assignable to destination
+-- type d? Both arithmetic; or d a pointer and sExpr a null pointer constant;
+-- or both pointers whose pointees, each with only its own top-level const
+-- removed, are compatible, and d's pointee is const if sTy's is. An array
+-- source is its first element's address; an array destination reports
+-- NotScalar, as it is not assignable (6.5.16p2); everything else that isn't
+-- one of the above is NotAssignable.
+def checkAssignable (enumTypes : List CEnumDef) (d : CType) (sExpr : CExpr) (sTy : CType) :
+    Except TypeError Unit :=
+  match d, decay sTy with
+  | .array _ _, _ => .error (.NotScalar d)
+  | .ptr dPointee _, _ =>
+    if isNullPtrConst enumTypes sExpr then .ok ()
+    else match decay sTy with
+      | .ptr sPointee _ =>
+        if compatible enumTypes (stripTopConst dPointee) (stripTopConst sPointee) &&
+           (!topConst sPointee || topConst dPointee)
+        then .ok ()
+        else .error (.NotAssignable d sTy)
+      | _ => .error (.NotAssignable d sTy)
+  -- C11 6.3.1.2, 6.5.16.1p1 last bullet: a _Bool destination accepts a
+  -- pointer source (compared with null, not reduced bit-for-bit)
+  | .scalar ⟨_, .bool_⟩ _, .ptr _ _ => .ok ()
+  | _, .ptr _ _ => .error (.NotAssignable d sTy)
+  | _, _ => resolveIntType enumTypes d *> resolveIntType enumTypes sTy *> .ok ()
+
+-- C11 6.5.16p2, 6.5.2.4p1, 6.5.3.1p1: modifiable lvalue; ty is the lvalue's
+-- own static type (var, index, or deref — its topConst already reflects
+-- "through a pointer to const" when tgt is a deref)
+def checkModifiable (ty : CType) (tgt : CExpr) : Except TypeError Unit :=
+  if topConst ty then .error (.AssignToConst tgt) else .ok ()
+
+-- C11 6.5.3.3p1 (!), 6.5.13p2 (&&), 6.5.14p2 (||), condition of if/while/
+-- for/do/?: — a pointer operand is accepted alongside arithmetic ones
+def checkTruthy (enumTypes : List CEnumDef) (ty : CType) : Except TypeError Unit :=
+  match decay ty with
+  | .ptr _ _ => .ok ()
+  | _        => resolveIntType enumTypes ty *> .ok ()
+
+-- C11 6.5.9p2: == / != operand compatibility — both arithmetic; or both
+-- pointers whose pointees are compatible up to their own top-level const
+-- (symmetric, no direction); or a pointer and a null pointer constant
+private def checkEqOperands (enumTypes : List CEnumDef) (op : String)
+    (l : CExpr) (lTy : CType) (r : CExpr) (rTy : CType) : Except TypeError Unit :=
+  match resolveIntType enumTypes lTy, resolveIntType enumTypes rTy with
+  | .ok _, .ok _ => .ok ()
+  | _, _ =>
+    match lTy, rTy with
+    | .ptr lp _, .ptr rp _ =>
+      if compatible enumTypes (stripTopConst lp) (stripTopConst rp) then .ok () else .error (.BadOperands op lTy rTy)
+    | .ptr _ _, _ =>
+      if isNullPtrConst enumTypes r then .ok () else .error (.BadOperands op lTy rTy)
+    | _, .ptr _ _ =>
+      if isNullPtrConst enumTypes l then .ok () else .error (.BadOperands op lTy rTy)
+    | _, _ => .error (.BadOperands op lTy rTy)
+
+-- C11 6.5.15p3, p6: ?: with a pointer arm — both pointers whose pointees are
+-- compatible up to their own top-level const (the result's pointee is const if
+-- either arm's is); or a pointer and a null pointer constant, either order
+-- (the pointer arm's own const dropped); anything else is BadOperands
+private def checkTernaryPtrs (enumTypes : List CEnumDef) (tTy fTy : CType) (t f : CExpr) : Except TypeError CType :=
+  match tTy, fTy with
+  | .ptr tp _, .ptr fp _ =>
+    if compatible enumTypes (stripTopConst tp) (stripTopConst fp)
+    then .ok (.ptr (if topConst tp then tp else fp) false)
+    else .error (.BadOperands "?:" tTy fTy)
+  | .ptr _ _, _ =>
+    if isNullPtrConst enumTypes f then .ok (stripTopConst tTy) else .error (.BadOperands "?:" tTy fTy)
+  | _, .ptr _ _ =>
+    if isNullPtrConst enumTypes t then .ok (stripTopConst fTy) else .error (.BadOperands "?:" tTy fTy)
+  | _, _ => .error (.BadOperands "?:" tTy fTy)
+
+-- C11 6.8.4.2p1, p3: the controlling expression must be of integer type
+-- (NotScalar otherwise); every case label is an integer constant
+-- expression (NotConstant otherwise) whose value converts to that type's
+-- own promotion (6.8.4.2p5, as the lowering's own cast does) before
+-- comparison, and no two may convert to the same value; at most one
+-- default label is allowed
+def checkSwitchLabels (enumTypes : List CEnumDef) (ty : CType) (cases : List CCase) :
+    Except TypeError Unit := do
+  let it ← resolveIntType enumTypes ty
+  let pty := promoteType it
+  let vals ← (cases.flatMap (fun c => match c with
+    | .mk (.explicit vs) _ => vs
+    | .mk .dflt _          => [])).mapM (fun e => match constValue enumTypes e with
+      | some v => .ok (mkVal pty v).toIntVal
+      | none   => .error (.NotConstant e))
+  match vals.find? (fun v => (vals.filter (· == v)).length > 1) with
+  | .some dup => .error (.DuplicateCase dup)
+  | .none =>
+    let dflts := cases.filter (fun c => match c with | .mk .dflt _ => true | _ => false)
+    if dflts.length > 1 then .error .DuplicateDefault else .ok ()
+
+-- shared assignment check, for both expression-position (CExpr.assign) and
+-- statement-position (CStmt.assign) assignment, given each side's already-
+-- computed type: C11 6.5.16.1 ("=") / 6.5.16.2p1 (compound, checked as its
+-- binary operator would be) plus the modifiable-lvalue rule (6.5.16p2)
+def checkAssignStmt (enumTypes : List CEnumDef) (op : String)
+    (lhs : CExpr) (lTy : CType) (rhs : CExpr) (rTy : CType) : Except TypeError Unit := do
+  (match lhs with
+   | .var _ | .index _ _ | .deref _ => .ok ()
+   | e => .error (.NotLvalue e))
+  (if op == "=" then checkAssignable enumTypes lTy rhs rTy
+   -- C11 6.5.16.2p1: p += n and p -= n move a pointer
+   else match lTy with
+     | .ptr _ _ =>
+       if op == "+=" || op == "-=" then resolveIntType enumTypes rTy *> .ok ()
+       else .error (.NotScalar lTy)
+     | _ => resolveIntType enumTypes lTy *> resolveIntType enumTypes rTy *> .ok ())
+  checkModifiable lTy lhs
+
+-- Check call argument types against parameter types (C11 6.5.2.2p2), each
+-- as an assignment to its parameter (checkAssignable)
+private def checkCallArgs (enumTypes : List CEnumDef) (params : List Param)
+    (args : List CExpr) (argTys : List CType) : Except TypeError Unit :=
+  match params, args, argTys with
+  | [], [], [] => .ok ()
+  | p :: ps, a :: as', t :: ts =>
+    checkAssignable enumTypes p.ty a t *> checkCallArgs enumTypes ps as' ts
+  | _, _, _ => .ok ()
 
 -- Static type of an expression; does NOT require core-normal form.
 -- enumConsts: enumerator member names (for .enumConst lookup).
--- enumTypes: enum tag names (for resolving .enum CType to an IntType).
--- Both are flattened once from CProgram.enums by the caller, same split as
--- Validate.lean's validate (enumConsts/enumTypes there).
+-- enumTypes: enum definitions (for resolving .enum CType to an IntType).
+-- enumConsts is flattened once from CProgram.enums by the caller, same split
+-- as Validate.lean's validate (enumConsts/enumTypes there).
 -- termination: call args handled via List.attach membership proof.
-def typeOf (ctx : TyCtx) (enumConsts enumTypes : List String) :
+def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) :
     CExpr → Except TypeError CType
   | .intlit v r s =>
     match literalType x86_64 r s v with
@@ -77,65 +365,107 @@ def typeOf (ctx : TyCtx) (enumConsts enumTypes : List String) :
     if enumConsts.contains n then .ok (.scalar ⟨true, .int_⟩ false)
     else .error (.UnboundVar n)
   | .cast ty e =>
-    -- cast to a scalar type is always valid if operand is scalar
+    typeOf ctx enumConsts enumTypes e >>= fun srcTy =>
+    let srcTy := decay srcTy
     match ty with
-    | .scalar _ _ | .enum _ =>
-      typeOf ctx enumConsts enumTypes e >>= fun srcTy =>
-        resolveIntType enumTypes srcTy *> .ok ty
-    | .array _ => .error (.BadCast ty)
-  | .binop _ l r =>
+    | .ptr destPointee _ =>
+      -- C11 6.5.4 / ADR 0002 D2, D9: only a qualifier-only pointer cast, or
+      -- a null pointer constant becoming a pointer
+      if isNullPtrConst enumTypes e then .ok ty
+      else match srcTy with
+        | .ptr srcPointee _ =>
+          if compatible enumTypes (stripTopConst destPointee) (stripTopConst srcPointee) then .ok ty
+          else .error (.BadCast ty)
+        | _ => .error (.BadCast ty)
+    | .array _ _ => .error (.BadCast ty)
+    | .scalar _ _ | .enum _ _ =>
+      match srcTy with
+      | .ptr _ _ =>
+        -- C11 6.3.1.2, 6.5.4: a pointer may be cast to _Bool (compared with
+        -- null, nothing exposed); every other pointer-to-integer cast is
+        -- BadCast
+        match ty with
+        | .scalar ⟨_, .bool_⟩ _ => .ok ty
+        | _                     => .error (.BadCast ty)
+      | _ => resolveIntType enumTypes srcTy *> .ok ty
+  | .binop op l r =>
     typeOf ctx enumConsts enumTypes l >>= fun lTy =>
     typeOf ctx enumConsts enumTypes r >>= fun rTy =>
+    let (lTy, rTy) := (decay lTy, decay rTy)
+    -- C11 6.5.6p3, p9, 6.5.8p2: two pointers to compatible types, each up
+    -- to its own top-level const, subtract to a ptrdiff_t, long on x86-64,
+    -- or compare to an int
+    match op, lTy, rTy with
+    | "-", .ptr p _, .ptr q _ | "<", .ptr p _, .ptr q _ | "<=", .ptr p _, .ptr q _
+    | ">", .ptr p _, .ptr q _ | ">=", .ptr p _, .ptr q _ =>
+      if compatible enumTypes (stripTopConst p) (stripTopConst q)
+      then .ok (.scalar ⟨true, if op == "-" then .long_ else .int_⟩ false)
+      else .error (.BadOperands op lTy rTy)
+    -- C11 6.5.6p2, p3, p8: a pointer plus or minus an integer, or an
+    -- integer plus a pointer, is a pointer of the same type
+    | "+", .ptr p _, _ | "-", .ptr p _, _ => resolveIntType enumTypes rTy *> .ok (.ptr p false)
+    | "+", _, .ptr p _ => resolveIntType enumTypes lTy *> .ok (.ptr p false)
+    | _, _, _ =>
+    if op == "==" || op == "!=" then
+      checkEqOperands enumTypes op l lTy r rTy *> .ok (.scalar ⟨true, .int_⟩ false)
+    else if op == "&&" || op == "||" then
+      checkTruthy enumTypes lTy *> checkTruthy enumTypes rTy *> .ok (.scalar ⟨true, .int_⟩ false)
+    else
     resolveIntType enumTypes lTy >>= fun li =>
     resolveIntType enumTypes rTy >>= fun ri =>
-    .ok (.scalar (convType li ri) false)
-  | .unop _ e =>
+    -- C11 6.5.7p3: shifts promote each operand separately; the result has
+    -- the promoted left operand's type, not conv's common type.
+    -- C11 6.5.8p6/6.5.9p3: relational and equality always yield plain int,
+    -- regardless of their operands' common type.
+    .ok (.scalar
+      (if op == "<<" || op == ">>" then promoteType li
+       else if op == "<" || op == "<=" || op == ">" || op == ">=" then ⟨true, .int_⟩
+       else convType li ri) false)
+  | .unop op e =>
     typeOf ctx enumConsts enumTypes e >>= fun ty =>
-    resolveIntType enumTypes ty >>= fun it =>
-    .ok (.scalar (promoteType it) false)
+    let ty := decay ty
+    if op == "!" then
+      -- C11 6.5.3.3p1, p5: a pointer operand is accepted; result is plain int
+      checkTruthy enumTypes ty *> .ok (.scalar ⟨true, .int_⟩ false)
+    else
+      resolveIntType enumTypes ty >>= fun it =>
+      .ok (.scalar (promoteType it) false)
   | .index b i =>
+    -- C11 6.5.2.1p1: an array or a pointer, and an integer; the element's
+    -- own type, which is an array again for a multidimensional array
     typeOf ctx enumConsts enumTypes b >>= fun ty =>
+    typeOf ctx enumConsts enumTypes i >>= fun iTy =>
+    resolveIntType enumTypes iTy *>
     match ty with
-    | .array it =>
-      typeOf ctx enumConsts enumTypes i >>= fun iTy =>
-      resolveIntType enumTypes iTy *>
-      .ok (.scalar it false)
-    | _ => .error (.NotScalar ty)
+    | .array e _ | .ptr e _ => .ok e
+    | _                     => .error (.NotScalar ty)
   | .ternary c t f =>
     typeOf ctx enumConsts enumTypes c >>= fun cTy =>
-    resolveIntType enumTypes cTy *>
+    -- C11 6.5.15p2: the condition accepts a pointer
+    checkTruthy enumTypes cTy *>
     typeOf ctx enumConsts enumTypes t >>= fun tTy =>
     typeOf ctx enumConsts enumTypes f >>= fun fTy =>
-    resolveIntType enumTypes tTy >>= fun ti =>
-    resolveIntType enumTypes fTy >>= fun fi =>
-    .ok (.scalar (convType ti fi) false)
-  | .comma _ b => typeOf ctx enumConsts enumTypes b
+    let (tTy, fTy) := (decay tTy, decay fTy)
+    match tTy, fTy with
+    -- C11 6.5.15p3, p6: a pointer arm; otherwise the arithmetic rule
+    | .ptr _ _, _ | _, .ptr _ _ => checkTernaryPtrs enumTypes tTy fTy t f
+    | _, _ =>
+      resolveIntType enumTypes tTy >>= fun ti =>
+      resolveIntType enumTypes fTy >>= fun fi =>
+      .ok (.scalar (convType ti fi) false)
+  | .comma _ b => decay <$> typeOf ctx enumConsts enumTypes b
   | .incdec _ _ tgt =>
     typeOf ctx enumConsts enumTypes tgt >>= fun ty =>
-    resolveIntType enumTypes ty >>= fun it =>
-    (match ty with
-     | .scalar _ true =>
-       match tgt with
-       | .var n => .error (.AssignToConst n)
-       | _      => .ok ()
-     | _ => .ok ()) *>
-    .ok (.scalar it false)
-  | .assign _ lhs rhs =>
-    -- lvalue check: only var and index are assignable
-    (match lhs with
-     | .var _ | .index _ _ => .ok ()
-     | e => .error (.NotLvalue e)) *>
+    checkModifiable ty tgt *>
+    match ty with
+    -- C11 6.5.2.4p2: p++ moves a pointer by one element
+    | .ptr _ _ => .ok (stripTopConst ty)
+    | _        => resolveIntType enumTypes ty >>= fun it => .ok (.scalar it false)
+  | .assign op lhs rhs =>
     typeOf ctx enumConsts enumTypes lhs >>= fun lTy =>
     typeOf ctx enumConsts enumTypes rhs >>= fun rTy =>
-    resolveIntType enumTypes lTy *>
-    resolveIntType enumTypes rTy *>
-    -- const-target check
-    (match lTy with
-     | .scalar _ true =>
-       match lhs with
-       | .var n => .error (.AssignToConst n)
-       | _      => .ok lTy
-     | _ => .ok lTy)
+    checkAssignStmt enumTypes op lhs lTy rhs rTy *>
+    .ok lTy
   | .call name args =>
     match ctx.funcs.find? (fun p => p.1 == name) with
     | .none => .error (.UnboundVar name)
@@ -146,10 +476,29 @@ def typeOf (ctx : TyCtx) (enumConsts enumTypes : List String) :
         (args.attach.mapM (fun ⟨a, _⟩ => typeOf ctx enumConsts enumTypes a) :
             Except TypeError (List CType)) >>=
         fun argTys =>
-        checkCallArgs name cf.params argTys 0 *>
+        checkCallArgs enumTypes cf.params args argTys *>
         .ok cf.ret
+  | .addrOf e =>
+    -- C11 6.5.3.2p1: operand is a variable, an element a[i] or a *e; the
+    -- result is a pointer to the operand's own type, qualifiers kept (an
+    -- array's address points to the whole array, 6.5.3.2p3)
+    (match e with
+     | .var _ | .index _ _ | .deref _ => .ok ()
+     | _                              => .error (.NotLvalue e)) *>
+    typeOf ctx enumConsts enumTypes e >>= fun ty =>
+    .ok (.ptr ty false)
+  | .deref e =>
+    -- C11 6.5.3.2p2: operand must be a pointer; result is the pointee type
+    typeOf ctx enumConsts enumTypes e >>= fun ty =>
+    match decay ty with
+    | .ptr pointee _ => .ok pointee
+    | _              => .error (.NotPointer ty)
+  -- C11 6.5.3.4p1, p2, p5: e is typed, not evaluated, and not decayed; the
+  -- result is a size_t, unsigned long on x86-64
+  | .sizeofExpr e => typeOf ctx enumConsts enumTypes e *> .ok (.scalar ⟨false, .long_⟩ false)
 termination_by e => sizeOf e
 decreasing_by
   all_goals first
     | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CExpr)›; simp at h ⊢; omega)
     | simp_wf; omega
+    | simp_wf

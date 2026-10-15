@@ -162,6 +162,10 @@ PROGRAMS = [
         [{"kind": "scalar", "lo": -2147483648, "hi": 2147483647}],
     ),
     (
+        "enum_underlying",
+        [{"kind": "scalar", "lo": -2147483648, "hi": 2147483647}],
+    ),
+    (
         "enum_weekday_next",
         [{"kind": "scalar", "lo": -5, "hi": 10}],
     ),
@@ -197,5 +201,74 @@ PROGRAMS = [
     (
         "hex_digit_value",
         [{"kind": "scalar", "lo": -20, "hi": 300}],
+    ),
+    (
+        "conv_sites",
+        [{"kind": "scalar", "lo": -5, "hi": 5}],
+    ),
+    (
+        "ternary_switch_conv",
+        [{"kind": "scalar", "lo": -5, "hi": 5}],
+    ),
+    (
+        "operator_types",
+        [{"kind": "scalar", "lo": -5, "hi": 5}],
+    ),
+    (
+        "switch_forms",
+        [{"kind": "scalar", "lo": -3, "hi": 12}],
+    ),
+    (
+        "switch_prelabel",
+        [{"kind": "scalar", "lo": -5, "hi": 10}],
+    ),
+    (
+        "call_into_array",
+        [
+            {
+                "kind": "array",
+                "lo_len": 0,
+                "hi_len": 8,
+                "lo_elem": -100,
+                "hi_elem": 100,
+                "sorted": False,
+            }
+        ],
+    ),
+    (
+        "block_scopes",
+        [{"kind": "scalar", "lo": -1000, "hi": 1000}],
+    ),
+    (
+        "pointer_ops",
+        [{"kind": "scalar", "lo": -1000, "hi": 1000}],
+    ),
+    (
+        "stale_read",
+        [{"kind": "scalar", "lo": -1000, "hi": 1000}],
+    ),
+    (
+        "const_exprs",
+        [{"kind": "scalar", "lo": -3, "hi": 130}],
+    ),
+    (
+        "sieve",
+        [{"kind": "scalar", "lo": -5, "hi": 250}],
+    ),
+    (
+        "matrix_trace",
+        [{"kind": "scalar", "lo": -1000, "hi": 1000}],
+    ),
+    (
+        "rotate_ptrs",
+        [{"kind": "scalar", "lo": -1000, "hi": 1000}],
+    ),
+    (
+        "partition_ptrs",
+        [{"kind": "scalar", "lo": -1000, "hi": 1000}],
+    ),
+    (
+        "sizeof_counts",
+        [{"kind": "scalar", "lo": -1000, "hi": 1000}],
     ),
 ]

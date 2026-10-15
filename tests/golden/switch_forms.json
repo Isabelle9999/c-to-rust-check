@@ -1,0 +1,794 @@
+{
+  "file": "prog.c",
+  "functions": [
+    {
+      "body": [
+        {
+          "init": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 0
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 4
+          },
+          "name": "r",
+          "type": "int"
+        },
+        {
+          "init": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 0
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 5
+          },
+          "name": "i",
+          "type": "int"
+        },
+        {
+          "cases": [
+            {
+              "body": [
+                {
+                  "kind": "assign",
+                  "lhs": {
+                    "kind": "var",
+                    "name": "r"
+                  },
+                  "loc": {
+                    "col": 9,
+                    "line": 8
+                  },
+                  "op": "+=",
+                  "rhs": {
+                    "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
+                    "value": 1
+                  }
+                }
+              ],
+              "vals": [
+                {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 0
+                }
+              ]
+            },
+            {
+              "body": [
+                {
+                  "kind": "assign",
+                  "lhs": {
+                    "kind": "var",
+                    "name": "r"
+                  },
+                  "loc": {
+                    "col": 9,
+                    "line": 11
+                  },
+                  "op": "+=",
+                  "rhs": {
+                    "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
+                    "value": 2
+                  }
+                },
+                {
+                  "kind": "break",
+                  "loc": {
+                    "col": 9,
+                    "line": 12
+                  }
+                }
+              ],
+              "vals": [
+                {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 1
+                }
+              ]
+            },
+            {
+              "body": [],
+              "vals": [
+                {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 2
+                }
+              ]
+            },
+            {
+              "body": [
+                {
+                  "kind": "assign",
+                  "lhs": {
+                    "kind": "var",
+                    "name": "r"
+                  },
+                  "loc": {
+                    "col": 9,
+                    "line": 15
+                  },
+                  "op": "+=",
+                  "rhs": {
+                    "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
+                    "value": 4
+                  }
+                },
+                {
+                  "cond": {
+                    "kind": "binop",
+                    "l": {
+                      "kind": "var",
+                      "name": "x"
+                    },
+                    "op": "==",
+                    "r": {
+                      "kind": "intlit",
+                      "radix": 10,
+                      "suffix": "",
+                      "value": 3
+                    }
+                  },
+                  "kind": "if",
+                  "loc": {
+                    "col": 9,
+                    "line": 16
+                  },
+                  "then": [
+                    {
+                      "kind": "break",
+                      "loc": {
+                        "col": 13,
+                        "line": 17
+                      }
+                    }
+                  ]
+                },
+                {
+                  "kind": "assign",
+                  "lhs": {
+                    "kind": "var",
+                    "name": "r"
+                  },
+                  "loc": {
+                    "col": 9,
+                    "line": 19
+                  },
+                  "op": "+=",
+                  "rhs": {
+                    "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
+                    "value": 8
+                  }
+                }
+              ],
+              "vals": [
+                {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 3
+                }
+              ]
+            },
+            {
+              "body": [
+                {
+                  "kind": "assign",
+                  "lhs": {
+                    "kind": "var",
+                    "name": "r"
+                  },
+                  "loc": {
+                    "col": 9,
+                    "line": 22
+                  },
+                  "op": "+=",
+                  "rhs": {
+                    "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
+                    "value": 16
+                  }
+                }
+              ],
+              "vals": "default"
+            },
+            {
+              "body": [
+                {
+                  "kind": "assign",
+                  "lhs": {
+                    "kind": "var",
+                    "name": "r"
+                  },
+                  "loc": {
+                    "col": 9,
+                    "line": 25
+                  },
+                  "op": "+=",
+                  "rhs": {
+                    "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
+                    "value": 32
+                  }
+                },
+                {
+                  "body": [
+                    {
+                      "kind": "assign",
+                      "lhs": {
+                        "kind": "var",
+                        "name": "i"
+                      },
+                      "loc": {
+                        "col": 13,
+                        "line": 27
+                      },
+                      "op": "+=",
+                      "rhs": {
+                        "kind": "intlit",
+                        "radix": 10,
+                        "suffix": "",
+                        "value": 1
+                      }
+                    },
+                    {
+                      "cond": {
+                        "kind": "binop",
+                        "l": {
+                          "kind": "var",
+                          "name": "i"
+                        },
+                        "op": "==",
+                        "r": {
+                          "kind": "intlit",
+                          "radix": 10,
+                          "suffix": "",
+                          "value": 2
+                        }
+                      },
+                      "kind": "if",
+                      "loc": {
+                        "col": 13,
+                        "line": 28
+                      },
+                      "then": [
+                        {
+                          "kind": "break",
+                          "loc": {
+                            "col": 17,
+                            "line": 29
+                          }
+                        }
+                      ]
+                    }
+                  ],
+                  "cond": {
+                    "kind": "binop",
+                    "l": {
+                      "kind": "var",
+                      "name": "i"
+                    },
+                    "op": "<",
+                    "r": {
+                      "kind": "intlit",
+                      "radix": 10,
+                      "suffix": "",
+                      "value": 3
+                    }
+                  },
+                  "kind": "while",
+                  "loc": {
+                    "col": 9,
+                    "line": 26
+                  }
+                },
+                {
+                  "kind": "assign",
+                  "lhs": {
+                    "kind": "var",
+                    "name": "r"
+                  },
+                  "loc": {
+                    "col": 9,
+                    "line": 32
+                  },
+                  "op": "+=",
+                  "rhs": {
+                    "kind": "binop",
+                    "l": {
+                      "kind": "intlit",
+                      "radix": 10,
+                      "suffix": "",
+                      "value": 64
+                    },
+                    "op": "*",
+                    "r": {
+                      "kind": "var",
+                      "name": "i"
+                    }
+                  }
+                },
+                {
+                  "kind": "break",
+                  "loc": {
+                    "col": 9,
+                    "line": 33
+                  }
+                }
+              ],
+              "vals": [
+                {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 4
+                }
+              ]
+            },
+            {
+              "body": [
+                {
+                  "kind": "assign",
+                  "lhs": {
+                    "kind": "var",
+                    "name": "r"
+                  },
+                  "loc": {
+                    "col": 9,
+                    "line": 35
+                  },
+                  "op": "+=",
+                  "rhs": {
+                    "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
+                    "value": 256
+                  }
+                },
+                {
+                  "init": {
+                    "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
+                    "value": 7
+                  },
+                  "kind": "decl",
+                  "loc": {
+                    "col": 13,
+                    "line": 36
+                  },
+                  "name": "t",
+                  "type": "int"
+                },
+                {
+                  "kind": "assign",
+                  "lhs": {
+                    "kind": "var",
+                    "name": "r"
+                  },
+                  "loc": {
+                    "col": 9,
+                    "line": 37
+                  },
+                  "op": "+=",
+                  "rhs": {
+                    "kind": "var",
+                    "name": "t"
+                  }
+                }
+              ],
+              "vals": [
+                {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 5
+                }
+              ]
+            },
+            {
+              "body": [
+                {
+                  "kind": "assign",
+                  "lhs": {
+                    "kind": "var",
+                    "name": "t"
+                  },
+                  "loc": {
+                    "col": 9,
+                    "line": 40
+                  },
+                  "op": "=",
+                  "rhs": {
+                    "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
+                    "value": 9
+                  }
+                },
+                {
+                  "kind": "assign",
+                  "lhs": {
+                    "kind": "var",
+                    "name": "r"
+                  },
+                  "loc": {
+                    "col": 9,
+                    "line": 41
+                  },
+                  "op": "+=",
+                  "rhs": {
+                    "kind": "binop",
+                    "l": {
+                      "kind": "intlit",
+                      "radix": 10,
+                      "suffix": "",
+                      "value": 512
+                    },
+                    "op": "+",
+                    "r": {
+                      "kind": "var",
+                      "name": "t"
+                    }
+                  }
+                },
+                {
+                  "kind": "break",
+                  "loc": {
+                    "col": 9,
+                    "line": 42
+                  }
+                }
+              ],
+              "vals": [
+                {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 6
+                }
+              ]
+            },
+            {
+              "body": [
+                {
+                  "kind": "return",
+                  "loc": {
+                    "col": 9,
+                    "line": 44
+                  },
+                  "value": {
+                    "kind": "binop",
+                    "l": {
+                      "kind": "intlit",
+                      "radix": 10,
+                      "suffix": "",
+                      "value": 1000
+                    },
+                    "op": "+",
+                    "r": {
+                      "kind": "var",
+                      "name": "r"
+                    }
+                  }
+                }
+              ],
+              "vals": [
+                {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 7
+                }
+              ]
+            },
+            {
+              "body": [
+                {
+                  "cases": [
+                    {
+                      "body": [
+                        {
+                          "kind": "assign",
+                          "lhs": {
+                            "kind": "var",
+                            "name": "r"
+                          },
+                          "loc": {
+                            "col": 13,
+                            "line": 48
+                          },
+                          "op": "+=",
+                          "rhs": {
+                            "kind": "intlit",
+                            "radix": 10,
+                            "suffix": "",
+                            "value": 1024
+                          }
+                        },
+                        {
+                          "kind": "break",
+                          "loc": {
+                            "col": 13,
+                            "line": 49
+                          }
+                        }
+                      ],
+                      "vals": [
+                        {
+                          "kind": "intlit",
+                          "radix": 10,
+                          "suffix": "",
+                          "value": 0
+                        }
+                      ]
+                    }
+                  ],
+                  "kind": "switch",
+                  "loc": {
+                    "col": 9,
+                    "line": 46
+                  },
+                  "scrut": {
+                    "kind": "binop",
+                    "l": {
+                      "kind": "var",
+                      "name": "x"
+                    },
+                    "op": "-",
+                    "r": {
+                      "kind": "intlit",
+                      "radix": 10,
+                      "suffix": "",
+                      "value": 8
+                    }
+                  }
+                },
+                {
+                  "kind": "assign",
+                  "lhs": {
+                    "kind": "var",
+                    "name": "r"
+                  },
+                  "loc": {
+                    "col": 9,
+                    "line": 51
+                  },
+                  "op": "+=",
+                  "rhs": {
+                    "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
+                    "value": 2048
+                  }
+                }
+              ],
+              "vals": [
+                {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 8
+                }
+              ]
+            },
+            {
+              "body": [
+                {
+                  "kind": "assign",
+                  "lhs": {
+                    "kind": "var",
+                    "name": "r"
+                  },
+                  "loc": {
+                    "col": 9,
+                    "line": 54
+                  },
+                  "op": "+=",
+                  "rhs": {
+                    "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
+                    "value": 4096
+                  }
+                }
+              ],
+              "vals": [
+                {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 9
+                }
+              ]
+            }
+          ],
+          "kind": "switch",
+          "loc": {
+            "col": 5,
+            "line": 6
+          },
+          "scrut": {
+            "kind": "var",
+            "name": "x"
+          }
+        },
+        {
+          "cases": [
+            {
+              "body": [
+                {
+                  "kind": "assign",
+                  "lhs": {
+                    "kind": "var",
+                    "name": "r"
+                  },
+                  "loc": {
+                    "col": 9,
+                    "line": 58
+                  },
+                  "op": "+=",
+                  "rhs": {
+                    "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
+                    "value": 8192
+                  }
+                },
+                {
+                  "kind": "break",
+                  "loc": {
+                    "col": 9,
+                    "line": 59
+                  }
+                }
+              ],
+              "vals": [
+                {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 0
+                }
+              ]
+            },
+            {
+              "body": [
+                {
+                  "kind": "assign",
+                  "lhs": {
+                    "kind": "var",
+                    "name": "r"
+                  },
+                  "loc": {
+                    "col": 9,
+                    "line": 61
+                  },
+                  "op": "+=",
+                  "rhs": {
+                    "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
+                    "value": 16384
+                  }
+                },
+                {
+                  "kind": "break",
+                  "loc": {
+                    "col": 9,
+                    "line": 62
+                  }
+                }
+              ],
+              "vals": [
+                {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 1
+                }
+              ]
+            },
+            {
+              "body": [
+                {
+                  "kind": "assign",
+                  "lhs": {
+                    "kind": "var",
+                    "name": "r"
+                  },
+                  "loc": {
+                    "col": 9,
+                    "line": 64
+                  },
+                  "op": "+=",
+                  "rhs": {
+                    "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
+                    "value": 32768
+                  }
+                }
+              ],
+              "vals": [
+                {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 2
+                }
+              ]
+            }
+          ],
+          "kind": "switch",
+          "loc": {
+            "col": 5,
+            "line": 56
+          },
+          "scrut": {
+            "kind": "binop",
+            "l": {
+              "kind": "var",
+              "name": "x"
+            },
+            "op": "%",
+            "r": {
+              "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
+              "value": 4
+            }
+          }
+        },
+        {
+          "kind": "return",
+          "loc": {
+            "col": 5,
+            "line": 66
+          },
+          "value": {
+            "kind": "var",
+            "name": "r"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 3
+      },
+      "name": "switch_forms",
+      "params": [
+        {
+          "name": "x",
+          "type": "int"
+        }
+      ],
+      "ret": "int"
+    }
+  ],
+  "schema_version": 7
+}

@@ -57,6 +57,13 @@ private def rankOrd : Rank → Nat
   | .long_      => 4
   | .longLong_  => 5
 
+-- C11 6.3.1.1 integer promotion: sub-int ranks → signed int. Shared by
+-- Eval.lean's promote (dynamic) and Types.lean (static).
+def promoteType (it : IntType) : IntType :=
+  match it.rank with
+  | .bool_ | .char_ | .plainChar_ | .short_ => ⟨true, .int_⟩
+  | _                                         => it
+
 -- C11 6.3.1.8 usual arithmetic conversions: the common result type of two
 -- already-promoted operand types. Shared by Eval.lean's conv (dynamic) and
 -- Types.lean's convType (static) so the two cannot drift. The "signed type
@@ -81,16 +88,34 @@ def usualArithType (t : Target) (a b : IntType) : IntType :=
       -- neither: both convert to the unsigned version of the signed type
       ⟨false, ts.rank⟩
 
--- v is always in [minVal x86_64 ty, maxVal x86_64 ty]; use mkVal to construct
+-- block identifier: index into Mem.blocks
+abbrev BlockId := Nat
+
+-- pointer value: address and provenance (D2); pointee type comes from the access
+structure Ptr where
+  addr : Nat
+  prov : Option BlockId
+  deriving Repr, BEq, DecidableEq
+
+-- int: v is always in [minVal x86_64 ty, maxVal x86_64 ty]; use mkVal to construct
+-- ptr: the pointee type its loads and stores use
+-- indet: an indeterminate value of type ty (D5), read from never-written
+-- bytes; it is copied and computed with until a use traps
 inductive Value where
   | int (ty : IntType) (v : Int)
+  | ptr (pointee : CType) (p : Ptr)
+  | indet (ty : CType)
   deriving Repr, BEq
 
 instance : Inhabited Value := ⟨.int ⟨true, .int_⟩ 0⟩
 
--- extract the stored integer
+-- extract the stored integer; a pointer gives its address, so converting
+-- one to _Bool compares it with null (6.3.1.2); an indeterminate value has
+-- none, and every caller handles it first
 def Value.toIntVal : Value → Int
   | .int _ v => v
+  | .ptr _ p => p.addr
+  | .indet _ => 0
 
 -- wrap v into ty's range using x86_64 widths.
 -- Int.% is Euclidean: r ∈ [0, m).  Nested if lets proofs split on ty.signed first,
@@ -102,9 +127,17 @@ def mkValFor (t : Target) (ty : IntType) (v : Int) : Value :=
 
 def mkVal (ty : IntType) (v : Int) : Value := mkValFor x86_64 ty v
 
--- C11 6.3.1.3 conversion; out-of-range signed wraps (documented deviation from ISO C)
+-- C11 6.3.1.3 conversion; out-of-range signed wraps (documented deviation from ISO C).
+-- _Bool destination (6.3.1.2): compares the source with zero instead of wrapping
+-- the bit pattern, so convert always ends by passing a {0,1}-or-unchanged source
+-- through mkValFor; this keeps convert_x86_inRange a direct mkVal_inRange instance.
+private def convertSrc (dst : IntType) (v : Value) : Int :=
+  match dst.rank with
+  | .bool_ => if v.toIntVal == 0 then 0 else 1
+  | _      => v.toIntVal
+
 def convert (t : Target) (dst : IntType) (v : Value) : Value :=
-  mkValFor t dst v.toIntVal
+  mkValFor t dst (convertSrc dst v)
 
 -- Reduce the five concrete powers to numerals so omega can handle modular arithmetic.
 -- rfl suffices because Lean's kernel evaluates these definitionally.
@@ -189,7 +222,7 @@ theorem mkVal_unsigned_mod (ty : IntType) (hS : ty.signed = false) (v : Int) :
 theorem convert_x86_inRange (dst : IntType) (v : Value) :
     dst.minVal x86_64 ≤ (convert x86_64 dst v).toIntVal ∧
     (convert x86_64 dst v).toIntVal ≤ dst.maxVal x86_64 :=
-  mkVal_inRange dst v.toIntVal
+  mkVal_inRange dst (convertSrc dst v)
 
 /-- info: 'convert_x86_inRange' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms convert_x86_inRange
@@ -219,12 +252,36 @@ theorem mkVal_id_of_inRange (ty : IntType) (v : Int)
 /-- info: 'mkVal_id_of_inRange' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms mkVal_id_of_inRange
 
+-- convertSrc_stable_inRange: once a value's toIntVal already lies in dst's range,
+-- convertSrc's bool-rank zero-compare picks out the same wrapped value as the
+-- identity branch does on every other rank (the 1-bit type only ever stores
+-- "zero" or "nonzero", and mkValFor's own wraparound reconstructs whichever of
+-- the two dst already represents).  This is what lets convert_idem and
+-- convert_id_of_inRange go through unchanged despite the bool_ special case.
+private theorem convertSrc_stable_inRange (dst : IntType) (x : Value)
+    (hlo : dst.minVal x86_64 ≤ x.toIntVal) (hhi : x.toIntVal ≤ dst.maxVal x86_64) :
+    mkVal dst (convertSrc dst x) = mkVal dst x.toIntVal := by
+  rcases dst with ⟨signed, rank⟩
+  cases rank with
+  | bool_ =>
+      cases signed <;>
+        (simp only [IntType.minVal, IntType.maxVal, IntType.modulus, IntType.width, rankWidth,
+                    if_false_bool, two_pow_1] at hlo hhi
+         simp only [convertSrc]
+         rcases (by omega : x.toIntVal = 0 ∨ x.toIntVal = 1 ∨ x.toIntVal = -1) with h | h | h <;>
+           (rw [h]; rfl))
+  | char_ | plainChar_ | short_ | int_ | long_ | longLong_ =>
+      simp only [convertSrc]
+
 -- convert_idem: convert on x86_64 is idempotent.
--- convert x86_64 dst v = mkVal dst v.toIntVal, so the result is mkVal-wrapped; mkVal_idem
--- says wrapping an already-wrapped value is the identity.
+-- convert x86_64 dst v = mkVal dst (convertSrc dst v); convertSrc_stable_inRange collapses
+-- the re-converted source back to the plain toIntVal, then mkVal_idem finishes as before.
 theorem convert_idem (dst : IntType) (v : Value) :
-    convert x86_64 dst (convert x86_64 dst v) = convert x86_64 dst v :=
-  mkVal_idem dst v.toIntVal
+    convert x86_64 dst (convert x86_64 dst v) = convert x86_64 dst v := by
+  show mkVal dst (convertSrc dst (mkVal dst (convertSrc dst v))) = mkVal dst (convertSrc dst v)
+  rw [convertSrc_stable_inRange dst (mkVal dst (convertSrc dst v))
+        (mkVal_inRange dst (convertSrc dst v)).1 (mkVal_inRange dst (convertSrc dst v)).2]
+  exact mkVal_idem dst (convertSrc dst v)
 
 /-- info: 'convert_idem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms convert_idem
@@ -233,17 +290,34 @@ theorem convert_idem (dst : IntType) (v : Value) :
 -- destination type's range.  x86_64 only for the same reason as mkVal_id_of_inRange.
 theorem convert_id_of_inRange (dst : IntType) (v : Value)
     (hlo : dst.minVal x86_64 ≤ v.toIntVal) (hhi : v.toIntVal ≤ dst.maxVal x86_64) :
-    convert x86_64 dst v = .int dst v.toIntVal :=
-  mkVal_id_of_inRange dst v.toIntVal hlo hhi
+    convert x86_64 dst v = .int dst v.toIntVal := by
+  show mkVal dst (convertSrc dst v) = .int dst v.toIntVal
+  rw [convertSrc_stable_inRange dst v hlo hhi]
+  exact mkVal_id_of_inRange dst v.toIntVal hlo hhi
 
 /-- info: 'convert_id_of_inRange' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms convert_id_of_inRange
 
--- rung-1 state: name-owned arrays, no addresses, no aliasing
+-- convert_bool: C11 6.3.1.2 — converting to the canonical (unsigned) _Bool type
+-- compares the source with zero, rather than reducing its bit pattern modulo 2
+-- (so e.g. 2, 256, and 4294967296 all convert to 1, not 0).
+theorem convert_bool (dst : IntType) (v : Value)
+    (hb : dst.rank = .bool_) (hs : dst.signed = false) :
+    (convert x86_64 dst v).toIntVal = if v.toIntVal = 0 then 0 else 1 := by
+  rcases dst with ⟨signed, rank⟩
+  subst hb; subst hs
+  simp [convert, convertSrc, mkValFor, Value.toIntVal.eq_1, IntType.modulus, IntType.width,
+        rankWidth, two_pow_1]
+  split <;> simp_all
+
+/-- info: 'convert_bool' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms convert_bool
+
 -- scalars: none = declared but not yet assigned (reading traps)
+-- objs: memory objects (arrays and address-taken variables) and their blocks
 structure Env where
   scalars : Std.HashMap String (Option Value)
-  arrays  : Std.HashMap String (Array Value)
+  objs    : Std.HashMap String (CType × BlockId) := ∅
   deriving Repr, BEq
 
 -- structured trap reasons; never strings
@@ -255,9 +329,14 @@ inductive Trap where
   | uninitRead      (name : String)           -- declared but never assigned
   | notCore         (constructor : String)    -- surface-only in evalExpr
   | unknownFunction (name : String)           -- call to undeclared function
-  | badArrayArg     (param : String)          -- array param got non-array-var arg
   | noReturnValue          (fn : String)             -- dest=some but callee returned void
   | unrepresentableLiteral (v : Int) (radix : LitRadix) (suffix : String)
+  | nullDeref | deadDeref | oobDeref | constWrite
+  | invalidBool                               -- a _Bool object's byte is not 0 or 1
+  | indetUse                                  -- an indeterminate value used (D5)
+  | ptrArithOOB                               -- arithmetic leaves the block (D8)
+  | deadPtrUse                                -- a dangling pointer used, not copied (D8)
+  | crossObjectPtrOp                          -- <, <=, >, >= or - across objects (D8)
   deriving Repr, BEq
 
 -- continuation frames
@@ -266,12 +345,16 @@ inductive Cont where
   | stop
   | seq  (rest : List CStmt) (k : Cont)
   | loop (cond : CExpr) (body : List CStmt) (k : Cont) (loc : Option Loc)
+  -- blocks a statement list allocated; freed when it ends, by any exit
+  | scope (ids : List BlockId) (k : Cont)
   deriving Repr, BEq
 
--- terminal result
+-- terminal result; outOfMemory: the allocator ran out of addresses (D2),
+-- a resource limit like fuel, not a trap
 inductive Outcome where
   | done    (v : Option Value)
   | trapped (t : Trap)
+  | outOfMemory
   deriving Repr, BEq
 
 -- suspended caller frame
@@ -280,9 +363,32 @@ structure Frame where
   env       : Env
   dest      : Option String
   callee    : String                  -- name of the function called
-  aliases   : List (String × String)  -- (param name, caller array name)
   callerLoc : Option Loc := none      -- curLoc saved at call entry
   deriving Repr, BEq
+
+-- memory byte cell (D1): never written, a plain byte, or the i-th byte
+-- of a stored pointer. Fin 256 (not UInt8): omega works on Fin's Nat val
+-- directly, UInt8 wraps BitVec 8 which omega does not reason about.
+inductive Memval where
+  | undef
+  | byte (b : Fin 256)
+  | frag (p : Ptr) (i : Fin 8)
+  deriving Repr, BEq, DecidableEq
+
+structure Block where
+  base     : Nat
+  size     : Nat
+  live     : Bool
+  readOnly : Bool
+  bytes    : Array Memval
+  deriving Repr, BEq
+
+structure Mem where
+  blocks : Array Block
+  next   : Nat
+  deriving Repr, BEq
+
+def Mem.empty : Mem := { blocks := #[], next := 4096 }
 
 -- machine configuration
 structure Config where
@@ -291,13 +397,13 @@ structure Config where
   calls   : List Frame
   funcs   : Std.HashMap String CFunc := ∅
   curLoc  : Option Loc := none        -- location of the most recent codeLoc step
+  mem     : Mem := Mem.empty
   deriving Repr, BEq
 
 -- construction sanity: empty call stack, one scalar binding, one statement
 private def exConfig : Config := {
   cont  := .seq [.ret (.some (.var "x"))] .stop
-  env   := { scalars := Std.HashMap.ofList [("x", .some (mkVal ⟨true, .int_⟩ 42))],
-             arrays := ∅ }
+  env   := { scalars := Std.HashMap.ofList [("x", .some (mkVal ⟨true, .int_⟩ 42))] }
   calls := []
 }
 

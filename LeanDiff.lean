@@ -16,12 +16,14 @@ private def parseValue (ty : CType) (tok : String) : Option Value := do
   let i ← parseDecInt tok
   match ty with
   | .scalar it _ => some (mkVal it i)
-  | .array _     => none
-  | .enum _      => none
+  | .array _ _   => none
+  | .enum _ _    => none
+  | .ptr _ _     => none
 
 -- parse whitespace-separated tokens into Args walking the parameter list.
--- array param: consumes <L> then L element tokens; the immediately following
--- scalar param (the length) is bound to L without consuming another token.
+-- a pointer-to-integer param takes an array: <L> then L element tokens; the
+-- immediately following scalar param (the length) is bound to L without
+-- consuming another token.
 private def parseArgs (params : List Param) (tokens : List String)
     : Option (List Arg) :=
   go params tokens
@@ -30,7 +32,7 @@ where
   | [],     []      => some []
   | [],     _ :: _  => none
   | _ :: _, []      => none
-  | { ty := .array _, .. } :: lenP :: restP, tok :: restToks => do
+  | { ty := .ptr (.scalar it _) _, .. } :: lenP :: restP, tok :: restToks => do
       let L ← parseDecInt tok
       if L < 0 then none
       else
@@ -40,12 +42,11 @@ where
           let elemToks := restToks.take n
           let restToks' := restToks.drop n
           let vs ← elemToks.mapM (fun t => do
-            let i ← parseDecInt t; some (mkVal ⟨true, .int_⟩ i))
+            let i ← parseDecInt t; some (mkVal it i))
           let arrArg : Arg := .array vs.toArray
           let lenArg : Arg := .scalar (← parseValue lenP.ty (toString L))
           let rest ← go restP restToks'
           some (arrArg :: lenArg :: rest)
-  | { ty := .array _, .. } :: [], _ => none
   | p :: restP, tok :: restToks => do
       let v ← parseValue p.ty tok
       let rest ← go restP restToks
@@ -64,10 +65,10 @@ def main (args : List String) : IO Unit := do
   let raw  ← IO.FS.readFile goldenPath
   let json ← IO.ofExcept (Lean.Json.parse raw)
   let prog ← IO.ofExcept (Lean.fromJson? json : Except String CProgram)
-  -- validate, elaborate, validate
-  let _   ← IO.ofExcept (validate prog  |>.mapError (fun e => s!"validate: {repr e}"))
-  let elaborated := elabProg prog
-  let vp  ← IO.ofExcept (validate elaborated  |>.mapError (fun e => s!"validate-elab: {repr e}"))
+  -- validate (surface) → type-check → elaborate → validate (elaborated) →
+  -- check conversions: CSemantics/Run.lean's fullPipeline, shared with
+  -- Crun.lean and tests/GoldenTests.lean
+  let vp ← IO.ofExcept (fullPipeline prog |>.mapError (fun e => s!"fullPipeline: {repr e}"))
   -- target function: look up by name
   let entry ← match vp.prog.functions.find? (·.name == fnName) with
     | some f => pure f
@@ -90,4 +91,4 @@ def main (args : List String) : IO Unit := do
     | some args =>
       match runProgram vp fn args fuel with
       | .error e => IO.println s!"INITERROR {repr e}"
-      | .ok r    => IO.println (renderResult r)
+      | .ok r    => IO.println (renderResult prog.file r)

@@ -22,11 +22,14 @@ structure CEnumDef where
   members : List (String × Int)
   deriving Repr, BEq, Inhabited
 
--- scalar, array, and enum types; array elem is always a scalar IntType
+-- scalar, array, enum, and pointer types; an array's length is part of its
+-- type, and a parameter declared as an array is a pointer (C11 6.7.6.3p7).
+-- ptr's isConst is the pointer's own constness; pointee carries its own.
 inductive CType where
   | scalar (ty : IntType) (isConst : Bool)
-  | array  (elem : IntType)
-  | enum   (name : String)
+  | array  (elem : CType) (len : Nat)
+  | enum   (name : String) (isConst : Bool)
+  | ptr    (pointee : CType) (isConst : Bool)
   deriving Repr, BEq
 
 -- function parameter
@@ -52,11 +55,18 @@ inductive CExpr where
   | cast      (ty : CType) (e : CExpr)
   -- enum constant reference; resolveEnumsProg substitutes this with intlit before elab
   | enumConst (name : String)
+  -- &e; e must be a variable or a deref (C11 6.5.3.2p1)
+  | addrOf    (e : CExpr)
+  -- *e; e must be a pointer (C11 6.5.3.2p2); also usable as an lvalue
+  | deref     (e : CExpr)
+  -- sizeof e: the size of e's type, e not evaluated (C11 6.5.3.4p2); the
+  -- elaborator puts the size in its place
+  | sizeofExpr (e : CExpr)
   deriving Repr, BEq
 
--- switch case label: explicit integer list or default
+-- switch case label: integer constant expressions (C11 6.8.4.2p3) or default
 inductive CaseLabel where
-  | explicit (vals : List Int)
+  | explicit (vals : List CExpr)
   | dflt
   deriving Repr, BEq
 
@@ -83,6 +93,13 @@ inductive CStmt where
   | brk
   | ret      (value : Option CExpr)
   | exprstmt (expr : CExpr)
+  -- compound statement { ... } (C11 6.8.2); the elaborator keeps one that
+  -- declares a memory object and splices any other (names are unique per
+  -- function)
+  | block    (body : List CStmt)
+  -- core only: declaration of a memory object (an address-taken variable),
+  -- allocated on entry to the block whose body holds it
+  | obj      (name : String) (ty : CType) (init : Option CExpr)
   -- source location wrapper; invariant: never directly wraps codeLoc
   | codeLoc  (loc : Loc) (s : CStmt)
 
@@ -107,12 +124,20 @@ structure CProgram where
   file      : String
   functions : List CFunc
   enums     : List CEnumDef := []
+  -- _Static_assert declarations (C11 6.7.10), each with its location
+  asserts   : List (CExpr × Option Loc) := []
   deriving Repr, BEq
 
 -- strip outermost codeLoc wrapper; identity on non-codeLoc statements
 def unLoc : CStmt → CStmt
   | .codeLoc _ s => s
   | s            => s
+
+-- the objects declared directly in a statement list
+def blockObjs (body : List CStmt) : List (String × CType) :=
+  body.filterMap (fun s => match unLoc s with
+    | .obj n ty _ => some (n, ty)
+    | _           => none)
 
 -- strip codeLoc everywhere in the statement tree (used in tests only, not in proofs)
 mutual
@@ -126,6 +151,7 @@ mutual
     | .for_ i c st b =>
         .for_ (i.map stripLocs) c (st.map stripLocs) (b.map stripLocs)
     | .switch e cs   => .switch e (cs.map stripLocsCase)
+    | .block body    => .block (body.map stripLocs)
     | s              => s
 
   partial def stripLocsCase : CCase → CCase
@@ -152,7 +178,7 @@ private def max2Ast : CProgram := {
 -- switch sanity: one explicit case (vals [0]) and a default
 private def switchEx : CStmt :=
   .switch (.var "d") [
-    .mk (.explicit [0]) [.assign "=" (.var "r") (.intlit 0 .dec ""), .brk],
+    .mk (.explicit [.intlit 0 .dec ""]) [.assign "=" (.var "r") (.intlit 0 .dec ""), .brk],
     .mk .dflt           [.assign "=" (.var "r") (.intlit (-1) .dec ""), .brk]
   ]
 

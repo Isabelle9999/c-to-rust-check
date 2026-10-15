@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Translation-validation harness.
+# Translation-validation harness: bash scripts/translation_validate.sh [name ...]
 # For each corpus program, renders the golden JSON as identity (no elab) and
 # as elaborated C, runs every baseline input through the oracle, and compares
 # output byte-for-byte against the committed baseline transcript.
@@ -11,10 +11,9 @@ GOLDEN_DIR="$REPO/tests/golden"
 BASELINE_DIR="$REPO/bench/baseline"
 CORPUS_DIR="$REPO/bench/corpus"
 
-PROGRAMS=(abs_i accumulate bin_search clamp01 fact gcd max2 min3 pow2sum sum_array weekday
-          popcount32 next_pow2_32 clz32 ctz32 reverse_bits8 is_digit_c is_alpha_c fls32
-          ffs32 ffs_linear u8_wrap_add u16_mul_wrap cast_narrow_chain enum_weekday_next
-          sum_widen_long gcd_rec fact_rec const_scale mixed_width_promote hex_digit_value)
+# every program in bench/corpus, sorted by name, or only the ones named
+mapfile -t PROGRAMS < <(find "$CORPUS_DIR" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort)
+if [ $# -gt 0 ]; then PROGRAMS=("$@"); fi
 
 pass=0
 fail=0
@@ -39,7 +38,15 @@ for name in "${PROGRAMS[@]}"; do
       [[ "${input:0:1}" == '#' ]] && continue
 
       printf '%s\n' "$input" > "$progdir/input.txt"
-      actual=$(bash "$REPO/oracle/run_native.sh" gcc "" "$progdir" \
+      # gcc only: clang -Werror rejects some renders for their shape, not
+      # their meaning — -Wparentheses-equality on the renderer's own
+      # "((a == b))" conditions (9 identity, 11 elaborated renders), and
+      # -Wsometimes-uninitialized on the switch lowering's "k <= i" guards
+      # (2 elaborated renders).
+      # an elaborated render can leave a variable unused: one only sizeof
+      # read, whose size the elaborator put in its place
+      flags=""; [[ $mode == elab ]] && flags="-Wno-unused-variable"
+      actual=$(bash "$REPO/oracle/run_native.sh" gcc "$flags" "$progdir" \
                     "$progdir/input.txt" 2>&1 || true)
 
       if [[ "$actual" != "$expected" ]]; then

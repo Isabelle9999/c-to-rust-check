@@ -1,1 +1,1 @@
-int foo(int *p) { return *p; }
+int foo(int (*f)(int)) { return f(1); }

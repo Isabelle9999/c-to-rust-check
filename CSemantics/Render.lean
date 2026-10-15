@@ -15,23 +15,27 @@ private def renderIntType : IntType → String
   | ⟨true,  .longLong_⟩ => "long long"
   | ⟨false, .longLong_⟩ => "unsigned long long"
 
-private def renderType : CType → String
-  | .scalar it false => renderIntType it
-  | .scalar it true  => "const " ++ renderIntType it
-  | .array _         => "#error array type outside parameter position"
-  | .enum n          => "enum " ++ n
+-- a declaration of d at type ty (C11 6.7.6): an array's length follows the
+-- declarator and a pointer's star precedes it, in parentheses when the
+-- pointer points to an array; renderType is the abstract form, d empty
+private def renderDecl : CType → String → String
+  | .scalar it c, d => (if c then "const " else "") ++ renderIntType it ++ (if d.isEmpty then "" else " " ++ d)
+  | .enum n c, d    => (if c then "const " else "") ++ "enum " ++ n ++ (if d.isEmpty then "" else " " ++ d)
+  | .array e len, d => renderDecl e (d ++ "[" ++ toString len ++ "]")
+  | .ptr p c, d     =>
+      let d := "*" ++ (if c then " const" ++ (if d.isEmpty then "" else " " ++ d) else d)
+      renderDecl p (match p with | .array _ _ => "(" ++ d ++ ")" | _ => d)
 
-private def renderParam (p : Param) : String :=
-  match p.ty with
-  | .array e  => renderIntType e ++ " " ++ p.name ++ "[]"
-  | .enum n   => "enum " ++ n ++ " " ++ p.name
-  | ty        => renderType ty ++ " " ++ p.name
+private def renderType (ty : CType) : String := renderDecl ty ""
 
 private def commas (xs : List String) : String :=
   xs.foldl (fun acc s => if acc.isEmpty then s else acc ++ ", " ++ s) ""
 
 private def renderExpr : CExpr → String
-  | .intlit i _ _    => toString i
+  -- radix and suffix kept, so the literal keeps its type (6.4.4.1p5)
+  | .intlit i .hex s => "0x" ++ String.ofList (Nat.toDigits 16 i.toNat) ++ s
+  | .intlit i .oct s => "0" ++ String.ofList (Nat.toDigits 8 i.toNat) ++ s
+  | .intlit i _ s    => toString i ++ s
   | .var n           => n
   | .binop op l r    => "(" ++ renderExpr l ++ " " ++ op ++ " " ++ renderExpr r ++ ")"
   | .unop op e       => "(" ++ op ++ renderExpr e ++ ")"
@@ -48,17 +52,21 @@ private def renderExpr : CExpr → String
   | .assign op l r   => "(" ++ renderExpr l ++ " " ++ op ++ " " ++ renderExpr r ++ ")"
   | .cast ty e       => "((" ++ renderType ty ++ ")(" ++ renderExpr e ++ "))"
   | .enumConst n     => n
+  | .addrOf e        => "(&" ++ renderExpr e ++ ")"
+  | .deref e         => "(*" ++ renderExpr e ++ ")"
+  | .sizeofExpr e    => "(sizeof " ++ renderExpr e ++ ")"
 termination_by e => sizeOf e
 decreasing_by
   all_goals first
     | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CExpr)›; simp at h ⊢; omega)
     | simp_wf; omega
+    | simp_wf
 
 -- Render for-init or for-step without trailing semicolon.
 -- unsupported for-header statements must fail compilation rather than vanish
 private def renderForPart : CStmt → String
-  | .decl n ty (.some e) => renderType ty ++ " " ++ n ++ " = " ++ renderExpr e
-  | .decl n ty .none     => renderType ty ++ " " ++ n
+  | .decl n ty (.some e) | .obj n ty (.some e) => renderDecl ty n ++ " = " ++ renderExpr e
+  | .decl n ty .none | .obj n ty .none => renderDecl ty n
   | .assign op l r       => renderExpr l ++ " " ++ op ++ " " ++ renderExpr r
   | .exprstmt e          => renderExpr e
   | .ite _ _ _           => "#error unsupported for-header statement"
@@ -68,15 +76,16 @@ private def renderForPart : CStmt → String
   | .switch _ _          => "#error unsupported for-header statement"
   | .brk                 => "#error unsupported for-header statement"
   | .ret _               => "#error unsupported for-header statement"
+  | .block _             => "#error unsupported for-header statement"
   | .codeLoc _ s         => renderForPart s
 
 mutual
 
 private def renderStmt : String → CStmt → String
-  | ind, .decl n ty (.some e) =>
-      ind ++ renderType ty ++ " " ++ n ++ " = " ++ renderExpr e ++ ";\n"
-  | ind, .decl n ty .none =>
-      ind ++ renderType ty ++ " " ++ n ++ ";\n"
+  | ind, .decl n ty (.some e) | ind, .obj n ty (.some e) =>
+      ind ++ renderDecl ty n ++ " = " ++ renderExpr e ++ ";\n"
+  | ind, .decl n ty .none | ind, .obj n ty .none =>
+      ind ++ renderDecl ty n ++ ";\n"
   | ind, .assign op l r =>
       ind ++ renderExpr l ++ " " ++ op ++ " " ++ renderExpr r ++ ";\n"
   | ind, .ite c thn .none =>
@@ -118,6 +127,7 @@ private def renderStmt : String → CStmt → String
   | ind, .ret (.some e) => ind ++ "return " ++ renderExpr e ++ ";\n"
   | ind, .ret .none     => ind ++ "return;\n"
   | ind, .exprstmt e    => ind ++ renderExpr e ++ ";\n"
+  | ind, .block body    => ind ++ "{\n" ++ renderStmts (ind ++ "    ") body ++ ind ++ "}\n"
   | ind, .codeLoc _ s   => renderStmt ind s
 termination_by _ s => sizeOf s
 
@@ -126,14 +136,19 @@ private def renderStmts : String → List CStmt → String
   | ind, s :: ss => renderStmt ind s ++ renderStmts ind ss
 termination_by _ ss => sizeOf ss
 
+-- a /* fall through */ comment on its own line right before each case's
+-- labels: gcc's -Wimplicit-fallthrough (part of -Wall -Wextra -Werror in
+-- the oracle builds) rejects C that falls into a label unless that comment
+-- comes right before it; before the first label or right after a break it
+-- is harmless (checked with gcc and clang)
 private def renderCase : String → CCase → String
   | ind, .mk (.explicit vals) body =>
       let ind1   := ind ++ "    "
-      let labels := vals.foldl (fun acc v => acc ++ ind ++ "case " ++ toString v ++ ":\n") ""
-      labels ++ renderStmts ind1 body
+      let labels := vals.foldl (fun acc v => acc ++ ind ++ "case " ++ renderExpr v ++ ":\n") ""
+      ind ++ "/* fall through */\n" ++ labels ++ renderStmts ind1 body
   | ind, .mk .dflt body =>
       let ind1 := ind ++ "    "
-      ind ++ "default:\n" ++ renderStmts ind1 body
+      ind ++ "/* fall through */\n" ++ "default:\n" ++ renderStmts ind1 body
 termination_by _ c => sizeOf c
 
 private def renderCases : String → List CCase → String
@@ -144,7 +159,7 @@ termination_by _ cs => sizeOf cs
 end
 
 private def renderFuncDef (f : CFunc) : String :=
-  renderType f.ret ++ " " ++ f.name ++ "(" ++ commas (f.params.map renderParam) ++ ") {\n" ++
+  renderDecl f.ret (f.name ++ "(" ++ commas (f.params.map (fun p => renderDecl p.ty p.name)) ++ ")") ++ " {\n" ++
   renderStmts "    " f.body ++ "}\n"
 
 private def renderEnumDef (e : CEnumDef) : String :=
@@ -154,8 +169,11 @@ private def renderEnumDef (e : CEnumDef) : String :=
   "enum " ++ e.name ++ " {\n" ++ String.join rows ++ "};\n"
 
 -- Render a CProgram to compilable C.
--- Enum definitions are emitted first, then functions in their original order.
+-- Enum definitions are emitted first, then static assertions, then functions
+-- in their original order.
 def render (prog : CProgram) : String :=
   let enumPart := String.join (prog.enums.map renderEnumDef)
+  let assertPart := String.join (prog.asserts.map (fun (e, _) =>
+    "_Static_assert(" ++ renderExpr e ++ ", \"\");\n"))
   let funcPart := String.join (prog.functions.map renderFuncDef)
-  enumPart ++ funcPart
+  enumPart ++ assertPart ++ funcPart

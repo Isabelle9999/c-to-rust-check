@@ -1,0 +1,97 @@
+{
+  "file": "switch_prelabel.c",
+  "functions": [
+    {
+      "body": [
+        {
+          "cases": [
+            {
+              "body": [
+                {
+                  "init": {
+                    "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
+                    "value": 4
+                  },
+                  "kind": "decl",
+                  "loc": {
+                    "col": 13,
+                    "line": 3
+                  },
+                  "name": "i",
+                  "type": "int"
+                }
+              ],
+              "vals": []
+            },
+            {
+              "body": [
+                {
+                  "kind": "return",
+                  "loc": {
+                    "col": 17,
+                    "line": 4
+                  },
+                  "value": {
+                    "kind": "var",
+                    "name": "i"
+                  }
+                }
+              ],
+              "vals": [
+                {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 0
+                }
+              ]
+            },
+            {
+              "body": [
+                {
+                  "kind": "return",
+                  "loc": {
+                    "col": 18,
+                    "line": 5
+                  },
+                  "value": {
+                    "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
+                    "value": 1
+                  }
+                }
+              ],
+              "vals": "default"
+            }
+          ],
+          "kind": "switch",
+          "loc": {
+            "col": 5,
+            "line": 2
+          },
+          "scrut": {
+            "kind": "var",
+            "name": "x"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 1
+      },
+      "name": "f",
+      "params": [
+        {
+          "name": "x",
+          "type": "int"
+        }
+      ],
+      "ret": "int"
+    }
+  ],
+  "schema_version": 7
+}

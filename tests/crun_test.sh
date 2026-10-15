@@ -6,6 +6,8 @@ set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO"
 
+lake build crun >/dev/null
+
 pass=0
 fail=0
 
@@ -27,7 +29,7 @@ check() {
 check "max2(3,5)"      "5"  "0" bench/corpus/max2/prog.c max2 3 5
 check "gcd(12,8)"      "4"  "0" bench/corpus/gcd/prog.c gcd 12 8
 check "popcount32(7)"  "3"  "0" bench/corpus/popcount32/prog.c popcount32 7
-check "div_zero(0) traps" "<unknown>:3:5: TRAP Trap.divByZero" "5" \
+check "div_zero(0) traps" "div_zero.c:3:5: TRAP Trap.divByZero" "5" \
   tests/locations/div_zero.c f 0
 
 printf '\nResults: %d passed, %d failed\n' "$pass" "$fail"

@@ -1,4 +1,4 @@
-# AGENTS.md
+# CLAUDE.md
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
@@ -39,13 +39,13 @@ python frontend/c_to_json.py <file.c>               # parse one file to JSON
 bash oracle/run_native.sh gcc "" <bench_dir>        # plain-gcc run for one benchmark
 bash oracle/run_native.sh clang "" <bench_dir>      # plain-clang run
 bash oracle/run_native.sh gcc \
-  "-fsanitize=undefined,address -fno-sanitize-recover=all -g" <bench_dir>  # gcc+ubsan+asan
+  "-fsanitize=undefined,address,pointer-compare,pointer-subtract -fno-sanitize-recover=all -g" <bench_dir>  # gcc+ubsan+asan
 bash oracle/run_native.sh clang \
   "-fsanitize=memory -fno-sanitize-recover=all -g" <bench_dir>             # clang+msan
 python3 bench/gen_baselines.py                      # regenerate all baselines (five builds)
 pytest tests/ -v                                    # python tests incl. oracle harness tests
 bash scripts/lean_diff.sh                           # lean differential gate
-bash scripts/translation_validate.sh                # elaborator translation validation
+bash scripts/translation_validate.sh [name ...]     # elaborator translation validation
 ```
 
 `oracle/run_native.sh` requires compiler and sanitizer-flag set as explicit required arguments; no default silently picks gcc.  `bench/gen_baselines.py` compiles five build variants per program and classifies each input as DEFINED, UB, RESOURCE, or DISAGREE.  `bench/baseline/oracle-env.json` records compiler versions and flags.
@@ -77,7 +77,7 @@ deviations from ISO C (signed-overflow wrap, OOB trap) live in the deviation tab
 new C constructs are documented in docs/semantics.md in the same PR.
 a change to a public interface or to the semantics gets an ADR in docs/adr/.
 gcc torture tests, when added, are fetched by a pinned script, never vendored (GPL).
-public text names no companies, organizations, other projects, papers, or people. allowed: tools, dependencies, and data the repo runs or downloads; the c standard and the x86-64 system v abi; license notices in THIRD_PARTY_NOTICES.
+public text names no companies, organizations, other projects, papers, or people. allowed: tools, dependencies, and data the repo runs or downloads; the C standard (ISO/IEC 9899 and ISO/IEC TS 6010) and the x86-64 System V ABI; license notices in THIRD_PARTY_NOTICES.
 
 ## behavior
 do not guess silently. state assumptions before acting.

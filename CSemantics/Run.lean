@@ -1,12 +1,15 @@
 import CSemantics.Step
 import CSemantics.Validate
+import CSemantics.Elab
 
--- four-outcome result; outOfFuel and stuck are distinct from semantic outcomes
+-- five-outcome result; outOfFuel, outOfMemory and stuck are distinct from
+-- semantic outcomes
 inductive RunResult where
-  | done      (v : Option Value)
-  | trapped   (t : Trap) (loc : Option Loc)
-  | outOfFuel (loc : Option Loc)
-  | stuck     (c : Config)
+  | done        (v : Option Value)
+  | trapped     (t : Trap) (loc : Option Loc)
+  | outOfFuel   (loc : Option Loc)
+  | outOfMemory (loc : Option Loc)
+  | stuck       (c : Config)
   deriving Repr, BEq
 
 -- pick the right location for a trap about to be raised from config c
@@ -25,6 +28,7 @@ def run (c : Config) : Nat → RunResult
              | none                      => .stuck c
              | some (.halt (.done v))    => .done v
              | some (.halt (.trapped t)) => .trapped t (trapLoc c t)
+             | some (.halt .outOfMemory) => .outOfMemory c.curLoc
              | some (.cont c')           => run c' n
 
 theorem run_zero (c : Config) : run c 0 = .outOfFuel c.curLoc := rfl
@@ -34,8 +38,8 @@ theorem run_mono_of_cont {c c' : Config} {n : Nat}
   simp [run, hs]
 
 private def isTerminal : RunResult → Bool
-  | .done _ | .trapped _ _ => true
-  | _                      => false
+  | .done _ | .trapped _ _ | .outOfMemory _ => true
+  | _                                       => false
 
 -- helper with explicit n for induction
 private theorem run_halt_stable' (n : Nat) :
@@ -61,6 +65,12 @@ private theorem run_halt_stable' (n : Nat) :
           | succ j => simp [run, hs]
         | trapped t =>
           have hrk : run c (k + 1) = .trapped t (trapLoc c t) := by simp [run, hs]
+          rw [hrk] at h; rw [hrk]
+          cases m with
+          | zero  => omega
+          | succ j => simp [run, hs]
+        | outOfMemory =>
+          have hrk : run c (k + 1) = .outOfMemory c.curLoc := by simp [run, hs]
           rw [hrk] at h; rw [hrk]
           cases m with
           | zero  => omega
@@ -103,6 +113,7 @@ private theorem run_stuck_stable' (n : Nat) (c0 : Config) :
         cases o with
         | done v    => simp [run, hs] at h
         | trapped t => simp [run, hs] at h
+        | outOfMemory => simp [run, hs] at h
       | cont c' =>
         simp only [run, hs] at h
         cases m with
@@ -122,23 +133,30 @@ def runProgram (prog : ValidatedProgram) (fn : String) (args : List Arg)
     (fuel : Nat) : Except InitError RunResult :=
   (initConfig prog fn args).map (run · fuel)
 
--- format a Loc in GNU error format: file:line:col or file:line
-private def locToString (l : Loc) : String :=
-  let fileStr := l.file.getD "<unknown>"
+-- format a Loc in GNU error format: file:line:col or file:line. A Loc
+-- whose file is none is in the program's own file (CSemantics/Ast.lean);
+-- the caller passes that name as `file`.
+def locToString (file : String) (l : Loc) : String :=
+  let fileStr := l.file.getD file
   let colStr  := match l.col with | .none => "" | .some c => s!":{c}"
   s!"{fileStr}:{l.line}{colStr}"
 
 -- canonical result renderer matching oracle printf("%d\n", _result)
 -- traps and out-of-fuel include location when available (GNU format: file:line:col: ...)
-def renderResult (r : RunResult) : String :=
+def renderResult (file : String) (r : RunResult) : String :=
   match r with
   | .done (.some (.int _ v)) => toString v
+  | .done (.some (.ptr _ p)) => s!"PTR {p.addr}"
+  -- unreachable: returning an indeterminate value traps (D5)
+  | .done (.some (.indet _)) => "INDET"
   | .done .none               => "DONE_VOID"
   | .trapped t loc            =>
-    let locPfx := match loc with | .none => "" | .some l => locToString l ++ ": "
+    let locPfx := match loc with | .none => "" | .some l => locToString file l ++ ": "
     s!"{locPfx}TRAP {repr t}"
   | .outOfFuel loc            =>
-    match loc with | .none => "OUTOFFUEL" | .some l => s!"{locToString l}: OUTOFFUEL"
+    match loc with | .none => "OUTOFFUEL" | .some l => s!"{locToString file l}: OUTOFFUEL"
+  | .outOfMemory loc          =>
+    match loc with | .none => "OUTOFMEMORY" | .some l => s!"{locToString file l}: OUTOFMEMORY"
   | .stuck _                  => "STUCK"
 
 /-- info: 'run_zero' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -152,3 +170,408 @@ def renderResult (r : RunResult) : String :=
 
 /-- info: 'run_stuck_stable' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms run_stuck_stable
+
+-- whole-program static type-check: calls Types.typeOf on every expression
+-- position, mirroring Validate.lean's checkStmt traversal (curLoc threaded
+-- through codeLoc nodes) but reporting a located TypeError. Types.lean's
+-- typeOf itself carries no location, so the location is tracked here, in
+-- the pipeline glue, rather than in CSemantics/Types.lean. enumConsts/
+-- enumTypes mirror Validate.lean's validate: enumerator member names vs.
+-- enum definitions.
+private def typeCheckExpr (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef)
+    (curLoc : Option Loc) (e : CExpr) : Except (Option Loc × TypeError) Unit :=
+  match typeOf ctx enumConsts enumTypes e with
+  | .ok _    => .ok ()
+  | .error t => .error (curLoc, t)
+
+-- wrap a pure Types.lean result with the current location
+private def wrapTE {α : Type} (curLoc : Option Loc) : Except TypeError α → Except (Option Loc × TypeError) α
+  | .ok a    => .ok a
+  | .error e => .error (curLoc, e)
+
+-- checkAssignable, run here where e's static type is already in hand
+private def typeCheckAssign (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef)
+    (curLoc : Option Loc) (d : CType) (e : CExpr) : Except (Option Loc × TypeError) Unit :=
+  match typeOf ctx enumConsts enumTypes e with
+  | .error t => .error (curLoc, t)
+  | .ok eTy  => wrapTE curLoc (checkAssignable enumTypes d e eTy)
+
+-- retTy: the enclosing function's declared return type, fixed for the whole
+-- traversal (C11 6.8.6.4p3), mirroring Elab.lean's elabStmt
+private def typeCheckStmt (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) (retTy : CType)
+    (curLoc : Option Loc) : CStmt → Except (Option Loc × TypeError) Unit
+  -- C11 6.7.9p11: the initializer must be assignable to the declared type
+  | .decl _ ty init | .obj _ ty init => init.elim (.ok ()) (typeCheckAssign ctx enumConsts enumTypes curLoc ty)
+  | .assign op l r  =>
+      match typeOf ctx enumConsts enumTypes l, typeOf ctx enumConsts enumTypes r with
+      | .error t, _ => .error (curLoc, t)
+      | _, .error t => .error (curLoc, t)
+      | .ok lTy, .ok rTy => wrapTE curLoc (checkAssignStmt enumTypes op l lTy r rTy)
+  | .ite e thn els  =>
+      typeCheckExpr ctx enumConsts enumTypes curLoc e *>
+      thn.attach.forM (fun ⟨s, _⟩ => typeCheckStmt ctx enumConsts enumTypes retTy curLoc s) *>
+      (match els with
+       | .none    => .ok ()
+       | .some ls => ls.attach.forM (fun ⟨s, _⟩ => typeCheckStmt ctx enumConsts enumTypes retTy curLoc s))
+  | .whl e body     =>
+      typeCheckExpr ctx enumConsts enumTypes curLoc e *>
+      body.attach.forM (fun ⟨s, _⟩ => typeCheckStmt ctx enumConsts enumTypes retTy curLoc s)
+  | .dowhile e body =>
+      typeCheckExpr ctx enumConsts enumTypes curLoc e *>
+      body.attach.forM (fun ⟨s, _⟩ => typeCheckStmt ctx enumConsts enumTypes retTy curLoc s)
+  | .for_ ini cond step body =>
+      (match ini with | .none => .ok () | .some s => typeCheckStmt ctx enumConsts enumTypes retTy curLoc s) *>
+      cond.elim (.ok ()) (typeCheckExpr ctx enumConsts enumTypes curLoc) *>
+      (match step with | .none => .ok () | .some s => typeCheckStmt ctx enumConsts enumTypes retTy curLoc s) *>
+      body.attach.forM (fun ⟨s, _⟩ => typeCheckStmt ctx enumConsts enumTypes retTy curLoc s)
+  | .switch e cases =>
+      (match typeOf ctx enumConsts enumTypes e with
+       | .error t => .error (curLoc, t)
+       | .ok eTy  => wrapTE curLoc (checkSwitchLabels enumTypes eTy cases)) *>
+      cases.attach.forM (fun ⟨c, _⟩ => match c with
+        | .mk _ body => body.attach.forM (fun ⟨s, _⟩ => typeCheckStmt ctx enumConsts enumTypes retTy curLoc s))
+  | .brk            => .ok ()
+  -- C11 6.8.6.4p3: the returned value must be assignable to the function's return type
+  | .ret v          => v.elim (.ok ()) (typeCheckAssign ctx enumConsts enumTypes curLoc retTy)
+  | .exprstmt e     => typeCheckExpr ctx enumConsts enumTypes curLoc e
+  | .block body     => body.attach.forM (fun ⟨s, _⟩ => typeCheckStmt ctx enumConsts enumTypes retTy curLoc s)
+  | .codeLoc l s    => typeCheckStmt ctx enumConsts enumTypes retTy (some l) s
+termination_by s => sizeOf s
+decreasing_by
+  all_goals first
+    | (have h1 := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›
+       have h2 := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CCase)›
+       simp at h1 h2 ⊢; omega)
+    | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›; simp at h ⊢; omega)
+    | (simp_wf; omega)
+
+private def typeCheckProg (prog : CProgram) (enumConsts : List String) (enumTypes : List CEnumDef) :
+    Except (Option Loc × TypeError) Unit := do
+  -- C11 6.7.10p2: each _Static_assert's constant expression is nonzero
+  prog.asserts.forM fun (e, loc) =>
+    match constValue enumTypes e with
+    | some 0 => .error (loc, .StaticAssert e)
+    | some _ => .ok ()
+    | none   => .error (loc, .NotConstant e)
+  prog.functions.forM fun f =>
+    let scope := f.params.map (fun p => (p.name, p.ty)) ++ f.body.flatMap declaredTypes
+    let ctx : TyCtx := { vars := scope, funcs := prog.functions.map (fun g => (g.name, g)) }
+    f.body.forM (typeCheckStmt ctx enumConsts enumTypes f.ret f.loc)
+
+-- one stage of the pipeline below failed; each variant carries exactly what
+-- that stage's own Except carries, so a caller can report it the same way
+-- it always has (location + repr).
+inductive PipelineError where
+  | validation (e : Located ValidationError)
+  | typeError  (loc : Option Loc) (e : TypeError)
+  deriving Repr
+
+-- the full sequence crun runs on a freshly-parsed program: validate the
+-- surface form, type-check it, elaborate to core form, validate the
+-- elaborated form, check that the elaborator inserted a conversion wherever
+-- one was needed (CSemantics/Validate.lean's checkConversions), then check
+-- that it is in core form (checkCoreForm: anything the elaborator failed to
+-- lower is a located rejection here, never a stuck run). checkConversions
+-- runs before checkCoreForm so such a construct is still elaborated,
+-- validated, and conversion-checked in full, and only then stopped — never
+-- earlier, and never at runtime. Shared by Crun.lean,
+-- LeanDiff.lean, and any test needing the same sequence, so the three can't
+-- drift from each other — see docs/adr/0003-implicit-conversions.md.
+def fullPipeline (prog : CProgram) : Except PipelineError ValidatedProgram := do
+  let _ ← (validate prog).mapError .validation
+  let enumConsts := prog.enums.flatMap (fun e => e.members.map (·.1))
+  let enumTypes  := prog.enums
+  let _ ← (typeCheckProg prog enumConsts enumTypes).mapError (fun (loc, e) => .typeError loc e)
+  let elaborated := elabProg prog
+  let vp ← (validate elaborated).mapError .validation
+  let _ ← (checkConversions vp.funs enumConsts enumTypes elaborated).mapError .validation
+  let _ ← (checkCoreForm elaborated).mapError .validation
+  return vp
+
+-- core form left to run: a brk only above a loop frame, a loop frame only
+-- under a seq
+def contOK : Cont → Bool
+  | .stop            => true
+  | .seq ss k        => ss.all (coreNFStmt (unwindToLoop k).isSome) && contOK k
+  | .loop _ body k _ => body.all (coreNFStmt true) && seqCanPop k && contOK k
+  | .scope _ k       => contOK k
+
+-- progress invariant: the continuation, suspended callers, function bodies
+def Runnable (c : Config) : Prop :=
+  contOK c.cont ∧ seqCanPop c.cont ∧
+  (∀ fr ∈ c.calls, contOK fr.cont ∧ seqCanPop fr.cont) ∧
+  ∀ (n : String) (f : CFunc), c.funcs[n]? = some f → f.body.all (coreNFStmt false)
+
+private theorem contOK_unwind {k k' : Cont} (hk : contOK k) (hu : unwindToLoop k = some k') :
+    contOK k' ∧ seqCanPop k' := by
+  induction k with
+  | stop => simp [unwindToLoop] at hu
+  | loop cond body k'' l ih =>
+      simp only [unwindToLoop, Option.some.injEq] at hu; subst hu
+      simp only [contOK, Bool.and_eq_true] at hk
+      exact ⟨hk.2, hk.1.2⟩
+  | seq ss k ih =>
+      simp only [unwindToLoop] at hu
+      simp only [contOK, Bool.and_eq_true] at hk
+      exact ih hk.2 hu
+  | scope ids k ih =>
+      simp only [unwindToLoop] at hu
+      simp only [contOK] at hk
+      exact ih hk hu
+
+private theorem contOK_tail {s : CStmt} {rest : List CStmt} {k : Cont}
+    (h : contOK (.seq (s :: rest) k)) :
+    coreNFStmt (unwindToLoop k).isSome s ∧ contOK (.seq rest k) := by
+  simp only [contOK, List.all_cons, Bool.and_eq_true] at h ⊢
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private theorem coreNF_assign {b : Bool} {op : String} {l r : CExpr}
+    (h : coreNFStmt b (.assign op l r) = true) :
+    op = "=" ∧ ((∃ x, l = .var x) ∨ (∃ b i, l = .index b i) ∨ (∃ p, l = .deref p)) := by
+  unfold coreNFStmt at h
+  split at h <;> simp_all
+
+-- a runnable config always steps
+theorem step_progress {c : Config} (h : Runnable c) : step? c ≠ none := by
+  obtain ⟨hk, hpop, -, -⟩ := h
+  match hc : c.cont with
+  | .stop =>
+      simp only [step?, hc]
+      repeat' split
+      all_goals simp
+  | .loop _ _ _ _ | .scope _ _ => simp [hc, seqCanPop] at hpop
+  | .seq [] k =>
+      simp only [step?, hc]
+      repeat' split
+      all_goals simp
+  | .seq (s :: rest) k =>
+      simp only [hc, contOK, List.all_cons, Bool.and_eq_true] at hk
+      have hs := hk.1.1
+      cases s with
+      | assign op l r =>
+          obtain ⟨rfl, ⟨x, rfl⟩ | ⟨a, i, rfl⟩ | ⟨p, rfl⟩⟩ := coreNF_assign hs
+          · cases r <;> simp only [step?, hc, noncall] <;> repeat' split
+            all_goals simp_all
+          · simp only [step?, hc]
+            repeat' split
+            all_goals simp_all
+          · simp only [step?, hc]
+            repeat' split
+            all_goals simp_all
+      | brk =>
+          simp only [coreNFStmt, Option.isSome_iff_exists] at hs
+          obtain ⟨k', hk'⟩ := hs
+          simp [step?, hc, hk']
+      | dowhile _ _ | for_ _ _ _ _ | switch _ _ => simp [coreNFStmt] at hs
+      | decl _ _ init =>
+          cases init with
+          | none => simp [step?, hc]
+          | some e =>
+              cases e <;> simp only [step?, hc, noncall, Bool.false_eq_true, ↓reduceIte] <;>
+                repeat' split
+              all_goals simp_all
+      | exprstmt e =>
+          cases e <;> simp only [step?, hc, noncall, Bool.false_eq_true, ↓reduceIte] <;>
+            repeat' split
+          all_goals simp_all
+      | _ =>
+          simp only [step?, hc]
+          repeat' split
+          all_goals simp_all
+
+-- every step keeps a config runnable
+theorem step_runnable {c c' : Config} (h : Runnable c) (hs : Step c (.cont c')) :
+    Runnable c' := by
+  obtain ⟨hk, hpop, hfr, hf⟩ := h
+  cases hs with
+  | stopFrame _ hcalls _ | retFrameNone _ hcalls _ | retFrameOk _ _ hcalls _
+  | retFrameVoid _ _ hcalls _ =>
+      rw [hcalls] at hfr
+      obtain ⟨h1, h2⟩ := hfr _ List.mem_cons_self
+      exact ⟨h1, h2, fun fr hm => hfr fr (List.mem_cons_of_mem _ hm), hf⟩
+  | seqEmpty hcont hpop' =>
+      rw [hcont] at hk
+      simp only [contOK, List.all_nil, Bool.true_and] at hk
+      exact ⟨hk, hpop', hfr, hf⟩
+  | scopeExit hcont =>
+      rw [hcont] at hk
+      simp only [contOK, List.all_nil, Bool.true_and] at hk ⊢
+      exact ⟨hk, rfl, hfr, hf⟩
+  | loopRetestExit hcont _ _ =>
+      rw [hcont] at hk
+      simp only [contOK, List.all_nil, Bool.true_and, Bool.and_eq_true] at hk
+      exact ⟨hk.2, hk.1.2, hfr, hf⟩
+  | loopRetestLoop hcont _ _ =>
+      rw [hcont] at hk
+      simp only [contOK, List.all_nil, Bool.true_and, Bool.and_eq_true] at hk
+      refine ⟨?_, rfl, hfr, hf⟩
+      simp only [contOK, unwindToLoop, Option.isSome_some, Bool.and_eq_true]
+      exact ⟨hk.1.1, hk⟩
+  | codeLoc hcont =>
+      rw [hcont] at hk
+      obtain ⟨hs, hr⟩ := contOK_tail hk
+      refine ⟨?_, rfl, hfr, hf⟩
+      simp only [coreNFStmt] at hs
+      simp only [contOK, List.all_cons, Bool.and_eq_true] at hr ⊢
+      exact ⟨⟨hs, hr.1⟩, hr.2⟩
+  | declNone hcont | declOk hcont _ _ | assignScalar hcont _ _ _ | assignIndex hcont _
+  | exprstmtOk hcont _ _ | whlEnterSkip hcont _ _ | assignDeref hcont _ | objOk hcont _ =>
+      rw [hcont] at hk
+      exact ⟨(contOK_tail hk).2, rfl, hfr, hf⟩
+  | brkUnwind hcont hu =>
+      rw [hcont] at hk
+      obtain ⟨h1, h2⟩ := contOK_unwind (contOK_tail hk).2 hu
+      exact ⟨h1, h2, hfr, hf⟩
+  | callDecl hcont hfunc _ | callAssign hcont _ hfunc _ | callExprstmt hcont hfunc _ =>
+      rw [hcont] at hk
+      refine ⟨?_, rfl, ?_, hf⟩
+      · simp only [contOK, unwindToLoop, Option.isSome_none, Bool.and_true]
+        exact hf _ _ hfunc
+      · intro fr hm
+        simp only [List.mem_cons] at hm
+        rcases hm with rfl | hm
+        · exact ⟨(contOK_tail hk).2, rfl⟩
+        · exact hfr fr hm
+  | @iteFalse _ _ els _ _ _ hcont _ _ =>
+      rw [hcont] at hk
+      obtain ⟨hs, hr⟩ := contOK_tail hk
+      refine ⟨?_, rfl, hfr, hf⟩
+      cases els <;> simp_all [coreNFStmt, contOK, unwindToLoop]
+  | @iteTrue _ _ els _ _ _ hcont _ _ =>
+      rw [hcont] at hk
+      obtain ⟨hs, hr⟩ := contOK_tail hk
+      refine ⟨?_, rfl, hfr, hf⟩
+      cases els <;> simp_all [coreNFStmt, contOK, unwindToLoop]
+  | whlEnterLoop hcont _ _ =>
+      rw [hcont] at hk
+      obtain ⟨hs, hr⟩ := contOK_tail hk
+      refine ⟨?_, rfl, hfr, hf⟩
+      simp_all [coreNFStmt, contOK, unwindToLoop, seqCanPop]
+  | blockEnter hcont _ =>
+      rw [hcont] at hk
+      obtain ⟨hs, hr⟩ := contOK_tail hk
+      refine ⟨?_, rfl, hfr, hf⟩
+      simp_all [coreNFStmt, contOK, unwindToLoop]
+
+private theorem run_runnable {c : Config} (h : Runnable c) (n : Nat) (c0 : Config) :
+    run c n ≠ .stuck c0 := by
+  induction n generalizing c with
+  | zero => simp [run]
+  | succ n ih =>
+      cases hs : step? c with
+      | none => exact absurd hs (step_progress h)
+      | some nx =>
+          cases nx with
+          | halt o => cases o <;> simp [run, hs]
+          | cont c' =>
+              rw [run_mono_of_cont hs]
+              exact ih (step_runnable h (step?_sound c _ hs))
+
+private theorem bind_ok {ε α β : Type} {x : Except ε α} {f : α → Except ε β} {b : β}
+    (h : x >>= f = .ok b) : ∃ a, x = .ok a ∧ f a = .ok b := by
+  cases x with
+  | error e => cases h
+  | ok a => exact ⟨a, rfl, h⟩
+
+private theorem mapError_ok {ε ε' α : Type} {x : Except ε α} {f : ε → ε'} {a : α}
+    (h : x.mapError f = .ok a) : x = .ok a := by
+  cases x <;> simp_all [Except.mapError]
+
+private theorem pipeline_ok {prog : CProgram} {vp : ValidatedProgram}
+    (h : fullPipeline prog = .ok vp) :
+    validate (elabProg prog) = .ok vp ∧ checkCoreForm (elabProg prog) = .ok () := by
+  simp only [fullPipeline] at h
+  obtain ⟨_, -, h⟩ := bind_ok h
+  obtain ⟨_, -, h⟩ := bind_ok h
+  obtain ⟨_, hv, h⟩ := bind_ok h
+  obtain ⟨_, -, h⟩ := bind_ok h
+  obtain ⟨_, hc, h⟩ := bind_ok h
+  cases h
+  exact ⟨mapError_ok hv, mapError_ok hc⟩
+
+private theorem foldl_funs (fs : List CFunc) (m r : Std.HashMap String CFunc)
+    (h : fs.foldlM (fun m f => if m.contains f.name then
+            (.error ⟨.none, .DuplicateFunction f.name⟩ : Except (Located ValidationError) _)
+          else .ok (m.insert f.name f)) m = .ok r)
+    (n : String) (g : CFunc) (hg : r[n]? = some g) : m[n]? = some g ∨ g ∈ fs := by
+  induction fs generalizing m with
+  | nil =>
+      simp only [List.foldlM_nil] at h
+      cases h; exact .inl hg
+  | cons f fs ih =>
+      simp only [List.foldlM_cons] at h
+      split at h
+      · simp [bind, Except.bind] at h
+      · rcases ih _ h with h1 | h1
+        · rw [Std.HashMap.getElem?_insert] at h1
+          split at h1
+          · cases h1; exact .inr List.mem_cons_self
+          · exact .inl h1
+        · exact .inr (List.mem_cons_of_mem _ h1)
+
+private theorem validate_funs {prog : CProgram} {vp : ValidatedProgram}
+    (h : validate prog = .ok vp) {n : String} {f : CFunc} (hf : vp.funs[n]? = some f) :
+    f ∈ prog.functions := by
+  unfold validate at h
+  simp only [bind, Except.bind] at h
+  split at h
+  · simp at h
+  · rename_i funs hfold
+    repeat' split at h
+    all_goals cases h
+    rcases foldl_funs _ _ _ hfold n f hf with h | h
+    · simp at h
+    · exact h
+
+private theorem checkCoreForm_body {prog : CProgram} (h : checkCoreForm prog = .ok ())
+    {f : CFunc} (hf : f ∈ prog.functions) : f.body.all (coreNFStmt false) = true := by
+  unfold checkCoreForm at h
+  split at h
+  · rename_i hn
+    have := List.find?_eq_none.mp hn f hf
+    simp [coreNFFunc] at this
+    exact List.all_eq_true.mpr this
+  · cases h
+
+private theorem initConfig_runnable {vp : ValidatedProgram} {fn : String} {args : List Arg}
+    {c : Config} (hf : ∀ (n : String) (f : CFunc), vp.funs[n]? = some f →
+      f.body.all (coreNFStmt false) = true)
+    (h : initConfig vp fn args = .ok c) : Runnable c := by
+  unfold initConfig at h
+  simp only [Std.HashMap.get?_eq_getElem?] at h
+  split at h
+  · cases h
+  · rename_i f hget
+    obtain ⟨_, hg, h⟩ := bind_ok h
+    cases hg
+    split at h
+    · obtain ⟨_, h1, -⟩ := bind_ok h
+      cases h1
+    · obtain ⟨_, -, h⟩ := bind_ok h
+      cases h
+      refine ⟨?_, rfl, by simp, hf⟩
+      simp only [contOK, unwindToLoop, Option.isSome_none, Bool.and_true]
+      exact hf _ _ hget
+
+-- a program fullPipeline accepts never gets stuck
+theorem run_not_stuck {prog : CProgram} {vp : ValidatedProgram} {fn : String}
+    {args : List Arg} {fuel : Nat} {r : RunResult} (hp : fullPipeline prog = .ok vp)
+    (hr : runProgram vp fn args fuel = .ok r) (c : Config) : r ≠ .stuck c := by
+  obtain ⟨hv, hc⟩ := pipeline_ok hp
+  unfold runProgram at hr
+  cases hi : initConfig vp fn args with
+  | error e => simp [hi, Except.map] at hr
+  | ok c0 =>
+      simp only [hi, Except.map, Except.ok.injEq] at hr
+      subst hr
+      exact run_runnable (initConfig_runnable
+        (fun _ _ hf => checkCoreForm_body hc (validate_funs hv hf)) hi) fuel c
+
+/-- info: 'step_progress' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms step_progress
+
+/-- info: 'step_runnable' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms step_runnable
+
+/-- info: 'run_not_stuck' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms run_not_stuck

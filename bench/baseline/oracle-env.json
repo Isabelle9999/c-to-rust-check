@@ -30,7 +30,7 @@
         "-Wextra",
         "-Werror",
         "-O0",
-        "-fsanitize=undefined,address",
+        "-fsanitize=undefined,address,pointer-compare,pointer-subtract",
         "-fno-sanitize-recover=all",
         "-g"
       ]
@@ -43,7 +43,7 @@
         "-Wextra",
         "-Werror",
         "-O0",
-        "-fsanitize=undefined,address",
+        "-fsanitize=undefined,address,pointer-compare,pointer-subtract",
         "-fno-sanitize-recover=all",
         "-g"
       ]
@@ -61,6 +61,10 @@
         "-g"
       ]
     }
+  },
+  "sanitizer_env": {
+    "UBSAN_OPTIONS": "report_error_type=1:print_summary=1",
+    "ASAN_OPTIONS": "detect_invalid_pointer_pairs=2"
   },
   "timeout_seconds": 10
 }

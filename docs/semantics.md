@@ -13,37 +13,131 @@ described in `docs/adr/0001-direction.md`.
 The semantics operates on a strict subset of C called **core form**.
 A program is in core form when:
 
-- **Expressions** are `intlit`, `var`, `binop`, `unop`, `index`, and `cast`
-  only.  No `assign`, `incdec`, `ternary`, `comma`, `call`, or `enumConst` in
-  expression position (`enumConst` is eliminated earlier still, by the enum
-  pre-pass — see below).
-- **Statements** are `decl`, `assign` with a plain `=` operator, `exprstmt`,
-  `ite`, `ret`, `whl`, and `brk`.  The right-hand side of an `assign`, the
-  initializer of a `decl`, and the expression of an `exprstmt` may be a `call`
-  expression — calls are permitted in statement position only.  Surface forms
-  `for_`, `dowhile`, and `switch` are rejected.
-- **Assignments** target either a bare variable (`x`) or an array cell
-  (`a[i]`).  No compound operators (`+=`, `-=`, …), no nested lvalue
-  expressions.
+- **Expressions** are `intlit`, `var`, `binop`, `unop`, `index`, `cast`,
+  `addrOf` of a variable or an array element, and `deref` (§5.2).  No `assign`, `incdec`,
+  `ternary`, `comma`, `call`, `sizeofExpr`, or `enumConst` in expression
+  position (`enumConst` is eliminated earlier still, by the enum pre-pass —
+  see below).
+- **Statements** are `decl`, `obj` (a memory object's declaration, §5.2),
+  `assign` with a plain `=` operator, `exprstmt`, `ite`, `ret`, `whl`, `brk`
+  (only inside a `whl` body), and `block` (a statement list that declares
+  memory objects, §5.2).  The right-hand side of an `assign` to a bare
+  variable, the initializer of a `decl`, and the expression of an
+  `exprstmt` may be a `call` expression — calls are permitted in statement
+  position only.  Surface forms `for_`, `dowhile`, and `switch` are
+  rejected.
+- **Assignments** target a bare variable (`x`), an array element (`a[i]`,
+  `a` an array: a variable, an element of an enclosing array, or `*p`), or
+  `*e`.  No compound operators (`+=`, `-=`, …).
 - **Types** (`CType`) are `scalar (ty : IntType) (isConst : Bool)`, `array
-  (elem : IntType)`, or `enum (name : String)`.  `IntType` is a
+  (elem : CType) (len : Nat)`, `enum (name : String) (isConst : Bool)`, or
+  `ptr (pointee : CType) (isConst : Bool)` (§3, §5.2).  `IntType` is a
   signedness/rank pair (§5) — core form places no further restriction on
   which of the twelve integer types a declaration, parameter, array element,
   or cast target uses, nor on `const`.  Before validation, a separate enum
   pre-pass (`resolveEnumsProg`) substitutes every `enumConst` with its
-  literal integer value and every `enum` `CType` with `scalar ⟨true, int_⟩
-  false`, so no `enum` type or `enumConst` expression survives into
-  elaboration, `coreNF`, or `evalExpr`.
+  literal integer value and every `enum` `CType` with its own integer type
+  (§5), keeping its `const` (recursing into a pointer's pointee), so no
+  `enum` type or `enumConst` expression survives into elaboration, `coreNF`,
+  or `evalExpr`.
 
 The **elaborator** (`CSemantics/Elab.lean`) translates surface C to core
 form before validation: it lifts calls that appear inside a larger expression
 (i.e., in expression position) into a fresh temporary, leaving calls that
-already occupy a full statement position in place.  It also lifts compound
+already occupy a full statement position in place, except a call whose
+result is stored in an array element, through `*e`, or in a memory object
+(§5.2), which also goes through a temporary.  It also lifts compound
 assignments, `incdec`, `ternary`, and `comma` to explicit statement sequences,
-and rewrites `for_`, `dowhile`, and `switch` to `whl`/`ite`/`brk` chains.
-`validate` enforces core form and rejects programs that violate it,
-including any `brk` not enclosed by a `whl` body (`BreakOutsideLoop`
-error).
+rewrites `for_`, `dowhile`, and `switch` to `whl`/`ite`/`brk` chains, and
+keeps a `block` that declares a memory object (§5.2) and splices any other
+block's statements into the enclosing list (sound because every
+declaration in a function has its own name, below). One
+lowering handles every `switch`, regardless of case shape (fall-through,
+stacked labels, a `break` inside an `if` or a nested loop, a `return` from a
+case, a case with no trailing `break`): it numbers the cases 1..n in source
+order, dispatches through a selector variable set either by an `if`-chain
+matching the controlling expression against each case's constants or, when
+none match, by the default's own position (or `n + 1` with no default), and
+runs the numbered bodies in a one-pass `while (1)` loop whose guards
+(`k <= i`, not `k == i`) let execution fall through case to case until a
+`break` or `return`. A declaration made directly in a case's statements
+moves ahead of the dispatch without its initializer, which stays in place
+as an assignment, so a jump to a later case skips only the initializer
+(C11 6.8.4.2p7). Statements before a switch's first case label become a
+leading case of their own, numbered the same way but never selected by the
+`if`-chain or the default — it is never entered — though a declaration
+there still hoists, and still loses only its initializer, like any other
+case's — see `docs/adr/0004-switch-lowering.md`.
+`fullPipeline` (`CSemantics/Run.lean`) enforces core form on the elaborated
+program via `checkCoreForm`, rejecting any function the elaborator left not
+fully reduced (`NotCoreForm` error, located at the function's own `f.loc`).
+`validate` itself still rejects any `brk` not enclosed by a loop or
+`switch` body (`BreakOutsideLoop` error), before that gate; core form
+repeats the condition so that core form alone is what `run_not_stuck`
+(§4) needs.
+
+**Names.** C lets a name be declared again in another block of a function,
+hiding the outer declaration until that block ends (C11 6.2.1p4). The
+frontend (`frontend/c_to_json.py`) resolves each identifier against the
+blocks in scope where it appears, and gives every declaration in a
+function its own name: the first declaration of a name keeps it, and one
+in another block gets a numbered name (`x_1`, never one the function
+already uses). The innermost declaration in scope wins, so a local or
+parameter hides an enumeration constant of the same name. Two
+declarations of one name in the same block keep their name, and
+`validate` rejects them (`Redeclaration`, 6.7p3), as gcc and clang do. A
+`for` whose init declares variables arrives as a `block` holding those
+declarations and then the loop (6.8.5p5). Validation, type checking and
+elaboration can therefore treat a function's names as unique — see
+`docs/adr/0007-block-scopes.md`.
+
+The elaborator also makes every implicit conversion explicit at the four
+points C11 performs one: assignment (6.5.16.1), initialization (6.7.9p11),
+argument passing (6.5.2.2p7), and return (6.8.6.4p3), and types the `?:` and
+`switch` temporaries it introduces by C11's own rules rather than a fixed
+guess — see `docs/adr/0003-implicit-conversions.md` for the design record.
+At each of the four sites, it compares the source expression's static type
+(`CSemantics/Types.lean`'s `typeOf`) against the destination's — the
+assignment target's or array element's own type, the declared type of a
+`decl`'s initializer, the callee's parameter type, or the enclosing
+function's return type — and wraps the source in `.cast destTy e` whenever
+they differ.  Compound assignment and `incdec` need no separate handling:
+both already desugar to a plain assignment (`x = x op e`), so the general
+assignment rule casts their write-back to `x`'s own type.  The `?:`
+temporary is typed by calling `typeOf` on the elaborated ternary itself
+(6.5.15p5, p6), not a fixed `int`: the usual arithmetic conversion of its
+two arms' own types, so a `long long`-ranged chosen arm reaches its
+destination unnarrowed, or — when an arm is a pointer (§5.2) — that
+`.ternary` rule's own pointer result, so the rule exists only once; the
+`switch` scrutinee's temporary is typed with
+the controlling expression's own promoted type (6.8.4.2p5), and each case
+constant converts to that same type in the comparison chain, rather than
+both narrowing to a fixed `int`.  A call whose return type doesn't match
+the destination can't be cast in place — `.cast` wrapping a bare call
+would violate core form, since a call may only occupy a full statement
+position — so `T v = f(args);` or `v = f(args);` with a mismatched `f` is
+rewritten into a same-typed temporary holding the call's result, followed
+by a cast assignment into `v`; `a[i] = f(args);`, `*p = f(args);` and a
+call stored in a memory object go through such a temporary whatever `f`
+returns.  `CSemantics/Validate.lean`'s
+`checkConversions` checks the result on an already-elaborated program: it
+recomputes the same static-type comparison at each of the four sites (plus
+each call argument) and raises `ValidationError.ConversionMismatch` naming
+the site and both types if the elaborator omitted a needed cast, so an
+elaborator bug is rejected rather than silently computing with a
+mismatched type.  This is a separate pass from `validate` itself, run only
+after elaboration (mirroring `typeCheckProg`, which is likewise run on the
+surface program and not inside `validate`) — `validate` alone still accepts
+the pre-elaboration surface program, where a legal implicit conversion has
+not yet been made explicit and so is not yet type-exact.  `CSemantics/
+Run.lean`'s `fullPipeline` runs the whole sequence — validate the surface
+program, type-check it, elaborate, validate the elaborated program, check
+conversions, check core form — once, shared by `Crun.lean`,
+`LeanDiff.lean`, and `tests/GoldenTests.lean`.  Conversions are checked
+*before* core form so that a construct the elaborator left unlowered is
+still elaborated, validated, and conversion-checked in full, and is
+stopped by `NotCoreForm` only at the very end, never earlier and never at
+runtime.
 
 Design rationale: keeping the executable fragment small (no compound
 operators, no pointer arithmetic, calls only in statement position) makes it
@@ -62,22 +156,24 @@ The machine state is a `Config`:
 ```
 structure Config where
   cont  : Cont                      -- what to do next
-  env   : Env                       -- scalar and array bindings
+  env   : Env                       -- scalar and memory-object bindings
   calls : List Frame                -- call stack; empty at program entry
   funcs : Std.HashMap String CFunc  -- function table; fixed for the run
+  mem   : Mem                       -- memory blocks (§5.2)
 ```
 
 `funcs` carries the program's function table, populated by `validate`; no
 step modifies it.  `funcs_unchanged` (Frame.lean) proves
 `Step c (.cont c') → c'.funcs = c.funcs`.
 
-`Cont` is a three-constructor inductive:
+`Cont` is a four-constructor inductive:
 
 ```
 inductive Cont where
   | stop                                             -- program finished
   | seq  (rest : List CStmt) (k : Cont)             -- statement list, then k
   | loop (cond : CExpr) (body : List CStmt) (k : Cont)  -- retest frame for whl
+  | scope (ids : List BlockId) (k : Cont)           -- a block's memory blocks
 ```
 
 The `loop` frame is created by `whl-enter` when the condition is nonzero
@@ -90,49 +186,56 @@ loop-retest (zero):    seq [] (loop c b k')     →  cont k'
 ```
 
 `brk` skips to the nearest enclosing `loop` frame's exit continuation via
-`unwindToLoop`, which traverses `seq` frames but halts at `stop` or
-`loop`. The `unwindToLoop_spec` theorem proves that a `some` result
-always corresponds to an `EnclosedBy` witness.
+`unwindToLoop`, which traverses `seq` and `scope` frames but halts at
+`stop` or `loop`. The `unwindToLoop_spec` theorem proves that a `some`
+result always corresponds to an `EnclosedBy` witness.
+
+A `scope` frame is pushed by entering a `block`, beneath the block's
+statements, and holds the memory blocks it allocated (§5.2):
+
+```
+block-enter:  seq (block b :: rest) k  →  seq b (scope ids (seq rest k))
+scope-exit:   seq [] (scope ids k)     →  seq [] k           (ids freed)
+```
+
+`brk` frees the blocks of every `scope` frame it passes on the way to the
+loop's exit, and a return to a caller those of every `scope` frame of the
+returning activation.
 
 This is a standard continuation-passing style: one frame kind holds a
-pending statement sequence, another holds a loop's retest point.
+pending statement sequence, another holds a loop's retest point, and a
+third the memory blocks a statement list allocated.
 
 ---
 
 ## 3. Calls and arrays
 
-Scalars are passed **by value**: the callee receives a fresh copy of each
-scalar argument in its own `Env.scalars`; modifications to a parameter do
-not affect the caller's variables.
+Arguments are passed **by value**: the callee receives a fresh copy of
+each argument in its own `Env.scalars`; modifications to a parameter do not
+affect the caller's variables.  A pointer is a scalar: the callee gets the
+address, and the object it points to lives in the configuration's memory,
+shared by every frame (§5.2).
 
-Arrays are passed **copy-in / copy-out**: `evalCallArgs` creates a fresh
-copy of the caller's array for each array parameter and records an alias
-pair `(param, callerVar)`.  On return, `propagateArrays` writes the
-callee's (possibly modified) array back into the caller's environment under
-the original name.  A callee write through an array parameter is therefore
-visible to the caller after return — for distinct arrays this yields C's
-by-reference behavior.
-
-Copy-in/copy-out cannot model C pointer aliasing.  If the same caller
-variable were passed to two array parameters, the two copies would diverge
-after the first write through either, and `propagateArrays` would silently
-discard one update on return.  `validate` therefore rejects any call that
-passes the same array-typed variable to more than one array parameter,
-returning `DuplicateArrayArg (fn, arrayVar)`.  See §5 for the entry.
+An array is a memory object (§5.2) whose type, `CType.array elem len`,
+carries its length; the element may be any type, an array included, so
+`int a[4][5]` is 4 arrays of 5 ints.  A parameter declared as an array is a
+pointer to its element (C11 6.7.6.3p7), and an array used as a value is its
+first element's address (6.3.2.1p3), so a call passes that address: the
+callee's writes land in the caller's array, and two parameters may point
+into the same one — see `docs/adr/0011-arrays-as-objects.md`.
 
 The suspended-caller state is a **frame**:
 
 ```
 structure Frame where
   cont    : Cont                    -- caller's continuation after the call
-  env     : Env                     -- caller's scalar and array bindings
+  env     : Env                     -- caller's scalar and memory-object bindings
   dest    : Option String           -- destination variable (none for exprstmt)
   callee  : String                  -- name of the callee
-  aliases : List (String × String)  -- (callee param, caller array variable)
 ```
 
-**Return** restores the caller's scalars, propagates the aliased arrays, and
-binds the return value into the destination if `dest = some x`.  If the
+**Return** restores the caller's bindings and binds the return value into
+the destination if `dest = some x`.  If the
 callee returns void (`ret .none`) but the frame expects a value
 (`dest = some _`), execution traps with `.noReturnValue callee` rather than
 leaving the destination unbound.  **Recursion** is bounded only by the fuel
@@ -146,20 +249,31 @@ caller.
 
 ## 4. Runner outcomes
 
-`run (c : Config) (fuel : Nat) : RunResult` produces one of four outcomes:
+`run (c : Config) (fuel : Nat) : RunResult` produces one of five outcomes:
 
 | Outcome | Meaning |
 |---|---|
 | `.done (v : Option Value)` | Program halted normally; `v` is the return value (`.none` for void). |
 | `.trapped (t : Trap)` | A defined-trap condition was hit; `t` names the cause (see §5). |
 | `.outOfFuel` | The fuel counter hit zero before halting. Increase fuel or check for divergence. |
-| `.stuck (c : Config)` | `step?` returned `none` for a non-halted config. Should not occur for validated core programs. |
+| `.outOfMemory` | An allocation would have passed the largest address, or an object is over 16 MiB, beyond any native stack (§5.2): a resource limit, like fuel, not a trap. |
+| `.stuck (c : Config)` | `step?` returned `none` for a non-halted config. Never produced for a program `fullPipeline` accepts (`run_not_stuck`). |
 
-`stuck` is a diagnostic escape hatch, not a semantic outcome.  For any
-program that passes `validate` on elaborated core form, `step?` is total on
-reachable configs: the `step_iff` theorem proves `step? c = some n ↔ Step c n`,
-and the stuck-freedom test (`runStuckFreedomTests` in `tests/GoldenTests.lean`)
-exercises all 31 corpus programs with 100 000 fuel and asserts `.done`.
+`stuck` is a diagnostic escape hatch, not a semantic outcome.
+`run_not_stuck` (`CSemantics/Run.lean`) proves that for a program
+`fullPipeline` accepts, `runProgram` never returns it, for any entry
+function, arguments and fuel.  The proof is an invariant, `Runnable`:
+every statement left to run — in the continuation, in each suspended
+caller's continuation, and in every function body — is core form, each
+`brk` among them has a `loop` frame below it (`contOK`, which looks through
+`scope` frames), and a `loop` frame sits only under a `seq`.  `initConfig`
+gives a `Runnable` config for such a
+program (`checkCoreForm` passed on every function in `validate`'s table),
+`step_runnable` proves every `Step` keeps a config `Runnable`, and
+`step_progress` proves `step?` is never `none` on a `Runnable` config.  The
+stuck-freedom test (`runStuckFreedomTests` in `tests/GoldenTests.lean`)
+also runs every corpus program on its first baseline input with 100 000
+fuel and asserts `.done`.
 
 `outOfFuel` is distinct from `stuck` so that divergent programs (infinite
 loops) are distinguishable from genuinely stuck states.  `run_halt_stable`
@@ -185,10 +299,29 @@ arithmetic; `x86_64` (System V LP64: `char`/`short`/`int`/`long`/`long long`
 `Target` instantiated today, and is hardwired into `mkVal`, `evalExpr`, and
 `typeOf`.  `mkValFor t ty v` reduces `v` modulo `ty.modulus t` (`2^width`)
 and re-centers it into `[minVal, maxVal]` when `ty.signed`; `mkVal := mkValFor
-x86_64`.  `convert t dst v := mkValFor t dst v.toIntVal` is the C11 §6.3.1.3
-conversion — for every destination type, in-range or out, signed or
-unsigned.  `mkVal_inRange`/`mkVal_idem`/`convert_x86_inRange`/`convert_idem`
-(§7) prove this wrapping is always in range and idempotent.
+x86_64`.  `convert t dst v := mkValFor t dst (convertSrc dst v)` is the C11
+§6.3.1.3 conversion — for every destination type, in-range or out, signed or
+unsigned.  `convertSrc` is the identity (`v.toIntVal`) for every rank except
+`bool_`: converting to `_Bool` compares the source with zero (C11 §6.3.1.2)
+rather than reducing its bit pattern modulo 2, so e.g. `2`, `256`, and
+`4294967296` all convert to `1`, not `0`.  `mkVal_inRange`/`mkVal_idem`/
+`convert_x86_inRange`/`convert_idem`/`convert_bool` (§7) prove this wrapping
+is always in range, idempotent, and (for `_Bool`) the zero-compare rule.
+
+An enum type (`.enum name isConst`) resolves to its own integer type (C11
+§6.7.2.2p4): `enumIntType` gives `unsigned int` when no enumerator's value is
+negative, else `int` — the same rule gcc and clang use on x86-64.  An
+enumeration constant (`.enumConst`) is always type `int` (§6.7.2.2p3),
+regardless of its enum's own integer type.  Every enumerator's value must
+fit in `int` (§6.7.2.2p2); `validate` rejects one that doesn't with
+`ValidationError.EnumValueRange`.  `isConst` is kept across resolution, the
+same as for a scalar.  Two types are `compatible` (§6.2.7p1, 6.7.3p10,
+6.7.6.1p2) when: two pointers, their own consts match and their pointees are
+compatible; an enum and a scalar, their consts match and the scalar is the
+enum's own integer type — in either order; anything else, when equal.  An
+enum is never compatible with another enum, even one sharing its integer
+type: `enum E *p; enum F *q = p;` is rejected the same as any other
+pointee-type mismatch.
 
 `promoteType`/`promote` (C11 §6.3.1.1): any rank below `int_` (`bool_`,
 `char_`, `plainChar_`, `short_`) promotes unconditionally to signed `int`,
@@ -201,8 +334,16 @@ converts to the higher-rank type, unless the lower-rank operand is unsigned
 and the higher-rank signed type cannot represent its whole range, in which
 case both convert to the unsigned version of the higher-rank type.  Every
 binary operator applies `conv` to its operands first, then dispatches on the
-now-equal `IntType`; relational and equality operators always yield a plain
-signed `int` (`0` or `1`) regardless of their operands' type.
+now-equal `IntType`.  The relational operators `<`/`<=`/`>`/`>=` (C11
+§6.5.8p6), the equality operators `==`/`!=` (§6.5.9p3), `&&` (§6.5.13p3),
+`||` (§6.5.14p3), and unary `!` (§6.5.3.3p5) always have type plain `int`
+(value `0` or `1`), statically (`typeOf`) as well as at run time
+(`evalExpr`), regardless of their operands' type — `conv`'s common type
+plays no part in their own result type, only in how their operands compare.
+The shift operators `<<`/`>>` are the exception to `conv` from the other
+side (C11 §6.5.7p3): each operand is promoted separately instead, and the
+result has the *promoted left* operand's type — the right operand (the
+count) contributes only its value, never its type.
 
 Integer literals (`CSemantics/LitType.lean`, `literalType`) pick the first
 type from the C11 §6.4.4.1 Table 6 candidate list (keyed by radix and
@@ -211,6 +352,32 @@ suffix) that can represent the literal's value; a character-constant literal
 candidate wide enough to hold it is `.trapped (.unrepresentableLiteral v
 radix suffix)` at evaluation and `TypeError.Unrepresentable` at type-check
 (§5.1).
+
+A case label, an enumerator's value and a `_Static_assert` (at file scope
+or in a block) are integer constant expressions (C11 6.6, ADR
+`0010-integer-constant-expressions.md`): integer, character and
+enumeration constants, `sizeof` and `_Alignof` of a type, and casts to
+integer types, under unary, binary and `?:` operators.  `constValue` (`CSemantics/Types.lean`) evaluates one with
+`evalExpr`, by the rules used at run time (6.6p11), counting only the
+operands that are evaluated: not the arm of `?:` that is not chosen, nor
+the right operand of `&&` or `||` when the left decides.  One whose
+evaluation traps, or whose signed `+`, `-`, `*`, `<<` or unary `-` leaves
+its type (6.6p4), has no value: an enumerator without one is rejected
+when the document is read, and a case label or assertion is `NotConstant`
+(§5.1).  A null pointer constant is one whose value is 0 (6.3.2.3p3).
+
+`sizeof` and `_Alignof` (C11 6.5.3.4, ADR `0013-sizeof-and-alignof.md`)
+give an `unsigned long`, x86-64's `size_t`.  Of a type, they are its size
+(`typeSize`) and alignment (`typeAlign`), a literal from the moment the
+document is read, so they serve in every constant expression above; the
+type must be complete, so an enumeration it names is defined before it,
+and an array type of 2^63 bytes or more is rejected when read.
+`sizeof e` is the size of `e`'s type, found by the type checker without
+evaluating `e` and without turning an array into a pointer, so `sizeof a
+/ sizeof a[0]` counts `a`'s elements; the elaborator puts that size in its
+place (`.sizeofExpr` never reaches the core), and nothing in `e` runs: no
+increment, call or trap.  `sizeof e` is not yet an integer constant
+expression: the type of `e` is known only to the type checker.
 
 The following behaviors are **defined** in this semantics but are
 **undefined behavior** in ISO C.  Code that relies on the C-UB column is
@@ -223,15 +390,24 @@ not portable; the Lean column states what this semantics does.
 | `INT_MIN % -1` | Undefined behavior | `.trapped .divOverflow` |
 | Division by zero | Undefined behavior | `.trapped .divByZero` |
 | Modulo by zero | Undefined behavior | `.trapped .modByZero` |
-| Shift by ≥ the operand type's width, or negative | Undefined behavior | `.trapped .shiftOverflow` |
+| Shift count ≥ the promoted left operand's width, or negative | Undefined behavior | `.trapped .shiftOverflow` |
+| Signed `<<` with a negative left operand, or a result that doesn't fit the promoted left operand's type (C11 §6.5.7p4) | Undefined behavior | Same as signed integer overflow above: `a * 2^count` wraps modulo `2^width` for the promoted left operand's own `IntType`; no trap |
 | Read of uninitialized variable | Undefined behavior | `.trapped (.uninitRead name)` |
-| Array index out of bounds | Undefined behavior | `.trapped (.indexOOB name idx len)` |
+| Use of an indeterminate value: a memory object's never-written bytes, or a value computed from them (§5.2) | Undefined behavior where it is used | `.trapped .indetUse` where it decides a condition, computes an address, divides, or crosses a call; a copy or an operation on it gives another indeterminate value |
+| Subscript of an array outside its length, also inside the enclosing array (`a[1][7]` in `int a[4][5]`) | Undefined behavior | `.trapped (.indexOOB name idx len)`, against the subscripted array type's own length |
+| Pointer arithmetic leaving its array (start to one past the end), or from a null pointer | Undefined behavior | `.trapped .ptrArithOOB` at the arithmetic, whether or not the result is dereferenced |
+| Arithmetic, comparison, subtraction or truth test of a pointer to an object whose lifetime ended | Undefined behavior | `.trapped .deadPtrUse` |
+| Copy of a pointer to an object whose lifetime ended (assignment, argument, returned value) | Undefined behavior (its value is indeterminate, 6.2.4p2) | Copied; no trap (D8) |
+| `<`, `<=`, `>`, `>=` or `-` on two pointers into different objects, or on a null pointer | Undefined behavior | `.trapped .crossObjectPtrOp` |
+| Pointer arithmetic or subtraction leaving a row but staying in its enclosing array (`int *p = a[1]; p[7]`, or `a[1] - a[0]`, in `int a[4][5]`) | Undefined behavior | Checked against the whole block, so no trap: a pointer does not carry its row's length (D8) |
+| Dereference of a null pointer | Undefined behavior | `.trapped .nullDeref` |
+| Dereference of a pointer to an object whose lifetime ended | Undefined behavior | `.trapped .deadDeref` |
+| Store to a `const` object through a pointer that casts `const` away | Undefined behavior | `.trapped .constWrite`; except an object declared directly in a `switch` case's statements, which the switch lowering hoists without `const`: the store happens |
 | Expression evaluation order | Unspecified | Fixed left-to-right (elaborator makes all side-effecting subexpressions explicit before evaluation) |
 | Right-shift of negative signed integer | Implementation-defined | Arithmetic (sign-extending) shift on every signed type, since `x86_64.arithRShift = true` |
+| Enum's integer type | Implementation-defined | `unsigned int` when no enumerator is negative, else `int` |
 | Call to undeclared function | Undefined behavior | `.trapped (.unknownFunction name)` |
-| Array parameter given non-array-variable argument | Constraint violation | `.trapped (.badArrayArg param)` |
 | Callee returns void; caller expects a value | Undefined behavior | `.trapped (.noReturnValue fn)` |
-| Same array variable passed to two array parameters | Undefined behavior (aliased writes) | Rejected by `validate`; `ValidationError.DuplicateArrayArg (fn, arrayVar)` |
 
 Two related behaviors are standard-compliant, not deviations, and are listed
 here only because they are easy to mistake for one: converting an
@@ -252,19 +428,22 @@ modulo-by-zero inputs.
 
 ### 5.1 Static type checker
 
-`CSemantics/Types.lean` provides `typeOf (ctx : TyCtx) (enumConsts enumTypes
-: List String) : CExpr → Except TypeError CType`, a static type-of-expression
-function over the **surface** grammar (it accepts `assign`, `incdec`,
-`ternary`, `comma`, and `call` in expression position; it does not require
-`coreNF`).  `TyCtx` is `{ vars : List (String × CType), funcs : List (String
-× CFunc) }`.  `enumConsts` is the program's enumerator member names and
-`enumTypes` its enum tag names (`CProgram.enums`, flattened the same way as
-`Validate.lean`'s `validate`); `resolveIntType` resolves an `.enum tag`
-`CType` to the signed-`int` `IntType` when `tag` is in `enumTypes` (C11
-6.4.4.3 / 6.7.2.2), and `.enumConst` looks `name` up in `enumConsts`.
+`CSemantics/Types.lean` provides `typeOf (ctx : TyCtx) (enumConsts : List
+String) (enumTypes : List CEnumDef) : CExpr → Except TypeError CType`, a
+static type-of-expression function over the **surface** grammar (it accepts
+`assign`, `incdec`, `ternary`, `comma`, and `call` in expression position; it
+does not require `coreNF`).  `TyCtx` is `{ vars : List (String × CType),
+funcs : List (String × CFunc) }`.  `enumConsts` is the program's enumerator
+member names, flattened from `CProgram.enums` the same way as
+`Validate.lean`'s `validate`; `enumTypes` is `CProgram.enums` itself, the
+enum definitions.  `resolveIntType` resolves an `.enum tag` `CType` to
+`tag`'s own integer type (`enumIntType`, C11 6.7.2.2p4) when `tag` is found
+in `enumTypes`, and `.enumConst` looks `name` up in `enumConsts` (always
+`int`, C11 6.7.2.2p3).
 `typeOf` is a pure function; it does not itself walk a whole `CProgram` or
-`CFunc` body — `Crun.lean`'s `typeCheckProg` does that, calling `typeOf` at
-every expression position in every statement (`docs/cli.md`).
+`CFunc` body — `CSemantics/Run.lean`'s `typeCheckProg` does that (run as
+part of `fullPipeline`, §1), calling `typeOf` at every expression position
+in every statement (`docs/cli.md`).
 
 Constraint list (`TypeError`, each the exact condition `typeOf` reports it
 under):
@@ -273,22 +452,198 @@ under):
 |---|---|
 | `UnboundVar name` | a `var` (or `call`) name not in `ctx.vars` / `ctx.funcs` |
 | `UnknownEnum name` | an `enumConst` not in `enumConsts`, or an `enum` `CType` whose tag is not in `enumTypes` |
-| `NotScalar ty` | an array (or non-integer) type used where a scalar is required: index base, arithmetic operand, ternary/assign operand |
+| `NotScalar ty` | a type that is not an integer where one is required: an arithmetic operand (a pointer only under `+` and `-`, or `<`, `<=`, `>` and `>=` against a pointer, §5.2), an index, an index base other than an array or a pointer, a switch controlling expression (6.8.4.2p1); or an array as an assignment destination (6.5.16p2) |
 | `NotArithmetic ty` | reserved; not currently produced by any `typeOf` case |
-| `NotLvalue e` | the left-hand side of an `assign` is not a `var` or `index` |
+| `NotLvalue e` | the left-hand side of an `assign` is not a `var`, `index`, or `deref`, or the operand of `&` is not a `var`, `index` or `deref` (§5.2) |
 | `ArityMismatch callee expected got` | a `call`'s argument count doesn't match the callee's parameter count |
-| `ArgType callee i` | argument `i` is an array where the parameter is scalar (or vice versa), or the two array element types differ |
-| `BadCast ty` | a `cast` whose target type is an array |
+| `BadCast ty` | a `cast` whose target type is an array, or a cast to or from a pointer other than the pointer-cast forms §5.2 allows |
 | `Unrepresentable v radix suffix` | an integer literal with no candidate type wide enough to hold it (§5) |
-| `AssignToConst name` | an `assign` or `incdec` whose target is a `const`-qualified variable |
+| `AssignToConst target` | an `assign` or `incdec` whose target (a `var`, `index`, or `deref`) has `const`-qualified type — see §5.2 |
+| `NotPointer ty` | unop `*`'s operand is not a pointer (§5.2) |
+| `NotAssignable want got` | a non-array, non-arithmetic, non-pointer-compatible assignment/initialization/argument/return pairing (§5.2) |
+| `BadOperands op l r` | `==`/`!=`, or `?:`'s arms, between operand types that are neither both arithmetic nor pointer-compatible; or `-`, `<`, `<=`, `>` or `>=` between two pointers whose pointees are not compatible (§5.2) |
+| `DuplicateCase v` | two switch case constants equal after conversion to the switch's own promoted controlling type (6.8.4.2p3) |
+| `DuplicateDefault` | a switch with more than one `default` label (6.8.4.2p3) |
+| `NotConstant e` | a case label or `_Static_assert` condition that is not an integer constant expression, or whose evaluation traps or overflows (6.6p4, p6; §5) |
+| `StaticAssert e` | a `_Static_assert` whose condition is 0 (6.7.10p2) |
+
+---
+
+## 5.2 Pointers
+
+Pointer syntax and C11's static rules for it are accepted and fully
+type-checked (ADR `0002-memory-model.md`, decisions D2, D8, D9), and
+pointers to variables run (ADR `0008-pointers-at-run-time.md`, below).
+
+**Accepted syntax.** A pointer declarator for a parameter, local, or return
+type, where the pointee is an integer type, an enum, a typedef'd integer
+type, another pointer, or an array; `const` may sit at any level (`const int *`,
+`int *const`, `const int *const *`), including through a typedef naming a
+pointer type.  `&e` and `*e`; `*e` also as the target of `=`, compound
+assignment, and `++`/`--`.  `==`/`!=` between two pointers, or between a
+pointer and a null pointer constant (an integer constant expression whose
+value is 0, §5 — C11 6.3.2.3p3); `<`, `<=`, `>`, `>=` and `-` between two
+pointers.  A pointer as a condition (`if`,
+`while`, `for`, `do`, `!`, `&&`, `||`, and the condition of `?:`), and as
+either or both arms of `?:` itself.  Casts that change only the pointee's
+own top-level `const`, that turn a null pointer constant into a pointer, or
+that turn a pointer into `_Bool`.
+
+**Static rules** (`CSemantics/Types.lean`'s `typeOf`):
+
+- `&e` (6.5.3.2p1): `e` must be a variable, an element `a[i]`, or a `*e`;
+  anything else is `NotLvalue`.  The result is a pointer to `e`'s own type
+  with its qualifiers kept, so `&a` for an array points to the whole array
+  (6.5.3.2p3).
+- `*e` (6.5.3.2p2): `e` must be a pointer, else `NotPointer ty`; the result
+  is the pointee type.
+- Assignability (6.5.16.1p1), checked identically at assignment, a
+  declaration's initializer (6.7.9p11), an argument (6.5.2.2p2), and return
+  (6.8.6.4p3): destination `D`, source `S` — both arithmetic; or `D` a
+  pointer and the source a null pointer constant; or both pointers whose
+  pointees, each with only its own top-level `const` removed, are
+  `compatible` (a deeper `const` must match exactly), and `D`'s pointee is
+  `const` if `S`'s is; or `D` is `_Bool` and `S` is a pointer (6.3.1.2,
+  6.5.16.1p1 last bullet).  Anything else is `NotAssignable want got`.
+  Compound assignment checks its operands as the binary operator would
+  (6.5.16.2p1), so `p += 1` stays rejected.
+- Modifiable lvalue (6.5.16p2, 6.5.2.4p1, 6.5.3.1p1): `=`, compound
+  assignment, or `++`/`--` on an lvalue of `const` type — a `const`
+  variable, a `const` pointer variable, or `*p` through a pointer to
+  `const` — is `AssignToConst target`, for every lvalue form.
+- `==`/`!=` (6.5.9p2): both arithmetic; or both pointers whose pointees are
+  `compatible` up to their own top-level `const` (no direction, unlike
+  assignability); or a pointer and a null pointer constant.  Anything else
+  is `BadOperands op l r`.  The result is always `int`.
+- `!`, `&&`, `||` accept a pointer operand, and `?:`'s condition accepts a
+  pointer; result types are unchanged (6.5.3.3p1, 6.5.13p2, 6.5.14p2,
+  6.5.15p2).  `?:`'s arms (6.5.15p3, p6): both arithmetic (the usual
+  arithmetic conversion, 6.5.15p5); or both pointers whose pointees are
+  `compatible` up to their own top-level `const`, giving a pointer to that
+  pointee, `const` if either arm's is; or a pointer arm and a null pointer
+  constant, giving the pointer arm's type with its own `const` dropped.
+  `compatible` (§5) lets an enum pointee match its own integer type, never
+  another enum.
+  Anything else with a pointer arm is `BadOperands "?:" l r`.
+- A cast to a pointer type is valid only from a pointer whose pointee
+  is `compatible` with the destination's up to its own top-level `const`, or
+  from a null pointer constant; a cast from a pointer to `_Bool` is valid
+  (6.3.1.2: compared with null, not truncated); every other cast to or
+  from a pointer is `BadCast ty`.
+- Arithmetic (6.5.6p2, p8): a pointer plus or minus an integer, or an
+  integer plus a pointer, has the pointer's type; `p[i]` is `*(p + i)`
+  (6.5.2.1p2); `++`, `--`, `+=` and `-=` move a pointer.  An array operand
+  is its first element's address (6.3.2.1p3).
+- Relational comparison and subtraction (6.5.8p2, 6.5.6p3, p9): two
+  pointers whose pointees are `compatible` up to their own top-level
+  `const`; `<`, `<=`, `>` and `>=` give an `int`, and `p - q` a `long`,
+  x86-64's `ptrdiff_t`.  Two other pointers are `BadOperands`; a pointer
+  against an integer, a null pointer constant included, is `NotScalar`.
+
+**Conversions** (`CSemantics/Elab.lean`'s `castIfNeeded`): at the four
+assignability sites above, when the source's type differs from the
+destination's up to the destination's own top-level `const` — a null
+pointer constant, a pointee gaining `const`, or a `_Bool` destination with
+a pointer source — the source is wrapped in `.cast destTy e`, the same
+mechanism §1 describes for arithmetic conversions, so core form stays
+type-exact at every site.  `&*e` elaborates to `e` directly (6.5.3.2p3:
+neither operator is evaluated).  A null pointer constant compared with a
+pointer is cast to that pointer's type (6.5.9p5).  The `?:` temporary
+(§1) is typed by calling `typeOf` on the elaborated ternary itself, so this
+arm rule is not duplicated in the elaborator.
+
+**Run time.** A pointer value (`Value.ptr`) is an address and a
+provenance (the block it points into, or none), with the type its loads
+and stores use.  Memory (`Config.mem`, `CSemantics/Memory.lean`) is a
+list of blocks of byte cells; a block is allocated at address 4096 or
+above, with a free byte after it, and is never reused, so a dangling
+pointer always finds its dead block.
+
+- **Memory objects.** An array, and a variable whose address `&` takes
+  anywhere in its function, is a memory object, parameters included (D3);
+  every other variable stays in `Env.scalars`.  The elaborator declares an
+  object with `obj` instead of `decl`, reads and writes a scalar one as
+  `*&x` (6.5.3.2p3), and stores a call result into it through a
+  temporary.  An address-taken
+  parameter is renamed, and the function body starts by declaring the
+  object from it.
+- **Lifetimes** (6.2.4p6).  A statement list that declares an object
+  directly is a `block`: entering it allocates one block per such object,
+  in order, sized and aligned by the object's type (on x86-64 a scalar's
+  alignment is its size, an array's its element's), and binds its name in
+  `Env.objs`; `obj` stores
+  the initializer, after which a `const` object is read-only.  The blocks
+  are freed when the list ends, when a `brk` leaves it, or when the
+  function returns (§2).  Each loop iteration enters its body again, so it
+  gets new blocks (6.8.5p5); a `for` init's objects end with the loop; a
+  `switch` whose lowering hoists an object is a block of its own.  A
+  program that takes no address runs exactly as before.
+- **Operations.** `&x` is a pointer to x's block.  `*e` loads at e's
+  address by e's pointee type, and `*e = v` stores there; `*e op= v` and
+  `(*e)++` elaborate to a load and a store through the same pointer.
+  `==`/`!=` compare addresses (6.5.9p6); a pointer used as a condition, or
+  converted to `_Bool`, is compared with null (6.3.1.2).  `<`, `<=`, `>`
+  and `>=` compare the addresses of two pointers into one block, and
+  `p - q` gives the number of elements from `q` to `p` (6.5.8p5, 6.5.6p9;
+  ADR `0012-pointer-comparison.md`).  A cast that
+  changes only qualifiers keeps address and provenance; a null pointer
+  constant cast to a pointer type is the null pointer.
+- **Traps** (D8).  A load or store at the null pointer is `nullDeref`, in
+  a freed block `deadDeref`, outside its block `oobDeref` (nothing reaches
+  it before pointer arithmetic); a store to a read-only block is
+  `constWrite`.  `<`, `<=`, `>`, `>=` or `-` on pointers into different
+  blocks, or on a null pointer, is `crossObjectPtrOp`.  A pointer into a
+  freed block may be copied, by assignment, as an argument or as a
+  returned value; any other use is `deadPtrUse`: arithmetic, a
+  comparison, a subtraction, a condition, `!`, `&&`, `||`, a conversion
+  to `_Bool`, also beside an indeterminate operand.  The sanitizer builds
+  report pointers into two objects compared or subtracted, a null pointer
+  against a non-null one, and a dangling pointer against a live one;
+  nothing reports two null pointers, or a dangling pointer's equality or
+  truth test (`tests/oracle/arrays.c`).
+- **Indeterminate values** (D5, ADR `0009-indeterminate-values.md`).  A
+  load of never-written bytes gives an indeterminate value
+  (`Value.indet ty`), not a trap.  Assignment, initialization and stores
+  copy it, and casts, arithmetic, comparisons and shifts on it give
+  another, of the result's type.  It traps `indetUse` where it is used:
+  as the condition of `if`, `while`, `do`, `for`, `?:` or `switch`, or the
+  left operand of `&&` or `||`; to compute the address of a load or store
+  (`*p`, an array index); as a divisor; and as a call argument or a
+  returned value — the uses clang's memory sanitizer reports
+  (`tests/oracle/indet.c`), though the sanitizer tracks single bits, so
+  it passes a value no indeterminate bit decides, such as `x & 0`, whose
+  use traps here.  A temporary declared and never assigned
+  still traps `uninitRead` when read; one assigned an indeterminate value
+  holds it.
+- **Arrays** (ADR `0011-arrays-as-objects.md`).  Every array is a memory
+  object, sized its length times its element's size, with its element's
+  alignment (`typeSize`, `typeAlign`).  A subscript `a[i]` whose base has
+  array type checks `i` against that type's own length — below it for an
+  access, up to it for `&a[i]` (6.5.3.2p3) — and traps `indexOOB`
+  otherwise, so `a[1][7]` in `int a[4][5]` traps inside the block (D8,
+  Annex J.2); an element that is itself an array is its first element's
+  address, and `*p` for a pointer to an array requires the whole array in
+  `p`'s live block.  A `const` array is read-only once declared.  `a[i] =
+  e` is the `assignIndex` rule.  `p + n`, `n + p` and
+  `p - n` move by `n` elements and trap `ptrArithOOB` when the result
+  leaves the block (start to one past the end) or `p` is null, and
+  `deadPtrUse` when `p` points into a freed block.
+- **Out of memory.** An allocation past the largest address, or of an
+  object over 16 MiB, ends the run with `.outOfMemory` (§4).
+
+**Not yet supported**: array initializers; `sizeof e` of an expression
+in a constant expression (`NotConstant` in a case label or assertion,
+rejected when read in an enumerator, and `RejectVLA` from the front end
+in an array length; `sizeof` of a type is supported everywhere);
+integer–pointer casts and general pointer-to-pointer casts (D9); `void *`.
 
 ---
 
 ## 6. Running the differential gate
 
 The differential gate compares the Lean runner's output against `gcc`
-baselines compiled and run on the host.  It covers all 31 programs
-in the corpus.
+baselines compiled and run on the host.  It covers every program in
+`bench/corpus`.
 
 **One-shot run:**
 
@@ -317,13 +672,11 @@ without errors.
 
 **Adding a program to the gate:**
 
-1. Add a `tests/golden/<name>.json` file (produced by the C-to-JSON
-   front-end) and a `bench/baseline/<name>.txt` file (tab-separated
-   `input<TAB>expected_output` lines, `#`-prefixed comment lines ignored).
-2. Add `<name>` to the `PROGRAMS` array in `scripts/lean_diff.sh`.
-3. Add a `runOne "name" "fn" [args]` call in `runStuckFreedomTests` in
-   `tests/GoldenTests.lean`.
-4. Run `lake test` to confirm it passes.
+`scripts/lean_diff.sh`, `scripts/translation_validate.sh`, and the test
+suites all read `bench/corpus` directly, so a new program just needs its
+directory, a `bench/spec.py` entry, its generated golden and baseline, and
+a regenerated `bench/perf-baseline.txt` (see `bench/README.md`). Run
+`lake test` to confirm it passes.
 
 ### Outcome classes
 
@@ -351,18 +704,14 @@ No `sorryAx` appears anywhere in the build.
 | `step_det` | `Step.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `halt_no_step` | `Step.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `unwindToLoop_spec` | `Step.lean` | `[propext]` |
-| `arrWrite_length` | `Frame.lean` | `[propext]` |
-| `arrWrite_get_same` | `Frame.lean` | `[propext]` |
-| `arrWrite_get_other` | `Frame.lean` | `[propext]` |
-| `arrWrite_other_arrays` | `Frame.lean` | `[propext, Classical.choice, Quot.sound]` |
-| `step_preserves_untouched_array` | `Frame.lean` | `[propext, Classical.choice, Quot.sound]` |
-| `scalar_assign_preserves_arrays` | `Frame.lean` | `[propext, Quot.sound]` |
-| `array_assign_preserves_scalars` | `Frame.lean` | `[propext, Quot.sound]` |
-| `funcs_unchanged` | `Frame.lean` | `[propext, Quot.sound]` |
-| `run_zero` | `Run.lean` | `[propext, Quot.sound]` |
-| `run_mono_of_cont` | `Run.lean` | `[propext, Quot.sound]` |
+| `funcs_unchanged` | `Frame.lean` | `[propext, Classical.choice, Quot.sound]` |
+| `run_zero` | `Run.lean` | `[propext, Classical.choice, Quot.sound]` |
+| `run_mono_of_cont` | `Run.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `run_halt_stable` | `Run.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `run_stuck_stable` | `Run.lean` | `[propext, Classical.choice, Quot.sound]` |
+| `step_progress` | `Run.lean` | `[propext, Classical.choice, Quot.sound]` |
+| `step_runnable` | `Run.lean` | `[propext, Classical.choice, Quot.sound]` |
+| `run_not_stuck` | `Run.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `mkVal_inRange` | `Runtime.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `mkVal_idem` | `Runtime.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `mkVal_unsigned_mod` | `Runtime.lean` | `[propext]` |
@@ -370,6 +719,22 @@ No `sorryAx` appears anywhere in the build.
 | `mkVal_id_of_inRange` | `Runtime.lean` | `[propext, Quot.sound]` |
 | `convert_idem` | `Runtime.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `convert_id_of_inRange` | `Runtime.lean` | `[propext, Quot.sound]` |
+| `convert_bool` | `Runtime.lean` | `[propext, Quot.sound]` |
+| `decode_encode` | `Memory.lean` | `[propext, Quot.sound]` |
+| `wf_empty` | `Memory.lean` | `[propext, Quot.sound]` |
+| `alloc_wf` | `Memory.lean` | `[propext, Quot.sound]` |
+| `free_wf` | `Memory.lean` | `[propext]` |
+| `setReadOnly_wf` | `Memory.lean` | `[propext]` |
+| `store_wf` | `Memory.lean` | `[propext, Quot.sound]` |
+| `storeBytes_wf` | `Memory.lean` | `[propext, Quot.sound]` |
+| `load_store_same` | `Memory.lean` | `[propext, Quot.sound]` |
+| `load_store_other` | `Memory.lean` | `[propext, Quot.sound]` |
+| `loadBytes_storeBytes_same` | `Memory.lean` | `[propext, Quot.sound]` |
+| `loadBytes_storeBytes_other` | `Memory.lean` | `[propext, Quot.sound]` |
+| `load_alloc_unchanged` | `Memory.lean` | `[propext, Quot.sound]` |
+| `load_alloc_same` | `Memory.lean` | `[propext, Classical.choice, Quot.sound]` |
+| `load_free` | `Memory.lean` | `[propext]` |
+| `load_free_other` | `Memory.lean` | `[propext, Quot.sound]` |
 
 `Classical.choice` appears in soundness, completeness, and stability proofs
 because `cases` on inductive types under dependent pattern matching uses it
@@ -395,10 +760,11 @@ equation lemmas proving that the compiled function unfolds as written are
 themselves proved using `Classical.choice`/`propext`/`Quot.sound` — a proof
 obligation about the *definition*, not a computational step the running
 program performs.  `literalType` is not recursive, but exhibits the same
-axiom set for the same underlying reason: `CSemantics/Types.lean`'s
-`convType`/`promoteType` (also non-recursive, checked the same way) already
-carry a `[propext]` dependency from their own nested pattern matches, which
-is the same elaborator-generated-equation-lemma mechanism at smaller scale.
+axiom set for the same underlying reason: `convType` (`CSemantics/Types.lean`)
+and `promoteType` (`CSemantics/Runtime.lean`), also non-recursive and checked
+the same way, already carry a `[propext]` dependency from their own nested
+pattern matches, which is the same elaborator-generated-equation-lemma
+mechanism at smaller scale.
 None of these axioms appear in the compiled, kernel-reducible code that
 actually executes; they are artifacts of *proving things about* the
 definitions, erased at runtime, and are not a soundness or computability
@@ -410,14 +776,21 @@ assumption about the semantics.
 
 The front end (`frontend/c_to_json.py`) emits a `"loc"` field on every
 statement node and every function definition it serializes to JSON, since
-schema version 2.  The current schema version is **3** (field
-`schema_version: 3` in the top-level object); the Lean importer accepts only
-3 and rejects anything else with an error naming the found and expected
-versions.  Schema v3 is the one carrying the full integer type set described
-in §5: the twelve canonical type strings, `const`/array-element type shapes,
-integer-literal `radix`/`suffix` metadata, `cast` expression nodes, and
-typedef-reference annotations — see `VERSIONS.md` for the exact v2→v3 and
-v1→v2 changelogs.
+schema version 2.  The current schema version is **6** (field
+`schema_version: 6` in the top-level object); the Lean importer accepts only
+6 and rejects anything else with an error naming the found and expected
+versions.  Schema v6 gives an array type its length, `{"array": T, "len":
+E}` (§3).  Schema v5 carries case labels, enumerator values and
+`_Static_assert` conditions as expressions, each an integer constant
+expression (§5).  Schema v4 added the pointer type and expression shapes described
+in §5.2: `{"ptr": T, "const"?: true}`, `{"kind": "addrof", "e": E}`, and
+`{"kind": "deref", "e": E}`.  A pointer type can carry a `"typedef"` field
+at its use site like any other typedef'd type (§5).  Schema v3 is the one
+carrying the full integer type set described in §5: the twelve canonical
+type strings, `const`/array-element type shapes, integer-literal
+`radix`/`suffix` metadata, `cast` expression nodes, and typedef-reference
+annotations — see `VERSIONS.md` for the exact v5→v6, v4→v5, v3→v4,
+v2→v3, and v1→v2 changelogs.
 
 ### Loc structure
 
@@ -425,8 +798,10 @@ v1→v2 changelogs.
 { file : Option String, line : Nat, col : Option Nat }
 ```
 
-`file` is the source path as emitted by pycparser, normalized to be relative
-to the repository root via `os.path.relpath`.  `col` uses 1-based column
+`file` is `none` when the location is in the program's own file — the
+common case — and otherwise the basename of the other file pycparser names
+(a `#include`d header, were one ever accepted); the front end never
+emits a full or repository-relative path.  `col` uses 1-based column
 numbers matching pycparser's `Coord.column` attribute.  Both fields are
 optional so that hand-constructed programs (unit tests, bench programs) can
 omit them without issue.
@@ -456,6 +831,11 @@ file:line:col: TRAP ...
 file:line: TRAP ...          (when col is absent)
 file:line:col: OUTOFFUEL
 ```
+
+`file` here is `l.file`, or (the common case) the program's own file name
+(`CProgram.file`) when `l.file` is `none` — `renderResult`/`locToString`
+(`CSemantics/Run.lean`) take that name as a parameter, so a trap or
+`outOfFuel` in the program's own file is never rendered with a placeholder.
 
 When `loc = none` (hand-constructed programs that omit the optional `loc`
 field), the prefix is omitted and output is identical to the pre-location

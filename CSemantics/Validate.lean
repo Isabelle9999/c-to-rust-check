@@ -1,6 +1,7 @@
 import Std.Data.HashMap
 import CSemantics.Ast
 import CSemantics.Runtime
+import CSemantics.Types
 
 -- structured error types; never strings
 inductive ValidationError where
@@ -10,10 +11,25 @@ inductive ValidationError where
   | UnboundVar        (name fn : String)
   | Redeclaration     (name fn : String)
   | BreakOutsideLoop  (fn : String)
-  | DuplicateArrayArg (fn arrayVar : String)
   | UnknownEnumConst  (name fn : String)
   | UnknownEnumType   (name fn : String)
   | AssignToConst     (name fn : String)
+  -- fullPipeline's post-elaboration gate: a function the elaborator did not
+  -- reduce to core form (checkCoreForm). A located rejection in place of a
+  -- `step?` stuck state, for any future elaborator gap.
+  | NotCoreForm       (fn : String)
+  -- C11 6.5.16.1 (assignment), 6.7.9p11 (initialization), 6.5.2.2p7 (argument
+  -- passing), 6.8.6.4p3 (return): the elaborated source's type must equal the
+  -- destination's exactly. `site` names where: "assign", "init", "return", or
+  -- "arg<i>:<callee>".
+  | ConversionMismatch   (fn site : String) (want got : CType)
+  -- typeOf itself failed, or resolved to a non-scalar, on an elaborated
+  -- program where this should be unreachable: an elaborator-internal bug.
+  | ConversionCheckFailed (fn site : String)
+  -- C11 6.2.5p6: _Bool is unsigned; ⟨true, .bool_⟩ is not a valid C type.
+  | SignedBool (fn : String)
+  -- C11 6.7.2.2p2: an enumerator's value must fit in int.
+  | EnumValueRange (name : String) (value : Int)
   deriving Repr
 
 -- validation error paired with an optional source location
@@ -22,16 +38,18 @@ structure Located (α : Type) where
   err : α
   deriving Repr
 
--- argument to an entry function: scalar or array
+-- argument to an entry function: a scalar, or an array for a pointer
+-- parameter, passed as its first element's address
 inductive Arg where
   | scalar (v : Value)
   | array  (vs : Array Value)
 
--- array params in entry position: the runner layer defines the passing convention
+-- OutOfMemory: an array argument's block could not be placed
 inductive InitError where
   | NoSuchFunction   (name : String)
   | ArgCountMismatch (expected got : Nat)
   | ArgTypeMismatch  (name : String)
+  | OutOfMemory
   deriving Repr
 
 -- constructor private: only validate can produce a ValidatedProgram
@@ -44,7 +62,9 @@ structure ValidatedProgram where
 -- coreNF: true iff program uses only core constructs
 -- surface exprs rejected: assign, incdec, ternary, comma
 -- surface stmts rejected: dowhile, for_, switch
-private def coreNFExpr : CExpr → Bool
+-- & applies to a variable or an array element (the elaborator turns &*e
+-- into e)
+def coreNFExpr : CExpr → Bool
   | .intlit _ _ _ => true
   | .var _        => true
   | .binop _ l r  => coreNFExpr l && coreNFExpr r
@@ -57,6 +77,11 @@ private def coreNFExpr : CExpr → Bool
   | .ternary _ _ _ => false
   | .comma _ _     => false
   | .enumConst _   => false
+  | .addrOf (.var _) => true
+  | .addrOf (.index b i) => coreNFExpr b && coreNFExpr i
+  | .addrOf _      => false
+  | .deref e       => coreNFExpr e
+  | .sizeofExpr _  => false
 termination_by e => sizeOf e
 
 -- true iff e is a call whose every argument is a core expression
@@ -64,62 +89,55 @@ private def isCallWithCoreArgs : CExpr → Bool
   | .call _ args => args.attach.all (fun ⟨a, _⟩ => coreNFExpr a)
   | _            => false
 
-private def coreNFStmt : CStmt → Bool
+-- inLoop: some enclosing whl catches a brk
+def coreNFStmt (inLoop : Bool) : CStmt → Bool
   | .decl _ _ init => init.all (fun e => coreNFExpr e || isCallWithCoreArgs e)
-  | .assign "=" l r => coreNFExpr l && (coreNFExpr r || isCallWithCoreArgs r)
+  | .obj _ _ init  => init.all coreNFExpr
+  -- a call result goes only into a variable
+  | .assign "=" (.var _) r => coreNFExpr r || isCallWithCoreArgs r
+  | .assign "=" (.index b i) r => coreNFExpr b && coreNFExpr i && coreNFExpr r
+  | .assign "=" (.deref p) r => coreNFExpr p && coreNFExpr r
   | .assign _ _ _   => false
   | .ite e thn els =>
       coreNFExpr e &&
-      thn.attach.all (fun ⟨s, _⟩ => coreNFStmt s) &&
+      thn.attach.all (fun ⟨s, _⟩ => coreNFStmt inLoop s) &&
       (match els with
        | .none    => true
-       | .some ls => ls.attach.all (fun ⟨s, _⟩ => coreNFStmt s))
-  | .whl e body    => coreNFExpr e && body.attach.all (fun ⟨s, _⟩ => coreNFStmt s)
+       | .some ls => ls.attach.all (fun ⟨s, _⟩ => coreNFStmt inLoop s))
+  | .whl e body    => coreNFExpr e && body.attach.all (fun ⟨s, _⟩ => coreNFStmt true s)
   | .ret v         => v.all coreNFExpr
-  | .brk           => true
+  | .brk           => inLoop
   | .exprstmt e    => coreNFExpr e || isCallWithCoreArgs e
   | .dowhile _ _   => false
   | .for_ _ _ _ _  => false
   | .switch _ _    => false
-  | .codeLoc _ s   => coreNFStmt s
+  | .block body    => body.attach.all (fun ⟨s, _⟩ => coreNFStmt inLoop s)
+  | .codeLoc _ s   => coreNFStmt inLoop s
 termination_by s => sizeOf s
+
+def coreNFFunc (f : CFunc) : Bool :=
+  f.body.all (coreNFStmt false)
 
 def coreNF (prog : CProgram) : Bool :=
-  prog.functions.all fun f => f.body.all coreNFStmt
+  prog.functions.all coreNFFunc
 
--- all names declared anywhere in a statement; flow-insensitive, no ordering check
-private def declaredNames : CStmt → List String
-  | .decl n _ _   => [n]
-  | .ite _ thn els =>
-      thn.attach.flatMap (fun ⟨s, _⟩ => declaredNames s) ++
-      (match els with
-       | .none    => []
-       | .some ls => ls.attach.flatMap (fun ⟨s, _⟩ => declaredNames s))
-  | .whl _ body     => body.attach.flatMap (fun ⟨s, _⟩ => declaredNames s)
-  | .dowhile _ body => body.attach.flatMap (fun ⟨s, _⟩ => declaredNames s)
-  | .for_ ini _ _ body =>
-      (match ini with | .none => [] | .some s => declaredNames s) ++
-      body.attach.flatMap (fun ⟨s, _⟩ => declaredNames s)
-  | .switch _ cases =>
-      cases.attach.flatMap (fun ⟨c, _⟩ =>
-        match c with
-        | .mk _ body => body.attach.flatMap (fun ⟨s, _⟩ => declaredNames s))
-  | .codeLoc _ s => declaredNames s
-  | _ => []
-termination_by s => sizeOf s
-decreasing_by
-  -- switch inner goal has BOTH s ∈ body (List CStmt) and CCase.mk _ body ∈ cases
-  -- (List CCase); type-annotating the list lets ‹_ ∈ (_ : T)› pick the right one
-  all_goals first
-    | (have h1 := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›
-       have h2 := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CCase)›
-       simp at h1 h2 ⊢; omega)
-    | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›; simp at h ⊢; omega)
-    | (simp_wf; omega)
+-- checkCoreForm: the elaborated program must be entirely in core form; the
+-- first function that isn't fails at its own f.loc (function-level errors
+-- use f.loc, as Redeclaration does)
+def checkCoreForm (prog : CProgram) : Except (Located ValidationError) Unit :=
+  match prog.functions.find? (fun f => !coreNFFunc f) with
+  | .none   => .ok ()
+  | .some f => .error ⟨f.loc, .NotCoreForm f.name⟩
+
+-- all names declared anywhere in a statement; flow-insensitive, no ordering
+-- check. Same walk as Types.lean's declaredTypes, dropping each pair's type.
+private def declaredNames (s : CStmt) : List String := (declaredTypes s).map (·.1)
 
 -- names of const-typed scalars declared anywhere in a statement (flow-insensitive)
 private def constDeclNames : CStmt → List String
   | .decl n (.scalar _ true) _ => [n]
+  | .decl n (.enum _ true) _   => [n]
+  | .decl n (.ptr _ true) _    => [n]
   | .ite _ thn els =>
       thn.attach.flatMap (fun ⟨s, _⟩ => constDeclNames s) ++
       (match els with
@@ -134,6 +152,7 @@ private def constDeclNames : CStmt → List String
       cases.attach.flatMap (fun ⟨c, _⟩ =>
         match c with
         | .mk _ body => body.attach.flatMap (fun ⟨s, _⟩ => constDeclNames s))
+  | .block body => body.attach.flatMap (fun ⟨s, _⟩ => constDeclNames s)
   | .codeLoc _ s => constDeclNames s
   | _ => []
 termination_by s => sizeOf s
@@ -145,18 +164,31 @@ decreasing_by
     | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›; simp at h ⊢; omega)
     | (simp_wf; omega)
 
-private def checkCType (enumTypes : List String) (fn : String) (curLoc : Option Loc)
-    (ty : CType) : Except (Located ValidationError) Unit :=
+-- C11 6.2.5p6: _Bool is unsigned; reject a signed _Bool scalar wherever a
+-- CType appears (decl, cast — both reach checkCType, which also reaches
+-- array elements and pointees).
+private def checkNotSignedBool (fn : String) (curLoc : Option Loc) (ty : CType) :
+    Except (Located ValidationError) Unit :=
   match ty with
-  | .enum n => if enumTypes.contains n then .ok () else .error ⟨curLoc, .UnknownEnumType n fn⟩
-  | _       => .ok ()
+  | .scalar ⟨true, .bool_⟩ _ => .error ⟨curLoc, .SignedBool fn⟩
+  | _                         => .ok ()
+
+private def checkCType (enumTypes : List CEnumDef) (fn : String) (curLoc : Option Loc)
+    (ty : CType) : Except (Located ValidationError) Unit :=
+  checkNotSignedBool fn curLoc ty *>
+  match ty with
+  | .enum n _      =>
+    if enumTypes.any (·.name == n) then .ok () else .error ⟨curLoc, .UnknownEnumType n fn⟩
+  | .ptr pointee _ => checkCType enumTypes fn curLoc pointee
+  | .array e _     => checkCType enumTypes fn curLoc e
+  | _              => .ok ()
 
 -- scope: params plus all names declared anywhere in the function (flow-insensitive)
 -- constVars: names of const-typed scalars (subset of scope)
 -- curLoc: updated as we descend into codeLoc nodes
 private def checkExpr (funs : Std.HashMap String CFunc)
     (scope : List String) (constVars : List String) (fn : String) (curLoc : Option Loc)
-    (enumConsts : List String) (enumTypes : List String) :
+    (enumConsts : List String) (enumTypes : List CEnumDef) :
     CExpr → Except (Located ValidationError) Unit
   | .intlit _ _ _ => .ok ()
   | .var n =>
@@ -168,8 +200,6 @@ private def checkExpr (funs : Std.HashMap String CFunc)
   | .incdec _ _ t =>
     (match t with
      | .var n =>
-       if constVars.contains n then .error ⟨curLoc, .AssignToConst n fn⟩ else .ok ()
-     | .index (.var n) _ =>
        if constVars.contains n then .error ⟨curLoc, .AssignToConst n fn⟩ else .ok ()
      | _ => .ok ()) *>
     checkExpr funs scope constVars fn curLoc enumConsts enumTypes t
@@ -189,20 +219,11 @@ private def checkExpr (funs : Std.HashMap String CFunc)
     | .some cf =>
       if args.length ≠ cf.params.length then
         .error ⟨curLoc, .ArityMismatch callee cf.params.length args.length⟩
-      else
-        let arrayArgs := (cf.params.zip args).filterMap fun (p, e) =>
-          match p.ty, e with
-          | .array _, .var a => some a
-          | _, _ => none
-        match arrayArgs.find? (fun a => (arrayArgs.filter (· == a)).length > 1) with
-        | .some dup => .error ⟨curLoc, .DuplicateArrayArg fn dup⟩
-        | .none     => args.attach.forM
-            (fun ⟨a, _⟩ => checkExpr funs scope constVars fn curLoc enumConsts enumTypes a)
+      else args.attach.forM
+        (fun ⟨a, _⟩ => checkExpr funs scope constVars fn curLoc enumConsts enumTypes a)
   | .assign _ l r =>
     (match l with
      | .var n =>
-       if constVars.contains n then .error ⟨curLoc, .AssignToConst n fn⟩ else .ok ()
-     | .index (.var n) _ =>
        if constVars.contains n then .error ⟨curLoc, .AssignToConst n fn⟩ else .ok ()
      | _ => .ok ()) *>
     checkExpr funs scope constVars fn curLoc enumConsts enumTypes l *>
@@ -212,21 +233,22 @@ private def checkExpr (funs : Std.HashMap String CFunc)
     checkExpr funs scope constVars fn curLoc enumConsts enumTypes e
   | .enumConst n =>
     if enumConsts.contains n then .ok () else .error ⟨curLoc, .UnknownEnumConst n fn⟩
+  | .addrOf e => checkExpr funs scope constVars fn curLoc enumConsts enumTypes e
+  | .deref e  => checkExpr funs scope constVars fn curLoc enumConsts enumTypes e
+  | .sizeofExpr e => checkExpr funs scope constVars fn curLoc enumConsts enumTypes e
 termination_by e => sizeOf e
 
 -- curLoc: updated on entry to each codeLoc node
 private def checkStmt (funs : Std.HashMap String CFunc)
     (scope : List String) (constVars : List String) (fn : String) (curLoc : Option Loc)
-    (enumConsts : List String) (enumTypes : List String) :
+    (enumConsts : List String) (enumTypes : List CEnumDef) :
     CStmt → Except (Located ValidationError) Unit
-  | .decl _ ty init =>
+  | .decl _ ty init | .obj _ ty init =>
     checkCType enumTypes fn curLoc ty *>
     init.elim (.ok ()) (checkExpr funs scope constVars fn curLoc enumConsts enumTypes)
   | .assign _ l r =>
     (match l with
      | .var n =>
-       if constVars.contains n then .error ⟨curLoc, .AssignToConst n fn⟩ else .ok ()
-     | .index (.var n) _ =>
        if constVars.contains n then .error ⟨curLoc, .AssignToConst n fn⟩ else .ok ()
      | _ => .ok ()) *>
     checkExpr funs scope constVars fn curLoc enumConsts enumTypes l *>
@@ -268,6 +290,8 @@ private def checkStmt (funs : Std.HashMap String CFunc)
   | .brk => .ok ()
   | .ret v => v.elim (.ok ()) (checkExpr funs scope constVars fn curLoc enumConsts enumTypes)
   | .exprstmt e => checkExpr funs scope constVars fn curLoc enumConsts enumTypes e
+  | .block body =>
+    body.attach.forM (fun ⟨s, _⟩ => checkStmt funs scope constVars fn curLoc enumConsts enumTypes s)
   | .codeLoc l s => checkStmt funs scope constVars fn (some l) enumConsts enumTypes s
 termination_by s => sizeOf s
 decreasing_by
@@ -287,7 +311,7 @@ private def checkBreaks (fn : String) (inLoop : Bool) (curLoc : Option Loc) :
     CStmt → Except (Located ValidationError) Unit
   | .brk =>
     if inLoop then .ok () else .error ⟨curLoc, .BreakOutsideLoop fn⟩
-  | .decl _ _ _ | .ret _ | .exprstmt _ | .assign _ _ _ => .ok ()
+  | .decl _ _ _ | .obj _ _ _ | .ret _ | .exprstmt _ | .assign _ _ _ => .ok ()
   | .ite _ thn els =>
     thn.attach.forM (fun ⟨s, _⟩ => checkBreaks fn inLoop curLoc s) *>
     (match els with
@@ -303,6 +327,8 @@ private def checkBreaks (fn : String) (inLoop : Bool) (curLoc : Option Loc) :
     cases.attach.forM (fun ⟨c, _⟩ =>
       match c with
       | .mk _ body => body.attach.forM (fun ⟨s, _⟩ => checkBreaks fn true curLoc s))
+  | .block body =>
+    body.attach.forM (fun ⟨s, _⟩ => checkBreaks fn inLoop curLoc s)
   | .codeLoc l s => checkBreaks fn inLoop (some l) s
 termination_by s => sizeOf s
 decreasing_by
@@ -313,20 +339,135 @@ decreasing_by
     | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›; simp at h ⊢; omega)
     | (simp_wf; omega)
 
+-- checkConvExpr: e's static type (via Types.typeOf) must equal `want`
+-- exactly: for a pointer, pointee-exact (the pointer's own const, like a
+-- scalar's, is irrelevant to representation); otherwise IntType-exact (so
+-- const differences, which carry no representation change, are ignored)
+private def checkConvExpr (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef)
+    (fn site : String) (curLoc : Option Loc) (want : CType) (e : CExpr) :
+    Except (Located ValidationError) Unit :=
+  match typeOf ctx enumConsts enumTypes e with
+  | .error _  => .error ⟨curLoc, .ConversionCheckFailed fn site⟩
+  | .ok got   =>
+    match want, decay got with
+    | .ptr wp _, .ptr gp _ =>
+      if wp == gp then .ok () else .error ⟨curLoc, .ConversionMismatch fn site want got⟩
+    | .ptr _ _, _ | _, .ptr _ _ =>
+      .error ⟨curLoc, .ConversionMismatch fn site want got⟩
+    | _, _ =>
+      match resolveIntType enumTypes want, resolveIntType enumTypes got with
+      | .ok w, .ok g => if w == g then .ok () else .error ⟨curLoc, .ConversionMismatch fn site want got⟩
+      | _, _         => .error ⟨curLoc, .ConversionCheckFailed fn site⟩
+
+-- checkConvArgsAt: args[i]'s type must equal params[i]'s type exactly
+private def checkConvArgsAt (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef)
+    (fn : String) (curLoc : Option Loc) (callee : String) :
+    List Param → List CExpr → Nat → Except (Located ValidationError) Unit
+  | [], [], _ => .ok ()
+  | p :: ps, a :: as', i =>
+    checkConvExpr ctx enumConsts enumTypes fn s!"arg{i}:{callee}" curLoc p.ty a *>
+    checkConvArgsAt ctx enumConsts enumTypes fn curLoc callee ps as' (i + 1)
+  | _, _, _ => .ok ()
+
+-- checkConvCall: look up callee, then check every argument against its parameter
+private def checkConvCall (funs : Std.HashMap String CFunc) (ctx : TyCtx)
+    (enumConsts : List String) (enumTypes : List CEnumDef) (fn : String) (curLoc : Option Loc)
+    (callee : String) (args : List CExpr) : Except (Located ValidationError) Unit :=
+  match funs.get? callee with
+  | .none    => .ok ()  -- unknown-function already reported by validate
+  | .some cf => checkConvArgsAt ctx enumConsts enumTypes fn curLoc callee cf.params args 0
+
+-- checkConvSite: e's type must equal destTy exactly (assign / init / return);
+-- when e is itself a call, also check its arguments
+private def checkConvSite (funs : Std.HashMap String CFunc) (ctx : TyCtx)
+    (enumConsts : List String) (enumTypes : List CEnumDef) (fn site : String) (curLoc : Option Loc)
+    (destTy : CType) (e : CExpr) : Except (Located ValidationError) Unit :=
+  (match destTy with
+   | .array _ _ => .ok ()
+   | _          => checkConvExpr ctx enumConsts enumTypes fn site curLoc destTy e) *>
+  (match e with
+   | .call callee args => checkConvCall funs ctx enumConsts enumTypes fn curLoc callee args
+   | _                  => .ok ())
+
+-- checkConvStmt: walks an elaborated (core-form) function body, checking the
+-- four conversion sites: decl-init, assign, return, and call arguments.
+-- curLoc: updated on entry to each codeLoc node, matching checkStmt.
+private def checkConvStmt (funs : Std.HashMap String CFunc) (ctx : TyCtx)
+    (enumConsts : List String) (enumTypes : List CEnumDef) (fn : String) (retTy : CType) (curLoc : Option Loc) :
+    CStmt → Except (Located ValidationError) Unit
+  | .decl _ ty (.some e) | .obj _ ty (.some e) => checkConvSite funs ctx enumConsts enumTypes fn "init" curLoc ty e
+  | .decl _ _ .none | .obj _ _ .none => .ok ()
+  | .assign _ lhs rhs =>
+    (match typeOf ctx enumConsts enumTypes lhs with
+     | .error _  => .error ⟨curLoc, .ConversionCheckFailed fn "assign"⟩
+     | .ok lhsTy => checkConvSite funs ctx enumConsts enumTypes fn "assign" curLoc lhsTy rhs)
+  | .ite _ thn els =>
+    thn.attach.forM (fun ⟨s, _⟩ => checkConvStmt funs ctx enumConsts enumTypes fn retTy curLoc s) *>
+    (match els with
+     | .none    => .ok ()
+     | .some ls => ls.attach.forM (fun ⟨s, _⟩ => checkConvStmt funs ctx enumConsts enumTypes fn retTy curLoc s))
+  | .whl _ body     => body.attach.forM (fun ⟨s, _⟩ => checkConvStmt funs ctx enumConsts enumTypes fn retTy curLoc s)
+  | .dowhile _ body => body.attach.forM (fun ⟨s, _⟩ => checkConvStmt funs ctx enumConsts enumTypes fn retTy curLoc s)
+  | .for_ ini _ stp body =>
+    (match ini with | .none => .ok () | .some s => checkConvStmt funs ctx enumConsts enumTypes fn retTy curLoc s) *>
+    (match stp with | .none => .ok () | .some s => checkConvStmt funs ctx enumConsts enumTypes fn retTy curLoc s) *>
+    body.attach.forM (fun ⟨s, _⟩ => checkConvStmt funs ctx enumConsts enumTypes fn retTy curLoc s)
+  | .switch _ cases =>
+    cases.attach.forM (fun ⟨c, _⟩ => match c with
+      | .mk _ body => body.attach.forM (fun ⟨s, _⟩ => checkConvStmt funs ctx enumConsts enumTypes fn retTy curLoc s))
+  | .brk           => .ok ()
+  | .ret (.some e) => checkConvSite funs ctx enumConsts enumTypes fn "return" curLoc retTy e
+  | .ret .none     => .ok ()
+  | .exprstmt (.call callee args) => checkConvCall funs ctx enumConsts enumTypes fn curLoc callee args
+  | .exprstmt _                   => .ok ()
+  | .block body => body.attach.forM (fun ⟨s, _⟩ => checkConvStmt funs ctx enumConsts enumTypes fn retTy curLoc s)
+  | .codeLoc l s => checkConvStmt funs ctx enumConsts enumTypes fn retTy (some l) s
+termination_by s => sizeOf s
+decreasing_by
+  all_goals first
+    | (have h1 := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›
+       have h2 := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CCase)›
+       simp at h1 h2 ⊢; omega)
+    | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›; simp at h ⊢; omega)
+    | (simp_wf; omega)
+
+-- checkConversions: C11 6.5.16.1 / 6.7.9p11 / 6.5.2.2p7 / 6.8.6.4p3 — the
+-- elaborator inserts a `.cast` at every assignment, initialization, argument,
+-- and return whose source's static type differs from the destination; this
+-- checks the result, so an elaborator bug that omits one is rejected instead
+-- of silently computing with a mismatched type. Call only on an elaborated
+-- (core-form) program: `prog` here is the elaborated program's own AST (not a
+-- ValidatedProgram), mirroring Run.lean's typeCheckProg, which is run on the
+-- surface program the same way.
+def checkConversions (funs : Std.HashMap String CFunc)
+    (enumConsts : List String) (enumTypes : List CEnumDef) (prog : CProgram) :
+    Except (Located ValidationError) Unit :=
+  prog.functions.forM fun f =>
+    let varTypes := f.params.map (fun p => (p.name, p.ty)) ++ f.body.flatMap declaredTypes
+    let ctx : TyCtx := { vars := varTypes, funcs := funs.toList }
+    f.body.forM (checkConvStmt funs ctx enumConsts enumTypes f.name f.ret .none)
+
 -- flow-insensitive name check: scope is params + all decls; ordering not enforced
 -- function-level errors (Redeclaration) use f.loc; statement errors use curLoc
 private def validateFunc (funs : Std.HashMap String CFunc)
-    (enumConsts enumTypes : List String)
+    (enumConsts : List String) (enumTypes : List CEnumDef)
     (f : CFunc) : Except (Located ValidationError) Unit :=
   let paramNames  := f.params.map (·.name)
   let bodyDecls   := f.body.flatMap declaredNames
   let allNames    := paramNames ++ bodyDecls
-  let constParams := f.params.filter (fun p => match p.ty with | .scalar _ true => true | _ => false) |>.map (·.name)
+  let constParams := f.params.filter (fun p => match p.ty with | .scalar _ true | .enum _ true | .ptr _ true => true | _ => false) |>.map (·.name)
   let constBody   := f.body.flatMap constDeclNames
   let constVars   := constParams ++ constBody
   match allNames.find? (fun n => (allNames.filter (· == n)).length > 1) with
   | .some dup => .error ⟨f.loc, .Redeclaration dup f.name⟩
   | .none     =>
+    -- checkCType (decl/cast sites) already rejects a signed _Bool; params
+    -- and the return type carry no decl/cast node of their own, so they're
+    -- checked directly here (narrower than checkCType: no enum-tag check,
+    -- since params/return were never checked for that and this isn't the
+    -- place to start)
+    f.params.forM (fun p => checkNotSignedBool f.name f.loc p.ty) *>
+    checkNotSignedBool f.name f.loc f.ret *>
     f.body.forM (checkBreaks f.name false .none) *>
     f.body.forM (checkStmt funs allNames constVars f.name .none enumConsts enumTypes)
 
@@ -337,12 +478,28 @@ def validate (prog : CProgram) : Except (Located ValidationError) ValidatedProgr
       else .ok (m.insert f.name f))
     (∅ : Std.HashMap String CFunc)
   let enumConsts := prog.enums.flatMap (fun e => e.members.map (·.1))
-  let enumTypes  := prog.enums.map (·.name)
+  let enumTypes  := prog.enums
+  -- C11 6.7.2.2p2: every enumerator's value must fit in int
+  prog.enums.forM (fun e => e.members.forM (fun (name, value) =>
+    if value < IntType.minVal x86_64 ⟨true, .int_⟩ || value > IntType.maxVal x86_64 ⟨true, .int_⟩
+    then .error ⟨.none, .EnumValueRange name value⟩
+    else .ok ()))
   let _ ← prog.functions.mapM (validateFunc funs enumConsts enumTypes)
   return { prog, funs }
 
--- initConfig: build starting Config for a validated program's entry function
--- each Arg must match its corresponding Param type (scalar↔scalar, array↔array)
+-- an array argument: a block holding its elements, each converted to the
+-- element type it, and its first element's address
+private def placeArray (m : Mem) (it : IntType) (vs : Array Value) : Option (Mem × Ptr) := do
+  let sz := (Chunk.int it).size
+  let (m, b) ← alloc m (vs.size * sz) sz
+  let p := objPtr m b
+  let m ← vs.toList.zipIdx.foldlM (fun m (v, i) =>
+    (store m ⟨p.addr + i * sz, p.prov⟩ (.int it (convert x86_64 it v).toIntVal)).toOption) m
+  return (m, p)
+
+-- initConfig: build starting Config for a validated program's entry function;
+-- a scalar Arg binds its parameter, and an array Arg is placed in memory
+-- for a pointer-to-integer parameter (C11 6.7.6.3p7)
 def initConfig (vp : ValidatedProgram) (fn : String) (args : List Arg)
     : Except InitError Config := do
   let f ← match vp.funs.get? fn with
@@ -350,12 +507,14 @@ def initConfig (vp : ValidatedProgram) (fn : String) (args : List Arg)
     | .some f => .ok f
   if args.length ≠ f.params.length then
     .error (.ArgCountMismatch f.params.length args.length)
-  let (scalars, arrays) ← (f.params.zip args).foldlM
-    (fun (sc, ar) (p, arg) =>
+  let (scalars, mem) ← (f.params.zip args).foldlM
+    (fun (sc, m) (p, arg) =>
       match p.ty, arg with
-      | .array _, .array vs => .ok (sc, ar.insert p.name vs)
-      | .array _, .scalar _ => .error (.ArgTypeMismatch p.name)
-      | _,        .scalar v => .ok (sc.insert p.name (.some v), ar)
-      | _,        .array _  => .error (.ArgTypeMismatch p.name))
-    ((∅ : Std.HashMap String (Option Value)), (∅ : Std.HashMap String (Array Value)))
-  return { cont := .seq f.body .stop, env := { scalars, arrays }, calls := [], funcs := vp.funs }
+      | .ptr pt@(.scalar it _) _, .array vs =>
+          match placeArray m it vs with
+          | some (m, q) => .ok (sc.insert p.name (.some (.ptr pt q)), m)
+          | none        => .error .OutOfMemory
+      | _, .scalar v => .ok (sc.insert p.name (.some v), m)
+      | _, .array _  => .error (.ArgTypeMismatch p.name))
+    ((∅ : Std.HashMap String (Option Value)), Mem.empty)
+  return { cont := .seq f.body .stop, env := { scalars }, calls := [], funcs := vp.funs, mem }

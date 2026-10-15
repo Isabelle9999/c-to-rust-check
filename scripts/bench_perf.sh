@@ -11,10 +11,8 @@ cd "$REPO"
 BASELINE_DIR="bench/baseline"
 OUT="bench/perf-baseline.txt"
 
-PROGRAMS=(max2 clamp01 abs_i fact gcd min3 weekday sum_array bin_search accumulate pow2sum
-          popcount32 next_pow2_32 clz32 ctz32 reverse_bits8 is_digit_c is_alpha_c fls32
-          ffs32 ffs_linear u8_wrap_add u16_mul_wrap cast_narrow_chain enum_weekday_next
-          sum_widen_long gcd_rec fact_rec const_scale mixed_width_promote hex_digit_value)
+# every program in bench/corpus, sorted by name
+mapfile -t PROGRAMS < <(find bench/corpus -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort)
 
 lake build crun >/dev/null
 

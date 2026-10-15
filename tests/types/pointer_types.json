@@ -1,0 +1,695 @@
+{
+  "enums": [
+    {
+      "members": [
+        {
+          "name": "RED",
+          "value": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 0
+          }
+        },
+        {
+          "name": "GREEN",
+          "value": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 1
+          }
+        },
+        {
+          "name": "BLUE",
+          "value": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 2
+          }
+        }
+      ],
+      "name": "color"
+    }
+  ],
+  "file": "pointer_types.c",
+  "functions": [
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 23,
+            "line": 3
+          },
+          "value": {
+            "e": {
+              "kind": "var",
+              "name": "p"
+            },
+            "kind": "deref"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 3
+      },
+      "name": "f_param",
+      "params": [
+        {
+          "name": "p",
+          "type": {
+            "ptr": "int"
+          }
+        }
+      ],
+      "ret": "int"
+    },
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 35,
+            "line": 4
+          },
+          "value": {
+            "e": {
+              "kind": "var",
+              "name": "p"
+            },
+            "kind": "deref"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 4
+      },
+      "name": "f_const_param",
+      "params": [
+        {
+          "name": "p",
+          "type": {
+            "ptr": {
+              "const": true,
+              "type": "int"
+            }
+          }
+        }
+      ],
+      "ret": "int"
+    },
+    {
+      "body": [
+        {
+          "kind": "assign",
+          "lhs": {
+            "e": {
+              "kind": "var",
+              "name": "p"
+            },
+            "kind": "deref"
+          },
+          "loc": {
+            "col": 39,
+            "line": 5
+          },
+          "op": "=",
+          "rhs": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 1
+          }
+        },
+        {
+          "kind": "return",
+          "loc": {
+            "col": 46,
+            "line": 5
+          },
+          "value": {
+            "e": {
+              "kind": "var",
+              "name": "p"
+            },
+            "kind": "deref"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 5
+      },
+      "name": "f_constptr_param",
+      "params": [
+        {
+          "name": "p",
+          "type": {
+            "const": true,
+            "ptr": "int"
+          }
+        }
+      ],
+      "ret": "int"
+    },
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 52,
+            "line": 6
+          },
+          "value": {
+            "e": {
+              "e": {
+                "kind": "var",
+                "name": "pp"
+              },
+              "kind": "deref"
+            },
+            "kind": "deref"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 6
+      },
+      "name": "f_deep_param",
+      "params": [
+        {
+          "name": "pp",
+          "type": {
+            "ptr": {
+              "const": true,
+              "ptr": {
+                "const": true,
+                "type": "uchar"
+              }
+            }
+          }
+        }
+      ],
+      "ret": "int"
+    },
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 36,
+            "line": 7
+          },
+          "value": {
+            "e": {
+              "e": {
+                "kind": "var",
+                "name": "pp"
+              },
+              "kind": "deref"
+            },
+            "kind": "deref"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 7
+      },
+      "name": "f_llpp_param",
+      "params": [
+        {
+          "name": "pp",
+          "type": {
+            "ptr": {
+              "ptr": "llong"
+            }
+          }
+        }
+      ],
+      "ret": "int"
+    },
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 32,
+            "line": 8
+          },
+          "value": {
+            "e": {
+              "kind": "var",
+              "name": "p"
+            },
+            "kind": "deref"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 8
+      },
+      "name": "f_enum_param",
+      "params": [
+        {
+          "name": "p",
+          "type": {
+            "ptr": {
+              "enum": "color",
+              "typedef": "color_t"
+            }
+          }
+        }
+      ],
+      "ret": "int"
+    },
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 22,
+            "line": 10
+          },
+          "value": {
+            "kind": "var",
+            "name": "p"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 6,
+        "line": 10
+      },
+      "name": "f_ret",
+      "params": [
+        {
+          "name": "p",
+          "type": {
+            "ptr": "int"
+          }
+        }
+      ],
+      "ret": {
+        "ptr": "int"
+      }
+    },
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 40,
+            "line": 11
+          },
+          "value": {
+            "kind": "var",
+            "name": "p"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 12,
+        "line": 11
+      },
+      "name": "f_const_ret",
+      "params": [
+        {
+          "name": "p",
+          "type": {
+            "ptr": {
+              "const": true,
+              "type": "int"
+            }
+          }
+        }
+      ],
+      "ret": {
+        "ptr": {
+          "const": true,
+          "type": "int"
+        }
+      }
+    },
+    {
+      "body": [
+        {
+          "init": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 1
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 14
+          },
+          "name": "x",
+          "type": "int"
+        },
+        {
+          "init": {
+            "e": {
+              "kind": "var",
+              "name": "x"
+            },
+            "kind": "addrof"
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 15
+          },
+          "name": "p",
+          "type": {
+            "ptr": "int"
+          }
+        },
+        {
+          "init": {
+            "kind": "var",
+            "name": "p"
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 15,
+            "line": 16
+          },
+          "name": "q",
+          "type": {
+            "ptr": {
+              "const": true,
+              "type": "int"
+            }
+          }
+        },
+        {
+          "init": {
+            "e": {
+              "kind": "var",
+              "name": "x"
+            },
+            "kind": "addrof"
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 17
+          },
+          "name": "r",
+          "type": {
+            "const": true,
+            "ptr": "int"
+          }
+        },
+        {
+          "kind": "assign",
+          "lhs": {
+            "e": {
+              "kind": "var",
+              "name": "p"
+            },
+            "kind": "deref"
+          },
+          "loc": {
+            "col": 6,
+            "line": 18
+          },
+          "op": "=",
+          "rhs": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 2
+          }
+        },
+        {
+          "init": {
+            "kind": "binop",
+            "l": {
+              "kind": "binop",
+              "l": {
+                "e": {
+                  "kind": "var",
+                  "name": "p"
+                },
+                "kind": "deref"
+              },
+              "op": "+",
+              "r": {
+                "e": {
+                  "kind": "var",
+                  "name": "q"
+                },
+                "kind": "deref"
+              }
+            },
+            "op": "+",
+            "r": {
+              "e": {
+                "kind": "var",
+                "name": "r"
+              },
+              "kind": "deref"
+            }
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 19
+          },
+          "name": "y",
+          "type": "int"
+        },
+        {
+          "kind": "return",
+          "loc": {
+            "col": 5,
+            "line": 20
+          },
+          "value": {
+            "kind": "var",
+            "name": "y"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 13
+      },
+      "name": "f_local",
+      "params": [],
+      "ret": "int"
+    },
+    {
+      "body": [
+        {
+          "init": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 3
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 24
+          },
+          "name": "x",
+          "type": "int"
+        },
+        {
+          "init": {
+            "e": {
+              "kind": "var",
+              "name": "x"
+            },
+            "kind": "addrof"
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 25
+          },
+          "name": "p",
+          "type": {
+            "ptr": "int"
+          }
+        },
+        {
+          "kind": "return",
+          "loc": {
+            "col": 5,
+            "line": 26
+          },
+          "value": {
+            "e": {
+              "e": {
+                "e": {
+                  "kind": "var",
+                  "name": "p"
+                },
+                "kind": "deref"
+              },
+              "kind": "addrof"
+            },
+            "kind": "deref"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 23
+      },
+      "name": "f_addr_deref",
+      "params": [],
+      "ret": "int"
+    },
+    {
+      "body": [
+        {
+          "init": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 1
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 30
+          },
+          "name": "x",
+          "type": "int"
+        },
+        {
+          "init": {
+            "e": {
+              "kind": "var",
+              "name": "x"
+            },
+            "kind": "addrof"
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 31
+          },
+          "name": "p",
+          "type": {
+            "ptr": "int"
+          }
+        },
+        {
+          "init": {
+            "e": {
+              "kind": "var",
+              "name": "x"
+            },
+            "kind": "addrof"
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 32
+          },
+          "name": "q",
+          "type": {
+            "ptr": "int"
+          }
+        },
+        {
+          "kind": "return",
+          "loc": {
+            "col": 5,
+            "line": 33
+          },
+          "value": {
+            "kind": "binop",
+            "l": {
+              "kind": "binop",
+              "l": {
+                "kind": "binop",
+                "l": {
+                  "kind": "binop",
+                  "l": {
+                    "kind": "var",
+                    "name": "p"
+                  },
+                  "op": "==",
+                  "r": {
+                    "kind": "var",
+                    "name": "q"
+                  }
+                },
+                "op": "+",
+                "r": {
+                  "kind": "binop",
+                  "l": {
+                    "kind": "var",
+                    "name": "p"
+                  },
+                  "op": "!=",
+                  "r": {
+                    "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
+                    "value": 0
+                  }
+                }
+              },
+              "op": "+",
+              "r": {
+                "e": {
+                  "kind": "var",
+                  "name": "p"
+                },
+                "kind": "unop",
+                "op": "!"
+              }
+            },
+            "op": "+",
+            "r": {
+              "kind": "binop",
+              "l": {
+                "kind": "var",
+                "name": "p"
+              },
+              "op": "&&",
+              "r": {
+                "kind": "var",
+                "name": "q"
+              }
+            }
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 29
+      },
+      "name": "f_compare",
+      "params": [],
+      "ret": "int"
+    }
+  ],
+  "schema_version": 7
+}

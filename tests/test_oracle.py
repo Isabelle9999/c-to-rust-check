@@ -21,9 +21,11 @@ sys.path.insert(0, os.path.join(_ROOT, "bench"))
 from gen_baselines import (  # noqa: E402
     _BASE_FLAGS,
     _BUILDS,
+    _SAN_ENV,
     _classify_input,
     _classify_results,
     _compile_one,
+    _run_binary,
 )
 
 _ORACLE = os.path.join(_HERE, "oracle")
@@ -107,6 +109,70 @@ def test_uninit_ub() -> None:
     assert (
         isinstance(data, str) and "uninit" in data.lower()
     ), f"expected uninitialized-memory check name, got {data!r}"
+
+
+# ---------------------------------------------------------------------------
+# dangling: dereferencing null, or an object whose block ended or whose
+# function returned, is UB (UBSan and ASan check names)
+# ---------------------------------------------------------------------------
+
+
+def test_dangling_ub() -> None:
+    src = os.path.join(_ORACLE, "dangling.c")
+    with tempfile.TemporaryDirectory() as td:
+        exes = _build_all(src, td)
+        got = [_classify_input(exes, k) for k in ("1", "2", "3")]
+    for (kind, data), check in zip(
+        got, ("null", "use-after-scope", "use-after-return"), strict=True
+    ):
+        assert kind == "UB", f"expected UB, got {kind!r} ({data!r})"
+        assert (
+            isinstance(data, str) and check in data.lower()
+        ), f"expected a {check} check name, got {data!r}"
+
+
+# ---------------------------------------------------------------------------
+# indet: clang's memory sanitizer reports an indeterminate value where it
+# decides a condition, computes an address, divides, or crosses a call
+# (cases 1-16), and not where it is only copied or computed with (17-24);
+# GoldenTests' fixture j runs the same f through the semantics
+# ---------------------------------------------------------------------------
+
+
+def test_indet_checkpoints() -> None:
+    src = os.path.join(_ORACLE, "indet.c")
+    _, compiler, flags = next(b for b in _BUILDS if b[0] == "clang_msan")
+    with tempfile.TemporaryDirectory() as td:
+        exe = os.path.join(td, "prog_msan")
+        _compile_one(compiler[0], _BASE_FLAGS + flags, src, exe)
+        errs = [_run_binary(exe, str(k))[2] for k in range(1, 25)]
+    for k, err in enumerate(errs, start=1):
+        reported = "use-of-uninitialized-value" in err
+        assert reported == (k <= 16), f"case {k}: reported={reported}"
+
+
+# ---------------------------------------------------------------------------
+# arrays: some sanitizer build reports each undefined case of
+# tests/oracle/arrays.c it checks (1-10, 18, 21-23, 25, 40) and none reports
+# the others; GoldenTests' fixture k runs the same f through the semantics
+# ---------------------------------------------------------------------------
+
+
+def test_array_traps() -> None:
+    src = os.path.join(_ORACLE, "arrays.c")
+    marks = ("runtime error", "AddressSanitizer", "use-of-uninitialized-value")
+    with tempfile.TemporaryDirectory() as td:
+        exes = []
+        for bname, compiler, flags in _BUILDS:
+            if bname in ("gcc_san", "clang_san", "clang_msan"):
+                exe = os.path.join(td, f"prog_{bname}")
+                _compile_one(compiler[0], _BASE_FLAGS + flags, src, exe)
+                exes.append(exe)
+        for k in range(1, 42):
+            errs = [_run_binary(exe, str(k), _SAN_ENV)[2] for exe in exes]
+            reported = any(m in err for err in errs for m in marks)
+            expect = k <= 10 or k in (18, 21, 22, 23, 25, 40)
+            assert reported == expect, f"case {k}: reported={reported}"
 
 
 # ---------------------------------------------------------------------------

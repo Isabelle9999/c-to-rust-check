@@ -10,7 +10,8 @@
 # <bench-dir>  required: directory containing prog.c
 # <input-file> optional: read input from file instead of stdin; "-" = stdin
 #
-# UBSAN_OPTIONS is exported for sanitizer builds (harmless for plain builds).
+# UBSAN_OPTIONS and ASAN_OPTIONS are exported for sanitizer builds (harmless
+# for plain builds); ASAN_OPTIONS turns on the pointer-pair checks.
 #
 # Exit codes:
 #   0  success (output already printed)
@@ -60,6 +61,7 @@ if ! "$COMPILER" -std=c11 -Wall -Wextra -Werror -O0 "${san_arr[@]}" \
 fi
 
 export UBSAN_OPTIONS="report_error_type=1:print_summary=1"
+export ASAN_OPTIONS="detect_invalid_pointer_pairs=2"
 
 "$BINARY" || {
     status=$?

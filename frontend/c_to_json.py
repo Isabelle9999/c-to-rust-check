@@ -187,13 +187,29 @@ def _parse_int_literal(node_type: str, value: str) -> dict:  # type: ignore[type
 # ── exporter ──────────────────────────────────────────────────────────────────
 
 
+def _names(node: Any) -> set[str]:
+    """Every identifier declared or referenced under node."""
+    out: set[str] = set()
+    stack = [node]
+    while stack:
+        n = stack.pop()
+        if isinstance(n, (c_ast.Decl, c_ast.ID)) and n.name:
+            out.add(n.name)
+        stack.extend(child for _, child in n.children())
+    return out
+
+
 class Exporter:
     def __init__(self) -> None:
         self._path = ""
         self._typedefs: dict[str, object] = {}
         self._restrict_count: int = 0
-        self._enums: dict[str, list] = {}  # tag → [{name, value}, ...]
-        self._enum_consts: dict[str, int] = {}  # enumerator → value
+        self._enums: dict[str, list] = {}  # tag → [{name, value?}, ...]
+        self._enum_consts: set[str] = set()  # enumerator names
+        self._asserts: list[dict[str, object]] = []  # _Static_assert conditions
+        self._scopes: list[dict[str, str]] = []  # source name → emitted name
+        self._used: set[str] = set()  # emitted declaration names, this function
+        self._taken: set[str] = set()  # every name this function mentions
 
     def _loc_dict(self, coord: object) -> dict:  # type: ignore[type-arg]
         """Return a loc dict from a pycparser Coord, or empty dict if absent."""
@@ -218,56 +234,65 @@ class Exporter:
         loc = _loc_str(self._path, coord)
         raise Reject(f"{loc}: {msg}" if loc else msg)
 
-    def _eval_const_expr(self, node: object, coord: object) -> int:
-        """Evaluate a constant integer expression (for enum member values)."""
-        if isinstance(node, c_ast.Constant) and node.type in (
-            "int",
-            "unsigned int",
-            "long",
-            "long int",
-        ):
-            return _parse_int_literal(node.type, node.value)["value"]
-        if isinstance(node, c_ast.UnaryOp) and node.op == "-":
-            return -self._eval_const_expr(node.expr, coord)
-        if isinstance(node, c_ast.BinaryOp):
-            lv = self._eval_const_expr(node.left, coord)
-            rv = self._eval_const_expr(node.right, coord)
-            if node.op == "+":
-                return lv + rv
-            if node.op == "-":
-                return lv - rv
-            if node.op == "*":
-                return lv * rv
-        if isinstance(node, c_ast.ID) and node.name in self._enum_consts:
-            return self._enum_consts[node.name]
-        self._reject(
-            coord, f"RejectUnsupported(enum const expr: {type(node).__name__})"
-        )
-        raise Reject("unreachable")
+    def _declare(self, name: str) -> str:
+        """Bind name in the innermost scope; a name another scope of this
+        function already declared gets a fresh one (C11 6.2.1p4), so names
+        stay unique per function."""
+        scope = self._scopes[-1]
+        if name in scope:
+            return scope[name]  # same scope twice: validation rejects it
+        new, k = name, 0
+        while new in self._used or (k > 0 and new in self._taken):
+            k += 1
+            new = f"{name}_{k}"
+        self._used.add(new)
+        scope[name] = new
+        return new
+
+    def _resolve(self, name: str) -> str | None:
+        for scope in reversed(self._scopes):
+            if name in scope:
+                return scope[name]
+        return None
 
     def _register_enum(self, node: c_ast.Enum, coord: object) -> str:
-        """Process an enum definition; register members; return tag name."""
+        """Process an enum definition; register members; return tag name.
+        An explicit value is emitted as its expression, which the importer
+        evaluates as an integer constant expression."""
         tag = node.name or f"__anon{len(self._enums)}"
         if tag in self._enums:
             return tag
         members: list = []
-        val = 0
         for e in node.values.enumerators if node.values else []:
-            ec = getattr(e, "coord", coord)
+            member: dict = {"name": e.name}  # type: ignore[type-arg]
             if e.value is not None:
-                val = self._eval_const_expr(e.value, ec)
-            members.append({"name": e.name, "value": val})
-            self._enum_consts[e.name] = val
-            val += 1
+                member["value"] = self._expr(e.value)
+            members.append(member)
+            self._enum_consts.add(e.name)
         self._enums[tag] = members
         return tag
+
+    def _static_assert(self, node: c_ast.StaticAssert) -> None:
+        """Record a _Static_assert (C11 6.7.10); the type checker checks its
+        condition, wherever in the file it appears."""
+        # the message is required before C23
+        if node.message is None:
+            self._reject(
+                getattr(node, "coord", None), "RejectUnsupported(StaticAssert)"
+            )
+        result: dict = {"cond": self._expr(node.cond)}  # type: ignore[type-arg]
+        loc = self._loc_dict(getattr(node, "coord", None))
+        if loc:
+            result["loc"] = loc
+        self._asserts.append(result)
 
     def export(self, path: str) -> dict:  # type: ignore[type-arg]
         self._path = path
         self._typedefs = {}
         self._restrict_count = 0
         self._enums = {}
-        self._enum_consts = {}
+        self._enum_consts = set()
+        self._asserts = []
         src = open(path).read()
         # reject preprocessor directives before stripping comments
         for i, line in enumerate(src.splitlines(), 1):
@@ -311,18 +336,22 @@ class Exporter:
                     self._reject(coord, f"RejectUnsupported({type(node).__name__})")
             elif isinstance(node, c_ast.Typedef):
                 self._register_typedef_node(node)
+            elif isinstance(node, c_ast.StaticAssert):
+                self._static_assert(node)
             else:
                 coord = getattr(node, "coord", None)
                 self._reject(coord, f"RejectUnsupported({type(node).__name__})")
         result: dict = {
             "file": os.path.basename(path),
             "functions": funcs,
-            "schema_version": 3,
+            "schema_version": 7,
         }
         if self._enums:
             result["enums"] = [
                 {"members": v, "name": k} for k, v in self._enums.items()
             ]
+        if self._asserts:
+            result["asserts"] = self._asserts
         return result
 
     def _register_typedef(self, node: c_ast.Decl) -> None:
@@ -337,6 +366,8 @@ class Exporter:
                 self._reject(coord, f"RejectUnsupported(typedef to non-scalar: {name})")
                 raise
             self._typedefs[name] = ty_json
+        elif isinstance(ty_node, c_ast.PtrDecl):
+            self._typedefs[name] = self._ptr_type(ty_node)
         else:
             self._reject(coord, f"RejectUnsupported(typedef to non-scalar: {name})")
 
@@ -352,6 +383,8 @@ class Exporter:
                 self._reject(coord, f"RejectUnsupported(typedef to non-scalar: {name})")
                 raise
             self._typedefs[name] = ty_json
+        elif isinstance(ty_node, c_ast.PtrDecl):
+            self._typedefs[name] = self._ptr_type(ty_node)
         else:
             self._reject(coord, f"RejectUnsupported(typedef to non-scalar: {name})")
 
@@ -442,6 +475,33 @@ class Exporter:
         ty_json = self._ident_type_json(node.type, coord, typedef_name=None)
         return self._type_with_const(ty_json, is_const)
 
+    def _ptr_type(self, node: c_ast.PtrDecl) -> object:
+        """Return {"ptr": pointee, "const": true?} for a PtrDecl.
+
+        The pointee is an integer type, an enum, a typedef'd integer type,
+        another pointer (recurses), or an array; a pointer to a function
+        (FuncDecl under this PtrDecl) still gives RejectPointer.
+        """
+        coord = getattr(node, "coord", None)
+        is_const = self._quals_extract(node.quals, coord)
+        inner = node.type
+        if isinstance(inner, c_ast.PtrDecl):
+            pointee = self._ptr_type(inner)
+        elif isinstance(inner, c_ast.TypeDecl):
+            inner_coord = getattr(inner, "coord", coord)
+            inner_const = self._quals_extract(inner.quals, inner_coord)
+            ty_json = self._ident_type_json(inner.type, inner_coord, typedef_name=None)
+            pointee = self._type_with_const(ty_json, inner_const)
+        elif isinstance(inner, c_ast.ArrayDecl):
+            pointee = self._local_type(inner)
+        else:
+            self._reject(coord, "RejectPointer")
+            raise Reject("unreachable")
+        result: dict = {"ptr": pointee}
+        if is_const:
+            result["const"] = True
+        return result
+
     def _param_type(self, node: object) -> object:
         coord = getattr(node, "coord", None)
         if isinstance(node, c_ast.TypeDecl):
@@ -449,28 +509,25 @@ class Exporter:
             ty_json = self._ident_type_json(node.type, coord, typedef_name=None)
             return self._type_with_const(ty_json, is_const)
         if isinstance(node, c_ast.ArrayDecl):
-            if node.dim is not None and not isinstance(node.dim, c_ast.Constant):
-                self._reject(coord, "RejectVLA")
-            inner_node = node.type
-            inner_coord = getattr(inner_node, "coord", coord)
-            is_const = self._quals_extract(
-                getattr(inner_node, "quals", None), inner_coord
-            )
-            elem_json = self._ident_type_json(
-                inner_node.type, inner_coord, typedef_name=None
-            )
-            # Arrays don't support const element in this subset; reject const array elem
-            if is_const:
-                self._reject(inner_coord, "RejectUnsupported(const array element)")
-            if isinstance(elem_json, str):
-                return {"array": elem_json}
-            elif isinstance(elem_json, dict) and "type" in elem_json:
-                return {"array": elem_json["type"]}
-            return {"array": elem_json}
+            # read as the pointer it is adjusted to (C11 6.7.6.3p7), after
+            # its length's check; a const in the brackets is the pointer's
+            ty: dict = {"array": self._local_type(node.type)}  # type: ignore[type-arg]
+            if node.dim is not None:
+                self._check_dim(node.dim, coord)
+                ty["len"] = self._expr(node.dim)
+            if self._quals_extract(node.dim_quals, coord):
+                ty["const"] = True
+            return ty
         if isinstance(node, c_ast.PtrDecl):
-            self._reject(coord, "RejectPointer")
+            return self._ptr_type(node)
         self._reject(coord, f"RejectUnsupported({type(node).__name__})")
         raise Reject("unreachable")
+
+    def _check_dim(self, dim: object, coord: object) -> None:
+        """An array length naming anything but an enumeration constant makes
+        a variable length array, which is not supported."""
+        if any(n not in self._enum_consts for n in _names(dim)):
+            self._reject(coord, "RejectVLA")
 
     def _local_type(self, node: object) -> object:
         coord = getattr(node, "coord", None)
@@ -479,11 +536,12 @@ class Exporter:
             ty_json = self._ident_type_json(node.type, coord, typedef_name=None)
             return self._type_with_const(ty_json, is_const)
         if isinstance(node, c_ast.ArrayDecl):
-            if node.dim is not None and not isinstance(node.dim, c_ast.Constant):
-                self._reject(coord, "RejectVLA")
-            self._reject(coord, "RejectUnsupported(ArrayDecl)")
+            if node.dim is None:
+                self._reject(coord, "RejectUnsupported(ArrayDecl without length)")
+            self._check_dim(node.dim, coord)
+            return {"array": self._local_type(node.type), "len": self._expr(node.dim)}
         if isinstance(node, c_ast.PtrDecl):
-            self._reject(coord, "RejectPointer")
+            return self._ptr_type(node)
         self._reject(coord, f"RejectUnsupported({type(node).__name__})")
         raise Reject("unreachable")
 
@@ -511,7 +569,8 @@ class Exporter:
             if isinstance(p, c_ast.EllipsisParam):
                 raise Reject("RejectUnsupported(EllipsisParam)")
             ty = self._param_type(p.type)
-            result.append({"name": p.name, "type": ty})
+            name = self._declare(p.name) if p.name is not None else None
+            result.append({"name": name, "type": ty})
         return result
 
     # ── function ──────────────────────────────────────────────────────────────
@@ -519,9 +578,18 @@ class Exporter:
     def _func(self, node: c_ast.FuncDef) -> dict:  # type: ignore[type-arg]
         decl = node.decl
         func_decl = decl.type  # FuncDecl
-        ret = self._scalar_type(func_decl.type)  # TypeDecl
+        ret_decl = func_decl.type  # TypeDecl or PtrDecl
+        ret = (
+            self._ptr_type(ret_decl)
+            if isinstance(ret_decl, c_ast.PtrDecl)
+            else self._scalar_type(ret_decl)
+        )
+        self._scopes = [{}]
+        self._used = set()
+        self._taken = _names(node) | set(self._enum_consts) | set(self._typedefs)
         params = self._params(func_decl.args)
         body = self._block(node.body)
+        self._scopes = []
         result: dict = {  # type: ignore[type-arg]
             "kind": "func",
             "name": decl.name,
@@ -537,12 +605,32 @@ class Exporter:
     # ── statements ────────────────────────────────────────────────────────────
 
     def _block(self, node: c_ast.Compound) -> list:  # type: ignore[type-arg]
-        return [self._stmt(item) for item in (node.block_items or [])]
+        return self._items(node.block_items or [])
+
+    def _items(self, items: list) -> list:  # type: ignore[type-arg]
+        result = []
+        for i, item in enumerate(items):
+            if isinstance(item, c_ast.StaticAssert):
+                self._static_assert(item)
+            # pycparser leaves a block-scope _Static_assert's ';' as an
+            # empty statement after it
+            elif not (
+                isinstance(item, c_ast.EmptyStatement)
+                and i > 0
+                and isinstance(items[i - 1], c_ast.StaticAssert)
+            ):
+                result.append(self._stmt(item))
+        return result
 
     def _block_or_single(self, node: object) -> list:  # type: ignore[type-arg]
+        # a loop or if substatement is a block (C11 6.8.4p3, 6.8.5p5)
+        self._scopes.append({})
         if isinstance(node, c_ast.Compound):
-            return self._block(node)
-        return [self._stmt(node)]
+            body = self._block(node)
+        else:
+            body = [self._stmt(node)]
+        self._scopes.pop()
+        return body
 
     def _stmt(self, node: object) -> dict:  # type: ignore[type-arg]
         coord = getattr(node, "coord", None)
@@ -560,6 +648,10 @@ class Exporter:
             result = self._for_stmt(node)
         elif isinstance(node, c_ast.Switch):
             result = self._switch_stmt(node)
+        elif isinstance(node, c_ast.Compound):
+            self._scopes.append({})
+            result = {"body": self._block(node), "kind": "block"}
+            self._scopes.pop()
         elif isinstance(node, c_ast.Break):
             result = {"kind": "break"}
         elif isinstance(node, c_ast.Return):
@@ -585,7 +677,8 @@ class Exporter:
         if node.bitsize is not None:
             raise Reject("RejectBitfield")
         ty = self._local_type(node.type)
-        result: dict = {"kind": "decl", "name": node.name, "type": ty}  # type: ignore[type-arg]
+        name = self._declare(node.name)
+        result: dict = {"kind": "decl", "name": name, "type": ty}  # type: ignore[type-arg]
         if node.init is not None:
             result["init"] = self._expr(node.init)
         return result
@@ -626,23 +719,33 @@ class Exporter:
         }
 
     def _for_stmt(self, node: c_ast.For) -> dict:  # type: ignore[type-arg]
+        # init declarations scope the loop (C11 6.8.5p5): a block holds them,
+        # then the loop
+        self._scopes.append({})
+        decls = []
         result: dict = {"kind": "for"}  # type: ignore[type-arg]
-        if node.init is not None:
+        if isinstance(node.init, c_ast.DeclList):
+            decls = [self._stmt(d) for d in node.init.decls]
+        elif node.init is not None:
             result["init"] = self._expr_as_stmt(node.init)
         if node.cond is not None:
             result["cond"] = self._expr(node.cond)
         if node.next is not None:
             result["step"] = self._expr_as_stmt(node.next)
         result["body"] = self._block_or_single(node.stmt)
-        return result
+        self._scopes.pop()
+        if not decls:
+            return result
+        loc = self._loc_dict(getattr(node, "coord", None))
+        if loc:
+            result["loc"] = loc
+        return {"body": decls + [result], "kind": "block"}
 
     def _expr_as_stmt(self, node: object) -> dict:  # type: ignore[type-arg]
         if isinstance(node, c_ast.Assignment):
             result = self._assign_stmt(node)
         elif isinstance(node, c_ast.Decl):
             result = self._decl_stmt(node)
-        elif isinstance(node, c_ast.DeclList):
-            raise Reject("RejectUnsupported(DeclList)")
         else:
             result = {"kind": "exprstmt", "expr": self._expr(node)}
         coord = getattr(node, "coord", None)
@@ -654,51 +757,40 @@ class Exporter:
     def _switch_stmt(self, node: c_ast.Switch) -> dict:  # type: ignore[type-arg]
         if not isinstance(node.stmt, c_ast.Compound):
             raise Reject(f"RejectUnsupported(Switch.stmt={type(node.stmt).__name__})")
-        return {
-            "cases": self._switch_cases(node.stmt.block_items or []),
-            "kind": "switch",
-            "scrut": self._expr(node.cond),
-        }
+        scrut = self._expr(node.cond)
+        self._scopes.append({})
+        cases = self._switch_cases(node.stmt.block_items or [])
+        self._scopes.pop()
+        return {"cases": cases, "kind": "switch", "scrut": scrut}
 
     def _switch_cases(self, items: list) -> list:  # type: ignore[type-arg]
         result = []
-        for item in items:
+        i = 0
+        # items before the first label: never entered (6.8.4.2p7)
+        leading = []
+        while i < len(items) and not isinstance(items[i], (c_ast.Case, c_ast.Default)):
+            leading.append(items[i])
+            i += 1
+        if leading:
+            result.append({"body": self._items(leading), "vals": []})
+        for item in items[i:]:
             if isinstance(item, c_ast.Case):
-                vals, stmts = self._collect_case(item)
-                result.append({"body": [self._stmt(s) for s in stmts], "vals": vals})
+                result.append(
+                    {
+                        "body": self._items(item.stmts or []),
+                        "vals": [self._expr(item.expr)],
+                    }
+                )
             elif isinstance(item, c_ast.Default):
                 result.append(
                     {
-                        "body": [self._stmt(s) for s in (item.stmts or [])],
+                        "body": self._items(item.stmts or []),
                         "vals": "default",
                     }
                 )
             else:
                 raise Reject(f"RejectUnsupported({type(item).__name__})")
         return result
-
-    def _collect_case(self, node: c_ast.Case) -> tuple:  # type: ignore[type-arg]
-        vals = [self._case_val(node.expr)]
-        stmts = node.stmts or []
-        # flatten fallthrough: Case(expr, stmts=[Case(...)])
-        while len(stmts) == 1 and isinstance(stmts[0], c_ast.Case):
-            inner = stmts[0]
-            vals.append(self._case_val(inner.expr))
-            stmts = inner.stmts or []
-        return vals, stmts
-
-    def _case_val(self, node: object) -> int:
-        if isinstance(node, c_ast.Constant):
-            return _parse_int_literal("int", node.value)["value"]
-        if (
-            isinstance(node, c_ast.UnaryOp)
-            and node.op == "-"
-            and isinstance(node.expr, c_ast.Constant)
-        ):
-            return -_parse_int_literal("int", node.expr.value)["value"]
-        if isinstance(node, c_ast.ID) and node.name in self._enum_consts:
-            return self._enum_consts[node.name]
-        raise Reject(f"RejectUnsupported(case_expr:{type(node).__name__})")
 
     def _return_stmt(self, node: c_ast.Return) -> dict:  # type: ignore[type-arg]
         result: dict = {"kind": "return"}  # type: ignore[type-arg]
@@ -710,13 +802,15 @@ class Exporter:
 
     def _lv(self, node: object) -> dict:  # type: ignore[type-arg]
         if isinstance(node, c_ast.ID):
-            return {"kind": "var", "name": node.name}
+            return {"kind": "var", "name": self._resolve(node.name) or node.name}
         if isinstance(node, c_ast.ArrayRef):
             return {
                 "base": self._expr(node.name),
                 "idx": self._expr(node.subscript),
                 "kind": "index",
             }
+        if isinstance(node, c_ast.UnaryOp) and node.op == "*":
+            return {"e": self._expr(node.expr), "kind": "deref"}
         raise Reject(f"RejectUnsupported(lvalue:{type(node).__name__})")
 
     # ── expressions ───────────────────────────────────────────────────────────
@@ -738,9 +832,10 @@ class Exporter:
             }
 
         if isinstance(node, c_ast.ID):
-            if node.name in self._enum_consts:
+            local = self._resolve(node.name)
+            if local is None and node.name in self._enum_consts:
                 return {"kind": "enumconst", "name": node.name}
-            return {"kind": "var", "name": node.name}
+            return {"kind": "var", "name": local or node.name}
 
         if isinstance(node, c_ast.BinaryOp):
             valid = {
@@ -825,11 +920,17 @@ class Exporter:
             if not isinstance(type_node, c_ast.Typename):
                 self._reject(coord, "RejectUnsupported(Cast.to_type)")
             decl_node = type_node.type
-            if not isinstance(decl_node, c_ast.TypeDecl):
+            if isinstance(decl_node, c_ast.PtrDecl):
+                ty_final = self._ptr_type(decl_node)
+            elif isinstance(decl_node, c_ast.TypeDecl):
+                is_const = self._quals_extract(decl_node.quals, coord)
+                ty_json = self._ident_type_json(
+                    decl_node.type, coord, typedef_name=None
+                )
+                ty_final = self._type_with_const(ty_json, is_const)
+            else:
                 self._reject(coord, "RejectUnsupported(Cast to non-scalar)")
-            is_const = self._quals_extract(decl_node.quals, coord)
-            ty_json = self._ident_type_json(decl_node.type, coord, typedef_name=None)
-            ty_final = self._type_with_const(ty_json, is_const)
+                raise Reject("unreachable")
             return {
                 "e": self._expr(node.expr),
                 "kind": "cast",
@@ -878,9 +979,16 @@ class Exporter:
                 "target": self._lv(node.expr),
             }
         coord = getattr(node, "coord", None)
-        if op in ("*", "&"):
-            self._reject(coord, "RejectPointer")
-            raise Reject("unreachable")
+        if op == "&":
+            return {"e": self._expr(node.expr), "kind": "addrof"}
+        if op == "*":
+            return {"e": self._expr(node.expr), "kind": "deref"}
+        # C11 6.5.3.4: a type name, or an expression; _Alignof takes only a type
+        if op == "sizeof" and not isinstance(node.expr, c_ast.Typename):
+            return {"e": self._expr(node.expr), "kind": "sizeof"}
+        if op in ("sizeof", "_Alignof"):
+            kind = "sizeof" if op == "sizeof" else "alignof"
+            return {"kind": kind, "type": self._local_type(node.expr.type)}
         self._reject(coord, f"RejectUnsupported(UnaryOp.op={op})")
         raise Reject("unreachable")
 

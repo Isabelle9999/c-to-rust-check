@@ -22,19 +22,11 @@ sys.path.insert(0, os.path.join(_ROOT, "frontend"))
 
 from c_to_json import _parse_int_literal  # noqa: E402
 
-_PROGRAMS = [
-    "max2",
-    "clamp01",
-    "abs_i",
-    "fact",
-    "gcd",
-    "sum_array",
-    "bin_search",
-    "weekday",
-    "accumulate",
-    "min3",
-    "pow2sum",
-]
+_PROGRAMS = sorted(
+    name
+    for name in os.listdir(_CORPUS)
+    if os.path.isfile(os.path.join(_CORPUS, name, "prog.c"))
+)
 
 _REJECTIONS = [
     ("goto", "RejectGoto"),
@@ -46,7 +38,7 @@ _REJECTIONS = [
     ("vla", "RejectVLA"),
     ("bitfield", "RejectBitfield"),
     ("continue", "RejectContinue"),
-    ("unsupported", "RejectUnsupported(UnaryOp.op=sizeof)"),
+    ("unsupported", "RejectUnsupported(UnaryOp.op=+)"),
     ("volatile", "RejectVolatile"),
 ]
 
@@ -58,6 +50,10 @@ _LOCATION_FIXTURES = [
     "unbound",
     "fallthrough",
     "for_step_trap",
+    "switch_prelabel",
+    "ptr_traps",
+    "indet",
+    "arrays",
 ]
 
 # statement kind strings emitted by the frontend
@@ -72,6 +68,7 @@ _STMT_KINDS = {
     "switch",
     "dowhile",
     "for",
+    "block",
 }
 
 
@@ -109,12 +106,12 @@ def test_reject(name: str, error: str) -> None:
 
 
 def test_golden_schema_version() -> None:
-    """Every golden JSON must carry schema_version: 3."""
+    """Every golden JSON must carry schema_version: 7."""
     for name in _PROGRAMS:
         golden = os.path.join(_GOLDENS, f"{name}.json")
         with open(golden) as f:
             data = json.load(f)
-        assert data.get("schema_version") == 3, f"{name}.json missing schema_version: 3"
+        assert data.get("schema_version") == 7, f"{name}.json missing schema_version: 7"
 
 
 def test_reject_goto_full_message() -> None:
@@ -228,6 +225,7 @@ _TYPE_FIXTURES = [
     "lit_radix",
     "enum",
     "void_params",
+    "pointer_types",
 ]
 
 
@@ -413,7 +411,9 @@ def test_enum_table_present() -> None:
     assert "enums" in data, "expected 'enums' key in output"
     enums_by_name = {e["name"]: e for e in data["enums"]}
     assert "direction" in enums_by_name, "expected enum 'direction'"
-    members = {m["name"]: m["value"] for m in enums_by_name["direction"]["members"]}
+    members = {
+        m["name"]: m["value"]["value"] for m in enums_by_name["direction"]["members"]
+    }
     assert members == {"NORTH": 0, "SOUTH": 1, "EAST": 2, "WEST": 3}
 
 

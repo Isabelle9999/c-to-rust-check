@@ -16,6 +16,72 @@ private def parseGolden (name : String) : IO CProgram := do
   let text ← IO.FS.readFile s!"tests/golden/{name}.json"
   ofExcept (Lean.Json.parse text >>= Lean.fromJson?)
 
+-- corpus program names, sorted
+private def corpusNames : IO (List String) := do
+  let entries ← System.FilePath.readDir "bench/corpus"
+  let mut names : List String := []
+  for e in entries do
+    if ← System.FilePath.pathExists (e.path / "prog.c") then
+      names := names ++ [e.fileName]
+  pure names.mergeSort
+
+-- Parse a decimal integer string (positive or negative)
+private def parseDecIntLocal (s : String) : Option Int :=
+  if s.startsWith "-" then
+    (s.drop 1).toNat?.map (fun n => -(n : Int))
+  else
+    s.toNat?.map (fun n => (n : Int))
+
+-- Parse whitespace-separated tokens into Args per parameter list.
+-- a pointer-to-integer param takes an array: <L> then L element tokens; the
+-- immediately following scalar param (the length) is bound to L without
+-- consuming another token.
+private def parseArgsLocal (params : List Param) (tokens : List String)
+    : Option (List Arg) :=
+  go params tokens
+where
+  go : List Param → List String → Option (List Arg)
+  | [],     []       => some []
+  | [],     _ :: _   => none
+  | _ :: _, []       => none
+  | { ty := .ptr (.scalar it _) _, .. } :: lenP :: restP, tok :: restToks => do
+      let L ← parseDecIntLocal tok
+      if L < 0 then none
+      else
+        let n := L.toNat
+        if restToks.length < n then none
+        else
+          let elemToks := restToks.take n
+          let restToks' := restToks.drop n
+          let vs ← elemToks.mapM (fun t => do
+            let i ← parseDecIntLocal t; some (mkVal it i))
+          let arrArg : Arg := .array vs.toArray
+          let lenArg : Arg := .scalar (← match lenP.ty with
+            | .scalar it _ => some (mkVal it L)
+            | _            => none)
+          let rest ← go restP restToks'
+          some (arrArg :: lenArg :: rest)
+  | p :: restP, tok :: restToks => do
+      let i ← parseDecIntLocal tok
+      let v ← match p.ty with
+        | .scalar it _ => some (mkVal it i)
+        | _            => none
+      let rest ← go restP restToks
+      some (.scalar v :: rest)
+
+-- args from the first baseline input
+private def firstBaselineArgs (name : String) (params : List Param) : IO (List Arg) := do
+  let baseline ← IO.FS.readFile s!"bench/baseline/{name}.txt"
+  let dataLines := (baseline.splitOn "\n").filter (fun l => !l.isEmpty && !l.startsWith "#")
+  let line ← match dataLines.head? with
+    | some l => pure l
+    | none   => throw (IO.userError s!"{name}: no baseline input")
+  let inputStr := (line.splitOn "\t").head?.getD ""
+  let tokens := (inputStr.split Char.isWhitespace).toList.map (·.toString) |>.filter (!·.isEmpty)
+  match parseArgsLocal params tokens with
+  | some args => pure args
+  | none      => throw (IO.userError s!"{name}: cannot parse baseline input {inputStr}")
+
 -- Search expression tree for any node satisfying pred
 private partial def anyInExpr (pred : CExpr → Bool) : CExpr → Bool
   | e =>
@@ -90,14 +156,17 @@ private partial def switchCasesInStmt : CStmt → List CCase
 -- strip codeLoc nodes and CFunc.loc from an entire program (for round-trip comparison)
 -- toJson strips both: toJsonCStmt drops codeLoc wrappers; toJsonCFunc omits the loc field
 private def stripLocsProgram (p : CProgram) : CProgram :=
-  { p with functions := p.functions.map fun f =>
-      { f with body := f.body.map stripLocs, loc := .none } }
+  { p with
+    functions := p.functions.map (fun f =>
+      { f with body := f.body.map stripLocs, loc := .none })
+    asserts := p.asserts.map (fun (e, _) => (e, .none)) }
 
 -- compare RunResult outcomes ignoring the optional location field
 private def runResultEqIgnoreLoc : RunResult → RunResult → Bool
   | .done v1,       .done v2       => v1 == v2
   | .trapped t1 _,  .trapped t2 _  => t1 == t2
   | .outOfFuel _,   .outOfFuel _   => true
+  | .outOfMemory _, .outOfMemory _ => true
   | .stuck c1,      .stuck c2      => c1 == c2
   | _,              _              => false
 
@@ -213,7 +282,16 @@ private def cExprForOp (op : String) (ct : IntType) : String :=
   | "<"  => s!"(int)({cn}a < {cn}b)"
   | "==" => s!"(int)({cn}a == {cn}b)"
   | "&"  => s!"{cn}({cn}a & {cn}b)"
-  | ">>" => s!"{cn}({cn}a >> (int){cn}b)"
+  -- shifts: ct here is the promoted *left* operand's type (C11 6.5.7p3), not
+  -- the usual-arithmetic-conversions common type the other ops above use.
+  -- "<<": a is widened to unsigned first so the C reference is well-defined
+  -- (6.5.7p4) for every nonnegative a, matching mkVal's wrap exactly; the
+  -- caller excludes negative a, so no UB is left to rely on.
+  -- ">>": arithmetic right-shift of a negative signed value is merely
+  -- implementation-defined (not UB) and matches gcc/clang (docs/semantics.md
+  -- §5), so no such cast is needed here.
+  | "<<" => s!"{cn}({wu}{cn}a << b)"
+  | ">>" => s!"{cn}({cn}a >> b)"
   | _    => "0"
 
 -- Build C lines and expected-output list for a type-pair differential.
@@ -234,10 +312,13 @@ private def buildPairTest
   let allPairs := boundsA.flatMap (fun a => boundsB.map (a, ·)) ++ rPairs
   -- determine common result type by evaluating 0+0 (never traps)
   let ct : IntType :=
-    let e0 : Env := { scalars := Std.HashMap.ofList [("a", .some (mkVal tyA 0)), ("b", .some (mkVal tyB 0))], arrays := ∅ }
-    match evalExpr e0 (.binop "+" (.var "a") (.var "b")) with
+    let e0 : Env := { scalars := Std.HashMap.ofList [("a", .some (mkVal tyA 0)), ("b", .some (mkVal tyB 0))] }
+    match evalExpr Mem.empty e0 (.binop "+" (.var "a") (.var "b")) with
     | .ok (.int ty _) => ty
     | _               => ⟨true, .int_⟩
+  -- shifts (C11 6.5.7p3): result type is the promoted left operand's type,
+  -- not conv's common type ct
+  let sct : IntType := promoteType tyA
   let cta := cTypeName tyA
   let ctb := cTypeName tyB
   let mut cLines  : List String := []
@@ -245,12 +326,16 @@ private def buildPairTest
   let mut trapCnt : Nat := 0
   for op in ops do
     for (a, b) in allPairs do
-      let env : Env := { scalars := Std.HashMap.ofList [("a", .some (mkVal tyA a)), ("b", .some (mkVal tyB b))], arrays := ∅ }
-      match evalExpr env (.binop op (.var "a") (.var "b")) with
-      | .error _ => trapCnt := trapCnt + 1
+      -- 6.5.7p4: a negative left operand of << is undefined in ISO C; skip
+      -- so the generated C reference never relies on that undefined result
+      if op == "<<" && a < 0 then continue
+      let env : Env := { scalars := Std.HashMap.ofList [("a", .some (mkVal tyA a)), ("b", .some (mkVal tyB b))] }
+      match evalExpr Mem.empty env (.binop op (.var "a") (.var "b")) with
+      | .error _ | .ok (.ptr _ _) | .ok (.indet _) => trapCnt := trapCnt + 1
       | .ok (.int ty n) =>
           let fmt  := fmtFor ty
-          let expr := cExprForOp op ct
+          let rty  := if op == "<<" || op == ">>" then sct else ct
+          let expr := cExprForOp op rty
           let la   := cLiteralFor tyA a
           let lb   := cLiteralFor tyB b
           expList := expList ++ [toString n]
@@ -298,6 +383,138 @@ private def runCompilerPair (tag tmpFile : String)
       throw (IO.userError s!"{tag}: {compilerName}: {failCnt} failures")
   IO.println s!"{tag}: {expList.length} passed, 0 failed (skipped {trapCnt} traps) [gcc, clang]"
 
+-- Compile cSrc with gcc (-Wall -Wextra -Werror -O0 plus gccExtraFlag, e.g.
+-- "-Wno-error=bool-operation", to relax exactly the one warning the test's
+-- own construct trips unconditionally) and with clang (the same flags,
+-- unmodified — clang has no equivalent warning), run each binary on every
+-- input in sequence (argv, one per line of stdout), and compare every line
+-- against `runProgram vp fn [x] ...`. Shared by runBoolIncDecDiffTest and
+-- runMixedSignTernaryDiffTest, which differ only in the program, its
+-- source, the inputs, and which warning needs relaxing.
+private def runProgramDiffTest (tag : String) (vp : ValidatedProgram) (fn : String)
+    (cSrc : String) (inputs : List Int) (gccExtraFlag : String) : IO Unit := do
+  let tmpDir := s!"/tmp/lean_{fn}_diff"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
+  IO.FS.writeFile s!"{tmpDir}/t.c" cSrc
+  let argStrs : Array String := (inputs.map toString).toArray
+  let compilers : List (String × String × Array String) := [
+    ("/usr/bin/gcc", "gcc", #["-std=c11", "-Wall", "-Wextra", "-Werror", gccExtraFlag, "-O0"]),
+    ("/usr/bin/clang", "clang", #["-std=c11", "-Wall", "-Wextra", "-Werror", "-O0"]) ]
+  for (compilerPath, compilerName, flags) in compilers do
+    if !(← System.FilePath.pathExists compilerPath) then
+      throw (IO.userError s!"{tag}: compiler not found: {compilerPath}")
+    let binFile := s!"{tmpDir}/t_{compilerName}"
+    let cc ← IO.Process.output { cmd := compilerPath, args := flags ++ #["-o", binFile, s!"{tmpDir}/t.c"] }
+    if cc.exitCode != 0 then
+      throw (IO.userError s!"{tag}: {compilerName} compile failed:\n{cc.stderr}")
+    let run ← IO.Process.output { cmd := binFile, args := argStrs }
+    if run.exitCode != 0 then
+      throw (IO.userError s!"{tag}: {compilerName} run failed")
+    let cOut := run.stdout.splitOn "\n" |>.filter (!·.isEmpty)
+    if cOut.length != inputs.length then
+      throw (IO.userError
+        s!"{tag}: {compilerName}: got {cOut.length} lines, expected {inputs.length}")
+    for (x, expStr) in inputs.zip cOut do
+      match runProgram vp fn [.scalar (vi32 x)] 1000 with
+      | .error e => throw (IO.userError s!"{tag}: x={x}: init error {repr e}")
+      | .ok (.done (.some (.int _ v))) =>
+          if toString v != expStr then
+            throw (IO.userError s!"{tag}: x={x}: lean={v} {compilerName}={expStr}")
+      | .ok other => throw (IO.userError s!"{tag}: x={x}: unexpected {repr other}")
+  IO.println s!"{tag}: {inputs.length} inputs match gcc and clang"
+
+-- _Bool ++/-- differential test: C11 6.3.1.2's compare-with-zero rule applies
+-- to the write-back of ++/-- on a _Bool target, same as any other assignment
+-- (CSemantics/Elab.lean's mkAssign). Built by hand rather than via
+-- bench/corpus because gcc's -Wbool-operation -- which fires on any ++/--
+-- applied to a _Bool lvalue, independent of value -- can't be suppressed
+-- from the C source itself: frontend/c_to_json.py rejects any remaining
+-- preprocessor directive, including #pragma, so no per-file escape exists.
+-- gcc is compiled here with that one check downgraded to a non-fatal
+-- warning (-Wno-error=bool-operation); every other warning still aborts the
+-- build. clang has no such warning and compiles under the unmodified flags.
+private def runBoolIncDecDiffTest : IO Unit := do
+  let body : List CStmt := [
+    .decl "b" (.scalar ⟨false, .bool_⟩ false) (.some (.var "x")),
+    .exprstmt (.incdec "++" "post" (.var "b")),
+    .decl "r1" (.scalar ⟨true, .int_⟩ false) (.some (.var "b")),
+    .exprstmt (.incdec "--" "post" (.var "b")),
+    .decl "r2" (.scalar ⟨true, .int_⟩ false) (.some (.var "b")),
+    .ret (.some (.binop "+" (.binop "*" (.var "r1") (.intlit 10 .dec "")) (.var "r2"))) ]
+  let f : CFunc := { name := "bool_incdec", ret := .scalar ⟨true, .int_⟩ false,
+                      params := [⟨"x", .scalar ⟨true, .int_⟩ false⟩], body := body }
+  let prog : CProgram := { file := "t.c", functions := [f] }
+  let vp ← IO.ofExcept (fullPipeline prog |>.mapError (fun e => s!"bool incdec diff: {repr e}"))
+  let cSrc :=
+    "#include <stdio.h>\n" ++
+    "int bool_incdec(int x) {\n" ++
+    "    _Bool b = x;\n" ++
+    "    b++;\n" ++
+    "    int r1 = b;\n" ++
+    "    b--;\n" ++
+    "    int r2 = b;\n" ++
+    "    return r1 * 10 + r2;\n" ++
+    "}\n" ++
+    "int main(int argc, char **argv) {\n" ++
+    "    (void)argc;\n" ++
+    "    for (int i = 1; i < argc; i++) {\n" ++
+    "        int x = 0;\n" ++
+    "        sscanf(argv[i], \"%d\", &x);\n" ++
+    "        printf(\"%d\\n\", bool_incdec(x));\n" ++
+    "    }\n" ++
+    "    return 0;\n" ++
+    "}\n"
+  runProgramDiffTest "bool incdec diff" vp "bool_incdec" cSrc [0, 1, 2, 256, -1]
+    "-Wno-error=bool-operation"
+
+-- ?: mixing unsigned and a negative int differential test: C11 6.3.1.8's
+-- usual arithmetic conversions give the ?: a common type of unsigned, and
+-- the chosen (possibly negative) arm converts to it as part of producing
+-- the ?:'s own value (CSemantics/Elab.lean's resultTy in the .ternary
+-- case), not afterward. Built by hand rather than via bench/corpus because
+-- gcc's -Wsign-compare (part of -Wextra) flags any ?: whose operands
+-- differ in signedness, unconditionally — the same kind of unsuppressible,
+-- value-independent warning runBoolIncDecDiffTest above works around for
+-- -Wbool-operation, and for the same reason (no #pragma escape through
+-- frontend/c_to_json.py). The ?: itself is compared, not stored into an
+-- explicitly unsigned variable first: storing it would convert an
+-- int-typed temporary's value back to the same unsigned value regardless
+-- of what type the elaborator gave the temporary, making the test pass
+-- whether or not the ?: is typed correctly. -2147482648 (not INT_MIN)
+-- is the lowest input: x - 1000 at INT_MIN itself underflows int, which
+-- C leaves undefined, so the compilers' answer there would not be a
+-- reference.
+private def runMixedSignTernaryDiffTest : IO Unit := do
+  let body : List CStmt := [
+    .decl "ua" (.scalar ⟨false, .int_⟩ false)
+      (.some (.binop "+" (.cast (.scalar ⟨false, .int_⟩ false) (.var "x")) (.intlit 1000 .dec "u"))),
+    .decl "negb" (.scalar ⟨true, .int_⟩ false) (.some (.binop "-" (.var "x") (.intlit 1000 .dec ""))),
+    .ret (.some (.binop ">"
+      (.ternary (.binop ">=" (.var "x") (.intlit 0 .dec "")) (.var "ua") (.var "negb"))
+      (.intlit 0 .dec ""))) ]
+  let f : CFunc := { name := "mixed_sign_ternary", ret := .scalar ⟨true, .int_⟩ false,
+                      params := [⟨"x", .scalar ⟨true, .int_⟩ false⟩], body := body }
+  let prog : CProgram := { file := "t.c", functions := [f] }
+  let vp ← IO.ofExcept (fullPipeline prog |>.mapError (fun e => s!"mixed-sign ternary diff: {repr e}"))
+  let cSrc :=
+    "#include <stdio.h>\n" ++
+    "int mixed_sign_ternary(int x) {\n" ++
+    "    unsigned ua = (unsigned)x + 1000u;\n" ++
+    "    int negb = x - 1000;\n" ++
+    "    return ((x >= 0) ? ua : negb) > 0;\n" ++
+    "}\n" ++
+    "int main(int argc, char **argv) {\n" ++
+    "    (void)argc;\n" ++
+    "    for (int i = 1; i < argc; i++) {\n" ++
+    "        int x = 0;\n" ++
+    "        sscanf(argv[i], \"%d\", &x);\n" ++
+    "        printf(\"%d\\n\", mixed_sign_ternary(x));\n" ++
+    "    }\n" ++
+    "    return 0;\n" ++
+    "}\n"
+  runProgramDiffTest "mixed-sign ternary diff" vp "mixed_sign_ternary" cSrc
+    [-5, -1, 0, 1, 5, 2147483647, -2147482648] "-Wno-error=sign-compare"
+
 -- render an Int as a C int32_t literal safe for INT_MIN
 private def i32ToLit (v : Int) : String :=
   if v == -2147483648 then "(-2147483647-1)" else toString v
@@ -322,11 +539,20 @@ private def excEq (a b : Except Trap Value) : Bool :=
   | _,         _         => false
 
 -- unit tests: hand-written edge cases for evalExpr
+-- an int array object "a" holding vs, in a block of its own
+private def arrObj (vs : List Int) : Env × Mem := Id.run do
+  let ty : CType := .array (.scalar ⟨true, .int_⟩ false) vs.length
+  let some (m, b) := alloc Mem.empty (typeSize ty) 4 | return ({ scalars := ∅ }, Mem.empty)
+  let p := objPtr m b
+  let m := vs.zipIdx.foldl (fun m (v, i) =>
+    (store m ⟨p.addr + 4 * i, p.prov⟩ (.int ⟨true, .int_⟩ v)).toOption.getD m) m
+  return ({ scalars := ∅, objs := Std.HashMap.ofList [("a", (ty, b))] }, m)
+
 private def runEvalUnitTests : IO Unit := do
-  let emp : Env := { scalars := ∅, arrays := ∅ }
+  let emp : Env := { scalars := ∅ }
   let i32 := fun (n : Int) => @id CExpr (.intlit n .dec "")
   let check (desc : String) (e : CExpr) (expected : Except Trap Value) : IO Unit := do
-    let got := evalExpr emp e
+    let got := evalExpr Mem.empty emp e
     if !excEq got expected then
       throw (IO.userError s!"eval unit: {desc}: expected {repr expected} got {repr got}")
 
@@ -343,10 +569,8 @@ private def runEvalUnitTests : IO Unit := do
 
   -- uint32 max > int32 zero: uint32 wins common type → both uint32
   let envU : Env := {
-    scalars := Std.HashMap.ofList [("u", .some (vu32 0xFFFFFFFF)), ("z", .some (vi32 0))],
-    arrays := ∅
-  }
-  let gotU := evalExpr envU (.binop ">" (.var "u") (.var "z"))
+    scalars := Std.HashMap.ofList [("u", .some (vu32 0xFFFFFFFF)), ("z", .some (vi32 0))] }
+  let gotU := evalExpr Mem.empty envU (.binop ">" (.var "u") (.var "z"))
   if !excEq gotU (.ok (vi32 1)) then
     throw (IO.userError s!"eval unit: uint32 max > int32 0: expected ok(vi32 1) got {repr gotU}")
 
@@ -354,56 +578,61 @@ private def runEvalUnitTests : IO Unit := do
   check "0&&(1/0)=0" (.binop "&&" (i32 0) (.binop "/" (i32 1) (i32 0))) (.ok (vi32 0))
   -- short-circuit ||: 1 || (1/0) = 1, no trap
   check "1||(1/0)=1" (.binop "||" (i32 1) (.binop "/" (i32 1) (i32 0))) (.ok (vi32 1))
+  -- an integer times a pointer is not core form, not an indeterminate value
+  check "1*null" (.binop "*" (i32 1) (.cast (.ptr (.scalar ⟨true, .int_⟩ false) false) (i32 0)))
+    (.error (.notCore "ptr-op"))
+  -- arithmetic on a null pointer traps (D8)
+  check "1+null" (.binop "+" (i32 1) (.cast (.ptr (.scalar ⟨true, .int_⟩ false) false) (i32 0)))
+    (.error .ptrArithOOB)
 
   -- uninitialized read traps
-  let envUninit : Env := { scalars := Std.HashMap.ofList [("x", .none)], arrays := ∅ }
-  let gotUninit := evalExpr envUninit (.var "x")
+  let envUninit : Env := { scalars := Std.HashMap.ofList [("x", .none)] }
+  let gotUninit := evalExpr Mem.empty envUninit (.var "x")
   if !excEq gotUninit (.error (.uninitRead "x")) then
     throw (IO.userError s!"eval unit: uninit read: expected uninitRead got {repr gotUninit}")
 
   -- OOB array access traps
-  let envArr : Env := { scalars := ∅, arrays := Std.HashMap.ofList [("a", #[vi32 0, vi32 1])] }
-  let gotOOB := evalExpr envArr (.index (.var "a") (i32 2))
+  let (envArr, memArr) := arrObj [0, 1]
+  let gotOOB := evalExpr memArr envArr (.index (.var "a") (i32 2))
   if !excEq gotOOB (.error (.indexOOB "a" 2 2)) then
     throw (IO.userError s!"eval unit: OOB: expected indexOOB got {repr gotOOB}")
   -- negative index also traps
-  let gotNeg := evalExpr envArr (.index (.var "a") (i32 (-1)))
+  let gotNeg := evalExpr memArr envArr (.index (.var "a") (i32 (-1)))
   if !excEq gotNeg (.error (.indexOOB "a" (-1) 2)) then
     throw (IO.userError s!"eval unit: neg index: expected indexOOB got {repr gotNeg}")
 
   -- -1 (int32) < 1 (uint32) = 0: int32 -1 is reinterpreted as uint32 UINT_MAX
   let envLtU : Env := {
-    scalars := Std.HashMap.ofList [("u1", .some (vu32 1))], arrays := ∅ }
-  let gotLtU := evalExpr envLtU (.binop "<" (.intlit (-1) .dec "") (.var "u1"))
+    scalars := Std.HashMap.ofList [("u1", .some (vu32 1))] }
+  let gotLtU := evalExpr Mem.empty envLtU (.binop "<" (.intlit (-1) .dec "") (.var "u1"))
   if !excEq gotLtU (.ok (vi32 0)) then
     throw (IO.userError s!"eval unit: -1 < 1u: expected vi32 0 got {repr gotLtU}")
   -- int8(100) + int8(100) = 200, not -56: int8 promotes to int32 before arithmetic
   let envI8x : Env := {
-    scalars := Std.HashMap.ofList [("p", .some (vi8 100)), ("q", .some (vi8 100))],
-    arrays := ∅ }
-  let gotI8x := evalExpr envI8x (.binop "+" (.var "p") (.var "q"))
+    scalars := Std.HashMap.ofList [("p", .some (vi8 100)), ("q", .some (vi8 100))] }
+  let gotI8x := evalExpr Mem.empty envI8x (.binop "+" (.var "p") (.var "q"))
   if !excEq gotI8x (.ok (vi32 200)) then
     throw (IO.userError s!"eval unit: int8 100+100: expected vi32 200 got {repr gotI8x}")
 
   -- conv branch tests (C11 6.3.1.8 four different-sign cases, LP64):
   -- branch b (signed can represent all unsigned): long + unsigned int → long
-  let envLUI : Env := { scalars := Std.HashMap.ofList [("a", .some (vi64 100)), ("b", .some (vu32 1))], arrays := ∅ }
-  match evalExpr envLUI (.binop "+" (.var "a") (.var "b")) with
+  let envLUI : Env := { scalars := Std.HashMap.ofList [("a", .some (vi64 100)), ("b", .some (vu32 1))] }
+  match evalExpr Mem.empty envLUI (.binop "+" (.var "a") (.var "b")) with
   | .ok (.int ⟨true, .long_⟩ _) => pure ()
   | r => throw (IO.userError s!"conv: long+uint→long: got {repr r}")
   -- branch a (unsigned rank > signed rank): long + unsigned long long → unsigned long long
-  let envLULL : Env := { scalars := Std.HashMap.ofList [("a", .some (vi64 100)), ("b", .some (vullong 1))], arrays := ∅ }
-  match evalExpr envLULL (.binop "+" (.var "a") (.var "b")) with
+  let envLULL : Env := { scalars := Std.HashMap.ofList [("a", .some (vi64 100)), ("b", .some (vullong 1))] }
+  match evalExpr Mem.empty envLULL (.binop "+" (.var "a") (.var "b")) with
   | .ok (.int ⟨false, .longLong_⟩ _) => pure ()
   | r => throw (IO.userError s!"conv: long+ullong→ullong: got {repr r}")
   -- branch c (neither): long long + unsigned long → unsigned long long
-  let envLLUL : Env := { scalars := Std.HashMap.ofList [("a", .some (vllong 100)), ("b", .some (vu64 1))], arrays := ∅ }
-  match evalExpr envLLUL (.binop "+" (.var "a") (.var "b")) with
+  let envLLUL : Env := { scalars := Std.HashMap.ofList [("a", .some (vllong 100)), ("b", .some (vu64 1))] }
+  match evalExpr Mem.empty envLLUL (.binop "+" (.var "a") (.var "b")) with
   | .ok (.int ⟨false, .longLong_⟩ _) => pure ()
   | r => throw (IO.userError s!"conv: llong+ulong→ullong: got {repr r}")
   -- branch a (unsigned rank = signed rank): int + unsigned int → unsigned int
-  let envIUI : Env := { scalars := Std.HashMap.ofList [("a", .some (vi32 1)), ("b", .some (vu32 1))], arrays := ∅ }
-  match evalExpr envIUI (.binop "+" (.var "a") (.var "b")) with
+  let envIUI : Env := { scalars := Std.HashMap.ofList [("a", .some (vi32 1)), ("b", .some (vu32 1))] }
+  match evalExpr Mem.empty envIUI (.binop "+" (.var "a") (.var "b")) with
   | .ok (.int ⟨false, .int_⟩ _) => pure ()
   | r => throw (IO.userError s!"conv: int+uint→uint: got {repr r}")
 
@@ -433,7 +662,7 @@ private def runArithDiffTest : IO Unit := do
     "<", "<=", ">", ">=", "==", "!=",
     "&", "|", "^", "<<", ">>", "&&", "||"]
 
-  let emp : Env := { scalars := ∅, arrays := ∅ }
+  let emp : Env := { scalars := ∅ }
   let mut cLines  : List String := []
   let mut expList : List String := []
   let mut trapCnt : Nat := 0
@@ -442,11 +671,12 @@ private def runArithDiffTest : IO Unit := do
     for pair in allPairs do
       let (a, b) := pair
       let e : CExpr := .binop op (.intlit a .dec "") (.intlit b .dec "")
-      match evalExpr emp e with
+      match evalExpr Mem.empty emp e with
       | .error _ => trapCnt := trapCnt + 1
       | .ok v =>
           let vs := match v with
             | .int _ n => toString n
+            | .ptr _ _ | .indet _ => "ptr"
           expList := expList ++ [vs]
           let al := i32ToLit a
           let bl := i32ToLit b
@@ -493,10 +723,12 @@ private def runDiffI32I64 : IO Unit := do
   for op in ops do
     for pair in allPairs do
       let (a, b) := pair
+      -- 6.5.7p4: a negative left operand of << is undefined in ISO C; skip
+      -- so the generated C reference never relies on that undefined result
+      if op == "<<" && a < 0 then continue
       let env : Env := {
-        scalars := Std.HashMap.ofList [("a", .some (vi32 a)), ("b", .some (vi64 b))],
-        arrays := ∅ }
-      match evalExpr env (.binop op (.var "a") (.var "b")) with
+        scalars := Std.HashMap.ofList [("a", .some (vi32 a)), ("b", .some (vi64 b))] }
+      match evalExpr Mem.empty env (.binop op (.var "a") (.var "b")) with
       | .error _ => trapCnt := trapCnt + 1
       | .ok v =>
           let (fmt, vs) := match v with
@@ -504,7 +736,12 @@ private def runDiffI32I64 : IO Unit := do
               if ty == (⟨true, .long_⟩ : IntType) then ("%lld", toString n)
               else if ty == (⟨false, .int_⟩ : IntType) then ("%u", toString n)
               else ("%d", toString n)
+            | .ptr _ _ | .indet _ => ("%d", "ptr")
           expList := expList ++ [vs]
+          -- shifts (C11 6.5.7p3): a is int32 already (rank ≥ int), so
+          -- promotion is a no-op and the result stays int32, regardless of
+          -- b's (int64) type — unlike every op above, which converts both
+          -- operands to the usual-arithmetic-conversions common type long long
           let expr := match op with
             | "+"  => "(long long)((int64_t)((uint64_t)(int64_t)a + (uint64_t)b))"
             | "-"  => "(long long)((int64_t)((uint64_t)(int64_t)a - (uint64_t)b))"
@@ -514,8 +751,8 @@ private def runDiffI32I64 : IO Unit := do
             | "<"  => "(int)((int64_t)a < b)"
             | "==" => "(int)((int64_t)a == b)"
             | "&"  => "(long long)((int64_t)a & b)"
-            | "<<" => "(long long)((int64_t)((uint64_t)(int64_t)a << (uint64_t)b))"
-            | ">>" => "(long long)((int64_t)a >> b)"
+            | "<<" => "(int)((unsigned int)a << b)"
+            | ">>" => "(int)(a >> b)"
             | _    => "0"
           let cLine :=
             "  { int32_t a=(" ++ i32ToLit a ++ "); int64_t b=(" ++ i64ToLit b ++
@@ -538,17 +775,19 @@ private def runDiffI32U32 : IO Unit := do
     s := s2
   let allPairs :=
     boundA.flatMap (fun a => boundB.map (fun b => (a, b))) ++ rPairs
-  let ops : List String := ["+", "-", "*", "/", "%", "<", ">", "==", "&", ">>"]
+  let ops : List String := ["+", "-", "*", "/", "%", "<", ">", "==", "&", "<<", ">>"]
   let mut cLines  : List String := []
   let mut expList : List String := []
   let mut trapCnt : Nat := 0
   for op in ops do
     for pair in allPairs do
       let (a, b) := pair
+      -- 6.5.7p4: a negative left operand of << is undefined in ISO C; skip
+      -- so the generated C reference never relies on that undefined result
+      if op == "<<" && a < 0 then continue
       let env : Env := {
-        scalars := Std.HashMap.ofList [("a", .some (vi32 a)), ("b", .some (vu32 b))],
-        arrays := ∅ }
-      match evalExpr env (.binop op (.var "a") (.var "b")) with
+        scalars := Std.HashMap.ofList [("a", .some (vi32 a)), ("b", .some (vu32 b))] }
+      match evalExpr Mem.empty env (.binop op (.var "a") (.var "b")) with
       | .error _ => trapCnt := trapCnt + 1
       | .ok v =>
           let (fmt, vs) := match v with
@@ -556,7 +795,12 @@ private def runDiffI32U32 : IO Unit := do
               if ty == (⟨false, .int_⟩ : IntType) then ("%u", toString n)
               else if ty == (⟨true, .long_⟩ : IntType) then ("%lld", toString n)
               else ("%d", toString n)
+            | .ptr _ _ | .indet _ => ("%d", "ptr")
           expList := expList ++ [vs]
+          -- shifts (C11 6.5.7p3): a is int32 already (rank ≥ int); the
+          -- result stays signed int32, unlike every op above, which converts
+          -- both operands to the usual-arithmetic-conversions common type
+          -- uint32 (int/uint same rank, mixed sign: unsigned wins)
           let expr := match op with
             | "+"  => "((uint32_t)a + b)"
             | "-"  => "((uint32_t)a - b)"
@@ -567,7 +811,8 @@ private def runDiffI32U32 : IO Unit := do
             | ">"  => "(int)((uint32_t)a > b)"
             | "==" => "(int)((uint32_t)a == b)"
             | "&"  => "((uint32_t)a & b)"
-            | ">>" => "((uint32_t)a >> b)"
+            | "<<" => "(int)((unsigned int)a << b)"
+            | ">>" => "a >> b"
             | _    => "0"
           let cLine :=
             "  { int32_t a=(" ++ i32ToLit a ++ "); uint32_t b=(" ++ u32ToLit b ++
@@ -598,13 +843,13 @@ private def runDiffI8 : IO Unit := do
     for pair in allPairs8 do
       let (a, b) := pair
       let env : Env := {
-        scalars := Std.HashMap.ofList [("a", .some (vi8 a)), ("b", .some (vi8 b))],
-        arrays := ∅ }
-      match evalExpr env (.binop op (.var "a") (.var "b")) with
+        scalars := Std.HashMap.ofList [("a", .some (vi8 a)), ("b", .some (vi8 b))] }
+      match evalExpr Mem.empty env (.binop op (.var "a") (.var "b")) with
       | .error _ => trapCnt8 := trapCnt8 + 1
       | .ok v =>
           let vs := match v with
             | .int _ n => toString n
+            | .ptr _ _ | .indet _ => "ptr"
           expList8 := expList8 ++ [vs]
           let expr := match op with
             | "+"  => "(a + b)"
@@ -640,13 +885,13 @@ private def runDiffI8 : IO Unit := do
     for pair in allPairsB do
       let (a, b) := pair
       let env : Env := {
-        scalars := Std.HashMap.ofList [("a", .some (vi8 a)), ("b", .some (vi32 b))],
-        arrays := ∅ }
-      match evalExpr env (.binop op (.var "a") (.var "b")) with
+        scalars := Std.HashMap.ofList [("a", .some (vi8 a)), ("b", .some (vi32 b))] }
+      match evalExpr Mem.empty env (.binop op (.var "a") (.var "b")) with
       | .error _ => trapCntB := trapCntB + 1
       | .ok v =>
           let vs := match v with
             | .int _ n => toString n
+            | .ptr _ _ | .indet _ => "ptr"
           expListB := expListB ++ [vs]
           let expr := match op with
             | "+"  => "(int32_t)((uint32_t)(int32_t)(int8_t)a + (uint32_t)b)"
@@ -686,12 +931,11 @@ private def runDiffIntChar : IO Unit := do
     for pair in allPairs do
       let (a, b) := pair
       let env : Env := {
-        scalars := Std.HashMap.ofList [("a", .some (vi32 a)), ("b", .some (vi8 b))],
-        arrays := ∅ }
-      match evalExpr env (.binop op (.var "a") (.var "b")) with
+        scalars := Std.HashMap.ofList [("a", .some (vi32 a)), ("b", .some (vi8 b))] }
+      match evalExpr Mem.empty env (.binop op (.var "a") (.var "b")) with
       | .error _ => trapCnt := trapCnt + 1
       | .ok v =>
-          let vs := match v with | .int _ n => toString n
+          let vs := match v with | .int _ n => toString n | .ptr _ _ | .indet _ => "ptr"
           expList := expList ++ [vs]
           let expr := match op with
             | "+"  => "(int32_t)((uint32_t)a + (uint32_t)(int32_t)(int8_t)b)"
@@ -729,15 +973,15 @@ private def runDiffUintUint : IO Unit := do
     for pair in allPairs do
       let (a, b) := pair
       let env : Env := {
-        scalars := Std.HashMap.ofList [("a", .some (vu32 a)), ("b", .some (vu32 b))],
-        arrays := ∅ }
-      match evalExpr env (.binop op (.var "a") (.var "b")) with
+        scalars := Std.HashMap.ofList [("a", .some (vu32 a)), ("b", .some (vu32 b))] }
+      match evalExpr Mem.empty env (.binop op (.var "a") (.var "b")) with
       | .error _ => trapCnt := trapCnt + 1
       | .ok v =>
           let (fmt, vs) := match v with
             | .int ty n =>
               if ty == (⟨false, .int_⟩ : IntType) then ("%u", toString n)
               else ("%d", toString n)
+            | .ptr _ _ | .indet _ => ("%d", "ptr")
           expList := expList ++ [vs]
           let expr := match op with
             | "+"  => "(a + b)"
@@ -779,15 +1023,15 @@ private def runDiffUintInt : IO Unit := do
     for pair in allPairs do
       let (a, b) := pair
       let env : Env := {
-        scalars := Std.HashMap.ofList [("a", .some (vu32 a)), ("b", .some (vi32 b))],
-        arrays := ∅ }
-      match evalExpr env (.binop op (.var "a") (.var "b")) with
+        scalars := Std.HashMap.ofList [("a", .some (vu32 a)), ("b", .some (vi32 b))] }
+      match evalExpr Mem.empty env (.binop op (.var "a") (.var "b")) with
       | .error _ => trapCnt := trapCnt + 1
       | .ok v =>
           let (fmt, vs) := match v with
             | .int ty n =>
               if ty == (⟨false, .int_⟩ : IntType) then ("%u", toString n)
               else ("%d", toString n)
+            | .ptr _ _ | .indet _ => ("%d", "ptr")
           expList := expList ++ [vs]
           let expr := match op with
             | "+"  => "(a + (uint32_t)b)"
@@ -808,7 +1052,7 @@ private def runDiffUintInt : IO Unit := do
 -- CI matrix: 18 type pairs against both gcc and clang
 -- covers every integer-promotion path including same-rank mixed-sign 64-bit pairs
 private def runMatrixCITests : IO Unit := do
-  let ops := ["+", "-", "*", "/", "%", "<", "==", "&", ">>"]
+  let ops := ["+", "-", "*", "/", "%", "<", "==", "&", "<<", ">>"]
   let bBool : List Int := [0, 1]
   let bI8   : List Int := [-128, -1, 0, 1, 127]
   let bU8   : List Int := [0, 1, 127, 128, 255]
@@ -856,9 +1100,9 @@ private def runMatrixCITests : IO Unit := do
 -- Lean trap assertions + C comparison for the non-UB named cases.
 private def runNamedCases : IO Unit := do
   -- Lean trap assertions (UB in C; verify Lean traps correctly)
-  let emp : Env := { scalars := ∅, arrays := ∅ }
+  let emp : Env := { scalars := ∅ }
   let assertTrap (desc : String) (e : CExpr) (expected : Trap) : IO Unit := do
-    match evalExpr emp e with
+    match evalExpr Mem.empty emp e with
     | .error t =>
       if t != expected then
         throw (IO.userError s!"named: {desc}: got {repr t}, want {repr expected}")
@@ -866,38 +1110,38 @@ private def runNamedCases : IO Unit := do
   -- INT_MIN / -1 → divOverflow
   assertTrap "INT_MIN/-1" (.binop "/" (.intlit (-2147483648) .dec "") (.intlit (-1) .dec "")) .divOverflow
   -- LLONG_MIN / -1 → divOverflow (use llong variable so conv gives llong type)
-  let envLL : Env := { scalars := Std.HashMap.ofList [("a", .some (vllong (-9223372036854775808))), ("b", .some (vi32 (-1)))], arrays := ∅ }
-  match evalExpr envLL (.binop "/" (.var "a") (.var "b")) with
+  let envLL : Env := { scalars := Std.HashMap.ofList [("a", .some (vllong (-9223372036854775808))), ("b", .some (vi32 (-1)))] }
+  match evalExpr Mem.empty envLL (.binop "/" (.var "a") (.var "b")) with
   | .error .divOverflow => pure ()
   | r => throw (IO.userError s!"named: LLONG_MIN/-1: {repr r}")
   -- shift by exactly width traps
-  let envI  : Env := { scalars := Std.HashMap.ofList [("x", .some (vi32 1))],    arrays := ∅ }
-  let envLLL: Env := { scalars := Std.HashMap.ofList [("x", .some (vllong 1))],  arrays := ∅ }
-  match evalExpr envI   (.binop "<<" (.var "x") (.intlit 32 .dec "")) with
+  let envI  : Env := { scalars := Std.HashMap.ofList [("x", .some (vi32 1))] }
+  let envLLL: Env := { scalars := Std.HashMap.ofList [("x", .some (vllong 1))] }
+  match evalExpr Mem.empty envI   (.binop "<<" (.var "x") (.intlit 32 .dec "")) with
   | .error .shiftOverflow => pure ()
   | r => throw (IO.userError s!"named: int<<32: {repr r}")
-  match evalExpr envLLL (.binop "<<" (.var "x") (.intlit 64 .dec "")) with
+  match evalExpr Mem.empty envLLL (.binop "<<" (.var "x") (.intlit 64 .dec "")) with
   | .error .shiftOverflow => pure ()
   | r => throw (IO.userError s!"named: llong<<64: {repr r}")
   -- Lean value assertions
   -- unsigned wraparound: uint UINT_MAX+1=0
-  let envUW : Env := { scalars := Std.HashMap.ofList [("a", .some (vu32 4294967295)), ("b", .some (vu32 1))], arrays := ∅ }
-  match evalExpr envUW (.binop "+" (.var "a") (.var "b")) with
+  let envUW : Env := { scalars := Std.HashMap.ofList [("a", .some (vu32 4294967295)), ("b", .some (vu32 1))] }
+  match evalExpr Mem.empty envUW (.binop "+" (.var "a") (.var "b")) with
   | .ok (.int _ 0) => pure ()
   | r => throw (IO.userError s!"named: uint UINT_MAX+1: {repr r}")
   -- ullong wraparound
-  let envULW : Env := { scalars := Std.HashMap.ofList [("a", .some (vullong 18446744073709551615)), ("b", .some (vullong 1))], arrays := ∅ }
-  match evalExpr envULW (.binop "+" (.var "a") (.var "b")) with
+  let envULW : Env := { scalars := Std.HashMap.ofList [("a", .some (vullong 18446744073709551615)), ("b", .some (vullong 1))] }
+  match evalExpr Mem.empty envULW (.binop "+" (.var "a") (.var "b")) with
   | .ok (.int _ 0) => pure ()
   | r => throw (IO.userError s!"named: ullong ULLONG_MAX+1: {repr r}")
   -- char+char=200 (promotes to int, not wrapped at 8-bit)
-  let envCC : Env := { scalars := Std.HashMap.ofList [("a", .some (vi8 100)), ("b", .some (vi8 100))], arrays := ∅ }
-  match evalExpr envCC (.binop "+" (.var "a") (.var "b")) with
+  let envCC : Env := { scalars := Std.HashMap.ofList [("a", .some (vi8 100)), ("b", .some (vi8 100))] }
+  match evalExpr Mem.empty envCC (.binop "+" (.var "a") (.var "b")) with
   | .ok (.int _ 200) => pure ()
   | r => throw (IO.userError s!"named: schar 100+100: {repr r}")
   -- -1 < 1u = 0 (int -1 converts to UINT_MAX when common type is uint)
-  let envLTU : Env := { scalars := Std.HashMap.ofList [("a", .some (vi32 (-1))), ("b", .some (vu32 1))], arrays := ∅ }
-  match evalExpr envLTU (.binop "<" (.var "a") (.var "b")) with
+  let envLTU : Env := { scalars := Std.HashMap.ofList [("a", .some (vi32 (-1))), ("b", .some (vu32 1))] }
+  match evalExpr Mem.empty envLTU (.binop "<" (.var "a") (.var "b")) with
   | .ok (.int _ 0) => pure ()
   | r => throw (IO.userError s!"named: -1 < 1u: {repr r}")
   -- _Bool conversion: any nonzero → 1, zero → 0
@@ -1054,7 +1298,7 @@ private def check (desc : String) (o : Outcome) (expected : Outcome) : IO Unit :
 private def runStepTests : IO Unit := do
   -- helper: build a simple env from scalar pairs
   let mkEnv (pairs : List (String × Value)) : Env :=
-    { scalars := Std.HashMap.ofList (pairs.map (fun (n, v) => (n, .some v))), arrays := ∅ }
+    { scalars := Std.HashMap.ofList (pairs.map (fun (n, v) => (n, .some v))) }
 
   -- max2(1, 2): ite-false (1 >= 2 = 0) → ret y = 2
   let max2Body : List CStmt :=
@@ -1112,14 +1356,14 @@ private def runStepTests : IO Unit := do
   -- decl without init then read → trapped uninitRead
   let uninitBody : List CStmt :=
     [.decl "y" (.scalar ⟨true, .int_⟩ false) .none, .ret (.some (.var "y"))]
-  let uninitCfg : Config := { cont := .seq uninitBody .stop, env := { scalars := ∅, arrays := ∅ }, calls := [] }
+  let uninitCfg : Config := { cont := .seq uninitBody .stop, env := { scalars := ∅ }, calls := [] }
   check "uninit-read" (← runToHalt uninitCfg 10) (.trapped (.uninitRead "y"))
   IO.println "step test uninit-read: ok"
 
   -- assign to undeclared name → trapped unboundVar
   let unboundBody : List CStmt :=
     [.assign "=" (.var "z") (.intlit 1 .dec "")]
-  let unboundCfg : Config := { cont := .seq unboundBody .stop, env := { scalars := ∅, arrays := ∅ }, calls := [] }
+  let unboundCfg : Config := { cont := .seq unboundBody .stop, env := { scalars := ∅ }, calls := [] }
   check "unbound-var" (← runToHalt unboundCfg 10) (.trapped (.unboundVar "z"))
   IO.println "step test unbound-var: ok"
 
@@ -1128,14 +1372,14 @@ private def runStepTests : IO Unit := do
     [.decl "x" (.scalar ⟨true, .int_⟩ false) (.some (.intlit 0 .dec "")),
      .decl "r" (.scalar ⟨true, .int_⟩ false) .none,
      .assign "=" (.var "r") (.binop "/" (.intlit 1 .dec "") (.var "x"))]
-  let divzeroCfg : Config := { cont := .seq divzeroBody .stop, env := { scalars := ∅, arrays := ∅ }, calls := [] }
+  let divzeroCfg : Config := { cont := .seq divzeroBody .stop, env := { scalars := ∅ }, calls := [] }
   check "div-by-zero" (← runToHalt divzeroCfg 10) (.trapped .divByZero)
   IO.println "step test div-by-zero: ok"
 
   -- whl(1) with empty body runs forever: outOfFuel under small fuel (not stuck)
   let infloopCfg : Config := {
     cont  := .seq [.whl (.intlit 1 .dec "") []] .stop
-    env   := { scalars := ∅, arrays := ∅ }
+    env   := { scalars := ∅ }
     calls := []
   }
   match run infloopCfg 5 with
@@ -1151,7 +1395,7 @@ private def runStepTests : IO Unit := do
   ]
   let whlCountCfg : Config := {
     cont  := .seq whlCountBody .stop
-    env   := { scalars := ∅, arrays := ∅ }
+    env   := { scalars := ∅ }
     calls := []
   }
   check "whl count to 3" (← runToHalt whlCountCfg 50) (.done (.some (vi32 3)))
@@ -1169,7 +1413,7 @@ private def runStepTests : IO Unit := do
       ],
       .ret (.some (.var "x"))
     ] .stop
-    env   := { scalars := ∅, arrays := ∅ }
+    env   := { scalars := ∅ }
     calls := []
   }
   check "whl(1) if-guarded brk" (← runToHalt whlBrkCfg 50) (.done (.some (vi32 3)))
@@ -1185,7 +1429,7 @@ private def runStepTests : IO Unit := do
       ],
       .ret (.some (.var "r"))
     ] .stop
-    env   := { scalars := ∅, arrays := ∅ }
+    env   := { scalars := ∅ }
     calls := []
   }
   check "brk in ite in whl" (← runToHalt brkInIteCfg 20) (.done (.some (vi32 0)))
@@ -1193,59 +1437,32 @@ private def runStepTests : IO Unit := do
 
   IO.println "all step? tests passed"
 
--- stuck-freedom: seven corpus programs must reach .done on valid inputs
+-- stuck-freedom: every corpus program reaches .done on its first baseline input
 -- (not .stuck, not .outOfFuel, not .trapped)
 private def runStuckFreedomTests : IO Unit := do
-  let runOne (name : String) (fn : String) (args : List Arg) : IO Unit := do
+  let names ← corpusNames
+  for name in names do
     let prog ← parseGolden name
-    let _   ← ofExcept (validate prog  |>.mapError (fun le => s!"validate: {repr le.err}"))
-    let elaborated := elabProg prog
-    let vp  ← ofExcept (validate elaborated |>.mapError (fun le => s!"validate-elab: {repr le.err}"))
-    match runProgram vp fn args 100000 with
+    let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"stuck-free {name}: {repr e}"))
+    let entry ← match vp.prog.functions.find? (·.name == name) with
+      | some f => pure f
+      | none   => throw (IO.userError s!"stuck-free {name}: no function named {name}")
+    let args ← firstBaselineArgs name entry.params
+    match runProgram vp name args 100000 with
     | .error e         => throw (IO.userError s!"stuck-free {name}: init error {repr e}")
     | .ok (.done _)      => IO.println s!"stuck-free {name}: done ok"
     | .ok (.stuck _)     => throw (IO.userError s!"stuck-free {name}: unexpected .stuck")
     | .ok (.outOfFuel _) => throw (IO.userError s!"stuck-free {name}: unexpected .outOfFuel")
+    | .ok (.outOfMemory _) => throw (IO.userError s!"stuck-free {name}: unexpected .outOfMemory")
     | .ok (.trapped t _) => throw (IO.userError s!"stuck-free {name}: unexpected .trapped {repr t}")
-  runOne "abs_i"      "abs_i"      [.scalar (vi32 5)]
-  runOne "clamp01"    "clamp01"    [.scalar (vi32 2)]
-  runOne "max2"       "max2"       [.scalar (vi32 3), .scalar (vi32 5)]
-  runOne "fact"       "fact"       [.scalar (vi32 5)]
-  runOne "gcd"        "gcd"        [.scalar (vi32 12), .scalar (vi32 8)]
-  runOne "min3"       "min3"       [.scalar (vi32 3), .scalar (vi32 1), .scalar (vi32 2)]
-  runOne "weekday"    "weekday"    [.scalar (vi32 3)]
-  runOne "sum_array"  "sum_array"  [.array #[vi32 1, vi32 2, vi32 3], .scalar (vi32 3)]
-  runOne "bin_search" "bin_search" [.array #[vi32 0], .scalar (vi32 1), .scalar (vi32 0)]
-  runOne "accumulate" "accumulate" [.array #[vi32 1, vi32 2, vi32 3], .scalar (vi32 3)]
-  runOne "pow2sum"    "pow2sum"    [.scalar (vi32 5)]
-  runOne "popcount32"          "popcount32"          [.scalar (vi32 7)]
-  runOne "next_pow2_32"        "next_pow2_32"        [.scalar (vi32 5)]
-  runOne "clz32"                "clz32"              [.scalar (vi32 1)]
-  runOne "ctz32"                "ctz32"              [.scalar (vi32 8)]
-  runOne "reverse_bits8"        "reverse_bits8"       [.scalar (vi32 1)]
-  runOne "is_digit_c"           "is_digit_c"          [.scalar (vi32 53)]
-  runOne "is_alpha_c"           "is_alpha_c"          [.scalar (vi32 90)]
-  runOne "fls32"                "fls32"               [.scalar (vi32 1)]
-  runOne "ffs32"                "ffs32"               [.scalar (vi32 8)]
-  runOne "ffs_linear"           "ffs_linear"          [.scalar (vi32 8)]
-  runOne "u8_wrap_add"          "u8_wrap_add"         [.scalar (vi32 200), .scalar (vi32 100)]
-  runOne "u16_mul_wrap"         "u16_mul_wrap"        [.scalar (vi32 300), .scalar (vi32 300)]
-  runOne "cast_narrow_chain"    "cast_narrow_chain"   [.scalar (vi32 70000)]
-  runOne "enum_weekday_next"    "enum_weekday_next"   [.scalar (vi32 6)]
-  runOne "sum_widen_long"       "sum_widen_long"      [.scalar (vi32 2000000000), .scalar (vi32 2000000000)]
-  runOne "gcd_rec"              "gcd_rec"             [.scalar (vi32 12), .scalar (vi32 8)]
-  runOne "fact_rec"             "fact_rec"            [.scalar (vi32 5)]
-  runOne "const_scale"          "const_scale"         [.scalar (vi32 10)]
-  runOne "mixed_width_promote"  "mixed_width_promote" [.scalar (vi32 (-1)), .scalar (vi32 0)]
-  runOne "hex_digit_value"      "hex_digit_value"     [.scalar (vi32 97)]
-  IO.println "stuck-freedom: all 31 done ok"
+  IO.println s!"stuck-freedom: all {names.length} done ok"
 
 -- trap-path differential: three scalar programs that trigger defined trap outcomes
 -- native C behavior for these inputs is undefined; the Lean semantics deliberately
 -- traps with an explicit constructor instead
 private def runTrapTests : IO Unit := do
   let mkEnv (pairs : List (String × Value)) : Env :=
-    { scalars := Std.HashMap.ofList (pairs.map (fun (n, v) => (n, .some v))), arrays := ∅ }
+    { scalars := Std.HashMap.ofList (pairs.map (fun (n, v) => (n, .some v))) }
 
   -- 1. division by zero: 5 / x with x = 0 → .trapped .divByZero
   let divzeroBody : List CStmt :=
@@ -1281,9 +1498,11 @@ private def runTrapTests : IO Unit := do
   -- 4. array read at index == len → .trapped (.indexOOB "a" 2 2)
   let arrReadOOBBody : List CStmt :=
     [.ret (.some (.index (.var "a") (.intlit 2 .dec "")))]
+  let (envA, memA) := arrObj [10, 20]
   let arrReadOOBCfg : Config := {
     cont   := .seq arrReadOOBBody .stop
-    env    := { scalars := ∅, arrays := Std.HashMap.ofList [("a", #[vi32 10, vi32 20])] }
+    env    := envA
+    mem    := memA
     calls  := [] }
   check "trap arr-read-oob-at-len"
     (← runToHalt arrReadOOBCfg 10) (.trapped (.indexOOB "a" 2 2))
@@ -1294,7 +1513,8 @@ private def runTrapTests : IO Unit := do
     [.ret (.some (.index (.var "a") (.intlit (-1) .dec "")))]
   let arrReadNegCfg : Config := {
     cont   := .seq arrReadNegBody .stop
-    env    := { scalars := ∅, arrays := Std.HashMap.ofList [("a", #[vi32 10, vi32 20])] }
+    env    := envA
+    mem    := memA
     calls  := [] }
   check "trap arr-read-neg"
     (← runToHalt arrReadNegCfg 10) (.trapped (.indexOOB "a" (-1) 2))
@@ -1306,13 +1526,26 @@ private def runTrapTests : IO Unit := do
      .ret (.some (.intlit 0 .dec ""))]
   let arrWriteOOBCfg : Config := {
     cont   := .seq arrWriteOOBBody .stop
-    env    := { scalars := ∅, arrays := Std.HashMap.ofList [("a", #[vi32 10, vi32 20])] }
+    env    := envA
+    mem    := memA
     calls  := [] }
   check "trap arr-write-oob-at-len"
     (← runToHalt arrWriteOOBCfg 10) (.trapped (.indexOOB "a" 2 2))
   IO.println "trap test arr-write-oob (index==len): ok"
 
-  IO.println "trap tests: all 6 ok"
+  -- 7. int 1 << (long long)40: count checked against the promoted left
+  -- operand's width (32), not the long long count operand's width (64)
+  let shiftWidthBody : List CStmt :=
+    [.ret (.some (.binop "<<" (.var "x") (.var "n")))]
+  let shiftWidthCfg : Config := {
+    cont  := .seq shiftWidthBody .stop
+    env   := mkEnv [("x", vi32 1), ("n", vllong 40)]
+    calls := [] }
+  check "trap shift-overflow (int<<40 llong count)"
+    (← runToHalt shiftWidthCfg 10) (.trapped .shiftOverflow)
+  IO.println "trap test shift-overflow (int<<40 llong count): ok"
+
+  IO.println "trap tests: all 7 ok"
 
 -- call-family tests: verify call semantics including return, scalar isolation,
 -- array aliasing, noReturnValue trap, and pow2sum differential correctness
@@ -1320,7 +1553,7 @@ private def runCallTests : IO Unit := do
   let _mkCfg (funcs : Std.HashMap String CFunc) (body : List CStmt)
       (scalars : List (String × Option Value)) : Config := {
     cont  := .seq body .stop
-    env   := { scalars := Std.HashMap.ofList scalars, arrays := ∅ }
+    env   := { scalars := Std.HashMap.ofList scalars }
     calls := []
     funcs }
 
@@ -1388,7 +1621,7 @@ private def runCallTests : IO Unit := do
   --    Build a raw Config with an empty funcs map and a call statement
   let rawCfg : Config := {
     cont  := .seq [.exprstmt (.call "missing" [])] .stop
-    env   := { scalars := ∅, arrays := ∅ }
+    env   := { scalars := ∅ }
     calls := []
     funcs := ∅ }
   let r3 ← runToHalt rawCfg 10
@@ -1407,17 +1640,20 @@ private def runCallTests : IO Unit := do
   | .done (.some (.int _ 120)) => IO.println "call test recursive fact(5)=120: ok"
   | _ => throw (IO.userError s!"call test recursive fact: expected 120, got {repr rFact}")
 
-  -- 6. by-reference array write: setfirst writes a[0]=42; caller reads back a[0]
+  -- 6. by-reference array write: setfirst writes a[0]=42 through its
+  -- pointer parameter; the caller reads back a[0] from the same block
+  let ip : CType := .ptr (.scalar ⟨true, .int_⟩ false) false
+  let a0 : CExpr := .deref (.binop "+" (.var "a") (.intlit 0 .dec ""))
   let setfirstFn : CFunc := {
     name := "setfirst", ret := .scalar ⟨true, .int_⟩ false,
-    params := [⟨"a", .array ⟨true, .int_⟩⟩, ⟨"len", .scalar ⟨true, .int_⟩ false⟩],
-    body := [.assign "=" (.index (.var "a") (.intlit 0 .dec "")) (.intlit 42 .dec ""),
+    params := [⟨"a", ip⟩, ⟨"len", .scalar ⟨true, .int_⟩ false⟩],
+    body := [.assign "=" a0 (.intlit 42 .dec ""),
              .ret (.some (.intlit 0 .dec ""))] }
   let arrCallerFn : CFunc := {
     name := "arrCaller", ret := .scalar ⟨true, .int_⟩ false,
-    params := [⟨"a", .array ⟨true, .int_⟩⟩, ⟨"len", .scalar ⟨true, .int_⟩ false⟩],
+    params := [⟨"a", ip⟩, ⟨"len", .scalar ⟨true, .int_⟩ false⟩],
     body := [.exprstmt (.call "setfirst" [.var "a", .var "len"]),
-             .ret (.some (.index (.var "a") (.intlit 0 .dec "")))] }
+             .ret (.some a0)] }
   let rArr ← runFn [setfirstFn, arrCallerFn] "arrCaller"
                    [.array #[vi32 10, vi32 20, vi32 30], .scalar (vi32 3)]
   match rArr with
@@ -1477,7 +1713,7 @@ private def runLocTestA : IO Unit := do
   match runProgram vp "f" [] 1000 with
   | .ok (.trapped .divByZero (.some l)) =>
     if l != loc then throw (IO.userError s!"loc test a: got loc {repr l}, expected {repr loc}")
-    let s := renderResult (.trapped .divByZero (.some l))
+    let s := renderResult prog.file (.trapped .divByZero (.some l))
     if !s.startsWith "test.c:5:3: " then
       throw (IO.userError s!"loc test a: bad prefix in {repr s}")
     IO.println "loc test a (trap location): ok"
@@ -1495,7 +1731,7 @@ private def runLocTestB : IO Unit := do
   match runProgram vp "f" [] 10 with
   | .ok (.outOfFuel (.some l)) =>
     if l.line != 7 then throw (IO.userError s!"loc test b: expected line 7, got {l.line}")
-    let s := renderResult (.outOfFuel (.some l))
+    let s := renderResult prog.file (.outOfFuel (.some l))
     if !s.startsWith "loop.c:7:1: " then
       throw (IO.userError s!"loc test b: bad prefix in {repr s}")
     IO.println "loc test b (outOfFuel location): ok"
@@ -1582,6 +1818,12 @@ private def runLocFixtureA : IO Unit := do
   | .ok (.trapped .divByZero (.some l)) =>
     if l.line != 3 then
       throw (IO.userError s!"fixture a: expected line 3, got {l.line}")
+    -- the fixture's own locs carry no file (the frontend omits it when it
+    -- matches the program's own file); rendered with the program's own
+    -- file name, the result still starts with that file's name
+    let s := renderResult prog.file (.trapped .divByZero (.some l))
+    if !s.startsWith "div_zero.c:3:5: " then
+      throw (IO.userError s!"fixture a: bad prefix in {repr s}")
     IO.println "fixture a (div_zero: divByZero at line 3): ok"
   | .ok r => throw (IO.userError s!"fixture a: expected divByZero, got {repr r}")
   | .error e => throw (IO.userError s!"fixture a: init error {repr e}")
@@ -1641,16 +1883,24 @@ private def runLocFixtureE : IO Unit := do
     | e => throw (IO.userError s!"fixture e: expected UnboundVar x f, got {repr e}")
   | .ok _ => throw (IO.userError "fixture e: expected validation error, got ok")
 
--- fixture f: fallthrough — elabCheck rejection names the switch's line
+-- fixture f: fallthrough — every switch shape runs now, through fullPipeline:
+-- f(1) falls from case 1 (no break) into case 2 (y=20); f(3) matches
+-- neither case (no default), so y is never assigned and the return at
+-- line 7 traps uninitRead
 private def runLocFixtureF : IO Unit := do
   let prog ← readLocFixture "fallthrough"
-  let _ ← IO.ofExcept (validate prog |>.mapError (fun le => s!"fixture f validate: {repr le.err}"))
-  match elabCheck prog with
-  | .error e =>
-    if !e.contains ":3:" then
-      throw (IO.userError s!"fixture f: expected ':3:' in elabCheck error, got: {e}")
-    IO.println "fixture f (fallthrough: elabCheck rejects switch at line 3): ok"
-  | .ok _ => throw (IO.userError "fixture f: elabCheck should reject fall-through switch")
+  let vp ← IO.ofExcept (fullPipeline prog |>.mapError (fun e => s!"fixture f: {repr e}"))
+  match runProgram vp "f" [.scalar (vi32 1)] 1000 with
+  | .ok (.done (.some (.int _ 20))) => IO.println "fixture f (fallthrough): f(1)=20 ok"
+  | .ok r => throw (IO.userError s!"fixture f: f(1): expected done 20, got {repr r}")
+  | .error e => throw (IO.userError s!"fixture f: f(1): init error {repr e}")
+  match runProgram vp "f" [.scalar (vi32 3)] 1000 with
+  | .ok (.trapped (.uninitRead "y") (.some l)) =>
+    if l.line != 7 then
+      throw (IO.userError s!"fixture f: f(3): expected line 7, got {l.line}")
+    IO.println "fixture f (fallthrough): f(3) traps uninitRead y at line 7 ok"
+  | .ok r => throw (IO.userError s!"fixture f: f(3): expected uninitRead y, got {repr r}")
+  | .error e => throw (IO.userError s!"fixture f: f(3): init error {repr e}")
 
 -- fixture g: for_step_trap — divByZero in the for-step expression; trap at step's line,
 -- not the body's last statement's line.  d=0 causes 10/d to trap on the first step.
@@ -1668,22 +1918,149 @@ private def runLocFixtureG : IO Unit := do
   | .ok r => throw (IO.userError s!"fixture g: expected divByZero, got {repr r}")
   | .error e => throw (IO.userError s!"fixture g: init error {repr e}")
 
+-- fixture h: switch_prelabel — a declaration before a switch's first case
+-- label is in scope in every case but its own position is never reached
+-- (C11 6.8.4.2p7); f(0) matches case 0, so the leading "int i = 4" never
+-- runs and i is read uninitialized; f(1) matches no case, so the default
+-- (not the leading case) returns 1
+private def runLocFixtureH : IO Unit := do
+  let prog ← readLocFixture "switch_prelabel"
+  let vp ← IO.ofExcept (fullPipeline prog |>.mapError (fun e => s!"fixture h: {repr e}"))
+  match runProgram vp "f" [.scalar (vi32 0)] 1000 with
+  | .ok (.trapped (.uninitRead "i") (.some l)) =>
+    if l.line != 4 then
+      throw (IO.userError s!"fixture h: f(0): expected line 4, got {l.line}")
+    IO.println "fixture h (switch_prelabel): f(0) traps uninitRead i at line 4 ok"
+  | .ok r => throw (IO.userError s!"fixture h: f(0): expected uninitRead i, got {repr r}")
+  | .error e => throw (IO.userError s!"fixture h: f(0): init error {repr e}")
+  match runProgram vp "f" [.scalar (vi32 1)] 1000 with
+  | .ok (.done (.some (.int _ 1))) => IO.println "fixture h (switch_prelabel): f(1)=1 ok"
+  | .ok r => throw (IO.userError s!"fixture h: f(1): expected done 1, got {repr r}")
+  | .error e => throw (IO.userError s!"fixture h: f(1): init error {repr e}")
+
+-- fixture i: ptr_traps — a dereference traps on null, on an object whose
+-- block or loop iteration or switch ended or whose function returned, a
+-- store on a const object through a cast pointer, and a return of
+-- never-written bytes; the same functions run to a value otherwise
+private def runLocFixtureI : IO Unit := do
+  let prog ← readLocFixture "ptr_traps"
+  let vp ← IO.ofExcept (fullPipeline prog |>.mapError (fun e => s!"fixture i: {repr e}"))
+  let traps : List (String × Int × Trap × Nat) :=
+    [("null_deref", 0, .nullDeref, 4), ("after_scope", 3, .deadDeref, 12),
+     ("after_return", 3, .deadDeref, 21), ("const_write", 3, .constWrite, 26),
+     ("uninit", 0, .indetUse, 33), ("after_switch", 1, .deadDeref, 43),
+     ("in_loop", 3, .deadDeref, 51)]
+  for (fn, a, t, line) in traps do
+    match runProgram vp fn [.scalar (vi32 a)] 1000 with
+    | .ok (.trapped t' (.some l)) =>
+      if t' != t || l.line != line then
+        throw (IO.userError s!"fixture i: {fn}({a}): expected {repr t} at line {line}, got {repr t'} at line {l.line}")
+    | .ok r => throw (IO.userError s!"fixture i: {fn}({a}): expected {repr t}, got {repr r}")
+    | .error e => throw (IO.userError s!"fixture i: {fn}({a}): init error {repr e}")
+  let dones : List (String × Int × Int) :=
+    [("null_deref", 4, 4), ("uninit", 6, 6), ("after_switch", 2, 2), ("in_loop", 1, 0)]
+  for (fn, a, v) in dones do
+    match runProgram vp fn [.scalar (vi32 a)] 1000 with
+    | .ok (.done (.some (.int _ v'))) =>
+      if v' != v then throw (IO.userError s!"fixture i: {fn}({a}): expected {v}, got {v'}")
+    | .ok r => throw (IO.userError s!"fixture i: {fn}({a}): expected done {v}, got {repr r}")
+    | .error e => throw (IO.userError s!"fixture i: {fn}({a}): init error {repr e}")
+  IO.println "fixture i (ptr_traps): 7 traps at their lines, 4 runs to a value ok"
+
+-- fixture j: indet — an indeterminate value traps where it decides a
+-- condition, computes an address, divides, or crosses a call (cases 1-16),
+-- and is copied and computed with otherwise (17-24); tests/oracle/indet.c
+-- runs the same f under clang's memory sanitizer
+private def runLocFixtureJ : IO Unit := do
+  let prog ← readLocFixture "indet"
+  let vp ← IO.ofExcept (fullPipeline prog |>.mapError (fun e => s!"fixture j: {repr e}"))
+  let run (k : Nat) :=
+    runProgram vp "f" [.array #[vi32 1, vi32 2, vi32 3, vi32 4], .scalar (vi32 4), .scalar (vi32 k)] 1000
+  -- case k is on line 16 + k; case 16 traps at ret_indet's return, line 8
+  for k in List.range' 1 16 do
+    let line := if k == 16 then 8 else 16 + k
+    match run k with
+    | .ok (.trapped .indetUse (.some l)) =>
+      if l.line != line then
+        throw (IO.userError s!"fixture j: f({k}): expected Trap.indetUse at line {line}, got line {l.line}")
+    | .ok r => throw (IO.userError s!"fixture j: f({k}): expected Trap.indetUse, got {repr r}")
+    | .error e => throw (IO.userError s!"fixture j: f({k}): init error {repr e}")
+  for k in List.range' 17 8 do
+    match run k with
+    | .ok (.done (.some (.int _ 4))) => pure ()
+    | .ok r => throw (IO.userError s!"fixture j: f({k}): expected done 4, got {repr r}")
+    | .error e => throw (IO.userError s!"fixture j: f({k}): init error {repr e}")
+  IO.println "fixture j (indet): 16 traps at their lines, 8 runs to a value ok"
+
+-- run a C source text's f through the front end and the pipeline
+private def runSrc (src : String) (args : List Arg) : IO RunResult := do
+  let path := "/tmp/lean_run_src.c"
+  IO.FS.writeFile path (src ++ "\n")
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← IO.ofExcept (fullPipeline prog |>.mapError (fun e => s!"runSrc: {repr e}"))
+  IO.ofExcept (runProgram vp "f" args 10000 |>.mapError (fun e => s!"runSrc: {repr e}"))
+
+-- fixture k: arrays as objects (tests/locations/arrays.c); case k of f is on
+-- line 31 + k, and case 6 traps in row, on line 9
+private def runLocFixtureK : IO Unit := do
+  let prog ← readLocFixture "arrays"
+  let vp ← IO.ofExcept (fullPipeline prog |>.mapError (fun e => s!"fixture k: {repr e}"))
+  let traps : List (Nat × Trap) := [
+    (1, .indexOOB "a" 3 3), (2, .indexOOB "a" 2 2), (3, .indexOOB "a" (-1) 3), (4, .ptrArithOOB),
+    (5, .oobDeref), (6, .oobDeref), (7, .indexOOB "v" 4 3), (8, .indetUse), (9, .deadPtrUse),
+    (10, .deadDeref), (18, .oobDeref), (21, .crossObjectPtrOp), (22, .crossObjectPtrOp),
+    (23, .crossObjectPtrOp), (24, .crossObjectPtrOp), (25, .deadPtrUse), (26, .deadPtrUse),
+    (27, .deadPtrUse), (28, .deadPtrUse), (29, .deadPtrUse), (30, .deadPtrUse), (31, .deadPtrUse),
+    (36, .deadPtrUse), (37, .deadPtrUse), (38, .deadPtrUse), (39, .deadPtrUse), (40, .deadPtrUse),
+    (41, .deadPtrUse)]
+  for (k, t) in traps do
+    let line := if k == 6 then 9 else 31 + k
+    match runProgram vp "f" [.scalar (vi32 k)] 10000 with
+    | .ok (.trapped t' (.some l)) =>
+      if t' != t || l.line != line then
+        throw (IO.userError s!"fixture k: f({k}): expected {repr t} at line {line}, got {repr t'} at line {l.line}")
+    | .ok r => throw (IO.userError s!"fixture k: f({k}): expected {repr t}, got {repr r}")
+    | .error e => throw (IO.userError s!"fixture k: f({k}): init error {repr e}")
+  let runs : List (Nat × Int) :=
+    [(11, 6), (12, 20), (13, 4), (14, 8), (15, 30), (16, 12), (17, 2), (19, 2), (20, 9),
+     (32, 112), (33, 12), (34, 1), (35, 3)]
+  for (k, v) in runs do
+    match runProgram vp "f" [.scalar (vi32 k)] 10000 with
+    | .ok (.done (.some (.int _ v'))) =>
+      if v' != v then throw (IO.userError s!"fixture k: f({k}): expected {v}, got {v'}")
+    | .ok r => throw (IO.userError s!"fixture k: f({k}): expected {v}, got {repr r}")
+    | .error e => throw (IO.userError s!"fixture k: f({k}): init error {repr e}")
+  -- a const array is read-only once declared (C11 6.7.3p9); an object over
+  -- 16 MiB ends the run, a resource limit (no native stack holds one)
+  match ← runSrc "int f(int k) { const int c[2]; int *q = (int *)c; q[0] = k; return 0; }" [.scalar (vi32 1)] with
+  | .trapped .constWrite _ => pure ()
+  | r => throw (IO.userError s!"fixture k: const array: expected constWrite, got {repr r}")
+  -- *p for a pointer to an array requires the array in a live block
+  match ← runSrc "int f(int k) { int (*p)[5] = 0; int *q = &(*p)[k]; return q != 0; }" [.scalar (vi32 1)] with
+  | .trapped .nullDeref _ => pure ()
+  | r => throw (IO.userError s!"fixture k: null pointer to an array: expected nullDeref, got {repr r}")
+  match ← runSrc "int f(int k) { char big[16777217]; big[0] = 1; return big[0] + k; }" [.scalar (vi32 1)] with
+  | .outOfMemory _ => pure ()
+  | r => throw (IO.userError s!"fixture k: 16 MiB object: expected outOfMemory, got {repr r}")
+  IO.println "fixture k (arrays): 28 traps at their lines, 13 runs to a value, three limits ok"
+
+-- sizeof's operand is typed, never evaluated (C11 6.5.3.4p2): no increment,
+-- no call, no trap from a null pointer or an index past the array
+private def runSizeofChecks : IO Unit := do
+  let src := "int g(int v) { return 1 / v; } " ++
+    "int f(int k) { int a[3][5]; int (*p)[5] = 0; int x = k; " ++
+    "long n = sizeof(x++) + sizeof *p + sizeof a[k + 9] + sizeof a / sizeof a[0][0] " ++
+    "+ sizeof g(0) + sizeof(int[3]) + _Alignof(short[4]); return x * 1000 + (int)n; }"
+  match ← runSrc src [.scalar (vi32 7)] with
+  | .done (some (.int _ 7077)) => IO.println "sizeof: operands typed, not evaluated, ok"
+  | r => throw (IO.userError s!"sizeof: expected 7077, got {repr r}")
+
 -- invariance: coreNF, validate outcome, elabCheck acceptance, and run result are
 -- identical for each corpus program and for stripLocs of it
 private def runLocInvariance : IO Unit := do
-  let testInputs : List (String × String × List Arg) := [
-    ("abs_i",      "abs_i",      [.scalar (vi32 5)]),
-    ("clamp01",    "clamp01",    [.scalar (vi32 2)]),
-    ("max2",       "max2",       [.scalar (vi32 3), .scalar (vi32 5)]),
-    ("fact",       "fact",       [.scalar (vi32 5)]),
-    ("gcd",        "gcd",        [.scalar (vi32 12), .scalar (vi32 8)]),
-    ("min3",       "min3",       [.scalar (vi32 3), .scalar (vi32 1), .scalar (vi32 2)]),
-    ("weekday",    "weekday",    [.scalar (vi32 3)]),
-    ("sum_array",  "sum_array",  [.array #[vi32 1, vi32 2, vi32 3], .scalar (vi32 3)]),
-    ("bin_search", "bin_search", [.array #[vi32 0], .scalar (vi32 1), .scalar (vi32 0)]),
-    ("accumulate", "accumulate", [.array #[vi32 1, vi32 2, vi32 3], .scalar (vi32 3)]),
-    ("pow2sum",    "pow2sum",    [.scalar (vi32 5)])]
-  for (name, fn, args) in testInputs do
+  let names ← corpusNames
+  for name in names do
     let prog ← parseGolden name
     let stripped := stripLocsProgram prog
     if coreNF prog != coreNF stripped then
@@ -1692,27 +2069,31 @@ private def runLocInvariance : IO Unit := do
     let valOkS := (validate stripped).isOk
     if valOk != valOkS then
       throw (IO.userError s!"invariance {name}: validate outcome differs: {valOk} vs {valOkS}")
-    let elabOk := (elabCheck prog).isOk
-    let elabOkS := (elabCheck stripped).isOk
-    if elabOk != elabOkS then
-      throw (IO.userError s!"invariance {name}: elabCheck outcome differs: {elabOk} vs {elabOkS}")
     let vp1 ← IO.ofExcept (validate (elabProg prog) |>.mapError (fun le => s!"invariance {name}: {repr le.err}"))
     let vp2 ← IO.ofExcept (validate (elabProg stripped) |>.mapError (fun le => s!"invariance {name} stripped: {repr le.err}"))
-    match runProgram vp1 fn args 100000, runProgram vp2 fn args 100000 with
+    let entry ← match vp1.prog.functions.find? (·.name == name) with
+      | some f => pure f
+      | none   => throw (IO.userError s!"invariance {name}: no function named {name}")
+    let args ← firstBaselineArgs name entry.params
+    match runProgram vp1 name args 100000, runProgram vp2 name args 100000 with
     | .ok r1, .ok r2 =>
       if !runResultEqIgnoreLoc r1 r2 then
         throw (IO.userError s!"invariance {name}: run result differs: {repr r1} vs {repr r2}")
     | .error e, _ => throw (IO.userError s!"invariance {name}: init error: {repr e}")
     | _, .error e => throw (IO.userError s!"invariance {name} stripped: init error: {repr e}")
     IO.println s!"invariance: {name} ok"
-  IO.println "invariance: all 11 programs identical with/without locs"
+  IO.println s!"invariance: all {names.length} programs identical with/without locs"
 
 -- coverage check.  strict=true (while bodies, function bodies): every statement
--- must be a codeLoc, a switch-chain/dowhile continuation ite, or a dowhile brk.
+-- must be a codeLoc, a dowhile-continuation/switch-guard ite, or a
+-- dowhile/switch-loop-exit brk.
 -- strict=false (ite branches): also allows naked assigns/decls from ternary and
 -- complex-expression elaboration.
 -- for-init and for-step now carry their own locs and appear as codeLoc-wrapped
 -- statements in while bodies; naked assign/decl in a while body means a missing loc.
+-- the bare-ite/bare-brk allowance also covers the lowered switch's own
+-- while(1) body: the "if (k <= i) { ... }" guards cascading through its
+-- numbered cases, and the loop's own closing break that exits it.
 private partial def covOk (strict : Bool) (stmts : List CStmt) : Bool :=
   stmts.all fun s => match s with
     | .codeLoc _ inner =>
@@ -1724,20 +2105,14 @@ private partial def covOk (strict : Bool) (stmts : List CStmt) : Bool :=
     | .ite _ thn els =>   -- switch-chain continuation ite / dowhile test
       covOk false thn && (match els with | .none => true | .some ls => covOk false ls)
     | .brk => true        -- dowhile-generated break inside test ite
+    | .block body => covOk strict body  -- a block of memory objects
     | .decl _ _ _ | .assign _ _ _ | .ret _ | .exprstmt _ => !strict
     | _ => false
 
 -- coverage: in every elaborated corpus program, every statement in function bodies
 -- is codeLoc-wrapped or is a switch-chain continuation ite in an else branch
 private def runLocCoverage : IO Unit := do
-  let names : List String :=
-    ["abs_i", "accumulate", "bin_search", "clamp01", "fact",
-     "gcd", "max2", "min3", "pow2sum", "sum_array", "weekday",
-     "popcount32", "next_pow2_32", "clz32", "ctz32", "reverse_bits8",
-     "is_digit_c", "is_alpha_c", "fls32", "ffs32", "ffs_linear",
-     "u8_wrap_add", "u16_mul_wrap", "cast_narrow_chain", "enum_weekday_next",
-     "sum_widen_long", "gcd_rec", "fact_rec", "const_scale",
-     "mixed_width_promote", "hex_digit_value"]
+  let names ← corpusNames
   for name in names do
     let prog ← parseGolden name
     let elaborated := elabProg prog
@@ -1745,18 +2120,11 @@ private def runLocCoverage : IO Unit := do
       if !covOk true f.body then
         throw (IO.userError s!"coverage {name}: function {f.name} has uncovered statement")
     IO.println s!"coverage: {name} ok"
-  IO.println "coverage: all 31 programs satisfy codeLoc coverage"
+  IO.println s!"coverage: all {names.length} programs satisfy codeLoc coverage"
 
 -- f. coverage: every corpus program has codeLoc nodes (goldens emit loc fields)
 private def runLocTestF : IO Unit := do
-  let names : List String :=
-    ["abs_i", "accumulate", "bin_search", "clamp01", "fact",
-     "gcd", "max2", "min3", "pow2sum", "sum_array", "weekday",
-     "popcount32", "next_pow2_32", "clz32", "ctz32", "reverse_bits8",
-     "is_digit_c", "is_alpha_c", "fls32", "ffs32", "ffs_linear",
-     "u8_wrap_add", "u16_mul_wrap", "cast_narrow_chain", "enum_weekday_next",
-     "sum_widen_long", "gcd_rec", "fact_rec", "const_scale",
-     "mixed_width_promote", "hex_digit_value"]
+  let names ← corpusNames
   for name in names do
     let prog ← parseGolden name
     let hasLoc := prog.functions.any fun f =>
@@ -1764,7 +2132,7 @@ private def runLocTestF : IO Unit := do
     if !hasLoc then
       throw (IO.userError s!"loc test f: {name} has no codeLoc nodes")
     IO.println s!"loc test f (coverage): {name} has codeLoc ok"
-  IO.println "loc test f (coverage invariant): all 31 programs have codeLoc nodes"
+  IO.println s!"loc test f (coverage invariant): all {names.length} programs have codeLoc nodes"
 
 -- ── type-fixture tests: radix, suffix, const, cast field-survival ────────────
 
@@ -1801,6 +2169,7 @@ where
     | .comma a b    => findIntlitExpr a |>.orElse (fun () => findIntlitExpr b)
     | .index b i    => findIntlitExpr b |>.orElse (fun () => findIntlitExpr i)
     | .call _ args  => args.findSome? findIntlitExpr
+    | .addrOf e | .deref e | .sizeofExpr e => findIntlitExpr e
     | .incdec _ _ _ | .var _ | .enumConst _ => none
   findIntlitStmt : CStmt → Option (Int × LitRadix × String)
     | .decl _ _ (.some e)   => findIntlitExpr e
@@ -1846,24 +2215,24 @@ where
     | .codeLoc _ s        => findCastStmt s
     | _                   => none
 
--- schema_version gate: v2 and missing-version docs must be rejected with a
+-- schema_version gate: v6 and missing-version docs must be rejected with a
 -- clear error naming found and expected versions, before any field is read
 private def runSchemaVersionTest : IO Unit := do
-  -- schema_version 2: error must name both versions, not mention "radix"
-  let sv2doc := "{\"schema_version\": 2, \"file\": \"t.c\", \"functions\": []}"
-  let j ← ofExcept (Lean.Json.parse sv2doc)
+  -- schema_version 6: error must name both versions, not mention "radix"
+  let sv6doc := "{\"schema_version\": 6, \"file\": \"t.c\", \"functions\": []}"
+  let j ← ofExcept (Lean.Json.parse sv6doc)
   match (Lean.fromJson? j : Except String CProgram) with
-  | .ok _  => throw (IO.userError "schema_version gate: v2 doc unexpectedly accepted")
+  | .ok _  => throw (IO.userError "schema_version gate: v6 doc unexpectedly accepted")
   | .error msg =>
     if !msg.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: error has wrong prefix: {msg}")
-    if (msg.splitOn "2").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name found version 2: {msg}")
-    if (msg.splitOn "3").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name expected version 3: {msg}")
+    if (msg.splitOn "6").length < 2 then
+      throw (IO.userError s!"schema_version gate: error does not name found version 6: {msg}")
+    if (msg.splitOn "7").length < 2 then
+      throw (IO.userError s!"schema_version gate: error does not name expected version 7: {msg}")
     if (msg.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: error mentions 'radix' (too late): {msg}")
-    IO.println s!"schema_version gate (v2 rejected): {msg}"
+    IO.println s!"schema_version gate (v6 rejected): {msg}"
   -- missing schema_version: also rejected before field parsing
   let nodoc := "{\"file\": \"t.c\", \"functions\": []}"
   let j2 ← ofExcept (Lean.Json.parse nodoc)
@@ -1872,18 +2241,18 @@ private def runSchemaVersionTest : IO Unit := do
   | .error msg2 =>
     if !msg2.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: missing-version error has wrong prefix: {msg2}")
-    if (msg2.splitOn "3").length < 2 then
-      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 3: {msg2}")
+    if (msg2.splitOn "7").length < 2 then
+      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 7: {msg2}")
     if (msg2.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: missing-version error mentions 'radix': {msg2}")
     IO.println s!"schema_version gate (missing rejected): {msg2}"
   IO.println "schema_version gate: ok"
 
 private def runTypeFixtureTests : IO Unit := do
-  -- round-trip all 10 type fixtures (including enum and void_params)
+  -- round-trip all 11 type fixtures (including enum, void_params, pointer_types)
   for name in (["all_types", "type_spellings", "typedef_basic", "typedef_chain",
                 "const_param", "restrict_drop", "cast_expr", "lit_radix", "enum",
-                "void_params"] : List String) do
+                "void_params", "pointer_types"] : List String) do
     roundTripTypeFixture name
 
   -- all_types: 12 canonical param types survive round-trip
@@ -2017,7 +2386,7 @@ private def runEnumFixtureTest : IO Unit := do
   -- member-name list instead of the enum tag list, rejecting every arithmetic
   -- use of an enum-typed value with UnknownEnum)
   let enumConsts := prog.enums.flatMap (fun e => e.members.map (·.1))
-  let enumTypes  := prog.enums.map (·.name)
+  let enumTypes  := prog.enums
   let fDir ← match prog.functions.find? (·.name == "f_dir") with
     | .some f => pure f
     | .none   => throw (IO.userError "enum fixture: f_dir not found")
@@ -2107,20 +2476,33 @@ private def runTypeCheckerTests : IO Unit := do
   -- ── negative test per constraint family ─────────────────────────────────────
 
   -- 1. non-integer operand in binop (array in arithmetic)
-  let arrCtx : TyCtx := { vars := [("arr", .array ⟨true, .int_⟩)], funcs := [] }
-  match typeOf arrCtx [] [] (.binop "+" (.var "arr") (.intlit 1 .dec "")) with
+  let intArr : CType := .array int_ 3
+  let arrCtx : TyCtx := { vars := [("arr", intArr)], funcs := [] }
+  match typeOf arrCtx [] [] (.binop "*" (.var "arr") (.intlit 1 .dec "")) with
   | .error (.NotScalar _) => IO.println "typeOf array-in-arith: ok"
   | r => throw (IO.userError s!"typeOf array-in-arith: expected NotScalar, got {repr r}")
+  -- an array plus an integer is a pointer to its element type
+  match typeOf arrCtx [] [] (.binop "+" (.var "arr") (.intlit 1 .dec "")) with
+  | .ok (.ptr (.scalar ⟨true, .int_⟩ false) false) => IO.println "typeOf array-plus-int: ok"
+  | r => throw (IO.userError s!"typeOf array-plus-int: expected int *, got {repr r}")
+  -- two pointers subtract to a long, x86-64's ptrdiff_t (C11 6.5.6p9)
+  match typeOf arrCtx [] [] (.binop "-" (.var "arr") (.var "arr")) with
+  | .ok (.scalar ⟨true, .long_⟩ false) => IO.println "typeOf pointer-difference: ok"
+  | r => throw (IO.userError s!"typeOf pointer-difference: expected long, got {repr r}")
+  -- sizeof is an unsigned long, x86-64's size_t (C11 6.5.3.4p5)
+  match typeOf arrCtx [] [] (.sizeofExpr (.var "arr")) with
+  | .ok (.scalar ⟨false, .long_⟩ false) => IO.println "typeOf sizeof: ok"
+  | r => throw (IO.userError s!"typeOf sizeof: expected unsigned long, got {repr r}")
 
   -- 2. array assigned to scalar (RHS is array)
   match typeOf arrCtx [] [] (.assign "=" (.var "x") (.var "arr")) with
   | .error (.UnboundVar _) => IO.println "typeOf array-rhs (unbound x caught first): ok"
   | r => throw (IO.userError s!"typeOf array-rhs: expected error, got {repr r}")
-  -- test with x in scope: RHS array → NotScalar
-  let mixCtx : TyCtx := { vars := [("x", int_), ("arr", .array ⟨true, .int_⟩)], funcs := [] }
+  -- test with x in scope: RHS array is a pointer → NotAssignable
+  let mixCtx : TyCtx := { vars := [("x", int_), ("arr", intArr)], funcs := [] }
   match typeOf mixCtx [] [] (.assign "=" (.var "x") (.var "arr")) with
-  | .error (.NotScalar _) => IO.println "typeOf array-assigned-to-scalar: ok"
-  | r => throw (IO.userError s!"typeOf array-assigned-to-scalar: expected NotScalar, got {repr r}")
+  | .error (.NotAssignable _ _) => IO.println "typeOf array-assigned-to-scalar: ok"
+  | r => throw (IO.userError s!"typeOf array-assigned-to-scalar: expected NotAssignable, got {repr r}")
 
   -- 3. index base not array
   match typeOf ctx1 [] [] (.index (.var "x") (.intlit 0 .dec "")) with
@@ -2128,7 +2510,7 @@ private def runTypeCheckerTests : IO Unit := do
   | r => throw (IO.userError s!"typeOf index-base-not-array: expected NotScalar, got {repr r}")
 
   -- 4. index not integer (array used as index)
-  let arr2Ctx : TyCtx := { vars := [("arr", .array ⟨true, .int_⟩), ("arr2", .array ⟨true, .int_⟩)], funcs := [] }
+  let arr2Ctx : TyCtx := { vars := [("arr", intArr), ("arr2", intArr)], funcs := [] }
   match typeOf arr2Ctx [] [] (.index (.var "arr") (.var "arr2")) with
   | .error (.NotScalar _) => IO.println "typeOf index-not-integer: ok"
   | r => throw (IO.userError s!"typeOf index-not-integer: expected NotScalar, got {repr r}")
@@ -2141,42 +2523,44 @@ private def runTypeCheckerTests : IO Unit := do
   -- 6. const target (const local assigned)
   let constCtx : TyCtx := { vars := [("c", .scalar ⟨true, .int_⟩ true)], funcs := [] }
   match typeOf constCtx [] [] (.assign "=" (.var "c") (.intlit 2 .dec "")) with
-  | .error (.AssignToConst "c") => IO.println "typeOf const-assign: ok"
+  | .error (.AssignToConst (.var "c")) => IO.println "typeOf const-assign: ok"
   | r => throw (IO.userError s!"typeOf const-assign: expected AssignToConst, got {repr r}")
 
   -- 7. const target via incdec
   match typeOf constCtx [] [] (.incdec "++" "pre" (.var "c")) with
-  | .error (.AssignToConst "c") => IO.println "typeOf const-incdec: ok"
+  | .error (.AssignToConst (.var "c")) => IO.println "typeOf const-incdec: ok"
   | r => throw (IO.userError s!"typeOf const-incdec: expected AssignToConst, got {repr r}")
 
-  -- 8. scalar/array param mismatch (passing array where scalar expected)
+  -- 8. scalar/array param mismatch (passing an array, a pointer, where an
+  -- int is expected)
   let cfSc : CFunc := { name := "h", ret := int_, params := [⟨"x", int_⟩], body := [] }
-  let ctx3 : TyCtx := { vars := [("arr", .array ⟨true, .int_⟩)], funcs := [("h", cfSc)] }
+  let ctx3 : TyCtx := { vars := [("arr", intArr)], funcs := [("h", cfSc)] }
   match typeOf ctx3 [] [] (.call "h" [.var "arr"]) with
-  | .error (.ArgType "h" 0) => IO.println "typeOf scalar-param-gets-array: ok"
-  | r => throw (IO.userError s!"typeOf scalar-param-gets-array: expected ArgType, got {repr r}")
+  | .error (.NotAssignable _ _) => IO.println "typeOf scalar-param-gets-array: ok"
+  | r => throw (IO.userError s!"typeOf scalar-param-gets-array: expected NotAssignable, got {repr r}")
 
-  -- 9. array element type mismatch (passing int[] where short[] expected)
-  let cfArr : CFunc := { name := "k", ret := int_, params := [⟨"a", .array ⟨true, .short_⟩⟩, ⟨"n", int_⟩], body := [] }
-  let ctx4 : TyCtx := { vars := [("arr", .array ⟨true, .int_⟩), ("n", int_)], funcs := [("k", cfArr)] }
+  -- 9. array element type mismatch (passing int[] where short * expected)
+  let shortPtr : CType := .ptr (.scalar ⟨true, .short_⟩ false) false
+  let cfArr : CFunc := { name := "k", ret := int_, params := [⟨"a", shortPtr⟩, ⟨"n", int_⟩], body := [] }
+  let ctx4 : TyCtx := { vars := [("arr", intArr), ("n", int_)], funcs := [("k", cfArr)] }
   match typeOf ctx4 [] [] (.call "k" [.var "arr", .var "n"]) with
-  | .error (.ArgType "k" 0) => IO.println "typeOf array-elem-type-mismatch: ok"
-  | r => throw (IO.userError s!"typeOf array-elem-type-mismatch: expected ArgType, got {repr r}")
+  | .error (.NotAssignable _ _) => IO.println "typeOf array-elem-type-mismatch: ok"
+  | r => throw (IO.userError s!"typeOf array-elem-type-mismatch: expected NotAssignable, got {repr r}")
 
-  -- 10. array returned from scalar function (result used in arithmetic → NotScalar)
-  let cfRet : CFunc := { name := "m", ret := .array ⟨true, .int_⟩, params := [], body := [] }
+  -- 10. a pointer result in multiplication → NotScalar
+  let cfRet : CFunc := { name := "m", ret := .ptr int_ false, params := [], body := [] }
   let ctx5 : TyCtx := { vars := [], funcs := [("m", cfRet)] }
-  match typeOf ctx5 [] [] (.binop "+" (.call "m" []) (.intlit 1 .dec "")) with
-  | .error (.NotScalar _) => IO.println "typeOf array-return-in-arith: ok"
-  | r => throw (IO.userError s!"typeOf array-return-in-arith: expected NotScalar, got {repr r}")
+  match typeOf ctx5 [] [] (.binop "*" (.call "m" []) (.intlit 1 .dec "")) with
+  | .error (.NotScalar _) => IO.println "typeOf pointer-return-in-arith: ok"
+  | r => throw (IO.userError s!"typeOf pointer-return-in-arith: expected NotScalar, got {repr r}")
 
-  -- 11. non-integer condition (array in ternary condition)
+  -- 11. an array as a condition is its address, compared with null
   match typeOf arrCtx [] [] (.ternary (.var "arr") (.intlit 1 .dec "") (.intlit 0 .dec "")) with
-  | .error (.NotScalar _) => IO.println "typeOf non-integer-condition: ok"
-  | r => throw (IO.userError s!"typeOf non-integer-condition: expected NotScalar, got {repr r}")
+  | .ok (.scalar ⟨true, .int_⟩ false) => IO.println "typeOf array-condition: ok"
+  | r => throw (IO.userError s!"typeOf array-condition: expected int, got {repr r}")
 
   -- 12. cast to non-scalar type
-  match typeOf ctx0 [] [] (.cast (.array ⟨true, .int_⟩) (.intlit 1 .dec "")) with
+  match typeOf ctx0 [] [] (.cast (.array int_ 2) (.intlit 1 .dec "")) with
   | .error (.BadCast _) => IO.println "typeOf cast-to-non-scalar: ok"
   | r => throw (IO.userError s!"typeOf cast-to-non-scalar: expected BadCast, got {repr r}")
 
@@ -2238,7 +2622,7 @@ private def runLitDiffTest : IO Unit := do
   ]
   let radixes  : List LitRadix := [.dec, .hex, .oct]
   let suffixes : List String   := ["", "u", "U", "l", "L", "ul", "UL", "lu", "LU", "ll", "LL", "ull", "ULL"]
-  let emp : Env := { scalars := ∅, arrays := ∅ }
+  let emp : Env := { scalars := ∅ }
   let mut cLines  : List String := []
   let mut expList : List String := []
   let mut skipCnt : Nat := 0
@@ -2264,8 +2648,8 @@ private def runLitDiffTest : IO Unit := do
             let shiftExpr : CExpr :=
               .cast (.scalar ⟨true, .longLong_⟩ false)
                     (.binop ">>" (.intlit v r suf) (.intlit 33 .dec ""))
-            match evalExpr emp shiftExpr with
-            | .error _ => skipCnt := skipCnt + 1
+            match evalExpr Mem.empty emp shiftExpr with
+            | .error _ | .ok (.ptr _ _) | .ok (.indet _) => skipCnt := skipCnt + 1
             | .ok (.int _ n) =>
               let cLineII :=
                 "  { long long _sr = (long long)((" ++ cLit ++ ") >> 33); printf(\"%lld\\n\", _sr); }"
@@ -2274,8 +2658,8 @@ private def runLitDiffTest : IO Unit := do
           -- (iii) value fidelity: (long long)(L)
           let castExpr : CExpr :=
             .cast (.scalar ⟨true, .longLong_⟩ false) (.intlit v r suf)
-          match evalExpr emp castExpr with
-          | .error _ => skipCnt := skipCnt + 1
+          match evalExpr Mem.empty emp castExpr with
+          | .error _ | .ok (.ptr _ _) | .ok (.indet _) => skipCnt := skipCnt + 1
           | .ok (.int _ n) =>
             let cLineIII := "  printf(\"%lld\\n\", (long long)(" ++ cLit ++ "));"
             cLines := cLines ++ [cLineIII]
@@ -2285,80 +2669,23 @@ private def runLitDiffTest : IO Unit := do
 
 -- ── type-vs-eval consistency test ──────────────────────────────────────────────
 
--- Parse a decimal integer string (positive or negative)
-private def parseDecIntLocal (s : String) : Option Int :=
-  if s.startsWith "-" then
-    (s.drop 1).toNat?.map (fun n => -(n : Int))
-  else
-    s.toNat?.map (fun n => (n : Int))
-
--- Parse whitespace-separated tokens into Args per parameter list.
--- array param: consumes <L> then L element tokens; the immediately following
--- scalar param (the length) is bound to L without consuming another token.
-private def parseArgsLocal (params : List Param) (tokens : List String)
-    : Option (List Arg) :=
-  go params tokens
-where
-  go : List Param → List String → Option (List Arg)
-  | [],     []       => some []
-  | [],     _ :: _   => none
-  | _ :: _, []       => none
-  | { ty := .array _, .. } :: lenP :: restP, tok :: restToks => do
-      let L ← parseDecIntLocal tok
-      if L < 0 then none
-      else
-        let n := L.toNat
-        if restToks.length < n then none
-        else
-          let elemToks := restToks.take n
-          let restToks' := restToks.drop n
-          let vs ← elemToks.mapM (fun t => do
-            let i ← parseDecIntLocal t; some (mkVal ⟨true, .int_⟩ i))
-          let arrArg : Arg := .array vs.toArray
-          let lenArg : Arg := .scalar (← match lenP.ty with
-            | .scalar it _ => some (mkVal it L)
-            | _            => none)
-          let rest ← go restP restToks'
-          some (arrArg :: lenArg :: rest)
-  | { ty := .array _, .. } :: [], _ => none
-  | p :: restP, tok :: restToks => do
-      let i ← parseDecIntLocal tok
-      let v ← match p.ty with
-        | .scalar it _ => some (mkVal it i)
-        | _            => none
-      let rest ← go restP restToks
-      some (.scalar v :: rest)
-
 -- Consistency: typeOf type == evalExpr IntType for arithmetic expressions;
 -- declared return type == run-result IntType for every corpus/baseline input.
+-- Part 1 (arithmetic differential expressions, int-only) was removed: it
+-- only ever exercised int-op-int (every op here yields int for that pair
+-- regardless of op), a case runOperatorTypeOracleTest already covers as one
+-- of its 144 type pairs, checked against a compiler rather than itself.
 private def runConsistencyTest : IO Unit := do
-  let emp : Env := { scalars := ∅, arrays := ∅ }
+  let emp : Env := { scalars := ∅ }
   let ctx0 : TyCtx := { vars := [], funcs := [] }
   let mut cnt : Nat := 0
-
-  -- Part 1: arithmetic differential expressions (same boundary/op matrix)
-  let boundary : List Int :=
-    [0, 1, -1, 2147483647, -2147483648, 2, -2, 100, -100, 127, -128, 255]
-  let ops : List String := ["+", "-", "*", "/", "%",
-    "<", "<=", ">", ">=", "==", "!=", "&", "|", "^", "<<", ">>", "&&", "||"]
-  for a in boundary do
-    for b in boundary do
-      for op in ops do
-        let e : CExpr := .binop op (.intlit a .dec "") (.intlit b .dec "")
-        match typeOf ctx0 [] [] e, evalExpr emp e with
-        | .ok (.scalar tyChk _), .ok (.int tyEval _) =>
-          if tyChk != tyEval then
-            throw (IO.userError
-              s!"consistency arith: type mismatch {op}({a},{b}): typeOf={repr tyChk} eval={repr tyEval}")
-          cnt := cnt + 1
-        | _, _ => pure ()  -- one or both error: skip
 
   -- Part 2: literal type consistency
   let litVals : List Int :=
     [0, 1, 127, 2147483647, 2147483648, 4294967295, 9223372036854775807]
   for lv in litVals do
     let e : CExpr := .intlit lv .dec ""
-    match typeOf ctx0 [] [] e, evalExpr emp e with
+    match typeOf ctx0 [] [] e, evalExpr Mem.empty emp e with
     | .ok (.scalar tyChk _), .ok (.int tyEval _) =>
       if tyChk != tyEval then
         throw (IO.userError
@@ -2367,18 +2694,10 @@ private def runConsistencyTest : IO Unit := do
     | _, _ => pure ()
 
   -- Part 3: corpus programs — declared return type matches run-result IntType
-  let corpusNames : List String :=
-    ["abs_i", "accumulate", "bin_search", "clamp01", "fact",
-     "gcd", "max2", "min3", "pow2sum", "sum_array", "weekday",
-     "popcount32", "next_pow2_32", "clz32", "ctz32", "reverse_bits8",
-     "is_digit_c", "is_alpha_c", "fls32", "ffs32", "ffs_linear",
-     "u8_wrap_add", "u16_mul_wrap", "cast_narrow_chain", "enum_weekday_next",
-     "sum_widen_long", "gcd_rec", "fact_rec", "const_scale",
-     "mixed_width_promote", "hex_digit_value"]
-  for name in corpusNames do
+  let names ← corpusNames
+  for name in names do
     let prog ← parseGolden name
-    let elaborated := elabProg prog
-    let vp ← ofExcept (validate elaborated |>.mapError (fun le => s!"consistency {name}: {repr le.err}"))
+    let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"consistency {name}: {repr e}"))
     let entry ← match vp.prog.functions.head? with
       | some f => pure f
       | none   => throw (IO.userError s!"consistency {name}: no functions")
@@ -2407,16 +2726,37 @@ private def runConsistencyTest : IO Unit := do
 
   IO.println s!"consistency: {cnt} type agreements verified, 0 mismatches"
 
--- convType (static) vs conv (dynamic, exercised through evalExpr) result-type
--- agreement over every ordered pair of the 12 canonical integer types (144
--- pairs: 12×12 — the 12 types are bool, char, schar, uchar, short, ushort,
--- int, uint, long, ulong, llong, ullong, the same set frontend/c_to_json.py
--- and runFullMatrix use; 12 types give 144 ordered pairs, not 121).
--- Regression test for convType picking the common type by rank alone: long
+-- compiler-oracle test for result types: one C file that, for every ordered
+-- pair of the 12 canonical integer types (144 pairs: 12×12 — bool, char,
+-- schar, uchar, short, ushort, int, uint, long, ulong, llong, ullong, the
+-- same set frontend/c_to_json.py and runFullMatrix use), declares variables
+-- a and b of those types holding 1 and prints the _Generic-detected result
+-- type of a op b for every op below (the same list runConsistencyTest's
+-- Part 1 used before it was folded into this test) and of 1 ? a : b, plus,
+-- per type, of -a, ~a and !a (36 more cases; 2592 + 144 + 36 = 2772 total).
+-- gcc and clang must agree on every line; typeOf must match that compiler
+-- ground truth for every binop, unop and ternary case (2736); evalExpr must
+-- match it for every binop and unop case (2628) — not ?:, which the
+-- elaborator lowers into a decl/ite rather than evaluating directly.
+-- Regression test for: convType picking the common type by rank alone (long
 -- and long long share a width on this target, so "can the signed type
--- represent all values of the unsigned type" (C11 6.3.1.8) needs a width
--- check, not just a rank check.
-private def runConvTypeMatrixTest : IO Unit := do
+-- represent all values of the unsigned type", C11 6.3.1.8, needs a width
+-- check, not just a rank check); the shift result type being the promoted
+-- left operand's type (C11 6.5.7p3); and <, <=, >, >=, ==, !=, &&, || and !
+-- always having type int (C11 6.5.8p6, 6.5.9p3, 6.5.13p3, 6.5.14p3,
+-- 6.5.3.3p5) regardless of their operands' type.
+private def oracleBinops : List String :=
+  ["+", "-", "*", "/", "%", "<", "<=", ">", ">=", "==", "!=", "&", "|", "^", "<<", ">>", "&&", "||"]
+
+-- print expr's _Generic-detected type; every op below always yields a result
+-- of rank ≥ int, so these six alternatives are always exhaustive
+private def genericTypePrint (expr : String) : String :=
+  "printf(\"%s\\n\", _Generic((" ++ expr ++ "), " ++
+  "int: \"int\", unsigned int: \"unsigned int\", long: \"long\", " ++
+  "unsigned long: \"unsigned long\", long long: \"long long\", " ++
+  "unsigned long long: \"unsigned long long\"));"
+
+private def runOperatorTypeOracleTest : IO Unit := do
   let allTypes : List IntType :=
     [ ⟨false, .bool_⟩,  ⟨true,  .plainChar_⟩,
       ⟨true,  .char_⟩,  ⟨false, .char_⟩,
@@ -2424,24 +2764,98 @@ private def runConvTypeMatrixTest : IO Unit := do
       ⟨true,  .int_⟩,   ⟨false, .int_⟩,
       ⟨true,  .long_⟩,  ⟨false, .long_⟩,
       ⟨true,  .longLong_⟩, ⟨false, .longLong_⟩ ]
-  let mut cnt : Nat := 0
+  -- cases, built in lockstep with cLines: tag "bin"/"tern"/"un"; tyB and op
+  -- are unused (tyA repeated, op "?:") for the "tern"/"un" tags respectively
+  let mut cLines : List String := []
+  let mut cases  : List (String × IntType × IntType × String) := []
   for tyA in allTypes do
     for tyB in allTypes do
-      let env : Env := {
-        scalars := Std.HashMap.ofList [("a", .some (mkVal tyA 1)), ("b", .some (mkVal tyB 1))]
-        arrays  := ∅ }
-      match evalExpr env (.binop "+" (.var "a") (.var "b")) with
-      | .ok (.int tyDyn _) =>
-        let tyStatic := convType tyA tyB
-        if tyStatic != tyDyn then
-          throw (IO.userError
-            s!"convType/conv disagree on {cTypeName tyA} + {cTypeName tyB}: convType={repr tyStatic} conv={repr tyDyn}")
-        cnt := cnt + 1
-      | .error e =>
-        throw (IO.userError
-          s!"convType matrix: unexpected trap for {cTypeName tyA} + {cTypeName tyB}: {repr e}")
+      let decl := s!"{cTypeName tyA} a={cLiteralFor tyA 1}; {cTypeName tyB} b={cLiteralFor tyB 1};"
+      for op in oracleBinops do
+        cLines := cLines ++ ["  { " ++ decl ++ " " ++ genericTypePrint s!"a {op} b" ++ " }"]
+        cases  := cases ++ [("bin", tyA, tyB, op)]
+      cLines := cLines ++ ["  { " ++ decl ++ " " ++ genericTypePrint "1 ? a : b" ++ " }"]
+      cases  := cases ++ [("tern", tyA, tyB, "?:")]
+  for ty in allTypes do
+    let decl := s!"{cTypeName ty} a={cLiteralFor ty 1};"
+    for op in (["-", "~", "!"] : List String) do
+      cLines := cLines ++ ["  { " ++ decl ++ " " ++ genericTypePrint s!"{op}a" ++ " }"]
+      cases  := cases ++ [("un", ty, ty, op)]
+
+  let cSrc :=
+    "#include <stdio.h>\n#include <stdint.h>\nint main(void) {\n" ++
+    String.join (cLines.map (· ++ "\n")) ++
+    "  return 0;\n}\n"
+  let tmpDir := "/tmp/lean_operator_type_oracle"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
+  IO.FS.writeFile s!"{tmpDir}/t.c" cSrc
+  -- gcc: -Wno-error=bool-operation for ~ on _Bool, the same relaxation
+  -- runBoolIncDecDiffTest uses; clang has no equivalent warning
+  let compilers : List (String × String × Array String) := [
+    ("/usr/bin/gcc", "gcc",
+      #["-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-error=bool-operation", "-O0"]),
+    ("/usr/bin/clang", "clang",
+      #["-std=c11", "-Wall", "-Wextra", "-Werror", "-O0"]) ]
+  let mut outs : List (String × List String) := []
+  for (compilerPath, compilerName, flags) in compilers do
+    if !(← System.FilePath.pathExists compilerPath) then
+      throw (IO.userError s!"operator type oracle: compiler not found: {compilerPath}")
+    let binFile := s!"{tmpDir}/t_{compilerName}"
+    let cc ← IO.Process.output { cmd := compilerPath, args := flags ++ #["-o", binFile, s!"{tmpDir}/t.c"] }
+    if cc.exitCode != 0 then
+      throw (IO.userError s!"operator type oracle: {compilerName} compile failed:\n{cc.stderr}")
+    let run ← IO.Process.output { cmd := binFile, args := #[] }
+    if run.exitCode != 0 then
+      throw (IO.userError s!"operator type oracle: {compilerName} run failed")
+    let lines := run.stdout.splitOn "\n" |>.filter (!·.isEmpty)
+    if lines.length != cLines.length then
+      throw (IO.userError
+        s!"operator type oracle: {compilerName}: got {lines.length} lines, expected {cLines.length}")
+    outs := outs ++ [(compilerName, lines)]
+  let gccLines   := (outs.find? (fun p => p.1 == "gcc")).map (·.2)   |>.getD []
+  let clangLines := (outs.find? (fun p => p.1 == "clang")).map (·.2) |>.getD []
+  let mut agreeMismatch : Nat := 0
+  for (g, c) in gccLines.zip clangLines do
+    if g != c then agreeMismatch := agreeMismatch + 1
+  if agreeMismatch > 0 then
+    throw (IO.userError s!"operator type oracle: gcc/clang disagree on {agreeMismatch} of {cLines.length} cases")
+
+  let ctx (tyA tyB : IntType) : TyCtx :=
+    { vars := [("a", .scalar tyA false), ("b", .scalar tyB false)], funcs := [] }
+  let env (tyA tyB : IntType) : Env :=
+    { scalars := Std.HashMap.ofList [("a", .some (mkVal tyA 1)), ("b", .some (mkVal tyB 1))] }
+  let mut typeOfMismatch : Nat := 0
+  let mut evalMismatch   : Nat := 0
+  let mut typeOfChecked  : Nat := 0
+  let mut evalChecked    : Nat := 0
+  for ((tag, tyA, tyB, op), compilerTy) in cases.zip gccLines do
+    let e : CExpr := match tag with
+      | "bin"  => .binop op (.var "a") (.var "b")
+      | "tern" => .ternary (.intlit 1 .dec "") (.var "a") (.var "b")
+      | _      => .unop op (.var "a")
+    match typeOf (ctx tyA tyB) [] [] e with
+    | .ok (.scalar tyChk _) => do
+        typeOfChecked := typeOfChecked + 1
+        if cTypeName tyChk != compilerTy then
+          typeOfMismatch := typeOfMismatch + 1
+          IO.eprintln
+            s!"typeOf mismatch: {tag} {cTypeName tyA} {op} {cTypeName tyB}: typeOf={cTypeName tyChk} compiler={compilerTy}"
+    | r => throw (IO.userError s!"operator type oracle: typeOf error on {tag} {op}: {repr r}")
+    if tag != "tern" then
+      match evalExpr Mem.empty (env tyA tyB) e with
+      | .ok (.int tyEval _) => do
+          evalChecked := evalChecked + 1
+          if cTypeName tyEval != compilerTy then
+            evalMismatch := evalMismatch + 1
+            IO.eprintln
+              s!"evalExpr mismatch: {tag} {cTypeName tyA} {op} {cTypeName tyB}: eval={cTypeName tyEval} compiler={compilerTy}"
+      | r => throw (IO.userError s!"operator type oracle: evalExpr error on {tag} {op}: {repr r}")
+  if typeOfMismatch > 0 || evalMismatch > 0 then
+    throw (IO.userError
+      s!"operator type oracle: {typeOfMismatch} typeOf mismatches, {evalMismatch} evalExpr mismatches")
   IO.println
-    s!"convType/conv matrix: {cnt} of {allTypes.length * allTypes.length} ordered type pairs agree, 0 mismatches"
+    s!"operator type oracle: {cLines.length} cases ({gccLines.length} gcc/clang agree), \
+       typeOf {typeOfChecked} checked 0 mismatches, evalExpr {evalChecked} checked 0 mismatches"
 
 -- compile rendered C with gcc or clang; write src to a temp .c file first
 private def compileRendered (src : String) (name compiler : String) : IO (Nat × String) := do
@@ -2458,7 +2872,7 @@ private def runRenderCheck : IO Unit := do
   let fixtures : List String :=
     ["all_types", "type_spellings", "typedef_basic", "typedef_chain",
      "const_param", "restrict_drop", "cast_expr", "lit_radix", "enum",
-     "void_params"]
+     "void_params", "pointer_types"]
   for name in fixtures do
     let prog ← parseTypeFixture name
     let src  := render prog
@@ -2471,15 +2885,169 @@ private def runRenderCheck : IO Unit := do
       IO.println s!"render-check {name} [{compiler}]: ok"
   IO.println "render check: all type fixtures compile ok"
 
+-- ── accept/reject oracle (ADR 0002 D2, D8, D9; ADR 0004; ADR 0005; ADR 0007) ─
+-- each entry's Bool is C's own verdict (true = accept, false = reject);
+-- gcc 13.3 and clang 18.1 agree with every one under
+-- -std=c11 -pedantic-errors -Wall -Wextra -Werror -c
+private def oracleCases : List (Bool × String) := [
+  (true,  "int f(void){ int x = 1; int *p = &x; return *p; }"),
+  (true,  "int f(void){ int x = 1; const int *p = &x; return *p; }"),
+  (true,  "int f(void){ const int x = 1; const int *p = &x; return *p; }"),
+  (true,  "int f(void){ int x = 1; int *const p = &x; *p = 2; return x; }"),
+  (true,  "int f(void){ int *p = 0; return p == 0; }"),
+  (true,  "int f(void){ int x = 1; int *p = &x; int **pp = &p; return **pp; }"),
+  (true,  "int f(void){ int x = 1; int *p = &x; return !p; }"),
+  (true,  "int f(void){ int x = 1; int *p = &x; const int *q = p; return p == q; }"),
+  (true,  "int g(const int *p){ return *p; } int f(void){ int x = 3; return g(&x); }"),
+  (true,  "int *g(int *p){ return p; } int f(void){ int x = 3; return *g(&x); }"),
+  (true,  "int f(void){ int x = 1; int *p = &x; const int *q = (const int *)p; return *q; }"),
+  (true,  "int f(void){ int *p = (int *)0; return p == 0; }"),
+  (true,  "int f(void){ int x = 1; int *p = &x; return *&*p; }"),
+  (true,  "int f(void){ int x = 1; int *p = &x; return p && 1; }"),
+  (true,  "int f(void){ int x = 1; int *p = &x; return 0 != p; }"),
+  (true,  "int f(void){ int x = 1; int *p = &x; if (p) { return 1; } return 0; }"),
+  (true,  "int f(void){ int x = 1; const int *p = &x; int *q = (int *)p; return *q; }"),
+  (false, "int f(void){ const int x = 1; int *p = &x; return *p; }"),
+  (false, "int f(void){ int x = 1; int *p = x; return *p; }"),
+  (false, "int f(void){ int x = 1; int *p = &x; int y = p; return y; }"),
+  (false, "int f(void){ long x = 1; int *p = &x; return *p; }"),
+  (false, "int f(void){ int x = 1; const int *p = &x; *p = 2; return x; }"),
+  (false, "int f(void){ int x = 1; int y = 2; int *const p = &x; p = &y; return *p; }"),
+  (false, "int f(void){ int x = 1; return *x; }"),
+  (false, "int f(void){ int x = 1; int *p = &x; return p == 1; }"),
+  (false, "int f(void){ int x = 1; return &(x + 1) != 0; }"),
+  (false, "int f(void){ int x = 1; long *q = 0; int *p = &x; return p == q; }"),
+  (false, "int g(int *p){ return *p; } int f(void){ const int x = 3; return g(&x); }"),
+  (false, "int *g(void){ return 1; } int f(void){ return *g(); }"),
+  (false, "int f(void){ unsigned x = 1; int *p = &x; return *p; }"),
+  (false, "int f(void){ int x = 1; int *p = &x; const int **pp = &p; return **pp; }"),
+  (true,  "typedef int *ip; int f(void){ int x = 1; ip p = &x; return *p; }"),
+  (false, "typedef const int *cip; int f(void){ int x = 1; cip p = &x; *p = 2; return x; }"),
+  (true,  "typedef int *ip; int f(void){ int x = 1; const ip p = &x; *p = 2; return x; }"),
+  (false, "typedef int *ip; int f(void){ int x = 1; int y = 2; const ip p = &x; p = &y; return *p; }"),
+  (true,  "int f(void){ int c = 1; int x = 1; int y = 2; int *p = c ? &x : &y; return *p; }"),
+  (true,  "int f(void){ int c = 1; int x = 1; const int *q = &x; const int *p = c ? &x : q; return *p; }"),
+  (false, "int f(void){ int c = 1; int x = 1; const int *q = &x; int *p = c ? &x : q; return *p; }"),
+  (true,  "int f(void){ int c = 1; int x = 1; int *p = c ? &x : 0; return p != 0; }"),
+  (true,  "int f(void){ int c = 0; int x = 1; int *p = c ? 0 : &x; return *p; }"),
+  (false, "int f(void){ int c = 1; int x = 1; long y = 2; return *(c ? &x : &y) != 0; }"),
+  (false, "int f(void){ int c = 1; int x = 1; int *p = c ? &x : 1; return *p; }"),
+  (true,  "int f(void){ int x = 1; int *p = &x; _Bool b = p; return b; }"),
+  (true,  "int f(void){ int x = 1; int *p = &x; return (_Bool)p; }"),
+  (true,  "_Bool g(int *p){ return p; } int f(void){ int x = 1; return g(&x); }"),
+  (false, "enum E { A, B }; int f(void){ const enum E x = A; x = B; return x; }"),
+  (false, "enum E { A, B }; int f(void){ enum E e = A; const enum E *p = &e; *p = B; return e; }"),
+  (true,  "enum E { A, B }; int f(void){ enum E e = B; unsigned *p = &e; return *p == 1; }"),
+  (false, "enum E { A, B }; int f(void){ enum E e = B; int *p = &e; return *p; }"),
+  (true,  "enum S { M = -1, N }; int f(void){ enum S s = N; int *p = &s; return *p; }"),
+  (false, "enum E { A }; enum F { C }; int f(void){ enum E e = A; enum F *p = &e; return *p; }"),
+  (false, "enum E { X = 2147483647, Y }; int f(void){ return Y > 0; }"),
+  (true,  "enum E { X = 2147483647 }; int f(void){ return X > 0; }"),
+  (false, "enum E { X = -2147483649L }; int f(void){ return X < 0; }"),
+  (true,  "enum E { X = -2147483647 - 1 }; int f(void){ return X < 0; }"),
+  (false, "int f(int x){ int y = 0; switch (x) { case 1: y = 1; break; case 1: y = 2; break; } return y; }"),
+  (false, "int f(int x){ int y = 0; switch (x) { default: y = 1; break; default: y = 2; break; } return y; }"),
+  (false, "int f(unsigned u){ int y = 0; switch (u) { case -1: y = 1; break; case 4294967295u: y = 2; break; } return y; }"),
+  (true,  "int f(long long w){ int y = 0; switch (w) { case 1: y = 1; break; case 4294967297LL: y = 2; break; } return y; }"),
+  (true,  "int f(int x){ int y = 0; switch (x) { int t; case 1: t = 2; y = t; break; default: y = 3; } return y; }"),
+  (true,  "int f(int c){ int s = 0; if (c) { int t = 1; s = t; } else { int t = 2; s = t; } return s; }"),
+  (true,  "int f(int n){ int s = 0; for (int i = 0; i < n; i++) s += i; for (int i = 0; i < n; i++) s += i; return s; }"),
+  (true,  "int f(int n){ int s = 0; for (int i = 0, j = n; i < j; i++) s += j; return s; }"),
+  (true,  "int f(int n){ int x = n; { int x = 1; n = x; } return x + n; }"),
+  (true,  "int f(int n){ switch (n) { case 1: { int t = 1; return t; } default: { int t = 2; return t; } } }"),
+  (false, "int f(int x){ int x = 1; return x; }"),
+  (false, "int f(void){ int x = 1; int x = 2; return x; }"),
+  (true,  "int f(int *p){ return p == (1 - 1); }"),
+  (true,  "enum { NIL }; int f(int *p){ return p == NIL; }"),
+  (true,  "enum { A = 1 << 2, B = A | 1, C = A > 1 ? 7 : 8 }; int f(void){ return A + B + C; }"),
+  (true,  "int f(int x){ switch (x) { case 'a': return 1; case (1 ? 2 : 3): return 2; case 1 << 3: return 3; } return 0; }"),
+  (true,  "_Static_assert(1 + 1 == 2, \"two\"); int f(void){ _Static_assert(2 > 1, \"gt\"); return 0; }"),
+  (false, "_Static_assert(1 == 2, \"no\"); int f(void){ return 0; }"),
+  (false, "int f(void){ _Static_assert(0, \"no\"); return 0; }"),
+  (false, "int f(int x){ switch (x) { case 2147483647 + 1: return 1; } return 0; }"),
+  (false, "enum { BIG = 2147483647 + 1 }; int f(void){ return BIG; }"),
+  (false, "int f(int x){ switch (x) { case x: return 1; } return 0; }"),
+  (false, "int f(int x){ switch (x) { case 1 / 0: return 1; } return 0; }"),
+  (false, "int f(int x){ switch (x) { case 2: case 1 + 1: return 1; } return 0; }"),
+  (false, "int f(int x){ switch (x) { case -2147483647 - 1 - 1: return 1; } return 0; }"),
+  (true,  "int f(int x){ switch (x) { case 0u - 1: return 1; } return 0; }"),
+  (true,  "int f(int x){ switch (x) { case (1 ? 2 : 1 / 0): return 1; case (0 && 2147483647 + 1): return 2; case (1 || (1 / 0 ? 3 : 4) > 3): return 3; case (0 ? (1 / 0 ? 3 : 4) : 5): return 4; } return 0; }"),
+  (true,  "_Static_assert(((1 ? 1 : 0L) << 40) != 0, \"long\"); int f(void){ return 0; }"),
+  (false, "int f(int x){ switch (x) { case (1 / 0 ? 1 : 2): return 1; } return 0; }"),
+  (false, "int f(int x){ switch (x) { case (int)(0 && x): return 1; } return 0; }"),
+  (false, "int f(int x){ switch (x) { case ((0 && x) ? 1 : 2): return 1; } return 0; }"),
+  (false, "_Static_assert((2147483647 + 1) ? 1 : 1, \"x\"); int f(void){ return 0; }"),
+  (false, "_Static_assert(1); int f(void){ return 0; }"),
+  (true,  "int f(int x){ switch (x) { _Static_assert(1, \"a\"); case 1: x = 2; _Static_assert(1, \"b\"); return x; } return 0; }"),
+  (true,  "int g(int N){ int MAX = N; return MAX; } enum { N = 3, MAX = 10, LIMIT = MAX * 2 }; _Static_assert(N == 3, \"n\"); int f(int x){ return x + LIMIT; }"),
+  (true,  "int f(int n){ int x = n; int *p = &x; int *r = (int *)(1 ? 0 : 0); int *s = n ? &x : (1 ? 0 : 0); return (p == (1 ? 0 : 0)) + ((0 ? 1 : 0) == p) + (r == 0) + (s == p); }"),
+  (false, "int f(int a[const 3], int n){ a = a + 1; return n; }"),
+  (false, "int f(int a[-1], int n){ return n; }"),
+  (false, "int f(int a[0], int n){ return n; }"),
+  (false, "int f(int x){ switch (x) { case (1 ? 2 : x): return 1; } return 0; }"),
+  (true,  "long f(int *p, const int *q){ return p - q; }"),
+  (true,  "int f(const int *p, int *q){ return (p < q) + (p >= q); }"),
+  (false, "int f(int *p, long *q){ return p < q; }"),
+  (false, "long f(int *p, unsigned *q){ return p - q; }"),
+  (false, "int f(int (*p)[3], int (*q)[4]){ return p <= q; }"),
+  (false, "int f(int *p){ return p > 0; }"),
+  (false, "long f(int *p, int n){ return n - p; }"),
+  (true,  "enum { N = sizeof(long) * 2 }; _Static_assert(_Alignof(long) == 8, \"a\"); int f(int x){ char b[N + sizeof(int[3])]; b[0] = 1; switch (x) { case sizeof(short): return b[0]; } return (int)sizeof b; }"),
+  (true,  "int f(int x){ int a[4]; long n = sizeof a / sizeof a[0] + sizeof(int (*)[3]) + sizeof &x; return (int)n + x; }"),
+  (false, "int f(int x){ return (int)sizeof(void) + x; }"),
+  (false, "int f(int x){ return (int)sizeof(int[0]) + x; }"),
+  (false, "int f(int x){ const int c = 1; return (int)sizeof(c = 2) + x; }"),
+  (false, "int f(int x){ return (int)sizeof(enum U) + x; }"),
+  (false, "enum E { A = sizeof(enum E) }; int f(int x){ return A + x; }"),
+  (false, "int f(int x){ return (int)sizeof(char[0x4000000000000000][2]) + x; }")]
+
+-- our own verdict: frontend-reject or any pipeline error means reject
+private def pipelineAccepts (src : String) (path : String) : IO Bool := do
+  -- C11 5.1.1.2p2: a source file ends in a new-line
+  IO.FS.writeFile path (src ++ "\n")
+  let feOut ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  if feOut.exitCode ≠ 0 then return false
+  match (do
+      let j ← Lean.Json.parse feOut.stdout
+      (Lean.fromJson? j : Except String CProgram)) with
+  | .error _ => return false
+  | .ok prog =>
+    match fullPipeline prog with
+    | .ok _    => return true
+    | .error _ => return false
+
+private def runOracleTest : IO Unit := do
+  let tmpDir := "/tmp/lean_ptr_oracle"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
+  -- runProgramDiffTest's compiler list, with -pedantic-errors -c as specified
+  let compilers : List (String × String × Array String) := [
+    ("/usr/bin/gcc", "gcc",
+      #["-std=c11", "-pedantic-errors", "-Wall", "-Wextra", "-Werror", "-c"]),
+    ("/usr/bin/clang", "clang",
+      #["-std=c11", "-pedantic-errors", "-Wall", "-Wextra", "-Werror", "-c"]) ]
+  let mut idx : Nat := 0
+  let mut failures : Nat := 0
+  for (expectAccept, src) in oracleCases do
+    let path := s!"{tmpDir}/case_{idx}.c"
+    let ourVerdict ← pipelineAccepts src path
+    let mut compilerVerdicts : List (String × Bool) := []
+    for (compilerPath, compilerName, flags) in compilers do
+      let objPath := s!"{tmpDir}/case_{idx}_{compilerName}.o"
+      let cc ← IO.Process.output { cmd := compilerPath, args := flags ++ #[path, "-o", objPath] }
+      compilerVerdicts := compilerVerdicts ++ [(compilerName, cc.exitCode == 0)]
+    let allOk := ourVerdict == expectAccept &&
+                 compilerVerdicts.all (fun (_, v) => v == expectAccept)
+    if !allOk then
+      failures := failures + 1
+      IO.eprintln s!"accept/reject oracle case {idx} MISMATCH (expected {expectAccept}): \
+        ours={ourVerdict} compilers={repr compilerVerdicts}\n  src: {src}"
+    idx := idx + 1
+  if failures > 0 then
+    throw (IO.userError s!"accept/reject oracle: {failures} of {idx} cases disagree with C")
+  IO.println s!"accept/reject oracle: all {idx} cases match C's verdict (pipeline, gcc, clang)"
+
 def main : IO Unit := do
-  let names : List String :=
-    ["abs_i", "accumulate", "bin_search", "clamp01", "fact",
-     "gcd", "max2", "min3", "pow2sum", "sum_array", "weekday",
-     "popcount32", "next_pow2_32", "clz32", "ctz32", "reverse_bits8",
-     "is_digit_c", "is_alpha_c", "fls32", "ffs32", "ffs_linear",
-     "u8_wrap_add", "u16_mul_wrap", "cast_narrow_chain", "enum_weekday_next",
-     "sum_widen_long", "gcd_rec", "fact_rec", "const_scale",
-     "mixed_width_promote", "hex_digit_value"]
+  let names ← corpusNames
 
   -- structural round-trip: toJson strips codeLoc nodes; compare stripLocsProgram v0 == v1
   for name in names do
@@ -2499,7 +3067,7 @@ def main : IO Unit := do
   IO.println "min3: field checks ok"
   checkPow2sum  (← parseGolden "pow2sum")
   IO.println "pow2sum: field checks ok"
-  IO.println "all 31 goldens passed"
+  IO.println s!"all {names.length} goldens passed"
 
   -- input classification: six core programs must classify true
   for name in (["abs_i", "clamp01", "fact", "gcd", "max2", "sum_array"] : List String) do
@@ -2515,7 +3083,7 @@ def main : IO Unit := do
       throw (IO.userError s!"coreNF: expected false for surface program {name}")
     IO.println s!"{name}: input coreNF=false (surface) ok"
 
-  -- validate: all 31 goldens must pass well-formedness check
+  -- validate: every golden must pass well-formedness check
   for name in names do
     let prog ← parseGolden name
     match validate prog with
@@ -2760,6 +3328,20 @@ def main : IO Unit := do
     throw (IO.userError "elab post-inc expr: no __ct temp decl found")
   IO.println "elab post-inc expr: no incdec, temp decl present ok"
 
+  -- sizeof: y = sizeof(x++) elaborates to y = 4ul; x++ never runs (C11 6.5.3.4p2)
+  let szBody : List CStmt := [
+    .decl "x" (.scalar ⟨true, .int_⟩ false) (.some (.intlit 3 .dec "")),
+    .decl "y" (.scalar ⟨false, .long_⟩ false) .none,
+    .assign "=" (.var "y") (.sizeofExpr (.incdec "++" "post" (.var "x"))),
+    .ret (.some (.var "x")) ]
+  let szF : CFunc := { name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [], body := szBody }
+  let szElab := elabProg { file := "t.c", functions := [szF] }
+  if progHasExpr (fun | .sizeofExpr _ | .incdec _ _ _ => true | _ => false) szElab ||
+     progHasStmt (fun | .decl n _ (.some _) => n.startsWith "__ct" | _ => false) szElab ||
+     !progHasStmt (fun | .assign "=" (.var "y") (.intlit 4 .dec "ul") => true | _ => false) szElab then
+    throw (IO.userError "elab sizeof: expected y = 4ul, with no sizeof, increment or temp")
+  IO.println "elab sizeof: y = 4ul, operand not elaborated ok"
+
   -- incdec: expression-position pre-decrement (--x)
   -- assign "=" y (--x)  elaborates to: [x = x-1; y = x]
   let preDecBody : List CStmt := [
@@ -2924,29 +3506,11 @@ def main : IO Unit := do
     throw (IO.userError "elab min3: not in coreNF after elaboration")
   IO.println "elab min3: no ternary, no comma, no CExpr.assign; coreNF ok"
 
-  -- switch: break-terminated single-value cases lower to no switch, no brk
-  let swBreakBody : List CStmt := [
-    .decl "y" (.scalar ⟨true, .int_⟩ false) .none,
-    .switch (.var "x") [
-      .mk (.explicit [1]) [.assign "=" (.var "y") (.intlit 10 .dec ""), .brk],
-      .mk (.explicit [2]) [.assign "=" (.var "y") (.intlit 20 .dec ""), .brk],
-      .mk .dflt           [.assign "=" (.var "y") (.intlit 0 .dec ""),  .brk]
-    ],
-    .ret (.some (.var "y")) ]
-  let swBreakF : CFunc := { name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [⟨"x", .scalar ⟨true, .int_⟩ false⟩], body := swBreakBody }
-  let swBreakProg : CProgram := { file := "t.c", functions := [swBreakF] }
-  let swBreakElab := elabProg swBreakProg
-  if progHasStmt (fun | .switch _ _ => true | _ => false) swBreakElab then
-    throw (IO.userError "elab switch break: switch found after elaboration")
-  if progHasStmt (fun | .brk => true | _ => false) swBreakElab then
-    throw (IO.userError "elab switch break: brk found after elaboration")
-  IO.println "elab switch break-terminated: no switch, no brk ok"
-
   -- switch: multi-value case [1,2,3] produces || chain in the if condition
   let swMultiBody : List CStmt := [
     .decl "y" (.scalar ⟨true, .int_⟩ false) .none,
     .switch (.var "x") [
-      .mk (.explicit [1, 2, 3]) [.assign "=" (.var "y") (.intlit 1 .dec ""), .brk],
+      .mk (.explicit [.intlit 1 .dec "", .intlit 2 .dec "", .intlit 3 .dec ""]) [.assign "=" (.var "y") (.intlit 1 .dec ""), .brk],
       .mk .dflt                 [.assign "=" (.var "y") (.intlit 0 .dec ""), .brk]
     ],
     .ret (.some (.var "y")) ]
@@ -2958,42 +3522,6 @@ def main : IO Unit := do
   if !progHasExpr (fun | .binop "||" _ _ => true | _ => false) swMultiElab then
     throw (IO.userError "elab switch multi: no || in elaborated program")
   IO.println "elab switch multi-value: no switch, || chain present ok"
-
-  -- switch: fall-through (no trailing brk in first case) rejected by elabCheck
-  let swFallBody : List CStmt := [
-    .switch (.var "x") [
-      .mk (.explicit [1]) [.assign "=" (.var "y") (.intlit 10 .dec "")],
-      .mk (.explicit [2]) [.assign "=" (.var "y") (.intlit 20 .dec ""), .brk]
-    ] ]
-  let swFallF : CFunc := { name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [⟨"x", .scalar ⟨true, .int_⟩ false⟩, ⟨"y", .scalar ⟨true, .int_⟩ false⟩], body := swFallBody }
-  let swFallProg : CProgram := { file := "t.c", functions := [swFallF] }
-  match elabCheck swFallProg with
-  | .error _ => IO.println "elab switch fall-through: elabCheck rejects ok"
-  | .ok _    => throw (IO.userError "elab switch fall-through: elabCheck should have rejected")
-
-  -- switch: nested free break (brk inside inner ite, targets switch) rejected by elabCheck
-  let swNestBody : List CStmt := [
-    .switch (.var "x") [
-      .mk (.explicit [1]) [
-        .ite (.binop ">" (.var "x") (.intlit 0 .dec "")) [.brk] .none,
-        .assign "=" (.var "y") (.intlit 10 .dec ""),
-        .brk
-      ]
-    ] ]
-  let swNestF : CFunc := { name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [⟨"x", .scalar ⟨true, .int_⟩ false⟩, ⟨"y", .scalar ⟨true, .int_⟩ false⟩], body := swNestBody }
-  let swNestProg : CProgram := { file := "t.c", functions := [swNestF] }
-  match elabCheck swNestProg with
-  | .error _ => IO.println "elab switch nested-break: elabCheck rejects ok"
-  | .ok _    => throw (IO.userError "elab switch nested-break: elabCheck should have rejected")
-
-  -- corpus: weekday switch lowers fully; no switch or brk after elaboration
-  let weekdaySrc ← parseGolden "weekday"
-  let weekdayElab := elabProg weekdaySrc
-  if progHasStmt (fun | .switch _ _ => true | _ => false) weekdayElab then
-    throw (IO.userError "elab weekday: switch found after elaboration")
-  if progHasStmt (fun | .brk => true | _ => false) weekdayElab then
-    throw (IO.userError "elab weekday: brk found after elaboration")
-  IO.println "elab weekday: no switch, no brk ok"
 
   -- expr-assign: y = (x = 5) lowers to [x = 5; y = x]; residual is lvalue x, not rhs 5
   let ea1Body : List CStmt := [.assign "=" (.var "y") (.assign "=" (.var "x") (.intlit 5 .dec ""))]
@@ -3038,7 +3566,7 @@ def main : IO Unit := do
     IO.println "elab expr-assign compound: x=x+2 then y=x ok"
   | _ => throw (IO.userError s!"elab expr-assign compound: unexpected body {repr ea3Body'}")
 
-  -- gate: all 31 corpus programs must be in coreNF and pass elabCheck after elaboration
+  -- gate: every corpus program must be in coreNF after elaboration
   for name in names do
     let src ← parseGolden name
     let elaborated := elabProg src
@@ -3051,11 +3579,36 @@ def main : IO Unit := do
       let hasDow     := progHasStmt (fun | .dowhile _ _ => true | _ => false) elaborated
       let hasSw      := progHasStmt (fun | .switch _ _ => true | _ => false) elaborated
       throw (IO.userError s!"coreNF gate: {name} not core: assign={hasAssign} incdec={hasIncdec} ternary={hasTernary} comma={hasComma} for={hasFor_} dowhile={hasDow} switch={hasSw}")
-    match elabCheck src with
-    | .error e => throw (IO.userError s!"elabCheck gate: {name}: {e}")
-    | .ok _    => pure ()
     IO.println s!"coreNF gate: {name}: elaborated coreNF=true ok"
-  IO.println "coreNF gate: all 31 programs in core form, elabCheck ok"
+  IO.println s!"coreNF gate: all {names.length} programs in core form ok"
+
+  -- checkCoreForm: weekday's golden (unelaborated, surface) still has its
+  -- switch, so checkCoreForm rejects it located at the function's own
+  -- f.loc (line 2); elabProg lowers the switch, so checkCoreForm then
+  -- passes
+  let weekdaySrcCF ← parseGolden "weekday"
+  match checkCoreForm weekdaySrcCF with
+  | .error ⟨.some l, .NotCoreForm "weekday"⟩ =>
+    if l.line != 2 then
+      throw (IO.userError s!"checkCoreForm weekday pre-elab: expected line 2, got {l.line}")
+    IO.println "checkCoreForm weekday (pre-elab): NotCoreForm at line 2 ok"
+  | r => throw (IO.userError s!"checkCoreForm weekday pre-elab: expected NotCoreForm at line 2, got {repr r}")
+  match checkCoreForm (elabProg weekdaySrcCF) with
+  | .ok () => IO.println "checkCoreForm weekday (post-elab): ok"
+  | .error e => throw (IO.userError s!"checkCoreForm weekday post-elab: expected ok, got {repr e}")
+
+  -- const long y = g(41) with int g: the call result reaches y through one
+  -- cast-initialized declaration, so AssignToConst has nothing to reject
+  let constSplitG : CFunc := { name := "g", ret := .scalar ⟨true, .int_⟩ false, params := [⟨"x", .scalar ⟨true, .int_⟩ false⟩], body := [.ret (.some (.binop "+" (.var "x") (.intlit 1 .dec "")))] }
+  let constSplitF : CFunc := { name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [], body := [.decl "y" (.scalar ⟨true, .long_⟩ true) (.some (.call "g" [.intlit 41 .dec ""])), .ret (.some (.var "y"))] }
+  let constSplitProg : CProgram := { file := "t.c", functions := [constSplitG, constSplitF] }
+  let vpConstSplit ← IO.ofExcept
+    (fullPipeline constSplitProg |>.mapError (fun e => s!"const split: {repr e}"))
+  match runProgram vpConstSplit "f" [] 1000 with
+  | .ok (.done (.some (.int _ 42))) =>
+    IO.println "const split (decl-with-call, const, mismatched ret): f()=42 ok"
+  | .ok r => throw (IO.userError s!"const split: expected done 42, got {repr r}")
+  | .error e => throw (IO.userError s!"const split: init error {repr e}")
 
   -- ── Guarantee 1: call lifting ─────────────────────────────────────────
 
@@ -3141,16 +3694,16 @@ def main : IO Unit := do
     throw (IO.userError "coreNF post-elab: expected core after elaboration")
   IO.println "coreNF: call-in-binop not core before elab; core after elab ok"
 
-  -- validate elab: all 31 elaborated programs pass well-formedness check
+  -- validate elab: every elaborated program passes well-formedness check
   for name in names do
     let src ← parseGolden name
     let elaborated := elabProg src
     match validate elaborated with
     | .ok _  => IO.println s!"validate elab {name}: ok"
     | .error le => throw (IO.userError s!"validate elab {name}: {repr le.err}")
-  IO.println "validate elab: all 31 elaborated programs well-formed ok"
+  IO.println s!"validate elab: all {names.length} elaborated programs well-formed ok"
 
-  -- ── Guarantee 3: no shadowing ─────────────────────────────────────────
+  -- ── Guarantee 3: one declaration per name in a function ───────────────
 
   -- redeclaration: two declarations of x in the same function body
   let redecl1Prog : CProgram := {
@@ -3174,30 +3727,21 @@ def main : IO Unit := do
 
   -- ── Guarantee 4: no duplicate array arguments ────────────────────────────
 
-  -- negative: same array variable passed to two array params → DuplicateArrayArg
+  -- positive: the same pointer passed to two pointer params (an array
+  -- shared by both) → validates ok
+  let ip : CType := .ptr (.scalar ⟨true, .int_⟩ false) false
   let dupArrCallee : CFunc := {
     name := "g", ret := .scalar ⟨true, .int_⟩ false,
-    params := [⟨"p", .array ⟨true, .int_⟩⟩, ⟨"q", .array ⟨true, .int_⟩⟩],
+    params := [⟨"p", ip⟩, ⟨"q", ip⟩],
     body := [.ret (.some (.intlit 0 .dec ""))] }
   let dupArrCaller : CFunc := {
     name := "h", ret := .scalar ⟨true, .int_⟩ false,
-    params := [⟨"a", .array ⟨true, .int_⟩⟩],
+    params := [⟨"a", ip⟩],
     body := [.exprstmt (.call "g" [.var "a", .var "a"]), .ret (.some (.intlit 0 .dec ""))] }
   let dupArrProg : CProgram := { file := "t.c", functions := [dupArrCallee, dupArrCaller] }
   match validate dupArrProg with
-  | .error { err := .DuplicateArrayArg _ "a", .. } => IO.println "neg dup-array-arg: ok"
-  | .ok _    => throw (IO.userError "neg dup-array-arg: expected error, got ok")
-  | .error le => throw (IO.userError s!"neg dup-array-arg: wrong error: {repr le.err}")
-
-  -- positive: f(a, b) with distinct array vars → validates ok
-  let distArrCaller : CFunc := {
-    name := "h2", ret := .scalar ⟨true, .int_⟩ false,
-    params := [⟨"a", .array ⟨true, .int_⟩⟩, ⟨"b", .array ⟨true, .int_⟩⟩],
-    body := [.exprstmt (.call "g" [.var "a", .var "b"]), .ret (.some (.intlit 0 .dec ""))] }
-  let distArrProg : CProgram := { file := "t.c", functions := [dupArrCallee, distArrCaller] }
-  match validate distArrProg with
-  | .ok _    => IO.println "pos distinct-array-args: ok"
-  | .error le => throw (IO.userError s!"pos distinct-array-args: expected ok, got {repr le.err}")
+  | .ok _    => IO.println "pos shared-array-args: ok"
+  | .error le => throw (IO.userError s!"pos shared-array-args: expected ok, got {repr le.err}")
 
   -- ── evalExpr: unit tests and differential arithmetic test ────────────────
   runEvalUnitTests
@@ -3247,8 +3791,13 @@ def main : IO Unit := do
   runLocFixtureE
   runLocFixtureF
   runLocFixtureG
+  runLocFixtureH
+  runLocFixtureI
+  runLocFixtureJ
+  runLocFixtureK
+  runSizeofChecks
 
-  -- ── location invariance: locs don't affect coreNF/validate/elabCheck/run ─
+  -- ── location invariance: locs don't affect coreNF/validate/run ─
   runLocInvariance
 
   -- ── coverage: elaborated programs have codeLoc-wrapped statements ─────────
@@ -3275,11 +3824,20 @@ def main : IO Unit := do
   -- ── type-vs-eval consistency ───────────────────────────────────────────────
   runConsistencyTest
 
-  -- ── convType vs conv: exhaustive 12×12 integer-type matrix ─────────────────
-  runConvTypeMatrixTest
+  -- ── operator type oracle: typeOf/evalExpr vs gcc/clang, 12×12 types ─────────
+  runOperatorTypeOracleTest
 
   -- ── render check: type fixtures compile under gcc and clang ────────────────
   runRenderCheck
+
+  -- ── accept/reject oracle vs gcc and clang (ADR 0002 D2, D8, D9; ADR 0004; ADR 0005; ADR 0007) ──
+  runOracleTest
+
+  -- ── _Bool ++/-- differential: C11 6.3.1.2 write-back vs gcc and clang ──────
+  runBoolIncDecDiffTest
+
+  -- ── ?: mixing unsigned and a negative int vs gcc and clang ─────────────────
+  runMixedSignTernaryDiffTest
 
   -- ── lean differential gate ───────────────────────────────────────────────
   let diffOut ← IO.Process.output { cmd := "bash", args := #["scripts/lean_diff.sh"] }

@@ -1,4 +1,4 @@
-/* core | fact_rec | int fact_rec(int n) */
+/* surface | fact_rec | int fact_rec(int n) */
 /* hand-written: recursive factorial, the recursive-call counterpart to the
    iterative fact already in the corpus. domain matches fact's (0..12) to
    avoid signed-overflow UB (13! exceeds INT_MAX). */

@@ -5,87 +5,14 @@ import CSemantics.Run
 import CSemantics.Types
 import Lean.Data.Json
 
--- mirrors Run.lean's private locToString (not importable: that def is private there)
-private def locToString (l : Loc) : String :=
-  let fileStr := l.file.getD "<unknown>"
-  let colStr  := match l.col with | .none => "" | .some c => s!":{c}"
-  s!"{fileStr}:{l.line}{colStr}"
-
-private def withLoc (loc : Option Loc) (msg : String) : String :=
+private def withLoc (file : String) (loc : Option Loc) (msg : String) : String :=
   match loc with
   | .none   => msg
-  | .some l => s!"{locToString l}: {msg}"
+  | .some l => s!"{locToString file l}: {msg}"
 
 private def exitWith {α : Type} (code : UInt8) (msg : String) : IO α := do
   IO.eprintln msg
   IO.Process.exit code
-
--- collect (name, declared type) pairs from a function's params + body decls,
--- mirroring Validate.lean's declaredNames (flow-insensitive). written partial:
--- this is CLI-driver glue, not part of the proved core, so no termination proof.
-private partial def declaredTypesStmt : CStmt → List (String × CType)
-  | .decl n ty _    => [(n, ty)]
-  | .ite _ thn els  => thn.flatMap declaredTypesStmt ++ (els.getD []).flatMap declaredTypesStmt
-  | .whl _ body     => body.flatMap declaredTypesStmt
-  | .dowhile _ body => body.flatMap declaredTypesStmt
-  | .for_ ini _ _ body =>
-      (match ini with | .none => [] | .some s => declaredTypesStmt s) ++
-      body.flatMap declaredTypesStmt
-  | .switch _ cases =>
-      cases.flatMap (fun c => match c with | .mk _ body => body.flatMap declaredTypesStmt)
-  | .codeLoc _ s => declaredTypesStmt s
-  | _ => []
-
--- whole-program static type-check: calls Types.typeOf on every expression
--- position, mirroring Validate.lean's checkStmt traversal (curLoc threaded
--- through codeLoc nodes) but reporting a located TypeError. Types.lean's
--- typeOf itself carries no location, so the location is tracked here in the
--- driver rather than in CSemantics/Types.lean. enumConsts/enumTypes mirror
--- Validate.lean's validate: enumerator member names vs. enum tag names.
-private partial def typeCheckExpr (ctx : TyCtx) (enumConsts enumTypes : List String)
-    (curLoc : Option Loc) (e : CExpr) : Except (Option Loc × TypeError) Unit :=
-  match typeOf ctx enumConsts enumTypes e with
-  | .ok _    => .ok ()
-  | .error t => .error (curLoc, t)
-
-private partial def typeCheckStmt (ctx : TyCtx) (enumConsts enumTypes : List String)
-    (curLoc : Option Loc) : CStmt → Except (Option Loc × TypeError) Unit
-  | .decl _ _ init  => init.elim (.ok ()) (typeCheckExpr ctx enumConsts enumTypes curLoc)
-  | .assign _ l r   =>
-      typeCheckExpr ctx enumConsts enumTypes curLoc l *>
-      typeCheckExpr ctx enumConsts enumTypes curLoc r
-  | .ite e thn els  =>
-      typeCheckExpr ctx enumConsts enumTypes curLoc e *>
-      thn.forM (typeCheckStmt ctx enumConsts enumTypes curLoc) *>
-      (els.getD []).forM (typeCheckStmt ctx enumConsts enumTypes curLoc)
-  | .whl e body     =>
-      typeCheckExpr ctx enumConsts enumTypes curLoc e *>
-      body.forM (typeCheckStmt ctx enumConsts enumTypes curLoc)
-  | .dowhile e body =>
-      typeCheckExpr ctx enumConsts enumTypes curLoc e *>
-      body.forM (typeCheckStmt ctx enumConsts enumTypes curLoc)
-  | .for_ ini cond step body =>
-      (match ini with | .none => .ok () | .some s => typeCheckStmt ctx enumConsts enumTypes curLoc s) *>
-      cond.elim (.ok ()) (typeCheckExpr ctx enumConsts enumTypes curLoc) *>
-      (match step with | .none => .ok () | .some s => typeCheckStmt ctx enumConsts enumTypes curLoc s) *>
-      body.forM (typeCheckStmt ctx enumConsts enumTypes curLoc)
-  | .switch e cases =>
-      typeCheckExpr ctx enumConsts enumTypes curLoc e *>
-      cases.forM (fun c => match c with
-        | .mk _ body => body.forM (typeCheckStmt ctx enumConsts enumTypes curLoc))
-  | .brk            => .ok ()
-  | .ret v          => v.elim (.ok ()) (typeCheckExpr ctx enumConsts enumTypes curLoc)
-  | .exprstmt e     => typeCheckExpr ctx enumConsts enumTypes curLoc e
-  | .codeLoc l s    => typeCheckStmt ctx enumConsts enumTypes (some l) s
-
-private def typeCheckProg (prog : CProgram) : Except (Option Loc × TypeError) Unit :=
-  let enumConsts := prog.enums.flatMap (fun e => e.members.map (·.1))
-  let enumTypes  := prog.enums.map (·.name)
-  let funcs := prog.functions.map (fun f => (f.name, f))
-  prog.functions.forM fun f =>
-    let scope := f.params.map (fun p => (p.name, p.ty)) ++ f.body.flatMap declaredTypesStmt
-    let ctx : TyCtx := { vars := scope, funcs := funcs }
-    f.body.forM (typeCheckStmt ctx enumConsts enumTypes f.loc)
 
 -- step-counting variant of Run.lean's `run`/`trapLoc`, used only by --steps:
 -- CSemantics/Run.lean's `run` does not expose how many steps it took, so
@@ -104,6 +31,7 @@ private def runCounted (c : Config) : Nat → Nat × RunResult
                  | .seq [] (.loop _ _ _ l) => l
                  | _                       => c.curLoc
         (0, .trapped t loc)
+    | some (.halt .outOfMemory) => (0, .outOfMemory c.curLoc)
     | some (.cont c')           =>
         let (k, r) := runCounted c' n
         (k + 1, r)
@@ -121,13 +49,14 @@ private def parseValue (ty : CType) (tok : String) : Option Value := do
   let i ← parseDecInt tok
   match ty with
   | .scalar it _ => some (mkVal it i)
-  | .array _     => none
-  | .enum _      => none
+  | .array _ _   => none
+  | .enum _ _    => none
+  | .ptr _ _     => none
 
 -- parse whitespace-already-split tokens into Args walking the parameter
--- list: an array param consumes <L> then L element tokens; the immediately
--- following scalar param (the length) binds to L without consuming another
--- token. mirrors LeanDiff.lean's parseArgs exactly.
+-- list: a pointer-to-integer param takes an array, <L> then L element
+-- tokens; the immediately following scalar param (the length) binds to L
+-- without consuming another token. mirrors LeanDiff.lean's parseArgs exactly.
 private def parseArgs (params : List Param) (tokens : List String) : Option (List Arg) :=
   go params tokens
 where
@@ -135,7 +64,7 @@ where
   | [],     []      => some []
   | [],     _ :: _  => none
   | _ :: _, []      => none
-  | { ty := .array _, .. } :: lenP :: restP, tok :: restToks => do
+  | { ty := .ptr (.scalar it _) _, .. } :: lenP :: restP, tok :: restToks => do
       let L ← parseDecInt tok
       if L < 0 then none
       else
@@ -145,12 +74,11 @@ where
           let elemToks := restToks.take n
           let restToks' := restToks.drop n
           let vs ← elemToks.mapM (fun t => do
-            let i ← parseDecInt t; some (mkVal ⟨true, .int_⟩ i))
+            let i ← parseDecInt t; some (mkVal it i))
           let arrArg : Arg := .array vs.toArray
           let lenArg : Arg := .scalar (← parseValue lenP.ty (toString L))
           let rest ← go restP restToks'
           some (arrArg :: lenArg :: rest)
-  | { ty := .array _, .. } :: [], _ => none
   | p :: restP, tok :: restToks => do
       let v ← parseValue p.ty tok
       let rest ← go restP restToks
@@ -188,23 +116,13 @@ def main (args : List String) : IO Unit := do
     | .ok p    => pure p
     | .error e => exitWith 1 s!"crun: parse error: {e}"
 
-  -- 2. validate (surface form)
-  match validate prog with
-  | .error le => exitWith 3 (withLoc le.loc s!"ValidationError {repr le.err}")
-  | .ok _ =>
-
-  -- 3. type-check (surface form)
-  match typeCheckProg prog with
-  | .error (loc, te) => exitWith 2 (withLoc loc s!"TypeError {repr te}")
-  | .ok () =>
-
-  -- 4. elaborate; validate again (mechanically required: ValidatedProgram's
-  -- constructor is private to `validate`, and runProgram needs one built
-  -- from the elaborated, core-form program)
-  let elaborated := elabProg prog
-  match validate elaborated with
-  | .error le => exitWith 3 (withLoc le.loc s!"ValidationError {repr le.err}")
-  | .ok vp =>
+  -- 2-4b. validate (surface) → type-check (surface) → elaborate → validate
+  -- (elaborated) → check core form → check conversions (CSemantics/Run.lean's
+  -- fullPipeline; also used by LeanDiff.lean and tests/GoldenTests.lean)
+  let vp ← match fullPipeline prog with
+    | .error (.validation le)  => exitWith 3 (withLoc prog.file le.loc s!"ValidationError {repr le.err}")
+    | .error (.typeError loc e) => exitWith 2 (withLoc prog.file loc s!"TypeError {repr e}")
+    | .ok vp => pure vp
 
   let entry ← match vp.prog.functions.find? (·.name == fn) with
     | .some f => pure f
@@ -219,9 +137,10 @@ def main (args : List String) : IO Unit := do
   | .ok c0 =>
     let (n, r) := runCounted c0 fuel
     if steps then IO.eprintln s!"STEPS {n}"
-    IO.println (renderResult r)
+    IO.println (renderResult prog.file r)
     match r with
     | .done _      => IO.Process.exit 0
     | .trapped _ _ => IO.Process.exit 5
     | .outOfFuel _ => IO.Process.exit 6
     | .stuck _     => IO.Process.exit 7
+    | .outOfMemory _ => IO.Process.exit 8

@@ -21,11 +21,23 @@ where `tier` is `core` or `surface`, `name` is the function name, and `signature
 
 ## tier rules
 
-**core** — follows a discipline where all expressions are pure and terminate; assignments and function calls appear only as statements; no side effects occur inside expressions; only `while` loops are used. The constructs `for`, `do-while`, compound assignment, `++`/`--`, `?:`, comma, and `switch` do not appear.
+**core** — follows a discipline where all expressions are pure and terminate; assignments and function calls appear only as statements; no side effects occur inside expressions; only `while` loops are used. The constructs `for`, `do-while`, compound assignment, `++`/`--`, `?:`, comma, `switch`, and a nested block (`{ ... }`) do not appear.
 
-**surface** — uses one or more constructs from the elaborator target set: `for`/`do-while`, compound assignment, `++`/`--`, `?:`, comma, or `switch`. The harness runs gcc on the original surface program and the Lean runner on the elaborated core output, validating the elaborator end-to-end. The elaboration architecture moves side-effecting subexpressions into explicit statement sequences before evaluation.
+**surface** — uses one or more constructs from the elaborator target set: `for`/`do-while`, compound assignment, `++`/`--`, `?:`, comma, `switch`, or a nested block. The harness runs gcc on the original surface program and the Lean runner on the elaborated core output, validating the elaborator end-to-end. The elaboration architecture moves side-effecting subexpressions into explicit statement sequences before evaluation.
 
 No program uses `goto`, `#include`, floating-point types, variable-length arrays, unions, or `main`.
+
+## adding a program
+
+`bench/corpus` is the single source of truth for "every program": the
+differential gate, the translation-validation harness, and the test suites
+all read this directory instead of keeping their own lists. Adding a program
+takes its directory (`bench/corpus/<name>/prog.c`), its `bench/spec.py`
+entry (its input sampling domain), and its generated golden
+(`tests/golden/<name>.json`) and baseline (`bench/baseline/<name>.txt` and
+`.sha256`, from `python3 bench/gen_baselines.py`), and a regenerated
+`bench/perf-baseline.txt` (`bash scripts/bench_perf.sh`; a test checks it
+lists exactly the corpus programs) — and nothing else.
 
 ## input classification
 

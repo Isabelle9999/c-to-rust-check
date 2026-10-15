@@ -1,10 +1,39 @@
 # VERSIONS
-JSON AST schema: 3
+JSON AST schema: 7
 Semantics version: 4
 
-The Lean importer accepts only schema_version 3.  Documents with a missing or
+The Lean importer accepts only schema_version 7.  Documents with a missing or
 different schema_version are rejected before any other field is read, with an error
 naming the found and expected versions.
+
+Schema v6 → v7: `sizeof e` is `{"kind": "sizeof", "e": E}`, `sizeof(T)` is
+`{"kind": "sizeof", "type": T}` and `_Alignof(T)` is `{"kind": "alignof",
+"type": T}`; the importer reads each of the last two as its value, an
+unsigned long literal.
+
+Schema v5 → v6: an array type is `{"array": T, "len": E}`, where `T` is any type,
+an array included, and `E` the length, an integer constant expression; a
+parameter declared as an array may omit `"len"` and carry `"const": true` for
+a const in its brackets, and is read as the pointer it is adjusted to (C11
+6.7.6.3p7).
+
+Schema v4 → v5: a case label's `"vals"` holds expressions instead of integers;
+an enumerator's `"value"` is an expression, absent when the source gives none;
+a top-level `"asserts"` array holds each `_Static_assert` as `{"cond": E,
+"loc"?: L}`.  Each is an integer constant expression (docs/semantics.md §5),
+evaluated when the document is read for an enumerator and by the type checker
+otherwise.
+
+Schema v3 → v4: pointer types and pointer expressions are now accepted.  A
+pointer type is `{"ptr": T, "const"?: true}`, where `T` is the pointee type and the
+pointer's own constness is recorded in `"const"` (the pointee's own constness, if
+any, is recorded on `T` itself, the same as elsewhere).  A pointer type can
+carry a `"typedef"` field at its use site, the same as any other typedef'd
+type.  `&e` is emitted as `{"kind": "addrof", "e": E}` and `*e` as
+`{"kind": "deref", "e": E}`, both mirroring unop's existing `"e"` field.
+Schema 4 also has `{"kind": "block", "body": [S, ...]}`, a compound statement;
+a `for` whose init declares variables is emitted as a block holding those
+declarations and then the loop.
 
 Schema v2 → v3: integer types are now represented by one of 12 canonical strings
 (bool, char, schar, uchar, short, ushort, int, uint, long, ulong, llong, ullong)
@@ -29,9 +58,10 @@ pyright: 1.1.391
 ruff: 0.8.6
 oracle gcc invocation: gcc -std=c11 -Wall -Wextra -Werror -O0
 oracle clang invocation: clang -std=c11 -Wall -Wextra -Werror -O0
-oracle gcc+ubsan+asan: gcc -std=c11 -Wall -Wextra -Werror -O0 -fsanitize=undefined,address -fno-sanitize-recover=all -g
-oracle clang+ubsan+asan: clang -std=c11 -Wall -Wextra -Werror -O0 -fsanitize=undefined,address -fno-sanitize-recover=all -g
+oracle gcc+ubsan+asan: gcc -std=c11 -Wall -Wextra -Werror -O0 -fsanitize=undefined,address,pointer-compare,pointer-subtract -fno-sanitize-recover=all -g
+oracle clang+ubsan+asan: clang -std=c11 -Wall -Wextra -Werror -O0 -fsanitize=undefined,address,pointer-compare,pointer-subtract -fno-sanitize-recover=all -g
 oracle clang+msan: clang -std=c11 -Wall -Wextra -Werror -O0 -fsanitize=memory -fno-sanitize-recover=all -g
+oracle sanitizer runs: UBSAN_OPTIONS=report_error_type=1:print_summary=1 ASAN_OPTIONS=detect_invalid_pointer_pairs=2
 
 exact apt package versions on the machine the above was recorded on (for the
 Dockerfile and the `pinned-toolchain-gates` CI job): gcc-15=15.2.0-16ubuntu1,

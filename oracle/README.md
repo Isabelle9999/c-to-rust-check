@@ -30,7 +30,7 @@ Generates the harness for `<bench-dir>/prog.c`, compiles it with the pinned base
 
 Input is read from stdin by default.  Pass a file path as an optional fourth argument to read from that file instead; pass `"-"` to force stdin explicitly.
 
-`UBSAN_OPTIONS=report_error_type=1:print_summary=1` is exported before running the binary so each sanitizer report ends with a `SUMMARY:` line.
+`UBSAN_OPTIONS=report_error_type=1:print_summary=1` is exported before running the binary so each sanitizer report ends with a `SUMMARY:` line, and `ASAN_OPTIONS=detect_invalid_pointer_pairs=2` so a build with `pointer-compare,pointer-subtract` checks that `<`, `<=`, `>`, `>=` and `-` take two pointers into one object, null ones included.
 
 Named error messages on stderr:
 
@@ -47,8 +47,8 @@ Named error messages on stderr:
 |------|----------|-------------|
 | gcc | gcc | (none) |
 | clang | clang | (none) |
-| gcc_san | gcc | `-fsanitize=undefined,address -fno-sanitize-recover=all -g` |
-| clang_san | clang | `-fsanitize=undefined,address -fno-sanitize-recover=all -g` |
+| gcc_san | gcc | `-fsanitize=undefined,address,pointer-compare,pointer-subtract -fno-sanitize-recover=all -g` |
+| clang_san | clang | `-fsanitize=undefined,address,pointer-compare,pointer-subtract -fno-sanitize-recover=all -g` |
 | clang_msan | clang | `-fsanitize=memory -fno-sanitize-recover=all -g` |
 
 All builds use the pinned base flags: `-std=c11 -Wall -Wextra -Werror -O0`.
