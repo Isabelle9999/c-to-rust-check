@@ -45,7 +45,7 @@ bash oracle/run_native.sh clang \
 python3 bench/gen_baselines.py                      # regenerate all baselines (five builds)
 pytest tests/ -v                                    # python tests incl. oracle harness tests
 bash scripts/lean_diff.sh                           # lean differential gate
-bash scripts/translation_validate.sh                # elaborator translation validation
+bash scripts/translation_validate.sh [name ...]     # elaborator translation validation
 ```
 
 `oracle/run_native.sh` requires compiler and sanitizer-flag set as explicit required arguments; no default silently picks gcc.  `bench/gen_baselines.py` compiles five build variants per program and classifies each input as DEFINED, UB, RESOURCE, or DISAGREE.  `bench/baseline/oracle-env.json` records compiler versions and flags.

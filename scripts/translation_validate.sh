@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Translation-validation harness.
+# Translation-validation harness: bash scripts/translation_validate.sh [name ...]
 # For each corpus program, renders the golden JSON as identity (no elab) and
 # as elaborated C, runs every baseline input through the oracle, and compares
 # output byte-for-byte against the committed baseline transcript.
@@ -11,8 +11,9 @@ GOLDEN_DIR="$REPO/tests/golden"
 BASELINE_DIR="$REPO/bench/baseline"
 CORPUS_DIR="$REPO/bench/corpus"
 
-# every program in bench/corpus, sorted by name
+# every program in bench/corpus, sorted by name, or only the ones named
 mapfile -t PROGRAMS < <(find "$CORPUS_DIR" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort)
+if [ $# -gt 0 ]; then PROGRAMS=("$@"); fi
 
 pass=0
 fail=0
