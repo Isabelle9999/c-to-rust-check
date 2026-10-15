@@ -59,6 +59,9 @@ inductive CExpr where
   | addrOf    (e : CExpr)
   -- *e; e must be a pointer (C11 6.5.3.2p2); also usable as an lvalue
   | deref     (e : CExpr)
+  -- sizeof e: the size of e's type, e not evaluated (C11 6.5.3.4p2); the
+  -- elaborator puts the size in its place
+  | sizeofExpr (e : CExpr)
   deriving Repr, BEq
 
 -- switch case label: integer constant expressions (C11 6.8.4.2p3) or default

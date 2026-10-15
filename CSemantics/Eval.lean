@@ -357,6 +357,7 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
   | .comma _ _     => throw (.notCore "comma")
   -- unreachable after resolveEnumsProg; present for exhaustiveness
   | .enumConst _   => throw (.notCore "enumConst")
+  | .sizeofExpr _  => throw (.notCore "sizeof")
   | .addrOf (.index b i) => do
       let (p, e, len, n) ← evalArr mem env b
       return .ptr e (← elemPtr n p e len (← evalExpr mem env i) true)

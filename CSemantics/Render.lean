@@ -54,6 +54,7 @@ private def renderExpr : CExpr → String
   | .enumConst n     => n
   | .addrOf e        => "(&" ++ renderExpr e ++ ")"
   | .deref e         => "(*" ++ renderExpr e ++ ")"
+  | .sizeofExpr e    => "(sizeof " ++ renderExpr e ++ ")"
 termination_by e => sizeOf e
 decreasing_by
   all_goals first

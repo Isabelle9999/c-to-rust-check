@@ -493,6 +493,9 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
     match decay ty with
     | .ptr pointee _ => .ok pointee
     | _              => .error (.NotPointer ty)
+  -- C11 6.5.3.4p1, p2, p5: e is typed, not evaluated, and not decayed; the
+  -- result is a size_t, unsigned long on x86-64
+  | .sizeofExpr e => typeOf ctx enumConsts enumTypes e *> .ok (.scalar ⟨false, .long_⟩ false)
 termination_by e => sizeOf e
 decreasing_by
   all_goals first

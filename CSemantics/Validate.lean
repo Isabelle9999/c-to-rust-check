@@ -81,6 +81,7 @@ def coreNFExpr : CExpr → Bool
   | .addrOf (.index b i) => coreNFExpr b && coreNFExpr i
   | .addrOf _      => false
   | .deref e       => coreNFExpr e
+  | .sizeofExpr _  => false
 termination_by e => sizeOf e
 
 -- true iff e is a call whose every argument is a core expression
@@ -234,6 +235,7 @@ private def checkExpr (funs : Std.HashMap String CFunc)
     if enumConsts.contains n then .ok () else .error ⟨curLoc, .UnknownEnumConst n fn⟩
   | .addrOf e => checkExpr funs scope constVars fn curLoc enumConsts enumTypes e
   | .deref e  => checkExpr funs scope constVars fn curLoc enumConsts enumTypes e
+  | .sizeofExpr e => checkExpr funs scope constVars fn curLoc enumConsts enumTypes e
 termination_by e => sizeOf e
 
 -- curLoc: updated on entry to each codeLoc node

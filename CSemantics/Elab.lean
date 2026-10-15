@@ -336,6 +336,11 @@ private def elabExpr (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × Na
   | .deref e, n =>
       let (pre, e', n', ctx') := elabExpr ctx e n
       (pre, .deref e', n', ctx')
+  -- C11 6.5.3.4p2: the size of e's type, e not evaluated
+  | .sizeofExpr e, n =>
+      ([], (match exprCType ctx e with
+            | some ty => .intlit (typeSize ty) .dec "ul"
+            | none    => .sizeofExpr e), n, ctx)
 termination_by e _ => sizeOf e
 decreasing_by
   all_goals first
@@ -687,6 +692,7 @@ private def resolveEnumsExpr (enums : List CEnumDef) : CExpr → CExpr
   | .call f args    => .call f (args.attach.map (fun ⟨e, _⟩ => resolveEnumsExpr enums e))
   | .addrOf e       => .addrOf (resolveEnumsExpr enums e)
   | .deref e        => .deref (resolveEnumsExpr enums e)
+  | .sizeofExpr e   => .sizeofExpr (resolveEnumsExpr enums e)
   | other           => other
 termination_by e => sizeOf e
 decreasing_by

@@ -15,9 +15,9 @@ A program is in core form when:
 
 - **Expressions** are `intlit`, `var`, `binop`, `unop`, `index`, `cast`,
   `addrOf` of a variable or an array element, and `deref` (§5.2).  No `assign`, `incdec`,
-  `ternary`, `comma`, `call`, or `enumConst` in expression position
-  (`enumConst` is eliminated earlier still, by the enum pre-pass — see
-  below).
+  `ternary`, `comma`, `call`, `sizeofExpr`, or `enumConst` in expression
+  position (`enumConst` is eliminated earlier still, by the enum pre-pass —
+  see below).
 - **Statements** are `decl`, `obj` (a memory object's declaration, §5.2),
   `assign` with a plain `=` operator, `exprstmt`, `ite`, `ret`, `whl`, `brk`
   (only inside a `whl` body), and `block` (a statement list that declares
@@ -356,8 +356,8 @@ radix suffix)` at evaluation and `TypeError.Unrepresentable` at type-check
 A case label, an enumerator's value and a `_Static_assert` (at file scope
 or in a block) are integer constant expressions (C11 6.6, ADR
 `0010-integer-constant-expressions.md`): integer, character and
-enumeration constants and casts to integer types, under unary, binary and
-`?:` operators.  `constValue` (`CSemantics/Types.lean`) evaluates one with
+enumeration constants, `sizeof` and `_Alignof` of a type, and casts to
+integer types, under unary, binary and `?:` operators.  `constValue` (`CSemantics/Types.lean`) evaluates one with
 `evalExpr`, by the rules used at run time (6.6p11), counting only the
 operands that are evaluated: not the arm of `?:` that is not chosen, nor
 the right operand of `&&` or `||` when the left decides.  One whose
@@ -365,6 +365,19 @@ evaluation traps, or whose signed `+`, `-`, `*`, `<<` or unary `-` leaves
 its type (6.6p4), has no value: an enumerator without one is rejected
 when the document is read, and a case label or assertion is `NotConstant`
 (§5.1).  A null pointer constant is one whose value is 0 (6.3.2.3p3).
+
+`sizeof` and `_Alignof` (C11 6.5.3.4, ADR `0013-sizeof-and-alignof.md`)
+give an `unsigned long`, x86-64's `size_t`.  Of a type, they are its size
+(`typeSize`) and alignment (`typeAlign`), a literal from the moment the
+document is read, so they serve in every constant expression above; the
+type must be complete, so an enumeration it names is defined before it,
+and an array type of 2^63 bytes or more is rejected when read.
+`sizeof e` is the size of `e`'s type, found by the type checker without
+evaluating `e` and without turning an array into a pointer, so `sizeof a
+/ sizeof a[0]` counts `a`'s elements; the elaborator puts that size in its
+place (`.sizeofExpr` never reaches the core), and nothing in `e` runs: no
+increment, call or trap.  `sizeof e` is not yet an integer constant
+expression: the type of `e` is known only to the type checker.
 
 The following behaviors are **defined** in this semantics but are
 **undefined behavior** in ISO C.  Code that relies on the C-UB column is
@@ -618,7 +631,10 @@ pointer always finds its dead block.
 - **Out of memory.** An allocation past the largest address, or of an
   object over 16 MiB, ends the run with `.outOfMemory` (§4).
 
-**Not yet supported**: array initializers; `sizeof` and `_Alignof`;
+**Not yet supported**: array initializers; `sizeof e` of an expression
+in a constant expression (`NotConstant` in a case label or assertion,
+rejected when read in an enumerator, and `RejectVLA` from the front end
+in an array length; `sizeof` of a type is supported everywhere);
 integer–pointer casts and general pointer-to-pointer casts (D9); `void *`.
 
 ---

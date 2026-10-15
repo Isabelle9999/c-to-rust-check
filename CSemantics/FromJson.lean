@@ -49,6 +49,13 @@ private def parseLitRadix? (j : Json) : Except String LitRadix :=
     | .str "char" => .ok .char_
     | _ => .error "LitRadix: expected 10, 8, 16, or \"char\""
 
+-- every enumeration ty names is complete here (C11 6.7.2.3p3)
+private def enumsDefined (enums : List CEnumDef) : CType → Bool
+  | .enum n _   => enums.any (·.name == n)
+  | .ptr p _    => enumsDefined enums p
+  | .array e _  => enumsDefined enums e
+  | .scalar _ _ => true
+
 -- CType: string (non-const scalar), {"ptr": CType, "const"?: bool},
 -- {"array": CType, "len": expr}, {"enum": string, "const"?: bool}, or
 -- {"type": string, "const"?: bool}; an array's length is an integer constant
@@ -80,7 +87,11 @@ private partial def parseCType? (enums : List CEnumDef) (j : Json) : Except Stri
     | .ok arrJ =>
       let elem ← parseCType? enums arrJ
       match constValue enums (← j.getObjVal? "len" >>= fromJsonCExpr? enums) with
-      | some n => if n > 0 then return .array elem n.toNat else .error s!"array length {n} is not above 0"
+      | some n =>
+        if n ≤ 0 then .error s!"array length {n} is not above 0"
+        -- gcc's and clang's limit: a size fits a ptrdiff_t (6.5.6p9)
+        else if n.toNat * typeSize elem ≥ 2 ^ 63 then .error "array type is too large"
+        else return .array elem n.toNat
       | none   => .error "array length is not an integer constant expression"
     | .error _ =>
       let tyStr   ← j.getObjValAs? String "type"
@@ -146,7 +157,21 @@ private partial def fromJsonCExpr? (enums : List CEnumDef) (j : Json) : Except S
     return .addrOf (← j.getObjVal? "e" >>= fromJsonCExpr? enums)
   | "deref" =>
     return .deref (← j.getObjVal? "e" >>= fromJsonCExpr? enums)
+  -- sizeof and _Alignof of a type are its size and alignment, an unsigned
+  -- long, x86-64's size_t, once read (C11 6.5.3.4p2, p3, p5)
+  | "sizeof" =>
+    match j.getObjVal? "type" with
+    | .ok tj   => return .intlit (typeSize (← typeArg? enums tj)) .dec "ul"
+    | .error _ => return .sizeofExpr (← j.getObjVal? "e" >>= fromJsonCExpr? enums)
+  | "alignof" =>
+    return .intlit (typeAlign (← j.getObjVal? "type" >>= typeArg? enums)) .dec "ul"
   | k => .error s!"CExpr: unknown kind \"{k}\""
+
+-- sizeof's or _Alignof's type: a complete one (C11 6.5.3.4p1)
+private partial def typeArg? (enums : List CEnumDef) (j : Json) : Except String CType := do
+  let ty ← parseCType? enums j
+  if enumsDefined enums ty then return ty
+  else .error "sizeof or _Alignof of an enumeration not defined before it"
 end
 
 instance : Lean.FromJson CType where fromJson? := parseCType? []
@@ -260,7 +285,8 @@ private def parseCEnumDefs? (j : Json) : Except String (List CEnumDef) := do
       let v ← match m.getObjVal? "value" with
         | .error _ => pure ((ms.getLast?.map (·.2 + 1)).getD 0)
         | .ok vj   => do
-          let enums := done ++ [{ name, members := ms }]
+          -- its constants so far, its type still incomplete (6.7.2.2p4)
+          let enums := done ++ [{ name := "", members := ms }]
           match constValue enums (← fromJsonCExpr? enums vj) with
           | some v => pure v
           | none   => .error s!"enum {name}: {n}'s value is not an integer constant expression"
@@ -271,14 +297,14 @@ private def parseCEnumDefs? (j : Json) : Except String (List CEnumDef) := do
 private def parseAssert? (enums : List CEnumDef) (j : Json) : Except String (CExpr × Option Loc) := do
   return (← j.getObjVal? "cond" >>= fromJsonCExpr? enums, ← parseLocOpt? j)
 
--- CProgram: schema_version must be exactly 6; checked before any other
+-- CProgram: schema_version must be exactly 7; checked before any other
 -- field; the enumerators come first, for the array lengths and assertions
 instance : Lean.FromJson CProgram where
   fromJson? j := do
     let sv ← match j.getObjVal? "schema_version" with
-      | .error _ => .error "schema_version: missing, expected 6"
+      | .error _ => .error "schema_version: missing, expected 7"
       | .ok v    => v.getInt?
-    if sv ≠ 6 then .error s!"schema_version: expected 6, got {sv}"
+    if sv ≠ 7 then .error s!"schema_version: expected 7, got {sv}"
     else do
     let file      ← j.getObjValAs? String       "file"
     let enums     ← match j.getObjVal? "enums" with
@@ -354,6 +380,8 @@ private def toJsonCExpr : CExpr → Json
     Json.mkObj [("e", toJsonCExpr e), ("kind", .str "addrof")]
   | .deref e         =>
     Json.mkObj [("e", toJsonCExpr e), ("kind", .str "deref")]
+  | .sizeofExpr e    =>
+    Json.mkObj [("e", toJsonCExpr e), ("kind", .str "sizeof")]
 
 instance : Lean.ToJson CExpr where toJson := toJsonCExpr
 
@@ -432,7 +460,7 @@ instance : Lean.ToJson CProgram where
   toJson p :=
     let base := [("file",           .str p.file),
                  ("functions",      .arr (p.functions.map toJsonCFunc).toArray),
-                 ("schema_version", .num 6)]
+                 ("schema_version", .num 7)]
     let withEnums := if p.enums.isEmpty then base
       else base ++ [("enums", .arr (p.enums.map toJsonCEnumDef).toArray)]
     let withAsserts := if p.asserts.isEmpty then withEnums

@@ -344,7 +344,7 @@ class Exporter:
         result: dict = {
             "file": os.path.basename(path),
             "functions": funcs,
-            "schema_version": 6,
+            "schema_version": 7,
         }
         if self._enums:
             result["enums"] = [
@@ -983,6 +983,12 @@ class Exporter:
             return {"e": self._expr(node.expr), "kind": "addrof"}
         if op == "*":
             return {"e": self._expr(node.expr), "kind": "deref"}
+        # C11 6.5.3.4: a type name, or an expression; _Alignof takes only a type
+        if op == "sizeof" and not isinstance(node.expr, c_ast.Typename):
+            return {"e": self._expr(node.expr), "kind": "sizeof"}
+        if op in ("sizeof", "_Alignof"):
+            kind = "sizeof" if op == "sizeof" else "alignof"
+            return {"kind": kind, "type": self._local_type(node.expr.type)}
         self._reject(coord, f"RejectUnsupported(UnaryOp.op={op})")
         raise Reject("unreachable")
 

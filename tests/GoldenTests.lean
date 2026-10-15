@@ -2045,6 +2045,17 @@ private def runLocFixtureK : IO Unit := do
   | r => throw (IO.userError s!"fixture k: 16 MiB object: expected outOfMemory, got {repr r}")
   IO.println "fixture k (arrays): 28 traps at their lines, 13 runs to a value, three limits ok"
 
+-- sizeof's operand is typed, never evaluated (C11 6.5.3.4p2): no increment,
+-- no call, no trap from a null pointer or an index past the array
+private def runSizeofChecks : IO Unit := do
+  let src := "int g(int v) { return 1 / v; } " ++
+    "int f(int k) { int a[3][5]; int (*p)[5] = 0; int x = k; " ++
+    "long n = sizeof(x++) + sizeof *p + sizeof a[k + 9] + sizeof a / sizeof a[0][0] " ++
+    "+ sizeof g(0) + sizeof(int[3]) + _Alignof(short[4]); return x * 1000 + (int)n; }"
+  match ← runSrc src [.scalar (vi32 7)] with
+  | .done (some (.int _ 7077)) => IO.println "sizeof: operands typed, not evaluated, ok"
+  | r => throw (IO.userError s!"sizeof: expected 7077, got {repr r}")
+
 -- invariance: coreNF, validate outcome, elabCheck acceptance, and run result are
 -- identical for each corpus program and for stripLocs of it
 private def runLocInvariance : IO Unit := do
@@ -2158,7 +2169,7 @@ where
     | .comma a b    => findIntlitExpr a |>.orElse (fun () => findIntlitExpr b)
     | .index b i    => findIntlitExpr b |>.orElse (fun () => findIntlitExpr i)
     | .call _ args  => args.findSome? findIntlitExpr
-    | .addrOf e | .deref e => findIntlitExpr e
+    | .addrOf e | .deref e | .sizeofExpr e => findIntlitExpr e
     | .incdec _ _ _ | .var _ | .enumConst _ => none
   findIntlitStmt : CStmt → Option (Int × LitRadix × String)
     | .decl _ _ (.some e)   => findIntlitExpr e
@@ -2204,24 +2215,24 @@ where
     | .codeLoc _ s        => findCastStmt s
     | _                   => none
 
--- schema_version gate: v5 and missing-version docs must be rejected with a
+-- schema_version gate: v6 and missing-version docs must be rejected with a
 -- clear error naming found and expected versions, before any field is read
 private def runSchemaVersionTest : IO Unit := do
-  -- schema_version 5: error must name both versions, not mention "radix"
-  let sv5doc := "{\"schema_version\": 5, \"file\": \"t.c\", \"functions\": []}"
-  let j ← ofExcept (Lean.Json.parse sv5doc)
+  -- schema_version 6: error must name both versions, not mention "radix"
+  let sv6doc := "{\"schema_version\": 6, \"file\": \"t.c\", \"functions\": []}"
+  let j ← ofExcept (Lean.Json.parse sv6doc)
   match (Lean.fromJson? j : Except String CProgram) with
-  | .ok _  => throw (IO.userError "schema_version gate: v5 doc unexpectedly accepted")
+  | .ok _  => throw (IO.userError "schema_version gate: v6 doc unexpectedly accepted")
   | .error msg =>
     if !msg.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: error has wrong prefix: {msg}")
-    if (msg.splitOn "5").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name found version 5: {msg}")
     if (msg.splitOn "6").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name expected version 6: {msg}")
+      throw (IO.userError s!"schema_version gate: error does not name found version 6: {msg}")
+    if (msg.splitOn "7").length < 2 then
+      throw (IO.userError s!"schema_version gate: error does not name expected version 7: {msg}")
     if (msg.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: error mentions 'radix' (too late): {msg}")
-    IO.println s!"schema_version gate (v5 rejected): {msg}"
+    IO.println s!"schema_version gate (v6 rejected): {msg}"
   -- missing schema_version: also rejected before field parsing
   let nodoc := "{\"file\": \"t.c\", \"functions\": []}"
   let j2 ← ofExcept (Lean.Json.parse nodoc)
@@ -2230,8 +2241,8 @@ private def runSchemaVersionTest : IO Unit := do
   | .error msg2 =>
     if !msg2.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: missing-version error has wrong prefix: {msg2}")
-    if (msg2.splitOn "6").length < 2 then
-      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 6: {msg2}")
+    if (msg2.splitOn "7").length < 2 then
+      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 7: {msg2}")
     if (msg2.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: missing-version error mentions 'radix': {msg2}")
     IO.println s!"schema_version gate (missing rejected): {msg2}"
@@ -2478,6 +2489,10 @@ private def runTypeCheckerTests : IO Unit := do
   match typeOf arrCtx [] [] (.binop "-" (.var "arr") (.var "arr")) with
   | .ok (.scalar ⟨true, .long_⟩ false) => IO.println "typeOf pointer-difference: ok"
   | r => throw (IO.userError s!"typeOf pointer-difference: expected long, got {repr r}")
+  -- sizeof is an unsigned long, x86-64's size_t (C11 6.5.3.4p5)
+  match typeOf arrCtx [] [] (.sizeofExpr (.var "arr")) with
+  | .ok (.scalar ⟨false, .long_⟩ false) => IO.println "typeOf sizeof: ok"
+  | r => throw (IO.userError s!"typeOf sizeof: expected unsigned long, got {repr r}")
 
   -- 2. array assigned to scalar (RHS is array)
   match typeOf arrCtx [] [] (.assign "=" (.var "x") (.var "arr")) with
@@ -2976,7 +2991,15 @@ private def oracleCases : List (Bool × String) := [
   (false, "long f(int *p, unsigned *q){ return p - q; }"),
   (false, "int f(int (*p)[3], int (*q)[4]){ return p <= q; }"),
   (false, "int f(int *p){ return p > 0; }"),
-  (false, "long f(int *p, int n){ return n - p; }")]
+  (false, "long f(int *p, int n){ return n - p; }"),
+  (true,  "enum { N = sizeof(long) * 2 }; _Static_assert(_Alignof(long) == 8, \"a\"); int f(int x){ char b[N + sizeof(int[3])]; b[0] = 1; switch (x) { case sizeof(short): return b[0]; } return (int)sizeof b; }"),
+  (true,  "int f(int x){ int a[4]; long n = sizeof a / sizeof a[0] + sizeof(int (*)[3]) + sizeof &x; return (int)n + x; }"),
+  (false, "int f(int x){ return (int)sizeof(void) + x; }"),
+  (false, "int f(int x){ return (int)sizeof(int[0]) + x; }"),
+  (false, "int f(int x){ const int c = 1; return (int)sizeof(c = 2) + x; }"),
+  (false, "int f(int x){ return (int)sizeof(enum U) + x; }"),
+  (false, "enum E { A = sizeof(enum E) }; int f(int x){ return A + x; }"),
+  (false, "int f(int x){ return (int)sizeof(char[0x4000000000000000][2]) + x; }")]
 
 -- our own verdict: frontend-reject or any pipeline error means reject
 private def pipelineAccepts (src : String) (path : String) : IO Bool := do
@@ -3304,6 +3327,20 @@ def main : IO Unit := do
   if !progHasStmt (fun | .decl n _ (.some _) => n.startsWith "__ct" | _ => false) postIncElab then
     throw (IO.userError "elab post-inc expr: no __ct temp decl found")
   IO.println "elab post-inc expr: no incdec, temp decl present ok"
+
+  -- sizeof: y = sizeof(x++) elaborates to y = 4ul; x++ never runs (C11 6.5.3.4p2)
+  let szBody : List CStmt := [
+    .decl "x" (.scalar ⟨true, .int_⟩ false) (.some (.intlit 3 .dec "")),
+    .decl "y" (.scalar ⟨false, .long_⟩ false) .none,
+    .assign "=" (.var "y") (.sizeofExpr (.incdec "++" "post" (.var "x"))),
+    .ret (.some (.var "x")) ]
+  let szF : CFunc := { name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [], body := szBody }
+  let szElab := elabProg { file := "t.c", functions := [szF] }
+  if progHasExpr (fun | .sizeofExpr _ | .incdec _ _ _ => true | _ => false) szElab ||
+     progHasStmt (fun | .decl n _ (.some _) => n.startsWith "__ct" | _ => false) szElab ||
+     !progHasStmt (fun | .assign "=" (.var "y") (.intlit 4 .dec "ul") => true | _ => false) szElab then
+    throw (IO.userError "elab sizeof: expected y = 4ul, with no sizeof, increment or temp")
+  IO.println "elab sizeof: y = 4ul, operand not elaborated ok"
 
   -- incdec: expression-position pre-decrement (--x)
   -- assign "=" y (--x)  elaborates to: [x = x-1; y = x]
@@ -3758,6 +3795,7 @@ def main : IO Unit := do
   runLocFixtureI
   runLocFixtureJ
   runLocFixtureK
+  runSizeofChecks
 
   -- ── location invariance: locs don't affect coreNF/validate/run ─
   runLocInvariance

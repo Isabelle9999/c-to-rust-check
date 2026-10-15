@@ -30,10 +30,10 @@ refine the original C. See `docs/adr/0001-direction.md`.
 
 Current coverage: all 12 integer types (x86-64 LP64), C11 promotions and
 conversions, control flow, function calls and recursion, enums, casts,
-typedefs, integer constant expressions and `_Static_assert`, a static type
-checker, the `crun` CLI, and pointers (address-of, dereference, arithmetic,
+typedefs, integer constant expressions and `_Static_assert`, `sizeof` and
+`_Alignof`, a static type checker, the `crun` CLI, and pointers (address-of, dereference, arithmetic,
 comparison and subtraction within an array, loads and stores through them,
 pointer parameters and returns) over a byte-level memory with block
 lifetimes, where arrays, multidimensional ones included, live as objects
 and a value read from uninitialized memory is carried until it is used.
-`sizeof` and structs are next.
+Structs and unions are next.
