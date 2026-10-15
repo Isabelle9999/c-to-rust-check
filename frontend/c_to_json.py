@@ -204,8 +204,9 @@ class Exporter:
         self._path = ""
         self._typedefs: dict[str, object] = {}
         self._restrict_count: int = 0
-        self._enums: dict[str, list] = {}  # tag → [{name, value}, ...]
-        self._enum_consts: dict[str, int] = {}  # enumerator → value
+        self._enums: dict[str, list] = {}  # tag → [{name, value?}, ...]
+        self._enum_consts: set[str] = set()  # enumerator names
+        self._asserts: list[dict[str, object]] = []  # _Static_assert conditions
         self._scopes: list[dict[str, str]] = []  # source name → emitted name
         self._used: set[str] = set()  # emitted declaration names, this function
         self._taken: set[str] = set()  # every name this function mentions
@@ -254,56 +255,44 @@ class Exporter:
                 return scope[name]
         return None
 
-    def _eval_const_expr(self, node: object, coord: object) -> int:
-        """Evaluate a constant integer expression (for enum member values)."""
-        if isinstance(node, c_ast.Constant) and node.type in (
-            "int",
-            "unsigned int",
-            "long",
-            "long int",
-        ):
-            return _parse_int_literal(node.type, node.value)["value"]
-        if isinstance(node, c_ast.UnaryOp) and node.op == "-":
-            return -self._eval_const_expr(node.expr, coord)
-        if isinstance(node, c_ast.BinaryOp):
-            lv = self._eval_const_expr(node.left, coord)
-            rv = self._eval_const_expr(node.right, coord)
-            if node.op == "+":
-                return lv + rv
-            if node.op == "-":
-                return lv - rv
-            if node.op == "*":
-                return lv * rv
-        if isinstance(node, c_ast.ID) and node.name in self._enum_consts:
-            return self._enum_consts[node.name]
-        self._reject(
-            coord, f"RejectUnsupported(enum const expr: {type(node).__name__})"
-        )
-        raise Reject("unreachable")
-
     def _register_enum(self, node: c_ast.Enum, coord: object) -> str:
-        """Process an enum definition; register members; return tag name."""
+        """Process an enum definition; register members; return tag name.
+        An explicit value is emitted as its expression, which the importer
+        evaluates as an integer constant expression."""
         tag = node.name or f"__anon{len(self._enums)}"
         if tag in self._enums:
             return tag
         members: list = []
-        val = 0
         for e in node.values.enumerators if node.values else []:
-            ec = getattr(e, "coord", coord)
+            member: dict = {"name": e.name}  # type: ignore[type-arg]
             if e.value is not None:
-                val = self._eval_const_expr(e.value, ec)
-            members.append({"name": e.name, "value": val})
-            self._enum_consts[e.name] = val
-            val += 1
+                member["value"] = self._expr(e.value)
+            members.append(member)
+            self._enum_consts.add(e.name)
         self._enums[tag] = members
         return tag
+
+    def _static_assert(self, node: c_ast.StaticAssert) -> None:
+        """Record a _Static_assert (C11 6.7.10); the type checker checks its
+        condition, wherever in the file it appears."""
+        # the message is required before C23
+        if node.message is None:
+            self._reject(
+                getattr(node, "coord", None), "RejectUnsupported(StaticAssert)"
+            )
+        result: dict = {"cond": self._expr(node.cond)}  # type: ignore[type-arg]
+        loc = self._loc_dict(getattr(node, "coord", None))
+        if loc:
+            result["loc"] = loc
+        self._asserts.append(result)
 
     def export(self, path: str) -> dict:  # type: ignore[type-arg]
         self._path = path
         self._typedefs = {}
         self._restrict_count = 0
         self._enums = {}
-        self._enum_consts = {}
+        self._enum_consts = set()
+        self._asserts = []
         src = open(path).read()
         # reject preprocessor directives before stripping comments
         for i, line in enumerate(src.splitlines(), 1):
@@ -347,18 +336,22 @@ class Exporter:
                     self._reject(coord, f"RejectUnsupported({type(node).__name__})")
             elif isinstance(node, c_ast.Typedef):
                 self._register_typedef_node(node)
+            elif isinstance(node, c_ast.StaticAssert):
+                self._static_assert(node)
             else:
                 coord = getattr(node, "coord", None)
                 self._reject(coord, f"RejectUnsupported({type(node).__name__})")
         result: dict = {
             "file": os.path.basename(path),
             "functions": funcs,
-            "schema_version": 4,
+            "schema_version": 5,
         }
         if self._enums:
             result["enums"] = [
                 {"members": v, "name": k} for k, v in self._enums.items()
             ]
+        if self._asserts:
+            result["asserts"] = self._asserts
         return result
 
     def _register_typedef(self, node: c_ast.Decl) -> None:
@@ -599,6 +592,7 @@ class Exporter:
         self._taken = _names(node) | set(self._enum_consts) | set(self._typedefs)
         params = self._params(func_decl.args)
         body = self._block(node.body)
+        self._scopes = []
         result: dict = {  # type: ignore[type-arg]
             "kind": "func",
             "name": decl.name,
@@ -614,7 +608,22 @@ class Exporter:
     # ── statements ────────────────────────────────────────────────────────────
 
     def _block(self, node: c_ast.Compound) -> list:  # type: ignore[type-arg]
-        return [self._stmt(item) for item in (node.block_items or [])]
+        return self._items(node.block_items or [])
+
+    def _items(self, items: list) -> list:  # type: ignore[type-arg]
+        result = []
+        for i, item in enumerate(items):
+            if isinstance(item, c_ast.StaticAssert):
+                self._static_assert(item)
+            # pycparser leaves a block-scope _Static_assert's ';' as an
+            # empty statement after it
+            elif not (
+                isinstance(item, c_ast.EmptyStatement)
+                and i > 0
+                and isinstance(items[i - 1], c_ast.StaticAssert)
+            ):
+                result.append(self._stmt(item))
+        return result
 
     def _block_or_single(self, node: object) -> list:  # type: ignore[type-arg]
         # a loop or if substatement is a block (C11 6.8.4p3, 6.8.5p5)
@@ -766,38 +775,25 @@ class Exporter:
             leading.append(items[i])
             i += 1
         if leading:
-            result.append({"body": [self._stmt(s) for s in leading], "vals": []})
+            result.append({"body": self._items(leading), "vals": []})
         for item in items[i:]:
             if isinstance(item, c_ast.Case):
                 result.append(
                     {
-                        "body": [self._stmt(s) for s in (item.stmts or [])],
-                        "vals": [self._case_val(item.expr)],
+                        "body": self._items(item.stmts or []),
+                        "vals": [self._expr(item.expr)],
                     }
                 )
             elif isinstance(item, c_ast.Default):
                 result.append(
                     {
-                        "body": [self._stmt(s) for s in (item.stmts or [])],
+                        "body": self._items(item.stmts or []),
                         "vals": "default",
                     }
                 )
             else:
                 raise Reject(f"RejectUnsupported({type(item).__name__})")
         return result
-
-    def _case_val(self, node: object) -> int:
-        if isinstance(node, c_ast.Constant):
-            return _parse_int_literal("int", node.value)["value"]
-        if (
-            isinstance(node, c_ast.UnaryOp)
-            and node.op == "-"
-            and isinstance(node.expr, c_ast.Constant)
-        ):
-            return -_parse_int_literal("int", node.expr.value)["value"]
-        if isinstance(node, c_ast.ID) and node.name in self._enum_consts:
-            return self._enum_consts[node.name]
-        raise Reject(f"RejectUnsupported(case_expr:{type(node).__name__})")
 
     def _return_stmt(self, node: c_ast.Return) -> dict:  # type: ignore[type-arg]
         result: dict = {"kind": "return"}  # type: ignore[type-arg]

@@ -4,15 +4,30 @@
       "members": [
         {
           "name": "RED",
-          "value": 0
+          "value": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 0
+          }
         },
         {
           "name": "GREEN",
-          "value": 1
+          "value": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 1
+          }
         },
         {
           "name": "BLUE",
-          "value": 2
+          "value": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 2
+          }
         }
       ],
       "name": "color"
@@ -676,5 +691,5 @@
       "ret": "int"
     }
   ],
-  "schema_version": 4
+  "schema_version": 5
 }

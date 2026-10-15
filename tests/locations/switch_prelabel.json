@@ -40,7 +40,12 @@
                 }
               ],
               "vals": [
-                0
+                {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 0
+                }
               ]
             },
             {
@@ -88,5 +93,5 @@
       "ret": "int"
     }
   ],
-  "schema_version": 4
+  "schema_version": 5
 }

@@ -4,31 +4,66 @@
       "members": [
         {
           "name": "MON",
-          "value": 0
+          "value": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 0
+          }
         },
         {
           "name": "TUE",
-          "value": 1
+          "value": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 1
+          }
         },
         {
           "name": "WED",
-          "value": 2
+          "value": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 2
+          }
         },
         {
           "name": "THU",
-          "value": 3
+          "value": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 3
+          }
         },
         {
           "name": "FRI",
-          "value": 4
+          "value": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 4
+          }
         },
         {
           "name": "SAT",
-          "value": 5
+          "value": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 5
+          }
         },
         {
           "name": "SUN",
-          "value": 6
+          "value": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 6
+          }
         }
       ],
       "name": "Weekday"
@@ -184,5 +219,5 @@
       "ret": "int"
     }
   ],
-  "schema_version": 4
+  "schema_version": 5
 }

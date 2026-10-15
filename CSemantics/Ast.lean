@@ -60,9 +60,9 @@ inductive CExpr where
   | deref     (e : CExpr)
   deriving Repr, BEq
 
--- switch case label: explicit integer list or default
+-- switch case label: integer constant expressions (C11 6.8.4.2p3) or default
 inductive CaseLabel where
-  | explicit (vals : List Int)
+  | explicit (vals : List CExpr)
   | dflt
   deriving Repr, BEq
 
@@ -120,6 +120,8 @@ structure CProgram where
   file      : String
   functions : List CFunc
   enums     : List CEnumDef := []
+  -- _Static_assert declarations (C11 6.7.10), each with its location
+  asserts   : List (CExpr × Option Loc) := []
   deriving Repr, BEq
 
 -- strip outermost codeLoc wrapper; identity on non-codeLoc statements
@@ -172,7 +174,7 @@ private def max2Ast : CProgram := {
 -- switch sanity: one explicit case (vals [0]) and a default
 private def switchEx : CStmt :=
   .switch (.var "d") [
-    .mk (.explicit [0]) [.assign "=" (.var "r") (.intlit 0 .dec ""), .brk],
+    .mk (.explicit [.intlit 0 .dec ""]) [.assign "=" (.var "r") (.intlit 0 .dec ""), .brk],
     .mk .dflt           [.assign "=" (.var "r") (.intlit (-1) .dec ""), .brk]
   ]
 

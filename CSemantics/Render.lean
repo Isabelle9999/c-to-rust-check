@@ -33,7 +33,10 @@ private def commas (xs : List String) : String :=
   xs.foldl (fun acc s => if acc.isEmpty then s else acc ++ ", " ++ s) ""
 
 private def renderExpr : CExpr → String
-  | .intlit i _ _    => toString i
+  -- radix and suffix kept, so the literal keeps its type (6.4.4.1p5)
+  | .intlit i .hex s => "0x" ++ String.ofList (Nat.toDigits 16 i.toNat) ++ s
+  | .intlit i .oct s => "0" ++ String.ofList (Nat.toDigits 8 i.toNat) ++ s
+  | .intlit i _ s    => toString i ++ s
   | .var n           => n
   | .binop op l r    => "(" ++ renderExpr l ++ " " ++ op ++ " " ++ renderExpr r ++ ")"
   | .unop op e       => "(" ++ op ++ renderExpr e ++ ")"
@@ -141,7 +144,7 @@ termination_by _ ss => sizeOf ss
 private def renderCase : String → CCase → String
   | ind, .mk (.explicit vals) body =>
       let ind1   := ind ++ "    "
-      let labels := vals.foldl (fun acc v => acc ++ ind ++ "case " ++ toString v ++ ":\n") ""
+      let labels := vals.foldl (fun acc v => acc ++ ind ++ "case " ++ renderExpr v ++ ":\n") ""
       ind ++ "/* fall through */\n" ++ labels ++ renderStmts ind1 body
   | ind, .mk .dflt body =>
       let ind1 := ind ++ "    "
@@ -166,8 +169,11 @@ private def renderEnumDef (e : CEnumDef) : String :=
   "enum " ++ e.name ++ " {\n" ++ String.join rows ++ "};\n"
 
 -- Render a CProgram to compilable C.
--- Enum definitions are emitted first, then functions in their original order.
+-- Enum definitions are emitted first, then static assertions, then functions
+-- in their original order.
 def render (prog : CProgram) : String :=
   let enumPart := String.join (prog.enums.map renderEnumDef)
+  let assertPart := String.join (prog.asserts.map (fun (e, _) =>
+    "_Static_assert(" ++ renderExpr e ++ ", \"\");\n"))
   let funcPart := String.join (prog.functions.map renderFuncDef)
-  enumPart ++ funcPart
+  enumPart ++ assertPart ++ funcPart

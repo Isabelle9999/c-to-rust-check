@@ -29,7 +29,8 @@ refine the original C. See `docs/adr/0001-direction.md`.
 
 Current coverage: all 12 integer types (x86-64 LP64), C11 promotions and
 conversions, control flow, arrays, function calls and recursion, enums, casts,
-typedefs, a static type checker, the `crun` CLI, and pointers to variables
+typedefs, integer constant expressions and `_Static_assert`, a static type
+checker, the `crun` CLI, and pointers to variables
 (address-of, dereference, loads and stores through them, pointer parameters
 and returns) over a byte-level memory with block lifetimes, where a value
 read from uninitialized memory is carried until it is used. Arrays in that

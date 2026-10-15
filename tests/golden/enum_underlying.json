@@ -3,16 +3,13 @@
     {
       "members": [
         {
-          "name": "LOW",
-          "value": 0
+          "name": "LOW"
         },
         {
-          "name": "MID",
-          "value": 1
+          "name": "MID"
         },
         {
-          "name": "HIGH",
-          "value": 2
+          "name": "HIGH"
         }
       ],
       "name": "Level"
@@ -21,15 +18,22 @@
       "members": [
         {
           "name": "DOWN",
-          "value": -1
+          "value": {
+            "e": {
+              "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
+              "value": 1
+            },
+            "kind": "unop",
+            "op": "-"
+          }
         },
         {
-          "name": "SAME",
-          "value": 0
+          "name": "SAME"
         },
         {
-          "name": "UP",
-          "value": 1
+          "name": "UP"
         }
       ],
       "name": "Delta"
@@ -210,5 +214,5 @@
       "ret": "int"
     }
   ],
-  "schema_version": 4
+  "schema_version": 5
 }

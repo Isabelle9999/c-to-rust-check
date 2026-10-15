@@ -246,7 +246,13 @@ decreasing_by
     | (simp_wf; omega)
 
 private def typeCheckProg (prog : CProgram) (enumConsts : List String) (enumTypes : List CEnumDef) :
-    Except (Option Loc × TypeError) Unit :=
+    Except (Option Loc × TypeError) Unit := do
+  -- C11 6.7.10p2: each _Static_assert's constant expression is nonzero
+  prog.asserts.forM fun (e, loc) =>
+    match constValue enumTypes e with
+    | some 0 => .error (loc, .StaticAssert e)
+    | some _ => .ok ()
+    | none   => .error (loc, .NotConstant e)
   prog.functions.forM fun f =>
     let scope := f.params.map (fun p => (p.name, p.ty)) ++ f.body.flatMap declaredTypes
     let ctx : TyCtx := { vars := scope, funcs := prog.functions.map (fun g => (g.name, g)) }

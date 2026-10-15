@@ -247,4 +247,8 @@ PROGRAMS = [
         "stale_read",
         [{"kind": "scalar", "lo": -1000, "hi": 1000}],
     ),
+    (
+        "const_exprs",
+        [{"kind": "scalar", "lo": -3, "hi": 130}],
+    ),
 ]

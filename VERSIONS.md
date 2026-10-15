@@ -1,10 +1,17 @@
 # VERSIONS
-JSON AST schema: 4
+JSON AST schema: 5
 Semantics version: 4
 
-The Lean importer accepts only schema_version 4.  Documents with a missing or
+The Lean importer accepts only schema_version 5.  Documents with a missing or
 different schema_version are rejected before any other field is read, with an error
 naming the found and expected versions.
+
+Schema v4 → v5: a case label's `"vals"` holds expressions instead of integers;
+an enumerator's `"value"` is an expression, absent when the source gives none;
+a top-level `"asserts"` array holds each `_Static_assert` as `{"cond": E,
+"loc"?: L}`.  Each is an integer constant expression (docs/semantics.md §5),
+evaluated when the document is read for an enumerator and by the type checker
+otherwise.
 
 Schema v3 → v4: pointer types and pointer expressions are now accepted.  A
 pointer type is `{"ptr": T, "const"?: true}`, where `T` is the pointee type and the

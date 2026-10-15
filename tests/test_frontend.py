@@ -105,12 +105,12 @@ def test_reject(name: str, error: str) -> None:
 
 
 def test_golden_schema_version() -> None:
-    """Every golden JSON must carry schema_version: 4."""
+    """Every golden JSON must carry schema_version: 5."""
     for name in _PROGRAMS:
         golden = os.path.join(_GOLDENS, f"{name}.json")
         with open(golden) as f:
             data = json.load(f)
-        assert data.get("schema_version") == 4, f"{name}.json missing schema_version: 4"
+        assert data.get("schema_version") == 5, f"{name}.json missing schema_version: 5"
 
 
 def test_reject_goto_full_message() -> None:
@@ -410,7 +410,9 @@ def test_enum_table_present() -> None:
     assert "enums" in data, "expected 'enums' key in output"
     enums_by_name = {e["name"]: e for e in data["enums"]}
     assert "direction" in enums_by_name, "expected enum 'direction'"
-    members = {m["name"]: m["value"] for m in enums_by_name["direction"]["members"]}
+    members = {
+        m["name"]: m["value"]["value"] for m in enums_by_name["direction"]["members"]
+    }
     assert members == {"NORTH": 0, "SOUTH": 1, "EAST": 2, "WEST": 3}
 
 

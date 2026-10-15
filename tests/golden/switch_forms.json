@@ -57,7 +57,12 @@
                 }
               ],
               "vals": [
-                0
+                {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 0
+                }
               ]
             },
             {
@@ -89,13 +94,23 @@
                 }
               ],
               "vals": [
-                1
+                {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 1
+                }
               ]
             },
             {
               "body": [],
               "vals": [
-                2
+                {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 2
+                }
               ]
             },
             {
@@ -168,7 +183,12 @@
                 }
               ],
               "vals": [
-                3
+                {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 3
+                }
               ]
             },
             {
@@ -320,7 +340,12 @@
                 }
               ],
               "vals": [
-                4
+                {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 4
+                }
               ]
             },
             {
@@ -376,7 +401,12 @@
                 }
               ],
               "vals": [
-                5
+                {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 5
+                }
               ]
             },
             {
@@ -434,7 +464,12 @@
                 }
               ],
               "vals": [
-                6
+                {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 6
+                }
               ]
             },
             {
@@ -462,7 +497,12 @@
                 }
               ],
               "vals": [
-                7
+                {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 7
+                }
               ]
             },
             {
@@ -498,7 +538,12 @@
                         }
                       ],
                       "vals": [
-                        0
+                        {
+                          "kind": "intlit",
+                          "radix": 10,
+                          "suffix": "",
+                          "value": 0
+                        }
                       ]
                     }
                   ],
@@ -542,7 +587,12 @@
                 }
               ],
               "vals": [
-                8
+                {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 8
+                }
               ]
             },
             {
@@ -567,7 +617,12 @@
                 }
               ],
               "vals": [
-                9
+                {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 9
+                }
               ]
             }
           ],
@@ -612,7 +667,12 @@
                 }
               ],
               "vals": [
-                0
+                {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 0
+                }
               ]
             },
             {
@@ -644,7 +704,12 @@
                 }
               ],
               "vals": [
-                1
+                {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 1
+                }
               ]
             },
             {
@@ -669,7 +734,12 @@
                 }
               ],
               "vals": [
-                2
+                {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 2
+                }
               ]
             }
           ],
@@ -720,5 +790,5 @@
       "ret": "int"
     }
   ],
-  "schema_version": 4
+  "schema_version": 5
 }

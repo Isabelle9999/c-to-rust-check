@@ -171,7 +171,12 @@
                 }
               ],
               "vals": [
-                5
+                {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 5
+                }
               ]
             },
             {
@@ -286,7 +291,12 @@
                 }
               ],
               "vals": [
-                200
+                {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 200
+                }
               ]
             },
             {
@@ -402,5 +412,5 @@
       "ret": "int"
     }
   ],
-  "schema_version": 4
+  "schema_version": 5
 }

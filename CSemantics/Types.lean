@@ -1,4 +1,4 @@
-import CSemantics.LitType
+import CSemantics.Eval
 
 -- Static type context; objs: the elaborator's memory objects (address-taken
 -- names, ADR 0002 D3), unused by typeOf
@@ -65,6 +65,11 @@ inductive TypeError where
   | DuplicateCase   (v : Int)
   -- C11 6.8.4.2p3: a switch with more than one default label
   | DuplicateDefault
+  -- C11 6.6: not an integer constant expression, or one whose value is
+  -- out of its type's range (6.6p4), where one is required
+  | NotConstant     (e : CExpr)
+  -- C11 6.7.10p2: a _Static_assert whose constant expression is 0
+  | StaticAssert    (e : CExpr)
   deriving Repr
 
 -- Usual arithmetic conversions (C11 6.3.1.8): promote both, then the common
@@ -93,10 +98,98 @@ def resolveIntType (enumTypes : List CEnumDef) (ty : CType) :
     | .some def_ => .ok (enumIntType def_.members)
     | .none      => .error (.UnknownEnum n)
 
--- C11 6.3.2.3p3: an integer literal whose value is 0, any radix or suffix
-def isNullPtrConst : CExpr → Bool
-  | .intlit 0 _ _ => true
-  | _             => false
+-- C11 6.6p6: an integer constant expression's operands are integer,
+-- character and enumeration constants, and casts to integer types; its
+-- type by typeOf's rules, or none if e is not one, found without evaluating
+-- e (6.5.15p4: the arm of ?: not chosen is not evaluated)
+private def iceType (enums : List CEnumDef) : CExpr → Option IntType
+  | .intlit v r s  => literalType x86_64 r s v
+  | .enumConst n   =>
+      if enums.any (fun d => d.members.any (·.1 == n)) then some ⟨true, .int_⟩ else none
+  | .unop op e     => do
+      let it ← iceType enums e
+      return if op == "!" then ⟨true, .int_⟩ else promoteType it
+  | .binop op l r  => do
+      let (li, ri) := (← iceType enums l, ← iceType enums r)
+      return if op == "<<" || op == ">>" then promoteType li
+        else if ["<", "<=", ">", ">=", "==", "!=", "&&", "||"].contains op then ⟨true, .int_⟩
+        else convType li ri
+  | .ternary c t f => do
+      let _ ← iceType enums c
+      return convType (← iceType enums t) (← iceType enums f)
+  | .cast ty e     => do
+      let _ ← iceType enums e
+      (resolveIntType enums ty).toOption
+  | _              => none
+
+private def ev (e : CExpr) : Except Trap Value :=
+  evalExpr Mem.empty { scalars := ∅, arrays := ∅ } e
+
+-- 6.6p4: a signed +, -, *, << or unary - whose exact result is outside its
+-- type, which evalExpr wraps as it does at run time
+private def overflows : CExpr → Bool
+  | .binop op l r =>
+      overflows l ||
+      -- 6.5.13p4, 6.5.14p4: a right operand not evaluated does not overflow
+      ((match op, ev l with
+        | "&&", .ok v => !isZero v
+        | "||", .ok v => isZero v
+        | _, _        => true) && overflows r) ||
+      match ev (.binop op l r), ev l, ev r with
+      | .ok (.int ty _), .ok (.int _ a), .ok (.int _ b) =>
+        let out (v : Int) := v < ty.minVal x86_64 || v > ty.maxVal x86_64
+        ty.signed && match op with
+          | "+"  => out (a + b)
+          | "-"  => out (a - b)
+          | "*"  => out (a * b)
+          | "<<" => a < 0 || out (a * 2 ^ b.toNat)
+          | _    => false
+      | _, _, _ => false
+  | .unop op e =>
+      overflows e ||
+      match op, ev (.unop op e), ev e with
+      | "-", .ok (.int ty _), .ok (.int _ a) => ty.signed && -a > ty.maxVal x86_64
+      | _, _, _ => false
+  | .cast _ e => overflows e
+  | _ => false
+
+-- e with each enumeration constant replaced by its value (an int,
+-- 6.7.2.2p3) and each ?: by its chosen arm cast to the ?:'s type (6.5.15p5),
+-- which evalExpr leaves to the elaborator; a condition that traps or
+-- overflows is kept, so the ?: fails only if it is evaluated
+private def foldICE (enums : List CEnumDef) : CExpr → Option CExpr
+  | .enumConst n => do
+      let v ← (enums.flatMap (·.members)).lookup n
+      return .intlit v .dec ""
+  | .unop op e => return .unop op (← foldICE enums e)
+  | .binop op l r => return .binop op (← foldICE enums l) (← foldICE enums r)
+  | .ternary c t f => do
+      let ty ← iceType enums (.ternary c t f)
+      let (c, t, f) := (← foldICE enums c, ← foldICE enums t, ← foldICE enums f)
+      let arm := match ev c with
+        | .ok cv   => if overflows c then c else if isZero cv then f else t
+        | .error _ => c
+      return .cast (.scalar ty false) arm
+  | .cast (.enum n c) e => do
+      let it ← (resolveIntType enums (.enum n c)).toOption
+      return .cast (.scalar it c) (← foldICE enums e)
+  | .cast ty e => return .cast ty (← foldICE enums e)
+  | e => return e
+
+-- C11 6.6: the value of an integer constant expression, evaluated by
+-- evalExpr (6.6p11: by the rules for any expression); none if e is not one,
+-- or its evaluation traps or overflows (6.6p4)
+def constValue (enums : List CEnumDef) (e : CExpr) : Option Int := do
+  let _ ← iceType enums e
+  let e ← foldICE enums e
+  if overflows e then none
+  match ev e with
+  | .ok (.int _ v) => some v
+  | _              => none
+
+-- C11 6.3.2.3p3: an integer constant expression whose value is 0
+def isNullPtrConst (enums : List CEnumDef) (e : CExpr) : Bool :=
+  constValue enums e == some 0
 
 -- a type's own top-level const (the scalar's, or the pointer's own)
 def topConst : CType → Bool
@@ -138,7 +231,7 @@ def checkAssignable (enumTypes : List CEnumDef) (d : CType) (sExpr : CExpr) (sTy
   match d, sTy with
   | .array _, _ | _, .array _ => resolveIntType enumTypes d *> resolveIntType enumTypes sTy *> .ok ()
   | .ptr dPointee _, _ =>
-    if isNullPtrConst sExpr then .ok ()
+    if isNullPtrConst enumTypes sExpr then .ok ()
     else match sTy with
       | .ptr sPointee _ =>
         if compatible enumTypes (stripTopConst dPointee) (stripTopConst sPointee) &&
@@ -177,9 +270,9 @@ private def checkEqOperands (enumTypes : List CEnumDef) (op : String)
     | .ptr lp _, .ptr rp _ =>
       if compatible enumTypes (stripTopConst lp) (stripTopConst rp) then .ok () else .error (.BadOperands op lTy rTy)
     | .ptr _ _, _ =>
-      if isNullPtrConst r then .ok () else .error (.BadOperands op lTy rTy)
+      if isNullPtrConst enumTypes r then .ok () else .error (.BadOperands op lTy rTy)
     | _, .ptr _ _ =>
-      if isNullPtrConst l then .ok () else .error (.BadOperands op lTy rTy)
+      if isNullPtrConst enumTypes l then .ok () else .error (.BadOperands op lTy rTy)
     | _, _ => .error (.BadOperands op lTy rTy)
 
 -- C11 6.5.15p3, p6: ?: with a pointer arm — both pointers whose pointees are
@@ -193,23 +286,26 @@ private def checkTernaryPtrs (enumTypes : List CEnumDef) (tTy fTy : CType) (t f 
     then .ok (.ptr (if topConst tp then tp else fp) false)
     else .error (.BadOperands "?:" tTy fTy)
   | .ptr _ _, _ =>
-    if isNullPtrConst f then .ok (stripTopConst tTy) else .error (.BadOperands "?:" tTy fTy)
+    if isNullPtrConst enumTypes f then .ok (stripTopConst tTy) else .error (.BadOperands "?:" tTy fTy)
   | _, .ptr _ _ =>
-    if isNullPtrConst t then .ok (stripTopConst fTy) else .error (.BadOperands "?:" tTy fTy)
+    if isNullPtrConst enumTypes t then .ok (stripTopConst fTy) else .error (.BadOperands "?:" tTy fTy)
   | _, _ => .error (.BadOperands "?:" tTy fTy)
 
 -- C11 6.8.4.2p1, p3: the controlling expression must be of integer type
--- (NotScalar otherwise); every explicit case constant converts to that
--- type's own promotion (6.8.4.2p5, as the lowering's own cast does) before
+-- (NotScalar otherwise); every case label is an integer constant
+-- expression (NotConstant otherwise) whose value converts to that type's
+-- own promotion (6.8.4.2p5, as the lowering's own cast does) before
 -- comparison, and no two may convert to the same value; at most one
 -- default label is allowed
 def checkSwitchLabels (enumTypes : List CEnumDef) (ty : CType) (cases : List CCase) :
     Except TypeError Unit := do
   let it ← resolveIntType enumTypes ty
   let pty := promoteType it
-  let vals := cases.flatMap (fun c => match c with
-    | .mk (.explicit vs) _ => vs.map (fun v => (mkVal pty v).toIntVal)
-    | .mk .dflt _          => [])
+  let vals ← (cases.flatMap (fun c => match c with
+    | .mk (.explicit vs) _ => vs
+    | .mk .dflt _          => [])).mapM (fun e => match constValue enumTypes e with
+      | some v => .ok (mkVal pty v).toIntVal
+      | none   => .error (.NotConstant e))
   match vals.find? (fun v => (vals.filter (· == v)).length > 1) with
   | .some dup => .error (.DuplicateCase dup)
   | .none =>
@@ -270,7 +366,7 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
     | .ptr destPointee _ =>
       -- C11 6.5.4 / ADR 0002 D2, D9: only a qualifier-only pointer cast, or
       -- a null pointer constant becoming a pointer
-      if isNullPtrConst e then .ok ty
+      if isNullPtrConst enumTypes e then .ok ty
       else match srcTy with
         | .ptr srcPointee _ =>
           if compatible enumTypes (stripTopConst destPointee) (stripTopConst srcPointee) then .ok ty

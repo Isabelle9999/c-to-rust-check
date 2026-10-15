@@ -4,7 +4,12 @@
       "members": [
         {
           "name": "BASE",
-          "value": 7
+          "value": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 7
+          }
         }
       ],
       "name": "Level"
@@ -447,5 +452,5 @@
       "ret": "int"
     }
   ],
-  "schema_version": 4
+  "schema_version": 5
 }

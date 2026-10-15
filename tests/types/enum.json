@@ -4,19 +4,39 @@
       "members": [
         {
           "name": "NORTH",
-          "value": 0
+          "value": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 0
+          }
         },
         {
           "name": "SOUTH",
-          "value": 1
+          "value": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 1
+          }
         },
         {
           "name": "EAST",
-          "value": 2
+          "value": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 2
+          }
         },
         {
           "name": "WEST",
-          "value": 3
+          "value": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 3
+          }
         }
       ],
       "name": "direction"
@@ -120,5 +140,5 @@
       "ret": "int"
     }
   ],
-  "schema_version": 4
+  "schema_version": 5
 }

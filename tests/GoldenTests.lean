@@ -156,8 +156,10 @@ private partial def switchCasesInStmt : CStmt → List CCase
 -- strip codeLoc nodes and CFunc.loc from an entire program (for round-trip comparison)
 -- toJson strips both: toJsonCStmt drops codeLoc wrappers; toJsonCFunc omits the loc field
 private def stripLocsProgram (p : CProgram) : CProgram :=
-  { p with functions := p.functions.map fun f =>
-      { f with body := f.body.map stripLocs, loc := .none } }
+  { p with
+    functions := p.functions.map (fun f =>
+      { f with body := f.body.map stripLocs, loc := .none })
+    asserts := p.asserts.map (fun (e, _) => (e, .none)) }
 
 -- compare RunResult outcomes ignoring the optional location field
 private def runResultEqIgnoreLoc : RunResult → RunResult → Bool
@@ -2140,24 +2142,24 @@ where
     | .codeLoc _ s        => findCastStmt s
     | _                   => none
 
--- schema_version gate: v3 and missing-version docs must be rejected with a
+-- schema_version gate: v4 and missing-version docs must be rejected with a
 -- clear error naming found and expected versions, before any field is read
 private def runSchemaVersionTest : IO Unit := do
-  -- schema_version 3: error must name both versions, not mention "radix"
-  let sv3doc := "{\"schema_version\": 3, \"file\": \"t.c\", \"functions\": []}"
-  let j ← ofExcept (Lean.Json.parse sv3doc)
+  -- schema_version 4: error must name both versions, not mention "radix"
+  let sv4doc := "{\"schema_version\": 4, \"file\": \"t.c\", \"functions\": []}"
+  let j ← ofExcept (Lean.Json.parse sv4doc)
   match (Lean.fromJson? j : Except String CProgram) with
-  | .ok _  => throw (IO.userError "schema_version gate: v3 doc unexpectedly accepted")
+  | .ok _  => throw (IO.userError "schema_version gate: v4 doc unexpectedly accepted")
   | .error msg =>
     if !msg.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: error has wrong prefix: {msg}")
-    if (msg.splitOn "3").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name found version 3: {msg}")
     if (msg.splitOn "4").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name expected version 4: {msg}")
+      throw (IO.userError s!"schema_version gate: error does not name found version 4: {msg}")
+    if (msg.splitOn "5").length < 2 then
+      throw (IO.userError s!"schema_version gate: error does not name expected version 5: {msg}")
     if (msg.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: error mentions 'radix' (too late): {msg}")
-    IO.println s!"schema_version gate (v3 rejected): {msg}"
+    IO.println s!"schema_version gate (v4 rejected): {msg}"
   -- missing schema_version: also rejected before field parsing
   let nodoc := "{\"file\": \"t.c\", \"functions\": []}"
   let j2 ← ofExcept (Lean.Json.parse nodoc)
@@ -2166,8 +2168,8 @@ private def runSchemaVersionTest : IO Unit := do
   | .error msg2 =>
     if !msg2.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: missing-version error has wrong prefix: {msg2}")
-    if (msg2.splitOn "4").length < 2 then
-      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 4: {msg2}")
+    if (msg2.splitOn "5").length < 2 then
+      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 5: {msg2}")
     if (msg2.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: missing-version error mentions 'radix': {msg2}")
     IO.println s!"schema_version gate (missing rejected): {msg2}"
@@ -2867,7 +2869,32 @@ private def oracleCases : List (Bool × String) := [
   (true,  "int f(int n){ int x = n; { int x = 1; n = x; } return x + n; }"),
   (true,  "int f(int n){ switch (n) { case 1: { int t = 1; return t; } default: { int t = 2; return t; } } }"),
   (false, "int f(int x){ int x = 1; return x; }"),
-  (false, "int f(void){ int x = 1; int x = 2; return x; }")]
+  (false, "int f(void){ int x = 1; int x = 2; return x; }"),
+  (true,  "int f(int *p){ return p == (1 - 1); }"),
+  (true,  "enum { NIL }; int f(int *p){ return p == NIL; }"),
+  (true,  "enum { A = 1 << 2, B = A | 1, C = A > 1 ? 7 : 8 }; int f(void){ return A + B + C; }"),
+  (true,  "int f(int x){ switch (x) { case 'a': return 1; case (1 ? 2 : 3): return 2; case 1 << 3: return 3; } return 0; }"),
+  (true,  "_Static_assert(1 + 1 == 2, \"two\"); int f(void){ _Static_assert(2 > 1, \"gt\"); return 0; }"),
+  (false, "_Static_assert(1 == 2, \"no\"); int f(void){ return 0; }"),
+  (false, "int f(void){ _Static_assert(0, \"no\"); return 0; }"),
+  (false, "int f(int x){ switch (x) { case 2147483647 + 1: return 1; } return 0; }"),
+  (false, "enum { BIG = 2147483647 + 1 }; int f(void){ return BIG; }"),
+  (false, "int f(int x){ switch (x) { case x: return 1; } return 0; }"),
+  (false, "int f(int x){ switch (x) { case 1 / 0: return 1; } return 0; }"),
+  (false, "int f(int x){ switch (x) { case 2: case 1 + 1: return 1; } return 0; }"),
+  (false, "int f(int x){ switch (x) { case -2147483647 - 1 - 1: return 1; } return 0; }"),
+  (true,  "int f(int x){ switch (x) { case 0u - 1: return 1; } return 0; }"),
+  (true,  "int f(int x){ switch (x) { case (1 ? 2 : 1 / 0): return 1; case (0 && 2147483647 + 1): return 2; case (1 || (1 / 0 ? 3 : 4) > 3): return 3; case (0 ? (1 / 0 ? 3 : 4) : 5): return 4; } return 0; }"),
+  (true,  "_Static_assert(((1 ? 1 : 0L) << 40) != 0, \"long\"); int f(void){ return 0; }"),
+  (false, "int f(int x){ switch (x) { case (1 / 0 ? 1 : 2): return 1; } return 0; }"),
+  (false, "int f(int x){ switch (x) { case (int)(0 && x): return 1; } return 0; }"),
+  (false, "int f(int x){ switch (x) { case ((0 && x) ? 1 : 2): return 1; } return 0; }"),
+  (false, "_Static_assert((2147483647 + 1) ? 1 : 1, \"x\"); int f(void){ return 0; }"),
+  (false, "_Static_assert(1); int f(void){ return 0; }"),
+  (true,  "int f(int x){ switch (x) { _Static_assert(1, \"a\"); case 1: x = 2; _Static_assert(1, \"b\"); return x; } return 0; }"),
+  (true,  "int g(int N){ int MAX = N; return MAX; } enum { N = 3, MAX = 10, LIMIT = MAX * 2 }; _Static_assert(N == 3, \"n\"); int f(int x){ return x + LIMIT; }"),
+  (true,  "int f(int n){ int x = n; int *p = &x; int *r = (int *)(1 ? 0 : 0); int *s = n ? &x : (1 ? 0 : 0); return (p == (1 ? 0 : 0)) + ((0 ? 1 : 0) == p) + (r == 0) + (s == p); }"),
+  (false, "int f(int x){ switch (x) { case (1 ? 2 : x): return 1; } return 0; }")]
 
 -- our own verdict: frontend-reject or any pipeline error means reject
 private def pipelineAccepts (src : String) (path : String) : IO Bool := do
@@ -3364,7 +3391,7 @@ def main : IO Unit := do
   let swMultiBody : List CStmt := [
     .decl "y" (.scalar ⟨true, .int_⟩ false) .none,
     .switch (.var "x") [
-      .mk (.explicit [1, 2, 3]) [.assign "=" (.var "y") (.intlit 1 .dec ""), .brk],
+      .mk (.explicit [.intlit 1 .dec "", .intlit 2 .dec "", .intlit 3 .dec ""]) [.assign "=" (.var "y") (.intlit 1 .dec ""), .brk],
       .mk .dflt                 [.assign "=" (.var "y") (.intlit 0 .dec ""), .brk]
     ],
     .ret (.some (.var "y")) ]

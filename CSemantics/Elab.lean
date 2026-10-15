@@ -147,6 +147,11 @@ private def exprIntType (ctx : TyCtx) (e : CExpr) : Option IntType :=
 private def exprCType (ctx : TyCtx) (e : CExpr) : Option CType :=
   (typeOf ctx [] [] e).toOption
 
+-- an integer literal of value v; past long long's range it takes a u
+-- suffix, and so the type unsigned long (C11 6.4.4.1p5)
+private def litOf (v : Int) : CExpr :=
+  .intlit v .dec (if (literalType x86_64 .dec "" v).isSome then "" else "u")
+
 private def addVar (ctx : TyCtx) (n : String) (ty : CType) : TyCtx :=
   { ctx with vars := (n, ty) :: ctx.vars }
 
@@ -168,7 +173,7 @@ private def sameType (a b : CType) : Bool :=
 private def castIfNeeded (ctx : TyCtx) (destTy : CType) (e : CExpr) : CExpr :=
   match destTy, exprCType ctx e with
   | .ptr destPointee _, srcTy =>
-    if isNullPtrConst e then .cast destTy e
+    if isNullPtrConst [] e then .cast destTy e
     else match srcTy with
       | some (.ptr srcPointee _) =>
         if stripTopConst destPointee == stripTopConst srcPointee && destPointee != srcPointee
@@ -232,9 +237,9 @@ private def elabExpr (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × Na
       if op == "==" || op == "!=" then
         match exprCType ctx2 l', exprCType ctx2 r' with
         | some (.ptr p c), _ =>
-          (pre1 ++ pre2, .binop op l' (if isNullPtrConst r' then .cast (.ptr p c) r' else r'), n2, ctx2)
+          (pre1 ++ pre2, .binop op l' (if isNullPtrConst [] r' then .cast (.ptr p c) r' else r'), n2, ctx2)
         | _, some (.ptr p c) =>
-          (pre1 ++ pre2, .binop op (if isNullPtrConst l' then .cast (.ptr p c) l' else l') r', n2, ctx2)
+          (pre1 ++ pre2, .binop op (if isNullPtrConst [] l' then .cast (.ptr p c) l' else l') r', n2, ctx2)
         | _, _ => (pre1 ++ pre2, .binop op l' r', n2, ctx2)
       else
         (pre1 ++ pre2, .binop op l' r', n2, ctx2)
@@ -270,6 +275,11 @@ private def elabExpr (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × Na
         | .none     => mkAssign ctx2 l' r'
       (rPre ++ lPre ++ [stmt], l', n2, ctx2)
   | .ternary c t f, n =>
+      -- an integer constant expression stays a constant, so a null pointer
+      -- constant written with ?: is still one (6.3.2.3p3, 6.6)
+      if let (some v, some ty) := (constValue [] (.ternary c t f), exprCType ctx (.ternary c t f)) then
+        ([], .cast ty (litOf v), n, ctx)
+      else
       -- branch preludes inside arms to preserve single-branch evaluation.
       -- r's type is whatever Types.typeOf's own .ternary rule gives the
       -- elaborated ternary — the usual arithmetic conversion of the arms'
@@ -368,8 +378,8 @@ private def hoistBody (body : List CStmt) : List CStmt × List CStmt :=
 -- (promoted) type ty before the comparison (C11 6.8.4.2p5)
 private def buildOr (t : String) (ty : CType) : List Int → CExpr
   | []        => .intlit 0 .dec ""
-  | [v]       => .binop "==" (.var t) (.cast ty (.intlit v .dec ""))
-  | v :: rest => .binop "||" (.binop "==" (.var t) (.cast ty (.intlit v .dec ""))) (buildOr t ty rest)
+  | [v]       => .binop "==" (.var t) (.cast ty (litOf v))
+  | v :: rest => .binop "||" (.binop "==" (.var t) (.cast ty (litOf v))) (buildOr t ty rest)
 
 -- buildKChain: if (t==c1) k=1; else if (t==c2) k=2; ... — explicit cases
 -- only, in source order, each setting k to its own 1-based position. A
@@ -382,7 +392,7 @@ private def buildKChain (ctx : TyCtx) (t : String) (ty : CType) (kName : String)
   | (_, .explicit []) :: rest => buildKChain ctx t ty kName rest
   | (i, .explicit vals) :: rest =>
     let elseBranch := buildKChain ctx t ty kName rest
-    [.ite (buildOr t ty vals) [mkAssign ctx (.var kName) (.intlit (i : Int) .dec "")]
+    [.ite (buildOr t ty (vals.filterMap (constValue []))) [mkAssign ctx (.var kName) (.intlit (i : Int) .dec "")]
           (if elseBranch.isEmpty then .none else .some elseBranch)]
 
 -- whlWithCond: build a while from (condPre, cond', body).
@@ -723,7 +733,9 @@ decreasing_by
     | simp_wf; omega
 
 private def resolveEnumsCase (enums : List CEnumDef) : CCase → CCase
-  | .mk lbl body => .mk lbl (body.attach.map (fun ⟨s, _⟩ => resolveEnumsStmt enums s))
+  | .mk (.explicit vs) body =>
+      .mk (.explicit (vs.map (resolveEnumsExpr enums))) (body.attach.map (fun ⟨s, _⟩ => resolveEnumsStmt enums s))
+  | .mk .dflt body => .mk .dflt (body.attach.map (fun ⟨s, _⟩ => resolveEnumsStmt enums s))
 termination_by c => sizeOf c
 decreasing_by
   all_goals first

@@ -360,6 +360,19 @@ candidate wide enough to hold it is `.trapped (.unrepresentableLiteral v
 radix suffix)` at evaluation and `TypeError.Unrepresentable` at type-check
 (§5.1).
 
+A case label, an enumerator's value and a `_Static_assert` (at file scope
+or in a block) are integer constant expressions (C11 6.6, ADR
+`0010-integer-constant-expressions.md`): integer, character and
+enumeration constants and casts to integer types, under unary, binary and
+`?:` operators.  `constValue` (`CSemantics/Types.lean`) evaluates one with
+`evalExpr`, by the rules used at run time (6.6p11), counting only the
+operands that are evaluated: not the arm of `?:` that is not chosen, nor
+the right operand of `&&` or `||` when the left decides.  One whose
+evaluation traps, or whose signed `+`, `-`, `*`, `<<` or unary `-` leaves
+its type (6.6p4), has no value: an enumerator without one is rejected
+when the document is read, and a case label or assertion is `NotConstant`
+(§5.1).  A null pointer constant is one whose value is 0 (6.3.2.3p3).
+
 The following behaviors are **defined** in this semantics but are
 **undefined behavior** in ISO C.  Code that relies on the C-UB column is
 not portable; the Lean column states what this semantics does.
@@ -444,6 +457,8 @@ under):
 | `BadOperands op l r` | `==`/`!=`, or `?:`'s arms, between operand types that are neither both arithmetic nor pointer-compatible (§5.2) |
 | `DuplicateCase v` | two switch case constants equal after conversion to the switch's own promoted controlling type (6.8.4.2p3) |
 | `DuplicateDefault` | a switch with more than one `default` label (6.8.4.2p3) |
+| `NotConstant e` | a case label or `_Static_assert` condition that is not an integer constant expression, or whose evaluation traps or overflows (6.6p4, p6; §5) |
+| `StaticAssert e` | a `_Static_assert` whose condition is 0 (6.7.10p2) |
 
 ---
 
@@ -459,8 +474,8 @@ type, or another pointer; `const` may sit at any level (`const int *`,
 `int *const`, `const int *const *`), including through a typedef naming a
 pointer type.  `&e` and `*e`; `*e` also as the target of `=`, compound
 assignment, and `++`/`--`.  `==`/`!=` between two pointers, or between a
-pointer and a null pointer constant (an integer literal whose value is `0`,
-any radix or suffix — C11 6.3.2.3p3).  A pointer as a condition (`if`,
+pointer and a null pointer constant (an integer constant expression whose
+value is 0, §5 — C11 6.3.2.3p3).  A pointer as a condition (`if`,
 `while`, `for`, `do`, `!`, `&&`, `||`, and the condition of `?:`), and as
 either or both arms of `?:` itself.  Casts that change only the pointee's
 own top-level `const`, that turn a null pointer constant into a pointer, or
@@ -726,18 +741,20 @@ assumption about the semantics.
 
 The front end (`frontend/c_to_json.py`) emits a `"loc"` field on every
 statement node and every function definition it serializes to JSON, since
-schema version 2.  The current schema version is **4** (field
-`schema_version: 4` in the top-level object); the Lean importer accepts only
-4 and rejects anything else with an error naming the found and expected
-versions.  Schema v4 adds the pointer type and expression shapes described
+schema version 2.  The current schema version is **5** (field
+`schema_version: 5` in the top-level object); the Lean importer accepts only
+5 and rejects anything else with an error naming the found and expected
+versions.  Schema v5 carries case labels, enumerator values and
+`_Static_assert` conditions as expressions, each an integer constant
+expression (§5).  Schema v4 added the pointer type and expression shapes described
 in §5.2: `{"ptr": T, "const"?: true}`, `{"kind": "addrof", "e": E}`, and
 `{"kind": "deref", "e": E}`.  A pointer type can carry a `"typedef"` field
 at its use site like any other typedef'd type (§5).  Schema v3 is the one
 carrying the full integer type set described in §5: the twelve canonical
 type strings, `const`/array-element type shapes, integer-literal
 `radix`/`suffix` metadata, `cast` expression nodes, and typedef-reference
-annotations — see `VERSIONS.md` for the exact v3→v4, v2→v3, and v1→v2
-changelogs.
+annotations — see `VERSIONS.md` for the exact v4→v5, v3→v4, v2→v3, and
+v1→v2 changelogs.
 
 ### Loc structure
 

@@ -1,5 +1,5 @@
 import Lean.Data.Json
-import CSemantics.Runtime
+import CSemantics.Types
 
 open Lean (Json)
 
@@ -147,12 +147,12 @@ private partial def fromJsonCExpr? (j : Json) : Except String CExpr := do
 
 instance : Lean.FromJson CExpr where fromJson? := fromJsonCExpr?
 
--- CaseLabel: int array → explicit; string "default" → dflt
+-- CaseLabel: expression array → explicit; string "default" → dflt
 private def parseCaseLabel? (j : Json) : Except String CaseLabel :=
   match j with
   | .str "default" => .ok .dflt
-  | .arr a         => (a.toList.mapM Json.getInt?).map .explicit
-  | _              => .error "CaseLabel: expected int array or \"default\""
+  | .arr a         => (a.toList.mapM fromJsonCExpr?).map .explicit
+  | _              => .error "CaseLabel: expected expression array or \"default\""
 
 instance : Lean.FromJson CaseLabel where fromJson? := parseCaseLabel?
 
@@ -235,33 +235,46 @@ instance : Lean.FromJson CFunc where
     let loc    ← parseLocOpt? j
     return { name, ret, params, body, loc }
 
--- CEnumDef: {"name": string, "members": [{"name": string, "value": int}, ...]}
-private def parseCEnumMember? (j : Json) : Except String (String × Int) := do
-  let n ← j.getObjValAs? String "name"
-  let v ← j.getObjValAs? Int    "value"
-  return (n, v)
+-- enums: [{"name": string, "members": [{"name": string, "value"?: expr}]}];
+-- a value is an integer constant expression (C11 6.7.2.2p2) over the
+-- enumeration constants before it, evaluated by constValue; a member
+-- without one is the previous member's value plus one, the first 0
+-- (6.7.2.2p3)
+private def parseCEnumDefs? (j : Json) : Except String (List CEnumDef) := do
+  (← j.getArr?).toList.foldlM (fun done e => do
+    let name ← e.getObjValAs? String "name"
+    let members ← (← e.getObjVal? "members" >>= Json.getArr?).toList.foldlM (fun ms m => do
+      let n ← m.getObjValAs? String "name"
+      let v ← match m.getObjVal? "value" with
+        | .error _ => pure ((ms.getLast?.map (·.2 + 1)).getD 0)
+        | .ok vj   => do
+          match constValue (done ++ [{ name, members := ms }]) (← fromJsonCExpr? vj) with
+          | some v => pure v
+          | none   => .error s!"enum {name}: {n}'s value is not an integer constant expression"
+      return ms ++ [(n, v)]) []
+    return done ++ [({ name, members } : CEnumDef)]) []
 
-instance : Lean.FromJson CEnumDef where
-  fromJson? j := do
-    let name    ← j.getObjValAs? String "name"
-    let membArr ← j.getObjVal? "members" >>= Json.getArr?
-    let members ← membArr.toList.mapM parseCEnumMember?
-    return { name, members }
+-- asserts: [{"cond": expr, "loc"?: loc}], each _Static_assert (C11 6.7.10)
+private def parseAssert? (j : Json) : Except String (CExpr × Option Loc) := do
+  return (← j.getObjVal? "cond" >>= fromJsonCExpr?, ← parseLocOpt? j)
 
--- CProgram: schema_version must be exactly 4; checked before any other field
+-- CProgram: schema_version must be exactly 5; checked before any other field
 instance : Lean.FromJson CProgram where
   fromJson? j := do
     let sv ← match j.getObjVal? "schema_version" with
-      | .error _ => .error "schema_version: missing, expected 4"
+      | .error _ => .error "schema_version: missing, expected 5"
       | .ok v    => v.getInt?
-    if sv ≠ 4 then .error s!"schema_version: expected 4, got {sv}"
+    if sv ≠ 5 then .error s!"schema_version: expected 5, got {sv}"
     else do
     let file      ← j.getObjValAs? String       "file"
     let functions ← j.getObjValAs? (List CFunc) "functions"
-    let enums     := match j.getObjValAs? (List CEnumDef) "enums" with
-      | .ok es   => es
-      | .error _ => []
-    return { file, functions, enums }
+    let enums     ← match j.getObjVal? "enums" with
+      | .ok es   => parseCEnumDefs? es
+      | .error _ => pure []
+    let asserts   ← match j.getObjVal? "asserts" with
+      | .ok as   => (← as.getArr?).toList.mapM parseAssert?
+      | .error _ => pure []
+    return { file, functions, enums, asserts }
 
 -- ToJson: supports the stability check (fromJson? ∘ toJson ∘ fromJson? = fromJson?)
 
@@ -370,7 +383,7 @@ mutual
   private def toJsonCCase : CCase → Json
     | .mk label body =>
       let vals : Json := match label with
-        | .explicit vs => .arr (vs.map Lean.toJson).toArray
+        | .explicit vs => .arr (vs.map toJsonCExpr).toArray
         | .dflt        => .str "default"
       Json.mkObj [("body", toJsonCStmts body), ("vals", vals)]
   termination_by c => sizeOf c
@@ -386,7 +399,7 @@ instance : Lean.ToJson Param where toJson := toJsonParam
 
 private def toJsonCEnumDef (e : CEnumDef) : Json :=
   let membersJson : Json := .arr (e.members.map (fun (n, v) =>
-    Json.mkObj [("name", .str n), ("value", Lean.toJson v)])).toArray
+    Json.mkObj [("name", .str n), ("value", toJsonCExpr (.intlit v .dec ""))])).toArray
   Json.mkObj [("members", membersJson), ("name", .str e.name)]
 
 instance : Lean.ToJson CEnumDef where toJson := toJsonCEnumDef
@@ -404,7 +417,10 @@ instance : Lean.ToJson CProgram where
   toJson p :=
     let base := [("file",           .str p.file),
                  ("functions",      .arr (p.functions.map toJsonCFunc).toArray),
-                 ("schema_version", .num 4)]
+                 ("schema_version", .num 5)]
     let withEnums := if p.enums.isEmpty then base
       else base ++ [("enums", .arr (p.enums.map toJsonCEnumDef).toArray)]
-    Json.mkObj withEnums
+    let withAsserts := if p.asserts.isEmpty then withEnums
+      else withEnums ++ [("asserts", .arr (p.asserts.map (fun (e, _) =>
+        Json.mkObj [("cond", toJsonCExpr e)])).toArray)]
+    Json.mkObj withAsserts
