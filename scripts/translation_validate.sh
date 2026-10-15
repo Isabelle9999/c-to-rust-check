@@ -43,7 +43,10 @@ for name in "${PROGRAMS[@]}"; do
       # "((a == b))" conditions (9 identity, 11 elaborated renders), and
       # -Wsometimes-uninitialized on the switch lowering's "k <= i" guards
       # (2 elaborated renders).
-      actual=$(bash "$REPO/oracle/run_native.sh" gcc "" "$progdir" \
+      # an elaborated render can leave a variable unused: one only sizeof
+      # read, whose size the elaborator put in its place
+      flags=""; [[ $mode == elab ]] && flags="-Wno-unused-variable"
+      actual=$(bash "$REPO/oracle/run_native.sh" gcc "$flags" "$progdir" \
                     "$progdir/input.txt" 2>&1 || true)
 
       if [[ "$actual" != "$expected" ]]; then
