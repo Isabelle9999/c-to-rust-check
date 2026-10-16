@@ -47,7 +47,9 @@ form before validation: it lifts calls that appear inside a larger expression
 already occupy a full statement position in place, except a call whose
 result is stored in an array element, through `*e`, or in a memory object
 (§5.2), which also goes through a temporary.  It also lifts compound
-assignments, `incdec`, `ternary`, and `comma` to explicit statement sequences,
+assignments, `incdec`, `ternary`, and `comma` to explicit statement sequences
+(the statements of `&&`'s or `||`'s right operand run inside an `ite` on the
+left operand, C11 6.5.13p4, 6.5.14p4),
 rewrites `for_`, `dowhile`, and `switch` to `whl`/`ite`/`brk` chains, and
 keeps a `block` that declares a memory object (§5.2) and splices any other
 block's statements into the enclosing list (sound because every
@@ -89,7 +91,9 @@ declarations of one name in the same block keep their name, and
 `for` whose init declares variables arrives as a `block` holding those
 declarations and then the loop (6.8.5p5). Validation, type checking and
 elaboration can therefore treat a function's names as unique — see
-`docs/adr/0007-block-scopes.md`.
+`docs/adr/0007-block-scopes.md`. A name is usable from its declarator to
+the end of its block, a `switch` body being one block (6.2.1p4, p7);
+`validate` rejects a use anywhere else (`UnboundVar`).
 
 The elaborator also makes every implicit conversion explicit at the four
 points C11 performs one: assignment (6.5.16.1), initialization (6.7.9p11),
@@ -776,7 +780,8 @@ assumption about the semantics.
 
 The front end (`frontend/c_to_json.py`) emits a `"loc"` field on every
 statement node and every function definition it serializes to JSON, since
-schema version 2.  The current schema version is **6** (field
+schema version 2; a block comment becomes blanks that keep every line and
+column.  The current schema version is **6** (field
 `schema_version: 6` in the top-level object); the Lean importer accepts only
 6 and rejects anything else with an error naming the found and expected
 versions.  Schema v6 gives an array type its length, `{"array": T, "len":

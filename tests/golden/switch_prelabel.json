@@ -13,7 +13,7 @@
           "kind": "decl",
           "loc": {
             "col": 9,
-            "line": 4
+            "line": 6
           },
           "name": "r",
           "type": "int"
@@ -26,7 +26,7 @@
                   "kind": "decl",
                   "loc": {
                     "col": 13,
-                    "line": 6
+                    "line": 8
                   },
                   "name": "t",
                   "type": "int"
@@ -44,7 +44,7 @@
                   },
                   "loc": {
                     "col": 13,
-                    "line": 8
+                    "line": 10
                   },
                   "op": "=",
                   "rhs": {
@@ -62,7 +62,7 @@
                   },
                   "loc": {
                     "col": 13,
-                    "line": 9
+                    "line": 11
                   },
                   "op": "=",
                   "rhs": {
@@ -84,7 +84,7 @@
                   "kind": "break",
                   "loc": {
                     "col": 13,
-                    "line": 10
+                    "line": 12
                   }
                 }
               ],
@@ -107,7 +107,7 @@
                   },
                   "loc": {
                     "col": 13,
-                    "line": 12
+                    "line": 14
                   },
                   "op": "=",
                   "rhs": {
@@ -125,7 +125,7 @@
                   },
                   "loc": {
                     "col": 13,
-                    "line": 13
+                    "line": 15
                   },
                   "op": "=",
                   "rhs": {
@@ -163,7 +163,7 @@
                   },
                   "loc": {
                     "col": 13,
-                    "line": 16
+                    "line": 18
                   },
                   "op": "=",
                   "rhs": {
@@ -181,7 +181,7 @@
                   },
                   "loc": {
                     "col": 13,
-                    "line": 17
+                    "line": 19
                   },
                   "op": "=",
                   "rhs": {
@@ -204,7 +204,7 @@
           "kind": "switch",
           "loc": {
             "col": 5,
-            "line": 5
+            "line": 7
           },
           "scrut": {
             "kind": "var",
@@ -215,7 +215,7 @@
           "kind": "return",
           "loc": {
             "col": 5,
-            "line": 19
+            "line": 21
           },
           "value": {
             "kind": "var",
@@ -226,7 +226,7 @@
       "kind": "func",
       "loc": {
         "col": 5,
-        "line": 3
+        "line": 5
       },
       "name": "switch_prelabel",
       "params": [

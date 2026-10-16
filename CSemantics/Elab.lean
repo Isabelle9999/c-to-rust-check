@@ -237,6 +237,19 @@ private def elabExpr (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × Na
   | .binop op l r, n =>
       let (pre1, l', n1, ctx1) := elabExpr ctx l n
       let (pre2, r', n2, ctx2) := elabExpr ctx1 r n1
+      -- C11 6.5.13p4, 6.5.14p4: the right operand's statements run only
+      -- when the left operand does not decide the result
+      if (op == "&&" || op == "||") && !pre2.isEmpty then
+        let (t, n3) := fresh n2
+        let ty : CType := .scalar ⟨true, .int_⟩ false
+        let ctx3 := addVar ctx2 t ty
+        let lit (v : Int) : CExpr := .intlit v .dec ""
+        let full := pre2 ++ [mkAssign ctx3 (.var t) (.binop op (lit (if op == "&&" then 1 else 0)) r')]
+        let short := [mkAssign ctx3 (.var t) (lit (if op == "&&" then 0 else 1))]
+        (pre1 ++ [.decl t ty .none,
+                  if op == "&&" then .ite l' full (.some short) else .ite l' short (.some full)],
+         .var t, n3, ctx3)
+      else
       -- C11 6.5.9p5: a null pointer constant compared with a pointer is
       -- cast to that pointer's own type
       if op == "==" || op == "!=" then

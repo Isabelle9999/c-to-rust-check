@@ -13,7 +13,7 @@
           "kind": "decl",
           "loc": {
             "col": 9,
-            "line": 4
+            "line": 6
           },
           "name": "have",
           "type": "int"
@@ -22,7 +22,7 @@
           "kind": "decl",
           "loc": {
             "col": 19,
-            "line": 5
+            "line": 7
           },
           "name": "cache",
           "type": "ulong"
@@ -38,7 +38,7 @@
           "kind": "decl",
           "loc": {
             "col": 19,
-            "line": 6
+            "line": 8
           },
           "name": "c",
           "type": {
@@ -53,7 +53,7 @@
           "kind": "decl",
           "loc": {
             "col": 9,
-            "line": 7
+            "line": 9
           },
           "name": "s",
           "type": "int"
@@ -70,7 +70,7 @@
               "kind": "decl",
               "loc": {
                 "col": 14,
-                "line": 8
+                "line": 10
               },
               "name": "i",
               "type": "int"
@@ -88,7 +88,7 @@
                   "kind": "decl",
                   "loc": {
                     "col": 23,
-                    "line": 9
+                    "line": 11
                   },
                   "name": "v",
                   "type": "ulong"
@@ -123,7 +123,7 @@
                   "kind": "decl",
                   "loc": {
                     "col": 23,
-                    "line": 10
+                    "line": 12
                   },
                   "name": "w",
                   "type": "ulong"
@@ -145,7 +145,7 @@
                       },
                       "loc": {
                         "col": 14,
-                        "line": 13
+                        "line": 15
                       },
                       "op": "=",
                       "rhs": {
@@ -173,7 +173,7 @@
                       },
                       "loc": {
                         "col": 13,
-                        "line": 14
+                        "line": 16
                       },
                       "op": "=",
                       "rhs": {
@@ -187,7 +187,7 @@
                   "kind": "if",
                   "loc": {
                     "col": 9,
-                    "line": 11
+                    "line": 13
                   },
                   "then": [
                     {
@@ -198,7 +198,7 @@
                       },
                       "loc": {
                         "col": 19,
-                        "line": 11
+                        "line": 13
                       },
                       "op": "+=",
                       "rhs": {
@@ -240,7 +240,7 @@
               "kind": "for",
               "loc": {
                 "col": 5,
-                "line": 8
+                "line": 10
               },
               "step": {
                 "expr": {
@@ -255,7 +255,7 @@
                 "kind": "exprstmt",
                 "loc": {
                   "col": 28,
-                  "line": 8
+                  "line": 10
                 }
               }
             }
@@ -263,14 +263,14 @@
           "kind": "block",
           "loc": {
             "col": 5,
-            "line": 8
+            "line": 10
           }
         },
         {
           "kind": "decl",
           "loc": {
             "col": 14,
-            "line": 17
+            "line": 19
           },
           "name": "t",
           "type": "uint"
@@ -286,7 +286,7 @@
           "kind": "decl",
           "loc": {
             "col": 14,
-            "line": 18
+            "line": 20
           },
           "name": "p",
           "type": {
@@ -311,7 +311,7 @@
           "kind": "if",
           "loc": {
             "col": 5,
-            "line": 19
+            "line": 21
           },
           "then": [
             {
@@ -325,7 +325,7 @@
               },
               "loc": {
                 "col": 17,
-                "line": 19
+                "line": 21
               },
               "op": "=",
               "rhs": {
@@ -350,7 +350,7 @@
           "kind": "decl",
           "loc": {
             "col": 14,
-            "line": 20
+            "line": 22
           },
           "name": "u",
           "type": "uint"
@@ -359,7 +359,7 @@
           "kind": "return",
           "loc": {
             "col": 5,
-            "line": 21
+            "line": 23
           },
           "value": {
             "cond": {
@@ -413,7 +413,7 @@
       "kind": "func",
       "loc": {
         "col": 5,
-        "line": 3
+        "line": 5
       },
       "name": "stale_read",
       "params": [

@@ -7,7 +7,7 @@
           "kind": "decl",
           "loc": {
             "col": 10,
-            "line": 4
+            "line": 7
           },
           "name": "la",
           "type": "long"
@@ -16,7 +16,7 @@
           "kind": "decl",
           "loc": {
             "col": 10,
-            "line": 5
+            "line": 8
           },
           "name": "lb",
           "type": "long"
@@ -25,7 +25,7 @@
           "kind": "decl",
           "loc": {
             "col": 10,
-            "line": 6
+            "line": 9
           },
           "name": "sum",
           "type": "long"
@@ -38,7 +38,7 @@
           },
           "loc": {
             "col": 5,
-            "line": 7
+            "line": 10
           },
           "op": "=",
           "rhs": {
@@ -58,7 +58,7 @@
           },
           "loc": {
             "col": 5,
-            "line": 8
+            "line": 11
           },
           "op": "=",
           "rhs": {
@@ -78,7 +78,7 @@
           },
           "loc": {
             "col": 5,
-            "line": 9
+            "line": 12
           },
           "op": "=",
           "rhs": {
@@ -98,7 +98,7 @@
           "kind": "return",
           "loc": {
             "col": 5,
-            "line": 10
+            "line": 13
           },
           "value": {
             "e": {
@@ -113,7 +113,7 @@
       "kind": "func",
       "loc": {
         "col": 5,
-        "line": 3
+        "line": 6
       },
       "name": "sum_widen_long",
       "params": [

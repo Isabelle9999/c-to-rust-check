@@ -7,7 +7,7 @@
           "kind": "return",
           "loc": {
             "col": 5,
-            "line": 4
+            "line": 6
           },
           "value": {
             "kind": "binop",
@@ -38,7 +38,7 @@
       "kind": "func",
       "loc": {
         "col": 5,
-        "line": 3
+        "line": 5
       },
       "name": "scale3",
       "params": [
@@ -55,7 +55,7 @@
           "kind": "decl",
           "loc": {
             "col": 9,
-            "line": 8
+            "line": 10
           },
           "name": "s",
           "type": "int"
@@ -64,7 +64,7 @@
           "kind": "decl",
           "loc": {
             "col": 9,
-            "line": 9
+            "line": 11
           },
           "name": "i",
           "type": "int"
@@ -77,7 +77,7 @@
           },
           "loc": {
             "col": 5,
-            "line": 10
+            "line": 12
           },
           "op": "=",
           "rhs": {
@@ -104,7 +104,7 @@
               },
               "loc": {
                 "col": 9,
-                "line": 12
+                "line": 14
               },
               "op": "=",
               "rhs": {
@@ -133,7 +133,7 @@
               },
               "loc": {
                 "col": 9,
-                "line": 13
+                "line": 15
               },
               "op": "+=",
               "rhs": {
@@ -187,7 +187,7 @@
             },
             "loc": {
               "col": 10,
-              "line": 11
+              "line": 13
             },
             "op": "=",
             "rhs": {
@@ -200,7 +200,7 @@
           "kind": "for",
           "loc": {
             "col": 5,
-            "line": 11
+            "line": 13
           },
           "step": {
             "expr": {
@@ -215,7 +215,7 @@
             "kind": "exprstmt",
             "loc": {
               "col": 26,
-              "line": 11
+              "line": 13
             }
           }
         },
@@ -223,7 +223,7 @@
           "kind": "return",
           "loc": {
             "col": 5,
-            "line": 15
+            "line": 17
           },
           "value": {
             "kind": "var",
@@ -234,7 +234,7 @@
       "kind": "func",
       "loc": {
         "col": 5,
-        "line": 7
+        "line": 9
       },
       "name": "call_into_array",
       "params": [

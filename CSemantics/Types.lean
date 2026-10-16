@@ -453,7 +453,8 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
       resolveIntType enumTypes tTy >>= fun ti =>
       resolveIntType enumTypes fTy >>= fun fi =>
       .ok (.scalar (convType ti fi) false)
-  | .comma _ b => decay <$> typeOf ctx enumConsts enumTypes b
+  -- C11 6.5.17p2: the left operand is evaluated, so it is checked too
+  | .comma a b => typeOf ctx enumConsts enumTypes a *> decay <$> typeOf ctx enumConsts enumTypes b
   | .incdec _ _ tgt =>
     typeOf ctx enumConsts enumTypes tgt >>= fun ty =>
     checkModifiable ty tgt *>

@@ -7,7 +7,7 @@
           "kind": "decl",
           "loc": {
             "col": 11,
-            "line": 4
+            "line": 7
           },
           "name": "s",
           "type": "short"
@@ -16,7 +16,7 @@
           "kind": "decl",
           "loc": {
             "col": 19,
-            "line": 5
+            "line": 8
           },
           "name": "c",
           "type": "uchar"
@@ -25,7 +25,7 @@
           "kind": "decl",
           "loc": {
             "col": 9,
-            "line": 6
+            "line": 9
           },
           "name": "r",
           "type": "int"
@@ -38,7 +38,7 @@
           },
           "loc": {
             "col": 5,
-            "line": 7
+            "line": 10
           },
           "op": "=",
           "rhs": {
@@ -58,7 +58,7 @@
           },
           "loc": {
             "col": 5,
-            "line": 8
+            "line": 11
           },
           "op": "=",
           "rhs": {
@@ -78,7 +78,7 @@
           },
           "loc": {
             "col": 5,
-            "line": 9
+            "line": 12
           },
           "op": "=",
           "rhs": {
@@ -94,7 +94,7 @@
           "kind": "return",
           "loc": {
             "col": 5,
-            "line": 10
+            "line": 13
           },
           "value": {
             "kind": "var",
@@ -105,7 +105,7 @@
       "kind": "func",
       "loc": {
         "col": 5,
-        "line": 3
+        "line": 6
       },
       "name": "cast_narrow_chain",
       "params": [

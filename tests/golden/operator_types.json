@@ -36,7 +36,7 @@
           "kind": "decl",
           "loc": {
             "col": 9,
-            "line": 4
+            "line": 12
           },
           "name": "m",
           "type": "int"
@@ -73,7 +73,7 @@
           "kind": "decl",
           "loc": {
             "col": 15,
-            "line": 6
+            "line": 14
           },
           "name": "cnt1",
           "type": "llong"
@@ -100,7 +100,7 @@
           "kind": "decl",
           "loc": {
             "col": 18,
-            "line": 7
+            "line": 15
           },
           "name": "u",
           "type": "uint"
@@ -121,7 +121,7 @@
           "kind": "decl",
           "loc": {
             "col": 24,
-            "line": 8
+            "line": 16
           },
           "name": "r1",
           "type": "ullong"
@@ -144,7 +144,7 @@
           "kind": "decl",
           "loc": {
             "col": 9,
-            "line": 9
+            "line": 17
           },
           "name": "f1",
           "type": "int"
@@ -181,7 +181,7 @@
           "kind": "decl",
           "loc": {
             "col": 24,
-            "line": 11
+            "line": 19
           },
           "name": "cnt2",
           "type": "ullong"
@@ -208,7 +208,7 @@
           "kind": "decl",
           "loc": {
             "col": 9,
-            "line": 12
+            "line": 20
           },
           "name": "neg",
           "type": "int"
@@ -229,7 +229,7 @@
           "kind": "decl",
           "loc": {
             "col": 15,
-            "line": 13
+            "line": 21
           },
           "name": "r2",
           "type": "llong"
@@ -252,7 +252,7 @@
           "kind": "decl",
           "loc": {
             "col": 9,
-            "line": 14
+            "line": 22
           },
           "name": "f2",
           "type": "int"
@@ -279,7 +279,7 @@
           "kind": "decl",
           "loc": {
             "col": 24,
-            "line": 16
+            "line": 24
           },
           "name": "ua",
           "type": "ullong"
@@ -306,7 +306,7 @@
           "kind": "decl",
           "loc": {
             "col": 24,
-            "line": 17
+            "line": 25
           },
           "name": "ub",
           "type": "ullong"
@@ -327,7 +327,7 @@
           "kind": "decl",
           "loc": {
             "col": 24,
-            "line": 18
+            "line": 26
           },
           "name": "r3",
           "type": "ullong"
@@ -348,7 +348,7 @@
           "kind": "decl",
           "loc": {
             "col": 24,
-            "line": 19
+            "line": 27
           },
           "name": "r4",
           "type": "ullong"
@@ -365,7 +365,7 @@
           "kind": "decl",
           "loc": {
             "col": 24,
-            "line": 20
+            "line": 28
           },
           "name": "r5",
           "type": "ullong"
@@ -398,7 +398,7 @@
           "kind": "decl",
           "loc": {
             "col": 9,
-            "line": 21
+            "line": 29
           },
           "name": "f3",
           "type": "int"
@@ -431,7 +431,7 @@
           "kind": "decl",
           "loc": {
             "col": 9,
-            "line": 22
+            "line": 30
           },
           "name": "f4",
           "type": "int"
@@ -464,7 +464,7 @@
           "kind": "decl",
           "loc": {
             "col": 9,
-            "line": 23
+            "line": 31
           },
           "name": "f5",
           "type": "int"
@@ -487,7 +487,7 @@
           "kind": "decl",
           "loc": {
             "col": 9,
-            "line": 25
+            "line": 33
           },
           "name": "c",
           "type": "int"
@@ -535,7 +535,7 @@
           "kind": "decl",
           "loc": {
             "col": 9,
-            "line": 26
+            "line": 34
           },
           "name": "f6",
           "type": "int"
@@ -544,7 +544,7 @@
           "kind": "return",
           "loc": {
             "col": 5,
-            "line": 28
+            "line": 36
           },
           "value": {
             "kind": "binop",
@@ -677,7 +677,7 @@
       "kind": "func",
       "loc": {
         "col": 5,
-        "line": 3
+        "line": 11
       },
       "name": "operator_types",
       "params": [

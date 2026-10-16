@@ -77,7 +77,7 @@
           "kind": "decl",
           "loc": {
             "col": 84,
-            "line": 4
+            "line": 7
           },
           "name": "w",
           "type": {
@@ -88,7 +88,7 @@
           "kind": "decl",
           "loc": {
             "col": 18,
-            "line": 5
+            "line": 8
           },
           "name": "nxt",
           "type": {
@@ -103,7 +103,7 @@
           },
           "loc": {
             "col": 5,
-            "line": 6
+            "line": 9
           },
           "op": "=",
           "rhs": {
@@ -139,7 +139,7 @@
               },
               "loc": {
                 "col": 9,
-                "line": 10
+                "line": 13
               },
               "op": "=",
               "rhs": {
@@ -167,7 +167,7 @@
           "kind": "if",
           "loc": {
             "col": 5,
-            "line": 7
+            "line": 10
           },
           "then": [
             {
@@ -178,7 +178,7 @@
               },
               "loc": {
                 "col": 9,
-                "line": 8
+                "line": 11
               },
               "op": "=",
               "rhs": {
@@ -192,7 +192,7 @@
           "kind": "return",
           "loc": {
             "col": 5,
-            "line": 12
+            "line": 15
           },
           "value": {
             "e": {
@@ -207,7 +207,7 @@
       "kind": "func",
       "loc": {
         "col": 5,
-        "line": 3
+        "line": 6
       },
       "name": "enum_weekday_next",
       "params": [
