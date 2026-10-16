@@ -183,7 +183,7 @@ private def checkCType (enumTypes : List CEnumDef) (fn : String) (curLoc : Optio
   | .array e _     => checkCType enumTypes fn curLoc e
   | _              => .ok ()
 
--- scope: params plus all names declared anywhere in the function (flow-insensitive)
+-- scope: the names declared so far in the blocks enclosing this expression
 -- constVars: names of const-typed scalars (subset of scope)
 -- curLoc: updated as we descend into codeLoc nodes
 private def checkExpr (funs : Std.HashMap String CFunc)
@@ -239,59 +239,67 @@ private def checkExpr (funs : Std.HashMap String CFunc)
 termination_by e => sizeOf e
 
 -- curLoc: updated on entry to each codeLoc node
+-- scope: the names visible here; returns the names visible after s, so a
+-- declaration is visible from its declarator to the end of its block (C11
+-- 6.2.1p4, p7). A switch body is one block, so its cases share one scope.
 private def checkStmt (funs : Std.HashMap String CFunc)
     (scope : List String) (constVars : List String) (fn : String) (curLoc : Option Loc)
     (enumConsts : List String) (enumTypes : List CEnumDef) :
-    CStmt → Except (Located ValidationError) Unit
-  | .decl _ ty init | .obj _ ty init =>
+    CStmt → Except (Located ValidationError) (List String)
+  | .decl n ty init | .obj n ty init =>
     checkCType enumTypes fn curLoc ty *>
-    init.elim (.ok ()) (checkExpr funs scope constVars fn curLoc enumConsts enumTypes)
+    init.elim (.ok ()) (checkExpr funs (n :: scope) constVars fn curLoc enumConsts enumTypes) *>
+    .ok (n :: scope)
   | .assign _ l r =>
     (match l with
      | .var n =>
        if constVars.contains n then .error ⟨curLoc, .AssignToConst n fn⟩ else .ok ()
      | _ => .ok ()) *>
     checkExpr funs scope constVars fn curLoc enumConsts enumTypes l *>
-    checkExpr funs scope constVars fn curLoc enumConsts enumTypes r
+    checkExpr funs scope constVars fn curLoc enumConsts enumTypes r *> .ok scope
   | .ite e thn els =>
     checkExpr funs scope constVars fn curLoc enumConsts enumTypes e *>
-    thn.attach.forM (fun ⟨s, _⟩ => checkStmt funs scope constVars fn curLoc enumConsts enumTypes s) *>
+    thn.attach.foldlM (fun sc ⟨s, _⟩ => checkStmt funs sc constVars fn curLoc enumConsts enumTypes s) scope *>
     (match els with
-     | .none    => .ok ()
-     | .some ls => ls.attach.forM (fun ⟨s, _⟩ => checkStmt funs scope constVars fn curLoc enumConsts enumTypes s))
+     | .none    => .ok scope
+     | .some ls => ls.attach.foldlM (fun sc ⟨s, _⟩ => checkStmt funs sc constVars fn curLoc enumConsts enumTypes s) scope) *>
+    .ok scope
   | .whl e body =>
     checkExpr funs scope constVars fn curLoc enumConsts enumTypes e *>
-    body.attach.forM (fun ⟨s, _⟩ => checkStmt funs scope constVars fn curLoc enumConsts enumTypes s)
+    body.attach.foldlM (fun sc ⟨s, _⟩ => checkStmt funs sc constVars fn curLoc enumConsts enumTypes s) scope *> .ok scope
   | .dowhile e body =>
-    checkExpr funs scope constVars fn curLoc enumConsts enumTypes e *>
-    body.attach.forM (fun ⟨s, _⟩ => checkStmt funs scope constVars fn curLoc enumConsts enumTypes s)
-  | .for_ (.some ini) con (.some stp) body =>
-    checkStmt funs scope constVars fn curLoc enumConsts enumTypes ini *>
-    con.elim (.ok ()) (checkExpr funs scope constVars fn curLoc enumConsts enumTypes) *>
-    checkStmt funs scope constVars fn curLoc enumConsts enumTypes stp *>
-    body.attach.forM (fun ⟨s, _⟩ => checkStmt funs scope constVars fn curLoc enumConsts enumTypes s)
-  | .for_ (.some ini) con .none body =>
-    checkStmt funs scope constVars fn curLoc enumConsts enumTypes ini *>
-    con.elim (.ok ()) (checkExpr funs scope constVars fn curLoc enumConsts enumTypes) *>
-    body.attach.forM (fun ⟨s, _⟩ => checkStmt funs scope constVars fn curLoc enumConsts enumTypes s)
+    body.attach.foldlM (fun sc ⟨s, _⟩ => checkStmt funs sc constVars fn curLoc enumConsts enumTypes s) scope *>
+    checkExpr funs scope constVars fn curLoc enumConsts enumTypes e *> .ok scope
+  | .for_ (.some ini) con (.some stp) body => do
+    let sc ← checkStmt funs scope constVars fn curLoc enumConsts enumTypes ini
+    con.elim (.ok ()) (checkExpr funs sc constVars fn curLoc enumConsts enumTypes)
+    let _ ← checkStmt funs sc constVars fn curLoc enumConsts enumTypes stp
+    let _ ← body.attach.foldlM (fun sc ⟨s, _⟩ => checkStmt funs sc constVars fn curLoc enumConsts enumTypes s) sc
+    .ok scope
+  | .for_ (.some ini) con .none body => do
+    let sc ← checkStmt funs scope constVars fn curLoc enumConsts enumTypes ini
+    con.elim (.ok ()) (checkExpr funs sc constVars fn curLoc enumConsts enumTypes)
+    let _ ← body.attach.foldlM (fun sc ⟨s, _⟩ => checkStmt funs sc constVars fn curLoc enumConsts enumTypes s) sc
+    .ok scope
   | .for_ .none con (.some stp) body =>
     con.elim (.ok ()) (checkExpr funs scope constVars fn curLoc enumConsts enumTypes) *>
     checkStmt funs scope constVars fn curLoc enumConsts enumTypes stp *>
-    body.attach.forM (fun ⟨s, _⟩ => checkStmt funs scope constVars fn curLoc enumConsts enumTypes s)
+    body.attach.foldlM (fun sc ⟨s, _⟩ => checkStmt funs sc constVars fn curLoc enumConsts enumTypes s) scope *> .ok scope
   | .for_ .none con .none body =>
     con.elim (.ok ()) (checkExpr funs scope constVars fn curLoc enumConsts enumTypes) *>
-    body.attach.forM (fun ⟨s, _⟩ => checkStmt funs scope constVars fn curLoc enumConsts enumTypes s)
+    body.attach.foldlM (fun sc ⟨s, _⟩ => checkStmt funs sc constVars fn curLoc enumConsts enumTypes s) scope *> .ok scope
   | .switch e cases =>
     checkExpr funs scope constVars fn curLoc enumConsts enumTypes e *>
-    cases.attach.forM (fun ⟨c, _⟩ =>
+    cases.attach.foldlM (fun sc ⟨c, _⟩ =>
       match c with
-      | .mk _ body => body.attach.forM
-          (fun ⟨s, _⟩ => checkStmt funs scope constVars fn curLoc enumConsts enumTypes s))
-  | .brk => .ok ()
-  | .ret v => v.elim (.ok ()) (checkExpr funs scope constVars fn curLoc enumConsts enumTypes)
-  | .exprstmt e => checkExpr funs scope constVars fn curLoc enumConsts enumTypes e
+      | .mk _ body => body.attach.foldlM
+          (fun sc ⟨s, _⟩ => checkStmt funs sc constVars fn curLoc enumConsts enumTypes s) sc) scope *>
+    .ok scope
+  | .brk => .ok scope
+  | .ret v => v.elim (.ok ()) (checkExpr funs scope constVars fn curLoc enumConsts enumTypes) *> .ok scope
+  | .exprstmt e => checkExpr funs scope constVars fn curLoc enumConsts enumTypes e *> .ok scope
   | .block body =>
-    body.attach.forM (fun ⟨s, _⟩ => checkStmt funs scope constVars fn curLoc enumConsts enumTypes s)
+    body.attach.foldlM (fun sc ⟨s, _⟩ => checkStmt funs sc constVars fn curLoc enumConsts enumTypes s) scope *> .ok scope
   | .codeLoc l s => checkStmt funs scope constVars fn (some l) enumConsts enumTypes s
 termination_by s => sizeOf s
 decreasing_by
@@ -447,7 +455,7 @@ def checkConversions (funs : Std.HashMap String CFunc)
     let ctx : TyCtx := { vars := varTypes, funcs := funs.toList }
     f.body.forM (checkConvStmt funs ctx enumConsts enumTypes f.name f.ret .none)
 
--- flow-insensitive name check: scope is params + all decls; ordering not enforced
+-- Redeclaration over params + all decls; each use checked against the names in scope
 -- function-level errors (Redeclaration) use f.loc; statement errors use curLoc
 private def validateFunc (funs : Std.HashMap String CFunc)
     (enumConsts : List String) (enumTypes : List CEnumDef)
@@ -469,7 +477,8 @@ private def validateFunc (funs : Std.HashMap String CFunc)
     f.params.forM (fun p => checkNotSignedBool f.name f.loc p.ty) *>
     checkNotSignedBool f.name f.loc f.ret *>
     f.body.forM (checkBreaks f.name false .none) *>
-    f.body.forM (checkStmt funs allNames constVars f.name .none enumConsts enumTypes)
+    f.body.foldlM (fun sc s => checkStmt funs sc constVars f.name .none enumConsts enumTypes s) paramNames *>
+    .ok ()
 
 -- validate: resolution and well-formedness check; surface constructs allowed
 def validate (prog : CProgram) : Except (Located ValidationError) ValidatedProgram := do

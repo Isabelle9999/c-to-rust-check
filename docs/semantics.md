@@ -89,7 +89,9 @@ declarations of one name in the same block keep their name, and
 `for` whose init declares variables arrives as a `block` holding those
 declarations and then the loop (6.8.5p5). Validation, type checking and
 elaboration can therefore treat a function's names as unique — see
-`docs/adr/0007-block-scopes.md`.
+`docs/adr/0007-block-scopes.md`. A name is usable from its declarator to
+the end of its block, a `switch` body being one block (6.2.1p4, p7);
+`validate` rejects a use anywhere else (`UnboundVar`).
 
 The elaborator also makes every implicit conversion explicit at the four
 points C11 performs one: assignment (6.5.16.1), initialization (6.7.9p11),
