@@ -25,7 +25,7 @@
           "kind": "decl",
           "loc": {
             "col": 15,
-            "line": 5
+            "line": 17
           },
           "name": "wide",
           "type": "llong"
@@ -61,7 +61,7 @@
           "kind": "decl",
           "loc": {
             "col": 15,
-            "line": 6
+            "line": 18
           },
           "name": "picked",
           "type": "llong"
@@ -99,7 +99,7 @@
           "kind": "decl",
           "loc": {
             "col": 9,
-            "line": 7
+            "line": 19
           },
           "name": "r1",
           "type": "int"
@@ -126,7 +126,7 @@
           "kind": "decl",
           "loc": {
             "col": 15,
-            "line": 10
+            "line": 24
           },
           "name": "sv",
           "type": "llong"
@@ -135,7 +135,7 @@
           "kind": "decl",
           "loc": {
             "col": 9,
-            "line": 11
+            "line": 25
           },
           "name": "r2",
           "type": "int"
@@ -152,7 +152,7 @@
                   },
                   "loc": {
                     "col": 17,
-                    "line": 13
+                    "line": 27
                   },
                   "op": "=",
                   "rhs": {
@@ -166,7 +166,7 @@
                   "kind": "break",
                   "loc": {
                     "col": 25,
-                    "line": 13
+                    "line": 27
                   }
                 }
               ],
@@ -189,7 +189,7 @@
                   },
                   "loc": {
                     "col": 18,
-                    "line": 14
+                    "line": 28
                   },
                   "op": "=",
                   "rhs": {
@@ -203,7 +203,7 @@
                   "kind": "break",
                   "loc": {
                     "col": 26,
-                    "line": 14
+                    "line": 28
                   }
                 }
               ],
@@ -213,7 +213,7 @@
           "kind": "switch",
           "loc": {
             "col": 5,
-            "line": 12
+            "line": 26
           },
           "scrut": {
             "kind": "var",
@@ -246,7 +246,7 @@
           "kind": "decl",
           "loc": {
             "col": 19,
-            "line": 18
+            "line": 35
           },
           "name": "uc",
           "type": "uchar"
@@ -255,7 +255,7 @@
           "kind": "decl",
           "loc": {
             "col": 9,
-            "line": 19
+            "line": 36
           },
           "name": "r3",
           "type": "int"
@@ -272,7 +272,7 @@
                   },
                   "loc": {
                     "col": 19,
-                    "line": 21
+                    "line": 38
                   },
                   "op": "=",
                   "rhs": {
@@ -286,7 +286,7 @@
                   "kind": "break",
                   "loc": {
                     "col": 27,
-                    "line": 21
+                    "line": 38
                   }
                 }
               ],
@@ -309,7 +309,7 @@
                   },
                   "loc": {
                     "col": 18,
-                    "line": 22
+                    "line": 39
                   },
                   "op": "=",
                   "rhs": {
@@ -323,7 +323,7 @@
                   "kind": "break",
                   "loc": {
                     "col": 26,
-                    "line": 22
+                    "line": 39
                   }
                 }
               ],
@@ -333,7 +333,7 @@
           "kind": "switch",
           "loc": {
             "col": 5,
-            "line": 20
+            "line": 37
           },
           "scrut": {
             "kind": "var",
@@ -376,7 +376,7 @@
           "kind": "decl",
           "loc": {
             "col": 14,
-            "line": 25
+            "line": 42
           },
           "name": "total",
           "type": "uint"
@@ -385,7 +385,7 @@
           "kind": "return",
           "loc": {
             "col": 5,
-            "line": 26
+            "line": 43
           },
           "value": {
             "e": {
@@ -400,7 +400,7 @@
       "kind": "func",
       "loc": {
         "col": 5,
-        "line": 3
+        "line": 13
       },
       "name": "ternary_switch_conv",
       "params": [

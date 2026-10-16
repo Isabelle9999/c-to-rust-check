@@ -7,7 +7,7 @@
           "kind": "decl",
           "loc": {
             "col": 19,
-            "line": 4
+            "line": 7
           },
           "name": "v",
           "type": "uchar"
@@ -16,7 +16,7 @@
           "kind": "decl",
           "loc": {
             "col": 19,
-            "line": 5
+            "line": 8
           },
           "name": "r",
           "type": "uchar"
@@ -25,7 +25,7 @@
           "kind": "decl",
           "loc": {
             "col": 9,
-            "line": 6
+            "line": 9
           },
           "name": "i",
           "type": "int"
@@ -38,7 +38,7 @@
           },
           "loc": {
             "col": 5,
-            "line": 7
+            "line": 10
           },
           "op": "=",
           "rhs": {
@@ -58,7 +58,7 @@
           },
           "loc": {
             "col": 5,
-            "line": 8
+            "line": 11
           },
           "op": "=",
           "rhs": {
@@ -76,7 +76,7 @@
           },
           "loc": {
             "col": 5,
-            "line": 9
+            "line": 12
           },
           "op": "=",
           "rhs": {
@@ -96,7 +96,7 @@
               },
               "loc": {
                 "col": 9,
-                "line": 11
+                "line": 14
               },
               "op": "=",
               "rhs": {
@@ -146,7 +146,7 @@
               "kind": "if",
               "loc": {
                 "col": 9,
-                "line": 12
+                "line": 15
               },
               "then": [
                 {
@@ -157,7 +157,7 @@
                   },
                   "loc": {
                     "col": 13,
-                    "line": 13
+                    "line": 16
                   },
                   "op": "=",
                   "rhs": {
@@ -189,7 +189,7 @@
               },
               "loc": {
                 "col": 9,
-                "line": 15
+                "line": 18
               },
               "op": "=",
               "rhs": {
@@ -219,7 +219,7 @@
               },
               "loc": {
                 "col": 9,
-                "line": 16
+                "line": 19
               },
               "op": "=",
               "rhs": {
@@ -255,14 +255,14 @@
           "kind": "while",
           "loc": {
             "col": 5,
-            "line": 10
+            "line": 13
           }
         },
         {
           "kind": "return",
           "loc": {
             "col": 5,
-            "line": 18
+            "line": 21
           },
           "value": {
             "e": {
@@ -277,7 +277,7 @@
       "kind": "func",
       "loc": {
         "col": 5,
-        "line": 3
+        "line": 6
       },
       "name": "reverse_bits8",
       "params": [

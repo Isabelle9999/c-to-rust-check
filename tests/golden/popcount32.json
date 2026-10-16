@@ -7,7 +7,7 @@
           "kind": "decl",
           "loc": {
             "col": 18,
-            "line": 4
+            "line": 8
           },
           "name": "v",
           "type": "uint"
@@ -16,7 +16,7 @@
           "kind": "decl",
           "loc": {
             "col": 9,
-            "line": 5
+            "line": 9
           },
           "name": "c",
           "type": "int"
@@ -29,7 +29,7 @@
           },
           "loc": {
             "col": 5,
-            "line": 6
+            "line": 10
           },
           "op": "=",
           "rhs": {
@@ -49,7 +49,7 @@
           },
           "loc": {
             "col": 5,
-            "line": 7
+            "line": 11
           },
           "op": "=",
           "rhs": {
@@ -69,7 +69,7 @@
               },
               "loc": {
                 "col": 9,
-                "line": 9
+                "line": 13
               },
               "op": "=",
               "rhs": {
@@ -103,7 +103,7 @@
               },
               "loc": {
                 "col": 9,
-                "line": 10
+                "line": 14
               },
               "op": "=",
               "rhs": {
@@ -139,14 +139,14 @@
           "kind": "while",
           "loc": {
             "col": 5,
-            "line": 8
+            "line": 12
           }
         },
         {
           "kind": "return",
           "loc": {
             "col": 5,
-            "line": 12
+            "line": 16
           },
           "value": {
             "kind": "var",
@@ -157,7 +157,7 @@
       "kind": "func",
       "loc": {
         "col": 5,
-        "line": 3
+        "line": 7
       },
       "name": "popcount32",
       "params": [

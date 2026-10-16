@@ -7,7 +7,7 @@
           "kind": "decl",
           "loc": {
             "col": 19,
-            "line": 4
+            "line": 7
           },
           "name": "uc",
           "type": "uchar"
@@ -20,7 +20,7 @@
           },
           "loc": {
             "col": 5,
-            "line": 5
+            "line": 8
           },
           "op": "=",
           "rhs": {
@@ -36,7 +36,7 @@
           "kind": "return",
           "loc": {
             "col": 5,
-            "line": 6
+            "line": 9
           },
           "value": {
             "kind": "binop",
@@ -71,7 +71,7 @@
       "kind": "func",
       "loc": {
         "col": 5,
-        "line": 3
+        "line": 6
       },
       "name": "is_digit_c",
       "params": [

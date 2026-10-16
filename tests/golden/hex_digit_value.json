@@ -7,7 +7,7 @@
           "kind": "decl",
           "loc": {
             "col": 19,
-            "line": 4
+            "line": 7
           },
           "name": "uc",
           "type": "uchar"
@@ -16,7 +16,7 @@
           "kind": "decl",
           "loc": {
             "col": 9,
-            "line": 5
+            "line": 8
           },
           "name": "v",
           "type": "int"
@@ -29,7 +29,7 @@
           },
           "loc": {
             "col": 5,
-            "line": 6
+            "line": 9
           },
           "op": "=",
           "rhs": {
@@ -151,7 +151,7 @@
                       },
                       "loc": {
                         "col": 9,
-                        "line": 14
+                        "line": 17
                       },
                       "op": "=",
                       "rhs": {
@@ -169,7 +169,7 @@
                   "kind": "if",
                   "loc": {
                     "col": 12,
-                    "line": 11
+                    "line": 14
                   },
                   "then": [
                     {
@@ -180,7 +180,7 @@
                       },
                       "loc": {
                         "col": 9,
-                        "line": 12
+                        "line": 15
                       },
                       "op": "=",
                       "rhs": {
@@ -214,7 +214,7 @@
               "kind": "if",
               "loc": {
                 "col": 12,
-                "line": 9
+                "line": 12
               },
               "then": [
                 {
@@ -225,7 +225,7 @@
                   },
                   "loc": {
                     "col": 9,
-                    "line": 10
+                    "line": 13
                   },
                   "op": "=",
                   "rhs": {
@@ -259,7 +259,7 @@
           "kind": "if",
           "loc": {
             "col": 5,
-            "line": 7
+            "line": 10
           },
           "then": [
             {
@@ -270,7 +270,7 @@
               },
               "loc": {
                 "col": 9,
-                "line": 8
+                "line": 11
               },
               "op": "=",
               "rhs": {
@@ -294,7 +294,7 @@
           "kind": "return",
           "loc": {
             "col": 5,
-            "line": 16
+            "line": 19
           },
           "value": {
             "kind": "var",
@@ -305,7 +305,7 @@
       "kind": "func",
       "loc": {
         "col": 5,
-        "line": 3
+        "line": 6
       },
       "name": "hex_digit_value",
       "params": [

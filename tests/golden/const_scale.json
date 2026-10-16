@@ -13,7 +13,7 @@
           "kind": "decl",
           "loc": {
             "col": 15,
-            "line": 4
+            "line": 7
           },
           "name": "factor",
           "type": {
@@ -25,7 +25,7 @@
           "kind": "decl",
           "loc": {
             "col": 9,
-            "line": 5
+            "line": 8
           },
           "name": "r",
           "type": "int"
@@ -38,7 +38,7 @@
           },
           "loc": {
             "col": 5,
-            "line": 6
+            "line": 9
           },
           "op": "=",
           "rhs": {
@@ -58,7 +58,7 @@
           "kind": "return",
           "loc": {
             "col": 5,
-            "line": 7
+            "line": 10
           },
           "value": {
             "kind": "var",
@@ -69,7 +69,7 @@
       "kind": "func",
       "loc": {
         "col": 5,
-        "line": 3
+        "line": 6
       },
       "name": "const_scale",
       "params": [

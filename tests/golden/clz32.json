@@ -7,7 +7,7 @@
           "kind": "decl",
           "loc": {
             "col": 18,
-            "line": 4
+            "line": 8
           },
           "name": "v",
           "type": "uint"
@@ -16,7 +16,7 @@
           "kind": "decl",
           "loc": {
             "col": 9,
-            "line": 5
+            "line": 9
           },
           "name": "n",
           "type": "int"
@@ -29,7 +29,7 @@
           },
           "loc": {
             "col": 5,
-            "line": 6
+            "line": 10
           },
           "op": "=",
           "rhs": {
@@ -59,14 +59,14 @@
           "kind": "if",
           "loc": {
             "col": 5,
-            "line": 7
+            "line": 11
           },
           "then": [
             {
               "kind": "return",
               "loc": {
                 "col": 9,
-                "line": 8
+                "line": 12
               },
               "value": {
                 "kind": "intlit",
@@ -85,7 +85,7 @@
           },
           "loc": {
             "col": 5,
-            "line": 10
+            "line": 14
           },
           "op": "=",
           "rhs": {
@@ -123,7 +123,7 @@
           "kind": "if",
           "loc": {
             "col": 5,
-            "line": 11
+            "line": 15
           },
           "then": [
             {
@@ -134,7 +134,7 @@
               },
               "loc": {
                 "col": 34,
-                "line": 11
+                "line": 15
               },
               "op": "=",
               "rhs": {
@@ -160,7 +160,7 @@
               },
               "loc": {
                 "col": 46,
-                "line": 11
+                "line": 15
               },
               "op": "=",
               "rhs": {
@@ -208,7 +208,7 @@
           "kind": "if",
           "loc": {
             "col": 5,
-            "line": 12
+            "line": 16
           },
           "then": [
             {
@@ -219,7 +219,7 @@
               },
               "loc": {
                 "col": 34,
-                "line": 12
+                "line": 16
               },
               "op": "=",
               "rhs": {
@@ -245,7 +245,7 @@
               },
               "loc": {
                 "col": 46,
-                "line": 12
+                "line": 16
               },
               "op": "=",
               "rhs": {
@@ -293,7 +293,7 @@
           "kind": "if",
           "loc": {
             "col": 5,
-            "line": 13
+            "line": 17
           },
           "then": [
             {
@@ -304,7 +304,7 @@
               },
               "loc": {
                 "col": 34,
-                "line": 13
+                "line": 17
               },
               "op": "=",
               "rhs": {
@@ -330,7 +330,7 @@
               },
               "loc": {
                 "col": 46,
-                "line": 13
+                "line": 17
               },
               "op": "=",
               "rhs": {
@@ -378,7 +378,7 @@
           "kind": "if",
           "loc": {
             "col": 5,
-            "line": 14
+            "line": 18
           },
           "then": [
             {
@@ -389,7 +389,7 @@
               },
               "loc": {
                 "col": 34,
-                "line": 14
+                "line": 18
               },
               "op": "=",
               "rhs": {
@@ -415,7 +415,7 @@
               },
               "loc": {
                 "col": 46,
-                "line": 14
+                "line": 18
               },
               "op": "=",
               "rhs": {
@@ -463,7 +463,7 @@
           "kind": "if",
           "loc": {
             "col": 5,
-            "line": 15
+            "line": 19
           },
           "then": [
             {
@@ -474,7 +474,7 @@
               },
               "loc": {
                 "col": 34,
-                "line": 15
+                "line": 19
               },
               "op": "=",
               "rhs": {
@@ -498,7 +498,7 @@
           "kind": "return",
           "loc": {
             "col": 5,
-            "line": 16
+            "line": 20
           },
           "value": {
             "kind": "var",
@@ -509,7 +509,7 @@
       "kind": "func",
       "loc": {
         "col": 5,
-        "line": 3
+        "line": 7
       },
       "name": "clz32",
       "params": [

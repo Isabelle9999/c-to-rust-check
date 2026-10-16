@@ -13,7 +13,7 @@
           "kind": "decl",
           "loc": {
             "col": 9,
-            "line": 4
+            "line": 9
           },
           "name": "r",
           "type": "int"
@@ -28,7 +28,7 @@
           "kind": "decl",
           "loc": {
             "col": 9,
-            "line": 5
+            "line": 10
           },
           "name": "i",
           "type": "int"
@@ -45,7 +45,7 @@
                   },
                   "loc": {
                     "col": 9,
-                    "line": 8
+                    "line": 13
                   },
                   "op": "+=",
                   "rhs": {
@@ -75,7 +75,7 @@
                   },
                   "loc": {
                     "col": 9,
-                    "line": 11
+                    "line": 16
                   },
                   "op": "+=",
                   "rhs": {
@@ -89,7 +89,7 @@
                   "kind": "break",
                   "loc": {
                     "col": 9,
-                    "line": 12
+                    "line": 17
                   }
                 }
               ],
@@ -123,7 +123,7 @@
                   },
                   "loc": {
                     "col": 9,
-                    "line": 15
+                    "line": 20
                   },
                   "op": "+=",
                   "rhs": {
@@ -151,14 +151,14 @@
                   "kind": "if",
                   "loc": {
                     "col": 9,
-                    "line": 16
+                    "line": 21
                   },
                   "then": [
                     {
                       "kind": "break",
                       "loc": {
                         "col": 13,
-                        "line": 17
+                        "line": 22
                       }
                     }
                   ]
@@ -171,7 +171,7 @@
                   },
                   "loc": {
                     "col": 9,
-                    "line": 19
+                    "line": 24
                   },
                   "op": "+=",
                   "rhs": {
@@ -201,7 +201,7 @@
                   },
                   "loc": {
                     "col": 9,
-                    "line": 22
+                    "line": 27
                   },
                   "op": "+=",
                   "rhs": {
@@ -224,7 +224,7 @@
                   },
                   "loc": {
                     "col": 9,
-                    "line": 25
+                    "line": 30
                   },
                   "op": "+=",
                   "rhs": {
@@ -244,7 +244,7 @@
                       },
                       "loc": {
                         "col": 13,
-                        "line": 27
+                        "line": 32
                       },
                       "op": "+=",
                       "rhs": {
@@ -272,14 +272,14 @@
                       "kind": "if",
                       "loc": {
                         "col": 13,
-                        "line": 28
+                        "line": 33
                       },
                       "then": [
                         {
                           "kind": "break",
                           "loc": {
                             "col": 17,
-                            "line": 29
+                            "line": 34
                           }
                         }
                       ]
@@ -302,7 +302,7 @@
                   "kind": "while",
                   "loc": {
                     "col": 9,
-                    "line": 26
+                    "line": 31
                   }
                 },
                 {
@@ -313,7 +313,7 @@
                   },
                   "loc": {
                     "col": 9,
-                    "line": 32
+                    "line": 37
                   },
                   "op": "+=",
                   "rhs": {
@@ -335,7 +335,7 @@
                   "kind": "break",
                   "loc": {
                     "col": 9,
-                    "line": 33
+                    "line": 38
                   }
                 }
               ],
@@ -358,7 +358,7 @@
                   },
                   "loc": {
                     "col": 9,
-                    "line": 35
+                    "line": 40
                   },
                   "op": "+=",
                   "rhs": {
@@ -378,7 +378,7 @@
                   "kind": "decl",
                   "loc": {
                     "col": 13,
-                    "line": 36
+                    "line": 41
                   },
                   "name": "t",
                   "type": "int"
@@ -391,7 +391,7 @@
                   },
                   "loc": {
                     "col": 9,
-                    "line": 37
+                    "line": 42
                   },
                   "op": "+=",
                   "rhs": {
@@ -419,7 +419,7 @@
                   },
                   "loc": {
                     "col": 9,
-                    "line": 40
+                    "line": 45
                   },
                   "op": "=",
                   "rhs": {
@@ -437,7 +437,7 @@
                   },
                   "loc": {
                     "col": 9,
-                    "line": 41
+                    "line": 46
                   },
                   "op": "+=",
                   "rhs": {
@@ -459,7 +459,7 @@
                   "kind": "break",
                   "loc": {
                     "col": 9,
-                    "line": 42
+                    "line": 47
                   }
                 }
               ],
@@ -478,7 +478,7 @@
                   "kind": "return",
                   "loc": {
                     "col": 9,
-                    "line": 44
+                    "line": 49
                   },
                   "value": {
                     "kind": "binop",
@@ -519,7 +519,7 @@
                           },
                           "loc": {
                             "col": 13,
-                            "line": 48
+                            "line": 53
                           },
                           "op": "+=",
                           "rhs": {
@@ -533,7 +533,7 @@
                           "kind": "break",
                           "loc": {
                             "col": 13,
-                            "line": 49
+                            "line": 54
                           }
                         }
                       ],
@@ -550,7 +550,7 @@
                   "kind": "switch",
                   "loc": {
                     "col": 9,
-                    "line": 46
+                    "line": 51
                   },
                   "scrut": {
                     "kind": "binop",
@@ -575,7 +575,7 @@
                   },
                   "loc": {
                     "col": 9,
-                    "line": 51
+                    "line": 56
                   },
                   "op": "+=",
                   "rhs": {
@@ -605,7 +605,7 @@
                   },
                   "loc": {
                     "col": 9,
-                    "line": 54
+                    "line": 59
                   },
                   "op": "+=",
                   "rhs": {
@@ -629,7 +629,7 @@
           "kind": "switch",
           "loc": {
             "col": 5,
-            "line": 6
+            "line": 11
           },
           "scrut": {
             "kind": "var",
@@ -648,7 +648,7 @@
                   },
                   "loc": {
                     "col": 9,
-                    "line": 58
+                    "line": 63
                   },
                   "op": "+=",
                   "rhs": {
@@ -662,7 +662,7 @@
                   "kind": "break",
                   "loc": {
                     "col": 9,
-                    "line": 59
+                    "line": 64
                   }
                 }
               ],
@@ -685,7 +685,7 @@
                   },
                   "loc": {
                     "col": 9,
-                    "line": 61
+                    "line": 66
                   },
                   "op": "+=",
                   "rhs": {
@@ -699,7 +699,7 @@
                   "kind": "break",
                   "loc": {
                     "col": 9,
-                    "line": 62
+                    "line": 67
                   }
                 }
               ],
@@ -722,7 +722,7 @@
                   },
                   "loc": {
                     "col": 9,
-                    "line": 64
+                    "line": 69
                   },
                   "op": "+=",
                   "rhs": {
@@ -746,7 +746,7 @@
           "kind": "switch",
           "loc": {
             "col": 5,
-            "line": 56
+            "line": 61
           },
           "scrut": {
             "kind": "binop",
@@ -767,7 +767,7 @@
           "kind": "return",
           "loc": {
             "col": 5,
-            "line": 66
+            "line": 71
           },
           "value": {
             "kind": "var",
@@ -778,7 +778,7 @@
       "kind": "func",
       "loc": {
         "col": 5,
-        "line": 3
+        "line": 8
       },
       "name": "switch_forms",
       "params": [

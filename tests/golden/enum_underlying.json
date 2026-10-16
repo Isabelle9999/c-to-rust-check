@@ -47,7 +47,7 @@
           "kind": "decl",
           "loc": {
             "col": 35,
-            "line": 4
+            "line": 6
           },
           "name": "e",
           "type": {
@@ -58,7 +58,7 @@
           "kind": "decl",
           "loc": {
             "col": 40,
-            "line": 5
+            "line": 7
           },
           "name": "s",
           "type": {
@@ -73,7 +73,7 @@
           },
           "loc": {
             "col": 5,
-            "line": 6
+            "line": 8
           },
           "op": "=",
           "rhs": {
@@ -95,7 +95,7 @@
           },
           "loc": {
             "col": 5,
-            "line": 7
+            "line": 9
           },
           "op": "=",
           "rhs": {
@@ -113,7 +113,7 @@
           "kind": "return",
           "loc": {
             "col": 5,
-            "line": 8
+            "line": 10
           },
           "value": {
             "kind": "binop",
@@ -202,7 +202,7 @@
       "kind": "func",
       "loc": {
         "col": 5,
-        "line": 3
+        "line": 5
       },
       "name": "enum_underlying",
       "params": [

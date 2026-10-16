@@ -26,7 +26,8 @@ def _strip_comments(src: str) -> str:
     def _rep(m: re.Match[str]) -> str:
         s = m.group(0)
         if s.startswith("/*"):
-            return " "
+            # blanks that keep every line and column
+            return re.sub(r"[^\n]", " ", s)
         if s.startswith("//"):
             return ""
         return s

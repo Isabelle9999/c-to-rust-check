@@ -7,7 +7,7 @@
           "kind": "decl",
           "loc": {
             "col": 18,
-            "line": 4
+            "line": 8
           },
           "name": "v",
           "type": "uint"
@@ -20,7 +20,7 @@
           },
           "loc": {
             "col": 5,
-            "line": 5
+            "line": 9
           },
           "op": "=",
           "rhs": {
@@ -40,7 +40,7 @@
           },
           "loc": {
             "col": 5,
-            "line": 6
+            "line": 10
           },
           "op": "=",
           "rhs": {
@@ -66,7 +66,7 @@
           },
           "loc": {
             "col": 5,
-            "line": 7
+            "line": 11
           },
           "op": "=",
           "rhs": {
@@ -100,7 +100,7 @@
           },
           "loc": {
             "col": 5,
-            "line": 8
+            "line": 12
           },
           "op": "=",
           "rhs": {
@@ -134,7 +134,7 @@
           },
           "loc": {
             "col": 5,
-            "line": 9
+            "line": 13
           },
           "op": "=",
           "rhs": {
@@ -168,7 +168,7 @@
           },
           "loc": {
             "col": 5,
-            "line": 10
+            "line": 14
           },
           "op": "=",
           "rhs": {
@@ -202,7 +202,7 @@
           },
           "loc": {
             "col": 5,
-            "line": 11
+            "line": 15
           },
           "op": "=",
           "rhs": {
@@ -236,7 +236,7 @@
           },
           "loc": {
             "col": 5,
-            "line": 12
+            "line": 16
           },
           "op": "=",
           "rhs": {
@@ -258,7 +258,7 @@
           "kind": "return",
           "loc": {
             "col": 5,
-            "line": 13
+            "line": 17
           },
           "value": {
             "e": {
@@ -273,7 +273,7 @@
       "kind": "func",
       "loc": {
         "col": 5,
-        "line": 3
+        "line": 7
       },
       "name": "next_pow2_32",
       "params": [

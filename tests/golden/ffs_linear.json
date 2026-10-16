@@ -7,7 +7,7 @@
           "kind": "decl",
           "loc": {
             "col": 9,
-            "line": 4
+            "line": 9
           },
           "name": "mask",
           "type": "int"
@@ -16,7 +16,7 @@
           "kind": "decl",
           "loc": {
             "col": 9,
-            "line": 5
+            "line": 10
           },
           "name": "bit",
           "type": "int"
@@ -29,7 +29,7 @@
           },
           "loc": {
             "col": 5,
-            "line": 6
+            "line": 11
           },
           "op": "=",
           "rhs": {
@@ -55,14 +55,14 @@
           "kind": "if",
           "loc": {
             "col": 5,
-            "line": 7
+            "line": 12
           },
           "then": [
             {
               "kind": "return",
               "loc": {
                 "col": 9,
-                "line": 8
+                "line": 13
               },
               "value": {
                 "kind": "intlit",
@@ -81,7 +81,7 @@
           },
           "loc": {
             "col": 5,
-            "line": 10
+            "line": 15
           },
           "op": "=",
           "rhs": {
@@ -101,7 +101,7 @@
               },
               "loc": {
                 "col": 9,
-                "line": 12
+                "line": 17
               },
               "op": "=",
               "rhs": {
@@ -127,7 +127,7 @@
               },
               "loc": {
                 "col": 9,
-                "line": 13
+                "line": 18
               },
               "op": "=",
               "rhs": {
@@ -173,14 +173,14 @@
           "kind": "while",
           "loc": {
             "col": 5,
-            "line": 11
+            "line": 16
           }
         },
         {
           "kind": "return",
           "loc": {
             "col": 5,
-            "line": 15
+            "line": 20
           },
           "value": {
             "kind": "var",
@@ -191,7 +191,7 @@
       "kind": "func",
       "loc": {
         "col": 5,
-        "line": 3
+        "line": 8
       },
       "name": "ffs_linear",
       "params": [

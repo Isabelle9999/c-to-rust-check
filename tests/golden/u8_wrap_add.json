@@ -7,7 +7,7 @@
           "kind": "decl",
           "loc": {
             "col": 19,
-            "line": 4
+            "line": 5
           },
           "name": "ua",
           "type": "uchar"
@@ -16,7 +16,7 @@
           "kind": "decl",
           "loc": {
             "col": 19,
-            "line": 5
+            "line": 6
           },
           "name": "ub",
           "type": "uchar"
@@ -25,7 +25,7 @@
           "kind": "decl",
           "loc": {
             "col": 19,
-            "line": 6
+            "line": 7
           },
           "name": "r",
           "type": "uchar"
@@ -38,7 +38,7 @@
           },
           "loc": {
             "col": 5,
-            "line": 7
+            "line": 8
           },
           "op": "=",
           "rhs": {
@@ -58,7 +58,7 @@
           },
           "loc": {
             "col": 5,
-            "line": 8
+            "line": 9
           },
           "op": "=",
           "rhs": {
@@ -78,7 +78,7 @@
           },
           "loc": {
             "col": 5,
-            "line": 9
+            "line": 10
           },
           "op": "=",
           "rhs": {
@@ -102,7 +102,7 @@
           "kind": "return",
           "loc": {
             "col": 5,
-            "line": 10
+            "line": 11
           },
           "value": {
             "e": {
@@ -117,7 +117,7 @@
       "kind": "func",
       "loc": {
         "col": 5,
-        "line": 3
+        "line": 4
       },
       "name": "u8_wrap_add",
       "params": [

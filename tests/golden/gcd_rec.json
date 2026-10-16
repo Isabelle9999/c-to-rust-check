@@ -7,7 +7,7 @@
           "kind": "decl",
           "loc": {
             "col": 9,
-            "line": 4
+            "line": 6
           },
           "name": "r",
           "type": "int"
@@ -36,7 +36,7 @@
               },
               "loc": {
                 "col": 9,
-                "line": 8
+                "line": 10
               },
               "op": "=",
               "rhs": {
@@ -66,7 +66,7 @@
           "kind": "if",
           "loc": {
             "col": 5,
-            "line": 5
+            "line": 7
           },
           "then": [
             {
@@ -77,7 +77,7 @@
               },
               "loc": {
                 "col": 9,
-                "line": 6
+                "line": 8
               },
               "op": "=",
               "rhs": {
@@ -91,7 +91,7 @@
           "kind": "return",
           "loc": {
             "col": 5,
-            "line": 10
+            "line": 12
           },
           "value": {
             "kind": "var",
@@ -102,7 +102,7 @@
       "kind": "func",
       "loc": {
         "col": 5,
-        "line": 3
+        "line": 5
       },
       "name": "gcd_rec",
       "params": [
