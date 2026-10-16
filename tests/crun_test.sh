@@ -36,6 +36,11 @@ check "y used outside its block" 'scope.c:3:3: ValidationError ValidationError.U
 check "comma's left operand type-checked" \
   'comma.c:4:7: TypeError TypeError.NotScalar (CType.ptr (CType.scalar { signed := true, rank := Rank.int_ } false) false)' "2" \
   tests/locations/comma.c f 3
+check "and_or(0): || runs bump, && skips it" "1001" "0" tests/locations/and_or.c f 0
+check "and_or(1): && runs bump, || skips it" "1112" "0" tests/locations/and_or.c f 1
+check "and_or(2): no bump runs"              "1111" "0" tests/locations/and_or.c f 2
+check "and_or(3) traps below the comment" "and_or.c:12:15: TRAP Trap.divByZero" "5" \
+  tests/locations/and_or.c f 3
 
 printf '\nResults: %d passed, %d failed\n' "$pass" "$fail"
 [[ $fail -eq 0 ]]

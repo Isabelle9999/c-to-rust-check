@@ -47,7 +47,9 @@ form before validation: it lifts calls that appear inside a larger expression
 already occupy a full statement position in place, except a call whose
 result is stored in an array element, through `*e`, or in a memory object
 (§5.2), which also goes through a temporary.  It also lifts compound
-assignments, `incdec`, `ternary`, and `comma` to explicit statement sequences,
+assignments, `incdec`, `ternary`, and `comma` to explicit statement sequences
+(the statements of `&&`'s or `||`'s right operand run inside an `ite` on the
+left operand, C11 6.5.13p4, 6.5.14p4),
 rewrites `for_`, `dowhile`, and `switch` to `whl`/`ite`/`brk` chains, and
 keeps a `block` that declares a memory object (§5.2) and splices any other
 block's statements into the enclosing list (sound because every
