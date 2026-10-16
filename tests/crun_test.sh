@@ -33,6 +33,9 @@ check "div_zero(0) traps" "div_zero.c:3:5: TRAP Trap.divByZero" "5" \
   tests/locations/div_zero.c f 0
 check "y used outside its block" 'scope.c:3:3: ValidationError ValidationError.UnboundVar "y" "f"' "3" \
   tests/locations/scope.c f 3
+check "comma's left operand type-checked" \
+  'comma.c:4:7: TypeError TypeError.NotScalar (CType.ptr (CType.scalar { signed := true, rank := Rank.int_ } false) false)' "2" \
+  tests/locations/comma.c f 3
 
 printf '\nResults: %d passed, %d failed\n' "$pass" "$fail"
 [[ $fail -eq 0 ]]
