@@ -41,14 +41,16 @@ memory object.
 whole (6.3.2.1p1); a condition must be a scalar (6.8.4.1p1, 6.8.5p2).
 
 **Results.** `crun` prints a struct result as `{x = 1, a = {2, 3}}` and a
-union as its first member, the one an initializer sets (6.7.9p17).
+union as its first member, the one an initializer sets (6.7.9p17); the
+oracle harness prints the same way, so the differential gate compares
+struct results.
 
 ## Grounds
 
 C11 6.2.3, 6.2.6.1p6, 6.3.2.1p1, 6.5.2.3, 6.5.16.1p1, 6.7.2.1, 6.7.9p17,
 6.8.4.1p1; the x86-64 System V ABI 3.1.2. Thirteen accept/reject oracle
-cases agree with gcc and clang; two corpus programs (struct_layout,
-linked_nodes) agree with gcc, clang and the sanitizer
+cases agree with gcc and clang; three corpus programs (struct_layout,
+linked_nodes, struct_by_value) agree with gcc, clang and the sanitizer
 builds on all their inputs.
 
 ## Consequences

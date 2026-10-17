@@ -14,7 +14,7 @@ This methodology follows established differential-testing practice for C impleme
 python3 oracle/gen_harness.py <prog.c> [<out-dir>]
 ```
 
-Reads the one-line header comment in `prog.c` to determine the target function name and parameter shapes, cross-checks against `frontend/c_to_json.py` output, then writes a compilable C harness to stdout.
+Reads the one-line header comment in `prog.c` to determine the target function name and parameter shapes, cross-checks against `frontend/c_to_json.py` output, then writes a compilable C harness to stdout. The function returns `int`, printed in decimal, or a struct, printed as `crun` prints one: `{x = 1, a = {2, 3}}`, members in order, a union as its first member (`docs/semantics.md` §5.3).
 
 The harness `#include`s `prog.c` by a path relative to `<out-dir>` (defaults to the current directory).  The harness reads input from stdin, calls the target function, and prints `%d\n` to stdout.
 

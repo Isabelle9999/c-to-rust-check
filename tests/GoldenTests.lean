@@ -2701,9 +2701,11 @@ private def runConsistencyTest : IO Unit := do
     let entry ← match vp.prog.functions.head? with
       | some f => pure f
       | none   => throw (IO.userError s!"consistency {name}: no functions")
+    -- a struct result is checked as a whole: the run returns that struct
     let retIntTy ← match entry.ret with
-      | .scalar it _ => pure it
-      | other        => throw (IO.userError s!"consistency {name}: non-scalar return {repr other}")
+      | .scalar it _     => pure (some it)
+      | .struct _ _ _ _  => pure none
+      | other            => throw (IO.userError s!"consistency {name}: non-scalar return {repr other}")
     let baseline ← IO.FS.readFile s!"bench/baseline/{name}.txt"
     for line in baseline.splitOn "\n" do
       let line := line.trimAscii.toString
@@ -2717,8 +2719,13 @@ private def runConsistencyTest : IO Unit := do
       | some args =>
         match runProgram vp entry.name args 100000 with
         | .error _ => pure ()
+        | .ok (.done (.some (.agg tyRun _))) =>
+          if tyRun != entry.ret then
+            throw (IO.userError
+              s!"consistency {name}: return type mismatch: run={repr tyRun} declared={repr entry.ret} input={inputStr}")
+          cnt := cnt + 1
         | .ok (.done (.some (.int tyRun _))) =>
-          if tyRun != retIntTy then
+          if some tyRun != retIntTy then
             throw (IO.userError
               s!"consistency {name}: return type mismatch: run={repr tyRun} declared={repr retIntTy} input={inputStr}")
           cnt := cnt + 1

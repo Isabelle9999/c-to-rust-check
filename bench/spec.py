@@ -279,4 +279,8 @@ PROGRAMS = [
         "linked_nodes",
         [{"kind": "scalar", "lo": -1000, "hi": 1000}],
     ),
+    (
+        "struct_by_value",
+        [{"kind": "scalar", "lo": -1000, "hi": 1000}],
+    ),
 ]

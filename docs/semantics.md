@@ -678,11 +678,14 @@ later or to its own; its own type must be complete.
   scalar (6.8.4.1p1, 6.8.5p2, `NotScalar`).
 - **Results.**  `crun` prints a struct result as `{x = 1, a = {2, 3}}`,
   members in order; a union as its first member, the one an initializer
-  sets (6.7.9p17); a member never written as `INDET`.
+  sets (6.7.9p17); a member never written as `INDET`.  The oracle harness
+  prints a struct result the same way, so the differential gate compares
+  them.
 
 **Not yet supported**: definitions inside a function, bitfields, flexible
 array members and anonymous members (rejected by the front end),
-initializers `{ ... }`.
+initializers `{ ... }`, a struct result holding a pointer in the oracle
+harness.
 
 ---
 
