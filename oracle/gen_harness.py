@@ -23,7 +23,7 @@ from typing import Any, NoReturn
 
 
 _HEADER_RE = re.compile(r"/\*\s*\w+\s*\|\s*\w+\s*\|\s*(.+?)\s*\*/")
-_SIG_RE = re.compile(r"(int|struct\s+\w+)\s+(\w+)\s*\((.+)\)\s*$")
+_SIG_RE = re.compile(r"(int|(?:struct|union)\s+\w+)\s+(\w+)\s*\((.+)\)\s*$")
 _PARAM_RE = re.compile(r"int\s+(\w+)\s*(\[\])?\s*$")
 
 

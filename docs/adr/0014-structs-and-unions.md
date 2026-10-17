@@ -60,7 +60,8 @@ constructor, matched where every constructor is; no step rule changes.
 Reading a never-written struct whose address is never taken (6.3.2.1p2)
 does not trap: every struct is an object (deviation table). Not yet:
 definitions in a block, bitfields, flexible array members, anonymous
-members and initializer lists.
+members, initializer lists, `?:` on structs and pointers to a tag never
+defined.
 
 ## Alternatives considered
 

@@ -684,8 +684,9 @@ later or to its own; its own type must be complete.
 
 **Not yet supported**: definitions inside a function, bitfields, flexible
 array members and anonymous members (rejected by the front end),
-initializers `{ ... }`, a struct result holding a pointer in the oracle
-harness.
+initializers `{ ... }`, `c ? s : t` on structs, a pointer to a tag never
+defined; in the oracle harness, a struct result holding a pointer or an
+array whose length is not a literal.
 
 ---
 
