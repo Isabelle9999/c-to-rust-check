@@ -141,14 +141,39 @@ def locToString (file : String) (l : Loc) : String :=
   let colStr  := match l.col with | .none => "" | .some c => s!":{c}"
   s!"{fileStr}:{l.line}{colStr}"
 
+-- the structured view of a struct or union value: its members decoded
+-- from its bytes, in declaration order, as {x = 1, a = {2, 3}}; a union
+-- shows its first member, the one an initializer would set (C11 6.7.9p17);
+-- a member never written is INDET, a pointer PTR and its address
+partial def viewValue (structs : List CStructDef) (ty : CType) (cells : List Memval) : String :=
+  let list (xs : List String) := "{" ++ ", ".intercalate xs ++ "}"
+  match ty with
+  | .struct tag _ _ _ =>
+      match structs.find? (·.name == tag) with
+      | some d =>
+          let ms := (layoutOf d).1
+          let ms := if d.isUnion then ms.take 1 else ms
+          list (ms.map (fun (n, t, off) =>
+            n ++ " = " ++ viewValue structs t ((cells.drop off).take (typeSize t))))
+      | none => "INDET"
+  | .array e len =>
+      list ((List.range len).map (fun i =>
+        viewValue structs e ((cells.drop (i * typeSize e)).take (typeSize e))))
+  | _ =>
+      match decode (chunkOfType ty) cells with
+      | .ok (.int _ v) => toString v
+      | .ok (.ptr p)   => s!"PTR {p.addr}"
+      | _              => "INDET"
+
 -- canonical result renderer matching oracle printf("%d\n", _result)
 -- traps and out-of-fuel include location when available (GNU format: file:line:col: ...)
-def renderResult (file : String) (r : RunResult) : String :=
+def renderResult (file : String) (r : RunResult) (structs : List CStructDef := []) : String :=
   match r with
   | .done (.some (.int _ v)) => toString v
   | .done (.some (.ptr _ p)) => s!"PTR {p.addr}"
   -- unreachable: returning an indeterminate value traps (D5)
   | .done (.some (.indet _)) => "INDET"
+  | .done (.some (.agg ty cells)) => viewValue structs ty cells
   | .done .none               => "DONE_VOID"
   | .trapped t loc            =>
     let locPfx := match loc with | .none => "" | .some l => locToString file l ++ ": "
@@ -184,6 +209,15 @@ private def typeCheckExpr (ctx : TyCtx) (enumConsts : List String) (enumTypes : 
   | .ok _    => .ok ()
   | .error t => .error (curLoc, t)
 
+-- a condition: a scalar, compared with 0 (C11 6.8.4.1p1, 6.8.5p2)
+private def typeCheckCond (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef)
+    (curLoc : Option Loc) (e : CExpr) : Except (Option Loc × TypeError) Unit :=
+  match typeOf ctx enumConsts enumTypes e with
+  | .ok ty   => match checkTruthy enumTypes ty with
+    | .ok _    => .ok ()
+    | .error t => .error (curLoc, t)
+  | .error t => .error (curLoc, t)
+
 -- wrap a pure Types.lean result with the current location
 private def wrapTE {α : Type} (curLoc : Option Loc) : Except TypeError α → Except (Option Loc × TypeError) α
   | .ok a    => .ok a
@@ -206,22 +240,24 @@ private def typeCheckStmt (ctx : TyCtx) (enumConsts : List String) (enumTypes : 
       match typeOf ctx enumConsts enumTypes l, typeOf ctx enumConsts enumTypes r with
       | .error t, _ => .error (curLoc, t)
       | _, .error t => .error (curLoc, t)
-      | .ok lTy, .ok rTy => wrapTE curLoc (checkAssignStmt enumTypes op l lTy r rTy)
+      | .ok lTy, .ok rTy =>
+          wrapTE curLoc (checkAssignStmt enumTypes op l lTy r rTy) *>
+          if constMember ctx.structs lTy then .error (curLoc, .AssignToConst l) else .ok ()
   | .ite e thn els  =>
-      typeCheckExpr ctx enumConsts enumTypes curLoc e *>
+      typeCheckCond ctx enumConsts enumTypes curLoc e *>
       thn.attach.forM (fun ⟨s, _⟩ => typeCheckStmt ctx enumConsts enumTypes retTy curLoc s) *>
       (match els with
        | .none    => .ok ()
        | .some ls => ls.attach.forM (fun ⟨s, _⟩ => typeCheckStmt ctx enumConsts enumTypes retTy curLoc s))
   | .whl e body     =>
-      typeCheckExpr ctx enumConsts enumTypes curLoc e *>
+      typeCheckCond ctx enumConsts enumTypes curLoc e *>
       body.attach.forM (fun ⟨s, _⟩ => typeCheckStmt ctx enumConsts enumTypes retTy curLoc s)
   | .dowhile e body =>
-      typeCheckExpr ctx enumConsts enumTypes curLoc e *>
+      typeCheckCond ctx enumConsts enumTypes curLoc e *>
       body.attach.forM (fun ⟨s, _⟩ => typeCheckStmt ctx enumConsts enumTypes retTy curLoc s)
   | .for_ ini cond step body =>
       (match ini with | .none => .ok () | .some s => typeCheckStmt ctx enumConsts enumTypes retTy curLoc s) *>
-      cond.elim (.ok ()) (typeCheckExpr ctx enumConsts enumTypes curLoc) *>
+      cond.elim (.ok ()) (typeCheckCond ctx enumConsts enumTypes curLoc) *>
       (match step with | .none => .ok () | .some s => typeCheckStmt ctx enumConsts enumTypes retTy curLoc s) *>
       body.attach.forM (fun ⟨s, _⟩ => typeCheckStmt ctx enumConsts enumTypes retTy curLoc s)
   | .switch e cases =>
@@ -255,7 +291,8 @@ private def typeCheckProg (prog : CProgram) (enumConsts : List String) (enumType
     | none   => .error (loc, .NotConstant e)
   prog.functions.forM fun f =>
     let scope := f.params.map (fun p => (p.name, p.ty)) ++ f.body.flatMap declaredTypes
-    let ctx : TyCtx := { vars := scope, funcs := prog.functions.map (fun g => (g.name, g)) }
+    let ctx : TyCtx := { vars := scope, funcs := prog.functions.map (fun g => (g.name, g)),
+                         structs := prog.structs }
     f.body.forM (typeCheckStmt ctx enumConsts enumTypes f.ret f.loc)
 
 -- one stage of the pipeline below failed; each variant carries exactly what

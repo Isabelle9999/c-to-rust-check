@@ -17,10 +17,13 @@ private def renderIntType : IntType → String
 
 -- a declaration of d at type ty (C11 6.7.6): an array's length follows the
 -- declarator and a pointer's star precedes it, in parentheses when the
--- pointer points to an array; renderType is the abstract form, d empty
+-- pointer points to an array; renderType is the abstract form, d empty; a
+-- struct or union goes by the typedef name render gives its tag, so the
+-- type alone need not say which of the two it is
 private def renderDecl : CType → String → String
   | .scalar it c, d => (if c then "const " else "") ++ renderIntType it ++ (if d.isEmpty then "" else " " ++ d)
   | .enum n c, d    => (if c then "const " else "") ++ "enum " ++ n ++ (if d.isEmpty then "" else " " ++ d)
+  | .struct n _ _ c, d => (if c then "const " else "") ++ "__s_" ++ n ++ (if d.isEmpty then "" else " " ++ d)
   | .array e len, d => renderDecl e (d ++ "[" ++ toString len ++ "]")
   | .ptr p c, d     =>
       let d := "*" ++ (if c then " const" ++ (if d.isEmpty then "" else " " ++ d) else d)
@@ -55,6 +58,8 @@ private def renderExpr : CExpr → String
   | .addrOf e        => "(&" ++ renderExpr e ++ ")"
   | .deref e         => "(*" ++ renderExpr e ++ ")"
   | .sizeofExpr e    => "(sizeof " ++ renderExpr e ++ ")"
+  | .member e f a    => "(" ++ renderExpr e ++ (if a then "->" else ".") ++ f ++ ")"
+  | .field p f _ _   => "(&" ++ renderExpr p ++ "->" ++ f ++ ")"
 termination_by e => sizeOf e
 decreasing_by
   all_goals first
@@ -168,11 +173,19 @@ private def renderEnumDef (e : CEnumDef) : String :=
     "  " ++ nm ++ " = " ++ toString v ++ (if i + 1 < n then "," else "") ++ "\n")
   "enum " ++ e.name ++ " {\n" ++ String.join rows ++ "};\n"
 
+-- each tag's typedef first, so a member may point to a struct defined later;
+-- then the definitions in order
+private def renderStructDefs (ds : List CStructDef) : String :=
+  let kw (d : CStructDef) := if d.isUnion then "union " else "struct "
+  String.join (ds.map (fun d => "typedef " ++ kw d ++ d.name ++ " __s_" ++ d.name ++ ";\n")) ++
+  String.join (ds.map (fun d => kw d ++ d.name ++ " {\n" ++
+    String.join (d.fields.map (fun (n, t) => "  " ++ renderDecl t n ++ ";\n")) ++ "};\n"))
+
 -- Render a CProgram to compilable C.
--- Enum definitions are emitted first, then static assertions, then functions
--- in their original order.
+-- Enum definitions are emitted first, then structs and unions, then static
+-- assertions, then functions in their original order.
 def render (prog : CProgram) : String :=
-  let enumPart := String.join (prog.enums.map renderEnumDef)
+  let enumPart := String.join (prog.enums.map renderEnumDef) ++ renderStructDefs prog.structs
   let assertPart := String.join (prog.asserts.map (fun (e, _) =>
     "_Static_assert(" ++ renderExpr e ++ ", \"\");\n"))
   let funcPart := String.join (prog.functions.map renderFuncDef)

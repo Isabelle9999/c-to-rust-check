@@ -331,7 +331,7 @@ private def buildPairTest
       if op == "<<" && a < 0 then continue
       let env : Env := { scalars := Std.HashMap.ofList [("a", .some (mkVal tyA a)), ("b", .some (mkVal tyB b))] }
       match evalExpr Mem.empty env (.binop op (.var "a") (.var "b")) with
-      | .error _ | .ok (.ptr _ _) | .ok (.indet _) => trapCnt := trapCnt + 1
+      | .error _ | .ok (.ptr _ _) | .ok (.indet _) | .ok (.agg _ _) => trapCnt := trapCnt + 1
       | .ok (.int ty n) =>
           let fmt  := fmtFor ty
           let rty  := if op == "<<" || op == ">>" then sct else ct
@@ -676,7 +676,7 @@ private def runArithDiffTest : IO Unit := do
       | .ok v =>
           let vs := match v with
             | .int _ n => toString n
-            | .ptr _ _ | .indet _ => "ptr"
+            | .ptr _ _ | .indet _ | .agg _ _ => "ptr"
           expList := expList ++ [vs]
           let al := i32ToLit a
           let bl := i32ToLit b
@@ -736,7 +736,7 @@ private def runDiffI32I64 : IO Unit := do
               if ty == (⟨true, .long_⟩ : IntType) then ("%lld", toString n)
               else if ty == (⟨false, .int_⟩ : IntType) then ("%u", toString n)
               else ("%d", toString n)
-            | .ptr _ _ | .indet _ => ("%d", "ptr")
+            | .ptr _ _ | .indet _ | .agg _ _ => ("%d", "ptr")
           expList := expList ++ [vs]
           -- shifts (C11 6.5.7p3): a is int32 already (rank ≥ int), so
           -- promotion is a no-op and the result stays int32, regardless of
@@ -795,7 +795,7 @@ private def runDiffI32U32 : IO Unit := do
               if ty == (⟨false, .int_⟩ : IntType) then ("%u", toString n)
               else if ty == (⟨true, .long_⟩ : IntType) then ("%lld", toString n)
               else ("%d", toString n)
-            | .ptr _ _ | .indet _ => ("%d", "ptr")
+            | .ptr _ _ | .indet _ | .agg _ _ => ("%d", "ptr")
           expList := expList ++ [vs]
           -- shifts (C11 6.5.7p3): a is int32 already (rank ≥ int); the
           -- result stays signed int32, unlike every op above, which converts
@@ -849,7 +849,7 @@ private def runDiffI8 : IO Unit := do
       | .ok v =>
           let vs := match v with
             | .int _ n => toString n
-            | .ptr _ _ | .indet _ => "ptr"
+            | .ptr _ _ | .indet _ | .agg _ _ => "ptr"
           expList8 := expList8 ++ [vs]
           let expr := match op with
             | "+"  => "(a + b)"
@@ -891,7 +891,7 @@ private def runDiffI8 : IO Unit := do
       | .ok v =>
           let vs := match v with
             | .int _ n => toString n
-            | .ptr _ _ | .indet _ => "ptr"
+            | .ptr _ _ | .indet _ | .agg _ _ => "ptr"
           expListB := expListB ++ [vs]
           let expr := match op with
             | "+"  => "(int32_t)((uint32_t)(int32_t)(int8_t)a + (uint32_t)b)"
@@ -935,7 +935,7 @@ private def runDiffIntChar : IO Unit := do
       match evalExpr Mem.empty env (.binop op (.var "a") (.var "b")) with
       | .error _ => trapCnt := trapCnt + 1
       | .ok v =>
-          let vs := match v with | .int _ n => toString n | .ptr _ _ | .indet _ => "ptr"
+          let vs := match v with | .int _ n => toString n | .ptr _ _ | .indet _ | .agg _ _ => "ptr"
           expList := expList ++ [vs]
           let expr := match op with
             | "+"  => "(int32_t)((uint32_t)a + (uint32_t)(int32_t)(int8_t)b)"
@@ -981,7 +981,7 @@ private def runDiffUintUint : IO Unit := do
             | .int ty n =>
               if ty == (⟨false, .int_⟩ : IntType) then ("%u", toString n)
               else ("%d", toString n)
-            | .ptr _ _ | .indet _ => ("%d", "ptr")
+            | .ptr _ _ | .indet _ | .agg _ _ => ("%d", "ptr")
           expList := expList ++ [vs]
           let expr := match op with
             | "+"  => "(a + b)"
@@ -1031,7 +1031,7 @@ private def runDiffUintInt : IO Unit := do
             | .int ty n =>
               if ty == (⟨false, .int_⟩ : IntType) then ("%u", toString n)
               else ("%d", toString n)
-            | .ptr _ _ | .indet _ => ("%d", "ptr")
+            | .ptr _ _ | .indet _ | .agg _ _ => ("%d", "ptr")
           expList := expList ++ [vs]
           let expr := match op with
             | "+"  => "(a + (uint32_t)b)"
@@ -2169,7 +2169,7 @@ where
     | .comma a b    => findIntlitExpr a |>.orElse (fun () => findIntlitExpr b)
     | .index b i    => findIntlitExpr b |>.orElse (fun () => findIntlitExpr i)
     | .call _ args  => args.findSome? findIntlitExpr
-    | .addrOf e | .deref e | .sizeofExpr e => findIntlitExpr e
+    | .addrOf e | .deref e | .sizeofExpr e | .member e _ _ | .field e _ _ _ => findIntlitExpr e
     | .incdec _ _ _ | .var _ | .enumConst _ => none
   findIntlitStmt : CStmt → Option (Int × LitRadix × String)
     | .decl _ _ (.some e)   => findIntlitExpr e
@@ -2215,24 +2215,24 @@ where
     | .codeLoc _ s        => findCastStmt s
     | _                   => none
 
--- schema_version gate: v6 and missing-version docs must be rejected with a
+-- schema_version gate: v7 and missing-version docs must be rejected with a
 -- clear error naming found and expected versions, before any field is read
 private def runSchemaVersionTest : IO Unit := do
-  -- schema_version 6: error must name both versions, not mention "radix"
-  let sv6doc := "{\"schema_version\": 6, \"file\": \"t.c\", \"functions\": []}"
-  let j ← ofExcept (Lean.Json.parse sv6doc)
+  -- schema_version 7: error must name both versions, not mention "radix"
+  let sv7doc := "{\"schema_version\": 7, \"file\": \"t.c\", \"functions\": []}"
+  let j ← ofExcept (Lean.Json.parse sv7doc)
   match (Lean.fromJson? j : Except String CProgram) with
-  | .ok _  => throw (IO.userError "schema_version gate: v6 doc unexpectedly accepted")
+  | .ok _  => throw (IO.userError "schema_version gate: v7 doc unexpectedly accepted")
   | .error msg =>
     if !msg.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: error has wrong prefix: {msg}")
-    if (msg.splitOn "6").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name found version 6: {msg}")
     if (msg.splitOn "7").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name expected version 7: {msg}")
+      throw (IO.userError s!"schema_version gate: error does not name found version 7: {msg}")
+    if (msg.splitOn "8").length < 2 then
+      throw (IO.userError s!"schema_version gate: error does not name expected version 8: {msg}")
     if (msg.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: error mentions 'radix' (too late): {msg}")
-    IO.println s!"schema_version gate (v6 rejected): {msg}"
+    IO.println s!"schema_version gate (v7 rejected): {msg}"
   -- missing schema_version: also rejected before field parsing
   let nodoc := "{\"file\": \"t.c\", \"functions\": []}"
   let j2 ← ofExcept (Lean.Json.parse nodoc)
@@ -2241,8 +2241,8 @@ private def runSchemaVersionTest : IO Unit := do
   | .error msg2 =>
     if !msg2.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: missing-version error has wrong prefix: {msg2}")
-    if (msg2.splitOn "7").length < 2 then
-      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 7: {msg2}")
+    if (msg2.splitOn "8").length < 2 then
+      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 8: {msg2}")
     if (msg2.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: missing-version error mentions 'radix': {msg2}")
     IO.println s!"schema_version gate (missing rejected): {msg2}"
@@ -2649,7 +2649,7 @@ private def runLitDiffTest : IO Unit := do
               .cast (.scalar ⟨true, .longLong_⟩ false)
                     (.binop ">>" (.intlit v r suf) (.intlit 33 .dec ""))
             match evalExpr Mem.empty emp shiftExpr with
-            | .error _ | .ok (.ptr _ _) | .ok (.indet _) => skipCnt := skipCnt + 1
+            | .error _ | .ok (.ptr _ _) | .ok (.indet _) | .ok (.agg _ _) => skipCnt := skipCnt + 1
             | .ok (.int _ n) =>
               let cLineII :=
                 "  { long long _sr = (long long)((" ++ cLit ++ ") >> 33); printf(\"%lld\\n\", _sr); }"
@@ -2659,7 +2659,7 @@ private def runLitDiffTest : IO Unit := do
           let castExpr : CExpr :=
             .cast (.scalar ⟨true, .longLong_⟩ false) (.intlit v r suf)
           match evalExpr Mem.empty emp castExpr with
-          | .error _ | .ok (.ptr _ _) | .ok (.indet _) => skipCnt := skipCnt + 1
+          | .error _ | .ok (.ptr _ _) | .ok (.indet _) | .ok (.agg _ _) => skipCnt := skipCnt + 1
           | .ok (.int _ n) =>
             let cLineIII := "  printf(\"%lld\\n\", (long long)(" ++ cLit ++ "));"
             cLines := cLines ++ [cLineIII]
@@ -2999,7 +2999,21 @@ private def oracleCases : List (Bool × String) := [
   (false, "int f(int x){ const int c = 1; return (int)sizeof(c = 2) + x; }"),
   (false, "int f(int x){ return (int)sizeof(enum U) + x; }"),
   (false, "enum E { A = sizeof(enum E) }; int f(int x){ return A + x; }"),
-  (false, "int f(int x){ return (int)sizeof(char[0x4000000000000000][2]) + x; }")]
+  (false, "int f(int x){ return (int)sizeof(char[0x4000000000000000][2]) + x; }"),
+  -- structs and unions (C11 6.5.2.3, 6.5.16.1p1, 6.3.2.1p1, 6.8.4.1p1)
+  (true,  "struct p { int x; long y; }; struct p mk(int k){ struct p r; r.x = k; r.y = k; return r; } int f(int k){ struct p a = mk(k); struct p *q = &a; q->y += a.x; return (int)q->y; }"),
+  (true,  "union u { int i; unsigned char b[4]; }; int f(int k){ union u v; v.i = k; return v.b[0]; }"),
+  (true,  "struct n { int v; struct n *next; }; int f(int k){ struct n a; struct n b; a.v = k; a.next = &b; b.v = 1; b.next = 0; return a.next->v + (a.next->next == 0); }"),
+  (true,  "struct p { int x; }; int g(const struct p *q){ return q->x; } int f(int k){ struct p b; b.x = k; return g(&b); }"),
+  (false, "struct cp { const int id; int v; }; int f(int k){ struct cp x; struct cp y; y.v = k; x = y; return x.v; }"),
+  (false, "struct cp { const int id; int v; }; int f(int k){ struct cp x; x.id = k; return x.id; }"),
+  (false, "struct p { int x; }; int f(int k){ struct p a; a.x = k; return a.z; }"),
+  (false, "int f(int k){ int a = k; return a.x; }"),
+  (false, "struct p { int x; }; struct q { int x; }; int f(int k){ struct p a; struct q b; a.x = k; b = a; return b.x; }"),
+  (false, "struct p { int x; }; int f(int k){ struct p a; a.x = k; struct p *q = &a; return q.x; }"),
+  (false, "struct p { int x; }; int f(int k){ struct p a; a.x = k; return a->x; }"),
+  (false, "struct p { int x; }; int f(int k){ const struct p a; struct p b; b.x = k; a = b; return a.x; }"),
+  (false, "struct p { int x; }; int f(int k){ struct p a; a.x = k; if (a) return 1; return 0; }")]
 
 -- our own verdict: frontend-reject or any pipeline error means reject
 private def pipelineAccepts (src : String) (path : String) : IO Bool := do

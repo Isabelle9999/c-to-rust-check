@@ -1,11 +1,28 @@
 import CSemantics.Eval
 
 -- Static type context; objs: the elaborator's memory objects (address-taken
--- names, ADR 0002 D3), unused by typeOf
+-- names, ADR 0002 D3), unused by typeOf; structs: the program's struct and
+-- union definitions
 structure TyCtx where
-  vars  : List (String × CType)
-  funcs : List (String × CFunc)
-  objs  : List String := []
+  vars    : List (String × CType)
+  funcs   : List (String × CFunc)
+  objs    : List String := []
+  structs : List CStructDef := []
+
+-- round n up to a multiple of a (a ≥ 1)
+private def alignUp (n a : Nat) : Nat := (n + a - 1) / a * a
+
+-- the members' byte offsets, then the size and alignment (ABI 3.1.2, C11
+-- 6.7.2.1p15-17): a struct places each member at the next offset its
+-- alignment allows, a union every member at 0; both are as aligned as their
+-- most aligned member and padded at the end to a multiple of it
+def layoutOf (d : CStructDef) : List (String × CType × Nat) × Nat × Nat :=
+  let align := d.fields.foldl (fun a (_, ty) => max a (typeAlign ty)) 1
+  let (offs, endOff) := d.fields.foldl (fun (acc, off) (n, ty) =>
+      if d.isUnion then (acc ++ [(n, ty, 0)], max off (typeSize ty))
+      else let o := alignUp off (typeAlign ty); (acc ++ [(n, ty, o)], o + typeSize ty))
+    ([], 0)
+  (offs, alignUp endOff align, align)
 
 -- declared (name, type) pairs anywhere in a statement; flow-insensitive, no
 -- ordering check. Seeds a function's TyCtx.vars (Elab.lean's elaborator,
@@ -69,6 +86,9 @@ inductive TypeError where
   | NotConstant     (e : CExpr)
   -- C11 6.7.10p2: a _Static_assert whose constant expression is 0
   | StaticAssert    (e : CExpr)
+  -- C11 6.5.2.3p1, p2: . on a struct or union without that member, or on
+  -- something else; -> likewise through a pointer
+  | NoMember        (ty : CType) (field : String)
   deriving Repr
 
 -- Usual arithmetic conversions (C11 6.3.1.8): promote both, then the common
@@ -92,6 +112,7 @@ def resolveIntType (enumTypes : List CEnumDef) (ty : CType) :
   | .scalar it _  => .ok it
   | .array _ _    => .error (.NotScalar ty)
   | .ptr _ _      => .error (.NotScalar ty)
+  | .struct _ _ _ _ => .error (.NotScalar ty)
   | .enum n _     =>
     match enumTypes.find? (fun e => e.name == n) with
     | .some def_ => .ok (enumIntType def_.members)
@@ -193,10 +214,11 @@ def isNullPtrConst (enums : List CEnumDef) (e : CExpr) : Bool :=
 -- a type's own top-level const (the scalar's, or the pointer's own; an
 -- array's qualifiers are its elements', C11 6.7.3p9)
 def topConst : CType → Bool
-  | .scalar _ c => c
-  | .enum _ c   => c
-  | .ptr _ c    => c
-  | .array e _  => topConst e
+  | .scalar _ c       => c
+  | .enum _ c         => c
+  | .ptr _ c          => c
+  | .array e _        => topConst e
+  | .struct _ _ _ c   => c
 
 -- drop only a type's own top-level const; nested consts (a pointer's pointee)
 -- are untouched, since 6.5.16.1p1 pointer compatibility compares pointees
@@ -205,7 +227,16 @@ def stripTopConst : CType → CType
   | .scalar it _ => .scalar it false
   | .enum n _    => .enum n false
   | .ptr p _     => .ptr p false
+  | .struct t s a _ => .struct t s a false
   | other        => other
+
+-- a member of a const struct or union is const too (C11 6.5.2.3p3)
+def addConst : CType → CType
+  | .scalar it _     => .scalar it true
+  | .enum n _        => .enum n true
+  | .ptr p _         => .ptr p true
+  | .array e n       => .array (addConst e) n
+  | .struct t s a _  => .struct t s a true
 
 -- C11 6.3.2.1p3: an array used as a value is a pointer to its first element
 def decay : CType → CType
@@ -235,6 +266,10 @@ def checkAssignable (enumTypes : List CEnumDef) (d : CType) (sExpr : CExpr) (sTy
     Except TypeError Unit :=
   match d, decay sTy with
   | .array _ _, _ => .error (.NotScalar d)
+  -- C11 6.5.16.1p1 second bullet: the same struct or union type
+  | .struct _ _ _ _, _ =>
+    if stripTopConst d == stripTopConst sTy then .ok () else .error (.NotAssignable d sTy)
+  | _, .struct _ _ _ _ => .error (.NotAssignable d sTy)
   | .ptr dPointee _, _ =>
     if isNullPtrConst enumTypes sExpr then .ok ()
     else match decay sTy with
@@ -255,6 +290,23 @@ def checkAssignable (enumTypes : List CEnumDef) (d : CType) (sExpr : CExpr) (sTy
 -- "through a pointer to const" when tgt is a deref)
 def checkModifiable (ty : CType) (tgt : CExpr) : Except TypeError Unit :=
   if topConst ty then .error (.AssignToConst tgt) else .ok ()
+
+-- C11 6.3.2.1p1: a struct or union with a const member, at any depth (an
+-- array's elements included), is not a modifiable lvalue; fuel: one level
+-- per definition, since a member's own struct is defined before it
+def constMember (structs : List CStructDef) (ty : CType) : Bool :=
+  go structs.length ty
+where
+  go : Nat → CType → Bool
+  | 0, _ => false
+  | k + 1, ty =>
+    match ty with
+    | .array e _ => go k e
+    | .struct tag _ _ _ =>
+      match structs.find? (·.name == tag) with
+      | some d => d.fields.any (fun (_, t) => topConst t || go k t)
+      | none   => false
+    | _ => false
 
 -- C11 6.5.3.3p1 (!), 6.5.13p2 (&&), 6.5.14p2 (||), condition of if/while/
 -- for/do/?: — a pointer operand is accepted alongside arithmetic ones
@@ -324,7 +376,7 @@ def checkSwitchLabels (enumTypes : List CEnumDef) (ty : CType) (cases : List CCa
 def checkAssignStmt (enumTypes : List CEnumDef) (op : String)
     (lhs : CExpr) (lTy : CType) (rhs : CExpr) (rTy : CType) : Except TypeError Unit := do
   (match lhs with
-   | .var _ | .index _ _ | .deref _ => .ok ()
+   | .var _ | .index _ _ | .deref _ | .member _ _ _ => .ok ()
    | e => .error (.NotLvalue e))
   (if op == "=" then checkAssignable enumTypes lTy rhs rTy
    -- C11 6.5.16.2p1: p += n and p -= n move a pointer
@@ -377,7 +429,7 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
           if compatible enumTypes (stripTopConst destPointee) (stripTopConst srcPointee) then .ok ty
           else .error (.BadCast ty)
         | _ => .error (.BadCast ty)
-    | .array _ _ => .error (.BadCast ty)
+    | .array _ _ | .struct _ _ _ _ => .error (.BadCast ty)
     | .scalar _ _ | .enum _ _ =>
       match srcTy with
       | .ptr _ _ =>
@@ -466,6 +518,7 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
     typeOf ctx enumConsts enumTypes lhs >>= fun lTy =>
     typeOf ctx enumConsts enumTypes rhs >>= fun rTy =>
     checkAssignStmt enumTypes op lhs lTy rhs rTy *>
+    (if constMember ctx.structs lTy then .error (.AssignToConst lhs) else .ok ()) *>
     .ok lTy
   | .call name args =>
     match ctx.funcs.find? (fun p => p.1 == name) with
@@ -484,8 +537,8 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
     -- result is a pointer to the operand's own type, qualifiers kept (an
     -- array's address points to the whole array, 6.5.3.2p3)
     (match e with
-     | .var _ | .index _ _ | .deref _ => .ok ()
-     | _                              => .error (.NotLvalue e)) *>
+     | .var _ | .index _ _ | .deref _ | .member _ _ _ => .ok ()
+     | _                                              => .error (.NotLvalue e)) *>
     typeOf ctx enumConsts enumTypes e >>= fun ty =>
     .ok (.ptr ty false)
   | .deref e =>
@@ -497,6 +550,21 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
   -- C11 6.5.3.4p1, p2, p5: e is typed, not evaluated, and not decayed; the
   -- result is a size_t, unsigned long on x86-64
   | .sizeofExpr e => typeOf ctx enumConsts enumTypes e *> .ok (.scalar ⟨false, .long_⟩ false)
+  -- C11 6.5.2.3p3, p4: the member's type, const if the struct or union is
+  | .member e f arrow =>
+    typeOf ctx enumConsts enumTypes e >>= fun ty =>
+    (if arrow then
+       match decay ty with
+       | .ptr p _ => .ok p
+       | _        => .error (.NotPointer ty)
+     else .ok ty) >>= fun sty =>
+    match sty with
+    | .struct tag _ _ c =>
+      match (ctx.structs.find? (·.name == tag)).bind (fun d => d.fields.lookup f) with
+      | some fty => .ok (if c then addConst fty else fty)
+      | none     => .error (.NoMember sty f)
+    | _ => .error (.NoMember sty f)
+  | .field _ _ _ ty => .ok (.ptr ty false)
 termination_by e => sizeOf e
 decreasing_by
   all_goals first

@@ -1,10 +1,20 @@
 # VERSIONS
-JSON AST schema: 7
-Semantics version: 4
+JSON AST schema: 8
+Semantics version: 5
 
-The Lean importer accepts only schema_version 7.  Documents with a missing or
+The Lean importer accepts only schema_version 8.  Documents with a missing or
 different schema_version are rejected before any other field is read, with an error
 naming the found and expected versions.
+
+Schema v7 → v8: a struct or union type is `{"struct": tag, "const"?: true}`;
+a top-level `"structs"` array holds each definition, in order, as
+`{"name": tag, "union"?: true, "fields": [{"name": n, "type": T}]}`;
+`e.f` and `e->f` are `{"kind": "member", "e": E, "field": f, "arrow"?:
+true}`.
+
+Semantics version 4 → 5: struct and union values; the conversions at
+assignment, initialization, argument and return (made explicit in the
+memory-model work); conditions must be scalars.
 
 Schema v6 → v7: `sizeof e` is `{"kind": "sizeof", "e": E}`, `sizeof(T)` is
 `{"kind": "sizeof", "type": T}` and `_Alignof(T)` is `{"kind": "alignof",

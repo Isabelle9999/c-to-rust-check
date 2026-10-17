@@ -50,8 +50,7 @@ private def parseValue (ty : CType) (tok : String) : Option Value := do
   match ty with
   | .scalar it _ => some (mkVal it i)
   | .array _ _   => none
-  | .enum _ _    => none
-  | .ptr _ _     => none
+  | _            => none
 
 -- parse whitespace-already-split tokens into Args walking the parameter
 -- list: a pointer-to-integer param takes an array, <L> then L element
@@ -137,7 +136,7 @@ def main (args : List String) : IO Unit := do
   | .ok c0 =>
     let (n, r) := runCounted c0 fuel
     if steps then IO.eprintln s!"STEPS {n}"
-    IO.println (renderResult prog.file r)
+    IO.println (renderResult prog.file r vp.prog.structs)
     match r with
     | .done _      => IO.Process.exit 0
     | .trapped _ _ => IO.Process.exit 5

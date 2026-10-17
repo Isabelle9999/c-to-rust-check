@@ -38,6 +38,8 @@ check "comma's left operand type-checked" \
   tests/locations/comma.c f 3
 check "and_or(0): || runs bump, && skips it" "1001" "0" tests/locations/and_or.c f 0
 check "and_or(1): && runs bump, || skips it" "1112" "0" tests/locations/and_or.c f 1
+check "member past the end of an array traps" "member_oob.c:6:9: TRAP Trap.oobDeref" "5" \
+  tests/locations/member_oob.c f 1
 check "and_or(2): no bump runs"              "1111" "0" tests/locations/and_or.c f 2
 check "and_or(3) traps below the comment" "and_or.c:12:15: TRAP Trap.divByZero" "5" \
   tests/locations/and_or.c f 3

@@ -82,6 +82,8 @@ def coreNFExpr : CExpr → Bool
   | .addrOf _      => false
   | .deref e       => coreNFExpr e
   | .sizeofExpr _  => false
+  | .member _ _ _  => false
+  | .field p _ _ _ => coreNFExpr p
 termination_by e => sizeOf e
 
 -- true iff e is a call whose every argument is a core expression
@@ -236,6 +238,8 @@ private def checkExpr (funs : Std.HashMap String CFunc)
   | .addrOf e => checkExpr funs scope constVars fn curLoc enumConsts enumTypes e
   | .deref e  => checkExpr funs scope constVars fn curLoc enumConsts enumTypes e
   | .sizeofExpr e => checkExpr funs scope constVars fn curLoc enumConsts enumTypes e
+  | .member e _ _ => checkExpr funs scope constVars fn curLoc enumConsts enumTypes e
+  | .field p _ _ _ => checkExpr funs scope constVars fn curLoc enumConsts enumTypes p
 termination_by e => sizeOf e
 
 -- curLoc: updated on entry to each codeLoc node
@@ -358,6 +362,9 @@ private def checkConvExpr (ctx : TyCtx) (enumConsts : List String) (enumTypes : 
   | .error _  => .error ⟨curLoc, .ConversionCheckFailed fn site⟩
   | .ok got   =>
     match want, decay got with
+    | .struct _ _ _ _, _ | _, .struct _ _ _ _ =>
+      if stripTopConst want == stripTopConst got then .ok ()
+      else .error ⟨curLoc, .ConversionMismatch fn site want got⟩
     | .ptr wp _, .ptr gp _ =>
       if wp == gp then .ok () else .error ⟨curLoc, .ConversionMismatch fn site want got⟩
     | .ptr _ _, _ | _, .ptr _ _ =>

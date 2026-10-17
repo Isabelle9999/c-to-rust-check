@@ -271,4 +271,12 @@ PROGRAMS = [
         "sizeof_counts",
         [{"kind": "scalar", "lo": -1000, "hi": 1000}],
     ),
+    (
+        "struct_layout",
+        [{"kind": "scalar", "lo": -1000, "hi": 1000}],
+    ),
+    (
+        "linked_nodes",
+        [{"kind": "scalar", "lo": -1000, "hi": 1000}],
+    ),
 ]

@@ -7,12 +7,14 @@ def toInt : Value → Int
   | .int _ v => v
   | .ptr _ p => p.addr
   | .indet _ => 0
+  | .agg _ _ => 0
 
 -- zero test used for logical ops and short-circuit; a pointer is zero when null
 def isZero : Value → Bool
   | .int _ v => v == 0
   | .ptr _ p => p.addr == 0
   | .indet _ => false
+  | .agg _ _ => false
 
 -- C11 6.3.1.1 integer promotions: ranks below int → promote to signed int
 private def promote : Value → Value
@@ -125,7 +127,7 @@ private def evalUnop (op : String) (v : Value) : Except Trap Value :=
   | "-" => match v with
              | .int ty a => return mkVal ty (-a)
              | .indet ty => return .indet ty
-             | .ptr _ _  => throw (.notCore "ptr-op")
+             | _         => throw (.notCore "ptr-op")
   | "!" => match v with
              | .indet _ => return .indet (.scalar ⟨true, .int_⟩ false)
              | v        => return mkVal ⟨true, .int_⟩ (if isZero v then 1 else 0)
@@ -135,34 +137,37 @@ private def evalUnop (op : String) (v : Value) : Except Trap Value :=
                let ua := (a % m).toNat
                return mkVal ty (Int.ofNat (m.toNat - 1 - ua))
              | .indet ty => return .indet ty
-             | .ptr _ _  => throw (.notCore "ptr-op")
+             | _         => throw (.notCore "ptr-op")
   | _   => throw (.notCore op)
 
--- extract IntType from a CType; none for array, enum, or ptr (not directly scalar)
+-- extract IntType from a CType; none for array, enum, ptr, or struct (not
+-- directly scalar)
 private def ctypeToIntType : CType → Option IntType
   | .scalar it _ => some it
-  | .array _ _   => none
-  | .enum _ _    => none
-  | .ptr _ _     => none
+  | _            => none
 
 -- the chunk a load or store of an object of type ty moves; an enum is
 -- resolved first, and an array is never loaded whole, so its chunk is its
--- element's
+-- element's; a struct moves as bytes (loadVal, storeVal), never as a chunk
 def chunkOfType : CType → Chunk
-  | .scalar it _ => .int it
-  | .ptr _ _     => .ptr
-  | .enum _ _    => .int ⟨true, .int_⟩
-  | .array e _   => chunkOfType e
+  | .scalar it _     => .int it
+  | .ptr _ _         => .ptr
+  | .enum _ _        => .int ⟨true, .int_⟩
+  | .array e _       => chunkOfType e
+  | .struct _ _ _ _  => .int ⟨false, .char_⟩
 
 -- size and alignment in bytes (ABI 3.1.2): a scalar's alignment is its
--- size, and an array has its element's alignment and len times its size
+-- size, an array has its element's alignment and len times its size, and a
+-- struct or union carries its own
 def typeSize : CType → Nat
-  | .array e len => len * typeSize e
-  | ty           => (chunkOfType ty).size
+  | .array e len        => len * typeSize e
+  | .struct _ size _ _  => size
+  | ty                  => (chunkOfType ty).size
 
 def typeAlign : CType → Nat
-  | .array e _ => typeAlign e
-  | ty         => (chunkOfType ty).size
+  | .array e _          => typeAlign e
+  | .struct _ _ align _ => align
+  | ty                  => (chunkOfType ty).size
 
 def memTrap : MemError → Trap
   | .null        => .nullDeref
@@ -186,8 +191,9 @@ def elemPtr (name : String) (p : Ptr) (e : CType) (len : Nat) (iv : Value) (past
   if k < 0 || k > len || (k == len && !past) then throw (.indexOOB name k len)
   return ⟨p.addr + k.toNat * typeSize e, p.prov⟩
 
--- *p for a pointer p to an array designates the whole array, which must lie
--- in p's live block (C11 6.5.3.2p4, 6.5.6p8, D8)
+-- *p for a pointer p to an array, or a member of the struct or union p
+-- points to, needs the whole object in p's live block (C11 6.5.3.2p4,
+-- 6.5.6p8, D8)
 def arrayAt (mem : Mem) (ty : CType) (p : Ptr) : Except Trap Unit := do
   let _ ← (loadBytes mem p (typeSize ty)).mapError memTrap
 
@@ -212,8 +218,11 @@ private def ptrTy? : Value → Option CType
   | .indet (.ptr ty c) => some (.ptr ty c)
   | _                  => none
 
--- a load at type ty; never-written bytes give an indeterminate value (D5)
+-- a load at type ty; never-written bytes give an indeterminate value (D5);
+-- a struct or union is its bytes, as they are (6.2.6.1p6)
 def loadVal (mem : Mem) (ty : CType) (p : Ptr) : Except Trap Value := do
+  if let .struct _ size _ _ := ty then
+    return .agg ty (← (loadBytes mem p size).mapError memTrap)
   match ← (load mem (chunkOfType ty) p).mapError memTrap, ty with
   | .int it v, _      => return .int it v
   | .ptr q, .ptr pt _ => return .ptr pt q
@@ -339,8 +348,8 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
           match v with
           | .ptr _ p => return .ptr pt p
           | .int _ 0 => return .ptr pt ⟨0, none⟩
-          | .int _ _ => throw (.notCore "cast-ptr")
           | .indet _ => return .indet ty
+          | _        => throw (.notCore "cast-ptr")
       | _ =>
         match ctypeToIntType ty with
         | .none    => throw (.notCore "cast-array")
@@ -358,6 +367,16 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
   -- unreachable after resolveEnumsProg; present for exhaustiveness
   | .enumConst _   => throw (.notCore "enumConst")
   | .sizeofExpr _  => throw (.notCore "sizeof")
+  | .member _ _ _  => throw (.notCore "member")
+  -- a member's address (C11 6.5.2.3p3, p4): the whole struct or union p
+  -- points to lies in p's live block (D8), and the member sits off bytes in
+  | .field p _ off ty => do
+      match ← evalExpr mem env p with
+      | .ptr sty q => do
+          arrayAt mem sty q
+          return .ptr ty ⟨q.addr + off, q.prov⟩
+      | .indet _ => throw .indetUse
+      | _        => throw (.notCore "field")
   | .addrOf (.index b i) => do
       let (p, e, len, n) ← evalArr mem env b
       return .ptr e (← elemPtr n p e len (← evalExpr mem env i) true)
@@ -373,9 +392,9 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
       -- an array is its first element's address (C11 6.3.2.1p3)
       | .ptr (.array e2 len) p => do arrayAt mem (.array e2 len) p; return .ptr e2 p
       | .ptr ty p => loadVal mem ty p
-      | .int _ _  => throw (.notCore "deref")
       -- D5: the address of a load
       | .indet _  => throw .indetUse
+      | _         => throw (.notCore "deref")
 termination_by e => sizeOf e
 
 end

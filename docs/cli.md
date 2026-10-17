@@ -48,7 +48,7 @@ Run-phase outcomes, matching `CSemantics/Run.lean`'s `RunResult` and
 
 | Outcome | stdout | exit code |
 |---|---|---|
-| `.done v` | the decimal value (or `DONE_VOID`, or `PTR <address>` for a pointer) | **0** |
+| `.done v` | the decimal value (or `DONE_VOID`, or `PTR <address>` for a pointer, or `{x = 1, y = 2}` for a struct, `docs/semantics.md` §5.3) | **0** |
 | `.trapped t loc` | `[file:line:col: ]TRAP <constructor>` | **5** |
 | `.outOfFuel loc` | `[file:line:col: ]OUTOFFUEL` | **6** |
 | `.outOfMemory loc` | `[file:line:col: ]OUTOFMEMORY` | **8** — the allocator ran out of addresses (`docs/semantics.md` §5.2) |
