@@ -369,15 +369,20 @@ def checkSwitchLabels (enumTypes : List CEnumDef) (ty : CType) (cases : List CCa
     let dflts := cases.filter (fun c => match c with | .mk .dflt _ => true | _ => false)
     if dflts.length > 1 then .error .DuplicateDefault else .ok ()
 
+-- C11 6.5.1p2, 6.5.2.1p1, 6.5.3.2p4, 6.5.2.3p3-4: a variable, an element, a
+-- *e and an e->f are lvalues; e.f is one only when e is (mk().x is not)
+def isLvalue : CExpr → Bool
+  | .var _ | .index _ _ | .deref _ => true
+  | .member e _ arrow => arrow || isLvalue e
+  | _ => false
+
 -- shared assignment check, for both expression-position (CExpr.assign) and
 -- statement-position (CStmt.assign) assignment, given each side's already-
 -- computed type: C11 6.5.16.1 ("=") / 6.5.16.2p1 (compound, checked as its
 -- binary operator would be) plus the modifiable-lvalue rule (6.5.16p2)
 def checkAssignStmt (enumTypes : List CEnumDef) (op : String)
     (lhs : CExpr) (lTy : CType) (rhs : CExpr) (rTy : CType) : Except TypeError Unit := do
-  (match lhs with
-   | .var _ | .index _ _ | .deref _ | .member _ _ _ => .ok ()
-   | e => .error (.NotLvalue e))
+  (if isLvalue lhs then .ok () else .error (.NotLvalue lhs))
   (if op == "=" then checkAssignable enumTypes lTy rhs rTy
    -- C11 6.5.16.2p1: p += n and p -= n move a pointer
    else match lTy with
@@ -508,6 +513,8 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
   -- C11 6.5.17p2: the left operand is evaluated, so it is checked too
   | .comma a b => typeOf ctx enumConsts enumTypes a *> decay <$> typeOf ctx enumConsts enumTypes b
   | .incdec _ _ tgt =>
+    -- C11 6.5.2.4p1, 6.5.3.1p1: the operand is a modifiable lvalue
+    (if isLvalue tgt then .ok () else .error (.NotLvalue tgt)) *>
     typeOf ctx enumConsts enumTypes tgt >>= fun ty =>
     checkModifiable ty tgt *>
     match ty with
@@ -536,9 +543,7 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
     -- C11 6.5.3.2p1: operand is a variable, an element a[i] or a *e; the
     -- result is a pointer to the operand's own type, qualifiers kept (an
     -- array's address points to the whole array, 6.5.3.2p3)
-    (match e with
-     | .var _ | .index _ _ | .deref _ | .member _ _ _ => .ok ()
-     | _                                              => .error (.NotLvalue e)) *>
+    (if isLvalue e then .ok () else .error (.NotLvalue e)) *>
     typeOf ctx enumConsts enumTypes e >>= fun ty =>
     .ok (.ptr ty false)
   | .deref e =>
