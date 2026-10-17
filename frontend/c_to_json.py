@@ -279,7 +279,11 @@ class Exporter:
         after the definitions its members need; return its tag. Defined at
         file scope only, each tag once."""
         is_union = isinstance(node, c_ast.Union)
-        tag = node.name or f"__anon_s{len(self._structs)}"
+        # an anonymous tag is fixed before the members are read, so a nested
+        # anonymous struct gets its own
+        tag = node.name or self._anon_tags.setdefault(
+            id(node), f"__anon_s{len(self._anon_tags)}"
+        )
         if node.decls is None:
             return tag
         for d in node.decls:
@@ -326,6 +330,7 @@ class Exporter:
         self._enums = {}
         self._enum_consts = set()
         self._structs = {}
+        self._anon_tags: dict[int, str] = {}
         self._asserts = []
         src = open(path).read()
         # reject preprocessor directives before stripping comments
