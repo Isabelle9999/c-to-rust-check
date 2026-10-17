@@ -38,12 +38,13 @@ private def evalCallArgs (mem : Mem) (env : Env) (params : List Param) (args : L
     | .ok v    => .ok (sc.insert p.name (.some v)))
   (∅ : Std.HashMap String (Option Value))
 
+-- a struct or union value is stored as its bytes
 def storeVal (mem : Mem) (p : Ptr) (v : Value) : Except Trap Mem :=
-  let s : Scalar := match v with
-    | .int ty n => .int ty n
-    | .ptr _ q  => .ptr q
-    | .indet ty => .indet (chunkOfType ty)
-  (store mem p s).mapError memTrap
+  match v with
+  | .int ty n  => (store mem p (.int ty n)).mapError memTrap
+  | .ptr _ q   => (store mem p (.ptr q)).mapError memTrap
+  | .indet ty  => (store mem p (.indet (chunkOfType ty))).mapError memTrap
+  | .agg _ bs  => (storeBytes mem p bs).mapError memTrap
 
 -- *pe = e: the pointer, then the value (C11 6.5.16p3 leaves the order open)
 def storeAt (mem : Mem) (env : Env) (pe e : CExpr) : Except Trap Mem := do
@@ -51,9 +52,9 @@ def storeAt (mem : Mem) (env : Env) (pe e : CExpr) : Except Trap Mem := do
   let v ← evalExpr mem env e
   match pv with
   | .ptr _ p => storeVal mem p v
-  | .int _ _ => throw (.notCore "deref")
   -- D5: the address of a store
   | .indet _ => throw .indetUse
+  | _        => throw (.notCore "deref")
 
 -- b[i] = e: the element's address (D8: i below b's length), then the value
 def storeIndex (mem : Mem) (env : Env) (b i e : CExpr) : Except Trap Mem := do
@@ -169,7 +170,7 @@ def step? (c : Config) : Option Next :=
             -- noncall = true for all; unreachable since noncall e = false iff e = .call
             | .intlit _ _ _ | .var _ | .binop _ _ _ | .unop _ _ | .index _ _
             | .assign _ _ _ | .incdec _ _ _ | .ternary _ _ _ | .comma _ _ | .cast _ _ | .enumConst _
-            | .addrOf _ | .deref _ | .sizeofExpr _ => none
+            | .addrOf _ | .deref _ | .sizeofExpr _ | .member _ _ _ | .field _ _ _ _ => none
       | .assign op (.var x) e =>
           if op == "=" && noncall e then
             if !c.env.scalars.contains x then
@@ -204,7 +205,7 @@ def step? (c : Config) : Option Next :=
               -- noncall = true for all; unreachable since noncall e = false iff e = .call
               | .intlit _ _ _ | .var _ | .binop _ _ _ | .unop _ _ | .index _ _
               | .assign _ _ _ | .incdec _ _ _ | .ternary _ _ _ | .comma _ _ | .cast _ _ | .enumConst _
-              | .addrOf _ | .deref _ | .sizeofExpr _ => none
+              | .addrOf _ | .deref _ | .sizeofExpr _ | .member _ _ _ | .field _ _ _ _ => none
           else none
       | .assign op (.index b i) e =>
           if op == "=" then
@@ -244,7 +245,7 @@ def step? (c : Config) : Option Next :=
             -- noncall = true for all; unreachable since noncall e = false iff e = .call
             | .intlit _ _ _ | .var _ | .binop _ _ _ | .unop _ _ | .index _ _
             | .assign _ _ _ | .incdec _ _ _ | .ternary _ _ _ | .comma _ _ | .cast _ _ | .enumConst _
-            | .addrOf _ | .deref _ | .sizeofExpr _ => none
+            | .addrOf _ | .deref _ | .sizeofExpr _ | .member _ _ _ | .field _ _ _ _ => none
       | .ite cond thn els =>
           match evalCond c.mem c.env cond with
           | .error t => some (.halt (.trapped t))
@@ -653,7 +654,7 @@ theorem step?_sound : ∀ c n, step? c = some n → Step c n := by
                   exact Step.callDeclArgTrap hcont hfunc hargs
                 · rename_i sc hargs; cases Option.some.inj h
                   exact Step.callDecl hcont hfunc hargs
-          | intlit _ _ _ | var _ | binop _ _ _ | unop _ _ | index _ _ | assign _ _ _ | incdec _ _ _ | ternary _ _ _ | comma _ _ | cast _ _ | enumConst _ | addrOf _ | deref _ | sizeofExpr _ =>
+          | intlit _ _ _ | var _ | binop _ _ _ | unop _ _ | index _ _ | assign _ _ _ | incdec _ _ _ | ternary _ _ _ | comma _ _ | cast _ _ | enumConst _ | addrOf _ | deref _ | sizeofExpr _ | member _ _ _ | field _ _ _ _ =>
               simp [step?, hcont, noncall] at h
               split at h
               · rename_i t heval; cases Option.some.inj h
@@ -681,7 +682,7 @@ theorem step?_sound : ∀ c n, step? c = some n → Step c n := by
                       · rename_i sc hargs; cases Option.some.inj h
                         exact Step.callAssign hcont hx hfunc hargs
               · simp [step?, hcont, noncall, hop] at h
-          | intlit _ _ _ | var _ | binop _ _ _ | unop _ _ | index _ _ | assign _ _ _ | incdec _ _ _ | ternary _ _ _ | comma _ _ | cast _ _ | enumConst _ | addrOf _ | deref _ | sizeofExpr _ =>
+          | intlit _ _ _ | var _ | binop _ _ _ | unop _ _ | index _ _ | assign _ _ _ | incdec _ _ _ | ternary _ _ _ | comma _ _ | cast _ _ | enumConst _ | addrOf _ | deref _ | sizeofExpr _ | member _ _ _ | field _ _ _ _ =>
               by_cases hop : op = "="
               · subst hop
                 cases hx : c.env.scalars.contains x with
@@ -724,7 +725,8 @@ theorem step?_sound : ∀ c n, step? c = some n → Step c n := by
       | .assign _ (.intlit _ _ _) _ | .assign _ (.binop _ _ _) _ | .assign _ (.unop _ _) _
       | .assign _ (.call _ _) _ | .assign _ (.assign _ _ _) _ | .assign _ (.incdec _ _ _) _
       | .assign _ (.ternary _ _ _) _ | .assign _ (.comma _ _) _ | .assign _ (.cast _ _) _
-      | .assign _ (.enumConst _) _ | .assign _ (.addrOf _) _ | .assign _ (.sizeofExpr _) _ =>
+      | .assign _ (.enumConst _) _ | .assign _ (.addrOf _) _ | .assign _ (.sizeofExpr _) _
+      | .assign _ (.member _ _ _) _ | .assign _ (.field _ _ _ _) _ =>
           simp only [step?, hcont] at h; simp at h
       | .exprstmt e =>
           cases e with
@@ -738,7 +740,7 @@ theorem step?_sound : ∀ c n, step? c = some n → Step c n := by
                   exact Step.callExprstmtArgTrap hcont hfunc hargs
                 · rename_i sc hargs; cases Option.some.inj h
                   exact Step.callExprstmt hcont hfunc hargs
-          | intlit _ _ _ | var _ | binop _ _ _ | unop _ _ | index _ _ | assign _ _ _ | incdec _ _ _ | ternary _ _ _ | comma _ _ | cast _ _ | enumConst _ | addrOf _ | deref _ | sizeofExpr _ =>
+          | intlit _ _ _ | var _ | binop _ _ _ | unop _ _ | index _ _ | assign _ _ _ | incdec _ _ _ | ternary _ _ _ | comma _ _ | cast _ _ | enumConst _ | addrOf _ | deref _ | sizeofExpr _ | member _ _ _ | field _ _ _ _ =>
               simp [step?, hcont, noncall] at h
               split at h
               · rename_i t heval; cases Option.some.inj h

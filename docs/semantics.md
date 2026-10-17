@@ -407,6 +407,7 @@ not portable; the Lean column states what this semantics does.
 | Dereference of a null pointer | Undefined behavior | `.trapped .nullDeref` |
 | Dereference of a pointer to an object whose lifetime ended | Undefined behavior | `.trapped .deadDeref` |
 | Store to a `const` object through a pointer that casts `const` away | Undefined behavior | `.trapped .constWrite`; except an object declared directly in a `switch` case's statements, which the switch lowering hoists without `const`: the store happens |
+| Read of a never-written struct or union whose address is never taken, copied whole (6.3.2.1p2) | Undefined behavior | Copied, bytes and all; no trap: every struct and union is a memory object, and a struct value is never a trap representation (6.2.6.1p6); a member read from the copy is still an indeterminate value (§5.3) |
 | Expression evaluation order | Unspecified | Fixed left-to-right (elaborator makes all side-effecting subexpressions explicit before evaluation) |
 | Right-shift of negative signed integer | Implementation-defined | Arithmetic (sign-extending) shift on every signed type, since `x86_64.arithRShift = true` |
 | Enum's integer type | Implementation-defined | `unsigned int` when no enumerator is negative, else `int` |
@@ -635,11 +636,57 @@ pointer always finds its dead block.
 - **Out of memory.** An allocation past the largest address, or of an
   object over 16 MiB, ends the run with `.outOfMemory` (§4).
 
-**Not yet supported**: array initializers; `sizeof e` of an expression
+**Not yet supported**: array and struct initializers (`{ ... }`); `sizeof e` of an expression
 in a constant expression (`NotConstant` in a case label or assertion,
 rejected when read in an enumerator, and `RejectVLA` from the front end
 in an array length; `sizeof` of a type is supported everywhere);
 integer–pointer casts and general pointer-to-pointer casts (D9); `void *`.
+
+## 5.3 Structs and unions
+
+ADR `0014-structs-and-unions.md`.  A struct or union type is
+`CType.struct tag size align isConst`: named by its tag, the one tag
+namespace of C11 6.2.3, and carrying its size and alignment, fixed when the
+document is read, so `typeSize` and `typeAlign` need no table.  Its members
+are in `CProgram.structs`, in definition order.  `layoutOf` gives each
+member's offset (the x86-64 System V ABI 3.1.2, C11 6.7.2.1p15-17): a struct
+places each member at the next offset its alignment allows, a union every
+member at 0; both are as aligned as their most aligned member and padded at
+the end to a multiple of that.  A member may point to a struct defined
+later or to its own; its own type must be complete.
+
+- **Member access** (6.5.2.3).  `e.f` and `e->f` are the surface
+  `CExpr.member`; the type checker gives the member's type, `const` when
+  the struct or union is (`NoMember` for a missing member, `NotPointer`
+  for `->` on a non-pointer).  The elaborator turns each into
+  `*(member address)`, the core `CExpr.field p f off ty`: the address `off`
+  bytes into the struct or union `p` points to, which must lie whole in
+  `p`'s live block (`nullDeref`, `deadDeref`, `oobDeref` otherwise).  A
+  member is then read, written, incremented and subscripted by the rules
+  for `*p`, so no step rule is new.  A member of a struct value with no
+  object, such as a call's result, is read after storing the value in one.
+- **Objects and values.**  Every struct and union variable and parameter is
+  a memory object (D3).  A struct or union value is `Value.agg ty bytes`:
+  its object's bytes, padding and never-written bytes included.  Loading
+  one copies its bytes and storing one writes them, so assignment,
+  initialization, arguments and returned values copy whole structs
+  (6.5.16.1p1, 6.2.6.1p6), and reading a union member another member wrote
+  reads those bytes as its own type (6.5.2.3p3).
+- **Static rules.**  Assignment needs the same struct or union type on
+  both sides; a struct or union with a `const` member, at any depth, is not
+  assignable whole (6.3.2.1p1, `AssignToConst`); a condition must be a
+  scalar (6.8.4.1p1, 6.8.5p2, `NotScalar`).
+- **Results.**  `crun` prints a struct result as `{x = 1, a = {2, 3}}`,
+  members in order; a union as its first member, the one an initializer
+  sets (6.7.9p17); a member never written as `INDET`.  The oracle harness
+  prints a struct result the same way, so the differential gate compares
+  them.
+
+**Not yet supported**: definitions inside a function, bitfields, flexible
+array members and anonymous members (rejected by the front end),
+initializers `{ ... }`, `c ? s : t` on structs, a pointer to a tag never
+defined; in the oracle harness, a struct result holding a pointer or an
+array whose length is not a literal.
 
 ---
 

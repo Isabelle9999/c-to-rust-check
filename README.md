@@ -36,4 +36,6 @@ comparison and subtraction within an array, loads and stores through them,
 pointer parameters and returns) over a byte-level memory with block
 lifetimes, where arrays, multidimensional ones included, live as objects
 and a value read from uninitialized memory is carried until it is used.
-Structs and unions are next.
+Structs and unions: member access, layout by the x86-64 System V ABI,
+whole-struct copies, passing and returning by value, and a union's members
+sharing bytes.

@@ -17,8 +17,7 @@ private def parseValue (ty : CType) (tok : String) : Option Value := do
   match ty with
   | .scalar it _ => some (mkVal it i)
   | .array _ _   => none
-  | .enum _ _    => none
-  | .ptr _ _     => none
+  | _            => none
 
 -- parse whitespace-separated tokens into Args walking the parameter list.
 -- a pointer-to-integer param takes an array: <L> then L element tokens; the
@@ -91,4 +90,4 @@ def main (args : List String) : IO Unit := do
     | some args =>
       match runProgram vp fn args fuel with
       | .error e => IO.println s!"INITERROR {repr e}"
-      | .ok r    => IO.println (renderResult prog.file r)
+      | .ok r    => IO.println (renderResult prog.file r vp.prog.structs)

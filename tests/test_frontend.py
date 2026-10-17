@@ -32,8 +32,8 @@ _REJECTIONS = [
     ("goto", "RejectGoto"),
     ("preprocessor", "RejectPreprocessor"),
     ("float", "RejectFloat"),
-    ("union", "RejectUnion"),
-    ("struct", "RejectStruct"),
+    ("flexible", "RejectUnsupported(flexible array member)"),
+    ("struct", "RejectUnsupported(struct or union defined in a block)"),
     ("pointer", "RejectPointer"),
     ("vla", "RejectVLA"),
     ("bitfield", "RejectBitfield"),
@@ -106,12 +106,12 @@ def test_reject(name: str, error: str) -> None:
 
 
 def test_golden_schema_version() -> None:
-    """Every golden JSON must carry schema_version: 7."""
+    """Every golden JSON must carry schema_version: 8."""
     for name in _PROGRAMS:
         golden = os.path.join(_GOLDENS, f"{name}.json")
         with open(golden) as f:
             data = json.load(f)
-        assert data.get("schema_version") == 7, f"{name}.json missing schema_version: 7"
+        assert data.get("schema_version") == 8, f"{name}.json missing schema_version: 8"
 
 
 def test_reject_goto_full_message() -> None:

@@ -207,6 +207,7 @@ class Exporter:
         self._restrict_count: int = 0
         self._enums: dict[str, list] = {}  # tag → [{name, value?}, ...]
         self._enum_consts: set[str] = set()  # enumerator names
+        self._structs: dict[str, dict] = {}  # tag → definition, in order
         self._asserts: list[dict[str, object]] = []  # _Static_assert conditions
         self._scopes: list[dict[str, str]] = []  # source name → emitted name
         self._used: set[str] = set()  # emitted declaration names, this function
@@ -273,6 +274,41 @@ class Exporter:
         self._enums[tag] = members
         return tag
 
+    def _register_struct(self, node: Any, coord: object) -> str:
+        """Process a struct or union; record its definition, if it has one,
+        after the definitions its members need; return its tag. Defined at
+        file scope only, each tag once."""
+        is_union = isinstance(node, c_ast.Union)
+        # an anonymous tag is fixed before the members are read, so a nested
+        # anonymous struct gets its own
+        tag = node.name or self._anon_tags.setdefault(
+            id(node), f"__anon_s{len(self._anon_tags)}"
+        )
+        if node.decls is None:
+            return tag
+        for d in node.decls:
+            dcoord = getattr(d, "coord", coord)
+            if d.bitsize is not None:
+                self._reject(dcoord, "RejectBitfield")
+            if isinstance(d.type, c_ast.ArrayDecl) and d.type.dim is None:
+                self._reject(dcoord, "RejectUnsupported(flexible array member)")
+            if not d.name:
+                self._reject(dcoord, "RejectUnsupported(anonymous member)")
+        if self._scopes:
+            self._reject(coord, "RejectUnsupported(struct or union defined in a block)")
+        if tag in self._structs:
+            self._reject(
+                coord, f"RejectUnsupported(struct or union {tag} defined twice)"
+            )
+        fields = [
+            {"name": d.name, "type": self._local_type(d.type)} for d in node.decls
+        ]
+        result: dict = {"fields": fields, "name": tag}  # type: ignore[type-arg]
+        if is_union:
+            result["union"] = True
+        self._structs[tag] = result
+        return tag
+
     def _static_assert(self, node: c_ast.StaticAssert) -> None:
         """Record a _Static_assert (C11 6.7.10); the type checker checks its
         condition, wherever in the file it appears."""
@@ -293,6 +329,8 @@ class Exporter:
         self._restrict_count = 0
         self._enums = {}
         self._enum_consts = set()
+        self._structs = {}
+        self._anon_tags: dict[int, str] = {}
         self._asserts = []
         src = open(path).read()
         # reject preprocessor directives before stripping comments
@@ -326,6 +364,14 @@ class Exporter:
                 else:
                     coord = getattr(node, "coord", None)
                     self._reject(coord, f"RejectUnsupported({type(node).__name__})")
+            elif (
+                isinstance(node, c_ast.Decl)
+                and isinstance(node.type, (c_ast.Struct, c_ast.Union))
+                and not node.name
+                and node.type.decls is not None
+            ):
+                # bare struct or union definition at file scope
+                self._register_struct(node.type, getattr(node, "coord", None))
             elif isinstance(node, c_ast.Decl) and isinstance(node.type, c_ast.Enum):
                 # bare enum definition at file scope: enum E { A, B };
                 # current pycparser gives Decl.type = Enum directly (no TypeDecl wrapper)
@@ -345,12 +391,14 @@ class Exporter:
         result: dict = {
             "file": os.path.basename(path),
             "functions": funcs,
-            "schema_version": 7,
+            "schema_version": 8,
         }
         if self._enums:
             result["enums"] = [
                 {"members": v, "name": k} for k, v in self._enums.items()
             ]
+        if self._structs:
+            result["structs"] = list(self._structs.values())
         if self._asserts:
             result["asserts"] = self._asserts
         return result
@@ -447,13 +495,11 @@ class Exporter:
             if typedef_name is not None:
                 return {"enum": tag, "typedef": typedef_name}
             return {"enum": tag}
-        if isinstance(node, c_ast.Struct):
-            for d in node.decls or []:
-                if isinstance(d, c_ast.Decl) and d.bitsize is not None:
-                    self._reject(coord, "RejectBitfield")
-            self._reject(coord, "RejectStruct")
-        if isinstance(node, c_ast.Union):
-            self._reject(coord, "RejectUnion")
+        if isinstance(node, (c_ast.Struct, c_ast.Union)):
+            tag = self._register_struct(node, coord)
+            if typedef_name is not None:
+                return {"struct": tag, "typedef": typedef_name}
+            return {"struct": tag}
         self._reject(coord, f"RejectUnsupported({type(node).__name__})")
         raise Reject("unreachable")
 
@@ -812,7 +858,19 @@ class Exporter:
             }
         if isinstance(node, c_ast.UnaryOp) and node.op == "*":
             return {"e": self._expr(node.expr), "kind": "deref"}
+        if isinstance(node, c_ast.StructRef):
+            return self._member(node)
         raise Reject(f"RejectUnsupported(lvalue:{type(node).__name__})")
+
+    def _member(self, node: c_ast.StructRef) -> dict:  # type: ignore[type-arg]
+        result: dict = {  # type: ignore[type-arg]
+            "e": self._expr(node.name),
+            "field": node.field.name,
+            "kind": "member",
+        }
+        if node.type == "->":
+            result["arrow"] = True
+        return result
 
     # ── expressions ───────────────────────────────────────────────────────────
 
@@ -893,6 +951,9 @@ class Exporter:
                 "idx": self._expr(node.subscript),
                 "kind": "index",
             }
+
+        if isinstance(node, c_ast.StructRef):
+            return self._member(node)
 
         if isinstance(node, c_ast.FuncCall):
             if not isinstance(node.name, c_ast.ID):

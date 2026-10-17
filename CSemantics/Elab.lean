@@ -51,6 +51,7 @@ private def addrTakenExpr : CExpr → List String
   | .cast _ e        => addrTakenExpr e
   | .addrOf e        => addrTakenExpr e
   | .deref e         => addrTakenExpr e
+  | .member e _ _    => addrTakenExpr e
   | _                => []
 termination_by e => sizeOf e
 decreasing_by
@@ -121,6 +122,8 @@ private def containsCall : CExpr → Bool
   | .cast _ e    => containsCall e
   | .addrOf e    => containsCall e
   | .deref e     => containsCall e
+  | .member e _ _ => containsCall e
+  | .field p _ _ _ => containsCall p
   | _            => false
 
 -- TyCtx (Types.lean) carries each function's variable types — grown with
@@ -166,6 +169,7 @@ private def addVar (ctx : TyCtx) (n : String) (ty : CType) : TyCtx :=
 private def sameType (a b : CType) : Bool :=
   match decay a, decay b with
   | .ptr p _, .ptr q _ => p == q
+  | .struct _ _ _ _, _ | _, .struct _ _ _ _ => stripTopConst a == stripTopConst b
   | _, _               => destIntType a == destIntType b
 
 -- wrap e in a cast to destTy when e's static type differs from destTy (C11
@@ -349,6 +353,36 @@ private def elabExpr (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × Na
   | .deref e, n =>
       let (pre, e', n', ctx') := elabExpr ctx e n
       (pre, .deref e', n', ctx')
+  -- C11 6.5.2.3p3, p4: e.f is the member at f's offset in the struct or
+  -- union e designates, e->f in the one e points to: *(the member's
+  -- address); e's own address is the pointer under its *, or &e for an
+  -- element; a struct value with no object (a call's result) is first
+  -- stored in one
+  | .member e f arrow, n =>
+      let (pre, e', n1, ctx1) := elabExpr ctx e n
+      let sty := match (exprCType ctx1 e').map (fun t => if arrow then decay t else t) with
+        | some (.ptr p _) => if arrow then some p else none
+        | some t          => if arrow then none else some t
+        | none            => none
+      let fty := (exprCType ctx1 (.member e' f arrow)).getD (.scalar ⟨true, .int_⟩ false)
+      let off := match sty with
+        | some (.struct tag _ _ _) =>
+            ((ctx1.structs.find? (·.name == tag)).bind (fun d =>
+              ((layoutOf d).1.find? (·.1 == f)).map (·.2.2))).getD 0
+        | _ => 0
+      let (pre2, base, n2, ctx2) : List CStmt × CExpr × Nat × TyCtx :=
+        if arrow then ([], e', n1, ctx1) else match e' with
+          | .deref p     => ([], p, n1, ctx1)
+          | .index b i   => ([], .addrOf (.index b i), n1, ctx1)
+          | v =>
+              let (o, n2) := fresh n1
+              let oty := sty.getD (.scalar ⟨true, .int_⟩ false)
+              let ctx2 := { addVar ctx1 o oty with objs := o :: ctx1.objs }
+              ([.obj o oty (.some v)], .addrOf (.var o), n2, ctx2)
+      (pre ++ pre2, .deref (.field base f off fty), n2, ctx2)
+  | .field p f off ty, n =>
+      let (pre, p', n', ctx') := elabExpr ctx p n
+      (pre, .field p' f off ty, n', ctx')
   -- C11 6.5.3.4p2: the size of e's type, e not evaluated
   | .sizeofExpr e, n =>
       ([], (match exprCType ctx e with
@@ -419,6 +453,11 @@ private def buildKChain (ctx : TyCtx) (t : String) (ty : CType) (kName : String)
     [.ite (buildOr t ty (vals.filterMap (constValue []))) [mkAssign ctx (.var kName) (.intlit (i : Int) .dec "")]
           (if elseBranch.isEmpty then .none else .some elseBranch)]
 
+-- a list that declares a memory object becomes a block, so the objects
+-- die with it (C11 6.2.4p6); any other list stays as it is
+private def wrapObjs (ss : List CStmt) : List CStmt :=
+  if (blockObjs ss).isEmpty then ss else [.block ss]
+
 -- whlWithCond: build a while from (condPre, cond', body).
 -- pure condition (empty condPre) keeps the simple form unchanged.
 -- side-effecting condition restructures so condPre runs each iteration:
@@ -430,12 +469,7 @@ private def whlWithCond (condPre : List CStmt) (cond' : CExpr)
     [CStmt.whl cond' body]
   else
     [CStmt.whl (.intlit 1 .dec "")
-      (condPre ++ [CStmt.ite cond' [] (.some [CStmt.brk])] ++ body)]
-
--- a list that declares a memory object becomes a block, so the objects
--- die with it (C11 6.2.4p6); any other list stays as it is
-private def wrapObjs (ss : List CStmt) : List CStmt :=
-  if (blockObjs ss).isEmpty then ss else [.block ss]
+      (wrapObjs (condPre ++ [CStmt.ite cond' [] (.some [CStmt.brk])] ++ body))]
 
 -- elaborate a list of call arguments left-to-right; inner calls lifted by elabExpr;
 -- each argument is then cast to its parameter's type (C11 6.5.2.2p7).
@@ -523,7 +557,7 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
       let (condPre, cond', n0, ctx0) : List CStmt × CExpr × Nat × TyCtx := elabExpr ctx cond n
       let (bodySs, n', ctx') := elabStmts retTy ctx0 body n0
       ([CStmt.whl (.intlit 1 .dec "")
-          (wrapObjs bodySs ++ condPre ++ [CStmt.ite cond' [] (.some [CStmt.brk])])], n', ctx')
+          (wrapObjs (wrapObjs bodySs ++ condPre ++ [CStmt.ite cond' [] (.some [CStmt.brk])]))], n', ctx')
   | .ite c thn els, n =>
       -- condition evaluated once; condPre runs before the branch
       let (condPre, c', n0, ctx0) : List CStmt × CExpr × Nat × TyCtx := elabExpr ctx c n
@@ -653,12 +687,15 @@ termination_by cs _ => sizeOf cs
 
 end
 
-private def elabFuncs (funcTable : List (String × CFunc)) : List CFunc → Nat → List CFunc × Nat
+private def elabFuncs (funcTable : List (String × CFunc)) (structs : List CStructDef) :
+    List CFunc → Nat → List CFunc × Nat
   | [],      n => ([], n)
   | f :: fs, n =>
-      -- every array is an object too (D3)
-      let objs := f.body.flatMap addrTaken ++ (f.body.flatMap declaredTypes).filterMap
-        (fun (x, ty) => match ty with | .array _ _ => some x | _ => none)
+      -- every array, struct and union is an object too (D3), parameters
+      -- included
+      let objs := f.body.flatMap addrTaken ++
+        (f.params.map (fun p => (p.name, p.ty)) ++ f.body.flatMap declaredTypes).filterMap
+        (fun (x, ty) => match ty with | .array _ _ | .struct _ _ _ _ => some x | _ => none)
       -- an address-taken parameter is an object too (D3): it is renamed,
       -- and the body starts by declaring the object from it, at the
       -- function's own location
@@ -671,9 +708,9 @@ private def elabFuncs (funcTable : List (String × CFunc)) : List CFunc → Nat 
         ([], [], n)
       let initVars := params.map (fun p => (p.name, p.ty)) ++
         f.params.map (fun p => (p.name, p.ty)) ++ f.body.flatMap declaredTypes
-      let ctx : TyCtx := { vars := initVars, funcs := funcTable, objs := objs }
+      let ctx : TyCtx := { vars := initVars, funcs := funcTable, objs := objs, structs := structs }
       let (body', n2, _) := elabStmts f.ret ctx f.body n1
-      let (fs',   n3) := elabFuncs funcTable fs n2
+      let (fs',   n3) := elabFuncs funcTable structs fs n2
       ({ f with params := params, body := wrapObjs (pre ++ body') } :: fs', n3)
 
 -- enum pre-pass: substitute enumConst and enum type references before elaboration
@@ -706,6 +743,7 @@ private def resolveEnumsExpr (enums : List CEnumDef) : CExpr → CExpr
   | .addrOf e       => .addrOf (resolveEnumsExpr enums e)
   | .deref e        => .deref (resolveEnumsExpr enums e)
   | .sizeofExpr e   => .sizeofExpr (resolveEnumsExpr enums e)
+  | .member e f a   => .member (resolveEnumsExpr enums e) f a
   | other           => other
 termination_by e => sizeOf e
 decreasing_by
@@ -779,10 +817,13 @@ private def resolveEnumsFunc (enums : List CEnumDef) (f : CFunc) : CFunc :=
     body   := f.body.map (resolveEnumsStmt enums) }
 
 def resolveEnumsProg (prog : CProgram) : CProgram :=
-  { prog with functions := prog.functions.map (resolveEnumsFunc prog.enums) }
+  { prog with
+    functions := prog.functions.map (resolveEnumsFunc prog.enums)
+    structs   := prog.structs.map (fun d =>
+      { d with fields := d.fields.map (fun (n, t) => (n, resolveEnumsType prog.enums t)) }) }
 
 def elabProg (prog : CProgram) : CProgram :=
   let prog' := resolveEnumsProg prog
   let funcTable := prog'.functions.map (fun f => (f.name, f))
-  let (fns', _) := elabFuncs funcTable prog'.functions (initCounter prog')
+  let (fns', _) := elabFuncs funcTable prog'.structs prog'.functions (initCounter prog')
   { prog' with functions := fns' }

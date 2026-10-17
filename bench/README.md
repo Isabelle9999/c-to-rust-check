@@ -25,7 +25,7 @@ where `tier` is `core` or `surface`, `name` is the function name, and `signature
 
 **surface** — uses one or more constructs from the elaborator target set: `for`/`do-while`, compound assignment, `++`/`--`, `?:`, comma, `switch`, or a nested block. The harness runs gcc on the original surface program and the Lean runner on the elaborated core output, validating the elaborator end-to-end. The elaboration architecture moves side-effecting subexpressions into explicit statement sequences before evaluation.
 
-No program uses `goto`, `#include`, floating-point types, variable-length arrays, unions, or `main`.
+No program uses `goto`, `#include`, floating-point types, variable-length arrays, or `main`.
 
 ## adding a program
 

@@ -97,14 +97,26 @@ structure Ptr where
   prov : Option BlockId
   deriving Repr, BEq, DecidableEq
 
+-- memory byte cell (D1): never written, a plain byte, or the i-th byte
+-- of a stored pointer. Fin 256 (not UInt8): omega works on Fin's Nat val
+-- directly, UInt8 wraps BitVec 8 which omega does not reason about.
+inductive Memval where
+  | undef
+  | byte (b : Fin 256)
+  | frag (p : Ptr) (i : Fin 8)
+  deriving Repr, BEq, DecidableEq
+
 -- int: v is always in [minVal x86_64 ty, maxVal x86_64 ty]; use mkVal to construct
 -- ptr: the pointee type its loads and stores use
 -- indet: an indeterminate value of type ty (D5), read from never-written
 -- bytes; it is copied and computed with until a use traps
+-- agg: a struct or union value of type ty, its object's bytes, padding and
+-- never-written bytes included (6.2.6.1p6: never a trap representation)
 inductive Value where
   | int (ty : IntType) (v : Int)
   | ptr (pointee : CType) (p : Ptr)
   | indet (ty : CType)
+  | agg (ty : CType) (cells : List Memval)
   deriving Repr, BEq
 
 instance : Inhabited Value := ⟨.int ⟨true, .int_⟩ 0⟩
@@ -116,6 +128,7 @@ def Value.toIntVal : Value → Int
   | .int _ v => v
   | .ptr _ p => p.addr
   | .indet _ => 0
+  | .agg _ _ => 0
 
 -- wrap v into ty's range using x86_64 widths.
 -- Int.% is Euclidean: r ∈ [0, m).  Nested if lets proofs split on ty.signed first,
@@ -365,15 +378,6 @@ structure Frame where
   callee    : String                  -- name of the function called
   callerLoc : Option Loc := none      -- curLoc saved at call entry
   deriving Repr, BEq
-
--- memory byte cell (D1): never written, a plain byte, or the i-th byte
--- of a stored pointer. Fin 256 (not UInt8): omega works on Fin's Nat val
--- directly, UInt8 wraps BitVec 8 which omega does not reason about.
-inductive Memval where
-  | undef
-  | byte (b : Fin 256)
-  | frag (p : Ptr) (i : Fin 8)
-  deriving Repr, BEq, DecidableEq
 
 structure Block where
   base     : Nat

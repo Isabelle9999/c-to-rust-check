@@ -23,7 +23,7 @@ from typing import Any, NoReturn
 
 
 _HEADER_RE = re.compile(r"/\*\s*\w+\s*\|\s*\w+\s*\|\s*(.+?)\s*\*/")
-_SIG_RE = re.compile(r"int\s+(\w+)\s*\((.+)\)\s*$")
+_SIG_RE = re.compile(r"(int|(?:struct|union)\s+\w+)\s+(\w+)\s*\((.+)\)\s*$")
 _PARAM_RE = re.compile(r"int\s+(\w+)\s*(\[\])?\s*$")
 
 
@@ -32,7 +32,7 @@ def _die(msg: str) -> NoReturn:
     sys.exit(1)
 
 
-def _parse_header(path: str) -> tuple[str, list[dict[str, Any]]]:
+def _parse_header(path: str) -> tuple[str, str, list[dict[str, Any]]]:
     with open(path) as fh:
         first = fh.readline().strip()
     m = _HEADER_RE.match(first)
@@ -42,9 +42,9 @@ def _parse_header(path: str) -> tuple[str, list[dict[str, Any]]]:
     sm = _SIG_RE.match(sig)
     if not sm:
         _die(f"cannot parse signature {sig!r} in {path}")
-    func_name = sm.group(1)
-    params = _parse_params(sm.group(2), path)
-    return func_name, params
+    func_name = sm.group(2)
+    params = _parse_params(sm.group(3), path)
+    return sm.group(1), func_name, params
 
 
 def _parse_params(params_str: str, path: str) -> list[dict[str, Any]]:
@@ -60,7 +60,7 @@ def _parse_params(params_str: str, path: str) -> list[dict[str, Any]]:
     return result
 
 
-def _frontend_params(prog_c: str, func_name: str) -> list[dict[str, Any]]:
+def _frontend(prog_c: str) -> dict[str, Any]:
     script = os.path.join(
         os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
         "frontend",
@@ -69,12 +69,48 @@ def _frontend_params(prog_c: str, func_name: str) -> list[dict[str, Any]]:
     r = subprocess.run(["python3", script, prog_c], capture_output=True, text=True)
     if r.returncode != 0:
         _die(f"frontend failed: {r.stderr.strip()}")
-    data: dict[str, Any] = json.loads(r.stdout)
+    return json.loads(r.stdout)  # type: ignore[no-any-return]
+
+
+def _frontend_params(
+    data: dict[str, Any], prog_c: str, func_name: str
+) -> list[dict[str, Any]]:
     for fn in data["functions"]:
         if fn["name"] == func_name:
             return fn["params"]  # type: ignore[no-any-return]
     _die(f"{func_name!r} not found in frontend output for {prog_c}")
     return []  # unreachable
+
+
+_UNSIGNED = {"bool", "uchar", "ushort", "uint", "ulong", "ullong"}
+
+
+def _view(data: dict[str, Any], ty: Any, expr: str) -> tuple[str, list[str]]:
+    """printf format and arguments printing expr of type ty as crun's
+    structured view does: {m = v, ...} for a struct, its first member for a
+    union, {v, ...} for an array, every integer as a decimal number."""
+    if isinstance(ty, dict) and "struct" in ty:
+        sd = next(d for d in data["structs"] if d["name"] == ty["struct"])
+        fields = sd["fields"][:1] if sd.get("union") else sd["fields"]
+        parts = [_view(data, f["type"], f"{expr}.{f['name']}") for f in fields]
+        fmt = (
+            "{"
+            + ", ".join(f"{f['name']} = {p[0]}" for f, p in zip(fields, parts))
+            + "}"
+        )
+        return fmt, [a for p in parts for a in p[1]]
+    if isinstance(ty, dict) and "array" in ty:
+        n = ty["len"]["value"]
+        parts = [_view(data, ty["array"], f"{expr}[{i}]") for i in range(n)]
+        return "{" + ", ".join(p[0] for p in parts) + "}", [
+            a for p in parts for a in p[1]
+        ]
+    if isinstance(ty, dict) and "ptr" in ty:
+        _die("a pointer in a struct result has no address to compare")
+    name = ty["type"] if isinstance(ty, dict) and "type" in ty else ty
+    if name in _UNSIGNED:
+        return "%llu", [f"(unsigned long long){expr}"]
+    return "%lld", [f"(long long){expr}"]
 
 
 def _cross_check(
@@ -105,9 +141,11 @@ def _cross_check(
 
 def _gen_harness(
     prog_c: str,
+    ret: str,
     func_name: str,
     params: list[dict[str, Any]],
     out_dir: str,
+    data: dict[str, Any],
 ) -> str:
     rel = os.path.relpath(os.path.abspath(prog_c), os.path.abspath(out_dir))
 
@@ -148,6 +186,11 @@ def _gen_harness(
 
     args_str = ", ".join(call_args)
     body = "\n".join(setup)
+    if ret == "int":
+        fmt, out = "%d", ["_result"]
+    else:
+        fmt, out = _view(data, {"struct": ret.split()[1]}, "_result")
+    out_args = ", ".join(out)
 
     return (
         f"#include <stdio.h>\n"
@@ -155,8 +198,8 @@ def _gen_harness(
         f"\n"
         f"int main(void) {{\n"
         f"{body}\n"
-        f"    int _result = {func_name}({args_str});\n"
-        f'    printf("%d\\n", _result);\n'
+        f"    {ret} _result = {func_name}({args_str});\n"
+        f'    printf("{fmt}\\n", {out_args});\n'
         f"    return 0;\n"
         f"}}\n"
     )
@@ -168,11 +211,12 @@ def main() -> None:
     prog_c = sys.argv[1]
     out_dir = sys.argv[2] if len(sys.argv) == 3 else os.getcwd()
 
-    func_name, header_params = _parse_header(prog_c)
-    json_params = _frontend_params(prog_c, func_name)
+    ret, func_name, header_params = _parse_header(prog_c)
+    data = _frontend(prog_c)
+    json_params = _frontend_params(data, prog_c, func_name)
     _cross_check(header_params, json_params, prog_c)
 
-    src = _gen_harness(prog_c, func_name, header_params, out_dir)
+    src = _gen_harness(prog_c, ret, func_name, header_params, out_dir, data)
     sys.stdout.write(src)
 
 

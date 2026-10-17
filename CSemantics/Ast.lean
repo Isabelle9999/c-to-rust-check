@@ -22,15 +22,26 @@ structure CEnumDef where
   members : List (String × Int)
   deriving Repr, BEq, Inhabited
 
--- scalar, array, enum, and pointer types; an array's length is part of its
--- type, and a parameter declared as an array is a pointer (C11 6.7.6.3p7).
--- ptr's isConst is the pointer's own constness; pointee carries its own.
+-- scalar, array, enum, pointer, and struct or union types; an array's
+-- length is part of its type, and a parameter declared as an array is a
+-- pointer (C11 6.7.6.3p7). ptr's isConst is the pointer's own constness;
+-- pointee carries its own. A struct or union is named by its tag (one tag
+-- namespace, 6.2.3) and carries its size and alignment, fixed when the
+-- document is read; its members are in CProgram.structs.
 inductive CType where
   | scalar (ty : IntType) (isConst : Bool)
   | array  (elem : CType) (len : Nat)
   | enum   (name : String) (isConst : Bool)
   | ptr    (pointee : CType) (isConst : Bool)
+  | struct (tag : String) (size align : Nat) (isConst : Bool)
   deriving Repr, BEq
+
+-- struct or union definition: tag, kind, members in declaration order
+structure CStructDef where
+  name    : String
+  isUnion : Bool
+  fields  : List (String × CType)
+  deriving Repr, BEq, Inhabited
 
 -- function parameter
 structure Param where
@@ -62,6 +73,12 @@ inductive CExpr where
   -- sizeof e: the size of e's type, e not evaluated (C11 6.5.3.4p2); the
   -- elaborator puts the size in its place
   | sizeofExpr (e : CExpr)
+  -- e.f (arrow false) or e->f (arrow true) (C11 6.5.2.3); the elaborator
+  -- turns it into a member's address
+  | member    (e : CExpr) (field : String) (arrow : Bool)
+  -- core only: the address of member name, of type ty at byte offset off,
+  -- of the struct or union p points to
+  | field     (p : CExpr) (name : String) (off : Nat) (ty : CType)
   deriving Repr, BEq
 
 -- switch case label: integer constant expressions (C11 6.8.4.2p3) or default
@@ -124,6 +141,7 @@ structure CProgram where
   file      : String
   functions : List CFunc
   enums     : List CEnumDef := []
+  structs   : List CStructDef := []
   -- _Static_assert declarations (C11 6.7.10), each with its location
   asserts   : List (CExpr × Option Loc) := []
   deriving Repr, BEq
