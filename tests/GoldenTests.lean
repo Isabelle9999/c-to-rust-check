@@ -2056,6 +2056,34 @@ private def runSizeofChecks : IO Unit := do
   | .done (some (.int _ 7077)) => IO.println "sizeof: operands typed, not evaluated, ok"
   | r => throw (IO.userError s!"sizeof: expected 7077, got {repr r}")
 
+-- one undefined program per trap class (tests/locations/trap_classes.c):
+-- every Trap constructor is either reached by its input k, with exactly
+-- that trap, or listed as one no validated program reaches
+private def trapInput : Trap → Option Int
+  | .divByZero => some 1 | .modByZero => some 2 | .shiftOverflow => some 3
+  | .divOverflow => some 4 | .indexOOB _ _ _ => some 5 | .uninitRead _ => some 6
+  | .nullDeref => some 7 | .deadDeref => some 8 | .oobDeref => some 9
+  | .constWrite => some 10 | .indetUse => some 11 | .ptrArithOOB => some 12
+  | .deadPtrUse => some 13 | .crossObjectPtrOp => some 14 | .noReturnValue _ => some 15
+  -- rejected before a run: validate (unboundVar, unknownFunction), core
+  -- form (notCore), the type checker (unrepresentableLiteral); a _Bool
+  -- object only ever holds 0 or 1 until byte access through other types
+  | .unboundVar _ | .notCore _ | .unknownFunction _ | .unrepresentableLiteral _ _ _
+  | .invalidBool => none
+
+private def runTrapClasses : IO Unit := do
+  let src ← IO.FS.readFile "tests/locations/trap_classes.c"
+  let traps : List Trap := [.divByZero, .modByZero, .shiftOverflow, .divOverflow,
+    .indexOOB "a" 5 3, .uninitRead "u", .nullDeref, .deadDeref, .oobDeref, .constWrite,
+    .indetUse, .ptrArithOOB, .deadPtrUse, .crossObjectPtrOp, .noReturnValue "fall"]
+  for t in traps do
+    let some k := trapInput t | throw (IO.userError s!"trap classes: {repr t} has no input")
+    match ← runSrc src [.scalar (vi32 k)] with
+    | .trapped t' _ =>
+      if t' != t then throw (IO.userError s!"trap classes: f({k}): expected {repr t}, got {repr t'}")
+    | r => throw (IO.userError s!"trap classes: f({k}): expected {repr t}, got {repr r}")
+  IO.println s!"trap classes: {traps.length} reached, each with its own trap"
+
 -- invariance: coreNF, validate outcome, elabCheck acceptance, and run result are
 -- identical for each corpus program and for stripLocs of it
 private def runLocInvariance : IO Unit := do
@@ -3817,6 +3845,7 @@ def main : IO Unit := do
   runLocFixtureJ
   runLocFixtureK
   runSizeofChecks
+  runTrapClasses
 
   -- ── location invariance: locs don't affect coreNF/validate/run ─
   runLocInvariance
