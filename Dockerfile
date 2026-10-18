@@ -35,7 +35,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && update-alternatives --install /usr/bin/clang++ clang++ /usr/bin/clang++-21 100 \
     && rm -rf /var/lib/apt/lists/* /tmp/llvm.sh
 
-# elan + the exact Lean toolchain pinned in lean-toolchain (leanprover/lean4:v4.33.1)
+# elan + the exact Lean toolchain pinned in lean-toolchain (leanprover/lean4:v4.35.0)
 RUN curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
       | sh -s -- -y --default-toolchain none
 

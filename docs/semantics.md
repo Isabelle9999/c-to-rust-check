@@ -769,8 +769,8 @@ No `sorryAx` appears anywhere in the build.
 | `convert_x86_inRange` | `Runtime.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `mkVal_id_of_inRange` | `Runtime.lean` | `[propext, Quot.sound]` |
 | `convert_idem` | `Runtime.lean` | `[propext, Classical.choice, Quot.sound]` |
-| `convert_id_of_inRange` | `Runtime.lean` | `[propext, Quot.sound]` |
-| `convert_bool` | `Runtime.lean` | `[propext, Quot.sound]` |
+| `convert_id_of_inRange` | `Runtime.lean` | `[propext, Classical.choice, Quot.sound]` |
+| `convert_bool` | `Runtime.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `decode_encode` | `Memory.lean` | `[propext, Quot.sound]` |
 | `wf_empty` | `Memory.lean` | `[propext, Quot.sound]` |
 | `alloc_wf` | `Memory.lean` | `[propext, Quot.sound]` |
