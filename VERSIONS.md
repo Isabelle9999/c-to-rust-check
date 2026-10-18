@@ -58,7 +58,7 @@ Schema v1 → v2: statements and function definitions now carry an optional `"lo
 {"line": N, "file": "...", "col": N}` field.  Earlier versions are rejected by the
 current importer.
 
-lean-toolchain: leanprover/lean4:v4.33.1
+lean-toolchain: leanprover/lean4:v4.35.0
 gcc: gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0
 clang: Ubuntu clang version 21.1.8 (6ubuntu1)
 python: Python 3.13.13

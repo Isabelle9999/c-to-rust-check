@@ -444,32 +444,32 @@ private theorem block_update_wf (m : Mem) (b : BlockId) (hwf : m.wf) (h : b < m.
     rw [Array.getElem_set h hi, Array.getElem_set h hj]
     by_cases hib : b = i
     · have hbj : ¬ b = j := hib ▸ (Nat.ne_of_lt hij)
-      rw [if_pos hib, hbase, hsize, if_neg hbj]
+      rw [ite_eq_left hib, hbase, hsize, ite_eq_right hbj]
       exact hgap b h j hj' (hib ▸ hij)
     · by_cases hjb : b = j
-      · rw [if_neg hib, if_pos hjb, hbase]
+      · rw [ite_eq_right hib, ite_eq_left hjb, hbase]
         exact hgap i hi' b h (hjb ▸ hij)
-      · rw [if_neg hib, if_neg hjb]
+      · rw [ite_eq_right hib, ite_eq_right hjb]
         exact hgap i hi' j hj' hij
   · intro i hi
     have hi' : i < m.blocks.size := by simpa using hi
     rw [Array.getElem_set h hi]
     by_cases hib : b = i
-    · rw [if_pos hib, hbase]; exact hbase4096 b h
-    · rw [if_neg hib]; exact hbase4096 i hi'
+    · rw [ite_eq_left hib, hbase]; exact hbase4096 b h
+    · rw [ite_eq_right hib]; exact hbase4096 i hi'
   · intro i hi
     have hi' : i < m.blocks.size := by simpa using hi
     rw [Array.getElem_set h hi]
     by_cases hib : b = i
-    · rw [if_pos hib, hbase, hsize]; exact hnextabove b h
-    · rw [if_neg hib]; exact hnextabove i hi'
+    · rw [ite_eq_left hib, hbase, hsize]; exact hnextabove b h
+    · rw [ite_eq_right hib]; exact hnextabove i hi'
   · intro i hi hlive
     have hi' : i < m.blocks.size := by simpa using hi
     rw [Array.getElem_set h hi] at hlive ⊢
     by_cases hib : b = i
-    · rw [if_pos hib] at hlive ⊢
+    · rw [ite_eq_left hib] at hlive ⊢
       exact hbytes' hlive
-    · rw [if_neg hib] at hlive ⊢
+    · rw [ite_eq_right hib] at hlive ⊢
       exact hbytes i hi' hlive
 
 theorem free_wf (m : Mem) (b : BlockId) (hwf : m.wf) (m' : Mem) (hfree : free m b = some m') :
@@ -583,7 +583,7 @@ theorem load_store_same (m m' : Mem) (p : Ptr) (s : Scalar) (hwf : m.wf) (hswf :
               rw [← hstore]
               have hb' : ∀ blk' : Block, b < (m.blocks.set b blk' h).size :=
                 fun _ => by rw [Array.size_set]; exact h
-              rw [dif_pos (hb' _), Array.getElem_set_self h]
+              rw [dite_eq_left (hb' _), Array.getElem_set_self h]
               generalize hblkdef :
                 ({ base := m.blocks[b].base, size := m.blocks[b].size, live := m.blocks[b].live,
                    readOnly := m.blocks[b].readOnly,
@@ -596,8 +596,8 @@ theorem load_store_same (m m' : Mem) (p : Ptr) (s : Scalar) (hwf : m.wf) (hswf :
                 rw [← hblkdef]
               rw [inRange_congr blk' m.blocks[b] hbase2 hsize2, hlive2]
               simp only [Bool.not_eq_true'] at *
-              rw [if_neg (show m.blocks[b].live ≠ false by simp [hlive'])]
-              rw [if_neg (show ¬ inRange m.blocks[b] p.addr (chunkOf s).size = false by simp [hinrange'])]
+              rw [ite_eq_right (show m.blocks[b].live ≠ false by simp [hlive'])]
+              rw [ite_eq_right (show ¬ inRange m.blocks[b] p.addr (chunkOf s).size = false by simp [hinrange'])]
               have hoff : p.addr - m.blocks[b].base + (encode s).length ≤ m.blocks[b].bytes.size := by
                 simp only [inRange, Bool.and_eq_true, decide_eq_true_eq] at hinrange'
                 rw [encode_length, hsizeeq]
@@ -646,22 +646,22 @@ theorem load_store_other (m m' : Mem) (p p2 : Ptr) (s : Scalar) (c2 : Chunk)
                 rw [← hblkdef]
               simp only [load]
               by_cases haddr0 : p2.addr = 0
-              · rw [if_pos haddr0]
-                rw [if_pos haddr0]
-              · rw [if_neg haddr0]
-                rw [if_neg haddr0]
+              · rw [ite_eq_left haddr0]
+                rw [ite_eq_left haddr0]
+              · rw [ite_eq_right haddr0]
+                rw [ite_eq_right haddr0]
                 cases hp2 : p2.prov with
                 | none => rfl
                 | some b2 =>
                   dsimp only
                   by_cases hb2 : b2 < m.blocks.size
                   · have hb2' : b2 < (m.blocks.set b blk' h).size := by rw [Array.size_set]; exact hb2
-                    rw [dif_pos hb2']
-                    rw [dif_pos hb2]
+                    rw [dite_eq_left hb2']
+                    rw [dite_eq_left hb2]
                     rw [Array.getElem_set h hb2']
                     by_cases hbeq : b = b2
                     · subst hbeq
-                      rw [if_pos rfl]
+                      rw [ite_eq_left rfl]
                       have hpeq : p.prov = p2.prov := by rw [hprov2, hp2]
                       have hdisjbytes :
                           p2.addr + c2.size ≤ p.addr ∨ p.addr + (chunkOf s).size ≤ p2.addr :=
@@ -669,11 +669,11 @@ theorem load_store_other (m m' : Mem) (p p2 : Ptr) (s : Scalar) (c2 : Chunk)
                       rw [inRange_congr blk' m.blocks[b] hbase2 hsize2, hlive2]
                       simp only [Bool.not_eq_true'] at *
                       by_cases hl2 : m.blocks[b].live = true
-                      · rw [if_neg (show m.blocks[b].live ≠ false by simp [hl2])]
-                        rw [if_neg (show m.blocks[b].live ≠ false by simp [hl2])]
+                      · rw [ite_eq_right (show m.blocks[b].live ≠ false by simp [hl2])]
+                        rw [ite_eq_right (show m.blocks[b].live ≠ false by simp [hl2])]
                         by_cases hir2 : inRange m.blocks[b] p2.addr c2.size = true
-                        · rw [if_neg (show ¬ inRange m.blocks[b] p2.addr c2.size = false by simp [hir2])]
-                          rw [if_neg (show ¬ inRange m.blocks[b] p2.addr c2.size = false by simp [hir2])]
+                        · rw [ite_eq_right (show ¬ inRange m.blocks[b] p2.addr c2.size = false by simp [hir2])]
+                          rw [ite_eq_right (show ¬ inRange m.blocks[b] p2.addr c2.size = false by simp [hir2])]
                           have hoff :
                               p2.addr - m.blocks[b].base + c2.size ≤ p.addr - m.blocks[b].base ∨
                               p.addr - m.blocks[b].base + (encode s).length ≤ p2.addr - m.blocks[b].base := by
@@ -681,14 +681,14 @@ theorem load_store_other (m m' : Mem) (p p2 : Ptr) (s : Scalar) (c2 : Chunk)
                             rw [encode_length]
                             omega
                           rw [hbytes2, hbase2, getBytes_setBytes_other _ _ _ _ _ hoff]
-                        · rw [if_pos (by simpa using hir2)]
-                          rw [if_pos (by simpa using hir2)]
-                      · rw [if_pos (by simpa using hl2)]
-                        rw [if_pos (by simpa using hl2)]
-                    · rw [if_neg hbeq]
+                        · rw [ite_eq_left (by simpa using hir2)]
+                          rw [ite_eq_left (by simpa using hir2)]
+                      · rw [ite_eq_left (by simpa using hl2)]
+                        rw [ite_eq_left (by simpa using hl2)]
+                    · rw [ite_eq_right hbeq]
                   · have hb2'' : ¬ b2 < (m.blocks.set b blk' h).size := by rw [Array.size_set]; exact hb2
-                    rw [dif_neg hb2'']
-                    rw [dif_neg hb2]
+                    rw [dite_eq_right hb2'']
+                    rw [dite_eq_right hb2]
       · simp_all
 
 /-- info: 'load_store_other' depends on axioms: [propext, Quot.sound] -/
@@ -721,7 +721,7 @@ theorem loadBytes_storeBytes_same (m m' : Mem) (p : Ptr) (bs : List Memval) (hwf
               rw [← hstore]
               have hb' : ∀ blk' : Block, b < (m.blocks.set b blk' h).size :=
                 fun _ => by rw [Array.size_set]; exact h
-              rw [dif_pos (hb' _), Array.getElem_set_self h]
+              rw [dite_eq_left (hb' _), Array.getElem_set_self h]
               generalize hblkdef :
                 ({ base := m.blocks[b].base, size := m.blocks[b].size, live := m.blocks[b].live,
                    readOnly := m.blocks[b].readOnly,
@@ -734,8 +734,8 @@ theorem loadBytes_storeBytes_same (m m' : Mem) (p : Ptr) (bs : List Memval) (hwf
                 rw [← hblkdef]
               rw [inRange_congr blk' m.blocks[b] hbase2 hsize2, hlive2]
               simp only [Bool.not_eq_true'] at *
-              rw [if_neg (show m.blocks[b].live ≠ false by simp [hlive'])]
-              rw [if_neg (show ¬ inRange m.blocks[b] p.addr bs.length = false by simp [hinrange'])]
+              rw [ite_eq_right (show m.blocks[b].live ≠ false by simp [hlive'])]
+              rw [ite_eq_right (show ¬ inRange m.blocks[b] p.addr bs.length = false by simp [hinrange'])]
               have hoff : p.addr - m.blocks[b].base + bs.length ≤ m.blocks[b].bytes.size := by
                 simp only [inRange, Bool.and_eq_true, decide_eq_true_eq] at hinrange'
                 rw [hsizeeq]
@@ -783,22 +783,22 @@ theorem loadBytes_storeBytes_other (m m' : Mem) (p p2 : Ptr) (bs : List Memval) 
                 rw [← hblkdef]
               simp only [loadBytes]
               by_cases haddr0 : p2.addr = 0
-              · rw [if_pos haddr0]
-                rw [if_pos haddr0]
-              · rw [if_neg haddr0]
-                rw [if_neg haddr0]
+              · rw [ite_eq_left haddr0]
+                rw [ite_eq_left haddr0]
+              · rw [ite_eq_right haddr0]
+                rw [ite_eq_right haddr0]
                 cases hp2 : p2.prov with
                 | none => rfl
                 | some b2 =>
                   dsimp only
                   by_cases hb2 : b2 < m.blocks.size
                   · have hb2' : b2 < (m.blocks.set b blk' h).size := by rw [Array.size_set]; exact hb2
-                    rw [dif_pos hb2']
-                    rw [dif_pos hb2]
+                    rw [dite_eq_left hb2']
+                    rw [dite_eq_left hb2]
                     rw [Array.getElem_set h hb2']
                     by_cases hbeq : b = b2
                     · subst hbeq
-                      rw [if_pos rfl]
+                      rw [ite_eq_left rfl]
                       have hpeq : p.prov = p2.prov := by rw [hprov2, hp2]
                       have hdisjbytes :
                           p2.addr + n2 ≤ p.addr ∨ p.addr + bs.length ≤ p2.addr :=
@@ -806,25 +806,25 @@ theorem loadBytes_storeBytes_other (m m' : Mem) (p p2 : Ptr) (bs : List Memval) 
                       rw [inRange_congr blk' m.blocks[b] hbase2 hsize2, hlive2]
                       simp only [Bool.not_eq_true'] at *
                       by_cases hl2 : m.blocks[b].live = true
-                      · rw [if_neg (show m.blocks[b].live ≠ false by simp [hl2])]
-                        rw [if_neg (show m.blocks[b].live ≠ false by simp [hl2])]
+                      · rw [ite_eq_right (show m.blocks[b].live ≠ false by simp [hl2])]
+                        rw [ite_eq_right (show m.blocks[b].live ≠ false by simp [hl2])]
                         by_cases hir2 : inRange m.blocks[b] p2.addr n2 = true
-                        · rw [if_neg (show ¬ inRange m.blocks[b] p2.addr n2 = false by simp [hir2])]
-                          rw [if_neg (show ¬ inRange m.blocks[b] p2.addr n2 = false by simp [hir2])]
+                        · rw [ite_eq_right (show ¬ inRange m.blocks[b] p2.addr n2 = false by simp [hir2])]
+                          rw [ite_eq_right (show ¬ inRange m.blocks[b] p2.addr n2 = false by simp [hir2])]
                           have hoff :
                               p2.addr - m.blocks[b].base + n2 ≤ p.addr - m.blocks[b].base ∨
                               p.addr - m.blocks[b].base + bs.length ≤ p2.addr - m.blocks[b].base := by
                             simp only [inRange, Bool.and_eq_true, decide_eq_true_eq] at hinrange' hir2
                             omega
                           rw [hbytes2, hbase2, getBytes_setBytes_other _ _ _ _ _ hoff]
-                        · rw [if_pos (by simpa using hir2)]
-                          rw [if_pos (by simpa using hir2)]
-                      · rw [if_pos (by simpa using hl2)]
-                        rw [if_pos (by simpa using hl2)]
-                    · rw [if_neg hbeq]
+                        · rw [ite_eq_left (by simpa using hir2)]
+                          rw [ite_eq_left (by simpa using hir2)]
+                      · rw [ite_eq_left (by simpa using hl2)]
+                        rw [ite_eq_left (by simpa using hl2)]
+                    · rw [ite_eq_right hbeq]
                   · have hb2'' : ¬ b2 < (m.blocks.set b blk' h).size := by rw [Array.size_set]; exact hb2
-                    rw [dif_neg hb2'']
-                    rw [dif_neg hb2]
+                    rw [dite_eq_right hb2'']
+                    rw [dite_eq_right hb2]
       · simp_all
 
 /-- info: 'loadBytes_storeBytes_other' depends on axioms: [propext, Quot.sound] -/
@@ -842,10 +842,10 @@ theorem load_alloc_unchanged (m m' : Mem) (size align : Nat) (bid : BlockId) (p 
     subst hm
     simp only [load]
     by_cases haddr0 : p.addr = 0
-    · rw [if_pos haddr0]
-      rw [if_pos haddr0]
-    · rw [if_neg haddr0]
-      rw [if_neg haddr0]
+    · rw [ite_eq_left haddr0]
+      rw [ite_eq_left haddr0]
+    · rw [ite_eq_right haddr0]
+      rw [ite_eq_right haddr0]
       cases hpprov : p.prov with
       | none => rfl
       | some b2 =>
@@ -854,15 +854,15 @@ theorem load_alloc_unchanged (m m' : Mem) (size align : Nat) (bid : BlockId) (p 
         generalize hnbdef : ({ base := ((m.next + align - 1) / align) * align, size := size, live := true, readOnly := false, bytes := Array.replicate size Memval.undef } : Block) = nb at *
         by_cases hb2 : b2 < m.blocks.size
         · have hb2' : b2 < (m.blocks.push nb).size := by rw [Array.size_push]; exact Nat.lt_succ_of_lt hb2
-          rw [dif_pos hb2']
-          rw [dif_pos hb2]
+          rw [dite_eq_left hb2']
+          rw [dite_eq_left hb2]
           rw [Array.getElem_push_lt hb2]
         · have hb2' : ¬ b2 < (m.blocks.push nb).size := by
             rw [Array.size_push]
             intro hc
             exact hne (Nat.le_antisymm (Nat.le_of_lt_succ hc) (Nat.le_of_not_lt hb2))
-          rw [dif_neg hb2']
-          rw [dif_neg hb2]
+          rw [dite_eq_right hb2']
+          rw [dite_eq_right hb2]
 
 /-- info: 'load_alloc_unchanged' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms load_alloc_unchanged
@@ -896,18 +896,18 @@ theorem load_alloc_same (m m' : Mem) (size align : Nat) (bid : BlockId) (p : Ptr
     simp only [load, hp, haddr0]
     generalize hnbdef : ({ base := ((m.next + align - 1) / align) * align, size := size, live := true, readOnly := false, bytes := Array.replicate size Memval.undef } : Block) = nb at *
     have hb' : m.blocks.size < (m.blocks.push nb).size := by rw [Array.size_push]; omega
-    rw [dif_pos hb']
+    rw [dite_eq_left hb']
     rw [Array.getElem_push_eq]
     have hnblive : nb.live = true := by rw [← hnbdef]
     have hnbbase : nb.base = ((m.next + align - 1) / align) * align := by rw [← hnbdef]
     have hnbsize : nb.size = size := by rw [← hnbdef]
     have hnbbytes : nb.bytes = Array.replicate size Memval.undef := by rw [← hnbdef]
     simp only [Bool.not_eq_true'] at *
-    rw [if_neg (show nb.live ≠ false by simp [hnblive])]
+    rw [ite_eq_right (show nb.live ≠ false by simp [hnblive])]
     have hir : inRange nb p.addr c.size = true := by
       simp only [inRange, Bool.and_eq_true, decide_eq_true_eq, hnbbase, hnbsize]
       omega
-    rw [if_neg (show ¬ inRange nb p.addr c.size = false by simp [hir])]
+    rw [ite_eq_right (show ¬ inRange nb p.addr c.size = false by simp [hir])]
     rw [hnbbytes, hnbbase]
     rw [getBytes_replicate_undef]
     exact decode_encode (.indet c) trivial
@@ -928,7 +928,7 @@ theorem load_free (m m' : Mem) (b : BlockId) (p : Ptr) (c : Chunk)
       simp only [load, hp, haddr0]
       have hb' : b < (m.blocks.set b { m.blocks[b] with live := false, bytes := #[] } h).size := by
         rw [Array.size_set]; exact h
-      rw [dif_pos hb']
+      rw [dite_eq_left hb']
       rw [Array.getElem_set_self h]
       simp
     · simp_all
@@ -949,10 +949,10 @@ theorem load_free_other (m m' : Mem) (b : BlockId) (p : Ptr) (c : Chunk)
       rw [← hfree]
       simp only [load]
       by_cases haddr0 : p.addr = 0
-      · rw [if_pos haddr0]
-        rw [if_pos haddr0]
-      · rw [if_neg haddr0]
-        rw [if_neg haddr0]
+      · rw [ite_eq_left haddr0]
+        rw [ite_eq_left haddr0]
+      · rw [ite_eq_right haddr0]
+        rw [ite_eq_right haddr0]
         cases hpprov : p.prov with
         | none => rfl
         | some b2 =>
@@ -961,14 +961,14 @@ theorem load_free_other (m m' : Mem) (b : BlockId) (p : Ptr) (c : Chunk)
           by_cases hb2 : b2 < m.blocks.size
           · have hb2' : b2 < (m.blocks.set b { m.blocks[b] with live := false, bytes := #[] } h).size := by
               rw [Array.size_set]; exact hb2
-            rw [dif_pos hb2']
-            rw [dif_pos hb2]
+            rw [dite_eq_left hb2']
+            rw [dite_eq_left hb2]
             rw [Array.getElem_set h hb2']
-            rw [if_neg hbne]
+            rw [ite_eq_right hbne]
           · have hb2' : ¬ b2 < (m.blocks.set b { m.blocks[b] with live := false, bytes := #[] } h).size := by
               rw [Array.size_set]; exact hb2
-            rw [dif_neg hb2']
-            rw [dif_neg hb2]
+            rw [dite_eq_right hb2']
+            rw [dite_eq_right hb2]
     · simp_all
   · simp_all
 

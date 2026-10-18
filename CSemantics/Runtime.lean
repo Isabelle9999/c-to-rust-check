@@ -182,11 +182,11 @@ theorem mkVal_inRange (ty : IntType) (v : Int) :
                  IntType.width, rankWidth, x86_64, if_false_bool,
                  two_pow_1, two_pow_8, two_pow_16, two_pow_32, two_pow_64] <;>
       omega
-  · -- signed: eq_self_iff_true reduces (true:Bool)=true → True; if_true then reduces
+  · -- signed: eq_self_iff_true reduces (true:Bool)=true → True; ite_true then reduces
     -- the outer ite; omega handles the remaining Prop ite on r ≥ m/2.
     cases rank <;>
       simp only [mkVal, mkValFor, Value.toIntVal, IntType.minVal, IntType.maxVal, IntType.modulus,
-                 IntType.width, rankWidth, x86_64, if_true,
+                 IntType.width, rankWidth, x86_64, ite_true,
                  two_pow_1, two_pow_8, two_pow_16, two_pow_32, two_pow_64] <;>
       omega
 
@@ -209,7 +209,7 @@ theorem mkVal_idem (ty : IntType) (v : Int) :
       omega
   · cases rank <;>
       simp only [mkVal, mkValFor, Value.toIntVal, IntType.minVal, IntType.maxVal, IntType.modulus,
-                 IntType.width, rankWidth, x86_64, if_true,
+                 IntType.width, rankWidth, x86_64, ite_true,
                  Value.int.injEq, true_and,
                  two_pow_1, two_pow_8, two_pow_16, two_pow_32, two_pow_64] at * <;>
       omega
@@ -257,7 +257,7 @@ theorem mkVal_id_of_inRange (ty : IntType) (v : Int)
       omega
   · cases rank <;>
       simp only [mkVal, mkValFor, IntType.minVal, IntType.maxVal, IntType.modulus,
-                 IntType.width, rankWidth, x86_64, if_true,
+                 IntType.width, rankWidth, x86_64, ite_true,
                  Value.int.injEq, true_and,
                  two_pow_1, two_pow_8, two_pow_16, two_pow_32, two_pow_64] at * <;>
       omega
@@ -308,7 +308,7 @@ theorem convert_id_of_inRange (dst : IntType) (v : Value)
   rw [convertSrc_stable_inRange dst v hlo hhi]
   exact mkVal_id_of_inRange dst v.toIntVal hlo hhi
 
-/-- info: 'convert_id_of_inRange' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'convert_id_of_inRange' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms convert_id_of_inRange
 
 -- convert_bool: C11 6.3.1.2 — converting to the canonical (unsigned) _Bool type
@@ -323,7 +323,7 @@ theorem convert_bool (dst : IntType) (v : Value)
         rankWidth, two_pow_1]
   split <;> simp_all
 
-/-- info: 'convert_bool' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'convert_bool' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms convert_bool
 
 -- scalars: none = declared but not yet assigned (reading traps)
