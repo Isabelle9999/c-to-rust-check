@@ -44,6 +44,7 @@ check "a member of a returned struct is not an lvalue" \
   'member_rvalue.c:4:5: TypeError TypeError.NotLvalue (CExpr.member (CExpr.call "mk" [CExpr.var "a"]) "x" false)' "2" \
   tests/locations/member_rvalue.c f 1
 check "a nested anonymous struct has its own layout" "4" "0" tests/locations/anon_nested.c f 1
+check "a union result shows its first member" "{i = 7}" "0" tests/locations/union_result.c f 7
 check "and_or(2): no bump runs"              "1111" "0" tests/locations/and_or.c f 2
 check "and_or(3) traps below the comment" "and_or.c:12:15: TRAP Trap.divByZero" "5" \
   tests/locations/and_or.c f 3

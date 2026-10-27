@@ -3041,6 +3041,7 @@ private def oracleCases : List (Bool × String) := [
   (true,  "struct n { int v; struct n *next; }; int f(int k){ struct n a; struct n b; a.v = k; a.next = &b; b.v = 1; b.next = 0; return a.next->v + (a.next->next == 0); }"),
   (true,  "struct p { int x; }; int g(const struct p *q){ return q->x; } int f(int k){ struct p b; b.x = k; return g(&b); }"),
   (false, "struct cp { const int id; int v; }; int f(int k){ struct cp x; struct cp y; y.v = k; x = y; return x.v; }"),
+  (false, "struct cp { const int id; int v; }; struct w { struct cp c; }; int f(int k){ struct w x; struct w y; y.c.v = k; x = y; return x.c.v; }"),
   (false, "struct cp { const int id; int v; }; int f(int k){ struct cp x; x.id = k; return x.id; }"),
   (false, "struct p { int x; }; int f(int k){ struct p a; a.x = k; return a.z; }"),
   (false, "int f(int k){ int a = k; return a.x; }"),
