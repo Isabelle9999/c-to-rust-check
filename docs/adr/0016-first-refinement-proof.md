@@ -46,10 +46,9 @@ conditions `hdef` supplies.
 
 Effort, for sizing the general tooling: 310 lines for the C side
 (`CPrograms/PairOrder.lean`, 131 of them the core program as a literal), 86
-for `proofs/Refines.lean`, 55 generated. The C-side run proof took about
-70 minutes and the generated model about 57, measured as elapsed time
-between this branch's commits; the latter figure includes the toolchain
-move of ADR 0015, which landed with it. Per-program proofs at this cost do
+for `proofs/Refines.lean`, 55 generated. The C-side run proof took one working
+session of about 50 minutes, and the two theorems in `proofs/Refines.lean`
+another of about 50. Per-program proofs at this cost do
 not scale: the next step is tooling that derives the run proof and the
 precondition instead of writing them.
 
