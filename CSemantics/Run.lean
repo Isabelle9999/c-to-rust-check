@@ -327,7 +327,7 @@ def fullPipeline (prog : CProgram) : Except PipelineError ValidatedProgram := do
 
 -- core form left to run: a brk only above a loop frame, a loop frame only
 -- under a seq
-def contOK : Cont → Bool
+def contOK : Kont → Bool
   | .stop            => true
   | .seq ss k        => ss.all (coreNFStmt (unwindToLoop k).isSome) && contOK k
   | .loop _ body k _ => body.all (coreNFStmt true) && seqCanPop k && contOK k
@@ -339,7 +339,7 @@ def Runnable (c : Config) : Prop :=
   (∀ fr ∈ c.calls, contOK fr.cont ∧ seqCanPop fr.cont) ∧
   ∀ (n : String) (f : CFunc), c.funcs[n]? = some f → f.body.all (coreNFStmt false)
 
-private theorem contOK_unwind {k k' : Cont} (hk : contOK k) (hu : unwindToLoop k = some k') :
+private theorem contOK_unwind {k k' : Kont} (hk : contOK k) (hu : unwindToLoop k = some k') :
     contOK k' ∧ seqCanPop k' := by
   induction k with
   | stop => simp [unwindToLoop] at hu
@@ -356,7 +356,7 @@ private theorem contOK_unwind {k k' : Cont} (hk : contOK k) (hu : unwindToLoop k
       simp only [contOK] at hk
       exact ih hk hu
 
-private theorem contOK_tail {s : CStmt} {rest : List CStmt} {k : Cont}
+private theorem contOK_tail {s : CStmt} {rest : List CStmt} {k : Kont}
     (h : contOK (.seq (s :: rest) k)) :
     coreNFStmt (unwindToLoop k).isSome s ∧ contOK (.seq rest k) := by
   simp only [contOK, List.all_cons, Bool.and_eq_true] at h ⊢

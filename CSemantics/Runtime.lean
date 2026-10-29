@@ -354,12 +354,12 @@ inductive Trap where
 
 -- continuation frames
 -- loop carries the location where the while was entered (for loop-retest trap reporting)
-inductive Cont where
+inductive Kont where
   | stop
-  | seq  (rest : List CStmt) (k : Cont)
-  | loop (cond : CExpr) (body : List CStmt) (k : Cont) (loc : Option Loc)
+  | seq  (rest : List CStmt) (k : Kont)
+  | loop (cond : CExpr) (body : List CStmt) (k : Kont) (loc : Option Loc)
   -- blocks a statement list allocated; freed when it ends, by any exit
-  | scope (ids : List BlockId) (k : Cont)
+  | scope (ids : List BlockId) (k : Kont)
   deriving Repr, BEq
 
 -- terminal result; outOfMemory: the allocator ran out of addresses (D2),
@@ -372,7 +372,7 @@ inductive Outcome where
 
 -- suspended caller frame
 structure Frame where
-  cont      : Cont
+  cont      : Kont
   env       : Env
   dest      : Option String
   callee    : String                  -- name of the function called
@@ -396,7 +396,7 @@ def Mem.empty : Mem := { blocks := #[], next := 4096 }
 
 -- machine configuration
 structure Config where
-  cont    : Cont
+  cont    : Kont
   env     : Env
   calls   : List Frame
   funcs   : Std.HashMap String CFunc := ∅

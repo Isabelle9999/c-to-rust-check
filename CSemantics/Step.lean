@@ -8,13 +8,13 @@ def noncall : CExpr → Bool
 
 -- seqCanPop: false for loop and scope frames; seq-empty must not fire at
 -- loop-retest or scope exit
-def seqCanPop : Cont → Bool
+def seqCanPop : Kont → Bool
   | .loop _ _ _ _ => false
   | .scope _ _    => false
   | _             => true
 
 -- unwindToLoop: skip seq and scope frames to find the nearest enclosing loop's exit continuation
-def unwindToLoop : Cont → Option Cont
+def unwindToLoop : Kont → Option Kont
   | .stop           => none
   | .loop _ _ k' _ => some k'
   | .seq _ k        => unwindToLoop k
@@ -22,7 +22,7 @@ def unwindToLoop : Cont → Option Cont
 
 -- blocks of the scope frames in k, up to the nearest loop frame (toLoop) or
 -- to the end of the activation
-def scopes (toLoop : Bool) : Cont → List BlockId
+def scopes (toLoop : Bool) : Kont → List BlockId
   | .stop         => []
   | .seq _ k      => scopes toLoop k
   | .loop _ _ k _ => if toLoop then [] else scopes toLoop k
@@ -951,14 +951,14 @@ theorem halt_no_step : ∀ c o, step? c = some (.halt o) → ∀ c', ¬ Step c (
   rw [hhalt] at this
   exact absurd this (by simp)
 
-private inductive EnclosedBy : Cont → CExpr → List CStmt → Cont → Prop where
+private inductive EnclosedBy : Kont → CExpr → List CStmt → Kont → Prop where
   | base (cond body k' loc) : EnclosedBy (.loop cond body k' loc) cond body k'
   | seq  {rest k cond body k'} :
       EnclosedBy k cond body k' → EnclosedBy (.seq rest k) cond body k'
   | scope {ids k cond body k'} :
       EnclosedBy k cond body k' → EnclosedBy (.scope ids k) cond body k'
 
-theorem unwindToLoop_spec {k k' : Cont} :
+theorem unwindToLoop_spec {k k' : Kont} :
     unwindToLoop k = some k' → ∃ cond body, EnclosedBy k cond body k' := by
   induction k with
   | stop =>
