@@ -169,3 +169,16 @@ jobs:
       - run: lake build
       - run: lake test
       - run: bash scripts/translation_validate.sh
+  proofs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt
+      - uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: proofs
+          use-mathlib-cache: true
+      - run: cargo test --manifest-path proofs/rust/Cargo.toml

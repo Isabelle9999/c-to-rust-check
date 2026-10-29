@@ -39,3 +39,6 @@ and a value read from uninitialized memory is carried until it is used.
 Structs and unions: member access, layout by the x86-64 System V ABI,
 whole-struct copies, passing and returning by value, and a union's members
 sharing bytes.
+The first refinement proof exists: for one corpus program, a safe Rust
+translation returns the C result on every defined input, and an off-by-one
+translation provably does not. See `docs/adr/0016-first-refinement-proof.md`.
