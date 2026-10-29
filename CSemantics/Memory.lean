@@ -285,7 +285,7 @@ def storeBytes (m : Mem) (p : Ptr) (bs : List Memval) : Except MemError Mem :=
         .ok { m with blocks := m.blocks.set b { blk with bytes := bytes' } h }
     else .error .outOfBounds
 
-private theorem setBytes_size (arr : Array Memval) (off : Nat) (cells : List Memval) :
+theorem setBytes_size (arr : Array Memval) (off : Nat) (cells : List Memval) :
     (setBytes arr off cells).size = arr.size := by
   induction cells generalizing off arr with
   | nil => rfl

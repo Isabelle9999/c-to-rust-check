@@ -30,7 +30,7 @@ def scopes (toLoop : Bool) : Cont → List BlockId
 
 -- evalCallArgs: each argument's value bound to its parameter, or a Trap; an
 -- array argument is its first element's address (C11 6.3.2.1p3, 6.7.6.3p7)
-private def evalCallArgs (mem : Mem) (env : Env) (params : List Param) (args : List CExpr)
+def evalCallArgs (mem : Mem) (env : Env) (params : List Param) (args : List CExpr)
     : Except Trap (Std.HashMap String (Option Value)) :=
   (params.zip args).foldlM (fun sc (p, e) =>
     match evalDet mem env e with
