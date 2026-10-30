@@ -2783,6 +2783,40 @@ private def runConsistencyTest : IO Unit := do
 
   IO.println s!"consistency: {cnt} type agreements verified, 0 mismatches"
 
+-- detection mode (ADR 0017) against the sanitizer builds: on every corpus
+-- input the baselines record as defined, both modes give the same result;
+-- on every input a sanitizer flags (bench/baseline/<name>.ub.txt), detection
+-- mode traps
+private def runDetectOracle : IO Unit := do
+  let mut agree : Nat := 0
+  let mut trapped : Nat := 0
+  for name in ← corpusNames do
+    let prog ← parseGolden name
+    let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"detect {name}: {repr e}"))
+    let some entry := vp.prog.functions.find? (·.name == name)
+      | throw (IO.userError s!"detect {name}: no function {name}")
+    let ubPath := s!"bench/baseline/{name}.ub.txt"
+    let ubText ← if ← System.FilePath.pathExists ubPath then IO.FS.readFile ubPath else pure ""
+    for (file, ub) in [(← IO.FS.readFile s!"bench/baseline/{name}.txt", false), (ubText, true)] do
+      for line in file.splitOn "\n" do
+        let line := line.trimAscii.toString
+        if line.isEmpty || line.startsWith "#" then continue
+        let inputStr := (line.splitOn "\t").head?.getD ""
+        let tokens := (inputStr.split Char.isWhitespace).toList.map (·.toString) |>.filter (!·.isEmpty)
+        let some args := parseArgsLocal entry.params tokens
+          | throw (IO.userError s!"detect {name}: cannot parse input {inputStr}")
+        let d ← ofExcept (runProgram vp entry.name args 100000 true |>.mapError (fun e => s!"detect {name}: {repr e}"))
+        if ub then
+          let .trapped _ _ := d
+            | throw (IO.userError s!"detect {name}: sanitizer-flagged input {inputStr} ran to {repr d}")
+          trapped := trapped + 1
+        else
+          let w ← ofExcept (runProgram vp entry.name args 100000 |>.mapError (fun e => s!"detect {name}: {repr e}"))
+          if d != w then
+            throw (IO.userError s!"detect {name}: defined input {inputStr}: detection {repr d}, defined {repr w}")
+          agree := agree + 1
+  IO.println s!"detect oracle: {agree} defined inputs agree in both modes, {trapped} sanitizer-flagged inputs trap"
+
 -- compiler-oracle test for result types: one C file that, for every ordered
 -- pair of the 12 canonical integer types (144 pairs: 12×12 — bool, char,
 -- schar, uchar, short, ushort, int, uint, long, ulong, llong, ullong, the
@@ -3870,6 +3904,7 @@ def main : IO Unit := do
   runSizeofChecks
   runTrapClasses
   runPairOrderLink
+  runDetectOracle
 
   -- ── location invariance: locs don't affect coreNF/validate/run ─
   runLocInvariance

@@ -284,6 +284,13 @@ PROGRAMS = [
         [{"kind": "scalar", "lo": -1000, "hi": 1000}],
     ),
     (
+        "ub_arith",
+        [
+            {"kind": "scalar", "lo": -2147483648, "hi": 2147483647},
+            {"kind": "scalar", "lo": -2147483648, "hi": 2147483647},
+        ],
+    ),
+    (
         "pair_order",
         [
             {"kind": "scalar", "lo": -2147483648, "hi": 2147483647},

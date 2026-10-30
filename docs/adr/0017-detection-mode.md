@@ -28,9 +28,13 @@ holds in both modes.
 
 ## Grounds
 
-C11 6.5p5 and 6.5.7p4. The trap-class test reaches both new traps, one of
-them inside a call. Detection mode found one overflow in this repository's
-own test fixture, which relied on wrapping; the fixture was corrected.
+C11 6.5p5 and 6.5.7p4. `runDetectOracle` checks the mode against the
+sanitizer builds: on 5,531 corpus inputs the baselines record as defined,
+both modes give the same result; on the 141 inputs a sanitizer flags (two
+programs, `pair_order` and `ub_arith`), detection mode traps. The trap-class
+test reaches both new traps, one of them inside a call. Detection mode
+found one overflow in this repository's own test fixture, which relied on
+wrapping; the fixture was corrected.
 
 ## Consequences
 

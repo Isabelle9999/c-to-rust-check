@@ -706,6 +706,11 @@ A run is in one of two modes (ADR 0017), chosen when it starts
   the same in both modes, and on an input with none of these the two
   modes give the same result.
 
+The test that pins this is `runDetectOracle`: on every input of every
+corpus program the baselines record as defined, both modes agree; on every
+input a sanitizer build flags (`bench/baseline/<name>.ub.txt`), detection
+mode traps.
+
 ---
 
 ## 6. Running the differential gate
