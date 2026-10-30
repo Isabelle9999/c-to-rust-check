@@ -1,0 +1,293 @@
+{
+  "file": "prog.c",
+  "functions": [
+    {
+      "body": [
+        {
+          "cond": {
+            "kind": "binop",
+            "l": {
+              "arrow": true,
+              "e": {
+                "kind": "var",
+                "name": "p"
+              },
+              "field": "lo",
+              "kind": "member"
+            },
+            "op": ">",
+            "r": {
+              "arrow": true,
+              "e": {
+                "kind": "var",
+                "name": "p"
+              },
+              "field": "hi",
+              "kind": "member"
+            }
+          },
+          "kind": "if",
+          "loc": {
+            "col": 5,
+            "line": 12
+          },
+          "then": [
+            {
+              "init": {
+                "arrow": true,
+                "e": {
+                  "kind": "var",
+                  "name": "p"
+                },
+                "field": "lo",
+                "kind": "member"
+              },
+              "kind": "decl",
+              "loc": {
+                "col": 13,
+                "line": 13
+              },
+              "name": "t",
+              "type": "int"
+            },
+            {
+              "kind": "assign",
+              "lhs": {
+                "arrow": true,
+                "e": {
+                  "kind": "var",
+                  "name": "p"
+                },
+                "field": "lo",
+                "kind": "member"
+              },
+              "loc": {
+                "col": 9,
+                "line": 14
+              },
+              "op": "=",
+              "rhs": {
+                "arrow": true,
+                "e": {
+                  "kind": "var",
+                  "name": "p"
+                },
+                "field": "hi",
+                "kind": "member"
+              }
+            },
+            {
+              "kind": "assign",
+              "lhs": {
+                "arrow": true,
+                "e": {
+                  "kind": "var",
+                  "name": "p"
+                },
+                "field": "hi",
+                "kind": "member"
+              },
+              "loc": {
+                "col": 9,
+                "line": 15
+              },
+              "op": "=",
+              "rhs": {
+                "kind": "var",
+                "name": "t"
+              }
+            },
+            {
+              "kind": "return",
+              "loc": {
+                "col": 9,
+                "line": 16
+              },
+              "value": {
+                "kind": "intlit",
+                "radix": 10,
+                "suffix": "",
+                "value": 1
+              }
+            }
+          ]
+        },
+        {
+          "kind": "return",
+          "loc": {
+            "col": 5,
+            "line": 18
+          },
+          "value": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 0
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 11
+      },
+      "name": "order",
+      "params": [
+        {
+          "name": "p",
+          "type": {
+            "ptr": {
+              "struct": "pair"
+            }
+          }
+        }
+      ],
+      "ret": "int"
+    },
+    {
+      "body": [
+        {
+          "kind": "decl",
+          "loc": {
+            "col": 17,
+            "line": 22
+          },
+          "name": "s",
+          "type": {
+            "struct": "pair"
+          }
+        },
+        {
+          "kind": "assign",
+          "lhs": {
+            "e": {
+              "kind": "var",
+              "name": "s"
+            },
+            "field": "lo",
+            "kind": "member"
+          },
+          "loc": {
+            "col": 5,
+            "line": 23
+          },
+          "op": "=",
+          "rhs": {
+            "kind": "var",
+            "name": "a"
+          }
+        },
+        {
+          "kind": "assign",
+          "lhs": {
+            "e": {
+              "kind": "var",
+              "name": "s"
+            },
+            "field": "hi",
+            "kind": "member"
+          },
+          "loc": {
+            "col": 5,
+            "line": 24
+          },
+          "op": "=",
+          "rhs": {
+            "kind": "var",
+            "name": "b"
+          }
+        },
+        {
+          "init": {
+            "args": [
+              {
+                "e": {
+                  "kind": "var",
+                  "name": "s"
+                },
+                "kind": "addrof"
+              }
+            ],
+            "kind": "call",
+            "name": "order"
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 25
+          },
+          "name": "sw",
+          "type": "int"
+        },
+        {
+          "kind": "return",
+          "loc": {
+            "col": 5,
+            "line": 26
+          },
+          "value": {
+            "kind": "binop",
+            "l": {
+              "kind": "binop",
+              "l": {
+                "e": {
+                  "kind": "var",
+                  "name": "s"
+                },
+                "field": "hi",
+                "kind": "member"
+              },
+              "op": "-",
+              "r": {
+                "e": {
+                  "kind": "var",
+                  "name": "s"
+                },
+                "field": "lo",
+                "kind": "member"
+              }
+            },
+            "op": "+",
+            "r": {
+              "kind": "var",
+              "name": "sw"
+            }
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 21
+      },
+      "name": "pair_order",
+      "params": [
+        {
+          "name": "a",
+          "type": "int"
+        },
+        {
+          "name": "b",
+          "type": "int"
+        }
+      ],
+      "ret": "int"
+    }
+  ],
+  "schema_version": 8,
+  "structs": [
+    {
+      "fields": [
+        {
+          "name": "lo",
+          "type": "int"
+        },
+        {
+          "name": "hi",
+          "type": "int"
+        }
+      ],
+      "name": "pair"
+    }
+  ]
+}

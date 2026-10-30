@@ -17,7 +17,7 @@ def isZero : Value → Bool
   | .agg _ _ => false
 
 -- C11 6.3.1.1 integer promotions: ranks below int → promote to signed int
-private def promote : Value → Value
+def promote : Value → Value
   | .int ty v => match ty.rank with
     | .char_ | .plainChar_ | .short_ | .bool_ => mkVal ⟨true, .int_⟩ v
     | _ => .int ty v
@@ -25,7 +25,7 @@ private def promote : Value → Value
   | v => v
 
 -- the integer type of an integer value, determinate or not
-private def intTy : Value → Option IntType
+def intTy : Value → Option IntType
   | .int ty _             => some ty
   | .indet (.scalar ty _) => some ty
   | _                     => none
@@ -40,7 +40,7 @@ private def ctmod (a b : Int) : Int := a - b * ctdiv a b
 -- C11 6.3.1.8 usual arithmetic conversions (after promotion, rank ≥ int).
 -- usualArithType (Runtime.lean) picks the common result type; shared with
 -- Types.lean's convType so the static and dynamic results cannot drift.
-private def conv (a b : Value) : Value × Value :=
+def conv (a b : Value) : Value × Value :=
   let a := promote a; let b := promote b
   match intTy a, intTy b with
   | some ta, some tb =>
@@ -52,7 +52,7 @@ private def conv (a b : Value) : Value × Value :=
   | _, _ => (a, b)
 
 -- unified arithmetic for all integer types; a b are already same type ty
-private def applyBinopSame (op : String) (ty : IntType) (a b : Int) : Except Trap Value := do
+def applyBinopSame (op : String) (ty : IntType) (a b : Int) : Except Trap Value := do
   let m := ty.modulus x86_64
   match op with
   | "+"  => return mkVal ty (a + b)
@@ -81,7 +81,7 @@ private def applyBinopSame (op : String) (ty : IntType) (a b : Int) : Except Tra
              return mkVal ty (Int.ofNat (ua ^^^ ub))
   | _    => throw (.notCore op)
 
-private def applyBinop (op : String) : Value → Value → Except Trap Value
+def applyBinop (op : String) : Value → Value → Except Trap Value
   | .int ta a, .int tb b =>
     if ta == tb then applyBinopSame op ta a b
     else throw (.notCore "type-mismatch")
@@ -213,7 +213,7 @@ def notDead (mem : Mem) : Value → Except Trap Unit
   | _                  => pure ()
 
 -- a pointer operand's type, determinate or not
-private def ptrTy? : Value → Option CType
+def ptrTy? : Value → Option CType
   | .ptr ty _          => some (.ptr ty false)
   | .indet (.ptr ty c) => some (.ptr ty c)
   | _                  => none

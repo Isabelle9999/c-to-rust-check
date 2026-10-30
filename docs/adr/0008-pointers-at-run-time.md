@@ -34,7 +34,7 @@ and the body starts by declaring the object from it.
 body, a compound statement, and a lowered `switch` with a hoisted object.
 Entering a block allocates one memory block per object declared directly
 in it, in order, sized and aligned by the object's type, and pushes
-`Cont.scope ids` under the block's statements. `obj` stores its
+`Kont.scope ids` under the block's statements. `obj` stores its
 initializer, and a `const` object then turns read-only. The scope's blocks
 are freed when the block's statements end, when `break` leaves the block
 (every scope up to the loop's), and when `return` leaves the function

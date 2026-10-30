@@ -54,13 +54,15 @@ translation-validation() { bash scripts/translation_validate.sh; }
 
 lean-differential() { bash scripts/lean_diff.sh && bash tests/crun_test.sh; }
 
+proofs() { (cd proofs && lake exe cache get && lake build) && cargo test --manifest-path proofs/rust/Cargo.toml; }
+
 pinned-toolchain-gates() {
   gcc --version && clang --version && python3 --version &&
     gcc --version | head -1 | grep -q ' 15\.' && clang --version | head -1 | grep -q 'version 21\.'
 }
 
 jobs=(lean-build no-sorry python-lint python-test oracle-smoke baseline-check
-  translation-validation lean-differential pinned-toolchain-gates)
+  translation-validation lean-differential pinned-toolchain-gates proofs)
 if [ $# -gt 0 ]; then jobs=("$@"); fi
 logs=$(mktemp -d)
 fail=0

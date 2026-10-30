@@ -159,7 +159,7 @@ The machine state is a `Config`:
 
 ```
 structure Config where
-  cont  : Cont                      -- what to do next
+  cont  : Kont                      -- what to do next
   env   : Env                       -- scalar and memory-object bindings
   calls : List Frame                -- call stack; empty at program entry
   funcs : Std.HashMap String CFunc  -- function table; fixed for the run
@@ -170,14 +170,14 @@ structure Config where
 step modifies it.  `funcs_unchanged` (Frame.lean) proves
 `Step c (.cont c') → c'.funcs = c.funcs`.
 
-`Cont` is a four-constructor inductive:
+`Kont` is a four-constructor inductive:
 
 ```
-inductive Cont where
+inductive Kont where
   | stop                                             -- program finished
-  | seq  (rest : List CStmt) (k : Cont)             -- statement list, then k
-  | loop (cond : CExpr) (body : List CStmt) (k : Cont)  -- retest frame for whl
-  | scope (ids : List BlockId) (k : Cont)           -- a block's memory blocks
+  | seq  (rest : List CStmt) (k : Kont)             -- statement list, then k
+  | loop (cond : CExpr) (body : List CStmt) (k : Kont)  -- retest frame for whl
+  | scope (ids : List BlockId) (k : Kont)           -- a block's memory blocks
 ```
 
 The `loop` frame is created by `whl-enter` when the condition is nonzero
@@ -232,7 +232,7 @@ The suspended-caller state is a **frame**:
 
 ```
 structure Frame where
-  cont    : Cont                    -- caller's continuation after the call
+  cont    : Kont                    -- caller's continuation after the call
   env     : Env                     -- caller's scalar and memory-object bindings
   dest    : Option String           -- destination variable (none for exprstmt)
   callee  : String                  -- name of the callee

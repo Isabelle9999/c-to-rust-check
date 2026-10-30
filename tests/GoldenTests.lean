@@ -7,6 +7,7 @@ import CSemantics.Run
 import CSemantics.Render
 import CSemantics.LitType
 import CSemantics.Types
+import CPrograms
 
 private def ofExcept {α : Type} : Except String α → IO α
   | .ok v    => pure v
@@ -2084,6 +2085,23 @@ private def runTrapClasses : IO Unit := do
     | r => throw (IO.userError s!"trap classes: f({k}): expected {repr t}, got {repr r}")
   IO.println s!"trap classes: {traps.length} reached, each with its own trap"
 
+-- the refinement proof runs CPrograms.PairOrder: it must be the pipeline's
+-- own output for the corpus program, and start what initConfig starts
+private def runPairOrderLink : IO Unit := do
+  let prog ← parseGolden "pair_order"
+  let vp ← match fullPipeline prog with
+    | .ok vp => pure vp
+    | .error e => throw (IO.userError s!"pair_order link: pipeline: {repr e}")
+  if toString (repr vp.prog) != toString (repr PairOrder.ast) then
+    throw (IO.userError "pair_order link: the pipeline's core program differs from PairOrder.ast")
+  for (a, b) in [((3 : Int), (9 : Int)), (9, 3), (-2147483648, 2147483647)] do
+    match initConfig vp "pair_order" [.scalar (.int PairOrder.int32 a), .scalar (.int PairOrder.int32 b)] with
+    | .ok c =>
+      if !(c == PairOrder.start a b) then
+        throw (IO.userError s!"pair_order link: start {a} {b} differs from initConfig")
+    | .error e => throw (IO.userError s!"pair_order link: initConfig: {repr e}")
+  IO.println "pair_order link: core program and start configuration match the pipeline"
+
 -- invariance: coreNF, validate outcome, elabCheck acceptance, and run result are
 -- identical for each corpus program and for stripLocs of it
 private def runLocInvariance : IO Unit := do
@@ -3847,6 +3865,7 @@ def main : IO Unit := do
   runLocFixtureK
   runSizeofChecks
   runTrapClasses
+  runPairOrderLink
 
   -- ── location invariance: locs don't affect coreNF/validate/run ─
   runLocInvariance

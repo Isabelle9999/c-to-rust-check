@@ -123,8 +123,8 @@ entry into the statement list declaring it until that list ends, any
 way. On entering a list, every memory object (D3: an array, a struct, a
 union, or an address-taken scalar) declared directly in it is allocated,
 in order — for a function body, also every parameter that is a memory
-object, from the arguments — and `Cont.scope (blocks : List BlockId) (k
-: Cont)` is pushed beneath the list's frame; a new constructor, not a
+object, from the arguments — and `Kont.scope (blocks : List BlockId) (k
+: Kont)` is pushed beneath the list's frame; a new constructor, not a
 field on the existing one, so unwinding sees and frees through it. A
 list allocating nothing pushes nothing, so a program with no memory
 objects takes today's exact steps. Every exit frees every such frame
