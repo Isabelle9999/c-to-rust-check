@@ -41,7 +41,8 @@ since the budget is ours to set.
 ISO/IEC 9899:2011 Annex J.2 and the clauses each entry cites. The table is
 pinned by `runUbTable`, which compares its rows with `Trap.j2` and
 `j2Clause`; every trap in it is reached by `runTrapClasses`, the left
-shift both ways.
+shift both ways. The detect oracle now checks the trap against the
+sanitizer's own label for each flagged input.
 
 ## Consequences
 

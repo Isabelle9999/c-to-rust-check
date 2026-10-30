@@ -2808,10 +2808,18 @@ private def runConsistencyTest : IO Unit := do
 
   IO.println s!"consistency: {cnt} type agreements verified, 0 mismatches"
 
+-- the traps a sanitizer label may correspond to (ADR 0018)
+private def labelTraps : String → List Trap
+  | "signed-integer-overflow" => [.signedOverflow, .divOverflow]
+  | "invalid-shift-base" => [.badLeftShift]
+  | "invalid-shift-exponent" => [.shiftOverflow]
+  | "integer-divide-by-zero" => [.divByZero, .modByZero]
+  | _ => []
+
 -- detection mode (ADR 0017) against the sanitizer builds: on every corpus
 -- input the baselines record as defined, both modes give the same result;
 -- on every input a sanitizer flags (bench/baseline/<name>.ub.txt), detection
--- mode traps
+-- mode traps with a trap the sanitizer's label allows
 private def runDetectOracle : IO Unit := do
   let mut agree : Nat := 0
   let mut trapped : Nat := 0
@@ -2832,8 +2840,11 @@ private def runDetectOracle : IO Unit := do
           | throw (IO.userError s!"detect {name}: cannot parse input {inputStr}")
         let d ← ofExcept (runProgram vp entry.name args 100000 true |>.mapError (fun e => s!"detect {name}: {repr e}"))
         if ub then
-          let .trapped _ _ := d
+          let label := ((line.splitOn "\t").getD 1 "").trimAscii.toString
+          let .trapped t _ := d
             | throw (IO.userError s!"detect {name}: sanitizer-flagged input {inputStr} ran to {repr d}")
+          if !(labelTraps label).contains t then
+            throw (IO.userError s!"detect {name}: input {inputStr}: sanitizer says {label}, run trapped {repr t}")
           trapped := trapped + 1
         else
           let w ← ofExcept (runProgram vp entry.name args 100000 |>.mapError (fun e => s!"detect {name}: {repr e}"))
