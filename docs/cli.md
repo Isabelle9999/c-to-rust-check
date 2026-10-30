@@ -10,7 +10,7 @@ as the other scripts in this repository do).
 ## Usage
 
 ```
-lake exe crun <file.c> <fn> [--fuel N] [--steps] [--detect] <arg>...
+lake exe crun <file.c> <fn> [--fuel N] [--steps] [--detect] [--report] <arg>...
 ```
 
 - `<file.c>` — a C source file, in the same supported fragment as
@@ -35,6 +35,13 @@ lake exe crun <file.c> <fn> [--fuel N] [--steps] [--detect] <arg>...
   `*` and unary `-` traps (`Trap.signedOverflow`) instead of wrapping, and
   a signed `<<` of a negative value or with a result outside its type traps
   (`Trap.badLeftShift`). Without it the run wraps, as gcc and clang do.
+- `--report` — print the run as one JSON object instead (ADR 0018), in
+  detection mode. `outcome` is `defined` (with `result`, the line the run
+  prints without the flag), `undefined` (with `trap`, its C11 Annex J.2
+  entries `j2` and their `clauses`, `docs/semantics.md` §5.5, and `loc`),
+  or `resource` (with `limit`, `fuel` or `memory`, and `loc`); every object
+  has `steps`. Exit codes are as without the flag. A program rejected
+  before the run is reported as in the table below, not as JSON.
 
 ## Pipeline and exit codes
 

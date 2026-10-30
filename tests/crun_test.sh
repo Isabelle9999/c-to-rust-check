@@ -51,6 +51,17 @@ check "and_or(3) traps below the comment" "and_or.c:12:15: TRAP Trap.divByZero" 
 check "--detect: signed overflow traps" "trap_classes.c:16:5: TRAP Trap.signedOverflow" "5" \
   tests/locations/trap_classes.c f --detect 16
 check "without --detect it wraps" "-16" "0" tests/locations/trap_classes.c f 16
+check "--report: a defined run" '{"outcome":"defined","result":"5","steps":8}' "0" \
+  bench/corpus/max2/prog.c max2 --report 3 5
+check "--report: undefined, in detection mode" \
+  '{"clauses":["6.5"],"j2":[36],"loc":"trap_classes.c:16:5","outcome":"undefined","steps":69,"trap":"signedOverflow"}' "5" \
+  tests/locations/trap_classes.c f --report 16
+check "--report: the step budget is a resource limit" \
+  '{"limit":"fuel","loc":"trap_classes.c:26:9","outcome":"resource","steps":3}' "6" \
+  tests/locations/trap_classes.c f --report --fuel 3 1
+check "--report: the object size limit is a resource limit" \
+  '{"limit":"memory","loc":"trap_classes.c:54:5","outcome":"resource","steps":75}' "8" \
+  tests/locations/trap_classes.c f --report 19
 
 printf '\nResults: %d passed, %d failed\n' "$pass" "$fail"
 [[ $fail -eq 0 ]]

@@ -83,7 +83,22 @@ where
       let rest ← go restP restToks
       some (.scalar v :: rest)
 
-private def usage := "usage: crun <file.c> <fn> [--fuel N] [--steps] [--detect] <arg>..."
+private def usage := "usage: crun <file.c> <fn> [--fuel N] [--steps] [--detect] [--report] <arg>..."
+
+-- --report: the run as one JSON object (ADR 0018)
+private def report (file : String) (n : Nat) (r : RunResult) (structs : List CStructDef) : Lean.Json :=
+  let loc : Option Loc → Lean.Json
+    | .some l => .str (locToString file l)
+    | .none   => .null
+  match r with
+  | .done _ => .mkObj [("outcome", "defined"), ("result", renderResult file r structs), ("steps", n)]
+  | .trapped t l => .mkObj [("outcome", "undefined"),
+      ("trap", ((toString (repr t)).splitOn " ").head!.replace "Trap." ""),
+      ("j2", Lean.toJson t.j2), ("clauses", Lean.toJson (t.j2.map j2Clause)),
+      ("loc", loc l), ("steps", n)]
+  | .outOfFuel l => .mkObj [("outcome", "resource"), ("limit", "fuel"), ("loc", loc l), ("steps", n)]
+  | .outOfMemory l => .mkObj [("outcome", "resource"), ("limit", "memory"), ("loc", loc l), ("steps", n)]
+  | .stuck _ => .mkObj [("outcome", "stuck"), ("steps", n)]
 
 -- scan CLI tokens for --fuel N and --steps, collecting the rest as argument
 -- tokens in order (array args are "<len> <elem0> <elem1> ..." per parseArgs)
@@ -102,9 +117,10 @@ def main (args : List String) : IO Unit := do
   if args.length < 2 then exitWith 1 usage
   let file := args[0]!
   let fn   := args[1]!
-  -- --detect: detection mode (ADR 0017)
-  let detect := (args.drop 2).contains "--detect"
-  let (fuel, steps, argToks) ← match scanArgs ((args.drop 2).filter (· != "--detect")) 100000 false [] with
+  -- --detect: detection mode (ADR 0017); --report runs in it too
+  let rep := (args.drop 2).contains "--report"
+  let detect := rep || (args.drop 2).contains "--detect"
+  let (fuel, steps, argToks) ← match scanArgs ((args.drop 2).filter (fun a => a != "--detect" && a != "--report")) 100000 false [] with
     | .ok r    => pure r
     | .error e => exitWith 1 s!"crun: {e}"
 
@@ -138,7 +154,8 @@ def main (args : List String) : IO Unit := do
   | .ok c0 =>
     let (n, r) := runCounted c0 fuel
     if steps then IO.eprintln s!"STEPS {n}"
-    IO.println (renderResult prog.file r vp.prog.structs)
+    IO.println (if rep then (report prog.file n r vp.prog.structs).compress
+      else renderResult prog.file r vp.prog.structs)
     match r with
     | .done _      => IO.Process.exit 0
     | .trapped _ _ => IO.Process.exit 5

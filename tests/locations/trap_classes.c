@@ -50,5 +50,7 @@ int f(int k) {
     if (k == 16) return scaled(k);
     if (k == 17) return (k - 18) << 1;
     if (k == 18) return k << 30;
+    /* not a trap: an object past the 16 MiB limit ends the run */
+    if (k == 19) { char big[16777217]; big[0] = 1; return big[0]; }
     return 0;
 }

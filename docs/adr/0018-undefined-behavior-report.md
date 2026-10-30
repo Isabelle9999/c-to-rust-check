@@ -25,6 +25,17 @@ negative left operand and for a result outside the type, J.2's one entry
 for both (52). It replaces `negativeShift`; a shift's out-of-range result
 no longer raises `signedOverflow`, which is now J.2's entry 36 only.
 
+## Report
+
+`crun --report` prints the run as one JSON object, in detection mode:
+`outcome` is `defined` (with `result`), `undefined` (with `trap`, `j2`,
+`clauses`, `loc`) or `resource` (with `limit`, `fuel` or `memory`, and
+`loc`), and every object has `steps`. Exit codes are unchanged. A resource
+outcome is never undefined behavior and never a result: the step budget
+bounds loops and recursion alike, and the 16 MiB limit bounds objects.
+The differential gate still fails on a defined input that exhausts fuel,
+since the budget is ours to set.
+
 ## Grounds
 
 ISO/IEC 9899:2011 Annex J.2 and the clauses each entry cites. The table is
@@ -34,7 +45,8 @@ shift both ways.
 
 ## Consequences
 
-Not yet in the table: entry 35 (unsequenced side effects), which the
+A per-input report exists for the oracle and for a translation check to
+read. Not yet in the table: entry 35 (unsequenced side effects), which the
 sequencing check will reject before a run; every J.2 entry for a construct
 the fragment does not accept is out of scope until it does.
 
