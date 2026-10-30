@@ -32,9 +32,9 @@ lake exe crun <file.c> <fn> [--fuel N] [--steps] [--detect] <arg>...
   flag; it is what `scripts/bench_perf.sh` uses to build the performance
   baseline.
 - `--detect` — detection mode (ADR 0017): signed overflow in `+`, `-`,
-  `*`, unary `-` and `<<` traps (`Trap.signedOverflow`) instead of
-  wrapping, and so does a negative value shifted left
-  (`Trap.negativeShift`). Without it the run wraps, as gcc and clang do.
+  `*` and unary `-` traps (`Trap.signedOverflow`) instead of wrapping, and
+  a signed `<<` of a negative value or with a result outside its type traps
+  (`Trap.badLeftShift`). Without it the run wraps, as gcc and clang do.
 
 ## Pipeline and exit codes
 

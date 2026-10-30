@@ -49,5 +49,6 @@ int f(int k) {
     if (k == 15) return fall(k);
     if (k == 16) return scaled(k);
     if (k == 17) return (k - 18) << 1;
+    if (k == 18) return k << 30;
     return 0;
 }
