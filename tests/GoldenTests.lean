@@ -1994,13 +1994,13 @@ private def runLocFixtureJ : IO Unit := do
   IO.println "fixture j (indet): 16 traps at their lines, 8 runs to a value ok"
 
 -- run a C source text's f through the front end and the pipeline
-private def runSrc (src : String) (args : List Arg) : IO RunResult := do
+private def runSrc (src : String) (args : List Arg) (detect : Bool := false) : IO RunResult := do
   let path := "/tmp/lean_run_src.c"
   IO.FS.writeFile path (src ++ "\n")
   let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
   let vp ← IO.ofExcept (fullPipeline prog |>.mapError (fun e => s!"runSrc: {repr e}"))
-  IO.ofExcept (runProgram vp "f" args 10000 |>.mapError (fun e => s!"runSrc: {repr e}"))
+  IO.ofExcept (runProgram vp "f" args 10000 detect |>.mapError (fun e => s!"runSrc: {repr e}"))
 
 -- fixture k: arrays as objects (tests/locations/arrays.c); case k of f is on
 -- line 31 + k, and case 6 traps in row, on line 9
@@ -2066,6 +2066,7 @@ private def trapInput : Trap → Option Int
   | .nullDeref => some 7 | .deadDeref => some 8 | .oobDeref => some 9
   | .constWrite => some 10 | .indetUse => some 11 | .ptrArithOOB => some 12
   | .deadPtrUse => some 13 | .crossObjectPtrOp => some 14 | .noReturnValue _ => some 15
+  | .signedOverflow => some 16 | .negativeShift => some 17
   -- rejected before a run: validate (unboundVar, unknownFunction), core
   -- form (notCore), the type checker (unrepresentableLiteral); a _Bool
   -- object only ever holds 0 or 1 until byte access through other types
@@ -2076,10 +2077,13 @@ private def runTrapClasses : IO Unit := do
   let src ← IO.FS.readFile "tests/locations/trap_classes.c"
   let traps : List Trap := [.divByZero, .modByZero, .shiftOverflow, .divOverflow,
     .indexOOB "a" 5 3, .uninitRead "u", .nullDeref, .deadDeref, .oobDeref, .constWrite,
-    .indetUse, .ptrArithOOB, .deadPtrUse, .crossObjectPtrOp, .noReturnValue "fall"]
+    .indetUse, .ptrArithOOB, .deadPtrUse, .crossObjectPtrOp, .noReturnValue "fall",
+    .signedOverflow, .negativeShift]
   for t in traps do
     let some k := trapInput t | throw (IO.userError s!"trap classes: {repr t} has no input")
-    match ← runSrc src [.scalar (vi32 k)] with
+    -- detection mode: the last two classes exist only there, and it
+    -- changes no other trap
+    match ← runSrc src [.scalar (vi32 k)] true with
     | .trapped t' _ =>
       if t' != t then throw (IO.userError s!"trap classes: f({k}): expected {repr t}, got {repr t'}")
     | r => throw (IO.userError s!"trap classes: f({k}): expected {repr t}, got {repr r}")
@@ -2778,6 +2782,40 @@ private def runConsistencyTest : IO Unit := do
         | .ok _ => pure ()  -- void/trap/fuel: skip
 
   IO.println s!"consistency: {cnt} type agreements verified, 0 mismatches"
+
+-- detection mode (ADR 0017) against the sanitizer builds: on every corpus
+-- input the baselines record as defined, both modes give the same result;
+-- on every input a sanitizer flags (bench/baseline/<name>.ub.txt), detection
+-- mode traps
+private def runDetectOracle : IO Unit := do
+  let mut agree : Nat := 0
+  let mut trapped : Nat := 0
+  for name in ← corpusNames do
+    let prog ← parseGolden name
+    let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"detect {name}: {repr e}"))
+    let some entry := vp.prog.functions.find? (·.name == name)
+      | throw (IO.userError s!"detect {name}: no function {name}")
+    let ubPath := s!"bench/baseline/{name}.ub.txt"
+    let ubText ← if ← System.FilePath.pathExists ubPath then IO.FS.readFile ubPath else pure ""
+    for (file, ub) in [(← IO.FS.readFile s!"bench/baseline/{name}.txt", false), (ubText, true)] do
+      for line in file.splitOn "\n" do
+        let line := line.trimAscii.toString
+        if line.isEmpty || line.startsWith "#" then continue
+        let inputStr := (line.splitOn "\t").head?.getD ""
+        let tokens := (inputStr.split Char.isWhitespace).toList.map (·.toString) |>.filter (!·.isEmpty)
+        let some args := parseArgsLocal entry.params tokens
+          | throw (IO.userError s!"detect {name}: cannot parse input {inputStr}")
+        let d ← ofExcept (runProgram vp entry.name args 100000 true |>.mapError (fun e => s!"detect {name}: {repr e}"))
+        if ub then
+          let .trapped _ _ := d
+            | throw (IO.userError s!"detect {name}: sanitizer-flagged input {inputStr} ran to {repr d}")
+          trapped := trapped + 1
+        else
+          let w ← ofExcept (runProgram vp entry.name args 100000 |>.mapError (fun e => s!"detect {name}: {repr e}"))
+          if d != w then
+            throw (IO.userError s!"detect {name}: defined input {inputStr}: detection {repr d}, defined {repr w}")
+          agree := agree + 1
+  IO.println s!"detect oracle: {agree} defined inputs agree in both modes, {trapped} sanitizer-flagged inputs trap"
 
 -- compiler-oracle test for result types: one C file that, for every ordered
 -- pair of the 12 canonical integer types (144 pairs: 12×12 — bool, char,
@@ -3866,6 +3904,7 @@ def main : IO Unit := do
   runSizeofChecks
   runTrapClasses
   runPairOrderLink
+  runDetectOracle
 
   -- ── location invariance: locs don't affect coreNF/validate/run ─
   runLocInvariance

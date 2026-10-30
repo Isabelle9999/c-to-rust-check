@@ -1,0 +1,189 @@
+{
+  "file": "prog.c",
+  "functions": [
+    {
+      "body": [
+        {
+          "init": {
+            "kind": "binop",
+            "l": {
+              "kind": "var",
+              "name": "b"
+            },
+            "op": "&",
+            "r": {
+              "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
+              "value": 15
+            }
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 6
+          },
+          "name": "s",
+          "type": "int"
+        },
+        {
+          "init": {
+            "kind": "binop",
+            "l": {
+              "kind": "var",
+              "name": "a"
+            },
+            "op": "*",
+            "r": {
+              "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
+              "value": 3
+            }
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 7
+          },
+          "name": "p",
+          "type": "int"
+        },
+        {
+          "init": {
+            "kind": "binop",
+            "l": {
+              "kind": "binop",
+              "l": {
+                "kind": "var",
+                "name": "a"
+              },
+              "op": "&",
+              "r": {
+                "kind": "intlit",
+                "radix": 10,
+                "suffix": "",
+                "value": 65535
+              }
+            },
+            "op": "<<",
+            "r": {
+              "kind": "var",
+              "name": "s"
+            }
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 8
+          },
+          "name": "q",
+          "type": "int"
+        },
+        {
+          "init": {
+            "kind": "binop",
+            "l": {
+              "kind": "binop",
+              "l": {
+                "kind": "var",
+                "name": "a"
+              },
+              "op": ">>",
+              "r": {
+                "kind": "intlit",
+                "radix": 10,
+                "suffix": "",
+                "value": 20
+              }
+            },
+            "op": "<<",
+            "r": {
+              "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
+              "value": 1
+            }
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 9
+          },
+          "name": "n",
+          "type": "int"
+        },
+        {
+          "init": {
+            "e": {
+              "kind": "var",
+              "name": "b"
+            },
+            "kind": "unop",
+            "op": "-"
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 10
+          },
+          "name": "r",
+          "type": "int"
+        },
+        {
+          "kind": "return",
+          "loc": {
+            "col": 5,
+            "line": 11
+          },
+          "value": {
+            "kind": "binop",
+            "l": {
+              "kind": "binop",
+              "l": {
+                "kind": "binop",
+                "l": {
+                  "kind": "var",
+                  "name": "p"
+                },
+                "op": "+",
+                "r": {
+                  "kind": "var",
+                  "name": "q"
+                }
+              },
+              "op": "+",
+              "r": {
+                "kind": "var",
+                "name": "n"
+              }
+            },
+            "op": "+",
+            "r": {
+              "kind": "var",
+              "name": "r"
+            }
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 5
+      },
+      "name": "ub_arith",
+      "params": [
+        {
+          "name": "a",
+          "type": "int"
+        },
+        {
+          "name": "b",
+          "type": "int"
+        }
+      ],
+      "ret": "int"
+    }
+  ],
+  "schema_version": 8
+}

@@ -10,7 +10,7 @@ as the other scripts in this repository do).
 ## Usage
 
 ```
-lake exe crun <file.c> <fn> [--fuel N] [--steps] <arg>...
+lake exe crun <file.c> <fn> [--fuel N] [--steps] [--detect] <arg>...
 ```
 
 - `<file.c>` — a C source file, in the same supported fragment as
@@ -31,6 +31,10 @@ lake exe crun <file.c> <fn> [--fuel N] [--steps] <arg>...
   the number of `step?` transitions taken. stdout is unaffected by this
   flag; it is what `scripts/bench_perf.sh` uses to build the performance
   baseline.
+- `--detect` — detection mode (ADR 0017): signed overflow in `+`, `-`,
+  `*`, unary `-` and `<<` traps (`Trap.signedOverflow`) instead of
+  wrapping, and so does a negative value shifted left
+  (`Trap.negativeShift`). Without it the run wraps, as gcc and clang do.
 
 ## Pipeline and exit codes
 

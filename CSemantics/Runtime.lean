@@ -328,9 +328,12 @@ theorem convert_bool (dst : IntType) (v : Value)
 
 -- scalars: none = declared but not yet assigned (reading traps)
 -- objs: memory objects (arrays and address-taken variables) and their blocks
+-- detect: the run traps on signed overflow instead of wrapping (detection
+-- mode, ADR 0017); a call's environment inherits it
 structure Env where
   scalars : Std.HashMap String (Option Value)
   objs    : Std.HashMap String (CType × BlockId) := ∅
+  detect  : Bool := false
   deriving Repr, BEq
 
 -- structured trap reasons; never strings
@@ -350,6 +353,8 @@ inductive Trap where
   | ptrArithOOB                               -- arithmetic leaves the block (D8)
   | deadPtrUse                                -- a dangling pointer used, not copied (D8)
   | crossObjectPtrOp                          -- <, <=, >, >= or - across objects (D8)
+  | signedOverflow                            -- detection mode: + - * or << leaves the signed type
+  | negativeShift                             -- detection mode: a negative value left-shifted
   deriving Repr, BEq
 
 -- continuation frames

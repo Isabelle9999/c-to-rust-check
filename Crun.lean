@@ -83,7 +83,7 @@ where
       let rest ← go restP restToks
       some (.scalar v :: rest)
 
-private def usage := "usage: crun <file.c> <fn> [--fuel N] [--steps] <arg>..."
+private def usage := "usage: crun <file.c> <fn> [--fuel N] [--steps] [--detect] <arg>..."
 
 -- scan CLI tokens for --fuel N and --steps, collecting the rest as argument
 -- tokens in order (array args are "<len> <elem0> <elem1> ..." per parseArgs)
@@ -102,7 +102,9 @@ def main (args : List String) : IO Unit := do
   if args.length < 2 then exitWith 1 usage
   let file := args[0]!
   let fn   := args[1]!
-  let (fuel, steps, argToks) ← match scanArgs (args.drop 2) 100000 false [] with
+  -- --detect: detection mode (ADR 0017)
+  let detect := (args.drop 2).contains "--detect"
+  let (fuel, steps, argToks) ← match scanArgs ((args.drop 2).filter (· != "--detect")) 100000 false [] with
     | .ok r    => pure r
     | .error e => exitWith 1 s!"crun: {e}"
 
@@ -131,7 +133,7 @@ def main (args : List String) : IO Unit := do
     | .none   => exitWith 4 "crun: bad arguments for entry function"
 
   -- 5. run
-  match initConfig vp fn argList with
+  match initConfig vp fn argList detect with
   | .error e  => exitWith 4 s!"crun: {repr e}"
   | .ok c0 =>
     let (n, r) := runCounted c0 fuel
