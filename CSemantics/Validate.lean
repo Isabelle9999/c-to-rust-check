@@ -515,8 +515,9 @@ private def placeArray (m : Mem) (it : IntType) (vs : Array Value) : Option (Mem
 
 -- initConfig: build starting Config for a validated program's entry function;
 -- a scalar Arg binds its parameter, and an array Arg is placed in memory
--- for a pointer-to-integer parameter (C11 6.7.6.3p7)
-def initConfig (vp : ValidatedProgram) (fn : String) (args : List Arg)
+-- for a pointer-to-integer parameter (C11 6.7.6.3p7); detect selects
+-- detection mode (ADR 0017)
+def initConfig (vp : ValidatedProgram) (fn : String) (args : List Arg) (detect : Bool := false)
     : Except InitError Config := do
   let f ← match vp.funs.get? fn with
     | .none   => .error (.NoSuchFunction fn)
@@ -533,4 +534,4 @@ def initConfig (vp : ValidatedProgram) (fn : String) (args : List Arg)
       | _, .scalar v => .ok (sc.insert p.name (.some v), m)
       | _, .array _  => .error (.ArgTypeMismatch p.name))
     ((∅ : Std.HashMap String (Option Value)), Mem.empty)
-  return { cont := .seq f.body .stop, env := { scalars }, calls := [], funcs := vp.funs, mem }
+  return { cont := .seq f.body .stop, env := { scalars, detect }, calls := [], funcs := vp.funs, mem }

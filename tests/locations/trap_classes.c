@@ -11,6 +11,11 @@ int fall(int k) {
     }
 }
 
+/* overflows inside a call, so detection mode must reach the callee */
+int scaled(int k) {
+    return k * 2147483647;
+}
+
 int *dangle(int k) {
     int v = k;
     int *p = &v;
@@ -30,7 +35,7 @@ int f(int k) {
     if (k == 1) return k / zero;
     if (k == 2) return k % zero;
     if (k == 3) return k << (k + 40);
-    if (k == 4) return (-2147483647 - k + 3) / -1;
+    if (k == 4) return (-2147483647 - 1 + k - 4) / -1;
     if (k == 5) return a[k];
     if (k == 6) return u;
     if (k == 7) return np->x;
@@ -42,5 +47,7 @@ int f(int k) {
     if (k == 13) { int *d = dangle(k); return d == a; }
     if (k == 14) return a < b;
     if (k == 15) return fall(k);
+    if (k == 16) return scaled(k);
+    if (k == 17) return (k - 18) << 1;
     return 0;
 }

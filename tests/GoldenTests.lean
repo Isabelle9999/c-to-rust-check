@@ -1994,13 +1994,13 @@ private def runLocFixtureJ : IO Unit := do
   IO.println "fixture j (indet): 16 traps at their lines, 8 runs to a value ok"
 
 -- run a C source text's f through the front end and the pipeline
-private def runSrc (src : String) (args : List Arg) : IO RunResult := do
+private def runSrc (src : String) (args : List Arg) (detect : Bool := false) : IO RunResult := do
   let path := "/tmp/lean_run_src.c"
   IO.FS.writeFile path (src ++ "\n")
   let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
   let vp ← IO.ofExcept (fullPipeline prog |>.mapError (fun e => s!"runSrc: {repr e}"))
-  IO.ofExcept (runProgram vp "f" args 10000 |>.mapError (fun e => s!"runSrc: {repr e}"))
+  IO.ofExcept (runProgram vp "f" args 10000 detect |>.mapError (fun e => s!"runSrc: {repr e}"))
 
 -- fixture k: arrays as objects (tests/locations/arrays.c); case k of f is on
 -- line 31 + k, and case 6 traps in row, on line 9
@@ -2066,6 +2066,7 @@ private def trapInput : Trap → Option Int
   | .nullDeref => some 7 | .deadDeref => some 8 | .oobDeref => some 9
   | .constWrite => some 10 | .indetUse => some 11 | .ptrArithOOB => some 12
   | .deadPtrUse => some 13 | .crossObjectPtrOp => some 14 | .noReturnValue _ => some 15
+  | .signedOverflow => some 16 | .negativeShift => some 17
   -- rejected before a run: validate (unboundVar, unknownFunction), core
   -- form (notCore), the type checker (unrepresentableLiteral); a _Bool
   -- object only ever holds 0 or 1 until byte access through other types
@@ -2076,10 +2077,13 @@ private def runTrapClasses : IO Unit := do
   let src ← IO.FS.readFile "tests/locations/trap_classes.c"
   let traps : List Trap := [.divByZero, .modByZero, .shiftOverflow, .divOverflow,
     .indexOOB "a" 5 3, .uninitRead "u", .nullDeref, .deadDeref, .oobDeref, .constWrite,
-    .indetUse, .ptrArithOOB, .deadPtrUse, .crossObjectPtrOp, .noReturnValue "fall"]
+    .indetUse, .ptrArithOOB, .deadPtrUse, .crossObjectPtrOp, .noReturnValue "fall",
+    .signedOverflow, .negativeShift]
   for t in traps do
     let some k := trapInput t | throw (IO.userError s!"trap classes: {repr t} has no input")
-    match ← runSrc src [.scalar (vi32 k)] with
+    -- detection mode: the last two classes exist only there, and it
+    -- changes no other trap
+    match ← runSrc src [.scalar (vi32 k)] true with
     | .trapped t' _ =>
       if t' != t then throw (IO.userError s!"trap classes: f({k}): expected {repr t}, got {repr t'}")
     | r => throw (IO.userError s!"trap classes: f({k}): expected {repr t}, got {repr r}")

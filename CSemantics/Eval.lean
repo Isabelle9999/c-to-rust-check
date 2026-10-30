@@ -52,12 +52,20 @@ def conv (a b : Value) : Value × Value :=
   | _, _ => (a, b)
 
 -- unified arithmetic for all integer types; a b are already same type ty
-def applyBinopSame (op : String) (ty : IntType) (a b : Int) : Except Trap Value := do
+-- C11 6.5p5: in detection mode a signed result outside its type traps
+-- instead of wrapping (the deviation table's wrap is defined mode)
+def checked (det : Bool) (ty : IntType) (v : Int) : Except Trap Value :=
+  if det && ty.signed && (v < ty.minVal x86_64 || v > ty.maxVal x86_64) then
+    throw .signedOverflow
+  else return mkVal ty v
+
+def applyBinopSame (det : Bool) (op : String) (ty : IntType) (a b : Int) :
+    Except Trap Value := do
   let m := ty.modulus x86_64
   match op with
-  | "+"  => return mkVal ty (a + b)
-  | "-"  => return mkVal ty (a - b)
-  | "*"  => return mkVal ty (a * b)
+  | "+"  => checked det ty (a + b)
+  | "-"  => checked det ty (a - b)
+  | "*"  => checked det ty (a * b)
   | "/"  => if b == 0 then throw .divByZero
              if ty.signed && a == ty.minVal x86_64 && b == -1 then throw .divOverflow
              return mkVal ty (ctdiv a b)
@@ -81,9 +89,9 @@ def applyBinopSame (op : String) (ty : IntType) (a b : Int) : Except Trap Value 
              return mkVal ty (Int.ofNat (ua ^^^ ub))
   | _    => throw (.notCore op)
 
-def applyBinop (op : String) : Value → Value → Except Trap Value
+def applyBinop (det : Bool) (op : String) : Value → Value → Except Trap Value
   | .int ta a, .int tb b =>
-    if ta == tb then applyBinopSame op ta a b
+    if ta == tb then applyBinopSame det op ta a b
     else throw (.notCore "type-mismatch")
   -- D5: an indeterminate divisor traps; any other indeterminate operand
   -- makes the result indeterminate
@@ -103,7 +111,7 @@ def applyBinop (op : String) : Value → Value → Except Trap Value
 -- C11 6.5.7p3: each operand promoted separately (not conv's common type);
 -- the result has the promoted left operand's type; overflow is checked
 -- against that type's width, not a common type's
-private def evalShift (shl : Bool) (lv rv : Value) : Except Trap Value := do
+private def evalShift (det shl : Bool) (lv rv : Value) : Except Trap Value := do
   let lv := promote lv
   let rv := promote rv
   match intTy lv with
@@ -117,15 +125,19 @@ private def evalShift (shl : Bool) (lv rv : Value) : Except Trap Value := do
     if b < 0 || b ≥ (w : Int) then throw .shiftOverflow
     match lv with
     | .int _ a =>
-      if shl then return mkVal lty (a * (2 : Int) ^ b.toNat)
+      -- C11 6.5.7p4, in detection mode: a negative left operand, or a
+      -- result outside the signed type, traps
+      if shl then
+        if det && lty.signed && a < 0 then throw .negativeShift
+        checked det lty (a * (2 : Int) ^ b.toNat)
       else return mkVal lty (a / (2 : Int) ^ b.toNat)
     | _ => return .indet (.scalar lty false)
 
-private def evalUnop (op : String) (v : Value) : Except Trap Value :=
+private def evalUnop (det : Bool) (op : String) (v : Value) : Except Trap Value :=
   let v := promote v
   match op with
   | "-" => match v with
-             | .int ty a => return mkVal ty (-a)
+             | .int ty a => checked det ty (-a)
              | .indet ty => return .indet ty
              | _         => throw (.notCore "ptr-op")
   | "!" => match v with
@@ -277,7 +289,7 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
       let v ← evalExpr mem env e
       -- !p compares p with 0 (6.5.3.3p5)
       if op == "!" then notDead mem v
-      evalUnop op v
+      evalUnop env.detect op v
   -- D5: the left operand decides what is evaluated next; the right one
   -- only gives the value
   | .binop "&&" l r => do
@@ -301,11 +313,11 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
   | .binop "<<" l r => do
       let lv ← evalExpr mem env l
       let rv ← evalExpr mem env r
-      evalShift true lv rv
+      evalShift env.detect true lv rv
   | .binop ">>" l r => do
       let lv ← evalExpr mem env l
       let rv ← evalExpr mem env r
-      evalShift false lv rv
+      evalShift env.detect false lv rv
   | .binop op l r => do
       let lv ← evalExpr mem env l
       let rv ← evalExpr mem env r
@@ -320,7 +332,7 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
           if !["-", "<", "<=", ">", ">="].contains op then throw (.notCore "ptr-op")
           if p.prov.isNone || p.prov != q.prov then throw .crossObjectPtrOp
           if op == "-" then return mkVal ⟨true, .long_⟩ ((p.addr - q.addr : Int) / typeSize ty)
-          applyBinopSame op ⟨true, .long_⟩ p.addr q.addr
+          applyBinopSame false op ⟨true, .long_⟩ p.addr q.addr
       | .ptr ty p, .int _ k =>
           if op == "+" then ptrAdd mem ty p k
           else if op == "-" then ptrAdd mem ty p (-k)
@@ -339,7 +351,7 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
               return .indet (if op == "+" || op == "-" then ty else .scalar ⟨true, .int_⟩ false)
           | none, none =>
               let (lc, rc) := conv lv rv
-              applyBinop op lc rc
+              applyBinop env.detect op lc rc
   | .cast ty e =>
       match ty with
       -- a qualifier-only cast keeps address and provenance; 0 becomes null

@@ -389,13 +389,13 @@ not portable; the Lean column states what this semantics does.
 
 | Scenario | ISO C | This semantics |
 |---|---|---|
-| Signed integer overflow | Undefined behavior | Wraps modulo `2^width` for the operand's own `IntType` (`int` → 2³², `long`/`long long` → 2⁶⁴, `short` → 2¹⁶, `char` → 2⁸, …); `mkVal` wraps every arithmetic result |
+| Signed integer overflow | Undefined behavior | Wraps modulo `2^width` for the operand's own `IntType` (`int` → 2³², `long`/`long long` → 2⁶⁴, `short` → 2¹⁶, `char` → 2⁸, …); `mkVal` wraps every arithmetic result. In detection mode (§5.4), `.trapped .signedOverflow` |
 | `INT_MIN / -1` (and the same for any signed type's minimum) | Undefined behavior | `.trapped .divOverflow` |
 | `INT_MIN % -1` | Undefined behavior | `.trapped .divOverflow` |
 | Division by zero | Undefined behavior | `.trapped .divByZero` |
 | Modulo by zero | Undefined behavior | `.trapped .modByZero` |
 | Shift count ≥ the promoted left operand's width, or negative | Undefined behavior | `.trapped .shiftOverflow` |
-| Signed `<<` with a negative left operand, or a result that doesn't fit the promoted left operand's type (C11 §6.5.7p4) | Undefined behavior | Same as signed integer overflow above: `a * 2^count` wraps modulo `2^width` for the promoted left operand's own `IntType`; no trap |
+| Signed `<<` with a negative left operand, or a result that doesn't fit the promoted left operand's type (C11 §6.5.7p4) | Undefined behavior | Same as signed integer overflow above: `a * 2^count` wraps modulo `2^width` for the promoted left operand's own `IntType`; no trap. In detection mode (§5.4), `.trapped .negativeShift` for a negative left operand, else `.trapped .signedOverflow` |
 | Read of uninitialized variable | Undefined behavior | `.trapped (.uninitRead name)` |
 | Use of an indeterminate value: a memory object's never-written bytes, or a value computed from them (§5.2) | Undefined behavior where it is used | `.trapped .indetUse` where it decides a condition, computes an address, divides, or crosses a call; a copy or an operation on it gives another indeterminate value |
 | Subscript of an array outside its length, also inside the enclosing array (`a[1][7]` in `int a[4][5]`) | Undefined behavior | `.trapped (.indexOOB name idx len)`, against the subscripted array type's own length |
@@ -687,6 +687,24 @@ array members and anonymous members (rejected by the front end),
 initializers `{ ... }`, `c ? s : t` on structs, a pointer to a tag never
 defined; in the oracle harness, a struct result holding a pointer or an
 array whose length is not a literal.
+
+---
+
+## 5.4 Detection mode
+
+A run is in one of two modes (ADR 0017), chosen when it starts
+(`initConfig`'s `detect`, `crun --detect`) and kept by every call
+(`Env.detect`):
+
+- **defined mode**, the default: signed arithmetic wraps, as the deviation
+  table says, so a run reproduces what gcc and clang print;
+- **detection mode**: a signed `+`, `-`, `*`, unary `-` or `<<` whose
+  mathematical result lies outside its type traps with `.signedOverflow`
+  (C11 6.5p5, 6.5.7p4), and a negative value shifted left traps with
+  `.negativeShift` (6.5.7p4). `++`, `--` and compound assignment are these
+  operators after elaboration, so they are covered. Every other trap is
+  the same in both modes, and on an input with none of these the two
+  modes give the same result.
 
 ---
 

@@ -130,8 +130,8 @@ theorem run_stuck_stable {c c0 : Config} {n : Nat}
 
 -- entry point: build initial config and run with given fuel
 def runProgram (prog : ValidatedProgram) (fn : String) (args : List Arg)
-    (fuel : Nat) : Except InitError RunResult :=
-  (initConfig prog fn args).map (run · fuel)
+    (fuel : Nat) (detect : Bool := false) : Except InitError RunResult :=
+  (initConfig prog fn args detect).map (run · fuel)
 
 -- format a Loc in GNU error format: file:line:col or file:line. A Loc
 -- whose file is none is in the program's own file (CSemantics/Ast.lean);
@@ -571,9 +571,9 @@ private theorem checkCoreForm_body {prog : CProgram} (h : checkCoreForm prog = .
   · cases h
 
 private theorem initConfig_runnable {vp : ValidatedProgram} {fn : String} {args : List Arg}
-    {c : Config} (hf : ∀ (n : String) (f : CFunc), vp.funs[n]? = some f →
+    {detect : Bool} {c : Config} (hf : ∀ (n : String) (f : CFunc), vp.funs[n]? = some f →
       f.body.all (coreNFStmt false) = true)
-    (h : initConfig vp fn args = .ok c) : Runnable c := by
+    (h : initConfig vp fn args detect = .ok c) : Runnable c := by
   unfold initConfig at h
   simp only [Std.HashMap.get?_eq_getElem?] at h
   split at h
@@ -590,13 +590,13 @@ private theorem initConfig_runnable {vp : ValidatedProgram} {fn : String} {args 
       simp only [contOK, unwindToLoop, Option.isSome_none, Bool.and_true]
       exact hf _ _ hget
 
--- a program fullPipeline accepts never gets stuck
+-- a program fullPipeline accepts never gets stuck, in either mode
 theorem run_not_stuck {prog : CProgram} {vp : ValidatedProgram} {fn : String}
-    {args : List Arg} {fuel : Nat} {r : RunResult} (hp : fullPipeline prog = .ok vp)
-    (hr : runProgram vp fn args fuel = .ok r) (c : Config) : r ≠ .stuck c := by
+    {args : List Arg} {fuel : Nat} {detect : Bool} {r : RunResult} (hp : fullPipeline prog = .ok vp)
+    (hr : runProgram vp fn args fuel detect = .ok r) (c : Config) : r ≠ .stuck c := by
   obtain ⟨hv, hc⟩ := pipeline_ok hp
   unfold runProgram at hr
-  cases hi : initConfig vp fn args with
+  cases hi : initConfig vp fn args detect with
   | error e => simp [hi, Except.map] at hr
   | ok c0 =>
       simp only [hi, Except.map, Except.ok.injEq] at hr

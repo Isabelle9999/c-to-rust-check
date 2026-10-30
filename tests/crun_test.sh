@@ -48,6 +48,9 @@ check "a union result shows its first member" "{i = 7}" "0" tests/locations/unio
 check "and_or(2): no bump runs"              "1111" "0" tests/locations/and_or.c f 2
 check "and_or(3) traps below the comment" "and_or.c:12:15: TRAP Trap.divByZero" "5" \
   tests/locations/and_or.c f 3
+check "--detect: signed overflow traps" "trap_classes.c:16:5: TRAP Trap.signedOverflow" "5" \
+  tests/locations/trap_classes.c f --detect 16
+check "without --detect it wraps" "-16" "0" tests/locations/trap_classes.c f 16
 
 printf '\nResults: %d passed, %d failed\n' "$pass" "$fail"
 [[ $fail -eq 0 ]]
