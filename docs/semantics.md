@@ -742,7 +742,7 @@ entry. The test column is the input of `f` in
 | `noReturnValue` | 88 | 6.9.1 | trap | f(15) |
 | `signedOverflow` | 36 | 6.5 | trap in detection mode; wraps in defined mode | f(16) |
 | `badLeftShift` | 52 | 6.5.7 | trap in detection mode; wraps in defined mode | f(17), f(18) |
-| `unsequenced` | 35 | 6.5 | trap | f(20) |
+| `unsequenced` | 35 | 6.5 | trap | f(20); `tests/locations/unsequenced.c` |
 | `invalidBool` | 12 | 6.2.6.1 | trap | none yet: a `_Bool` object holds only 0 or 1 until byte access through other types |
 
 The other `Trap` constructors (`unboundVar`, `unknownFunction`, `notCore`,

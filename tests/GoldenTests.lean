@@ -2114,6 +2114,27 @@ private def runUbTable : IO Unit := do
     throw (IO.userError s!"ub table: docs/semantics.md §5.5 rows {got} differ from Trap.j2 {want}")
   IO.println s!"ub table: {got.length} traps, each with its J.2 entries and clauses"
 
+-- C11 6.5p2 (tests/locations/unsequenced.c): each odd input traps
+-- unsequenced on its line, each even one runs to the value gcc and clang
+-- give, and no corpus program's elaboration has a check
+private def runUnseq : IO Unit := do
+  let src ← IO.FS.readFile "tests/locations/unsequenced.c"
+  for (k, line) in [(1, 23), (3, 25), (5, 5), (7, 29), (9, 31), (11, 33), (13, 35)] do
+    match ← runSrc src [.scalar (vi32 k)] with
+    | .trapped .unsequenced (some l) =>
+      if l.line != line then
+        throw (IO.userError s!"unsequenced: f({k}): expected line {line}, got {l.line}")
+    | r => throw (IO.userError s!"unsequenced: f({k}): expected Trap.unsequenced, got {repr r}")
+  for (k, v) in [(2, 2), (4, 4), (6, 19), (8, 8), (10, 11), (12, 16)] do
+    match ← runSrc src [.scalar (vi32 k)] with
+    | .done (some (.int _ v')) =>
+      if v' != v then throw (IO.userError s!"unsequenced: f({k}): expected {v}, got {v'}")
+    | r => throw (IO.userError s!"unsequenced: f({k}): expected {v}, got {repr r}")
+  for name in ← corpusNames do
+    if ((toString (repr (elabProg (← parseGolden name)))).splitOn "CExpr.unseq").length > 1 then
+      throw (IO.userError s!"unsequenced: corpus program {name} has a check")
+  IO.println "unsequenced: 7 traps at their lines, 6 runs to a value, no check in the corpus"
+
 -- the refinement proof runs CPrograms.PairOrder: it must be the pipeline's
 -- own output for the corpus program, and start what initConfig starts
 private def runPairOrderLink : IO Unit := do
@@ -3943,6 +3964,7 @@ def main : IO Unit := do
   runSizeofChecks
   runTrapClasses
   runUbTable
+  runUnseq
   runPairOrderLink
   runDetectOracle
 
