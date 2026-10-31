@@ -14,7 +14,8 @@ The semantics operates on a strict subset of C called **core form**.
 A program is in core form when:
 
 - **Expressions** are `intlit`, `var`, `binop`, `unop`, `index`, `cast`,
-  `addrOf` of a variable or an array element, and `deref` (§5.2).  No `assign`, `incdec`,
+  `addrOf` of a variable or an array element, `deref` (§5.2), `field`
+  (§5.3), and `unseq`, the check of §5.6.  No `assign`, `incdec`,
   `ternary`, `comma`, `call`, `sizeofExpr`, or `enumConst` in expression
   position (`enumConst` is eliminated earlier still, by the enum pre-pass —
   see below).
@@ -742,7 +743,7 @@ entry. The test column is the input of `f` in
 | `noReturnValue` | 88 | 6.9.1 | trap | f(15) |
 | `signedOverflow` | 36 | 6.5 | trap in detection mode; wraps in defined mode | f(16) |
 | `badLeftShift` | 52 | 6.5.7 | trap in detection mode; wraps in defined mode | f(17), f(18) |
-| `unsequenced` | 35 | 6.5 | trap | f(20); `tests/locations/unsequenced.c` |
+| `unsequenced` | 35 | 6.5 | trap (§5.6) | f(20); `tests/locations/unsequenced.c` |
 | `invalidBool` | 12 | 6.2.6.1 | trap | none yet: a `_Bool` object holds only 0 or 1 until byte access through other types |
 
 The other `Trap` constructors (`unboundVar`, `unknownFunction`, `notCore`,
@@ -757,6 +758,47 @@ A run ends with a resource outcome instead (`outOfFuel`, `outOfMemory`,
 loops and recursion alike, or the 16 MiB object limit. These are never
 undefined behavior and never a result; the differential gate counts a
 defined input that exhausts fuel as a failure, because the budget is ours.
+
+---
+
+## 5.6 Unsequenced accesses
+
+C11 6.5p2 makes it undefined for an evaluation to write a scalar object
+that another evaluation, with no order between the two, reads or writes:
+`i = i++ + 1`, `a[i] = i++`, or `*p = (*q)++` when `p` and `q` point to
+the same object (ADR 0019). The run detects it, per input:
+
+- **What has no order.** The operands of a binary operator other than
+  `&&`, `||` and `,`; the base and index of `a[i]`; a call's arguments
+  (6.5.2.2p10); and, in an assignment, the side effects inside its two
+  operands, among themselves and against its store, while the store
+  follows both operands' values (6.5.16p3). `&&`, `||`, `,` and `?:` order
+  their first operand before the rest. A called function's own body is
+  indeterminately sequenced with the caller's expression (6.5.2.2p10), not
+  unsequenced, so its accesses do not count.
+- **The check.** For each such pair the elaborator lists the accesses
+  each side makes, as lvalues (writes from assignments and `++`/`--`,
+  reads of every value used), and adds `unseq a b`, an expression
+  statement, after both sides have run. It evaluates each lvalue to its
+  object, a variable outside memory by its name and a memory object by
+  its bytes, and traps with `.unsequenced` when a write on one side and
+  an access on the other share a byte. An access in the unused operand of
+  `&&`, `||` or `?:` carries a guard, the condition that decides it, kept
+  in a temporary when an arm changes anything, and counts only when its
+  guard is nonzero.
+- **What it finds.** Every such access the expression makes on the run,
+  whichever order the elaborated program runs them in, since it compares
+  the objects each side touches rather than the order. An access whose
+  object cannot be found (a dangling pointer, an index out of range) is
+  left out: the program traps there itself.
+- **What it costs.** A pair whose accesses can never be one object gets
+  no check: two different variables, a variable and a memory object, or
+  two memory objects with different names. No corpus program's
+  elaboration has one (`runUnseq`).
+
+A call whose result depends on the order of two calls in one expression,
+`f(p) + g(p)` with both writing `*p`, is unspecified rather than undefined
+(6.5.2.2p10) and is not reported yet.
 
 ---
 
