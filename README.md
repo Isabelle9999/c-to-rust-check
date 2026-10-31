@@ -17,7 +17,7 @@ output. This project supplies the missing reference.
   uninitialized memory, dereferences of null pointers, uses of dangling
   pointers, and stores to const objects, with a source location. Signed
   overflow wraps and is listed as a deviation in `docs/semantics.md`; a
-  detection mode that reports it and other undefined behavior is planned.
+  detection mode traps on it instead.
 - **Prove.** The executable step function is proved equivalent to a
   relational small-step semantics, and deterministic, so the code that runs in
   tests is the object the theorems are about. The surface-to-core elaborator
@@ -41,7 +41,11 @@ whole-struct copies, passing and returning by value, and a union's members
 sharing bytes.
 A detection mode (`crun --detect`) traps on signed overflow and undefined
 left shifts instead of wrapping; on the corpus it traps on every input a
-sanitizer flags and changes no other result.
+sanitizer flags, with the trap the sanitizer's label names, and changes no
+other result. Each trap names its C11 Annex J.2 entries
+(`docs/semantics.md` §5.5), and `crun --report` prints a run as one JSON
+object: defined with its result, undefined with the entry and location, or
+stopped by a resource limit.
 The first refinement proof exists: for one corpus program, a safe Rust
 translation returns the C result on every defined input, and an off-by-one
 translation provably does not. See `docs/adr/0016-first-refinement-proof.md`.
