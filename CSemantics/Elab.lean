@@ -225,82 +225,163 @@ private def castArgsTo (ctx : TyCtx) (callee : String) (args : List CExpr) : Lis
   | .none         => args
   | .some (_, cf) => castArgsAt ctx cf.params args
 
--- elabExpr: recurse through expression tree; elaborate incdec into plain assigns.
--- Returns (prelude statements, pure residual expression, updated counter, updated ctx).
+-- C11 6.5p2: an access an evaluation makes, as (guarded, write, lvalue),
+-- made when the guarded is nonzero; the elaborator collects them per
+-- operand and checks two operands with no order between them (CExpr.unseq)
+abbrev Access := CExpr × Bool × CExpr
+
+private def one : CExpr := .intlit 1 .dec ""
+
+-- the read of e itself, when e is an object's value: a variable (not an
+-- elaborator temporary), *p, or an array element, but not an array
+private def ownRead (ctx : TyCtx) (e : CExpr) : List Access :=
+  let arr := match exprCType ctx e with | some (.array _ _) => true | _ => false
+  match e with
+  | .var v => if v.startsWith "__ct" || arr then [] else [(one, false, e)]
+  | .deref _ | .index _ _ => if arr then [] else [(one, false, e)]
+  | _ => []
+
+-- the named object an address points into, if one is known
+private def addrBase : CExpr → Option String
+  | .addrOf (.var v) => some v
+  | .addrOf (.index b _) => lvBase b
+  | .field p _ _ _ => addrBase p
+  | _ => none
+where
+  lvBase : CExpr → Option String
+    | .var v => some v
+    | .index b _ => lvBase b
+    | .deref p => addrBase p
+    | _ => none
+
+-- two lvalues may be one object: a variable outside memory only itself;
+-- memory objects unless both have known, different names
+private def mayAlias (ctx : TyCtx) (l l' : CExpr) : Bool :=
+  let scalar (e : CExpr) := match e with
+    | .var v => !ctx.objs.contains v
+    | _ => false
+  match scalar l, scalar l' with
+  | true, true => l == l'
+  | false, false => match addrBase.lvBase l, addrBase.lvBase l' with
+      | some x, some y => x == y
+      | _, _ => true
+  | _, _ => false
+
+private def clash (ctx : TyCtx) (x y : Access) : Bool :=
+  (x.2.1 || y.2.1) && mayAlias ctx x.2.2 y.2.2
+
+-- C11 6.5p2 between two operands with no order between them: a unseqCheck of
+-- the accesses that may clash, none when none can
+private def unseqCheck (ctx : TyCtx) (a b : List Access) : List CStmt :=
+  let a' := a.filter fun x => b.any (clash ctx x)
+  let b' := b.filter fun y => a.any (clash ctx · y)
+  if a'.isEmpty then [] else [.exprstmt (.unseq a' b')]
+
+private def writes (a : List Access) : List Access := a.filter (·.2.1)
+
+-- accesses made only when g is nonzero
+private def guarded (g : CExpr) (a : List Access) : List Access :=
+  a.map fun (g', w, l) => (if g' == one then g else .binop "&&" g g', w, l)
+
+-- elabExprA: recurse through expression tree; elaborate incdec into plain assigns.
+-- Returns (prelude statements, pure residual expression, updated counter,
+-- updated ctx, the accesses the expression makes except reading the
+-- residual itself (ownRead), and none inside a called function, which is
+-- indeterminately sequenced, C11 6.5.2.2p10).
 -- pre-incdec ++x:  emits [x = x + 1],                 residual x (new value)
 -- post-incdec x++: emits [decl __ctN = x; x = x + 1], residual __ctN (old value)
 -- post-incdec temp declared with x's own static type (via typeOf), not a guess.
 -- Call args elaborated via List.attach so membership proof enables termination.
-private def elabExpr (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × Nat × TyCtx
-  | .intlit i r s, n  => ([], .intlit i r s, n, ctx)
+private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × Nat × TyCtx × List Access
+  | .intlit i r s, n  => ([], .intlit i r s, n, ctx, [])
   -- a memory object is read and written as *&v (C11 6.5.3.2p3's own
   -- equivalence); an array stays itself, its first element's address
   | .var v, n     =>
       let arr := match ctx.vars.lookup v with | some (.array _ _) => true | _ => false
-      ([], if ctx.objs.contains v && !arr then .deref (.addrOf (.var v)) else .var v, n, ctx)
+      ([], if ctx.objs.contains v && !arr then .deref (.addrOf (.var v)) else .var v, n, ctx, [])
   | .binop op l r, n =>
-      let (pre1, l', n1, ctx1) := elabExpr ctx l n
-      let (pre2, r', n2, ctx2) := elabExpr ctx1 r n1
+      let (pre1, l', n1, ctx1, a1) := elabExprA ctx l n
+      let (pre2, r', n2, ctx2, a2) := elabExprA ctx1 r n1
+      let al := a1 ++ ownRead ctx1 l'
+      let ar := a2 ++ ownRead ctx2 r'
       -- C11 6.5.13p4, 6.5.14p4: the right operand's statements run only
       -- when the left operand does not decide the result
       if (op == "&&" || op == "||") && !pre2.isEmpty then
         let (t, n3) := fresh n2
+        let (g, n4) := fresh n3
         let ty : CType := .scalar ⟨true, .int_⟩ false
-        let ctx3 := addVar ctx2 t ty
+        let ctx3 := addVar (addVar ctx2 t ty) g ty
         let lit (v : Int) : CExpr := .intlit v .dec ""
         let full := pre2 ++ [mkAssign ctx3 (.var t) (.binop op (lit (if op == "&&" then 1 else 0)) r')]
         let short := [mkAssign ctx3 (.var t) (lit (if op == "&&" then 0 else 1))]
-        (pre1 ++ [.decl t ty .none,
+        -- g: whether the right operand ran, kept for the checks around it
+        (pre1 ++ [.decl t ty .none, .decl g ty (.some (.unop "!" (.unop "!" l'))),
                   if op == "&&" then .ite l' full (.some short) else .ite l' short (.some full)],
-         .var t, n3, ctx3)
+         .var t, n4, ctx3,
+         al ++ guarded (if op == "&&" then .var g else .unop "!" (.var g)) ar)
+      else if op == "&&" || op == "||" then
+        (pre1 ++ pre2, .binop op l' r', n2, ctx2,
+         al ++ guarded (if op == "&&" then l' else .unop "!" l') ar)
       else
+      let chk := unseqCheck ctx2 al ar
       -- C11 6.5.9p5: a null pointer constant compared with a pointer is
       -- cast to that pointer's own type
       if op == "==" || op == "!=" then
         match (exprCType ctx2 l').map decay, (exprCType ctx2 r').map decay with
         | some (.ptr p c), _ =>
-          (pre1 ++ pre2, .binop op l' (if isNullPtrConst [] r' then .cast (.ptr p c) r' else r'), n2, ctx2)
+          (pre1 ++ pre2 ++ chk, .binop op l' (if isNullPtrConst [] r' then .cast (.ptr p c) r' else r'), n2, ctx2, al ++ ar)
         | _, some (.ptr p c) =>
-          (pre1 ++ pre2, .binop op (if isNullPtrConst [] l' then .cast (.ptr p c) l' else l') r', n2, ctx2)
-        | _, _ => (pre1 ++ pre2, .binop op l' r', n2, ctx2)
+          (pre1 ++ pre2 ++ chk, .binop op (if isNullPtrConst [] l' then .cast (.ptr p c) l' else l') r', n2, ctx2, al ++ ar)
+        | _, _ => (pre1 ++ pre2 ++ chk, .binop op l' r', n2, ctx2, al ++ ar)
       else
-        (pre1 ++ pre2, .binop op l' r', n2, ctx2)
+        (pre1 ++ pre2 ++ chk, .binop op l' r', n2, ctx2, al ++ ar)
   | .unop op e, n =>
-      let (pre, e', n', ctx') := elabExpr ctx e n
-      (pre, .unop op e', n', ctx')
+      let (pre, e', n', ctx', a) := elabExprA ctx e n
+      (pre, .unop op e', n', ctx', a ++ ownRead ctx' e')
   | .index b i, n =>
-      let (pre1, b', n1, ctx1) := elabExpr ctx b n
-      let (pre2, i', n2, ctx2) := elabExpr ctx1 i n1
-      (pre1 ++ pre2, if isPtr ctx2 b' then .deref (.binop "+" b' i') else .index b' i', n2, ctx2)
+      let (pre1, b', n1, ctx1, a1) := elabExprA ctx b n
+      let (pre2, i', n2, ctx2, a2) := elabExprA ctx1 i n1
+      let ab := a1 ++ ownRead ctx1 b'
+      let ai := a2 ++ ownRead ctx2 i'
+      (pre1 ++ pre2 ++ unseqCheck ctx2 ab ai,
+       if isPtr ctx2 b' then .deref (.binop "+" b' i') else .index b' i', n2, ctx2, ab ++ ai)
   | .call f args, n =>
       -- elaborate args left-to-right; lift call to a fresh temp typed as f's
       -- own return type (not a guess); call-position statements (assign/decl/
-      -- exprstmt) handled in elabStmt before reaching here
-      let (pre, args', n1, ctx1) := args.attach.foldl
-        (fun (acc : List CStmt × List CExpr × Nat × TyCtx) ⟨e, _⟩ =>
-          let (preAcc, esAcc, nAcc, ctxAcc) := acc
-          let (pre1, e', n1, ctx1) := elabExpr ctxAcc e nAcc
-          (preAcc ++ pre1, esAcc ++ [e'], n1, ctx1))
-        ([], [], n, ctx)
+      -- exprstmt) handled in elabStmt before reaching here; the arguments
+      -- have no order between them (C11 6.5.2.2p10)
+      let (pre, args', n1, ctx1, acc) := args.attach.foldl
+        (fun (acc : List CStmt × List CExpr × Nat × TyCtx × List Access) ⟨e, _⟩ =>
+          let (preAcc, esAcc, nAcc, ctxAcc, aAcc) := acc
+          let (pre1, e', n1, ctx1, a1) := elabExprA ctxAcc e nAcc
+          let ae := a1 ++ ownRead ctx1 e'
+          (preAcc ++ pre1 ++ unseqCheck ctx1 aAcc ae, esAcc ++ [e'], n1, ctx1, aAcc ++ ae))
+        ([], [], n, ctx, [])
       let cfRet := (ctx1.funcs.find? (fun p => p.1 == f)).map (·.2.ret)
         |>.getD (.scalar ⟨true, .int_⟩ false)
       let args'' := castArgsTo ctx1 f args'
       let (t, n2) := fresh n1
       let ctx2 := addVar ctx1 t cfRet
-      (pre ++ [mkDecl ctx1 t cfRet (.call f args'')], .var t, n2, ctx2)
+      (pre ++ [mkDecl ctx1 t cfRet (.call f args'')], .var t, n2, ctx2, acc)
   | .assign op lhs rhs, n =>
       -- lvalues are pure (var or index with pure index) in accepted surface; lPre empty in practice
-      let (lPre, l', n1, ctx1) := elabExpr ctx lhs n
-      let (rPre, r', n2, ctx2) := elabExpr ctx1 rhs n1
+      let (lPre, l', n1, ctx1, al) := elabExprA ctx lhs n
+      let (rPre, r', n2, ctx2, ar0) := elabExprA ctx1 rhs n1
+      let ar := ar0 ++ ownRead ctx2 r'
       let stmt := match compoundToBinop op with
         | .some bop => mkAssign ctx2 l' (.binop bop l' r')
         | .none     => mkAssign ctx2 l' r'
-      (rPre ++ lPre ++ [stmt], l', n2, ctx2)
+      -- C11 6.5.16p3: the store follows both operands' value computations,
+      -- but not the side effects inside them
+      let lr := al ++ (if (compoundToBinop op).isSome then [(one, false, l')] else [])
+      let w : Access := (one, true, l')
+      (rPre ++ lPre ++ unseqCheck ctx2 lr ar ++ unseqCheck ctx2 [w] (writes (al ++ ar)) ++ [stmt], l', n2, ctx2,
+       lr ++ ar ++ [w])
   | .ternary c t f, n =>
       -- an integer constant expression stays a constant, so a null pointer
       -- constant written with ?: is still one (6.3.2.3p3, 6.6)
       if let (some v, some ty) := (constValue [] (.ternary c t f), exprCType ctx (.ternary c t f)) then
-        ([], .cast ty (litOf v), n, ctx)
+        ([], .cast ty (litOf v), n, ctx, [])
       else
       -- branch preludes inside arms to preserve single-branch evaluation.
       -- r's type is whatever Types.typeOf's own .ternary rule gives the
@@ -308,58 +389,75 @@ private def elabExpr (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × Na
       -- own types (C11 6.5.15p5), or the pointer-arm result (p3, p6) — read
       -- back from typeOf itself so the rule exists only once; only then is r
       -- registered, so the arms' own elaboration can't see it.
-      let (condPre, c', n1, ctx1) := elabExpr ctx c n
+      let (condPre, c', n1, ctx1, ac) := elabExprA ctx c n
       let (r, n2)              := fresh n1
-      let (tPre, t', n3, ctx3) := elabExpr ctx1 t n2
-      let (fPre, f', n4, ctx4) := elabExpr ctx3 f n3
+      let (tPre, t', n3, ctx3, aT) := elabExprA ctx1 t n2
+      let (fPre, f', n4, ctx4, af) := elabExprA ctx3 f n3
       let resultTy : CType :=
         (typeOf ctx4 [] [] (.ternary c' t' f')).toOption.getD (.scalar ⟨true, .int_⟩ false)
       let ctx5 := addVar ctx4 r resultTy
-      (condPre ++ [.decl r resultTy .none,
-                   .ite c'
-                     (tPre ++ [mkAssign ctx5 (.var r) t'])
-                     (.some (fPre ++ [mkAssign ctx5 (.var r) f']))],
-       .var r, n4, ctx5)
+      let aT' := aT ++ ownRead ctx3 t'
+      let af' := af ++ ownRead ctx4 f'
+      let ite := CStmt.ite c'
+        (tPre ++ [mkAssign ctx5 (.var r) t'])
+        (.some (fPre ++ [mkAssign ctx5 (.var r) f']))
+      -- which arm ran: the condition itself while neither arm changes
+      -- anything, else kept in g before the arms run
+      if tPre.isEmpty && fPre.isEmpty then
+        (condPre ++ [.decl r resultTy .none, ite], .var r, n4, ctx5,
+         ac ++ ownRead ctx1 c' ++ guarded c' aT' ++ guarded (.unop "!" c') af')
+      else
+        let (g, n5) := fresh n4
+        let ty : CType := .scalar ⟨true, .int_⟩ false
+        let ctx6 := addVar ctx5 g ty
+        (condPre ++ [.decl r resultTy .none, .decl g ty (.some (.unop "!" (.unop "!" c'))), ite],
+         .var r, n5, ctx6,
+         ac ++ ownRead ctx1 c' ++ guarded (.var g) aT' ++ guarded (.unop "!" (.var g)) af')
   | .comma a b, n =>
       -- CExpr.assign lifting handles bare assign first: l' is pure lvalue; only emit exprstmt for calls
-      let (firstPre, first', n1, ctx1) := elabExpr ctx a n
-      let (secondPre, b', n2, ctx2)    := elabExpr ctx1 b n1
+      let (firstPre, first', n1, ctx1, aa) := elabExprA ctx a n
+      let (secondPre, b', n2, ctx2, ab)    := elabExprA ctx1 b n1
       let fDiscard : List CStmt  := if containsCall first' then [.exprstmt first'] else []
-      (firstPre ++ fDiscard ++ secondPre, b', n2, ctx2)
+      (firstPre ++ fDiscard ++ secondPre, b', n2, ctx2, aa ++ ab)
   | .incdec op pos target, n =>
-      let (tPre, target', n0, ctx0) := elabExpr ctx target n
+      let (tPre, target', n0, ctx0, aT) := elabExprA ctx target n
       let delta := if op == "++" then "+" else "-"
       let rhs := .binop delta target' (.intlit 1 .dec "")
+      let acc := aT ++ [(one, false, target'), (one, true, target')]
       if pos == "pre" then
-        (tPre ++ [mkAssign ctx0 target' rhs], target', n0, ctx0)
+        (tPre ++ [mkAssign ctx0 target' rhs], target', n0, ctx0, acc)
       else
         let targetTy := (typeOf ctx0 [] [] target').toOption.getD (.scalar ⟨true, .int_⟩ false)
         let (t, n') := fresh n0
         let ctx1 := addVar ctx0 t targetTy
         (tPre ++ [mkDecl ctx0 t targetTy target', mkAssign ctx1 target' rhs],
-         .var t, n', ctx1)
+         .var t, n', ctx1, acc)
   | .cast ty e, n =>
-      let (pre, e', n', ctx') := elabExpr ctx e n
-      (pre, .cast ty e', n', ctx')
+      let (pre, e', n', ctx', a) := elabExprA ctx e n
+      (pre, .cast ty e', n', ctx', a ++ ownRead ctx' e')
   -- unreachable after resolveEnumsProg; kept for exhaustiveness
-  | .enumConst _, n => ([], .intlit 0 .dec "", n, ctx)
+  | .enumConst _, n => ([], .intlit 0 .dec "", n, ctx, [])
+  -- core only, never in a surface program
+  | .unseq a b, n => ([], .unseq a b, n, ctx, [])
   -- C11 6.5.3.2p3: &*e is equivalent to e; neither operator is evaluated
-  | .addrOf (.deref inner), n => elabExpr ctx inner n
-  | .addrOf (.var v), n => ([], .addrOf (.var v), n, ctx)
+  | .addrOf (.deref inner), n =>
+      let (pre, e', n', ctx', a) := elabExprA ctx inner n
+      (pre, e', n', ctx', a ++ ownRead ctx' e')
+  | .addrOf (.var v), n => ([], .addrOf (.var v), n, ctx, [])
   | .addrOf e, n =>
-      let (pre, e', n', ctx') := elabExpr ctx e n
+      let (pre, e', n', ctx', a) := elabExprA ctx e n
       -- &p[i] is p + i, as &*e is e
-      (pre, (match e' with | .deref x => x | _ => .addrOf e'), n', ctx')
+      (pre, (match e' with | .deref x => x | _ => .addrOf e'), n', ctx', a)
   | .deref e, n =>
-      let (pre, e', n', ctx') := elabExpr ctx e n
-      (pre, .deref e', n', ctx')
+      let (pre, e', n', ctx', a) := elabExprA ctx e n
+      (pre, .deref e', n', ctx', a ++ ownRead ctx' e')
   -- C11 6.5.2.3p3, p4: e.f is the member at f's offset in the struct or
   -- union e designates, e->f in the one e points to: *(the member's
   -- address); e's own address is the pointer under its *, or &e for an
   -- element; a struct value with no object (a call's result) is first
   -- stored in one
   | .member e f arrow, n =>
-      let (pre, e', n1, ctx1) := elabExpr ctx e n
+      let (pre, e', n1, ctx1, a) := elabExprA ctx e n
       let sty := match (exprCType ctx1 e').map (fun t => if arrow then decay t else t) with
         | some (.ptr p _) => if arrow then some p else none
         | some t          => if arrow then none else some t
@@ -379,21 +477,26 @@ private def elabExpr (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × Na
               let oty := sty.getD (.scalar ⟨true, .int_⟩ false)
               let ctx2 := { addVar ctx1 o oty with objs := o :: ctx1.objs }
               ([.obj o oty (.some v)], .addrOf (.var o), n2, ctx2)
-      (pre ++ pre2, .deref (.field base f off fty), n2, ctx2)
+      (pre ++ pre2, .deref (.field base f off fty), n2, ctx2,
+       a ++ (if arrow then ownRead ctx1 e' else []))
   | .field p f off ty, n =>
-      let (pre, p', n', ctx') := elabExpr ctx p n
-      (pre, .field p' f off ty, n', ctx')
+      let (pre, p', n', ctx', a) := elabExprA ctx p n
+      (pre, .field p' f off ty, n', ctx', a)
   -- C11 6.5.3.4p2: the size of e's type, e not evaluated
   | .sizeofExpr e, n =>
       ([], (match exprCType ctx e with
             | some ty => .intlit (typeSize ty) .dec "ul"
-            | none    => .sizeofExpr e), n, ctx)
+            | none    => .sizeofExpr e), n, ctx, [])
 termination_by e _ => sizeOf e
 decreasing_by
   all_goals first
     | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CExpr)›; simp at h ⊢; omega)
     | simp_wf; omega
     | simp_wf
+
+private def elabExpr (ctx : TyCtx) (e : CExpr) (n : Nat) : List CStmt × CExpr × Nat × TyCtx :=
+  let (pre, e', n', ctx', _) := elabExprA ctx e n
+  (pre, e', n', ctx')
 
 -- drop const from a declared scalar type: a hoisted declaration (split from
 -- its initializer, see hoistTop) carries no initializer, so it cannot stay
@@ -473,16 +576,19 @@ private def whlWithCond (condPre : List CStmt) (cond' : CExpr)
 
 -- elaborate a list of call arguments left-to-right; inner calls lifted by elabExpr;
 -- each argument is then cast to its parameter's type (C11 6.5.2.2p7).
--- used by call-position cases in elabStmt to keep the outer call in place
+-- used by call-position cases in elabStmt to keep the outer call in place;
+-- the arguments have no order between them (6.5.2.2p10), and their
+-- accesses are returned
 private def elabCallArgs (ctx : TyCtx) (callee : String) (args : List CExpr) (n : Nat) :
-    List CStmt × List CExpr × Nat × TyCtx :=
-  let (pre, args', n1, ctx1) := args.attach.foldl
-    (fun (acc : List CStmt × List CExpr × Nat × TyCtx) ⟨e, _⟩ =>
-      let (preAcc, esAcc, nAcc, ctxAcc) := acc
-      let (pre1, e', n1, ctx1) := elabExpr ctxAcc e nAcc
-      (preAcc ++ pre1, esAcc ++ [e'], n1, ctx1))
-    ([], [], n, ctx)
-  (pre, castArgsTo ctx1 callee args', n1, ctx1)
+    List CStmt × List CExpr × Nat × TyCtx × List Access :=
+  let (pre, args', n1, ctx1, acc) := args.attach.foldl
+    (fun (acc : List CStmt × List CExpr × Nat × TyCtx × List Access) ⟨e, _⟩ =>
+      let (preAcc, esAcc, nAcc, ctxAcc, aAcc) := acc
+      let (pre1, e', n1, ctx1, a1) := elabExprA ctxAcc e nAcc
+      let ae := a1 ++ ownRead ctx1 e'
+      (preAcc ++ pre1 ++ unseqCheck ctx1 aAcc ae, esAcc ++ [e'], n1, ctx1, aAcc ++ ae))
+    ([], [], n, ctx, [])
+  (pre, castArgsTo ctx1 callee args', n1, ctx1, acc)
 
 mutual
 
@@ -499,7 +605,7 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
       (tPre ++ [mkAssign ctx' target' (.binop delta target' (.intlit 1 .dec ""))], n', ctx')
   -- call-position: entire exprstmt is a call; elaborate+cast args only, keep call in place
   | .exprstmt (.call f args), n =>
-      let (pre, args', n', ctx') := elabCallArgs ctx f args n
+      let (pre, args', n', ctx', _) := elabCallArgs ctx f args n
       (pre ++ [.exprstmt (.call f args')], n', ctx')
   | .exprstmt e, n =>
       let (pre, e', n', ctx') := elabExpr ctx e n
@@ -514,7 +620,7 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
   -- decl's own initializer (unlike an assignment) is never subject to that
   -- check, and this is name's one and only initialization either way.
   | .decl name ty (.some (.call f args)), n =>
-      let (pre, args', n1, ctx1) := elabCallArgs ctx f args n
+      let (pre, args', n1, ctx1, _) := elabCallArgs ctx f args n
       match ctx1.funcs.find? (fun p => p.1 == f) with
       | .none =>
           (pre ++ [.decl name ty (.some (.call f args'))], n1, addVar ctx1 name ty)
@@ -627,8 +733,12 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
   -- compound ops fall through to generic (they expand to binop, not call-position)
   -- this keeps p = twice(p) unchanged (pow2sum pattern; no type info needed; arg is pure var)
   | .assign "=" lhs (.call f args), n =>
-      let (lhsPre, lhs', n0, ctx0) := elabExpr ctx lhs n
-      let (pre, args', n1, ctx1) := elabCallArgs ctx0 f args n0
+      let (lhsPre0, lhs', n0, ctx0, al) := elabExprA ctx lhs n
+      let (pre, args', n1, ctx1, aa) := elabCallArgs ctx0 f args n0
+      -- C11 6.5.16p3: the store follows the operands' value computations,
+      -- not the side effects inside them; the call's own body is
+      -- indeterminately sequenced with all of it (6.5.2.2p10)
+      let lhsPre := lhsPre0 ++ unseqCheck ctx1 al aa ++ unseqCheck ctx1 [(one, true, lhs')] (writes (al ++ aa))
       match ctx1.funcs.find? (fun p => p.1 == f) with
       | .none => (lhsPre ++ pre ++ [.assign "=" lhs' (.call f args')], n1, ctx1)
       | .some (_, cf) =>
@@ -647,11 +757,16 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
   | .assign op lhs rhs, n =>
       -- lhs appears twice: intentional for pure lvalues (var, index with pure index expr);
       -- c evaluates lhs once strictly, so side-effecting lvalues would be wrong here
-      let (lhsPre, lhs', n0, ctx0) := elabExpr ctx lhs n
-      let (rhsPre, rhs', n1, ctx1) := elabExpr ctx0 rhs n0
+      let (lhsPre, lhs', n0, ctx0, al0) := elabExprA ctx lhs n
+      let (rhsPre, rhs', n1, ctx1, ar0) := elabExprA ctx0 rhs n0
+      -- C11 6.5.16p3: the store follows both operands' value computations,
+      -- but not the side effects inside them
+      let al := al0 ++ (if (compoundToBinop op).isSome then [(one, false, lhs')] else [])
+      let ar := ar0 ++ ownRead ctx1 rhs'
+      let chk := unseqCheck ctx1 al ar ++ unseqCheck ctx1 [(one, true, lhs')] (writes (al0 ++ ar))
       match compoundToBinop op with
-      | .some bop => (lhsPre ++ rhsPre ++ [mkAssign ctx1 lhs' (.binop bop lhs' rhs')], n1, ctx1)
-      | .none     => (lhsPre ++ rhsPre ++ [mkAssign ctx1 lhs' rhs'], n1, ctx1)
+      | .some bop => (lhsPre ++ rhsPre ++ chk ++ [mkAssign ctx1 lhs' (.binop bop lhs' rhs')], n1, ctx1)
+      | .none     => (lhsPre ++ rhsPre ++ chk ++ [mkAssign ctx1 lhs' rhs'], n1, ctx1)
   -- a block's statements each carry their own location
   | .block body, n | .codeLoc _ (.block body), n =>
       let (ss, n', ctx') := elabStmts retTy ctx body n

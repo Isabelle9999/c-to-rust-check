@@ -570,6 +570,7 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
       | none     => .error (.NoMember sty f)
     | _ => .error (.NoMember sty f)
   | .field _ _ _ ty => .ok (.ptr ty false)
+  | .unseq _ _ => .ok (.scalar ⟨true, .int_⟩ false)
 termination_by e => sizeOf e
 decreasing_by
   all_goals first

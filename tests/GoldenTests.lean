@@ -2066,7 +2066,7 @@ private def trapInput : Trap → Option Int
   | .nullDeref => some 7 | .deadDeref => some 8 | .oobDeref => some 9
   | .constWrite => some 10 | .indetUse => some 11 | .ptrArithOOB => some 12
   | .deadPtrUse => some 13 | .crossObjectPtrOp => some 14 | .noReturnValue _ => some 15
-  | .signedOverflow => some 16 | .badLeftShift => some 17
+  | .signedOverflow => some 16 | .badLeftShift => some 17 | .unsequenced => some 20
   -- rejected before a run: validate (unboundVar, unknownFunction), core
   -- form (notCore), the type checker (unrepresentableLiteral); a _Bool
   -- object only ever holds 0 or 1 until byte access through other types
@@ -2078,7 +2078,7 @@ private def runTrapClasses : IO Unit := do
   let traps : List Trap := [.divByZero, .modByZero, .shiftOverflow, .divOverflow,
     .indexOOB "a" 5 3, .uninitRead "u", .nullDeref, .deadDeref, .oobDeref, .constWrite,
     .indetUse, .ptrArithOOB, .deadPtrUse, .crossObjectPtrOp, .noReturnValue "fall",
-    .signedOverflow, .badLeftShift]
+    .signedOverflow, .badLeftShift, .unsequenced]
   for t in traps do
     let some k := trapInput t | throw (IO.userError s!"trap classes: {repr t} has no input")
     -- detection mode: the last two classes exist only there, and it
@@ -2099,7 +2099,7 @@ private def runUbTable : IO Unit := do
   let traps : List Trap := [.divByZero, .modByZero, .shiftOverflow, .divOverflow,
     .indexOOB "a" 5 3, .uninitRead "u", .nullDeref, .deadDeref, .oobDeref, .constWrite,
     .indetUse, .ptrArithOOB, .deadPtrUse, .crossObjectPtrOp, .noReturnValue "fall",
-    .signedOverflow, .badLeftShift, .invalidBool, .unboundVar "x", .notCore "c",
+    .signedOverflow, .badLeftShift, .unsequenced, .invalidBool, .unboundVar "x", .notCore "c",
     .unknownFunction "g", .unrepresentableLiteral 0 .dec ""]
   let name (t : Trap) := ((toString (repr t)).splitOn " ").head!.replace "Trap." ""
   let doc ← IO.FS.readFile "docs/semantics.md"
@@ -2245,7 +2245,7 @@ where
     | .index b i    => findIntlitExpr b |>.orElse (fun () => findIntlitExpr i)
     | .call _ args  => args.findSome? findIntlitExpr
     | .addrOf e | .deref e | .sizeofExpr e | .member e _ _ | .field e _ _ _ => findIntlitExpr e
-    | .incdec _ _ _ | .var _ | .enumConst _ => none
+    | .incdec _ _ _ | .var _ | .enumConst _ | .unseq _ _ => none
   findIntlitStmt : CStmt → Option (Int × LitRadix × String)
     | .decl _ _ (.some e)   => findIntlitExpr e
     | .assign _ _ r         => findIntlitExpr r
@@ -3598,7 +3598,10 @@ def main : IO Unit := do
     throw (IO.userError "elab ternary sc: ternary found after elaboration")
   let scElabBody := (scElab.functions.head?.map (·.body)).getD []
   match scElabBody with
-  | [CStmt.decl _ (.scalar ⟨true, .int_⟩ false) .none, CStmt.ite _ thn (.some els), CStmt.assign "=" (CExpr.var "y") _] =>
+  -- the second decl keeps which arm ran, for C11 6.5p2's checks
+  | [CStmt.decl _ (.scalar ⟨true, .int_⟩ false) .none,
+     CStmt.decl _ (.scalar ⟨true, .int_⟩ false) (.some (.unop "!" (.unop "!" (.var "c")))),
+     CStmt.ite _ thn (.some els), CStmt.assign "=" (CExpr.var "y") _] =>
     if !thn.any (fun | .assign "=" (.var "x") _ => true | _ => false) then
       throw (IO.userError "elab ternary sc: x increment not in then-arm")
     if thn.any (fun | .assign "=" (.var "z") _ => true | _ => false) then
