@@ -2066,7 +2066,7 @@ private def trapInput : Trap → Option Int
   | .nullDeref => some 7 | .deadDeref => some 8 | .oobDeref => some 9
   | .constWrite => some 10 | .indetUse => some 11 | .ptrArithOOB => some 12
   | .deadPtrUse => some 13 | .crossObjectPtrOp => some 14 | .noReturnValue _ => some 15
-  | .signedOverflow => some 16 | .negativeShift => some 17
+  | .signedOverflow => some 16 | .badLeftShift => some 17
   -- rejected before a run: validate (unboundVar, unknownFunction), core
   -- form (notCore), the type checker (unrepresentableLiteral); a _Bool
   -- object only ever holds 0 or 1 until byte access through other types
@@ -2078,7 +2078,7 @@ private def runTrapClasses : IO Unit := do
   let traps : List Trap := [.divByZero, .modByZero, .shiftOverflow, .divOverflow,
     .indexOOB "a" 5 3, .uninitRead "u", .nullDeref, .deadDeref, .oobDeref, .constWrite,
     .indetUse, .ptrArithOOB, .deadPtrUse, .crossObjectPtrOp, .noReturnValue "fall",
-    .signedOverflow, .negativeShift]
+    .signedOverflow, .badLeftShift]
   for t in traps do
     let some k := trapInput t | throw (IO.userError s!"trap classes: {repr t} has no input")
     -- detection mode: the last two classes exist only there, and it
@@ -2087,7 +2087,32 @@ private def runTrapClasses : IO Unit := do
     | .trapped t' _ =>
       if t' != t then throw (IO.userError s!"trap classes: f({k}): expected {repr t}, got {repr t'}")
     | r => throw (IO.userError s!"trap classes: f({k}): expected {repr t}, got {repr r}")
+  -- the other half of J.2's left-shift entry: a result outside the type
+  match ← runSrc src [.scalar (vi32 18)] true with
+  | .trapped .badLeftShift _ => pure ()
+  | r => throw (IO.userError s!"trap classes: f(18): expected Trap.badLeftShift, got {repr r}")
   IO.println s!"trap classes: {traps.length} reached, each with its own trap"
+
+-- docs/semantics.md §5.5 against Trap.j2 and j2Clause: one row per trap a
+-- run can end with, its J.2 entries and their clauses, and no other row
+private def runUbTable : IO Unit := do
+  let traps : List Trap := [.divByZero, .modByZero, .shiftOverflow, .divOverflow,
+    .indexOOB "a" 5 3, .uninitRead "u", .nullDeref, .deadDeref, .oobDeref, .constWrite,
+    .indetUse, .ptrArithOOB, .deadPtrUse, .crossObjectPtrOp, .noReturnValue "fall",
+    .signedOverflow, .badLeftShift, .invalidBool, .unboundVar "x", .notCore "c",
+    .unknownFunction "g", .unrepresentableLiteral 0 .dec ""]
+  let name (t : Trap) := ((toString (repr t)).splitOn " ").head!.replace "Trap." ""
+  let doc ← IO.FS.readFile "docs/semantics.md"
+  let sec := ((doc.splitOn "## 5.5 Undefined behavior table").getD 1 "").splitOn "\n## " |>.head!
+  let rows := sec.splitOn "\n" |>.filter (·.startsWith "| `") |>.map fun l =>
+    (l.splitOn "|").map (·.trimAscii.toString)
+  let want := traps.filter (!·.j2.isEmpty) |>.map fun t =>
+    [s!"`{name t}`", ", ".intercalate (t.j2.map toString),
+     "; ".intercalate (t.j2.map j2Clause |>.eraseDups)]
+  let got := rows.map (·.drop 1 |>.take 3)
+  if got != want then
+    throw (IO.userError s!"ub table: docs/semantics.md §5.5 rows {got} differ from Trap.j2 {want}")
+  IO.println s!"ub table: {got.length} traps, each with its J.2 entries and clauses"
 
 -- the refinement proof runs CPrograms.PairOrder: it must be the pipeline's
 -- own output for the corpus program, and start what initConfig starts
@@ -2783,10 +2808,18 @@ private def runConsistencyTest : IO Unit := do
 
   IO.println s!"consistency: {cnt} type agreements verified, 0 mismatches"
 
+-- the traps a sanitizer label may correspond to (ADR 0018)
+private def labelTraps : String → List Trap
+  | "signed-integer-overflow" => [.signedOverflow, .divOverflow]
+  | "invalid-shift-base" => [.badLeftShift]
+  | "invalid-shift-exponent" => [.shiftOverflow]
+  | "integer-divide-by-zero" => [.divByZero, .modByZero]
+  | _ => []
+
 -- detection mode (ADR 0017) against the sanitizer builds: on every corpus
 -- input the baselines record as defined, both modes give the same result;
 -- on every input a sanitizer flags (bench/baseline/<name>.ub.txt), detection
--- mode traps
+-- mode traps with a trap the sanitizer's label allows
 private def runDetectOracle : IO Unit := do
   let mut agree : Nat := 0
   let mut trapped : Nat := 0
@@ -2807,8 +2840,11 @@ private def runDetectOracle : IO Unit := do
           | throw (IO.userError s!"detect {name}: cannot parse input {inputStr}")
         let d ← ofExcept (runProgram vp entry.name args 100000 true |>.mapError (fun e => s!"detect {name}: {repr e}"))
         if ub then
-          let .trapped _ _ := d
+          let label := ((line.splitOn "\t").getD 1 "").trimAscii.toString
+          let .trapped t _ := d
             | throw (IO.userError s!"detect {name}: sanitizer-flagged input {inputStr} ran to {repr d}")
+          if !(labelTraps label).contains t then
+            throw (IO.userError s!"detect {name}: input {inputStr}: sanitizer says {label}, run trapped {repr t}")
           trapped := trapped + 1
         else
           let w ← ofExcept (runProgram vp entry.name args 100000 |>.mapError (fun e => s!"detect {name}: {repr e}"))
@@ -3903,6 +3939,7 @@ def main : IO Unit := do
   runLocFixtureK
   runSizeofChecks
   runTrapClasses
+  runUbTable
   runPairOrderLink
   runDetectOracle
 

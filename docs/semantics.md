@@ -395,7 +395,7 @@ not portable; the Lean column states what this semantics does.
 | Division by zero | Undefined behavior | `.trapped .divByZero` |
 | Modulo by zero | Undefined behavior | `.trapped .modByZero` |
 | Shift count ≥ the promoted left operand's width, or negative | Undefined behavior | `.trapped .shiftOverflow` |
-| Signed `<<` with a negative left operand, or a result that doesn't fit the promoted left operand's type (C11 §6.5.7p4) | Undefined behavior | Same as signed integer overflow above: `a * 2^count` wraps modulo `2^width` for the promoted left operand's own `IntType`; no trap. In detection mode (§5.4), `.trapped .negativeShift` for a negative left operand, else `.trapped .signedOverflow` |
+| Signed `<<` with a negative left operand, or a result that doesn't fit the promoted left operand's type (C11 §6.5.7p4) | Undefined behavior | Same as signed integer overflow above: `a * 2^count` wraps modulo `2^width` for the promoted left operand's own `IntType`; no trap. In detection mode (§5.4), `.trapped .badLeftShift` |
 | Read of uninitialized variable | Undefined behavior | `.trapped (.uninitRead name)` |
 | Use of an indeterminate value: a memory object's never-written bytes, or a value computed from them (§5.2) | Undefined behavior where it is used | `.trapped .indetUse` where it decides a condition, computes an address, divides, or crosses a call; a copy or an operation on it gives another indeterminate value |
 | Subscript of an array outside its length, also inside the enclosing array (`a[1][7]` in `int a[4][5]`) | Undefined behavior | `.trapped (.indexOOB name idx len)`, against the subscripted array type's own length |
@@ -698,10 +698,10 @@ A run is in one of two modes (ADR 0017), chosen when it starts
 
 - **defined mode**, the default: signed arithmetic wraps, as the deviation
   table says, so a run reproduces what gcc and clang print;
-- **detection mode**: a signed `+`, `-`, `*`, unary `-` or `<<` whose
+- **detection mode**: a signed `+`, `-`, `*` or unary `-` whose
   mathematical result lies outside its type traps with `.signedOverflow`
-  (C11 6.5p5, 6.5.7p4), and a negative value shifted left traps with
-  `.negativeShift` (6.5.7p4). `++`, `--` and compound assignment are these
+  (C11 6.5p5), and a signed `<<` of a negative value, or whose result lies
+  outside its type, traps with `.badLeftShift` (6.5.7p4). `++`, `--` and compound assignment are these
   operators after elaboration, so they are covered. Every other trap is
   the same in both modes, and on an input with none of these the two
   modes give the same result.
@@ -710,6 +710,53 @@ The test that pins this is `runDetectOracle`: on every input of every
 corpus program the baselines record as defined, both modes agree; on every
 input a sanitizer build flags (`bench/baseline/<name>.ub.txt`), detection
 mode traps.
+
+---
+
+## 5.5 Undefined behavior table
+
+Every trap a run can end with is undefined behavior in C11, and names the
+entries of Annex J.2 it is (`Trap.j2`, `CSemantics/Runtime.lean`; ADR 0018).
+J.2 is an unnumbered list; entry n is its n-th bullet, counted in order in
+the C11 text (203 in all). The clauses are the ones J.2 cites for the
+entry. The test column is the input of `f` in
+`tests/locations/trap_classes.c` that reaches the trap (`runTrapClasses`);
+`runUbTable` checks this table against `Trap.j2` and `j2Clause`.
+
+| Trap | J.2 | Clauses | Policy | Test |
+|---|---|---|---|---|
+| `divByZero` | 45 | 6.5.5 | trap | f(1) |
+| `modByZero` | 45 | 6.5.5 | trap | f(2) |
+| `shiftOverflow` | 51 | 6.5.7 | trap | f(3) |
+| `divOverflow` | 36 | 6.5 | trap | f(4) |
+| `indexOOB` | 49 | 6.5.6 | trap | f(5) |
+| `uninitRead` | 11 | 6.2.4, 6.7.9, 6.8 | trap | f(6) |
+| `nullDeref` | 43 | 6.5.3.2 | trap | f(7) |
+| `deadDeref` | 9 | 6.2.4 | trap | f(8) |
+| `oobDeref` | 47 | 6.5.6 | trap | f(9) |
+| `constWrite` | 64 | 6.7.3 | trap | f(10) |
+| `indetUse` | 11 | 6.2.4, 6.7.9, 6.8 | trap | f(11) |
+| `ptrArithOOB` | 46 | 6.5.6 | trap | f(12) |
+| `deadPtrUse` | 10 | 6.2.4 | trap | f(13) |
+| `crossObjectPtrOp` | 48, 53 | 6.5.6; 6.5.8 | trap (48: subtraction, 53: relational) | f(14) |
+| `noReturnValue` | 88 | 6.9.1 | trap | f(15) |
+| `signedOverflow` | 36 | 6.5 | trap in detection mode; wraps in defined mode | f(16) |
+| `badLeftShift` | 52 | 6.5.7 | trap in detection mode; wraps in defined mode | f(17), f(18) |
+| `invalidBool` | 12 | 6.2.6.1 | trap | none yet: a `_Bool` object holds only 0 or 1 until byte access through other types |
+
+The other `Trap` constructors (`unboundVar`, `unknownFunction`, `notCore`,
+`unrepresentableLiteral`) are constraint violations or surface forms, not
+undefined behavior, and are rejected before a run. Entry 35, unsequenced
+side effects on one object (6.5), is not yet checked. The remaining J.2
+entries concern constructs the supported fragment does not accept
+(floating point, the library, the preprocessor, threads, variable length
+arrays, among others) and are out of scope until it does.
+
+A run ends with a resource outcome instead (`outOfFuel`, `outOfMemory`,
+§4) when a budget the runner sets runs out: the step budget, which bounds
+loops and recursion alike, or the 16 MiB object limit. These are never
+undefined behavior and never a result; the differential gate counts a
+defined input that exhausts fuel as a failure, because the budget is ours.
 
 ---
 

@@ -128,8 +128,9 @@ private def evalShift (det shl : Bool) (lv rv : Value) : Except Trap Value := do
       -- C11 6.5.7p4, in detection mode: a negative left operand, or a
       -- result outside the signed type, traps
       if shl then
-        if det && lty.signed && a < 0 then throw .negativeShift
-        checked det lty (a * (2 : Int) ^ b.toNat)
+        let v := a * (2 : Int) ^ b.toNat
+        if det && lty.signed && (a < 0 || v > lty.maxVal x86_64) then throw .badLeftShift
+        return mkVal lty v
       else return mkVal lty (a / (2 : Int) ^ b.toNat)
     | _ => return .indet (.scalar lty false)
 

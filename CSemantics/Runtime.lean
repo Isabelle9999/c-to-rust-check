@@ -354,8 +354,35 @@ inductive Trap where
   | deadPtrUse                                -- a dangling pointer used, not copied (D8)
   | crossObjectPtrOp                          -- <, <=, >, >= or - across objects (D8)
   | signedOverflow                            -- detection mode: + - * or << leaves the signed type
-  | negativeShift                             -- detection mode: a negative value left-shifted
+  | badLeftShift                              -- detection mode: a negative value left-shifted, or a result outside the signed type
   deriving Repr, BEq
+
+-- the C11 Annex J.2 entries a trap is, counting J.2's bullets in order
+-- (ADR 0018); empty for traps no validated program reaches at run time
+def Trap.j2 : Trap → List Nat
+  | .divByZero | .modByZero => [45]
+  | .shiftOverflow => [51]
+  | .divOverflow | .signedOverflow => [36]
+  | .indexOOB _ _ _ => [49]
+  | .uninitRead _ | .indetUse => [11]
+  | .nullDeref => [43]
+  | .deadDeref => [9]
+  | .oobDeref => [47]
+  | .constWrite => [64]
+  | .invalidBool => [12]
+  | .ptrArithOOB => [46]
+  | .deadPtrUse => [10]
+  | .crossObjectPtrOp => [48, 53]
+  | .noReturnValue _ => [88]
+  | .badLeftShift => [52]
+  | .unboundVar _ | .notCore _ | .unknownFunction _ | .unrepresentableLiteral _ _ _ => []
+
+-- the clauses J.2 cites for its entry n
+def j2Clause : Nat → String
+  | 9 | 10 => "6.2.4" | 11 => "6.2.4, 6.7.9, 6.8" | 12 => "6.2.6.1"
+  | 36 => "6.5" | 43 => "6.5.3.2" | 45 => "6.5.5" | 46 | 47 | 48 | 49 => "6.5.6"
+  | 51 | 52 => "6.5.7" | 53 => "6.5.8" | 64 => "6.7.3" | 88 => "6.9.1"
+  | _ => ""
 
 -- continuation frames
 -- loop carries the location where the while was entered (for loop-retest trap reporting)
