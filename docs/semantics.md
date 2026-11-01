@@ -772,8 +772,11 @@ the same object (ADR 0019). The run detects it, per input:
   `&&`, `||` and `,`; the base and index of `a[i]`; a call's arguments
   (6.5.2.2p10); and, in an assignment, the side effects inside its two
   operands, among themselves and against its store, while the store
-  follows both operands' values (6.5.16p3). `&&`, `||`, `,` and `?:` order
-  their first operand before the rest. A called function's own body is
+  follows both operands' values (6.5.16p3). A side effect that precedes
+  an operand's value precedes the store too: one inside a call's
+  arguments, which precede the call (`x = f(x++)` is defined), or before
+  a `,`, `&&`, `||` or `?:` sequence point (`x = (x++, 5)`). `&&`, `||`,
+  `,` and `?:` order their first operand before the rest. A called function's own body is
   indeterminately sequenced with the caller's expression (6.5.2.2p10), not
   unsequenced, so its accesses do not count.
 - **The check.** For each such pair the elaborator lists the accesses

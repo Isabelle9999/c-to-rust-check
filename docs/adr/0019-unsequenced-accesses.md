@@ -18,9 +18,14 @@ a write flag and a guard for the unused operand of `&&`, `||` and `?:`)
 and adds `unseq a b`, a core expression, as a statement after both have
 run. It evaluates each access to its object, a variable's name or a memory
 range, and traps with `Trap.unsequenced` when a write on one side shares a
-byte with an access on the other. A pair whose accesses can never be one
-object gets no check. Accesses inside a called function do not count: a
-call's body is indeterminately sequenced with the caller (6.5.2.2p10).
+byte with an access on the other. An assignment's store is checked only
+against the side effects in its operands that do not precede their
+values: one inside a call's arguments precedes the call, and one before a
+`,`, `&&`, `||` or `?:` sequence point precedes what follows, so
+`x = f(x++)` and `x = (x++, 5)` are defined (6.5.16p3, 6.5.2.2p10). A
+pair whose accesses can never be one object gets no check. Accesses inside
+a called function do not count: a call's body is indeterminately
+sequenced with the caller (6.5.2.2p10).
 
 `unseq` is pure, like division: it is evaluated by `evalExpr` inside an
 expression statement, so `Step`, `step?` and their proofs gain no rule.

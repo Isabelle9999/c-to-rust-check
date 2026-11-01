@@ -6,6 +6,10 @@ int store_inc(int *p, int *q) {
     return *p;
 }
 
+int id(int v) {
+    return v;
+}
+
 int copy_next(int *p, int *q) {
     *p++ = *q++;
     return *(p - 1);
@@ -33,5 +37,10 @@ int f(int k) {
     if (k == 11) { int *p = &x; return (*p = 1) + x; }
     if (k == 12) return (x = 3, x + 1) + y;
     if (k == 13) return i++ + i++;
+    if (k == 14) { x = id(x++); return x; }
+    if (k == 15) { x += id(x++); return x; }
+    if (k == 16) { x = (x++, 5); return x; }
+    if (k == 17) { x = (k > 1) ? x++ : 0; return x; }
+    if (k == 18) { i = (i++ && 1); return i; }
     return 0;
 }
