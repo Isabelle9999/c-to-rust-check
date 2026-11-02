@@ -84,6 +84,7 @@ def coreNFExpr : CExpr → Bool
   | .sizeofExpr _  => false
   | .member _ _ _  => false
   | .field p _ _ _ => coreNFExpr p
+  | .quiet e       => coreNFExpr e
   | .unseq a b     =>
       (a.attach.all fun ⟨(g, _, lv), _⟩ => coreNFExpr g && coreNFExpr lv) &&
       (b.attach.all fun ⟨(g, _, lv), _⟩ => coreNFExpr g && coreNFExpr lv)
@@ -246,6 +247,7 @@ private def checkExpr (funs : Std.HashMap String CFunc)
   | .sizeofExpr e => checkExpr funs scope constVars fn curLoc enumConsts enumTypes e
   | .member e _ _ => checkExpr funs scope constVars fn curLoc enumConsts enumTypes e
   | .field p _ _ _ => checkExpr funs scope constVars fn curLoc enumConsts enumTypes p
+  | .quiet e => checkExpr funs scope constVars fn curLoc enumConsts enumTypes e
   | .unseq a b =>
     a.attach.forM (fun ⟨(g, _, lv), _⟩ =>
       checkExpr funs scope constVars fn curLoc enumConsts enumTypes g *>

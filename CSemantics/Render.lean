@@ -62,6 +62,7 @@ private def renderExpr : CExpr → String
   | .field p f _ _   => "(&" ++ renderExpr p ++ "->" ++ f ++ ")"
   -- the check changes nothing on an input that is defined
   | .unseq _ _       => "((void)0)"
+  | .quiet e         => "(" ++ renderExpr e ++ ")"
 termination_by e => sizeOf e
 decreasing_by
   all_goals first

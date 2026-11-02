@@ -18,7 +18,15 @@ a write flag and a guard for the unused operand of `&&`, `||` and `?:`)
 and adds `unseq a b`, a core expression, as a statement after both have
 run. It evaluates each access to its object, a variable's name or a memory
 range, and traps with `Trap.unsequenced` when a write on one side shares a
-byte with an access on the other. An assignment's store is checked only
+byte with an access on the other. The object is the one the access has
+when it happens: where an operand's value is used by a statement before
+the check and later code of the expression may change an index, pointer
+or condition, the elaborator keeps the guard and address in snapshot
+temporaries, taken with `quiet` (0 where the operand would trap) so a
+snapshot never traps before the program does, and drops the ones no check
+reads. `++` and `--` store as `+= 1` does. A read is checked against the
+side effects inside its own address (`a[a[0]++]`, 6.5.2.4p2); an
+assignment's value, and a member of it, is the value stored, not a read. An assignment's store is checked only
 against the side effects in its operands that do not precede their
 values: one inside a call's arguments precedes the call, and one before a
 `,`, `&&`, `||` or `?:` sequence point precedes what follows, so
@@ -50,7 +58,9 @@ Entry 35 is in the undefined behavior table, and `crun --report` names it.
 Two calls in one expression whose result depends on which runs first,
 `f(p) + g(p)` with both writing `*p`, are unspecified, not undefined, and
 are not reported yet: that needs the objects each call touches at run
-time, a separate mechanism. An expression with a side effect in an arm of
+time, a separate mechanism. For the same reason a conflict whose object
+depends on which order a call runs in is checked in the order the run
+uses. An expression with a side effect in an arm of
 `?:` or the right operand of `&&` or `||` gains one temporary recording
 which ran.
 

@@ -83,6 +83,9 @@ inductive CExpr where
   -- them; each access is (guard, write, lvalue), counted when its guard is
   -- nonzero; traps when one side writes an object the other side accesses
   | unseq     (a b : List (CExpr × Bool × CExpr))
+  -- core only: e's value, or 0 when evaluating e traps; the checks' own
+  -- snapshots never trap (the program traps there itself)
+  | quiet     (e : CExpr)
   deriving Repr, BEq
 
 -- switch case label: integer constant expressions (C11 6.8.4.2p3) or default

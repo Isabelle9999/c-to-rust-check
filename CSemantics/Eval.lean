@@ -414,6 +414,10 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
       -- D5: the address of a load
       | .indet _  => throw .indetUse
       | _         => throw (.notCore "deref")
+  | .quiet e =>
+      match evalExpr mem env e with
+      | .ok v    => return v
+      | .error _ => return mkVal ⟨true, .int_⟩ 0
   -- C11 6.5p2: one side writes an object the other side reads or writes
   | .unseq a b =>
       let la := a.attach.filterMap fun ⟨x, _⟩ => accLoc mem env x
@@ -447,7 +451,12 @@ def accLoc (mem : Mem) (env : Env) : CExpr × Bool × CExpr → Option (Bool × 
               | _, _ => none
           | .deref pe =>
               match evalExpr mem env pe with
-              | .ok (.ptr ty p) => some (w, .inr (p.addr, typeSize ty))
+              -- in its live block, or not an object at all (null, one past
+              -- the end: the program traps there itself)
+              | .ok (.ptr ty p) =>
+                  match arrayAt mem ty p with
+                  | .ok _    => some (w, .inr (p.addr, typeSize ty))
+                  | .error _ => none
               | _ => none
           | _ => none
       | _ => none

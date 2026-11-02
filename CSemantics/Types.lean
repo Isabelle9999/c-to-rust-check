@@ -8,6 +8,10 @@ structure TyCtx where
   funcs   : List (String × CFunc)
   objs    : List String := []
   structs : List CStructDef := []
+  -- the elaborator's snapshots for C11 6.5p2's checks: each pointer
+  -- temporary with the lvalue whose address it holds, and the next number
+  snaps   : List (String × CExpr) := []
+  snapN   : Nat := 0
 
 -- round n up to a multiple of a (a ≥ 1)
 private def alignUp (n a : Nat) : Nat := (n + a - 1) / a * a
@@ -571,6 +575,7 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
     | _ => .error (.NoMember sty f)
   | .field _ _ _ ty => .ok (.ptr ty false)
   | .unseq _ _ => .ok (.scalar ⟨true, .int_⟩ false)
+  | .quiet e => typeOf ctx enumConsts enumTypes e
 termination_by e => sizeOf e
 decreasing_by
   all_goals first

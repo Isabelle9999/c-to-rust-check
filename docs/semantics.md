@@ -15,7 +15,8 @@ A program is in core form when:
 
 - **Expressions** are `intlit`, `var`, `binop`, `unop`, `index`, `cast`,
   `addrOf` of a variable or an array element, `deref` (§5.2), `field`
-  (§5.3), and `unseq`, the check of §5.6.  No `assign`, `incdec`,
+  (§5.3), and `unseq` and `quiet`, the check of §5.6 and its snapshots.
+  No `assign`, `incdec`,
   `ternary`, `comma`, `call`, `sizeofExpr`, or `enumConst` in expression
   position (`enumConst` is eliminated earlier still, by the enum pre-pass —
   see below).
@@ -775,8 +776,12 @@ the same object (ADR 0019). The run detects it, per input:
   follows both operands' values (6.5.16p3). A side effect that precedes
   an operand's value precedes the store too: one inside a call's
   arguments, which precede the call (`x = f(x++)` is defined), or before
-  a `,`, `&&`, `||` or `?:` sequence point (`x = (x++, 5)`). `&&`, `||`,
-  `,` and `?:` order their first operand before the rest. A called function's own body is
+  a `,`, `&&`, `||` or `?:` sequence point (`x = (x++, 5)`). `++` and
+  `--` store as `+= 1` does. Reading a value has no order with the side
+  effects inside its own address: `a[a[0]++]` reads the element while
+  `a[0]` is stored (6.5.2.4p2). An assignment's or `++E`'s value is the
+  value stored, not a read, and so is a member of it (`(s = t).x`). `&&`, `||`, `,` and `?:` order their first
+  operand before the rest. A called function's own body is
   indeterminately sequenced with the caller's expression (6.5.2.2p10), not
   unsequenced, so its accesses do not count.
 - **The check.** For each such pair the elaborator lists the accesses
@@ -786,18 +791,35 @@ the same object (ADR 0019). The run detects it, per input:
   object, a variable outside memory by its name and a memory object by
   its bytes, and traps with `.unsequenced` when a write on one side and
   an access on the other share a byte. An access in the unused operand of
-  `&&`, `||` or `?:` carries a guard, the condition that decides it, kept
-  in a temporary when an arm changes anything, and counts only when its
-  guard is nonzero.
+  `&&`, `||` or `?:` carries a guard, the condition that decides it, and
+  counts only when its guard is nonzero.
+- **When the objects are taken.** An access's object is the one it has
+  when it happens, not when the check runs: later code of the same
+  expression may change an index, a pointer or a condition (`(a[i] && (i
+  = 1)) + (a[1] = 5)` reads `a[0]`). Where an operand's value is used by a
+  statement before the check (a call, the condition of `&&`, `||` or `?:`,
+  a `,`, a store, an increment), the elaborator keeps each guard and
+  address in a snapshot temporary, `__cs<n>`, the address set only when
+  the guard holds. A snapshot is taken with `quiet`, a core expression
+  whose value is 0 where its operand would trap, so it never traps
+  before the program does; a snapshot made inside an arm is declared
+  before it. Snapshots no check reads are dropped after elaboration.
 - **What it finds.** Every such access the expression makes on the run,
   whichever order the elaborated program runs them in, since it compares
   the objects each side touches rather than the order. An access whose
-  object cannot be found (a dangling pointer, an index out of range) is
-  left out: the program traps there itself.
+  object cannot be found (a dangling or one-past-the-end pointer, an
+  index out of range) is left out: the program traps there itself. Not
+  found: a conflict whose object depends on the order of a call, which
+  is indeterminately sequenced with the rest (in
+  `a[j] + (g(&j) + (a[0] = 7))` the run calls `g` first, so `a[j]` is
+  not `a[0]`, though in the other order it is); it belongs with the call
+  order below.
 - **What it costs.** A pair whose accesses can never be one object gets
   no check: two different variables, a variable and a memory object, or
   two memory objects with different names. No corpus program's
-  elaboration has one (`runUnseq`).
+  elaboration has a check or a snapshot (`runUnseq`): each is the same as
+  before the check existed. Where there is one, it is a statement and
+  takes steps, so a run close to its step budget runs out sooner.
 
 A call whose result depends on the order of two calls in one expression,
 `f(p) + g(p)` with both writing `*p`, is unspecified rather than undefined
