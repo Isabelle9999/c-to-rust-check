@@ -242,6 +242,12 @@ def loadVal (mem : Mem) (ty : CType) (p : Ptr) : Except Trap Value := do
   | .ptr _, _         => throw (.notCore "ptr-load")
   | .indet _, _       => return .indet ty
 
+-- two objects of unseq share a byte: one variable, or overlapping bytes
+def overlaps : String ⊕ (Nat × Nat) → String ⊕ (Nat × Nat) → Bool
+  | .inl x, .inl y => x == y
+  | .inr (a, s), .inr (b, t) => a < b + t && b < a + s
+  | _, _ => false
+
 mutual
 
 -- an array lvalue (C11 6.3.2.1p3): the address of its first element, its
@@ -408,7 +414,53 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
       -- D5: the address of a load
       | .indet _  => throw .indetUse
       | _         => throw (.notCore "deref")
+  | .quiet e =>
+      match evalExpr mem env e with
+      | .ok v    => return v
+      | .error _ => return mkVal ⟨true, .int_⟩ 0
+  -- C11 6.5p2: one side writes an object the other side reads or writes
+  | .unseq a b =>
+      let la := a.attach.filterMap fun ⟨x, _⟩ => accLoc mem env x
+      let lb := b.attach.filterMap fun ⟨x, _⟩ => accLoc mem env x
+      if la.any fun (w, l) => lb.any fun (w', l') => (w || w') && overlaps l l' then
+        throw .unsequenced
+      else return mkVal ⟨true, .int_⟩ 0
 termination_by e => sizeOf e
+decreasing_by all_goals first
+  | decreasing_tactic
+  | (have := List.sizeOf_lt_of_mem ‹_ ∈ _›; simp_wf; omega)
+
+-- the object an access of unseq touches, when its guard is nonzero: a
+-- variable's name, or the address and size of its bytes; none when it
+-- did not run, or its object can't be found (the program traps there
+-- itself, so the check leaves that trap to it)
+def accLoc (mem : Mem) (env : Env) : CExpr × Bool × CExpr → Option (Bool × (String ⊕ (Nat × Nat)))
+  | (g, w, lv) =>
+      match evalExpr mem env g with
+      | .ok (.indet _) => none
+      | .ok gv =>
+          if isZero gv then none else
+          match lv with
+          | .var x => if env.scalars.contains x then some (w, .inl x) else none
+          | .index b i =>
+              match evalArr mem env b, evalExpr mem env i with
+              | .ok (p, e, len, n), .ok iv =>
+                  match elemPtr n p e len iv false with
+                  | .ok q => some (w, .inr (q.addr, typeSize e))
+                  | .error _ => none
+              | _, _ => none
+          | .deref pe =>
+              match evalExpr mem env pe with
+              -- in its live block, or not an object at all (null, one past
+              -- the end: the program traps there itself)
+              | .ok (.ptr ty p) =>
+                  match arrayAt mem ty p with
+                  | .ok _    => some (w, .inr (p.addr, typeSize ty))
+                  | .error _ => none
+              | _ => none
+          | _ => none
+      | _ => none
+termination_by x => sizeOf x
 
 end
 

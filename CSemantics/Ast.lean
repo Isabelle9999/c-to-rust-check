@@ -79,6 +79,13 @@ inductive CExpr where
   -- core only: the address of member name, of type ty at byte offset off,
   -- of the struct or union p points to
   | field     (p : CExpr) (name : String) (off : Nat) (ty : CType)
+  -- core only: C11 6.5p2 between two evaluations with no order between
+  -- them; each access is (guard, write, lvalue), counted when its guard is
+  -- nonzero; traps when one side writes an object the other side accesses
+  | unseq     (a b : List (CExpr × Bool × CExpr))
+  -- core only: e's value, or 0 when evaluating e traps; the checks' own
+  -- snapshots never trap (the program traps there itself)
+  | quiet     (e : CExpr)
   deriving Repr, BEq
 
 -- switch case label: integer constant expressions (C11 6.8.4.2p3) or default

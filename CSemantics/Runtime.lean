@@ -355,6 +355,7 @@ inductive Trap where
   | crossObjectPtrOp                          -- <, <=, >, >= or - across objects (D8)
   | signedOverflow                            -- detection mode: + - * or << leaves the signed type
   | badLeftShift                              -- detection mode: a negative value left-shifted, or a result outside the signed type
+  | unsequenced                               -- two evaluations with no order between them, one writing an object the other accesses
   deriving Repr, BEq
 
 -- the C11 Annex J.2 entries a trap is, counting J.2's bullets in order
@@ -375,12 +376,13 @@ def Trap.j2 : Trap → List Nat
   | .crossObjectPtrOp => [48, 53]
   | .noReturnValue _ => [88]
   | .badLeftShift => [52]
+  | .unsequenced => [35]
   | .unboundVar _ | .notCore _ | .unknownFunction _ | .unrepresentableLiteral _ _ _ => []
 
 -- the clauses J.2 cites for its entry n
 def j2Clause : Nat → String
   | 9 | 10 => "6.2.4" | 11 => "6.2.4, 6.7.9, 6.8" | 12 => "6.2.6.1"
-  | 36 => "6.5" | 43 => "6.5.3.2" | 45 => "6.5.5" | 46 | 47 | 48 | 49 => "6.5.6"
+  | 35 | 36 => "6.5" | 43 => "6.5.3.2" | 45 => "6.5.5" | 46 | 47 | 48 | 49 => "6.5.6"
   | 51 | 52 => "6.5.7" | 53 => "6.5.8" | 64 => "6.7.3" | 88 => "6.9.1"
   | _ => ""
 

@@ -2066,7 +2066,7 @@ private def trapInput : Trap → Option Int
   | .nullDeref => some 7 | .deadDeref => some 8 | .oobDeref => some 9
   | .constWrite => some 10 | .indetUse => some 11 | .ptrArithOOB => some 12
   | .deadPtrUse => some 13 | .crossObjectPtrOp => some 14 | .noReturnValue _ => some 15
-  | .signedOverflow => some 16 | .badLeftShift => some 17
+  | .signedOverflow => some 16 | .badLeftShift => some 17 | .unsequenced => some 20
   -- rejected before a run: validate (unboundVar, unknownFunction), core
   -- form (notCore), the type checker (unrepresentableLiteral); a _Bool
   -- object only ever holds 0 or 1 until byte access through other types
@@ -2078,7 +2078,7 @@ private def runTrapClasses : IO Unit := do
   let traps : List Trap := [.divByZero, .modByZero, .shiftOverflow, .divOverflow,
     .indexOOB "a" 5 3, .uninitRead "u", .nullDeref, .deadDeref, .oobDeref, .constWrite,
     .indetUse, .ptrArithOOB, .deadPtrUse, .crossObjectPtrOp, .noReturnValue "fall",
-    .signedOverflow, .badLeftShift]
+    .signedOverflow, .badLeftShift, .unsequenced]
   for t in traps do
     let some k := trapInput t | throw (IO.userError s!"trap classes: {repr t} has no input")
     -- detection mode: the last two classes exist only there, and it
@@ -2099,7 +2099,7 @@ private def runUbTable : IO Unit := do
   let traps : List Trap := [.divByZero, .modByZero, .shiftOverflow, .divOverflow,
     .indexOOB "a" 5 3, .uninitRead "u", .nullDeref, .deadDeref, .oobDeref, .constWrite,
     .indetUse, .ptrArithOOB, .deadPtrUse, .crossObjectPtrOp, .noReturnValue "fall",
-    .signedOverflow, .badLeftShift, .invalidBool, .unboundVar "x", .notCore "c",
+    .signedOverflow, .badLeftShift, .unsequenced, .invalidBool, .unboundVar "x", .notCore "c",
     .unknownFunction "g", .unrepresentableLiteral 0 .dec ""]
   let name (t : Trap) := ((toString (repr t)).splitOn " ").head!.replace "Trap." ""
   let doc ← IO.FS.readFile "docs/semantics.md"
@@ -2113,6 +2113,54 @@ private def runUbTable : IO Unit := do
   if got != want then
     throw (IO.userError s!"ub table: docs/semantics.md §5.5 rows {got} differ from Trap.j2 {want}")
   IO.println s!"ub table: {got.length} traps, each with its J.2 entries and clauses"
+
+-- the types of the snapshot temporaries a statement declares
+private partial def snapTypes : CStmt → List CType
+  | .decl x ty _ => if x.startsWith "__cs" then [ty] else []
+  | .ite _ t e => (t ++ e.getD []).flatMap snapTypes
+  | .whl _ b | .block b => b.flatMap snapTypes
+  | .codeLoc _ s => snapTypes s
+  | _ => []
+
+-- C11 6.5p2 (tests/locations/unsequenced.c): each odd input traps
+-- unsequenced on its line, each even one runs to the value gcc and clang
+-- give, and no corpus program's elaboration has a check or a snapshot
+private def runUnseq : IO Unit := do
+  let src ← IO.FS.readFile "tests/locations/unsequenced.c"
+  for (k, line) in [(1, 32), (3, 34), (5, 10), (7, 38), (9, 40), (11, 42), (13, 44), (15, 46),
+      (17, 48), (19, 50), (21, 52), (23, 54), (25, 56), (27, 58), (29, 60), (31, 62),
+      (35, 66), (37, 68), (41, 72)] do
+    match ← runSrc src [.scalar (vi32 k)] with
+    | .trapped .unsequenced (some l) =>
+      if l.line != line then
+        throw (IO.userError s!"unsequenced: f({k}): expected line {line}, got {l.line}")
+    | r => throw (IO.userError s!"unsequenced: f({k}): expected Trap.unsequenced, got {repr r}")
+  for (k, v) in [(2, 2), (4, 4), (6, 19), (8, 8), (10, 11), (12, 16), (14, 14), (16, 5),
+      (18, 1), (20, 6), (22, 8), (24, 22), (26, 9), (28, 10), (30, 10), (32, 2),
+      (34, 34), (36, 36), (38, 3), (40, 40), (42, 5)] do
+    match ← runSrc src [.scalar (vi32 k)] with
+    | .done (some (.int _ v')) =>
+      if v' != v then throw (IO.userError s!"unsequenced: f({k}): expected {v}, got {v'}")
+    | r => throw (IO.userError s!"unsequenced: f({k}): expected {v}, got {repr r}")
+  -- other traps the checks leave as they are: 33 divides by zero before an
+  -- index out of range (a snapshot never traps first), 39's if with an
+  -- empty body still evaluates its condition, and 43 reads one past an
+  -- array (not an object, so no clash with the next one)
+  for (k, t) in [(33, Trap.divByZero), (39, .divByZero), (43, .oobDeref)] do
+    match ← runSrc src [.scalar (vi32 k)] with
+    | .trapped t' _ => if t' != t then throw (IO.userError s!"unsequenced: f({k}): expected {repr t}, got {repr t'}")
+    | r => throw (IO.userError s!"unsequenced: f({k}): expected {repr t}, got {repr r}")
+  for name in ← corpusNames do
+    let e := toString (repr (elabProg (← parseGolden name)))
+    if (e.splitOn "CExpr.unseq").length > 1 || (e.splitOn "__cs").length > 1 then
+      throw (IO.userError s!"unsequenced: corpus program {name} has a check or a snapshot")
+  -- a snapshot is a pointer, never an array (42 snapshots *a)
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/unsequenced.c"] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  if (elabProg prog).functions.any (·.body.any fun s => (snapTypes s).any fun
+      | .array _ _ => true | _ => false) then
+    throw (IO.userError "unsequenced: a snapshot has an array type")
+  IO.println "unsequenced: 19 traps at their lines, 21 runs to a value, no check or snapshot in the corpus"
 
 -- the refinement proof runs CPrograms.PairOrder: it must be the pipeline's
 -- own output for the corpus program, and start what initConfig starts
@@ -2245,7 +2293,7 @@ where
     | .index b i    => findIntlitExpr b |>.orElse (fun () => findIntlitExpr i)
     | .call _ args  => args.findSome? findIntlitExpr
     | .addrOf e | .deref e | .sizeofExpr e | .member e _ _ | .field e _ _ _ => findIntlitExpr e
-    | .incdec _ _ _ | .var _ | .enumConst _ => none
+    | .incdec _ _ _ | .var _ | .enumConst _ | .unseq _ _ | .quiet _ => none
   findIntlitStmt : CStmt → Option (Int × LitRadix × String)
     | .decl _ _ (.some e)   => findIntlitExpr e
     | .assign _ _ r         => findIntlitExpr r
@@ -3940,6 +3988,7 @@ def main : IO Unit := do
   runSizeofChecks
   runTrapClasses
   runUbTable
+  runUnseq
   runPairOrderLink
   runDetectOracle
 

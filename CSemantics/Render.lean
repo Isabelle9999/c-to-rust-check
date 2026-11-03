@@ -60,6 +60,9 @@ private def renderExpr : CExpr → String
   | .sizeofExpr e    => "(sizeof " ++ renderExpr e ++ ")"
   | .member e f a    => "(" ++ renderExpr e ++ (if a then "->" else ".") ++ f ++ ")"
   | .field p f _ _   => "(&" ++ renderExpr p ++ "->" ++ f ++ ")"
+  -- the check changes nothing on an input that is defined
+  | .unseq _ _       => "((void)0)"
+  | .quiet e         => "(" ++ renderExpr e ++ ")"
 termination_by e => sizeOf e
 decreasing_by
   all_goals first

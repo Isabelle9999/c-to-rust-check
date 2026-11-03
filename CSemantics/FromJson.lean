@@ -452,6 +452,12 @@ private def toJsonCExpr : CExpr → Json
   -- core only, never in a document: written as the member access it is
   | .field p f _ _   =>
     Json.mkObj [("arrow", .bool true), ("e", toJsonCExpr p), ("field", .str f), ("kind", .str "member")]
+  -- core only, never in a document: written as the 0 it is when no
+  -- object is shared
+  | .quiet e         => toJsonCExpr e
+  | .unseq _ _       =>
+    Json.mkObj [("kind", .str "intlit"), ("radix", toJsonLitRadix .dec),
+                ("suffix", .str ""), ("value", Lean.toJson (0 : Int))]
 
 instance : Lean.ToJson CExpr where toJson := toJsonCExpr
 

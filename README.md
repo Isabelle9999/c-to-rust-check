@@ -15,7 +15,9 @@ output. This project supplies the missing reference.
   access, pointer arithmetic that leaves its object, pointers compared or
   subtracted across objects, reads of uninitialized variables, uses of
   uninitialized memory, dereferences of null pointers, uses of dangling
-  pointers, and stores to const objects, with a source location. Signed
+  pointers, stores to const objects, and an object written and accessed in
+  one expression with no order between the two (`i = i++`), with a source
+  location. Signed
   overflow wraps and is listed as a deviation in `docs/semantics.md`; a
   detection mode traps on it instead.
 - **Prove.** The executable step function is proved equivalent to a

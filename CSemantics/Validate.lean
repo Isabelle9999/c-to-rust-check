@@ -84,7 +84,14 @@ def coreNFExpr : CExpr → Bool
   | .sizeofExpr _  => false
   | .member _ _ _  => false
   | .field p _ _ _ => coreNFExpr p
+  | .quiet e       => coreNFExpr e
+  | .unseq a b     =>
+      (a.attach.all fun ⟨(g, _, lv), _⟩ => coreNFExpr g && coreNFExpr lv) &&
+      (b.attach.all fun ⟨(g, _, lv), _⟩ => coreNFExpr g && coreNFExpr lv)
 termination_by e => sizeOf e
+decreasing_by all_goals first
+  | decreasing_tactic
+  | (have := List.sizeOf_lt_of_mem ‹_ ∈ _›; simp only [Prod.mk.sizeOf_spec] at this; simp_wf; omega)
 
 -- true iff e is a call whose every argument is a core expression
 private def isCallWithCoreArgs : CExpr → Bool
@@ -240,7 +247,18 @@ private def checkExpr (funs : Std.HashMap String CFunc)
   | .sizeofExpr e => checkExpr funs scope constVars fn curLoc enumConsts enumTypes e
   | .member e _ _ => checkExpr funs scope constVars fn curLoc enumConsts enumTypes e
   | .field p _ _ _ => checkExpr funs scope constVars fn curLoc enumConsts enumTypes p
+  | .quiet e => checkExpr funs scope constVars fn curLoc enumConsts enumTypes e
+  | .unseq a b =>
+    a.attach.forM (fun ⟨(g, _, lv), _⟩ =>
+      checkExpr funs scope constVars fn curLoc enumConsts enumTypes g *>
+      checkExpr funs scope constVars fn curLoc enumConsts enumTypes lv) *>
+    b.attach.forM (fun ⟨(g, _, lv), _⟩ =>
+      checkExpr funs scope constVars fn curLoc enumConsts enumTypes g *>
+      checkExpr funs scope constVars fn curLoc enumConsts enumTypes lv)
 termination_by e => sizeOf e
+decreasing_by all_goals first
+  | decreasing_tactic
+  | (have := List.sizeOf_lt_of_mem ‹_ ∈ _›; simp only [Prod.mk.sizeOf_spec] at this; simp_wf; omega)
 
 -- curLoc: updated on entry to each codeLoc node
 -- scope: the names visible here; returns the names visible after s, so a
