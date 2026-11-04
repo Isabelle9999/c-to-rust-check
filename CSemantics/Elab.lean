@@ -230,6 +230,11 @@ structure Access where
 
 private def one : CExpr := .intlit 1 .dec ""
 
+-- the call of f whose result is t, as one access: what its body reads and
+-- writes is known only when it runs (the runner's footprints, Run.lean),
+-- and its body has no order with the evaluations around it (6.5.2.2p10)
+private def callAcc (f t : String) : Access := ⟨one, true, .call f [.var t], false⟩
+
 private def core (a : List Access) : List (CExpr × Bool × CExpr) := a.map fun x => (x.guard, x.write, x.lv)
 
 -- the read of e itself, when e is an object's value: a variable (not an
@@ -256,7 +261,7 @@ where
 
 -- two lvalues may be one object: a variable outside memory only itself;
 -- memory objects unless both have known, different names; a snapshot
--- stands for the lvalue it was taken of
+-- stands for the lvalue it was taken of; a call any memory object
 private def mayAlias (ctx : TyCtx) (l l' : CExpr) : Bool :=
   let orig (e : CExpr) := match e with
     | .deref (.var p) => (ctx.snaps.lookup p).getD e
@@ -264,6 +269,9 @@ private def mayAlias (ctx : TyCtx) (l l' : CExpr) : Bool :=
   let scalar (e : CExpr) := match e with
     | .var v => !ctx.objs.contains v
     | _ => false
+  match l, l' with
+  | .call _ _, x | x, .call _ _ => !scalar x
+  | _, _ =>
   match scalar l, scalar l' with
   | true, true => l == l'
   | false, false => match addrBase.lvBase (orig l), addrBase.lvBase (orig l') with
@@ -470,7 +478,7 @@ private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × N
       let args'' := castArgsTo ctx2 f args'
       let (t, n2) := fresh n1
       let ctx3 := addVar ctx2 t cfRet
-      (pre ++ sa ++ [mkDecl ctx2 t cfRet (.call f args'')], .var t, n2, ctx3, early acc')
+      (pre ++ sa ++ [mkDecl ctx2 t cfRet (.call f args'')], .var t, n2, ctx3, early acc' ++ [callAcc f t])
   | .assign op lhs rhs, n =>
       -- lvalues are pure (var or index with pure index) in accepted surface; lPre empty in practice
       let (lPre, l', n1, ctx1, al) := elabExprA ctx lhs n
@@ -869,10 +877,11 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
               if (match lhs' with | .var _ => true | _ => false) && sameType lhsTy cf.ret then
                 (lhsPre ++ [.assign "=" lhs' (.call f args')], n1, ctx1)
               else
+                -- the target's own accesses have no order with the call
                 let (t, n2) := fresh n1
                 let ctx2 := addVar ctx1 t cf.ret
-                (lhsPre ++ [.decl t cf.ret (.some (.call f args')),
-                                   mkAssign ctx2 lhs' (.var t)],
+                (lhsPre ++ [.decl t cf.ret (.some (.call f args'))] ++ unseqCheck ctx2 al [callAcc f t] ++
+                   [mkAssign ctx2 lhs' (.var t)],
                  n2, ctx2)
   | .assign op lhs rhs, n =>
       -- lhs appears twice: intentional for pure lvalues (var, index with pure index expr);

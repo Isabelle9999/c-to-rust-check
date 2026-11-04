@@ -59,6 +59,12 @@ structure ValidatedProgram where
   funs : Std.HashMap String CFunc
   deriving Repr
 
+-- an unseq entry for a call: f's call whose result is t, compared by the
+-- runner's footprints (Run.lean), not evaluated
+def callEntry : CExpr → Bool
+  | .call _ [.var _] => true
+  | _ => false
+
 -- coreNF: true iff program uses only core constructs
 -- surface exprs rejected: assign, incdec, ternary, comma
 -- surface stmts rejected: dowhile, for_, switch
@@ -86,8 +92,8 @@ def coreNFExpr : CExpr → Bool
   | .field p _ _ _ => coreNFExpr p
   | .quiet e       => coreNFExpr e
   | .unseq a b     =>
-      (a.attach.all fun ⟨(g, _, lv), _⟩ => coreNFExpr g && coreNFExpr lv) &&
-      (b.attach.all fun ⟨(g, _, lv), _⟩ => coreNFExpr g && coreNFExpr lv)
+      (a.attach.all fun ⟨(g, _, lv), _⟩ => coreNFExpr g && (callEntry lv || coreNFExpr lv)) &&
+      (b.attach.all fun ⟨(g, _, lv), _⟩ => coreNFExpr g && (callEntry lv || coreNFExpr lv))
 termination_by e => sizeOf e
 decreasing_by all_goals first
   | decreasing_tactic
@@ -249,12 +255,14 @@ private def checkExpr (funs : Std.HashMap String CFunc)
   | .field p _ _ _ => checkExpr funs scope constVars fn curLoc enumConsts enumTypes p
   | .quiet e => checkExpr funs scope constVars fn curLoc enumConsts enumTypes e
   | .unseq a b =>
+    -- a call entry is not evaluated: it names a call by its result
+    -- variable, which may be declared in a branch
     a.attach.forM (fun ⟨(g, _, lv), _⟩ =>
       checkExpr funs scope constVars fn curLoc enumConsts enumTypes g *>
-      checkExpr funs scope constVars fn curLoc enumConsts enumTypes lv) *>
+      if callEntry lv then .ok () else checkExpr funs scope constVars fn curLoc enumConsts enumTypes lv) *>
     b.attach.forM (fun ⟨(g, _, lv), _⟩ =>
       checkExpr funs scope constVars fn curLoc enumConsts enumTypes g *>
-      checkExpr funs scope constVars fn curLoc enumConsts enumTypes lv)
+      if callEntry lv then .ok () else checkExpr funs scope constVars fn curLoc enumConsts enumTypes lv)
 termination_by e => sizeOf e
 decreasing_by all_goals first
   | decreasing_tactic

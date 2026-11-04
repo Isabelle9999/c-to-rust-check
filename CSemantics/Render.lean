@@ -134,6 +134,8 @@ private def renderStmt : String → CStmt → String
   | ind, .brk           => ind ++ "break;\n"
   | ind, .ret (.some e) => ind ++ "return " ++ renderExpr e ++ ";\n"
   | ind, .ret .none     => ind ++ "return;\n"
+  -- a check changes nothing, so the C has none
+  | _, .exprstmt (.unseq _ _) => ""
   | ind, .exprstmt e    => ind ++ renderExpr e ++ ";\n"
   | ind, .block body    => ind ++ "{\n" ++ renderStmts (ind ++ "    ") body ++ ind ++ "}\n"
   | ind, .codeLoc _ s   => renderStmt ind s
