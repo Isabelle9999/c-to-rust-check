@@ -2230,7 +2230,7 @@ private def runLocInvariance : IO Unit := do
 -- coverage check.  strict=true (while bodies, function bodies): every statement
 -- must be a codeLoc, a dowhile-continuation/switch-guard ite, or a
 -- dowhile/switch-loop-exit brk.
--- strict=false (ite branches): also allows naked assigns/decls from ternary and
+-- strict=false (ite branches): also allows naked assigns/decls/objs from ternary and
 -- complex-expression elaboration.
 -- for-init and for-step now carry their own locs and appear as codeLoc-wrapped
 -- statements in while bodies; naked assign/decl in a while body means a missing loc.
@@ -2249,7 +2249,7 @@ private partial def covOk (strict : Bool) (stmts : List CStmt) : Bool :=
       covOk false thn && (match els with | .none => true | .some ls => covOk false ls)
     | .brk => true        -- dowhile-generated break inside test ite
     | .block body => covOk strict body  -- a block of memory objects
-    | .decl _ _ _ | .assign _ _ _ | .ret _ | .exprstmt _ => !strict
+    | .decl _ _ _ | .obj _ _ _ | .assign _ _ _ | .ret _ | .exprstmt _ => !strict
     | _ => false
 
 -- coverage: in every elaborated corpus program, every statement in function bodies
