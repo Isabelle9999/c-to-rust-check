@@ -40,8 +40,15 @@ lake exe crun <file.c> <fn> [--fuel N] [--steps] [--detect] [--report] <arg>...
   prints without the flag), `undefined` (with `trap`, its C11 Annex J.2
   entries `j2` and their `clauses`, `docs/semantics.md` §5.5, and `loc`),
   or `resource` (with `limit`, `fuel` or `memory`, and `loc`); every object
-  has `steps`. Exit codes are as without the flag. A program rejected
-  before the run is reported as in the table below, not as JSON.
+  has `steps`. A `defined` run whose result can depend on call order
+  (below) also has `order`, a list of `{loc, calls}`. Exit codes are as
+  without the flag. A program rejected before the run is reported as in
+  the table below, not as JSON.
+
+A defined run whose result can depend on the order of a call and the rest
+of its expression (C11 6.5.2.2p10, `docs/semantics.md` §5.7) prints, to
+stderr before the result, `file:line:col: order-dependent: <calls>` once
+per location and calls; stdout and the exit code are unchanged.
 
 ## Pipeline and exit codes
 

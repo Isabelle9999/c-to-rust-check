@@ -47,7 +47,9 @@ sanitizer flags, with the trap the sanitizer's label names, and changes no
 other result. Each trap names its C11 Annex J.2 entries
 (`docs/semantics.md` §5.5), and `crun --report` prints a run as one JSON
 object: defined with its result, undefined with the entry and location, or
-stopped by a resource limit.
+stopped by a resource limit. A defined result that the order of a call
+and the rest of its expression can change, an order C leaves unspecified
+(`f(p) + g(p)` with both writing `*p`), is reported with its location.
 The first refinement proof exists: for one corpus program, a safe Rust
 translation returns the C result on every defined input, and an off-by-one
 translation provably does not. See `docs/adr/0016-first-refinement-proof.md`.
