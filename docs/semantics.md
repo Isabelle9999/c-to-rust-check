@@ -51,7 +51,17 @@ result is stored in an array element, through `*e`, or in a memory object
 (§5.2), which also goes through a temporary.  It also lifts compound
 assignments, `incdec`, `ternary`, and `comma` to explicit statement sequences
 (the statements of `&&`'s or `||`'s right operand run inside an `ite` on the
-left operand, C11 6.5.13p4, 6.5.14p4),
+left operand, C11 6.5.13p4, 6.5.14p4; those of a `?:` arm, of `&&`'s or
+`||`'s right operand, or of a `for` step that declare a memory object form
+a block, so the object exists where it is used). An assignment's or
+`++E`'s value is the value it stored (6.5.16p3), in a temporary: read
+back right after the store for a variable, and for any other lvalue the
+converted right operand, which the store takes (the store may change
+the lvalue's own address, as in `a[a[0]] = 5`); so a call later in the
+expression that changes the object does not change the value (`(x = 3)
++ f(&x)`). A `,`'s left operand is evaluated as an expression statement
+is (6.5.17p2), so it traps as one would; only a temporary or a constant
+is dropped (ADR 0020). The elaborator also
 rewrites `for_`, `dowhile`, and `switch` to `whl`/`ite`/`brk` chains, and
 keeps a `block` that declares a memory object (§5.2) and splices any other
 block's statements into the enclosing list (sound because every
