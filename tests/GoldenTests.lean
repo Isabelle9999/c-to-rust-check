@@ -3713,7 +3713,8 @@ def main : IO Unit := do
     throw (IO.userError "elab switch multi: no || in elaborated program")
   IO.println "elab switch multi-value: no switch, || chain present ok"
 
-  -- expr-assign: y = (x = 5) lowers to [x = 5; y = x]; residual is lvalue x, not rhs 5
+  -- expr-assign: y = (x = 5) lowers to [x = 5; t = x; y = t]: the value is
+  -- x's right after the store, kept in a temporary, not a later read of x
   let ea1Body : List CStmt := [.assign "=" (.var "y") (.assign "=" (.var "x") (.intlit 5 .dec ""))]
   let ea1F : CFunc := { name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [⟨"x", .scalar ⟨true, .int_⟩ false⟩, ⟨"y", .scalar ⟨true, .int_⟩ false⟩], body := ea1Body }
   let ea1Prog : CProgram := { file := "t.c", functions := [ea1F] }
@@ -3723,11 +3724,14 @@ def main : IO Unit := do
   let ea1Body' := (ea1Elab.functions.head?.map (·.body)).getD []
   match ea1Body' with
   | [CStmt.assign "=" (CExpr.var "x") (CExpr.intlit 5 .dec ""),
-     CStmt.assign "=" (CExpr.var "y") (CExpr.var "x")] =>
-    IO.println "elab expr-assign simple: x=5 then y=x ok"
+     CStmt.decl t (.scalar ⟨true, .int_⟩ false) (.some (CExpr.var "x")),
+     CStmt.assign "=" (CExpr.var "y") (CExpr.var t1)] =>
+    if t != t1 then throw (IO.userError s!"elab expr-assign simple: unexpected body {repr ea1Body'}")
+    IO.println "elab expr-assign simple: x=5, t=x, y=t ok"
   | _ => throw (IO.userError s!"elab expr-assign simple: unexpected body {repr ea1Body'}")
 
-  -- expr-assign: y = (x = g()) — g() lifted to __ctN; x from temp; y from lvalue x
+  -- expr-assign: y = (x = g()) — g() lifted to __ctN; x from it; y from x's
+  -- value right after the store
   let ea2Body : List CStmt := [.assign "=" (.var "y") (.assign "=" (.var "x") (.call "g" []))]
   let ea2F : CFunc := { name := "h", ret := .scalar ⟨true, .int_⟩ false, params := [⟨"x", .scalar ⟨true, .int_⟩ false⟩, ⟨"y", .scalar ⟨true, .int_⟩ false⟩], body := ea2Body }
   let ea2Prog : CProgram := { file := "t.c", functions := [ea2F] }
@@ -3738,11 +3742,13 @@ def main : IO Unit := do
   match ea2Body' with
   | [CStmt.decl _ (.scalar ⟨true, .int_⟩ false) (.some (CExpr.call "g" [])),
      CStmt.assign "=" (CExpr.var "x") _,
-     CStmt.assign "=" (CExpr.var "y") (CExpr.var "x")] =>
-    IO.println "elab expr-assign call: g() lifted to temp, x from temp, y from lvalue x ok"
+     CStmt.decl t _ (.some (CExpr.var "x")),
+     CStmt.assign "=" (CExpr.var "y") (CExpr.var t1)] =>
+    if t != t1 then throw (IO.userError s!"elab expr-assign call: unexpected body {repr ea2Body'}")
+    IO.println "elab expr-assign call: g() lifted to temp, x from it, y from x's value after the store ok"
   | _ => throw (IO.userError s!"elab expr-assign call: unexpected body {repr ea2Body'}")
 
-  -- expr-assign compound: y = (x += 2) lowers to [x = x+2; y = x]
+  -- expr-assign compound: y = (x += 2) lowers to [x = x+2; t = x; y = t]
   let ea3Body : List CStmt := [.assign "=" (.var "y") (.assign "+=" (.var "x") (.intlit 2 .dec ""))]
   let ea3F : CFunc := { name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [⟨"x", .scalar ⟨true, .int_⟩ false⟩, ⟨"y", .scalar ⟨true, .int_⟩ false⟩], body := ea3Body }
   let ea3Prog : CProgram := { file := "t.c", functions := [ea3F] }
@@ -3752,8 +3758,10 @@ def main : IO Unit := do
   let ea3Body' := (ea3Elab.functions.head?.map (·.body)).getD []
   match ea3Body' with
   | [CStmt.assign "=" (CExpr.var "x") (CExpr.binop "+" (CExpr.var "x") (CExpr.intlit 2 .dec "")),
-     CStmt.assign "=" (CExpr.var "y") (CExpr.var "x")] =>
-    IO.println "elab expr-assign compound: x=x+2 then y=x ok"
+     CStmt.decl t _ (.some (CExpr.var "x")),
+     CStmt.assign "=" (CExpr.var "y") (CExpr.var t1)] =>
+    if t != t1 then throw (IO.userError s!"elab expr-assign compound: unexpected body {repr ea3Body'}")
+    IO.println "elab expr-assign compound: x=x+2, t=x, y=t ok"
   | _ => throw (IO.userError s!"elab expr-assign compound: unexpected body {repr ea3Body'}")
 
   -- gate: every corpus program must be in coreNF after elaboration

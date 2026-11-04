@@ -371,22 +371,24 @@ private def hoistSnaps (ss : List CStmt) : List CStmt × List CStmt :=
 
 -- the read of e's value, and its check against the late writes inside e's
 -- own address: in a[a[0]++] the read of the element has no order with
--- the store to a[0] (C11 6.5.2.4p2). No read when e is what the
--- expression just stored: an assignment's or ++E's value is the value
--- stored, not a read of the object (6.5.16p3)
+-- the store to a[0] (C11 6.5.2.4p2)
 private def readOf (ctx : TyCtx) (e : CExpr) (a : List Access) : List CStmt × List Access :=
-  let orig (l : CExpr) := match l with
-    | .deref (.var p) => (ctx.snaps.lookup p).getD l
-    | _ => l
-  -- e is lv or a part of it: a member or element of the stored value
-  let rec part (e lv : CExpr) : Bool :=
-    e == lv || match e with
-      | .deref (.field p _ _ _) => part (.deref p) lv
-      | .deref (.addrOf x) => part x lv
-      | .index b _ => part b lv
-      | _ => false
-  let r := if a.any (fun x => x.write && x.late && part e (orig x.lv)) then [] else ownRead ctx e
+  let r := ownRead ctx e
   (unseqCheck ctx r (a.filter fun x => x.write && x.late), a ++ r)
+
+-- an assignment's value is the value stored (C11 6.5.16p3), kept in a
+-- temporary: a call later in the expression may change the object before
+-- the value is used (6.5.2.2p10). A variable is read back right after the
+-- store; any other lvalue's address may depend on the object just stored
+-- (a[a[0]] = 5), so the temporary holds the converted right operand and
+-- the store takes it
+private def storeVal (ctx : TyCtx) (lhs rhs : CExpr) (n : Nat) : List CStmt × CExpr × Nat × TyCtx :=
+  let ty := (typeOf ctx [] [] lhs).toOption.getD (.scalar ⟨true, .int_⟩ false)
+  let (t, n') := fresh n
+  let ctx' := addVar ctx t ty
+  match lhs with
+  | .var _ => ([mkAssign ctx lhs rhs, mkDecl ctx t ty lhs], .var t, n', ctx')
+  | _ => ([mkDecl ctx t ty rhs, mkAssign ctx' lhs (.var t)], .var t, n', ctx')
 
 -- elabExprA: recurse through expression tree; elaborate incdec into plain assigns.
 -- Returns (prelude statements, pure residual expression, updated counter,
@@ -482,18 +484,18 @@ private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × N
       -- lvalues are pure (var or index with pure index) in accepted surface; lPre empty in practice
       let (lPre, l', n1, ctx1, al) := elabExprA ctx lhs n
       let (rPre, r', n2, ctx2, ar0) := elabExprA ctx1 rhs n1
-      let stmt := match compoundToBinop op with
-        | .some bop => mkAssign ctx2 l' (.binop bop l' r')
-        | .none     => mkAssign ctx2 l' r'
+      let (stmts, v, n3, ctx2') := storeVal ctx2 l' (match compoundToBinop op with
+        | .some bop => .binop bop l' r'
+        | .none     => r') n2
       -- C11 6.5.16p3: the store follows both operands' value computations,
       -- but not the late side effects inside them
       let lr := al ++ (if (compoundToBinop op).isSome then [⟨one, false, l', false⟩] else [])
       let (cr, ar) := readOf ctx2 r' ar0
-      let (s, acc, ctx3) := snap ctx2 (lr ++ ar ++ [⟨one, true, l', true⟩])
+      let (s, acc, ctx3) := snap ctx2' (lr ++ ar ++ [⟨one, true, l', true⟩])
       let lr' := acc.take lr.length
       let ar' := (acc.drop lr.length).dropLast
       let w := acc.getLast?.getD ⟨one, true, l', true⟩
-      (rPre ++ lPre ++ cr ++ s ++ unseqCheck ctx3 lr' ar' ++ storeCheck ctx3 w (lr' ++ ar') ++ [stmt], l', n2, ctx3,
+      (rPre ++ lPre ++ cr ++ s ++ unseqCheck ctx3 lr' ar' ++ storeCheck ctx3 w (lr' ++ ar') ++ stmts, v, n3, ctx3,
        lr' ++ ar' ++ [w])
   | .ternary c t f, n =>
       -- an integer constant expression stays a constant, so a null pointer
@@ -547,7 +549,8 @@ private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × N
       let w := acc.getLast?.getD ⟨one, true, target', true⟩
       let chk := storeCheck ctx1 w acc.dropLast
       if pos == "pre" then
-        (tPre ++ s ++ chk ++ [mkAssign ctx0 target' rhs], target', n0, ctx1, acc)
+        let (stmts, v, n1, ctx2) := storeVal ctx1 target' rhs n0
+        (tPre ++ s ++ chk ++ stmts, v, n1, ctx2, acc)
       else
         let targetTy := (typeOf ctx0 [] [] target').toOption.getD (.scalar ⟨true, .int_⟩ false)
         let (t, n') := fresh n0
