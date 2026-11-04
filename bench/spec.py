@@ -297,4 +297,11 @@ PROGRAMS = [
             {"kind": "scalar", "lo": -2147483648, "hi": 2147483647},
         ],
     ),
+    (
+        "stored_values",
+        [
+            {"kind": "scalar", "lo": -1000, "hi": 1000},
+            {"kind": "scalar", "lo": -1000, "hi": 1000},
+        ],
+    ),
 ]

@@ -1,0 +1,868 @@
+{
+  "file": "prog.c",
+  "functions": [
+    {
+      "body": [
+        {
+          "kind": "assign",
+          "lhs": {
+            "e": {
+              "kind": "var",
+              "name": "p"
+            },
+            "kind": "deref"
+          },
+          "loc": {
+            "col": 6,
+            "line": 12
+          },
+          "op": "=",
+          "rhs": {
+            "kind": "var",
+            "name": "v"
+          }
+        },
+        {
+          "kind": "return",
+          "loc": {
+            "col": 5,
+            "line": 13
+          },
+          "value": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 1
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 11
+      },
+      "name": "put",
+      "params": [
+        {
+          "name": "p",
+          "type": {
+            "ptr": "int"
+          }
+        },
+        {
+          "name": "v",
+          "type": "int"
+        }
+      ],
+      "ret": "int"
+    },
+    {
+      "body": [
+        {
+          "kind": "decl",
+          "loc": {
+            "col": 15,
+            "line": 17
+          },
+          "name": "r",
+          "type": {
+            "struct": "pr"
+          }
+        },
+        {
+          "kind": "assign",
+          "lhs": {
+            "e": {
+              "kind": "var",
+              "name": "r"
+            },
+            "field": "lo",
+            "kind": "member"
+          },
+          "loc": {
+            "col": 5,
+            "line": 18
+          },
+          "op": "=",
+          "rhs": {
+            "kind": "var",
+            "name": "lo"
+          }
+        },
+        {
+          "kind": "assign",
+          "lhs": {
+            "e": {
+              "kind": "var",
+              "name": "r"
+            },
+            "field": "hi",
+            "kind": "member"
+          },
+          "loc": {
+            "col": 5,
+            "line": 19
+          },
+          "op": "=",
+          "rhs": {
+            "kind": "var",
+            "name": "hi"
+          }
+        },
+        {
+          "kind": "return",
+          "loc": {
+            "col": 5,
+            "line": 20
+          },
+          "value": {
+            "kind": "var",
+            "name": "r"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 11,
+        "line": 16
+      },
+      "name": "mk",
+      "params": [
+        {
+          "name": "lo",
+          "type": "int"
+        },
+        {
+          "name": "hi",
+          "type": "int"
+        }
+      ],
+      "ret": {
+        "struct": "pr"
+      }
+    },
+    {
+      "body": [
+        {
+          "init": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 0
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 24
+          },
+          "name": "x",
+          "type": "int"
+        },
+        {
+          "init": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 0
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 25
+          },
+          "name": "y",
+          "type": "int"
+        },
+        {
+          "init": {
+            "kind": "var",
+            "name": "a"
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 26
+          },
+          "name": "i",
+          "type": "int"
+        },
+        {
+          "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 27
+          },
+          "name": "e",
+          "type": {
+            "array": "int",
+            "len": {
+              "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
+              "value": 2
+            }
+          }
+        },
+        {
+          "init": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 0
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 10,
+            "line": 28
+          },
+          "name": "c",
+          "type": "char"
+        },
+        {
+          "init": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 0
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 29
+          },
+          "name": "s",
+          "type": "int"
+        },
+        {
+          "init": {
+            "kind": "binop",
+            "l": {
+              "kind": "assign",
+              "lhs": {
+                "kind": "var",
+                "name": "x"
+              },
+              "op": "=",
+              "rhs": {
+                "kind": "var",
+                "name": "a"
+              }
+            },
+            "op": "+",
+            "r": {
+              "args": [
+                {
+                  "e": {
+                    "kind": "var",
+                    "name": "x"
+                  },
+                  "kind": "addrof"
+                },
+                {
+                  "kind": "var",
+                  "name": "b"
+                }
+              ],
+              "kind": "call",
+              "name": "put"
+            }
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 30
+          },
+          "name": "u",
+          "type": "int"
+        },
+        {
+          "init": {
+            "kind": "binop",
+            "l": {
+              "kind": "binop",
+              "l": {
+                "kind": "assign",
+                "lhs": {
+                  "kind": "var",
+                  "name": "y"
+                },
+                "op": "+=",
+                "rhs": {
+                  "kind": "var",
+                  "name": "b"
+                }
+              },
+              "op": "*",
+              "r": {
+                "kind": "intlit",
+                "radix": 10,
+                "suffix": "",
+                "value": 2
+              }
+            },
+            "op": "+",
+            "r": {
+              "args": [
+                {
+                  "e": {
+                    "kind": "var",
+                    "name": "y"
+                  },
+                  "kind": "addrof"
+                },
+                {
+                  "kind": "var",
+                  "name": "a"
+                }
+              ],
+              "kind": "call",
+              "name": "put"
+            }
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 31
+          },
+          "name": "v",
+          "type": "int"
+        },
+        {
+          "init": {
+            "kind": "binop",
+            "l": {
+              "kind": "assign",
+              "lhs": {
+                "kind": "var",
+                "name": "c"
+              },
+              "op": "=",
+              "rhs": {
+                "kind": "binop",
+                "l": {
+                  "kind": "var",
+                  "name": "a"
+                },
+                "op": "+",
+                "r": {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 300
+                }
+              }
+            },
+            "op": "+",
+            "r": {
+              "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
+              "value": 0
+            }
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 32
+          },
+          "name": "w",
+          "type": "int"
+        },
+        {
+          "init": {
+            "kind": "binop",
+            "l": {
+              "kind": "incdec",
+              "op": "++",
+              "pos": "pre",
+              "target": {
+                "kind": "var",
+                "name": "i"
+              }
+            },
+            "op": "+",
+            "r": {
+              "args": [
+                {
+                  "e": {
+                    "kind": "var",
+                    "name": "i"
+                  },
+                  "kind": "addrof"
+                },
+                {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 0
+                }
+              ],
+              "kind": "call",
+              "name": "put"
+            }
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 33
+          },
+          "name": "z",
+          "type": "int"
+        },
+        {
+          "init": {
+            "cond": {
+              "kind": "binop",
+              "l": {
+                "kind": "var",
+                "name": "a"
+              },
+              "op": ">",
+              "r": {
+                "kind": "var",
+                "name": "b"
+              }
+            },
+            "f": {
+              "e": {
+                "args": [
+                  {
+                    "kind": "var",
+                    "name": "a"
+                  },
+                  {
+                    "kind": "var",
+                    "name": "b"
+                  }
+                ],
+                "kind": "call",
+                "name": "mk"
+              },
+              "field": "hi",
+              "kind": "member"
+            },
+            "kind": "ternary",
+            "t": {
+              "e": {
+                "args": [
+                  {
+                    "kind": "var",
+                    "name": "a"
+                  },
+                  {
+                    "kind": "var",
+                    "name": "b"
+                  }
+                ],
+                "kind": "call",
+                "name": "mk"
+              },
+              "field": "lo",
+              "kind": "member"
+            }
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 34
+          },
+          "name": "t",
+          "type": "int"
+        },
+        {
+          "init": {
+            "kind": "binop",
+            "l": {
+              "kind": "binop",
+              "l": {
+                "kind": "var",
+                "name": "a"
+              },
+              "op": "&",
+              "r": {
+                "kind": "intlit",
+                "radix": 10,
+                "suffix": "",
+                "value": 1
+              }
+            },
+            "op": "&&",
+            "r": {
+              "e": {
+                "args": [
+                  {
+                    "kind": "var",
+                    "name": "b"
+                  },
+                  {
+                    "kind": "var",
+                    "name": "a"
+                  }
+                ],
+                "kind": "call",
+                "name": "mk"
+              },
+              "field": "lo",
+              "kind": "member"
+            }
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 35
+          },
+          "name": "q",
+          "type": "int"
+        },
+        {
+          "body": [
+            {
+              "expr": {
+                "kind": "incdec",
+                "op": "++",
+                "pos": "post",
+                "target": {
+                  "kind": "var",
+                  "name": "i"
+                }
+              },
+              "kind": "exprstmt",
+              "loc": {
+                "col": 9,
+                "line": 37
+              }
+            }
+          ],
+          "cond": {
+            "kind": "binop",
+            "l": {
+              "kind": "var",
+              "name": "i"
+            },
+            "op": "<",
+            "r": {
+              "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
+              "value": 3
+            }
+          },
+          "init": {
+            "kind": "assign",
+            "lhs": {
+              "kind": "var",
+              "name": "i"
+            },
+            "loc": {
+              "col": 10,
+              "line": 36
+            },
+            "op": "=",
+            "rhs": {
+              "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
+              "value": 0
+            }
+          },
+          "kind": "for",
+          "loc": {
+            "col": 5,
+            "line": 36
+          },
+          "step": {
+            "kind": "assign",
+            "lhs": {
+              "kind": "var",
+              "name": "s"
+            },
+            "loc": {
+              "col": 24,
+              "line": 36
+            },
+            "op": "+=",
+            "rhs": {
+              "e": {
+                "args": [
+                  {
+                    "kind": "var",
+                    "name": "i"
+                  },
+                  {
+                    "kind": "var",
+                    "name": "a"
+                  }
+                ],
+                "kind": "call",
+                "name": "mk"
+              },
+              "field": "hi",
+              "kind": "member"
+            }
+          }
+        },
+        {
+          "kind": "assign",
+          "lhs": {
+            "base": {
+              "kind": "var",
+              "name": "e"
+            },
+            "idx": {
+              "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
+              "value": 0
+            },
+            "kind": "index"
+          },
+          "loc": {
+            "col": 5,
+            "line": 38
+          },
+          "op": "=",
+          "rhs": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 0
+          }
+        },
+        {
+          "kind": "assign",
+          "lhs": {
+            "base": {
+              "kind": "var",
+              "name": "e"
+            },
+            "idx": {
+              "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
+              "value": 1
+            },
+            "kind": "index"
+          },
+          "loc": {
+            "col": 5,
+            "line": 39
+          },
+          "op": "=",
+          "rhs": {
+            "kind": "var",
+            "name": "b"
+          }
+        },
+        {
+          "init": {
+            "kind": "binop",
+            "l": {
+              "kind": "assign",
+              "lhs": {
+                "base": {
+                  "kind": "var",
+                  "name": "e"
+                },
+                "idx": {
+                  "base": {
+                    "kind": "var",
+                    "name": "e"
+                  },
+                  "idx": {
+                    "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
+                    "value": 0
+                  },
+                  "kind": "index"
+                },
+                "kind": "index"
+              },
+              "op": "=",
+              "rhs": {
+                "kind": "intlit",
+                "radix": 10,
+                "suffix": "",
+                "value": 1
+              }
+            },
+            "op": "*",
+            "r": {
+              "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
+              "value": 4
+            }
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 40
+          },
+          "name": "g",
+          "type": "int"
+        },
+        {
+          "kind": "return",
+          "loc": {
+            "col": 5,
+            "line": 41
+          },
+          "value": {
+            "kind": "binop",
+            "l": {
+              "kind": "binop",
+              "l": {
+                "kind": "binop",
+                "l": {
+                  "kind": "binop",
+                  "l": {
+                    "kind": "binop",
+                    "l": {
+                      "kind": "binop",
+                      "l": {
+                        "kind": "binop",
+                        "l": {
+                          "kind": "var",
+                          "name": "u"
+                        },
+                        "op": "+",
+                        "r": {
+                          "kind": "binop",
+                          "l": {
+                            "kind": "intlit",
+                            "radix": 10,
+                            "suffix": "",
+                            "value": 3
+                          },
+                          "op": "*",
+                          "r": {
+                            "kind": "var",
+                            "name": "v"
+                          }
+                        }
+                      },
+                      "op": "+",
+                      "r": {
+                        "kind": "binop",
+                        "l": {
+                          "kind": "intlit",
+                          "radix": 10,
+                          "suffix": "",
+                          "value": 5
+                        },
+                        "op": "*",
+                        "r": {
+                          "kind": "var",
+                          "name": "w"
+                        }
+                      }
+                    },
+                    "op": "+",
+                    "r": {
+                      "kind": "binop",
+                      "l": {
+                        "kind": "intlit",
+                        "radix": 10,
+                        "suffix": "",
+                        "value": 7
+                      },
+                      "op": "*",
+                      "r": {
+                        "kind": "var",
+                        "name": "z"
+                      }
+                    }
+                  },
+                  "op": "+",
+                  "r": {
+                    "kind": "binop",
+                    "l": {
+                      "kind": "intlit",
+                      "radix": 10,
+                      "suffix": "",
+                      "value": 11
+                    },
+                    "op": "*",
+                    "r": {
+                      "kind": "var",
+                      "name": "t"
+                    }
+                  }
+                },
+                "op": "+",
+                "r": {
+                  "kind": "binop",
+                  "l": {
+                    "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
+                    "value": 13
+                  },
+                  "op": "*",
+                  "r": {
+                    "kind": "var",
+                    "name": "q"
+                  }
+                }
+              },
+              "op": "+",
+              "r": {
+                "kind": "var",
+                "name": "s"
+              }
+            },
+            "op": "+",
+            "r": {
+              "kind": "binop",
+              "l": {
+                "kind": "intlit",
+                "radix": 10,
+                "suffix": "",
+                "value": 17
+              },
+              "op": "*",
+              "r": {
+                "kind": "var",
+                "name": "g"
+              }
+            }
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 23
+      },
+      "name": "stored_values",
+      "params": [
+        {
+          "name": "a",
+          "type": "int"
+        },
+        {
+          "name": "b",
+          "type": "int"
+        }
+      ],
+      "ret": "int"
+    }
+  ],
+  "schema_version": 8,
+  "structs": [
+    {
+      "fields": [
+        {
+          "name": "lo",
+          "type": "int"
+        },
+        {
+          "name": "hi",
+          "type": "int"
+        }
+      ],
+      "name": "pr"
+    }
+  ]
+}
