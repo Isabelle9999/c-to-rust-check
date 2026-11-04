@@ -14,28 +14,6 @@ private def exitWith {α : Type} (code : UInt8) (msg : String) : IO α := do
   IO.eprintln msg
   IO.Process.exit code
 
--- step-counting variant of Run.lean's `run`/`trapLoc`, used only by --steps:
--- CSemantics/Run.lean's `run` does not expose how many steps it took, so
--- this mirrors its exact match structure (over the public `step?`) while
--- threading a counter alongside the same RunResult.
-private def runCounted (c : Config) : Nat → Nat × RunResult
-  | 0     => (0, .outOfFuel c.curLoc)
-  | n + 1 =>
-    match step? c with
-    | none                      => (0, .stuck c)
-    | some (.halt (.done v))    => (0, .done v)
-    | some (.halt (.trapped t)) =>
-        let loc := match t with
-          | .noReturnValue _ => c.calls.head?.bind (·.callerLoc)
-          | _ => match c.cont with
-                 | .seq [] (.loop _ _ _ l) => l
-                 | _                       => c.curLoc
-        (0, .trapped t loc)
-    | some (.halt .outOfMemory) => (0, .outOfMemory c.curLoc)
-    | some (.cont c')           =>
-        let (k, r) := runCounted c' n
-        (k + 1, r)
-
 -- parse a decimal integer, including negative (mirrors LeanDiff.lean's parseDecInt)
 private def parseDecInt (s : String) : Option Int :=
   if s.startsWith "-" then
@@ -85,13 +63,17 @@ where
 
 private def usage := "usage: crun <file.c> <fn> [--fuel N] [--steps] [--detect] [--report] <arg>..."
 
--- --report: the run as one JSON object (ADR 0018)
-private def report (file : String) (n : Nat) (r : RunResult) (structs : List CStructDef) : Lean.Json :=
+-- --report: the run as one JSON object (ADR 0018); a defined run whose
+-- result may depend on call order lists where (ADR 0021)
+private def report (file : String) (n : Nat) (r : RunResult) (structs : List CStructDef)
+    (notes : List (Option Loc × List String)) : Lean.Json :=
   let loc : Option Loc → Lean.Json
     | .some l => .str (locToString file l)
     | .none   => .null
   match r with
-  | .done _ => .mkObj [("outcome", "defined"), ("result", renderResult file r structs), ("steps", n)]
+  | .done _ => .mkObj ([("outcome", ("defined" : Lean.Json)), ("result", renderResult file r structs), ("steps", n)] ++
+      if notes.isEmpty then [] else
+        [("order", Lean.toJson (notes.map fun (l, cs) => Lean.Json.mkObj [("loc", loc l), ("calls", Lean.toJson cs)]))])
   | .trapped t l => .mkObj [("outcome", "undefined"),
       ("trap", ((toString (repr t)).splitOn " ").head!.replace "Trap." ""),
       ("j2", Lean.toJson t.j2), ("clauses", Lean.toJson (t.j2.map j2Clause)),
@@ -152,9 +134,14 @@ def main (args : List String) : IO Unit := do
   match initConfig vp fn argList detect with
   | .error e  => exitWith 4 s!"crun: {repr e}"
   | .ok c0 =>
-    let (n, r) := runCounted c0 fuel
+    let (n, r, o) := runObs c0 {} fuel
     if steps then IO.eprintln s!"STEPS {n}"
-    IO.println (if rep then (report prog.file n r vp.prog.structs).compress
+    -- a result another call order may change (C11 6.5.2.2p10)
+    if !rep then
+      if let .done _ := r then
+        for (l, cs) in o.notes do
+          IO.eprintln (withLoc prog.file l s!"order-dependent: {", ".intercalate cs}")
+    IO.println (if rep then (report prog.file n r vp.prog.structs o.notes).compress
       else renderResult prog.file r vp.prog.structs)
     match r with
     | .done _      => IO.Process.exit 0
