@@ -2162,6 +2162,26 @@ private def runUnseq : IO Unit := do
     throw (IO.userError "unsequenced: a snapshot has an array type")
   IO.println "unsequenced: 19 traps at their lines, 21 runs to a value, no check or snapshot in the corpus"
 
+-- C11 6.5.17p2 (tests/locations/comma_void.c): the comma's left operands
+-- are evaluated though their values are unused, so f(0) divides by zero,
+-- f(2) and f(-1) index out of range, on line 9; their values are reads,
+-- so f(3) reads an element while a[0] is stored (6.5.2.4p2), on line 7,
+-- and f(4) reads a[1] with no order against its store (6.5p2), on line 8;
+-- f(1) gives 5
+private def runCommaVoid : IO Unit := do
+  let src ← IO.FS.readFile "tests/locations/comma_void.c"
+  for (k, t, line) in [(0, Trap.divByZero, 9), (2, .indexOOB "a" 2 2, 9), (-1, .indexOOB "a" (-1) 2, 9),
+      (3, .unsequenced, 7), (4, .unsequenced, 8)] do
+    match ← runSrc src [.scalar (vi32 k)] with
+    | .trapped t' (some l) =>
+      if t' != t || l.line != line then
+        throw (IO.userError s!"comma void: f({k}): expected {repr t} on line {line}, got {repr t'} on line {l.line}")
+    | r => throw (IO.userError s!"comma void: f({k}): expected {repr t}, got {repr r}")
+  match ← runSrc src [.scalar (vi32 1)] with
+  | .done (some (.int _ 5)) => pure ()
+  | r => throw (IO.userError s!"comma void: f(1): expected 5, got {repr r}")
+  IO.println "comma void: left operands trap on their lines, f(1) gives 5"
+
 -- the refinement proof runs CPrograms.PairOrder: it must be the pipeline's
 -- own output for the corpus program, and start what initConfig starts
 private def runPairOrderLink : IO Unit := do
@@ -3658,7 +3678,8 @@ def main : IO Unit := do
   | _ => throw (IO.userError s!"elab ternary sc: unexpected body {repr scElabBody}")
   IO.println "elab ternary sc: branch preludes inside arms only ok"
 
-  -- comma: y = (a, b) lowers to no comma; y assigned from b
+  -- comma: y = (a, b) lowers to no comma; a evaluated as a void
+  -- expression (C11 6.5.17p2), then y assigned from b
   let commaBodySrc : List CStmt := [.assign "=" (.var "y") (.comma (.var "a") (.var "b"))]
   let commaFuncSrc : CFunc := { name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [], body := commaBodySrc }
   let commaProgSrc : CProgram := { file := "t.c", functions := [commaFuncSrc] }
@@ -3667,9 +3688,9 @@ def main : IO Unit := do
     throw (IO.userError "elab comma: comma found after elaboration")
   let commaElabBody := (commaElab.functions.head?.map (·.body)).getD []
   match commaElabBody with
-  | [CStmt.assign "=" (CExpr.var "y") (CExpr.var "b")] => pure ()
+  | [CStmt.exprstmt (CExpr.var "a"), CStmt.assign "=" (CExpr.var "y") (CExpr.var "b")] => pure ()
   | _ => throw (IO.userError s!"elab comma: unexpected body {repr commaElabBody}")
-  IO.println "elab comma: no comma, y assigned from b ok"
+  IO.println "elab comma: no comma, a evaluated, y assigned from b ok"
 
   -- comma ordering: y = (x++, x) - x increment must precede y assignment
   let commaOrdExpr : CExpr := .comma (.incdec "++" "post" (.var "x")) (.var "x")
@@ -3997,6 +4018,7 @@ def main : IO Unit := do
   runTrapClasses
   runUbTable
   runUnseq
+  runCommaVoid
   runPairOrderLink
   runDetectOracle
 

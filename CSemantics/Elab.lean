@@ -118,20 +118,6 @@ private def compoundToBinop : String → Option String
   | "%=" => .some "%"
   | _    => .none
 
--- residuals from elabExpr are pure except for calls; comma discards first's value
--- but must still call it when it contains a call
-private def containsCall : CExpr → Bool
-  | .call _ _    => true
-  | .binop _ l r => containsCall l || containsCall r
-  | .unop _ e    => containsCall e
-  | .index b i   => containsCall b || containsCall i
-  | .cast _ e    => containsCall e
-  | .addrOf e    => containsCall e
-  | .deref e     => containsCall e
-  | .member e _ _ => containsCall e
-  | .field p _ _ _ => containsCall p
-  | _            => false
-
 -- TyCtx (Types.lean) carries each function's variable types — grown with
 -- every fresh temp introduced below so later typeOf calls can resolve them —
 -- and the program's function table. enumConsts/enumTypes are always passed
@@ -533,13 +519,19 @@ private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × N
          [.ite c' (tPre' ++ [mkAssign ctx5 (.var r) t']) (.some (fPre' ++ [mkAssign ctx5 (.var r) f']))],
        .var r, n4, ctx10, early ac' ++ guarded (.var g) aT' ++ guarded (.unop "!" (.var g)) aF')
   | .comma a b, n =>
-      -- CExpr.assign lifting handles bare assign first: l' is pure lvalue; only emit exprstmt for calls;
-      -- the first operand is sequenced before the second (6.5.17p2)
-      let (firstPre, first', n1, ctx1, aa) := elabExprA ctx a n
+      -- the first operand is evaluated as a void expression, as an
+      -- expression statement is, and sequenced before the second (6.5.17p2)
+      let (firstPre, first', n1, ctx1, aa0) := elabExprA ctx a n
+      let (ca, aa) := readOf ctx1 first' aa0
       let (sa, aa', ctx2) := snap ctx1 aa
       let (secondPre, b', n2, ctx3, ab) := elabExprA ctx2 b n1
-      let fDiscard : List CStmt  := if containsCall first' then [.exprstmt first'] else []
-      (firstPre ++ fDiscard ++ sa ++ secondPre, b', n2, ctx3, early aa' ++ ab)
+      -- only a temporary or a constant, which can neither trap nor change
+      -- anything, is dropped
+      let keep := match first' with
+        | .var v => !v.startsWith "__c"
+        | .intlit _ _ _ => false
+        | _ => true
+      (firstPre ++ ca ++ (if keep then [.exprstmt first'] else []) ++ sa ++ secondPre, b', n2, ctx3, early aa' ++ ab)
   | .incdec op pos target, n =>
       let (tPre, target', n0, ctx0, aT) := elabExprA ctx target n
       let delta := if op == "++" then "+" else "-"
