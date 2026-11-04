@@ -2192,6 +2192,47 @@ private def runCommaVoid : IO Unit := do
   | r => throw (IO.userError s!"comma void: f(1): expected 5, got {repr r}")
   IO.println "comma void: left operands trap on their lines, f(1) gives 5"
 
+-- C11 6.5.2.2p10 (tests/locations/call_order.c): f(k) notes, on its line,
+-- the calls whose order its result can depend on: one writing what another
+-- part of the expression reads or writes; none for reads only, different
+-- objects, a call that did not run (7; 9's second time round, though it
+-- wrote a[1] the first), or an array a call only takes the address of
+-- (10). In the corpus, only stored_values's three assignments next to
+-- put, on every input
+private def runCallOrder : IO Unit := do
+  let notes (vp : ValidatedProgram) (fn : String) (args : List Arg) : IO (List (Nat × List String)) := do
+    let c ← ofExcept (initConfig vp fn args false |>.mapError (fun e => s!"call order: {repr e}"))
+    let (_, r, o) := runObs c {} 100000
+    let .done _ := r | throw (IO.userError s!"call order: {fn}: {repr r}")
+    pure (o.notes.map fun (l, cs) => ((l.map (·.line)).getD 0, cs))
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/call_order.c"] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"call order: {repr e}"))
+  for (k, want) in [(0, [(34, ["put", "put"])]), (1, [(35, ["put"])]), (2, []), (3, [(37, ["get", "pick"])]),
+      (4, []), (5, [(38, ["put"])]), (6, [(39, ["put"])]), (7, []), (8, [(40, ["get", "put"])]), (9, []), (10, []),
+      (11, [])] do
+    let got ← notes vp "f" [.scalar (vi32 k)]
+    if got != want then throw (IO.userError s!"call order: f({k}): expected {want}, got {got}")
+  let mut seen : List (String × Nat × List String) := []
+  for name in ← corpusNames do
+    let vp ← ofExcept (fullPipeline (← parseGolden name) |>.mapError (fun e => s!"call order {name}: {repr e}"))
+    let some entry := vp.prog.functions.find? (·.name == name)
+      | throw (IO.userError s!"call order: no function {name}")
+    for line in (← IO.FS.readFile s!"bench/baseline/{name}.txt").splitOn "\n" do
+      let line := line.trimAscii.toString
+      if line.isEmpty || line.startsWith "#" then continue
+      let inputStr := (line.splitOn "\t").head?.getD ""
+      let tokens := (inputStr.split Char.isWhitespace).toList.map (·.toString) |>.filter (!·.isEmpty)
+      let some args := parseArgsLocal entry.params tokens
+        | throw (IO.userError s!"call order {name}: cannot parse input {inputStr}")
+      let got ← notes vp name args
+      if name == "stored_values" && got != [(30, ["put"]), (31, ["put"]), (33, ["put"])] then
+        throw (IO.userError s!"call order: stored_values {inputStr}: {got}")
+      seen := (got.map fun (l, cs) => (name, l, cs)).foldl (fun s x => if s.contains x then s else s ++ [x]) seen
+  if seen != [("stored_values", 30, ["put"]), ("stored_values", 31, ["put"]), ("stored_values", 33, ["put"])] then
+    throw (IO.userError s!"call order: corpus notes {seen}")
+  IO.println "call order: f's notes on their lines; in the corpus only stored_values's three, on every input"
+
 -- the refinement proof runs CPrograms.PairOrder: it must be the pipeline's
 -- own output for the corpus program, and start what initConfig starts
 private def runPairOrderLink : IO Unit := do
@@ -4029,6 +4070,7 @@ def main : IO Unit := do
   runUbTable
   runUnseq
   runCommaVoid
+  runCallOrder
   runPairOrderLink
   runDetectOracle
 
