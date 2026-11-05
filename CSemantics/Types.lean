@@ -12,6 +12,8 @@ structure TyCtx where
   -- temporary with the lvalue whose address it holds, and the next number
   snaps   : List (String × CExpr) := []
   snapN   : Nat := 0
+  -- enclosing statement
+  loc     : Option Loc := none
 
 -- round n up to a multiple of a (a ≥ 1)
 private def alignUp (n a : Nat) : Nat := (n + a - 1) / a * a

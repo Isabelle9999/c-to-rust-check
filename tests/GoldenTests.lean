@@ -2233,6 +2233,27 @@ private def runCallOrder : IO Unit := do
     throw (IO.userError s!"call order: corpus notes {seen}")
   IO.println "call order: f's notes on their lines; in the corpus only stored_values's three, on every input"
 
+-- a loop's test (tests/locations/loop_test.c) runs before or after each
+-- pass: from the second, what it traps or notes is at the loop's line, a
+-- do loop's at its do; f(0)-f(4) and f(7) divide by zero there, f(5) and
+-- f(6) note put once, there
+private def runLoopTest : IO Unit := do
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/loop_test.c"] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"loop test: {repr e}"))
+  for (k, line) in [(0, 18), (1, 22), (2, 27), (3, 32), (4, 36), (7, 49)] do
+    match runProgram vp "f" [.scalar (vi32 k)] 1000 with
+    | .ok (.trapped .divByZero (some l)) =>
+      if l.line != line then throw (IO.userError s!"loop test: f({k}): expected line {line}, got {l.line}")
+    | r => throw (IO.userError s!"loop test: f({k}): expected divByZero, got {repr r}")
+  for (k, line) in [(5, 40), (6, 44)] do
+    let c ← ofExcept (initConfig vp "f" [.scalar (vi32 k)] false |>.mapError (fun e => s!"loop test: {repr e}"))
+    let (_, r, o) := runObs c {} 1000
+    let .done _ := r | throw (IO.userError s!"loop test: f({k}): {repr r}")
+    let got := o.notes.map fun (l, cs) => ((l.map (·.line)).getD 0, cs)
+    if got != [(line, ["put"])] then throw (IO.userError s!"loop test: f({k}): expected put on line {line}, got {got}")
+  IO.println "loop test: a loop's test traps and notes at the loop's line on every pass"
+
 -- the refinement proof runs CPrograms.PairOrder: it must be the pipeline's
 -- own output for the corpus program, and start what initConfig starts
 private def runPairOrderLink : IO Unit := do
@@ -4071,6 +4092,7 @@ def main : IO Unit := do
   runUnseq
   runCommaVoid
   runCallOrder
+  runLoopTest
   runPairOrderLink
   runDetectOracle
 

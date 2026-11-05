@@ -683,18 +683,24 @@ private def buildKChain (ctx : TyCtx) (t : String) (ty : CType) (kName : String)
     [.ite (buildOr t ty (vals.filterMap (constValue []))) [mkAssign ctx (.var kName) (.intlit (i : Int) .dec "")]
           (if elseBranch.isEmpty then .none else .some elseBranch)]
 
+-- test at the loop's line
+private def atLoop (ctx : TyCtx) (ss : List CStmt) : List CStmt :=
+  match ctx.loc with
+  | some l => ss.map (.codeLoc l)
+  | none => ss
+
 -- whlWithCond: build a while from (condPre, cond', body).
 -- pure condition (empty condPre) keeps the simple form unchanged.
 -- side-effecting condition restructures so condPre runs each iteration:
 --   while (1) { condPre; if cond' then () else break; body }
 -- this is the standard loop-with-effectful-condition desugaring.
-private def whlWithCond (condPre : List CStmt) (cond' : CExpr)
+private def whlWithCond (ctx : TyCtx) (condPre : List CStmt) (cond' : CExpr)
     (body : List CStmt) : List CStmt :=
   if condPre.isEmpty then
     [CStmt.whl cond' body]
   else
     [CStmt.whl (.intlit 1 .dec "")
-      (wrapObjs (condPre ++ [CStmt.ite cond' [] (.some [CStmt.brk])] ++ body))]
+      (wrapObjs (atLoop ctx (condPre ++ [CStmt.ite cond' [] (.some [CStmt.brk])]) ++ body))]
 
 -- elaborate a list of call arguments left-to-right; inner calls lifted by elabExpr;
 -- each argument is then cast to its parameter's type (C11 6.5.2.2p7).
@@ -782,13 +788,13 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
       let (stepSs, n4, ctx4) := match step with
         | .none    => ([], n3, ctx3)
         | .some st => elabStmt retTy ctx3 st n3
-      (iniSs ++ whlWithCond condPre condExpr (wrapObjs bodySs ++ wrapObjs stepSs), n4, ctx4)
+      (iniSs ++ whlWithCond ctx condPre condExpr (wrapObjs bodySs ++ wrapObjs stepSs), n4, ctx4)
   | .dowhile cond body, n =>
       -- while(1) { body; condPre; if cond' {} else { break } } — single body, test after
       let (condPre, cond', n0, ctx0) : List CStmt × CExpr × Nat × TyCtx := elabExpr ctx cond n
       let (bodySs, n', ctx') := elabStmts retTy ctx0 body n0
       ([CStmt.whl (.intlit 1 .dec "")
-          (wrapObjs (wrapObjs bodySs ++ condPre ++ [CStmt.ite cond' [] (.some [CStmt.brk])]))], n', ctx')
+          (wrapObjs (wrapObjs bodySs ++ atLoop ctx (condPre ++ [CStmt.ite cond' [] (.some [CStmt.brk])])))], n', ctx')
   | .ite c thn els, n =>
       -- condition evaluated once; condPre runs before the branch
       let (condPre, c', n0, ctx0) : List CStmt × CExpr × Nat × TyCtx := elabExpr ctx c n
@@ -802,7 +808,7 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
       -- condition re-evaluated each iteration; effectful condition restructured
       let (condPre, c', n0, ctx0) : List CStmt × CExpr × Nat × TyCtx := elabExpr ctx c n
       let (bodySs, n', ctx') := elabStmts retTy ctx0 body n0
-      (whlWithCond condPre c' (wrapObjs bodySs), n', ctx')
+      (whlWithCond ctx condPre c' (wrapObjs bodySs), n', ctx')
   -- one lowering for every switch (C11 6.8.4.2), no matter its case shapes:
   --   T t = <scrutinee>; U x; ...; int k = d;
   --   if (t == (T)c1) k = 1; else if (t == (T)c2) k = 2; ...
@@ -901,11 +907,11 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
       let (ss, n', ctx') := elabStmts retTy ctx body n
       (wrapObjs ss, n', ctx')
   | .codeLoc l s, n =>
-      let (stmts, n', ctx') := elabStmt retTy ctx s n
+      let (stmts, n', ctx') := elabStmt retTy { ctx with loc := some l } s n
       -- a switch's block: the location goes on the statements inside
       (stmts.map (fun t => match t with
          | .block ss => .block (ss.map (.codeLoc l))
-         | t         => .codeLoc l t), n', ctx')
+         | t         => .codeLoc l t), n', { ctx' with loc := ctx.loc })
   | other, n => ([other], n, ctx)
 termination_by s _ => sizeOf s
 
