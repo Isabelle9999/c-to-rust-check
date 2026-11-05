@@ -436,6 +436,8 @@ structure Config where
   funcs   : Std.HashMap String CFunc := ∅
   curLoc  : Option Loc := none        -- location of the most recent codeLoc step
   mem     : Mem := Mem.empty
+  -- objects with static storage, every function's from its call
+  statics : Std.HashMap String (CType × BlockId) := ∅
   deriving Repr, BEq
 
 -- construction sanity: empty call stack, one scalar binding, one statement

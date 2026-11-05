@@ -132,6 +132,13 @@ def main (args : List String) : IO Unit := do
 
   -- 5. run
   match initConfig vp fn argList detect with
+  -- a block that cannot be placed before the run: the memory limit
+  | .error .OutOfMemory =>
+    let r : RunResult := .outOfMemory none
+    if steps then IO.eprintln "STEPS 0"
+    IO.println (if rep then (report prog.file 0 r vp.prog.structs []).compress
+      else renderResult prog.file r vp.prog.structs)
+    IO.Process.exit 8
   | .error e  => exitWith 4 s!"crun: {repr e}"
   | .ok c0 =>
     let (n, r, o) := runObs c0 {} fuel

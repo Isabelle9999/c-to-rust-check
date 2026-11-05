@@ -269,9 +269,13 @@ theorem runObs_run (c : Config) (o : Obs) (n : Nat) : (runObs c o n).2.1 = run c
       | cont c' => simp [runObs, run, h, ih]
 
 -- entry point: build initial config and run with given fuel
+-- a block that cannot be placed before the run (a static's, an array
+-- argument's) is the runner's memory limit, as it is during the run
 def runProgram (prog : ValidatedProgram) (fn : String) (args : List Arg)
     (fuel : Nat) (detect : Bool := false) : Except InitError RunResult :=
-  (initConfig prog fn args detect).map (run · fuel)
+  match initConfig prog fn args detect with
+  | .error .OutOfMemory => .ok (.outOfMemory none)
+  | r => r.map (run · fuel)
 
 -- format a Loc in GNU error format: file:line:col or file:line. A Loc
 -- whose file is none is in the program's own file (CSemantics/Ast.lean);
@@ -432,10 +436,15 @@ private def typeCheckProg (prog : CProgram) (enumConsts : List String) (enumType
     | some 0 => .error (loc, .StaticAssert e)
     | some _ => .ok ()
     | none   => .error (loc, .NotConstant e)
+  let statics := prog.statics.map (fun s => (s.name, s.ty))
+  let funcs := prog.functions.map (fun g => (g.name, g))
+  -- a static's initializer as an initialization (6.7.9p11)
+  let ctx0 : TyCtx := { vars := statics, funcs, structs := prog.structs }
+  prog.statics.forM fun s =>
+    typeCheckStmt ctx0 enumConsts enumTypes (.scalar ⟨true, .int_⟩ false) s.loc (.decl s.name s.ty s.init)
   prog.functions.forM fun f =>
-    let scope := f.params.map (fun p => (p.name, p.ty)) ++ f.body.flatMap declaredTypes
-    let ctx : TyCtx := { vars := scope, funcs := prog.functions.map (fun g => (g.name, g)),
-                         structs := prog.structs }
+    let scope := f.params.map (fun p => (p.name, p.ty)) ++ f.body.flatMap declaredTypes ++ statics
+    let ctx : TyCtx := { vars := scope, funcs, structs := prog.structs }
     f.body.forM (typeCheckStmt ctx enumConsts enumTypes f.ret f.loc)
 
 -- one stage of the pipeline below failed; each variant carries exactly what
@@ -466,6 +475,7 @@ def fullPipeline (prog : CProgram) : Except PipelineError ValidatedProgram := do
   let vp ← (validate elaborated).mapError .validation
   let _ ← (checkConversions vp.funs enumConsts enumTypes elaborated).mapError .validation
   let _ ← (checkCoreForm elaborated).mapError .validation
+  let _ ← (checkStatics elaborated).mapError .validation
   return vp
 
 -- core form left to run: a brk only above a loop frame, a loop frame only
@@ -666,6 +676,7 @@ private theorem pipeline_ok {prog : CProgram} {vp : ValidatedProgram}
   obtain ⟨_, hv, h⟩ := bind_ok h
   obtain ⟨_, -, h⟩ := bind_ok h
   obtain ⟨_, hc, h⟩ := bind_ok h
+  obtain ⟨_, -, h⟩ := bind_ok h
   cases h
   exact ⟨mapError_ok hv, mapError_ok hc⟩
 
@@ -728,6 +739,7 @@ private theorem initConfig_runnable {vp : ValidatedProgram} {fn : String} {args 
     · obtain ⟨_, h1, -⟩ := bind_ok h
       cases h1
     · obtain ⟨_, -, h⟩ := bind_ok h
+      obtain ⟨_, -, h⟩ := bind_ok h
       cases h
       refine ⟨?_, rfl, by simp, hf⟩
       simp only [contOK, unwindToLoop, Option.isSome_none, Bool.and_true]
@@ -740,7 +752,8 @@ theorem run_not_stuck {prog : CProgram} {vp : ValidatedProgram} {fn : String}
   obtain ⟨hv, hc⟩ := pipeline_ok hp
   unfold runProgram at hr
   cases hi : initConfig vp fn args detect with
-  | error e => simp [hi, Except.map] at hr
+  | error e =>
+      cases e <;> simp [hi, Except.map] at hr <;> subst hr <;> simp
   | ok c0 =>
       simp only [hi, Except.map, Except.ok.injEq] at hr
       subst hr

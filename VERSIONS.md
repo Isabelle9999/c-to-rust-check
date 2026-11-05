@@ -1,10 +1,20 @@
 # VERSIONS
-JSON AST schema: 8
-Semantics version: 5
+JSON AST schema: 9
+Semantics version: 6
 
-The Lean importer accepts only schema_version 8.  Documents with a missing or
+The Lean importer accepts only schema_version 9.  Documents with a missing or
 different schema_version are rejected before any other field is read, with an error
 naming the found and expected versions.
+
+Schema v8 → v9: a top-level `"statics"` array holds each object with static
+storage, as `{"name": n, "type": T, "init"?: E, "loc"?: L, "func"?: f,
+"redecls"?: [T]}`: the file-scope objects and the block-scope statics, one
+name each in every function; `func` names a block-scope static's function,
+whose objects a `sizeof` in its initializer may name; `redecls` holds the
+types of an object's other declarations.
+
+Semantics version 5 → 6: objects with static storage; a block-scope
+`static` was read as an ordinary local before.
 
 Schema v7 → v8: a struct or union type is `{"struct": tag, "const"?: true}`;
 a top-level `"structs"` array holds each definition, in order, as

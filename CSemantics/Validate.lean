@@ -2,6 +2,7 @@ import Std.Data.HashMap
 import CSemantics.Ast
 import CSemantics.Runtime
 import CSemantics.Types
+import CSemantics.Step
 
 -- structured error types; never strings
 inductive ValidationError where
@@ -30,6 +31,18 @@ inductive ValidationError where
   | SignedBool (fn : String)
   -- C11 6.7.2.2p2: an enumerator's value must fit in int.
   | EnumValueRange (name : String) (value : Int)
+  -- C11 6.7p3, 6.9p3: two objects with static storage, or one and a
+  -- function, under one name
+  | DuplicateStatic (name : String)
+  -- C11 6.7.9p4: a static's initializer is not a constant expression
+  -- (6.6p7-9: an integer constant expression, a null pointer constant, or
+  -- an address constant)
+  | NotConstantInit (name : String)
+  -- a static's constant initializer traps (an address out of its object):
+  -- every run would, before it starts
+  | StaticInitTrap (name : String) (t : Trap)
+  -- C11 6.7p4: declarations of one object with incompatible types
+  | ConflictingTypes (name : String)
   deriving Repr
 
 -- validation error paired with an optional source location
@@ -44,12 +57,14 @@ inductive Arg where
   | scalar (v : Value)
   | array  (vs : Array Value)
 
--- OutOfMemory: an array argument's block could not be placed
+-- OutOfMemory: an array argument's or a static's block could not be
+-- placed; StaticTrap: a static's initializer traps (validation rejects it)
 inductive InitError where
   | NoSuchFunction   (name : String)
   | ArgCountMismatch (expected got : Nat)
   | ArgTypeMismatch  (name : String)
   | OutOfMemory
+  | StaticTrap       (s : CStatic) (t : Trap)
   deriving Repr
 
 -- constructor private: only validate can produce a ValidatedProgram
@@ -141,7 +156,10 @@ def coreNF (prog : CProgram) : Bool :=
 -- use f.loc, as Redeclaration does)
 def checkCoreForm (prog : CProgram) : Except (Located ValidationError) Unit :=
   match prog.functions.find? (fun f => !coreNFFunc f) with
-  | .none   => .ok ()
+  | .none   =>
+    match prog.statics.find? (fun s => !s.init.all coreNFExpr) with
+    | .none   => .ok ()
+    | .some s => .error ⟨s.loc, .NotCoreForm s.name⟩
   | .some f => .error ⟨f.loc, .NotCoreForm f.name⟩
 
 -- all names declared anywhere in a statement; flow-insensitive, no ordering
@@ -483,22 +501,30 @@ decreasing_by
 def checkConversions (funs : Std.HashMap String CFunc)
     (enumConsts : List String) (enumTypes : List CEnumDef) (prog : CProgram) :
     Except (Located ValidationError) Unit :=
+  let statics := prog.statics.map (fun s => (s.name, s.ty))
+  prog.statics.forM (fun s => match s.init with
+    | some e => checkConvSite funs { vars := statics, funcs := funs.toList } enumConsts enumTypes
+        s.name "init" s.loc s.ty e
+    | none => .ok ()) *>
   prog.functions.forM fun f =>
-    let varTypes := f.params.map (fun p => (p.name, p.ty)) ++ f.body.flatMap declaredTypes
+    let varTypes := f.params.map (fun p => (p.name, p.ty)) ++ f.body.flatMap declaredTypes ++ statics
     let ctx : TyCtx := { vars := varTypes, funcs := funs.toList }
     f.body.forM (checkConvStmt funs ctx enumConsts enumTypes f.name f.ret .none)
 
 -- Redeclaration over params + all decls; each use checked against the names in scope
 -- function-level errors (Redeclaration) use f.loc; statement errors use curLoc
+-- statics: every function sees them, and none of its names is one of them
 private def validateFunc (funs : Std.HashMap String CFunc)
-    (enumConsts : List String) (enumTypes : List CEnumDef)
+    (enumConsts : List String) (enumTypes : List CEnumDef) (statics : List CStatic)
     (f : CFunc) : Except (Located ValidationError) Unit :=
   let paramNames  := f.params.map (·.name)
   let bodyDecls   := f.body.flatMap declaredNames
-  let allNames    := paramNames ++ bodyDecls
-  let constParams := f.params.filter (fun p => match p.ty with | .scalar _ true | .enum _ true | .ptr _ true => true | _ => false) |>.map (·.name)
+  let staticNames := statics.map (·.name)
+  let allNames    := paramNames ++ bodyDecls ++ staticNames
+  let isConst (ty : CType) := match ty with | .scalar _ true | .enum _ true | .ptr _ true => true | _ => false
+  let constParams := f.params.filter (fun p => isConst p.ty) |>.map (·.name)
   let constBody   := f.body.flatMap constDeclNames
-  let constVars   := constParams ++ constBody
+  let constVars   := constParams ++ constBody ++ (statics.filter (fun s => isConst s.ty)).map (·.name)
   match allNames.find? (fun n => (allNames.filter (· == n)).length > 1) with
   | .some dup => .error ⟨f.loc, .Redeclaration dup f.name⟩
   | .none     =>
@@ -510,8 +536,51 @@ private def validateFunc (funs : Std.HashMap String CFunc)
     f.params.forM (fun p => checkNotSignedBool f.name f.loc p.ty) *>
     checkNotSignedBool f.name f.loc f.ret *>
     f.body.forM (checkBreaks f.name false .none) *>
-    f.body.foldlM (fun sc s => checkStmt funs sc constVars f.name .none enumConsts enumTypes s) paramNames *>
+    f.body.foldlM (fun sc s => checkStmt funs sc constVars f.name .none enumConsts enumTypes s)
+      (paramNames ++ staticNames) *>
     .ok ()
+
+-- an expression of array type, decaying to its first element's address
+private def isArr (ctx : TyCtx) (enums : List CEnumDef) (e : CExpr) : Bool :=
+  match typeOf ctx [] enums e with
+  | .ok (.array _ _) => true
+  | _ => false
+
+mutual
+-- C11 6.6p9: an address constant: the address of a static object (one of
+-- sn) or of a part of one, by & or an array's decay, plus or minus an
+-- integer constant expression, through pointer casts
+private def addrConst (ctx : TyCtx) (sn : List String) (enums : List CEnumDef) : CExpr → Bool
+  | .addrOf lv     => staticLv ctx sn enums lv
+  | .field p _ _ _ => addrConst ctx sn enums p
+  | .cast (.ptr _ _) e => addrConst ctx sn enums e || isNullPtrConst enums e
+  | .binop op p k  =>
+      (op == "+" || op == "-") && addrConst ctx sn enums p && (constValue enums k).isSome ||
+      op == "+" && (constValue enums p).isSome && addrConst ctx sn enums k
+  | e => staticLv ctx sn enums e && isArr ctx enums e
+termination_by e => (sizeOf e, 1)
+
+-- an lvalue designating a static object or a part of one, found without
+-- reading any object
+private def staticLv (ctx : TyCtx) (sn : List String) (enums : List CEnumDef) : CExpr → Bool
+  | .var n            => sn.contains n
+  | .index b i        => staticLv ctx sn enums b && isArr ctx enums b && (constValue enums i).isSome
+  | .member e _ false => staticLv ctx sn enums e
+  | .member e _ true  => addrConst ctx sn enums e
+  | .deref e          => addrConst ctx sn enums e
+  | _                 => false
+termination_by e => (sizeOf e, 0)
+end
+
+-- C11 6.7.9p4: a static's initializer is a constant expression: an
+-- integer constant expression for an integer (6.6p6), a null pointer
+-- constant or an address constant for a pointer (6.6p7, p9)
+private def constInit (ctx : TyCtx) (sn : List String) (enums : List CEnumDef) (s : CStatic) : Bool :=
+  match s.init, s.ty with
+  | none, _ => true
+  | some e, .scalar _ _ | some e, .enum _ _ => (constValue enums e).isSome
+  | some e, .ptr _ _ => isNullPtrConst enums e || addrConst ctx sn enums e
+  | some _, _ => false
 
 -- validate: resolution and well-formedness check; surface constructs allowed
 def validate (prog : CProgram) : Except (Located ValidationError) ValidatedProgram := do
@@ -526,7 +595,20 @@ def validate (prog : CProgram) : Except (Located ValidationError) ValidatedProgr
     if value < IntType.minVal x86_64 ⟨true, .int_⟩ || value > IntType.maxVal x86_64 ⟨true, .int_⟩
     then .error ⟨.none, .EnumValueRange name value⟩
     else .ok ()))
-  let _ ← prog.functions.mapM (validateFunc funs enumConsts enumTypes)
+  -- statics: a name each, apart from the functions', one type, and a
+  -- constant initializer
+  let names := prog.statics.map (·.name)
+  let ctx : TyCtx := { vars := prog.statics.map (fun s => (s.name, s.ty)), funcs := [],
+                       structs := prog.structs }
+  prog.statics.forM (fun s =>
+    if funs.contains s.name || (names.filter (· == s.name)).length > 1
+    then .error ⟨s.loc, .DuplicateStatic s.name⟩
+    else if !s.redecls.all (compatible enumTypes s.ty)
+    then .error ⟨s.loc, .ConflictingTypes s.name⟩
+    else checkCType enumTypes s.name s.loc s.ty *>
+      if constInit ctx names enumTypes s then .ok ()
+      else .error ⟨s.loc, .NotConstantInit s.name⟩)
+  let _ ← prog.functions.mapM (validateFunc funs enumConsts enumTypes prog.statics)
   return { prog, funs }
 
 -- an array argument: a block holding its elements, each converted to the
@@ -539,6 +621,30 @@ private def placeArray (m : Mem) (it : IntType) (vs : Array Value) : Option (Mem
     (store m ⟨p.addr + i * sz, p.prov⟩ (.int it (convert x86_64 it v).toIntVal)).toOption) m
   return (m, p)
 
+-- objects with static storage (C11 6.2.4p3), set up before the run: a
+-- block each, all its bytes zero (6.7.9p10), then each initializer's value;
+-- a const one read-only after
+def initStatics (ss : List CStatic) :
+    Except InitError (Mem × Std.HashMap String (CType × BlockId)) := do
+  let some (m, os, ids) := allocObjs Mem.empty ∅ (ss.map (fun s => (s.name, s.ty)))
+    | throw .OutOfMemory
+  let env : Env := { scalars := ∅, objs := os }
+  let m ← (ss.zip ids).foldlM (fun m (s, b) => do
+    let at_ (r : Except Trap Mem) := r.mapError (.StaticTrap s)
+    let m ← at_ ((storeBytes m (objPtr m b) (List.replicate (typeSize s.ty) (.byte 0))).mapError memTrap)
+    let m ← match s.init with
+      | none   => pure m
+      | some e => at_ (do storeVal m (objPtr m b) (← evalExpr m env e))
+    return if topConst s.ty then setReadOnly m b else m) m
+  return (m, os)
+
+-- a static's initializer that traps would in every run, before it starts:
+-- rejected (out of memory is a run's outcome, not a program's error)
+def checkStatics (prog : CProgram) : Except (Located ValidationError) Unit :=
+  match initStatics prog.statics with
+  | .error (.StaticTrap s t) => .error ⟨s.loc, .StaticInitTrap s.name t⟩
+  | _ => .ok ()
+
 -- initConfig: build starting Config for a validated program's entry function;
 -- a scalar Arg binds its parameter, and an array Arg is placed in memory
 -- for a pointer-to-integer parameter (C11 6.7.6.3p7); detect selects
@@ -550,6 +656,7 @@ def initConfig (vp : ValidatedProgram) (fn : String) (args : List Arg) (detect :
     | .some f => .ok f
   if args.length ≠ f.params.length then
     .error (.ArgCountMismatch f.params.length args.length)
+  let (mem0, statics) ← initStatics vp.prog.statics
   let (scalars, mem) ← (f.params.zip args).foldlM
     (fun (sc, m) (p, arg) =>
       match p.ty, arg with
@@ -559,5 +666,6 @@ def initConfig (vp : ValidatedProgram) (fn : String) (args : List Arg) (detect :
           | none        => .error .OutOfMemory
       | _, .scalar v => .ok (sc.insert p.name (.some v), m)
       | _, .array _  => .error (.ArgTypeMismatch p.name))
-    ((∅ : Std.HashMap String (Option Value)), Mem.empty)
-  return { cont := .seq f.body .stop, env := { scalars, detect }, calls := [], funcs := vp.funs, mem }
+    ((∅ : Std.HashMap String (Option Value)), mem0)
+  return { cont := .seq f.body .stop, env := { scalars, objs := statics, detect }, calls := [],
+           funcs := vp.funs, mem, statics }

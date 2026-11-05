@@ -355,15 +355,32 @@ private def parseCStructDefs? (enums : List CEnumDef) (j : Json) :
 private def parseAssert? (enums : List CEnumDef) (ss : List CType) (j : Json) : Except String (CExpr × Option Loc) := do
   return (← j.getObjVal? "cond" >>= fromJsonCExpr? enums ss, ← parseLocOpt? j)
 
--- CProgram: schema_version must be exactly 8; checked before any other
+-- statics: [{"name", "type", "init"?, "loc"?, "func"?, "redecls"?}], each
+-- object with static storage, a block-scope one with its function; its
+-- type complete
+private def parseStatic? (enums : List CEnumDef) (ss : List CType) (j : Json) :
+    Except String (CStatic × Option String) := do
+  let name ← j.getObjValAs? String "name"
+  let ty ← j.getObjVal? "type" >>= parseCType? enums ss
+  if !complete ty then .error s!"{name}: incomplete type"
+  let init ← match j.getObjVal? "init" with
+    | .ok e    => some <$> fromJsonCExpr? enums ss e
+    | .error _ => pure none
+  let redecls ← match j.getObjVal? "redecls" with
+    | .ok rs   => (← rs.getArr?).toList.mapM (parseCType? enums ss)
+    | .error _ => pure []
+  return ({ name, ty, init, loc := ← parseLocOpt? j, redecls },
+          (j.getObjValAs? String "func").toOption)
+
+-- CProgram: schema_version must be exactly 9; checked before any other
 -- field; the enumerators come first, for the array lengths and assertions,
 -- then the structs and unions
 instance : Lean.FromJson CProgram where
   fromJson? j := do
     let sv ← match j.getObjVal? "schema_version" with
-      | .error _ => .error "schema_version: missing, expected 8"
+      | .error _ => .error "schema_version: missing, expected 9"
       | .ok v    => v.getInt?
-    if sv ≠ 8 then .error s!"schema_version: expected 8, got {sv}"
+    if sv ≠ 9 then .error s!"schema_version: expected 9, got {sv}"
     else do
     let file      ← j.getObjValAs? String       "file"
     let enums     ← match j.getObjVal? "enums" with
@@ -376,7 +393,19 @@ instance : Lean.FromJson CProgram where
     let asserts   ← match j.getObjVal? "asserts" with
       | .ok as   => (← as.getArr?).toList.mapM (parseAssert? enums ss)
       | .error _ => pure []
-    return { file, functions, enums, structs, asserts }
+    let statics   ← match j.getObjVal? "statics" with
+      | .ok sj   => (← sj.getArr?).toList.mapM (parseStatic? enums ss)
+      | .error _ => pure []
+    -- a sizeof in a static's initializer is its value, as a type's is: the
+    -- statics and, for a block-scope one, its function's objects typed
+    let vars := statics.map (fun (s, _) => (s.name, s.ty))
+    let statics := statics.map fun (s, fn) =>
+      let locals := match fn.bind (fun n => functions.find? (·.name == n)) with
+        | some f => f.params.map (fun p => (p.name, p.ty)) ++ f.body.flatMap declaredTypes
+        | none   => []
+      let ctx : TyCtx := { vars := vars ++ locals, funcs := functions.map (fun f => (f.name, f)), structs }
+      { s with init := s.init.map (foldSizeof ctx (enums.flatMap (·.members.map (·.1))) enums) }
+    return { file, functions, enums, structs, asserts, statics }
 
 -- ToJson: supports the stability check (fromJson? ∘ toJson ∘ fromJson? = fromJson?)
 
@@ -541,7 +570,7 @@ instance : Lean.ToJson CProgram where
   toJson p :=
     let base := [("file",           .str p.file),
                  ("functions",      .arr (p.functions.map toJsonCFunc).toArray),
-                 ("schema_version", .num 8)]
+                 ("schema_version", .num 9)]
     let withEnums := if p.enums.isEmpty then base
       else base ++ [("enums", .arr (p.enums.map toJsonCEnumDef).toArray)]
     let withEnums := if p.structs.isEmpty then withEnums
@@ -549,4 +578,9 @@ instance : Lean.ToJson CProgram where
     let withAsserts := if p.asserts.isEmpty then withEnums
       else withEnums ++ [("asserts", .arr (p.asserts.map (fun (e, _) =>
         Json.mkObj [("cond", toJsonCExpr e)])).toArray)]
-    Json.mkObj withAsserts
+    let withStatics := if p.statics.isEmpty then withAsserts
+      else withAsserts ++ [("statics", .arr (p.statics.map (fun s =>
+        Json.mkObj ([("name", .str s.name), ("type", toJsonCType s.ty)] ++
+          s.init.toList.map (fun e => ("init", toJsonCExpr e)) ++
+          (if s.redecls.isEmpty then [] else [("redecls", .arr (s.redecls.map toJsonCType).toArray)])))).toArray)]
+    Json.mkObj withStatics
