@@ -304,4 +304,18 @@ PROGRAMS = [
             {"kind": "scalar", "lo": -1000, "hi": 1000},
         ],
     ),
+    (
+        "static_state",
+        [
+            {"kind": "scalar", "lo": -2147483648, "hi": 2147483647},
+            {"kind": "scalar", "lo": -200, "hi": 200},
+        ],
+    ),
+    (
+        "static_memo",
+        [
+            {"kind": "scalar", "lo": -200, "hi": 200},
+            {"kind": "scalar", "lo": -100, "hi": 100},
+        ],
+    ),
 ]
