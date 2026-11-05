@@ -15,8 +15,8 @@ A program is in core form when:
 
 - **Expressions** are `intlit`, `var`, `binop`, `unop`, `index`, `cast`,
   `addrOf` of a variable or an array element, `deref` (§5.2), `field`
-  (§5.3), and `unseq` and `quiet`, the check of §5.6 and its snapshots.
-  No `assign`, `incdec`,
+  (§5.3), and `unseq` and `quiet`, the check of §5.6 and §5.7 and its
+  snapshots. No `assign`, `incdec`,
   `ternary`, `comma`, `call`, `sizeofExpr`, or `enumConst` in expression
   position (`enumConst` is eliminated earlier still, by the enum pre-pass —
   see below).
@@ -292,7 +292,9 @@ also runs every corpus program on its first baseline input with 100 000
 fuel and asserts `.done`.
 
 `outOfFuel` is distinct from `stuck` so that divergent programs (infinite
-loops) are distinguishable from genuinely stuck states.  `run_halt_stable`
+loops) are distinguishable from genuinely stuck states.  `runObs` runs the
+same steps with an observer that notes results depending on call order
+(§5.7); `runObs_run` proves it gives `run`'s result.  `run_halt_stable`
 proves that once a terminal result is reached it is stable under additional
 fuel.
 
@@ -793,7 +795,8 @@ the same object (ADR 0019). The run detects it, per input:
   value stored, not a read, and so is a member of it (`(s = t).x`). `&&`, `||`, `,` and `?:` order their first
   operand before the rest. A called function's own body is
   indeterminately sequenced with the caller's expression (6.5.2.2p10), not
-  unsequenced, so its accesses do not count.
+  unsequenced, so its accesses do not count here; they are compared for
+  call order (§5.7).
 - **The check.** For each such pair the elaborator lists the accesses
   each side makes, as lvalues (writes from assignments and `++`/`--`,
   reads of every value used), and adds `unseq a b`, an expression
@@ -822,18 +825,46 @@ the same object (ADR 0019). The run detects it, per input:
   found: a conflict whose object depends on the order of a call, which
   is indeterminately sequenced with the rest (in
   `a[j] + (g(&j) + (a[0] = 7))` the run calls `g` first, so `a[j]` is
-  not `a[0]`, though in the other order it is); it belongs with the call
-  order below.
+  not `a[0]`, though in the other order it is); the run reports that
+  expression as order-dependent instead (§5.7).
 - **What it costs.** A pair whose accesses can never be one object gets
   no check: two different variables, a variable and a memory object, or
   two memory objects with different names. No corpus program's
-  elaboration has a check or a snapshot (`runUnseq`): each is the same as
-  before the check existed. Where there is one, it is a statement and
-  takes steps, so a run close to its step budget runs out sooner.
+  elaboration has a snapshot, or a check without a call entry (§5.7;
+  `runUnseq`). A check is a statement and takes steps, so a run close to
+  its step budget runs out sooner.
 
-A call whose result depends on the order of two calls in one expression,
-`f(p) + g(p)` with both writing `*p`, is unspecified rather than undefined
-(6.5.2.2p10) and is not reported yet.
+## 5.7 Call order
+
+A called function's body is indeterminately sequenced with the rest of
+its expression (C11 6.5.2.2p10): it runs entirely before or entirely
+after each other evaluation, in an order C leaves unspecified. The run
+takes one order, left to right (calls before the operands that read
+their results), which C allows; where the body writes an object another
+part of the expression reads or writes, another order can give another
+result (`f(p) + g(p)` with both writing `*p`, `x + f(&x)`). The run
+reports those, and still gives its result (ADR 0021):
+
+- **The check.** The elaborator lists a call among the accesses of its
+  operand as a call entry, `(guard, true, f(t))`, `t` the variable that
+  takes its result, and the checks of §5.6 include it: a call entry
+  pairs with any memory object, and with any other call. `evalExpr`
+  skips call entries, so the semantics is unchanged. A call that is a
+  whole assignment's right operand is checked against the target's own
+  accesses (`a[i] = f(&i)`).
+- **Footprints.** `runObs` runs `step?` with an observer: for each active
+  call, the bytes its statements read and write, its own calls'
+  included, recorded under the result variable when it returns. At a
+  check, a call entry whose guard holds is compared with the other side:
+  a memory access, or another call's footprint; when one of the two
+  writes a byte the other touches, the run notes the check's location
+  and the calls. `runObs_run` proves its result is `run`'s.
+- **What it reports.** `crun` prints each note to stderr
+  (`file:line:col: order-dependent: f, g`); `--report` lists them under
+  `order`. A note says another order can change the result, not that it
+  does: two calls storing the same value are noted too. Reads alone are
+  never noted. In the corpus only `stored_values` has notes, three, on
+  every input (`runCallOrder`).
 
 ---
 
@@ -907,6 +938,7 @@ No `sorryAx` appears anywhere in the build.
 | `run_mono_of_cont` | `Run.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `run_halt_stable` | `Run.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `run_stuck_stable` | `Run.lean` | `[propext, Classical.choice, Quot.sound]` |
+| `runObs_run` | `Run.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `step_progress` | `Run.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `step_runnable` | `Run.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `run_not_stuck` | `Run.lean` | `[propext, Classical.choice, Quot.sound]` |

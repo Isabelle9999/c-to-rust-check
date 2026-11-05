@@ -81,7 +81,9 @@ inductive CExpr where
   | field     (p : CExpr) (name : String) (off : Nat) (ty : CType)
   -- core only: C11 6.5p2 between two evaluations with no order between
   -- them; each access is (guard, write, lvalue), counted when its guard is
-  -- nonzero; traps when one side writes an object the other side accesses
+  -- nonzero; traps when one side writes an object the other side accesses.
+  -- An access f(t) is a call (6.5.2.2p10), skipped here; the runner's
+  -- observer compares it (Run.lean)
   | unseq     (a b : List (CExpr × Bool × CExpr))
   -- core only: e's value, or 0 when evaluating e traps; the checks' own
   -- snapshots never trap (the program traps there itself)

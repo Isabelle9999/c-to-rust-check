@@ -2122,9 +2122,18 @@ private partial def snapTypes : CStmt → List CType
   | .codeLoc _ s => snapTypes s
   | _ => []
 
+-- the checks a statement makes, each as its entries
+private partial def checks : CStmt → List (List (CExpr × Bool × CExpr))
+  | .exprstmt (.unseq a b) => [a ++ b]
+  | .ite _ t e => (t ++ e.getD []).flatMap checks
+  | .whl _ b | .block b => b.flatMap checks
+  | .codeLoc _ s => checks s
+  | _ => []
+
 -- C11 6.5p2 (tests/locations/unsequenced.c): each odd input traps
 -- unsequenced on its line, each even one runs to the value gcc and clang
--- give, and no corpus program's elaboration has a check or a snapshot
+-- give, and no corpus program's elaboration has a snapshot, or a check
+-- but one with a call (6.5.2.2p10)
 private def runUnseq : IO Unit := do
   let src ← IO.FS.readFile "tests/locations/unsequenced.c"
   for (k, line) in [(1, 32), (3, 34), (5, 10), (7, 38), (9, 40), (11, 42), (13, 44), (15, 46),
@@ -2151,16 +2160,17 @@ private def runUnseq : IO Unit := do
     | .trapped t' _ => if t' != t then throw (IO.userError s!"unsequenced: f({k}): expected {repr t}, got {repr t'}")
     | r => throw (IO.userError s!"unsequenced: f({k}): expected {repr t}, got {repr r}")
   for name in ← corpusNames do
-    let e := toString (repr (elabProg (← parseGolden name)))
-    if (e.splitOn "CExpr.unseq").length > 1 || (e.splitOn "__cs").length > 1 then
-      throw (IO.userError s!"unsequenced: corpus program {name} has a check or a snapshot")
+    let p := elabProg (← parseGolden name)
+    if ((toString (repr p)).splitOn "__cs").length > 1 ||
+        p.functions.any (·.body.any fun s => (checks s).any fun c => !c.any (callEntry ·.2.2)) then
+      throw (IO.userError s!"unsequenced: corpus program {name} has a snapshot, or a check without a call")
   -- a snapshot is a pointer, never an array (42 snapshots *a)
   let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/unsequenced.c"] }
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
   if (elabProg prog).functions.any (·.body.any fun s => (snapTypes s).any fun
       | .array _ _ => true | _ => false) then
     throw (IO.userError "unsequenced: a snapshot has an array type")
-  IO.println "unsequenced: 19 traps at their lines, 21 runs to a value, no check or snapshot in the corpus"
+  IO.println "unsequenced: 19 traps at their lines, 21 runs to a value, no snapshot in the corpus, and no check but with a call"
 
 -- C11 6.5.17p2 (tests/locations/comma_void.c): the comma's left operands
 -- are evaluated though their values are unused, so f(0) divides by zero,
@@ -2181,6 +2191,47 @@ private def runCommaVoid : IO Unit := do
   | .done (some (.int _ 5)) => pure ()
   | r => throw (IO.userError s!"comma void: f(1): expected 5, got {repr r}")
   IO.println "comma void: left operands trap on their lines, f(1) gives 5"
+
+-- C11 6.5.2.2p10 (tests/locations/call_order.c): f(k) notes, on its line,
+-- the calls whose order its result can depend on: one writing what another
+-- part of the expression reads or writes; none for reads only, different
+-- objects, a call that did not run (7; 9's second time round, though it
+-- wrote a[1] the first), or an array a call only takes the address of
+-- (10). In the corpus, only stored_values's three assignments next to
+-- put, on every input
+private def runCallOrder : IO Unit := do
+  let notes (vp : ValidatedProgram) (fn : String) (args : List Arg) : IO (List (Nat × List String)) := do
+    let c ← ofExcept (initConfig vp fn args false |>.mapError (fun e => s!"call order: {repr e}"))
+    let (_, r, o) := runObs c {} 100000
+    let .done _ := r | throw (IO.userError s!"call order: {fn}: {repr r}")
+    pure (o.notes.map fun (l, cs) => ((l.map (·.line)).getD 0, cs))
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/call_order.c"] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"call order: {repr e}"))
+  for (k, want) in [(0, [(34, ["put", "put"])]), (1, [(35, ["put"])]), (2, []), (3, [(37, ["get", "pick"])]),
+      (4, []), (5, [(38, ["put"])]), (6, [(39, ["put"])]), (7, []), (8, [(40, ["get", "put"])]), (9, []), (10, []),
+      (11, [])] do
+    let got ← notes vp "f" [.scalar (vi32 k)]
+    if got != want then throw (IO.userError s!"call order: f({k}): expected {want}, got {got}")
+  let mut seen : List (String × Nat × List String) := []
+  for name in ← corpusNames do
+    let vp ← ofExcept (fullPipeline (← parseGolden name) |>.mapError (fun e => s!"call order {name}: {repr e}"))
+    let some entry := vp.prog.functions.find? (·.name == name)
+      | throw (IO.userError s!"call order: no function {name}")
+    for line in (← IO.FS.readFile s!"bench/baseline/{name}.txt").splitOn "\n" do
+      let line := line.trimAscii.toString
+      if line.isEmpty || line.startsWith "#" then continue
+      let inputStr := (line.splitOn "\t").head?.getD ""
+      let tokens := (inputStr.split Char.isWhitespace).toList.map (·.toString) |>.filter (!·.isEmpty)
+      let some args := parseArgsLocal entry.params tokens
+        | throw (IO.userError s!"call order {name}: cannot parse input {inputStr}")
+      let got ← notes vp name args
+      if name == "stored_values" && got != [(30, ["put"]), (31, ["put"]), (33, ["put"])] then
+        throw (IO.userError s!"call order: stored_values {inputStr}: {got}")
+      seen := (got.map fun (l, cs) => (name, l, cs)).foldl (fun s x => if s.contains x then s else s ++ [x]) seen
+  if seen != [("stored_values", 30, ["put"]), ("stored_values", 31, ["put"]), ("stored_values", 33, ["put"])] then
+    throw (IO.userError s!"call order: corpus notes {seen}")
+  IO.println "call order: f's notes on their lines; in the corpus only stored_values's three, on every input"
 
 -- the refinement proof runs CPrograms.PairOrder: it must be the pipeline's
 -- own output for the corpus program, and start what initConfig starts
@@ -4019,6 +4070,7 @@ def main : IO Unit := do
   runUbTable
   runUnseq
   runCommaVoid
+  runCallOrder
   runPairOrderLink
   runDetectOracle
 

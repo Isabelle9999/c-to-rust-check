@@ -128,6 +128,146 @@ theorem run_stuck_stable {c c0 : Config} {n : Nat}
     ∀ m, n ≤ m → run c m = .stuck c0 :=
   run_stuck_stable' n c0 c h
 
+-- C11 6.5.2.2p10: a call's body has no order with the evaluations around
+-- it in its expression, so a result can depend on the order the run takes
+-- (left to right). An observer over step?, which it leaves as it is:
+-- each active call's footprint, the bytes its statements read and write,
+-- its own calls' included; at a check (CExpr.unseq), a call entry's
+-- footprint against the other side's accesses and calls
+
+-- bytes touched: (write, address, size)
+abbrev Foot := Std.HashSet (Bool × Nat × Nat)
+
+-- per active frame, innermost first: its footprint so far and its finished
+-- calls' footprints by result variable; and the notes, each a check's
+-- location and the calls whose order matters there
+structure Obs where
+  frames : List (Foot × Std.HashMap String Foot) := [(∅, ∅)]
+  notes  : List (Option Loc × List String) := []
+
+mutual
+
+-- the lvalues evaluating e reads (6.3.2.1p2), its address computations'
+-- included; not a check's (unseq, quiet)
+def readsE (mem : Mem) (env : Env) : CExpr → List CExpr
+  | .deref p =>
+      -- an array-typed object is not read; it becomes a pointer
+      (match evalExpr mem env p with | .ok (.ptr (.array _ _) _) => [] | _ => [.deref p]) ++
+        readsE mem env p
+  | .index b i =>
+      -- an array-typed element is not read; it becomes a pointer
+      (match evalArr mem env (.index b i) with | .ok _ => [] | .error _ => [.index b i]) ++
+        addrReads mem env b ++ readsE mem env i
+  | .addrOf e => addrReads mem env e
+  | .binop op l r =>
+      -- && and || evaluate r only when l does not decide
+      let skip := (op == "&&" || op == "||") &&
+        match evalExpr mem env l with
+        | .ok v => (op == "&&") == isZero v
+        | .error _ => true
+      readsE mem env l ++ (if skip then [] else readsE mem env r)
+  | .unop _ e => readsE mem env e
+  | .cast _ e => readsE mem env e
+  | .field p _ _ _ => readsE mem env p
+  | .call _ args => args.attach.flatMap fun ⟨a, _⟩ => readsE mem env a
+  | _ => []
+termination_by e => sizeOf e
+decreasing_by all_goals first
+  | decreasing_tactic
+  | (have := List.sizeOf_lt_of_mem ‹_ ∈ _›; simp_wf; omega)
+
+-- the lvalues computing lv's address reads
+def addrReads (mem : Mem) (env : Env) : CExpr → List CExpr
+  | .deref p => readsE mem env p
+  | .index b i => addrReads mem env b ++ readsE mem env i
+  | _ => []
+termination_by e => sizeOf e
+
+end
+
+-- the bytes c's next step reads and writes
+def stepFoot (c : Config) : List (Bool × Nat × Nat) :=
+  let rd := readsE c.mem c.env
+  let (ls, w) : List CExpr × Option CExpr := match c.cont with
+    | .seq [] (.loop cond _ _ _) => (rd cond, none)
+    | .seq (s :: _) _ => match s with
+      | .decl _ _ (some e) | .obj _ _ (some e) | .exprstmt e | .ret (some e)
+      | .ite e _ _ | .whl e _ => (rd e, none)
+      | .assign _ lhs e => (addrReads c.mem c.env lhs ++ rd e, some lhs)
+      | _ => ([], none)
+    | _ => ([], none)
+  let loc (w : Bool) (lv : CExpr) := match accLoc c.mem c.env (.intlit 1 .dec "", w, lv) with
+    | some (w, .inr (p, n)) => [(w, p, n)]
+    | _ => []
+  ls.flatMap (loc false) ++ (w.map (loc true)).getD []
+
+-- at a check: each call entry's footprint against the other side's
+-- accesses and call entries; the calls of each pair that share a byte one
+-- of them writes
+def orderNotes (c : Config) (done : Std.HashMap String Foot) (a b : List (CExpr × Bool × CExpr)) :
+    List (List String) :=
+  let on (g : CExpr) := match evalExpr c.mem c.env g with
+    | .ok (.indet _) => false
+    | .ok v => !isZero v
+    | .error _ => false
+  let side (xs : List (CExpr × Bool × CExpr)) : List (Option String × List (Bool × Nat × Nat)) :=
+    xs.filterMap fun (g, w, lv) => match lv with
+      | .call f [.var t] => if on g then some (some f, ((done.get? t).getD ∅).toList) else none
+      | _ => match accLoc c.mem c.env (g, w, lv) with
+        | some (w, .inr (p, n)) => some (none, [(w, p, n)])
+        | _ => none
+  let hit (x y : List (Bool × Nat × Nat)) :=
+    x.any fun (w, p, n) => y.any fun (w', q, m) => (w || w') && p < q + m && q < p + n
+  (side a).flatMap fun (f, x) => (side b).filterMap fun (g, y) =>
+    if (f.isSome || g.isSome) && hit x y then some (f.toList ++ g.toList) else none
+
+-- the observer across one step from c to c'
+def observe (c c' : Config) (o : Obs) : Obs :=
+  match o.frames with
+  | [] => o
+  | (fp, done) :: up =>
+    -- the outermost frame's own footprint is never compared
+    let fp := if up.isEmpty then fp else (stepFoot c).foldl (·.insert ·) fp
+    let notes := match c.cont with
+      | .seq (.exprstmt (.unseq a b) :: _) _ =>
+          (orderNotes c done a b).foldl (fun ns cs =>
+            if ns.contains (c.curLoc, cs) then ns else ns ++ [(c.curLoc, cs)]) o.notes
+      | _ => o.notes
+    let frames :=
+      if c'.calls.length > c.calls.length then (∅, ∅) :: (fp, done) :: up
+      else if c'.calls.length < c.calls.length then
+        match up, c.calls with
+        | (pf, pd) :: rest, fr :: _ =>
+            (if rest.isEmpty then pf else fp.fold (·.insert ·) pf,
+             match fr.dest with | some x => pd.insert x fp | none => pd) :: rest
+        | _, _ => (fp, done) :: up
+      else (fp, done) :: up
+    { frames, notes }
+
+-- run with the observer: run's result (runObs_run), the steps taken, and
+-- the observer
+def runObs (c : Config) (o : Obs) : Nat → Nat × RunResult × Obs
+  | 0     => (0, .outOfFuel c.curLoc, o)
+  | n + 1 => match step? c with
+             | none                      => (0, .stuck c, o)
+             | some (.halt (.done v))    => (0, .done v, o)
+             | some (.halt (.trapped t)) => (0, .trapped t (trapLoc c t), o)
+             | some (.halt .outOfMemory) => (0, .outOfMemory c.curLoc, o)
+             | some (.cont c')           =>
+                 let (k, r, o') := runObs c' (observe c c' o) n
+                 (k + 1, r, o')
+
+theorem runObs_run (c : Config) (o : Obs) (n : Nat) : (runObs c o n).2.1 = run c n := by
+  induction n generalizing c o with
+  | zero => rfl
+  | succ n ih =>
+    cases h : step? c with
+    | none => simp [runObs, run, h]
+    | some nx =>
+      cases nx with
+      | halt r => cases r <;> simp [runObs, run, h]
+      | cont c' => simp [runObs, run, h, ih]
+
 -- entry point: build initial config and run with given fuel
 def runProgram (prog : ValidatedProgram) (fn : String) (args : List Arg)
     (fuel : Nat) (detect : Bool := false) : Except InitError RunResult :=
@@ -195,6 +335,9 @@ def renderResult (file : String) (r : RunResult) (structs : List CStructDef := [
 
 /-- info: 'run_stuck_stable' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms run_stuck_stable
+
+/-- info: 'runObs_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms runObs_run
 
 -- whole-program static type-check: calls Types.typeOf on every expression
 -- position, mirroring Validate.lean's checkStmt traversal (curLoc threaded
