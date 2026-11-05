@@ -109,6 +109,8 @@ def coreNFExpr : CExpr → Bool
   | .unseq a b     =>
       (a.attach.all fun ⟨(g, _, lv), _⟩ => coreNFExpr g && (callEntry lv || coreNFExpr lv)) &&
       (b.attach.all fun ⟨(g, _, lv), _⟩ => coreNFExpr g && (callEntry lv || coreNFExpr lv))
+  | .initList _    => false
+  | .agg _ items   => items.attach.all fun ⟨(_, _, _, e), _⟩ => coreNFExpr e
 termination_by e => sizeOf e
 decreasing_by all_goals first
   | decreasing_tactic
@@ -272,6 +274,10 @@ private def checkExpr (funs : Std.HashMap String CFunc)
   | .member e _ _ => checkExpr funs scope constVars fn curLoc enumConsts enumTypes e
   | .field p _ _ _ => checkExpr funs scope constVars fn curLoc enumConsts enumTypes p
   | .quiet e => checkExpr funs scope constVars fn curLoc enumConsts enumTypes e
+  | .initList items => items.attach.forM (fun ⟨(_, e), _⟩ =>
+      checkExpr funs scope constVars fn curLoc enumConsts enumTypes e)
+  | .agg _ items => items.attach.forM (fun ⟨(_, _, _, e), _⟩ =>
+      checkExpr funs scope constVars fn curLoc enumConsts enumTypes e)
   | .unseq a b =>
     -- a call entry is not evaluated: it names a call by its result
     -- variable, which may be declared in a branch
@@ -454,6 +460,8 @@ private def checkConvSite (funs : Std.HashMap String CFunc) (ctx : TyCtx)
 private def checkConvStmt (funs : Std.HashMap String CFunc) (ctx : TyCtx)
     (enumConsts : List String) (enumTypes : List CEnumDef) (fn : String) (retTy : CType) (curLoc : Option Loc) :
     CStmt → Except (Located ValidationError) Unit
+  | .obj _ _ (.some (.agg _ items)) => items.forM fun (_, _, lty, e) =>
+      checkConvSite funs ctx enumConsts enumTypes fn "init" curLoc lty e
   | .decl _ ty (.some e) | .obj _ ty (.some e) => checkConvSite funs ctx enumConsts enumTypes fn "init" curLoc ty e
   | .decl _ _ .none | .obj _ _ .none => .ok ()
   | .assign _ lhs rhs =>
@@ -503,6 +511,9 @@ def checkConversions (funs : Std.HashMap String CFunc)
     Except (Located ValidationError) Unit :=
   let statics := prog.statics.map (fun s => (s.name, s.ty))
   prog.statics.forM (fun s => match s.init with
+    | some (.agg _ items) => items.forM fun (_, _, lty, e) =>
+        checkConvSite funs { vars := statics, funcs := funs.toList } enumConsts enumTypes
+          s.name "init" s.loc lty e
     | some e => checkConvSite funs { vars := statics, funcs := funs.toList } enumConsts enumTypes
         s.name "init" s.loc s.ty e
     | none => .ok ()) *>
@@ -575,12 +586,23 @@ end
 -- C11 6.7.9p4: a static's initializer is a constant expression: an
 -- integer constant expression for an integer (6.6p6), a null pointer
 -- constant or an address constant for a pointer (6.6p7, p9)
+private def constOf (ctx : TyCtx) (sn : List String) (enums : List CEnumDef) (ty : CType) (e : CExpr) : Bool :=
+  match ty with
+  | .scalar _ _ | .enum _ _ => (constValue enums e).isSome
+  | .ptr _ _ => isNullPtrConst enums e || addrConst ctx sn enums e
+  -- a list's zeroing leaf
+  | _ => match e with | .agg _ [] => true | _ => false
+
+-- a list's, every expression in it, each for its subobject's type
 private def constInit (ctx : TyCtx) (sn : List String) (enums : List CEnumDef) (s : CStatic) : Bool :=
-  match s.init, s.ty with
-  | none, _ => true
-  | some e, .scalar _ _ | some e, .enum _ _ => (constValue enums e).isSome
-  | some e, .ptr _ _ => isNullPtrConst enums e || addrConst ctx sn enums e
-  | some _, _ => false
+  match s.init with
+  | none => true
+  | some (.initList items) => match resolveInit (initWalk ctx [] enums) false s.ty items with
+    | .ok (leaves, _) => leaves.all fun (_, lty, _, e) => constOf ctx sn enums lty e
+    -- the type checker says why
+    | .error _ => true
+  | some (.agg _ items) => items.all fun (_, _, lty, e) => constOf ctx sn enums lty e
+  | some e => constOf ctx sn enums s.ty e
 
 -- validate: resolution and well-formedness check; surface constructs allowed
 def validate (prog : CProgram) : Except (Located ValidationError) ValidatedProgram := do

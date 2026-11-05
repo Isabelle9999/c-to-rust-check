@@ -2303,6 +2303,84 @@ private def runStatics : IO Unit := do
     if r != want then throw (IO.userError s!"statics: {src}: expected {repr want}, got {repr r}")
   IO.println "statics: zero, constant, alive for the run; non-constant and trapping initializers rejected"
 
+-- initializer lists (tests/locations/inits.c): f(0) divides by zero in a
+-- list, f(1) uses an item that read the object it initializes, f(6) writes
+-- a const array; f(2)-f(5) give C's values, f(3) a later list and another
+-- union member starting a subobject again, f(5) a designator into a member
+-- an expression set keeping the rest. Then lists C rejects, each for its
+-- reason
+private def runInits : IO Unit := do
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/inits.c"] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"inits: {repr e}"))
+  for (k, t, line) in [(0, Trap.divByZero, 28), (1, Trap.indetUse, 33), (6, Trap.constWrite, 67)] do
+    match runProgram vp "f" [.scalar (vi32 k)] 1000 with
+    | .ok (.trapped t' (some l)) =>
+      if t' != t || l.line != line then
+        throw (IO.userError s!"inits: f({k}): expected {repr t} on line {line}, got {repr t'} on {l.line}")
+    | r => throw (IO.userError s!"inits: f({k}): expected {repr t}, got {repr r}")
+  for (k, v) in [(2, 408), (3, 1190), (4, 983), (5, 75)] do
+    match runProgram vp "f" [.scalar (vi32 k)] 1000 with
+    | .ok (.done (some (.int _ v'))) =>
+      if v' != v then throw (IO.userError s!"inits: f({k}): expected {v}, got {v'}")
+    | r => throw (IO.userError s!"inits: f({k}): expected {v}, got {repr r}")
+  let path := "/tmp/lean_inits.c"
+  let verdict (src : String) : IO String := do
+    IO.FS.writeFile path (src ++ "\n")
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+    match (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram)) with
+    | .error e => pure e
+    | .ok prog => match fullPipeline prog with
+      | .error e => pure (toString (repr e))
+      | .ok _ => pure "accepted"
+  for (src, want) in [
+      ("int f(void){ int a[2] = {1, 2, 3}; return a[0]; }", "too many initializers"),
+      ("int f(void){ int x = {1, 2}; return x; }", "too many initializers"),
+      ("union U { int i; char c; }; int f(void){ union U u = {1, 2}; return u.i; }", "too many initializers"),
+      ("int f(void){ int a[] = {}; return 0; }", "empty initializer"),
+      ("int f(void){ int x = {{1}}; return x; }", "too many braces around a scalar initializer"),
+      ("struct P { int x; }; int f(void){ struct P p = {.z = 1}; return p.x; }", "no member z to initialize"),
+      ("int f(void){ int a[2] = {[2] = 1}; return a[0]; }", "array index in initializer out of bounds"),
+      ("int f(void){ int a[2] = {.x = 1}; return a[0]; }", "member x in initializer of a non-struct"),
+      ("struct P { int x; }; int f(void){ struct P p = {[0] = 1}; return p.x; }",
+        "array index in initializer of a non-array"),
+      ("int f(void){ int a[2] = {[0][1] = 1}; return a[0]; }", "designator into a scalar"),
+      ("int f(void){ int a[2] = {[-1] = 1}; return a[0]; }", "array index in initializer is negative"),
+      ("int f(void){ int y = 1; int a[2] = {[y] = 1}; return a[0]; }",
+        "array index in initializer is not an integer constant expression"),
+      ("int f(void){ char a[] = {[9223372036854775807] = 1}; return a[0]; }", "array type is too large"),
+      ("int y; static int t[1] = {y}; int f(void){ return t[0]; }", "NotConstantInit \"t\""),
+      ("struct P { int x; }; int f(void){ struct P p = {1}; int a[1] = {p}; return a[0]; }", "NotAssignable"),
+      ("int f(void){ int a[] = {1, (int)sizeof a}; return a[1]; }",
+        "sizeof of an array of unknown size in its own initializer")] do
+    let got ← verdict src
+    if (got.splitOn want).length < 2 then throw (IO.userError s!"inits: {src}: expected {want}, got {got}")
+  -- a declaration's length completes an open definition's (6.7.6.2p6)
+  let r ← runSrc "int a[3]; int a[] = {1, 2, 3}; int f(void){ return a[2] + (int)sizeof a; }" []
+  if r != .done (some (vi32 15)) then throw (IO.userError s!"inits: a[3] then a[]: {repr r}")
+  -- a zeroing item for the whole object renders as C gcc compiles
+  let src := "union U { char c; int i; }; union U g = {.i = -1, .c = 0};\n" ++
+    "int f(void){ union U x = {.i = -1, .c = 0}; return x.c + g.c; }"
+  IO.FS.writeFile path (src ++ "\n")
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"inits: {repr e}"))
+  IO.FS.writeFile "/tmp/lean_inits_render.c" (render vp.prog)
+  let cc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-w", "-c", "/tmp/lean_inits_render.c",
+    "-o", "/tmp/lean_inits_render.o"] }
+  if cc.exitCode != 0 then throw (IO.userError s!"inits: rendered union list does not compile: {cc.stderr}")
+  -- an array of unknown size reaches the checker only through a document
+  let doc := "{\"schema_version\": 10, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", \"ret\": \"int\", " ++
+    "\"params\": [], \"body\": [{\"kind\": \"decl\", \"name\": \"a\", \"type\": {\"array\": \"int\", \"open\": true}}, " ++
+    "{\"kind\": \"return\", \"value\": {\"kind\": \"intlit\", \"radix\": 10, \"suffix\": \"\", \"value\": 0}}]}]}"
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse doc) : Except String CProgram))
+  match fullPipeline prog with
+  | .error e =>
+    if ((toString (repr e)).splitOn "an array of unknown size needs an initializer list").length < 2 then
+      throw (IO.userError s!"inits: open array without a list: {repr e}")
+  | .ok _ => throw (IO.userError "inits: open array without a list accepted")
+  IO.println "inits: lists give C's objects; lists C rejects rejected, each for its reason"
+
 -- the refinement proof runs CPrograms.PairOrder: it must be the pipeline's
 -- own output for the corpus program, and start what initConfig starts
 private def runPairOrderLink : IO Unit := do
@@ -2434,6 +2512,8 @@ where
     | .index b i    => findIntlitExpr b |>.orElse (fun () => findIntlitExpr i)
     | .call _ args  => args.findSome? findIntlitExpr
     | .addrOf e | .deref e | .sizeofExpr e | .member e _ _ | .field e _ _ _ => findIntlitExpr e
+    | .initList its => its.findSome? (findIntlitExpr ·.2)
+    | .agg _ its    => its.findSome? (findIntlitExpr ·.2.2.2)
     | .incdec _ _ _ | .var _ | .enumConst _ | .unseq _ _ | .quiet _ => none
   findIntlitStmt : CStmt → Option (Int × LitRadix × String)
     | .decl _ _ (.some e)   => findIntlitExpr e
@@ -2479,24 +2559,24 @@ where
     | .codeLoc _ s        => findCastStmt s
     | _                   => none
 
--- schema_version gate: v8 and missing-version docs must be rejected with a
+-- schema_version gate: v9 and missing-version docs must be rejected with a
 -- clear error naming found and expected versions, before any field is read
 private def runSchemaVersionTest : IO Unit := do
   -- schema_version 8: error must name both versions, not mention "radix"
-  let sv8doc := "{\"schema_version\": 8, \"file\": \"t.c\", \"functions\": []}"
-  let j ← ofExcept (Lean.Json.parse sv8doc)
+  let sv9doc := "{\"schema_version\": 9, \"file\": \"t.c\", \"functions\": []}"
+  let j ← ofExcept (Lean.Json.parse sv9doc)
   match (Lean.fromJson? j : Except String CProgram) with
-  | .ok _  => throw (IO.userError "schema_version gate: v8 doc unexpectedly accepted")
+  | .ok _  => throw (IO.userError "schema_version gate: v9 doc unexpectedly accepted")
   | .error msg =>
     if !msg.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: error has wrong prefix: {msg}")
-    if (msg.splitOn "8").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name found version 8: {msg}")
     if (msg.splitOn "9").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name expected version 9: {msg}")
+      throw (IO.userError s!"schema_version gate: error does not name found version 9: {msg}")
+    if (msg.splitOn "10").length < 2 then
+      throw (IO.userError s!"schema_version gate: error does not name expected version 10: {msg}")
     if (msg.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: error mentions 'radix' (too late): {msg}")
-    IO.println s!"schema_version gate (v8 rejected): {msg}"
+    IO.println s!"schema_version gate (v9 rejected): {msg}"
   -- missing schema_version: also rejected before field parsing
   let nodoc := "{\"file\": \"t.c\", \"functions\": []}"
   let j2 ← ofExcept (Lean.Json.parse nodoc)
@@ -2505,8 +2585,8 @@ private def runSchemaVersionTest : IO Unit := do
   | .error msg2 =>
     if !msg2.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: missing-version error has wrong prefix: {msg2}")
-    if (msg2.splitOn "9").length < 2 then
-      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 9: {msg2}")
+    if (msg2.splitOn "10").length < 2 then
+      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 10: {msg2}")
     if (msg2.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: missing-version error mentions 'radix': {msg2}")
     IO.println s!"schema_version gate (missing rejected): {msg2}"
@@ -3201,7 +3281,7 @@ private def runRenderCheck : IO Unit := do
       IO.println s!"render-check {name} [{compiler}]: ok"
   IO.println "render check: all type fixtures compile ok"
 
--- ── accept/reject oracle (ADR 0002 D2, D8, D9; ADR 0004; ADR 0005; ADR 0007; ADR 0022) ─
+-- ── accept/reject oracle (ADR 0002 D2, D8, D9; ADR 0004; ADR 0005; ADR 0007; ADR 0022; ADR 0023) ─
 -- each entry's Bool is C's own verdict (true = accept, false = reject);
 -- gcc 13.3 and clang 18.1 agree with every one under
 -- -std=c11 -pedantic-errors -Wall -Wextra -Werror -c
@@ -3376,7 +3456,51 @@ private def oracleCases : List (Bool × String) := [
   (false, "int f(void){ static auto int c; return c; }"),
   (false, "int x = 2; long x; int f(void){ return x; }"),
   (false, "int f(void){ return g; } int g;"),
-  (false, "int g(void){ return 1; } int f(void){ extern int g; return 0; }")]
+  (false, "int g(void){ return 1; } int f(void){ extern int g; return 0; }"),
+  (true, "int f(void){ int a[3] = {1, 2, 3}; return a[2]; }"),
+  (true, "int f(void){ int a[] = {1, 2, 3}; return (int)sizeof a; }"),
+  (true, "int f(void){ int a[4] = {[2] = 1, [0] = 3}; return a[0]; }"),
+  (true, "struct P { int x; int y; }; int f(void){ struct P p = {.y = 2, .x = 1}; return p.x; }"),
+  (true, "struct P { int x; int y; }; int f(void){ struct P p = {1, 2}; struct P q = p; return q.y; }"),
+  (true, "union U { int i; char c; }; int f(void){ union U u = {.c = 1}; return u.c; }"),
+  (true, "union U { int i; char c; }; int f(void){ union U u = {3}; return u.i; }"),
+  (true, "int f(void){ int a[2][2] = {{1, 2}, {3, 4}}; return a[1][0]; }"),
+  (true, "int f(void){ int x = {3}; return x; }"),
+  (true, "int f(void){ int y = 1; int *p[2] = {&y, 0}; return *p[0]; }"),
+  (true, "static int t[] = {1, 2}; int f(void){ return t[1]; }"),
+  (true, "static int t[3] = {[1] = 5}; int *p[] = {&t[1], t}; int f(void){ return *p[0]; }"),
+  (true, "struct P { int x; int y; }; static struct P ps[] = {{1, 2}, {3, 4}}; int f(void){ return ps[1].x; }"),
+  (true, "int f(void){ static int a[] = {[4] = 1}; return (int)sizeof a; }"),
+  (true, "struct P { int x; int y; }; struct Q { struct P p; int n; }; int f(void){ struct Q q = {.p.y = 1, .n = 2}; return q.p.y; }"),
+  (true, "enum { N = 2 }; int f(void){ int a[N + 1] = {[N] = 7}; return a[N]; }"),
+  (true, "struct N { struct N *n; int v; }; static struct N a = {&a, 1}; int f(void){ return a.n->v; }"),
+  (true, "int f(void){ int a[2] = {0}; return a[1]; }"),
+  (true, "struct P { int x; int y; }; int f(void){ struct P p = {0}; return p.y; }"),
+  (false, "int f(void){ int a[2] = {1, 2, 3}; return a[0]; }"),
+  (false, "int f(void){ int a[] = {}; return 0; }"),
+  (false, "int f(void){ int x = {1, 2}; return x; }"),
+  (false, "struct P { int x; int y; }; int f(void){ struct P p = {.z = 1}; return p.x; }"),
+  (false, "int f(void){ int a[2] = {[2] = 1}; return a[0]; }"),
+  (false, "int f(void){ int a[2] = {[-1] = 1}; return a[0]; }"),
+  (false, "int f(void){ int y = 1; int a[2] = {[y] = 1}; return a[0]; }"),
+  (false, "int f(void){ int a[]; return 0; }"),
+  (false, "int f(void){ int a[] = 1; return 0; }"),
+  (false, "struct P { int x; int y; }; int f(void){ struct P p = {1, 2, 3}; return p.x; }"),
+  (false, "union U { int i; char c; }; int f(void){ union U u = {1, 2}; return u.i; }"),
+  (false, "int f(void){ int a[2] = {.x = 1}; return a[0]; }"),
+  (false, "struct P { int x; int y; }; int f(void){ struct P p = {[0] = 1}; return p.x; }"),
+  (false, "int y; static int t[1] = {y}; int f(void){ return t[0]; }"),
+  (false, "int f(void){ int y = 1; static int t[1] = {y}; return t[0]; }"),
+  (false, "struct P { int x; int y; }; int f(void){ struct P p = {1, 2}; int x = p; return x; }"),
+  (false, "struct P { int x; int y; }; int f(void){ int x = 1; struct P p = x; return p.x; }"),
+  (false, "int f(void){ int y = 1; int *p[1] = {y}; return 0; }"),
+  (false, "int f(void){ const int a[2] = {1, 2}; a[0] = 3; return a[0]; }"),
+  (false, "int f(void){ int x = {}; return x; }"),
+  (true,  "int a[3]; int a[] = {1, 2, 3}; int f(void){ return a[2] + (int)sizeof a; }"),
+  (false, "int a[] = {1, 2}; int a[3]; int f(void){ return a[0]; }"),
+  (false, "int f(void){ int a[] = {1, (int)sizeof a}; return a[1]; }"),
+  (false, "int f(void){ static int a[] = {1, (int)sizeof a}; return a[1]; }"),
+  (true,  "int f(void){ int a[] = {1, (int)sizeof a[0]}; return a[1]; }")]
 
 -- our own verdict: frontend-reject or any pipeline error means reject
 private def pipelineAccepts (src : String) (path : String) : IO Bool := do
@@ -4189,6 +4313,7 @@ def main : IO Unit := do
   runCallOrder
   runLoopTest
   runStatics
+  runInits
   runPairOrderLink
   runDetectOracle
 

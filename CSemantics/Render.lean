@@ -34,6 +34,11 @@ private def renderType (ty : CType) : String := renderDecl ty ""
 private def commas (xs : List String) : String :=
   xs.foldl (fun acc s => if acc.isEmpty then s else acc ++ ", " ++ s) ""
 
+-- an initializer item's designators, [i] or .f each, then " = "
+private def renderDesig (ds : List (Sum Nat String)) : String :=
+  if ds.isEmpty then "" else
+  String.join (ds.map fun d => match d with | .inl i => s!"[{i}]" | .inr f => "." ++ f) ++ " = "
+
 private def renderExpr : CExpr → String
   -- radix and suffix kept, so the literal keeps its type (6.4.4.1p5)
   | .intlit i .hex s => "0x" ++ String.ofList (Nat.toDigits 16 i.toNat) ++ s
@@ -63,10 +68,24 @@ private def renderExpr : CExpr → String
   -- the check changes nothing on an input that is defined
   | .unseq _ _       => "((void)0)"
   | .quiet e         => "(" ++ renderExpr e ++ ")"
+  | .initList items  => "{" ++ commas (items.attach.map fun ⟨(ds, e), _⟩ =>
+      renderDesig ds ++ renderExpr e) ++ "}"
+  -- zero, all of it (6.7.9p21)
+  | .agg _ []        => "{0}"
+  -- a zeroing item for the whole object voids the items before it, which
+  -- are left out
+  | .agg _ items     =>
+      let root (it : List (Sum Nat String) × Nat × CType × CExpr) : Bool := match it with
+        | ([], _, _, .agg _ []) => true
+        | _ => false
+      let k := items.zipIdx.foldl (fun k (it, i) => if root it then i + 1 else k) 0
+      "{" ++ commas ((items.attach.zipIdx.filter (·.2 ≥ k)).map fun (⟨(ds, _, _, e), _⟩, _) =>
+        renderDesig ds ++ renderExpr e) ++ "}"
 termination_by e => sizeOf e
 decreasing_by
   all_goals first
     | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CExpr)›; simp at h ⊢; omega)
+    | (have h := List.sizeOf_lt_of_mem ‹_ ∈ _›; simp only [Prod.mk.sizeOf_spec] at *; simp_wf; omega)
     | simp_wf; omega
     | simp_wf
 

@@ -170,11 +170,13 @@ def readsE (mem : Mem) (env : Env) : CExpr → List CExpr
   | .cast _ e => readsE mem env e
   | .field p _ _ _ => readsE mem env p
   | .call _ args => args.attach.flatMap fun ⟨a, _⟩ => readsE mem env a
+  | .agg _ items => items.attach.flatMap fun ⟨(_, _, _, e), _⟩ => readsE mem env e
   | _ => []
 termination_by e => sizeOf e
 decreasing_by all_goals first
   | decreasing_tactic
   | (have := List.sizeOf_lt_of_mem ‹_ ∈ _›; simp_wf; omega)
+  | (have := List.sizeOf_lt_of_mem ‹_ ∈ _›; simp only [Prod.mk.sizeOf_spec] at *; simp_wf; omega)
 
 -- the lvalues computing lv's address reads
 def addrReads (mem : Mem) (env : Env) : CExpr → List CExpr
@@ -381,8 +383,20 @@ private def typeCheckAssign (ctx : TyCtx) (enumConsts : List String) (enumTypes 
 -- traversal (C11 6.8.6.4p3), mirroring Elab.lean's elabStmt
 private def typeCheckStmt (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) (retTy : CType)
     (curLoc : Option Loc) : CStmt → Except (Option Loc × TypeError) Unit
-  -- C11 6.7.9p11: the initializer must be assignable to the declared type
-  | .decl _ ty init | .obj _ ty init => init.elim (.ok ()) (typeCheckAssign ctx enumConsts enumTypes curLoc ty)
+  -- C11 6.7.9p11: the initializer must be assignable to the declared type;
+  -- a list's expressions each to its subobject's (p17-20); an array of
+  -- unknown size has the length its list gives (p22)
+  | .decl _ ty init | .obj _ ty init => match ty, init with
+    | _, some (.initList items) =>
+      match resolveInit (initWalk ctx enumConsts enumTypes) false ty items with
+      | .error m => .error (curLoc, .BadInitializer m)
+      | .ok (leaves, _) => leaves.forM fun (_, lty, _, e) => match e with
+          -- a zeroing leaf
+          | .agg _ [] => .ok ()
+          | _ => typeCheckAssign ctx enumConsts enumTypes curLoc lty e
+    | .array _ 0, _ => .error (curLoc, .BadInitializer "an array of unknown size needs an initializer list")
+    | _, some e => typeCheckAssign ctx enumConsts enumTypes curLoc ty e
+    | _, none => .ok ()
   | .assign op l r  =>
       match typeOf ctx enumConsts enumTypes l, typeOf ctx enumConsts enumTypes r with
       | .error t, _ => .error (curLoc, t)

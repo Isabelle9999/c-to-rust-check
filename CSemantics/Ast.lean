@@ -88,6 +88,14 @@ inductive CExpr where
   -- core only: e's value, or 0 when evaluating e traps; the checks' own
   -- snapshots never trap (the program traps there itself)
   | quiet     (e : CExpr)
+  -- surface: { items } (C11 6.7.9), an initializer; each item has its
+  -- designators, an element's index (.inl, the importer's value of its
+  -- constant expression) or a member's name (.inr), and its expression or
+  -- nested list
+  | initList  (items : List (List (Sum Nat String) × CExpr))
+  -- core only: the value of an object of type ty that is zero but for the
+  -- items: each at its path, byte offset and type, from its expression
+  | agg       (ty : CType) (items : List (List (Sum Nat String) × Nat × CType × CExpr))
   deriving Repr, BEq
 
 -- switch case label: integer constant expressions (C11 6.8.4.2p3) or default

@@ -106,12 +106,14 @@ def test_reject(name: str, error: str) -> None:
 
 
 def test_golden_schema_version() -> None:
-    """Every golden JSON must carry schema_version: 9."""
+    """Every golden JSON must carry schema_version: 10."""
     for name in _PROGRAMS:
         golden = os.path.join(_GOLDENS, f"{name}.json")
         with open(golden) as f:
             data = json.load(f)
-        assert data.get("schema_version") == 9, f"{name}.json missing schema_version: 9"
+        assert (
+            data.get("schema_version") == 10
+        ), f"{name}.json missing schema_version: 10"
 
 
 def test_reject_goto_full_message() -> None:
@@ -545,6 +547,69 @@ def test_param_keeps_name(tmp_path: Any) -> None:
 )
 def test_static_rejects(tmp_path: Any, src: str, error: str) -> None:
     """Declarations C does not allow, or another file would complete."""
+    path = tmp_path / "t.c"
+    path.write_text(src + "\n")
+    result = subprocess.run(
+        ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 2
+    assert result.stderr.strip().endswith(f"RejectUnsupported({error})")
+
+
+def _init(tmp_path: Any, src: str) -> dict:  # type: ignore[type-arg]
+    path = tmp_path / "t.c"
+    path.write_text(src)
+    result = subprocess.run(
+        ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)["functions"][0]["body"][0]
+
+
+def test_designators(tmp_path: Any) -> None:
+    """pycparser gives .f and [f] one node: the source before the name
+    tells them apart, across spaces, comments and lines."""
+    decl = _init(
+        tmp_path,
+        "enum { A = 1 };\nstruct s { int A; int b[2]; };\n"
+        "int f(void) { struct s x[2] = { [A] . A = 1, [ A ].b[ (A) ] = 2,\n"
+        "  [0]. /* c */\n  A = 3 }; return x[0].A; }\n",
+    )
+    desig = [it["desig"] for it in decl["init"]["items"]]
+    a = {"index": {"kind": "enumconst", "name": "A"}}
+    assert desig == [
+        [a, {"field": "A"}],
+        [a, {"field": "b"}, a],
+        [
+            {"index": {"kind": "intlit", "radix": 10, "suffix": "", "value": 0}},
+            {"field": "A"},
+        ],
+    ]
+
+
+def test_open_array(tmp_path: Any) -> None:
+    """An array of unknown size with a list is open; the list nests."""
+    decl = _init(tmp_path, "int f(void) { int a[][2] = { {1}, 2 }; return a[0][0]; }\n")
+    assert decl["type"] == {"array": {"array": "int", "len": _lit(2)}, "open": True}
+    items = decl["init"]["items"]
+    assert items[0]["init"]["kind"] == "initlist"
+    assert items[1] == {"init": _lit(2)}
+
+
+def _lit(v: int) -> dict:  # type: ignore[type-arg]
+    return {"kind": "intlit", "radix": 10, "suffix": "", "value": v}
+
+
+@pytest.mark.parametrize(
+    "src,error",
+    [
+        ("int f(void){ int a[]; return 0; }", "ArrayDecl without length"),
+        ("int f(void){ int a[] = 1; return 0; }", "ArrayDecl without length"),
+        ("extern int a[]; int f(void){ return 0; }", "ArrayDecl without length"),
+    ],
+)
+def test_open_rejects(tmp_path: Any, src: str, error: str) -> None:
+    """An array of unknown size needs a list."""
     path = tmp_path / "t.c"
     path.write_text(src + "\n")
     result = subprocess.run(
