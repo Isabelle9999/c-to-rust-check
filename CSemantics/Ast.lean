@@ -146,6 +146,18 @@ structure CFunc where
   loc    : Option Loc := none
   deriving Repr, BEq
 
+-- an object with static storage duration (C11 6.2.4p3): one at file scope,
+-- or a block-scope static under a name of its own; its initializer is a
+-- constant expression (6.7.9p4), and with none it is zero (6.7.9p10);
+-- redecls: the types of its other declarations
+structure CStatic where
+  name    : String
+  ty      : CType
+  init    : Option CExpr
+  loc     : Option Loc := none
+  redecls : List CType := []
+  deriving Repr, BEq
+
 structure CProgram where
   file      : String
   functions : List CFunc
@@ -153,6 +165,7 @@ structure CProgram where
   structs   : List CStructDef := []
   -- _Static_assert declarations (C11 6.7.10), each with its location
   asserts   : List (CExpr × Option Loc) := []
+  statics   : List CStatic := []
   deriving Repr, BEq
 
 -- strip outermost codeLoc wrapper; identity on non-codeLoc statements

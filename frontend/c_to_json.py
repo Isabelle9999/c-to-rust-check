@@ -194,10 +194,23 @@ def _names(node: Any) -> set[str]:
     stack = [node]
     while stack:
         n = stack.pop()
-        if isinstance(n, (c_ast.Decl, c_ast.ID)) and n.name:
+        if (
+            isinstance(n, (c_ast.Decl, c_ast.ID, c_ast.Enumerator, c_ast.Typedef))
+            and n.name
+        ):
             out.add(n.name)
         stack.extend(child for _, child in n.children())
     return out
+
+
+def _is_object(node: Any) -> bool:
+    """A declaration of an object: a name, not a function, not a typedef."""
+    return (
+        isinstance(node, c_ast.Decl)
+        and bool(node.name)
+        and not isinstance(node.type, c_ast.FuncDecl)
+        and "typedef" not in (node.storage or [])
+    )
 
 
 class Exporter:
@@ -212,6 +225,18 @@ class Exporter:
         self._scopes: list[dict[str, str]] = []  # source name → emitted name
         self._used: set[str] = set()  # emitted declaration names, this function
         self._taken: set[str] = set()  # every name this function mentions
+        self._statics: list[dict] = []  # objects with static storage, in order
+        self._gname: dict[str, str] = {}  # file-scope object → its name, whole file
+        self._file: dict[str, dict] = {}  # file-scope object → entry, so far
+        self._hoist: dict[int, str] = {}  # block-scope static → its name
+        self._externs: list[tuple] = []  # block-scope extern: name, type, coord
+        self._early: set[str] = set()  # block-scope extern before the file's
+        self._xbind: set[tuple] = set()  # (scope, name) bound by an extern
+        self._uses: set[str] = set()  # file-scope objects evaluated
+        self._seen: set[str] = set()  # file-scope objects mentioned
+        self._sizeof = 0  # depth of sizeof operands, not evaluated
+        self._func_name = ""  # the function being read
+        self._register: set[str] = set()  # register objects, this function
 
     def _loc_dict(self, coord: object) -> dict:  # type: ignore[type-arg]
         """Return a loc dict from a pycparser Coord, or empty dict if absent."""
@@ -252,10 +277,17 @@ class Exporter:
         return new
 
     def _resolve(self, name: str) -> str | None:
+        return self._lookup(name)[0]
+
+    def _lookup(self, name: str) -> tuple[str | None, bool]:
+        """The emitted name, and whether it names a file-scope object: one
+        declared so far, or one a block-scope extern names."""
         for scope in reversed(self._scopes):
             if name in scope:
-                return scope[name]
-        return None
+                return scope[name], (id(scope), name) in self._xbind
+        if name in self._file:
+            return self._file[name]["name"], True
+        return None, False
 
     def _register_enum(self, node: c_ast.Enum, coord: object) -> str:
         """Process an enum definition; register members; return tag name.
@@ -309,6 +341,102 @@ class Exporter:
         self._structs[tag] = result
         return tag
 
+    def _storage(self, node: c_ast.Decl) -> str:
+        """The declaration's storage class: "", "static", "extern",
+        "register" or "auto"; at most one (6.7.1p2)."""
+        st = node.storage or []
+        if len(st) > 1 or (
+            st and st[0] not in ("static", "extern", "register", "auto")
+        ):
+            self._reject(
+                getattr(node, "coord", None),
+                f"RejectUnsupported(storage {' '.join(st)})",
+            )
+        return st[0] if st else ""
+
+    def _entry(self, name: str, node: c_ast.Decl) -> dict:  # type: ignore[type-arg]
+        """A static object's entry: name, type, initializer, location, and
+        the types of its other declarations."""
+        entry: dict = {"name": name, "type": self._local_type(node.type), "redecls": []}  # type: ignore[type-arg]
+        if node.init is not None:
+            entry["init"] = self._expr(node.init)
+        loc = self._loc_dict(getattr(node, "coord", None))
+        if loc:
+            entry["loc"] = loc
+        return entry
+
+    def _file_object(self, node: c_ast.Decl) -> None:
+        """A file-scope object (C11 6.9.2): its declarations are one object,
+        defined by one of them; static gives it internal linkage, the only
+        difference in one file, and a later extern keeps the earlier
+        linkage (6.2.2p4)."""
+        coord = getattr(node, "coord", None)
+        st = self._storage(node)
+        if st in ("register", "auto"):
+            # 6.9p2
+            self._reject(coord, f"RejectUnsupported({st} at file scope)")
+        prev = self._file.get(node.name)
+        # 6.2.2p7: internal and external linkage for one name; an extern in
+        # a block before any file-scope declaration gives external linkage
+        if (
+            st == "static"
+            and (
+                prev is None
+                and node.name in self._early
+                or prev
+                and not prev["internal"]
+            )
+            or st == ""
+            and prev
+            and prev["internal"]
+        ):
+            self._reject(coord, f"RejectUnsupported(linkage of {node.name} changes)")
+        entry = self._entry(self._gname[node.name], node)
+        if prev is None:
+            entry["internal"] = st == "static"
+            entry["defined"] = st != "extern" or node.init is not None
+            entry["coord"] = coord
+            self._file[node.name] = entry
+            self._statics.append(entry)
+            return
+        # the validator checks the types are compatible (6.7p4)
+        prev["redecls"].append(entry["type"])
+        if "init" in entry:
+            # 6.9p3: one external definition
+            if "init" in prev:
+                self._reject(coord, f"RejectUnsupported({node.name} defined twice)")
+            prev["init"] = entry["init"]
+            if "loc" in entry:
+                prev["loc"] = entry["loc"]
+        prev["defined"] = prev["defined"] or st != "extern" or node.init is not None
+
+    def _block_static(self, node: c_ast.Decl) -> None:
+        """A block-scope static (6.2.4p3) is an object for the whole run, under
+        a name no other declaration in the file has; a block-scope extern
+        names the file-scope object (6.2.2p4)."""
+        if self._storage(node) == "extern":
+            if node.init is not None:
+                # 6.7.9p5
+                self._reject(
+                    getattr(node, "coord", None),
+                    "RejectUnsupported(extern with initializer in a block)",
+                )
+            if node.name not in self._file:
+                self._early.add(node.name)
+            self._externs.append(
+                (node.name, self._local_type(node.type), getattr(node, "coord", None))
+            )
+            scope = self._scopes[-1]
+            scope[node.name] = self._gname.get(node.name, node.name)
+            self._xbind.add((id(scope), node.name))
+            return
+        name = self._hoist[id(node)]
+        self._scopes[-1][node.name] = name
+        entry = self._entry(name, node)
+        # its initializer's sizeof may name the function's own objects
+        entry["func"] = self._func_name
+        self._statics.append(entry)
+
     def _static_assert(self, node: c_ast.StaticAssert) -> None:
         """Record a _Static_assert (C11 6.7.10); the type checker checks its
         condition, wherever in the file it appears."""
@@ -344,8 +472,46 @@ class Exporter:
         except Exception as exc:
             raise Reject("RejectUnsupported(ParseError)") from exc
         funcs = []
+        self._statics, self._file, self._hoist, self._externs = [], {}, {}, []
+        self._gname, self._early, self._xbind = {}, set(), set()
+        self._uses, self._seen = set(), set()
+        # one name means one static object in every function: a file-scope
+        # object named like a declaration inside a function, and every
+        # block-scope static, get a name nothing else in the file has
+        taken = _names(tree)
+
+        def fresh(name: str) -> str:
+            k = 1
+            while f"{name}_{k}" in taken:
+                k += 1
+            taken.add(f"{name}_{k}")
+            return f"{name}_{k}"
+
+        inner: set[str] = set()
+        blocks: list[Any] = []
         for node in tree.ext:
             if isinstance(node, c_ast.FuncDef):
+                stack: list[Any] = [node.body] + [
+                    c for _, c in node.decl.type.children()
+                ]
+                while stack:
+                    n = stack.pop()
+                    if isinstance(n, c_ast.Decl) and n.name:
+                        inner.add(n.name)
+                        if _is_object(n) and "static" in (n.storage or []):
+                            blocks.append(n)
+                    stack.extend(reversed([c for _, c in n.children()]))
+        for node in tree.ext:
+            if _is_object(node) and node.name not in self._gname:
+                self._gname[node.name] = (
+                    fresh(node.name) if node.name in inner else node.name
+                )
+        for n in blocks:
+            self._hoist[id(n)] = fresh(n.name)
+        for node in tree.ext:
+            if _is_object(node):
+                self._file_object(node)
+            elif isinstance(node, c_ast.FuncDef):
                 funcs.append(self._func(node))
             elif isinstance(node, c_ast.Decl) and isinstance(node.type, c_ast.TypeDecl):
                 # typedef or bare enum definition at file scope
@@ -388,11 +554,51 @@ class Exporter:
             else:
                 coord = getattr(node, "coord", None)
                 self._reject(coord, f"RejectUnsupported({type(node).__name__})")
+        for name, entry in list(self._file.items()):
+            if not entry["defined"]:
+                # an object only declared: another file would define it,
+                # needed unless only sizeof reads it (6.9p5)
+                if entry["name"] in self._uses:
+                    self._reject(
+                        entry["coord"],
+                        f"RejectUnsupported(extern {name} not defined here)",
+                    )
+                if entry["name"] not in self._seen:
+                    self._statics.remove(entry)
+                    del self._file[name]
+        fnames = {n.decl.name for n in tree.ext if isinstance(n, c_ast.FuncDef)}
+        for name, ty, coord in self._externs:
+            if name in fnames:
+                # 6.7p3: one name, an object and a function
+                self._reject(coord, f"RejectUnsupported({name} declared as an object)")
+            if name not in self._file:
+                # as at file scope: evaluated needs a definition, sizeof not
+                if name in self._uses:
+                    self._reject(
+                        coord, f"RejectUnsupported(extern {name} not defined here)"
+                    )
+                if name not in self._seen:
+                    continue
+                entry: dict = {"name": name, "type": ty, "redecls": []}  # type: ignore[type-arg]
+                self._file[name] = entry
+                self._statics.append(entry)
+                continue
+            self._file[name]["redecls"].append(ty)
         result: dict = {
             "file": os.path.basename(path),
             "functions": funcs,
-            "schema_version": 8,
+            "schema_version": 9,
         }
+        if self._statics:
+            result["statics"] = [
+                {
+                    k: v
+                    for k, v in e.items()
+                    if k not in ("internal", "defined", "coord")
+                    and not (k == "redecls" and not v)
+                }
+                for e in self._statics
+            ]
         if self._enums:
             result["enums"] = [
                 {"members": v, "name": k} for k, v in self._enums.items()
@@ -617,6 +823,14 @@ class Exporter:
                 raise Reject("RejectUnsupported(EllipsisParam)")
             ty = self._param_type(p.type)
             name = self._declare(p.name) if p.name is not None else None
+            # 6.7.6.3p2: register is a parameter's only storage class
+            st = self._storage(p) if isinstance(p, c_ast.Decl) else ""
+            if st not in ("", "register"):
+                self._reject(
+                    getattr(p, "coord", None), f"RejectUnsupported({st} parameter)"
+                )
+            if st == "register" and name is not None:
+                self._register.add(name)
             result.append({"name": name, "type": ty})
         return result
 
@@ -633,7 +847,15 @@ class Exporter:
         )
         self._scopes = [{}]
         self._used = set()
-        self._taken = _names(node) | set(self._enum_consts) | set(self._typedefs)
+        self._taken = (
+            _names(node)
+            | set(self._enum_consts)
+            | set(self._typedefs)
+            | set(self._hoist.values())
+            | set(self._gname.values())
+        )
+        self._register = set()
+        self._func_name = decl.name
         params = self._params(func_decl.args)
         body = self._block(node.body)
         self._scopes = []
@@ -659,6 +881,8 @@ class Exporter:
         for i, item in enumerate(items):
             if isinstance(item, c_ast.StaticAssert):
                 self._static_assert(item)
+            elif _is_object(item) and set(item.storage or []) & {"static", "extern"}:
+                self._block_static(item)
             # pycparser leaves a block-scope _Static_assert's ';' as an
             # empty statement after it
             elif not (
@@ -723,8 +947,18 @@ class Exporter:
     def _decl_stmt(self, node: c_ast.Decl) -> dict:  # type: ignore[type-arg]
         if node.bitsize is not None:
             raise Reject("RejectBitfield")
+        coord = getattr(node, "coord", None)
+        st = self._storage(node)
+        if st in ("static", "extern"):
+            # a for declaration (6.8.5p3), or not an object in a block
+            self._reject(coord, f"RejectUnsupported({st} declaration here)")
         ty = self._local_type(node.type)
         name = self._declare(node.name)
+        if st == "register":
+            # 6.3.2.1p3: a register array has no address to decay to
+            if isinstance(ty, dict) and "array" in ty:
+                self._reject(coord, "RejectUnsupported(register array)")
+            self._register.add(name)
         result: dict = {"kind": "decl", "name": name, "type": ty}  # type: ignore[type-arg]
         if node.init is not None:
             result["init"] = self._expr(node.init)
@@ -849,7 +1083,7 @@ class Exporter:
 
     def _lv(self, node: object) -> dict:  # type: ignore[type-arg]
         if isinstance(node, c_ast.ID):
-            return {"kind": "var", "name": self._resolve(node.name) or node.name}
+            return self._expr(node)
         if isinstance(node, c_ast.ArrayRef):
             return {
                 "base": self._expr(node.name),
@@ -891,9 +1125,19 @@ class Exporter:
             }
 
         if isinstance(node, c_ast.ID):
-            local = self._resolve(node.name)
+            local, glob = self._lookup(node.name)
             if local is None and node.name in self._enum_consts:
                 return {"kind": "enumconst", "name": node.name}
+            # 6.2.1p7: a file-scope name is in scope after its declarator
+            if local is None and node.name in self._gname:
+                self._reject(
+                    getattr(node, "coord", None),
+                    f"RejectUnsupported({node.name} used before its declaration)",
+                )
+            if glob and local is not None:
+                self._seen.add(local)
+                if not self._sizeof:
+                    self._uses.add(local)
             return {"kind": "var", "name": local or node.name}
 
         if isinstance(node, c_ast.BinaryOp):
@@ -1042,12 +1286,25 @@ class Exporter:
             }
         coord = getattr(node, "coord", None)
         if op == "&":
+            # 6.5.3.2p1: a register object has no address
+            base = node.expr
+            while isinstance(base, c_ast.StructRef) and base.type == ".":
+                base = base.name
+            if (
+                isinstance(base, c_ast.ID)
+                and self._resolve(base.name) in self._register
+            ):
+                self._reject(coord, "RejectUnsupported(address of register object)")
             return {"e": self._expr(node.expr), "kind": "addrof"}
         if op == "*":
             return {"e": self._expr(node.expr), "kind": "deref"}
         # C11 6.5.3.4: a type name, or an expression; _Alignof takes only a type
         if op == "sizeof" and not isinstance(node.expr, c_ast.Typename):
-            return {"e": self._expr(node.expr), "kind": "sizeof"}
+            # 6.5.3.4p2: not evaluated
+            self._sizeof += 1
+            e = self._expr(node.expr)
+            self._sizeof -= 1
+            return {"e": e, "kind": "sizeof"}
         if op in ("sizeof", "_Alignof"):
             kind = "sizeof" if op == "sizeof" else "alignof"
             return {"kind": kind, "type": self._local_type(node.expr.type)}

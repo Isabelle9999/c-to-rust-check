@@ -106,12 +106,12 @@ def test_reject(name: str, error: str) -> None:
 
 
 def test_golden_schema_version() -> None:
-    """Every golden JSON must carry schema_version: 8."""
+    """Every golden JSON must carry schema_version: 9."""
     for name in _PROGRAMS:
         golden = os.path.join(_GOLDENS, f"{name}.json")
         with open(golden) as f:
             data = json.load(f)
-        assert data.get("schema_version") == 8, f"{name}.json missing schema_version: 8"
+        assert data.get("schema_version") == 9, f"{name}.json missing schema_version: 9"
 
 
 def test_reject_goto_full_message() -> None:
@@ -478,3 +478,77 @@ def test_volatile_rejected() -> None:
     )
     assert result.returncode == 2
     assert "RejectVolatile" in result.stderr
+
+
+def test_statics_named() -> None:
+    """statics.c: a file-scope object named like a declaration inside a
+    function, and every block-scope static, get a name nothing else in the
+    file has; a local keeps its name; a block-scope extern names the
+    file-scope object."""
+    result = subprocess.run(
+        ["python3", _FRONTEND, os.path.join(_LOCATIONS, "statics.c")],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)
+    names = [s["name"] for s in data["statics"]]
+    assert names == ["zp", "k", "a", "p", "s", "sy", "g_1", "n_1", "c_1"]
+    f = next(fn for fn in data["functions"] if fn["name"] == "f")
+    text = json.dumps(f)
+    assert '"kind": "decl", "loc": {"col": 9, "line": 55}, "name": "g"' in text
+    assert '"lhs": {"kind": "var", "name": "g_1"}' in text
+
+
+def test_param_keeps_name(tmp_path: Any) -> None:
+    """A parameter named like a file-scope object keeps its name, which the
+    oracle harness checks against the program's header."""
+    path = tmp_path / "t.c"
+    path.write_text("int n = 4;\nint f(int n) { return n * 2; }\n")
+    result = subprocess.run(
+        ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)
+    assert data["functions"][0]["params"][0]["name"] == "n"
+    assert [s["name"] for s in data["statics"]] == ["n_1"]
+
+
+@pytest.mark.parametrize(
+    "src,error",
+    [
+        ("extern int g; int f(void){ return g; }", "extern g not defined here"),
+        ("int g = 1; int g = 2; int f(void){ return g; }", "g defined twice"),
+        ("static int g; int g; int f(void){ return g; }", "linkage of g changes"),
+        (
+            "int f(void){ extern int g; g = 3; return 0; } static int g;",
+            "linkage of g changes",
+        ),
+        ("auto int x = 3; int f(void){ return x; }", "auto at file scope"),
+        (
+            "int f(int x){ register int r = x; return *&r; }",
+            "address of register object",
+        ),
+        ("int f(register int x){ return *&x; }", "address of register object"),
+        ("_Thread_local int t; int f(void){ return t; }", "storage _Thread_local"),
+        (
+            "int f(void){ for (static int i = 0; i < 1; i++) {} return 0; }",
+            "static declaration here",
+        ),
+        ("int f(void){ static int g(void); return 0; }", "static declaration here"),
+        ("int f(void){ return g; } int g;", "g used before its declaration"),
+        (
+            "int g(void){ return 1; } int f(void){ extern int g; return 0; }",
+            "g declared as an object",
+        ),
+    ],
+)
+def test_static_rejects(tmp_path: Any, src: str, error: str) -> None:
+    """Declarations C does not allow, or another file would complete."""
+    path = tmp_path / "t.c"
+    path.write_text(src + "\n")
+    result = subprocess.run(
+        ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 2
+    assert result.stderr.strip().endswith(f"RejectUnsupported({error})")

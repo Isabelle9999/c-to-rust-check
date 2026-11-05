@@ -160,7 +160,8 @@ private def stripLocsProgram (p : CProgram) : CProgram :=
   { p with
     functions := p.functions.map (fun f =>
       { f with body := f.body.map stripLocs, loc := .none })
-    asserts := p.asserts.map (fun (e, _) => (e, .none)) }
+    asserts := p.asserts.map (fun (e, _) => (e, .none))
+    statics := p.statics.map ({ · with loc := .none }) }
 
 -- compare RunResult outcomes ignoring the optional location field
 private def runResultEqIgnoreLoc : RunResult → RunResult → Bool
@@ -2430,24 +2431,24 @@ where
     | .codeLoc _ s        => findCastStmt s
     | _                   => none
 
--- schema_version gate: v7 and missing-version docs must be rejected with a
+-- schema_version gate: v8 and missing-version docs must be rejected with a
 -- clear error naming found and expected versions, before any field is read
 private def runSchemaVersionTest : IO Unit := do
-  -- schema_version 7: error must name both versions, not mention "radix"
-  let sv7doc := "{\"schema_version\": 7, \"file\": \"t.c\", \"functions\": []}"
-  let j ← ofExcept (Lean.Json.parse sv7doc)
+  -- schema_version 8: error must name both versions, not mention "radix"
+  let sv8doc := "{\"schema_version\": 8, \"file\": \"t.c\", \"functions\": []}"
+  let j ← ofExcept (Lean.Json.parse sv8doc)
   match (Lean.fromJson? j : Except String CProgram) with
-  | .ok _  => throw (IO.userError "schema_version gate: v7 doc unexpectedly accepted")
+  | .ok _  => throw (IO.userError "schema_version gate: v8 doc unexpectedly accepted")
   | .error msg =>
     if !msg.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: error has wrong prefix: {msg}")
-    if (msg.splitOn "7").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name found version 7: {msg}")
     if (msg.splitOn "8").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name expected version 8: {msg}")
+      throw (IO.userError s!"schema_version gate: error does not name found version 8: {msg}")
+    if (msg.splitOn "9").length < 2 then
+      throw (IO.userError s!"schema_version gate: error does not name expected version 9: {msg}")
     if (msg.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: error mentions 'radix' (too late): {msg}")
-    IO.println s!"schema_version gate (v7 rejected): {msg}"
+    IO.println s!"schema_version gate (v8 rejected): {msg}"
   -- missing schema_version: also rejected before field parsing
   let nodoc := "{\"file\": \"t.c\", \"functions\": []}"
   let j2 ← ofExcept (Lean.Json.parse nodoc)
@@ -2456,8 +2457,8 @@ private def runSchemaVersionTest : IO Unit := do
   | .error msg2 =>
     if !msg2.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: missing-version error has wrong prefix: {msg2}")
-    if (msg2.splitOn "8").length < 2 then
-      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 8: {msg2}")
+    if (msg2.splitOn "9").length < 2 then
+      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 9: {msg2}")
     if (msg2.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: missing-version error mentions 'radix': {msg2}")
     IO.println s!"schema_version gate (missing rejected): {msg2}"

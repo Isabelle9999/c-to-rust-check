@@ -251,11 +251,14 @@ def decay : CType → CType
 
 -- C11 6.2.7p1 (compatible types), 6.7.3p10 (qualified types), 6.7.6.1p2
 -- (pointer types): used to compare two pointees. Two pointers are compatible
--- when their own consts match and their pointees are compatible; an enum is
+-- when their own consts match and their pointees are compatible, two
+-- arrays when their lengths match and their elements are; an enum is
 -- compatible with its own integer type (6.7.2.2p4), either order, but never
 -- with another enum; anything else must be equal.
 def compatible (enumTypes : List CEnumDef) : CType → CType → Bool
   | .ptr p1 c1, .ptr p2 c2 => c1 == c2 && compatible enumTypes p1 p2
+  -- 6.7.6.2p6: compatible elements, one length
+  | .array e1 n1, .array e2 n2 => n1 == n2 && compatible enumTypes e1 e2
   | .enum n c, .scalar it d | .scalar it d, .enum n c =>
     c == d && (resolveIntType enumTypes (.enum n c)).toOption == some it
   | a, b => a == b
@@ -584,3 +587,22 @@ decreasing_by
     | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CExpr)›; simp at h ⊢; omega)
     | simp_wf; omega
     | simp_wf
+
+-- each sizeof e by its value, an unsigned long (6.5.3.4p2, p5), once e's
+-- type is known; e is not evaluated
+def foldSizeof (ctx : TyCtx) (enumConsts : List String) (enums : List CEnumDef) :
+    CExpr → CExpr
+  | .sizeofExpr e => match typeOf ctx enumConsts enums e with
+    | .ok ty   => .intlit (typeSize ty) .dec "ul"
+    | .error _ => .sizeofExpr e
+  | .binop op l r  => .binop op (foldSizeof ctx enumConsts enums l) (foldSizeof ctx enumConsts enums r)
+  | .unop op e     => .unop op (foldSizeof ctx enumConsts enums e)
+  | .cast ty e     => .cast ty (foldSizeof ctx enumConsts enums e)
+  | .ternary c t f =>
+      .ternary (foldSizeof ctx enumConsts enums c) (foldSizeof ctx enumConsts enums t)
+        (foldSizeof ctx enumConsts enums f)
+  | .index b i     => .index (foldSizeof ctx enumConsts enums b) (foldSizeof ctx enumConsts enums i)
+  | .addrOf e      => .addrOf (foldSizeof ctx enumConsts enums e)
+  | .deref e       => .deref (foldSizeof ctx enumConsts enums e)
+  | .member e f a  => .member (foldSizeof ctx enumConsts enums e) f a
+  | e              => e
