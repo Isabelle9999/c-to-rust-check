@@ -1043,6 +1043,14 @@ omit them without issue.
 sets `c.curLoc := some l`, and replaces itself with the inner statement `s`.
 Subsequent steps inherit that `curLoc` until another `codeLoc` fires.
 
+A loop's test runs before or after each pass of its body. When the
+elaborator lowers it to statements (a `do` loop's always; a `while` or
+`for` loop's when its condition has a call, a store or a check),
+each of them is a `codeLoc` at the loop's location, so on every pass a
+trap or an order-dependent note (§5.7) there has the loop's line: a `do`
+loop's is the line of its `do` (`runLoopTest`,
+`tests/locations/loop_test.c`).
+
 When the runner raises a trap, `trapLoc c t` selects the reported location:
 
 | Case | Location used |
