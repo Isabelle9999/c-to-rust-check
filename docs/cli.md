@@ -57,7 +57,7 @@ per location and calls; stdout and the exit code are unchanged.
 | 1. parse (`frontend/c_to_json.py`, then JSON deserialize) | exit **1**: the front-end's own `file:line:col: RejectXxx` message, or a deserialize error |
 | 2. `validate` (surface form) | exit **3**: `ValidationError`, located when available |
 | 3. type-check (`CSemantics.Types.typeOf` over every expression in the surface form) | exit **2**: `TypeError`, located when available |
-| 4. `elabProg`, then `validate`, `checkConversions`, `checkCoreForm` (`CSemantics/Run.lean`'s `fullPipeline`; `validate` again is mechanically required — `ValidatedProgram`'s constructor is private to it, and the runner needs one built from the elaborated, core-form program; `checkConversions` runs before `checkCoreForm` so a construct the elaborator left unlowered is still elaborated, validated, and conversion-checked in full before being stopped) | exit **3**: `ValidationError` |
+| 4. `elabProg`, then `validate`, `checkConversions`, `checkCoreForm`, `checkStatics` (`CSemantics/Run.lean`'s `fullPipeline`; `validate` again is mechanically required — `ValidatedProgram`'s constructor is private to it, and the runner needs one built from the elaborated, core-form program; `checkConversions` runs before `checkCoreForm` so a construct the elaborator left unlowered is still elaborated, validated, and conversion-checked in full before being stopped; `checkStatics` sets up the objects with static storage once and rejects an initializer that traps, `docs/semantics.md` §5.8) | exit **3**: `ValidationError` |
 | entry-function lookup / argument binding | exit **4**: no such function, or an argument/arity mismatch |
 | 5. run (`step?`-bounded by fuel) | result-dependent, see below |
 
@@ -69,7 +69,7 @@ Run-phase outcomes, matching `CSemantics/Run.lean`'s `RunResult` and
 | `.done v` | the decimal value (or `DONE_VOID`, or `PTR <address>` for a pointer, or `{x = 1, y = 2}` for a struct, `docs/semantics.md` §5.3) | **0** |
 | `.trapped t loc` | `[file:line:col: ]TRAP <constructor>` | **5** |
 | `.outOfFuel loc` | `[file:line:col: ]OUTOFFUEL` | **6** |
-| `.outOfMemory loc` | `[file:line:col: ]OUTOFMEMORY` | **8** — the allocator ran out of addresses (`docs/semantics.md` §5.2) |
+| `.outOfMemory loc` | `[file:line:col: ]OUTOFMEMORY` | **8** — the allocator ran out of addresses, during the run or placing a static or an array argument before it (`docs/semantics.md` §5.2, §5.8) |
 | `.stuck c` | `STUCK` | **7** — diagnostic only; never produced for a program the pipeline accepts (`run_not_stuck`, see `docs/semantics.md` §4) |
 
 A location prefix (`file:line:col:` or `file:line:`) is included whenever

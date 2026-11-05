@@ -272,7 +272,7 @@ caller.
 | `.done (v : Option Value)` | Program halted normally; `v` is the return value (`.none` for void). |
 | `.trapped (t : Trap)` | A defined-trap condition was hit; `t` names the cause (see §5). |
 | `.outOfFuel` | The fuel counter hit zero before halting. Increase fuel or check for divergence. |
-| `.outOfMemory` | An allocation would have passed the largest address, or an object is over 16 MiB, beyond any native stack (§5.2): a resource limit, like fuel, not a trap. |
+| `.outOfMemory` | An allocation would have passed the largest address, or an object is over 16 MiB, beyond any native stack (§5.2), or a static's or an array argument's block cannot be placed before the run (§5.8): a resource limit, like fuel, not a trap. |
 | `.stuck (c : Config)` | `step?` returned `none` for a non-halted config. Never produced for a program `fullPipeline` accepts (`run_not_stuck`). |
 
 `stuck` is a diagnostic escape hatch, not a semantic outcome.
@@ -761,7 +761,9 @@ entry. The test column is the input of `f` in
 
 The other `Trap` constructors (`unboundVar`, `unknownFunction`, `notCore`,
 `unrepresentableLiteral`) are constraint violations or surface forms, not
-undefined behavior, and are rejected before a run. The remaining J.2
+undefined behavior, and are rejected before a run. A trap in a static's
+initializer would happen in every run before it starts, and is rejected
+too (§5.8). The remaining J.2
 entries concern constructs the supported fragment does not accept
 (floating point, the library, the preprocessor, threads, variable length
 arrays, among others) and are out of scope until it does.
@@ -868,6 +870,61 @@ reports those, and still gives its result (ADR 0021):
 
 ---
 
+## 5.8 Static storage
+
+ADR `0022-static-storage.md`.  An object with static storage duration
+(C11 6.2.4p3) lives for the whole run: a file-scope object, or a
+block-scope one declared `static`.  Each is a `CStatic` in
+`CProgram.statics`, with its type, its initializer if any, and its
+location.
+
+- **Names.**  One name means one static in every function: the front end
+  gives each block-scope static, and each file-scope object named like a
+  declaration inside a function, a name nothing else in the file has (`c`
+  becomes `c_1`); locals and parameters keep theirs.  A file-scope
+  object's declarations are one object (6.9.2): at most one with an
+  initializer and one linkage (`static` after an external one, or the
+  reverse, is rejected, 6.2.2p7); `validate` checks their types are
+  compatible (6.7p4, `ConflictingTypes`), typedefs and constant lengths
+  resolved.  A block-scope `extern` names the file-scope object, declared
+  before or after it.  An object only declared `extern` is rejected when an
+  expression evaluates it, since another file would define it, and kept as
+  zero when only `sizeof` reads it (6.9p5).  A file-scope object used
+  before its declaration is rejected (6.2.1p7).  `register` objects and
+  parameters have no address (6.5.3.2p1), and a `register` array is
+  rejected; `auto` and `register` at file scope, more than one storage
+  class, and `_Thread_local` are rejected.
+- **Initializers.**  A static's initializer is a constant expression
+  (6.7.9p4): an integer constant expression for an integer type, and a null
+  pointer constant or an address constant for a pointer: the address of a
+  static object or of a part of one, by `&` or an array's decay, plus or
+  minus an integer constant expression, through pointer casts (6.6p9).
+  Anything else is `NotConstantInit`; an integer one that overflows too
+  (6.6p4).  The importer replaces a `sizeof e` in an initializer by its
+  value, as it does `sizeof(T)`, typing `e` among the statics and, for a
+  block-scope static, its function's objects.  Without an initializer a
+  static is zero (6.7.9p10).  The elaborator replaces an integer
+  initializer by its value and lowers a pointer one to core form.
+- **Setup.**  `initStatics` gives every static a block, then writes zero to
+  all its bytes, then each initializer's value; a `const` one is read-only
+  after.  It runs before the entry function, outside `Step`: initializers
+  are constants, so this is the same for every run.  An initializer that
+  traps (`&a[5]` for `int a[3]`) would trap in every run before it starts,
+  so `fullPipeline` rejects the program (`StaticInitTrap`, located at the
+  static).  A static past the 16 MiB object limit, like a block that cannot
+  be placed for an array argument, makes the run the memory outcome
+  (`outOfMemory`, §4): the runner's limit, not C's.
+- **Runs.**  `Config.statics` maps each static to its block, and every
+  function starts with them among its objects (`Env.objs`), so the
+  elaborator reads and writes a static as `*&x` like any memory object, and
+  its address stays valid after the function that took it returns.
+  `statics_unchanged`: no step changes the table.
+
+**Not yet supported**: initializers `{ ... }`, string literals, compound
+literals, more than one file.
+
+---
+
 ## 6. Running the differential gate
 
 The differential gate compares the Lean runner's output against `gcc`
@@ -934,6 +991,7 @@ No `sorryAx` appears anywhere in the build.
 | `halt_no_step` | `Step.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `unwindToLoop_spec` | `Step.lean` | `[propext]` |
 | `funcs_unchanged` | `Frame.lean` | `[propext, Classical.choice, Quot.sound]` |
+| `statics_unchanged` | `Frame.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `run_zero` | `Run.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `run_mono_of_cont` | `Run.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `run_halt_stable` | `Run.lean` | `[propext, Classical.choice, Quot.sound]` |
