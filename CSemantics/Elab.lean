@@ -1009,13 +1009,13 @@ private def pruneSnaps (body : List CStmt) : Nat → List CStmt
       let body' := pruneL (body.flatMap namesS) body
       if body' == body then body else pruneSnaps body' k
 
-private def elabFuncs (funcTable : List (String × CFunc)) (structs : List CStructDef) :
-    List CFunc → Nat → List CFunc × Nat
+private def elabFuncs (funcTable : List (String × CFunc)) (structs : List CStructDef)
+    (statics : List (String × CType)) : List CFunc → Nat → List CFunc × Nat
   | [],      n => ([], n)
   | f :: fs, n =>
       -- every array, struct and union is an object too (D3), parameters
-      -- included
-      let objs := f.body.flatMap addrTaken ++
+      -- included, and so is every static
+      let objs := statics.map (·.1) ++ f.body.flatMap addrTaken ++
         (f.params.map (fun p => (p.name, p.ty)) ++ f.body.flatMap declaredTypes).filterMap
         (fun (x, ty) => match ty with | .array _ _ | .struct _ _ _ _ => some x | _ => none)
       -- an address-taken parameter is an object too (D3): it is renamed,
@@ -1029,10 +1029,10 @@ private def elabFuncs (funcTable : List (String × CFunc)) (structs : List CStru
           else (ps ++ [p], pre, m))
         ([], [], n)
       let initVars := params.map (fun p => (p.name, p.ty)) ++
-        f.params.map (fun p => (p.name, p.ty)) ++ f.body.flatMap declaredTypes
+        f.params.map (fun p => (p.name, p.ty)) ++ f.body.flatMap declaredTypes ++ statics
       let ctx : TyCtx := { vars := initVars, funcs := funcTable, objs := objs, structs := structs }
       let (body', n2, ctx') := elabStmts f.ret ctx f.body n1
-      let (fs',   n3) := elabFuncs funcTable structs fs n2
+      let (fs',   n3) := elabFuncs funcTable structs statics fs n2
       -- each pass drops a statement, and a snapshot made at most three
       let body'' := pruneSnaps body' (3 * ctx'.snapN + 1)
       ({ f with params := params, body := wrapObjs (pre ++ body'') } :: fs', n3)
@@ -1143,11 +1143,39 @@ private def resolveEnumsFunc (enums : List CEnumDef) (f : CFunc) : CFunc :=
 def resolveEnumsProg (prog : CProgram) : CProgram :=
   { prog with
     functions := prog.functions.map (resolveEnumsFunc prog.enums)
+    statics   := prog.statics.map (fun s => { s with
+      ty := resolveEnumsType prog.enums s.ty, init := s.init.map (resolveEnumsExpr prog.enums) })
     structs   := prog.structs.map (fun d =>
       { d with fields := d.fields.map (fun (n, t) => (n, resolveEnumsType prog.enums t)) }) }
+
+-- each integer constant expression in an address constant by its value
+private def foldConsts (e : CExpr) : CExpr :=
+  match constValue [] e with
+  | some v => litOf v
+  | none => match e with
+    | .addrOf x     => .addrOf (foldConsts x)
+    | .index b i    => .index (foldConsts b) (foldConsts i)
+    | .binop op l r => .binop op (foldConsts l) (foldConsts r)
+    | .cast ty x    => .cast ty (foldConsts x)
+    | .member x f a => .member (foldConsts x) f a
+    | .deref x      => .deref (foldConsts x)
+    | _             => e
+termination_by sizeOf e
+
+-- a static's initializer, a constant (validate): an integer one is its
+-- value, a pointer one an address
+private def elabStatic (ctx : TyCtx) (s : CStatic) : CStatic :=
+  { s with init := s.init.map fun e => match s.ty with
+    | .ptr _ _ => castIfNeeded ctx s.ty (elabExpr ctx (foldConsts e) 0).2.1
+    | _ => match constValue [] e with
+      | some v => castIfNeeded ctx s.ty (litOf v)
+      | none   => e }
 
 def elabProg (prog : CProgram) : CProgram :=
   let prog' := resolveEnumsProg prog
   let funcTable := prog'.functions.map (fun f => (f.name, f))
-  let (fns', _) := elabFuncs funcTable prog'.structs prog'.functions (initCounter prog')
-  { prog' with functions := fns' }
+  let statics := prog'.statics.map (fun s => (s.name, s.ty))
+  let ctx : TyCtx := { vars := statics, funcs := funcTable, objs := statics.map (·.1),
+                       structs := prog'.structs }
+  let (fns', _) := elabFuncs funcTable prog'.structs statics prog'.functions (initCounter prog')
+  { prog' with functions := fns', statics := prog'.statics.map (elabStatic ctx) }

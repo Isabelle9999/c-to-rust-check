@@ -2255,6 +2255,54 @@ private def runLoopTest : IO Unit := do
     if got != [(line, ["put"])] then throw (IO.userError s!"loop test: f({k}): expected put on line {line}, got {got}")
   IO.println "loop test: a loop's test traps and notes at the loop's line on every pass"
 
+-- objects with static storage (tests/locations/statics.c): f(0) reads a
+-- zero pointer, f(1) writes a const one; f(2)-f(5) give C's values. Then
+-- static initializers that are not constants, or trap, are rejected
+private def runStatics : IO Unit := do
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/statics.c"] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"statics: {repr e}"))
+  for (k, t, line) in [(0, Trap.nullDeref, 34), (1, Trap.constWrite, 37)] do
+    match runProgram vp "f" [.scalar (vi32 k)] 1000 with
+    | .ok (.trapped t' (some l)) =>
+      if t' != t || l.line != line then
+        throw (IO.userError s!"statics: f({k}): expected {repr t} on line {line}, got {repr t'} on {l.line}")
+    | r => throw (IO.userError s!"statics: f({k}): expected {repr t}, got {repr r}")
+  for (k, v) in [(2, 86), (3, 2), (4, 11), (5, 111)] do
+    match runProgram vp "f" [.scalar (vi32 k)] 1000 with
+    | .ok (.done (some (.int _ v'))) =>
+      if v' != v then throw (IO.userError s!"statics: f({k}): expected {v}, got {v'}")
+    | r => throw (IO.userError s!"statics: f({k}): expected {v}, got {repr r}")
+  let path := "/tmp/lean_statics.c"
+  for (src, want) in [
+      ("int h = 1; int g = h; int f(void){ return g; }", "NotConstantInit \"g\""),
+      ("int f(int x){ static int c = x; return c; }", "NotConstantInit \"c_1\""),
+      ("int a[3]; int *p = &a[5]; int f(void){ return p != 0; }",
+        "StaticInitTrap \"p\" (Trap.indexOOB \"a\" 5 3)"),
+      ("int f; int f(void){ return 0; }", "DuplicateStatic \"f\""),
+      ("int x = 2; long x; int f(void){ return x; }", "ConflictingTypes \"x\"")] do
+    IO.FS.writeFile path (src ++ "\n")
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+    let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+    match fullPipeline prog with
+    | .error e =>
+      if ((toString (repr e)).splitOn want).length < 2 then
+        throw (IO.userError s!"statics: {src}: expected {want}, got {repr e}")
+    | .ok _ => throw (IO.userError s!"statics: {src}: accepted, expected {want}")
+  -- a sizeof in an initializer is its value, of a static or of the
+  -- function's own object; declarations agree by type, not spelling; a
+  -- static past the 16 MiB object limit is the memory outcome
+  for (src, want) in [
+      ("int f(void){ static int a[5]; static int n = sizeof a / sizeof a[0]; return n + a[0]; }",
+        RunResult.done (some (vi32 5))),
+      ("int f(void){ int b[4]; static int n = sizeof b; b[0] = 1; return n + b[0]; }",
+        .done (some (vi32 17))),
+      ("typedef int I; extern I x; int x = 2; int f(void){ return x; }", .done (some (vi32 2))),
+      ("int big[30000000]; int f(void){ return big[5]; }", .outOfMemory none)] do
+    let r ← runSrc src []
+    if r != want then throw (IO.userError s!"statics: {src}: expected {repr want}, got {repr r}")
+  IO.println "statics: zero, constant, alive for the run; non-constant and trapping initializers rejected"
+
 -- the refinement proof runs CPrograms.PairOrder: it must be the pipeline's
 -- own output for the corpus program, and start what initConfig starts
 private def runPairOrderLink : IO Unit := do
@@ -3153,7 +3201,7 @@ private def runRenderCheck : IO Unit := do
       IO.println s!"render-check {name} [{compiler}]: ok"
   IO.println "render check: all type fixtures compile ok"
 
--- ── accept/reject oracle (ADR 0002 D2, D8, D9; ADR 0004; ADR 0005; ADR 0007) ─
+-- ── accept/reject oracle (ADR 0002 D2, D8, D9; ADR 0004; ADR 0005; ADR 0007; ADR 0022) ─
 -- each entry's Bool is C's own verdict (true = accept, false = reject);
 -- gcc 13.3 and clang 18.1 agree with every one under
 -- -std=c11 -pedantic-errors -Wall -Wextra -Werror -c
@@ -3282,7 +3330,53 @@ private def oracleCases : List (Bool × String) := [
   (false, "struct p { int x; }; int f(int k){ struct p a; a.x = k; struct p *q = &a; return q.x; }"),
   (false, "struct p { int x; }; int f(int k){ struct p a; a.x = k; return a->x; }"),
   (false, "struct p { int x; }; int f(int k){ const struct p a; struct p b; b.x = k; a = b; return a.x; }"),
-  (false, "struct p { int x; }; int f(int k){ struct p a; a.x = k; if (a) return 1; return 0; }")]
+  (false, "struct p { int x; }; int f(int k){ struct p a; a.x = k; if (a) return 1; return 0; }"),
+  (true,  "int g = 1; int f(void){ return g; }"),
+  (true,  "int g; int *p = &g; int f(void){ return *p; }"),
+  (true,  "int a[3]; int *p = a + 3; int f(void){ return p != 0; }"),
+  (true,  "struct s { int x; int y; } v; int *p = &v.y; int f(void){ return *p; }"),
+  (true,  "int f(void){ static int c; c = c + 1; return c; }"),
+  (true,  "int f(void){ static int c = 2 * 3; return c; }"),
+  (true,  "int g; int g = 1; int f(void){ return g; }"),
+  (true,  "extern int g; int g = 2; int f(void){ return g; }"),
+  (true,  "int f(void){ extern int q; return q; } int q = 3;"),
+  (true,  "static int g = 1; extern int g; int f(void){ return g; }"),
+  (true,  "int f(int x){ register int r = x; return r; }"),
+  (true,  "const int k = 5; int f(void){ return k; }"),
+  (true,  "int m[2][3]; int *p = &m[1][2]; int f(void){ return *p; }"),
+  (true,  "int *p = 0; int f(void){ return p == 0; }"),
+  (true,  "int f(void){ static int a[5]; static int n = sizeof a / sizeof a[0]; return n + a[0]; }"),
+  (true,  "int f(void){ int b[4]; static int n = sizeof b; b[0] = 1; return n + b[0]; }"),
+  (true,  "typedef int I; extern I x; int x = 2; int f(void){ return x; }"),
+  (true,  "typedef int I; int x = 2; int f(void){ extern I x; return x; }"),
+  (true,  "extern int y; int f(int y){ return y; }"),
+  (true,  "int n = 4; int f(int n){ return n * 2; }"),
+  (true,  "extern int x; int f(void){ return (int)sizeof x; }"),
+  (true,  "int f(void){ extern int g; static int *p = &g; return *p; } int g = 3;"),
+  (true,  "enum e { n_1 = 5 }; int f(void){ static int n; n = n + 1; return n + n_1; }"),
+  (true,  "int f(void){ extern long q; return (int)sizeof q; }"),
+  (true,  "long g(void){ return 1; } int n1 = sizeof g(); int f(void){ return n1; }"),
+  (false, "int h = 1; int g = h; int f(void){ return g; }"),
+  (false, "int f(int x){ static int c = x; return c; }"),
+  (false, "int g = 1; int g = 2; int f(void){ return g; }"),
+  (false, "static int g; int g; int f(void){ return g; }"),
+  (false, "int g; static int g; int f(void){ return g; }"),
+  (false, "int f; int f(void){ return 0; }"),
+  (false, "int f(int x){ register int r = x; int *p = &r; return *p; }"),
+  (false, "const int k = 5; int f(void){ k = 1; return k; }"),
+  (false, "int g = 2147483647 + 1; int f(void){ return g; }"),
+  (false, "int f(void){ for (static int i = 0; i < 1; i++) {} return 0; }"),
+  (false, "int g; long *p = &g; int f(void){ return *p != 0; }"),
+  (false, "int q = 3; int f(void){ extern long q; return (int)q; }"),
+  (false, "int g; int *p = 5; int f(void){ return *p; }"),
+  (false, "int g; int *p = &g; int *q = p; int f(void){ return *q; }"),
+  (false, "int f(void){ extern int g; g = 3; return 0; } static int g;"),
+  (false, "int f(register int x){ int *p = &x; return *p; }"),
+  (false, "auto int x = 3; int f(void){ return x; }"),
+  (false, "int f(void){ static auto int c; return c; }"),
+  (false, "int x = 2; long x; int f(void){ return x; }"),
+  (false, "int f(void){ return g; } int g;"),
+  (false, "int g(void){ return 1; } int f(void){ extern int g; return 0; }")]
 
 -- our own verdict: frontend-reject or any pipeline error means reject
 private def pipelineAccepts (src : String) (path : String) : IO Bool := do
@@ -4094,6 +4188,7 @@ def main : IO Unit := do
   runCommaVoid
   runCallOrder
   runLoopTest
+  runStatics
   runPairOrderLink
   runDetectOracle
 
@@ -4130,7 +4225,7 @@ def main : IO Unit := do
   -- ── render check: type fixtures compile under gcc and clang ────────────────
   runRenderCheck
 
-  -- ── accept/reject oracle vs gcc and clang (ADR 0002 D2, D8, D9; ADR 0004; ADR 0005; ADR 0007) ──
+  -- ── accept/reject oracle vs gcc and clang (ADR 0002 D2, D8, D9; ADR 0004; ADR 0005; ADR 0007; ADR 0022) ──
   runOracleTest
 
   -- ── _Bool ++/-- differential: C11 6.3.1.2 write-back vs gcc and clang ──────

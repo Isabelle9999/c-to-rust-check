@@ -187,10 +187,15 @@ private def renderStructDefs (ds : List CStructDef) : String :=
     String.join (d.fields.map (fun (n, t) => "  " ++ renderDecl t n ++ ";\n")) ++ "};\n"))
 
 -- Render a CProgram to compilable C.
--- Enum definitions are emitted first, then structs and unions, then static
+-- Enum definitions are emitted first, then structs and unions, then objects
+-- with static storage, all at file scope, each declared before any is
+-- defined, so an initializer may take any one's address; then static
 -- assertions, then functions in their original order.
 def render (prog : CProgram) : String :=
-  let enumPart := String.join (prog.enums.map renderEnumDef) ++ renderStructDefs prog.structs
+  let enumPart := String.join (prog.enums.map renderEnumDef) ++ renderStructDefs prog.structs ++
+    String.join (prog.statics.map (fun s => "extern " ++ renderDecl s.ty s.name ++ ";\n")) ++
+    String.join (prog.statics.map (fun s =>
+      renderDecl s.ty s.name ++ (s.init.map (" = " ++ renderExpr ·)).getD "" ++ ";\n"))
   let assertPart := String.join (prog.asserts.map (fun (e, _) =>
     "_Static_assert(" ++ renderExpr e ++ ", \"\");\n"))
   let funcPart := String.join (prog.functions.map renderFuncDef)

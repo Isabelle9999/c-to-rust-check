@@ -161,7 +161,7 @@ def step? (c : Config) : Option Next :=
                     | .ok sc =>
                         some (.cont { c with
                           cont  := .seq cf.body .stop
-                          env   := { scalars := sc, detect := c.env.detect }
+                          env   := { scalars := sc, objs := c.statics, detect := c.env.detect }
                           calls := { cont      := .seq rest k
                                      env       := { c.env with scalars := c.env.scalars.insert name .none }
                                      dest      := .some name
@@ -196,7 +196,7 @@ def step? (c : Config) : Option Next :=
                       | .ok sc =>
                           some (.cont { c with
                             cont  := .seq cf.body .stop
-                            env   := { scalars := sc, detect := c.env.detect }
+                            env   := { scalars := sc, objs := c.statics, detect := c.env.detect }
                             calls := { cont      := .seq rest k
                                        env       := c.env
                                        dest      := .some x
@@ -236,7 +236,7 @@ def step? (c : Config) : Option Next :=
                     | .ok sc =>
                         some (.cont { c with
                           cont  := .seq cf.body .stop
-                          env   := { scalars := sc, detect := c.env.detect }
+                          env   := { scalars := sc, objs := c.statics, detect := c.env.detect }
                           calls := { cont      := .seq rest k
                                      env       := c.env
                                      dest      := .none
@@ -391,7 +391,7 @@ inductive Step : Config → Next → Prop
       evalCallArgs c.mem c.env cf.params args = .ok sc →
       Step c (.cont { c with
         cont  := .seq cf.body .stop
-        env   := { scalars := sc, detect := c.env.detect }
+        env   := { scalars := sc, objs := c.statics, detect := c.env.detect }
         calls := { cont      := .seq rest k
                    env       := { c.env with scalars := c.env.scalars.insert name .none }
                    dest      := .some name
@@ -438,7 +438,7 @@ inductive Step : Config → Next → Prop
       evalCallArgs c.mem c.env cf.params args = .ok sc →
       Step c (.cont { c with
         cont  := .seq cf.body .stop
-        env   := { scalars := sc, detect := c.env.detect }
+        env   := { scalars := sc, objs := c.statics, detect := c.env.detect }
         calls := { cont      := .seq rest k
                    env       := c.env
                    dest      := .some x
@@ -485,7 +485,7 @@ inductive Step : Config → Next → Prop
       evalCallArgs c.mem c.env cf.params args = .ok sc →
       Step c (.cont { c with
         cont  := .seq cf.body .stop
-        env   := { scalars := sc, detect := c.env.detect }
+        env   := { scalars := sc, objs := c.statics, detect := c.env.detect }
         calls := { cont      := .seq rest k
                    env       := c.env
                    dest      := .none
