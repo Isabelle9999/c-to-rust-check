@@ -552,3 +552,13 @@ def test_static_rejects(tmp_path: Any, src: str, error: str) -> None:
     )
     assert result.returncode == 2
     assert result.stderr.strip().endswith(f"RejectUnsupported({error})")
+
+
+def test_self_in_own_initializer(tmp_path: Any) -> None:
+    """A file-scope object is in scope in its own initializer (6.2.1p7)."""
+    path = tmp_path / "t.c"
+    path.write_text("int *p = (int *)&p;\nint f(void) { return p != 0; }\n")
+    result = subprocess.run(
+        ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr

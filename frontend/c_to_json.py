@@ -391,6 +391,9 @@ class Exporter:
             and prev["internal"]
         ):
             self._reject(coord, f"RejectUnsupported(linkage of {node.name} changes)")
+        if prev is None:
+            # in scope from its declarator on, its initializer too (6.2.1p7)
+            self._file[node.name] = {"name": self._gname[node.name]}
         entry = self._entry(self._gname[node.name], node)
         if prev is None:
             entry["internal"] = st == "static"
