@@ -39,12 +39,28 @@ private def renderDesig (ds : List (Sum Nat String)) : String :=
   if ds.isEmpty then "" else
   String.join (ds.map fun d => match d with | .inl i => s!"[{i}]" | .inr f => "." ++ f) ++ " = "
 
+-- bytes as a C string literal: printable characters as they are, but for
+-- the quote, the backslash and the question mark (no trigraph forms); the
+-- rest in three octal digits, so no escape runs into what follows
+private def cString (bs : List Nat) : String :=
+  "\"" ++ String.join (bs.map fun b =>
+    if b == 34 || b == 92 || b == 63 then "\\" ++ String.singleton (Char.ofNat b)
+    else if 32 ≤ b && b < 127 then String.singleton (Char.ofNat b)
+    else "\\" ++ String.ofList ((Nat.toDigits 8 (b + 512)).drop 1)) ++ "\""
+
+section
+-- the string literals' objects and their bytes (CProgram.lits)
+variable (lits : Std.HashMap String (List Nat))
+
 private def renderExpr : CExpr → String
   -- radix and suffix kept, so the literal keeps its type (6.4.4.1p5)
   | .intlit i .hex s => "0x" ++ String.ofList (Nat.toDigits 16 i.toNat) ++ s
   | .intlit i .oct s => "0" ++ String.ofList (Nat.toDigits 8 i.toNat) ++ s
   | .intlit i _ s    => toString i ++ s
-  | .var n           => n
+  -- a string literal's object as the literal
+  | .var n           => match lits.get? n with
+    | some bs => cString bs
+    | none    => n
   | .binop op l r    => "(" ++ renderExpr l ++ " " ++ op ++ " " ++ renderExpr r ++ ")"
   | .unop op e       => "(" ++ op ++ renderExpr e ++ ")"
   | .incdec op pos t =>
@@ -92,10 +108,10 @@ decreasing_by
 -- Render for-init or for-step without trailing semicolon.
 -- unsupported for-header statements must fail compilation rather than vanish
 private def renderForPart : CStmt → String
-  | .decl n ty (.some e) | .obj n ty (.some e) => renderDecl ty n ++ " = " ++ renderExpr e
+  | .decl n ty (.some e) | .obj n ty (.some e) => renderDecl ty n ++ " = " ++ renderExpr lits e
   | .decl n ty .none | .obj n ty .none => renderDecl ty n
-  | .assign op l r       => renderExpr l ++ " " ++ op ++ " " ++ renderExpr r
-  | .exprstmt e          => renderExpr e
+  | .assign op l r       => renderExpr lits l ++ " " ++ op ++ " " ++ renderExpr lits r
+  | .exprstmt e          => renderExpr lits e
   | .ite _ _ _           => "#error unsupported for-header statement"
   | .whl _ _             => "#error unsupported for-header statement"
   | .dowhile _ _         => "#error unsupported for-header statement"
@@ -110,52 +126,52 @@ mutual
 
 private def renderStmt : String → CStmt → String
   | ind, .decl n ty (.some e) | ind, .obj n ty (.some e) =>
-      ind ++ renderDecl ty n ++ " = " ++ renderExpr e ++ ";\n"
+      ind ++ renderDecl ty n ++ " = " ++ renderExpr lits e ++ ";\n"
   | ind, .decl n ty .none | ind, .obj n ty .none =>
       ind ++ renderDecl ty n ++ ";\n"
   | ind, .assign op l r =>
-      ind ++ renderExpr l ++ " " ++ op ++ " " ++ renderExpr r ++ ";\n"
+      ind ++ renderExpr lits l ++ " " ++ op ++ " " ++ renderExpr lits r ++ ";\n"
   | ind, .ite c thn .none =>
       let ind1 := ind ++ "    "
-      ind ++ "if (" ++ renderExpr c ++ ") {\n" ++
+      ind ++ "if (" ++ renderExpr lits c ++ ") {\n" ++
       renderStmts ind1 thn ++
       ind ++ "}\n"
   | ind, .ite c thn (.some els) =>
       let ind1 := ind ++ "    "
-      ind ++ "if (" ++ renderExpr c ++ ") {\n" ++
+      ind ++ "if (" ++ renderExpr lits c ++ ") {\n" ++
       renderStmts ind1 thn ++
       ind ++ "} else {\n" ++
       renderStmts ind1 els ++
       ind ++ "}\n"
   | ind, .whl c body =>
       let ind1 := ind ++ "    "
-      ind ++ "while (" ++ renderExpr c ++ ") {\n" ++
+      ind ++ "while (" ++ renderExpr lits c ++ ") {\n" ++
       renderStmts ind1 body ++
       ind ++ "}\n"
   | ind, .dowhile c body =>
       let ind1 := ind ++ "    "
       ind ++ "do {\n" ++
       renderStmts ind1 body ++
-      ind ++ "} while (" ++ renderExpr c ++ ");\n"
+      ind ++ "} while (" ++ renderExpr lits c ++ ");\n"
   | ind, .for_ ini cond step body =>
       let ind1    := ind ++ "    "
-      let iniStr  : String := match ini  with | .none => "" | .some s => renderForPart s
-      let condStr : String := match cond with | .none => "" | .some e => renderExpr e
-      let stepStr : String := match step with | .none => "" | .some s => renderForPart s
+      let iniStr  : String := match ini  with | .none => "" | .some s => renderForPart lits s
+      let condStr : String := match cond with | .none => "" | .some e => renderExpr lits e
+      let stepStr : String := match step with | .none => "" | .some s => renderForPart lits s
       ind ++ "for (" ++ iniStr ++ "; " ++ condStr ++ "; " ++ stepStr ++ ") {\n" ++
       renderStmts ind1 body ++
       ind ++ "}\n"
   | ind, .switch scrut cases =>
       let ind1 := ind ++ "    "
-      ind ++ "switch (" ++ renderExpr scrut ++ ") {\n" ++
+      ind ++ "switch (" ++ renderExpr lits scrut ++ ") {\n" ++
       renderCases ind1 cases ++
       ind ++ "}\n"
   | ind, .brk           => ind ++ "break;\n"
-  | ind, .ret (.some e) => ind ++ "return " ++ renderExpr e ++ ";\n"
+  | ind, .ret (.some e) => ind ++ "return " ++ renderExpr lits e ++ ";\n"
   | ind, .ret .none     => ind ++ "return;\n"
   -- a check changes nothing, so the C has none
   | _, .exprstmt (.unseq _ _) => ""
-  | ind, .exprstmt e    => ind ++ renderExpr e ++ ";\n"
+  | ind, .exprstmt e    => ind ++ renderExpr lits e ++ ";\n"
   | ind, .block body    => ind ++ "{\n" ++ renderStmts (ind ++ "    ") body ++ ind ++ "}\n"
   | ind, .codeLoc _ s   => renderStmt ind s
 termination_by _ s => sizeOf s
@@ -173,7 +189,7 @@ termination_by _ ss => sizeOf ss
 private def renderCase : String → CCase → String
   | ind, .mk (.explicit vals) body =>
       let ind1   := ind ++ "    "
-      let labels := vals.foldl (fun acc v => acc ++ ind ++ "case " ++ renderExpr v ++ ":\n") ""
+      let labels := vals.foldl (fun acc v => acc ++ ind ++ "case " ++ renderExpr lits v ++ ":\n") ""
       ind ++ "/* fall through */\n" ++ labels ++ renderStmts ind1 body
   | ind, .mk .dflt body =>
       let ind1 := ind ++ "    "
@@ -189,7 +205,9 @@ end
 
 private def renderFuncDef (f : CFunc) : String :=
   renderDecl f.ret (f.name ++ "(" ++ commas (f.params.map (fun p => renderDecl p.ty p.name)) ++ ")") ++ " {\n" ++
-  renderStmts "    " f.body ++ "}\n"
+  renderStmts lits "    " f.body ++ "}\n"
+
+end
 
 private def renderEnumDef (e : CEnumDef) : String :=
   let n    := e.members.length
@@ -210,32 +228,15 @@ private def renderStructDefs (ds : List CStructDef) : String :=
 -- with static storage, all at file scope, each declared before any is
 -- defined, so an initializer may take any one's address; then static
 -- assertions, then functions in their original order.
--- bytes as a C string literal: printable characters as they are, but for
--- the quote, the backslash and the question mark (no trigraph forms); the
--- rest in three octal digits, so no escape runs into what follows
-private def cString (bs : List Nat) : String :=
-  "\"" ++ String.join (bs.map fun b =>
-    if b == 34 || b == 92 || b == 63 then "\\" ++ String.singleton (Char.ofNat b)
-    else if 32 ≤ b && b < 127 then String.singleton (Char.ofNat b)
-    else "\\" ++ String.ofList ((Nat.toDigits 8 (b + 512)).drop 1)) ++ "\""
-
 def render (prog : CProgram) : String :=
-  -- a string literal's object renders as the literal: its name read as its
-  -- text, and no declaration of its own
+  -- a string literal's object has no declaration of its own
   let lits := prog.lits
-  let sub (e : CExpr) : Id CExpr := match e with
-    | .var n => match lits.get? n with
-      | some bs => .var (cString bs)
-      | none => e
-    | _ => e
-  let p : CProgram := { prog with
-    functions := prog.functions.map fun (f : CFunc) => { f with body := f.body.map (mapS sub) }
-    statics := prog.statics.filter (·.lit.isNone) |>.map fun (s : CStatic) => { s with init := s.init.map (mapE sub) } }
-  let enumPart := String.join (p.enums.map renderEnumDef) ++ renderStructDefs p.structs ++
-    String.join (p.statics.map (fun s => "extern " ++ renderDecl s.ty s.name ++ ";\n")) ++
-    String.join (p.statics.map (fun s =>
-      renderDecl s.ty s.name ++ (s.init.map (" = " ++ renderExpr ·)).getD "" ++ ";\n"))
-  let assertPart := String.join (p.asserts.map (fun (e, _) =>
-    "_Static_assert(" ++ renderExpr e ++ ", \"\");\n"))
-  let funcPart := String.join (p.functions.map renderFuncDef)
+  let statics := prog.statics.filter (·.lit.isNone)
+  let enumPart := String.join (prog.enums.map renderEnumDef) ++ renderStructDefs prog.structs ++
+    String.join (statics.map (fun s => "extern " ++ renderDecl s.ty s.name ++ ";\n")) ++
+    String.join (statics.map (fun s =>
+      renderDecl s.ty s.name ++ (s.init.map (" = " ++ renderExpr lits ·)).getD "" ++ ";\n"))
+  let assertPart := String.join (prog.asserts.map (fun (e, _) =>
+    "_Static_assert(" ++ renderExpr lits e ++ ", \"\");\n"))
+  let funcPart := String.join (prog.functions.map (renderFuncDef lits))
   enumPart ++ assertPart ++ funcPart

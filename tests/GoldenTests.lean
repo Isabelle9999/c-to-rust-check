@@ -2307,8 +2307,8 @@ private def runStatics : IO Unit := do
 -- string literals (tests/locations/strings.c): f(0) writes to one, its own
 -- trap on its line; f(1)-f(4) give gcc's and clang's values (escapes and
 -- joined pieces, character arrays from literals, in lists and structs,
--- literals as pointers and arrays). Then literals C rejects, each for its
--- reason
+-- literals as pointers and arrays). Then a render gcc compiles, literals
+-- in assertions too, and literals C rejects, each for its reason
 private def runStrings : IO Unit := do
   let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/strings.c"] }
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
@@ -2328,6 +2328,19 @@ private def runStrings : IO Unit := do
   if r != .done (some (vi32 110)) then
     throw (IO.userError s!"strings: a literal beside __lit0 and __lit1: expected 110, got {repr r}")
   let path := "/tmp/lean_strings.c"
+  -- a literal renders as itself, in an assertion too, as C gcc compiles,
+  -- read and elaborated as elabcheck renders them (a sizeof e in an
+  -- assertion is not yet a constant, so the checks would stop it)
+  let src := "_Static_assert(sizeof \"abcd\" == 5, \"\"); static const char *g = \"a\\\"?\\n\";\n" ++
+    "int f(void){ _Static_assert(sizeof \"xy\" == 3, \"\"); return g[1] + \"q\"[0]; }"
+  IO.FS.writeFile path (src ++ "\n")
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  for p in [prog, elabProg prog] do
+    IO.FS.writeFile "/tmp/lean_strings_render.c" (render p)
+    let cc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra", "-Werror", "-c",
+      "/tmp/lean_strings_render.c", "-o", "/tmp/lean_strings_render.o"] }
+    if cc.exitCode != 0 then throw (IO.userError s!"strings: rendered literals do not compile: {cc.stderr}")
   let verdict (src : String) : IO String := do
     IO.FS.writeFile path (src ++ "\n")
     let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
