@@ -421,6 +421,7 @@ not portable; the Lean column states what this semantics does.
 | Dereference of a null pointer | Undefined behavior | `.trapped .nullDeref` |
 | Dereference of a pointer to an object whose lifetime ended | Undefined behavior | `.trapped .deadDeref` |
 | Store to a `const` object through a pointer that casts `const` away | Undefined behavior | `.trapped .constWrite`; except an object declared directly in a `switch` case's statements, which the switch lowering hoists without `const`: the store happens |
+| Store to a string literal (6.4.5p7) | Undefined behavior | `.trapped .literalWrite` (§5.10) |
 | Read of a never-written struct or union whose address is never taken, copied whole (6.3.2.1p2) | Undefined behavior | Copied, bytes and all; no trap: every struct and union is a memory object, and a struct value is never a trap representation (6.2.6.1p6); a member read from the copy is still an indeterminate value (§5.3) |
 | Expression evaluation order | Unspecified | Fixed left-to-right (elaborator makes all side-effecting subexpressions explicit before evaluation) |
 | Right-shift of negative signed integer | Implementation-defined | Arithmetic (sign-extending) shift on every signed type, since `x86_64.arithRShift = true` |
@@ -956,12 +957,11 @@ by a list in braces (C11 6.7.9), local or static.
   that is not an integer constant expression or is negative, an open array
   past the size limit, and a `sizeof` of an open array inside its own list
   (its type is still incomplete, 6.5.3.4p1) are rejected when the program
-  is read.  A
-  declaration with a length and a definition with a list may name one
-  object: an array of unknown size is compatible with any length
-  (6.7.6.2p6).  Each item is checked
-  against its subobject's type as any initialization is (`NotAssignable`,
-  §5.2), and a static's items must be constants (§5.8).
+  is read.  A declaration with a length and a definition with a list may
+  name one object: an array of unknown size is compatible with any length
+  (6.7.6.2p6).  Each item is checked against its subobject's type as any
+  initialization is (`NotAssignable`, §5.2), and a static's items must be
+  constants (§5.8).
 - **Core.**  The elaborator lowers a list to `CExpr.agg ty items`: each
   item's designators, offset, type and expression, made pure first, left to
   right.  `evalExpr` gives it as a value: zero bytes, then each item's
@@ -1005,8 +1005,8 @@ undefined behavior (p7, J.2 entry 33).
   `char[n + 1]` under a name no other name in the program has (`__lit0`,
   ...), flagged `lit`, and puts a reference to it where the literal was.
   Identical literals share one object, which C allows: whether they are
-  distinct is unspecified (p7).  So a literal is read, indexed, decays and is measured
-  by `sizeof` like any static array.
+  distinct is unspecified (p7).  So a literal is read, indexed, decays and
+  is measured by `sizeof` like any static array.
 - **Read-only.**  `initStatics` writes a literal's bytes, then marks its
   block read-only as a literal: a store into it traps `literalWrite`, at the
   store's location.  A `const` object's block traps `constWrite`, J.2 entry
@@ -1167,9 +1167,9 @@ assumption about the semantics.
 The front end (`frontend/c_to_json.py`) emits a `"loc"` field on every
 statement node and every function definition it serializes to JSON, since
 schema version 2; a block comment becomes blanks that keep every line and
-column.  The current schema version is **6** (field
-`schema_version: 6` in the top-level object); the Lean importer accepts only
-6 and rejects anything else with an error naming the found and expected
+column.  The current schema version is **11** (field
+`schema_version: 11` in the top-level object); the Lean importer accepts only
+11 and rejects anything else with an error naming the found and expected
 versions.  Schema v6 gives an array type its length, `{"array": T, "len":
 E}` (§3).  Schema v5 carries case labels, enumerator values and
 `_Static_assert` conditions as expressions, each an integer constant
@@ -1180,8 +1180,8 @@ at its use site like any other typedef'd type (§5).  Schema v3 is the one
 carrying the full integer type set described in §5: the twelve canonical
 type strings, `const`/array-element type shapes, integer-literal
 `radix`/`suffix` metadata, `cast` expression nodes, and typedef-reference
-annotations — see `VERSIONS.md` for the exact v5→v6, v4→v5, v3→v4,
-v2→v3, and v1→v2 changelogs.
+annotations — see `VERSIONS.md` for every version's changelog, v1→v2
+through v10→v11.
 
 ### Loc structure
 

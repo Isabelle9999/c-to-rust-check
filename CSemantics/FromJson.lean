@@ -57,15 +57,15 @@ private def enumsDefined (enums : List CEnumDef) : CType → Bool
   | .scalar _ _     => true
   | .struct _ s _ _ => s > 0
 
+-- a string literal before it has an object: a name no C identifier has
+private def litMark (bs : List Nat) : String := "\"" ++ ",".intercalate (bs.map toString)
+
 -- CType: string (non-const scalar), {"ptr": CType, "const"?: bool},
 -- {"array": CType, "len": expr}, {"enum": string, "const"?: bool}, or
 -- {"struct": string, "const"?: bool}, or {"type": string, "const"?: bool};
 -- an array's length is an integer constant expression over the program's
 -- enumerators, above 0 (C11 6.7.6.2p1); a struct or union is ss's type of
 -- that tag (size 0 while its definition is still being read)
--- a string literal before it has an object: a name no C identifier has
-private def litMark (bs : List Nat) : String := "\"" ++ ",".intercalate (bs.map toString)
-
 mutual
 private partial def parseCType? (enums : List CEnumDef) (ss : List CType) (j : Json) : Except String CType := do
   match j with

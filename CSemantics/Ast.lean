@@ -230,7 +230,6 @@ partial def mapS {m : Type → Type} [Monad m] (f : CExpr → m CExpr) (s : CStm
   | .codeLoc l x    => return .codeLoc l (← g x)
   | .brk            => return .brk
 
-
 -- strip outermost codeLoc wrapper; identity on non-codeLoc statements
 def unLoc : CStmt → CStmt
   | .codeLoc _ s => s

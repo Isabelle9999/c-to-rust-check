@@ -2629,7 +2629,7 @@ where
 -- schema_version gate: v10 and missing-version docs must be rejected with a
 -- clear error naming found and expected versions, before any field is read
 private def runSchemaVersionTest : IO Unit := do
-  -- schema_version 8: error must name both versions, not mention "radix"
+  -- schema_version 10: error must name both versions, not mention "radix"
   let sv10doc := "{\"schema_version\": 10, \"file\": \"t.c\", \"functions\": []}"
   let j ← ofExcept (Lean.Json.parse sv10doc)
   match (Lean.fromJson? j : Except String CProgram) with
@@ -3350,7 +3350,7 @@ private def runRenderCheck : IO Unit := do
 
 -- ── accept/reject oracle (ADR 0002 D2, D8, D9; ADR 0004; ADR 0005; ADR 0007; ADR 0022; ADR 0023; ADR 0024) ─
 -- each entry's Bool is C's own verdict (true = accept, false = reject);
--- gcc 13.3 and clang 18.1 agree with every one under
+-- the pinned gcc and clang (VERSIONS.md) agree with every one under
 -- -std=c11 -pedantic-errors -Wall -Wextra -Werror -c
 private def oracleCases : List (Bool × String) := [
   (true,  "int f(void){ int x = 1; int *p = &x; return *p; }"),
