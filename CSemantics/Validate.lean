@@ -605,9 +605,9 @@ private def constInit (ctx : TyCtx) (sn : List String) (enums : List CEnumDef) (
     | .error _ => true
   | some (.agg _ items), _ => items.all fun (_, _, lty, e) => constOf ctx sn enums lty e
   -- an array takes only a list or a string literal: the type checker says why
-  | some _, _ => match s.ty with
+  | some e, _ => match s.ty with
     | .array _ _ => true
-    | _ => constOf ctx sn enums s.ty (s.init.getD (.intlit 0 .dec ""))
+    | _ => constOf ctx sn enums s.ty e
 
 -- validate: resolution and well-formedness check; surface constructs allowed
 def validate (prog : CProgram) : Except (Located ValidationError) ValidatedProgram := do
