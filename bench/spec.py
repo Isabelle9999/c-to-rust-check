@@ -318,4 +318,11 @@ PROGRAMS = [
             {"kind": "scalar", "lo": -100, "hi": 100},
         ],
     ),
+    (
+        "init_tables",
+        [
+            {"kind": "scalar", "lo": -2147483648, "hi": 2147483647},
+            {"kind": "scalar", "lo": -2147483648, "hi": 2147483647},
+        ],
+    ),
 ]

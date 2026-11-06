@@ -237,6 +237,7 @@ class Exporter:
         self._sizeof = 0  # depth of sizeof operands, not evaluated
         self._func_name = ""  # the function being read
         self._register: set[str] = set()  # register objects, this function
+        self._lines: list[str] = []  # the source, for designators
 
     def _loc_dict(self, coord: object) -> dict:  # type: ignore[type-arg]
         """Return a loc dict from a pycparser Coord, or empty dict if absent."""
@@ -357,7 +358,7 @@ class Exporter:
     def _entry(self, name: str, node: c_ast.Decl) -> dict:  # type: ignore[type-arg]
         """A static object's entry: name, type, initializer, location, and
         the types of its other declarations."""
-        entry: dict = {"name": name, "type": self._local_type(node.type), "redecls": []}  # type: ignore[type-arg]
+        entry: dict = {"name": name, "type": self._obj_type(node), "redecls": []}  # type: ignore[type-arg]
         if node.init is not None:
             entry["init"] = self._expr(node.init)
         loc = self._loc_dict(getattr(node, "coord", None))
@@ -391,6 +392,9 @@ class Exporter:
             and prev["internal"]
         ):
             self._reject(coord, f"RejectUnsupported(linkage of {node.name} changes)")
+        if prev is None:
+            # in scope from its declarator on, its initializer too (6.2.1p7)
+            self._file[node.name] = {"name": self._gname[node.name]}
         entry = self._entry(self._gname[node.name], node)
         if prev is None:
             entry["internal"] = st == "static"
@@ -466,6 +470,7 @@ class Exporter:
             if line.lstrip().startswith("#"):
                 raise Reject(f"{path}:{i}: RejectPreprocessor")
         stripped = _strip_comments(src)
+        self._lines = stripped.split("\n")
         parser = CParser()
         try:
             tree = parser.parse(stripped, filename=path)
@@ -587,7 +592,7 @@ class Exporter:
         result: dict = {
             "file": os.path.basename(path),
             "functions": funcs,
-            "schema_version": 9,
+            "schema_version": 10,
         }
         if self._statics:
             result["statics"] = [
@@ -776,6 +781,18 @@ class Exporter:
         self._reject(coord, f"RejectUnsupported({type(node).__name__})")
         raise Reject("unreachable")
 
+    def _obj_type(self, node: c_ast.Decl) -> object:
+        """A declared object's type; an array of unknown size with an
+        initializer list is open, its length the list's (C11 6.7.9p22)."""
+        t = node.type
+        if (
+            isinstance(t, c_ast.ArrayDecl)
+            and t.dim is None
+            and isinstance(node.init, c_ast.InitList)
+        ):
+            return {"array": self._local_type(t.type), "open": True}
+        return self._local_type(t)
+
     def _check_dim(self, dim: object, coord: object) -> None:
         """An array length naming anything but an enumeration constant makes
         a variable length array, which is not supported."""
@@ -952,7 +969,7 @@ class Exporter:
         if st in ("static", "extern"):
             # a for declaration (6.8.5p3), or not an object in a block
             self._reject(coord, f"RejectUnsupported({st} declaration here)")
-        ty = self._local_type(node.type)
+        ty = self._obj_type(node)
         name = self._declare(node.name)
         if st == "register":
             # 6.3.2.1p3: a register array has no address to decay to
@@ -1243,10 +1260,43 @@ class Exporter:
                 "type": ty_final,
             }
 
+        if isinstance(node, c_ast.InitList):
+            items = []
+            for x in node.exprs:
+                item: dict = {}  # type: ignore[type-arg]
+                if isinstance(x, c_ast.NamedInitializer):
+                    item["desig"] = [
+                        {"field": d.name}
+                        if self._is_field(d)
+                        else {"index": self._expr(d)}
+                        for d in x.name
+                    ]
+                    x = x.expr
+                item["init"] = self._expr(x)
+                items.append(item)
+            return {"items": items, "kind": "initlist"}
+
         self._reject(
             getattr(node, "coord", None), f"RejectUnsupported({type(node).__name__})"
         )
         raise Reject("unreachable")
+
+    def _is_field(self, d: object) -> bool:
+        """A designator .f, not [e]: pycparser gives an ID for both, so the
+        source before it tells."""
+        coord = getattr(d, "coord", None)
+        if not isinstance(d, c_ast.ID) or coord is None:
+            return False
+        line, col = coord.line - 1, coord.column - 2
+        while line >= 0:
+            text = self._lines[line]
+            while col >= 0 and text[col].isspace():
+                col -= 1
+            if col >= 0:
+                return text[col] == "."
+            line -= 1
+            col = len(self._lines[line]) - 1 if line >= 0 else -1
+        return False
 
     def _unary_expr(self, node: c_ast.UnaryOp) -> dict:  # type: ignore[type-arg]
         op = node.op

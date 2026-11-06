@@ -95,6 +95,9 @@ inductive TypeError where
   -- C11 6.5.2.3p1, p2: . on a struct or union without that member, or on
   -- something else; -> likewise through a pointer
   | NoMember        (ty : CType) (field : String)
+  -- C11 6.7.9p1-p7: an initializer list that does not fit its object, or
+  -- one where only an expression can stand
+  | BadInitializer  (msg : String)
   deriving Repr
 
 -- Usual arithmetic conversions (C11 6.3.1.8): promote both, then the common
@@ -257,8 +260,9 @@ def decay : CType → CType
 -- with another enum; anything else must be equal.
 def compatible (enumTypes : List CEnumDef) : CType → CType → Bool
   | .ptr p1 c1, .ptr p2 c2 => c1 == c2 && compatible enumTypes p1 p2
-  -- 6.7.6.2p6: compatible elements, one length
-  | .array e1 n1, .array e2 n2 => n1 == n2 && compatible enumTypes e1 e2
+  -- 6.7.6.2p6: compatible elements, one length unless one is unknown (an
+  -- open array, 0)
+  | .array e1 n1, .array e2 n2 => (n1 == n2 || n1 == 0 || n2 == 0) && compatible enumTypes e1 e2
   | .enum n c, .scalar it d | .scalar it d, .enum n c =>
     c == d && (resolveIntType enumTypes (.enum n c)).toOption == some it
   | a, b => a == b
@@ -581,6 +585,8 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
   | .field _ _ _ ty => .ok (.ptr ty false)
   | .unseq _ _ => .ok (.scalar ⟨true, .int_⟩ false)
   | .quiet e => typeOf ctx enumConsts enumTypes e
+  | .initList _ => .error (.BadInitializer "an initializer list is not an expression")
+  | .agg ty _ => .ok ty
 termination_by e => sizeOf e
 decreasing_by
   all_goals first
@@ -605,4 +611,216 @@ def foldSizeof (ctx : TyCtx) (enumConsts : List String) (enums : List CEnumDef) 
   | .addrOf e      => .addrOf (foldSizeof ctx enumConsts enums e)
   | .deref e       => .deref (foldSizeof ctx enumConsts enums e)
   | .member e f a  => .member (foldSizeof ctx enumConsts enums e) f a
+  | .initList its  => .initList (its.attach.map fun ⟨(d, e), _⟩ => (d, foldSizeof ctx enumConsts enums e))
   | e              => e
+termination_by e => sizeOf e
+decreasing_by
+  all_goals first
+    | decreasing_tactic
+    | (have := List.sizeOf_lt_of_mem ‹_ ∈ _›; simp only [Prod.mk.sizeOf_spec] at *; simp_wf; omega)
+
+-- C11 6.7.9p17-20: the subobjects an initializer list sets, in order, each
+-- with its path from the object, type, byte offset and expression; an
+-- expression meets the first scalar left, or a whole struct or union of
+-- its own type (p13), and a list without braces for an aggregate takes as
+-- many items as the aggregate needs (p20); a designator starts again from
+-- the list's own object (p17); the subobjects not set are zero (p21)
+abbrev Leaf := List (Sum Nat String) × CType × Nat × CExpr
+
+-- an object type's subobjects: count (none: the length of an array that
+-- the initializer gives), and the one at a position: designator, type,
+-- offset
+private def subCount (structs : List CStructDef) (open_ : Bool) : CType → Option Nat
+  | .array _ n => if open_ then none else some n
+  | .struct tag _ _ _ => some ((structs.find? (·.name == tag)).map (·.fields.length) |>.getD 0)
+  | _ => some 0
+
+private def subAt (structs : List CStructDef) (ty : CType) (i : Nat) :
+    Option (Sum Nat String × CType × Nat) :=
+  match ty with
+  | .array e _ => some (.inl i, e, i * typeSize e)
+  | .struct tag _ _ _ => (structs.find? (·.name == tag)).bind fun d =>
+      ((layoutOf d).1[i]?).map fun (f, t, o) => (.inr f, t, o)
+  | _ => none
+
+private def isUnionTy (structs : List CStructDef) : CType → Bool
+  | .struct tag _ _ _ => (structs.find? (·.name == tag)).any (·.isUnion)
+  | _ => false
+
+private def isAgg : CType → Bool
+  | .array _ _ | .struct _ _ _ _ => true
+  | _ => false
+
+-- the walk; fuel bounds it (each call takes one), open_ marks the
+-- outermost array, whose length the items give (p22)
+structure InitWalk where
+  structs : List CStructDef
+  -- an expression's struct or union type, for p13
+  tyOf    : CExpr → Option CType
+
+private def sameStruct : CType → CType → Bool
+  | .struct a _ _ _, .struct b _ _ _ => a == b
+  | _, _ => false
+
+-- the walk's state: its leaves, newest first; for an open array, the
+-- length so far; one past the last byte any leaf sets
+private structure St where
+  ls : List Leaf
+  mx : Nat
+  hi : Nat
+
+-- a leaf added
+private def St.add (st : St) (l : Leaf) : St :=
+  let (_, t, o, _) := l
+  { st with ls := l :: st.ls, hi := max st.hi (o + typeSize t) }
+
+-- a leaf zeroing a subobject: .agg with no items
+private def clearOf (path : List (Sum Nat String)) (ty : CType) (off : Nat) : Leaf :=
+  (path, ty, off, .agg ty [])
+
+-- the last leaf so far that sets a byte of [off, off + size); none at once
+-- past every leaf, as when items go forward
+private def lastIn (st : St) (off size : Nat) : Option Leaf :=
+  if st.hi ≤ off then none
+  else st.ls.find? fun (_, t, o, _) => o < off + size && off < o + typeSize t
+
+-- a list in braces initializes its whole subobject, what earlier items set
+-- in it included (DR 253): a zeroing leaf first, unless it is still zero
+private def braceClear (ty : CType) (path : List (Sum Nat String)) (off : Nat) (st : St) : St :=
+  match lastIn st off (typeSize ty) with
+  | none => st
+  | some (_, t, o, .agg _ []) => if o ≤ off && off + typeSize ty ≤ o + typeSize t then st
+                                 else st.add (clearOf path ty off)
+  | some _ => st.add (clearOf path ty off)
+
+-- a union holds one member: choosing another than the one an earlier item
+-- set starts it again; a designator into a member keeps the rest of what
+-- set the union whole (DR 413)
+private def unionClear (w : InitWalk) (ty : CType) (path : List (Sum Nat String)) (off : Nat)
+    (d : Sum Nat String) (st : St) : St :=
+  if !isUnionTy w.structs ty then st else
+  match lastIn st off (typeSize ty) with
+  | some (p, _, _, _) =>
+    if p.length > path.length && p.take path.length == path && p[path.length]? != some d then
+      st.add (clearOf path ty off)
+    else st
+  | none => st
+
+mutual
+-- the subobjects of ty from position pos on, from items, until ty is full
+-- or the items end; implicit (a list without braces) stops at a
+-- designator, which belongs to the list with braces around it
+private def fill (w : InitWalk) (fuel : Nat) (open_ : Bool) (ty : CType)
+    (path : List (Sum Nat String)) (off pos : Nat) (implicit : Bool)
+    (items : List (List (Sum Nat String) × CExpr)) (st : St) :
+    Except String (St × List (List (Sum Nat String) × CExpr)) :=
+  match fuel with
+  | 0 => .error "initializer too deep"
+  | fuel + 1 =>
+  match items with
+  | [] => .ok (st, [])
+  | (ds, e) :: rest =>
+    if !ds.isEmpty then
+      if implicit then .ok (st, items)
+      else do
+        let (st, rest', p) ← designate w fuel open_ ty path off ds e rest st
+        fill w fuel open_ ty path off p false rest' st
+    else
+      let full : Bool := match subCount w.structs open_ ty with
+        | some n => pos ≥ n
+        | none   => false
+      if full then
+        if implicit then .ok (st, items)
+        -- C11 6.7.9p2
+        else .error "too many initializers"
+      else match subAt w.structs ty pos with
+        | none => .error "too many initializers"
+        | some (d, sty, soff) => do
+          let st := { st with mx := if open_ then max st.mx (pos + 1) else st.mx }
+          let st := unionClear w ty path off d st
+          let (st, rest') ← one w fuel sty (path ++ [d]) (off + soff) e rest st
+          let next := if isUnionTy w.structs ty then (subCount w.structs open_ ty).getD 0 else pos + 1
+          fill w fuel open_ ty path off next implicit rest' st
+
+-- one subobject of type ty from expression or list e, without designators
+private def one (w : InitWalk) (fuel : Nat) (ty : CType) (path : List (Sum Nat String)) (off : Nat)
+    (e : CExpr) (rest : List (List (Sum Nat String) × CExpr)) (st : St) :
+    Except String (St × List (List (Sum Nat String) × CExpr)) :=
+  match fuel with
+  | 0 => .error "initializer too deep"
+  | fuel + 1 =>
+  match e with
+  | .initList [] => .error "empty initializer"
+  | .initList its =>
+    if isAgg ty then do
+      let (st, _) ← fill w fuel false ty path off 0 false its (braceClear ty path off st)
+      .ok (st, rest)
+    -- p11: a scalar's initializer, in braces at most once
+    else match its with
+      | [([], x)] => match x with
+        | .initList _ => .error "too many braces around a scalar initializer"
+        | _ => .ok (st.add (path, ty, off, x), rest)
+      -- p6, p7: a designator names an element or a member
+      | (_ :: _, _) :: _ => .error "designator in a scalar's initializer"
+      | _ => .error "too many initializers"
+  | x =>
+    if !isAgg ty || (w.tyOf x).any (sameStruct ty) then
+      .ok (st.add (path, ty, off, x), rest)
+    else
+      fill w fuel false ty path off 0 true (([], x) :: rest) st
+
+-- a designated item: the subobject the designators name, then, inside the
+-- first one, the items after it in order; the position after the first
+private def designate (w : InitWalk) (fuel : Nat) (open_ : Bool) (ty : CType)
+    (path : List (Sum Nat String)) (off : Nat) (ds : List (Sum Nat String)) (e : CExpr)
+    (rest : List (List (Sum Nat String) × CExpr)) (st : St) :
+    Except String (St × List (List (Sum Nat String) × CExpr) × Nat) :=
+  match fuel with
+  | 0 => .error "initializer too deep"
+  | fuel + 1 =>
+  match ds with
+  | [] => .error "no designator"
+  | d :: ds' => do
+    -- C11 6.7.9p6, p7: an index in the array's bounds, a member's name
+    let pos ← match d, ty with
+      | .inl i, .array _ n => if !open_ && i ≥ n then .error "array index in initializer out of bounds"
+                              else .ok i
+      | .inr f, .struct tag _ _ _ =>
+        match (w.structs.find? (·.name == tag)).bind (fun s => s.fields.findIdx? (·.1 == f)) with
+        | some i => .ok i
+        | none => .error s!"no member {f} to initialize"
+      | .inl _, _ => .error "array index in initializer of a non-array"
+      | .inr f, _ => .error s!"member {f} in initializer of a non-struct"
+    let some (sd, sty, soff) := subAt w.structs ty pos | .error "bad designator"
+    let st := { st with mx := if open_ then max st.mx (pos + 1) else st.mx }
+    let next := if isUnionTy w.structs ty then (subCount w.structs open_ ty).getD 0 else pos + 1
+    let st := unionClear w ty path off sd st
+    if ds'.isEmpty then do
+      let (st, rest') ← one w fuel sty (path ++ [sd]) (off + soff) e rest st
+      .ok (st, rest', next)
+    else if isAgg sty then do
+      let (st, rest', p) ← designate w fuel false sty (path ++ [sd]) (off + soff) ds' e rest st
+      let (st, rest'') ← fill w fuel false sty (path ++ [sd]) (off + soff) p true rest' st
+      .ok (st, rest'', next)
+    else .error "designator into a scalar"
+end
+
+-- an initializer list for an object of type ty: its subobjects set, in
+-- order, and, for an array whose length it gives (open_), that length
+def resolveInit (w : InitWalk) (open_ : Bool) (ty : CType)
+    (items : List (List (Sum Nat String) × CExpr)) : Except String (List Leaf × Nat) := do
+  -- a bound on the walk, far past any program's: every call takes an item
+  -- or goes one type down
+  let fuel := 2 ^ 24
+  let st : St := { ls := [], mx := 0, hi := 0 }
+  if items.isEmpty then .error "empty initializer"
+  else if isAgg ty then do
+    let (st, _) ← fill w fuel open_ ty [] 0 0 false items st
+    .ok (st.ls.reverse, st.mx)
+  else do
+    let (st, _) ← one w fuel ty [] 0 (.initList items) [] st
+    .ok (st.ls.reverse, st.mx)
+
+-- the walk for code typed by ctx
+def initWalk (ctx : TyCtx) (enumConsts : List String := []) (enums : List CEnumDef := []) : InitWalk :=
+  { structs := ctx.structs, tyOf := fun e => (typeOf ctx enumConsts enums e).toOption }

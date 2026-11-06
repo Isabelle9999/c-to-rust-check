@@ -15,8 +15,8 @@ A program is in core form when:
 
 - **Expressions** are `intlit`, `var`, `binop`, `unop`, `index`, `cast`,
   `addrOf` of a variable or an array element, `deref` (§5.2), `field`
-  (§5.3), and `unseq` and `quiet`, the check of §5.6 and §5.7 and its
-  snapshots. No `assign`, `incdec`,
+  (§5.3), `unseq` and `quiet`, the check of §5.6 and §5.7 and its
+  snapshots, and `agg`, an initializer list's value (§5.9). No `assign`, `incdec`,
   `ternary`, `comma`, `call`, `sizeofExpr`, or `enumConst` in expression
   position (`enumConst` is eliminated earlier still, by the enum pre-pass —
   see below).
@@ -650,10 +650,11 @@ pointer always finds its dead block.
 - **Out of memory.** An allocation past the largest address, or of an
   object over 16 MiB, ends the run with `.outOfMemory` (§4).
 
-**Not yet supported**: array and struct initializers (`{ ... }`); `sizeof e` of an expression
+**Not yet supported**: `sizeof e` of an expression
 in a constant expression (`NotConstant` in a case label or assertion,
-rejected when read in an enumerator, and `RejectVLA` from the front end
-in an array length; `sizeof` of a type is supported everywhere);
+rejected when read in an enumerator, `RejectVLA` from the front end in an
+array length, and rejected when read in a designator's index; `sizeof` of
+a type is supported everywhere);
 integer–pointer casts and general pointer-to-pointer casts (D9); `void *`.
 
 ## 5.3 Structs and unions
@@ -698,7 +699,7 @@ later or to its own; its own type must be complete.
 
 **Not yet supported**: definitions inside a function, bitfields, flexible
 array members and anonymous members (rejected by the front end),
-initializers `{ ... }`, `c ? s : t` on structs, a pointer to a tag never
+`c ? s : t` on structs, a pointer to a tag never
 defined; in the oracle harness, a struct result holding a pointer or an
 array whose length is not a literal.
 
@@ -920,8 +921,69 @@ location.
   its address stays valid after the function that took it returns.
   `statics_unchanged`: no step changes the table.
 
-**Not yet supported**: initializers `{ ... }`, string literals, compound
-literals, more than one file.
+**Not yet supported**: string literals, compound literals, more than one
+file.
+
+## 5.9 Initializer lists
+
+ADR `0023-initializer-lists.md`.  An array, struct or union is initialized
+by a list in braces (C11 6.7.9), local or static.
+
+- **Front end.**  A list is `{"kind": "initlist", "items": [...]}`, each
+  item its designators, `.f` or `[e]`, and its initializer, an expression
+  or a list.  pycparser gives `.f` and `[f]` the same node, so the front end
+  looks at the source before the name.  An array of unknown size with a
+  list is `{"array": T, "open": true}`.
+- **Resolution.**  `resolveInit` gives the subobjects a list sets, in
+  order, each with its designators from the object, type, byte offset and
+  expression (p17-20).  An item takes the next subobject; a designator names
+  one, the items after it following on from there.  An expression meets the
+  first scalar, or a whole struct or union of its own type (p13); a list
+  without braces for an aggregate takes as many items as it needs (p20).
+  A union takes one member, its first unless designated.  A later item
+  overrides an earlier one for the same subobject (p19).  A list in braces
+  sets its whole subobject, the rest zero (p21), and so overrides what
+  earlier items set in it; so does a designator naming another member of a
+  union than the one set so far.  A designator into a subobject that an
+  expression set overrides only what it names; gcc zeroes the rest there,
+  clang and this semantics keep it.  The importer gives an open array the
+  length one past the highest index its list sets (p22), before any
+  `sizeof` reads it.
+- **Static rules.**  `BadInitializer` for a list C rejects: more items than
+  the object has, an empty list, a designator outside the array or naming
+  no member, an index for a struct or a member for an array, a scalar in
+  more than one pair of braces or with a designator.  A designator's index that is not an
+  integer constant expression or is negative, an open array past the size
+  limit, and a `sizeof` of an open array inside its own list (its type is
+  still incomplete, 6.5.3.4p1) are rejected when the program is read.  A
+  declaration with a length and a definition with a list may name one
+  object: an array of unknown size is compatible with any length
+  (6.7.6.2p6).  Each item is checked
+  against its subobject's type as any initialization is (`NotAssignable`,
+  §5.2), and a static's items must be constants (§5.8).
+- **Core.**  The elaborator lowers a list to `CExpr.agg ty items`: each
+  item's designators, offset, type and expression, made pure first, left to
+  right.  `evalExpr` gives it as a value: zero bytes, then each item's
+  bytes at its offset.  A declaration stores it with the `obj` rule, and
+  `initStatics` a static's, so no step rule is new.  A scalar's list,
+  `int x = {3}`, is its expression.
+- **Order.**  C leaves the order of a list's expressions, and of their
+  writes to the object, unspecified (6.7.9p23).  The run takes one order:
+  every item left to right, then the whole object.  An item that reads the
+  object it initializes reads it uninitialized (`indetUse` when used,
+  §5.2), where gcc happens to read an item already written.  Unlike
+  operands and calls (§5.6, §5.7), the run does not report a list whose
+  result another order could change.
+- **Rendered C.**  `agg` renders as a list with a designator for every
+  item, `{0}` for an item that zeroes a subobject; one that zeroes the
+  whole object (a union given another member) leaves out the items before
+  it, which it voids.
+- **Cost.**  Resolving, elaborating and evaluating a list whose items go
+  forward take time linear in its items: a table of 16384 entries runs in
+  under two seconds.
+
+**Not yet supported**: string literals as initializers, compound
+literals.
 
 ---
 

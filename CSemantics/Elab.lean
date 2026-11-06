@@ -58,11 +58,13 @@ private def addrTakenExpr : CExpr → List String
   | .addrOf e        => addrTakenExpr e
   | .deref e         => addrTakenExpr e
   | .member e _ _    => addrTakenExpr e
+  | .initList items  => items.attach.flatMap (fun ⟨(_, e), _⟩ => addrTakenExpr e)
   | _                => []
 termination_by e => sizeOf e
 decreasing_by
   all_goals first
     | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CExpr)›; simp at h ⊢; omega)
+    | (have := List.sizeOf_lt_of_mem ‹_ ∈ _›; simp only [Prod.mk.sizeOf_spec] at *; simp_wf; omega)
     | simp_wf; omega
     | simp_wf
 
@@ -571,6 +573,9 @@ private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × N
   -- core only, never in a surface program
   | .unseq a b, n => ([], .unseq a b, n, ctx, [])
   | .quiet e, n => ([], .quiet e, n, ctx, [])
+  -- only a declaration's initializer (elabStmt); never an expression
+  | .initList items, n => ([], .initList items, n, ctx, [])
+  | .agg ty items, n => ([], .agg ty items, n, ctx, [])
   -- C11 6.5.3.2p3: &*e is equivalent to e; neither operator is evaluated
   | .addrOf (.deref inner), n =>
       let (pre, e', n', ctx', a) := elabExprA ctx inner n
@@ -765,6 +770,26 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
             (pre ++ [.decl t cf.ret (.some (.call f args')),
                      mkDecl ctx3 name ty (.var t)],
              n2, ctx3)
+  -- C11 6.7.9: an initializer list sets the subobjects it names, the rest
+  -- zero; its expressions run in order, each converted to its subobject's
+  -- type, then the object takes the whole value; a scalar's is its one
+  -- expression (p11)
+  | .decl name ty (.some (.initList items)), n =>
+      match resolveInit (initWalk ctx) false ty items with
+      | .ok (leaves, _) =>
+        match ty, leaves with
+        | .array _ _, _ | .struct _ _ _ _, _ =>
+          -- both newest first, so a long list is linear
+          let (pre, its, n', ctx') := leaves.foldl (fun (pre, its, n, c) (p, lty, off, e) =>
+              let (pre', e', n', c') := elabExpr c e n
+              (pre'.reverse ++ pre, (p, off, lty, castIfNeeded c' lty e') :: its, n', c')) ([], [], n, ctx)
+          (pre.reverse ++ [.obj name ty (.some (.agg ty its.reverse))], n', addVar ctx' name ty)
+        | _, [(_, _, _, e)] =>
+          let (pre, e', n', ctx') := elabExpr ctx e n
+          (pre ++ [mkDecl ctx' name ty e'], n', addVar ctx' name ty)
+        | _, _ => ([.decl name ty (.some (.initList items))], n, addVar ctx name ty)
+      -- the type checker rejects it first
+      | .error _ => ([.decl name ty (.some (.initList items))], n, addVar ctx name ty)
   | .decl name ty (.some e), n =>
       let (pre, e', n', ctx') := elabExpr ctx e n
       (pre ++ [mkDecl ctx' name ty e'], n', addVar ctx' name ty)
@@ -946,6 +971,7 @@ private def namesE : CExpr → List String
   | .unseq a b =>
       (a.attach.flatMap fun ⟨(g, _, lv), _⟩ => namesE g ++ namesE lv) ++
       (b.attach.flatMap fun ⟨(g, _, lv), _⟩ => namesE g ++ namesE lv)
+  | .agg _ items => items.attach.flatMap fun ⟨(_, _, _, e), _⟩ => namesE e
   | _ => []
 termination_by e => sizeOf e
 decreasing_by all_goals first
@@ -1068,11 +1094,15 @@ private def resolveEnumsExpr (enums : List CEnumDef) : CExpr → CExpr
   | .deref e        => .deref (resolveEnumsExpr enums e)
   | .sizeofExpr e   => .sizeofExpr (resolveEnumsExpr enums e)
   | .member e f a   => .member (resolveEnumsExpr enums e) f a
+  | .initList its   => .initList (its.attach.map fun ⟨(d, e), _⟩ => (d, resolveEnumsExpr enums e))
+  | .agg ty its     => .agg (resolveEnumsType enums ty)
+      (its.attach.map fun ⟨(d, o, t, e), _⟩ => (d, o, resolveEnumsType enums t, resolveEnumsExpr enums e))
   | other           => other
 termination_by e => sizeOf e
 decreasing_by
   all_goals first
     | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CExpr)›; simp at h ⊢; omega)
+    | (have := List.sizeOf_lt_of_mem ‹_ ∈ _›; simp only [Prod.mk.sizeOf_spec] at *; simp_wf; omega)
     | simp_wf; omega
     | simp_wf
 
@@ -1164,12 +1194,22 @@ termination_by sizeOf e
 
 -- a static's initializer, a constant (validate): an integer one is its
 -- value, a pointer one an address
+private def elabConst (ctx : TyCtx) (ty : CType) (e : CExpr) : CExpr :=
+  match ty with
+  | .ptr _ _ => castIfNeeded ctx ty (elabExpr ctx (foldConsts e) 0).2.1
+  | _ => match constValue [] e with
+    | some v => castIfNeeded ctx ty (litOf v)
+    | none   => e
+
+-- an initializer list's: each subobject's (C11 6.7.9p4)
 private def elabStatic (ctx : TyCtx) (s : CStatic) : CStatic :=
-  { s with init := s.init.map fun e => match s.ty with
-    | .ptr _ _ => castIfNeeded ctx s.ty (elabExpr ctx (foldConsts e) 0).2.1
-    | _ => match constValue [] e with
-      | some v => castIfNeeded ctx s.ty (litOf v)
-      | none   => e }
+  { s with init := s.init.map fun e => match e with
+    | .initList items => match resolveInit (initWalk ctx) false s.ty items, s.ty with
+      | .ok (leaves, _), .array _ _ | .ok (leaves, _), .struct _ _ _ _ =>
+        .agg s.ty (leaves.map fun (p, lty, off, e) => (p, off, lty, elabConst ctx lty e))
+      | .ok ([(_, _, _, e)], _), _ => elabConst ctx s.ty e
+      | _, _ => e
+    | e => elabConst ctx s.ty e }
 
 def elabProg (prog : CProgram) : CProgram :=
   let prog' := resolveEnumsProg prog

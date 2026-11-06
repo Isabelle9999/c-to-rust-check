@@ -272,6 +272,17 @@ def evalArr (mem : Mem) (env : Env) : CExpr → Except Trap (Ptr × CType × Nat
   | _ => throw (.notCore "index-base")
 termination_by e => sizeOf e
 
+-- a value's bytes, as a store writes them
+def valCells : Value → List Memval
+  | .int ty n  => encode (.int ty n)
+  | .ptr _ q   => encode (.ptr q)
+  | .indet ty  => encode (.indet (chunkOfType ty))
+  | .agg _ bs  => bs
+
+-- cells with bs written from off, in place
+def setCells (cs : Array Memval) (off : Nat) (bs : List Memval) : Array Memval :=
+  (bs.foldl (fun (cs, i) b => (cs.setIfInBounds i b, i + 1)) (cs, off)).1
+
 -- pure evaluator for core-form expressions (no call/assign/incdec/ternary/comma)
 def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
   | .intlit v r s => match literalType x86_64 r s v with
@@ -387,6 +398,14 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
   | .enumConst _   => throw (.notCore "enumConst")
   | .sizeofExpr _  => throw (.notCore "sizeof")
   | .member _ _ _  => throw (.notCore "member")
+  | .initList _    => throw (.notCore "initializer")
+  -- an object's value from its initializer: zero (C11 6.7.9p10, p21) but
+  -- for the items, each at its offset, the later over the earlier (p19)
+  | .agg ty items => do
+      let cells ← items.attach.foldlM (fun cs ⟨(_, off, _, e), _⟩ => do
+        let v ← evalExpr mem env e
+        return setCells cs off (valCells v)) (Array.replicate (typeSize ty) (.byte 0))
+      return .agg ty cells.toList
   -- a member's address (C11 6.5.2.3p3, p4): the whole struct or union p
   -- points to lies in p's live block (D8), and the member sits off bytes in
   | .field p _ off ty => do
@@ -429,6 +448,7 @@ termination_by e => sizeOf e
 decreasing_by all_goals first
   | decreasing_tactic
   | (have := List.sizeOf_lt_of_mem ‹_ ∈ _›; simp_wf; omega)
+  | (have := List.sizeOf_lt_of_mem ‹_ ∈ _›; simp only [Prod.mk.sizeOf_spec] at *; simp_wf; omega)
 
 -- the object an access of unseq touches, when its guard is nonzero: a
 -- variable's name, or the address and size of its bytes; none when it

@@ -1,10 +1,17 @@
 # VERSIONS
-JSON AST schema: 9
-Semantics version: 6
+JSON AST schema: 10
+Semantics version: 7
 
-The Lean importer accepts only schema_version 9.  Documents with a missing or
+The Lean importer accepts only schema_version 10.  Documents with a missing or
 different schema_version are rejected before any other field is read, with an error
 naming the found and expected versions.
+
+Schema v9 → v10: an initializer list is `{"kind": "initlist", "items":
+[{"desig"?: [{"field": f} | {"index": E}], "init": E}]}`, an item's own
+list nesting as `initlist`; a declared object's array of unknown size is
+`{"array": T, "open": true}`, its length its list's.
+
+Semantics version 6 → 7: initializer lists, the core expression `agg`.
 
 Schema v8 → v9: a top-level `"statics"` array holds each object with static
 storage, as `{"name": n, "type": T, "init"?: E, "loc"?: L, "func"?: f,
