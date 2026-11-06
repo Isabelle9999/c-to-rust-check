@@ -207,7 +207,7 @@ def step? (c : Config) : Option Next :=
               | .intlit _ _ _ | .var _ | .binop _ _ _ | .unop _ _ | .index _ _
               | .assign _ _ _ | .incdec _ _ _ | .ternary _ _ _ | .comma _ _ | .cast _ _ | .enumConst _
               | .addrOf _ | .deref _ | .sizeofExpr _ | .member _ _ _ | .field _ _ _ _ | .unseq _ _ | .quiet _
-            | .initList _ | .agg _ _ => none
+              | .initList _ | .agg _ _ => none
           else none
       | .assign op (.index b i) e =>
           if op == "=" then
