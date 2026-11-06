@@ -1,10 +1,17 @@
 # VERSIONS
-JSON AST schema: 10
-Semantics version: 7
+JSON AST schema: 11
+Semantics version: 8
 
-The Lean importer accepts only schema_version 10.  Documents with a missing or
+The Lean importer accepts only schema_version 11.  Documents with a missing or
 different schema_version are rejected before any other field is read, with an error
 naming the found and expected versions.
+
+Schema v10 → v11: a string literal is `{"kind": "strlit", "bytes": [b]}`,
+its bytes without the null; a static's `"literal": [b]` marks a string
+literal's object.
+
+Semantics version 7 → 8: string literals, read-only, and the trap
+`literalWrite`.
 
 Schema v9 → v10: an initializer list is `{"kind": "initlist", "items":
 [{"desig"?: [{"field": f} | {"index": E}], "init": E}]}`, an item's own

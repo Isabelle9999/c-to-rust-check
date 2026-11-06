@@ -922,8 +922,7 @@ location.
   its address stays valid after the function that took it returns.
   `statics_unchanged`: no step changes the table.
 
-**Not yet supported**: string literals, compound literals, more than one
-file.
+**Not yet supported**: compound literals, more than one file.
 
 ## 5.9 Initializer lists
 
@@ -953,10 +952,11 @@ by a list in braces (C11 6.7.9), local or static.
 - **Static rules.**  `BadInitializer` for a list C rejects: more items than
   the object has, an empty list, a designator outside the array or naming
   no member, an index for a struct or a member for an array, a scalar in
-  more than one pair of braces or with a designator.  A designator's index that is not an
-  integer constant expression or is negative, an open array past the size
-  limit, and a `sizeof` of an open array inside its own list (its type is
-  still incomplete, 6.5.3.4p1) are rejected when the program is read.  A
+  more than one pair of braces or with a designator.  A designator's index
+  that is not an integer constant expression or is negative, an open array
+  past the size limit, and a `sizeof` of an open array inside its own list
+  (its type is still incomplete, 6.5.3.4p1) are rejected when the program
+  is read.  A
   declaration with a length and a definition with a list may name one
   object: an array of unknown size is compatible with any length
   (6.7.6.2p6).  Each item is checked
@@ -983,8 +983,47 @@ by a list in braces (C11 6.7.9), local or static.
   forward take time linear in its items: a table of 16384 entries runs in
   under two seconds.
 
-**Not yet supported**: string literals as initializers, compound
-literals.
+**Not yet supported**: compound literals.
+
+## 5.10 String literals
+
+ADR `0024-string-literals.md`.  A string literal is an array of `char`
+with static storage, its bytes and a null (C11 6.4.5p6); a write to it is
+undefined behavior (p7, J.2 entry 33).
+
+- **Front end.**  A literal is `{"kind": "strlit", "bytes": [...]}`, its
+  bytes without the null: each escape's value (6.4.4.4), and a source
+  character's or a universal character name's UTF-8 bytes (6.4.3).
+  pycparser joins adjacent literals as text, which can run an escape across
+  the join (`"\x1" "2"` is two bytes, not one), so each piece is read from
+  the source on its own.  Rejected: wide and UTF literals (`L`, `u`, `U`,
+  `u8`), an escape past 255, an escape C does not define, a universal
+  character name 6.4.3p2 forbids, a source that is not UTF-8, and a
+  trigraph outside a comment or `??/` inside one: gcc replaces trigraphs
+  before reading the source (5.2.1.1), pycparser does not.
+- **Objects.**  The importer makes each literal an object: a static
+  `char[n + 1]` under a name no other name in the program has (`__lit0`,
+  ...), flagged `lit`, and puts a reference to it where the literal was.
+  Identical literals share one object, which C allows: whether they are
+  distinct is unspecified (p7).  So a literal is read, indexed, decays and is measured
+  by `sizeof` like any static array.
+- **Read-only.**  `initStatics` writes a literal's bytes, then marks its
+  block read-only as a literal: a store into it traps `literalWrite`, at the
+  store's location.  A `const` object's block traps `constWrite`, J.2 entry
+  64, as before.
+- **Character arrays.**  An array of a character type initialized by a
+  literal, in braces or not, at any level of a list, takes its bytes in
+  order and the null if there is room (6.7.9p14); an array of unknown size
+  takes the literal's length with the null.  More bytes than the array
+  holds is rejected (`initializer-string for array is too long`, p2), and so
+  is a literal for an array of another type.  The resolver makes each byte
+  an item, so no object for the literal is read.
+- **Rendered C.**  A reference to a literal's object renders as the literal
+  itself, every byte outside the printable characters in three octal
+  digits, and the quote, backslash and question mark escaped; the object has
+  no declaration of its own.
+
+**Not yet supported**: wide and UTF literals, compound literals.
 
 ---
 
