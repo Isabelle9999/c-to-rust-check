@@ -44,7 +44,8 @@ sharing bytes. Objects with static storage: file-scope objects and
 block-scope statics, zero or initialized by a constant expression before
 the run, alive for all of it. Initializer lists for arrays, structs and
 unions, local or static, with designators, braces left out, and arrays
-sized by their list.
+sized by their list. String literals as read-only arrays, a write to one
+its own trap, and character arrays initialized from them.
 A detection mode (`crun --detect`) traps on signed overflow and undefined
 left shifts instead of wrapping; on the corpus it traps on every input a
 sanitizer flags, with the trap the sanitizer's label names, and changes no

@@ -164,6 +164,9 @@ structure CStatic where
   init    : Option CExpr
   loc     : Option Loc := none
   redecls : List CType := []
+  -- a string literal's object (6.4.5p6), read-only; bytes: its bytes,
+  -- without the null
+  lit     : Option (List Nat) := none
   deriving Repr, BEq
 
 structure CProgram where
@@ -175,6 +178,57 @@ structure CProgram where
   asserts   : List (CExpr × Option Loc) := []
   statics   : List CStatic := []
   deriving Repr, BEq
+
+-- e with f applied to every expression in it, innermost first
+partial def mapE {m : Type → Type} [Monad m] (f : CExpr → m CExpr) (e : CExpr) : m CExpr := do
+  let g := mapE f
+  let x : CExpr ← match e with
+    | .binop o l r     => do pure (CExpr.binop o (← g l) (← g r))
+    | .unop o x        => do pure (CExpr.unop o (← g x))
+    | .incdec o p x    => do pure (CExpr.incdec o p (← g x))
+    | .ternary c t e   => do pure (CExpr.ternary (← g c) (← g t) (← g e))
+    | .comma a b       => do pure (CExpr.comma (← g a) (← g b))
+    | .index b i       => do pure (CExpr.index (← g b) (← g i))
+    | .call n as       => do pure (CExpr.call n (← as.mapM g))
+    | .assign o l r    => do pure (CExpr.assign o (← g l) (← g r))
+    | .cast t x        => do pure (CExpr.cast t (← g x))
+    | .addrOf x        => do pure (CExpr.addrOf (← g x))
+    | .deref x         => do pure (CExpr.deref (← g x))
+    | .sizeofExpr x    => do pure (CExpr.sizeofExpr (← g x))
+    | .member x n a    => do pure (CExpr.member (← g x) n a)
+    | .initList its    => do pure (CExpr.initList (← its.mapM fun (d, x) => do pure (d, ← g x)))
+    | .field p n o t   => do pure (CExpr.field (← g p) n o t)
+    | .quiet x         => do pure (CExpr.quiet (← g x))
+    | .unseq a b       => do
+      let h (acc : CExpr × Bool × CExpr) : m (CExpr × Bool × CExpr) := do
+        pure (← g acc.1, acc.2.1, ← g acc.2.2)
+      pure (CExpr.unseq (← a.mapM h) (← b.mapM h))
+    | .agg t its       => do pure (CExpr.agg t (← its.mapM fun (d, o, t, x) => do pure (d, o, t, ← g x)))
+    | x                => pure x
+  f x
+
+-- s with f applied to every expression in it
+partial def mapS {m : Type → Type} [Monad m] (f : CExpr → m CExpr) (s : CStmt) : m CStmt := do
+  let e := mapE f
+  let g := mapS f
+  match s with
+  | .decl n t i     => return .decl n t (← i.mapM e)
+  | .obj n t i      => return .obj n t (← i.mapM e)
+  | .assign o l r   => return .assign o (← e l) (← e r)
+  | .ite c t el     => return .ite (← e c) (← t.mapM g) (← el.mapM (·.mapM g))
+  | .whl c b        => return .whl (← e c) (← b.mapM g)
+  | .dowhile c b    => return .dowhile (← e c) (← b.mapM g)
+  | .for_ i c st b  => return .for_ (← i.mapM g) (← c.mapM e) (← st.mapM g) (← b.mapM g)
+  | .switch x cs    => return .switch (← e x) (← cs.mapM fun (.mk l b) => do
+      let l ← match l with
+        | .explicit vs => pure (CaseLabel.explicit (← vs.mapM e))
+        | .dflt => pure CaseLabel.dflt
+      return .mk l (← b.mapM g))
+  | .ret v          => return .ret (← v.mapM e)
+  | .exprstmt x     => return .exprstmt (← e x)
+  | .block b        => return .block (← b.mapM g)
+  | .codeLoc l x    => return .codeLoc l (← g x)
+  | .brk            => return .brk
 
 -- strip outermost codeLoc wrapper; identity on non-codeLoc statements
 def unLoc : CStmt → CStmt

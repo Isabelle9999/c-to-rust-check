@@ -348,6 +348,7 @@ inductive Trap where
   | noReturnValue          (fn : String)             -- dest=some but callee returned void
   | unrepresentableLiteral (v : Int) (radix : LitRadix) (suffix : String)
   | nullDeref | deadDeref | oobDeref | constWrite
+  | literalWrite                              -- a write to a string literal (6.4.5p7)
   | invalidBool                               -- a _Bool object's byte is not 0 or 1
   | indetUse                                  -- an indeterminate value used (D5)
   | ptrArithOOB                               -- arithmetic leaves the block (D8)
@@ -370,6 +371,7 @@ def Trap.j2 : Trap → List Nat
   | .deadDeref => [9]
   | .oobDeref => [47]
   | .constWrite => [64]
+  | .literalWrite => [33]
   | .invalidBool => [12]
   | .ptrArithOOB => [46]
   | .deadPtrUse => [10]
@@ -383,7 +385,7 @@ def Trap.j2 : Trap → List Nat
 def j2Clause : Nat → String
   | 9 | 10 => "6.2.4" | 11 => "6.2.4, 6.7.9, 6.8" | 12 => "6.2.6.1"
   | 35 | 36 => "6.5" | 43 => "6.5.3.2" | 45 => "6.5.5" | 46 | 47 | 48 | 49 => "6.5.6"
-  | 51 | 52 => "6.5.7" | 53 => "6.5.8" | 64 => "6.7.3" | 88 => "6.9.1"
+  | 33 => "6.4.5" | 51 | 52 => "6.5.7" | 53 => "6.5.8" | 64 => "6.7.3" | 88 => "6.9.1"
   | _ => ""
 
 -- continuation frames
@@ -419,6 +421,8 @@ structure Block where
   live     : Bool
   readOnly : Bool
   bytes    : Array Memval
+  -- a string literal's: a write is its own undefined behavior (6.4.5p7)
+  literal  : Bool := false
   deriving Repr, BEq
 
 structure Mem where

@@ -54,7 +54,7 @@ def encode : Scalar → List Memval
 
 -- structured memory error; never strings
 inductive MemError where
-  | null | dead | outOfBounds | readOnly | invalidBool
+  | null | dead | outOfBounds | readOnly | literal | invalidBool
   deriving Repr, BEq
 
 def decode (c : Chunk) (cells : List Memval) : Except MemError Scalar :=
@@ -211,6 +211,12 @@ def setReadOnly (m : Mem) (b : BlockId) : Mem :=
     { m with blocks := m.blocks.set b { m.blocks[b] with readOnly := true } h }
   else m
 
+-- a string literal's block: read-only, a write its own trap
+def setLiteral (m : Mem) (b : BlockId) : Mem :=
+  if h : b < m.blocks.size then
+    { m with blocks := m.blocks.set b { m.blocks[b] with readOnly := true, literal := true } h }
+  else m
+
 -- the access [addr, addr+len) lies inside blk's live range
 def inRange (blk : Block) (addr len : Nat) : Bool :=
   blk.base ≤ addr && addr + len ≤ blk.base + blk.size
@@ -252,7 +258,7 @@ def store (m : Mem) (p : Ptr) (s : Scalar) : Except MemError Mem :=
       let blk := m.blocks[b]
       if !blk.live then .error .dead
       else if !inRange blk p.addr c.size then .error .outOfBounds
-      else if blk.readOnly then .error .readOnly
+      else if blk.readOnly then .error (if blk.literal then .literal else .readOnly)
       else
         let bytes' := setBytes blk.bytes (p.addr - blk.base) (encode s)
         .ok { m with blocks := m.blocks.set b { blk with bytes := bytes' } h }
@@ -279,7 +285,7 @@ def storeBytes (m : Mem) (p : Ptr) (bs : List Memval) : Except MemError Mem :=
       let blk := m.blocks[b]
       if !blk.live then .error .dead
       else if !inRange blk p.addr bs.length then .error .outOfBounds
-      else if blk.readOnly then .error .readOnly
+      else if blk.readOnly then .error (if blk.literal then .literal else .readOnly)
       else
         let bytes' := setBytes blk.bytes (p.addr - blk.base) bs
         .ok { m with blocks := m.blocks.set b { blk with bytes := bytes' } h }
@@ -498,6 +504,16 @@ theorem setReadOnly_wf (m : Mem) (b : BlockId) (hwf : m.wf) : (setReadOnly m b).
 /-- info: 'setReadOnly_wf' depends on axioms: [propext] -/
 #guard_msgs in #print axioms setReadOnly_wf
 
+theorem setLiteral_wf (m : Mem) (b : BlockId) (hwf : m.wf) : (setLiteral m b).wf := by
+  unfold setLiteral
+  split
+  · rename_i h
+    exact block_update_wf m b hwf h _ rfl rfl (fun _ => (hwf.2.2.2.2 b h) ‹_›)
+  · exact hwf
+
+/-- info: 'setLiteral_wf' depends on axioms: [propext] -/
+#guard_msgs in #print axioms setLiteral_wf
+
 theorem store_wf (m : Mem) (p : Ptr) (s : Scalar) (hwf : m.wf) (m' : Mem)
     (hstore : store m p s = .ok m') : m'.wf := by
   simp only [store] at hstore
@@ -586,7 +602,7 @@ theorem load_store_same (m m' : Mem) (p : Ptr) (s : Scalar) (hwf : m.wf) (hswf :
               rw [dite_eq_left (hb' _), Array.getElem_set_self h]
               generalize hblkdef :
                 ({ base := m.blocks[b].base, size := m.blocks[b].size, live := m.blocks[b].live,
-                   readOnly := m.blocks[b].readOnly,
+                   readOnly := m.blocks[b].readOnly, literal := m.blocks[b].literal,
                    bytes := setBytes m.blocks[b].bytes (p.addr - m.blocks[b].base) (encode s) } :
                  Block) = blk' at *
               have hbase2 : blk'.base = m.blocks[b].base := by rw [← hblkdef]
@@ -636,7 +652,7 @@ theorem load_store_other (m m' : Mem) (p p2 : Ptr) (s : Scalar) (c2 : Chunk)
               rw [← hstore]
               generalize hblkdef :
                 ({ base := m.blocks[b].base, size := m.blocks[b].size, live := m.blocks[b].live,
-                   readOnly := m.blocks[b].readOnly,
+                   readOnly := m.blocks[b].readOnly, literal := m.blocks[b].literal,
                    bytes := setBytes m.blocks[b].bytes (p.addr - m.blocks[b].base) (encode s) } :
                  Block) = blk' at *
               have hbase2 : blk'.base = m.blocks[b].base := by rw [← hblkdef]
@@ -724,7 +740,7 @@ theorem loadBytes_storeBytes_same (m m' : Mem) (p : Ptr) (bs : List Memval) (hwf
               rw [dite_eq_left (hb' _), Array.getElem_set_self h]
               generalize hblkdef :
                 ({ base := m.blocks[b].base, size := m.blocks[b].size, live := m.blocks[b].live,
-                   readOnly := m.blocks[b].readOnly,
+                   readOnly := m.blocks[b].readOnly, literal := m.blocks[b].literal,
                    bytes := setBytes m.blocks[b].bytes (p.addr - m.blocks[b].base) bs } :
                  Block) = blk' at *
               have hbase2 : blk'.base = m.blocks[b].base := by rw [← hblkdef]
@@ -773,7 +789,7 @@ theorem loadBytes_storeBytes_other (m m' : Mem) (p p2 : Ptr) (bs : List Memval) 
               rw [← hstore]
               generalize hblkdef :
                 ({ base := m.blocks[b].base, size := m.blocks[b].size, live := m.blocks[b].live,
-                   readOnly := m.blocks[b].readOnly,
+                   readOnly := m.blocks[b].readOnly, literal := m.blocks[b].literal,
                    bytes := setBytes m.blocks[b].bytes (p.addr - m.blocks[b].base) bs } :
                  Block) = blk' at *
               have hbase2 : blk'.base = m.blocks[b].base := by rw [← hblkdef]

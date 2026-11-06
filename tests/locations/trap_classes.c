@@ -53,5 +53,6 @@ int f(int k) {
     /* not a trap: an object past the 16 MiB limit ends the run */
     if (k == 19) { char big[16777217]; big[0] = 1; return big[0]; }
     if (k == 20) return k++ + k;
+    if (k == 21) { char *s = "ab"; s[0] = 'x'; return s[0]; }
     return 0;
 }

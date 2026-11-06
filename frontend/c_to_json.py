@@ -464,13 +464,23 @@ class Exporter:
         self._structs = {}
         self._anon_tags: dict[int, str] = {}
         self._asserts = []
-        src = open(path).read()
+        try:
+            src = open(path, encoding="utf-8").read()
+        except UnicodeDecodeError as exc:
+            raise Reject(f"{path}: RejectUnsupported(source not UTF-8)") from exc
         # reject preprocessor directives before stripping comments
         for i, line in enumerate(src.splitlines(), 1):
             if line.lstrip().startswith("#"):
                 raise Reject(f"{path}:{i}: RejectPreprocessor")
+            # a trigraph is replaced before anything else is read (5.2.1.1);
+            # in a comment only ??/ changes the program, joining two lines
+            if "??/" in line:
+                raise Reject(f"{path}:{i}: RejectUnsupported(trigraph)")
         stripped = _strip_comments(src)
         self._lines = stripped.split("\n")
+        for i, line in enumerate(self._lines, 1):
+            if re.search(r"\?\?[=(/)'<!>-]", line):
+                raise Reject(f"{path}:{i}: RejectUnsupported(trigraph)")
         parser = CParser()
         try:
             tree = parser.parse(stripped, filename=path)
@@ -592,7 +602,7 @@ class Exporter:
         result: dict = {
             "file": os.path.basename(path),
             "functions": funcs,
-            "schema_version": 10,
+            "schema_version": 11,
         }
         if self._statics:
             result["statics"] = [
@@ -783,12 +793,17 @@ class Exporter:
 
     def _obj_type(self, node: c_ast.Decl) -> object:
         """A declared object's type; an array of unknown size with an
-        initializer list is open, its length the list's (C11 6.7.9p22)."""
+        initializer list or a string literal is open, its length the
+        initializer's (C11 6.7.9p14, p22)."""
         t = node.type
+        init = node.init
         if (
             isinstance(t, c_ast.ArrayDecl)
             and t.dim is None
-            and isinstance(node.init, c_ast.InitList)
+            and (
+                isinstance(init, c_ast.InitList)
+                or (isinstance(init, c_ast.Constant) and init.type == "string")
+            )
         ):
             return {"array": self._local_type(t.type), "open": True}
         return self._local_type(t)
@@ -1130,6 +1145,8 @@ class Exporter:
             ntype = node.type
             if any(x in ntype for x in ("float", "double")):
                 raise Reject("RejectFloat")
+            if ntype == "string":
+                return {"bytes": self._string(node), "kind": "strlit"}
             try:
                 lit = _parse_int_literal(ntype, node.value)
             except ValueError:
@@ -1280,6 +1297,86 @@ class Exporter:
             getattr(node, "coord", None), f"RejectUnsupported({type(node).__name__})"
         )
         raise Reject("unreachable")
+
+    def _string(self, node: c_ast.Constant) -> list[int]:
+        """A string literal's bytes, without the null (C11 6.4.5). pycparser
+        joins adjacent literals as text, which can run an escape across the
+        join ("\\x1" "2"), so each piece is read from the source."""
+        coord = getattr(node, "coord", None)
+        if coord is None:
+            raise Reject("RejectUnsupported(string literal without a location)")
+        line, col = coord.line - 1, coord.column - 1
+        out: list[int] = []
+        first = True
+        while True:
+            # the next piece: past spaces and line ends, a literal or the end
+            while line < len(self._lines) and (
+                col >= len(self._lines[line]) or self._lines[line][col].isspace()
+            ):
+                col += 1
+                if col >= len(self._lines[line]):
+                    line, col = line + 1, 0
+            if line >= len(self._lines):
+                break
+            text = self._lines[line]
+            if text[col] in "LuU":
+                self._reject(coord, "RejectUnsupported(wide or UTF string literal)")
+            if text[col] != '"':
+                if first:
+                    self._reject(coord, "RejectUnsupported(string literal not found)")
+                break
+            first = False
+            col += 1
+            while text[col] != '"':
+                if text[col] != "\\":
+                    out.extend(text[col].encode("utf-8"))
+                    col += 1
+                    continue
+                esc = text[col + 1]
+                if esc in _ESCAPE_MAP and esc != "0":
+                    out.append(_ESCAPE_MAP[esc])
+                    col += 2
+                elif esc in _OCT_DIGITS:
+                    j = col + 1
+                    while j < col + 4 and text[j] in _OCT_DIGITS:
+                        j += 1
+                    out.append(int(text[col + 1 : j], 8))
+                    col = j
+                elif esc == "x":
+                    j = col + 2
+                    while text[j] in _HEX_DIGITS:
+                        j += 1
+                    if j == col + 2:
+                        self._reject(coord, "RejectUnsupported(\\x without digits)")
+                    out.append(int(text[col + 2 : j], 16))
+                    col = j
+                elif esc in "uU":
+                    # 6.4.3: a universal character name, as UTF-8 like a
+                    # source character; none below A0 but $ @ `, no surrogate
+                    k = 4 if esc == "u" else 8
+                    digits = text[col + 2 : col + 2 + k]
+                    v = (
+                        int(digits, 16)
+                        if len(digits) == k and all(c in _HEX_DIGITS for c in digits)
+                        else -1
+                    )
+                    if (
+                        v < 0
+                        or (v < 0xA0 and v not in (0x24, 0x40, 0x60))
+                        or 0xD800 <= v <= 0xDFFF
+                        or v > 0x10FFFF
+                    ):
+                        self._reject(
+                            coord, "RejectUnsupported(bad universal character name)"
+                        )
+                    out.extend(chr(v).encode("utf-8"))
+                    col += 2 + k
+                else:
+                    self._reject(coord, f"RejectUnsupported(string escape '\\{esc}')")
+                if out[-1] > 255:
+                    self._reject(coord, "RejectUnsupported(escape past a char)")
+            col += 1
+        return out
 
     def _is_field(self, d: object) -> bool:
         """A designator .f, not [e]: pycparser gives an ID for both, so the

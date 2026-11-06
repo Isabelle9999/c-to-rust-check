@@ -421,6 +421,7 @@ not portable; the Lean column states what this semantics does.
 | Dereference of a null pointer | Undefined behavior | `.trapped .nullDeref` |
 | Dereference of a pointer to an object whose lifetime ended | Undefined behavior | `.trapped .deadDeref` |
 | Store to a `const` object through a pointer that casts `const` away | Undefined behavior | `.trapped .constWrite`; except an object declared directly in a `switch` case's statements, which the switch lowering hoists without `const`: the store happens |
+| Store to a string literal (6.4.5p7) | Undefined behavior | `.trapped .literalWrite` (§5.10) |
 | Read of a never-written struct or union whose address is never taken, copied whole (6.3.2.1p2) | Undefined behavior | Copied, bytes and all; no trap: every struct and union is a memory object, and a struct value is never a trap representation (6.2.6.1p6); a member read from the copy is still an indeterminate value (§5.3) |
 | Expression evaluation order | Unspecified | Fixed left-to-right (elaborator makes all side-effecting subexpressions explicit before evaluation) |
 | Right-shift of negative signed integer | Implementation-defined | Arithmetic (sign-extending) shift on every signed type, since `x86_64.arithRShift = true` |
@@ -758,6 +759,7 @@ entry. The test column is the input of `f` in
 | `signedOverflow` | 36 | 6.5 | trap in detection mode; wraps in defined mode | f(16) |
 | `badLeftShift` | 52 | 6.5.7 | trap in detection mode; wraps in defined mode | f(17), f(18) |
 | `unsequenced` | 35 | 6.5 | trap (§5.6) | f(20); `tests/locations/unsequenced.c` |
+| `literalWrite` | 33 | 6.4.5 | trap (§5.10) | f(21) |
 | `invalidBool` | 12 | 6.2.6.1 | trap | none yet: a `_Bool` object holds only 0 or 1 until byte access through other types |
 
 The other `Trap` constructors (`unboundVar`, `unknownFunction`, `notCore`,
@@ -921,8 +923,7 @@ location.
   its address stays valid after the function that took it returns.
   `statics_unchanged`: no step changes the table.
 
-**Not yet supported**: string literals, compound literals, more than one
-file.
+**Not yet supported**: compound literals, more than one file.
 
 ## 5.9 Initializer lists
 
@@ -952,15 +953,15 @@ by a list in braces (C11 6.7.9), local or static.
 - **Static rules.**  `BadInitializer` for a list C rejects: more items than
   the object has, an empty list, a designator outside the array or naming
   no member, an index for a struct or a member for an array, a scalar in
-  more than one pair of braces or with a designator.  A designator's index that is not an
-  integer constant expression or is negative, an open array past the size
-  limit, and a `sizeof` of an open array inside its own list (its type is
-  still incomplete, 6.5.3.4p1) are rejected when the program is read.  A
-  declaration with a length and a definition with a list may name one
-  object: an array of unknown size is compatible with any length
-  (6.7.6.2p6).  Each item is checked
-  against its subobject's type as any initialization is (`NotAssignable`,
-  §5.2), and a static's items must be constants (§5.8).
+  more than one pair of braces or with a designator.  A designator's index
+  that is not an integer constant expression or is negative, an open array
+  past the size limit, and a `sizeof` of an open array inside its own list
+  (its type is still incomplete, 6.5.3.4p1) are rejected when the program
+  is read.  A declaration with a length and a definition with a list may
+  name one object: an array of unknown size is compatible with any length
+  (6.7.6.2p6).  Each item is checked against its subobject's type as any
+  initialization is (`NotAssignable`, §5.2), and a static's items must be
+  constants (§5.8).
 - **Core.**  The elaborator lowers a list to `CExpr.agg ty items`: each
   item's designators, offset, type and expression, made pure first, left to
   right.  `evalExpr` gives it as a value: zero bytes, then each item's
@@ -982,8 +983,47 @@ by a list in braces (C11 6.7.9), local or static.
   forward take time linear in its items: a table of 16384 entries runs in
   under two seconds.
 
-**Not yet supported**: string literals as initializers, compound
-literals.
+**Not yet supported**: compound literals.
+
+## 5.10 String literals
+
+ADR `0024-string-literals.md`.  A string literal is an array of `char`
+with static storage, its bytes and a null (C11 6.4.5p6); a write to it is
+undefined behavior (p7, J.2 entry 33).
+
+- **Front end.**  A literal is `{"kind": "strlit", "bytes": [...]}`, its
+  bytes without the null: each escape's value (6.4.4.4), and a source
+  character's or a universal character name's UTF-8 bytes (6.4.3).
+  pycparser joins adjacent literals as text, which can run an escape across
+  the join (`"\x1" "2"` is two bytes, not one), so each piece is read from
+  the source on its own.  Rejected: wide and UTF literals (`L`, `u`, `U`,
+  `u8`), an escape past 255, an escape C does not define, a universal
+  character name 6.4.3p2 forbids, a source that is not UTF-8, and a
+  trigraph outside a comment or `??/` inside one: gcc replaces trigraphs
+  before reading the source (5.2.1.1), pycparser does not.
+- **Objects.**  The importer makes each literal an object: a static
+  `char[n + 1]` under a name no other name in the program has (`__lit0`,
+  ...), flagged `lit`, and puts a reference to it where the literal was.
+  Identical literals share one object, which C allows: whether they are
+  distinct is unspecified (p7).  So a literal is read, indexed, decays and
+  is measured by `sizeof` like any static array.
+- **Read-only.**  `initStatics` writes a literal's bytes, then marks its
+  block read-only as a literal: a store into it traps `literalWrite`, at the
+  store's location.  A `const` object's block traps `constWrite`, J.2 entry
+  64, as before.
+- **Character arrays.**  An array of a character type initialized by a
+  literal, in braces or not, at any level of a list, takes its bytes in
+  order and the null if there is room (6.7.9p14); an array of unknown size
+  takes the literal's length with the null.  More bytes than the array
+  holds is rejected (`initializer-string for array is too long`, p2), and so
+  is a literal for an array of another type.  The resolver makes each byte
+  an item, so no object for the literal is read.
+- **Rendered C.**  A reference to a literal's object renders as the literal
+  itself, every byte outside the printable characters in three octal
+  digits, and the quote, backslash and question mark escaped; the object has
+  no declaration of its own.
+
+**Not yet supported**: wide and UTF literals, compound literals.
 
 ---
 
@@ -1127,9 +1167,9 @@ assumption about the semantics.
 The front end (`frontend/c_to_json.py`) emits a `"loc"` field on every
 statement node and every function definition it serializes to JSON, since
 schema version 2; a block comment becomes blanks that keep every line and
-column.  The current schema version is **6** (field
-`schema_version: 6` in the top-level object); the Lean importer accepts only
-6 and rejects anything else with an error naming the found and expected
+column.  The current schema version is **11** (field
+`schema_version: 11` in the top-level object); the Lean importer accepts only
+11 and rejects anything else with an error naming the found and expected
 versions.  Schema v6 gives an array type its length, `{"array": T, "len":
 E}` (§3).  Schema v5 carries case labels, enumerator values and
 `_Static_assert` conditions as expressions, each an integer constant
@@ -1140,8 +1180,8 @@ at its use site like any other typedef'd type (§5).  Schema v3 is the one
 carrying the full integer type set described in §5: the twelve canonical
 type strings, `const`/array-element type shapes, integer-literal
 `radix`/`suffix` metadata, `cast` expression nodes, and typedef-reference
-annotations — see `VERSIONS.md` for the exact v5→v6, v4→v5, v3→v4,
-v2→v3, and v1→v2 changelogs.
+annotations — see `VERSIONS.md` for every version's changelog, v1→v2
+through v10→v11.
 
 ### Loc structure
 
