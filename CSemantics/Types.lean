@@ -760,6 +760,8 @@ private def one (w : InitWalk) (fuel : Nat) (ty : CType) (path : List (Sum Nat S
       | [([], x)] => match x with
         | .initList _ => .error "too many braces around a scalar initializer"
         | _ => .ok (st.add (path, ty, off, x), rest)
+      -- p6, p7: a designator names an element or a member
+      | (_ :: _, _) :: _ => .error "designator in a scalar's initializer"
       | _ => .error "too many initializers"
   | x =>
     if !isAgg ty || (w.tyOf x).any (sameStruct ty) then

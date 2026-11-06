@@ -952,7 +952,7 @@ by a list in braces (C11 6.7.9), local or static.
 - **Static rules.**  `BadInitializer` for a list C rejects: more items than
   the object has, an empty list, a designator outside the array or naming
   no member, an index for a struct or a member for an array, a scalar in
-  more than one pair of braces.  A designator's index that is not an
+  more than one pair of braces or with a designator.  A designator's index that is not an
   integer constant expression or is negative, an open array past the size
   limit, and a `sizeof` of an open array inside its own list (its type is
   still incomplete, 6.5.3.4p1) are rejected when the program is read.  A
