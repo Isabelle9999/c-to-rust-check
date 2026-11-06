@@ -106,14 +106,14 @@ def test_reject(name: str, error: str) -> None:
 
 
 def test_golden_schema_version() -> None:
-    """Every golden JSON must carry schema_version: 10."""
+    """Every golden JSON must carry schema_version: 11."""
     for name in _PROGRAMS:
         golden = os.path.join(_GOLDENS, f"{name}.json")
         with open(golden) as f:
             data = json.load(f)
         assert (
-            data.get("schema_version") == 10
-        ), f"{name}.json missing schema_version: 10"
+            data.get("schema_version") == 11
+        ), f"{name}.json missing schema_version: 11"
 
 
 def test_reject_goto_full_message() -> None:
@@ -627,3 +627,68 @@ def test_self_in_own_initializer(tmp_path: Any) -> None:
         ["python3", _FRONTEND, str(path)], capture_output=True, text=True
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_string_bytes(tmp_path: Any) -> None:
+    """Each piece of a joined literal is read on its own, so an escape stops
+    at its piece's end; comments and lines between pieces are skipped."""
+    decl = _init(
+        tmp_path,
+        'int f(void) { char *p = "\\x1" "2\\1234" /* c */\n  "\\0" "é\\?"; return 0; }\n',
+    )
+    assert decl["init"] == {"bytes": [1, 50, 83, 52, 0, 195, 169, 63], "kind": "strlit"}
+
+
+def test_string_open_array(tmp_path: Any) -> None:
+    """A character array of unknown size from a string literal is open."""
+    decl = _init(tmp_path, 'int f(void) { char s[] = "ab"; return s[0]; }\n')
+    assert decl["type"] == {"array": "char", "open": True}
+    assert decl["init"] == {"bytes": [97, 98], "kind": "strlit"}
+
+
+def test_trigraph_rejected(tmp_path: Any) -> None:
+    """A trigraph changes the source before it is read (5.2.1.1)."""
+    path = tmp_path / "t.c"
+    path.write_text('int f(void) { char *p = "a??=b"; return p != 0; }\n')
+    result = subprocess.run(
+        ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 2
+    assert result.stderr.strip().endswith("RejectUnsupported(trigraph)")
+
+
+def test_string_ucn(tmp_path: Any) -> None:
+    """A universal character name is its character's UTF-8 bytes (6.4.3)."""
+    decl = _init(
+        tmp_path, 'int f(void) { char *p = "\\u00e9\\U0001F600$"; return 0; }\n'
+    )
+    assert decl["init"]["bytes"] == [195, 169, 240, 159, 152, 128, 36]
+
+
+@pytest.mark.parametrize(
+    "src,ok",
+    [
+        ("int f(void) { return 1; } /* what??! */\n", True),
+        ("int f(void) { return 1; } // a ??/\n\n", False),
+        ('int f(void) { char *p = "a??!"; return p != 0; }\n', False),
+    ],
+)
+def test_trigraph_in_comment(tmp_path: Any, src: str, ok: bool) -> None:
+    """In a comment only ??/ changes the program: it joins two lines."""
+    path = tmp_path / "t.c"
+    path.write_text(src)
+    result = subprocess.run(
+        ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+    )
+    assert (result.returncode == 0) == ok, result.stderr
+
+
+def test_source_not_utf8(tmp_path: Any) -> None:
+    """A source that is not UTF-8 is rejected, not a crash."""
+    path = tmp_path / "t.c"
+    path.write_bytes(b'int f(void) { char *p = "a\xe9b"; return p != 0; }\n')
+    result = subprocess.run(
+        ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 2
+    assert result.stderr.strip().endswith("RejectUnsupported(source not UTF-8)")

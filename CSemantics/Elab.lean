@@ -774,7 +774,12 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
   -- zero; its expressions run in order, each converted to its subobject's
   -- type, then the object takes the whole value; a scalar's is its one
   -- expression (p11)
-  | .decl name ty (.some (.initList items)), n =>
+  | .decl name ty (.some init), n =>
+    match initItems (initWalk ctx) ty (some init) with
+    | none =>
+      let (pre, e', n', ctx') := elabExpr ctx init n
+      (pre ++ [mkDecl ctx' name ty e'], n', addVar ctx' name ty)
+    | some items =>
       match resolveInit (initWalk ctx) false ty items with
       | .ok (leaves, _) =>
         match ty, leaves with
@@ -790,9 +795,6 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
         | _, _ => ([.decl name ty (.some (.initList items))], n, addVar ctx name ty)
       -- the type checker rejects it first
       | .error _ => ([.decl name ty (.some (.initList items))], n, addVar ctx name ty)
-  | .decl name ty (.some e), n =>
-      let (pre, e', n', ctx') := elabExpr ctx e n
-      (pre ++ [mkDecl ctx' name ty e'], n', addVar ctx' name ty)
   | .decl name ty .none, n =>
       ([if ctx.objs.contains name then .obj name ty .none else .decl name ty .none],
        n, addVar ctx name ty)
@@ -1036,7 +1038,7 @@ private def pruneSnaps (body : List CStmt) : Nat → List CStmt
       if body' == body then body else pruneSnaps body' k
 
 private def elabFuncs (funcTable : List (String × CFunc)) (structs : List CStructDef)
-    (statics : List (String × CType)) : List CFunc → Nat → List CFunc × Nat
+    (statics : List (String × CType)) (lits : Std.HashMap String (List Nat)) : List CFunc → Nat → List CFunc × Nat
   | [],      n => ([], n)
   | f :: fs, n =>
       -- every array, struct and union is an object too (D3), parameters
@@ -1056,9 +1058,9 @@ private def elabFuncs (funcTable : List (String × CFunc)) (structs : List CStru
         ([], [], n)
       let initVars := params.map (fun p => (p.name, p.ty)) ++
         f.params.map (fun p => (p.name, p.ty)) ++ f.body.flatMap declaredTypes ++ statics
-      let ctx : TyCtx := { vars := initVars, funcs := funcTable, objs := objs, structs := structs }
+      let ctx : TyCtx := { vars := initVars, funcs := funcTable, objs := objs, structs := structs, lits }
       let (body', n2, ctx') := elabStmts f.ret ctx f.body n1
-      let (fs',   n3) := elabFuncs funcTable structs statics fs n2
+      let (fs',   n3) := elabFuncs funcTable structs statics lits fs n2
       -- each pass drops a statement, and a snapshot made at most three
       let body'' := pruneSnaps body' (3 * ctx'.snapN + 1)
       ({ f with params := params, body := wrapObjs (pre ++ body'') } :: fs', n3)
@@ -1203,19 +1205,19 @@ private def elabConst (ctx : TyCtx) (ty : CType) (e : CExpr) : CExpr :=
 
 -- an initializer list's: each subobject's (C11 6.7.9p4)
 private def elabStatic (ctx : TyCtx) (s : CStatic) : CStatic :=
-  { s with init := s.init.map fun e => match e with
-    | .initList items => match resolveInit (initWalk ctx) false s.ty items, s.ty with
+  { s with init := s.init.map fun e => match initItems (initWalk ctx) s.ty (some e) with
+    | some items => match resolveInit (initWalk ctx) false s.ty items, s.ty with
       | .ok (leaves, _), .array _ _ | .ok (leaves, _), .struct _ _ _ _ =>
         .agg s.ty (leaves.map fun (p, lty, off, e) => (p, off, lty, elabConst ctx lty e))
       | .ok ([(_, _, _, e)], _), _ => elabConst ctx s.ty e
       | _, _ => e
-    | e => elabConst ctx s.ty e }
+    | none => elabConst ctx s.ty e }
 
 def elabProg (prog : CProgram) : CProgram :=
   let prog' := resolveEnumsProg prog
   let funcTable := prog'.functions.map (fun f => (f.name, f))
   let statics := prog'.statics.map (fun s => (s.name, s.ty))
   let ctx : TyCtx := { vars := statics, funcs := funcTable, objs := statics.map (·.1),
-                       structs := prog'.structs }
-  let (fns', _) := elabFuncs funcTable prog'.structs statics prog'.functions (initCounter prog')
+                       structs := prog'.structs, lits := prog'.lits }
+  let (fns', _) := elabFuncs funcTable prog'.structs statics prog'.lits prog'.functions (initCounter prog')
   { prog' with functions := fns', statics := prog'.statics.map (elabStatic ctx) }

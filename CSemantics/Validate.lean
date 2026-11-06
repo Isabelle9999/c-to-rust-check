@@ -588,21 +588,26 @@ end
 -- constant or an address constant for a pointer (6.6p7, p9)
 private def constOf (ctx : TyCtx) (sn : List String) (enums : List CEnumDef) (ty : CType) (e : CExpr) : Bool :=
   match ty with
-  | .scalar _ _ | .enum _ _ => (constValue enums e).isSome
+  -- an address constant here is still a constant; the type checker says
+  -- why it does not fit
+  | .scalar _ _ | .enum _ _ => (constValue enums e).isSome || addrConst ctx sn enums e
   | .ptr _ _ => isNullPtrConst enums e || addrConst ctx sn enums e
   -- a list's zeroing leaf
   | _ => match e with | .agg _ [] => true | _ => false
 
 -- a list's, every expression in it, each for its subobject's type
 private def constInit (ctx : TyCtx) (sn : List String) (enums : List CEnumDef) (s : CStatic) : Bool :=
-  match s.init with
-  | none => true
-  | some (.initList items) => match resolveInit (initWalk ctx [] enums) false s.ty items with
+  match s.init, initItems (initWalk ctx [] enums) s.ty s.init with
+  | none, _ => true
+  | _, some items => match resolveInit (initWalk ctx [] enums) false s.ty items with
     | .ok (leaves, _) => leaves.all fun (_, lty, _, e) => constOf ctx sn enums lty e
     -- the type checker says why
     | .error _ => true
-  | some (.agg _ items) => items.all fun (_, _, lty, e) => constOf ctx sn enums lty e
-  | some e => constOf ctx sn enums s.ty e
+  | some (.agg _ items), _ => items.all fun (_, _, lty, e) => constOf ctx sn enums lty e
+  -- an array takes only a list or a string literal: the type checker says why
+  | some _, _ => match s.ty with
+    | .array _ _ => true
+    | _ => constOf ctx sn enums s.ty (s.init.getD (.intlit 0 .dec ""))
 
 -- validate: resolution and well-formedness check; surface constructs allowed
 def validate (prog : CProgram) : Except (Located ValidationError) ValidatedProgram := do
@@ -620,7 +625,7 @@ def validate (prog : CProgram) : Except (Located ValidationError) ValidatedProgr
   -- statics: a name each, apart from the functions', one type, and a
   -- constant initializer
   let names := prog.statics.map (·.name)
-  let ctx : TyCtx := { vars := prog.statics.map (fun s => (s.name, s.ty)), funcs := [],
+  let ctx : TyCtx := { vars := prog.statics.map (fun s => (s.name, s.ty)), funcs := [], lits := prog.lits,
                        structs := prog.structs }
   prog.statics.forM (fun s =>
     if funs.contains s.name || (names.filter (· == s.name)).length > 1
@@ -657,7 +662,8 @@ def initStatics (ss : List CStatic) :
     let m ← match s.init with
       | none   => pure m
       | some e => at_ (do storeVal m (objPtr m b) (← evalExpr m env e))
-    return if topConst s.ty then setReadOnly m b else m) m
+    -- a string literal's: a write is its own trap (6.4.5p7)
+    return if s.lit.isSome then setLiteral m b else if topConst s.ty then setReadOnly m b else m) m
   return (m, os)
 
 -- a static's initializer that traps would in every run, before it starts:

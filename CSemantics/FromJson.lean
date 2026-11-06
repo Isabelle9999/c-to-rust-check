@@ -63,6 +63,9 @@ private def enumsDefined (enums : List CEnumDef) : CType → Bool
 -- an array's length is an integer constant expression over the program's
 -- enumerators, above 0 (C11 6.7.6.2p1); a struct or union is ss's type of
 -- that tag (size 0 while its definition is still being read)
+-- a string literal before it has an object: a name no C identifier has
+private def litMark (bs : List Nat) : String := "\"" ++ ",".intercalate (bs.map toString)
+
 mutual
 private partial def parseCType? (enums : List CEnumDef) (ss : List CType) (j : Json) : Except String CType := do
   match j with
@@ -196,6 +199,11 @@ private partial def fromJsonCExpr? (enums : List CEnumDef) (ss : List CType) (j 
         | .error _ => pure []
       return (ds, ← it.getObjVal? "init" >>= fromJsonCExpr? enums ss)
     return .initList items
+  -- {"bytes": [b]}: a string literal's bytes, without the null (C11 6.4.5);
+  -- read as a mark the importer replaces with its object (litObjs)
+  | "strlit" =>
+    let bs ← (← j.getObjVal? "bytes" >>= Json.getArr?).toList.mapM (·.getNat?)
+    if bs.any (· > 255) then .error "strlit: a byte past 255" else return .var (litMark bs)
   | k => .error s!"CExpr: unknown kind \"{k}\""
 
 -- sizeof's or _Alignof's type: a complete one (C11 6.5.3.4p1)
@@ -392,7 +400,10 @@ private def parseStatic? (enums : List CEnumDef) (ss : List CType) (j : Json) :
   let redecls ← match j.getObjVal? "redecls" with
     | .ok rs   => (← rs.getArr?).toList.mapM (parseObjType? enums ss)
     | .error _ => pure []
-  return ({ name, ty, init, loc := ← parseLocOpt? j, redecls },
+  let lit ← match j.getObjVal? "literal" with
+    | .ok bs   => some <$> (← bs.getArr?).toList.mapM (·.getNat?)
+    | .error _ => pure none
+  return ({ name, ty, init, loc := ← parseLocOpt? j, redecls, lit },
           (j.getObjValAs? String "func").toOption)
 
 -- the expressions an expression holds
@@ -404,6 +415,44 @@ private def kids : CExpr → List CExpr
   | .call _ as => as
   | .initList its => its.map (·.2)
   | _ => []
+
+-- the string literals each an object (C11 6.4.5p6): an array of char,
+-- read-only, under a name no other name in the program has; identical
+-- literals share one (p7 leaves it unspecified)
+private def litObjs (functions : List CFunc) (statics : List (CStatic × Option String))
+    (asserts : List (CExpr × Option Loc)) :
+    List CFunc × List (CStatic × Option String) × List (CExpr × Option Loc) :=
+  let taken : Std.HashSet String := Std.HashSet.ofList <|
+    functions.map (·.name) ++ statics.map (·.1.name) ++
+    functions.flatMap fun f => f.params.map (·.name) ++ (f.body.flatMap declaredTypes).map (·.1)
+  -- each literal's object by its bytes, the objects in order, the next number
+  let f (e : CExpr) : StateM (Std.HashMap (List Nat) String × Array (List Nat × String) × Nat) CExpr := do
+    match e with
+    | .var v =>
+      if !v.startsWith "\"" then return e
+      let bs := if v == "\"" then [] else ((v.drop 1).toString.splitOn ",").filterMap (·.toNat?)
+      let (byBytes, objs, k) ← get
+      match byBytes.get? bs with
+      | some n => return .var n
+      | none =>
+        let k := Id.run do
+          let mut k := k
+          while taken.contains s!"__lit{k}" do k := k + 1
+          return k
+        let n := s!"__lit{k}"
+        set (byBytes.insert bs n, objs.push (bs, n), k + 1)
+        return .var n
+    | _ => return e
+  let ((functions, statics, asserts), (_, objs, _)) := (do
+    let fs ← functions.mapM fun (fn : CFunc) => do pure { fn with body := ← fn.body.mapM (mapS f) }
+    let ss ← statics.mapM fun ((s : CStatic), (fn : Option String)) => do pure ({ s with init := ← s.init.mapM (mapE f) }, fn)
+    let as ← asserts.mapM fun ((e : CExpr), (l : Option Loc)) => do pure (← mapE f e, l)
+    pure (fs, ss, as)).run ({}, #[], 0)
+  let lits := objs.toList.map fun (bs, n) =>
+    ({ name := n, ty := .array (.scalar mkCharType false) (bs.length + 1),
+       init := some (.initList ((bs ++ [0]).map fun (b : Nat) => ([], .intlit (b : Int) .dec ""))), lit := some bs },
+     (none : Option String))
+  (functions, lits ++ statics, asserts)
 
 -- the variable an lvalue is part of
 private partial def rootVar : CExpr → Option String
@@ -423,11 +472,12 @@ private partial def openSizeof (ctx : TyCtx) (consts : List String) (enums : Lis
 -- in error leaves it open, for the type checker to report
 private def openLen (ctx : TyCtx) (consts : List String) (enums : List CEnumDef) (v : String)
     (ty : CType) (init : Option CExpr) : Except String CType :=
-  match ty, init with
-  | .array e 0, some (.initList items) =>
+  let w := initWalk ctx consts enums
+  match ty, initItems w ty init with
+  | .array e 0, some items =>
     if openSizeof ctx consts enums v (.initList items) then
       .error s!"{v}: sizeof of an array of unknown size in its own initializer"
-    else match resolveInit (initWalk ctx consts enums) true ty items with
+    else match resolveInit w true ty items with
     | .ok (_, n) =>
       if n * typeSize e ≥ 2 ^ 63 then .error "array type is too large" else .ok (.array e n)
     | .error _ => .ok ty
@@ -446,15 +496,15 @@ private partial def openLens (ctx : TyCtx) (consts : List String) (enums : List 
   | s                => return s
 where go := openLens ctx consts enums
 
--- CProgram: schema_version must be exactly 10; checked before any other
+-- CProgram: schema_version must be exactly 11; checked before any other
 -- field; the enumerators come first, for the array lengths and assertions,
 -- then the structs and unions
 instance : Lean.FromJson CProgram where
   fromJson? j := do
     let sv ← match j.getObjVal? "schema_version" with
-      | .error _ => .error "schema_version: missing, expected 10"
+      | .error _ => .error "schema_version: missing, expected 11"
       | .ok v    => v.getInt?
-    if sv ≠ 10 then .error s!"schema_version: expected 10, got {sv}"
+    if sv ≠ 11 then .error s!"schema_version: expected 11, got {sv}"
     else do
     let file      ← j.getObjValAs? String       "file"
     let enums     ← match j.getObjVal? "enums" with
@@ -471,19 +521,21 @@ instance : Lean.FromJson CProgram where
       | .ok sj   => (← sj.getArr?).toList.mapM (parseStatic? enums ss)
       | .error _ => pure []
     let consts := enums.flatMap (·.members.map (·.1))
+    let (functions, statics, asserts) := litObjs functions statics asserts
+    let lits := ({ file := "", functions := [], statics := statics.map (·.1) } : CProgram).lits
     -- open arrays' lengths, before any sizeof reads them; names are unique
     -- per function, so a function's objects and the statics type its lists
     let raw := statics.map (fun (s, _) => (s.name, s.ty))
     let funcs := functions.map (fun f => (f.name, f))
     let functions ← functions.mapM fun f => do
       let vs := raw ++ f.params.map (fun p => (p.name, p.ty)) ++ f.body.flatMap declaredTypes
-      let ctx : TyCtx := { vars := vs, funcs, structs }
+      let ctx : TyCtx := { vars := vs, funcs, structs, lits }
       return { f with body := ← f.body.mapM (openLens ctx consts enums) }
     let statics ← statics.mapM fun (s, fn) => do
       let locals := match fn.bind (fun n => functions.find? (·.name == n)) with
         | some f => f.params.map (fun p => (p.name, p.ty)) ++ f.body.flatMap declaredTypes
         | none   => []
-      let ctx : TyCtx := { vars := raw ++ locals, funcs, structs }
+      let ctx : TyCtx := { vars := raw ++ locals, funcs, structs, lits }
       return ({ s with ty := ← openLen ctx consts enums s.name s.ty s.init }, fn)
     -- a sizeof in a static's initializer is its value, as a type's is: the
     -- statics and, for a block-scope one, its function's objects typed
@@ -676,7 +728,7 @@ instance : Lean.ToJson CProgram where
   toJson p :=
     let base := [("file",           .str p.file),
                  ("functions",      .arr (p.functions.map toJsonCFunc).toArray),
-                 ("schema_version", .num 10)]
+                 ("schema_version", .num 11)]
     let withEnums := if p.enums.isEmpty then base
       else base ++ [("enums", .arr (p.enums.map toJsonCEnumDef).toArray)]
     let withEnums := if p.structs.isEmpty then withEnums
@@ -688,5 +740,6 @@ instance : Lean.ToJson CProgram where
       else withAsserts ++ [("statics", .arr (p.statics.map (fun s =>
         Json.mkObj ([("name", .str s.name), ("type", toJsonCType s.ty)] ++
           s.init.toList.map (fun e => ("init", toJsonCExpr e)) ++
-          (if s.redecls.isEmpty then [] else [("redecls", .arr (s.redecls.map toJsonCType).toArray)])))).toArray)]
+          (if s.redecls.isEmpty then [] else [("redecls", .arr (s.redecls.map toJsonCType).toArray)]) ++
+          s.lit.toList.map (fun bs => ("literal", .arr (bs.map (fun b => .num b)).toArray))))).toArray)]
     Json.mkObj withStatics

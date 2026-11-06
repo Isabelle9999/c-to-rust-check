@@ -187,6 +187,7 @@ def memTrap : MemError → Trap
   | .dead        => .deadDeref
   | .outOfBounds => .oobDeref
   | .readOnly    => .constWrite
+  | .literal     => .literalWrite
   | .invalidBool => .invalidBool
 
 -- the address of block b, with b as provenance

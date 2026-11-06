@@ -1,4 +1,4 @@
-import CSemantics.Runtime
+import CSemantics.Types
 
 private def renderIntType : IntType → String
   | ⟨_, .bool_⟩         => "_Bool"
@@ -210,12 +210,32 @@ private def renderStructDefs (ds : List CStructDef) : String :=
 -- with static storage, all at file scope, each declared before any is
 -- defined, so an initializer may take any one's address; then static
 -- assertions, then functions in their original order.
+-- bytes as a C string literal: printable characters as they are, but for
+-- the quote, the backslash and the question mark (no trigraph forms); the
+-- rest in three octal digits, so no escape runs into what follows
+private def cString (bs : List Nat) : String :=
+  "\"" ++ String.join (bs.map fun b =>
+    if b == 34 || b == 92 || b == 63 then "\\" ++ String.singleton (Char.ofNat b)
+    else if 32 ≤ b && b < 127 then String.singleton (Char.ofNat b)
+    else "\\" ++ String.ofList ((Nat.toDigits 8 (b + 512)).drop 1)) ++ "\""
+
 def render (prog : CProgram) : String :=
-  let enumPart := String.join (prog.enums.map renderEnumDef) ++ renderStructDefs prog.structs ++
-    String.join (prog.statics.map (fun s => "extern " ++ renderDecl s.ty s.name ++ ";\n")) ++
-    String.join (prog.statics.map (fun s =>
+  -- a string literal's object renders as the literal: its name read as its
+  -- text, and no declaration of its own
+  let lits := prog.lits
+  let sub (e : CExpr) : Id CExpr := match e with
+    | .var n => match lits.get? n with
+      | some bs => .var (cString bs)
+      | none => e
+    | _ => e
+  let p : CProgram := { prog with
+    functions := prog.functions.map fun (f : CFunc) => { f with body := f.body.map (mapS sub) }
+    statics := prog.statics.filter (·.lit.isNone) |>.map fun (s : CStatic) => { s with init := s.init.map (mapE sub) } }
+  let enumPart := String.join (p.enums.map renderEnumDef) ++ renderStructDefs p.structs ++
+    String.join (p.statics.map (fun s => "extern " ++ renderDecl s.ty s.name ++ ";\n")) ++
+    String.join (p.statics.map (fun s =>
       renderDecl s.ty s.name ++ (s.init.map (" = " ++ renderExpr ·)).getD "" ++ ";\n"))
-  let assertPart := String.join (prog.asserts.map (fun (e, _) =>
+  let assertPart := String.join (p.asserts.map (fun (e, _) =>
     "_Static_assert(" ++ renderExpr e ++ ", \"\");\n"))
-  let funcPart := String.join (prog.functions.map renderFuncDef)
+  let funcPart := String.join (p.functions.map renderFuncDef)
   enumPart ++ assertPart ++ funcPart

@@ -386,17 +386,23 @@ private def typeCheckStmt (ctx : TyCtx) (enumConsts : List String) (enumTypes : 
   -- C11 6.7.9p11: the initializer must be assignable to the declared type;
   -- a list's expressions each to its subobject's (p17-20); an array of
   -- unknown size has the length its list gives (p22)
-  | .decl _ ty init | .obj _ ty init => match ty, init with
-    | _, some (.initList items) =>
-      match resolveInit (initWalk ctx enumConsts enumTypes) false ty items with
+  -- p14: a character array from a string literal as from a list
+  | .decl _ ty init | .obj _ ty init =>
+    let w := initWalk ctx enumConsts enumTypes
+    match initItems w ty init, ty, init with
+    | some items, _, _ =>
+      match resolveInit w false ty items with
       | .error m => .error (curLoc, .BadInitializer m)
       | .ok (leaves, _) => leaves.forM fun (_, lty, _, e) => match e with
           -- a zeroing leaf
           | .agg _ [] => .ok ()
           | _ => typeCheckAssign ctx enumConsts enumTypes curLoc lty e
-    | .array _ 0, _ => .error (curLoc, .BadInitializer "an array of unknown size needs an initializer list")
-    | _, some e => typeCheckAssign ctx enumConsts enumTypes curLoc ty e
-    | _, none => .ok ()
+    | none, .array _ _, some (.var v) =>
+      if w.lits.contains v then .error (curLoc, .BadInitializer "a string literal for an array not of characters")
+      else typeCheckAssign ctx enumConsts enumTypes curLoc ty (.var v)
+    | none, .array _ 0, _ => .error (curLoc, .BadInitializer "an array of unknown size needs an initializer list")
+    | none, _, some e => typeCheckAssign ctx enumConsts enumTypes curLoc ty e
+    | none, _, none => .ok ()
   | .assign op l r  =>
       match typeOf ctx enumConsts enumTypes l, typeOf ctx enumConsts enumTypes r with
       | .error t, _ => .error (curLoc, t)
@@ -453,12 +459,12 @@ private def typeCheckProg (prog : CProgram) (enumConsts : List String) (enumType
   let statics := prog.statics.map (fun s => (s.name, s.ty))
   let funcs := prog.functions.map (fun g => (g.name, g))
   -- a static's initializer as an initialization (6.7.9p11)
-  let ctx0 : TyCtx := { vars := statics, funcs, structs := prog.structs }
+  let ctx0 : TyCtx := { vars := statics, funcs, structs := prog.structs, lits := prog.lits }
   prog.statics.forM fun s =>
     typeCheckStmt ctx0 enumConsts enumTypes (.scalar ⟨true, .int_⟩ false) s.loc (.decl s.name s.ty s.init)
   prog.functions.forM fun f =>
     let scope := f.params.map (fun p => (p.name, p.ty)) ++ f.body.flatMap declaredTypes ++ statics
-    let ctx : TyCtx := { vars := scope, funcs, structs := prog.structs }
+    let ctx : TyCtx := { vars := scope, funcs, structs := prog.structs, lits := prog.lits }
     f.body.forM (typeCheckStmt ctx enumConsts enumTypes f.ret f.loc)
 
 -- one stage of the pipeline below failed; each variant carries exactly what

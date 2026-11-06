@@ -1,5 +1,9 @@
 import CSemantics.Eval
 
+-- a program's string literals' objects and their bytes, without the null
+def CProgram.lits (p : CProgram) : Std.HashMap String (List Nat) :=
+  p.statics.foldl (fun m s => match s.lit with | some bs => m.insert s.name bs | none => m) {}
+
 -- Static type context; objs: the elaborator's memory objects (address-taken
 -- names, ADR 0002 D3), unused by typeOf; structs: the program's struct and
 -- union definitions
@@ -14,6 +18,8 @@ structure TyCtx where
   snapN   : Nat := 0
   -- enclosing statement
   loc     : Option Loc := none
+  -- the string literals' objects and their bytes, without the null
+  lits    : Std.HashMap String (List Nat) := {}
 
 -- round n up to a multiple of a (a ≥ 1)
 private def alignUp (n a : Nat) : Nat := (n + a - 1) / a * a
@@ -657,6 +663,33 @@ structure InitWalk where
   structs : List CStructDef
   -- an expression's struct or union type, for p13
   tyOf    : CExpr → Option CType
+  -- the string literals' objects, by name, and their bytes without the null
+  lits    : Std.HashMap String (List Nat) := {}
+
+-- an array of a character type, its element type and length (p14)
+def charArr : CType → Option (CType × Nat)
+  | .array e@(.scalar ⟨_, .char_⟩ _) n | .array e@(.scalar ⟨_, .plainChar_⟩ _) n => some (e, n)
+  | _ => none
+
+-- the bytes of string literal e, if it is one
+private def litOf (w : InitWalk) : CExpr → Option (List Nat)
+  | .var n => w.lits.get? n
+  | _ => none
+
+-- a character array from a string literal (p14): its bytes in order, the
+-- null too if there is room or the length is the literal's; more bytes than
+-- the array holds is a constraint violation (p2)
+private def strLeaves (ty : CType) (path : List (Sum Nat String)) (off : Nat) (open_ : Bool)
+    (bs : List Nat) (ls : List Leaf) : Except String (List Leaf × Nat) :=
+  match charArr ty with
+  | none => .error "not a character array"
+  | some (e, n) =>
+    if !open_ && bs.length > n then .error "initializer-string for array is too long"
+    else
+      let k := if open_ then bs.length + 1 else min n (bs.length + 1)
+      let new : List Leaf := ((bs ++ [0]).take k).zipIdx.map fun ((b : Nat), i) =>
+        (path ++ [Sum.inl i], e, off + i, CExpr.intlit (b : Int) .dec "")
+      .ok (new.reverse ++ ls, if open_ then k else 0)
 
 private def sameStruct : CType → CType → Bool
   | .struct a _ _ _, .struct b _ _ _ => a == b
@@ -749,6 +782,16 @@ private def one (w : InitWalk) (fuel : Nat) (ty : CType) (path : List (Sum Nat S
   match fuel with
   | 0 => .error "initializer too deep"
   | fuel + 1 =>
+  -- p14: a character array from a string literal, in braces or not
+  let lit := match e with
+    | .initList [([], x)] => litOf w x
+    | x => litOf w x
+  match charArr ty, lit with
+  | some _, some bs => do
+    let st := braceClear ty path off st
+    let (ls, _) ← strLeaves ty path off false bs st.ls
+    .ok ({ st with ls, hi := max st.hi (off + typeSize ty) }, rest)
+  | _, _ =>
   match e with
   | .initList [] => .error "empty initializer"
   | .initList its =>
@@ -814,6 +857,13 @@ def resolveInit (w : InitWalk) (open_ : Bool) (ty : CType)
   let fuel := 2 ^ 24
   let st : St := { ls := [], mx := 0, hi := 0 }
   if items.isEmpty then .error "empty initializer"
+  -- p14, p22: a character array from a string literal sized by it
+  else if let (some _, [([], x)]) := (charArr ty, items) then
+    match litOf w x with
+    | some bs => strLeaves ty [] 0 open_ bs [] |>.map fun (ls, n) => (ls.reverse, n)
+    | none => do
+      let (st, _) ← fill w fuel open_ ty [] 0 0 false items st
+      .ok (st.ls.reverse, st.mx)
   else if isAgg ty then do
     let (st, _) ← fill w fuel open_ ty [] 0 0 false items st
     .ok (st.ls.reverse, st.mx)
@@ -823,4 +873,11 @@ def resolveInit (w : InitWalk) (open_ : Bool) (ty : CType)
 
 -- the walk for code typed by ctx
 def initWalk (ctx : TyCtx) (enumConsts : List String := []) (enums : List CEnumDef := []) : InitWalk :=
-  { structs := ctx.structs, tyOf := fun e => (typeOf ctx enumConsts enums e).toOption }
+  { structs := ctx.structs, tyOf := fun e => (typeOf ctx enumConsts enums e).toOption, lits := ctx.lits }
+
+-- a declaration's initializer as a list: its own, or a string literal for a
+-- character array (p14); none for an expression
+def initItems (w : InitWalk) (ty : CType) : Option CExpr → Option (List (List (Sum Nat String) × CExpr))
+  | some (.initList its) => some its
+  | some e => if (charArr ty).isSome && (litOf w e).isSome then some [([], e)] else none
+  | none => none
