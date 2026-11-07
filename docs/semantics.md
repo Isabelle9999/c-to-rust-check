@@ -977,10 +977,10 @@ local or static.
   constants (§5.8).
 - **Core.**  The elaborator lowers a list to `CExpr.agg ty items`: the
   items `settle` keeps, each with its designators, offset, type and
-  expression, made pure in turn (Order).  `evalExpr` gives it as a value:
-  zero bytes, then each item's bytes at its offset.  A declaration stores
-  it with the `obj` rule, and `initStatics` a static's, so no step rule is
-  new.  A scalar's list, `int x = {3}`, is its expression.
+  expression, made pure in turn (Order, below).  `evalExpr` gives it as a
+  value: zero bytes, then each item's bytes at its offset.  A declaration
+  stores it with the `obj` rule, and `initStatics` a static's, so no step
+  rule is new.  A scalar's list, `int x = {3}`, is its expression.
 - **Order.**  C leaves the order of a list's expressions unspecified
   (6.7.9p23), and lets an item that a later one overrides go unevaluated
   (p19 and its footnote).  The run takes gcc's and clang's choices
@@ -992,12 +992,12 @@ local or static.
   `{[1] = f(), [0] = g()}` `g` runs first, and in `{x, x++}` the first item
   reads `x` before the increment.  An item's value is kept in a temporary
   only when a later item has side effects.  Where the two differ, an
-  expression for a struct whose members later items set (Resolution), the
-  run is clang's: the expression is evaluated.  An item that is not
-  evaluated cannot trap: in `{[0] = 1 / z, [0] = 3}` with `z` zero the run
-  gives 3, as gcc and clang do, where an implementation that evaluates the
-  item would meet the division by zero.  An item that reads the
-  object it initializes reads it uninitialized (`indetUse` when used,
+  expression for a struct whose members later items set (Resolution,
+  above), the run is clang's: the expression is evaluated.  An item that
+  is not evaluated cannot trap: in `{[0] = 1 / z, [0] = 3}` with `z` zero
+  the run gives 3, as gcc and clang do, where an implementation that
+  evaluates the item would meet the division by zero.  An item that reads
+  the object it initializes reads it uninitialized (`indetUse` when used,
   §5.2), where gcc happens to read an item already written.  Unlike
   operands and calls (§5.6, §5.7), the run does not report a list whose
   result another order could change.
@@ -1006,8 +1006,9 @@ local or static.
   whole object (a union given another member) comes first, `settle`
   having dropped the items before it, and renders as nothing.
 - **Cost.**  Resolving, elaborating and evaluating a list whose items go
-  forward take time linear in its items, a compound literal's too: a
-  table of 16384 entries runs in under two seconds.
+  forward take time linear in its items, a compound literal's too, apart
+  from one sort of the items (n log n): a table of 16384 entries runs in
+  under two seconds.
 
 ## 5.10 String literals
 

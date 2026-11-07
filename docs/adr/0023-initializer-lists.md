@@ -1,6 +1,7 @@
 # 0023 Initializer lists
 
-Status: accepted, 2026-11-05
+Status: accepted, 2026-11-05; the order of a list's items superseded by
+0026
 
 ## Context
 

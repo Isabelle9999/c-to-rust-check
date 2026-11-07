@@ -6,14 +6,14 @@ The Lean importer accepts only schema_version 12.  Documents with a missing or
 different schema_version are rejected before any other field is read, with an error
 naming the found and expected versions.
 
-Schema v11 → v12: a compound literal is `{"kind": "compound", "type": T,
-"items": [...]}`, its type as a declared object's and its items as an
-initializer list's.
-
 Semantics version 9 → 10: an initializer list's items run as gcc and
 clang run them: one that a later item sets again, or sets a subobject
 around, is not evaluated, and the rest run in the order of their
 subobjects, each one's side effects and value before the next.
+
+Schema v11 → v12: a compound literal is `{"kind": "compound", "type": T,
+"items": [...]}`, its type as a declared object's and its items as an
+initializer list's.
 
 Semantics version 8 → 9: compound literals; a block allocates the objects
 declared in an `if`'s arms and a loop's own list; a switch case's objects

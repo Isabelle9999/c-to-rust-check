@@ -41,13 +41,13 @@ gives is a mismatch on a correct translation.
 ## Grounds
 
 Both rules are C's own permissions, so the run stays a C semantics; they
-are the ones both compilers take, checked on 26 list shapes (overrides of
-an item, of a list in braces, of a union member; out of order
-designators; a later item's side effect on an earlier item's read; nested
-lists; compound literals). No step rule changes: `agg` is built from
-fewer, reordered items. A compound literal's items are found among its
-list's own expressions, so the elaborator's recursion on them stays
-structural.
+are the ones both compilers take, as the fixture's cases and the corpus
+program `init_order` check (overrides of an item, of a list in braces,
+of a union member; out of order designators; a later item's side effect
+on an earlier item's read; nested lists; compound literals). No step
+rule changes: `agg` is built from fewer, reordered items. A compound
+literal's items are found among its list's own expressions, so the
+elaborator's recursion on them stays structural.
 
 ## Consequences
 
