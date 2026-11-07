@@ -311,14 +311,6 @@ private def stable : CExpr → Bool
   | .binop "&&" a b => stable a && stable b
   | _ => false
 
--- drop const from a declared scalar type: a hoisted declaration (split from
--- its initializer, see hoistTop) carries no initializer, so it cannot stay
--- const
-private def dropConstTy : CType → CType
-  | .scalar it _ => .scalar it false
-  | .ptr p _     => .ptr p false
-  | other        => other
-
 -- the address an access's lvalue has now, when it can change later: of
 -- *e, e; of a[i], &a[i]; none for a variable outside memory, *&x, or a
 -- snapshot; a snapshot is assigned, so its type is a pointer (an array
@@ -326,11 +318,11 @@ private def dropConstTy : CType → CType
 private def snapAddr (ctx : TyCtx) : CExpr → Option (CExpr × CType)
   | .deref (.var p) =>
       if p.startsWith "__cs" then none
-      else (exprCType ctx (.var p)).map fun t => (.var p, dropConstTy (decay t))
+      else (exprCType ctx (.var p)).map fun t => (.var p, unconst (decay t))
   | .deref (.addrOf (.var _)) => none
-  | .deref e => (exprCType ctx e).map fun t => (e, dropConstTy (decay t))
+  | .deref e => (exprCType ctx e).map fun t => (e, unconst (decay t))
   | .index b i =>
-      (exprCType ctx (.addrOf (.index b i))).map fun t => (.addrOf (.index b i), dropConstTy (decay t))
+      (exprCType ctx (.addrOf (.index b i))).map fun t => (.addrOf (.index b i), unconst (decay t))
   | _ => none
 
 -- C11 6.5p2 compares the objects accessed when the accesses happen, so
@@ -685,10 +677,10 @@ private def elabExpr (ctx : TyCtx) (e : CExpr) (n : Nat) : List CStmt × CExpr �
 -- switch body's block allocates it on entry (blockObjs), so it exists in
 -- every case, and its obj statement sets it, const kept.
 private def hoistTop : CStmt → List CStmt × List CStmt
-  | .decl n ty (.some e)              => ([.assign "=" (.var n) e], [.decl n (dropConstTy ty) .none])
-  | .decl n ty .none                  => ([], [.decl n (dropConstTy ty) .none])
-  | .codeLoc l (.decl n ty (.some e)) => ([.codeLoc l (.assign "=" (.var n) e)], [.decl n (dropConstTy ty) .none])
-  | .codeLoc _ (.decl n ty .none)     => ([], [.decl n (dropConstTy ty) .none])
+  | .decl n ty (.some e)              => ([.assign "=" (.var n) e], [.decl n (unconst ty) .none])
+  | .decl n ty .none                  => ([], [.decl n (unconst ty) .none])
+  | .codeLoc l (.decl n ty (.some e)) => ([.codeLoc l (.assign "=" (.var n) e)], [.decl n (unconst ty) .none])
+  | .codeLoc _ (.decl n ty .none)     => ([], [.decl n (unconst ty) .none])
   | other                             => ([other], [])
 
 -- hoistBody: apply hoistTop to every top-level statement of an already-

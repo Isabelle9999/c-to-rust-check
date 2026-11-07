@@ -225,14 +225,6 @@ private def renderStructDefs (ds : List CStructDef) : String :=
   String.join (ds.map (fun d => kw d ++ d.name ++ " {\n" ++
     String.join (d.fields.map (fun (n, t) => "  " ++ renderDecl t n ++ ";\n")) ++ "};\n"))
 
--- a type with no const at any level, for an object set by a copy
-private def unconst : CType → CType
-  | .scalar it _      => .scalar it false
-  | .enum n _         => .enum n false
-  | .ptr p _          => .ptr p false
-  | .array e n        => .array (unconst e) n
-  | .struct t s a _   => .struct t s a false
-
 -- lv set to v, a value of type ty, by a copy: C assigns no array and no
 -- const object; a struct's value that is no list is an object's (the
 -- elaborator's core keeps them in objects)
@@ -271,7 +263,9 @@ private partial def hoistS : CStmt → List CStmt
   | .block b => [.block (hoistArms b)]
   | s => [s]
 
--- an arm's or loop's statements, its objects set by a copy, an inner if's too
+-- an arm's or loop's statements, its objects set by a copy, an inner if's
+-- too; a loop with objects of its own comes in a block (the elaborator's
+-- wrapObjs), which stmtObjs stops at, so hoistS declares them inside it
 private partial def armSet (ss : List CStmt) : List CStmt := ss.flatMap fun s => match s with
   | .obj n ty (.some v) => [copyTo (.var n) ty v]
   | .obj _ _ .none => []

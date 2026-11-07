@@ -245,6 +245,12 @@ def stripTopConst : CType → CType
   | .struct t s a _ => .struct t s a false
   | other        => other
 
+-- no const of the type's own, an array's elements' included: for an object
+-- set by an assignment or a copy
+def unconst : CType → CType
+  | .array e n => .array (unconst e) n
+  | t          => stripTopConst t
+
 -- a member of a const struct or union is const too (C11 6.5.2.3p3)
 def addConst : CType → CType
   | .scalar it _     => .scalar it true
