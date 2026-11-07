@@ -2377,7 +2377,9 @@ private def runStrings : IO Unit := do
 -- new one each pass of a loop's body but one for its condition, const ones
 -- in a switch's case). Then a literal's object named apart from the
 -- program's names, a check against the expression around it, and
--- literals C rejects, each for its reason
+-- literals C rejects, each for its reason. Then a render gcc compiles and
+-- runs to C's value, read and elaborated, and a loop condition's object
+-- declared before the loop
 private def runCompounds : IO Unit := do
   let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/compounds.c"] }
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
@@ -2482,19 +2484,24 @@ private def runCompounds : IO Unit := do
 -- list, f(1) uses an item that read the object it initializes, f(6) writes
 -- a const array; f(2)-f(5) give C's values, f(3) a later list and another
 -- union member starting a subobject again, f(5) a designator into a member
--- an expression set keeping the rest. Then lists C rejects, each for its
+-- an expression set keeping the rest; f(7)-f(15) items in the order of
+-- their subobjects, each one's side effects and value before the next, and
+-- one a later item sets again, or sets a subobject around, never run, as
+-- gcc and clang (f(5) and f(11) as clang; gcc drops the expression), so
+-- f(16)'s division by zero never runs. Then lists C rejects, each for its
 -- reason
 private def runInits : IO Unit := do
   let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/inits.c"] }
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
   let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"inits: {repr e}"))
-  for (k, t, line) in [(0, Trap.divByZero, 28), (1, Trap.indetUse, 33), (6, Trap.constWrite, 67)] do
+  for (k, t, line) in [(0, Trap.divByZero, 40), (1, Trap.indetUse, 45), (6, Trap.constWrite, 79)] do
     match runProgram vp "f" [.scalar (vi32 k)] 1000 with
     | .ok (.trapped t' (some l)) =>
       if t' != t || l.line != line then
         throw (IO.userError s!"inits: f({k}): expected {repr t} on line {line}, got {repr t'} on {l.line}")
     | r => throw (IO.userError s!"inits: f({k}): expected {repr t}, got {repr r}")
-  for (k, v) in [(2, 408), (3, 1190), (4, 983), (5, 75)] do
+  for (k, v) in [(2, 408), (3, 1190), (4, 983), (5, 75), (7, 2), (8, 1233), (9, 323), (10, 20011),
+      (11, 1731), (12, 333), (13, 135), (14, 520), (15, 613256401), (16, 34)] do
     match runProgram vp "f" [.scalar (vi32 k)] 1000 with
     | .ok (.done (some (.int _ v'))) =>
       if v' != v then throw (IO.userError s!"inits: f({k}): expected {v}, got {v'}")
@@ -2526,6 +2533,8 @@ private def runInits : IO Unit := do
         "array index in initializer is not an integer constant expression"),
       ("int f(void){ char a[] = {[9223372036854775807] = 1}; return a[0]; }", "array type is too large"),
       ("int y; static int t[1] = {y}; int f(void){ return t[0]; }", "NotConstantInit \"t\""),
+      -- an overridden item still checked (6.7.9p4), as gcc does
+      ("int y; static int t[1] = {[0] = y, [0] = 2}; int f(void){ return t[0]; }", "NotConstantInit \"t\""),
       ("struct P { int x; }; int f(void){ struct P p = {1}; int a[1] = {p}; return a[0]; }", "NotAssignable"),
       ("int f(void){ int a[] = {1, (int)sizeof a}; return a[1]; }",
         "sizeof of an array of unknown size in its own initializer")] do
@@ -2545,6 +2554,9 @@ private def runInits : IO Unit := do
   let cc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-w", "-c", "/tmp/lean_inits_render.c",
     "-o", "/tmp/lean_inits_render.o"] }
   if cc.exitCode != 0 then throw (IO.userError s!"inits: rendered union list does not compile: {cc.stderr}")
+  -- the static's list and the local's, the items before the zeroing one dropped
+  if ((render vp.prog).splitOn "{.c = ((char)(0))}").length != 3 then
+    throw (IO.userError ("inits: rendered union lists not {.c = ((char)(0))}: " ++ render vp.prog))
   -- an array of unknown size reaches the checker only through a document
   let doc := "{\"schema_version\": 12, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", \"ret\": \"int\", " ++
     "\"params\": [], \"body\": [{\"kind\": \"decl\", \"name\": \"a\", \"type\": {\"array\": \"int\", \"open\": true}}, " ++
@@ -2555,7 +2567,7 @@ private def runInits : IO Unit := do
     if ((toString (repr e)).splitOn "an array of unknown size needs an initializer list").length < 2 then
       throw (IO.userError s!"inits: open array without a list: {repr e}")
   | .ok _ => throw (IO.userError "inits: open array without a list accepted")
-  IO.println "inits: lists give C's objects; lists C rejects rejected, each for its reason"
+  IO.println "inits: lists give C's objects, their items run as gcc and clang run them; lists C rejects rejected, each for its reason"
 
 -- the refinement proof runs CPrograms.PairOrder: it must be the pipeline's
 -- own output for the corpus program, and start what initConfig starts
@@ -3457,7 +3469,7 @@ private def runRenderCheck : IO Unit := do
       IO.println s!"render-check {name} [{compiler}]: ok"
   IO.println "render check: all type fixtures compile ok"
 
--- ── accept/reject oracle (ADR 0002 D2, D8, D9; ADR 0004; ADR 0005; ADR 0007; ADR 0022; ADR 0023; ADR 0024; ADR 0025) ─
+-- ── accept/reject oracle (ADR 0002 D2, D8, D9; ADR 0004; ADR 0005; ADR 0007; ADR 0022; ADR 0023; ADR 0024; ADR 0025; ADR 0026) ─
 -- each entry's Bool is C's own verdict (true = accept, false = reject);
 -- the pinned gcc and clang (VERSIONS.md) agree with every one under
 -- -std=c11 -pedantic-errors -Wall -Wextra -Werror -c
@@ -3717,7 +3729,10 @@ private def oracleCases : List (Bool × String) := [
   (false, "int f(void){ (const int){1} = 2; return 0; }"),
   (false, "int f(void){ int *p = (int[]){\"ab\"}; return p[0]; }"),
   (false, "struct P { int x; }; int f(void){ return (struct P){1}.z; }"),
-  (false, "int f(void){ int *p = &(int[]){1, 2}; return *p; }")]
+  (false, "int f(void){ int *p = &(int[]){1, 2}; return *p; }"),
+  -- an overridden item is still checked
+  (false, "struct P { int x; }; int f(void){ struct P p = {1}; int a[1] = {[0] = p, [0] = 2}; return a[0]; }"),
+  (false, "struct P { int x; }; int f(void){ struct P p = {1}; return (int[1]){[0] = p, [0] = 2}[0]; }")]
 
 -- our own verdict: frontend-reject or any pipeline error means reject
 private def pipelineAccepts (src : String) (path : String) : IO Bool := do

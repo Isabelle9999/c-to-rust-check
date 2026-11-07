@@ -331,22 +331,24 @@ private def snapAddr (ctx : TyCtx) : CExpr → Option (CExpr × CType)
 -- guard and address is kept in a snapshot temporary (the address set only
 -- when the guard holds), evaluated quietly so it never traps where the
 -- program would not; pruneSnaps drops the ones no check reads
+-- (both lists newest first, so a long list is linear)
 private def snap (ctx : TyCtx) (a : List Access) : List CStmt × List Access × TyCtx :=
-  a.foldl (fun (ss, acc, ctx) x =>
+  let (ss, acc, ctx) := a.foldl (fun (ss, acc, ctx) x =>
     let int : CType := .scalar ⟨true, .int_⟩ false
     let (ss1, g, ctx1) : List CStmt × CExpr × TyCtx :=
       if stable x.guard then ([], x.guard, ctx) else
         let (t, ctx1) := freshS ctx
         ([.decl t int (.some (.quiet (.unop "!" (.unop "!" x.guard))))], .var t, addVar ctx1 t int)
     match snapAddr ctx1 x.lv with
-    | none => (ss ++ ss1, acc ++ [{ x with guard := g }], ctx1)
+    | none => (ss1.reverse ++ ss, { x with guard := g } :: acc, ctx1)
     | some (addr, pty) =>
         let (p, ctx2) := freshS ctx1
         let ctx3 := { addVar ctx2 p pty with snaps := (p, x.lv) :: ctx2.snaps }
         let set := if g == one then [CStmt.decl p pty (.some (.quiet addr))]
           else [.decl p pty .none, .ite g [.assign "=" (.var p) (.quiet addr)] .none]
-        (ss ++ ss1 ++ set, acc ++ [{ x with guard := g, lv := .deref (.var p) }], ctx3))
+        (set.reverse ++ ss1.reverse ++ ss, { x with guard := g, lv := .deref (.var p) } :: acc, ctx3))
     ([], [], ctx)
+  (ss.reverse, acc.reverse, ctx)
 
 -- snapshot declarations made inside a branch, moved before it so the
 -- checks after the branch can read them; the branch keeps their values
@@ -370,6 +372,42 @@ private def readOf (ctx : TyCtx) (e : CExpr) (a : List Access) : List CStmt × L
 -- other list stays as it is
 private def wrapObjs (ss : List CStmt) : List CStmt :=
   if (blockObjs ss).isEmpty then ss else [.block ss]
+
+-- a list's expressions, a nested list's too, each smaller than the list
+-- it came from, so the elaborator may recurse on the ones settle keeps
+private def flatItems (top : List (List (Sum Nat String) × CExpr)) :
+    (its : List (List (Sum Nat String) × CExpr)) → sizeOf its ≤ sizeOf top →
+    List { x : CExpr // sizeOf x < sizeOf top }
+  | [], _ => []
+  | (_, .initList inner) :: rest, h =>
+    flatItems top inner (by simp at h ⊢; omega) ++ flatItems top rest (by simp at h ⊢; omega)
+  | (_, e) :: rest, h => ⟨e, by simp at h; omega⟩ :: flatItems top rest (by simp at h ⊢; omega)
+termination_by its => sizeOf its
+
+-- the first of xs that is e, and the ones after it
+private def after {p : CExpr → Prop} (e : CExpr) : List { x // p x } → Option ({ x // p x } × List { x // p x })
+  | [] => none
+  | x :: r => if x.1 == e then some (x, r) else after e r
+
+-- a list's items run in turn, each one's statements, then its value (C11
+-- 6.7.9p23 leaves the order open; gcc and clang take this one): a value
+-- that a later item's statements could change is kept in a temporary first
+private def inTurn (ctx : TyCtx) (its : List (List CStmt × CExpr × CType)) (n : Nat) :
+    List CStmt × List CExpr × Nat :=
+  let (ss, vs, n, _) := its.foldr (fun (pre, e, ty) (ss, vs, n, later) =>
+    let mine (v : String) := pre.any fun s => match s with
+      | .decl x _ _ | .obj x _ _ => x == v
+      | _ => false
+    let fixed := match e with
+      | .intlit _ _ _ | .agg _ [] => true
+      | .var v | .deref (.addrOf (.var v)) => mine v
+      | _ => false
+    let later' := later || !pre.isEmpty
+    if later && !fixed then
+      let (t, n') := fresh n
+      (pre ++ [.decl t ty (.some (castIfNeeded ctx ty e))] ++ ss, .var t :: vs, n', later')
+    else (pre ++ ss, castIfNeeded ctx ty e :: vs, n, later')) ([], [], n, false)
+  (ss, vs, n)
 
 -- an assignment's value is the value stored (C11 6.5.16p3), kept in a
 -- temporary: a call later in the expression may change the object before
@@ -569,35 +607,41 @@ private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × N
   -- core only, never in a surface program
   | .unseq a b, n => ([], .unseq a b, n, ctx, [])
   | .quiet e, n => ([], .quiet e, n, ctx, [])
-  -- a compound literal's list: its expressions in order, nested lists
-  -- too; they are indeterminately sequenced (C11 6.7.9p23), so no check
-  -- between them, and their values are used when the object is set
-  | .initList items, n =>
-      let (pre, its, n1, ctx1, acc) := items.attach.foldl
-        (fun (acc : List CStmt × List (List (Sum Nat String) × CExpr) × Nat × TyCtx × List Access) ⟨(ds, e), _⟩ =>
-          let (preAcc, itsAcc, nAcc, ctxAcc, aAcc) := acc
-          let (pre1, e', n1, ctx1, a1) := elabExprA ctxAcc e nAcc
-          let (c, ae) := readOf ctx1 e' a1
-          (preAcc ++ pre1 ++ c, itsAcc ++ [(ds, e')], n1, ctx1, aAcc ++ ae))
-        ([], [], n, ctx, [])
-      let (sa, acc', ctx2) := snap ctx1 acc
-      (pre ++ sa, .initList its, n1, ctx2, acc')
+  -- surface only, inside a declaration or a compound literal
+  | .initList its, n => ([], .initList its, n, ctx, [])
   -- C11 6.5.2.5p5: an object of the enclosing block, set where the literal
-  -- is evaluated, as a declaration's list sets its object (6.7.9); its own
-  -- name, so nothing else aliases it
+  -- is evaluated, as a declaration's list sets its object (6.7.9), the
+  -- items settle keeps in turn; they are indeterminately sequenced (p23),
+  -- so no check between them; its own name, so nothing else aliases it
   | .compound ty items, n =>
-      let (pre, l, n1, ctx1, a) := elabExprA ctx (.initList items) n
-      let its := match l with | .initList its => its | _ => items
-      let (o, n2) := fresh n1
-      let ctx2 := { addVar ctx1 o ty with objs := o :: ctx1.objs }
+      let occ := flatItems items items (Nat.le_refl _)
       -- the type checker rejects a list in error first
-      let v := match resolveInit (initWalk ctx2) false ty its, ty with
-        | .ok (leaves, _), .array _ _ | .ok (leaves, _), .struct _ _ _ _ =>
-          .agg ty (leaves.map fun (p, lty, off, e) => (p, off, lty, castIfNeeded ctx2 lty e))
-        | .ok ([(_, _, _, e)], _), _ => castIfNeeded ctx2 ty e
-        | _, _ => .initList its
+      let ls := match resolveInit (initWalk ctx) false ty items with
+        | .ok (leaves, _) => settle leaves
+        | .error _ => []
+      -- each kept leaf elaborated by its item, looked for from the last
+      -- one found on, so a list that goes forward is linear; a zero or a
+      -- string's byte is its own value
+      let (its, n1, ctx1, accs, _) := ls.foldl (fun (its, n, c, accs, rest) (_, lty, _, e) =>
+          let found := match e with
+            | .intlit _ _ _ | .agg _ [] => none
+            | _ => after e rest <|> after e occ
+          match found with
+          | some (⟨x, _⟩, rest') =>
+            let (pre, e', n', c', a) := elabExprA c x n
+            let (ck, a') := readOf c' e' a
+            ((pre ++ ck, e', lty) :: its, n', c', a' :: accs, rest')
+          | none => (([], e, lty) :: its, n, c, accs, rest)) ([], n, ctx, [], occ)
+      let (pre, vs, n2) := inTurn ctx1 its.reverse n1
+      let (sa, acc', ctx2) := snap ctx1 accs.reverse.flatten
+      let (o, n3) := fresh n2
+      let ctx3 := { addVar ctx2 o ty with objs := o :: ctx2.objs }
+      let v := match ty, ls.zip vs with
+        | .array _ _, lv | .struct _ _ _ _, lv => .agg ty (lv.map fun ((p, lty, off, _), v) => (p, off, lty, v))
+        | _, [(_, v)] => v
+        | _, _ => .compound ty items
       let arr := match ty with | .array _ _ => true | _ => false
-      (pre ++ [.obj o ty (.some v)], if arr then .var o else .deref (.addrOf (.var o)), n2, ctx2, a)
+      (pre ++ sa ++ [.obj o ty (.some v)], if arr then .var o else .deref (.addrOf (.var o)), n3, ctx3, acc')
   | .agg ty items, n => ([], .agg ty items, n, ctx, [])
   -- C11 6.5.3.2p3: &*e is equivalent to e; neither operator is evaluated
   | .addrOf (.deref inner), n =>
@@ -807,11 +851,14 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
       | .ok (leaves, _) =>
         match ty, leaves with
         | .array _ _, _ | .struct _ _ _ _, _ =>
-          -- both newest first, so a long list is linear
-          let (pre, its, n', ctx') := leaves.foldl (fun (pre, its, n, c) (p, lty, off, e) =>
-              let (pre', e', n', c') := elabExpr c e n
-              (pre'.reverse ++ pre, (p, off, lty, castIfNeeded c' lty e') :: its, n', c')) ([], [], n, ctx)
-          (pre.reverse ++ [.obj name ty (.some (.agg ty its.reverse))], n', addVar ctx' name ty)
+          let ls := settle leaves
+          -- newest first, so a long list is linear
+          let (its, n1, ctx1) := ls.foldl (fun (its, n, c) (_, lty, _, e) =>
+              let (pre, e', n', c') := elabExpr c e n
+              ((pre, e', lty) :: its, n', c')) ([], n, ctx)
+          let (pre, vs, n2) := inTurn ctx1 its.reverse n1
+          (pre ++ [.obj name ty (.some (.agg ty (ls.zip vs |>.map fun ((p, lty, off, _), v) => (p, off, lty, v))))],
+           n2, addVar ctx1 name ty)
         | _, [(_, _, _, e)] =>
           let (pre, e', n', ctx') := elabExpr ctx e n
           (pre ++ [mkDecl ctx' name ty e'], n', addVar ctx' name ty)
@@ -1235,7 +1282,7 @@ private def elabStatic (ctx : TyCtx) (s : CStatic) : CStatic :=
   { s with init := s.init.map fun e => match initItems (initWalk ctx) s.ty (some e) with
     | some items => match resolveInit (initWalk ctx) false s.ty items, s.ty with
       | .ok (leaves, _), .array _ _ | .ok (leaves, _), .struct _ _ _ _ =>
-        .agg s.ty (leaves.map fun (p, lty, off, e) => (p, off, lty, elabConst ctx lty e))
+        .agg s.ty ((settle leaves).map fun (p, lty, off, e) => (p, off, lty, elabConst ctx lty e))
       | .ok ([(_, _, _, e)], _), _ => elabConst ctx s.ty e
       | _, _ => e
     | none => elabConst ctx s.ty e }
