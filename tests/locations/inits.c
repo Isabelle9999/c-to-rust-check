@@ -1,6 +1,7 @@
 /* initializer lists: designators, braces left out, arrays sized by their
    lists, a later list for a subobject or another union member starting it
-   again, and what is not set zero */
+   again, and what is not set zero; items run in the order of their
+   subobjects, and one a later item sets again not at all */
 struct pt {
   int x;
   int y;
@@ -21,6 +22,17 @@ enum { K2 = 2 };
 static const int tab[] = {4, 5, [5] = 6, 7};
 static int *tp[] = {(int *)&tab[1], (int *)tab + 6, 0};
 static int nt[] = {sizeof tab / sizeof tab[0]};
+
+static int n;
+static int t(int v) {
+  n = n * 10 + v;
+  return v;
+}
+static struct pt mk(int v) {
+  t(v);
+  struct pt r = {v, v};
+  return r;
+}
 
 int f(int i) {
   int z = 0;
@@ -65,6 +77,53 @@ int f(int i) {
     const int c[2] = {1, 2};
     int *q = (int *)c;
     *q = 3;
+  }
+  n = 0;
+  if (i == 7) {
+    int a[2] = {[0] = t(1), [0] = 2};
+    return n * 100 + a[0];
+  }
+  if (i == 8) {
+    int a[3] = {[2] = t(3), [0] = t(1), [1] = t(2)};
+    return n * 10 + a[2];
+  }
+  if (i == 9) {
+    struct pt v = {t(1), t(2), .x = t(3)};
+    return n * 10 + v.x;
+  }
+  if (i == 10) {
+    int x = 0;
+    int a[2] = {[1] = x++, [0] = x};
+    int b[2] = {x, x++};
+    return a[0] * 1000 + a[1] * 100 + b[0] * 10 + b[1] + x * 10000;
+  }
+  if (i == 11) {
+    struct box b = {.p = mk(1), .v[0] = t(3), .p.x = t(7)};
+    return n * 10 + b.p.y;
+  }
+  if (i == 12) {
+    struct box b = {.p.x = t(1), .p.y = t(2), .p = mk(3)};
+    return n * 100 + b.p.x * 10 + b.p.y;
+  }
+  if (i == 13) {
+    int m[2][2] = {{t(1), t(2)}, [0][1] = t(3), [1] = {t(4)}, [1][0] = t(5)};
+    return n;
+  }
+  if (i == 14) {
+    union un u = {.s.x = t(1), .b[0] = 2};
+    struct box b = {.p = mk(4), .p = {.x = t(5)}};
+    return n * 100 + u.b[0] * 10 + b.p.y;
+  }
+  if (i == 15) {
+    int x = 0;
+    int *p = (int[3]){[2] = t(2), [0] = t(1), [1] = t(3), [0] = 4};
+    int *q = (int[2]){x, x++};
+    int (*m)[2] = (int[2][2]){[1] = {0, t(6)}, [0] = {t(5), x}};
+    return n * 1000 + p[0] * 100 + q[0] * 10 + q[1] + x + m[0][1] * 10000000 + m[1][1] * 100000000;
+  }
+  if (i == 16) {
+    int a[2] = {[0] = 10 / z, [0] = 3, 4};
+    return a[0] * 10 + a[1];
   }
   return 0;
 }

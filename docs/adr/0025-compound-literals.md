@@ -10,7 +10,7 @@ it has static storage; inside one it has automatic storage associated with
 the enclosing block (p5), so it lives to that block's end, even when it is
 made in an arm of `?:`, `&&` or `||`; one in a loop's condition or step is
 one object for the whole loop, set again on each pass (6.8.5p5,
-6.5.2.5p16). The elaborator made those arms blocks of their own whenever
+6.5.2.5p15). The elaborator made those arms blocks of their own whenever
 they declared an object, and a loop's condition and step blocks of each
 pass, which would end such an object too early; and it hoisted a switch
 case's objects without `const`. The front end rejected every compound

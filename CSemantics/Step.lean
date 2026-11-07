@@ -66,7 +66,7 @@ def storeIndex (mem : Mem) (env : Env) (b i e : CExpr) : Except Trap Mem := do
 -- an obj statement: store the initializer in the object's block, then a
 -- const object turns read-only (D1); without one, the block is still as
 -- allocated, never written. An object of a loop's condition is set on each
--- pass, a const one too (C11 6.5.2.5p16)
+-- pass, a const one too (C11 6.5.2.5p15)
 def initObj (mem : Mem) (env : Env) (x : String) (ty : CType) (init : Option CExpr) :
     Except Trap Mem := do
   let b ← match env.objs[x]? with

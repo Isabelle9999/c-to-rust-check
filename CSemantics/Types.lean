@@ -245,6 +245,12 @@ def stripTopConst : CType → CType
   | .struct t s a _ => .struct t s a false
   | other        => other
 
+-- no const of the type's own, an array's elements' included: for an object
+-- set by an assignment or a copy
+def unconst : CType → CType
+  | .array e n => .array (unconst e) n
+  | t          => stripTopConst t
+
 -- a member of a const struct or union is const too (C11 6.5.2.3p3)
 def addConst : CType → CType
   | .scalar it _     => .scalar it true
@@ -849,6 +855,19 @@ def resolveInit (w : InitWalk) (open_ : Bool) (ty : CType)
   else do
     let (st, _) ← one w fuel ty [] 0 (.initList items) [] st
     .ok (st.ls.reverse, st.mx)
+
+-- the leaves a list runs, from resolveInit's, as gcc and clang run them:
+-- one that a later leaf sets again, or sets a subobject around, is not
+-- evaluated (C11 6.7.9p19 and its footnote, DR 208); the rest in the
+-- order of their offsets (p23 leaves it open), a later leaf inside an
+-- earlier one still after it, the sort being stable. A leaf past every byte set so far
+-- drops nothing, so a list that goes forward stays linear
+def settle (ls : List Leaf) : List Leaf :=
+  let (kept, _) := ls.foldl (fun (ks, hi) l =>
+    let (p, t, o, _) := l
+    let ks := if hi ≤ o then ks else ks.filter fun (q, _, _, _) => !p.isPrefixOf q
+    (l :: ks, max hi (o + typeSize t))) (([] : List Leaf), 0)
+  kept.reverse.mergeSort fun (_, _, o, _) (_, _, o', _) => o ≤ o'
 
 -- the walk for code typed by ctx
 def initWalk (ctx : TyCtx) (enumConsts : List String := []) (enums : List CEnumDef := []) : InitWalk :=

@@ -34,6 +34,13 @@ private def renderType (ty : CType) : String := renderDecl ty ""
 private def commas (xs : List String) : String :=
   xs.foldl (fun acc s => if acc.isEmpty then s else acc ++ ", " ++ s) ""
 
+-- an item zeroing the whole object, as a union given another member is:
+-- settle has dropped the items before it, and C zeroes what a list leaves
+-- (6.7.9p21), so it renders as nothing
+private def rootZero : List (Sum Nat String) × Nat × CType × CExpr → Bool
+  | ([], _, _, .agg _ []) => true
+  | _ => false
+
 -- an initializer item's designators, [i] or .f each, then " = "
 private def renderDesig (ds : List (Sum Nat String)) : String :=
   if ds.isEmpty then "" else
@@ -88,17 +95,11 @@ private def renderExpr : CExpr → String
       renderDesig ds ++ renderExpr e) ++ "}"
   | .compound ty items => "((" ++ renderType ty ++ "){" ++ commas (items.attach.map fun ⟨(ds, e), _⟩ =>
       renderDesig ds ++ renderExpr e) ++ "})"
-  -- zero, all of it (6.7.9p21)
-  | .agg _ []        => "{0}"
-  -- a zeroing item for the whole object voids the items before it, which
-  -- are left out
+  -- zero, all of it, with no item left (6.7.9p21)
   | .agg _ items     =>
-      let root (it : List (Sum Nat String) × Nat × CType × CExpr) : Bool := match it with
-        | ([], _, _, .agg _ []) => true
-        | _ => false
-      let k := items.zipIdx.foldl (fun k (it, i) => if root it then i + 1 else k) 0
-      "{" ++ commas ((items.attach.zipIdx.filter (·.2 ≥ k)).map fun (⟨(ds, _, _, e), _⟩, _) =>
-        renderDesig ds ++ renderExpr e) ++ "}"
+      let its := items.attach.filter fun ⟨it, _⟩ => !rootZero it
+      if its.isEmpty then "{0}" else
+      "{" ++ commas (its.map fun ⟨(ds, _, _, e), _⟩ => renderDesig ds ++ renderExpr e) ++ "}"
 termination_by e => sizeOf e
 decreasing_by
   all_goals first
@@ -225,25 +226,13 @@ private def renderStructDefs (ds : List CStructDef) : String :=
   String.join (ds.map (fun d => kw d ++ d.name ++ " {\n" ++
     String.join (d.fields.map (fun (n, t) => "  " ++ renderDecl t n ++ ";\n")) ++ "};\n"))
 
--- a type with no const at any level, for an object set by a copy
-private def unconst : CType → CType
-  | .scalar it _      => .scalar it false
-  | .enum n _         => .enum n false
-  | .ptr p _          => .ptr p false
-  | .array e n        => .array (unconst e) n
-  | .struct t s a _   => .struct t s a false
-
 -- lv set to v, a value of type ty, by a copy: C assigns no array and no
 -- const object; a struct's value that is no list is an object's (the
 -- elaborator's core keeps them in objects)
 private def copyTo (lv : CExpr) (ty : CType) (v : CExpr) : CStmt :=
   let src : CExpr := match v, ty with
     | .agg _ items, _ =>
-      -- a zeroing item for the whole object voids the items before it
-      let k := items.zipIdx.foldl (fun k (it, i) => match it with
-        | ([], _, _, .agg _ []) => i + 1
-        | _ => k) 0
-      let its := (items.drop k).map fun (ds, _, _, e) => (ds, e)
+      let its := (items.filter (!rootZero ·)).map fun (ds, _, _, e) => (ds, e)
       .compound ty (if its.isEmpty then [([], .intlit 0 .dec "")] else its)
     | e, .struct _ _ _ _ => e
     | e, _ => .compound ty [([], e)]
@@ -271,7 +260,9 @@ private partial def hoistS : CStmt → List CStmt
   | .block b => [.block (hoistArms b)]
   | s => [s]
 
--- an arm's or loop's statements, its objects set by a copy, an inner if's too
+-- an arm's or loop's statements, its objects set by a copy, an inner if's
+-- too; a loop with objects of its own comes in a block (the elaborator's
+-- wrapObjs), which stmtObjs stops at, so hoistS declares them inside it
 private partial def armSet (ss : List CStmt) : List CStmt := ss.flatMap fun s => match s with
   | .obj n ty (.some v) => [copyTo (.var n) ty v]
   | .obj _ _ .none => []
