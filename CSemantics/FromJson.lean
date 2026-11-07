@@ -199,6 +199,16 @@ private partial def fromJsonCExpr? (enums : List CEnumDef) (ss : List CType) (j 
         | .error _ => pure []
       return (ds, ← it.getObjVal? "init" >>= fromJsonCExpr? enums ss)
     return .initList items
+  -- {"type": T, "items": [...]}: (T){ items } (C11 6.5.2.5), T as a declared
+  -- object's, so an array may be of unknown size ({"array": T, "open": true})
+  | "compound" =>
+    let tj ← j.getObjVal? "type"
+    let ty ← if (tj.getObjValAs? Bool "open").toOption == some true then
+        do pure (CType.array (← tj.getObjVal? "array" >>= parseCType? enums ss) 0)
+      else parseCType? enums ss tj
+    match ← fromJsonCExpr? enums ss (Json.mkObj [("items", ← j.getObjVal? "items"), ("kind", "initlist")]) with
+    | .initList its => return .compound ty its
+    | _ => .error "compound: no list"
   -- {"bytes": [b]}: a string literal's bytes, without the null (C11 6.4.5);
   -- read as a mark the importer replaces with its object (litObjs)
   | "strlit" =>
@@ -413,18 +423,23 @@ private def kids : CExpr → List CExpr
   | .member e _ _ | .quiet e | .field e _ _ _ => [e]
   | .ternary c t f => [c, t, f]
   | .call _ as => as
-  | .initList its => its.map (·.2)
+  | .initList its | .compound _ its => its.map (·.2)
   | _ => []
+
+-- every name the program declares, its enumerators too
+private def progNames (enums : List CEnumDef) (functions : List CFunc)
+    (statics : List (CStatic × Option String)) : Std.HashSet String :=
+  Std.HashSet.ofList <| enums.flatMap (·.members.map (·.1)) ++ functions.map (·.name) ++
+    statics.map (·.1.name) ++
+    functions.flatMap fun f => f.params.map (·.name) ++ (f.body.flatMap declaredTypes).map (·.1)
 
 -- the string literals each an object (C11 6.4.5p6): an array of char,
 -- read-only, under a name no other name in the program has; identical
 -- literals share one (p7 leaves it unspecified)
-private def litObjs (functions : List CFunc) (statics : List (CStatic × Option String))
-    (asserts : List (CExpr × Option Loc)) :
+private def litObjs (enums : List CEnumDef) (functions : List CFunc)
+    (statics : List (CStatic × Option String)) (asserts : List (CExpr × Option Loc)) :
     List CFunc × List (CStatic × Option String) × List (CExpr × Option Loc) :=
-  let taken : Std.HashSet String := Std.HashSet.ofList <|
-    functions.map (·.name) ++ statics.map (·.1.name) ++
-    functions.flatMap fun f => f.params.map (·.name) ++ (f.body.flatMap declaredTypes).map (·.1)
+  let taken := progNames enums functions statics
   -- each literal's object by its bytes, the objects in order, the next number
   let f (e : CExpr) : StateM (Std.HashMap (List Nat) String × Array (List Nat × String) × Nat) CExpr := do
     match e with
@@ -453,6 +468,42 @@ private def litObjs (functions : List CFunc) (statics : List (CStatic × Option 
        init := some (.initList ((bs ++ [0]).map fun (b : Nat) => ([], .intlit (b : Int) .dec ""))), lit := some bs },
      (none : Option String))
   (functions, lits ++ statics, asserts)
+
+-- a compound literal outside a function an object with static storage
+-- (C11 6.5.2.5p5): a static of its type, set by its list, under a name no
+-- other name in the program has; one in a block-scope static's initializer
+-- is automatic, so not constant, and stays for the validator to reject
+private def clObjs (enums : List CEnumDef) (functions : List CFunc)
+    (statics : List (CStatic × Option String)) : List (CStatic × Option String) :=
+  let taken := progNames enums functions statics
+  -- the objects, innermost first, and the next number
+  let f (loc : Option Loc) (e : CExpr) : StateM (Array CStatic × Nat) CExpr := do
+    match e with
+    | .compound ty its =>
+      let (objs, k) ← get
+      let k := Id.run do
+        let mut k := k
+        while taken.contains s!"__cl{k}" do k := k + 1
+        return k
+      let n := s!"__cl{k}"
+      set (objs.push { name := n, ty, init := some (.initList its), loc }, k + 1)
+      return .var n
+    | _ => return e
+  let (ss, (objs, _)) := (statics.mapM fun ((s : CStatic), (fn : Option String)) => do
+    if fn.isSome then pure (s, fn) else pure ({ s with init := ← s.init.mapM (mapE (f s.loc)) }, fn)).run (#[], 0)
+  objs.toList.map (·, none) ++ ss
+
+-- a compound literal of an array of unknown size has its list's length
+-- (C11 6.5.2.5p4, 6.7.9p22); a list in error leaves it open, for the type
+-- checker to report
+private def openCompound (ctx : TyCtx) (consts : List String) (enums : List CEnumDef) :
+    CExpr → Except String CExpr
+  | .compound (.array e 0) its =>
+    match resolveInit (initWalk ctx consts enums) true (.array e 0) its with
+    | .ok (_, n) =>
+      if n * typeSize e ≥ 2 ^ 63 then .error "array type is too large" else .ok (.compound (.array e n) its)
+    | .error _ => .ok (.compound (.array e 0) its)
+  | x => .ok x
 
 -- the variable an lvalue is part of
 private partial def rootVar : CExpr → Option String
@@ -496,15 +547,15 @@ private partial def openLens (ctx : TyCtx) (consts : List String) (enums : List 
   | s                => return s
 where go := openLens ctx consts enums
 
--- CProgram: schema_version must be exactly 11; checked before any other
+-- CProgram: schema_version must be exactly 12; checked before any other
 -- field; the enumerators come first, for the array lengths and assertions,
 -- then the structs and unions
 instance : Lean.FromJson CProgram where
   fromJson? j := do
     let sv ← match j.getObjVal? "schema_version" with
-      | .error _ => .error "schema_version: missing, expected 11"
+      | .error _ => .error "schema_version: missing, expected 12"
       | .ok v    => v.getInt?
-    if sv ≠ 11 then .error s!"schema_version: expected 11, got {sv}"
+    if sv ≠ 12 then .error s!"schema_version: expected 12, got {sv}"
     else do
     let file      ← j.getObjValAs? String       "file"
     let enums     ← match j.getObjVal? "enums" with
@@ -521,7 +572,8 @@ instance : Lean.FromJson CProgram where
       | .ok sj   => (← sj.getArr?).toList.mapM (parseStatic? enums ss)
       | .error _ => pure []
     let consts := enums.flatMap (·.members.map (·.1))
-    let (functions, statics, asserts) := litObjs functions statics asserts
+    let (functions, statics, asserts) := litObjs enums functions statics asserts
+    let statics := clObjs enums functions statics
     let lits := ({ file := "", functions := [], statics := statics.map (·.1) } : CProgram).lits
     -- open arrays' lengths, before any sizeof reads them; names are unique
     -- per function, so a function's objects and the statics type its lists
@@ -530,13 +582,15 @@ instance : Lean.FromJson CProgram where
     let functions ← functions.mapM fun f => do
       let vs := raw ++ f.params.map (fun p => (p.name, p.ty)) ++ f.body.flatMap declaredTypes
       let ctx : TyCtx := { vars := vs, funcs, structs, lits }
-      return { f with body := ← f.body.mapM (openLens ctx consts enums) }
+      return { f with body := ← f.body.mapM fun s => do
+        openLens ctx consts enums (← mapS (openCompound ctx consts enums) s) }
     let statics ← statics.mapM fun (s, fn) => do
       let locals := match fn.bind (fun n => functions.find? (·.name == n)) with
         | some f => f.params.map (fun p => (p.name, p.ty)) ++ f.body.flatMap declaredTypes
         | none   => []
       let ctx : TyCtx := { vars := raw ++ locals, funcs, structs, lits }
-      return ({ s with ty := ← openLen ctx consts enums s.name s.ty s.init }, fn)
+      let init ← s.init.mapM (mapE (openCompound ctx consts enums))
+      return ({ s with ty := ← openLen ctx consts enums s.name s.ty init, init }, fn)
     -- a sizeof in a static's initializer is its value, as a type's is: the
     -- statics and, for a block-scope one, its function's objects typed
     let vars := statics.map (fun (s, _) => (s.name, s.ty))
@@ -638,6 +692,8 @@ private def toJsonCExpr : CExpr → Json
                 ("suffix", .str ""), ("value", Lean.toJson (0 : Int))]
   | .initList items  => Json.mkObj [("items", .arr (items.attach.map fun ⟨(ds, e), _⟩ =>
       toJsonItem ds (toJsonCExpr e)).toArray), ("kind", .str "initlist")]
+  | .compound ty items => Json.mkObj [("items", .arr (items.attach.map fun ⟨(ds, e), _⟩ =>
+      toJsonItem ds (toJsonCExpr e)).toArray), ("kind", .str "compound"), ("type", Lean.toJson ty)]
   -- core only, never in a document: written as the designated list it is
   | .agg _ items     => Json.mkObj [("items", .arr (items.attach.map fun ⟨(ds, _, _, e), _⟩ =>
       toJsonItem ds (toJsonCExpr e)).toArray), ("kind", .str "initlist")]
@@ -728,7 +784,7 @@ instance : Lean.ToJson CProgram where
   toJson p :=
     let base := [("file",           .str p.file),
                  ("functions",      .arr (p.functions.map toJsonCFunc).toArray),
-                 ("schema_version", .num 11)]
+                 ("schema_version", .num 12)]
     let withEnums := if p.enums.isEmpty then base
       else base ++ [("enums", .arr (p.enums.map toJsonCEnumDef).toArray)]
     let withEnums := if p.structs.isEmpty then withEnums

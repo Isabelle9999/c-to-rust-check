@@ -93,6 +93,12 @@ inductive CExpr where
   -- constant expression) or a member's name (.inr), and its expression or
   -- nested list
   | initList  (items : List (List (Sum Nat String) × CExpr))
+  -- surface: (ty){ items } (C11 6.5.2.5), an unnamed object of type ty set
+  -- by its list as a declaration's is; an lvalue. The importer gives an
+  -- array of unknown size its list's length, and makes one outside a
+  -- function a static; the elaborator makes one inside a function an object
+  -- of its block
+  | compound  (ty : CType) (items : List (List (Sum Nat String) × CExpr))
   -- core only: the value of an object of type ty that is zero but for the
   -- items: each at its path, byte offset and type, from its expression
   | agg       (ty : CType) (items : List (List (Sum Nat String) × Nat × CType × CExpr))
@@ -197,6 +203,7 @@ partial def mapE {m : Type → Type} [Monad m] (f : CExpr → m CExpr) (e : CExp
     | .sizeofExpr x    => do pure (CExpr.sizeofExpr (← g x))
     | .member x n a    => do pure (CExpr.member (← g x) n a)
     | .initList its    => do pure (CExpr.initList (← its.mapM fun (d, x) => do pure (d, ← g x)))
+    | .compound t its  => do pure (CExpr.compound t (← its.mapM fun (d, x) => do pure (d, ← g x)))
     | .field p n o t   => do pure (CExpr.field (← g p) n o t)
     | .quiet x         => do pure (CExpr.quiet (← g x))
     | .unseq a b       => do
@@ -235,11 +242,25 @@ def unLoc : CStmt → CStmt
   | .codeLoc _ s => s
   | s            => s
 
--- the objects declared directly in a statement list
-def blockObjs (body : List CStmt) : List (String × CType) :=
-  body.filterMap (fun s => match unLoc s with
-    | .obj n ty _ => some (n, ty)
-    | _           => none)
+-- the objects a block allocates on entry (C11 6.2.4p6): those its
+-- statements declare, in an if's arms too, since the arms the elaborator
+-- makes for ?:, && and || are no blocks of C, and in a loop's own list,
+-- its condition's and step's, since a loop is entered once (6.8.5p5); a
+-- block or switch inside allocates its own, and an if's arm, a loop's body
+-- and a loop are blocks when they declare one (Elab.lean's wrapObjs)
+mutual
+def stmtObjs : CStmt → List (String × CType)
+  | .obj n ty _          => [(n, ty)]
+  | .ite _ t none        => blockObjs t
+  | .ite _ t (some e)    => blockObjs t ++ blockObjs e
+  | .whl _ b             => blockObjs b
+  | .codeLoc _ s         => stmtObjs s
+  | _                    => []
+
+def blockObjs : List CStmt → List (String × CType)
+  | []      => []
+  | s :: ss => stmtObjs s ++ blockObjs ss
+end
 
 -- strip codeLoc everywhere in the statement tree (used in tests only, not in proofs)
 mutual

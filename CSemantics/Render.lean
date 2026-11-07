@@ -86,6 +86,8 @@ private def renderExpr : CExpr → String
   | .quiet e         => "(" ++ renderExpr e ++ ")"
   | .initList items  => "{" ++ commas (items.attach.map fun ⟨(ds, e), _⟩ =>
       renderDesig ds ++ renderExpr e) ++ "}"
+  | .compound ty items => "((" ++ renderType ty ++ "){" ++ commas (items.attach.map fun ⟨(ds, e), _⟩ =>
+      renderDesig ds ++ renderExpr e) ++ "})"
   -- zero, all of it (6.7.9p21)
   | .agg _ []        => "{0}"
   -- a zeroing item for the whole object voids the items before it, which

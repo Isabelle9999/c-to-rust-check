@@ -1367,7 +1367,7 @@
       "ret": "int"
     }
   ],
-  "schema_version": 11,
+  "schema_version": 12,
   "statics": [
     {
       "init": {

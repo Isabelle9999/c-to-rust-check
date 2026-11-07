@@ -211,6 +211,12 @@ def setReadOnly (m : Mem) (b : BlockId) : Mem :=
     { m with blocks := m.blocks.set b { m.blocks[b] with readOnly := true } h }
   else m
 
+-- a block written again, as an object set on each pass of a loop
+def setWritable (m : Mem) (b : BlockId) : Mem :=
+  if h : b < m.blocks.size then
+    { m with blocks := m.blocks.set b { m.blocks[b] with readOnly := false } h }
+  else m
+
 -- a string literal's block: read-only, a write its own trap
 def setLiteral (m : Mem) (b : BlockId) : Mem :=
   if h : b < m.blocks.size then
@@ -503,6 +509,16 @@ theorem setReadOnly_wf (m : Mem) (b : BlockId) (hwf : m.wf) : (setReadOnly m b).
 
 /-- info: 'setReadOnly_wf' depends on axioms: [propext] -/
 #guard_msgs in #print axioms setReadOnly_wf
+
+theorem setWritable_wf (m : Mem) (b : BlockId) (hwf : m.wf) : (setWritable m b).wf := by
+  unfold setWritable
+  split
+  · rename_i h
+    exact block_update_wf m b hwf h _ rfl rfl (fun _ => (hwf.2.2.2.2 b h) ‹_›)
+  · exact hwf
+
+/-- info: 'setWritable_wf' depends on axioms: [propext] -/
+#guard_msgs in #print axioms setWritable_wf
 
 theorem setLiteral_wf (m : Mem) (b : BlockId) (hwf : m.wf) : (setLiteral m b).wf := by
   unfold setLiteral

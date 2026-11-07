@@ -106,14 +106,14 @@ def test_reject(name: str, error: str) -> None:
 
 
 def test_golden_schema_version() -> None:
-    """Every golden JSON must carry schema_version: 11."""
+    """Every golden JSON must carry schema_version: 12."""
     for name in _PROGRAMS:
         golden = os.path.join(_GOLDENS, f"{name}.json")
         with open(golden) as f:
             data = json.load(f)
         assert (
-            data.get("schema_version") == 11
-        ), f"{name}.json missing schema_version: 11"
+            data.get("schema_version") == 12
+        ), f"{name}.json missing schema_version: 12"
 
 
 def test_reject_goto_full_message() -> None:
@@ -692,3 +692,35 @@ def test_source_not_utf8(tmp_path: Any) -> None:
     )
     assert result.returncode == 2
     assert result.stderr.strip().endswith("RejectUnsupported(source not UTF-8)")
+
+
+def test_compound_literal(tmp_path: Any) -> None:
+    """A compound literal is its type, as a declared object's (an array of
+    unknown size open), and its list's items."""
+    decl = _init(
+        tmp_path, "int f(void) { int *p = (int[]){1, [2] = 3}; return p[0]; }\n"
+    )
+    assert decl["init"]["kind"] == "compound"
+    assert decl["init"]["type"] == {"array": "int", "open": True}
+    assert [it.get("desig") for it in decl["init"]["items"]] == [
+        None,
+        [{"index": {"kind": "intlit", "radix": 10, "suffix": "", "value": 2}}],
+    ]
+
+
+def test_compound_postfix(tmp_path: Any) -> None:
+    """A compound literal takes postfix operators (6.5.2p1) and is sizeof's
+    operand (6.5.3p1); pycparser 3.00 parses neither."""
+    decl = _init(
+        tmp_path,
+        "struct P { int x; }; int f(void) { int n = (int[]){1}[0] + (struct P){2}.x +"
+        " (&(struct P){3})->x + (int)sizeof (int[]){4, 5} + (int){6}++; return n; }\n",
+    )
+    kinds = [e["kind"] for e in _collect_exprs(decl["init"])]
+    assert kinds.count("compound") == 5
+    assert (
+        "index" in kinds
+        and "member" in kinds
+        and "sizeof" in kinds
+        and "incdec" in kinds
+    )
