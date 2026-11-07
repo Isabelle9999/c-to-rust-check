@@ -1,10 +1,18 @@
 # VERSIONS
-JSON AST schema: 11
-Semantics version: 8
+JSON AST schema: 12
+Semantics version: 9
 
-The Lean importer accepts only schema_version 11.  Documents with a missing or
+The Lean importer accepts only schema_version 12.  Documents with a missing or
 different schema_version are rejected before any other field is read, with an error
 naming the found and expected versions.
+
+Schema v11 → v12: a compound literal is `{"kind": "compound", "type": T,
+"items": [...]}`, its type as a declared object's and its items as an
+initializer list's.
+
+Semantics version 8 → 9: compound literals; a block allocates the objects
+declared in an `if`'s arms and a loop's own list; a switch case's objects
+are no longer hoisted, so they keep `const`.
 
 Schema v10 → v11: a string literal is `{"kind": "strlit", "bytes": [b]}`,
 its bytes without the null; a static's `"literal": [b]` marks a string

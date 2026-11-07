@@ -74,14 +74,16 @@ matching the controlling expression against each case's constants or, when
 none match, by the default's own position (or `n + 1` with no default), and
 runs the numbered bodies in a one-pass `while (1)` loop whose guards
 (`k <= i`, not `k == i`) let execution fall through case to case until a
-`break` or `return`. A declaration made directly in a case's statements
+`break` or `return`. A variable declared directly in a case's statements
 moves ahead of the dispatch without its initializer, which stays in place
 as an assignment, so a jump to a later case skips only the initializer
-(C11 6.8.4.2p7). Statements before a switch's first case label become a
+(C11 6.8.4.2p7); a memory object (§5.2) stays in place, since the switch
+body's block allocates it on entry, and a jump past it skips only its
+initialization. Statements before a switch's first case label become a
 leading case of their own, numbered the same way but never selected by the
-`if`-chain or the default — it is never entered — though a declaration
-there still hoists, and still loses only its initializer, like any other
-case's — see `docs/adr/0004-switch-lowering.md`.
+`if`-chain or the default — it is never entered — though a variable
+declared there still hoists, and still loses only its initializer, like
+any other case's — see `docs/adr/0004-switch-lowering.md`.
 `fullPipeline` (`CSemantics/Run.lean`) enforces core form on the elaborated
 program via `checkCoreForm`, rejecting any function the elaborator left not
 fully reduced (`NotCoreForm` error, located at the function's own `f.loc`).
@@ -420,7 +422,7 @@ not portable; the Lean column states what this semantics does.
 | Pointer arithmetic or subtraction leaving a row but staying in its enclosing array (`int *p = a[1]; p[7]`, or `a[1] - a[0]`, in `int a[4][5]`) | Undefined behavior | Checked against the whole block, so no trap: a pointer does not carry its row's length (D8) |
 | Dereference of a null pointer | Undefined behavior | `.trapped .nullDeref` |
 | Dereference of a pointer to an object whose lifetime ended | Undefined behavior | `.trapped .deadDeref` |
-| Store to a `const` object through a pointer that casts `const` away | Undefined behavior | `.trapped .constWrite`; except an object declared directly in a `switch` case's statements, which the switch lowering hoists without `const`: the store happens |
+| Store to a `const` object through a pointer that casts `const` away | Undefined behavior | `.trapped .constWrite` |
 | Store to a string literal (6.4.5p7) | Undefined behavior | `.trapped .literalWrite` (§5.10) |
 | Read of a never-written struct or union whose address is never taken, copied whole (6.3.2.1p2) | Undefined behavior | Copied, bytes and all; no trap: every struct and union is a memory object, and a struct value is never a trap representation (6.2.6.1p6); a member read from the copy is still an indeterminate value (§5.3) |
 | Expression evaluation order | Unspecified | Fixed left-to-right (elaborator makes all side-effecting subexpressions explicit before evaluation) |
@@ -594,10 +596,19 @@ pointer always finds its dead block.
   `Env.objs`; `obj` stores
   the initializer, after which a `const` object is read-only.  The blocks
   are freed when the list ends, when a `brk` leaves it, or when the
-  function returns (§2).  Each loop iteration enters its body again, so it
-  gets new blocks (6.8.5p5); a `for` init's objects end with the loop; a
-  `switch` whose lowering hoists an object is a block of its own.  A
-  program that takes no address runs exactly as before.
+  function returns (§2).  A selection or iteration statement is a block,
+  and so is each of its bodies (6.8.4p3, 6.8.5p5): an `if`, a `switch` or a
+  loop whose condition, step or `for` init makes an object is a `block` of
+  its own, entered once, and so is an `if`'s arm or a loop's body that
+  declares one, entered on each pass, so each pass gets new blocks.  A
+  block allocates the objects declared in an `if`'s arms too, and those in
+  a loop's own list, its condition's and step's, which the loop sets again
+  on each pass, a `const` one too: the arms the elaborator makes for `?:`,
+  `&&` and `||` are no blocks of C, so an object made there, a compound
+  literal's (§5.11), lives to its block's end.  An object declared
+  directly in a `switch` case's statements is the switch body's, allocated
+  when the body is entered, so it exists in every case.  A program that
+  takes no address runs exactly as before.
 - **Operations.** `&x` is a pointer to x's block.  `*e` loads at e's
   address by e's pointee type, and `*e = v` stores there; `*e op= v` and
   `(*e)++` elaborate to a load and a store through the same pointer.
@@ -923,7 +934,7 @@ location.
   its address stays valid after the function that took it returns.
   `statics_unchanged`: no step changes the table.
 
-**Not yet supported**: compound literals, more than one file.
+**Not yet supported**: more than one file.
 
 ## 5.9 Initializer lists
 
@@ -970,9 +981,12 @@ by a list in braces (C11 6.7.9), local or static.
   `int x = {3}`, is its expression.
 - **Order.**  C leaves the order of a list's expressions, and of their
   writes to the object, unspecified (6.7.9p23).  The run takes one order:
-  every item left to right, then the whole object.  An item that reads the
-  object it initializes reads it uninitialized (`indetUse` when used,
-  §5.2), where gcc happens to read an item already written.  Unlike
+  every item's side effects and calls left to right, then the whole object,
+  each item's value read as the object is set; so in `{x, x++}` the first
+  item reads `x` after the second's increment, which gcc and clang read
+  before it.  An item that reads the object it initializes reads it
+  uninitialized (`indetUse` when used, §5.2), where gcc happens to read an
+  item already written.  Unlike
   operands and calls (§5.6, §5.7), the run does not report a list whose
   result another order could change.
 - **Rendered C.**  `agg` renders as a list with a designator for every
@@ -982,8 +996,6 @@ by a list in braces (C11 6.7.9), local or static.
 - **Cost.**  Resolving, elaborating and evaluating a list whose items go
   forward take time linear in its items: a table of 16384 entries runs in
   under two seconds.
-
-**Not yet supported**: compound literals.
 
 ## 5.10 String literals
 
@@ -1023,7 +1035,60 @@ undefined behavior (p7, J.2 entry 33).
   digits, and the quote, backslash and question mark escaped; the object has
   no declaration of its own.
 
-**Not yet supported**: wide and UTF literals, compound literals.
+**Not yet supported**: wide and UTF literals.
+
+## 5.11 Compound literals
+
+ADR `0025-compound-literals.md`.  `(T){ list }` is an unnamed object of
+type `T`, set by its list as a declaration's is, and an lvalue (C11
+6.5.2.5p4); outside a function it has static storage, inside one it is an
+object of the enclosing block (p5).
+
+- **Front end.**  A compound literal is `{"kind": "compound", "type": T,
+  "items": [...]}`, its type as a declared object's (an array of unknown
+  size open) and its list's items as an initializer list's (§5.9).
+  pycparser 3.00 ends a postfix expression at a compound literal, reads
+  `sizeof (T){...}` as `sizeof (T)` and gives a compound literal no
+  location, so the front end's parser takes the postfix operators after one
+  (6.5.2p1), gives it to `sizeof` whole, and locates it at its `(`.
+  Rejected: a variable length array type (p1), a struct or union defined in
+  the type.
+- **Types.**  The importer gives an open array its list's length.  The
+  type checker checks each compound literal's list, nested ones and those
+  under `sizeof` included, as a declaration's of its type (p2, 6.7.9); the
+  importer folds a static initializer's `sizeof` only when its operand's
+  lists check, and leaves the rest for the type checker to reject.
+- **Objects.**  The elaborator makes one in a function an object of its
+  own name, declared where the literal is evaluated and set there by its
+  list, `obj t T (agg ...)`, and puts the object in the literal's place.
+  Its block allocates it on entry (6.2.4p6), so it lives to that block's
+  end, an arm of `?:`, `&&` or `||` included (§5.2's lifetimes); a loop's
+  body makes a new one each pass, while one in a loop's condition or step
+  is the loop's, set again on each pass (p16), and one in an `if`'s
+  condition ends with the `if`.  A `const` one is read-only once set.
+  The list's expressions are indeterminately sequenced (6.7.9p23), so no
+  check runs between them, but they are unsequenced with the operands
+  around the literal (§5.6).
+- **Static ones.**  The importer makes one outside a function a static
+  of its type, set by its list, under a name no other name has (`__cl0`,
+  ...), apart from the enumerators too: its items must be constants (p3,
+  §5.8), and its address is one.
+  One in a block-scope static's initializer is automatic, so not a
+  constant: `NotConstantInit`.  So is a file-scope one whose value, not
+  address, initializes (`int x = (int){3};`), which gcc rejects under
+  `-pedantic-errors` and clang accepts.
+- **Rendered C.**  Read, a compound literal renders as itself.  In an
+  elaborated program, an object an arm declares renders before the `if`,
+  since C would end it with the arm, and is set by a copy
+  (`__builtin_memcpy` from a compound literal of its value) where the arm
+  set it; an object of a loop's condition or step renders so before the
+  loop.
+- **Order.**  As a declaration's list (§5.9): side effects left to right,
+  values read as the object is set; another order is as valid (6.7.9p23),
+  and gcc and clang may take one.  Identical `const` ones are distinct
+  objects here, which C allows (6.5.2.5p7).
+
+**Not yet supported**: `sizeof e` of one in a constant expression (§5.2).
 
 ---
 
@@ -1167,9 +1232,9 @@ assumption about the semantics.
 The front end (`frontend/c_to_json.py`) emits a `"loc"` field on every
 statement node and every function definition it serializes to JSON, since
 schema version 2; a block comment becomes blanks that keep every line and
-column.  The current schema version is **11** (field
-`schema_version: 11` in the top-level object); the Lean importer accepts only
-11 and rejects anything else with an error naming the found and expected
+column.  The current schema version is **12** (field
+`schema_version: 12` in the top-level object); the Lean importer accepts only
+12 and rejects anything else with an error naming the found and expected
 versions.  Schema v6 gives an array type its length, `{"array": T, "len":
 E}` (§3).  Schema v5 carries case labels, enumerator values and
 `_Static_assert` conditions as expressions, each an integer constant
@@ -1181,7 +1246,7 @@ carrying the full integer type set described in §5: the twelve canonical
 type strings, `const`/array-element type shapes, integer-literal
 `radix`/`suffix` metadata, `cast` expression nodes, and typedef-reference
 annotations — see `VERSIONS.md` for every version's changelog, v1→v2
-through v10→v11.
+through v11→v12.
 
 ### Loc structure
 
