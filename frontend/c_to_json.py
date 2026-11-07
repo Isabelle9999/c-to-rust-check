@@ -35,6 +35,55 @@ def _strip_comments(src: str) -> str:
     return _COMMENT_RE.sub(_rep, src)
 
 
+# ── parser ────────────────────────────────────────────────────────────────────
+
+
+class _Parser(CParser):  # type: ignore[misc]
+    """pycparser 3.00 ends a postfix expression at a compound literal and
+    reads sizeof (T){...} as sizeof (T); in C11 a compound literal takes
+    postfix operators (6.5.2p1) and is sizeof's operand (6.5.3p1)."""
+
+    def _parse_postfix_expression(self) -> c_ast.Node:
+        tok = self._peek()
+        expr = super()._parse_postfix_expression()
+        if not isinstance(expr, c_ast.CompoundLiteral):
+            return expr
+        # pycparser gives a compound literal no location: its "("
+        if tok is not None:
+            expr.coord = self._tok_coord(tok)
+        while True:
+            if self._accept("LBRACKET"):
+                sub = self._parse_expression()
+                self._expect("RBRACKET")
+                expr = c_ast.ArrayRef(expr, sub, expr.coord)
+            elif self._peek_type() in {"PERIOD", "ARROW"}:
+                op = self._advance()
+                name = self._advance()
+                if name.type not in {"ID", "TYPEID"}:
+                    self._parse_error("Invalid struct reference", self._tok_coord(name))
+                field = c_ast.ID(name.value, self._tok_coord(name))
+                expr = c_ast.StructRef(expr, op.value, field, expr.coord)
+            elif self._peek_type() in {"PLUSPLUS", "MINUSMINUS"}:
+                expr = c_ast.UnaryOp("p" + self._advance().value, expr, expr.coord)
+            else:
+                return expr
+
+    def _parse_unary_expression(self) -> c_ast.Node:
+        if self._peek_type() == "SIZEOF":
+            mark = self._mark()
+            tok = self._advance()
+            if (
+                self._try_parse_paren_type_name() is not None
+                and self._peek_type() == "LBRACE"
+            ):
+                self._reset(mark)
+                self._advance()
+                expr = self._parse_unary_expression()
+                return c_ast.UnaryOp(tok.value, expr, self._tok_coord(tok))
+            self._reset(mark)
+        return super()._parse_unary_expression()
+
+
 # ── rejection ─────────────────────────────────────────────────────────────────
 
 
@@ -481,7 +530,7 @@ class Exporter:
         for i, line in enumerate(self._lines, 1):
             if re.search(r"\?\?[=(/)'<!>-]", line):
                 raise Reject(f"{path}:{i}: RejectUnsupported(trigraph)")
-        parser = CParser()
+        parser = _Parser()
         try:
             tree = parser.parse(stripped, filename=path)
         except Exception as exc:
@@ -602,7 +651,7 @@ class Exporter:
         result: dict = {
             "file": os.path.basename(path),
             "functions": funcs,
-            "schema_version": 11,
+            "schema_version": 12,
         }
         if self._statics:
             result["statics"] = [
@@ -1126,6 +1175,8 @@ class Exporter:
             return {"e": self._expr(node.expr), "kind": "deref"}
         if isinstance(node, c_ast.StructRef):
             return self._member(node)
+        if isinstance(node, c_ast.CompoundLiteral):
+            return self._expr(node)
         raise Reject(f"RejectUnsupported(lvalue:{type(node).__name__})")
 
     def _member(self, node: c_ast.StructRef) -> dict:  # type: ignore[type-arg]
@@ -1292,6 +1343,17 @@ class Exporter:
                 item["init"] = self._expr(x)
                 items.append(item)
             return {"items": items, "kind": "initlist"}
+
+        if isinstance(node, c_ast.CompoundLiteral):
+            # (T){ list } (C11 6.5.2.5): T as a declared object's, an array
+            # of unknown size open, its length the list's
+            t = node.type.type
+            if isinstance(t, c_ast.ArrayDecl) and t.dim is None:
+                ty = {"array": self._local_type(t.type), "open": True}
+            else:
+                ty = self._local_type(t)
+            init = self._expr(node.init)
+            return {"items": init["items"], "kind": "compound", "type": ty}
 
         self._reject(
             getattr(node, "coord", None), f"RejectUnsupported({type(node).__name__})"

@@ -59,6 +59,7 @@ private def addrTakenExpr : CExpr → List String
   | .deref e         => addrTakenExpr e
   | .member e _ _    => addrTakenExpr e
   | .initList items  => items.attach.flatMap (fun ⟨(_, e), _⟩ => addrTakenExpr e)
+  | .compound _ items => items.attach.flatMap (fun ⟨(_, e), _⟩ => addrTakenExpr e)
   | _                => []
 termination_by e => sizeOf e
 decreasing_by
@@ -372,8 +373,9 @@ private def readOf (ctx : TyCtx) (e : CExpr) (a : List Access) : List CStmt × L
   let r := ownRead ctx e
   (unseqCheck ctx r (a.filter fun x => x.write && x.late), a ++ r)
 
--- a list that declares a memory object becomes a block, so the objects
--- die with it (C11 6.2.4p6); any other list stays as it is
+-- a list that is a block of C and declares a memory object, an if's arm's
+-- included, becomes a block, so the objects die with it (C11 6.2.4p6); any
+-- other list stays as it is
 private def wrapObjs (ss : List CStmt) : List CStmt :=
   if (blockObjs ss).isEmpty then ss else [.block ss]
 
@@ -428,7 +430,8 @@ private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × N
         let (sr, ar', ctx6) := snap ctx5 ar
         let (hr, pre2') := hoistSnaps (pre2 ++ sr)
         let lit (v : Int) : CExpr := .intlit v .dec ""
-        let full := wrapObjs (pre2' ++ [mkAssign ctx6 (.var t) (.binop op (lit (if op == "&&" then 1 else 0)) r')])
+        -- an arm is no block of C: its objects are its block's (blockObjs)
+        let full := pre2' ++ [mkAssign ctx6 (.var t) (.binop op (lit (if op == "&&" then 1 else 0)) r')]
         let short := [mkAssign ctx6 (.var t) (lit (if op == "&&" then 0 else 1))]
         (pre1 ++ [.decl t ty .none, .decl g ty (.some (.unop "!" (.unop "!" l')))] ++ sl ++ hr ++
            [if op == "&&" then .ite l' full (.some short) else .ite l' short (.some full)],
@@ -518,7 +521,8 @@ private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × N
         (typeOf ctx4 [] [] (.ternary c' t' f')).toOption.getD (.scalar ⟨true, .int_⟩ false)
       let ctx5 := addVar ctx4 r resultTy
       -- the condition is sequenced before the arm that runs (6.5.15p4); g
-      -- keeps which ran; each arm's objects are taken inside it
+      -- keeps which ran; each arm's objects are taken inside it; an arm is
+      -- no block of C, so its objects are its block's (blockObjs)
       let (cc, ac2) := readOf ctx1 c' ac
       let (cT, aT2) := readOf ctx3 t' aT
       let (cF, aF2) := readOf ctx4 f' af
@@ -531,7 +535,7 @@ private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × N
       let (hT, tPre') := hoistSnaps (tPre ++ cT ++ sT)
       let (hF, fPre') := hoistSnaps (fPre ++ cF ++ sF)
       (condPre ++ cc ++ [.decl r resultTy .none, .decl g ty (.some (.unop "!" (.unop "!" c')))] ++ sc ++ hT ++ hF ++
-         [.ite c' (wrapObjs (tPre' ++ [mkAssign ctx5 (.var r) t'])) (.some (wrapObjs (fPre' ++ [mkAssign ctx5 (.var r) f'])))],
+         [.ite c' (tPre' ++ [mkAssign ctx5 (.var r) t']) (.some (fPre' ++ [mkAssign ctx5 (.var r) f']))],
        .var r, n4, ctx10, early ac' ++ guarded (.var g) aT' ++ guarded (.unop "!" (.var g)) aF')
   | .comma a b, n =>
       -- the first operand is evaluated as a void expression, as an
@@ -573,8 +577,35 @@ private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × N
   -- core only, never in a surface program
   | .unseq a b, n => ([], .unseq a b, n, ctx, [])
   | .quiet e, n => ([], .quiet e, n, ctx, [])
-  -- only a declaration's initializer (elabStmt); never an expression
-  | .initList items, n => ([], .initList items, n, ctx, [])
+  -- a compound literal's list: its expressions in order, nested lists
+  -- too; they are indeterminately sequenced (C11 6.7.9p23), so no check
+  -- between them, and their values are used when the object is set
+  | .initList items, n =>
+      let (pre, its, n1, ctx1, acc) := items.attach.foldl
+        (fun (acc : List CStmt × List (List (Sum Nat String) × CExpr) × Nat × TyCtx × List Access) ⟨(ds, e), _⟩ =>
+          let (preAcc, itsAcc, nAcc, ctxAcc, aAcc) := acc
+          let (pre1, e', n1, ctx1, a1) := elabExprA ctxAcc e nAcc
+          let (c, ae) := readOf ctx1 e' a1
+          (preAcc ++ pre1 ++ c, itsAcc ++ [(ds, e')], n1, ctx1, aAcc ++ ae))
+        ([], [], n, ctx, [])
+      let (sa, acc', ctx2) := snap ctx1 acc
+      (pre ++ sa, .initList its, n1, ctx2, acc')
+  -- C11 6.5.2.5p5: an object of the enclosing block, set where the literal
+  -- is evaluated, as a declaration's list sets its object (6.7.9); its own
+  -- name, so nothing else aliases it
+  | .compound ty items, n =>
+      let (pre, l, n1, ctx1, a) := elabExprA ctx (.initList items) n
+      let its := match l with | .initList its => its | _ => items
+      let (o, n2) := fresh n1
+      let ctx2 := { addVar ctx1 o ty with objs := o :: ctx1.objs }
+      -- the type checker rejects a list in error first
+      let v := match resolveInit (initWalk ctx2) false ty its, ty with
+        | .ok (leaves, _), .array _ _ | .ok (leaves, _), .struct _ _ _ _ =>
+          .agg ty (leaves.map fun (p, lty, off, e) => (p, off, lty, castIfNeeded ctx2 lty e))
+        | .ok ([(_, _, _, e)], _), _ => castIfNeeded ctx2 ty e
+        | _, _ => .initList its
+      let arr := match ty with | .array _ _ => true | _ => false
+      (pre ++ [.obj o ty (.some v)], if arr then .var o else .deref (.addrOf (.var o)), n2, ctx2, a)
   | .agg ty items, n => ([], .agg ty items, n, ctx, [])
   -- C11 6.5.3.2p3: &*e is equivalent to e; neither operator is evaluated
   | .addrOf (.deref inner), n =>
@@ -630,6 +661,8 @@ termination_by e _ => sizeOf e
 decreasing_by
   all_goals first
     | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CExpr)›; simp at h ⊢; omega)
+    | (have := List.sizeOf_lt_of_mem ‹_ ∈ _›; simp only [Prod.mk.sizeOf_spec] at *; simp_wf; omega)
+    | (cases ‹CType› <;> simp_wf <;> omega)
     | simp_wf; omega
     | simp_wf
 
@@ -648,16 +681,14 @@ private def elabExpr (ctx : TyCtx) (e : CExpr) (n : Nat) : List CStmt × CExpr �
 -- check, so nothing else in the function ever assigns to this name; the
 -- hoisted name is assigned only here, where it was initialized. Only a
 -- top-level decl is hoisted; one nested inside an inner if/while/etc. keeps
--- its own scope and is left alone.
+-- its own scope and is left alone. A memory object stays in its place: the
+-- switch body's block allocates it on entry (blockObjs), so it exists in
+-- every case, and its obj statement sets it, const kept.
 private def hoistTop : CStmt → List CStmt × List CStmt
   | .decl n ty (.some e)              => ([.assign "=" (.var n) e], [.decl n (dropConstTy ty) .none])
   | .decl n ty .none                  => ([], [.decl n (dropConstTy ty) .none])
   | .codeLoc l (.decl n ty (.some e)) => ([.codeLoc l (.assign "=" (.var n) e)], [.decl n (dropConstTy ty) .none])
   | .codeLoc _ (.decl n ty .none)     => ([], [.decl n (dropConstTy ty) .none])
-  | .obj n ty (.some e)               => ([.assign "=" (.deref (.addrOf (.var n))) e], [.obj n (dropConstTy ty) .none])
-  | .obj n ty .none                   => ([], [.obj n (dropConstTy ty) .none])
-  | .codeLoc l (.obj n ty (.some e))  => ([.codeLoc l (.assign "=" (.deref (.addrOf (.var n))) e)], [.obj n (dropConstTy ty) .none])
-  | .codeLoc _ (.obj n ty .none)      => ([], [.obj n (dropConstTy ty) .none])
   | other                             => ([other], [])
 
 -- hoistBody: apply hoistTop to every top-level statement of an already-
@@ -704,8 +735,8 @@ private def whlWithCond (ctx : TyCtx) (condPre : List CStmt) (cond' : CExpr)
   if condPre.isEmpty then
     [CStmt.whl cond' body]
   else
-    [CStmt.whl (.intlit 1 .dec "")
-      (wrapObjs (atLoop ctx (condPre ++ [CStmt.ite cond' [] (.some [CStmt.brk])]) ++ body))]
+    -- the condition's objects are the loop's, one each for every pass
+    wrapObjs [CStmt.whl (.intlit 1 .dec "") (atLoop ctx (condPre ++ [CStmt.ite cond' [] (.some [CStmt.brk])]) ++ body)]
 
 -- elaborate a list of call arguments left-to-right; inner calls lifted by elabExpr;
 -- each argument is then cast to its parameter's type (C11 6.5.2.2p7).
@@ -815,13 +846,14 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
       let (stepSs, n4, ctx4) := match step with
         | .none    => ([], n3, ctx3)
         | .some st => elabStmt retTy ctx3 st n3
-      (iniSs ++ whlWithCond ctx condPre condExpr (wrapObjs bodySs ++ wrapObjs stepSs), n4, ctx4)
+      -- a for is a block, its init's, condition's and step's objects its own
+      (wrapObjs (iniSs ++ whlWithCond ctx condPre condExpr (wrapObjs bodySs ++ stepSs)), n4, ctx4)
   | .dowhile cond body, n =>
       -- while(1) { body; condPre; if cond' {} else { break } } — single body, test after
       let (condPre, cond', n0, ctx0) : List CStmt × CExpr × Nat × TyCtx := elabExpr ctx cond n
       let (bodySs, n', ctx') := elabStmts retTy ctx0 body n0
-      ([CStmt.whl (.intlit 1 .dec "")
-          (wrapObjs (wrapObjs bodySs ++ atLoop ctx (condPre ++ [CStmt.ite cond' [] (.some [CStmt.brk])])))], n', ctx')
+      (wrapObjs [CStmt.whl (.intlit 1 .dec "")
+          (wrapObjs bodySs ++ atLoop ctx (condPre ++ [CStmt.ite cond' [] (.some [CStmt.brk])]))], n', ctx')
   | .ite c thn els, n =>
       -- condition evaluated once; condPre runs before the branch
       let (condPre, c', n0, ctx0) : List CStmt × CExpr × Nat × TyCtx := elabExpr ctx c n
@@ -830,7 +862,8 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
         | .none    => (.none, n1, ctx1)
         | .some ls => let (lsSs, n', ctx') := elabStmts retTy ctx1 ls n1; (.some (wrapObjs lsSs), n', ctx')
       let iteSs : List CStmt := [CStmt.ite c' (wrapObjs thnSs) els']
-      (condPre ++ iteSs, n2, ctx2)
+      -- an if is a block, its condition's objects its own (6.8.4p3)
+      (wrapObjs (condPre ++ iteSs), n2, ctx2)
   | .whl c body, n =>
       -- condition re-evaluated each iteration; effectful condition restructured
       let (condPre, c', n0, ctx0) : List CStmt × CExpr × Nat × TyCtx := elabExpr ctx c n
@@ -882,7 +915,7 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
           CStmt.ite (.binop "<=" (.var kName) (.intlit (i : Int) .dec "")) resid .none) ++
         [CStmt.brk]
       let whileLoop := CStmt.whl (.intlit 1 .dec "") loopBody
-      -- in a block when an object is hoisted, so it dies with the switch
+      -- a switch is a block, its controlling expression's objects its own
       (wrapObjs (sPre ++ [mkDecl ctx1 tName scrutTy s'] ++ hoisted ++ [kDecl] ++ ifChain ++ [whileLoop]),
        n4, ctx3)
   -- call-position: plain assign whose entire rhs is a call; args cast per callee's
@@ -1097,6 +1130,8 @@ private def resolveEnumsExpr (enums : List CEnumDef) : CExpr → CExpr
   | .sizeofExpr e   => .sizeofExpr (resolveEnumsExpr enums e)
   | .member e f a   => .member (resolveEnumsExpr enums e) f a
   | .initList its   => .initList (its.attach.map fun ⟨(d, e), _⟩ => (d, resolveEnumsExpr enums e))
+  | .compound ty its => .compound (resolveEnumsType enums ty)
+      (its.attach.map fun ⟨(d, e), _⟩ => (d, resolveEnumsExpr enums e))
   | .agg ty its     => .agg (resolveEnumsType enums ty)
       (its.attach.map fun ⟨(d, o, t, e), _⟩ => (d, o, resolveEnumsType enums t, resolveEnumsExpr enums e))
   | other           => other

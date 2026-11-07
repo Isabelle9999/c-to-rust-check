@@ -110,6 +110,7 @@ def coreNFExpr : CExpr → Bool
       (a.attach.all fun ⟨(g, _, lv), _⟩ => coreNFExpr g && (callEntry lv || coreNFExpr lv)) &&
       (b.attach.all fun ⟨(g, _, lv), _⟩ => coreNFExpr g && (callEntry lv || coreNFExpr lv))
   | .initList _    => false
+  | .compound _ _  => false
   | .agg _ items   => items.attach.all fun ⟨(_, _, _, e), _⟩ => coreNFExpr e
 termination_by e => sizeOf e
 decreasing_by all_goals first
@@ -276,6 +277,10 @@ private def checkExpr (funs : Std.HashMap String CFunc)
   | .quiet e => checkExpr funs scope constVars fn curLoc enumConsts enumTypes e
   | .initList items => items.attach.forM (fun ⟨(_, e), _⟩ =>
       checkExpr funs scope constVars fn curLoc enumConsts enumTypes e)
+  | .compound ty items =>
+    checkCType enumTypes fn curLoc ty *>
+    items.attach.forM (fun ⟨(_, e), _⟩ =>
+      checkExpr funs scope constVars fn curLoc enumConsts enumTypes e)
   | .agg _ items => items.attach.forM (fun ⟨(_, _, _, e), _⟩ =>
       checkExpr funs scope constVars fn curLoc enumConsts enumTypes e)
   | .unseq a b =>
@@ -317,7 +322,9 @@ private def checkStmt (funs : Std.HashMap String CFunc)
     (match els with
      | .none    => .ok scope
      | .some ls => ls.attach.foldlM (fun sc ⟨s, _⟩ => checkStmt funs sc constVars fn curLoc enumConsts enumTypes s) scope) *>
-    .ok scope
+    -- the objects its arms declare are the block's (blockObjs), as a
+    -- switch case's are the switch body's
+    .ok ((stmtObjs (.ite e thn els)).map (·.1) ++ scope)
   | .whl e body =>
     checkExpr funs scope constVars fn curLoc enumConsts enumTypes e *>
     body.attach.foldlM (fun sc ⟨s, _⟩ => checkStmt funs sc constVars fn curLoc enumConsts enumTypes s) scope *> .ok scope
@@ -587,10 +594,14 @@ end
 -- integer constant expression for an integer (6.6p6), a null pointer
 -- constant or an address constant for a pointer (6.6p7, p9)
 private def constOf (ctx : TyCtx) (sn : List String) (enums : List CEnumDef) (ty : CType) (e : CExpr) : Bool :=
+  -- a sizeof the importer left unfolded has an operand in error
+  let left := ((mapE (m := StateM Bool) (fun x => do
+    if let .sizeofExpr _ := x then set true
+    pure x) e).run false).2
   match ty with
-  -- an address constant here is still a constant; the type checker says
-  -- why it does not fit
-  | .scalar _ _ | .enum _ _ => (constValue enums e).isSome || addrConst ctx sn enums e
+  -- an address constant here is still a constant, and so is a sizeof left
+  -- unfolded; the type checker says why it does not fit
+  | .scalar _ _ | .enum _ _ => (constValue enums e).isSome || addrConst ctx sn enums e || left
   | .ptr _ _ => isNullPtrConst enums e || addrConst ctx sn enums e
   -- a list's zeroing leaf
   | _ => match e with | .agg _ [] => true | _ => false

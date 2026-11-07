@@ -230,7 +230,7 @@ private theorem inRange32 (v : Int) (hlo : -2147483648 ≤ v) (hhi : v ≤ 21474
 -- one step? of the run, evaluated on a concrete configuration
 syntax "csimp" : tactic
 macro_rules
-  | `(tactic| csimp) => `(tactic| simp [start, body, ast, funs, step?, blockObjs, unLoc,
+  | `(tactic| csimp) => `(tactic| simp [start, body, ast, funs, step?, blockObjs, stmtObjs, unLoc,
       allocObjs, maxObj, typeSize, typeAlign, chunkOfType, Chunk.size, IntType.minVal,
       IntType.maxVal, IntType.modulus, IntType.width, initObj, topConst, storeAt, storeVal,
       evalExpr, evalDet, evalCond, evalCallArgs, noncall, arrayAt, loadVal, isZero, scopes,

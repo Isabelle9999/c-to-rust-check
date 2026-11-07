@@ -86,6 +86,8 @@ private def renderExpr : CExpr → String
   | .quiet e         => "(" ++ renderExpr e ++ ")"
   | .initList items  => "{" ++ commas (items.attach.map fun ⟨(ds, e), _⟩ =>
       renderDesig ds ++ renderExpr e) ++ "}"
+  | .compound ty items => "((" ++ renderType ty ++ "){" ++ commas (items.attach.map fun ⟨(ds, e), _⟩ =>
+      renderDesig ds ++ renderExpr e) ++ "})"
   -- zero, all of it (6.7.9p21)
   | .agg _ []        => "{0}"
   -- a zeroing item for the whole object voids the items before it, which
@@ -223,6 +225,63 @@ private def renderStructDefs (ds : List CStructDef) : String :=
   String.join (ds.map (fun d => kw d ++ d.name ++ " {\n" ++
     String.join (d.fields.map (fun (n, t) => "  " ++ renderDecl t n ++ ";\n")) ++ "};\n"))
 
+-- a type with no const at any level, for an object set by a copy
+private def unconst : CType → CType
+  | .scalar it _      => .scalar it false
+  | .enum n _         => .enum n false
+  | .ptr p _          => .ptr p false
+  | .array e n        => .array (unconst e) n
+  | .struct t s a _   => .struct t s a false
+
+-- lv set to v, a value of type ty, by a copy: C assigns no array and no
+-- const object; a struct's value that is no list is an object's (the
+-- elaborator's core keeps them in objects)
+private def copyTo (lv : CExpr) (ty : CType) (v : CExpr) : CStmt :=
+  let src : CExpr := match v, ty with
+    | .agg _ items, _ =>
+      -- a zeroing item for the whole object voids the items before it
+      let k := items.zipIdx.foldl (fun k (it, i) => match it with
+        | ([], _, _, .agg _ []) => i + 1
+        | _ => k) 0
+      let its := (items.drop k).map fun (ds, _, _, e) => (ds, e)
+      .compound ty (if its.isEmpty then [([], .intlit 0 .dec "")] else its)
+    | e, .struct _ _ _ _ => e
+    | e, _ => .compound ty [([], e)]
+  .exprstmt (.call "__builtin_memcpy" [.addrOf lv, .addrOf src, .sizeofExpr lv])
+
+mutual
+-- the objects of an if's arms and of a loop's own list (Ast.lean's
+-- stmtObjs) are their block's, but C ends one declared in an arm with the
+-- arm, and one in a loop with the pass: each is declared before the if or
+-- loop and set by a copy where it was made
+private partial def hoistArms (ss : List CStmt) : List CStmt := ss.flatMap hoistS
+
+private partial def hoistS : CStmt → List CStmt
+  | .ite c t e =>
+      (stmtObjs (.ite c t e)).map (fun (n, ty) => .obj n (unconst ty) .none) ++
+        [.ite c (armSet t) (e.map armSet)]
+  | .whl c b =>
+      (blockObjs b).map (fun (n, ty) => .obj n (unconst ty) .none) ++ [.whl c (armSet b)]
+  | .codeLoc l s => match (hoistS s).reverse with
+    | x :: xs => xs.reverse ++ [.codeLoc l x]
+    | [] => []
+  | .dowhile c b => [.dowhile c (hoistArms b)]
+  | .for_ i c st b => [.for_ i c st (hoistArms b)]
+  | .switch e cs => [.switch e (cs.map fun (.mk l b) => .mk l (hoistArms b))]
+  | .block b => [.block (hoistArms b)]
+  | s => [s]
+
+-- an arm's or loop's statements, its objects set by a copy, an inner if's too
+private partial def armSet (ss : List CStmt) : List CStmt := ss.flatMap fun s => match s with
+  | .obj n ty (.some v) => [copyTo (.var n) ty v]
+  | .obj _ _ .none => []
+  | .codeLoc l (.obj n ty (.some v)) => [.codeLoc l (copyTo (.var n) ty v)]
+  | .codeLoc _ (.obj _ _ .none) => []
+  | .ite c t e => [.ite c (armSet t) (e.map armSet)]
+  | .codeLoc l (.ite c t e) => [.codeLoc l (.ite c (armSet t) (e.map armSet))]
+  | s => hoistS s
+end
+
 -- Render a CProgram to compilable C.
 -- Enum definitions are emitted first, then structs and unions, then objects
 -- with static storage, all at file scope, each declared before any is
@@ -238,5 +297,5 @@ def render (prog : CProgram) : String :=
       renderDecl s.ty s.name ++ (s.init.map (" = " ++ renderExpr lits ·)).getD "" ++ ";\n"))
   let assertPart := String.join (prog.asserts.map (fun (e, _) =>
     "_Static_assert(" ++ renderExpr lits e ++ ", \"\");\n"))
-  let funcPart := String.join (prog.functions.map (renderFuncDef lits))
+  let funcPart := String.join (prog.functions.map fun f => renderFuncDef lits { f with body := hoistArms f.body })
   enumPart ++ assertPart ++ funcPart

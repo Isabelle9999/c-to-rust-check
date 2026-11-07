@@ -352,64 +352,42 @@ def renderResult (file : String) (r : RunResult) (structs : List CStructDef := [
 -- the pipeline glue, rather than in CSemantics/Types.lean. enumConsts/
 -- enumTypes mirror Validate.lean's validate: enumerator member names vs.
 -- enum definitions.
-private def typeCheckExpr (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef)
-    (curLoc : Option Loc) (e : CExpr) : Except (Option Loc × TypeError) Unit :=
-  match typeOf ctx enumConsts enumTypes e with
-  | .ok _    => .ok ()
-  | .error t => .error (curLoc, t)
-
--- a condition: a scalar, compared with 0 (C11 6.8.4.1p1, 6.8.5p2)
-private def typeCheckCond (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef)
-    (curLoc : Option Loc) (e : CExpr) : Except (Option Loc × TypeError) Unit :=
-  match typeOf ctx enumConsts enumTypes e with
-  | .ok ty   => match checkTruthy enumTypes ty with
-    | .ok _    => .ok ()
-    | .error t => .error (curLoc, t)
-  | .error t => .error (curLoc, t)
-
 -- wrap a pure Types.lean result with the current location
 private def wrapTE {α : Type} (curLoc : Option Loc) : Except TypeError α → Except (Option Loc × TypeError) α
   | .ok a    => .ok a
   | .error e => .error (curLoc, e)
 
--- checkAssignable, run here where e's static type is already in hand
+-- e's type, its compound literals checked
+private def exprType (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef)
+    (curLoc : Option Loc) (e : CExpr) : Except (Option Loc × TypeError) CType :=
+  wrapTE curLoc (checkCompounds ctx enumConsts enumTypes e *> typeOf ctx enumConsts enumTypes e)
+
+private def typeCheckExpr (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef)
+    (curLoc : Option Loc) (e : CExpr) : Except (Option Loc × TypeError) Unit :=
+  exprType ctx enumConsts enumTypes curLoc e *> .ok ()
+
+-- a condition: a scalar, compared with 0 (C11 6.8.4.1p1, 6.8.5p2)
+private def typeCheckCond (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef)
+    (curLoc : Option Loc) (e : CExpr) : Except (Option Loc × TypeError) Unit := do
+  wrapTE curLoc (checkTruthy enumTypes (← exprType ctx enumConsts enumTypes curLoc e)) *> .ok ()
+
+-- e assignable to d, its compound literals checked
 private def typeCheckAssign (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef)
     (curLoc : Option Loc) (d : CType) (e : CExpr) : Except (Option Loc × TypeError) Unit :=
-  match typeOf ctx enumConsts enumTypes e with
-  | .error t => .error (curLoc, t)
-  | .ok eTy  => wrapTE curLoc (checkAssignable enumTypes d e eTy)
+  wrapTE curLoc (checkCompounds ctx enumConsts enumTypes e *> assignableTo ctx enumConsts enumTypes d e)
 
 -- retTy: the enclosing function's declared return type, fixed for the whole
 -- traversal (C11 6.8.6.4p3), mirroring Elab.lean's elabStmt
 private def typeCheckStmt (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) (retTy : CType)
     (curLoc : Option Loc) : CStmt → Except (Option Loc × TypeError) Unit
-  -- C11 6.7.9p11: the initializer must be assignable to the declared type;
-  -- a list's expressions each to its subobject's (p17-20); an array of
-  -- unknown size has the length its list gives (p22)
-  -- p14: a character array from a string literal as from a list
   | .decl _ ty init | .obj _ ty init =>
-    let w := initWalk ctx enumConsts enumTypes
-    match initItems w ty init, ty, init with
-    | some items, _, _ =>
-      match resolveInit w false ty items with
-      | .error m => .error (curLoc, .BadInitializer m)
-      | .ok (leaves, _) => leaves.forM fun (_, lty, _, e) => match e with
-          -- a zeroing leaf
-          | .agg _ [] => .ok ()
-          | _ => typeCheckAssign ctx enumConsts enumTypes curLoc lty e
-    | none, .array _ _, some (.var v) =>
-      if w.lits.contains v then .error (curLoc, .BadInitializer "a string literal for an array not of characters")
-      else typeCheckAssign ctx enumConsts enumTypes curLoc ty (.var v)
-    | none, .array _ 0, _ => .error (curLoc, .BadInitializer "an array of unknown size needs an initializer list")
-    | none, _, some e => typeCheckAssign ctx enumConsts enumTypes curLoc ty e
-    | none, _, none => .ok ()
-  | .assign op l r  =>
-      match typeOf ctx enumConsts enumTypes l, typeOf ctx enumConsts enumTypes r with
-      | .error t, _ => .error (curLoc, t)
-      | _, .error t => .error (curLoc, t)
-      | .ok lTy, .ok rTy =>
-          wrapTE curLoc (checkAssignStmt enumTypes op l lTy r rTy) *>
-          if constMember ctx.structs lTy then .error (curLoc, .AssignToConst l) else .ok ()
+    wrapTE curLoc (checkInit ctx enumConsts enumTypes (fun d e =>
+      checkCompounds ctx enumConsts enumTypes e *> assignableTo ctx enumConsts enumTypes d e) ty init)
+  | .assign op l r  => do
+      let lTy ← exprType ctx enumConsts enumTypes curLoc l
+      let rTy ← exprType ctx enumConsts enumTypes curLoc r
+      wrapTE curLoc (checkAssignStmt enumTypes op l lTy r rTy) *>
+      if constMember ctx.structs lTy then .error (curLoc, .AssignToConst l) else .ok ()
   | .ite e thn els  =>
       typeCheckCond ctx enumConsts enumTypes curLoc e *>
       thn.attach.forM (fun ⟨s, _⟩ => typeCheckStmt ctx enumConsts enumTypes retTy curLoc s) *>
@@ -428,9 +406,8 @@ private def typeCheckStmt (ctx : TyCtx) (enumConsts : List String) (enumTypes : 
       (match step with | .none => .ok () | .some s => typeCheckStmt ctx enumConsts enumTypes retTy curLoc s) *>
       body.attach.forM (fun ⟨s, _⟩ => typeCheckStmt ctx enumConsts enumTypes retTy curLoc s)
   | .switch e cases =>
-      (match typeOf ctx enumConsts enumTypes e with
-       | .error t => .error (curLoc, t)
-       | .ok eTy  => wrapTE curLoc (checkSwitchLabels enumTypes eTy cases)) *>
+      (exprType ctx enumConsts enumTypes curLoc e >>= fun eTy =>
+       wrapTE curLoc (checkSwitchLabels enumTypes eTy cases)) *>
       cases.attach.forM (fun ⟨c, _⟩ => match c with
         | .mk _ body => body.attach.forM (fun ⟨s, _⟩ => typeCheckStmt ctx enumConsts enumTypes retTy curLoc s))
   | .brk            => .ok ()

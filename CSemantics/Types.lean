@@ -388,10 +388,11 @@ def checkSwitchLabels (enumTypes : List CEnumDef) (ty : CType) (cases : List CCa
     let dflts := cases.filter (fun c => match c with | .mk .dflt _ => true | _ => false)
     if dflts.length > 1 then .error .DuplicateDefault else .ok ()
 
--- C11 6.5.1p2, 6.5.2.1p1, 6.5.3.2p4, 6.5.2.3p3-4: a variable, an element, a
--- *e and an e->f are lvalues; e.f is one only when e is (mk().x is not)
+-- C11 6.5.1p2, 6.5.2.1p1, 6.5.3.2p4, 6.5.2.3p3-4, 6.5.2.5p4: a variable,
+-- an element, a *e, an e->f and a compound literal are lvalues; e.f is one
+-- only when e is (mk().x is not)
 def isLvalue : CExpr → Bool
-  | .var _ | .index _ _ | .deref _ => true
+  | .var _ | .index _ _ | .deref _ | .compound _ _ => true
   | .member e _ arrow => arrow || isLvalue e
   | _ => false
 
@@ -592,6 +593,9 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
   | .unseq _ _ => .ok (.scalar ⟨true, .int_⟩ false)
   | .quiet e => typeOf ctx enumConsts enumTypes e
   | .initList _ => .error (.BadInitializer "an initializer list is not an expression")
+  -- C11 6.5.2.5p4: its type, an open array's length given by the importer;
+  -- the type checker checks its list as a declaration's (Run.lean)
+  | .compound ty _ => .ok ty
   | .agg ty _ => .ok ty
 termination_by e => sizeOf e
 decreasing_by
@@ -599,31 +603,6 @@ decreasing_by
     | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CExpr)›; simp at h ⊢; omega)
     | simp_wf; omega
     | simp_wf
-
--- each sizeof e by its value, an unsigned long (6.5.3.4p2, p5), once e's
--- type is known; e is not evaluated
-def foldSizeof (ctx : TyCtx) (enumConsts : List String) (enums : List CEnumDef) :
-    CExpr → CExpr
-  | .sizeofExpr e => match typeOf ctx enumConsts enums e with
-    | .ok ty   => .intlit (typeSize ty) .dec "ul"
-    | .error _ => .sizeofExpr e
-  | .binop op l r  => .binop op (foldSizeof ctx enumConsts enums l) (foldSizeof ctx enumConsts enums r)
-  | .unop op e     => .unop op (foldSizeof ctx enumConsts enums e)
-  | .cast ty e     => .cast ty (foldSizeof ctx enumConsts enums e)
-  | .ternary c t f =>
-      .ternary (foldSizeof ctx enumConsts enums c) (foldSizeof ctx enumConsts enums t)
-        (foldSizeof ctx enumConsts enums f)
-  | .index b i     => .index (foldSizeof ctx enumConsts enums b) (foldSizeof ctx enumConsts enums i)
-  | .addrOf e      => .addrOf (foldSizeof ctx enumConsts enums e)
-  | .deref e       => .deref (foldSizeof ctx enumConsts enums e)
-  | .member e f a  => .member (foldSizeof ctx enumConsts enums e) f a
-  | .initList its  => .initList (its.attach.map fun ⟨(d, e), _⟩ => (d, foldSizeof ctx enumConsts enums e))
-  | e              => e
-termination_by e => sizeOf e
-decreasing_by
-  all_goals first
-    | decreasing_tactic
-    | (have := List.sizeOf_lt_of_mem ‹_ ∈ _›; simp only [Prod.mk.sizeOf_spec] at *; simp_wf; omega)
 
 -- C11 6.7.9p17-20: the subobjects an initializer list sets, in order, each
 -- with its path from the object, type, byte offset and expression; an
@@ -881,3 +860,66 @@ def initItems (w : InitWalk) (ty : CType) : Option CExpr → Option (List (List 
   | some (.initList its) => some its
   | some e => if (charArr ty).isSome && (litOf w e).isSome then some [([], e)] else none
   | none => none
+
+-- e assignable to d (C11 6.5.16.1), e's type checked first
+def assignableTo (ctx : TyCtx) (enumConsts : List String) (enums : List CEnumDef) (d : CType)
+    (e : CExpr) : Except TypeError Unit := do
+  checkAssignable enums d e (← typeOf ctx enumConsts enums e)
+
+-- C11 6.7.9p11: the initializer must be assignable to the declared type;
+-- a list's expressions each to its subobject's (p17-20), by chk; an array
+-- of unknown size has the length its list gives (p22)
+-- p14: a character array from a string literal as from a list
+def checkInit (ctx : TyCtx) (enumConsts : List String) (enums : List CEnumDef)
+    (chk : CType → CExpr → Except TypeError Unit) (ty : CType) (init : Option CExpr) :
+    Except TypeError Unit :=
+  let w := initWalk ctx enumConsts enums
+  match initItems w ty init, ty, init with
+  | some items, _, _ =>
+    match resolveInit w false ty items with
+    | .error m => .error (.BadInitializer m)
+    | .ok (leaves, _) => leaves.forM fun (_, lty, _, e) => match e with
+        -- a zeroing leaf
+        | .agg _ [] => .ok ()
+        | _ => chk lty e
+  | none, .array _ _, some (.var v) =>
+    if w.lits.contains v then .error (.BadInitializer "a string literal for an array not of characters")
+    else chk ty (.var v)
+  | none, .array _ 0, _ => .error (.BadInitializer "an array of unknown size needs an initializer list")
+  | none, _, some e => chk ty e
+  | none, _, none => .ok ()
+
+-- C11 6.5.2.5p2-3: each compound literal in e, nested ones too, has its
+-- list checked as a declaration's of its type
+def checkCompounds (ctx : TyCtx) (enumConsts : List String) (enums : List CEnumDef) (e : CExpr) :
+    Except TypeError Unit :=
+  let f (x : CExpr) : StateM (List (CType × List (List (Sum Nat String) × CExpr))) CExpr := do
+    if let .compound ty its := x then modify ((ty, its) :: ·)
+    pure x
+  ((mapE f e).run []).2.reverse.forM fun (ty, its) =>
+    checkInit ctx enumConsts enums (assignableTo ctx enumConsts enums) ty (some (.initList its))
+
+-- each sizeof e by its value, an unsigned long (6.5.3.4p2, p5), once e's
+-- type is known and its compound literals' lists check; e is not evaluated
+def foldSizeof (ctx : TyCtx) (enumConsts : List String) (enums : List CEnumDef) :
+    CExpr → CExpr
+  | .sizeofExpr e => match checkCompounds ctx enumConsts enums e *> typeOf ctx enumConsts enums e with
+    | .ok ty   => .intlit (typeSize ty) .dec "ul"
+    | .error _ => .sizeofExpr e
+  | .binop op l r  => .binop op (foldSizeof ctx enumConsts enums l) (foldSizeof ctx enumConsts enums r)
+  | .unop op e     => .unop op (foldSizeof ctx enumConsts enums e)
+  | .cast ty e     => .cast ty (foldSizeof ctx enumConsts enums e)
+  | .ternary c t f =>
+      .ternary (foldSizeof ctx enumConsts enums c) (foldSizeof ctx enumConsts enums t)
+        (foldSizeof ctx enumConsts enums f)
+  | .index b i     => .index (foldSizeof ctx enumConsts enums b) (foldSizeof ctx enumConsts enums i)
+  | .addrOf e      => .addrOf (foldSizeof ctx enumConsts enums e)
+  | .deref e       => .deref (foldSizeof ctx enumConsts enums e)
+  | .member e f a  => .member (foldSizeof ctx enumConsts enums e) f a
+  | .initList its  => .initList (its.attach.map fun ⟨(d, e), _⟩ => (d, foldSizeof ctx enumConsts enums e))
+  | e              => e
+termination_by e => sizeOf e
+decreasing_by
+  all_goals first
+    | decreasing_tactic
+    | (have := List.sizeOf_lt_of_mem ‹_ ∈ _›; simp only [Prod.mk.sizeOf_spec] at *; simp_wf; omega)

@@ -400,6 +400,7 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
   | .sizeofExpr _  => throw (.notCore "sizeof")
   | .member _ _ _  => throw (.notCore "member")
   | .initList _    => throw (.notCore "initializer")
+  | .compound _ _  => throw (.notCore "compound literal")
   -- an object's value from its initializer: zero (C11 6.7.9p10, p21) but
   -- for the items, each at its offset, the later over the earlier (p19)
   | .agg ty items => do
