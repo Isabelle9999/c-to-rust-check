@@ -600,12 +600,13 @@ pointer always finds its dead block.
   and so is each of its bodies (6.8.4p3, 6.8.5p5): an `if`, a `switch` or a
   loop whose condition, step or `for` init makes an object is a `block` of
   its own, entered once, and so is an `if`'s arm or a loop's body that
-  declares one, entered on each pass, so each pass gets new blocks.  A
-  block allocates the objects declared in an `if`'s arms too, and those in
-  a loop's own list, its condition's and step's, which the loop sets again
-  on each pass, a `const` one too: the arms the elaborator makes for `?:`,
-  `&&` and `||` are no blocks of C, so an object made there, a compound
-  literal's (§5.11), lives to its block's end.  An object declared
+  declares one, entered on each pass, so each pass gets new blocks.  The
+  arms the elaborator makes for `?:`, `&&` and `||` are no blocks of C, so
+  they stay unwrapped: the block around them allocates their objects, and
+  an object made there, a compound literal's (§5.11), lives to that
+  block's end.  So does a loop's own list, its condition's and step's: the
+  loop's block allocates its objects once, and the loop sets them again on
+  each pass, a `const` one too.  An object declared
   directly in a `switch` case's statements is the switch body's, allocated
   when the body is entered, so it exists in every case.  A program that
   takes no address runs exactly as before.
@@ -938,8 +939,9 @@ location.
 
 ## 5.9 Initializer lists
 
-ADR `0023-initializer-lists.md`.  An array, struct or union is initialized
-by a list in braces (C11 6.7.9), local or static.
+ADRs `0023-initializer-lists.md` and `0026-initializer-order.md`.  An
+array, struct or union is initialized by a list in braces (C11 6.7.9),
+local or static.
 
 - **Front end.**  A list is `{"kind": "initlist", "items": [...]}`, each
   item its designators, `.f` or `[e]`, and its initializer, an expression
@@ -973,29 +975,39 @@ by a list in braces (C11 6.7.9), local or static.
   (6.7.6.2p6).  Each item is checked against its subobject's type as any
   initialization is (`NotAssignable`, §5.2), and a static's items must be
   constants (§5.8).
-- **Core.**  The elaborator lowers a list to `CExpr.agg ty items`: each
-  item's designators, offset, type and expression, made pure first, left to
-  right.  `evalExpr` gives it as a value: zero bytes, then each item's
-  bytes at its offset.  A declaration stores it with the `obj` rule, and
-  `initStatics` a static's, so no step rule is new.  A scalar's list,
-  `int x = {3}`, is its expression.
-- **Order.**  C leaves the order of a list's expressions, and of their
-  writes to the object, unspecified (6.7.9p23).  The run takes one order:
-  every item's side effects and calls left to right, then the whole object,
-  each item's value read as the object is set; so in `{x, x++}` the first
-  item reads `x` after the second's increment, which gcc and clang read
-  before it.  An item that reads the object it initializes reads it
-  uninitialized (`indetUse` when used, §5.2), where gcc happens to read an
-  item already written.  Unlike
+- **Core.**  The elaborator lowers a list to `CExpr.agg ty items`: the
+  items `settle` keeps, each with its designators, offset, type and
+  expression, made pure in turn (Order).  `evalExpr` gives it as a value:
+  zero bytes, then each item's bytes at its offset.  A declaration stores
+  it with the `obj` rule, and `initStatics` a static's, so no step rule is
+  new.  A scalar's list, `int x = {3}`, is its expression.
+- **Order.**  C leaves the order of a list's expressions unspecified
+  (6.7.9p23), and lets an item that a later one overrides go unevaluated
+  (p19 and its footnote).  The run takes gcc's and clang's choices
+  (`settle`): an item that a later item sets again, or sets a subobject
+  around (a list in braces, another member of a union), is not evaluated,
+  so in `{[0] = f(), [0] = 2}` `f` is not called; the rest run in the
+  order of their subobjects, a subobject before the ones in it, each
+  item's side effects and value before the next item's, so in
+  `{[1] = f(), [0] = g()}` `g` runs first, and in `{x, x++}` the first item
+  reads `x` before the increment.  An item's value is kept in a temporary
+  only when a later item has side effects.  Where the two differ, an
+  expression for a struct whose members later items set (Resolution), the
+  run is clang's: the expression is evaluated.  An item that is not
+  evaluated cannot trap: in `{[0] = 1 / z, [0] = 3}` with `z` zero the run
+  gives 3, as gcc and clang do, where an implementation that evaluates the
+  item would meet the division by zero.  An item that reads the
+  object it initializes reads it uninitialized (`indetUse` when used,
+  §5.2), where gcc happens to read an item already written.  Unlike
   operands and calls (§5.6, §5.7), the run does not report a list whose
   result another order could change.
 - **Rendered C.**  `agg` renders as a list with a designator for every
   item, `{0}` for an item that zeroes a subobject; one that zeroes the
-  whole object (a union given another member) leaves out the items before
-  it, which it voids.
+  whole object (a union given another member) comes first, `settle`
+  having dropped the items before it, and renders as nothing.
 - **Cost.**  Resolving, elaborating and evaluating a list whose items go
-  forward take time linear in its items: a table of 16384 entries runs in
-  under two seconds.
+  forward take time linear in its items, a compound literal's too: a
+  table of 16384 entries runs in under two seconds.
 
 ## 5.10 String literals
 
@@ -1064,15 +1076,15 @@ object of the enclosing block (p5).
   Its block allocates it on entry (6.2.4p6), so it lives to that block's
   end, an arm of `?:`, `&&` or `||` included (§5.2's lifetimes); a loop's
   body makes a new one each pass, while one in a loop's condition or step
-  is the loop's, set again on each pass (p16), and one in an `if`'s
+  is the loop's, set again on each pass (p15), and one in an `if`'s
   condition ends with the `if`.  A `const` one is read-only once set.
   The list's expressions are indeterminately sequenced (6.7.9p23), so no
   check runs between them, but they are unsequenced with the operands
   around the literal (§5.6).
 - **Static ones.**  The importer makes one outside a function a static
   of its type, set by its list, under a name no other name has (`__cl0`,
-  ...), apart from the enumerators too: its items must be constants (p3,
-  §5.8), and its address is one.
+  ...), apart from the enumerators too: its items must be constants (p2,
+  6.7.9p4, §5.8), and its address is one.
   One in a block-scope static's initializer is automatic, so not a
   constant: `NotConstantInit`.  So is a file-scope one whose value, not
   address, initializes (`int x = (int){3};`), which gcc rejects under
@@ -1083,10 +1095,11 @@ object of the enclosing block (p5).
   (`__builtin_memcpy` from a compound literal of its value) where the arm
   set it; an object of a loop's condition or step renders so before the
   loop.
-- **Order.**  As a declaration's list (§5.9): side effects left to right,
-  values read as the object is set; another order is as valid (6.7.9p23),
-  and gcc and clang may take one.  Identical `const` ones are distinct
-  objects here, which C allows (6.5.2.5p7).
+- **Order.**  As a declaration's list (§5.9): the items in the order of
+  their subobjects, each one's side effects and value before the next,
+  and one a later item overrides not evaluated, as gcc and clang do.
+  Identical `const` ones are distinct objects here, which C allows
+  (6.5.2.5p7).
 
 **Not yet supported**: `sizeof e` of one in a constant expression (§5.2).
 
