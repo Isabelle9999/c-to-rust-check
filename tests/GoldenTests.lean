@@ -2442,6 +2442,40 @@ private def runCompounds : IO Unit := do
       ("int f(void){ return ((struct { int a; }){1}).a; }", "struct or union defined in a block")] do
     let got ← verdict src
     if (got.splitOn want).length < 2 then throw (IO.userError s!"compounds: {src}: expected {want}, got {got}")
+  -- read and elaborated, as elabcheck renders them, the literals render as
+  -- C gcc compiles and runs to C's value, with no object read after its
+  -- end: an arm's objects declared before its if, arrays, const objects
+  -- and a call's struct set by a copy
+  let src := "struct P { int x, y; }; static int *g = (int[]){10, 20};\n" ++
+    "static struct P mk(int v) { return (struct P){v, v + 1}; }\n" ++
+    "static int sum(const int *a, int n) { int s = 0; for (int i = 0; i < n; i++) s += a[i]; return s; }\n" ++
+    "int f(void) { int c = g[0] > 5; int *p = c ? (int[]){1, 2, 3} : (int[]){4, 5, 6};\n" ++
+    "  const struct P *q = c && sum((int[]){1}, 1) ? &(const struct P){c, 2} : 0; int r = q ? q->y : 0;\n" ++
+    "  r += c ? mk(1).y : 0;\n" ++
+    "  int *pv = 0, *pq; int t = 0; while (t < 2 && (pq = &(int){t}) != 0) { if (pv) r += *pv; pv = pq; t++; }\n" ++
+    "  switch (c) { case 1: r += (c ? (int[]){7} : (int[]){8})[0]; int w[2] = {3, 4}; r += w[1]; break; }\n" ++
+    "  return r + p[2] + (int[]){c}[0] + g[1]; }\n" ++
+    "int main(void) { return f(); }"
+  IO.FS.writeFile path (src ++ "\n")
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  for p in [prog, elabProg prog] do
+    IO.FS.writeFile "/tmp/lean_compounds_render.c" (render p)
+    let cc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra", "-Werror",
+      "/tmp/lean_compounds_render.c", "-o", "/tmp/lean_compounds_render"] }
+    if cc.exitCode != 0 then throw (IO.userError s!"compounds: rendered literals do not compile: {cc.stderr}")
+    let run ← IO.Process.output { cmd := "/tmp/lean_compounds_render" }
+    if run.exitCode != 40 then throw (IO.userError s!"compounds: rendered literals give {run.exitCode}, not 40")
+  -- a loop condition's object is the loop's, one for every pass: declared
+  -- before the loop, where C keeps it alive from pass to pass
+  IO.FS.writeFile path "int f(void) { int t = 0; while (t < 2 && (int[1]){t}[0] >= 0) t++; return t; }\n"
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let out := render (elabProg prog)
+  match out.splitOn "[1];", out.splitOn "while (" with
+  | d :: _ :: _, w :: _ :: _ =>
+    if d.length > w.length then throw (IO.userError s!"compounds: a loop condition's object declared in the loop: {out}")
+  | _, _ => throw (IO.userError s!"compounds: a loop condition's object not rendered: {out}")
   IO.println "compounds: objects of their block or static, set by their lists; literals C rejects rejected"
 
 -- initializer lists (tests/locations/inits.c): f(0) divides by zero in a
