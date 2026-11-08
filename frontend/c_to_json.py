@@ -105,7 +105,7 @@ def _loc_str(path: str, coord: object | None) -> str:
 
 # ── integer type specifier table ─────────────────────────────────────────────
 # Maps sorted tuple of specifier keywords to canonical JSON type name.
-# Covers all 12 integer types and their C spelling variants.
+# Covers all 12 integer types and their C spelling variants, and void.
 
 _ITYPE_MAP: dict[tuple[str, ...], str] = {
     # void (C11 6.2.5p19): the Lean side decides where it may appear
@@ -911,7 +911,7 @@ class Exporter:
                     "RejectUnsupported(parameter without a name)",
                 )
             ty = self._param_type(p.type)
-            name = self._declare(p.name) if p.name is not None else None
+            name = self._declare(p.name)
             # 6.7.6.3p2: register is a parameter's only storage class
             st = self._storage(p) if isinstance(p, c_ast.Decl) else ""
             if st not in ("", "register"):

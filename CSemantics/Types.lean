@@ -440,8 +440,8 @@ def checkAssignStmt (enumTypes : List CEnumDef) (op : String)
    -- C11 6.5.16.2p1: p += n and p -= n move a pointer
    else match lTy with
      | .ptr p _ =>
-       if isVoid p then .error (.IncompleteType p)
-       else if op == "+=" || op == "-=" then resolveIntType enumTypes rTy *> .ok ()
+       if op == "+=" || op == "-=" then
+         if isVoid p then .error (.IncompleteType p) else resolveIntType enumTypes rTy *> .ok ()
        else .error (.NotScalar lTy)
      | _ => resolveIntType enumTypes lTy *> resolveIntType enumTypes rTy *> .ok ())
   checkModifiable lTy lhs

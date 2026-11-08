@@ -56,7 +56,7 @@ int f(int k) {
         (void)a;
         (void)bump(&a);
         a > 4 ? (void)bump(&a) : (void)0;
-        return (bump(&a), a) * 10 + n;
+        int r = (bump(&a), a); return r * 10 + n;
     }
     if (k == 5) {
         void *p = &w[0];

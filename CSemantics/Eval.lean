@@ -244,7 +244,7 @@ def loadVal (mem : Mem) (ty : CType) (p : Ptr) : Except Trap Value := do
   match ← (load mem (chunkOfType ty) p).mapError memTrap, ty with
   | .int it v, _      => return .int it v
   | .ptr q, .ptr pt _ =>
-      match (loadBytes mem p 8).toOption.bind wholePtr? with
+      match (loadBytes mem p (chunkOfType ty).size).toOption.bind wholePtr? with
       | some _ => return .ptr pt q
       | none   => return .ptr pt ⟨q.addr, synth mem q.addr⟩
   | .ptr _, _         => throw (.notCore "ptr-load")

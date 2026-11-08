@@ -227,8 +227,9 @@ def setLiteral (m : Mem) (b : BlockId) : Mem :=
     { m with blocks := m.blocks.set b { m.blocks[b] with readOnly := true, literal := true } h }
   else m
 
--- the blocks a pointer to is read at a non-pointer type are exposed (TS
--- 6010), each once
+-- blocks whose pointers' bytes are read at an integer type are exposed (TS
+-- 6010), each once; a freed one may come back, by its dangling pointers'
+-- bytes, but synthesis takes only live blocks
 def expose (m : Mem) (bs : List BlockId) : Mem :=
   { m with exposed := bs.foldl (fun ex b => if ex.contains b then ex else b :: ex) m.exposed }
 

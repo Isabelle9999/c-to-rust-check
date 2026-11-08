@@ -421,13 +421,14 @@ private def storeVal (ctx : TyCtx) (lhs rhs : CExpr) (n : Nat) : List CStmt × C
   | .var _ => ([mkAssign ctx lhs rhs, mkDecl ctx t ty lhs], .var t, n', ctx')
   | _ => ([mkDecl ctx t ty rhs, mkAssign ctx' lhs (.var t)], .var t, n', ctx')
 
--- elabExprA: recurse through expression tree; elaborate incdec into plain assigns.
 -- a value computed for its effects: only a temporary or a constant, which
 -- can neither trap nor change anything, is dropped
 private def discard : CExpr → List CStmt
   | .var v => if v.startsWith "__c" then [] else [.exprstmt (.var v)]
   | .intlit _ _ _ => []
   | e => [.exprstmt e]
+
+-- elabExprA: recurse through expression tree; elaborate incdec into plain assigns.
 
 -- Returns (prelude statements, pure residual expression, updated counter,
 -- updated ctx, the accesses the expression makes except reading the

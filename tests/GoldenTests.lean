@@ -2636,6 +2636,7 @@ private def runVoids : IO Unit := do
       ("int f(void){ int a[2]; void *v = a; v = v + 1; return 0; }", inc),
       ("int f(void){ int a[2]; void *v = a; v++; return 0; }", inc),
       ("int f(void){ int a[2]; void *v = a; v += 1; return 0; }", inc),
+      ("int f(void){ int a[2]; void *v = a; v *= 2; return 0; }", "NotScalar (CType.ptr (CType.void false) false)"),
       ("int f(void){ int a[2]; void *v = a; void *w = a; return (int)(v - w); }", inc),
       ("int f(void){ int a[2]; void *v = a; v[0]; return 0; }", inc),
       ("int f(void){ void *v = 0; return (int)sizeof(*v); }", inc),
@@ -3344,10 +3345,10 @@ private def runConsistencyTest : IO Unit := do
       let tokens := (inputStr.split Char.isWhitespace).toList
                       |>.map (·.toString) |>.filter (!·.isEmpty)
       match parseArgsLocal entry.params tokens with
-      | none => pure ()  -- parse error: skip
+      | none => throw (IO.userError s!"consistency {name}: baseline input does not parse: {inputStr}")
       | some args =>
         match runProgram vp entry.name args 100000 with
-        | .error _ => pure ()
+        | .error e => throw (IO.userError s!"consistency {name}: {repr e} on input {inputStr}")
         | .ok (.done (.some (.agg tyRun _))) =>
           if tyRun != entry.ret then
             throw (IO.userError
