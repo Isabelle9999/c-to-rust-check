@@ -1007,8 +1007,8 @@ local or static.
   having dropped the items before it, and renders as nothing.
 - **Cost.**  Resolving, elaborating and evaluating a list whose items go
   forward take time linear in its items, a compound literal's too, apart
-  from one sort of the items (n log n): a table of 16384 entries runs in
-  under two seconds.
+  from one sort of the items when it is elaborated (n log n): a table of
+  16384 entries runs in under two seconds.
 
 ## 5.10 String literals
 

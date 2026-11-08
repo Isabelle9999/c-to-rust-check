@@ -23,8 +23,8 @@ gives is a mismatch on a correct translation.
   (the later one sets that subobject or one around it, the zeroing items
   for a list in braces and another member of a union included), and the
   rest are ordered by offset, a subobject before the ones in it. A leaf
-  past every byte set so far drops nothing, so a list that goes forward
-  stays linear.
+  past every byte set so far drops nothing, so dropping is linear on a
+  list that goes forward; the sort is n log n.
 - The elaborator lowers a declaration's list, a compound literal's and a
   static's from `settle`'s leaves. Items run in turn: each item's
   statements, then its value, kept in a temporary when a later item has
@@ -41,13 +41,14 @@ gives is a mismatch on a correct translation.
 ## Grounds
 
 Both rules are C's own permissions, so the run stays a C semantics; they
-are the ones both compilers take, as the fixture's cases and the corpus
-program `init_order` check (overrides of an item, of a list in braces,
-of a union member; out of order designators; a later item's side effect
-on an earlier item's read; nested lists; compound literals). No step
-rule changes: `agg` is built from fewer, reordered items. A compound
-literal's items are found among its list's own expressions, so the
-elaborator's recursion on them stays structural.
+are the ones both compilers take, as the cases of
+`tests/locations/inits.c` and the corpus program `init_order` check
+(overrides of an item, of a list in braces, of a union member; out of
+order designators; a later item's side effect on an earlier item's read;
+nested lists; compound literals). No step rule changes: `agg` is built
+from fewer, reordered items. A compound literal's items are found among
+its list's own expressions, so the elaborator's recursion on them stays
+structural.
 
 ## Consequences
 
@@ -55,8 +56,9 @@ The semantics version goes to 10. A list whose items go back, override
 an item with side effects, or read what a later item changes gives gcc's
 and clang's value. Every corpus program runs in the same steps; the
 corpus gains `init_order`. A compound literal's list now elaborates in
-time linear in its items, and so does an expression's snapshotting
-(`snap`), which appended to its lists. An item that reads the object it
+time linear in its items apart from one sort (n log n), and an
+expression's snapshotting (`snap`), which appended to its lists, in
+linear time. An item that reads the object it
 initializes still reads it uninitialized (`indetUse`). An item that is not
 evaluated cannot trap: `{[0] = 1 / z, [0] = 3}` with `z` zero gives 3, as
 gcc and clang do, though C would let an implementation evaluate it and
