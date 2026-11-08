@@ -57,6 +57,12 @@ inductive MemError where
   | null | dead | outOfBounds | readOnly | literal | invalidBool
   deriving Repr, BEq
 
+-- one stored pointer's eight fragments, in order (D1)
+def wholePtr? (cells : List Memval) : Option Ptr :=
+  match cells with
+  | .frag p0 _ :: _ => if cells = encode (.ptr p0) then some p0 else none
+  | _ => none
+
 def decode (c : Chunk) (cells : List Memval) : Except MemError Scalar :=
   match c with
   | .int ty =>
@@ -66,13 +72,9 @@ def decode (c : Chunk) (cells : List Memval) : Except MemError Scalar :=
       if ty.rank = .bool_ ∧ u % 256 ≠ 0 ∧ u % 256 ≠ 1 then .error .invalidBool
       else .ok (.int ty (mkVal ty u).toIntVal)
   | .ptr =>
-    match cells with
-    | .frag p0 _ :: _ =>
-      if cells = encode (.ptr p0) then .ok (.ptr p0)
-      else match memvalsToNat cells with
-        | none   => .ok (.indet c)
-        | some u => .ok (.ptr ⟨u, none⟩)
-    | _ =>
+    match wholePtr? cells with
+    | some p0 => .ok (.ptr p0)
+    | none =>
       match memvalsToNat cells with
       | none   => .ok (.indet c)
       | some u => .ok (.ptr ⟨u, none⟩)
@@ -169,7 +171,7 @@ theorem decode_encode (s : Scalar) (h : s.wf) :
     | int_ => simp_all [Value.toIntVal]
     | long_ => simp_all [Value.toIntVal]
     | longLong_ => simp_all [Value.toIntVal]
-  | ptr p => simp [chunkOf, encode, decode]
+  | ptr p => simp [chunkOf, encode, decode, wholePtr?]
   | indet c =>
     cases c with
     | int ty =>
@@ -178,7 +180,7 @@ theorem decode_encode (s : Scalar) (h : s.wf) :
       cases rank <;>
         simp only [rankWidth, x86_64] <;>
         rw [memvalsToNat_replicate_undef _ (by omega)]
-    | ptr => simp [chunkOf, encode, decode, Chunk.size, memvalsToNat]
+    | ptr => simp [chunkOf, encode, decode, wholePtr?, Chunk.size, memvalsToNat]
 
 /-- info: 'decode_encode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms decode_encode
@@ -193,14 +195,16 @@ def alloc (m : Mem) (size align : Nat) : Option (Mem × BlockId) :=
   else
     let blk : Block := { base, size, live := true, readOnly := false,
                           bytes := Array.replicate size .undef }
-    some ({ blocks := m.blocks.push blk, next := base + size + 1 }, m.blocks.size)
+    some ({ m with blocks := m.blocks.push blk, next := base + size + 1 }, m.blocks.size)
 
--- none unless b denotes a live block; frees keeping base/size for dangling checks
+-- none unless b denotes a live block; frees keeping base/size for dangling
+-- checks, and no longer exposed: synthesis takes only live blocks
 def free (m : Mem) (b : BlockId) : Option Mem :=
   if h : b < m.blocks.size then
     let blk := m.blocks[b]
     if blk.live then
-      some { m with blocks := m.blocks.set b { blk with live := false, bytes := #[] } h }
+      some { m with blocks := m.blocks.set b { blk with live := false, bytes := #[] } h,
+                    exposed := m.exposed.erase b }
     else none
   else none
 
@@ -222,6 +226,18 @@ def setLiteral (m : Mem) (b : BlockId) : Mem :=
   if h : b < m.blocks.size then
     { m with blocks := m.blocks.set b { m.blocks[b] with readOnly := true, literal := true } h }
   else m
+
+-- the blocks a pointer to is read at a non-pointer type are exposed (TS
+-- 6010), each once
+def expose (m : Mem) (bs : List BlockId) : Mem :=
+  { m with exposed := bs.foldl (fun ex b => if ex.contains b then ex else b :: ex) m.exposed }
+
+-- the provenance a pointer rebuilt from bytes gets (TS 6010 synthesis): the
+-- live exposed block whose range or one past its end holds the address;
+-- the gap between blocks (D2) leaves at most one
+def synth (m : Mem) (a : Nat) : Option BlockId :=
+  m.exposed.find? fun b =>
+    (m.blocks[b]?).any fun blk => blk.live && blk.base ≤ a && a ≤ blk.base + blk.size
 
 -- the access [addr, addr+len) lies inside blk's live range
 def inRange (blk : Block) (addr len : Nat) : Bool :=

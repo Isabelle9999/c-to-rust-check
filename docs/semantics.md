@@ -772,6 +772,7 @@ entry. The test column is the input of `f` in
 | `badLeftShift` | 52 | 6.5.7 | trap in detection mode; wraps in defined mode | f(17), f(18) |
 | `unsequenced` | 35 | 6.5 | trap (§5.6) | f(20); `tests/locations/unsequenced.c` |
 | `literalWrite` | 33 | 6.4.5 | trap (§5.10) | f(21) |
+| `misaligned` | 25 | 6.3.2.3 | trap in detection mode; kept in defined mode | f(22) |
 | `invalidBool` | 12 | 6.2.6.1 | trap | f(23) |
 
 The other `Trap` constructors (`unboundVar`, `unknownFunction`, `notCore`,

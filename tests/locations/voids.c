@@ -68,6 +68,30 @@ int f(int k) {
     if (k == 8) { int *p = pick(&a, &zero, a); const void *c = p; return c == &a; }
     if (k == 9) { int *m = (int *)((char *)w + 2); return *m; }
     if (k == 10) { (void)(k / zero); return 1; }
+    /* a pointer copied byte by byte keeps its object (TS 6010) */
+    if (k == 11) { int b = 9; int *p = &a; int *q = &b; swap(&p, &q, sizeof p); return *p * 10 + *q; }
+    if (k == 12) {
+        struct pt s = {1, 2};
+        struct pt *ps = &s;
+        struct pt *pz = 0;
+        swap(&ps, &pz, sizeof ps);
+        return pz->y * 10 + (ps == 0);
+    }
+    if (k == 13) {
+        union pbytes u;
+        union pbytes v;
+        u.p = &a;
+        for (int i = 0; i < 8; i++) v.b[i] = u.b[i];
+        return *v.p;
+    }
+    /* one past the end, rebuilt, still points into w */
+    if (k == 14) {
+        int *e = w + 2;
+        int *q = 0;
+        swap(&e, &q, sizeof e);
+        return *(q - 1);
+    }
+    if (k == 15) { void *v = (char *)w + 1; int *m = v; return *m; }
     if (k == 16) { int *q = &a; return *(k ? q : (void *)0); }
     if (k == 17) { void *v = &a; void *u = &*v; return *(int *)u; }
     return 0;

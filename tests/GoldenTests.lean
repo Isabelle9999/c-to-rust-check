@@ -2068,7 +2068,7 @@ private def trapInput : Trap → Option Int
   | .constWrite => some 10 | .indetUse => some 11 | .ptrArithOOB => some 12
   | .deadPtrUse => some 13 | .crossObjectPtrOp => some 14 | .noReturnValue _ => some 15
   | .signedOverflow => some 16 | .badLeftShift => some 17 | .unsequenced => some 20
-  | .literalWrite => some 21 | .invalidBool => some 23
+  | .literalWrite => some 21 | .misaligned => some 22 | .invalidBool => some 23
   -- rejected before a run: validate (unboundVar, unknownFunction), core
   -- form (notCore), the type checker (unrepresentableLiteral)
   | .unboundVar _ | .notCore _ | .unknownFunction _ | .unrepresentableLiteral _ _ _ => none
@@ -2078,11 +2078,11 @@ private def runTrapClasses : IO Unit := do
   let traps : List Trap := [.divByZero, .modByZero, .shiftOverflow, .divOverflow,
     .indexOOB "a" 5 3, .uninitRead "u", .nullDeref, .deadDeref, .oobDeref, .constWrite,
     .indetUse, .ptrArithOOB, .deadPtrUse, .crossObjectPtrOp, .noReturnValue "fall",
-    .signedOverflow, .badLeftShift, .unsequenced, .literalWrite, .invalidBool]
+    .signedOverflow, .badLeftShift, .unsequenced, .literalWrite, .misaligned, .invalidBool]
   for t in traps do
     let some k := trapInput t | throw (IO.userError s!"trap classes: {repr t} has no input")
-    -- detection mode: signedOverflow and badLeftShift exist only there,
-    -- and it changes no other trap
+    -- detection mode: signedOverflow, badLeftShift and misaligned exist
+    -- only there, and it changes no other trap
     match ← runSrc src [.scalar (vi32 k)] true with
     | .trapped t' _ =>
       if t' != t then throw (IO.userError s!"trap classes: f({k}): expected {repr t}, got {repr t'}")
@@ -2099,7 +2099,7 @@ private def runUbTable : IO Unit := do
   let traps : List Trap := [.divByZero, .modByZero, .shiftOverflow, .divOverflow,
     .indexOOB "a" 5 3, .uninitRead "u", .nullDeref, .deadDeref, .oobDeref, .constWrite,
     .indetUse, .ptrArithOOB, .deadPtrUse, .crossObjectPtrOp, .noReturnValue "fall",
-    .signedOverflow, .badLeftShift, .unsequenced, .literalWrite, .invalidBool, .unboundVar "x", .notCore "c",
+    .signedOverflow, .badLeftShift, .unsequenced, .literalWrite, .misaligned, .invalidBool, .unboundVar "x", .notCore "c",
     .unknownFunction "g", .unrepresentableLiteral 0 .dec ""]
   let name (t : Trap) := ((toString (repr t)).splitOn " ").head!.replace "Trap." ""
   let doc ← IO.FS.readFile "docs/semantics.md"
@@ -2569,24 +2569,52 @@ private def runInits : IO Unit := do
   IO.println "inits: lists give C's objects, their items run as gcc and clang run them; lists C rejects rejected, each for its reason"
 
 -- void (tests/locations/voids.c): each value gcc and clang give at -O0 and
--- -O2; each void program C rejects rejected for its reason
+-- -O2; detection mode traps a misaligned cast on its line and changes no
+-- other result; each void program C rejects rejected for its reason
 private def runVoids : IO Unit := do
   let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/voids.c"] }
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
   let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"voids: {repr e}"))
   let run (k : Int) (d : Bool) := runProgram vp "f" [.scalar (vi32 k)] 10000 d
   for (k, v) in [(0, 41), (1, 7), (2, 52), (3, 3412), (4, 73), (5, 111), (6, 13), (7, 84148994),
-      (8, 1), (9, 100992003), (16, 16), (17, 17)] do
+      (8, 1), (9, 100992003), (11, 101), (12, 21), (13, 13), (14, 134678021), (15, 84148994), (16, 16),
+      (17, 17)] do
     match run k false with
     | .ok (.done (some (.int _ v'))) =>
       if v' != v then throw (IO.userError s!"voids: f({k}): expected {v}, got {v'}")
     | r => throw (IO.userError s!"voids: f({k}): expected {v}, got {repr r}")
-  for (k, d, t, line) in [(10, false, Trap.divByZero, 70)] do
+    if ![7, 9, 15].contains k && (run k true).toOption != (run k false).toOption then
+      throw (IO.userError s!"voids: f({k}): detection mode gives {repr (run k true)}")
+  for (k, d, t, line) in [(7, true, Trap.misaligned, 67), (9, true, Trap.misaligned, 69),
+      (10, false, Trap.divByZero, 70), (15, true, Trap.misaligned, 94)] do
     match run k d with
     | .ok (.trapped t' (some l)) =>
       if t' != t || l.line != line then
         throw (IO.userError s!"voids: f({k}): expected {repr t} on line {line}, got {repr t'} on {l.line}")
     | r => throw (IO.userError s!"voids: f({k}): expected {repr t}, got {repr r}")
+  -- a pointer rebuilt from bytes takes its object only once that object is
+  -- exposed (TS 6010): q is given b's address each time (b sits 8 bytes
+  -- past a); b is exposed when a byte of a pointer to it is read, by k = 1
+  -- and by k = 2's right operand of &&, not by k = 3's, which is skipped,
+  -- and only once k = 4's statement ends
+  let ex := "int f(int k) { int a = 5; int b = 7; int *p = &a; int *pb = &b; int *q = 0; " ++
+    "unsigned char *x = (unsigned char *)&q; unsigned char *y = (unsigned char *)&p; " ++
+    "for (int i = 0; i < 8; i++) x[i] = y[i]; int z = k == 2 && *(unsigned char *)&pb; " ++
+    "if (k == 1) { unsigned char t = *(unsigned char *)&pb; x[0] = t; } " ++
+    "else x[0] = (unsigned char)(x[0] + 8); " ++
+    "if (k == 4) return (*(unsigned char *)&pb & 0) + *q; return *q + (pb == &b) + z; }"
+  for (k, v) in [(0, none), (1, some 8), (2, some 9), (3, none), (4, none)] do
+    match ← runSrc ex [.scalar (vi32 k)], v with
+    | .trapped .oobDeref _, none => pure ()
+    | .done (some (.int _ r)), some v' => if r != v' then throw (IO.userError s!"voids: exposure: f({k}): expected {v'}, got {r}")
+    | r, _ => throw (IO.userError s!"voids: exposure: f({k}): expected {v}, got {repr r}")
+  -- and only a live object: pt's bytes are read, exposing t, after t ends
+  let dead := "int f(int k) { int *d = 0; int *pt = 0; { int t = k; pt = &t; } " ++
+    "unsigned char *x = (unsigned char *)&d; unsigned char *y = (unsigned char *)&pt; " ++
+    "for (int i = 0; i < 8; i++) x[i] = y[i]; return *d; }"
+  match ← runSrc dead [.scalar (vi32 1)] with
+  | .trapped .oobDeref _ => pure ()
+  | r => throw (IO.userError s!"voids: a pointer rebuilt to an ended object: expected oobDeref, got {repr r}")
   -- the elaborated program renders as C gcc compiles
   IO.FS.writeFile "/tmp/lean_voids_render.c" (render vp.prog)
   -- translation_validate.sh's flags for an elaborated render
@@ -2626,7 +2654,7 @@ private def runVoids : IO Unit := do
       ("int f(void){ int x = 1; const void *v = &x; int *p = v; return *p; }", "NotAssignable")] do
     let got ← verdict src
     if (got.splitOn want).length < 2 then throw (IO.userError s!"voids: {src}: expected {want}, got {got}")
-  IO.println "voids: void functions, expressions and pointers as gcc and clang run them; void programs C rejects rejected, each for its reason"
+  IO.println "voids: void functions, expressions and pointers as gcc and clang run them; pointers copied byte by byte keep their objects once exposed; misaligned casts trap in detection mode; void programs C rejects rejected, each for its reason"
 
 -- the refinement proof runs CPrograms.PairOrder: it must be the pipeline's
 -- own output for the corpus program, and start what initConfig starts

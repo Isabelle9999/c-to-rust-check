@@ -357,6 +357,7 @@ inductive Trap where
   | signedOverflow                            -- detection mode: + - * or << leaves the signed type
   | badLeftShift                              -- detection mode: a negative value left-shifted, or a result outside the signed type
   | unsequenced                               -- two evaluations with no order between them, one writing an object the other accesses
+  | misaligned                                -- detection mode: a pointer cast to a type its address is not aligned for
   deriving Repr, BEq
 
 -- the C11 Annex J.2 entries a trap is, counting J.2's bullets in order
@@ -379,11 +380,12 @@ def Trap.j2 : Trap → List Nat
   | .noReturnValue _ => [88]
   | .badLeftShift => [52]
   | .unsequenced => [35]
+  | .misaligned => [25]
   | .unboundVar _ | .notCore _ | .unknownFunction _ | .unrepresentableLiteral _ _ _ => []
 
 -- the clauses J.2 cites for its entry n
 def j2Clause : Nat → String
-  | 9 | 10 => "6.2.4" | 11 => "6.2.4, 6.7.9, 6.8" | 12 => "6.2.6.1"
+  | 9 | 10 => "6.2.4" | 11 => "6.2.4, 6.7.9, 6.8" | 12 => "6.2.6.1" | 25 => "6.3.2.3"
   | 35 | 36 => "6.5" | 43 => "6.5.3.2" | 45 => "6.5.5" | 46 | 47 | 48 | 49 => "6.5.6"
   | 33 => "6.4.5" | 51 | 52 => "6.5.7" | 53 => "6.5.8" | 64 => "6.7.3" | 88 => "6.9.1"
   | _ => ""
@@ -426,8 +428,10 @@ structure Block where
   deriving Repr, BEq
 
 structure Mem where
-  blocks : Array Block
-  next   : Nat
+  blocks  : Array Block
+  next    : Nat
+  -- the blocks a pointer to was read at a non-pointer type (TS 6010)
+  exposed : List BlockId := []
   deriving Repr, BEq
 
 def Mem.empty : Mem := { blocks := #[], next := 4096 }
