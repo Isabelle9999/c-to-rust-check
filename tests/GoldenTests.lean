@@ -3326,9 +3326,10 @@ private def runConsistencyTest : IO Unit := do
   for name in names do
     let prog ← parseGolden name
     let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"consistency {name}: {repr e}"))
-    let entry ← match vp.prog.functions.head? with
+    -- the entry is the function the program is named for, as in its baseline
+    let entry ← match vp.prog.functions.find? (·.name == name) with
       | some f => pure f
-      | none   => throw (IO.userError s!"consistency {name}: no functions")
+      | none   => throw (IO.userError s!"consistency {name}: no function {name}")
     -- a struct result is checked as a whole: the run returns that struct
     let retIntTy ← match entry.ret with
       | .scalar it _     => pure (some it)
