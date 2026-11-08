@@ -170,8 +170,9 @@ private def sameType (a b : CType) : Bool :=
 -- wrap e in a cast to destTy when e's static type differs from destTy (C11
 -- 6.5.16.1 assignment / 6.7.9p11 initialization / 6.5.2.2p7 argument passing /
 -- 6.8.6.4p3 return). For a pointer destTy, a cast is wrapped only when e is a
--- null pointer constant, or its pointee gains destTy's own top-level const
--- (ADR 0002 D2); already-equal pointers are left alone, as is anything
+-- null pointer constant, or its pointee differs: it gains destTy's own
+-- top-level const (ADR 0002 D2), or one side is a void * (6.5.16.1p1);
+-- already-equal pointers are left alone, as is anything
 -- checkAssignable has already rejected upstream. Left alone when either side
 -- isn't a resolvable scalar IntType (array; or a typeOf failure, which
 -- validate's own checks reject separately).
@@ -180,10 +181,7 @@ private def castIfNeeded (ctx : TyCtx) (destTy : CType) (e : CExpr) : CExpr :=
   | .ptr destPointee _, srcTy =>
     if isNullPtrConst [] e then .cast destTy e
     else match srcTy with
-      | some (.ptr srcPointee _) =>
-        if stripTopConst destPointee == stripTopConst srcPointee && destPointee != srcPointee
-        then .cast destTy e
-        else e
+      | some (.ptr srcPointee _) => if destPointee != srcPointee then .cast destTy e else e
       | _ => e
   -- C11 6.3.1.2: a pointer source is compared with null, not truncated
   | .scalar ⟨_, .bool_⟩ _, some (.ptr _ _) => .cast destTy e
@@ -424,6 +422,13 @@ private def storeVal (ctx : TyCtx) (lhs rhs : CExpr) (n : Nat) : List CStmt × C
   | _ => ([mkDecl ctx t ty rhs, mkAssign ctx' lhs (.var t)], .var t, n', ctx')
 
 -- elabExprA: recurse through expression tree; elaborate incdec into plain assigns.
+-- a value computed for its effects: only a temporary or a constant, which
+-- can neither trap nor change anything, is dropped
+private def discard : CExpr → List CStmt
+  | .var v => if v.startsWith "__c" then [] else [.exprstmt (.var v)]
+  | .intlit _ _ _ => []
+  | e => [.exprstmt e]
+
 -- Returns (prelude statements, pure residual expression, updated counter,
 -- updated ctx, the accesses the expression makes except reading the
 -- residual itself (ownRead), and none inside a called function, which is
@@ -511,6 +516,14 @@ private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × N
       let cfRet := (ctx2.funcs.find? (fun p => p.1 == f)).map (·.2.ret)
         |>.getD (.scalar ⟨true, .int_⟩ false)
       let args'' := castArgsTo ctx2 f args'
+      -- a void call has no value to keep (6.3.2.2); its residual is unused,
+      -- and the temporary declared after it keys its footprint (observe)
+      if isVoid cfRet then
+        let t := s!"__cv{n1}"
+        let ity : CType := .scalar ⟨true, .int_⟩ false
+        (pre ++ sa ++ [.exprstmt (.call f args''), .decl t ity (.some (.intlit 0 .dec ""))], .intlit 0 .dec "",
+         n1 + 1, addVar ctx2 t ity, early acc' ++ [callAcc f t])
+      else
       let (t, n2) := fresh n1
       let ctx3 := addVar ctx2 t cfRet
       (pre ++ sa ++ [mkDecl ctx2 t cfRet (.call f args'')], .var t, n2, ctx3, early acc' ++ [callAcc f t])
@@ -543,6 +556,7 @@ private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × N
       -- own types (C11 6.5.15p5), or the pointer-arm result (p3, p6) — read
       -- back from typeOf itself so the rule exists only once; only then is r
       -- registered, so the arms' own elaboration can't see it.
+      let void := (exprCType ctx (.ternary c t f)).any isVoid
       let (condPre, c', n1, ctx1, ac) := elabExprA ctx c n
       let (r, n2)              := fresh n1
       let (tPre, t', n3, ctx3, aT) := elabExprA ctx1 t n2
@@ -564,6 +578,12 @@ private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × N
       let (sF, aF', ctx10) := snap ctx9 aF2
       let (hT, tPre') := hoistSnaps (tPre ++ cT ++ sT)
       let (hF, fPre') := hoistSnaps (fPre ++ cF ++ sF)
+      -- two void arms: no result (6.5.15p5); each arm runs for its effects
+      if void then
+        (condPre ++ cc ++ [.decl g ty (.some (.unop "!" (.unop "!" c')))] ++ sc ++ hT ++ hF ++
+           [.ite c' (tPre' ++ discard t') (.some (fPre' ++ discard f'))],
+         .intlit 0 .dec "", n4, ctx10, early ac' ++ guarded (.var g) aT' ++ guarded (.unop "!" (.var g)) aF')
+      else
       (condPre ++ cc ++ [.decl r resultTy .none, .decl g ty (.some (.unop "!" (.unop "!" c')))] ++ sc ++ hT ++ hF ++
          [.ite c' (tPre' ++ [mkAssign ctx5 (.var r) t']) (.some (fPre' ++ [mkAssign ctx5 (.var r) f']))],
        .var r, n4, ctx10, early ac' ++ guarded (.var g) aT' ++ guarded (.unop "!" (.var g)) aF')
@@ -574,13 +594,7 @@ private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × N
       let (ca, aa) := readOf ctx1 first' aa0
       let (sa, aa', ctx2) := snap ctx1 aa
       let (secondPre, b', n2, ctx3, ab) := elabExprA ctx2 b n1
-      -- only a temporary or a constant, which can neither trap nor change
-      -- anything, is dropped
-      let keep := match first' with
-        | .var v => !v.startsWith "__c"
-        | .intlit _ _ _ => false
-        | _ => true
-      (firstPre ++ ca ++ (if keep then [.exprstmt first'] else []) ++ sa ++ secondPre, b', n2, ctx3, early aa' ++ ab)
+      (firstPre ++ ca ++ discard first' ++ sa ++ secondPre, b', n2, ctx3, early aa' ++ ab)
   | .incdec op pos target, n =>
       let (tPre, target', n0, ctx0, aT) := elabExprA ctx target n
       let delta := if op == "++" then "+" else "-"
@@ -601,7 +615,9 @@ private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × N
   | .cast ty e, n =>
       let (pre, e', n', ctx', a) := elabExprA ctx e n
       let (c, a') := readOf ctx' e' a
-      (pre ++ c, .cast ty e', n', ctx', a')
+      -- 6.3.2.2: e is evaluated for its effects, its value discarded
+      if isVoid ty then (pre ++ c ++ discard e', .intlit 0 .dec "", n', ctx', a')
+      else (pre ++ c, .cast ty e', n', ctx', a')
   -- unreachable after resolveEnumsProg; kept for exhaustiveness
   | .enumConst _, n => ([], .intlit 0 .dec "", n, ctx, [])
   -- core only, never in a surface program
@@ -812,7 +828,8 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
       (pre ++ [.exprstmt (.call f args')], n', ctx')
   | .exprstmt e, n =>
       let (pre, e', n', ctx') := elabExpr ctx e n
-      (pre ++ [.exprstmt e'], n', ctx')
+      -- a void expression leaves no value to evaluate
+      (pre ++ (if (exprCType ctx e).any isVoid then [] else [.exprstmt e']), n', ctx')
   -- call-position: decl initializer is a call. args are cast per callee's params;
   -- if the callee's return type differs from name's declared type, the call's
   -- result can't be cast in place (a bare call must stay in statement position,

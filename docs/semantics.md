@@ -772,7 +772,7 @@ entry. The test column is the input of `f` in
 | `badLeftShift` | 52 | 6.5.7 | trap in detection mode; wraps in defined mode | f(17), f(18) |
 | `unsequenced` | 35 | 6.5 | trap (§5.6) | f(20); `tests/locations/unsequenced.c` |
 | `literalWrite` | 33 | 6.4.5 | trap (§5.10) | f(21) |
-| `invalidBool` | 12 | 6.2.6.1 | trap | none yet: a `_Bool` object holds only 0 or 1 until byte access through other types |
+| `invalidBool` | 12 | 6.2.6.1 | trap | f(23) |
 
 The other `Trap` constructors (`unboundVar`, `unknownFunction`, `notCore`,
 `unrepresentableLiteral`) are constraint violations or surface forms, not

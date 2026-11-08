@@ -34,6 +34,9 @@ inductive CType where
   | enum   (name : String) (isConst : Bool)
   | ptr    (pointee : CType) (isConst : Bool)
   | struct (tag : String) (size align : Nat) (isConst : Bool)
+  -- C11 6.2.5p19: no values; a function's result, a pointer's pointee or a
+  -- cast's type, never an object's
+  | void   (isConst : Bool)
   deriving Repr, BEq
 
 -- struct or union definition: tag, kind, members in declaration order

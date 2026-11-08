@@ -2068,23 +2068,21 @@ private def trapInput : Trap → Option Int
   | .constWrite => some 10 | .indetUse => some 11 | .ptrArithOOB => some 12
   | .deadPtrUse => some 13 | .crossObjectPtrOp => some 14 | .noReturnValue _ => some 15
   | .signedOverflow => some 16 | .badLeftShift => some 17 | .unsequenced => some 20
-  | .literalWrite => some 21
+  | .literalWrite => some 21 | .invalidBool => some 23
   -- rejected before a run: validate (unboundVar, unknownFunction), core
-  -- form (notCore), the type checker (unrepresentableLiteral); a _Bool
-  -- object only ever holds 0 or 1 until byte access through other types
-  | .unboundVar _ | .notCore _ | .unknownFunction _ | .unrepresentableLiteral _ _ _
-  | .invalidBool => none
+  -- form (notCore), the type checker (unrepresentableLiteral)
+  | .unboundVar _ | .notCore _ | .unknownFunction _ | .unrepresentableLiteral _ _ _ => none
 
 private def runTrapClasses : IO Unit := do
   let src ← IO.FS.readFile "tests/locations/trap_classes.c"
   let traps : List Trap := [.divByZero, .modByZero, .shiftOverflow, .divOverflow,
     .indexOOB "a" 5 3, .uninitRead "u", .nullDeref, .deadDeref, .oobDeref, .constWrite,
     .indetUse, .ptrArithOOB, .deadPtrUse, .crossObjectPtrOp, .noReturnValue "fall",
-    .signedOverflow, .badLeftShift, .unsequenced, .literalWrite]
+    .signedOverflow, .badLeftShift, .unsequenced, .literalWrite, .invalidBool]
   for t in traps do
     let some k := trapInput t | throw (IO.userError s!"trap classes: {repr t} has no input")
-    -- detection mode: the last two classes exist only there, and it
-    -- changes no other trap
+    -- detection mode: signedOverflow and badLeftShift exist only there,
+    -- and it changes no other trap
     match ← runSrc src [.scalar (vi32 k)] true with
     | .trapped t' _ =>
       if t' != t then throw (IO.userError s!"trap classes: f({k}): expected {repr t}, got {repr t'}")
@@ -2210,9 +2208,9 @@ private def runCallOrder : IO Unit := do
   let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/call_order.c"] }
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
   let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"call order: {repr e}"))
-  for (k, want) in [(0, [(34, ["put", "put"])]), (1, [(35, ["put"])]), (2, []), (3, [(37, ["get", "pick"])]),
-      (4, []), (5, [(38, ["put"])]), (6, [(39, ["put"])]), (7, []), (8, [(40, ["get", "put"])]), (9, []), (10, []),
-      (11, [])] do
+  for (k, want) in [(0, [(36, ["put", "put"])]), (1, [(37, ["put"])]), (2, []), (3, [(39, ["get", "pick"])]),
+      (4, []), (5, [(40, ["put"])]), (6, [(41, ["put"])]), (7, []), (8, [(42, ["get", "put"])]), (9, []), (10, []),
+      (11, []), (12, [(45, ["setv"])])] do
     let got ← notes vp "f" [.scalar (vi32 k)]
     if got != want then throw (IO.userError s!"call order: f({k}): expected {want}, got {got}")
   let mut seen : List (String × Nat × List String) := []
@@ -2559,7 +2557,7 @@ private def runInits : IO Unit := do
   if ((render vp.prog).splitOn "{.c = ((char)(0))}").length != 3 then
     throw (IO.userError ("inits: rendered union lists not {.c = ((char)(0))}: " ++ render vp.prog))
   -- an array of unknown size reaches the checker only through a document
-  let doc := "{\"schema_version\": 12, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", \"ret\": \"int\", " ++
+  let doc := "{\"schema_version\": 13, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", \"ret\": \"int\", " ++
     "\"params\": [], \"body\": [{\"kind\": \"decl\", \"name\": \"a\", \"type\": {\"array\": \"int\", \"open\": true}}, " ++
     "{\"kind\": \"return\", \"value\": {\"kind\": \"intlit\", \"radix\": 10, \"suffix\": \"\", \"value\": 0}}]}]}"
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse doc) : Except String CProgram))
@@ -2569,6 +2567,66 @@ private def runInits : IO Unit := do
       throw (IO.userError s!"inits: open array without a list: {repr e}")
   | .ok _ => throw (IO.userError "inits: open array without a list accepted")
   IO.println "inits: lists give C's objects, their items run as gcc and clang run them; lists C rejects rejected, each for its reason"
+
+-- void (tests/locations/voids.c): each value gcc and clang give at -O0 and
+-- -O2; each void program C rejects rejected for its reason
+private def runVoids : IO Unit := do
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/voids.c"] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"voids: {repr e}"))
+  let run (k : Int) (d : Bool) := runProgram vp "f" [.scalar (vi32 k)] 10000 d
+  for (k, v) in [(0, 41), (1, 7), (2, 52), (3, 3412), (4, 73), (5, 111), (6, 13), (7, 84148994),
+      (8, 1), (9, 100992003), (16, 16), (17, 17)] do
+    match run k false with
+    | .ok (.done (some (.int _ v'))) =>
+      if v' != v then throw (IO.userError s!"voids: f({k}): expected {v}, got {v'}")
+    | r => throw (IO.userError s!"voids: f({k}): expected {v}, got {repr r}")
+  for (k, d, t, line) in [(10, false, Trap.divByZero, 70)] do
+    match run k d with
+    | .ok (.trapped t' (some l)) =>
+      if t' != t || l.line != line then
+        throw (IO.userError s!"voids: f({k}): expected {repr t} on line {line}, got {repr t'} on {l.line}")
+    | r => throw (IO.userError s!"voids: f({k}): expected {repr t}, got {repr r}")
+  -- the elaborated program renders as C gcc compiles
+  IO.FS.writeFile "/tmp/lean_voids_render.c" (render vp.prog)
+  -- translation_validate.sh's flags for an elaborated render
+  let cc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra", "-Werror",
+    "-Wno-unused-variable", "-c", "/tmp/lean_voids_render.c", "-o", "/tmp/lean_voids_render.o"] }
+  if cc.exitCode != 0 then throw (IO.userError s!"voids: rendered program does not compile: {cc.stderr}")
+  let path := "/tmp/lean_voids.c"
+  let verdict (src : String) : IO String := do
+    IO.FS.writeFile path (src ++ "\n")
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+    match (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram)) with
+    | .error e => pure e
+    | .ok prog => match fullPipeline prog with
+      | .error e => pure (toString (repr e))
+      | .ok _ => pure "accepted"
+  let inc := "IncompleteType (CType.void false)"
+  for (src, want) in [
+      ("int f(void){ int x = 1; void *v = &x; return *v; }", inc),
+      ("int f(void){ int a[2]; void *v = a; v = v + 1; return 0; }", inc),
+      ("int f(void){ int a[2]; void *v = a; v++; return 0; }", inc),
+      ("int f(void){ int a[2]; void *v = a; v += 1; return 0; }", inc),
+      ("int f(void){ int a[2]; void *v = a; void *w = a; return (int)(v - w); }", inc),
+      ("int f(void){ int a[2]; void *v = a; v[0]; return 0; }", inc),
+      ("int f(void){ void *v = 0; return (int)sizeof(*v); }", inc),
+      ("int f(void){ void x; return 0; }", inc),
+      ("int g(void x){ return 0; } int f(void){ return 0; }", inc),
+      ("int f(void){ return (int)sizeof(void); }", "sizeof or _Alignof of void"),
+      ("int f(void){ return (int)_Alignof(void); }", "sizeof or _Alignof of void"),
+      ("struct S { void v; }; int f(void){ return 0; }", "member of incomplete type"),
+      ("int f(void){ void *a[2]; void (*p)[2] = 0; return a[0] == p; }", "array of void"),
+      ("void g(void){ return 1; } int f(void){ g(); return 0; }", "BadReturn true"),
+      ("int g(void){ return; } int f(void){ return g(); }", "BadReturn false"),
+      ("void g(void){ } int f(void){ return g(); }", "NotScalar (CType.void false)"),
+      ("void g(void){ } int f(void){ int x = g(); return x; }", "NotScalar (CType.void false)"),
+      ("int f(void){ int x = 1; return x + (void)0; }", "NotScalar (CType.void false)"),
+      ("int f(int c){ int x = 1; return c ? (void)0 : x; }", "NotScalar (CType.void false)"),
+      ("int f(void){ int x = 1; const void *v = &x; int *p = v; return *p; }", "NotAssignable")] do
+    let got ← verdict src
+    if (got.splitOn want).length < 2 then throw (IO.userError s!"voids: {src}: expected {want}, got {got}")
+  IO.println "voids: void functions, expressions and pointers as gcc and clang run them; void programs C rejects rejected, each for its reason"
 
 -- the refinement proof runs CPrograms.PairOrder: it must be the pipeline's
 -- own output for the corpus program, and start what initConfig starts
@@ -2748,24 +2806,24 @@ where
     | .codeLoc _ s        => findCastStmt s
     | _                   => none
 
--- schema_version gate: v11 and missing-version docs must be rejected with a
+-- schema_version gate: v12 and missing-version docs must be rejected with a
 -- clear error naming found and expected versions, before any field is read
 private def runSchemaVersionTest : IO Unit := do
-  -- schema_version 11: error must name both versions, not mention "radix"
-  let sv11doc := "{\"schema_version\": 11, \"file\": \"t.c\", \"functions\": []}"
-  let j ← ofExcept (Lean.Json.parse sv11doc)
+  -- schema_version 12: error must name both versions, not mention "radix"
+  let sv12doc := "{\"schema_version\": 12, \"file\": \"t.c\", \"functions\": []}"
+  let j ← ofExcept (Lean.Json.parse sv12doc)
   match (Lean.fromJson? j : Except String CProgram) with
-  | .ok _  => throw (IO.userError "schema_version gate: v11 doc unexpectedly accepted")
+  | .ok _  => throw (IO.userError "schema_version gate: v12 doc unexpectedly accepted")
   | .error msg =>
     if !msg.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: error has wrong prefix: {msg}")
-    if (msg.splitOn "11").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name found version 11: {msg}")
     if (msg.splitOn "12").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name expected version 12: {msg}")
+      throw (IO.userError s!"schema_version gate: error does not name found version 12: {msg}")
+    if (msg.splitOn "13").length < 2 then
+      throw (IO.userError s!"schema_version gate: error does not name expected version 13: {msg}")
     if (msg.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: error mentions 'radix' (too late): {msg}")
-    IO.println s!"schema_version gate (v11 rejected): {msg}"
+    IO.println s!"schema_version gate (v12 rejected): {msg}"
   -- missing schema_version: also rejected before field parsing
   let nodoc := "{\"file\": \"t.c\", \"functions\": []}"
   let j2 ← ofExcept (Lean.Json.parse nodoc)
@@ -2774,8 +2832,8 @@ private def runSchemaVersionTest : IO Unit := do
   | .error msg2 =>
     if !msg2.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: missing-version error has wrong prefix: {msg2}")
-    if (msg2.splitOn "12").length < 2 then
-      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 12: {msg2}")
+    if (msg2.splitOn "13").length < 2 then
+      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 13: {msg2}")
     if (msg2.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: missing-version error mentions 'radix': {msg2}")
     IO.println s!"schema_version gate (missing rejected): {msg2}"
@@ -2954,6 +3012,15 @@ private def runEnumFixtureTest : IO Unit := do
     if g.params.length != 0 then
       throw (IO.userError s!"void_params g_empty: expected 0 params, got {g.params.length}")
   IO.println "void_params g_empty(): 0 params ok"
+  -- void as a result, a pointee and a const pointee
+  let sig (n : String) := (vpProg.functions.find? (·.name == n)).map fun f => (f.ret, f.params.map (·.ty))
+  let vp : CType := .ptr (.void false) false
+  let cvp : CType := .ptr (.void true) false
+  for (n, want) in [("g_void", (CType.void false, [CType.ptr (.scalar ⟨true, .int_⟩ false) false])),
+      ("g_vptr", (vp, [vp])), ("g_cvptr", (cvp, [cvp]))] do
+    if sig n != some want then
+      throw (IO.userError s!"void_params {n}: expected {repr want}, got {repr (sig n)}")
+  IO.println "void_params: void results and pointees ok"
 
 -- ── type checker tests ────────────────────────────────────────────────────────
 
@@ -3470,7 +3537,7 @@ private def runRenderCheck : IO Unit := do
       IO.println s!"render-check {name} [{compiler}]: ok"
   IO.println "render check: all type fixtures compile ok"
 
--- ── accept/reject oracle (ADR 0002 D2, D8, D9; ADR 0004; ADR 0005; ADR 0007; ADR 0022; ADR 0023; ADR 0024; ADR 0025; ADR 0026) ─
+-- ── accept/reject oracle (ADR 0002 D2, D8, D9; ADR 0004; ADR 0005; ADR 0007; ADR 0022; ADR 0023; ADR 0024; ADR 0025; ADR 0026; ADR 0027) ─
 -- each entry's Bool is C's own verdict (true = accept, false = reject);
 -- the pinned gcc and clang (VERSIONS.md) agree with every one under
 -- -std=c11 -pedantic-errors -Wall -Wextra -Werror -c
@@ -3733,7 +3800,48 @@ private def oracleCases : List (Bool × String) := [
   (false, "int f(void){ int *p = &(int[]){1, 2}; return *p; }"),
   -- an overridden item is still checked
   (false, "struct P { int x; }; int f(void){ struct P p = {1}; int a[1] = {[0] = p, [0] = 2}; return a[0]; }"),
-  (false, "struct P { int x; }; int f(void){ struct P p = {1}; return (int[1]){[0] = p, [0] = 2}[0]; }")]
+  (false, "struct P { int x; }; int f(void){ struct P p = {1}; return (int[1]){[0] = p, [0] = 2}[0]; }"),
+  -- void: functions, expressions, pointers (6.2.5p19, 6.3.2.2, 6.3.2.3p1)
+  (true,  "void g(int *p){ *p = 1; } int f(void){ int x = 0; g(&x); return x; }"),
+  (true,  "void g(int *p){ if (*p) return; *p = 2; } int f(void){ int x = 0; g(&x); return x; }"),
+  (true,  "int f(int x){ (void)x; return 1; }"),
+  (true,  "int f(void){ int x = 1; void *v = &x; int *p = v; return *p; }"),
+  (true,  "int f(void){ int x = 1; void *v = &x; return *(int *)v; }"),
+  (true,  "int f(void){ int x = 1; const void *v = &x; const int *p = v; return *p; }"),
+  (true,  "int f(void){ int x = 1; int *p = &x; void *v = p; return v == p; }"),
+  (true,  "int f(void){ int x = 1; void *v = &x; return v != 0; }"),
+  (true,  "int f(void){ void *v = (void *)0; return v == 0; }"),
+  (true,  "int f(void){ int *p = (void *)0; return p == 0; }"),
+  (true,  "void *g(void *p){ return p; } int f(void){ int x = 4; int *p = g(&x); return *p; }"),
+  (true,  "int f(void){ int x = 0x01020304; unsigned char *b = (unsigned char *)&x; return b[0]; }"),
+  (true,  "int f(void){ int a[2] = {1, 2}; void *p = &a[0]; void *q = &a[1]; return p < q; }"),
+  (true,  "int f(int c){ int x = 1; void *v = &x; int *p = &x; void *r = c ? v : p; return r == v; }"),
+  (true,  "int g(int *p){ return *p; } int f(int c){ int x = 1; c ? (void)g(&x) : (void)0; return x; }"),
+  (true,  "int f(void){ int x = 1; return ((void)0, x); }"),
+  (true,  "int f(void){ int x = 3; long *l = (long *)&x; int *p = (int *)l; return *p; }"),
+  (true,  "int f(void){ int x = 1; const void *v = &x; return v == (void *)&x; }"),
+  (true,  "void g(void){ } int f(void){ g(); return 0; }"),
+  (false, "int f(void){ int x = 1; void *v = &x; return *v; }"),
+  (false, "int f(void){ int x = 1; void *v = &x; v = v + 1; return 0; }"),
+  (false, "int f(void){ int a[2]; void *v = a; v++; return 0; }"),
+  (false, "int f(void){ int a[2]; void *v = a; void *w = a; return (int)(v - w); }"),
+  (false, "int f(void){ int a[2]; void *v = a; v += 1; return 0; }"),
+  (false, "int f(void){ int a[2]; void *v = a; return ((char *)v)[0] + (v[0], 0); }"),
+  (false, "int f(void){ return (int)sizeof(void); }"),
+  (false, "int f(void){ void *v = 0; return (int)sizeof(*v); }"),
+  (false, "int f(void){ void x; return 0; }"),
+  (false, "struct S { void v; }; int f(void){ return 0; }"),
+  (false, "int f(void){ void *v = 0; int x = (void)0; return x + (v != 0); }"),
+  (false, "void g(void){ return 1; } int f(void){ g(); return 0; }"),
+  (false, "int g(void){ return; } int f(void){ return g(); }"),
+  (false, "int f(void){ int x = 1; const void *v = &x; int *p = v; return *p; }"),
+  (false, "int f(void){ int x = 1; return x + (void)0; }"),
+  (false, "void g(void){ } int f(void){ return g(); }"),
+  (false, "int f(void){ int x = 1; int y = (int)(void)x; return y; }"),
+  (false, "void g(void){ } int f(void){ int x = g(); return x; }"),
+  (false, "int f(int c){ int x = 1; return c ? (void)0 : x; }"),
+  (true,  "int f(int k){ int a = 5; int *q = &a; return *(k ? q : (void *)0); }"),
+  (false, "int f(void){ return (int)_Alignof(void); }")]
 
 -- our own verdict: frontend-reject or any pipeline error means reject
 private def pipelineAccepts (src : String) (path : String) : IO Bool := do
@@ -4547,6 +4655,7 @@ def main : IO Unit := do
   runLoopTest
   runStatics
   runInits
+  runVoids
   runStrings
   runCompounds
   runPairOrderLink

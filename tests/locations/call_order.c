@@ -24,6 +24,8 @@ int row(int (*pa)[2]) {
   return q == 0;
 }
 
+static void setv(int *p, int v) { *p = v; }
+
 int f(int k) {
   int x = k;
   int y = 0;
@@ -40,5 +42,6 @@ int f(int k) {
   if (k == 8) return id(get(&x)) + id(put(&x, 4));
   if (k == 9) { int s = 0; int i; for (i = 0; i < 2; i++) s = s + a[i] + (i == 0 && put(&a[1], 5)); return s; }
   if (k == 10) { int m[2][2]; m[0][0] = 0; m[0][1] = 0; return row(&m[0]) + (m[0][1] = 2); }
+  if (k == 12) return x + (setv(&x, 3), 0);
   return 0;
 }

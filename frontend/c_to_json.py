@@ -108,6 +108,8 @@ def _loc_str(path: str, coord: object | None) -> str:
 # Covers all 12 integer types and their C spelling variants.
 
 _ITYPE_MAP: dict[tuple[str, ...], str] = {
+    # void (C11 6.2.5p19): the Lean side decides where it may appear
+    ("void",): "void",
     # bool
     ("_Bool",): "bool",
     # plain char
@@ -651,7 +653,7 @@ class Exporter:
         result: dict = {
             "file": os.path.basename(path),
             "functions": funcs,
-            "schema_version": 12,
+            "schema_version": 13,
         }
         if self._statics:
             result["statics"] = [
@@ -902,6 +904,12 @@ class Exporter:
         for p in params:
             if isinstance(p, c_ast.EllipsisParam):
                 raise Reject("RejectUnsupported(EllipsisParam)")
+            # C11 6.9.1p5: a definition names every parameter
+            if p.name is None:
+                self._reject(
+                    getattr(p, "coord", None),
+                    "RejectUnsupported(parameter without a name)",
+                )
             ty = self._param_type(p.type)
             name = self._declare(p.name) if p.name is not None else None
             # 6.7.6.3p2: register is a parameter's only storage class

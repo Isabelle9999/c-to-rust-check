@@ -223,6 +223,14 @@ def orderNotes (c : Config) (done : Std.HashMap String Foot) (a b : List (CExpr 
   (side a).flatMap fun (f, x) => (side b).filterMap fun (g, y) =>
     if (f.isSome || g.isSome) && hit x y then some (f.toList ++ g.toList) else none
 
+-- a void call's key: the temporary the elaborator declares after a void
+-- call in an expression, where it returns to
+def voidKey : Kont → Option String
+  | .seq (s :: _) _ => match unLoc s with
+    | .decl t _ _ => if t.startsWith "__cv" then some t else none
+    | _ => none
+  | _ => none
+
 -- the observer across one step from c to c'
 def observe (c c' : Config) (o : Obs) : Obs :=
   match o.frames with
@@ -241,7 +249,9 @@ def observe (c c' : Config) (o : Obs) : Obs :=
         match up, c.calls with
         | (pf, pd) :: rest, fr :: _ =>
             (if rest.isEmpty then pf else fp.fold (·.insert ·) pf,
-             match fr.dest with | some x => pd.insert x fp | none => pd) :: rest
+             match fr.dest, voidKey fr.cont with
+             | some x, _ | none, some x => pd.insert x fp
+             | none, none => pd) :: rest
         | _, _ => (fp, done) :: up
       else (fp, done) :: up
     { frames, notes }
@@ -380,6 +390,8 @@ private def typeCheckAssign (ctx : TyCtx) (enumConsts : List String) (enumTypes 
 -- traversal (C11 6.8.6.4p3), mirroring Elab.lean's elabStmt
 private def typeCheckStmt (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) (retTy : CType)
     (curLoc : Option Loc) : CStmt → Except (Option Loc × TypeError) Unit
+  -- C11 6.7p7: an object's type is complete, so never void
+  | .decl _ (.void c) _ | .obj _ (.void c) _ => .error (curLoc, .IncompleteType (.void c))
   | .decl _ ty init | .obj _ ty init =>
     wrapTE curLoc (checkInit ctx enumConsts enumTypes (fun d e =>
       checkCompounds ctx enumConsts enumTypes e *> assignableTo ctx enumConsts enumTypes d e) ty init)
@@ -411,8 +423,13 @@ private def typeCheckStmt (ctx : TyCtx) (enumConsts : List String) (enumTypes : 
       cases.attach.forM (fun ⟨c, _⟩ => match c with
         | .mk _ body => body.attach.forM (fun ⟨s, _⟩ => typeCheckStmt ctx enumConsts enumTypes retTy curLoc s))
   | .brk            => .ok ()
-  -- C11 6.8.6.4p3: the returned value must be assignable to the function's return type
-  | .ret v          => v.elim (.ok ()) (typeCheckAssign ctx enumConsts enumTypes curLoc retTy)
+  -- C11 6.8.6.4p1: a value from a function not void, assignable to its
+  -- return type (p3), and none from a void one
+  | .ret v          => match v, retTy with
+    | some _, .void _ => .error (curLoc, .BadReturn true)
+    | none, .void _   => .ok ()
+    | none, _         => .error (curLoc, .BadReturn false)
+    | some e, _       => typeCheckAssign ctx enumConsts enumTypes curLoc retTy e
   | .exprstmt e     => typeCheckExpr ctx enumConsts enumTypes curLoc e
   | .block body     => body.attach.forM (fun ⟨s, _⟩ => typeCheckStmt ctx enumConsts enumTypes retTy curLoc s)
   | .codeLoc l s    => typeCheckStmt ctx enumConsts enumTypes retTy (some l) s
@@ -439,7 +456,9 @@ private def typeCheckProg (prog : CProgram) (enumConsts : List String) (enumType
   let ctx0 : TyCtx := { vars := statics, funcs, structs := prog.structs, lits := prog.lits }
   prog.statics.forM fun s =>
     typeCheckStmt ctx0 enumConsts enumTypes (.scalar ⟨true, .int_⟩ false) s.loc (.decl s.name s.ty s.init)
-  prog.functions.forM fun f =>
+  prog.functions.forM fun f => do
+    -- C11 6.7.6.3p4: a parameter's type is complete
+    if let some p := f.params.find? (isVoid ·.ty) then .error (f.loc, .IncompleteType p.ty)
     let scope := f.params.map (fun p => (p.name, p.ty)) ++ f.body.flatMap declaredTypes ++ statics
     let ctx : TyCtx := { vars := scope, funcs, structs := prog.structs, lits := prog.lits }
     f.body.forM (typeCheckStmt ctx enumConsts enumTypes f.ret f.loc)

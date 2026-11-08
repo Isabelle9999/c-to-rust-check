@@ -161,13 +161,16 @@ private def ctypeToIntType : CType → Option IntType
 
 -- the chunk a load or store of an object of type ty moves; an enum is
 -- resolved first, and an array is never loaded whole, so its chunk is its
--- element's; a struct moves as bytes (loadVal, storeVal), never as a chunk
+-- element's; a struct moves as bytes (loadVal, storeVal), never as a chunk;
+-- void is never loaded or stored (the type checker rejects it), and sizes
+-- as one byte, so its size and alignment are positive
 def chunkOfType : CType → Chunk
   | .scalar it _     => .int it
   | .ptr _ _         => .ptr
   | .enum _ _        => .int ⟨true, .int_⟩
   | .array e _       => chunkOfType e
   | .struct _ _ _ _  => .int ⟨false, .char_⟩
+  | .void _          => .int ⟨false, .char_⟩
 
 -- size and alignment in bytes (ABI 3.1.2): a scalar's alignment is its
 -- size, an array has its element's alignment and len times its size, and a
@@ -373,7 +376,7 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
               applyBinop env.detect op lc rc
   | .cast ty e =>
       match ty with
-      -- a qualifier-only cast keeps address and provenance; 0 becomes null
+      -- a pointer cast keeps address and provenance; 0 becomes null
       | .ptr pt _ => do
           let v ← evalExpr mem env e
           match v with
