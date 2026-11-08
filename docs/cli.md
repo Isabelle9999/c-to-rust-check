@@ -34,7 +34,9 @@ lake exe crun <file.c> <fn> [--fuel N] [--steps] [--detect] [--report] <arg>...
 - `--detect` — detection mode (ADR 0017): signed overflow in `+`, `-`,
   `*` and unary `-` traps (`Trap.signedOverflow`) instead of wrapping, and
   a signed `<<` of a negative value or with a result outside its type traps
-  (`Trap.badLeftShift`). Without it the run wraps, as gcc and clang do.
+  (`Trap.badLeftShift`), and so does a pointer cast to a type its address
+  is not aligned for (`Trap.misaligned`). Without it the run wraps, and
+  keeps a misaligned pointer, as gcc and clang do.
 - `--report` — print the run as one JSON object instead (ADR 0018), in
   detection mode. `outcome` is `defined` (with `result`, the line the run
   prints without the flag), `undefined` (with `trap`, its C11 Annex J.2

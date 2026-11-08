@@ -1,6 +1,8 @@
 # 0002 Memory model: blocks, provenance-carrying pointers, and lifetimes
 
-Status: accepted, 2026-10-08
+Status: accepted, 2026-10-08; D1's byte-copy deviation, D2's casts, and
+D8's and D9's deferral of pointer casts and misaligned access amended by
+0027
 
 ## Context
 

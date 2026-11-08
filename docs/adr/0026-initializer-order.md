@@ -56,9 +56,8 @@ The semantics version goes to 10. A list whose items go back, override
 an item with side effects, or read what a later item changes gives gcc's
 and clang's value. Every corpus program runs in the same steps; the
 corpus gains `init_order`. A compound literal's list now elaborates in
-time linear in its items apart from one sort (n log n), and an
-expression's snapshotting (`snap`), which appended to its lists, in
-linear time. An item that reads the object it
+linear time apart from one sort (n log n); `snap`, which appended to its
+lists, now runs in linear time. An item that reads the object it
 initializes still reads it uninitialized (`indetUse`). An item that is not
 evaluated cannot trap: `{[0] = 1 / z, [0] = 3}` with `z` zero gives 3, as
 gcc and clang do, though C would let an implementation evaluate it and
