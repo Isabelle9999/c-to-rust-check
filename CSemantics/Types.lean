@@ -860,8 +860,9 @@ def resolveInit (w : InitWalk) (open_ : Bool) (ty : CType)
 -- one that a later leaf sets again, or sets a subobject around, is not
 -- evaluated (C11 6.7.9p19 and its footnote, DR 208); the rest in the
 -- order of their offsets (p23 leaves it open), a later leaf inside an
--- earlier one still after it, the sort being stable. A leaf past every byte set so far
--- drops nothing, so a list that goes forward stays linear
+-- earlier one still after it, the sort being stable. A leaf past every
+-- byte set so far drops nothing, so dropping is linear on a list that
+-- goes forward
 def settle (ls : List Leaf) : List Leaf :=
   let (kept, _) := ls.foldl (fun (ks, hi) l =>
     let (p, t, o, _) := l

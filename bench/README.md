@@ -97,6 +97,6 @@ renders a program's `enums` field as exactly that shape (a file-scope `enum
 Tag { ... };`), so the render-then-reparse round trip in
 `scripts/translation_validate.sh` failed for any enum-typed program. Fixed
 by adding the matching branch for the actual pycparser shape (registering
-the enum's members, emitting no spurious declaration); `enum_weekday_next`,
-as every program in `bench/corpus`, is in `scripts/translation_validate.sh`'s
-`PROGRAMS` and passes both `identity` and `elab` modes.
+the enum's members, emitting no spurious declaration); `enum_weekday_next`
+is in `scripts/translation_validate.sh`'s `PROGRAMS`, which the script
+reads from `bench/corpus`, and passes both `identity` and `elab` modes.

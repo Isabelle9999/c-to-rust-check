@@ -2488,20 +2488,21 @@ private def runCompounds : IO Unit := do
 -- their subobjects, each one's side effects and value before the next, and
 -- one a later item sets again, or sets a subobject around, never run, as
 -- gcc and clang (f(5) and f(11) as clang; gcc drops the expression), so
--- f(16)'s division by zero never runs. Then lists C rejects, each for its
+-- f(16)'s division by zero never runs, and f(17)'s struct is read before
+-- the later item's call changes it. Then lists C rejects, each for its
 -- reason
 private def runInits : IO Unit := do
   let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/inits.c"] }
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
   let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"inits: {repr e}"))
-  for (k, t, line) in [(0, Trap.divByZero, 40), (1, Trap.indetUse, 45), (6, Trap.constWrite, 79)] do
+  for (k, t, line) in [(0, Trap.divByZero, 44), (1, Trap.indetUse, 49), (6, Trap.constWrite, 83)] do
     match runProgram vp "f" [.scalar (vi32 k)] 1000 with
     | .ok (.trapped t' (some l)) =>
       if t' != t || l.line != line then
         throw (IO.userError s!"inits: f({k}): expected {repr t} on line {line}, got {repr t'} on {l.line}")
     | r => throw (IO.userError s!"inits: f({k}): expected {repr t}, got {repr r}")
   for (k, v) in [(2, 408), (3, 1190), (4, 983), (5, 75), (7, 2), (8, 1233), (9, 323), (10, 20011),
-      (11, 1731), (12, 333), (13, 135), (14, 520), (15, 613256401), (16, 34)] do
+      (11, 1731), (12, 333), (13, 135), (14, 520), (15, 613256401), (16, 34), (17, 119)] do
     match runProgram vp "f" [.scalar (vi32 k)] 1000 with
     | .ok (.done (some (.int _ v'))) =>
       if v' != v then throw (IO.userError s!"inits: f({k}): expected {v}, got {v'}")

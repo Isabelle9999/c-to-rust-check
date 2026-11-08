@@ -33,6 +33,10 @@ static struct pt mk(int v) {
   struct pt r = {v, v};
   return r;
 }
+static int setx(struct pt *q) {
+  q->x = 9;
+  return 1;
+}
 
 int f(int i) {
   int z = 0;
@@ -124,6 +128,11 @@ int f(int i) {
   if (i == 16) {
     int a[2] = {[0] = 10 / z, [0] = 3, 4};
     return a[0] * 10 + a[1];
+  }
+  if (i == 17) {
+    struct pt w = {1, 2};
+    struct box b = {.p = w, .v[0] = setx(&w)};
+    return b.p.x * 100 + b.v[0] * 10 + w.x;
   }
   return 0;
 }
