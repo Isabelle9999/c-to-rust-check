@@ -50,11 +50,11 @@ its own trap, and character arrays initialized from them. Compound
 literals, objects of their block or static outside a function. `void`:
 void functions, `(void)e`, `void *` and casts between object pointers,
 with an object's bytes read and written through a character pointer and
-a pointer copied byte by byte still usable, as C's provenance rules (ISO/IEC
-TS 6010) allow.
+a pointer copied byte by byte still usable, as C's provenance rules
+(ISO/IEC TS 6010) allow.
 A detection mode (`crun --detect`) traps on signed overflow, undefined
-left shifts and misaligned pointer casts instead of wrapping; on the corpus it traps on every input a
-sanitizer flags, with the trap the sanitizer's label names, and changes no
+left shifts and misaligned pointer casts instead of wrapping; on the
+corpus it traps on every input a sanitizer flags, with the trap the sanitizer's label names, and changes no
 other result. Each trap names its C11 Annex J.2 entries
 (`docs/semantics.md` §5.5), and `crun --report` prints a run as one JSON
 object: defined with its result, undefined with the entry and location, or

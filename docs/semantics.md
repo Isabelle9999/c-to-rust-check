@@ -400,9 +400,12 @@ place (`.sizeofExpr` never reaches the core), and nothing in `e` runs: no
 increment, call or trap.  `sizeof e` is not yet an integer constant
 expression: the type of `e` is known only to the type checker.
 
-The following behaviors are **defined** in this semantics but are
-**undefined behavior** in ISO C.  Code that relies on the C-UB column is
-not portable; the Lean column states what this semantics does.
+The following behaviors differ from ISO C.  Most are **defined** in this
+semantics but are **undefined behavior** in ISO C; code that relies on
+those is not portable.  Two go the other way, trapping on a program C
+defines: a character read of a never-written byte, and a pointer rebuilt
+from bytes read in the same statement.  The Lean column states what this
+semantics does.
 
 | Scenario | ISO C | This semantics |
 |---|---|---|
@@ -427,6 +430,7 @@ not portable; the Lean column states what this semantics does.
 | Store to a string literal (6.4.5p7) | Undefined behavior | `.trapped .literalWrite` (§5.10) |
 | Pointer cast to a type its address is not aligned for (6.3.2.3p7) | Undefined behavior | Kept: a load or store through it reads or writes the bytes at that address, as gcc and clang do on x86-64. In detection mode (§5.4), `.trapped .misaligned` at the cast (§5.12) |
 | A never-written byte (a struct's padding, an uninitialized object's) read through a character type | Not undefined: padding takes unspecified values (6.2.6.1p6), and a read at a character type is defined whatever the representation (p5) | An indeterminate value, which traps `.indetUse` where it is used, as clang's memory sanitizer reports (§5.2, §5.12) |
+| A pointer rebuilt from bytes, used in the statement that reads a byte of a pointer to its object | Defined (TS 6010: the read exposes the object first) | Exposure takes effect when the statement ends, so the rebuilt pointer has no provenance there: an access through it traps `.oobDeref` (§5.12) |
 | Read of a never-written struct or union whose address is never taken, copied whole (6.3.2.1p2) | Undefined behavior | Copied, bytes and all; no trap: every struct and union is a memory object, and a struct value is never a trap representation (6.2.6.1p6); a member read from the copy is still an indeterminate value (§5.3) |
 | Expression evaluation order | Unspecified | Fixed left-to-right (elaborator makes all side-effecting subexpressions explicit before evaluation) |
 | Right-shift of negative signed integer | Implementation-defined | Arithmetic (sign-extending) shift on every signed type, since `x86_64.arithRShift = true` |
@@ -1174,8 +1178,9 @@ object's.
   exposed has none, so an access through it traps `oobDeref` and
   arithmetic on it `ptrArithOOB`.  A pointer stored whole keeps its own
   provenance, and so does one in a struct copied whole (TS 6010).  A
-  statement's reads expose when the statement ends, and a freed block is
-  exposed no longer.  A byte never written, a struct's padding included,
+  statement's reads expose when the statement ends (the deviation table).
+  Freeing a block drops it from the exposed set; reading a dangling
+  pointer's bytes can add it back, and synthesis still skips it.  A byte never written, a struct's padding included,
   reads as an indeterminate value (§5.2), which traps where it is used, as
   clang's memory sanitizer reports, though C defines such a read (the
   deviation table).
@@ -1189,9 +1194,10 @@ a one-past pointer rebuilt, character reads, misaligned reads in both
 modes, an implicit conversion's included, each value checked against gcc
 and clang at `-O0` and `-O2`; exposure (an operand `&&` skips, a
 statement's end, an ended object); the rejections; 40 accept/reject
-oracle cases; `call_order.c` f(12), a void call's note; `trap_classes.c` f(22) and f(23), which
-also reaches `invalidBool` now that a `_Bool`'s byte can be written; the
-corpus program `byte_swap`.
+oracle cases; `call_order.c` f(12), a void call's note;
+`trap_classes.c` f(22), `misaligned`, and f(23), `invalidBool`, reachable
+now that a `_Bool`'s byte can be written; the corpus program
+`byte_swap`.
 
 ---
 
