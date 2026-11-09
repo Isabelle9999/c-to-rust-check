@@ -68,9 +68,20 @@ lvalue.
   clang do at `-O0`, the oracle's level: a deviation row, like the
   misaligned one. The check is `effTypeOk` (`CSemantics/Eval.lean`), called
   inside `loadVal` and before the two stores (`storeAt`, `storeIndex`); a
-  pointer with no provenance, or one outside its block, is left to the
-  access's own trap, and in defined mode the check returns at once. No
-  transition family, no rule and no `step_iff` case changes.
+  pointer with no provenance, one into a dead block, or one outside its
+  block is left to the access's own trap, and in defined mode the check
+  returns at once. No transition family, no rule and no `step_iff` case
+  changes.
+- Where the block is live and the pointer in range, the type is checked
+  before anything else about the access, so a punned write to a `const`
+  object or a string literal reports `aliasViolation` and not `constWrite`
+  or `literalWrite`, and a punned read of bytes never written reports it and
+  not `indetUse`. A dead block is the one case taken out: there the
+  lifetime, not the type, is what the report must name, which keeps
+  `deadDeref` and J.2 entry 9 for a use after the end of an object's
+  lifetime however the pointer was typed — the label the `heap` milestone
+  checks against the address sanitizer. Ordering the other three would need
+  `effTypeOk` to know a read from a write for no gain in what is reported.
 - No sanitizer in the oracle's five builds reports aliasing, so a violating
   input is DEFINED in the baselines and agrees with defined mode. The
   refused cases are Lean fixture tests instead, one per bullet above, and

@@ -1,5 +1,5 @@
 /* C11 6.5p6 and p7: an object's effective type, and the lvalue types an
-   access to it may use. Cases 0 to 14 are the accesses p7 allows; 15 to 19
+   access to it may use. Cases 0 to 14 are the accesses p7 allows; 15 to 20
    are accesses it does not, each cast landing on an address aligned for its
    new pointee so the misaligned check does not fire first */
 struct pt {
@@ -84,5 +84,8 @@ int f(int k) {
         for (int i = 0; i < 8; i++) b[i] = (unsigned char)(i == 4);
         return *(int *)((char *)&s + 4);
     }
+    /* refused: a struct object written through a union pointer's short
+       member, an indexed store and not a store through a deref */
+    if (k == 20) { struct outer o; o.in.x = k; ((union bits *)&o)->h[0] = 1; return o.in.x; }
     return 0;
 }

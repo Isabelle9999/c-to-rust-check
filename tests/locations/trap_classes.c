@@ -58,5 +58,9 @@ int f(int k) {
     if (k == 23) { _Bool t = 1; *(unsigned char *)&t = 2; return t; }
     if (k == 24) { int v = k; unsigned char n = (unsigned char)&v; return n; }
     if (k == 25) { int v = k; short *q = (short *)&v; return *q; }
+    /* the alias check defers to the access's own trap: a read one past the
+       end of an array, and a read of a dead object through short * */
+    if (k == 26) { int *q = a + 3; return *q; }
+    if (k == 27) { short *q = 0; { int v = k; q = (short *)&v; } return *q; }
     return 0;
 }

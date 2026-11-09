@@ -1361,9 +1361,14 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
 - **Where it is checked.**  `effTypeOk` (`CSemantics/Eval.lean`), inside
   `loadVal` and before the two stores (`storeAt`, `storeIndex`,
   `CSemantics/Step.lean`).  In defined mode it returns at once, so nothing
-  is checked and no result changes; a pointer with no provenance, or one
-  outside its block, is left to the access's own trap (§5.2).  No
-  transition family is new.
+  is checked and no result changes; a pointer with no provenance, one into a
+  dead block, or one outside its block is left to the access's own trap
+  (§5.2), which names the lifetime or the range (6.2.4p2) and not the type.
+  For a block that is live and in range the check comes first, so a punned
+  write to a `const` object or a string literal reports `aliasViolation` and
+  not `constWrite` or `literalWrite`, and a punned read of bytes never
+  written reports it and not `indetUse`: the type is the first thing wrong
+  with such an access.  No transition family is new.
 - **The trap.**  `aliasViolation` in detection mode (§5.4), at the access,
   J.2 entry 37, clause 6.5 (§5.5, the deviation table).
 - **Gaps.**  A value copied into an object as an array of character type
@@ -1381,16 +1386,19 @@ counterpart, each of the three character types, a union read through each
 member and through a pointer into it, a whole-struct copy, a struct lvalue
 over one member's object, a member of a struct inside a struct, an array
 element — each the value gcc and clang give at `-O0` and `-O2` and the same
-in both modes, then the 5 it refuses, each trapping `aliasViolation` on its
-own line in detection mode while defined mode reads or writes the bytes;
+in both modes, then the 6 it refuses, among them an indexed store through a
+punned lvalue (`storeIndex`'s own check), each trapping `aliasViolation` on
+its own line in detection mode while defined mode reads or writes the bytes;
 `runEffTypes`, `effTypesAt` and the allowed lvalue types directly, over a
 struct, a struct in a struct, a union, an array, a pointer object, a
 character array and a block with nothing recorded, and the pipeline's own
 read and write of an `int` through `short *`; `trap_classes.c` f(25),
 `aliasViolation`, with `tests/crun_test.sh`'s two checks of it, the trap in
-detection mode and the bytes without it; `runExposure`'s nested round trip,
-whose punned read 6.5p7 refuses (§5.13); the corpus program `alias_views`,
-the allowed views only.
+detection mode and the bytes without it, and f(26) and f(27), a read one
+past an array's end and a read of a dead object through `short *`, each
+keeping its own trap (`oobDeref`, `deadDeref`) in both modes;
+`runExposure`'s nested round trip, whose punned read 6.5p7 refuses (§5.13);
+the corpus program `alias_views`, the allowed views only.
 
 ---
 

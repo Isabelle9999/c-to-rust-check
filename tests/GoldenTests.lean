@@ -2094,7 +2094,17 @@ private def runTrapClasses : IO Unit := do
   match ← runSrc src [.scalar (vi32 18)] true with
   | .trapped .badLeftShift _ => pure ()
   | r => throw (IO.userError s!"trap classes: f(18): expected Trap.badLeftShift, got {repr r}")
-  IO.println s!"trap classes: {traps.length} reached, each with its own trap"
+  -- the alias check defers to the access's own trap (effTypeOk, Eval.lean):
+  -- f(26) reads one past an array's end, f(27) reads a dead object through
+  -- short *, each with the same trap in both modes
+  for (k, t) in [((26 : Int), Trap.oobDeref), (27, .deadDeref)] do
+    for d in [false, true] do
+      match ← runSrc src [.scalar (vi32 k)] d with
+      | .trapped t' _ =>
+        if t' != t then
+          throw (IO.userError s!"trap classes: f({k}) detect={d}: expected {repr t}, got {repr t'}")
+      | r => throw (IO.userError s!"trap classes: f({k}) detect={d}: expected {repr t}, got {repr r}")
+  IO.println s!"trap classes: {traps.length} reached, each with its own trap, and two accesses whose own trap the alias check leaves"
 
 -- docs/semantics.md §5.5 against Trap.j2 and j2Clause: one row per trap a
 -- run can end with, its J.2 entries and their clauses, and no other row
@@ -2997,7 +3007,7 @@ private def runAliasing : IO Unit := do
   let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"aliasing: {repr e}"))
   let run (k : Int) (d : Bool) := runProgram vp "f" [.scalar (vi32 k)] 10000 d
   let allowed := 15
-  let vals : List Int := [1, 2, 3, 4, 5, 6, 12, 5, 7, 37, 41, 122, 13, 156, 15, 2, 16, 1, 1, 1]
+  let vals : List Int := [1, 2, 3, 4, 5, 6, 12, 5, 7, 37, 41, 122, 13, 156, 15, 2, 16, 1, 1, 1, 1]
   let mut lean : List Int := []
   for (k, v) in (List.range vals.length).zip vals do
     match run k false with
@@ -3006,7 +3016,7 @@ private def runAliasing : IO Unit := do
       lean := lean ++ [v']
     | r => throw (IO.userError s!"aliasing: f({k}): expected {v}, got {repr r}")
   -- an access p7 refuses traps on its own line
-  for (k, line) in [(15, 72), (16, 74), (17, 77), (18, 79), (19, 85)] do
+  for (k, line) in [(15, 72), (16, 74), (17, 77), (18, 79), (19, 85), (20, 89)] do
     match run k true with
     | .ok (.trapped .aliasViolation (some l)) =>
       if l.line != line then

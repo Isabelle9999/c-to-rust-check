@@ -313,11 +313,13 @@ def notDead (mem : Mem) : Value → Except Trap Unit
 -- C11 6.5p6-7: an object's stored value accessed through an lvalue type its
 -- effective type does not allow is undefined; detection mode traps, defined
 -- mode reads or writes the bytes, as gcc and clang do at -O0. a pointer with
--- no provenance, or one outside its block, is left to the access's own trap
+-- no provenance, one into a dead block, or one outside its block is left to
+-- the access's own trap, which names the lifetime or the range (6.2.4p2)
 def effTypeOk (det : Bool) (mem : Mem) (ty : CType) (p : Ptr) : Except Trap Unit := do
   if !det then return ()
   let some b := p.prov | return ()
   let some blk := mem.blocks[b]? | return ()
+  if !blk.live then return ()
   if p.addr < blk.base || p.addr ≥ blk.base + blk.size then return ()
   if !aliasOk mem ty b (p.addr - blk.base) then throw .aliasViolation
 
