@@ -74,6 +74,15 @@ check "--report: the step budget is a resource limit" \
 check "--report: the object size limit is a resource limit" \
   '{"limit":"memory","loc":"trap_classes.c:54:5","outcome":"resource","steps":75}' "8" \
   tests/locations/trap_classes.c f --report 19
+check "--detect: a block the run leaves allocated is reported, not a trap" \
+  "heap.c:94:24: leak: 4 bytes
+11" "0" tests/locations/heap.c f --detect 10
+check "without --detect no leak is reported" "11" "0" tests/locations/heap.c f 10
+check "--report: the blocks a run left allocated" \
+  '{"leaks":[{"bytes":4,"loc":"heap.c:94:24"}],"outcome":"defined","result":"11","steps":39}' "0" \
+  tests/locations/heap.c f --report 10
+check "a second free traps" "heap.c:101:59: TRAP Trap.doubleFree" "5" \
+  tests/locations/heap.c f --detect 13
 
 printf '\nResults: %d passed, %d failed\n' "$pass" "$fail"
 [[ $fail -eq 0 ]]

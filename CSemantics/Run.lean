@@ -138,12 +138,22 @@ theorem run_stuck_stable {c c0 : Config} {n : Nat}
 -- bytes touched: (write, address, size)
 abbrev Foot := Std.HashSet (Bool × Nat × Nat)
 
+-- the blocks an allocation returned (C11 7.22.3) that are still live, each
+-- with the location of the call that made it and its size, in block order
+def leaksOf (m : Mem) : List (Option Loc × Nat) :=
+  (List.range m.blocks.size).filterMap fun b =>
+    match m.heaps[b]?, m.blocks[b]? with
+    | some loc, some blk => if blk.live then some (loc, blk.size) else none
+    | _, _               => none
+
 -- per active frame, innermost first: its footprint so far and its finished
--- calls' footprints by result variable; and the notes, each a check's
--- location and the calls whose order matters there
+-- calls' footprints by result variable; the notes, each a check's location
+-- and the calls whose order matters there; and the blocks the run left
+-- allocated, in detection mode
 structure Obs where
   frames : List (Foot × Std.HashMap String Foot) := [(∅, ∅)]
   notes  : List (Option Loc × List String) := []
+  leaks  : List (Option Loc × Nat) := []
 
 mutual
 
@@ -256,15 +266,20 @@ def observe (c c' : Config) (o : Obs) : Obs :=
       else (fp, done) :: up
     { frames, notes }
 
+-- the observer at the step that ends the run: the blocks left allocated,
+-- in detection mode
+def ending (c : Config) (o : Obs) : Obs :=
+  if c.env.detect then { o with leaks := leaksOf c.mem } else o
+
 -- run with the observer: run's result (runObs_run), the steps taken, and
 -- the observer
 def runObs (c : Config) (o : Obs) : Nat → Nat × RunResult × Obs
-  | 0     => (0, .outOfFuel c.curLoc, o)
+  | 0     => (0, .outOfFuel c.curLoc, ending c o)
   | n + 1 => match step? c with
-             | none                      => (0, .stuck c, o)
-             | some (.halt (.done v))    => (0, .done v, o)
-             | some (.halt (.trapped t)) => (0, .trapped t (trapLoc c t), o)
-             | some (.halt .outOfMemory) => (0, .outOfMemory c.curLoc, o)
+             | none                      => (0, .stuck c, ending c o)
+             | some (.halt (.done v))    => (0, .done v, ending c o)
+             | some (.halt (.trapped t)) => (0, .trapped t (trapLoc c t), ending c o)
+             | some (.halt .outOfMemory) => (0, .outOfMemory c.curLoc, ending c o)
              | some (.cont c')           =>
                  let (k, r, o') := runObs c' (observe c c' o) n
                  (k + 1, r, o')

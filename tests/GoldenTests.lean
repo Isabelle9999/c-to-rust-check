@@ -3249,6 +3249,110 @@ private def runHeapOps : IO Unit := do
     throw (IO.userError s!"heap ops: a punned allocated object in detection mode: expected Trap.aliasViolation, got {repr r}")
   IO.println "heap: malloc, calloc, realloc and free as C gives them; a use after free, a double free, an invalid free, a heap overflow and a punned allocated object trap"
 
+-- heap (tests/locations/heap.c): one case per behavior of C11 7.22.3.
+-- Cases 0 to 10 are the ones C defines the same way everywhere: each gives
+-- the value gcc and clang give at -O0 and -O2, and detection mode leaves it
+-- alone. Case 11 is realloc to zero, which C leaves to the implementation
+-- (clang -O2 gives 0 where gcc and this allocator give 1), so main stops
+-- before it. Cases 12 to 17 are the ones C leaves undefined: detection mode
+-- traps on the case's line, and an undefined case's defined-mode value is
+-- this semantics' own and is not compared with a native build, since a
+-- native build may do anything there. Case 10 keeps its block, which
+-- detection mode reports with the location of the call that made it
+private def runHeap : IO Unit := do
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/heap.c"] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"heap: {repr e}"))
+  let run (k : Int) (d : Bool) := runProgram vp "f" [.scalar (vi32 k)] 10000 d
+  -- the cases a native build runs
+  let shared := 11
+  let vals : List Int := [1, 1, 18, 15, 5, 6, 6, 5, 89, 10, 11, 1]
+  let mut lean : List Int := []
+  for (k, v) in (List.range vals.length).zip vals do
+    match run k false with
+    | .ok (.done (some (.int _ v'))) =>
+      if v' != v then throw (IO.userError s!"heap: f({k}): expected {v}, got {v'}")
+      lean := lean ++ [v']
+    | r => throw (IO.userError s!"heap: f({k}): expected {v}, got {repr r}")
+    if (run k true).toOption != (run k false).toOption then
+      throw (IO.userError s!"heap: f({k}): detection mode gives {repr (run k true)}")
+  -- a case C leaves undefined traps on its own line
+  for (k, t, line) in [(12, Trap.deadDeref, 99), (13, .doubleFree, 101), (14, .invalidFree, 103),
+      (15, .invalidFree, 105), (16, .oobDeref, 107), (17, .aliasViolation, 113)] do
+    match run k true with
+    | .ok (.trapped t' (some l)) =>
+      if t' != t || l.line != line then
+        throw (IO.userError s!"heap: f({k}): expected {repr t} on line {line}, got {repr t'} on {l.line}")
+    | r => throw (IO.userError s!"heap: f({k}): expected {repr t}, got {repr r}")
+  -- a memory error traps in defined mode too; only 6.5p7's access needs
+  -- detection mode, where defined mode reads the bytes
+  for (k, t) in [(12, Trap.deadDeref), (13, .doubleFree), (14, .invalidFree), (15, .invalidFree),
+      (16, .oobDeref)] do
+    match run k false with
+    | .ok (.trapped t' _) =>
+      if t' != t then throw (IO.userError s!"heap: f({k}): defined mode gives {repr t'}")
+    | r => throw (IO.userError s!"heap: f({k}): defined mode expected {repr t}, got {repr r}")
+  match run 17 false with
+  | .ok (.done (some (.int _ 17))) => pure ()
+  | r => throw (IO.userError s!"heap: f(17): defined mode expected 17, got {repr r}")
+  -- the cases C defines against gcc and clang, as runAliasing compares. The
+  -- undefined cases are warnings by design, each off by the flag that names
+  -- it, so the translation unit still builds
+  let src ← IO.FS.readFile "tests/locations/heap.c"
+  let cSrc := "#include <stdio.h>\n" ++ src ++
+    "int main(void) {\n" ++
+    s!"    for (int k = 0; k < {shared}; k++) printf(\"%d\\n\", f(k));\n" ++
+    "    return 0;\n" ++
+    "}\n"
+  let tmpDir := "/tmp/lean_heap"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
+  IO.FS.writeFile s!"{tmpDir}/t.c" cSrc
+  let quiet := #["-Wno-use-after-free", "-Wno-free-nonheap-object", "-Wno-maybe-uninitialized"]
+  for (compilerPath, compilerName, off) in [("/usr/bin/gcc", "gcc", quiet),
+      ("/usr/bin/clang", "clang", #["-Wno-free-nonheap-object"])] do
+    if !(← System.FilePath.pathExists compilerPath) then
+      throw (IO.userError s!"heap: compiler not found: {compilerPath}")
+    for opt in ["-O0", "-O2"] do
+      let binFile := s!"{tmpDir}/t_{compilerName}{opt}"
+      let cc ← IO.Process.output { cmd := compilerPath, args :=
+        #["-std=c11", "-Wall", "-Wextra", "-Werror"] ++ off ++ #[opt, "-o", binFile, s!"{tmpDir}/t.c"] }
+      if cc.exitCode != 0 then
+        throw (IO.userError s!"heap: {compilerName} {opt} compile failed:\n{cc.stderr}")
+      let r ← IO.Process.output { cmd := binFile, args := #[] }
+      if r.exitCode != 0 then throw (IO.userError s!"heap: {compilerName} {opt} run failed")
+      let cOut := r.stdout.splitOn "\n" |>.filter (!·.isEmpty)
+      if cOut.length != shared then
+        throw (IO.userError s!"heap: {compilerName} {opt}: got {cOut.length} lines, expected {shared}")
+      for (k, (got, lv)) in (List.range shared).zip (cOut.zip (lean.take shared)) do
+        let .some nv := parseDecIntLocal got
+          | throw (IO.userError s!"heap: {compilerName} {opt}: f({k}): unreadable {got}")
+        if nv != lv then
+          throw (IO.userError s!"heap: f({k}): lean={lv} {compilerName} {opt}={nv}")
+  -- the elaborated program renders as C gcc compiles
+  IO.FS.writeFile "/tmp/lean_heap_render.c" (render vp.prog)
+  -- translation_validate.sh's flags for an elaborated render
+  let rc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra", "-Werror",
+    "-Wno-unused-variable"] ++ quiet ++ #["-c", "/tmp/lean_heap_render.c", "-o", "/tmp/lean_heap_render.o"] }
+  if rc.exitCode != 0 then
+    throw (IO.userError s!"heap: rendered program does not compile: {rc.stderr}")
+  -- the block case 10 leaves allocated: detection mode reports it with the
+  -- location of its malloc and its size, defined mode reports none, and the
+  -- run is the same either way
+  for (d, want) in [(false, ([] : List (Nat × Nat))), (true, [(94, 4)])] do
+    let c ← ofExcept (initConfig vp "f" [.scalar (vi32 10)] d |>.mapError (fun e => s!"heap: {repr e}"))
+    let (_, r, o) := runObs c {} 10000
+    match r with
+    | .done (some (.int _ 11)) => pure ()
+    | r => throw (IO.userError s!"heap: f(10) detect={d}: expected 11, got {repr r}")
+    let got := o.leaks.map fun (l, b) => ((l.map (·.line)).getD 0, b)
+    if got != want then
+      throw (IO.userError s!"heap: f(10) detect={d}: expected leaks {want}, got {got}")
+  -- a case that frees what it allocated leaves none
+  let c ← ofExcept (initConfig vp "f" [.scalar (vi32 0)] true |>.mapError (fun e => s!"heap: {repr e}"))
+  let (_, _, o) := runObs c {} 10000
+  if !o.leaks.isEmpty then throw (IO.userError s!"heap: f(0): expected no leaks, got {o.leaks.length}")
+  IO.println "heap fixture: each allocation C defines gives the value gcc and clang give in both modes; each one it leaves undefined traps in detection mode on its line; a run's leaked blocks are reported there, with their allocation's location"
+
 -- the refinement proof runs CPrograms.PairOrder: it must be the pipeline's
 -- own output for the corpus program, and start what initConfig starts
 private def runPairOrderLink : IO Unit := do
@@ -5345,6 +5449,7 @@ def main : IO Unit := do
   runAliasing
   runHeapDecls
   runHeapOps
+  runHeap
   runStrings
   runCompounds
   runPairOrderLink
