@@ -285,7 +285,11 @@ def render (prog : CProgram) : String :=
   -- a string literal's object has no declaration of its own
   let lits := prog.lits
   let statics := prog.statics.filter (·.lit.isNone)
-  let enumPart := String.join (prog.enums.map renderEnumDef) ++ renderStructDefs prog.structs ++
+  -- each library function the program declared, by its own prototype
+  let libPart := String.join (prog.libs.filterMap fun n => (heapFn? n).map fun h =>
+    let (ret, params) := heapSig h
+    renderDecl ret (n ++ "(" ++ commas (params.map (fun p => renderDecl p.ty p.name)) ++ ")") ++ ";\n")
+  let enumPart := libPart ++ String.join (prog.enums.map renderEnumDef) ++ renderStructDefs prog.structs ++
     String.join (statics.map (fun s => "extern " ++ renderDecl s.ty s.name ++ ";\n")) ++
     String.join (statics.map (fun s =>
       renderDecl s.ty s.name ++ (s.init.map (" = " ++ renderExpr lits ·)).getD "" ++ ";\n"))

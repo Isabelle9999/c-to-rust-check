@@ -453,14 +453,16 @@ private def typeCheckProg (prog : CProgram) (enumConsts : List String) (enumType
   let statics := prog.statics.map (fun s => (s.name, s.ty))
   let funcs := prog.functions.map (fun g => (g.name, g))
   -- a static's initializer as an initialization (6.7.9p11)
-  let ctx0 : TyCtx := { vars := statics, funcs, structs := prog.structs, lits := prog.lits }
+  let ctx0 : TyCtx := { vars := statics, funcs, structs := prog.structs, lits := prog.lits,
+                        libs := prog.libs }
   prog.statics.forM fun s =>
     typeCheckStmt ctx0 enumConsts enumTypes (.scalar ⟨true, .int_⟩ false) s.loc (.decl s.name s.ty s.init)
   prog.functions.forM fun f => do
     -- C11 6.7.6.3p4: a parameter's type is complete
     if let some p := f.params.find? (isVoid ·.ty) then .error (f.loc, .IncompleteType p.ty)
     let scope := f.params.map (fun p => (p.name, p.ty)) ++ f.body.flatMap declaredTypes ++ statics
-    let ctx : TyCtx := { vars := scope, funcs, structs := prog.structs, lits := prog.lits }
+    let ctx : TyCtx := { vars := scope, funcs, structs := prog.structs, lits := prog.lits,
+                         libs := prog.libs }
     f.body.forM (typeCheckStmt ctx enumConsts enumTypes f.ret f.loc)
 
 -- one stage of the pipeline below failed; each variant carries exactly what

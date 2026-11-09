@@ -1402,6 +1402,49 @@ the corpus program `alias_views`, the allowed views only.
 
 ---
 
+## 5.15 Allocation functions
+
+C11 7.22.3's four functions, `malloc`, `calloc`, `realloc` and `free`, are
+known by name once the program declares them at file scope, as corpus
+programs declare everything they call.  This section covers the declaration
+only: a call is typed, validated, elaborated and rendered, and has no
+transition of its own yet.
+
+- **The declaration.**  The front end reads a file-scope function
+  declaration (`_lib_decl`) and accepts it only when the name is one of the
+  four and its result and parameter types are the standard's own prototype
+  over `unsigned long` (`size_t` on x86-64, a typedef for it included):
+  `void *malloc(unsigned long)`, `void *calloc(unsigned long, unsigned
+  long)`, `void *realloc(void *, unsigned long)`, `void free(void *)`.  A
+  prototype need name no parameter (6.7.6.3p1), and a repeated identical
+  declaration is one declaration (6.7p3).  Any other name, or one of the
+  four at another type, is rejected there.  The names reach Lean as the
+  top-level `"libs"` array, `CProgram.libs`, in declaration order.
+- **The name is reserved.**  A program that defines one of the four is
+  rejected: by the front end, and, for a document that names one anyway, by
+  `validate` with `ReservedFunction` (7.1.3).
+- **Typing a call.**  `calleeSig` (`CSemantics/Types.lean`) gives a callee's
+  result type and parameters: a function the program defines, else one of
+  the four when `TyCtx.libs` holds its name, from `heapSig`.  `typeOf`,
+  `validate`'s own call check and the elaborator all go through it, so a
+  call's arity and its arguments are checked exactly as a defined
+  function's: each argument is converted to its parameter's type
+  (6.5.2.2p7), and a `void *` result assigns to any object pointer
+  (6.3.2.3p1).  `int *p = malloc(sizeof(int))` elaborates to a `void *`
+  temporary holding the call and a cast from it, the shape the elaborator
+  already builds whenever a callee's result type differs from the
+  destination's; `free(p)` keeps the void-call path.
+- **Rendering.**  `render` prints one prototype per declared name before
+  everything else, so the identity render and the elaborated render of a
+  program that allocates both compile.
+
+Tests: `runHeapDecls` (`tests/GoldenTests.lean`), the four declared and each
+call shape elaborated and rendered, then the programs C or 7.1.3 rejects;
+`oracleCases`, the accepted and rejected declarations against gcc and clang;
+`tests/test_frontend.py::test_heap_decls` and `::test_heap_decl_rejects`.
+
+---
+
 ## 6. Running the differential gate
 
 The differential gate compares the Lean runner's output against `gcc`
@@ -1542,9 +1585,9 @@ assumption about the semantics.
 The front end (`frontend/c_to_json.py`) emits a `"loc"` field on every
 statement node and every function definition it serializes to JSON, since
 schema version 2; a block comment becomes blanks that keep every line and
-column.  The current schema version is **13** (field
-`schema_version: 13` in the top-level object); the Lean importer accepts only
-13 and rejects anything else with an error naming the found and expected
+column.  The current schema version is **14** (field
+`schema_version: 14` in the top-level object); the Lean importer accepts only
+14 and rejects anything else with an error naming the found and expected
 versions.  Schema v6 gives an array type its length, `{"array": T, "len":
 E}` (§3).  Schema v5 carries case labels, enumerator values and
 `_Static_assert` conditions as expressions, each an integer constant

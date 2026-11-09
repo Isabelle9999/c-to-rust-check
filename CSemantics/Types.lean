@@ -20,6 +20,9 @@ structure TyCtx where
   loc     : Option Loc := none
   -- the string literals' objects and their bytes, without the null
   lits    : Std.HashMap String (List Nat) := {}
+  -- the library functions the program declared at file scope (7.22.3's
+  -- four), in declaration order
+  libs    : List String := []
 
 -- round n up to a multiple of a (a ≥ 1)
 private def alignUp (n a : Nat) : Nat := (n + a - 1) / a * a
@@ -456,6 +459,36 @@ private def checkCallArgs (enumTypes : List CEnumDef) (params : List Param)
     checkAssignable enumTypes p.ty a t *> checkCallArgs enumTypes ps as' ts
   | _, _, _ => .ok ()
 
+-- C11 7.22.3: the allocation functions, by name
+inductive HeapFn where
+  | malloc | calloc | realloc | free_
+  deriving Repr, BEq
+
+def heapFn? : String → Option HeapFn
+  | "malloc"  => some .malloc
+  | "calloc"  => some .calloc
+  | "realloc" => some .realloc
+  | "free"    => some .free_
+  | _         => none
+
+-- each one's own prototype (7.22.3.1p1, 7.22.3.4p1, 7.22.3.5p1,
+-- 7.22.3.3p1), size_t as unsigned long on x86-64, parameters named as the
+-- standard names them
+def heapSig : HeapFn → CType × List Param
+  | .malloc  => (.ptr (.void false) false, [⟨"size", .scalar x86_64.size false⟩])
+  | .calloc  => (.ptr (.void false) false,
+      [⟨"nmemb", .scalar x86_64.size false⟩, ⟨"size", .scalar x86_64.size false⟩])
+  | .realloc => (.ptr (.void false) false,
+      [⟨"ptr", .ptr (.void false) false⟩, ⟨"size", .scalar x86_64.size false⟩])
+  | .free_   => (.void false, [⟨"ptr", .ptr (.void false) false⟩])
+
+-- a callee's result type and parameters: a function the program defines,
+-- else a library function it declared
+def calleeSig (ctx : TyCtx) (name : String) : Option (CType × List Param) :=
+  match ctx.funcs.find? (fun p => p.1 == name) with
+  | .some (_, cf) => .some (cf.ret, cf.params)
+  | .none         => if ctx.libs.contains name then (heapFn? name).map heapSig else .none
+
 -- Static type of an expression; does NOT require core-normal form.
 -- enumConsts: enumerator member names (for .enumConst lookup).
 -- enumTypes: enum definitions (for resolving .enum CType to an IntType).
@@ -594,17 +627,17 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
     (if constMember ctx.structs lTy then .error (.AssignToConst lhs) else .ok ()) *>
     .ok lTy
   | .call name args =>
-    match ctx.funcs.find? (fun p => p.1 == name) with
+    match calleeSig ctx name with
     | .none => .error (.UnboundVar name)
-    | .some (_, cf) =>
-      if args.length ≠ cf.params.length then
-        .error (.ArityMismatch name cf.params.length args.length)
+    | .some (ret, params) =>
+      if args.length ≠ params.length then
+        .error (.ArityMismatch name params.length args.length)
       else
         (args.attach.mapM (fun ⟨a, _⟩ => typeOf ctx enumConsts enumTypes a) :
             Except TypeError (List CType)) >>=
         fun argTys =>
-        checkCallArgs enumTypes cf.params args argTys *>
-        .ok cf.ret
+        checkCallArgs enumTypes params args argTys *>
+        .ok ret
   -- C11 6.5.3.2p3: &*e is e, not an lvalue, so a void * too
   | .addrOf (.deref e) =>
     typeOf ctx enumConsts enumTypes e >>= fun ty =>

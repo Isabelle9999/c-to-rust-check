@@ -2571,7 +2571,7 @@ private def runInits : IO Unit := do
   if ((render vp.prog).splitOn "{.c = ((char)(0))}").length != 3 then
     throw (IO.userError ("inits: rendered union lists not {.c = ((char)(0))}: " ++ render vp.prog))
   -- an array of unknown size reaches the checker only through a document
-  let doc := "{\"schema_version\": 13, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", \"ret\": \"int\", " ++
+  let doc := "{\"schema_version\": 14, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", \"ret\": \"int\", " ++
     "\"params\": [], \"body\": [{\"kind\": \"decl\", \"name\": \"a\", \"type\": {\"array\": \"int\", \"open\": true}}, " ++
     "{\"kind\": \"return\", \"value\": {\"kind\": \"intlit\", \"radix\": 10, \"suffix\": \"\", \"value\": 0}}]}]}"
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse doc) : Except String CProgram))
@@ -3065,6 +3065,114 @@ private def runAliasing : IO Unit := do
     throw (IO.userError s!"aliasing: rendered program does not compile: {rc.stderr}")
   IO.println "aliasing: each access 6.5p7 allows gives the value gcc and clang give in both modes; each one it refuses traps in detection mode on its line"
 
+-- the allocation functions (C11 7.22.3): the four declared at file scope,
+-- every call shape typed through its own prototype and elaborated to a
+-- void * temporary and a cast, both renders compiling; each declaration or
+-- call C or 7.1.3 rejects rejected for its reason
+private def runHeapDecls : IO Unit := do
+  let path := "/tmp/lean_heap.c"
+  IO.FS.writeFile path
+    ("typedef unsigned long size_t;\nvoid *malloc(size_t);\nvoid *calloc(size_t, size_t);\n" ++
+     "void *realloc(void *, size_t);\nvoid free(void *);\n" ++
+     "int f(void) { int *p = malloc(sizeof(int)); p = realloc(p, 2 * sizeof(int));\n" ++
+     "  char *c = calloc(4, 1); p[0] = 3; int r = p[0] + c[0];\n" ++
+     "  free(p); free(c); return r; }\n")
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  if prog.libs != ["malloc", "calloc", "realloc", "free"] then
+    throw (IO.userError s!"heap: libs: {prog.libs}")
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"heap: {repr e}"))
+  let body := match vp.prog.functions with
+    | [f] => f.body.map stripLocs
+    | _   => []
+  let voidP : CType := .ptr (.void false) false
+  let ulong : CType := .scalar x86_64.size false
+  -- each call's result goes to a void * temporary, in source order
+  let temps := body.filterMap fun s => match s with
+    | .decl t ty (some (.call g _)) => if ty == voidP then some (t, g) else none
+    | _ => none
+  if temps.map (·.2) != ["malloc", "realloc", "calloc"] then
+    throw (IO.userError s!"heap: void * temporaries: {repr temps}")
+  -- and the destination takes it through a cast, by its own declaration or
+  -- by an assignment
+  let casts := body.filterMap fun s => match s with
+    | .decl _ ty (some (.cast cty (.var t))) => if ty == cty then some t else none
+    | .assign "=" _ (.cast _ (.var t)) => some t
+    | _ => none
+  if casts != temps.map (·.1) then
+    throw (IO.userError s!"heap: casts from the temporaries: {repr casts}")
+  -- each argument converted to its parameter's type (6.5.2.2p7): a cast
+  -- where it differs, none where the argument already has it
+  let argCasts := body.flatMap fun s => match s with
+    | .decl _ _ (some (.call g as)) =>
+      as.map fun a => (g, match a with | .cast t _ => some t | _ => none)
+    | _ => []
+  if argCasts != [("malloc", none), ("realloc", some voidP), ("realloc", none),
+                  ("calloc", some ulong), ("calloc", some ulong)] then
+    throw (IO.userError s!"heap: argument casts: {repr argCasts}")
+  -- a void call stays an expression statement
+  let frees := body.filterMap fun s => match s with
+    | .exprstmt (.call "free" [a]) => some a
+    | _ => none
+  if frees != [.cast voidP (.var "p"), .cast voidP (.var "c")] then
+    throw (IO.userError s!"heap: free calls: {repr frees}")
+  -- both renders carry the prototypes, so both compile
+  for (mode, p, flags) in [("identity", prog, #[]),
+      ("elab", vp.prog, #["-Wno-unused-variable"])] do
+    let out := s!"/tmp/lean_heap_{mode}.c"
+    IO.FS.writeFile out (render p)
+    -- translation_validate.sh's flags for each mode
+    let cc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra",
+      "-Werror"] ++ flags ++ #["-c", out, "-o", s!"/tmp/lean_heap_{mode}.o"] }
+    if cc.exitCode != 0 then
+      throw (IO.userError s!"heap: the {mode} render does not compile: {cc.stderr}")
+  -- the declarations and calls C or 7.22.3 rejects: the front end's reason
+  -- where it rejects, the pipeline's otherwise
+  let verdict (src : String) : IO String := do
+    IO.FS.writeFile path (src ++ "\n")
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+    if fe.exitCode != 0 then pure fe.stderr else
+    match (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram)) with
+    | .error e => pure e
+    | .ok prog => match fullPipeline prog with
+      | .error e => pure (toString (repr e))
+      | .ok _ => pure "accepted"
+  for (src, want) in [
+      ("void *malloc(int); int f(void){ return 0; }", "malloc not its 7.22.3 prototype"),
+      ("int malloc(unsigned long); int f(void){ return 0; }", "malloc not its 7.22.3 prototype"),
+      ("void *malloc(unsigned long); int f(void){ int *p = malloc(1, 2); return p != 0; }",
+        "ArityMismatch \"malloc\" 1 2"),
+      ("void free(void *); int f(void){ free(1); return 0; }", "NotAssignable"),
+      ("int f(void){ int *p = malloc(4); return p != 0; }", "UnknownFunction \"malloc\""),
+      -- gcc and clang accept a definition of one of the four, so it is no
+      -- oracle case; the front end rejects it (7.1.3)
+      ("void *malloc(unsigned long n){ return (void *)n; } int f(void){ return 0; }",
+        "definition of malloc")] do
+    let got ← verdict src
+    if (got.splitOn want).length < 2 then
+      throw (IO.userError s!"heap: {src}: expected {want}, got {got}")
+  -- a document the front end would never emit: a definition of one of the
+  -- four reaches validate, which rejects the reserved name
+  let doc := "{\"schema_version\": 14, \"file\": \"t.c\", \"libs\": [\"malloc\"], \"functions\": " ++
+    "[{\"name\": \"malloc\", \"ret\": {\"ptr\": \"void\"}, \"params\": [{\"name\": \"n\", " ++
+    "\"type\": \"ulong\"}], \"body\": [{\"kind\": \"return\", \"value\": {\"kind\": \"cast\", " ++
+    "\"type\": {\"ptr\": \"void\"}, \"e\": {\"kind\": \"var\", \"name\": \"n\"}}}]}]}"
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse doc) : Except String CProgram))
+  match fullPipeline prog with
+  | .error e =>
+    if ((toString (repr e)).splitOn "ReservedFunction \"malloc\"").length < 2 then
+      throw (IO.userError s!"heap: a definition of malloc: {repr e}")
+  | .ok _ => throw (IO.userError "heap: a definition of malloc accepted")
+  -- and a name 7.22.3 does not give
+  match (Lean.fromJson? (← ofExcept (Lean.Json.parse
+      "{\"schema_version\": 14, \"file\": \"t.c\", \"libs\": [\"puts\"], \"functions\": []}"))
+      : Except String CProgram) with
+  | .error e =>
+    if (e.splitOn "unknown library function puts").length < 2 then
+      throw (IO.userError s!"heap: libs with an unknown name: {e}")
+  | .ok _ => throw (IO.userError "heap: libs with an unknown name accepted")
+  IO.println "heap declarations: the four functions declared, their calls elaborated and rendered; each declaration C rejects rejected for its reason"
+
 -- the refinement proof runs CPrograms.PairOrder: it must be the pipeline's
 -- own output for the corpus program, and start what initConfig starts
 private def runPairOrderLink : IO Unit := do
@@ -3243,24 +3351,24 @@ where
     | .codeLoc _ s        => findCastStmt s
     | _                   => none
 
--- schema_version gate: v12 and missing-version docs must be rejected with a
+-- schema_version gate: v13 and missing-version docs must be rejected with a
 -- clear error naming found and expected versions, before any field is read
 private def runSchemaVersionTest : IO Unit := do
-  -- schema_version 12: error must name both versions, not mention "radix"
-  let sv12doc := "{\"schema_version\": 12, \"file\": \"t.c\", \"functions\": []}"
-  let j ← ofExcept (Lean.Json.parse sv12doc)
+  -- schema_version 13: error must name both versions, not mention "radix"
+  let sv13doc := "{\"schema_version\": 13, \"file\": \"t.c\", \"functions\": []}"
+  let j ← ofExcept (Lean.Json.parse sv13doc)
   match (Lean.fromJson? j : Except String CProgram) with
-  | .ok _  => throw (IO.userError "schema_version gate: v12 doc unexpectedly accepted")
+  | .ok _  => throw (IO.userError "schema_version gate: v13 doc unexpectedly accepted")
   | .error msg =>
     if !msg.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: error has wrong prefix: {msg}")
-    if (msg.splitOn "12").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name found version 12: {msg}")
     if (msg.splitOn "13").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name expected version 13: {msg}")
+      throw (IO.userError s!"schema_version gate: error does not name found version 13: {msg}")
+    if (msg.splitOn "14").length < 2 then
+      throw (IO.userError s!"schema_version gate: error does not name expected version 14: {msg}")
     if (msg.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: error mentions 'radix' (too late): {msg}")
-    IO.println s!"schema_version gate (v12 rejected): {msg}"
+    IO.println s!"schema_version gate (v13 rejected): {msg}"
   -- missing schema_version: also rejected before field parsing
   let nodoc := "{\"file\": \"t.c\", \"functions\": []}"
   let j2 ← ofExcept (Lean.Json.parse nodoc)
@@ -3269,8 +3377,8 @@ private def runSchemaVersionTest : IO Unit := do
   | .error msg2 =>
     if !msg2.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: missing-version error has wrong prefix: {msg2}")
-    if (msg2.splitOn "13").length < 2 then
-      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 13: {msg2}")
+    if (msg2.splitOn "14").length < 2 then
+      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 14: {msg2}")
     if (msg2.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: missing-version error mentions 'radix': {msg2}")
     IO.println s!"schema_version gate (missing rejected): {msg2}"
@@ -4323,7 +4431,23 @@ private def oracleCases : List (Bool × String) := [
   (true,  "typedef unsigned long uintptr_t; int f(void){ int x = 1; uintptr_t u = (uintptr_t)&x; return *(int *)u; }"),
   (false, "int f(void){ int x = 1; unsigned long u = &x; return (int)u; }"),
   (false, "int f(void){ unsigned long u = 4096; int *p = u; return *p; }"),
-  (false, "struct S { int x; }; int f(void){ struct S s; s.x = 1; int *p = (int *)s; return *p; }")]
+  (false, "struct S { int x; }; int f(void){ struct S s; s.x = 1; int *p = (int *)s; return *p; }"),
+  -- the allocation functions declared at file scope (7.22.3); a definition
+  -- of one is no oracle case, since gcc and clang accept it (runHeapDecls)
+  (true,  "void *malloc(unsigned long); void *calloc(unsigned long, unsigned long);\n" ++
+          "void *realloc(void *, unsigned long); void free(void *);\n" ++
+          "int f(void){ int *p = malloc(4); p = realloc(p, 8); char *c = calloc(4, 1);\n" ++
+          "p[0] = 1; int r = p[0] + c[0]; free(p); free(c); return r; }"),
+  (true,  "typedef unsigned long size_t; void *malloc(size_t);\nvoid free(void *);\n" ++
+          "int f(void){ int *p = malloc(sizeof(int)); if (!p) { return 0; } *p = 2;\n" ++
+          "int r = *p; free(p); return r; }"),
+  (true,  "void free(void *); int f(void){ free(0); return 0; }"),
+  (true,  "void *calloc(unsigned long, unsigned long); void free(void *);\n" ++
+          "int f(void){ char *c = calloc(2, 3); int r = c ? c[5] : 0; free(c); return r; }"),
+  (false, "void *malloc(int); int f(void){ return 0; }"),
+  (false, "int malloc(unsigned long); int f(void){ return 0; }"),
+  (false, "int f(void){ int *p = malloc(4); return p != 0; }"),
+  (false, "void free(void *); int f(void){ int x = 1; free(&x, 1); return x; }")]
 
 -- our own verdict: frontend-reject or any pipeline error means reject
 private def pipelineAccepts (src : String) (path : String) : IO Bool := do
@@ -5143,6 +5267,7 @@ def main : IO Unit := do
   runObjAlign
   runEffTypes
   runAliasing
+  runHeapDecls
   runStrings
   runCompounds
   runPairOrderLink

@@ -1,10 +1,15 @@
 # VERSIONS
-JSON AST schema: 13
+JSON AST schema: 14
 Semantics version: 13
 
-The Lean importer accepts only schema_version 13.  Documents with a missing or
+The Lean importer accepts only schema_version 14.  Documents with a missing or
 different schema_version are rejected before any other field is read, with an error
 naming the found and expected versions.
+
+Schema v13 → v14: a top-level `"libs"` array holds the library functions
+the program declared at file scope, in declaration order, each one of C11
+7.22.3's four (`malloc`, `calloc`, `realloc`, `free`) declared with its own
+prototype; a program may not define one (7.1.3).
 
 Semantics version 12 → 13: every declared object has an effective type
 (C11 6.5p6), its declared type, recorded at offset 0 of its block, and an

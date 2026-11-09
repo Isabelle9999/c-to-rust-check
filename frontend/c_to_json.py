@@ -151,6 +151,27 @@ _ITYPE_MAP: dict[tuple[str, ...], str] = {
     ("int", "long", "long", "unsigned"): "ullong",
 }
 
+# C11 7.22.3: the allocation functions a program may declare at file scope,
+# each with its own prototype's result and parameter types, size_t as
+# unsigned long on x86-64
+_VOIDP: dict[str, object] = {"ptr": "void"}
+_HEAP_PROTOS: dict[str, tuple[object, list[object]]] = {
+    "malloc": (_VOIDP, ["ulong"]),
+    "calloc": (_VOIDP, ["ulong", "ulong"]),
+    "realloc": (_VOIDP, [_VOIDP, "ulong"]),
+    "free": ("void", [_VOIDP]),
+}
+
+
+def _no_typedef(ty: object) -> object:
+    """A type with its use-site typedef names dropped, so a size_t typedef
+    reads as the type it names."""
+    if isinstance(ty, dict):
+        out = {k: _no_typedef(v) for k, v in ty.items() if k != "typedef"}
+        return out["type"] if set(out) == {"type"} else out
+    return ty
+
+
 # ── integer constant parsing ──────────────────────────────────────────────────
 
 _HEX_DIGITS = "0123456789abcdefABCDEF"
@@ -289,6 +310,7 @@ class Exporter:
         self._func_name = ""  # the function being read
         self._register: set[str] = set()  # register objects, this function
         self._lines: list[str] = []  # the source, for designators
+        self._libs: list[str] = []  # library functions declared, in order
 
     def _loc_dict(self, coord: object) -> dict:  # type: ignore[type-arg]
         """Return a loc dict from a pycparser Coord, or empty dict if absent."""
@@ -538,6 +560,7 @@ class Exporter:
         except Exception as exc:
             raise Reject("RejectUnsupported(ParseError)") from exc
         funcs = []
+        self._libs = []
         self._statics, self._file, self._hoist, self._externs = [], {}, {}, []
         self._gname, self._early, self._xbind = {}, set(), set()
         self._uses, self._seen = set(), set()
@@ -579,6 +602,8 @@ class Exporter:
                 self._file_object(node)
             elif isinstance(node, c_ast.FuncDef):
                 funcs.append(self._func(node))
+            elif isinstance(node, c_ast.Decl) and isinstance(node.type, c_ast.FuncDecl):
+                self._lib_decl(node)
             elif isinstance(node, c_ast.Decl) and isinstance(node.type, c_ast.TypeDecl):
                 # typedef or bare enum definition at file scope
                 if "typedef" in (node.quals or []) or (
@@ -653,8 +678,10 @@ class Exporter:
         result: dict = {
             "file": os.path.basename(path),
             "functions": funcs,
-            "schema_version": 13,
+            "schema_version": 14,
         }
+        if self._libs:
+            result["libs"] = self._libs
         if self._statics:
             result["statics"] = [
                 {
@@ -925,8 +952,48 @@ class Exporter:
 
     # ── function ──────────────────────────────────────────────────────────────
 
+    def _lib_decl(self, node: c_ast.Decl) -> None:
+        """A file-scope function declaration: one of C11 7.22.3's four, with
+        its own prototype; a repeated identical one is one declaration
+        (6.7p3)."""
+        coord = getattr(node, "coord", None)
+        name = node.name
+        proto = _HEAP_PROTOS.get(name)
+        if proto is None:
+            self._reject(coord, f"RejectUnsupported({name} declared, not defined)")
+            raise Reject("unreachable")
+        st = self._storage(node)
+        if st not in ("", "extern"):
+            self._reject(coord, f"RejectUnsupported(storage {st} on {name})")
+        func_decl = node.type
+        ret_decl = func_decl.type
+        ret = (
+            self._ptr_type(ret_decl)
+            if isinstance(ret_decl, c_ast.PtrDecl)
+            else self._scalar_type(ret_decl)
+        )
+        # a prototype need name no parameter (6.7.6.3p1)
+        params: list[object] = []
+        for p in func_decl.args.params if func_decl.args else []:
+            if isinstance(p, c_ast.EllipsisParam):
+                self._reject(
+                    coord, f"RejectUnsupported({name} not its 7.22.3 prototype)"
+                )
+                raise Reject("unreachable")
+            params.append(_no_typedef(self._param_type(p.type)))
+        if (_no_typedef(ret), params) != proto:
+            self._reject(coord, f"RejectUnsupported({name} not its 7.22.3 prototype)")
+        if name not in self._libs:
+            self._libs.append(name)
+
     def _func(self, node: c_ast.FuncDef) -> dict:  # type: ignore[type-arg]
         decl = node.decl
+        if decl.name in _HEAP_PROTOS:
+            # C11 7.1.3: the name is reserved
+            self._reject(
+                getattr(decl, "coord", None),
+                f"RejectUnsupported(definition of {decl.name})",
+            )
         func_decl = decl.type  # FuncDecl
         ret_decl = func_decl.type  # TypeDecl or PtrDecl
         ret = (

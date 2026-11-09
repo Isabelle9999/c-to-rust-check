@@ -214,9 +214,9 @@ private def castArgsAt (ctx : TyCtx) : List Param → List CExpr → List CExpr
   | p :: ps, a :: as' => castIfNeeded ctx p.ty a :: castArgsAt ctx ps as'
 
 private def castArgsTo (ctx : TyCtx) (callee : String) (args : List CExpr) : List CExpr :=
-  match ctx.funcs.find? (fun p => p.1 == callee) with
-  | .none         => args
-  | .some (_, cf) => castArgsAt ctx cf.params args
+  match calleeSig ctx callee with
+  | .none             => args
+  | .some (_, params) => castArgsAt ctx params args
 
 -- C11 6.5p2: an access an evaluation makes: of lv, a write or a read,
 -- made when guard is nonzero; late when it is not sequenced before the
@@ -514,8 +514,7 @@ private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × N
           (preAcc ++ pre1 ++ c ++ unseqCheck ctx1 aAcc ae, esAcc ++ [e'], n1, ctx1, aAcc ++ ae))
         ([], [], n, ctx, [])
       let (sa, acc', ctx2) := snap ctx1 acc
-      let cfRet := (ctx2.funcs.find? (fun p => p.1 == f)).map (·.2.ret)
-        |>.getD (.scalar ⟨true, .int_⟩ false)
+      let cfRet := (calleeSig ctx2 f).map (·.1) |>.getD (.scalar ⟨true, .int_⟩ false)
       let args'' := castArgsTo ctx2 f args'
       -- a void call has no value to keep (6.3.2.2); its residual is unused,
       -- and the temporary declared after it keys its footprint (observe)
@@ -842,17 +841,17 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
   -- check, and this is name's one and only initialization either way.
   | .decl name ty (.some (.call f args)), n =>
       let (pre, args', n1, ctx1, _) := elabCallArgs ctx f args n
-      match ctx1.funcs.find? (fun p => p.1 == f) with
+      match (calleeSig ctx1 f).map (·.1) with
       | .none =>
           (pre ++ [.decl name ty (.some (.call f args'))], n1, addVar ctx1 name ty)
-      | .some (_, cf) =>
-          if !ctx1.objs.contains name && sameType ty cf.ret then
+      | .some cfRet =>
+          if !ctx1.objs.contains name && sameType ty cfRet then
             (pre ++ [.decl name ty (.some (.call f args'))], n1, addVar ctx1 name ty)
           else
             let (t, n2) := fresh n1
-            let ctx2 := addVar ctx1 t cf.ret
+            let ctx2 := addVar ctx1 t cfRet
             let ctx3 := addVar ctx2 name ty
-            (pre ++ [.decl t cf.ret (.some (.call f args')),
+            (pre ++ [.decl t cfRet (.some (.call f args')),
                      mkDecl ctx3 name ty (.var t)],
              n2, ctx3)
   -- C11 6.7.9: an initializer list sets the subobjects it names, the rest
@@ -990,20 +989,20 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
       -- the arguments' statements first, then the checks that read their
       -- snapshots
       let lhsPre := lhsPre0 ++ pre ++ unseqCheck ctx1 al aa ++ storeCheck ctx1 ⟨one, true, lhs', true⟩ al
-      match ctx1.funcs.find? (fun p => p.1 == f) with
+      match (calleeSig ctx1 f).map (·.1) with
       | .none => (lhsPre ++ [.assign "=" lhs' (.call f args')], n1, ctx1)
-      | .some (_, cf) =>
+      | .some cfRet =>
           match typeOf ctx1 [] [] lhs' with
           | .error _  => (lhsPre ++ [.assign "=" lhs' (.call f args')], n1, ctx1)
           | .ok lhsTy =>
               -- only a variable takes a call result directly
-              if (match lhs' with | .var _ => true | _ => false) && sameType lhsTy cf.ret then
+              if (match lhs' with | .var _ => true | _ => false) && sameType lhsTy cfRet then
                 (lhsPre ++ [.assign "=" lhs' (.call f args')], n1, ctx1)
               else
                 -- the target's own accesses have no order with the call
                 let (t, n2) := fresh n1
-                let ctx2 := addVar ctx1 t cf.ret
-                (lhsPre ++ [.decl t cf.ret (.some (.call f args'))] ++ unseqCheck ctx2 al [callAcc f t] ++
+                let ctx2 := addVar ctx1 t cfRet
+                (lhsPre ++ [.decl t cfRet (.some (.call f args'))] ++ unseqCheck ctx2 al [callAcc f t] ++
                    [mkAssign ctx2 lhs' (.var t)],
                  n2, ctx2)
   | .assign op lhs rhs, n =>
@@ -1128,7 +1127,8 @@ private def pruneSnaps (body : List CStmt) : Nat → List CStmt
       if body' == body then body else pruneSnaps body' k
 
 private def elabFuncs (funcTable : List (String × CFunc)) (structs : List CStructDef)
-    (statics : List (String × CType)) (lits : Std.HashMap String (List Nat)) : List CFunc → Nat → List CFunc × Nat
+    (statics : List (String × CType)) (lits : Std.HashMap String (List Nat)) (libs : List String) :
+    List CFunc → Nat → List CFunc × Nat
   | [],      n => ([], n)
   | f :: fs, n =>
       -- every array, struct and union is an object too (D3), parameters
@@ -1148,9 +1148,10 @@ private def elabFuncs (funcTable : List (String × CFunc)) (structs : List CStru
         ([], [], n)
       let initVars := params.map (fun p => (p.name, p.ty)) ++
         f.params.map (fun p => (p.name, p.ty)) ++ f.body.flatMap declaredTypes ++ statics
-      let ctx : TyCtx := { vars := initVars, funcs := funcTable, objs := objs, structs := structs, lits }
+      let ctx : TyCtx := { vars := initVars, funcs := funcTable, objs := objs, structs := structs,
+                           lits, libs }
       let (body', n2, ctx') := elabStmts f.ret ctx f.body n1
-      let (fs',   n3) := elabFuncs funcTable structs statics lits fs n2
+      let (fs',   n3) := elabFuncs funcTable structs statics lits libs fs n2
       -- each pass drops a statement, and a snapshot made at most three
       let body'' := pruneSnaps body' (3 * ctx'.snapN + 1)
       ({ f with params := params, body := wrapObjs (pre ++ body'') } :: fs', n3)
@@ -1310,6 +1311,7 @@ def elabProg (prog : CProgram) : CProgram :=
   let funcTable := prog'.functions.map (fun f => (f.name, f))
   let statics := prog'.statics.map (fun s => (s.name, s.ty))
   let ctx : TyCtx := { vars := statics, funcs := funcTable, objs := statics.map (·.1),
-                       structs := prog'.structs, lits := prog'.lits }
-  let (fns', _) := elabFuncs funcTable prog'.structs statics prog'.lits prog'.functions (initCounter prog')
+                       structs := prog'.structs, lits := prog'.lits, libs := prog'.libs }
+  let (fns', _) := elabFuncs funcTable prog'.structs statics prog'.lits prog'.libs prog'.functions
+    (initCounter prog')
   { prog' with functions := fns', statics := prog'.statics.map (elabStatic ctx) }
