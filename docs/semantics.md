@@ -406,8 +406,11 @@ those is not portable.  One goes the other way in both modes, trapping on
 a program C defines: a character read of a never-written byte.  Detection
 mode adds one more, an integer cast to a pointer type its address is not
 aligned for, where C leaves the conversion to the implementation and makes
-only the access undefined.  The Lean column states what this
-semantics does.
+only the access undefined.  One row is a gap rather than a deviation: a
+copy into allocated storage through a character type leaves it with no
+effective type where C gives it the source's, so detection mode reports
+nothing about a later access to it (§5.15).  The Lean column states what
+this semantics does.
 
 | Scenario | ISO C | This semantics |
 |---|---|---|
@@ -433,9 +436,13 @@ semantics does.
 | Pointer cast to a type its address is not aligned for (6.3.2.3p7), or an integer cast to such a pointer type | Undefined behavior at the cast for a pointer source; for an integer source C leaves it to the access (6.3.2.3p5) | Kept: a load or store through it reads or writes the bytes at that address, as gcc and clang do on x86-64. In detection mode (§5.4), `.trapped .misaligned` at the cast either way, the stricter direction for an integer source (§5.12) |
 | Pointer cast to an integer type that cannot hold its address (6.3.2.3p6) | Undefined behavior | Truncated by `convert`, as gcc and clang do. In detection mode (§5.4), `.trapped .addrTruncated` at the cast |
 | Access to an object through an lvalue type 6.5p7 does not allow for its effective type (6.5p6) | Undefined behavior | Kept: the load or store reads or writes the bytes, as gcc and clang do at `-O0`. In detection mode (§5.4), `.trapped .aliasViolation` at the access (§5.14) |
+| `free` or `realloc` of a pointer that is not the base of a live block an allocation returned: a declared object's address, a string literal, an interior pointer, one with no provenance | Undefined behavior | `.trapped .invalidFree`, in both modes (§5.15) |
+| `free` or `realloc` of a block already freed | Undefined behavior | `.trapped .doubleFree`, in both modes (§5.15) |
+| A value copied into allocated storage as an array of character type | The destination takes the source's effective type (6.5p6) | It takes none, so a later access to those bytes at any type is allowed: a gap in detection mode, which reports no 6.5p7 violation there (§5.15) |
 | A never-written byte (a struct's padding, an uninitialized object's) read through a character type | Not undefined: padding takes unspecified values (6.2.6.1p6), and a read at a character type is defined whatever the representation (p5) | An indeterminate value, which traps `.indetUse` where it is used, as clang's memory sanitizer reports (§5.2, §5.12) |
 | Read of a never-written struct or union whose address is never taken, copied whole (6.3.2.1p2) | Undefined behavior | Copied, bytes and all; no trap: every struct and union is a memory object, and a struct value is never a trap representation (6.2.6.1p6); a member read from the copy is still an indeterminate value (§5.3) |
 | Expression evaluation order | Unspecified | Fixed left-to-right (elaborator makes all side-effecting subexpressions explicit before evaluation) |
+| `malloc(0)`, a `calloc` with a zero factor, and `realloc(p, 0)` | Implementation-defined (7.22.3) | A request of size zero is a unique non-null block of no bytes, out of bounds to dereference and fine to free; `realloc(p, 0)` frees `p` and gives null — as glibc and the address sanitizer settle them (§5.15) |
 | Right-shift of negative signed integer | Implementation-defined | Arithmetic (sign-extending) shift on every signed type, since `x86_64.arithRShift = true` |
 | Enum's integer type | Implementation-defined | `unsigned int` when no enumerator is negative, else `int` |
 | Call to undeclared function | Undefined behavior | `.trapped (.unknownFunction name)` |
@@ -608,7 +615,9 @@ pointer always finds its dead block.
   `*&x` (6.5.3.2p3), and stores a call result into it through a
   temporary.  An address-taken
   parameter is renamed, and the function body starts by declaring the
-  object from it.
+  object from it.  Every object here is declared, so it has a name and a
+  declared type; storage an allocation returns (7.22.3) has neither, and
+  takes its effective type from a store instead (§5.15).
 - **Lifetimes** (6.2.4p6).  A statement list that declares an object
   directly is a `block`: entering it allocates one block per such object,
   in order, sized and aligned by the object's type (on x86-64 a scalar's
@@ -684,7 +693,9 @@ pointer always finds its dead block.
   leaves the block (start to one past the end) or `p` is null, and
   `deadPtrUse` when `p` points into a freed block.
 - **Out of memory.** An allocation past the largest address, or of an
-  object over 16 MiB, ends the run with `.outOfMemory` (§4).
+  object over 16 MiB, ends the run with `.outOfMemory` (§4).  A heap
+  request the allocator cannot meet is a null pointer instead, the answer
+  C gives one (§5.15).
 
 **Not yet supported**: `sizeof e` of an expression
 in a constant expression (`NotConstant` in a case label or assertion,
@@ -761,7 +772,13 @@ A run is in one of two modes (ADR 0017), chosen when it starts
   lvalue type 6.5p7 does not allow for its effective type (6.5p6) traps
   with `.aliasViolation` (§5.14). Every other trap is
   the same in both modes, and on an input with none of these the two
-  modes give the same result.
+  modes give the same result. The two free traps are among those: a free
+  of a pointer no allocation returned is `.invalidFree` and a second free
+  of a block is `.doubleFree` in either mode (§5.15). What detection mode
+  adds beyond traps is one report per block a run leaves allocated, with
+  the location of the call that made it; a leak is not undefined behavior,
+  so that is a note and not a trap, and it changes neither the outcome nor
+  the exit status (§5.15).
 
 The test that pins this is `runDetectOracle`: on every input of every
 corpus program the baselines record as defined, both modes agree; on every
@@ -1379,12 +1396,12 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
   J.2 entry 37, clause 6.5 (§5.5, the deviation table).
 - **Gaps.**  A value copied into an object as an array of character type
   does not give the destination the source's effective type (6.5p6's third
-  sentence), and `memcpy` has no model, so neither way for storage with no
-  declared type to acquire one is implemented; both are reachable only once
-  there is allocated storage and a library.  A block with nothing recorded
-  refuses no lvalue type at all, which is what such storage needs; today
-  every block a run allocates records one, since `allocObjs` and
-  `placeArray` are the only two allocation sites.
+  sentence), and `memcpy` has no model, so of 6.5p6's two ways for storage
+  with no declared type to acquire one only the store is implemented
+  (§5.15).  A block with nothing recorded refuses no lvalue type at all,
+  which is what such storage needs before its first store; every block
+  `allocObjs` and `placeArray` make records its declared type, so only a
+  block an allocation returned is ever in that state.
 
 Tests: `tests/locations/aliasing.c` (`runAliasing`): one case per access of
 6.5p7, the 15 it allows — the same type, a `const` cast away, the unsigned
@@ -1408,15 +1425,17 @@ the corpus program `alias_views`, the allowed views only.
 
 ---
 
-## 5.15 Allocation functions
+## 5.15 Allocated storage
 
-C11 7.22.3's four functions, `malloc`, `calloc`, `realloc` and `free`, are
-known by name once the program declares them at file scope, as corpus
-programs declare everything they call.  A call to one of them is a step of
-its own: it takes no frame and no body, `heapCall` (`CSemantics/Step.lean`)
-gives the memory it leaves and the value it returns, and the three call
-branches of `step?` and `Step` carry it (`heapDecl`, `heapAssign`,
-`heapExprstmt` and their trap and no-value cases).
+ADR `0030-heap.md`.  C11 7.22.3's four functions, `malloc`, `calloc`,
+`realloc` and `free`, are known by name once the program declares them at
+file scope, as corpus programs declare everything they call.  A call to one
+of them is a step of its own: it takes no frame and no body, `heapCall`
+(`CSemantics/Step.lean`) gives the memory it leaves and the value it
+returns, and the three call branches of `step?` and `Step` carry it
+(`heapDecl`, `heapAssign`, `heapExprstmt` and their trap and no-value
+cases).  The storage they give has no declared type and no name, the one
+kind of object §5.2's rules reach through a pointer only.
 
 - **The declaration.**  The front end reads a file-scope function
   declaration (`_lib_decl`) and accepts it only when the name is one of the
@@ -1445,18 +1464,31 @@ branches of `step?` and `Step` carry it (`heapDecl`, `heapAssign`,
 - **Rendering.**  `render` prints one prototype per declared name before
   everything else, so the identity render and the elaborated render of a
   program that allocates both compile.
-- **The block a call gives.**  `malloc(n)` is a block of n bytes aligned to
-  16, glibc's alignment on x86-64, its bytes indeterminate, recorded in
-  `Mem.heaps` under the location of the call that made it; the value is its
-  address as a `void *`.  `calloc(n, s)` is n*s bytes, all zero.  A size of
-  zero is a block of no bytes at its own address: not null, and the bounds
-  check makes it a trap to dereference.
+- **Where a block comes from.**  The allocator is §5.2's own: `heapAlloc`
+  (`CSemantics/Memory.lean`) takes a block of the requested size from it,
+  aligned to 16 — glibc's alignment on x86-64, so a block is aligned for
+  any type that fits in it — and records it in `Mem.heaps` under the
+  location of the call that made it.  `heaps` keeps a block after it is
+  freed, so a freed block is still known to have come from an allocation,
+  which is what tells a second free of it from a free of a declared object
+  (below); the block itself is dead like any other, and is never reused
+  (§5.2), so a pointer into it still finds it.
+- **The block a call gives.**  `malloc(n)` is a block of n bytes, its bytes
+  indeterminate, so a read of one before it is written is an indeterminate
+  value and traps `indetUse` where it is used (§5.2), the use clang's
+  memory sanitizer reports; the value is the block's address as a `void *`.
+  `calloc(n, s)` is n*s bytes, all zero.  A size of zero is a block of no
+  bytes at its own address: not null, and the bounds check makes it a trap
+  to dereference, while freeing it is fine.
 - **The null results.**  A request this allocator cannot meet is a null
   pointer, which C lets any allocation be (7.22.3): one over the 16 MiB
-  object limit, one that would take the live blocks' total over it, a
-  `calloc` whose product leaves `unsigned long` (7.22.3.2), and one the
-  allocator has no addresses left for.  A program checks the result; this is
-  never a resource outcome.
+  object limit (`maxObj`, the limit a declared object has too), one that
+  would take the live blocks' total over it (`heapNew`, over `heapBytes`),
+  a `calloc` whose product leaves `unsigned long` (7.22.3.2), and one the
+  allocator has no addresses left for.  A program checks the result; this
+  is never a resource outcome, unlike a static or an array argument over
+  the same limit, which is `outOfMemory` (§5.8): a heap request has an
+  answer in C, so the run goes on with the program's own null path.
 - **`realloc`.**  `realloc(p, n)` is a new block of n bytes whose first
   min(old, n) bytes are the old block's own cells, so a pointer fragment
   keeps its provenance and a never-written byte stays indeterminate, with
@@ -1471,23 +1503,67 @@ branches of `step?` and `Step` carry it (`heapDecl`, `heapAssign`,
   refused itself, since it is what sets the type (`storeEffTyOk`); a
   declared object's stores are checked as before.  Allocated bytes no store
   has typed are read at any type, as 6.5p6 says, as long as nothing else in
-  the block is typed yet.
+  the block is typed yet.  So a block filled through `int *` and read back
+  through `short *` is reported, and one nothing has stored into is read at
+  anything.  A copy into a block through a character type gives it no type
+  at all, where 6.5p6 gives it the source's: a gap in the detection, in the
+  deviation table (§5).
 - **`free`.**  `free(0)` does nothing (7.22.3.3p2).  A pointer to the base
   of a live block an allocation returned frees it, and the block stays
   recorded, which is what tells a second free from a free of something no
   allocation returned: the first is `doubleFree`, the second `invalidFree`
   (a declared object, a string literal, an interior pointer, a pointer with
-  no provenance).  Both are J.2's entry for 7.22.3.3 (§5.5).  `realloc`
-  checks its pointer the same way.  A use after free and an access past a
-  block's end keep the traps any object has: `deadDeref`, `deadPtrUse`,
-  `oobDeref`, `ptrArithOOB`.
+  no provenance).  `heapBlock` is the one check behind both, so `realloc`
+  tells them apart the same way.  Both are J.2's entry for 7.22.3.3 (§5.5),
+  and both trap in either mode; the address sanitizer reports them as a
+  double free and as a free on an address no allocation returned.  A use
+  after free and an access past a block's end keep the traps any object
+  has: `deadDeref`, `deadPtrUse`, `oobDeref`, `ptrArithOOB`.
+- **Leaks.**  A block still allocated when the run ends is a note, not a
+  trap: a leak is not undefined behavior, and the run's outcome and exit
+  status are the same either way.  `leaksOf` (`CSemantics/Run.lean`) reads
+  them off the final memory, each with the location of the call that made
+  it and its size, in block order; `ending` collects them into `Obs.leaks`
+  at whatever step ends the run, in detection mode only, and `runObs`
+  carries them out.  `crun --detect` prints one `file:line:col: leak: <n>
+  bytes` line per block on stderr, before the result; `crun --report` puts
+  them in a `leaks` array of `{loc, bytes}` (`docs/cli.md`).  Both print
+  them for a defined run, where the leak is the whole report; a trapped run
+  has its trap to report, and what it was holding where it stopped is not
+  one.  The oracle's gcc+ubsan+asan build has its leak checker on, which
+  fails a leaking input, so every corpus program and oracle case frees what
+  it allocates, and the leak report is checked by the fixture and by `crun`
+  rather than by the corpus.
 
-Tests: `runHeapDecls` (`tests/GoldenTests.lean`), the four declared and each
-call shape elaborated and rendered, then the programs C or 7.1.3 rejects;
-`runHeapOps`, what each call gives and every trap of allocated storage, in
-both modes; `oracleCases`, the accepted and rejected declarations against
-gcc and clang; `tests/test_frontend.py::test_heap_decls` and
-`::test_heap_decl_rejects`.
+Tests: `tests/locations/heap.c` (`runHeap`), one case per behavior of
+7.22.3 — a block written and read, `calloc`'s zeros, a `realloc` that keeps
+the elements it had and grows, a buffer grown in a loop as a growable array
+grows, `realloc` of a null pointer, a zero size, `free(0)`, a block's bytes
+read through `unsigned char *`, a struct in a block with one member written
+through a pointer to it, a block's pointer through `unsigned long` and back
+— each the value gcc and clang give at `-O0` and `-O2` and the same in both
+modes, then `realloc(p, 0)`, which C leaves to the implementation and no
+native build is compared on, then the cases C leaves undefined, each
+trapping on its own line (`deadDeref`, `doubleFree`, two `invalidFree`,
+`oobDeref`, and `aliasViolation` for a punned read of allocated storage,
+which defined mode gives its value instead), and the elaborated program
+compiled by gcc; the one case that keeps its block, its leak reported with
+the location of its `malloc` and its size in detection mode and not without
+it, and a case that frees what it allocated leaving none.  `runHeapOps`,
+what each call gives and every trap of allocated storage in both modes, the
+null over the object limit and the 16-aligned address included;
+`runHeapDecls`, the four declared and each call shape elaborated and
+rendered, then the programs C or 7.1.3 rejects; `oracleCases`, the accepted
+and rejected declarations against gcc and clang;
+`tests/test_frontend.py::test_heap_decls` and `::test_heap_decl_rejects`;
+`tests/crun_test.sh`, the leak line and the `leaks` array under `--report`,
+no leak line without `--detect`, and a second free's trap.  Corpus:
+`heap_buffer`, a growable array whose capacity `realloc` doubles, and
+`heap_list`, a sorted linked list freed in order, both leak-free under the
+sanitizer build; `heap_faults`, one path per fault, whose flagged inputs
+`runDetectOracle` checks trap with a trap the sanitizer's label allows
+(`bench/baseline/heap_faults.ub.txt`: `heap-use-after-free`,
+`double-free`, `bad-free`, `heap-buffer-overflow`).
 
 ---
 
