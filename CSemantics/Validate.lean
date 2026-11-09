@@ -220,6 +220,10 @@ private def checkCType (enumTypes : List CEnumDef) (fn : String) (curLoc : Optio
     if enumTypes.any (·.name == n) then .ok () else .error ⟨curLoc, .UnknownEnumType n fn⟩
   | .ptr pointee _ => checkCType enumTypes fn curLoc pointee
   | .array e _     => checkCType enumTypes fn curLoc e
+  -- a function type's own result and parameters (6.2.5p20)
+  | .fn ret ps     =>
+    checkCType enumTypes fn curLoc ret *>
+    ps.attach.forM (fun ⟨p, _⟩ => checkCType enumTypes fn curLoc p)
   | _              => .ok ()
 
 -- scope: the names declared so far in the blocks enclosing this expression

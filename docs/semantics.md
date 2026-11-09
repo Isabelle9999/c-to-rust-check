@@ -1593,6 +1593,84 @@ sanitizer build; `heap_faults`, one path per fault, whose flagged inputs
 
 ---
 
+## 5.16 Function pointers
+
+A function type names its result and its parameters' types (C11 6.2.5p20).
+No object has one, so it stands only as a pointer's pointee, an array's
+element, a member's type, a typedef's type or a cast's type; what a program
+names is the pointer.
+
+- **The type.**  `CType.fn ret params`, beside `void`
+  (`CSemantics/Ast.lean`).  It carries no qualifier (6.7.3p9), so
+  `topConst` gives it `false` and `addConst` leaves it alone, and
+  `resolveIntType` gives it `NotScalar`.  Two function types are
+  compatible when their results are and their parameter lists are of one
+  length and pairwise compatible (6.7.6.3p15, `compatible` with
+  `compatibleAll`); a parameter is read at the unqualified version of its
+  type and an array parameter as the pointer it is adjusted to
+  (6.7.6.3p7, p15, `parseParamType?`), so `int (*)(const int)` and
+  `int (*)(int)` are one `CType`.  `chunkOfType` gives a function type one
+  character byte, as `void` has; it is never loaded or stored.
+- **Decay.**  6.3.2.1p4: a function designator is a pointer to the
+  function, so `decay` takes `.fn r ps` to `.ptr (.fn r ps) false` at
+  every site that already decays an array, which is what will make `f`,
+  `&f`, `*f` and `**f` one pointer.
+- **The conversions C gives.**  A null pointer constant assigns to a
+  function pointer (6.3.2.3p3).  Two function pointers assign, compare
+  with `==` and `!=`, and stand as a `?:`'s arms when their pointees are
+  compatible (6.5.16.1p1, 6.5.9p2, 6.5.15p6).  A cast converts a pointer
+  to a function to a pointer to any function type (6.3.2.3p8), compatible
+  or not; gcc and clang refuse an incompatible one under
+  `-Wcast-function-type`, so that cast is no oracle case.
+- **The conversions it does not.**  6.3.2.3p1 is about object pointers, so
+  a `void *` neither assigns to nor from a function pointer, and neither
+  compares with one nor shares a `?:` with one; `voidMix`
+  (`CSemantics/Types.lean`) is where the three sites agree on that.  A
+  cast between a function pointer and an object pointer is `BadCast`.  So
+  is one between a function pointer and an integer, which 6.3.2.3p5 and p6
+  leave to the implementation and gcc and clang accept: it is not
+  supported here, and so is no oracle case either.
+- **What needs an object.**  `p + n`, `p - n`, `p - q`, `p[i]`, `p++`,
+  `p--`, `p += n`, `p -= n`, `<`, `<=`, `>`, `>=` and `sizeof *p` need a
+  complete object pointee, which a function type is not (6.5.6p2, p3,
+  6.5.8p2, 6.5.2.1p1, 6.5.2.4p2, 6.5.3.4p1): `noObject` beside `isVoid`
+  marks void and a function type alike, and each is `IncompleteType`.
+  `*p` is the function type itself, so `**p` and `(*p)` decay to the same
+  pointer.
+- **The front end.**  `_fn_type` reads a `FuncDecl` to `{"fn": <result>,
+  "params": [<type>, ...]}`, the result as a function definition's is and
+  each parameter by `_param_type`, naming none (a prototype need name no
+  parameter, 6.7.6.3p1), with `(void)` and `()` both no parameters
+  (6.7.6.3p10).  A pointer's pointee reaches it (`_ptr_type`), which gives
+  declarations, parameters, members, array elements, casts and typedefs at
+  once.  An ellipsis parameter and a qualifier on the function type are
+  rejected there; a typedef of a bare function type, an object declared
+  with function type and a cast whose destination is one are rejected
+  where they are read.  The importer rejects a `"const"` beside `"fn"`
+  (6.7.3p9), and a member, an array element or a declared object of
+  function type (`complete`); `checkCType` walks a function type's result
+  and parameters.
+- **Rendered C.**  `renderDecl` puts a function type's parameters after
+  the declarator and parenthesizes a pointer to one as it does a pointer
+  to an array, so `int (*fp)(int, int)`, `int (*const tab[4])(int)`, the
+  cast `(int (*)(int))` and a function returning a function pointer,
+  `int (*g(int))(int)`, all print as C reads them.
+
+Tests: `tests/types/fn_pointers.c`, a typedef'd function-pointer type, a
+function-pointer parameter, a pointer to one, a const function pointer, an
+array of them, a struct member, a cast between two spellings of one
+function type and a function returning a function pointer, round-tripped
+and rendered under gcc and clang (`runTypeFixtureTests`,
+`runRenderCheck`); `runFnTypes`, a null function pointer declared, cast,
+compared and run, its elaborated render compiled, the two conversions
+6.3.2.3p8 gives, the ones C or this semantics refuses each for its reason,
+and a document whose function type is `const`; `oracleCases`, 18 accepted
+and rejected programs against gcc and clang;
+`tests/test_frontend.py::test_fn_pointer_types` and
+`::test_fn_pointer_rejects`.
+
+---
+
 ## 6. Running the differential gate
 
 The differential gate compares the Lean runner's output against `gcc`
@@ -1733,9 +1811,9 @@ assumption about the semantics.
 The front end (`frontend/c_to_json.py`) emits a `"loc"` field on every
 statement node and every function definition it serializes to JSON, since
 schema version 2; a block comment becomes blanks that keep every line and
-column.  The current schema version is **14** (field
-`schema_version: 14` in the top-level object); the Lean importer accepts only
-14 and rejects anything else with an error naming the found and expected
+column.  The current schema version is **15** (field
+`schema_version: 15` in the top-level object); the Lean importer accepts only
+15 and rejects anything else with an error naming the found and expected
 versions.  Schema v6 gives an array type its length, `{"array": T, "len":
 E}` (§3).  Schema v5 carries case labels, enumerator values and
 `_Static_assert` conditions as expressions, each an integer constant

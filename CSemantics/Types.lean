@@ -107,8 +107,9 @@ inductive TypeError where
   -- C11 6.7.9p1-p7: an initializer list that does not fit its object, or
   -- one where only an expression can stand
   | BadInitializer  (msg : String)
-  -- C11 6.2.5p19, 6.7p7, 6.5.3.4p1, 6.5.6p2-3: void where a complete object
-  -- type is needed (an object, a pointer's pointee in arithmetic or *, sizeof)
+  -- C11 6.2.5p19, 6.2.5p20, 6.7p7, 6.5.3.4p1, 6.5.6p2-3: void or a function
+  -- type where a complete object type is needed (an object, a pointer's
+  -- pointee in arithmetic or *, sizeof)
   | IncompleteType  (ty : CType)
   -- C11 6.8.6.4p1: a value returned from a void function (true), or none
   -- from a function of another type (false)
@@ -138,6 +139,7 @@ def resolveIntType (enumTypes : List CEnumDef) (ty : CType) :
   | .ptr _ _      => .error (.NotScalar ty)
   | .struct _ _ _ _ => .error (.NotScalar ty)
   | .void _       => .error (.NotScalar ty)
+  | .fn _ _       => .error (.NotScalar ty)
   | .enum n _     =>
     match enumTypes.find? (fun e => e.name == n) with
     | .some def_ => .ok (enumIntType def_.members)
@@ -240,7 +242,8 @@ def isNullPtrConst (enums : List CEnumDef) (e : CExpr) : Bool :=
   | _ => constValue enums e == some 0
 
 -- a type's own top-level const (the scalar's, or the pointer's own; an
--- array's qualifiers are its elements', C11 6.7.3p9)
+-- array's qualifiers are its elements', and a function type has none,
+-- C11 6.7.3p9)
 def topConst : CType → Bool
   | .scalar _ c       => c
   | .enum _ c         => c
@@ -248,6 +251,7 @@ def topConst : CType → Bool
   | .array e _        => topConst e
   | .struct _ _ _ c   => c
   | .void c           => c
+  | .fn _ _           => false
 
 -- drop only a type's own top-level const; nested consts (a pointer's pointee)
 -- are untouched, since 6.5.16.1p1 pointer compatibility compares pointees
@@ -266,7 +270,8 @@ def unconst : CType → CType
   | .array e n => .array (unconst e) n
   | t          => stripTopConst t
 
--- a member of a const struct or union is const too (C11 6.5.2.3p3)
+-- a member of a const struct or union is const too (C11 6.5.2.3p3); a
+-- function type takes no qualifier (6.7.3p9)
 def addConst : CType → CType
   | .scalar it _     => .scalar it true
   | .enum n _        => .enum n true
@@ -274,10 +279,13 @@ def addConst : CType → CType
   | .array e n       => .array (addConst e) n
   | .struct t s a _  => .struct t s a true
   | .void _          => .void true
+  | .fn r ps         => .fn r ps
 
--- C11 6.3.2.1p3: an array used as a value is a pointer to its first element
+-- C11 6.3.2.1p3: an array used as a value is a pointer to its first element;
+-- 6.3.2.1p4: a function designator is a pointer to the function
 def decay : CType → CType
   | .array e _ => .ptr e false
+  | .fn r ps   => .ptr (.fn r ps) false
   | ty         => ty
 
 -- C11 6.2.5p19: void, an incomplete type nothing completes
@@ -285,20 +293,46 @@ def isVoid : CType → Bool
   | .void _ => true
   | _       => false
 
+-- no object has this type: void (6.2.5p19) or a function type (6.2.5p20),
+-- so pointer arithmetic, indexing and sizeof refuse it
+def noObject : CType → Bool
+  | .void _ | .fn _ _ => true
+  | _                 => false
+
+-- C11 6.3.2.3p1: a void * converts to and from a pointer to any object, so
+-- two pointers mix when either pointee is void; a pointer to a function has
+-- 6.3.2.3p8's conversion only, so it never mixes with a void *
+def voidMix (a b : CType) : Bool :=
+  match a, b with
+  | .fn _ _, _ | _, .fn _ _ => false
+  | _, _                    => isVoid a || isVoid b
+
 -- C11 6.2.7p1 (compatible types), 6.7.3p10 (qualified types), 6.7.6.1p2
 -- (pointer types): used to compare two pointees. Two pointers are compatible
 -- when their own consts match and their pointees are compatible, two
 -- arrays when their lengths match and their elements are; an enum is
 -- compatible with its own integer type (6.7.2.2p4), either order, but never
--- with another enum; anything else must be equal.
+-- with another enum; two function types when their results are compatible
+-- and their parameter lists are of one length and pairwise compatible
+-- (6.7.6.3p15); anything else must be equal.
+mutual
 def compatible (enumTypes : List CEnumDef) : CType → CType → Bool
   | .ptr p1 c1, .ptr p2 c2 => c1 == c2 && compatible enumTypes p1 p2
   -- 6.7.6.2p6: compatible elements, one length unless one is unknown (an
   -- open array, 0)
   | .array e1 n1, .array e2 n2 => (n1 == n2 || n1 == 0 || n2 == 0) && compatible enumTypes e1 e2
+  | .fn r1 p1, .fn r2 p2 => compatible enumTypes r1 r2 && compatibleAll enumTypes p1 p2
   | .enum n c, .scalar it d | .scalar it d, .enum n c =>
     c == d && (resolveIntType enumTypes (.enum n c)).toOption == some it
   | a, b => a == b
+
+-- a function type's parameters are read unqualified (6.7.6.3p15, done by
+-- parseParamType?), so they compare as they stand
+def compatibleAll (enumTypes : List CEnumDef) : List CType → List CType → Bool
+  | [], [] => true
+  | a :: as', b :: bs => compatible enumTypes a b && compatibleAll enumTypes as' bs
+  | _, _ => false
+end
 
 -- C11 6.5.16.1p1 (assignment) / 6.7.9p11 (init) / 6.5.2.2p7 (arg) / 6.8.6.4p3
 -- (return): is source expression sExpr of type sTy assignable to destination
@@ -322,7 +356,7 @@ def checkAssignable (enumTypes : List CEnumDef) (d : CType) (sExpr : CExpr) (sTy
       -- C11 6.5.16.1p1 fourth bullet: void * on either side
       | .ptr sPointee _ =>
         if (compatible enumTypes (stripTopConst dPointee) (stripTopConst sPointee) ||
-            isVoid dPointee || isVoid sPointee) &&
+            voidMix dPointee sPointee) &&
            (!topConst sPointee || topConst dPointee)
         then .ok ()
         else .error (.NotAssignable d sTy)
@@ -374,7 +408,7 @@ private def checkEqOperands (enumTypes : List CEnumDef) (op : String)
   | _, _ =>
     match lTy, rTy with
     | .ptr lp _, .ptr rp _ =>
-      if compatible enumTypes (stripTopConst lp) (stripTopConst rp) || isVoid lp || isVoid rp then .ok ()
+      if compatible enumTypes (stripTopConst lp) (stripTopConst rp) || voidMix lp rp then .ok ()
       else .error (.BadOperands op lTy rTy)
     | .ptr _ _, _ =>
       if isNullPtrConst enumTypes r then .ok () else .error (.BadOperands op lTy rTy)
@@ -393,7 +427,7 @@ private def checkTernaryPtrs (enumTypes : List CEnumDef) (tTy fTy : CType) (t f 
   | .ptr tp _, .ptr fp _ =>
     if isNullPtrConst enumTypes f then .ok (stripTopConst tTy)
     else if isNullPtrConst enumTypes t then .ok (stripTopConst fTy)
-    else if isVoid tp || isVoid fp then .ok (.ptr (.void (topConst tp || topConst fp)) false)
+    else if voidMix tp fp then .ok (.ptr (.void (topConst tp || topConst fp)) false)
     else if compatible enumTypes (stripTopConst tp) (stripTopConst fp)
     then .ok (.ptr (if topConst tp then tp else fp) false)
     else .error (.BadOperands "?:" tTy fTy)
@@ -444,7 +478,7 @@ def checkAssignStmt (enumTypes : List CEnumDef) (op : String)
    else match lTy with
      | .ptr p _ =>
        if op == "+=" || op == "-=" then
-         if isVoid p then .error (.IncompleteType p) else resolveIntType enumTypes rTy *> .ok ()
+         if noObject p then .error (.IncompleteType p) else resolveIntType enumTypes rTy *> .ok ()
        else .error (.NotScalar lTy)
      | _ => resolveIntType enumTypes lTy *> resolveIntType enumTypes rTy *> .ok ())
   checkModifiable lTy lhs
@@ -514,20 +548,31 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
     match ty with
     -- C11 6.5.4p2: to void, an operand of any type, its value discarded
     | .void _ => .ok ty
-    | .ptr _ _ =>
+    | .ptr dp _ =>
       -- C11 6.3.2.3p1, p5, p7: an object pointer to any object pointer type,
       -- a null pointer constant to a pointer, or an integer to a pointer; a
-      -- struct or a void expression as the source is BadCast
+      -- struct or a void expression as the source is BadCast.
+      -- 6.3.2.3p8: a pointer to a function converts to a pointer to another
+      -- function type and to nothing else, either direction
       if isNullPtrConst enumTypes e then .ok ty
       else match srcTy with
-        | .ptr _ _ => .ok ty
-        | .scalar _ _ | .enum _ _ => resolveIntType enumTypes srcTy *> .ok ty
+        | .ptr sp _ =>
+          match dp, sp with
+          | .fn _ _, .fn _ _ => .ok ty
+          | .fn _ _, _ | _, .fn _ _ => .error (.BadCast ty)
+          | _, _ => .ok ty
+        | .scalar _ _ | .enum _ _ =>
+          match dp with
+          | .fn _ _ => .error (.BadCast ty)
+          | _       => resolveIntType enumTypes srcTy *> .ok ty
         | _ => .error (.BadCast ty)
-    | .array _ _ | .struct _ _ _ _ => .error (.BadCast ty)
+    | .array _ _ | .struct _ _ _ _ | .fn _ _ => .error (.BadCast ty)
     | .scalar _ _ | .enum _ _ =>
       match srcTy with
       -- C11 6.3.2.3p6: a pointer to any integer type; to _Bool it is
-      -- compared with null instead (6.3.1.2, nothing exposed)
+      -- compared with null instead (6.3.1.2, nothing exposed). 6.3.2.3p8
+      -- leaves a pointer to a function no conversion to an integer
+      | .ptr (.fn _ _) _ => .error (.BadCast ty)
       | .ptr _ _ => resolveIntType enumTypes ty *> .ok ty
       | _ => resolveIntType enumTypes srcTy *> .ok ty
   | .binop op l r =>
@@ -538,10 +583,10 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
     -- to its own top-level const, subtract to a ptrdiff_t, long on x86-64,
     -- or compare to an int
     match op, lTy, rTy with
-    -- C11 6.5.6p2, p3: arithmetic needs a complete pointee; void * compares
-    -- (6.5.8p2: void is an object type) but moves and subtracts not
+    -- C11 6.5.6p2, p3: arithmetic needs a complete object pointee; void *
+    -- compares (6.5.8p2: void is an object type) but moves and subtracts not
     | "-", .ptr p _, _ | "+", .ptr p _, _ | "+", _, .ptr p _ =>
-      if isVoid p then .error (.IncompleteType p) else
+      if noObject p then .error (.IncompleteType p) else
       match op, lTy, rTy with
       | "-", .ptr p _, .ptr q _ =>
         if compatible enumTypes (stripTopConst p) (stripTopConst q)
@@ -552,9 +597,13 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
       | "+", .ptr p _, _ | "-", .ptr p _, _ => resolveIntType enumTypes rTy *> .ok (.ptr p false)
       | _, _, .ptr p _ => resolveIntType enumTypes lTy *> .ok (.ptr p false)
       | _, _, _ => .error (.BadOperands op lTy rTy)
+    -- C11 6.5.8p2: both pointers to object types (void among them), so
+    -- never to a function
     | "<", .ptr p _, .ptr q _ | "<=", .ptr p _, .ptr q _
     | ">", .ptr p _, .ptr q _ | ">=", .ptr p _, .ptr q _ =>
-      if compatible enumTypes (stripTopConst p) (stripTopConst q)
+      if noObject p && !isVoid p then .error (.IncompleteType p)
+      else if noObject q && !isVoid q then .error (.IncompleteType q)
+      else if compatible enumTypes (stripTopConst p) (stripTopConst q)
       then .ok (.scalar ⟨true, .int_⟩ false)
       else .error (.BadOperands op lTy rTy)
     | _, _, _ =>
@@ -589,8 +638,8 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
     typeOf ctx enumConsts enumTypes i >>= fun iTy =>
     resolveIntType enumTypes iTy *>
     match ty with
-    | .ptr (.void c) _      => .error (.IncompleteType (.void c))
-    | .array e _ | .ptr e _ => .ok e
+    | .ptr p _ | .array p _ =>
+      if noObject p then .error (.IncompleteType p) else .ok p
     | _                     => .error (.NotScalar ty)
   | .ternary c t f =>
     typeOf ctx enumConsts enumTypes c >>= fun cTy =>
@@ -616,9 +665,8 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
     typeOf ctx enumConsts enumTypes tgt >>= fun ty =>
     checkModifiable ty tgt *>
     match ty with
-    -- C11 6.5.2.4p2: p++ moves a pointer by one element, a complete one
-    | .ptr (.void c) _ => .error (.IncompleteType (.void c))
-    | .ptr _ _ => .ok (stripTopConst ty)
+    -- C11 6.5.2.4p2: p++ moves a pointer by one element, a complete object
+    | .ptr p _ => if noObject p then .error (.IncompleteType p) else .ok (stripTopConst ty)
     | _        => resolveIntType enumTypes ty >>= fun it => .ok (.scalar it false)
   | .assign op lhs rhs =>
     typeOf ctx enumConsts enumTypes lhs >>= fun lTy =>
@@ -660,10 +708,11 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
     | .ptr pointee _ => .ok pointee
     | _              => .error (.NotPointer ty)
   -- C11 6.5.3.4p1, p2, p5: e is typed, not evaluated, and not decayed, and
-  -- not void; the result is a size_t, unsigned long on x86-64
+  -- a complete object type, so neither void nor a function type; the result
+  -- is a size_t, unsigned long on x86-64
   | .sizeofExpr e =>
     typeOf ctx enumConsts enumTypes e >>= fun ty =>
-    if isVoid ty then .error (.IncompleteType ty) else .ok (.scalar x86_64.size false)
+    if noObject ty then .error (.IncompleteType ty) else .ok (.scalar x86_64.size false)
   -- C11 6.5.2.3p3, p4: the member's type, const if the struct or union is
   | .member e f arrow =>
     typeOf ctx enumConsts enumTypes e >>= fun ty =>

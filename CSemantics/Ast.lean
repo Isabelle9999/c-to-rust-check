@@ -37,6 +37,10 @@ inductive CType where
   -- C11 6.2.5p19: no values; a function's result, a pointer's pointee or a
   -- cast's type, never an object's
   | void   (isConst : Bool)
+  -- C11 6.2.5p20: a function type names its result and its parameters'
+  -- types; it carries no qualifier (6.7.3p9) and is never an object's type.
+  -- no variadic case: the front end rejects an ellipsis parameter
+  | fn     (ret : CType) (params : List CType)
   deriving Repr, BEq
 
 -- struct or union definition: tag, kind, members in declaration order

@@ -57,14 +57,15 @@ private def enumsDefined (enums : List CEnumDef) : CType → Bool
   | .scalar _ _     => true
   | .struct _ s _ _ => s > 0
   | .void _         => true
+  | .fn r ps        => enumsDefined enums r && ps.attach.all (fun ⟨p, _⟩ => enumsDefined enums p)
 
 -- a string literal before it has an object: a name no C identifier has
 private def litMark (bs : List Nat) : String := "\"" ++ ",".intercalate (bs.map toString)
 
 -- CType: string (non-const scalar), {"ptr": CType, "const"?: bool},
 -- {"array": CType, "len": expr}, {"enum": string, "const"?: bool}, or
--- {"struct": string, "const"?: bool}, or {"type": string, "const"?: bool},
--- "void" among the strings;
+-- {"struct": string, "const"?: bool}, or {"fn": CType, "params": [CType]},
+-- or {"type": string, "const"?: bool}, "void" among the strings;
 -- an array's length is an integer constant expression over the program's
 -- enumerators, above 0 (C11 6.7.6.2p1); a struct or union is ss's type of
 -- that tag (size 0 while its definition is still being read)
@@ -113,6 +114,17 @@ private partial def parseCType? (enums : List CEnumDef) (ss : List CType) (j : J
         else return .array elem n.toNat
       | none   => .error "array length is not an integer constant expression"
     | .error _ =>
+    match j.getObjVal? "fn" with
+    | .ok retJ =>
+      -- C11 6.7.3p9: a function type takes no qualifier
+      if (j.getObjVal? "const").toOption.isSome then .error "a function type is const"
+      let ret ← parseCType? enums ss retJ
+      -- 6.7.6.3p15: each parameter at the unqualified version of its type,
+      -- so two spellings of one function type are one CType
+      let ps ← (← j.getObjVal? "params" >>= Json.getArr?).toList.mapM
+        (fun p => stripTopConst <$> parseParamType? enums ss p)
+      return .fn ret ps
+    | .error _ =>
       let tyStr   ← j.getObjValAs? String "type"
       let isConst := match j.getObjValAs? Bool "const" with
         | .ok b    => b
@@ -122,6 +134,17 @@ private partial def parseCType? (enums : List CEnumDef) (ss : List CType) (j : J
       return .scalar it isConst
   | _ => .error "CType: expected string or object"
 
+-- a parameter's own type: an array is the pointer it is adjusted to (C11
+-- 6.7.6.3p7), once its length, if given, passes the array length check; a
+-- const in its brackets is the pointer's own
+private partial def parseParamType? (enums : List CEnumDef) (ss : List CType) (tj : Json) :
+    Except String CType := do
+  match tj.getObjVal? "array" with
+  | .ok ej =>
+    if (tj.getObjVal? "len").toOption.isSome then discard <| parseCType? enums ss tj
+    let c := (tj.getObjValAs? Bool "const").toOption.getD false
+    return .ptr (← parseCType? enums ss ej) c
+  | .error _ => parseCType? enums ss tj
 
 -- deserializers below are intentionally partial: they recurse on Json sub-fields
 -- extracted via getObjVal?, which is not provably decreasing; correctness is
@@ -312,18 +335,10 @@ end
 instance : Lean.FromJson CStmt where fromJson? := fromJsonCStmt? [] []
 instance : Lean.FromJson CCase where fromJson? := fromJsonCCase? [] []
 
--- a parameter declared as an array is a pointer to its element (C11
--- 6.7.6.3p7), once its length, if given, passes the array length check; a
--- const in its brackets is the pointer's own
 private def parseParam? (enums : List CEnumDef) (ss : List CType) (j : Json) : Except String Param := do
   let name ← j.getObjValAs? String "name"
   let tj ← j.getObjVal? "type"
-  match tj.getObjVal? "array" with
-  | .ok ej =>
-    if (tj.getObjVal? "len").toOption.isSome then discard <| parseCType? enums ss tj
-    let c := (tj.getObjValAs? Bool "const").toOption.getD false
-    return { name, ty := .ptr (← parseCType? enums ss ej) c }
-  | .error _ => return { name, ty := ← parseCType? enums ss tj }
+  return { name, ty := ← parseParamType? enums ss tj }
 
 private def parseCFunc? (enums : List CEnumDef) (ss : List CType) (j : Json) : Except String CFunc := do
   let name   ← j.getObjValAs? String "name"
@@ -366,14 +381,17 @@ private def completeType (ss : List CType) : CType → CType
       | _                             => .struct n 0 0 c
   | .ptr p c   => .ptr (completeType ss p) c
   | .array e n => .array (completeType ss e) n
+  | .fn r ps   => .fn (completeType ss r) (ps.attach.map (fun ⟨p, _⟩ => completeType ss p))
   | ty         => ty
 
 -- a member's type is complete unless it is reached through a pointer
--- (C11 6.7.2.1p3); void never is (6.2.5p19)
+-- (C11 6.7.2.1p3); void never is (6.2.5p19), and no object has a function
+-- type (6.2.5p20)
 private def complete : CType → Bool
   | .struct _ s _ _ => s > 0
   | .array e _      => complete e
   | .void _         => false
+  | .fn _ _         => false
   | _               => true
 
 -- structs: [{"name": string, "union"?: true, "fields": [{"name": string,
@@ -566,15 +584,15 @@ private def parseLibs? (j : Json) : Except String (List String) := do
     else .ok ()
   return names
 
--- CProgram: schema_version must be exactly 14; checked before any other
+-- CProgram: schema_version must be exactly 15; checked before any other
 -- field; the enumerators come first, for the array lengths and assertions,
 -- then the structs and unions
 instance : Lean.FromJson CProgram where
   fromJson? j := do
     let sv ← match j.getObjVal? "schema_version" with
-      | .error _ => .error "schema_version: missing, expected 14"
+      | .error _ => .error "schema_version: missing, expected 15"
       | .ok v    => v.getInt?
-    if sv ≠ 14 then .error s!"schema_version: expected 14, got {sv}"
+    if sv ≠ 15 then .error s!"schema_version: expected 15, got {sv}"
     else do
     let file      ← j.getObjValAs? String       "file"
     let enums     ← match j.getObjVal? "enums" with
@@ -656,6 +674,8 @@ private def toJsonCType : CType → Json
   | .struct n _ _ true  => Json.mkObj [("const", .bool true), ("struct", .str n)]
   | .void false      => .str "void"
   | .void true       => Json.mkObj [("const", .bool true), ("type", .str "void")]
+  | .fn r ps         => Json.mkObj [("fn", toJsonCType r),
+      ("params", .arr (ps.attach.map (fun ⟨p, _⟩ => toJsonCType p)).toArray)]
 
 instance : Lean.ToJson CType where toJson := toJsonCType
 
@@ -809,7 +829,7 @@ instance : Lean.ToJson CProgram where
   toJson p :=
     let base := [("file",           .str p.file),
                  ("functions",      .arr (p.functions.map toJsonCFunc).toArray),
-                 ("schema_version", .num 14)]
+                 ("schema_version", .num 15)]
     let withEnums := if p.enums.isEmpty then base
       else base ++ [("enums", .arr (p.enums.map toJsonCEnumDef).toArray)]
     let withEnums := if p.structs.isEmpty then withEnums

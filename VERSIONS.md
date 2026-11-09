@@ -1,10 +1,18 @@
 # VERSIONS
-JSON AST schema: 14
+JSON AST schema: 15
 Semantics version: 14
 
-The Lean importer accepts only schema_version 14.  Documents with a missing or
+The Lean importer accepts only schema_version 15.  Documents with a missing or
 different schema_version are rejected before any other field is read, with an error
 naming the found and expected versions.
+
+Schema v14 → v15: a type may be a function type, `{"fn": <result>,
+"params": [<type>, ...]}`, which names a function's result and its
+parameters' types (C11 6.2.5p20), each parameter at the unqualified
+version of its type (6.7.6.3p15) and an array parameter as the pointer it
+is adjusted to (6.7.6.3p7); it takes no `"const"` of its own (6.7.3p9),
+and only a pointer's pointee, an array's element, a member's type or a
+cast's type may be one, since no object has a function type.
 
 Schema v13 → v14: a top-level `"libs"` array holds the library functions
 the program declared at file scope, in declaration order, each one of C11

@@ -163,7 +163,9 @@ private def ctypeToIntType : CType → Option IntType
 -- resolved first, and an array is never loaded whole, so its chunk is its
 -- element's; a struct moves as bytes (loadVal, storeVal), never as a chunk;
 -- void is never loaded or stored (the type checker rejects it), and sizes
--- as one byte, so its size and alignment are positive
+-- as one byte, so its size and alignment are positive; a function type is
+-- never loaded or stored either, and its one byte is what gives a
+-- function's block a byte
 def chunkOfType : CType → Chunk
   | .scalar it _     => .int it
   | .ptr _ _         => .ptr
@@ -171,6 +173,7 @@ def chunkOfType : CType → Chunk
   | .array e _       => chunkOfType e
   | .struct _ _ _ _  => .int ⟨false, .char_⟩
   | .void _          => .int ⟨false, .char_⟩
+  | .fn _ _          => .int ⟨false, .char_⟩
 
 -- size and alignment in bytes (ABI 3.1.2): a scalar's alignment is its
 -- size, an array has its element's alignment and len times its size, and a

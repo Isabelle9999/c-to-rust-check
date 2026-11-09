@@ -26,9 +26,13 @@ private def renderDecl : CType → String → String
   | .struct n _ _ c, d => (if c then "const " else "") ++ "__s_" ++ n ++ (if d.isEmpty then "" else " " ++ d)
   | .void c, d      => (if c then "const " else "") ++ "void" ++ (if d.isEmpty then "" else " " ++ d)
   | .array e len, d => renderDecl e (d ++ "[" ++ toString len ++ "]")
+  -- a function type's parameters follow the declarator (6.7.6.3)
+  | .fn ret ps, d   =>
+      renderDecl ret (d ++ "(" ++
+        String.intercalate ", " (ps.attach.map (fun ⟨p, _⟩ => renderDecl p "")) ++ ")")
   | .ptr p c, d     =>
       let d := "*" ++ (if c then " const" ++ (if d.isEmpty then "" else " " ++ d) else d)
-      renderDecl p (match p with | .array _ _ => "(" ++ d ++ ")" | _ => d)
+      renderDecl p (match p with | .array _ _ | .fn _ _ => "(" ++ d ++ ")" | _ => d)
 
 private def renderType (ty : CType) : String := renderDecl ty ""
 

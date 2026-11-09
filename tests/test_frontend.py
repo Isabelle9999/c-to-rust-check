@@ -34,7 +34,6 @@ _REJECTIONS = [
     ("float", "RejectFloat"),
     ("flexible", "RejectUnsupported(flexible array member)"),
     ("struct", "RejectUnsupported(struct or union defined in a block)"),
-    ("pointer", "RejectPointer"),
     ("vla", "RejectVLA"),
     ("bitfield", "RejectBitfield"),
     ("continue", "RejectContinue"),
@@ -106,14 +105,14 @@ def test_reject(name: str, error: str) -> None:
 
 
 def test_golden_schema_version() -> None:
-    """Every golden JSON must carry schema_version: 14."""
+    """Every golden JSON must carry schema_version: 15."""
     for name in _PROGRAMS:
         golden = os.path.join(_GOLDENS, f"{name}.json")
         with open(golden) as f:
             data = json.load(f)
         assert (
-            data.get("schema_version") == 14
-        ), f"{name}.json missing schema_version: 14"
+            data.get("schema_version") == 15
+        ), f"{name}.json missing schema_version: 15"
 
 
 def test_reject_goto_full_message() -> None:
@@ -228,6 +227,7 @@ _TYPE_FIXTURES = [
     "enum",
     "void_params",
     "pointer_types",
+    "fn_pointers",
 ]
 
 
@@ -765,7 +765,7 @@ def test_heap_decls(tmp_path: Any) -> None:
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
     assert data["libs"] == ["malloc", "calloc", "realloc", "free"]
-    assert data["schema_version"] == 14
+    assert data["schema_version"] == 15
     calls = [
         e
         for e in _collect_exprs(data["functions"][0])
@@ -801,6 +801,85 @@ def test_heap_decl_rejects(tmp_path: Any) -> None:
     for i, (src, error) in enumerate(_HEAP_REJECTS):
         path = tmp_path / f"t{i}.c"
         path.write_text(src + "\nint f(void){ return 0; }\n")
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+        )
+        assert result.returncode == 2, src
+        assert result.stderr.strip().endswith(
+            f"RejectUnsupported({error})"
+        ), f"{src}: {result.stderr.strip()}"
+
+
+_FN_SRC = (
+    "typedef int (*binop_t)(int, int);\n"
+    "struct ops { int (*unary)(int); binop_t binary; };\n"
+    "int apply(int (*p)(int, int)) { return p == 0; }\n"
+    "int (*pick(int (*p)(int, int)))(int, int) { return p; }\n"
+    "int f(void) { int (*fp)(int) = 0; int (*const cfp)(int) = fp;\n"
+    "  int (*tab[2])(int) = {0, 0}; binop_t t = 0;\n"
+    "  int (*q)(int) = (int (*)(int))fp;\n"
+    "  return (fp == 0) + (cfp == 0) + (tab[0] == 0) + (t == 0) + (q == 0); }\n"
+)
+
+_FN1: dict[str, object] = {"fn": "int", "params": ["int"]}
+_FN2: dict[str, object] = {"fn": "int", "params": ["int", "int"]}
+
+
+def test_fn_pointer_types(tmp_path: Any) -> None:
+    """A function type is {"fn": result, "params": [...]}, reached through a
+    pointer in a local, a parameter, a member, an array, a typedef, a cast,
+    and a function's own result."""
+    path = tmp_path / "t.c"
+    path.write_text(_FN_SRC)
+    result = subprocess.run(
+        ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)
+    assert data["schema_version"] == 15
+    funcs = {fn["name"]: fn for fn in data["functions"]}
+    assert funcs["apply"]["params"][0]["type"] == {"ptr": _FN2}
+    assert funcs["pick"]["ret"] == {"ptr": _FN2}
+    members = {m["name"]: m["type"] for m in data["structs"][0]["fields"]}
+    assert members["unary"] == {"ptr": _FN1}
+    assert members["binary"] == {"ptr": _FN2, "typedef": "binop_t"}
+    decls = {s["name"]: s["type"] for s in funcs["f"]["body"] if s["kind"] == "decl"}
+    assert decls["fp"] == {"ptr": _FN1}
+    assert decls["cfp"] == {"const": True, "ptr": _FN1}
+    assert decls["t"] == {"ptr": _FN2, "typedef": "binop_t"}
+    assert decls["tab"]["array"] == {"ptr": _FN1}
+    casts = [
+        e
+        for e in _collect_exprs(funcs["f"])
+        if isinstance(e, dict) and e.get("kind") == "cast"
+    ]
+    assert [c["type"] for c in casts] == [{"ptr": _FN1}]
+
+
+_FN_REJECTS = [
+    # 6.7.6.3: an ellipsis parameter has no type to read
+    ("int f(int (*p)(int, ...)) { return p == 0; }", "variadic function type"),
+    # 6.7.3p9: a function type takes no qualifier, so a typedef naming one
+    # has no type of its own to qualify
+    (
+        "typedef int F(int);\nconst F g;\nint f(void){ return 0; }",
+        "typedef to non-scalar: F",
+    ),
+    # 6.2.5p20: no object has a function type
+    ("int f(void){ int (fo)(int); return fo == 0; }", "FuncDecl"),
+    # 6.3.2.3p8 converts to a pointer to a function, never to one
+    (
+        "int f(void){ int (*p)(int) = 0; return (int (int))p == 0; }",
+        "Cast to non-scalar",
+    ),
+]
+
+
+def test_fn_pointer_rejects(tmp_path: Any) -> None:
+    """A function type C does not allow, or one no object may have."""
+    for i, (src, error) in enumerate(_FN_REJECTS):
+        path = tmp_path / f"t{i}.c"
+        path.write_text(src + "\n")
         result = subprocess.run(
             ["python3", _FRONTEND, str(path)], capture_output=True, text=True
         )

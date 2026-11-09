@@ -678,7 +678,7 @@ class Exporter:
         result: dict = {
             "file": os.path.basename(path),
             "functions": funcs,
-            "schema_version": 14,
+            "schema_version": 15,
         }
         if self._libs:
             result["libs"] = self._libs
@@ -821,12 +821,36 @@ class Exporter:
         ty_json = self._ident_type_json(node.type, coord, typedef_name=None)
         return self._type_with_const(ty_json, is_const)
 
+    def _fn_type(self, node: c_ast.FuncDecl, coord: object) -> dict[str, object]:
+        """Return {"fn": result, "params": [type, ...]} for a FuncDecl.
+
+        A function type names its result and its parameters' types (C11
+        6.2.5p20) and takes no qualifier (6.7.3p9); a prototype need name no
+        parameter (6.7.6.3p1), and (void) and () are no parameters.
+        """
+        if self._quals_extract(getattr(node, "quals", None), coord):
+            self._reject(coord, "RejectUnsupported(qualified function type)")
+        ret_decl = node.type
+        ret = (
+            self._ptr_type(ret_decl)
+            if isinstance(ret_decl, c_ast.PtrDecl)
+            else self._scalar_type(ret_decl)
+        )
+        given = node.args.params if node.args else []
+        params: list[object] = []
+        for p in [] if self._void_params(given) else given:
+            if isinstance(p, c_ast.EllipsisParam):
+                self._reject(coord, "RejectUnsupported(variadic function type)")
+                raise Reject("unreachable")
+            params.append(self._param_type(p.type))
+        return {"fn": ret, "params": params}
+
     def _ptr_type(self, node: c_ast.PtrDecl) -> object:
         """Return {"ptr": pointee, "const": true?} for a PtrDecl.
 
         The pointee is an integer type, an enum, a typedef'd integer type,
-        another pointer (recurses), or an array; a pointer to a function
-        (FuncDecl under this PtrDecl) still gives RejectPointer.
+        another pointer (recurses), an array, or a function (FuncDecl under
+        this PtrDecl, C11 6.7.6.1).
         """
         coord = getattr(node, "coord", None)
         is_const = self._quals_extract(node.quals, coord)
@@ -840,6 +864,8 @@ class Exporter:
             pointee = self._type_with_const(ty_json, inner_const)
         elif isinstance(inner, c_ast.ArrayDecl):
             pointee = self._local_type(inner)
+        elif isinstance(inner, c_ast.FuncDecl):
+            pointee = self._fn_type(inner, coord)
         else:
             self._reject(coord, "RejectPointer")
             raise Reject("unreachable")
@@ -910,23 +936,27 @@ class Exporter:
 
     # ── params ────────────────────────────────────────────────────────────────
 
+    def _void_params(self, params: list[Any]) -> bool:
+        """C11 6.7.6.3p10: (void) means no parameters."""
+        if len(params) != 1:
+            return False
+        p = params[0]
+        return (
+            not isinstance(p, c_ast.EllipsisParam)
+            and p.name is None
+            and isinstance(p.type, c_ast.TypeDecl)
+            and isinstance(p.type.type, c_ast.IdentifierType)
+            and p.type.type.names == ["void"]
+        )
+
     def _params(self, param_list: Any) -> list:  # type: ignore[type-arg]
         # () is unspecified in standard C; in a single-translation-unit setting
         # there are no external callers to satisfy, so treat it as no parameters.
         if param_list is None:
             return []
         params = param_list.params
-        # C11 6.7.6.3p10: (void) means no parameters.
-        if len(params) == 1:
-            p = params[0]
-            if (
-                not isinstance(p, c_ast.EllipsisParam)
-                and p.name is None
-                and isinstance(p.type, c_ast.TypeDecl)
-                and isinstance(p.type.type, c_ast.IdentifierType)
-                and p.type.type.names == ["void"]
-            ):
-                return []
+        if self._void_params(params):
+            return []
         result = []
         for p in params:
             if isinstance(p, c_ast.EllipsisParam):
