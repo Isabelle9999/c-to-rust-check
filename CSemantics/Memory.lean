@@ -233,11 +233,21 @@ def setEffTy (m : Mem) (b : BlockId) (off : Nat) (ty : CType) : Mem :=
   { m with effTys := m.effTys.insert b ((off, ty) :: m.effTys.getD b []) }
 
 -- an allocation (C11 7.22.3): a block aligned to 16, glibc's alignment on
--- x86-64, recorded in heaps with the location of the call that made it
+-- x86-64, recorded in heaps with the location of the call that made it and
+-- its bytes added to the live total
 def heapAlloc (m : Mem) (size : Nat) (loc : Option Loc) : Option (Mem × BlockId) :=
   match alloc m size 16 with
   | none         => none
-  | some (m', b) => some ({ m' with heaps := m'.heaps.insert b loc }, b)
+  | some (m', b) =>
+      some ({ m' with heaps := m'.heaps.insert b loc, heapLive := m'.heapLive + size }, b)
+
+-- an allocated block given back (C11 7.22.3.3): freed like any other, and
+-- its bytes leave the live total; a block that is not live is unchanged, as
+-- free gives none for it
+def heapFree (m : Mem) (b : BlockId) : Mem :=
+  match free m b with
+  | none    => m
+  | some m' => { m' with heapLive := m'.heapLive - (m.blocks[b]?.map (·.size)).getD 0 }
 
 -- blocks whose pointers' bytes are read at an integer type are exposed (TS
 -- 6010), each once; a freed one may come back, by its dangling pointers'
@@ -565,7 +575,8 @@ theorem setEffTy_wf (m : Mem) (b : BlockId) (off : Nat) (ty : CType) (hwf : m.wf
 /-- info: 'setEffTy_wf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms setEffTy_wf
 
--- the map insert is the only change alloc does not already make
+-- the map insert and the running total are the only changes alloc does not
+-- already make, and wf mentions neither
 theorem heapAlloc_wf (m : Mem) (size : Nat) (loc : Option Loc) (hwf : m.wf)
     (m' : Mem) (b : BlockId) (halloc : heapAlloc m size loc = some (m', b)) :
     m'.wf := by
@@ -1125,6 +1136,14 @@ private def exLongVal : Scalar := .int ⟨true, .long_⟩ 0x1234
     (match free m1 b with
       | none    => false
       | some m2 => m2.heaps.contains b && (free m2 b).isNone)
+
+-- sanity: the live total takes an allocation's bytes and gives them back on
+-- the free, and a block that is not live leaves it alone
+#guard match heapAlloc Mem.empty 12 none with
+  | none => false
+  | some (m1, b) =>
+    m1.heapLive == 12 && (heapFree m1 b).heapLive == 0 &&
+      (heapFree (heapFree m1 b) b).heapLive == 0
 
 -- sanity: _Bool byte 2 is not a valid _Bool representation (C11 6.2.6.1p5)
 #guard match decode (.int ⟨false, .bool_⟩) [.byte (2 : Fin 256)] with

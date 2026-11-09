@@ -214,11 +214,24 @@ private def subTypesAt (layouts : Std.HashMap String (List (CType × Nat)))
   | _ => []
 termination_by (fuel, sizeOf ty)
 
--- a block's effective types at off (C11 6.5p6): what each recorded type
--- covers there
+-- a block's effective types at off (C11 6.5p6): what the newest recorded
+-- type covering off covers there, since a store to storage with no declared
+-- type replaces the type of the bytes it writes instead of adding to it
+-- (setEffTy conses, so the newest comes first); a declared object has one
+-- entry, so nothing changes for it
 def effTypesAt (mem : Mem) (b : BlockId) (off : Nat) : List CType :=
-  (mem.effTys.getD b []).flatMap fun (o, t) =>
-    if o ≤ off then subTypesAt mem.layouts mem.layouts.size (off - o) t else []
+  ((mem.effTys.getD b []).findSome? fun (o, t) =>
+    if o ≤ off then
+      let ts := subTypesAt mem.layouts mem.layouts.size (off - o) t
+      if ts.isEmpty then none else some ts
+    else none).getD []
+
+-- allocated storage no store has typed at off (C11 6.5p6's last sentence):
+-- no recorded type covers the byte, so the access's own lvalue type is its
+-- effective type and 6.5p7 refuses nothing there
+def untypedAt (mem : Mem) (b : BlockId) (off : Nat) : Bool :=
+  mem.heaps.contains b &&
+    !(mem.effTys.getD b []).any (fun (o, t) => o ≤ off && off < o + typeSize t)
 
 -- a scalar's rank for aliasing; an enum is its compatible integer type
 -- (6.7.2.2p4), which the elaborator resolves to before a run
@@ -256,15 +269,16 @@ termination_by (fuel, sizeOf ty)
 
 -- C11 6.5p7: the lvalue types an access to b at off may use — any while the
 -- block has no effective type, any character type whatever the object holds,
--- a type an effective type at off allows, or an aggregate or union with such
--- a member
+-- any over a byte of allocated storage no store has typed, a type an
+-- effective type at off allows, or an aggregate or union with such a member
 def aliasOk (mem : Mem) (lv : CType) (b : BlockId) (off : Nat) : Bool :=
   if (mem.effTys.getD b []).isEmpty then true
   else match lv with
     | .scalar ⟨_, .char_⟩ _ | .scalar ⟨_, .plainChar_⟩ _ => true
     | _ =>
       let ets := effTypesAt mem b off
-      ets.any (aliasBase lv) || aliasMember mem.layouts ets mem.layouts.size lv
+      untypedAt mem b off ||
+        ets.any (aliasBase lv) || aliasMember mem.layouts ets mem.layouts.size lv
 
 def memTrap : MemError → Trap
   | .null        => .nullDeref

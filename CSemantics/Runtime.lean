@@ -458,6 +458,9 @@ structure Mem where
   -- of the call that made it; a freed one stays, which tells a second free
   -- from a free of a declared object
   heaps   : Std.HashMap BlockId (Option Loc) := ∅
+  -- the bytes the live allocated blocks hold, kept up to date by heapAlloc
+  -- and heapFree, since heaps itself keeps the freed ones
+  heapLive : Nat := 0
   -- each struct or union tag's members with their offsets, for the
   -- subobject types an effective type covers
   layouts : Std.HashMap String (List (CType × Nat)) := ∅

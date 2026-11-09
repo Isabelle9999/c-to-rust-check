@@ -145,18 +145,13 @@ def allocObjs (m : Mem) (os : Std.HashMap String (CType × BlockId)) :
 def freeAll (m : Mem) (ids : List BlockId) : Mem :=
   ids.foldl (fun m b => (free m b).getD m) m
 
--- the bytes the blocks an allocation returned still hold
-def heapBytes (m : Mem) : Nat :=
-  m.heaps.fold (fun n b _ =>
-    n + match m.blocks[b]? with
-        | some blk => if blk.live then blk.size else 0
-        | none     => 0) 0
-
 -- a block of n bytes, or none for a request this allocator cannot meet: one
--- over the object limit on its own or together with the live heap, or one it
--- has no addresses left for (C11 7.22.3 lets any allocation fail)
+-- over the object limit on its own or together with the live heap
+-- (Mem.heapLive, which heapAlloc and heapFree keep, so a run's allocations
+-- cost no more than their own), or one it has no addresses left for (C11
+-- 7.22.3 lets any allocation fail)
 def heapNew (m : Mem) (loc : Option Loc) (n : Nat) : Mem × Option BlockId :=
-  if n > maxObj || heapBytes m + n > maxObj then (m, none)
+  if n > maxObj || m.heapLive + n > maxObj then (m, none)
   else match heapAlloc m n loc with
     | none         => (m, none)
     | some (m', b) => (m', some b)
@@ -210,7 +205,7 @@ def heapCall (mem : Mem) (env : Env) (loc : Option Loc) (h : HeapFn) (args : Lis
         return (m, some (heapPtr m b?))
       let b ← heapBlock mem q
       if n == 0 then
-        return ((free mem b).getD mem, some (heapPtr mem none))
+        return (heapFree mem b, some (heapPtr mem none))
       let some blk := mem.blocks[b]? | throw .invalidFree
       let copy := min blk.size n
       let cells := getBytes blk.bytes 0 copy
@@ -222,13 +217,13 @@ def heapCall (mem : Mem) (env : Env) (loc : Option Loc) (h : HeapFn) (args : Lis
           let m ← if copy == 0 then pure m
                   else (storeBytes m (objPtr m b2) cells).mapError memTrap
           let m := { m with effTys := m.effTys.insert b2 ets }
-          return ((free m b).getD m, some (heapPtr m (some b2)))
+          return (heapFree m b, some (heapPtr m (some b2)))
   | .free_, [pv] =>
       let .ptr _ q := pv | throw (.notCore "heap-arg")
       -- free(0) does nothing (7.22.3.3p2)
       if q.addr == 0 then return (mem, none)
       let b ← heapBlock mem q
-      return ((free mem b).getD mem, none)
+      return (heapFree mem b, none)
   -- an arity validate rejects (ArityMismatch)
   | _, _ => throw (.notCore "heap-args")
 

@@ -23,8 +23,9 @@ old one, `realloc(p, 0)` freeing and giving null.  `free` of a null pointer
 does nothing, of anything that is not the base of a live allocated block
 traps `invalidFree`, and of a freed block `doubleFree`.  Allocated storage
 has no effective type until a store through a non-character lvalue gives it
-one for the bytes written (6.5p6), and a read of bytes with none is allowed
-at any type.  Detection mode reports the blocks a run leaves allocated, as
+one for the bytes written (6.5p6), a later store replaces the type of the
+bytes it writes, and a read of a byte no store has typed is allowed at any
+type, whatever else in the block is typed.  Detection mode reports the blocks a run leaves allocated, as
 a note and not a trap.
 
 Semantics version 12 → 13: every declared object has an effective type

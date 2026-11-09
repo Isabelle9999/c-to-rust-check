@@ -1361,7 +1361,11 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
   struct's members that cover the offset, every member of a union at 0, and
   an array's element at the offset reduced modulo the element's size,
   recursively.  A struct's padding has none, so an `int` lvalue over the
-  four padding bytes of a `struct { char c; long l; }` is refused.
+  four padding bytes of a `struct { char c; long l; }` is refused.  A
+  declared object has one recorded type; where there are several, as in
+  storage with none declared (§5.15), the newest that covers the offset is
+  the byte's, since a store to such storage replaces the type of the bytes
+  it writes.
 - **The lvalue types allowed.**  6.5p7's own list, not 6.2.7 compatibility
   (`compatible`, §5): a type compatible with an effective type at that
   offset, qualified or not, so a `const` cast away changes nothing; its
@@ -1483,7 +1487,9 @@ kind of object §5.2's rules reach through a pointer only.
 - **The null results.**  A request this allocator cannot meet is a null
   pointer, which C lets any allocation be (7.22.3): one over the 16 MiB
   object limit (`maxObj`, the limit a declared object has too), one that
-  would take the live blocks' total over it (`heapNew`, over `heapBytes`),
+  would take the live blocks' total over it (`heapNew`, over the running
+  total `Mem.heapLive`, which `heapAlloc` and `heapFree` keep, so a run's
+  allocations cost no more than their own),
   a `calloc` whose product leaves `unsigned long` (7.22.3.2), and one the
   allocator has no addresses left for.  A program checks the result; this
   is never a resource outcome, unlike a static or an array argument over
@@ -1501,13 +1507,20 @@ kind of object §5.2's rules reach through a pointer only.
   `recordEffTy`), so in detection mode a later read of those bytes through
   another type is one 6.5p7 refuses.  A store to allocated storage is never
   refused itself, since it is what sets the type (`storeEffTyOk`); a
-  declared object's stores are checked as before.  Allocated bytes no store
-  has typed are read at any type, as 6.5p6 says, as long as nothing else in
-  the block is typed yet.  So a block filled through `int *` and read back
-  through `short *` is reported, and one nothing has stored into is read at
-  anything.  A copy into a block through a character type gives it no type
-  at all, where 6.5p6 gives it the source's: a gap in the detection, in the
-  deviation table (§5).
+  declared object's stores are checked as before.  A second store replaces
+  the type of the bytes it writes, as 6.5p6's second sentence has it, and
+  only of those: the types are recorded per offset and the newest covering
+  one is the byte's (`effTypesAt`), so after `*p = i; *(short *)p = 1` a
+  read through `int *` is refused and a read of a byte the `short` store
+  did not reach keeps the `int` it had.  A byte no store has typed is read
+  at any type, as 6.5p6's last sentence says, whatever else in the block is
+  typed (`untypedAt`); a byte inside a type a store wrote is typed, so the
+  upper half of a stored `int` is not read through `short *`.  So a block
+  filled through `int *` and read back through `short *` is reported, while
+  a `calloc`'d array one element of which is typed is read and written at
+  every other element.  A copy into a block through a character type gives
+  it no type at all, where 6.5p6 gives it the source's: a gap in the
+  detection, in the deviation table (§5).
 - **`free`.**  `free(0)` does nothing (7.22.3.3p2).  A pointer to the base
   of a live block an allocation returned frees it, and the block stays
   recorded, which is what tells a second free from a free of something no
@@ -1551,7 +1564,11 @@ compiled by gcc; the one case that keeps its block, its leak reported with
 the location of its `malloc` and its size in detection mode and not without
 it, and a case that frees what it allocated leaving none.  `runHeapOps`,
 what each call gives and every trap of allocated storage in both modes, the
-null over the object limit and the 16-aligned address included;
+null over the object limit, the null a second live request over it gives
+with the third fitting again once the first is freed, the 16-aligned
+address, a `calloc`'d block read at the elements no store has typed, and
+the four punned reads — through `*p`, through `p[i]`, after a second store
+retypes the bytes, and of a byte inside a stored `int` — included;
 `runHeapDecls`, the four declared and each call shape elaborated and
 rendered, then the programs C or 7.1.3 rejects; `oracleCases`, the accepted
 and rejected declarations against gcc and clang;

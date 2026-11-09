@@ -3208,7 +3208,18 @@ private def runHeapOps : IO Unit := do
         "int f(int k) { free(0); return k; }", 5),
       ("a block's address is 16-aligned",
         "int f(int k) { char *p = malloc(3); unsigned long a = (unsigned long)p;" ++
-        " int r = (a % 16 == 0) + k; free(p); return r; }", 6)] do
+        " int r = (a % 16 == 0) + k; free(p); return r; }", 6),
+      -- 6.5p6's last sentence: a byte no store has typed is read at any
+      -- type, whatever else in the block is typed, so both modes agree
+      ("bytes no store has typed are read beside typed ones",
+        "int f(int k) { int *h = calloc(4, sizeof(int)); h[0] = k; h[2] = k + 1;" ++
+        " int r = h[0] + h[1] + h[2] + h[3]; free(h); return r; }", 11),
+      -- the live blocks' bytes, which heapNew's limit is over, go back down
+      -- on a free: the second request is null and the third fits again
+      ("freed bytes come back to the allocation limit",
+        "int f(int k) { char *a = malloc(10485760); char *b = malloc(10485760);" ++
+        " int r = (a != 0) + (b == 0); free(a); char *c = malloc(10485760);" ++
+        " r += (c != 0) + k; free(c); return r; }", 8)] do
     for d in [false, true] do
       match ← runSrc (heapDecls ++ src) [.scalar (vi32 5)] d with
       | .done (some (.int _ r)) =>
@@ -3237,16 +3248,32 @@ private def runHeapOps : IO Unit := do
           throw (IO.userError s!"heap ops: {name} detect={d}: expected {repr t}, got {repr t'}")
       | r => throw (IO.userError s!"heap ops: {name} detect={d}: expected {repr t}, got {repr r}")
   -- a store gives allocated bytes an effective type (6.5p6), so a read of
-  -- them through short * is one 6.5p7 refuses; defined mode reads the bytes
-  let punned := "int f(int k) { int *p = malloc(sizeof(int)); *p = k; short *q = (short *)p;" ++
-    " int r = *q; free(p); return r; }"
-  match ← runSrc (heapDecls ++ punned) [.scalar (vi32 5)] with
-  | .done (some (.int _ 5)) => pure ()
-  | r => throw (IO.userError s!"heap ops: a punned allocated object: expected 5, got {repr r}")
-  match ← runSrc (heapDecls ++ punned) [.scalar (vi32 5)] true with
-  | .trapped .aliasViolation _ => pure ()
-  | r =>
-    throw (IO.userError s!"heap ops: a punned allocated object in detection mode: expected Trap.aliasViolation, got {repr r}")
+  -- them through another type is one 6.5p7 refuses; defined mode reads the
+  -- bytes. the three stores that type a block: *p, p[i], and a store that
+  -- types bytes a store already typed, whose type replaces the first
+  for (name, src, v) in [
+      ("a punned allocated object",
+        "int f(int k) { int *p = malloc(sizeof(int)); *p = k; short *q = (short *)p;" ++
+        " int r = *q; free(p); return r; }", (5 : Int)),
+      ("a punned allocated object typed through an index",
+        "int f(int k) { int *p = malloc(sizeof(int)); p[0] = k; short *q = (short *)p;" ++
+        " int r = *q; free(p); return r; }", 5),
+      ("bytes typed again by a second store",
+        "int f(int k) { int *p = malloc(sizeof(int)); *p = k; short *q = (short *)p; *q = 1;" ++
+        " int r = *p; free(p); return r; }", 1),
+      -- a byte inside a typed scalar is typed, so it is not one 6.5p6's
+      -- last sentence reads at any type
+      ("a byte inside a stored int",
+        "int f(int k) { int *p = malloc(sizeof(int)); *p = k; char *c = (char *)p;" ++
+        " short *q = (short *)(c + 2); int r = *q; free(p); return r; }", 0)] do
+    match ← runSrc (heapDecls ++ src) [.scalar (vi32 5)] with
+    | .done (some (.int _ r)) =>
+      if r != v then throw (IO.userError s!"heap ops: {name}: expected {v}, got {r}")
+    | r => throw (IO.userError s!"heap ops: {name}: expected {v}, got {repr r}")
+    match ← runSrc (heapDecls ++ src) [.scalar (vi32 5)] true with
+    | .trapped .aliasViolation _ => pure ()
+    | r =>
+      throw (IO.userError s!"heap ops: {name} in detection mode: expected Trap.aliasViolation, got {repr r}")
   IO.println "heap: malloc, calloc, realloc and free as C gives them; a use after free, a double free, an invalid free, a heap overflow and a punned allocated object trap"
 
 -- heap (tests/locations/heap.c): one case per behavior of C11 7.22.3.
