@@ -375,6 +375,10 @@ PROGRAMS = [
         ],
     ),
     (
+        "heap_hist",
+        [{"kind": "scalar", "lo": -1000, "hi": 1000}],
+    ),
+    (
         "heap_list",
         [{"kind": "scalar", "lo": -1000, "hi": 1000}],
     ),

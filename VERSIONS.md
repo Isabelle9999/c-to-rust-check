@@ -24,9 +24,10 @@ does nothing, of anything that is not the base of a live allocated block
 traps `invalidFree`, and of a freed block `doubleFree`.  Allocated storage
 has no effective type until a store through a non-character lvalue gives it
 one for the bytes written (6.5p6), a later store replaces the type of the
-bytes it writes, and a read of a byte no store has typed is allowed at any
-type, whatever else in the block is typed.  Detection mode reports the blocks a run leaves allocated, as
-a note and not a trap.
+bytes it writes, the type they held under an older entry among them, and a
+read is allowed at any type over bytes no store has typed, all of the ones
+it covers, whatever else in the block is typed.  Detection mode reports the
+blocks a run leaves allocated, as a note and not a trap.
 
 Semantics version 12 → 13: every declared object has an effective type
 (C11 6.5p6), its declared type, recorded at offset 0 of its block, and an

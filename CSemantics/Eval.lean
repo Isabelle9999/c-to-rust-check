@@ -269,15 +269,16 @@ termination_by (fuel, sizeOf ty)
 
 -- C11 6.5p7: the lvalue types an access to b at off may use — any while the
 -- block has no effective type, any character type whatever the object holds,
--- any over a byte of allocated storage no store has typed, a type an
--- effective type at off allows, or an aggregate or union with such a member
+-- any over allocated storage no store has typed anywhere the access reaches,
+-- a type an effective type at off allows, or an aggregate or union with such
+-- a member
 def aliasOk (mem : Mem) (lv : CType) (b : BlockId) (off : Nat) : Bool :=
   if (mem.effTys.getD b []).isEmpty then true
   else match lv with
     | .scalar ⟨_, .char_⟩ _ | .scalar ⟨_, .plainChar_⟩ _ => true
     | _ =>
       let ets := effTypesAt mem b off
-      untypedAt mem b off ||
+      (List.range (typeSize lv)).all (fun d => untypedAt mem b (off + d)) ||
         ets.any (aliasBase lv) || aliasMember mem.layouts ets mem.layouts.size lv
 
 def memTrap : MemError → Trap

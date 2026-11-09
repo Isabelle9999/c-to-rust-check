@@ -1512,13 +1512,18 @@ kind of object §5.2's rules reach through a pointer only.
   only of those: the types are recorded per offset and the newest covering
   one is the byte's (`effTypesAt`), so after `*p = i; *(short *)p = 1` a
   read through `int *` is refused and a read of a byte the `short` store
-  did not reach keeps the `int` it had.  A byte no store has typed is read
-  at any type, as 6.5p6's last sentence says, whatever else in the block is
-  typed (`untypedAt`); a byte inside a type a store wrote is typed, so the
-  upper half of a stored `int` is not read through `short *`.  So a block
-  filled through `int *` and read back through `short *` is reported, while
-  a `calloc`'d array one element of which is typed is read and written at
-  every other element.  A copy into a block through a character type gives
+  did not reach keeps the `int` it had.  A store whose type those bytes
+  held under an older entry records it again, since only the newest is
+  theirs (`recordEffTy`), so `*p = i; *(short *)p = 1; *p = j` leaves them
+  `int` and the read that follows is allowed.  Bytes no store has typed are
+  read at any type, as 6.5p6's last sentence says, whatever else in the
+  block is typed (`untypedAt`) — over every byte the access covers, so a
+  read that starts on untyped bytes and runs into typed ones is refused
+  like the other way round; a byte inside a type a store wrote is typed, so
+  the upper half of a stored `int` is not read through `short *`.  So a
+  block filled through `int *` and read back through `short *` is reported,
+  while a `calloc`'d array one element of which is typed is read and
+  written at every other element.  A copy into a block through a character type gives
   it no type at all, where 6.5p6 gives it the source's: a gap in the
   detection, in the deviation table (§5).
 - **`free`.**  `free(0)` does nothing (7.22.3.3p2).  A pointer to the base
@@ -1566,17 +1571,21 @@ it, and a case that frees what it allocated leaving none.  `runHeapOps`,
 what each call gives and every trap of allocated storage in both modes, the
 null over the object limit, the null a second live request over it gives
 with the third fitting again once the first is freed, the 16-aligned
-address, a `calloc`'d block read at the elements no store has typed, and
-the four punned reads — through `*p`, through `p[i]`, after a second store
-retypes the bytes, and of a byte inside a stored `int` — included;
+address, a `calloc`'d block read at the elements no store has typed, the
+bytes a later store types back read at the type they had again, and the
+five punned reads — through `*p`, through `p[i]`, after a second store
+retypes the bytes, of a byte inside a stored `int`, and from untyped bytes
+into typed ones — included;
 `runHeapDecls`, the four declared and each call shape elaborated and
 rendered, then the programs C or 7.1.3 rejects; `oracleCases`, the accepted
 and rejected declarations against gcc and clang;
 `tests/test_frontend.py::test_heap_decls` and `::test_heap_decl_rejects`;
 `tests/crun_test.sh`, the leak line and the `leaks` array under `--report`,
 no leak line without `--detect`, and a second free's trap.  Corpus:
-`heap_buffer`, a growable array whose capacity `realloc` doubles, and
-`heap_list`, a sorted linked list freed in order, both leak-free under the
+`heap_buffer`, a growable array whose capacity `realloc` doubles,
+`heap_hist`, counters in one `calloc`'d block with half the elements left
+untyped and the first element's bytes typed back by a second store, and
+`heap_list`, a sorted linked list freed in order, all leak-free under the
 sanitizer build; `heap_faults`, one path per fault, whose flagged inputs
 `runDetectOracle` checks trap with a trap the sanitizer's label allows
 (`bench/baseline/heap_faults.ub.txt`: `heap-use-after-free`,

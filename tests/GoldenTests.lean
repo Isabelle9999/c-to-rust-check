@@ -3214,6 +3214,12 @@ private def runHeapOps : IO Unit := do
       ("bytes no store has typed are read beside typed ones",
         "int f(int k) { int *h = calloc(4, sizeof(int)); h[0] = k; h[2] = k + 1;" ++
         " int r = h[0] + h[1] + h[2] + h[3]; free(h); return r; }", 11),
+      -- 6.5p6's second sentence: a store that writes the bytes again gives
+      -- them its own type, the type they had before among them, so the read
+      -- that follows is one 6.5p7 allows and both modes give the value
+      ("bytes typed back by a later store",
+        "int f(int k) { int *p = malloc(sizeof(int)); *p = k; short *q = (short *)p; *q = 1;" ++
+        " *p = k + 1; int r = *p; free(p); return r; }", 6),
       -- the live blocks' bytes, which heapNew's limit is over, go back down
       -- on a free: the second request is null and the third fits again
       ("freed bytes come back to the allocation limit",
@@ -3265,7 +3271,14 @@ private def runHeapOps : IO Unit := do
       -- last sentence reads at any type
       ("a byte inside a stored int",
         "int f(int k) { int *p = malloc(sizeof(int)); *p = k; char *c = (char *)p;" ++
-        " short *q = (short *)(c + 2); int r = *q; free(p); return r; }", 0)] do
+        " short *q = (short *)(c + 2); int r = *q; free(p); return r; }", 0),
+      -- 6.5p6's last sentence is over the bytes the access reaches, all of
+      -- them: a read that starts on untyped bytes and runs into typed ones
+      -- is reported just as the other way round is
+      ("a read from untyped bytes into typed ones",
+        "int f(int k) { long *lp = malloc(8); unsigned char *c = (unsigned char *)lp;" ++
+        " c[0] = 0; c[1] = 0; c[2] = 0; c[3] = 0; int *ip = (int *)lp + 1; *ip = k;" ++
+        " long r = *lp; free(lp); return (int)(r >> 32); }", 5)] do
     match ← runSrc (heapDecls ++ src) [.scalar (vi32 5)] with
     | .done (some (.int _ r)) =>
       if r != v then throw (IO.userError s!"heap ops: {name}: expected {v}, got {r}")

@@ -70,8 +70,9 @@ def storeEffTyOk (det : Bool) (mem : Mem) (ty : CType) (p : Ptr) : Except Trap U
 
 -- allocated storage takes its effective type from a store (C11 6.5p6): the
 -- stored type at the block's own offset, unless it is a character type,
--- which 6.5p7 allows over any object anyway; a type already recorded there
--- is not recorded twice
+-- which 6.5p7 allows over any object anyway; the type already newest there
+-- is not recorded twice, while one recorded under a newer type is recorded
+-- again, since the newest is the byte's (effTypesAt)
 def recordEffTy (mem : Mem) (ty : CType) (p : Ptr) : Mem :=
   match ty with
   | .scalar ⟨_, .char_⟩ _ | .scalar ⟨_, .plainChar_⟩ _ => mem
@@ -82,7 +83,7 @@ def recordEffTy (mem : Mem) (ty : CType) (p : Ptr) : Mem :=
         if !mem.heaps.contains b then mem
         else
           let off := p.addr - (mem.blocks[b]?.map (·.base)).getD 0
-          if (mem.effTys.getD b []).contains (off, ty) then mem
+          if (mem.effTys.getD b []).head? == some (off, ty) then mem
           else setEffTy mem b off ty
 
 -- *pe = e: the pointer, then the value (C11 6.5.16p3 leaves the order open);
