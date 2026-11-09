@@ -19,6 +19,10 @@ from public C to Rust migration test suites first (see
 
 where `tier` is `core` or `surface`, `name` is the function name, and `signature` is the full C signature.
 
+A program that allocates declares `malloc`, `calloc`, `realloc` and `free`
+itself, with the standard prototypes over `unsigned long`, and frees what it
+allocates, since the sanitizer build's leak checker fails a leaking input.
+
 ## tier rules
 
 **core** — follows a discipline where all expressions are pure and terminate; assignments and function calls appear only as statements; no side effects occur inside expressions; only `while` loops are used. The constructs `for`, `do-while`, compound assignment, `++`/`--`, `?:`, comma, `switch`, and a nested block (`{ ... }`) do not appear.

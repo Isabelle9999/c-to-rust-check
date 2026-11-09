@@ -4100,6 +4100,11 @@ private def labelTraps : String → List Trap
   | "invalid-shift-base" => [.badLeftShift]
   | "invalid-shift-exponent" => [.shiftOverflow]
   | "integer-divide-by-zero" => [.divByZero, .modByZero]
+  -- the address sanitizer's heap labels (§5.15)
+  | "heap-use-after-free" => [.deadDeref, .deadPtrUse]
+  | "double-free" => [.doubleFree]
+  | "bad-free" => [.invalidFree]
+  | "heap-buffer-overflow" => [.oobDeref, .ptrArithOOB]
   | _ => []
 
 -- detection mode (ADR 0017) against the sanitizer builds: on every corpus
