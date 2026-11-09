@@ -1247,9 +1247,16 @@ exposed set (ISO/IEC TS 6010), as §5.12's byte copies do.
 - **Within the statement.**  A statement is evaluated on the memory its
   own expressions expose (`seen`, `CSemantics/Step.lean`), so
   `*(int *)(uintptr_t)&x`, and a pointer read byte by byte and rebuilt in
-  one statement, keep their object, as gcc and clang give them.  An object
-  a later statement exposes is not exposed for this one, and one whose
-  lifetime ended is skipped (§5.12).  A synthesis sequenced before the
+  one statement, keep their object, as gcc and clang give them.  The
+  exposures are taken to a fixed point — exposed, then looked for again on
+  the result, until a pass exposes nothing new — because one exposure can
+  be found only once another is taken: in
+  `*(int *)*(uintptr_t *)(uintptr_t)&p` the read that exposes what `p`
+  points to is itself through a pointer the same statement rebuilds from
+  `p`'s own address.  Each further pass takes a block, so the number of
+  blocks bounds them, and a statement that exposes nothing new costs one
+  pass.  An object a later statement exposes is not exposed for this one,
+  and one whose lifetime ended is skipped (§5.12).  A synthesis before the
   cast that exposes, inside one statement, succeeds here too, where TS 6010
   gives no provenance: a report this semantics misses, never a trap on a
   program C defines (the ADR).
@@ -1288,9 +1295,10 @@ changed by detection mode — then a narrowing cast's truncation and its
 `addrTruncated`, an address through an `int` and back to a pointer, which
 neither mode traps because this allocator's addresses fit, a dangling
 pointer's `deadPtrUse`, the elaborated program compiled by gcc, and the
-four casts C rejects, each for its reason; `runExposure`, five programs for
-a statement's own exposures, including an object exposed only after it ends
-and a synthesis before the exposure; `runObjAlign`, `objAlign`'s threshold
+four casts C rejects, each for its reason; `runExposure`, six programs for
+a statement's own exposures, including two round trips nested in one
+statement, an object exposed only after it ends and a synthesis before the
+exposure; `runObjAlign`, `objAlign`'s threshold
 and the alignment residues against gcc and clang at `-O0` and `-O2`;
 `trap_classes.c` f(24), `addrTruncated`, with `tests/crun_test.sh`'s
 detection-mode check of it; the corpus program `tag_ptrs`.

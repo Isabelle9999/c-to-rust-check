@@ -39,9 +39,19 @@ def evalCallArgs (mem : Mem) (env : Env) (params : List Param) (args : List CExp
   (∅ : Std.HashMap String (Option Value))
 
 -- the memory es is evaluated in: the blocks es exposes, taken first, so a
--- statement sees its own exposures (TS 6010)
+-- statement sees its own exposures (TS 6010), to a fixed point, since an
+-- exposure can be found only once another is taken (a load through a
+-- pointer the same statement rebuilds)
 def seen (mem : Mem) (env : Env) (es : List CExpr) : Mem :=
-  expose mem (exposedBy mem env es)
+  expose mem (go mem mem.blocks.size)
+where
+  -- everything exposed after the passes; a pass that exposes nothing new is
+  -- the last, and a growing one takes a block, so blocks.size passes do
+  go (m : Mem) : Nat → List BlockId
+  | 0     => m.exposed
+  | k + 1 =>
+      let m' := expose m (exposedBy m env es)
+      if m'.exposed.length == m.exposed.length then m.exposed else go m' k
 
 -- a struct or union value is stored as its bytes
 def storeVal (mem : Mem) (p : Ptr) (v : Value) : Except Trap Mem :=

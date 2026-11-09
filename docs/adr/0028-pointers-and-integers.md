@@ -34,18 +34,25 @@ C and TS 6010 define.
   past its end holds the address, or none. A cast to `_Bool` compares with
   null and exposes nothing (6.3.1.2).
 - A statement is evaluated on the memory its own expressions expose:
-  `seen mem env es = expose mem (exposedBy mem env es)`
-  (`CSemantics/Step.lean`), which is the memory every rule already
-  computed for its result, now the memory its expressions are evaluated
-  in, in `step?` and in `Step` alike, so no transition family and no
-  `step_iff` case is new. This amends 0027, drops its end-of-statement
-  deviation row, and completes the closure of 0002 D1's byte-copy
-  deviation: a round trip through an integer and a byte-by-byte copy keep
-  their object in the statement that exposes it, as gcc and clang give
-  them. The cost: a synthesis sequenced before the exposing cast inside
-  one statement also succeeds, where TS 6010 gives no provenance. That is
-  a report this semantics misses, never a trap on a program C defines and
-  never a wrong value, since the address is the same either way; telling
+  `seen mem env es` exposes `exposedBy mem env es` and repeats on the
+  result until a pass exposes nothing new (`CSemantics/Step.lean`), which
+  is the memory every rule already computed for its result, now the memory
+  its expressions are evaluated in, in `step?` and in `Step` alike, so no
+  transition family and no `step_iff` case is new. The repetition is what
+  makes a nested round trip, `*(int *)*(uintptr_t *)(uintptr_t)&p`, work:
+  the read of `p`'s bytes exposes the object `p` points to, and that read
+  is itself through a pointer the same statement rebuilds, so one pass
+  finds only the first exposure. A pass that grows the exposed set takes a
+  block, so the number of blocks bounds the passes, and a statement that
+  exposes nothing new costs the one pass it cost before. This amends 0027,
+  drops its end-of-statement deviation row, and completes the closure of
+  0002 D1's byte-copy deviation: a round trip through an integer and a
+  byte-by-byte copy keep their object in the statement that exposes it, as
+  gcc and clang give them. The cost: a synthesis sequenced before the
+  exposing cast inside one statement also succeeds, where TS 6010 gives no
+  provenance. That is a report this semantics misses, never a trap on a
+  program C defines and never a wrong value, since the address is the same
+  either way; telling
   the two apart would need exposure inside `evalExpr`, which 0027 rejected
   for a reason that still holds.
 - An integer of value 0 cast to a pointer type is the null pointer,

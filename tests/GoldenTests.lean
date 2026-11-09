@@ -2663,7 +2663,9 @@ private def runVoids : IO Unit := do
 -- a statement sees its own exposures (TS 6010): an object a statement's
 -- expressions expose is exposed for all of them, so a round trip through an
 -- integer, a pointer copied byte by byte and a struct holding one keep
--- their object in the statement that exposes it; an object exposed only
+-- their object in the statement that exposes it; two round trips nested in
+-- one statement too, where the second exposure is found only once the first
+-- is taken (the fixed point in `seen`); an object exposed only
 -- after it ends still gives no provenance, and a synthesis sequenced before
 -- the exposure succeeds too, where TS 6010 gives no provenance (that input
 -- is not reported). The last two programs are this allocator's layout: b
@@ -2684,6 +2686,9 @@ private def runExposure : IO Unit := do
           "s.p = &a; unsigned char *d = (unsigned char *)&t; unsigned char *y = (unsigned char *)&s; " ++
           "for (int i = 0; i < 8; i++) d[i] = y[i]; d[0] = (unsigned char)(d[0] + 8); " ++
           "return (int)((unsigned long)&b & 0) + *t.p; }", some 6),
+      ("two round trips in one statement",
+        "int f(int k) { int a = k + 1; int *p = &a; " ++
+          "return *(int *)*(unsigned long *)(unsigned long)&p; }", some 6),
       ("an object exposed after it ends",
         "int f(int k) { int *d = 0; int *pt = 0; { int t = k; pt = &t; } " ++
           "unsigned char *x = (unsigned char *)&d; unsigned char *y = (unsigned char *)&pt; " ++
@@ -2699,7 +2704,7 @@ private def runExposure : IO Unit := do
       | .done (some (.int _ r)), some v' =>
         if r != v' then throw (IO.userError s!"exposure: {name}: expected {v'}, got {r}")
       | r, _ => throw (IO.userError s!"exposure: {name}: expected {v}, got {repr r}")
-  IO.println "exposure: a statement sees its own exposures: a round trip through an integer and a byte copy keep their object; an object exposed after it ends gives none"
+  IO.println "exposure: a statement sees its own exposures: a round trip through an integer, a byte copy and two nested round trips keep their object; an object exposed after it ends gives none"
 
 -- casts between pointers and integers (tests/locations/ptrints.c): each
 -- value gcc and clang give at -O0 and -O2, none of them an address, and

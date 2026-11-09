@@ -10,9 +10,10 @@ Semantics version 11 → 12: casts between pointers and integers, a pointer
 cast to an integer type exposing its object and an integer cast to a
 pointer type taking the live exposed object at its address (TS 6010), 0
 giving the null pointer; a statement is evaluated on the memory its own
-expressions expose; an address an integer type cannot hold is truncated,
-trapping `addrTruncated` in detection mode, where an integer cast to a
-pointer type its address is not aligned for traps `misaligned` too; the
+expressions expose, taken to a fixed point; an address an integer type
+cannot hold is truncated, trapping `addrTruncated` in detection mode,
+where an integer cast to a pointer type its address is not aligned for
+traps `misaligned` too; the
 address types (`size_t`, `ptrdiff_t`, `intptr_t`, `uintptr_t`) named in
 Target, with no built-in typedef names; an array variable of 16 bytes or
 more aligned to 16, as the x86-64 System V ABI places one.
