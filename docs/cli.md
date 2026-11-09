@@ -31,15 +31,17 @@ lake exe crun <file.c> <fn> [--fuel N] [--steps] [--detect] [--report] <arg>...
   the number of `step?` transitions taken. stdout is unaffected by this
   flag; it is what `scripts/bench_perf.sh` uses to build the performance
   baseline.
-- `--detect` — detection mode (ADR 0017). Four things trap that the run
+- `--detect` — detection mode (ADR 0017). Five things trap that the run
   otherwise lets through: signed overflow in `+`, `-`, `*` and unary `-`
   (`Trap.signedOverflow`); a signed `<<` of a negative value or with a
   result outside its type (`Trap.badLeftShift`); a pointer cast, or an
   integer cast to a pointer type, whose address is not aligned for that
   pointee (`Trap.misaligned`); a pointer cast to an integer type that
-  cannot hold its address (`Trap.addrTruncated`). Without it the run
-  wraps, keeps a misaligned pointer and truncates the address, as gcc and
-  clang do.
+  cannot hold its address (`Trap.addrTruncated`); an access to an object
+  through an lvalue type C11 6.5p7 does not allow for its effective type
+  (`Trap.aliasViolation`). Without it the run
+  wraps, keeps a misaligned pointer, truncates the address and reads or
+  writes the bytes, as gcc and clang do.
 - `--report` — print the run as one JSON object instead (ADR 0018), in
   detection mode. `outcome` is `defined` (with `result`, the line the run
   prints without the flag), `undefined` (with `trap`, its C11 Annex J.2

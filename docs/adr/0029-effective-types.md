@@ -1,0 +1,145 @@
+# 0029 Effective types
+
+Status: accepted, 2026-11-09; settles 0002 D7, deferred there and in 0017
+
+## Context
+
+0002 D7 deferred type-based aliasing: defined mode has none, since every
+oracle build is unoptimized, and a detection mode "would add its own
+effective-type bookkeeping when built". 0017 then listed strict aliasing as
+the one undefined behavior detection mode did not reach, because it needed
+the general pointer casts.
+
+0027 and 0028 landed them. Any object pointer now casts to any other, a
+character pointer reads and writes any object's bytes, and an address goes
+out through an integer and back to a pointer. So a program can read and
+write an object at a type it was not declared with — exactly what 6.5p7
+makes undefined — and the semantics gave it the bytes with nothing to
+report. One such program is already in this repository's fixtures: the
+nested round trip §5.13 keeps for exposure, `*(int *)*(uintptr_t
+*)(uintptr_t)&p`, reads an `int *` object through an `unsigned long`
+lvalue.
+
+## Decision
+
+- A declared object's effective type is its declared type, and never
+  changes, whatever is stored into it (6.5p6, first sentence). It is
+  recorded at offset 0 of the object's block when the block is allocated
+  (`setEffTy`, in `allocObjs`, `CSemantics/Step.lean`), so every local, every
+  compound literal's object and, through the same `allocObjs`, every static
+  and every string literal has one; an array argument's placed block records
+  its array type (`placeArray`, `CSemantics/Validate.lean`).
+- The record is a list of offset-and-type pairs per block (`Mem.effTys`),
+  not one type for the block, so allocated storage can take an effective
+  type from a store at the offset the store writes, which is 6.5p6's second
+  sentence and what the `heap` milestone adds. For a declared object the
+  list holds the one pair the allocation put there.
+- The effective types at an offset (`effTypesAt`, `CSemantics/Eval.lean`)
+  are what a recorded type covers there: the type itself at its own offset,
+  a struct's members that cover the offset, every member of a union at 0,
+  and an array's element at the offset reduced modulo the element's size,
+  recursively. A struct's padding has none. The member offsets come from
+  `Mem.layouts`, which `initConfig` fills from `layoutOf` for every tag, so
+  the subobject types and the accesses read one layout (§5.3).
+- The lvalue types an access may use are 6.5p7's own list, not 6.2.7
+  compatibility (`aliasOk`): a type compatible with an effective type at
+  that offset, qualified or not; its signed or unsigned counterpart; an
+  aggregate or union type with such a type among its members at any depth,
+  which is what allows a whole-struct copy and a struct lvalue over one of
+  its own members; and any character type (`char`, `signed char`, `unsigned
+  char`), whatever the object holds. An enum is its compatible integer type
+  (6.7.2.2p4), which the elaborator has already resolved to.
+- Pointer types are compatible only as 6.7.6.1 says, identically qualified
+  pointers to compatible types, so `int *` and `void *` are not compatible
+  and 6.5p7 gives no counterpart rule inside a pointee as it does for
+  integers. An `int *` object read through `void **` is therefore a
+  violation that detection mode reports, though real code writes it — a
+  generic container's slot, a `void **` out-parameter filled with a typed
+  pointer. Saying so plainly is the point: the mode reports what C11 makes
+  undefined, not what a compiler happens to let through.
+- A union member read after another member was written reinterprets the
+  bytes and never traps (6.5.2.3p3 and footnote 95). It follows from the
+  rule above with no case of its own: every member of the union is an
+  effective type at its offset, so a read or write through any of them is
+  allowed, whether it goes through the member syntax or through a pointer
+  into the union.
+- Detection mode traps `aliasViolation` at the access, J.2 entry 37,
+  counted as 0018 says. Defined mode reads or writes the bytes, as gcc and
+  clang do at `-O0`, the oracle's level: a deviation row, like the
+  misaligned one. The check is `effTypeOk` (`CSemantics/Eval.lean`), called
+  inside `loadVal` and before the two stores (`storeAt`, `storeIndex`); a
+  pointer with no provenance, or one outside its block, is left to the
+  access's own trap, and in defined mode the check returns at once. No
+  transition family, no rule and no `step_iff` case changes.
+- No sanitizer in the oracle's five builds reports aliasing, so a violating
+  input is DEFINED in the baselines and agrees with defined mode. The
+  refused cases are Lean fixture tests instead, one per bullet above, and
+  clang's type sanitizer (`-fsanitize=type`) is not added as an oracle
+  build: a sixth build would change `bench/baseline/oracle-env.json`, and
+  the sanitizer is experimental. A session may run it by hand and note what
+  it reports.
+
+## Grounds
+
+C11 6.5p6 (the effective type of an object: a declared one's is its
+declared type; storage with no declared type takes the lvalue's on a store,
+or the source's when a value is copied into it as an array of character
+type), p7 (the lvalue types an access to an object's stored value may use),
+6.5.2.3p3 and footnote 95 (a union member read other than the one last
+stored reinterprets the bytes per 6.2.6), 6.2.6.1p4 (an object's bytes
+through a character type), 6.2.7p1 (compatible types), 6.7.6.1p2 (pointer
+compatibility), 6.7.2.2p4 (an enum's compatible integer type); Annex J.2
+entry 37.
+
+gcc and clang on x86-64, at `-O0` and `-O2`, agree on every value the
+allowed accesses pin (`tests/locations/aliasing.c` f(0) to f(14)): a union
+written through one member and read through the others, an int table read
+through `unsigned *`, byte-wise reads through each of the three character
+types, a whole-struct copy, a struct lvalue over one member's object. A
+refused access's value is this semantics' own, and is compared with no
+native build: at `-O2` either compiler may assume the violation away. So no
+refused access is a corpus input, and the corpus program `alias_views`
+holds the allowed views only.
+
+## Consequences
+
+Semantics version 13. The JSON AST schema stays 13: nothing in the front
+end changes. The deviation table gains one row and the undefined-behavior
+table gains `aliasViolation`; the memory gains two fields, neither of which
+`Mem.wf` constrains (`setEffTy_wf` is `hwf` itself).
+
+A program that punned a pointer through an integer lvalue now traps in
+detection mode. §5.13's nested round trip is one: its value in defined mode
+is unchanged, so the corpus and the gate are untouched, but `runExposure`
+now expects `aliasViolation` from it in detection mode, which is the honest
+report — the program that motivated taking exposures to a fixed point is
+itself a 6.5p7 violation, and C defines only the exposure, not the punned
+read.
+
+Two gaps in the detection, both recorded now and reachable only once there
+is allocated storage and a library: a value copied into an object as an
+array of character type does not give the destination the source's
+effective type (6.5p6's third sentence), and `memcpy` has no model, so
+neither of 6.5p6's two ways for storage to acquire a type is implemented.
+A third is the lenient default the representation needs: a block with
+nothing recorded refuses no lvalue type at all. Today every block a run
+allocates records one, since `allocObjs` and `placeArray` are the only two
+allocation sites, so the rule is live everywhere a program can reach; the
+default is there for allocated storage, which must be free of a type until
+a store gives it one.
+
+## Alternatives considered
+
+Treating all pointer types as one for aliasing, so that `void **` over an
+`int *` is allowed: closer to what some compilers let through, and it would
+keep common code quiet, but detection mode reports what C11 makes
+undefined, and a mode that silently allows what a translation must not rely
+on is worth less than one that names it. A sanitizer-backed oracle for
+aliasing, so that a violating input would be UB in the baselines: a sixth
+build changes the guarded `bench/baseline/oracle-env.json`, and clang's
+type sanitizer is experimental, so the baselines would move for a tool
+whose reports are not yet stable. One effective type per block instead of a
+list at offsets: enough for every declared object, since the declared type
+covers the whole block, but it would have to be replaced for allocated
+storage, where a store gives a type at its own offset and two stores can
+give two.

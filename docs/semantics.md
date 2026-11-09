@@ -432,7 +432,7 @@ semantics does.
 | Store to a string literal (6.4.5p7) | Undefined behavior | `.trapped .literalWrite` (§5.10) |
 | Pointer cast to a type its address is not aligned for (6.3.2.3p7), or an integer cast to such a pointer type | Undefined behavior at the cast for a pointer source; for an integer source C leaves it to the access (6.3.2.3p5) | Kept: a load or store through it reads or writes the bytes at that address, as gcc and clang do on x86-64. In detection mode (§5.4), `.trapped .misaligned` at the cast either way, the stricter direction for an integer source (§5.12) |
 | Pointer cast to an integer type that cannot hold its address (6.3.2.3p6) | Undefined behavior | Truncated by `convert`, as gcc and clang do. In detection mode (§5.4), `.trapped .addrTruncated` at the cast |
-| Access to an object through an lvalue type 6.5p7 does not allow for its effective type (6.5p6) | Undefined behavior | Kept: the load or store reads or writes the bytes, as gcc and clang do at `-O0`. In detection mode (§5.4), `.trapped .aliasViolation` at the access |
+| Access to an object through an lvalue type 6.5p7 does not allow for its effective type (6.5p6) | Undefined behavior | Kept: the load or store reads or writes the bytes, as gcc and clang do at `-O0`. In detection mode (§5.4), `.trapped .aliasViolation` at the access (§5.14) |
 | A never-written byte (a struct's padding, an uninitialized object's) read through a character type | Not undefined: padding takes unspecified values (6.2.6.1p6), and a read at a character type is defined whatever the representation (p5) | An indeterminate value, which traps `.indetUse` where it is used, as clang's memory sanitizer reports (§5.2, §5.12) |
 | Read of a never-written struct or union whose address is never taken, copied whole (6.3.2.1p2) | Undefined behavior | Copied, bytes and all; no trap: every struct and union is a memory object, and a struct value is never a trap representation (6.2.6.1p6); a member read from the copy is still an indeterminate value (§5.3) |
 | Expression evaluation order | Unspecified | Fixed left-to-right (elaborator makes all side-effecting subexpressions explicit before evaluation) |
@@ -721,7 +721,8 @@ later or to its own; its own type must be complete.
   one copies its bytes and storing one writes them, so assignment,
   initialization, arguments and returned values copy whole structs
   (6.5.16.1p1, 6.2.6.1p6), and reading a union member another member wrote
-  reads those bytes as its own type (6.5.2.3p3).
+  reads those bytes as its own type (6.5.2.3p3), which the effective-type
+  rule allows at any member's type (§5.14).
 - **Static rules.**  Assignment needs the same struct or union type on
   both sides; a struct or union with a `const` member, at any depth, is not
   assignable whole (6.3.2.1p1, `AssignToConst`); a condition must be a
@@ -758,7 +759,7 @@ A run is in one of two modes (ADR 0017), chosen when it starts
   pointer cast to an integer type that cannot hold its address traps with
   `.addrTruncated` (6.3.2.3p6, §5.13). An access to an object through an
   lvalue type 6.5p7 does not allow for its effective type (6.5p6) traps
-  with `.aliasViolation`. Every other trap is
+  with `.aliasViolation` (§5.14). Every other trap is
   the same in both modes, and on an input with none of these the two
   modes give the same result.
 
@@ -1257,7 +1258,11 @@ exposed set (ISO/IEC TS 6010), as §5.12's byte copies do.
   be found only once another is taken: in
   `*(int *)*(uintptr_t *)(uintptr_t)&p` the read that exposes what `p`
   points to is itself through a pointer the same statement rebuilds from
-  `p`'s own address.  Each further pass takes a block, so the number of
+  `p`'s own address.  That read is itself a 6.5p7 violation — an `int *`
+  object read through an `unsigned long` lvalue — so detection mode now
+  reports it (`aliasViolation`, §5.14), while defined mode still gives the
+  value gcc and clang give; what C defines there is the exposure, not the
+  punned read.  Each further pass takes a block, so the number of
   blocks bounds them, and a statement that exposes nothing new costs one
   pass.  An object a later statement exposes is not exposed for this one,
   and one whose lifetime ended is skipped (§5.12).  A synthesis before the
@@ -1301,11 +1306,91 @@ neither mode traps because this allocator's addresses fit, a dangling
 pointer's `deadPtrUse`, the elaborated program compiled by gcc, and the
 four casts C rejects, each for its reason; `runExposure`, six programs for
 a statement's own exposures, including two round trips nested in one
-statement, an object exposed only after it ends and a synthesis before the
+statement — the one of the six whose punned read 6.5p7 refuses, so it
+traps in detection mode and keeps its value without it (§5.14) — an object
+exposed only after it ends and a synthesis before the
 exposure; `runObjAlign`, `objAlign`'s threshold
 and the alignment residues against gcc and clang at `-O0` and `-O2`;
 `trap_classes.c` f(24), `addrTruncated`, with `tests/crun_test.sh`'s
 detection-mode check of it; the corpus program `tag_ptrs`.
+
+## 5.14 Effective types
+
+ADR `0029-effective-types.md`.  Every object has an effective type (C11
+6.5p6), and an access to its stored value may use only the lvalue types
+6.5p7 allows for it.  Detection mode reports an access that does not;
+defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
+
+- **What is recorded.**  A declared object's effective type is its declared
+  type, and never changes, whatever is stored into it.  It is recorded at
+  offset 0 of the object's block when the block is allocated (`setEffTy`,
+  in `allocObjs`), so every local, every compound literal's object (§5.11)
+  and, through the same `allocObjs`, every static and every string literal
+  (§5.8, §5.10) has one, and an array argument's placed block records its
+  array type (`placeArray`, `CSemantics/Validate.lean`).  `Mem.effTys`
+  holds them per block as offset-and-type pairs — a list, not one type, so
+  storage with no declared type can take one from a store at its own offset
+  when there is any.  `Mem.layouts`, which `initConfig` fills from
+  `layoutOf` for every tag, holds each struct's and union's members with
+  their offsets (§5.3).
+- **At an offset.**  The effective types at an offset (`effTypesAt`) are
+  what a recorded type covers there: the type itself at its own offset, a
+  struct's members that cover the offset, every member of a union at 0, and
+  an array's element at the offset reduced modulo the element's size,
+  recursively.  A struct's padding has none, so an `int` lvalue over the
+  four padding bytes of a `struct { char c; long l; }` is refused.
+- **The lvalue types allowed.**  6.5p7's own list, not 6.2.7 compatibility
+  (`compatible`, §5): a type compatible with an effective type at that
+  offset, qualified or not, so a `const` cast away changes nothing; its
+  signed or unsigned counterpart, so an `int` object reads through
+  `unsigned *`; an aggregate or union type with such a type among its
+  members at any depth, which allows a whole-struct copy and a struct
+  lvalue over one of its own members; and any character type (`char`,
+  `signed char`, `unsigned char`), whatever the object holds (6.2.6.1p4).
+  An enum is its compatible integer type (6.7.2.2p4), which the elaborator
+  has already resolved to.  Pointer types are compatible only as 6.7.6.1
+  says, and p7 gives no counterpart rule inside a pointee, so `int *` and
+  `void *` are not compatible and an `int *` object read through `void **`
+  is refused, though real code writes it (the ADR).
+- **Unions.**  A member read after another member was written reinterprets
+  the bytes and never traps (6.5.2.3p3, footnote 95), with no case of its
+  own: every member of the union is an effective type at its offset, so an
+  access through any of them is allowed, through the member syntax or
+  through a pointer into the union — `*(int *)&u`, `(short *)&u` and
+  `(unsigned char *)&u` all read the same union's bytes.
+- **Where it is checked.**  `effTypeOk` (`CSemantics/Eval.lean`), inside
+  `loadVal` and before the two stores (`storeAt`, `storeIndex`,
+  `CSemantics/Step.lean`).  In defined mode it returns at once, so nothing
+  is checked and no result changes; a pointer with no provenance, or one
+  outside its block, is left to the access's own trap (§5.2).  No
+  transition family is new.
+- **The trap.**  `aliasViolation` in detection mode (§5.4), at the access,
+  J.2 entry 37, clause 6.5 (§5.5, the deviation table).
+- **Gaps.**  A value copied into an object as an array of character type
+  does not give the destination the source's effective type (6.5p6's third
+  sentence), and `memcpy` has no model, so neither way for storage with no
+  declared type to acquire one is implemented; both are reachable only once
+  there is allocated storage and a library.  A block with nothing recorded
+  refuses no lvalue type at all, which is what such storage needs; today
+  every block a run allocates records one, since `allocObjs` and
+  `placeArray` are the only two allocation sites.
+
+Tests: `tests/locations/aliasing.c` (`runAliasing`): one case per access of
+6.5p7, the 15 it allows — the same type, a `const` cast away, the unsigned
+counterpart, each of the three character types, a union read through each
+member and through a pointer into it, a whole-struct copy, a struct lvalue
+over one member's object, a member of a struct inside a struct, an array
+element — each the value gcc and clang give at `-O0` and `-O2` and the same
+in both modes, then the 5 it refuses, each trapping `aliasViolation` on its
+own line in detection mode while defined mode reads or writes the bytes;
+`runEffTypes`, `effTypesAt` and the allowed lvalue types directly, over a
+struct, a struct in a struct, a union, an array, a pointer object, a
+character array and a block with nothing recorded, and the pipeline's own
+read and write of an `int` through `short *`; `trap_classes.c` f(25),
+`aliasViolation`, with `tests/crun_test.sh`'s two checks of it, the trap in
+detection mode and the bytes without it; `runExposure`'s nested round trip,
+whose punned read 6.5p7 refuses (§5.13); the corpus program `alias_views`,
+the allowed views only.
 
 ---
 

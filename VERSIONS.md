@@ -1,10 +1,20 @@
 # VERSIONS
 JSON AST schema: 13
-Semantics version: 12
+Semantics version: 13
 
 The Lean importer accepts only schema_version 13.  Documents with a missing or
 different schema_version are rejected before any other field is read, with an error
 naming the found and expected versions.
+
+Semantics version 12 → 13: every declared object has an effective type
+(C11 6.5p6), its declared type, recorded at offset 0 of its block, and an
+access through an lvalue type 6.5p7 does not allow for it traps
+`aliasViolation` in detection mode; defined mode reads or writes the
+bytes, as gcc and clang do at `-O0`.  Allowed are a compatible type,
+qualified or not, its signed or unsigned counterpart, an aggregate or
+union with such a member, and any character type; a union's members are
+each an effective type at their offset, so reading one after another was
+written never traps.
 
 Semantics version 11 → 12: casts between pointers and integers, a pointer
 cast to an integer type exposing its object and an integer cast to a
