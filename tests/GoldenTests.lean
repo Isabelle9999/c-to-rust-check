@@ -2775,6 +2775,101 @@ private def runPtrInts : IO Unit := do
     if (got.splitOn want).length < 2 then throw (IO.userError s!"ptrints: {src}: expected {want}, got {got}")
   IO.println "ptrints: casts between pointers and integers as gcc and clang run them; a narrowing cast traps in detection mode; casts C rejects rejected, each for its reason"
 
+-- object alignment: the x86-64 System V ABI (3.1.2) gives an array variable
+-- of 16 bytes or more at least 16-byte alignment, so (uintptr_t)&a[0] % 16
+-- is 0 for an int[4], a file-scope int[8], an array argument's placed block
+-- and a char[16] under gcc and clang at -O0 and -O2 alike, and must be 0
+-- here too. Below the threshold the ABI fixes nothing and the builds
+-- disagree among themselves (a char[8] is 8 past a multiple of 16 under
+-- gcc -O0 and 0 under gcc -O2), so those cases are held to the object's own
+-- alignment, which is all C and the ABI give. _Alignof keeps typeAlign
+private def runObjAlign : IO Unit := do
+  -- objAlign's threshold, on the types themselves
+  let ca (n : Nat) : CType := .array (.scalar ⟨false, .char_⟩ false) n
+  let ia (n : Nat) : CType := .array (.scalar ⟨true, .int_⟩ false) n
+  for (ty, oa, ta) in [(ca 16, 16, 1), (ca 15, 1, 1), (ia 4, 16, 4), (ia 3, 4, 4),
+      (.array (ia 3) 2, 16, 4), (.struct "pair" 8 4 false, 4, 4),
+      (.scalar ⟨true, .int_⟩ false, 4, 4)] do
+    if objAlign ty != oa || typeAlign ty != ta then
+      throw (IO.userError
+        s!"objalign: {repr ty}: expected objAlign {oa} typeAlign {ta}, got {objAlign ty} {typeAlign ty}")
+  -- the 5-byte pads leave the allocator's next address off 16, so an array
+  -- placed at its type's alignment alone would land off 16 and be caught
+  let fSrc :=
+    "typedef unsigned long uintptr_t;\n" ++
+    "struct pair { int x; int y; };\n" ++
+    "static char pads[5];\n" ++
+    "static int gl[8];\n" ++
+    "int f(int k, int *p) {\n" ++
+    "    char pad[5];\n" ++
+    "    int a[4];\n" ++
+    "    char c16[16];\n" ++
+    "    char c8[8];\n" ++
+    "    struct pair st;\n" ++
+    "    pads[0] = (char)k;\n" ++
+    "    pad[0] = (char)k;\n" ++
+    "    a[0] = k;\n" ++
+    "    c16[0] = (char)k;\n" ++
+    "    c8[0] = (char)k;\n" ++
+    "    st.x = k;\n" ++
+    "    st.y = k;\n" ++
+    "    if (k == 0) return (int)((uintptr_t)&a[0] % 16);\n" ++
+    "    if (k == 1) return (int)((uintptr_t)&gl[0] % 16);\n" ++
+    "    if (k == 2) return (int)((uintptr_t)p % 16);\n" ++
+    "    if (k == 3) return (int)((uintptr_t)&c16[0] % 16);\n" ++
+    "    if (k == 4) return (int)((uintptr_t)&c8[0] % 16);\n" ++
+    "    if (k == 5) return (int)((uintptr_t)&st % 16);\n" ++
+    "    return pads[0] + pad[0] + a[0] + c16[0] + c8[0] + st.x;\n" ++
+    "}\n"
+  -- the alignment each case's object has: 16 for the four arrays of 16
+  -- bytes or more, its type's for the char[8] and the struct
+  let aligns : List Nat := [16, 16, 16, 16, 1, 4]
+  let arr : Arg := .array #[vi32 0, vi32 1, vi32 2, vi32 3, vi32 4, vi32 5, vi32 6, vi32 7]
+  let mut lean : List Int := []
+  for k in List.range 6 do
+    match ← runSrc fSrc [.scalar (vi32 k), arr] with
+    | .done (some (.int _ v)) => lean := lean ++ [v]
+    | r => throw (IO.userError s!"objalign: f({k}): expected a residue, got {repr r}")
+  let cSrc :=
+    "#include <stdio.h>\n" ++ fSrc ++
+    "int main(void) {\n" ++
+    "    int arr[8];\n" ++
+    "    for (int i = 0; i < 8; i++) arr[i] = i;\n" ++
+    "    for (int k = 0; k < 6; k++) printf(\"%d\\n\", f(k, arr));\n" ++
+    "    return 0;\n" ++
+    "}\n"
+  let tmpDir := "/tmp/lean_objalign"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
+  IO.FS.writeFile s!"{tmpDir}/t.c" cSrc
+  for (compilerPath, compilerName) in [("/usr/bin/gcc", "gcc"), ("/usr/bin/clang", "clang")] do
+    if !(← System.FilePath.pathExists compilerPath) then
+      throw (IO.userError s!"objalign: compiler not found: {compilerPath}")
+    for opt in ["-O0", "-O2"] do
+      let binFile := s!"{tmpDir}/t_{compilerName}{opt}"
+      let flags := #["-std=c11", "-Wall", "-Wextra", "-Werror", opt, "-o", binFile,
+                     s!"{tmpDir}/t.c"]
+      let cc ← IO.Process.output { cmd := compilerPath, args := flags }
+      if cc.exitCode != 0 then
+        throw (IO.userError s!"objalign: {compilerName} {opt} compile failed:\n{cc.stderr}")
+      let run ← IO.Process.output { cmd := binFile, args := #[] }
+      if run.exitCode != 0 then throw (IO.userError s!"objalign: {compilerName} {opt} run failed")
+      let cOut := run.stdout.splitOn "\n" |>.filter (!·.isEmpty)
+      if cOut.length != 6 then
+        throw (IO.userError
+          s!"objalign: {compilerName} {opt}: got {cOut.length} lines, expected 6")
+      for (k, (got, (lv, a))) in (List.range 6).zip (cOut.zip (lean.zip aligns)) do
+        let .some nv := parseDecIntLocal got
+          | throw (IO.userError s!"objalign: {compilerName} {opt}: f({k}): unreadable {got}")
+        if nv % (a : Int) != 0 then
+          throw (IO.userError
+            s!"objalign: {compilerName} {opt}: f({k}) = {nv} is not a multiple of {a}")
+        if lv % (a : Int) != 0 then
+          throw (IO.userError s!"objalign: lean: f({k}) = {lv} is not a multiple of {a}")
+        -- at 16 the ABI fixes the residue itself, so every build agrees
+        if a == 16 && lv != nv then
+          throw (IO.userError s!"objalign: f({k}): lean={lv} {compilerName} {opt}={nv}")
+  IO.println "object alignment: an array variable of 16 bytes or more is 16-byte aligned, as gcc and clang place it"
+
 -- the refinement proof runs CPrograms.PairOrder: it must be the pipeline's
 -- own output for the corpus program, and start what initConfig starts
 private def runPairOrderLink : IO Unit := do
@@ -4850,6 +4945,7 @@ def main : IO Unit := do
   runVoids
   runExposure
   runPtrInts
+  runObjAlign
   runStrings
   runCompounds
   runPairOrderLink

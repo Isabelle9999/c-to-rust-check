@@ -185,6 +185,15 @@ def typeAlign : CType → Nat
   | .struct _ _ align _ => align
   | ty                  => (chunkOfType ty).size
 
+-- where a variable's block goes: the ABI (3.1.2) gives an array variable of
+-- 16 bytes or more at least 16-byte alignment, as gcc and clang place one;
+-- _Alignof keeps typeAlign (gcc gives _Alignof(int[8]) 4), and a member's
+-- offset inside a struct keeps it too. simp unfolds it: the concrete-run
+-- proofs reach it through allocObjs
+@[simp] def objAlign : CType → Nat
+  | .array e len => if len * typeSize e ≥ 16 then max 16 (typeAlign e) else typeAlign e
+  | ty           => typeAlign ty
+
 def memTrap : MemError → Trap
   | .null        => .nullDeref
   | .dead        => .deadDeref

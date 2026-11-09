@@ -650,10 +650,11 @@ def validate (prog : CProgram) : Except (Located ValidationError) ValidatedProgr
   return { prog, funs }
 
 -- an array argument: a block holding its elements, each converted to the
--- element type it, and its first element's address
+-- element type it, aligned as a variable of that array type is, and its
+-- first element's address
 private def placeArray (m : Mem) (it : IntType) (vs : Array Value) : Option (Mem × Ptr) := do
   let sz := (Chunk.int it).size
-  let (m, b) ← alloc m (vs.size * sz) sz
+  let (m, b) ← alloc m (vs.size * sz) (objAlign (.array (.scalar it false) vs.size))
   let p := objPtr m b
   let m ← vs.toList.zipIdx.foldlM (fun m (v, i) =>
     (store m ⟨p.addr + i * sz, p.prov⟩ (.int it (convert x86_64 it v).toIntVal)).toOption) m

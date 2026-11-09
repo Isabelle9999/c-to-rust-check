@@ -96,7 +96,7 @@ def allocObjs (m : Mem) (os : Std.HashMap String (CType × BlockId)) :
     List (String × CType) → Option (Mem × Std.HashMap String (CType × BlockId) × List BlockId)
   | [] => some (m, os, [])
   | (n, ty) :: rest =>
-      match if typeSize ty > maxObj then none else alloc m (typeSize ty) (typeAlign ty) with
+      match if typeSize ty > maxObj then none else alloc m (typeSize ty) (objAlign ty) with
       | none         => none
       | some (m1, b) =>
           match allocObjs m1 (os.insert n (ty, b)) rest with
