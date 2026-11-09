@@ -178,7 +178,8 @@ private partial def fromJsonCExpr? (enums : List CEnumDef) (ss : List CType) (j 
   | "deref" =>
     return .deref (← j.getObjVal? "e" >>= fromJsonCExpr? enums ss)
   -- sizeof and _Alignof of a type are its size and alignment, an unsigned
-  -- long, x86-64's size_t, once read (C11 6.5.3.4p2, p3, p5)
+  -- long, x86-64's size_t, once read (C11 6.5.3.4p2, p3, p5); the "ul"
+  -- suffix spells x86_64.size, which literalType gives it
   | "sizeof" =>
     match j.getObjVal? "type" with
     | .ok tj   => return .intlit (typeSize (← typeArg? enums ss tj)) .dec "ul"

@@ -2069,6 +2069,7 @@ private def trapInput : Trap → Option Int
   | .deadPtrUse => some 13 | .crossObjectPtrOp => some 14 | .noReturnValue _ => some 15
   | .signedOverflow => some 16 | .badLeftShift => some 17 | .unsequenced => some 20
   | .literalWrite => some 21 | .misaligned => some 22 | .invalidBool => some 23
+  | .addrTruncated => some 24
   -- rejected before a run: validate (unboundVar, unknownFunction), core
   -- form (notCore), the type checker (unrepresentableLiteral)
   | .unboundVar _ | .notCore _ | .unknownFunction _ | .unrepresentableLiteral _ _ _ => none
@@ -2078,11 +2079,12 @@ private def runTrapClasses : IO Unit := do
   let traps : List Trap := [.divByZero, .modByZero, .shiftOverflow, .divOverflow,
     .indexOOB "a" 5 3, .uninitRead "u", .nullDeref, .deadDeref, .oobDeref, .constWrite,
     .indetUse, .ptrArithOOB, .deadPtrUse, .crossObjectPtrOp, .noReturnValue "fall",
-    .signedOverflow, .badLeftShift, .unsequenced, .literalWrite, .misaligned, .invalidBool]
+    .signedOverflow, .badLeftShift, .unsequenced, .literalWrite, .misaligned, .invalidBool,
+    .addrTruncated]
   for t in traps do
     let some k := trapInput t | throw (IO.userError s!"trap classes: {repr t} has no input")
-    -- detection mode: signedOverflow, badLeftShift and misaligned exist
-    -- only there, and it changes no other trap
+    -- detection mode: signedOverflow, badLeftShift, misaligned and
+    -- addrTruncated exist only there, and it changes no other trap
     match ← runSrc src [.scalar (vi32 k)] true with
     | .trapped t' _ =>
       if t' != t then throw (IO.userError s!"trap classes: f({k}): expected {repr t}, got {repr t'}")
@@ -2099,7 +2101,8 @@ private def runUbTable : IO Unit := do
   let traps : List Trap := [.divByZero, .modByZero, .shiftOverflow, .divOverflow,
     .indexOOB "a" 5 3, .uninitRead "u", .nullDeref, .deadDeref, .oobDeref, .constWrite,
     .indetUse, .ptrArithOOB, .deadPtrUse, .crossObjectPtrOp, .noReturnValue "fall",
-    .signedOverflow, .badLeftShift, .unsequenced, .literalWrite, .misaligned, .invalidBool, .unboundVar "x", .notCore "c",
+    .signedOverflow, .badLeftShift, .unsequenced, .literalWrite, .misaligned, .invalidBool,
+    .addrTruncated, .unboundVar "x", .notCore "c",
     .unknownFunction "g", .unrepresentableLiteral 0 .dec ""]
   let name (t : Trap) := ((toString (repr t)).splitOn " ").head!.replace "Trap." ""
   let doc ← IO.FS.readFile "docs/semantics.md"
@@ -2657,6 +2660,80 @@ private def runVoids : IO Unit := do
     if (got.splitOn want).length < 2 then throw (IO.userError s!"voids: {src}: expected {want}, got {got}")
   IO.println "voids: void functions, expressions and pointers as gcc and clang run them; pointers copied byte by byte keep their objects once exposed; misaligned casts trap in detection mode; void programs C rejects rejected, each for its reason"
 
+-- casts between pointers and integers (tests/locations/ptrints.c): each
+-- value gcc and clang give at -O0 and -O2, none of them an address, and
+-- detection mode changes none of them; a narrowing cast truncates in
+-- defined mode and traps in detection mode; the casts C rejects are
+-- rejected, each for its reason
+private def runPtrInts : IO Unit := do
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/ptrints.c"] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"ptrints: {repr e}"))
+  let run (k : Int) (d : Bool) := runProgram vp "f" [.scalar (vi32 k)] 10000 d
+  for (k, v) in [(0, 0), (1, 9), (2, 12), (3, 11), (4, 11), (5, 11), (7, 10), (8, 8), (9, 10),
+      (10, 44), (11, 12)] do
+    match run k false with
+    | .ok (.done (some (.int _ v'))) =>
+      if v' != v then throw (IO.userError s!"ptrints: f({k}): expected {v}, got {v'}")
+    | r => throw (IO.userError s!"ptrints: f({k}): expected {v}, got {repr r}")
+    if (run k true).toOption != (run k false).toOption then
+      throw (IO.userError s!"ptrints: f({k}): detection mode gives {repr (run k true)}")
+  -- an address no exposed block holds is copied and compared (f(5)), but a
+  -- read through it is outside every object
+  match run 6 false with
+  | .ok (.trapped .oobDeref (some l)) =>
+    if l.line != 51 then throw (IO.userError s!"ptrints: f(6): expected line 51, got {l.line}")
+  | r => throw (IO.userError s!"ptrints: f(6): expected Trap.oobDeref, got {repr r}")
+  -- a cast of an address to a type too narrow for it truncates, as gcc and
+  -- clang do, and traps in detection mode (6.3.2.3p6); going through an
+  -- address type first is a conversion between integers, which C defines
+  let narrow := "int f(int k) { int x = k; unsigned long u = (unsigned long)&x; " ++
+    "unsigned char a = (unsigned char)&x; unsigned char b = (unsigned char)u; " ++
+    "return (a == b) * 10 + (int)(u != 0); }"
+  match ← runSrc narrow [.scalar (vi32 3)] with
+  | .done (some (.int _ 11)) => pure ()
+  | r => throw (IO.userError s!"ptrints: a narrowing cast: expected 11, got {repr r}")
+  match ← runSrc narrow [.scalar (vi32 3)] true with
+  | .trapped .addrTruncated _ => pure ()
+  | r => throw (IO.userError s!"ptrints: a narrowing cast in detection mode: expected Trap.addrTruncated, got {repr r}")
+  -- this allocator's addresses fit an int, so one rebuilds the pointer
+  match ← runSrc ("int f(int k) { int a = k; unsigned long u = (unsigned long)&a; " ++
+      "int n = (int)u; int *p = (int *)n; return *p; }") [.scalar (vi32 5)] with
+  | .done (some (.int _ 5)) => pure ()
+  | r => throw (IO.userError s!"ptrints: a narrow integer cast to a pointer: expected 5, got {repr r}")
+  -- a dangling pointer cast to an integer is a use of it, not a copy (D8)
+  match ← runSrc ("int *dangle(int k) { int v = k; int *p = &v; return p; } " ++
+      "int f(int k) { int *d = dangle(k); unsigned long u = (unsigned long)d; return u != 0; }")
+      [.scalar (vi32 5)] with
+  | .trapped .deadPtrUse _ => pure ()
+  | r => throw (IO.userError s!"ptrints: a dangling pointer cast to an integer: expected Trap.deadPtrUse, got {repr r}")
+  -- the elaborated program renders as C gcc compiles
+  IO.FS.writeFile "/tmp/lean_ptrints_render.c" (render vp.prog)
+  -- translation_validate.sh's flags for an elaborated render
+  let cc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra", "-Werror",
+    "-Wno-unused-variable", "-c", "/tmp/lean_ptrints_render.c", "-o", "/tmp/lean_ptrints_render.o"] }
+  if cc.exitCode != 0 then throw (IO.userError s!"ptrints: rendered program does not compile: {cc.stderr}")
+  let path := "/tmp/lean_ptrints.c"
+  -- a front-end rejection prints its reason on stderr, with no JSON
+  let verdict (src : String) : IO String := do
+    IO.FS.writeFile path (src ++ "\n")
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+    if fe.exitCode != 0 then pure fe.stderr
+    else match (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram)) with
+      | .error e => pure e
+      | .ok prog => match fullPipeline prog with
+        | .error e => pure (toString (repr e))
+        | .ok _ => pure "accepted"
+  for (src, want) in [
+      ("int f(void){ int x = 1; unsigned long u = &x; return (int)u; }", "NotAssignable"),
+      ("int f(void){ unsigned long u = 4096; int *p = u; return *p; }", "NotAssignable"),
+      ("struct S { int x; }; int f(void){ struct S s; s.x = 1; int *p = (int *)s; return *p; }",
+        "BadCast"),
+      ("int f(void){ int x = 1; int *p = &x; return ((int[2])p)[0]; }", "Cast to non-scalar")] do
+    let got ← verdict src
+    if (got.splitOn want).length < 2 then throw (IO.userError s!"ptrints: {src}: expected {want}, got {got}")
+  IO.println "ptrints: casts between pointers and integers as gcc and clang run them; a narrowing cast traps in detection mode; casts C rejects rejected, each for its reason"
+
 -- the refinement proof runs CPrograms.PairOrder: it must be the pipeline's
 -- own output for the corpus program, and start what initConfig starts
 private def runPairOrderLink : IO Unit := do
@@ -2956,6 +3033,8 @@ private def runLitTypeTests : IO Unit := do
   checkLitType "dec 0l -> long"    .dec "l" 0    (.some ⟨true, .long_⟩)
   -- decimal ul: 0 → ulong
   checkLitType "dec 0ul -> ulong"  .dec "ul" 0   (.some ⟨false, .long_⟩)
+  -- the "ul" the importer and foldSizeof give a size spells x86_64.size
+  checkLitType "dec 0ul -> x86_64.size" .dec "ul" 0 (.some x86_64.size)
   -- decimal ll: 0 → llong
   checkLitType "dec 0ll -> llong"  .dec "ll" 0   (.some ⟨true, .longLong_⟩)
   -- decimal ull: 0 → ullong
@@ -3197,6 +3276,39 @@ private def runTypeCheckerTests : IO Unit := do
   match typeOf ctx0 [] [] (.intlit 18446744073709551616 .dec "") with
   | .error (.Unrepresentable _ _ _) => IO.println "typeOf unrepresentable-literal: ok"
   | r => throw (IO.userError s!"typeOf unrepresentable-literal: expected Unrepresentable, got {repr r}")
+
+  -- 14. a pointer cast to any integer type (C11 6.3.2.3p6)
+  let intPtr : CType := .ptr int_ false
+  let ptrCtx : TyCtx := { vars := [("p", intPtr), ("q", intPtr), ("u", .scalar x86_64.uintptr false)],
+                          funcs := [] }
+  for it in [x86_64.uintptr, x86_64.intptr, ⟨true, .int_⟩, ⟨false, .char_⟩, ⟨false, .bool_⟩] do
+    match typeOf ptrCtx [] [] (.cast (.scalar it false) (.var "p")) with
+    | .ok (.scalar it' false) =>
+      if it' != it then throw (IO.userError s!"typeOf pointer-to-integer cast: wrong type {repr it'}")
+    | r => throw (IO.userError s!"typeOf pointer-to-integer cast: expected {repr it}, got {repr r}")
+  IO.println "typeOf pointer-to-integer cast: ok"
+
+  -- 15. an integer cast to a pointer type (C11 6.3.2.3p5)
+  match typeOf ptrCtx [] [] (.cast intPtr (.var "u")) with
+  | .ok ty => if ty != intPtr then throw (IO.userError s!"typeOf integer-to-pointer cast: wrong type {repr ty}")
+  | r => throw (IO.userError s!"typeOf integer-to-pointer cast: expected int *, got {repr r}")
+  IO.println "typeOf integer-to-pointer cast: ok"
+
+  -- 16. the address types come from the target: sizeof's own, a pointer
+  -- difference's, and the two a pointer round-trips through, each wide
+  -- enough for any address
+  match typeOf ptrCtx [] [] (.sizeofExpr (.var "p")) with
+  | .ok (.scalar it false) =>
+    if it != x86_64.size then throw (IO.userError s!"typeOf sizeof: expected x86_64.size, got {repr it}")
+  | r => throw (IO.userError s!"typeOf sizeof: expected x86_64.size, got {repr r}")
+  match typeOf ptrCtx [] [] (.binop "-" (.var "p") (.var "q")) with
+  | .ok (.scalar it false) =>
+    if it != x86_64.ptrdiff then throw (IO.userError s!"typeOf p - q: expected x86_64.ptrdiff, got {repr it}")
+  | r => throw (IO.userError s!"typeOf p - q: expected x86_64.ptrdiff, got {repr r}")
+  for it in [x86_64.size, x86_64.uintptr, x86_64.ptrdiff, x86_64.intptr] do
+    if it.width x86_64 != 64 then
+      throw (IO.userError s!"address type {repr it} is not 64 bits wide")
+  IO.println "typeOf address types from the target: ok"
 
   IO.println "all type checker tests passed"
 
@@ -3871,7 +3983,16 @@ private def oracleCases : List (Bool × String) := [
   (false, "void g(void){ } int f(void){ int x = g(); return x; }"),
   (false, "int f(int c){ int x = 1; return c ? (void)0 : x; }"),
   (true,  "int f(int k){ int a = 5; int *q = &a; return *(k ? q : (void *)0); }"),
-  (false, "int f(void){ return (int)_Alignof(void); }")]
+  (false, "int f(void){ return (int)_Alignof(void); }"),
+  -- casts between pointers and integers (6.3.2.3p5, p6); a narrowing one
+  -- is no oracle case, since -Wpointer-to-int-cast and -Wint-to-pointer-cast
+  -- are on by default and these builds use -Werror
+  (true,  "int f(void){ int x = 1; unsigned long u = (unsigned long)&x; int *p = (int *)u; return *p; }"),
+  (true,  "int f(void){ int x = 1; return (unsigned long)&x != 0; }"),
+  (true,  "typedef unsigned long uintptr_t; int f(void){ int x = 1; uintptr_t u = (uintptr_t)&x; return *(int *)u; }"),
+  (false, "int f(void){ int x = 1; unsigned long u = &x; return (int)u; }"),
+  (false, "int f(void){ unsigned long u = 4096; int *p = u; return *p; }"),
+  (false, "struct S { int x; }; int f(void){ struct S s; s.x = 1; int *p = (int *)s; return *p; }")]
 
 -- our own verdict: frontend-reject or any pipeline error means reject
 private def pipelineAccepts (src : String) (path : String) : IO Bool := do
@@ -4686,6 +4807,7 @@ def main : IO Unit := do
   runStatics
   runInits
   runVoids
+  runPtrInts
   runStrings
   runCompounds
   runPairOrderLink

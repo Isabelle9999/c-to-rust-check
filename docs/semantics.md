@@ -428,7 +428,8 @@ semantics does.
 | Dereference of a pointer to an object whose lifetime ended | Undefined behavior | `.trapped .deadDeref` |
 | Store to a `const` object through a pointer that casts `const` away | Undefined behavior | `.trapped .constWrite` |
 | Store to a string literal (6.4.5p7) | Undefined behavior | `.trapped .literalWrite` (§5.10) |
-| Pointer cast to a type its address is not aligned for (6.3.2.3p7) | Undefined behavior | Kept: a load or store through it reads or writes the bytes at that address, as gcc and clang do on x86-64. In detection mode (§5.4), `.trapped .misaligned` at the cast (§5.12) |
+| Pointer cast to a type its address is not aligned for (6.3.2.3p7), or an integer cast to such a pointer type | Undefined behavior at the cast for a pointer source; for an integer source C leaves it to the access (6.3.2.3p5) | Kept: a load or store through it reads or writes the bytes at that address, as gcc and clang do on x86-64. In detection mode (§5.4), `.trapped .misaligned` at the cast either way, the stricter direction for an integer source (§5.12) |
+| Pointer cast to an integer type that cannot hold its address (6.3.2.3p6) | Undefined behavior | Truncated by `convert`, as gcc and clang do. In detection mode (§5.4), `.trapped .addrTruncated` at the cast |
 | A never-written byte (a struct's padding, an uninitialized object's) read through a character type | Not undefined: padding takes unspecified values (6.2.6.1p6), and a read at a character type is defined whatever the representation (p5) | An indeterminate value, which traps `.indetUse` where it is used, as clang's memory sanitizer reports (§5.2, §5.12) |
 | A pointer rebuilt from bytes, used in the statement that reads a byte of a pointer to its object | Defined (TS 6010: the read exposes the object first) | Exposure takes effect when the statement ends, so the rebuilt pointer has no provenance there: an access through it traps `.oobDeref` (§5.12) |
 | Read of a never-written struct or union whose address is never taken, copied whole (6.3.2.1p2) | Undefined behavior | Copied, bytes and all; no trap: every struct and union is a memory object, and a struct value is never a trap representation (6.2.6.1p6); a member read from the copy is still an indeterminate value (§5.3) |
@@ -485,7 +486,7 @@ under):
 | `NotArithmetic ty` | reserved; not currently produced by any `typeOf` case |
 | `NotLvalue e` | the left-hand side of an `assign` is not a `var`, `index`, or `deref`, or the operand of `&` is not a `var`, `index` or `deref` (§5.2) |
 | `ArityMismatch callee expected got` | a `call`'s argument count doesn't match the callee's parameter count |
-| `BadCast ty` | a `cast` whose target type is an array, or a cast between a pointer and an integer other than a null pointer constant to a pointer or a pointer to `_Bool` (§5.2) |
+| `BadCast ty` | a `cast` whose target type is an array or a struct, or one whose source is a struct or a void expression and whose target is a pointer (6.3.2.3p5, p6 allow a cast either way between a pointer and any integer type; §5.2) |
 | `IncompleteType ty` | an object or parameter of type `void` (6.7p7, 6.7.6.3p4); with `p` a `void *`: `p[i]` (6.5.2.1p1), `sizeof *p` (6.5.3.4p1), `p + n`, `p - n`, `p - q`, `++`, `--`, `+=` and `-=` (6.5.6p2, p3), and `*p` (§5.12) |
 | `BadReturn withValue` | `return e;` in a void function (`true`), `return;` in any other (`false`) (6.8.6.4p1) |
 | `Unrepresentable v radix suffix` | an integer literal with no candidate type wide enough to hold it (§5) |
@@ -791,6 +792,7 @@ entry. The test column is the input of `f` in
 | `literalWrite` | 33 | 6.4.5 | trap (§5.10) | f(21) |
 | `misaligned` | 25 | 6.3.2.3 | trap in detection mode; kept in defined mode (§5.12) | f(22) |
 | `invalidBool` | 12 | 6.2.6.1 | trap | f(23) |
+| `addrTruncated` | 24 | 6.3.2.3 | trap in detection mode; truncates in defined mode | f(24) |
 
 The other `Trap` constructors (`unboundVar`, `unknownFunction`, `notCore`,
 `unrepresentableLiteral`) are constraint violations or surface forms, not

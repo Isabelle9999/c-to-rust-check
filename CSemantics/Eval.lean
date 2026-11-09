@@ -357,7 +357,7 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
           if op == "!=" then return mkVal ⟨true, .int_⟩ (if p.addr == q.addr then 0 else 1)
           if !["-", "<", "<=", ">", ">="].contains op then throw (.notCore "ptr-op")
           if p.prov.isNone || p.prov != q.prov then throw .crossObjectPtrOp
-          if op == "-" then return mkVal ⟨true, .long_⟩ ((p.addr - q.addr : Int) / typeSize ty)
+          if op == "-" then return mkVal x86_64.ptrdiff ((p.addr - q.addr : Int) / typeSize ty)
           applyBinopSame false op ⟨true, .long_⟩ p.addr q.addr
       | .ptr ty p, .int _ k =>
           if op == "+" then ptrAdd mem ty p k
@@ -370,9 +370,10 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
           notDead mem lv; notDead mem rv
           -- D5: with an indeterminate operand, + and - on a pointer give an
           -- indeterminate pointer, a comparison an indeterminate int, and
-          -- p - q an indeterminate long
+          -- p - q an indeterminate ptrdiff
           match ptrTy? lv, ptrTy? rv with
-          | some _, some _ => return .indet (.scalar ⟨true, if op == "-" then .long_ else .int_⟩ false)
+          | some _, some _ =>
+              return .indet (.scalar (if op == "-" then x86_64.ptrdiff else ⟨true, .int_⟩) false)
           | some ty, none | none, some ty =>
               return .indet (if op == "+" || op == "-" then ty else .scalar ⟨true, .int_⟩ false)
           | none, none =>
@@ -380,17 +381,24 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
               applyBinop env.detect op lc rc
   | .cast ty e =>
       match ty with
-      -- a pointer cast keeps address and provenance; 0 becomes null; in
-      -- detection mode an address pt is not aligned for traps (6.3.2.3p7)
+      -- a pointer cast keeps address and provenance; an integer gives the
+      -- address it reduces to and the live exposed block holding it (TS
+      -- 6010 4.3.1), 0 the null pointer (6.3.2.3p3); in detection mode an
+      -- address pt is not aligned for traps, either way (6.3.2.3p7)
       | .ptr pt _ => do
           let v ← evalExpr mem env e
           match v with
-          | .ptr _ p =>
+          | .indet _ => return .indet ty
+          | _ => do
+              let p ← match v with
+                | .ptr _ p => pure p
+                | .int _ 0 => pure (Ptr.mk 0 none)
+                | .int _ _ =>
+                    let a := (convert x86_64 x86_64.uintptr v).toIntVal.toNat
+                    pure (Ptr.mk a (synth mem a))
+                | _        => throw (.notCore "cast-ptr")
               if env.detect && p.addr % typeAlign pt != 0 then throw .misaligned
               return .ptr pt p
-          | .int _ 0 => return .ptr pt ⟨0, none⟩
-          | .indet _ => return .indet ty
-          | _        => throw (.notCore "cast-ptr")
       | _ =>
         match ctypeToIntType ty with
         | .none    => throw (.notCore "cast-array")
@@ -399,6 +407,11 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
             if let .indet _ := v then return .indet ty
             -- a pointer to _Bool compares it with 0 (6.3.1.2)
             notDead mem v
+            -- 6.3.2.3p6: an address the type cannot hold is undefined;
+            -- defined mode truncates, as gcc and clang do
+            if let .ptr _ p := v then
+              if env.detect && it.rank != .bool_ && (p.addr : Int) > it.maxVal x86_64 then
+                throw .addrTruncated
             return convert x86_64 it v
   | .call _ _      => throw (.notCore "call")
   | .assign _ _ _  => throw (.notCore "assign")
@@ -521,7 +534,14 @@ def exposes (mem : Mem) (env : Env) : CExpr → List BlockId
       exposes mem env l ++ (if skip then [] else exposes mem env r)
   -- an address reads nothing of its own
   | .addrOf (.index b i) => exposes mem env b ++ exposes mem env i
-  | .unop _ e | .cast _ e | .quiet e | .field e _ _ _ => exposes mem env e
+  -- a pointer cast to an integer type exposes its block (TS 6010 4.2.5);
+  -- to _Bool it is only compared with null (6.3.1.2)
+  | .cast ty e =>
+      let own := match ctypeToIntType ty, evalExpr mem env e with
+        | some it, .ok (.ptr _ p) => if it.rank == .bool_ then [] else p.prov.toList
+        | _, _ => []
+      own ++ exposes mem env e
+  | .unop _ e | .quiet e | .field e _ _ _ => exposes mem env e
   | .agg _ items => items.attach.flatMap fun ⟨(_, _, _, e), _⟩ => exposes mem env e
   | _ => []
 termination_by e => sizeOf e
