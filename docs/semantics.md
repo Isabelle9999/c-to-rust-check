@@ -431,7 +431,6 @@ semantics does.
 | Pointer cast to a type its address is not aligned for (6.3.2.3p7), or an integer cast to such a pointer type | Undefined behavior at the cast for a pointer source; for an integer source C leaves it to the access (6.3.2.3p5) | Kept: a load or store through it reads or writes the bytes at that address, as gcc and clang do on x86-64. In detection mode (§5.4), `.trapped .misaligned` at the cast either way, the stricter direction for an integer source (§5.12) |
 | Pointer cast to an integer type that cannot hold its address (6.3.2.3p6) | Undefined behavior | Truncated by `convert`, as gcc and clang do. In detection mode (§5.4), `.trapped .addrTruncated` at the cast |
 | A never-written byte (a struct's padding, an uninitialized object's) read through a character type | Not undefined: padding takes unspecified values (6.2.6.1p6), and a read at a character type is defined whatever the representation (p5) | An indeterminate value, which traps `.indetUse` where it is used, as clang's memory sanitizer reports (§5.2, §5.12) |
-| A pointer rebuilt from bytes, used in the statement that reads a byte of a pointer to its object | Defined (TS 6010: the read exposes the object first) | Exposure takes effect when the statement ends, so the rebuilt pointer has no provenance there: an access through it traps `.oobDeref` (§5.12) |
 | Read of a never-written struct or union whose address is never taken, copied whole (6.3.2.1p2) | Undefined behavior | Copied, bytes and all; no trap: every struct and union is a memory object, and a struct value is never a trap representation (6.2.6.1p6); a member read from the copy is still an indeterminate value (§5.3) |
 | Expression evaluation order | Unspecified | Fixed left-to-right (elaborator makes all side-effecting subexpressions explicit before evaluation) |
 | Right-shift of negative signed integer | Implementation-defined | Arithmetic (sign-extending) shift on every signed type, since `x86_64.arithRShift = true` |
@@ -1179,8 +1178,7 @@ object's.
   pointers that work, as gcc and clang give; one whose object was never
   exposed has none, so an access through it traps `oobDeref` and
   arithmetic on it `ptrArithOOB`.  A pointer stored whole keeps its own
-  provenance, and so does one in a struct copied whole (TS 6010).  A
-  statement's reads expose when the statement ends (the deviation table).
+  provenance, and so does one in a struct copied whole (TS 6010).
   Freeing a block drops it from the exposed set; reading a dangling
   pointer's bytes can add it back, and synthesis still skips it.  A byte never written, a struct's padding included,
   reads as an indeterminate value (§5.2), which traps where it is used, as
@@ -1195,8 +1193,8 @@ generic byte swaps of ints, structs and pointers, a union's bytes copied,
 a one-past pointer rebuilt, character reads, misaligned reads in both
 modes, an implicit conversion's included, each value checked against gcc
 and clang at `-O0` and `-O2`; exposure (an operand `&&` skips, a
-statement's end, an ended object); the rejections; 40 accept/reject
-oracle cases; `call_order.c` f(12), a void call's note;
+statement's own exposures, an ended object); the rejections; 40
+accept/reject oracle cases; `call_order.c` f(12), a void call's note;
 `trap_classes.c` f(22), `misaligned`, and f(23), `invalidBool`, reachable
 now that a `_Bool`'s byte can be written; the corpus program
 `byte_swap`.

@@ -2599,14 +2599,14 @@ private def runVoids : IO Unit := do
   -- exposed (TS 6010): q is given b's address each time (b sits 8 bytes
   -- past a); b is exposed when a byte of a pointer to it is read, by k = 1
   -- and by k = 2's right operand of &&, not by k = 3's, which is skipped,
-  -- and only once k = 4's statement ends
+  -- and by k = 4's own statement, which sees its own exposure (§5.12)
   let ex := "int f(int k) { int a = 5; int b = 7; int *p = &a; int *pb = &b; int *q = 0; " ++
     "unsigned char *x = (unsigned char *)&q; unsigned char *y = (unsigned char *)&p; " ++
     "for (int i = 0; i < 8; i++) x[i] = y[i]; int z = k == 2 && *(unsigned char *)&pb; " ++
     "if (k == 1) { unsigned char t = *(unsigned char *)&pb; x[0] = t; } " ++
     "else x[0] = (unsigned char)(x[0] + 8); " ++
     "if (k == 4) return (*(unsigned char *)&pb & 0) + *q; return *q + (pb == &b) + z; }"
-  for (k, v) in [(0, none), (1, some 8), (2, some 9), (3, none), (4, none)] do
+  for (k, v) in [(0, none), (1, some 8), (2, some 9), (3, none), (4, some 7)] do
     match ← runSrc ex [.scalar (vi32 k)], v with
     | .trapped .oobDeref _, none => pure ()
     | .done (some (.int _ r)), some v' => if r != v' then throw (IO.userError s!"voids: exposure: f({k}): expected {v'}, got {r}")
@@ -2659,6 +2659,47 @@ private def runVoids : IO Unit := do
     let got ← verdict src
     if (got.splitOn want).length < 2 then throw (IO.userError s!"voids: {src}: expected {want}, got {got}")
   IO.println "voids: void functions, expressions and pointers as gcc and clang run them; pointers copied byte by byte keep their objects once exposed; misaligned casts trap in detection mode; void programs C rejects rejected, each for its reason"
+
+-- a statement sees its own exposures (TS 6010): an object a statement's
+-- expressions expose is exposed for all of them, so a round trip through an
+-- integer, a pointer copied byte by byte and a struct holding one keep
+-- their object in the statement that exposes it; an object exposed only
+-- after it ends still gives no provenance, and a synthesis sequenced before
+-- the exposure succeeds too, where TS 6010 gives no provenance (that input
+-- is not reported). The last two programs are this allocator's layout: b
+-- sits 8 bytes past a. Only character reads of a pointer's bytes, so no
+-- program here is a strict-aliasing case
+private def runExposure : IO Unit := do
+  for (name, src, v) in [
+      ("a round trip through an integer",
+        "int f(int k) { int x = k; return *(int *)(unsigned long)&x; }", some 5),
+      ("a pointer copied byte by byte",
+        "int f(int k) { int b = k; int *pb = &b; unsigned char *y = (unsigned char *)&pb; " ++
+          "return *(int *)((unsigned long)y[0] | ((unsigned long)y[1] << 8) | " ++
+          "((unsigned long)y[2] << 16) | ((unsigned long)y[3] << 24) | " ++
+          "((unsigned long)y[4] << 32) | ((unsigned long)y[5] << 40) | " ++
+          "((unsigned long)y[6] << 48) | ((unsigned long)y[7] << 56)); }", some 5),
+      ("a struct holding a pointer copied byte by byte",
+        "struct S { int *p; }; int f(int k) { int a = k; int b = k + 1; struct S s; struct S t; " ++
+          "s.p = &a; unsigned char *d = (unsigned char *)&t; unsigned char *y = (unsigned char *)&s; " ++
+          "for (int i = 0; i < 8; i++) d[i] = y[i]; d[0] = (unsigned char)(d[0] + 8); " ++
+          "return (int)((unsigned long)&b & 0) + *t.p; }", some 6),
+      ("an object exposed after it ends",
+        "int f(int k) { int *d = 0; int *pt = 0; { int t = k; pt = &t; } " ++
+          "unsigned char *x = (unsigned char *)&d; unsigned char *y = (unsigned char *)&pt; " ++
+          "for (int i = 0; i < 8; i++) x[i] = y[i]; " ++
+          "return (*(unsigned char *)&pt & 0) + *d; }", none),
+      ("a synthesis before the exposure",
+        "int f(int k) { int a = k; int b = k + 1; int *p = &a; int *pb = &b; int *q = p; " ++
+          "unsigned char *x = (unsigned char *)&q; x[0] = (unsigned char)(x[0] + 8); " ++
+          "return *q + (*(unsigned char *)&pb & 0); }", some 6)] do
+    for d in [false, true] do
+      match ← runSrc src [.scalar (vi32 5)] d, v with
+      | .trapped .oobDeref _, none => pure ()
+      | .done (some (.int _ r)), some v' =>
+        if r != v' then throw (IO.userError s!"exposure: {name}: expected {v'}, got {r}")
+      | r, _ => throw (IO.userError s!"exposure: {name}: expected {v}, got {repr r}")
+  IO.println "exposure: a statement sees its own exposures: a round trip through an integer and a byte copy keep their object; an object exposed after it ends gives none"
 
 -- casts between pointers and integers (tests/locations/ptrints.c): each
 -- value gcc and clang give at -O0 and -O2, none of them an address, and
@@ -4807,6 +4848,7 @@ def main : IO Unit := do
   runStatics
   runInits
   runVoids
+  runExposure
   runPtrInts
   runStrings
   runCompounds
