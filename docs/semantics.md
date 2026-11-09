@@ -1225,7 +1225,13 @@ exposed set (ISO/IEC TS 6010), as §5.12's byte copies do.
   not copied, so the cast traps `deadPtrUse` (§5.2).  An address the
   integer type cannot hold (6.3.2.3p6) is truncated by `convert`, as gcc
   and clang truncate it, and traps `addrTruncated` in detection mode
-  (§5.4, the deviation table).
+  (§5.4, the deviation table).  Which casts that reaches is this
+  allocator's, as §5.12's `misaligned` is: its addresses fit in 32 bits,
+  so every destination of 16 bits or more holds one and in practice only a
+  character-width destination traps.  So `(int)p` and `(unsigned)p` are
+  defined here in both modes, and a round trip back through a pointer
+  works, where the same program on a native run loses the top half of the
+  address and crashes.
 - **Integer to pointer.**  `(int *)u` is the pointer at the address `u`
   reduces to as a `uintptr_t`, with the provenance `synth` gives it: the
   live exposed object whose range or one past its end holds the address, or
@@ -1279,7 +1285,8 @@ compared and then dereferenced (`oobDeref`), `(_Bool)p`, an object's own
 alignment, a member's address, a one-past-the-end address rebuilt — each
 value the one gcc and clang give at `-O0` and `-O2`, and none of them
 changed by detection mode — then a narrowing cast's truncation and its
-`addrTruncated`, a narrow integer cast back to a pointer, a dangling
+`addrTruncated`, an address through an `int` and back to a pointer, which
+neither mode traps because this allocator's addresses fit, a dangling
 pointer's `deadPtrUse`, the elaborated program compiled by gcc, and the
 four casts C rejects, each for its reason; `runExposure`, five programs for
 a statement's own exposures, including an object exposed only after it ends

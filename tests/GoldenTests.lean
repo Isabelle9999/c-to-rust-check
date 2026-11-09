@@ -2737,11 +2737,20 @@ private def runPtrInts : IO Unit := do
   match ← runSrc narrow [.scalar (vi32 3)] true with
   | .trapped .addrTruncated _ => pure ()
   | r => throw (IO.userError s!"ptrints: a narrowing cast in detection mode: expected Trap.addrTruncated, got {repr r}")
-  -- this allocator's addresses fit an int, so one rebuilds the pointer
-  match ← runSrc ("int f(int k) { int a = k; unsigned long u = (unsigned long)&a; " ++
-      "int n = (int)u; int *p = (int *)n; return *p; }") [.scalar (vi32 5)] with
-  | .done (some (.int _ 5)) => pure ()
-  | r => throw (IO.userError s!"ptrints: a narrow integer cast to a pointer: expected 5, got {repr r}")
+  -- this allocator's addresses fit in 32 bits, so any destination of 16 bits
+  -- or more holds one: the pointer rebuilds, and the cast to int does not
+  -- trap in detection mode either, where the same program on a native run
+  -- keeps only the low half of the address and crashes (§5.13)
+  for (name, src) in [
+      ("a narrow integer cast to a pointer",
+        "int f(int k) { int a = k; unsigned long u = (unsigned long)&a; " ++
+          "int n = (int)u; int *p = (int *)n; return *p; }"),
+      ("an address cast to int and back",
+        "int f(int k) { int a = k; int n = (int)&a; int *p = (int *)n; return *p; }")] do
+    for d in [false, true] do
+      match ← runSrc src [.scalar (vi32 5)] d with
+      | .done (some (.int _ 5)) => pure ()
+      | r => throw (IO.userError s!"ptrints: {name}: expected 5, got {repr r}")
   -- a dangling pointer cast to an integer is a use of it, not a copy (D8)
   match ← runSrc ("int *dangle(int k) { int v = k; int *p = &v; return p; } " ++
       "int f(int k) { int *d = dangle(k); unsigned long u = (unsigned long)d; return u != 0; }")

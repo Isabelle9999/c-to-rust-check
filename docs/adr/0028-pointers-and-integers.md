@@ -117,8 +117,18 @@ oracle cases at all: `-Wpointer-to-int-cast` and `-Wint-to-pointer-cast`
 are on by default and the oracle builds use `-Werror`, so Lean fixtures
 carry them. A program can now name any address, so detection mode's
 `misaligned` depends on this allocator's layout, as 0027 already recorded
-for pointer casts. `objAlign` is a `simp` definition because the
-concrete-run proofs reach it through `allocObjs`.
+for pointer casts. `addrTruncated` depends on it as well, and in the
+lenient direction: this allocator's addresses fit in 32 bits, so every
+destination of 16 bits or more can hold one and only a character-width
+destination reaches the trap. `(int)p` and `(unsigned)p` are therefore
+defined in both modes, and a round trip through one works, where the same
+program compiled for x86-64 loses the top half of the address and crashes;
+a report this semantics misses on this allocator, not a wrong value for
+the addresses it gives. Trapping every destination narrower than a
+pointer instead would read 6.3.2.3p6 as a property of the target rather
+than of the value, and would stop the `(unsigned)`-hash program the last
+alternative below keeps working. `objAlign` is a `simp` definition because
+the concrete-run proofs reach it through `allocObjs`.
 
 ## Alternatives considered
 

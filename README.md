@@ -19,8 +19,11 @@ output. This project supplies the missing reference.
   one expression with no order between the two (`i = i++`), with a source
   location. Signed
   overflow wraps, a misaligned pointer reads its bytes, and an address cast
-  to an integer type too narrow for it is truncated, each listed as a
-  deviation in `docs/semantics.md`; a detection mode traps on them instead.
+  to an integer type that cannot hold it is truncated, each listed as a
+  deviation in `docs/semantics.md`; a detection mode traps on them instead,
+  on the addresses this allocator gives, which are not a native run's, so
+  whether a cast is misaligned or loses an address is its layout's
+  (`docs/semantics.md` §5.12, §5.13).
 - **Prove.** The executable step function is proved equivalent to a
   relational small-step semantics, and deterministic, so the code that runs in
   tests is the object the theorems are about. The surface-to-core elaborator
