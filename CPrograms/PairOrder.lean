@@ -167,58 +167,63 @@ private theorem run_done {c : Config} {n : Nat} {v : Option Value}
   simp [run, hs]
 
 -- the one block pair_order's s lives in, with bytes bs, as allocated and
--- after each store; the step set leaves int32 unfolded, hence the literal
-private def blk (bs : Array Memval) : Mem :=
+-- after each store, and ex exposed; the step set leaves int32 unfolded,
+-- hence the literal
+private def blk (bs : Array Memval) (ex : List BlockId := []) : Mem :=
   { blocks := #[{ base := 4096, size := 8, live := true, readOnly := false, bytes := bs }],
-    next := 4105 }
+    next := 4105, exposed := ex }
+
+-- exposure changes what is exposed only, so the step set never computes it
+private theorem expose_blk (bs : Array Memval) (ex xs : List BlockId) :
+    expose (blk bs ex) xs = blk bs (xs.foldl (fun ex b => if ex.contains b then ex else b :: ex) ex) := rfl
 
 private def undef8 : Array Memval := Array.replicate 8 .undef
 
 private theorem alloc_blk : alloc Mem.empty 8 4 = some (blk undef8, 0) := by
   simp [alloc, Mem.empty, blk, undef8]
 
-private theorem wf_blk (bs : Array Memval) (h : bs.size = 8) : (blk bs).wf := by
+private theorem wf_blk (bs : Array Memval) (ex : List BlockId) (h : bs.size = 8) : (blk bs ex).wf := by
   refine ⟨by simp [blk], ?_, ?_, ?_, ?_⟩ <;> intro i hi <;> simp [blk] at hi <;> subst hi <;>
     simp [blk, h]
 
-private theorem objPtr_blk (bs : Array Memval) : objPtr (blk bs) 0 = ⟨4096, some 0⟩ := by
+private theorem objPtr_blk (bs : Array Memval) (ex : List BlockId) : objPtr (blk bs ex) 0 = ⟨4096, some 0⟩ := by
   simp [objPtr, blk]
 
 -- &s->f reads the whole struct first (C11 6.5.2.3p3, D8)
-private theorem loadBytes_blk (bs : Array Memval) :
-    loadBytes (blk bs) ⟨4096, some 0⟩ 8 = .ok (getBytes bs 0 8) := by
+private theorem loadBytes_blk (bs : Array Memval) (ex : List BlockId) :
+    loadBytes (blk bs ex) ⟨4096, some 0⟩ 8 = .ok (getBytes bs 0 8) := by
   simp [loadBytes, blk, inRange]
 
-private theorem store_lo (bs : Array Memval) (v : Int) :
-    store (blk bs) ⟨4096, some 0⟩ (.int ⟨true, .int_⟩ v)
-      = .ok (blk (setBytes bs 0 (encode (.int ⟨true, .int_⟩ v)))) := by
+private theorem store_lo (bs : Array Memval) (ex : List BlockId) (v : Int) :
+    store (blk bs ex) ⟨4096, some 0⟩ (.int ⟨true, .int_⟩ v)
+      = .ok (blk (setBytes bs 0 (encode (.int ⟨true, .int_⟩ v))) ex) := by
   simp [store, blk, chunkOf, Chunk.size, rankWidth, x86_64, inRange]
 
-private theorem store_hi (bs : Array Memval) (v : Int) :
-    store (blk bs) ⟨4100, some 0⟩ (.int ⟨true, .int_⟩ v)
-      = .ok (blk (setBytes bs 4 (encode (.int ⟨true, .int_⟩ v)))) := by
+private theorem store_hi (bs : Array Memval) (ex : List BlockId) (v : Int) :
+    store (blk bs ex) ⟨4100, some 0⟩ (.int ⟨true, .int_⟩ v)
+      = .ok (blk (setBytes bs 4 (encode (.int ⟨true, .int_⟩ v))) ex) := by
   simp [store, blk, chunkOf, Chunk.size, rankWidth, x86_64, inRange]
 
-private theorem load_lo (bs : Array Memval) (hs : bs.size = 8) (v : Int)
+private theorem load_lo (bs : Array Memval) (ex : List BlockId) (hs : bs.size = 8) (v : Int)
     (hv : (Scalar.int ⟨true, .int_⟩ v).wf) :
-    load (blk (setBytes bs 0 (encode (.int ⟨true, .int_⟩ v)))) (.int ⟨true, .int_⟩)
+    load (blk (setBytes bs 0 (encode (.int ⟨true, .int_⟩ v))) ex) (.int ⟨true, .int_⟩)
         ⟨4096, some 0⟩ = .ok (.int ⟨true, .int_⟩ v) :=
-  load_store_same (blk bs) _ ⟨4096, some 0⟩ (.int ⟨true, .int_⟩ v) (wf_blk bs hs) hv
-    (store_lo bs v)
+  load_store_same (blk bs ex) _ ⟨4096, some 0⟩ (.int ⟨true, .int_⟩ v) (wf_blk bs ex hs) hv
+    (store_lo bs ex v)
 
-private theorem load_hi (bs : Array Memval) (hs : bs.size = 8) (v : Int)
+private theorem load_hi (bs : Array Memval) (ex : List BlockId) (hs : bs.size = 8) (v : Int)
     (hv : (Scalar.int ⟨true, .int_⟩ v).wf) :
-    load (blk (setBytes bs 4 (encode (.int ⟨true, .int_⟩ v)))) (.int ⟨true, .int_⟩)
+    load (blk (setBytes bs 4 (encode (.int ⟨true, .int_⟩ v))) ex) (.int ⟨true, .int_⟩)
         ⟨4100, some 0⟩ = .ok (.int ⟨true, .int_⟩ v) :=
-  load_store_same (blk bs) _ ⟨4100, some 0⟩ (.int ⟨true, .int_⟩ v) (wf_blk bs hs) hv
-    (store_hi bs v)
+  load_store_same (blk bs ex) _ ⟨4100, some 0⟩ (.int ⟨true, .int_⟩ v) (wf_blk bs ex hs) hv
+    (store_hi bs ex v)
 
 -- a store to hi leaves lo as it was
-private theorem load_lo_of_hi (bs : Array Memval) (v : Int) :
-    load (blk (setBytes bs 4 (encode (.int ⟨true, .int_⟩ v)))) (.int ⟨true, .int_⟩)
-        ⟨4096, some 0⟩ = load (blk bs) (.int ⟨true, .int_⟩) ⟨4096, some 0⟩ :=
-  load_store_other (blk bs) _ ⟨4100, some 0⟩ ⟨4096, some 0⟩ (.int ⟨true, .int_⟩ v)
-    (.int ⟨true, .int_⟩) (store_hi bs v) (by simp [chunkOf, Chunk.size, rankWidth, x86_64])
+private theorem load_lo_of_hi (bs : Array Memval) (ex : List BlockId) (v : Int) :
+    load (blk (setBytes bs 4 (encode (.int ⟨true, .int_⟩ v))) ex) (.int ⟨true, .int_⟩)
+        ⟨4096, some 0⟩ = load (blk bs ex) (.int ⟨true, .int_⟩) ⟨4096, some 0⟩ :=
+  load_store_other (blk bs ex) _ ⟨4100, some 0⟩ ⟨4096, some 0⟩ (.int ⟨true, .int_⟩ v)
+    (.int ⟨true, .int_⟩) (store_hi bs ex v) (by simp [chunkOf, Chunk.size, rankWidth, x86_64])
 
 -- an int in range is its own wrapped value
 private theorem inRange32 (v : Int) (hlo : -2147483648 ≤ v) (hhi : v ≤ 2147483647) :
@@ -234,6 +239,7 @@ macro_rules
       allocObjs, maxObj, typeSize, typeAlign, chunkOfType, Chunk.size, IntType.minVal,
       IntType.maxVal, IntType.modulus, IntType.width, initObj, topConst, storeAt, storeVal,
       evalExpr, evalDet, evalCond, evalCallArgs, noncall, arrayAt, loadVal, isZero, scopes,
+      expose_blk,
       freeAll, conv, promote, intTy, applyBinop, applyBinopSame, checked, usualArithType, ptrTy?,
       notDead, int32, Std.HashMap.getElem_insert, alloc_blk, objPtr_blk, loadBytes_blk,
       store_lo, store_hi, load_lo, load_hi, load_lo_of_hi, setBytes_size, undef8, pure,

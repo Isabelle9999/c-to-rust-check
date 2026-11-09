@@ -24,6 +24,7 @@ private def renderDecl : CType → String → String
   | .scalar it c, d => (if c then "const " else "") ++ renderIntType it ++ (if d.isEmpty then "" else " " ++ d)
   | .enum n c, d    => (if c then "const " else "") ++ "enum " ++ n ++ (if d.isEmpty then "" else " " ++ d)
   | .struct n _ _ c, d => (if c then "const " else "") ++ "__s_" ++ n ++ (if d.isEmpty then "" else " " ++ d)
+  | .void c, d      => (if c then "const " else "") ++ "void" ++ (if d.isEmpty then "" else " " ++ d)
   | .array e len, d => renderDecl e (d ++ "[" ++ toString len ++ "]")
   | .ptr p c, d     =>
       let d := "*" ++ (if c then " const" ++ (if d.isEmpty then "" else " " ++ d) else d)
@@ -174,7 +175,9 @@ private def renderStmt : String → CStmt → String
   | ind, .ret .none     => ind ++ "return;\n"
   -- a check changes nothing, so the C has none
   | _, .exprstmt (.unseq _ _) => ""
-  | ind, .exprstmt e    => ind ++ renderExpr lits e ++ ";\n"
+  -- an expression statement is a void expression (6.8.3p2)
+  | ind, .exprstmt (.call f as) => ind ++ renderExpr lits (.call f as) ++ ";\n"
+  | ind, .exprstmt e    => ind ++ "(void)" ++ renderExpr lits e ++ ";\n"
   | ind, .block body    => ind ++ "{\n" ++ renderStmts (ind ++ "    ") body ++ ind ++ "}\n"
   | ind, .codeLoc _ s   => renderStmt ind s
 termination_by _ s => sizeOf s

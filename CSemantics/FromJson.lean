@@ -56,19 +56,22 @@ private def enumsDefined (enums : List CEnumDef) : CType → Bool
   | .array e _      => enumsDefined enums e
   | .scalar _ _     => true
   | .struct _ s _ _ => s > 0
+  | .void _         => true
 
 -- a string literal before it has an object: a name no C identifier has
 private def litMark (bs : List Nat) : String := "\"" ++ ",".intercalate (bs.map toString)
 
 -- CType: string (non-const scalar), {"ptr": CType, "const"?: bool},
 -- {"array": CType, "len": expr}, {"enum": string, "const"?: bool}, or
--- {"struct": string, "const"?: bool}, or {"type": string, "const"?: bool};
+-- {"struct": string, "const"?: bool}, or {"type": string, "const"?: bool},
+-- "void" among the strings;
 -- an array's length is an integer constant expression over the program's
 -- enumerators, above 0 (C11 6.7.6.2p1); a struct or union is ss's type of
 -- that tag (size 0 while its definition is still being read)
 mutual
 private partial def parseCType? (enums : List CEnumDef) (ss : List CType) (j : Json) : Except String CType := do
   match j with
+  | .str "void" => return .void false
   | .str s   =>
     let it ← parseIntTypeStr? s
     return .scalar it false
@@ -100,6 +103,8 @@ private partial def parseCType? (enums : List CEnumDef) (ss : List CType) (j : J
     match j.getObjVal? "array" with
     | .ok arrJ =>
       let elem ← parseCType? enums ss arrJ
+      -- C11 6.7.6.2p1: an element's type is complete
+      if isVoid elem then .error "array of void"
       match constValue enums (← j.getObjVal? "len" >>= fromJsonCExpr? enums ss) with
       | some n =>
         if n ≤ 0 then .error s!"array length {n} is not above 0"
@@ -109,10 +114,11 @@ private partial def parseCType? (enums : List CEnumDef) (ss : List CType) (j : J
       | none   => .error "array length is not an integer constant expression"
     | .error _ =>
       let tyStr   ← j.getObjValAs? String "type"
-      let it      ← parseIntTypeStr? tyStr
       let isConst := match j.getObjValAs? Bool "const" with
         | .ok b    => b
         | .error _ => false
+      if tyStr == "void" then return .void isConst
+      let it      ← parseIntTypeStr? tyStr
       return .scalar it isConst
   | _ => .error "CType: expected string or object"
 
@@ -219,6 +225,7 @@ private partial def fromJsonCExpr? (enums : List CEnumDef) (ss : List CType) (j 
 -- sizeof's or _Alignof's type: a complete one (C11 6.5.3.4p1)
 private partial def typeArg? (enums : List CEnumDef) (ss : List CType) (j : Json) : Except String CType := do
   let ty ← parseCType? enums ss j
+  if isVoid ty then .error "sizeof or _Alignof of void"
   if enumsDefined enums ty then return ty
   else .error "sizeof or _Alignof of an enumeration not defined before it"
 end
@@ -361,10 +368,11 @@ private def completeType (ss : List CType) : CType → CType
   | ty         => ty
 
 -- a member's type is complete unless it is reached through a pointer
--- (C11 6.7.2.1p3)
+-- (C11 6.7.2.1p3); void never is (6.2.5p19)
 private def complete : CType → Bool
   | .struct _ s _ _ => s > 0
   | .array e _      => complete e
+  | .void _         => false
   | _               => true
 
 -- structs: [{"name": string, "union"?: true, "fields": [{"name": string,
@@ -547,15 +555,15 @@ private partial def openLens (ctx : TyCtx) (consts : List String) (enums : List 
   | s                => return s
 where go := openLens ctx consts enums
 
--- CProgram: schema_version must be exactly 12; checked before any other
+-- CProgram: schema_version must be exactly 13; checked before any other
 -- field; the enumerators come first, for the array lengths and assertions,
 -- then the structs and unions
 instance : Lean.FromJson CProgram where
   fromJson? j := do
     let sv ← match j.getObjVal? "schema_version" with
-      | .error _ => .error "schema_version: missing, expected 12"
+      | .error _ => .error "schema_version: missing, expected 13"
       | .ok v    => v.getInt?
-    if sv ≠ 12 then .error s!"schema_version: expected 12, got {sv}"
+    if sv ≠ 13 then .error s!"schema_version: expected 13, got {sv}"
     else do
     let file      ← j.getObjValAs? String       "file"
     let enums     ← match j.getObjVal? "enums" with
@@ -631,6 +639,8 @@ private def toJsonCType : CType → Json
   | .ptr    p true   => Json.mkObj [("const", .bool true), ("ptr", toJsonCType p)]
   | .struct n _ _ false => Json.mkObj [("struct", .str n)]
   | .struct n _ _ true  => Json.mkObj [("const", .bool true), ("struct", .str n)]
+  | .void false      => .str "void"
+  | .void true       => Json.mkObj [("const", .bool true), ("type", .str "void")]
 
 instance : Lean.ToJson CType where toJson := toJsonCType
 
@@ -784,7 +794,7 @@ instance : Lean.ToJson CProgram where
   toJson p :=
     let base := [("file",           .str p.file),
                  ("functions",      .arr (p.functions.map toJsonCFunc).toArray),
-                 ("schema_version", .num 12)]
+                 ("schema_version", .num 13)]
     let withEnums := if p.enums.isEmpty then base
       else base ++ [("enums", .arr (p.enums.map toJsonCEnumDef).toArray)]
     let withEnums := if p.structs.isEmpty then withEnums

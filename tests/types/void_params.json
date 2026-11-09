@@ -50,7 +50,267 @@
       "name": "g_empty",
       "params": [],
       "ret": "int"
+    },
+    {
+      "body": [
+        {
+          "kind": "assign",
+          "lhs": {
+            "e": {
+              "kind": "var",
+              "name": "p"
+            },
+            "kind": "deref"
+          },
+          "loc": {
+            "col": 24,
+            "line": 3
+          },
+          "op": "=",
+          "rhs": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 1
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 6,
+        "line": 3
+      },
+      "name": "g_void",
+      "params": [
+        {
+          "name": "p",
+          "type": {
+            "ptr": "int"
+          }
+        }
+      ],
+      "ret": "void"
+    },
+    {
+      "body": [
+        {
+          "cond": {
+            "e": {
+              "kind": "var",
+              "name": "p"
+            },
+            "kind": "deref"
+          },
+          "kind": "if",
+          "loc": {
+            "col": 24,
+            "line": 4
+          },
+          "then": [
+            {
+              "kind": "return",
+              "loc": {
+                "col": 32,
+                "line": 4
+              }
+            }
+          ]
+        },
+        {
+          "kind": "assign",
+          "lhs": {
+            "e": {
+              "kind": "var",
+              "name": "p"
+            },
+            "kind": "deref"
+          },
+          "loc": {
+            "col": 41,
+            "line": 4
+          },
+          "op": "=",
+          "rhs": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 2
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 6,
+        "line": 4
+      },
+      "name": "g_early",
+      "params": [
+        {
+          "name": "p",
+          "type": {
+            "ptr": "int"
+          }
+        }
+      ],
+      "ret": "void"
+    },
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 25,
+            "line": 5
+          },
+          "value": {
+            "kind": "var",
+            "name": "p"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 7,
+        "line": 5
+      },
+      "name": "g_vptr",
+      "params": [
+        {
+          "name": "p",
+          "type": {
+            "ptr": "void"
+          }
+        }
+      ],
+      "ret": {
+        "ptr": "void"
+      }
+    },
+    {
+      "body": [
+        {
+          "expr": {
+            "e": {
+              "kind": "var",
+              "name": "p"
+            },
+            "kind": "cast",
+            "type": "void"
+          },
+          "kind": "exprstmt",
+          "loc": {
+            "col": 38,
+            "line": 6
+          }
+        },
+        {
+          "kind": "return",
+          "loc": {
+            "col": 47,
+            "line": 6
+          },
+          "value": {
+            "kind": "var",
+            "name": "p"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 13,
+        "line": 6
+      },
+      "name": "g_cvptr",
+      "params": [
+        {
+          "name": "p",
+          "type": {
+            "ptr": {
+              "const": true,
+              "type": "void"
+            }
+          }
+        }
+      ],
+      "ret": {
+        "ptr": {
+          "const": true,
+          "type": "void"
+        }
+      }
+    },
+    {
+      "body": [
+        {
+          "init": {
+            "kind": "var",
+            "name": "p"
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 27,
+            "line": 7
+          },
+          "name": "q",
+          "type": {
+            "ptr": "int"
+          }
+        },
+        {
+          "kind": "return",
+          "loc": {
+            "col": 35,
+            "line": 7
+          },
+          "value": {
+            "kind": "binop",
+            "l": {
+              "e": {
+                "kind": "var",
+                "name": "q"
+              },
+              "kind": "deref"
+            },
+            "op": "+",
+            "r": {
+              "kind": "binop",
+              "l": {
+                "kind": "var",
+                "name": "p"
+              },
+              "op": "!=",
+              "r": {
+                "e": {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 0
+                },
+                "kind": "cast",
+                "type": {
+                  "ptr": "void"
+                }
+              }
+            }
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 7
+      },
+      "name": "g_cast",
+      "params": [
+        {
+          "name": "p",
+          "type": {
+            "ptr": "void"
+          }
+        }
+      ],
+      "ret": "int"
     }
   ],
-  "schema_version": 12
+  "schema_version": 13
 }

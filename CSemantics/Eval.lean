@@ -161,13 +161,16 @@ private def ctypeToIntType : CType → Option IntType
 
 -- the chunk a load or store of an object of type ty moves; an enum is
 -- resolved first, and an array is never loaded whole, so its chunk is its
--- element's; a struct moves as bytes (loadVal, storeVal), never as a chunk
+-- element's; a struct moves as bytes (loadVal, storeVal), never as a chunk;
+-- void is never loaded or stored (the type checker rejects it), and sizes
+-- as one byte, so its size and alignment are positive
 def chunkOfType : CType → Chunk
   | .scalar it _     => .int it
   | .ptr _ _         => .ptr
   | .enum _ _        => .int ⟨true, .int_⟩
   | .array e _       => chunkOfType e
   | .struct _ _ _ _  => .int ⟨false, .char_⟩
+  | .void _          => .int ⟨false, .char_⟩
 
 -- size and alignment in bytes (ABI 3.1.2): a scalar's alignment is its
 -- size, an array has its element's alignment and len times its size, and a
@@ -233,13 +236,17 @@ def ptrTy? : Value → Option CType
   | _                  => none
 
 -- a load at type ty; never-written bytes give an indeterminate value (D5);
--- a struct or union is its bytes, as they are (6.2.6.1p6)
+-- a struct or union is its bytes, as they are (6.2.6.1p6); a pointer not
+-- stored whole gets its provenance by synthesis (TS 6010)
 def loadVal (mem : Mem) (ty : CType) (p : Ptr) : Except Trap Value := do
   if let .struct _ size _ _ := ty then
     return .agg ty (← (loadBytes mem p size).mapError memTrap)
   match ← (load mem (chunkOfType ty) p).mapError memTrap, ty with
   | .int it v, _      => return .int it v
-  | .ptr q, .ptr pt _ => return .ptr pt q
+  | .ptr q, .ptr pt _ =>
+      match (loadBytes mem p (chunkOfType ty).size).toOption.bind wholePtr? with
+      | some _ => return .ptr pt q
+      | none   => return .ptr pt ⟨q.addr, synth mem q.addr⟩
   | .ptr _, _         => throw (.notCore "ptr-load")
   | .indet _, _       => return .indet ty
 
@@ -373,11 +380,14 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
               applyBinop env.detect op lc rc
   | .cast ty e =>
       match ty with
-      -- a qualifier-only cast keeps address and provenance; 0 becomes null
+      -- a pointer cast keeps address and provenance; 0 becomes null; in
+      -- detection mode an address pt is not aligned for traps (6.3.2.3p7)
       | .ptr pt _ => do
           let v ← evalExpr mem env e
           match v with
-          | .ptr _ p => return .ptr pt p
+          | .ptr _ p =>
+              if env.detect && p.addr % typeAlign pt != 0 then throw .misaligned
+              return .ptr pt p
           | .int _ 0 => return .ptr pt ⟨0, none⟩
           | .indet _ => return .indet ty
           | _        => throw (.notCore "cast-ptr")
@@ -485,6 +495,50 @@ def accLoc (mem : Mem) (env : Env) : CExpr × Bool × CExpr → Option (Bool × 
 termination_by x => sizeOf x
 
 end
+
+-- the blocks e exposes as it is evaluated: those of the pointers whose
+-- bytes it reads at an integer type (TS 6010); an operand && or || skips
+-- exposes nothing
+def exposes (mem : Mem) (env : Env) : CExpr → List BlockId
+  | .index b i =>
+      let own := match evalArr mem env b, evalExpr mem env i with
+        | .ok (p, e, len, n), .ok iv =>
+            match elemPtr n p e len iv false with
+            | .ok q => fragsAt mem e q
+            | .error _ => []
+        | _, _ => []
+      own ++ exposes mem env b ++ exposes mem env i
+  | .deref pe =>
+      let own := match evalExpr mem env pe with
+        | .ok (.ptr ty p) => fragsAt mem ty p
+        | _ => []
+      own ++ exposes mem env pe
+  | .binop op l r =>
+      let skip := (op == "&&" || op == "||") &&
+        match evalExpr mem env l with
+        | .ok lv => (op == "&&") == isZero lv
+        | .error _ => true
+      exposes mem env l ++ (if skip then [] else exposes mem env r)
+  -- an address reads nothing of its own
+  | .addrOf (.index b i) => exposes mem env b ++ exposes mem env i
+  | .unop _ e | .cast _ e | .quiet e | .field e _ _ _ => exposes mem env e
+  | .agg _ items => items.attach.flatMap fun ⟨(_, _, _, e), _⟩ => exposes mem env e
+  | _ => []
+termination_by e => sizeOf e
+decreasing_by all_goals first
+  | decreasing_tactic
+  | (have := List.sizeOf_lt_of_mem ‹_ ∈ _›; simp only [Prod.mk.sizeOf_spec] at *; simp_wf; omega)
+where
+  -- the blocks of the pointer bytes a load at an integer type ty reads at p
+  fragsAt (mem : Mem) (ty : CType) (p : Ptr) : List BlockId :=
+    match ty, loadBytes mem p (typeSize ty) with
+    | .scalar _ _, .ok cells | .enum _ _, .ok cells =>
+        cells.filterMap fun | .frag q _ => q.prov | _ => none
+    | _, _ => []
+
+-- the blocks es expose, evaluated in mem
+def exposedBy (mem : Mem) (env : Env) (es : List CExpr) : List BlockId :=
+  es.flatMap (exposes mem env)
 
 -- a value D5 requires determinate: a condition, an index, a call argument,
 -- a returned value

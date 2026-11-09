@@ -254,7 +254,8 @@ structure Frame where
 
 **Return** restores the caller's bindings and binds the return value into
 the destination if `dest = some x`.  If the
-callee returns void (`ret .none`) but the frame expects a value
+callee returns no value (`ret .none`, by reaching its `}`; a void
+function's call is never given a destination) but the frame expects one
 (`dest = some _`), execution traps with `.noReturnValue callee` rather than
 leaving the destination unbound.  **Recursion** is bounded only by the fuel
 counter; no separate depth limit exists.
@@ -399,9 +400,12 @@ place (`.sizeofExpr` never reaches the core), and nothing in `e` runs: no
 increment, call or trap.  `sizeof e` is not yet an integer constant
 expression: the type of `e` is known only to the type checker.
 
-The following behaviors are **defined** in this semantics but are
-**undefined behavior** in ISO C.  Code that relies on the C-UB column is
-not portable; the Lean column states what this semantics does.
+The following behaviors differ from ISO C.  Most are **defined** in this
+semantics but are **undefined behavior** in ISO C; code that relies on
+those is not portable.  Two go the other way, trapping on a program C
+defines: a character read of a never-written byte, and a pointer rebuilt
+from bytes read in the same statement.  The Lean column states what this
+semantics does.
 
 | Scenario | ISO C | This semantics |
 |---|---|---|
@@ -424,12 +428,15 @@ not portable; the Lean column states what this semantics does.
 | Dereference of a pointer to an object whose lifetime ended | Undefined behavior | `.trapped .deadDeref` |
 | Store to a `const` object through a pointer that casts `const` away | Undefined behavior | `.trapped .constWrite` |
 | Store to a string literal (6.4.5p7) | Undefined behavior | `.trapped .literalWrite` (§5.10) |
+| Pointer cast to a type its address is not aligned for (6.3.2.3p7) | Undefined behavior | Kept: a load or store through it reads or writes the bytes at that address, as gcc and clang do on x86-64. In detection mode (§5.4), `.trapped .misaligned` at the cast (§5.12) |
+| A never-written byte (a struct's padding, an uninitialized object's) read through a character type | Not undefined: padding takes unspecified values (6.2.6.1p6), and a read at a character type is defined whatever the representation (p5) | An indeterminate value, which traps `.indetUse` where it is used, as clang's memory sanitizer reports (§5.2, §5.12) |
+| A pointer rebuilt from bytes, used in the statement that reads a byte of a pointer to its object | Defined (TS 6010: the read exposes the object first) | Exposure takes effect when the statement ends, so the rebuilt pointer has no provenance there: an access through it traps `.oobDeref` (§5.12) |
 | Read of a never-written struct or union whose address is never taken, copied whole (6.3.2.1p2) | Undefined behavior | Copied, bytes and all; no trap: every struct and union is a memory object, and a struct value is never a trap representation (6.2.6.1p6); a member read from the copy is still an indeterminate value (§5.3) |
 | Expression evaluation order | Unspecified | Fixed left-to-right (elaborator makes all side-effecting subexpressions explicit before evaluation) |
 | Right-shift of negative signed integer | Implementation-defined | Arithmetic (sign-extending) shift on every signed type, since `x86_64.arithRShift = true` |
 | Enum's integer type | Implementation-defined | `unsigned int` when no enumerator is negative, else `int` |
 | Call to undeclared function | Undefined behavior | `.trapped (.unknownFunction name)` |
-| Callee returns void; caller expects a value | Undefined behavior | `.trapped (.noReturnValue fn)` |
+| The `}` of a non-void function reached, its call's value used (6.9.1p12) | Undefined behavior | `.trapped (.noReturnValue fn)` |
 
 Two related behaviors are standard-compliant, not deviations, and are listed
 here only because they are easy to mistake for one: converting an
@@ -474,11 +481,13 @@ under):
 |---|---|
 | `UnboundVar name` | a `var` (or `call`) name not in `ctx.vars` / `ctx.funcs` |
 | `UnknownEnum name` | an `enumConst` not in `enumConsts`, or an `enum` `CType` whose tag is not in `enumTypes` |
-| `NotScalar ty` | a type that is not an integer where one is required: an arithmetic operand (a pointer only under `+` and `-`, or `<`, `<=`, `>` and `>=` against a pointer, §5.2), an index, an index base other than an array or a pointer, a switch controlling expression (6.8.4.2p1); or an array as an assignment destination (6.5.16p2) |
+| `NotScalar ty` | a type that is not an integer where one is required: an arithmetic operand (a pointer only under `+` and `-`, or `<`, `<=`, `>` and `>=` against a pointer, §5.2), an index, an index base other than an array or a pointer, a switch controlling expression (6.8.4.2p1); or an array as an assignment destination (6.5.16p2); or a void expression's value used (6.3.2.2p1, §5.12; beside `==` or `!=` it is `BadOperands`) |
 | `NotArithmetic ty` | reserved; not currently produced by any `typeOf` case |
 | `NotLvalue e` | the left-hand side of an `assign` is not a `var`, `index`, or `deref`, or the operand of `&` is not a `var`, `index` or `deref` (§5.2) |
 | `ArityMismatch callee expected got` | a `call`'s argument count doesn't match the callee's parameter count |
-| `BadCast ty` | a `cast` whose target type is an array, or a cast to or from a pointer other than the pointer-cast forms §5.2 allows |
+| `BadCast ty` | a `cast` whose target type is an array, or a cast between a pointer and an integer other than a null pointer constant to a pointer or a pointer to `_Bool` (§5.2) |
+| `IncompleteType ty` | an object or parameter of type `void` (6.7p7, 6.7.6.3p4); with `p` a `void *`: `p[i]` (6.5.2.1p1), `sizeof *p` (6.5.3.4p1), `p + n`, `p - n`, `p - q`, `++`, `--`, `+=` and `-=` (6.5.6p2, p3), and `*p` (§5.12) |
+| `BadReturn withValue` | `return e;` in a void function (`true`), `return;` in any other (`false`) (6.8.6.4p1) |
 | `Unrepresentable v radix suffix` | an integer literal with no candidate type wide enough to hold it (§5) |
 | `AssignToConst target` | an `assign` or `incdec` whose target (a `var`, `index`, or `deref`) has `const`-qualified type — see §5.2 |
 | `NotPointer ty` | unop `*`'s operand is not a pointer (§5.2) |
@@ -499,7 +508,8 @@ pointers to variables run (ADR `0008-pointers-at-run-time.md`, below).
 
 **Accepted syntax.** A pointer declarator for a parameter, local, or return
 type, where the pointee is an integer type, an enum, a typedef'd integer
-type, another pointer, or an array; `const` may sit at any level (`const int *`,
+type, another pointer, an array, a struct or union, or `void` (§5.12);
+`const` may sit at any level (`const int *`,
 `int *const`, `const int *const *`), including through a typedef naming a
 pointer type.  `&e` and `*e`; `*e` also as the target of `=`, compound
 assignment, and `++`/`--`.  `==`/`!=` between two pointers, or between a
@@ -507,8 +517,8 @@ pointer and a null pointer constant (an integer constant expression whose
 value is 0, §5 — C11 6.3.2.3p3); `<`, `<=`, `>`, `>=` and `-` between two
 pointers.  A pointer as a condition (`if`,
 `while`, `for`, `do`, `!`, `&&`, `||`, and the condition of `?:`), and as
-either or both arms of `?:` itself.  Casts that change only the pointee's
-own top-level `const`, that turn a null pointer constant into a pointer, or
+either or both arms of `?:` itself.  Casts from one object pointer type to
+another (6.3.2.3p7), that turn a null pointer constant into a pointer, or
 that turn a pointer into `_Bool`.
 
 **Static rules** (`CSemantics/Types.lean`'s `typeOf`):
@@ -524,8 +534,9 @@ that turn a pointer into `_Bool`.
   (6.8.6.4p3): destination `D`, source `S` — both arithmetic; or `D` a
   pointer and the source a null pointer constant; or both pointers whose
   pointees, each with only its own top-level `const` removed, are
-  `compatible` (a deeper `const` must match exactly), and `D`'s pointee is
-  `const` if `S`'s is; or `D` is `_Bool` and `S` is a pointer (6.3.1.2,
+  `compatible` (a deeper `const` must match exactly), or one of which is
+  `void` (§5.12), and `D`'s pointee is `const` if `S`'s is; or `D` is
+  `_Bool` and `S` is a pointer (6.3.1.2,
   6.5.16.1p1 last bullet).  Anything else is `NotAssignable want got`.
   Compound assignment checks its operands as the binary operator would
   (6.5.16.2p1), so `p += 1` stays rejected.
@@ -535,23 +546,25 @@ that turn a pointer into `_Bool`.
   `const` — is `AssignToConst target`, for every lvalue form.
 - `==`/`!=` (6.5.9p2): both arithmetic; or both pointers whose pointees are
   `compatible` up to their own top-level `const` (no direction, unlike
-  assignability); or a pointer and a null pointer constant.  Anything else
-  is `BadOperands op l r`.  The result is always `int`.
+  assignability), or one of which is `void`; or a pointer and a null
+  pointer constant.  Anything else is `BadOperands op l r`.  The result is
+  always `int`.
 - `!`, `&&`, `||` accept a pointer operand, and `?:`'s condition accepts a
   pointer; result types are unchanged (6.5.3.3p1, 6.5.13p2, 6.5.14p2,
   6.5.15p2).  `?:`'s arms (6.5.15p3, p6): both arithmetic (the usual
   arithmetic conversion, 6.5.15p5); or both pointers whose pointees are
   `compatible` up to their own top-level `const`, giving a pointer to that
   pointee, `const` if either arm's is; or a pointer arm and a null pointer
-  constant, giving the pointer arm's type with its own `const` dropped.
+  constant, `(void *)0` included, giving the pointer arm's type with its
+  own `const` dropped; otherwise a `void *` arm and an object pointer arm,
+  giving a pointer to `void`, `const` if either arm's pointee is.
   `compatible` (§5) lets an enum pointee match its own integer type, never
   another enum.
   Anything else with a pointer arm is `BadOperands "?:" l r`.
-- A cast to a pointer type is valid only from a pointer whose pointee
-  is `compatible` with the destination's up to its own top-level `const`, or
-  from a null pointer constant; a cast from a pointer to `_Bool` is valid
-  (6.3.1.2: compared with null, not truncated); every other cast to or
-  from a pointer is `BadCast ty`.
+- A cast to a pointer type is valid from any object pointer (6.3.2.3p1,
+  p7) or from a null pointer constant; a cast from a pointer to `_Bool` is
+  valid (6.3.1.2: compared with null, not truncated); every other cast to
+  or from a pointer is `BadCast ty`.
 - Arithmetic (6.5.6p2, p8): a pointer plus or minus an integer, or an
   integer plus a pointer, has the pointer's type; `p[i]` is `*(p + i)`
   (6.5.2.1p2); `++`, `--`, `+=` and `-=` move a pointer.  An array operand
@@ -565,8 +578,9 @@ that turn a pointer into `_Bool`.
 **Conversions** (`CSemantics/Elab.lean`'s `castIfNeeded`): at the four
 assignability sites above, when the source's type differs from the
 destination's up to the destination's own top-level `const` — a null
-pointer constant, a pointee gaining `const`, or a `_Bool` destination with
-a pointer source — the source is wrapped in `.cast destTy e`, the same
+pointer constant, a pointee gaining `const` or converted to or from `void`,
+or a `_Bool` destination with a pointer source — the source is wrapped in
+`.cast destTy e`, the same
 mechanism §1 describes for arithmetic conversions, so core form stays
 type-exact at every site.  `&*e` elaborates to `e` directly (6.5.3.2p3:
 neither operator is evaluated).  A null pointer constant compared with a
@@ -617,9 +631,10 @@ pointer always finds its dead block.
   converted to `_Bool`, is compared with null (6.3.1.2).  `<`, `<=`, `>`
   and `>=` compare the addresses of two pointers into one block, and
   `p - q` gives the number of elements from `q` to `p` (6.5.8p5, 6.5.6p9;
-  ADR `0012-pointer-comparison.md`).  A cast that
-  changes only qualifiers keeps address and provenance; a null pointer
-  constant cast to a pointer type is the null pointer.
+  ADR `0012-pointer-comparison.md`).  A pointer cast keeps address and
+  provenance, and in detection mode traps `misaligned` when the address is
+  not aligned for the new pointee (§5.12); a null pointer constant cast to
+  a pointer type is the null pointer.
 - **Traps** (D8).  A load or store at the null pointer is `nullDeref`, in
   a freed block `deadDeref`, outside its block `oobDeref` (nothing reaches
   it before pointer arithmetic); a store to a read-only block is
@@ -668,7 +683,7 @@ in a constant expression (`NotConstant` in a case label or assertion,
 rejected when read in an enumerator, `RejectVLA` from the front end in an
 array length, and rejected when read in a designator's index; `sizeof` of
 a type is supported everywhere);
-integer–pointer casts and general pointer-to-pointer casts (D9); `void *`.
+integer–pointer casts (D9).
 
 ## 5.3 Structs and unions
 
@@ -730,7 +745,9 @@ A run is in one of two modes (ADR 0017), chosen when it starts
   mathematical result lies outside its type traps with `.signedOverflow`
   (C11 6.5p5), and a signed `<<` of a negative value, or whose result lies
   outside its type, traps with `.badLeftShift` (6.5.7p4). `++`, `--` and compound assignment are these
-  operators after elaboration, so they are covered. Every other trap is
+  operators after elaboration, so they are covered. A pointer cast whose
+  address is not aligned for its new pointee traps with `.misaligned`
+  (6.3.2.3p7, §5.12). Every other trap is
   the same in both modes, and on an input with none of these the two
   modes give the same result.
 
@@ -772,7 +789,8 @@ entry. The test column is the input of `f` in
 | `badLeftShift` | 52 | 6.5.7 | trap in detection mode; wraps in defined mode | f(17), f(18) |
 | `unsequenced` | 35 | 6.5 | trap (§5.6) | f(20); `tests/locations/unsequenced.c` |
 | `literalWrite` | 33 | 6.4.5 | trap (§5.10) | f(21) |
-| `invalidBool` | 12 | 6.2.6.1 | trap | none yet: a `_Bool` object holds only 0 or 1 until byte access through other types |
+| `misaligned` | 25 | 6.3.2.3 | trap in detection mode; kept in defined mode (§5.12) | f(22) |
+| `invalidBool` | 12 | 6.2.6.1 | trap | f(23) |
 
 The other `Trap` constructors (`unboundVar`, `unknownFunction`, `notCore`,
 `unrepresentableLiteral`) are constraint violations or surface forms, not
@@ -1104,6 +1122,83 @@ object of the enclosing block (p5).
 
 **Not yet supported**: `sizeof e` of one in a constant expression (§5.2).
 
+## 5.12 Void
+
+ADR `0027-void.md`.  `void` is the type with no values (C11 6.2.5p19):
+a function's result, a pointer's pointee, or a cast's type, never an
+object's.
+
+- **Types.**  The front end gives `void` as `"void"`, or `{"const": true,
+  "type": "void"}`; it is `CType.void`.  The importer rejects an array of
+  `void` (6.7.6.2p1), a member of type `void` (6.7.2.1p3), and `sizeof` or
+  `_Alignof` of `void` (6.5.3.4p1).  The type checker rejects an object or
+  parameter of type `void` (6.7p7, 6.7.6.3p4), a void expression whose
+  value is used (6.3.2.2p1), `return e;` in a void function and `return;`
+  in any other (6.8.6.4p1).
+- **Void expressions.**  `(void)e` (6.5.4p2), a call to a void function,
+  and `c ? a : b` with both arms void (6.5.15p3, p5).  The elaborator
+  evaluates one for its effects, as an expression statement and a comma's
+  left operand are (6.3.2.2p1, 6.8.3p2, 6.5.17p2): its statements, then
+  the expression itself unless it is a temporary or a constant, so
+  `(void)u` of an uninitialized `u` traps `uninitRead` as `u;` does.  A
+  void call becomes a call statement, followed by an `int` temporary
+  (`__cv`) that keys its footprint for the call-order notes (§5.7), and a
+  `?:` with void arms an `if`.
+- **`void *`.**  Converted to and from any object pointer at the four
+  conversion sites, keeping the pointee's `const` (6.3.2.3p1, 6.5.16.1p1);
+  compared with `==` and `!=` against one (6.5.9p2), and with `<`, `<=`,
+  `>`, `>=` against another `void *` (6.5.8p2); a `?:` with a `void *` arm
+  and an object pointer arm is a `void *` (6.5.15p6).  `(void *)0` is a
+  null pointer constant (6.3.2.3p3), so `c ? p : (void *)0` has `p`'s
+  type (p6).  `p[i]`, `p + n`, `p - n`, `p - q`, `++`, `--`, `+=`, `-=`
+  and `sizeof *p` are rejected (6.5.2.1p1, 6.5.6p2, p3, 6.5.3.4p1), and so
+  is `*p`, which gcc and clang reject under `-Werror`, though C allows
+  `*p;` alone as a void expression; `&*p` is `p` (6.5.3.2p3), which C and
+  clang accept and gcc warns on.
+- **Pointer casts.**  Any object pointer converts to any other (6.3.2.3p7),
+  keeping its address and provenance.  A result not aligned for its
+  pointee is undefined; in detection mode it traps `misaligned` at the
+  cast (J.2 entry 25).  In defined mode it is kept, and a load or store
+  through it reads or writes the bytes at its address, as gcc and clang
+  do on x86-64 (the deviation table); their sanitizers report the access,
+  never the cast.  Whether an address is aligned beyond its object's own
+  alignment depends on where the object sits, which C leaves to the
+  implementation: `(long *)((char *)w + 4)` for an `int w[4]` traps here
+  only if this allocator put `w` at an address that is 4 modulo 8, so it
+  can differ from a native run.
+- **Bytes.**  A character pointer reads and writes any object's bytes
+  (6.2.6.1p4, 6.5p7).  A byte of a stored pointer read at an integer type
+  is that byte of its address (ADR 0002 D1), and exposes the pointer's
+  object (TS 6010).  A pointer loaded from bytes that are not one stored
+  pointer's, as a byte-by-byte copy leaves them, gets the provenance of
+  the live exposed object its address falls in or just past, or none;
+  this is synthesis (TS 6010), and the allocator's gap (D2) leaves at most
+  one such object.  So a hand-written copy or swap of pointers gives
+  pointers that work, as gcc and clang give; one whose object was never
+  exposed has none, so an access through it traps `oobDeref` and
+  arithmetic on it `ptrArithOOB`.  A pointer stored whole keeps its own
+  provenance, and so does one in a struct copied whole (TS 6010).  A
+  statement's reads expose when the statement ends (the deviation table).
+  Freeing a block drops it from the exposed set; reading a dangling
+  pointer's bytes can add it back, and synthesis still skips it.  A byte never written, a struct's padding included,
+  reads as an indeterminate value (§5.2), which traps where it is used, as
+  clang's memory sanitizer reports, though C defines such a read (the
+  deviation table).
+- **Rendered C.**  `void` renders as itself; an expression statement
+  other than a call renders as `(void)e;`.
+
+Tests: `tests/locations/voids.c` (`runVoids`): void functions, `(void)`
+and void `?:`, `void *` round trips, `?:` with `(void *)0`, `&*p`,
+generic byte swaps of ints, structs and pointers, a union's bytes copied,
+a one-past pointer rebuilt, character reads, misaligned reads in both
+modes, an implicit conversion's included, each value checked against gcc
+and clang at `-O0` and `-O2`; exposure (an operand `&&` skips, a
+statement's end, an ended object); the rejections; 40 accept/reject
+oracle cases; `call_order.c` f(12), a void call's note;
+`trap_classes.c` f(22), `misaligned`, and f(23), `invalidBool`, reachable
+now that a `_Bool`'s byte can be written; the corpus program
+`byte_swap`.
+
 ---
 
 ## 6. Running the differential gate
@@ -1246,9 +1341,9 @@ assumption about the semantics.
 The front end (`frontend/c_to_json.py`) emits a `"loc"` field on every
 statement node and every function definition it serializes to JSON, since
 schema version 2; a block comment becomes blanks that keep every line and
-column.  The current schema version is **12** (field
-`schema_version: 12` in the top-level object); the Lean importer accepts only
-12 and rejects anything else with an error naming the found and expected
+column.  The current schema version is **13** (field
+`schema_version: 13` in the top-level object); the Lean importer accepts only
+13 and rejects anything else with an error naming the found and expected
 versions.  Schema v6 gives an array type its length, `{"array": T, "len":
 E}` (§3).  Schema v5 carries case labels, enumerator values and
 `_Static_assert` conditions as expressions, each an integer constant
@@ -1260,7 +1355,7 @@ carrying the full integer type set described in §5: the twelve canonical
 type strings, `const`/array-element type shapes, integer-literal
 `radix`/`suffix` metadata, `cast` expression nodes, and typedef-reference
 annotations — see `VERSIONS.md` for every version's changelog, v1→v2
-through v11→v12.
+through v12→v13.
 
 ### Loc structure
 

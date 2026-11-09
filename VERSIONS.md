@@ -1,10 +1,19 @@
 # VERSIONS
-JSON AST schema: 12
-Semantics version: 10
+JSON AST schema: 13
+Semantics version: 11
 
-The Lean importer accepts only schema_version 12.  Documents with a missing or
+The Lean importer accepts only schema_version 13.  Documents with a missing or
 different schema_version are rejected before any other field is read, with an error
 naming the found and expected versions.
+
+Schema v12 → v13: `void` is a type, `"void"` or `{"const": true, "type":
+"void"}`: a function's result, a pointer's pointee and a cast's type.
+
+Semantics version 10 → 11: void functions and void expressions; `void *`;
+casts between object pointers, a misaligned one trapping `misaligned` in
+detection mode; a pointer read at an integer type exposes its object, and
+a pointer loaded from bytes not stored as one takes the exposed object at
+its address (TS 6010).
 
 Semantics version 9 → 10: an initializer list's items run as gcc and
 clang run them: one that a later item sets again, or sets a subobject

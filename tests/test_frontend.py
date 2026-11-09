@@ -106,14 +106,14 @@ def test_reject(name: str, error: str) -> None:
 
 
 def test_golden_schema_version() -> None:
-    """Every golden JSON must carry schema_version: 12."""
+    """Every golden JSON must carry schema_version: 13."""
     for name in _PROGRAMS:
         golden = os.path.join(_GOLDENS, f"{name}.json")
         with open(golden) as f:
             data = json.load(f)
         assert (
-            data.get("schema_version") == 12
-        ), f"{name}.json missing schema_version: 12"
+            data.get("schema_version") == 13
+        ), f"{name}.json missing schema_version: 13"
 
 
 def test_reject_goto_full_message() -> None:
@@ -471,6 +471,18 @@ def test_void_params_empty() -> None:
     ), f"g_empty params not empty: {funcs['g_empty']['params']}"
 
 
+def test_void_types() -> None:
+    """void_params.c: void as a result, a pointee, a const pointee and a cast."""
+    with open(os.path.join(_TYPES, "void_params.json")) as f:
+        data = json.load(f)
+    funcs = {fn["name"]: fn for fn in data["functions"]}
+    assert funcs["g_void"]["ret"] == "void"
+    assert funcs["g_vptr"]["ret"] == {"ptr": "void"}
+    cv = {"ptr": {"const": True, "type": "void"}}
+    assert funcs["g_cvptr"]["params"][0]["type"] == cv
+    assert funcs["g_cvptr"]["body"][0]["expr"]["type"] == "void"
+
+
 def test_volatile_rejected() -> None:
     """volatile qualifier is always rejected with RejectVolatile."""
     result = subprocess.run(
@@ -543,6 +555,8 @@ def test_param_keeps_name(tmp_path: Any) -> None:
             "int g(void){ return 1; } int f(void){ extern int g; return 0; }",
             "g declared as an object",
         ),
+        ("int f(int k, void){ return k; }", "parameter without a name"),
+        ("int f(int){ return 0; }", "parameter without a name"),
     ],
 )
 def test_static_rejects(tmp_path: Any, src: str, error: str) -> None:
