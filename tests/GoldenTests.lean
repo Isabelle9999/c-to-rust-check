@@ -2073,6 +2073,9 @@ private def trapInput : Trap → Option Int
   -- rejected before a run: validate (unboundVar, unknownFunction), core
   -- form (notCore), the type checker (unrepresentableLiteral)
   | .unboundVar _ | .notCore _ | .unknownFunction _ | .unrepresentableLiteral _ _ _ => none
+  -- reached by runHeapOps instead: trap_classes.c cannot declare the
+  -- allocation functions without moving the lines tests/crun_test.sh pins
+  | .doubleFree | .invalidFree => none
 
 private def runTrapClasses : IO Unit := do
   let src ← IO.FS.readFile "tests/locations/trap_classes.c"
@@ -2113,7 +2116,7 @@ private def runUbTable : IO Unit := do
     .indexOOB "a" 5 3, .uninitRead "u", .nullDeref, .deadDeref, .oobDeref, .constWrite,
     .indetUse, .ptrArithOOB, .deadPtrUse, .crossObjectPtrOp, .noReturnValue "fall",
     .signedOverflow, .badLeftShift, .unsequenced, .literalWrite, .misaligned, .invalidBool,
-    .addrTruncated, .aliasViolation, .unboundVar "x", .notCore "c",
+    .addrTruncated, .aliasViolation, .doubleFree, .invalidFree, .unboundVar "x", .notCore "c",
     .unknownFunction "g", .unrepresentableLiteral 0 .dec ""]
   let name (t : Trap) := ((toString (repr t)).splitOn " ").head!.replace "Trap." ""
   let doc ← IO.FS.readFile "docs/semantics.md"
@@ -3172,6 +3175,79 @@ private def runHeapDecls : IO Unit := do
       throw (IO.userError s!"heap: libs with an unknown name: {e}")
   | .ok _ => throw (IO.userError "heap: libs with an unknown name accepted")
   IO.println "heap declarations: the four functions declared, their calls elaborated and rendered; each declaration C rejects rejected for its reason"
+
+-- the allocation functions as steps (C11 7.22.3): what each call gives, and
+-- the undefined behavior of allocated storage. every program declares what
+-- it calls and runs in both modes; a trap case is detection mode's and
+-- defined mode's alike, except the punned object, which 6.5p7 refuses only
+-- in detection mode
+private def heapDecls : String :=
+  "typedef unsigned long size_t;\nvoid *malloc(size_t);\nvoid *calloc(size_t, size_t);\n" ++
+  "void *realloc(void *, size_t);\nvoid free(void *);\n"
+
+private def runHeapOps : IO Unit := do
+  for (name, src, v) in [
+      ("a block written and read",
+        "int f(int k) { int *p = malloc(sizeof(int)); *p = k + 1; int r = *p; free(p); return r; }",
+        (6 : Int)),
+      ("calloc's bytes are zero",
+        "int f(int k) { char *c = calloc(4, 1); int r = c[0] + c[1] + c[2] + c[3] + k; free(c); return r; }",
+        5),
+      ("realloc keeps the first bytes and grows",
+        "int f(int k) { int *p = malloc(sizeof(int)); p[0] = k; p = realloc(p, 2 * sizeof(int));" ++
+        " p[1] = 7; int r = p[0] + p[1]; free(p); return r; }", 12),
+      ("realloc to zero frees and gives null",
+        "int f(int k) { int *p = malloc(sizeof(int)); p[0] = k; p = realloc(p, 0); return p == 0; }", 1),
+      ("realloc of null allocates",
+        "int f(int k) { int *p = realloc(0, sizeof(int)); p[0] = k; int r = p[0]; free(p); return r; }", 5),
+      ("a zero size gives a pointer that frees",
+        "int f(int k) { void *p = malloc(0); int r = (p != 0) + k; free(p); return r; }", 6),
+      ("a request past the object limit gives null",
+        "int f(int k) { void *p = malloc(16777217); return (p == 0) + k; }", 6),
+      ("free of a null pointer does nothing",
+        "int f(int k) { free(0); return k; }", 5),
+      ("a block's address is 16-aligned",
+        "int f(int k) { char *p = malloc(3); unsigned long a = (unsigned long)p;" ++
+        " int r = (a % 16 == 0) + k; free(p); return r; }", 6)] do
+    for d in [false, true] do
+      match ← runSrc (heapDecls ++ src) [.scalar (vi32 5)] d with
+      | .done (some (.int _ r)) =>
+        if r != v then throw (IO.userError s!"heap ops: {name} detect={d}: expected {v}, got {r}")
+      | r => throw (IO.userError s!"heap ops: {name} detect={d}: expected {v}, got {repr r}")
+  for (name, src, t) in [
+      ("a read after free",
+        "int f(int k) { int *p = malloc(sizeof(int)); *p = k; free(p); return *p; }", Trap.deadDeref),
+      ("arithmetic on a pointer into a freed block",
+        "int f(int k) { int *p = malloc(2 * sizeof(int)); free(p); int *q = p + 1; return *q + k; }",
+        .deadPtrUse),
+      ("a second free",
+        "int f(int k) { int *p = malloc(sizeof(int)); free(p); free(p); return k; }", .doubleFree),
+      ("free of a local's address",
+        "int f(int k) { int v = k; free(&v); return v; }", .invalidFree),
+      ("free of an interior pointer",
+        "int f(int k) { int *p = malloc(2 * sizeof(int)); free(p + 1); return k; }", .invalidFree),
+      ("free of a string literal",
+        "int f(int k) { char *s = \"ab\"; free(s); return k; }", .invalidFree),
+      ("a write one past the block",
+        "int f(int k) { int *p = malloc(sizeof(int)); p[1] = k; free(p); return k; }", .oobDeref)] do
+    for d in [false, true] do
+      match ← runSrc (heapDecls ++ src) [.scalar (vi32 5)] d with
+      | .trapped t' _ =>
+        if t' != t then
+          throw (IO.userError s!"heap ops: {name} detect={d}: expected {repr t}, got {repr t'}")
+      | r => throw (IO.userError s!"heap ops: {name} detect={d}: expected {repr t}, got {repr r}")
+  -- a store gives allocated bytes an effective type (6.5p6), so a read of
+  -- them through short * is one 6.5p7 refuses; defined mode reads the bytes
+  let punned := "int f(int k) { int *p = malloc(sizeof(int)); *p = k; short *q = (short *)p;" ++
+    " int r = *q; free(p); return r; }"
+  match ← runSrc (heapDecls ++ punned) [.scalar (vi32 5)] with
+  | .done (some (.int _ 5)) => pure ()
+  | r => throw (IO.userError s!"heap ops: a punned allocated object: expected 5, got {repr r}")
+  match ← runSrc (heapDecls ++ punned) [.scalar (vi32 5)] true with
+  | .trapped .aliasViolation _ => pure ()
+  | r =>
+    throw (IO.userError s!"heap ops: a punned allocated object in detection mode: expected Trap.aliasViolation, got {repr r}")
+  IO.println "heap: malloc, calloc, realloc and free as C gives them; a use after free, a double free, an invalid free, a heap overflow and a punned allocated object trap"
 
 -- the refinement proof runs CPrograms.PairOrder: it must be the pipeline's
 -- own output for the corpus program, and start what initConfig starts
@@ -5268,6 +5344,7 @@ def main : IO Unit := do
   runEffTypes
   runAliasing
   runHeapDecls
+  runHeapOps
   runStrings
   runCompounds
   runPairOrderLink

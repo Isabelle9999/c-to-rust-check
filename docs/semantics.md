@@ -778,7 +778,10 @@ J.2 is an unnumbered list; entry n is its n-th bullet, counted in order in
 the C11 text (203 in all). The clauses are the ones J.2 cites for the
 entry. The test column is the input of `f` in
 `tests/locations/trap_classes.c` that reaches the trap (`runTrapClasses`);
-`runUbTable` checks this table against `Trap.j2` and `j2Clause`.
+`runUbTable` checks this table against `Trap.j2` and `j2Clause`. The two
+free traps name a suite instead: that file cannot declare the allocation
+functions without moving the lines `tests/crun_test.sh` pins, so
+`runHeapOps` is what reaches them (§5.15).
 
 | Trap | J.2 | Clauses | Policy | Test |
 |---|---|---|---|---|
@@ -805,6 +808,8 @@ entry. The test column is the input of `f` in
 | `invalidBool` | 12 | 6.2.6.1 | trap | f(23) |
 | `addrTruncated` | 24 | 6.3.2.3 | trap in detection mode; truncates in defined mode | f(24) |
 | `aliasViolation` | 37 | 6.5 | trap in detection mode; reads or writes the bytes in defined mode | f(25) |
+| `doubleFree` | 173 | 7.22.3.3 | trap | `runHeapOps` |
+| `invalidFree` | 173 | 7.22.3.3 | trap | `runHeapOps` |
 
 The other `Trap` constructors (`unboundVar`, `unknownFunction`, `notCore`,
 `unrepresentableLiteral`) are constraint violations or surface forms, not
@@ -812,8 +817,9 @@ undefined behavior, and are rejected before a run. A trap in a static's
 initializer would happen in every run before it starts, and is rejected
 too (§5.8). The remaining J.2
 entries concern constructs the supported fragment does not accept
-(floating point, the library, the preprocessor, threads, variable length
-arrays, among others) and are out of scope until it does.
+(floating point, the library other than 7.22.3's allocation functions, the
+preprocessor, threads, variable length arrays, among others) and are out of
+scope until it does.
 
 A run ends with a resource outcome instead (`outOfFuel`, `outOfMemory`,
 §4) when a budget the runner sets runs out: the step budget, which bounds
@@ -1406,9 +1412,11 @@ the corpus program `alias_views`, the allowed views only.
 
 C11 7.22.3's four functions, `malloc`, `calloc`, `realloc` and `free`, are
 known by name once the program declares them at file scope, as corpus
-programs declare everything they call.  This section covers the declaration
-only: a call is typed, validated, elaborated and rendered, and has no
-transition of its own yet.
+programs declare everything they call.  A call to one of them is a step of
+its own: it takes no frame and no body, `heapCall` (`CSemantics/Step.lean`)
+gives the memory it leaves and the value it returns, and the three call
+branches of `step?` and `Step` carry it (`heapDecl`, `heapAssign`,
+`heapExprstmt` and their trap and no-value cases).
 
 - **The declaration.**  The front end reads a file-scope function
   declaration (`_lib_decl`) and accepts it only when the name is one of the
@@ -1437,11 +1445,49 @@ transition of its own yet.
 - **Rendering.**  `render` prints one prototype per declared name before
   everything else, so the identity render and the elaborated render of a
   program that allocates both compile.
+- **The block a call gives.**  `malloc(n)` is a block of n bytes aligned to
+  16, glibc's alignment on x86-64, its bytes indeterminate, recorded in
+  `Mem.heaps` under the location of the call that made it; the value is its
+  address as a `void *`.  `calloc(n, s)` is n*s bytes, all zero.  A size of
+  zero is a block of no bytes at its own address: not null, and the bounds
+  check makes it a trap to dereference.
+- **The null results.**  A request this allocator cannot meet is a null
+  pointer, which C lets any allocation be (7.22.3): one over the 16 MiB
+  object limit, one that would take the live blocks' total over it, a
+  `calloc` whose product leaves `unsigned long` (7.22.3.2), and one the
+  allocator has no addresses left for.  A program checks the result; this is
+  never a resource outcome.
+- **`realloc`.**  `realloc(p, n)` is a new block of n bytes whose first
+  min(old, n) bytes are the old block's own cells, so a pointer fragment
+  keeps its provenance and a never-written byte stays indeterminate, with
+  the effective types of the bytes it kept; the old block is then freed, so
+  the old pointer is dangling.  `realloc(0, n)` is `malloc(n)`;
+  `realloc(p, 0)` frees p and is null.  A request the allocator cannot meet
+  leaves the old block alone.
+- **Effective types.**  A store through a non-character lvalue gives
+  allocated storage its effective type for the bytes it writes (6.5p6,
+  `recordEffTy`), so in detection mode a later read of those bytes through
+  another type is one 6.5p7 refuses.  A store to allocated storage is never
+  refused itself, since it is what sets the type (`storeEffTyOk`); a
+  declared object's stores are checked as before.  Allocated bytes no store
+  has typed are read at any type, as 6.5p6 says, as long as nothing else in
+  the block is typed yet.
+- **`free`.**  `free(0)` does nothing (7.22.3.3p2).  A pointer to the base
+  of a live block an allocation returned frees it, and the block stays
+  recorded, which is what tells a second free from a free of something no
+  allocation returned: the first is `doubleFree`, the second `invalidFree`
+  (a declared object, a string literal, an interior pointer, a pointer with
+  no provenance).  Both are J.2's entry for 7.22.3.3 (§5.5).  `realloc`
+  checks its pointer the same way.  A use after free and an access past a
+  block's end keep the traps any object has: `deadDeref`, `deadPtrUse`,
+  `oobDeref`, `ptrArithOOB`.
 
 Tests: `runHeapDecls` (`tests/GoldenTests.lean`), the four declared and each
 call shape elaborated and rendered, then the programs C or 7.1.3 rejects;
-`oracleCases`, the accepted and rejected declarations against gcc and clang;
-`tests/test_frontend.py::test_heap_decls` and `::test_heap_decl_rejects`.
+`runHeapOps`, what each call gives and every trap of allocated storage, in
+both modes; `oracleCases`, the accepted and rejected declarations against
+gcc and clang; `tests/test_frontend.py::test_heap_decls` and
+`::test_heap_decl_rejects`.
 
 ---
 

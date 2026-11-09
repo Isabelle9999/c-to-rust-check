@@ -623,14 +623,15 @@ theorem step_runnable {c c' : Config} (h : Runnable c) (hs : Step c (.cont c')) 
       simp only [contOK, List.all_cons, Bool.and_eq_true] at hr ⊢
       exact ⟨⟨hs, hr.1⟩, hr.2⟩
   | declNone hcont | declOk hcont _ _ | assignScalar hcont _ _ _ | assignIndex hcont _
-  | exprstmtOk hcont _ _ | whlEnterSkip hcont _ _ | assignDeref hcont _ | objOk hcont _ =>
+  | exprstmtOk hcont _ _ | whlEnterSkip hcont _ _ | assignDeref hcont _ | objOk hcont _
+  | heapDecl hcont _ _ | heapAssign hcont _ _ _ | heapExprstmt hcont _ _ =>
       rw [hcont] at hk
       exact ⟨(contOK_tail hk).2, rfl, hfr, hf⟩
   | brkUnwind hcont hu =>
       rw [hcont] at hk
       obtain ⟨h1, h2⟩ := contOK_unwind (contOK_tail hk).2 hu
       exact ⟨h1, h2, hfr, hf⟩
-  | callDecl hcont hfunc _ | callAssign hcont _ hfunc _ | callExprstmt hcont hfunc _ =>
+  | callDecl hcont _ hfunc _ | callAssign hcont _ _ hfunc _ | callExprstmt hcont _ hfunc _ =>
       rw [hcont] at hk
       refine ⟨?_, rfl, ?_, hf⟩
       · simp only [contOK, unwindToLoop, Option.isSome_none, Bool.and_true]

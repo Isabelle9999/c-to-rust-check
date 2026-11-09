@@ -232,6 +232,13 @@ def setLiteral (m : Mem) (b : BlockId) : Mem :=
 def setEffTy (m : Mem) (b : BlockId) (off : Nat) (ty : CType) : Mem :=
   { m with effTys := m.effTys.insert b ((off, ty) :: m.effTys.getD b []) }
 
+-- an allocation (C11 7.22.3): a block aligned to 16, glibc's alignment on
+-- x86-64, recorded in heaps with the location of the call that made it
+def heapAlloc (m : Mem) (size : Nat) (loc : Option Loc) : Option (Mem × BlockId) :=
+  match alloc m size 16 with
+  | none         => none
+  | some (m', b) => some ({ m' with heaps := m'.heaps.insert b loc }, b)
+
 -- blocks whose pointers' bytes are read at an integer type are exposed (TS
 -- 6010), each once; a freed one may come back, by its dangling pointers'
 -- bytes, but synthesis takes only live blocks
@@ -557,6 +564,22 @@ theorem setEffTy_wf (m : Mem) (b : BlockId) (off : Nat) (ty : CType) (hwf : m.wf
 
 /-- info: 'setEffTy_wf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms setEffTy_wf
+
+-- the map insert is the only change alloc does not already make
+theorem heapAlloc_wf (m : Mem) (size : Nat) (loc : Option Loc) (hwf : m.wf)
+    (m' : Mem) (b : BlockId) (halloc : heapAlloc m size loc = some (m', b)) :
+    m'.wf := by
+  simp only [heapAlloc] at halloc
+  split at halloc
+  · simp_all
+  · rename_i m1 b1 ha
+    simp only [Option.some.injEq, Prod.mk.injEq] at halloc
+    obtain ⟨hm, _⟩ := halloc
+    rw [← hm]
+    exact alloc_wf m size 16 (by omega) hwf m1 b1 ha
+
+/-- info: 'heapAlloc_wf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms heapAlloc_wf
 
 theorem store_wf (m : Mem) (p : Ptr) (s : Scalar) (hwf : m.wf) (m' : Mem)
     (hstore : store m p s = .ok m') : m'.wf := by
@@ -1086,6 +1109,22 @@ private def exLongVal : Scalar := .int ⟨true, .long_⟩ 0x1234
               match load m6 (chunkOf exInt) exPtr0 with
               | .error .dead => true
               | _ => false
+
+-- sanity: an allocation (7.22.3) is recorded in heaps under the location of
+-- its call, its base a multiple of 16, its bytes indeterminate; free of it
+-- gives a memory once, and the block stays recorded, so a second free gives
+-- none
+#guard match heapAlloc Mem.empty 12 (some ⟨none, 7, none⟩) with
+  | none => false
+  | some (m1, b) =>
+    (m1.heaps[b]? == some (some ⟨none, 7, none⟩)) &&
+    ((m1.blocks[b]?.map (·.base)).getD 0 % 16 == 0) &&
+    (match load m1 (.int ⟨true, .int_⟩) ⟨(m1.blocks[b]?.map (·.base)).getD 0, some b⟩ with
+      | .ok (.indet _) => true
+      | _              => false) &&
+    (match free m1 b with
+      | none    => false
+      | some m2 => m2.heaps.contains b && (free m2 b).isNone)
 
 -- sanity: _Bool byte 2 is not a valid _Bool representation (C11 6.2.6.1p5)
 #guard match decode (.int ⟨false, .bool_⟩) [.byte (2 : Fin 256)] with
