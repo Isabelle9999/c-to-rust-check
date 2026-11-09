@@ -432,6 +432,7 @@ semantics does.
 | Store to a string literal (6.4.5p7) | Undefined behavior | `.trapped .literalWrite` (§5.10) |
 | Pointer cast to a type its address is not aligned for (6.3.2.3p7), or an integer cast to such a pointer type | Undefined behavior at the cast for a pointer source; for an integer source C leaves it to the access (6.3.2.3p5) | Kept: a load or store through it reads or writes the bytes at that address, as gcc and clang do on x86-64. In detection mode (§5.4), `.trapped .misaligned` at the cast either way, the stricter direction for an integer source (§5.12) |
 | Pointer cast to an integer type that cannot hold its address (6.3.2.3p6) | Undefined behavior | Truncated by `convert`, as gcc and clang do. In detection mode (§5.4), `.trapped .addrTruncated` at the cast |
+| Access to an object through an lvalue type 6.5p7 does not allow for its effective type (6.5p6) | Undefined behavior | Kept: the load or store reads or writes the bytes, as gcc and clang do at `-O0`. In detection mode (§5.4), `.trapped .aliasViolation` at the access |
 | A never-written byte (a struct's padding, an uninitialized object's) read through a character type | Not undefined: padding takes unspecified values (6.2.6.1p6), and a read at a character type is defined whatever the representation (p5) | An indeterminate value, which traps `.indetUse` where it is used, as clang's memory sanitizer reports (§5.2, §5.12) |
 | Read of a never-written struct or union whose address is never taken, copied whole (6.3.2.1p2) | Undefined behavior | Copied, bytes and all; no trap: every struct and union is a memory object, and a struct value is never a trap representation (6.2.6.1p6); a member read from the copy is still an indeterminate value (§5.3) |
 | Expression evaluation order | Unspecified | Fixed left-to-right (elaborator makes all side-effecting subexpressions explicit before evaluation) |
@@ -755,7 +756,9 @@ A run is in one of two modes (ADR 0017), chosen when it starts
   integer cast to a pointer type, whose address is not aligned for that
   pointee traps with `.misaligned` (6.3.2.3p7, §5.12, §5.13), and a
   pointer cast to an integer type that cannot hold its address traps with
-  `.addrTruncated` (6.3.2.3p6, §5.13). Every other trap is
+  `.addrTruncated` (6.3.2.3p6, §5.13). An access to an object through an
+  lvalue type 6.5p7 does not allow for its effective type (6.5p6) traps
+  with `.aliasViolation`. Every other trap is
   the same in both modes, and on an input with none of these the two
   modes give the same result.
 
@@ -800,6 +803,7 @@ entry. The test column is the input of `f` in
 | `misaligned` | 25 | 6.3.2.3 | trap in detection mode; kept in defined mode (§5.12) | f(22) |
 | `invalidBool` | 12 | 6.2.6.1 | trap | f(23) |
 | `addrTruncated` | 24 | 6.3.2.3 | trap in detection mode; truncates in defined mode | f(24) |
+| `aliasViolation` | 37 | 6.5 | trap in detection mode; reads or writes the bytes in defined mode | f(25) |
 
 The other `Trap` constructors (`unboundVar`, `unknownFunction`, `notCore`,
 `unrepresentableLiteral`) are constraint violations or surface forms, not

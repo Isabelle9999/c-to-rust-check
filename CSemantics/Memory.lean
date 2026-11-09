@@ -227,6 +227,11 @@ def setLiteral (m : Mem) (b : BlockId) : Mem :=
     { m with blocks := m.blocks.set b { m.blocks[b] with readOnly := true, literal := true } h }
   else m
 
+-- one of a block's effective types (C11 6.5p6): the type ty at off; a
+-- declared object records its declared type at 0 when it is allocated
+def setEffTy (m : Mem) (b : BlockId) (off : Nat) (ty : CType) : Mem :=
+  { m with effTys := m.effTys.insert b ((off, ty) :: m.effTys.getD b []) }
+
 -- blocks whose pointers' bytes are read at an integer type are exposed (TS
 -- 6010), each once; a freed one may come back, by its dangling pointers'
 -- bytes, but synthesis takes only live blocks
@@ -400,7 +405,7 @@ theorem wf_empty : Mem.empty.wf :=
    fun _ hi => absurd hi (by simp [Mem.empty]), fun _ hi => absurd hi (by simp [Mem.empty]),
    fun _ hi => absurd hi (by simp [Mem.empty])⟩
 
-/-- info: 'wf_empty' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'wf_empty' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms wf_empty
 
 private theorem round_up_ge (n a : Nat) (h : 1 ≤ a) : n ≤ ((n + a - 1) / a) * a := by
@@ -456,7 +461,7 @@ theorem alloc_wf (m : Mem) (size align : Nat) (halign : 1 ≤ align) (hwf : m.wf
       · have hieq : i = m.blocks.size := by omega
         simp only [hieq, Array.getElem_push_eq, Array.size_replicate]
 
-/-- info: 'alloc_wf' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'alloc_wf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms alloc_wf
 
 -- common pattern for free/setReadOnly/store/storeBytes: updating one block
@@ -514,7 +519,7 @@ theorem free_wf (m : Mem) (b : BlockId) (hwf : m.wf) (m' : Mem) (hfree : free m 
     · simp_all
   · simp_all
 
-/-- info: 'free_wf' depends on axioms: [propext] -/
+/-- info: 'free_wf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms free_wf
 
 theorem setReadOnly_wf (m : Mem) (b : BlockId) (hwf : m.wf) : (setReadOnly m b).wf := by
@@ -524,7 +529,7 @@ theorem setReadOnly_wf (m : Mem) (b : BlockId) (hwf : m.wf) : (setReadOnly m b).
     exact block_update_wf m b hwf h _ rfl rfl (fun _ => (hwf.2.2.2.2 b h) ‹_›)
   · exact hwf
 
-/-- info: 'setReadOnly_wf' depends on axioms: [propext] -/
+/-- info: 'setReadOnly_wf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms setReadOnly_wf
 
 theorem setWritable_wf (m : Mem) (b : BlockId) (hwf : m.wf) : (setWritable m b).wf := by
@@ -534,7 +539,7 @@ theorem setWritable_wf (m : Mem) (b : BlockId) (hwf : m.wf) : (setWritable m b).
     exact block_update_wf m b hwf h _ rfl rfl (fun _ => (hwf.2.2.2.2 b h) ‹_›)
   · exact hwf
 
-/-- info: 'setWritable_wf' depends on axioms: [propext] -/
+/-- info: 'setWritable_wf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms setWritable_wf
 
 theorem setLiteral_wf (m : Mem) (b : BlockId) (hwf : m.wf) : (setLiteral m b).wf := by
@@ -544,8 +549,14 @@ theorem setLiteral_wf (m : Mem) (b : BlockId) (hwf : m.wf) : (setLiteral m b).wf
     exact block_update_wf m b hwf h _ rfl rfl (fun _ => (hwf.2.2.2.2 b h) ‹_›)
   · exact hwf
 
-/-- info: 'setLiteral_wf' depends on axioms: [propext] -/
+/-- info: 'setLiteral_wf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms setLiteral_wf
+
+theorem setEffTy_wf (m : Mem) (b : BlockId) (off : Nat) (ty : CType) (hwf : m.wf) :
+    (setEffTy m b off ty).wf := hwf
+
+/-- info: 'setEffTy_wf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms setEffTy_wf
 
 theorem store_wf (m : Mem) (p : Ptr) (s : Scalar) (hwf : m.wf) (m' : Mem)
     (hstore : store m p s = .ok m') : m'.wf := by
@@ -573,7 +584,7 @@ theorem store_wf (m : Mem) (p : Ptr) (s : Scalar) (hwf : m.wf) (m' : Mem)
               exact hwf.2.2.2.2 b h hlive'
       · simp_all
 
-/-- info: 'store_wf' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'store_wf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms store_wf
 
 theorem storeBytes_wf (m : Mem) (p : Ptr) (bs : List Memval) (hwf : m.wf) (m' : Mem)
@@ -602,7 +613,7 @@ theorem storeBytes_wf (m : Mem) (p : Ptr) (bs : List Memval) (hwf : m.wf) (m' : 
               exact hwf.2.2.2.2 b h hlive'
       · simp_all
 
-/-- info: 'storeBytes_wf' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'storeBytes_wf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms storeBytes_wf
 
 theorem load_store_same (m m' : Mem) (p : Ptr) (s : Scalar) (hwf : m.wf) (hswf : s.wf)
@@ -655,7 +666,7 @@ theorem load_store_same (m m' : Mem) (p : Ptr) (s : Scalar) (hwf : m.wf) (hswf :
               exact decode_encode s hswf
       · simp_all
 
-/-- info: 'load_store_same' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'load_store_same' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms load_store_same
 
 theorem load_store_other (m m' : Mem) (p p2 : Ptr) (s : Scalar) (c2 : Chunk)
@@ -740,7 +751,7 @@ theorem load_store_other (m m' : Mem) (p p2 : Ptr) (s : Scalar) (c2 : Chunk)
                     rw [dite_eq_right hb2]
       · simp_all
 
-/-- info: 'load_store_other' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'load_store_other' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms load_store_other
 
 theorem loadBytes_storeBytes_same (m m' : Mem) (p : Ptr) (bs : List Memval) (hwf : m.wf)
@@ -793,7 +804,7 @@ theorem loadBytes_storeBytes_same (m m' : Mem) (p : Ptr) (bs : List Memval) (hwf
               simp
       · simp_all
 
-/-- info: 'loadBytes_storeBytes_same' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'loadBytes_storeBytes_same' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms loadBytes_storeBytes_same
 
 theorem loadBytes_storeBytes_other (m m' : Mem) (p p2 : Ptr) (bs : List Memval) (n2 : Nat)
@@ -876,7 +887,7 @@ theorem loadBytes_storeBytes_other (m m' : Mem) (p p2 : Ptr) (bs : List Memval) 
                     rw [dite_eq_right hb2]
       · simp_all
 
-/-- info: 'loadBytes_storeBytes_other' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'loadBytes_storeBytes_other' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms loadBytes_storeBytes_other
 
 theorem load_alloc_unchanged (m m' : Mem) (size align : Nat) (bid : BlockId) (p : Ptr) (c : Chunk)
@@ -913,7 +924,7 @@ theorem load_alloc_unchanged (m m' : Mem) (size align : Nat) (bid : BlockId) (p 
           rw [dite_eq_right hb2']
           rw [dite_eq_right hb2]
 
-/-- info: 'load_alloc_unchanged' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'load_alloc_unchanged' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms load_alloc_unchanged
 
 private theorem getBytes_replicate_undef (size off n : Nat) :
@@ -983,7 +994,7 @@ theorem load_free (m m' : Mem) (b : BlockId) (p : Ptr) (c : Chunk)
     · simp_all
   · simp_all
 
-/-- info: 'load_free' depends on axioms: [propext] -/
+/-- info: 'load_free' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms load_free
 
 theorem load_free_other (m m' : Mem) (b : BlockId) (p : Ptr) (c : Chunk)
@@ -1021,7 +1032,7 @@ theorem load_free_other (m m' : Mem) (b : BlockId) (p : Ptr) (c : Chunk)
     · simp_all
   · simp_all
 
-/-- info: 'load_free_other' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'load_free_other' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms load_free_other
 
 private def exPtr0 : Ptr := { addr := 4096, prov := some 0 }
@@ -1033,7 +1044,8 @@ private def exLongVal : Scalar := .int ⟨true, .long_⟩ 0x1234
 -- sanity: two allocations and the one-byte gap between them (D2); store/load an
 -- int and a pointer; a stored pointer read back at an integer chunk gives its
 -- address bytes with no provenance; plain bytes read at the pointer chunk
--- carry no provenance; a load after free fails
+-- carry no provenance; a load after free fails; a block's effective type is
+-- recorded at its offset and read back (6.5p6)
 #guard match alloc Mem.empty 16 1 with
   | none => false
   | some (m1, b1) =>
@@ -1041,6 +1053,9 @@ private def exLongVal : Scalar := .int ⟨true, .long_⟩ 0x1234
     | none => false
     | some (m2, b2) =>
       b1 == 0 && b2 == 1 &&
+      (match (setEffTy m2 b1 0 (.scalar ⟨true, .int_⟩ false)).effTys[b1]? with
+        | some ts => ts == [(0, .scalar ⟨true, .int_⟩ false)]
+        | none    => false) &&
       (match m2.blocks[0]?, m2.blocks[1]? with
         | some blk0, some blk1 => blk0.base == 4096 && blk1.base == 4096 + 16 + 1
         | _, _ => false) &&

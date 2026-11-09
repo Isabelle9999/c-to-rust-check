@@ -59,6 +59,10 @@ check "without --detect it reads the bytes" "369098752" "0" tests/locations/trap
 check "--detect: an address too wide for its type traps at its cast" \
   "trap_classes.c:59:45: TRAP Trap.addrTruncated" "5" \
   tests/locations/trap_classes.c f --detect 24
+check "--detect: an access through a type 6.5p7 refuses traps" \
+  "trap_classes.c:60:55: TRAP Trap.aliasViolation" "5" \
+  tests/locations/trap_classes.c f --detect 25
+check "without --detect it reads the bytes" "25" "0" tests/locations/trap_classes.c f 25
 check "--report: a defined run" '{"outcome":"defined","result":"5","steps":8}' "0" \
   bench/corpus/max2/prog.c max2 --report 3 5
 check "--report: undefined, in detection mode" \

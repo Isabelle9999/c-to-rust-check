@@ -2069,7 +2069,7 @@ private def trapInput : Trap → Option Int
   | .deadPtrUse => some 13 | .crossObjectPtrOp => some 14 | .noReturnValue _ => some 15
   | .signedOverflow => some 16 | .badLeftShift => some 17 | .unsequenced => some 20
   | .literalWrite => some 21 | .misaligned => some 22 | .invalidBool => some 23
-  | .addrTruncated => some 24
+  | .addrTruncated => some 24 | .aliasViolation => some 25
   -- rejected before a run: validate (unboundVar, unknownFunction), core
   -- form (notCore), the type checker (unrepresentableLiteral)
   | .unboundVar _ | .notCore _ | .unknownFunction _ | .unrepresentableLiteral _ _ _ => none
@@ -2080,11 +2080,12 @@ private def runTrapClasses : IO Unit := do
     .indexOOB "a" 5 3, .uninitRead "u", .nullDeref, .deadDeref, .oobDeref, .constWrite,
     .indetUse, .ptrArithOOB, .deadPtrUse, .crossObjectPtrOp, .noReturnValue "fall",
     .signedOverflow, .badLeftShift, .unsequenced, .literalWrite, .misaligned, .invalidBool,
-    .addrTruncated]
+    .addrTruncated, .aliasViolation]
   for t in traps do
     let some k := trapInput t | throw (IO.userError s!"trap classes: {repr t} has no input")
-    -- detection mode: signedOverflow, badLeftShift, misaligned and
-    -- addrTruncated exist only there, and it changes no other trap
+    -- detection mode: signedOverflow, badLeftShift, misaligned,
+    -- addrTruncated and aliasViolation exist only there, and it changes no
+    -- other trap
     match ← runSrc src [.scalar (vi32 k)] true with
     | .trapped t' _ =>
       if t' != t then throw (IO.userError s!"trap classes: f({k}): expected {repr t}, got {repr t'}")
@@ -2102,7 +2103,7 @@ private def runUbTable : IO Unit := do
     .indexOOB "a" 5 3, .uninitRead "u", .nullDeref, .deadDeref, .oobDeref, .constWrite,
     .indetUse, .ptrArithOOB, .deadPtrUse, .crossObjectPtrOp, .noReturnValue "fall",
     .signedOverflow, .badLeftShift, .unsequenced, .literalWrite, .misaligned, .invalidBool,
-    .addrTruncated, .unboundVar "x", .notCore "c",
+    .addrTruncated, .aliasViolation, .unboundVar "x", .notCore "c",
     .unknownFunction "g", .unrepresentableLiteral 0 .dec ""]
   let name (t : Trap) := ((toString (repr t)).splitOn " ").head!.replace "Trap." ""
   let doc ← IO.FS.readFile "docs/semantics.md"
@@ -2669,42 +2670,52 @@ private def runVoids : IO Unit := do
 -- after it ends still gives no provenance, and a synthesis sequenced before
 -- the exposure succeeds too, where TS 6010 gives no provenance (that input
 -- is not reported). The last two programs are this allocator's layout: b
--- sits 8 bytes past a. Only character reads of a pointer's bytes, so no
--- program here is a strict-aliasing case
+-- sits 8 bytes past a. The nested round trip is the one strict-aliasing case
+-- here (`alias`): it reads an `int *` object through an `unsigned long`
+-- lvalue, which 6.5p7 does not allow, so detection mode traps there while
+-- defined mode keeps its value; the other five read a pointer's bytes at a
+-- character type only
 private def runExposure : IO Unit := do
-  for (name, src, v) in [
+  for (name, src, v, alias) in [
       ("a round trip through an integer",
-        "int f(int k) { int x = k; return *(int *)(unsigned long)&x; }", some 5),
+        "int f(int k) { int x = k; return *(int *)(unsigned long)&x; }", some 5, false),
       ("a pointer copied byte by byte",
         "int f(int k) { int b = k; int *pb = &b; unsigned char *y = (unsigned char *)&pb; " ++
           "return *(int *)((unsigned long)y[0] | ((unsigned long)y[1] << 8) | " ++
           "((unsigned long)y[2] << 16) | ((unsigned long)y[3] << 24) | " ++
           "((unsigned long)y[4] << 32) | ((unsigned long)y[5] << 40) | " ++
-          "((unsigned long)y[6] << 48) | ((unsigned long)y[7] << 56)); }", some 5),
+          "((unsigned long)y[6] << 48) | ((unsigned long)y[7] << 56)); }", some 5, false),
       ("a struct holding a pointer copied byte by byte",
         "struct S { int *p; }; int f(int k) { int a = k; int b = k + 1; struct S s; struct S t; " ++
           "s.p = &a; unsigned char *d = (unsigned char *)&t; unsigned char *y = (unsigned char *)&s; " ++
           "for (int i = 0; i < 8; i++) d[i] = y[i]; d[0] = (unsigned char)(d[0] + 8); " ++
-          "return (int)((unsigned long)&b & 0) + *t.p; }", some 6),
+          "return (int)((unsigned long)&b & 0) + *t.p; }", some 6, false),
       ("two round trips in one statement",
         "int f(int k) { int a = k + 1; int *p = &a; " ++
-          "return *(int *)*(unsigned long *)(unsigned long)&p; }", some 6),
+          "return *(int *)*(unsigned long *)(unsigned long)&p; }", some 6, true),
       ("an object exposed after it ends",
         "int f(int k) { int *d = 0; int *pt = 0; { int t = k; pt = &t; } " ++
           "unsigned char *x = (unsigned char *)&d; unsigned char *y = (unsigned char *)&pt; " ++
           "for (int i = 0; i < 8; i++) x[i] = y[i]; " ++
-          "return (*(unsigned char *)&pt & 0) + *d; }", none),
+          "return (*(unsigned char *)&pt & 0) + *d; }", none, false),
       ("a synthesis before the exposure",
         "int f(int k) { int a = k; int b = k + 1; int *p = &a; int *pb = &b; int *q = p; " ++
           "unsigned char *x = (unsigned char *)&q; x[0] = (unsigned char)(x[0] + 8); " ++
-          "return *q + (*(unsigned char *)&pb & 0); }", some 6)] do
+          "return *q + (*(unsigned char *)&pb & 0); }", some 6, false)] do
     for d in [false, true] do
-      match ← runSrc src [.scalar (vi32 5)] d, v with
-      | .trapped .oobDeref _, none => pure ()
-      | .done (some (.int _ r)), some v' =>
-        if r != v' then throw (IO.userError s!"exposure: {name}: expected {v'}, got {r}")
-      | r, _ => throw (IO.userError s!"exposure: {name}: expected {v}, got {repr r}")
-  IO.println "exposure: a statement sees its own exposures: a round trip through an integer, a byte copy and two nested round trips keep their object; an object exposed after it ends gives none"
+      let got ← runSrc src [.scalar (vi32 5)] d
+      if alias && d then
+        match got with
+        | .trapped .aliasViolation _ => pure ()
+        | r => throw (IO.userError
+            s!"exposure: {name} in detection mode: expected Trap.aliasViolation, got {repr r}")
+      else
+        match got, v with
+        | .trapped .oobDeref _, none => pure ()
+        | .done (some (.int _ r)), some v' =>
+          if r != v' then throw (IO.userError s!"exposure: {name}: expected {v'}, got {r}")
+        | r, _ => throw (IO.userError s!"exposure: {name}: expected {v}, got {repr r}")
+  IO.println "exposure: a statement sees its own exposures: a round trip through an integer, a byte copy and two nested round trips keep their object; an object exposed after it ends gives none; the nested round trip's punned read traps in detection mode"
 
 -- casts between pointers and integers (tests/locations/ptrints.c): each
 -- value gcc and clang give at -O0 and -O2, none of them an address, and
@@ -2883,6 +2894,95 @@ private def runObjAlign : IO Unit := do
         if a == 16 && lv != nv then
           throw (IO.userError s!"objalign: f({k}): lean={lv} {compilerName} {opt}={nv}")
   IO.println "object alignment: an array variable of 16 bytes or more is 16-byte aligned, as gcc and clang place it"
+
+-- effective types (C11 6.5p6-7): a declared object's types at each offset,
+-- and the lvalue types 6.5p7 allows for each. The layouts are initConfig's,
+-- from layoutOf; the blocks are allocObjs' and placeArray's, each with its
+-- object's declared type at offset 0
+private def runEffTypes : IO Unit := do
+  let ti : CType := .scalar ⟨true, .int_⟩ false
+  let tsh : CType := .scalar ⟨true, .short_⟩ false
+  let tuc : CType := .scalar ⟨false, .char_⟩ false
+  let inner : CType := .struct "inner" 8 4 false
+  let outer : CType := .struct "outer" 16 4 false
+  let un : CType := .struct "un" 4 4 false
+  let defs : List CStructDef :=
+    [{ name := "inner", isUnion := false, fields := [("x", ti), ("y", tsh)] },
+     { name := "outer", isUnion := false, fields := [("in", inner), ("arr", .array ti 2)] },
+     { name := "un", isUnion := true, fields := [("i", ti), ("p", .array tsh 2), ("c", tuc)] }]
+  for d in defs do
+    let (_, size, align) := layoutOf d
+    let want := match d.name with
+      | "inner" => (8, 4) | "outer" => (16, 4) | _ => (4, 4)
+    if (size, align) != want then
+      throw (IO.userError s!"eff types: {d.name}: expected size and align {want}, got {(size, align)}")
+  let m : Mem := { Mem.empty with layouts := defs.foldl (fun ls d =>
+    ls.insert d.name ((layoutOf d).1.map (fun (_, ty, off) => (ty, off)))) ∅ }
+  -- one block per object, as allocObjs leaves them, and one with nothing
+  -- recorded, as allocated storage is until a store gives it a type
+  let objs : List (String × CType × Nat × Nat) :=
+    [("o", outer, 16, 4), ("u", un, 4, 4), ("a", .array ti 3, 12, 16),
+     ("p", .ptr ti false, 8, 8), ("c", .array tuc 4, 4, 1), ("raw", ti, 4, 4)]
+  let mut mem := m
+  let mut ids : Std.HashMap String BlockId := ∅
+  for (n, ty, size, align) in objs do
+    let some (m', b) := alloc mem size align
+      | throw (IO.userError s!"eff types: {n}: out of memory")
+    mem := if n == "raw" then m' else setEffTy m' b 0 ty
+    ids := ids.insert n b
+  let bid (n : String) : IO BlockId := match ids[n]? with
+    | some b => pure b
+    | none   => throw (IO.userError s!"eff types: no block for {n}")
+  let o ← bid "o"; let u ← bid "u"; let a ← bid "a"
+  let p ← bid "p"; let c ← bid "c"; let raw ← bid "raw"
+  -- the subobject types at each offset: a member's, every member of a union
+  -- at 0, an array's element, and none in padding
+  for (name, got, want) in [
+      ("outer at 0", effTypesAt mem o 0, [outer, inner, ti]),
+      ("inner.y at 4", effTypesAt mem o 4, [tsh]),
+      ("outer.arr at 8", effTypesAt mem o 8, [.array ti 2, ti]),
+      ("inner's padding at 6", effTypesAt mem o 6, []),
+      ("a union at 0", effTypesAt mem u 0, [un, ti, .array tsh 2, tsh, tuc]),
+      ("an array at 0", effTypesAt mem a 0, [.array ti 3, ti]),
+      ("an array element at 4", effTypesAt mem a 4, [ti]),
+      ("nothing recorded", effTypesAt mem raw 0, [])] do
+    if got != want then
+      throw (IO.userError s!"eff types: {name}: expected {repr want}, got {repr got}")
+  -- the lvalue types 6.5p7 allows there
+  for (name, got, want) in [
+      ("its own type", aliasOk mem ti a 4, true),
+      ("its own type, const", aliasOk mem (.scalar ⟨true, .int_⟩ true) a 4, true),
+      ("the unsigned counterpart", aliasOk mem (.scalar ⟨false, .int_⟩ false) a 4, true),
+      ("char", aliasOk mem (.scalar mkCharType false) o 6, true),
+      ("signed char", aliasOk mem (.scalar ⟨true, .char_⟩ false) o 6, true),
+      ("unsigned char", aliasOk mem tuc o 6, true),
+      ("a union's int member", aliasOk mem ti u 0, true),
+      ("a union's array member", aliasOk mem (.array tsh 2) u 0, true),
+      ("a union's char member", aliasOk mem tuc u 0, true),
+      ("the whole struct", aliasOk mem outer o 0, true),
+      ("a struct with a matching member", aliasOk mem inner o 8, true),
+      ("a block with nothing recorded", aliasOk mem tsh raw 0, true),
+      ("a different rank", aliasOk mem tsh a 4, false),
+      ("int * through void **", aliasOk mem (.ptr (.ptr (.void false) false) false) p 0, false),
+      ("_Bool over a character object", aliasOk mem (.scalar ⟨false, .bool_⟩ false) c 0, false),
+      ("an int lvalue in padding", aliasOk mem ti o 6, false)] do
+    if got != want then
+      throw (IO.userError s!"eff types: {name}: expected {want}, got {got}")
+  -- through the pipeline: the same object read and written through a short *,
+  -- whose address is 2-aligned, so the misaligned check does not fire first
+  for (name, src, v) in [
+      ("an int read through short *",
+        "int f(int k) { int v = k; short *q = (short *)&v; return *q; }", (5 : Int)),
+      ("an int written through short *",
+        "int f(int k) { int v = k; short *q = (short *)&v; *q = 1; return v; }", 1)] do
+    match ← runSrc src [.scalar (vi32 5)] with
+    | .done (some (.int _ r)) =>
+      if r != v then throw (IO.userError s!"eff types: {name}: expected {v}, got {r}")
+    | r => throw (IO.userError s!"eff types: {name}: expected {v}, got {repr r}")
+    match ← runSrc src [.scalar (vi32 5)] true with
+    | .trapped .aliasViolation _ => pure ()
+    | r => throw (IO.userError s!"eff types: {name} in detection mode: expected Trap.aliasViolation, got {repr r}")
+  IO.println "effective types: a declared object's types at each offset, and the lvalue types 6.5p7 allows for each"
 
 -- the refinement proof runs CPrograms.PairOrder: it must be the pipeline's
 -- own output for the corpus program, and start what initConfig starts
@@ -4960,6 +5060,7 @@ def main : IO Unit := do
   runExposure
   runPtrInts
   runObjAlign
+  runEffTypes
   runStrings
   runCompounds
   runPairOrderLink

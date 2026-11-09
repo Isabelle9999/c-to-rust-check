@@ -194,6 +194,78 @@ def typeAlign : CType → Nat
   | .array e len => if len * typeSize e ≥ 16 then max 16 (typeAlign e) else typeAlign e
   | ty           => typeAlign ty
 
+-- the subobject types at d bytes into ty: ty itself where d is 0, a struct's
+-- or union's members covering d (so every member of a union at 0 is one),
+-- and an array's element at d reduced modulo its size. fuel bounds the
+-- descent through the layout table at one level per tag, since a member's
+-- own struct is defined before it (constMember, Types.lean), while an array
+-- descends structurally
+private def subTypesAt (layouts : Std.HashMap String (List (CType × Nat)))
+    (fuel d : Nat) (ty : CType) : List CType :=
+  (if d == 0 then [ty] else []) ++
+  match ty with
+  | .array e len =>
+      let s := typeSize e
+      if 0 < s && d < len * s then subTypesAt layouts fuel (d % s) e else []
+  | .struct tag _ _ _ =>
+      if fuel = 0 then [] else
+      (layouts.getD tag []).flatMap fun (mt, mo) =>
+        if mo ≤ d && d - mo < typeSize mt then subTypesAt layouts (fuel - 1) (d - mo) mt else []
+  | _ => []
+termination_by (fuel, sizeOf ty)
+
+-- a block's effective types at off (C11 6.5p6): what each recorded type
+-- covers there
+def effTypesAt (mem : Mem) (b : BlockId) (off : Nat) : List CType :=
+  (mem.effTys.getD b []).flatMap fun (o, t) =>
+    if o ≤ off then subTypesAt mem.layouts mem.layouts.size (off - o) t else []
+
+-- a scalar's rank for aliasing; an enum is its compatible integer type
+-- (6.7.2.2p4), which the elaborator resolves to before a run
+private def aliasRank : CType → Option Rank
+  | .scalar it _ => some it.rank
+  | .enum _ _    => some .int_
+  | _            => none
+
+-- C11 6.5p7's own list, not 6.2.7 compatibility (`compatible`, Types.lean):
+-- two scalars of one rank, so a type and its signed or unsigned counterpart
+-- both match and every isConst is ignored; two pointers whose pointees are
+-- equal (6.7.6.1 gives no counterpart inside, so an int * read through
+-- void ** is refused); two arrays of one length and element; two structs or
+-- unions of one tag
+def aliasBase : CType → CType → Bool
+  | .array e1 n1, .array e2 n2         => n1 == n2 && aliasBase e1 e2
+  | .ptr p1 _, .ptr p2 _               => p1 == p2
+  | .struct t1 _ _ _, .struct t2 _ _ _ => t1 == t2
+  | a, b => match aliasRank a, aliasRank b with
+            | some r1, some r2 => r1 == r2
+            | _, _             => false
+
+-- 6.5p7's last bullet: an aggregate or union type holding one of ets among
+-- its members, at any depth; fuel as subTypesAt's
+private def aliasMember (layouts : Std.HashMap String (List (CType × Nat)))
+    (ets : List CType) (fuel : Nat) (ty : CType) : Bool :=
+  match ty with
+  | .array e _ => ets.any (aliasBase e) || aliasMember layouts ets fuel e
+  | .struct tag _ _ _ =>
+      if fuel = 0 then false else
+      (layouts.getD tag []).any fun (mt, _) =>
+        ets.any (aliasBase mt) || aliasMember layouts ets (fuel - 1) mt
+  | _ => false
+termination_by (fuel, sizeOf ty)
+
+-- C11 6.5p7: the lvalue types an access to b at off may use — any while the
+-- block has no effective type, any character type whatever the object holds,
+-- a type an effective type at off allows, or an aggregate or union with such
+-- a member
+def aliasOk (mem : Mem) (lv : CType) (b : BlockId) (off : Nat) : Bool :=
+  if (mem.effTys.getD b []).isEmpty then true
+  else match lv with
+    | .scalar ⟨_, .char_⟩ _ | .scalar ⟨_, .plainChar_⟩ _ => true
+    | _ =>
+      let ets := effTypesAt mem b off
+      ets.any (aliasBase lv) || aliasMember mem.layouts ets mem.layouts.size lv
+
 def memTrap : MemError → Trap
   | .null        => .nullDeref
   | .dead        => .deadDeref
@@ -238,6 +310,17 @@ def notDead (mem : Mem) : Value → Except Trap Unit
   | .ptr _ ⟨_, some b⟩ => if mem.blocks[b]?.any (!·.live) then throw .deadPtrUse else pure ()
   | _                  => pure ()
 
+-- C11 6.5p6-7: an object's stored value accessed through an lvalue type its
+-- effective type does not allow is undefined; detection mode traps, defined
+-- mode reads or writes the bytes, as gcc and clang do at -O0. a pointer with
+-- no provenance, or one outside its block, is left to the access's own trap
+def effTypeOk (det : Bool) (mem : Mem) (ty : CType) (p : Ptr) : Except Trap Unit := do
+  if !det then return ()
+  let some b := p.prov | return ()
+  let some blk := mem.blocks[b]? | return ()
+  if p.addr < blk.base || p.addr ≥ blk.base + blk.size then return ()
+  if !aliasOk mem ty b (p.addr - blk.base) then throw .aliasViolation
+
 -- a pointer operand's type, determinate or not
 def ptrTy? : Value → Option CType
   | .ptr ty _          => some (.ptr ty false)
@@ -246,8 +329,10 @@ def ptrTy? : Value → Option CType
 
 -- a load at type ty; never-written bytes give an indeterminate value (D5);
 -- a struct or union is its bytes, as they are (6.2.6.1p6); a pointer not
--- stored whole gets its provenance by synthesis (TS 6010)
-def loadVal (mem : Mem) (ty : CType) (p : Ptr) : Except Trap Value := do
+-- stored whole gets its provenance by synthesis (TS 6010); in detection mode
+-- the lvalue type must be one 6.5p7 allows for the object
+def loadVal (det : Bool) (mem : Mem) (ty : CType) (p : Ptr) : Except Trap Value := do
+  effTypeOk det mem ty p
   if let .struct _ size _ _ := ty then
     return .agg ty (← (loadBytes mem p size).mapError memTrap)
   match ← (load mem (chunkOfType ty) p).mapError memTrap, ty with
@@ -319,7 +404,7 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
       let q ← elemPtr n p e len (← evalExpr mem env i) false
       match e with
       | .array e2 _ => return .ptr e2 q
-      | _           => loadVal mem e q
+      | _           => loadVal env.detect mem e q
   | .unop op e => do
       let v ← evalExpr mem env e
       -- !p compares p with 0 (6.5.3.3p5)
@@ -465,7 +550,7 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
       match v with
       -- an array is its first element's address (C11 6.3.2.1p3)
       | .ptr (.array e2 len) p => do arrayAt mem (.array e2 len) p; return .ptr e2 p
-      | .ptr ty p => loadVal mem ty p
+      | .ptr ty p => loadVal env.detect mem ty p
       -- D5: the address of a load
       | .indet _  => throw .indetUse
       | _         => throw (.notCore "deref")

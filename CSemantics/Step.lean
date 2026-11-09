@@ -61,13 +61,14 @@ def storeVal (mem : Mem) (p : Ptr) (v : Value) : Except Trap Mem :=
   | .indet ty  => (store mem p (.indet (chunkOfType ty))).mapError memTrap
   | .agg _ bs  => (storeBytes mem p bs).mapError memTrap
 
--- *pe = e: the pointer, then the value (C11 6.5.16p3 leaves the order open)
+-- *pe = e: the pointer, then the value (C11 6.5.16p3 leaves the order open);
+-- in detection mode the pointee type must be one 6.5p7 allows for the object
 def storeAt (mem : Mem) (env : Env) (pe e : CExpr) : Except Trap Mem := do
   let mem := seen mem env [pe, e]
   let pv ← evalExpr mem env pe
   let v ← evalExpr mem env e
   match pv with
-  | .ptr _ p => storeVal mem p v
+  | .ptr ty p => do effTypeOk env.detect mem ty p; storeVal mem p v
   -- D5: the address of a store
   | .indet _ => throw .indetUse
   | _        => throw (.notCore "deref")
@@ -78,6 +79,7 @@ def storeIndex (mem : Mem) (env : Env) (b i e : CExpr) : Except Trap Mem := do
   let (p, ty, len, n) ← evalArr mem env b
   let q ← elemPtr n p ty len (← evalExpr mem env i) false
   let v ← evalExpr mem env e
+  effTypeOk env.detect mem ty q
   storeVal mem q v
 
 -- an obj statement: store the initializer in the object's block, then a
@@ -98,8 +100,9 @@ def initObj (mem : Mem) (env : Env) (x : String) (ty : CType) (init : Option CEx
   return if topConst ty then setReadOnly m b else m
 
 -- one block per object, sized and aligned by its type, each name bound to
--- its block; none: the allocator ran out of addresses, or an object is over
--- 16 MiB, beyond any native stack
+-- its block and its declared type recorded as the block's effective type
+-- (C11 6.5p6); none: the allocator ran out of addresses, or an object is
+-- over 16 MiB, beyond any native stack
 def maxObj : Nat := 2 ^ 24
 
 def allocObjs (m : Mem) (os : Std.HashMap String (CType × BlockId)) :
@@ -109,7 +112,7 @@ def allocObjs (m : Mem) (os : Std.HashMap String (CType × BlockId)) :
       match if typeSize ty > maxObj then none else alloc m (typeSize ty) (objAlign ty) with
       | none         => none
       | some (m1, b) =>
-          match allocObjs m1 (os.insert n (ty, b)) rest with
+          match allocObjs (setEffTy m1 b 0 ty) (os.insert n (ty, b)) rest with
           | none                => none
           | some (m2, os2, ids) => some (m2, os2, b :: ids)
 
