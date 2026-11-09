@@ -402,9 +402,11 @@ expression: the type of `e` is known only to the type checker.
 
 The following behaviors differ from ISO C.  Most are **defined** in this
 semantics but are **undefined behavior** in ISO C; code that relies on
-those is not portable.  Two go the other way, trapping on a program C
-defines: a character read of a never-written byte, and a pointer rebuilt
-from bytes read in the same statement.  The Lean column states what this
+those is not portable.  One goes the other way in both modes, trapping on
+a program C defines: a character read of a never-written byte.  Detection
+mode adds one more, an integer cast to a pointer type its address is not
+aligned for, where C leaves the conversion to the implementation and makes
+only the access undefined.  The Lean column states what this
 semantics does.
 
 | Scenario | ISO C | This semantics |
@@ -518,8 +520,9 @@ value is 0, §5 — C11 6.3.2.3p3); `<`, `<=`, `>`, `>=` and `-` between two
 pointers.  A pointer as a condition (`if`,
 `while`, `for`, `do`, `!`, `&&`, `||`, and the condition of `?:`), and as
 either or both arms of `?:` itself.  Casts from one object pointer type to
-another (6.3.2.3p7), that turn a null pointer constant into a pointer, or
-that turn a pointer into `_Bool`.
+another (6.3.2.3p7), that turn a null pointer constant into a pointer,
+that turn a pointer into `_Bool`, or that go either way between a pointer
+and any integer type (6.3.2.3p5, p6, §5.13).
 
 **Static rules** (`CSemantics/Types.lean`'s `typeOf`):
 
@@ -562,9 +565,11 @@ that turn a pointer into `_Bool`.
   another enum.
   Anything else with a pointer arm is `BadOperands "?:" l r`.
 - A cast to a pointer type is valid from any object pointer (6.3.2.3p1,
-  p7) or from a null pointer constant; a cast from a pointer to `_Bool` is
-  valid (6.3.1.2: compared with null, not truncated); every other cast to
-  or from a pointer is `BadCast ty`.
+  p7), from a null pointer constant, or from any integer type (p5); a cast
+  from a pointer to any integer type is valid too (p6), `_Bool` comparing
+  it with null instead of truncating (6.3.1.2).  A cast whose target is an
+  array or a struct, or whose source is a struct or a void expression and
+  whose target is a pointer, is `BadCast ty`.
 - Arithmetic (6.5.6p2, p8): a pointer plus or minus an integer, or an
   integer plus a pointer, has the pointer's type; `p[i]` is `*(p + i)`
   (6.5.2.1p2); `++`, `--`, `+=` and `-=` move a pointer.  An array operand
@@ -634,7 +639,9 @@ pointer always finds its dead block.
   ADR `0012-pointer-comparison.md`).  A pointer cast keeps address and
   provenance, and in detection mode traps `misaligned` when the address is
   not aligned for the new pointee (§5.12); a null pointer constant cast to
-  a pointer type is the null pointer.
+  a pointer type is the null pointer.  A cast to an integer type gives the
+  address and exposes the object, and a cast back takes the exposed object
+  at that address (§5.13).
 - **Traps** (D8).  A load or store at the null pointer is `nullDeref`, in
   a freed block `deadDeref`, outside its block `oobDeref` (nothing reaches
   it before pointer arithmetic); a store to a read-only block is
@@ -682,8 +689,7 @@ pointer always finds its dead block.
 in a constant expression (`NotConstant` in a case label or assertion,
 rejected when read in an enumerator, `RejectVLA` from the front end in an
 array length, and rejected when read in a designator's index; `sizeof` of
-a type is supported everywhere);
-integer–pointer casts (D9).
+a type is supported everywhere).
 
 ## 5.3 Structs and unions
 
@@ -745,9 +751,11 @@ A run is in one of two modes (ADR 0017), chosen when it starts
   mathematical result lies outside its type traps with `.signedOverflow`
   (C11 6.5p5), and a signed `<<` of a negative value, or whose result lies
   outside its type, traps with `.badLeftShift` (6.5.7p4). `++`, `--` and compound assignment are these
-  operators after elaboration, so they are covered. A pointer cast whose
-  address is not aligned for its new pointee traps with `.misaligned`
-  (6.3.2.3p7, §5.12). Every other trap is
+  operators after elaboration, so they are covered. A pointer cast, or an
+  integer cast to a pointer type, whose address is not aligned for that
+  pointee traps with `.misaligned` (6.3.2.3p7, §5.12, §5.13), and a
+  pointer cast to an integer type that cannot hold its address traps with
+  `.addrTruncated` (6.3.2.3p6, §5.13). Every other trap is
   the same in both modes, and on an input with none of these the two
   modes give the same result.
 
@@ -1170,8 +1178,10 @@ object's.
 - **Bytes.**  A character pointer reads and writes any object's bytes
   (6.2.6.1p4, 6.5p7).  A byte of a stored pointer read at an integer type
   is that byte of its address (ADR 0002 D1), and exposes the pointer's
-  object (TS 6010).  A pointer loaded from bytes that are not one stored
-  pointer's, as a byte-by-byte copy leaves them, gets the provenance of
+  object (TS 6010), as a cast of it to an integer type does (§5.13, which
+  also gives when a statement's own exposures take effect).  A pointer
+  loaded from bytes that are not one stored pointer's, as a byte-by-byte
+  copy leaves them, gets the provenance of
   the live exposed object its address falls in or just past, or none;
   this is synthesis (TS 6010), and the allocator's gap (D2) leaves at most
   one such object.  So a hand-written copy or swap of pointers gives
@@ -1198,6 +1208,85 @@ accept/reject oracle cases; `call_order.c` f(12), a void call's note;
 `trap_classes.c` f(22), `misaligned`, and f(23), `invalidBool`, reachable
 now that a `_Bool`'s byte can be written; the corpus program
 `byte_swap`.
+
+## 5.13 Pointers and integers
+
+ADR `0028-pointers-and-integers.md`.  A pointer casts to any integer type
+and an integer to any pointer type (C11 6.3.2.3p5, p6), through the address
+types a program declares itself.  An integer carries no object, so the
+object a pointer cast back from one points into comes from the memory's
+exposed set (ISO/IEC TS 6010), as §5.12's byte copies do.
+
+- **Pointer to integer.**  `(uintptr_t)p` is `p`'s address, converted to
+  the cast's type as any integer conversion is, and exposes `p`'s object
+  (TS 6010 4.2.5): its block joins the exposed set, where `synth` can find
+  it again.  `(_Bool)p` compares the pointer with null instead and exposes
+  nothing (6.3.1.2).  A pointer into a block whose lifetime ended is used,
+  not copied, so the cast traps `deadPtrUse` (§5.2).  An address the
+  integer type cannot hold (6.3.2.3p6) is truncated by `convert`, as gcc
+  and clang truncate it, and traps `addrTruncated` in detection mode
+  (§5.4, the deviation table).
+- **Integer to pointer.**  `(int *)u` is the pointer at the address `u`
+  reduces to as a `uintptr_t`, with the provenance `synth` gives it: the
+  live exposed object whose range or one past its end holds the address, or
+  none (TS 6010 4.3.1), and the allocator's gap between blocks leaves at
+  most one such object (§5.2).  An integer of value 0, a constant or not,
+  is the null pointer (6.3.2.3p3).  A pointer with no provenance may be
+  copied and compared; an access through it traps `oobDeref` and
+  arithmetic on it `ptrArithOOB`.  In detection mode an address not
+  aligned for the new pointee traps `misaligned` at the cast, as a pointer
+  cast does (§5.12), though for an integer source C leaves the conversion
+  to the implementation and makes only the access undefined — the stricter
+  direction, in the deviation table.
+- **Within the statement.**  A statement is evaluated on the memory its
+  own expressions expose (`seen`, `CSemantics/Step.lean`), so
+  `*(int *)(uintptr_t)&x`, and a pointer read byte by byte and rebuilt in
+  one statement, keep their object, as gcc and clang give them.  An object
+  a later statement exposes is not exposed for this one, and one whose
+  lifetime ended is skipped (§5.12).  A synthesis sequenced before the
+  cast that exposes, inside one statement, succeeds here too, where TS 6010
+  gives no provenance: a report this semantics misses, never a trap on a
+  program C defines (the ADR).
+- **Address types.**  `Target` names them (`CSemantics/Runtime.lean`):
+  `size`, `uintptr`, `ptrdiff` and `intptr`, on x86-64 `unsigned long`,
+  `unsigned long`, `long` and `long`.  `sizeof` gives `size` (§5) and
+  `p - q` gives `ptrdiff` (§5.2), the two places that wrote the type by
+  hand before.  There are no built-in typedef names: a program declares
+  `typedef unsigned long size_t;` itself, which C11 6.7p3 allows beside a
+  header's identical definition, so a program the oracle harness compiles
+  with `stdio.h` still reads here.
+- **Object alignment.**  The x86-64 System V ABI (3.1.2) gives an array
+  variable of 16 bytes or more at least 16-byte alignment, so `objAlign`
+  (`CSemantics/Eval.lean`) places such an array's block that way —
+  `(uintptr_t)a % 16` is 0 for an `int[4]`, a file-scope `int[8]`, a
+  `char[16]` and an array argument's placed block, as it is under gcc and
+  clang.  Below 16 bytes the ABI fixes nothing and the native builds
+  disagree among themselves, so a smaller array keeps its element's
+  alignment, and so does every other object.  `_Alignof` keeps the type's
+  own alignment (`_Alignof(int[8])` is 4, as gcc gives it) and so does a
+  member's offset inside a struct (§5.3).
+- **Addresses are not observed.**  An address value is this allocator's (a
+  block at 4096 or above, §5.2), not a native run's, so no corpus program
+  and no oracle case prints, returns or branches on one.  What they test is
+  address-independent: a round trip, the difference between two element
+  addresses, an alignment residue, and tag bits set and cleared in the low
+  bits (`p | 1`, then `& ~1`).
+
+Tests: `tests/locations/ptrints.c` (`runPtrInts`): round trips through
+`uintptr_t`, `intptr_t` and `size_t`, a tag bit, two element addresses
+subtracted, a non-constant 0, an address no exposed object holds copied and
+compared and then dereferenced (`oobDeref`), `(_Bool)p`, an object's own
+alignment, a member's address, a one-past-the-end address rebuilt — each
+value the one gcc and clang give at `-O0` and `-O2`, and none of them
+changed by detection mode — then a narrowing cast's truncation and its
+`addrTruncated`, a narrow integer cast back to a pointer, a dangling
+pointer's `deadPtrUse`, the elaborated program compiled by gcc, and the
+four casts C rejects, each for its reason; `runExposure`, five programs for
+a statement's own exposures, including an object exposed only after it ends
+and a synthesis before the exposure; `runObjAlign`, `objAlign`'s threshold
+and the alignment residues against gcc and clang at `-O0` and `-O2`;
+`trap_classes.c` f(24), `addrTruncated`, with `tests/crun_test.sh`'s
+detection-mode check of it; the corpus program `tag_ptrs`.
 
 ---
 

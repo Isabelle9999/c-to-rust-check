@@ -1,10 +1,21 @@
 # VERSIONS
 JSON AST schema: 13
-Semantics version: 11
+Semantics version: 12
 
 The Lean importer accepts only schema_version 13.  Documents with a missing or
 different schema_version are rejected before any other field is read, with an error
 naming the found and expected versions.
+
+Semantics version 11 → 12: casts between pointers and integers, a pointer
+cast to an integer type exposing its object and an integer cast to a
+pointer type taking the live exposed object at its address (TS 6010), 0
+giving the null pointer; a statement is evaluated on the memory its own
+expressions expose; an address an integer type cannot hold is truncated,
+trapping `addrTruncated` in detection mode, where an integer cast to a
+pointer type its address is not aligned for traps `misaligned` too; the
+address types (`size_t`, `ptrdiff_t`, `intptr_t`, `uintptr_t`) named in
+Target, with no built-in typedef names; an array variable of 16 bytes or
+more aligned to 16, as the x86-64 System V ABI places one.
 
 Schema v12 → v13: `void` is a type, `"void"` or `{"const": true, "type":
 "void"}`: a function's result, a pointer's pointee and a cast's type.
