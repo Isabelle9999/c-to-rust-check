@@ -53,7 +53,9 @@ lvalue.
   accesses read one layout (§5.3).
 - The lvalue types an access may use are 6.5p7's own list, not 6.2.7
   compatibility (`aliasOk`): a type compatible with an effective type at
-  that offset, qualified or not; its signed or unsigned counterpart; an
+  that offset, qualified or not; its signed or unsigned counterpart, with
+  `signed char` and `unsigned char` both counting for plain `char` and
+  plain `char` for neither (6.2.5p15); an
   aggregate or union type with such a type among its members at any depth,
   which is what allows a whole-struct copy and a struct lvalue over one
   member's own object; and any character type (`char`, `signed char`,

@@ -2991,17 +2991,21 @@ private def runEffTypes : IO Unit := do
   let ti : CType := .scalar ⟨true, .int_⟩ false
   let tsh : CType := .scalar ⟨true, .short_⟩ false
   let tuc : CType := .scalar ⟨false, .char_⟩ false
+  let tsc : CType := .scalar ⟨true, .char_⟩ false
+  let tpc : CType := .scalar mkCharType false
   let inner : CType := .struct "inner" 8 4 false
   let outer : CType := .struct "outer" 16 4 false
   let un : CType := .struct "un" 4 4 false
   let defs : List CStructDef :=
     [{ name := "inner", isUnion := false, fields := [("x", ti), ("y", tsh)] },
      { name := "outer", isUnion := false, fields := [("in", inner), ("arr", .array ti 2)] },
-     { name := "un", isUnion := true, fields := [("i", ti), ("p", .array tsh 2), ("c", tuc)] }]
+     { name := "un", isUnion := true, fields := [("i", ti), ("p", .array tsh 2), ("c", tuc)] },
+     { name := "sw", isUnion := false, fields := [("s", tsc)] },
+     { name := "pw", isUnion := false, fields := [("s", tpc)] }]
   for d in defs do
     let (_, size, align) := layoutOf d
     let want := match d.name with
-      | "inner" => (8, 4) | "outer" => (16, 4) | _ => (4, 4)
+      | "inner" => (8, 4) | "outer" => (16, 4) | "sw" | "pw" => (1, 1) | _ => (4, 4)
     if (size, align) != want then
       throw (IO.userError s!"eff types: {d.name}: expected size and align {want}, got {(size, align)}")
   let m : Mem := { Mem.empty with layouts := defs.foldl (fun ls d =>
@@ -3010,7 +3014,8 @@ private def runEffTypes : IO Unit := do
   -- recorded, as allocated storage is until a store gives it a type
   let objs : List (String × CType × Nat × Nat) :=
     [("o", outer, 16, 4), ("u", un, 4, 4), ("a", .array ti 3, 12, 16),
-     ("p", .ptr ti false, 8, 8), ("c", .array tuc 4, 4, 1), ("raw", ti, 4, 4)]
+     ("p", .ptr ti false, 8, 8), ("c", .array tuc 4, 4, 1), ("raw", ti, 4, 4),
+     ("pc", tpc, 1, 1), ("sc", tsc, 1, 1)]
   let mut mem := m
   let mut ids : Std.HashMap String BlockId := ∅
   for (n, ty, size, align) in objs do
@@ -3023,6 +3028,7 @@ private def runEffTypes : IO Unit := do
     | none   => throw (IO.userError s!"eff types: no block for {n}")
   let o ← bid "o"; let u ← bid "u"; let a ← bid "a"
   let p ← bid "p"; let c ← bid "c"; let raw ← bid "raw"
+  let pc ← bid "pc"; let sc ← bid "sc"
   -- the subobject types at each offset: a member's, every member of a union
   -- at 0, an array's element, and none in padding
   for (name, got, want) in [
@@ -3050,6 +3056,9 @@ private def runEffTypes : IO Unit := do
       ("the whole struct", aliasOk mem outer o 0, true),
       ("a member struct at its own offset", aliasOk mem inner o 0, true),
       ("a union holding the int object's type", aliasOk mem un a 4, true),
+      -- signed and unsigned char are counterparts of plain char, not the reverse
+      ("a struct holding signed char over a plain char", aliasOk mem (.struct "sw" 1 1 false) pc 0, true),
+      ("a struct holding plain char over a signed char", aliasOk mem (.struct "pw" 1 1 false) sc 0, false),
       ("a block with nothing recorded", aliasOk mem tsh raw 0, true),
       ("a different rank", aliasOk mem tsh a 4, false),
       ("int * through void **", aliasOk mem (.ptr (.ptr (.void false) false) false) p 0, false),
@@ -3102,6 +3111,13 @@ private def runEffTypes : IO Unit := do
     match ← runSrc src [.scalar (vi32 5)] true with
     | .trapped .aliasViolation _ => pure ()
     | r => throw (IO.userError s!"eff types: {name} in detection mode: expected Trap.aliasViolation, got {repr r}")
+  -- a struct holding unsigned char read over a plain char object: allowed,
+  -- so detection mode gives the value too
+  let csrc := "struct cw { unsigned char s; }; int f(int k) { char c = k; struct cw w = *(struct cw *)&c; return w.s; }"
+  for d in [false, true] do
+    match ← runSrc csrc [.scalar (vi32 6)] d with
+    | .done (some (.int _ 6)) => pure ()
+    | r => throw (IO.userError s!"eff types: a struct holding unsigned char over a plain char (detect {d}): expected 6, got {repr r}")
   IO.println "effective types: a declared object's types at each offset, the lvalue types 6.5p7 allows for each, and a store's types per byte"
 
 -- aliasing (tests/locations/aliasing.c): one case per access of C11 6.5p7.

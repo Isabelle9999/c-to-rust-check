@@ -231,7 +231,9 @@ private def aliasRank : CType → Option Rank
 
 -- C11 6.5p7's own list, not 6.2.7 compatibility (`compatible`, Types.lean):
 -- two scalars of one rank, so a type and its signed or unsigned counterpart
--- both match and every isConst is ignored; two pointers whose pointees are
+-- both match and every isConst is ignored; a signed or unsigned char lvalue
+-- over a plain char object, though not the reverse, since plain char is the
+-- counterpart of neither (6.2.5p15); two pointers whose pointees are
 -- equal (6.7.6.1 gives no counterpart inside, so an int * read through
 -- void ** is refused); two arrays of one length and element; two structs or
 -- unions of one tag
@@ -240,7 +242,7 @@ def aliasBase : CType → CType → Bool
   | .ptr p1 _, .ptr p2 _               => p1 == p2
   | .struct t1 _ _ _, .struct t2 _ _ _ => t1 == t2
   | a, b => match aliasRank a, aliasRank b with
-            | some r1, some r2 => r1 == r2
+            | some r1, some r2 => r1 == r2 || (r1 == .char_ && r2 == .plainChar_)
             | _, _             => false
 
 -- 6.5p7's last bullet: an aggregate or union type holding one of ets among

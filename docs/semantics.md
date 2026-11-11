@@ -1386,7 +1386,10 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
   (`compatible`, §5): a type compatible with an effective type at that
   offset, qualified or not, so a `const` cast away changes nothing; its
   signed or unsigned counterpart, so an `int` object reads through
-  `unsigned *`; an aggregate or union type with such a type among its
+  `unsigned *`, and `signed char` and `unsigned char` both count for a
+  plain `char` object, though plain `char` counts for neither (6.2.5p15):
+  a `struct { signed char s; }` lvalue over a `char` object is allowed,
+  a `struct { char s; }` over a `signed char` one refused; an aggregate or union type with such a type among its
   members at any depth, which allows a whole-struct copy and a struct
   lvalue over one member's own object; and any character type (`char`,
   `signed char`, `unsigned char`), whatever the object holds (6.2.6.1p5).
