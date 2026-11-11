@@ -2,7 +2,7 @@
    C defines the same way everywhere, so a native build runs them, case 10
    keeping its block for the leak report; case 11 is defined but
    implementation-defined (7.22.3.5); cases 12 to 17 are the ones C leaves
-   undefined */
+   undefined; case 18 is defined again, placed last so no line above moves */
 void *malloc(unsigned long);
 void *calloc(unsigned long, unsigned long);
 void *realloc(void *, unsigned long);
@@ -109,6 +109,20 @@ int f(int k) {
     if (k == 17) {
         int *p = malloc(sizeof(int));
         *p = k;
+        short *q = (short *)p;
+        int r = *q;
+        free(p);
+        return r;
+    }
+    /* a short copied byte by byte over a stored int, then read through
+       short *: a character store leaves the bytes it writes untyped (6.5p6) */
+    if (k == 18) {
+        int *p = malloc(sizeof(int));
+        *p = k;
+        short s = k + 2;
+        unsigned char *d = (unsigned char *)p;
+        unsigned char *c = (unsigned char *)&s;
+        for (int i = 0; i < 2; i++) d[i] = c[i];
         short *q = (short *)p;
         int r = *q;
         free(p);

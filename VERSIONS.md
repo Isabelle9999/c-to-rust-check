@@ -19,12 +19,15 @@ bytes, out of bounds to dereference and fine to free; a request over the
 16 MiB object limit, or one that takes the live heap over it, the null
 pointer C lets any allocation give; `realloc` a new block keeping the first
 min(old, n) bytes with their provenance and effective types and freeing the
-old one, `realloc(p, 0)` freeing and giving null.  `free` of a null pointer
+old one, whose bytes leave the live heap before the new block is counted,
+`realloc(p, 0)` freeing and giving null.  `free` of a null pointer
 does nothing, of anything that is not the base of a live allocated block
-traps `invalidFree`, and of a freed block `doubleFree`.  Allocated storage
+traps `invalidFree`, and of a freed block `doubleFree`, through an address
+rebuilt from an integer too.  Allocated storage
 has no effective type until a store through a non-character lvalue gives it
 one for the bytes written (6.5p6), a later store replaces the type of the
-bytes it writes, the type they held under an older entry among them, and a
+bytes it writes, the type they held under an older entry among them, a
+character store leaves the bytes it writes untyped, and a
 read is allowed at any type over bytes no store has typed, all of the ones
 it covers, whatever else in the block is typed.  Detection mode reports the
 blocks a run leaves allocated, as a note and not a trap.

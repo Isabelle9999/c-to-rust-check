@@ -31,7 +31,7 @@ gcd_rec                    17      196.6
 heap_buffer               322      200.1
 heap_faults                82      199.0
 heap_hist                 151      193.0
-heap_list                 197      199.0
+heap_list                 239      461.0
 hex_digit_value            18      194.6
 init_order                 70      198.3
 init_tables               117      202.5
@@ -70,4 +70,4 @@ u16_mul_wrap               13      195.5
 u8_wrap_add                13      195.5
 ub_arith                   11      195.8
 weekday                    18      196.6
-TOTAL                       -    12999.3
+TOTAL                       -    13261.3

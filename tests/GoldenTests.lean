@@ -3366,7 +3366,12 @@ private def runHeapOps : IO Unit := do
       ("freed bytes come back to the allocation limit",
         "int f(int k) { char *a = malloc(10485760); char *b = malloc(10485760);" ++
         " int r = (a != 0) + (b == 0); free(a); char *c = malloc(10485760);" ++
-        " r += (c != 0) + k; free(c); return r; }", 8)] do
+        " r += (c != 0) + k; free(c); return r; }", 8),
+      -- realloc gives the old block's bytes back before it asks for the new
+      -- one, so the two together may be over the limit
+      ("realloc grows a block past what both blocks together fit in",
+        "int f(int k) { char *p = malloc(1048576); p[0] = k; char *q = realloc(p, 16777216);" ++
+        " int r = (q != 0) * 10 + q[0]; free(q); return r; }", 15)] do
     for d in [false, true] do
       match ← runSrc (heapDecls ++ src) [.scalar (vi32 5)] d with
       | .done (some (.int _ r)) =>
@@ -3380,6 +3385,11 @@ private def runHeapOps : IO Unit := do
         .deadPtrUse),
       ("a second free",
         "int f(int k) { int *p = malloc(sizeof(int)); free(p); free(p); return k; }", .doubleFree),
+      -- the freed block is no longer exposed, so the address has no
+      -- provenance, but an allocation returned it
+      ("a second free through an address rebuilt from an integer",
+        "int f(int k) { int *p = malloc(sizeof(int)); unsigned long a = (unsigned long)p; free(p);" ++
+        " free((void *)a); return k; }", .doubleFree),
       ("free of a local's address",
         "int f(int k) { int v = k; free(&v); return v; }", .invalidFree),
       ("free of an interior pointer",
@@ -3438,18 +3448,21 @@ private def runHeapOps : IO Unit := do
 -- before it. Cases 12 to 17 are the ones C leaves undefined: detection mode
 -- traps on the case's line, and an undefined case's defined-mode value is
 -- this semantics' own and is not compared with a native build, since a
--- native build may do anything there. Case 10 keeps its block, which
--- detection mode reports with the location of the call that made it
+-- native build may do anything there. Case 18 is defined, compared as 0 to
+-- 10 are: a character copy over a stored int, which leaves the bytes it
+-- writes untyped. Case 10 keeps its block, which detection mode reports
+-- with the location of the call that made it
 private def runHeap : IO Unit := do
   let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/heap.c"] }
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
   let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"heap: {repr e}"))
   let run (k : Int) (d : Bool) := runProgram vp "f" [.scalar (vi32 k)] 10000 d
-  -- the cases a native build runs
+  -- the cases a native build runs, 0 to 10 and 18
   let shared := 11
-  let vals : List Int := [1, 1, 18, 15, 5, 6, 6, 5, 89, 10, 11, 1]
+  let ks : List Int := (List.range 12).map Int.ofNat ++ [18]
+  let vals : List Int := [1, 1, 18, 15, 5, 6, 6, 5, 89, 10, 11, 1, 20]
   let mut lean : List Int := []
-  for (k, v) in (List.range vals.length).zip vals do
+  for (k, v) in ks.zip vals do
     match run k false with
     | .ok (.done (some (.int _ v'))) =>
       if v' != v then throw (IO.userError s!"heap: f({k}): expected {v}, got {v'}")
@@ -3483,6 +3496,7 @@ private def runHeap : IO Unit := do
   let cSrc := "#include <stdio.h>\n" ++ src ++
     "int main(void) {\n" ++
     s!"    for (int k = 0; k < {shared}; k++) printf(\"%d\\n\", f(k));\n" ++
+    "    printf(\"%d\\n\", f(18));\n" ++
     "    return 0;\n" ++
     "}\n"
   let tmpDir := "/tmp/lean_heap"
@@ -3502,9 +3516,9 @@ private def runHeap : IO Unit := do
       let r ← IO.Process.output { cmd := binFile, args := #[] }
       if r.exitCode != 0 then throw (IO.userError s!"heap: {compilerName} {opt} run failed")
       let cOut := r.stdout.splitOn "\n" |>.filter (!·.isEmpty)
-      if cOut.length != shared then
-        throw (IO.userError s!"heap: {compilerName} {opt}: got {cOut.length} lines, expected {shared}")
-      for (k, (got, lv)) in (List.range shared).zip (cOut.zip (lean.take shared)) do
+      if cOut.length != shared + 1 then
+        throw (IO.userError s!"heap: {compilerName} {opt}: got {cOut.length} lines, expected {shared + 1}")
+      for (k, (got, lv)) in (ks.take shared ++ [18]).zip (cOut.zip (lean.take shared ++ lean.drop 12)) do
         let .some nv := parseDecIntLocal got
           | throw (IO.userError s!"heap: {compilerName} {opt}: f({k}): unreadable {got}")
         if nv != lv then

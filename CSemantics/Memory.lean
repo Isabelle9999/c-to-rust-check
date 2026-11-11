@@ -594,6 +594,17 @@ theorem heapAlloc_wf (m : Mem) (size : Nat) (loc : Option Loc) (hwf : m.wf)
 /-- info: 'heapAlloc_wf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms heapAlloc_wf
 
+-- the running total is the only change free does not already make, and wf
+-- does not mention it
+theorem heapFree_wf (m : Mem) (b : BlockId) (hwf : m.wf) : (heapFree m b).wf := by
+  unfold heapFree
+  cases h : free m b with
+  | none    => exact hwf
+  | some m' => exact free_wf m b hwf m' h
+
+/-- info: 'heapFree_wf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms heapFree_wf
+
 theorem store_wf (m : Mem) (p : Ptr) (s : Scalar) (hwf : m.wf) (m' : Mem)
     (hstore : store m p s = .ok m') : m'.wf := by
   simp only [store] at hstore

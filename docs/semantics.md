@@ -407,9 +407,10 @@ a program C defines: a character read of a never-written byte.  Detection
 mode adds one more, an integer cast to a pointer type its address is not
 aligned for, where C leaves the conversion to the implementation and makes
 only the access undefined.  One row is a gap rather than a deviation: a
-copy into allocated storage through a character type leaves it with no
-effective type where C gives it the source's, so detection mode reports
-nothing about a later access to it (§5.15).  The Lean column states what
+copy into allocated storage through a character type leaves the bytes it
+writes with no effective type, whatever they had, where C gives them the
+source's, so detection mode reports nothing about a later access to them
+(§5.15).  The Lean column states what
 this semantics does.
 
 | Scenario | ISO C | This semantics |
@@ -438,7 +439,7 @@ this semantics does.
 | Access to an object through an lvalue type 6.5p7 does not allow for its effective type (6.5p6) | Undefined behavior | Kept: the load or store reads or writes the bytes, as gcc and clang do at `-O0`. In detection mode (§5.4), `.trapped .aliasViolation` at the access (§5.14) |
 | `free` or `realloc` of a pointer that is not the base of a live block an allocation returned: a declared object's address, a string literal, an interior pointer, one with no provenance | Undefined behavior | `.trapped .invalidFree`, in both modes (§5.15) |
 | `free` or `realloc` of a block already freed | Undefined behavior | `.trapped .doubleFree`, in both modes (§5.15) |
-| A value copied into allocated storage as an array of character type | The destination takes the source's effective type (6.5p6) | It takes none, so a later access to those bytes at any type is allowed: a gap in detection mode, which reports no 6.5p7 violation there (§5.15) |
+| A value copied into allocated storage as an array of character type | The destination takes the source's effective type (6.5p6) | Each character store leaves the byte it writes with none, the type it had removed, so a later access to those bytes at any type is allowed until a non-character store types them again: a gap in detection mode, which reports no 6.5p7 violation there (§5.15) |
 | A never-written byte (a struct's padding, an uninitialized object's) read through a character type | Not undefined: padding takes unspecified values (6.2.6.1p6), and a read at a character type is defined whatever the representation (p5) | An indeterminate value, which traps `.indetUse` where it is used, as clang's memory sanitizer reports (§5.2, §5.12) |
 | Read of a never-written struct or union whose address is never taken, copied whole (6.3.2.1p2) | Undefined behavior | Copied, bytes and all; no trap: every struct and union is a memory object, and a struct value is never a trap representation (6.2.6.1p6); a member read from the copy is still an indeterminate value (§5.3) |
 | Expression evaluation order | Unspecified | Fixed left-to-right (elaborator makes all side-effecting subexpressions explicit before evaluation) |
@@ -829,8 +830,8 @@ functions without moving the lines `tests/crun_test.sh` pins, so
 | `invalidBool` | 12 | 6.2.6.1 | trap | f(23) |
 | `addrTruncated` | 24 | 6.3.2.3 | trap in detection mode; truncates in defined mode | f(24) |
 | `aliasViolation` | 37 | 6.5 | trap in detection mode; reads or writes the bytes in defined mode | f(25) |
-| `doubleFree` | 173 | 7.22.3.3 | trap | `runHeapOps` |
-| `invalidFree` | 173 | 7.22.3.3 | trap | `runHeapOps` |
+| `doubleFree` | 173 | 7.22.3.3, 7.22.3.5 | trap | `runHeapOps` |
+| `invalidFree` | 173 | 7.22.3.3, 7.22.3.5 | trap | `runHeapOps` |
 
 The other `Trap` constructors (`unboundVar`, `unknownFunction`, `notCore`,
 `unrepresentableLiteral`) are constraint violations or surface forms, not
@@ -1583,10 +1584,13 @@ kind of object §5.2's rules reach through a pointer only.
 - **`realloc`.**  `realloc(p, n)` is a new block of n bytes whose first
   min(old, n) bytes are the old block's own cells, so a pointer fragment
   keeps its provenance and a never-written byte stays indeterminate, with
-  the effective types of the bytes it kept; the old block is then freed, so
-  the old pointer is dangling.  `realloc(0, n)` is `malloc(n)`;
+  the effective types of the bytes it kept; the old block is freed, so
+  the old pointer is dangling.  Its bytes leave the live total before the
+  new block is asked for, so the limit is over the
+  new block alone: a 1 MiB block grows to 16 MiB though the two together
+  are over it.  `realloc(0, n)` is `malloc(n)`;
   `realloc(p, 0)` frees p and is null.  A request the allocator cannot meet
-  leaves the old block alone.
+  leaves the old block alone, live and in the total.
 - **Effective types.**  A store through a non-character lvalue gives
   allocated storage its effective type for the bytes it writes (6.5p6,
   `recordEffTy`), so in detection mode a later read of those bytes through
@@ -1608,16 +1612,29 @@ kind of object §5.2's rules reach through a pointer only.
   the upper half of a stored `int` is not read through `short *`.  So a
   block filled through `int *` and read back through `short *` is reported,
   while a `calloc`'d array one element of which is typed is read and
-  written at every other element.  A copy into a block through a character type gives
-  it no type at all, where 6.5p6 gives it the source's: a gap in the
-  detection, in the deviation table (§5).
+  written at every other element.  A store through a character type gives
+  the byte it writes no type and takes away the one it had: `recordEffTy`
+  records the character type there, which types nothing on allocated
+  storage (`blank`), so the byte is untyped (`untypedAt`) until a
+  non-character store types it again, and the bytes the store did not
+  reach keep theirs.  So a `short` copied byte by byte over a stored `int`
+  is read back through `short *`, an `int` with one byte poked through
+  `unsigned char *` is read back through `int *`, and a `short` read over
+  the poked byte and one it left typed is refused.  A copy into a block
+  through a character type thus gives it no type at all, where 6.5p6 gives
+  it the source's: a gap in the detection, in the deviation table (§5).
 - **`free`.**  `free(0)` does nothing (7.22.3.3p2).  A pointer to the base
   of a live block an allocation returned frees it, and the block stays
   recorded, which is what tells a second free from a free of something no
   allocation returned: the first is `doubleFree`, the second `invalidFree`
   (a declared object, a string literal, an interior pointer, a pointer with
-  no provenance).  `heapBlock` is the one check behind both, so `realloc`
-  tells them apart the same way.  Both are J.2's entry for 7.22.3.3 (§5.5),
+  no provenance).  A pointer with no provenance whose address is a freed
+  block's base is `doubleFree`: a freed block is no longer exposed, so an
+  address rebuilt from an integer after the free finds no block to take
+  provenance from, and `heapBlock` looks it up among the recorded
+  allocations instead.  `heapBlock` is the one check behind both, so
+  `realloc` tells them apart the same way.  Both are J.2's entry for
+  7.22.3.3 and 7.22.3.5 (§5.5),
   and both trap in either mode; the address sanitizer reports them as a
   double free and as a free on an address no allocation returned.  A use
   after free and an access past a block's end keep the traps any object
@@ -1649,13 +1666,17 @@ modes, then `realloc(p, 0)`, which C leaves to the implementation and no
 native build is compared on, then the cases C leaves undefined, each
 trapping on its own line (`deadDeref`, `doubleFree`, two `invalidFree`,
 `oobDeref`, and `aliasViolation` for a punned read of allocated storage,
-which defined mode gives its value instead), and the elaborated program
+which defined mode gives its value instead), then a `short` copied byte by
+byte over a stored `int` and read through `short *`, compared with the
+native builds and the same in both modes, and the elaborated program
 compiled by gcc; the one case that keeps its block, its leak reported with
 the location of its `malloc` and its size in detection mode and not without
 it, and a case that frees what it allocated leaving none.  `runHeapOps`,
 what each call gives and every trap of allocated storage in both modes, the
 null over the object limit, the null a second live request over it gives
-with the third fitting again once the first is freed, the 16-aligned
+with the third fitting again once the first is freed, a `realloc` that
+grows a block though the old and new together are over the limit, a second
+free through an address rebuilt from an integer, the 16-aligned
 address, a `calloc`'d block read at the elements no store has typed, the
 bytes a later store types back read at the type they had again, and the
 five punned reads — through `*p`, through `p[i]`, after a second store
@@ -1670,8 +1691,10 @@ no leak line without `--detect`, and a second free's trap.  Corpus:
 `heap_buffer`, a growable array whose capacity `realloc` doubles,
 `heap_hist`, counters in one `calloc`'d block with half the elements left
 untyped and the first element's bytes typed back by a second store, and
-`heap_list`, a sorted linked list freed in order, all leak-free under the
-sanitizer build; `heap_faults`, one path per fault, whose flagged inputs
+`heap_list`, a sorted linked list freed in order and walked into
+`calloc`'d counters, all leak-free under the sanitizer build (a leak there
+stops the baseline generator, `LEAK`, rather than being recorded as
+undefined behavior); `heap_faults`, one path per fault, whose flagged inputs
 `runDetectOracle` checks trap with a trap the sanitizer's label allows
 (`bench/baseline/heap_faults.ub.txt`: `heap-use-after-free`,
 `double-free`, `bad-free`, `heap-buffer-overflow`).

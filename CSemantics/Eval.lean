@@ -214,11 +214,30 @@ private def subTypesAt (layouts : Std.HashMap String (List (CType × Nat)))
   | _ => []
 termination_by (fuel, sizeOf ty)
 
+-- a record that types nothing: a character store into allocated storage
+-- records its own type over the byte it writes, so that the byte has no
+-- effective type from then on (6.5p6's last sentence, recordEffTy)
+def blank (mem : Mem) (b : BlockId) : CType → Bool
+  | .scalar ⟨_, .char_⟩ _ | .scalar ⟨_, .plainChar_⟩ _ => mem.heaps.contains b
+  | _ => false
+
+-- the newest record covering off, a blank one too or not
+private def recAt (mem : Mem) (b : BlockId) (off : Nat) (blanks : Bool) : Option (Nat × CType) :=
+  (mem.effTys.getD b []).find? fun (o, t) =>
+    o ≤ off && off < o + typeSize t && (blanks || !blank mem b t)
+
+-- a byte with no effective type: no record covers it, or the newest one
+-- that does is blank
+def untypedAt (mem : Mem) (b : BlockId) (off : Nat) : Bool :=
+  (recAt mem b off true).all fun (_, t) => blank mem b t
+
 -- a block's effective types at off (C11 6.5p6): what the newest recorded
 -- type covering off gives there, since a store replaces the effective type
--- of the bytes it writes and leaves the others alone (setEffTy)
+-- of the bytes it writes and leaves the others alone (setEffTy). a blank
+-- record is passed over: its byte has no type to give, so an access that
+-- reaches typed bytes too is judged by the older record those bytes keep
 def effTypesAt (mem : Mem) (b : BlockId) (off : Nat) : List CType :=
-  match (mem.effTys.getD b []).find? (fun (o, t) => o ≤ off && off < o + typeSize t) with
+  match recAt mem b off false with
   | some (o, t) => subTypesAt mem.layouts mem.layouts.size (off - o) t
   | none        => []
 
@@ -259,7 +278,8 @@ private def aliasMember (layouts : Std.HashMap String (List (CType × Nat)))
 termination_by (fuel, sizeOf ty)
 
 -- C11 6.5p7: the lvalue types an access to b at off may use — any where no
--- effective type covers the bytes the access reads or writes, any character
+-- effective type covers the bytes the access reads or writes (none
+-- recorded over them, or each one untypedAt), any character
 -- type whatever the object holds, a type an effective type at off allows, or
 -- an aggregate or union holding one among its members. only a type whose own
 -- extent covers the whole access counts, since p7 is about the object
@@ -270,11 +290,12 @@ termination_by (fuel, sizeOf ty)
 def aliasOk (mem : Mem) (lv : CType) (b : BlockId) (off : Nat) : Bool :=
   let n := typeSize lv
   let rs := mem.effTys.getD b []
-  if !rs.any (fun (o, t) => o < off + n && off < o + typeSize t) then true
+  if !rs.any (fun (o, t) => o < off + n && off < o + typeSize t) ||
+    (List.range n).all (fun d => untypedAt mem b (off + d)) then true
   else match lv with
     | .scalar ⟨_, .char_⟩ _ | .scalar ⟨_, .plainChar_⟩ _ => true
     | _ =>
-      let own := match rs.find? (fun (o, t) => o ≤ off && off < o + typeSize t) with
+      let own := match recAt mem b off false with
         | some (o, t) => if mem.heaps.contains b && o == off && typeSize t < n then [t] else []
         | none        => []
       let ets := (effTypesAt mem b off).filter (fun t => n ≤ typeSize t) ++ own
