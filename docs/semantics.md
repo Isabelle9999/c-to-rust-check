@@ -1254,7 +1254,16 @@ exposed set (ISO/IEC TS 6010), as §5.12's byte copies do.
   aligned for the new pointee traps `misaligned` at the cast, as a pointer
   cast does (§5.12), though for an integer source C leaves the conversion
   to the implementation and makes only the access undefined — the stricter
-  direction, in the deviation table.
+  direction, in the deviation table.  No sanitizer build flags a cast on
+  its own, so the whole of that direction is a report on a program every
+  oracle calls defined: a tagged pointer whose tag is cleared on the
+  pointer side — `(int *)(u | 1)`, then `(uintptr_t)p & ~(uintptr_t)1`,
+  with no access while the tag is set — returns its value under gcc,
+  clang and both sanitizer builds, and detection mode reports it.  So the
+  two modes agreeing on every defined input (`runDetectOracle`, §5.4)
+  holds of the corpus, which clears a tag on the integer side before every
+  cast (`tag_ptrs`), and not of every program C defines; `runPtrInts` pins
+  the pointer-side program in both modes.
 - **Within the statement.**  A statement is evaluated on the memory its
   own expressions expose (`seen`, `CSemantics/Step.lean`), so
   `*(int *)(uintptr_t)&x`, and a pointer read byte by byte and rebuilt in
@@ -1310,8 +1319,9 @@ alignment, a member's address, a one-past-the-end address rebuilt — each
 value the one gcc and clang give at `-O0` and `-O2`, and none of them
 changed by detection mode — then a narrowing cast's truncation and its
 `addrTruncated`, the same for a `short` destination past a `char[40000]`
-local, an unaligned address cast to `int *` and its `misaligned`, an
-address through an `int` and back to a pointer, which
+local, an unaligned address cast to `int *` and its `misaligned`, the same
+cast inside a program every oracle defines, whose tag is cleared on the
+pointer side, an address through an `int` and back to a pointer, which
 neither mode traps because this allocator's addresses fit, a dangling
 pointer's `deadPtrUse`, the elaborated program compiled by gcc, and the
 four casts C rejects, each for its reason; `runExposure`, nine programs for

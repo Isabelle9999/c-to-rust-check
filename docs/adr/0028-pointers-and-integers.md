@@ -134,8 +134,17 @@ oracle cases at all: `-Wpointer-to-int-cast` and `-Wint-to-pointer-cast`
 are on by default and the oracle builds use `-Werror`, so Lean fixtures
 carry them. A program can now name any address, so detection mode's
 `misaligned` depends on this allocator's layout, as 0027 already recorded
-for pointer casts. `addrTruncated` depends on it as well, and in the
-lenient direction: the address decides, not the destination's width, and
+for pointer casts. Its stricter direction for an integer source is a
+report on a program the oracle defines: no sanitizer build flags a cast on
+its own, so a tagged pointer whose tag is cleared on the pointer side
+(`(int *)(u | 1)`, then `(uintptr_t)p & ~(uintptr_t)1`, nothing accessed
+while the tag is set) runs under gcc, clang and both sanitizer builds and
+detection mode reports it. The modes therefore agree on every defined
+input of this corpus, which clears a tag on the integer side before every
+cast, and not of every program C defines; the fixture pins the
+pointer-side program in both modes so the cost is visible rather than
+latent in the corpus's choice of idiom. `addrTruncated` depends on it as
+well, and in the lenient direction: the address decides, not the destination's width, and
 this allocator bumps addresses up from 4096, so a character-width
 destination always traps, a `short` one once the program's objects reach
 past 32767 (a `char big[40000]` local is enough), and a 32-bit one only in

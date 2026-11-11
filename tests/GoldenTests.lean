@@ -2795,6 +2795,22 @@ private def runPtrInts : IO Unit := do
   | .trapped .misaligned _ => pure ()
   | r => throw (IO.userError
       s!"ptrints: an unaligned integer cast to a pointer in detection mode: expected Trap.misaligned, got {repr r}")
+  -- the same trap on a program C defines throughout: the tag is cleared on
+  -- the pointer side, so nothing is ever accessed through the unaligned
+  -- pointer and gcc, clang and both sanitizer builds give k. no sanitizer
+  -- flags a cast alone, so the oracle calls every input of such a program
+  -- defined and detection mode reports it, which is why no corpus program
+  -- tags on the pointer side (§5.13)
+  let ptrSide := "int f(int k) { int a = k; unsigned long u = (unsigned long)&a; " ++
+    "int *p = (int *)(u | 1); p = (int *)((unsigned long)p & ~(unsigned long)1); return *p; }"
+  match ← runSrc ptrSide [.scalar (vi32 5)] with
+  | .done (some (.int _ 5)) => pure ()
+  | r => throw (IO.userError
+      s!"ptrints: a tag cleared on the pointer side: expected 5, got {repr r}")
+  match ← runSrc ptrSide [.scalar (vi32 5)] true with
+  | .trapped .misaligned _ => pure ()
+  | r => throw (IO.userError
+      s!"ptrints: a tag cleared on the pointer side in detection mode: expected Trap.misaligned, got {repr r}")
   -- a 32-bit destination holds every address this allocator gives, so the
   -- pointer rebuilds and the cast to int does not trap in detection mode
   -- either, where the same program on a native run keeps only the low half
