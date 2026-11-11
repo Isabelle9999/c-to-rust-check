@@ -285,20 +285,25 @@ termination_by (fuel, sizeOf ty)
 -- extent covers the whole access counts, since p7 is about the object
 -- accessed: a struct read through a wider struct sharing its first member
 -- is refused, while an int object read through struct wrap {int i;} is not.
--- allocated storage takes a struct member by member (6.5p6), so there a
--- narrower object stored where the access starts counts too
+-- allocated storage takes a struct member by member (6.5p6), so there each
+-- byte the access covers may instead be untyped, or typed by an object
+-- lying inside the access whose type lv has at that object's offset
 def aliasOk (mem : Mem) (lv : CType) (b : BlockId) (off : Nat) : Bool :=
   let n := typeSize lv
   let rs := mem.effTys.getD b []
+  -- a byte of a member stored on its own
+  let fits := fun d => untypedAt mem b (off + d) ||
+    match recAt mem b (off + d) false with
+    | some (o, t) => off ≤ o && o + typeSize t ≤ off + n &&
+        (subTypesAt mem.layouts mem.layouts.size (o - off) lv).any (aliasBase · t)
+    | none        => true
   if !rs.any (fun (o, t) => o < off + n && off < o + typeSize t) ||
     (List.range n).all (fun d => untypedAt mem b (off + d)) then true
   else match lv with
     | .scalar ⟨_, .char_⟩ _ | .scalar ⟨_, .plainChar_⟩ _ => true
     | _ =>
-      let own := match recAt mem b off false with
-        | some (o, t) => if mem.heaps.contains b && o == off && typeSize t < n then [t] else []
-        | none        => []
-      let ets := (effTypesAt mem b off).filter (fun t => n ≤ typeSize t) ++ own
+      if mem.heaps.contains b && (List.range n).all fits then true else
+      let ets := (effTypesAt mem b off).filter (fun t => n ≤ typeSize t)
       ets.any (aliasBase lv) || aliasMember mem.layouts ets mem.layouts.size lv
 
 def memTrap : MemError → Trap

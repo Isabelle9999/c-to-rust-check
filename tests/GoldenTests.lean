@@ -3371,7 +3371,12 @@ private def runHeapOps : IO Unit := do
       -- one, so the two together may be over the limit
       ("realloc grows a block past what both blocks together fit in",
         "int f(int k) { char *p = malloc(1048576); p[0] = k; char *q = realloc(p, 16777216);" ++
-        " int r = (q != 0) * 10 + q[0]; free(q); return r; }", 15)] do
+        " int r = (q != 0) * 10 + q[0]; free(q); return r; }", 15),
+      -- a request realloc cannot meet leaves the old block as it was
+      -- (7.22.3.5p3)
+      ("a failed realloc leaves the old block",
+        "int f(int k) { int *p = malloc(sizeof(int)); *p = k + 2; int *q = realloc(p, 16777217);" ++
+        " int r = (q == 0) * 10 + *p; free(p); return r; }", 17)] do
     for d in [false, true] do
       match ← runSrc (heapDecls ++ src) [.scalar (vi32 5)] d with
       | .done (some (.int _ r)) =>
@@ -3429,7 +3434,17 @@ private def runHeapOps : IO Unit := do
       ("a read from untyped bytes into typed ones",
         "int f(int k) { long *lp = malloc(8); unsigned char *c = (unsigned char *)lp;" ++
         " c[0] = 0; c[1] = 0; c[2] = 0; c[3] = 0; int *ip = (int *)lp + 1; *ip = k;" ++
-        " long r = *lp; free(lp); return (int)(r >> 32); }", 5)] do
+        " long r = *lp; free(lp); return (int)(r >> 32); }", 5),
+      -- realloc keeps the effective types of the bytes it copies (6.5p6)
+      ("a punned object kept by realloc",
+        "int f(int k) { int *p = malloc(sizeof(int)); *p = k; p = realloc(p, 8); short *q = (short *)p;" ++
+        " int r = *q; free(p); return r; }", 5),
+      -- a struct read over members stored one by one: each stored object
+      -- must be the member the struct has at its offset, which a short at
+      -- the second int's place is not
+      ("a struct over a stored member of another type",
+        "struct pt { int x; int y; }; int f(int k) { int *p = malloc(8); *p = k;" ++
+        " *(short *)((char *)p + 4) = 1; struct pt t = *(struct pt *)p; free(p); return t.x; }", 5)] do
     match ← runSrc (heapDecls ++ src) [.scalar (vi32 5)] with
     | .done (some (.int _ r)) =>
       if r != v then throw (IO.userError s!"heap ops: {name}: expected {v}, got {r}")
@@ -3448,19 +3463,20 @@ private def runHeapOps : IO Unit := do
 -- before it. Cases 12 to 17 are the ones C leaves undefined: detection mode
 -- traps on the case's line, and an undefined case's defined-mode value is
 -- this semantics' own and is not compared with a native build, since a
--- native build may do anything there. Case 18 is defined, compared as 0 to
--- 10 are: a character copy over a stored int, which leaves the bytes it
--- writes untyped. Case 10 keeps its block, which detection mode reports
+-- native build may do anything there. Cases 18 to 22 are defined, compared
+-- as 0 to 10 are: a character copy over a stored int, which leaves the bytes
+-- it writes untyped, and four structs stored member by member, some members
+-- untyped or char, then copied. Case 10 keeps its block, which detection mode reports
 -- with the location of the call that made it
 private def runHeap : IO Unit := do
   let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/heap.c"] }
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
   let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"heap: {repr e}"))
   let run (k : Int) (d : Bool) := runProgram vp "f" [.scalar (vi32 k)] 10000 d
-  -- the cases a native build runs, 0 to 10 and 18
+  -- the cases a native build runs, 0 to 10 and 18 to 22
   let shared := 11
-  let ks : List Int := (List.range 12).map Int.ofNat ++ [18]
-  let vals : List Int := [1, 1, 18, 15, 5, 6, 6, 5, 89, 10, 11, 1, 20]
+  let ks : List Int := (List.range 12).map Int.ofNat ++ [18, 19, 20, 21, 22]
+  let vals : List Int := [1, 1, 18, 15, 5, 6, 6, 5, 89, 10, 11, 1, 20, 19, 117, 6, 22]
   let mut lean : List Int := []
   for (k, v) in ks.zip vals do
     match run k false with
@@ -3496,7 +3512,7 @@ private def runHeap : IO Unit := do
   let cSrc := "#include <stdio.h>\n" ++ src ++
     "int main(void) {\n" ++
     s!"    for (int k = 0; k < {shared}; k++) printf(\"%d\\n\", f(k));\n" ++
-    "    printf(\"%d\\n\", f(18));\n" ++
+    "    for (int k = 18; k < 23; k++) printf(\"%d\\n\", f(k));\n" ++
     "    return 0;\n" ++
     "}\n"
   let tmpDir := "/tmp/lean_heap"
@@ -3516,9 +3532,9 @@ private def runHeap : IO Unit := do
       let r ← IO.Process.output { cmd := binFile, args := #[] }
       if r.exitCode != 0 then throw (IO.userError s!"heap: {compilerName} {opt} run failed")
       let cOut := r.stdout.splitOn "\n" |>.filter (!·.isEmpty)
-      if cOut.length != shared + 1 then
-        throw (IO.userError s!"heap: {compilerName} {opt}: got {cOut.length} lines, expected {shared + 1}")
-      for (k, (got, lv)) in (ks.take shared ++ [18]).zip (cOut.zip (lean.take shared ++ lean.drop 12)) do
+      if cOut.length != shared + 5 then
+        throw (IO.userError s!"heap: {compilerName} {opt}: got {cOut.length} lines, expected {shared + 5}")
+      for (k, (got, lv)) in (ks.take shared ++ ks.drop 12).zip (cOut.zip (lean.take shared ++ lean.drop 12)) do
         let .some nv := parseDecIntLocal got
           | throw (IO.userError s!"heap: {compilerName} {opt}: f({k}): unreadable {got}")
         if nv != lv then

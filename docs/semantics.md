@@ -1427,10 +1427,14 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
   `int` object read through `struct wrap { int i; }` is allowed, since the
   `int` covers the access and `wrap` holds an `int` member.  Storage with
   no declared type takes a struct member by member (§5.15), so there an
-  object stored where the access starts counts too though it is narrower:
-  after `p = malloc(sizeof *p); p->x = 1` the `struct pt` lvalue of
-  `p->y` is allowed, since it holds an `int` member, while a whole object
-  stored there of another type still refuses it.  An enum is its
+  access is allowed too when each byte it covers is untyped or lies in a
+  stored object wholly inside the access that is the member the lvalue has
+  at that object's offset: after `p = malloc(sizeof *p); p->x = 1` the
+  `struct pt` lvalue of `p->y` is allowed, and so is a copy of a `calloc`'d
+  `struct pt` with only `y` stored, or of a struct whose first member is a
+  `char` (a character store types nothing), while a whole object stored
+  there of another type still refuses it, and so does an `int` at 0 and a
+  `short` at 4 read as a `struct pt`.  An enum is its
   compatible integer type (6.7.2.2p4), which the elaborator has already
   resolved to.  Pointer types are compatible only as 6.7.6.1 says —
   identically qualified pointers to compatible types — and p7 gives no
