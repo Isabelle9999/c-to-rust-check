@@ -128,11 +128,15 @@ corpus gains `tag_ptrs`, the tagged-pointer idiom.
 An address value is this allocator's, not a native run's, so no corpus
 program or oracle case prints, returns or branches on one; what the gate
 compares is address-independent — a round trip, a difference of two
-element addresses, an alignment residue, tag bits set and cleared. A
-narrowing cast and a cast of a narrow integer to a pointer cannot be
-oracle cases at all: `-Wpointer-to-int-cast` and `-Wint-to-pointer-cast`
-are on by default and the oracle builds use `-Werror`, so Lean fixtures
-carry them. A program can now name any address, so detection mode's
+element addresses, an array variable's alignment residue, tag bits set and
+cleared. A string literal's array is a static, so `objAlign` places a
+literal of 16 bytes or more 16-aligned, where gcc and clang emit one into
+a read-only section with no alignment beyond a byte:
+`(uintptr_t)"0123456789abcdef" % 16` is 0 here and 4 under both at `-O0`
+and `-O2`, so a literal's residue is not among them. A narrowing cast and
+a cast of a narrow integer to a pointer cannot be oracle cases at all:
+`-Wpointer-to-int-cast` and `-Wint-to-pointer-cast` are on by default and
+the oracle builds use `-Werror`, so Lean fixtures carry them. A program can now name any address, so detection mode's
 `misaligned` depends on this allocator's layout, as 0027 already recorded
 for pointer casts. Its stricter direction for an integer source is a
 report on a program the oracle defines: no sanitizer build flags a cast on

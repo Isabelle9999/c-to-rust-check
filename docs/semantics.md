@@ -1303,13 +1303,19 @@ exposed set (ISO/IEC TS 6010), as §5.12's byte copies do.
   disagree among themselves, so a smaller array keeps its element's
   alignment, and so does every other object.  `_Alignof` keeps the type's
   own alignment (`_Alignof(int[8])` is 4, as gcc gives it) and so does a
-  member's offset inside a struct (§5.3).
+  member's offset inside a struct (§5.3).  A string literal's array
+  (§5.10) is a static here, so the same rule places it, and that is not
+  where gcc and clang place one: both emit a literal into a read-only
+  section with no alignment beyond a byte, so
+  `(uintptr_t)"0123456789abcdef" % 16` is 0 here and 4 under gcc and clang
+  at `-O0` and `-O2`.  A literal's address residue is therefore not
+  address-independent, and no corpus program or oracle case reads one.
 - **Addresses are not observed.**  An address value is this allocator's (a
   block at 4096 or above, §5.2), not a native run's, so no corpus program
   and no oracle case prints, returns or branches on one.  What they test is
   address-independent: a round trip, the difference between two element
-  addresses, an alignment residue, and tag bits set and cleared in the low
-  bits (`p | 1`, then `& ~1`).
+  addresses, an array variable's alignment residue, and tag bits set and
+  cleared in the low bits (`p | 1`, then `& ~1`).
 
 Tests: `tests/locations/ptrints.c` (`runPtrInts`): round trips through
 `uintptr_t`, `intptr_t` and `size_t`, a tag bit, two element addresses
