@@ -2,7 +2,8 @@
 
 Status: accepted, 2026-10-08; D1's byte-copy deviation, D2's casts, and
 D8's and D9's deferral of pointer casts and misaligned access amended by
-0027
+0027; D9's deferral of integer-pointer casts, with exposure and synthesis
+at them, amended by 0028
 
 ## Context
 

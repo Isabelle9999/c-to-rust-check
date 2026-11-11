@@ -2679,39 +2679,72 @@ private def runVoids : IO Unit := do
 -- is taken (the fixed point in `seen`); an object exposed only
 -- after it ends still gives no provenance, and a synthesis sequenced before
 -- the exposure succeeds too, where TS 6010 gives no provenance (that input
--- is not reported). The last two programs are this allocator's layout: b
--- sits 8 bytes past a. The nested round trip is the one strict-aliasing case
--- here (`alias`): it reads an `int *` object through an `unsigned long`
--- lvalue, which 6.5p7 does not allow, so detection mode traps there while
--- defined mode keeps its value; the other five read a pointer's bytes at a
--- character type only
+-- is not reported). An unsequenced check is its own statement, and its
+-- lvalues are reached through an integer here, so it needs the exposures
+-- too (`exposes`'s unseq case); a cast to _Bool exposes nothing. The struct
+-- copy, the synthesis before the exposure and the _Bool program are this
+-- allocator's layout: b sits 8 bytes past a. One program is a
+-- strict-aliasing case (`alias`), the nested round trip written through an
+-- `unsigned long *` lvalue: it reads an `int *` object through a type 6.5p7
+-- does not allow, so detection mode traps there while defined mode keeps
+-- its value; every other read of a pointer's bytes here is at a character
+-- type
 private def runExposure : IO Unit := do
   for (name, src, v, alias) in [
       ("a round trip through an integer",
-        "int f(int k) { int x = k; return *(int *)(unsigned long)&x; }", some 5, false),
+        "int f(int k) { int x = k; return *(int *)(unsigned long)&x; }",
+        (.ok 5 : Except Trap Int), false),
       ("a pointer copied byte by byte",
         "int f(int k) { int b = k; int *pb = &b; unsigned char *y = (unsigned char *)&pb; " ++
           "return *(int *)((unsigned long)y[0] | ((unsigned long)y[1] << 8) | " ++
           "((unsigned long)y[2] << 16) | ((unsigned long)y[3] << 24) | " ++
           "((unsigned long)y[4] << 32) | ((unsigned long)y[5] << 40) | " ++
-          "((unsigned long)y[6] << 48) | ((unsigned long)y[7] << 56)); }", some 5, false),
+          "((unsigned long)y[6] << 48) | ((unsigned long)y[7] << 56)); }", .ok 5, false),
       ("a struct holding a pointer copied byte by byte",
         "struct S { int *p; }; int f(int k) { int a = k; int b = k + 1; struct S s; struct S t; " ++
           "s.p = &a; unsigned char *d = (unsigned char *)&t; unsigned char *y = (unsigned char *)&s; " ++
           "for (int i = 0; i < 8; i++) d[i] = y[i]; d[0] = (unsigned char)(d[0] + 8); " ++
-          "return (int)((unsigned long)&b & 0) + *t.p; }", some 6, false),
+          "return (int)((unsigned long)&b & 0) + *t.p; }", .ok 6, false),
+      -- the inner cast exposes p, and only then does the character read of
+      -- p's own bytes expose a: one pass finds the first exposure alone
       ("two round trips in one statement",
+        "int f(int k) { int a = k + 1; int *p = &a; return *(int *)(" ++
+          "(unsigned long)((unsigned char *)(unsigned long)&p)[0] | " ++
+          "((unsigned long)((unsigned char *)(unsigned long)&p)[1] << 8) | " ++
+          "((unsigned long)((unsigned char *)(unsigned long)&p)[2] << 16) | " ++
+          "((unsigned long)((unsigned char *)(unsigned long)&p)[3] << 24) | " ++
+          "((unsigned long)((unsigned char *)(unsigned long)&p)[4] << 32) | " ++
+          "((unsigned long)((unsigned char *)(unsigned long)&p)[5] << 40) | " ++
+          "((unsigned long)((unsigned char *)(unsigned long)&p)[6] << 48) | " ++
+          "((unsigned long)((unsigned char *)(unsigned long)&p)[7] << 56)); }", .ok 6, false),
+      -- the same shape through an unsigned long lvalue: the read that takes
+      -- the exposure is itself a 6.5p7 violation (§5.14)
+      ("two round trips through a punned lvalue",
         "int f(int k) { int a = k + 1; int *p = &a; " ++
-          "return *(int *)*(unsigned long *)(unsigned long)&p; }", some 6, true),
+          "return *(int *)*(unsigned long *)(unsigned long)&p; }", .ok 6, true),
       ("an object exposed after it ends",
         "int f(int k) { int *d = 0; int *pt = 0; { int t = k; pt = &t; } " ++
           "unsigned char *x = (unsigned char *)&d; unsigned char *y = (unsigned char *)&pt; " ++
           "for (int i = 0; i < 8; i++) x[i] = y[i]; " ++
-          "return (*(unsigned char *)&pt & 0) + *d; }", none, false),
+          "return (*(unsigned char *)&pt & 0) + *d; }", .error .oobDeref, false),
       ("a synthesis before the exposure",
         "int f(int k) { int a = k; int b = k + 1; int *p = &a; int *pb = &b; int *q = p; " ++
           "unsigned char *x = (unsigned char *)&q; x[0] = (unsigned char)(x[0] + 8); " ++
-          "return *q + (*(unsigned char *)&pb & 0); }", some 6, false)] do
+          "return *q + (*(unsigned char *)&pb & 0); }", .ok 6, false),
+      -- the check reads x through a round trip, so without the exposure its
+      -- lvalue has no object and the clash with x++ goes unreported
+      ("a check reading through an integer",
+        "int f(int k) { int x = k; return x++ + *(int *)(unsigned long)&x; }",
+        .error .unsequenced, false),
+      ("a check storing through an integer",
+        "int f(int k) { int x = k; *(int *)(unsigned long)&x = x++; return x; }",
+        .error .unsequenced, false),
+      -- (_Bool)pb compares with null and exposes nothing, so the address 8
+      -- past a has no object and the read through it traps
+      ("a cast to _Bool exposes nothing",
+        "int f(int k) { int a = k; int b = k + 1; int *pa = &a; int *pb = &b; " ++
+          "unsigned long ua = (unsigned long)pa; _Bool t = (_Bool)pb; " ++
+          "int *q = (int *)(ua + 8); return *q + (int)t; }", .error .oobDeref, false)] do
     for d in [false, true] do
       let got ← runSrc src [.scalar (vi32 5)] d
       if alias && d then
@@ -2721,11 +2754,12 @@ private def runExposure : IO Unit := do
             s!"exposure: {name} in detection mode: expected Trap.aliasViolation, got {repr r}")
       else
         match got, v with
-        | .trapped .oobDeref _, none => pure ()
-        | .done (some (.int _ r)), some v' =>
+        | .trapped t _, .error t' =>
+          if t != t' then throw (IO.userError s!"exposure: {name}: expected {repr t'}, got {repr t}")
+        | .done (some (.int _ r)), .ok v' =>
           if r != v' then throw (IO.userError s!"exposure: {name}: expected {v'}, got {r}")
-        | r, _ => throw (IO.userError s!"exposure: {name}: expected {v}, got {repr r}")
-  IO.println "exposure: a statement sees its own exposures: a round trip through an integer, a byte copy and two nested round trips keep their object; an object exposed after it ends gives none; the nested round trip's punned read traps in detection mode"
+        | r, _ => throw (IO.userError s!"exposure: {name}: expected {repr v}, got {repr r}")
+  IO.println "exposure: a statement sees its own exposures: a round trip through an integer, a byte copy, two nested round trips and an unsequenced check's lvalues keep their object; an object exposed after it ends, and a cast to _Bool, give none; the punned nested round trip traps in detection mode"
 
 -- casts between pointers and integers (tests/locations/ptrints.c): each
 -- value gcc and clang give at -O0 and -O2, none of them an address, and
@@ -2763,10 +2797,51 @@ private def runPtrInts : IO Unit := do
   match ← runSrc narrow [.scalar (vi32 3)] true with
   | .trapped .addrTruncated _ => pure ()
   | r => throw (IO.userError s!"ptrints: a narrowing cast in detection mode: expected Trap.addrTruncated, got {repr r}")
-  -- this allocator's addresses fit in 32 bits, so any destination of 16 bits
-  -- or more holds one: the pointer rebuilds, and the cast to int does not
-  -- trap in detection mode either, where the same program on a native run
-  -- keeps only the low half of the address and crashes (§5.13)
+  -- which destinations the trap reaches is how far the allocator has got, not
+  -- the width alone: past a char[40000] local an address no longer fits a
+  -- short, so that cast truncates in defined mode and traps too (§5.13)
+  let big := "int f(int k) { char big[40000]; int x = k; unsigned long u = (unsigned long)&x; " ++
+    "short a = (short)&x; short b = (short)u; big[0] = (char)k; " ++
+    "return (a == b) * 10 + (int)(u > 32767) + big[0] - (char)k; }"
+  match ← runSrc big [.scalar (vi32 3)] with
+  | .done (some (.int _ 11)) => pure ()
+  | r => throw (IO.userError s!"ptrints: a short destination past 32 KiB: expected 11, got {repr r}")
+  match ← runSrc big [.scalar (vi32 3)] true with
+  | .trapped .addrTruncated _ => pure ()
+  | r => throw (IO.userError
+      s!"ptrints: a short destination past 32 KiB in detection mode: expected Trap.addrTruncated, got {repr r}")
+  -- an integer cast to a pointer type its address is not aligned for keeps
+  -- the address in defined mode, as gcc and clang do, and traps in detection
+  -- mode, the stricter direction of the deviation table (§5.12, §5.13)
+  let tagged := "int f(int k) { int a = k; unsigned long u = (unsigned long)&a; " ++
+    "int *q = (int *)(u | 1); return (int)((unsigned long)q == (u | 1)); }"
+  match ← runSrc tagged [.scalar (vi32 3)] with
+  | .done (some (.int _ 1)) => pure ()
+  | r => throw (IO.userError s!"ptrints: an unaligned integer cast to a pointer: expected 1, got {repr r}")
+  match ← runSrc tagged [.scalar (vi32 3)] true with
+  | .trapped .misaligned _ => pure ()
+  | r => throw (IO.userError
+      s!"ptrints: an unaligned integer cast to a pointer in detection mode: expected Trap.misaligned, got {repr r}")
+  -- the same trap on a program C defines throughout: the tag is cleared on
+  -- the pointer side, so nothing is ever accessed through the unaligned
+  -- pointer and gcc, clang and both sanitizer builds give k. no sanitizer
+  -- flags a cast alone, so the oracle calls every input of such a program
+  -- defined and detection mode reports it, which is why no corpus program
+  -- tags on the pointer side (§5.13)
+  let ptrSide := "int f(int k) { int a = k; unsigned long u = (unsigned long)&a; " ++
+    "int *p = (int *)(u | 1); p = (int *)((unsigned long)p & ~(unsigned long)1); return *p; }"
+  match ← runSrc ptrSide [.scalar (vi32 5)] with
+  | .done (some (.int _ 5)) => pure ()
+  | r => throw (IO.userError
+      s!"ptrints: a tag cleared on the pointer side: expected 5, got {repr r}")
+  match ← runSrc ptrSide [.scalar (vi32 5)] true with
+  | .trapped .misaligned _ => pure ()
+  | r => throw (IO.userError
+      s!"ptrints: a tag cleared on the pointer side in detection mode: expected Trap.misaligned, got {repr r}")
+  -- a 32-bit destination holds every address this allocator gives, so the
+  -- pointer rebuilds and the cast to int does not trap in detection mode
+  -- either, where the same program on a native run keeps only the low half
+  -- of the address and crashes (§5.13)
   for (name, src) in [
       ("a narrow integer cast to a pointer",
         "int f(int k) { int a = k; unsigned long u = (unsigned long)&a; " ++

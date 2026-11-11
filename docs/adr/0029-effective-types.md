@@ -120,12 +120,15 @@ table gains `aliasViolation`; the memory gains two fields, neither of which
 `Mem.wf` constrains (`setEffTy_wf` is `hwf` itself).
 
 A program that punned a pointer through an integer lvalue now traps in
-detection mode. §5.13's nested round trip is one: its value in defined mode
-is unchanged, so the corpus and the gate are untouched, but `runExposure`
-now expects `aliasViolation` from it in detection mode, which is the honest
-report — the program that motivated taking exposures to a fixed point is
-itself a 6.5p7 violation, and C defines only the exposure, not the punned
-read.
+detection mode. §5.13's nested round trip written that way is one: its
+value in defined mode is unchanged, so the corpus and the gate are
+untouched, but `runExposure` expects `aliasViolation` from it in detection
+mode, which is the honest report — the shape that motivated taking
+exposures to a fixed point is a 6.5p7 violation when the read that takes
+the exposure is through an `unsigned long` lvalue, and C defines only the
+exposure, not the punned read. §5.13's other nested round trip reads the
+same bytes through `unsigned char *`, which 6.5p7 allows, and traps in
+neither mode.
 
 Two gaps in the detection, both recorded now and reachable only once there
 is allocated storage and a library: a value copied into an object as an

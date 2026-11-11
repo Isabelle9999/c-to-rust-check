@@ -480,7 +480,8 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
       -- a pointer cast keeps address and provenance; an integer gives the
       -- address it reduces to and the live exposed block holding it (TS
       -- 6010 4.3.1), 0 the null pointer (6.3.2.3p3); in detection mode an
-      -- address pt is not aligned for traps, either way (6.3.2.3p7)
+      -- address pt is not aligned for traps, either way (6.3.2.3p7 for a
+      -- pointer source, p5 for an integer source)
       | .ptr pt _ => do
           let v ← evalExpr mem env e
           match v with
@@ -504,9 +505,9 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
             -- a pointer to _Bool compares it with 0 (6.3.1.2)
             notDead mem v
             -- 6.3.2.3p6: an address the type cannot hold is undefined;
-            -- defined mode truncates, as gcc and clang do. this allocator's
-            -- addresses fit in 32 bits, so in practice only a
-            -- character-width destination traps (docs/semantics.md §5.13)
+            -- defined mode truncates, as gcc and clang do. the address
+            -- decides, not the width: a short destination traps once this
+            -- allocator has got past 32767 (docs/semantics.md §5.13)
             if let .ptr _ p := v then
               if env.detect && it.rank != .bool_ && (p.addr : Int) > it.maxVal x86_64 then
                 throw .addrTruncated
@@ -641,11 +642,37 @@ def exposes (mem : Mem) (env : Env) : CExpr → List BlockId
       own ++ exposes mem env e
   | .unop _ e | .quiet e | .field e _ _ _ => exposes mem env e
   | .agg _ items => items.attach.flatMap fun ⟨(_, _, _, e), _⟩ => exposes mem env e
+  -- a check evaluates each guard, and the address of each access whose
+  -- guard is nonzero (accLoc), so an access reached through an integer
+  -- needs the exposure as any other does; an address reads nothing of its
+  -- own, so the lvalue's own load exposes nothing here. the lvalue's match
+  -- names its equation, which the termination proof needs
+  | .unseq a b =>
+      let ran (g : CExpr) : Bool :=
+        match evalExpr mem env g with
+        | .ok (.indet _) => false
+        | .ok gv         => !isZero gv
+        | .error _       => false
+      a.attach.flatMap (fun ⟨(g, _, lv), _⟩ =>
+        exposes mem env g ++ (if !ran g then [] else
+          match _h : lv with
+          | .index b i => exposes mem env b ++ exposes mem env i
+          | .deref pe  => exposes mem env pe
+          | _          => [])) ++
+      b.attach.flatMap (fun ⟨(g, _, lv), _⟩ =>
+        exposes mem env g ++ (if !ran g then [] else
+          match _h : lv with
+          | .index b i => exposes mem env b ++ exposes mem env i
+          | .deref pe  => exposes mem env pe
+          | _          => []))
   | _ => []
 termination_by e => sizeOf e
 decreasing_by all_goals first
   | decreasing_tactic
   | (have := List.sizeOf_lt_of_mem ‹_ ∈ _›; simp only [Prod.mk.sizeOf_spec] at *; simp_wf; omega)
+  | (have := List.sizeOf_lt_of_mem ‹_ ∈ _›; subst_vars
+     simp only [Prod.mk.sizeOf_spec, CExpr.index.sizeOf_spec, CExpr.deref.sizeOf_spec] at *
+     simp_wf; omega)
 where
   -- the blocks of the pointer bytes a load at an integer type ty reads at p
   fragsAt (mem : Mem) (ty : CType) (p : Ptr) : List BlockId :=
