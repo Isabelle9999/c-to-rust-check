@@ -689,7 +689,10 @@ pointer always finds its dead block.
 in a constant expression (`NotConstant` in a case label or assertion,
 rejected when read in an enumerator, `RejectVLA` from the front end in an
 array length, and rejected when read in a designator's index; `sizeof` of
-a type is supported everywhere).
+a type is supported everywhere); a cast between a pointer and an integer
+in a constant expression (`static uintptr_t u = (uintptr_t)&a;` is
+`NotConstantInit`, which 6.6p7 and p9 allow, though gcc and clang accept
+one as an extension).
 
 ## 5.3 Structs and unions
 
@@ -753,7 +756,8 @@ A run is in one of two modes (ADR 0017), chosen when it starts
   outside its type, traps with `.badLeftShift` (6.5.7p4). `++`, `--` and compound assignment are these
   operators after elaboration, so they are covered. A pointer cast, or an
   integer cast to a pointer type, whose address is not aligned for that
-  pointee traps with `.misaligned` (6.3.2.3p7, §5.12, §5.13), and a
+  pointee traps with `.misaligned` (6.3.2.3p7 for a pointer source, p5 for
+  an integer source; §5.12, §5.13), and a
   pointer cast to an integer type that cannot hold its address traps with
   `.addrTruncated` (6.3.2.3p6, §5.13). Every other trap is
   the same in both modes, and on an input with none of these the two
@@ -865,7 +869,10 @@ the same object (ADR 0019). The run detects it, per input:
   whichever order the elaborated program runs them in, since it compares
   the objects each side touches rather than the order. An access whose
   object cannot be found (a dangling or one-past-the-end pointer, an
-  index out of range) is left out: the program traps there itself. Not
+  index out of range) is left out: the program traps there itself. An
+  address the same statement rebuilds from an integer does find its
+  object, since the check, a statement of its own, sees the exposures of
+  the expressions it evaluates (§5.13). Not
   found: a conflict whose object depends on the order of a call, which
   is indeterminately sequenced with the rest (in
   `a[j] + (g(&j) + (a[0] = 7))` the run calls `g` first, so `a[j]` is
@@ -1226,9 +1233,13 @@ exposed set (ISO/IEC TS 6010), as §5.12's byte copies do.
   integer type cannot hold (6.3.2.3p6) is truncated by `convert`, as gcc
   and clang truncate it, and traps `addrTruncated` in detection mode
   (§5.4, the deviation table).  Which casts that reaches is this
-  allocator's, as §5.12's `misaligned` is: its addresses fit in 32 bits,
-  so every destination of 16 bits or more holds one and in practice only a
-  character-width destination traps.  So `(int)p` and `(unsigned)p` are
+  allocator's, as §5.12's `misaligned` is, and the address decides it, not
+  the destination's width alone: the allocator bumps addresses up from
+  4096 (§5.2), so a character-width destination always traps, a `short`
+  one once the program's objects reach past 32767 — a `char big[40000]`
+  local is enough — and a 32-bit one only in a program whose allocations
+  pass 2³¹, which no corpus program approaches.  So in a program of
+  ordinary size `(int)p` and `(unsigned)p` are
   defined here in both modes, and a round trip back through a pointer
   works, where the same program on a native run loses the top half of the
   address and crashes.
@@ -1250,12 +1261,18 @@ exposed set (ISO/IEC TS 6010), as §5.12's byte copies do.
   one statement, keep their object, as gcc and clang give them.  The
   exposures are taken to a fixed point — exposed, then looked for again on
   the result, until a pass exposes nothing new — because one exposure can
-  be found only once another is taken: in
-  `*(int *)*(uintptr_t *)(uintptr_t)&p` the read that exposes what `p`
-  points to is itself through a pointer the same statement rebuilds from
-  `p`'s own address.  Each further pass takes a block, so the number of
+  be found only once another is taken: where one statement rebuilds `p`
+  from `p`'s own address and reads its bytes through
+  `((unsigned char *)(uintptr_t)&p)[i]`, the character read that exposes
+  what `p` points to is itself through a pointer that statement
+  synthesizes, so the first pass finds the exposure of `p` alone.  Each
+  further pass takes a block, so the number of
   blocks bounds them, and a statement that exposes nothing new costs one
-  pass.  An object a later statement exposes is not exposed for this one,
+  pass.  An unsequenced check (§5.6) is a statement of its own, and its
+  accesses' addresses are expressions like any other, so `exposes` takes
+  them too: `x++ + *(int *)(uintptr_t)&x` traps `unsequenced`, as
+  `x++ + *(int *)&x` does, instead of the check losing the access.  An
+  object a later statement exposes is not exposed for this one,
   and one whose lifetime ended is skipped (§5.12).  A synthesis before the
   cast that exposes, inside one statement, succeeds here too, where TS 6010
   gives no provenance: a report this semantics misses, never a trap on a
@@ -1292,13 +1309,17 @@ compared and then dereferenced (`oobDeref`), `(_Bool)p`, an object's own
 alignment, a member's address, a one-past-the-end address rebuilt — each
 value the one gcc and clang give at `-O0` and `-O2`, and none of them
 changed by detection mode — then a narrowing cast's truncation and its
-`addrTruncated`, an address through an `int` and back to a pointer, which
+`addrTruncated`, the same for a `short` destination past a `char[40000]`
+local, an unaligned address cast to `int *` and its `misaligned`, an
+address through an `int` and back to a pointer, which
 neither mode traps because this allocator's addresses fit, a dangling
 pointer's `deadPtrUse`, the elaborated program compiled by gcc, and the
-four casts C rejects, each for its reason; `runExposure`, six programs for
+four casts C rejects, each for its reason; `runExposure`, nine programs for
 a statement's own exposures, including two round trips nested in one
-statement, an object exposed only after it ends and a synthesis before the
-exposure; `runObjAlign`, `objAlign`'s threshold
+statement, an object exposed only after it ends, a synthesis before the
+exposure, two unsequenced checks whose accesses are reached through an
+integer, and a cast to `_Bool`, which exposes nothing;
+`runObjAlign`, `objAlign`'s threshold
 and the alignment residues against gcc and clang at `-O0` and `-O2`;
 `trap_classes.c` f(24), `addrTruncated`, with `tests/crun_test.sh`'s
 detection-mode check of it; the corpus program `tag_ptrs`.
