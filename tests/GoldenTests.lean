@@ -3045,12 +3045,44 @@ private def runEffTypes : IO Unit := do
       ("a union's array member", aliasOk mem (.array tsh 2) u 0, true),
       ("a union's char member", aliasOk mem tuc u 0, true),
       ("the whole struct", aliasOk mem outer o 0, true),
-      ("a struct with a matching member", aliasOk mem inner o 8, true),
+      ("a member struct at its own offset", aliasOk mem inner o 0, true),
+      ("a union holding the int object's type", aliasOk mem un a 4, true),
       ("a block with nothing recorded", aliasOk mem tsh raw 0, true),
       ("a different rank", aliasOk mem tsh a 4, false),
       ("int * through void **", aliasOk mem (.ptr (.ptr (.void false) false) false) p 0, false),
       ("_Bool over a character object", aliasOk mem (.scalar ⟨false, .bool_⟩ false) c 0, false),
-      ("an int lvalue in padding", aliasOk mem ti o 6, false)] do
+      ("an int lvalue in padding", aliasOk mem ti o 6, false),
+      -- only a type whose extent covers the access counts, so an aggregate
+      -- is not read through one the object's own type does not reach
+      ("a struct over the int array covering it", aliasOk mem inner o 8, false),
+      ("a struct wider than the object", aliasOk mem outer a 0, false)] do
+    if got != want then
+      throw (IO.userError s!"eff types: {name}: expected {want}, got {got}")
+  -- per byte (6.5p6's second sentence): a store's type covers the bytes it
+  -- writes and replaces what was recorded there, while the bytes it does not
+  -- cover keep theirs, or none. storage with no declared type takes its types
+  -- this way, and a block with nothing over the bytes refuses no lvalue type
+  let tl : CType := .scalar ⟨true, .long_⟩ false
+  let some (m0, h) := alloc mem 8 8
+    | throw (IO.userError "eff types: h: out of memory")
+  let mi := setEffTy m0 h 0 ti
+  let mis := setEffTy mi h 2 tsh
+  let mil := setEffTy mi h 0 tl
+  for (name, got, want) in [
+      ("an int store's type at its offset", effTypesAt mi h 0, [ti]),
+      ("bytes the int store did not cover", effTypesAt mi h 4, []),
+      ("a short store over the int's last two bytes", effTypesAt mis h 2, [tsh]),
+      ("the int's bytes the short store left", effTypesAt mis h 0, [ti]),
+      ("a long store over all eight", effTypesAt mil h 0, [tl])] do
+    if got != want then
+      throw (IO.userError s!"eff types: {name}: expected {repr want}, got {repr got}")
+  for (name, got, want) in [
+      ("a short where nothing is recorded", aliasOk mi tsh h 4, true),
+      ("a short where the int is", aliasOk mi tsh h 0, false),
+      ("the int at its own offset", aliasOk mi ti h 0, true),
+      ("an int over bytes the short store took", aliasOk mis ti h 2, false),
+      ("the int type the long store replaced", aliasOk mil ti h 0, false),
+      ("the long at its own offset", aliasOk mil tl h 0, true)] do
     if got != want then
       throw (IO.userError s!"eff types: {name}: expected {want}, got {got}")
   -- through the pipeline: the same object read and written through a short *,
@@ -3067,11 +3099,11 @@ private def runEffTypes : IO Unit := do
     match ← runSrc src [.scalar (vi32 5)] true with
     | .trapped .aliasViolation _ => pure ()
     | r => throw (IO.userError s!"eff types: {name} in detection mode: expected Trap.aliasViolation, got {repr r}")
-  IO.println "effective types: a declared object's types at each offset, and the lvalue types 6.5p7 allows for each"
+  IO.println "effective types: a declared object's types at each offset, the lvalue types 6.5p7 allows for each, and a store's types per byte"
 
 -- aliasing (tests/locations/aliasing.c): one case per access of C11 6.5p7.
--- Cases 0 to 14 are the ones it allows: each gives the value gcc and clang
--- give at -O0 and -O2, and detection mode leaves it alone. Cases 15 to 19
+-- Cases 0 to 16 are the ones it allows: each gives the value gcc and clang
+-- give at -O0 and -O2, and detection mode leaves it alone. Cases 17 to 29
 -- are the ones it refuses: detection mode traps on the case's line, while
 -- defined mode reads or writes the bytes. A refused case's defined-mode value
 -- is this semantics' own and is not compared with a native build, since -O2
@@ -3081,8 +3113,9 @@ private def runAliasing : IO Unit := do
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
   let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"aliasing: {repr e}"))
   let run (k : Int) (d : Bool) := runProgram vp "f" [.scalar (vi32 k)] 10000 d
-  let allowed := 15
-  let vals : List Int := [1, 2, 3, 4, 5, 6, 12, 5, 7, 37, 41, 122, 13, 156, 15, 2, 16, 1, 1, 1, 1]
+  let allowed := 17
+  let vals : List Int := [1, 2, 3, 4, 5, 6, 12, 5, 7, 37, 41, 122, 13, 156, 15, 2, 16,
+    2, 18, 1, 1, 1, 1, 254, 3, 50, 27, 14, 28, 29]
   let mut lean : List Int := []
   for (k, v) in (List.range vals.length).zip vals do
     match run k false with
@@ -3091,7 +3124,8 @@ private def runAliasing : IO Unit := do
       lean := lean ++ [v']
     | r => throw (IO.userError s!"aliasing: f({k}): expected {v}, got {repr r}")
   -- an access p7 refuses traps on its own line
-  for (k, line) in [(15, 72), (16, 74), (17, 77), (18, 79), (19, 85), (20, 89)] do
+  for (k, line) in [(17, 102), (18, 104), (19, 107), (20, 109), (21, 115), (22, 119),
+      (23, 121), (24, 123), (25, 125), (26, 128), (27, 130), (28, 132), (29, 135)] do
     match run k true with
     | .ok (.trapped .aliasViolation (some l)) =>
       if l.line != line then

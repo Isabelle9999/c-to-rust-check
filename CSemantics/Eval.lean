@@ -214,11 +214,13 @@ private def subTypesAt (layouts : Std.HashMap String (List (CType × Nat)))
   | _ => []
 termination_by (fuel, sizeOf ty)
 
--- a block's effective types at off (C11 6.5p6): what each recorded type
--- covers there
+-- a block's effective types at off (C11 6.5p6): what the newest recorded
+-- type covering off gives there, since a store replaces the effective type
+-- of the bytes it writes and leaves the others alone (setEffTy)
 def effTypesAt (mem : Mem) (b : BlockId) (off : Nat) : List CType :=
-  (mem.effTys.getD b []).flatMap fun (o, t) =>
-    if o ≤ off then subTypesAt mem.layouts mem.layouts.size (off - o) t else []
+  match (mem.effTys.getD b []).find? (fun (o, t) => o ≤ off && off < o + typeSize t) with
+  | some (o, t) => subTypesAt mem.layouts mem.layouts.size (off - o) t
+  | none        => []
 
 -- a scalar's rank for aliasing; an enum is its compatible integer type
 -- (6.7.2.2p4), which the elaborator resolves to before a run
@@ -254,16 +256,20 @@ private def aliasMember (layouts : Std.HashMap String (List (CType × Nat)))
   | _ => false
 termination_by (fuel, sizeOf ty)
 
--- C11 6.5p7: the lvalue types an access to b at off may use — any while the
--- block has no effective type, any character type whatever the object holds,
--- a type an effective type at off allows, or an aggregate or union with such
--- a member
+-- C11 6.5p7: the lvalue types an access to b at off may use — any where no
+-- effective type covers the bytes the access reads or writes, any character
+-- type whatever the object holds, a type an effective type at off allows, or
+-- an aggregate or union holding one among its members. only a type whose own
+-- extent covers the whole access counts, since p7 is about the object
+-- accessed: a struct read through a wider struct sharing its first member
+-- is refused, while an int object read through struct wrap {int i;} is not
 def aliasOk (mem : Mem) (lv : CType) (b : BlockId) (off : Nat) : Bool :=
-  if (mem.effTys.getD b []).isEmpty then true
+  let n := typeSize lv
+  if !(mem.effTys.getD b []).any (fun (o, t) => o < off + n && off < o + typeSize t) then true
   else match lv with
     | .scalar ⟨_, .char_⟩ _ | .scalar ⟨_, .plainChar_⟩ _ => true
     | _ =>
-      let ets := effTypesAt mem b off
+      let ets := (effTypesAt mem b off).filter (fun t => n ≤ typeSize t)
       ets.any (aliasBase lv) || aliasMember mem.layouts ets mem.layouts.size lv
 
 def memTrap : MemError → Trap
@@ -531,11 +537,15 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
         return setCells cs off (valCells v)) (Array.replicate (typeSize ty) (.byte 0))
       return .agg ty cells.toList
   -- a member's address (C11 6.5.2.3p3, p4): the whole struct or union p
-  -- points to lies in p's live block (D8), and the member sits off bytes in
+  -- points to lies in p's live block (D8), and the member sits off bytes in.
+  -- the member designated is a member of an object of p's own type, so in
+  -- detection mode 6.5p7 must allow that type for the object at q, not only
+  -- the member's type at the member's offset
   | .field p _ off ty => do
       match ← evalExpr mem env p with
       | .ptr sty q => do
           arrayAt mem sty q
+          effTypeOk env.detect mem sty q
           return .ptr ty ⟨q.addr + off, q.prov⟩
       | .indet _ => throw .indetUse
       | _        => throw (.notCore "field")

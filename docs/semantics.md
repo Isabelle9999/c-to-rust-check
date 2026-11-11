@@ -1367,30 +1367,42 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
   and, through the same `allocObjs`, every static and every string literal
   (§5.8, §5.10) has one, and an array argument's placed block records its
   array type (`placeArray`, `CSemantics/Validate.lean`).  `Mem.effTys`
-  holds them per block as offset-and-type pairs — a list, not one type, so
-  storage with no declared type can take one from a store at its own offset
-  when there is any.  `Mem.layouts`, which `initConfig` fills from
-  `layoutOf` for every tag, holds each struct's and union's members with
-  their offsets (§5.3).
+  holds them per block as offset-and-type pairs, newest first — a list, not
+  one type, so the record is per byte range: a store's type is the effective
+  type of the bytes it covers, and the bytes it does not cover keep what an
+  older record gave them, or none.  Storage with no declared type takes its
+  types that way (the heap), and a declared object's one pair covers its
+  whole block.  `Mem.layouts`, which `initConfig` fills from `layoutOf` for
+  every tag, holds each struct's and union's members with their offsets
+  (§5.3).
 - **At an offset.**  The effective types at an offset (`effTypesAt`) are
-  what a recorded type covers there: the type itself at its own offset, a
-  struct's members that cover the offset, every member of a union at 0, and
-  an array's element at the offset reduced modulo the element's size,
-  recursively.  A struct's padding has none, so an `int` lvalue over the
-  four padding bytes of a `struct { char c; long l; }` is refused.
+  what the newest recorded type covering that byte gives there: the type
+  itself at its own offset, a struct's members that cover the offset, every
+  member of a union at 0, and an array's element at the offset reduced
+  modulo the element's size, recursively.  A struct's padding has none, so
+  an `int` lvalue over the four padding bytes of a `struct { char c; long
+  l; }` is refused, and bytes no record covers have none at all.
 - **The lvalue types allowed.**  6.5p7's own list, not 6.2.7 compatibility
   (`compatible`, §5): a type compatible with an effective type at that
   offset, qualified or not, so a `const` cast away changes nothing; its
   signed or unsigned counterpart, so an `int` object reads through
   `unsigned *`; an aggregate or union type with such a type among its
   members at any depth, which allows a whole-struct copy and a struct
-  lvalue over one of its own members; and any character type (`char`,
-  `signed char`, `unsigned char`), whatever the object holds (6.2.6.1p4).
-  An enum is its compatible integer type (6.7.2.2p4), which the elaborator
-  has already resolved to.  Pointer types are compatible only as 6.7.6.1
-  says, and p7 gives no counterpart rule inside a pointee, so `int *` and
-  `void *` are not compatible and an `int *` object read through `void **`
-  is refused, though real code writes it (the ADR).
+  lvalue over one member's own object; and any character type (`char`,
+  `signed char`, `unsigned char`), whatever the object holds (6.2.6.1p5).
+  Only an effective type whose own extent covers the whole access counts,
+  since p7 is about the object accessed: `struct A { int x; int y; }` read
+  or written through a `struct B` of the same members is refused, because
+  the only object covering those eight bytes is the `struct A`, while an
+  `int` object read through `struct wrap { int i; }` is allowed, since the
+  `int` covers the access and `wrap` holds an `int` member.  An enum is its
+  compatible integer type (6.7.2.2p4), which the elaborator has already
+  resolved to.  Pointer types are compatible only as 6.7.6.1 says —
+  identically qualified pointers to compatible types — and p7 gives no
+  counterpart rule inside a pointee, so an `int *` object read through
+  `void **` is refused, and so is a `char *` object read through `const
+  char **`, since the pointees' qualifiers must match too (6.7.6.1p2,
+  6.7.3p10): both are shapes real code writes (the ADR).
 - **Unions.**  A member read after another member was written reinterprets
   the bytes and never traps (6.5.2.3p3, footnote 95), with no case of its
   own: every member of the union is an effective type at its offset, so an
@@ -1398,8 +1410,13 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
   through a pointer into the union — `*(int *)&u`, `(short *)&u` and
   `(unsigned char *)&u` all read the same union's bytes.
 - **Where it is checked.**  `effTypeOk` (`CSemantics/Eval.lean`), inside
-  `loadVal` and before the two stores (`storeAt`, `storeIndex`,
-  `CSemantics/Step.lean`).  In defined mode it returns at once, so nothing
+  `loadVal`, before the two stores (`storeAt`, `storeIndex`,
+  `CSemantics/Step.lean`), and at a member's address (`.field`), where the
+  member designated is a member of an object of the pointer's own type
+  (6.5.2.3p3, p4): `pb->y` through a `struct B *` that holds a `struct A`'s
+  address is refused even though the member's own type matches at the
+  member's offset, since there is no `struct B` object there.  In defined
+  mode it returns at once, so nothing
   is checked and no result changes; a pointer with no provenance, one into a
   dead block, or one outside its block is left to the access's own trap
   (§5.2), which names the lifetime or the range (6.2.4p2) and not the type.
@@ -1414,24 +1431,35 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
   does not give the destination the source's effective type (6.5p6's third
   sentence), and `memcpy` has no model, so neither way for storage with no
   declared type to acquire one is implemented; both are reachable only once
-  there is allocated storage and a library.  A block with nothing recorded
-  refuses no lvalue type at all, which is what such storage needs; today
-  every block a run allocates records one, since `allocObjs` and
-  `placeArray` are the only two allocation sites.
+  there is allocated storage and a library.  Bytes no record covers refuse
+  no lvalue type at all, which is what such storage needs before a store
+  gives it a type; every block a declaration allocates records its type
+  over the whole block, since `allocObjs` and `placeArray` are the only two
+  allocation sites today.  A store's type is checked at the offset the
+  access starts at, not at every byte it covers, so a four-byte read at the
+  start of an `int` two of whose bytes a later `short` store took is still
+  read as the `int`.
 
 Tests: `tests/locations/aliasing.c` (`runAliasing`): one case per access of
-6.5p7, the 15 it allows — the same type, a `const` cast away, the unsigned
+6.5p7, the 17 it allows — the same type, a `const` cast away, the unsigned
 counterpart, each of the three character types, a union read through each
 member and through a pointer into it, a whole-struct copy, a struct lvalue
 over one member's object, a member of a struct inside a struct, an array
-element — each the value gcc and clang give at `-O0` and `-O2` and the same
-in both modes, then the 6 it refuses, among them an indexed store through a
-punned lvalue (`storeIndex`'s own check), each trapping `aliasViolation` on
-its own line in detection mode while defined mode reads or writes the bytes;
+element, an enum object through `int *`, a union lvalue over a struct's
+leading `int` — each the value gcc and clang give at `-O0` and `-O2` and
+the same in both modes, then the 13 it refuses, among them an indexed store
+through a punned lvalue (`storeIndex`'s own check), a whole struct read and
+written through another tag and through another layout, a member read and
+written through a pointer to another tag (the `.field` check), an aggregate
+with no member of the object's type, and a `char *` object read through
+`const char **`, each trapping `aliasViolation` on its own line in
+detection mode while defined mode reads or writes the bytes;
 `runEffTypes`, `effTypesAt` and the allowed lvalue types directly, over a
 struct, a struct in a struct, a union, an array, a pointer object, a
-character array and a block with nothing recorded, and the pipeline's own
-read and write of an `int` through `short *`; `trap_classes.c` f(25),
+character array and a block with nothing recorded, the per-byte records a
+block with no declared type takes from stores at an offset, and the
+pipeline's own read and write of an `int` through `short *`;
+`trap_classes.c` f(25),
 `aliasViolation`, with `tests/crun_test.sh`'s two checks of it, the trap in
 detection mode and the bytes without it, and f(26) and f(27), a read one
 past an array's end and a read of a dead object through `short *`, each
@@ -1526,27 +1554,35 @@ No `sorryAx` appears anywhere in the build.
 | `convert_id_of_inRange` | `Runtime.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `convert_bool` | `Runtime.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `decode_encode` | `Memory.lean` | `[propext, Quot.sound]` |
-| `wf_empty` | `Memory.lean` | `[propext, Quot.sound]` |
-| `alloc_wf` | `Memory.lean` | `[propext, Quot.sound]` |
-| `free_wf` | `Memory.lean` | `[propext]` |
-| `setReadOnly_wf` | `Memory.lean` | `[propext]` |
-| `store_wf` | `Memory.lean` | `[propext, Quot.sound]` |
-| `storeBytes_wf` | `Memory.lean` | `[propext, Quot.sound]` |
-| `load_store_same` | `Memory.lean` | `[propext, Quot.sound]` |
-| `load_store_other` | `Memory.lean` | `[propext, Quot.sound]` |
-| `loadBytes_storeBytes_same` | `Memory.lean` | `[propext, Quot.sound]` |
-| `loadBytes_storeBytes_other` | `Memory.lean` | `[propext, Quot.sound]` |
-| `load_alloc_unchanged` | `Memory.lean` | `[propext, Quot.sound]` |
+| `wf_empty` | `Memory.lean` | `[propext, Classical.choice, Quot.sound]` |
+| `alloc_wf` | `Memory.lean` | `[propext, Classical.choice, Quot.sound]` |
+| `free_wf` | `Memory.lean` | `[propext, Classical.choice, Quot.sound]` |
+| `setReadOnly_wf` | `Memory.lean` | `[propext, Classical.choice, Quot.sound]` |
+| `setWritable_wf` | `Memory.lean` | `[propext, Classical.choice, Quot.sound]` |
+| `setLiteral_wf` | `Memory.lean` | `[propext, Classical.choice, Quot.sound]` |
+| `setEffTy_wf` | `Memory.lean` | `[propext, Classical.choice, Quot.sound]` |
+| `store_wf` | `Memory.lean` | `[propext, Classical.choice, Quot.sound]` |
+| `storeBytes_wf` | `Memory.lean` | `[propext, Classical.choice, Quot.sound]` |
+| `load_store_same` | `Memory.lean` | `[propext, Classical.choice, Quot.sound]` |
+| `load_store_other` | `Memory.lean` | `[propext, Classical.choice, Quot.sound]` |
+| `loadBytes_storeBytes_same` | `Memory.lean` | `[propext, Classical.choice, Quot.sound]` |
+| `loadBytes_storeBytes_other` | `Memory.lean` | `[propext, Classical.choice, Quot.sound]` |
+| `load_alloc_unchanged` | `Memory.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `load_alloc_same` | `Memory.lean` | `[propext, Classical.choice, Quot.sound]` |
-| `load_free` | `Memory.lean` | `[propext]` |
-| `load_free_other` | `Memory.lean` | `[propext, Quot.sound]` |
+| `load_free` | `Memory.lean` | `[propext, Classical.choice, Quot.sound]` |
+| `load_free_other` | `Memory.lean` | `[propext, Classical.choice, Quot.sound]` |
 
 `Classical.choice` appears in soundness, completeness, and stability proofs
 because `cases` on inductive types under dependent pattern matching uses it
-internally.  `Quot.sound` is required by `BEq` instances derived from
-`DecidableEq` on `HashMap`-backed types.  `propext` is required by `simp`
-lemmas that rewrite propositions.  None of these is a proof-irrelevance or
-excluded-middle assumption about the semantics itself.
+internally.  Every memory theorem carries it too, since `Mem` has
+`Std.HashMap` fields (`layouts`, `effTys`, §5.14) and `Std.HashMap`'s own
+operations depend on it: `#print axioms Std.HashMap.getD` and
+`Std.HashMap.insert` each report `[propext, Classical.choice, Quot.sound]`,
+so `Mem.wf` and `Mem.mk.injEq` do, and no constructive form is available
+short of giving up the hash map.  `Quot.sound` is required by `BEq`
+instances derived from `DecidableEq` on `HashMap`-backed types.  `propext`
+is required by `simp` lemmas that rewrite propositions.  None of these is a
+proof-irrelevance or excluded-middle assumption about the semantics itself.
 
 `#print axioms literalType` and `#print axioms evalExpr` (both plain
 `def`s, not theorems) report the same three axioms, confirmed directly:
