@@ -2,8 +2,9 @@
 
 Status: accepted, 2026-11-09, amended 2026-11-11 (an effective type must
 cover the whole access, a member access is checked at the pointer's own
-type, and the records are per byte range); settles 0002 D7, deferred there
-and in 0017
+type and where its address is formed, the range the check needs covers the
+whole access, and the records are per byte range); settles 0002 D7,
+deferred there and in 0017
 
 ## Context
 
@@ -79,7 +80,11 @@ lvalue.
   B *` holding a `struct A`'s address are therefore violations even though
   both structs have an `int y` at offset 4; gcc and clang optimize on this
   one too (`a->x = 1; b->x = 2; return a->x;` gives 1 at `-O2`). C11's text
-  is read this way here; it does not settle it.
+  is read this way here; it does not settle it. The check sits where that
+  address is formed, so `&pb->y` alone is a violation as well, with nothing
+  read or written: p4 designates no member of a `struct B` object there
+  either. J.2 entry 37's text is about an object having its stored value
+  accessed, so for that case it is the nearest entry and not an exact one.
 - Pointer types are compatible only as 6.7.6.1 says, identically qualified
   pointers to compatible types, so `int *` and `void *` are not compatible
   and 6.5p7 gives no counterpart rule inside a pointee as it does for
@@ -103,10 +108,14 @@ lvalue.
   misaligned one. The check is `effTypeOk` (`CSemantics/Eval.lean`), called
   inside `loadVal`, before the two stores (`storeAt`, `storeIndex`) and at
   a member's address (`.field`); a
-  pointer with no provenance, one into a dead block, or one outside its
-  block is left to the access's own trap, and in defined mode the check
-  returns at once. No transition family, no rule and no `step_iff` case
-  changes.
+  pointer with no provenance, one into a dead block, or one whose access
+  does not lie whole in its block is left to the access's own trap, and in
+  defined mode the check returns at once. The range is the one `load` and
+  `store` take (`inRange`), over the whole extent of the access and not its
+  first byte alone, so an access that starts inside its block and runs past
+  the end keeps `oobDeref` — the label the `heap` milestone checks against
+  the address sanitizer, there a buffer overflow. No transition family, no
+  rule and no `step_iff` case changes.
 - Where the block is live and the pointer in range, the type is checked
   before anything else about the access, so a punned write to a `const`
   object or a string literal reports `aliasViolation` and not `constWrite`

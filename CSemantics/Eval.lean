@@ -319,14 +319,15 @@ def notDead (mem : Mem) : Value → Except Trap Unit
 -- C11 6.5p6-7: an object's stored value accessed through an lvalue type its
 -- effective type does not allow is undefined; detection mode traps, defined
 -- mode reads or writes the bytes, as gcc and clang do at -O0. a pointer with
--- no provenance, one into a dead block, or one outside its block is left to
--- the access's own trap, which names the lifetime or the range (6.2.4p2)
+-- no provenance, one into a dead block, or one whose access does not lie
+-- whole in its block (inRange, as load and store take it) is left to the
+-- access's own trap, which names the lifetime or the range (6.2.4p2)
 def effTypeOk (det : Bool) (mem : Mem) (ty : CType) (p : Ptr) : Except Trap Unit := do
   if !det then return ()
   let some b := p.prov | return ()
   let some blk := mem.blocks[b]? | return ()
   if !blk.live then return ()
-  if p.addr < blk.base || p.addr ≥ blk.base + blk.size then return ()
+  if !inRange blk p.addr (typeSize ty) then return ()
   if !aliasOk mem ty b (p.addr - blk.base) then throw .aliasViolation
 
 -- a pointer operand's type, determinate or not
@@ -540,7 +541,8 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
   -- points to lies in p's live block (D8), and the member sits off bytes in.
   -- the member designated is a member of an object of p's own type, so in
   -- detection mode 6.5p7 must allow that type for the object at q, not only
-  -- the member's type at the member's offset
+  -- the member's type at the member's offset. the check sits here, where the
+  -- address is formed, so &pb->y alone is refused too (docs §5.14)
   | .field p _ off ty => do
       match ← evalExpr mem env p with
       | .ptr sty q => do

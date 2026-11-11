@@ -1415,18 +1415,26 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
   member designated is a member of an object of the pointer's own type
   (6.5.2.3p3, p4): `pb->y` through a `struct B *` that holds a `struct A`'s
   address is refused even though the member's own type matches at the
-  member's offset, since there is no `struct B` object there.  In defined
-  mode it returns at once, so nothing
-  is checked and no result changes; a pointer with no provenance, one into a
-  dead block, or one outside its block is left to the access's own trap
-  (§5.2), which names the lifetime or the range (6.2.4p2) and not the type.
+  member's offset, since there is no `struct B` object there.  That check
+  sits where the member's address is formed, so `&pb->y` alone is refused
+  too, with nothing read or written: 6.5.2.3p4 designates no member of a
+  `struct B` object there either.  In defined mode it returns at once, so
+  nothing is checked and no result changes; a pointer with no provenance,
+  one into a dead block, or one whose access does not lie whole in its block
+  is left to the access's own trap (§5.2), which names the lifetime or the
+  range (6.2.4p2) and not the type.  That range covers the whole extent of
+  the access, as `load` and `store` take it (`inRange`), and not its first
+  byte alone, so a `long` read at the last element of an `int[5]` keeps
+  `oobDeref` in both modes.
   For a block that is live and in range the check comes first, so a punned
   write to a `const` object or a string literal reports `aliasViolation` and
   not `constWrite` or `literalWrite`, and a punned read of bytes never
   written reports it and not `indetUse`: the type is the first thing wrong
   with such an access.  No transition family is new.
 - **The trap.**  `aliasViolation` in detection mode (§5.4), at the access,
-  J.2 entry 37, clause 6.5 (§5.5, the deviation table).
+  J.2 entry 37, clause 6.5 (§5.5, the deviation table).  For a member's
+  address alone that entry, whose text is about an object having its stored
+  value accessed, is the nearest one rather than an exact one.
 - **Gaps.**  A value copied into an object as an array of character type
   does not give the destination the source's effective type (6.5p6's third
   sentence), and `memcpy` has no model, so neither way for storage with no
@@ -1447,10 +1455,11 @@ member and through a pointer into it, a whole-struct copy, a struct lvalue
 over one member's object, a member of a struct inside a struct, an array
 element, an enum object through `int *`, a union lvalue over a struct's
 leading `int` — each the value gcc and clang give at `-O0` and `-O2` and
-the same in both modes, then the 13 it refuses, among them an indexed store
+the same in both modes, then the 14 it refuses, among them an indexed store
 through a punned lvalue (`storeIndex`'s own check), a whole struct read and
 written through another tag and through another layout, a member read and
-written through a pointer to another tag (the `.field` check), an aggregate
+written through a pointer to another tag and a member's address alone (the
+`.field` check), an aggregate
 with no member of the object's type, and a `char *` object read through
 `const char **`, each trapping `aliasViolation` on its own line in
 detection mode while defined mode reads or writes the bytes;
@@ -1461,9 +1470,10 @@ block with no declared type takes from stores at an offset, and the
 pipeline's own read and write of an `int` through `short *`;
 `trap_classes.c` f(25),
 `aliasViolation`, with `tests/crun_test.sh`'s two checks of it, the trap in
-detection mode and the bytes without it, and f(26) and f(27), a read one
-past an array's end and a read of a dead object through `short *`, each
-keeping its own trap (`oobDeref`, `deadDeref`) in both modes;
+detection mode and the bytes without it, and f(26) to f(29), a read one
+past an array's end, a read of a dead object through `short *`, and a `long`
+read and a `long` write at the last element of an `int[5]`, each keeping its
+own trap (`oobDeref`, `deadDeref`) in both modes;
 `runExposure`'s nested round trip through a punned lvalue, whose inner read
 6.5p7 refuses (§5.13);
 the corpus program `alias_views`, the allowed views only.

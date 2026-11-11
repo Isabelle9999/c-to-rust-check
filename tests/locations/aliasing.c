@@ -1,5 +1,5 @@
 /* C11 6.5p6 and p7: an object's effective type, and the lvalue types an
-   access to it may use. Cases 0 to 16 are the accesses p7 allows; 17 to 29
+   access to it may use. Cases 0 to 16 are the accesses p7 allows; 17 to 30
    are accesses it does not, each cast landing on an address aligned for its
    new pointee so the misaligned check does not fire first. Where gcc has
    warned on a cast dereferenced where it is written, the punned pointer
@@ -133,5 +133,9 @@ int f(int k) {
     /* refused: a char * object read through const char ** (6.7.6.1p2 wants
        identically qualified pointees) */
     if (k == 29) { char c = (char)k; char *p = &c; const char **q = (const char **)&p; return **q; }
+    /* refused where the address is formed: the member designated is a member
+       of a struct pt2 object and there is none, so taking its address alone
+       is the violation, with nothing read or written (6.5.2.3p4) */
+    if (k == 30) { struct pt s; s.x = k; s.y = k + 1; struct pt2 *q = (struct pt2 *)&s; int *r = &q->y; return r != 0; }
     return 0;
 }

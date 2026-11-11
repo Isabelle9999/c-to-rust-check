@@ -2096,15 +2096,18 @@ private def runTrapClasses : IO Unit := do
   | r => throw (IO.userError s!"trap classes: f(18): expected Trap.badLeftShift, got {repr r}")
   -- the alias check defers to the access's own trap (effTypeOk, Eval.lean):
   -- f(26) reads one past an array's end, f(27) reads a dead object through
-  -- short *, each with the same trap in both modes
-  for (k, t) in [((26 : Int), Trap.oobDeref), (27, .deadDeref)] do
+  -- short *, f(28) and f(29) read and write a long at the array's last
+  -- element, starting inside the block and running past its end, each with
+  -- the same trap in both modes
+  for (k, t) in [((26 : Int), Trap.oobDeref), (27, .deadDeref), (28, .oobDeref),
+      (29, .oobDeref)] do
     for d in [false, true] do
       match ← runSrc src [.scalar (vi32 k)] d with
       | .trapped t' _ =>
         if t' != t then
           throw (IO.userError s!"trap classes: f({k}) detect={d}: expected {repr t}, got {repr t'}")
       | r => throw (IO.userError s!"trap classes: f({k}) detect={d}: expected {repr t}, got {repr r}")
-  IO.println s!"trap classes: {traps.length} reached, each with its own trap, and two accesses whose own trap the alias check leaves"
+  IO.println s!"trap classes: {traps.length} reached, each with its own trap, and four accesses whose own trap the alias check leaves"
 
 -- docs/semantics.md §5.5 against Trap.j2 and j2Clause: one row per trap a
 -- run can end with, its J.2 entries and their clauses, and no other row
@@ -3103,7 +3106,7 @@ private def runEffTypes : IO Unit := do
 
 -- aliasing (tests/locations/aliasing.c): one case per access of C11 6.5p7.
 -- Cases 0 to 16 are the ones it allows: each gives the value gcc and clang
--- give at -O0 and -O2, and detection mode leaves it alone. Cases 17 to 29
+-- give at -O0 and -O2, and detection mode leaves it alone. Cases 17 to 30
 -- are the ones it refuses: detection mode traps on the case's line, while
 -- defined mode reads or writes the bytes. A refused case's defined-mode value
 -- is this semantics' own and is not compared with a native build, since -O2
@@ -3115,7 +3118,7 @@ private def runAliasing : IO Unit := do
   let run (k : Int) (d : Bool) := runProgram vp "f" [.scalar (vi32 k)] 10000 d
   let allowed := 17
   let vals : List Int := [1, 2, 3, 4, 5, 6, 12, 5, 7, 37, 41, 122, 13, 156, 15, 2, 16,
-    2, 18, 1, 1, 1, 1, 254, 3, 50, 27, 14, 28, 29]
+    2, 18, 1, 1, 1, 1, 254, 3, 50, 27, 14, 28, 29, 1]
   let mut lean : List Int := []
   for (k, v) in (List.range vals.length).zip vals do
     match run k false with
@@ -3125,7 +3128,8 @@ private def runAliasing : IO Unit := do
     | r => throw (IO.userError s!"aliasing: f({k}): expected {v}, got {repr r}")
   -- an access p7 refuses traps on its own line
   for (k, line) in [(17, 102), (18, 104), (19, 107), (20, 109), (21, 115), (22, 119),
-      (23, 121), (24, 123), (25, 125), (26, 128), (27, 130), (28, 132), (29, 135)] do
+      (23, 121), (24, 123), (25, 125), (26, 128), (27, 130), (28, 132), (29, 135),
+      (30, 139)] do
     match run k true with
     | .ok (.trapped .aliasViolation (some l)) =>
       if l.line != line then
