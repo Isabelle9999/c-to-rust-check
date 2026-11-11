@@ -38,7 +38,12 @@ mode reads or writes the bytes, as gcc and clang do at `-O0`.  Allowed are
 a compatible type, qualified or not, its signed or unsigned counterpart, an
 aggregate or union with such a member, and any character type; a union's
 members are each an effective type at their offset, so reading one after
-another was written never traps.
+another was written never traps.  Only an effective type whose extent
+covers the whole access counts, so a struct read or written through another
+tag of the same members traps, and a member access through a pointer is
+checked at the pointer's own type as well as the member's (6.5.2.3p3, p4).
+The records are per byte range: a store gives its type to the bytes it
+writes, and bytes no record covers allow any lvalue type.
 
 Semantics version 11 → 12: casts between pointers and integers, a pointer
 cast to an integer type exposing its object and an integer cast to a

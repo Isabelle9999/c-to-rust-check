@@ -59,8 +59,12 @@ int f(int k) {
     if (k == 24) { int v = k; unsigned char n = (unsigned char)&v; return n; }
     if (k == 25) { int v = k; short *q = (short *)&v; return *q; }
     /* the alias check defers to the access's own trap: a read one past the
-       end of an array, and a read of a dead object through short * */
+       end of an array, a read of a dead object through short *, and a read
+       and a write starting at an array's last element but running past its
+       end, which the range the check needs covers whole */
     if (k == 26) { int *q = a + 3; return *q; }
     if (k == 27) { short *q = 0; { int v = k; q = (short *)&v; } return *q; }
+    if (k == 28) { int w[5]; w[4] = k; long *q = (long *)&w[4]; return (int)*q; }
+    if (k == 29) { int w[5]; long *q = (long *)&w[4]; *q = 1; return w[4]; }
     return 0;
 }

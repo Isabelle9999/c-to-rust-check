@@ -227,7 +227,9 @@ def setLiteral (m : Mem) (b : BlockId) : Mem :=
     { m with blocks := m.blocks.set b { m.blocks[b] with readOnly := true, literal := true } h }
   else m
 
--- one of a block's effective types (C11 6.5p6): the type ty at off; a
+-- one of a block's effective types (C11 6.5p6): the type ty at off, newest
+-- first, so that it is the effective type of every byte it covers and the
+-- older records keep the bytes it does not (effTypesAt, Eval.lean); a
 -- declared object records its declared type at 0 when it is allocated
 def setEffTy (m : Mem) (b : BlockId) (off : Nat) (ty : CType) : Mem :=
   { m with effTys := m.effTys.insert b ((off, ty) :: m.effTys.getD b []) }
