@@ -445,6 +445,7 @@ this semantics does.
 | Store to a `const` object through a pointer that casts `const` away | Undefined behavior | `.trapped .constWrite` |
 | Store to a string literal (6.4.5p7) | Undefined behavior | `.trapped .literalWrite` (§5.10) |
 | Pointer cast to a type its address is not aligned for (6.3.2.3p7), or an integer cast to such a pointer type | Undefined behavior at the cast for a pointer source; for an integer source C leaves it to the access (6.3.2.3p5) | Kept: a load or store through it reads or writes the bytes at that address, as gcc and clang do on x86-64. In detection mode (§5.4), `.trapped .misaligned` at the cast either way, the stricter direction for an integer source (§5.12) |
+| The address of a member of a struct under `#pragma pack`, not aligned for the member's type (`&s.i` for `int i` at offset 1 under `pack(1)`) | Outside C: C has no `#pragma pack` (6.10.6 leaves a pragma to the implementation) | Kept: a load or store through it reads or writes the bytes at that address, as gcc and clang do on x86-64. In detection mode (§5.4), `.trapped .misaligned` at the `&`, as at a pointer cast (§5.17) |
 | Pointer cast to an integer type that cannot hold its address (6.3.2.3p6) | Undefined behavior | Truncated by `convert`, as gcc and clang do. In detection mode (§5.4), `.trapped .addrTruncated` at the cast |
 | Access to an object through an lvalue type 6.5p7 does not allow for its effective type (6.5p6) | Undefined behavior | Kept: the load or store reads or writes the bytes, as gcc and clang do at `-O0`. In detection mode (§5.4), `.trapped .aliasViolation` at the access (§5.14) |
 | `free` or `realloc` of a pointer that is not the base of a live block an allocation returned: a declared object's address, a string literal, an interior pointer, one with no provenance | Undefined behavior | `.trapped .invalidFree`, in both modes (§5.15) |
@@ -1972,7 +1973,7 @@ as `(void)`, so a call through it with arguments is `ArityMismatch`.
 
 A struct or union member may be a bit-field (C11 6.7.2.1p9-p12): a member
 with a width, laid out as the x86-64 System V ABI 3.1.2 lays it out, which
-gcc and clang follow.
+gcc and clang follow.  A definition may be packed by `#pragma pack` (below).
 
 - **The definition.**  `CStructDef.widths` holds each bit-field's member
   position and width (p9).  An unnamed bit-field is the member named `""`
@@ -2100,9 +2101,66 @@ passed for an `int *`).  `tests/test_frontend.py::test_bitfields` and
 and the type fixture `tests/types/bitfields.c`, round-tripped and rendered
 under gcc and clang.
 
+A struct or union may be packed by `#pragma pack`, which gcc and clang
+honor alike on x86-64 (C leaves a pragma to the implementation, 6.10.6):
+
+- **The pragmas.**  The front end keeps a line `#pragma pack(N)`,
+  `pack()`, `pack(push)`, `pack(push, N)` or `pack(pop)` and rejects any
+  other directive (`RejectPreprocessor`).  At file scope it keeps the value
+  in effect and a stack: `pack(N)` sets it, `pack()` clears it, `push`
+  saves it and sets N if given, `pop` restores it.  N other than 1, 2, 4, 8
+  and 16 is `RejectUnsupported(pragma pack N)`, a pop with nothing pushed
+  `RejectUnsupported(pragma pack pop without push)` (gcc and clang warn),
+  and a pragma in a function or a member list
+  `RejectUnsupported(pragma here)`.  A definition made while a value is in
+  effect carries it as `"pack"`, which the importer reads into
+  `CStructDef.pack` (one of the five values).
+- **Placement.**  Under a pack value N, `place` aligns each member to the
+  smaller of N and its type's alignment, so the struct is aligned to at
+  most N, and a bit-field takes the next bits after the last one used,
+  straddling a unit of its type or not, as gcc and clang lay it out (both
+  drop the no-straddle rule under any pack value, 8 and 16 too); a width of
+  0 still moves to the next multiple of its type's whole alignment, and a
+  named bit-field counts toward the struct's alignment at the smaller of N
+  and its type's.  A struct of such a type inside an unpacked one is placed
+  at its own alignment.
+- **Reads and writes.**  A packed member is read and written as its bytes:
+  a load or store checks no alignment, so a misaligned `int` member reads,
+  stores and increments as gcc and clang give, and a copy or a struct
+  passed by value copies its bytes.
+- **Its address.**  `&e` for a member of a struct whose pack value, or an
+  enclosing member's struct's, is below the member type's alignment
+  elaborates to `(T *)` of the member's address, so in detection mode a
+  `&` whose address is not aligned for T traps `.misaligned` there, as a
+  pointer cast does (6.3.2.3p7); defined mode keeps the pointer and reads
+  its bytes (deviation table).  The renderer prints a packed definition
+  between `#pragma pack(push, N)` and `#pragma pack(pop)`.
+
+Tests: `runPacked` (`tests/GoldenTests.lean`) runs
+`tests/locations/packed.c`, eleven cases: sizes, alignments and offsets
+read through `unsigned char *` under `pack(1)`, `pack(2)` and `pack(4)`,
+push and pop nested, a packed struct inside an unpacked one and an array
+of packed structs, a misaligned `int` member read, stored and incremented,
+a copy and a struct passed by value, bit-fields under `pack(1)` and
+`pack(2)` with one that would straddle an `int` unit, and `pack()`
+resetting — each against gcc and clang at -O0 and -O2 and unchanged in
+detection mode — and last a misaligned member's address read through,
+the compilers' value in defined mode and `.misaligned` on its line in
+detection mode; the elaborated render compiled by gcc.  `oracleCases` adds
+3 accepted size and alignment assertions, under `pack(1)`, `pack(2)` and
+`pack(push, 1)` with `pack(pop)`, each with a packed struct inside an
+unpacked one, and the same 3 with the unpacked sizes rejected; none takes
+a packed member's address, which `-Waddress-of-packed-member` rejects under
+`-Werror`.  `tests/test_frontend.py::test_pragma_pack` and
+`::test_pragma_pack_rejects`, and the type fixture `tests/types/packed.c`,
+round-tripped and rendered under gcc and clang.
+
 **Not yet supported**: assigning a pointer to a `_Bool` bit-field, which
 C allows (6.5.16.1p1) and the type checker rejects, since it checks the
-assignment at the field's promoted type, `int`.
+assignment at the field's promoted type, `int`.  `__attribute__((packed))`,
+which the parser does not read (`RejectUnsupported(ParseError)`).  A
+packed array member's decay is not checked: `s.a` for `int a[2]` at a
+misaligned offset gives an `int *` that traps nowhere in detection mode.
 
 ---
 
@@ -2255,9 +2313,9 @@ assumption about the semantics.
 The front end (`frontend/c_to_json.py`) emits a `"loc"` field on every
 statement node and every function definition it serializes to JSON, since
 schema version 2; a block comment becomes blanks that keep every line and
-column.  The current schema version is **17** (field
-`schema_version: 17` in the top-level object); the Lean importer accepts only
-17 and rejects anything else with an error naming the found and expected
+column.  The current schema version is **18** (field
+`schema_version: 18` in the top-level object); the Lean importer accepts only
+18 and rejects anything else with an error naming the found and expected
 versions.  Schema v6 gives an array type its length, `{"array": T, "len":
 E}` (§3).  Schema v5 carries case labels, enumerator values and
 `_Static_assert` conditions as expressions, each an integer constant

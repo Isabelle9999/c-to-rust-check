@@ -263,6 +263,14 @@ where
     | .deref p | .bitfield p _ _ _ _ _ => addrBase p
     | _ => none
 
+-- a member address under a pack value below a: its struct's or an
+-- enclosing member's
+private def underPack (ctx : TyCtx) (a : Nat) : CExpr → Bool
+  | .field p _ _ _ => (match exprCType ctx p with
+      | some (.ptr (.struct tag _ _ _) _) => ((ctx.structs.find? (·.name == tag)).bind (·.pack)).any (· < a)
+      | _ => false) || underPack ctx a p
+  | _ => false
+
 -- two lvalues may be one object: a variable outside memory only itself;
 -- memory objects unless both have known, different names; a snapshot
 -- stands for the lvalue it was taken of; a call any memory object
@@ -731,8 +739,12 @@ private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × N
       ([], .addrOf (.var v), n, ctx, [])
   | .addrOf e, n =>
       let (pre, e', n', ctx', a) := elabExprA ctx e n
-      -- &p[i] is p + i, as &*e is e
-      (pre, (match e' with | .deref x => x | _ => .addrOf e'), n', ctx', a)
+      -- &p[i] is p + i, as &*e is e; a packed member's address is cast to
+      -- its pointer type, which checks its alignment (6.3.2.3p7)
+      (pre, (match e' with
+        | .deref x@(.field _ _ _ t) => if underPack ctx' (typeAlign t) x then .cast (.ptr t false) x else x
+        | .deref x => x
+        | _ => .addrOf e'), n', ctx', a)
   | .deref e, n =>
       let (pre, e', n', ctx', a) := elabExprA ctx e n
       let (c, a') := readOf ctx' e' a

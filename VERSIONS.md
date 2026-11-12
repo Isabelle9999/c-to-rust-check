@@ -1,10 +1,14 @@
 # VERSIONS
-JSON AST schema: 17
+JSON AST schema: 18
 Semantics version: 15
 
-The Lean importer accepts only schema_version 17.  Documents with a missing or
+The Lean importer accepts only schema_version 18.  Documents with a missing or
 different schema_version are rejected before any other field is read, with an error
 naming the found and expected versions.
+
+Schema v17 → v18: a struct or union definition may carry `"pack": N`, N one
+of 1, 2, 4, 8 and 16: the value of a `#pragma pack` in effect where it is
+defined, so no member is aligned past N.
 
 Schema v16 → v17: a struct or union member may carry `"bits": <expr>`, its
 width as a bit-field (C11 6.7.2.1p9), an integer constant expression; an

@@ -35,15 +35,18 @@ private def alignUp (n a : Nat) : Nat := (n + a - 1) / a * a
 -- another member starts at the next byte its alignment allows; a union puts
 -- every member at bit 0. both are as aligned as their most aligned member,
 -- an unnamed bit-field's type not counted, and padded at the end to a
--- multiple of it
+-- multiple of it. under a pack value n, as gcc and clang lay it out on
+-- x86-64: a member's alignment is at most n, and a bit-field takes the next
+-- bits, straddling or not; a width of 0 still moves to T's alignment
 private def place (d : CStructDef) : List (String × CType × Nat) × Nat × Nat :=
+  let al (ty : CType) := match d.pack with | some p => min p (typeAlign ty) | none => typeAlign ty
   let (ms, hi, align) := d.fields.zipIdx.foldl (fun (ms, bit, a) ((n, ty), i) =>
       let u := 8 * typeSize ty
       let (pos, w, a) := match d.widths.lookup i with
         | some 0 => (alignUp bit (8 * typeAlign ty), 0, a)
-        | some w => (if bit % u + w > u then alignUp bit u else bit, w,
-                     if n == "" then a else max a (typeAlign ty))
-        | none   => (alignUp bit (8 * typeAlign ty), u, max a (typeAlign ty))
+        | some w => (if d.pack.isNone && bit % u + w > u then alignUp bit u else bit, w,
+                     if n == "" then a else max a (al ty))
+        | none   => (alignUp bit (8 * al ty), u, max a (al ty))
       if d.isUnion then (ms ++ [(n, ty, 0)], max bit w, a)
       else (ms ++ [(n, ty, pos)], pos + w, a))
     ([], 0, 1)

@@ -45,12 +45,15 @@ inductive CType where
 
 -- struct or union definition: tag, kind, members in declaration order;
 -- widths: each bit-field's member position and width (C11 6.7.2.1p9). an
--- unnamed bit-field is the member named "" (p12), which no expression names
+-- unnamed bit-field is the member named "" (p12), which no expression names.
+-- pack: the n of a #pragma pack(n) in effect at the definition, so no member
+-- is aligned past n (the definition's own, not C's)
 structure CStructDef where
   name    : String
   isUnion : Bool
   fields  : List (String × CType)
   widths  : List (Nat × Nat) := []
+  pack    : Option Nat := none
   deriving Repr, BEq, Inhabited
 
 -- function parameter

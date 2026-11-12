@@ -232,13 +232,16 @@ private def renderEnumDef (e : CEnumDef) : String :=
   "enum " ++ e.name ++ " {\n" ++ String.join rows ++ "};\n"
 
 -- each tag's typedef first, so a member may point to a struct defined later;
--- then the definitions in order
+-- then the definitions in order, a packed one between its pragmas
 private def renderStructDefs (ds : List CStructDef) : String :=
   let kw (d : CStructDef) := if d.isUnion then "union " else "struct "
-  String.join (ds.map (fun d => "typedef " ++ kw d ++ d.name ++ " __s_" ++ d.name ++ ";\n")) ++
-  String.join (ds.map (fun d => kw d ++ d.name ++ " {\n" ++
+  let def_ (d : CStructDef) := kw d ++ d.name ++ " {\n" ++
     String.join (d.fields.zipIdx.map (fun ((n, t), i) => "  " ++ renderDecl t n ++
-      ((d.widths.lookup i).map (s!" : {·}")).getD "" ++ ";\n")) ++ "};\n"))
+      ((d.widths.lookup i).map (s!" : {·}")).getD "" ++ ";\n")) ++ "};\n"
+  String.join (ds.map (fun d => "typedef " ++ kw d ++ d.name ++ " __s_" ++ d.name ++ ";\n")) ++
+  String.join (ds.map (fun d => match d.pack with
+    | some p => s!"#pragma pack(push, {p})\n" ++ def_ d ++ "#pragma pack(pop)\n"
+    | none => def_ d))
 
 -- lv set to v, a value of type ty, by a copy: C assigns no array and no
 -- const object; a struct's value that is no list is an object's (the

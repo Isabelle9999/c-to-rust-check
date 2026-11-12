@@ -105,14 +105,14 @@ def test_reject(name: str, error: str) -> None:
 
 
 def test_golden_schema_version() -> None:
-    """Every golden JSON must carry schema_version: 17."""
+    """Every golden JSON must carry schema_version: 18."""
     for name in _PROGRAMS:
         golden = os.path.join(_GOLDENS, f"{name}.json")
         with open(golden) as f:
             data = json.load(f)
         assert (
-            data.get("schema_version") == 17
-        ), f"{name}.json missing schema_version: 17"
+            data.get("schema_version") == 18
+        ), f"{name}.json missing schema_version: 18"
 
 
 def test_reject_goto_full_message() -> None:
@@ -765,7 +765,7 @@ def test_heap_decls(tmp_path: Any) -> None:
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
     assert data["libs"] == ["malloc", "calloc", "realloc", "free"]
-    assert data["schema_version"] == 17
+    assert data["schema_version"] == 18
     calls = [
         e
         for e in _collect_exprs(data["functions"][0])
@@ -836,7 +836,7 @@ def test_fn_pointer_types(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 17
+    assert data["schema_version"] == 18
     funcs = {fn["name"]: fn for fn in data["functions"]}
     assert funcs["apply"]["params"][0]["type"] == {"ptr": _FN2}
     assert funcs["pick"]["ret"] == {"ptr": _FN2}
@@ -1011,3 +1011,92 @@ def test_bitfield_rejects(tmp_path: Any) -> None:
         )
         assert result.returncode == 2, member
         assert result.stderr.strip().endswith(": RejectBitfield"), result.stderr
+
+
+_PACK_SRC = (
+    "struct a { char c; int i; };\n"
+    "#pragma pack(1)\n"
+    "struct b { char c; int i; };\n"
+    "#pragma pack(push, 2)\n"
+    "struct c { char c; int i; };\n"
+    "#pragma pack(push)\n"
+    "union d { char c; int i; };\n"
+    "#pragma pack(push, 4)\n"
+    "struct e { char c; long i; };\n"
+    "#pragma pack(pop)\n"
+    "struct f { char c; int i; };\n"
+    "#pragma pack(pop)\n"
+    "#pragma pack(pop)\n"
+    "struct g { char c; int i; };\n"
+    "  #  pragma  pack ( 16 )\n"
+    "typedef struct { char c; int i; } h;\n"
+    "#pragma pack(8)\n"
+    "#pragma pack()\n"
+    "struct i { char c; int i; };\n"
+    "int f(struct b *p) { return p != 0; }\n"
+)
+
+
+def test_pragma_pack(tmp_path: Any) -> None:
+    """Each definition carries the pack value in effect at it: pack(N)
+    sets it, push saves it (and sets N if given), pop restores it, and
+    pack() clears it."""
+    path = tmp_path / "t.c"
+    path.write_text(_PACK_SRC)
+    result = subprocess.run(
+        ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)
+    assert data["schema_version"] == 18
+    assert [(s["name"], s.get("pack")) for s in data["structs"]] == [
+        ("a", None),
+        ("b", 1),
+        ("c", 2),
+        ("d", 2),
+        ("e", 4),
+        ("f", 2),
+        ("g", 1),
+        ("__anon_s0", 16),
+        ("i", None),
+    ]
+
+
+_PACK_REJECTS = [
+    ("#pragma pack(3)\n", "RejectUnsupported(pragma pack 3)"),
+    ("#pragma pack(push, 32)\n", "RejectUnsupported(pragma pack 32)"),
+    ("#pragma once\n", "RejectPreprocessor"),
+    ("#pragma pack(1) // one\n", "RejectPreprocessor"),
+    ('_Pragma("pack(1)")\n', "RejectUnsupported(Pragma)"),
+    ("#pragma pack(pop)\n", "RejectUnsupported(pragma pack pop without push)"),
+    (
+        "#pragma pack(push, 1)\n#pragma pack(pop)\n#pragma pack(pop)\n",
+        "RejectUnsupported(pragma pack pop without push)",
+    ),
+    (
+        "int g(void) {\n#pragma pack(1)\n  return 0;\n}\n",
+        "RejectUnsupported(pragma here)",
+    ),
+    (
+        "struct s { char c;\n#pragma pack(1)\n  int i; };\n",
+        "RejectUnsupported(pragma here)",
+    ),
+    (
+        "struct s { char c; int i; } __attribute__((packed));\n",
+        "RejectUnsupported(ParseError)",
+    ),
+]
+
+
+def test_pragma_pack_rejects(tmp_path: Any) -> None:
+    """A pack value gcc and clang do not share, another pragma, a pop with
+    nothing pushed, a pragma in a function or a member list, and the
+    packed attribute, each for its reason."""
+    for i, (src, error) in enumerate(_PACK_REJECTS):
+        path = tmp_path / f"t{i}.c"
+        path.write_text(src + "int f(void) { return 0; }\n")
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+        )
+        assert result.returncode == 2, src
+        assert result.stderr.strip().endswith(error), f"{src}: {result.stderr}"
