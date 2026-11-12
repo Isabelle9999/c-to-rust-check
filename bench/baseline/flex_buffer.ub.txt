@@ -1,0 +1,14 @@
+8 -2147483648	heap-buffer-overflow
+8 -1	heap-buffer-overflow
+8 0	heap-buffer-overflow
+8 1	heap-buffer-overflow
+8 2147483647	heap-buffer-overflow
+8 -1010236946	heap-buffer-overflow
+8 -312036893	heap-buffer-overflow
+8 -909295844	heap-buffer-overflow
+8 1052837944	heap-buffer-overflow
+8 -1395326066	heap-buffer-overflow
+8 -245482200	heap-buffer-overflow
+8 -913093594	heap-buffer-overflow
+8 208974424	heap-buffer-overflow
+8 -434010251	heap-buffer-overflow
