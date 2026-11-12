@@ -46,6 +46,25 @@ int (*pick(int k))(int) {
     return k > 18 ? h : g;
 }
 
+enum dir { up, down };
+
+enum dir flip(enum dir d) {
+    return d == up ? down : up;
+}
+
+static int (*gp)(int) = g;
+static void (*vf)(int) = bump;
+
+void bump10(int x) {
+    acc += 10 * x;
+}
+
+int retarget(int x) {
+    gp = h;
+    vf = bump10;
+    return x;
+}
+
 int f(int k) {
     int (*p)(int) = g;
     if (k == 0) return (p == g) + (p == &g) * 2 + (p == *g) * 4 + (p == **g) * 8;
@@ -132,6 +151,25 @@ int f(int k) {
         u.fn = g;
         *u.b = 0;
         return u.fn(k);
+    }
+    /* an enum in a function's type */
+    if (k == 26) {
+        enum dir (*fl)(enum dir) = flip;
+        return (fl(up) == down) * 100 + (int)fl(down) * 10 + (int)fl(fl(down));
+    }
+    /* 6.5.2.2p10 leaves the order open; gcc and clang read the callee
+       before an argument's call, in each call position */
+    if (k == 27) {
+        gp = g;
+        int r = gp(retarget(k));
+        gp = g;
+        r = gp(retarget(r));
+        gp = g;
+        r = r * 10 + gp(retarget(1));
+        vf = bump;
+        acc = 0;
+        vf(retarget(3));
+        return r * 100 + acc;
     }
     return 0;
 }

@@ -1877,7 +1877,13 @@ A call through a pointer calls the function it points to (6.5.2.2p1):
   it), with no order between any two of them (§5.6), each argument cast
   to its parameter's type and the call kept in statement position or
   lifted to a temporary of the result's type exactly as a direct call is;
-  its call-order entry is `callAcc (calleeName fe) t` (§5.7).
+  its call-order entry is `callAcc (calleeName fe) t` (§5.7).  A callee
+  that the arguments' statements could change (one read from memory, not
+  a plain local, a temporary or a function's address) is read into a
+  temporary before those statements (`calleeFirst`), as gcc and clang
+  read it: with `gp` a global and `s` storing to it, `gp(s(5))` calls the
+  function `gp` held before `s` ran.  The order stays unspecified, so the
+  run still notes it (`order-dependent`).
 - **The resolve step.**  A call through a pointer in one of the three call
   positions (an initializer, an assignment to a variable, an expression
   statement) steps to the same statement over the name of the function

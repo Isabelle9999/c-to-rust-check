@@ -75,7 +75,11 @@ semantics is the only place that label can come from.
   `ptrExprstmt`, `ptrExprstmtTrap`), `step?` their branches and `step_iff`
   their cases, in one change. The elaborator evaluates the callee, then
   the arguments left to right, each cast to its parameter's type, as a
-  direct call's.
+  direct call's. A callee that the arguments' statements could change (one
+  read from memory, not a plain local, a temporary or a function's
+  address) is read into a temporary before them, so a call in an argument
+  that stores to the callee's object does not change the function called,
+  as gcc and clang read it.
 - `fnOf`'s checks, in order: an indeterminate callee is `indetUse` (D5); a
   null one is `nullDeref`, J.2 entry 43, since `fp(x)` is `(*fp)(x)`
   (6.5.3.2p4); a callee with no provenance, at a block that is no

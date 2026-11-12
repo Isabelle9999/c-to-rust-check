@@ -3689,9 +3689,11 @@ private def runFnPtrs : IO Unit := do
   let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"fnptrs: {repr e}"))
   let run (k : Int) (d : Bool) := runProgram vp "f" [.scalar (vi32 k)] 10000 d
   let vals : List Int := [15, 1, 111, 11, 111, 311, 11, 111, 11, 11,
-    11, 14, 226, 32, 17, 32, 64, 18, 20, 1217, 1111, 1056]
+    11, 14, 226, 32, 17, 32, 64, 18, 20, 1217, 1111, 1056, 101, 29203]
+  -- f(22) to f(25) are the traps below
+  let ks : List Int := (List.range 22).map Int.ofNat ++ [26, 27]
   let mut lean : List Int := []
-  for (k, v) in (List.range vals.length).zip vals do
+  for (k, v) in ks.zip vals do
     match run k false with
     | .ok (.done (some (.int _ v'))) =>
       if v' != v then throw (IO.userError s!"fnptrs: f({k}): expected {v}, got {v'}")
@@ -3700,8 +3702,8 @@ private def runFnPtrs : IO Unit := do
     if (run k true).toOption != (run k false).toOption then
       throw (IO.userError s!"fnptrs: f({k}): detection mode gives {repr (run k true)}")
   -- a call C leaves undefined traps on its own line, in both modes
-  for (k, t, line) in [((22 : Int), Trap.badFnCall, 116), (23, .badFnCall, 122), (24, .nullDeref, 127),
-      (25, .constWrite, 133)] do
+  for (k, t, line) in [((22 : Int), Trap.badFnCall, 135), (23, .badFnCall, 141), (24, .nullDeref, 146),
+      (25, .constWrite, 152)] do
     for d in [false, true] do
       match run k d with
       | .ok (.trapped t' (some l)) =>
@@ -3713,7 +3715,8 @@ private def runFnPtrs : IO Unit := do
   let src ← IO.FS.readFile "tests/locations/fnptrs.c"
   let cSrc := "#include <stdio.h>\n" ++ src ++
     "int main(void) {\n" ++
-    s!"    for (int k = 0; k < {vals.length}; k++) printf(\"%d\\n\", f(k));\n" ++
+    "    static const int ks[] = {" ++ ", ".intercalate (ks.map toString) ++ "};\n" ++
+    s!"    for (int i = 0; i < {ks.length}; i++) printf(\"%d\\n\", f(ks[i]));\n" ++
     "    return 0;\n" ++
     "}\n"
   let tmpDir := "/tmp/lean_fnptrs"
@@ -3735,7 +3738,7 @@ private def runFnPtrs : IO Unit := do
       if cOut.length != vals.length then
         throw (IO.userError
           s!"fnptrs: {compilerName} {opt}: got {cOut.length} lines, expected {vals.length}")
-      for (k, (got, lv)) in (List.range vals.length).zip (cOut.zip lean) do
+      for (k, (got, lv)) in ks.zip (cOut.zip lean) do
         let .some nv := parseDecIntLocal got
           | throw (IO.userError s!"fnptrs: {compilerName} {opt}: f({k}): unreadable {got}")
         if nv != lv then
