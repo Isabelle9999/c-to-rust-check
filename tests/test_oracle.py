@@ -350,3 +350,29 @@ def test_struct_view_bitfields() -> None:
         'printf("{a = %llu, c = %lld}\\n", '
         "(unsigned long long)_result.a, (long long)_result.c);"
     )
+
+
+_FLEX_SRC = (
+    "/* fl | DEFINED | struct s f(int k) */\n"
+    "struct s { unsigned n; int c; int a[]; };\n"
+    "struct s f(int k) { struct s r = {k, k}; return r; }\n"
+)
+
+
+def test_struct_view_flex() -> None:
+    # the printf leaves the flexible array member out
+    with tempfile.TemporaryDirectory() as td:
+        src = os.path.join(td, "prog.c")
+        with open(src, "w") as fh:
+            fh.write(_FLEX_SRC)
+        r = subprocess.run(
+            [sys.executable, os.path.join(_ROOT, "oracle", "gen_harness.py"), src, td],
+            capture_output=True,
+            text=True,
+        )
+    assert r.returncode == 0, r.stderr
+    line = next(ln for ln in r.stdout.splitlines() if "printf" in ln)
+    assert line.strip() == (
+        'printf("{n = %llu, c = %lld}\\n", '
+        "(unsigned long long)_result.n, (long long)_result.c);"
+    )

@@ -1,10 +1,14 @@
 # VERSIONS
-JSON AST schema: 18
+JSON AST schema: 19
 Semantics version: 15
 
-The Lean importer accepts only schema_version 18.  Documents with a missing or
+The Lean importer accepts only schema_version 19.  Documents with a missing or
 different schema_version are rejected before any other field is read, with an error
 naming the found and expected versions.
+
+Schema v18 → v19: the last member of a struct may carry `"flex": true`, a
+flexible array member (C11 6.7.2.1p18), its `"type"` the element's; the
+importer gives the member the type `.array T 0`.
 
 Schema v17 → v18: a struct or union definition may carry `"pack": N`, N one
 of 1, 2, 4, 8 and 16: the value of a `#pragma pack` in effect where it is

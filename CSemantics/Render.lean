@@ -96,6 +96,8 @@ private def renderExpr : CExpr → String
   | .deref e         => "(*" ++ renderExpr e ++ ")"
   | .sizeofExpr e    => "(sizeof " ++ renderExpr e ++ ")"
   | .member e f a    => "(" ++ renderExpr e ++ (if a then "->" else ".") ++ f ++ ")"
+  -- a flexible array member decays to its first element's address
+  | .field p f _ (.array _ 0) => "(" ++ renderExpr p ++ "->" ++ f ++ ")"
   | .field p f _ _   => "(&" ++ renderExpr p ++ "->" ++ f ++ ")"
   | .bitfield p f _ _ _ _ => "(" ++ renderExpr p ++ "->" ++ f ++ ")"
   -- the check changes nothing on an input that is defined
@@ -232,11 +234,13 @@ private def renderEnumDef (e : CEnumDef) : String :=
   "enum " ++ e.name ++ " {\n" ++ String.join rows ++ "};\n"
 
 -- each tag's typedef first, so a member may point to a struct defined later;
--- then the definitions in order, a packed one between its pragmas
+-- then the definitions in order, a packed one between its pragmas; a
+-- flexible array member as T a[]
 private def renderStructDefs (ds : List CStructDef) : String :=
   let kw (d : CStructDef) := if d.isUnion then "union " else "struct "
   let def_ (d : CStructDef) := kw d ++ d.name ++ " {\n" ++
-    String.join (d.fields.zipIdx.map (fun ((n, t), i) => "  " ++ renderDecl t n ++
+    String.join (d.fields.zipIdx.map (fun ((n, t), i) => "  " ++
+      (match t with | .array e 0 => renderDecl e (n ++ "[]") | _ => renderDecl t n) ++
       ((d.widths.lookup i).map (s!" : {·}")).getD "" ++ ";\n")) ++ "};\n"
   String.join (ds.map (fun d => "typedef " ++ kw d ++ d.name ++ " __s_" ++ d.name ++ ";\n")) ++
   String.join (ds.map (fun d => match d.pack with

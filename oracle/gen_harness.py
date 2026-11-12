@@ -89,10 +89,10 @@ def _view(data: dict[str, Any], ty: Any, expr: str) -> tuple[str, list[str]]:
     """printf format and arguments printing expr of type ty as crun's
     structured view does: {m = v, ...} for a struct, its first member for a
     union, {v, ...} for an array, every integer as a decimal number; an
-    unnamed bit-field not shown."""
+    unnamed bit-field and a flexible array member not shown."""
     if isinstance(ty, dict) and "struct" in ty:
         sd = next(d for d in data["structs"] if d["name"] == ty["struct"])
-        fields = [f for f in sd["fields"] if f["name"]]
+        fields = [f for f in sd["fields"] if f["name"] and not f.get("flex")]
         fields = fields[:1] if sd.get("union") else fields
         parts = [_view(data, f["type"], f"{expr}.{f['name']}") for f in fields]
         fmt = (

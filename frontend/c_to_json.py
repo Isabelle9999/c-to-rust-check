@@ -289,6 +289,11 @@ def _is_object(node: Any) -> bool:
     )
 
 
+def _flex(node: Any) -> bool:
+    """A member declared as an array of unknown size."""
+    return isinstance(node.type, c_ast.ArrayDecl) and node.type.dim is None
+
+
 class Exporter:
     def __init__(self) -> None:
         self._path = ""
@@ -402,13 +407,27 @@ class Exporter:
         )
         if node.decls is None:
             return tag
-        for d in node.decls:
+        named = [d for d in node.decls if not isinstance(d, c_ast.Pragma) and d.name]
+        for i, d in enumerate(node.decls):
             dcoord = getattr(d, "coord", coord)
             if isinstance(d, c_ast.Pragma):
                 self._reject(dcoord, "RejectUnsupported(pragma here)")
                 continue
-            if isinstance(d.type, c_ast.ArrayDecl) and d.type.dim is None:
-                self._reject(dcoord, "RejectUnsupported(flexible array member)")
+            # C11 6.7.2.1p3, p18: the last member of a struct with another
+            # named member
+            if _flex(d):
+                if is_union:
+                    self._reject(
+                        dcoord, "RejectUnsupported(flexible array member in a union)"
+                    )
+                if i + 1 < len(node.decls):
+                    self._reject(
+                        dcoord, "RejectUnsupported(flexible array member not last)"
+                    )
+                if len(named) < 2:
+                    self._reject(
+                        dcoord, "RejectUnsupported(flexible array member alone)"
+                    )
             if not d.name and d.bitsize is None:
                 self._reject(dcoord, "RejectUnsupported(anonymous member)")
         if self._scopes:
@@ -419,6 +438,15 @@ class Exporter:
             )
         fields = []
         for d in node.decls:
+            if _flex(d):
+                fields.append(
+                    {
+                        "flex": True,
+                        "name": d.name,
+                        "type": self._local_type(d.type.type),
+                    }
+                )
+                continue
             ty = self._local_type(d.type)
             if d.bitsize is None:
                 fields.append({"name": d.name, "type": ty})
@@ -742,7 +770,7 @@ class Exporter:
         result: dict = {
             "file": os.path.basename(path),
             "functions": funcs,
-            "schema_version": 18,
+            "schema_version": 19,
         }
         if self._libs:
             result["libs"] = self._libs

@@ -46,6 +46,9 @@ inductive ValidationError where
   -- C11 7.1.3: a library function's name is reserved, so the program may
   -- not define one of 7.22.3's four
   | ReservedFunction (name : String)
+  -- C11 6.7.2.1p3: a struct with a flexible array member, or a union
+  -- holding one, is no array's element and no struct's member
+  | FlexibleMember (tag : String)
   deriving Repr
 
 -- validation error paired with an optional source location
@@ -230,6 +233,28 @@ private def checkCType (enumTypes : List CEnumDef) (fn : String) (curLoc : Optio
     checkCType enumTypes fn curLoc ret *>
     ps.attach.forM (fun ⟨p, _⟩ => checkCType enumTypes fn curLoc p)
   | _              => .ok ()
+
+-- the tags 6.7.2.1p3 keeps out of arrays and structs: each struct with a
+-- flexible array member and each union holding one, at any depth; a
+-- member's own type is defined before it
+private def flexTags (ds : List CStructDef) : List String :=
+  ds.foldl (fun acc d =>
+    if d.flex || d.isUnion && d.fields.any (fun (_, t) => match t with
+        | .struct n _ _ _ => acc.contains n
+        | _ => false)
+    then acc ++ [d.name] else acc) []
+
+-- an array of one of tags anywhere in ty, as checkCType walks it
+private def checkFlex (tags : List String) (curLoc : Option Loc) (ty : CType) :
+    Except (Located ValidationError) Unit :=
+  match ty with
+  | .array (.struct n _ _ _) _ =>
+    if tags.contains n then .error ⟨curLoc, .FlexibleMember n⟩ else .ok ()
+  | .array e _ | .ptr e _ => checkFlex tags curLoc e
+  | .fn ret ps =>
+    checkFlex tags curLoc ret *>
+    ps.attach.forM (fun ⟨p, _⟩ => checkFlex tags curLoc p)
+  | _ => .ok ()
 
 -- scope: the names declared so far in the blocks enclosing this expression
 -- constVars: names of const-typed scalars (subset of scope)
@@ -674,6 +699,24 @@ def validate (prog : CProgram) : Except (Located ValidationError) ValidatedProgr
     if value < IntType.minVal x86_64 ⟨true, .int_⟩ || value > IntType.maxVal x86_64 ⟨true, .int_⟩
     then .error ⟨.none, .EnumValueRange name value⟩
     else .ok ()))
+  -- C11 6.7.2.1p3: every member's, static's, parameter's, result's,
+  -- declared, cast and compound literal type
+  let tags := flexTags prog.structs
+  prog.structs.forM (fun d => d.fields.forM fun (_, t) =>
+    checkFlex tags .none t *>
+    match t with
+    | .struct n _ _ _ =>
+      if !d.isUnion && tags.contains n then .error ⟨.none, .FlexibleMember n⟩ else .ok ()
+    | _ => .ok ())
+  prog.statics.forM (fun s => checkFlex tags s.loc s.ty)
+  prog.functions.forM (fun f =>
+    let inner := ((f.body.mapM (mapS (m := StateM (List CType)) fun e => do
+      match e with
+      | .cast t _ | .compound t _ => modify (t :: ·)
+      | _ => pure ()
+      pure e)).run []).2
+    (f.ret :: f.params.map (·.ty) ++ (f.body.flatMap declaredTypes).map (·.2) ++ inner).forM
+      (checkFlex tags f.loc))
   -- statics: a name each, apart from the functions', one type, and a
   -- constant initializer
   let names := prog.statics.map (·.name)

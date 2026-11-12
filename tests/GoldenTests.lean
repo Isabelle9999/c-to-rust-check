@@ -2579,7 +2579,7 @@ private def runInits : IO Unit := do
   if ((render vp.prog).splitOn "{.c = ((char)(0))}").length != 3 then
     throw (IO.userError ("inits: rendered union lists not {.c = ((char)(0))}: " ++ render vp.prog))
   -- an array of unknown size reaches the checker only through a document
-  let doc := "{\"schema_version\": 18, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", \"ret\": \"int\", " ++
+  let doc := "{\"schema_version\": 19, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", \"ret\": \"int\", " ++
     "\"params\": [], \"body\": [{\"kind\": \"decl\", \"name\": \"a\", \"type\": {\"array\": \"int\", \"open\": true}}, " ++
     "{\"kind\": \"return\", \"value\": {\"kind\": \"intlit\", \"radix\": 10, \"suffix\": \"\", \"value\": 0}}]}]}"
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse doc) : Except String CProgram))
@@ -3299,7 +3299,7 @@ private def runHeapDecls : IO Unit := do
       throw (IO.userError s!"heap: {src}: expected {want}, got {got}")
   -- a document the front end would never emit: a definition of one of the
   -- four reaches validate, which rejects the reserved name
-  let doc := "{\"schema_version\": 18, \"file\": \"t.c\", \"libs\": [\"malloc\"], \"functions\": " ++
+  let doc := "{\"schema_version\": 19, \"file\": \"t.c\", \"libs\": [\"malloc\"], \"functions\": " ++
     "[{\"name\": \"malloc\", \"ret\": {\"ptr\": \"void\"}, \"params\": [{\"name\": \"n\", " ++
     "\"type\": \"ulong\"}], \"body\": [{\"kind\": \"return\", \"value\": {\"kind\": \"cast\", " ++
     "\"type\": {\"ptr\": \"void\"}, \"e\": {\"kind\": \"var\", \"name\": \"n\"}}}]}]}"
@@ -3311,7 +3311,7 @@ private def runHeapDecls : IO Unit := do
   | .ok _ => throw (IO.userError "heap: a definition of malloc accepted")
   -- and a name 7.22.3 does not give
   match (Lean.fromJson? (← ofExcept (Lean.Json.parse
-      "{\"schema_version\": 18, \"file\": \"t.c\", \"libs\": [\"puts\"], \"functions\": []}"))
+      "{\"schema_version\": 19, \"file\": \"t.c\", \"libs\": [\"puts\"], \"functions\": []}"))
       : Except String CProgram) with
   | .error e =>
     if (e.splitOn "unknown library function puts").length < 2 then
@@ -3397,7 +3397,7 @@ private def runFnTypes : IO Unit := do
     if (got.splitOn want).length < 2 then
       throw (IO.userError s!"fnTypes: {src}: expected {want}, got {got}")
   -- a document whose function type carries a qualifier (6.7.3p9)
-  let doc := "{\"schema_version\": 18, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", " ++
+  let doc := "{\"schema_version\": 19, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", " ++
     "\"ret\": \"int\", \"params\": [{\"name\": \"p\", \"type\": {\"ptr\": {\"const\": true, " ++
     "\"fn\": \"int\", \"params\": [\"int\"]}}}], \"body\": [{\"kind\": \"return\", \"value\": " ++
     "{\"kind\": \"intlit\", \"radix\": 10, \"suffix\": \"\", \"value\": 0}}]}]}"
@@ -3984,6 +3984,97 @@ private def runPacked : IO Unit := do
     throw (IO.userError s!"packed: rendered program does not compile: {rc.stderr}")
   IO.println "packed structs: #pragma pack lays out, reads and writes members as gcc and clang do; a misaligned member's address traps in detection mode"
 
+-- tests/locations/flex.c: flexible array members (C11 6.7.2.1p18). each
+-- shape's size, the member's offset through unsigned char and alignment, an
+-- allocation filled and summed, a copy, a realloc and an element in a
+-- declared object's padding give what gcc and clang give at -O0 and -O2,
+-- the same in detection mode; an element past an allocation and one past a
+-- declared object trap on their lines in both modes; the elaborated render
+-- compiles; the uses C forbids are rejected, each for its reason
+private def runFlex : IO Unit := do
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/flex.c"] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"flex: {repr e}"))
+  let run (k : Int) (d : Bool) := runProgram vp "f" [.scalar (vi32 k)] 100000 d
+  let vals : List Int := [444, 444, 1728, 655, 756, 430, 126]
+  let ks : List Int := (List.range vals.length).map Int.ofNat
+  for (k, v) in ks.zip vals do
+    for d in [false, true] do
+      match run k d with
+      | .ok (.done (some (.int _ v'))) =>
+        if v' != v then throw (IO.userError s!"flex: f({k}) detect={d}: expected {v}, got {v'}")
+      | r => throw (IO.userError s!"flex: f({k}) detect={d}: expected {v}, got {repr r}")
+  -- past the allocation, past the declared object
+  for (k, line) in [((7 : Int), 101), (8, 108)] do
+    for d in [false, true] do
+      match run k d with
+      | .ok (.trapped .oobDeref (some l)) =>
+        if l.line != line then
+          throw (IO.userError s!"flex: f({k}) detect={d}: oobDeref on line {l.line}, expected {line}")
+      | r => throw (IO.userError s!"flex: f({k}) detect={d}: expected oobDeref, got {repr r}")
+  -- against gcc and clang, as runPacked compares; the undefined cases'
+  -- warnings off, so the translation unit builds
+  let src ← IO.FS.readFile "tests/locations/flex.c"
+  let cSrc := "#include <stdio.h>\n" ++ src ++
+    "int main(void) {\n" ++
+    s!"    for (int i = 0; i < {ks.length}; i++) printf(\"%d\\n\", f(i));\n" ++
+    "    return 0;\n" ++
+    "}\n"
+  let tmpDir := "/tmp/lean_flex"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
+  IO.FS.writeFile s!"{tmpDir}/t.c" cSrc
+  let quiet := #["-Wno-array-bounds", "-Wno-maybe-uninitialized"]
+  for (compilerPath, compilerName, off) in [("/usr/bin/gcc", "gcc", quiet), ("/usr/bin/clang", "clang", #[])] do
+    if !(← System.FilePath.pathExists compilerPath) then
+      throw (IO.userError s!"flex: compiler not found: {compilerPath}")
+    for opt in ["-O0", "-O2"] do
+      let binFile := s!"{tmpDir}/t_{compilerName}{opt}"
+      let cc ← IO.Process.output { cmd := compilerPath, args :=
+        #["-std=c11", "-Wall", "-Wextra", "-Werror", opt] ++ off ++ #["-o", binFile, s!"{tmpDir}/t.c"] }
+      if cc.exitCode != 0 then
+        throw (IO.userError s!"flex: {compilerName} {opt} compile failed:\n{cc.stderr}")
+      let r ← IO.Process.output { cmd := binFile, args := #[] }
+      if r.exitCode != 0 then throw (IO.userError s!"flex: {compilerName} {opt} run failed")
+      let cOut := r.stdout.splitOn "\n" |>.filter (!·.isEmpty)
+      if cOut.length != vals.length then
+        throw (IO.userError
+          s!"flex: {compilerName} {opt}: got {cOut.length} lines, expected {vals.length}")
+      for (k, (got, v)) in ks.zip (cOut.zip vals) do
+        let .some nv := parseDecIntLocal got
+          | throw (IO.userError s!"flex: {compilerName} {opt}: f({k}): unreadable {got}")
+        if nv != v then
+          throw (IO.userError s!"flex: f({k}): lean={v} {compilerName} {opt}={nv}")
+  -- the elaborated program renders as C gcc compiles
+  IO.FS.writeFile "/tmp/lean_flex_render.c" (render vp.prog)
+  let rc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra", "-Werror",
+    "-Wno-unused-variable"] ++ quiet ++ #["-c", "/tmp/lean_flex_render.c", "-o", "/tmp/lean_flex_render.o"] }
+  if rc.exitCode != 0 then
+    throw (IO.userError s!"flex: rendered program does not compile: {rc.stderr}")
+  -- each rejected for its reason: the type error, validate's, or the list's
+  let s := "struct s { int n; int a[]; };\n"
+  let rejects : List (String × String) := [
+    (s ++ "int g(struct s *p) { return (int)sizeof p->a; }", "IncompleteType"),
+    (s ++ "int g(struct s *p) { return &p->a == 0; }", "IncompleteType"),
+    (s ++ "struct s xs[2];", "FlexibleMember"),
+    (s ++ "int g(void) { struct s xs[2]; xs[0].n = 1; return xs[0].n; }", "FlexibleMember"),
+    (s ++ "struct t { int k; struct s m; };", "FlexibleMember"),
+    (s ++ "union u { struct s m; int k; };\nstruct t { int k; union u m; };", "FlexibleMember"),
+    (s ++ "int g(void) { struct s x = {1, {2}}; return x.n; }", "initialization of a flexible array member"),
+    (s ++ "int g(void) { struct s x = {.a = {2}}; return x.n; }", "initialization of a flexible array member"),
+    (s ++ "int g(void) { struct s x = {1, 2}; return x.n; }", "initialization of a flexible array member")]
+  for (i, (decl, why)) in (List.range rejects.length).zip rejects do
+    let path := s!"{tmpDir}/r{i}.c"
+    IO.FS.writeFile path (decl ++ "\nint f(int k) { return k; }\n")
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+    let msg := match (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram)) with
+      | .error m => m
+      | .ok p => match fullPipeline p with
+        | .error e => s!"{repr e}"
+        | .ok _ => "accepted"
+    if (msg.splitOn why).length < 2 then
+      throw (IO.userError s!"flex: {decl}: expected {why}, got {msg}")
+  IO.println "flexible array members: sizeof leaves the array out, malloc gives it room, an access past the allocation traps; uses C forbids rejected, each for its reason"
+
 -- the refinement proof runs CPrograms.PairOrder: it must be the pipeline's
 -- own output for the corpus program, and start what initConfig starts
 private def runPairOrderLink : IO Unit := do
@@ -4164,24 +4255,24 @@ where
     | .codeLoc _ s        => findCastStmt s
     | _                   => none
 
--- schema_version gate: v17 and missing-version docs must be rejected with a
+-- schema_version gate: v18 and missing-version docs must be rejected with a
 -- clear error naming found and expected versions, before any field is read
 private def runSchemaVersionTest : IO Unit := do
-  -- schema_version 17: error must name both versions, not mention "radix"
-  let sv17doc := "{\"schema_version\": 17, \"file\": \"t.c\", \"functions\": []}"
-  let j ← ofExcept (Lean.Json.parse sv17doc)
+  -- schema_version 18: error must name both versions, not mention "radix"
+  let sv18doc := "{\"schema_version\": 18, \"file\": \"t.c\", \"functions\": []}"
+  let j ← ofExcept (Lean.Json.parse sv18doc)
   match (Lean.fromJson? j : Except String CProgram) with
-  | .ok _  => throw (IO.userError "schema_version gate: v17 doc unexpectedly accepted")
+  | .ok _  => throw (IO.userError "schema_version gate: v18 doc unexpectedly accepted")
   | .error msg =>
     if !msg.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: error has wrong prefix: {msg}")
-    if (msg.splitOn "17").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name found version 17: {msg}")
     if (msg.splitOn "18").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name expected version 18: {msg}")
+      throw (IO.userError s!"schema_version gate: error does not name found version 18: {msg}")
+    if (msg.splitOn "19").length < 2 then
+      throw (IO.userError s!"schema_version gate: error does not name expected version 19: {msg}")
     if (msg.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: error mentions 'radix' (too late): {msg}")
-    IO.println s!"schema_version gate (v17 rejected): {msg}"
+    IO.println s!"schema_version gate (v18 rejected): {msg}"
   -- missing schema_version: also rejected before field parsing
   let nodoc := "{\"file\": \"t.c\", \"functions\": []}"
   let j2 ← ofExcept (Lean.Json.parse nodoc)
@@ -4190,19 +4281,20 @@ private def runSchemaVersionTest : IO Unit := do
   | .error msg2 =>
     if !msg2.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: missing-version error has wrong prefix: {msg2}")
-    if (msg2.splitOn "18").length < 2 then
-      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 18: {msg2}")
+    if (msg2.splitOn "19").length < 2 then
+      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 19: {msg2}")
     if (msg2.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: missing-version error mentions 'radix': {msg2}")
     IO.println s!"schema_version gate (missing rejected): {msg2}"
   IO.println "schema_version gate: ok"
 
 private def runTypeFixtureTests : IO Unit := do
-  -- round-trip all 14 type fixtures (including enum, void_params, pointer_types,
-  -- fn_pointers, bitfields, packed)
+  -- round-trip all 15 type fixtures (including enum, void_params, pointer_types,
+  -- fn_pointers, bitfields, packed, flex)
   for name in (["all_types", "type_spellings", "typedef_basic", "typedef_chain",
                 "const_param", "restrict_drop", "cast_expr", "lit_radix", "enum",
-                "void_params", "pointer_types", "fn_pointers", "bitfields", "packed"] : List String) do
+                "void_params", "pointer_types", "fn_pointers", "bitfields", "packed",
+                "flex"] : List String) do
     roundTripTypeFixture name
 
   -- all_types: 12 canonical param types survive round-trip
@@ -4924,7 +5016,7 @@ private def runRenderCheck : IO Unit := do
   let fixtures : List String :=
     ["all_types", "type_spellings", "typedef_basic", "typedef_chain",
      "const_param", "restrict_drop", "cast_expr", "lit_radix", "enum",
-     "void_params", "pointer_types", "fn_pointers", "bitfields", "packed"]
+     "void_params", "pointer_types", "fn_pointers", "bitfields", "packed", "flex"]
   for name in fixtures do
     let prog ← parseTypeFixture name
     let src  := render prog
@@ -5375,7 +5467,38 @@ private def oracleCases : List (Bool × String) := [
   (false, "#pragma pack(push, 1)\nstruct S { char c; long long l; };\n#pragma pack(pop)\n" ++
           "struct T { char c; struct S s; };\n" ++
           "_Static_assert(sizeof(struct S) == 16, \"\"); _Static_assert(_Alignof(struct S) == 8, \"\");\n" ++
-          "_Static_assert(sizeof(struct T) == 24, \"\");\nint f(void){ return 0; }")]
+          "_Static_assert(sizeof(struct T) == 24, \"\");\nint f(void){ return 0; }"),
+  -- flexible array members: sizeof leaves the array out, with the padding
+  -- after it, and the struct is as aligned as the element; the same
+  -- assertions counting one element rejected; an allocation gives it room;
+  -- sizeof of it, one not last, alone or in a union, an array of the
+  -- struct and a list setting the array rejected
+  (true,  "struct S { int n; char a[]; };\n" ++
+          "_Static_assert(sizeof(struct S) == 4, \"\"); _Static_assert(_Alignof(struct S) == 4, \"\");\n" ++
+          "int f(void){ return 0; }"),
+  (true,  "struct S { char c; int a[]; };\n" ++
+          "_Static_assert(sizeof(struct S) == 4, \"\"); _Static_assert(_Alignof(struct S) == 4, \"\");\n" ++
+          "int f(void){ return 0; }"),
+  (true,  "struct S { long n; char c; int a[]; };\n" ++
+          "_Static_assert(sizeof(struct S) == 16, \"\"); _Static_assert(_Alignof(struct S) == 8, \"\");\n" ++
+          "int f(void){ return 0; }"),
+  (true,  "void *malloc(unsigned long);\nstruct S { int n; int a[]; };\n" ++
+          "int f(void){ struct S *p = malloc(sizeof(struct S) + 4 * sizeof(int)); p->a[3] = 1; return 0; }"),
+  (false, "struct S { int n; char a[]; };\n" ++
+          "_Static_assert(sizeof(struct S) == 5, \"\"); _Static_assert(_Alignof(struct S) == 4, \"\");\n" ++
+          "int f(void){ return 0; }"),
+  (false, "struct S { char c; int a[]; };\n" ++
+          "_Static_assert(sizeof(struct S) == 8, \"\"); _Static_assert(_Alignof(struct S) == 4, \"\");\n" ++
+          "int f(void){ return 0; }"),
+  (false, "struct S { long n; char c; int a[]; };\n" ++
+          "_Static_assert(sizeof(struct S) == 20, \"\"); _Static_assert(_Alignof(struct S) == 8, \"\");\n" ++
+          "int f(void){ return 0; }"),
+  (false, "struct S { int n; int a[]; }; int f(struct S *p){ return (int)sizeof p->a; }"),
+  (false, "struct S { int a[]; int n; }; int f(void){ return 0; }"),
+  (false, "struct S { int a[]; }; int f(void){ return 0; }"),
+  (false, "union S { int n; int a[]; }; int f(void){ return 0; }"),
+  (false, "struct S { int n; int a[]; }; struct S xs[2]; int f(void){ return 0; }"),
+  (false, "struct S { int n; int a[]; }; int f(void){ struct S s = {1, {2}}; return s.n; }")]
 
 -- our own verdict: frontend-reject or any pipeline error means reject
 private def pipelineAccepts (src : String) (path : String) : IO Bool := do
@@ -6201,6 +6324,7 @@ def main : IO Unit := do
   runFnPtrs
   runBitfields
   runPacked
+  runFlex
   runFnTypes
   runStrings
   runCompounds

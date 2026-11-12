@@ -32,7 +32,7 @@ _REJECTIONS = [
     ("goto", "RejectGoto"),
     ("preprocessor", "RejectPreprocessor"),
     ("float", "RejectFloat"),
-    ("flexible", "RejectUnsupported(flexible array member)"),
+    ("flexible", "RejectUnsupported(flexible array member not last)"),
     ("struct", "RejectUnsupported(struct or union defined in a block)"),
     ("vla", "RejectVLA"),
     ("bitfield", "RejectBitfield"),
@@ -105,14 +105,14 @@ def test_reject(name: str, error: str) -> None:
 
 
 def test_golden_schema_version() -> None:
-    """Every golden JSON must carry schema_version: 18."""
+    """Every golden JSON must carry schema_version: 19."""
     for name in _PROGRAMS:
         golden = os.path.join(_GOLDENS, f"{name}.json")
         with open(golden) as f:
             data = json.load(f)
         assert (
-            data.get("schema_version") == 18
-        ), f"{name}.json missing schema_version: 18"
+            data.get("schema_version") == 19
+        ), f"{name}.json missing schema_version: 19"
 
 
 def test_reject_goto_full_message() -> None:
@@ -765,7 +765,7 @@ def test_heap_decls(tmp_path: Any) -> None:
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
     assert data["libs"] == ["malloc", "calloc", "realloc", "free"]
-    assert data["schema_version"] == 18
+    assert data["schema_version"] == 19
     calls = [
         e
         for e in _collect_exprs(data["functions"][0])
@@ -836,7 +836,7 @@ def test_fn_pointer_types(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 18
+    assert data["schema_version"] == 19
     funcs = {fn["name"]: fn for fn in data["functions"]}
     assert funcs["apply"]["params"][0]["type"] == {"ptr": _FN2}
     assert funcs["pick"]["ret"] == {"ptr": _FN2}
@@ -1048,7 +1048,7 @@ def test_pragma_pack(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 18
+    assert data["schema_version"] == 19
     assert [(s["name"], s.get("pack")) for s in data["structs"]] == [
         ("a", None),
         ("b", 1),
@@ -1100,3 +1100,59 @@ def test_pragma_pack_rejects(tmp_path: Any) -> None:
         )
         assert result.returncode == 2, src
         assert result.stderr.strip().endswith(error), f"{src}: {result.stderr}"
+
+
+_FLEX_SRC = (
+    "struct s { long n; char c; int : 3; unsigned a[]; };\n"
+    "struct t { int n; int m[2][3]; int a[][3]; };\n"
+    "int f(struct s *p) { return p != 0; }\n"
+)
+
+
+def test_flexible_member(tmp_path: Any) -> None:
+    """A flexible array member is the last member, "flex" set and its type
+    the element's; the other members have no "flex"."""
+    path = tmp_path / "t.c"
+    path.write_text(_FLEX_SRC)
+    result = subprocess.run(
+        ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)
+    assert data["schema_version"] == 19
+    s, t = data["structs"]
+    assert [(m["name"], m.get("flex")) for m in s["fields"]] == [
+        ("n", None),
+        ("c", None),
+        ("", None),
+        ("a", True),
+    ]
+    assert s["fields"][3] == {"flex": True, "name": "a", "type": "uint"}
+    assert t["fields"][2] == {
+        "flex": True,
+        "name": "a",
+        "type": {"array": "int", "len": _lit(3)},
+    }
+
+
+_FLEX_REJECTS = [
+    ("union u { int n; int a[]; };\n", "flexible array member in a union"),
+    ("struct s { int a[]; };\n", "flexible array member alone"),
+    ("struct s { int : 3; int a[]; };\n", "flexible array member alone"),
+    ("struct s { int n; int a[]; int b[]; };\n", "flexible array member not last"),
+]
+
+
+def test_flexible_rejects(tmp_path: Any) -> None:
+    """A flexible array member in a union, with no other named member, or
+    not last (C11 6.7.2.1p3, p18), each for its reason."""
+    for i, (src, why) in enumerate(_FLEX_REJECTS):
+        path = tmp_path / f"t{i}.c"
+        path.write_text(src + "int f(void) { return 0; }\n")
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+        )
+        assert result.returncode == 2, src
+        assert result.stderr.strip().endswith(
+            f"RejectUnsupported({why})"
+        ), f"{src}: {result.stderr}"

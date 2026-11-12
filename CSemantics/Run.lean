@@ -319,14 +319,14 @@ def locToString (file : String) (l : Loc) : String :=
 -- shows its first member, the one an initializer would set (C11 6.7.9p17);
 -- a member never written is INDET, a pointer PTR and its address; a
 -- bit-field its bits' value, sign-extended for a signed type; an unnamed
--- member not shown
+-- member and a flexible array member not shown
 partial def viewValue (structs : List CStructDef) (ty : CType) (cells : List Memval) : String :=
   let list (xs : List String) := "{" ++ ", ".intercalate xs ++ "}"
   match ty with
   | .struct tag _ _ _ =>
       match structs.find? (·.name == tag) with
       | some d =>
-          let ms := (layoutOf d).1.zipIdx.filter (·.1.1 != "")
+          let ms := (layoutOf d).1.zipIdx.filter fun ((n, t, _), _) => n != "" && !isFlex t
           let ms := if d.isUnion then ms.take 1 else ms
           list (ms.map (fun ((n, t, off), i) =>
             n ++ " = " ++ match bitAt d i with

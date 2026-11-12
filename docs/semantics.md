@@ -769,8 +769,8 @@ later or to its own; its own type must be complete.
   prints a struct result the same way, so the differential gate compares
   them.
 
-**Not yet supported**: definitions inside a function, flexible
-array members and anonymous members (rejected by the front end),
+**Not yet supported**: definitions inside a function and anonymous
+members (rejected by the front end),
 `c ? s : t` on structs, a pointer to a tag never
 defined; in the oracle harness, a struct result holding a pointer or an
 array whose length is not a literal.
@@ -2155,12 +2155,84 @@ a packed member's address, which `-Waddress-of-packed-member` rejects under
 `::test_pragma_pack_rejects`, and the type fixture `tests/types/packed.c`,
 round-tripped and rendered under gcc and clang.
 
+The last member of a struct may be a flexible array member, `T a[];`
+(C11 6.7.2.1p18):
+
+- **The front end.**  It emits the last member `T a[];` of a struct with
+  another named member as `{"name": "a", "type": T, "flex": true}`, the
+  element's type, and rejects one that is not last
+  (`RejectUnsupported(flexible array member not last)`), one in a union
+  (`RejectUnsupported(flexible array member in a union)`) and one with no
+  other named member, an unnamed bit-field not counting
+  (`RejectUnsupported(flexible array member alone)`), p3 and p18.
+- **The importer.**  It accepts `"flex"` only on the last member of a
+  struct with another named member, named and no bit-field, its element
+  complete; the member's type is `.array T 0`, the one array of length 0
+  once every array of unknown size is given its initializer's length, and
+  `CStructDef.flex` is set.  `layoutOf` needs no case of its own: the
+  member's size is 0 and its alignment T's, so it sits at the next offset
+  T's alignment allows and `sizeof` leaves the array out, with the padding
+  the ABI puts after it (`{long n; char c; int a[];}` is 16 bytes, `a` at
+  12), as gcc and clang give.
+- **The member.**  The elaborator gives `e->a` or `e.a` as `.field p a off
+  (.array T 0)`, which `typeOf` and `evalExpr` take as its first element's
+  address, a `T *`, where any other array member is `*` of its address.  So
+  `p->a[i]` is the pointer subscript, bounded by the block the struct lies
+  in (`ptrAdd`'s D8 check and the access's range), not by a length: an
+  allocation of `sizeof(struct S) + n * sizeof(T)` bytes has room for n
+  elements, and `realloc` grows it.  A declared object of the type has no
+  room past its size, so an element there traps `.oobDeref` as any access
+  past a block does, while one inside the padding after the member's
+  offset is defined (p18: the array is the longest that fits the object).
+  A copy or a struct passed by value copies `sizeof` bytes, so it leaves
+  the array out.  The renderer prints the member as `T a[];` and the
+  expression as `p->a`.
+- **Effective types.**  `subTypesAt` takes a member `.array T 0` as
+  covering every offset from its own, its element at the distance reduced
+  modulo T's size, so in detection mode an element covered by a struct's
+  effective type (a declared object's padding, a copied struct's bytes) is
+  one of its subobjects.
+- **Rejected uses.**  `sizeof p->a` and `&p->a` are `IncompleteType`
+  (6.5.3.4p1; a pointer to an array of unknown length has no `CType`); a
+  list item that reaches the array, positionally or by a designator, is
+  `BadInitializer "initialization of a flexible array member"` (a gcc
+  extension); and `validate` rejects such a struct, or a union holding one
+  at any depth, as an array's element or a struct member's type
+  (`FlexibleMember`, p3), over every member, static, parameter, result,
+  declared, cast and compound literal type.  A union may hold one, as C
+  allows.
+- **Results.**  `crun` and the oracle harness leave a flexible array
+  member out of a struct result.
+
+Tests: `runFlex` (`tests/GoldenTests.lean`) runs `tests/locations/flex.c`,
+seven defined cases: `sizeof`, the member's offset through `unsigned char *`
+and `_Alignof` for `{int n; char a[];}`, `{char c; int a[];}` and `{long n;
+char c; int a[];}`; an allocation with room for 5 elements filled and summed
+through `p->a[i]`; a copy leaving the array out; `realloc` growing one; an
+element in a declared object's padding after the member's offset — each in
+both modes and against gcc and clang at -O0 and -O2; then two undefined
+cases, `.oobDeref` on its line in both modes: an element past an allocation
+and one past a declared object's block.  The elaborated render is compiled
+by gcc, and nine programs are rejected, each for its reason: `sizeof p->a`,
+`&p->a`, an array of the struct at file scope and in a block, the struct as
+a member, a union holding it as a member, and three lists setting the
+array.  `oracleCases` adds the three shapes' `sizeof` and `_Alignof`
+assertions and an allocation's `p->a[3] = 1` accepted, and the same
+assertions counting one element, `sizeof p->a`, a flexible array member not
+last, alone or in a union, an array of the struct and a list setting the
+array rejected.  `tests/test_frontend.py::test_flexible_member` and
+`::test_flexible_rejects`, `tests/test_oracle.py::test_struct_view_flex`,
+and the type fixture `tests/types/flex.c`, round-tripped and rendered under
+gcc and clang.
+
 **Not yet supported**: assigning a pointer to a `_Bool` bit-field, which
 C allows (6.5.16.1p1) and the type checker rejects, since it checks the
 assignment at the field's promoted type, `int`.  `__attribute__((packed))`,
 which the parser does not read (`RejectUnsupported(ParseError)`).  A
 packed array member's decay is not checked: `s.a` for `int a[2]` at a
 misaligned offset gives an `int *` that traps nowhere in detection mode.
+`&p->a` for a flexible array member, which C allows, since no `CType` is
+a pointer to an array of unknown length.
 
 ---
 
@@ -2313,9 +2385,9 @@ assumption about the semantics.
 The front end (`frontend/c_to_json.py`) emits a `"loc"` field on every
 statement node and every function definition it serializes to JSON, since
 schema version 2; a block comment becomes blanks that keep every line and
-column.  The current schema version is **18** (field
-`schema_version: 18` in the top-level object); the Lean importer accepts only
-18 and rejects anything else with an error naming the found and expected
+column.  The current schema version is **19** (field
+`schema_version: 19` in the top-level object); the Lean importer accepts only
+19 and rejects anything else with an error naming the found and expected
 versions.  Schema v6 gives an array type its length, `{"array": T, "len":
 E}` (§3).  Schema v5 carries case labels, enumerator values and
 `_Static_assert` conditions as expressions, each an integer constant

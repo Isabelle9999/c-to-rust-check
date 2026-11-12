@@ -406,13 +406,14 @@ private def fieldWidth (enums : List CEnumDef) : CType → Option Nat
   | _            => none
 
 -- structs: [{"name": string, "union"?: true, "pack"?: 1, 2, 4, 8 or 16,
--- "fields": [{"name": string, "type": CType, "bits"?: expr}]}] in
+-- "fields": [{"name": string, "type": CType, "bits"?: expr, "flex"?: true}]}] in
 -- definition order; every tag is known
 -- from the start, with size 0 until its definition is read, so a member may
 -- point to a struct defined later or to its own; a member's own type must be
 -- complete, and the union or struct has a named member (6.7.2.1p8); a
 -- bit-field's width is an integer constant expression, at most its type's,
--- and 0 only unnamed (p4, p5); an unnamed member is a bit-field
+-- and 0 only unnamed (p4, p5); an unnamed member is a bit-field; a flex
+-- member's type is its element's, the member .array T 0
 private def parseCStructDefs? (enums : List CEnumDef) (j : Json) :
     Except String (List CStructDef × List CType) := do
   let defs := (← j.getArr?).toList
@@ -424,10 +425,15 @@ private def parseCStructDefs? (enums : List CEnumDef) (j : Json) :
       let ty ← f.getObjVal? "type" >>= parseCType? enums ss
       if !complete ty then .error s!"{name}: member of incomplete type"
       let n ← f.getObjValAs? String "name"
+      -- a flexible array member, its element's type given (6.7.2.1p18)
+      if (f.getObjValAs? Bool "flex").toOption == some true then
+        if n == "" || (f.getObjVal? "bits").toOption.isSome then
+          .error s!"{name}: flexible array member that is unnamed or a bit-field"
+        return ((n, CType.array ty 0), none, true)
       match f.getObjVal? "bits" with
       | .error _ =>
         if n == "" then .error s!"{name}: unnamed member that is no bit-field"
-        return ((n, ty), none)
+        return ((n, ty), none, false)
       | .ok bj =>
         let some tw := fieldWidth enums ty | .error s!"{name}: bit-field {n} of a type not an integer type"
         let some w := constValue enums (← fromJsonCExpr? enums ss bj)
@@ -435,17 +441,21 @@ private def parseCStructDefs? (enums : List CEnumDef) (j : Json) :
         if w < 0 then .error s!"{name}: bit-field {n}'s width {w} is negative"
         if w > tw then .error s!"{name}: bit-field {n}'s width {w} exceeds its type's {tw}"
         if w == 0 && n != "" then .error s!"{name}: bit-field {n} has a width of 0"
-        return ((n, ty), some w.toNat))
+        return ((n, ty), some w.toNat, false))
     if ms.all (·.1.1 == "") then .error s!"{name}: no named members"
+    -- p3, p18: the last member of a struct with another named member
+    let flex := ms.any (·.2.2)
+    if flex && (isUnion || ms.dropLast.any (·.2.2) || (ms.filter (·.1.1 != "")).length < 2) then
+      .error s!"{name}: a flexible array member is not the last of a struct with another named member"
     let fields := ms.map (·.1)
-    let widths := ms.zipIdx.filterMap fun ((_, w), i) => w.map (i, ·)
+    let widths := ms.zipIdx.filterMap fun ((_, w, _), i) => w.map (i, ·)
     let pack ← match d.getObjVal? "pack" with
       | .error _ => pure none
       | .ok pj => do
         let p ← pj.getNat?
         if ![1, 2, 4, 8, 16].contains p then .error s!"{name}: pack {p} is not 1, 2, 4, 8 or 16"
         pure (some p)
-    let def_ : CStructDef := { name, isUnion, fields, widths, pack }
+    let def_ : CStructDef := { name, isUnion, fields, widths, pack, flex }
     let (_, size, align) := layoutOf def_
     let ss := ss.map (fun t => match t with
       | .struct n _ _ c => if n == name then .struct n size align c else t
@@ -619,15 +629,15 @@ private def parseLibs? (j : Json) : Except String (List String) := do
     else .ok ()
   return names
 
--- CProgram: schema_version must be exactly 18; checked before any other
+-- CProgram: schema_version must be exactly 19; checked before any other
 -- field; the enumerators come first, for the array lengths and assertions,
 -- then the structs and unions
 instance : Lean.FromJson CProgram where
   fromJson? j := do
     let sv ← match j.getObjVal? "schema_version" with
-      | .error _ => .error "schema_version: missing, expected 18"
+      | .error _ => .error "schema_version: missing, expected 19"
       | .ok v    => v.getInt?
-    if sv ≠ 18 then .error s!"schema_version: expected 18, got {sv}"
+    if sv ≠ 19 then .error s!"schema_version: expected 19, got {sv}"
     else do
     let file      ← j.getObjValAs? String       "file"
     let enums     ← match j.getObjVal? "enums" with
@@ -850,6 +860,9 @@ instance : Lean.ToJson CEnumDef where toJson := toJsonCEnumDef
 
 private def toJsonCStructDef (d : CStructDef) : Json :=
   Json.mkObj ([("fields", .arr (d.fields.zipIdx.map (fun ((n, t), i) =>
+      match t, d.flex && i + 1 == d.fields.length with
+      | .array e _, true => Json.mkObj [("flex", .bool true), ("name", .str n), ("type", toJsonCType e)]
+      | _, _ =>
       Json.mkObj ((d.widths.lookup i).toList.map (fun (w : Nat) => ("bits", toJsonCExpr (.intlit w .dec ""))) ++
         [("name", .str n), ("type", toJsonCType t)]))).toArray), ("name", .str d.name)] ++
     d.pack.toList.map (fun p => ("pack", .num p)) ++
@@ -868,7 +881,7 @@ instance : Lean.ToJson CProgram where
   toJson p :=
     let base := [("file",           .str p.file),
                  ("functions",      .arr (p.functions.map toJsonCFunc).toArray),
-                 ("schema_version", .num 18)]
+                 ("schema_version", .num 19)]
     let withEnums := if p.enums.isEmpty then base
       else base ++ [("enums", .arr (p.enums.map toJsonCEnumDef).toArray)]
     let withEnums := if p.structs.isEmpty then withEnums

@@ -188,6 +188,11 @@ def typeAlign : CType → Nat
   | .struct _ _ align _ => align
   | ty                  => (chunkOfType ty).size
 
+-- a flexible array member's type (CStructDef.flex)
+def isFlex : CType → Bool
+  | .array _ 0 => true
+  | _          => false
+
 -- where a variable's block goes: the ABI (3.1.2) gives an array variable of
 -- 16 bytes or more at least 16-byte alignment, as gcc and clang place one;
 -- _Alignof keeps typeAlign (gcc gives _Alignof(int[8]) 4), and a member's
@@ -199,7 +204,8 @@ def typeAlign : CType → Nat
 
 -- the subobject types at d bytes into ty: ty itself where d is 0, a struct's
 -- or union's members covering d (so every member of a union at 0 is one),
--- and an array's element at d reduced modulo its size. fuel bounds the
+-- and an array's element at d reduced modulo its size, a flexible array
+-- member's at every d from its offset on. fuel bounds the
 -- descent through the layout table at one level per tag, since a member's
 -- own struct is defined before it (constMember, Types.lean), while an array
 -- descends structurally
@@ -213,7 +219,13 @@ private def subTypesAt (layouts : Std.HashMap String (List (CType × Nat)))
   | .struct tag _ _ _ =>
       if fuel = 0 then [] else
       (layouts.getD tag []).flatMap fun (mt, mo) =>
-        if mo ≤ d && d - mo < typeSize mt then subTypesAt layouts (fuel - 1) (d - mo) mt else []
+        match mt with
+        | .array e 0 =>
+            let s := typeSize e
+            if mo ≤ d && 0 < s then
+              (if d == mo then [mt] else []) ++ subTypesAt layouts (fuel - 1) ((d - mo) % s) e
+            else []
+        | _ => if mo ≤ d && d - mo < typeSize mt then subTypesAt layouts (fuel - 1) (d - mo) mt else []
   | _ => []
 termination_by (fuel, sizeOf ty)
 
@@ -620,7 +632,8 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
       | .ptr sty q => do
           arrayAt mem sty q
           effTypeOk env.detect mem sty q
-          return .ptr ty ⟨q.addr + off, q.prov⟩
+          -- a flexible array member's first element (6.7.2.1p18)
+          return .ptr (match ty with | .array t 0 => t | _ => ty) ⟨q.addr + off, q.prov⟩
       | .indet _ => throw .indetUse
       | _        => throw (.notCore "field")
   -- a bit-field's value (6.7.2.1p10): p as the field case checks it, then

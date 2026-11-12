@@ -1,0 +1,298 @@
+{
+  "file": "flex.c",
+  "functions": [
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 42,
+            "line": 33
+          },
+          "value": {
+            "kind": "var",
+            "name": "p"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 15,
+        "line": 33
+      },
+      "name": "f_bytes",
+      "params": [
+        {
+          "name": "p",
+          "type": {
+            "ptr": {
+              "struct": "bytes"
+            }
+          }
+        }
+      ],
+      "ret": {
+        "ptr": {
+          "struct": "bytes"
+        }
+      }
+    },
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 51,
+            "line": 34
+          },
+          "value": {
+            "kind": "var",
+            "name": "p"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 20,
+        "line": 34
+      },
+      "name": "f_ints",
+      "params": [
+        {
+          "name": "p",
+          "type": {
+            "ptr": {
+              "const": true,
+              "struct": "ints"
+            }
+          }
+        }
+      ],
+      "ret": {
+        "ptr": {
+          "const": true,
+          "struct": "ints"
+        }
+      }
+    },
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 45,
+            "line": 35
+          },
+          "value": {
+            "kind": "binop",
+            "l": {
+              "kind": "binop",
+              "l": {
+                "kind": "var",
+                "name": "p"
+              },
+              "op": "==",
+              "r": {
+                "kind": "intlit",
+                "radix": 10,
+                "suffix": "",
+                "value": 0
+              }
+            },
+            "op": "+",
+            "r": {
+              "kind": "binop",
+              "l": {
+                "kind": "var",
+                "name": "q"
+              },
+              "op": "!=",
+              "r": {
+                "kind": "intlit",
+                "radix": 10,
+                "suffix": "",
+                "value": 0
+              }
+            }
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 35
+      },
+      "name": "f_rows",
+      "params": [
+        {
+          "name": "p",
+          "type": {
+            "ptr": {
+              "struct": "rows"
+            }
+          }
+        },
+        {
+          "name": "q",
+          "type": {
+            "ptr": {
+              "struct": "pts"
+            }
+          }
+        }
+      ],
+      "ret": "int"
+    },
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 43,
+            "line": 36
+          },
+          "value": {
+            "kind": "var",
+            "name": "p"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 15,
+        "line": 36
+      },
+      "name": "f_either",
+      "params": [
+        {
+          "name": "p",
+          "type": {
+            "ptr": {
+              "struct": "either"
+            }
+          }
+        }
+      ],
+      "ret": {
+        "ptr": {
+          "struct": "either"
+        }
+      }
+    }
+  ],
+  "schema_version": 19,
+  "structs": [
+    {
+      "fields": [
+        {
+          "name": "n",
+          "type": "int"
+        },
+        {
+          "flex": true,
+          "name": "a",
+          "type": "char"
+        }
+      ],
+      "name": "bytes"
+    },
+    {
+      "fields": [
+        {
+          "name": "c",
+          "type": "char"
+        },
+        {
+          "flex": true,
+          "name": "a",
+          "type": "int"
+        }
+      ],
+      "name": "ints"
+    },
+    {
+      "fields": [
+        {
+          "name": "n",
+          "type": "long"
+        },
+        {
+          "name": "c",
+          "type": "char"
+        },
+        {
+          "bits": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 3
+          },
+          "name": "",
+          "type": "int"
+        },
+        {
+          "flex": true,
+          "name": "a",
+          "type": {
+            "array": "uint",
+            "len": {
+              "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
+              "value": 3
+            }
+          }
+        }
+      ],
+      "name": "rows"
+    },
+    {
+      "fields": [
+        {
+          "name": "x",
+          "type": "int"
+        },
+        {
+          "name": "y",
+          "type": "int"
+        }
+      ],
+      "name": "pt"
+    },
+    {
+      "fields": [
+        {
+          "name": "n",
+          "type": "int"
+        },
+        {
+          "flex": true,
+          "name": "a",
+          "type": {
+            "const": true,
+            "struct": "pt"
+          }
+        }
+      ],
+      "name": "pts"
+    },
+    {
+      "fields": [
+        {
+          "name": "i",
+          "type": {
+            "struct": "ints"
+          }
+        },
+        {
+          "name": "b",
+          "type": {
+            "struct": "bytes"
+          }
+        }
+      ],
+      "name": "either",
+      "union": true
+    }
+  ]
+}

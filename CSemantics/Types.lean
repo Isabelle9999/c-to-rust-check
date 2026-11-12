@@ -764,6 +764,8 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
     if bitMember ctx bt f arrow then .error (.BitfieldOperand (.member b f arrow)) else
     (if isLvalue (.member b f arrow) then .ok () else .error (.NotLvalue (.member b f arrow))) *>
     typeOf ctx enumConsts enumTypes (.member b f arrow) >>= fun ty =>
+    -- a flexible array member's: no CType points to an array of unknown length
+    if isFlex ty then .error (.IncompleteType ty) else
     .ok (.ptr ty false)
   | .addrOf e =>
     -- C11 6.5.3.2p1: operand is a variable, an element a[i] or a *e; the
@@ -780,12 +782,13 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
     | .ptr (.void c) _ => .error (.IncompleteType (.void c))
     | .ptr pointee _ => .ok pointee
     | _              => .error (.NotPointer ty)
-  -- C11 6.5.3.4p1: a bit-field has no size
+  -- C11 6.5.3.4p1: a bit-field has no size, a flexible array member's
+  -- type is incomplete
   | .sizeofExpr (.member b f arrow) =>
     typeOf ctx enumConsts enumTypes b >>= fun bt =>
     if bitMember ctx bt f arrow then .error (.BitfieldOperand (.member b f arrow)) else
     typeOf ctx enumConsts enumTypes (.member b f arrow) >>= fun ty =>
-    if noObject ty then .error (.IncompleteType ty) else .ok (.scalar x86_64.size false)
+    if noObject ty || isFlex ty then .error (.IncompleteType ty) else .ok (.scalar x86_64.size false)
   -- C11 6.5.3.4p1, p2, p5: e is typed, not evaluated, and not decayed, and
   -- a complete object type, so neither void nor a function type; the result
   -- is a size_t, unsigned long on x86-64
@@ -816,7 +819,8 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
         | none => .error (.NoMember sty f)
       | none => .error (.NoMember sty f)
     | _ => .error (.NoMember sty f)
-  | .field _ _ _ ty => .ok (.ptr ty false)
+  -- a flexible array member's is its first element's address
+  | .field _ _ _ ty => .ok (.ptr (match ty with | .array t 0 => t | _ => ty) false)
   | .bitfield _ _ _ _ w ty => .ok (bitType ty w)
   | .unseq _ _ => .ok (.scalar ⟨true, .int_⟩ false)
   | .quiet e => typeOf ctx enumConsts enumTypes e
@@ -990,7 +994,9 @@ private def fill (w : InitWalk) (fuel : Nat) (open_ : Bool) (ty : CType)
         else .error "too many initializers"
       else match subAt w.structs ty pos with
         | none => .error "too many initializers"
-        | some (d, sty, soff, bits) => do
+        | some (d, sty, soff, bits) =>
+          -- a gcc extension
+          if isFlex sty then .error "initialization of a flexible array member" else do
           let st := { st with mx := if open_ then max st.mx (pos + 1) else st.mx }
           let st := unionClear w ty path off d st
           let (st, rest') ← one w fuel sty (path ++ [d]) (off + soff) bits e rest st
@@ -1059,6 +1065,7 @@ private def designate (w : InitWalk) (fuel : Nat) (open_ : Bool) (ty : CType)
       | .inl _, _ => .error "array index in initializer of a non-array"
       | .inr f, _ => .error s!"member {f} in initializer of a non-struct"
     let some (sd, sty, soff, bits) := subAt w.structs ty pos | .error "bad designator"
+    if isFlex sty then .error "initialization of a flexible array member"
     let st := { st with mx := if open_ then max st.mx (pos + 1) else st.mx }
     let next := if isUnionTy w.structs ty then (subCount w.structs open_ ty).getD 0 else pos + 1
     let st := unionClear w ty path off sd st

@@ -785,9 +785,12 @@ private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × N
               let ctx2 := { addVar ctx1 o oty with objs := o :: ctx1.objs }
               ([.obj o oty (.some v)], .addrOf (.var o), n2, ctx2)
       let (c, a') := if arrow then readOf ctx1 e' a else ([], a)
-      (pre ++ c ++ pre2, (match bits with
-        | some ((s, w), dty) => .bitfield base f off s w dty
-        | none => .deref (.field base f off fty)), n2, ctx2, a')
+      -- a flexible array member is its first element's address, bounded by
+      -- the block it lies in (6.7.2.1p18)
+      (pre ++ c ++ pre2, (match bits, fty with
+        | some ((s, w), dty), _ => .bitfield base f off s w dty
+        | none, .array _ 0 => .field base f off fty
+        | none, _ => .deref (.field base f off fty)), n2, ctx2, a')
   | .field p f off ty, n =>
       let (pre, p', n', ctx', a) := elabExprA ctx p n
       (pre, .field p' f off ty, n', ctx', a)
