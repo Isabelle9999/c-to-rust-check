@@ -813,7 +813,7 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
           -- a bit-field at its promoted type (bitType)
           | some (_, fty), some w =>
             let bt := bitType ((resolveIntType enumTypes fty).toOption.map (.scalar · false) |>.getD fty) w
-            .ok (if c then addConst bt else bt)
+            .ok (if c || topConst fty then addConst bt else bt)
           | some (_, fty), none => .ok (if c then addConst fty else fty)
           | none, _ => .error (.NoMember sty f)
         | none => .error (.NoMember sty f)
@@ -1105,8 +1105,9 @@ def resolveInit (w : InitWalk) (open_ : Bool) (ty : CType)
 -- the leaves a list runs, from resolveInit's, as gcc and clang run them:
 -- one that a later leaf sets again, or sets a subobject around, is not
 -- evaluated (C11 6.7.9p19 and its footnote, DR 208); the rest in the
--- order of their offsets (p23 leaves it open), a later leaf inside an
--- earlier one still after it, the sort being stable. A leaf past every
+-- order of their offsets, a bit-field's in bits (p23 leaves it open), a
+-- later leaf inside an earlier one still after it, the sort being
+-- stable. A leaf past every
 -- byte set so far drops nothing, so dropping is linear on a list that
 -- goes forward
 def settle (ls : List Leaf) : List Leaf :=
@@ -1114,7 +1115,8 @@ def settle (ls : List Leaf) : List Leaf :=
     let (p, _, o, _, _) := l
     let ks := if hi ≤ o then ks else ks.filter fun (q, _, _, _, _) => !p.isPrefixOf q
     (l :: ks, max hi (leafEnd l))) (([] : List Leaf), 0)
-  kept.reverse.mergeSort fun (_, _, o, _, _) (_, _, o', _, _) => o ≤ o'
+  kept.reverse.mergeSort fun (_, _, o, b, _) (_, _, o', b', _) =>
+    8 * o + (b.map (·.1)).getD 0 ≤ 8 * o' + (b'.map (·.1)).getD 0
 
 -- the walk for code typed by ctx
 def initWalk (ctx : TyCtx) (enumConsts : List String := []) (enums : List CEnumDef := []) : InitWalk :=

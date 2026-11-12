@@ -2509,20 +2509,21 @@ private def runCompounds : IO Unit := do
 -- one a later item sets again, or sets a subobject around, never run, as
 -- gcc and clang (f(5) and f(11) as clang; gcc drops the expression), so
 -- f(16)'s division by zero never runs, and f(17)'s struct is read before
--- the later item's call changes it. Then lists C rejects, each for its
--- reason
+-- the later item's call changes it, and f(18)'s bit-fields of one byte run
+-- in the order of their bits. Then lists C rejects, each for its reason
 private def runInits : IO Unit := do
   let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/inits.c"] }
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
   let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"inits: {repr e}"))
-  for (k, t, line) in [(0, Trap.divByZero, 44), (1, Trap.indetUse, 49), (6, Trap.constWrite, 83)] do
+  for (k, t, line) in [(0, Trap.divByZero, 51), (1, Trap.indetUse, 56), (6, Trap.constWrite, 90)] do
     match runProgram vp "f" [.scalar (vi32 k)] 1000 with
     | .ok (.trapped t' (some l)) =>
       if t' != t || l.line != line then
         throw (IO.userError s!"inits: f({k}): expected {repr t} on line {line}, got {repr t'} on {l.line}")
     | r => throw (IO.userError s!"inits: f({k}): expected {repr t}, got {repr r}")
   for (k, v) in [(2, 408), (3, 1190), (4, 983), (5, 75), (7, 2), (8, 1233), (9, 323), (10, 20011),
-      (11, 1731), (12, 333), (13, 135), (14, 520), (15, 613256401), (16, 34), (17, 119)] do
+      (11, 1731), (12, 333), (13, 135), (14, 520), (15, 613256401), (16, 34), (17, 119),
+      (18, 1234123)] do
     match runProgram vp "f" [.scalar (vi32 k)] 1000 with
     | .ok (.done (some (.int _ v'))) =>
       if v' != v then throw (IO.userError s!"inits: f({k}): expected {v}, got {v'}")
@@ -3902,7 +3903,11 @@ private def runBitfields : IO Unit := do
     ("struct s { int a; unsigned b : 3; };\nint g(int k) { struct s x = {k, k}; return (int)sizeof x.b; }",
       "BitfieldOperand"),
     ("struct s { int a; unsigned b : 3; };\nint g(int k) { struct s x = {k, k}; int *q = &x.b; return *q; }",
-      "BitfieldOperand")]
+      "BitfieldOperand"),
+    ("struct s { const int a : 3; int b; };\nint g(int k) { struct s x = {0, 0}; x.a = k; return x.b; }",
+      "AssignToConst"),
+    ("struct s { const int a : 3; int b; };\nint g(int k) { struct s x = {0, k}; x.a++; return x.b; }",
+      "AssignToConst")]
   for (i, (decl, why)) in (List.range rejects.length).zip rejects do
     let path := s!"{tmpDir}/r{i}.c"
     IO.FS.writeFile path (decl ++ "\nint f(int k) { return k; }\n")
@@ -3953,15 +3958,13 @@ private def runPacked : IO Unit := do
   let tmpDir := "/tmp/lean_packed"
   let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
   IO.FS.writeFile s!"{tmpDir}/t.c" cSrc
-  -- the last case takes a packed member's address
-  let quiet := #["-Wno-address-of-packed-member"]
   for (compilerPath, compilerName) in [("/usr/bin/gcc", "gcc"), ("/usr/bin/clang", "clang")] do
     if !(← System.FilePath.pathExists compilerPath) then
       throw (IO.userError s!"packed: compiler not found: {compilerPath}")
     for opt in ["-O0", "-O2"] do
       let binFile := s!"{tmpDir}/t_{compilerName}{opt}"
       let cc ← IO.Process.output { cmd := compilerPath, args :=
-        #["-std=c11", "-Wall", "-Wextra", "-Werror", opt] ++ quiet ++ #["-o", binFile, s!"{tmpDir}/t.c"] }
+        #["-std=c11", "-Wall", "-Wextra", "-Werror", opt, "-o", binFile, s!"{tmpDir}/t.c"] }
       if cc.exitCode != 0 then
         throw (IO.userError s!"packed: {compilerName} {opt} compile failed:\n{cc.stderr}")
       let r ← IO.Process.output { cmd := binFile, args := #[] }
@@ -3979,7 +3982,7 @@ private def runPacked : IO Unit := do
   -- translation_validate.sh's flags for an elaborated render
   IO.FS.writeFile "/tmp/lean_packed_render.c" (render vp.prog)
   let rc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra", "-Werror",
-    "-Wno-unused-variable"] ++ quiet ++ #["-c", "/tmp/lean_packed_render.c", "-o", "/tmp/lean_packed_render.o"] }
+    "-Wno-unused-variable", "-c", "/tmp/lean_packed_render.c", "-o", "/tmp/lean_packed_render.o"] }
   if rc.exitCode != 0 then
     throw (IO.userError s!"packed: rendered program does not compile: {rc.stderr}")
   IO.println "packed structs: #pragma pack lays out, reads and writes members as gcc and clang do; a misaligned member's address traps in detection mode"

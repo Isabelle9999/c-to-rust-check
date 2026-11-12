@@ -135,7 +135,10 @@ reports the use; a value a signed field cannot hold, wrapped as gcc gives;
 a field wider than `int` at its declared type, clang's; and the address
 of a misaligned packed member, which detection mode traps at the `&` while
 the undefined behavior sanitizer reports only at the load, as for a
-misaligned cast (0027). No bit-field store traps in either mode but
+misaligned cast (0027). gcc and clang accept that `&` under `-Werror`
+(`-Waddress-of-packed-member` fires for `__attribute__((packed))` only),
+so an input that takes the address and accesses nothing through it is
+defined to the oracle and traps here in detection mode. No bit-field store traps in either mode but
 through its block (`constWrite`, `literalWrite`) or its pointer, and the
 packed `&` is the one trap detection mode gains.
 

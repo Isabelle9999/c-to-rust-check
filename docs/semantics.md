@@ -447,7 +447,7 @@ this semantics does.
 | Store to a `const` object through a pointer that casts `const` away | Undefined behavior | `.trapped .constWrite` |
 | Store to a string literal (6.4.5p7) | Undefined behavior | `.trapped .literalWrite` (§5.10) |
 | Pointer cast to a type its address is not aligned for (6.3.2.3p7), or an integer cast to such a pointer type | Undefined behavior at the cast for a pointer source; for an integer source C leaves it to the access (6.3.2.3p5) | Kept: a load or store through it reads or writes the bytes at that address, as gcc and clang do on x86-64. In detection mode (§5.4), `.trapped .misaligned` at the cast either way, the stricter direction for an integer source (§5.12) |
-| The address of a member of a struct under `#pragma pack`, not aligned for the member's type (`&s.i` for `int i` at offset 1 under `pack(1)`) | Outside C: C has no `#pragma pack` (6.10.6 leaves a pragma to the implementation) | Kept: a load or store through it reads or writes the bytes at that address, as gcc and clang do on x86-64. In detection mode (§5.4), `.trapped .misaligned` at the `&`, as at a pointer cast (§5.17) |
+| The address of a member of a struct under `#pragma pack`, not aligned for the member's type (`&s.i` for `int i` at offset 1 under `pack(1)`) | Outside C: C has no `#pragma pack` (6.10.6 leaves a pragma to the implementation) | Kept: a load or store through it reads or writes the bytes at that address, as gcc and clang do on x86-64. In detection mode (§5.4), `.trapped .misaligned` at the `&`, as at a pointer cast (§5.17). gcc and clang accept the `&` under `-Werror` and their sanitizers report only an access through it, so an input that takes the address without such an access is DEFINED to the oracle and traps here in detection mode |
 | Pointer cast to an integer type that cannot hold its address (6.3.2.3p6) | Undefined behavior | Truncated by `convert`, as gcc and clang do. In detection mode (§5.4), `.trapped .addrTruncated` at the cast |
 | Access to an object through an lvalue type 6.5p7 does not allow for its effective type (6.5p6) | Undefined behavior | Kept: the load or store reads or writes the bytes, as gcc and clang do at `-O0`. In detection mode (§5.4), `.trapped .aliasViolation` at the access (§5.14) |
 | `free` or `realloc` of a pointer that is not the base of a live block an allocation returned: a declared object's address, a string literal, an interior pointer, one with no provenance | Undefined behavior | `.trapped .invalidFree`, in both modes (§5.15) |
@@ -1094,7 +1094,9 @@ local or static.
   so in `{[0] = f(), [0] = 2}` `f` is not called; the rest run in the
   order of their subobjects, a subobject before the ones in it, each
   item's side effects and value before the next item's, so in
-  `{[1] = f(), [0] = g()}` `g` runs first, and in `{x, x++}` the first item
+  `{[1] = f(), [0] = g()}` `g` runs first, bit-fields of one byte by their
+  bits, so in `{.b = f(), .a = g()}` for `unsigned a : 4, b : 4` `g` runs
+  first too, and in `{x, x++}` the first item
   reads `x` before the increment.  An item's value is kept in a temporary
   only when a later item has side effects.  Where the two differ, an
   expression for a struct whose members later items set (Resolution,
@@ -2054,8 +2056,9 @@ gcc and clang follow.  A definition may be packed by `#pragma pack` (below).
   `unsigned long long x : 40` at its largest value is 0 under gcc and
   2^40 under clang; this follows clang, as ADR 0023 settles a split
   (deviation table).  `typeOf` gives a bit-field member `bitType`, `const`
-  when the struct is; `&` and `sizeof` of one stay `BitfieldOperand`
-  (6.5.3.2p1, 6.5.3.4p1).
+  when the struct or the member is, so a store to it is `AssignToConst`
+  (6.5.16p2); `&` and `sizeof` of one stay `BitfieldOperand` (6.5.3.2p1,
+  6.5.3.4p1).
 - **The read.**  `evalExpr` checks `p` as a member address's is checked
   (the whole struct in a live block, and in detection mode 6.5p7 allows the
   struct's own type there), then loads the `(shift + width + 7) / 8` bytes
@@ -2108,7 +2111,8 @@ a store through a pointer casting a const struct's `const` away
 (`.constWrite`).  It checks that a store elaborates to a `.bitfield`
 target and a cast to the declared type, and rejects each width C forbids,
 a struct with no named member, `&s.b`, `sizeof s.b` and `int *q = &s.b;`,
-each for its reason.  `oracleCases` adds 20 programs over `_Bool`, `int`,
+each for its reason, and a store and `++` to a `const int a : 3` member,
+`AssignToConst`.  `oracleCases` adds 20 programs over `_Bool`, `int`,
 `signed int` and `unsigned int` fields, the only ones `-pedantic-errors`
 takes: 6 accepted size and alignment assertions and 6 rejected, then 5
 accepted reads and stores (`s.b = k`, `s.b++`, `s.b += k`, `p->b = k` and
@@ -2167,8 +2171,12 @@ detection mode; the elaborated render compiled by gcc.  `oracleCases` adds
 3 accepted size and alignment assertions, under `pack(1)`, `pack(2)` and
 `pack(push, 1)` with `pack(pop)`, each with a packed struct inside an
 unpacked one, and the same 3 with the unpacked sizes rejected; none takes
-a packed member's address, which `-Waddress-of-packed-member` rejects under
-`-Werror`.  `tests/test_frontend.py::test_pragma_pack` and
+a packed member's address.  gcc and clang accept such an `&` under
+`-Werror` (`-Waddress-of-packed-member` fires for `__attribute__((packed))`
+only), and their sanitizers report only an access through it, so an input
+that takes the address and accesses nothing through it is DEFINED to the
+oracle and traps `.misaligned` here in detection mode (deviation table).
+`tests/test_frontend.py::test_pragma_pack` and
 `::test_pragma_pack_rejects`, and the type fixture `tests/types/packed.c`,
 round-tripped and rendered under gcc and clang.
 
