@@ -449,6 +449,7 @@ this semantics does.
 | Call through a pointer to a function type not compatible with the function's (6.3.2.3p8) | Undefined behavior | `.trapped .badFnCall`, in both modes (§5.16) |
 | Call through a pointer that is not a function's address: no provenance, an object's block, past a function's own | Undefined behavior, with no J.2 entry of its own | `.trapped .badFnCall`, J.2 26 as for the incompatible type, in both modes (§5.16) |
 | Call through a null function pointer (6.5.3.2p4) | Undefined behavior | `.trapped .nullDeref`, J.2 43, in both modes (§5.16) |
+| Store through an object pointer at a function's address (one a union or a byte copy rebuilt from a function pointer) | Undefined behavior, with no J.2 entry of its own | `.trapped .constWrite`, J.2 64 as for a `const` object, in both modes, where gcc and clang fault: a function's block is read-only (§5.16) |
 | A value copied into allocated storage as an array of character type | The destination takes the source's effective type (6.5p6) | Each character store leaves the byte it writes with none, the type it had removed, so a later access to those bytes at any type is allowed until a non-character store types them again: a gap in detection mode, which reports no 6.5p7 violation there (§5.15) |
 | A never-written byte (a struct's padding, an uninitialized object's) read through a character type | Not undefined: padding takes unspecified values (6.2.6.1p6), and a read at a character type is defined whatever the representation (p5) | An indeterminate value, which traps `.indetUse` where it is used, as clang's memory sanitizer reports (§5.2, §5.12) |
 | Read of a never-written struct or union whose address is never taken, copied whole (6.3.2.1p2) | Undefined behavior | Copied, bytes and all; no trap: every struct and union is a memory object, and a struct value is never a trap representation (6.2.6.1p6); a member read from the copy is still an indeterminate value (§5.3) |
@@ -1763,7 +1764,10 @@ names is the pointer.
 - **The conversions it does not.**  6.3.2.3p1 is about object pointers, so
   a `void *` neither assigns to nor from a function pointer, and neither
   compares with one nor shares a `?:` with one; `voidMix`
-  (`CSemantics/Types.lean`) is where the three sites agree on that.  A
+  (`CSemantics/Types.lean`) is where the three sites agree on that.  The
+  null pointer constant `(void *)0` is the exception at all three
+  (6.3.2.3p3): it assigns to, compares with and shares a `?:` with any
+  function pointer, on either side of `==` and `!=`.  A
   cast between a function pointer and an object pointer is `BadCast`.  So
   is one between a function pointer and an integer, which 6.3.2.3p5 and p6
   leave to the implementation and gcc and clang accept: it is not
@@ -1808,11 +1812,18 @@ A function designator's value is a pointer to the function (6.3.2.1p4):
   any static's initializer runs, so one may take a function's address.  A
   block is one byte at its type's alignment: nothing C defines reads a
   function's bytes, and a size keeps every two functions' addresses
-  apart.  A function no expression names gets none, so a program without
-  a designator starts in the memory it started in before.
+  apart.  It is read-only, so a store into it traps `constWrite` where a
+  native run faults on writing code.  A function no expression names gets
+  none, so a program without a designator starts in the memory it started
+  in before.
 - **Typing.**  `typeOf` types a name no variable has as the function's
   `fnType` when a function has it, so a local or a parameter of the same
-  name still hides the function; `decay` makes it the pointer.  `validate`
+  name still hides the function; `decay` makes it the pointer.  A local
+  hides it only to its block's end (6.2.1p4), so the front end's
+  `_declare` gives a local named like a function, a defined one or one of
+  7.22.3's, a fresh name (`g` becomes `g_1`), as it does a local hiding
+  another local; a parameter, in scope for the whole body, keeps its
+  name.  `validate`
   takes every function's name, and its object's, as in scope in every
   function, and a declaration named like a function's object
   (`__fn_g` beside `g`) is `Redeclaration`.  Assigning to a designator,

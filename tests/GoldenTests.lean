@@ -3681,14 +3681,15 @@ private def runHeap : IO Unit := do
 -- showing an address, gives what gcc and clang give at -O0 and -O2, and the
 -- same in detection mode; f, &f and *f elaborate to the one address of the
 -- function's object; a call through a pointer to no function, or to one of
--- an incompatible type, traps on its line in both modes
+-- an incompatible type, traps on its line in both modes, as does a store
+-- into a function
 private def runFnPtrs : IO Unit := do
   let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/fnptrs.c"] }
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
   let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"fnptrs: {repr e}"))
   let run (k : Int) (d : Bool) := runProgram vp "f" [.scalar (vi32 k)] 10000 d
   let vals : List Int := [15, 1, 111, 11, 111, 311, 11, 111, 11, 11,
-    11, 14, 226, 32, 17, 32, 64, 18, 20, 1217]
+    11, 14, 226, 32, 17, 32, 64, 18, 20, 1217, 1111, 1056]
   let mut lean : List Int := []
   for (k, v) in (List.range vals.length).zip vals do
     match run k false with
@@ -3699,7 +3700,8 @@ private def runFnPtrs : IO Unit := do
     if (run k true).toOption != (run k false).toOption then
       throw (IO.userError s!"fnptrs: f({k}): detection mode gives {repr (run k true)}")
   -- a call C leaves undefined traps on its own line, in both modes
-  for (k, t, line) in [((20 : Int), Trap.badFnCall, 98), (21, .badFnCall, 104), (22, .nullDeref, 109)] do
+  for (k, t, line) in [((22 : Int), Trap.badFnCall, 116), (23, .badFnCall, 122), (24, .nullDeref, 127),
+      (25, .constWrite, 133)] do
     for d in [false, true] do
       match run k d with
       | .ok (.trapped t' (some l)) =>
@@ -3707,7 +3709,7 @@ private def runFnPtrs : IO Unit := do
           throw (IO.userError s!"fnptrs: f({k}) detect={d}: expected {repr t} on line {line}, got {repr t'} on {l.line}")
       | r => throw (IO.userError s!"fnptrs: f({k}) detect={d}: expected {repr t}, got {repr r}")
   -- against gcc and clang, as runAliasing compares. the incompatible cast
-  -- f(20) makes is a warning by design, off by the flag that names it
+  -- f(22) makes is a warning by design, off by the flag that names it
   let src ← IO.FS.readFile "tests/locations/fnptrs.c"
   let cSrc := "#include <stdio.h>\n" ++ src ++
     "int main(void) {\n" ++

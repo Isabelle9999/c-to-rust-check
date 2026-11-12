@@ -311,6 +311,7 @@ class Exporter:
         self._register: set[str] = set()  # register objects, this function
         self._lines: list[str] = []  # the source, for designators
         self._libs: list[str] = []  # library functions declared, in order
+        self._fnames: set[str] = set()  # functions defined, and library ones
 
     def _loc_dict(self, coord: object) -> dict:  # type: ignore[type-arg]
         """Return a loc dict from a pycparser Coord, or empty dict if absent."""
@@ -335,15 +336,20 @@ class Exporter:
         loc = _loc_str(self._path, coord)
         raise Reject(f"{loc}: {msg}" if loc else msg)
 
-    def _declare(self, name: str) -> str:
+    def _declare(self, name: str, param: bool = False) -> str:
         """Bind name in the innermost scope; a name another scope of this
         function already declared gets a fresh one (C11 6.2.1p4), so names
-        stay unique per function."""
+        stay unique per function; so does a local named like a function,
+        which it hides only to its block's end."""
         scope = self._scopes[-1]
         if name in scope:
             return scope[name]  # same scope twice: validation rejects it
         new, k = name, 0
-        while new in self._used or (k > 0 and new in self._taken):
+        while (
+            new in self._used
+            or (new in self._fnames and not (param and k == 0))
+            or (k > 0 and new in self._taken)
+        ):
             k += 1
             new = f"{name}_{k}"
         self._used.add(new)
@@ -564,6 +570,9 @@ class Exporter:
         self._statics, self._file, self._hoist, self._externs = [], {}, {}, []
         self._gname, self._early, self._xbind = {}, set(), set()
         self._uses, self._seen = set(), set()
+        self._fnames = {
+            n.decl.name for n in tree.ext if isinstance(n, c_ast.FuncDef)
+        } | set(_HEAP_PROTOS)
         # one name means one static object in every function: a file-scope
         # object named like a declaration inside a function, and every
         # block-scope static, get a name nothing else in the file has
@@ -968,7 +977,7 @@ class Exporter:
                     "RejectUnsupported(parameter without a name)",
                 )
             ty = self._param_type(p.type)
-            name = self._declare(p.name)
+            name = self._declare(p.name, param=True)
             # 6.7.6.3p2: register is a parameter's only storage class
             st = self._storage(p) if isinstance(p, c_ast.Decl) else ""
             if st not in ("", "register"):

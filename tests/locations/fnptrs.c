@@ -29,6 +29,11 @@ union pun {
     int (*fn)(int);
 };
 
+union code {
+    int (*fn)(int);
+    unsigned char *b;
+};
+
 static int acc;
 static int calls;
 
@@ -92,21 +97,41 @@ int f(int k) {
         int r = t2[i++](j++);
         return pick(k)(r) * 100 + i * 10 + j + calls;
     }
-    /* undefined: 6.3.2.3p8, a type the function's is not compatible with */
+    /* 6.5.9p2: (void *)0 is a null pointer constant, either side */
     if (k == 20) {
+        int (*z)(int) = 0;
+        return (z == (void *)0) * 1000 + ((void *)0 == z) * 100 + (p != (void *)0) * 10 + ((void *)0 != p);
+    }
+    /* 6.2.1p4: a local hides a function to its block's end only */
+    if (k == 21) {
+        int r = 0;
+        { int (*g)(int) = h; r += g(k); }
+        for (int i = 0; i < 2; i++) { r += h(1); int h = 5; r += h; }
+        int (*q)(int) = g;
+        return r + (q != h) * 1000;
+    }
+    /* undefined: 6.3.2.3p8, a type the function's is not compatible with */
+    if (k == 22) {
         int (*bad)(int, int) = (int (*)(int, int))p;
         return bad(k, 1);
     }
     /* undefined: an address no function is at */
-    if (k == 21) {
+    if (k == 23) {
         union pun u;
         u.n = 64;
         return u.fn(k);
     }
     /* undefined: 6.5.3.2p4, a null pointer */
-    if (k == 22) {
+    if (k == 24) {
         int (*z)(int) = 0;
         return z(k);
+    }
+    /* undefined: a store into a function, a fault under gcc and clang */
+    if (k == 25) {
+        union code u;
+        u.fn = g;
+        *u.b = 0;
+        return u.fn(k);
     }
     return 0;
 }

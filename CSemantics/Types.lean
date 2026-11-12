@@ -400,7 +400,7 @@ def checkTruthy (enumTypes : List CEnumDef) (ty : CType) : Except TypeError Unit
 -- C11 6.5.9p2: == / != operand compatibility — both arithmetic; or both
 -- pointers whose pointees are compatible up to their own top-level const
 -- (symmetric, no direction), or one a void *; or a pointer and a null
--- pointer constant
+-- pointer constant, (void *)0 included, a function pointer's too
 private def checkEqOperands (enumTypes : List CEnumDef) (op : String)
     (l : CExpr) (lTy : CType) (r : CExpr) (rTy : CType) : Except TypeError Unit :=
   match resolveIntType enumTypes lTy, resolveIntType enumTypes rTy with
@@ -408,7 +408,8 @@ private def checkEqOperands (enumTypes : List CEnumDef) (op : String)
   | _, _ =>
     match lTy, rTy with
     | .ptr lp _, .ptr rp _ =>
-      if compatible enumTypes (stripTopConst lp) (stripTopConst rp) || voidMix lp rp then .ok ()
+      if compatible enumTypes (stripTopConst lp) (stripTopConst rp) || voidMix lp rp ||
+        isNullPtrConst enumTypes l || isNullPtrConst enumTypes r then .ok ()
       else .error (.BadOperands op lTy rTy)
     | .ptr _ _, _ =>
       if isNullPtrConst enumTypes r then .ok () else .error (.BadOperands op lTy rTy)

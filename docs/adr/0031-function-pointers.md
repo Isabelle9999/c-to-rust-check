@@ -42,7 +42,8 @@ semantics is the only place that label can come from.
   moves, and puts them in `Config.statics`, so a static's initializer may
   take a function's address (6.6p9) and every callee sees them. A block is
   one byte: nothing C defines reads a function's bytes, and a size keeps
-  two functions' addresses apart. `Config.fns` maps each block to its
+  two functions' addresses apart. It is read-only, so a store into it
+  traps `constWrite`, where gcc and clang fault. `Config.fns` maps each block to its
   function; `fns_unchanged` says no step changes it.
 - So a function pointer is stored as fragments, copied byte by byte and
   compared like any pointer, with nothing in the memory model of its own:

@@ -897,6 +897,34 @@ def test_fn_calls(tmp_path: Any) -> None:
     assert sorted(calls) == ["g", "malloc"]
 
 
+def test_fn_hidden(tmp_path: Any) -> None:
+    """A local named like a function hides it to its block's end only
+    (6.2.1p4), so it gets a fresh name and the function's name stays the
+    function's; a parameter, in scope for the whole body, keeps its
+    name."""
+    path = tmp_path / "t.c"
+    path.write_text(
+        "int g(int x) { return x; }\n"
+        "int g_1(int x) { return x; }\n"
+        "int ap(int (*g)(int), int x) { return g(x); }\n"
+        "int f(int k) {\n"
+        "  { int (*g)(int) = g_1; k += g(k); }\n"
+        "  int (*q)(int) = g; return q(k); }\n"
+    )
+    result = subprocess.run(
+        ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)
+    funcs = {fn["name"]: fn for fn in data["functions"]}
+    assert funcs["ap"]["params"][0]["name"] == "g"
+    block, q, _ = funcs["f"]["body"]
+    decl, call = block["body"]
+    assert (decl["name"], decl["init"]) == ("g_2", {"kind": "var", "name": "g_1"})
+    assert call["rhs"]["fn"] == {"kind": "var", "name": "g_2"}
+    assert (q["name"], q["init"]) == ("q", {"kind": "var", "name": "g"})
+
+
 _FN_REJECTS = [
     # 6.7.6.3: an ellipsis parameter has no type to read
     ("int f(int (*p)(int, ...)) { return p == 0; }", "variadic function type"),

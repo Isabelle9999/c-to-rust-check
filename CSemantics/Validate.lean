@@ -708,7 +708,8 @@ private def placeArray (m : Mem) (it : IntType) (vs : Array Value) : Option (Mem
 -- a const one read-only after. then a block for each function whose
 -- address the program takes, under its fnObj name, the address its
 -- designator is (6.3.2.1p4): one byte, as nothing C defines reads a
--- function's bytes and a size keeps two functions' addresses apart; after
+-- function's bytes and a size keeps two functions' addresses apart, and
+-- read-only, so a store into it traps as a store into code faults; after
 -- the statics', so none of theirs moves, and none for a function no
 -- expression names, so a program without a designator starts as before;
 -- in the one map before any initializer runs, so one may take its address
@@ -733,7 +734,8 @@ def initStatics (ss : List CStatic) (fs : List CFunc) :
       | some e => at_ (do storeVal m (objPtr m b) (← evalExpr m env e))
     -- a string literal's: a write is its own trap (6.4.5p7)
     return if s.lit.isSome then setLiteral m b else if topConst s.ty then setReadOnly m b else m) m
-  return (m, os)
+  -- a function's block: read-only, as its code is
+  return ((ids.drop ss.length).foldl setReadOnly m, os)
 
 -- a static's initializer that traps would in every run, before it starts:
 -- rejected (out of memory is a run's outcome, not a program's error)
