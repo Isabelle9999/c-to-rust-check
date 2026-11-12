@@ -442,7 +442,11 @@ private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × N
   | .intlit i r s, n  => ([], .intlit i r s, n, ctx, [])
   -- a memory object is read and written as *&v (C11 6.5.3.2p3's own
   -- equivalence); an array stays itself, its first element's address
+  -- C11 6.3.2.1p4: a function designator is its object's address, unless
+  -- a variable hides the function
   | .var v, n     =>
+      if (ctx.vars.lookup v).isNone && (ctx.funcs.lookup v).isSome
+      then ([], .addrOf (.var (fnObj v)), n, ctx, []) else
       let arr := match ctx.vars.lookup v with | some (.array _ _) => true | _ => false
       ([], if ctx.objs.contains v && !arr then .deref (.addrOf (.var v)) else .var v, n, ctx, [])
   | .binop op l r, n =>
@@ -664,7 +668,10 @@ private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × N
       let (pre, e', n', ctx', a) := elabExprA ctx inner n
       let (c, a') := readOf ctx' e' a
       (pre ++ c, e', n', ctx', a')
-  | .addrOf (.var v), n => ([], .addrOf (.var v), n, ctx, [])
+  -- 6.5.3.2p3: &f is the address f's designator gives
+  | .addrOf (.var v), n =>
+      let v := if (ctx.vars.lookup v).isNone && (ctx.funcs.lookup v).isSome then fnObj v else v
+      ([], .addrOf (.var v), n, ctx, [])
   | .addrOf e, n =>
       let (pre, e', n', ctx', a) := elabExprA ctx e n
       -- &p[i] is p + i, as &*e is e
@@ -672,7 +679,10 @@ private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × N
   | .deref e, n =>
       let (pre, e', n', ctx', a) := elabExprA ctx e n
       let (c, a') := readOf ctx' e' a
-      (pre ++ c, .deref e', n', ctx', a')
+      -- 6.3.2.1p4: *f designates the function again, so its address is f's
+      match exprCType ctx' e' with
+      | some (.ptr (.fn _ _) _) => (pre ++ c, e', n', ctx', a')
+      | _ => (pre ++ c, .deref e', n', ctx', a')
   -- C11 6.5.2.3p3, p4: e.f is the member at f's offset in the struct or
   -- union e designates, e->f in the one e points to: *(the member's
   -- address); e's own address is the pointer under its *, or &e for an
@@ -1132,7 +1142,7 @@ private def elabFuncs (funcTable : List (String × CFunc)) (structs : List CStru
   | [],      n => ([], n)
   | f :: fs, n =>
       -- every array, struct and union is an object too (D3), parameters
-      -- included, and so is every static
+      -- included, and so is every static and every function's own object
       let objs := statics.map (·.1) ++ f.body.flatMap addrTaken ++
         (f.params.map (fun p => (p.name, p.ty)) ++ f.body.flatMap declaredTypes).filterMap
         (fun (x, ty) => match ty with | .array _ _ | .struct _ _ _ _ => some x | _ => none)
@@ -1309,7 +1319,9 @@ private def elabStatic (ctx : TyCtx) (s : CStatic) : CStatic :=
 def elabProg (prog : CProgram) : CProgram :=
   let prog' := resolveEnumsProg prog
   let funcTable := prog'.functions.map (fun f => (f.name, f))
-  let statics := prog'.statics.map (fun s => (s.name, s.ty))
+  -- each function's own object too, whose address its designator is
+  let statics := prog'.statics.map (fun s => (s.name, s.ty)) ++
+    prog'.functions.map (fun f => (fnObj f.name, fnType f))
   let ctx : TyCtx := { vars := statics, funcs := funcTable, objs := statics.map (·.1),
                        structs := prog'.structs, lits := prog'.lits, libs := prog'.libs }
   let (fns', _) := elabFuncs funcTable prog'.structs statics prog'.lits prog'.libs prog'.functions

@@ -526,7 +526,9 @@ decreasing_by
 def checkConversions (funs : Std.HashMap String CFunc)
     (enumConsts : List String) (enumTypes : List CEnumDef) (prog : CProgram) :
     Except (Located ValidationError) Unit :=
-  let statics := prog.statics.map (fun s => (s.name, s.ty))
+  -- each function's own object, whose address a designator is
+  let statics := prog.statics.map (fun s => (s.name, s.ty)) ++
+    funs.toList.map (fun (n, f) => (fnObj n, fnType f))
   let sctx : TyCtx := { vars := statics, funcs := funs.toList, libs := prog.libs }
   prog.statics.forM (fun s => match s.init with
     | some (.agg _ items) => items.forM fun (_, _, lty, e) =>
@@ -547,7 +549,11 @@ private def validateFunc (funs : Std.HashMap String CFunc) (libs : List String)
   let paramNames  := f.params.map (·.name)
   let bodyDecls   := f.body.flatMap declaredNames
   let staticNames := statics.map (·.name)
-  let allNames    := paramNames ++ bodyDecls ++ staticNames
+  -- a designator, and its function's object in the elaborated program; a
+  -- local named like a function hides it, one named like its object not
+  let fnNames     := funs.toList.map (·.1)
+  let objNames    := fnNames.map fnObj
+  let allNames    := paramNames ++ bodyDecls ++ staticNames ++ objNames
   let isConst (ty : CType) := match ty with | .scalar _ true | .enum _ true | .ptr _ true => true | _ => false
   let constParams := f.params.filter (fun p => isConst p.ty) |>.map (·.name)
   let constBody   := f.body.flatMap constDeclNames
@@ -564,7 +570,7 @@ private def validateFunc (funs : Std.HashMap String CFunc) (libs : List String)
     checkNotSignedBool f.name f.loc f.ret *>
     f.body.forM (checkBreaks f.name false .none) *>
     f.body.foldlM (fun sc s => checkStmt funs libs sc constVars f.name .none enumConsts enumTypes s)
-      (paramNames ++ staticNames) *>
+      (paramNames ++ staticNames ++ fnNames ++ objNames) *>
     .ok ()
 
 -- an expression of array type, decaying to its first element's address
@@ -573,10 +579,17 @@ private def isArr (ctx : TyCtx) (enums : List CEnumDef) (e : CExpr) : Bool :=
   | .ok (.array _ _) => true
   | _ => false
 
+-- a function designator, decaying to the function's address (C11 6.3.2.1p4)
+private def isFn (ctx : TyCtx) (enums : List CEnumDef) (e : CExpr) : Bool :=
+  match typeOf ctx [] enums e with
+  | .ok (.fn _ _) => true
+  | _ => false
+
 mutual
--- C11 6.6p9: an address constant: the address of a static object (one of
--- sn) or of a part of one, by & or an array's decay, plus or minus an
--- integer constant expression, through pointer casts
+-- C11 6.6p9: an address constant: the address of a static object or of a
+-- function (one of sn) or of a part of one, by &, an array's decay or a
+-- function designator's, plus or minus an integer constant expression,
+-- through pointer casts
 private def addrConst (ctx : TyCtx) (sn : List String) (enums : List CEnumDef) : CExpr → Bool
   | .addrOf lv     => staticLv ctx sn enums lv
   | .field p _ _ _ => addrConst ctx sn enums p
@@ -584,11 +597,11 @@ private def addrConst (ctx : TyCtx) (sn : List String) (enums : List CEnumDef) :
   | .binop op p k  =>
       (op == "+" || op == "-") && addrConst ctx sn enums p && (constValue enums k).isSome ||
       op == "+" && (constValue enums p).isSome && addrConst ctx sn enums k
-  | e => staticLv ctx sn enums e && isArr ctx enums e
+  | e => staticLv ctx sn enums e && (isArr ctx enums e || isFn ctx enums e)
 termination_by e => (sizeOf e, 1)
 
--- an lvalue designating a static object or a part of one, found without
--- reading any object
+-- an lvalue designating a static object or a part of one, or a function
+-- designator (*f is one again), found without reading any object
 private def staticLv (ctx : TyCtx) (sn : List String) (enums : List CEnumDef) : CExpr → Bool
   | .var n            => sn.contains n
   | .index b i        => staticLv ctx sn enums b && isArr ctx enums b && (constValue enums i).isSome
@@ -648,15 +661,20 @@ def validate (prog : CProgram) : Except (Located ValidationError) ValidatedProgr
   -- statics: a name each, apart from the functions', one type, and a
   -- constant initializer
   let names := prog.statics.map (·.name)
-  let ctx : TyCtx := { vars := prog.statics.map (fun s => (s.name, s.ty)), funcs := [], lits := prog.lits,
-                       structs := prog.structs, libs := prog.libs }
+  -- a function's address is a constant too (6.6p9): by its designator, and
+  -- in the elaborated program by its object's
+  let fns := prog.functions.map (fun f => (fnObj f.name, fnType f))
+  let ctx : TyCtx := { vars := prog.statics.map (fun s => (s.name, s.ty)) ++ fns,
+                       funcs := funs.toList, lits := prog.lits, structs := prog.structs,
+                       libs := prog.libs }
+  let sn := names ++ prog.functions.map (·.name) ++ fns.map (·.1)
   prog.statics.forM (fun s =>
     if funs.contains s.name || (names.filter (· == s.name)).length > 1
     then .error ⟨s.loc, .DuplicateStatic s.name⟩
     else if !s.redecls.all (compatible enumTypes s.ty)
     then .error ⟨s.loc, .ConflictingTypes s.name⟩
     else checkCType enumTypes s.name s.loc s.ty *>
-      if constInit ctx names enumTypes s then .ok ()
+      if constInit ctx sn enumTypes s then .ok ()
       else .error ⟨s.loc, .NotConstantInit s.name⟩)
   let _ ← prog.functions.mapM (validateFunc funs prog.libs enumConsts enumTypes prog.statics)
   return { prog, funs }
@@ -676,10 +694,24 @@ private def placeArray (m : Mem) (it : IntType) (vs : Array Value) : Option (Mem
 
 -- objects with static storage (C11 6.2.4p3), set up before the run: a
 -- block each, all its bytes zero (6.7.9p10), then each initializer's value;
--- a const one read-only after
-def initStatics (ss : List CStatic) :
+-- a const one read-only after. then a block for each function whose
+-- address the program takes, under its fnObj name, the address its
+-- designator is (6.3.2.1p4): one byte, as nothing C defines reads a
+-- function's bytes and a size keeps two functions' addresses apart; after
+-- the statics', so none of theirs moves, and none for a function no
+-- expression names, so a program without a designator starts as before;
+-- in the one map before any initializer runs, so one may take its address
+def initStatics (ss : List CStatic) (fs : List CFunc) :
     Except InitError (Mem × Std.HashMap String (CType × BlockId)) := do
-  let some (m, os, ids) := allocObjs Mem.empty ∅ (ss.map (fun s => (s.name, s.ty)))
+  let objs : Std.HashSet String := .ofList (fs.map (fnObj ·.name))
+  let see (e : CExpr) : StateM (List String) CExpr := do
+    if let .var n := e then if objs.contains n then modify (n :: ·)
+    pure e
+  let named := ((fs.forM fun f => f.body.forM fun s => discard (mapS see s)) *>
+    ss.forM fun s => s.init.forM fun e => discard (mapE see e)).run [] |>.2
+  let fs := fs.filter (fun f => named.contains (fnObj f.name))
+  let some (m, os, ids) := allocObjs Mem.empty ∅
+      (ss.map (fun s => (s.name, s.ty)) ++ fs.map (fun f => (fnObj f.name, fnType f)))
     | throw .OutOfMemory
   let env : Env := { scalars := ∅, objs := os }
   let m ← (ss.zip ids).foldlM (fun m (s, b) => do
@@ -695,7 +727,7 @@ def initStatics (ss : List CStatic) :
 -- a static's initializer that traps would in every run, before it starts:
 -- rejected (out of memory is a run's outcome, not a program's error)
 def checkStatics (prog : CProgram) : Except (Located ValidationError) Unit :=
-  match initStatics prog.statics with
+  match initStatics prog.statics prog.functions with
   | .error (.StaticTrap s t) => .error ⟨s.loc, .StaticInitTrap s.name t⟩
   | _ => .ok ()
 
@@ -710,7 +742,7 @@ def initConfig (vp : ValidatedProgram) (fn : String) (args : List Arg) (detect :
     | .some f => .ok f
   if args.length ≠ f.params.length then
     .error (.ArgCountMismatch f.params.length args.length)
-  let (mem0, statics) ← initStatics vp.prog.statics
+  let (mem0, statics) ← initStatics vp.prog.statics vp.prog.functions
   -- each tag's members and their offsets, for the subobject types an
   -- effective type covers (6.5p6)
   let mem0 := { mem0 with layouts := vp.prog.structs.foldl (fun ls d =>

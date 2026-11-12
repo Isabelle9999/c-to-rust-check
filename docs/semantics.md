@@ -1771,7 +1771,58 @@ names is the pointer.
   the declarator and parenthesizes a pointer to one as it does a pointer
   to an array, so `int (*fp)(int, int)`, `int (*const tab[4])(int)`, the
   cast `(int (*)(int))` and a function returning a function pointer,
-  `int (*g(int))(int)`, all print as C reads them.
+  `int (*g(int))(int)`, all print as C reads them.  An empty parameter
+  list prints as `(void)`, a prototype (6.7.6.3p10), since the front end
+  reads `()` and `(void)` alike.
+
+A function designator's value is a pointer to the function (6.3.2.1p4):
+
+- **The function's object.**  A function whose address the program takes
+  has a block of its own, named `fnObj f`, `__fn_f`, as a string literal's
+  object is named `__litK`, at its type `fnType f` (its result and its
+  parameters' unqualified types, as the front end reads a pointer's
+  function type).  `initStatics` allocates the blocks after the statics',
+  so no static's address moves, and puts them in the one map
+  `Config.statics` holds, which seeds every callee's `Env.objs`, before
+  any static's initializer runs, so one may take a function's address.  A
+  block is one byte at its type's alignment: nothing C defines reads a
+  function's bytes, and a size keeps every two functions' addresses
+  apart.  A function no expression names gets none, so a program without
+  a designator starts in the memory it started in before.
+- **Typing.**  `typeOf` types a name no variable has as the function's
+  `fnType` when a function has it, so a local or a parameter of the same
+  name still hides the function; `decay` makes it the pointer.  `validate`
+  takes every function's name, and its object's, as in scope in every
+  function, and a declaration named like a function's object
+  (`__fn_g` beside `g`) is `Redeclaration`.  Assigning to a designator,
+  `sizeof g`, `g + 1` and `&g + 1` are rejected as for any function type
+  (`NotScalar`, `IncompleteType`), and a designator meets the
+  assignability rules as a pointer: to an `int` or to a pointer to an
+  incompatible function type it is `NotAssignable`.
+- **Elaboration.**  `f` and `&f` both become `&__fn_f`, `.addrOf (.var
+  "__fn_f")`, which `evalExpr` already gives as the block's address with
+  the block as provenance; `*e` whose operand is a pointer to a function
+  is the operand itself (6.3.2.1p4: `*f` designates the function again),
+  so `*f`, `**f` and `&*f` are `&__fn_f` too and `*fp` is `fp`.  `==` and
+  `!=` compare the addresses (6.5.9p6).
+- **Address constants.**  A function designator, `&f`, `*f`, and a cast
+  of one, initialize a static (6.6p9): `addrConst` takes the functions'
+  names and their objects' as static names, so a file-scope table
+  `static int (*const tab[3])(int) = {g, &h, *g};` is a list of `&__fn_g`,
+  `&__fn_h`, `&__fn_g`.
+- **Exposure.**  A function's block is a block like any other to TS 6010's
+  rules here: a byte-by-byte copy of a stored function pointer keeps its
+  fragments and so its provenance, and a read of those bytes at an integer
+  type exposes the block, so a pointer later rebuilt from bytes no
+  pointer store wrote takes it by synthesis.  Without that read the
+  rebuilt pointer has no provenance.  No conversion between a function
+  pointer and an integer exists here (`BadCast`), and `==` compares
+  addresses alone, so nothing a program does yet depends on the
+  difference.
+- **Rendered C.**  `renderExpr` prints `__fn_f` as `f`, and `render`
+  defines the statics after the functions, each still declared `extern`
+  before them (the front end takes no function declaration but 7.22.3's
+  four), so both renders of a program that names a function compile.
 
 Tests: `tests/types/fn_pointers.c`, a typedef'd function-pointer type, a
 function-pointer parameter, a pointer to one, a const function pointer, an
@@ -1784,7 +1835,13 @@ compared and run, its elaborated render compiled, the two conversions
 and a document whose function type is `const`; `oracleCases`, 18 accepted
 and rejected programs against gcc and clang;
 `tests/test_frontend.py::test_fn_pointer_types` and
-`::test_fn_pointer_rejects`.
+`::test_fn_pointer_rejects`.  For designators, `tests/locations/fnptrs.c`
+(`runFnPtrs`): `g`, `&g`, `*g` and `**g` compared, two functions'
+pointers, null pointers, a const pointer, a local table, a member, a byte
+copy, the static table, a round trip through `void (*)(void)` and `?:`,
+each against gcc and clang at -O0 and -O2 and unchanged in detection mode,
+both renders compiled and the designators' elaborated shape checked; and
+15 more `oracleCases`, 9 accepted and 6 rejected.
 
 ---
 

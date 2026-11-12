@@ -523,6 +523,14 @@ def calleeSig (ctx : TyCtx) (name : String) : Option (CType × List Param) :=
   | .some (_, cf) => .some (cf.ret, cf.params)
   | .none         => if ctx.libs.contains name then (heapFn? name).map heapSig else .none
 
+-- a function's own type (C11 6.2.5p20), each parameter unqualified
+-- (6.7.6.3p15), as the front end reads a pointer's function type
+def fnType (f : CFunc) : CType := .fn f.ret (f.params.map (stripTopConst ·.ty))
+
+-- the object a function's address is taken of, named as a string
+-- literal's __litK is
+def fnObj (name : String) : String := "__fn_" ++ name
+
 -- Static type of an expression; does NOT require core-normal form.
 -- enumConsts: enumerator member names (for .enumConst lookup).
 -- enumTypes: enum definitions (for resolving .enum CType to an IntType).
@@ -538,7 +546,10 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
   | .var n =>
     match ctx.vars.find? (fun p => p.1 == n) with
     | .some (_, ty) => .ok ty
-    | .none         => .error (.UnboundVar n)
+    -- C11 6.3.2.1p4: a function designator, at the function's type
+    | .none         => match ctx.funcs.find? (fun p => p.1 == n) with
+      | .some (_, f) => .ok (fnType f)
+      | .none        => .error (.UnboundVar n)
   | .enumConst n =>
     if enumConsts.contains n then .ok (.scalar ⟨true, .int_⟩ false)
     else .error (.UnboundVar n)

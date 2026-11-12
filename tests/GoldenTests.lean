@@ -3674,6 +3674,88 @@ private def runHeap : IO Unit := do
   if !o.leaks.isEmpty then throw (IO.userError s!"heap: f(0): expected no leaks, got {o.leaks.length}")
   IO.println "heap fixture: each allocation C defines gives the value gcc and clang give in both modes; each one it leaves undefined traps in detection mode on its line; a run's leaked blocks are reported there, with their allocation's location"
 
+-- a function designator as a pointer value (C11 6.3.2.1p4): every case of
+-- the fixture C defines, none showing an address, gives what gcc and clang
+-- give at -O0 and -O2, and the same in detection mode; f, &f and *f
+-- elaborate to the one address of the function's object
+private def runFnPtrs : IO Unit := do
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/fnptrs.c"] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"fnptrs: {repr e}"))
+  let run (k : Int) (d : Bool) := runProgram vp "f" [.scalar (vi32 k)] 10000 d
+  let vals : List Int := [15, 1, 111, 11, 111, 311, 11, 111, 11, 11]
+  let mut lean : List Int := []
+  for (k, v) in (List.range vals.length).zip vals do
+    match run k false with
+    | .ok (.done (some (.int _ v'))) =>
+      if v' != v then throw (IO.userError s!"fnptrs: f({k}): expected {v}, got {v'}")
+      lean := lean ++ [v']
+    | r => throw (IO.userError s!"fnptrs: f({k}): expected {v}, got {repr r}")
+    if (run k true).toOption != (run k false).toOption then
+      throw (IO.userError s!"fnptrs: f({k}): detection mode gives {repr (run k true)}")
+  -- against gcc and clang, as runAliasing compares
+  let src ← IO.FS.readFile "tests/locations/fnptrs.c"
+  let cSrc := "#include <stdio.h>\n" ++ src ++
+    "int main(void) {\n" ++
+    s!"    for (int k = 0; k < {vals.length}; k++) printf(\"%d\\n\", f(k));\n" ++
+    "    return 0;\n" ++
+    "}\n"
+  let tmpDir := "/tmp/lean_fnptrs"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
+  IO.FS.writeFile s!"{tmpDir}/t.c" cSrc
+  for (compilerPath, compilerName) in [("/usr/bin/gcc", "gcc"), ("/usr/bin/clang", "clang")] do
+    if !(← System.FilePath.pathExists compilerPath) then
+      throw (IO.userError s!"fnptrs: compiler not found: {compilerPath}")
+    for opt in ["-O0", "-O2"] do
+      let binFile := s!"{tmpDir}/t_{compilerName}{opt}"
+      let cc ← IO.Process.output { cmd := compilerPath, args :=
+        #["-std=c11", "-Wall", "-Wextra", "-Werror", opt, "-o", binFile, s!"{tmpDir}/t.c"] }
+      if cc.exitCode != 0 then
+        throw (IO.userError s!"fnptrs: {compilerName} {opt} compile failed:\n{cc.stderr}")
+      let r ← IO.Process.output { cmd := binFile, args := #[] }
+      if r.exitCode != 0 then throw (IO.userError s!"fnptrs: {compilerName} {opt} run failed")
+      let cOut := r.stdout.splitOn "\n" |>.filter (!·.isEmpty)
+      if cOut.length != vals.length then
+        throw (IO.userError
+          s!"fnptrs: {compilerName} {opt}: got {cOut.length} lines, expected {vals.length}")
+      for (k, (got, lv)) in (List.range vals.length).zip (cOut.zip lean) do
+        let .some nv := parseDecIntLocal got
+          | throw (IO.userError s!"fnptrs: {compilerName} {opt}: f({k}): unreadable {got}")
+        if nv != lv then
+          throw (IO.userError s!"fnptrs: f({k}): lean={lv} {compilerName} {opt}={nv}")
+  -- the elaborated program renders as C gcc compiles
+  IO.FS.writeFile "/tmp/lean_fnptrs_render.c" (render vp.prog)
+  -- translation_validate.sh's flags for an elaborated render
+  let rc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra", "-Werror",
+    "-Wno-unused-variable", "-c", "/tmp/lean_fnptrs_render.c", "-o", "/tmp/lean_fnptrs_render.o"] }
+  if rc.exitCode != 0 then
+    throw (IO.userError s!"fnptrs: rendered program does not compile: {rc.stderr}")
+  -- the fixture's static table holds its functions' addresses
+  let addr (n : String) : CExpr := .addrOf (.var ("__fn_" ++ n))
+  match vp.prog.statics.find? (·.name == "tab") with
+  | some { init := some (.agg _ items), .. } =>
+    if items.map (·.2.2.2) != [addr "g", addr "h", addr "g"] then
+      throw (IO.userError s!"fnptrs: tab's items: {repr items}")
+  | s => throw (IO.userError s!"fnptrs: tab: {repr s}")
+  -- g, &g, *g and **g elaborate to one expression
+  let path := "/tmp/lean_fnptrs_shape.c"
+  IO.FS.writeFile path ("int g(int x) { return x; }\n" ++
+    "int f(int k) { int (*a)(int) = g; int (*b)(int) = &g; int (*c)(int) = *g; " ++
+    "int (*d)(int) = **g; return (a == b) + (c == d) + k; }\n")
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"fnptrs: {repr e}"))
+  let body := ((vp.prog.functions.find? (·.name == "f")).map (·.body.map stripLocs)).getD []
+  let inits := body.filterMap fun s => match s with
+    | .decl n _ (some e) => some (n, e)
+    | _                  => none
+  if inits != ["a", "b", "c", "d"].map (·, addr "g") then
+    throw (IO.userError s!"fnptrs: the designators elaborate to {repr inits}")
+  match runProgram vp "f" [.scalar (vi32 1)] 10000 false with
+  | .ok (.done (some (.int _ 3))) => pure ()
+  | r => throw (IO.userError s!"fnptrs: the designators' program: expected 3, got {repr r}")
+  IO.println "function pointers: a designator, &f and *f are one pointer value; tables, members, byte copies and casts of one give the value gcc and clang give in both modes"
+
 -- the refinement proof runs CPrograms.PairOrder: it must be the pipeline's
 -- own output for the corpus program, and start what initConfig starts
 private def runPairOrderLink : IO Unit := do
@@ -4978,7 +5060,26 @@ private def oracleCases : List (Bool × String) := [
   (false, "int f(void){ int (*p)(int) = 0; int (*q)(int) = 0; return p < q; }"),
   (false, "int f(void){ int (*p)(int) = 0; int (*q)(int) = 0; return (int)(p - q); }"),
   (false, "int f(void){ int (*fp)(int) = 0; return (int)sizeof *fp; }"),
-  (false, "int g(int); int f(void){ int h = g; return h; }")]
+  (false, "int g(int); int f(void){ int h = g; return h; }"),
+  -- a function designator is a pointer to the function (6.3.2.1p4), by &
+  -- and by * too (6.5.3.2p3, p4), and an address constant (6.6p9)
+  (true,  "int g(int x){ return x; } int f(void){ int (*fp)(int) = g; return fp == 0; }"),
+  (true,  "int g(int x){ return x; } int f(void){ int (*fp)(int) = &g; return fp == 0; }"),
+  (true,  "int g(int x){ return x; } int f(void){ int (*fp)(int) = *g; return fp == 0; }"),
+  (true,  "int g(int x){ return x; } int f(void){ int (*fp)(int) = **g; return fp == 0; }"),
+  (true,  "int g(int x){ return x; } int f(void){ int (*fp)(int) = 0; return fp == g; }"),
+  (true,  "int g(int x){ return x; } int h(int x){ return -x; }\n" ++
+          "int f(void){ int (*t[2])(int) = {g, &h}; return t[0] == g; }"),
+  (true,  "int g(int x){ return x; } static int (*p)(int) = g; int f(void){ return p == &g; }"),
+  (true,  "int g(int x){ return x; } int h(int (*p)(int)){ return p == g; } int f(void){ return h(g); }"),
+  (true,  "int g(int x){ return x; } int h(int x){ return -x; }\n" ++
+          "int f(int k){ int (*p)(int) = k ? g : h; return p == h; }"),
+  (false, "int g(int x){ return x; } int f(void){ g = 0; return 0; }"),
+  (false, "int g(int x){ return x; } int f(void){ return (int)sizeof g; }"),
+  (false, "int g(int x){ return x; } int f(void){ int (*p)(int) = g + 1; return p == 0; }"),
+  (false, "int g(int x){ return x; } int f(void){ int (*p)(int) = &g + 1; return p == 0; }"),
+  (false, "int g(int x){ return x; } int f(void){ int n = g; return n; }"),
+  (false, "int g(int x){ return x; } int f(void){ long (*p)(long) = g; return p == 0; }")]
 
 -- our own verdict: frontend-reject or any pipeline error means reject
 private def pipelineAccepts (src : String) (path : String) : IO Bool := do
@@ -5801,6 +5902,7 @@ def main : IO Unit := do
   runHeapDecls
   runHeapOps
   runHeap
+  runFnPtrs
   runFnTypes
   runStrings
   runCompounds
