@@ -289,5 +289,11 @@ int f(int k) {
         p->b = k;
         return s.b;
     }
+    /* undefined: one field stored twice, unordered */
+    if (k == 33) {
+        struct adj s = {1, 2, 3};
+        struct adj *p = &s, *q = &s;
+        return (p->a = 1) + (q->a = 2);
+    }
     return 0;
 }

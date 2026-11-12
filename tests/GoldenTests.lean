@@ -2219,8 +2219,9 @@ private def runCommaVoid : IO Unit := do
 -- part of the expression reads or writes; none for reads only, different
 -- objects, a call that did not run (7; 9's second time round, though it
 -- wrote a[1] the first), or an array a call only takes the address of
--- (10). In the corpus, only stored_values's three assignments next to
--- put, on every input
+-- (10); bf(0) notes seta, which stores the field read beside it, bf(1)
+-- none, as seta stores another field of the byte. In the corpus, only
+-- stored_values's three assignments next to put, on every input
 private def runCallOrder : IO Unit := do
   let notes (vp : ValidatedProgram) (fn : String) (args : List Arg) : IO (List (Nat × List String)) := do
     let c ← ofExcept (initConfig vp fn args false |>.mapError (fun e => s!"call order: {repr e}"))
@@ -2235,6 +2236,10 @@ private def runCallOrder : IO Unit := do
       (11, []), (12, [(45, ["setv"])])] do
     let got ← notes vp "f" [.scalar (vi32 k)]
     if got != want then throw (IO.userError s!"call order: f({k}): expected {want}, got {got}")
+  -- a bit-field a call stores, read beside it; another field of its byte is no note
+  for (k, want) in [(0, [(56, ["seta"])]), (1, [])] do
+    let got ← notes vp "bf" [.scalar (vi32 k)]
+    if got != want then throw (IO.userError s!"call order: bf({k}): expected {want}, got {got}")
   let mut seen : List (String × Nat × List String) := []
   for name in ← corpusNames do
     let vp ← ofExcept (fullPipeline (← parseGolden name) |>.mapError (fun e => s!"call order {name}: {repr e}"))
@@ -3803,7 +3808,8 @@ private def runFnPtrs : IO Unit := do
 -- (6.3.1.1p2, 6.5.16.1p2), gives what gcc and clang give at -O0 and -O2,
 -- the same in detection mode; a field wider than int (case 30) is clang's
 -- alone, as gcc computes it at its own width; the undefined cases trap on
--- their lines in both modes; a store elaborates to a .bitfield target and a
+-- their lines in both modes, one field stored twice unordered (case 33,
+-- 6.5p2) too; a store elaborates to a .bitfield target and a
 -- cast to the declared type; the elaborated render compiles; a width C
 -- forbids, a struct with no named member, and & or sizeof of a bit-field
 -- are rejected, each for its reason
@@ -3824,7 +3830,7 @@ private def runBitfields : IO Unit := do
     if (run k true).toOption != (run k false).toOption then
       throw (IO.userError s!"bitfields: f({k}): detection mode gives {repr (run k true)}")
   -- an undefined case traps on its own line, in both modes
-  for (k, t, line) in [(31, Trap.indetUse, 282), (32, .constWrite, 289)] do
+  for (k, t, line) in [(31, Trap.indetUse, 282), (32, .constWrite, 289), (33, .unsequenced, 296)] do
     for d in [false, true] do
       match run k d with
       | .ok (.trapped t' (some l)) =>
