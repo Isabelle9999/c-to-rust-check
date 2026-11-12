@@ -16,7 +16,8 @@ output. This project supplies the missing reference.
   subtracted across objects, reads of uninitialized variables, uses of
   uninitialized memory, dereferences of null pointers, uses of dangling
   pointers, stores to const objects, a second free of an allocated block,
-  a free of something no allocation returned, and an object written and
+  a free of something no allocation returned, a call through a pointer
+  that is not a function of that type, and an object written and
   accessed in one expression with no order between the two (`i = i++`),
   with a source location. The detection mode below also reports, as a note
   and not a trap, each block a run leaves allocated, with the call that

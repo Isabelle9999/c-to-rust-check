@@ -264,6 +264,13 @@ A call pushes a frame recording the caller's continuation and local state
 onto the call stack; return pops it, propagates results, and resumes the
 caller.
 
+A call through a pointer to a function (6.5.2.2p1) takes one step more
+before that: a resolve step evaluates the callee, finds the function its
+pointer points to (`fnOf`), or traps, and leaves the same statement as a
+call by that name, which the rules above then enter.  Its frame's
+`callee` is the resolved name, so nothing after the resolve step tells
+the two calls apart (§5.16).
+
 ---
 
 ## 4. Runner outcomes
@@ -439,6 +446,9 @@ this semantics does.
 | Access to an object through an lvalue type 6.5p7 does not allow for its effective type (6.5p6) | Undefined behavior | Kept: the load or store reads or writes the bytes, as gcc and clang do at `-O0`. In detection mode (§5.4), `.trapped .aliasViolation` at the access (§5.14) |
 | `free` or `realloc` of a pointer that is not the base of a live block an allocation returned: a declared object's address, a string literal, an interior pointer, one with no provenance | Undefined behavior | `.trapped .invalidFree`, in both modes (§5.15) |
 | `free` or `realloc` of a block already freed | Undefined behavior | `.trapped .doubleFree`, in both modes (§5.15) |
+| Call through a pointer to a function type not compatible with the function's (6.3.2.3p8) | Undefined behavior | `.trapped .badFnCall`, in both modes (§5.16) |
+| Call through a pointer that is not a function's address: no provenance, an object's block, past a function's own | Undefined behavior, with no J.2 entry of its own | `.trapped .badFnCall`, J.2 26 as for the incompatible type, in both modes (§5.16) |
+| Call through a null function pointer (6.5.3.2p4) | Undefined behavior | `.trapped .nullDeref`, J.2 43, in both modes (§5.16) |
 | A value copied into allocated storage as an array of character type | The destination takes the source's effective type (6.5p6) | Each character store leaves the byte it writes with none, the type it had removed, so a later access to those bytes at any type is allowed until a non-character store types them again: a gap in detection mode, which reports no 6.5p7 violation there (§5.15) |
 | A never-written byte (a struct's padding, an uninitialized object's) read through a character type | Not undefined: padding takes unspecified values (6.2.6.1p6), and a read at a character type is defined whatever the representation (p5) | An indeterminate value, which traps `.indetUse` where it is used, as clang's memory sanitizer reports (§5.2, §5.12) |
 | Read of a never-written struct or union whose address is never taken, copied whole (6.3.2.1p2) | Undefined behavior | Copied, bytes and all; no trap: every struct and union is a memory object, and a struct value is never a trap representation (6.2.6.1p6); a member read from the copy is still an indeterminate value (§5.3) |
@@ -531,7 +541,9 @@ pointers.  A pointer as a condition (`if`,
 either or both arms of `?:` itself.  Casts from one object pointer type to
 another (6.3.2.3p7), that turn a null pointer constant into a pointer,
 that turn a pointer into `_Bool`, or that go either way between a pointer
-and any integer type (6.3.2.3p5, p6, §5.13).
+and any integer type (6.3.2.3p5, p6, §5.13).  A pointer to a function is
+no object pointer: what this section says of object pointers does not
+apply to it, and §5.16 gives its rules.
 
 **Static rules** (`CSemantics/Types.lean`'s `typeOf`):
 
@@ -779,7 +791,10 @@ A run is in one of two modes (ADR 0017), chosen when it starts
   the same in both modes, and on an input with none of these the two
   modes give the same result. The two free traps are among those: a free
   of a pointer no allocation returned is `.invalidFree` and a second free
-  of a block is `.doubleFree` in either mode (§5.15). What detection mode
+  of a block is `.doubleFree` in either mode (§5.15). So are the two call
+traps: a call through a pointer to no function, or to one of a type not
+compatible with the function's, is `.badFnCall`, and through a null one
+`.nullDeref`, in either mode (§5.16). What detection mode
   adds beyond traps is one report per block a run leaves allocated, with
   the location of the call that made it; a leak is not undefined behavior,
   so that is a note and not a trap, and it changes neither the outcome nor
@@ -933,7 +948,11 @@ reports those, and still gives its result (ADR 0021):
   pairs with any memory object, and with any other call. `evalExpr`
   skips call entries, so the semantics is unchanged. A call that is a
   whole assignment's right operand is checked against the target's own
-  accesses (`a[i] = f(&i)`).
+  accesses (`a[i] = f(&i)`).  A call through a pointer is listed the same
+  way, but its function is known only at run time, when the resolve step
+  (§3) finds it, so its entry names the callee's own spelling when the
+  callee is a variable (`fp`) and `(*)` otherwise (`tab[i](x)`),
+  `calleeName` (§5.16).
 - **Footprints.** `runObs` runs `step?` with an observer: for each active
   call, the bytes its statements read and write, its own calls'
   included, recorded under the result variable when it returns. At a
@@ -1819,31 +1838,13 @@ A function designator's value is a pointer to the function (6.3.2.1p4):
   pointer store wrote takes it by synthesis.  Without that read the
   rebuilt pointer has no provenance.  No conversion between a function
   pointer and an integer exists here (`BadCast`), and `==` compares
-  addresses alone, so nothing a program does yet depends on the
-  difference.
+  addresses alone, so only a call depends on the difference: through the
+  pointer with provenance it calls the function, through the one without
+  it traps `badFnCall` (below).
 - **Rendered C.**  `renderExpr` prints `__fn_f` as `f`, and `render`
   defines the statics after the functions, each still declared `extern`
   before them (the front end takes no function declaration but 7.22.3's
   four), so both renders of a program that names a function compile.
-
-Tests: `tests/types/fn_pointers.c`, a typedef'd function-pointer type, a
-function-pointer parameter, a pointer to one, a const function pointer, an
-array of them, a struct member, a cast between two spellings of one
-function type and a function returning a function pointer, round-tripped
-and rendered under gcc and clang (`runTypeFixtureTests`,
-`runRenderCheck`); `runFnTypes`, a null function pointer declared, cast,
-compared and run, its elaborated render compiled, the two conversions
-6.3.2.3p8 gives, the ones C or this semantics refuses each for its reason,
-and a document whose function type is `const`; `oracleCases`, 18 accepted
-and rejected programs against gcc and clang;
-`tests/test_frontend.py::test_fn_pointer_types` and
-`::test_fn_pointer_rejects`.  For designators, `tests/locations/fnptrs.c`
-(`runFnPtrs`): `g`, `&g`, `*g` and `**g` compared, two functions'
-pointers, null pointers, a const pointer, a local table, a member, a byte
-copy, the static table, a round trip through `void (*)(void)` and `?:`,
-each against gcc and clang at -O0 and -O2 and unchanged in detection mode,
-both renders compiled and the designators' elaborated shape checked; and
-15 more `oracleCases`, 9 accepted and 6 rejected.
 
 A call through a pointer calls the function it points to (6.5.2.2p1):
 
@@ -1894,20 +1895,50 @@ A call through a pointer calls the function it points to (6.5.2.2p1):
 - **Rendered C.**  `renderExpr` prints the parenthesized callee applied to
   its arguments, `(fp)(x)`, in an expression and as a statement.
 
-Tests: `tests/locations/fnptrs.c` (`runFnPtrs`), f(10) to f(19): a call
-through a pointer, through `*fp` and `**fp`, through table elements,
-through a struct member by `.` and `->`, through a `?:`, through a
-parameter (a callback), a callback that takes a callback, a pointer copied
-byte by byte, a void function through a pointer, and a call whose callee
-and arguments both have side effects, each against gcc and clang at -O0
-and -O2 and unchanged in detection mode; f(20) to f(22), a call through a
-pointer cast to an incompatible type (`badFnCall`), through a pointer a
-union's `long` member wrote (`badFnCall`) and through a null pointer
-(`nullDeref`), each on its line in both modes, the native build turning
-off only `-Wcast-function-type` (gcc) and `-Wcast-function-type-mismatch`
-(clang) for f(20)'s cast; the elaborated shape of one indirect call, its
-argument cast and its result through a temporary; and
-`tests/test_frontend.py::test_fn_calls`.
+Tests: `tests/locations/fnptrs.c` (`runFnPtrs`), f(0) to f(9) for
+designators: `g`, `&g`, `*g` and `**g` compared, two functions' pointers,
+null pointers, a const pointer, a local table, a member, a byte copy, the
+static table, a round trip through `void (*)(void)` and `?:`; f(10) to
+f(19) for calls: through a pointer, through `*fp` and `**fp`, through
+table elements, through a struct member by `.` and `->`, through a `?:`,
+through a parameter (a callback), a callback that takes a callback, a
+pointer copied byte by byte, a void function through a pointer, and a call
+whose callee and arguments both have side effects — each against gcc and
+clang at -O0 and -O2 and unchanged in detection mode, the elaborated
+render compiled by gcc; then f(20) to f(22), a call through a pointer cast to an
+incompatible type (`badFnCall`), through a pointer a union's `long` member
+wrote (`badFnCall`) and through a null pointer (`nullDeref`), each on its
+line in both modes, the native build turning off only
+`-Wcast-function-type` (gcc) and `-Wcast-function-type-mismatch` (clang)
+for f(20)'s cast; and the elaborated shape of the designators and of one
+indirect call, its argument cast and its result through a temporary.
+`runFnTypes`, a null function pointer declared, cast, compared and run,
+its elaborated render compiled, the two conversions 6.3.2.3p8 gives, the
+ones C or this semantics refuses each for its reason, and a document whose
+function type is `const`; `oracleCases`, 33 programs against gcc and
+clang, 19 accepted and 14 rejected — the types, the designators, and the
+conversions to and from `void *` both compilers refuse;
+`tests/test_frontend.py::test_fn_pointer_types`,
+`::test_fn_pointer_rejects` and `::test_fn_calls`; the type fixture
+`tests/types/fn_pointers.c`, a typedef'd function-pointer type, a
+function-pointer parameter, a pointer to one, a const function pointer, an
+array of them, a struct member, a cast between two spellings of one
+function type and a function returning a function pointer, round-tripped
+and rendered under gcc and clang (`runTypeFixtureTests`,
+`runRenderCheck`).  Corpus: `fn_dispatch`, an interpreter's dispatch
+table, a const file-scope array of pointers indexed by an opcode;
+`fn_sort`, an insertion sort taking its comparator through a parameter;
+and `fn_apply`, reduce and filter helpers whose step and predicate come
+through pointers, the predicate passed on through two frames — all
+well-typed, since no build in the oracle checks an indirect call's types
+(clang's function sanitizer is in none of the five), so the traps are the
+fixture's alone.  ADR `0031-function-pointers.md`.
+
+**Not supported**: a conversion between a function pointer and an object
+pointer or an integer (`NotAssignable`, `BadCast`), which gcc and clang
+accept as a cast to an integer and clang to `void *`; a variadic function
+type, which the front end rejects, and an unprototyped one: `()` is read
+as `(void)`, so a call through it with arguments is `ArityMismatch`.
 
 ---
 
