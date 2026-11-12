@@ -227,7 +227,9 @@ def setLiteral (m : Mem) (b : BlockId) : Mem :=
     { m with blocks := m.blocks.set b { m.blocks[b] with readOnly := true, literal := true } h }
   else m
 
--- one of a block's effective types (C11 6.5p6): the type ty at off; a
+-- one of a block's effective types (C11 6.5p6): the type ty at off, newest
+-- first, so that it is the effective type of every byte it covers and the
+-- older records keep the bytes it does not (effTypesAt, Eval.lean); a
 -- declared object records its declared type at 0 when it is allocated
 def setEffTy (m : Mem) (b : BlockId) (off : Nat) (ty : CType) : Mem :=
   { m with effTys := m.effTys.insert b ((off, ty) :: m.effTys.getD b []) }
@@ -591,6 +593,17 @@ theorem heapAlloc_wf (m : Mem) (size : Nat) (loc : Option Loc) (hwf : m.wf)
 
 /-- info: 'heapAlloc_wf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms heapAlloc_wf
+
+-- the running total is the only change free does not already make, and wf
+-- does not mention it
+theorem heapFree_wf (m : Mem) (b : BlockId) (hwf : m.wf) : (heapFree m b).wf := by
+  unfold heapFree
+  cases h : free m b with
+  | none    => exact hwf
+  | some m' => exact free_wf m b hwf m' h
+
+/-- info: 'heapFree_wf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms heapFree_wf
 
 theorem store_wf (m : Mem) (p : Ptr) (s : Scalar) (hwf : m.wf) (m' : Mem)
     (hstore : store m p s = .ok m') : m'.wf := by

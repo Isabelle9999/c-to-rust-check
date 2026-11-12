@@ -243,7 +243,7 @@
                 "kind": "intlit",
                 "radix": 10,
                 "suffix": "",
-                "value": 1
+                "value": 8
               },
               {
                 "kind": "sizeof",
@@ -258,7 +258,7 @@
             "col": 9,
             "line": 30
           },
-          "name": "tot",
+          "name": "hist",
           "type": {
             "ptr": "int"
           }
@@ -489,33 +489,43 @@
                 {
                   "kind": "assign",
                   "lhs": {
-                    "e": {
+                    "base": {
                       "kind": "var",
-                      "name": "tot"
+                      "name": "hist"
                     },
-                    "kind": "deref"
+                    "idx": {
+                      "kind": "binop",
+                      "l": {
+                        "e": {
+                          "arrow": true,
+                          "e": {
+                            "kind": "var",
+                            "name": "p"
+                          },
+                          "field": "key",
+                          "kind": "member"
+                        },
+                        "kind": "cast",
+                        "type": "uint"
+                      },
+                      "op": "%",
+                      "r": {
+                        "kind": "intlit",
+                        "radix": 10,
+                        "suffix": "",
+                        "value": 8
+                      }
+                    },
+                    "kind": "index"
                   },
                   "loc": {
-                    "col": 10,
+                    "col": 9,
                     "line": 39
                   },
                   "op": "+=",
                   "rhs": {
-                    "kind": "binop",
-                    "l": {
-                      "arrow": true,
-                      "e": {
-                        "kind": "var",
-                        "name": "p"
-                      },
-                      "field": "key",
-                      "kind": "member"
-                    },
-                    "op": "*",
-                    "r": {
-                      "kind": "var",
-                      "name": "pos"
-                    }
+                    "kind": "var",
+                    "name": "pos"
                   }
                 },
                 {
@@ -574,22 +584,107 @@
           }
         },
         {
-          "kind": "assign",
-          "lhs": {
-            "kind": "var",
-            "name": "s"
-          },
+          "body": [
+            {
+              "init": {
+                "kind": "intlit",
+                "radix": 10,
+                "suffix": "",
+                "value": 0
+              },
+              "kind": "decl",
+              "loc": {
+                "col": 14,
+                "line": 42
+              },
+              "name": "k",
+              "type": "int"
+            },
+            {
+              "body": [
+                {
+                  "kind": "assign",
+                  "lhs": {
+                    "kind": "var",
+                    "name": "s"
+                  },
+                  "loc": {
+                    "col": 33,
+                    "line": 42
+                  },
+                  "op": "+=",
+                  "rhs": {
+                    "kind": "binop",
+                    "l": {
+                      "base": {
+                        "kind": "var",
+                        "name": "hist"
+                      },
+                      "idx": {
+                        "kind": "var",
+                        "name": "k"
+                      },
+                      "kind": "index"
+                    },
+                    "op": "*",
+                    "r": {
+                      "kind": "binop",
+                      "l": {
+                        "kind": "var",
+                        "name": "k"
+                      },
+                      "op": "+",
+                      "r": {
+                        "kind": "intlit",
+                        "radix": 10,
+                        "suffix": "",
+                        "value": 1
+                      }
+                    }
+                  }
+                }
+              ],
+              "cond": {
+                "kind": "binop",
+                "l": {
+                  "kind": "var",
+                  "name": "k"
+                },
+                "op": "<",
+                "r": {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 8
+                }
+              },
+              "kind": "for",
+              "loc": {
+                "col": 5,
+                "line": 42
+              },
+              "step": {
+                "expr": {
+                  "kind": "incdec",
+                  "op": "++",
+                  "pos": "post",
+                  "target": {
+                    "kind": "var",
+                    "name": "k"
+                  }
+                },
+                "kind": "exprstmt",
+                "loc": {
+                  "col": 28,
+                  "line": 42
+                }
+              }
+            }
+          ],
+          "kind": "block",
           "loc": {
             "col": 5,
             "line": 42
-          },
-          "op": "+=",
-          "rhs": {
-            "e": {
-              "kind": "var",
-              "name": "tot"
-            },
-            "kind": "deref"
           }
         },
         {
@@ -713,7 +808,7 @@
             "args": [
               {
                 "kind": "var",
-                "name": "tot"
+                "name": "hist"
               }
             ],
             "kind": "call",

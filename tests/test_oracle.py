@@ -266,6 +266,18 @@ def test_unit_resource_stack_overflow() -> None:
     assert isinstance(data, str) and "stack-overflow" in data
 
 
+def test_unit_leak_summary() -> None:
+    # leak checker SUMMARY -> LEAK (not UB, and its byte count no check name)
+    err = (
+        "==1==ERROR: LeakSanitizer: detected memory leaks\n"
+        "SUMMARY: AddressSanitizer: 4 byte(s) leaked in 1 allocation(s).\n"
+    )
+    results = _mk(gcc_san=(1, "42", err, False))
+    kind, data = _classify_results(results, None)
+    assert kind == "LEAK"
+    assert data == "gcc_san"
+
+
 def test_unit_resource_signal() -> None:
     # signal without SUMMARY -> RESOURCE
     results = _mk(gcc=(-11, "", "", False))

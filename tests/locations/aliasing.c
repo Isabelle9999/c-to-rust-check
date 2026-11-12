@@ -1,14 +1,33 @@
 /* C11 6.5p6 and p7: an object's effective type, and the lvalue types an
-   access to it may use. Cases 0 to 14 are the accesses p7 allows; 15 to 20
+   access to it may use. Cases 0 to 16 are the accesses p7 allows; 17 to 30
    are accesses it does not, each cast landing on an address aligned for its
-   new pointee so the misaligned check does not fire first */
+   new pointee so the misaligned check does not fire first. Where gcc has
+   warned on a cast dereferenced where it is written, the punned pointer
+   goes through a local instead */
 struct pt {
     int x;
     int y;
 };
 
+/* pt's layout under another tag, and pt's bytes under another layout */
+struct pt2 {
+    int x;
+    int y;
+};
+
+struct mix {
+    int x;
+    short y;
+};
+
 struct wrap {
     int x;
+};
+
+/* no member of an int object's type (6.5p7's aggregate bullet) */
+struct hh {
+    short a;
+    short b;
 };
 
 struct inner {
@@ -32,6 +51,11 @@ union bits {
     unsigned u;
     short h[2];
     unsigned char b[4];
+};
+
+enum col {
+    red = 1,
+    blue = 2
 };
 
 int f(int k) {
@@ -68,17 +92,23 @@ int f(int k) {
     }
     /* an array element */
     if (k == 14) { int a[3]; a[0] = k; a[1] = k + 1; a[2] = k + 2; return a[1]; }
+    /* an enum object through int *, its compatible type (6.7.2.2p4) */
+    if (k == 15) { enum col c = blue; int *q = (int *)&c; return *q; }
+    /* a union lvalue over the int object at a struct's offset 0: the union
+       holds an int member, so p7's last bullet allows it, as it allows
+       f(12) */
+    if (k == 16) { struct outer o; o.in.x = k; union bits *ub = (union bits *)&o; union bits u = *ub; return u.i; }
     /* refused: an int object written through short * */
-    if (k == 15) { int v = k; short *q = (short *)&v; *q = 1; return *q + v; }
+    if (k == 17) { int v = k; short *q = (short *)&v; *q = 1; return *q + v; }
     /* refused: a long object read through int * at offset 0 */
-    if (k == 16) { long v = k; int *q = (int *)&v; return *q; }
+    if (k == 18) { long v = k; int *q = (int *)&v; return *q; }
     /* refused: an int * object read through void ** (6.7.6.1 gives int * and
        void * no compatibility) */
-    if (k == 17) { int v = k; int *p = &v; void **q = (void **)&p; return *q != 0; }
+    if (k == 19) { int v = k; int *p = &v; void **q = (void **)&p; return *q != 0; }
     /* refused: a character object read through _Bool * */
-    if (k == 18) { char c = 1; _Bool *q = (_Bool *)&c; return *q; }
+    if (k == 20) { char c = 1; _Bool *q = (_Bool *)&c; return *q; }
     /* refused: an int read at a 4-aligned offset inside a struct's padding */
-    if (k == 19) {
+    if (k == 21) {
         struct gap s;
         unsigned char *b = (unsigned char *)&s;
         for (int i = 0; i < 8; i++) b[i] = (unsigned char)(i == 4);
@@ -86,6 +116,26 @@ int f(int k) {
     }
     /* refused: a struct object written through a union pointer's short
        member, an indexed store and not a store through a deref */
-    if (k == 20) { struct outer o; o.in.x = k; ((union bits *)&o)->h[0] = 1; return o.in.x; }
+    if (k == 22) { struct outer o; o.in.x = k; union bits *ub = (union bits *)&o; ub->h[0] = 1; return o.in.x; }
+    /* refused: a whole struct read through another tag of the same layout */
+    if (k == 23) { struct pt s; s.x = k; s.y = k + 1; struct pt2 *q = (struct pt2 *)&s; struct pt2 t = *q; return t.x * 10 + t.y; }
+    /* refused: a whole struct written through another layout */
+    if (k == 24) { struct pt s; s.x = k; s.y = k; struct mix m = {1, 2}; struct mix *q = (struct mix *)&s; *q = m; return s.x + s.y; }
+    /* refused: a whole struct read through another layout */
+    if (k == 25) { struct pt s; s.x = k; s.y = k; struct mix *q = (struct mix *)&s; struct mix m = *q; return m.x + m.y; }
+    /* refused: a member read through a pointer to another tag, the member's
+       own type matching (6.5.2.3p3, p4) */
+    if (k == 26) { struct pt s; s.x = k; s.y = k + 1; struct pt2 *q = (struct pt2 *)&s; return q->y; }
+    /* refused: the same member written */
+    if (k == 27) { struct pt s; s.x = k; s.y = k + 1; struct pt2 *q = (struct pt2 *)&s; q->y = 14; return s.y; }
+    /* refused: an aggregate with no member of the object's type */
+    if (k == 28) { int v = k; struct hh *q = (struct hh *)&v; struct hh h = *q; return h.a + h.b; }
+    /* refused: a char * object read through const char ** (6.7.6.1p2 wants
+       identically qualified pointees) */
+    if (k == 29) { char c = (char)k; char *p = &c; const char **q = (const char **)&p; return **q; }
+    /* refused where the address is formed: the member designated is a member
+       of a struct pt2 object and there is none, so taking its address alone
+       is the violation, with nothing read or written (6.5.2.3p4) */
+    if (k == 30) { struct pt s; s.x = k; s.y = k + 1; struct pt2 *q = (struct pt2 *)&s; int *r = &q->y; return r != 0; }
     return 0;
 }

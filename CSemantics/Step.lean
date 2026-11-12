@@ -69,22 +69,43 @@ def storeEffTyOk (det : Bool) (mem : Mem) (ty : CType) (p : Ptr) : Except Trap U
   effTypeOk det mem ty p
 
 -- allocated storage takes its effective type from a store (C11 6.5p6): the
--- stored type at the block's own offset, unless it is a character type,
--- which 6.5p7 allows over any object anyway; the type already newest there
--- is not recorded twice, while one recorded under a newer type is recorded
--- again, since the newest is the byte's (effTypesAt)
+-- stored type at the block's own offset; the type already newest there is
+-- not recorded twice, while one recorded under a newer type is recorded
+-- again, since the newest is the byte's (effTypesAt). a character store
+-- gives the byte it writes no type, and takes away the one it had: its own
+-- type recorded there is blank, and a byte already untyped needs none
 def recordEffTy (mem : Mem) (ty : CType) (p : Ptr) : Mem :=
-  match ty with
-  | .scalar ⟨_, .char_⟩ _ | .scalar ⟨_, .plainChar_⟩ _ => mem
-  | _ =>
-    match p.prov with
-    | none   => mem
-    | some b =>
-        if !mem.heaps.contains b then mem
-        else
-          let off := p.addr - (mem.blocks[b]?.map (·.base)).getD 0
-          if (mem.effTys.getD b []).head? == some (off, ty) then mem
-          else setEffTy mem b off ty
+  match p.prov with
+  | none   => mem
+  | some b =>
+      if !mem.heaps.contains b then mem
+      else
+        let off := p.addr - (mem.blocks[b]?.map (·.base)).getD 0
+        if blank mem b ty then
+          if untypedAt mem b off then mem else setEffTy mem b off ty
+        else if (mem.effTys.getD b []).head? == some (off, ty) then mem
+        else setEffTy mem b off ty
+
+-- the outermost union an address lies in, through members and array
+-- elements, as addrBase (Elab) walks: a store through a union member types
+-- the union (6.5.2.3p3), so another member's read is one 6.5p7 allows. a
+-- union is a tag whose members all sit at 0 (layoutOf), as a one-member
+-- struct does too, which types the same bytes
+def unionAt (mem : Mem) (env : Env) : CExpr → Option (CType × Ptr)
+  | .addrOf (.index b _) => lvUnion b
+  | .field p _ _ _ =>
+      match unionAt mem env p with
+      | some r => some r
+      | none   => match evalExpr mem env p with
+        | .ok (.ptr (.struct tag sz al c) q) =>
+            if (mem.layouts.getD tag []).all (·.2 == 0) then some (.struct tag sz al c, q) else none
+        | _ => none
+  | _ => none
+where
+  lvUnion : CExpr → Option (CType × Ptr)
+    | .index b _ => lvUnion b
+    | .deref p   => unionAt mem env p
+    | _          => none
 
 -- *pe = e: the pointer, then the value (C11 6.5.16p3 leaves the order open);
 -- in detection mode the pointee type must be one 6.5p7 allows for the object
@@ -95,7 +116,8 @@ def storeAt (mem : Mem) (env : Env) (pe e : CExpr) : Except Trap Mem := do
   match pv with
   | .ptr ty p => do
       storeEffTyOk env.detect mem ty p
-      return recordEffTy (← storeVal mem p v) ty p
+      let (rt, rp) := (unionAt mem env pe).getD (ty, p)
+      return recordEffTy (← storeVal mem p v) rt rp
   -- D5: the address of a store
   | .indet _ => throw .indetUse
   | _        => throw (.notCore "deref")
@@ -107,7 +129,8 @@ def storeIndex (mem : Mem) (env : Env) (b i e : CExpr) : Except Trap Mem := do
   let q ← elemPtr n p ty len (← evalExpr mem env i) false
   let v ← evalExpr mem env e
   storeEffTyOk env.detect mem ty q
-  return recordEffTy (← storeVal mem q v) ty q
+  let (rt, rq) := (unionAt mem env (.addrOf (.index b i))).getD (ty, q)
+  return recordEffTy (← storeVal mem q v) rt rq
 
 -- an obj statement: store the initializer in the object's block, then a
 -- const object turns read-only (D1); without one, the block is still as
@@ -164,10 +187,14 @@ def heapPtr (m : Mem) (b? : Option BlockId) : Value :=
   | some b => .ptr (.void false) (objPtr m b)
 
 -- the live allocated block a pointer passed to free or realloc names
--- (7.22.3.3): a pointer no allocation returned, an interior one, or one with
--- no provenance is invalidFree; a block already deallocated is doubleFree
+-- (7.22.3.3, 7.22.3.5): a pointer no allocation returned, an interior one, or one with
+-- no provenance is invalidFree; a block already deallocated is doubleFree,
+-- also through an address with no provenance, since a freed block is not
+-- exposed and so an address rebuilt from an integer finds none (synth)
 def heapBlock (m : Mem) (p : Ptr) : Except Trap BlockId := do
-  let some b := p.prov | throw .invalidFree
+  let some b := p.prov
+    | if m.heaps.keys.any (fun b => (objPtr m b).addr == p.addr && m.blocks[b]?.any (!·.live))
+      then throw .doubleFree else throw .invalidFree
   if !m.heaps.contains b then throw .invalidFree
   if (objPtr m b).addr != p.addr then throw .invalidFree
   if !(m.blocks[b]?.any (·.live)) then throw .doubleFree
@@ -211,14 +238,16 @@ def heapCall (mem : Mem) (env : Env) (loc : Option Loc) (h : HeapFn) (args : Lis
       let copy := min blk.size n
       let cells := getBytes blk.bytes 0 copy
       let ets := (mem.effTys.getD b []).filter (fun (off, _) => off < copy)
-      match heapNew mem loc n with
-      -- the old block is left alone when the new one cannot be had
+      -- the old block's bytes leave the live total before the new block is
+      -- asked for, so the limit is over the new block alone; the old block
+      -- is left alone when the new one cannot be had
+      match heapNew (heapFree mem b) loc n with
       | (_, none)     => return (mem, some (heapPtr mem none))
       | (m, some b2) =>
           let m ← if copy == 0 then pure m
                   else (storeBytes m (objPtr m b2) cells).mapError memTrap
           let m := { m with effTys := m.effTys.insert b2 ets }
-          return (heapFree m b, some (heapPtr m (some b2)))
+          return (m, some (heapPtr m (some b2)))
   | .free_, [pv] =>
       let .ptr _ q := pv | throw (.notCore "heap-arg")
       -- free(0) does nothing (7.22.3.3p2)

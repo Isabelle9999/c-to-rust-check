@@ -2,17 +2,17 @@
    C defines the same way everywhere, so a native build runs them, case 10
    keeping its block for the leak report; case 11 is defined but
    implementation-defined (7.22.3.5); cases 12 to 17 are the ones C leaves
-   undefined */
+   undefined; cases 18 to 23 are defined again, placed last so no line moves */
 void *malloc(unsigned long);
 void *calloc(unsigned long, unsigned long);
 void *realloc(void *, unsigned long);
 void free(void *);
-
+struct m { char tag; int v; };
 struct pt {
     int x;
     int y;
 };
-
+struct o { struct pt a; int z; };
 /* a buffer grown as it is filled, as a growable array grows */
 static int grown(int n) {
     int *b = 0;
@@ -29,7 +29,7 @@ static int grown(int n) {
     free(b);
     return s;
 }
-
+union u { int i; short s; };
 int f(int k) {
     /* a block written and read */
     if (k == 0) { int *p = malloc(sizeof(int)); *p = k + 1; int r = *p; free(p); return r; }
@@ -111,6 +111,68 @@ int f(int k) {
         *p = k;
         short *q = (short *)p;
         int r = *q;
+        free(p);
+        return r;
+    }
+    /* a short copied byte by byte over a stored int, then read through
+       short *: a character store leaves the bytes it writes untyped (6.5p6) */
+    if (k == 18) {
+        int *p = malloc(sizeof(int));
+        *p = k;
+        short s = k + 2;
+        unsigned char *d = (unsigned char *)p;
+        unsigned char *c = (unsigned char *)&s;
+        for (int i = 0; i < 2; i++) d[i] = c[i];
+        short *q = (short *)p;
+        int r = *q;
+        free(p);
+        return r;
+    }
+    /* a calloc'd struct with only its second member stored, copied whole:
+       its first member's bytes have no effective type (6.5p6) */
+    if (k == 19) {
+        struct pt *p = calloc(1, sizeof *p);
+        p->y = k;
+        struct pt t = *p;
+        free(p);
+        return t.x + t.y;
+    }
+    /* a struct whose first member is a char, built member by member and
+       copied: a character store types nothing */
+    if (k == 20) {
+        struct m *p = malloc(sizeof *p);
+        p->tag = 'a';
+        p->v = k;
+        struct m t = *p;
+        free(p);
+        return t.tag + t.v;
+    }
+    /* elements of a calloc'd array of structs, only their second members
+       stored, each copied whole */
+    if (k == 21) {
+        struct pt *a = calloc(4, sizeof *a);
+        for (int i = 0; i < 4; i++) a[i].y = i;
+        int r = 0;
+        for (int i = 0; i < 4; i++) { struct pt t = a[i]; r += t.x + t.y; }
+        free(a);
+        return r;
+    }
+    /* a struct member copied out of a calloc'd struct whose later member
+       alone is stored */
+    if (k == 22) {
+        struct o *p = calloc(1, sizeof *p);
+        p->z = k;
+        struct pt t = p->a;
+        int r = t.x + t.y + p->z;
+        free(p);
+        return r;
+    }
+    /* a union member read after another member was stored in allocated
+       storage (6.5.2.3p3) */
+    if (k == 23) {
+        union u *p = malloc(sizeof *p);
+        p->i = 65537;
+        int r = p->s;
         free(p);
         return r;
     }

@@ -208,12 +208,9 @@ private theorem storeEffTyOk_blk (det : Bool) (bs : Array Memval) (ex : List Blo
 private theorem recordEffTy_blk (bs : Array Memval) (ex : List BlockId) (ty : CType) (p : Ptr) :
     recordEffTy (blk bs ex) ty p = blk bs ex := by
   unfold recordEffTy
-  split
-  · rfl
-  · rfl
-  · cases p.prov with
-    | none   => rfl
-    | some b => simp [blk]
+  cases p.prov with
+  | none   => rfl
+  | some b => simp [blk]
 
 -- allocObjs records the block's effective type right after it allocates
 private theorem setEffTy_blk (bs : Array Memval) :

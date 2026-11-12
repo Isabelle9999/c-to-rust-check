@@ -39,9 +39,12 @@ C and TS 6010 define.
   is the memory every rule already computed for its result, now the memory
   its expressions are evaluated in, in `step?` and in `Step` alike, so no
   transition family and no `step_iff` case is new. The repetition is what
-  makes a nested round trip, `*(int *)*(uintptr_t *)(uintptr_t)&p`, work:
-  the read of `p`'s bytes exposes the object `p` points to, and that read
-  is itself through a pointer the same statement rebuilds, so one pass
+  makes a nested round trip work — a statement that rebuilds `p` from
+  `p`'s own address and reads its bytes,
+  `((unsigned char *)(uintptr_t)&p)[i]` for each `i`, then dereferences
+  the pointer those bytes give: the character read that exposes the object
+  `p` points to is itself through a pointer the same statement
+  synthesizes, so one pass
   finds only the first exposure. A pass that grows the exposed set takes a
   block, so the number of blocks bounds the passes, and a statement that
   exposes nothing new costs the one pass it cost before. This amends 0027,
@@ -55,6 +58,13 @@ C and TS 6010 define.
   either way; telling
   the two apart would need exposure inside `evalExpr`, which 0027 rejected
   for a reason that still holds.
+- An unsequenced check is a statement of its own, so `exposes` takes each
+  guard and, where the guard is nonzero, the expressions an access's
+  address is computed from (`accLoc`'s own, never the access's load). An
+  lvalue reached through an integer therefore finds its object and the
+  check reports the clash — `x++ + *(int *)(uintptr_t)&x` traps
+  `unsequenced` as `x++ + *(int *)&x` does — where the address alone would
+  leave the check with no object and nothing to compare.
 - An integer of value 0 cast to a pointer type is the null pointer,
   whether or not it is a constant expression (6.3.2.3p3 fixes the
   constant; gcc and clang give the same for a variable).
@@ -118,16 +128,32 @@ corpus gains `tag_ptrs`, the tagged-pointer idiom.
 An address value is this allocator's, not a native run's, so no corpus
 program or oracle case prints, returns or branches on one; what the gate
 compares is address-independent — a round trip, a difference of two
-element addresses, an alignment residue, tag bits set and cleared. A
-narrowing cast and a cast of a narrow integer to a pointer cannot be
-oracle cases at all: `-Wpointer-to-int-cast` and `-Wint-to-pointer-cast`
-are on by default and the oracle builds use `-Werror`, so Lean fixtures
-carry them. A program can now name any address, so detection mode's
+element addresses, an array variable's alignment residue, tag bits set and
+cleared. A string literal's array is a static, so `objAlign` places a
+literal of 16 bytes or more 16-aligned, where gcc and clang emit one into
+a read-only section with no alignment beyond a byte:
+`(uintptr_t)"0123456789abcdef" % 16` is 0 here and 4 under both at `-O0`
+and `-O2`, so a literal's residue is not among them. A narrowing cast and
+a cast of a narrow integer to a pointer cannot be oracle cases at all:
+`-Wpointer-to-int-cast` and `-Wint-to-pointer-cast` are on by default and
+the oracle builds use `-Werror`, so Lean fixtures carry them. A program can now name any address, so detection mode's
 `misaligned` depends on this allocator's layout, as 0027 already recorded
-for pointer casts. `addrTruncated` depends on it as well, and in the
-lenient direction: this allocator's addresses fit in 32 bits, so every
-destination of 16 bits or more can hold one and only a character-width
-destination reaches the trap. `(int)p` and `(unsigned)p` are therefore
+for pointer casts. Its stricter direction for an integer source is a
+report on a program the oracle defines: no sanitizer build flags a cast on
+its own, so a tagged pointer whose tag is cleared on the pointer side
+(`(int *)(u | 1)`, then `(uintptr_t)p & ~(uintptr_t)1`, nothing accessed
+while the tag is set) runs under gcc, clang and both sanitizer builds and
+detection mode reports it. The modes therefore agree on every defined
+input of this corpus, which clears a tag on the integer side before every
+cast, and not of every program C defines; the fixture pins the
+pointer-side program in both modes so the cost is visible rather than
+latent in the corpus's choice of idiom. `addrTruncated` depends on it as
+well, and in the lenient direction: the address decides, not the destination's width, and
+this allocator bumps addresses up from 4096, so a character-width
+destination always traps, a `short` one once the program's objects reach
+past 32767 (a `char big[40000]` local is enough), and a 32-bit one only in
+a program whose allocations pass 2³¹, which no corpus program approaches.
+In a program of ordinary size `(int)p` and `(unsigned)p` are therefore
 defined in both modes, and a round trip through one works, where the same
 program compiled for x86-64 loses the top half of the address and crashes;
 a report this semantics misses on this allocator, not a wrong value for

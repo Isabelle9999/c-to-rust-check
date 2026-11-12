@@ -217,24 +217,32 @@ private def subTypesAt (layouts : Std.HashMap String (List (CType × Nat)))
   | _ => []
 termination_by (fuel, sizeOf ty)
 
--- a block's effective types at off (C11 6.5p6): what the newest recorded
--- type covering off covers there, since a store to storage with no declared
--- type replaces the type of the bytes it writes instead of adding to it
--- (setEffTy conses, so the newest comes first); a declared object has one
--- entry, so nothing changes for it
-def effTypesAt (mem : Mem) (b : BlockId) (off : Nat) : List CType :=
-  ((mem.effTys.getD b []).findSome? fun (o, t) =>
-    if o ≤ off then
-      let ts := subTypesAt mem.layouts mem.layouts.size (off - o) t
-      if ts.isEmpty then none else some ts
-    else none).getD []
+-- a record that types nothing: a character store into allocated storage
+-- records its own type over the byte it writes, so that the byte has no
+-- effective type from then on (6.5p6's last sentence, recordEffTy)
+def blank (mem : Mem) (b : BlockId) : CType → Bool
+  | .scalar ⟨_, .char_⟩ _ | .scalar ⟨_, .plainChar_⟩ _ => mem.heaps.contains b
+  | _ => false
 
--- allocated storage no store has typed at off (C11 6.5p6's last sentence):
--- no recorded type covers the byte, so the access's own lvalue type is its
--- effective type and 6.5p7 refuses nothing there
+-- the newest record covering off, a blank one too or not
+private def recAt (mem : Mem) (b : BlockId) (off : Nat) (blanks : Bool) : Option (Nat × CType) :=
+  (mem.effTys.getD b []).find? fun (o, t) =>
+    o ≤ off && off < o + typeSize t && (blanks || !blank mem b t)
+
+-- a byte with no effective type: no record covers it, or the newest one
+-- that does is blank
 def untypedAt (mem : Mem) (b : BlockId) (off : Nat) : Bool :=
-  mem.heaps.contains b &&
-    !(mem.effTys.getD b []).any (fun (o, t) => o ≤ off && off < o + typeSize t)
+  (recAt mem b off true).all fun (_, t) => blank mem b t
+
+-- a block's effective types at off (C11 6.5p6): what the newest recorded
+-- type covering off gives there, since a store replaces the effective type
+-- of the bytes it writes and leaves the others alone (setEffTy). a blank
+-- record is passed over: its byte has no type to give, so an access that
+-- reaches typed bytes too is judged by the older record those bytes keep
+def effTypesAt (mem : Mem) (b : BlockId) (off : Nat) : List CType :=
+  match recAt mem b off false with
+  | some (o, t) => subTypesAt mem.layouts mem.layouts.size (off - o) t
+  | none        => []
 
 -- a scalar's rank for aliasing; an enum is its compatible integer type
 -- (6.7.2.2p4), which the elaborator resolves to before a run
@@ -245,7 +253,9 @@ private def aliasRank : CType → Option Rank
 
 -- C11 6.5p7's own list, not 6.2.7 compatibility (`compatible`, Types.lean):
 -- two scalars of one rank, so a type and its signed or unsigned counterpart
--- both match and every isConst is ignored; two pointers whose pointees are
+-- both match and every isConst is ignored; a signed or unsigned char lvalue
+-- over a plain char object, though not the reverse, since plain char is the
+-- counterpart of neither (6.2.5p15); two pointers whose pointees are
 -- equal (6.7.6.1 gives no counterpart inside, so an int * read through
 -- void ** is refused); two arrays of one length and element; two structs or
 -- unions of one tag
@@ -254,7 +264,7 @@ def aliasBase : CType → CType → Bool
   | .ptr p1 _, .ptr p2 _               => p1 == p2
   | .struct t1 _ _ _, .struct t2 _ _ _ => t1 == t2
   | a, b => match aliasRank a, aliasRank b with
-            | some r1, some r2 => r1 == r2
+            | some r1, some r2 => r1 == r2 || (r1 == .char_ && r2 == .plainChar_)
             | _, _             => false
 
 -- 6.5p7's last bullet: an aggregate or union type holding one of ets among
@@ -270,19 +280,34 @@ private def aliasMember (layouts : Std.HashMap String (List (CType × Nat)))
   | _ => false
 termination_by (fuel, sizeOf ty)
 
--- C11 6.5p7: the lvalue types an access to b at off may use — any while the
--- block has no effective type, any character type whatever the object holds,
--- any over allocated storage no store has typed anywhere the access reaches,
--- a type an effective type at off allows, or an aggregate or union with such
--- a member
+-- C11 6.5p7: the lvalue types an access to b at off may use — any where no
+-- effective type covers the bytes the access reads or writes (none
+-- recorded over them, or each one untypedAt), any character
+-- type whatever the object holds, a type an effective type at off allows, or
+-- an aggregate or union holding one among its members. only a type whose own
+-- extent covers the whole access counts, since p7 is about the object
+-- accessed: a struct read through a wider struct sharing its first member
+-- is refused, while an int object read through struct wrap {int i;} is not.
+-- allocated storage takes a struct member by member (6.5p6), so there each
+-- byte the access covers may instead be untyped, or typed by an object
+-- lying inside the access whose type lv has at that object's offset
 def aliasOk (mem : Mem) (lv : CType) (b : BlockId) (off : Nat) : Bool :=
-  if (mem.effTys.getD b []).isEmpty then true
+  let n := typeSize lv
+  let rs := mem.effTys.getD b []
+  -- a byte of a member stored on its own
+  let fits := fun d => untypedAt mem b (off + d) ||
+    match recAt mem b (off + d) false with
+    | some (o, t) => off ≤ o && o + typeSize t ≤ off + n &&
+        (subTypesAt mem.layouts mem.layouts.size (o - off) lv).any (aliasBase · t)
+    | none        => true
+  if !rs.any (fun (o, t) => o < off + n && off < o + typeSize t) ||
+    (List.range n).all (fun d => untypedAt mem b (off + d)) then true
   else match lv with
     | .scalar ⟨_, .char_⟩ _ | .scalar ⟨_, .plainChar_⟩ _ => true
     | _ =>
-      let ets := effTypesAt mem b off
-      (List.range (typeSize lv)).all (fun d => untypedAt mem b (off + d)) ||
-        ets.any (aliasBase lv) || aliasMember mem.layouts ets mem.layouts.size lv
+      if mem.heaps.contains b && (List.range n).all fits then true else
+      let ets := (effTypesAt mem b off).filter (fun t => n ≤ typeSize t)
+      ets.any (aliasBase lv) || aliasMember mem.layouts ets mem.layouts.size lv
 
 def memTrap : MemError → Trap
   | .null        => .nullDeref
@@ -331,14 +356,15 @@ def notDead (mem : Mem) : Value → Except Trap Unit
 -- C11 6.5p6-7: an object's stored value accessed through an lvalue type its
 -- effective type does not allow is undefined; detection mode traps, defined
 -- mode reads or writes the bytes, as gcc and clang do at -O0. a pointer with
--- no provenance, one into a dead block, or one outside its block is left to
--- the access's own trap, which names the lifetime or the range (6.2.4p2)
+-- no provenance, one into a dead block, or one whose access does not lie
+-- whole in its block (inRange, as load and store take it) is left to the
+-- access's own trap, which names the lifetime or the range (6.2.4p2)
 def effTypeOk (det : Bool) (mem : Mem) (ty : CType) (p : Ptr) : Except Trap Unit := do
   if !det then return ()
   let some b := p.prov | return ()
   let some blk := mem.blocks[b]? | return ()
   if !blk.live then return ()
-  if p.addr < blk.base || p.addr ≥ blk.base + blk.size then return ()
+  if !inRange blk p.addr (typeSize ty) then return ()
   if !aliasOk mem ty b (p.addr - blk.base) then throw .aliasViolation
 
 -- a pointer operand's type, determinate or not
@@ -498,7 +524,8 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
       -- a pointer cast keeps address and provenance; an integer gives the
       -- address it reduces to and the live exposed block holding it (TS
       -- 6010 4.3.1), 0 the null pointer (6.3.2.3p3); in detection mode an
-      -- address pt is not aligned for traps, either way (6.3.2.3p7)
+      -- address pt is not aligned for traps, either way (6.3.2.3p7 for a
+      -- pointer source, p5 for an integer source)
       | .ptr pt _ => do
           let v ← evalExpr mem env e
           match v with
@@ -522,9 +549,9 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
             -- a pointer to _Bool compares it with 0 (6.3.1.2)
             notDead mem v
             -- 6.3.2.3p6: an address the type cannot hold is undefined;
-            -- defined mode truncates, as gcc and clang do. this allocator's
-            -- addresses fit in 32 bits, so in practice only a
-            -- character-width destination traps (docs/semantics.md §5.13)
+            -- defined mode truncates, as gcc and clang do. the address
+            -- decides, not the width: a short destination traps once this
+            -- allocator has got past 32767 (docs/semantics.md §5.13)
             if let .ptr _ p := v then
               if env.detect && it.rank != .bool_ && (p.addr : Int) > it.maxVal x86_64 then
                 throw .addrTruncated
@@ -548,11 +575,16 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
         return setCells cs off (valCells v)) (Array.replicate (typeSize ty) (.byte 0))
       return .agg ty cells.toList
   -- a member's address (C11 6.5.2.3p3, p4): the whole struct or union p
-  -- points to lies in p's live block (D8), and the member sits off bytes in
+  -- points to lies in p's live block (D8), and the member sits off bytes in.
+  -- the member designated is a member of an object of p's own type, so in
+  -- detection mode 6.5p7 must allow that type for the object at q, not only
+  -- the member's type at the member's offset. the check sits here, where the
+  -- address is formed, so &pb->y alone is refused too (docs §5.14)
   | .field p _ off ty => do
       match ← evalExpr mem env p with
       | .ptr sty q => do
           arrayAt mem sty q
+          effTypeOk env.detect mem sty q
           return .ptr ty ⟨q.addr + off, q.prov⟩
       | .indet _ => throw .indetUse
       | _        => throw (.notCore "field")
@@ -659,11 +691,37 @@ def exposes (mem : Mem) (env : Env) : CExpr → List BlockId
       own ++ exposes mem env e
   | .unop _ e | .quiet e | .field e _ _ _ => exposes mem env e
   | .agg _ items => items.attach.flatMap fun ⟨(_, _, _, e), _⟩ => exposes mem env e
+  -- a check evaluates each guard, and the address of each access whose
+  -- guard is nonzero (accLoc), so an access reached through an integer
+  -- needs the exposure as any other does; an address reads nothing of its
+  -- own, so the lvalue's own load exposes nothing here. the lvalue's match
+  -- names its equation, which the termination proof needs
+  | .unseq a b =>
+      let ran (g : CExpr) : Bool :=
+        match evalExpr mem env g with
+        | .ok (.indet _) => false
+        | .ok gv         => !isZero gv
+        | .error _       => false
+      a.attach.flatMap (fun ⟨(g, _, lv), _⟩ =>
+        exposes mem env g ++ (if !ran g then [] else
+          match _h : lv with
+          | .index b i => exposes mem env b ++ exposes mem env i
+          | .deref pe  => exposes mem env pe
+          | _          => [])) ++
+      b.attach.flatMap (fun ⟨(g, _, lv), _⟩ =>
+        exposes mem env g ++ (if !ran g then [] else
+          match _h : lv with
+          | .index b i => exposes mem env b ++ exposes mem env i
+          | .deref pe  => exposes mem env pe
+          | _          => []))
   | _ => []
 termination_by e => sizeOf e
 decreasing_by all_goals first
   | decreasing_tactic
   | (have := List.sizeOf_lt_of_mem ‹_ ∈ _›; simp only [Prod.mk.sizeOf_spec] at *; simp_wf; omega)
+  | (have := List.sizeOf_lt_of_mem ‹_ ∈ _›; subst_vars
+     simp only [Prod.mk.sizeOf_spec, CExpr.index.sizeOf_spec, CExpr.deref.sizeOf_spec] at *
+     simp_wf; omega)
 where
   -- the blocks of the pointer bytes a load at an integer type ty reads at p
   fragsAt (mem : Mem) (ty : CType) (p : Ptr) : List BlockId :=

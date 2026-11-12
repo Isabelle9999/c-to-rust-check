@@ -1,9 +1,9 @@
 /* surface | heap_list | int heap_list(int n) */
 /* hand-written: a singly linked list whose nodes come from malloc one at a
    time, kept sorted by inserting through a pointer to the link to change,
-   walked into a running total that calloc left at zero, then freed in
-   order, each node's link read before the node goes, so nothing is left
-   allocated */
+   walked into counters that calloc left at zero, one per key modulo 8,
+   then freed in order, each node's link read before the node goes, so
+   nothing is left allocated */
 void *malloc(unsigned long);
 void *calloc(unsigned long, unsigned long);
 void free(void *);
@@ -26,8 +26,8 @@ static int insert(struct node **head, struct node *x) {
 int heap_list(int n) {
     struct node *head = 0;
     int cnt = 4 + (n & 3);
-    /* the total starts at zero because calloc zeroed it */
-    int *tot = calloc(1, sizeof(int));
+    /* the counters start at zero because calloc zeroed them */
+    int *hist = calloc(8, sizeof(int));
     int s = 0;
     int pos = 1;
     for (int i = 0; i < cnt; i++) {
@@ -36,10 +36,10 @@ int heap_list(int n) {
         s += insert(&head, x);
     }
     for (struct node *p = head; p; p = p->next) {
-        *tot += p->key * pos;
+        hist[(unsigned)p->key % 8] += pos;
         pos++;
     }
-    s += *tot;
+    for (int k = 0; k < 8; k++) s += hist[k] * (k + 1);
     int c = 0;
     struct node *p = head;
     while (p) {
@@ -48,6 +48,6 @@ int heap_list(int n) {
         free(p);
         p = nx;
     }
-    free(tot);
+    free(hist);
     return s * 10 + c;
 }

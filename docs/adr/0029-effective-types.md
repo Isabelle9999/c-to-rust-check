@@ -1,6 +1,10 @@
 # 0029 Effective types
 
-Status: accepted, 2026-11-09; settles 0002 D7, deferred there and in 0017
+Status: accepted, 2026-11-09, amended 2026-11-11 (an effective type must
+cover the whole access, a member access is checked at the pointer's own
+type and where its address is formed, the range the check needs covers the
+whole access, and the records are per byte range); settles 0002 D7,
+deferred there and in 0017
 
 ## Context
 
@@ -30,33 +34,70 @@ lvalue.
   and every string literal has one; an array argument's placed block records
   its array type (`placeArray`, `CSemantics/Validate.lean`).
 - The record is a list of offset-and-type pairs per block (`Mem.effTys`),
-  not one type for the block, so allocated storage can take an effective
-  type from a store at the offset the store writes, which is 6.5p6's second
-  sentence and what the `heap` milestone adds. For a declared object the
-  list holds the one pair the allocation put there.
+  newest first, not one type for the block, and it is read per byte range:
+  the newest pair covering a byte is that byte's effective type, the bytes
+  a pair does not cover keep what an older pair gave them, and a byte no
+  pair covers has none. So allocated storage takes an effective type from a
+  store at the offset and over the bytes the store writes, which is 6.5p6's
+  second sentence and what the `heap` milestone adds, and a second store
+  over the same bytes replaces what the first gave them. For a declared
+  object the list holds the one pair the allocation put there, covering the
+  whole block.
 - The effective types at an offset (`effTypesAt`, `CSemantics/Eval.lean`)
-  are what a recorded type covers there: the type itself at its own offset,
-  a struct's members that cover the offset, every member of a union at 0,
-  and an array's element at the offset reduced modulo the element's size,
-  recursively. A struct's padding has none. The member offsets come from
-  `Mem.layouts`, which `initConfig` fills from `layoutOf` for every tag, so
-  the subobject types and the accesses read one layout (§5.3).
+  are what the newest recorded type covering that byte gives there: the
+  type itself at its own offset, a struct's members that cover the offset,
+  every member of a union at 0, and an array's element at the offset
+  reduced modulo the element's size, recursively. A struct's padding has
+  none. The member offsets come from `Mem.layouts`, which `initConfig`
+  fills from `layoutOf` for every tag, so the subobject types and the
+  accesses read one layout (§5.3).
 - The lvalue types an access may use are 6.5p7's own list, not 6.2.7
   compatibility (`aliasOk`): a type compatible with an effective type at
-  that offset, qualified or not; its signed or unsigned counterpart; an
+  that offset, qualified or not; its signed or unsigned counterpart, with
+  `signed char` and `unsigned char` both counting for plain `char` and
+  plain `char` for neither (6.2.5p15); an
   aggregate or union type with such a type among its members at any depth,
-  which is what allows a whole-struct copy and a struct lvalue over one of
-  its own members; and any character type (`char`, `signed char`, `unsigned
-  char`), whatever the object holds. An enum is its compatible integer type
-  (6.7.2.2p4), which the elaborator has already resolved to.
+  which is what allows a whole-struct copy and a struct lvalue over one
+  member's own object; and any character type (`char`, `signed char`,
+  `unsigned char`), whatever the object holds. An enum is its compatible
+  integer type (6.7.2.2p4), which the elaborator has already resolved to.
+- Only an effective type whose own extent covers the whole access counts,
+  because p7 is a rule about the object accessed: an aggregate lvalue of
+  size n at an offset accesses an object there of at least n bytes, and
+  nothing smaller. So `struct A { int x; int y; }` read or written through
+  a `struct B` with the same members is a violation — the only object
+  covering those eight bytes is the `struct A`, whose tag makes it
+  incompatible — while an `int` object read through `struct wrap { int
+  i; }` stays allowed, since the `int` covers the access and `wrap` holds
+  an `int` member. Without that restriction every struct or union with an
+  `int` first member would pass over every object with an `int` first
+  member, which is exactly what gcc and clang optimize on at `-O2`
+  (`a->x = 1; *b = (struct B){2, 2}; return a->x;` gives 1 at `-O2` and 2
+  at `-O0`).
+- A member access through a pointer designates a member of an object of the
+  pointer's own type (6.5.2.3p3, p4), so that type is checked for the
+  object at the pointer's offset, by the rule above, where the member's
+  address is taken (`.field`, `CSemantics/Eval.lean`) and not only at the
+  member's own type and offset. `pb->y` and `pb->y = 14` through a `struct
+  B *` holding a `struct A`'s address are therefore violations even though
+  both structs have an `int y` at offset 4; gcc and clang optimize on this
+  one too (`a->x = 1; b->x = 2; return a->x;` gives 1 at `-O2`). C11's text
+  is read this way here; it does not settle it. The check sits where that
+  address is formed, so `&pb->y` alone is a violation as well, with nothing
+  read or written: p4 designates no member of a `struct B` object there
+  either. J.2 entry 37's text is about an object having its stored value
+  accessed, so for that case it is the nearest entry and not an exact one.
 - Pointer types are compatible only as 6.7.6.1 says, identically qualified
   pointers to compatible types, so `int *` and `void *` are not compatible
   and 6.5p7 gives no counterpart rule inside a pointee as it does for
   integers. An `int *` object read through `void **` is therefore a
   violation that detection mode reports, though real code writes it — a
   generic container's slot, a `void **` out-parameter filled with a typed
-  pointer. Saying so plainly is the point: the mode reports what C11 makes
-  undefined, not what a compiler happens to let through.
+  pointer. The pointees' qualifiers must match too (6.7.6.1p2, 6.7.3p10),
+  so a `char *` object read through `const char **` is refused as plainly,
+  and that idiom is commoner still. Saying so plainly is the point: the
+  mode reports what C11 makes undefined, not what a compiler happens to let
+  through.
 - A union member read after another member was written reinterprets the
   bytes and never traps (6.5.2.3p3 and footnote 95). It follows from the
   rule above with no case of its own: every member of the union is an
@@ -67,11 +108,16 @@ lvalue.
   counted as 0018 says. Defined mode reads or writes the bytes, as gcc and
   clang do at `-O0`, the oracle's level: a deviation row, like the
   misaligned one. The check is `effTypeOk` (`CSemantics/Eval.lean`), called
-  inside `loadVal` and before the two stores (`storeAt`, `storeIndex`); a
-  pointer with no provenance, one into a dead block, or one outside its
-  block is left to the access's own trap, and in defined mode the check
-  returns at once. No transition family, no rule and no `step_iff` case
-  changes.
+  inside `loadVal`, before the two stores (`storeAt`, `storeIndex`) and at
+  a member's address (`.field`); a
+  pointer with no provenance, one into a dead block, or one whose access
+  does not lie whole in its block is left to the access's own trap, and in
+  defined mode the check returns at once. The range is the one `load` and
+  `store` take (`inRange`), over the whole extent of the access and not its
+  first byte alone, so an access that starts inside its block and runs past
+  the end keeps `oobDeref` — the label the `heap` milestone checks against
+  the address sanitizer, there a buffer overflow. No transition family, no
+  rule and no `step_iff` case changes.
 - Where the block is live and the pointer in range, the type is checked
   before anything else about the access, so a punned write to a `const`
   object or a string literal reports `aliasViolation` and not `constWrite`
@@ -97,16 +143,20 @@ declared type; storage with no declared type takes the lvalue's on a store,
 or the source's when a value is copied into it as an array of character
 type), p7 (the lvalue types an access to an object's stored value may use),
 6.5.2.3p3 and footnote 95 (a union member read other than the one last
-stored reinterprets the bytes per 6.2.6), 6.2.6.1p4 (an object's bytes
-through a character type), 6.2.7p1 (compatible types), 6.7.6.1p2 (pointer
-compatibility), 6.7.2.2p4 (an enum's compatible integer type); Annex J.2
-entry 37.
+stored reinterprets the bytes per 6.2.6), p3 and p4 (what a member access
+designates, and the pointer type it requires), 6.2.6.1p5 (a read at a
+character type is defined whatever the representation, which p4's object
+representation is about), 6.2.7p1 (compatible types), 6.7.6.1p2 and
+6.7.3p10 (pointer compatibility, identically qualified pointees),
+6.7.2.2p4 (an enum's compatible integer type); Annex J.2 entry 37.
 
 gcc and clang on x86-64, at `-O0` and `-O2`, agree on every value the
-allowed accesses pin (`tests/locations/aliasing.c` f(0) to f(14)): a union
+allowed accesses pin (`tests/locations/aliasing.c` f(0) to f(16)): a union
 written through one member and read through the others, an int table read
 through `unsigned *`, byte-wise reads through each of the three character
-types, a whole-struct copy, a struct lvalue over one member's object. A
+types, a whole-struct copy, a struct lvalue over one member's object, an
+enum object through `int *`, a union lvalue over a struct's leading `int`.
+A
 refused access's value is this semantics' own, and is compared with no
 native build: at `-O2` either compiler may assume the violation away. So no
 refused access is a corpus input, and the corpus program `alias_views`
@@ -117,27 +167,47 @@ holds the allowed views only.
 Semantics version 13. The JSON AST schema stays 13: nothing in the front
 end changes. The deviation table gains one row and the undefined-behavior
 table gains `aliasViolation`; the memory gains two fields, neither of which
-`Mem.wf` constrains (`setEffTy_wf` is `hwf` itself).
+`Mem.wf` constrains (`setEffTy_wf` is `hwf` itself). Those two fields are
+hash maps, and `Std.HashMap`'s own operations depend on `Classical.choice`
+and `Quot.sound` (`#print axioms Std.HashMap.getD`), so `Mem.wf` and
+`Mem.mk.injEq` do, and so does every memory theorem: the `#print axioms`
+guards in `Memory.lean` and the theorem table in §7 record all three
+axioms for each. There is no constructive form short of replacing the hash
+map with a list, which every other `Config` field would have to follow.
+
+What the representation does, exactly: `setEffTy` pushes a pair onto the
+block's list, and `effTypesAt` takes the first pair covering the byte
+asked about, so a store's type wins over an older one for the bytes it
+covers and nothing else. The list keeps the older pairs, so repeated
+stores to one offset make it grow and the lookup is linear in it; both are
+bounded by the number of stores to the block, which only allocated storage
+can make large.
 
 A program that punned a pointer through an integer lvalue now traps in
-detection mode. §5.13's nested round trip is one: its value in defined mode
-is unchanged, so the corpus and the gate are untouched, but `runExposure`
-now expects `aliasViolation` from it in detection mode, which is the honest
-report — the program that motivated taking exposures to a fixed point is
-itself a 6.5p7 violation, and C defines only the exposure, not the punned
-read.
+detection mode. §5.13's nested round trip written that way is one: its
+value in defined mode is unchanged, so the corpus and the gate are
+untouched, but `runExposure` expects `aliasViolation` from it in detection
+mode, which is the honest report — the shape that motivated taking
+exposures to a fixed point is a 6.5p7 violation when the read that takes
+the exposure is through an `unsigned long` lvalue, and C defines only the
+exposure, not the punned read. §5.13's other nested round trip reads the
+same bytes through `unsigned char *`, which 6.5p7 allows, and traps in
+neither mode.
 
 Two gaps in the detection, both recorded now and reachable only once there
 is allocated storage and a library: a value copied into an object as an
 array of character type does not give the destination the source's
 effective type (6.5p6's third sentence), and `memcpy` has no model, so
 neither of 6.5p6's two ways for storage to acquire a type is implemented.
-A third is the lenient default the representation needs: a block with
-nothing recorded refuses no lvalue type at all. Today every block a run
-allocates records one, since `allocObjs` and `placeArray` are the only two
-allocation sites, so the rule is live everywhere a program can reach; the
-default is there for allocated storage, which must be free of a type until
-a store gives it one.
+A third is the lenient default the representation needs: bytes no record
+covers refuse no lvalue type at all. Today every block a run allocates
+records its declared type over the whole block, since `allocObjs` and
+`placeArray` are the only two allocation sites, so the rule is live
+everywhere a program can reach; the default is there for allocated
+storage, which must be free of a type until a store gives it one. A fourth
+is that the check reads the effective type at the offset the access starts
+at and not at every byte it covers, so an `int` read at the start of an
+`int` two of whose bytes a later `short` store took is allowed.
 
 ## Alternatives considered
 
