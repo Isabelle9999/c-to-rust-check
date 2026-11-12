@@ -132,8 +132,9 @@ element addresses, an array variable's alignment residue, tag bits set and
 cleared. A string literal's array is a static, so `objAlign` places a
 literal of 16 bytes or more 16-aligned, where gcc and clang emit one into
 a read-only section with no alignment beyond a byte:
-`(uintptr_t)"0123456789abcdef" % 16` is 0 here and 4 under both at `-O0`
-and `-O2`, so a literal's residue is not among them. A narrowing cast and
+`(uintptr_t)"0123456789abcdef" % 16` is 0 here and has no one value
+there (it differs between gcc and clang, and with the other literals in the
+file), so a literal's residue is not among them. A narrowing cast and
 a cast of a narrow integer to a pointer cannot be oracle cases at all:
 `-Wpointer-to-int-cast` and `-Wint-to-pointer-cast` are on by default and
 the oracle builds use `-Werror`, so Lean fixtures carry them. A program can now name any address, so detection mode's

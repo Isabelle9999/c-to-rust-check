@@ -1307,8 +1307,9 @@ exposed set (ISO/IEC TS 6010), as §5.12's byte copies do.
   (§5.10) is a static here, so the same rule places it, and that is not
   where gcc and clang place one: both emit a literal into a read-only
   section with no alignment beyond a byte, so
-  `(uintptr_t)"0123456789abcdef" % 16` is 0 here and 4 under gcc and clang
-  at `-O0` and `-O2`.  A literal's address residue is therefore not
+  `(uintptr_t)"0123456789abcdef" % 16` is 0 here and has no one value
+  there: it differs between gcc and clang, and with the other literals in
+  the file.  A literal's address residue is therefore not
   address-independent, and no corpus program or oracle case reads one.
 - **Addresses are not observed.**  An address value is this allocator's (a
   block at 4096 or above, §5.2), not a native run's, so no corpus program
