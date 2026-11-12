@@ -2799,6 +2799,15 @@ private def runPtrInts : IO Unit := do
   | .trapped .addrTruncated _ => pure ()
   | r => throw (IO.userError
       s!"ptrints: a 32-bit destination in detection mode: expected Trap.addrTruncated, got {repr r}")
+  -- a 64-bit destination holds every address, so a negative sentinel
+  -- round trips through intptr_t in both modes, as gcc, clang and their
+  -- sanitizers run it
+  let sentinel := "typedef long intptr_t; int f(int k) { void *p = (void *)(intptr_t)-1; " ++
+    "intptr_t i = (intptr_t)p; return (i == -1) * k; }"
+  for d in [false, true] do
+    match ← runSrc sentinel [.scalar (vi32 1)] d with
+    | .done (some (.int _ 1)) => pure ()
+    | r => throw (IO.userError s!"ptrints: a sentinel through intptr_t (detect {d}): expected 1, got {repr r}")
   -- an integer cast to a pointer type its address is not aligned for keeps
   -- the address in defined mode, as gcc and clang do, and traps in detection
   -- mode, the stricter direction of the deviation table (§5.12, §5.13)

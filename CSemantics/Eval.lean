@@ -417,12 +417,13 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
             if let .indet _ := v then return .indet ty
             -- a pointer to _Bool compares it with 0 (6.3.1.2)
             notDead mem v
-            -- 6.3.2.3p6: an address the type cannot hold is undefined;
-            -- defined mode truncates, as gcc and clang do. addresses start
-            -- above 2^32, so no type narrower than 64 bits holds an
+            -- 6.3.2.3p6: an address a type narrower than 64 bits cannot
+            -- hold is undefined; defined mode truncates, as gcc and clang
+            -- do. addresses start above 2^32, so no such type holds an
             -- object's address (docs/semantics.md §5.13)
             if let .ptr _ p := v then
-              if env.detect && it.rank != .bool_ && (p.addr : Int) > it.maxVal x86_64 then
+              if env.detect && it.rank != .bool_ && it.width x86_64 < 64 &&
+                  (p.addr : Int) > it.maxVal x86_64 then
                 throw .addrTruncated
             return convert x86_64 it v
   | .call _ _      => throw (.notCore "call")

@@ -151,7 +151,9 @@ input of this corpus, which clears a tag on the integer side before every
 cast, and not of every program C defines; the fixture pins the
 pointer-side program in both modes so the cost is visible rather than
 latent in the corpus's choice of idiom. `addrTruncated` is decided by
-the address, not the destination's width, and the allocator starts above
+the address, not the destination's width, for a destination narrower
+than 64 bits (a 64-bit one, `intptr_t` too, holds every address and never
+traps), and the allocator starts above
 2³², so `(int)p` and `(unsigned)p` of an object's address trap in
 detection mode and truncate in defined mode, where a round trip back
 through a pointer finds no object and traps `oobDeref`, as the same
