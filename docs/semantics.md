@@ -413,7 +413,9 @@ those is not portable.  One goes the other way in both modes, trapping on
 a program C defines: a character read of a never-written byte.  Detection
 mode adds one more, an integer cast to a pointer type its address is not
 aligned for, where C leaves the conversion to the implementation and makes
-only the access undefined.  Two rows are gaps rather than deviations: a
+only the access undefined, and one on a program outside C, the address of
+a member under `#pragma pack` not aligned for its type, which it traps at
+the `&` where gcc and clang give a pointer (§5.17).  Two rows are gaps rather than deviations: a
 copy into allocated storage through a character type leaves the bytes it
 writes with no effective type, whatever they had, where C gives them the
 source's, so detection mode reports nothing about a later access to them
@@ -739,7 +741,10 @@ member's offset (the x86-64 System V ABI 3.1.2, C11 6.7.2.1p15-17): a struct
 places each member at the next offset its alignment allows, a union every
 member at 0; both are as aligned as their most aligned member and padded at
 the end to a multiple of that.  A member may point to a struct defined
-later or to its own; its own type must be complete.
+later or to its own; its own type must be complete.  Bit-fields, a
+definition under `#pragma pack` and a flexible array member change that
+layout as the ABI and gcc and clang give it, and a bit-field is read and
+stored by its own rules, not as `*` of an address: §5.17.
 
 - **Member access** (6.5.2.3).  `e.f` and `e->f` are the surface
   `CExpr.member`; the type checker gives the member's type, `const` when
@@ -796,7 +801,12 @@ A run is in one of two modes (ADR 0017), chosen when it starts
   pointer cast to an integer type that cannot hold its address traps with
   `.addrTruncated` (6.3.2.3p6, §5.13). An access to an object through an
   lvalue type 6.5p7 does not allow for its effective type (6.5p6) traps
-  with `.aliasViolation` (§5.14). Every other trap is
+  with `.aliasViolation` (§5.14). The address of a member of a struct
+  under `#pragma pack` that is not aligned for the member's type traps
+  with `.misaligned` at the `&`, as a pointer cast does (§5.17), the one
+  trap the layout work adds to this mode; no bit-field store's value traps
+  in either mode, since a value a field cannot hold wraps to its width
+  (§5.17). Every other trap is
   the same in both modes, and on an input with none of these the two
   modes give the same result. The two free traps are among those: a free
   of a pointer no allocation returned is `.invalidFree` and a second free
@@ -1441,6 +1451,13 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
   declared object has one recorded type; storage with none declared
   (§5.15) can have several, since a store to it replaces the type of the
   bytes it writes.
+- **Layout (§5.17).**  A bit-field is no object of 6.5p6, so its store
+  records no effective type and `Mem.layouts` leaves it out, as it does
+  an unnamed member; its read and store check only the struct's pointer,
+  at the struct's own type.  A flexible array member's elements are the
+  struct's subobjects past `sizeof` too: `subTypesAt` takes its `.array T
+  0` as covering every offset from its own, each its element at the
+  distance reduced modulo T's size.
 - **The lvalue types allowed.**  6.5p7's own list, not 6.2.7 compatibility
   (`compatible`, §5): a type compatible with an effective type at that
   offset, qualified or not, so a `const` cast away changes nothing; its
@@ -2225,14 +2242,44 @@ array rejected.  `tests/test_frontend.py::test_flexible_member` and
 and the type fixture `tests/types/flex.c`, round-tripped and rendered under
 gcc and clang.
 
+Across the three, the type fixtures `tests/types/bitfields.c`, `packed.c`
+and `flex.c` are round-tripped (`runTypeFixtureTests`) and their renders
+compiled by gcc and clang (`runRenderCheck`); `runBitfields`, `runPacked`
+and `runFlex` compile each location fixture's elaborated render by gcc;
+and `oracleCases`' layout groups, for bit-fields, `#pragma pack` and
+flexible array members, are accepted and rejected as gcc and clang accept
+and reject them under `-pedantic-errors`.  Corpus: `bitfield_flags`, the
+status word a driver or a protocol decoder keeps, one-bit flags, small
+counters, a signed delta and level, an unnamed pad and a zero-width field
+closing the first unit, updated by ors, increments and compound
+assignments that wrap at the fields' widths and copied whole, on 125
+inputs; `packed_records`, fixed records under `#pragma pack(push, 1)`,
+an array of them filled through `->` and summed member by member and
+byte by byte through `unsigned char *`, with the `sizeof` of the record
+and of its unpacked twin, no packed member's address taken, on 125
+inputs; and `flex_buffer`, a length-prefixed buffer allocated for its
+length, filled, hashed and freed, which at the top of its sampling domain
+reads one element past the allocation, `heap-buffer-overflow` to the
+sanitizer builds and `.oobDeref` to detection mode on 14 of its 101
+inputs — each at zero divergence against the five builds.  The corpus's
+bit-fields are of the four types p5 names, the only ones
+`-pedantic-errors` takes; `char`, `short`, `long long` and enum fields
+are checked by `tests/locations/bitfields.c` alone.  ADR
+`0032-layout.md`.
+
 **Not yet supported**: assigning a pointer to a `_Bool` bit-field, which
 C allows (6.5.16.1p1) and the type checker rejects, since it checks the
 assignment at the field's promoted type, `int`.  `__attribute__((packed))`,
 which the parser does not read (`RejectUnsupported(ParseError)`).  A
+`#pragma pack` in a function or a member list
+(`RejectUnsupported(pragma here)`).  A
 packed array member's decay is not checked: `s.a` for `int a[2]` at a
 misaligned offset gives an `int *` that traps nowhere in detection mode.
 `&p->a` for a flexible array member, which C allows, since no `CType` is
-a pointer to an array of unknown length.
+a pointer to an array of unknown length.  A bit-field of a declared type
+other than `_Bool`, `int`, `signed int` and `unsigned int` is laid out,
+read and stored as gcc and clang give, but no corpus program has one, so
+the fixtures are its only check.
 
 ---
 
