@@ -15,6 +15,32 @@ struct op {
 
 static int (*const tab[3])(int) = {g, &h, *g};
 
+/* 6.5.2.2p1: a callback, and one that takes a callback */
+int apply(int (*fn)(int), int x) {
+    return fn(x);
+}
+
+int twice(int (*ap)(int (*)(int), int), int (*fn)(int), int x) {
+    return ap(fn, ap(fn, x));
+}
+
+union pun {
+    long n;
+    int (*fn)(int);
+};
+
+static int acc;
+static int calls;
+
+void bump(int x) {
+    acc += x;
+}
+
+int (*pick(int k))(int) {
+    calls++;
+    return k > 18 ? h : g;
+}
+
 int f(int k) {
     int (*p)(int) = g;
     if (k == 0) return (p == g) + (p == &g) * 2 + (p == *g) * 4 + (p == **g) * 8;
@@ -43,5 +69,44 @@ int f(int k) {
         return (b == g) * 10 + (v != (void (*)(void))h);
     }
     if (k == 9) { int (*q)(int) = k > 8 ? g : h; int (*r)(int) = k > 9 ? g : &h; return (q == g) * 10 + (r == h); }
+    /* 6.5.2.2p1, 6.5.3.2p4: fp(x) and (*fp)(x) call the function */
+    if (k == 10) return p(k);
+    if (k == 11) return (*p)(k) + (**p)(1);
+    if (k == 12) { int (*t[2])(int) = {h, g}; return tab[1](k) + tab[2](1) + t[0](100); }
+    if (k == 13) { struct op o = {h, 3}; struct op *po = &o; return o.fn(k) + po->fn(o.k); }
+    if (k == 14) return (k > 13 ? g : h)(k) + (k > 20 ? g : h)(1);
+    if (k == 15) return apply(h, k) + apply(g, 1);
+    if (k == 16) return twice(apply, h, k);
+    if (k == 17) {
+        int (*q)(int) = 0;
+        unsigned char *d = (unsigned char *)&q;
+        unsigned char *s = (unsigned char *)&p;
+        for (int i = 0; i < (int)sizeof p; i++) d[i] = s[i];
+        return q(k);
+    }
+    if (k == 18) { void (*vb)(int) = bump; acc = 0; vb(k); (*vb)(2); return acc; }
+    /* the callee's and the arguments' side effects before the call */
+    if (k == 19) {
+        int i = 0, j = 5;
+        int (*t2[2])(int) = {g, h};
+        int r = t2[i++](j++);
+        return pick(k)(r) * 100 + i * 10 + j + calls;
+    }
+    /* undefined: 6.3.2.3p8, a type the function's is not compatible with */
+    if (k == 20) {
+        int (*bad)(int, int) = (int (*)(int, int))p;
+        return bad(k, 1);
+    }
+    /* undefined: an address no function is at */
+    if (k == 21) {
+        union pun u;
+        u.n = 64;
+        return u.fn(k);
+    }
+    /* undefined: 6.5.3.2p4, a null pointer */
+    if (k == 22) {
+        int (*z)(int) = 0;
+        return z(k);
+    }
     return 0;
 }

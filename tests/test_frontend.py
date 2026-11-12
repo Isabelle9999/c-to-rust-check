@@ -105,14 +105,14 @@ def test_reject(name: str, error: str) -> None:
 
 
 def test_golden_schema_version() -> None:
-    """Every golden JSON must carry schema_version: 15."""
+    """Every golden JSON must carry schema_version: 16."""
     for name in _PROGRAMS:
         golden = os.path.join(_GOLDENS, f"{name}.json")
         with open(golden) as f:
             data = json.load(f)
         assert (
-            data.get("schema_version") == 15
-        ), f"{name}.json missing schema_version: 15"
+            data.get("schema_version") == 16
+        ), f"{name}.json missing schema_version: 16"
 
 
 def test_reject_goto_full_message() -> None:
@@ -765,7 +765,7 @@ def test_heap_decls(tmp_path: Any) -> None:
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
     assert data["libs"] == ["malloc", "calloc", "realloc", "free"]
-    assert data["schema_version"] == 15
+    assert data["schema_version"] == 16
     calls = [
         e
         for e in _collect_exprs(data["functions"][0])
@@ -836,7 +836,7 @@ def test_fn_pointer_types(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 15
+    assert data["schema_version"] == 16
     funcs = {fn["name"]: fn for fn in data["functions"]}
     assert funcs["apply"]["params"][0]["type"] == {"ptr": _FN2}
     assert funcs["pick"]["ret"] == {"ptr": _FN2}
@@ -854,6 +854,47 @@ def test_fn_pointer_types(tmp_path: Any) -> None:
         if isinstance(e, dict) and e.get("kind") == "cast"
     ]
     assert [c["type"] for c in casts] == [{"ptr": _FN1}]
+
+
+_CALL_SRC = (
+    "void *malloc(unsigned long);\n"
+    "int g(int x) { return x; }\n"
+    "struct op { int (*fn)(int); };\n"
+    "int f(int k) {\n"
+    "  int (*fp)(int) = g; int (*tab[2])(int) = {g, g}; struct op o = {g};\n"
+    "  void *m = malloc(1); (void)m;\n"
+    "  return fp(k) + (*fp)(k) + tab[1](k) + (k ? g : g)(k) + o.fn(k) + g(k); }\n"
+)
+
+
+def test_fn_calls(tmp_path: Any) -> None:
+    """A call through a variable, through *fp, through a table element,
+    through a ?: and through a member is a callptr node holding its callee;
+    a call of a defined or a library function stays a call by
+    name (6.5.2.2p1)."""
+    path = tmp_path / "t.c"
+    path.write_text(_CALL_SRC)
+    result = subprocess.run(
+        ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)
+    f = [fn for fn in data["functions"] if fn["name"] == "f"][0]
+    exprs = [e for e in _collect_exprs(f) if isinstance(e, dict)]
+    ptrs = [e for e in exprs if e.get("kind") == "callptr"]
+    assert [p["fn"]["kind"] for p in ptrs] == [
+        "var",
+        "deref",
+        "index",
+        "ternary",
+        "member",
+    ]
+    assert ptrs[0]["fn"] == {"kind": "var", "name": "fp"}
+    assert ptrs[1]["fn"]["e"] == {"kind": "var", "name": "fp"}
+    assert ptrs[2]["fn"]["base"] == {"kind": "var", "name": "tab"}
+    assert all(len(p["args"]) == 1 for p in ptrs)
+    calls = [e["name"] for e in exprs if e.get("kind") == "call"]
+    assert sorted(calls) == ["g", "malloc"]
 
 
 _FN_REJECTS = [

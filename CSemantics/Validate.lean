@@ -96,6 +96,7 @@ def coreNFExpr : CExpr → Bool
   | .index b i    => coreNFExpr b && coreNFExpr i
   | .cast _ e     => coreNFExpr e
   | .call _ _      => false
+  | .callPtr _ _   => false
   | .assign _ _ _  => false
   | .incdec _ _ _  => false
   | .ternary _ _ _ => false
@@ -120,9 +121,11 @@ decreasing_by all_goals first
   | decreasing_tactic
   | (have := List.sizeOf_lt_of_mem ‹_ ∈ _›; simp only [Prod.mk.sizeOf_spec] at this; simp_wf; omega)
 
--- true iff e is a call whose every argument is a core expression
-private def isCallWithCoreArgs : CExpr → Bool
+-- true iff e is a call whose every argument is a core expression; through a
+-- pointer, its callee too
+def isCallWithCoreArgs : CExpr → Bool
   | .call _ args => args.attach.all (fun ⟨a, _⟩ => coreNFExpr a)
+  | .callPtr fe args => coreNFExpr fe && args.attach.all (fun ⟨a, _⟩ => coreNFExpr a)
   | _            => false
 
 -- inLoop: some enclosing whl catches a brk
@@ -267,6 +270,11 @@ private def checkExpr (funs : Std.HashMap String CFunc) (libs : List String)
         .error ⟨curLoc, .ArityMismatch callee arity args.length⟩
       else args.attach.forM
         (fun ⟨a, _⟩ => checkExpr funs libs scope constVars fn curLoc enumConsts enumTypes a)
+  -- the arity is typeOf's, from the callee's type
+  | .callPtr fe args =>
+    checkExpr funs libs scope constVars fn curLoc enumConsts enumTypes fe *>
+    args.attach.forM
+      (fun ⟨a, _⟩ => checkExpr funs libs scope constVars fn curLoc enumConsts enumTypes a)
   | .assign _ l r =>
     (match l with
      | .var n =>
@@ -451,13 +459,19 @@ private def checkConvArgsAt (ctx : TyCtx) (enumConsts : List String) (enumTypes 
     checkConvArgsAt ctx enumConsts enumTypes fn curLoc callee ps as' (i + 1)
   | _, _, _ => .ok ()
 
--- checkConvCall: look up callee, then check every argument against its parameter
+-- checkConvCall: when e is a call, look up its callee (through a pointer,
+-- the callee's type), then check every argument against its parameter
 private def checkConvCall (ctx : TyCtx)
     (enumConsts : List String) (enumTypes : List CEnumDef) (fn : String) (curLoc : Option Loc)
-    (callee : String) (args : List CExpr) : Except (Located ValidationError) Unit :=
-  match calleeSig ctx callee with
-  | .none             => .ok ()  -- unknown-function already reported by validate
-  | .some (_, params) => checkConvArgsAt ctx enumConsts enumTypes fn curLoc callee params args 0
+    (e : CExpr) : Except (Located ValidationError) Unit :=
+  match e with
+  | .call callee args => match calleeSig ctx callee with
+    | .none             => .ok ()  -- unknown-function already reported by validate
+    | .some (_, params) => checkConvArgsAt ctx enumConsts enumTypes fn curLoc callee params args 0
+  | .callPtr fe args => match fnSig ctx fe with
+    | .none             => .ok ()  -- not a function pointer: typeOf already rejected it
+    | .some (_, params) => checkConvArgsAt ctx enumConsts enumTypes fn curLoc (calleeName fe) params args 0
+  | _ => .ok ()
 
 -- checkConvSite: e's type must equal destTy exactly (assign / init / return);
 -- when e is itself a call, also check its arguments
@@ -467,9 +481,7 @@ private def checkConvSite (ctx : TyCtx)
   (match destTy with
    | .array _ _ => .ok ()
    | _          => checkConvExpr ctx enumConsts enumTypes fn site curLoc destTy e) *>
-  (match e with
-   | .call callee args => checkConvCall ctx enumConsts enumTypes fn curLoc callee args
-   | _                  => .ok ())
+  checkConvCall ctx enumConsts enumTypes fn curLoc e
 
 -- checkConvStmt: walks an elaborated (core-form) function body, checking the
 -- four conversion sites: decl-init, assign, return, and call arguments.
@@ -502,8 +514,7 @@ private def checkConvStmt (ctx : TyCtx)
   | .brk           => .ok ()
   | .ret (.some e) => checkConvSite ctx enumConsts enumTypes fn "return" curLoc retTy e
   | .ret .none     => .ok ()
-  | .exprstmt (.call callee args) => checkConvCall ctx enumConsts enumTypes fn curLoc callee args
-  | .exprstmt _                   => .ok ()
+  | .exprstmt e    => checkConvCall ctx enumConsts enumTypes fn curLoc e
   | .block body => body.attach.forM (fun ⟨s, _⟩ => checkConvStmt ctx enumConsts enumTypes fn retTy curLoc s)
   | .codeLoc l s => checkConvStmt ctx enumConsts enumTypes fn retTy (some l) s
 termination_by s => sizeOf s
@@ -757,5 +768,9 @@ def initConfig (vp : ValidatedProgram) (fn : String) (args : List Arg) (detect :
       | _, .scalar v => .ok (sc.insert p.name (.some v), m)
       | _, .array _  => .error (.ArgTypeMismatch p.name))
     ((∅ : Std.HashMap String (Option Value)), mem0)
+  -- each function's block, by the function it holds
+  let fns := vp.prog.functions.foldl (fun m f => match statics[fnObj f.name]? with
+    | some (_, b) => m.insert b f.name
+    | none        => m) ∅
   return { cont := .seq f.body .stop, env := { scalars, objs := statics, detect }, calls := [],
-           funcs := vp.funs, mem, statics }
+           funcs := vp.funs, fns, mem, statics }

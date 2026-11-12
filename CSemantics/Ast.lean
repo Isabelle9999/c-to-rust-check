@@ -67,6 +67,8 @@ inductive CExpr where
   | comma   (first second : CExpr)
   | index   (base idx : CExpr)
   | call    (name : String) (args : List CExpr)
+  -- a call through a pointer to a function (C11 6.5.2.2p1)
+  | callPtr (fn : CExpr) (args : List CExpr)
   -- surface: assign in expression position; elaborator lifts to CStmt.assign
   | assign  (op : String) (lhs : CExpr) (rhs : CExpr)
   -- explicit type conversion; evaluates operand then applies convert to target type
@@ -206,6 +208,7 @@ partial def mapE {m : Type → Type} [Monad m] (f : CExpr → m CExpr) (e : CExp
     | .comma a b       => do pure (CExpr.comma (← g a) (← g b))
     | .index b i       => do pure (CExpr.index (← g b) (← g i))
     | .call n as       => do pure (CExpr.call n (← as.mapM g))
+    | .callPtr x as    => do pure (CExpr.callPtr (← g x) (← as.mapM g))
     | .assign o l r    => do pure (CExpr.assign o (← g l) (← g r))
     | .cast t x        => do pure (CExpr.cast t (← g x))
     | .addrOf x        => do pure (CExpr.addrOf (← g x))

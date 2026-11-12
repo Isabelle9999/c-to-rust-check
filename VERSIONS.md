@@ -1,10 +1,15 @@
 # VERSIONS
-JSON AST schema: 15
+JSON AST schema: 16
 Semantics version: 14
 
-The Lean importer accepts only schema_version 15.  Documents with a missing or
+The Lean importer accepts only schema_version 16.  Documents with a missing or
 different schema_version are rejected before any other field is read, with an error
 naming the found and expected versions.
+
+Schema v15 → v16: a call through a pointer to a function is
+`{"kind": "callptr", "fn": <expr>, "args": [<expr>, ...]}` (C11 6.5.2.2p1),
+its callee an expression of pointer to function type; a call whose callee
+is a name no object in scope has stays `{"kind": "call", "name": ...}`.
 
 Schema v14 → v15: a type may be a function type, `{"fn": <result>,
 "params": [<type>, ...]}`, which names a function's result and its

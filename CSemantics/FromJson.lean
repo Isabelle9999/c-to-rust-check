@@ -186,6 +186,10 @@ private partial def fromJsonCExpr? (enums : List CEnumDef) (ss : List CType) (j 
     let argsArr ← j.getObjVal? "args" >>= Json.getArr?
     let args    ← argsArr.toList.mapM (fromJsonCExpr? enums ss)
     return .call name args
+  | "callptr" =>
+    let argsArr ← j.getObjVal? "args" >>= Json.getArr?
+    return .callPtr (← j.getObjVal? "fn" >>= fromJsonCExpr? enums ss)
+      (← argsArr.toList.mapM (fromJsonCExpr? enums ss))
   -- assign in expression position (e.g. inside comma in min3)
   | "assign"  =>
     return .assign (← j.getObjValAs? String "op")
@@ -450,6 +454,7 @@ private def kids : CExpr → List CExpr
   | .member e _ _ | .quiet e | .field e _ _ _ => [e]
   | .ternary c t f => [c, t, f]
   | .call _ as => as
+  | .callPtr e as => e :: as
   | .initList its | .compound _ its => its.map (·.2)
   | _ => []
 
@@ -584,15 +589,15 @@ private def parseLibs? (j : Json) : Except String (List String) := do
     else .ok ()
   return names
 
--- CProgram: schema_version must be exactly 15; checked before any other
+-- CProgram: schema_version must be exactly 16; checked before any other
 -- field; the enumerators come first, for the array lengths and assertions,
 -- then the structs and unions
 instance : Lean.FromJson CProgram where
   fromJson? j := do
     let sv ← match j.getObjVal? "schema_version" with
-      | .error _ => .error "schema_version: missing, expected 15"
+      | .error _ => .error "schema_version: missing, expected 16"
       | .ok v    => v.getInt?
-    if sv ≠ 15 then .error s!"schema_version: expected 15, got {sv}"
+    if sv ≠ 16 then .error s!"schema_version: expected 16, got {sv}"
     else do
     let file      ← j.getObjValAs? String       "file"
     let enums     ← match j.getObjVal? "enums" with
@@ -711,6 +716,8 @@ private def toJsonCExpr : CExpr → Json
     Json.mkObj [("base", toJsonCExpr b), ("idx", toJsonCExpr i), ("kind", .str "index")]
   | .call n args     =>
     Json.mkObj [("args", .arr (args.map toJsonCExpr).toArray), ("kind", .str "call"), ("name", .str n)]
+  | .callPtr fe args =>
+    Json.mkObj [("args", .arr (args.map toJsonCExpr).toArray), ("fn", toJsonCExpr fe), ("kind", .str "callptr")]
   | .assign op l r   =>
     Json.mkObj [("kind", .str "assign"), ("lhs", toJsonCExpr l), ("op", .str op), ("rhs", toJsonCExpr r)]
   | .cast ty e       =>
@@ -829,7 +836,7 @@ instance : Lean.ToJson CProgram where
   toJson p :=
     let base := [("file",           .str p.file),
                  ("functions",      .arr (p.functions.map toJsonCFunc).toArray),
-                 ("schema_version", .num 15)]
+                 ("schema_version", .num 16)]
     let withEnums := if p.enums.isEmpty then base
       else base ++ [("enums", .arr (p.enums.map toJsonCEnumDef).toArray)]
     let withEnums := if p.structs.isEmpty then withEnums

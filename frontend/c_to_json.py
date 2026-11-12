@@ -678,7 +678,7 @@ class Exporter:
         result: dict = {
             "file": os.path.basename(path),
             "functions": funcs,
-            "schema_version": 15,
+            "schema_version": 16,
         }
         if self._libs:
             result["libs"] = self._libs
@@ -1390,11 +1390,16 @@ class Exporter:
             return self._member(node)
 
         if isinstance(node, c_ast.FuncCall):
-            if not isinstance(node.name, c_ast.ID):
-                raise Reject(
-                    f"RejectUnsupported(FuncCall.name={type(node.name).__name__})"
-                )
+            # a name no object has is a function's, called by name; any
+            # other callee is a pointer to a function (6.5.2.2p1)
+            direct = (
+                isinstance(node.name, c_ast.ID)
+                and self._lookup(node.name.name)[0] is None
+            )
+            fn = None if direct else self._expr(node.name)
             args = [self._expr(a) for a in (node.args.exprs if node.args else [])]
+            if fn is not None:
+                return {"args": args, "fn": fn, "kind": "callptr"}
             return {"args": args, "kind": "call", "name": node.name.name}
 
         # assignment expression (e.g. inside comma in min3)

@@ -3,7 +3,7 @@ import CSemantics.Types
 
 -- noncall: true for any rhs that is NOT a call expression
 def noncall : CExpr → Bool
-  | .call _ _ => false
+  | .call _ _ | .callPtr _ _ => false
   | _         => true
 
 -- seqCanPop: false for loop and scope frames; seq-empty must not fire at
@@ -200,6 +200,21 @@ def heapBlock (m : Mem) (p : Ptr) : Except Trap BlockId := do
   if !(m.blocks[b]?.any (·.live)) then throw .doubleFree
   return b
 
+-- the function a call through a pointer calls (C11 6.5.2.2p1): the
+-- callee's value, determinate (D5); a null one is nullDeref, as fp(x) is
+-- (*fp)(x); one at no function's own address, or at a function whose type
+-- the pointee is not compatible with, is badFnCall (6.3.2.3p8). enums are
+-- resolved before a run
+def fnOf (c : Config) (fe : CExpr) : Except Trap String := do
+  let .ptr pt p ← evalDet (seen c.mem c.env [fe]) c.env fe | throw (.notCore "callptr")
+  if p.addr == 0 then throw .nullDeref
+  let some b := p.prov | throw .badFnCall
+  let some f := c.fns[b]? | throw .badFnCall
+  if (objPtr c.mem b).addr != p.addr then throw .badFnCall
+  let some cf := c.funcs[f]? | throw (.unknownFunction f)
+  if !compatible [] pt (fnType cf) then throw .badFnCall
+  return f
+
 -- a call to one of C11 7.22.3's four functions: each argument by evalDet,
 -- left to right (D5), then the memory the call leaves and the value it
 -- gives, or the trap free and realloc raise. a zero size is a block of no
@@ -305,7 +320,7 @@ def step? (c : Config) : Option Next :=
           some (.cont { c with
             cont := .seq rest k
             env  := { c.env with scalars := c.env.scalars.insert name .none } })
-      | .decl name _ (.some e) =>
+      | .decl name ty (.some e) =>
           if noncall e then
             let m := seen c.mem c.env [e]
             match evalExpr m c.env e with
@@ -345,7 +360,15 @@ def step? (c : Config) : Option Next :=
                                      callee    := f
                                      callerLoc := c.curLoc } :: c.calls
                           mem   := m })
-            -- noncall = true for all; unreachable since noncall e = false iff e = .call
+            -- the callee resolved, the same statement over its name
+            | .callPtr fe args =>
+                match fnOf c fe with
+                | .error t => some (.halt (.trapped t))
+                | .ok f    =>
+                    some (.cont { c with
+                      cont := .seq (.decl name ty (.some (.call f args)) :: rest) k
+                      mem  := seen c.mem c.env [fe] })
+            -- noncall = true for all; unreachable since noncall e = false iff e is a call
             | .intlit _ _ _ | .var _ | .binop _ _ _ | .unop _ _ | .index _ _
             | .assign _ _ _ | .incdec _ _ _ | .ternary _ _ _ | .comma _ _ | .cast _ _ | .enumConst _
             | .addrOf _ | .deref _ | .sizeofExpr _ | .member _ _ _ | .field _ _ _ _ | .unseq _ _ | .quiet _
@@ -396,7 +419,14 @@ def step? (c : Config) : Option Next :=
                                        callee    := f
                                        callerLoc := c.curLoc } :: c.calls
                             mem   := m })
-              -- noncall = true for all; unreachable since noncall e = false iff e = .call
+              | .callPtr fe args =>
+                  match fnOf c fe with
+                  | .error t => some (.halt (.trapped t))
+                  | .ok f    =>
+                      some (.cont { c with
+                        cont := .seq (.assign "=" (.var x) (.call f args) :: rest) k
+                        mem  := seen c.mem c.env [fe] })
+              -- noncall = true for all; unreachable since noncall e = false iff e is a call
               | .intlit _ _ _ | .var _ | .binop _ _ _ | .unop _ _ | .index _ _
               | .assign _ _ _ | .incdec _ _ _ | .ternary _ _ _ | .comma _ _ | .cast _ _ | .enumConst _
               | .addrOf _ | .deref _ | .sizeofExpr _ | .member _ _ _ | .field _ _ _ _ | .unseq _ _ | .quiet _
@@ -446,7 +476,14 @@ def step? (c : Config) : Option Next :=
                                      callee    := f
                                      callerLoc := c.curLoc } :: c.calls
                           mem   := m })
-            -- noncall = true for all; unreachable since noncall e = false iff e = .call
+            | .callPtr fe args =>
+                match fnOf c fe with
+                | .error t => some (.halt (.trapped t))
+                | .ok f    =>
+                    some (.cont { c with
+                      cont := .seq (.exprstmt (.call f args) :: rest) k
+                      mem  := seen c.mem c.env [fe] })
+            -- noncall = true for all; unreachable since noncall e = false iff e is a call
             | .intlit _ _ _ | .var _ | .binop _ _ _ | .unop _ _ | .index _ _
             | .assign _ _ _ | .incdec _ _ _ | .ternary _ _ _ | .comma _ _ | .cast _ _ | .enumConst _
             | .addrOf _ | .deref _ | .sizeofExpr _ | .member _ _ _ | .field _ _ _ _ | .unseq _ _ | .quiet _
@@ -628,6 +665,16 @@ inductive Step : Config → Next → Prop
                    callee    := f
                    callerLoc := c.curLoc } :: c.calls
         mem   := seen c.mem c.env args })
+  | ptrDeclTrap {c name ty fe args rest k t} :
+      c.cont = .seq (.decl name ty (.some (.callPtr fe args)) :: rest) k →
+      fnOf c fe = .error t →
+      Step c (.halt (.trapped t))
+  | ptrDecl {c name ty fe args rest k f} :
+      c.cont = .seq (.decl name ty (.some (.callPtr fe args)) :: rest) k →
+      fnOf c fe = .ok f →
+      Step c (.cont { c with
+        cont := .seq (.decl name ty (.some (.call f args)) :: rest) k
+        mem  := seen c.mem c.env [fe] })
   | assignScalarUnbound {c x e rest k} :
       c.cont = .seq (.assign "=" (.var x) e :: rest) k →
       noncall e = true →
@@ -701,6 +748,22 @@ inductive Step : Config → Next → Prop
                    callee    := f
                    callerLoc := c.curLoc } :: c.calls
         mem   := seen c.mem c.env args })
+  | ptrAssignUnbound {c x fe args rest k} :
+      c.cont = .seq (.assign "=" (.var x) (.callPtr fe args) :: rest) k →
+      c.env.scalars.contains x = false →
+      Step c (.halt (.trapped (.unboundVar x)))
+  | ptrAssignTrap {c x fe args rest k t} :
+      c.cont = .seq (.assign "=" (.var x) (.callPtr fe args) :: rest) k →
+      c.env.scalars.contains x = true →
+      fnOf c fe = .error t →
+      Step c (.halt (.trapped t))
+  | ptrAssign {c x fe args rest k f} :
+      c.cont = .seq (.assign "=" (.var x) (.callPtr fe args) :: rest) k →
+      c.env.scalars.contains x = true →
+      fnOf c fe = .ok f →
+      Step c (.cont { c with
+        cont := .seq (.assign "=" (.var x) (.call f args) :: rest) k
+        mem  := seen c.mem c.env [fe] })
   | assignIndexTrap {c b i e rest k t} :
       c.cont = .seq (.assign "=" (.index b i) e :: rest) k →
       storeIndex c.mem c.env b i e = .error t →
@@ -762,6 +825,16 @@ inductive Step : Config → Next → Prop
                    callee    := f
                    callerLoc := c.curLoc } :: c.calls
         mem   := seen c.mem c.env args })
+  | ptrExprstmtTrap {c fe args rest k t} :
+      c.cont = .seq (.exprstmt (.callPtr fe args) :: rest) k →
+      fnOf c fe = .error t →
+      Step c (.halt (.trapped t))
+  | ptrExprstmt {c fe args rest k f} :
+      c.cont = .seq (.exprstmt (.callPtr fe args) :: rest) k →
+      fnOf c fe = .ok f →
+      Step c (.cont { c with
+        cont := .seq (.exprstmt (.call f args) :: rest) k
+        mem  := seen c.mem c.env [fe] })
   | iteTrap {c cond thn els rest k t} :
       c.cont = .seq (.ite cond thn els :: rest) k →
       evalCond (seen c.mem c.env [cond]) c.env cond = .error t →
@@ -935,6 +1008,13 @@ theorem step?_sound : ∀ c n, step? c = some n → Step c n := by
                     exact Step.callDeclArgTrap hcont hheap hfunc hargs
                   · rename_i sc hargs; cases Option.some.inj h
                     exact Step.callDecl hcont hheap hfunc hargs
+          | callPtr fe args =>
+              simp [step?, hcont, noncall] at h
+              split at h
+              · rename_i t hf; cases Option.some.inj h
+                exact Step.ptrDeclTrap hcont hf
+              · rename_i f hf; cases Option.some.inj h
+                exact Step.ptrDecl hcont hf
           | intlit _ _ _ | var _ | binop _ _ _ | unop _ _ | index _ _ | assign _ _ _ | incdec _ _ _ | ternary _ _ _ | comma _ _ | cast _ _ | enumConst _ | addrOf _ | deref _ | sizeofExpr _ | member _ _ _ | field _ _ _ _ | unseq _ _ | quiet _ | initList _ | compound _ _ | agg _ _ =>
               simp [step?, hcont, noncall] at h
               split at h
@@ -972,6 +1052,22 @@ theorem step?_sound : ∀ c n, step? c = some n → Step c n := by
                           exact Step.callAssignArgTrap hcont hx hheap hfunc hargs
                         · rename_i sc hargs; cases Option.some.inj h
                           exact Step.callAssign hcont hx hheap hfunc hargs
+              · simp [step?, hcont, noncall, hop] at h
+          | callPtr fe args =>
+              by_cases hop : op = "="
+              · subst hop
+                cases hx : c.env.scalars.contains x with
+                | false =>
+                    simp [step?, hcont, noncall, hx] at h
+                    subst h
+                    exact Step.ptrAssignUnbound hcont hx
+                | true =>
+                    simp [step?, hcont, noncall, hx] at h
+                    split at h
+                    · rename_i t hf; cases Option.some.inj h
+                      exact Step.ptrAssignTrap hcont hx hf
+                    · rename_i f hf; cases Option.some.inj h
+                      exact Step.ptrAssign hcont hx hf
               · simp [step?, hcont, noncall, hop] at h
           | intlit _ _ _ | var _ | binop _ _ _ | unop _ _ | index _ _ | assign _ _ _ | incdec _ _ _ | ternary _ _ _ | comma _ _ | cast _ _ | enumConst _ | addrOf _ | deref _ | sizeofExpr _ | member _ _ _ | field _ _ _ _ | unseq _ _ | quiet _ | initList _ | compound _ _ | agg _ _ =>
               by_cases hop : op = "="
@@ -1014,7 +1110,7 @@ theorem step?_sound : ∀ c n, step? c = some n → Step c n := by
               exact Step.assignDeref hcont hs
           · simp at h
       | .assign _ (.intlit _ _ _) _ | .assign _ (.binop _ _ _) _ | .assign _ (.unop _ _) _
-      | .assign _ (.call _ _) _ | .assign _ (.assign _ _ _) _ | .assign _ (.incdec _ _ _) _
+      | .assign _ (.call _ _) _ | .assign _ (.callPtr _ _) _ | .assign _ (.assign _ _ _) _ | .assign _ (.incdec _ _ _) _
       | .assign _ (.ternary _ _ _) _ | .assign _ (.comma _ _) _ | .assign _ (.cast _ _) _
       | .assign _ (.enumConst _) _ | .assign _ (.addrOf _) _ | .assign _ (.sizeofExpr _) _
       | .assign _ (.member _ _ _) _ | .assign _ (.field _ _ _ _) _ | .assign _ (.unseq _ _) _ | .assign _ (.quiet _) _
@@ -1040,6 +1136,13 @@ theorem step?_sound : ∀ c n, step? c = some n → Step c n := by
                     exact Step.callExprstmtArgTrap hcont hheap hfunc hargs
                   · rename_i sc hargs; cases Option.some.inj h
                     exact Step.callExprstmt hcont hheap hfunc hargs
+          | callPtr fe args =>
+              simp [step?, hcont, noncall] at h
+              split at h
+              · rename_i t hf; cases Option.some.inj h
+                exact Step.ptrExprstmtTrap hcont hf
+              · rename_i f hf; cases Option.some.inj h
+                exact Step.ptrExprstmt hcont hf
           | intlit _ _ _ | var _ | binop _ _ _ | unop _ _ | index _ _ | assign _ _ _ | incdec _ _ _ | ternary _ _ _ | comma _ _ | cast _ _ | enumConst _ | addrOf _ | deref _ | sizeofExpr _ | member _ _ _ | field _ _ _ _ | unseq _ _ | quiet _ | initList _ | compound _ _ | agg _ _ =>
               simp [step?, hcont, noncall] at h
               split at h
@@ -1175,6 +1278,10 @@ theorem step?_complete : ∀ c n, Step c n → step? c = some n := by
       simp [step?, hcont, noncall, hheap, hfunc, hargs]
   | callDecl hcont hheap hfunc hargs =>
       simp [step?, hcont, noncall, hheap, hfunc, hargs]
+  | ptrDeclTrap hcont hf =>
+      simp [step?, hcont, noncall, hf]
+  | ptrDecl hcont hf =>
+      simp [step?, hcont, noncall, hf]
   | assignScalarUnbound hcont hnc hub =>
       simp [step?, hcont, hnc, hub]
   | assignScalarTrap hcont hnc hb heval =>
@@ -1195,6 +1302,12 @@ theorem step?_complete : ∀ c n, Step c n → step? c = some n := by
       simp [step?, hcont, noncall, hbound, hheap, hfunc, hargs]
   | callAssign hcont hbound hheap hfunc hargs =>
       simp [step?, hcont, noncall, hbound, hheap, hfunc, hargs]
+  | ptrAssignUnbound hcont hub =>
+      simp [step?, hcont, noncall, hub]
+  | ptrAssignTrap hcont hbound hf =>
+      simp [step?, hcont, noncall, hbound, hf]
+  | ptrAssign hcont hbound hf =>
+      simp [step?, hcont, noncall, hbound, hf]
   | assignIndexTrap hcont hs =>
       simp [step?, hcont, hs]
   | assignIndex hcont hs =>
@@ -1217,6 +1330,10 @@ theorem step?_complete : ∀ c n, Step c n → step? c = some n := by
       simp [step?, hcont, noncall, hheap, hfunc, hargs]
   | callExprstmt hcont hheap hfunc hargs =>
       simp [step?, hcont, noncall, hheap, hfunc, hargs]
+  | ptrExprstmtTrap hcont hf =>
+      simp [step?, hcont, noncall, hf]
+  | ptrExprstmt hcont hf =>
+      simp [step?, hcont, noncall, hf]
   | iteTrap hcont heval =>
       simp [step?, hcont, heval]
   | iteFalse hcont heval hzero =>

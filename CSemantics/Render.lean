@@ -87,6 +87,8 @@ private def renderExpr : CExpr → String
   | .call n args     =>
       let argStrs := args.attach.map fun ⟨e, _⟩ => renderExpr e
       n ++ "(" ++ commas argStrs ++ ")"
+  | .callPtr fe args =>
+      "(" ++ renderExpr fe ++ ")(" ++ commas (args.attach.map fun ⟨e, _⟩ => renderExpr e) ++ ")"
   | .assign op l r   => "(" ++ renderExpr l ++ " " ++ op ++ " " ++ renderExpr r ++ ")"
   | .cast ty e       => "((" ++ renderType ty ++ ")(" ++ renderExpr e ++ "))"
   | .enumConst n     => n
@@ -183,6 +185,7 @@ private def renderStmt : String → CStmt → String
   | _, .exprstmt (.unseq _ _) => ""
   -- an expression statement is a void expression (6.8.3p2)
   | ind, .exprstmt (.call f as) => ind ++ renderExpr lits (.call f as) ++ ";\n"
+  | ind, .exprstmt (.callPtr fe as) => ind ++ renderExpr lits (.callPtr fe as) ++ ";\n"
   | ind, .exprstmt e    => ind ++ "(void)" ++ renderExpr lits e ++ ";\n"
   | ind, .block body    => ind ++ "{\n" ++ renderStmts (ind ++ "    ") body ++ ind ++ "}\n"
   | ind, .codeLoc _ s   => renderStmt ind s

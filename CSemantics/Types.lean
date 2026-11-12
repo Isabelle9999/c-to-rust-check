@@ -531,6 +531,11 @@ def fnType (f : CFunc) : CType := .fn f.ret (f.params.map (stripTopConst ·.ty))
 -- literal's __litK is
 def fnObj (name : String) : String := "__fn_" ++ name
 
+-- a call through a pointer's callee, by name in messages
+def calleeName : CExpr → String
+  | .var n => n
+  | _      => "(*)"
+
 -- Static type of an expression; does NOT require core-normal form.
 -- enumConsts: enumerator member names (for .enumConst lookup).
 -- enumTypes: enum definitions (for resolving .enum CType to an IntType).
@@ -697,6 +702,21 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
         fun argTys =>
         checkCallArgs enumTypes params args argTys *>
         .ok ret
+  -- C11 6.5.2.2p1, p2: a pointer to a function, called with an argument
+  -- for each parameter, each assignable to it
+  | .callPtr fe args =>
+    typeOf ctx enumConsts enumTypes fe >>= fun fty =>
+    match decay fty with
+    | .ptr (.fn ret ps) _ =>
+      if args.length ≠ ps.length then
+        .error (.ArityMismatch (calleeName fe) ps.length args.length)
+      else
+        (args.attach.mapM (fun ⟨a, _⟩ => typeOf ctx enumConsts enumTypes a) :
+            Except TypeError (List CType)) >>=
+        fun argTys =>
+        checkCallArgs enumTypes (ps.map (⟨"", ·⟩)) args argTys *>
+        .ok ret
+    | _ => .error (.NotPointer fty)
   -- C11 6.5.3.2p3: &*e is e, not an lvalue, so a void * too
   | .addrOf (.deref e) =>
     typeOf ctx enumConsts enumTypes e >>= fun ty =>
@@ -752,6 +772,13 @@ decreasing_by
     | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CExpr)›; simp at h ⊢; omega)
     | simp_wf; omega
     | simp_wf
+
+-- a call through a pointer's result type and parameters, from the
+-- callee's own static type, in calleeSig's shape
+def fnSig (ctx : TyCtx) (fe : CExpr) : Option (CType × List Param) :=
+  match (typeOf ctx [] [] fe).toOption.map decay with
+  | some (.ptr (.fn ret ps) _) => some (ret, ps.map (⟨"", ·⟩))
+  | _ => none
 
 -- C11 6.7.9p17-20: the subobjects an initializer list sets, in order, each
 -- with its path from the object, type, byte offset and expression; an

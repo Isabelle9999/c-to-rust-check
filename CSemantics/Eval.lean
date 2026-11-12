@@ -557,6 +557,7 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
                 throw .addrTruncated
             return convert x86_64 it v
   | .call _ _      => throw (.notCore "call")
+  | .callPtr _ _   => throw (.notCore "callptr")
   | .assign _ _ _  => throw (.notCore "assign")
   | .incdec _ _ _  => throw (.notCore "incdec")
   | .ternary _ _ _ => throw (.notCore "ternary")
@@ -691,6 +692,7 @@ def exposes (mem : Mem) (env : Env) : CExpr → List BlockId
       own ++ exposes mem env e
   | .unop _ e | .quiet e | .field e _ _ _ => exposes mem env e
   | .agg _ items => items.attach.flatMap fun ⟨(_, _, _, e), _⟩ => exposes mem env e
+  | .callPtr fe args => exposes mem env fe ++ args.attach.flatMap fun ⟨a, _⟩ => exposes mem env a
   -- a check evaluates each guard, and the address of each access whose
   -- guard is nonzero (accLoc), so an access reached through an integer
   -- needs the exposure as any other does; an address reads nothing of its

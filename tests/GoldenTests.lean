@@ -2076,6 +2076,8 @@ private def trapInput : Trap → Option Int
   -- reached by runHeapOps instead: trap_classes.c cannot declare the
   -- allocation functions without moving the lines tests/crun_test.sh pins
   | .doubleFree | .invalidFree => none
+  -- reached by runFnPtrs instead
+  | .badFnCall => none
 
 private def runTrapClasses : IO Unit := do
   let src ← IO.FS.readFile "tests/locations/trap_classes.c"
@@ -2119,7 +2121,7 @@ private def runUbTable : IO Unit := do
     .indexOOB "a" 5 3, .uninitRead "u", .nullDeref, .deadDeref, .oobDeref, .constWrite,
     .indetUse, .ptrArithOOB, .deadPtrUse, .crossObjectPtrOp, .noReturnValue "fall",
     .signedOverflow, .badLeftShift, .unsequenced, .literalWrite, .misaligned, .invalidBool,
-    .addrTruncated, .aliasViolation, .doubleFree, .invalidFree, .unboundVar "x", .notCore "c",
+    .addrTruncated, .aliasViolation, .doubleFree, .invalidFree, .badFnCall, .unboundVar "x", .notCore "c",
     .unknownFunction "g", .unrepresentableLiteral 0 .dec ""]
   let name (t : Trap) := ((toString (repr t)).splitOn " ").head!.replace "Trap." ""
   let doc ← IO.FS.readFile "docs/semantics.md"
@@ -2577,7 +2579,7 @@ private def runInits : IO Unit := do
   if ((render vp.prog).splitOn "{.c = ((char)(0))}").length != 3 then
     throw (IO.userError ("inits: rendered union lists not {.c = ((char)(0))}: " ++ render vp.prog))
   -- an array of unknown size reaches the checker only through a document
-  let doc := "{\"schema_version\": 15, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", \"ret\": \"int\", " ++
+  let doc := "{\"schema_version\": 16, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", \"ret\": \"int\", " ++
     "\"params\": [], \"body\": [{\"kind\": \"decl\", \"name\": \"a\", \"type\": {\"array\": \"int\", \"open\": true}}, " ++
     "{\"kind\": \"return\", \"value\": {\"kind\": \"intlit\", \"radix\": 10, \"suffix\": \"\", \"value\": 0}}]}]}"
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse doc) : Except String CProgram))
@@ -3297,7 +3299,7 @@ private def runHeapDecls : IO Unit := do
       throw (IO.userError s!"heap: {src}: expected {want}, got {got}")
   -- a document the front end would never emit: a definition of one of the
   -- four reaches validate, which rejects the reserved name
-  let doc := "{\"schema_version\": 15, \"file\": \"t.c\", \"libs\": [\"malloc\"], \"functions\": " ++
+  let doc := "{\"schema_version\": 16, \"file\": \"t.c\", \"libs\": [\"malloc\"], \"functions\": " ++
     "[{\"name\": \"malloc\", \"ret\": {\"ptr\": \"void\"}, \"params\": [{\"name\": \"n\", " ++
     "\"type\": \"ulong\"}], \"body\": [{\"kind\": \"return\", \"value\": {\"kind\": \"cast\", " ++
     "\"type\": {\"ptr\": \"void\"}, \"e\": {\"kind\": \"var\", \"name\": \"n\"}}}]}]}"
@@ -3309,7 +3311,7 @@ private def runHeapDecls : IO Unit := do
   | .ok _ => throw (IO.userError "heap: a definition of malloc accepted")
   -- and a name 7.22.3 does not give
   match (Lean.fromJson? (← ofExcept (Lean.Json.parse
-      "{\"schema_version\": 15, \"file\": \"t.c\", \"libs\": [\"puts\"], \"functions\": []}"))
+      "{\"schema_version\": 16, \"file\": \"t.c\", \"libs\": [\"puts\"], \"functions\": []}"))
       : Except String CProgram) with
   | .error e =>
     if (e.splitOn "unknown library function puts").length < 2 then
@@ -3395,7 +3397,7 @@ private def runFnTypes : IO Unit := do
     if (got.splitOn want).length < 2 then
       throw (IO.userError s!"fnTypes: {src}: expected {want}, got {got}")
   -- a document whose function type carries a qualifier (6.7.3p9)
-  let doc := "{\"schema_version\": 15, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", " ++
+  let doc := "{\"schema_version\": 16, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", " ++
     "\"ret\": \"int\", \"params\": [{\"name\": \"p\", \"type\": {\"ptr\": {\"const\": true, " ++
     "\"fn\": \"int\", \"params\": [\"int\"]}}}], \"body\": [{\"kind\": \"return\", \"value\": " ++
     "{\"kind\": \"intlit\", \"radix\": 10, \"suffix\": \"\", \"value\": 0}}]}]}"
@@ -3674,16 +3676,19 @@ private def runHeap : IO Unit := do
   if !o.leaks.isEmpty then throw (IO.userError s!"heap: f(0): expected no leaks, got {o.leaks.length}")
   IO.println "heap fixture: each allocation C defines gives the value gcc and clang give in both modes; each one it leaves undefined traps in detection mode on its line; a run's leaked blocks are reported there, with their allocation's location"
 
--- a function designator as a pointer value (C11 6.3.2.1p4): every case of
--- the fixture C defines, none showing an address, gives what gcc and clang
--- give at -O0 and -O2, and the same in detection mode; f, &f and *f
--- elaborate to the one address of the function's object
+-- a function designator as a pointer value (C11 6.3.2.1p4), and a call
+-- through one (6.5.2.2p1): every case of the fixture C defines, none
+-- showing an address, gives what gcc and clang give at -O0 and -O2, and the
+-- same in detection mode; f, &f and *f elaborate to the one address of the
+-- function's object; a call through a pointer to no function, or to one of
+-- an incompatible type, traps on its line in both modes
 private def runFnPtrs : IO Unit := do
   let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/fnptrs.c"] }
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
   let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"fnptrs: {repr e}"))
   let run (k : Int) (d : Bool) := runProgram vp "f" [.scalar (vi32 k)] 10000 d
-  let vals : List Int := [15, 1, 111, 11, 111, 311, 11, 111, 11, 11]
+  let vals : List Int := [15, 1, 111, 11, 111, 311, 11, 111, 11, 11,
+    11, 14, 226, 32, 17, 32, 64, 18, 20, 1217]
   let mut lean : List Int := []
   for (k, v) in (List.range vals.length).zip vals do
     match run k false with
@@ -3693,7 +3698,16 @@ private def runFnPtrs : IO Unit := do
     | r => throw (IO.userError s!"fnptrs: f({k}): expected {v}, got {repr r}")
     if (run k true).toOption != (run k false).toOption then
       throw (IO.userError s!"fnptrs: f({k}): detection mode gives {repr (run k true)}")
-  -- against gcc and clang, as runAliasing compares
+  -- a call C leaves undefined traps on its own line, in both modes
+  for (k, t, line) in [((20 : Int), Trap.badFnCall, 98), (21, .badFnCall, 104), (22, .nullDeref, 109)] do
+    for d in [false, true] do
+      match run k d with
+      | .ok (.trapped t' (some l)) =>
+        if t' != t || l.line != line then
+          throw (IO.userError s!"fnptrs: f({k}) detect={d}: expected {repr t} on line {line}, got {repr t'} on {l.line}")
+      | r => throw (IO.userError s!"fnptrs: f({k}) detect={d}: expected {repr t}, got {repr r}")
+  -- against gcc and clang, as runAliasing compares. the incompatible cast
+  -- f(20) makes is a warning by design, off by the flag that names it
   let src ← IO.FS.readFile "tests/locations/fnptrs.c"
   let cSrc := "#include <stdio.h>\n" ++ src ++
     "int main(void) {\n" ++
@@ -3703,13 +3717,14 @@ private def runFnPtrs : IO Unit := do
   let tmpDir := "/tmp/lean_fnptrs"
   let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
   IO.FS.writeFile s!"{tmpDir}/t.c" cSrc
-  for (compilerPath, compilerName) in [("/usr/bin/gcc", "gcc"), ("/usr/bin/clang", "clang")] do
+  for (compilerPath, compilerName, off) in [("/usr/bin/gcc", "gcc", "-Wno-cast-function-type"),
+      ("/usr/bin/clang", "clang", "-Wno-cast-function-type-mismatch")] do
     if !(← System.FilePath.pathExists compilerPath) then
       throw (IO.userError s!"fnptrs: compiler not found: {compilerPath}")
     for opt in ["-O0", "-O2"] do
       let binFile := s!"{tmpDir}/t_{compilerName}{opt}"
       let cc ← IO.Process.output { cmd := compilerPath, args :=
-        #["-std=c11", "-Wall", "-Wextra", "-Werror", opt, "-o", binFile, s!"{tmpDir}/t.c"] }
+        #["-std=c11", "-Wall", "-Wextra", "-Werror", off, opt, "-o", binFile, s!"{tmpDir}/t.c"] }
       if cc.exitCode != 0 then
         throw (IO.userError s!"fnptrs: {compilerName} {opt} compile failed:\n{cc.stderr}")
       let r ← IO.Process.output { cmd := binFile, args := #[] }
@@ -3727,7 +3742,8 @@ private def runFnPtrs : IO Unit := do
   IO.FS.writeFile "/tmp/lean_fnptrs_render.c" (render vp.prog)
   -- translation_validate.sh's flags for an elaborated render
   let rc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra", "-Werror",
-    "-Wno-unused-variable", "-c", "/tmp/lean_fnptrs_render.c", "-o", "/tmp/lean_fnptrs_render.o"] }
+    "-Wno-unused-variable", "-Wno-cast-function-type", "-c", "/tmp/lean_fnptrs_render.c", "-o",
+    "/tmp/lean_fnptrs_render.o"] }
   if rc.exitCode != 0 then
     throw (IO.userError s!"fnptrs: rendered program does not compile: {rc.stderr}")
   -- the fixture's static table holds its functions' addresses
@@ -3754,7 +3770,26 @@ private def runFnPtrs : IO Unit := do
   match runProgram vp "f" [.scalar (vi32 1)] 10000 false with
   | .ok (.done (some (.int _ 3))) => pure ()
   | r => throw (IO.userError s!"fnptrs: the designators' program: expected 3, got {repr r}")
-  IO.println "function pointers: a designator, &f and *f are one pointer value; tables, members, byte copies and casts of one give the value gcc and clang give in both modes"
+  -- an indirect call stays in statement position with its own callee, its
+  -- argument cast to the parameter's type and its result through a
+  -- temporary of the result's type, as a direct call's
+  let path := "/tmp/lean_fnptrs_call.c"
+  IO.FS.writeFile path ("int g(int x) { return x; }\n" ++
+    "int f(int k) { int (*p)(int) = g; char c = (char)k; long r = p(c); return (int)r; }\n")
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"fnptrs: {repr e}"))
+  let body := ((vp.prog.functions.find? (·.name == "f")).map (·.body.map stripLocs)).getD []
+  let int_ : CType := .scalar ⟨true, .int_⟩ false
+  let long_ : CType := .scalar ⟨true, .long_⟩ false
+  let want : List CStmt := [.decl "__ct0" int_ (some (.callPtr (.var "p") [.cast int_ (.var "c")])),
+    .decl "r" long_ (some (.cast long_ (.var "__ct0")))]
+  if (body.drop 2).take 2 != want then
+    throw (IO.userError s!"fnptrs: the indirect call elaborates to {repr body}")
+  match runProgram vp "f" [.scalar (vi32 7)] 10000 false with
+  | .ok (.done (some (.int _ 7))) => pure ()
+  | r => throw (IO.userError s!"fnptrs: the indirect call's program: expected 7, got {repr r}")
+  IO.println "function pointers: a designator, &f and *f are one pointer value; tables, members, byte copies, casts and callbacks give the value gcc and clang give in both modes; a call through a pointer no function or another function's type traps"
 
 -- the refinement proof runs CPrograms.PairOrder: it must be the pipeline's
 -- own output for the corpus program, and start what initConfig starts
@@ -3886,6 +3921,7 @@ where
     | .comma a b    => findIntlitExpr a |>.orElse (fun () => findIntlitExpr b)
     | .index b i    => findIntlitExpr b |>.orElse (fun () => findIntlitExpr i)
     | .call _ args  => args.findSome? findIntlitExpr
+    | .callPtr fe args => findIntlitExpr fe |>.orElse (fun () => args.findSome? findIntlitExpr)
     | .addrOf e | .deref e | .sizeofExpr e | .member e _ _ | .field e _ _ _ => findIntlitExpr e
     | .initList its | .compound _ its => its.findSome? (findIntlitExpr ·.2)
     | .agg _ its    => its.findSome? (findIntlitExpr ·.2.2.2)
@@ -3934,24 +3970,24 @@ where
     | .codeLoc _ s        => findCastStmt s
     | _                   => none
 
--- schema_version gate: v14 and missing-version docs must be rejected with a
+-- schema_version gate: v15 and missing-version docs must be rejected with a
 -- clear error naming found and expected versions, before any field is read
 private def runSchemaVersionTest : IO Unit := do
-  -- schema_version 14: error must name both versions, not mention "radix"
-  let sv14doc := "{\"schema_version\": 14, \"file\": \"t.c\", \"functions\": []}"
-  let j ← ofExcept (Lean.Json.parse sv14doc)
+  -- schema_version 15: error must name both versions, not mention "radix"
+  let sv15doc := "{\"schema_version\": 15, \"file\": \"t.c\", \"functions\": []}"
+  let j ← ofExcept (Lean.Json.parse sv15doc)
   match (Lean.fromJson? j : Except String CProgram) with
-  | .ok _  => throw (IO.userError "schema_version gate: v14 doc unexpectedly accepted")
+  | .ok _  => throw (IO.userError "schema_version gate: v15 doc unexpectedly accepted")
   | .error msg =>
     if !msg.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: error has wrong prefix: {msg}")
-    if (msg.splitOn "14").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name found version 14: {msg}")
     if (msg.splitOn "15").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name expected version 15: {msg}")
+      throw (IO.userError s!"schema_version gate: error does not name found version 15: {msg}")
+    if (msg.splitOn "16").length < 2 then
+      throw (IO.userError s!"schema_version gate: error does not name expected version 16: {msg}")
     if (msg.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: error mentions 'radix' (too late): {msg}")
-    IO.println s!"schema_version gate (v14 rejected): {msg}"
+    IO.println s!"schema_version gate (v15 rejected): {msg}"
   -- missing schema_version: also rejected before field parsing
   let nodoc := "{\"file\": \"t.c\", \"functions\": []}"
   let j2 ← ofExcept (Lean.Json.parse nodoc)
@@ -3960,8 +3996,8 @@ private def runSchemaVersionTest : IO Unit := do
   | .error msg2 =>
     if !msg2.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: missing-version error has wrong prefix: {msg2}")
-    if (msg2.splitOn "15").length < 2 then
-      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 15: {msg2}")
+    if (msg2.splitOn "16").length < 2 then
+      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 16: {msg2}")
     if (msg2.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: missing-version error mentions 'radix': {msg2}")
     IO.println s!"schema_version gate (missing rejected): {msg2}"

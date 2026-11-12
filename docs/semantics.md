@@ -803,7 +803,8 @@ entry. The test column is the input of `f` in
 `runUbTable` checks this table against `Trap.j2` and `j2Clause`. The two
 free traps name a suite instead: that file cannot declare the allocation
 functions without moving the lines `tests/crun_test.sh` pins, so
-`runHeapOps` is what reaches them (§5.15).
+`runHeapOps` is what reaches them (§5.15); `badFnCall` is reached by
+`runFnPtrs` (§5.16).
 
 | Trap | J.2 | Clauses | Policy | Test |
 |---|---|---|---|---|
@@ -832,6 +833,7 @@ functions without moving the lines `tests/crun_test.sh` pins, so
 | `aliasViolation` | 37 | 6.5 | trap in detection mode; reads or writes the bytes in defined mode | f(25) |
 | `doubleFree` | 179 | 7.22.3.3, 7.22.3.5 | trap | `runHeapOps` |
 | `invalidFree` | 179 | 7.22.3.3, 7.22.3.5 | trap | `runHeapOps` |
+| `badFnCall` | 26 | 6.3.2.3 | trap (§5.16) | `runFnPtrs` |
 
 The other `Trap` constructors (`unboundVar`, `unknownFunction`, `notCore`,
 `unrepresentableLiteral`) are constraint violations or surface forms, not
@@ -1843,6 +1845,70 @@ each against gcc and clang at -O0 and -O2 and unchanged in detection mode,
 both renders compiled and the designators' elaborated shape checked; and
 15 more `oracleCases`, 9 accepted and 6 rejected.
 
+A call through a pointer calls the function it points to (6.5.2.2p1):
+
+- **The document.**  `{"kind": "callptr", "fn": <expr>, "args": [...]}`,
+  `CExpr.callPtr fn args` (schema 16).  The front end reads a call whose
+  callee is a name no object in scope has as a call by name, as before,
+  and any other as `callptr` with the callee as its expression: a
+  variable or parameter, `(*fp)`, `tab[i]`, `o.fn`, `(c ? f : g)` and a
+  call's result alike.  A name no declaration or function has stays a
+  call, so validate still reports `UnknownFunction` for it.
+- **Typing.**  The callee's type, decayed, must be `.ptr (.fn ret ps)`
+  (else `NotPointer`); the arguments must be as many as `ps`
+  (`ArityMismatch`, the callee named by `calleeName`: a variable's own
+  name, else `(*)`), each assignable to its parameter's type, as a
+  direct call's (6.5.2.2p2); the result is `ret`.  `fnSig` gives the same
+  result and parameters to the elaborator and the conversion check.
+- **Elaboration.**  The callee is elaborated first and then the arguments
+  left to right (6.5.2.2p10 leaves the order open; this elaborator fixes
+  it), with no order between any two of them (§5.6), each argument cast
+  to its parameter's type and the call kept in statement position or
+  lifted to a temporary of the result's type exactly as a direct call is;
+  its call-order entry is `callAcc (calleeName fe) t` (§5.7).
+- **The resolve step.**  A call through a pointer in one of the three call
+  positions (an initializer, an assignment to a variable, an expression
+  statement) steps to the same statement over the name of the function
+  the callee points to, in the memory the callee is evaluated in (`seen`),
+  and the existing call rules enter the frame on the next step, so no
+  frame logic exists twice.  `Step` has seven constructors for it,
+  `ptrDecl`, `ptrDeclTrap`, `ptrAssignUnbound`, `ptrAssign`,
+  `ptrAssignTrap`, `ptrExprstmt` and `ptrExprstmtTrap`, each keyed on
+  `fnOf`'s result (and, for an assignment, on whether the variable is
+  bound, as `callAssignUnbound` is); `step_iff` covers them, and
+  `fns_unchanged` (`CSemantics/Frame.lean`) says no step changes
+  `Config.fns`, the function each function's block holds, which
+  `initConfig` fills from the blocks `initStatics` allocates.
+- **`fnOf`'s checks, in order.**  The callee's value by `evalDet` (an
+  indeterminate one is `indetUse`, D5); address 0 is `nullDeref`, J.2 43,
+  since `fp(x)` is `(*fp)(x)` (6.5.3.2p4); no provenance, a block
+  `Config.fns` does not hold, or an address past that block's own base is
+  `badFnCall`; a function the program does not have is `unknownFunction`
+  (unreachable from a validated program); a pointee type `compatible`
+  refuses beside the function's `fnType` is `badFnCall`, J.2 26 (6.3.2.3p8:
+  a pointer used to call a function whose type is not compatible with the
+  pointed-to type).  Both traps are the same in both modes.  So a pointer
+  cast to another function type and back calls the function, a byte copy
+  keeps the provenance and calls it too, and a pointer whose bytes an
+  integer wrote has none unless the block was exposed (§5.13).
+- **Rendered C.**  `renderExpr` prints the parenthesized callee applied to
+  its arguments, `(fp)(x)`, in an expression and as a statement.
+
+Tests: `tests/locations/fnptrs.c` (`runFnPtrs`), f(10) to f(19): a call
+through a pointer, through `*fp` and `**fp`, through table elements,
+through a struct member by `.` and `->`, through a `?:`, through a
+parameter (a callback), a callback that takes a callback, a pointer copied
+byte by byte, a void function through a pointer, and a call whose callee
+and arguments both have side effects, each against gcc and clang at -O0
+and -O2 and unchanged in detection mode; f(20) to f(22), a call through a
+pointer cast to an incompatible type (`badFnCall`), through a pointer a
+union's `long` member wrote (`badFnCall`) and through a null pointer
+(`nullDeref`), each on its line in both modes, the native build turning
+off only `-Wcast-function-type` (gcc) and `-Wcast-function-type-mismatch`
+(clang) for f(20)'s cast; the elaborated shape of one indirect call, its
+argument cast and its result through a temporary; and
+`tests/test_frontend.py::test_fn_calls`.
+
 ---
 
 ## 6. Running the differential gate
@@ -1912,6 +1978,7 @@ No `sorryAx` appears anywhere in the build.
 | `unwindToLoop_spec` | `Step.lean` | `[propext]` |
 | `funcs_unchanged` | `Frame.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `statics_unchanged` | `Frame.lean` | `[propext, Classical.choice, Quot.sound]` |
+| `fns_unchanged` | `Frame.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `run_zero` | `Run.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `run_mono_of_cont` | `Run.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `run_halt_stable` | `Run.lean` | `[propext, Classical.choice, Quot.sound]` |
@@ -1993,9 +2060,9 @@ assumption about the semantics.
 The front end (`frontend/c_to_json.py`) emits a `"loc"` field on every
 statement node and every function definition it serializes to JSON, since
 schema version 2; a block comment becomes blanks that keep every line and
-column.  The current schema version is **15** (field
-`schema_version: 15` in the top-level object); the Lean importer accepts only
-15 and rejects anything else with an error naming the found and expected
+column.  The current schema version is **16** (field
+`schema_version: 16` in the top-level object); the Lean importer accepts only
+16 and rejects anything else with an error naming the found and expected
 versions.  Schema v6 gives an array type its length, `{"array": T, "len":
 E}` (§3).  Schema v5 carries case labels, enumerator values and
 `_Static_assert` conditions as expressions, each an integer constant
