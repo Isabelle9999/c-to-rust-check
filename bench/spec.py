@@ -391,4 +391,27 @@ PROGRAMS = [
             {"kind": "scalar", "lo": -2147483648, "hi": 2147483647},
         ],
     ),
+    # a's residue picks the table's first entry, its sign the comparator,
+    # b's residue the predicate; the full range reaches each of them
+    (
+        "fn_dispatch",
+        [
+            {"kind": "scalar", "lo": -2147483648, "hi": 2147483647},
+            {"kind": "scalar", "lo": -2147483648, "hi": 2147483647},
+        ],
+    ),
+    (
+        "fn_sort",
+        [
+            {"kind": "scalar", "lo": -2147483648, "hi": 2147483647},
+            {"kind": "scalar", "lo": -2147483648, "hi": 2147483647},
+        ],
+    ),
+    (
+        "fn_apply",
+        [
+            {"kind": "scalar", "lo": -2147483648, "hi": 2147483647},
+            {"kind": "scalar", "lo": -2147483648, "hi": 2147483647},
+        ],
+    ),
 ]
