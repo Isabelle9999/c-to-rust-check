@@ -1,0 +1,356 @@
+{
+  "enums": [
+    {
+      "members": [
+        {
+          "name": "OFF"
+        },
+        {
+          "name": "ON"
+        },
+        {
+          "name": "AUTO"
+        }
+      ],
+      "name": "mode"
+    }
+  ],
+  "file": "bitfields.c",
+  "functions": [
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 36,
+            "line": 24
+          },
+          "value": {
+            "kind": "var",
+            "name": "p"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 13,
+        "line": 24
+      },
+      "name": "f_hdr",
+      "params": [
+        {
+          "name": "p",
+          "type": {
+            "ptr": {
+              "struct": "hdr"
+            }
+          }
+        }
+      ],
+      "ret": {
+        "ptr": {
+          "struct": "hdr"
+        }
+      }
+    },
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 54,
+            "line": 25
+          },
+          "value": {
+            "kind": "var",
+            "name": "p"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 19,
+        "line": 25
+      },
+      "name": "f_const_hdr",
+      "params": [
+        {
+          "name": "p",
+          "type": {
+            "ptr": {
+              "const": true,
+              "struct": "hdr"
+            }
+          }
+        }
+      ],
+      "ret": {
+        "ptr": {
+          "const": true,
+          "struct": "hdr"
+        }
+      }
+    },
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 37,
+            "line": 26
+          },
+          "value": {
+            "kind": "var",
+            "name": "p"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 13,
+        "line": 26
+      },
+      "name": "f_word",
+      "params": [
+        {
+          "name": "p",
+          "type": {
+            "ptr": {
+              "struct": "word"
+            }
+          }
+        }
+      ],
+      "ret": {
+        "ptr": {
+          "struct": "word"
+        }
+      }
+    },
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 44,
+            "line": 27
+          },
+          "value": {
+            "kind": "binop",
+            "l": {
+              "kind": "binop",
+              "l": {
+                "kind": "var",
+                "name": "p"
+              },
+              "op": "==",
+              "r": {
+                "kind": "intlit",
+                "radix": 10,
+                "suffix": "",
+                "value": 0
+              }
+            },
+            "op": "+",
+            "r": {
+              "kind": "binop",
+              "l": {
+                "kind": "var",
+                "name": "q"
+              },
+              "op": "!=",
+              "r": {
+                "kind": "intlit",
+                "radix": 10,
+                "suffix": "",
+                "value": 0
+              }
+            }
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 27
+      },
+      "name": "f_null",
+      "params": [
+        {
+          "name": "p",
+          "type": {
+            "ptr": {
+              "struct": "hdr"
+            }
+          }
+        },
+        {
+          "name": "q",
+          "type": {
+            "ptr": {
+              "struct": "word"
+            }
+          }
+        }
+      ],
+      "ret": "int"
+    }
+  ],
+  "schema_version": 17,
+  "structs": [
+    {
+      "fields": [
+        {
+          "bits": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 4
+          },
+          "name": "ver",
+          "type": "uint"
+        },
+        {
+          "bits": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 4
+          },
+          "name": "len",
+          "type": "uint"
+        },
+        {
+          "bits": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 0
+          },
+          "name": "",
+          "type": "int"
+        },
+        {
+          "bits": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 7
+          },
+          "name": "tag",
+          "type": "int"
+        },
+        {
+          "bits": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 3
+          },
+          "name": "",
+          "type": "int"
+        },
+        {
+          "bits": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 1
+          },
+          "name": "ok",
+          "type": "bool"
+        },
+        {
+          "bits": {
+            "kind": "binop",
+            "l": {
+              "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
+              "value": 2
+            },
+            "op": "*",
+            "r": {
+              "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
+              "value": 3
+            }
+          },
+          "name": "fl",
+          "type": {
+            "type": "uint",
+            "typedef": "flags_t"
+          }
+        },
+        {
+          "bits": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 2
+          },
+          "name": "m",
+          "type": {
+            "enum": "mode"
+          }
+        },
+        {
+          "bits": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 3
+          },
+          "name": "c",
+          "type": "char"
+        },
+        {
+          "bits": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 9
+          },
+          "name": "s",
+          "type": "short"
+        },
+        {
+          "bits": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 40
+          },
+          "name": "big",
+          "type": "llong"
+        },
+        {
+          "name": "after",
+          "type": "int"
+        }
+      ],
+      "name": "hdr"
+    },
+    {
+      "fields": [
+        {
+          "bits": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 16
+          },
+          "name": "lo",
+          "type": "uint"
+        },
+        {
+          "name": "whole",
+          "type": "int"
+        }
+      ],
+      "name": "word",
+      "union": true
+    }
+  ]
+}

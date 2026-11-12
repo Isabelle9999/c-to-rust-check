@@ -2579,7 +2579,7 @@ private def runInits : IO Unit := do
   if ((render vp.prog).splitOn "{.c = ((char)(0))}").length != 3 then
     throw (IO.userError ("inits: rendered union lists not {.c = ((char)(0))}: " ++ render vp.prog))
   -- an array of unknown size reaches the checker only through a document
-  let doc := "{\"schema_version\": 16, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", \"ret\": \"int\", " ++
+  let doc := "{\"schema_version\": 17, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", \"ret\": \"int\", " ++
     "\"params\": [], \"body\": [{\"kind\": \"decl\", \"name\": \"a\", \"type\": {\"array\": \"int\", \"open\": true}}, " ++
     "{\"kind\": \"return\", \"value\": {\"kind\": \"intlit\", \"radix\": 10, \"suffix\": \"\", \"value\": 0}}]}]}"
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse doc) : Except String CProgram))
@@ -3299,7 +3299,7 @@ private def runHeapDecls : IO Unit := do
       throw (IO.userError s!"heap: {src}: expected {want}, got {got}")
   -- a document the front end would never emit: a definition of one of the
   -- four reaches validate, which rejects the reserved name
-  let doc := "{\"schema_version\": 16, \"file\": \"t.c\", \"libs\": [\"malloc\"], \"functions\": " ++
+  let doc := "{\"schema_version\": 17, \"file\": \"t.c\", \"libs\": [\"malloc\"], \"functions\": " ++
     "[{\"name\": \"malloc\", \"ret\": {\"ptr\": \"void\"}, \"params\": [{\"name\": \"n\", " ++
     "\"type\": \"ulong\"}], \"body\": [{\"kind\": \"return\", \"value\": {\"kind\": \"cast\", " ++
     "\"type\": {\"ptr\": \"void\"}, \"e\": {\"kind\": \"var\", \"name\": \"n\"}}}]}]}"
@@ -3311,7 +3311,7 @@ private def runHeapDecls : IO Unit := do
   | .ok _ => throw (IO.userError "heap: a definition of malloc accepted")
   -- and a name 7.22.3 does not give
   match (Lean.fromJson? (← ofExcept (Lean.Json.parse
-      "{\"schema_version\": 16, \"file\": \"t.c\", \"libs\": [\"puts\"], \"functions\": []}"))
+      "{\"schema_version\": 17, \"file\": \"t.c\", \"libs\": [\"puts\"], \"functions\": []}"))
       : Except String CProgram) with
   | .error e =>
     if (e.splitOn "unknown library function puts").length < 2 then
@@ -3397,7 +3397,7 @@ private def runFnTypes : IO Unit := do
     if (got.splitOn want).length < 2 then
       throw (IO.userError s!"fnTypes: {src}: expected {want}, got {got}")
   -- a document whose function type carries a qualifier (6.7.3p9)
-  let doc := "{\"schema_version\": 16, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", " ++
+  let doc := "{\"schema_version\": 17, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", " ++
     "\"ret\": \"int\", \"params\": [{\"name\": \"p\", \"type\": {\"ptr\": {\"const\": true, " ++
     "\"fn\": \"int\", \"params\": [\"int\"]}}}], \"body\": [{\"kind\": \"return\", \"value\": " ++
     "{\"kind\": \"intlit\", \"radix\": 10, \"suffix\": \"\", \"value\": 0}}]}]}"
@@ -3755,7 +3755,7 @@ private def runFnPtrs : IO Unit := do
   let addr (n : String) : CExpr := .addrOf (.var ("__fn_" ++ n))
   match vp.prog.statics.find? (·.name == "tab") with
   | some { init := some (.agg _ items), .. } =>
-    if items.map (·.2.2.2) != [addr "g", addr "h", addr "g"] then
+    if items.map (·.2.2.2.2) != [addr "g", addr "h", addr "g"] then
       throw (IO.userError s!"fnptrs: tab's items: {repr items}")
   | s => throw (IO.userError s!"fnptrs: tab: {repr s}")
   -- g, &g, *g and **g elaborate to one expression
@@ -3795,6 +3795,86 @@ private def runFnPtrs : IO Unit := do
   | .ok (.done (some (.int _ 7))) => pure ()
   | r => throw (IO.userError s!"fnptrs: the indirect call's program: expected 7, got {repr r}")
   IO.println "function pointers: a designator, &f and *f are one pointer value; tables, members, byte copies, casts and callbacks give the value gcc and clang give in both modes; a call through a pointer no function or another function's type traps"
+
+-- bit-fields (C11 6.7.2.1p9-p12, ABI 3.1.2): each case of the fixture, a
+-- size, an alignment, an offset or the bytes a list sets read through
+-- unsigned char, gives what gcc and clang give at -O0 and -O2, the same in
+-- detection mode; the elaborated render compiles; a width C forbids, a
+-- struct with no named member and a bit-field as an operand are rejected,
+-- each for its reason
+private def runBitfields : IO Unit := do
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/bitfields.c"] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"bitfields: {repr e}"))
+  let run (k : Int) (d : Bool) := runProgram vp "f" [.scalar (vi32 k)] 100000 d
+  let vals : List Int := [404, 804, 822, 433, 24044, 15551, 88, 44007, 2309, 12091009, 44046,
+    411, 4815, 13013, 6, 11]
+  let ks : List Int := (List.range vals.length).map Int.ofNat
+  for (k, v) in ks.zip vals do
+    match run k false with
+    | .ok (.done (some (.int _ v'))) =>
+      if v' != v then throw (IO.userError s!"bitfields: f({k}): expected {v}, got {v'}")
+    | r => throw (IO.userError s!"bitfields: f({k}): expected {v}, got {repr r}")
+    if (run k true).toOption != (run k false).toOption then
+      throw (IO.userError s!"bitfields: f({k}): detection mode gives {repr (run k true)}")
+  -- against gcc and clang, as runFnPtrs compares
+  let src ← IO.FS.readFile "tests/locations/bitfields.c"
+  let cSrc := "#include <stdio.h>\n" ++ src ++
+    "int main(void) {\n" ++
+    s!"    for (int i = 0; i < {ks.length}; i++) printf(\"%d\\n\", f(i));\n" ++
+    "    return 0;\n" ++
+    "}\n"
+  let tmpDir := "/tmp/lean_bitfields"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
+  IO.FS.writeFile s!"{tmpDir}/t.c" cSrc
+  for (compilerPath, compilerName) in [("/usr/bin/gcc", "gcc"), ("/usr/bin/clang", "clang")] do
+    if !(← System.FilePath.pathExists compilerPath) then
+      throw (IO.userError s!"bitfields: compiler not found: {compilerPath}")
+    for opt in ["-O0", "-O2"] do
+      let binFile := s!"{tmpDir}/t_{compilerName}{opt}"
+      let cc ← IO.Process.output { cmd := compilerPath, args :=
+        #["-std=c11", "-Wall", "-Wextra", "-Werror", opt, "-o", binFile, s!"{tmpDir}/t.c"] }
+      if cc.exitCode != 0 then
+        throw (IO.userError s!"bitfields: {compilerName} {opt} compile failed:\n{cc.stderr}")
+      let r ← IO.Process.output { cmd := binFile, args := #[] }
+      if r.exitCode != 0 then throw (IO.userError s!"bitfields: {compilerName} {opt} run failed")
+      let cOut := r.stdout.splitOn "\n" |>.filter (!·.isEmpty)
+      if cOut.length != vals.length then
+        throw (IO.userError
+          s!"bitfields: {compilerName} {opt}: got {cOut.length} lines, expected {vals.length}")
+      for (k, (got, v)) in ks.zip (cOut.zip vals) do
+        let .some nv := parseDecIntLocal got
+          | throw (IO.userError s!"bitfields: {compilerName} {opt}: f({k}): unreadable {got}")
+        if nv != v then
+          throw (IO.userError s!"bitfields: f({k}): lean={v} {compilerName} {opt}={nv}")
+  -- the elaborated program renders as C gcc compiles, with
+  -- translation_validate.sh's flags for an elaborated render
+  IO.FS.writeFile "/tmp/lean_bitfields_render.c" (render vp.prog)
+  let rc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra", "-Werror",
+    "-Wno-unused-variable", "-c", "/tmp/lean_bitfields_render.c", "-o", "/tmp/lean_bitfields_render.o"] }
+  if rc.exitCode != 0 then
+    throw (IO.userError s!"bitfields: rendered program does not compile: {rc.stderr}")
+  -- each rejected for its reason: the importer's message, or the type error
+  let rejects : List (String × String) := [
+    ("struct s { int b : 33; };", "width 33 exceeds its type's 32"),
+    ("struct s { int b : -1; };", "width -1 is negative"),
+    ("struct s { int a; int b : 0; };", "bit-field b has a width of 0"),
+    ("struct s { _Bool b : 2; };", "width 2 exceeds its type's 1"),
+    ("struct s { int : 3; };", "no named members"),
+    ("struct s { int a; unsigned b : 3; };\nint g(int k) { struct s x = {k, k}; return (int)x.b; }",
+      "BitfieldOperand")]
+  for (i, (decl, why)) in (List.range rejects.length).zip rejects do
+    let path := s!"{tmpDir}/r{i}.c"
+    IO.FS.writeFile path (decl ++ "\nint f(int k) { return k; }\n")
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+    let msg := match (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram)) with
+      | .error m => m
+      | .ok p => match fullPipeline p with
+        | .error e => s!"{repr e}"
+        | .ok _ => "accepted"
+    if (msg.splitOn why).length < 2 then
+      throw (IO.userError s!"bitfields: {decl}: expected {why}, got {msg}")
+  IO.println "bit-fields: layout and initializers give the bytes gcc and clang give; widths C forbids rejected, each for its reason"
 
 -- the refinement proof runs CPrograms.PairOrder: it must be the pipeline's
 -- own output for the corpus program, and start what initConfig starts
@@ -3929,7 +4009,7 @@ where
     | .callPtr fe args => findIntlitExpr fe |>.orElse (fun () => args.findSome? findIntlitExpr)
     | .addrOf e | .deref e | .sizeofExpr e | .member e _ _ | .field e _ _ _ => findIntlitExpr e
     | .initList its | .compound _ its => its.findSome? (findIntlitExpr ·.2)
-    | .agg _ its    => its.findSome? (findIntlitExpr ·.2.2.2)
+    | .agg _ its    => its.findSome? (findIntlitExpr ·.2.2.2.2)
     | .incdec _ _ _ | .var _ | .enumConst _ | .unseq _ _ | .quiet _ => none
   findIntlitStmt : CStmt → Option (Int × LitRadix × String)
     | .decl _ _ (.some e)   => findIntlitExpr e
@@ -3975,24 +4055,24 @@ where
     | .codeLoc _ s        => findCastStmt s
     | _                   => none
 
--- schema_version gate: v15 and missing-version docs must be rejected with a
+-- schema_version gate: v16 and missing-version docs must be rejected with a
 -- clear error naming found and expected versions, before any field is read
 private def runSchemaVersionTest : IO Unit := do
-  -- schema_version 15: error must name both versions, not mention "radix"
-  let sv15doc := "{\"schema_version\": 15, \"file\": \"t.c\", \"functions\": []}"
-  let j ← ofExcept (Lean.Json.parse sv15doc)
+  -- schema_version 16: error must name both versions, not mention "radix"
+  let sv16doc := "{\"schema_version\": 16, \"file\": \"t.c\", \"functions\": []}"
+  let j ← ofExcept (Lean.Json.parse sv16doc)
   match (Lean.fromJson? j : Except String CProgram) with
-  | .ok _  => throw (IO.userError "schema_version gate: v15 doc unexpectedly accepted")
+  | .ok _  => throw (IO.userError "schema_version gate: v16 doc unexpectedly accepted")
   | .error msg =>
     if !msg.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: error has wrong prefix: {msg}")
-    if (msg.splitOn "15").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name found version 15: {msg}")
     if (msg.splitOn "16").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name expected version 16: {msg}")
+      throw (IO.userError s!"schema_version gate: error does not name found version 16: {msg}")
+    if (msg.splitOn "17").length < 2 then
+      throw (IO.userError s!"schema_version gate: error does not name expected version 17: {msg}")
     if (msg.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: error mentions 'radix' (too late): {msg}")
-    IO.println s!"schema_version gate (v15 rejected): {msg}"
+    IO.println s!"schema_version gate (v16 rejected): {msg}"
   -- missing schema_version: also rejected before field parsing
   let nodoc := "{\"file\": \"t.c\", \"functions\": []}"
   let j2 ← ofExcept (Lean.Json.parse nodoc)
@@ -4001,19 +4081,19 @@ private def runSchemaVersionTest : IO Unit := do
   | .error msg2 =>
     if !msg2.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: missing-version error has wrong prefix: {msg2}")
-    if (msg2.splitOn "16").length < 2 then
-      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 16: {msg2}")
+    if (msg2.splitOn "17").length < 2 then
+      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 17: {msg2}")
     if (msg2.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: missing-version error mentions 'radix': {msg2}")
     IO.println s!"schema_version gate (missing rejected): {msg2}"
   IO.println "schema_version gate: ok"
 
 private def runTypeFixtureTests : IO Unit := do
-  -- round-trip all 12 type fixtures (including enum, void_params, pointer_types,
-  -- fn_pointers)
+  -- round-trip all 13 type fixtures (including enum, void_params, pointer_types,
+  -- fn_pointers, bitfields)
   for name in (["all_types", "type_spellings", "typedef_basic", "typedef_chain",
                 "const_param", "restrict_drop", "cast_expr", "lit_radix", "enum",
-                "void_params", "pointer_types", "fn_pointers"] : List String) do
+                "void_params", "pointer_types", "fn_pointers", "bitfields"] : List String) do
     roundTripTypeFixture name
 
   -- all_types: 12 canonical param types survive round-trip
@@ -4735,7 +4815,7 @@ private def runRenderCheck : IO Unit := do
   let fixtures : List String :=
     ["all_types", "type_spellings", "typedef_basic", "typedef_chain",
      "const_param", "restrict_drop", "cast_expr", "lit_radix", "enum",
-     "void_params", "pointer_types", "fn_pointers"]
+     "void_params", "pointer_types", "fn_pointers", "bitfields"]
   for name in fixtures do
     let prog ← parseTypeFixture name
     let src  := render prog
@@ -5120,7 +5200,35 @@ private def oracleCases : List (Bool × String) := [
   (false, "int g(int x){ return x; } int f(void){ int (*p)(int) = g + 1; return p == 0; }"),
   (false, "int g(int x){ return x; } int f(void){ int (*p)(int) = &g + 1; return p == 0; }"),
   (false, "int g(int x){ return x; } int f(void){ int n = g; return n; }"),
-  (false, "int g(int x){ return x; } int f(void){ long (*p)(long) = g; return p == 0; }")]
+  (false, "int g(int x){ return x; } int f(void){ long (*p)(long) = g; return p == 0; }"),
+  -- bit-fields of the types 6.7.2.1p5 names, laid out as the ABI (3.1.2)
+  -- lays them: adjacent ones share a unit, one never straddles its unit,
+  -- int : 0 ends one, an unnamed one pads and does not align the struct
+  (true,  "struct S { unsigned a : 3; unsigned b : 5; unsigned c : 8; };\n" ++
+          "_Static_assert(sizeof(struct S) == 4, \"\"); _Static_assert(_Alignof(struct S) == 4, \"\");\n" ++
+          "int f(void){ return 0; }"),
+  (true,  "struct S { unsigned a : 30; unsigned b : 4; }; _Static_assert(sizeof(struct S) == 8, \"\");\n" ++
+          "int f(void){ return 0; }"),
+  (true,  "struct S { int a : 3; int : 0; int b : 3; }; _Static_assert(sizeof(struct S) == 8, \"\");\n" ++
+          "int f(void){ return 0; }"),
+  (true,  "struct S { _Bool a : 1; unsigned : 7; signed int b : 2; };\n" ++
+          "_Static_assert(sizeof(struct S) == 4, \"\"); _Static_assert(_Alignof(struct S) == 4, \"\");\n" ++
+          "int f(void){ return 0; }"),
+  (true,  "struct S { _Bool a : 1; int : 9; };\n" ++
+          "_Static_assert(sizeof(struct S) == 2, \"\"); _Static_assert(_Alignof(struct S) == 1, \"\");\n" ++
+          "int f(void){ return 0; }"),
+  (true,  "union U { unsigned a : 3; int b : 12; };\n" ++
+          "_Static_assert(sizeof(union U) == 4, \"\"); _Static_assert(_Alignof(union U) == 4, \"\");\n" ++
+          "int f(void){ return 0; }"),
+  (false, "struct S { unsigned a : 3; unsigned b : 5; }; _Static_assert(sizeof(struct S) == 1, \"\");\n" ++
+          "int f(void){ return 0; }"),
+  -- 6.7.2.1p4: a width at most the type's, not negative, 0 only unnamed
+  (false, "struct S { int b : 33; }; int f(void){ return 0; }"),
+  (false, "struct S { int b : -1; }; int f(void){ return 0; }"),
+  (false, "struct S { int a; int b : 0; }; int f(void){ return 0; }"),
+  (false, "struct S { _Bool b : 2; }; int f(void){ return 0; }"),
+  -- 6.7.2.1p8: a struct with no named member
+  (false, "struct s { int : 3; }; int f(void){ return 0; }")]
 
 -- our own verdict: frontend-reject or any pipeline error means reject
 private def pipelineAccepts (src : String) (path : String) : IO Bool := do
@@ -5944,6 +6052,7 @@ def main : IO Unit := do
   runHeapOps
   runHeap
   runFnPtrs
+  runBitfields
   runFnTypes
   runStrings
   runCompounds

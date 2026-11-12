@@ -686,7 +686,7 @@ private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × N
       -- each kept leaf elaborated by its item, looked for from the last
       -- one found on, so a list that goes forward is linear; a zero or a
       -- string's byte is its own value
-      let (its, n1, ctx1, accs, _) := ls.foldl (fun (its, n, c, accs, rest) (_, lty, _, e) =>
+      let (its, n1, ctx1, accs, _) := ls.foldl (fun (its, n, c, accs, rest) (_, lty, _, _, e) =>
           let found := match e with
             | .intlit _ _ _ | .agg _ [] => none
             | _ => after e rest <|> after e occ
@@ -701,7 +701,7 @@ private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × N
       let (o, n3) := fresh n2
       let ctx3 := { addVar ctx2 o ty with objs := o :: ctx2.objs }
       let v := match ty, ls.zip vs with
-        | .array _ _, lv | .struct _ _ _ _, lv => .agg ty (lv.map fun ((p, lty, off, _), v) => (p, off, lty, v))
+        | .array _ _, lv | .struct _ _ _ _, lv => .agg ty (lv.map fun ((p, lty, off, b, _), v) => (p, off, b, lty, v))
         | _, [(_, v)] => v
         | _, _ => .compound ty items
       let arr := match ty with | .array _ _ => true | _ => false
@@ -955,13 +955,13 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
         | .array _ _, _ | .struct _ _ _ _, _ =>
           let ls := settle leaves
           -- newest first, so a long list is linear
-          let (its, n1, ctx1) := ls.foldl (fun (its, n, c) (_, lty, _, e) =>
+          let (its, n1, ctx1) := ls.foldl (fun (its, n, c) (_, lty, _, _, e) =>
               let (pre, e', n', c') := elabExpr c e n
               ((pre, e', lty) :: its, n', c')) ([], n, ctx)
           let (pre, vs, n2) := inTurn ctx1 its.reverse n1
-          (pre ++ [.obj name ty (.some (.agg ty (ls.zip vs |>.map fun ((p, lty, off, _), v) => (p, off, lty, v))))],
+          (pre ++ [.obj name ty (.some (.agg ty (ls.zip vs |>.map fun ((p, lty, off, b, _), v) => (p, off, b, lty, v))))],
            n2, addVar ctx1 name ty)
-        | _, [(_, _, _, e)] =>
+        | _, [(_, _, _, _, e)] =>
           let (pre, e', n', ctx') := elabExpr ctx e n
           (pre ++ [mkDecl ctx' name ty e'], n', addVar ctx' name ty)
         | _, _ => ([.decl name ty (.some (.initList items))], n, addVar ctx name ty)
@@ -1167,7 +1167,7 @@ private def namesE : CExpr → List String
   | .unseq a b =>
       (a.attach.flatMap fun ⟨(g, _, lv), _⟩ => namesE g ++ namesE lv) ++
       (b.attach.flatMap fun ⟨(g, _, lv), _⟩ => namesE g ++ namesE lv)
-  | .agg _ items => items.attach.flatMap fun ⟨(_, _, _, e), _⟩ => namesE e
+  | .agg _ items => items.attach.flatMap fun ⟨(_, _, _, _, e), _⟩ => namesE e
   | _ => []
 termination_by e => sizeOf e
 decreasing_by all_goals first
@@ -1299,7 +1299,7 @@ private def resolveEnumsExpr (enums : List CEnumDef) : CExpr → CExpr
   | .compound ty its => .compound (resolveEnumsType enums ty)
       (its.attach.map fun ⟨(d, e), _⟩ => (d, resolveEnumsExpr enums e))
   | .agg ty its     => .agg (resolveEnumsType enums ty)
-      (its.attach.map fun ⟨(d, o, t, e), _⟩ => (d, o, resolveEnumsType enums t, resolveEnumsExpr enums e))
+      (its.attach.map fun ⟨(d, o, b, t, e), _⟩ => (d, o, b, resolveEnumsType enums t, resolveEnumsExpr enums e))
   | other           => other
 termination_by e => sizeOf e
 decreasing_by
@@ -1409,8 +1409,8 @@ private def elabStatic (ctx : TyCtx) (s : CStatic) : CStatic :=
   { s with init := s.init.map fun e => match initItems (initWalk ctx) s.ty (some e) with
     | some items => match resolveInit (initWalk ctx) false s.ty items, s.ty with
       | .ok (leaves, _), .array _ _ | .ok (leaves, _), .struct _ _ _ _ =>
-        .agg s.ty ((settle leaves).map fun (p, lty, off, e) => (p, off, lty, elabConst ctx lty e))
-      | .ok ([(_, _, _, e)], _), _ => elabConst ctx s.ty e
+        .agg s.ty ((settle leaves).map fun (p, lty, off, b, e) => (p, off, b, lty, elabConst ctx lty e))
+      | .ok ([(_, _, _, _, e)], _), _ => elabConst ctx s.ty e
       | _, _ => e
     | none => elabConst ctx s.ty e }
 

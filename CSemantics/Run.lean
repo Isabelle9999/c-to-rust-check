@@ -181,7 +181,7 @@ def readsE (mem : Mem) (env : Env) : CExpr → List CExpr
   | .field p _ _ _ => readsE mem env p
   | .call _ args => args.attach.flatMap fun ⟨a, _⟩ => readsE mem env a
   | .callPtr fe args => readsE mem env fe ++ args.attach.flatMap fun ⟨a, _⟩ => readsE mem env a
-  | .agg _ items => items.attach.flatMap fun ⟨(_, _, _, e), _⟩ => readsE mem env e
+  | .agg _ items => items.attach.flatMap fun ⟨(_, _, _, _, e), _⟩ => readsE mem env e
   | _ => []
 termination_by e => sizeOf e
 decreasing_by all_goals first
@@ -316,17 +316,27 @@ def locToString (file : String) (l : Loc) : String :=
 -- the structured view of a struct or union value: its members decoded
 -- from its bytes, in declaration order, as {x = 1, a = {2, 3}}; a union
 -- shows its first member, the one an initializer would set (C11 6.7.9p17);
--- a member never written is INDET, a pointer PTR and its address
+-- a member never written is INDET, a pointer PTR and its address; a
+-- bit-field its bits' value, sign-extended for a signed type; an unnamed
+-- member not shown
 partial def viewValue (structs : List CStructDef) (ty : CType) (cells : List Memval) : String :=
   let list (xs : List String) := "{" ++ ", ".intercalate xs ++ "}"
   match ty with
   | .struct tag _ _ _ =>
       match structs.find? (·.name == tag) with
       | some d =>
-          let ms := (layoutOf d).1
+          let ms := (layoutOf d).1.zipIdx.filter (·.1.1 != "")
           let ms := if d.isUnion then ms.take 1 else ms
-          list (ms.map (fun (n, t, off) =>
-            n ++ " = " ++ viewValue structs t ((cells.drop off).take (typeSize t))))
+          list (ms.map (fun ((n, t, off), i) =>
+            n ++ " = " ++ match bitAt d i with
+              | some (b, w) =>
+                match memvalsToNat ((cells.drop off).take ((b + w + 7) / 8)) with
+                | some u =>
+                  let v : Int := (u / 2 ^ b % 2 ^ w : Nat)
+                  let signed := match t with | .scalar it _ => it.signed | _ => false
+                  toString (if signed && v ≥ 2 ^ (w - 1) then v - 2 ^ w else v)
+                | none => "INDET"
+              | none => viewValue structs t ((cells.drop off).take (typeSize t))))
       | none => "INDET"
   | .array e len =>
       list ((List.range len).map (fun i =>

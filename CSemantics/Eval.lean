@@ -431,6 +431,25 @@ def valCells : Value → List Memval
 def setCells (cs : Array Memval) (off : Nat) (bs : List Memval) : Array Memval :=
   (bs.foldl (fun (cs, i) b => (cs.setIfInBounds i b, i + 1)) (cs, off)).1
 
+-- a bit-field's bits from its item's value v of declared type ty: 0 or 1
+-- for _Bool (6.3.1.2), otherwise v modulo 2^w; indeterminate, 0
+def fieldBits (ty : CType) (w : Nat) : Value → Nat
+  | .int _ n => match ty with
+    | .scalar ⟨_, .bool_⟩ _ => if n == 0 then 0 else 1
+    | _ => (n % (2 ^ w : Int)).toNat
+  | _ => 0
+
+-- cells with the w bits from bit b of byte off on set to v, little-endian,
+-- the other bits of those bytes kept; a fragment's byte is its address
+-- byte, a byte never written 0
+def setBits (cs : Array Memval) (off b w v : Nat) : Array Memval :=
+  let n := (b + w + 7) / 8
+  let old := (List.range n).foldr (fun i acc =>
+    let c := match cs.getD (off + i) .undef with
+      | .byte x => x.val | .frag p j => (addrByte p j).val | .undef => 0
+    c + 256 * acc) 0
+  setCells cs off (natBytes n (old % 2 ^ b + v * 2 ^ b + old / 2 ^ (b + w) * 2 ^ (b + w)))
+
 -- pure evaluator for core-form expressions (no call/assign/incdec/ternary/comma)
 def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
   | .intlit v r s => match literalType x86_64 r s v with
@@ -569,11 +588,14 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
   | .initList _    => throw (.notCore "initializer")
   | .compound _ _  => throw (.notCore "compound literal")
   -- an object's value from its initializer: zero (C11 6.7.9p10, p21) but
-  -- for the items, each at its offset, the later over the earlier (p19)
+  -- for the items, each at its offset, the later over the earlier (p19),
+  -- a bit-field's in its bits only
   | .agg ty items => do
-      let cells ← items.attach.foldlM (fun cs ⟨(_, off, _, e), _⟩ => do
+      let cells ← items.attach.foldlM (fun cs ⟨(_, off, bits, lty, e), _⟩ => do
         let v ← evalExpr mem env e
-        return setCells cs off (valCells v)) (Array.replicate (typeSize ty) (.byte 0))
+        return match bits with
+          | some (b, w) => setBits cs off b w (fieldBits lty w v)
+          | none => setCells cs off (valCells v)) (Array.replicate (typeSize ty) (.byte 0))
       return .agg ty cells.toList
   -- a member's address (C11 6.5.2.3p3, p4): the whole struct or union p
   -- points to lies in p's live block (D8), and the member sits off bytes in.
@@ -691,7 +713,7 @@ def exposes (mem : Mem) (env : Env) : CExpr → List BlockId
         | _, _ => []
       own ++ exposes mem env e
   | .unop _ e | .quiet e | .field e _ _ _ => exposes mem env e
-  | .agg _ items => items.attach.flatMap fun ⟨(_, _, _, e), _⟩ => exposes mem env e
+  | .agg _ items => items.attach.flatMap fun ⟨(_, _, _, _, e), _⟩ => exposes mem env e
   | .callPtr fe args => exposes mem env fe ++ args.attach.flatMap fun ⟨a, _⟩ => exposes mem env a
   -- a check evaluates each guard, and the address of each access whose
   -- guard is nonzero (accLoc), so an access reached through an integer

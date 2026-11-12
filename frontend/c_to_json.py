@@ -400,11 +400,9 @@ class Exporter:
             return tag
         for d in node.decls:
             dcoord = getattr(d, "coord", coord)
-            if d.bitsize is not None:
-                self._reject(dcoord, "RejectBitfield")
             if isinstance(d.type, c_ast.ArrayDecl) and d.type.dim is None:
                 self._reject(dcoord, "RejectUnsupported(flexible array member)")
-            if not d.name:
+            if not d.name and d.bitsize is None:
                 self._reject(dcoord, "RejectUnsupported(anonymous member)")
         if self._scopes:
             self._reject(coord, "RejectUnsupported(struct or union defined in a block)")
@@ -412,9 +410,20 @@ class Exporter:
             self._reject(
                 coord, f"RejectUnsupported(struct or union {tag} defined twice)"
             )
-        fields = [
-            {"name": d.name, "type": self._local_type(d.type)} for d in node.decls
-        ]
+        fields = []
+        for d in node.decls:
+            ty = self._local_type(d.type)
+            if d.bitsize is None:
+                fields.append({"name": d.name, "type": ty})
+                continue
+            # an integer, _Bool or enum type, through a typedef too
+            if not isinstance(ty, str) and not (
+                isinstance(ty, dict) and ("type" in ty or "enum" in ty)
+            ):
+                self._reject(getattr(d, "coord", coord), "RejectBitfield")
+            fields.append(
+                {"name": d.name or "", "type": ty, "bits": self._expr(d.bitsize)}
+            )
         result: dict = {"fields": fields, "name": tag}  # type: ignore[type-arg]
         if is_union:
             result["union"] = True
@@ -687,7 +696,7 @@ class Exporter:
         result: dict = {
             "file": os.path.basename(path),
             "functions": funcs,
-            "schema_version": 16,
+            "schema_version": 17,
         }
         if self._libs:
             result["libs"] = self._libs

@@ -115,7 +115,7 @@ def coreNFExpr : CExpr → Bool
       (b.attach.all fun ⟨(g, _, lv), _⟩ => coreNFExpr g && (callEntry lv || coreNFExpr lv))
   | .initList _    => false
   | .compound _ _  => false
-  | .agg _ items   => items.attach.all fun ⟨(_, _, _, e), _⟩ => coreNFExpr e
+  | .agg _ items   => items.attach.all fun ⟨(_, _, _, _, e), _⟩ => coreNFExpr e
 termination_by e => sizeOf e
 decreasing_by all_goals first
   | decreasing_tactic
@@ -299,7 +299,7 @@ private def checkExpr (funs : Std.HashMap String CFunc) (libs : List String)
     checkCType enumTypes fn curLoc ty *>
     items.attach.forM (fun ⟨(_, e), _⟩ =>
       checkExpr funs libs scope constVars fn curLoc enumConsts enumTypes e)
-  | .agg _ items => items.attach.forM (fun ⟨(_, _, _, e), _⟩ =>
+  | .agg _ items => items.attach.forM (fun ⟨(_, _, _, _, e), _⟩ =>
       checkExpr funs libs scope constVars fn curLoc enumConsts enumTypes e)
   | .unseq a b =>
     -- a call entry is not evaluated: it names a call by its result
@@ -489,7 +489,7 @@ private def checkConvSite (ctx : TyCtx)
 private def checkConvStmt (ctx : TyCtx)
     (enumConsts : List String) (enumTypes : List CEnumDef) (fn : String) (retTy : CType) (curLoc : Option Loc) :
     CStmt → Except (Located ValidationError) Unit
-  | .obj _ _ (.some (.agg _ items)) => items.forM fun (_, _, lty, e) =>
+  | .obj _ _ (.some (.agg _ items)) => items.forM fun (_, _, _, lty, e) =>
       checkConvSite ctx enumConsts enumTypes fn "init" curLoc lty e
   | .decl _ ty (.some e) | .obj _ ty (.some e) => checkConvSite ctx enumConsts enumTypes fn "init" curLoc ty e
   | .decl _ _ .none | .obj _ _ .none => .ok ()
@@ -542,7 +542,7 @@ def checkConversions (funs : Std.HashMap String CFunc)
     funs.toList.map (fun (n, f) => (fnObj n, fnType f))
   let sctx : TyCtx := { vars := statics, funcs := funs.toList, libs := prog.libs }
   prog.statics.forM (fun s => match s.init with
-    | some (.agg _ items) => items.forM fun (_, _, lty, e) =>
+    | some (.agg _ items) => items.forM fun (_, _, _, lty, e) =>
         checkConvSite sctx enumConsts enumTypes s.name "init" s.loc lty e
     | some e => checkConvSite sctx enumConsts enumTypes s.name "init" s.loc s.ty e
     | none => .ok ()) *>
@@ -644,10 +644,10 @@ private def constInit (ctx : TyCtx) (sn : List String) (enums : List CEnumDef) (
   match s.init, initItems (initWalk ctx [] enums) s.ty s.init with
   | none, _ => true
   | _, some items => match resolveInit (initWalk ctx [] enums) false s.ty items with
-    | .ok (leaves, _) => leaves.all fun (_, lty, _, e) => constOf ctx sn enums lty e
+    | .ok (leaves, _) => leaves.all fun (_, lty, _, _, e) => constOf ctx sn enums lty e
     -- the type checker says why
     | .error _ => true
-  | some (.agg _ items), _ => items.all fun (_, _, lty, e) => constOf ctx sn enums lty e
+  | some (.agg _ items), _ => items.all fun (_, _, _, lty, e) => constOf ctx sn enums lty e
   -- an array takes only a list or a string literal: the type checker says why
   | some e, _ => match s.ty with
     | .array _ _ => true
@@ -757,9 +757,10 @@ def initConfig (vp : ValidatedProgram) (fn : String) (args : List Arg) (detect :
     .error (.ArgCountMismatch f.params.length args.length)
   let (mem0, statics) ← initStatics vp.prog.statics vp.prog.functions
   -- each tag's members and their offsets, for the subobject types an
-  -- effective type covers (6.5p6)
+  -- effective type covers (6.5p6); a bit-field is no object, so none
   let mem0 := { mem0 with layouts := vp.prog.structs.foldl (fun ls d =>
-    ls.insert d.name ((layoutOf d).1.map (fun (_, ty, off) => (ty, off)))) ∅ }
+    ls.insert d.name (((layoutOf d).1.zipIdx.filter (fun ((n, _), i) =>
+      n != "" && (d.widths.lookup i).isNone)).map (fun ((_, ty, off), _) => (ty, off)))) ∅ }
   let (scalars, mem) ← (f.params.zip args).foldlM
     (fun (sc, m) (p, arg) =>
       match p.ty, arg with

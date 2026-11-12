@@ -519,6 +519,7 @@ under):
 | `DuplicateDefault` | a switch with more than one `default` label (6.8.4.2p3) |
 | `NotConstant e` | a case label or `_Static_assert` condition that is not an integer constant expression, or whose evaluation traps or overflows (6.6p4, p6; §5) |
 | `StaticAssert e` | a `_Static_assert` whose condition is 0 (6.7.10p2) |
+| `BitfieldOperand e` | a member access `e` naming a bit-field, which is not yet read or stored (§5.17); once it is, `&` and `sizeof` still refuse one (6.5.3.2p1, 6.5.3.4p1) |
 
 ---
 
@@ -761,7 +762,7 @@ later or to its own; its own type must be complete.
   prints a struct result the same way, so the differential gate compares
   them.
 
-**Not yet supported**: definitions inside a function, bitfields, flexible
+**Not yet supported**: definitions inside a function, flexible
 array members and anonymous members (rejected by the front end),
 `c ? s : t` on structs, a pointer to a tag never
 defined; in the oracle harness, a struct result holding a pointer or an
@@ -1959,6 +1960,83 @@ as `(void)`, so a call through it with arguments is `ArityMismatch`.
 
 ---
 
+## 5.17 Layout
+
+A struct or union member may be a bit-field (C11 6.7.2.1p9-p12): a member
+with a width, laid out as the x86-64 System V ABI 3.1.2 lays it out, which
+gcc and clang follow.
+
+- **The definition.**  `CStructDef.widths` holds each bit-field's member
+  position and width (p9).  An unnamed bit-field is the member named `""`
+  (p12), which no expression names.
+- **Placement.**  `place` (`CSemantics/Types.lean`) places every member in
+  bits.  A bit-field of declared type T takes the next bits of the unit of
+  T's size it lies in, from the least significant (little-endian), or
+  starts the next such unit when fewer bits are left than its width, so it
+  never straddles one (ABI 3.1.2, p11); a width of 0 moves to the next
+  multiple of T's alignment and takes no bits (p12); any other member
+  starts at the next byte its alignment allows after the last bit used.  A
+  named bit-field's type counts toward the struct's alignment and an
+  unnamed one's does not (ABI 3.1.2).  A union puts every member at bit 0
+  and is as large as the most bytes any member reaches, then padded to its
+  alignment (p16).  `layoutOf` is defined from `place`: a bit-field's
+  offset is the byte its first bit lies in, and `bitAt` gives its bit
+  within that byte and its width.  So `sizeof` and `_Alignof` of a struct
+  with bit-fields are what gcc and clang give.
+- **The importer's checks.**  A member's `"bits"` is an integer constant
+  expression, evaluated as an array length is; the importer rejects, each
+  with its own message, a declared type that is not an integer or enum
+  type, a negative width, a width above the type's (`_Bool` 1, an enum its
+  compatible type's), a width of 0 with a name (p4), a member named `""`
+  without a width, and a struct or union with no named member (p8).  The
+  front end rejects a bit-field whose declared type, directly or through a
+  typedef, is a pointer, an array or a struct or union (`RejectBitfield`);
+  declared types other than `_Bool`, `int`, `signed int` and `unsigned int`
+  are accepted as gcc and clang accept them (p5's implementation-defined
+  types).
+- **Initializers.**  An unnamed bit-field takes no item of a list (6.7.9p9):
+  a list's positions and its designators count named members only.  A
+  bit-field's item carries its bit within the byte and its width beside its
+  offset (`CExpr.agg`); `evalExpr` writes its value into those bits only,
+  leaving the other bits of those bytes as they are: 0 or 1 for `_Bool`,
+  by comparing with 0 (6.3.1.2), any other value reduced modulo 2^width, as
+  gcc and clang do (6.3.1.3p3), and an indeterminate value as 0 bits.  The
+  bytes a bit-field's bits lie in are its extent where the list resolver
+  asks which items overlap.  The bits no member holds are 0, which a
+  static object needs (6.7.9p10) and an automatic one allows (6.2.6.1p6).
+- **Effective types.**  A bit-field is no object (6.5p6), so `Mem.layouts`
+  leaves bit-fields and unnamed members out.
+- **Results.**  `crun` prints a bit-field member's value from its bits,
+  sign-extended for a signed declared type (a plain `int` or `char` field
+  is signed, as gcc and clang give on x86-64), and leaves out an unnamed
+  member; the oracle harness leaves it out too.  The renderer prints a
+  bit-field as `T n : w;` and an unnamed one as `T : w;`.
+
+Tests: `runBitfields` (`tests/GoldenTests.lean`) runs
+`tests/locations/bitfields.c`, sixteen cases each returning a size, an
+alignment, an offset after bit-fields or the bits a list or designated
+list set from its argument, read through `unsigned char *` with every bit
+no named member holds masked off: adjacent fields sharing a unit, a field
+that would straddle moved to the next unit, `int : 0`, an unnamed field
+padding, a `char` member before an `int` field, `_Bool`, `char`, `short`,
+`long long` and enum fields, a union of bit-fields, a static struct, a
+list passing over an unnamed field, a nested list and a value too wide for
+its field wrapping — each against gcc and clang at -O0 and -O2 and
+unchanged in detection mode, the elaborated render compiled by gcc; then
+each width C forbids, a struct with no named member and a bit-field read,
+each rejected for its reason.  `oracleCases` adds 12 programs over
+`_Bool`, `int`, `signed int` and `unsigned int` fields, the only ones
+`-pedantic-errors` takes, 6 accepted size and alignment assertions and 6
+rejected.  `tests/test_frontend.py::test_bitfields` and
+`::test_bitfield_rejects`, `tests/test_oracle.py::test_struct_view_bitfields`,
+and the type fixture `tests/types/bitfields.c`, round-tripped and rendered
+under gcc and clang.
+
+**Not yet supported**: a bit-field as an operand (`BitfieldOperand`), so
+no read or store of one, and no `.` or `->` that names one.
+
+---
+
 ## 6. Running the differential gate
 
 The differential gate compares the Lean runner's output against `gcc`
@@ -2108,9 +2186,9 @@ assumption about the semantics.
 The front end (`frontend/c_to_json.py`) emits a `"loc"` field on every
 statement node and every function definition it serializes to JSON, since
 schema version 2; a block comment becomes blanks that keep every line and
-column.  The current schema version is **16** (field
-`schema_version: 16` in the top-level object); the Lean importer accepts only
-16 and rejects anything else with an error naming the found and expected
+column.  The current schema version is **17** (field
+`schema_version: 17` in the top-level object); the Lean importer accepts only
+17 and rejects anything else with an error naming the found and expected
 versions.  Schema v6 gives an array type its length, `{"array": T, "len":
 E}` (§3).  Schema v5 carries case labels, enumerator values and
 `_Static_assert` conditions as expressions, each an integer constant
