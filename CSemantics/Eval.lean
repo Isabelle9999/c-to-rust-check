@@ -390,7 +390,7 @@ def loadVal (det : Bool) (mem : Mem) (ty : CType) (p : Ptr) : Except Trap Value 
   | .ptr _, _         => throw (.notCore "ptr-load")
   | .indet _, _       => return .indet ty
 
--- two objects of unseq share a byte: one variable, or overlapping bytes
+-- two objects of unseq share a bit: one variable, or overlapping bits
 def overlaps : String ⊕ (Nat × Nat) → String ⊕ (Nat × Nat) → Bool
   | .inl x, .inl y => x == y
   | .inr (a, s), .inr (b, t) => a < b + t && b < a + s
@@ -438,6 +438,18 @@ def fieldBits (ty : CType) (w : Nat) : Value → Nat
     | .scalar ⟨_, .bool_⟩ _ => if n == 0 then 0 else 1
     | _ => (n % (2 ^ w : Int)).toNat
   | _ => 0
+
+-- a w-bit field of declared type ty in an expression (C11 6.3.1.1p2, as
+-- clang applies it to every integer type): int below int's width; at it,
+-- int for a signed type, unsigned int otherwise; wider, ty itself, where gcc
+-- computes at the field's own width
+def bitType (ty : CType) (w : Nat) : CType :=
+  match ty with
+  | .scalar it _ =>
+      if w < x86_64.intWidth then .scalar ⟨true, .int_⟩ false
+      else if w == x86_64.intWidth then .scalar ⟨it.signed, .int_⟩ false
+      else .scalar it false
+  | _ => .scalar ⟨true, .int_⟩ false
 
 -- cells with the w bits from bit b of byte off on set to v, little-endian,
 -- the other bits of those bytes kept; a fragment's byte is its address
@@ -611,6 +623,25 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
           return .ptr ty ⟨q.addr + off, q.prov⟩
       | .indet _ => throw .indetUse
       | _        => throw (.notCore "field")
+  -- a bit-field's value (6.7.2.1p10): p as the field case checks it, then
+  -- the bits of the bytes the field lies in, sign-extended for a signed
+  -- type, at bitType; a byte never written gives an indeterminate value
+  | .bitfield p _ off shift width ty => do
+      match ← evalExpr mem env p with
+      | .ptr sty q => do
+          arrayAt mem sty q
+          effTypeOk env.detect mem sty q
+          let bt := bitType ty width
+          let cells ← (loadBytes mem ⟨q.addr + off, q.prov⟩ ((shift + width + 7) / 8)).mapError memTrap
+          match memvalsToNat cells, bt with
+          | some u, .scalar it _ =>
+              let v : Int := (u / 2 ^ shift % 2 ^ width : Nat)
+              let signed := match ty with | .scalar t _ => t.signed | _ => false
+              return mkVal it (if signed && v ≥ 2 ^ (width - 1) then v - 2 ^ width else v)
+          | none, _ => return .indet bt
+          | _, _ => throw (.notCore "bitfield")
+      | .indet _ => throw .indetUse
+      | _        => throw (.notCore "bitfield")
   | .addrOf (.index b i) => do
       let (p, e, len, n) ← evalArr mem env b
       return .ptr e (← elemPtr n p e len (← evalExpr mem env i) true)
@@ -647,7 +678,8 @@ decreasing_by all_goals first
   | (have := List.sizeOf_lt_of_mem ‹_ ∈ _›; simp only [Prod.mk.sizeOf_spec] at *; simp_wf; omega)
 
 -- the object an access of unseq touches, when its guard is nonzero: a
--- variable's name, or the address and size of its bytes; none when it
+-- variable's name, or its first bit and its size in bits, so two
+-- bit-fields of one byte are two objects (6.5p2); none when it
 -- did not run, or its object can't be found (the program traps there
 -- itself, so the check leaves that trap to it)
 def accLoc (mem : Mem) (env : Env) : CExpr × Bool × CExpr → Option (Bool × (String ⊕ (Nat × Nat)))
@@ -662,7 +694,7 @@ def accLoc (mem : Mem) (env : Env) : CExpr × Bool × CExpr → Option (Bool × 
               match evalArr mem env b, evalExpr mem env i with
               | .ok (p, e, len, n), .ok iv =>
                   match elemPtr n p e len iv false with
-                  | .ok q => some (w, .inr (q.addr, typeSize e))
+                  | .ok q => some (w, .inr (8 * q.addr, 8 * typeSize e))
                   | .error _ => none
               | _, _ => none
           | .deref pe =>
@@ -671,7 +703,14 @@ def accLoc (mem : Mem) (env : Env) : CExpr × Bool × CExpr → Option (Bool × 
               -- the end: the program traps there itself)
               | .ok (.ptr ty p) =>
                   match arrayAt mem ty p with
-                  | .ok _    => some (w, .inr (p.addr, typeSize ty))
+                  | .ok _    => some (w, .inr (8 * p.addr, 8 * typeSize ty))
+                  | .error _ => none
+              | _ => none
+          | .bitfield pe _ off shift width _ =>
+              match evalExpr mem env pe with
+              | .ok (.ptr ty p) =>
+                  match arrayAt mem ty p with
+                  | .ok _    => some (w, .inr (8 * (p.addr + off) + shift, width))
                   | .error _ => none
               | _ => none
           | _ => none
@@ -712,7 +751,7 @@ def exposes (mem : Mem) (env : Env) : CExpr → List BlockId
         | some it, .ok (.ptr _ p) => if it.rank == .bool_ then [] else p.prov.toList
         | _, _ => []
       own ++ exposes mem env e
-  | .unop _ e | .quiet e | .field e _ _ _ => exposes mem env e
+  | .unop _ e | .quiet e | .field e _ _ _ | .bitfield e _ _ _ _ _ => exposes mem env e
   | .agg _ items => items.attach.flatMap fun ⟨(_, _, _, _, e), _⟩ => exposes mem env e
   | .callPtr fe args => exposes mem env fe ++ args.attach.flatMap fun ⟨a, _⟩ => exposes mem env a
   -- a check evaluates each guard, and the address of each access whose

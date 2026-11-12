@@ -3798,17 +3798,22 @@ private def runFnPtrs : IO Unit := do
 
 -- bit-fields (C11 6.7.2.1p9-p12, ABI 3.1.2): each case of the fixture, a
 -- size, an alignment, an offset or the bytes a list sets read through
--- unsigned char, gives what gcc and clang give at -O0 and -O2, the same in
--- detection mode; the elaborated render compiles; a width C forbids, a
--- struct with no named member and a bit-field as an operand are rejected,
--- each for its reason
+-- unsigned char, or a field read, stored, compound-assigned or incremented
+-- (6.3.1.1p2, 6.5.16.1p2), gives what gcc and clang give at -O0 and -O2,
+-- the same in detection mode; a field wider than int (case 30) is clang's
+-- alone, as gcc computes it at its own width; the undefined cases trap on
+-- their lines in both modes; a store elaborates to a .bitfield target and a
+-- cast to the declared type; the elaborated render compiles; a width C
+-- forbids, a struct with no named member, and & or sizeof of a bit-field
+-- are rejected, each for its reason
 private def runBitfields : IO Unit := do
   let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/bitfields.c"] }
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
   let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"bitfields: {repr e}"))
   let run (k : Int) (d : Bool) := runProgram vp "f" [.scalar (vi32 k)] 100000 d
   let vals : List Int := [404, 804, 822, 433, 24044, 15551, 88, 44007, 2309, 12091009, 44046,
-    411, 4815, 13013, 6, 11]
+    411, 4815, 13013, 6, 11, 31632, 11717, 10, 93, 10, 43163, 7003100, 742, 2241, 26125, 326,
+    27254, 2828, 52930, 256]
   let ks : List Int := (List.range vals.length).map Int.ofNat
   for (k, v) in ks.zip vals do
     match run k false with
@@ -3817,6 +3822,14 @@ private def runBitfields : IO Unit := do
     | r => throw (IO.userError s!"bitfields: f({k}): expected {v}, got {repr r}")
     if (run k true).toOption != (run k false).toOption then
       throw (IO.userError s!"bitfields: f({k}): detection mode gives {repr (run k true)}")
+  -- an undefined case traps on its own line, in both modes
+  for (k, t, line) in [(31, Trap.indetUse, 282), (32, .constWrite, 289)] do
+    for d in [false, true] do
+      match run k d with
+      | .ok (.trapped t' (some l)) =>
+        if t' != t || l.line != line then
+          throw (IO.userError s!"bitfields: f({k}): expected {repr t} on line {line}, got {repr t'} on {l.line}")
+      | r => throw (IO.userError s!"bitfields: f({k}): expected {repr t}, got {repr r}")
   -- against gcc and clang, as runFnPtrs compares
   let src ← IO.FS.readFile "tests/locations/bitfields.c"
   let cSrc := "#include <stdio.h>\n" ++ src ++
@@ -3827,13 +3840,16 @@ private def runBitfields : IO Unit := do
   let tmpDir := "/tmp/lean_bitfields"
   let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
   IO.FS.writeFile s!"{tmpDir}/t.c" cSrc
-  for (compilerPath, compilerName) in [("/usr/bin/gcc", "gcc"), ("/usr/bin/clang", "clang")] do
+  -- gcc: case 18's u : 32 is unsigned, so its < 0 is false, which gcc
+  -- warns of; case 31 is undefined by design
+  let quiet := #["-Wno-type-limits", "-Wno-maybe-uninitialized"]
+  for (compilerPath, compilerName, off) in [("/usr/bin/gcc", "gcc", quiet), ("/usr/bin/clang", "clang", #[])] do
     if !(← System.FilePath.pathExists compilerPath) then
       throw (IO.userError s!"bitfields: compiler not found: {compilerPath}")
     for opt in ["-O0", "-O2"] do
       let binFile := s!"{tmpDir}/t_{compilerName}{opt}"
       let cc ← IO.Process.output { cmd := compilerPath, args :=
-        #["-std=c11", "-Wall", "-Wextra", "-Werror", opt, "-o", binFile, s!"{tmpDir}/t.c"] }
+        #["-std=c11", "-Wall", "-Wextra", "-Werror", opt] ++ off ++ #["-o", binFile, s!"{tmpDir}/t.c"] }
       if cc.exitCode != 0 then
         throw (IO.userError s!"bitfields: {compilerName} {opt} compile failed:\n{cc.stderr}")
       let r ← IO.Process.output { cmd := binFile, args := #[] }
@@ -3845,15 +3861,35 @@ private def runBitfields : IO Unit := do
       for (k, (got, v)) in ks.zip (cOut.zip vals) do
         let .some nv := parseDecIntLocal got
           | throw (IO.userError s!"bitfields: {compilerName} {opt}: f({k}): unreadable {got}")
+        -- gcc's own value for a field wider than int is 0 (§5.17)
+        let v := if compilerName == "gcc" && k == 30 then 0 else v
         if nv != v then
           throw (IO.userError s!"bitfields: f({k}): lean={v} {compilerName} {opt}={nv}")
   -- the elaborated program renders as C gcc compiles, with
   -- translation_validate.sh's flags for an elaborated render
   IO.FS.writeFile "/tmp/lean_bitfields_render.c" (render vp.prog)
   let rc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra", "-Werror",
-    "-Wno-unused-variable", "-c", "/tmp/lean_bitfields_render.c", "-o", "/tmp/lean_bitfields_render.o"] }
+    "-Wno-unused-variable"] ++ quiet ++ #["-c", "/tmp/lean_bitfields_render.c", "-o", "/tmp/lean_bitfields_render.o"] }
   if rc.exitCode != 0 then
     throw (IO.userError s!"bitfields: rendered program does not compile: {rc.stderr}")
+  -- a store is to a .bitfield target, of the value cast to the field's
+  -- declared type, not its promoted one
+  let path := s!"{tmpDir}/store.c"
+  IO.FS.writeFile path ("struct s { int a; _Bool b : 1; };\n" ++
+    "int f(int k) { struct s x = {0, 0}; x.b = (long)k << 32; return x.b; }\n")
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"bitfields: {repr e}"))
+  let body := ((vp.prog.functions.find? (·.name == "f")).map (·.body.map stripLocs)).getD []
+  let bool_ : CType := .scalar ⟨false, .bool_⟩ false
+  let store (s : CStmt) : Bool := match s with
+    | .assign "=" (.bitfield (.addrOf (.var "x")) "b" 4 0 1 t) (.cast t' _) => t == bool_ && t' == bool_
+    | _ => false
+  if !(body.flatMap fun s => match s with | .block ss => ss | s => [s]).any store then
+    throw (IO.userError s!"bitfields: the store elaborates to {repr body}")
+  match runProgram vp "f" [.scalar (vi32 1)] 10000 false with
+  | .ok (.done (some (.int _ 1))) => pure ()
+  | r => throw (IO.userError s!"bitfields: the store's program: expected 1, got {repr r}")
   -- each rejected for its reason: the importer's message, or the type error
   let rejects : List (String × String) := [
     ("struct s { int b : 33; };", "width 33 exceeds its type's 32"),
@@ -3861,7 +3897,11 @@ private def runBitfields : IO Unit := do
     ("struct s { int a; int b : 0; };", "bit-field b has a width of 0"),
     ("struct s { _Bool b : 2; };", "width 2 exceeds its type's 1"),
     ("struct s { int : 3; };", "no named members"),
-    ("struct s { int a; unsigned b : 3; };\nint g(int k) { struct s x = {k, k}; return (int)x.b; }",
+    ("struct s { int a; unsigned b : 3; };\nint g(int k) { struct s x = {k, k}; return &x.b != 0; }",
+      "BitfieldOperand"),
+    ("struct s { int a; unsigned b : 3; };\nint g(int k) { struct s x = {k, k}; return (int)sizeof x.b; }",
+      "BitfieldOperand"),
+    ("struct s { int a; unsigned b : 3; };\nint g(int k) { struct s x = {k, k}; int *q = &x.b; return *q; }",
       "BitfieldOperand")]
   for (i, (decl, why)) in (List.range rejects.length).zip rejects do
     let path := s!"{tmpDir}/r{i}.c"
@@ -3874,7 +3914,7 @@ private def runBitfields : IO Unit := do
         | .ok _ => "accepted"
     if (msg.splitOn why).length < 2 then
       throw (IO.userError s!"bitfields: {decl}: expected {why}, got {msg}")
-  IO.println "bit-fields: layout and initializers give the bytes gcc and clang give; widths C forbids rejected, each for its reason"
+  IO.println "bit-fields: layout and initializers give the bytes gcc and clang give; reads, stores, compound assignments and increments give the values gcc and clang give in both modes; widths and operands C forbids rejected, each for its reason"
 
 -- the refinement proof runs CPrograms.PairOrder: it must be the pipeline's
 -- own output for the corpus program, and start what initConfig starts
@@ -4007,7 +4047,8 @@ where
     | .index b i    => findIntlitExpr b |>.orElse (fun () => findIntlitExpr i)
     | .call _ args  => args.findSome? findIntlitExpr
     | .callPtr fe args => findIntlitExpr fe |>.orElse (fun () => args.findSome? findIntlitExpr)
-    | .addrOf e | .deref e | .sizeofExpr e | .member e _ _ | .field e _ _ _ => findIntlitExpr e
+    | .addrOf e | .deref e | .sizeofExpr e | .member e _ _ | .field e _ _ _ | .bitfield e _ _ _ _ _ =>
+        findIntlitExpr e
     | .initList its | .compound _ its => its.findSome? (findIntlitExpr ·.2)
     | .agg _ its    => its.findSome? (findIntlitExpr ·.2.2.2.2)
     | .incdec _ _ _ | .var _ | .enumConst _ | .unseq _ _ | .quiet _ => none
@@ -5228,7 +5269,18 @@ private def oracleCases : List (Bool × String) := [
   (false, "struct S { int a; int b : 0; }; int f(void){ return 0; }"),
   (false, "struct S { _Bool b : 2; }; int f(void){ return 0; }"),
   -- 6.7.2.1p8: a struct with no named member
-  (false, "struct s { int : 3; }; int f(void){ return 0; }")]
+  (false, "struct s { int : 3; }; int f(void){ return 0; }"),
+  -- a bit-field read and stored (6.3.1.1p2, 6.5.16.1p2), but with no
+  -- address or size (6.5.3.2p1, 6.5.3.4p1), and an int, never a pointer
+  (true,  "struct S { int a; unsigned b : 3; }; int f(void){ struct S s = {0, 0}; s.b = 5; return s.b; }"),
+  (true,  "struct S { _Bool t : 1; signed int b : 4; }; int f(void){ struct S s = {0, 0}; s.b++; return s.b; }"),
+  (true,  "struct S { int a; unsigned b : 5; }; int f(void){ struct S s = {1, 2}; s.b += 3; return s.b; }"),
+  (true,  "struct S { int a; int b : 4; }; int f(void){ struct S s = {0, 0}; struct S *p = &s; p->b = 3; return s.b; }"),
+  (true,  "struct S { _Bool t : 1; unsigned b : 3; }; int f(void){ struct S s = {1, 2}; if (s.t) return s.b; return 0; }"),
+  (false, "struct S { int a; unsigned b : 3; }; int f(void){ struct S s = {0, 0}; return &s.b != 0; }"),
+  (false, "struct S { int a; unsigned b : 3; }; int f(void){ struct S s = {0, 0}; return (int)sizeof s.b; }"),
+  (false, "struct S { int a; unsigned b : 3; }; int g(int *p){ return *p; }\n" ++
+          "int f(void){ struct S s = {0, 0}; return g(s.b); }")]
 
 -- our own verdict: frontend-reject or any pipeline error means reject
 private def pipelineAccepts (src : String) (path : String) : IO Bool := do

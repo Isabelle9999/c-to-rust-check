@@ -1,7 +1,8 @@
 /* C11 6.7.2.1p9-p12, x86-64 System V ABI 3.1.2: where a bit-field's bits
    go, read back through unsigned char; bits no named member holds are
    masked off, as padding bits are unspecified (6.2.6.1p6) but in a static
-   object (6.7.9p10) */
+   object (6.7.9p10). from case 16 on, fields read and stored (6.3.1.1p2,
+   6.5.16.1p2); the cases C leaves undefined come last */
 enum col { red, green, blue };
 
 struct adj {
@@ -73,7 +74,23 @@ struct bools {
     _Bool u : 1;
 };
 
+struct sb {
+    unsigned u : 3;
+    int i : 4;
+    _Bool t : 1;
+    unsigned w : 32;
+};
+
+struct wide {
+    unsigned long long x : 40;
+};
+
 static struct pad sp = {5, 9};
+
+struct adj mk(int k) {
+    struct adj s = {k, k, k};
+    return s;
+}
 
 int f(int k) {
     if (k == 0) return (int)sizeof(struct adj) * 100 + (int)_Alignof(struct adj);
@@ -162,6 +179,115 @@ int f(int k) {
         struct bools s = {k, k - 15};
         unsigned char *p = (unsigned char *)&s;
         return (int)sizeof(struct bools) * 10 + (p[0] & 3);
+    }
+    /* a field read after a list */
+    if (k == 16) {
+        struct adj s = {k - 13, k, k * 2};
+        return s.a * 10000 + s.b * 100 + s.c;
+    }
+    /* stored from k and read back, modulo 2^width */
+    if (k == 17) {
+        struct adj s = {0, 0, 0};
+        s.b = k;
+        s.a = k;
+        s.c = k;
+        return s.a * 10000 + s.b * 100 + s.c;
+    }
+    /* a field narrower than int is an int, one of int's width unsigned */
+    if (k == 18) {
+        struct sb s = {0, 0, 0, 0};
+        s.u = k;
+        s.w = k - 16;
+        return (s.u - 8 < 0) * 10 + (s.w - 8 < 0);
+    }
+    /* a value a signed field cannot hold wraps */
+    if (k == 19) {
+        struct sb s = {0, 0, 0, 0};
+        s.i = k - 10;
+        return 100 + s.i;
+    }
+    /* a _Bool field is 1 for any nonzero value */
+    if (k == 20) {
+        struct sb s = {0, 0, 0, 0};
+        s.t = (unsigned long long)k << 32;
+        return s.t * 10 + s.u;
+    }
+    if (k == 21) {
+        struct adj s = {k % 8, k, 0};
+        s.a += 7;
+        s.b -= k + 1;
+        s.c += k;
+        s.c *= 3;
+        return s.a * 10000 + s.b * 100 + s.c;
+    }
+    /* ++ and -- wrap at the width */
+    if (k == 22) {
+        struct adj s = {k - 15, 0, k + 233};
+        int x = s.a++;
+        int y = ++s.c;
+        s.b--;
+        return x * 1000000 + s.a * 10000 + s.b * 100 + s.c + y;
+    }
+    if (k == 23) {
+        struct sb t = {0, 0, 0, 0};
+        t.i = k - 31;
+        t.i--;
+        int a = t.i;
+        t.i = k - 16;
+        t.i++;
+        return a * 100 + t.i + 50;
+    }
+    /* an assignment's value is the field's after the store */
+    if (k == 24) {
+        struct adj s = {0, 0, 0};
+        struct sb t = {0, 0, 0, 0};
+        int v = (s.c = k * 20);
+        int w = (t.t = k);
+        return v * 10 + w;
+    }
+    /* two fields of one byte are two objects (6.5p2) */
+    if (k == 25) {
+        struct adj s = {0, 0, 0};
+        int v = (s.a = k) + (s.b = k);
+        return v * 1000 + s.a * 100 + s.b;
+    }
+    if (k == 26) {
+        struct adj s = {0, 0, 0};
+        struct adj *p = &s;
+        p->b = k;
+        p->a = p->b + 1;
+        return s.a * 100 + s.b;
+    }
+    if (k == 27) {
+        struct adj a[3] = {{1, 2, 3}, {4, 5, 6}, {7, 8, 9}};
+        a[1].b = k;
+        a[2].c = a[1].b * 2;
+        return a[1].b * 1000 + a[2].c + a[0].b * 100;
+    }
+    if (k == 28) return mk(k).b + mk(k).c * 100;
+    if (k == 29) {
+        const struct adj s = {k % 8, k, k + 1};
+        return s.a * 10000 + s.b * 100 + s.c;
+    }
+    /* wider than int: clang computes at the declared type, gcc at 40 bits */
+    if (k == 30) {
+        struct wide w;
+        w.x = (1ull << 40) - 1 + (unsigned)(k - 30);
+        return (int)((w.x + 1) >> 32);
+    }
+    /* undefined: a field no store reached */
+    if (k == 31) {
+        struct adj s;
+        s.a = 1;
+        if (s.c) return 1;
+        return 2;
+    }
+    /* undefined: a store to a const object */
+    if (k == 32) {
+        const struct adj s = {1, 2, 3};
+        struct adj *p = (struct adj *)&s;
+        p->b = k;
+        return s.b;
     }
     return 0;
 }

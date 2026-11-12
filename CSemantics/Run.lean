@@ -131,11 +131,11 @@ theorem run_stuck_stable {c c0 : Config} {n : Nat}
 -- C11 6.5.2.2p10: a call's body has no order with the evaluations around
 -- it in its expression, so a result can depend on the order the run takes
 -- (left to right). An observer over step?, which it leaves as it is:
--- each active call's footprint, the bytes its statements read and write,
+-- each active call's footprint, the bits its statements read and write,
 -- its own calls' included; at a check (CExpr.unseq), a call entry's
 -- footprint against the other side's accesses and calls
 
--- bytes touched: (write, address, size)
+-- bits touched: (write, first bit, size in bits), as accLoc gives them
 abbrev Foot := Std.HashSet (Bool × Nat × Nat)
 
 -- the blocks an allocation returned (C11 7.22.3) that are still live, each
@@ -179,6 +179,7 @@ def readsE (mem : Mem) (env : Env) : CExpr → List CExpr
   | .unop _ e => readsE mem env e
   | .cast _ e => readsE mem env e
   | .field p _ _ _ => readsE mem env p
+  | .bitfield p f off sh w ty => .bitfield p f off sh w ty :: readsE mem env p
   | .call _ args => args.attach.flatMap fun ⟨a, _⟩ => readsE mem env a
   | .callPtr fe args => readsE mem env fe ++ args.attach.flatMap fun ⟨a, _⟩ => readsE mem env a
   | .agg _ items => items.attach.flatMap fun ⟨(_, _, _, _, e), _⟩ => readsE mem env e
@@ -191,14 +192,14 @@ decreasing_by all_goals first
 
 -- the lvalues computing lv's address reads
 def addrReads (mem : Mem) (env : Env) : CExpr → List CExpr
-  | .deref p => readsE mem env p
+  | .deref p | .bitfield p _ _ _ _ _ => readsE mem env p
   | .index b i => addrReads mem env b ++ readsE mem env i
   | _ => []
 termination_by e => sizeOf e
 
 end
 
--- the bytes c's next step reads and writes
+-- the bits c's next step reads and writes
 def stepFoot (c : Config) : List (Bool × Nat × Nat) :=
   let rd := readsE c.mem c.env
   let (ls, w) : List CExpr × Option CExpr := match c.cont with
@@ -215,7 +216,7 @@ def stepFoot (c : Config) : List (Bool × Nat × Nat) :=
   ls.flatMap (loc false) ++ (w.map (loc true)).getD []
 
 -- at a check: each call entry's footprint against the other side's
--- accesses and call entries; the calls of each pair that share a byte one
+-- accesses and call entries; the calls of each pair that share a bit one
 -- of them writes
 def orderNotes (c : Config) (done : Std.HashMap String Foot) (a b : List (CExpr × Bool × CExpr)) :
     List (List String) :=
@@ -568,7 +569,8 @@ private theorem coreNF_callPtr {fe : CExpr} {args : List CExpr} (f : String)
 
 private theorem coreNF_assign {b : Bool} {op : String} {l r : CExpr}
     (h : coreNFStmt b (.assign op l r) = true) :
-    op = "=" ∧ ((∃ x, l = .var x) ∨ (∃ b i, l = .index b i) ∨ (∃ p, l = .deref p)) := by
+    op = "=" ∧ ((∃ x, l = .var x) ∨ (∃ b i, l = .index b i) ∨ (∃ p, l = .deref p) ∨
+      (∃ p f off sh w ty, l = .bitfield p f off sh w ty)) := by
   unfold coreNFStmt at h
   split at h <;> simp_all
 
@@ -590,8 +592,11 @@ theorem step_progress {c : Config} (h : Runnable c) : step? c ≠ none := by
       have hs := hk.1.1
       cases s with
       | assign op l r =>
-          obtain ⟨rfl, ⟨x, rfl⟩ | ⟨a, i, rfl⟩ | ⟨p, rfl⟩⟩ := coreNF_assign hs
+          obtain ⟨rfl, ⟨x, rfl⟩ | ⟨a, i, rfl⟩ | ⟨p, rfl⟩ | ⟨p, f, off, sh, w, ty, rfl⟩⟩ := coreNF_assign hs
           · cases r <;> simp only [step?, hc, noncall] <;> repeat' split
+            all_goals simp_all
+          · simp only [step?, hc]
+            repeat' split
             all_goals simp_all
           · simp only [step?, hc]
             repeat' split
@@ -656,7 +661,7 @@ theorem step_runnable {c c' : Config} (h : Runnable c) (hs : Step c (.cont c')) 
       simp only [contOK, List.all_cons, Bool.and_eq_true] at hr ⊢
       exact ⟨⟨hs, hr.1⟩, hr.2⟩
   | declNone hcont | declOk hcont _ _ | assignScalar hcont _ _ _ | assignIndex hcont _
-  | exprstmtOk hcont _ _ | whlEnterSkip hcont _ _ | assignDeref hcont _ | objOk hcont _
+  | exprstmtOk hcont _ _ | whlEnterSkip hcont _ _ | assignDeref hcont _ | assignBits hcont _ | objOk hcont _
   | heapDecl hcont _ _ | heapAssign hcont _ _ _ | heapExprstmt hcont _ _ =>
       rw [hcont] at hk
       exact ⟨(contOK_tail hk).2, rfl, hfr, hf⟩

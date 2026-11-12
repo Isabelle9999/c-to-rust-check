@@ -109,6 +109,7 @@ def coreNFExpr : CExpr → Bool
   | .sizeofExpr _  => false
   | .member _ _ _  => false
   | .field p _ _ _ => coreNFExpr p
+  | .bitfield p _ _ _ _ _ => coreNFExpr p
   | .quiet e       => coreNFExpr e
   | .unseq a b     =>
       (a.attach.all fun ⟨(g, _, lv), _⟩ => coreNFExpr g && (callEntry lv || coreNFExpr lv)) &&
@@ -136,6 +137,7 @@ def coreNFStmt (inLoop : Bool) : CStmt → Bool
   | .assign "=" (.var _) r => coreNFExpr r || isCallWithCoreArgs r
   | .assign "=" (.index b i) r => coreNFExpr b && coreNFExpr i && coreNFExpr r
   | .assign "=" (.deref p) r => coreNFExpr p && coreNFExpr r
+  | .assign "=" (.bitfield p _ _ _ _ _) r => coreNFExpr p && coreNFExpr r
   | .assign _ _ _   => false
   | .ite e thn els =>
       coreNFExpr e &&
@@ -291,7 +293,8 @@ private def checkExpr (funs : Std.HashMap String CFunc) (libs : List String)
   | .deref e  => checkExpr funs libs scope constVars fn curLoc enumConsts enumTypes e
   | .sizeofExpr e => checkExpr funs libs scope constVars fn curLoc enumConsts enumTypes e
   | .member e _ _ => checkExpr funs libs scope constVars fn curLoc enumConsts enumTypes e
-  | .field p _ _ _ => checkExpr funs libs scope constVars fn curLoc enumConsts enumTypes p
+  | .field p _ _ _ | .bitfield p _ _ _ _ _ =>
+    checkExpr funs libs scope constVars fn curLoc enumConsts enumTypes p
   | .quiet e => checkExpr funs libs scope constVars fn curLoc enumConsts enumTypes e
   | .initList items => items.attach.forM (fun ⟨(_, e), _⟩ =>
       checkExpr funs libs scope constVars fn curLoc enumConsts enumTypes e)
@@ -493,6 +496,8 @@ private def checkConvStmt (ctx : TyCtx)
       checkConvSite ctx enumConsts enumTypes fn "init" curLoc lty e
   | .decl _ ty (.some e) | .obj _ ty (.some e) => checkConvSite ctx enumConsts enumTypes fn "init" curLoc ty e
   | .decl _ _ .none | .obj _ _ .none => .ok ()
+  -- a bit-field is stored at its declared type (6.5.16.1p2)
+  | .assign _ (.bitfield _ _ _ _ _ ty) rhs => checkConvSite ctx enumConsts enumTypes fn "assign" curLoc ty rhs
   | .assign _ lhs rhs =>
     (match typeOf ctx enumConsts enumTypes lhs with
      | .error _  => .error ⟨curLoc, .ConversionCheckFailed fn "assign"⟩

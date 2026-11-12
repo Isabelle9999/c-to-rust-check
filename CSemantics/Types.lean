@@ -134,7 +134,7 @@ inductive TypeError where
   -- C11 6.8.6.4p1: a value returned from a void function (true), or none
   -- from a function of another type (false)
   | BadReturn       (withValue : Bool)
-  -- a bit-field member as an operand: not yet read or stored
+  -- a bit-field as the operand of & or sizeof (6.5.3.2p1, 6.5.3.4p1)
   | BitfieldOperand (e : CExpr)
   deriving Repr
 
@@ -485,7 +485,7 @@ def checkSwitchLabels (enumTypes : List CEnumDef) (ty : CType) (cases : List CCa
 -- an element, a *e, an e->f and a compound literal are lvalues; e.f is one
 -- only when e is (mk().x is not)
 def isLvalue : CExpr → Bool
-  | .var _ | .index _ _ | .deref _ | .compound _ _ => true
+  | .var _ | .index _ _ | .deref _ | .compound _ _ | .bitfield _ _ _ _ _ _ => true
   | .member e _ arrow => arrow || isLvalue e
   | _ => false
 
@@ -558,6 +558,15 @@ def fnObj (name : String) : String := "__fn_" ++ name
 def calleeName : CExpr → String
   | .var n => n
   | _      => "(*)"
+
+-- member f of the struct or union bt is a bit-field (arrow: of the one bt
+-- points to)
+private def bitMember (ctx : TyCtx) (bt : CType) (f : String) (arrow : Bool) : Bool :=
+  let sty := if arrow then (match decay bt with | .ptr p _ => p | t => t) else bt
+  match sty with
+  | .struct tag _ _ _ => (ctx.structs.find? (·.name == tag)).any fun d =>
+      (d.fields.findIdx? (·.1 == f)).any fun i => (d.widths.lookup i).isSome
+  | _ => false
 
 -- Static type of an expression; does NOT require core-normal form.
 -- enumConsts: enumerator member names (for .enumConst lookup).
@@ -746,6 +755,13 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
     match decay ty with
     | .ptr p _ => .ok (.ptr p false)
     | _        => .error (.NotPointer ty)
+  -- C11 6.5.3.2p1: a bit-field has no address
+  | .addrOf (.member b f arrow) =>
+    typeOf ctx enumConsts enumTypes b >>= fun bt =>
+    if bitMember ctx bt f arrow then .error (.BitfieldOperand (.member b f arrow)) else
+    (if isLvalue (.member b f arrow) then .ok () else .error (.NotLvalue (.member b f arrow))) *>
+    typeOf ctx enumConsts enumTypes (.member b f arrow) >>= fun ty =>
+    .ok (.ptr ty false)
   | .addrOf e =>
     -- C11 6.5.3.2p1: operand is a variable, an element a[i] or a *e; the
     -- result is a pointer to the operand's own type, qualifiers kept (an
@@ -761,6 +777,12 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
     | .ptr (.void c) _ => .error (.IncompleteType (.void c))
     | .ptr pointee _ => .ok pointee
     | _              => .error (.NotPointer ty)
+  -- C11 6.5.3.4p1: a bit-field has no size
+  | .sizeofExpr (.member b f arrow) =>
+    typeOf ctx enumConsts enumTypes b >>= fun bt =>
+    if bitMember ctx bt f arrow then .error (.BitfieldOperand (.member b f arrow)) else
+    typeOf ctx enumConsts enumTypes (.member b f arrow) >>= fun ty =>
+    if noObject ty then .error (.IncompleteType ty) else .ok (.scalar x86_64.size false)
   -- C11 6.5.3.4p1, p2, p5: e is typed, not evaluated, and not decayed, and
   -- a complete object type, so neither void nor a function type; the result
   -- is a size_t, unsigned long on x86-64
@@ -781,16 +803,18 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
       | some d =>
         match d.fields.findIdx? (·.1 == f) with
         | some i =>
-          -- a bit-field has no use yet; once it is read and stored, & and
-          -- sizeof still refuse it (6.5.3.2p1, 6.5.3.4p1)
-          if (d.widths.lookup i).isSome then .error (.BitfieldOperand (.member e f arrow))
-          else match d.fields[i]? with
-            | some (_, fty) => .ok (if c then addConst fty else fty)
-            | none          => .error (.NoMember sty f)
+          match d.fields[i]?, d.widths.lookup i with
+          -- a bit-field at its promoted type (bitType)
+          | some (_, fty), some w =>
+            let bt := bitType ((resolveIntType enumTypes fty).toOption.map (.scalar · false) |>.getD fty) w
+            .ok (if c then addConst bt else bt)
+          | some (_, fty), none => .ok (if c then addConst fty else fty)
+          | none, _ => .error (.NoMember sty f)
         | none => .error (.NoMember sty f)
       | none => .error (.NoMember sty f)
     | _ => .error (.NoMember sty f)
   | .field _ _ _ ty => .ok (.ptr ty false)
+  | .bitfield _ _ _ _ w ty => .ok (bitType ty w)
   | .unseq _ _ => .ok (.scalar ⟨true, .int_⟩ false)
   | .quiet e => typeOf ctx enumConsts enumTypes e
   | .initList _ => .error (.BadInitializer "an initializer list is not an expression")

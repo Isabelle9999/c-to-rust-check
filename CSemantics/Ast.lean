@@ -91,6 +91,10 @@ inductive CExpr where
   -- core only: the address of member name, of type ty at byte offset off,
   -- of the struct or union p points to
   | field     (p : CExpr) (name : String) (off : Nat) (ty : CType)
+  -- core only: the bit-field name of the struct or union p points to, its
+  -- width bits from bit shift of the byte off bytes in (C11 6.7.2.1p11), of
+  -- declared type ty; an lvalue, read by evalExpr and written by assignBits
+  | bitfield  (p : CExpr) (name : String) (off shift width : Nat) (ty : CType)
   -- core only: C11 6.5p2 between two evaluations with no order between
   -- them; each access is (guard, write, lvalue), counted when its guard is
   -- nonzero; traps when one side writes an object the other side accesses.
@@ -222,6 +226,7 @@ partial def mapE {m : Type → Type} [Monad m] (f : CExpr → m CExpr) (e : CExp
     | .initList its    => do pure (CExpr.initList (← its.mapM fun (d, x) => do pure (d, ← g x)))
     | .compound t its  => do pure (CExpr.compound t (← its.mapM fun (d, x) => do pure (d, ← g x)))
     | .field p n o t   => do pure (CExpr.field (← g p) n o t)
+    | .bitfield p n o s w t => do pure (CExpr.bitfield (← g p) n o s w t)
     | .quiet x         => do pure (CExpr.quiet (← g x))
     | .unseq a b       => do
       let h (acc : CExpr × Bool × CExpr) : m (CExpr × Bool × CExpr) := do

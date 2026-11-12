@@ -413,11 +413,14 @@ those is not portable.  One goes the other way in both modes, trapping on
 a program C defines: a character read of a never-written byte.  Detection
 mode adds one more, an integer cast to a pointer type its address is not
 aligned for, where C leaves the conversion to the implementation and makes
-only the access undefined.  One row is a gap rather than a deviation: a
+only the access undefined.  Two rows are gaps rather than deviations: a
 copy into allocated storage through a character type leaves the bytes it
 writes with no effective type, whatever they had, where C gives them the
 source's, so detection mode reports nothing about a later access to them
-(§5.15).  The Lean column states what
+(§5.15); and a bit-field store takes a never-written byte it shares, and
+an indeterminate value it stores, as 0 bits, so detection mode reports
+nothing about a later read of them where clang's memory sanitizer does
+(§5.17).  The Lean column states what
 this semantics does.
 
 | Scenario | ISO C | This semantics |
@@ -453,10 +456,13 @@ this semantics does.
 | A value copied into allocated storage as an array of character type | The destination takes the source's effective type (6.5p6) | Each character store leaves the byte it writes with none, the type it had removed, so a later access to those bytes at any type is allowed until a non-character store types them again: a gap in detection mode, which reports no 6.5p7 violation there (§5.15) |
 | A never-written byte (a struct's padding, an uninitialized object's) read through a character type | Not undefined: padding takes unspecified values (6.2.6.1p6), and a read at a character type is defined whatever the representation (p5) | An indeterminate value, which traps `.indetUse` where it is used, as clang's memory sanitizer reports (§5.2, §5.12) |
 | Read of a never-written struct or union whose address is never taken, copied whole (6.3.2.1p2) | Undefined behavior | Copied, bytes and all; no trap: every struct and union is a memory object, and a struct value is never a trap representation (6.2.6.1p6); a member read from the copy is still an indeterminate value (§5.3) |
+| A bit-field store sharing a byte no store has written, or storing an indeterminate value | The other bits of that byte stay indeterminate; an indeterminate value stored stays one | The byte's other bits are taken as 0, and an indeterminate value is stored as 0 bits, in both modes: a gap in detection mode, which reports no `.indetUse` where clang's memory sanitizer reports the use (§5.17) |
 | Expression evaluation order | Unspecified | Fixed left-to-right (elaborator makes all side-effecting subexpressions explicit before evaluation) |
 | `malloc(0)`, a `calloc` with a zero factor, and `realloc(p, 0)` | Implementation-defined (7.22.3) | A request of size zero is a unique non-null block of no bytes, out of bounds to dereference and fine to free; `realloc(p, 0)` frees `p` and gives null — as glibc and the address sanitizer settle them (§5.15) |
 | Right-shift of negative signed integer | Implementation-defined | Arithmetic (sign-extending) shift on every signed type, since `x86_64.arithRShift = true` |
 | Enum's integer type | Implementation-defined | `unsigned int` when no enumerator is negative, else `int` |
+| A value a signed bit-field cannot hold, stored to it (6.3.1.3p3) | Implementation-defined | Wraps to the field's width, as gcc gives, in both modes: no trap (§5.17) |
+| The type of a bit-field wider than `int` in an expression (6.3.1.1p2, 6.7.2.1p10) | Implementation-defined | Its declared type, as clang gives; gcc computes at the field's own width, so the two split on a value past it (§5.17) |
 | Call to undeclared function | Undefined behavior | `.trapped (.unknownFunction name)` |
 | The `}` of a non-void function reached, its call's value used (6.9.1p12) | Undefined behavior | `.trapped (.noReturnValue fn)` |
 
@@ -519,7 +525,7 @@ under):
 | `DuplicateDefault` | a switch with more than one `default` label (6.8.4.2p3) |
 | `NotConstant e` | a case label or `_Static_assert` condition that is not an integer constant expression, or whose evaluation traps or overflows (6.6p4, p6; §5) |
 | `StaticAssert e` | a `_Static_assert` whose condition is 0 (6.7.10p2) |
-| `BitfieldOperand e` | a member access `e` naming a bit-field, which is not yet read or stored (§5.17); once it is, `&` and `sizeof` still refuse one (6.5.3.2p1, 6.5.3.4p1) |
+| `BitfieldOperand e` | a member access `e` naming a bit-field as the operand of `&` or `sizeof` (6.5.3.2p1, 6.5.3.4p1; §5.17) |
 
 ---
 
@@ -899,7 +905,9 @@ the same object (ADR 0019). The run detects it, per input:
   statement, after both sides have run. It evaluates each lvalue to its
   object, a variable outside memory by its name and a memory object by
   its bytes, and traps with `.unsequenced` when a write on one side and
-  an access on the other share a byte. An access in the unused operand of
+  an access on the other share a byte. The bytes are counted in bits, so
+  a bit-field is its own bits and two fields of one byte do not clash
+  (§5.17). An access in the unused operand of
   `&&`, `||` or `?:` carries a guard, the condition that decides it, and
   counts only when its guard is nonzero.
 - **When the objects are taken.** An access's object is the one it has
@@ -2011,6 +2019,52 @@ gcc and clang follow.
   is signed, as gcc and clang give on x86-64), and leaves out an unnamed
   member; the oracle harness leaves it out too.  The renderer prints a
   bit-field as `T n : w;` and an unnamed one as `T : w;`.
+- **The lvalue.**  The elaborator turns `e.f` or `e->f` naming a bit-field
+  into the core expression `CExpr.bitfield p f off shift width ty`, where
+  it gives `*(member address)` for any other member: `p` points to the
+  struct or union, the field's `width` bits start at bit `shift` of the
+  byte `off` bytes in (`bitAt`), and `ty` is its declared type.  A
+  bit-field has no address, so it is no `*` of one: a read of whole bytes
+  at a type would read its neighbours' bits too.
+- **Its type.**  `bitType` (`CSemantics/Eval.lean`) is the type a
+  bit-field has in an expression, 6.3.1.1p2 as clang applies it to every
+  integer type: below int's width `int`; at int's width `int` for a signed
+  declared type and `unsigned int` otherwise; wider, which only a `long` or
+  `long long` field can be, the declared type itself.  So `s.u - 8 < 0` is
+  1 for `unsigned u : 3` and 0 for `unsigned u : 32`.  For a field wider
+  than int gcc computes at the field's own width, so `x + 1` for
+  `unsigned long long x : 40` at its largest value is 0 under gcc and
+  2^40 under clang; this follows clang, as ADR 0023 settles a split
+  (deviation table).  `typeOf` gives a bit-field member `bitType`, `const`
+  when the struct is; `&` and `sizeof` of one stay `BitfieldOperand`
+  (6.5.3.2p1, 6.5.3.4p1).
+- **The read.**  `evalExpr` checks `p` as a member address's is checked
+  (the whole struct in a live block, and in detection mode 6.5p7 allows the
+  struct's own type there), then loads the `(shift + width + 7) / 8` bytes
+  the field lies in: a never-written byte among them gives an
+  indeterminate value of `bitType`, which traps `.indetUse` where it is
+  used, as any other does; otherwise the field's bits, sign-extended for a
+  signed declared type (6.7.2.1p10).
+- **The store.**  `p->f = e` is `storeBits` (`CSemantics/Step.lean`) and
+  the `Step` constructors `assignBits` and `assignBitsTrap`, `=` only: `p`
+  checked as the read checks it, then `e`'s value, 0 or 1 for `_Bool` by
+  comparing with 0, any other value reduced modulo 2^width, so a value a
+  signed field cannot hold wraps as gcc gives (6.3.1.3p3, in both modes);
+  the field's bits replaced in its bytes, a never-written byte's other bits
+  taken as 0 and an indeterminate value stored as 0 bits (deviation table),
+  and the bytes stored whole, so a `const` object's block traps
+  `.constWrite` and a literal's `.literalWrite`.  No effective type is
+  recorded: a bit-field is no object (6.5p6).  The elaborator converts the
+  right operand to the field's declared type, not its promoted one
+  (6.5.16.1p2: `_Bool b : 1` set from `1L << 32` is 1), and an
+  assignment's value is the field's after the store (6.5.16p3): the
+  struct's address is kept in a temporary, the store made through it and
+  the field read back.  `++`, `--` and compound assignment store as `=`
+  does, so they wrap at the width.
+- **Unsequenced accesses.**  A check's locations are in bits (§5.6): a
+  byte range is 8 times its address and size, a bit-field its own bits, so
+  two bit-fields of one byte are two objects and `(s.a = k) + (s.b = k)` is
+  defined, as C makes it (6.5p2).
 
 Tests: `runBitfields` (`tests/GoldenTests.lean`) runs
 `tests/locations/bitfields.c`, sixteen cases each returning a size, an
@@ -2021,19 +2075,34 @@ that would straddle moved to the next unit, `int : 0`, an unnamed field
 padding, a `char` member before an `int` field, `_Bool`, `char`, `short`,
 `long long` and enum fields, a union of bit-fields, a static struct, a
 list passing over an unnamed field, a nested list and a value too wide for
-its field wrapping — each against gcc and clang at -O0 and -O2 and
-unchanged in detection mode, the elaborated render compiled by gcc; then
-each width C forbids, a struct with no named member and a bit-field read,
-each rejected for its reason.  `oracleCases` adds 12 programs over
-`_Bool`, `int`, `signed int` and `unsigned int` fields, the only ones
-`-pedantic-errors` takes, 6 accepted size and alignment assertions and 6
-rejected.  `tests/test_frontend.py::test_bitfields` and
+its field wrapping; then fifteen cases reading and storing fields: a read
+after a list, stores read back, `s.u - 8 < 0` for a 3-bit and a 32-bit
+unsigned field, a signed field wrapping, a `_Bool` field from a wide
+value, compound assignments, `++` and `--` wrapping at the width and their
+values, an assignment's value, two fields of one byte stored in one
+expression, a field through a pointer, of an array element, of a struct a
+call returns and of a const struct, and `unsigned long long x : 40` at its
+largest value plus 1 (clang's value; gcc's is 0) — each against gcc and
+clang at -O0 and -O2 and unchanged in detection mode, the elaborated render
+compiled by gcc; then two undefined cases, each trapping on its line in
+both modes: a field no store reached read as a condition (`.indetUse`) and
+a store through a pointer casting a const struct's `const` away
+(`.constWrite`).  It checks that a store elaborates to a `.bitfield`
+target and a cast to the declared type, and rejects each width C forbids,
+a struct with no named member, `&s.b`, `sizeof s.b` and `int *q = &s.b;`,
+each for its reason.  `oracleCases` adds 20 programs over `_Bool`, `int`,
+`signed int` and `unsigned int` fields, the only ones `-pedantic-errors`
+takes: 6 accepted size and alignment assertions and 6 rejected, then 5
+accepted reads and stores (`s.b = k`, `s.b++`, `s.b += k`, `p->b = k` and
+a field read in a condition) and 3 rejected (`&s.b`, `sizeof s.b`, `s.b`
+passed for an `int *`).  `tests/test_frontend.py::test_bitfields` and
 `::test_bitfield_rejects`, `tests/test_oracle.py::test_struct_view_bitfields`,
 and the type fixture `tests/types/bitfields.c`, round-tripped and rendered
 under gcc and clang.
 
-**Not yet supported**: a bit-field as an operand (`BitfieldOperand`), so
-no read or store of one, and no `.` or `->` that names one.
+**Not yet supported**: assigning a pointer to a `_Bool` bit-field, which
+C allows (6.5.16.1p1) and the type checker rejects, since it checks the
+assignment at the field's promoted type, `int`.
 
 ---
 

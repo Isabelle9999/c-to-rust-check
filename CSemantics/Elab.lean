@@ -195,9 +195,11 @@ private def castIfNeeded (ctx : TyCtx) (destTy : CType) (e : CExpr) : CExpr :=
 -- destination is an expression (a variable or array element) rather than a
 -- CType already in hand
 private def castToExprType (ctx : TyCtx) (lhs e : CExpr) : CExpr :=
-  match typeOf ctx [] [] lhs with
-  | .error _   => e
-  | .ok destTy => castIfNeeded ctx destTy e
+  match lhs, typeOf ctx [] [] lhs with
+  -- a bit-field takes its declared type, not its promoted one (6.5.16.1p2)
+  | .bitfield _ _ _ _ _ ty, _ => castIfNeeded ctx ty e
+  | _, .error _   => e
+  | _, .ok destTy => castIfNeeded ctx destTy e
 
 private def mkAssign (ctx : TyCtx) (lhs rhs : CExpr) : CStmt :=
   .assign "=" lhs (castToExprType ctx lhs rhs)
@@ -245,7 +247,7 @@ private def ownRead (ctx : TyCtx) (e : CExpr) : List Access :=
   let arr := match exprCType ctx e with | some (.array _ _) => true | _ => false
   match e with
   | .var v => if v.startsWith "__c" || arr then [] else [⟨one, false, e, false⟩]
-  | .deref _ | .index _ _ => if arr then [] else [⟨one, false, e, false⟩]
+  | .deref _ | .index _ _ | .bitfield _ _ _ _ _ _ => if arr then [] else [⟨one, false, e, false⟩]
   | _ => []
 
 -- the named object an address points into, if one is known
@@ -258,7 +260,7 @@ where
   lvBase : CExpr → Option String
     | .var v => some v
     | .index b _ => lvBase b
-    | .deref p => addrBase p
+    | .deref p | .bitfield p _ _ _ _ _ => addrBase p
     | _ => none
 
 -- two lvalues may be one object: a variable outside memory only itself;
@@ -266,7 +268,7 @@ where
 -- stands for the lvalue it was taken of; a call any memory object
 private def mayAlias (ctx : TyCtx) (l l' : CExpr) : Bool :=
   let orig (e : CExpr) := match e with
-    | .deref (.var p) => (ctx.snaps.lookup p).getD e
+    | .deref (.var p) | .bitfield (.var p) _ _ _ _ _ => (ctx.snaps.lookup p).getD e
     | _ => e
   let scalar (e : CExpr) := match e with
     | .var v => !ctx.objs.contains v
@@ -311,15 +313,16 @@ private def stable : CExpr → Bool
   | _ => false
 
 -- the address an access's lvalue has now, when it can change later: of
--- *e, e; of a[i], &a[i]; none for a variable outside memory, *&x, or a
+-- *e, e; of a[i], &a[i]; of a bit-field of the struct e points to, e, so
+-- the access keeps its bits; none for a variable outside memory, *&x, or a
 -- snapshot; a snapshot is assigned, so its type is a pointer (an array
 -- *a's is its first element's) and not const
 private def snapAddr (ctx : TyCtx) : CExpr → Option (CExpr × CType)
-  | .deref (.var p) =>
+  | .deref (.var p) | .bitfield (.var p) _ _ _ _ _ =>
       if p.startsWith "__cs" then none
       else (exprCType ctx (.var p)).map fun t => (.var p, unconst (decay t))
-  | .deref (.addrOf (.var _)) => none
-  | .deref e => (exprCType ctx e).map fun t => (e, unconst (decay t))
+  | .deref (.addrOf (.var _)) | .bitfield (.addrOf (.var _)) _ _ _ _ _ => none
+  | .deref e | .bitfield e _ _ _ _ _ => (exprCType ctx e).map fun t => (e, unconst (decay t))
   | .index b i =>
       (exprCType ctx (.addrOf (.index b i))).map fun t => (.addrOf (.index b i), unconst (decay t))
   | _ => none
@@ -345,7 +348,10 @@ private def snap (ctx : TyCtx) (a : List Access) : List CStmt × List Access × 
         let ctx3 := { addVar ctx2 p pty with snaps := (p, x.lv) :: ctx2.snaps }
         let set := if g == one then [CStmt.decl p pty (.some (.quiet addr))]
           else [.decl p pty .none, .ite g [.assign "=" (.var p) (.quiet addr)] .none]
-        (set.reverse ++ ss1.reverse ++ ss, { x with guard := g, lv := .deref (.var p) } :: acc, ctx3))
+        let lv := match x.lv with
+          | .bitfield _ f o s w t => .bitfield (.var p) f o s w t
+          | _ => .deref (.var p)
+        (set.reverse ++ ss1.reverse ++ ss, { x with guard := g, lv } :: acc, ctx3))
     ([], [], ctx)
   (ss.reverse, acc.reverse, ctx)
 
@@ -428,13 +434,20 @@ private def calleeFirst (ctx : TyCtx) (fe : CExpr) (ss : List CStmt) (n : Nat) :
 -- the value is used (6.5.2.2p10). A variable is read back right after the
 -- store; any other lvalue's address may depend on the object just stored
 -- (a[a[0]] = 5), so the temporary holds the converted right operand and
--- the store takes it
+-- the store takes it; a bit-field's value is the field's after the store
+-- (6.5.16p3), so its struct's address is kept and the field read back
 private def storeVal (ctx : TyCtx) (lhs rhs : CExpr) (n : Nat) : List CStmt × CExpr × Nat × TyCtx :=
   let ty := (typeOf ctx [] [] lhs).toOption.getD (.scalar ⟨true, .int_⟩ false)
   let (t, n') := fresh n
   let ctx' := addVar ctx t ty
   match lhs with
   | .var _ => ([mkAssign ctx lhs rhs, mkDecl ctx t ty lhs], .var t, n', ctx')
+  | .bitfield p f o s w fty =>
+      let (a, n2) := fresh n'
+      let pty := ((exprCType ctx p).map (unconst ∘ decay)).getD (.ptr (.void false) false)
+      let ctx2 := addVar ctx' a pty
+      let lv := CExpr.bitfield (.var a) f o s w fty
+      ([mkDecl ctx a pty p, mkAssign ctx2 lv rhs, mkDecl ctx2 t ty lv], .var t, n2, ctx2)
   | _ => ([mkDecl ctx t ty rhs, mkAssign ctx' lhs (.var t)], .var t, n', ctx')
 
 -- a value computed for its effects: only a temporary or a constant, which
@@ -744,6 +757,12 @@ private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × N
             ((ctx1.structs.find? (·.name == tag)).bind (fun d =>
               ((layoutOf d).1.find? (·.1 == f)).map (·.2.2))).getD 0
         | _ => 0
+      -- a bit-field's bits (bitAt) and declared type
+      let bits := match sty with
+        | some (.struct tag _ _ _) => (ctx1.structs.find? (·.name == tag)).bind fun d =>
+            (d.fields.findIdx? (·.1 == f)).bind fun i =>
+              (bitAt d i).bind fun b => (d.fields[i]?).map fun (_, t) => (b, t)
+        | _ => none
       let (pre2, base, n2, ctx2) : List CStmt × CExpr × Nat × TyCtx :=
         if arrow then ([], e', n1, ctx1) else match e' with
           | .deref p     => ([], p, n1, ctx1)
@@ -754,10 +773,15 @@ private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × N
               let ctx2 := { addVar ctx1 o oty with objs := o :: ctx1.objs }
               ([.obj o oty (.some v)], .addrOf (.var o), n2, ctx2)
       let (c, a') := if arrow then readOf ctx1 e' a else ([], a)
-      (pre ++ c ++ pre2, .deref (.field base f off fty), n2, ctx2, a')
+      (pre ++ c ++ pre2, (match bits with
+        | some ((s, w), dty) => .bitfield base f off s w dty
+        | none => .deref (.field base f off fty)), n2, ctx2, a')
   | .field p f off ty, n =>
       let (pre, p', n', ctx', a) := elabExprA ctx p n
       (pre, .field p' f off ty, n', ctx', a)
+  | .bitfield p f off s w ty, n =>
+      let (pre, p', n', ctx', a) := elabExprA ctx p n
+      (pre, .bitfield p' f off s w ty, n', ctx', a)
   -- C11 6.5.3.4p2: the size of e's type, e not evaluated
   | .sizeofExpr e, n =>
       ([], (match exprCType ctx e with
@@ -1161,7 +1185,7 @@ end
 private def namesE : CExpr → List String
   | .var v => [v]
   | .binop _ l r | .index l r => namesE l ++ namesE r
-  | .unop _ e | .cast _ e | .addrOf e | .deref e | .field e _ _ _ | .quiet e => namesE e
+  | .unop _ e | .cast _ e | .addrOf e | .deref e | .field e _ _ _ | .bitfield e _ _ _ _ _ | .quiet e => namesE e
   | .call _ args => args.attach.flatMap fun ⟨a, _⟩ => namesE a
   | .callPtr fe args => namesE fe ++ args.attach.flatMap fun ⟨a, _⟩ => namesE a
   | .unseq a b =>

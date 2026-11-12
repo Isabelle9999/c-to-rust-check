@@ -474,7 +474,7 @@ private def parseStatic? (enums : List CEnumDef) (ss : List CType) (j : Json) :
 private def kids : CExpr → List CExpr
   | .binop _ l r | .comma l r | .index l r | .assign _ l r => [l, r]
   | .unop _ e | .incdec _ _ e | .cast _ e | .addrOf e | .deref e | .sizeofExpr e
-  | .member e _ _ | .quiet e | .field e _ _ _ => [e]
+  | .member e _ _ | .quiet e | .field e _ _ _ | .bitfield e _ _ _ _ _ => [e]
   | .ternary c t f => [c, t, f]
   | .call _ as => as
   | .callPtr e as => e :: as
@@ -757,7 +757,7 @@ private def toJsonCExpr : CExpr → Json
     Json.mkObj ([("e", toJsonCExpr e), ("field", .str f), ("kind", .str "member")] ++
       if a then [("arrow", .bool true)] else [])
   -- core only, never in a document: written as the member access it is
-  | .field p f _ _   =>
+  | .field p f _ _ | .bitfield p f _ _ _ _ =>
     Json.mkObj [("arrow", .bool true), ("e", toJsonCExpr p), ("field", .str f), ("kind", .str "member")]
   -- core only, never in a document: written as the 0 it is when no
   -- object is shared
