@@ -418,9 +418,9 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
             -- a pointer to _Bool compares it with 0 (6.3.1.2)
             notDead mem v
             -- 6.3.2.3p6: an address the type cannot hold is undefined;
-            -- defined mode truncates, as gcc and clang do. the address
-            -- decides, not the width: a short destination traps once this
-            -- allocator has got past 32767 (docs/semantics.md §5.13)
+            -- defined mode truncates, as gcc and clang do. addresses start
+            -- above 2^32, so no type narrower than 64 bits holds an
+            -- object's address (docs/semantics.md §5.13)
             if let .ptr _ p := v then
               if env.detect && it.rank != .bool_ && (p.addr : Int) > it.maxVal x86_64 then
                 throw .addrTruncated

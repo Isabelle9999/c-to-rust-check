@@ -12,6 +12,7 @@ pointer type taking the live exposed object at its address (TS 6010), 0
 giving the null pointer; a statement is evaluated on the memory its own
 expressions expose, taken to a fixed point; an address an integer type
 cannot hold is truncated, trapping `addrTruncated` in detection mode,
+with the allocator starting above 2³² as an x86-64 address does,
 where an integer cast to a pointer type its address is not aligned for
 traps `misaligned` too; the
 address types (`size_t`, `ptrdiff_t`, `intptr_t`, `uintptr_t`) named in

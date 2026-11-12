@@ -596,8 +596,9 @@ arm rule is not duplicated in the elaborator.
 **Run time.** A pointer value (`Value.ptr`) is an address and a
 provenance (the block it points into, or none), with the type its loads
 and stores use.  Memory (`Config.mem`, `CSemantics/Memory.lean`) is a
-list of blocks of byte cells; a block is allocated at address 4096 or
-above, with a free byte after it, and is never reused, so a dangling
+list of blocks of byte cells; a block is allocated at address 2³² + 4096
+or above, past every 32-bit value as an x86-64 address is (§5.13), with a
+free byte after it, and is never reused, so a dangling
 pointer always finds its dead block.
 
 - **Memory objects.** An array, and a variable whose address `&` takes
@@ -1232,17 +1233,17 @@ exposed set (ISO/IEC TS 6010), as §5.12's byte copies do.
   not copied, so the cast traps `deadPtrUse` (§5.2).  An address the
   integer type cannot hold (6.3.2.3p6) is truncated by `convert`, as gcc
   and clang truncate it, and traps `addrTruncated` in detection mode
-  (§5.4, the deviation table).  Which casts that reaches is this
-  allocator's, as §5.12's `misaligned` is, and the address decides it, not
-  the destination's width alone: the allocator bumps addresses up from
-  4096 (§5.2), so a character-width destination always traps, a `short`
-  one once the program's objects reach past 32767 — a `char big[40000]`
-  local is enough — and a 32-bit one only in a program whose allocations
-  pass 2³¹, which no corpus program approaches.  So in a program of
-  ordinary size `(int)p` and `(unsigned)p` are
-  defined here in both modes, and a round trip back through a pointer
-  works, where the same program on a native run loses the top half of the
-  address and crashes.
+  (§5.4, the deviation table).  The address decides it, not the
+  destination's width: the allocator starts above 2³² (§5.2), as an
+  x86-64 address is, so no type narrower than 64 bits holds an object's
+  address.  `(int)p` and `(unsigned)p` trap in detection mode, and in
+  defined mode keep the low half of the address, so a round trip back
+  through a pointer finds no object and the access traps `oobDeref`, as
+  the same program on a native run crashes.  The same holds of a round
+  trip through `uintptr_t` and then `int`, whose second conversion is
+  between integers (6.3.1.3p3), so in both modes no cast traps and the
+  access does.  A pointer with no object may hold a small
+  address (`(int *)((uintptr_t)1 << 20)`), and its cast to `int` fits.
 - **Integer to pointer.**  `(int *)u` is the pointer at the address `u`
   reduces to as a `uintptr_t`, with the provenance `synth` gives it: the
   live exposed object whose range or one past its end holds the address, or
@@ -1312,7 +1313,7 @@ exposed set (ISO/IEC TS 6010), as §5.12's byte copies do.
   the file.  A literal's address residue is therefore not
   address-independent, and no corpus program or oracle case reads one.
 - **Addresses are not observed.**  An address value is this allocator's (a
-  block at 4096 or above, §5.2), not a native run's, so no corpus program
+  block at 2³² + 4096 or above, §5.2), not a native run's, so no corpus program
   and no oracle case prints, returns or branches on one.  What they test is
   address-independent: a round trip, the difference between two element
   addresses, an array variable's alignment residue, and tag bits set and
@@ -1325,14 +1326,17 @@ compared and then dereferenced (`oobDeref`), `(_Bool)p`, an object's own
 alignment, a member's address, a one-past-the-end address rebuilt — each
 value the one gcc and clang give at `-O0` and `-O2`, and none of them
 changed by detection mode — then a narrowing cast's truncation and its
-`addrTruncated`, the same for a `short` destination past a `char[40000]`
-local, an unaligned address cast to `int *` and its `misaligned`, the same
+`addrTruncated`, the same for an `unsigned` destination, an unaligned
+address cast to `int *` and its `misaligned`, the same
 cast inside a program every oracle defines, whose tag is cleared on the
 pointer side, an address through an `int` and back to a pointer, which
-neither mode traps because this allocator's addresses fit, a dangling
+traps `oobDeref` as a native run crashes (and `addrTruncated` first in
+detection mode for a direct `(int)p`), a dangling
 pointer's `deadPtrUse`, the elaborated program compiled by gcc, and the
-four casts C rejects, each for its reason; `runExposure`, nine programs for
-a statement's own exposures, including two round trips nested in one
+four casts C rejects, each for its reason; `runExposure`, fourteen programs for
+a statement's own exposures, a round trip in each statement that
+evaluates (a return, an initializer, a store to an element, a store
+through a pointer, an `if`'s condition and a call's argument), two round trips nested in one
 statement, an object exposed only after it ends, a synthesis before the
 exposure, two unsequenced checks whose accesses are reached through an
 integer, and a cast to `_Bool`, which exposes nothing;
