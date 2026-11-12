@@ -86,6 +86,27 @@ def recordEffTy (mem : Mem) (ty : CType) (p : Ptr) : Mem :=
         else if (mem.effTys.getD b []).head? == some (off, ty) then mem
         else setEffTy mem b off ty
 
+-- the outermost union an address lies in, through members and array
+-- elements, as addrBase (Elab) walks: a store through a union member types
+-- the union (6.5.2.3p3), so another member's read is one 6.5p7 allows. a
+-- union is a tag whose members all sit at 0 (layoutOf), as a one-member
+-- struct does too, which types the same bytes
+def unionAt (mem : Mem) (env : Env) : CExpr → Option (CType × Ptr)
+  | .addrOf (.index b _) => lvUnion b
+  | .field p _ _ _ =>
+      match unionAt mem env p with
+      | some r => some r
+      | none   => match evalExpr mem env p with
+        | .ok (.ptr (.struct tag sz al c) q) =>
+            if (mem.layouts.getD tag []).all (·.2 == 0) then some (.struct tag sz al c, q) else none
+        | _ => none
+  | _ => none
+where
+  lvUnion : CExpr → Option (CType × Ptr)
+    | .index b _ => lvUnion b
+    | .deref p   => unionAt mem env p
+    | _          => none
+
 -- *pe = e: the pointer, then the value (C11 6.5.16p3 leaves the order open);
 -- in detection mode the pointee type must be one 6.5p7 allows for the object
 def storeAt (mem : Mem) (env : Env) (pe e : CExpr) : Except Trap Mem := do
@@ -95,7 +116,8 @@ def storeAt (mem : Mem) (env : Env) (pe e : CExpr) : Except Trap Mem := do
   match pv with
   | .ptr ty p => do
       storeEffTyOk env.detect mem ty p
-      return recordEffTy (← storeVal mem p v) ty p
+      let (rt, rp) := (unionAt mem env pe).getD (ty, p)
+      return recordEffTy (← storeVal mem p v) rt rp
   -- D5: the address of a store
   | .indet _ => throw .indetUse
   | _        => throw (.notCore "deref")
@@ -107,7 +129,8 @@ def storeIndex (mem : Mem) (env : Env) (b i e : CExpr) : Except Trap Mem := do
   let q ← elemPtr n p ty len (← evalExpr mem env i) false
   let v ← evalExpr mem env e
   storeEffTyOk env.detect mem ty q
-  return recordEffTy (← storeVal mem q v) ty q
+  let (rt, rq) := (unionAt mem env (.addrOf (.index b i))).getD (ty, q)
+  return recordEffTy (← storeVal mem q v) rt rq
 
 -- an obj statement: store the initializer in the object's block, then a
 -- const object turns read-only (D1); without one, the block is still as

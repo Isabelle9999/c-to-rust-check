@@ -2,7 +2,7 @@
    C defines the same way everywhere, so a native build runs them, case 10
    keeping its block for the leak report; case 11 is defined but
    implementation-defined (7.22.3.5); cases 12 to 17 are the ones C leaves
-   undefined; cases 18 to 22 are defined again, placed last so no line moves */
+   undefined; cases 18 to 23 are defined again, placed last so no line moves */
 void *malloc(unsigned long);
 void *calloc(unsigned long, unsigned long);
 void *realloc(void *, unsigned long);
@@ -29,7 +29,7 @@ static int grown(int n) {
     free(b);
     return s;
 }
-
+union u { int i; short s; };
 int f(int k) {
     /* a block written and read */
     if (k == 0) { int *p = malloc(sizeof(int)); *p = k + 1; int r = *p; free(p); return r; }
@@ -164,6 +164,15 @@ int f(int k) {
         p->z = k;
         struct pt t = p->a;
         int r = t.x + t.y + p->z;
+        free(p);
+        return r;
+    }
+    /* a union member read after another member was stored in allocated
+       storage (6.5.2.3p3) */
+    if (k == 23) {
+        union u *p = malloc(sizeof *p);
+        p->i = 65537;
+        int r = p->s;
         free(p);
         return r;
     }

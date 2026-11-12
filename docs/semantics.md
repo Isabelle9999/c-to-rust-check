@@ -830,8 +830,8 @@ functions without moving the lines `tests/crun_test.sh` pins, so
 | `invalidBool` | 12 | 6.2.6.1 | trap | f(23) |
 | `addrTruncated` | 24 | 6.3.2.3 | trap in detection mode; truncates in defined mode | f(24) |
 | `aliasViolation` | 37 | 6.5 | trap in detection mode; reads or writes the bytes in defined mode | f(25) |
-| `doubleFree` | 173 | 7.22.3.3, 7.22.3.5 | trap | `runHeapOps` |
-| `invalidFree` | 173 | 7.22.3.3, 7.22.3.5 | trap | `runHeapOps` |
+| `doubleFree` | 179 | 7.22.3.3, 7.22.3.5 | trap | `runHeapOps` |
+| `invalidFree` | 179 | 7.22.3.3, 7.22.3.5 | trap | `runHeapOps` |
 
 The other `Trap` constructors (`unboundVar`, `unknownFunction`, `notCore`,
 `unrepresentableLiteral`) are constraint violations or surface forms, not
@@ -1616,8 +1616,13 @@ kind of object §5.2's rules reach through a pointer only.
   the upper half of a stored `int` is not read through `short *`.  So a
   block filled through `int *` and read back through `short *` is reported,
   while a `calloc`'d array one element of which is typed is read and
-  written at every other element.  A store through a character type gives
-  the byte it writes no type and takes away the one it had: `recordEffTy`
+  written at every other element.  A store through a union member, at any
+  depth of members and array elements (`p->i`, `p->st.x`, `p->a[0]`),
+  records the outermost union it lies in (`unionAt`), so another member's
+  read is allowed as on a declared union (6.5.2.3p3, §5.14), and a read
+  through a type no member has is refused.  A store through a character
+  type gives the byte it writes no type and takes away the one it had:
+  `recordEffTy`
   records the character type there, which types nothing on allocated
   storage (`blank`), so the byte is untyped (`untypedAt`) until a
   non-character store types it again, and the bytes the store did not
