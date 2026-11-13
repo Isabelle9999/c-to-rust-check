@@ -1,6 +1,6 @@
 /* C11 6.5p6 and p7: an object's effective type, and the lvalue types an
-   access to it may use. Cases 0 to 16, 30, 31, 38 and 39 are what p7 allows;
-   17 to 29 and 32 to 37 are accesses it does not, each cast on an address
+   access to it may use. Cases 0 to 16, 30, 31, 33 to 35 and 38 to 44 are
+   what p7 allows; 17 to 29, 32, 36, 37, 45 and 46 are accesses it does not, each cast on an address
    aligned for its new pointee so the misaligned check does not fire first.
    Where gcc has warned on a cast dereferenced where it is written, the
    punned pointer goes through a local instead */
@@ -141,8 +141,8 @@ int f(int k) {
     /* refused: a member of a member, the inner struct's type matching and
        the outer one's not */
     if (k == 32) { struct inner a[2]; a[0].x = k; struct outer *q = (struct outer *)a; return q->in.x; }
-    /* refused: an array member's element read and written, and read through
-       + (6.5.2.1p2), the int element matching and struct outer not */
+    /* allowed: an array member's element read and written, and read through
+       + (6.5.2.1p2), over an int array, which counts as its elements */
     if (k == 33) { int a[4]; a[3] = k; struct outer *q = (struct outer *)a; return q->arr[1]; }
     if (k == 34) { int a[4]; a[3] = k; struct outer *q = (struct outer *)a; q->arr[1] = 1; return a[3]; }
     if (k == 35) { int a[4]; a[3] = k; struct outer *q = (struct outer *)a; return *(q->arr + 1); }
@@ -153,5 +153,19 @@ int f(int k) {
     /* allowed: struct wrap over an int object and over an int element */
     if (k == 38) { int v = k; struct wrap *w = (struct wrap *)&v; return w->x; }
     if (k == 39) { int a[3]; a[1] = k; struct wrap *w = (struct wrap *)&a[1]; return w->x; }
+    /* allowed: struct pt over int a[2], each int member over an int
+       element, a member read, the whole struct assigned and copied, and a
+       member and the whole struct written */
+    if (k == 40) { int a[2]; a[0] = 1; a[1] = k; struct pt *q = (struct pt *)a; return q->y; }
+    if (k == 41) { int a[2]; a[0] = 4; a[1] = 1; struct pt *q = (struct pt *)a; struct pt t = {0, 0}; t = *q; return t.x * 10 + t.y; }
+    if (k == 42) { int a[2]; a[0] = 4; a[1] = 2; struct pt *q = (struct pt *)a; struct pt t = *q; return t.x * 10 + t.y; }
+    if (k == 43) { int a[2]; a[1] = 1; struct pt *q = (struct pt *)a; q->y = 13; return a[1]; }
+    if (k == 44) { int a[2]; struct pt s = {4, 4}; struct pt *q = (struct pt *)a; *q = s; return a[0] * 10 + a[1]; }
+    /* refused: struct mix over int a[2], its short member over an int
+       element */
+    if (k == 45) { int a[2]; a[0] = k; a[1] = 1; struct mix *q = (struct mix *)a; struct mix m = *q; return m.x + m.y; }
+    /* refused: struct outer's member in over int a[4], in's short member
+       over an int element */
+    if (k == 46) { int a[4]; a[0] = k; struct outer *q = (struct outer *)a; return q->in.x; }
     return 0;
 }

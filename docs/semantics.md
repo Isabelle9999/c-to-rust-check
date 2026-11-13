@@ -1422,7 +1422,17 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
   or written through a `struct B` of the same members is refused, because
   the only object covering those eight bytes is the `struct A`, while an
   `int` object read through `struct wrap { int i; }` is allowed, since the
-  `int` covers the access and `wrap` holds an `int` member.  An enum is its
+  `int` covers the access and `wrap` holds an `int` member.  That rule is
+  not that one object must cover the access: an array object of scalars
+  counts as its consecutive elements (`overArray`), so an aggregate lvalue
+  over one is allowed when each of its scalar leaves is a character type or
+  one the element type allows, at an element's start.  `struct pt { int x;
+  int y; }` over `int a[2]` is allowed, read or written whole or by member,
+  since each `int` member reads or writes an `int` element and gcc and
+  clang do not optimize on it; `struct { int x; short y; }` there is
+  refused.  The array must be the object itself or an element of an
+  enclosing array, not an array member of another struct, so a struct over
+  an object of another struct type stays refused (the ADR).  An enum is its
   compatible integer type (6.7.2.2p4), which the elaborator has already
   resolved to.  Pointer types are compatible only as 6.7.6.1 says —
   identically qualified pointers to compatible types — and p7 gives no
@@ -1447,7 +1457,12 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
   there.  `designOk` walks the address the access goes through — a member
   of a member, an array member's element, an array's decay, and `+` or `-`
   on it (6.5.2.1p2), but not a cast — so `pb->in.x`, `pb->arr[1]`, `pb->arr[1]
-  = v` and `*(pb->arr + 1)` are refused as `pb->y` is.  For the pointer's
+  = v` and `*(pb->arr + 1)` are refused as `pb->y` is.  Over an array of
+  scalars the pointer's type counts by the member designated at each level
+  alone, its leaves against the elements: `q->arr[1]`, `q->arr[1] = v` and
+  `*(q->arr + 1)` through a `struct outer { struct inner in; int arr[2]; }`
+  over `int a[4]` are allowed, while `q->in.x` is refused, since
+  `struct inner`'s `short` leaf lies over an `int` element.  For the pointer's
   type, the aggregate bullet counts only an object no struct or union
   member holds, the recorded type or an array's element there, so `w->x`
   through `struct wrap { int x; }` over a `struct pt`'s `x` is refused,
@@ -1484,21 +1499,24 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
   read as the `int`.
 
 Tests: `tests/locations/aliasing.c` (`runAliasing`): one case per access of
-6.5p7, the 21 it allows — the same type, a `const` cast away, the unsigned
+6.5p7, the 29 it allows — the same type, a `const` cast away, the unsigned
 counterpart, each of the three character types, a union read through each
 member and through a pointer into it, a whole-struct copy, a struct lvalue
 over one member's object, a member of a struct inside a struct, an array
 element, an enum object through `int *`, a union lvalue over a struct's
 leading `int`, a member's address through a pointer to another tag and an
-`int` read through it, and a member through `struct wrap` over an `int`
-and over an `int` element — each the value gcc and clang give at `-O0` and
-`-O2` and the same in both modes, then the 19 it refuses, among them an
+`int` read through it, a member through `struct wrap` over an `int`
+and over an `int` element, an array member's element over an `int` array
+read, written and read through `+`, and `struct pt` over `int a[2]` read
+by member, assigned, copied, and written by member and whole — each the
+value gcc and clang give at `-O0` and `-O2` and the same in both modes,
+then the 18 it refuses, among them an
 indexed store through a punned lvalue (`storeIndex`'s own check), a whole
 struct read and written through another tag and through another layout, a
 member read and written through a pointer to another tag, a member of a
-member, an array member's element read, written and read through `+`, a
-member read and written through `struct wrap` over a `struct pt`'s `int`
-(the `designOk` check), an aggregate
+member, a member read and written through `struct wrap` over a `struct
+pt`'s `int` (the `designOk` check), a struct with a `short` member over an
+`int` array, a member of a member over an `int` array, an aggregate
 with no member of the object's type, and a `char *` object read through
 `const char **`, each trapping `aliasViolation` on its own line in
 detection mode while defined mode reads or writes the bytes;

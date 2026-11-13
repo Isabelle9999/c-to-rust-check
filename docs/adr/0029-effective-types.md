@@ -7,7 +7,9 @@ whole access, and the records are per byte range), amended 2026-11-12
 (forming a member's address is not an access, so the member check moves to
 the loads and stores through it, and the char-struct leniency is a recorded
 missed report), amended 2026-11-12 again (a member access counts the
-aggregate bullet only over an object no member holds); settles 0002 D7,
+aggregate bullet only over an object no member holds), amended 2026-11-13
+(an array object of scalars counts as its elements for the aggregate
+bullet, by leaf); settles 0002 D7,
 deferred there and in 0017
 
 ## Context
@@ -85,6 +87,23 @@ lvalue.
   member, which is exactly what gcc and clang optimize on at `-O2`
   (`a->x = 1; *b = (struct B){2, 2}; return a->x;` gives 1 at `-O2` and 2
   at `-O0`).
+- That extent rule was stated too broadly at first: 6.5p7 does not ask that
+  one object cover the whole access. An array object of scalars counts as
+  its consecutive elements for the aggregate bullet (`overArray`), so an
+  aggregate lvalue over an array is allowed when each of its scalar leaves
+  is a character type or one the element type allows, starting at an
+  element's start. `struct pt { int x; int y; }` over `int a[2]` is then
+  allowed for `*q`, `struct pt t = *q`, `*q = s`, `q->y` and `q->y = 13`:
+  each `int` member reads or writes an `int` element, and gcc and clang
+  do not optimize on it (`a[1] = 1; q->y = 2; return a[1];` gives 2 at
+  `-O2`). A struct with a leaf the element type does not allow (`struct
+  { int x; short y; }` over the same array) stays refused. The rule takes
+  the array only where it is the object itself, or an element of an
+  enclosing array, never an array member of another struct: a struct read
+  over an object of another struct type stays refused, which gcc optimizes
+  on (`struct wrap` over `struct pt`'s `x`, below). An array whose elements
+  are arrays or structs counts by its own type alone, so a struct spanning
+  two rows of `int a[2][2]` is refused.
 - A member access through a pointer designates a member of an object of the
   pointer's own type (6.5.2.3p3, p4), so at a load or store through it that
   type is checked for the object at the pointer's offset, by the rule
@@ -110,6 +129,14 @@ lvalue.
   element stays allowed. gcc and clang optimize on the refused shape (`p->x
   = 1; w->x = 2; return p->x;` gives 1 under both at `-O2` and 2 at
   `-O0`), and clang's type sanitizer reports it.
+  Over an array of scalars, the pointer's type is checked by the member the
+  access designates at that level alone (`effTypeOk`'s `memb`): its leaves
+  must be allowed for the elements they cover, as for a whole aggregate
+  above. So `q->arr[1]` through a `struct outer { struct inner in; int
+  arr[2]; }` over `int a[4]` is allowed, read or written, and through `+`
+  on its decay, since `arr`'s leaves are `int` elements; `q->in.x` is
+  refused, since the walk checks `in` at its level too and `struct inner`'s
+  `short y` lies over an `int` element.
   The decision record says the pointer's type is checked "by the same rule"
   as a whole-struct access; this reading is narrower than that rule only
   for the pointer's type, and every load or store keeps the rule above.
@@ -177,14 +204,16 @@ representation is about), 6.2.7p1 (compatible types), 6.7.6.1p2 and
 6.7.2.2p4 (an enum's compatible integer type); Annex J.2 entry 37.
 
 gcc and clang on x86-64, at `-O0` and `-O2`, agree on every value the
-allowed accesses pin (`tests/locations/aliasing.c` f(0) to f(16), f(30)
-and f(31)): a union
+allowed accesses pin (`tests/locations/aliasing.c` f(0) to f(16), f(30),
+f(31), f(33) to f(35) and f(38) to f(44)): a union
 written through one member and read through the others, an int table read
 through `unsigned *`, byte-wise reads through each of the three character
 types, a whole-struct copy, a struct lvalue over one member's object, an
 enum object through `int *`, a union lvalue over a struct's leading `int`,
 a member's address through a pointer to another tag and an `int` read
-through it. A
+through it, `struct wrap` over an `int` object and an `int` element, an
+array member's element over an `int` array, and `struct pt` over `int
+a[2]` read and written by member and whole. A
 refused access's value is this semantics' own, and is compared with no
 native build: at `-O2` either compiler may assume the violation away. So no
 refused access is a corpus input, and the corpus program `alias_views`
