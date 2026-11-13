@@ -197,14 +197,8 @@ private def undef8 : Array Memval := Array.replicate 8 .undef
 private theorem alloc_blk : alloc memStart 8 4 = some (blk0 undef8, 0) := by
   simp [alloc, Mem.empty, memStart, blk, blk0, undef8]
 
--- no block of this memory came from an allocation, so a store's type is
--- checked as a declared object's, and the store records no effective type
--- (6.5p6)
-private theorem storeEffTyOk_blk (det : Bool) (bs : Array Memval) (ex : List BlockId)
-    (ty : CType) (p : Ptr) :
-    storeEffTyOk det (blk bs ex) ty p = effTypeOk det (blk bs ex) ty p := by
-  cases hp : p.prov <;> simp [storeEffTyOk, blk, hp]
-
+-- no block of this memory came from an allocation, so a store records no
+-- effective type (6.5p6)
 private theorem recordEffTy_blk (bs : Array Memval) (ex : List BlockId) (ty : CType) (p : Ptr) :
     recordEffTy (blk bs ex) ty p = blk bs ex := by
   unfold recordEffTy
@@ -276,7 +270,7 @@ macro_rules
       allocObjs, maxObj, typeSize, typeAlign, chunkOfType, Chunk.size, IntType.minVal,
       IntType.maxVal, IntType.modulus, IntType.width, initObj, topConst, storeAt, storeVal,
       evalExpr, evalDet, evalCond, evalCallArgs, noncall, arrayAt, loadVal, isZero, scopes,
-      seen, expose_blk, effTypeOk, setEffTy_blk, storeEffTyOk_blk, recordEffTy_blk,
+      seen, expose_blk, effTypeOk, setEffTy_blk, recordEffTy_blk,
       freeAll, conv, promote, intTy, applyBinop, applyBinopSame, checked, usualArithType, ptrTy?,
       notDead, int32, Std.HashMap.getElem_insert, alloc_blk, objPtr_blk, loadBytes_blk,
       store_lo, store_hi, load_lo, load_hi, load_lo_of_hi, setBytes_size, undef8, pure,

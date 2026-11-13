@@ -214,30 +214,11 @@ private def subTypesAt (layouts : Std.HashMap String (List (CType × Nat)))
   | _ => []
 termination_by (fuel, sizeOf ty)
 
--- a record that types nothing: a character store into allocated storage
--- records its own type over the byte it writes, so that the byte has no
--- effective type from then on (6.5p6's last sentence, recordEffTy)
-def blank (mem : Mem) (b : BlockId) : CType → Bool
-  | .scalar ⟨_, .char_⟩ _ | .scalar ⟨_, .plainChar_⟩ _ => mem.heaps.contains b
-  | _ => false
-
--- the newest record covering off, a blank one too or not
-private def recAt (mem : Mem) (b : BlockId) (off : Nat) (blanks : Bool) : Option (Nat × CType) :=
-  (mem.effTys.getD b []).find? fun (o, t) =>
-    o ≤ off && off < o + typeSize t && (blanks || !blank mem b t)
-
--- a byte with no effective type: no record covers it, or the newest one
--- that does is blank
-def untypedAt (mem : Mem) (b : BlockId) (off : Nat) : Bool :=
-  (recAt mem b off true).all fun (_, t) => blank mem b t
-
 -- a block's effective types at off (C11 6.5p6): what the newest recorded
 -- type covering off gives there, since a store replaces the effective type
--- of the bytes it writes and leaves the others alone (setEffTy). a blank
--- record is passed over: its byte has no type to give, so an access that
--- reaches typed bytes too is judged by the older record those bytes keep
+-- of the bytes it writes and leaves the others alone (setEffTy)
 def effTypesAt (mem : Mem) (b : BlockId) (off : Nat) : List CType :=
-  match recAt mem b off false with
+  match (mem.effTys.getD b []).find? (fun (o, t) => o ≤ off && off < o + typeSize t) with
   | some (o, t) => subTypesAt mem.layouts mem.layouts.size (off - o) t
   | none        => []
 
@@ -280,41 +261,60 @@ private def aliasMember (layouts : Std.HashMap String (List (CType × Nat)))
 termination_by (fuel, sizeOf ty)
 
 -- C11 6.5p7: the lvalue types an access to b at off may use — any where no
--- effective type covers the bytes the access reads or writes (none
--- recorded over them, or each one untypedAt), any character
+-- effective type covers the bytes the access reads or writes, any character
 -- type whatever the object holds, a type an effective type at off allows, or
 -- an aggregate or union holding one among its members. only a type whose own
 -- extent covers the whole access counts, since p7 is about the object
 -- accessed: a struct read through a wider struct sharing its first member
 -- is refused, while an int object read through struct wrap {int i;} is not.
--- allocated storage takes a struct member by member (6.5p6), so there each
--- byte the access covers may instead be untyped, or typed by an object
--- lying inside the access whose type lv has at that object's offset.
 -- whole: the aggregate bullet only over a type no member holds, the
 -- recorded type or its elements (subTypesAt at fuel 0), for designOk
 def aliasOk (mem : Mem) (lv : CType) (b : BlockId) (off : Nat) (whole := false) : Bool :=
   let n := typeSize lv
   let rs := mem.effTys.getD b []
-  -- a byte of a member stored on its own
-  let fits := fun d => untypedAt mem b (off + d) ||
-    match recAt mem b (off + d) false with
-    | some (o, t) => off ≤ o && o + typeSize t ≤ off + n &&
-        (subTypesAt mem.layouts mem.layouts.size (o - off) lv).any (aliasBase · t)
-    | none        => true
-  if !rs.any (fun (o, t) => o < off + n && off < o + typeSize t) ||
-    (List.range n).all (fun d => untypedAt mem b (off + d)) then true
+  if !rs.any (fun (o, t) => o < off + n && off < o + typeSize t) then true
   else match lv with
     | .scalar ⟨_, .char_⟩ _ | .scalar ⟨_, .plainChar_⟩ _ => true
     | _ =>
-      if mem.heaps.contains b && (List.range n).all fits then true else
       let fit := List.filter (fun t => n ≤ typeSize t)
       let ets := fit (effTypesAt mem b off)
-      -- the record effTypesAt reads
       let ms := if !whole then ets else
-        match recAt mem b off false with
+        match rs.find? (fun (o, t) => o ≤ off && off < o + typeSize t) with
         | some (o, t) => fit (subTypesAt mem.layouts 0 (off - o) t)
         | none        => []
       ets.any (aliasBase lv) || aliasMember mem.layouts ms mem.layouts.size lv
+
+-- the scalars of ty at off, walked through arrays and structs, each with its
+-- offset; a union is one item the walk does not enter, as is a struct the
+-- fuel does not reach. fuel as subTypesAt's
+def leavesAt (mem : Mem) (fuel off : Nat) (ty : CType) : List (Nat × CType) :=
+  match ty with
+  | .array e len => (List.range len).flatMap fun i => leavesAt mem fuel (off + i * typeSize e) e
+  | .struct tag _ _ _ =>
+      if fuel = 0 then [(off, ty)] else
+      if mem.unions.contains tag then [(off, ty)] else
+      (mem.layouts.getD tag []).flatMap fun (mt, mo) => leavesAt mem (fuel - 1) (off + mo) mt
+  | _ => [(off, ty)]
+termination_by (fuel, sizeOf ty)
+
+-- a scalar a store records over allocated storage: not a character type,
+-- whose store leaves its bytes untyped, nor a union (6.5p6)
+def typesBytes : CType → Bool
+  | .scalar ⟨_, .char_⟩ _ | .scalar ⟨_, .plainChar_⟩ _ | .struct _ _ _ _ => false
+  | _ => true
+
+-- C11 6.5p6-7 on allocated storage, whose bytes each have no type or the
+-- one the scalar stored over them gave (heapTys): a read of lv at off
+-- checks each scalar of lv (leavesAt) a store would type, and each byte it
+-- covers must be untyped or belong to a scalar that starts where it does,
+-- has its size, and has a type it may read (aliasBase). a union, padding
+-- and a character type are not checked
+def heapReadOk (mem : Mem) (lv : CType) (b : BlockId) (off : Nat) : Bool :=
+  (leavesAt mem mem.layouts.size off lv).all fun (o, t) =>
+    !typesBytes t || (List.range (typeSize t)).all fun d =>
+      match mem.heapTys[(b, o + d)]? with
+      | none         => true
+      | some (s, rt) => s == o && typeSize rt == typeSize t && aliasBase t rt
 
 def memTrap : MemError → Trap
   | .null        => .nullDeref
@@ -365,15 +365,21 @@ def notDead (mem : Mem) : Value → Except Trap Unit
 -- mode reads or writes the bytes, as gcc and clang do at -O0. a pointer with
 -- no provenance, one into a dead block, or one whose access does not lie
 -- whole in its block (inRange, as load and store take it) is left to the
--- access's own trap, which names the lifetime or the range (6.2.4p2)
-def effTypeOk (det : Bool) (mem : Mem) (ty : CType) (p : Ptr) (whole := false) :
-    Except Trap Unit := do
+-- access's own trap, which names the lifetime or the range (6.2.4p2).
+-- allocated storage is checked only by a load (heapReadOk): a store gives
+-- it its type (6.5p6), and it has no declared aggregate for a member's
+-- struct to be checked against. load: a read not through a union member
+def effTypeOk (det : Bool) (mem : Mem) (ty : CType) (p : Ptr) (whole := false)
+    (load := false) : Except Trap Unit := do
   if !det then return ()
   let some b := p.prov | return ()
   let some blk := mem.blocks[b]? | return ()
   if !blk.live then return ()
   if !inRange blk p.addr (typeSize ty) then return ()
-  if !aliasOk mem ty b (p.addr - blk.base) whole then throw .aliasViolation
+  let off := p.addr - blk.base
+  if mem.heaps.contains b then
+    if load && !heapReadOk mem ty b off then throw .aliasViolation
+  else if !aliasOk mem ty b off whole then throw .aliasViolation
 
 -- a pointer operand's type, determinate or not
 def ptrTy? : Value → Option CType
@@ -384,9 +390,11 @@ def ptrTy? : Value → Option CType
 -- a load at type ty; never-written bytes give an indeterminate value (D5);
 -- a struct or union is its bytes, as they are (6.2.6.1p6); a pointer not
 -- stored whole gets its provenance by synthesis (TS 6010); in detection mode
--- the lvalue type must be one 6.5p7 allows for the object
-def loadVal (det : Bool) (mem : Mem) (ty : CType) (p : Ptr) : Except Trap Value := do
-  effTypeOk det mem ty p
+-- the lvalue type must be one 6.5p7 allows for the object; a read through a
+-- union member (6.5.2.3p3) of allocated storage is not checked
+def loadVal (det : Bool) (mem : Mem) (ty : CType) (p : Ptr) (viaU := false) :
+    Except Trap Value := do
+  effTypeOk det mem ty p (load := !viaU)
   if let .struct _ size _ _ := ty then
     return .agg ty (← (loadBytes mem p size).mapError memTrap)
   match ← (load mem (chunkOfType ty) p).mapError memTrap, ty with
@@ -460,7 +468,7 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
       | .array e2 _ => return .ptr e2 q
       | _           => do
           if env.detect then designOk mem env b
-          loadVal env.detect mem e q
+          loadVal env.detect mem e q (env.detect && viaUnion mem env b)
   | .unop op e => do
       let v ← evalExpr mem env e
       -- !p compares p with 0 (6.5.3.3p5)
@@ -612,7 +620,7 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
       | .ptr (.array e2 len) p => do arrayAt mem (.array e2 len) p; return .ptr e2 p
       | .ptr ty p => do
           if env.detect then designOk mem env e
-          loadVal env.detect mem ty p
+          loadVal env.detect mem ty p (env.detect && viaUnion mem env e)
       -- D5: the address of a load
       | .indet _  => throw .indetUse
       | _         => throw (.notCore "deref")
@@ -640,7 +648,8 @@ decreasing_by all_goals first
 -- element, an array's decay, and + or - (6.5.2.1p2), not a cast. the
 -- aggregate bullet counts only an object no member holds (whole), so
 -- struct wrap {int x;} over struct pt's x is refused, over an int not.
--- each caller has evaluated e in detection mode first, so the walk
+-- allocated storage is left alone (effTypeOk): access paths on it are not
+-- checked (docs §5.15, deviation table). each caller has evaluated e in detection mode first, so the walk
 -- evaluates with detection off: the same values, and linear, not
 -- exponential, in a -> chain's depth
 def designOk (mem : Mem) (env : Env) : CExpr → Except Trap Unit
@@ -661,6 +670,28 @@ def designOk (mem : Mem) (env : Env) : CExpr → Except Trap Unit
       | _, .ok (.ptr _ _)              => designOk mem env b
       | _, _                           => pure ()
   | _ => pure ()
+termination_by e => sizeOf e
+
+-- an access through the address e names a member of a union (6.5.2.3p3,
+-- Mem.unions): e walked as designOk walks it
+def viaUnion (mem : Mem) (env : Env) : CExpr → Bool
+  | .field p _ _ _ =>
+      (match evalExpr mem { env with detect := false } p with
+       | .ok (.ptr (.struct tag _ _ _) _) => mem.unions.contains tag
+       | _                                => false) || viaUnion mem env p
+  | .index b _ | .addrOf (.index b _) => viaUnion mem env b
+  | .deref x =>
+      match evalExpr mem { env with detect := false } x with
+      | .ok (.ptr (.array _ _) _) => viaUnion mem env x
+      | _                         => false
+  | .binop op a b =>
+      if op != "+" && op != "-" then false else
+      match evalExpr mem { env with detect := false } a, evalExpr mem { env with detect := false } b with
+      | .ok (.ptr _ _), .ok (.ptr _ _) => false
+      | .ok (.ptr _ _), _              => viaUnion mem env a
+      | _, .ok (.ptr _ _)              => viaUnion mem env b
+      | _, _                           => false
+  | _ => false
 termination_by e => sizeOf e
 
 -- the object an access of unseq touches, when its guard is nonzero: a

@@ -406,11 +406,13 @@ those is not portable.  One goes the other way in both modes, trapping on
 a program C defines: a character read of a never-written byte.  Detection
 mode adds one more, an integer cast to a pointer type its address is not
 aligned for, where C leaves the conversion to the implementation and makes
-only the access undefined.  One row is a gap rather than a deviation: a
-copy into allocated storage through a character type leaves the bytes it
-writes with no effective type, whatever they had, where C gives them the
-source's, so detection mode reports nothing about a later access to them
-(§5.15).  The Lean column states what
+only the access undefined.  Three rows are gaps rather than deviations,
+all on allocated storage: a copy into it through a character type leaves
+the bytes it writes with no effective type, whatever they had, where C
+gives them the source's, so detection mode reports nothing about a later
+access to them; an access path through a struct is not checked there; and
+a read through a union member is not checked there (§5.15).  The Lean
+column states what
 this semantics does.
 
 | Scenario | ISO C | This semantics |
@@ -440,6 +442,8 @@ this semantics does.
 | `free` or `realloc` of a pointer that is not the base of a live block an allocation returned: a declared object's address, a string literal, an interior pointer, one with no provenance | Undefined behavior | `.trapped .invalidFree`, in both modes (§5.15) |
 | `free` or `realloc` of a block already freed | Undefined behavior | `.trapped .doubleFree`, in both modes (§5.15) |
 | A value copied into allocated storage as an array of character type | The destination takes the source's effective type (6.5p6) | Each character store leaves the byte it writes with none, the type it had removed, so a later access to those bytes at any type is allowed until a non-character store types them again: a gap in detection mode, which reports no 6.5p7 violation there (§5.15) |
+| A member access on allocated storage through a struct type the bytes were not stored as (`((struct B *)p)->y` over bytes stored as a `struct A`) | Undefined behavior when the struct's type is not one 6.5p7 allows for the object (6.5.2.3p3, 6.5p7) | Only the member's own scalar is checked against the bytes' records; the struct the access goes through is not, since allocated storage has no declared aggregate to check it against: a gap in detection mode (§5.15) |
+| A read of allocated storage through a union member (`((union u *)p)->s` over bytes stored as a `struct pt`) | Undefined behavior when the union's type is not one 6.5p7 allows for the object | Not checked in either mode, as every read through a union member of allocated storage is not (6.5.2.3p3 makes one a reinterpretation of the bytes): a gap in detection mode (§5.15) |
 | A plain `char` object accessed through an aggregate or union lvalue whose member is `signed char` or `unsigned char` (`struct { signed char s; }`), plain `char` being the counterpart of neither (6.2.5p15) | Undefined behavior (6.5p7) | Allowed in both modes: a missed report in detection mode, kept because gcc lets every character type alias everything; the reverse, a `struct { char s; }` lvalue over a `signed char` or `unsigned char` object, traps `.aliasViolation` in detection mode (§5.14) |
 | A never-written byte (a struct's padding, an uninitialized object's) read through a character type | Not undefined: padding takes unspecified values (6.2.6.1p6), and a read at a character type is defined whatever the representation (p5) | An indeterminate value, which traps `.indetUse` where it is used, as clang's memory sanitizer reports (§5.2, §5.12) |
 | Read of a never-written struct or union whose address is never taken, copied whole (6.3.2.1p2) | Undefined behavior | Copied, bytes and all; no trap: every struct and union is a memory object, and a struct value is never a trap representation (6.2.6.1p6); a member read from the copy is still an indeterminate value (§5.3) |
@@ -1403,9 +1407,10 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
   holds them per block as offset-and-type pairs, newest first — a list, not
   one type, so the record is per byte range: a store's type is the effective
   type of the bytes it covers, and the bytes it does not cover keep what an
-  older record gave them, or none.  Storage with no declared type takes its
-  types that way (the heap), and a declared object's one pair covers its
-  whole block.  `Mem.layouts`, which `initConfig` fills from `layoutOf` for
+  older record gave them, or none.  A declared object's one pair covers
+  its whole block; storage with no declared type (the heap) keeps a record
+  per byte of its own instead, and is checked by its own model (§5.15),
+  not by the rules of this section.  `Mem.layouts`, which `initConfig` fills from `layoutOf` for
   every tag, holds each struct's and union's members with their offsets
   (§5.3).
 - **At an offset.**  The effective types at an offset (`effTypesAt`) are
@@ -1415,9 +1420,7 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
   modulo the element's size, recursively.  A struct's padding has none, so
   an `int` lvalue over the four padding bytes of a `struct { char c; long
   l; }` is refused, and bytes no record covers have none at all.  A
-  declared object has one recorded type; storage with none declared
-  (§5.15) can have several, since a store to it replaces the type of the
-  bytes it writes.
+  declared object has one recorded type.
 - **The lvalue types allowed.**  6.5p7's own list, not 6.2.7 compatibility
   (`compatible`, §5): a type compatible with an effective type at that
   offset, qualified or not, so a `const` cast away changes nothing; its
@@ -1439,16 +1442,7 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
   or written through a `struct B` of the same members is refused, because
   the only object covering those eight bytes is the `struct A`, while an
   `int` object read through `struct wrap { int i; }` is allowed, since the
-  `int` covers the access and `wrap` holds an `int` member.  Storage with
-  no declared type takes a struct member by member (§5.15), so there an
-  access is allowed too when each byte it covers is untyped or lies in a
-  stored object wholly inside the access that is the member the lvalue has
-  at that object's offset: after `p = malloc(sizeof *p); p->x = 1` the
-  `struct pt` lvalue of `p->y` is allowed, and so is a copy of a `calloc`'d
-  `struct pt` with only `y` stored, or of a struct whose first member is a
-  `char` (a character store types nothing), while a whole object stored
-  there of another type still refuses it, and so does an `int` at 0 and a
-  `short` at 4 read as a `struct pt`.  An enum is its
+  `int` covers the access and `wrap` holds an `int` member.  An enum is its
   compatible integer type (6.7.2.2p4), which the elaborator has already
   resolved to.  Pointer types are compatible only as 6.7.6.1 says —
   identically qualified pointers to compatible types — and p7 gives no
@@ -1464,13 +1458,15 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
   `(unsigned char *)&u` all read the same union's bytes.
 - **Where it is checked.**  `effTypeOk` (`CSemantics/Eval.lean`), inside
   `loadVal` and before the two stores (`storeAt`, `storeIndex`,
-  `CSemantics/Step.lean`).  An access through a member designates a member
+  `CSemantics/Step.lean`), for a declared object; on allocated storage it
+  checks a load alone, by §5.15's model.  An access through a member
+  designates a member
   of an object of the pointer's own type (6.5.2.3p3, p4), so at those same
   loads and stores `designOk` checks that type too, for the object the
   pointer points to: `pb->y` read or written through a `struct B *` that
   holds a `struct A`'s address is refused even though the member's own type
   matches at the member's offset, since there is no `struct B` object
-  there.  `designOk` walks the address the access goes through — a member
+  there; on allocated storage it checks nothing (§5.15).  `designOk` walks the address the access goes through — a member
   of a member, an array member's element, an array's decay, and `+` or `-`
   on it (6.5.2.1p2), but not a cast — so `pb->in.x`, `pb->arr[1]`, `pb->arr[1]
   = v` and `*(pb->arr + 1)` are refused as `pb->y` is.  For the pointer's
@@ -1500,14 +1496,12 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
   does not give the destination the source's effective type (6.5p6's third
   sentence), and `memcpy` has no model, so of 6.5p6's two ways for storage
   with no declared type to acquire one only the store is implemented
-  (§5.15).  Bytes no record covers refuse no lvalue type at all, which is
-  what such storage needs before a store gives it a type; every block
-  `allocObjs` and `placeArray` make records its declared type over the
-  whole block, so only bytes of a block an allocation returned are ever in
-  that state.  A store's type is checked at the offset the access starts
-  at, not at every byte it covers, so a four-byte read at the start of an
-  `int` two of whose bytes a later `short` store took is still read as the
-  `int`.
+  (§5.15).  Bytes no record covers refuse no lvalue type at all; every
+  block `allocObjs` and `placeArray` make records its declared type over
+  the whole block, so no declared object is ever in that state.  On
+  allocated storage a read is checked at every byte it covers (§5.15), so
+  a four-byte read at the start of an `int` two of whose bytes a later
+  `short` store took is refused.
 
 Tests: `tests/locations/aliasing.c` (`runAliasing`): one case per access of
 6.5p7, the 21 it allows — the same type, a `const` cast away, the unsigned
@@ -1621,45 +1615,49 @@ kind of object §5.2's rules reach through a pointer only.
   are over it.  `realloc(0, n)` is `malloc(n)`;
   `realloc(p, 0)` frees p and is null.  A request the allocator cannot meet
   leaves the old block alone, live and in the total.
-- **Effective types.**  A store through a non-character lvalue gives
-  allocated storage its effective type for the bytes it writes (6.5p6,
-  `recordEffTy`), so in detection mode a later read of those bytes through
-  another type is one 6.5p7 refuses.  A store to allocated storage is never
-  refused itself, since it is what sets the type (`storeEffTyOk`), though
-  the struct a store through a member designates is checked as on any
-  object (`designOk`, §5.14); a declared object's stores are checked as
-  before.  A second store replaces
-  the type of the bytes it writes, as 6.5p6's second sentence has it, and
-  only of those: the types are recorded per offset and the newest covering
-  one is the byte's (`effTypesAt`), so after `*p = i; *(short *)p = 1` a
-  read through `int *` is refused and a read of a byte the `short` store
-  did not reach keeps the `int` it had.  A store whose type those bytes
-  held under an older entry records it again, since only the newest is
-  theirs (`recordEffTy`), so `*p = i; *(short *)p = 1; *p = j` leaves them
-  `int` and the read that follows is allowed.  Bytes no store has typed are
-  read at any type, as 6.5p6's last sentence says, whatever else in the
-  block is typed (`aliasOk`) — over every byte the access covers, so a
-  read that starts on untyped bytes and runs into typed ones is refused
-  like the other way round; a byte inside a type a store wrote is typed, so
-  the upper half of a stored `int` is not read through `short *`.  So a
-  block filled through `int *` and read back through `short *` is reported,
-  while a `calloc`'d array one element of which is typed is read and
-  written at every other element.  A store through a union member, at any
-  depth of members and array elements (`p->i`, `p->st.x`, `p->a[0]`),
-  records the outermost union it lies in (`unionAt`), so another member's
-  read is allowed as on a declared union (6.5.2.3p3, §5.14), and a read
-  through a type no member has is refused.  A store through a character
-  type gives the byte it writes no type and takes away the one it had:
-  `recordEffTy`
-  records the character type there, which types nothing on allocated
-  storage (`blank`), so the byte is untyped (`untypedAt`) until a
-  non-character store types it again, and the bytes the store did not
-  reach keep theirs.  So a `short` copied byte by byte over a stored `int`
-  is read back through `short *`, an `int` with one byte poked through
-  `unsigned char *` is read back through `int *`, and a `short` read over
-  the poked byte and one it left typed is refused.  A copy into a block
-  through a character type thus gives it no type at all, where 6.5p6 gives
-  it the source's: a gap in the detection, in the deviation table (§5).
+- **Effective types.**  Allocated storage is checked by one model of its
+  own (ADR 0030), not by §5.14's rules for declared objects, which need a
+  declared type it does not have.  Each byte of an allocated block is
+  untyped or belongs to one record, the start and type of the scalar stored
+  over it (`Mem.heapTys`).
+  A store is never refused, since it is what gives the bytes their type
+  (6.5p6's second sentence).  It takes the records off the bytes it
+  writes, then each scalar of the stored type (`leavesAt`, through arrays
+  and nested structs) gives each of its bytes its start and type
+  (`recordEffTy`); a character type, a union, and a struct's padding leave
+  their bytes untyped, since a character store gives no type and a whole
+  union's active member is not known.  The bytes a store does not reach
+  keep their records: after `*p = i; *(short *)p = 1` the `int`'s last two
+  bytes are still the `int`'s, and `*p = j` makes all four the `int`'s
+  again.  `calloc`'s bytes are untyped; `realloc` keeps the records lying
+  wholly inside the bytes it keeps, and one across the cut leaves its kept
+  bytes untyped.
+  A read checks each scalar of its type (`heapReadOk`): a character type
+  always passes, and otherwise every byte the scalar covers must be untyped
+  or belong to a record that starts where the scalar does, has its size,
+  and has a type it may read (6.5p7's list, `aliasBase`).  So untyped bytes
+  are read at any type whatever else in the block is typed (6.5p6's last
+  sentence) — a `calloc`'d array one element of which is typed is read at
+  every other element — and a struct stored member by member, some members
+  untyped or `char`, is copied whole, member by member with padding
+  skipped.  A stored `int` read through `short *` at either half, read
+  whole after a `short` store over part of it, or read with untyped bytes
+  through `long *` is refused, and so is a stored `long` read through
+  `long long *`.  A union subobject is a region a read does not check, a
+  whole-union read is not checked, and a read whose lvalue goes through a
+  union member (`p->s`, `p->st.x`, `p->a[0]`; `viaUnion` walks the address
+  as `designOk` does) is not checked, since 6.5.2.3p3 makes it a
+  reinterpretation of the bytes.  A store through a union member records
+  the member's type like any store, so `p->i = 1` then a read through
+  `(short *)p` is refused.  `initConfig` gives run time the union tags
+  (`Mem.unions`, from `CStructDef.isUnion`).
+  Three gaps, each in the deviation table (§5): a copy into a block through
+  a character type gives it no type at all, where 6.5p6 gives it the
+  source's; an access path is not checked, so `((struct B *)p)->y` over
+  bytes stored as a `struct A` checks only `y`'s own scalar (`designOk`
+  checks the struct for a declared object only); and a read through a union
+  member is not checked whatever the bytes hold, so `((union u *)p)->s`
+  over bytes stored as a `struct pt` is not reported.
 - **`free`.**  `free(0)` does nothing (7.22.3.3p2).  A pointer to the base
   of a live block an allocation returned frees it, and the block stays
   recorded, which is what tells a second free from a free of something no
@@ -1703,9 +1701,13 @@ modes, then `realloc(p, 0)`, which C leaves to the implementation and no
 native build is compared on, then the cases C leaves undefined, each
 trapping on its own line (`deadDeref`, `doubleFree`, two `invalidFree`,
 `oobDeref`, and `aliasViolation` for a punned read of allocated storage,
-which defined mode gives its value instead), then a `short` copied byte by
-byte over a stored `int` and read through `short *`, compared with the
-native builds and the same in both modes, and the elaborated program
+which defined mode gives its value instead), then the effective types of
+allocated storage: a `short` copied byte by byte over a stored `int`,
+structs stored member by member and copied, union members read after
+another was stored, untyped bytes beside typed ones, a block reused at
+another struct type, a stored `long` cut by `realloc`, each compared with
+the native builds and the same in both modes, then three reads 6.5p7
+refuses, trapping on their lines, and the elaborated program
 compiled by gcc; the one case that keeps its block, its leak reported with
 the location of its `malloc` and its size in detection mode and not without
 it, and a case that frees what it allocated leaving none.  `runHeapOps`,
@@ -1718,7 +1720,9 @@ address, a `calloc`'d block read at the elements no store has typed, the
 bytes a later store types back read at the type they had again, and the
 five punned reads — through `*p`, through `p[i]`, after a second store
 retypes the bytes, of a byte inside a stored `int`, and from untyped bytes
-into typed ones — included;
+into typed ones — and the other shapes of the fixture's effective-type
+cases, included; `runEffTypes`, the per-byte records a store leaves and
+the reads `heapReadOk` allows over them;
 `runHeapDecls`, the four declared and each call shape elaborated and
 rendered, then the programs C or 7.1.3 rejects; `oracleCases`, the accepted
 and rejected declarations against gcc and clang;

@@ -464,6 +464,11 @@ structure Mem where
   -- each struct or union tag's members with their offsets, for the
   -- subobject types an effective type covers
   layouts : Std.HashMap String (List (CType × Nat)) := ∅
+  -- the effective type of each byte of allocated storage (C11 6.5p6): the
+  -- start and type of the scalar stored over it; absent is untyped
+  heapTys : Std.HashMap (BlockId × Nat) (Nat × CType) := ∅
+  -- the union tags (CStructDef.isUnion)
+  unions  : Std.HashSet String := ∅
   deriving Repr, BEq
 
 -- above 2^32, as on x86-64

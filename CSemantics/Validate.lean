@@ -708,9 +708,12 @@ def initConfig (vp : ValidatedProgram) (fn : String) (args : List Arg) (detect :
     .error (.ArgCountMismatch f.params.length args.length)
   let (mem0, statics) ← initStatics vp.prog.statics
   -- each tag's members and their offsets, for the subobject types an
-  -- effective type covers (6.5p6)
-  let mem0 := { mem0 with layouts := vp.prog.structs.foldl (fun ls d =>
-    ls.insert d.name ((layoutOf d).1.map (fun (_, ty, off) => (ty, off)))) ∅ }
+  -- effective type covers (6.5p6), and the union tags, for a read through
+  -- a member (6.5.2.3p3)
+  let mem0 := { mem0 with
+    layouts := vp.prog.structs.foldl (fun ls d =>
+      ls.insert d.name ((layoutOf d).1.map (fun (_, ty, off) => (ty, off)))) ∅
+    unions := .ofList ((vp.prog.structs.filter (·.isUnion)).map (·.name)) }
   let (scalars, mem) ← (f.params.zip args).foldlM
     (fun (sc, m) (p, arg) =>
       match p.ty, arg with

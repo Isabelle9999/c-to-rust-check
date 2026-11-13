@@ -3133,16 +3133,42 @@ private def runEffTypes : IO Unit := do
       ("the long at its own offset", aliasOk mil tl h 0, true)] do
     if got != want then
       throw (IO.userError s!"eff types: {name}: expected {want}, got {got}")
-  -- allocated storage takes a struct member by member: a struct over its
-  -- first member's stored type there, while a declared block, or an object
-  -- stored whole, still refuses it
-  let some (m1, hp) := heapAlloc mem 8 none
+  -- allocated storage (6.5p6): each byte untyped or a byte of the scalar
+  -- stored over it, a store recorded byte by byte (recordEffTy) and a read
+  -- checked scalar by scalar (heapReadOk); a declared block records none
+  let some (m1, hp) := heapAlloc { mem with unions := .ofList ["un"] } 16 none
     | throw (IO.userError "eff types: hp: out of memory")
+  let st (m : Mem) (ty : CType) (off : Nat) := recordEffTy m ty ⟨(objPtr m hp).addr + off, some hp⟩
+  let hi := st m1 ti 0
+  let hs := st hi tsh 2
+  let hin := st m1 inner 0
+  let hout := st m1 outer 0
   for (name, got, want) in [
-      ("a struct over its first member on the heap", aliasOk (setEffTy m1 hp 0 ti) inner hp 0, true),
-      ("a struct over its first member elsewhere", aliasOk mi inner h 0, false),
-      ("a struct over an array stored whole on the heap",
-        aliasOk (setEffTy m1 hp 0 (.array ti 2)) inner hp 0, false)] do
+      ("a declared object's store", (recordEffTy mem ti (objPtr mem a)).heapTys.isEmpty, true),
+      ("an int where nothing is stored", heapReadOk m1 ti hp 0, true),
+      ("the stored int", heapReadOk hi ti hp 0, true),
+      ("its unsigned counterpart", heapReadOk hi (.scalar ⟨false, .int_⟩ false) hp 0, true),
+      ("a short at the int's start", heapReadOk hi tsh hp 0, false),
+      ("a short inside the int", heapReadOk hi tsh hp 2, false),
+      ("a short past the int", heapReadOk hi tsh hp 4, true),
+      ("a long over the int and untyped bytes", heapReadOk hi tl hp 0, false),
+      ("a character type inside the int", heapReadOk hi tuc hp 1, true),
+      ("the int after a character store into it", heapReadOk (st hi tuc 1) ti hp 0, true),
+      ("the int after a short store over its last bytes", heapReadOk hs ti hp 0, false),
+      ("the short that store typed", heapReadOk hs tsh hp 2, true),
+      ("the int's first bytes, still the int's", heapReadOk hs tsh hp 0, false),
+      ("the int typed again by a later int store", heapReadOk (st hs ti 0) ti hp 0, true),
+      ("a struct stored whole", heapReadOk hin inner hp 0, true),
+      ("its first member", heapReadOk hin ti hp 0, true),
+      ("an int over its short member and padding", heapReadOk hin ti hp 4, false),
+      ("its padding, untyped", heapReadOk hin tsh hp 6, true),
+      ("a struct over an int and a short stored one by one", heapReadOk (st hi tsh 4) inner hp 0, true),
+      ("a struct over two ints", heapReadOk (st hi ti 4) inner hp 0, false),
+      ("a nested struct's array member", heapReadOk hout (.array ti 2) hp 8, true),
+      ("an element of it", heapReadOk hout ti hp 12, true),
+      ("the nested struct", heapReadOk hout inner hp 0, true),
+      ("a union over the int, not checked", heapReadOk hi un hp 0, true),
+      ("a short after a whole union store", heapReadOk (st hi un 0) tsh hp 0, true)] do
     if got != want then
       throw (IO.userError s!"eff types: {name}: expected {want}, got {got}")
   -- through the pipeline: the same object read and written through a short *,
@@ -3425,12 +3451,12 @@ private def runHeapOps : IO Unit := do
       ("a failed realloc leaves the old block",
         "int f(int k) { int *p = malloc(sizeof(int)); *p = k + 2; int *q = realloc(p, 16777217);" ++
         " int r = (q == 0) * 10 + *p; free(p); return r; }", 17),
-      -- a store through a union member types the union (6.5.2.3p3), so
-      -- another member's read is one 6.5p7 allows
+      -- a read through a union member reinterprets the bytes (6.5.2.3p3),
+      -- so it is not checked
       ("a union member read after another was stored",
         "union u { int i; short s; }; int f(int k) { union u *p = malloc(sizeof *p);" ++
         " p->i = 65536 * k + 1; int r = p->s; free(p); return r; }", 1),
-      -- the outermost union, through a struct member and an array element
+      -- a union member stored through a struct member and an array element
       ("a union member read after a store into its struct member",
         "union n { struct { int x; int y; } st; short s; }; int f(int k) { union n *p = malloc(sizeof *p);" ++
         " p->st.x = 65536 * k + 1; int r = p->s; free(p); return r; }", 1),
@@ -3440,7 +3466,50 @@ private def runHeapOps : IO Unit := do
       ("a union inside a struct, the struct's other member kept",
         "union u { int i; short s; }; struct w { int a; union u v; }; int f(int k) {" ++
         " struct w *p = malloc(sizeof *p); p->a = k; p->v.i = 65537; int r = p->v.s + p->a;" ++
-        " free(p); return r; }", 6)] do
+        " free(p); return r; }", 6),
+      -- the effective types of allocated storage, byte by byte (6.5p6):
+      -- a read of untyped bytes beside typed ones, of bytes a later store
+      -- typed again, through a union member, and of a whole struct or union
+      ("untyped bytes beside a stored array element",
+        "struct s1 { int a[2]; }; int f(int k) { struct s1 *p = calloc(1, sizeof *p); p->a[1] = k;" ++
+        " short *q = (short *)p; int r = *q; free(p); return r; }", 0),
+      ("untyped bytes of an array element beside a stored one",
+        "struct s1 { int a[2]; }; int f(int k) { struct s1 *p = calloc(1, sizeof *p); p->a[0] = k;" ++
+        " short *q = (short *)&p->a[1]; int r = *q; free(p); return r; }", 0),
+      ("untyped bytes in a union beside a stored struct member",
+        "struct pt { int x; int y; }; union w { struct pt s; long l; }; int f(int k) {" ++
+        " union w *p = calloc(1, sizeof *p); p->s.x = k; short *q = (short *)((char *)p + 4);" ++
+        " int r = *q; free(p); return r; }", 0),
+      ("a member an int store typed, beside a short store",
+        "struct pt { int x; int y; }; int f(int k) { struct pt *p = calloc(1, sizeof *p);" ++
+        " int *q = (int *)p; q[1] = k; short *h = (short *)q; *h = 2; int r = p->y; free(p);" ++
+        " return r; }", 5),
+      ("a union member stored through a pointer to it, read through another",
+        "union u { int i; short s; }; int f(int k) { union u *p = malloc(sizeof *p); int *q = &p->i;" ++
+        " *q = 65536 * k + 1; int r = p->s; free(p); return r; }", 1),
+      ("an int, then a short member over its first bytes, read at short",
+        "union u { int i; short s; }; int f(int k) { union u *p = malloc(sizeof *p); int *q = (int *)p;" ++
+        " *q = k; p->s = 2; short *h = (short *)p; int r = *h; free(p); return r; }", 2),
+      ("a whole union copied after a member store",
+        "union u { int i; short s; }; int f(int k) { union u *p = malloc(sizeof *p); p->s = k;" ++
+        " union u t = *p; int r = t.s; free(p); return r; }", 5),
+      ("a struct built member by member, copied whole",
+        "struct pt { int x; int y; }; int f(int k) { struct pt *s = malloc(sizeof *s); s->x = k;" ++
+        " s->y = 2; struct pt t = *s; free(s); return t.x + t.y; }", 7),
+      ("a stored long reused as a struct, member by member",
+        "struct pt { int x; int y; }; int f(int k) { long *l = malloc(8); *l = 5;" ++
+        " struct pt *s = (struct pt *)l; s->x = 1; s->y = k; int r = s->x + s->y; free(s);" ++
+        " return r; }", 6),
+      ("a stored long reused as a struct, stores only",
+        "struct pt { int x; int y; }; int f(int k) { long *l = malloc(8); *l = 5;" ++
+        " struct pt *s = (struct pt *)l; s->x = 1; s->y = k; free(s); return 1; }", 1),
+      ("a stored long cut to four bytes by realloc, read through int *",
+        "int f(int k) { long *l = malloc(8); *l = k; int *q = realloc(l, 4); int r = *q; free(q);" ++
+        " return r; }", 5),
+      ("a block reused at another struct type, its old int in padding",
+        "struct pt { int x; int y; }; struct nd { char t; long v; }; int f(int k) {" ++
+        " struct pt *a = malloc(16); a->x = 1; a->y = 2; struct nd *n = (struct nd *)a; n->t = 'a';" ++
+        " n->v = k; struct nd c = *n; free(n); return c.t + (int)c.v; }", 102)] do
     for d in [false, true] do
       match ← runSrc (heapDecls ++ src) [.scalar (vi32 5)] d with
       | .done (some (.int _ r)) =>
@@ -3466,7 +3535,11 @@ private def runHeapOps : IO Unit := do
       ("free of a string literal",
         "int f(int k) { char *s = \"ab\"; free(s); return k; }", .invalidFree),
       ("a write one past the block",
-        "int f(int k) { int *p = malloc(sizeof(int)); p[1] = k; free(p); return k; }", .oobDeref)] do
+        "int f(int k) { int *p = malloc(sizeof(int)); p[1] = k; free(p); return k; }", .oobDeref),
+      -- an untyped byte is never an aliasing trap, whatever is typed
+      -- beside it: a never-written one is indeterminate, as MSan reports
+      ("a never-written int beside a stored one",
+        "int f(int k) { int *p = malloc(8); p[0] = k; int r = p[1]; free(p); return r; }", .indetUse)] do
     for d in [false, true] do
       match ← runSrc (heapDecls ++ src) [.scalar (vi32 5)] d with
       | .trapped t' _ =>
@@ -3512,7 +3585,21 @@ private def runHeapOps : IO Unit := do
       -- a union a member's store typed is read only at its members' types
       ("a union's bytes read through a type no member has",
         "union v { int i[2]; short s; }; int f(int k) { union v *p = malloc(sizeof *p); p->i[0] = k;" ++
-        " p->i[1] = 0; long *q = (long *)p; int r = (int)*q; free(p); return r; }", 5)] do
+        " p->i[1] = 0; long *q = (long *)p; int r = (int)*q; free(p); return r; }", 5),
+      -- a type of one size and another rank, as long and long long are
+      ("a stored long read through long long *",
+        "int f(int k) { long *l = malloc(8); *l = k; long long *q = (long long *)l; int r = (int)*q;" ++
+        " free(l); return r; }", 5),
+      -- a store through a union member types the bytes as the member's type
+      -- (6.5p6), so a read not through a member is checked against it
+      ("a union's int member read through short *",
+        "union u { int i; short s; }; int f(int k) { union u *p = malloc(sizeof *p);" ++
+        " p->i = 65536 * k + 1; short *q = (short *)p; int r = *q; free(p); return r; }", 1),
+      -- a store gives only the bytes it writes their type: the int's first
+      -- two keep the int's, which no longer covers four bytes
+      ("a short stored over an int's last bytes, the int read",
+        "int f(int k) { int *p = malloc(sizeof(int)); *p = k; short *h = (short *)p + 1; *h = 0;" ++
+        " int r = *p; free(p); return r; }", 5)] do
     match ← runSrc (heapDecls ++ src) [.scalar (vi32 5)] with
     | .done (some (.int _ r)) =>
       if r != v then throw (IO.userError s!"heap ops: {name}: expected {v}, got {r}")
@@ -3531,21 +3618,25 @@ private def runHeapOps : IO Unit := do
 -- before it. Cases 12 to 17 are the ones C leaves undefined: detection mode
 -- traps on the case's line, and an undefined case's defined-mode value is
 -- this semantics' own and is not compared with a native build, since a
--- native build may do anything there. Cases 18 to 23 are defined, compared
+-- native build may do anything there. Cases 18 to 34 are defined, compared
 -- as 0 to 10 are: a character copy over a stored int, which leaves the bytes
--- it writes untyped, four structs stored member by member, some members
--- untyped or char, then copied, and a union member read after another was
--- stored. Case 10 keeps its block, which detection mode reports
--- with the location of the call that made it
+-- it writes untyped, structs stored member by member, some members untyped
+-- or char, then copied, union members read after another was stored, reads
+-- of untyped bytes beside typed ones, a block reused at another type, and
+-- realloc cutting a stored long. Cases 35 to 37 are undefined again, the
+-- effective types of allocated storage (6.5p6-7) refusing a read, after
+-- them so no line moves. Case 10 keeps its block, which detection mode
+-- reports with the location of the call that made it
 private def runHeap : IO Unit := do
   let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/heap.c"] }
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
   let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"heap: {repr e}"))
   let run (k : Int) (d : Bool) := runProgram vp "f" [.scalar (vi32 k)] 10000 d
-  -- the cases a native build runs, 0 to 10 and 18 to 23
+  -- the cases a native build runs, 0 to 10 and 18 to 34
   let shared := 11
-  let ks : List Int := (List.range 12).map Int.ofNat ++ [18, 19, 20, 21, 22, 23]
-  let vals : List Int := [1, 1, 18, 15, 5, 6, 6, 5, 89, 10, 11, 1, 20, 19, 117, 6, 22, 1]
+  let ks : List Int := (List.range 12).map Int.ofNat ++ (List.range 17).map (Int.ofNat · + 18)
+  let vals : List Int := [1, 1, 18, 15, 5, 6, 6, 5, 89, 10, 11, 1, 20, 19, 117, 6, 22, 1,
+    0, 0, 0, 1, 1, 2, 3, 3, 3, 33, 131]
   let mut lean : List Int := []
   for (k, v) in ks.zip vals do
     match run k false with
@@ -3557,7 +3648,8 @@ private def runHeap : IO Unit := do
       throw (IO.userError s!"heap: f({k}): detection mode gives {repr (run k true)}")
   -- a case C leaves undefined traps on its own line
   for (k, t, line) in [(12, Trap.deadDeref, 99), (13, .doubleFree, 101), (14, .invalidFree, 103),
-      (15, .invalidFree, 105), (16, .oobDeref, 107), (17, .aliasViolation, 113)] do
+      (15, .invalidFree, 105), (16, .oobDeref, 107), (17, .aliasViolation, 113),
+      (35, .aliasViolation, 291), (36, .aliasViolation, 300), (37, .aliasViolation, 310)] do
     match run k true with
     | .ok (.trapped t' (some l)) =>
       if t' != t || l.line != line then
@@ -3571,9 +3663,11 @@ private def runHeap : IO Unit := do
     | .ok (.trapped t' _) =>
       if t' != t then throw (IO.userError s!"heap: f({k}): defined mode gives {repr t'}")
     | r => throw (IO.userError s!"heap: f({k}): defined mode expected {repr t}, got {repr r}")
-  match run 17 false with
-  | .ok (.done (some (.int _ 17))) => pure ()
-  | r => throw (IO.userError s!"heap: f(17): defined mode expected 17, got {repr r}")
+  for (k, v) in [((17 : Int), (17 : Int)), (35, 35), (36, 1), (37, 37)] do
+    match run k false with
+    | .ok (.done (some (.int _ v'))) =>
+      if v' != v then throw (IO.userError s!"heap: f({k}): defined mode expected {v}, got {v'}")
+    | r => throw (IO.userError s!"heap: f({k}): defined mode expected {v}, got {repr r}")
   -- the cases C defines against gcc and clang, as runAliasing compares. The
   -- undefined cases are warnings by design, each off by the flag that names
   -- it, so the translation unit still builds
@@ -3581,7 +3675,7 @@ private def runHeap : IO Unit := do
   let cSrc := "#include <stdio.h>\n" ++ src ++
     "int main(void) {\n" ++
     s!"    for (int k = 0; k < {shared}; k++) printf(\"%d\\n\", f(k));\n" ++
-    "    for (int k = 18; k < 24; k++) printf(\"%d\\n\", f(k));\n" ++
+    "    for (int k = 18; k < 35; k++) printf(\"%d\\n\", f(k));\n" ++
     "    return 0;\n" ++
     "}\n"
   let tmpDir := "/tmp/lean_heap"
@@ -3601,8 +3695,8 @@ private def runHeap : IO Unit := do
       let r ← IO.Process.output { cmd := binFile, args := #[] }
       if r.exitCode != 0 then throw (IO.userError s!"heap: {compilerName} {opt} run failed")
       let cOut := r.stdout.splitOn "\n" |>.filter (!·.isEmpty)
-      if cOut.length != shared + 6 then
-        throw (IO.userError s!"heap: {compilerName} {opt}: got {cOut.length} lines, expected {shared + 6}")
+      if cOut.length != shared + 17 then
+        throw (IO.userError s!"heap: {compilerName} {opt}: got {cOut.length} lines, expected {shared + 17}")
       for (k, (got, lv)) in (ks.take shared ++ ks.drop 12).zip (cOut.zip (lean.take shared ++ lean.drop 12)) do
         let .some nv := parseDecIntLocal got
           | throw (IO.userError s!"heap: {compilerName} {opt}: f({k}): unreadable {got}")
