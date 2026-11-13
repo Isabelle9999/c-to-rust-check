@@ -35,14 +35,14 @@
           "kind": "if",
           "loc": {
             "col": 3,
-            "line": 29
+            "line": 25
           },
           "then": [
             {
               "kind": "decl",
               "loc": {
                 "col": 10,
-                "line": 30
+                "line": 26
               },
               "name": "ptr",
               "type": {
@@ -96,7 +96,7 @@
               "kind": "decl",
               "loc": {
                 "col": 9,
-                "line": 31
+                "line": 27
               },
               "name": "n",
               "type": "int"
@@ -109,7 +109,7 @@
               },
               "loc": {
                 "col": 5,
-                "line": 32
+                "line": 28
               },
               "op": "=",
               "rhs": {
@@ -156,14 +156,14 @@
               "kind": "if",
               "loc": {
                 "col": 5,
-                "line": 33
+                "line": 29
               },
               "then": [
                 {
                   "kind": "return",
                   "loc": {
                     "col": 19,
-                    "line": 33
+                    "line": 29
                   },
                   "value": {
                     "e": {
@@ -189,7 +189,7 @@
               },
               "loc": {
                 "col": 6,
-                "line": 34
+                "line": 30
               },
               "op": "=",
               "rhs": {
@@ -208,7 +208,7 @@
               },
               "loc": {
                 "col": 6,
-                "line": 35
+                "line": 31
               },
               "op": "=",
               "rhs": {
@@ -222,7 +222,7 @@
           "kind": "return",
           "loc": {
             "col": 3,
-            "line": 37
+            "line": 33
           },
           "value": {
             "kind": "intlit",
@@ -235,7 +235,7 @@
       "kind": "func",
       "loc": {
         "col": 5,
-        "line": 28
+        "line": 24
       },
       "name": "vec_expand_",
       "params": [
@@ -280,7 +280,7 @@
           "kind": "exprstmt",
           "loc": {
             "col": 3,
-            "line": 42
+            "line": 38
           }
         },
         {
@@ -302,7 +302,7 @@
           "kind": "if",
           "loc": {
             "col": 3,
-            "line": 43
+            "line": 39
           },
           "then": [
             {
@@ -334,7 +334,7 @@
               "kind": "decl",
               "loc": {
                 "col": 10,
-                "line": 44
+                "line": 40
               },
               "name": "ptr",
               "type": {
@@ -359,14 +359,14 @@
               "kind": "if",
               "loc": {
                 "col": 5,
-                "line": 45
+                "line": 41
               },
               "then": [
                 {
                   "kind": "return",
                   "loc": {
                     "col": 19,
-                    "line": 45
+                    "line": 41
                   },
                   "value": {
                     "e": {
@@ -392,7 +392,7 @@
               },
               "loc": {
                 "col": 6,
-                "line": 46
+                "line": 42
               },
               "op": "=",
               "rhs": {
@@ -411,7 +411,7 @@
               },
               "loc": {
                 "col": 6,
-                "line": 47
+                "line": 43
               },
               "op": "=",
               "rhs": {
@@ -425,7 +425,7 @@
           "kind": "return",
           "loc": {
             "col": 3,
-            "line": 49
+            "line": 45
           },
           "value": {
             "kind": "intlit",
@@ -438,7 +438,7 @@
       "kind": "func",
       "loc": {
         "col": 5,
-        "line": 41
+        "line": 37
       },
       "name": "vec_reserve_",
       "params": [
@@ -498,7 +498,7 @@
               "kind": "decl",
               "loc": {
                 "col": 10,
-                "line": 60
+                "line": 56
               },
               "name": "ptr",
               "type": {
@@ -516,7 +516,7 @@
               "kind": "decl",
               "loc": {
                 "col": 9,
-                "line": 61
+                "line": 57
               },
               "name": "n",
               "type": "int"
@@ -529,7 +529,7 @@
               },
               "loc": {
                 "col": 5,
-                "line": 62
+                "line": 58
               },
               "op": "=",
               "rhs": {
@@ -576,14 +576,14 @@
               "kind": "if",
               "loc": {
                 "col": 5,
-                "line": 63
+                "line": 59
               },
               "then": [
                 {
                   "kind": "return",
                   "loc": {
                     "col": 19,
-                    "line": 63
+                    "line": 59
                   },
                   "value": {
                     "e": {
@@ -609,7 +609,7 @@
               },
               "loc": {
                 "col": 6,
-                "line": 64
+                "line": 60
               },
               "op": "=",
               "rhs": {
@@ -628,7 +628,7 @@
               },
               "loc": {
                 "col": 6,
-                "line": 65
+                "line": 61
               },
               "op": "=",
               "rhs": {
@@ -640,7 +640,7 @@
           "kind": "if",
           "loc": {
             "col": 3,
-            "line": 54
+            "line": 50
           },
           "then": [
             {
@@ -660,7 +660,7 @@
               "kind": "exprstmt",
               "loc": {
                 "col": 5,
-                "line": 55
+                "line": 51
               }
             },
             {
@@ -674,7 +674,7 @@
               },
               "loc": {
                 "col": 6,
-                "line": 56
+                "line": 52
               },
               "op": "=",
               "rhs": {
@@ -695,7 +695,7 @@
               },
               "loc": {
                 "col": 6,
-                "line": 57
+                "line": 53
               },
               "op": "=",
               "rhs": {
@@ -709,7 +709,7 @@
               "kind": "return",
               "loc": {
                 "col": 5,
-                "line": 58
+                "line": 54
               },
               "value": {
                 "kind": "intlit",
@@ -724,7 +724,7 @@
           "kind": "return",
           "loc": {
             "col": 3,
-            "line": 67
+            "line": 63
           },
           "value": {
             "kind": "intlit",
@@ -737,7 +737,7 @@
       "kind": "func",
       "loc": {
         "col": 5,
-        "line": 53
+        "line": 49
       },
       "name": "vec_compact_",
       "params": [
@@ -774,7 +774,7 @@
           "kind": "decl",
           "loc": {
             "col": 17,
-            "line": 74
+            "line": 70
           },
           "name": "a",
           "type": {
@@ -785,7 +785,7 @@
           "kind": "decl",
           "loc": {
             "col": 21,
-            "line": 74
+            "line": 70
           },
           "name": "b",
           "type": {
@@ -796,7 +796,7 @@
           "kind": "decl",
           "loc": {
             "col": 25,
-            "line": 74
+            "line": 70
           },
           "name": "tmp",
           "type": "uchar"
@@ -805,7 +805,7 @@
           "kind": "decl",
           "loc": {
             "col": 7,
-            "line": 75
+            "line": 71
           },
           "name": "count",
           "type": "int"
@@ -822,7 +822,7 @@
           "kind": "exprstmt",
           "loc": {
             "col": 3,
-            "line": 76
+            "line": 72
           }
         },
         {
@@ -837,7 +837,7 @@
           "kind": "exprstmt",
           "loc": {
             "col": 3,
-            "line": 77
+            "line": 73
           }
         },
         {
@@ -856,14 +856,14 @@
           "kind": "if",
           "loc": {
             "col": 3,
-            "line": 78
+            "line": 74
           },
           "then": [
             {
               "kind": "return",
               "loc": {
                 "col": 21,
-                "line": 78
+                "line": 74
               }
             }
           ]
@@ -876,7 +876,7 @@
           },
           "loc": {
             "col": 3,
-            "line": 79
+            "line": 75
           },
           "op": "=",
           "rhs": {
@@ -917,7 +917,7 @@
           },
           "loc": {
             "col": 3,
-            "line": 80
+            "line": 76
           },
           "op": "=",
           "rhs": {
@@ -958,7 +958,7 @@
           },
           "loc": {
             "col": 3,
-            "line": 81
+            "line": 77
           },
           "op": "=",
           "rhs": {
@@ -976,7 +976,7 @@
               },
               "loc": {
                 "col": 5,
-                "line": 83
+                "line": 79
               },
               "op": "=",
               "rhs": {
@@ -998,7 +998,7 @@
               },
               "loc": {
                 "col": 6,
-                "line": 84
+                "line": 80
               },
               "op": "=",
               "rhs": {
@@ -1020,7 +1020,7 @@
               },
               "loc": {
                 "col": 6,
-                "line": 85
+                "line": 81
               },
               "op": "=",
               "rhs": {
@@ -1053,7 +1053,7 @@
               "kind": "exprstmt",
               "loc": {
                 "col": 5,
-                "line": 86
+                "line": 82
               }
             }
           ],
@@ -1069,14 +1069,14 @@
           "kind": "while",
           "loc": {
             "col": 3,
-            "line": 82
+            "line": 78
           }
         }
       ],
       "kind": "func",
       "loc": {
         "col": 6,
-        "line": 71
+        "line": 67
       },
       "name": "vec_swap_",
       "params": [
@@ -1129,7 +1129,7 @@
           "kind": "decl",
           "loc": {
             "col": 12,
-            "line": 91
+            "line": 87
           },
           "name": "ua",
           "type": "uint"
@@ -1146,7 +1146,7 @@
           "kind": "decl",
           "loc": {
             "col": 12,
-            "line": 92
+            "line": 88
           },
           "name": "ub",
           "type": "uint"
@@ -1155,7 +1155,7 @@
           "kind": "decl",
           "loc": {
             "col": 14,
-            "line": 93
+            "line": 89
           },
           "name": "vec",
           "type": {
@@ -1174,7 +1174,7 @@
           "kind": "decl",
           "loc": {
             "col": 14,
-            "line": 94
+            "line": 90
           },
           "name": "v",
           "type": {
@@ -1188,7 +1188,7 @@
           "kind": "decl",
           "loc": {
             "col": 17,
-            "line": 95
+            "line": 91
           },
           "name": "k",
           "type": "ulong"
@@ -1203,7 +1203,7 @@
           "kind": "decl",
           "loc": {
             "col": 12,
-            "line": 96
+            "line": 92
           },
           "name": "h",
           "type": "uint"
@@ -1240,7 +1240,7 @@
           "kind": "decl",
           "loc": {
             "col": 7,
-            "line": 97
+            "line": 93
           },
           "name": "n",
           "type": "int"
@@ -1249,7 +1249,7 @@
           "kind": "decl",
           "loc": {
             "col": 7,
-            "line": 98
+            "line": 94
           },
           "name": "i",
           "type": "int"
@@ -1264,7 +1264,7 @@
           "kind": "decl",
           "loc": {
             "col": 7,
-            "line": 99
+            "line": 95
           },
           "name": "st",
           "type": "int"
@@ -1292,7 +1292,7 @@
               },
               "loc": {
                 "col": 39,
-                "line": 100
+                "line": 96
               },
               "op": "=",
               "rhs": {
@@ -1329,7 +1329,7 @@
             },
             "loc": {
               "col": 8,
-              "line": 100
+              "line": 96
             },
             "op": "=",
             "rhs": {
@@ -1342,7 +1342,7 @@
           "kind": "for",
           "loc": {
             "col": 3,
-            "line": 100
+            "line": 96
           },
           "step": {
             "expr": {
@@ -1357,7 +1357,7 @@
             "kind": "exprstmt",
             "loc": {
               "col": 33,
-              "line": 100
+              "line": 96
             }
           }
         },
@@ -1415,7 +1415,7 @@
               "kind": "decl",
               "loc": {
                 "col": 10,
-                "line": 102
+                "line": 98
               },
               "name": "val",
               "type": "char"
@@ -1493,7 +1493,7 @@
               "kind": "if",
               "loc": {
                 "col": 5,
-                "line": 103
+                "line": 99
               },
               "then": [
                 {
@@ -1509,45 +1509,29 @@
                       "kind": "member"
                     },
                     "idx": {
-                      "arrow": true,
-                      "e": {
-                        "kind": "var",
-                        "name": "v"
-                      },
-                      "field": "length",
-                      "kind": "member"
+                      "kind": "incdec",
+                      "op": "++",
+                      "pos": "post",
+                      "target": {
+                        "arrow": true,
+                        "e": {
+                          "kind": "var",
+                          "name": "v"
+                        },
+                        "field": "length",
+                        "kind": "member"
+                      }
                     },
                     "kind": "index"
                   },
                   "loc": {
                     "col": 8,
-                    "line": 104
+                    "line": 100
                   },
                   "op": "=",
                   "rhs": {
                     "kind": "var",
                     "name": "val"
-                  }
-                },
-                {
-                  "expr": {
-                    "kind": "incdec",
-                    "op": "++",
-                    "pos": "post",
-                    "target": {
-                      "arrow": true,
-                      "e": {
-                        "kind": "var",
-                        "name": "v"
-                      },
-                      "field": "length",
-                      "kind": "member"
-                    }
-                  },
-                  "kind": "exprstmt",
-                  "loc": {
-                    "col": 8,
-                    "line": 105
                   }
                 }
               ]
@@ -1573,7 +1557,7 @@
             },
             "loc": {
               "col": 8,
-              "line": 101
+              "line": 97
             },
             "op": "=",
             "rhs": {
@@ -1586,7 +1570,7 @@
           "kind": "for",
           "loc": {
             "col": 3,
-            "line": 101
+            "line": 97
           },
           "step": {
             "expr": {
@@ -1601,7 +1585,7 @@
             "kind": "exprstmt",
             "loc": {
               "col": 22,
-              "line": 101
+              "line": 97
             }
           }
         },
@@ -1613,7 +1597,7 @@
           },
           "loc": {
             "col": 3,
-            "line": 108
+            "line": 103
           },
           "op": "=",
           "rhs": {
@@ -1736,7 +1720,7 @@
           },
           "loc": {
             "col": 3,
-            "line": 109
+            "line": 104
           },
           "op": "=",
           "rhs": {
@@ -1820,7 +1804,7 @@
               "kind": "decl",
               "loc": {
                 "col": 9,
-                "line": 111
+                "line": 106
               },
               "name": "i1",
               "type": "int"
@@ -1886,7 +1870,7 @@
               "kind": "decl",
               "loc": {
                 "col": 9,
-                "line": 112
+                "line": 107
               },
               "name": "i2",
               "type": "int"
@@ -1968,7 +1952,7 @@
               "kind": "exprstmt",
               "loc": {
                 "col": 5,
-                "line": 113
+                "line": 108
               }
             }
           ],
@@ -2016,7 +2000,7 @@
             },
             "loc": {
               "col": 8,
-              "line": 110
+              "line": 105
             },
             "op": "=",
             "rhs": {
@@ -2029,7 +2013,7 @@
           "kind": "for",
           "loc": {
             "col": 3,
-            "line": 110
+            "line": 105
           },
           "step": {
             "expr": {
@@ -2044,7 +2028,7 @@
             "kind": "exprstmt",
             "loc": {
               "col": 42,
-              "line": 110
+              "line": 105
             }
           }
         },
@@ -2056,7 +2040,7 @@
           },
           "loc": {
             "col": 3,
-            "line": 115
+            "line": 110
           },
           "op": "=",
           "rhs": {
@@ -2104,27 +2088,6 @@
         {
           "body": [
             {
-              "expr": {
-                "kind": "incdec",
-                "op": "--",
-                "pos": "pre",
-                "target": {
-                  "arrow": true,
-                  "e": {
-                    "kind": "var",
-                    "name": "v"
-                  },
-                  "field": "length",
-                  "kind": "member"
-                }
-              },
-              "kind": "exprstmt",
-              "loc": {
-                "col": 8,
-                "line": 117
-              }
-            },
-            {
               "kind": "assign",
               "lhs": {
                 "kind": "var",
@@ -2132,7 +2095,7 @@
               },
               "loc": {
                 "col": 5,
-                "line": 118
+                "line": 112
               },
               "op": "=",
               "rhs": {
@@ -2156,13 +2119,18 @@
                         "kind": "member"
                       },
                       "idx": {
-                        "arrow": true,
-                        "e": {
-                          "kind": "var",
-                          "name": "v"
-                        },
-                        "field": "length",
-                        "kind": "member"
+                        "kind": "incdec",
+                        "op": "--",
+                        "pos": "pre",
+                        "target": {
+                          "arrow": true,
+                          "e": {
+                            "kind": "var",
+                            "name": "v"
+                          },
+                          "field": "length",
+                          "kind": "member"
+                        }
                       },
                       "kind": "index"
                     },
@@ -2192,7 +2160,7 @@
               "kind": "exprstmt",
               "loc": {
                 "col": 5,
-                "line": 119
+                "line": 113
               }
             }
           ],
@@ -2213,7 +2181,7 @@
           "kind": "while",
           "loc": {
             "col": 3,
-            "line": 116
+            "line": 111
           }
         },
         {
@@ -2224,7 +2192,7 @@
           },
           "loc": {
             "col": 3,
-            "line": 121
+            "line": 115
           },
           "op": "=",
           "rhs": {
@@ -2331,7 +2299,7 @@
               },
               "loc": {
                 "col": 5,
-                "line": 123
+                "line": 117
               },
               "op": "=",
               "rhs": {
@@ -2399,7 +2367,7 @@
             },
             "loc": {
               "col": 8,
-              "line": 122
+              "line": 116
             },
             "op": "=",
             "rhs": {
@@ -2412,7 +2380,7 @@
           "kind": "for",
           "loc": {
             "col": 3,
-            "line": 122
+            "line": 116
           },
           "step": {
             "expr": {
@@ -2427,7 +2395,7 @@
             "kind": "exprstmt",
             "loc": {
               "col": 30,
-              "line": 122
+              "line": 116
             }
           }
         },
@@ -2439,7 +2407,7 @@
           },
           "loc": {
             "col": 3,
-            "line": 124
+            "line": 118
           },
           "op": "=",
           "rhs": {
@@ -2482,7 +2450,7 @@
           },
           "loc": {
             "col": 3,
-            "line": 125
+            "line": 119
           },
           "op": "=",
           "rhs": {
@@ -2525,7 +2493,7 @@
           },
           "loc": {
             "col": 3,
-            "line": 126
+            "line": 120
           },
           "op": "=",
           "rhs": {
@@ -2574,7 +2542,7 @@
           "kind": "exprstmt",
           "loc": {
             "col": 3,
-            "line": 127
+            "line": 121
           }
         },
         {
@@ -2600,7 +2568,7 @@
               },
               "loc": {
                 "col": 39,
-                "line": 128
+                "line": 122
               },
               "op": "=",
               "rhs": {
@@ -2637,7 +2605,7 @@
             },
             "loc": {
               "col": 8,
-              "line": 128
+              "line": 122
             },
             "op": "=",
             "rhs": {
@@ -2650,7 +2618,7 @@
           "kind": "for",
           "loc": {
             "col": 3,
-            "line": 128
+            "line": 122
           },
           "step": {
             "expr": {
@@ -2665,7 +2633,7 @@
             "kind": "exprstmt",
             "loc": {
               "col": 33,
-              "line": 128
+              "line": 122
             }
           }
         },
@@ -2673,7 +2641,7 @@
           "kind": "return",
           "loc": {
             "col": 3,
-            "line": 129
+            "line": 123
           },
           "value": {
             "e": {
@@ -2698,7 +2666,7 @@
       "kind": "func",
       "loc": {
         "col": 5,
-        "line": 90
+        "line": 86
       },
       "name": "vec_ops",
       "params": [

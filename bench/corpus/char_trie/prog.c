@@ -7,12 +7,7 @@
    instead of by <stdlib.h>, <stddef.h>, <limits.h> and <errno.h>. errno is
    dropped, each `errno = ...;` with it. chtrie_alloc's gotos to its three
    labels become early returns that free what was allocated before them, in
-   the order the labels did. chtrie_walk's `p->to = *--tr->idxptr` and
-   `p->to = tr->idxmax++`, and chtrie_del's `*tr->idxptr++ = p->to`, are
-   each split so the member steps in a statement of its own, before the
-   read or after the store as the operator puts it (this semantics' 6.5p2
-   check would otherwise snapshot the member's address, which the corpus
-   keeps out). chtrie_del's `tr->etab[h] = NULL` is fixed to
+   the order the labels did. chtrie_del's `tr->etab[h] = NULL` is fixed to
    `tr->etab[h] = p->next`: as written, deleting a bucket's first edge drops
    every later edge in that bucket from the table, so chtrie_free never
    frees them and they leak. the entry char_trie is new: it allocates a
@@ -90,13 +85,10 @@ int chtrie_walk(chtrie *tr, int from, int sym, int creat)
 		tr->etab[h] = p;
 		p->from = from;
 		p->sym = sym;
-		if (tr->idxptr != tr->idxpool) {
-			--tr->idxptr;
-			p->to = *tr->idxptr;
-		} else {
-			p->to = tr->idxmax;
-			tr->idxmax++;
-		}
+		if (tr->idxptr != tr->idxpool)
+			p->to = *--tr->idxptr;
+		else
+			p->to = tr->idxmax++;
 		return p->to;
 	}
 	return -1;
@@ -118,8 +110,7 @@ void chtrie_del(chtrie *tr, int from, int sym)
 		q->next = p->next;
 	else
 		tr->etab[h] = p->next;
-	*tr->idxptr = p->to;
-	tr->idxptr++;
+	*tr->idxptr++ = p->to;
 	free(p);
 }
 

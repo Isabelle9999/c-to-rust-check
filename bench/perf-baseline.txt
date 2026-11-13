@@ -12,11 +12,11 @@ base64_parse              434      208.2
 bin_search                 26      200.0
 bitfield_flags            300      206.6
 block_scopes               59      199.3
-buffer_grow               422      210.8
+buffer_grow               434      210.8
 byte_swap                 456      207.7
 call_into_array            12      201.3
 cast_narrow_chain          13      200.8
-char_trie                4661      221.6
+char_trie                4859      221.6
 clamp01                     8      202.1
 clz32                      27      202.8
 compound_args             143      216.8
@@ -88,6 +88,6 @@ u16_mul_wrap               13      201.1
 u8_wrap_add                13      201.0
 ub_arith                   11      200.6
 utf8_check                152      213.3
-vec_ops                   579      213.2
+vec_ops                   715      213.2
 weekday                    18      206.1
 TOTAL                       -    17674.2

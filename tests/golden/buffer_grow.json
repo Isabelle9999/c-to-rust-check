@@ -20,7 +20,7 @@
           "kind": "decl",
           "loc": {
             "col": 12,
-            "line": 33
+            "line": 30
           },
           "name": "self",
           "type": {
@@ -42,14 +42,14 @@
           "kind": "if",
           "loc": {
             "col": 3,
-            "line": 34
+            "line": 31
           },
           "then": [
             {
               "kind": "return",
               "loc": {
                 "col": 14,
-                "line": 34
+                "line": 31
               },
               "value": {
                 "kind": "intlit",
@@ -73,7 +73,7 @@
           },
           "loc": {
             "col": 3,
-            "line": 35
+            "line": 32
           },
           "op": "=",
           "rhs": {
@@ -89,72 +89,59 @@
               "kind": "var",
               "name": "self"
             },
-            "field": "alloc",
-            "kind": "member"
-          },
-          "loc": {
-            "col": 3,
-            "line": 36
-          },
-          "op": "=",
-          "rhs": {
-            "args": [
-              {
-                "kind": "binop",
-                "l": {
-                  "kind": "var",
-                  "name": "n"
-                },
-                "op": "+",
-                "r": {
-                  "kind": "intlit",
-                  "radix": 10,
-                  "suffix": "",
-                  "value": 1
-                }
-              },
-              {
-                "kind": "intlit",
-                "radix": 10,
-                "suffix": "",
-                "value": 1
-              }
-            ],
-            "kind": "call",
-            "name": "calloc"
-          }
-        },
-        {
-          "kind": "assign",
-          "lhs": {
-            "arrow": true,
-            "e": {
-              "kind": "var",
-              "name": "self"
-            },
             "field": "data",
             "kind": "member"
           },
           "loc": {
             "col": 3,
-            "line": 37
+            "line": 33
           },
           "op": "=",
           "rhs": {
-            "arrow": true,
-            "e": {
-              "kind": "var",
-              "name": "self"
+            "kind": "assign",
+            "lhs": {
+              "arrow": true,
+              "e": {
+                "kind": "var",
+                "name": "self"
+              },
+              "field": "alloc",
+              "kind": "member"
             },
-            "field": "alloc",
-            "kind": "member"
+            "op": "=",
+            "rhs": {
+              "args": [
+                {
+                  "kind": "binop",
+                  "l": {
+                    "kind": "var",
+                    "name": "n"
+                  },
+                  "op": "+",
+                  "r": {
+                    "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
+                    "value": 1
+                  }
+                },
+                {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 1
+                }
+              ],
+              "kind": "call",
+              "name": "calloc"
+            }
           }
         },
         {
           "kind": "return",
           "loc": {
             "col": 3,
-            "line": 38
+            "line": 34
           },
           "value": {
             "kind": "var",
@@ -165,7 +152,7 @@
       "kind": "func",
       "loc": {
         "col": 1,
-        "line": 32
+        "line": 29
       },
       "name": "buffer_new_with_size",
       "params": [
@@ -205,7 +192,7 @@
           "kind": "exprstmt",
           "loc": {
             "col": 3,
-            "line": 43
+            "line": 39
           }
         },
         {
@@ -222,14 +209,14 @@
           "kind": "exprstmt",
           "loc": {
             "col": 3,
-            "line": 44
+            "line": 40
           }
         }
       ],
       "kind": "func",
       "loc": {
         "col": 1,
-        "line": 42
+        "line": 38
       },
       "name": "buffer_free",
       "params": [
@@ -255,7 +242,7 @@
           },
           "loc": {
             "col": 3,
-            "line": 49
+            "line": 45
           },
           "op": "=",
           "rhs": {
@@ -320,7 +307,7 @@
           },
           "loc": {
             "col": 3,
-            "line": 50
+            "line": 46
           },
           "op": "=",
           "rhs": {
@@ -336,68 +323,55 @@
               "kind": "var",
               "name": "self"
             },
-            "field": "data",
-            "kind": "member"
-          },
-          "loc": {
-            "col": 3,
-            "line": 51
-          },
-          "op": "=",
-          "rhs": {
-            "args": [
-              {
-                "arrow": true,
-                "e": {
-                  "kind": "var",
-                  "name": "self"
-                },
-                "field": "alloc",
-                "kind": "member"
-              },
-              {
-                "kind": "binop",
-                "l": {
-                  "kind": "var",
-                  "name": "n"
-                },
-                "op": "+",
-                "r": {
-                  "kind": "intlit",
-                  "radix": 10,
-                  "suffix": "",
-                  "value": 1
-                }
-              }
-            ],
-            "kind": "call",
-            "name": "realloc"
-          }
-        },
-        {
-          "kind": "assign",
-          "lhs": {
-            "arrow": true,
-            "e": {
-              "kind": "var",
-              "name": "self"
-            },
             "field": "alloc",
             "kind": "member"
           },
           "loc": {
             "col": 3,
-            "line": 52
+            "line": 47
           },
           "op": "=",
           "rhs": {
-            "arrow": true,
-            "e": {
-              "kind": "var",
-              "name": "self"
+            "kind": "assign",
+            "lhs": {
+              "arrow": true,
+              "e": {
+                "kind": "var",
+                "name": "self"
+              },
+              "field": "data",
+              "kind": "member"
             },
-            "field": "data",
-            "kind": "member"
+            "op": "=",
+            "rhs": {
+              "args": [
+                {
+                  "arrow": true,
+                  "e": {
+                    "kind": "var",
+                    "name": "self"
+                  },
+                  "field": "alloc",
+                  "kind": "member"
+                },
+                {
+                  "kind": "binop",
+                  "l": {
+                    "kind": "var",
+                    "name": "n"
+                  },
+                  "op": "+",
+                  "r": {
+                    "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
+                    "value": 1
+                  }
+                }
+              ],
+              "kind": "call",
+              "name": "realloc"
+            }
           }
         },
         {
@@ -417,14 +391,14 @@
           "kind": "if",
           "loc": {
             "col": 3,
-            "line": 53
+            "line": 48
           },
           "then": [
             {
               "kind": "return",
               "loc": {
                 "col": 21,
-                "line": 53
+                "line": 48
               },
               "value": {
                 "e": {
@@ -459,7 +433,7 @@
           },
           "loc": {
             "col": 3,
-            "line": 54
+            "line": 49
           },
           "op": "=",
           "rhs": {
@@ -473,7 +447,7 @@
           "kind": "return",
           "loc": {
             "col": 3,
-            "line": 55
+            "line": 50
           },
           "value": {
             "kind": "intlit",
@@ -486,7 +460,7 @@
       "kind": "func",
       "loc": {
         "col": 1,
-        "line": 48
+        "line": 44
       },
       "name": "buffer_resize",
       "params": [
@@ -515,7 +489,7 @@
           "kind": "decl",
           "loc": {
             "col": 10,
-            "line": 60
+            "line": 55
           },
           "name": "i",
           "type": {
@@ -533,7 +507,7 @@
               },
               "loc": {
                 "col": 5,
-                "line": 62
+                "line": 57
               },
               "op": "=",
               "rhs": {
@@ -617,7 +591,7 @@
             },
             "loc": {
               "col": 8,
-              "line": 61
+              "line": 56
             },
             "op": "=",
             "rhs": {
@@ -630,7 +604,7 @@
           "kind": "for",
           "loc": {
             "col": 3,
-            "line": 61
+            "line": 56
           },
           "step": {
             "expr": {
@@ -645,7 +619,7 @@
             "kind": "exprstmt",
             "loc": {
               "col": 41,
-              "line": 61
+              "line": 56
             }
           }
         },
@@ -657,7 +631,7 @@
           },
           "loc": {
             "col": 3,
-            "line": 63
+            "line": 58
           },
           "op": "=",
           "rhs": {
@@ -708,7 +682,7 @@
           "kind": "return",
           "loc": {
             "col": 3,
-            "line": 64
+            "line": 59
           },
           "value": {
             "kind": "binop",
@@ -746,7 +720,7 @@
       "kind": "func",
       "loc": {
         "col": 17,
-        "line": 59
+        "line": 54
       },
       "name": "fold",
       "params": [
@@ -787,7 +761,7 @@
           "kind": "decl",
           "loc": {
             "col": 12,
-            "line": 68
+            "line": 63
           },
           "name": "ua",
           "type": "uint"
@@ -804,7 +778,7 @@
           "kind": "decl",
           "loc": {
             "col": 12,
-            "line": 69
+            "line": 64
           },
           "name": "ub",
           "type": "uint"
@@ -827,7 +801,7 @@
           "kind": "decl",
           "loc": {
             "col": 10,
-            "line": 70
+            "line": 65
           },
           "name": "n",
           "type": {
@@ -871,7 +845,7 @@
           "kind": "decl",
           "loc": {
             "col": 10,
-            "line": 71
+            "line": 66
           },
           "name": "w",
           "type": {
@@ -883,7 +857,7 @@
           "kind": "decl",
           "loc": {
             "col": 10,
-            "line": 72
+            "line": 67
           },
           "name": "i",
           "type": {
@@ -909,7 +883,7 @@
           "kind": "decl",
           "loc": {
             "col": 10,
-            "line": 73
+            "line": 68
           },
           "name": "lim",
           "type": {
@@ -927,7 +901,7 @@
           "kind": "decl",
           "loc": {
             "col": 12,
-            "line": 74
+            "line": 69
           },
           "name": "h",
           "type": "uint"
@@ -936,7 +910,7 @@
           "kind": "decl",
           "loc": {
             "col": 7,
-            "line": 75
+            "line": 70
           },
           "name": "st",
           "type": "int"
@@ -955,7 +929,7 @@
           "kind": "decl",
           "loc": {
             "col": 12,
-            "line": 76
+            "line": 71
           },
           "name": "buf",
           "type": {
@@ -977,14 +951,14 @@
           "kind": "if",
           "loc": {
             "col": 3,
-            "line": 77
+            "line": 72
           },
           "then": [
             {
               "kind": "return",
               "loc": {
                 "col": 13,
-                "line": 77
+                "line": 72
               },
               "value": {
                 "e": {
@@ -1021,7 +995,7 @@
               },
               "loc": {
                 "col": 5,
-                "line": 79
+                "line": 74
               },
               "op": "=",
               "rhs": {
@@ -1100,7 +1074,7 @@
             },
             "loc": {
               "col": 8,
-              "line": 78
+              "line": 73
             },
             "op": "=",
             "rhs": {
@@ -1113,7 +1087,7 @@
           "kind": "for",
           "loc": {
             "col": 3,
-            "line": 78
+            "line": 73
           },
           "step": {
             "expr": {
@@ -1128,7 +1102,7 @@
             "kind": "exprstmt",
             "loc": {
               "col": 22,
-              "line": 78
+              "line": 73
             }
           }
         },
@@ -1140,7 +1114,7 @@
           },
           "loc": {
             "col": 3,
-            "line": 80
+            "line": 75
           },
           "op": "=",
           "rhs": {
@@ -1170,7 +1144,7 @@
           },
           "loc": {
             "col": 3,
-            "line": 81
+            "line": 76
           },
           "op": "=",
           "rhs": {
@@ -1229,7 +1203,7 @@
           "kind": "if",
           "loc": {
             "col": 3,
-            "line": 82
+            "line": 77
           },
           "then": [
             {
@@ -1240,7 +1214,7 @@
               },
               "loc": {
                 "col": 27,
-                "line": 82
+                "line": 77
               },
               "op": "=",
               "rhs": {
@@ -1273,7 +1247,7 @@
           },
           "loc": {
             "col": 3,
-            "line": 83
+            "line": 78
           },
           "op": "=",
           "rhs": {
@@ -1345,7 +1319,7 @@
           "kind": "if",
           "loc": {
             "col": 3,
-            "line": 84
+            "line": 79
           },
           "then": [
             {
@@ -1356,7 +1330,7 @@
               },
               "loc": {
                 "col": 5,
-                "line": 85
+                "line": 80
               },
               "op": "=",
               "rhs": {
@@ -1425,7 +1399,7 @@
               "kind": "if",
               "loc": {
                 "col": 5,
-                "line": 86
+                "line": 81
               },
               "then": [
                 {
@@ -1436,7 +1410,7 @@
                   },
                   "loc": {
                     "col": 29,
-                    "line": 86
+                    "line": 81
                   },
                   "op": "=",
                   "rhs": {
@@ -1469,7 +1443,7 @@
               },
               "loc": {
                 "col": 5,
-                "line": 87
+                "line": 82
               },
               "op": "=",
               "rhs": {
@@ -1539,14 +1513,14 @@
           "kind": "exprstmt",
           "loc": {
             "col": 3,
-            "line": 89
+            "line": 84
           }
         },
         {
           "kind": "return",
           "loc": {
             "col": 3,
-            "line": 90
+            "line": 85
           },
           "value": {
             "e": {
@@ -1571,7 +1545,7 @@
       "kind": "func",
       "loc": {
         "col": 5,
-        "line": 67
+        "line": 62
       },
       "name": "buffer_grow",
       "params": [

@@ -6,11 +6,7 @@
    vec_char_t, written out as the typedef'd anonymous struct it expands to.
    the macros vec_unpack_, vec_init, vec_deinit, vec_push, vec_pop,
    vec_swap, vec_reserve and vec_compact are expanded by hand at each use,
-   as statements: vec_push's `?:` and commas become an if, its
-   `data[length++] = val` and vec_pop's `data[--length]` each split so the
-   length steps in a statement of its own, after the store and before the
-   read (this semantics' 6.5p2 check would otherwise snapshot the length's
-   address, which the corpus keeps out), and vec_init's
+   as statements: vec_push's `?:` and commas become an if, and vec_init's
    memset a loop storing zero through unsigned char *, whose zero bytes read
    back as a null data pointer. the element type is char, so vec_unpack_'s
    `(char **)&(v)->data` is the data member's own type: with any other
@@ -101,8 +97,7 @@ int vec_ops(int a, int b) {
   for (i = 0; i < n; i++) {
     char val = (char)((ua >> (i % 24)) + (unsigned)i * 7u);
     if (!vec_expand_((char**)&(v)->data, &(v)->length, &(v)->capacity, sizeof(*(v)->data))) {
-      (v)->data[(v)->length] = (val);
-      (v)->length++;
+      (v)->data[(v)->length++] = (val);
     }
   }
   st = st * 4 + 1 + vec_reserve_((char**)&(v)->data, &(v)->length, &(v)->capacity, sizeof(*(v)->data), (int)(ub & 63u));
@@ -114,8 +109,7 @@ int vec_ops(int a, int b) {
   }
   k = (ub >> 20) % (unsigned)(v->length + 1);
   while (k > 0) {
-    --(v)->length;
-    h = (h ^ (unsigned char)(v)->data[(v)->length]) * 16777619u;
+    h = (h ^ (unsigned char)(v)->data[--(v)->length]) * 16777619u;
     k--;
   }
   st = st * 4 + 1 + vec_compact_((char**)&(v)->data, &(v)->length, &(v)->capacity, sizeof(*(v)->data));

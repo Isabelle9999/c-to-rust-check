@@ -2,10 +2,7 @@
 /* adapted; see THIRD_PARTY_NOTICES. buffer_new_with_size, buffer_resize
    and buffer_free are upstream's, with buffer_t from the header, with these
    changes: the nearest_multiple_of macro expanded at its one use in
-   buffer_resize, each chained assignment `x = y = e` written as two
-   statements, `y = e;` then `x = y;` (this semantics' 6.5p2 check would
-   otherwise snapshot y's address, which the corpus keeps out), NULL
-   written 0, `buffer_t *` kept on the line of each
+   buffer_resize, NULL written 0, `buffer_t *` kept on the line of each
    function name, upstream's comments dropped, and size_t declared here as
    glibc gives it on x86-64 and malloc, calloc, realloc and free declared
    here instead of by <stdlib.h>. the entry buffer_grow is new: it makes a
@@ -33,8 +30,7 @@ buffer_new_with_size(size_t n) {
   buffer_t *self = malloc(sizeof(buffer_t));
   if (!self) return 0;
   self->len = n;
-  self->alloc = calloc(n + 1, 1);
-  self->data = self->alloc;
+  self->data = self->alloc = calloc(n + 1, 1);
   return self;
 }
 
@@ -48,8 +44,7 @@ int
 buffer_resize(buffer_t *self, size_t n) {
   n = (((n) + ((1024) - 1)) & ~((1024) - 1));
   self->len = n;
-  self->data = realloc(self->alloc, n + 1);
-  self->alloc = self->data;
+  self->alloc = self->data = realloc(self->alloc, n + 1);
   if (!self->alloc) return -1;
   self->alloc[n] = '\0';
   return 0;
