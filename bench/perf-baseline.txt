@@ -11,9 +11,11 @@ base64_parse              434      207.1
 bin_search                 26      195.6
 bitfield_flags            300      202.8
 block_scopes               59      200.8
+buffer_grow               422      214.0
 byte_swap                 456      201.5
 call_into_array            12      198.6
 cast_narrow_chain          13      196.0
+char_trie                4661      223.4
 clamp01                     8      199.6
 clz32                      27      197.3
 compound_args             143      203.3
@@ -40,6 +42,7 @@ heap_hist                 151      200.0
 heap_list                 239      204.4
 hex_digit_value            18      200.9
 ht_hash                   556      204.2
+ht_table                  555      208.6
 init_order                 70      202.3
 init_tables               117      205.0
 is_alpha_c                  5      196.4
@@ -82,5 +85,6 @@ u16_mul_wrap               13      196.3
 u8_wrap_add                13      197.1
 ub_arith                   11      196.4
 utf8_check                152      212.4
+vec_ops                   579      213.0
 weekday                    18      199.0
-TOTAL                       -    15799.2
+TOTAL                       -    16658.2
