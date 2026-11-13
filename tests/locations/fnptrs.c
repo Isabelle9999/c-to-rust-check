@@ -171,5 +171,22 @@ int f(int k) {
         vf(retarget(3));
         return r * 100 + acc;
     }
+    /* 6.3.1.2, 6.5.16.1p1: to _Bool, compared with null */
+    if (k == 28) {
+        int (*z)(int) = 0;
+        _Bool a = (_Bool)p, b = p, c = z, d = 1, e = 0;
+        d = z;
+        e = p;
+        return a * 10000 + b * 1000 + c * 100 + d * 10 + e + (_Bool)z * 5;
+    }
+    /* TS 6010: a read at an integer type exposes the function's block, so
+       a pointer rebuilt from those bytes calls it */
+    if (k == 29) {
+        union pun u, v;
+        u.fn = g;
+        long n = u.n;
+        v.n = n;
+        return v.fn(k);
+    }
     return 0;
 }

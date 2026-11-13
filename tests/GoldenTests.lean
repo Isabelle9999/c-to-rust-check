@@ -3878,9 +3878,9 @@ private def runFnPtrs : IO Unit := do
   let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"fnptrs: {repr e}"))
   let run (k : Int) (d : Bool) := runProgram vp "f" [.scalar (vi32 k)] 10000 d
   let vals : List Int := [15, 1, 111, 11, 111, 311, 11, 111, 11, 11,
-    11, 14, 226, 32, 17, 32, 64, 18, 20, 1217, 1111, 1056, 101, 29203]
+    11, 14, 226, 32, 17, 32, 64, 18, 20, 1217, 1111, 1056, 101, 29203, 11001, 30]
   -- f(22) to f(25) are the traps below
-  let ks : List Int := (List.range 22).map Int.ofNat ++ [26, 27]
+  let ks : List Int := (List.range 22).map Int.ofNat ++ [26, 27, 28, 29]
   let mut lean : List Int := []
   for (k, v) in ks.zip vals do
     match run k false with

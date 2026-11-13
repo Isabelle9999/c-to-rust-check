@@ -307,6 +307,8 @@ class Exporter:
         self._uses: set[str] = set()  # file-scope objects evaluated
         self._seen: set[str] = set()  # file-scope objects mentioned
         self._sizeof = 0  # depth of sizeof operands, not evaluated
+        self._plist = 0  # depth of parameter lists being read
+        self._tags: set[str] = set()  # struct tags declared at file scope
         self._func_name = ""  # the function being read
         self._register: set[str] = set()  # register objects, this function
         self._lines: list[str] = []  # the source, for designators
@@ -397,6 +399,15 @@ class Exporter:
         tag = node.name or self._anon_tags.setdefault(
             id(node), f"__anon_s{len(self._anon_tags)}"
         )
+        # 6.2.1p4: a tag first declared in a parameter list has prototype or
+        # block scope, its type no other type is compatible with
+        if self._plist and tag not in self._tags:
+            self._reject(
+                node.coord or coord,
+                f"RejectUnsupported(struct or union {tag} first declared in a parameter list)",
+            )
+        if not self._plist and not self._scopes:
+            self._tags.add(tag)
         if node.decls is None:
             return tag
         for d in node.decls:
@@ -542,6 +553,7 @@ class Exporter:
         self._enums = {}
         self._enum_consts = set()
         self._structs = {}
+        self._tags = set()
         self._anon_tags: dict[int, str] = {}
         self._asserts = []
         try:
@@ -851,11 +863,13 @@ class Exporter:
         )
         given = node.args.params if node.args else []
         params: list[object] = []
+        self._plist += 1
         for p in [] if self._void_params(given) else given:
             if isinstance(p, c_ast.EllipsisParam):
                 self._reject(coord, "RejectUnsupported(variadic function type)")
                 raise Reject("unreachable")
             params.append(self._param_type(p.type))
+        self._plist -= 1
         return {"fn": ret, "params": params}
 
     def _ptr_type(self, node: c_ast.PtrDecl) -> object:
@@ -971,6 +985,7 @@ class Exporter:
         if self._void_params(params):
             return []
         result = []
+        self._plist += 1
         for p in params:
             if isinstance(p, c_ast.EllipsisParam):
                 raise Reject("RejectUnsupported(EllipsisParam)")
@@ -991,6 +1006,7 @@ class Exporter:
             if st == "register" and name is not None:
                 self._register.add(name)
             result.append({"name": name, "type": ty})
+        self._plist -= 1
         return result
 
     # ── function ──────────────────────────────────────────────────────────────
@@ -1017,6 +1033,7 @@ class Exporter:
         )
         # a prototype need name no parameter (6.7.6.3p1)
         params: list[object] = []
+        self._plist += 1
         for p in func_decl.args.params if func_decl.args else []:
             if isinstance(p, c_ast.EllipsisParam):
                 self._reject(
@@ -1028,6 +1045,7 @@ class Exporter:
             if isinstance(ty, dict) and ty.pop("const", False) and set(ty) == {"type"}:
                 ty = ty["type"]
             params.append(ty)
+        self._plist -= 1
         if (_no_typedef(ret), params) != proto:
             self._reject(coord, f"RejectUnsupported({name} not its 7.22.3 prototype)")
         if name not in self._libs:

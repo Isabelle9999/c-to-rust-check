@@ -1807,9 +1807,11 @@ undefined behavior); `heap_faults`, one path per fault, whose flagged inputs
 ## 5.16 Function pointers
 
 A function type names its result and its parameters' types (C11 6.2.5p20).
-No object has one, so it stands only as a pointer's pointee, an array's
-element, a member's type, a typedef's type or a cast's type; what a program
-names is the pointer.
+No object has one, so it stands only as a pointer's pointee and as a
+function designator's type; what a program names is the pointer.  C allows
+no array of functions (6.7.6.2p1), no member of function type (6.7.2.1p3)
+and no cast to one (6.5.4p2), and a typedef naming one, which C allows, is
+not supported here; each is rejected (below).
 
 - **The type.**  `CType.fn ret params`, beside `void`
   (`CSemantics/Ast.lean`).  It carries no qualifier (6.7.3p9), so
@@ -1843,7 +1845,10 @@ names is the pointer.
   cast between a function pointer and an object pointer is `BadCast`.  So
   is one between a function pointer and an integer, which 6.3.2.3p5 and p6
   leave to the implementation and gcc and clang accept: it is not
-  supported here, and so is no oracle case either.
+  supported here, and so is no oracle case either.  `_Bool` is the
+  exception: a function pointer converts to it as an object pointer does,
+  compared with null (6.3.1.2, 6.5.16.1p1), by a cast, an initializer or
+  an assignment, exposing nothing.
 - **What needs an object.**  `p + n`, `p - n`, `p - q`, `p[i]`, `p++`,
   `p--`, `p += n`, `p -= n`, `<`, `<=`, `>`, `>=` and `sizeof *p` need a
   complete object pointee, which a function type is not (6.5.6p2, p3,
@@ -1918,8 +1923,9 @@ A function designator's value is a pointer to the function (6.3.2.1p4):
   rules here: a byte-by-byte copy of a stored function pointer keeps its
   fragments and so its provenance, and a read of those bytes at an integer
   type exposes the block, so a pointer later rebuilt from bytes no
-  pointer store wrote takes it by synthesis.  Without that read the
-  rebuilt pointer has no provenance.  No conversion between a function
+  pointer store wrote takes it by synthesis and calls the function, as
+  gcc and clang do.  Without that read the rebuilt pointer has no
+  provenance.  No conversion between a function
   pointer and an integer exists here (`BadCast`), and `==` compares
   addresses alone, so only a call depends on the difference: through the
   pointer with provenance it calls the function, through the one without
@@ -1992,14 +1998,21 @@ f(19) for calls: through a pointer, through `*fp` and `**fp`, through
 table elements, through a struct member by `.` and `->`, through a `?:`,
 through a parameter (a callback), a callback that takes a callback, a
 pointer copied byte by byte, a void function through a pointer, and a call
-whose callee and arguments both have side effects — each against gcc and
-clang at -O0 and -O2 and unchanged in detection mode, the elaborated
-render compiled by gcc; then f(20) to f(22), a call through a pointer cast to an
-incompatible type (`badFnCall`), through a pointer a union's `long` member
-wrote (`badFnCall`) and through a null pointer (`nullDeref`), each on its
-line in both modes, the native build turning off only
+whose callee and arguments both have side effects; f(20), `(void *)0`
+compared with function pointers on either side; f(21), a local hiding a
+function to its block's end only; f(26), an enum in a function's type;
+f(27), the callee read before an argument's call changes it, in each call
+position; f(28), a function pointer converted to `_Bool` by a cast, an
+initializer and an assignment; f(29), a pointer rebuilt from bytes a
+`long` read exposed — each against gcc and clang at -O0 and -O2 and
+unchanged in detection mode, the elaborated render compiled by gcc; then
+f(22) to f(25), a call through a pointer cast to an incompatible type
+(`badFnCall`), through a pointer a union's `long` member wrote
+(`badFnCall`), through a null pointer (`nullDeref`), and a store into a
+function through a union's `unsigned char *` member (`constWrite`), each
+on its line in both modes, the native build turning off only
 `-Wcast-function-type` (gcc) and `-Wcast-function-type-mismatch` (clang)
-for f(20)'s cast; and the elaborated shape of the designators and of one
+for f(22)'s cast; and the elaborated shape of the designators and of one
 indirect call, its argument cast and its result through a temporary.
 `runFnTypes`, a null function pointer declared, cast, compared and run,
 its elaborated render compiled, the two conversions 6.3.2.3p8 gives, the
@@ -2008,7 +2021,8 @@ function type is `const`; `oracleCases`, 33 programs against gcc and
 clang, 19 accepted and 14 rejected — the types, the designators, and the
 conversions to and from `void *` both compilers refuse;
 `tests/test_frontend.py::test_fn_pointer_types`,
-`::test_fn_pointer_rejects` and `::test_fn_calls`; the type fixture
+`::test_fn_pointer_rejects` (a tag first declared in a parameter list
+among them), `::test_fn_tag_declared_first` and `::test_fn_calls`; the type fixture
 `tests/types/fn_pointers.c`, a typedef'd function-pointer type, a
 function-pointer parameter, a pointer to one, a const function pointer, an
 array of them, a struct member, a cast between two spellings of one
@@ -2024,10 +2038,19 @@ well-typed, since no build in the oracle checks an indirect call's types
 fixture's alone.  ADR `0031-function-pointers.md`.
 
 **Not supported**: a conversion between a function pointer and an object
-pointer or an integer (`NotAssignable`, `BadCast`), which gcc and clang
-accept as a cast to an integer and clang to `void *`; a variadic function
-type, which the front end rejects, and an unprototyped one: `()` is read
-as `(void)`, so a call through it with arguments is `ArityMismatch`.
+pointer or an integer other than `_Bool` (`NotAssignable`, `BadCast`),
+which gcc and clang accept as a cast to an integer and clang to `void *`;
+a variadic function type, which the front end rejects; a typedef naming a
+function type, `typedef int F(int);`, which the front end rejects (`typedef
+to non-scalar`); an unprototyped function type: `()` is read as `(void)`,
+so `int (*fp)() = g;` with `g` taking an `int` is `NotAssignable` at the
+initializer, and a call through such a pointer with arguments is
+`ArityMismatch`; a struct or union tag first declared in a parameter list,
+whose scope ends with the list or the function (6.2.1p4), so no type
+outside is compatible with it, which the front end rejects (`first
+declared in a parameter list`); and a function declared and never
+defined, which the front end rejects (`declared, not defined`) as it did
+before function pointers, so a pointer to one cannot be taken.
 
 ---
 
