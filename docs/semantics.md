@@ -1437,7 +1437,12 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
   there.  `designOk` walks the address the access goes through — a member
   of a member, an array member's element, an array's decay, and `+` or `-`
   on it (6.5.2.1p2), but not a cast — so `pb->in.x`, `pb->arr[1]`, `pb->arr[1]
-  = v` and `*(pb->arr + 1)` are refused as `pb->y` is.  Forming a member's
+  = v` and `*(pb->arr + 1)` are refused as `pb->y` is.  For the pointer's
+  type, the aggregate bullet counts only an object no struct or union
+  member holds, the recorded type or an array's element there, so `w->x`
+  through `struct wrap { int x; }` over a `struct pt`'s `x` is refused,
+  since `pt`'s member holds that `int`, while over an `int` object or an
+  `int` element it is allowed (the ADR).  Forming a member's
   address (`.field`) accesses nothing, and 6.5p7 governs accesses, so
   `&pb->y` alone is no violation, and an `int` read through the `int *` it
   gives is p7's first bullet.  In defined mode it returns at once, so
@@ -1469,19 +1474,21 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
   read as the `int`.
 
 Tests: `tests/locations/aliasing.c` (`runAliasing`): one case per access of
-6.5p7, the 19 it allows — the same type, a `const` cast away, the unsigned
+6.5p7, the 21 it allows — the same type, a `const` cast away, the unsigned
 counterpart, each of the three character types, a union read through each
 member and through a pointer into it, a whole-struct copy, a struct lvalue
 over one member's object, a member of a struct inside a struct, an array
 element, an enum object through `int *`, a union lvalue over a struct's
 leading `int`, a member's address through a pointer to another tag and an
-`int` read through it — each the value gcc and clang give at `-O0` and
-`-O2` and the same in both modes, then the 17 it refuses, among them an
+`int` read through it, and a member through `struct wrap` over an `int`
+and over an `int` element — each the value gcc and clang give at `-O0` and
+`-O2` and the same in both modes, then the 19 it refuses, among them an
 indexed store through a punned lvalue (`storeIndex`'s own check), a whole
 struct read and written through another tag and through another layout, a
 member read and written through a pointer to another tag, a member of a
-member, an array member's element read, written and read through `+` (the
-`designOk` check), an aggregate
+member, an array member's element read, written and read through `+`, a
+member read and written through `struct wrap` over a `struct pt`'s `int`
+(the `designOk` check), an aggregate
 with no member of the object's type, and a `char *` object read through
 `const char **`, each trapping `aliasViolation` on its own line in
 detection mode while defined mode reads or writes the bytes;

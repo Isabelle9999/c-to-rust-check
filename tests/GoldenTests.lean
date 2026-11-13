@@ -3095,7 +3095,12 @@ private def runEffTypes : IO Unit := do
       -- only a type whose extent covers the access counts, so an aggregate
       -- is not read through one the object's own type does not reach
       ("a struct over the int array covering it", aliasOk mem inner o 8, false),
-      ("a struct wider than the object", aliasOk mem outer a 0, false)] do
+      ("a struct wider than the object", aliasOk mem outer a 0, false),
+      -- a pointer's struct type for a member access (designOk): the aggregate
+      -- bullet only over an object no member holds
+      ("a member struct's type at its offset, for a member access", aliasOk mem inner o 0 true, true),
+      ("a union holding int over a struct's int member, for a member access", aliasOk mem un o 0 true, false),
+      ("a union holding int over an int element, for a member access", aliasOk mem un a 4 true, true)] do
     if got != want then
       throw (IO.userError s!"eff types: {name}: expected {want}, got {got}")
   -- per byte (6.5p6's second sentence): a store's type covers the bytes it
@@ -3149,10 +3154,11 @@ private def runEffTypes : IO Unit := do
   IO.println "effective types: a declared object's types at each offset, the lvalue types 6.5p7 allows for each, and a store's types per byte"
 
 -- aliasing (tests/locations/aliasing.c): one case per access of C11 6.5p7.
--- Cases 0 to 16, 30 and 31 are the ones it allows: each gives the value gcc
--- and clang give at -O0 and -O2, and detection mode leaves it alone. Cases
--- 17 to 29 and 32 to 35 are the ones it refuses: detection mode traps on the
--- case's line, while defined mode reads or writes the bytes. A refused case's
+-- Cases 0 to 16, 30, 31, 38 and 39 are the ones it allows: each gives the
+-- value gcc and clang give at -O0 and -O2, and detection mode leaves it
+-- alone. Cases 17 to 29 and 32 to 37 are the ones it refuses: detection mode
+-- traps on the case's line, while defined mode reads or writes the bytes. A
+-- refused case's
 -- defined-mode value is this semantics' own and is not compared with a
 -- native build, since -O2 may assume the violation away, so main runs the
 -- allowed cases only
@@ -3161,9 +3167,9 @@ private def runAliasing : IO Unit := do
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
   let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"aliasing: {repr e}"))
   let run (k : Int) (d : Bool) := runProgram vp "f" [.scalar (vi32 k)] 10000 d
-  let allowed : List Nat := List.range 17 ++ [30, 31]
+  let allowed : List Nat := List.range 17 ++ [30, 31, 38, 39]
   let vals : List Int := [1, 2, 3, 4, 5, 6, 12, 5, 7, 37, 41, 122, 13, 156, 15, 2, 16,
-    2, 18, 1, 1, 1, 1, 254, 3, 50, 27, 14, 28, 29, 1, 32, 32, 33, 1, 35]
+    2, 18, 1, 1, 1, 1, 254, 3, 50, 27, 14, 28, 29, 1, 32, 32, 33, 1, 35, 1, 37, 38, 39]
   let mut lean : List Int := []
   for (k, v) in (List.range vals.length).zip vals do
     match run k false with
@@ -3174,7 +3180,7 @@ private def runAliasing : IO Unit := do
   -- an access p7 refuses traps on its own line
   for (k, line) in [(17, 102), (18, 104), (19, 107), (20, 109), (21, 115), (22, 119),
       (23, 121), (24, 123), (25, 125), (26, 128), (27, 130), (28, 132), (29, 135),
-      (32, 143), (33, 146), (34, 147), (35, 148)] do
+      (32, 143), (33, 146), (34, 147), (35, 148), (36, 151), (37, 152)] do
     match run k true with
     | .ok (.trapped .aliasViolation (some l)) =>
       if l.line != line then

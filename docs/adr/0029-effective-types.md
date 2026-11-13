@@ -6,7 +6,9 @@ type and where its address is formed, the range the check needs covers the
 whole access, and the records are per byte range), amended 2026-11-12
 (forming a member's address is not an access, so the member check moves to
 the loads and stores through it, and the char-struct leniency is a recorded
-missed report); settles 0002 D7, deferred there and in 0017
+missed report), amended 2026-11-12 again (a member access counts the
+aggregate bullet only over an object no member holds); settles 0002 D7,
+deferred there and in 0017
 
 ## Context
 
@@ -99,6 +101,18 @@ lvalue.
   nothing, and 6.5p7 governs accesses, so `&pb->y` is no violation (an
   earlier amendment refused it where the address was formed), and a read
   through the `int *` it gives is an `int` read of an `int` object.
+  For the pointer's type, the aggregate bullet counts only an object no
+  struct or union member holds: the recorded type at the offset and, for an
+  array, its elements (`aliasOk`'s `whole`). So `struct wrap { int x; }`
+  over a `struct pt { int x; int y; }`'s `x` is refused for `w->x`, read or
+  written — `pt`'s member holds that `int`, and there is no `struct wrap`
+  object — while `struct wrap` over an `int` object or an `int` array's
+  element stays allowed. gcc and clang optimize on the refused shape (`p->x
+  = 1; w->x = 2; return p->x;` gives 1 under both at `-O2` and 2 at
+  `-O0`), and clang's type sanitizer reports it.
+  The decision record says the pointer's type is checked "by the same rule"
+  as a whole-struct access; this reading is narrower than that rule only
+  for the pointer's type, and every load or store keeps the rule above.
 - Pointer types are compatible only as 6.7.6.1 says, identically qualified
   pointers to compatible types, so `int *` and `void *` are not compatible
   and 6.5p7 gives no counterpart rule inside a pointee as it does for

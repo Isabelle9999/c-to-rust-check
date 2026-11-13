@@ -1,6 +1,6 @@
 /* C11 6.5p6 and p7: an object's effective type, and the lvalue types an
-   access to it may use. Cases 0 to 16, 30 and 31 are what p7 allows; 17 to
-   29 and 32 to 35 are accesses it does not, each cast landing on an address
+   access to it may use. Cases 0 to 16, 30, 31, 38 and 39 are what p7 allows;
+   17 to 29 and 32 to 37 are accesses it does not, each cast on an address
    aligned for its new pointee so the misaligned check does not fire first.
    Where gcc has warned on a cast dereferenced where it is written, the
    punned pointer goes through a local instead */
@@ -146,5 +146,12 @@ int f(int k) {
     if (k == 33) { int a[4]; a[3] = k; struct outer *q = (struct outer *)a; return q->arr[1]; }
     if (k == 34) { int a[4]; a[3] = k; struct outer *q = (struct outer *)a; q->arr[1] = 1; return a[3]; }
     if (k == 35) { int a[4]; a[3] = k; struct outer *q = (struct outer *)a; return *(q->arr + 1); }
+    /* refused: struct wrap over struct pt's int, which pt's member holds, so
+       no struct wrap object is there (6.5.2.3p3), written and read */
+    if (k == 36) { struct pt s; s.x = k; s.y = 0; struct wrap *w = (struct wrap *)&s; w->x = 1; return s.x; }
+    if (k == 37) { struct pt s; s.x = k; s.y = 0; struct wrap *w = (struct wrap *)&s; return w->x; }
+    /* allowed: struct wrap over an int object and over an int element */
+    if (k == 38) { int v = k; struct wrap *w = (struct wrap *)&v; return w->x; }
+    if (k == 39) { int a[3]; a[1] = k; struct wrap *w = (struct wrap *)&a[1]; return w->x; }
     return 0;
 }

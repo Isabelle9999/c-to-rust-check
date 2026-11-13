@@ -266,15 +266,23 @@ termination_by (fuel, sizeOf ty)
 -- an aggregate or union holding one among its members. only a type whose own
 -- extent covers the whole access counts, since p7 is about the object
 -- accessed: a struct read through a wider struct sharing its first member
--- is refused, while an int object read through struct wrap {int i;} is not
-def aliasOk (mem : Mem) (lv : CType) (b : BlockId) (off : Nat) : Bool :=
+-- is refused, while an int object read through struct wrap {int i;} is not.
+-- whole: the aggregate bullet only over a type no member holds, the
+-- recorded type or its elements (subTypesAt at fuel 0), for designOk
+def aliasOk (mem : Mem) (lv : CType) (b : BlockId) (off : Nat) (whole := false) : Bool :=
   let n := typeSize lv
-  if !(mem.effTys.getD b []).any (fun (o, t) => o < off + n && off < o + typeSize t) then true
+  let rs := mem.effTys.getD b []
+  if !rs.any (fun (o, t) => o < off + n && off < o + typeSize t) then true
   else match lv with
     | .scalar ⟨_, .char_⟩ _ | .scalar ⟨_, .plainChar_⟩ _ => true
     | _ =>
-      let ets := (effTypesAt mem b off).filter (fun t => n ≤ typeSize t)
-      ets.any (aliasBase lv) || aliasMember mem.layouts ets mem.layouts.size lv
+      let fit := List.filter (fun t => n ≤ typeSize t)
+      let ets := fit (effTypesAt mem b off)
+      let ms := if !whole then ets else
+        match rs.find? (fun (o, t) => o ≤ off && off < o + typeSize t) with
+        | some (o, t) => fit (subTypesAt mem.layouts 0 (off - o) t)
+        | none        => []
+      ets.any (aliasBase lv) || aliasMember mem.layouts ms mem.layouts.size lv
 
 def memTrap : MemError → Trap
   | .null        => .nullDeref
@@ -326,13 +334,14 @@ def notDead (mem : Mem) : Value → Except Trap Unit
 -- no provenance, one into a dead block, or one whose access does not lie
 -- whole in its block (inRange, as load and store take it) is left to the
 -- access's own trap, which names the lifetime or the range (6.2.4p2)
-def effTypeOk (det : Bool) (mem : Mem) (ty : CType) (p : Ptr) : Except Trap Unit := do
+def effTypeOk (det : Bool) (mem : Mem) (ty : CType) (p : Ptr) (whole := false) :
+    Except Trap Unit := do
   if !det then return ()
   let some b := p.prov | return ()
   let some blk := mem.blocks[b]? | return ()
   if !blk.live then return ()
   if !inRange blk p.addr (typeSize ty) then return ()
-  if !aliasOk mem ty b (p.addr - blk.base) then throw .aliasViolation
+  if !aliasOk mem ty b (p.addr - blk.base) whole then throw .aliasViolation
 
 -- a pointer operand's type, determinate or not
 def ptrTy? : Value → Option CType
@@ -596,10 +605,12 @@ decreasing_by all_goals first
 -- object of p's own type, so 6.5p7 must allow that type for the object p
 -- points to, not only m's type at m's offset. e is the address the access
 -- goes through, walked as addrBase walks one (Elab.lean): a member, an
--- element, an array's decay, and + or - (6.5.2.1p2), not a cast
+-- element, an array's decay, and + or - (6.5.2.1p2), not a cast. the
+-- aggregate bullet counts only an object no member holds (whole), so
+-- struct wrap {int x;} over struct pt's x is refused, over an int not
 def designOk (mem : Mem) (env : Env) : CExpr → Except Trap Unit
   | .field p _ _ _ => do
-      if let .ok (.ptr sty q) := evalExpr mem env p then effTypeOk env.detect mem sty q
+      if let .ok (.ptr sty q) := evalExpr mem env p then effTypeOk env.detect mem sty q true
       designOk mem env p
   | .index b _ | .addrOf (.index b _) => designOk mem env b
   | .deref x =>
