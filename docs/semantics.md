@@ -912,7 +912,9 @@ reports those, and still gives its result (ADR 0021):
   accesses (`a[i] = f(&i)`).
 - **Footprints.** `runObs` runs `step?` with an observer: for each active
   call, the bytes its statements read and write, its own calls'
-  included, recorded under the result variable when it returns. At a
+  included, recorded under the result variable when it returns; a step's
+  bytes, and a check's, are found in the memory the step evaluates in,
+  with its own exposures (`seen`, §5.13). At a
   check, a call entry whose guard holds is compared with the other side:
   a memory access, or another call's footprint; when one of the two
   writes a byte the other touches, the run notes the check's location
@@ -1295,7 +1297,11 @@ exposed set (ISO/IEC TS 6010), as §5.12's byte copies do.
   pass.  An unsequenced check (§5.6) is a statement of its own, and its
   accesses' addresses are expressions like any other, so `exposes` takes
   them too: `x++ + *(int *)(uintptr_t)&x` traps `unsequenced`, as
-  `x++ + *(int *)&x` does, instead of the check losing the access.  An
+  `x++ + *(int *)&x` does, instead of the check losing the access.  The
+  call-order observer (§5.7) reads a step's footprint and a check's
+  accesses in that same memory, so `*(int *)(uintptr_t)&x * 10 + g()`,
+  with `g` writing `x`, is noted as `*&x * 10 + g()` is (`runCallOrder`),
+  and so is a call whose own store reaches `x` through an integer.  An
   object a later statement exposes is not exposed for this one,
   and one whose lifetime ended is skipped (§5.12).  A synthesis before the
   cast that exposes, inside one statement, succeeds here too, where TS 6010
@@ -1348,10 +1354,14 @@ pointer side, an address through an `int` and back to a pointer, which
 traps `oobDeref` as a native run crashes (and `addrTruncated` first in
 detection mode for a direct `(int)p`), a dangling
 pointer's `deadPtrUse`, the elaborated program compiled by gcc, and the
-four casts C rejects, each for its reason; `runExposure`, fifteen programs for
-a statement's own exposures, a round trip in each statement that
-evaluates (a return, an initializer, a store to an element, a store
-through a pointer, an `if`'s condition and a call's argument), two round trips nested in one
+four casts C rejects, each for its reason; `runExposure`, twenty-one programs for
+a statement's own exposures, a round trip in each statement kind that
+evaluates (a return, an object's initializer, a scalar's initializer, a
+scalar assignment, a store to an element, a store through a pointer, an
+`if`'s condition, a `while`'s condition, a loop's retest, and a call's
+argument where the call initializes a scalar, is assigned to one or is
+the statement), each round trip the first exposure of its object, so
+each fails if its rule evaluated without `seen`; two round trips nested in one
 statement, the same nested shape through a punned lvalue — the one program
 here whose read 6.5p7 refuses, so it traps in detection mode and keeps its
 value without it (§5.14) — an object exposed only after it ends, a
