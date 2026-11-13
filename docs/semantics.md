@@ -451,6 +451,7 @@ this semantics does.
 | `free` or `realloc` of a pointer that is not the base of a live block an allocation returned: a declared object's address, a string literal, an interior pointer, one with no provenance | Undefined behavior | `.trapped .invalidFree`, in both modes (§5.15) |
 | `free` or `realloc` of a block already freed | Undefined behavior | `.trapped .doubleFree`, in both modes (§5.15) |
 | Call through a pointer to a function type not compatible with the function's (6.3.2.3p8) | Undefined behavior | `.trapped .badFnCall`, in both modes (§5.16) |
+| Call through a pointer whose function type differs from the function's only in which enum (of one integer type) stands where (6.5.2.2p9) | Undefined behavior | Not trapped: enums are resolved to their integer types before the run, so the call runs (§5.16) |
 | Call through a pointer that is not a function's address: no provenance, an object's block, past a function's own | Undefined behavior, with no J.2 entry of its own | `.trapped .badFnCall`, J.2 26 as for the incompatible type, in both modes (§5.16) |
 | Call through a null function pointer (6.5.3.2p4) | Undefined behavior | `.trapped .nullDeref`, J.2 43, in both modes (§5.16) |
 | Store through an object pointer at a function's address (one a union or a byte copy rebuilt from a function pointer) | Undefined behavior, with no J.2 entry of its own | `.trapped .constWrite`, J.2 64 as for a `const` object, in both modes, where gcc and clang fault: a function's block is read-only (§5.16) |
@@ -1983,7 +1984,10 @@ A call through a pointer calls the function it points to (6.5.2.2p1):
   (unreachable from a validated program); a pointee type `compatible`
   refuses beside the function's `fnType` is `badFnCall`, J.2 26 (6.3.2.3p8:
   a pointer used to call a function whose type is not compatible with the
-  pointed-to type).  Both traps are the same in both modes.  So a pointer
+  pointed-to type).  Both traps are the same in both modes.  Enums are
+  resolved to their integer types before the run, so a call through a
+  type that differs from the function's only in which enum (of one integer
+  type) stands where is not trapped (a deviation row).  So a pointer
   cast to another function type and back calls the function, a byte copy
   keeps the provenance and calls it too, and a pointer whose bytes an
   integer wrote has none unless the block was exposed (§5.13).
@@ -2009,8 +2013,11 @@ unchanged in detection mode, the elaborated render compiled by gcc; then
 f(22) to f(25), a call through a pointer cast to an incompatible type
 (`badFnCall`), through a pointer a union's `long` member wrote
 (`badFnCall`), through a null pointer (`nullDeref`), and a store into a
-function through a union's `unsigned char *` member (`constWrite`), each
-on its line in both modes, the native build turning off only
+function through a union's `unsigned char *` member (`constWrite`), and
+f(31), a call through a pointer one byte past a function's own address
+(`badFnCall`), each on its line in both modes; f(30), a call through
+another enum's function type, which C leaves undefined and this
+semantics runs, giving 1 in both modes (a deviation row); the native build turning off only
 `-Wcast-function-type` (gcc) and `-Wcast-function-type-mismatch` (clang)
 for f(22)'s cast; and the elaborated shape of the designators and of one
 indirect call, its argument cast and its result through a temporary.

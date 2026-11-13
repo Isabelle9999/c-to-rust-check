@@ -3871,7 +3871,7 @@ private def runHeap : IO Unit := do
 -- same in detection mode; f, &f and *f elaborate to the one address of the
 -- function's object; a call through a pointer to no function, or to one of
 -- an incompatible type, traps on its line in both modes, as does a store
--- into a function
+-- into a function; one through another enum's type does not
 private def runFnPtrs : IO Unit := do
   let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/fnptrs.c"] }
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
@@ -3892,13 +3892,18 @@ private def runFnPtrs : IO Unit := do
       throw (IO.userError s!"fnptrs: f({k}): detection mode gives {repr (run k true)}")
   -- a call C leaves undefined traps on its own line, in both modes
   for (k, t, line) in [((22 : Int), Trap.badFnCall, 135), (23, .badFnCall, 141), (24, .nullDeref, 146),
-      (25, .constWrite, 152)] do
+      (25, .constWrite, 152), (31, .badFnCall, 203)] do
     for d in [false, true] do
       match run k d with
       | .ok (.trapped t' (some l)) =>
         if t' != t || l.line != line then
           throw (IO.userError s!"fnptrs: f({k}) detect={d}: expected {repr t} on line {line}, got {repr t'} on {l.line}")
       | r => throw (IO.userError s!"fnptrs: f({k}) detect={d}: expected {repr t}, got {repr r}")
+  -- f(30): undefined, not trapped (enums resolved before the run), pinned
+  for d in [false, true] do
+    match run 30 d with
+    | .ok (.done (some (.int _ 1))) => pure ()
+    | r => throw (IO.userError s!"fnptrs: f(30) detect={d}: expected 1, got {repr r}")
   -- against gcc and clang, as runAliasing compares. the incompatible cast
   -- f(22) makes is a warning by design, off by the flag that names it
   let src ← IO.FS.readFile "tests/locations/fnptrs.c"

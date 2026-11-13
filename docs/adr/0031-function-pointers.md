@@ -91,7 +91,10 @@ semantics is the only place that label can come from.
   one whose pointee type is not compatible with the function's `fnType`,
   J.2 entry 26 (6.3.2.3p8). Both traps are the same in both modes: C
   leaves the call undefined and no build gives it a value worth
-  reproducing.
+  reproducing. Enums are resolved to their integer types before the run,
+  so a call through a type that differs from the function's only in which
+  enum (of one integer type) stands where is not trapped (6.5.2.2p9; a
+  deviation row, fixture f(30)).
 
 ## Grounds
 
@@ -108,7 +111,8 @@ No build in the oracle checks an indirect call's types: clang's function
 sanitizer is in none of the five, and gcc has none. So the four traps are
 fixture tests (`tests/locations/fnptrs.c`, f(22) to f(25): `badFnCall`
 through an incompatible type and through an address a `long` wrote,
-`nullDeref` and `constWrite`, on their lines in both modes), with the
+`nullDeref` and `constWrite`, and f(31), `badFnCall` through an address
+one past a function's own, on their lines in both modes), with the
 native builds turning off only
 `-Wcast-function-type` (gcc) and `-Wcast-function-type-mismatch` (clang)
 for the incompatible cast; and the corpus holds well-typed dispatch only:
@@ -123,10 +127,11 @@ and `-O2`.
 
 Semantics version 15. The JSON AST schema is 16: 15 for the function type,
 16 for `callptr`. The undefined-behavior table gains `badFnCall`, and the
-deviation table four rows: a call through an incompatible type, a call
+deviation table five rows: a call through an incompatible type, a call
 through an address that is no function's, a call through a null function
 pointer, and a store through an object pointer at a function's address,
-all traps in both modes. Every corpus program from before
+all traps in both modes, and a call through another enum's function type,
+not trapped. Every corpus program from before
 runs in the same steps.
 
 An order note (0021) for an indirect call names the callee's own spelling

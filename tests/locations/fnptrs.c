@@ -47,7 +47,7 @@ int (*pick(int k))(int) {
 }
 
 enum dir { up, down };
-
+enum side { left, right };
 enum dir flip(enum dir d) {
     return d == up ? down : up;
 }
@@ -186,6 +186,20 @@ int f(int k) {
         u.fn = g;
         long n = u.n;
         v.n = n;
+        return v.fn(k);
+    }
+    /* undefined: 6.5.2.2p9, another enum in the type; not trapped, as
+       enums are resolved before the run */
+    if (k == 30) {
+        enum dir (*fs)(enum side) = (enum dir (*)(enum side))flip;
+        return (int)fs(left);
+    }
+    /* undefined: an address past a function's own */
+    if (k == 31) {
+        union pun u, v;
+        u.fn = g;
+        long n = u.n;
+        v.n = n + 1;
         return v.fn(k);
     }
     return 0;

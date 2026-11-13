@@ -181,7 +181,7 @@ def heapBlock (m : Mem) (p : Ptr) : Except Trap BlockId := do
 -- callee's value, determinate (D5); a null one is nullDeref, as fp(x) is
 -- (*fp)(x); one at no function's own address, or at a function whose type
 -- the pointee is not compatible with, is badFnCall (6.3.2.3p8). enums are
--- resolved before a run
+-- resolved before a run, so one enum for another is not trapped
 def fnOf (c : Config) (fe : CExpr) : Except Trap String := do
   let .ptr pt p ← evalDet (seen c.mem c.env [fe]) c.env fe | throw (.notCore "callptr")
   if p.addr == 0 then throw .nullDeref
