@@ -8,6 +8,7 @@ keeps each program's input spec and is read by bench/gen_baselines.py.
 from __future__ import annotations
 
 import os
+import re
 import sys
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -15,6 +16,7 @@ _CORPUS = os.path.join(_ROOT, "bench", "corpus")
 _GOLDENS = os.path.join(_ROOT, "tests", "golden")
 _BASELINE = os.path.join(_ROOT, "bench", "baseline")
 _PERF_BASELINE = os.path.join(_ROOT, "bench", "perf-baseline.txt")
+_NOTICES = os.path.join(_ROOT, "THIRD_PARTY_NOTICES")
 
 sys.path.insert(0, os.path.join(_ROOT, "bench"))
 
@@ -68,3 +70,35 @@ def test_perf_baseline_matches_corpus() -> None:
         f"bench/perf-baseline.txt and bench/corpus disagree: "
         f"only in perf-baseline.txt={only_in_perf}, only in corpus={only_in_corpus}"
     )
+
+
+def _adapted(name: str) -> bool:
+    with open(os.path.join(_CORPUS, name, "prog.c")) as f:
+        f.readline()
+        return f.readline().startswith("/* adapted")
+
+
+def test_adapted_programs_have_notices() -> None:
+    with open(_NOTICES) as f:
+        text = f.read()
+    path_re = re.compile(r"bench/corpus/(\w+)/prog\.c(:.*)?")
+    noted = {m.group(1) for ln in text.splitlines() if (m := path_re.fullmatch(ln))}
+    corpus_names = _corpus_names()
+    adapted = {name for name in corpus_names if _adapted(name)}
+    missing = sorted(adapted - noted)
+    not_adapted = sorted(noted - adapted)
+    assert not missing and not not_adapted, (
+        f"THIRD_PARTY_NOTICES and the adapted headers disagree: "
+        f"no entry={missing}, entry for no adapted program={not_adapted}"
+    )
+    bad: list[str] = []
+    for block in re.split(r"^=+$", text, flags=re.M):
+        lines = block.strip().splitlines()
+        paths = [ln for ln in lines if path_re.fullmatch(ln)]
+        if not paths or lines[0].startswith("Public-domain sources"):
+            continue
+        if not any(re.fullmatch(r"Commit: [0-9a-f]{40}", ln) for ln in lines):
+            bad.append(f"{paths[0]}: no Commit line of 40 hex digits")
+        if not any(ln.startswith("License: ") for ln in lines):
+            bad.append(f"{paths[0]}: no License line")
+    assert not bad, f"THIRD_PARTY_NOTICES entries incomplete: {bad}"

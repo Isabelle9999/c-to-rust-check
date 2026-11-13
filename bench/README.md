@@ -84,6 +84,14 @@ Programs whose header says `adapted` contain code derived from third-party
 sources; their notices are in `THIRD_PARTY_NOTICES`. All other programs were
 written for this repository.
 
+Only permissively licensed code is adapted. An adapted program is one file
+with no headers: it declares its own typedefs and allocation functions,
+expands macros by hand, replaces a library call the fragment lacks by a loop,
+and adds an entry function that builds its data from two integers and calls
+the upstream functions, which keep their names. Its header lists every change
+from upstream, and its `THIRD_PARTY_NOTICES` entry gives the upstream file,
+commit and license text.
+
 ## known frontend issue found while authoring this corpus
 
 `frontend/c_to_json.py`'s integer-literal parser used to strip a trailing

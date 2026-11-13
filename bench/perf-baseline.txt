@@ -38,6 +38,7 @@ heap_faults                82      204.3
 heap_hist                 151      200.0
 heap_list                 239      204.4
 hex_digit_value            18      200.9
+ht_hash                   556      204.2
 init_order                 70      202.3
 init_tables               117      205.0
 is_alpha_c                  5      196.4
@@ -47,6 +48,7 @@ matrix_trace              302      199.3
 max2                        8      201.5
 min3                       21      197.0
 mixed_width_promote         9      194.6
+murmur                    201      206.1
 next_pow2_32               19      195.4
 operator_types             51      197.6
 packed_records            620      206.0
@@ -59,6 +61,7 @@ reverse_bits8              95      199.4
 rotate_ptrs               282      198.2
 sieve                       6      196.8
 sizeof_counts             270      198.8
+sparse_bits             10156      219.1
 stale_read                 67      196.9
 static_memo               627      198.3
 static_state               74      199.1
@@ -76,4 +79,4 @@ u16_mul_wrap               13      196.3
 u8_wrap_add                13      197.1
 ub_arith                   11      196.4
 weekday                    18      199.0
-TOTAL                       -    14328.0
+TOTAL                       -    14957.4
