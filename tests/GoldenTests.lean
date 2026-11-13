@@ -3151,6 +3151,19 @@ private def runEffTypes : IO Unit := do
     match ← runSrc csrc [.scalar (vi32 6)] d with
     | .done (some (.int _ 6)) => pure ()
     | r => throw (IO.userError s!"eff types: a struct holding unsigned char over a plain char (detect {d}): expected 6, got {repr r}")
+  -- a 20-deep -> chain in detection mode: designOk walks it once per level
+  -- (exponential before, about 150 s at this depth)
+  let arrows := String.join (List.replicate 20 "->next")
+  let lsrc := "struct node { int v; struct node *next; }; int f(int k) { struct node n[21]; " ++
+    "for (int i = 0; i < 20; i++) { n[i].v = i; n[i].next = &n[i + 1]; } n[20].v = k; n[20].next = 0; " ++
+    s!"struct node *p = &n[0]; return p{arrows}->v; }"
+  let t0 ← IO.monoMsNow
+  match ← runSrc lsrc [.scalar (vi32 9)] true with
+  | .done (some (.int _ 9)) => pure ()
+  | r => throw (IO.userError s!"eff types: a 20-deep member chain in detection mode: expected 9, got {repr r}")
+  let ms := (← IO.monoMsNow) - t0
+  if ms > 5000 then
+    throw (IO.userError s!"eff types: a 20-deep member chain in detection mode took {ms} ms, over 5000")
   IO.println "effective types: a declared object's types at each offset, the lvalue types 6.5p7 allows for each, and a store's types per byte"
 
 -- aliasing (tests/locations/aliasing.c): one case per access of C11 6.5p7.

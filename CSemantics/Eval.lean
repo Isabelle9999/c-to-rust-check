@@ -607,19 +607,23 @@ decreasing_by all_goals first
 -- goes through, walked as addrBase walks one (Elab.lean): a member, an
 -- element, an array's decay, and + or - (6.5.2.1p2), not a cast. the
 -- aggregate bullet counts only an object no member holds (whole), so
--- struct wrap {int x;} over struct pt's x is refused, over an int not
+-- struct wrap {int x;} over struct pt's x is refused, over an int not.
+-- each caller has evaluated e in detection mode first, so the walk
+-- evaluates with detection off: the same values, and linear, not
+-- exponential, in a -> chain's depth
 def designOk (mem : Mem) (env : Env) : CExpr → Except Trap Unit
   | .field p _ _ _ => do
-      if let .ok (.ptr sty q) := evalExpr mem env p then effTypeOk env.detect mem sty q true
+      if let .ok (.ptr sty q) := evalExpr mem { env with detect := false } p then
+        effTypeOk env.detect mem sty q true
       designOk mem env p
   | .index b _ | .addrOf (.index b _) => designOk mem env b
   | .deref x =>
-      match evalExpr mem env x with
+      match evalExpr mem { env with detect := false } x with
       | .ok (.ptr (.array _ _) _) => designOk mem env x
       | _                         => pure ()
   | .binop op a b =>
       if op != "+" && op != "-" then pure () else
-      match evalExpr mem env a, evalExpr mem env b with
+      match evalExpr mem { env with detect := false } a, evalExpr mem { env with detect := false } b with
       | .ok (.ptr _ _), .ok (.ptr _ _) => pure ()
       | .ok (.ptr _ _), _              => designOk mem env a
       | _, .ok (.ptr _ _)              => designOk mem env b
