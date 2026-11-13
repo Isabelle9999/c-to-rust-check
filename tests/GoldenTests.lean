@@ -333,7 +333,7 @@ private def buildPairTest
       if op == "<<" && a < 0 then continue
       let env : Env := { scalars := Std.HashMap.ofList [("a", .some (mkVal tyA a)), ("b", .some (mkVal tyB b))] }
       match evalExpr Mem.empty env (.binop op (.var "a") (.var "b")) with
-      | .error _ | .ok (.ptr _ _) | .ok (.indet _) | .ok (.agg _ _) => trapCnt := trapCnt + 1
+      | .error _ | .ok (.ptr _ _) | .ok (.indet _ _) | .ok (.agg _ _) => trapCnt := trapCnt + 1
       | .ok (.int ty n) =>
           let fmt  := fmtFor ty
           let rty  := if op == "<<" || op == ">>" then sct else ct
@@ -678,7 +678,7 @@ private def runArithDiffTest : IO Unit := do
       | .ok v =>
           let vs := match v with
             | .int _ n => toString n
-            | .ptr _ _ | .indet _ | .agg _ _ => "ptr"
+            | .ptr _ _ | .indet _ _ | .agg _ _ => "ptr"
           expList := expList ++ [vs]
           let al := i32ToLit a
           let bl := i32ToLit b
@@ -738,7 +738,7 @@ private def runDiffI32I64 : IO Unit := do
               if ty == (⟨true, .long_⟩ : IntType) then ("%lld", toString n)
               else if ty == (⟨false, .int_⟩ : IntType) then ("%u", toString n)
               else ("%d", toString n)
-            | .ptr _ _ | .indet _ | .agg _ _ => ("%d", "ptr")
+            | .ptr _ _ | .indet _ _ | .agg _ _ => ("%d", "ptr")
           expList := expList ++ [vs]
           -- shifts (C11 6.5.7p3): a is int32 already (rank ≥ int), so
           -- promotion is a no-op and the result stays int32, regardless of
@@ -797,7 +797,7 @@ private def runDiffI32U32 : IO Unit := do
               if ty == (⟨false, .int_⟩ : IntType) then ("%u", toString n)
               else if ty == (⟨true, .long_⟩ : IntType) then ("%lld", toString n)
               else ("%d", toString n)
-            | .ptr _ _ | .indet _ | .agg _ _ => ("%d", "ptr")
+            | .ptr _ _ | .indet _ _ | .agg _ _ => ("%d", "ptr")
           expList := expList ++ [vs]
           -- shifts (C11 6.5.7p3): a is int32 already (rank ≥ int); the
           -- result stays signed int32, unlike every op above, which converts
@@ -851,7 +851,7 @@ private def runDiffI8 : IO Unit := do
       | .ok v =>
           let vs := match v with
             | .int _ n => toString n
-            | .ptr _ _ | .indet _ | .agg _ _ => "ptr"
+            | .ptr _ _ | .indet _ _ | .agg _ _ => "ptr"
           expList8 := expList8 ++ [vs]
           let expr := match op with
             | "+"  => "(a + b)"
@@ -893,7 +893,7 @@ private def runDiffI8 : IO Unit := do
       | .ok v =>
           let vs := match v with
             | .int _ n => toString n
-            | .ptr _ _ | .indet _ | .agg _ _ => "ptr"
+            | .ptr _ _ | .indet _ _ | .agg _ _ => "ptr"
           expListB := expListB ++ [vs]
           let expr := match op with
             | "+"  => "(int32_t)((uint32_t)(int32_t)(int8_t)a + (uint32_t)b)"
@@ -937,7 +937,7 @@ private def runDiffIntChar : IO Unit := do
       match evalExpr Mem.empty env (.binop op (.var "a") (.var "b")) with
       | .error _ => trapCnt := trapCnt + 1
       | .ok v =>
-          let vs := match v with | .int _ n => toString n | .ptr _ _ | .indet _ | .agg _ _ => "ptr"
+          let vs := match v with | .int _ n => toString n | .ptr _ _ | .indet _ _ | .agg _ _ => "ptr"
           expList := expList ++ [vs]
           let expr := match op with
             | "+"  => "(int32_t)((uint32_t)a + (uint32_t)(int32_t)(int8_t)b)"
@@ -983,7 +983,7 @@ private def runDiffUintUint : IO Unit := do
             | .int ty n =>
               if ty == (⟨false, .int_⟩ : IntType) then ("%u", toString n)
               else ("%d", toString n)
-            | .ptr _ _ | .indet _ | .agg _ _ => ("%d", "ptr")
+            | .ptr _ _ | .indet _ _ | .agg _ _ => ("%d", "ptr")
           expList := expList ++ [vs]
           let expr := match op with
             | "+"  => "(a + b)"
@@ -1033,7 +1033,7 @@ private def runDiffUintInt : IO Unit := do
             | .int ty n =>
               if ty == (⟨false, .int_⟩ : IntType) then ("%u", toString n)
               else ("%d", toString n)
-            | .ptr _ _ | .indet _ | .agg _ _ => ("%d", "ptr")
+            | .ptr _ _ | .indet _ _ | .agg _ _ => ("%d", "ptr")
           expList := expList ++ [vs]
           let expr := match op with
             | "+"  => "(a + (uint32_t)b)"
@@ -2075,7 +2075,7 @@ private def trapInput : Trap → Option Int
   | .unboundVar _ | .notCore _ | .unknownFunction _ | .unrepresentableLiteral _ _ _ => none
   -- reached by runHeapOps instead: trap_classes.c cannot declare the
   -- allocation functions without moving the lines tests/crun_test.sh pins
-  | .doubleFree | .invalidFree => none
+  | .doubleFree | .invalidFree | .mallocIndet | .reallocIndet => none
 
 private def runTrapClasses : IO Unit := do
   let src ← IO.FS.readFile "tests/locations/trap_classes.c"
@@ -2119,7 +2119,8 @@ private def runUbTable : IO Unit := do
     .indexOOB "a" 5 3, .uninitRead "u", .nullDeref, .deadDeref, .oobDeref, .constWrite,
     .indetUse, .ptrArithOOB, .deadPtrUse, .crossObjectPtrOp, .noReturnValue "fall",
     .signedOverflow, .badLeftShift, .unsequenced, .literalWrite, .misaligned, .invalidBool,
-    .addrTruncated, .aliasViolation, .doubleFree, .invalidFree, .unboundVar "x", .notCore "c",
+    .addrTruncated, .aliasViolation, .doubleFree, .invalidFree, .mallocIndet, .reallocIndet,
+    .unboundVar "x", .notCore "c",
     .unknownFunction "g", .unrepresentableLiteral 0 .dec ""]
   let name (t : Trap) := ((toString (repr t)).splitOn " ").head!.replace "Trap." ""
   let doc ← IO.FS.readFile "docs/semantics.md"
@@ -3362,6 +3363,16 @@ private def runHeapDecls : IO Unit := do
         "ArityMismatch \"malloc\" 1 2"),
       ("void free(void *); int f(void){ free(1); return 0; }", "NotAssignable"),
       ("int f(void){ int *p = malloc(4); return p != 0; }", "UnknownFunction \"malloc\""),
+      -- declared only after the call (6.5.1p2), and after a first call
+      -- while a later call follows it
+      ("int f(void){ int *p = malloc(4); return p != 0; } void *malloc(unsigned long);",
+        "UnknownFunction \"malloc\" \"f\""),
+      ("void *g(void){ return malloc(4); } void *malloc(unsigned long); void free(void *);" ++
+        " int f(void){ void *p = malloc(4); free(p); free(g()); return 0; }",
+        "UnknownFunction \"malloc\" \"g\""),
+      -- a parameter's own qualifier is not its type's (6.7.6.3p15)
+      ("void *malloc(const unsigned long); void free(void *const p);" ++
+        " int f(void){ int *p = malloc(4); free(p); return 0; }", "accepted"),
       -- gcc and clang accept a definition of one of the four, so it is no
       -- oracle case; the front end rejects it (7.1.3)
       ("void *malloc(unsigned long n){ return (void *)n; } int f(void){ return 0; }",
@@ -3537,9 +3548,28 @@ private def runHeapOps : IO Unit := do
       ("a write one past the block",
         "int f(int k) { int *p = malloc(sizeof(int)); p[1] = k; free(p); return k; }", .oobDeref),
       -- an untyped byte is never an aliasing trap, whatever is typed
-      -- beside it: a never-written one is indeterminate, as MSan reports
+      -- beside it: a never-written one is indeterminate, as MSan reports,
+      -- J.2's entry for malloc's value (7.22.3.4)
       ("a never-written int beside a stored one",
-        "int f(int k) { int *p = malloc(8); p[0] = k; int r = p[1]; free(p); return r; }", .indetUse)] do
+        "int f(int k) { int *p = malloc(8); p[0] = k; int r = p[1]; free(p); return r; }", .mallocIndet),
+      -- the bytes realloc adds are its own entry (7.22.3.5), also kept by
+      -- a later realloc; the bytes it copies are the old block's
+      ("a never-written int realloc added",
+        "int f(int k) { int *p = malloc(4); p[0] = k; p = realloc(p, 8); int r = p[1]; free(p);" ++
+        " return r; }", .reallocIndet),
+      ("bytes realloc added, copied by a second realloc",
+        "int f(int k) { int *p = malloc(4); p = realloc(p, 8); p[0] = k; p = realloc(p, 16);" ++
+        " int r = p[1]; free(p); return r; }", .reallocIndet),
+      ("malloc's never-written bytes copied by realloc",
+        "int f(int k) { int *p = malloc(8); p[1] = k; p = realloc(p, 16); p[2] = k; int r = p[0];" ++
+        " free(p); return r; }", .mallocIndet),
+      ("a struct's never-written member in a realloc'd block",
+        "struct pt { int x; int y; }; int f(int k) { struct pt *p = malloc(4); p = realloc(p, 8);" ++
+        " p->x = k; if (p->y) k = 0; free(p); return k; }", .reallocIndet),
+      -- an automatic object's is J.2 entry 11 still, also with a block live
+      ("a local's never-written element beside a block",
+        "int f(int k) { int *p = malloc(4); *p = k; int a[2]; a[0] = *p; free(p); return a[1]; }",
+        .indetUse)] do
     for d in [false, true] do
       match ← runSrc (heapDecls ++ src) [.scalar (vi32 5)] d with
       | .trapped t' _ =>
@@ -4383,7 +4413,7 @@ private def runLitDiffTest : IO Unit := do
               .cast (.scalar ⟨true, .longLong_⟩ false)
                     (.binop ">>" (.intlit v r suf) (.intlit 33 .dec ""))
             match evalExpr Mem.empty emp shiftExpr with
-            | .error _ | .ok (.ptr _ _) | .ok (.indet _) | .ok (.agg _ _) => skipCnt := skipCnt + 1
+            | .error _ | .ok (.ptr _ _) | .ok (.indet _ _) | .ok (.agg _ _) => skipCnt := skipCnt + 1
             | .ok (.int _ n) =>
               let cLineII :=
                 "  { long long _sr = (long long)((" ++ cLit ++ ") >> 33); printf(\"%lld\\n\", _sr); }"
@@ -4393,7 +4423,7 @@ private def runLitDiffTest : IO Unit := do
           let castExpr : CExpr :=
             .cast (.scalar ⟨true, .longLong_⟩ false) (.intlit v r suf)
           match evalExpr Mem.empty emp castExpr with
-          | .error _ | .ok (.ptr _ _) | .ok (.indet _) | .ok (.agg _ _) => skipCnt := skipCnt + 1
+          | .error _ | .ok (.ptr _ _) | .ok (.indet _ _) | .ok (.agg _ _) => skipCnt := skipCnt + 1
           | .ok (.int _ n) =>
             let cLineIII := "  printf(\"%lld\\n\", (long long)(" ++ cLit ++ "));"
             cLines := cLines ++ [cLineIII]
@@ -5006,7 +5036,14 @@ private def oracleCases : List (Bool × String) := [
   (false, "void *malloc(int); int f(void){ return 0; }"),
   (false, "int malloc(unsigned long); int f(void){ return 0; }"),
   (false, "int f(void){ int *p = malloc(4); return p != 0; }"),
-  (false, "void free(void *); int f(void){ int x = 1; free(&x, 1); return x; }")]
+  (false, "void free(void *); int f(void){ int x = 1; free(&x, 1); return x; }"),
+  -- a parameter's own qualifier is not part of the prototype (6.7.6.3p15)
+  (true,  "typedef unsigned long size_t; void *malloc(const size_t n); void free(void *const p);\n" ++
+          "int f(void){ int *p = malloc(4); free(p); return 0; }"),
+  -- a call before the declaration calls an undeclared function (6.5.1p2)
+  (false, "int f(void){ int *p = malloc(4); return p != 0; }\nvoid *malloc(unsigned long);"),
+  (false, "void *g(void){ return malloc(4); }\nvoid *malloc(unsigned long); void free(void *);\n" ++
+          "int f(void){ void *p = malloc(4); free(p); free(g()); return 0; }")]
 
 -- our own verdict: frontend-reject or any pipeline error means reject
 private def pipelineAccepts (src : String) (path : String) : IO Bool := do

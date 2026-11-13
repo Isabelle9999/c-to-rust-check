@@ -406,7 +406,9 @@ those is not portable.  One goes the other way in both modes, trapping on
 a program C defines: a character read of a never-written byte.  Detection
 mode adds one more, an integer cast to a pointer type its address is not
 aligned for, where C leaves the conversion to the implementation and makes
-only the access undefined.  Three rows are gaps rather than deviations,
+only the access undefined.  One row is a limit of this allocator, not of
+C: a request past 16 MiB of live allocated storage is a null pointer, which
+C allows and no native build gives.  Three rows are gaps rather than deviations,
 all on allocated storage: a copy into it through a character type leaves
 the bytes it writes with no effective type, whatever they had, where C
 gives them the source's, so detection mode reports nothing about a later
@@ -425,7 +427,7 @@ this semantics does.
 | Shift count ≥ the promoted left operand's width, or negative | Undefined behavior | `.trapped .shiftOverflow` |
 | Signed `<<` with a negative left operand, or a result that doesn't fit the promoted left operand's type (C11 §6.5.7p4) | Undefined behavior | Same as signed integer overflow above: `a * 2^count` wraps modulo `2^width` for the promoted left operand's own `IntType`; no trap. In detection mode (§5.4), `.trapped .badLeftShift` |
 | Read of uninitialized variable | Undefined behavior | `.trapped (.uninitRead name)` |
-| Use of an indeterminate value: a memory object's never-written bytes, or a value computed from them (§5.2) | Undefined behavior where it is used | `.trapped .indetUse` where it decides a condition, computes an address, divides, or crosses a call; a copy or an operation on it gives another indeterminate value |
+| Use of an indeterminate value: a memory object's never-written bytes, or a value computed from them (§5.2) | Undefined behavior where it is used | `.trapped .indetUse` where it decides a condition, computes an address, divides, or crosses a call, `.mallocIndet` or `.reallocIndet` for bytes `malloc` gave or `realloc` added (§5.15); a copy or an operation on it gives another indeterminate value |
 | Subscript of an array outside its length, also inside the enclosing array (`a[1][7]` in `int a[4][5]`) | Undefined behavior | `.trapped (.indexOOB name idx len)`, against the subscripted array type's own length |
 | Pointer arithmetic leaving its array (start to one past the end), or from a null pointer | Undefined behavior | `.trapped .ptrArithOOB` at the arithmetic, whether or not the result is dereferenced |
 | Arithmetic, comparison, subtraction or truth test of a pointer to an object whose lifetime ended | Undefined behavior | `.trapped .deadPtrUse` |
@@ -449,6 +451,7 @@ this semantics does.
 | Read of a never-written struct or union whose address is never taken, copied whole (6.3.2.1p2) | Undefined behavior | Copied, bytes and all; no trap: every struct and union is a memory object, and a struct value is never a trap representation (6.2.6.1p6); a member read from the copy is still an indeterminate value (§5.3) |
 | Expression evaluation order | Unspecified | Fixed left-to-right (elaborator makes all side-effecting subexpressions explicit before evaluation) |
 | `malloc(0)`, a `calloc` with a zero factor, and `realloc(p, 0)` | Implementation-defined (7.22.3) | A request of size zero is a unique non-null block of no bytes, out of bounds to dereference and fine to free; `realloc(p, 0)` frees `p` and gives null — as glibc and the address sanitizer settle them (§5.15) |
+| A `malloc`, `calloc` or `realloc` request over 16 MiB, or one that takes the live allocated blocks' total over 16 MiB | Defined: any allocation may give a null pointer (7.22.3), and gcc, clang and the address sanitizer give a block | A null pointer (`heapNew`, `maxObj`, `Mem.heapLive`), so the result differs from every native build: a program that checks it takes its own null path, one that does not traps where it uses the null pointer (§5.15) |
 | Right-shift of negative signed integer | Implementation-defined | Arithmetic (sign-extending) shift on every signed type, since `x86_64.arithRShift = true` |
 | Enum's integer type | Implementation-defined | `unsigned int` when no enumerator is negative, else `int` |
 | Call to undeclared function | Undefined behavior | `.trapped (.unknownFunction name)` |
@@ -676,7 +679,9 @@ pointer always finds its dead block.
   load of never-written bytes gives an indeterminate value
   (`Value.indet ty`), not a trap.  Assignment, initialization and stores
   copy it, and casts, arithmetic, comparisons and shifts on it give
-  another, of the result's type.  It traps `indetUse` where it is used:
+  another, of the result's type, read from the same storage.  It traps
+  `indetUse` where it is used (`mallocIndet` or `reallocIndet` for bytes
+  of allocated storage, §5.15):
   as the condition of `if`, `while`, `do`, `for`, `?:` or `switch`, or the
   left operand of `&&` or `||`; to compute the address of a load or store
   (`*p`, an array index); as a divisor; and as a call argument or a
@@ -806,10 +811,14 @@ J.2 is an unnumbered list; entry n is its n-th bullet, counted in order in
 the C11 text (203 in all). The clauses are the ones J.2 cites for the
 entry. The test column is the input of `f` in
 `tests/locations/trap_classes.c` that reaches the trap (`runTrapClasses`);
-`runUbTable` checks this table against `Trap.j2` and `j2Clause`. The two
-free traps name a suite instead: that file cannot declare the allocation
-functions without moving the lines `tests/crun_test.sh` pins, so
-`runHeapOps` is what reaches them (§5.15).
+`runUbTable` checks this table against `Trap.j2` and `j2Clause`. The four
+traps of allocated storage name a suite instead: that file cannot declare
+the allocation functions without moving the lines `tests/crun_test.sh`
+pins, so `runHeapOps` is what reaches them (§5.15). `indetUse`,
+`mallocIndet` and `reallocIndet` are one use of an indeterminate value,
+named by the storage its never-written bytes were read from: a declared
+object's (entry 11), a block `malloc` gave (180), or the bytes `realloc`
+added past the old block (181) (§5.15).
 
 | Trap | J.2 | Clauses | Policy | Test |
 |---|---|---|---|---|
@@ -838,6 +847,8 @@ functions without moving the lines `tests/crun_test.sh` pins, so
 | `aliasViolation` | 37 | 6.5 | trap in detection mode; reads or writes the bytes in defined mode | f(25) |
 | `doubleFree` | 179 | 7.22.3.3, 7.22.3.5 | trap | `runHeapOps` |
 | `invalidFree` | 179 | 7.22.3.3, 7.22.3.5 | trap | `runHeapOps` |
+| `mallocIndet` | 180 | 7.22.3.4 | trap | `runHeapOps` |
+| `reallocIndet` | 181 | 7.22.3.5 | trap | `runHeapOps` |
 
 The other `Trap` constructors (`unboundVar`, `unknownFunction`, `notCore`,
 `unrepresentableLiteral`) are constraint violations or surface forms, not
@@ -1557,10 +1568,15 @@ kind of object §5.2's rules reach through a pointer only.
   over `unsigned long` (`size_t` on x86-64, a typedef for it included):
   `void *malloc(unsigned long)`, `void *calloc(unsigned long, unsigned
   long)`, `void *realloc(void *, unsigned long)`, `void free(void *)`.  A
-  prototype need name no parameter (6.7.6.3p1), and a repeated identical
+  prototype need name no parameter (6.7.6.3p1), a parameter's own
+  qualifier is not part of its type (`void free(void *const p)`,
+  6.7.6.3p15), and a repeated identical
   declaration is one declaration (6.7p3).  Any other name, or one of the
   four at another type, is rejected there.  The names reach Lean as the
-  top-level `"libs"` array, `CProgram.libs`, in declaration order.
+  top-level `"libs"` array, `CProgram.libs`, in declaration order, less
+  any of them called before its declaration: there the name is not yet
+  declared (6.5.1p2; C11 has no implicit declarations), so `validate`
+  rejects the call as it rejects any undeclared callee (`UnknownFunction`).
 - **The name is reserved.**  A program that defines one of the four is
   rejected: by the front end, and, for a document that names one anyway, by
   `validate` with `ReservedFunction` (7.1.3).
@@ -1589,8 +1605,12 @@ kind of object §5.2's rules reach through a pointer only.
   (§5.2), so a pointer into it still finds it.
 - **The block a call gives.**  `malloc(n)` is a block of n bytes, its bytes
   indeterminate, so a read of one before it is written is an indeterminate
-  value and traps `indetUse` where it is used (§5.2), the use clang's
-  memory sanitizer reports; the value is the block's address as a `void *`.
+  value and traps `mallocIndet` where it is used (§5.2), the use clang's
+  memory sanitizer reports, J.2's entry for 7.22.3.4 and not the one for an
+  automatic object's (`indetUse`): the value remembers the storage its
+  bytes were read from (`Indet`, `indetAt`), through copies into variables
+  and arithmetic on it, while bytes it is stored into are that object's own
+  never-written bytes again; the value is the block's address as a `void *`.
   `calloc(n, s)` is n*s bytes, all zero.  A size of zero is a block of no
   bytes at its own address: not null, and the bounds check makes it a trap
   to dereference, while freeing it is fine.
@@ -1609,7 +1629,13 @@ kind of object §5.2's rules reach through a pointer only.
   min(old, n) bytes are the old block's own cells, so a pointer fragment
   keeps its provenance and a never-written byte stays indeterminate, with
   the effective types of the bytes it kept; the old block is freed, so
-  the old pointer is dangling.  Its bytes leave the live total before the
+  the old pointer is dangling.  A never-written byte past the old block's
+  size traps `reallocIndet` where its value is used, J.2's entry for
+  7.22.3.5: `Mem.grown` holds the ranges each block realloc made added,
+  and a later `realloc` keeps the part of them it copies, so a byte added
+  by one `realloc` and copied by the next is still the first's; a
+  never-written byte the old block had is `mallocIndet`.  Its bytes leave
+  the live total before the
   new block is asked for, so the limit is over the
   new block alone: a 1 MiB block grows to 16 MiB though the two together
   are over it.  `realloc(0, n)` is `malloc(n)`;
@@ -1685,7 +1711,11 @@ kind of object §5.2's rules reach through a pointer only.
   them in a `leaks` array of `{loc, bytes}` (`docs/cli.md`).  Both print
   them for a defined run, where the leak is the whole report; a trapped run
   has its trap to report, and what it was holding where it stopped is not
-  one.  The oracle's gcc+ubsan+asan build has its leak checker on, which
+  one.  The report lists every block still allocated, a block a static
+  still points to included; the sanitizer's leak checker reports only the
+  blocks no pointer reaches when the run ends, so a block a static holds
+  at exit is a leak here and none there.  The oracle's gcc+ubsan+asan
+  build has its leak checker on, which
   fails a leaking input, so every corpus program and oracle case frees what
   it allocates, and the leak report is checked by the fixture and by `crun`
   rather than by the corpus.
@@ -1721,12 +1751,16 @@ bytes a later store types back read at the type they had again, and the
 five punned reads — through `*p`, through `p[i]`, after a second store
 retypes the bytes, of a byte inside a stored `int`, and from untyped bytes
 into typed ones — and the other shapes of the fixture's effective-type
-cases, included; `runEffTypes`, the per-byte records a store leaves and
+cases, included, and a value of never-written bytes used: `malloc`'s, also
+copied by `realloc` (`mallocIndet`), bytes `realloc` added, also kept by a
+second `realloc` (`reallocIndet`), and a local's beside a block
+(`indetUse`); `runEffTypes`, the per-byte records a store leaves and
 the reads `heapReadOk` allows over them;
 `runHeapDecls`, the four declared and each call shape elaborated and
 rendered, then the programs C or 7.1.3 rejects; `oracleCases`, the accepted
 and rejected declarations against gcc and clang;
-`tests/test_frontend.py::test_heap_decls` and `::test_heap_decl_rejects`;
+`tests/test_frontend.py::test_heap_decls`, `::test_heap_decl_qualified_params`,
+`::test_heap_call_before_decl` and `::test_heap_decl_rejects`;
 `tests/crun_test.sh`, the leak line and the `leaks` array under `--report`,
 no leak line without `--detect`, and a second free's trap.  Corpus:
 `heap_buffer`, a growable array whose capacity `realloc` doubles,

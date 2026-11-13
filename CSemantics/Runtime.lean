@@ -117,16 +117,23 @@ inductive Memval where
   | frag (p : Ptr) (i : Fin 8)
   deriving Repr, BEq, DecidableEq
 
+-- the storage never-written bytes were read from, which names the J.2
+-- entry of their use: an object's (6.2.4), malloc's block (7.22.3.4), or
+-- the bytes realloc added (7.22.3.5)
+inductive Indet where
+  | auto | malloc | realloc
+  deriving Repr, BEq
+
 -- int: v is always in [minVal x86_64 ty, maxVal x86_64 ty]; use mkVal to construct
 -- ptr: the pointee type its loads and stores use
 -- indet: an indeterminate value of type ty (D5), read from never-written
--- bytes; it is copied and computed with until a use traps
+-- bytes of storage o; it is copied and computed with until a use traps
 -- agg: a struct or union value of type ty, its object's bytes, padding and
 -- never-written bytes included (6.2.6.1p6: never a trap representation)
 inductive Value where
   | int (ty : IntType) (v : Int)
   | ptr (pointee : CType) (p : Ptr)
-  | indet (ty : CType)
+  | indet (ty : CType) (o : Indet)
   | agg (ty : CType) (cells : List Memval)
   deriving Repr, BEq
 
@@ -138,7 +145,7 @@ instance : Inhabited Value := ⟨.int ⟨true, .int_⟩ 0⟩
 def Value.toIntVal : Value → Int
   | .int _ v => v
   | .ptr _ p => p.addr
-  | .indet _ => 0
+  | .indet _ _ => 0
   | .agg _ _ => 0
 
 -- wrap v into ty's range using x86_64 widths.
@@ -373,7 +380,15 @@ inductive Trap where
   | aliasViolation                            -- detection mode: an access through an lvalue type the object's effective type does not allow (6.5p7)
   | doubleFree                                -- free of a block already deallocated (7.22.3.3)
   | invalidFree                               -- free of a pointer no allocation returned (7.22.3.3)
+  | mallocIndet                               -- indetUse of bytes malloc gave (7.22.3.4)
+  | reallocIndet                              -- indetUse of bytes realloc added (7.22.3.5)
   deriving Repr, BEq
+
+-- the trap a use of an indeterminate value read from o is
+def Indet.trap : Indet → Trap
+  | .auto => .indetUse
+  | .malloc => .mallocIndet
+  | .realloc => .reallocIndet
 
 -- the C11 Annex J.2 entries a trap is, counting J.2's bullets in order
 -- (ADR 0018); empty for traps no validated program reaches at run time
@@ -399,6 +414,8 @@ def Trap.j2 : Trap → List Nat
   | .misaligned => [25]
   | .aliasViolation => [37]
   | .doubleFree | .invalidFree => [179]
+  | .mallocIndet => [180]
+  | .reallocIndet => [181]
   | .unboundVar _ | .notCore _ | .unknownFunction _ | .unrepresentableLiteral _ _ _ => []
 
 -- the clauses J.2 cites for its entry n
@@ -406,7 +423,7 @@ def j2Clause : Nat → String
   | 9 | 10 => "6.2.4" | 11 => "6.2.4, 6.7.9, 6.8" | 12 => "6.2.6.1" | 24 | 25 => "6.3.2.3"
   | 35 | 36 | 37 => "6.5" | 43 => "6.5.3.2" | 45 => "6.5.5" | 46 | 47 | 48 | 49 => "6.5.6"
   | 33 => "6.4.5" | 51 | 52 => "6.5.7" | 53 => "6.5.8" | 64 => "6.7.3" | 88 => "6.9.1"
-  | 179 => "7.22.3.3, 7.22.3.5"
+  | 179 => "7.22.3.3, 7.22.3.5" | 180 => "7.22.3.4" | 181 => "7.22.3.5"
   | _ => ""
 
 -- continuation frames
@@ -469,6 +486,9 @@ structure Mem where
   heapTys : Std.HashMap (BlockId × Nat) (Nat × CType) := ∅
   -- the union tags (CStructDef.isUnion)
   unions  : Std.HashSet String := ∅
+  -- the byte ranges [s, e) of a block realloc made that no byte of the old
+  -- block was copied to, a later realloc keeping the ones it copies
+  grown   : Std.HashMap BlockId (List (Nat × Nat)) := ∅
   deriving Repr, BEq
 
 -- above 2^32, as on x86-64

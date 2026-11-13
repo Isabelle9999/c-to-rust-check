@@ -23,7 +23,10 @@ old one, whose bytes leave the live heap before the new block is counted,
 `realloc(p, 0)` freeing and giving null.  `free` of a null pointer
 does nothing, of anything that is not the base of a live allocated block
 traps `invalidFree`, and of a freed block `doubleFree`, through an address
-rebuilt from an integer too.  Allocated storage
+rebuilt from an integer too.  A value of never-written bytes used traps
+`mallocIndet` for bytes `malloc` gave and `reallocIndet` for bytes
+`realloc` added (J.2's entries for 7.22.3.4 and 7.22.3.5), not
+`indetUse`.  Allocated storage
 has its own effective-type model (6.5p6-7): each byte is untyped or a byte
 of the scalar stored over it; a store is never refused and records each
 scalar of its type over its own bytes, a character, a union and padding

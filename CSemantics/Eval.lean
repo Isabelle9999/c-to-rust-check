@@ -6,14 +6,14 @@ import CSemantics.Memory
 def toInt : Value → Int
   | .int _ v => v
   | .ptr _ p => p.addr
-  | .indet _ => 0
+  | .indet _ _ => 0
   | .agg _ _ => 0
 
 -- zero test used for logical ops and short-circuit; a pointer is zero when null
 def isZero : Value → Bool
   | .int _ v => v == 0
   | .ptr _ p => p.addr == 0
-  | .indet _ => false
+  | .indet _ _ => false
   | .agg _ _ => false
 
 -- C11 6.3.1.1 integer promotions: ranks below int → promote to signed int
@@ -21,14 +21,18 @@ def promote : Value → Value
   | .int ty v => match ty.rank with
     | .char_ | .plainChar_ | .short_ | .bool_ => mkVal ⟨true, .int_⟩ v
     | _ => .int ty v
-  | .indet (.scalar ty _) => .indet (.scalar (promoteType ty) false)
+  | .indet (.scalar ty _) o => .indet (.scalar (promoteType ty) false) o
   | v => v
 
 -- the integer type of an integer value, determinate or not
 def intTy : Value → Option IntType
   | .int ty _             => some ty
-  | .indet (.scalar ty _) => some ty
+  | .indet (.scalar ty _) _ => some ty
   | _                     => none
+
+-- the storage the first indeterminate value of vs was read from
+def indetOf (vs : List Value) : Indet :=
+  (vs.findSome? fun | .indet _ o => some o | _ => none).getD .auto
 
 -- C-style truncated division (toward zero); Lean's Int./ is floor division
 private def ctdiv (a b : Int) : Int :=
@@ -46,7 +50,7 @@ def conv (a b : Value) : Value × Value :=
   | some ta, some tb =>
     let ty := usualArithType x86_64 ta tb
     let to : Value → Value
-      | .indet _ => .indet (.scalar ty false)
+      | .indet _ o => .indet (.scalar ty false) o
       | v        => mkVal ty v.toIntVal
     (to a, to b)
   | _, _ => (a, b)
@@ -96,16 +100,17 @@ def applyBinop (det : Bool) (op : String) : Value → Value → Except Trap Valu
   -- D5: an indeterminate divisor traps; any other indeterminate operand
   -- makes the result indeterminate
   | a, b =>
+    let o := indetOf [a, b]
     match intTy a, intTy b with
     | some ty, some _ =>
       if op == "/" || op == "%" then
         match b with
-        | .indet _ => throw .indetUse
+        | .indet _ o => throw o.trap
         | .int _ 0 => throw (if op == "/" then .divByZero else .modByZero)
-        | _        => return .indet (.scalar ty false)
+        | _        => return .indet (.scalar ty false) o
       else if ["<", "<=", ">", ">=", "==", "!="].contains op then
-        return .indet (.scalar ⟨true, .int_⟩ false)
-      else return .indet (.scalar ty false)
+        return .indet (.scalar ⟨true, .int_⟩ false) o
+      else return .indet (.scalar ty false) o
     | _, _ => throw (.notCore "ptr-op")
 
 -- C11 6.5.7p3: each operand promoted separately (not conv's common type);
@@ -119,7 +124,7 @@ private def evalShift (det shl : Bool) (lv rv : Value) : Except Trap Value := do
   | some lty =>
     -- D5: an indeterminate count, or value, gives an indeterminate result;
     -- a known count is still checked
-    if let .indet _ := rv then return .indet (.scalar lty false)
+    if let .indet _ o := rv then return .indet (.scalar lty false) o
     let b := toInt rv
     let w := lty.width x86_64
     if b < 0 || b ≥ (w : Int) then throw .shiftOverflow
@@ -132,24 +137,24 @@ private def evalShift (det shl : Bool) (lv rv : Value) : Except Trap Value := do
         if det && lty.signed && (a < 0 || v > lty.maxVal x86_64) then throw .badLeftShift
         return mkVal lty v
       else return mkVal lty (a / (2 : Int) ^ b.toNat)
-    | _ => return .indet (.scalar lty false)
+    | _ => return .indet (.scalar lty false) (indetOf [lv])
 
 private def evalUnop (det : Bool) (op : String) (v : Value) : Except Trap Value :=
   let v := promote v
   match op with
   | "-" => match v with
              | .int ty a => checked det ty (-a)
-             | .indet ty => return .indet ty
+             | .indet ty o => return .indet ty o
              | _         => throw (.notCore "ptr-op")
   | "!" => match v with
-             | .indet _ => return .indet (.scalar ⟨true, .int_⟩ false)
+             | .indet _ o => return .indet (.scalar ⟨true, .int_⟩ false) o
              | v        => return mkVal ⟨true, .int_⟩ (if isZero v then 1 else 0)
   | "~" => match v with
              | .int ty a =>
                let m := ty.modulus x86_64
                let ua := (a % m).toNat
                return mkVal ty (Int.ofNat (m.toNat - 1 - ua))
-             | .indet ty => return .indet ty
+             | .indet ty o => return .indet ty o
              | _         => throw (.notCore "ptr-op")
   | _   => throw (.notCore op)
 
@@ -334,7 +339,7 @@ def objPtr (mem : Mem) (b : BlockId) : Ptr :=
 def elemPtr (name : String) (p : Ptr) (e : CType) (len : Nat) (iv : Value) (past : Bool) :
     Except Trap Ptr := do
   -- D5: an index computes an address
-  if let .indet _ := iv then throw .indetUse
+  if let .indet _ o := iv then throw o.trap
   let k := toInt iv
   if k < 0 || k > len || (k == len && !past) then throw (.indexOOB name k len)
   return ⟨p.addr + k.toNat * typeSize e, p.prov⟩
@@ -384,8 +389,21 @@ def effTypeOk (det : Bool) (mem : Mem) (ty : CType) (p : Ptr) (whole := false)
 -- a pointer operand's type, determinate or not
 def ptrTy? : Value → Option CType
   | .ptr ty _          => some (.ptr ty false)
-  | .indet (.ptr ty c) => some (.ptr ty c)
+  | .indet (.ptr ty c) _ => some (.ptr ty c)
   | _                  => none
+
+-- the storage the n never-written bytes at p are in: an allocated block's
+-- are malloc's (7.22.3.4) but for a byte in a range realloc added (7.22.3.5)
+def indetAt (mem : Mem) (p : Ptr) (n : Nat) : Indet :=
+  match p.prov, p.prov.bind (mem.blocks[·]?) with
+  | some b, some blk =>
+      if !mem.heaps.contains b then .auto else
+      let off := p.addr - blk.base
+      let rs := mem.grown.getD b []
+      let added (d : Nat) := blk.bytes[off + d]? == some .undef &&
+        rs.any fun (s, e) => s ≤ off + d && off + d < e
+      if (List.range n).any added then .realloc else .malloc
+  | _, _ => .auto
 
 -- a load at type ty; never-written bytes give an indeterminate value (D5);
 -- a struct or union is its bytes, as they are (6.2.6.1p6); a pointer not
@@ -404,7 +422,7 @@ def loadVal (det : Bool) (mem : Mem) (ty : CType) (p : Ptr) (viaU := false) :
       | some _ => return .ptr pt q
       | none   => return .ptr pt ⟨q.addr, synth mem q.addr⟩
   | .ptr _, _         => throw (.notCore "ptr-load")
-  | .indet _, _       => return .indet ty
+  | .indet _, _       => return .indet ty (indetAt mem p (chunkOfType ty).size)
 
 -- two objects of unseq share a byte: one variable, or overlapping bytes
 def overlaps : String ⊕ (Nat × Nat) → String ⊕ (Nat × Nat) → Bool
@@ -431,7 +449,7 @@ def evalArr (mem : Mem) (env : Env) : CExpr → Except Trap (Ptr × CType × Nat
       let n := match pe with | .var n | .binop _ (.var n) _ => n | _ => ""
       match ← evalExpr mem env pe with
       | .ptr (.array e len) p => do arrayAt mem (.array e len) p; return (p, e, len, n)
-      | .indet _              => throw .indetUse
+      | .indet _ o            => throw o.trap
       | _                     => throw (.notCore "index-base")
   | _ => throw (.notCore "index-base")
 termination_by e => sizeOf e
@@ -440,7 +458,7 @@ termination_by e => sizeOf e
 def valCells : Value → List Memval
   | .int ty n  => encode (.int ty n)
   | .ptr _ q   => encode (.ptr q)
-  | .indet ty  => encode (.indet (chunkOfType ty))
+  | .indet ty _ => encode (.indet (chunkOfType ty))
   | .agg _ bs  => bs
 
 -- cells with bs written from off, in place
@@ -478,20 +496,20 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
   -- only gives the value
   | .binop "&&" l r => do
       let lv ← evalExpr mem env l
-      if let .indet _ := lv then throw .indetUse
+      if let .indet _ o := lv then throw o.trap
       notDead mem lv
       if isZero lv then return mkVal ⟨true, .int_⟩ 0
       let rv ← evalExpr mem env r
-      if let .indet _ := rv then return .indet (.scalar ⟨true, .int_⟩ false)
+      if let .indet _ o := rv then return .indet (.scalar ⟨true, .int_⟩ false) o
       notDead mem rv
       return mkVal ⟨true, .int_⟩ (if isZero rv then 0 else 1)
   | .binop "||" l r => do
       let lv ← evalExpr mem env l
-      if let .indet _ := lv then throw .indetUse
+      if let .indet _ o := lv then throw o.trap
       notDead mem lv
       if !isZero lv then return mkVal ⟨true, .int_⟩ 1
       let rv ← evalExpr mem env r
-      if let .indet _ := rv then return .indet (.scalar ⟨true, .int_⟩ false)
+      if let .indet _ o := rv then return .indet (.scalar ⟨true, .int_⟩ false) o
       notDead mem rv
       return mkVal ⟨true, .int_⟩ (if isZero rv then 0 else 1)
   | .binop "<<" l r => do
@@ -532,8 +550,10 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
           match ptrTy? lv, ptrTy? rv with
           | some _, some _ =>
               return .indet (.scalar (if op == "-" then x86_64.ptrdiff else ⟨true, .int_⟩) false)
+                (indetOf [lv, rv])
           | some ty, none | none, some ty =>
               return .indet (if op == "+" || op == "-" then ty else .scalar ⟨true, .int_⟩ false)
+                (indetOf [lv, rv])
           | none, none =>
               let (lc, rc) := conv lv rv
               applyBinop env.detect op lc rc
@@ -547,7 +567,7 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
       | .ptr pt _ => do
           let v ← evalExpr mem env e
           match v with
-          | .indet _ => return .indet ty
+          | .indet _ o => return .indet ty o
           | _ => do
               let p ← match v with
                 | .ptr _ p => pure p
@@ -563,7 +583,7 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
         | .none    => throw (.notCore "cast-array")
         | .some it => do
             let v ← evalExpr mem env e
-            if let .indet _ := v then return .indet ty
+            if let .indet _ o := v then return .indet ty o
             -- a pointer to _Bool compares it with 0 (6.3.1.2)
             notDead mem v
             -- 6.3.2.3p6: an address a type narrower than 64 bits cannot
@@ -602,7 +622,7 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
       | .ptr sty q => do
           arrayAt mem sty q
           return .ptr ty ⟨q.addr + off, q.prov⟩
-      | .indet _ => throw .indetUse
+      | .indet _ o => throw o.trap
       | _        => throw (.notCore "field")
   | .addrOf (.index b i) => do
       let (p, e, len, n) ← evalArr mem env b
@@ -622,7 +642,7 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
           if env.detect then designOk mem env e
           loadVal env.detect mem ty p (env.detect && viaUnion mem env e)
       -- D5: the address of a load
-      | .indet _  => throw .indetUse
+      | .indet _ o => throw o.trap
       | _         => throw (.notCore "deref")
   | .quiet e =>
       match evalExpr mem env e with
@@ -701,7 +721,7 @@ termination_by e => sizeOf e
 def accLoc (mem : Mem) (env : Env) : CExpr × Bool × CExpr → Option (Bool × (String ⊕ (Nat × Nat)))
   | (g, w, lv) =>
       match evalExpr mem env g with
-      | .ok (.indet _) => none
+      | .ok (.indet _ _) => none
       | .ok gv =>
           if isZero gv then none else
           match lv with
@@ -770,7 +790,7 @@ def exposes (mem : Mem) (env : Env) : CExpr → List BlockId
   | .unseq a b =>
       let ran (g : CExpr) : Bool :=
         match evalExpr mem env g with
-        | .ok (.indet _) => false
+        | .ok (.indet _ _) => false
         | .ok gv         => !isZero gv
         | .error _       => false
       a.attach.flatMap (fun ⟨(g, _, lv), _⟩ =>
@@ -809,7 +829,7 @@ def exposedBy (mem : Mem) (env : Env) (es : List CExpr) : List BlockId :=
 -- a returned value
 def evalDet (mem : Mem) (env : Env) (e : CExpr) : Except Trap Value := do
   match ← evalExpr mem env e with
-  | .indet _ => throw .indetUse
+  | .indet _ o => throw o.trap
   | v        => return v
 
 -- a condition, compared with 0 (C11 6.8.4.1p2, 6.8.5p4), so not a dangling

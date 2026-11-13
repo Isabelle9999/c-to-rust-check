@@ -58,7 +58,7 @@ def storeVal (mem : Mem) (p : Ptr) (v : Value) : Except Trap Mem :=
   match v with
   | .int ty n  => (store mem p (.int ty n)).mapError memTrap
   | .ptr _ q   => (store mem p (.ptr q)).mapError memTrap
-  | .indet ty  => (store mem p (.indet (chunkOfType ty))).mapError memTrap
+  | .indet ty _ => (store mem p (.indet (chunkOfType ty))).mapError memTrap
   | .agg _ bs  => (storeBytes mem p bs).mapError memTrap
 
 -- allocated storage takes its effective type from a store (C11 6.5p6), byte
@@ -93,7 +93,7 @@ def storeAt (mem : Mem) (env : Env) (pe e : CExpr) : Except Trap Mem := do
       if env.detect then designOk mem env pe
       return recordEffTy (← storeVal mem p v) ty p
   -- D5: the address of a store
-  | .indet _ => throw .indetUse
+  | .indet _ o => throw o.trap
   | _        => throw (.notCore "deref")
 
 -- b[i] = e: the element's address (D8: i below b's length), then the value
@@ -215,6 +215,11 @@ def heapCall (mem : Mem) (env : Env) (loc : Option Loc) (h : HeapFn) (args : Lis
       -- leaves its kept bytes untyped
       let kept := (List.range copy).filterMap fun d =>
         (mem.heapTys[(b, d)]?).filter (fun (s, t) => s + typeSize t ≤ copy) |>.map (d, ·)
+      -- the ranges realloc added (7.22.3.5): the old block's, cut to the
+      -- bytes kept, then the bytes past the old block
+      let added := (mem.grown.getD b []).filterMap (fun (s, e) =>
+        if s < copy then some (s, min e copy) else none) ++
+        (if copy < n then [(copy, n)] else [])
       -- the old block's bytes leave the live total before the new block is
       -- asked for, so the limit is over the new block alone; the old block
       -- is left alone when the new one cannot be had
@@ -223,7 +228,8 @@ def heapCall (mem : Mem) (env : Env) (loc : Option Loc) (h : HeapFn) (args : Lis
       | (m, some b2) =>
           let m ← if copy == 0 then pure m
                   else (storeBytes m (objPtr m b2) cells).mapError memTrap
-          let m := { m with heapTys := kept.foldl (fun ts (d, r) => ts.insert (b2, d) r) m.heapTys }
+          let m := { m with heapTys := kept.foldl (fun ts (d, r) => ts.insert (b2, d) r) m.heapTys,
+                            grown := if added.isEmpty then m.grown else m.grown.insert b2 added }
           return (m, some (heapPtr m (some b2)))
   | .free_, [pv] =>
       let .ptr _ q := pv | throw (.notCore "heap-arg")

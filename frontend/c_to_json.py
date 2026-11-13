@@ -311,6 +311,7 @@ class Exporter:
         self._register: set[str] = set()  # register objects, this function
         self._lines: list[str] = []  # the source, for designators
         self._libs: list[str] = []  # library functions declared, in order
+        self._unseen: set[str] = set()  # library functions called undeclared
 
     def _loc_dict(self, coord: object) -> dict:  # type: ignore[type-arg]
         """Return a loc dict from a pycparser Coord, or empty dict if absent."""
@@ -560,7 +561,7 @@ class Exporter:
         except Exception as exc:
             raise Reject("RejectUnsupported(ParseError)") from exc
         funcs = []
-        self._libs = []
+        self._libs, self._unseen = [], set()
         self._statics, self._file, self._hoist, self._externs = [], {}, {}, []
         self._gname, self._early, self._xbind = {}, set(), set()
         self._uses, self._seen = set(), set()
@@ -680,8 +681,11 @@ class Exporter:
             "functions": funcs,
             "schema_version": 14,
         }
-        if self._libs:
-            result["libs"] = self._libs
+        # one called before its declaration is left out, so validate rejects
+        # the call as undeclared (UnknownFunction)
+        libs = [n for n in self._libs if n not in self._unseen]
+        if libs:
+            result["libs"] = libs
         if self._statics:
             result["statics"] = [
                 {
@@ -980,7 +984,11 @@ class Exporter:
                     coord, f"RejectUnsupported({name} not its 7.22.3 prototype)"
                 )
                 raise Reject("unreachable")
-            params.append(_no_typedef(self._param_type(p.type)))
+            ty = _no_typedef(self._param_type(p.type))
+            # a parameter's own qualifier is not its type's (6.7.6.3p15)
+            if isinstance(ty, dict) and ty.pop("const", False) and set(ty) == {"type"}:
+                ty = ty["type"]
+            params.append(ty)
         if (_no_typedef(ret), params) != proto:
             self._reject(coord, f"RejectUnsupported({name} not its 7.22.3 prototype)")
         if name not in self._libs:
@@ -1365,6 +1373,9 @@ class Exporter:
                     f"RejectUnsupported(FuncCall.name={type(node.name).__name__})"
                 )
             args = [self._expr(a) for a in (node.args.exprs if node.args else [])]
+            # called before its declaration: undeclared (6.5.1p2)
+            if node.name.name in _HEAP_PROTOS and node.name.name not in self._libs:
+                self._unseen.add(node.name.name)
             return {"args": args, "kind": "call", "name": node.name.name}
 
         # assignment expression (e.g. inside comma in min3)

@@ -796,6 +796,41 @@ _HEAP_REJECTS = [
 ]
 
 
+def test_heap_decl_qualified_params(tmp_path: Any) -> None:
+    """A parameter's own qualifier is not part of the prototype's type
+    (6.7.6.3p15), so these are malloc's and free's prototypes."""
+    path = tmp_path / "t.c"
+    path.write_text(
+        "typedef unsigned long size_t;\n"
+        "void *malloc(const size_t n);\n"
+        "void free(void *const p);\n"
+        "int f(void) { int *p = malloc(4); free(p); return 0; }\n"
+    )
+    result = subprocess.run(
+        ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["libs"] == ["malloc", "free"]
+
+
+def test_heap_call_before_decl(tmp_path: Any) -> None:
+    """A library function called before its declaration is undeclared at
+    the call (6.5.1p2): it is left out of "libs", so validate rejects the
+    call as UnknownFunction; the one declared first stays."""
+    path = tmp_path / "t.c"
+    path.write_text(
+        "void free(void *);\n"
+        "void *g(void) { return malloc(4); }\n"
+        "void *malloc(unsigned long);\n"
+        "int f(void) { void *p = malloc(4); free(p); free(g()); return 0; }\n"
+    )
+    result = subprocess.run(
+        ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["libs"] == ["free"]
+
+
 def test_heap_decl_rejects(tmp_path: Any) -> None:
     """A function declaration or definition C or 7.22.3 does not allow."""
     for i, (src, error) in enumerate(_HEAP_REJECTS):
