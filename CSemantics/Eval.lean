@@ -232,8 +232,10 @@ private def aliasRank : CType → Option Rank
 -- C11 6.5p7's own list, not 6.2.7 compatibility (`compatible`, Types.lean):
 -- two scalars of one rank, so a type and its signed or unsigned counterpart
 -- both match and every isConst is ignored; a signed or unsigned char lvalue
--- over a plain char object, though not the reverse, since plain char is the
--- counterpart of neither (6.2.5p15); two pointers whose pointees are
+-- over a plain char object too, though plain char is the counterpart of
+-- neither (6.2.5p15), so p7 allows it in neither direction: a missed report
+-- kept, since gcc lets every character type alias everything, and the
+-- reverse refused (docs §5.14, deviation table); two pointers whose pointees are
 -- equal (6.7.6.1 gives no counterpart inside, so an int * read through
 -- void ** is refused); two arrays of one length and element; two structs or
 -- unions of one tag
@@ -415,7 +417,9 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
       let q ← elemPtr n p e len (← evalExpr mem env i) false
       match e with
       | .array e2 _ => return .ptr e2 q
-      | _           => loadVal env.detect mem e q
+      | _           => do
+          if env.detect then designOk mem env b
+          loadVal env.detect mem e q
   | .unop op e => do
       let v ← evalExpr mem env e
       -- !p compares p with 0 (6.5.3.3p5)
@@ -542,15 +546,12 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
       return .agg ty cells.toList
   -- a member's address (C11 6.5.2.3p3, p4): the whole struct or union p
   -- points to lies in p's live block (D8), and the member sits off bytes in.
-  -- the member designated is a member of an object of p's own type, so in
-  -- detection mode 6.5p7 must allow that type for the object at q, not only
-  -- the member's type at the member's offset. the check sits here, where the
-  -- address is formed, so &pb->y alone is refused too (docs §5.14)
+  -- forming it accesses nothing, so 6.5p7 is checked at the access through
+  -- it (designOk), not here: &pb->y alone is no violation (docs §5.14)
   | .field p _ off ty => do
       match ← evalExpr mem env p with
       | .ptr sty q => do
           arrayAt mem sty q
-          effTypeOk env.detect mem sty q
           return .ptr ty ⟨q.addr + off, q.prov⟩
       | .indet _ => throw .indetUse
       | _        => throw (.notCore "field")
@@ -568,7 +569,9 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
       match v with
       -- an array is its first element's address (C11 6.3.2.1p3)
       | .ptr (.array e2 len) p => do arrayAt mem (.array e2 len) p; return .ptr e2 p
-      | .ptr ty p => loadVal env.detect mem ty p
+      | .ptr ty p => do
+          if env.detect then designOk mem env e
+          loadVal env.detect mem ty p
       -- D5: the address of a load
       | .indet _  => throw .indetUse
       | _         => throw (.notCore "deref")
@@ -588,6 +591,30 @@ decreasing_by all_goals first
   | decreasing_tactic
   | (have := List.sizeOf_lt_of_mem ‹_ ∈ _›; simp_wf; omega)
   | (have := List.sizeOf_lt_of_mem ‹_ ∈ _›; simp only [Prod.mk.sizeOf_spec] at *; simp_wf; omega)
+
+-- C11 6.5.2.3p3, p4: an access through p->m designates a member of an
+-- object of p's own type, so 6.5p7 must allow that type for the object p
+-- points to, not only m's type at m's offset. e is the address the access
+-- goes through, walked as addrBase walks one (Elab.lean): a member, an
+-- element, an array's decay, and + or - (6.5.2.1p2), not a cast
+def designOk (mem : Mem) (env : Env) : CExpr → Except Trap Unit
+  | .field p _ _ _ => do
+      if let .ok (.ptr sty q) := evalExpr mem env p then effTypeOk env.detect mem sty q
+      designOk mem env p
+  | .index b _ | .addrOf (.index b _) => designOk mem env b
+  | .deref x =>
+      match evalExpr mem env x with
+      | .ok (.ptr (.array _ _) _) => designOk mem env x
+      | _                         => pure ()
+  | .binop op a b =>
+      if op != "+" && op != "-" then pure () else
+      match evalExpr mem env a, evalExpr mem env b with
+      | .ok (.ptr _ _), .ok (.ptr _ _) => pure ()
+      | .ok (.ptr _ _), _              => designOk mem env a
+      | _, .ok (.ptr _ _)              => designOk mem env b
+      | _, _                           => pure ()
+  | _ => pure ()
+termination_by e => sizeOf e
 
 -- the object an access of unseq touches, when its guard is nonzero: a
 -- variable's name, or the address and size of its bytes; none when it

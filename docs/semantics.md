@@ -433,6 +433,7 @@ semantics does.
 | Pointer cast to a type its address is not aligned for (6.3.2.3p7), or an integer cast to such a pointer type | Undefined behavior at the cast for a pointer source; for an integer source C leaves it to the access (6.3.2.3p5) | Kept: a load or store through it reads or writes the bytes at that address, as gcc and clang do on x86-64. In detection mode (§5.4), `.trapped .misaligned` at the cast either way, the stricter direction for an integer source (§5.12) |
 | Pointer cast to an integer type that cannot hold its address (6.3.2.3p6) | Undefined behavior | Truncated by `convert`, as gcc and clang do. In detection mode (§5.4), `.trapped .addrTruncated` at the cast |
 | Access to an object through an lvalue type 6.5p7 does not allow for its effective type (6.5p6) | Undefined behavior | Kept: the load or store reads or writes the bytes, as gcc and clang do at `-O0`. In detection mode (§5.4), `.trapped .aliasViolation` at the access (§5.14) |
+| A plain `char` object accessed through an aggregate or union lvalue whose member is `signed char` or `unsigned char` (`struct { signed char s; }`), plain `char` being the counterpart of neither (6.2.5p15) | Undefined behavior (6.5p7) | Allowed in both modes: a missed report in detection mode, kept because gcc lets every character type alias everything; the reverse, a `struct { char s; }` lvalue over a `signed char` or `unsigned char` object, traps `.aliasViolation` in detection mode (§5.14) |
 | A never-written byte (a struct's padding, an uninitialized object's) read through a character type | Not undefined: padding takes unspecified values (6.2.6.1p6), and a read at a character type is defined whatever the representation (p5) | An indeterminate value, which traps `.indetUse` where it is used, as clang's memory sanitizer reports (§5.2, §5.12) |
 | Read of a never-written struct or union whose address is never taken, copied whole (6.3.2.1p2) | Undefined behavior | Copied, bytes and all; no trap: every struct and union is a memory object, and a struct value is never a trap representation (6.2.6.1p6); a member read from the copy is still an indeterminate value (§5.3) |
 | Expression evaluation order | Unspecified | Fixed left-to-right (elaborator makes all side-effecting subexpressions explicit before evaluation) |
@@ -1394,13 +1395,18 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
   (`compatible`, §5): a type compatible with an effective type at that
   offset, qualified or not, so a `const` cast away changes nothing; its
   signed or unsigned counterpart, so an `int` object reads through
-  `unsigned *`, and `signed char` and `unsigned char` both count for a
-  plain `char` object, though plain `char` counts for neither (6.2.5p15):
-  a `struct { signed char s; }` lvalue over a `char` object is allowed,
-  a `struct { char s; }` over a `signed char` one refused; an aggregate or union type with such a type among its
+  `unsigned *`; an aggregate or union type with such a type among its
   members at any depth, which allows a whole-struct copy and a struct
   lvalue over one member's own object; and any character type (`char`,
   `signed char`, `unsigned char`), whatever the object holds (6.2.6.1p5).
+  Plain `char` is the signed or unsigned counterpart of neither `signed
+  char` nor `unsigned char` (6.2.5p15), so p7's aggregate bullet allows a
+  `struct { signed char s; }` or `struct { unsigned char s; }` lvalue over
+  a plain `char` object in neither direction; this semantics allows that
+  direction and refuses the reverse, `struct { char s; }` over a `signed
+  char` object (`aliasBase`).  The allowed direction is a missed report,
+  kept because gcc lets every character type alias everything and
+  detection mode must not trap a program in doubt (the deviation table).
   Only an effective type whose own extent covers the whole access counts,
   since p7 is about the object accessed: `struct A { int x; int y; }` read
   or written through a `struct B` of the same members is refused, because
@@ -1421,15 +1427,20 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
   through a pointer into the union — `*(int *)&u`, `(short *)&u` and
   `(unsigned char *)&u` all read the same union's bytes.
 - **Where it is checked.**  `effTypeOk` (`CSemantics/Eval.lean`), inside
-  `loadVal`, before the two stores (`storeAt`, `storeIndex`,
-  `CSemantics/Step.lean`), and at a member's address (`.field`), where the
-  member designated is a member of an object of the pointer's own type
-  (6.5.2.3p3, p4): `pb->y` through a `struct B *` that holds a `struct A`'s
-  address is refused even though the member's own type matches at the
-  member's offset, since there is no `struct B` object there.  That check
-  sits where the member's address is formed, so `&pb->y` alone is refused
-  too, with nothing read or written: 6.5.2.3p4 designates no member of a
-  `struct B` object there either.  In defined mode it returns at once, so
+  `loadVal` and before the two stores (`storeAt`, `storeIndex`,
+  `CSemantics/Step.lean`).  An access through a member designates a member
+  of an object of the pointer's own type (6.5.2.3p3, p4), so at those same
+  loads and stores `designOk` checks that type too, for the object the
+  pointer points to: `pb->y` read or written through a `struct B *` that
+  holds a `struct A`'s address is refused even though the member's own type
+  matches at the member's offset, since there is no `struct B` object
+  there.  `designOk` walks the address the access goes through — a member
+  of a member, an array member's element, an array's decay, and `+` or `-`
+  on it (6.5.2.1p2), but not a cast — so `pb->in.x`, `pb->arr[1]`, `pb->arr[1]
+  = v` and `*(pb->arr + 1)` are refused as `pb->y` is.  Forming a member's
+  address (`.field`) accesses nothing, and 6.5p7 governs accesses, so
+  `&pb->y` alone is no violation, and an `int` read through the `int *` it
+  gives is p7's first bullet.  In defined mode it returns at once, so
   nothing is checked and no result changes; a pointer with no provenance,
   one into a dead block, or one whose access does not lie whole in its block
   is left to the access's own trap (§5.2), which names the lifetime or the
@@ -1443,9 +1454,7 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
   written reports it and not `indetUse`: the type is the first thing wrong
   with such an access.  No transition family is new.
 - **The trap.**  `aliasViolation` in detection mode (§5.4), at the access,
-  J.2 entry 37, clause 6.5 (§5.5, the deviation table).  For a member's
-  address alone that entry, whose text is about an object having its stored
-  value accessed, is the nearest one rather than an exact one.
+  J.2 entry 37, clause 6.5 (§5.5, the deviation table).
 - **Gaps.**  A value copied into an object as an array of character type
   does not give the destination the source's effective type (6.5p6's third
   sentence), and `memcpy` has no model, so neither way for storage with no
@@ -1460,17 +1469,19 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
   read as the `int`.
 
 Tests: `tests/locations/aliasing.c` (`runAliasing`): one case per access of
-6.5p7, the 17 it allows — the same type, a `const` cast away, the unsigned
+6.5p7, the 19 it allows — the same type, a `const` cast away, the unsigned
 counterpart, each of the three character types, a union read through each
 member and through a pointer into it, a whole-struct copy, a struct lvalue
 over one member's object, a member of a struct inside a struct, an array
 element, an enum object through `int *`, a union lvalue over a struct's
-leading `int` — each the value gcc and clang give at `-O0` and `-O2` and
-the same in both modes, then the 14 it refuses, among them an indexed store
-through a punned lvalue (`storeIndex`'s own check), a whole struct read and
-written through another tag and through another layout, a member read and
-written through a pointer to another tag and a member's address alone (the
-`.field` check), an aggregate
+leading `int`, a member's address through a pointer to another tag and an
+`int` read through it — each the value gcc and clang give at `-O0` and
+`-O2` and the same in both modes, then the 17 it refuses, among them an
+indexed store through a punned lvalue (`storeIndex`'s own check), a whole
+struct read and written through another tag and through another layout, a
+member read and written through a pointer to another tag, a member of a
+member, an array member's element read, written and read through `+` (the
+`designOk` check), an aggregate
 with no member of the object's type, and a `char *` object read through
 `const char **`, each trapping `aliasViolation` on its own line in
 detection mode while defined mode reads or writes the bytes;

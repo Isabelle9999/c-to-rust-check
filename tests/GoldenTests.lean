@@ -3083,7 +3083,8 @@ private def runEffTypes : IO Unit := do
       ("the whole struct", aliasOk mem outer o 0, true),
       ("a member struct at its own offset", aliasOk mem inner o 0, true),
       ("a union holding the int object's type", aliasOk mem un a 4, true),
-      -- signed and unsigned char are counterparts of plain char, not the reverse
+      -- plain char is the counterpart of neither (6.2.5p15): the first is a
+      -- missed report kept (docs §5.14), the reverse refused
       ("a struct holding signed char over a plain char", aliasOk mem (.struct "sw" 1 1 false) pc 0, true),
       ("a struct holding plain char over a signed char", aliasOk mem (.struct "pw" 1 1 false) sc 0, false),
       ("a block with nothing recorded", aliasOk mem tsh raw 0, true),
@@ -3138,8 +3139,8 @@ private def runEffTypes : IO Unit := do
     match ← runSrc src [.scalar (vi32 5)] true with
     | .trapped .aliasViolation _ => pure ()
     | r => throw (IO.userError s!"eff types: {name} in detection mode: expected Trap.aliasViolation, got {repr r}")
-  -- a struct holding unsigned char read over a plain char object: allowed,
-  -- so detection mode gives the value too
+  -- a struct holding unsigned char read over a plain char object: allowed, a
+  -- missed report kept, so detection mode gives the value too
   let csrc := "struct cw { unsigned char s; }; int f(int k) { char c = k; struct cw w = *(struct cw *)&c; return w.s; }"
   for d in [false, true] do
     match ← runSrc csrc [.scalar (vi32 6)] d with
@@ -3148,20 +3149,21 @@ private def runEffTypes : IO Unit := do
   IO.println "effective types: a declared object's types at each offset, the lvalue types 6.5p7 allows for each, and a store's types per byte"
 
 -- aliasing (tests/locations/aliasing.c): one case per access of C11 6.5p7.
--- Cases 0 to 16 are the ones it allows: each gives the value gcc and clang
--- give at -O0 and -O2, and detection mode leaves it alone. Cases 17 to 30
--- are the ones it refuses: detection mode traps on the case's line, while
--- defined mode reads or writes the bytes. A refused case's defined-mode value
--- is this semantics' own and is not compared with a native build, since -O2
--- may assume the violation away, so main runs the allowed cases only
+-- Cases 0 to 16, 30 and 31 are the ones it allows: each gives the value gcc
+-- and clang give at -O0 and -O2, and detection mode leaves it alone. Cases
+-- 17 to 29 and 32 to 35 are the ones it refuses: detection mode traps on the
+-- case's line, while defined mode reads or writes the bytes. A refused case's
+-- defined-mode value is this semantics' own and is not compared with a
+-- native build, since -O2 may assume the violation away, so main runs the
+-- allowed cases only
 private def runAliasing : IO Unit := do
   let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/aliasing.c"] }
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
   let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"aliasing: {repr e}"))
   let run (k : Int) (d : Bool) := runProgram vp "f" [.scalar (vi32 k)] 10000 d
-  let allowed := 17
+  let allowed : List Nat := List.range 17 ++ [30, 31]
   let vals : List Int := [1, 2, 3, 4, 5, 6, 12, 5, 7, 37, 41, 122, 13, 156, 15, 2, 16,
-    2, 18, 1, 1, 1, 1, 254, 3, 50, 27, 14, 28, 29, 1]
+    2, 18, 1, 1, 1, 1, 254, 3, 50, 27, 14, 28, 29, 1, 32, 32, 33, 1, 35]
   let mut lean : List Int := []
   for (k, v) in (List.range vals.length).zip vals do
     match run k false with
@@ -3172,21 +3174,21 @@ private def runAliasing : IO Unit := do
   -- an access p7 refuses traps on its own line
   for (k, line) in [(17, 102), (18, 104), (19, 107), (20, 109), (21, 115), (22, 119),
       (23, 121), (24, 123), (25, 125), (26, 128), (27, 130), (28, 132), (29, 135),
-      (30, 139)] do
+      (32, 143), (33, 146), (34, 147), (35, 148)] do
     match run k true with
     | .ok (.trapped .aliasViolation (some l)) =>
       if l.line != line then
         throw (IO.userError s!"aliasing: f({k}): expected a trap on line {line}, got {l.line}")
     | r => throw (IO.userError s!"aliasing: f({k}): expected Trap.aliasViolation, got {repr r}")
   -- an access it allows is the same in both modes
-  for k in List.range allowed do
+  for k in allowed do
     if (run k true).toOption != (run k false).toOption then
       throw (IO.userError s!"aliasing: f({k}): detection mode gives {repr (run k true)}")
   -- the allowed cases against gcc and clang, as runObjAlign compares
   let src ← IO.FS.readFile "tests/locations/aliasing.c"
   let cSrc := "#include <stdio.h>\n" ++ src ++
     "int main(void) {\n" ++
-    s!"    for (int k = 0; k < {allowed}; k++) printf(\"%d\\n\", f(k));\n" ++
+    String.join (allowed.map fun k => s!"    printf(\"%d\\n\", f({k}));\n") ++
     "    return 0;\n" ++
     "}\n"
   let tmpDir := "/tmp/lean_aliasing"
@@ -3204,10 +3206,10 @@ private def runAliasing : IO Unit := do
       let r ← IO.Process.output { cmd := binFile, args := #[] }
       if r.exitCode != 0 then throw (IO.userError s!"aliasing: {compilerName} {opt} run failed")
       let cOut := r.stdout.splitOn "\n" |>.filter (!·.isEmpty)
-      if cOut.length != allowed then
+      if cOut.length != allowed.length then
         throw (IO.userError
-          s!"aliasing: {compilerName} {opt}: got {cOut.length} lines, expected {allowed}")
-      for (k, (got, lv)) in (List.range allowed).zip (cOut.zip (lean.take allowed)) do
+          s!"aliasing: {compilerName} {opt}: got {cOut.length} lines, expected {allowed.length}")
+      for (k, (got, lv)) in allowed.zip (cOut.zip (allowed.map (lean.getD · 0))) do
         let .some nv := parseDecIntLocal got
           | throw (IO.userError s!"aliasing: {compilerName} {opt}: f({k}): unreadable {got}")
         if nv != lv then

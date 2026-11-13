@@ -1,9 +1,9 @@
 /* C11 6.5p6 and p7: an object's effective type, and the lvalue types an
-   access to it may use. Cases 0 to 16 are the accesses p7 allows; 17 to 30
-   are accesses it does not, each cast landing on an address aligned for its
-   new pointee so the misaligned check does not fire first. Where gcc has
-   warned on a cast dereferenced where it is written, the punned pointer
-   goes through a local instead */
+   access to it may use. Cases 0 to 16, 30 and 31 are what p7 allows; 17 to
+   29 and 32 to 35 are accesses it does not, each cast landing on an address
+   aligned for its new pointee so the misaligned check does not fire first.
+   Where gcc has warned on a cast dereferenced where it is written, the
+   punned pointer goes through a local instead */
 struct pt {
     int x;
     int y;
@@ -133,9 +133,18 @@ int f(int k) {
     /* refused: a char * object read through const char ** (6.7.6.1p2 wants
        identically qualified pointees) */
     if (k == 29) { char c = (char)k; char *p = &c; const char **q = (const char **)&p; return **q; }
-    /* refused where the address is formed: the member designated is a member
-       of a struct pt2 object and there is none, so taking its address alone
-       is the violation, with nothing read or written (6.5.2.3p4) */
+    /* allowed: a member's address through a pointer to another tag, formed
+       and compared, accesses nothing (6.5p7 governs accesses), and an int
+       read through the int * it gives is p7's first bullet */
     if (k == 30) { struct pt s; s.x = k; s.y = k + 1; struct pt2 *q = (struct pt2 *)&s; int *r = &q->y; return r != 0; }
+    if (k == 31) { struct pt s; s.x = k; s.y = k + 1; struct pt2 *q = (struct pt2 *)&s; int *r = &q->y; return *r; }
+    /* refused: a member of a member, the inner struct's type matching and
+       the outer one's not */
+    if (k == 32) { struct inner a[2]; a[0].x = k; struct outer *q = (struct outer *)a; return q->in.x; }
+    /* refused: an array member's element read and written, and read through
+       + (6.5.2.1p2), the int element matching and struct outer not */
+    if (k == 33) { int a[4]; a[3] = k; struct outer *q = (struct outer *)a; return q->arr[1]; }
+    if (k == 34) { int a[4]; a[3] = k; struct outer *q = (struct outer *)a; q->arr[1] = 1; return a[3]; }
+    if (k == 35) { int a[4]; a[3] = k; struct outer *q = (struct outer *)a; return *(q->arr + 1); }
     return 0;
 }

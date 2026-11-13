@@ -62,13 +62,17 @@ def storeVal (mem : Mem) (p : Ptr) (v : Value) : Except Trap Mem :=
   | .agg _ bs  => (storeBytes mem p bs).mapError memTrap
 
 -- *pe = e: the pointer, then the value (C11 6.5.16p3 leaves the order open);
--- in detection mode the pointee type must be one 6.5p7 allows for the object
+-- in detection mode the pointee type, and each struct pe is a member of
+-- (designOk), must be one 6.5p7 allows for the object
 def storeAt (mem : Mem) (env : Env) (pe e : CExpr) : Except Trap Mem := do
   let mem := seen mem env [pe, e]
   let pv ← evalExpr mem env pe
   let v ← evalExpr mem env e
   match pv with
-  | .ptr ty p => do effTypeOk env.detect mem ty p; storeVal mem p v
+  | .ptr ty p => do
+      effTypeOk env.detect mem ty p
+      if env.detect then designOk mem env pe
+      storeVal mem p v
   -- D5: the address of a store
   | .indet _ => throw .indetUse
   | _        => throw (.notCore "deref")
@@ -80,6 +84,7 @@ def storeIndex (mem : Mem) (env : Env) (b i e : CExpr) : Except Trap Mem := do
   let q ← elemPtr n p ty len (← evalExpr mem env i) false
   let v ← evalExpr mem env e
   effTypeOk env.detect mem ty q
+  if env.detect then designOk mem env b
   storeVal mem q v
 
 -- an obj statement: store the initializer in the object's block, then a
