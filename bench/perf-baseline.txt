@@ -7,6 +7,7 @@
 abs_i                       8      198.6
 accumulate                 12      196.5
 alias_views               268      201.9
+base64_parse              434      207.1
 bin_search                 26      195.6
 bitfield_flags            300      202.8
 block_scopes               59      200.8
@@ -43,6 +44,7 @@ init_order                 70      202.3
 init_tables               117      205.0
 is_alpha_c                  5      196.4
 is_digit_c                  5      199.1
+json_hex                 1524      213.9
 linked_nodes              244      200.0
 matrix_trace              302      199.3
 max2                        8      201.5
@@ -53,6 +55,7 @@ next_pow2_32               19      195.4
 operator_types             51      197.6
 packed_records            620      206.0
 pair_order                 15      198.8
+parse_int                1148      208.4
 partition_ptrs            210      197.9
 pointer_ops               119      201.6
 popcount32                 16      195.4
@@ -78,5 +81,6 @@ ternary_switch_conv        61      192.9
 u16_mul_wrap               13      196.3
 u8_wrap_add                13      197.1
 ub_arith                   11      196.4
+utf8_check                152      212.4
 weekday                    18      199.0
-TOTAL                       -    14957.4
+TOTAL                       -    15799.2
