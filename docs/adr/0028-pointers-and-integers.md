@@ -75,7 +75,9 @@ C and TS 6010 define.
 - A pointer cast to an integer type that cannot hold its address
   (6.3.2.3p6) truncates in defined mode, as gcc and clang do, and traps
   `addrTruncated` in detection mode — J.2 entry 24, counted as 0018 says.
-  `_Bool` is not narrow in this sense: it is compared with null.
+  `_Bool` is not narrow in this sense: it is compared with null. The
+  allocator starts above 2³² (`Mem.empty`, at 2³² + 4096), as an x86-64
+  address is, so no type narrower than 64 bits holds an object's address.
 - An integer cast to a pointer type its address is not aligned for traps
   `misaligned` in detection mode, by the same rule 0027 gave a
   pointer-to-pointer cast. C makes only the access undefined for an
@@ -132,8 +134,9 @@ element addresses, an array variable's alignment residue, tag bits set and
 cleared. A string literal's array is a static, so `objAlign` places a
 literal of 16 bytes or more 16-aligned, where gcc and clang emit one into
 a read-only section with no alignment beyond a byte:
-`(uintptr_t)"0123456789abcdef" % 16` is 0 here and 4 under both at `-O0`
-and `-O2`, so a literal's residue is not among them. A narrowing cast and
+`(uintptr_t)"0123456789abcdef" % 16` is 0 here and has no one value
+there (it differs between gcc and clang, and with the other literals in the
+file), so a literal's residue is not among them. A narrowing cast and
 a cast of a narrow integer to a pointer cannot be oracle cases at all:
 `-Wpointer-to-int-cast` and `-Wint-to-pointer-cast` are on by default and
 the oracle builds use `-Werror`, so Lean fixtures carry them. A program can now name any address, so detection mode's
@@ -147,20 +150,21 @@ detection mode reports it. The modes therefore agree on every defined
 input of this corpus, which clears a tag on the integer side before every
 cast, and not of every program C defines; the fixture pins the
 pointer-side program in both modes so the cost is visible rather than
-latent in the corpus's choice of idiom. `addrTruncated` depends on it as
-well, and in the lenient direction: the address decides, not the destination's width, and
-this allocator bumps addresses up from 4096, so a character-width
-destination always traps, a `short` one once the program's objects reach
-past 32767 (a `char big[40000]` local is enough), and a 32-bit one only in
-a program whose allocations pass 2³¹, which no corpus program approaches.
-In a program of ordinary size `(int)p` and `(unsigned)p` are therefore
-defined in both modes, and a round trip through one works, where the same
-program compiled for x86-64 loses the top half of the address and crashes;
-a report this semantics misses on this allocator, not a wrong value for
-the addresses it gives. Trapping every destination narrower than a
-pointer instead would read 6.3.2.3p6 as a property of the target rather
-than of the value, and would stop the `(unsigned)`-hash program the last
-alternative below keeps working. `objAlign` is a `simp` definition because
+latent in the corpus's choice of idiom. `addrTruncated` is decided by
+the address, not the destination's width, for a destination narrower
+than 64 bits (a 64-bit one, `intptr_t` too, holds every address and never
+traps), and the allocator starts above
+2³², so `(int)p` and `(unsigned)p` of an object's address trap in
+detection mode and truncate in defined mode, where a round trip back
+through a pointer finds no object and traps `oobDeref`, as the same
+program compiled for x86-64 crashes. An earlier version started at 4096,
+where every 32-bit destination held an ordinary program's addresses and
+the round trip ran to a value under both modes while gcc with its
+sanitizers reported the crash. Trapping every destination narrower than
+a pointer, whatever the address, would read 6.3.2.3p6 as a property of
+the target rather than of the value; a pointer with no object at a small
+address still fits, and the `(unsigned)`-hash program the last
+alternative below keeps working still runs in defined mode. `objAlign` is a `simp` definition because
 the concrete-run proofs reach it through `allocObjs`.
 
 ## Alternatives considered

@@ -220,7 +220,7 @@ def stepFoot (c : Config) : List (Bool × Nat × Nat) :=
 def orderNotes (c : Config) (done : Std.HashMap String Foot) (a b : List (CExpr × Bool × CExpr)) :
     List (List String) :=
   let on (g : CExpr) := match evalExpr c.mem c.env g with
-    | .ok (.indet _) => false
+    | .ok (.indet _ _) => false
     | .ok v => !isZero v
     | .error _ => false
   let side (xs : List (CExpr × Bool × CExpr)) : List (Option String × List (Bool × Nat × Nat)) :=
@@ -344,7 +344,7 @@ def renderResult (file : String) (r : RunResult) (structs : List CStructDef := [
   | .done (.some (.int _ v)) => toString v
   | .done (.some (.ptr _ p)) => s!"PTR {p.addr}"
   -- unreachable: returning an indeterminate value traps (D5)
-  | .done (.some (.indet _)) => "INDET"
+  | .done (.some (.indet _ _)) => "INDET"
   | .done (.some (.agg ty cells)) => viewValue structs ty cells
   | .done .none               => "DONE_VOID"
   | .trapped t loc            =>

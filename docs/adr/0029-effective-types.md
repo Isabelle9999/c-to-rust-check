@@ -3,7 +3,11 @@
 Status: accepted, 2026-11-09, amended 2026-11-11 (an effective type must
 cover the whole access, a member access is checked at the pointer's own
 type and where its address is formed, the range the check needs covers the
-whole access, and the records are per byte range); settles 0002 D7,
+whole access, and the records are per byte range), amended 2026-11-12
+(forming a member's address is not an access, so the member check moves to
+the loads and stores through it, and the char-struct leniency is a recorded
+missed report), amended 2026-11-12 again (a member access counts the
+aggregate bullet only over an object no member holds); settles 0002 D7,
 deferred there and in 0017
 
 ## Context
@@ -53,14 +57,21 @@ lvalue.
   accesses read one layout (§5.3).
 - The lvalue types an access may use are 6.5p7's own list, not 6.2.7
   compatibility (`aliasOk`): a type compatible with an effective type at
-  that offset, qualified or not; its signed or unsigned counterpart, with
-  `signed char` and `unsigned char` both counting for plain `char` and
-  plain `char` for neither (6.2.5p15); an
+  that offset, qualified or not; its signed or unsigned counterpart; an
   aggregate or union type with such a type among its members at any depth,
   which is what allows a whole-struct copy and a struct lvalue over one
   member's own object; and any character type (`char`, `signed char`,
   `unsigned char`), whatever the object holds. An enum is its compatible
   integer type (6.7.2.2p4), which the elaborator has already resolved to.
+- Plain `char` is the counterpart of neither `signed char` nor `unsigned
+  char` (6.2.5p15), so the aggregate bullet allows a `struct { signed char
+  s; }` or `struct { unsigned char s; }` lvalue over a plain `char` object
+  in neither direction. This semantics allows that direction (`aliasBase`)
+  and refuses the reverse, `struct { char s; }` over a `signed char`
+  object. The allowed direction is a missed report, kept deliberately:
+  gcc lets every character type alias everything, and detection mode must
+  not trap a program whose undefinedness is in doubt. A deviation row
+  records it.
 - Only an effective type whose own extent covers the whole access counts,
   because p7 is a rule about the object accessed: an aggregate lvalue of
   size n at an offset accesses an object there of at least n bytes, and
@@ -75,18 +86,33 @@ lvalue.
   (`a->x = 1; *b = (struct B){2, 2}; return a->x;` gives 1 at `-O2` and 2
   at `-O0`).
 - A member access through a pointer designates a member of an object of the
-  pointer's own type (6.5.2.3p3, p4), so that type is checked for the
-  object at the pointer's offset, by the rule above, where the member's
-  address is taken (`.field`, `CSemantics/Eval.lean`) and not only at the
-  member's own type and offset. `pb->y` and `pb->y = 14` through a `struct
-  B *` holding a `struct A`'s address are therefore violations even though
-  both structs have an `int y` at offset 4; gcc and clang optimize on this
-  one too (`a->x = 1; b->x = 2; return a->x;` gives 1 at `-O2`). C11's text
-  is read this way here; it does not settle it. The check sits where that
-  address is formed, so `&pb->y` alone is a violation as well, with nothing
-  read or written: p4 designates no member of a `struct B` object there
-  either. J.2 entry 37's text is about an object having its stored value
-  accessed, so for that case it is the nearest entry and not an exact one.
+  pointer's own type (6.5.2.3p3, p4), so at a load or store through it that
+  type is checked for the object at the pointer's offset, by the rule
+  above, and not only the member's own type at its offset (`designOk`,
+  `CSemantics/Eval.lean`). `pb->y` and `pb->y = 14` through a `struct B *`
+  holding a `struct A`'s address are therefore violations even though both
+  structs have an `int y` at offset 4; gcc and clang optimize on this one
+  too (`a->x = 1; b->x = 2; return a->x;` gives 1 at `-O2`). C11's text is
+  read this way here; it does not settle it. The check walks the address
+  the access goes through as far as it stays the member's own subobject: a
+  member of a member (`pb->in.x`), an array member's element (`pb->arr[1]`,
+  read or written) and `+` or `-` on its decay (`*(pb->arr + 1)`, the same
+  access by 6.5.2.1p2), but not a cast. Forming the address alone accesses
+  nothing, and 6.5p7 governs accesses, so `&pb->y` is no violation (an
+  earlier amendment refused it where the address was formed), and a read
+  through the `int *` it gives is an `int` read of an `int` object.
+  For the pointer's type, the aggregate bullet counts only an object no
+  struct or union member holds: the recorded type at the offset and, for an
+  array, its elements (`aliasOk`'s `whole`). So `struct wrap { int x; }`
+  over a `struct pt { int x; int y; }`'s `x` is refused for `w->x`, read or
+  written — `pt`'s member holds that `int`, and there is no `struct wrap`
+  object — while `struct wrap` over an `int` object or an `int` array's
+  element stays allowed. gcc and clang optimize on the refused shape (`p->x
+  = 1; w->x = 2; return p->x;` gives 1 under both at `-O2` and 2 at
+  `-O0`), and clang's type sanitizer reports it.
+  The decision record says the pointer's type is checked "by the same rule"
+  as a whole-struct access; this reading is narrower than that rule only
+  for the pointer's type, and every load or store keeps the rule above.
 - Pointer types are compatible only as 6.7.6.1 says, identically qualified
   pointers to compatible types, so `int *` and `void *` are not compatible
   and 6.5p7 gives no counterpart rule inside a pointee as it does for
@@ -108,8 +134,8 @@ lvalue.
   counted as 0018 says. Defined mode reads or writes the bytes, as gcc and
   clang do at `-O0`, the oracle's level: a deviation row, like the
   misaligned one. The check is `effTypeOk` (`CSemantics/Eval.lean`), called
-  inside `loadVal`, before the two stores (`storeAt`, `storeIndex`) and at
-  a member's address (`.field`); a
+  inside `loadVal` and before the two stores (`storeAt`, `storeIndex`),
+  with `designOk` beside it at each; a
   pointer with no provenance, one into a dead block, or one whose access
   does not lie whole in its block is left to the access's own trap, and in
   defined mode the check returns at once. The range is the one `load` and
@@ -151,12 +177,14 @@ representation is about), 6.2.7p1 (compatible types), 6.7.6.1p2 and
 6.7.2.2p4 (an enum's compatible integer type); Annex J.2 entry 37.
 
 gcc and clang on x86-64, at `-O0` and `-O2`, agree on every value the
-allowed accesses pin (`tests/locations/aliasing.c` f(0) to f(16)): a union
+allowed accesses pin (`tests/locations/aliasing.c` f(0) to f(16), f(30)
+and f(31)): a union
 written through one member and read through the others, an int table read
 through `unsigned *`, byte-wise reads through each of the three character
 types, a whole-struct copy, a struct lvalue over one member's object, an
-enum object through `int *`, a union lvalue over a struct's leading `int`.
-A
+enum object through `int *`, a union lvalue over a struct's leading `int`,
+a member's address through a pointer to another tag and an `int` read
+through it. A
 refused access's value is this semantics' own, and is compared with no
 native build: at `-O2` either compiler may assume the violation away. So no
 refused access is a corpus input, and the corpus program `alias_views`
@@ -207,7 +235,9 @@ everywhere a program can reach; the default is there for allocated
 storage, which must be free of a type until a store gives it one. A fourth
 is that the check reads the effective type at the offset the access starts
 at and not at every byte it covers, so an `int` read at the start of an
-`int` two of whose bytes a later `short` store took is allowed.
+`int` two of whose bytes a later `short` store took is allowed. A fifth,
+reachable today, is the missed report kept above: a plain `char` object
+accessed through a struct whose member is `signed char` or `unsigned char`.
 
 ## Alternatives considered
 

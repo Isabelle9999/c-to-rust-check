@@ -48,13 +48,17 @@ old one, whose bytes leave the live heap before the new block is counted,
 `realloc(p, 0)` freeing and giving null.  `free` of a null pointer
 does nothing, of anything that is not the base of a live allocated block
 traps `invalidFree`, and of a freed block `doubleFree`, through an address
-rebuilt from an integer too.  Allocated storage
-has no effective type until a store through a non-character lvalue gives it
-one for the bytes written (6.5p6), a later store replaces the type of the
-bytes it writes, the type they held under an older entry among them, a
-character store leaves the bytes it writes untyped, and a
-read is allowed at any type over bytes no store has typed, all of the ones
-it covers, whatever else in the block is typed.  Detection mode reports the
+rebuilt from an integer too.  A value of never-written bytes used traps
+`mallocIndet` for bytes `malloc` gave and `reallocIndet` for bytes
+`realloc` added (J.2's entries for 7.22.3.4 and 7.22.3.5), not
+`indetUse`.  Allocated storage
+has its own effective-type model (6.5p6-7): each byte is untyped or a byte
+of the scalar stored over it; a store is never refused and records each
+scalar of its type over its own bytes, a character, a union and padding
+leaving theirs untyped; a read is allowed when each scalar it covers is a
+character type or its bytes are untyped or one stored scalar of its start,
+size and an allowed type; a read through a union member, and the struct an
+access goes through, are not checked there.  Detection mode reports the
 blocks a run leaves allocated, as a note and not a trap.
 
 Semantics version 12 → 13: every declared object has an effective type
@@ -79,6 +83,7 @@ pointer type taking the live exposed object at its address (TS 6010), 0
 giving the null pointer; a statement is evaluated on the memory its own
 expressions expose, taken to a fixed point; an address an integer type
 cannot hold is truncated, trapping `addrTruncated` in detection mode,
+with the allocator starting above 2³² as an x86-64 address does,
 where an integer cast to a pointer type its address is not aligned for
 traps `misaligned` too; the
 address types (`size_t`, `ptrdiff_t`, `intptr_t`, `uintptr_t`) named in

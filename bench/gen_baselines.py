@@ -223,18 +223,23 @@ def _classify_results(
     """
     # UB: sanitizer build exits nonzero with SUMMARY line.
     # stack-overflow is resource exhaustion, not a language-level UB: classify RESOURCE.
-    # a leak is not UB either: LEAK, which stops generation
+    # a leak is not UB either: LEAK, which stops generation, once every
+    # build's report is read, so a leak never hides another build's UB
+    leak = None
     for san in ("gcc_san", "clang_san", "clang_msan"):
         san_rc, _, san_err, san_to = results[san]
         if san_rc != 0 and not san_to:
             if _LEAK_RE.search(san_err):
-                return ("LEAK", san)
+                leak = leak or san
+                continue
             m = _SUMMARY_RE.search(san_err)
             if m:
                 check = m.group(1)
                 if check == "stack-overflow":
                     return ("RESOURCE", f"stack-overflow in {san}")
                 return ("UB", check)
+    if leak:
+        return ("LEAK", leak)
 
     # RESOURCE: any build timed out or killed by signal (no SUMMARY)
     for bname, (rc, _, _, timed_out) in results.items():
