@@ -1037,8 +1037,8 @@ theorem load_free_other (m m' : Mem) (b : BlockId) (p : Ptr) (c : Chunk)
 /-- info: 'load_free_other' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms load_free_other
 
-private def exPtr0 : Ptr := { addr := 4096, prov := some 0 }
-private def exPtr1 : Ptr := { addr := 4113, prov := some 1 }
+private def exPtr0 : Ptr := { addr := 2 ^ 32 + 4096, prov := some 0 }
+private def exPtr1 : Ptr := { addr := 2 ^ 32 + 4113, prov := some 1 }
 private def exInt : Scalar := .int ⟨true, .int_⟩ 42
 private def exPtrVal : Scalar := .ptr exPtr0
 private def exLongVal : Scalar := .int ⟨true, .long_⟩ 0x1234
@@ -1059,7 +1059,7 @@ private def exLongVal : Scalar := .int ⟨true, .long_⟩ 0x1234
         | some ts => ts == [(0, .scalar ⟨true, .int_⟩ false)]
         | none    => false) &&
       (match m2.blocks[0]?, m2.blocks[1]? with
-        | some blk0, some blk1 => blk0.base == 4096 && blk1.base == 4096 + 16 + 1
+        | some blk0, some blk1 => blk0.base == 2 ^ 32 + 4096 && blk1.base == 2 ^ 32 + 4096 + 16 + 1
         | _, _ => false) &&
       match store m2 exPtr0 exInt with
       | .error _ => false
@@ -1074,7 +1074,7 @@ private def exLongVal : Scalar := .int ⟨true, .long_⟩ 0x1234
             | .ok s => s == exPtrVal
             | .error _ => false) &&
           (match load m4 (.int ⟨true, .long_⟩) exPtr1 with
-            | .ok s => s == .int ⟨true, .long_⟩ 4096
+            | .ok s => s == .int ⟨true, .long_⟩ (2 ^ 32 + 4096)
             | .error _ => false) &&
           match store m4 exPtr1 exLongVal with
           | .error _ => false

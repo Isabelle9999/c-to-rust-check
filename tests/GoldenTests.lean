@@ -2677,7 +2677,8 @@ private def runVoids : IO Unit := do
 -- a statement sees its own exposures (TS 6010): an object a statement's
 -- expressions expose is exposed for all of them, so a round trip through an
 -- integer, a pointer copied byte by byte and a struct holding one keep
--- their object in the statement that exposes it; two round trips nested in
+-- their object in the statement that exposes it, a return, an initializer,
+-- either store, an if's condition and a call's argument alike; two round trips nested in
 -- one statement too, where the second exposure is found only once the first
 -- is taken (the fixed point in `seen`); an object exposed only
 -- after it ends still gives no provenance, and a synthesis sequenced before
@@ -2697,6 +2698,22 @@ private def runExposure : IO Unit := do
       ("a round trip through an integer",
         "int f(int k) { int x = k; return *(int *)(unsigned long)&x; }",
         (.ok 5 : Except Trap Int), false),
+      -- the same round trip in each other statement that evaluates
+      ("a round trip in an object's initializer",
+        "int f(int k) { int x = k; int y = *(int *)(unsigned long)&x; int *py = &y; return *py; }",
+        .ok 5, false),
+      ("a round trip stored to an element",
+        "int f(int k) { int x = k; int a[2]; a[0] = *(int *)(unsigned long)&x; return a[0]; }",
+        .ok 5, false),
+      ("a round trip stored through",
+        "int f(int k) { int x = 0; *(int *)(unsigned long)&x = k; return x; }",
+        .ok 5, false),
+      ("a round trip in an if's condition",
+        "int f(int k) { int x = k; if (*(int *)(unsigned long)&x == k) return 5; return 0; }",
+        .ok 5, false),
+      ("a round trip in a call's argument",
+        "int g(int *p) { return *p; } int f(int k) { int x = k; return g((int *)(unsigned long)&x); }",
+        .ok 5, false),
       ("a pointer copied byte by byte",
         "int f(int k) { int b = k; int *pb = &b; unsigned char *y = (unsigned char *)&pb; " ++
           "return *(int *)((unsigned long)y[0] | ((unsigned long)y[1] << 8) | " ++
@@ -2762,7 +2779,7 @@ private def runExposure : IO Unit := do
         | .done (some (.int _ r)), .ok v' =>
           if r != v' then throw (IO.userError s!"exposure: {name}: expected {v'}, got {r}")
         | r, _ => throw (IO.userError s!"exposure: {name}: expected {repr v}, got {repr r}")
-  IO.println "exposure: a statement sees its own exposures: a round trip through an integer, a byte copy, two nested round trips and an unsequenced check's lvalues keep their object; an object exposed after it ends, and a cast to _Bool, give none; the punned nested round trip traps in detection mode"
+  IO.println "exposure: a statement sees its own exposures: a round trip through an integer in every statement that evaluates, a byte copy, two nested round trips and an unsequenced check's lvalues keep their object; an object exposed after it ends, and a cast to _Bool, give none; the punned nested round trip traps in detection mode"
 
 -- casts between pointers and integers (tests/locations/ptrints.c): each
 -- value gcc and clang give at -O0 and -O2, none of them an address, and
@@ -2800,19 +2817,27 @@ private def runPtrInts : IO Unit := do
   match ← runSrc narrow [.scalar (vi32 3)] true with
   | .trapped .addrTruncated _ => pure ()
   | r => throw (IO.userError s!"ptrints: a narrowing cast in detection mode: expected Trap.addrTruncated, got {repr r}")
-  -- which destinations the trap reaches is how far the allocator has got, not
-  -- the width alone: past a char[40000] local an address no longer fits a
-  -- short, so that cast truncates in defined mode and traps too (§5.13)
-  let big := "int f(int k) { char big[40000]; int x = k; unsigned long u = (unsigned long)&x; " ++
-    "short a = (short)&x; short b = (short)u; big[0] = (char)k; " ++
-    "return (a == b) * 10 + (int)(u > 32767) + big[0] - (char)k; }"
-  match ← runSrc big [.scalar (vi32 3)] with
+  -- addresses start above 2^32, as on x86-64, so a 32-bit destination
+  -- truncates in defined mode and traps too (§5.13)
+  let wide := "int f(int k) { int x = k; unsigned long u = (unsigned long)&x; " ++
+    "unsigned a = (unsigned)&x; unsigned b = (unsigned)u; " ++
+    "return (a == b) * 10 + (int)(u > 4294967295ul); }"
+  match ← runSrc wide [.scalar (vi32 3)] with
   | .done (some (.int _ 11)) => pure ()
-  | r => throw (IO.userError s!"ptrints: a short destination past 32 KiB: expected 11, got {repr r}")
-  match ← runSrc big [.scalar (vi32 3)] true with
+  | r => throw (IO.userError s!"ptrints: a 32-bit destination: expected 11, got {repr r}")
+  match ← runSrc wide [.scalar (vi32 3)] true with
   | .trapped .addrTruncated _ => pure ()
   | r => throw (IO.userError
-      s!"ptrints: a short destination past 32 KiB in detection mode: expected Trap.addrTruncated, got {repr r}")
+      s!"ptrints: a 32-bit destination in detection mode: expected Trap.addrTruncated, got {repr r}")
+  -- a 64-bit destination holds every address, so a negative sentinel
+  -- round trips through intptr_t in both modes, as gcc, clang and their
+  -- sanitizers run it
+  let sentinel := "typedef long intptr_t; int f(int k) { void *p = (void *)(intptr_t)-1; " ++
+    "intptr_t i = (intptr_t)p; return (i == -1) * k; }"
+  for d in [false, true] do
+    match ← runSrc sentinel [.scalar (vi32 1)] d with
+    | .done (some (.int _ 1)) => pure ()
+    | r => throw (IO.userError s!"ptrints: a sentinel through intptr_t (detect {d}): expected 1, got {repr r}")
   -- an integer cast to a pointer type its address is not aligned for keeps
   -- the address in defined mode, as gcc and clang do, and traps in detection
   -- mode, the stricter direction of the deviation table (§5.12, §5.13)
@@ -2841,20 +2866,22 @@ private def runPtrInts : IO Unit := do
   | .trapped .misaligned _ => pure ()
   | r => throw (IO.userError
       s!"ptrints: a tag cleared on the pointer side in detection mode: expected Trap.misaligned, got {repr r}")
-  -- a 32-bit destination holds every address this allocator gives, so the
-  -- pointer rebuilds and the cast to int does not trap in detection mode
-  -- either, where the same program on a native run keeps only the low half
-  -- of the address and crashes (§5.13)
-  for (name, src) in [
+  -- an int keeps only the low half of an address, so the rebuilt pointer
+  -- is outside every object, as a native run crashes on it; the cast from
+  -- the pointer itself traps first in detection mode (§5.13)
+  for (name, src, t) in [
       ("a narrow integer cast to a pointer",
         "int f(int k) { int a = k; unsigned long u = (unsigned long)&a; " ++
-          "int n = (int)u; int *p = (int *)n; return *p; }"),
+          "int n = (int)u; int *p = (int *)n; return *p; }", Trap.oobDeref),
       ("an address cast to int and back",
-        "int f(int k) { int a = k; int n = (int)&a; int *p = (int *)n; return *p; }")] do
+        "int f(int k) { int a = k; int n = (int)&a; int *p = (int *)n; return *p; }",
+        Trap.addrTruncated)] do
     for d in [false, true] do
       match ← runSrc src [.scalar (vi32 5)] d with
-      | .done (some (.int _ 5)) => pure ()
-      | r => throw (IO.userError s!"ptrints: {name}: expected 5, got {repr r}")
+      | .trapped t' _ =>
+        if t' != (if d then t else .oobDeref) then
+          throw (IO.userError s!"ptrints: {name}: expected {repr (if d then t else .oobDeref)}, got {repr t'}")
+      | r => throw (IO.userError s!"ptrints: {name}: expected a trap, got {repr r}")
   -- a dangling pointer cast to an integer is a use of it, not a copy (D8)
   match ← runSrc ("int *dangle(int k) { int v = k; int *p = &v; return p; } " ++
       "int f(int k) { int *d = dangle(k); unsigned long u = (unsigned long)d; return u != 0; }")

@@ -455,7 +455,8 @@ structure Mem where
   layouts : Std.HashMap String (List (CType × Nat)) := ∅
   deriving Repr, BEq
 
-def Mem.empty : Mem := { blocks := #[], next := 4096 }
+-- above 2^32, as on x86-64
+def Mem.empty : Mem := { blocks := #[], next := 2 ^ 32 + 4096 }
 
 -- machine configuration
 structure Config where
