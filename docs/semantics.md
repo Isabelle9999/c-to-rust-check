@@ -1645,7 +1645,14 @@ kind of object §5.2's rules reach through a pointer only.
   own (ADR 0030), not by §5.14's rules for declared objects, which need a
   declared type it does not have.  Each byte of an allocated block is
   untyped or belongs to one record, the start and type of the scalar stored
-  over it (`Mem.heapTys`).
+  over it (`Mem.heapTys`).  Only detection mode records them, the one mode
+  that reads them, and `heapFree` drops a freed block's, so a run that
+  allocates and frees costs no more than its live blocks: a 16-byte node
+  allocated, stored and freed 8000 times takes 0.6 s through `crun
+  --detect`, an `int` buffer grown by one element 2000 times by `realloc`
+  1.5 s.  Stores into one large live block are still quadratic in
+  detection mode, since each store copies the records: filling a
+  32000-element `int` block takes 24.2 s there, 4.1 s in defined mode.
   A store is never refused, since it is what gives the bytes their type
   (6.5p6's second sentence).  It takes the records off the bytes it
   writes, then each scalar of the stored type (`leavesAt`, through arrays

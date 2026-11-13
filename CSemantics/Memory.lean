@@ -244,12 +244,16 @@ def heapAlloc (m : Mem) (size : Nat) (loc : Option Loc) : Option (Mem × BlockId
       some ({ m' with heaps := m'.heaps.insert b loc, heapLive := m'.heapLive + size }, b)
 
 -- an allocated block given back (C11 7.22.3.3): freed like any other, and
--- its bytes leave the live total; a block that is not live is unchanged, as
--- free gives none for it
+-- its bytes leave the live total and their effective types (heapTys), which
+-- no access reads again; a block that is not live is unchanged, as free
+-- gives none for it
 def heapFree (m : Mem) (b : BlockId) : Mem :=
   match free m b with
   | none    => m
-  | some m' => { m' with heapLive := m'.heapLive - (m.blocks[b]?.map (·.size)).getD 0 }
+  | some m' =>
+      let n := (m.blocks[b]?.map (·.size)).getD 0
+      { m' with heapLive := m'.heapLive - n,
+                heapTys := (List.range n).foldl (fun ts d => ts.erase (b, d)) m'.heapTys }
 
 -- blocks whose pointers' bytes are read at an integer type are exposed (TS
 -- 6010), each once; a freed one may come back, by its dangling pointers'

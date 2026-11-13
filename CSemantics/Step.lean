@@ -65,7 +65,8 @@ def storeVal (mem : Mem) (p : Ptr) (v : Value) : Except Trap Mem :=
 -- by byte: the bytes it writes lose theirs, then each scalar of the stored
 -- type (leavesAt) a store types gives each of its bytes its start and type,
 -- so a character, a union and padding leave theirs untyped; the bytes it
--- does not reach keep their own
+-- does not reach keep their own. called in detection mode only, the one
+-- that reads them (heapReadOk)
 def recordEffTy (mem : Mem) (ty : CType) (p : Ptr) : Mem :=
   match p.prov with
   | none   => mem
@@ -91,7 +92,8 @@ def storeAt (mem : Mem) (env : Env) (pe e : CExpr) : Except Trap Mem := do
   | .ptr ty p => do
       effTypeOk env.detect mem ty p
       if env.detect then designOk mem env pe
-      return recordEffTy (← storeVal mem p v) ty p
+      let m ← storeVal mem p v
+      return if env.detect then recordEffTy m ty p else m
   -- D5: the address of a store
   | .indet _ o => throw o.trap
   | _        => throw (.notCore "deref")
@@ -104,7 +106,8 @@ def storeIndex (mem : Mem) (env : Env) (b i e : CExpr) : Except Trap Mem := do
   let v ← evalExpr mem env e
   effTypeOk env.detect mem ty q
   if env.detect then designOk mem env b
-  return recordEffTy (← storeVal mem q v) ty q
+  let m ← storeVal mem q v
+  return if env.detect then recordEffTy m ty q else m
 
 -- an obj statement: store the initializer in the object's block, then a
 -- const object turns read-only (D1); without one, the block is still as

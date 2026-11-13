@@ -3638,6 +3638,23 @@ private def runHeapOps : IO Unit := do
     | .trapped .aliasViolation _ => pure ()
     | r =>
       throw (IO.userError s!"heap ops: {name} in detection mode: expected Trap.aliasViolation, got {repr r}")
+  -- a freed block's effective types go with it (heapFree), which no read
+  -- can tell, so the records themselves; another block's stay
+  let ti : CType := .scalar ⟨true, .int_⟩ false
+  let some (m1, b1) := heapAlloc Mem.empty 8 none
+    | throw (IO.userError "heap ops: b1: out of memory")
+  let some (m2, b2) := heapAlloc m1 4 none
+    | throw (IO.userError "heap ops: b2: out of memory")
+  let m3 := recordEffTy (recordEffTy m2 ti ⟨(objPtr m2 b1).addr + 4, some b1⟩) ti (objPtr m2 b2)
+  let m4 := heapFree m3 b1
+  let at1 (m : Mem) := ((List.range 8).filter (fun d => m.heapTys.contains (b1, d))).length
+  for (name, got, want) in [
+      ("the stored block's records before the free", at1 m3, 4),
+      ("the freed block's records", at1 m4, 0),
+      ("the live block's records", m4.heapTys.size, 4),
+      ("a second free", (heapFree m4 b1).heapTys.size, 4)] do
+    if got != want then
+      throw (IO.userError s!"heap ops: {name}: expected {want}, got {got}")
   IO.println "heap: malloc, calloc, realloc and free as C gives them; a use after free, a double free, an invalid free, a heap overflow and a punned allocated object trap"
 
 -- heap (tests/locations/heap.c): one case per behavior of C11 7.22.3.
