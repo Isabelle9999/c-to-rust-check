@@ -251,8 +251,10 @@ private def aliasRank : CType → Option Rank
 -- C11 6.5p7's own list, not 6.2.7 compatibility (`compatible`, Types.lean):
 -- two scalars of one rank, so a type and its signed or unsigned counterpart
 -- both match and every isConst is ignored; a signed or unsigned char lvalue
--- over a plain char object, though not the reverse, since plain char is the
--- counterpart of neither (6.2.5p15); two pointers whose pointees are
+-- over a plain char object too, though plain char is the counterpart of
+-- neither (6.2.5p15), so p7 allows it in neither direction: a missed report
+-- kept, since gcc lets every character type alias everything, and the
+-- reverse refused (docs §5.14, deviation table); two pointers whose pointees are
 -- equal (6.7.6.1 gives no counterpart inside, so an int * read through
 -- void ** is refused); two arrays of one length and element; two structs or
 -- unions of one tag
@@ -287,8 +289,10 @@ termination_by (fuel, sizeOf ty)
 -- is refused, while an int object read through struct wrap {int i;} is not.
 -- allocated storage takes a struct member by member (6.5p6), so there each
 -- byte the access covers may instead be untyped, or typed by an object
--- lying inside the access whose type lv has at that object's offset
-def aliasOk (mem : Mem) (lv : CType) (b : BlockId) (off : Nat) : Bool :=
+-- lying inside the access whose type lv has at that object's offset.
+-- whole: the aggregate bullet only over a type no member holds, the
+-- recorded type or its elements (subTypesAt at fuel 0), for designOk
+def aliasOk (mem : Mem) (lv : CType) (b : BlockId) (off : Nat) (whole := false) : Bool :=
   let n := typeSize lv
   let rs := mem.effTys.getD b []
   -- a byte of a member stored on its own
@@ -303,8 +307,14 @@ def aliasOk (mem : Mem) (lv : CType) (b : BlockId) (off : Nat) : Bool :=
     | .scalar ⟨_, .char_⟩ _ | .scalar ⟨_, .plainChar_⟩ _ => true
     | _ =>
       if mem.heaps.contains b && (List.range n).all fits then true else
-      let ets := (effTypesAt mem b off).filter (fun t => n ≤ typeSize t)
-      ets.any (aliasBase lv) || aliasMember mem.layouts ets mem.layouts.size lv
+      let fit := List.filter (fun t => n ≤ typeSize t)
+      let ets := fit (effTypesAt mem b off)
+      -- the record effTypesAt reads
+      let ms := if !whole then ets else
+        match recAt mem b off false with
+        | some (o, t) => fit (subTypesAt mem.layouts 0 (off - o) t)
+        | none        => []
+      ets.any (aliasBase lv) || aliasMember mem.layouts ms mem.layouts.size lv
 
 def memTrap : MemError → Trap
   | .null        => .nullDeref
@@ -356,13 +366,14 @@ def notDead (mem : Mem) : Value → Except Trap Unit
 -- no provenance, one into a dead block, or one whose access does not lie
 -- whole in its block (inRange, as load and store take it) is left to the
 -- access's own trap, which names the lifetime or the range (6.2.4p2)
-def effTypeOk (det : Bool) (mem : Mem) (ty : CType) (p : Ptr) : Except Trap Unit := do
+def effTypeOk (det : Bool) (mem : Mem) (ty : CType) (p : Ptr) (whole := false) :
+    Except Trap Unit := do
   if !det then return ()
   let some b := p.prov | return ()
   let some blk := mem.blocks[b]? | return ()
   if !blk.live then return ()
   if !inRange blk p.addr (typeSize ty) then return ()
-  if !aliasOk mem ty b (p.addr - blk.base) then throw .aliasViolation
+  if !aliasOk mem ty b (p.addr - blk.base) whole then throw .aliasViolation
 
 -- a pointer operand's type, determinate or not
 def ptrTy? : Value → Option CType
@@ -447,7 +458,9 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
       let q ← elemPtr n p e len (← evalExpr mem env i) false
       match e with
       | .array e2 _ => return .ptr e2 q
-      | _           => loadVal env.detect mem e q
+      | _           => do
+          if env.detect then designOk mem env b
+          loadVal env.detect mem e q
   | .unop op e => do
       let v ← evalExpr mem env e
       -- !p compares p with 0 (6.5.3.3p5)
@@ -545,12 +558,13 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
             if let .indet _ := v then return .indet ty
             -- a pointer to _Bool compares it with 0 (6.3.1.2)
             notDead mem v
-            -- 6.3.2.3p6: an address the type cannot hold is undefined;
-            -- defined mode truncates, as gcc and clang do. the address
-            -- decides, not the width: a short destination traps once this
-            -- allocator has got past 32767 (docs/semantics.md §5.13)
+            -- 6.3.2.3p6: an address a type narrower than 64 bits cannot
+            -- hold is undefined; defined mode truncates, as gcc and clang
+            -- do. addresses start above 2^32, so no such type holds an
+            -- object's address (docs/semantics.md §5.13)
             if let .ptr _ p := v then
-              if env.detect && it.rank != .bool_ && (p.addr : Int) > it.maxVal x86_64 then
+              if env.detect && it.rank != .bool_ && it.width x86_64 < 64 &&
+                  (p.addr : Int) > it.maxVal x86_64 then
                 throw .addrTruncated
             return convert x86_64 it v
   | .call _ _      => throw (.notCore "call")
@@ -573,15 +587,12 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
       return .agg ty cells.toList
   -- a member's address (C11 6.5.2.3p3, p4): the whole struct or union p
   -- points to lies in p's live block (D8), and the member sits off bytes in.
-  -- the member designated is a member of an object of p's own type, so in
-  -- detection mode 6.5p7 must allow that type for the object at q, not only
-  -- the member's type at the member's offset. the check sits here, where the
-  -- address is formed, so &pb->y alone is refused too (docs §5.14)
+  -- forming it accesses nothing, so 6.5p7 is checked at the access through
+  -- it (designOk), not here: &pb->y alone is no violation (docs §5.14)
   | .field p _ off ty => do
       match ← evalExpr mem env p with
       | .ptr sty q => do
           arrayAt mem sty q
-          effTypeOk env.detect mem sty q
           return .ptr ty ⟨q.addr + off, q.prov⟩
       | .indet _ => throw .indetUse
       | _        => throw (.notCore "field")
@@ -599,7 +610,9 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
       match v with
       -- an array is its first element's address (C11 6.3.2.1p3)
       | .ptr (.array e2 len) p => do arrayAt mem (.array e2 len) p; return .ptr e2 p
-      | .ptr ty p => loadVal env.detect mem ty p
+      | .ptr ty p => do
+          if env.detect then designOk mem env e
+          loadVal env.detect mem ty p
       -- D5: the address of a load
       | .indet _  => throw .indetUse
       | _         => throw (.notCore "deref")
@@ -619,6 +632,36 @@ decreasing_by all_goals first
   | decreasing_tactic
   | (have := List.sizeOf_lt_of_mem ‹_ ∈ _›; simp_wf; omega)
   | (have := List.sizeOf_lt_of_mem ‹_ ∈ _›; simp only [Prod.mk.sizeOf_spec] at *; simp_wf; omega)
+
+-- C11 6.5.2.3p3, p4: an access through p->m designates a member of an
+-- object of p's own type, so 6.5p7 must allow that type for the object p
+-- points to, not only m's type at m's offset. e is the address the access
+-- goes through, walked as addrBase walks one (Elab.lean): a member, an
+-- element, an array's decay, and + or - (6.5.2.1p2), not a cast. the
+-- aggregate bullet counts only an object no member holds (whole), so
+-- struct wrap {int x;} over struct pt's x is refused, over an int not.
+-- each caller has evaluated e in detection mode first, so the walk
+-- evaluates with detection off: the same values, and linear, not
+-- exponential, in a -> chain's depth
+def designOk (mem : Mem) (env : Env) : CExpr → Except Trap Unit
+  | .field p _ _ _ => do
+      if let .ok (.ptr sty q) := evalExpr mem { env with detect := false } p then
+        effTypeOk env.detect mem sty q true
+      designOk mem env p
+  | .index b _ | .addrOf (.index b _) => designOk mem env b
+  | .deref x =>
+      match evalExpr mem { env with detect := false } x with
+      | .ok (.ptr (.array _ _) _) => designOk mem env x
+      | _                         => pure ()
+  | .binop op a b =>
+      if op != "+" && op != "-" then pure () else
+      match evalExpr mem { env with detect := false } a, evalExpr mem { env with detect := false } b with
+      | .ok (.ptr _ _), .ok (.ptr _ _) => pure ()
+      | .ok (.ptr _ _), _              => designOk mem env a
+      | _, .ok (.ptr _ _)              => designOk mem env b
+      | _, _                           => pure ()
+  | _ => pure ()
+termination_by e => sizeOf e
 
 -- the object an access of unseq touches, when its guard is nonzero: a
 -- variable's name, or the address and size of its bytes; none when it

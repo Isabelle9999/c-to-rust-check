@@ -108,7 +108,8 @@ where
     | _          => none
 
 -- *pe = e: the pointer, then the value (C11 6.5.16p3 leaves the order open);
--- in detection mode the pointee type must be one 6.5p7 allows for the object
+-- in detection mode the pointee type, and each struct pe is a member of
+-- (designOk), must be one 6.5p7 allows for the object
 def storeAt (mem : Mem) (env : Env) (pe e : CExpr) : Except Trap Mem := do
   let mem := seen mem env [pe, e]
   let pv ← evalExpr mem env pe
@@ -116,6 +117,7 @@ def storeAt (mem : Mem) (env : Env) (pe e : CExpr) : Except Trap Mem := do
   match pv with
   | .ptr ty p => do
       storeEffTyOk env.detect mem ty p
+      if env.detect then designOk mem env pe
       let (rt, rp) := (unionAt mem env pe).getD (ty, p)
       return recordEffTy (← storeVal mem p v) rt rp
   -- D5: the address of a store
@@ -129,6 +131,7 @@ def storeIndex (mem : Mem) (env : Env) (b i e : CExpr) : Except Trap Mem := do
   let q ← elemPtr n p ty len (← evalExpr mem env i) false
   let v ← evalExpr mem env e
   storeEffTyOk env.detect mem ty q
+  if env.detect then designOk mem env b
   let (rt, rq) := (unionAt mem env (.addrOf (.index b i))).getD (ty, q)
   return recordEffTy (← storeVal mem q v) rt rq
 

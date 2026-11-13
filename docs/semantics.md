@@ -440,6 +440,7 @@ this semantics does.
 | `free` or `realloc` of a pointer that is not the base of a live block an allocation returned: a declared object's address, a string literal, an interior pointer, one with no provenance | Undefined behavior | `.trapped .invalidFree`, in both modes (§5.15) |
 | `free` or `realloc` of a block already freed | Undefined behavior | `.trapped .doubleFree`, in both modes (§5.15) |
 | A value copied into allocated storage as an array of character type | The destination takes the source's effective type (6.5p6) | Each character store leaves the byte it writes with none, the type it had removed, so a later access to those bytes at any type is allowed until a non-character store types them again: a gap in detection mode, which reports no 6.5p7 violation there (§5.15) |
+| A plain `char` object accessed through an aggregate or union lvalue whose member is `signed char` or `unsigned char` (`struct { signed char s; }`), plain `char` being the counterpart of neither (6.2.5p15) | Undefined behavior (6.5p7) | Allowed in both modes: a missed report in detection mode, kept because gcc lets every character type alias everything; the reverse, a `struct { char s; }` lvalue over a `signed char` or `unsigned char` object, traps `.aliasViolation` in detection mode (§5.14) |
 | A never-written byte (a struct's padding, an uninitialized object's) read through a character type | Not undefined: padding takes unspecified values (6.2.6.1p6), and a read at a character type is defined whatever the representation (p5) | An indeterminate value, which traps `.indetUse` where it is used, as clang's memory sanitizer reports (§5.2, §5.12) |
 | Read of a never-written struct or union whose address is never taken, copied whole (6.3.2.1p2) | Undefined behavior | Copied, bytes and all; no trap: every struct and union is a memory object, and a struct value is never a trap representation (6.2.6.1p6); a member read from the copy is still an indeterminate value (§5.3) |
 | Expression evaluation order | Unspecified | Fixed left-to-right (elaborator makes all side-effecting subexpressions explicit before evaluation) |
@@ -605,8 +606,9 @@ arm rule is not duplicated in the elaborator.
 **Run time.** A pointer value (`Value.ptr`) is an address and a
 provenance (the block it points into, or none), with the type its loads
 and stores use.  Memory (`Config.mem`, `CSemantics/Memory.lean`) is a
-list of blocks of byte cells; a block is allocated at address 4096 or
-above, with a free byte after it, and is never reused, so a dangling
+list of blocks of byte cells; a block is allocated at address 2³² + 4096
+or above, past every 32-bit value as an x86-64 address is (§5.13), with a
+free byte after it, and is never reused, so a dangling
 pointer always finds its dead block.
 
 - **Memory objects.** An array, and a variable whose address `&` takes
@@ -1261,17 +1263,19 @@ exposed set (ISO/IEC TS 6010), as §5.12's byte copies do.
   not copied, so the cast traps `deadPtrUse` (§5.2).  An address the
   integer type cannot hold (6.3.2.3p6) is truncated by `convert`, as gcc
   and clang truncate it, and traps `addrTruncated` in detection mode
-  (§5.4, the deviation table).  Which casts that reaches is this
-  allocator's, as §5.12's `misaligned` is, and the address decides it, not
-  the destination's width alone: the allocator bumps addresses up from
-  4096 (§5.2), so a character-width destination always traps, a `short`
-  one once the program's objects reach past 32767 — a `char big[40000]`
-  local is enough — and a 32-bit one only in a program whose allocations
-  pass 2³¹, which no corpus program approaches.  So in a program of
-  ordinary size `(int)p` and `(unsigned)p` are
-  defined here in both modes, and a round trip back through a pointer
-  works, where the same program on a native run loses the top half of the
-  address and crashes.
+  (§5.4, the deviation table).  For a destination narrower than 64 bits
+  the address decides it, not the destination's width: the allocator
+  starts above 2³² (§5.2), as an x86-64 address is, so no such type holds
+  an object's address.  A 64-bit destination holds every address, so
+  `(intptr_t)(void *)(intptr_t)-1` is -1 in both modes, as gcc and clang
+  give it.  `(int)p` and `(unsigned)p` trap in detection mode, and in
+  defined mode keep the low half of the address, so a round trip back
+  through a pointer finds no object and the access traps `oobDeref`, as
+  the same program on a native run crashes.  The same holds of a round
+  trip through `uintptr_t` and then `int`, whose second conversion is
+  between integers (6.3.1.3p3), so in both modes no cast traps and the
+  access does.  A pointer with no object may hold a small
+  address (`(int *)((uintptr_t)1 << 20)`), and its cast to `int` fits.
 - **Integer to pointer.**  `(int *)u` is the pointer at the address `u`
   reduces to as a `uintptr_t`, with the provenance `synth` gives it: the
   live exposed object whose range or one past its end holds the address, or
@@ -1342,11 +1346,12 @@ exposed set (ISO/IEC TS 6010), as §5.12's byte copies do.
   (§5.10) is a static here, so the same rule places it, and that is not
   where gcc and clang place one: both emit a literal into a read-only
   section with no alignment beyond a byte, so
-  `(uintptr_t)"0123456789abcdef" % 16` is 0 here and 4 under gcc and clang
-  at `-O0` and `-O2`.  A literal's address residue is therefore not
+  `(uintptr_t)"0123456789abcdef" % 16` is 0 here and has no one value
+  there: it differs between gcc and clang, and with the other literals in
+  the file.  A literal's address residue is therefore not
   address-independent, and no corpus program or oracle case reads one.
 - **Addresses are not observed.**  An address value is this allocator's (a
-  block at 4096 or above, §5.2), not a native run's, so no corpus program
+  block at 2³² + 4096 or above, §5.2), not a native run's, so no corpus program
   and no oracle case prints, returns or branches on one.  What they test is
   address-independent: a round trip, the difference between two element
   addresses, an array variable's alignment residue, and tag bits set and
@@ -1359,14 +1364,18 @@ compared and then dereferenced (`oobDeref`), `(_Bool)p`, an object's own
 alignment, a member's address, a one-past-the-end address rebuilt — each
 value the one gcc and clang give at `-O0` and `-O2`, and none of them
 changed by detection mode — then a narrowing cast's truncation and its
-`addrTruncated`, the same for a `short` destination past a `char[40000]`
-local, an unaligned address cast to `int *` and its `misaligned`, the same
+`addrTruncated`, the same for an `unsigned` destination, a `-1` sentinel
+through `intptr_t` and `void *` in both modes, an unaligned
+address cast to `int *` and its `misaligned`, the same
 cast inside a program every oracle defines, whose tag is cleared on the
 pointer side, an address through an `int` and back to a pointer, which
-neither mode traps because this allocator's addresses fit, a dangling
+traps `oobDeref` as a native run crashes (and `addrTruncated` first in
+detection mode for a direct `(int)p`), a dangling
 pointer's `deadPtrUse`, the elaborated program compiled by gcc, and the
-four casts C rejects, each for its reason; `runExposure`, ten programs for
-a statement's own exposures, including two round trips nested in one
+four casts C rejects, each for its reason; `runExposure`, fifteen programs for
+a statement's own exposures, a round trip in each statement that
+evaluates (a return, an initializer, a store to an element, a store
+through a pointer, an `if`'s condition and a call's argument), two round trips nested in one
 statement, the same nested shape through a punned lvalue — the one program
 here whose read 6.5p7 refuses, so it traps in detection mode and keeps its
 value without it (§5.14) — an object exposed only after it ends, a
@@ -1413,13 +1422,18 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
   (`compatible`, §5): a type compatible with an effective type at that
   offset, qualified or not, so a `const` cast away changes nothing; its
   signed or unsigned counterpart, so an `int` object reads through
-  `unsigned *`, and `signed char` and `unsigned char` both count for a
-  plain `char` object, though plain `char` counts for neither (6.2.5p15):
-  a `struct { signed char s; }` lvalue over a `char` object is allowed,
-  a `struct { char s; }` over a `signed char` one refused; an aggregate or union type with such a type among its
+  `unsigned *`; an aggregate or union type with such a type among its
   members at any depth, which allows a whole-struct copy and a struct
   lvalue over one member's own object; and any character type (`char`,
   `signed char`, `unsigned char`), whatever the object holds (6.2.6.1p5).
+  Plain `char` is the signed or unsigned counterpart of neither `signed
+  char` nor `unsigned char` (6.2.5p15), so p7's aggregate bullet allows a
+  `struct { signed char s; }` or `struct { unsigned char s; }` lvalue over
+  a plain `char` object in neither direction; this semantics allows that
+  direction and refuses the reverse, `struct { char s; }` over a `signed
+  char` object (`aliasBase`).  The allowed direction is a missed report,
+  kept because gcc lets every character type alias everything and
+  detection mode must not trap a program in doubt (the deviation table).
   Only an effective type whose own extent covers the whole access counts,
   since p7 is about the object accessed: `struct A { int x; int y; }` read
   or written through a `struct B` of the same members is refused, because
@@ -1449,15 +1463,25 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
   through a pointer into the union — `*(int *)&u`, `(short *)&u` and
   `(unsigned char *)&u` all read the same union's bytes.
 - **Where it is checked.**  `effTypeOk` (`CSemantics/Eval.lean`), inside
-  `loadVal`, before the two stores (`storeAt`, `storeIndex`,
-  `CSemantics/Step.lean`), and at a member's address (`.field`), where the
-  member designated is a member of an object of the pointer's own type
-  (6.5.2.3p3, p4): `pb->y` through a `struct B *` that holds a `struct A`'s
-  address is refused even though the member's own type matches at the
-  member's offset, since there is no `struct B` object there.  That check
-  sits where the member's address is formed, so `&pb->y` alone is refused
-  too, with nothing read or written: 6.5.2.3p4 designates no member of a
-  `struct B` object there either.  In defined mode it returns at once, so
+  `loadVal` and before the two stores (`storeAt`, `storeIndex`,
+  `CSemantics/Step.lean`).  An access through a member designates a member
+  of an object of the pointer's own type (6.5.2.3p3, p4), so at those same
+  loads and stores `designOk` checks that type too, for the object the
+  pointer points to: `pb->y` read or written through a `struct B *` that
+  holds a `struct A`'s address is refused even though the member's own type
+  matches at the member's offset, since there is no `struct B` object
+  there.  `designOk` walks the address the access goes through — a member
+  of a member, an array member's element, an array's decay, and `+` or `-`
+  on it (6.5.2.1p2), but not a cast — so `pb->in.x`, `pb->arr[1]`, `pb->arr[1]
+  = v` and `*(pb->arr + 1)` are refused as `pb->y` is.  For the pointer's
+  type, the aggregate bullet counts only an object no struct or union
+  member holds, the recorded type or an array's element there, so `w->x`
+  through `struct wrap { int x; }` over a `struct pt`'s `x` is refused,
+  since `pt`'s member holds that `int`, while over an `int` object or an
+  `int` element it is allowed (the ADR).  Forming a member's
+  address (`.field`) accesses nothing, and 6.5p7 governs accesses, so
+  `&pb->y` alone is no violation, and an `int` read through the `int *` it
+  gives is p7's first bullet.  In defined mode it returns at once, so
   nothing is checked and no result changes; a pointer with no provenance,
   one into a dead block, or one whose access does not lie whole in its block
   is left to the access's own trap (§5.2), which names the lifetime or the
@@ -1471,9 +1495,7 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
   written reports it and not `indetUse`: the type is the first thing wrong
   with such an access.  No transition family is new.
 - **The trap.**  `aliasViolation` in detection mode (§5.4), at the access,
-  J.2 entry 37, clause 6.5 (§5.5, the deviation table).  For a member's
-  address alone that entry, whose text is about an object having its stored
-  value accessed, is the nearest one rather than an exact one.
+  J.2 entry 37, clause 6.5 (§5.5, the deviation table).
 - **Gaps.**  A value copied into an object as an array of character type
   does not give the destination the source's effective type (6.5p6's third
   sentence), and `memcpy` has no model, so of 6.5p6's two ways for storage
@@ -1488,17 +1510,21 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
   `int`.
 
 Tests: `tests/locations/aliasing.c` (`runAliasing`): one case per access of
-6.5p7, the 17 it allows — the same type, a `const` cast away, the unsigned
+6.5p7, the 21 it allows — the same type, a `const` cast away, the unsigned
 counterpart, each of the three character types, a union read through each
 member and through a pointer into it, a whole-struct copy, a struct lvalue
 over one member's object, a member of a struct inside a struct, an array
 element, an enum object through `int *`, a union lvalue over a struct's
-leading `int` — each the value gcc and clang give at `-O0` and `-O2` and
-the same in both modes, then the 14 it refuses, among them an indexed store
-through a punned lvalue (`storeIndex`'s own check), a whole struct read and
-written through another tag and through another layout, a member read and
-written through a pointer to another tag and a member's address alone (the
-`.field` check), an aggregate
+leading `int`, a member's address through a pointer to another tag and an
+`int` read through it, and a member through `struct wrap` over an `int`
+and over an `int` element — each the value gcc and clang give at `-O0` and
+`-O2` and the same in both modes, then the 19 it refuses, among them an
+indexed store through a punned lvalue (`storeIndex`'s own check), a whole
+struct read and written through another tag and through another layout, a
+member read and written through a pointer to another tag, a member of a
+member, an array member's element read, written and read through `+`, a
+member read and written through `struct wrap` over a `struct pt`'s `int`
+(the `designOk` check), an aggregate
 with no member of the object's type, and a `char *` object read through
 `const char **`, each trapping `aliasViolation` on its own line in
 detection mode while defined mode reads or writes the bytes;
@@ -1599,8 +1625,10 @@ kind of object §5.2's rules reach through a pointer only.
   allocated storage its effective type for the bytes it writes (6.5p6,
   `recordEffTy`), so in detection mode a later read of those bytes through
   another type is one 6.5p7 refuses.  A store to allocated storage is never
-  refused itself, since it is what sets the type (`storeEffTyOk`); a
-  declared object's stores are checked as before.  A second store replaces
+  refused itself, since it is what sets the type (`storeEffTyOk`), though
+  the struct a store through a member designates is checked as on any
+  object (`designOk`, §5.14); a declared object's stores are checked as
+  before.  A second store replaces
   the type of the bytes it writes, as 6.5p6's second sentence has it, and
   only of those: the types are recorded per offset and the newest covering
   one is the byte's (`effTypesAt`), so after `*p = i; *(short *)p = 1` a
