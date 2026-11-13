@@ -2216,6 +2216,19 @@ private def runCallOrder : IO Unit := do
       (11, []), (12, [(45, ["setv"])])] do
     let got ← notes vp "f" [.scalar (vi32 k)]
     if got != want then throw (IO.userError s!"call order: f({k}): expected {want}, got {got}")
+  -- x reached through an integer, by the check (f(11)) or by s's store
+  -- (f(-11)): each is found in the memory its statement evaluates in, with
+  -- that statement's own exposures (§5.13); gcc and clang give f(11) = 111
+  let path := "/tmp/lean_call_order.c"
+  IO.FS.writeFile path ("typedef unsigned long uintptr_t;\nint x;\nint g(void) { x = 2; return 1; }\n" ++
+    "int s(void) { *(int *)(uintptr_t)&x = 2; return 1; }\n" ++
+    "int f(int k) { x = k; if (k > 0) return *(int *)(uintptr_t)&x * 10 + g(); return x * 10 + s(); }\n")
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let rt ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"call order: {repr e}"))
+  for (k, want) in [(11, [(5, ["g"])]), (-11, [(5, ["s"])])] do
+    let got ← notes rt "f" [.scalar (vi32 k)]
+    if got != want then throw (IO.userError s!"call order: a round trip: f({k}): expected {want}, got {got}")
   let mut seen : List (String × Nat × List String) := []
   for name in ← corpusNames do
     let vp ← ofExcept (fullPipeline (← parseGolden name) |>.mapError (fun e => s!"call order {name}: {repr e}"))
@@ -2234,7 +2247,7 @@ private def runCallOrder : IO Unit := do
       seen := (got.map fun (l, cs) => (name, l, cs)).foldl (fun s x => if s.contains x then s else s ++ [x]) seen
   if seen != [("stored_values", 30, ["put"]), ("stored_values", 31, ["put"]), ("stored_values", 33, ["put"])] then
     throw (IO.userError s!"call order: corpus notes {seen}")
-  IO.println "call order: f's notes on their lines; in the corpus only stored_values's three, on every input"
+  IO.println "call order: f's notes on their lines, a check and a call reaching an object through an integer too; in the corpus only stored_values's three, on every input"
 
 -- a loop's test (tests/locations/loop_test.c) runs before or after each
 -- pass: from the second, what it traps or notes is at the loop's line, a
@@ -2663,8 +2676,12 @@ private def runVoids : IO Unit := do
 -- a statement sees its own exposures (TS 6010): an object a statement's
 -- expressions expose is exposed for all of them, so a round trip through an
 -- integer, a pointer copied byte by byte and a struct holding one keep
--- their object in the statement that exposes it, a return, an initializer,
--- either store, an if's condition and a call's argument alike; two round trips nested in
+-- their object in the statement that exposes it, in every statement kind
+-- that evaluates: a return, an object's and a scalar's initializer, a
+-- scalar assignment, either store, an if's and a while's condition, a
+-- loop's retest, and a call's argument where the call initializes, assigns
+-- or is the statement, the round trip the first exposure of x in each, so
+-- each fails if its rule evaluated without `seen`; two round trips nested in
 -- one statement too, where the second exposure is found only once the first
 -- is taken (the fixed point in `seen`); an object exposed only
 -- after it ends still gives no provenance, and a synthesis sequenced before
@@ -2695,6 +2712,28 @@ private def runExposure : IO Unit := do
         .ok 5),
       ("a round trip in a call's argument",
         "int g(int *p) { return *p; } int f(int k) { int x = k; return g((int *)(unsigned long)&x); }",
+        .ok 5),
+      ("a round trip in a scalar's initializer",
+        "int f(int k) { int x = k; int y = *(int *)(unsigned long)&x; return y; }",
+        .ok 5),
+      ("a round trip assigned to a scalar",
+        "int f(int k) { int x = k; int y = 0; y = *(int *)(unsigned long)&x; return y; }",
+        .ok 5),
+      ("a round trip in a while's condition",
+        "int f(int k) { int x = k; int n = 0; while (*(int *)(unsigned long)&x > n) n++; return n; }",
+        .ok 5),
+      -- the first test's || skips the round trip, so the retest exposes x
+      ("a round trip in a loop's retest",
+        "int f(int k) { int x = k; int n = 0; " ++
+          "while (n == 0 || *(int *)(unsigned long)&x != k) n = n + 4; return n + 1; }",
+        .ok 5),
+      ("a round trip in an assigning call's argument",
+        "int g(int *p) { return *p; } int f(int k) { int x = k; int y = 0; " ++
+          "y = g((int *)(unsigned long)&x); return y; }",
+        .ok 5),
+      ("a round trip in a call statement's argument",
+        "void s(int *p, int k) { *p = k; } int f(int k) { int x = 0; " ++
+          "s((int *)(unsigned long)&x, k); return x; }",
         .ok 5),
       ("a pointer copied byte by byte",
         "int f(int k) { int b = k; int *pb = &b; unsigned char *y = (unsigned char *)&pb; " ++

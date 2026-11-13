@@ -18,9 +18,11 @@ lake build crun >/dev/null
 
 {
   echo "# perf baseline"
-  echo "# machine: $(uname -srmo)"
+  # no kernel or vendor strings
+  echo "# machine: $(uname -sm), $(nproc) cores"
   echo "# lean: $(lean --version)"
-  echo "# gcc: $(gcc --version | head -1)"
+  echo "# gcc: $(gcc -dumpfullversion)"
+  echo "# clang: $(clang -dumpversion)"
   echo "# generated: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo "# program  steps  wall_ms"
 } > "$OUT"
