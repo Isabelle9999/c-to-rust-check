@@ -54,7 +54,10 @@ not `*` of an address.
   reduces it modulo 2^width, `_Bool` by comparing with 0, so a value a
   signed field cannot hold wraps as gcc gives (6.3.1.3p3), in both modes.
   An assignment's value is the field's after the store (6.5.16p3); `++`,
-  `--` and compound assignment store as `=` does. `&` and `sizeof` of a
+  `--` and compound assignment compute at the field's promoted type
+  (6.3.1.1p2, 6.5.3.1p2) and store as `=` does, so on a field promoted to
+  `int` the operation traps `signedOverflow` in detection mode where it
+  overflows `int`, as any `int` operation does. `&` and `sizeof` of a
   bit-field are `BitfieldOperand` (6.5.3.2p1, 6.5.3.4p1).
 - **Its type.** `bitType` is 6.3.1.1p2 as clang applies it to every
   integer type: a field narrower than `int` is `int`, one of `int`'s width
@@ -128,19 +131,25 @@ one transition family, `assignBits` and `assignBitsTrap`; no `CType` or
 `Value` constructor is new. Every corpus program from before runs in the
 same steps.
 
-The deviation table gains four rows: the gap a bit-field store leaves,
+The deviation table gains five rows: the gap a bit-field store leaves,
 taking a never-written byte's other bits and an indeterminate value as 0
 bits, so detection mode reports no `indetUse` where the memory sanitizer
 reports the use; a value a signed field cannot hold, wrapped as gcc gives;
-a field wider than `int` at its declared type, clang's; and the address
+a field wider than `int` at its declared type, clang's; `++` or `--` on a
+field promoted to `int` that overflows it (`unsigned u : 31` at
+2^31 - 1), undefined in C and trapped `signedOverflow` in detection mode,
+which the undefined behavior sanitizers of gcc and clang report for
+`s.u += 1` but not for `s.u++`; and the address
 of a misaligned packed member, which detection mode traps at the `&` while
 the undefined behavior sanitizer reports only at the load, as for a
 misaligned cast (0027). gcc and clang accept that `&` under `-Werror`
 (`-Waddress-of-packed-member` fires for `__attribute__((packed))` only),
 so an input that takes the address and accesses nothing through it is
 defined to the oracle and traps here in detection mode. No bit-field store traps in either mode but
-through its block (`constWrite`, `literalWrite`) or its pointer, and the
-packed `&` is the one trap detection mode gains.
+through its block (`constWrite`, `literalWrite`) or its pointer, though
+the arithmetic of a `++`, `--` or compound assignment before it can
+(`signedOverflow`, detection mode), and the packed `&` is the one trap
+detection mode gains.
 
 The checks for unsequenced accesses count in bits (0019): a byte range is
 8 times its address and size and a bit-field its own bits, so two fields

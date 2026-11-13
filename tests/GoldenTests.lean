@@ -4002,8 +4002,10 @@ private def runFnPtrs : IO Unit := do
 -- (6.3.1.1p2, 6.5.16.1p2), gives what gcc and clang give at -O0 and -O2,
 -- the same in detection mode; a field wider than int (case 30) is clang's
 -- alone, as gcc computes it at its own width; the undefined cases trap on
--- their lines in both modes, one field stored twice unordered (case 33,
--- 6.5p2) too; a store elaborates to a .bitfield target and a
+-- their lines in both modes, one field stored twice unordered (case 35,
+-- 6.5p2) too; a pointer's bytes read through a bit-field expose it (cases
+-- 31, 32); ++ past int on a 31-bit field traps in detection mode only
+-- (case 36); a store elaborates to a .bitfield target and a
 -- cast to the declared type; the elaborated render compiles; a width C
 -- forbids, a struct with no named member, and & or sizeof of a bit-field
 -- are rejected, each for its reason
@@ -4014,7 +4016,7 @@ private def runBitfields : IO Unit := do
   let run (k : Int) (d : Bool) := runProgram vp "f" [.scalar (vi32 k)] 100000 d
   let vals : List Int := [404, 804, 822, 433, 24044, 15551, 88, 44007, 2309, 12091009, 44046,
     411, 4815, 13013, 6, 11, 31632, 11717, 10, 93, 10, 43163, 7003100, 742, 2241, 26125, 326,
-    27254, 2828, 52930, 256]
+    27254, 2828, 52930, 256, 42, 42]
   let ks : List Int := (List.range vals.length).map Int.ofNat
   for (k, v) in ks.zip vals do
     match run k false with
@@ -4024,13 +4026,19 @@ private def runBitfields : IO Unit := do
     if (run k true).toOption != (run k false).toOption then
       throw (IO.userError s!"bitfields: f({k}): detection mode gives {repr (run k true)}")
   -- an undefined case traps on its own line, in both modes
-  for (k, t, line) in [(31, Trap.indetUse, 282), (32, .constWrite, 289), (33, .unsequenced, 296)] do
+  for (k, t, line) in [(33, Trap.indetUse, 311), (34, .constWrite, 318), (35, .unsequenced, 325)] do
     for d in [false, true] do
       match run k d with
       | .ok (.trapped t' (some l)) =>
         if t' != t || l.line != line then
           throw (IO.userError s!"bitfields: f({k}): expected {repr t} on line {line}, got {repr t'} on {l.line}")
       | r => throw (IO.userError s!"bitfields: f({k}): expected {repr t}, got {repr r}")
+  -- ++ on a 31-bit unsigned field at its largest value overflows int:
+  -- detection mode traps, defined mode wraps and stores 0
+  match run 36 true, run 36 false with
+  | .ok (.trapped .signedOverflow (some l)), .ok (.done (some (.int _ 0))) =>
+    if l.line != 331 then throw (IO.userError s!"bitfields: f(36): trapped on line {l.line}")
+  | r, r' => throw (IO.userError s!"bitfields: f(36): expected signedOverflow and 0, got {repr r}, {repr r'}")
   -- against gcc and clang, as runFnPtrs compares
   let src ← IO.FS.readFile "tests/locations/bitfields.c"
   let cSrc := "#include <stdio.h>\n" ++ src ++

@@ -366,6 +366,33 @@ def test_struct_view_bitfields() -> None:
     )
 
 
+_ENUM_SRC = (
+    "/* en | DEFINED | struct s f(int k) */\n"
+    "enum col { red, green, blue };\n"
+    "struct s { enum col c; enum col d : 2; int x; };\n"
+    "struct s f(int k) { struct s r = {green, blue, k}; return r; }\n"
+)
+
+
+def test_struct_view_enum() -> None:
+    # an enum member, a plain one and a bit-field, prints as a number
+    with tempfile.TemporaryDirectory() as td:
+        src = os.path.join(td, "prog.c")
+        with open(src, "w") as fh:
+            fh.write(_ENUM_SRC)
+        r = subprocess.run(
+            [sys.executable, os.path.join(_ROOT, "oracle", "gen_harness.py"), src, td],
+            capture_output=True,
+            text=True,
+        )
+    assert r.returncode == 0, r.stderr
+    line = next(ln for ln in r.stdout.splitlines() if "printf" in ln)
+    assert line.strip() == (
+        'printf("{c = %lld, d = %lld, x = %lld}\\n", '
+        "(long long)_result.c, (long long)_result.d, (long long)_result.x);"
+    )
+
+
 _FLEX_SRC = (
     "/* fl | DEFINED | struct s f(int k) */\n"
     "struct s { unsigned n; int c; int a[]; };\n"

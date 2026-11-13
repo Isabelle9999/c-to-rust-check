@@ -85,6 +85,20 @@ struct wide {
     unsigned long long x : 40;
 };
 
+struct u31 {
+    unsigned u : 31;
+};
+
+union pall {
+    int *p;
+    struct { unsigned long a : 64; } s;
+};
+
+union phalf {
+    int *p;
+    struct { unsigned long lo : 8, hi : 56; } s;
+};
+
 static struct pad sp = {5, 9};
 
 struct adj mk(int k) {
@@ -275,25 +289,47 @@ int f(int k) {
         w.x = (1ull << 40) - 1 + (unsigned)(k - 30);
         return (int)((w.x + 1) >> 32);
     }
-    /* undefined: a field no store reached */
+    /* a pointer's bytes read through a bit-field expose its block, so a
+       pointer rebuilt from them is one (TS 6010 4.2.5) */
     if (k == 31) {
+        int x = k + 11;
+        union pall c;
+        c.p = &x;
+        return *(int *)c.s.a;
+    }
+    if (k == 32) {
+        int x = k + 10;
+        union phalf c;
+        c.p = &x;
+        c.s.lo = c.s.lo;
+        return *c.p;
+    }
+    /* undefined: a field no store reached */
+    if (k == 33) {
         struct adj s;
         s.a = 1;
         if (s.c) return 1;
         return 2;
     }
     /* undefined: a store to a const object */
-    if (k == 32) {
+    if (k == 34) {
         const struct adj s = {1, 2, 3};
         struct adj *p = (struct adj *)&s;
         p->b = k;
         return s.b;
     }
     /* undefined: one field stored twice, unordered */
-    if (k == 33) {
+    if (k == 35) {
         struct adj s = {1, 2, 3};
         struct adj *p = &s, *q = &s;
         return (p->a = 1) + (q->a = 2);
+    }
+    /* undefined: a 31-bit unsigned field is an int (6.3.1.1p2), so ++ at
+       its largest value overflows (6.5.3.1p2) */
+    if (k == 36) {
+        struct u31 s = {2147483647u};
+        s.u++;
+        return (int)s.u;
     }
     return 0;
 }

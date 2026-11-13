@@ -415,7 +415,10 @@ mode adds one more, an integer cast to a pointer type its address is not
 aligned for, where C leaves the conversion to the implementation and makes
 only the access undefined, and one on a program outside C, the address of
 a member under `#pragma pack` not aligned for its type, which it traps at
-the `&` where gcc and clang give a pointer (§5.17).  One row is a limit of
+the `&` where gcc and clang give a pointer (§5.17).  One row follows C
+where the sanitizers do not: `++` or `--` on a bit-field promoted to `int`
+that overflows it traps in detection mode, which neither sanitizer reports
+(§5.17).  One row is a limit of
 this allocator, not of C: a request past 16 MiB of live allocated storage
 is a null pointer, which C allows and no native build gives.  Four rows
 are gaps rather than deviations.  Three are on allocated storage: a copy
@@ -476,6 +479,7 @@ this semantics does.
 | Enum's integer type | Implementation-defined | `unsigned int` when no enumerator is negative, else `int` |
 | A value a signed bit-field cannot hold, stored to it (6.3.1.3p3) | Implementation-defined | Wraps to the field's width, as gcc gives, in both modes: no trap (§5.17) |
 | The type of a bit-field wider than `int` in an expression (6.3.1.1p2, 6.7.2.1p10) | Implementation-defined | Its declared type, as clang gives; gcc computes at the field's own width, so the two split on a value past it (§5.17) |
+| `++` or `--` on a bit-field promoted to `int` (6.3.1.1p2), at a value the `+ 1` or `- 1` takes out of `int` (`unsigned u : 31` at 2³¹ − 1; `++E` is `E += 1`, 6.5.3.1p2) | Undefined behavior (6.5p5) | Wraps as signed integer overflow does above, and the store reduces the result to the field's width. In detection mode (§5.4), `.trapped .signedOverflow`, as for `s.u += 1`; gcc's and clang's undefined behavior sanitizers report `s.u += 1` but not `s.u++` or `s.u--`, so such an input is DEFINED to the oracle and traps here in detection mode (§5.17) |
 | Call to undeclared function | Undefined behavior | `.trapped (.unknownFunction name)` |
 | The `}` of a non-void function reached, its call's value used (6.9.1p12) | Undefined behavior | `.trapped (.noReturnValue fn)` |
 
@@ -818,8 +822,10 @@ A run is in one of two modes (ADR 0017), chosen when it starts
   under `#pragma pack` that is not aligned for the member's type traps
   with `.misaligned` at the `&`, as a pointer cast does (§5.17), the one
   trap the layout work adds to this mode; no bit-field store's value traps
-  in either mode, since a value a field cannot hold wraps to its width
-  (§5.17). Every other trap is
+  in either mode, since a value a field cannot hold wraps to its width,
+  but the `+`, `-` or other operator of a `++`, `--` or compound
+  assignment on a field promoted to `int` traps `.signedOverflow` as any
+  `int` operation does (§5.17). Every other trap is
   the same in both modes, and on an input with none of these the two
   modes give the same result. The two free traps are among those: a free
   of a pointer no allocation returned is `.invalidFree` and a second free
@@ -2169,7 +2175,9 @@ gcc and clang follow.  A definition may be packed by `#pragma pack` (below).
   the field lies in: a never-written byte among them gives an
   indeterminate value of `bitType`, which traps `.indetUse` where it is
   used, as any other does; otherwise the field's bits, sign-extended for a
-  signed declared type (6.7.2.1p10).
+  signed declared type (6.7.2.1p10).  Those bytes, where a stored
+  pointer's, expose its object as any integer read of them does
+  (`exposes`, §5.12).
 - **The store.**  `p->f = e` is `storeBits` (`CSemantics/Step.lean`) and
   the `Step` constructors `assignBits` and `assignBitsTrap`, `=` only: `p`
   checked as the read checks it, then `e`'s value, 0 or 1 for `_Bool` by
@@ -2184,8 +2192,13 @@ gcc and clang follow.  A definition may be packed by `#pragma pack` (below).
   (6.5.16.1p2: `_Bool b : 1` set from `1L << 32` is 1), and an
   assignment's value is the field's after the store (6.5.16p3): the
   struct's address is kept in a temporary, the store made through it and
-  the field read back.  `++`, `--` and compound assignment store as `=`
-  does, so they wrap at the width.
+  the field read back.  `++`, `--` and compound assignment compute at the
+  field's promoted type (6.3.1.1p2; `++E` is `E += 1`, 6.5.3.1p2) and store
+  the result as `=` does, so the store wraps at the width, but the
+  operation itself can overflow: `++` on `unsigned u : 31` at 2^31 - 1 is
+  an `int` overflow, `.signedOverflow` in detection mode, where gcc's and
+  clang's undefined behavior sanitizers report `s.u += 1` and not `s.u++`
+  (deviation table).
 - **Unsequenced accesses.**  A check's locations are in bits (§5.6): a
   byte range is 8 times its address and size, a bit-field its own bits, so
   two bit-fields of one byte are two objects and `(s.a = k) + (s.b = k)` is
@@ -2200,19 +2213,25 @@ that would straddle moved to the next unit, `int : 0`, an unnamed field
 padding, a `char` member before an `int` field, `_Bool`, `char`, `short`,
 `long long` and enum fields, a union of bit-fields, a static struct, a
 list passing over an unnamed field, a nested list and a value too wide for
-its field wrapping; then fifteen cases reading and storing fields: a read
+its field wrapping; then seventeen cases reading and storing fields: a read
 after a list, stores read back, `s.u - 8 < 0` for a 3-bit and a 32-bit
 unsigned field, a signed field wrapping, a `_Bool` field from a wide
 value, compound assignments, `++` and `--` wrapping at the width and their
 values, an assignment's value, two fields of one byte stored in one
 expression, a field through a pointer, of an array element, of a struct a
-call returns and of a const struct, and `unsigned long long x : 40` at its
-largest value plus 1 (clang's value; gcc's is 0) — each against gcc and
-clang at -O0 and -O2 and unchanged in detection mode, the elaborated render
-compiled by gcc; then two undefined cases, each trapping on its line in
-both modes: a field no store reached read as a condition (`.indetUse`) and
-a store through a pointer casting a const struct's `const` away
-(`.constWrite`).  It checks that a store elaborates to a `.bitfield`
+call returns and of a const struct, `unsigned long long x : 40` at its
+largest value plus 1 (clang's value; gcc's is 0), and a pointer's bytes
+read through a bit-field of a union, `unsigned long a : 64` cast back to
+`int *` and `lo = lo` on an 8-bit field before a read through the
+pointer, so the read exposes the pointer's block and the pointer rebuilt
+from it reads the object (TS 6010 4.2.5) — each against gcc and clang at
+-O0 and -O2 and unchanged in detection mode, the elaborated render
+compiled by gcc; then the undefined cases, each trapping on its line in both modes:
+a field no store reached read as a condition (`.indetUse`), a store
+through a pointer casting a const struct's `const` away (`.constWrite`)
+and one field stored twice unordered (`.unsequenced`); and `++` on
+`unsigned u : 31` at 2^31 - 1, `.signedOverflow` in detection mode and 0
+in defined mode.  It checks that a store elaborates to a `.bitfield`
 target and a cast to the declared type, and rejects each width C forbids,
 a struct with no named member, `&s.b`, `sizeof s.b` and `int *q = &s.b;`,
 each for its reason, and a store and `++` to a `const int a : 3` member,

@@ -109,7 +109,8 @@ def _view(data: dict[str, Any], ty: Any, expr: str) -> tuple[str, list[str]]:
         ]
     if isinstance(ty, dict) and "ptr" in ty:
         _die("a pointer in a struct result has no address to compare")
-    name = ty["type"] if isinstance(ty, dict) and "type" in ty else ty
+    # an enum: none
+    name = ty.get("type") if isinstance(ty, dict) else ty
     if name in _UNSIGNED:
         return "%llu", [f"(unsigned long long){expr}"]
     return "%lld", [f"(long long){expr}"]

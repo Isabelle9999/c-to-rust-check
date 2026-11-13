@@ -847,6 +847,15 @@ def exposes (mem : Mem) (env : Env) : CExpr → List BlockId
         | .ok (.ptr ty p) => fragsAt mem ty p
         | _ => []
       own ++ exposes mem env pe
+  -- the bytes the field lies in, as the read loads them
+  | .bitfield pe _ off shift width _ =>
+      let own := match evalExpr mem env pe with
+        | .ok (.ptr _ q) =>
+            match loadBytes mem ⟨q.addr + off, q.prov⟩ ((shift + width + 7) / 8) with
+            | .ok cells => cells.filterMap fun | .frag r _ => r.prov | _ => none
+            | .error _ => []
+        | _ => []
+      own ++ exposes mem env pe
   | .binop op l r =>
       let skip := (op == "&&" || op == "||") &&
         match evalExpr mem env l with
@@ -862,7 +871,7 @@ def exposes (mem : Mem) (env : Env) : CExpr → List BlockId
         | some it, .ok (.ptr _ p) => if it.rank == .bool_ then [] else p.prov.toList
         | _, _ => []
       own ++ exposes mem env e
-  | .unop _ e | .quiet e | .field e _ _ _ | .bitfield e _ _ _ _ _ => exposes mem env e
+  | .unop _ e | .quiet e | .field e _ _ _ => exposes mem env e
   | .agg _ items => items.attach.flatMap fun ⟨(_, _, _, _, e), _⟩ => exposes mem env e
   | .callPtr fe args => exposes mem env fe ++ args.attach.flatMap fun ⟨a, _⟩ => exposes mem env a
   -- a check evaluates each guard, and the address of each access whose
