@@ -244,12 +244,16 @@ def heapAlloc (m : Mem) (size : Nat) (loc : Option Loc) : Option (Mem × BlockId
       some ({ m' with heaps := m'.heaps.insert b loc, heapLive := m'.heapLive + size }, b)
 
 -- an allocated block given back (C11 7.22.3.3): freed like any other, and
--- its bytes leave the live total; a block that is not live is unchanged, as
--- free gives none for it
+-- its bytes leave the live total and their effective types (heapTys), which
+-- no access reads again; a block that is not live is unchanged, as free
+-- gives none for it
 def heapFree (m : Mem) (b : BlockId) : Mem :=
   match free m b with
   | none    => m
-  | some m' => { m' with heapLive := m'.heapLive - (m.blocks[b]?.map (·.size)).getD 0 }
+  | some m' =>
+      let n := (m.blocks[b]?.map (·.size)).getD 0
+      { m' with heapLive := m'.heapLive - n,
+                heapTys := (List.range n).foldl (fun ts d => ts.erase (b, d)) m'.heapTys }
 
 -- blocks whose pointers' bytes are read at an integer type are exposed (TS
 -- 6010), each once; a freed one may come back, by its dangling pointers'
@@ -1082,8 +1086,8 @@ theorem load_free_other (m m' : Mem) (b : BlockId) (p : Ptr) (c : Chunk)
 /-- info: 'load_free_other' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms load_free_other
 
-private def exPtr0 : Ptr := { addr := 4096, prov := some 0 }
-private def exPtr1 : Ptr := { addr := 4113, prov := some 1 }
+private def exPtr0 : Ptr := { addr := 2 ^ 32 + 4096, prov := some 0 }
+private def exPtr1 : Ptr := { addr := 2 ^ 32 + 4113, prov := some 1 }
 private def exInt : Scalar := .int ⟨true, .int_⟩ 42
 private def exPtrVal : Scalar := .ptr exPtr0
 private def exLongVal : Scalar := .int ⟨true, .long_⟩ 0x1234
@@ -1104,7 +1108,7 @@ private def exLongVal : Scalar := .int ⟨true, .long_⟩ 0x1234
         | some ts => ts == [(0, .scalar ⟨true, .int_⟩ false)]
         | none    => false) &&
       (match m2.blocks[0]?, m2.blocks[1]? with
-        | some blk0, some blk1 => blk0.base == 4096 && blk1.base == 4096 + 16 + 1
+        | some blk0, some blk1 => blk0.base == 2 ^ 32 + 4096 && blk1.base == 2 ^ 32 + 4096 + 16 + 1
         | _, _ => false) &&
       match store m2 exPtr0 exInt with
       | .error _ => false
@@ -1119,7 +1123,7 @@ private def exLongVal : Scalar := .int ⟨true, .long_⟩ 0x1234
             | .ok s => s == exPtrVal
             | .error _ => false) &&
           (match load m4 (.int ⟨true, .long_⟩) exPtr1 with
-            | .ok s => s == .int ⟨true, .long_⟩ 4096
+            | .ok s => s == .int ⟨true, .long_⟩ (2 ^ 32 + 4096)
             | .error _ => false) &&
           match store m4 exPtr1 exLongVal with
           | .error _ => false

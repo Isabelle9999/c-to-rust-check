@@ -42,16 +42,17 @@ Schema v14 → v15: a type may be a function type, `{"fn": <result>,
 parameters' types (C11 6.2.5p20), each parameter at the unqualified
 version of its type (6.7.6.3p15) and an array parameter as the pointer it
 is adjusted to (6.7.6.3p7); it takes no `"const"` of its own (6.7.3p9),
-and only a pointer's pointee, an array's element, a member's type or a
-cast's type may be one, since no object has a function type.
+and only a pointer's pointee may be one, since no object has a function
+type and C allows no array of functions, no member of function type and no
+cast to one (6.7.6.2p1, 6.7.2.1p3, 6.5.4p2).
 
 Semantics version 14 → 15: function pointers (C11 6.3.2.1p4, 6.5.2.2p1).
 A function designator, `&f`, `*f` and `**f` are one pointer value, over a
 one-byte block per function the program names, allocated after the
 statics' blocks; it is stored, copied byte by byte and compared like any
 pointer, and is an address constant.  Conversions between function
-pointer types are allowed (6.3.2.3p8), and to or from an object pointer
-or an integer rejected.  A call through a pointer is one step that
+pointer types are allowed (6.3.2.3p8), to `_Bool` compares with null
+(6.3.1.2), and to or from an object pointer or another integer rejected.  A call through a pointer is one step that
 evaluates the callee and continues as a call by the function's name; a
 callee whose type is not compatible with the function's, or that is no
 function's address, traps `badFnCall` (J.2 26), and a null one
@@ -74,13 +75,17 @@ old one, whose bytes leave the live heap before the new block is counted,
 `realloc(p, 0)` freeing and giving null.  `free` of a null pointer
 does nothing, of anything that is not the base of a live allocated block
 traps `invalidFree`, and of a freed block `doubleFree`, through an address
-rebuilt from an integer too.  Allocated storage
-has no effective type until a store through a non-character lvalue gives it
-one for the bytes written (6.5p6), a later store replaces the type of the
-bytes it writes, the type they held under an older entry among them, a
-character store leaves the bytes it writes untyped, and a
-read is allowed at any type over bytes no store has typed, all of the ones
-it covers, whatever else in the block is typed.  Detection mode reports the
+rebuilt from an integer too.  A value of never-written bytes used traps
+`mallocIndet` for bytes `malloc` gave and `reallocIndet` for bytes
+`realloc` added (J.2's entries for 7.22.3.4 and 7.22.3.5), not
+`indetUse`.  Allocated storage
+has its own effective-type model (6.5p6-7): each byte is untyped or a byte
+of the scalar stored over it; a store is never refused and records each
+scalar of its type over its own bytes, a character, a union and padding
+leaving theirs untyped; a read is allowed when each scalar it covers is a
+character type or its bytes are untyped or one stored scalar of its start,
+size and an allowed type; a read through a union member, and the struct an
+access goes through, are not checked there.  Detection mode reports the
 blocks a run leaves allocated, as a note and not a trap.
 
 Semantics version 12 → 13: every declared object has an effective type
@@ -105,6 +110,7 @@ pointer type taking the live exposed object at its address (TS 6010), 0
 giving the null pointer; a statement is evaluated on the memory its own
 expressions expose, taken to a fixed point; an address an integer type
 cannot hold is truncated, trapping `addrTruncated` in detection mode,
+with the allocator starting above 2³² as an x86-64 address does,
 where an integer cast to a pointer type its address is not aligned for
 traps `misaligned` too; the
 address types (`size_t`, `ptrdiff_t`, `intptr_t`, `uintptr_t`) named in

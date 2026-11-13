@@ -180,8 +180,8 @@ private theorem run_done {c : Config} {n : Nat} {v : Option Value}
 -- hence the literal. its effective type is s's own, as allocObjs records it
 -- (6.5p6)
 private def blk (bs : Array Memval) (ex : List BlockId := []) : Mem :=
-  { blocks := #[{ base := 4096, size := 8, live := true, readOnly := false, bytes := bs }],
-    next := 4105, exposed := ex, layouts := pairLayouts,
+  { blocks := #[{ base := 4294971392, size := 8, live := true, readOnly := false, bytes := bs }],
+    next := 4294971401, exposed := ex, layouts := pairLayouts,
     effTys := (∅ : Std.HashMap BlockId (List (Nat × CType))).insert 0
       [(0, CType.struct "pair" 8 4 false)] }
 
@@ -197,14 +197,8 @@ private def undef8 : Array Memval := Array.replicate 8 .undef
 private theorem alloc_blk : alloc memStart 8 4 = some (blk0 undef8, 0) := by
   simp [alloc, Mem.empty, memStart, blk, blk0, undef8]
 
--- no block of this memory came from an allocation, so a store's type is
--- checked as a declared object's, and the store records no effective type
--- (6.5p6)
-private theorem storeEffTyOk_blk (det : Bool) (bs : Array Memval) (ex : List BlockId)
-    (ty : CType) (p : Ptr) :
-    storeEffTyOk det (blk bs ex) ty p = effTypeOk det (blk bs ex) ty p := by
-  cases hp : p.prov <;> simp [storeEffTyOk, blk, hp]
-
+-- no block of this memory came from an allocation, so a store records no
+-- effective type (6.5p6)
 private theorem recordEffTy_blk (bs : Array Memval) (ex : List BlockId) (ty : CType) (p : Ptr) :
     recordEffTy (blk bs ex) ty p = blk bs ex := by
   unfold recordEffTy
@@ -221,43 +215,45 @@ private theorem wf_blk (bs : Array Memval) (ex : List BlockId) (h : bs.size = 8)
   refine ⟨by simp [blk], ?_, ?_, ?_, ?_⟩ <;> intro i hi <;> simp [blk] at hi <;> subst hi <;>
     simp [blk, h]
 
-private theorem objPtr_blk (bs : Array Memval) (ex : List BlockId) : objPtr (blk bs ex) 0 = ⟨4096, some 0⟩ := by
+private theorem objPtr_blk (bs : Array Memval) (ex : List BlockId) : objPtr (blk bs ex) 0 = ⟨4294971392, some 0⟩ := by
   simp [objPtr, blk]
 
 -- &s->f reads the whole struct first (C11 6.5.2.3p3, D8)
 private theorem loadBytes_blk (bs : Array Memval) (ex : List BlockId) :
-    loadBytes (blk bs ex) ⟨4096, some 0⟩ 8 = .ok (getBytes bs 0 8) := by
+    loadBytes (blk bs ex) ⟨4294971392, some 0⟩ 8 = .ok (getBytes bs 0 8) := by
   simp [loadBytes, blk, inRange]
 
 private theorem store_lo (bs : Array Memval) (ex : List BlockId) (v : Int) :
-    store (blk bs ex) ⟨4096, some 0⟩ (.int ⟨true, .int_⟩ v)
+    store (blk bs ex) ⟨4294971392, some 0⟩ (.int ⟨true, .int_⟩ v)
       = .ok (blk (setBytes bs 0 (encode (.int ⟨true, .int_⟩ v))) ex) := by
   simp [store, blk, chunkOf, Chunk.size, rankWidth, x86_64, inRange]
 
 private theorem store_hi (bs : Array Memval) (ex : List BlockId) (v : Int) :
-    store (blk bs ex) ⟨4100, some 0⟩ (.int ⟨true, .int_⟩ v)
+    store (blk bs ex) ⟨4294971396, some 0⟩ (.int ⟨true, .int_⟩ v)
       = .ok (blk (setBytes bs 4 (encode (.int ⟨true, .int_⟩ v))) ex) := by
-  simp [store, blk, chunkOf, Chunk.size, rankWidth, x86_64, inRange]
+  -- the offset, else the kernel unfolds the subtraction
+  have h : (4294971396 : Nat) - 4294971392 = 4 := by decide
+  simp [store, blk, chunkOf, Chunk.size, rankWidth, x86_64, inRange, h]
 
 private theorem load_lo (bs : Array Memval) (ex : List BlockId) (hs : bs.size = 8) (v : Int)
     (hv : (Scalar.int ⟨true, .int_⟩ v).wf) :
     load (blk (setBytes bs 0 (encode (.int ⟨true, .int_⟩ v))) ex) (.int ⟨true, .int_⟩)
-        ⟨4096, some 0⟩ = .ok (.int ⟨true, .int_⟩ v) :=
-  load_store_same (blk bs ex) _ ⟨4096, some 0⟩ (.int ⟨true, .int_⟩ v) (wf_blk bs ex hs) hv
+        ⟨4294971392, some 0⟩ = .ok (.int ⟨true, .int_⟩ v) :=
+  load_store_same (blk bs ex) _ ⟨4294971392, some 0⟩ (.int ⟨true, .int_⟩ v) (wf_blk bs ex hs) hv
     (store_lo bs ex v)
 
 private theorem load_hi (bs : Array Memval) (ex : List BlockId) (hs : bs.size = 8) (v : Int)
     (hv : (Scalar.int ⟨true, .int_⟩ v).wf) :
     load (blk (setBytes bs 4 (encode (.int ⟨true, .int_⟩ v))) ex) (.int ⟨true, .int_⟩)
-        ⟨4100, some 0⟩ = .ok (.int ⟨true, .int_⟩ v) :=
-  load_store_same (blk bs ex) _ ⟨4100, some 0⟩ (.int ⟨true, .int_⟩ v) (wf_blk bs ex hs) hv
+        ⟨4294971396, some 0⟩ = .ok (.int ⟨true, .int_⟩ v) :=
+  load_store_same (blk bs ex) _ ⟨4294971396, some 0⟩ (.int ⟨true, .int_⟩ v) (wf_blk bs ex hs) hv
     (store_hi bs ex v)
 
 -- a store to hi leaves lo as it was
 private theorem load_lo_of_hi (bs : Array Memval) (ex : List BlockId) (v : Int) :
     load (blk (setBytes bs 4 (encode (.int ⟨true, .int_⟩ v))) ex) (.int ⟨true, .int_⟩)
-        ⟨4096, some 0⟩ = load (blk bs ex) (.int ⟨true, .int_⟩) ⟨4096, some 0⟩ :=
-  load_store_other (blk bs ex) _ ⟨4100, some 0⟩ ⟨4096, some 0⟩ (.int ⟨true, .int_⟩ v)
+        ⟨4294971392, some 0⟩ = load (blk bs ex) (.int ⟨true, .int_⟩) ⟨4294971392, some 0⟩ :=
+  load_store_other (blk bs ex) _ ⟨4294971396, some 0⟩ ⟨4294971392, some 0⟩ (.int ⟨true, .int_⟩ v)
     (.int ⟨true, .int_⟩) (store_hi bs ex v) (by simp [chunkOf, Chunk.size, rankWidth, x86_64])
 
 -- an int in range is its own wrapped value
@@ -274,7 +270,7 @@ macro_rules
       allocObjs, maxObj, typeSize, typeAlign, chunkOfType, Chunk.size, IntType.minVal,
       IntType.maxVal, IntType.modulus, IntType.width, initObj, topConst, storeAt, storeVal,
       evalExpr, evalDet, evalCond, evalCallArgs, noncall, arrayAt, loadVal, isZero, scopes,
-      seen, expose_blk, effTypeOk, setEffTy_blk, storeEffTyOk_blk, recordEffTy_blk,
+      seen, expose_blk, effTypeOk, setEffTy_blk, recordEffTy_blk,
       freeAll, conv, promote, intTy, applyBinop, applyBinopSame, checked, usualArithType, ptrTy?,
       notDead, int32, Std.HashMap.getElem_insert, alloc_blk, objPtr_blk, loadBytes_blk,
       store_lo, store_hi, load_lo, load_hi, load_lo_of_hi, setBytes_size, undef8, pure,

@@ -25,8 +25,10 @@ semantics is the only place that label can come from.
   `void`: its result and its parameters' types, each parameter at the
   unqualified version of its type and an array parameter as the pointer it
   is adjusted to (6.7.6.3p7, p15), and no qualifier (6.7.3p9). No object
-  has one, so it stands only as a pointer's pointee, an array's element, a
-  member's type, a typedef's type or a cast's type. Two function types are
+  has one, so it stands only as a pointer's pointee and as a function
+  designator's type: C allows no array of functions (6.7.6.2p1), no member
+  of function type (6.7.2.1p3) and no cast to one (6.5.4p2), and a typedef
+  naming one, which C allows, is not supported. Two function types are
   compatible when their results are and their parameter lists are of one
   length and pairwise compatible (6.7.6.3p15). The document carries it as
   `{"fn": <result>, "params": [...]}` (schema 15).
@@ -51,15 +53,17 @@ semantics is the only place that label can come from.
   fragments and so the provenance. Exposure and synthesis are TS 6010's
   rules over every block and a function's is no exception: an integer-typed
   read of a stored function pointer's bytes exposes the block, and a pointer
-  then rebuilt from bytes no pointer store wrote takes it by synthesis.
-  Without that read the rebuilt pointer has no provenance, and calling it
-  traps.
+  then rebuilt from bytes no pointer store wrote takes it by synthesis and
+  calls the function, as gcc and clang do. Without that read the rebuilt
+  pointer has no provenance, and calling it traps.
 - Conversions between function pointer types are allowed, compatible or
   not (6.3.2.3p8), and a null pointer constant converts to any of them
   (6.3.2.3p3). Two function pointers assign, compare and share a `?:` when
   their pointees are compatible (6.5.16.1p1, 6.5.9p2, 6.5.15p6). A
-  conversion to or from an object pointer, `void *` included, or an integer
-  is rejected by the type checker (`NotAssignable` implicitly, `BadCast` as
+  function pointer converts to `_Bool`, compared with null, by a cast, an
+  initializer or an assignment (6.3.1.2, 6.5.16.1p1), as an object pointer
+  does. A conversion to or from an object pointer, `void *` included, or
+  any other integer is rejected by the type checker (`NotAssignable` implicitly, `BadCast` as
   a cast). 6.3.2.3p1 is about object pointers, so `void *` is no function
   pointer's partner; the pinned gcc and clang reject the implicit
   conversions under `-pedantic-errors`, and gcc an explicit cast to an
@@ -87,7 +91,10 @@ semantics is the only place that label can come from.
   one whose pointee type is not compatible with the function's `fnType`,
   J.2 entry 26 (6.3.2.3p8). Both traps are the same in both modes: C
   leaves the call undefined and no build gives it a value worth
-  reproducing.
+  reproducing. Enums are resolved to their integer types before the run,
+  so a call through a type that differs from the function's only in which
+  enum (of one integer type) stands where is not trapped (6.5.2.2p9; a
+  deviation row, fixture f(30)).
 
 ## Grounds
 
@@ -101,24 +108,30 @@ counted as 0018 counts: 26 is the third of J.2's bullets for 6.3.2.3, after
 24 (`addrTruncated`) and 25 (`misaligned`).
 
 No build in the oracle checks an indirect call's types: clang's function
-sanitizer is in none of the five, and gcc has none. So the three traps are
-fixture tests (`tests/locations/fnptrs.c`, f(20) to f(22), on their lines
-in both modes), with the native builds turning off only
+sanitizer is in none of the five, and gcc has none. So the four traps are
+fixture tests (`tests/locations/fnptrs.c`, f(22) to f(25): `badFnCall`
+through an incompatible type and through an address a `long` wrote,
+`nullDeref` and `constWrite`, and f(31), `badFnCall` through an address
+one past a function's own, on their lines in both modes), with the
+native builds turning off only
 `-Wcast-function-type` (gcc) and `-Wcast-function-type-mismatch` (clang)
 for the incompatible cast; and the corpus holds well-typed dispatch only:
 `fn_dispatch`, a const file-scope table indexed by an opcode, `fn_sort`, an
 insertion sort taking its comparator through a parameter, and `fn_apply`,
 reduce and filter helpers whose callbacks pass through two frames, each at
 zero divergence against the five builds. Every value the fixture's defined
-cases pin is gcc's and clang's at `-O0` and `-O2`.
+cases, f(0) to f(21) and f(26) to f(29), pin is gcc's and clang's at `-O0`
+and `-O2`.
 
 ## Consequences
 
 Semantics version 15. The JSON AST schema is 16: 15 for the function type,
 16 for `callptr`. The undefined-behavior table gains `badFnCall`, and the
-deviation table three rows: a call through an incompatible type, a call
-through an address that is no function's, and a call through a null
-function pointer, all traps in both modes. Every corpus program from before
+deviation table five rows: a call through an incompatible type, a call
+through an address that is no function's, a call through a null function
+pointer, and a store through an object pointer at a function's address,
+all traps in both modes, and a call through another enum's function type,
+not trapped. Every corpus program from before
 runs in the same steps.
 
 An order note (0021) for an indirect call names the callee's own spelling
@@ -141,22 +154,34 @@ mismatched call's J.2 entry, which J.2 gives none of its own: 6.5.2.2 and
 traps `badFnCall` at a call where an access through it traps `oobDeref`.
 
 Not supported: a conversion between a function pointer and an object
-pointer or an integer, which 6.3.2.3p5 and p6 leave to the implementation
-and gcc and clang accept as a cast (clang `(void *)f` too, gcc not under
-`-pedantic-errors`); a variadic function type, which the front end
-rejects; and an unprototyped one, since `()` is read as `(void)`
-(6.7.6.3p10's prototype), so a call through it with arguments is
-`ArityMismatch`. A rejection, never a wrong value.
+pointer or an integer other than `_Bool`, which 6.3.2.3p5 and p6 leave to
+the implementation and gcc and clang accept as a cast (clang `(void *)f`
+too, gcc not under `-pedantic-errors`); a variadic function type, which the
+front end rejects; a typedef naming a function type, `typedef int
+F(int);`, which the front end rejects; an unprototyped one, since `()` is
+read as `(void)` (6.7.6.3p10's prototype), so `int (*fp)() = g;` with `g`
+taking an `int` is `NotAssignable` at the initializer and a call through
+such a pointer with arguments is `ArityMismatch`; a struct or union tag
+first declared in a parameter list, whose scope ends with the list or the
+function (6.2.1p4), which the front end rejects; and a function declared
+and never defined, which the front end rejected before this change
+(`declared, not defined`). A rejection, never a wrong value.
 
 ## Alternatives considered
 
 A `Value` constructor of its own for a function pointer, naming the
-function and no block: it is what the planning record first wrote, and it
-needs no memory. But a stored pointer is fragments of a block, so storing,
-byte-copying, comparing and the `void`-pointer work's byte reads would each
-need a case for it, and every exhaustive match over values would grow one;
-a block gives all of those for one byte, and `Config.fns` is the one map
-that knows which blocks are functions. A copy of the six call rules for the
+function and no block: it needs no memory. But a stored pointer is
+fragments of a block, so storing, byte-copying, comparing and the
+`void`-pointer work's byte reads would each need a case for it, and every
+exhaustive match over values would grow one; a block gives all of those
+for one byte, and `Config.fns` is the one map that knows which blocks are
+functions. Function blocks left out of exposure and synthesis: no
+conversion between a function pointer and an integer exists here, so it
+looks unneeded, but a stored function pointer's bytes are still read at an
+integer type, through a union's `long` member say, and a pointer rebuilt
+from the integer they give would have no provenance and trap `badFnCall` where gcc
+and clang call the function (fixture f(29)); one rule over every block
+keeps that program defined and needs no case for functions. A copy of the six call rules for the
 indirect case, entering the frame from the callee's value: it would put the
 frame logic in two places and double `step_iff`'s call cases, where one
 resolve step reuses them as they are proved. Accepting function-to-object

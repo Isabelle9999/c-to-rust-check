@@ -621,9 +621,12 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
     | .scalar _ _ | .enum _ _ =>
       match srcTy with
       -- C11 6.3.2.3p6: a pointer to any integer type; to _Bool it is
-      -- compared with null instead (6.3.1.2, nothing exposed). 6.3.2.3p8
-      -- leaves a pointer to a function no conversion to an integer
-      | .ptr (.fn _ _) _ => .error (.BadCast ty)
+      -- compared with null instead (6.3.1.2, nothing exposed), a pointer to
+      -- a function's too. 6.3.2.3p8 leaves it no conversion to an integer
+      | .ptr (.fn _ _) _ =>
+        match ty with
+        | .scalar ⟨_, .bool_⟩ _ => .ok ty
+        | _ => .error (.BadCast ty)
       | .ptr _ _ => resolveIntType enumTypes ty *> .ok ty
       | _ => resolveIntType enumTypes srcTy *> .ok ty
   | .binop op l r =>

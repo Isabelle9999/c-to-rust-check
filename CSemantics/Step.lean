@@ -58,22 +58,15 @@ def storeVal (mem : Mem) (p : Ptr) (v : Value) : Except Trap Mem :=
   match v with
   | .int ty n  => (store mem p (.int ty n)).mapError memTrap
   | .ptr _ q   => (store mem p (.ptr q)).mapError memTrap
-  | .indet ty  => (store mem p (.indet (chunkOfType ty))).mapError memTrap
+  | .indet ty _ => (store mem p (.indet (chunkOfType ty))).mapError memTrap
   | .agg _ bs  => (storeBytes mem p bs).mapError memTrap
 
--- a store through a non-character lvalue gives allocated storage its
--- effective type (C11 6.5p6), so it is never an access 6.5p7 refuses; a
--- declared object's type is checked as before
-def storeEffTyOk (det : Bool) (mem : Mem) (ty : CType) (p : Ptr) : Except Trap Unit := do
-  if p.prov.any mem.heaps.contains then return ()
-  effTypeOk det mem ty p
-
--- allocated storage takes its effective type from a store (C11 6.5p6): the
--- stored type at the block's own offset; the type already newest there is
--- not recorded twice, while one recorded under a newer type is recorded
--- again, since the newest is the byte's (effTypesAt). a character store
--- gives the byte it writes no type, and takes away the one it had: its own
--- type recorded there is blank, and a byte already untyped needs none
+-- allocated storage takes its effective type from a store (C11 6.5p6), byte
+-- by byte: the bytes it writes lose theirs, then each scalar of the stored
+-- type (leavesAt) a store types gives each of its bytes its start and type,
+-- so a character, a union and padding leave theirs untyped; the bytes it
+-- does not reach keep their own. called in detection mode only, the one
+-- that reads them (heapReadOk)
 def recordEffTy (mem : Mem) (ty : CType) (p : Ptr) : Mem :=
   match p.prov with
   | none   => mem
@@ -81,48 +74,32 @@ def recordEffTy (mem : Mem) (ty : CType) (p : Ptr) : Mem :=
       if !mem.heaps.contains b then mem
       else
         let off := p.addr - (mem.blocks[b]?.map (·.base)).getD 0
-        if blank mem b ty then
-          if untypedAt mem b off then mem else setEffTy mem b off ty
-        else if (mem.effTys.getD b []).head? == some (off, ty) then mem
-        else setEffTy mem b off ty
-
--- the outermost union an address lies in, through members and array
--- elements, as addrBase (Elab) walks: a store through a union member types
--- the union (6.5.2.3p3), so another member's read is one 6.5p7 allows. a
--- union is a tag whose members all sit at 0 (layoutOf), as a one-member
--- struct does too, which types the same bytes
-def unionAt (mem : Mem) (env : Env) : CExpr → Option (CType × Ptr)
-  | .addrOf (.index b _) => lvUnion b
-  | .field p _ _ _ =>
-      match unionAt mem env p with
-      | some r => some r
-      | none   => match evalExpr mem env p with
-        | .ok (.ptr (.struct tag sz al c) q) =>
-            if (mem.layouts.getD tag []).all (·.2 == 0) then some (.struct tag sz al c, q) else none
-        | _ => none
-  | _ => none
-where
-  lvUnion : CExpr → Option (CType × Ptr)
-    | .index b _ => lvUnion b
-    | .deref p   => unionAt mem env p
-    | _          => none
+        let ls := (leavesAt mem mem.layouts.size off ty).filter (typesBytes ·.2)
+        let ts := (List.range (typeSize ty)).foldl (fun ts d => ts.erase (b, off + d)) mem.heapTys
+        let ts := ls.foldl (fun ts (o, t) =>
+          (List.range (typeSize t)).foldl (fun ts d => ts.insert (b, o + d) (o, t)) ts) ts
+        { mem with heapTys := ts }
 
 -- *pe = e: the pointer, then the value (C11 6.5.16p3 leaves the order open);
--- in detection mode the pointee type must be one 6.5p7 allows for the object
+-- in detection mode the pointee type, and each struct pe is a member of
+-- (designOk), must be one 6.5p7 allows for a declared object, while a store
+-- into allocated storage gives it its type and is never refused (6.5p6)
 def storeAt (mem : Mem) (env : Env) (pe e : CExpr) : Except Trap Mem := do
   let mem := seen mem env [pe, e]
   let pv ← evalExpr mem env pe
   let v ← evalExpr mem env e
   match pv with
   | .ptr ty p => do
-      storeEffTyOk env.detect mem ty p
-      let (rt, rp) := (unionAt mem env pe).getD (ty, p)
-      return recordEffTy (← storeVal mem p v) rt rp
+      effTypeOk env.detect mem ty p
+      if env.detect then designOk mem env pe
+      let m ← storeVal mem p v
+      return if env.detect then recordEffTy m ty p else m
   -- D5: the address of a store
-  | .indet _ => throw .indetUse
+  | .indet _ o => throw o.trap
   | _        => throw (.notCore "deref")
 
--- p->f = e for a bit-field f (C11 6.5.16.1p2): p as the read checks it,
+-- p->f = e for a bit-field f (C11 6.5.16.1p2): p as the read checks it
+-- (designOk's member check),
 -- then the value, 0 or 1 for _Bool, else modulo 2^width, so a value a signed
 -- field cannot hold wraps as gcc gives (6.3.1.3p3), an indeterminate one 0;
 -- the field's bits replaced in its bytes, a never-written byte's other bits
@@ -134,12 +111,13 @@ def storeBits (mem : Mem) (env : Env) (p : CExpr) (off shift width : Nat) (ty : 
   match ← evalExpr mem env p with
   | .ptr sty q => do
       arrayAt mem sty q
-      effTypeOk env.detect mem sty q
+      effTypeOk env.detect mem sty q true
+      if env.detect then designOk mem env p
       let v ← evalExpr mem env e
       let fq : Ptr := ⟨q.addr + off, q.prov⟩
       let old ← (loadBytes mem fq ((shift + width + 7) / 8)).mapError memTrap
       (storeBytes mem fq (setBits old.toArray 0 shift width (fieldBits ty width v)).toList).mapError memTrap
-  | .indet _ => throw .indetUse
+  | .indet _ o => throw o.trap
   | _        => throw (.notCore "bitfield")
 
 -- b[i] = e: the element's address (D8: i below b's length), then the value
@@ -148,9 +126,10 @@ def storeIndex (mem : Mem) (env : Env) (b i e : CExpr) : Except Trap Mem := do
   let (p, ty, len, n) ← evalArr mem env b
   let q ← elemPtr n p ty len (← evalExpr mem env i) false
   let v ← evalExpr mem env e
-  storeEffTyOk env.detect mem ty q
-  let (rt, rq) := (unionAt mem env (.addrOf (.index b i))).getD (ty, q)
-  return recordEffTy (← storeVal mem q v) rt rq
+  effTypeOk env.detect mem ty q
+  if env.detect then designOk mem env b
+  let m ← storeVal mem q v
+  return if env.detect then recordEffTy m ty q else m
 
 -- an obj statement: store the initializer in the object's block, then a
 -- const object turns read-only (D1); without one, the block is still as
@@ -224,7 +203,7 @@ def heapBlock (m : Mem) (p : Ptr) : Except Trap BlockId := do
 -- callee's value, determinate (D5); a null one is nullDeref, as fp(x) is
 -- (*fp)(x); one at no function's own address, or at a function whose type
 -- the pointee is not compatible with, is badFnCall (6.3.2.3p8). enums are
--- resolved before a run
+-- resolved before a run, so one enum for another is not trapped
 def fnOf (c : Config) (fe : CExpr) : Except Trap String := do
   let .ptr pt p ← evalDet (seen c.mem c.env [fe]) c.env fe | throw (.notCore "callptr")
   if p.addr == 0 then throw .nullDeref
@@ -272,7 +251,15 @@ def heapCall (mem : Mem) (env : Env) (loc : Option Loc) (h : HeapFn) (args : Lis
       let some blk := mem.blocks[b]? | throw .invalidFree
       let copy := min blk.size n
       let cells := getBytes blk.bytes 0 copy
-      let ets := (mem.effTys.getD b []).filter (fun (off, _) => off < copy)
+      -- the records wholly inside the kept bytes; one across the cut
+      -- leaves its kept bytes untyped
+      let kept := (List.range copy).filterMap fun d =>
+        (mem.heapTys[(b, d)]?).filter (fun (s, t) => s + typeSize t ≤ copy) |>.map (d, ·)
+      -- the ranges realloc added (7.22.3.5): the old block's, cut to the
+      -- bytes kept, then the bytes past the old block
+      let added := (mem.grown.getD b []).filterMap (fun (s, e) =>
+        if s < copy then some (s, min e copy) else none) ++
+        (if copy < n then [(copy, n)] else [])
       -- the old block's bytes leave the live total before the new block is
       -- asked for, so the limit is over the new block alone; the old block
       -- is left alone when the new one cannot be had
@@ -281,7 +268,8 @@ def heapCall (mem : Mem) (env : Env) (loc : Option Loc) (h : HeapFn) (args : Lis
       | (m, some b2) =>
           let m ← if copy == 0 then pure m
                   else (storeBytes m (objPtr m b2) cells).mapError memTrap
-          let m := { m with effTys := m.effTys.insert b2 ets }
+          let m := { m with heapTys := kept.foldl (fun ts (d, r) => ts.insert (b2, d) r) m.heapTys,
+                            grown := if added.isEmpty then m.grown else m.grown.insert b2 added }
           return (m, some (heapPtr m (some b2)))
   | .free_, [pv] =>
       let .ptr _ q := pv | throw (.notCore "heap-arg")

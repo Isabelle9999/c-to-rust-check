@@ -278,6 +278,20 @@ def test_unit_leak_summary() -> None:
     assert data == "gcc_san"
 
 
+def test_unit_ub_after_leak() -> None:
+    # a leak in an earlier build does not hide a later build's UB report:
+    # every build's report is read before the leak counts
+    leak = (
+        "==1==ERROR: LeakSanitizer: detected memory leaks\n"
+        "SUMMARY: AddressSanitizer: 4 byte(s) leaked in 1 allocation(s).\n"
+    )
+    ub = "SUMMARY: MemorySanitizer: use-of-uninitialized-value foo.c:3:7 in f\n"
+    results = _mk(gcc_san=(1, "42", leak, False), clang_msan=(1, "", ub, False))
+    kind, data = _classify_results(results, None)
+    assert kind == "UB"
+    assert data == "use-of-uninitialized-value"
+
+
 def test_unit_resource_signal() -> None:
     # signal without SUMMARY -> RESOURCE
     results = _mk(gcc=(-11, "", "", False))

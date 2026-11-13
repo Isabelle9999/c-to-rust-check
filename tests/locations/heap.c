@@ -1,8 +1,8 @@
 /* C11 7.22.3: malloc, calloc, realloc and free. Cases 0 to 10 are the ones
    C defines the same way everywhere, so a native build runs them, case 10
    keeping its block for the leak report; case 11 is defined but
-   implementation-defined (7.22.3.5); cases 12 to 17 are the ones C leaves
-   undefined; cases 18 to 23 are defined again, placed last so no line moves */
+   implementation-defined (7.22.3.5); cases 12 to 17 and 35 to 37 are the ones
+   C leaves undefined; 18 to 34 are defined again, placed last so no line moves */
 void *malloc(unsigned long);
 void *calloc(unsigned long, unsigned long);
 void *realloc(void *, unsigned long);
@@ -12,7 +12,7 @@ struct pt {
     int x;
     int y;
 };
-struct o { struct pt a; int z; };
+struct o { struct pt a; int z; }; struct s1 { int a[2]; }; struct nd { char t; long v; };
 /* a buffer grown as it is filled, as a growable array grows */
 static int grown(int n) {
     int *b = 0;
@@ -29,7 +29,7 @@ static int grown(int n) {
     free(b);
     return s;
 }
-union u { int i; short s; };
+union u { int i; short s; }; union w { struct pt s; long l; };
 int f(int k) {
     /* a block written and read */
     if (k == 0) { int *p = malloc(sizeof(int)); *p = k + 1; int r = *p; free(p); return r; }
@@ -173,6 +173,141 @@ int f(int k) {
         union u *p = malloc(sizeof *p);
         p->i = 65537;
         int r = p->s;
+        free(p);
+        return r;
+    }
+    /* untyped bytes beside a stored array element, read through short * */
+    if (k == 24) {
+        struct s1 *p = calloc(1, sizeof *p);
+        p->a[1] = 5;
+        short *q = (short *)p;
+        int r = *q;
+        free(p);
+        return r;
+    }
+    if (k == 25) {
+        struct s1 *p = calloc(1, sizeof *p);
+        p->a[0] = 5;
+        short *q = (short *)&p->a[1];
+        int r = *q;
+        free(p);
+        return r;
+    }
+    /* untyped bytes inside a union beside a stored struct member */
+    if (k == 26) {
+        union w *p = calloc(1, sizeof *p);
+        p->s.x = 1;
+        short *q = (short *)((char *)p + 4);
+        int r = *q;
+        free(p);
+        return r;
+    }
+    /* a member read whose bytes an int store typed, beside a short store */
+    if (k == 27) {
+        struct pt *p = calloc(1, sizeof *p);
+        int *q = (int *)p;
+        q[1] = 1;
+        short *h = (short *)q;
+        *h = 2;
+        int r = p->y;
+        free(p);
+        return r;
+    }
+    /* a union member stored through a pointer to it, read through another */
+    if (k == 28) {
+        union u *p = malloc(sizeof *p);
+        int *q = &p->i;
+        *q = 65537;
+        int r = p->s;
+        free(p);
+        return r;
+    }
+    /* an int, then a short member over its first bytes, read at short */
+    if (k == 29) {
+        union u *p = malloc(sizeof *p);
+        int *q = (int *)p;
+        *q = 5;
+        p->s = 2;
+        short *h = (short *)p;
+        int r = *h;
+        free(p);
+        return r;
+    }
+    /* a whole union copied after a member store */
+    if (k == 30) {
+        union u *p = malloc(sizeof *p);
+        p->s = 3;
+        union u t = *p;
+        int r = t.s;
+        free(p);
+        return r;
+    }
+    /* a struct built member by member, copied whole */
+    if (k == 31) {
+        struct pt *s = malloc(sizeof *s);
+        s->x = 1;
+        s->y = 2;
+        struct pt t = *s;
+        free(s);
+        return t.x + t.y;
+    }
+    /* a stored long reused as a struct, member by member */
+    if (k == 32) {
+        long *l = malloc(8);
+        *l = 5;
+        struct pt *s = (struct pt *)l;
+        s->x = 1;
+        s->y = 2;
+        int r = s->x + s->y;
+        free(s);
+        return r;
+    }
+    /* a stored long cut to four bytes by realloc, read through int * */
+    if (k == 33) {
+        long *l = malloc(8);
+        *l = k;
+        int *q = realloc(l, 4);
+        int r = *q;
+        free(q);
+        return r;
+    }
+    /* a block reused at another struct type, its old int in padding */
+    if (k == 34) {
+        struct pt *a = malloc(16);
+        a->x = 1;
+        a->y = 2;
+        struct nd *n = (struct nd *)a;
+        n->t = 'a';
+        n->v = k;
+        struct nd c = *n;
+        free(n);
+        return c.t + (int)c.v;
+    }
+    /* a stored long read through long long * (6.5p7) */
+    if (k == 35) {
+        long *l = malloc(8);
+        *l = k;
+        long long *q = (long long *)l;
+        int r = (int)*q;
+        free(l);
+        return r;
+    }
+    /* a union's int member stored, read through short * (6.5p7) */
+    if (k == 36) {
+        union u *p = malloc(sizeof *p);
+        p->i = 65537;
+        short *q = (short *)p;
+        int r = *q;
+        free(p);
+        return r;
+    }
+    /* a short stored over a stored int's last bytes, the int read (6.5p7) */
+    if (k == 37) {
+        int *p = malloc(sizeof(int));
+        *p = k;
+        short *h = (short *)p + 1;
+        *h = 0;
+        int r = *p;
         free(p);
         return r;
     }
