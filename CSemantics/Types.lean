@@ -482,23 +482,20 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
     -- C11 6.5.4p2: to void, an operand of any type, its value discarded
     | .void _ => .ok ty
     | .ptr _ _ =>
-      -- C11 6.3.2.3p1, p7: an object pointer to any object pointer type,
-      -- or a null pointer constant to a pointer; an integer to a pointer
-      -- is not yet supported
+      -- C11 6.3.2.3p1, p5, p7: an object pointer to any object pointer type,
+      -- a null pointer constant to a pointer, or an integer to a pointer; a
+      -- struct or a void expression as the source is BadCast
       if isNullPtrConst enumTypes e then .ok ty
       else match srcTy with
         | .ptr _ _ => .ok ty
+        | .scalar _ _ | .enum _ _ => resolveIntType enumTypes srcTy *> .ok ty
         | _ => .error (.BadCast ty)
     | .array _ _ | .struct _ _ _ _ => .error (.BadCast ty)
     | .scalar _ _ | .enum _ _ =>
       match srcTy with
-      | .ptr _ _ =>
-        -- C11 6.3.1.2, 6.5.4: a pointer may be cast to _Bool (compared with
-        -- null, nothing exposed); every other pointer-to-integer cast is
-        -- BadCast
-        match ty with
-        | .scalar ⟨_, .bool_⟩ _ => .ok ty
-        | _                     => .error (.BadCast ty)
+      -- C11 6.3.2.3p6: a pointer to any integer type; to _Bool it is
+      -- compared with null instead (6.3.1.2, nothing exposed)
+      | .ptr _ _ => resolveIntType enumTypes ty *> .ok ty
       | _ => resolveIntType enumTypes srcTy *> .ok ty
   | .binop op l r =>
     typeOf ctx enumConsts enumTypes l >>= fun lTy =>
@@ -515,7 +512,7 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
       match op, lTy, rTy with
       | "-", .ptr p _, .ptr q _ =>
         if compatible enumTypes (stripTopConst p) (stripTopConst q)
-        then .ok (.scalar ⟨true, .long_⟩ false)
+        then .ok (.scalar x86_64.ptrdiff false)
         else .error (.BadOperands op lTy rTy)
       -- C11 6.5.6p2, p3, p8: a pointer plus or minus an integer, or an
       -- integer plus a pointer, is a pointer of the same type
@@ -633,7 +630,7 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
   -- not void; the result is a size_t, unsigned long on x86-64
   | .sizeofExpr e =>
     typeOf ctx enumConsts enumTypes e >>= fun ty =>
-    if isVoid ty then .error (.IncompleteType ty) else .ok (.scalar ⟨false, .long_⟩ false)
+    if isVoid ty then .error (.IncompleteType ty) else .ok (.scalar x86_64.size false)
   -- C11 6.5.2.3p3, p4: the member's type, const if the struct or union is
   | .member e f arrow =>
     typeOf ctx enumConsts enumTypes e >>= fun ty =>
@@ -973,7 +970,8 @@ def checkCompounds (ctx : TyCtx) (enumConsts : List String) (enums : List CEnumD
     checkInit ctx enumConsts enums (assignableTo ctx enumConsts enums) ty (some (.initList its))
 
 -- each sizeof e by its value, an unsigned long (6.5.3.4p2, p5), once e's
--- type is known and its compound literals' lists check; e is not evaluated
+-- type is known and its compound literals' lists check; e is not evaluated.
+-- the "ul" suffix spells x86_64.size, which literalType gives it
 def foldSizeof (ctx : TyCtx) (enumConsts : List String) (enums : List CEnumDef) :
     CExpr → CExpr
   | .sizeofExpr e => match checkCompounds ctx enumConsts enums e *> typeOf ctx enumConsts enums e with

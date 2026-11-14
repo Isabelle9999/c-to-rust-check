@@ -2069,6 +2069,7 @@ private def trapInput : Trap → Option Int
   | .deadPtrUse => some 13 | .crossObjectPtrOp => some 14 | .noReturnValue _ => some 15
   | .signedOverflow => some 16 | .badLeftShift => some 17 | .unsequenced => some 20
   | .literalWrite => some 21 | .misaligned => some 22 | .invalidBool => some 23
+  | .addrTruncated => some 24
   -- rejected before a run: validate (unboundVar, unknownFunction), core
   -- form (notCore), the type checker (unrepresentableLiteral)
   | .unboundVar _ | .notCore _ | .unknownFunction _ | .unrepresentableLiteral _ _ _ => none
@@ -2078,11 +2079,12 @@ private def runTrapClasses : IO Unit := do
   let traps : List Trap := [.divByZero, .modByZero, .shiftOverflow, .divOverflow,
     .indexOOB "a" 5 3, .uninitRead "u", .nullDeref, .deadDeref, .oobDeref, .constWrite,
     .indetUse, .ptrArithOOB, .deadPtrUse, .crossObjectPtrOp, .noReturnValue "fall",
-    .signedOverflow, .badLeftShift, .unsequenced, .literalWrite, .misaligned, .invalidBool]
+    .signedOverflow, .badLeftShift, .unsequenced, .literalWrite, .misaligned, .invalidBool,
+    .addrTruncated]
   for t in traps do
     let some k := trapInput t | throw (IO.userError s!"trap classes: {repr t} has no input")
-    -- detection mode: signedOverflow, badLeftShift and misaligned exist
-    -- only there, and it changes no other trap
+    -- detection mode: signedOverflow, badLeftShift, misaligned and
+    -- addrTruncated exist only there, and it changes no other trap
     match ← runSrc src [.scalar (vi32 k)] true with
     | .trapped t' _ =>
       if t' != t then throw (IO.userError s!"trap classes: f({k}): expected {repr t}, got {repr t'}")
@@ -2099,7 +2101,8 @@ private def runUbTable : IO Unit := do
   let traps : List Trap := [.divByZero, .modByZero, .shiftOverflow, .divOverflow,
     .indexOOB "a" 5 3, .uninitRead "u", .nullDeref, .deadDeref, .oobDeref, .constWrite,
     .indetUse, .ptrArithOOB, .deadPtrUse, .crossObjectPtrOp, .noReturnValue "fall",
-    .signedOverflow, .badLeftShift, .unsequenced, .literalWrite, .misaligned, .invalidBool, .unboundVar "x", .notCore "c",
+    .signedOverflow, .badLeftShift, .unsequenced, .literalWrite, .misaligned, .invalidBool,
+    .addrTruncated, .unboundVar "x", .notCore "c",
     .unknownFunction "g", .unrepresentableLiteral 0 .dec ""]
   let name (t : Trap) := ((toString (repr t)).splitOn " ").head!.replace "Trap." ""
   let doc ← IO.FS.readFile "docs/semantics.md"
@@ -2213,6 +2216,19 @@ private def runCallOrder : IO Unit := do
       (11, []), (12, [(45, ["setv"])])] do
     let got ← notes vp "f" [.scalar (vi32 k)]
     if got != want then throw (IO.userError s!"call order: f({k}): expected {want}, got {got}")
+  -- x reached through an integer, by the check (f(11)) or by s's store
+  -- (f(-11)): each is found in the memory its statement evaluates in, with
+  -- that statement's own exposures (§5.13); gcc and clang give f(11) = 111
+  let path := "/tmp/lean_call_order.c"
+  IO.FS.writeFile path ("typedef unsigned long uintptr_t;\nint x;\nint g(void) { x = 2; return 1; }\n" ++
+    "int s(void) { *(int *)(uintptr_t)&x = 2; return 1; }\n" ++
+    "int f(int k) { x = k; if (k > 0) return *(int *)(uintptr_t)&x * 10 + g(); return x * 10 + s(); }\n")
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let rt ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"call order: {repr e}"))
+  for (k, want) in [(11, [(5, ["g"])]), (-11, [(5, ["s"])])] do
+    let got ← notes rt "f" [.scalar (vi32 k)]
+    if got != want then throw (IO.userError s!"call order: a round trip: f({k}): expected {want}, got {got}")
   let mut seen : List (String × Nat × List String) := []
   for name in ← corpusNames do
     let vp ← ofExcept (fullPipeline (← parseGolden name) |>.mapError (fun e => s!"call order {name}: {repr e}"))
@@ -2231,7 +2247,7 @@ private def runCallOrder : IO Unit := do
       seen := (got.map fun (l, cs) => (name, l, cs)).foldl (fun s x => if s.contains x then s else s ++ [x]) seen
   if seen != [("stored_values", 30, ["put"]), ("stored_values", 31, ["put"]), ("stored_values", 33, ["put"])] then
     throw (IO.userError s!"call order: corpus notes {seen}")
-  IO.println "call order: f's notes on their lines; in the corpus only stored_values's three, on every input"
+  IO.println "call order: f's notes on their lines, a check and a call reaching an object through an integer too; in the corpus only stored_values's three, on every input"
 
 -- a loop's test (tests/locations/loop_test.c) runs before or after each
 -- pass: from the second, what it traps or notes is at the loop's line, a
@@ -2596,14 +2612,14 @@ private def runVoids : IO Unit := do
   -- exposed (TS 6010): q is given b's address each time (b sits 8 bytes
   -- past a); b is exposed when a byte of a pointer to it is read, by k = 1
   -- and by k = 2's right operand of &&, not by k = 3's, which is skipped,
-  -- and only once k = 4's statement ends
+  -- and by k = 4's own statement, which sees its own exposure (§5.12)
   let ex := "int f(int k) { int a = 5; int b = 7; int *p = &a; int *pb = &b; int *q = 0; " ++
     "unsigned char *x = (unsigned char *)&q; unsigned char *y = (unsigned char *)&p; " ++
     "for (int i = 0; i < 8; i++) x[i] = y[i]; int z = k == 2 && *(unsigned char *)&pb; " ++
     "if (k == 1) { unsigned char t = *(unsigned char *)&pb; x[0] = t; } " ++
     "else x[0] = (unsigned char)(x[0] + 8); " ++
     "if (k == 4) return (*(unsigned char *)&pb & 0) + *q; return *q + (pb == &b) + z; }"
-  for (k, v) in [(0, none), (1, some 8), (2, some 9), (3, none), (4, none)] do
+  for (k, v) in [(0, none), (1, some 8), (2, some 9), (3, none), (4, some 7)] do
     match ← runSrc ex [.scalar (vi32 k)], v with
     | .trapped .oobDeref _, none => pure ()
     | .done (some (.int _ r)), some v' => if r != v' then throw (IO.userError s!"voids: exposure: f({k}): expected {v'}, got {r}")
@@ -2656,6 +2672,352 @@ private def runVoids : IO Unit := do
     let got ← verdict src
     if (got.splitOn want).length < 2 then throw (IO.userError s!"voids: {src}: expected {want}, got {got}")
   IO.println "voids: void functions, expressions and pointers as gcc and clang run them; pointers copied byte by byte keep their objects once exposed; misaligned casts trap in detection mode; void programs C rejects rejected, each for its reason"
+
+-- a statement sees its own exposures (TS 6010): an object a statement's
+-- expressions expose is exposed for all of them, so a round trip through an
+-- integer, a pointer copied byte by byte and a struct holding one keep
+-- their object in the statement that exposes it, in every statement kind
+-- that evaluates: a return, an object's and a scalar's initializer, a
+-- scalar assignment, either store, an if's and a while's condition, a
+-- loop's retest, and a call's argument where the call initializes, assigns
+-- or is the statement, the round trip the first exposure of x in each, so
+-- each fails if its rule evaluated without `seen`; two round trips nested in
+-- one statement too, where the second exposure is found only once the first
+-- is taken (the fixed point in `seen`); an object exposed only
+-- after it ends still gives no provenance, and a synthesis sequenced before
+-- the exposure succeeds too, where TS 6010 gives no provenance (that input
+-- is not reported). An unsequenced check is its own statement, and its
+-- lvalues are reached through an integer here, so it needs the exposures
+-- too (`exposes`'s unseq case); a cast to _Bool exposes nothing. The struct
+-- copy, the synthesis before the exposure and the _Bool program are this
+-- allocator's layout: b sits 8 bytes past a. Only character reads of a
+-- pointer's bytes, so no program here is a strict-aliasing case
+private def runExposure : IO Unit := do
+  for (name, src, v) in [
+      ("a round trip through an integer",
+        "int f(int k) { int x = k; return *(int *)(unsigned long)&x; }",
+        (.ok 5 : Except Trap Int)),
+      -- the same round trip in each other statement that evaluates
+      ("a round trip in an object's initializer",
+        "int f(int k) { int x = k; int y = *(int *)(unsigned long)&x; int *py = &y; return *py; }",
+        .ok 5),
+      ("a round trip stored to an element",
+        "int f(int k) { int x = k; int a[2]; a[0] = *(int *)(unsigned long)&x; return a[0]; }",
+        .ok 5),
+      ("a round trip stored through",
+        "int f(int k) { int x = 0; *(int *)(unsigned long)&x = k; return x; }",
+        .ok 5),
+      ("a round trip in an if's condition",
+        "int f(int k) { int x = k; if (*(int *)(unsigned long)&x == k) return 5; return 0; }",
+        .ok 5),
+      ("a round trip in a call's argument",
+        "int g(int *p) { return *p; } int f(int k) { int x = k; return g((int *)(unsigned long)&x); }",
+        .ok 5),
+      ("a round trip in a scalar's initializer",
+        "int f(int k) { int x = k; int y = *(int *)(unsigned long)&x; return y; }",
+        .ok 5),
+      ("a round trip assigned to a scalar",
+        "int f(int k) { int x = k; int y = 0; y = *(int *)(unsigned long)&x; return y; }",
+        .ok 5),
+      ("a round trip in a while's condition",
+        "int f(int k) { int x = k; int n = 0; while (*(int *)(unsigned long)&x > n) n++; return n; }",
+        .ok 5),
+      -- the first test's || skips the round trip, so the retest exposes x
+      ("a round trip in a loop's retest",
+        "int f(int k) { int x = k; int n = 0; " ++
+          "while (n == 0 || *(int *)(unsigned long)&x != k) n = n + 4; return n + 1; }",
+        .ok 5),
+      ("a round trip in an assigning call's argument",
+        "int g(int *p) { return *p; } int f(int k) { int x = k; int y = 0; " ++
+          "y = g((int *)(unsigned long)&x); return y; }",
+        .ok 5),
+      ("a round trip in a call statement's argument",
+        "void s(int *p, int k) { *p = k; } int f(int k) { int x = 0; " ++
+          "s((int *)(unsigned long)&x, k); return x; }",
+        .ok 5),
+      ("a pointer copied byte by byte",
+        "int f(int k) { int b = k; int *pb = &b; unsigned char *y = (unsigned char *)&pb; " ++
+          "return *(int *)((unsigned long)y[0] | ((unsigned long)y[1] << 8) | " ++
+          "((unsigned long)y[2] << 16) | ((unsigned long)y[3] << 24) | " ++
+          "((unsigned long)y[4] << 32) | ((unsigned long)y[5] << 40) | " ++
+          "((unsigned long)y[6] << 48) | ((unsigned long)y[7] << 56)); }", .ok 5),
+      ("a struct holding a pointer copied byte by byte",
+        "struct S { int *p; }; int f(int k) { int a = k; int b = k + 1; struct S s; struct S t; " ++
+          "s.p = &a; unsigned char *d = (unsigned char *)&t; unsigned char *y = (unsigned char *)&s; " ++
+          "for (int i = 0; i < 8; i++) d[i] = y[i]; d[0] = (unsigned char)(d[0] + 8); " ++
+          "return (int)((unsigned long)&b & 0) + *t.p; }", .ok 6),
+      -- the inner cast exposes p, and only then does the character read of
+      -- p's own bytes expose a: one pass finds the first exposure alone
+      ("two round trips in one statement",
+        "int f(int k) { int a = k + 1; int *p = &a; return *(int *)(" ++
+          "(unsigned long)((unsigned char *)(unsigned long)&p)[0] | " ++
+          "((unsigned long)((unsigned char *)(unsigned long)&p)[1] << 8) | " ++
+          "((unsigned long)((unsigned char *)(unsigned long)&p)[2] << 16) | " ++
+          "((unsigned long)((unsigned char *)(unsigned long)&p)[3] << 24) | " ++
+          "((unsigned long)((unsigned char *)(unsigned long)&p)[4] << 32) | " ++
+          "((unsigned long)((unsigned char *)(unsigned long)&p)[5] << 40) | " ++
+          "((unsigned long)((unsigned char *)(unsigned long)&p)[6] << 48) | " ++
+          "((unsigned long)((unsigned char *)(unsigned long)&p)[7] << 56)); }", .ok 6),
+      ("an object exposed after it ends",
+        "int f(int k) { int *d = 0; int *pt = 0; { int t = k; pt = &t; } " ++
+          "unsigned char *x = (unsigned char *)&d; unsigned char *y = (unsigned char *)&pt; " ++
+          "for (int i = 0; i < 8; i++) x[i] = y[i]; " ++
+          "return (*(unsigned char *)&pt & 0) + *d; }", .error .oobDeref),
+      ("a synthesis before the exposure",
+        "int f(int k) { int a = k; int b = k + 1; int *p = &a; int *pb = &b; int *q = p; " ++
+          "unsigned char *x = (unsigned char *)&q; x[0] = (unsigned char)(x[0] + 8); " ++
+          "return *q + (*(unsigned char *)&pb & 0); }", .ok 6),
+      -- the check reads x through a round trip, so without the exposure its
+      -- lvalue has no object and the clash with x++ goes unreported
+      ("a check reading through an integer",
+        "int f(int k) { int x = k; return x++ + *(int *)(unsigned long)&x; }",
+        .error .unsequenced),
+      ("a check storing through an integer",
+        "int f(int k) { int x = k; *(int *)(unsigned long)&x = x++; return x; }",
+        .error .unsequenced),
+      -- (_Bool)pb compares with null and exposes nothing, so the address 8
+      -- past a has no object and the read through it traps
+      ("a cast to _Bool exposes nothing",
+        "int f(int k) { int a = k; int b = k + 1; int *pa = &a; int *pb = &b; " ++
+          "unsigned long ua = (unsigned long)pa; _Bool t = (_Bool)pb; " ++
+          "int *q = (int *)(ua + 8); return *q + (int)t; }", .error .oobDeref)] do
+    for d in [false, true] do
+      match ← runSrc src [.scalar (vi32 5)] d, v with
+      | .trapped t _, .error t' =>
+        if t != t' then throw (IO.userError s!"exposure: {name}: expected {repr t'}, got {repr t}")
+      | .done (some (.int _ r)), .ok v' =>
+        if r != v' then throw (IO.userError s!"exposure: {name}: expected {v'}, got {r}")
+      | r, _ => throw (IO.userError s!"exposure: {name}: expected {repr v}, got {repr r}")
+  IO.println "exposure: a statement sees its own exposures: a round trip through an integer in every statement that evaluates, a byte copy, two nested round trips and an unsequenced check's lvalues keep their object; an object exposed after it ends, and a cast to _Bool, give none"
+
+-- casts between pointers and integers (tests/locations/ptrints.c): each
+-- value gcc and clang give at -O0 and -O2, none of them an address, and
+-- detection mode changes none of them; a narrowing cast truncates in
+-- defined mode and traps in detection mode; the casts C rejects are
+-- rejected, each for its reason
+private def runPtrInts : IO Unit := do
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/ptrints.c"] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"ptrints: {repr e}"))
+  let run (k : Int) (d : Bool) := runProgram vp "f" [.scalar (vi32 k)] 10000 d
+  for (k, v) in [(0, 0), (1, 9), (2, 12), (3, 11), (4, 11), (5, 11), (7, 10), (8, 8), (9, 10),
+      (10, 44), (11, 12)] do
+    match run k false with
+    | .ok (.done (some (.int _ v'))) =>
+      if v' != v then throw (IO.userError s!"ptrints: f({k}): expected {v}, got {v'}")
+    | r => throw (IO.userError s!"ptrints: f({k}): expected {v}, got {repr r}")
+    if (run k true).toOption != (run k false).toOption then
+      throw (IO.userError s!"ptrints: f({k}): detection mode gives {repr (run k true)}")
+  -- an address no exposed block holds is copied and compared (f(5)), but a
+  -- read through it is outside every object
+  match run 6 false with
+  | .ok (.trapped .oobDeref (some l)) =>
+    if l.line != 51 then throw (IO.userError s!"ptrints: f(6): expected line 51, got {l.line}")
+  | r => throw (IO.userError s!"ptrints: f(6): expected Trap.oobDeref, got {repr r}")
+  -- a cast of an address to a type too narrow for it truncates, as gcc and
+  -- clang do, and traps in detection mode (6.3.2.3p6); going through an
+  -- address type first is a conversion between integers, which C defines
+  let narrow := "int f(int k) { int x = k; unsigned long u = (unsigned long)&x; " ++
+    "unsigned char a = (unsigned char)&x; unsigned char b = (unsigned char)u; " ++
+    "return (a == b) * 10 + (int)(u != 0); }"
+  match ← runSrc narrow [.scalar (vi32 3)] with
+  | .done (some (.int _ 11)) => pure ()
+  | r => throw (IO.userError s!"ptrints: a narrowing cast: expected 11, got {repr r}")
+  match ← runSrc narrow [.scalar (vi32 3)] true with
+  | .trapped .addrTruncated _ => pure ()
+  | r => throw (IO.userError s!"ptrints: a narrowing cast in detection mode: expected Trap.addrTruncated, got {repr r}")
+  -- addresses start above 2^32, as on x86-64, so a 32-bit destination
+  -- truncates in defined mode and traps too (§5.13)
+  let wide := "int f(int k) { int x = k; unsigned long u = (unsigned long)&x; " ++
+    "unsigned a = (unsigned)&x; unsigned b = (unsigned)u; " ++
+    "return (a == b) * 10 + (int)(u > 4294967295ul); }"
+  match ← runSrc wide [.scalar (vi32 3)] with
+  | .done (some (.int _ 11)) => pure ()
+  | r => throw (IO.userError s!"ptrints: a 32-bit destination: expected 11, got {repr r}")
+  match ← runSrc wide [.scalar (vi32 3)] true with
+  | .trapped .addrTruncated _ => pure ()
+  | r => throw (IO.userError
+      s!"ptrints: a 32-bit destination in detection mode: expected Trap.addrTruncated, got {repr r}")
+  -- a 64-bit destination holds every address, so a negative sentinel
+  -- round trips through intptr_t in both modes, as gcc, clang and their
+  -- sanitizers run it
+  let sentinel := "typedef long intptr_t; int f(int k) { void *p = (void *)(intptr_t)-1; " ++
+    "intptr_t i = (intptr_t)p; return (i == -1) * k; }"
+  for d in [false, true] do
+    match ← runSrc sentinel [.scalar (vi32 1)] d with
+    | .done (some (.int _ 1)) => pure ()
+    | r => throw (IO.userError s!"ptrints: a sentinel through intptr_t (detect {d}): expected 1, got {repr r}")
+  -- an integer cast to a pointer type its address is not aligned for keeps
+  -- the address in defined mode, as gcc and clang do, and traps in detection
+  -- mode, the stricter direction of the deviation table (§5.12, §5.13)
+  let tagged := "int f(int k) { int a = k; unsigned long u = (unsigned long)&a; " ++
+    "int *q = (int *)(u | 1); return (int)((unsigned long)q == (u | 1)); }"
+  match ← runSrc tagged [.scalar (vi32 3)] with
+  | .done (some (.int _ 1)) => pure ()
+  | r => throw (IO.userError s!"ptrints: an unaligned integer cast to a pointer: expected 1, got {repr r}")
+  match ← runSrc tagged [.scalar (vi32 3)] true with
+  | .trapped .misaligned _ => pure ()
+  | r => throw (IO.userError
+      s!"ptrints: an unaligned integer cast to a pointer in detection mode: expected Trap.misaligned, got {repr r}")
+  -- the same trap on a program C defines throughout: the tag is cleared on
+  -- the pointer side, so nothing is ever accessed through the unaligned
+  -- pointer and gcc, clang and both sanitizer builds give k. no sanitizer
+  -- flags a cast alone, so the oracle calls every input of such a program
+  -- defined and detection mode reports it, which is why no corpus program
+  -- tags on the pointer side (§5.13)
+  let ptrSide := "int f(int k) { int a = k; unsigned long u = (unsigned long)&a; " ++
+    "int *p = (int *)(u | 1); p = (int *)((unsigned long)p & ~(unsigned long)1); return *p; }"
+  match ← runSrc ptrSide [.scalar (vi32 5)] with
+  | .done (some (.int _ 5)) => pure ()
+  | r => throw (IO.userError
+      s!"ptrints: a tag cleared on the pointer side: expected 5, got {repr r}")
+  match ← runSrc ptrSide [.scalar (vi32 5)] true with
+  | .trapped .misaligned _ => pure ()
+  | r => throw (IO.userError
+      s!"ptrints: a tag cleared on the pointer side in detection mode: expected Trap.misaligned, got {repr r}")
+  -- an int keeps only the low half of an address, so the rebuilt pointer
+  -- is outside every object, as a native run crashes on it; the cast from
+  -- the pointer itself traps first in detection mode (§5.13)
+  for (name, src, t) in [
+      ("a narrow integer cast to a pointer",
+        "int f(int k) { int a = k; unsigned long u = (unsigned long)&a; " ++
+          "int n = (int)u; int *p = (int *)n; return *p; }", Trap.oobDeref),
+      ("an address cast to int and back",
+        "int f(int k) { int a = k; int n = (int)&a; int *p = (int *)n; return *p; }",
+        Trap.addrTruncated)] do
+    for d in [false, true] do
+      match ← runSrc src [.scalar (vi32 5)] d with
+      | .trapped t' _ =>
+        if t' != (if d then t else .oobDeref) then
+          throw (IO.userError s!"ptrints: {name}: expected {repr (if d then t else .oobDeref)}, got {repr t'}")
+      | r => throw (IO.userError s!"ptrints: {name}: expected a trap, got {repr r}")
+  -- a dangling pointer cast to an integer is a use of it, not a copy (D8)
+  match ← runSrc ("int *dangle(int k) { int v = k; int *p = &v; return p; } " ++
+      "int f(int k) { int *d = dangle(k); unsigned long u = (unsigned long)d; return u != 0; }")
+      [.scalar (vi32 5)] with
+  | .trapped .deadPtrUse _ => pure ()
+  | r => throw (IO.userError s!"ptrints: a dangling pointer cast to an integer: expected Trap.deadPtrUse, got {repr r}")
+  -- the elaborated program renders as C gcc compiles
+  IO.FS.writeFile "/tmp/lean_ptrints_render.c" (render vp.prog)
+  -- translation_validate.sh's flags for an elaborated render
+  let cc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra", "-Werror",
+    "-Wno-unused-variable", "-c", "/tmp/lean_ptrints_render.c", "-o", "/tmp/lean_ptrints_render.o"] }
+  if cc.exitCode != 0 then throw (IO.userError s!"ptrints: rendered program does not compile: {cc.stderr}")
+  let path := "/tmp/lean_ptrints.c"
+  -- a front-end rejection prints its reason on stderr, with no JSON
+  let verdict (src : String) : IO String := do
+    IO.FS.writeFile path (src ++ "\n")
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+    if fe.exitCode != 0 then pure fe.stderr
+    else match (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram)) with
+      | .error e => pure e
+      | .ok prog => match fullPipeline prog with
+        | .error e => pure (toString (repr e))
+        | .ok _ => pure "accepted"
+  for (src, want) in [
+      ("int f(void){ int x = 1; unsigned long u = &x; return (int)u; }", "NotAssignable"),
+      ("int f(void){ unsigned long u = 4096; int *p = u; return *p; }", "NotAssignable"),
+      ("struct S { int x; }; int f(void){ struct S s; s.x = 1; int *p = (int *)s; return *p; }",
+        "BadCast"),
+      ("int f(void){ int x = 1; int *p = &x; return ((int[2])p)[0]; }", "Cast to non-scalar")] do
+    let got ← verdict src
+    if (got.splitOn want).length < 2 then throw (IO.userError s!"ptrints: {src}: expected {want}, got {got}")
+  IO.println "ptrints: casts between pointers and integers as gcc and clang run them; a narrowing cast traps in detection mode; casts C rejects rejected, each for its reason"
+
+-- object alignment: the x86-64 System V ABI (3.1.2) gives an array variable
+-- of 16 bytes or more at least 16-byte alignment, so (uintptr_t)&a[0] % 16
+-- is 0 for an int[4], a file-scope int[8], an array argument's placed block
+-- and a char[16] under gcc and clang at -O0 and -O2 alike, and must be 0
+-- here too. Below the threshold the ABI fixes nothing and the builds
+-- disagree among themselves (a char[8] is 8 past a multiple of 16 under
+-- gcc -O0 and 0 under gcc -O2), so those cases are held to the object's own
+-- alignment, which is all C and the ABI give. _Alignof keeps typeAlign
+private def runObjAlign : IO Unit := do
+  -- objAlign's threshold, on the types themselves
+  let ca (n : Nat) : CType := .array (.scalar ⟨false, .char_⟩ false) n
+  let ia (n : Nat) : CType := .array (.scalar ⟨true, .int_⟩ false) n
+  for (ty, oa, ta) in [(ca 16, 16, 1), (ca 15, 1, 1), (ia 4, 16, 4), (ia 3, 4, 4),
+      (.array (ia 3) 2, 16, 4), (.struct "pair" 8 4 false, 4, 4),
+      (.scalar ⟨true, .int_⟩ false, 4, 4)] do
+    if objAlign ty != oa || typeAlign ty != ta then
+      throw (IO.userError
+        s!"objalign: {repr ty}: expected objAlign {oa} typeAlign {ta}, got {objAlign ty} {typeAlign ty}")
+  -- the 5-byte pads leave the allocator's next address off 16, so an array
+  -- placed at its type's alignment alone would land off 16 and be caught
+  let fSrc :=
+    "typedef unsigned long uintptr_t;\n" ++
+    "struct pair { int x; int y; };\n" ++
+    "static char pads[5];\n" ++
+    "static int gl[8];\n" ++
+    "int f(int k, int *p) {\n" ++
+    "    char pad[5];\n" ++
+    "    int a[4];\n" ++
+    "    char c16[16];\n" ++
+    "    char c8[8];\n" ++
+    "    struct pair st;\n" ++
+    "    pads[0] = (char)k;\n" ++
+    "    pad[0] = (char)k;\n" ++
+    "    a[0] = k;\n" ++
+    "    c16[0] = (char)k;\n" ++
+    "    c8[0] = (char)k;\n" ++
+    "    st.x = k;\n" ++
+    "    st.y = k;\n" ++
+    "    if (k == 0) return (int)((uintptr_t)&a[0] % 16);\n" ++
+    "    if (k == 1) return (int)((uintptr_t)&gl[0] % 16);\n" ++
+    "    if (k == 2) return (int)((uintptr_t)p % 16);\n" ++
+    "    if (k == 3) return (int)((uintptr_t)&c16[0] % 16);\n" ++
+    "    if (k == 4) return (int)((uintptr_t)&c8[0] % 16);\n" ++
+    "    if (k == 5) return (int)((uintptr_t)&st % 16);\n" ++
+    "    return pads[0] + pad[0] + a[0] + c16[0] + c8[0] + st.x;\n" ++
+    "}\n"
+  -- the alignment each case's object has: 16 for the four arrays of 16
+  -- bytes or more, its type's for the char[8] and the struct
+  let aligns : List Nat := [16, 16, 16, 16, 1, 4]
+  let arr : Arg := .array #[vi32 0, vi32 1, vi32 2, vi32 3, vi32 4, vi32 5, vi32 6, vi32 7]
+  let mut lean : List Int := []
+  for k in List.range 6 do
+    match ← runSrc fSrc [.scalar (vi32 k), arr] with
+    | .done (some (.int _ v)) => lean := lean ++ [v]
+    | r => throw (IO.userError s!"objalign: f({k}): expected a residue, got {repr r}")
+  let cSrc :=
+    "#include <stdio.h>\n" ++ fSrc ++
+    "int main(void) {\n" ++
+    "    int arr[8];\n" ++
+    "    for (int i = 0; i < 8; i++) arr[i] = i;\n" ++
+    "    for (int k = 0; k < 6; k++) printf(\"%d\\n\", f(k, arr));\n" ++
+    "    return 0;\n" ++
+    "}\n"
+  let tmpDir := "/tmp/lean_objalign"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
+  IO.FS.writeFile s!"{tmpDir}/t.c" cSrc
+  for (compilerPath, compilerName) in [("/usr/bin/gcc", "gcc"), ("/usr/bin/clang", "clang")] do
+    if !(← System.FilePath.pathExists compilerPath) then
+      throw (IO.userError s!"objalign: compiler not found: {compilerPath}")
+    for opt in ["-O0", "-O2"] do
+      let binFile := s!"{tmpDir}/t_{compilerName}{opt}"
+      let flags := #["-std=c11", "-Wall", "-Wextra", "-Werror", opt, "-o", binFile,
+                     s!"{tmpDir}/t.c"]
+      let cc ← IO.Process.output { cmd := compilerPath, args := flags }
+      if cc.exitCode != 0 then
+        throw (IO.userError s!"objalign: {compilerName} {opt} compile failed:\n{cc.stderr}")
+      let run ← IO.Process.output { cmd := binFile, args := #[] }
+      if run.exitCode != 0 then throw (IO.userError s!"objalign: {compilerName} {opt} run failed")
+      let cOut := run.stdout.splitOn "\n" |>.filter (!·.isEmpty)
+      if cOut.length != 6 then
+        throw (IO.userError
+          s!"objalign: {compilerName} {opt}: got {cOut.length} lines, expected 6")
+      for (k, (got, (lv, a))) in (List.range 6).zip (cOut.zip (lean.zip aligns)) do
+        let .some nv := parseDecIntLocal got
+          | throw (IO.userError s!"objalign: {compilerName} {opt}: f({k}): unreadable {got}")
+        if nv % (a : Int) != 0 then
+          throw (IO.userError
+            s!"objalign: {compilerName} {opt}: f({k}) = {nv} is not a multiple of {a}")
+        if lv % (a : Int) != 0 then
+          throw (IO.userError s!"objalign: lean: f({k}) = {lv} is not a multiple of {a}")
+        -- at 16 the ABI fixes the residue itself, so every build agrees
+        if a == 16 && lv != nv then
+          throw (IO.userError s!"objalign: f({k}): lean={lv} {compilerName} {opt}={nv}")
+  IO.println "object alignment: an array variable of 16 bytes or more is 16-byte aligned, as gcc and clang place it"
 
 -- the refinement proof runs CPrograms.PairOrder: it must be the pipeline's
 -- own output for the corpus program, and start what initConfig starts
@@ -2956,6 +3318,8 @@ private def runLitTypeTests : IO Unit := do
   checkLitType "dec 0l -> long"    .dec "l" 0    (.some ⟨true, .long_⟩)
   -- decimal ul: 0 → ulong
   checkLitType "dec 0ul -> ulong"  .dec "ul" 0   (.some ⟨false, .long_⟩)
+  -- the "ul" the importer and foldSizeof give a size spells x86_64.size
+  checkLitType "dec 0ul -> x86_64.size" .dec "ul" 0 (.some x86_64.size)
   -- decimal ll: 0 → llong
   checkLitType "dec 0ll -> llong"  .dec "ll" 0   (.some ⟨true, .longLong_⟩)
   -- decimal ull: 0 → ullong
@@ -3197,6 +3561,39 @@ private def runTypeCheckerTests : IO Unit := do
   match typeOf ctx0 [] [] (.intlit 18446744073709551616 .dec "") with
   | .error (.Unrepresentable _ _ _) => IO.println "typeOf unrepresentable-literal: ok"
   | r => throw (IO.userError s!"typeOf unrepresentable-literal: expected Unrepresentable, got {repr r}")
+
+  -- 14. a pointer cast to any integer type (C11 6.3.2.3p6)
+  let intPtr : CType := .ptr int_ false
+  let ptrCtx : TyCtx := { vars := [("p", intPtr), ("q", intPtr), ("u", .scalar x86_64.uintptr false)],
+                          funcs := [] }
+  for it in [x86_64.uintptr, x86_64.intptr, ⟨true, .int_⟩, ⟨false, .char_⟩, ⟨false, .bool_⟩] do
+    match typeOf ptrCtx [] [] (.cast (.scalar it false) (.var "p")) with
+    | .ok (.scalar it' false) =>
+      if it' != it then throw (IO.userError s!"typeOf pointer-to-integer cast: wrong type {repr it'}")
+    | r => throw (IO.userError s!"typeOf pointer-to-integer cast: expected {repr it}, got {repr r}")
+  IO.println "typeOf pointer-to-integer cast: ok"
+
+  -- 15. an integer cast to a pointer type (C11 6.3.2.3p5)
+  match typeOf ptrCtx [] [] (.cast intPtr (.var "u")) with
+  | .ok ty => if ty != intPtr then throw (IO.userError s!"typeOf integer-to-pointer cast: wrong type {repr ty}")
+  | r => throw (IO.userError s!"typeOf integer-to-pointer cast: expected int *, got {repr r}")
+  IO.println "typeOf integer-to-pointer cast: ok"
+
+  -- 16. the address types come from the target: sizeof's own, a pointer
+  -- difference's, and the two a pointer round-trips through, each wide
+  -- enough for any address
+  match typeOf ptrCtx [] [] (.sizeofExpr (.var "p")) with
+  | .ok (.scalar it false) =>
+    if it != x86_64.size then throw (IO.userError s!"typeOf sizeof: expected x86_64.size, got {repr it}")
+  | r => throw (IO.userError s!"typeOf sizeof: expected x86_64.size, got {repr r}")
+  match typeOf ptrCtx [] [] (.binop "-" (.var "p") (.var "q")) with
+  | .ok (.scalar it false) =>
+    if it != x86_64.ptrdiff then throw (IO.userError s!"typeOf p - q: expected x86_64.ptrdiff, got {repr it}")
+  | r => throw (IO.userError s!"typeOf p - q: expected x86_64.ptrdiff, got {repr r}")
+  for it in [x86_64.size, x86_64.uintptr, x86_64.ptrdiff, x86_64.intptr] do
+    if it.width x86_64 != 64 then
+      throw (IO.userError s!"address type {repr it} is not 64 bits wide")
+  IO.println "typeOf address types from the target: ok"
 
   IO.println "all type checker tests passed"
 
@@ -3871,7 +4268,16 @@ private def oracleCases : List (Bool × String) := [
   (false, "void g(void){ } int f(void){ int x = g(); return x; }"),
   (false, "int f(int c){ int x = 1; return c ? (void)0 : x; }"),
   (true,  "int f(int k){ int a = 5; int *q = &a; return *(k ? q : (void *)0); }"),
-  (false, "int f(void){ return (int)_Alignof(void); }")]
+  (false, "int f(void){ return (int)_Alignof(void); }"),
+  -- casts between pointers and integers (6.3.2.3p5, p6); a narrowing one
+  -- is no oracle case, since -Wpointer-to-int-cast and -Wint-to-pointer-cast
+  -- are on by default and these builds use -Werror
+  (true,  "int f(void){ int x = 1; unsigned long u = (unsigned long)&x; int *p = (int *)u; return *p; }"),
+  (true,  "int f(void){ int x = 1; return (unsigned long)&x != 0; }"),
+  (true,  "typedef unsigned long uintptr_t; int f(void){ int x = 1; uintptr_t u = (uintptr_t)&x; return *(int *)u; }"),
+  (false, "int f(void){ int x = 1; unsigned long u = &x; return (int)u; }"),
+  (false, "int f(void){ unsigned long u = 4096; int *p = u; return *p; }"),
+  (false, "struct S { int x; }; int f(void){ struct S s; s.x = 1; int *p = (int *)s; return *p; }")]
 
 -- our own verdict: frontend-reject or any pipeline error means reject
 private def pipelineAccepts (src : String) (path : String) : IO Bool := do
@@ -4686,6 +5092,9 @@ def main : IO Unit := do
   runStatics
   runInits
   runVoids
+  runExposure
+  runPtrInts
+  runObjAlign
   runStrings
   runCompounds
   runPairOrderLink

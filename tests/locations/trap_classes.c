@@ -56,5 +56,6 @@ int f(int k) {
     if (k == 21) { char *s = "ab"; s[0] = 'x'; return s[0]; }
     if (k == 22) { int w[2] = {k, k}; int *q = (int *)((char *)w + 1); return *q; }
     if (k == 23) { _Bool t = 1; *(unsigned char *)&t = 2; return t; }
+    if (k == 24) { int v = k; unsigned char n = (unsigned char)&v; return n; }
     return 0;
 }

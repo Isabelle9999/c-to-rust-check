@@ -54,6 +54,11 @@ check "without --detect it wraps" "-16" "0" tests/locations/trap_classes.c f 16
 check "--detect: a misaligned pointer traps at its cast" "trap_classes.c:57:43: TRAP Trap.misaligned" "5" \
   tests/locations/trap_classes.c f --detect 22
 check "without --detect it reads the bytes" "369098752" "0" tests/locations/trap_classes.c f 22
+# the defined-mode value of this cast is an address, which the allocator's
+# layout decides, so only the detection-mode check is pinned
+check "--detect: an address too wide for its type traps at its cast" \
+  "trap_classes.c:59:45: TRAP Trap.addrTruncated" "5" \
+  tests/locations/trap_classes.c f --detect 24
 check "--report: a defined run" '{"outcome":"defined","result":"5","steps":8}' "0" \
   bench/corpus/max2/prog.c max2 --report 3 5
 check "--report: undefined, in detection mode" \

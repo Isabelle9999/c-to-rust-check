@@ -18,8 +18,12 @@ output. This project supplies the missing reference.
   pointers, stores to const objects, and an object written and accessed in
   one expression with no order between the two (`i = i++`), with a source
   location. Signed
-  overflow wraps and a misaligned pointer reads its bytes, each listed as a
-  deviation in `docs/semantics.md`; a detection mode traps on them instead.
+  overflow wraps, a misaligned pointer reads its bytes, and an address cast
+  to an integer type that cannot hold it is truncated, each listed as a
+  deviation in `docs/semantics.md`; a detection mode traps on them instead,
+  on the addresses this allocator gives, which are not a native run's, so
+  whether a cast is misaligned or loses an address is its layout's
+  (`docs/semantics.md` §5.12, §5.13).
 - **Prove.** The executable step function is proved equivalent to a
   relational small-step semantics, and deterministic, so the code that runs in
   tests is the object the theorems are about. The surface-to-core elaborator
@@ -51,10 +55,13 @@ literals, objects of their block or static outside a function. `void`:
 void functions, `(void)e`, `void *` and casts between object pointers,
 with an object's bytes read and written through a character pointer and
 a pointer copied byte by byte still usable, as C's provenance rules
-(ISO/IEC TS 6010) allow.
+(ISO/IEC TS 6010) allow. Casts between pointers and integers, through the
+address types a program declares itself, with the object an address is
+cast back to found by the same provenance rules, and array variables
+placed as the x86-64 System V ABI places them.
 A detection mode (`crun --detect`) traps on signed overflow, undefined
-left shifts and misaligned pointer casts instead of wrapping; on the
-corpus it traps on every input a sanitizer flags, with the trap the sanitizer's label names, and changes no
+left shifts, misaligned pointer casts and truncated addresses instead of
+wrapping; on the corpus it traps on every input a sanitizer flags, with the trap the sanitizer's label names, and changes no
 other result. Each trap names its C11 Annex J.2 entries
 (`docs/semantics.md` §5.5), and `crun --report` prints a run as one JSON
 object: defined with its result, undefined with the entry and location, or
