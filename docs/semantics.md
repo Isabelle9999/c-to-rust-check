@@ -2067,6 +2067,8 @@ f(22) to f(25), a call through a pointer cast to an incompatible type
 (`badFnCall`), through a null pointer (`nullDeref`), and a store into a
 function through a union's `unsigned char *` member (`constWrite`), and
 f(31), a call through a pointer one byte past a function's own address
+(`badFnCall`), and f(32) to f(34), calls through a pointer cast to a type
+of the function's arity with another parameter type, result type or both
 (`badFnCall`), each on its line in both modes; f(30), a call through
 another enum's function type, which C leaves undefined and this
 semantics runs, giving 1 in both modes (a deviation row); the native build turning off only
@@ -2076,9 +2078,11 @@ indirect call, its argument cast and its result through a temporary.
 `runFnTypes`, a null function pointer declared, cast, compared and run,
 its elaborated render compiled, the two conversions 6.3.2.3p8 gives, the
 ones C or this semantics refuses each for its reason, and a document whose
-function type is `const`; `oracleCases`, 33 programs against gcc and
-clang, 19 accepted and 14 rejected — the types, the designators, and the
-conversions to and from `void *` both compilers refuse;
+function type is `const`; `oracleCases`, 35 programs against gcc and
+clang, 19 accepted and 16 rejected — the types, the designators, the
+conversions to and from `void *` both compilers refuse, and a designator
+assigned to a pointer whose type differs from the function's only in a
+result or a parameter type;
 `tests/test_frontend.py::test_fn_pointer_types`,
 `::test_fn_pointer_rejects` (a tag first declared in a parameter list
 among them), `::test_fn_tag_declared_first` and `::test_fn_calls`; the type fixture

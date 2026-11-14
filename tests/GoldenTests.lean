@@ -3963,7 +3963,8 @@ private def runFnPtrs : IO Unit := do
       throw (IO.userError s!"fnptrs: f({k}): detection mode gives {repr (run k true)}")
   -- a call C leaves undefined traps on its own line, in both modes
   for (k, t, line) in [((22 : Int), Trap.badFnCall, 135), (23, .badFnCall, 141), (24, .nullDeref, 146),
-      (25, .constWrite, 152), (31, .badFnCall, 203)] do
+      (25, .constWrite, 152), (31, .badFnCall, 203), (32, .badFnCall, 208), (33, .badFnCall, 212),
+      (34, .badFnCall, 216)] do
     for d in [false, true] do
       match run k d with
       | .ok (.trapped t' (some l)) =>
@@ -5392,7 +5393,9 @@ private def oracleCases : List (Bool × String) := [
   (false, "int g(int x){ return x; } int f(void){ int (*p)(int) = g + 1; return p == 0; }"),
   (false, "int g(int x){ return x; } int f(void){ int (*p)(int) = &g + 1; return p == 0; }"),
   (false, "int g(int x){ return x; } int f(void){ int n = g; return n; }"),
-  (false, "int g(int x){ return x; } int f(void){ long (*p)(long) = g; return p == 0; }")]
+  (false, "int g(int x){ return x; } int f(void){ long (*p)(long) = g; return p == 0; }"),
+  (false, "int g(int x){ return x; } int f(void){ long (*p)(int) = g; return p == 0; }"),
+  (false, "int g(int x){ return x; } int f(void){ int (*p)(unsigned) = g; return p == 0; }")]
 
 -- our own verdict: frontend-reject or any pipeline error means reject
 private def pipelineAccepts (src : String) (path : String) : IO Bool := do

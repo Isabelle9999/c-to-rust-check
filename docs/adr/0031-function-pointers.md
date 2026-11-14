@@ -111,8 +111,10 @@ No build in the oracle checks an indirect call's types: clang's function
 sanitizer is in none of the five, and gcc has none. So the four traps are
 fixture tests (`tests/locations/fnptrs.c`, f(22) to f(25): `badFnCall`
 through an incompatible type and through an address a `long` wrote,
-`nullDeref` and `constWrite`, and f(31), `badFnCall` through an address
-one past a function's own, on their lines in both modes), with the
+`nullDeref` and `constWrite`, f(31), `badFnCall` through an address
+one past a function's own, and f(32) to f(34), `badFnCall` through a type
+of the function's arity with another parameter or result type, on their
+lines in both modes), with the
 native builds turning off only
 `-Wcast-function-type` (gcc) and `-Wcast-function-type-mismatch` (clang)
 for the incompatible cast; and the corpus holds well-typed dispatch only:
