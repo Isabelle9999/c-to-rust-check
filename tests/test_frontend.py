@@ -788,6 +788,8 @@ _HEAP_REJECTS = [
     ("void *malloc();", "malloc not its 7.22.3 prototype"),
     ("void *realloc(void *, unsigned long, ...);", "realloc not its 7.22.3 prototype"),
     ("int puts(const char *);", "puts declared, not defined"),
+    # a forward prototype too
+    ("int g(int k);\nint g(int k){ return k; }", "g declared, not defined"),
     ("static void free(void *);", "storage static on free"),
     # a declaration in a block: no type of its own to read
     ("int g(void){ void *malloc(unsigned long); return 0; }", "FuncDecl"),

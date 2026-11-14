@@ -2107,9 +2107,11 @@ initializer, and a call through such a pointer with arguments is
 `ArityMismatch`; a struct or union tag first declared in a parameter list,
 whose scope ends with the list or the function (6.2.1p4), so no type
 outside is compatible with it, which the front end rejects (`first
-declared in a parameter list`); and a function declared and never
-defined, which the front end rejects (`declared, not defined`) as it did
-before function pointers, so a pointer to one cannot be taken.
+declared in a parameter list`); and a function declaration other than
+the four allocation functions' (§5.15), which the front end rejects
+(`declared, not defined`) as it did before function pointers, a forward
+prototype of a function defined later included, so a pointer to a
+function declared and never defined cannot be taken.
 
 ---
 
