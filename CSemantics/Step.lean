@@ -111,7 +111,7 @@ def storeBits (mem : Mem) (env : Env) (p : CExpr) (off shift width : Nat) (ty : 
   match ← evalExpr mem env p with
   | .ptr sty q => do
       arrayAt mem sty q
-      effTypeOk env.detect mem sty q true
+      effTypeOk env.detect mem sty q (some (off, ty))
       if env.detect then designOk mem env p
       let v ← evalExpr mem env e
       let fq : Ptr := ⟨q.addr + off, q.prov⟩
