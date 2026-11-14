@@ -7,6 +7,7 @@ keeps each program's input spec and is read by bench/gen_baselines.py.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import sys
@@ -102,3 +103,111 @@ def test_adapted_programs_have_notices() -> None:
         if not any(ln.startswith("License: ") for ln in lines):
             bad.append(f"{paths[0]}: no License line")
     assert not bad, f"THIRD_PARTY_NOTICES entries incomplete: {bad}"
+
+
+# per entry: commit, sha256 of its text
+_PINS = {
+    "bench/corpus/is_digit_c/prog.c": (
+        "9b2d8a1646391d5217f9a358555aebcaab5b8aaf",
+        "7146c18290f6f956797b776c99a1096eca16070d406f195518369e56389d92a4",
+    ),
+    "bench/corpus/fls32/prog.c": (
+        "37caa6a62450429dc22bdf5fd7bc7c998c6db339",
+        "7b36134d92019383031080d544f521835d568531e6202e53d8aad24b3b01bf4f",
+    ),
+    "bench/corpus/ffs_linear/prog.c": (
+        "9382df1cc06626da662b871712677558c35959a7",
+        "1b29f78af338009a6c34349d1f00da20fbe7a938edf5de91e4f72167536a3492",
+    ),
+    "bench/corpus/ht_hash/prog.c": (
+        "2d9180983a363308a618468d587b7522a505e260",
+        "aca094845a35a01536ab28bcd718edfa436ba055f4c284dc5ba77f9a3fce62d6",
+    ),
+    "bench/corpus/murmur/prog.c": (
+        "10ba9c25abbcf8952b5f4abecf9bf4fc148e8e65",
+        "1f766a2943bfbd2431b6a9cda580059da6298579fb69dcbbe088a0ceb864fd4f",
+    ),
+    "bench/corpus/sparse_bits/prog.c": (
+        "bc6c8c5a29c8248b6e0c2b71ad3da498b9e0ab86",
+        "0d8258d08b19257c40b268a968836d6a3c5bbd0173f56dbcbedfe2fca9eea172",
+    ),
+    "bench/corpus/parse_int/prog.c": (
+        "d89c4b1c52e25ddafe047bc78bbee5c1e24b1809",
+        "e8b79412b20048cd6aa7ee0d82737b1796b12f3c2c1e6218ebdb7e2dc86d9fb8",
+    ),
+    "bench/corpus/json_hex/prog.c": (
+        "6d9f2443ab071f86e5d9b43025a40929ec41c46c",
+        "3afca3262eab528361fc4e066fa0b65e9347d02c2bb53f114311af175e916687",
+    ),
+    "bench/corpus/utf8_check/prog.c": (
+        "39f2a5da237f0ef079471cd9905f6b9bbee62ca4",
+        "031a58abd7fd9ec078c076b2563975919a4c7f6e5c8c47f2418f9df6871c4071",
+    ),
+    "bench/corpus/buffer_grow/prog.c": (
+        "736ba3cc161d6ab2ac64303ed3c14ccce42e12a5",
+        "68313e219409fccc21bab8584bbe64edc88aa9833c6ffcc5caa34a6033c456f1",
+    ),
+    "bench/corpus/vec_ops/prog.c": (
+        "20e84224ceb29a8f76d2b9d0ccfc547258a14ec5",
+        "d2ed5ec433c65ffc81853349a97feb58f7954f1334b10e66f15785793c9700bc",
+    ),
+    "bench/corpus/ht_table/prog.c": (
+        "2d9180983a363308a618468d587b7522a505e260",
+        "f0abeda343319f673ea2b536dd171389eb20a270a26d88157742a09b81971e3a",
+    ),
+    "bench/corpus/char_trie/prog.c": (
+        "30926033ababaa2431d33aaf29ea7f67af2b2ca6",
+        "90e28ca614983e1a4c2b4c74fd353a5efa0694a3518ffcb5bb6df05b0d065c84",
+    ),
+    "bench/corpus/holdem_hands/prog.c": (
+        "e85c0132cc0620b5c9f2e7a49b438fc525099007",
+        "699be75e2c703fd0d24cd986ffb4f69656d7223833125399b08768a26c2047c1",
+    ),
+    "bench/corpus/tree_utoa/prog.c": (
+        "95d8992968a18ae957fef723f103b416d0843398",
+        "a2a09b821b2886145e0622481c45889b02ed4e237fe5d40f50331973710f639b",
+    ),
+}
+
+
+# license by its own phrase
+def _license(text: str) -> str | None:
+    if "Permission is hereby granted, free of charge" in text:
+        return "MIT"
+    if "Permission to use, copy, modify, and/or distribute" in text:
+        return "ISC"
+    if "Redistribution and use in source and binary forms" in text:
+        return "BSD-3-Clause" if "3. Neither the name" in text else "2-clause BSD"
+    return None
+
+
+def test_notices_pinned() -> None:
+    with open(_NOTICES) as f:
+        text = f.read()
+    path_re = re.compile(r"bench/corpus/(\w+)/prog\.c(:.*)?")
+    bad: list[str] = []
+    seen: set[str] = set()
+    for block in re.split(r"^=+$", text, flags=re.M):
+        body = block.strip()
+        lines = body.splitlines()
+        paths = [ln for ln in lines if path_re.fullmatch(ln)]
+        if not paths or lines[0].startswith("Public-domain sources"):
+            continue
+        key = paths[0]
+        seen.add(key)
+        if key not in _PINS:
+            bad.append(f"{key}: no pin")
+            continue
+        commit, digest = _PINS[key]
+        if f"Commit: {commit}" not in lines:
+            bad.append(f"{key}: commit is not {commit}")
+        lic = [i for i, ln in enumerate(lines) if ln.startswith("License: ")]
+        if lic:
+            named = lines[lic[0]][len("License: ") :]
+            is_ = _license("\n".join(lines[lic[0] + 1 :]))
+            if named != is_:
+                bad.append(f"{key}: License line names {named}, the text is {is_}")
+        if hashlib.sha256(body.encode()).hexdigest() != digest:
+            bad.append(f"{key}: text differs from the pinned sha256")
+    bad += [f"{key}: pinned, no entry" for key in sorted(set(_PINS) - seen)]
+    assert not bad, f"THIRD_PARTY_NOTICES entries differ from their pins: {bad}"

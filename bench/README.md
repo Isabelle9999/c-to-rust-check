@@ -88,9 +88,13 @@ Only permissively licensed code is adapted. An adapted program is one file
 with no headers: it declares its own typedefs and allocation functions,
 expands macros by hand, replaces a library call the fragment lacks by a loop,
 and adds an entry function that builds its data from two integers and calls
-the upstream functions, which keep their names. Its header lists every change
-from upstream, and its `THIRD_PARTY_NOTICES` entry gives the upstream file,
-commit and license text.
+the upstream functions. They keep their names, but a name coined from an
+upstream project's name is renamed, since public text outside
+`THIRD_PARTY_NOTICES` names no project; generic words and algorithm names
+stay. A defect upstream that the corpus rules forbid (a leak) is fixed. The
+program's header lists every change from upstream, renames and fixed defects among
+them, and its `THIRD_PARTY_NOTICES` entry gives the upstream file, commit and
+license text, which `tests/test_corpus.py` pins by hash.
 
 ## known frontend issue found while authoring this corpus
 

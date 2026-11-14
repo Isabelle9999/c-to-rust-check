@@ -4,15 +4,15 @@
    NUL-terminated string's UTF-8 encoding and walking its characters, with
    these changes: bool written _Bool, true 1 and false 0, NULL written 0,
    each binary constant written in hex (the semantics' literals have no
-   radix 2), upstream's comments dropped, the types utf8_validity, utf8_char_iter and
-   utf8_char declared here from upstream's header, and size_t and uint8_t
-   declared here as glibc gives them on x86-64 instead of by the standard
-   headers. the entry utf8_check and its table seqs are new: utf8_check
-   builds a NUL-terminated string in a local char array from up to six
-   sequences a and b pick from seqs (ASCII, a valid 2-byte, a 2-byte
-   overlong, a valid 3-byte, a 3-byte overlong, a surrogate, a valid
-   4-byte, a 4-byte overlong, a lone continuation byte, a lead byte cut
-   short), and returns its validity, valid_upto, and the count and byte
+   radix 2), upstream's comments dropped, the types utf8_validity,
+   utf8_char_iter and utf8_char declared here from upstream's header, and
+   size_t and uint8_t declared here as glibc gives them on x86-64 instead
+   of by the standard headers. the entry utf8_check and its table seqs are
+   new: utf8_check builds a NUL-terminated string in a local char array
+   from up to six sequences a and b pick from seqs (ASCII, a valid 2-byte,
+   a 2-byte overlong, a valid 3-byte, a 3-byte overlong, a surrogate, a
+   valid 4-byte, a 4-byte overlong, a lone continuation byte, a lead byte
+   cut short), and returns its validity, valid_upto, and the count and byte
    lengths of the characters next_utf8_char walks from the start */
 typedef unsigned long size_t;
 typedef unsigned char uint8_t;

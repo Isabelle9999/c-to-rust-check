@@ -1,18 +1,19 @@
 /* surface | json_hex | int json_hex(int a, int b) */
 /* adapted; see THIRD_PARTY_NOTICES. parse_hex4, skip_oneline_comment,
-   skip_multiline_comment, minify_string and cJSON_Minify are upstream's,
+   skip_multiline_comment, minify_string and json_minify are upstream's,
    parsing four hex digits and removing white space and comments from json
-   text in place, with these changes: static_strlen(s) expanded to
-   (sizeof(s) - sizeof("")), the export macro on cJSON_Minify written void,
-   NULL written 0, upstream's comments dropped, and size_t declared here as glibc gives it on x86-64 instead of by the
-   standard headers. the entry json_hex and its table frags are new:
-   json_hex fills a local char array with twelve fragments picked by 3-bit
-   fields of a and b (white space, a line comment, a block comment, a
-   quoted string with an escaped quote, braces, digits, a lone slash) and
-   an unterminated block comment last when a's top bit says so, minifies it
-   in place and folds its length and bytes, then parses four hex digits
-   built from b's top nibbles, upper or lower case by a's bits, with a
-   non-hex digit when a's bits say so */
+   text in place, with these changes: json_minify renamed from upstream's
+   name, which is coined from the project's, static_strlen(s) expanded to
+   (sizeof(s) - sizeof("")), the export macro on json_minify written void,
+   NULL written 0, upstream's comments dropped, and size_t declared here as
+   glibc gives it on x86-64 instead of by the standard headers. the entry
+   json_hex and its table frags are new: json_hex fills a local char array
+   with twelve fragments picked by 3-bit fields of a and b (white space, a
+   line comment, a block comment, a quoted string with an escaped quote,
+   braces, digits, a lone slash) and an unterminated block comment last
+   when a's top bit says so, minifies it in place and folds its length and
+   bytes, then parses four hex digits built from b's top nibbles, upper or
+   lower case by a's bits, with a non-hex digit when a's bits say so */
 typedef unsigned long size_t;
 
 static unsigned parse_hex4(const unsigned char * const input)
@@ -97,7 +98,7 @@ static void minify_string(char **input, char **output) {
     }
 }
 
-void cJSON_Minify(char *json)
+void json_minify(char *json)
 {
     char *into = json;
 
@@ -168,7 +169,7 @@ int json_hex(int a, int b) {
         buf[n++] = 'z';
     }
     buf[n] = 0;
-    cJSON_Minify(buf);
+    json_minify(buf);
     for (n = 0; buf[n] != 0; n++)
         h = h * 33u + (unsigned char)buf[n];
     h = h * 33u + n;

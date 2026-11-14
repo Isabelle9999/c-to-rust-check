@@ -2,10 +2,10 @@
 /* adapted; see THIRD_PARTY_NOTICES. buffer_new_with_size, buffer_resize
    and buffer_free are upstream's, with buffer_t from the header, with these
    changes: the nearest_multiple_of macro expanded at its one use in
-   buffer_resize, NULL written 0, `buffer_t *` kept on the line of each
-   function name, upstream's comments dropped, and size_t declared here as
-   glibc gives it on x86-64 and malloc, calloc, realloc and free declared
-   here instead of by <stdlib.h>. the entry buffer_grow is new: it makes a
+   buffer_resize, NULL written 0, upstream's comments dropped, and size_t
+   declared here as glibc gives it on x86-64 and malloc, calloc, realloc
+   and free declared here instead of by <stdlib.h>. the entry buffer_grow
+   is new: it makes a
    buffer of 0 to 64 bytes from a, writes bytes from b into part of it,
    resizes it once or twice to sizes from b, each rounded up to a multiple
    of 1024 (0 stays 0, a one-byte block), and folds the bytes it wrote, the

@@ -8,10 +8,11 @@
    here as glibc gives them on x86-64 instead of by the standard headers.
    the entry base64_parse and its helper sextet_char are new: base64_parse
    builds text in a local char array from a's and b's 6-bit groups, with
-   spaces, tabs and newlines between some, one to three '=' after them
-   when a says, then a character after the padding, an invalid character
-   or more white space when b says, decodes it into a buffer whose size b
-   picks, and returns the status, length and a checksum of the bytes */
+   spaces, tabs, newlines and carriage returns between some, one to three
+   '=' after them when a says, then a character after the padding, an
+   invalid character or more white space when b says, decodes it into a
+   buffer whose size b picks, and returns the status, length and a checksum
+   of the bytes */
 typedef unsigned long size_t;
 typedef unsigned int uint32_t;
 typedef unsigned char uint8_t;
