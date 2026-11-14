@@ -995,6 +995,23 @@ _FN_REJECTS = [
         "int f(int (*p)(struct s { int a; } *)) { return p == 0; }",
         "struct or union s first declared in a parameter list",
     ),
+    # 6.7.6.3p1: no function returns a function or an array
+    (
+        "int f(void){ int (*p)(int)(int) = 0; return p == 0; }",
+        "function returning a function or an array",
+    ),
+    (
+        "int f(int (*p)(int)(int)){ return p == 0; }",
+        "function returning a function or an array",
+    ),
+    (
+        "typedef int (*T)(int)(int);\nint f(void){ return 0; }",
+        "function returning a function or an array",
+    ),
+    (
+        "int (*tab[2])(int)[3];\nint f(void){ return 0; }",
+        "function returning a function or an array",
+    ),
 ]
 
 
