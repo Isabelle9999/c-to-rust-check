@@ -1517,14 +1517,15 @@ and over an `int` element, an array member's element over an `int` array
 read, written and read through `+`, and `struct pt` over `int a[2]` read
 by member, assigned, copied, and written by member and whole — each the
 value gcc and clang give at `-O0` and `-O2` and the same in both modes,
-then the 22 it refuses, among them an
+then the 23 it refuses, among them an
 indexed store through a cast array pointer that no member access
 designates (f(47), `storeIndex`'s own check), a whole
 struct read and written through another tag and through another layout, a
 member read and written through a pointer to another tag, a member of a
 member, an array member's element through a pointer to another tag read,
-written and read through `+` (f(48) to f(50), `designOk`'s walk through
-the decay, the element and `+`), a member read and written through `struct wrap` over a `struct
+written and read through `+` and through `&` and `*` (f(48) to f(51),
+`designOk`'s walk through the decay, the element, `+` and an element's
+address), a member read and written through `struct wrap` over a `struct
 pt`'s `int` (the `designOk` check), a struct with a `short` member over an
 `int` array, a member of a member over an `int` array, an aggregate
 with no member of the object's type, and a `char *` object read through

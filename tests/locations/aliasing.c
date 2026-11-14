@@ -1,6 +1,6 @@
 /* C11 6.5p6 and p7: an object's effective type, and the lvalue types an
    access to it may use. Cases 0 to 16, 30, 31, 33 to 35 and 38 to 44 are
-   what p7 allows; 17 to 29, 32, 36, 37 and 45 to 50 are accesses it does not, each cast on an address
+   what p7 allows; 17 to 29, 32, 36, 37 and 45 to 51 are accesses it does not, each cast on an address
    aligned for its new pointee so the misaligned check does not fire first.
    Where gcc has warned on a cast dereferenced where it is written, the
    punned pointer goes through a local instead */
@@ -186,5 +186,7 @@ int f(int k) {
     if (k == 48) { struct ar a = {1, {2, k}}; struct ar2 *pb = (struct ar2 *)&a; return pb->arr[1]; }
     if (k == 49) { struct ar a = {1, {2, 3}}; struct ar2 *pb = (struct ar2 *)&a; pb->arr[1] = k; return a.arr[1]; }
     if (k == 50) { struct ar a = {1, {2, k}}; struct ar2 *pb = (struct ar2 *)&a; return *(pb->arr + 1); }
+    /* refused: the same element through & and * */
+    if (k == 51) { struct ar a = {1, {2, k}}; struct ar2 *pb = (struct ar2 *)&a; return *(&pb->arr[1]); }
     return 0;
 }

@@ -3222,7 +3222,7 @@ private def runEffTypes : IO Unit := do
 -- aliasing (tests/locations/aliasing.c): one case per access of C11 6.5p7.
 -- Cases 0 to 16, 30, 31, 33 to 35 and 38 to 44 are the ones it allows: each
 -- gives the value gcc and clang give at -O0 and -O2, and detection mode
--- leaves it alone. Cases 17 to 29, 32, 36, 37 and 45 to 50 are the ones it
+-- leaves it alone. Cases 17 to 29, 32, 36, 37 and 45 to 51 are the ones it
 -- refuses: detection mode traps on the case's line, while defined mode reads
 -- or writes the bytes. A refused case's
 -- defined-mode value is this semantics' own and is not compared with a
@@ -3236,7 +3236,7 @@ private def runAliasing : IO Unit := do
   let allowed : List Nat := List.range 17 ++ [30, 31, 33, 34, 35] ++ List.range' 38 7
   let vals : List Int := [1, 2, 3, 4, 5, 6, 12, 5, 7, 37, 41, 122, 13, 156, 15, 2, 16,
     2, 18, 1, 1, 1, 1, 254, 3, 50, 27, 14, 28, 29, 1, 32, 32, 33, 1, 35, 1, 37, 38, 39,
-    40, 41, 42, 13, 44, 46, 46, 65536, 48, 49, 50]
+    40, 41, 42, 13, 44, 46, 46, 65536, 48, 49, 50, 51]
   let mut lean : List Int := []
   for (k, v) in (List.range vals.length).zip vals do
     match run k false with
@@ -3248,7 +3248,7 @@ private def runAliasing : IO Unit := do
   for (k, line) in [(17, 113), (18, 115), (19, 118), (20, 120), (21, 126), (22, 130),
       (23, 132), (24, 134), (25, 136), (26, 139), (27, 141), (28, 143), (29, 146),
       (32, 154), (36, 162), (37, 163), (45, 177), (46, 180), (47, 183), (48, 186),
-      (49, 187), (50, 188)] do
+      (49, 187), (50, 188), (51, 190)] do
     match run k true with
     | .ok (.trapped .aliasViolation (some l)) =>
       if l.line != line then
