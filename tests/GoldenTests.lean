@@ -3086,8 +3086,9 @@ private def runEffTypes : IO Unit := do
       | "inner" => (8, 4) | "outer" => (16, 4) | "sw" | "pw" => (1, 1) | _ => (4, 4)
     if (size, align) != want then
       throw (IO.userError s!"eff types: {d.name}: expected size and align {want}, got {(size, align)}")
-  let m : Mem := { Mem.empty with layouts := defs.foldl (fun ls d =>
-    ls.insert d.name ((layoutOf d).1.map (fun (_, ty, off) => (ty, off)))) ∅ }
+  let ls := defs.foldl (fun ls d =>
+    ls.insert d.name ((layoutOf d).1.map (fun (_, ty, off) => (ty, off)))) ∅
+  let m : Mem := { Mem.empty with layouts := ls, members := ls }
   -- one block per object, as allocObjs leaves them, and one with nothing
   -- recorded, as allocated storage is until a store gives it a type
   let objs : List (String × CType × Nat × Nat) :=
@@ -4077,7 +4078,10 @@ private def runFnPtrs : IO Unit := do
 -- their lines in both modes, one field stored twice unordered (case 35,
 -- 6.5p2) too; a pointer's bytes read through a bit-field expose it (cases
 -- 31, 32); ++ past int on a 31-bit field traps in detection mode only
--- (case 36); a store elaborates to a .bitfield target and a
+-- (case 36); a struct of bit-fields over an unsigned object is read and
+-- stored (41, 42), while one over a long, another struct type, and a
+-- wrapper over a member object trap aliasViolation in detection mode only
+-- (37 to 40, 43); a store elaborates to a .bitfield target and a
 -- cast to the declared type; the elaborated render compiles; a width C
 -- forbids, a struct with no named member, and & or sizeof of a bit-field
 -- are rejected, each for its reason
@@ -4085,11 +4089,12 @@ private def runBitfields : IO Unit := do
   let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/bitfields.c"] }
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
   let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"bitfields: {repr e}"))
-  let run (k : Int) (d : Bool) := runProgram vp "f" [.scalar (vi32 k)] 100000 d
+  let fn (k : Int) := if k < 37 then "f" else "g"
+  let run (k : Int) (d : Bool) := runProgram vp (fn k) [.scalar (vi32 k)] 100000 d
   let vals : List Int := [404, 804, 822, 433, 24044, 15551, 88, 44007, 2309, 12091009, 44046,
     411, 4815, 13013, 6, 11, 31632, 11717, 10, 93, 10, 43163, 7003100, 742, 2241, 26125, 326,
-    27254, 2828, 52930, 256, 42, 42]
-  let ks : List Int := (List.range vals.length).map Int.ofNat
+    27254, 2828, 52930, 256, 42, 42, 13293, 4697]
+  let ks : List Int := (List.range 33).map Int.ofNat ++ [41, 42]
   for (k, v) in ks.zip vals do
     match run k false with
     | .ok (.done (some (.int _ v'))) =>
@@ -4111,11 +4116,20 @@ private def runBitfields : IO Unit := do
   | .ok (.trapped .signedOverflow (some l)), .ok (.done (some (.int _ 0))) =>
     if l.line != 331 then throw (IO.userError s!"bitfields: f(36): trapped on line {l.line}")
   | r, r' => throw (IO.userError s!"bitfields: f(36): expected signedOverflow and 0, got {repr r}, {repr r'}")
+  -- 6.5p7 through a bit-field: the read's and the store's own check (37,
+  -- 38, 43) and the struct the access goes through (39, 40, designOk) trap
+  -- on their lines in detection mode; defined mode gives gcc's -O0 value
+  for (k, v, line) in [(37, 5, 369), (38, 3, 375), (39, 3, 380), (40, 5, 384), (43, 35, 391)] do
+    match run k true, run k false with
+    | .ok (.trapped .aliasViolation (some l)), .ok (.done (some (.int _ v'))) =>
+      if l.line != line || v' != v then
+        throw (IO.userError s!"bitfields: g({k}): trapped on line {l.line}, gave {v'}")
+    | r, r' => throw (IO.userError s!"bitfields: g({k}): expected aliasViolation and {v}, got {repr r}, {repr r'}")
   -- against gcc and clang, as runFnPtrs compares
   let src ← IO.FS.readFile "tests/locations/bitfields.c"
   let cSrc := "#include <stdio.h>\n" ++ src ++
     "int main(void) {\n" ++
-    s!"    for (int i = 0; i < {ks.length}; i++) printf(\"%d\\n\", f(i));\n" ++
+    String.join (ks.map fun k => s!"    printf(\"%d\\n\", {fn k}({k}));\n") ++
     "    return 0;\n" ++
     "}\n"
   let tmpDir := "/tmp/lean_bitfields"

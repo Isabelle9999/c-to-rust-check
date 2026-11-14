@@ -268,7 +268,8 @@ def aliasBase : CType → CType → Bool
             | _, _             => false
 
 -- 6.5p7's last bullet: an aggregate or union type holding one of ets among
--- its members, at any depth; fuel as subTypesAt's
+-- its members, at any depth, a bit-field as its declared type (Mem.members);
+-- fuel as subTypesAt's
 private def aliasMember (layouts : Std.HashMap String (List (CType × Nat)))
     (ets : List CType) (fuel : Nat) (ty : CType) : Bool :=
   match ty with
@@ -280,7 +281,8 @@ private def aliasMember (layouts : Std.HashMap String (List (CType × Nat)))
   | _ => false
 termination_by (fuel, sizeOf ty)
 
--- the scalar leaves of ty, each at its offset; a struct past the fuel
+-- the scalar leaves of ty, each at its offset, a bit-field at its unit's
+-- (Mem.members); a struct past the fuel
 -- stays whole, so no leaf check allows it
 private def leavesOf (layouts : Std.HashMap String (List (CType × Nat)))
     (fuel : Nat) (ty : CType) : List (CType × Nat) :=
@@ -317,7 +319,7 @@ def overArray (mem : Mem) (lv : CType) (b : BlockId) (off : Nat) : Bool :=
       match elemOver t (off - o) n with
       | some (.array _ _, _) | some (.struct _ _ _ _, _) | some (.void _, _) | none => false
       | some (e, d) =>
-          (leavesOf mem.layouts mem.layouts.size lv).all fun (lt, lo) =>
+          (leavesOf mem.members mem.members.size lv).all fun (lt, lo) =>
             match lt with
             | .scalar ⟨_, .char_⟩ _ | .scalar ⟨_, .plainChar_⟩ _ => true
             | _ => (d + lo) % typeSize e == 0 && aliasBase lt e
@@ -346,7 +348,7 @@ def aliasOk (mem : Mem) (lv : CType) (b : BlockId) (off : Nat) (whole := false) 
         match rs.find? (fun (o, t) => o ≤ off && off < o + typeSize t) with
         | some (o, t) => fit (subTypesAt mem.layouts 0 (off - o) t)
         | none        => []
-      ets.any (aliasBase lv) || aliasMember mem.layouts ms mem.layouts.size lv ||
+      ets.any (aliasBase lv) || aliasMember mem.members ms mem.members.size lv ||
         overArray mem lv b off
 
 -- the scalars of ty at off, walked through arrays and structs, each with its

@@ -333,3 +333,76 @@ int f(int k) {
     }
     return 0;
 }
+
+/* from case 37 on, 6.5p7 on bit-field accesses: a struct of bit-fields
+   counts each at its unit as a member of its declared type */
+struct bf {
+    unsigned lo : 4;
+    unsigned hi : 28;
+};
+
+struct h {
+    int n;
+    unsigned f : 3;
+    unsigned g : 5;
+};
+
+struct h2 {
+    int n;
+    unsigned f : 3;
+    unsigned g : 5;
+};
+
+struct w2 {
+    struct h in;
+};
+
+struct pt {
+    struct h a;
+};
+
+int g(int k) {
+    /* undefined: a long read through a bit-field (6.5p7) */
+    if (k == 37) {
+        long la[2] = {k, 2};
+        struct bf *p = (struct bf *)la;
+        return (int)p->lo;
+    }
+    /* undefined: a struct h read through another struct type */
+    if (k == 38) {
+        struct h x = {1, 2, 3};
+        struct h2 *p = (struct h2 *)&x;
+        return (int)p->g;
+    }
+    /* undefined: a member object read and stored as another struct's */
+    if (k == 39) {
+        struct pt q = {{1, 2, 3}};
+        return (int)((struct w2 *)&q.a)->in.g;
+    }
+    if (k == 40) {
+        struct pt q = {{1, 2, 3}};
+        ((struct w2 *)&q.a)->in.g = 5;
+        return (int)q.a.g;
+    }
+    /* undefined: a long stored through a bit-field */
+    if (k == 43) {
+        long la[2] = {k, 2};
+        struct bf *p = (struct bf *)la;
+        p->lo = 3;
+        return (int)la[0];
+    }
+    /* an unsigned object read and stored through a struct of bit-fields
+       of its type (6.5p7's aggregate bullet) */
+    if (k == 41) {
+        unsigned raw = 0x1234u + (unsigned)k;
+        struct bf *p = (struct bf *)&raw;
+        return (int)p->lo * 1000 + (int)p->hi;
+    }
+    if (k == 42) {
+        unsigned raw = 0x1234u + (unsigned)k;
+        struct bf *p = (struct bf *)&raw;
+        p->lo = 9;
+        return (int)raw;
+    }
+    return 0;
+}
