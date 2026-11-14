@@ -434,6 +434,7 @@ semantics does.
 | Pointer cast to an integer type that cannot hold its address (6.3.2.3p6) | Undefined behavior | Truncated by `convert`, as gcc and clang do. In detection mode (§5.4), `.trapped .addrTruncated` at the cast |
 | Access to an object through an lvalue type 6.5p7 does not allow for its effective type (6.5p6) | Undefined behavior | Kept: the load or store reads or writes the bytes, as gcc and clang do at `-O0`. In detection mode (§5.4), `.trapped .aliasViolation` at the access (§5.14) |
 | A plain `char` object accessed through an aggregate or union lvalue whose member is `signed char` or `unsigned char` (`struct { signed char s; }`), plain `char` being the counterpart of neither (6.2.5p15) | Undefined behavior (6.5p7) | Allowed in both modes: a missed report in detection mode, kept because gcc lets every character type alias everything; the reverse, a `struct { char s; }` lvalue over a `signed char` or `unsigned char` object, traps `.aliasViolation` in detection mode (§5.14) |
+| A whole-aggregate or union lvalue, read or written, whose member type matches a struct or union member's own subobject at that offset (`*(struct wrap *)&p` with `struct wrap { int x; }` over a `struct pt { int x; int y; }`'s `x`) | Undefined behavior as ADR 0029 reads 6.5p7 for a member access (there is no `struct wrap` object); C11's text does not settle it | Allowed in both modes: a missed report in detection mode, which gcc `-O2` acts on and clang's type sanitizer reports for the read; the same access by member, `w->x`, traps `.aliasViolation` in detection mode (§5.14) |
 | A never-written byte (a struct's padding, an uninitialized object's) read through a character type | Not undefined: padding takes unspecified values (6.2.6.1p6), and a read at a character type is defined whatever the representation (p5) | An indeterminate value, which traps `.indetUse` where it is used, as clang's memory sanitizer reports (§5.2, §5.12) |
 | Read of a never-written struct or union whose address is never taken, copied whole (6.3.2.1p2) | Undefined behavior | Copied, bytes and all; no trap: every struct and union is a memory object, and a struct value is never a trap representation (6.2.6.1p6); a member read from the copy is still an indeterminate value (§5.3) |
 | Expression evaluation order | Unspecified | Fixed left-to-right (elaborator makes all side-effecting subexpressions explicit before evaluation) |
@@ -1496,7 +1497,13 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
   allocation sites today.  A store's type is checked at the offset the
   access starts at, not at every byte it covers, so a four-byte read at the
   start of an `int` two of whose bytes a later `short` store took is still
-  read as the `int`.
+  read as the `int`.  A whole-aggregate or union access counts every
+  effective type at its offset for the aggregate bullet, members' too, so
+  `*w` read or written through `struct wrap { int x; }` over a `struct pt`'s
+  `x`, or a `union bits` lvalue there, is allowed, though `w->x` is refused
+  (`designOk`'s narrower reading): a missed report, which gcc `-O2` acts on
+  for the write and clang's type sanitizer reports for the read (the
+  deviation table).
 
 Tests: `tests/locations/aliasing.c` (`runAliasing`): one case per access of
 6.5p7, the 29 it allows — the same type, a `const` cast away, the unsigned
@@ -1510,11 +1517,14 @@ and over an `int` element, an array member's element over an `int` array
 read, written and read through `+`, and `struct pt` over `int a[2]` read
 by member, assigned, copied, and written by member and whole — each the
 value gcc and clang give at `-O0` and `-O2` and the same in both modes,
-then the 18 it refuses, among them an
-indexed store through a punned lvalue (`storeIndex`'s own check), a whole
+then the 22 it refuses, among them an
+indexed store through a cast array pointer that no member access
+designates (f(47), `storeIndex`'s own check), a whole
 struct read and written through another tag and through another layout, a
 member read and written through a pointer to another tag, a member of a
-member, a member read and written through `struct wrap` over a `struct
+member, an array member's element through a pointer to another tag read,
+written and read through `+` (f(48) to f(50), `designOk`'s walk through
+the decay, the element and `+`), a member read and written through `struct wrap` over a `struct
 pt`'s `int` (the `designOk` check), a struct with a `short` member over an
 `int` array, a member of a member over an `int` array, an aggregate
 with no member of the object's type, and a `char *` object read through
@@ -1523,8 +1533,10 @@ detection mode while defined mode reads or writes the bytes;
 `runEffTypes`, `effTypesAt` and the allowed lvalue types directly, over a
 struct, a struct in a struct, a union, an array, a pointer object, a
 character array and a block with nothing recorded, the per-byte records a
-block with no declared type takes from stores at an offset, and the
-pipeline's own read and write of an `int` through `short *`;
+block with no declared type takes from stores at an offset, the
+pipeline's own read and write of an `int` through `short *`, and a whole
+`struct wrap` read and written over a `struct pt`'s `int`, the same in both
+modes (a missed report, the gaps above);
 `trap_classes.c` f(25),
 `aliasViolation`, with `tests/crun_test.sh`'s two checks of it, the trap in
 detection mode and the bytes without it, and f(26) to f(29), a read one

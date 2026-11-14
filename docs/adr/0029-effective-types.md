@@ -267,6 +267,17 @@ at and not at every byte it covers, so an `int` read at the start of an
 `int` two of whose bytes a later `short` store took is allowed. A fifth,
 reachable today, is the missed report kept above: a plain `char` object
 accessed through a struct whose member is `signed char` or `unsigned char`.
+A sixth, reachable today: a whole-aggregate or union access counts every
+effective type at its offset for the aggregate bullet, a member's
+subobject too, so `*w` read or written through `struct wrap { int x; }`
+over a `struct pt`'s `x`, or a `union bits` lvalue there, is allowed, while
+`w->x` is refused above for want of a `struct wrap` object. That reasoning
+fits `*w` as well; gcc `-O2` acts on the write (`p->x = 1; *w = t; return
+p->x;` gives 1, 2 at `-O0`) and clang's type sanitizer reports the read.
+It is a missed report, recorded in the deviation table rather than
+refused, since the decision record's rule allows it literally and
+refusing it would refuse f(16), a union lvalue over a struct's leading
+`int`.
 
 ## Alternatives considered
 
