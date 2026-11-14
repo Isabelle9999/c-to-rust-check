@@ -197,18 +197,26 @@ termination_by e => sizeOf e
 
 end
 
--- the bytes c's next step reads and writes
+-- the bytes c's next step reads and writes, in the memory the step
+-- evaluates in: with the exposures of what it evaluates (step?'s seen)
 def stepFoot (c : Config) : List (Bool × Nat × Nat) :=
-  let rd := readsE c.mem c.env
-  let (ls, w) : List CExpr × Option CExpr := match c.cont with
-    | .seq [] (.loop cond _ _ _) => (rd cond, none)
+  -- a call evaluates its arguments
+  let ev (e : CExpr) := match e with | .call _ args => args | e => [e]
+  -- what the step evaluates, what it reads, what it stores to
+  let (es, e, w) : List CExpr × Option CExpr × Option CExpr := match c.cont with
+    | .seq [] (.loop cond _ _ _) => ([cond], some cond, none)
     | .seq (s :: _) _ => match s with
-      | .decl _ _ (some e) | .obj _ _ (some e) | .exprstmt e | .ret (some e)
-      | .ite e _ _ | .whl e _ => (rd e, none)
-      | .assign _ lhs e => (addrReads c.mem c.env lhs ++ rd e, some lhs)
-      | _ => ([], none)
-    | _ => ([], none)
-  let loc (w : Bool) (lv : CExpr) := match accLoc c.mem c.env (.intlit 1 .dec "", w, lv) with
+      | .decl _ _ (some e) | .exprstmt e => (ev e, some e, none)
+      | .obj _ _ (some e) | .ret (some e) | .ite e _ _ | .whl e _ => ([e], some e, none)
+      | .assign _ (.var x) e => (ev e, some e, some (.var x))
+      | .assign _ (.index b i) e => ([b, i, e], some e, some (.index b i))
+      | .assign _ (.deref p) e => ([p, e], some e, some (.deref p))
+      | .assign _ lhs e => ([], some e, some lhs)
+      | _ => ([], none, none)
+    | _ => ([], none, none)
+  let m := seen c.mem c.env es
+  let ls := ((w.map (addrReads m c.env)).getD []) ++ ((e.map (readsE m c.env)).getD [])
+  let loc (w : Bool) (lv : CExpr) := match accLoc m c.env (.intlit 1 .dec "", w, lv) with
     | some (w, .inr (p, n)) => [(w, p, n)]
     | _ => []
   ls.flatMap (loc false) ++ (w.map (loc true)).getD []
@@ -249,8 +257,9 @@ def observe (c c' : Config) (o : Obs) : Obs :=
     -- the outermost frame's own footprint is never compared
     let fp := if up.isEmpty then fp else (stepFoot c).foldl (·.insert ·) fp
     let notes := match c.cont with
+      -- in the memory the check evaluates in, as stepFoot
       | .seq (.exprstmt (.unseq a b) :: _) _ =>
-          (orderNotes c done a b).foldl (fun ns cs =>
+          (orderNotes { c with mem := seen c.mem c.env [.unseq a b] } done a b).foldl (fun ns cs =>
             if ns.contains (c.curLoc, cs) then ns else ns ++ [(c.curLoc, cs)]) o.notes
       | _ => o.notes
     let frames :=
