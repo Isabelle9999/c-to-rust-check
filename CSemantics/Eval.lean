@@ -268,13 +268,57 @@ private def aliasMember (layouts : Std.HashMap String (List (CType × Nat)))
   | _ => false
 termination_by (fuel, sizeOf ty)
 
+-- the scalar leaves of ty, each at its offset; a struct past the fuel
+-- stays whole, so no leaf check allows it
+private def leavesOf (layouts : Std.HashMap String (List (CType × Nat)))
+    (fuel : Nat) (ty : CType) : List (CType × Nat) :=
+  match ty with
+  | .array e len =>
+      let ls := leavesOf layouts fuel e
+      (List.range len).flatMap fun i => ls.map fun (t, o) => (t, i * typeSize e + o)
+  | .struct tag _ _ _ =>
+      if fuel = 0 then [(ty, 0)] else
+      (layouts.getD tag []).flatMap fun (mt, mo) =>
+        (leavesOf layouts (fuel - 1) mt).map fun (t, o) => (t, mo + o)
+  | _ => [(ty, 0)]
+termination_by (fuel, sizeOf ty)
+
+-- the element type of the innermost array of ty holding the bytes d to
+-- d + n, and d's offset in that array; arrays only, not members
+private def elemOver (ty : CType) (d n : Nat) : Option (CType × Nat) :=
+  match ty with
+  | .array e len =>
+      let s := typeSize e
+      if 0 < s && d + n ≤ len * s then (elemOver e (d % s) n).orElse fun _ => some (e, d) else none
+  | _ => none
+
+-- 6.5p7's aggregate bullet over an array object of scalars, which counts
+-- as its consecutive elements: every scalar leaf of lv a character type,
+-- or one the element type allows, at an element's start. the object
+-- itself is the array, so an array member of another struct type is
+-- not one (docs §5.14)
+def overArray (mem : Mem) (lv : CType) (b : BlockId) (off : Nat) : Bool :=
+  let n := typeSize lv
+  match (mem.effTys.getD b []).find? (fun (o, t) => o < off + n && off < o + typeSize t) with
+  | some (o, t) =>
+      o ≤ off && off + n ≤ o + typeSize t &&
+      match elemOver t (off - o) n with
+      | some (.array _ _, _) | some (.struct _ _ _ _, _) | some (.void _, _) | none => false
+      | some (e, d) =>
+          (leavesOf mem.layouts mem.layouts.size lv).all fun (lt, lo) =>
+            match lt with
+            | .scalar ⟨_, .char_⟩ _ | .scalar ⟨_, .plainChar_⟩ _ => true
+            | _ => (d + lo) % typeSize e == 0 && aliasBase lt e
+  | none => false
+
 -- C11 6.5p7: the lvalue types an access to b at off may use — any where no
 -- effective type covers the bytes the access reads or writes, any character
 -- type whatever the object holds, a type an effective type at off allows, or
 -- an aggregate or union holding one among its members. only a type whose own
 -- extent covers the whole access counts, since p7 is about the object
 -- accessed: a struct read through a wider struct sharing its first member
--- is refused, while an int object read through struct wrap {int i;} is not.
+-- is refused, while an int object read through struct wrap {int i;} is not;
+-- an array of scalars counts as its elements, by leaf (overArray).
 -- whole: the aggregate bullet only over a type no member holds, the
 -- recorded type or its elements (subTypesAt at fuel 0), for designOk
 def aliasOk (mem : Mem) (lv : CType) (b : BlockId) (off : Nat) (whole := false) : Bool :=
@@ -290,7 +334,8 @@ def aliasOk (mem : Mem) (lv : CType) (b : BlockId) (off : Nat) (whole := false) 
         match rs.find? (fun (o, t) => o ≤ off && off < o + typeSize t) with
         | some (o, t) => fit (subTypesAt mem.layouts 0 (off - o) t)
         | none        => []
-      ets.any (aliasBase lv) || aliasMember mem.layouts ms mem.layouts.size lv
+      ets.any (aliasBase lv) || aliasMember mem.layouts ms mem.layouts.size lv ||
+        overArray mem lv b off
 
 -- the scalars of ty at off, walked through arrays and structs, each with its
 -- offset; a union is one item the walk does not enter, as is a struct the
@@ -376,9 +421,11 @@ def notDead (mem : Mem) : Value → Except Trap Unit
 -- access's own trap, which names the lifetime or the range (6.2.4p2).
 -- allocated storage is checked only by a load (heapReadOk): a store gives
 -- it its type (6.5p6), and it has no declared aggregate for a member's
--- struct to be checked against. load: a read not through a union member
-def effTypeOk (det : Bool) (mem : Mem) (ty : CType) (p : Ptr) (whole := false)
-    (load := false) : Except Trap Unit := do
+-- struct to be checked against. load: a read not through a union member.
+-- memb: a member access's member, its offset and type, for designOk; over
+-- an array of scalars only that member's leaves count (overArray)
+def effTypeOk (det : Bool) (mem : Mem) (ty : CType) (p : Ptr)
+    (memb : Option (Nat × CType) := none) (load := false) : Except Trap Unit := do
   if !det then return ()
   let some b := p.prov | return ()
   let some blk := mem.blocks[b]? | return ()
@@ -387,7 +434,10 @@ def effTypeOk (det : Bool) (mem : Mem) (ty : CType) (p : Ptr) (whole := false)
   let off := p.addr - blk.base
   if mem.heaps.contains b then
     if load && !heapReadOk mem ty b off then throw .aliasViolation
-  else if !aliasOk mem ty b off whole then throw .aliasViolation
+    return ()
+  if let some (mo, mt) := memb then
+    if overArray mem mt b (off + mo) then return ()
+  if !aliasOk mem ty b off memb.isSome then throw .aliasViolation
 
 -- a pointer operand's type, determinate or not
 def ptrTy? : Value → Option CType
@@ -672,14 +722,15 @@ decreasing_by all_goals first
 -- element, an array's decay, and + or - (6.5.2.1p2), not a cast. the
 -- aggregate bullet counts only an object no member holds (whole), so
 -- struct wrap {int x;} over struct pt's x is refused, over an int not.
+-- over an array of scalars, the member's own leaves (effTypeOk's memb).
 -- allocated storage is left alone (effTypeOk): access paths on it are not
 -- checked (docs §5.15, deviation table). each caller has evaluated e in detection mode first, so the walk
 -- evaluates with detection off: the same values, and linear, not
 -- exponential, in a -> chain's depth
 def designOk (mem : Mem) (env : Env) : CExpr → Except Trap Unit
-  | .field p _ _ _ => do
+  | .field p _ mo mt => do
       if let .ok (.ptr sty q) := evalExpr mem { env with detect := false } p then
-        effTypeOk env.detect mem sty q true
+        effTypeOk env.detect mem sty q (some (mo, mt))
       designOk mem env p
   | .index b _ | .addrOf (.index b _) => designOk mem env b
   | .deref x =>

@@ -2236,6 +2236,19 @@ private def runCallOrder : IO Unit := do
       (11, []), (12, [(45, ["setv"])])] do
     let got ← notes vp "f" [.scalar (vi32 k)]
     if got != want then throw (IO.userError s!"call order: f({k}): expected {want}, got {got}")
+  -- x reached through an integer, by the check (f(11)) or by s's store
+  -- (f(-11)): each is found in the memory its statement evaluates in, with
+  -- that statement's own exposures (§5.13); gcc and clang give f(11) = 111
+  let path := "/tmp/lean_call_order.c"
+  IO.FS.writeFile path ("typedef unsigned long uintptr_t;\nint x;\nint g(void) { x = 2; return 1; }\n" ++
+    "int s(void) { *(int *)(uintptr_t)&x = 2; return 1; }\n" ++
+    "int f(int k) { x = k; if (k > 0) return *(int *)(uintptr_t)&x * 10 + g(); return x * 10 + s(); }\n")
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let rt ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"call order: {repr e}"))
+  for (k, want) in [(11, [(5, ["g"])]), (-11, [(5, ["s"])])] do
+    let got ← notes rt "f" [.scalar (vi32 k)]
+    if got != want then throw (IO.userError s!"call order: a round trip: f({k}): expected {want}, got {got}")
   let mut seen : List (String × Nat × List String) := []
   for name in ← corpusNames do
     let vp ← ofExcept (fullPipeline (← parseGolden name) |>.mapError (fun e => s!"call order {name}: {repr e}"))
@@ -2254,7 +2267,7 @@ private def runCallOrder : IO Unit := do
       seen := (got.map fun (l, cs) => (name, l, cs)).foldl (fun s x => if s.contains x then s else s ++ [x]) seen
   if seen != [("stored_values", 30, ["put"]), ("stored_values", 31, ["put"]), ("stored_values", 33, ["put"])] then
     throw (IO.userError s!"call order: corpus notes {seen}")
-  IO.println "call order: f's notes on their lines; in the corpus only stored_values's three, on every input"
+  IO.println "call order: f's notes on their lines, a check and a call reaching an object through an integer too; in the corpus only stored_values's three, on every input"
 
 -- a loop's test (tests/locations/loop_test.c) runs before or after each
 -- pass: from the second, what it traps or notes is at the loop's line, a
@@ -2683,8 +2696,12 @@ private def runVoids : IO Unit := do
 -- a statement sees its own exposures (TS 6010): an object a statement's
 -- expressions expose is exposed for all of them, so a round trip through an
 -- integer, a pointer copied byte by byte and a struct holding one keep
--- their object in the statement that exposes it, a return, an initializer,
--- either store, an if's condition and a call's argument alike; two round trips nested in
+-- their object in the statement that exposes it, in every statement kind
+-- that evaluates: a return, an object's and a scalar's initializer, a
+-- scalar assignment, either store, an if's and a while's condition, a
+-- loop's retest, and a call's argument where the call initializes, assigns
+-- or is the statement, the round trip the first exposure of x in each, so
+-- each fails if its rule evaluated without `seen`; two round trips nested in
 -- one statement too, where the second exposure is found only once the first
 -- is taken (the fixed point in `seen`); an object exposed only
 -- after it ends still gives no provenance, and a synthesis sequenced before
@@ -2719,6 +2736,28 @@ private def runExposure : IO Unit := do
         .ok 5, false),
       ("a round trip in a call's argument",
         "int g(int *p) { return *p; } int f(int k) { int x = k; return g((int *)(unsigned long)&x); }",
+        .ok 5, false),
+      ("a round trip in a scalar's initializer",
+        "int f(int k) { int x = k; int y = *(int *)(unsigned long)&x; return y; }",
+        .ok 5, false),
+      ("a round trip assigned to a scalar",
+        "int f(int k) { int x = k; int y = 0; y = *(int *)(unsigned long)&x; return y; }",
+        .ok 5, false),
+      ("a round trip in a while's condition",
+        "int f(int k) { int x = k; int n = 0; while (*(int *)(unsigned long)&x > n) n++; return n; }",
+        .ok 5, false),
+      -- the first test's || skips the round trip, so the retest exposes x
+      ("a round trip in a loop's retest",
+        "int f(int k) { int x = k; int n = 0; " ++
+          "while (n == 0 || *(int *)(unsigned long)&x != k) n = n + 4; return n + 1; }",
+        .ok 5, false),
+      ("a round trip in an assigning call's argument",
+        "int g(int *p) { return *p; } int f(int k) { int x = k; int y = 0; " ++
+          "y = g((int *)(unsigned long)&x); return y; }",
+        .ok 5, false),
+      ("a round trip in a call statement's argument",
+        "void s(int *p, int k) { *p = k; } int f(int k) { int x = 0; " ++
+          "s((int *)(unsigned long)&x, k); return x; }",
         .ok 5, false),
       ("a pointer copied byte by byte",
         "int f(int k) { int b = k; int *pb = &b; unsigned char *y = (unsigned char *)&pb; " ++
@@ -3102,6 +3141,9 @@ private def runEffTypes : IO Unit := do
       -- is not read through one the object's own type does not reach
       ("a struct over the int array covering it", aliasOk mem inner o 8, false),
       ("a struct wider than the object", aliasOk mem outer a 0, false),
+      -- an int array counts as its elements, by leaf (overArray)
+      ("two ints over an int array's last two elements", aliasOk mem (.array ti 2) a 4, true),
+      ("a struct with a short leaf over an int array", aliasOk mem inner a 0, false),
       -- a pointer's struct type for a member access (designOk): the aggregate
       -- bullet only over an object no member holds
       ("a member struct's type at its offset, for a member access", aliasOk mem inner o 0 true, true),
@@ -3195,6 +3237,17 @@ private def runEffTypes : IO Unit := do
     match ← runSrc csrc [.scalar (vi32 6)] d with
     | .done (some (.int _ 6)) => pure ()
     | r => throw (IO.userError s!"eff types: a struct holding unsigned char over a plain char (detect {d}): expected 6, got {repr r}")
+  -- a whole struct wrap read and written over a struct pt's int member:
+  -- allowed, a missed report kept (the deviation table), though w->x traps
+  let wdefs := "struct pt { int x; int y; }; struct wrap { int x; }; "
+  for (name, src) in [
+      ("read", wdefs ++ "int f(int k) { struct pt p; p.x = k; p.y = 0; struct wrap t = *(struct wrap *)&p; return t.x; }"),
+      ("written", wdefs ++ "int f(int k) { struct pt p; p.x = 0; p.y = 0; struct wrap t; t.x = k; " ++
+        "struct wrap *w = (struct wrap *)&p; *w = t; return p.x; }")] do
+    for d in [false, true] do
+      match ← runSrc src [.scalar (vi32 7)] d with
+      | .done (some (.int _ 7)) => pure ()
+      | r => throw (IO.userError s!"eff types: a whole struct wrap {name} over a struct pt (detect {d}): expected 7, got {repr r}")
   -- a 20-deep -> chain in detection mode: designOk walks it once per level
   -- (exponential before, about 150 s at this depth)
   let arrows := String.join (List.replicate 20 "->next")
@@ -3211,11 +3264,11 @@ private def runEffTypes : IO Unit := do
   IO.println "effective types: a declared object's types at each offset, the lvalue types 6.5p7 allows for each, and a store's types per byte"
 
 -- aliasing (tests/locations/aliasing.c): one case per access of C11 6.5p7.
--- Cases 0 to 16, 30, 31, 38 and 39 are the ones it allows: each gives the
--- value gcc and clang give at -O0 and -O2, and detection mode leaves it
--- alone. Cases 17 to 29 and 32 to 37 are the ones it refuses: detection mode
--- traps on the case's line, while defined mode reads or writes the bytes. A
--- refused case's
+-- Cases 0 to 16, 30, 31, 33 to 35 and 38 to 44 are the ones it allows: each
+-- gives the value gcc and clang give at -O0 and -O2, and detection mode
+-- leaves it alone. Cases 17 to 29, 32, 36, 37 and 45 to 51 are the ones it
+-- refuses: detection mode traps on the case's line, while defined mode reads
+-- or writes the bytes. A refused case's
 -- defined-mode value is this semantics' own and is not compared with a
 -- native build, since -O2 may assume the violation away, so main runs the
 -- allowed cases only
@@ -3224,9 +3277,10 @@ private def runAliasing : IO Unit := do
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
   let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"aliasing: {repr e}"))
   let run (k : Int) (d : Bool) := runProgram vp "f" [.scalar (vi32 k)] 10000 d
-  let allowed : List Nat := List.range 17 ++ [30, 31, 38, 39]
+  let allowed : List Nat := List.range 17 ++ [30, 31, 33, 34, 35] ++ List.range' 38 7
   let vals : List Int := [1, 2, 3, 4, 5, 6, 12, 5, 7, 37, 41, 122, 13, 156, 15, 2, 16,
-    2, 18, 1, 1, 1, 1, 254, 3, 50, 27, 14, 28, 29, 1, 32, 32, 33, 1, 35, 1, 37, 38, 39]
+    2, 18, 1, 1, 1, 1, 254, 3, 50, 27, 14, 28, 29, 1, 32, 32, 33, 1, 35, 1, 37, 38, 39,
+    40, 41, 42, 13, 44, 46, 46, 65536, 48, 49, 50, 51]
   let mut lean : List Int := []
   for (k, v) in (List.range vals.length).zip vals do
     match run k false with
@@ -3235,9 +3289,10 @@ private def runAliasing : IO Unit := do
       lean := lean ++ [v']
     | r => throw (IO.userError s!"aliasing: f({k}): expected {v}, got {repr r}")
   -- an access p7 refuses traps on its own line
-  for (k, line) in [(17, 102), (18, 104), (19, 107), (20, 109), (21, 115), (22, 119),
-      (23, 121), (24, 123), (25, 125), (26, 128), (27, 130), (28, 132), (29, 135),
-      (32, 143), (33, 146), (34, 147), (35, 148), (36, 151), (37, 152)] do
+  for (k, line) in [(17, 113), (18, 115), (19, 118), (20, 120), (21, 126), (22, 130),
+      (23, 132), (24, 134), (25, 136), (26, 139), (27, 141), (28, 143), (29, 146),
+      (32, 154), (36, 162), (37, 163), (45, 177), (46, 180), (47, 183), (48, 186),
+      (49, 187), (50, 188), (51, 190)] do
     match run k true with
     | .ok (.trapped .aliasViolation (some l)) =>
       if l.line != line then
@@ -3746,6 +3801,22 @@ private def runHeapOps : IO Unit := do
       ("a second free", (heapFree m4 b1).heapTys.size, 4)] do
     if got != want then
       throw (IO.userError s!"heap ops: {name}: expected {want}, got {got}")
+  -- records kept in detection mode only, the one that reads them: a store
+  -- by storeAt and one by storeIndex leave none in defined mode
+  let some (m5, b5) := heapAlloc Mem.empty 8 none
+    | throw (IO.userError "heap ops: b5: out of memory")
+  let ta : CType := .array ti 2
+  let env (d : Bool) : Env := { scalars := .ofList [("p", some (.ptr ti (objPtr m5 b5))),
+    ("q", some (.ptr ta (objPtr m5 b5)))], detect := d }
+  let one := CExpr.intlit 1 .dec ""
+  for d in [false, true] do
+    let want := if d then 4 else 0
+    match storeAt m5 (env d) (.var "p") one, storeIndex m5 (env d) (.deref (.var "q")) one one with
+    | .ok ma, .ok mb =>
+      for (name, got) in [("*p = 1", ma.heapTys.size), ("(*q)[1] = 1", mb.heapTys.size)] do
+        if got != want then
+          throw (IO.userError s!"heap ops: {name} detect={d}: expected {want} records, got {got}")
+    | ra, rb => throw (IO.userError s!"heap ops: stores detect={d}: got {repr ra}, {repr rb}")
   IO.println "heap: malloc, calloc, realloc and free as C gives them; a use after free, a double free, an invalid free, a heap overflow and a punned allocated object trap"
 
 -- heap (tests/locations/heap.c): one case per behavior of C11 7.22.3.

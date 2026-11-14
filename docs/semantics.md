@@ -415,12 +415,14 @@ mode adds one more, an integer cast to a pointer type its address is not
 aligned for, where C leaves the conversion to the implementation and makes
 only the access undefined.  One row is a limit of this allocator, not of
 C: a request past 16 MiB of live allocated storage is a null pointer, which
-C allows and no native build gives.  Three rows are gaps rather than deviations,
+C allows and no native build gives.  Six rows are gaps rather than deviations,
 all on allocated storage: a copy into it through a character type leaves
 the bytes it writes with no effective type, whatever they had, where C
 gives them the source's, so detection mode reports nothing about a later
-access to them; an access path through a struct is not checked there; and
-a read through a union member is not checked there (§5.15).  The Lean
+access to them; an access path through a struct is not checked there; a
+read through a union member is not checked there; nor is a whole-union
+read, a union inside a struct read whole, or a read whose address is
+arithmetic on a union member's (§5.15).  The Lean
 column states what
 this semantics does.
 
@@ -458,7 +460,11 @@ this semantics does.
 | A value copied into allocated storage as an array of character type | The destination takes the source's effective type (6.5p6) | Each character store leaves the byte it writes with none, the type it had removed, so a later access to those bytes at any type is allowed until a non-character store types them again: a gap in detection mode, which reports no 6.5p7 violation there (§5.15) |
 | A member access on allocated storage through a struct type the bytes were not stored as (`((struct B *)p)->y` over bytes stored as a `struct A`) | Undefined behavior when the struct's type is not one 6.5p7 allows for the object (6.5.2.3p3, 6.5p7) | Only the member's own scalar is checked against the bytes' records; the struct the access goes through is not, since allocated storage has no declared aggregate to check it against: a gap in detection mode (§5.15) |
 | A read of allocated storage through a union member (`((union u *)p)->s` over bytes stored as a `struct pt`) | Undefined behavior when the union's type is not one 6.5p7 allows for the object | Not checked in either mode, as every read through a union member of allocated storage is not (6.5.2.3p3 makes one a reinterpretation of the bytes): a gap in detection mode (§5.15) |
+| A whole-union read of allocated storage (`union u t = *(union u *)l` with `union u { int i; short s; }`, over bytes stored as a `long`) | Undefined behavior when no member of the union is a type 6.5p7 allows for the object | Not checked in either mode, since a whole union's active member is not known: a gap in detection mode (§5.15) |
+| A struct read whole from allocated storage over a union member's typed bytes (`struct a c = *(struct a *)q` with `struct a { int x; union u v; }`, over a `_Bool` stored at `v`) | Undefined behavior when no member of the union is a type 6.5p7 allows for the object | The struct's other members are checked, the union's region is not: a gap in detection mode (§5.15) |
+| A read of allocated storage whose address is arithmetic on a union member's (`*(&p->i + 0)`, `p` a `union u *`, over bytes stored as a `long`) | Undefined behavior: the lvalue is the `int` `*`, not a member access, so 6.5.2.3p3 does not apply | Counted as a read through the union member (`viaUnion` follows the arithmetic to `p->i`), so not checked: a gap in detection mode (§5.15) |
 | A plain `char` object accessed through an aggregate or union lvalue whose member is `signed char` or `unsigned char` (`struct { signed char s; }`), plain `char` being the counterpart of neither (6.2.5p15) | Undefined behavior (6.5p7) | Allowed in both modes: a missed report in detection mode, kept because gcc lets every character type alias everything; the reverse, a `struct { char s; }` lvalue over a `signed char` or `unsigned char` object, traps `.aliasViolation` in detection mode (§5.14) |
+| A whole-aggregate or union lvalue, read or written, whose member type matches a struct or union member's own subobject at that offset (`*(struct wrap *)&p` with `struct wrap { int x; }` over a `struct pt { int x; int y; }`'s `x`) | Undefined behavior as ADR 0029 reads 6.5p7 for a member access (there is no `struct wrap` object); C11's text does not settle it | Allowed in both modes: a missed report in detection mode, which gcc `-O2` acts on and clang's type sanitizer reports for the read; the same access by member, `w->x`, traps `.aliasViolation` in detection mode (§5.14) |
 | A never-written byte (a struct's padding, an uninitialized object's) read through a character type | Not undefined: padding takes unspecified values (6.2.6.1p6), and a read at a character type is defined whatever the representation (p5) | An indeterminate value, which traps `.indetUse` where it is used, as clang's memory sanitizer reports (§5.2, §5.12) |
 | Read of a never-written struct or union whose address is never taken, copied whole (6.3.2.1p2) | Undefined behavior | Copied, bytes and all; no trap: every struct and union is a memory object, and a struct value is never a trap representation (6.2.6.1p6); a member read from the copy is still an indeterminate value (§5.3) |
 | Expression evaluation order | Unspecified | Fixed left-to-right (elaborator makes all side-effecting subexpressions explicit before evaluation) |
@@ -973,7 +979,9 @@ reports those, and still gives its result (ADR 0021):
   `calleeName` (§5.16).
 - **Footprints.** `runObs` runs `step?` with an observer: for each active
   call, the bytes its statements read and write, its own calls'
-  included, recorded under the result variable when it returns. At a
+  included, recorded under the result variable when it returns; a step's
+  bytes, and a check's, are found in the memory the step evaluates in,
+  with its own exposures (`seen`, §5.13). At a
   check, a call entry whose guard holds is compared with the other side:
   a memory access, or another call's footprint; when one of the two
   writes a byte the other touches, the run notes the check's location
@@ -1356,7 +1364,11 @@ exposed set (ISO/IEC TS 6010), as §5.12's byte copies do.
   pass.  An unsequenced check (§5.6) is a statement of its own, and its
   accesses' addresses are expressions like any other, so `exposes` takes
   them too: `x++ + *(int *)(uintptr_t)&x` traps `unsequenced`, as
-  `x++ + *(int *)&x` does, instead of the check losing the access.  An
+  `x++ + *(int *)&x` does, instead of the check losing the access.  The
+  call-order observer (§5.7) reads a step's footprint and a check's
+  accesses in that same memory, so `*(int *)(uintptr_t)&x * 10 + g()`,
+  with `g` writing `x`, is noted as `*&x * 10 + g()` is (`runCallOrder`),
+  and so is a call whose own store reaches `x` through an integer.  An
   object a later statement exposes is not exposed for this one,
   and one whose lifetime ended is skipped (§5.12).  A synthesis before the
   cast that exposes, inside one statement, succeeds here too, where TS 6010
@@ -1409,10 +1421,14 @@ pointer side, an address through an `int` and back to a pointer, which
 traps `oobDeref` as a native run crashes (and `addrTruncated` first in
 detection mode for a direct `(int)p`), a dangling
 pointer's `deadPtrUse`, the elaborated program compiled by gcc, and the
-four casts C rejects, each for its reason; `runExposure`, fifteen programs for
-a statement's own exposures, a round trip in each statement that
-evaluates (a return, an initializer, a store to an element, a store
-through a pointer, an `if`'s condition and a call's argument), two round trips nested in one
+four casts C rejects, each for its reason; `runExposure`, twenty-one programs for
+a statement's own exposures, a round trip in each statement kind that
+evaluates (a return, an object's initializer, a scalar's initializer, a
+scalar assignment, a store to an element, a store through a pointer, an
+`if`'s condition, a `while`'s condition, a loop's retest, and a call's
+argument where the call initializes a scalar, is assigned to one or is
+the statement), each round trip the first exposure of its object, so
+each fails if its rule evaluated without `seen`; two round trips nested in one
 statement, the same nested shape through a punned lvalue — the one program
 here whose read 6.5p7 refuses, so it traps in detection mode and keeps its
 value without it (§5.14) — an object exposed only after it ends, a
@@ -1475,7 +1491,17 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
   or written through a `struct B` of the same members is refused, because
   the only object covering those eight bytes is the `struct A`, while an
   `int` object read through `struct wrap { int i; }` is allowed, since the
-  `int` covers the access and `wrap` holds an `int` member.  An enum is its
+  `int` covers the access and `wrap` holds an `int` member.  That rule is
+  not that one object must cover the access: an array object of scalars
+  counts as its consecutive elements (`overArray`), so an aggregate lvalue
+  over one is allowed when each of its scalar leaves is a character type or
+  one the element type allows, at an element's start.  `struct pt { int x;
+  int y; }` over `int a[2]` is allowed, read or written whole or by member,
+  since each `int` member reads or writes an `int` element and gcc and
+  clang do not optimize on it; `struct { int x; short y; }` there is
+  refused.  The array must be the object itself or an element of an
+  enclosing array, not an array member of another struct, so a struct over
+  an object of another struct type stays refused (the ADR).  An enum is its
   compatible integer type (6.7.2.2p4), which the elaborator has already
   resolved to.  Pointer types are compatible only as 6.7.6.1 says —
   identically qualified pointers to compatible types — and p7 gives no
@@ -1502,7 +1528,12 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
   there; on allocated storage it checks nothing (§5.15).  `designOk` walks the address the access goes through — a member
   of a member, an array member's element, an array's decay, and `+` or `-`
   on it (6.5.2.1p2), but not a cast — so `pb->in.x`, `pb->arr[1]`, `pb->arr[1]
-  = v` and `*(pb->arr + 1)` are refused as `pb->y` is.  For the pointer's
+  = v` and `*(pb->arr + 1)` are refused as `pb->y` is.  Over an array of
+  scalars the pointer's type counts by the member designated at each level
+  alone, its leaves against the elements: `q->arr[1]`, `q->arr[1] = v` and
+  `*(q->arr + 1)` through a `struct outer { struct inner in; int arr[2]; }`
+  over `int a[4]` are allowed, while `q->in.x` is refused, since
+  `struct inner`'s `short` leaf lies over an `int` element.  For the pointer's
   type, the aggregate bullet counts only an object no struct or union
   member holds, the recorded type or an array's element there, so `w->x`
   through `struct wrap { int x; }` over a `struct pt`'s `x` is refused,
@@ -1534,32 +1565,47 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
   the whole block, so no declared object is ever in that state.  On
   allocated storage a read is checked at every byte it covers (§5.15), so
   a four-byte read at the start of an `int` two of whose bytes a later
-  `short` store took is refused.
+  `short` store took is refused.  A whole-aggregate or union access counts
+  every effective type at its offset for the aggregate bullet, members' too, so
+  `*w` read or written through `struct wrap { int x; }` over a `struct pt`'s
+  `x`, or a `union bits` lvalue there, is allowed, though `w->x` is refused
+  (`designOk`'s narrower reading): a missed report, which gcc `-O2` acts on
+  for the write and clang's type sanitizer reports for the read (the
+  deviation table).
 
 Tests: `tests/locations/aliasing.c` (`runAliasing`): one case per access of
-6.5p7, the 21 it allows — the same type, a `const` cast away, the unsigned
+6.5p7, the 29 it allows — the same type, a `const` cast away, the unsigned
 counterpart, each of the three character types, a union read through each
 member and through a pointer into it, a whole-struct copy, a struct lvalue
 over one member's object, a member of a struct inside a struct, an array
 element, an enum object through `int *`, a union lvalue over a struct's
 leading `int`, a member's address through a pointer to another tag and an
-`int` read through it, and a member through `struct wrap` over an `int`
-and over an `int` element — each the value gcc and clang give at `-O0` and
-`-O2` and the same in both modes, then the 19 it refuses, among them an
-indexed store through a punned lvalue (`storeIndex`'s own check), a whole
+`int` read through it, a member through `struct wrap` over an `int`
+and over an `int` element, an array member's element over an `int` array
+read, written and read through `+`, and `struct pt` over `int a[2]` read
+by member, assigned, copied, and written by member and whole — each the
+value gcc and clang give at `-O0` and `-O2` and the same in both modes,
+then the 23 it refuses, among them an
+indexed store through a cast array pointer that no member access
+designates (f(47), `storeIndex`'s own check), a whole
 struct read and written through another tag and through another layout, a
 member read and written through a pointer to another tag, a member of a
-member, an array member's element read, written and read through `+`, a
-member read and written through `struct wrap` over a `struct pt`'s `int`
-(the `designOk` check), an aggregate
+member, an array member's element through a pointer to another tag read,
+written and read through `+` and through `&` and `*` (f(48) to f(51),
+`designOk`'s walk through the decay, the element, `+` and an element's
+address), a member read and written through `struct wrap` over a `struct
+pt`'s `int` (the `designOk` check), a struct with a `short` member over an
+`int` array, a member of a member over an `int` array, an aggregate
 with no member of the object's type, and a `char *` object read through
 `const char **`, each trapping `aliasViolation` on its own line in
 detection mode while defined mode reads or writes the bytes;
 `runEffTypes`, `effTypesAt` and the allowed lvalue types directly, over a
 struct, a struct in a struct, a union, an array, a pointer object, a
 character array and a block with nothing recorded, the per-byte records a
-block with no declared type takes from stores at an offset, and the
-pipeline's own read and write of an `int` through `short *`;
+block with no declared type takes from stores at an offset, the
+pipeline's own read and write of an `int` through `short *`, and a whole
+`struct wrap` read and written over a `struct pt`'s `int`, the same in both
+modes (a missed report, the gaps above);
 `trap_classes.c` f(25),
 `aliasViolation`, with `tests/crun_test.sh`'s two checks of it, the trap in
 detection mode and the bytes without it, and f(26) to f(29), a read one
@@ -1706,13 +1752,19 @@ kind of object §5.2's rules reach through a pointer only.
   the member's type like any store, so `p->i = 1` then a read through
   `(short *)p` is refused.  `initConfig` gives run time the union tags
   (`Mem.unions`, from `CStructDef.isUnion`).
-  Three gaps, each in the deviation table (§5): a copy into a block through
+  Six gaps, each in the deviation table (§5): a copy into a block through
   a character type gives it no type at all, where 6.5p6 gives it the
   source's; an access path is not checked, so `((struct B *)p)->y` over
   bytes stored as a `struct A` checks only `y`'s own scalar (`designOk`
-  checks the struct for a declared object only); and a read through a union
+  checks the struct for a declared object only); a read through a union
   member is not checked whatever the bytes hold, so `((union u *)p)->s`
-  over bytes stored as a `struct pt` is not reported.
+  over bytes stored as a `struct pt` is not reported; a whole-union read
+  is not, so `union u t = *(union u *)l` over a stored `long` is not,
+  though no member of `union u` is a `long`; a union region inside a
+  struct read whole is not, so `struct a c = *(struct a *)q` over a
+  `_Bool` stored at its union member is not; and arithmetic on a union
+  member's address keeps the read a union path, so `*(&p->i + 0)` over a
+  stored `long` is not.
 - **`free`.**  `free(0)` does nothing (7.22.3.3p2).  A pointer to the base
   of a live block an allocation returned frees it, and the block stays
   recorded, which is what tells a second free from a free of something no

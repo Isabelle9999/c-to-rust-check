@@ -1,7 +1,8 @@
 # perf baseline
-# machine: Linux 6.6.114.1-microsoft-standard-WSL2 x86_64 GNU/Linux
+# machine: Linux x86_64, 24 cores
 # lean: Lean (version 4.35.0, x86_64-unknown-linux-gnu, commit eb6cafb7290e8bd5f2937522d8d804f58f02bafc, Release)
-# gcc: gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0
+# gcc: 15.2.0
+# clang: 21.1.8
 # generated: 2026-11-09T17:25:42Z
 # program  steps  wall_ms
 abs_i                       8      194.7
