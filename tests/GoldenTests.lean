@@ -3710,6 +3710,22 @@ private def runHeapOps : IO Unit := do
       ("a second free", (heapFree m4 b1).heapTys.size, 4)] do
     if got != want then
       throw (IO.userError s!"heap ops: {name}: expected {want}, got {got}")
+  -- records kept in detection mode only, the one that reads them: a store
+  -- by storeAt and one by storeIndex leave none in defined mode
+  let some (m5, b5) := heapAlloc Mem.empty 8 none
+    | throw (IO.userError "heap ops: b5: out of memory")
+  let ta : CType := .array ti 2
+  let env (d : Bool) : Env := { scalars := .ofList [("p", some (.ptr ti (objPtr m5 b5))),
+    ("q", some (.ptr ta (objPtr m5 b5)))], detect := d }
+  let one := CExpr.intlit 1 .dec ""
+  for d in [false, true] do
+    let want := if d then 4 else 0
+    match storeAt m5 (env d) (.var "p") one, storeIndex m5 (env d) (.deref (.var "q")) one one with
+    | .ok ma, .ok mb =>
+      for (name, got) in [("*p = 1", ma.heapTys.size), ("(*q)[1] = 1", mb.heapTys.size)] do
+        if got != want then
+          throw (IO.userError s!"heap ops: {name} detect={d}: expected {want} records, got {got}")
+    | ra, rb => throw (IO.userError s!"heap ops: stores detect={d}: got {repr ra}, {repr rb}")
   IO.println "heap: malloc, calloc, realloc and free as C gives them; a use after free, a double free, an invalid free, a heap overflow and a punned allocated object trap"
 
 -- heap (tests/locations/heap.c): one case per behavior of C11 7.22.3.

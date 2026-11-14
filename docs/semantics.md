@@ -408,12 +408,14 @@ mode adds one more, an integer cast to a pointer type its address is not
 aligned for, where C leaves the conversion to the implementation and makes
 only the access undefined.  One row is a limit of this allocator, not of
 C: a request past 16 MiB of live allocated storage is a null pointer, which
-C allows and no native build gives.  Three rows are gaps rather than deviations,
+C allows and no native build gives.  Six rows are gaps rather than deviations,
 all on allocated storage: a copy into it through a character type leaves
 the bytes it writes with no effective type, whatever they had, where C
 gives them the source's, so detection mode reports nothing about a later
-access to them; an access path through a struct is not checked there; and
-a read through a union member is not checked there (§5.15).  The Lean
+access to them; an access path through a struct is not checked there; a
+read through a union member is not checked there; nor is a whole-union
+read, a union inside a struct read whole, or a read whose address is
+arithmetic on a union member's (§5.15).  The Lean
 column states what
 this semantics does.
 
@@ -446,6 +448,9 @@ this semantics does.
 | A value copied into allocated storage as an array of character type | The destination takes the source's effective type (6.5p6) | Each character store leaves the byte it writes with none, the type it had removed, so a later access to those bytes at any type is allowed until a non-character store types them again: a gap in detection mode, which reports no 6.5p7 violation there (§5.15) |
 | A member access on allocated storage through a struct type the bytes were not stored as (`((struct B *)p)->y` over bytes stored as a `struct A`) | Undefined behavior when the struct's type is not one 6.5p7 allows for the object (6.5.2.3p3, 6.5p7) | Only the member's own scalar is checked against the bytes' records; the struct the access goes through is not, since allocated storage has no declared aggregate to check it against: a gap in detection mode (§5.15) |
 | A read of allocated storage through a union member (`((union u *)p)->s` over bytes stored as a `struct pt`) | Undefined behavior when the union's type is not one 6.5p7 allows for the object | Not checked in either mode, as every read through a union member of allocated storage is not (6.5.2.3p3 makes one a reinterpretation of the bytes): a gap in detection mode (§5.15) |
+| A whole-union read of allocated storage (`union u t = *(union u *)l` with `union u { int i; short s; }`, over bytes stored as a `long`) | Undefined behavior when no member of the union is a type 6.5p7 allows for the object | Not checked in either mode, since a whole union's active member is not known: a gap in detection mode (§5.15) |
+| A struct read whole from allocated storage over a union member's typed bytes (`struct a c = *(struct a *)q` with `struct a { int x; union u v; }`, over a `_Bool` stored at `v`) | Undefined behavior when no member of the union is a type 6.5p7 allows for the object | The struct's other members are checked, the union's region is not: a gap in detection mode (§5.15) |
+| A read of allocated storage whose address is arithmetic on a union member's (`*(&p->i + 0)`, `p` a `union u *`, over bytes stored as a `long`) | Undefined behavior: the lvalue is the `int` `*`, not a member access, so 6.5.2.3p3 does not apply | Counted as a read through the union member (`viaUnion` follows the arithmetic to `p->i`), so not checked: a gap in detection mode (§5.15) |
 | A plain `char` object accessed through an aggregate or union lvalue whose member is `signed char` or `unsigned char` (`struct { signed char s; }`), plain `char` being the counterpart of neither (6.2.5p15) | Undefined behavior (6.5p7) | Allowed in both modes: a missed report in detection mode, kept because gcc lets every character type alias everything; the reverse, a `struct { char s; }` lvalue over a `signed char` or `unsigned char` object, traps `.aliasViolation` in detection mode (§5.14) |
 | A whole-aggregate or union lvalue, read or written, whose member type matches a struct or union member's own subobject at that offset (`*(struct wrap *)&p` with `struct wrap { int x; }` over a `struct pt { int x; int y; }`'s `x`) | Undefined behavior as ADR 0029 reads 6.5p7 for a member access (there is no `struct wrap` object); C11's text does not settle it | Allowed in both modes: a missed report in detection mode, which gcc `-O2` acts on and clang's type sanitizer reports for the read; the same access by member, `w->x`, traps `.aliasViolation` in detection mode (§5.14) |
 | A never-written byte (a struct's padding, an uninitialized object's) read through a character type | Not undefined: padding takes unspecified values (6.2.6.1p6), and a read at a character type is defined whatever the representation (p5) | An indeterminate value, which traps `.indetUse` where it is used, as clang's memory sanitizer reports (§5.2, §5.12) |
@@ -1725,13 +1730,19 @@ kind of object §5.2's rules reach through a pointer only.
   the member's type like any store, so `p->i = 1` then a read through
   `(short *)p` is refused.  `initConfig` gives run time the union tags
   (`Mem.unions`, from `CStructDef.isUnion`).
-  Three gaps, each in the deviation table (§5): a copy into a block through
+  Six gaps, each in the deviation table (§5): a copy into a block through
   a character type gives it no type at all, where 6.5p6 gives it the
   source's; an access path is not checked, so `((struct B *)p)->y` over
   bytes stored as a `struct A` checks only `y`'s own scalar (`designOk`
-  checks the struct for a declared object only); and a read through a union
+  checks the struct for a declared object only); a read through a union
   member is not checked whatever the bytes hold, so `((union u *)p)->s`
-  over bytes stored as a `struct pt` is not reported.
+  over bytes stored as a `struct pt` is not reported; a whole-union read
+  is not, so `union u t = *(union u *)l` over a stored `long` is not,
+  though no member of `union u` is a `long`; a union region inside a
+  struct read whole is not, so `struct a c = *(struct a *)q` over a
+  `_Bool` stored at its union member is not; and arithmetic on a union
+  member's address keeps the read a union path, so `*(&p->i + 0)` over a
+  stored `long` is not.
 - **`free`.**  `free(0)` does nothing (7.22.3.3p2).  A pointer to the base
   of a live block an allocation returned frees it, and the block stays
   recorded, which is what tells a second free from a free of something no
