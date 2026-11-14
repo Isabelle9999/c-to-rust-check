@@ -598,8 +598,8 @@ theorem heapAlloc_wf (m : Mem) (size : Nat) (loc : Option Loc) (hwf : m.wf)
 /-- info: 'heapAlloc_wf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms heapAlloc_wf
 
--- the running total is the only change free does not already make, and wf
--- does not mention it
+-- the running total and the dropped effective types (heapTys) are the only
+-- changes free does not already make, and wf mentions neither
 theorem heapFree_wf (m : Mem) (b : BlockId) (hwf : m.wf) : (heapFree m b).wf := by
   unfold heapFree
   cases h : free m b with

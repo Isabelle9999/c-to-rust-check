@@ -202,5 +202,18 @@ int f(int k) {
         v.n = n + 1;
         return v.fn(k);
     }
+    /* undefined: 6.3.2.3p8, one arity, another parameter or result type */
+    if (k == 32) {
+        long (*q)(long) = (long (*)(long))p;
+        return (int)q(k);
+    }
+    if (k == 33) {
+        unsigned (*q)(int) = (unsigned (*)(int))p;
+        return (int)q(k);
+    }
+    if (k == 34) {
+        int (*q)(unsigned) = (int (*)(unsigned))p;
+        return q(1u);
+    }
     return 0;
 }

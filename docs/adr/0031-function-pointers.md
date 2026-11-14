@@ -111,8 +111,10 @@ No build in the oracle checks an indirect call's types: clang's function
 sanitizer is in none of the five, and gcc has none. So the four traps are
 fixture tests (`tests/locations/fnptrs.c`, f(22) to f(25): `badFnCall`
 through an incompatible type and through an address a `long` wrote,
-`nullDeref` and `constWrite`, and f(31), `badFnCall` through an address
-one past a function's own, on their lines in both modes), with the
+`nullDeref` and `constWrite`, f(31), `badFnCall` through an address
+one past a function's own, and f(32) to f(34), `badFnCall` through a type
+of the function's arity with another parameter or result type, on their
+lines in both modes), with the
 native builds turning off only
 `-Wcast-function-type` (gcc) and `-Wcast-function-type-mismatch` (clang)
 for the incompatible cast; and the corpus holds well-typed dispatch only:
@@ -163,9 +165,11 @@ read as `(void)` (6.7.6.3p10's prototype), so `int (*fp)() = g;` with `g`
 taking an `int` is `NotAssignable` at the initializer and a call through
 such a pointer with arguments is `ArityMismatch`; a struct or union tag
 first declared in a parameter list, whose scope ends with the list or the
-function (6.2.1p4), which the front end rejects; and a function declared
-and never defined, which the front end rejected before this change
-(`declared, not defined`). A rejection, never a wrong value.
+function (6.2.1p4), which the front end rejects; and a function
+declaration other than the four allocation functions', a forward
+prototype of a function defined later included, which the front end
+rejected before this change (`declared, not defined`). A rejection, never
+a wrong value.
 
 ## Alternatives considered
 

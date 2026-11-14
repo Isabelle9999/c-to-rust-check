@@ -153,7 +153,7 @@ def pairLayouts : Std.HashMap String (List (CType × Nat)) :=
     [("pair", [(CType.scalar { signed := true, rank := Rank.int_ } false, 0),
                (CType.scalar { signed := true, rank := Rank.int_ } false, 4)])]
 
-def memStart : Mem := { Mem.empty with layouts := pairLayouts }
+def memStart : Mem := { Mem.empty with layouts := pairLayouts, members := pairLayouts }
 
 -- the configuration a call pair_order(a, b) starts in
 def start (a b : Int) : Config :=
@@ -181,7 +181,7 @@ private theorem run_done {c : Config} {n : Nat} {v : Option Value}
 -- (6.5p6)
 private def blk (bs : Array Memval) (ex : List BlockId := []) : Mem :=
   { blocks := #[{ base := 4294971392, size := 8, live := true, readOnly := false, bytes := bs }],
-    next := 4294971401, exposed := ex, layouts := pairLayouts,
+    next := 4294971401, exposed := ex, layouts := pairLayouts, members := pairLayouts,
     effTys := (∅ : Std.HashMap BlockId (List (Nat × CType))).insert 0
       [(0, CType.struct "pair" 8 4 false)] }
 

@@ -939,6 +939,12 @@ class Exporter:
         if self._quals_extract(getattr(node, "quals", None), coord):
             self._reject(coord, "RejectUnsupported(qualified function type)")
         ret_decl = node.type
+        # 6.7.6.3p1
+        if isinstance(ret_decl, (c_ast.FuncDecl, c_ast.ArrayDecl)):
+            self._reject(
+                coord, "RejectUnsupported(function returning a function or an array)"
+            )
+            raise Reject("unreachable")
         ret = (
             self._ptr_type(ret_decl)
             if isinstance(ret_decl, c_ast.PtrDecl)
