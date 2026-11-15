@@ -75,8 +75,10 @@ another was written never traps.  Only an effective type whose extent
 covers the whole access counts, so a struct read or written through another
 tag of the same members traps, and a member access through a pointer is
 checked at the pointer's own type as well as the member's (6.5.2.3p3, p4).
-The records are per byte range: a store gives its type to the bytes it
-writes, and bytes no record covers allow any lvalue type.
+The records are per byte range: a record gives its type to the bytes it
+covers, and bytes no record covers allow any lvalue type.  Only allocation
+records one today, a declared object's type over its whole block; a store
+is to record one for storage with no declared type (the heap milestone).
 
 Semantics version 11 → 12: casts between pointers and integers, a pointer
 cast to an integer type exposing its object and an integer cast to a
