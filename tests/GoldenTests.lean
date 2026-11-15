@@ -3421,7 +3421,9 @@ private def runHeapDecls : IO Unit := do
     | .error e => pure e
     | .ok prog => match fullPipeline prog with
       | .error e => pure (toString (repr e))
-      | .ok _ => pure "accepted"
+      | .ok vp => match runProgram vp "f" [] 10000 false with
+        | .ok (.done (some (.int _ v))) => pure s!"accepted {v}"
+        | r => pure s!"accepted, ran {repr r}"
   for (src, want) in [
       ("void *malloc(int); int f(void){ return 0; }", "malloc not its 7.22.3 prototype"),
       ("int malloc(unsigned long); int f(void){ return 0; }", "malloc not its 7.22.3 prototype"),
@@ -3444,14 +3446,28 @@ private def runHeapDecls : IO Unit := do
       ("void *malloc(unsigned long n){ return (void *)n; } int f(void){ return 0; }",
         "definition of malloc"),
       -- an object named after one of the four: reserved where it has
-      -- linkage (7.1.3), and where it has none it hides the function, so a
-      -- call would name it (6.2.1p4)
+      -- linkage (7.1.3), and where it has none it hides the function once
+      -- declared, so a call would name it (6.2.1p4); before any declaration
+      -- the name is not reserved and nothing is hidden
       ("int free; int f(void){ return free + 3; }", "free declared as an object"),
       ("static int calloc; int f(void){ return calloc; }", "calloc declared as an object"),
       ("int f(void){ extern int realloc; return 0; }", "realloc declared as an object"),
-      ("int f(void){ int malloc = 2; return malloc + 3; }", "malloc hides the library function"),
-      ("int f(void){ static int calloc = 4; return calloc; }", "calloc hides the library function"),
-      ("int f(void){ for (int realloc = 0; realloc < 1; realloc++) {} return 0; }",
+      ("int f(void){ int malloc = 2; return malloc + 3; }", "accepted 5"),
+      ("int f(void){ static int calloc = 4; return calloc; }", "accepted 4"),
+      ("int f(void){ int k = 0; for (int realloc = 0; realloc < 3; realloc++) k += realloc;" ++
+        " return k; }", "accepted 3"),
+      ("int g(int free){ return free + 1; } int f(void){ return g(6); }", "accepted 7"),
+      -- the scope ends before the declaration, which the later call uses
+      ("int g(void){ int free = 8; return free; } void *malloc(unsigned long);" ++
+        " void free(void *); int f(void){ void *p = malloc(4); free(p); return g(); }",
+        "accepted 8"),
+      -- a call in such an object's scope is to an undeclared function
+      ("int f(void){ int malloc = 2; void *p = malloc(4); return p != 0; }",
+        "UnknownFunction \"malloc\""),
+      ("void *malloc(unsigned long); int f(void){ static int malloc = 4; return malloc; }",
+        "malloc hides the library function"),
+      ("void *realloc(void *, unsigned long); int f(void){" ++
+        " for (int realloc = 0; realloc < 1; realloc++) {} return 0; }",
         "realloc hides the library function"),
       ("void *malloc(unsigned long); void free(void *); int f(void){ int *p = malloc(4);" ++
         " { int free = 1; free(p); } return 1; }", "free hides the library function"),

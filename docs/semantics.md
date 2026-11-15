@@ -1655,8 +1655,12 @@ kind of object §5.2's rules reach through a pointer only.
   rejected: by the front end, and, for a document that names one anyway, by
   `validate` with `ReservedFunction` (7.1.3).  So is an object or parameter
   named after one, by the front end: one with linkage (file scope, or a
-  block-scope `extern`) as a reserved name (7.1.3), one without as hiding
-  the function, since a call in its scope would name the object (6.2.1p4).
+  block-scope `extern`) as a reserved name (7.1.3); one without linkage is
+  rejected where one of the four is declared before it, as hiding the
+  function, since a call in its scope would name the object (6.2.1p4).
+  Before any declaration such a name is not reserved and hides nothing, so
+  it is accepted, and a call in its scope is to an undeclared function
+  (`UnknownFunction`).
 - **Typing a call.**  `calleeSig` (`CSemantics/Types.lean`) gives a callee's
   result type and parameters: a function the program defines, else one of
   the four when `TyCtx.libs` holds its name, from `heapSig`.  `typeOf`,
@@ -1853,7 +1857,8 @@ second `realloc` (`reallocIndet`), and a local's beside a block
 the reads `heapReadOk` allows over them;
 `runHeapDecls`, the four declared and each call shape elaborated and
 rendered, then the programs C or 7.1.3 rejects, objects and parameters
-named after the four among them; `oracleCases`, the accepted
+named after the four among them, and those named so before any
+declaration, run to their values; `oracleCases`, the accepted
 and rejected declarations against gcc and clang;
 `tests/test_frontend.py::test_heap_decls`, `::test_heap_decl_qualified_params`,
 `::test_heap_call_before_decl` and `::test_heap_decl_rejects`;

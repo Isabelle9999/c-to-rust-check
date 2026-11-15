@@ -495,9 +495,11 @@ class Exporter:
         """A block-scope static (6.2.4p3) is an object for the whole run, under
         a name no other declaration in the file has; a block-scope extern
         names the file-scope object (6.2.2p4)."""
-        if node.name in _HEAP_PROTOS:
+        if node.name in _HEAP_PROTOS and (
+            self._storage(node) == "extern" or node.name in self._libs
+        ):
             # an extern one is reserved (7.1.3), a static one hides the
-            # function (6.2.1p4)
+            # declared function (6.2.1p4)
             what = (
                 "declared as an object"
                 if self._storage(node) == "extern"
@@ -955,8 +957,8 @@ class Exporter:
                     getattr(p, "coord", None),
                     "RejectUnsupported(parameter without a name)",
                 )
-            if p.name in _HEAP_PROTOS:
-                # a call would name the parameter (6.2.1p4)
+            if p.name in _HEAP_PROTOS and p.name in self._libs:
+                # it hides the declared function (6.2.1p4)
                 self._reject(
                     getattr(p, "coord", None),
                     f"RejectUnsupported({p.name} hides the library function)",
@@ -1137,8 +1139,8 @@ class Exporter:
             # a for declaration (6.8.5p3), or not an object in a block
             self._reject(coord, f"RejectUnsupported({st} declaration here)")
         ty = self._obj_type(node)
-        if node.name in _HEAP_PROTOS:
-            # a call would name the object (6.2.1p4)
+        if node.name in _HEAP_PROTOS and node.name in self._libs:
+            # it hides the declared function (6.2.1p4)
             self._reject(
                 coord, f"RejectUnsupported({node.name} hides the library function)"
             )
