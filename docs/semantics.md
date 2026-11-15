@@ -1516,7 +1516,21 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
   member holds, the recorded type or an array's element there, so `w->x`
   through `struct wrap { int x; }` over a `struct pt`'s `x` is refused,
   since `pt`'s member holds that `int`, while over an `int` object or an
-  `int` element it is allowed (the ADR).  Forming a member's
+  `int` element it is allowed (the ADR).  The member's own type does not
+  change this: a character-typed member access through a pointer to
+  another struct or union tag — `p->b[1]`, `p->b[0] = 9` and `(*p).b[3]`
+  over an `unsigned char b[4]` member, `ph->len` over an `unsigned char`
+  member, `ub->b[0]` through a `union bits *` over a `struct pt` — is
+  refused like any member access through the wrong tag, since the access
+  designates a member of an object of the pointer's type and there is
+  none.  gcc 13.3 optimizes on these at `-O2` (write-then-read functions
+  over them give `3 1 1` at `-O2` against `9 2 0` at `-O0`, and
+  `-fno-strict-aliasing` gives the `-O0` values back), so they are not
+  programs in doubt.  Through a plain character pointer the same bytes stay
+  allowed: `unsigned char *q = p->b; q[2]` is a character lvalue no member
+  access designates.  The walk goes through an element of an element too,
+  so `pb->a[1][0]` over a two-dimensional `int a[2][2]` member, read or
+  written, is refused as `pb->arr[1]` is.  Forming a member's
   address (`.field`) accesses nothing, and 6.5p7 governs accesses, so
   `&pb->y` alone is no violation, and an `int` read through the `int *` it
   gives is p7's first bullet.  In defined mode it returns at once, so
@@ -1552,7 +1566,7 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
   deviation table).
 
 Tests: `tests/locations/aliasing.c` (`runAliasing`): one case per access of
-6.5p7, the 29 it allows — the same type, a `const` cast away, the unsigned
+6.5p7, the 30 it allows — the same type, a `const` cast away, the unsigned
 counterpart, each of the three character types, a union read through each
 member and through a pointer into it, a whole-struct copy, a struct lvalue
 over one member's object, a member of a struct inside a struct, an array
@@ -1561,9 +1575,11 @@ leading `int`, a member's address through a pointer to another tag and an
 `int` read through it, a member through `struct wrap` over an `int`
 and over an `int` element, an array member's element over an `int` array
 read, written and read through `+`, and `struct pt` over `int a[2]` read
-by member, assigned, copied, and written by member and whole — each the
+by member, assigned, copied, and written by member and whole, and a
+character array member's byte through an `unsigned char *` taken from a
+pointer to another tag (f(57)) — each the
 value gcc and clang give at `-O0` and `-O2` and the same in both modes,
-then the 23 it refuses, among them an
+then the 30 it refuses, among them an
 indexed store through a cast array pointer that no member access
 designates (f(47), `storeIndex`'s own check), a whole
 struct read and written through another tag and through another layout, a
@@ -1571,7 +1587,11 @@ member read and written through a pointer to another tag, a member of a
 member, an array member's element through a pointer to another tag read,
 written and read through `+` and through `&` and `*` (f(48) to f(51),
 `designOk`'s walk through the decay, the element, `+` and an element's
-address), a member read and written through `struct wrap` over a `struct
+address), character members through a pointer to another struct or union
+tag, read, written and through `(*p).b` (f(52) to f(56)), a
+two-dimensional array member's element through a pointer to another tag,
+read and written (f(58), f(59), the walk's element of an element), a
+member read and written through `struct wrap` over a `struct
 pt`'s `int` (the `designOk` check), a struct with a `short` member over an
 `int` array, a member of a member over an `int` array, an aggregate
 with no member of the object's type, and a `char *` object read through
@@ -1581,7 +1601,9 @@ detection mode while defined mode reads or writes the bytes;
 struct, a struct in a struct, a union, an array, a pointer object, a
 character array and a block with nothing recorded, the per-byte records a
 block with no declared type takes from stores at an offset, the
-pipeline's own read and write of an `int` through `short *`, and a whole
+pipeline's own read and write of an `int` through `short *`, an array
+argument's first `int` read through `short *` (`placeArray`'s record),
+trapping in detection mode, and a whole
 `struct wrap` read and written over a `struct pt`'s `int`, the same in both
 modes (a missed report, the gaps above);
 `trap_classes.c` f(25),

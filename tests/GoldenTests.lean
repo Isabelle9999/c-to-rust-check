@@ -3228,6 +3228,16 @@ private def runEffTypes : IO Unit := do
     match ← runSrc src [.scalar (vi32 5)] true with
     | .trapped .aliasViolation _ => pure ()
     | r => throw (IO.userError s!"eff types: {name} in detection mode: expected Trap.aliasViolation, got {repr r}")
+  -- an array argument's block records its array type (placeArray), so its
+  -- first int read through short * traps in detection mode too
+  let asrc := "int f(int *a) { short *q = (short *)a; return *q; }"
+  let aarg : List Arg := [.array #[vi32 5, vi32 6]]
+  match ← runSrc asrc aarg with
+  | .done (some (.int _ 5)) => pure ()
+  | r => throw (IO.userError s!"eff types: an array argument read through short *: expected 5, got {repr r}")
+  match ← runSrc asrc aarg true with
+  | .trapped .aliasViolation _ => pure ()
+  | r => throw (IO.userError s!"eff types: an array argument read through short * in detection mode: expected Trap.aliasViolation, got {repr r}")
   -- a struct holding unsigned char read over a plain char object: allowed, a
   -- missed report kept, so detection mode gives the value too
   let csrc := "struct cw { unsigned char s; }; int f(int k) { char c = k; struct cw w = *(struct cw *)&c; return w.s; }"
@@ -3262,9 +3272,9 @@ private def runEffTypes : IO Unit := do
   IO.println "effective types: a declared object's types at each offset, the lvalue types 6.5p7 allows for each, and a store's types per byte"
 
 -- aliasing (tests/locations/aliasing.c): one case per access of C11 6.5p7.
--- Cases 0 to 16, 30, 31, 33 to 35 and 38 to 44 are the ones it allows: each
+-- Cases 0 to 16, 30, 31, 33 to 35, 38 to 44 and 57 are the ones it allows: each
 -- gives the value gcc and clang give at -O0 and -O2, and detection mode
--- leaves it alone. Cases 17 to 29, 32, 36, 37 and 45 to 51 are the ones it
+-- leaves it alone. Cases 17 to 29, 32, 36, 37, 45 to 56, 58 and 59 are the ones it
 -- refuses: detection mode traps on the case's line, while defined mode reads
 -- or writes the bytes. A refused case's
 -- defined-mode value is this semantics' own and is not compared with a
@@ -3275,10 +3285,10 @@ private def runAliasing : IO Unit := do
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
   let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"aliasing: {repr e}"))
   let run (k : Int) (d : Bool) := runProgram vp "f" [.scalar (vi32 k)] 10000 d
-  let allowed : List Nat := List.range 17 ++ [30, 31, 33, 34, 35] ++ List.range' 38 7
+  let allowed : List Nat := List.range 17 ++ [30, 31, 33, 34, 35] ++ List.range' 38 7 ++ [57]
   let vals : List Int := [1, 2, 3, 4, 5, 6, 12, 5, 7, 37, 41, 122, 13, 156, 15, 2, 16,
     2, 18, 1, 1, 1, 1, 254, 3, 50, 27, 14, 28, 29, 1, 32, 32, 33, 1, 35, 1, 37, 38, 39,
-    40, 41, 42, 13, 44, 46, 46, 65536, 48, 49, 50, 51]
+    40, 41, 42, 13, 44, 46, 46, 65536, 48, 49, 50, 51, 52, 53, 54, 9, 56, 57, 58, 59]
   let mut lean : List Int := []
   for (k, v) in (List.range vals.length).zip vals do
     match run k false with
@@ -3287,10 +3297,11 @@ private def runAliasing : IO Unit := do
       lean := lean ++ [v']
     | r => throw (IO.userError s!"aliasing: f({k}): expected {v}, got {repr r}")
   -- an access p7 refuses traps on its own line
-  for (k, line) in [(17, 113), (18, 115), (19, 118), (20, 120), (21, 126), (22, 130),
-      (23, 132), (24, 134), (25, 136), (26, 139), (27, 141), (28, 143), (29, 146),
-      (32, 154), (36, 162), (37, 163), (45, 177), (46, 180), (47, 183), (48, 186),
-      (49, 187), (50, 188), (51, 190)] do
+  for (k, line) in [(17, 145), (18, 147), (19, 150), (20, 152), (21, 158), (22, 162),
+      (23, 164), (24, 166), (25, 168), (26, 171), (27, 173), (28, 175), (29, 178),
+      (32, 186), (36, 194), (37, 195), (45, 209), (46, 212), (47, 215), (48, 218),
+      (49, 219), (50, 220), (51, 222), (52, 226), (53, 227), (54, 228), (55, 229),
+      (56, 230), (58, 235), (59, 236)] do
     match run k true with
     | .ok (.trapped .aliasViolation (some l)) =>
       if l.line != line then
