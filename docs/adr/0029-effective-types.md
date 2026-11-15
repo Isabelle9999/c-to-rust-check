@@ -9,7 +9,8 @@ the loads and stores through it, and the char-struct leniency is a recorded
 missed report), amended 2026-11-12 again (a member access counts the
 aggregate bullet only over an object no member holds), amended 2026-11-13
 (an array object of scalars counts as its elements for the aggregate
-bullet, by leaf); settles 0002 D7,
+bullet, by leaf), amended 2026-11-14 (a character-typed member access
+through another tag traps, as gcc optimizes on it); settles 0002 D7,
 deferred there and in 0017
 
 ## Context
@@ -138,8 +139,31 @@ lvalue.
   refused, since the walk checks `in` at its level too and `struct inner`'s
   `short y` lies over an `int` element.
   The decision record says the pointer's type is checked "by the same rule"
-  as a whole-struct access; this reading is narrower than that rule only
-  for the pointer's type, and every load or store keeps the rule above.
+  as a whole-struct access; this reading differs from that rule only for
+  the pointer's type, and every load or store keeps the rule above. It is
+  narrower over an object a struct or union member holds, where the
+  aggregate bullet counts only the object no member holds (`w->x` above),
+  and wider over an array of scalars, where only the designated member's
+  leaves are checked against the elements and not every leaf of the
+  pointer's type: `q->arr[1]` through `struct outer` over `int a[4]` is
+  allowed, though a whole `struct outer` read there is refused for `in`'s
+  `short` leaf.
+  The member's own type does not change any of this. A character-typed
+  member access through a pointer to another struct or union tag traps as
+  any member access through the wrong tag does: `p->b[1]`, `p->b[0] = 9`
+  and `(*p).b[3]` over an `unsigned char b[4]` member, `ph->len` over an
+  `unsigned char` member, and `ub->b[0]` through a `union bits *` over a
+  `struct pt`. 6.5p7's character bullet allows the lvalue's own type, but
+  the access still designates a member of an object of the pointer's type,
+  and there is none. gcc 13.3 optimizes on these shapes at `-O2`
+  (write-then-read functions over them give `3 1 1` at `-O2` against `9 2
+  0` at `-O0`, and `-fno-strict-aliasing` gives the `-O0` values back), so
+  they are not programs in doubt, as the character-struct leniency above
+  is. An access through a plain character pointer stays allowed: `unsigned
+  char *q = p->b; q[2]` reads a character lvalue that no member access
+  designates. The walk also goes through an element of an element, so
+  `pb->a[1][0]` over a two-dimensional `int a[2][2]` member, read or
+  written, is refused as `pb->arr[1]` is.
 - Pointer types are compatible only as 6.7.6.1 says, identically qualified
   pointers to compatible types, so `int *` and `void *` are not compatible
   and 6.5p7 gives no counterpart rule inside a pointee as it does for
@@ -205,15 +229,17 @@ representation is about), 6.2.7p1 (compatible types), 6.7.6.1p2 and
 
 gcc and clang on x86-64, at `-O0` and `-O2`, agree on every value the
 allowed accesses pin (`tests/locations/aliasing.c` f(0) to f(16), f(30),
-f(31), f(33) to f(35) and f(38) to f(44)): a union
+f(31), f(33) to f(35), f(38) to f(44) and f(57)): a union
 written through one member and read through the others, an int table read
 through `unsigned *`, byte-wise reads through each of the three character
 types, a whole-struct copy, a struct lvalue over one member's object, an
 enum object through `int *`, a union lvalue over a struct's leading `int`,
 a member's address through a pointer to another tag and an `int` read
 through it, `struct wrap` over an `int` object and an `int` element, an
-array member's element over an `int` array, and `struct pt` over `int
-a[2]` read and written by member and whole. A
+array member's element over an `int` array, `struct pt` over `int
+a[2]` read and written by member and whole, and a character array
+member's byte through an `unsigned char *` taken from a pointer to another
+tag. A
 refused access's value is this semantics' own, and is compared with no
 native build: at `-O2` either compiler may assume the violation away. So no
 refused access is a corpus input, and the corpus program `alias_views`
