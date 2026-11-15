@@ -155,7 +155,11 @@ The checks for unsequenced accesses count in bits (0019): a byte range is
 8 times its address and size and a bit-field its own bits, so two fields
 of one byte stored in one expression are defined, as 6.5p2 makes them. A
 bit-field is no object of 6.5p6, so its store records no effective type
-and `Mem.layouts` leaves it out (0029); a flexible member's elements are
+and `Mem.layouts` leaves it out (0029); nor is it a member of its unit's
+type for 6.5p7's aggregate bullet, since 6.7.2.1p10 gives it a type of its
+own width, so a struct of `unsigned` bit-fields over an `unsigned` object
+or array traps `aliasViolation` in detection mode (`Mem.bitTags` keeps such
+a struct whole over an array); a flexible member's elements are
 the struct's subobjects past `sizeof`, its element type at every offset
 from its own. A struct with a flexible member is never an array's element
 or a struct's member; a union may hold one. `crun` and the oracle harness
@@ -164,7 +168,10 @@ flexible member.
 
 Not supported: `__attribute__((packed))`, which pycparser does not parse;
 a `#pragma pack` in a function or a member list; a packed array member's
-decay, which gives an `int *` that detection mode does not check; `&p->a`
+decay, which gives an `int *` whose decay and loads detection mode does
+not check, though its conversion to another pointer type, `const int *`
+at a call too, traps `misaligned` there as any cast does, where the
+sanitizers report nothing without an access; `&p->a`
 for a flexible member, since no `CType` is a pointer to an array of
 unknown length; and assigning a pointer to a `_Bool` field. A bit-field of
 a declared type other than the four of p5 is checked by the fixtures

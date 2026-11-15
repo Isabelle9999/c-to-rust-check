@@ -334,8 +334,8 @@ int f(int k) {
     return 0;
 }
 
-/* from case 37 on, 6.5p7 on bit-field accesses: a struct of bit-fields
-   counts each at its unit as a member of its declared type */
+/* from case 37 on, 6.5p7 on bit-field accesses: a bit-field is no
+   member of its unit's type for the aggregate bullet */
 struct bf {
     unsigned lo : 4;
     unsigned hi : 28;
@@ -391,8 +391,8 @@ int g(int k) {
         p->lo = 3;
         return (int)la[0];
     }
-    /* an unsigned object read and stored through a struct of bit-fields
-       of its type (6.5p7's aggregate bullet) */
+    /* undefined: an unsigned object read and stored through a struct of
+       unsigned bit-fields, which has no unsigned member (6.7.2.1p10) */
     if (k == 41) {
         unsigned raw = 0x1234u + (unsigned)k;
         struct bf *p = (struct bf *)&raw;
@@ -403,6 +403,19 @@ int g(int k) {
         struct bf *p = (struct bf *)&raw;
         p->lo = 9;
         return (int)raw;
+    }
+    /* undefined: an unsigned array read and stored through a struct of
+       bit-fields */
+    if (k == 44) {
+        unsigned ua[2] = {0x1234u + (unsigned)k, 2};
+        struct bf *p = (struct bf *)ua;
+        return (int)p->hi;
+    }
+    if (k == 45) {
+        unsigned ua[2] = {0x1234u + (unsigned)k, 2};
+        struct bf *p = (struct bf *)ua;
+        p->lo = 7;
+        return (int)ua[0];
     }
     return 0;
 }

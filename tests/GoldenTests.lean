@@ -3096,7 +3096,7 @@ private def runEffTypes : IO Unit := do
       throw (IO.userError s!"eff types: {d.name}: expected size and align {want}, got {(size, align)}")
   let ls := defs.foldl (fun ls d =>
     ls.insert d.name ((layoutOf d).1.map (fun (_, ty, off) => (ty, off)))) ∅
-  let m : Mem := { Mem.empty with layouts := ls, members := ls }
+  let m : Mem := { Mem.empty with layouts := ls }
   -- one block per object, as allocObjs leaves them, and one with nothing
   -- recorded, as allocated storage is until a store gives it a type
   let objs : List (String × CType × Nat × Nat) :=
@@ -3245,6 +3245,16 @@ private def runEffTypes : IO Unit := do
     match ← runSrc src [.scalar (vi32 5)] true with
     | .trapped .aliasViolation _ => pure ()
     | r => throw (IO.userError s!"eff types: {name} in detection mode: expected Trap.aliasViolation, got {repr r}")
+  -- an array argument's block records its array type (placeArray), so its
+  -- first int read through short * traps in detection mode too
+  let asrc := "int f(int *a) { short *q = (short *)a; return *q; }"
+  let aarg : List Arg := [.array #[vi32 5, vi32 6]]
+  match ← runSrc asrc aarg with
+  | .done (some (.int _ 5)) => pure ()
+  | r => throw (IO.userError s!"eff types: an array argument read through short *: expected 5, got {repr r}")
+  match ← runSrc asrc aarg true with
+  | .trapped .aliasViolation _ => pure ()
+  | r => throw (IO.userError s!"eff types: an array argument read through short * in detection mode: expected Trap.aliasViolation, got {repr r}")
   -- a struct holding unsigned char read over a plain char object: allowed, a
   -- missed report kept, so detection mode gives the value too
   let csrc := "struct cw { unsigned char s; }; int f(int k) { char c = k; struct cw w = *(struct cw *)&c; return w.s; }"
@@ -3279,9 +3289,9 @@ private def runEffTypes : IO Unit := do
   IO.println "effective types: a declared object's types at each offset, the lvalue types 6.5p7 allows for each, and a store's types per byte"
 
 -- aliasing (tests/locations/aliasing.c): one case per access of C11 6.5p7.
--- Cases 0 to 16, 30, 31, 33 to 35 and 38 to 44 are the ones it allows: each
+-- Cases 0 to 16, 30, 31, 33 to 35, 38 to 44 and 57 are the ones it allows: each
 -- gives the value gcc and clang give at -O0 and -O2, and detection mode
--- leaves it alone. Cases 17 to 29, 32, 36, 37 and 45 to 51 are the ones it
+-- leaves it alone. Cases 17 to 29, 32, 36, 37, 45 to 56, 58 and 59 are the ones it
 -- refuses: detection mode traps on the case's line, while defined mode reads
 -- or writes the bytes. A refused case's
 -- defined-mode value is this semantics' own and is not compared with a
@@ -3292,10 +3302,10 @@ private def runAliasing : IO Unit := do
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
   let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"aliasing: {repr e}"))
   let run (k : Int) (d : Bool) := runProgram vp "f" [.scalar (vi32 k)] 10000 d
-  let allowed : List Nat := List.range 17 ++ [30, 31, 33, 34, 35] ++ List.range' 38 7
+  let allowed : List Nat := List.range 17 ++ [30, 31, 33, 34, 35] ++ List.range' 38 7 ++ [57]
   let vals : List Int := [1, 2, 3, 4, 5, 6, 12, 5, 7, 37, 41, 122, 13, 156, 15, 2, 16,
     2, 18, 1, 1, 1, 1, 254, 3, 50, 27, 14, 28, 29, 1, 32, 32, 33, 1, 35, 1, 37, 38, 39,
-    40, 41, 42, 13, 44, 46, 46, 65536, 48, 49, 50, 51]
+    40, 41, 42, 13, 44, 46, 46, 65536, 48, 49, 50, 51, 52, 53, 54, 9, 56, 57, 58, 59]
   let mut lean : List Int := []
   for (k, v) in (List.range vals.length).zip vals do
     match run k false with
@@ -3304,10 +3314,11 @@ private def runAliasing : IO Unit := do
       lean := lean ++ [v']
     | r => throw (IO.userError s!"aliasing: f({k}): expected {v}, got {repr r}")
   -- an access p7 refuses traps on its own line
-  for (k, line) in [(17, 113), (18, 115), (19, 118), (20, 120), (21, 126), (22, 130),
-      (23, 132), (24, 134), (25, 136), (26, 139), (27, 141), (28, 143), (29, 146),
-      (32, 154), (36, 162), (37, 163), (45, 177), (46, 180), (47, 183), (48, 186),
-      (49, 187), (50, 188), (51, 190)] do
+  for (k, line) in [(17, 145), (18, 147), (19, 150), (20, 152), (21, 158), (22, 162),
+      (23, 164), (24, 166), (25, 168), (26, 171), (27, 173), (28, 175), (29, 178),
+      (32, 186), (36, 194), (37, 195), (45, 209), (46, 212), (47, 215), (48, 218),
+      (49, 219), (50, 220), (51, 222), (52, 226), (53, 227), (54, 228), (55, 229),
+      (56, 230), (58, 235), (59, 236)] do
     match run k true with
     | .ok (.trapped .aliasViolation (some l)) =>
       if l.line != line then
@@ -3427,7 +3438,9 @@ private def runHeapDecls : IO Unit := do
     | .error e => pure e
     | .ok prog => match fullPipeline prog with
       | .error e => pure (toString (repr e))
-      | .ok _ => pure "accepted"
+      | .ok vp => match runProgram vp "f" [] 10000 false with
+        | .ok (.done (some (.int _ v))) => pure s!"accepted {v}"
+        | r => pure s!"accepted, ran {repr r}"
   for (src, want) in [
       ("void *malloc(int); int f(void){ return 0; }", "malloc not its 7.22.3 prototype"),
       ("int malloc(unsigned long); int f(void){ return 0; }", "malloc not its 7.22.3 prototype"),
@@ -3448,7 +3461,36 @@ private def runHeapDecls : IO Unit := do
       -- gcc and clang accept a definition of one of the four, so it is no
       -- oracle case; the front end rejects it (7.1.3)
       ("void *malloc(unsigned long n){ return (void *)n; } int f(void){ return 0; }",
-        "definition of malloc")] do
+        "definition of malloc"),
+      -- an object named after one of the four: reserved where it has
+      -- linkage (7.1.3), and where it has none it hides the function once
+      -- declared, so a call would name it (6.2.1p4); before any declaration
+      -- the name is not reserved and nothing is hidden
+      ("int free; int f(void){ return free + 3; }", "free declared as an object"),
+      ("static int calloc; int f(void){ return calloc; }", "calloc declared as an object"),
+      ("int f(void){ extern int realloc; return 0; }", "realloc declared as an object"),
+      ("int f(void){ int malloc = 2; return malloc + 3; }", "accepted 5"),
+      ("int f(void){ static int calloc = 4; return calloc; }", "accepted 4"),
+      ("int f(void){ int k = 0; for (int realloc = 0; realloc < 3; realloc++) k += realloc;" ++
+        " return k; }", "accepted 3"),
+      ("int g(int free){ return free + 1; } int f(void){ return g(6); }", "accepted 7"),
+      -- the scope ends before the declaration, which the later call uses
+      ("int g(void){ int free = 8; return free; } void *malloc(unsigned long);" ++
+        " void free(void *); int f(void){ void *p = malloc(4); free(p); return g(); }",
+        "accepted 8"),
+      -- a call in such an object's scope calls the object, no function
+      -- pointer (6.5.2.2p1)
+      ("int f(void){ int malloc = 2; void *p = malloc(4); return p != 0; }",
+        "TypeError.NotPointer (CType.scalar { signed := true, rank := Rank.int_ } false)"),
+      ("void *malloc(unsigned long); int f(void){ static int malloc = 4; return malloc; }",
+        "malloc hides the library function"),
+      ("void *realloc(void *, unsigned long); int f(void){" ++
+        " for (int realloc = 0; realloc < 1; realloc++) {} return 0; }",
+        "realloc hides the library function"),
+      ("void *malloc(unsigned long); void free(void *); int f(void){ int *p = malloc(4);" ++
+        " { int free = 1; free(p); } return 1; }", "free hides the library function"),
+      ("void free(void *); int g(int *free){ free(free); return 1; } int f(void){ return 0; }",
+        "free hides the library function")] do
     let got ← verdict src
     if (got.splitOn want).length < 2 then
       throw (IO.userError s!"heap: {src}: expected {want}, got {got}")
@@ -3545,6 +3587,13 @@ private def runFnTypes : IO Unit := do
       ("int f(void){ int (*p)(int) = 0; int (*q)(int) = 0; return p < q; }", inc),
       ("int f(void){ int (*fp)(int) = 0; return (int)sizeof *fp; }", inc),
       ("int f(void){ int (*fp)(int) = 0; int g = fp; return g; }", "NotAssignable"),
+      -- a void * beside one, compared or as the other arm (voidMix)
+      ("int f(void){ int (*fp)(int) = 0; void *vp = 0; return fp == vp; }", "BadOperands"),
+      ("int f(void){ int (*fp)(int) = 0; void *vp = 0; return vp != fp; }", "BadOperands"),
+      ("int f(int k){ int (*fp)(int) = 0; void *vp = 0; return (k ? fp : vp) == 0; }",
+        "BadOperands"),
+      ("int f(int k){ int (*fp)(int) = 0; const void *vp = 0; return (k ? vp : fp) == 0; }",
+        "BadOperands"),
       -- an object of function type, and a cast to one: the front end's reason
       ("int f(void){ int (fo)(int); return fo == 0; }", "FuncDecl"),
       ("int f(void){ int (*fp)(int) = 0; return (int (int))fp == 0; }", "Cast to non-scalar")] do
@@ -3690,11 +3739,21 @@ private def runHeapOps : IO Unit := do
   for (name, src, t) in [
       ("a read after free",
         "int f(int k) { int *p = malloc(sizeof(int)); *p = k; free(p); return *p; }", Trap.deadDeref),
+      -- calls first (6.5.2.2p10 allows either order), so the read follows
+      -- the free; gcc and clang read first and give k
+      ("a read the run orders after a call that frees its block",
+        "int rel(int *p) { free(p); return 0; } int f(int k) { int *p = malloc(4); *p = k;" ++
+        " return *p + rel(p); }", .deadDeref),
       ("arithmetic on a pointer into a freed block",
         "int f(int k) { int *p = malloc(2 * sizeof(int)); free(p); int *q = p + 1; return *q + k; }",
         .deadPtrUse),
       ("a second free",
         "int f(int k) { int *p = malloc(sizeof(int)); free(p); free(p); return k; }", .doubleFree),
+      -- realloc to zero frees its block (7.22.3.5, as glibc), so a free
+      -- after it is a second free, as the address sanitizer reports
+      ("a free after realloc to zero",
+        "int f(int k) { int *p = malloc(sizeof(int)); *p = k; void *q = realloc(p, 0); free(p);" ++
+        " return q == 0; }", .doubleFree),
       -- the freed block is no longer exposed, so the address has no
       -- provenance, but an allocation returned it
       ("a second free through an address rebuilt from an integer",
@@ -3849,18 +3908,22 @@ private def runHeapOps : IO Unit := do
 -- of untyped bytes beside typed ones, a block reused at another type, and
 -- realloc cutting a stored long. Cases 35 to 37 are undefined again, the
 -- effective types of allocated storage (6.5p6-7) refusing a read, after
--- them so no line moves. Case 10 keeps its block, which detection mode
--- reports with the location of the call that made it
+-- them so no line moves. Cases 38 and 39 are defined, compared as 0 to 10
+-- are: a union's array member read through arithmetic on its elements and
+-- through a second subscript, after another member was stored (viaUnion's
+-- two arms). Case 10 keeps its block, which detection mode reports with the
+-- location of the call that made it
 private def runHeap : IO Unit := do
   let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/heap.c"] }
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
   let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"heap: {repr e}"))
   let run (k : Int) (d : Bool) := runProgram vp "f" [.scalar (vi32 k)] 10000 d
-  -- the cases a native build runs, 0 to 10 and 18 to 34
+  -- the cases a native build runs, 0 to 10, 18 to 34, 38 and 39
   let shared := 11
-  let ks : List Int := (List.range 12).map Int.ofNat ++ (List.range 17).map (Int.ofNat · + 18)
+  let ks : List Int := (List.range 12).map Int.ofNat ++ (List.range 17).map (Int.ofNat · + 18) ++
+    [38, 39]
   let vals : List Int := [1, 1, 18, 15, 5, 6, 6, 5, 89, 10, 11, 1, 20, 19, 117, 6, 22, 1,
-    0, 0, 0, 1, 1, 2, 3, 3, 3, 33, 131]
+    0, 0, 0, 1, 1, 2, 3, 3, 3, 33, 131, 38, 5]
   let mut lean : List Int := []
   for (k, v) in ks.zip vals do
     match run k false with
@@ -3900,6 +3963,7 @@ private def runHeap : IO Unit := do
     "int main(void) {\n" ++
     s!"    for (int k = 0; k < {shared}; k++) printf(\"%d\\n\", f(k));\n" ++
     "    for (int k = 18; k < 35; k++) printf(\"%d\\n\", f(k));\n" ++
+    "    for (int k = 38; k < 40; k++) printf(\"%d\\n\", f(k));\n" ++
     "    return 0;\n" ++
     "}\n"
   let tmpDir := "/tmp/lean_heap"
@@ -3919,8 +3983,8 @@ private def runHeap : IO Unit := do
       let r ← IO.Process.output { cmd := binFile, args := #[] }
       if r.exitCode != 0 then throw (IO.userError s!"heap: {compilerName} {opt} run failed")
       let cOut := r.stdout.splitOn "\n" |>.filter (!·.isEmpty)
-      if cOut.length != shared + 17 then
-        throw (IO.userError s!"heap: {compilerName} {opt}: got {cOut.length} lines, expected {shared + 17}")
+      if cOut.length != shared + 19 then
+        throw (IO.userError s!"heap: {compilerName} {opt}: got {cOut.length} lines, expected {shared + 19}")
       for (k, (got, lv)) in (ks.take shared ++ ks.drop 12).zip (cOut.zip (lean.take shared ++ lean.drop 12)) do
         let .some nv := parseDecIntLocal got
           | throw (IO.userError s!"heap: {compilerName} {opt}: f({k}): unreadable {got}")
@@ -3957,7 +4021,8 @@ private def runHeap : IO Unit := do
 -- same in detection mode; f, &f and *f elaborate to the one address of the
 -- function's object; a call through a pointer to no function, or to one of
 -- an incompatible type, traps on its line in both modes, as does a store
--- into a function; one through another enum's type does not
+-- into a function; one through another enum's type does not. an indirect
+-- call's order notes name its callee's spelling
 private def runFnPtrs : IO Unit := do
   let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/fnptrs.c"] }
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
@@ -4075,7 +4140,53 @@ private def runFnPtrs : IO Unit := do
   match runProgram vp "f" [.scalar (vi32 7)] 10000 false with
   | .ok (.done (some (.int _ 7))) => pure ()
   | r => throw (IO.userError s!"fnptrs: the indirect call's program: expected 7, got {repr r}")
-  IO.println "function pointers: a designator, &f and *f are one pointer value; tables, members, byte copies, casts and callbacks give the value gcc and clang give in both modes; a call through a pointer no function or another function's type traps"
+  -- the callee and an argument unsequenced (6.5p2, 6.5.2.2p10): a write in
+  -- one and an access in the other trap on the call's line in both modes,
+  -- the call in an expression and as an initializer
+  let gh := "int g(int x) { return x + 1; }\nint h(int x) { return x * 2; }\nint f(int k) {\n"
+  let tI := "    int (*t[2])(int) = {g, h};\n    int i = k;\n"
+  let qI := "    int (*q)(int) = g;\n"
+  for (i, src, line) in [(0, tI ++ "    return t[i++](i);\n", 6),
+      (1, tI ++ "    int r = t[i++](i);\n    return r;\n", 6),
+      (2, qI ++ "    return q((q = h, 5));\n", 5),
+      (3, qI ++ "    int r = q((q = h, 5));\n    return r;\n", 5)] do
+    let path := s!"/tmp/lean_fnptrs_unseq{i}.c"
+    IO.FS.writeFile path (gh ++ src ++ "}\n")
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+    let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+    let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"fnptrs: unseq{i}: {repr e}"))
+    for d in [false, true] do
+      match runProgram vp "f" [.scalar (vi32 1)] 10000 d with
+      | .ok (.trapped .unsequenced (some l)) =>
+        if l.line != line then
+          throw (IO.userError s!"fnptrs: unseq{i} detect={d}: expected line {line}, got {l.line}")
+      | r => throw (IO.userError s!"fnptrs: unseq{i} detect={d}: expected unsequenced, got {repr r}")
+  -- order notes (6.5.2.2p10) for indirect calls: a callee's read of a
+  -- pointer another call sets, and a call writing what the expression
+  -- reads, named by the callee's spelling, global or local, else (*)
+  let use := "int g(int x) { return x + 1; }\nint h(int x) { return x * 2; }\nint (*gp)(int) = g;\n" ++
+    "int use(int k) { return gp(k); }\nint retarget(int k) { gp = h; return k; }\n" ++
+    "int f(int k) {\n    int r = use(k) + retarget(k);\n    return r;\n}\n"
+  let wr := "int x;\nint w(int v) { x = v; return 1; }\nvoid wv(int v) { x = v; }\n" ++
+    "int (*p)(int) = w;\nvoid (*pv)(int) = wv;\nint f(int k) {\n    int (*q)(int) = w;\n" ++
+    "    int a = x + p(k);\n    int b = x + (*p)(k);\n    int c = x + q(k);\n    int d = x + (pv(k), 1);\n" ++
+    "    int e[2] = {0, 0};\n    x = 0;\n    e[x] = p(1);\n    return a + b + c + d + e[0];\n}\n"
+  for (i, src, v, want) in [(0, use, (7 : Int), [(7, ["use", "retarget"])]),
+      (1, wr, 16, [(8, ["p"]), (9, ["(*)"]), (10, ["q"]), (11, ["pv"]), (14, ["p"])])] do
+    let path := s!"/tmp/lean_fnptrs_order{i}.c"
+    IO.FS.writeFile path src
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+    let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+    let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"fnptrs: order{i}: {repr e}"))
+    let c ← ofExcept (initConfig vp "f" [.scalar (vi32 3)] false |>.mapError (fun e => s!"fnptrs: order{i}: {repr e}"))
+    let (_, r, o) := runObs c {} 10000
+    match r with
+    | .done (some (.int _ v')) =>
+      if v' != v then throw (IO.userError s!"fnptrs: order{i}: expected {v}, got {v'}")
+    | r => throw (IO.userError s!"fnptrs: order{i}: expected {v}, got {repr r}")
+    let got := o.notes.map fun (l, cs) => ((l.map (·.line)).getD 0, cs)
+    if got != want then throw (IO.userError s!"fnptrs: order{i}: expected notes {want}, got {got}")
+  IO.println "function pointers: a designator, &f and *f are one pointer value; tables, members, byte copies, casts and callbacks give the value gcc and clang give in both modes; a call through a pointer no function or another function's type traps, as does a callee unsequenced with an argument; an indirect call's order notes name its callee"
 
 -- bit-fields (C11 6.7.2.1p9-p12, ABI 3.1.2): each case of the fixture, a
 -- size, an alignment, an offset or the bytes a list sets read through
@@ -4086,10 +4197,10 @@ private def runFnPtrs : IO Unit := do
 -- their lines in both modes, one field stored twice unordered (case 35,
 -- 6.5p2) too; a pointer's bytes read through a bit-field expose it (cases
 -- 31, 32); ++ past int on a 31-bit field traps in detection mode only
--- (case 36); a struct of bit-fields over an unsigned object is read and
--- stored (41, 42), while one over a long, another struct type, and a
--- wrapper over a member object trap aliasViolation in detection mode only
--- (37 to 40, 43); a store elaborates to a .bitfield target and a
+-- (case 36); a struct of bit-fields over a long, over an unsigned object
+-- or array (a bit-field no member of its unit's type), another struct
+-- type, and a wrapper over a member object trap aliasViolation in
+-- detection mode only (37 to 45); a store elaborates to a .bitfield target and a
 -- cast to the declared type; the elaborated render compiles; a width C
 -- forbids, a struct with no named member, and & or sizeof of a bit-field
 -- are rejected, each for its reason
@@ -4101,8 +4212,8 @@ private def runBitfields : IO Unit := do
   let run (k : Int) (d : Bool) := runProgram vp (fn k) [.scalar (vi32 k)] 100000 d
   let vals : List Int := [404, 804, 822, 433, 24044, 15551, 88, 44007, 2309, 12091009, 44046,
     411, 4815, 13013, 6, 11, 31632, 11717, 10, 93, 10, 43163, 7003100, 742, 2241, 26125, 326,
-    27254, 2828, 52930, 256, 42, 42, 13293, 4697]
-  let ks : List Int := (List.range 33).map Int.ofNat ++ [41, 42]
+    27254, 2828, 52930, 256, 42, 42]
+  let ks : List Int := (List.range vals.length).map Int.ofNat
   for (k, v) in ks.zip vals do
     match run k false with
     | .ok (.done (some (.int _ v'))) =>
@@ -4125,9 +4236,10 @@ private def runBitfields : IO Unit := do
     if l.line != 331 then throw (IO.userError s!"bitfields: f(36): trapped on line {l.line}")
   | r, r' => throw (IO.userError s!"bitfields: f(36): expected signedOverflow and 0, got {repr r}, {repr r'}")
   -- 6.5p7 through a bit-field: the read's and the store's own check (37,
-  -- 38, 43) and the struct the access goes through (39, 40, designOk) trap
-  -- on their lines in detection mode; defined mode gives gcc's -O0 value
-  for (k, v, line) in [(37, 5, 369), (38, 3, 375), (39, 3, 380), (40, 5, 384), (43, 35, 391)] do
+  -- 38, 41 to 45) and the struct the access goes through (39, 40, designOk)
+  -- trap on their lines in detection mode; defined mode gives gcc's -O0 value
+  for (k, v, line) in [(37, 5, 369), (38, 3, 375), (39, 3, 380), (40, 5, 384), (43, 35, 391),
+      (41, 13293, 399), (42, 4697, 404), (44, 294, 412), (45, 4711, 417)] do
     match run k true, run k false with
     | .ok (.trapped .aliasViolation (some l)), .ok (.done (some (.int _ v'))) =>
       if l.line != line || v' != v then
@@ -4193,6 +4305,20 @@ private def runBitfields : IO Unit := do
   match runProgram vp "f" [.scalar (vi32 1)] 10000 false with
   | .ok (.done (some (.int _ 1))) => pure ()
   | r => throw (IO.userError s!"bitfields: the store's program: expected 1, got {repr r}")
+  -- a gap, pinned: a field read of allocated storage over a stored long is
+  -- not checked, so detection mode gives 5 too (gcc -O2 gives 8)
+  let path := s!"{tmpDir}/heap.c"
+  IO.FS.writeFile path ("void *malloc(unsigned long);\nvoid free(void *);\n" ++
+    "struct bf { unsigned lo : 3; unsigned hi : 5; };\n" ++
+    "int f(int k) { long *m = malloc(8); if (!m) return -1; *m = 0x35 + k; " ++
+    "int r = ((struct bf *)m)->lo; free(m); return r; }\n")
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"bitfields: heap: {repr e}"))
+  for d in [false, true] do
+    match runProgram vp "f" [.scalar (vi32 0)] 10000 d with
+    | .ok (.done (some (.int _ 5))) => pure ()
+    | r => throw (IO.userError s!"bitfields: heap detect={d}: expected 5, got {repr r}")
   -- each rejected for its reason: the importer's message, or the type error
   let rejects : List (String × String) := [
     ("struct s { int b : 33; };", "width 33 exceeds its type's 32"),
@@ -4229,7 +4355,8 @@ private def runBitfields : IO Unit := do
 -- by value and bit-fields give what gcc and clang give at -O0 and -O2, the
 -- same in detection mode; a misaligned member's address read through gives
 -- the compilers' value in defined mode and traps misaligned at the & in
--- detection mode; the elaborated render compiles
+-- detection mode, as a packed array member's decay does at a const int *
+-- parameter; the elaborated render compiles
 private def runPacked : IO Unit := do
   let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/packed.c"] }
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
@@ -4287,6 +4414,20 @@ private def runPacked : IO Unit := do
     "-Wno-unused-variable", "-c", "/tmp/lean_packed_render.c", "-o", "/tmp/lean_packed_render.o"] }
   if rc.exitCode != 0 then
     throw (IO.userError s!"packed: rendered program does not compile: {rc.stderr}")
+  -- a packed array member's decay is not checked, but its conversion to
+  -- const int * at a call is a cast: 1 in defined mode, misaligned at the
+  -- call in detection mode, where the sanitizers report nothing
+  let path := s!"{tmpDir}/decay.c"
+  IO.FS.writeFile path ("#pragma pack(push, 1)\nstruct pa { char c; int a[2]; };\n#pragma pack(pop)\n" ++
+    "int first(const int *p) { return p != 0; }\n" ++
+    "int f(int k) {\n    struct pa s = {0, {k, 2}};\n    return first(s.a);\n}\n")
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"packed: decay: {repr e}"))
+  match runProgram vp "f" [.scalar (vi32 1)] 10000 false, runProgram vp "f" [.scalar (vi32 1)] 10000 true with
+  | .ok (.done (some (.int _ 1))), .ok (.trapped .misaligned (some l)) =>
+    if l.line != 7 then throw (IO.userError s!"packed: decay: misaligned on line {l.line}, expected 7")
+  | r, r' => throw (IO.userError s!"packed: decay: expected 1 and misaligned, got {repr r}, {repr r'}")
   IO.println "packed structs: #pragma pack lays out, reads and writes members as gcc and clang do; a misaligned member's address traps in detection mode"
 
 -- tests/locations/flex.c: flexible array members (C11 6.7.2.1p18). each
@@ -5689,6 +5830,11 @@ private def oracleCases : List (Bool × String) := [
   (true,  "int (*g(int (*p)(int)))(int){ return p; } int f(void){ return g(0) == 0; }"),
   (false, "int f(void){ int (*fp)(int) = 0; void *v = fp; return v == 0; }"),
   (false, "int f(void){ void *v = 0; int (*fp)(int) = v; return fp == 0; }"),
+  -- nor compared with one, nor an arm beside one (6.5.9p2, 6.5.15p3)
+  (false, "int f(void){ int (*fp)(int) = 0; void *vp = 0; return fp == vp; }"),
+  (false, "int f(void){ int (*fp)(int) = 0; void *vp = 0; return vp != fp; }"),
+  (false, "int f(int k){ int (*fp)(int) = 0; void *vp = 0; return (k ? fp : vp) == 0; }"),
+  (false, "int f(int k){ int (*fp)(int) = 0; const void *vp = 0; return (k ? vp : fp) == 0; }"),
   (false, "int f(void){ int (*fp)(int) = 0; int (*gp)(int) = fp + 1; return gp == 0; }"),
   (false, "int f(void){ int (*fp)(int) = 0; return fp[0]; }"),
   (false, "int f(void){ int (*p)(int) = 0; int (*q)(int) = 0; return p < q; }"),
@@ -5716,6 +5862,10 @@ private def oracleCases : List (Bool × String) := [
   (false, "int g(int x){ return x; } int f(void){ long (*p)(long) = g; return p == 0; }"),
   (false, "int g(int x){ return x; } int f(void){ long (*p)(int) = g; return p == 0; }"),
   (false, "int g(int x){ return x; } int f(void){ int (*p)(unsigned) = g; return p == 0; }"),
+  -- a call through one: an argument per parameter, each assignable (6.5.2.2p2)
+  (false, "int g(int x){ return x; } int f(void){ int (*p)(int) = g; return p(1, 2); }"),
+  (false, "int g(int x){ return x; } int f(void){ int (*p)(int) = g; return p(); }"),
+  (false, "int g(int *x){ return *x; } int f(void){ long l = 1; int (*p)(int *) = g; return p(&l); }"),
   -- bit-fields of the types 6.7.2.1p5 names, laid out as the ABI (3.1.2)
   -- lays them: adjacent ones share a unit, one never straddles its unit,
   -- int : 0 ends one, an unnamed one pads and does not align the struct

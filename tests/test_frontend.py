@@ -973,6 +973,8 @@ _FN_REJECTS = [
     ),
     # 6.2.5p20: no object has a function type
     ("int f(void){ int (fo)(int); return fo == 0; }", "FuncDecl"),
+    # 6.7.6.3p8 adjusts a function-typed parameter; not supported
+    ("int ap(int fn(int), int x) { return fn(x); }", "FuncDecl"),
     # 6.3.2.3p8 converts to a pointer to a function, never to one
     (
         "int f(void){ int (*p)(int) = 0; return (int (int))p == 0; }",

@@ -806,15 +806,14 @@ def initConfig (vp : ValidatedProgram) (fn : String) (args : List Arg) (detect :
   let (mem0, statics) ← initStatics vp.prog.statics vp.prog.functions
   -- each tag's members and their offsets, for the subobject types an
   -- effective type covers (6.5p6), a bit-field none, since it has no
-  -- address; for the aggregate bullet (6.5p7) a bit-field counts, at the
-  -- unit it lies in; and the union tags, for a read through a member (6.5.2.3p3)
+  -- address, nor a member for the aggregate bullet (6.5p7), so the tags
+  -- with one; and the union tags, for a read through a member (6.5.2.3p3)
   let mem0 := { mem0 with
     layouts := vp.prog.structs.foldl (fun ls d =>
       ls.insert d.name (((layoutOf d).1.zipIdx.filter (fun ((n, _), i) =>
         n != "" && (d.widths.lookup i).isNone)).map (fun ((_, ty, off), _) => (ty, off)))) ∅
-    members := vp.prog.structs.foldl (fun ls d =>
-      ls.insert d.name (((layoutOf d).1.zipIdx.filter (·.1.1 != "")).map fun ((_, ty, off), i) =>
-        (ty, if (d.widths.lookup i).isSome then off / typeSize ty * typeSize ty else off))) ∅
+    bitTags := .ofList ((vp.prog.structs.filter fun d =>
+      d.widths.any fun (i, _) => (d.fields[i]?.map (·.1 != "")).getD false).map (·.name))
     unions := .ofList ((vp.prog.structs.filter (·.isUnion)).map (·.name)) }
   let (scalars, mem) ← (f.params.zip args).foldlM
     (fun (sc, m) (p, arg) =>

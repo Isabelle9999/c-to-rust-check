@@ -165,7 +165,9 @@ read as `(void)` (6.7.6.3p10's prototype), so `int (*fp)() = g;` with `g`
 taking an `int` is `NotAssignable` at the initializer and a call through
 such a pointer with arguments is `ArityMismatch`; a struct or union tag
 first declared in a parameter list, whose scope ends with the list or the
-function (6.2.1p4), which the front end rejects; and a function
+function (6.2.1p4), which the front end rejects; a parameter declared
+with a function type, `int fn(int)`, which 6.7.6.3p8 adjusts to a pointer
+to the function and the front end rejects; and a function
 declaration other than the four allocation functions', a forward
 prototype of a function defined later included, which the front end
 rejected before this change (`declared, not defined`). A rejection, never

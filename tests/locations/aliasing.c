@@ -1,6 +1,6 @@
 /* C11 6.5p6 and p7: an object's effective type, and the lvalue types an
-   access to it may use. Cases 0 to 16, 30, 31, 33 to 35 and 38 to 44 are
-   what p7 allows; 17 to 29, 32, 36, 37 and 45 to 51 are accesses it does not, each cast on an address
+   access to it may use. Cases 0 to 16, 30, 31, 33 to 35, 38 to 44 and 57 are
+   what p7 allows; 17 to 29, 32, 36, 37, 45 to 56, 58 and 59 are accesses it does not, each cast on an address
    aligned for its new pointee so the misaligned check does not fire first.
    Where gcc has warned on a cast dereferenced where it is written, the
    punned pointer goes through a local instead */
@@ -67,6 +67,38 @@ union bits {
 enum col {
     red = 1,
     blue = 2
+};
+
+/* a character array member and a character member, each under two tags */
+struct cb {
+    int x;
+    unsigned char b[4];
+};
+
+struct cb2 {
+    int x;
+    unsigned char b[4];
+};
+
+struct hd {
+    unsigned char len;
+    unsigned char tag;
+};
+
+struct hd2 {
+    unsigned char len;
+    unsigned char tag;
+};
+
+/* a two-dimensional array member, under two tags */
+struct m2 {
+    int x;
+    int a[2][2];
+};
+
+struct m3 {
+    int x;
+    int a[2][2];
 };
 
 int f(int k) {
@@ -188,5 +220,19 @@ int f(int k) {
     if (k == 50) { struct ar a = {1, {2, k}}; struct ar2 *pb = (struct ar2 *)&a; return *(pb->arr + 1); }
     /* refused: the same element through & and * */
     if (k == 51) { struct ar a = {1, {2, k}}; struct ar2 *pb = (struct ar2 *)&a; return *(&pb->arr[1]); }
+    /* refused: a character member through a pointer to another struct or
+       union tag, read, written and through (*p).b, as any member access
+       through the wrong tag: gcc -O2 optimizes on these */
+    if (k == 52) { struct cb s = {1, {2, (unsigned char)k, 4, 5}}; struct cb2 *p = (struct cb2 *)&s; return p->b[1]; }
+    if (k == 53) { struct hd h = {(unsigned char)k, 0}; struct hd2 *ph = (struct hd2 *)&h; return ph->len; }
+    if (k == 54) { struct pt s; s.x = k; s.y = 0; union bits *ub = (union bits *)&s; return ub->b[0]; }
+    if (k == 55) { struct cb s = {1, {2, 3, 4, 5}}; struct cb2 *p = (struct cb2 *)&s; p->b[0] = 9; return s.b[0]; }
+    if (k == 56) { struct cb s = {1, {2, 3, 4, (unsigned char)k}}; struct cb2 *p = (struct cb2 *)&s; return (*p).b[3]; }
+    /* allowed: the same member's bytes through a plain character pointer */
+    if (k == 57) { struct cb s = {1, {2, 3, (unsigned char)k, 5}}; struct cb2 *p = (struct cb2 *)&s; unsigned char *q = p->b; return q[2]; }
+    /* refused: a two-dimensional array member's element through a pointer
+       to another tag, read and written */
+    if (k == 58) { struct m2 s = {1, {{2, 3}, {k, 5}}}; struct m3 *pb = (struct m3 *)&s; return pb->a[1][0]; }
+    if (k == 59) { struct m2 s = {1, {{2, 3}, {4, 5}}}; struct m3 *pb = (struct m3 *)&s; pb->a[1][0] = k; return s.a[1][0]; }
     return 0;
 }

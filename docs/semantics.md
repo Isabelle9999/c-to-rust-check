@@ -425,7 +425,8 @@ are gaps rather than deviations.  Six are on allocated storage: a copy
 into it through a character type leaves the bytes it writes with no
 effective type, whatever they had, where C gives them the source's, so
 detection mode reports nothing about a later access to them; an access
-path through a struct, a bit-field's too, is not checked there; a read
+path through a struct, a bit-field's too, is not checked there, nor are a
+bit-field's own bits; a read
 through a union member is not checked there; nor is a whole-union read,
 a union inside a struct read whole, or a read whose address is
 arithmetic on a union member's (§5.15).  The seventh: a bit-field store
@@ -457,7 +458,7 @@ this semantics does.
 | Store to a `const` object through a pointer that casts `const` away | Undefined behavior | `.trapped .constWrite` |
 | Store to a string literal (6.4.5p7) | Undefined behavior | `.trapped .literalWrite` (§5.10) |
 | Pointer cast to a type its address is not aligned for (6.3.2.3p7), or an integer cast to such a pointer type | Undefined behavior at the cast for a pointer source; for an integer source C leaves it to the access (6.3.2.3p5) | Kept: a load or store through it reads or writes the bytes at that address, as gcc and clang do on x86-64. In detection mode (§5.4), `.trapped .misaligned` at the cast either way, the stricter direction for an integer source (§5.12) |
-| The address of a member of a struct under `#pragma pack`, not aligned for the member's type (`&s.i` for `int i` at offset 1 under `pack(1)`) | Outside C: C has no `#pragma pack` (6.10.6 leaves a pragma to the implementation) | Kept: a load or store through it reads or writes the bytes at that address, as gcc and clang do on x86-64. In detection mode (§5.4), `.trapped .misaligned` at the `&`, as at a pointer cast (§5.17). gcc and clang accept the `&` under `-Werror` and their sanitizers report only an access through it, so an input that takes the address without such an access is DEFINED to the oracle and traps here in detection mode |
+| The address of a member of a struct under `#pragma pack`, not aligned for the member's type (`&s.i` for `int i` at offset 1 under `pack(1)`) | Outside C: C has no `#pragma pack` (6.10.6 leaves a pragma to the implementation) | Kept: a load or store through it reads or writes the bytes at that address, as gcc and clang do on x86-64. In detection mode (§5.4), `.trapped .misaligned` at the `&`, as at a pointer cast (§5.17). gcc and clang accept the `&` under `-Werror` and their sanitizers report only an access through it, so an input that takes the address without such an access is DEFINED to the oracle and traps here in detection mode. A packed array member's decay (`s.a` for `int a[2]` at offset 1) is not checked, nor a load through it, but its conversion to another pointer type, `const int *` at a call too, traps `.misaligned` in detection mode as a cast does, on an input the sanitizers call DEFINED without an access |
 | Pointer cast to an integer type that cannot hold its address (6.3.2.3p6) | Undefined behavior | Truncated by `convert`, as gcc and clang do. In detection mode (§5.4), `.trapped .addrTruncated` at the cast |
 | Access to an object through an lvalue type 6.5p7 does not allow for its effective type (6.5p6) | Undefined behavior | Kept: the load or store reads or writes the bytes, as gcc and clang do at `-O0`. In detection mode (§5.4), `.trapped .aliasViolation` at the access (§5.14) |
 | `free` or `realloc` of a pointer that is not the base of a live block an allocation returned: a declared object's address, a string literal, an interior pointer, one with no provenance | Undefined behavior | `.trapped .invalidFree`, in both modes (§5.15) |
@@ -468,7 +469,7 @@ this semantics does.
 | Call through a null function pointer (6.5.3.2p4) | Undefined behavior | `.trapped .nullDeref`, J.2 43, in both modes (§5.16) |
 | Store through an object pointer at a function's address (one a union or a byte copy rebuilt from a function pointer) | Undefined behavior, with no J.2 entry of its own | `.trapped .constWrite`, J.2 64 as for a `const` object, in both modes, where gcc and clang fault: a function's block is read-only (§5.16) |
 | A value copied into allocated storage as an array of character type | The destination takes the source's effective type (6.5p6) | Each character store leaves the byte it writes with none, the type it had removed, so a later access to those bytes at any type is allowed until a non-character store types them again: a gap in detection mode, which reports no 6.5p7 violation there (§5.15) |
-| A member access on allocated storage through a struct type the bytes were not stored as (`((struct B *)p)->y` over bytes stored as a `struct A`) | Undefined behavior when the struct's type is not one 6.5p7 allows for the object (6.5.2.3p3, 6.5p7) | Only the member's own scalar is checked against the bytes' records; the struct the access goes through is not, since allocated storage has no declared aggregate to check it against: a gap in detection mode (§5.15) |
+| A member access on allocated storage through a struct type the bytes were not stored as (`((struct B *)p)->y` over bytes stored as a `struct A`) | Undefined behavior when the struct's type is not one 6.5p7 allows for the object (6.5.2.3p3, 6.5p7) | Only the member's own scalar is checked against the bytes' records; the struct the access goes through is not, since allocated storage has no declared aggregate to check it against: a gap in detection mode (§5.15). A bit-field's own bits are not checked either: its read passes no load to `effTypeOk`, and `Mem.layouts` holds no bit-field for `heapReadOk` to walk, so `((struct bf *)m)->lo` over a stored `long` reads the bits in detection mode too (§5.17) |
 | A read of allocated storage through a union member (`((union u *)p)->s` over bytes stored as a `struct pt`) | Undefined behavior when the union's type is not one 6.5p7 allows for the object | Not checked in either mode, as every read through a union member of allocated storage is not (6.5.2.3p3 makes one a reinterpretation of the bytes): a gap in detection mode (§5.15) |
 | A whole-union read of allocated storage (`union u t = *(union u *)l` with `union u { int i; short s; }`, over bytes stored as a `long`) | Undefined behavior when no member of the union is a type 6.5p7 allows for the object | Not checked in either mode, since a whole union's active member is not known: a gap in detection mode (§5.15) |
 | A struct read whole from allocated storage over a union member's typed bytes (`struct a c = *(struct a *)q` with `struct a { int x; union u v; }`, over a `_Bool` stored at `v`) | Undefined behavior when no member of the union is a type 6.5p7 allows for the object | The struct's other members are checked, the union's region is not: a gap in detection mode (§5.15) |
@@ -1024,6 +1025,12 @@ reports those, and still gives its result (ADR 0021):
   does: two calls storing the same value are noted too. Reads alone are
   never noted. In the corpus only `stored_values` has notes, three, on
   every input (`runCallOrder`).
+- **A call that frees.** A read the run orders after a call that frees
+  its block traps `deadDeref` even where gcc and clang read first;
+  6.5.2.2p10 allows either order. So `*p + rel(p)`, `rel` freeing `p`,
+  is undefined here, in both modes and with no note (notes are printed
+  for defined runs only), where every native build, the address
+  sanitizer's included, gives `*p` (`runHeapOps`).
 
 ---
 
@@ -1506,13 +1513,14 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
   declared object has one recorded type.
 - **Layout (§5.17).**  A bit-field is no object of 6.5p6, so its store
   records no effective type and `Mem.layouts` leaves it out, as it does
-  an unnamed member.  6.5p7's aggregate bullet counts it all the same:
-  `Mem.members`, which `initConfig` fills beside `Mem.layouts`, holds each
-  named member with a bit-field as its declared type at the offset of the
-  unit it lies in, and `aliasMember` and `overArray` walk it, so a struct
-  of `unsigned` bit-fields reads and stores an `unsigned` object as
-  `struct { unsigned all; }` does, and is refused over a `long` array as
-  that struct is.  Its read and store check the struct its pointer
+  an unnamed member.  Nor is it a member of its unit's type for 6.5p7's
+  aggregate bullet, since 6.7.2.1p10 gives it an integer type of its own
+  width: `aliasMember` walks `Mem.layouts`, and `overArray` keeps a struct
+  with a named bit-field (`Mem.bitTags`, which `initConfig` fills beside
+  `Mem.layouts`) whole, so a struct of `unsigned` bit-fields is refused
+  over an `unsigned` object or array as over a `long` one, though
+  `struct { unsigned all; }` is allowed there.  Its read and store check
+  the struct its pointer
   points to, and each struct that pointer goes through, as `designOk`
   checks a member access (below).  A flexible array member's elements
   are the struct's subobjects past `sizeof` too: `subTypesAt` takes its
@@ -1586,7 +1594,21 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
   member holds, the recorded type or an array's element there, so `w->x`
   through `struct wrap { int x; }` over a `struct pt`'s `x` is refused,
   since `pt`'s member holds that `int`, while over an `int` object or an
-  `int` element it is allowed (the ADR).  Forming a member's
+  `int` element it is allowed (the ADR).  The member's own type does not
+  change this: a character-typed member access through a pointer to
+  another struct or union tag — `p->b[1]`, `p->b[0] = 9` and `(*p).b[3]`
+  over an `unsigned char b[4]` member, `ph->len` over an `unsigned char`
+  member, `ub->b[0]` through a `union bits *` over a `struct pt` — is
+  refused like any member access through the wrong tag, since the access
+  designates a member of an object of the pointer's type and there is
+  none.  gcc 13.3 optimizes on these at `-O2` (write-then-read functions
+  over them give `3 1 1` at `-O2` against `9 2 0` at `-O0`, and
+  `-fno-strict-aliasing` gives the `-O0` values back), so they are not
+  programs in doubt.  Through a plain character pointer the same bytes stay
+  allowed: `unsigned char *q = p->b; q[2]` is a character lvalue no member
+  access designates.  The walk goes through an element of an element too,
+  so `pb->a[1][0]` over a two-dimensional `int a[2][2]` member, read or
+  written, is refused as `pb->arr[1]` is.  Forming a member's
   address (`.field`) accesses nothing, and 6.5p7 governs accesses, so
   `&pb->y` alone is no violation, and an `int` read through the `int *` it
   gives is p7's first bullet.  In defined mode it returns at once, so
@@ -1622,7 +1644,7 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
   deviation table).
 
 Tests: `tests/locations/aliasing.c` (`runAliasing`): one case per access of
-6.5p7, the 29 it allows — the same type, a `const` cast away, the unsigned
+6.5p7, the 30 it allows — the same type, a `const` cast away, the unsigned
 counterpart, each of the three character types, a union read through each
 member and through a pointer into it, a whole-struct copy, a struct lvalue
 over one member's object, a member of a struct inside a struct, an array
@@ -1631,9 +1653,11 @@ leading `int`, a member's address through a pointer to another tag and an
 `int` read through it, a member through `struct wrap` over an `int`
 and over an `int` element, an array member's element over an `int` array
 read, written and read through `+`, and `struct pt` over `int a[2]` read
-by member, assigned, copied, and written by member and whole — each the
+by member, assigned, copied, and written by member and whole, and a
+character array member's byte through an `unsigned char *` taken from a
+pointer to another tag (f(57)) — each the
 value gcc and clang give at `-O0` and `-O2` and the same in both modes,
-then the 23 it refuses, among them an
+then the 30 it refuses, among them an
 indexed store through a cast array pointer that no member access
 designates (f(47), `storeIndex`'s own check), a whole
 struct read and written through another tag and through another layout, a
@@ -1641,7 +1665,11 @@ member read and written through a pointer to another tag, a member of a
 member, an array member's element through a pointer to another tag read,
 written and read through `+` and through `&` and `*` (f(48) to f(51),
 `designOk`'s walk through the decay, the element, `+` and an element's
-address), a member read and written through `struct wrap` over a `struct
+address), character members through a pointer to another struct or union
+tag, read, written and through `(*p).b` (f(52) to f(56)), a
+two-dimensional array member's element through a pointer to another tag,
+read and written (f(58), f(59), the walk's element of an element), a
+member read and written through `struct wrap` over a `struct
 pt`'s `int` (the `designOk` check), a struct with a `short` member over an
 `int` array, a member of a member over an `int` array, an aggregate
 with no member of the object's type, and a `char *` object read through
@@ -1651,7 +1679,9 @@ detection mode while defined mode reads or writes the bytes;
 struct, a struct in a struct, a union, an array, a pointer object, a
 character array and a block with nothing recorded, the per-byte records a
 block with no declared type takes from stores at an offset, the
-pipeline's own read and write of an `int` through `short *`, and a whole
+pipeline's own read and write of an `int` through `short *`, an array
+argument's first `int` read through `short *` (`placeArray`'s record),
+trapping in detection mode, and a whole
 `struct wrap` read and written over a `struct pt`'s `int`, the same in both
 modes (a missed report, the gaps above);
 `trap_classes.c` f(25),
@@ -1695,7 +1725,14 @@ kind of object §5.2's rules reach through a pointer only.
   rejects the call as it rejects any undeclared callee (`UnknownFunction`).
 - **The name is reserved.**  A program that defines one of the four is
   rejected: by the front end, and, for a document that names one anyway, by
-  `validate` with `ReservedFunction` (7.1.3).
+  `validate` with `ReservedFunction` (7.1.3).  So is an object or parameter
+  named after one, by the front end: one with linkage (file scope, or a
+  block-scope `extern`) as a reserved name (7.1.3); one without linkage is
+  rejected where one of the four is declared before it, as hiding the
+  function, since a call in its scope would name the object (6.2.1p4).
+  Before any declaration such a name is not reserved and hides nothing, so
+  it is accepted, and a call in its scope calls the object, which is no
+  pointer to a function (`NotPointer`, 6.5.2.2p1; §5.16).
 - **Typing a call.**  `calleeSig` (`CSemantics/Types.lean`) gives a callee's
   result type and parameters: a function the program defines, else one of
   the four when `TyCtx.libs` holds its name, from `heapSig`.  `typeOf`,
@@ -1828,7 +1865,9 @@ kind of object §5.2's rules reach through a pointer only.
   and both trap in either mode; the address sanitizer reports them as a
   double free and as a free on an address no allocation returned.  A use
   after free and an access past a block's end keep the traps any object
-  has: `deadDeref`, `deadPtrUse`, `oobDeref`, `ptrArithOOB`.
+  has: `deadDeref`, `deadPtrUse`, `oobDeref`, `ptrArithOOB`.  A read the
+  run orders after a call that frees its block traps `deadDeref` even
+  where gcc and clang read first; 6.5.2.2p10 allows either order (§5.7).
 - **Leaks.**  A block still allocated when the run ends is a note, not a
   trap: a leak is not undefined behavior, and the run's outcome and exit
   status are the same either way.  `leaksOf` (`CSemantics/Run.lean`) reads
@@ -1866,7 +1905,9 @@ structs stored member by member and copied, union members read after
 another was stored, untyped bytes beside typed ones, a block reused at
 another struct type, a stored `long` cut by `realloc`, each compared with
 the native builds and the same in both modes, then three reads 6.5p7
-refuses, trapping on their lines, and the elaborated program
+refuses, trapping on their lines, then a union's array member read through
+arithmetic on its elements and through a second subscript, compared with
+the native builds, and the elaborated program
 compiled by gcc; the one case that keeps its block, its leak reported with
 the location of its `malloc` and its size in detection mode and not without
 it, and a case that frees what it allocated leaving none.  `runHeapOps`,
@@ -1874,7 +1915,8 @@ what each call gives and every trap of allocated storage in both modes, the
 null over the object limit, the null a second live request over it gives
 with the third fitting again once the first is freed, a `realloc` that
 grows a block though the old and new together are over the limit, a second
-free through an address rebuilt from an integer, the 16-aligned
+free through an address rebuilt from an integer and one after
+`realloc(p, 0)` freed the block, the 16-aligned
 address, a `calloc`'d block read at the elements no store has typed, the
 bytes a later store types back read at the type they had again, and the
 five punned reads — through `*p`, through `p[i]`, after a second store
@@ -1886,7 +1928,9 @@ second `realloc` (`reallocIndet`), and a local's beside a block
 (`indetUse`); `runEffTypes`, the per-byte records a store leaves and
 the reads `heapReadOk` allows over them;
 `runHeapDecls`, the four declared and each call shape elaborated and
-rendered, then the programs C or 7.1.3 rejects; `oracleCases`, the accepted
+rendered, then the programs C or 7.1.3 rejects, objects and parameters
+named after the four among them, and those named so before any
+declaration, run to their values; `oracleCases`, the accepted
 and rejected declarations against gcc and clang;
 `tests/test_frontend.py::test_heap_decls`, `::test_heap_decl_qualified_params`,
 `::test_heap_call_before_decl` and `::test_heap_decl_rejects`;
@@ -2121,16 +2165,24 @@ of the function's arity with another parameter type, result type or both
 another enum's function type, which C leaves undefined and this
 semantics runs, giving 1 in both modes (a deviation row); the native build turning off only
 `-Wcast-function-type` (gcc) and `-Wcast-function-type-mismatch` (clang)
-for f(22)'s cast; and the elaborated shape of the designators and of one
-indirect call, its argument cast and its result through a temporary.
+for f(22)'s cast; the elaborated shape of the designators and of one
+indirect call, its argument cast and its result through a temporary; and
+`t[i++](i)` and `q((q = h, 5))`, a callee and an argument unsequenced
+(6.5p2), each returned and as an initializer, trapping `unsequenced` on
+the call's line in both modes.
 `runFnTypes`, a null function pointer declared, cast, compared and run,
 its elaborated render compiled, the two conversions 6.3.2.3p8 gives, the
-ones C or this semantics refuses each for its reason, and a document whose
-function type is `const`; `oracleCases`, 35 programs against gcc and
-clang, 19 accepted and 16 rejected — the types, the designators, the
-conversions to and from `void *` both compilers refuse, and a designator
+ones C or this semantics refuses each for its reason (a function pointer
+and a `void *` compared or as `?:` arms are the type checker's
+`BadOperands`), and a document whose
+function type is `const`; `oracleCases`, 42 programs against gcc and
+clang, 19 accepted and 23 rejected — the types, the designators, the
+conversions to and from `void *` both compilers refuse, a function pointer
+and a `void *` compared by `==` or `!=` or as the arms of a `?:`
+(`voidMix`), and a designator
 assigned to a pointer whose type differs from the function's only in a
-result or a parameter type;
+result or a parameter type, and a call through one with an argument too
+many, too few or not assignable to its parameter (6.5.2.2p2);
 `tests/test_frontend.py::test_fn_pointer_types`,
 `::test_fn_pointer_rejects` (a tag first declared in a parameter list
 among them), `::test_fn_tag_declared_first` and `::test_fn_calls`; the type fixture
@@ -2159,7 +2211,11 @@ initializer, and a call through such a pointer with arguments is
 `ArityMismatch`; a struct or union tag first declared in a parameter list,
 whose scope ends with the list or the function (6.2.1p4), so no type
 outside is compatible with it, which the front end rejects (`first
-declared in a parameter list`); and a function declaration other than
+declared in a parameter list`); a parameter declared with a function
+type, `int apply(int fn(int), int x)`, which C adjusts to a pointer to
+the function (6.7.6.3p8) and the front end rejects
+(`RejectUnsupported(FuncDecl)`), so such a parameter is written
+`int (*fn)(int)`; and a function declaration other than
 the four allocation functions' (§5.15), which the front end rejects
 (`declared, not defined`) as it did before function pointers, a forward
 prototype of a function defined later included, so a pointer to a
@@ -2212,8 +2268,8 @@ gcc and clang follow.  A definition may be packed by `#pragma pack` (below).
   asks which items overlap.  The bits no member holds are 0, which a
   static object needs (6.7.9p10) and an automatic one allows (6.2.6.1p6).
 - **Effective types.**  A bit-field is no object (6.5p6), so `Mem.layouts`
-  leaves bit-fields and unnamed members out; `Mem.members` keeps each
-  named bit-field at its unit for 6.5p7's aggregate bullet (§5.15).
+  leaves bit-fields and unnamed members out, and a bit-field is no member
+  of its unit's type for 6.5p7's aggregate bullet (§5.15).
 - **Results.**  `crun` prints a bit-field member's value from its bits,
   sign-extended for a signed declared type (a plain `int` or `char` field
   is signed, as gcc and clang give on x86-64), and leaves out an unnamed
@@ -2475,7 +2531,12 @@ which the parser does not read (`RejectUnsupported(ParseError)`).  A
 `#pragma pack` in a function or a member list
 (`RejectUnsupported(pragma here)`).  A
 packed array member's decay is not checked: `s.a` for `int a[2]` at a
-misaligned offset gives an `int *` that traps nowhere in detection mode.
+misaligned offset gives an `int *` unchecked, and a load through it is not
+checked either, which the undefined behavior sanitizer reports.  A
+later conversion of it to another pointer type, a `const`-adding one at a
+call, an assignment or a return too (`first(s.a)` for a `const int *`
+parameter), is a cast and traps `.misaligned` in detection mode, as any
+cast does, where the sanitizers report nothing without an access.
 `&p->a` for a flexible array member, which C allows, since no `CType` is
 a pointer to an array of unknown length.  A bit-field of a declared type
 other than `_Bool`, `int`, `signed int` and `unsigned int` is laid out,
