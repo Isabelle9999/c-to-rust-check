@@ -3609,6 +3609,11 @@ private def runHeapOps : IO Unit := do
   for (name, src, t) in [
       ("a read after free",
         "int f(int k) { int *p = malloc(sizeof(int)); *p = k; free(p); return *p; }", Trap.deadDeref),
+      -- calls first (6.5.2.2p10 allows either order), so the read follows
+      -- the free; gcc and clang read first and give k
+      ("a read the run orders after a call that frees its block",
+        "int rel(int *p) { free(p); return 0; } int f(int k) { int *p = malloc(4); *p = k;" ++
+        " return *p + rel(p); }", .deadDeref),
       ("arithmetic on a pointer into a freed block",
         "int f(int k) { int *p = malloc(2 * sizeof(int)); free(p); int *q = p + 1; return *q + k; }",
         .deadPtrUse),

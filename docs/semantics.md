@@ -970,6 +970,12 @@ reports those, and still gives its result (ADR 0021):
   does: two calls storing the same value are noted too. Reads alone are
   never noted. In the corpus only `stored_values` has notes, three, on
   every input (`runCallOrder`).
+- **A call that frees.** A read the run orders after a call that frees
+  its block traps `deadDeref` even where gcc and clang read first;
+  6.5.2.2p10 allows either order. So `*p + rel(p)`, `rel` freeing `p`,
+  is undefined here, in both modes and with no note (notes are printed
+  for defined runs only), where every native build, the address
+  sanitizer's included, gives `*p` (`runHeapOps`).
 
 ---
 
@@ -1783,7 +1789,9 @@ kind of object §5.2's rules reach through a pointer only.
   and both trap in either mode; the address sanitizer reports them as a
   double free and as a free on an address no allocation returned.  A use
   after free and an access past a block's end keep the traps any object
-  has: `deadDeref`, `deadPtrUse`, `oobDeref`, `ptrArithOOB`.
+  has: `deadDeref`, `deadPtrUse`, `oobDeref`, `ptrArithOOB`.  A read the
+  run orders after a call that frees its block traps `deadDeref` even
+  where gcc and clang read first; 6.5.2.2p10 allows either order (§5.7).
 - **Leaks.**  A block still allocated when the run ends is a note, not a
   trap: a leak is not undefined behavior, and the run's outcome and exit
   status are the same either way.  `leaksOf` (`CSemantics/Run.lean`) reads
