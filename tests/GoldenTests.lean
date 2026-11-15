@@ -5485,7 +5485,11 @@ private def oracleCases : List (Bool × String) := [
   (false, "int g(int x){ return x; } int f(void){ int n = g; return n; }"),
   (false, "int g(int x){ return x; } int f(void){ long (*p)(long) = g; return p == 0; }"),
   (false, "int g(int x){ return x; } int f(void){ long (*p)(int) = g; return p == 0; }"),
-  (false, "int g(int x){ return x; } int f(void){ int (*p)(unsigned) = g; return p == 0; }")]
+  (false, "int g(int x){ return x; } int f(void){ int (*p)(unsigned) = g; return p == 0; }"),
+  -- a call through one: an argument per parameter, each assignable (6.5.2.2p2)
+  (false, "int g(int x){ return x; } int f(void){ int (*p)(int) = g; return p(1, 2); }"),
+  (false, "int g(int x){ return x; } int f(void){ int (*p)(int) = g; return p(); }"),
+  (false, "int g(int *x){ return *x; } int f(void){ long l = 1; int (*p)(int *) = g; return p(&l); }")]
 
 -- our own verdict: frontend-reject or any pipeline error means reject
 private def pipelineAccepts (src : String) (path : String) : IO Bool := do

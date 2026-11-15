@@ -2125,13 +2125,14 @@ its elaborated render compiled, the two conversions 6.3.2.3p8 gives, the
 ones C or this semantics refuses each for its reason (a function pointer
 and a `void *` compared or as `?:` arms are the type checker's
 `BadOperands`), and a document whose
-function type is `const`; `oracleCases`, 39 programs against gcc and
-clang, 19 accepted and 20 rejected — the types, the designators, the
+function type is `const`; `oracleCases`, 42 programs against gcc and
+clang, 19 accepted and 23 rejected — the types, the designators, the
 conversions to and from `void *` both compilers refuse, a function pointer
 and a `void *` compared by `==` or `!=` or as the arms of a `?:`
 (`voidMix`), and a designator
 assigned to a pointer whose type differs from the function's only in a
-result or a parameter type;
+result or a parameter type, and a call through one with an argument too
+many, too few or not assignable to its parameter (6.5.2.2p2);
 `tests/test_frontend.py::test_fn_pointer_types`,
 `::test_fn_pointer_rejects` (a tag first declared in a parameter list
 among them), `::test_fn_tag_declared_first` and `::test_fn_calls`; the type fixture
