@@ -3463,9 +3463,10 @@ private def runHeapDecls : IO Unit := do
       ("int g(void){ int free = 8; return free; } void *malloc(unsigned long);" ++
         " void free(void *); int f(void){ void *p = malloc(4); free(p); return g(); }",
         "accepted 8"),
-      -- a call in such an object's scope is to an undeclared function
+      -- a call in such an object's scope calls the object, no function
+      -- pointer (6.5.2.2p1)
       ("int f(void){ int malloc = 2; void *p = malloc(4); return p != 0; }",
-        "UnknownFunction \"malloc\""),
+        "TypeError.NotPointer (CType.scalar { signed := true, rank := Rank.int_ } false)"),
       ("void *malloc(unsigned long); int f(void){ static int malloc = 4; return malloc; }",
         "malloc hides the library function"),
       ("void *realloc(void *, unsigned long); int f(void){" ++
@@ -3571,6 +3572,13 @@ private def runFnTypes : IO Unit := do
       ("int f(void){ int (*p)(int) = 0; int (*q)(int) = 0; return p < q; }", inc),
       ("int f(void){ int (*fp)(int) = 0; return (int)sizeof *fp; }", inc),
       ("int f(void){ int (*fp)(int) = 0; int g = fp; return g; }", "NotAssignable"),
+      -- a void * beside one, compared or as the other arm (voidMix)
+      ("int f(void){ int (*fp)(int) = 0; void *vp = 0; return fp == vp; }", "BadOperands"),
+      ("int f(void){ int (*fp)(int) = 0; void *vp = 0; return vp != fp; }", "BadOperands"),
+      ("int f(int k){ int (*fp)(int) = 0; void *vp = 0; return (k ? fp : vp) == 0; }",
+        "BadOperands"),
+      ("int f(int k){ int (*fp)(int) = 0; const void *vp = 0; return (k ? vp : fp) == 0; }",
+        "BadOperands"),
       -- an object of function type, and a cast to one: the front end's reason
       ("int f(void){ int (fo)(int); return fo == 0; }", "FuncDecl"),
       ("int f(void){ int (*fp)(int) = 0; return (int (int))fp == 0; }", "Cast to non-scalar")] do
@@ -4116,7 +4124,28 @@ private def runFnPtrs : IO Unit := do
   match runProgram vp "f" [.scalar (vi32 7)] 10000 false with
   | .ok (.done (some (.int _ 7))) => pure ()
   | r => throw (IO.userError s!"fnptrs: the indirect call's program: expected 7, got {repr r}")
-  IO.println "function pointers: a designator, &f and *f are one pointer value; tables, members, byte copies, casts and callbacks give the value gcc and clang give in both modes; a call through a pointer no function or another function's type traps"
+  -- the callee and an argument unsequenced (6.5p2, 6.5.2.2p10): a write in
+  -- one and an access in the other trap on the call's line in both modes,
+  -- the call in an expression and as an initializer
+  let gh := "int g(int x) { return x + 1; }\nint h(int x) { return x * 2; }\nint f(int k) {\n"
+  let tI := "    int (*t[2])(int) = {g, h};\n    int i = k;\n"
+  let qI := "    int (*q)(int) = g;\n"
+  for (i, src, line) in [(0, tI ++ "    return t[i++](i);\n", 6),
+      (1, tI ++ "    int r = t[i++](i);\n    return r;\n", 6),
+      (2, qI ++ "    return q((q = h, 5));\n", 5),
+      (3, qI ++ "    int r = q((q = h, 5));\n    return r;\n", 5)] do
+    let path := s!"/tmp/lean_fnptrs_unseq{i}.c"
+    IO.FS.writeFile path (gh ++ src ++ "}\n")
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+    let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+    let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"fnptrs: unseq{i}: {repr e}"))
+    for d in [false, true] do
+      match runProgram vp "f" [.scalar (vi32 1)] 10000 d with
+      | .ok (.trapped .unsequenced (some l)) =>
+        if l.line != line then
+          throw (IO.userError s!"fnptrs: unseq{i} detect={d}: expected line {line}, got {l.line}")
+      | r => throw (IO.userError s!"fnptrs: unseq{i} detect={d}: expected unsequenced, got {repr r}")
+  IO.println "function pointers: a designator, &f and *f are one pointer value; tables, members, byte copies, casts and callbacks give the value gcc and clang give in both modes; a call through a pointer no function or another function's type traps, as does a callee unsequenced with an argument"
 
 -- the refinement proof runs CPrograms.PairOrder: it must be the pipeline's
 -- own output for the corpus program, and start what initConfig starts
@@ -5425,6 +5454,11 @@ private def oracleCases : List (Bool × String) := [
   (true,  "int (*g(int (*p)(int)))(int){ return p; } int f(void){ return g(0) == 0; }"),
   (false, "int f(void){ int (*fp)(int) = 0; void *v = fp; return v == 0; }"),
   (false, "int f(void){ void *v = 0; int (*fp)(int) = v; return fp == 0; }"),
+  -- nor compared with one, nor an arm beside one (6.5.9p2, 6.5.15p3)
+  (false, "int f(void){ int (*fp)(int) = 0; void *vp = 0; return fp == vp; }"),
+  (false, "int f(void){ int (*fp)(int) = 0; void *vp = 0; return vp != fp; }"),
+  (false, "int f(int k){ int (*fp)(int) = 0; void *vp = 0; return (k ? fp : vp) == 0; }"),
+  (false, "int f(int k){ int (*fp)(int) = 0; const void *vp = 0; return (k ? vp : fp) == 0; }"),
   (false, "int f(void){ int (*fp)(int) = 0; int (*gp)(int) = fp + 1; return gp == 0; }"),
   (false, "int f(void){ int (*fp)(int) = 0; return fp[0]; }"),
   (false, "int f(void){ int (*p)(int) = 0; int (*q)(int) = 0; return p < q; }"),

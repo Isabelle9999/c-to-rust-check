@@ -505,7 +505,7 @@ structure Config where
   funcs   : Std.HashMap String CFunc := ∅
   -- the function each function's block holds (a function's address)
   fns     : Std.HashMap BlockId String := ∅
-  curLoc : Option Loc := none        -- location of the most recent codeLoc step
+  curLoc  : Option Loc := none        -- location of the most recent codeLoc step
   mem     : Mem := Mem.empty
   -- objects with static storage, every function's from its call
   statics : Std.HashMap String (CType × BlockId) := ∅

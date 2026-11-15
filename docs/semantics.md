@@ -1681,8 +1681,8 @@ kind of object §5.2's rules reach through a pointer only.
   rejected where one of the four is declared before it, as hiding the
   function, since a call in its scope would name the object (6.2.1p4).
   Before any declaration such a name is not reserved and hides nothing, so
-  it is accepted, and a call in its scope is to an undeclared function
-  (`UnknownFunction`).
+  it is accepted, and a call in its scope calls the object, which is no
+  pointer to a function (`NotPointer`, 6.5.2.2p1; §5.16).
 - **Typing a call.**  `calleeSig` (`CSemantics/Types.lean`) gives a callee's
   result type and parameters: a function the program defines, else one of
   the four when `TyCtx.libs` holds its name, from `heapSig`.  `typeOf`,
@@ -2115,14 +2115,21 @@ of the function's arity with another parameter type, result type or both
 another enum's function type, which C leaves undefined and this
 semantics runs, giving 1 in both modes (a deviation row); the native build turning off only
 `-Wcast-function-type` (gcc) and `-Wcast-function-type-mismatch` (clang)
-for f(22)'s cast; and the elaborated shape of the designators and of one
-indirect call, its argument cast and its result through a temporary.
+for f(22)'s cast; the elaborated shape of the designators and of one
+indirect call, its argument cast and its result through a temporary; and
+`t[i++](i)` and `q((q = h, 5))`, a callee and an argument unsequenced
+(6.5p2), each returned and as an initializer, trapping `unsequenced` on
+the call's line in both modes.
 `runFnTypes`, a null function pointer declared, cast, compared and run,
 its elaborated render compiled, the two conversions 6.3.2.3p8 gives, the
-ones C or this semantics refuses each for its reason, and a document whose
-function type is `const`; `oracleCases`, 35 programs against gcc and
-clang, 19 accepted and 16 rejected — the types, the designators, the
-conversions to and from `void *` both compilers refuse, and a designator
+ones C or this semantics refuses each for its reason (a function pointer
+and a `void *` compared or as `?:` arms are the type checker's
+`BadOperands`), and a document whose
+function type is `const`; `oracleCases`, 39 programs against gcc and
+clang, 19 accepted and 20 rejected — the types, the designators, the
+conversions to and from `void *` both compilers refuse, a function pointer
+and a `void *` compared by `==` or `!=` or as the arms of a `?:`
+(`voidMix`), and a designator
 assigned to a pointer whose type differs from the function's only in a
 result or a parameter type;
 `tests/test_frontend.py::test_fn_pointer_types`,
@@ -2153,7 +2160,11 @@ initializer, and a call through such a pointer with arguments is
 `ArityMismatch`; a struct or union tag first declared in a parameter list,
 whose scope ends with the list or the function (6.2.1p4), so no type
 outside is compatible with it, which the front end rejects (`first
-declared in a parameter list`); and a function declaration other than
+declared in a parameter list`); a parameter declared with a function
+type, `int apply(int fn(int), int x)`, which C adjusts to a pointer to
+the function (6.7.6.3p8) and the front end rejects
+(`RejectUnsupported(FuncDecl)`), so such a parameter is written
+`int (*fn)(int)`; and a function declaration other than
 the four allocation functions' (§5.15), which the front end rejects
 (`declared, not defined`) as it did before function pointers, a forward
 prototype of a function defined later included, so a pointer to a
