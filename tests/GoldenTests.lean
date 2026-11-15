@@ -4297,6 +4297,20 @@ private def runBitfields : IO Unit := do
   match runProgram vp "f" [.scalar (vi32 1)] 10000 false with
   | .ok (.done (some (.int _ 1))) => pure ()
   | r => throw (IO.userError s!"bitfields: the store's program: expected 1, got {repr r}")
+  -- a gap, pinned: a field read of allocated storage over a stored long is
+  -- not checked, so detection mode gives 5 too (gcc -O2 gives 8)
+  let path := s!"{tmpDir}/heap.c"
+  IO.FS.writeFile path ("void *malloc(unsigned long);\nvoid free(void *);\n" ++
+    "struct bf { unsigned lo : 3; unsigned hi : 5; };\n" ++
+    "int f(int k) { long *m = malloc(8); if (!m) return -1; *m = 0x35 + k; " ++
+    "int r = ((struct bf *)m)->lo; free(m); return r; }\n")
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"bitfields: heap: {repr e}"))
+  for d in [false, true] do
+    match runProgram vp "f" [.scalar (vi32 0)] 10000 d with
+    | .ok (.done (some (.int _ 5))) => pure ()
+    | r => throw (IO.userError s!"bitfields: heap detect={d}: expected 5, got {repr r}")
   -- each rejected for its reason: the importer's message, or the type error
   let rejects : List (String × String) := [
     ("struct s { int b : 33; };", "width 33 exceeds its type's 32"),
@@ -4333,7 +4347,8 @@ private def runBitfields : IO Unit := do
 -- by value and bit-fields give what gcc and clang give at -O0 and -O2, the
 -- same in detection mode; a misaligned member's address read through gives
 -- the compilers' value in defined mode and traps misaligned at the & in
--- detection mode; the elaborated render compiles
+-- detection mode, as a packed array member's decay does at a const int *
+-- parameter; the elaborated render compiles
 private def runPacked : IO Unit := do
   let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/packed.c"] }
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
@@ -4391,6 +4406,20 @@ private def runPacked : IO Unit := do
     "-Wno-unused-variable", "-c", "/tmp/lean_packed_render.c", "-o", "/tmp/lean_packed_render.o"] }
   if rc.exitCode != 0 then
     throw (IO.userError s!"packed: rendered program does not compile: {rc.stderr}")
+  -- a packed array member's decay is not checked, but its conversion to
+  -- const int * at a call is a cast: 1 in defined mode, misaligned at the
+  -- call in detection mode, where the sanitizers report nothing
+  let path := s!"{tmpDir}/decay.c"
+  IO.FS.writeFile path ("#pragma pack(push, 1)\nstruct pa { char c; int a[2]; };\n#pragma pack(pop)\n" ++
+    "int first(const int *p) { return p != 0; }\n" ++
+    "int f(int k) {\n    struct pa s = {0, {k, 2}};\n    return first(s.a);\n}\n")
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"packed: decay: {repr e}"))
+  match runProgram vp "f" [.scalar (vi32 1)] 10000 false, runProgram vp "f" [.scalar (vi32 1)] 10000 true with
+  | .ok (.done (some (.int _ 1))), .ok (.trapped .misaligned (some l)) =>
+    if l.line != 7 then throw (IO.userError s!"packed: decay: misaligned on line {l.line}, expected 7")
+  | r, r' => throw (IO.userError s!"packed: decay: expected 1 and misaligned, got {repr r}, {repr r'}")
   IO.println "packed structs: #pragma pack lays out, reads and writes members as gcc and clang do; a misaligned member's address traps in detection mode"
 
 -- tests/locations/flex.c: flexible array members (C11 6.7.2.1p18). each

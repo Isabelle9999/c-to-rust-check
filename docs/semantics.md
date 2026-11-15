@@ -425,7 +425,8 @@ are gaps rather than deviations.  Six are on allocated storage: a copy
 into it through a character type leaves the bytes it writes with no
 effective type, whatever they had, where C gives them the source's, so
 detection mode reports nothing about a later access to them; an access
-path through a struct, a bit-field's too, is not checked there; a read
+path through a struct, a bit-field's too, is not checked there, nor are a
+bit-field's own bits; a read
 through a union member is not checked there; nor is a whole-union read,
 a union inside a struct read whole, or a read whose address is
 arithmetic on a union member's (§5.15).  The seventh: a bit-field store
@@ -457,7 +458,7 @@ this semantics does.
 | Store to a `const` object through a pointer that casts `const` away | Undefined behavior | `.trapped .constWrite` |
 | Store to a string literal (6.4.5p7) | Undefined behavior | `.trapped .literalWrite` (§5.10) |
 | Pointer cast to a type its address is not aligned for (6.3.2.3p7), or an integer cast to such a pointer type | Undefined behavior at the cast for a pointer source; for an integer source C leaves it to the access (6.3.2.3p5) | Kept: a load or store through it reads or writes the bytes at that address, as gcc and clang do on x86-64. In detection mode (§5.4), `.trapped .misaligned` at the cast either way, the stricter direction for an integer source (§5.12) |
-| The address of a member of a struct under `#pragma pack`, not aligned for the member's type (`&s.i` for `int i` at offset 1 under `pack(1)`) | Outside C: C has no `#pragma pack` (6.10.6 leaves a pragma to the implementation) | Kept: a load or store through it reads or writes the bytes at that address, as gcc and clang do on x86-64. In detection mode (§5.4), `.trapped .misaligned` at the `&`, as at a pointer cast (§5.17). gcc and clang accept the `&` under `-Werror` and their sanitizers report only an access through it, so an input that takes the address without such an access is DEFINED to the oracle and traps here in detection mode |
+| The address of a member of a struct under `#pragma pack`, not aligned for the member's type (`&s.i` for `int i` at offset 1 under `pack(1)`) | Outside C: C has no `#pragma pack` (6.10.6 leaves a pragma to the implementation) | Kept: a load or store through it reads or writes the bytes at that address, as gcc and clang do on x86-64. In detection mode (§5.4), `.trapped .misaligned` at the `&`, as at a pointer cast (§5.17). gcc and clang accept the `&` under `-Werror` and their sanitizers report only an access through it, so an input that takes the address without such an access is DEFINED to the oracle and traps here in detection mode. A packed array member's decay (`s.a` for `int a[2]` at offset 1) is not checked, nor a load through it, but its conversion to another pointer type, `const int *` at a call too, traps `.misaligned` in detection mode as a cast does, on an input the sanitizers call DEFINED without an access |
 | Pointer cast to an integer type that cannot hold its address (6.3.2.3p6) | Undefined behavior | Truncated by `convert`, as gcc and clang do. In detection mode (§5.4), `.trapped .addrTruncated` at the cast |
 | Access to an object through an lvalue type 6.5p7 does not allow for its effective type (6.5p6) | Undefined behavior | Kept: the load or store reads or writes the bytes, as gcc and clang do at `-O0`. In detection mode (§5.4), `.trapped .aliasViolation` at the access (§5.14) |
 | `free` or `realloc` of a pointer that is not the base of a live block an allocation returned: a declared object's address, a string literal, an interior pointer, one with no provenance | Undefined behavior | `.trapped .invalidFree`, in both modes (§5.15) |
@@ -468,7 +469,7 @@ this semantics does.
 | Call through a null function pointer (6.5.3.2p4) | Undefined behavior | `.trapped .nullDeref`, J.2 43, in both modes (§5.16) |
 | Store through an object pointer at a function's address (one a union or a byte copy rebuilt from a function pointer) | Undefined behavior, with no J.2 entry of its own | `.trapped .constWrite`, J.2 64 as for a `const` object, in both modes, where gcc and clang fault: a function's block is read-only (§5.16) |
 | A value copied into allocated storage as an array of character type | The destination takes the source's effective type (6.5p6) | Each character store leaves the byte it writes with none, the type it had removed, so a later access to those bytes at any type is allowed until a non-character store types them again: a gap in detection mode, which reports no 6.5p7 violation there (§5.15) |
-| A member access on allocated storage through a struct type the bytes were not stored as (`((struct B *)p)->y` over bytes stored as a `struct A`) | Undefined behavior when the struct's type is not one 6.5p7 allows for the object (6.5.2.3p3, 6.5p7) | Only the member's own scalar is checked against the bytes' records; the struct the access goes through is not, since allocated storage has no declared aggregate to check it against: a gap in detection mode (§5.15) |
+| A member access on allocated storage through a struct type the bytes were not stored as (`((struct B *)p)->y` over bytes stored as a `struct A`) | Undefined behavior when the struct's type is not one 6.5p7 allows for the object (6.5.2.3p3, 6.5p7) | Only the member's own scalar is checked against the bytes' records; the struct the access goes through is not, since allocated storage has no declared aggregate to check it against: a gap in detection mode (§5.15). A bit-field's own bits are not checked either: its read passes no load to `effTypeOk`, and `Mem.layouts` holds no bit-field for `heapReadOk` to walk, so `((struct bf *)m)->lo` over a stored `long` reads the bits in detection mode too (§5.17) |
 | A read of allocated storage through a union member (`((union u *)p)->s` over bytes stored as a `struct pt`) | Undefined behavior when the union's type is not one 6.5p7 allows for the object | Not checked in either mode, as every read through a union member of allocated storage is not (6.5.2.3p3 makes one a reinterpretation of the bytes): a gap in detection mode (§5.15) |
 | A whole-union read of allocated storage (`union u t = *(union u *)l` with `union u { int i; short s; }`, over bytes stored as a `long`) | Undefined behavior when no member of the union is a type 6.5p7 allows for the object | Not checked in either mode, since a whole union's active member is not known: a gap in detection mode (§5.15) |
 | A struct read whole from allocated storage over a union member's typed bytes (`struct a c = *(struct a *)q` with `struct a { int x; union u v; }`, over a `_Bool` stored at `v`) | Undefined behavior when no member of the union is a type 6.5p7 allows for the object | The struct's other members are checked, the union's region is not: a gap in detection mode (§5.15) |
@@ -2525,7 +2526,12 @@ which the parser does not read (`RejectUnsupported(ParseError)`).  A
 `#pragma pack` in a function or a member list
 (`RejectUnsupported(pragma here)`).  A
 packed array member's decay is not checked: `s.a` for `int a[2]` at a
-misaligned offset gives an `int *` that traps nowhere in detection mode.
+misaligned offset gives an `int *` unchecked, and a load through it is not
+checked either, which the undefined behavior sanitizer reports.  A
+later conversion of it to another pointer type, a `const`-adding one at a
+call, an assignment or a return too (`first(s.a)` for a `const int *`
+parameter), is a cast and traps `.misaligned` in detection mode, as any
+cast does, where the sanitizers report nothing without an access.
 `&p->a` for a flexible array member, which C allows, since no `CType` is
 a pointer to an array of unknown length.  A bit-field of a declared type
 other than `_Bool`, `int`, `signed int` and `unsigned int` is laid out,

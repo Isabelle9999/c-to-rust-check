@@ -168,7 +168,10 @@ flexible member.
 
 Not supported: `__attribute__((packed))`, which pycparser does not parse;
 a `#pragma pack` in a function or a member list; a packed array member's
-decay, which gives an `int *` that detection mode does not check; `&p->a`
+decay, which gives an `int *` whose decay and loads detection mode does
+not check, though its conversion to another pointer type, `const int *`
+at a call too, traps `misaligned` there as any cast does, where the
+sanitizers report nothing without an access; `&p->a`
 for a flexible member, since no `CType` is a pointer to an array of
 unknown length; and assigning a pointer to a `_Bool` field. A bit-field of
 a declared type other than the four of p5 is checked by the fixtures
