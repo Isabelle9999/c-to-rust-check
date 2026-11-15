@@ -1647,7 +1647,10 @@ kind of object §5.2's rules reach through a pointer only.
   rejects the call as it rejects any undeclared callee (`UnknownFunction`).
 - **The name is reserved.**  A program that defines one of the four is
   rejected: by the front end, and, for a document that names one anyway, by
-  `validate` with `ReservedFunction` (7.1.3).
+  `validate` with `ReservedFunction` (7.1.3).  So is an object or parameter
+  named after one, by the front end: one with linkage (file scope, or a
+  block-scope `extern`) as a reserved name (7.1.3), one without as hiding
+  the function, since a call in its scope would name the object (6.2.1p4).
 - **Typing a call.**  `calleeSig` (`CSemantics/Types.lean`) gives a callee's
   result type and parameters: a function the program defines, else one of
   the four when `TyCtx.libs` holds its name, from `heapSig`.  `typeOf`,
@@ -1818,7 +1821,9 @@ structs stored member by member and copied, union members read after
 another was stored, untyped bytes beside typed ones, a block reused at
 another struct type, a stored `long` cut by `realloc`, each compared with
 the native builds and the same in both modes, then three reads 6.5p7
-refuses, trapping on their lines, and the elaborated program
+refuses, trapping on their lines, then a union's array member read through
+arithmetic on its elements and through a second subscript, compared with
+the native builds, and the elaborated program
 compiled by gcc; the one case that keeps its block, its leak reported with
 the location of its `malloc` and its size in detection mode and not without
 it, and a case that frees what it allocated leaving none.  `runHeapOps`,
@@ -1826,7 +1831,8 @@ what each call gives and every trap of allocated storage in both modes, the
 null over the object limit, the null a second live request over it gives
 with the third fitting again once the first is freed, a `realloc` that
 grows a block though the old and new together are over the limit, a second
-free through an address rebuilt from an integer, the 16-aligned
+free through an address rebuilt from an integer and one after
+`realloc(p, 0)` freed the block, the 16-aligned
 address, a `calloc`'d block read at the elements no store has typed, the
 bytes a later store types back read at the type they had again, and the
 five punned reads — through `*p`, through `p[i]`, after a second store
@@ -1838,7 +1844,8 @@ second `realloc` (`reallocIndet`), and a local's beside a block
 (`indetUse`); `runEffTypes`, the per-byte records a store leaves and
 the reads `heapReadOk` allows over them;
 `runHeapDecls`, the four declared and each call shape elaborated and
-rendered, then the programs C or 7.1.3 rejects; `oracleCases`, the accepted
+rendered, then the programs C or 7.1.3 rejects, objects and parameters
+named after the four among them; `oracleCases`, the accepted
 and rejected declarations against gcc and clang;
 `tests/test_frontend.py::test_heap_decls`, `::test_heap_decl_qualified_params`,
 `::test_heap_call_before_decl` and `::test_heap_decl_rejects`;

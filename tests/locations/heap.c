@@ -1,8 +1,8 @@
 /* C11 7.22.3: malloc, calloc, realloc and free. Cases 0 to 10 are the ones
    C defines the same way everywhere, so a native build runs them, case 10
    keeping its block for the leak report; case 11 is defined but
-   implementation-defined (7.22.3.5); cases 12 to 17 and 35 to 37 are the ones
-   C leaves undefined; 18 to 34 are defined again, placed last so no line moves */
+   implementation-defined (7.22.3.5); 12 to 17 and 35 to 37 are the ones C
+   leaves undefined; 18 to 34, 38 and 39 are defined, placed last so no line moves */
 void *malloc(unsigned long);
 void *calloc(unsigned long, unsigned long);
 void *realloc(void *, unsigned long);
@@ -29,7 +29,7 @@ static int grown(int n) {
     free(b);
     return s;
 }
-union u { int i; short s; }; union w { struct pt s; long l; };
+union u { int i; short s; }; union w { struct pt s; long l; }; union ar { int a[2]; short s[4]; }; union u2 { int a[2]; short s[2][2]; };
 int f(int k) {
     /* a block written and read */
     if (k == 0) { int *p = malloc(sizeof(int)); *p = k + 1; int r = *p; free(p); return r; }
@@ -308,6 +308,23 @@ int f(int k) {
         short *h = (short *)p + 1;
         *h = 0;
         int r = *p;
+        free(p);
+        return r;
+    }
+    /* a union's array member read through arithmetic on its elements, and
+       through a second subscript, after another member was stored
+       (6.5.2.3p3) */
+    if (k == 38) {
+        union ar *p = malloc(sizeof *p);
+        p->a[1] = 65536 + k;
+        int r = *(p->s + 2);
+        free(p);
+        return r;
+    }
+    if (k == 39) {
+        union u2 *p = malloc(sizeof *p);
+        p->a[0] = 65536 * 5 + 1;
+        int r = p->s[0][1];
         free(p);
         return r;
     }

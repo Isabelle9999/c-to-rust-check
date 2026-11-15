@@ -3442,7 +3442,21 @@ private def runHeapDecls : IO Unit := do
       -- gcc and clang accept a definition of one of the four, so it is no
       -- oracle case; the front end rejects it (7.1.3)
       ("void *malloc(unsigned long n){ return (void *)n; } int f(void){ return 0; }",
-        "definition of malloc")] do
+        "definition of malloc"),
+      -- an object named after one of the four: reserved where it has
+      -- linkage (7.1.3), and where it has none it hides the function, so a
+      -- call would name it (6.2.1p4)
+      ("int free; int f(void){ return free + 3; }", "free declared as an object"),
+      ("static int calloc; int f(void){ return calloc; }", "calloc declared as an object"),
+      ("int f(void){ extern int realloc; return 0; }", "realloc declared as an object"),
+      ("int f(void){ int malloc = 2; return malloc + 3; }", "malloc hides the library function"),
+      ("int f(void){ static int calloc = 4; return calloc; }", "calloc hides the library function"),
+      ("int f(void){ for (int realloc = 0; realloc < 1; realloc++) {} return 0; }",
+        "realloc hides the library function"),
+      ("void *malloc(unsigned long); void free(void *); int f(void){ int *p = malloc(4);" ++
+        " { int free = 1; free(p); } return 1; }", "free hides the library function"),
+      ("void free(void *); int g(int *free){ free(free); return 1; } int f(void){ return 0; }",
+        "free hides the library function")] do
     let got ← verdict src
     if (got.splitOn want).length < 2 then
       throw (IO.userError s!"heap: {src}: expected {want}, got {got}")
@@ -3600,6 +3614,11 @@ private def runHeapOps : IO Unit := do
         .deadPtrUse),
       ("a second free",
         "int f(int k) { int *p = malloc(sizeof(int)); free(p); free(p); return k; }", .doubleFree),
+      -- realloc to zero frees its block (7.22.3.5, as glibc), so a free
+      -- after it is a second free, as the address sanitizer reports
+      ("a free after realloc to zero",
+        "int f(int k) { int *p = malloc(sizeof(int)); *p = k; void *q = realloc(p, 0); free(p);" ++
+        " return q == 0; }", .doubleFree),
       -- the freed block is no longer exposed, so the address has no
       -- provenance, but an allocation returned it
       ("a second free through an address rebuilt from an integer",
@@ -3754,18 +3773,22 @@ private def runHeapOps : IO Unit := do
 -- of untyped bytes beside typed ones, a block reused at another type, and
 -- realloc cutting a stored long. Cases 35 to 37 are undefined again, the
 -- effective types of allocated storage (6.5p6-7) refusing a read, after
--- them so no line moves. Case 10 keeps its block, which detection mode
--- reports with the location of the call that made it
+-- them so no line moves. Cases 38 and 39 are defined, compared as 0 to 10
+-- are: a union's array member read through arithmetic on its elements and
+-- through a second subscript, after another member was stored (viaUnion's
+-- two arms). Case 10 keeps its block, which detection mode reports with the
+-- location of the call that made it
 private def runHeap : IO Unit := do
   let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/heap.c"] }
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
   let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"heap: {repr e}"))
   let run (k : Int) (d : Bool) := runProgram vp "f" [.scalar (vi32 k)] 10000 d
-  -- the cases a native build runs, 0 to 10 and 18 to 34
+  -- the cases a native build runs, 0 to 10, 18 to 34, 38 and 39
   let shared := 11
-  let ks : List Int := (List.range 12).map Int.ofNat ++ (List.range 17).map (Int.ofNat · + 18)
+  let ks : List Int := (List.range 12).map Int.ofNat ++ (List.range 17).map (Int.ofNat · + 18) ++
+    [38, 39]
   let vals : List Int := [1, 1, 18, 15, 5, 6, 6, 5, 89, 10, 11, 1, 20, 19, 117, 6, 22, 1,
-    0, 0, 0, 1, 1, 2, 3, 3, 3, 33, 131]
+    0, 0, 0, 1, 1, 2, 3, 3, 3, 33, 131, 38, 5]
   let mut lean : List Int := []
   for (k, v) in ks.zip vals do
     match run k false with
@@ -3805,6 +3828,7 @@ private def runHeap : IO Unit := do
     "int main(void) {\n" ++
     s!"    for (int k = 0; k < {shared}; k++) printf(\"%d\\n\", f(k));\n" ++
     "    for (int k = 18; k < 35; k++) printf(\"%d\\n\", f(k));\n" ++
+    "    for (int k = 38; k < 40; k++) printf(\"%d\\n\", f(k));\n" ++
     "    return 0;\n" ++
     "}\n"
   let tmpDir := "/tmp/lean_heap"
@@ -3824,8 +3848,8 @@ private def runHeap : IO Unit := do
       let r ← IO.Process.output { cmd := binFile, args := #[] }
       if r.exitCode != 0 then throw (IO.userError s!"heap: {compilerName} {opt} run failed")
       let cOut := r.stdout.splitOn "\n" |>.filter (!·.isEmpty)
-      if cOut.length != shared + 17 then
-        throw (IO.userError s!"heap: {compilerName} {opt}: got {cOut.length} lines, expected {shared + 17}")
+      if cOut.length != shared + 19 then
+        throw (IO.userError s!"heap: {compilerName} {opt}: got {cOut.length} lines, expected {shared + 19}")
       for (k, (got, lv)) in (ks.take shared ++ ks.drop 12).zip (cOut.zip (lean.take shared ++ lean.drop 12)) do
         let .some nv := parseDecIntLocal got
           | throw (IO.userError s!"heap: {compilerName} {opt}: f({k}): unreadable {got}")
