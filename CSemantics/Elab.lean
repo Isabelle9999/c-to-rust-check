@@ -570,11 +570,11 @@ private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × N
         let t := s!"__cv{n1}"
         let ity : CType := .scalar ⟨true, .int_⟩ false
         (pre ++ sa ++ [.exprstmt call, .decl t ity (.some (.intlit 0 .dec ""))], .intlit 0 .dec "",
-         n1 + 1, addVar ctx2 t ity, early acc' ++ [callAcc (calleeName fe') t])
+         n1 + 1, addVar ctx2 t ity, early acc' ++ [callAcc (calleeName fe) t])
       else
       let (t, n2) := fresh n1
       (pre ++ sa ++ [mkDecl ctx2 t cfRet call], .var t, n2, addVar ctx2 t cfRet,
-       early acc' ++ [callAcc (calleeName fe') t])
+       early acc' ++ [callAcc (calleeName fe) t])
   | .assign op lhs rhs, n =>
       -- lvalues are pure (var or index with pure index) in accepted surface; lPre empty in practice
       let (lPre, l', n1, ctx1, al) := elabExprA ctx lhs n
@@ -870,7 +870,7 @@ private def elabPtrCall (ctx : TyCtx) (fe : CExpr) (args : List CExpr) (n : Nat)
   let (pre, es, n1, ctx1, acc) := elabCallArgs ctx0 [] args n0 af
   let (b, fe'', n2, ctx2) := calleeFirst ctx1 fe' pre n1
   let sig := fnSig ctx2 fe''
-  (pre0 ++ c0 ++ b ++ pre, calleeName fe', .callPtr fe'' (castArgsAt ctx2 ((sig.map (·.2)).getD []) es),
+  (pre0 ++ c0 ++ b ++ pre, calleeName fe, .callPtr fe'' (castArgsAt ctx2 ((sig.map (·.2)).getD []) es),
    sig.map (·.1), n2, ctx2, acc)
 
 mutual

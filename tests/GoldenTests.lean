@@ -4006,7 +4006,8 @@ private def runHeap : IO Unit := do
 -- same in detection mode; f, &f and *f elaborate to the one address of the
 -- function's object; a call through a pointer to no function, or to one of
 -- an incompatible type, traps on its line in both modes, as does a store
--- into a function; one through another enum's type does not
+-- into a function; one through another enum's type does not. an indirect
+-- call's order notes name its callee's spelling
 private def runFnPtrs : IO Unit := do
   let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/fnptrs.c"] }
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
@@ -4145,7 +4146,32 @@ private def runFnPtrs : IO Unit := do
         if l.line != line then
           throw (IO.userError s!"fnptrs: unseq{i} detect={d}: expected line {line}, got {l.line}")
       | r => throw (IO.userError s!"fnptrs: unseq{i} detect={d}: expected unsequenced, got {repr r}")
-  IO.println "function pointers: a designator, &f and *f are one pointer value; tables, members, byte copies, casts and callbacks give the value gcc and clang give in both modes; a call through a pointer no function or another function's type traps, as does a callee unsequenced with an argument"
+  -- order notes (6.5.2.2p10) for indirect calls: a callee's read of a
+  -- pointer another call sets, and a call writing what the expression
+  -- reads, named by the callee's spelling, global or local, else (*)
+  let use := "int g(int x) { return x + 1; }\nint h(int x) { return x * 2; }\nint (*gp)(int) = g;\n" ++
+    "int use(int k) { return gp(k); }\nint retarget(int k) { gp = h; return k; }\n" ++
+    "int f(int k) {\n    int r = use(k) + retarget(k);\n    return r;\n}\n"
+  let wr := "int x;\nint w(int v) { x = v; return 1; }\nvoid wv(int v) { x = v; }\n" ++
+    "int (*p)(int) = w;\nvoid (*pv)(int) = wv;\nint f(int k) {\n    int (*q)(int) = w;\n" ++
+    "    int a = x + p(k);\n    int b = x + (*p)(k);\n    int c = x + q(k);\n    int d = x + (pv(k), 1);\n" ++
+    "    int e[2] = {0, 0};\n    x = 0;\n    e[x] = p(1);\n    return a + b + c + d + e[0];\n}\n"
+  for (i, src, v, want) in [(0, use, (7 : Int), [(7, ["use", "retarget"])]),
+      (1, wr, 16, [(8, ["p"]), (9, ["(*)"]), (10, ["q"]), (11, ["pv"]), (14, ["p"])])] do
+    let path := s!"/tmp/lean_fnptrs_order{i}.c"
+    IO.FS.writeFile path src
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+    let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+    let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"fnptrs: order{i}: {repr e}"))
+    let c ← ofExcept (initConfig vp "f" [.scalar (vi32 3)] false |>.mapError (fun e => s!"fnptrs: order{i}: {repr e}"))
+    let (_, r, o) := runObs c {} 10000
+    match r with
+    | .done (some (.int _ v')) =>
+      if v' != v then throw (IO.userError s!"fnptrs: order{i}: expected {v}, got {v'}")
+    | r => throw (IO.userError s!"fnptrs: order{i}: expected {v}, got {repr r}")
+    let got := o.notes.map fun (l, cs) => ((l.map (·.line)).getD 0, cs)
+    if got != want then throw (IO.userError s!"fnptrs: order{i}: expected notes {want}, got {got}")
+  IO.println "function pointers: a designator, &f and *f are one pointer value; tables, members, byte copies, casts and callbacks give the value gcc and clang give in both modes; a call through a pointer no function or another function's type traps, as does a callee unsequenced with an argument; an indirect call's order notes name its callee"
 
 -- the refinement proof runs CPrograms.PairOrder: it must be the pipeline's
 -- own output for the corpus program, and start what initConfig starts
