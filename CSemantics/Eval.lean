@@ -268,8 +268,8 @@ def aliasBase : CType → CType → Bool
             | _, _             => false
 
 -- 6.5p7's last bullet: an aggregate or union type holding one of ets among
--- its members, at any depth, a bit-field as its declared type (Mem.members);
--- fuel as subTypesAt's
+-- its members, at any depth, a bit-field none (Mem.layouts); fuel as
+-- subTypesAt's
 private def aliasMember (layouts : Std.HashMap String (List (CType × Nat)))
     (ets : List CType) (fuel : Nat) (ty : CType) : Bool :=
   match ty with
@@ -281,19 +281,18 @@ private def aliasMember (layouts : Std.HashMap String (List (CType × Nat)))
   | _ => false
 termination_by (fuel, sizeOf ty)
 
--- the scalar leaves of ty, each at its offset, a bit-field at its unit's
--- (Mem.members); a struct past the fuel
--- stays whole, so no leaf check allows it
-private def leavesOf (layouts : Std.HashMap String (List (CType × Nat)))
-    (fuel : Nat) (ty : CType) : List (CType × Nat) :=
+-- the scalar leaves of ty, each at its offset; a struct past the fuel or
+-- with a bit-field (Mem.bitTags) stays whole, so no leaf check allows it
+private def leavesOf (mem : Mem) (fuel : Nat) (ty : CType) : List (CType × Nat) :=
   match ty with
   | .array e len =>
-      let ls := leavesOf layouts fuel e
+      let ls := leavesOf mem fuel e
       (List.range len).flatMap fun i => ls.map fun (t, o) => (t, i * typeSize e + o)
   | .struct tag _ _ _ =>
       if fuel = 0 then [(ty, 0)] else
-      (layouts.getD tag []).flatMap fun (mt, mo) =>
-        (leavesOf layouts (fuel - 1) mt).map fun (t, o) => (t, mo + o)
+      if mem.bitTags.contains tag then [(ty, 0)] else
+      (mem.layouts.getD tag []).flatMap fun (mt, mo) =>
+        (leavesOf mem (fuel - 1) mt).map fun (t, o) => (t, mo + o)
   | _ => [(ty, 0)]
 termination_by (fuel, sizeOf ty)
 
@@ -319,7 +318,7 @@ def overArray (mem : Mem) (lv : CType) (b : BlockId) (off : Nat) : Bool :=
       match elemOver t (off - o) n with
       | some (.array _ _, _) | some (.struct _ _ _ _, _) | some (.void _, _) | none => false
       | some (e, d) =>
-          (leavesOf mem.members mem.members.size lv).all fun (lt, lo) =>
+          (leavesOf mem mem.layouts.size lv).all fun (lt, lo) =>
             match lt with
             | .scalar ⟨_, .char_⟩ _ | .scalar ⟨_, .plainChar_⟩ _ => true
             | _ => (d + lo) % typeSize e == 0 && aliasBase lt e
@@ -348,7 +347,7 @@ def aliasOk (mem : Mem) (lv : CType) (b : BlockId) (off : Nat) (whole := false) 
         match rs.find? (fun (o, t) => o ≤ off && off < o + typeSize t) with
         | some (o, t) => fit (subTypesAt mem.layouts 0 (off - o) t)
         | none        => []
-      ets.any (aliasBase lv) || aliasMember mem.members ms mem.members.size lv ||
+      ets.any (aliasBase lv) || aliasMember mem.layouts ms mem.layouts.size lv ||
         overArray mem lv b off
 
 -- the scalars of ty at off, walked through arrays and structs, each with its
@@ -728,14 +727,15 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
       | .indet _ o => throw o.trap
       | _        => throw (.notCore "field")
   -- a bit-field's value (6.7.2.1p10): p's struct and the chain p goes
-  -- through checked as designOk checks a member access, then
+  -- through checked as designOk checks a member access, the struct its own
+  -- member, since the field is no member of its unit's type; then
   -- the bits of the bytes the field lies in, sign-extended for a signed
   -- type, at bitType; a byte never written gives an indeterminate value
   | .bitfield p _ off shift width ty => do
       match ← evalExpr mem env p with
       | .ptr sty q => do
           arrayAt mem sty q
-          effTypeOk env.detect mem sty q (some (off, ty))
+          effTypeOk env.detect mem sty q (some (0, sty))
           if env.detect then designOk mem env p
           let bt := bitType ty width
           let fq : Ptr := ⟨q.addr + off, q.prov⟩

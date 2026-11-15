@@ -99,7 +99,7 @@ def storeAt (mem : Mem) (env : Env) (pe e : CExpr) : Except Trap Mem := do
   | _        => throw (.notCore "deref")
 
 -- p->f = e for a bit-field f (C11 6.5.16.1p2): p as the read checks it
--- (designOk's member check),
+-- (designOk's member check, the struct its own member),
 -- then the value, 0 or 1 for _Bool, else modulo 2^width, so a value a signed
 -- field cannot hold wraps as gcc gives (6.3.1.3p3), an indeterminate one 0;
 -- the field's bits replaced in its bytes, a never-written byte's other bits
@@ -111,7 +111,7 @@ def storeBits (mem : Mem) (env : Env) (p : CExpr) (off shift width : Nat) (ty : 
   match ← evalExpr mem env p with
   | .ptr sty q => do
       arrayAt mem sty q
-      effTypeOk env.detect mem sty q (some (off, ty))
+      effTypeOk env.detect mem sty q (some (0, sty))
       if env.detect then designOk mem env p
       let v ← evalExpr mem env e
       let fq : Ptr := ⟨q.addr + off, q.prov⟩

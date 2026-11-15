@@ -1507,13 +1507,14 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
   declared object has one recorded type.
 - **Layout (§5.17).**  A bit-field is no object of 6.5p6, so its store
   records no effective type and `Mem.layouts` leaves it out, as it does
-  an unnamed member.  6.5p7's aggregate bullet counts it all the same:
-  `Mem.members`, which `initConfig` fills beside `Mem.layouts`, holds each
-  named member with a bit-field as its declared type at the offset of the
-  unit it lies in, and `aliasMember` and `overArray` walk it, so a struct
-  of `unsigned` bit-fields reads and stores an `unsigned` object as
-  `struct { unsigned all; }` does, and is refused over a `long` array as
-  that struct is.  Its read and store check the struct its pointer
+  an unnamed member.  Nor is it a member of its unit's type for 6.5p7's
+  aggregate bullet, since 6.7.2.1p10 gives it an integer type of its own
+  width: `aliasMember` walks `Mem.layouts`, and `overArray` keeps a struct
+  with a named bit-field (`Mem.bitTags`, which `initConfig` fills beside
+  `Mem.layouts`) whole, so a struct of `unsigned` bit-fields is refused
+  over an `unsigned` object or array as over a `long` one, though
+  `struct { unsigned all; }` is allowed there.  Its read and store check
+  the struct its pointer
   points to, and each struct that pointer goes through, as `designOk`
   checks a member access (below).  A flexible array member's elements
   are the struct's subobjects past `sizeof` too: `subTypesAt` takes its
@@ -2261,8 +2262,8 @@ gcc and clang follow.  A definition may be packed by `#pragma pack` (below).
   asks which items overlap.  The bits no member holds are 0, which a
   static object needs (6.7.9p10) and an automatic one allows (6.2.6.1p6).
 - **Effective types.**  A bit-field is no object (6.5p6), so `Mem.layouts`
-  leaves bit-fields and unnamed members out; `Mem.members` keeps each
-  named bit-field at its unit for 6.5p7's aggregate bullet (§5.15).
+  leaves bit-fields and unnamed members out, and a bit-field is no member
+  of its unit's type for 6.5p7's aggregate bullet (§5.15).
 - **Results.**  `crun` prints a bit-field member's value from its bits,
   sign-extended for a signed declared type (a plain `int` or `char` field
   is signed, as gcc and clang give on x86-64), and leaves out an unnamed
