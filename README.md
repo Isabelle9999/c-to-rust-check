@@ -71,3 +71,8 @@ and the rest of its expression can change, an order C leaves unspecified
 The first refinement proof exists: for one corpus program, a safe Rust
 translation returns the C result on every defined input, and an off-by-one
 translation provably does not. See `docs/adr/0016-first-refinement-proof.md`.
+
+## License
+
+MIT; see LICENSE. Code adapted into the benchmark corpus keeps its own
+license; see THIRD_PARTY_NOTICES.
