@@ -2178,11 +2178,16 @@ declared in a parameter list`); a parameter declared with a function
 type, `int apply(int fn(int), int x)`, which C adjusts to a pointer to
 the function (6.7.6.3p8) and the front end rejects
 (`RejectUnsupported(FuncDecl)`), so such a parameter is written
-`int (*fn)(int)`; and a function declaration other than
+`int (*fn)(int)`; a function declaration other than
 the four allocation functions' (§5.15), which the front end rejects
 (`declared, not defined`) as it did before function pointers, a forward
 prototype of a function defined later included, so a pointer to a
-function declared and never defined cannot be taken.
+function declared and never defined cannot be taken; and an enumeration
+constant named like a function the program defines, which the front end
+rejects (`declared as an enumeration constant`): at file scope C forbids
+it (6.7p3); in a block C lets it hide the function to the block's end
+(6.2.1p4), but the front end keeps enumeration constants for the whole
+file.
 
 ---
 

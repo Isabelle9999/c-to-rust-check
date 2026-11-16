@@ -381,8 +381,10 @@ class Exporter:
             return tag
         members: list = []
         for e in node.values.enumerators if node.values else []:
-            if e.name in self._libs:
-                # 6.7p3, or hiding the declared function (6.2.1p4)
+            if e.name in self._libs or (
+                e.name in self._fnames and e.name not in _HEAP_PROTOS
+            ):
+                # 6.7p3, or hiding a function (6.2.1p4)
                 self._reject(
                     getattr(e, "coord", coord),
                     f"RejectUnsupported({e.name} declared as an enumeration constant)",

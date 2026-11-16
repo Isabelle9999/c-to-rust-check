@@ -4144,6 +4144,20 @@ private def runFnPtrs : IO Unit := do
   match runProgram vp "f" [.scalar (vi32 7)] 10000 false with
   | .ok (.done (some (.int _ 7))) => pure ()
   | r => throw (IO.userError s!"fnptrs: the indirect call's program: expected 7, got {repr r}")
+  -- a parameter's qualifier is not part of the function's type (6.7.6.3p15):
+  -- the type checker's side, then fnOf's
+  let consts := [
+    ("int g(const int x) { return x + 1; }\nint r(int *const p) { return *p; }\n" ++
+      "int f(int k) { int (*p)(int) = g; int (*q)(int *) = r; return p(k) + q(&k); }", 15),
+    ("int g(const int x) { return x + 1; }\n" ++
+      "int f(int k) { int (*p)(int) = (int (*)(int))g; return p(k); }", 8)]
+  for (src, n) in consts do
+    for d in [false, true] do
+      match ← runSrc src [.scalar (vi32 7)] d with
+      | .done (some (.int _ v)) =>
+        if v != n then
+          throw (IO.userError s!"fnptrs: const parameter (detect {d}): expected {n}, got {v}")
+      | r => throw (IO.userError s!"fnptrs: const parameter (detect {d}): expected {n}, got {repr r}")
   -- the callee and an argument unsequenced (6.5p2, 6.5.2.2p10): a write in
   -- one and an access in the other trap on the call's line in both modes,
   -- the call in an expression and as an initializer
@@ -5535,6 +5549,8 @@ private def oracleCases : List (Bool × String) := [
   (false, "int g(int x){ return x; } int f(void){ int (*p)(int) = g; return p(1, 2); }"),
   (false, "int g(int x){ return x; } int f(void){ int (*p)(int) = g; return p(); }"),
   (false, "int g(int *x){ return *x; } int f(void){ long l = 1; int (*p)(int *) = g; return p(&l); }"),
+  -- one name for an enumeration constant and a function (6.7p3)
+  (false, "enum e { g = 0 }; int g(int x){ return x; } int f(void){ return 0; }"),
   -- an object of internal linkage named after one (7.1.3p1), and one name
   -- for it, or an enumeration constant, and a declared function (6.7p3)
   (true,  "static int calloc = 3; int f(void){ return calloc; }"),
