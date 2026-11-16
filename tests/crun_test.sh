@@ -83,6 +83,9 @@ check "--report: the blocks a run left allocated" \
   tests/locations/heap.c f --report 10
 check "a second free traps" "heap.c:101:59: TRAP Trap.doubleFree" "5" \
   tests/locations/heap.c f --detect 13
+# upstream's trie_del leaks here
+check "--detect: char_trie's fixed trie_del leaves no block allocated" "893202832" "0" \
+  bench/corpus/char_trie/prog.c char_trie --detect -1 2147483647
 
 printf '\nResults: %d passed, %d failed\n' "$pass" "$fail"
 [[ $fail -eq 0 ]]

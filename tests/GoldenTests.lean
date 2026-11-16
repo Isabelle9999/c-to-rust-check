@@ -2155,8 +2155,8 @@ private partial def checks : CStmt → List (List (CExpr × Bool × CExpr))
 
 -- C11 6.5p2 (tests/locations/unsequenced.c): each odd input traps
 -- unsequenced on its line, each even one runs to the value gcc and clang
--- give, and no corpus program's elaboration has a snapshot, or a check
--- but one with a call (6.5.2.2p10)
+-- give, and the corpus programs' elaborations have exactly the snapshots,
+-- and the checks without a call (6.5.2.2p10), the table lists
 private def runUnseq : IO Unit := do
   let src ← IO.FS.readFile "tests/locations/unsequenced.c"
   for (k, line) in [(1, 32), (3, 34), (5, 10), (7, 38), (9, 40), (11, 42), (13, 44), (15, 46),
@@ -2182,18 +2182,26 @@ private def runUnseq : IO Unit := do
     match ← runSrc src [.scalar (vi32 k)] with
     | .trapped t' _ => if t' != t then throw (IO.userError s!"unsequenced: f({k}): expected {repr t}, got {repr t'}")
     | r => throw (IO.userError s!"unsequenced: f({k}): expected {repr t}, got {repr r}")
-  for name in ← corpusNames do
+  -- snapshots and checks without a call per corpus program, none elsewhere
+  let want := [("buffer_grow", (2, 2)), ("char_trie", (3, 5)), ("vec_ops", (2, 4))]
+  let names ← corpusNames
+  for (name, _) in want do
+    if !names.contains name then
+      throw (IO.userError s!"unsequenced: {name} is not a corpus program")
+  for name in names do
     let p := elabProg (← parseGolden name)
-    if ((toString (repr p)).splitOn "__cs").length > 1 ||
-        p.functions.any (·.body.any fun s => (checks s).any fun c => !c.any (callEntry ·.2.2)) then
-      throw (IO.userError s!"unsequenced: corpus program {name} has a snapshot, or a check without a call")
+    let (ws, wc) := (want.lookup name).getD (0, 0)
+    let s := (p.functions.flatMap (·.body.flatMap snapTypes)).length
+    let c := ((p.functions.flatMap (·.body.flatMap checks)).filter fun c => !c.any (callEntry ·.2.2)).length
+    if s != ws || c != wc || (ws == 0 && ((toString (repr p)).splitOn "__cs").length > 1) then
+      throw (IO.userError s!"unsequenced: corpus program {name} has {s} snapshots and {c} checks without a call, expected {ws} and {wc}")
   -- a snapshot is a pointer, never an array (42 snapshots *a)
   let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/unsequenced.c"] }
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
   if (elabProg prog).functions.any (·.body.any fun s => (snapTypes s).any fun
       | .array _ _ => true | _ => false) then
     throw (IO.userError "unsequenced: a snapshot has an array type")
-  IO.println "unsequenced: 19 traps at their lines, 21 runs to a value, no snapshot in the corpus, and no check but with a call"
+  IO.println "unsequenced: 19 traps at their lines, 21 runs to a value, and the corpus's snapshots and checks without a call as listed"
 
 -- C11 6.5.17p2 (tests/locations/comma_void.c): the comma's left operands
 -- are evaluated though their values are unused, so f(0) divides by zero,

@@ -978,9 +978,14 @@ the same object (ADR 0019). The run detects it, per input:
   expression as order-dependent instead (§5.7).
 - **What it costs.** A pair whose accesses can never be one object gets
   no check: two different variables, a variable and a memory object, or
-  two memory objects with different names. No corpus program's
-  elaboration has a snapshot, or a check without a call entry (§5.7;
-  `runUnseq`). A check is a statement and takes steps, so a run close to
+  two memory objects with different names. In the corpus, seven
+  statements adapted from upstream libraries need snapshots, and their
+  checks are the only ones without a call entry (§5.7; `runUnseq`
+  counts both per program): `p->to = *--tr->idxptr`,
+  `p->to = tr->idxmax++` and `*tr->idxptr++ = p->to` in `char_trie`,
+  `data[length++] = val` and `data[--length]` in `vec_ops`, and the two
+  `x = y = e` in `buffer_grow`; no other program's elaboration has
+  either. A check is a statement and takes steps, so a run close to
   its step budget runs out sooner.
 
 ## 5.7 Call order
