@@ -3450,8 +3450,27 @@ private def runHeapDecls : IO Unit := do
       -- declared, so a call would name it (6.2.1p4); before any declaration
       -- the name is not reserved and nothing is hidden
       ("int free; int f(void){ return free + 3; }", "free declared as an object"),
-      ("static int calloc; int f(void){ return calloc; }", "calloc declared as an object"),
+      ("extern int malloc; int f(void){ return 0; }", "malloc declared as an object"),
       ("int f(void){ extern int realloc; return 0; }", "realloc declared as an object"),
+      -- with internal linkage it is reserved only where a header is
+      -- included (7.1.3p1), and every include is rejected; a later extern
+      -- keeps that linkage (6.2.2p4)
+      ("static int calloc = 3; int f(void){ return calloc; }", "accepted 3"),
+      ("static int free = 3; extern int free; int f(void){ return free + 1; }", "accepted 4"),
+      -- one name for it and a declared function, in either order (6.7p3)
+      ("void *calloc(unsigned long, unsigned long); static int calloc; int f(void){ return 0; }",
+        "calloc declared as an object"),
+      ("static int calloc; void *calloc(unsigned long, unsigned long); int f(void){ return 0; }",
+        "calloc declared as an object"),
+      -- an enumeration constant: one name with a declared function, in
+      -- either order (6.7p3), or hiding it in a block (6.2.1p4)
+      ("void *malloc(unsigned long); enum e { malloc = 2 }; int f(int k){ return malloc + k; }",
+        "malloc declared as an enumeration constant"),
+      ("enum e { free = 1 }; void free(void *); int f(void){ return free + 3; }",
+        "free declared as an enumeration constant"),
+      ("void free(void *); int f(void){ enum e { free = 1 } x = free; return x; }",
+        "free declared as an enumeration constant"),
+      ("enum e { realloc = 2 }; int f(void){ return realloc + 1; }", "accepted 3"),
       ("int f(void){ int malloc = 2; return malloc + 3; }", "accepted 5"),
       ("int f(void){ static int calloc = 4; return calloc; }", "accepted 4"),
       ("int f(void){ int k = 0; for (int realloc = 0; realloc < 3; realloc++) k += realloc;" ++
@@ -5187,7 +5206,19 @@ private def oracleCases : List (Bool × String) := [
   -- a call before the declaration calls an undeclared function (6.5.1p2)
   (false, "int f(void){ int *p = malloc(4); return p != 0; }\nvoid *malloc(unsigned long);"),
   (false, "void *g(void){ return malloc(4); }\nvoid *malloc(unsigned long); void free(void *);\n" ++
-          "int f(void){ void *p = malloc(4); free(p); free(g()); return 0; }")]
+          "int f(void){ void *p = malloc(4); free(p); free(g()); return 0; }"),
+  -- an object of internal linkage named after one (7.1.3p1), and one name
+  -- for it, or an enumeration constant, and a declared function (6.7p3)
+  (true,  "static int calloc = 3; int f(void){ return calloc; }"),
+  (true,  "static int free = 3; extern int free; int f(void){ return free; }"),
+  (true,  "enum e { realloc = 2 }; int f(void){ return realloc + 1; }"),
+  (false, "void *calloc(unsigned long, unsigned long); static int calloc;\n" ++
+          "int f(void){ return calloc; }"),
+  (false, "static int calloc; void *calloc(unsigned long, unsigned long);\n" ++
+          "int f(void){ return calloc; }"),
+  (false, "void *malloc(unsigned long); enum e { malloc = 2 };\n" ++
+          "int f(int k){ return malloc + k; }"),
+  (false, "enum e { free = 1 }; void free(void *);\nint f(void){ return free + 3; }")]
 
 -- our own verdict: frontend-reject or any pipeline error means reject
 private def pipelineAccepts (src : String) (path : String) : IO Bool := do
