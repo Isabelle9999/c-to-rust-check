@@ -4331,7 +4331,8 @@ private def runBitfields : IO Unit := do
   | .ok (.done (some (.int _ 1))) => pure ()
   | r => throw (IO.userError s!"bitfields: the store's program: expected 1, got {repr r}")
   -- a gap, pinned: a field read of allocated storage over a stored long is
-  -- not checked, so detection mode gives 5 too (gcc -O2 gives 8)
+  -- not checked, so detection mode gives 5 too, as gcc -O0 and clang
+  -- -O0 and -O2 do (gcc -O2 drops the store and gives 0)
   let path := s!"{tmpDir}/heap.c"
   IO.FS.writeFile path ("void *malloc(unsigned long);\nvoid free(void *);\n" ++
     "struct bf { unsigned lo : 3; unsigned hi : 5; };\n" ++
