@@ -167,10 +167,15 @@ such a pointer with arguments is `ArityMismatch`; a struct or union tag
 first declared in a parameter list, whose scope ends with the list or the
 function (6.2.1p4), which the front end rejects; a parameter declared
 with a function type, `int fn(int)`, which 6.7.6.3p8 adjusts to a pointer
-to the function and the front end rejects; and a function
+to the function and the front end rejects; a function
 declaration other than the four allocation functions', a forward
 prototype of a function defined later included, which the front end
-rejected before this change (`declared, not defined`). A rejection, never
+rejected before this change (`declared, not defined`); and an
+enumeration constant named like a function the program defines, which
+the front end rejects (`declared as an enumeration constant`): at file
+scope C forbids it (6.7p3); in a block C lets it hide the function to the
+block's end (6.2.1p4), but the front end keeps enumeration constants for
+the whole file. A rejection, never
 a wrong value.
 
 ## Alternatives considered
