@@ -18,12 +18,14 @@ output. This project supplies the missing reference.
   pointers, stores to const objects, and an object written and accessed in
   one expression with no order between the two (`i = i++`), with a source
   location. Signed
-  overflow wraps, a misaligned pointer reads its bytes, and an address cast
-  to an integer type that cannot hold it is truncated, each listed as a
+  overflow wraps, a misaligned pointer reads its bytes, an address cast
+  to an integer type that cannot hold it is truncated, and an access
+  through a type C's effective-type rule does not allow reads or writes
+  the bytes, each listed as a
   deviation in `docs/semantics.md`; a detection mode traps on them instead,
   on the addresses this allocator gives, which are not a native run's, so
   whether a cast is misaligned or loses an address is its layout's
-  (`docs/semantics.md` §5.12, §5.13).
+  (`docs/semantics.md` §5.12, §5.13, §5.14).
 - **Prove.** The executable step function is proved equivalent to a
   relational small-step semantics, and deterministic, so the code that runs in
   tests is the object the theorems are about. The surface-to-core elaborator
@@ -58,9 +60,13 @@ a pointer copied byte by byte still usable, as C's provenance rules
 (ISO/IEC TS 6010) allow. Casts between pointers and integers, through the
 address types a program declares itself, with the object an address is
 cast back to found by the same provenance rules, and array variables
-placed as the x86-64 System V ABI places them.
+placed as the x86-64 System V ABI places them. Every declared object has
+an effective type, its declared type, and the views of it C allows — its
+unsigned counterpart, a union's other members, any character type, a
+whole-struct copy — are told from the ones C makes undefined.
 A detection mode (`crun --detect`) traps on signed overflow, undefined
-left shifts, misaligned pointer casts and truncated addresses instead of
+left shifts, misaligned pointer casts, truncated addresses and an access
+through a type the effective-type rule refuses instead of
 wrapping; on the corpus it traps on every input a sanitizer flags, with the trap the sanitizer's label names, and changes no
 other result. Each trap names its C11 Annex J.2 entries
 (`docs/semantics.md` §5.5), and `crun --report` prints a run as one JSON

@@ -650,11 +650,13 @@ def validate (prog : CProgram) : Except (Located ValidationError) ValidatedProgr
   return { prog, funs }
 
 -- an array argument: a block holding its elements, each converted to the
--- element type it, aligned as a variable of that array type is, and its
--- first element's address
+-- element type it, aligned as a variable of that array type is, its array
+-- type its effective type (6.5p6), and its first element's address
 private def placeArray (m : Mem) (it : IntType) (vs : Array Value) : Option (Mem × Ptr) := do
   let sz := (Chunk.int it).size
-  let (m, b) ← alloc m (vs.size * sz) (objAlign (.array (.scalar it false) vs.size))
+  let ty : CType := .array (.scalar it false) vs.size
+  let (m, b) ← alloc m (vs.size * sz) (objAlign ty)
+  let m := setEffTy m b 0 ty
   let p := objPtr m b
   let m ← vs.toList.zipIdx.foldlM (fun m (v, i) =>
     (store m ⟨p.addr + i * sz, p.prov⟩ (.int it (convert x86_64 it v).toIntVal)).toOption) m
@@ -697,6 +699,10 @@ def initConfig (vp : ValidatedProgram) (fn : String) (args : List Arg) (detect :
   if args.length ≠ f.params.length then
     .error (.ArgCountMismatch f.params.length args.length)
   let (mem0, statics) ← initStatics vp.prog.statics
+  -- each tag's members and their offsets, for the subobject types an
+  -- effective type covers (6.5p6)
+  let mem0 := { mem0 with layouts := vp.prog.structs.foldl (fun ls d =>
+    ls.insert d.name ((layoutOf d).1.map (fun (_, ty, off) => (ty, off)))) ∅ }
   let (scalars, mem) ← (f.params.zip args).foldlM
     (fun (sc, m) (p, arg) =>
       match p.ty, arg with

@@ -146,12 +146,21 @@ def funs : Std.HashMap String CFunc :=
 def body : List CStmt :=
   ((ast.functions.find? (·.name == "pair_order")).map (·.body)).getD []
 
+-- the program's one struct, as initConfig fills Mem.layouts from it; the
+-- step set leaves int32 unfolded, hence the literals
+def pairLayouts : Std.HashMap String (List (CType × Nat)) :=
+  Std.HashMap.ofList
+    [("pair", [(CType.scalar { signed := true, rank := Rank.int_ } false, 0),
+               (CType.scalar { signed := true, rank := Rank.int_ } false, 4)])]
+
+def memStart : Mem := { Mem.empty with layouts := pairLayouts }
+
 -- the configuration a call pair_order(a, b) starts in
 def start (a b : Int) : Config :=
   { cont := .seq body .stop,
     env := { scalars := ((∅ : Std.HashMap String (Option Value)).insert "a"
       (some (.int int32 a))).insert "b" (some (.int int32 b)) },
-    calls := [], funcs := funs }
+    calls := [], funcs := funs, mem := memStart }
 
 
 set_option maxHeartbeats 1000000
@@ -168,10 +177,16 @@ private theorem run_done {c : Config} {n : Nat} {v : Option Value}
 
 -- the one block pair_order's s lives in, with bytes bs, as allocated and
 -- after each store, and ex exposed; the step set leaves int32 unfolded,
--- hence the literal
+-- hence the literal. its effective type is s's own, as allocObjs records it
+-- (6.5p6)
 private def blk (bs : Array Memval) (ex : List BlockId := []) : Mem :=
   { blocks := #[{ base := 4294971392, size := 8, live := true, readOnly := false, bytes := bs }],
-    next := 4294971401, exposed := ex }
+    next := 4294971401, exposed := ex, layouts := pairLayouts,
+    effTys := (∅ : Std.HashMap BlockId (List (Nat × CType))).insert 0
+      [(0, CType.struct "pair" 8 4 false)] }
+
+-- the same block as allocated, before its effective type is recorded
+private def blk0 (bs : Array Memval) : Mem := { blk bs with effTys := ∅ }
 
 -- exposure changes what is exposed only, so the step set never computes it
 private theorem expose_blk (bs : Array Memval) (ex xs : List BlockId) :
@@ -179,8 +194,13 @@ private theorem expose_blk (bs : Array Memval) (ex xs : List BlockId) :
 
 private def undef8 : Array Memval := Array.replicate 8 .undef
 
-private theorem alloc_blk : alloc Mem.empty 8 4 = some (blk undef8, 0) := by
-  simp [alloc, Mem.empty, blk, undef8]
+private theorem alloc_blk : alloc memStart 8 4 = some (blk0 undef8, 0) := by
+  simp [alloc, Mem.empty, memStart, blk, blk0, undef8]
+
+-- allocObjs records the block's effective type right after it allocates
+private theorem setEffTy_blk (bs : Array Memval) :
+    setEffTy (blk0 bs) 0 0 (.struct "pair" 8 4 false) = blk bs := by
+  simp [setEffTy, blk, blk0]
 
 private theorem wf_blk (bs : Array Memval) (ex : List BlockId) (h : bs.size = 8) : (blk bs ex).wf := by
   refine ⟨by simp [blk], ?_, ?_, ?_, ?_⟩ <;> intro i hi <;> simp [blk] at hi <;> subst hi <;>
@@ -241,7 +261,7 @@ macro_rules
       allocObjs, maxObj, typeSize, typeAlign, chunkOfType, Chunk.size, IntType.minVal,
       IntType.maxVal, IntType.modulus, IntType.width, initObj, topConst, storeAt, storeVal,
       evalExpr, evalDet, evalCond, evalCallArgs, noncall, arrayAt, loadVal, isZero, scopes,
-      seen, expose_blk,
+      seen, expose_blk, effTypeOk, setEffTy_blk,
       freeAll, conv, promote, intTy, applyBinop, applyBinopSame, checked, usualArithType, ptrTy?,
       notDead, int32, Std.HashMap.getElem_insert, alloc_blk, objPtr_blk, loadBytes_blk,
       store_lo, store_hi, load_lo, load_hi, load_lo_of_hi, setBytes_size, undef8, pure,

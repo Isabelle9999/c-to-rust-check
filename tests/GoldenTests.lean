@@ -2069,7 +2069,7 @@ private def trapInput : Trap → Option Int
   | .deadPtrUse => some 13 | .crossObjectPtrOp => some 14 | .noReturnValue _ => some 15
   | .signedOverflow => some 16 | .badLeftShift => some 17 | .unsequenced => some 20
   | .literalWrite => some 21 | .misaligned => some 22 | .invalidBool => some 23
-  | .addrTruncated => some 24
+  | .addrTruncated => some 24 | .aliasViolation => some 25
   -- rejected before a run: validate (unboundVar, unknownFunction), core
   -- form (notCore), the type checker (unrepresentableLiteral)
   | .unboundVar _ | .notCore _ | .unknownFunction _ | .unrepresentableLiteral _ _ _ => none
@@ -2080,11 +2080,12 @@ private def runTrapClasses : IO Unit := do
     .indexOOB "a" 5 3, .uninitRead "u", .nullDeref, .deadDeref, .oobDeref, .constWrite,
     .indetUse, .ptrArithOOB, .deadPtrUse, .crossObjectPtrOp, .noReturnValue "fall",
     .signedOverflow, .badLeftShift, .unsequenced, .literalWrite, .misaligned, .invalidBool,
-    .addrTruncated]
+    .addrTruncated, .aliasViolation]
   for t in traps do
     let some k := trapInput t | throw (IO.userError s!"trap classes: {repr t} has no input")
-    -- detection mode: signedOverflow, badLeftShift, misaligned and
-    -- addrTruncated exist only there, and it changes no other trap
+    -- detection mode: signedOverflow, badLeftShift, misaligned,
+    -- addrTruncated and aliasViolation exist only there, and it changes no
+    -- other trap
     match ← runSrc src [.scalar (vi32 k)] true with
     | .trapped t' _ =>
       if t' != t then throw (IO.userError s!"trap classes: f({k}): expected {repr t}, got {repr t'}")
@@ -2093,7 +2094,20 @@ private def runTrapClasses : IO Unit := do
   match ← runSrc src [.scalar (vi32 18)] true with
   | .trapped .badLeftShift _ => pure ()
   | r => throw (IO.userError s!"trap classes: f(18): expected Trap.badLeftShift, got {repr r}")
-  IO.println s!"trap classes: {traps.length} reached, each with its own trap"
+  -- the alias check defers to the access's own trap (effTypeOk, Eval.lean):
+  -- f(26) reads one past an array's end, f(27) reads a dead object through
+  -- short *, f(28) and f(29) read and write a long at the array's last
+  -- element, starting inside the block and running past its end, each with
+  -- the same trap in both modes
+  for (k, t) in [((26 : Int), Trap.oobDeref), (27, .deadDeref), (28, .oobDeref),
+      (29, .oobDeref)] do
+    for d in [false, true] do
+      match ← runSrc src [.scalar (vi32 k)] d with
+      | .trapped t' _ =>
+        if t' != t then
+          throw (IO.userError s!"trap classes: f({k}) detect={d}: expected {repr t}, got {repr t'}")
+      | r => throw (IO.userError s!"trap classes: f({k}) detect={d}: expected {repr t}, got {repr r}")
+  IO.println s!"trap classes: {traps.length} reached, each with its own trap, and four accesses whose own trap the alias check leaves"
 
 -- docs/semantics.md §5.5 against Trap.j2 and j2Clause: one row per trap a
 -- run can end with, its J.2 entries and their clauses, and no other row
@@ -2102,7 +2116,7 @@ private def runUbTable : IO Unit := do
     .indexOOB "a" 5 3, .uninitRead "u", .nullDeref, .deadDeref, .oobDeref, .constWrite,
     .indetUse, .ptrArithOOB, .deadPtrUse, .crossObjectPtrOp, .noReturnValue "fall",
     .signedOverflow, .badLeftShift, .unsequenced, .literalWrite, .misaligned, .invalidBool,
-    .addrTruncated, .unboundVar "x", .notCore "c",
+    .addrTruncated, .aliasViolation, .unboundVar "x", .notCore "c",
     .unknownFunction "g", .unrepresentableLiteral 0 .dec ""]
   let name (t : Trap) := ((toString (repr t)).splitOn " ").head!.replace "Trap." ""
   let doc ← IO.FS.readFile "docs/semantics.md"
@@ -2690,62 +2704,66 @@ private def runVoids : IO Unit := do
 -- lvalues are reached through an integer here, so it needs the exposures
 -- too (`exposes`'s unseq case); a cast to _Bool exposes nothing. The struct
 -- copy, the synthesis before the exposure and the _Bool program are this
--- allocator's layout: b sits 8 bytes past a. Only character reads of a
--- pointer's bytes, so no program here is a strict-aliasing case
+-- allocator's layout: b sits 8 bytes past a. One program is a
+-- strict-aliasing case (`alias`), the nested round trip written through an
+-- `unsigned long *` lvalue: it reads an `int *` object through a type 6.5p7
+-- does not allow, so detection mode traps there while defined mode keeps
+-- its value; every other read of a pointer's bytes here is at a character
+-- type
 private def runExposure : IO Unit := do
-  for (name, src, v) in [
+  for (name, src, v, alias) in [
       ("a round trip through an integer",
         "int f(int k) { int x = k; return *(int *)(unsigned long)&x; }",
-        (.ok 5 : Except Trap Int)),
+        (.ok 5 : Except Trap Int), false),
       -- the same round trip in each other statement that evaluates
       ("a round trip in an object's initializer",
         "int f(int k) { int x = k; int y = *(int *)(unsigned long)&x; int *py = &y; return *py; }",
-        .ok 5),
+        .ok 5, false),
       ("a round trip stored to an element",
         "int f(int k) { int x = k; int a[2]; a[0] = *(int *)(unsigned long)&x; return a[0]; }",
-        .ok 5),
+        .ok 5, false),
       ("a round trip stored through",
         "int f(int k) { int x = 0; *(int *)(unsigned long)&x = k; return x; }",
-        .ok 5),
+        .ok 5, false),
       ("a round trip in an if's condition",
         "int f(int k) { int x = k; if (*(int *)(unsigned long)&x == k) return 5; return 0; }",
-        .ok 5),
+        .ok 5, false),
       ("a round trip in a call's argument",
         "int g(int *p) { return *p; } int f(int k) { int x = k; return g((int *)(unsigned long)&x); }",
-        .ok 5),
+        .ok 5, false),
       ("a round trip in a scalar's initializer",
         "int f(int k) { int x = k; int y = *(int *)(unsigned long)&x; return y; }",
-        .ok 5),
+        .ok 5, false),
       ("a round trip assigned to a scalar",
         "int f(int k) { int x = k; int y = 0; y = *(int *)(unsigned long)&x; return y; }",
-        .ok 5),
+        .ok 5, false),
       ("a round trip in a while's condition",
         "int f(int k) { int x = k; int n = 0; while (*(int *)(unsigned long)&x > n) n++; return n; }",
-        .ok 5),
+        .ok 5, false),
       -- the first test's || skips the round trip, so the retest exposes x
       ("a round trip in a loop's retest",
         "int f(int k) { int x = k; int n = 0; " ++
           "while (n == 0 || *(int *)(unsigned long)&x != k) n = n + 4; return n + 1; }",
-        .ok 5),
+        .ok 5, false),
       ("a round trip in an assigning call's argument",
         "int g(int *p) { return *p; } int f(int k) { int x = k; int y = 0; " ++
           "y = g((int *)(unsigned long)&x); return y; }",
-        .ok 5),
+        .ok 5, false),
       ("a round trip in a call statement's argument",
         "void s(int *p, int k) { *p = k; } int f(int k) { int x = 0; " ++
           "s((int *)(unsigned long)&x, k); return x; }",
-        .ok 5),
+        .ok 5, false),
       ("a pointer copied byte by byte",
         "int f(int k) { int b = k; int *pb = &b; unsigned char *y = (unsigned char *)&pb; " ++
           "return *(int *)((unsigned long)y[0] | ((unsigned long)y[1] << 8) | " ++
           "((unsigned long)y[2] << 16) | ((unsigned long)y[3] << 24) | " ++
           "((unsigned long)y[4] << 32) | ((unsigned long)y[5] << 40) | " ++
-          "((unsigned long)y[6] << 48) | ((unsigned long)y[7] << 56)); }", .ok 5),
+          "((unsigned long)y[6] << 48) | ((unsigned long)y[7] << 56)); }", .ok 5, false),
       ("a struct holding a pointer copied byte by byte",
         "struct S { int *p; }; int f(int k) { int a = k; int b = k + 1; struct S s; struct S t; " ++
           "s.p = &a; unsigned char *d = (unsigned char *)&t; unsigned char *y = (unsigned char *)&s; " ++
           "for (int i = 0; i < 8; i++) d[i] = y[i]; d[0] = (unsigned char)(d[0] + 8); " ++
-          "return (int)((unsigned long)&b & 0) + *t.p; }", .ok 6),
+          "return (int)((unsigned long)&b & 0) + *t.p; }", .ok 6, false),
       -- the inner cast exposes p, and only then does the character read of
       -- p's own bytes expose a: one pass finds the first exposure alone
       ("two round trips in one statement",
@@ -2757,38 +2775,50 @@ private def runExposure : IO Unit := do
           "((unsigned long)((unsigned char *)(unsigned long)&p)[4] << 32) | " ++
           "((unsigned long)((unsigned char *)(unsigned long)&p)[5] << 40) | " ++
           "((unsigned long)((unsigned char *)(unsigned long)&p)[6] << 48) | " ++
-          "((unsigned long)((unsigned char *)(unsigned long)&p)[7] << 56)); }", .ok 6),
+          "((unsigned long)((unsigned char *)(unsigned long)&p)[7] << 56)); }", .ok 6, false),
+      -- the same shape through an unsigned long lvalue: the read that takes
+      -- the exposure is itself a 6.5p7 violation (§5.14)
+      ("two round trips through a punned lvalue",
+        "int f(int k) { int a = k + 1; int *p = &a; " ++
+          "return *(int *)*(unsigned long *)(unsigned long)&p; }", .ok 6, true),
       ("an object exposed after it ends",
         "int f(int k) { int *d = 0; int *pt = 0; { int t = k; pt = &t; } " ++
           "unsigned char *x = (unsigned char *)&d; unsigned char *y = (unsigned char *)&pt; " ++
           "for (int i = 0; i < 8; i++) x[i] = y[i]; " ++
-          "return (*(unsigned char *)&pt & 0) + *d; }", .error .oobDeref),
+          "return (*(unsigned char *)&pt & 0) + *d; }", .error .oobDeref, false),
       ("a synthesis before the exposure",
         "int f(int k) { int a = k; int b = k + 1; int *p = &a; int *pb = &b; int *q = p; " ++
           "unsigned char *x = (unsigned char *)&q; x[0] = (unsigned char)(x[0] + 8); " ++
-          "return *q + (*(unsigned char *)&pb & 0); }", .ok 6),
+          "return *q + (*(unsigned char *)&pb & 0); }", .ok 6, false),
       -- the check reads x through a round trip, so without the exposure its
       -- lvalue has no object and the clash with x++ goes unreported
       ("a check reading through an integer",
         "int f(int k) { int x = k; return x++ + *(int *)(unsigned long)&x; }",
-        .error .unsequenced),
+        .error .unsequenced, false),
       ("a check storing through an integer",
         "int f(int k) { int x = k; *(int *)(unsigned long)&x = x++; return x; }",
-        .error .unsequenced),
+        .error .unsequenced, false),
       -- (_Bool)pb compares with null and exposes nothing, so the address 8
       -- past a has no object and the read through it traps
       ("a cast to _Bool exposes nothing",
         "int f(int k) { int a = k; int b = k + 1; int *pa = &a; int *pb = &b; " ++
           "unsigned long ua = (unsigned long)pa; _Bool t = (_Bool)pb; " ++
-          "int *q = (int *)(ua + 8); return *q + (int)t; }", .error .oobDeref)] do
+          "int *q = (int *)(ua + 8); return *q + (int)t; }", .error .oobDeref, false)] do
     for d in [false, true] do
-      match ← runSrc src [.scalar (vi32 5)] d, v with
-      | .trapped t _, .error t' =>
-        if t != t' then throw (IO.userError s!"exposure: {name}: expected {repr t'}, got {repr t}")
-      | .done (some (.int _ r)), .ok v' =>
-        if r != v' then throw (IO.userError s!"exposure: {name}: expected {v'}, got {r}")
-      | r, _ => throw (IO.userError s!"exposure: {name}: expected {repr v}, got {repr r}")
-  IO.println "exposure: a statement sees its own exposures: a round trip through an integer in every statement that evaluates, a byte copy, two nested round trips and an unsequenced check's lvalues keep their object; an object exposed after it ends, and a cast to _Bool, give none"
+      let got ← runSrc src [.scalar (vi32 5)] d
+      if alias && d then
+        match got with
+        | .trapped .aliasViolation _ => pure ()
+        | r => throw (IO.userError
+            s!"exposure: {name} in detection mode: expected Trap.aliasViolation, got {repr r}")
+      else
+        match got, v with
+        | .trapped t _, .error t' =>
+          if t != t' then throw (IO.userError s!"exposure: {name}: expected {repr t'}, got {repr t}")
+        | .done (some (.int _ r)), .ok v' =>
+          if r != v' then throw (IO.userError s!"exposure: {name}: expected {v'}, got {r}")
+        | r, _ => throw (IO.userError s!"exposure: {name}: expected {repr v}, got {repr r}")
+  IO.println "exposure: a statement sees its own exposures: a round trip through an integer in every statement that evaluates, a byte copy, two nested round trips and an unsequenced check's lvalues keep their object; an object exposed after it ends, and a cast to _Bool, give none; the punned nested round trip traps in detection mode"
 
 -- casts between pointers and integers (tests/locations/ptrints.c): each
 -- value gcc and clang give at -O0 and -O2, none of them an address, and
@@ -3018,6 +3048,265 @@ private def runObjAlign : IO Unit := do
         if a == 16 && lv != nv then
           throw (IO.userError s!"objalign: f({k}): lean={lv} {compilerName} {opt}={nv}")
   IO.println "object alignment: an array variable of 16 bytes or more is 16-byte aligned, as gcc and clang place it"
+
+-- effective types (C11 6.5p6-7): a declared object's types at each offset,
+-- and the lvalue types 6.5p7 allows for each. The layouts are initConfig's,
+-- from layoutOf; the blocks are allocObjs' and placeArray's, each with its
+-- object's declared type at offset 0
+private def runEffTypes : IO Unit := do
+  let ti : CType := .scalar ⟨true, .int_⟩ false
+  let tsh : CType := .scalar ⟨true, .short_⟩ false
+  let tuc : CType := .scalar ⟨false, .char_⟩ false
+  let tsc : CType := .scalar ⟨true, .char_⟩ false
+  let tpc : CType := .scalar mkCharType false
+  let inner : CType := .struct "inner" 8 4 false
+  let outer : CType := .struct "outer" 16 4 false
+  let un : CType := .struct "un" 4 4 false
+  let defs : List CStructDef :=
+    [{ name := "inner", isUnion := false, fields := [("x", ti), ("y", tsh)] },
+     { name := "outer", isUnion := false, fields := [("in", inner), ("arr", .array ti 2)] },
+     { name := "un", isUnion := true, fields := [("i", ti), ("p", .array tsh 2), ("c", tuc)] },
+     { name := "sw", isUnion := false, fields := [("s", tsc)] },
+     { name := "pw", isUnion := false, fields := [("s", tpc)] }]
+  for d in defs do
+    let (_, size, align) := layoutOf d
+    let want := match d.name with
+      | "inner" => (8, 4) | "outer" => (16, 4) | "sw" | "pw" => (1, 1) | _ => (4, 4)
+    if (size, align) != want then
+      throw (IO.userError s!"eff types: {d.name}: expected size and align {want}, got {(size, align)}")
+  let m : Mem := { Mem.empty with layouts := defs.foldl (fun ls d =>
+    ls.insert d.name ((layoutOf d).1.map (fun (_, ty, off) => (ty, off)))) ∅ }
+  -- one block per object, as allocObjs leaves them, and one with nothing
+  -- recorded, as allocated storage is until a store gives it a type
+  let objs : List (String × CType × Nat × Nat) :=
+    [("o", outer, 16, 4), ("u", un, 4, 4), ("a", .array ti 3, 12, 16),
+     ("p", .ptr ti false, 8, 8), ("c", .array tuc 4, 4, 1), ("raw", ti, 4, 4),
+     ("pc", tpc, 1, 1), ("sc", tsc, 1, 1)]
+  let mut mem := m
+  let mut ids : Std.HashMap String BlockId := ∅
+  for (n, ty, size, align) in objs do
+    let some (m', b) := alloc mem size align
+      | throw (IO.userError s!"eff types: {n}: out of memory")
+    mem := if n == "raw" then m' else setEffTy m' b 0 ty
+    ids := ids.insert n b
+  let bid (n : String) : IO BlockId := match ids[n]? with
+    | some b => pure b
+    | none   => throw (IO.userError s!"eff types: no block for {n}")
+  let o ← bid "o"; let u ← bid "u"; let a ← bid "a"
+  let p ← bid "p"; let c ← bid "c"; let raw ← bid "raw"
+  let pc ← bid "pc"; let sc ← bid "sc"
+  -- the subobject types at each offset: a member's, every member of a union
+  -- at 0, an array's element, and none in padding
+  for (name, got, want) in [
+      ("outer at 0", effTypesAt mem o 0, [outer, inner, ti]),
+      ("inner.y at 4", effTypesAt mem o 4, [tsh]),
+      ("outer.arr at 8", effTypesAt mem o 8, [.array ti 2, ti]),
+      ("inner's padding at 6", effTypesAt mem o 6, []),
+      ("a union at 0", effTypesAt mem u 0, [un, ti, .array tsh 2, tsh, tuc]),
+      ("an array at 0", effTypesAt mem a 0, [.array ti 3, ti]),
+      ("an array element at 4", effTypesAt mem a 4, [ti]),
+      ("nothing recorded", effTypesAt mem raw 0, [])] do
+    if got != want then
+      throw (IO.userError s!"eff types: {name}: expected {repr want}, got {repr got}")
+  -- the lvalue types 6.5p7 allows there
+  for (name, got, want) in [
+      ("its own type", aliasOk mem ti a 4, true),
+      ("its own type, const", aliasOk mem (.scalar ⟨true, .int_⟩ true) a 4, true),
+      ("the unsigned counterpart", aliasOk mem (.scalar ⟨false, .int_⟩ false) a 4, true),
+      ("char", aliasOk mem (.scalar mkCharType false) o 6, true),
+      ("signed char", aliasOk mem (.scalar ⟨true, .char_⟩ false) o 6, true),
+      ("unsigned char", aliasOk mem tuc o 6, true),
+      ("a union's int member", aliasOk mem ti u 0, true),
+      ("a union's array member", aliasOk mem (.array tsh 2) u 0, true),
+      ("a union's char member", aliasOk mem tuc u 0, true),
+      ("the whole struct", aliasOk mem outer o 0, true),
+      ("a member struct at its own offset", aliasOk mem inner o 0, true),
+      ("a union holding the int object's type", aliasOk mem un a 4, true),
+      -- plain char is the counterpart of neither (6.2.5p15): the first is a
+      -- missed report kept (docs §5.14), the reverse refused
+      ("a struct holding signed char over a plain char", aliasOk mem (.struct "sw" 1 1 false) pc 0, true),
+      ("a struct holding plain char over a signed char", aliasOk mem (.struct "pw" 1 1 false) sc 0, false),
+      ("a block with nothing recorded", aliasOk mem tsh raw 0, true),
+      ("a different rank", aliasOk mem tsh a 4, false),
+      ("int * through void **", aliasOk mem (.ptr (.ptr (.void false) false) false) p 0, false),
+      ("_Bool over a character object", aliasOk mem (.scalar ⟨false, .bool_⟩ false) c 0, false),
+      ("an int lvalue in padding", aliasOk mem ti o 6, false),
+      -- only a type whose extent covers the access counts, so an aggregate
+      -- is not read through one the object's own type does not reach
+      ("a struct over the int array covering it", aliasOk mem inner o 8, false),
+      ("a struct wider than the object", aliasOk mem outer a 0, false),
+      -- an int array counts as its elements, by leaf (overArray)
+      ("two ints over an int array's last two elements", aliasOk mem (.array ti 2) a 4, true),
+      ("a struct with a short leaf over an int array", aliasOk mem inner a 0, false),
+      -- a pointer's struct type for a member access (designOk): the aggregate
+      -- bullet only over an object no member holds
+      ("a member struct's type at its offset, for a member access", aliasOk mem inner o 0 true, true),
+      ("a union holding int over a struct's int member, for a member access", aliasOk mem un o 0 true, false),
+      ("a union holding int over an int element, for a member access", aliasOk mem un a 4 true, true)] do
+    if got != want then
+      throw (IO.userError s!"eff types: {name}: expected {want}, got {got}")
+  -- per byte (6.5p6's second sentence): a store's type covers the bytes it
+  -- writes and replaces what was recorded there, while the bytes it does not
+  -- cover keep theirs, or none. storage with no declared type takes its types
+  -- this way, and a block with nothing over the bytes refuses no lvalue type
+  let tl : CType := .scalar ⟨true, .long_⟩ false
+  let some (m0, h) := alloc mem 8 8
+    | throw (IO.userError "eff types: h: out of memory")
+  let mi := setEffTy m0 h 0 ti
+  let mis := setEffTy mi h 2 tsh
+  let mil := setEffTy mi h 0 tl
+  for (name, got, want) in [
+      ("an int store's type at its offset", effTypesAt mi h 0, [ti]),
+      ("bytes the int store did not cover", effTypesAt mi h 4, []),
+      ("a short store over the int's last two bytes", effTypesAt mis h 2, [tsh]),
+      ("the int's bytes the short store left", effTypesAt mis h 0, [ti]),
+      ("a long store over all eight", effTypesAt mil h 0, [tl])] do
+    if got != want then
+      throw (IO.userError s!"eff types: {name}: expected {repr want}, got {repr got}")
+  for (name, got, want) in [
+      ("a short where nothing is recorded", aliasOk mi tsh h 4, true),
+      ("a short where the int is", aliasOk mi tsh h 0, false),
+      ("the int at its own offset", aliasOk mi ti h 0, true),
+      ("an int over bytes the short store took", aliasOk mis ti h 2, false),
+      ("the int type the long store replaced", aliasOk mil ti h 0, false),
+      ("the long at its own offset", aliasOk mil tl h 0, true)] do
+    if got != want then
+      throw (IO.userError s!"eff types: {name}: expected {want}, got {got}")
+  -- through the pipeline: the same object read and written through a short *,
+  -- whose address is 2-aligned, so the misaligned check does not fire first
+  for (name, src, v) in [
+      ("an int read through short *",
+        "int f(int k) { int v = k; short *q = (short *)&v; return *q; }", (5 : Int)),
+      ("an int written through short *",
+        "int f(int k) { int v = k; short *q = (short *)&v; *q = 1; return v; }", 1)] do
+    match ← runSrc src [.scalar (vi32 5)] with
+    | .done (some (.int _ r)) =>
+      if r != v then throw (IO.userError s!"eff types: {name}: expected {v}, got {r}")
+    | r => throw (IO.userError s!"eff types: {name}: expected {v}, got {repr r}")
+    match ← runSrc src [.scalar (vi32 5)] true with
+    | .trapped .aliasViolation _ => pure ()
+    | r => throw (IO.userError s!"eff types: {name} in detection mode: expected Trap.aliasViolation, got {repr r}")
+  -- an array argument's block records its array type (placeArray), so its
+  -- first int read through short * traps in detection mode too
+  let asrc := "int f(int *a) { short *q = (short *)a; return *q; }"
+  let aarg : List Arg := [.array #[vi32 5, vi32 6]]
+  match ← runSrc asrc aarg with
+  | .done (some (.int _ 5)) => pure ()
+  | r => throw (IO.userError s!"eff types: an array argument read through short *: expected 5, got {repr r}")
+  match ← runSrc asrc aarg true with
+  | .trapped .aliasViolation _ => pure ()
+  | r => throw (IO.userError s!"eff types: an array argument read through short * in detection mode: expected Trap.aliasViolation, got {repr r}")
+  -- a struct holding unsigned char read over a plain char object: allowed, a
+  -- missed report kept, so detection mode gives the value too
+  let csrc := "struct cw { unsigned char s; }; int f(int k) { char c = k; struct cw w = *(struct cw *)&c; return w.s; }"
+  for d in [false, true] do
+    match ← runSrc csrc [.scalar (vi32 6)] d with
+    | .done (some (.int _ 6)) => pure ()
+    | r => throw (IO.userError s!"eff types: a struct holding unsigned char over a plain char (detect {d}): expected 6, got {repr r}")
+  -- a whole struct wrap read and written over a struct pt's int member:
+  -- allowed, a missed report kept (the deviation table), though w->x traps
+  let wdefs := "struct pt { int x; int y; }; struct wrap { int x; }; "
+  for (name, src) in [
+      ("read", wdefs ++ "int f(int k) { struct pt p; p.x = k; p.y = 0; struct wrap t = *(struct wrap *)&p; return t.x; }"),
+      ("written", wdefs ++ "int f(int k) { struct pt p; p.x = 0; p.y = 0; struct wrap t; t.x = k; " ++
+        "struct wrap *w = (struct wrap *)&p; *w = t; return p.x; }")] do
+    for d in [false, true] do
+      match ← runSrc src [.scalar (vi32 7)] d with
+      | .done (some (.int _ 7)) => pure ()
+      | r => throw (IO.userError s!"eff types: a whole struct wrap {name} over a struct pt (detect {d}): expected 7, got {repr r}")
+  -- a 20-deep -> chain in detection mode: designOk walks it once per level
+  -- (exponential before, about 150 s at this depth)
+  let arrows := String.join (List.replicate 20 "->next")
+  let lsrc := "struct node { int v; struct node *next; }; int f(int k) { struct node n[21]; " ++
+    "for (int i = 0; i < 20; i++) { n[i].v = i; n[i].next = &n[i + 1]; } n[20].v = k; n[20].next = 0; " ++
+    s!"struct node *p = &n[0]; return p{arrows}->v; }"
+  let t0 ← IO.monoMsNow
+  match ← runSrc lsrc [.scalar (vi32 9)] true with
+  | .done (some (.int _ 9)) => pure ()
+  | r => throw (IO.userError s!"eff types: a 20-deep member chain in detection mode: expected 9, got {repr r}")
+  let ms := (← IO.monoMsNow) - t0
+  if ms > 5000 then
+    throw (IO.userError s!"eff types: a 20-deep member chain in detection mode took {ms} ms, over 5000")
+  IO.println "effective types: a declared object's types at each offset, the lvalue types 6.5p7 allows for each, and a store's types per byte"
+
+-- aliasing (tests/locations/aliasing.c): one case per access of C11 6.5p7.
+-- Cases 0 to 16, 30, 31, 33 to 35, 38 to 44 and 57 are the ones it allows: each
+-- gives the value gcc and clang give at -O0 and -O2, and detection mode
+-- leaves it alone. Cases 17 to 29, 32, 36, 37, 45 to 56, 58 and 59 are the ones it
+-- refuses: detection mode traps on the case's line, while defined mode reads
+-- or writes the bytes. A refused case's
+-- defined-mode value is this semantics' own and is not compared with a
+-- native build, since -O2 may assume the violation away, so main runs the
+-- allowed cases only
+private def runAliasing : IO Unit := do
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/aliasing.c"] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"aliasing: {repr e}"))
+  let run (k : Int) (d : Bool) := runProgram vp "f" [.scalar (vi32 k)] 10000 d
+  let allowed : List Nat := List.range 17 ++ [30, 31, 33, 34, 35] ++ List.range' 38 7 ++ [57]
+  let vals : List Int := [1, 2, 3, 4, 5, 6, 12, 5, 7, 37, 41, 122, 13, 156, 15, 2, 16,
+    2, 18, 1, 1, 1, 1, 254, 3, 50, 27, 14, 28, 29, 1, 32, 32, 33, 1, 35, 1, 37, 38, 39,
+    40, 41, 42, 13, 44, 46, 46, 65536, 48, 49, 50, 51, 52, 53, 54, 9, 56, 57, 58, 59]
+  let mut lean : List Int := []
+  for (k, v) in (List.range vals.length).zip vals do
+    match run k false with
+    | .ok (.done (some (.int _ v'))) =>
+      if v' != v then throw (IO.userError s!"aliasing: f({k}): expected {v}, got {v'}")
+      lean := lean ++ [v']
+    | r => throw (IO.userError s!"aliasing: f({k}): expected {v}, got {repr r}")
+  -- an access p7 refuses traps on its own line
+  for (k, line) in [(17, 145), (18, 147), (19, 150), (20, 152), (21, 158), (22, 162),
+      (23, 164), (24, 166), (25, 168), (26, 171), (27, 173), (28, 175), (29, 178),
+      (32, 186), (36, 194), (37, 195), (45, 209), (46, 212), (47, 215), (48, 218),
+      (49, 219), (50, 220), (51, 222), (52, 226), (53, 227), (54, 228), (55, 229),
+      (56, 230), (58, 235), (59, 236)] do
+    match run k true with
+    | .ok (.trapped .aliasViolation (some l)) =>
+      if l.line != line then
+        throw (IO.userError s!"aliasing: f({k}): expected a trap on line {line}, got {l.line}")
+    | r => throw (IO.userError s!"aliasing: f({k}): expected Trap.aliasViolation, got {repr r}")
+  -- an access it allows is the same in both modes
+  for k in allowed do
+    if (run k true).toOption != (run k false).toOption then
+      throw (IO.userError s!"aliasing: f({k}): detection mode gives {repr (run k true)}")
+  -- the allowed cases against gcc and clang, as runObjAlign compares
+  let src ← IO.FS.readFile "tests/locations/aliasing.c"
+  let cSrc := "#include <stdio.h>\n" ++ src ++
+    "int main(void) {\n" ++
+    String.join (allowed.map fun k => s!"    printf(\"%d\\n\", f({k}));\n") ++
+    "    return 0;\n" ++
+    "}\n"
+  let tmpDir := "/tmp/lean_aliasing"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
+  IO.FS.writeFile s!"{tmpDir}/t.c" cSrc
+  for (compilerPath, compilerName) in [("/usr/bin/gcc", "gcc"), ("/usr/bin/clang", "clang")] do
+    if !(← System.FilePath.pathExists compilerPath) then
+      throw (IO.userError s!"aliasing: compiler not found: {compilerPath}")
+    for opt in ["-O0", "-O2"] do
+      let binFile := s!"{tmpDir}/t_{compilerName}{opt}"
+      let cc ← IO.Process.output { cmd := compilerPath, args :=
+        #["-std=c11", "-Wall", "-Wextra", "-Werror", opt, "-o", binFile, s!"{tmpDir}/t.c"] }
+      if cc.exitCode != 0 then
+        throw (IO.userError s!"aliasing: {compilerName} {opt} compile failed:\n{cc.stderr}")
+      let r ← IO.Process.output { cmd := binFile, args := #[] }
+      if r.exitCode != 0 then throw (IO.userError s!"aliasing: {compilerName} {opt} run failed")
+      let cOut := r.stdout.splitOn "\n" |>.filter (!·.isEmpty)
+      if cOut.length != allowed.length then
+        throw (IO.userError
+          s!"aliasing: {compilerName} {opt}: got {cOut.length} lines, expected {allowed.length}")
+      for (k, (got, lv)) in allowed.zip (cOut.zip (allowed.map (lean.getD · 0))) do
+        let .some nv := parseDecIntLocal got
+          | throw (IO.userError s!"aliasing: {compilerName} {opt}: f({k}): unreadable {got}")
+        if nv != lv then
+          throw (IO.userError s!"aliasing: f({k}): lean={lv} {compilerName} {opt}={nv}")
+  -- the elaborated program renders as C gcc compiles
+  IO.FS.writeFile "/tmp/lean_aliasing_render.c" (render vp.prog)
+  -- translation_validate.sh's flags for an elaborated render
+  let rc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra", "-Werror",
+    "-Wno-unused-variable", "-c", "/tmp/lean_aliasing_render.c", "-o", "/tmp/lean_aliasing_render.o"] }
+  if rc.exitCode != 0 then
+    throw (IO.userError s!"aliasing: rendered program does not compile: {rc.stderr}")
+  IO.println "aliasing: each access 6.5p7 allows gives the value gcc and clang give in both modes; each one it refuses traps in detection mode on its line"
 
 -- the refinement proof runs CPrograms.PairOrder: it must be the pipeline's
 -- own output for the corpus program, and start what initConfig starts
@@ -5095,6 +5384,8 @@ def main : IO Unit := do
   runExposure
   runPtrInts
   runObjAlign
+  runEffTypes
+  runAliasing
   runStrings
   runCompounds
   runPairOrderLink

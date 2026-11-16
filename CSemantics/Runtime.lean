@@ -370,6 +370,7 @@ inductive Trap where
   | unsequenced                               -- two evaluations with no order between them, one writing an object the other accesses
   | misaligned                                -- detection mode: a pointer cast to a type its address is not aligned for
   | addrTruncated                             -- detection mode: an address cast to an integer type too narrow for it
+  | aliasViolation                            -- detection mode: an access through an lvalue type the object's effective type does not allow (6.5p7)
   deriving Repr, BEq
 
 -- the C11 Annex J.2 entries a trap is, counting J.2's bullets in order
@@ -394,12 +395,13 @@ def Trap.j2 : Trap → List Nat
   | .unsequenced => [35]
   | .addrTruncated => [24]
   | .misaligned => [25]
+  | .aliasViolation => [37]
   | .unboundVar _ | .notCore _ | .unknownFunction _ | .unrepresentableLiteral _ _ _ => []
 
 -- the clauses J.2 cites for its entry n
 def j2Clause : Nat → String
   | 9 | 10 => "6.2.4" | 11 => "6.2.4, 6.7.9, 6.8" | 12 => "6.2.6.1" | 24 | 25 => "6.3.2.3"
-  | 35 | 36 => "6.5" | 43 => "6.5.3.2" | 45 => "6.5.5" | 46 | 47 | 48 | 49 => "6.5.6"
+  | 35 | 36 | 37 => "6.5" | 43 => "6.5.3.2" | 45 => "6.5.5" | 46 | 47 | 48 | 49 => "6.5.6"
   | 33 => "6.4.5" | 51 | 52 => "6.5.7" | 53 => "6.5.8" | 64 => "6.7.3" | 88 => "6.9.1"
   | _ => ""
 
@@ -445,6 +447,12 @@ structure Mem where
   next    : Nat
   -- the blocks a pointer to was read at a non-pointer type (TS 6010)
   exposed : List BlockId := []
+  -- a block's effective types, each at its offset (C11 6.5p6); absent or
+  -- empty is none yet, which allocated storage takes from a store
+  effTys  : Std.HashMap BlockId (List (Nat × CType)) := ∅
+  -- each struct or union tag's members with their offsets, for the
+  -- subobject types an effective type covers
+  layouts : Std.HashMap String (List (CType × Nat)) := ∅
   deriving Repr, BEq
 
 -- above 2^32, as on x86-64
