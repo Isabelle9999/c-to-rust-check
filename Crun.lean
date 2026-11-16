@@ -64,16 +64,19 @@ where
 private def usage := "usage: crun <file.c> <fn> [--fuel N] [--steps] [--detect] [--report] <arg>..."
 
 -- --report: the run as one JSON object (ADR 0018); a defined run whose
--- result may depend on call order lists where (ADR 0021)
+-- result may depend on call order lists where (ADR 0021), and the blocks it
+-- left allocated (7.22.3), which are a note and not a trap
 private def report (file : String) (n : Nat) (r : RunResult) (structs : List CStructDef)
-    (notes : List (Option Loc × List String)) : Lean.Json :=
+    (notes : List (Option Loc × List String)) (leaks : List (Option Loc × Nat)) : Lean.Json :=
   let loc : Option Loc → Lean.Json
     | .some l => .str (locToString file l)
     | .none   => .null
   match r with
   | .done _ => .mkObj ([("outcome", ("defined" : Lean.Json)), ("result", renderResult file r structs), ("steps", n)] ++
-      if notes.isEmpty then [] else
-        [("order", Lean.toJson (notes.map fun (l, cs) => Lean.Json.mkObj [("loc", loc l), ("calls", Lean.toJson cs)]))])
+      (if notes.isEmpty then [] else
+        [("order", Lean.toJson (notes.map fun (l, cs) => Lean.Json.mkObj [("loc", loc l), ("calls", Lean.toJson cs)]))]) ++
+      if leaks.isEmpty then [] else
+        [("leaks", Lean.toJson (leaks.map fun (l, b) => Lean.Json.mkObj [("loc", loc l), ("bytes", Lean.toJson b)]))])
   | .trapped t l => .mkObj [("outcome", "undefined"),
       ("trap", ((toString (repr t)).splitOn " ").head!.replace "Trap." ""),
       ("j2", Lean.toJson t.j2), ("clauses", Lean.toJson (t.j2.map j2Clause)),
@@ -136,19 +139,22 @@ def main (args : List String) : IO Unit := do
   | .error .OutOfMemory =>
     let r : RunResult := .outOfMemory none
     if steps then IO.eprintln "STEPS 0"
-    IO.println (if rep then (report prog.file 0 r vp.prog.structs []).compress
+    IO.println (if rep then (report prog.file 0 r vp.prog.structs [] []).compress
       else renderResult prog.file r vp.prog.structs)
     IO.Process.exit 8
   | .error e  => exitWith 4 s!"crun: {repr e}"
   | .ok c0 =>
     let (n, r, o) := runObs c0 {} fuel
     if steps then IO.eprintln s!"STEPS {n}"
-    -- a result another call order may change (C11 6.5.2.2p10)
+    -- a result another call order may change (C11 6.5.2.2p10), and the
+    -- blocks the run left allocated (7.22.3)
     if !rep then
       if let .done _ := r then
         for (l, cs) in o.notes do
           IO.eprintln (withLoc prog.file l s!"order-dependent: {", ".intercalate cs}")
-    IO.println (if rep then (report prog.file n r vp.prog.structs o.notes).compress
+        for (l, b) in o.leaks do
+          IO.eprintln (withLoc prog.file l s!"leak: {b} bytes")
+    IO.println (if rep then (report prog.file n r vp.prog.structs o.notes o.leaks).compress
       else renderResult prog.file r vp.prog.structs)
     match r with
     | .done _      => IO.Process.exit 0

@@ -26,6 +26,9 @@ Each input is classified as:
   NONDETERMINISTIC  the input would otherwise be DEFINED but a second run
                of the plain-gcc binary produces different output; generation
                fails immediately.
+  LEAK         a sanitizer build's leak checker reports a block still
+               allocated at exit; a leak is not UB, and a corpus program
+               frees what it allocates, so generation fails immediately.
 
 bench/baseline/<name>.txt holds only DEFINED cases (same format as before).
 bench/baseline/<name>.ub.txt holds UB cases (input TAB check-name).
@@ -83,6 +86,9 @@ _SAN_ENV = {
 }
 
 _SUMMARY_RE = re.compile(r"SUMMARY:\s+\S+:\s+(\S+)")
+
+# the leak checker's summary, whose first word is a byte count
+_LEAK_RE = re.compile(r"SUMMARY:\s+\S+:\s+\d+ byte\(s\) leaked")
 
 _TIMEOUT = 10  # seconds per input
 
@@ -213,18 +219,27 @@ def _classify_results(
     For RESOURCE: data is a reason string.
     For DISAGREE: data is (gcc_out, clang_out).
     For NONDETERMINISTIC: data is None.
+    For LEAK: data is the sanitizer build that reported the leak.
     """
     # UB: sanitizer build exits nonzero with SUMMARY line.
     # stack-overflow is resource exhaustion, not a language-level UB: classify RESOURCE.
+    # a leak is not UB either: LEAK, which stops generation, once every
+    # build's report is read, so a leak never hides another build's UB
+    leak = None
     for san in ("gcc_san", "clang_san", "clang_msan"):
         san_rc, _, san_err, san_to = results[san]
         if san_rc != 0 and not san_to:
+            if _LEAK_RE.search(san_err):
+                leak = leak or san
+                continue
             m = _SUMMARY_RE.search(san_err)
             if m:
                 check = m.group(1)
                 if check == "stack-overflow":
                     return ("RESOURCE", f"stack-overflow in {san}")
                 return ("UB", check)
+    if leak:
+        return ("LEAK", leak)
 
     # RESOURCE: any build timed out or killed by signal (no SUMMARY)
     for bname, (rc, _, _, timed_out) in results.items():
@@ -351,6 +366,13 @@ def generate(name: str, params: list) -> None:
                 print(
                     f"NONDETERMINISTIC: {name}  input={s!r}\n"
                     f"  two gcc plain runs produced different output",
+                    file=sys.stderr,
+                )
+                sys.exit(1)
+            elif kind == "LEAK":
+                print(
+                    f"LEAK: {name}  input={s!r}\n"
+                    f"  {data} reports a leak; a corpus program frees what it allocates",
                     file=sys.stderr,
                 )
                 sys.exit(1)

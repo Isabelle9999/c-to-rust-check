@@ -151,6 +151,27 @@ _ITYPE_MAP: dict[tuple[str, ...], str] = {
     ("int", "long", "long", "unsigned"): "ullong",
 }
 
+# C11 7.22.3: the allocation functions a program may declare at file scope,
+# each with its own prototype's result and parameter types, size_t as
+# unsigned long on x86-64
+_VOIDP: dict[str, object] = {"ptr": "void"}
+_HEAP_PROTOS: dict[str, tuple[object, list[object]]] = {
+    "malloc": (_VOIDP, ["ulong"]),
+    "calloc": (_VOIDP, ["ulong", "ulong"]),
+    "realloc": (_VOIDP, [_VOIDP, "ulong"]),
+    "free": ("void", [_VOIDP]),
+}
+
+
+def _no_typedef(ty: object) -> object:
+    """A type with its use-site typedef names dropped, so a size_t typedef
+    reads as the type it names."""
+    if isinstance(ty, dict):
+        out = {k: _no_typedef(v) for k, v in ty.items() if k != "typedef"}
+        return out["type"] if set(out) == {"type"} else out
+    return ty
+
+
 # ── integer constant parsing ──────────────────────────────────────────────────
 
 _HEX_DIGITS = "0123456789abcdefABCDEF"
@@ -289,6 +310,8 @@ class Exporter:
         self._func_name = ""  # the function being read
         self._register: set[str] = set()  # register objects, this function
         self._lines: list[str] = []  # the source, for designators
+        self._libs: list[str] = []  # library functions declared, in order
+        self._unseen: set[str] = set()  # library functions called undeclared
 
     def _loc_dict(self, coord: object) -> dict:  # type: ignore[type-arg]
         """Return a loc dict from a pycparser Coord, or empty dict if absent."""
@@ -350,6 +373,12 @@ class Exporter:
             return tag
         members: list = []
         for e in node.values.enumerators if node.values else []:
+            if e.name in self._libs:
+                # 6.7p3, or hiding the declared function (6.2.1p4)
+                self._reject(
+                    getattr(e, "coord", coord),
+                    f"RejectUnsupported({e.name} declared as an enumeration constant)",
+                )
             member: dict = {"name": e.name}  # type: ignore[type-arg]
             if e.value is not None:
                 member["value"] = self._expr(e.value)
@@ -428,6 +457,13 @@ class Exporter:
             # 6.9p2
             self._reject(coord, f"RejectUnsupported({st} at file scope)")
         prev = self._file.get(node.name)
+        if node.name in _HEAP_PROTOS and (
+            node.name in self._libs
+            or not (prev["internal"] if prev else st == "static")
+        ):
+            # reserved with external linkage (7.1.3), and one name for an
+            # object and a declared function (6.7p3)
+            self._reject(coord, f"RejectUnsupported({node.name} declared as an object)")
         # 6.2.2p7: internal and external linkage for one name; an extern in
         # a block before any file-scope declaration gives external linkage
         if (
@@ -469,6 +505,19 @@ class Exporter:
         """A block-scope static (6.2.4p3) is an object for the whole run, under
         a name no other declaration in the file has; a block-scope extern
         names the file-scope object (6.2.2p4)."""
+        if node.name in _HEAP_PROTOS and (
+            self._storage(node) == "extern" or node.name in self._libs
+        ):
+            # an extern one is reserved (7.1.3), a static one hides the
+            # declared function (6.2.1p4)
+            what = (
+                "declared as an object"
+                if self._storage(node) == "extern"
+                else "hides the library function"
+            )
+            self._reject(
+                getattr(node, "coord", None), f"RejectUnsupported({node.name} {what})"
+            )
         if self._storage(node) == "extern":
             if node.init is not None:
                 # 6.7.9p5
@@ -538,6 +587,7 @@ class Exporter:
         except Exception as exc:
             raise Reject("RejectUnsupported(ParseError)") from exc
         funcs = []
+        self._libs, self._unseen = [], set()
         self._statics, self._file, self._hoist, self._externs = [], {}, {}, []
         self._gname, self._early, self._xbind = {}, set(), set()
         self._uses, self._seen = set(), set()
@@ -579,6 +629,8 @@ class Exporter:
                 self._file_object(node)
             elif isinstance(node, c_ast.FuncDef):
                 funcs.append(self._func(node))
+            elif isinstance(node, c_ast.Decl) and isinstance(node.type, c_ast.FuncDecl):
+                self._lib_decl(node)
             elif isinstance(node, c_ast.Decl) and isinstance(node.type, c_ast.TypeDecl):
                 # typedef or bare enum definition at file scope
                 if "typedef" in (node.quals or []) or (
@@ -653,8 +705,13 @@ class Exporter:
         result: dict = {
             "file": os.path.basename(path),
             "functions": funcs,
-            "schema_version": 13,
+            "schema_version": 14,
         }
+        # one called before its declaration is left out, so validate rejects
+        # the call as undeclared (UnknownFunction)
+        libs = [n for n in self._libs if n not in self._unseen]
+        if libs:
+            result["libs"] = libs
         if self._statics:
             result["statics"] = [
                 {
@@ -910,6 +967,12 @@ class Exporter:
                     getattr(p, "coord", None),
                     "RejectUnsupported(parameter without a name)",
                 )
+            if p.name in _HEAP_PROTOS and p.name in self._libs:
+                # it hides the declared function (6.2.1p4)
+                self._reject(
+                    getattr(p, "coord", None),
+                    f"RejectUnsupported({p.name} hides the library function)",
+                )
             ty = self._param_type(p.type)
             name = self._declare(p.name)
             # 6.7.6.3p2: register is a parameter's only storage class
@@ -925,8 +988,59 @@ class Exporter:
 
     # ── function ──────────────────────────────────────────────────────────────
 
+    def _lib_decl(self, node: c_ast.Decl) -> None:
+        """A file-scope function declaration: one of C11 7.22.3's four, with
+        its own prototype; a repeated identical one is one declaration
+        (6.7p3)."""
+        coord = getattr(node, "coord", None)
+        name = node.name
+        proto = _HEAP_PROTOS.get(name)
+        if proto is None:
+            self._reject(coord, f"RejectUnsupported({name} declared, not defined)")
+            raise Reject("unreachable")
+        st = self._storage(node)
+        if st not in ("", "extern"):
+            self._reject(coord, f"RejectUnsupported(storage {st} on {name})")
+        # one name, a function and an object or constant before it (6.7p3)
+        if name in self._file:
+            self._reject(coord, f"RejectUnsupported({name} declared as an object)")
+        if name in self._enum_consts:
+            self._reject(
+                coord, f"RejectUnsupported({name} declared as an enumeration constant)"
+            )
+        func_decl = node.type
+        ret_decl = func_decl.type
+        ret = (
+            self._ptr_type(ret_decl)
+            if isinstance(ret_decl, c_ast.PtrDecl)
+            else self._scalar_type(ret_decl)
+        )
+        # a prototype need name no parameter (6.7.6.3p1)
+        params: list[object] = []
+        for p in func_decl.args.params if func_decl.args else []:
+            if isinstance(p, c_ast.EllipsisParam):
+                self._reject(
+                    coord, f"RejectUnsupported({name} not its 7.22.3 prototype)"
+                )
+                raise Reject("unreachable")
+            ty = _no_typedef(self._param_type(p.type))
+            # a parameter's own qualifier is not its type's (6.7.6.3p15)
+            if isinstance(ty, dict) and ty.pop("const", False) and set(ty) == {"type"}:
+                ty = ty["type"]
+            params.append(ty)
+        if (_no_typedef(ret), params) != proto:
+            self._reject(coord, f"RejectUnsupported({name} not its 7.22.3 prototype)")
+        if name not in self._libs:
+            self._libs.append(name)
+
     def _func(self, node: c_ast.FuncDef) -> dict:  # type: ignore[type-arg]
         decl = node.decl
+        if decl.name in _HEAP_PROTOS:
+            # C11 7.1.3: the name is reserved
+            self._reject(
+                getattr(decl, "coord", None),
+                f"RejectUnsupported(definition of {decl.name})",
+            )
         func_decl = decl.type  # FuncDecl
         ret_decl = func_decl.type  # TypeDecl or PtrDecl
         ret = (
@@ -1042,6 +1156,11 @@ class Exporter:
             # a for declaration (6.8.5p3), or not an object in a block
             self._reject(coord, f"RejectUnsupported({st} declaration here)")
         ty = self._obj_type(node)
+        if node.name in _HEAP_PROTOS and node.name in self._libs:
+            # it hides the declared function (6.2.1p4)
+            self._reject(
+                coord, f"RejectUnsupported({node.name} hides the library function)"
+            )
         name = self._declare(node.name)
         if st == "register":
             # 6.3.2.1p3: a register array has no address to decay to
@@ -1298,6 +1417,9 @@ class Exporter:
                     f"RejectUnsupported(FuncCall.name={type(node.name).__name__})"
                 )
             args = [self._expr(a) for a in (node.args.exprs if node.args else [])]
+            # called before its declaration: undeclared (6.5.1p2)
+            if node.name.name in _HEAP_PROTOS and node.name.name not in self._libs:
+                self._unseen.add(node.name.name)
             return {"args": args, "kind": "call", "name": node.name.name}
 
         # assignment expression (e.g. inside comma in min3)

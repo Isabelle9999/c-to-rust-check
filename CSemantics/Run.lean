@@ -138,12 +138,22 @@ theorem run_stuck_stable {c c0 : Config} {n : Nat}
 -- bytes touched: (write, address, size)
 abbrev Foot := Std.HashSet (Bool × Nat × Nat)
 
+-- the blocks an allocation returned (C11 7.22.3) that are still live, each
+-- with the location of the call that made it and its size, in block order
+def leaksOf (m : Mem) : List (Option Loc × Nat) :=
+  (List.range m.blocks.size).filterMap fun b =>
+    match m.heaps[b]?, m.blocks[b]? with
+    | some loc, some blk => if blk.live then some (loc, blk.size) else none
+    | _, _               => none
+
 -- per active frame, innermost first: its footprint so far and its finished
--- calls' footprints by result variable; and the notes, each a check's
--- location and the calls whose order matters there
+-- calls' footprints by result variable; the notes, each a check's location
+-- and the calls whose order matters there; and the blocks the run left
+-- allocated, in detection mode
 structure Obs where
   frames : List (Foot × Std.HashMap String Foot) := [(∅, ∅)]
   notes  : List (Option Loc × List String) := []
+  leaks  : List (Option Loc × Nat) := []
 
 mutual
 
@@ -217,7 +227,7 @@ def stepFoot (c : Config) : List (Bool × Nat × Nat) :=
 def orderNotes (c : Config) (done : Std.HashMap String Foot) (a b : List (CExpr × Bool × CExpr)) :
     List (List String) :=
   let on (g : CExpr) := match evalExpr c.mem c.env g with
-    | .ok (.indet _) => false
+    | .ok (.indet _ _) => false
     | .ok v => !isZero v
     | .error _ => false
   let side (xs : List (CExpr × Bool × CExpr)) : List (Option String × List (Bool × Nat × Nat)) :=
@@ -265,15 +275,20 @@ def observe (c c' : Config) (o : Obs) : Obs :=
       else (fp, done) :: up
     { frames, notes }
 
+-- the observer at the step that ends the run: the blocks left allocated,
+-- in detection mode
+def ending (c : Config) (o : Obs) : Obs :=
+  if c.env.detect then { o with leaks := leaksOf c.mem } else o
+
 -- run with the observer: run's result (runObs_run), the steps taken, and
 -- the observer
 def runObs (c : Config) (o : Obs) : Nat → Nat × RunResult × Obs
-  | 0     => (0, .outOfFuel c.curLoc, o)
+  | 0     => (0, .outOfFuel c.curLoc, ending c o)
   | n + 1 => match step? c with
-             | none                      => (0, .stuck c, o)
-             | some (.halt (.done v))    => (0, .done v, o)
-             | some (.halt (.trapped t)) => (0, .trapped t (trapLoc c t), o)
-             | some (.halt .outOfMemory) => (0, .outOfMemory c.curLoc, o)
+             | none                      => (0, .stuck c, ending c o)
+             | some (.halt (.done v))    => (0, .done v, ending c o)
+             | some (.halt (.trapped t)) => (0, .trapped t (trapLoc c t), ending c o)
+             | some (.halt .outOfMemory) => (0, .outOfMemory c.curLoc, ending c o)
              | some (.cont c')           =>
                  let (k, r, o') := runObs c' (observe c c' o) n
                  (k + 1, r, o')
@@ -337,7 +352,7 @@ def renderResult (file : String) (r : RunResult) (structs : List CStructDef := [
   | .done (.some (.int _ v)) => toString v
   | .done (.some (.ptr _ p)) => s!"PTR {p.addr}"
   -- unreachable: returning an indeterminate value traps (D5)
-  | .done (.some (.indet _)) => "INDET"
+  | .done (.some (.indet _ _)) => "INDET"
   | .done (.some (.agg ty cells)) => viewValue structs ty cells
   | .done .none               => "DONE_VOID"
   | .trapped t loc            =>
@@ -462,14 +477,16 @@ private def typeCheckProg (prog : CProgram) (enumConsts : List String) (enumType
   let statics := prog.statics.map (fun s => (s.name, s.ty))
   let funcs := prog.functions.map (fun g => (g.name, g))
   -- a static's initializer as an initialization (6.7.9p11)
-  let ctx0 : TyCtx := { vars := statics, funcs, structs := prog.structs, lits := prog.lits }
+  let ctx0 : TyCtx := { vars := statics, funcs, structs := prog.structs, lits := prog.lits,
+                        libs := prog.libs }
   prog.statics.forM fun s =>
     typeCheckStmt ctx0 enumConsts enumTypes (.scalar ⟨true, .int_⟩ false) s.loc (.decl s.name s.ty s.init)
   prog.functions.forM fun f => do
     -- C11 6.7.6.3p4: a parameter's type is complete
     if let some p := f.params.find? (isVoid ·.ty) then .error (f.loc, .IncompleteType p.ty)
     let scope := f.params.map (fun p => (p.name, p.ty)) ++ f.body.flatMap declaredTypes ++ statics
-    let ctx : TyCtx := { vars := scope, funcs, structs := prog.structs, lits := prog.lits }
+    let ctx : TyCtx := { vars := scope, funcs, structs := prog.structs, lits := prog.lits,
+                         libs := prog.libs }
     f.body.forM (typeCheckStmt ctx enumConsts enumTypes f.ret f.loc)
 
 -- one stage of the pipeline below failed; each variant carries exactly what
@@ -630,14 +647,15 @@ theorem step_runnable {c c' : Config} (h : Runnable c) (hs : Step c (.cont c')) 
       simp only [contOK, List.all_cons, Bool.and_eq_true] at hr ⊢
       exact ⟨⟨hs, hr.1⟩, hr.2⟩
   | declNone hcont | declOk hcont _ _ | assignScalar hcont _ _ _ | assignIndex hcont _
-  | exprstmtOk hcont _ _ | whlEnterSkip hcont _ _ | assignDeref hcont _ | objOk hcont _ =>
+  | exprstmtOk hcont _ _ | whlEnterSkip hcont _ _ | assignDeref hcont _ | objOk hcont _
+  | heapDecl hcont _ _ | heapAssign hcont _ _ _ | heapExprstmt hcont _ _ =>
       rw [hcont] at hk
       exact ⟨(contOK_tail hk).2, rfl, hfr, hf⟩
   | brkUnwind hcont hu =>
       rw [hcont] at hk
       obtain ⟨h1, h2⟩ := contOK_unwind (contOK_tail hk).2 hu
       exact ⟨h1, h2, hfr, hf⟩
-  | callDecl hcont hfunc _ | callAssign hcont _ hfunc _ | callExprstmt hcont hfunc _ =>
+  | callDecl hcont _ hfunc _ | callAssign hcont _ _ hfunc _ | callExprstmt hcont _ hfunc _ =>
       rw [hcont] at hk
       refine ⟨?_, rfl, ?_, hf⟩
       · simp only [contOK, unwindToLoop, Option.isSome_none, Bool.and_true]

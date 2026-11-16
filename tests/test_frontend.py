@@ -106,14 +106,14 @@ def test_reject(name: str, error: str) -> None:
 
 
 def test_golden_schema_version() -> None:
-    """Every golden JSON must carry schema_version: 13."""
+    """Every golden JSON must carry schema_version: 14."""
     for name in _PROGRAMS:
         golden = os.path.join(_GOLDENS, f"{name}.json")
         with open(golden) as f:
             data = json.load(f)
         assert (
-            data.get("schema_version") == 13
-        ), f"{name}.json missing schema_version: 13"
+            data.get("schema_version") == 14
+        ), f"{name}.json missing schema_version: 14"
 
 
 def test_reject_goto_full_message() -> None:
@@ -738,3 +738,108 @@ def test_compound_postfix(tmp_path: Any) -> None:
         and "sizeof" in kinds
         and "incdec" in kinds
     )
+
+
+_HEAP_SRC = (
+    "typedef unsigned long size_t;\n"
+    "void *malloc(size_t);\n"
+    "void *calloc(size_t n, size_t s);\n"
+    "extern void *realloc(void *, size_t);\n"
+    "void free(void *p);\n"
+    "void *malloc(unsigned long);\n"
+    "int f(void) { int *p = malloc(sizeof(int)); p = realloc(p, 8);\n"
+    "  char *c = calloc(4, 1); p[0] = 3; int r = p[0] + c[0];\n"
+    "  free(p); free(c); return r; }\n"
+)
+
+
+def test_heap_decls(tmp_path: Any) -> None:
+    """The four allocation functions declared at file scope, one through a
+    size_t typedef, are "libs" in declaration order; a repeated identical
+    declaration is one (6.7p3), and each call is a plain call node."""
+    path = tmp_path / "t.c"
+    path.write_text(_HEAP_SRC)
+    result = subprocess.run(
+        ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)
+    assert data["libs"] == ["malloc", "calloc", "realloc", "free"]
+    assert data["schema_version"] == 14
+    calls = [
+        e
+        for e in _collect_exprs(data["functions"][0])
+        if isinstance(e, dict) and e.get("kind") == "call"
+    ]
+    assert [c["name"] for c in calls] == [
+        "malloc",
+        "realloc",
+        "calloc",
+        "free",
+        "free",
+    ]
+    assert [len(c["args"]) for c in calls] == [1, 2, 2, 1, 1]
+
+
+_HEAP_REJECTS = [
+    ("int malloc(unsigned long);", "malloc not its 7.22.3 prototype"),
+    ("void *malloc(int);", "malloc not its 7.22.3 prototype"),
+    ("void *malloc(unsigned long, int);", "malloc not its 7.22.3 prototype"),
+    ("void *malloc();", "malloc not its 7.22.3 prototype"),
+    ("void *realloc(void *, unsigned long, ...);", "realloc not its 7.22.3 prototype"),
+    ("int puts(const char *);", "puts declared, not defined"),
+    ("static void free(void *);", "storage static on free"),
+    # a declaration in a block: no type of its own to read
+    ("int g(void){ void *malloc(unsigned long); return 0; }", "FuncDecl"),
+    # 7.1.3: the name is reserved
+    ("void free(void *p){ (void)p; }", "definition of free"),
+]
+
+
+def test_heap_decl_qualified_params(tmp_path: Any) -> None:
+    """A parameter's own qualifier is not part of the prototype's type
+    (6.7.6.3p15), so these are malloc's and free's prototypes."""
+    path = tmp_path / "t.c"
+    path.write_text(
+        "typedef unsigned long size_t;\n"
+        "void *malloc(const size_t n);\n"
+        "void free(void *const p);\n"
+        "int f(void) { int *p = malloc(4); free(p); return 0; }\n"
+    )
+    result = subprocess.run(
+        ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["libs"] == ["malloc", "free"]
+
+
+def test_heap_call_before_decl(tmp_path: Any) -> None:
+    """A library function called before its declaration is undeclared at
+    the call (6.5.1p2): it is left out of "libs", so validate rejects the
+    call as UnknownFunction; the one declared first stays."""
+    path = tmp_path / "t.c"
+    path.write_text(
+        "void free(void *);\n"
+        "void *g(void) { return malloc(4); }\n"
+        "void *malloc(unsigned long);\n"
+        "int f(void) { void *p = malloc(4); free(p); free(g()); return 0; }\n"
+    )
+    result = subprocess.run(
+        ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["libs"] == ["free"]
+
+
+def test_heap_decl_rejects(tmp_path: Any) -> None:
+    """A function declaration or definition C or 7.22.3 does not allow."""
+    for i, (src, error) in enumerate(_HEAP_REJECTS):
+        path = tmp_path / f"t{i}.c"
+        path.write_text(src + "\nint f(void){ return 0; }\n")
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+        )
+        assert result.returncode == 2, src
+        assert result.stderr.strip().endswith(
+            f"RejectUnsupported({error})"
+        ), f"{src}: {result.stderr.strip()}"

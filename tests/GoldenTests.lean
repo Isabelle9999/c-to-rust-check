@@ -333,7 +333,7 @@ private def buildPairTest
       if op == "<<" && a < 0 then continue
       let env : Env := { scalars := Std.HashMap.ofList [("a", .some (mkVal tyA a)), ("b", .some (mkVal tyB b))] }
       match evalExpr Mem.empty env (.binop op (.var "a") (.var "b")) with
-      | .error _ | .ok (.ptr _ _) | .ok (.indet _) | .ok (.agg _ _) => trapCnt := trapCnt + 1
+      | .error _ | .ok (.ptr _ _) | .ok (.indet _ _) | .ok (.agg _ _) => trapCnt := trapCnt + 1
       | .ok (.int ty n) =>
           let fmt  := fmtFor ty
           let rty  := if op == "<<" || op == ">>" then sct else ct
@@ -678,7 +678,7 @@ private def runArithDiffTest : IO Unit := do
       | .ok v =>
           let vs := match v with
             | .int _ n => toString n
-            | .ptr _ _ | .indet _ | .agg _ _ => "ptr"
+            | .ptr _ _ | .indet _ _ | .agg _ _ => "ptr"
           expList := expList ++ [vs]
           let al := i32ToLit a
           let bl := i32ToLit b
@@ -738,7 +738,7 @@ private def runDiffI32I64 : IO Unit := do
               if ty == (⟨true, .long_⟩ : IntType) then ("%lld", toString n)
               else if ty == (⟨false, .int_⟩ : IntType) then ("%u", toString n)
               else ("%d", toString n)
-            | .ptr _ _ | .indet _ | .agg _ _ => ("%d", "ptr")
+            | .ptr _ _ | .indet _ _ | .agg _ _ => ("%d", "ptr")
           expList := expList ++ [vs]
           -- shifts (C11 6.5.7p3): a is int32 already (rank ≥ int), so
           -- promotion is a no-op and the result stays int32, regardless of
@@ -797,7 +797,7 @@ private def runDiffI32U32 : IO Unit := do
               if ty == (⟨false, .int_⟩ : IntType) then ("%u", toString n)
               else if ty == (⟨true, .long_⟩ : IntType) then ("%lld", toString n)
               else ("%d", toString n)
-            | .ptr _ _ | .indet _ | .agg _ _ => ("%d", "ptr")
+            | .ptr _ _ | .indet _ _ | .agg _ _ => ("%d", "ptr")
           expList := expList ++ [vs]
           -- shifts (C11 6.5.7p3): a is int32 already (rank ≥ int); the
           -- result stays signed int32, unlike every op above, which converts
@@ -851,7 +851,7 @@ private def runDiffI8 : IO Unit := do
       | .ok v =>
           let vs := match v with
             | .int _ n => toString n
-            | .ptr _ _ | .indet _ | .agg _ _ => "ptr"
+            | .ptr _ _ | .indet _ _ | .agg _ _ => "ptr"
           expList8 := expList8 ++ [vs]
           let expr := match op with
             | "+"  => "(a + b)"
@@ -893,7 +893,7 @@ private def runDiffI8 : IO Unit := do
       | .ok v =>
           let vs := match v with
             | .int _ n => toString n
-            | .ptr _ _ | .indet _ | .agg _ _ => "ptr"
+            | .ptr _ _ | .indet _ _ | .agg _ _ => "ptr"
           expListB := expListB ++ [vs]
           let expr := match op with
             | "+"  => "(int32_t)((uint32_t)(int32_t)(int8_t)a + (uint32_t)b)"
@@ -937,7 +937,7 @@ private def runDiffIntChar : IO Unit := do
       match evalExpr Mem.empty env (.binop op (.var "a") (.var "b")) with
       | .error _ => trapCnt := trapCnt + 1
       | .ok v =>
-          let vs := match v with | .int _ n => toString n | .ptr _ _ | .indet _ | .agg _ _ => "ptr"
+          let vs := match v with | .int _ n => toString n | .ptr _ _ | .indet _ _ | .agg _ _ => "ptr"
           expList := expList ++ [vs]
           let expr := match op with
             | "+"  => "(int32_t)((uint32_t)a + (uint32_t)(int32_t)(int8_t)b)"
@@ -983,7 +983,7 @@ private def runDiffUintUint : IO Unit := do
             | .int ty n =>
               if ty == (⟨false, .int_⟩ : IntType) then ("%u", toString n)
               else ("%d", toString n)
-            | .ptr _ _ | .indet _ | .agg _ _ => ("%d", "ptr")
+            | .ptr _ _ | .indet _ _ | .agg _ _ => ("%d", "ptr")
           expList := expList ++ [vs]
           let expr := match op with
             | "+"  => "(a + b)"
@@ -1033,7 +1033,7 @@ private def runDiffUintInt : IO Unit := do
             | .int ty n =>
               if ty == (⟨false, .int_⟩ : IntType) then ("%u", toString n)
               else ("%d", toString n)
-            | .ptr _ _ | .indet _ | .agg _ _ => ("%d", "ptr")
+            | .ptr _ _ | .indet _ _ | .agg _ _ => ("%d", "ptr")
           expList := expList ++ [vs]
           let expr := match op with
             | "+"  => "(a + (uint32_t)b)"
@@ -2073,6 +2073,9 @@ private def trapInput : Trap → Option Int
   -- rejected before a run: validate (unboundVar, unknownFunction), core
   -- form (notCore), the type checker (unrepresentableLiteral)
   | .unboundVar _ | .notCore _ | .unknownFunction _ | .unrepresentableLiteral _ _ _ => none
+  -- reached by runHeapOps instead: trap_classes.c cannot declare the
+  -- allocation functions without moving the lines tests/crun_test.sh pins
+  | .doubleFree | .invalidFree | .mallocIndet | .reallocIndet => none
 
 private def runTrapClasses : IO Unit := do
   let src ← IO.FS.readFile "tests/locations/trap_classes.c"
@@ -2116,7 +2119,8 @@ private def runUbTable : IO Unit := do
     .indexOOB "a" 5 3, .uninitRead "u", .nullDeref, .deadDeref, .oobDeref, .constWrite,
     .indetUse, .ptrArithOOB, .deadPtrUse, .crossObjectPtrOp, .noReturnValue "fall",
     .signedOverflow, .badLeftShift, .unsequenced, .literalWrite, .misaligned, .invalidBool,
-    .addrTruncated, .aliasViolation, .unboundVar "x", .notCore "c",
+    .addrTruncated, .aliasViolation, .doubleFree, .invalidFree, .mallocIndet, .reallocIndet,
+    .unboundVar "x", .notCore "c",
     .unknownFunction "g", .unrepresentableLiteral 0 .dec ""]
   let name (t : Trap) := ((toString (repr t)).splitOn " ").head!.replace "Trap." ""
   let doc ← IO.FS.readFile "docs/semantics.md"
@@ -2587,7 +2591,7 @@ private def runInits : IO Unit := do
   if ((render vp.prog).splitOn "{.c = ((char)(0))}").length != 3 then
     throw (IO.userError ("inits: rendered union lists not {.c = ((char)(0))}: " ++ render vp.prog))
   -- an array of unknown size reaches the checker only through a document
-  let doc := "{\"schema_version\": 13, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", \"ret\": \"int\", " ++
+  let doc := "{\"schema_version\": 14, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", \"ret\": \"int\", " ++
     "\"params\": [], \"body\": [{\"kind\": \"decl\", \"name\": \"a\", \"type\": {\"array\": \"int\", \"open\": true}}, " ++
     "{\"kind\": \"return\", \"value\": {\"kind\": \"intlit\", \"radix\": 10, \"suffix\": \"\", \"value\": 0}}]}]}"
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse doc) : Except String CProgram))
@@ -3172,6 +3176,44 @@ private def runEffTypes : IO Unit := do
       ("the long at its own offset", aliasOk mil tl h 0, true)] do
     if got != want then
       throw (IO.userError s!"eff types: {name}: expected {want}, got {got}")
+  -- allocated storage (6.5p6): each byte untyped or a byte of the scalar
+  -- stored over it, a store recorded byte by byte (recordEffTy) and a read
+  -- checked scalar by scalar (heapReadOk); a declared block records none
+  let some (m1, hp) := heapAlloc { mem with unions := .ofList ["un"] } 16 none
+    | throw (IO.userError "eff types: hp: out of memory")
+  let st (m : Mem) (ty : CType) (off : Nat) := recordEffTy m ty ⟨(objPtr m hp).addr + off, some hp⟩
+  let hi := st m1 ti 0
+  let hs := st hi tsh 2
+  let hin := st m1 inner 0
+  let hout := st m1 outer 0
+  for (name, got, want) in [
+      ("a declared object's store", (recordEffTy mem ti (objPtr mem a)).heapTys.isEmpty, true),
+      ("an int where nothing is stored", heapReadOk m1 ti hp 0, true),
+      ("the stored int", heapReadOk hi ti hp 0, true),
+      ("its unsigned counterpart", heapReadOk hi (.scalar ⟨false, .int_⟩ false) hp 0, true),
+      ("a short at the int's start", heapReadOk hi tsh hp 0, false),
+      ("a short inside the int", heapReadOk hi tsh hp 2, false),
+      ("a short past the int", heapReadOk hi tsh hp 4, true),
+      ("a long over the int and untyped bytes", heapReadOk hi tl hp 0, false),
+      ("a character type inside the int", heapReadOk hi tuc hp 1, true),
+      ("the int after a character store into it", heapReadOk (st hi tuc 1) ti hp 0, true),
+      ("the int after a short store over its last bytes", heapReadOk hs ti hp 0, false),
+      ("the short that store typed", heapReadOk hs tsh hp 2, true),
+      ("the int's first bytes, still the int's", heapReadOk hs tsh hp 0, false),
+      ("the int typed again by a later int store", heapReadOk (st hs ti 0) ti hp 0, true),
+      ("a struct stored whole", heapReadOk hin inner hp 0, true),
+      ("its first member", heapReadOk hin ti hp 0, true),
+      ("an int over its short member and padding", heapReadOk hin ti hp 4, false),
+      ("its padding, untyped", heapReadOk hin tsh hp 6, true),
+      ("a struct over an int and a short stored one by one", heapReadOk (st hi tsh 4) inner hp 0, true),
+      ("a struct over two ints", heapReadOk (st hi ti 4) inner hp 0, false),
+      ("a nested struct's array member", heapReadOk hout (.array ti 2) hp 8, true),
+      ("an element of it", heapReadOk hout ti hp 12, true),
+      ("the nested struct", heapReadOk hout inner hp 0, true),
+      ("a union over the int, not checked", heapReadOk hi un hp 0, true),
+      ("a short after a whole union store", heapReadOk (st hi un 0) tsh hp 0, true)] do
+    if got != want then
+      throw (IO.userError s!"eff types: {name}: expected {want}, got {got}")
   -- through the pipeline: the same object read and written through a short *,
   -- whose address is 2-aligned, so the misaligned check does not fire first
   for (name, src, v) in [
@@ -3307,6 +3349,576 @@ private def runAliasing : IO Unit := do
   if rc.exitCode != 0 then
     throw (IO.userError s!"aliasing: rendered program does not compile: {rc.stderr}")
   IO.println "aliasing: each access 6.5p7 allows gives the value gcc and clang give in both modes; each one it refuses traps in detection mode on its line"
+
+-- the allocation functions (C11 7.22.3): the four declared at file scope,
+-- every call shape typed through its own prototype and elaborated to a
+-- void * temporary and a cast, both renders compiling; each declaration or
+-- call C or 7.1.3 rejects rejected for its reason
+private def runHeapDecls : IO Unit := do
+  let path := "/tmp/lean_heap.c"
+  IO.FS.writeFile path
+    ("typedef unsigned long size_t;\nvoid *malloc(size_t);\nvoid *calloc(size_t, size_t);\n" ++
+     "void *realloc(void *, size_t);\nvoid free(void *);\n" ++
+     "int f(void) { int *p = malloc(sizeof(int)); p = realloc(p, 2 * sizeof(int));\n" ++
+     "  char *c = calloc(4, 1); p[0] = 3; int r = p[0] + c[0];\n" ++
+     "  free(p); free(c); return r; }\n")
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  if prog.libs != ["malloc", "calloc", "realloc", "free"] then
+    throw (IO.userError s!"heap: libs: {prog.libs}")
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"heap: {repr e}"))
+  let body := match vp.prog.functions with
+    | [f] => f.body.map stripLocs
+    | _   => []
+  let voidP : CType := .ptr (.void false) false
+  let ulong : CType := .scalar x86_64.size false
+  -- each call's result goes to a void * temporary, in source order
+  let temps := body.filterMap fun s => match s with
+    | .decl t ty (some (.call g _)) => if ty == voidP then some (t, g) else none
+    | _ => none
+  if temps.map (·.2) != ["malloc", "realloc", "calloc"] then
+    throw (IO.userError s!"heap: void * temporaries: {repr temps}")
+  -- and the destination takes it through a cast, by its own declaration or
+  -- by an assignment
+  let casts := body.filterMap fun s => match s with
+    | .decl _ ty (some (.cast cty (.var t))) => if ty == cty then some t else none
+    | .assign "=" _ (.cast _ (.var t)) => some t
+    | _ => none
+  if casts != temps.map (·.1) then
+    throw (IO.userError s!"heap: casts from the temporaries: {repr casts}")
+  -- each argument converted to its parameter's type (6.5.2.2p7): a cast
+  -- where it differs, none where the argument already has it
+  let argCasts := body.flatMap fun s => match s with
+    | .decl _ _ (some (.call g as)) =>
+      as.map fun a => (g, match a with | .cast t _ => some t | _ => none)
+    | _ => []
+  if argCasts != [("malloc", none), ("realloc", some voidP), ("realloc", none),
+                  ("calloc", some ulong), ("calloc", some ulong)] then
+    throw (IO.userError s!"heap: argument casts: {repr argCasts}")
+  -- a void call stays an expression statement
+  let frees := body.filterMap fun s => match s with
+    | .exprstmt (.call "free" [a]) => some a
+    | _ => none
+  if frees != [.cast voidP (.var "p"), .cast voidP (.var "c")] then
+    throw (IO.userError s!"heap: free calls: {repr frees}")
+  -- both renders carry the prototypes, so both compile
+  for (mode, p, flags) in [("identity", prog, #[]),
+      ("elab", vp.prog, #["-Wno-unused-variable"])] do
+    let out := s!"/tmp/lean_heap_{mode}.c"
+    IO.FS.writeFile out (render p)
+    -- translation_validate.sh's flags for each mode
+    let cc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra",
+      "-Werror"] ++ flags ++ #["-c", out, "-o", s!"/tmp/lean_heap_{mode}.o"] }
+    if cc.exitCode != 0 then
+      throw (IO.userError s!"heap: the {mode} render does not compile: {cc.stderr}")
+  -- the declarations and calls C or 7.22.3 rejects: the front end's reason
+  -- where it rejects, the pipeline's otherwise
+  let verdict (src : String) : IO String := do
+    IO.FS.writeFile path (src ++ "\n")
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+    if fe.exitCode != 0 then pure fe.stderr else
+    match (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram)) with
+    | .error e => pure e
+    | .ok prog => match fullPipeline prog with
+      | .error e => pure (toString (repr e))
+      | .ok vp => match runProgram vp "f" [] 10000 false with
+        | .ok (.done (some (.int _ v))) => pure s!"accepted {v}"
+        | r => pure s!"accepted, ran {repr r}"
+  for (src, want) in [
+      ("void *malloc(int); int f(void){ return 0; }", "malloc not its 7.22.3 prototype"),
+      ("int malloc(unsigned long); int f(void){ return 0; }", "malloc not its 7.22.3 prototype"),
+      ("void *malloc(unsigned long); int f(void){ int *p = malloc(1, 2); return p != 0; }",
+        "ArityMismatch \"malloc\" 1 2"),
+      ("void free(void *); int f(void){ free(1); return 0; }", "NotAssignable"),
+      ("int f(void){ int *p = malloc(4); return p != 0; }", "UnknownFunction \"malloc\""),
+      -- declared only after the call (6.5.1p2), and after a first call
+      -- while a later call follows it
+      ("int f(void){ int *p = malloc(4); return p != 0; } void *malloc(unsigned long);",
+        "UnknownFunction \"malloc\" \"f\""),
+      ("void *g(void){ return malloc(4); } void *malloc(unsigned long); void free(void *);" ++
+        " int f(void){ void *p = malloc(4); free(p); free(g()); return 0; }",
+        "UnknownFunction \"malloc\" \"g\""),
+      -- a parameter's own qualifier is not its type's (6.7.6.3p15)
+      ("void *malloc(const unsigned long); void free(void *const p);" ++
+        " int f(void){ int *p = malloc(4); free(p); return 0; }", "accepted"),
+      -- gcc and clang accept a definition of one of the four, so it is no
+      -- oracle case; the front end rejects it (7.1.3)
+      ("void *malloc(unsigned long n){ return (void *)n; } int f(void){ return 0; }",
+        "definition of malloc"),
+      -- an object named after one of the four: reserved where it has
+      -- linkage (7.1.3), and where it has none it hides the function once
+      -- declared, so a call would name it (6.2.1p4); before any declaration
+      -- the name is not reserved and nothing is hidden
+      ("int free; int f(void){ return free + 3; }", "free declared as an object"),
+      ("extern int malloc; int f(void){ return 0; }", "malloc declared as an object"),
+      ("int f(void){ extern int realloc; return 0; }", "realloc declared as an object"),
+      -- with internal linkage it is reserved only where a header is
+      -- included (7.1.3p1), and every include is rejected; a later extern
+      -- keeps that linkage (6.2.2p4)
+      ("static int calloc = 3; int f(void){ return calloc; }", "accepted 3"),
+      ("static int free = 3; extern int free; int f(void){ return free + 1; }", "accepted 4"),
+      -- one name for it and a declared function, in either order (6.7p3)
+      ("void *calloc(unsigned long, unsigned long); static int calloc; int f(void){ return 0; }",
+        "calloc declared as an object"),
+      ("static int calloc; void *calloc(unsigned long, unsigned long); int f(void){ return 0; }",
+        "calloc declared as an object"),
+      -- an enumeration constant: one name with a declared function, in
+      -- either order (6.7p3), or hiding it in a block (6.2.1p4)
+      ("void *malloc(unsigned long); enum e { malloc = 2 }; int f(int k){ return malloc + k; }",
+        "malloc declared as an enumeration constant"),
+      ("enum e { free = 1 }; void free(void *); int f(void){ return free + 3; }",
+        "free declared as an enumeration constant"),
+      ("void free(void *); int f(void){ enum e { free = 1 } x = free; return x; }",
+        "free declared as an enumeration constant"),
+      ("enum e { realloc = 2 }; int f(void){ return realloc + 1; }", "accepted 3"),
+      ("int f(void){ int malloc = 2; return malloc + 3; }", "accepted 5"),
+      ("int f(void){ static int calloc = 4; return calloc; }", "accepted 4"),
+      ("int f(void){ int k = 0; for (int realloc = 0; realloc < 3; realloc++) k += realloc;" ++
+        " return k; }", "accepted 3"),
+      ("int g(int free){ return free + 1; } int f(void){ return g(6); }", "accepted 7"),
+      -- the scope ends before the declaration, which the later call uses
+      ("int g(void){ int free = 8; return free; } void *malloc(unsigned long);" ++
+        " void free(void *); int f(void){ void *p = malloc(4); free(p); return g(); }",
+        "accepted 8"),
+      -- a call in such an object's scope is to an undeclared function
+      ("int f(void){ int malloc = 2; void *p = malloc(4); return p != 0; }",
+        "UnknownFunction \"malloc\""),
+      ("void *malloc(unsigned long); int f(void){ static int malloc = 4; return malloc; }",
+        "malloc hides the library function"),
+      ("void *realloc(void *, unsigned long); int f(void){" ++
+        " for (int realloc = 0; realloc < 1; realloc++) {} return 0; }",
+        "realloc hides the library function"),
+      ("void *malloc(unsigned long); void free(void *); int f(void){ int *p = malloc(4);" ++
+        " { int free = 1; free(p); } return 1; }", "free hides the library function"),
+      ("void free(void *); int g(int *free){ free(free); return 1; } int f(void){ return 0; }",
+        "free hides the library function")] do
+    let got ← verdict src
+    if (got.splitOn want).length < 2 then
+      throw (IO.userError s!"heap: {src}: expected {want}, got {got}")
+  -- a document the front end would never emit: a definition of one of the
+  -- four reaches validate, which rejects the reserved name
+  let doc := "{\"schema_version\": 14, \"file\": \"t.c\", \"libs\": [\"malloc\"], \"functions\": " ++
+    "[{\"name\": \"malloc\", \"ret\": {\"ptr\": \"void\"}, \"params\": [{\"name\": \"n\", " ++
+    "\"type\": \"ulong\"}], \"body\": [{\"kind\": \"return\", \"value\": {\"kind\": \"cast\", " ++
+    "\"type\": {\"ptr\": \"void\"}, \"e\": {\"kind\": \"var\", \"name\": \"n\"}}}]}]}"
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse doc) : Except String CProgram))
+  match fullPipeline prog with
+  | .error e =>
+    if ((toString (repr e)).splitOn "ReservedFunction \"malloc\"").length < 2 then
+      throw (IO.userError s!"heap: a definition of malloc: {repr e}")
+  | .ok _ => throw (IO.userError "heap: a definition of malloc accepted")
+  -- and a name 7.22.3 does not give
+  match (Lean.fromJson? (← ofExcept (Lean.Json.parse
+      "{\"schema_version\": 14, \"file\": \"t.c\", \"libs\": [\"puts\"], \"functions\": []}"))
+      : Except String CProgram) with
+  | .error e =>
+    if (e.splitOn "unknown library function puts").length < 2 then
+      throw (IO.userError s!"heap: libs with an unknown name: {e}")
+  | .ok _ => throw (IO.userError "heap: libs with an unknown name accepted")
+  IO.println "heap declarations: the four functions declared, their calls elaborated and rendered; each declaration C rejects rejected for its reason"
+
+-- the allocation functions as steps (C11 7.22.3): what each call gives, and
+-- the undefined behavior of allocated storage. every program declares what
+-- it calls and runs in both modes; a trap case is detection mode's and
+-- defined mode's alike, except the punned object, which 6.5p7 refuses only
+-- in detection mode
+private def heapDecls : String :=
+  "typedef unsigned long size_t;\nvoid *malloc(size_t);\nvoid *calloc(size_t, size_t);\n" ++
+  "void *realloc(void *, size_t);\nvoid free(void *);\n"
+
+private def runHeapOps : IO Unit := do
+  for (name, src, v) in [
+      ("a block written and read",
+        "int f(int k) { int *p = malloc(sizeof(int)); *p = k + 1; int r = *p; free(p); return r; }",
+        (6 : Int)),
+      ("calloc's bytes are zero",
+        "int f(int k) { char *c = calloc(4, 1); int r = c[0] + c[1] + c[2] + c[3] + k; free(c); return r; }",
+        5),
+      ("realloc keeps the first bytes and grows",
+        "int f(int k) { int *p = malloc(sizeof(int)); p[0] = k; p = realloc(p, 2 * sizeof(int));" ++
+        " p[1] = 7; int r = p[0] + p[1]; free(p); return r; }", 12),
+      ("realloc to zero frees and gives null",
+        "int f(int k) { int *p = malloc(sizeof(int)); p[0] = k; p = realloc(p, 0); return p == 0; }", 1),
+      ("realloc of null allocates",
+        "int f(int k) { int *p = realloc(0, sizeof(int)); p[0] = k; int r = p[0]; free(p); return r; }", 5),
+      ("a zero size gives a pointer that frees",
+        "int f(int k) { void *p = malloc(0); int r = (p != 0) + k; free(p); return r; }", 6),
+      ("a request past the object limit gives null",
+        "int f(int k) { void *p = malloc(16777217); return (p == 0) + k; }", 6),
+      ("free of a null pointer does nothing",
+        "int f(int k) { free(0); return k; }", 5),
+      ("a block's address is 16-aligned",
+        "int f(int k) { char *p = malloc(3); unsigned long a = (unsigned long)p;" ++
+        " int r = (a % 16 == 0) + k; free(p); return r; }", 6),
+      -- 6.5p6's last sentence: a byte no store has typed is read at any
+      -- type, whatever else in the block is typed, so both modes agree
+      ("bytes no store has typed are read beside typed ones",
+        "int f(int k) { int *h = calloc(4, sizeof(int)); h[0] = k; h[2] = k + 1;" ++
+        " int r = h[0] + h[1] + h[2] + h[3]; free(h); return r; }", 11),
+      -- 6.5p6's second sentence: a store that writes the bytes again gives
+      -- them its own type, the type they had before among them, so the read
+      -- that follows is one 6.5p7 allows and both modes give the value
+      ("bytes typed back by a later store",
+        "int f(int k) { int *p = malloc(sizeof(int)); *p = k; short *q = (short *)p; *q = 1;" ++
+        " *p = k + 1; int r = *p; free(p); return r; }", 6),
+      -- the live blocks' bytes, which heapNew's limit is over, go back down
+      -- on a free: the second request is null and the third fits again
+      ("freed bytes come back to the allocation limit",
+        "int f(int k) { char *a = malloc(10485760); char *b = malloc(10485760);" ++
+        " int r = (a != 0) + (b == 0); free(a); char *c = malloc(10485760);" ++
+        " r += (c != 0) + k; free(c); return r; }", 8),
+      -- realloc gives the old block's bytes back before it asks for the new
+      -- one, so the two together may be over the limit
+      ("realloc grows a block past what both blocks together fit in",
+        "int f(int k) { char *p = malloc(1048576); p[0] = k; char *q = realloc(p, 16777216);" ++
+        " int r = (q != 0) * 10 + q[0]; free(q); return r; }", 15),
+      -- a request realloc cannot meet leaves the old block as it was
+      -- (7.22.3.5p3)
+      ("a failed realloc leaves the old block",
+        "int f(int k) { int *p = malloc(sizeof(int)); *p = k + 2; int *q = realloc(p, 16777217);" ++
+        " int r = (q == 0) * 10 + *p; free(p); return r; }", 17),
+      -- a read through a union member reinterprets the bytes (6.5.2.3p3),
+      -- so it is not checked
+      ("a union member read after another was stored",
+        "union u { int i; short s; }; int f(int k) { union u *p = malloc(sizeof *p);" ++
+        " p->i = 65536 * k + 1; int r = p->s; free(p); return r; }", 1),
+      -- a union member stored through a struct member and an array element
+      ("a union member read after a store into its struct member",
+        "union n { struct { int x; int y; } st; short s; }; int f(int k) { union n *p = malloc(sizeof *p);" ++
+        " p->st.x = 65536 * k + 1; int r = p->s; free(p); return r; }", 1),
+      ("a union's array member read after a store into another",
+        "union ar { int a[2]; short s[4]; }; int f(int k) { union ar *p = malloc(sizeof *p);" ++
+        " p->a[0] = 65536 * k + 1; int r = p->s[0]; free(p); return r; }", 1),
+      ("a union inside a struct, the struct's other member kept",
+        "union u { int i; short s; }; struct w { int a; union u v; }; int f(int k) {" ++
+        " struct w *p = malloc(sizeof *p); p->a = k; p->v.i = 65537; int r = p->v.s + p->a;" ++
+        " free(p); return r; }", 6),
+      -- the effective types of allocated storage, byte by byte (6.5p6):
+      -- a read of untyped bytes beside typed ones, of bytes a later store
+      -- typed again, through a union member, and of a whole struct or union
+      ("untyped bytes beside a stored array element",
+        "struct s1 { int a[2]; }; int f(int k) { struct s1 *p = calloc(1, sizeof *p); p->a[1] = k;" ++
+        " short *q = (short *)p; int r = *q; free(p); return r; }", 0),
+      ("untyped bytes of an array element beside a stored one",
+        "struct s1 { int a[2]; }; int f(int k) { struct s1 *p = calloc(1, sizeof *p); p->a[0] = k;" ++
+        " short *q = (short *)&p->a[1]; int r = *q; free(p); return r; }", 0),
+      ("untyped bytes in a union beside a stored struct member",
+        "struct pt { int x; int y; }; union w { struct pt s; long l; }; int f(int k) {" ++
+        " union w *p = calloc(1, sizeof *p); p->s.x = k; short *q = (short *)((char *)p + 4);" ++
+        " int r = *q; free(p); return r; }", 0),
+      ("a member an int store typed, beside a short store",
+        "struct pt { int x; int y; }; int f(int k) { struct pt *p = calloc(1, sizeof *p);" ++
+        " int *q = (int *)p; q[1] = k; short *h = (short *)q; *h = 2; int r = p->y; free(p);" ++
+        " return r; }", 5),
+      ("a union member stored through a pointer to it, read through another",
+        "union u { int i; short s; }; int f(int k) { union u *p = malloc(sizeof *p); int *q = &p->i;" ++
+        " *q = 65536 * k + 1; int r = p->s; free(p); return r; }", 1),
+      ("an int, then a short member over its first bytes, read at short",
+        "union u { int i; short s; }; int f(int k) { union u *p = malloc(sizeof *p); int *q = (int *)p;" ++
+        " *q = k; p->s = 2; short *h = (short *)p; int r = *h; free(p); return r; }", 2),
+      ("a whole union copied after a member store",
+        "union u { int i; short s; }; int f(int k) { union u *p = malloc(sizeof *p); p->s = k;" ++
+        " union u t = *p; int r = t.s; free(p); return r; }", 5),
+      ("a struct built member by member, copied whole",
+        "struct pt { int x; int y; }; int f(int k) { struct pt *s = malloc(sizeof *s); s->x = k;" ++
+        " s->y = 2; struct pt t = *s; free(s); return t.x + t.y; }", 7),
+      ("a stored long reused as a struct, member by member",
+        "struct pt { int x; int y; }; int f(int k) { long *l = malloc(8); *l = 5;" ++
+        " struct pt *s = (struct pt *)l; s->x = 1; s->y = k; int r = s->x + s->y; free(s);" ++
+        " return r; }", 6),
+      ("a stored long reused as a struct, stores only",
+        "struct pt { int x; int y; }; int f(int k) { long *l = malloc(8); *l = 5;" ++
+        " struct pt *s = (struct pt *)l; s->x = 1; s->y = k; free(s); return 1; }", 1),
+      ("a stored long cut to four bytes by realloc, read through int *",
+        "int f(int k) { long *l = malloc(8); *l = k; int *q = realloc(l, 4); int r = *q; free(q);" ++
+        " return r; }", 5),
+      ("a block reused at another struct type, its old int in padding",
+        "struct pt { int x; int y; }; struct nd { char t; long v; }; int f(int k) {" ++
+        " struct pt *a = malloc(16); a->x = 1; a->y = 2; struct nd *n = (struct nd *)a; n->t = 'a';" ++
+        " n->v = k; struct nd c = *n; free(n); return c.t + (int)c.v; }", 102)] do
+    for d in [false, true] do
+      match ← runSrc (heapDecls ++ src) [.scalar (vi32 5)] d with
+      | .done (some (.int _ r)) =>
+        if r != v then throw (IO.userError s!"heap ops: {name} detect={d}: expected {v}, got {r}")
+      | r => throw (IO.userError s!"heap ops: {name} detect={d}: expected {v}, got {repr r}")
+  for (name, src, t) in [
+      ("a read after free",
+        "int f(int k) { int *p = malloc(sizeof(int)); *p = k; free(p); return *p; }", Trap.deadDeref),
+      -- calls first (6.5.2.2p10 allows either order), so the read follows
+      -- the free; gcc and clang read first and give k
+      ("a read the run orders after a call that frees its block",
+        "int rel(int *p) { free(p); return 0; } int f(int k) { int *p = malloc(4); *p = k;" ++
+        " return *p + rel(p); }", .deadDeref),
+      ("arithmetic on a pointer into a freed block",
+        "int f(int k) { int *p = malloc(2 * sizeof(int)); free(p); int *q = p + 1; return *q + k; }",
+        .deadPtrUse),
+      ("a second free",
+        "int f(int k) { int *p = malloc(sizeof(int)); free(p); free(p); return k; }", .doubleFree),
+      -- realloc to zero frees its block (7.22.3.5, as glibc), so a free
+      -- after it is a second free, as the address sanitizer reports
+      ("a free after realloc to zero",
+        "int f(int k) { int *p = malloc(sizeof(int)); *p = k; void *q = realloc(p, 0); free(p);" ++
+        " return q == 0; }", .doubleFree),
+      -- the freed block is no longer exposed, so the address has no
+      -- provenance, but an allocation returned it
+      ("a second free through an address rebuilt from an integer",
+        "int f(int k) { int *p = malloc(sizeof(int)); unsigned long a = (unsigned long)p; free(p);" ++
+        " free((void *)a); return k; }", .doubleFree),
+      ("free of a local's address",
+        "int f(int k) { int v = k; free(&v); return v; }", .invalidFree),
+      ("free of an interior pointer",
+        "int f(int k) { int *p = malloc(2 * sizeof(int)); free(p + 1); return k; }", .invalidFree),
+      ("free of a string literal",
+        "int f(int k) { char *s = \"ab\"; free(s); return k; }", .invalidFree),
+      ("a write one past the block",
+        "int f(int k) { int *p = malloc(sizeof(int)); p[1] = k; free(p); return k; }", .oobDeref),
+      -- an untyped byte is never an aliasing trap, whatever is typed
+      -- beside it: a never-written one is indeterminate, as MSan reports,
+      -- J.2's entry for malloc's value (7.22.3.4)
+      ("a never-written int beside a stored one",
+        "int f(int k) { int *p = malloc(8); p[0] = k; int r = p[1]; free(p); return r; }", .mallocIndet),
+      -- the bytes realloc adds are its own entry (7.22.3.5), also kept by
+      -- a later realloc; the bytes it copies are the old block's
+      ("a never-written int realloc added",
+        "int f(int k) { int *p = malloc(4); p[0] = k; p = realloc(p, 8); int r = p[1]; free(p);" ++
+        " return r; }", .reallocIndet),
+      ("bytes realloc added, copied by a second realloc",
+        "int f(int k) { int *p = malloc(4); p = realloc(p, 8); p[0] = k; p = realloc(p, 16);" ++
+        " int r = p[1]; free(p); return r; }", .reallocIndet),
+      ("malloc's never-written bytes copied by realloc",
+        "int f(int k) { int *p = malloc(8); p[1] = k; p = realloc(p, 16); p[2] = k; int r = p[0];" ++
+        " free(p); return r; }", .mallocIndet),
+      ("a struct's never-written member in a realloc'd block",
+        "struct pt { int x; int y; }; int f(int k) { struct pt *p = malloc(4); p = realloc(p, 8);" ++
+        " p->x = k; if (p->y) k = 0; free(p); return k; }", .reallocIndet),
+      -- an automatic object's is J.2 entry 11 still, also with a block live
+      ("a local's never-written element beside a block",
+        "int f(int k) { int *p = malloc(4); *p = k; int a[2]; a[0] = *p; free(p); return a[1]; }",
+        .indetUse)] do
+    for d in [false, true] do
+      match ← runSrc (heapDecls ++ src) [.scalar (vi32 5)] d with
+      | .trapped t' _ =>
+        if t' != t then
+          throw (IO.userError s!"heap ops: {name} detect={d}: expected {repr t}, got {repr t'}")
+      | r => throw (IO.userError s!"heap ops: {name} detect={d}: expected {repr t}, got {repr r}")
+  -- a store gives allocated bytes an effective type (6.5p6), so a read of
+  -- them through another type is one 6.5p7 refuses; defined mode reads the
+  -- bytes. the three stores that type a block: *p, p[i], and a store that
+  -- types bytes a store already typed, whose type replaces the first
+  for (name, src, v) in [
+      ("a punned allocated object",
+        "int f(int k) { int *p = malloc(sizeof(int)); *p = k; short *q = (short *)p;" ++
+        " int r = *q; free(p); return r; }", (5 : Int)),
+      ("a punned allocated object typed through an index",
+        "int f(int k) { int *p = malloc(sizeof(int)); p[0] = k; short *q = (short *)p;" ++
+        " int r = *q; free(p); return r; }", 5),
+      ("bytes typed again by a second store",
+        "int f(int k) { int *p = malloc(sizeof(int)); *p = k; short *q = (short *)p; *q = 1;" ++
+        " int r = *p; free(p); return r; }", 1),
+      -- a byte inside a typed scalar is typed, so it is not one 6.5p6's
+      -- last sentence reads at any type
+      ("a byte inside a stored int",
+        "int f(int k) { int *p = malloc(sizeof(int)); *p = k; char *c = (char *)p;" ++
+        " short *q = (short *)(c + 2); int r = *q; free(p); return r; }", 0),
+      -- 6.5p6's last sentence is over the bytes the access reaches, all of
+      -- them: a read that starts on untyped bytes and runs into typed ones
+      -- is reported just as the other way round is
+      ("a read from untyped bytes into typed ones",
+        "int f(int k) { long *lp = malloc(8); unsigned char *c = (unsigned char *)lp;" ++
+        " c[0] = 0; c[1] = 0; c[2] = 0; c[3] = 0; int *ip = (int *)lp + 1; *ip = k;" ++
+        " long r = *lp; free(lp); return (int)(r >> 32); }", 5),
+      -- realloc keeps the effective types of the bytes it copies (6.5p6)
+      ("a punned object kept by realloc",
+        "int f(int k) { int *p = malloc(sizeof(int)); *p = k; p = realloc(p, 8); short *q = (short *)p;" ++
+        " int r = *q; free(p); return r; }", 5),
+      -- a struct read over members stored one by one: each stored object
+      -- must be the member the struct has at its offset, which a short at
+      -- the second int's place is not
+      ("a struct over a stored member of another type",
+        "struct pt { int x; int y; }; int f(int k) { int *p = malloc(8); *p = k;" ++
+        " *(short *)((char *)p + 4) = 1; struct pt t = *(struct pt *)p; free(p); return t.x; }", 5),
+      -- a union a member's store typed is read only at its members' types
+      ("a union's bytes read through a type no member has",
+        "union v { int i[2]; short s; }; int f(int k) { union v *p = malloc(sizeof *p); p->i[0] = k;" ++
+        " p->i[1] = 0; long *q = (long *)p; int r = (int)*q; free(p); return r; }", 5),
+      -- a type of one size and another rank, as long and long long are
+      ("a stored long read through long long *",
+        "int f(int k) { long *l = malloc(8); *l = k; long long *q = (long long *)l; int r = (int)*q;" ++
+        " free(l); return r; }", 5),
+      -- a store through a union member types the bytes as the member's type
+      -- (6.5p6), so a read not through a member is checked against it
+      ("a union's int member read through short *",
+        "union u { int i; short s; }; int f(int k) { union u *p = malloc(sizeof *p);" ++
+        " p->i = 65536 * k + 1; short *q = (short *)p; int r = *q; free(p); return r; }", 1),
+      -- a store gives only the bytes it writes their type: the int's first
+      -- two keep the int's, which no longer covers four bytes
+      ("a short stored over an int's last bytes, the int read",
+        "int f(int k) { int *p = malloc(sizeof(int)); *p = k; short *h = (short *)p + 1; *h = 0;" ++
+        " int r = *p; free(p); return r; }", 5)] do
+    match ← runSrc (heapDecls ++ src) [.scalar (vi32 5)] with
+    | .done (some (.int _ r)) =>
+      if r != v then throw (IO.userError s!"heap ops: {name}: expected {v}, got {r}")
+    | r => throw (IO.userError s!"heap ops: {name}: expected {v}, got {repr r}")
+    match ← runSrc (heapDecls ++ src) [.scalar (vi32 5)] true with
+    | .trapped .aliasViolation _ => pure ()
+    | r =>
+      throw (IO.userError s!"heap ops: {name} in detection mode: expected Trap.aliasViolation, got {repr r}")
+  -- a freed block's effective types go with it (heapFree), which no read
+  -- can tell, so the records themselves; another block's stay
+  let ti : CType := .scalar ⟨true, .int_⟩ false
+  let some (m1, b1) := heapAlloc Mem.empty 8 none
+    | throw (IO.userError "heap ops: b1: out of memory")
+  let some (m2, b2) := heapAlloc m1 4 none
+    | throw (IO.userError "heap ops: b2: out of memory")
+  let m3 := recordEffTy (recordEffTy m2 ti ⟨(objPtr m2 b1).addr + 4, some b1⟩) ti (objPtr m2 b2)
+  let m4 := heapFree m3 b1
+  let at1 (m : Mem) := ((List.range 8).filter (fun d => m.heapTys.contains (b1, d))).length
+  for (name, got, want) in [
+      ("the stored block's records before the free", at1 m3, 4),
+      ("the freed block's records", at1 m4, 0),
+      ("the live block's records", m4.heapTys.size, 4),
+      ("a second free", (heapFree m4 b1).heapTys.size, 4)] do
+    if got != want then
+      throw (IO.userError s!"heap ops: {name}: expected {want}, got {got}")
+  -- records kept in detection mode only, the one that reads them: a store
+  -- by storeAt and one by storeIndex leave none in defined mode
+  let some (m5, b5) := heapAlloc Mem.empty 8 none
+    | throw (IO.userError "heap ops: b5: out of memory")
+  let ta : CType := .array ti 2
+  let env (d : Bool) : Env := { scalars := .ofList [("p", some (.ptr ti (objPtr m5 b5))),
+    ("q", some (.ptr ta (objPtr m5 b5)))], detect := d }
+  let one := CExpr.intlit 1 .dec ""
+  for d in [false, true] do
+    let want := if d then 4 else 0
+    match storeAt m5 (env d) (.var "p") one, storeIndex m5 (env d) (.deref (.var "q")) one one with
+    | .ok ma, .ok mb =>
+      for (name, got) in [("*p = 1", ma.heapTys.size), ("(*q)[1] = 1", mb.heapTys.size)] do
+        if got != want then
+          throw (IO.userError s!"heap ops: {name} detect={d}: expected {want} records, got {got}")
+    | ra, rb => throw (IO.userError s!"heap ops: stores detect={d}: got {repr ra}, {repr rb}")
+  IO.println "heap: malloc, calloc, realloc and free as C gives them; a use after free, a double free, an invalid free, a heap overflow and a punned allocated object trap"
+
+-- heap (tests/locations/heap.c): one case per behavior of C11 7.22.3.
+-- Cases 0 to 10 are the ones C defines the same way everywhere: each gives
+-- the value gcc and clang give at -O0 and -O2, and detection mode leaves it
+-- alone. Case 11 is realloc to zero, which C leaves to the implementation
+-- (clang -O2 gives 0 where gcc and this allocator give 1), so main stops
+-- before it. Cases 12 to 17 are the ones C leaves undefined: detection mode
+-- traps on the case's line, and an undefined case's defined-mode value is
+-- this semantics' own and is not compared with a native build, since a
+-- native build may do anything there. Cases 18 to 34 are defined, compared
+-- as 0 to 10 are: a character copy over a stored int, which leaves the bytes
+-- it writes untyped, structs stored member by member, some members untyped
+-- or char, then copied, union members read after another was stored, reads
+-- of untyped bytes beside typed ones, a block reused at another type, and
+-- realloc cutting a stored long. Cases 35 to 37 are undefined again, the
+-- effective types of allocated storage (6.5p6-7) refusing a read, after
+-- them so no line moves. Cases 38 and 39 are defined, compared as 0 to 10
+-- are: a union's array member read through arithmetic on its elements and
+-- through a second subscript, after another member was stored (viaUnion's
+-- two arms). Case 10 keeps its block, which detection mode reports with the
+-- location of the call that made it
+private def runHeap : IO Unit := do
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/heap.c"] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"heap: {repr e}"))
+  let run (k : Int) (d : Bool) := runProgram vp "f" [.scalar (vi32 k)] 10000 d
+  -- the cases a native build runs, 0 to 10, 18 to 34, 38 and 39
+  let shared := 11
+  let ks : List Int := (List.range 12).map Int.ofNat ++ (List.range 17).map (Int.ofNat · + 18) ++
+    [38, 39]
+  let vals : List Int := [1, 1, 18, 15, 5, 6, 6, 5, 89, 10, 11, 1, 20, 19, 117, 6, 22, 1,
+    0, 0, 0, 1, 1, 2, 3, 3, 3, 33, 131, 38, 5]
+  let mut lean : List Int := []
+  for (k, v) in ks.zip vals do
+    match run k false with
+    | .ok (.done (some (.int _ v'))) =>
+      if v' != v then throw (IO.userError s!"heap: f({k}): expected {v}, got {v'}")
+      lean := lean ++ [v']
+    | r => throw (IO.userError s!"heap: f({k}): expected {v}, got {repr r}")
+    if (run k true).toOption != (run k false).toOption then
+      throw (IO.userError s!"heap: f({k}): detection mode gives {repr (run k true)}")
+  -- a case C leaves undefined traps on its own line
+  for (k, t, line) in [(12, Trap.deadDeref, 99), (13, .doubleFree, 101), (14, .invalidFree, 103),
+      (15, .invalidFree, 105), (16, .oobDeref, 107), (17, .aliasViolation, 113),
+      (35, .aliasViolation, 291), (36, .aliasViolation, 300), (37, .aliasViolation, 310)] do
+    match run k true with
+    | .ok (.trapped t' (some l)) =>
+      if t' != t || l.line != line then
+        throw (IO.userError s!"heap: f({k}): expected {repr t} on line {line}, got {repr t'} on {l.line}")
+    | r => throw (IO.userError s!"heap: f({k}): expected {repr t}, got {repr r}")
+  -- a memory error traps in defined mode too; only 6.5p7's access needs
+  -- detection mode, where defined mode reads the bytes
+  for (k, t) in [(12, Trap.deadDeref), (13, .doubleFree), (14, .invalidFree), (15, .invalidFree),
+      (16, .oobDeref)] do
+    match run k false with
+    | .ok (.trapped t' _) =>
+      if t' != t then throw (IO.userError s!"heap: f({k}): defined mode gives {repr t'}")
+    | r => throw (IO.userError s!"heap: f({k}): defined mode expected {repr t}, got {repr r}")
+  for (k, v) in [((17 : Int), (17 : Int)), (35, 35), (36, 1), (37, 37)] do
+    match run k false with
+    | .ok (.done (some (.int _ v'))) =>
+      if v' != v then throw (IO.userError s!"heap: f({k}): defined mode expected {v}, got {v'}")
+    | r => throw (IO.userError s!"heap: f({k}): defined mode expected {v}, got {repr r}")
+  -- the cases C defines against gcc and clang, as runAliasing compares. The
+  -- undefined cases are warnings by design, each off by the flag that names
+  -- it, so the translation unit still builds
+  let src ← IO.FS.readFile "tests/locations/heap.c"
+  let cSrc := "#include <stdio.h>\n" ++ src ++
+    "int main(void) {\n" ++
+    s!"    for (int k = 0; k < {shared}; k++) printf(\"%d\\n\", f(k));\n" ++
+    "    for (int k = 18; k < 35; k++) printf(\"%d\\n\", f(k));\n" ++
+    "    for (int k = 38; k < 40; k++) printf(\"%d\\n\", f(k));\n" ++
+    "    return 0;\n" ++
+    "}\n"
+  let tmpDir := "/tmp/lean_heap"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
+  IO.FS.writeFile s!"{tmpDir}/t.c" cSrc
+  let quiet := #["-Wno-use-after-free", "-Wno-free-nonheap-object", "-Wno-maybe-uninitialized"]
+  for (compilerPath, compilerName, off) in [("/usr/bin/gcc", "gcc", quiet),
+      ("/usr/bin/clang", "clang", #["-Wno-free-nonheap-object"])] do
+    if !(← System.FilePath.pathExists compilerPath) then
+      throw (IO.userError s!"heap: compiler not found: {compilerPath}")
+    for opt in ["-O0", "-O2"] do
+      let binFile := s!"{tmpDir}/t_{compilerName}{opt}"
+      let cc ← IO.Process.output { cmd := compilerPath, args :=
+        #["-std=c11", "-Wall", "-Wextra", "-Werror"] ++ off ++ #[opt, "-o", binFile, s!"{tmpDir}/t.c"] }
+      if cc.exitCode != 0 then
+        throw (IO.userError s!"heap: {compilerName} {opt} compile failed:\n{cc.stderr}")
+      let r ← IO.Process.output { cmd := binFile, args := #[] }
+      if r.exitCode != 0 then throw (IO.userError s!"heap: {compilerName} {opt} run failed")
+      let cOut := r.stdout.splitOn "\n" |>.filter (!·.isEmpty)
+      if cOut.length != shared + 19 then
+        throw (IO.userError s!"heap: {compilerName} {opt}: got {cOut.length} lines, expected {shared + 19}")
+      for (k, (got, lv)) in (ks.take shared ++ ks.drop 12).zip (cOut.zip (lean.take shared ++ lean.drop 12)) do
+        let .some nv := parseDecIntLocal got
+          | throw (IO.userError s!"heap: {compilerName} {opt}: f({k}): unreadable {got}")
+        if nv != lv then
+          throw (IO.userError s!"heap: f({k}): lean={lv} {compilerName} {opt}={nv}")
+  -- the elaborated program renders as C gcc compiles
+  IO.FS.writeFile "/tmp/lean_heap_render.c" (render vp.prog)
+  -- translation_validate.sh's flags for an elaborated render
+  let rc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra", "-Werror",
+    "-Wno-unused-variable"] ++ quiet ++ #["-c", "/tmp/lean_heap_render.c", "-o", "/tmp/lean_heap_render.o"] }
+  if rc.exitCode != 0 then
+    throw (IO.userError s!"heap: rendered program does not compile: {rc.stderr}")
+  -- the block case 10 leaves allocated: detection mode reports it with the
+  -- location of its malloc and its size, defined mode reports none, and the
+  -- run is the same either way
+  for (d, want) in [(false, ([] : List (Nat × Nat))), (true, [(94, 4)])] do
+    let c ← ofExcept (initConfig vp "f" [.scalar (vi32 10)] d |>.mapError (fun e => s!"heap: {repr e}"))
+    let (_, r, o) := runObs c {} 10000
+    match r with
+    | .done (some (.int _ 11)) => pure ()
+    | r => throw (IO.userError s!"heap: f(10) detect={d}: expected 11, got {repr r}")
+    let got := o.leaks.map fun (l, b) => ((l.map (·.line)).getD 0, b)
+    if got != want then
+      throw (IO.userError s!"heap: f(10) detect={d}: expected leaks {want}, got {got}")
+  -- a case that frees what it allocated leaves none
+  let c ← ofExcept (initConfig vp "f" [.scalar (vi32 0)] true |>.mapError (fun e => s!"heap: {repr e}"))
+  let (_, _, o) := runObs c {} 10000
+  if !o.leaks.isEmpty then throw (IO.userError s!"heap: f(0): expected no leaks, got {o.leaks.length}")
+  IO.println "heap fixture: each allocation C defines gives the value gcc and clang give in both modes; each one it leaves undefined traps in detection mode on its line; a run's leaked blocks are reported there, with their allocation's location"
 
 -- the refinement proof runs CPrograms.PairOrder: it must be the pipeline's
 -- own output for the corpus program, and start what initConfig starts
@@ -3486,24 +4098,24 @@ where
     | .codeLoc _ s        => findCastStmt s
     | _                   => none
 
--- schema_version gate: v12 and missing-version docs must be rejected with a
+-- schema_version gate: v13 and missing-version docs must be rejected with a
 -- clear error naming found and expected versions, before any field is read
 private def runSchemaVersionTest : IO Unit := do
-  -- schema_version 12: error must name both versions, not mention "radix"
-  let sv12doc := "{\"schema_version\": 12, \"file\": \"t.c\", \"functions\": []}"
-  let j ← ofExcept (Lean.Json.parse sv12doc)
+  -- schema_version 13: error must name both versions, not mention "radix"
+  let sv13doc := "{\"schema_version\": 13, \"file\": \"t.c\", \"functions\": []}"
+  let j ← ofExcept (Lean.Json.parse sv13doc)
   match (Lean.fromJson? j : Except String CProgram) with
-  | .ok _  => throw (IO.userError "schema_version gate: v12 doc unexpectedly accepted")
+  | .ok _  => throw (IO.userError "schema_version gate: v13 doc unexpectedly accepted")
   | .error msg =>
     if !msg.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: error has wrong prefix: {msg}")
-    if (msg.splitOn "12").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name found version 12: {msg}")
     if (msg.splitOn "13").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name expected version 13: {msg}")
+      throw (IO.userError s!"schema_version gate: error does not name found version 13: {msg}")
+    if (msg.splitOn "14").length < 2 then
+      throw (IO.userError s!"schema_version gate: error does not name expected version 14: {msg}")
     if (msg.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: error mentions 'radix' (too late): {msg}")
-    IO.println s!"schema_version gate (v12 rejected): {msg}"
+    IO.println s!"schema_version gate (v13 rejected): {msg}"
   -- missing schema_version: also rejected before field parsing
   let nodoc := "{\"file\": \"t.c\", \"functions\": []}"
   let j2 ← ofExcept (Lean.Json.parse nodoc)
@@ -3512,8 +4124,8 @@ private def runSchemaVersionTest : IO Unit := do
   | .error msg2 =>
     if !msg2.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: missing-version error has wrong prefix: {msg2}")
-    if (msg2.splitOn "13").length < 2 then
-      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 13: {msg2}")
+    if (msg2.splitOn "14").length < 2 then
+      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 14: {msg2}")
     if (msg2.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: missing-version error mentions 'radix': {msg2}")
     IO.println s!"schema_version gate (missing rejected): {msg2}"
@@ -3964,7 +4576,7 @@ private def runLitDiffTest : IO Unit := do
               .cast (.scalar ⟨true, .longLong_⟩ false)
                     (.binop ">>" (.intlit v r suf) (.intlit 33 .dec ""))
             match evalExpr Mem.empty emp shiftExpr with
-            | .error _ | .ok (.ptr _ _) | .ok (.indet _) | .ok (.agg _ _) => skipCnt := skipCnt + 1
+            | .error _ | .ok (.ptr _ _) | .ok (.indet _ _) | .ok (.agg _ _) => skipCnt := skipCnt + 1
             | .ok (.int _ n) =>
               let cLineII :=
                 "  { long long _sr = (long long)((" ++ cLit ++ ") >> 33); printf(\"%lld\\n\", _sr); }"
@@ -3974,7 +4586,7 @@ private def runLitDiffTest : IO Unit := do
           let castExpr : CExpr :=
             .cast (.scalar ⟨true, .longLong_⟩ false) (.intlit v r suf)
           match evalExpr Mem.empty emp castExpr with
-          | .error _ | .ok (.ptr _ _) | .ok (.indet _) | .ok (.agg _ _) => skipCnt := skipCnt + 1
+          | .error _ | .ok (.ptr _ _) | .ok (.indet _ _) | .ok (.agg _ _) => skipCnt := skipCnt + 1
           | .ok (.int _ n) =>
             let cLineIII := "  printf(\"%lld\\n\", (long long)(" ++ cLit ++ "));"
             cLines := cLines ++ [cLineIII]
@@ -4055,6 +4667,11 @@ private def labelTraps : String → List Trap
   | "invalid-shift-base" => [.badLeftShift]
   | "invalid-shift-exponent" => [.shiftOverflow]
   | "integer-divide-by-zero" => [.divByZero, .modByZero]
+  -- the address sanitizer's heap labels (§5.15)
+  | "heap-use-after-free" => [.deadDeref, .deadPtrUse]
+  | "double-free" => [.doubleFree]
+  | "bad-free" => [.invalidFree]
+  | "heap-buffer-overflow" => [.oobDeref, .ptrArithOOB]
   | _ => []
 
 -- detection mode (ADR 0017) against the sanitizer builds: on every corpus
@@ -4566,7 +5183,42 @@ private def oracleCases : List (Bool × String) := [
   (true,  "typedef unsigned long uintptr_t; int f(void){ int x = 1; uintptr_t u = (uintptr_t)&x; return *(int *)u; }"),
   (false, "int f(void){ int x = 1; unsigned long u = &x; return (int)u; }"),
   (false, "int f(void){ unsigned long u = 4096; int *p = u; return *p; }"),
-  (false, "struct S { int x; }; int f(void){ struct S s; s.x = 1; int *p = (int *)s; return *p; }")]
+  (false, "struct S { int x; }; int f(void){ struct S s; s.x = 1; int *p = (int *)s; return *p; }"),
+  -- the allocation functions declared at file scope (7.22.3); a definition
+  -- of one is no oracle case, since gcc and clang accept it (runHeapDecls)
+  (true,  "void *malloc(unsigned long); void *calloc(unsigned long, unsigned long);\n" ++
+          "void *realloc(void *, unsigned long); void free(void *);\n" ++
+          "int f(void){ int *p = malloc(4); p = realloc(p, 8); char *c = calloc(4, 1);\n" ++
+          "p[0] = 1; int r = p[0] + c[0]; free(p); free(c); return r; }"),
+  (true,  "typedef unsigned long size_t; void *malloc(size_t);\nvoid free(void *);\n" ++
+          "int f(void){ int *p = malloc(sizeof(int)); if (!p) { return 0; } *p = 2;\n" ++
+          "int r = *p; free(p); return r; }"),
+  (true,  "void free(void *); int f(void){ free(0); return 0; }"),
+  (true,  "void *calloc(unsigned long, unsigned long); void free(void *);\n" ++
+          "int f(void){ char *c = calloc(2, 3); int r = c ? c[5] : 0; free(c); return r; }"),
+  (false, "void *malloc(int); int f(void){ return 0; }"),
+  (false, "int malloc(unsigned long); int f(void){ return 0; }"),
+  (false, "int f(void){ int *p = malloc(4); return p != 0; }"),
+  (false, "void free(void *); int f(void){ int x = 1; free(&x, 1); return x; }"),
+  -- a parameter's own qualifier is not part of the prototype (6.7.6.3p15)
+  (true,  "typedef unsigned long size_t; void *malloc(const size_t n); void free(void *const p);\n" ++
+          "int f(void){ int *p = malloc(4); free(p); return 0; }"),
+  -- a call before the declaration calls an undeclared function (6.5.1p2)
+  (false, "int f(void){ int *p = malloc(4); return p != 0; }\nvoid *malloc(unsigned long);"),
+  (false, "void *g(void){ return malloc(4); }\nvoid *malloc(unsigned long); void free(void *);\n" ++
+          "int f(void){ void *p = malloc(4); free(p); free(g()); return 0; }"),
+  -- an object of internal linkage named after one (7.1.3p1), and one name
+  -- for it, or an enumeration constant, and a declared function (6.7p3)
+  (true,  "static int calloc = 3; int f(void){ return calloc; }"),
+  (true,  "static int free = 3; extern int free; int f(void){ return free; }"),
+  (true,  "enum e { realloc = 2 }; int f(void){ return realloc + 1; }"),
+  (false, "void *calloc(unsigned long, unsigned long); static int calloc;\n" ++
+          "int f(void){ return calloc; }"),
+  (false, "static int calloc; void *calloc(unsigned long, unsigned long);\n" ++
+          "int f(void){ return calloc; }"),
+  (false, "void *malloc(unsigned long); enum e { malloc = 2 };\n" ++
+          "int f(int k){ return malloc + k; }"),
+  (false, "enum e { free = 1 }; void free(void *);\nint f(void){ return free + 3; }")]
 
 -- our own verdict: frontend-reject or any pipeline error means reject
 private def pipelineAccepts (src : String) (path : String) : IO Bool := do
@@ -5386,6 +6038,9 @@ def main : IO Unit := do
   runObjAlign
   runEffTypes
   runAliasing
+  runHeapDecls
+  runHeapOps
+  runHeap
   runStrings
   runCompounds
   runPairOrderLink

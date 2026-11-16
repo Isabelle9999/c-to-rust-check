@@ -406,8 +406,18 @@ those is not portable.  One goes the other way in both modes, trapping on
 a program C defines: a character read of a never-written byte.  Detection
 mode adds one more, an integer cast to a pointer type its address is not
 aligned for, where C leaves the conversion to the implementation and makes
-only the access undefined.  The Lean column states what this
-semantics does.
+only the access undefined.  One row is a limit of this allocator, not of
+C: a request past 16 MiB of live allocated storage is a null pointer, which
+C allows and no native build gives.  Six rows are gaps rather than deviations,
+all on allocated storage: a copy into it through a character type leaves
+the bytes it writes with no effective type, whatever they had, where C
+gives them the source's, so detection mode reports nothing about a later
+access to them; an access path through a struct is not checked there; a
+read through a union member is not checked there; nor is a whole-union
+read, a union inside a struct read whole, or a read whose address is
+arithmetic on a union member's (§5.15).  The Lean
+column states what
+this semantics does.
 
 | Scenario | ISO C | This semantics |
 |---|---|---|
@@ -419,7 +429,7 @@ semantics does.
 | Shift count ≥ the promoted left operand's width, or negative | Undefined behavior | `.trapped .shiftOverflow` |
 | Signed `<<` with a negative left operand, or a result that doesn't fit the promoted left operand's type (C11 §6.5.7p4) | Undefined behavior | Same as signed integer overflow above: `a * 2^count` wraps modulo `2^width` for the promoted left operand's own `IntType`; no trap. In detection mode (§5.4), `.trapped .badLeftShift` |
 | Read of uninitialized variable | Undefined behavior | `.trapped (.uninitRead name)` |
-| Use of an indeterminate value: a memory object's never-written bytes, or a value computed from them (§5.2) | Undefined behavior where it is used | `.trapped .indetUse` where it decides a condition, computes an address, divides, or crosses a call; a copy or an operation on it gives another indeterminate value |
+| Use of an indeterminate value: a memory object's never-written bytes, or a value computed from them (§5.2) | Undefined behavior where it is used | `.trapped .indetUse` where it decides a condition, computes an address, divides, or crosses a call, `.mallocIndet` or `.reallocIndet` for bytes `malloc` gave or `realloc` added (§5.15); a copy or an operation on it gives another indeterminate value |
 | Subscript of an array outside its length, also inside the enclosing array (`a[1][7]` in `int a[4][5]`) | Undefined behavior | `.trapped (.indexOOB name idx len)`, against the subscripted array type's own length |
 | Pointer arithmetic leaving its array (start to one past the end), or from a null pointer | Undefined behavior | `.trapped .ptrArithOOB` at the arithmetic, whether or not the result is dereferenced |
 | Arithmetic, comparison, subtraction or truth test of a pointer to an object whose lifetime ended | Undefined behavior | `.trapped .deadPtrUse` |
@@ -433,11 +443,21 @@ semantics does.
 | Pointer cast to a type its address is not aligned for (6.3.2.3p7), or an integer cast to such a pointer type | Undefined behavior at the cast for a pointer source; for an integer source C leaves it to the access (6.3.2.3p5) | Kept: a load or store through it reads or writes the bytes at that address, as gcc and clang do on x86-64. In detection mode (§5.4), `.trapped .misaligned` at the cast either way, the stricter direction for an integer source (§5.12) |
 | Pointer cast to an integer type that cannot hold its address (6.3.2.3p6) | Undefined behavior | Truncated by `convert`, as gcc and clang do. In detection mode (§5.4), `.trapped .addrTruncated` at the cast |
 | Access to an object through an lvalue type 6.5p7 does not allow for its effective type (6.5p6) | Undefined behavior | Kept: the load or store reads or writes the bytes, as gcc and clang do at `-O0`. In detection mode (§5.4), `.trapped .aliasViolation` at the access (§5.14) |
+| `free` or `realloc` of a pointer that is not the base of a live block an allocation returned: a declared object's address, a string literal, an interior pointer, one with no provenance | Undefined behavior | `.trapped .invalidFree`, in both modes (§5.15) |
+| `free` or `realloc` of a block already freed | Undefined behavior | `.trapped .doubleFree`, in both modes (§5.15) |
+| A value copied into allocated storage as an array of character type | The destination takes the source's effective type (6.5p6) | Each character store leaves the byte it writes with none, the type it had removed, so a later access to those bytes at any type is allowed until a non-character store types them again: a gap in detection mode, which reports no 6.5p7 violation there (§5.15) |
+| A member access on allocated storage through a struct type the bytes were not stored as (`((struct B *)p)->y` over bytes stored as a `struct A`) | Undefined behavior when the struct's type is not one 6.5p7 allows for the object (6.5.2.3p3, 6.5p7) | Only the member's own scalar is checked against the bytes' records; the struct the access goes through is not, since allocated storage has no declared aggregate to check it against: a gap in detection mode (§5.15) |
+| A read of allocated storage through a union member (`((union u *)p)->s` over bytes stored as a `struct pt`) | Undefined behavior when the union's type is not one 6.5p7 allows for the object | Not checked in either mode, as every read through a union member of allocated storage is not (6.5.2.3p3 makes one a reinterpretation of the bytes): a gap in detection mode (§5.15) |
+| A whole-union read of allocated storage (`union u t = *(union u *)l` with `union u { int i; short s; }`, over bytes stored as a `long`) | Undefined behavior when no member of the union is a type 6.5p7 allows for the object | Not checked in either mode, since a whole union's active member is not known: a gap in detection mode (§5.15) |
+| A struct read whole from allocated storage over a union member's typed bytes (`struct a c = *(struct a *)q` with `struct a { int x; union u v; }`, over a `_Bool` stored at `v`) | Undefined behavior when no member of the union is a type 6.5p7 allows for the object | The struct's other members are checked, the union's region is not: a gap in detection mode (§5.15) |
+| A read of allocated storage whose address is arithmetic on a union member's (`*(&p->i + 0)`, `p` a `union u *`, over bytes stored as a `long`) | Undefined behavior: the lvalue is the `int` `*`, not a member access, so 6.5.2.3p3 does not apply | Counted as a read through the union member (`viaUnion` follows the arithmetic to `p->i`), so not checked: a gap in detection mode (§5.15) |
 | A plain `char` object accessed through an aggregate or union lvalue whose member is `signed char` or `unsigned char` (`struct { signed char s; }`), plain `char` being the counterpart of neither (6.2.5p15) | Undefined behavior (6.5p7) | Allowed in both modes: a missed report in detection mode, kept because gcc lets every character type alias everything; the reverse, a `struct { char s; }` lvalue over a `signed char` or `unsigned char` object, traps `.aliasViolation` in detection mode (§5.14) |
 | A whole-aggregate or union lvalue, read or written, whose member type matches a struct or union member's own subobject at that offset (`*(struct wrap *)&p` with `struct wrap { int x; }` over a `struct pt { int x; int y; }`'s `x`) | Undefined behavior as ADR 0029 reads 6.5p7 for a member access (there is no `struct wrap` object); C11's text does not settle it | Allowed in both modes: a missed report in detection mode, which gcc `-O2` acts on and clang's type sanitizer reports for the read; the same access by member, `w->x`, traps `.aliasViolation` in detection mode (§5.14) |
 | A never-written byte (a struct's padding, an uninitialized object's) read through a character type | Not undefined: padding takes unspecified values (6.2.6.1p6), and a read at a character type is defined whatever the representation (p5) | An indeterminate value, which traps `.indetUse` where it is used, as clang's memory sanitizer reports (§5.2, §5.12) |
 | Read of a never-written struct or union whose address is never taken, copied whole (6.3.2.1p2) | Undefined behavior | Copied, bytes and all; no trap: every struct and union is a memory object, and a struct value is never a trap representation (6.2.6.1p6); a member read from the copy is still an indeterminate value (§5.3) |
 | Expression evaluation order | Unspecified | Fixed left-to-right (elaborator makes all side-effecting subexpressions explicit before evaluation) |
+| `malloc(0)`, a `calloc` with a zero factor, and `realloc(p, 0)` | Implementation-defined (7.22.3) | A request of size zero is a unique non-null block of no bytes, out of bounds to dereference and fine to free; `realloc(p, 0)` frees `p` and gives null — as glibc and the address sanitizer settle them (§5.15) |
+| A `malloc`, `calloc` or `realloc` request over 16 MiB, or one that takes the live allocated blocks' total over 16 MiB | Defined: any allocation may give a null pointer (7.22.3), and gcc, clang and the address sanitizer give a block | A null pointer (`heapNew`, `maxObj`, `Mem.heapLive`), so the result differs from every native build: a program that checks it takes its own null path, one that does not traps where it uses the null pointer (§5.15) |
 | Right-shift of negative signed integer | Implementation-defined | Arithmetic (sign-extending) shift on every signed type, since `x86_64.arithRShift = true` |
 | Enum's integer type | Implementation-defined | `unsigned int` when no enumerator is negative, else `int` |
 | Call to undeclared function | Undefined behavior | `.trapped (.unknownFunction name)` |
@@ -611,7 +631,9 @@ pointer always finds its dead block.
   `*&x` (6.5.3.2p3), and stores a call result into it through a
   temporary.  An address-taken
   parameter is renamed, and the function body starts by declaring the
-  object from it.
+  object from it.  Every object here is declared, so it has a name and a
+  declared type; storage an allocation returns (7.22.3) has neither, and
+  takes its effective type from a store instead (§5.15).
 - **Lifetimes** (6.2.4p6).  A statement list that declares an object
   directly is a `block`: entering it allocates one block per such object,
   in order, sized and aligned by the object's type (on x86-64 a scalar's
@@ -663,7 +685,9 @@ pointer always finds its dead block.
   load of never-written bytes gives an indeterminate value
   (`Value.indet ty`), not a trap.  Assignment, initialization and stores
   copy it, and casts, arithmetic, comparisons and shifts on it give
-  another, of the result's type.  It traps `indetUse` where it is used:
+  another, of the result's type, read from the same storage.  It traps
+  `indetUse` where it is used (`mallocIndet` or `reallocIndet` for bytes
+  of allocated storage, §5.15):
   as the condition of `if`, `while`, `do`, `for`, `?:` or `switch`, or the
   left operand of `&&` or `||`; to compute the address of a load or store
   (`*p`, an array index); as a divisor; and as a call argument or a
@@ -687,7 +711,9 @@ pointer always finds its dead block.
   leaves the block (start to one past the end) or `p` is null, and
   `deadPtrUse` when `p` points into a freed block.
 - **Out of memory.** An allocation past the largest address, or of an
-  object over 16 MiB, ends the run with `.outOfMemory` (§4).
+  object over 16 MiB, ends the run with `.outOfMemory` (§4).  A heap
+  request the allocator cannot meet is a null pointer instead, the answer
+  C gives one (§5.15).
 
 **Not yet supported**: `sizeof e` of an expression
 in a constant expression (`NotConstant` in a case label or assertion,
@@ -768,7 +794,13 @@ A run is in one of two modes (ADR 0017), chosen when it starts
   lvalue type 6.5p7 does not allow for its effective type (6.5p6) traps
   with `.aliasViolation` (§5.14). Every other trap is
   the same in both modes, and on an input with none of these the two
-  modes give the same result.
+  modes give the same result. The two free traps are among those: a free
+  of a pointer no allocation returned is `.invalidFree` and a second free
+  of a block is `.doubleFree` in either mode (§5.15). What detection mode
+  adds beyond traps is one report per block a run leaves allocated, with
+  the location of the call that made it; a leak is not undefined behavior,
+  so that is a note and not a trap, and it changes neither the outcome nor
+  the exit status (§5.15).
 
 The test that pins this is `runDetectOracle`: on every input of every
 corpus program the baselines record as defined, both modes agree; on every
@@ -785,7 +817,14 @@ J.2 is an unnumbered list; entry n is its n-th bullet, counted in order in
 the C11 text (203 in all). The clauses are the ones J.2 cites for the
 entry. The test column is the input of `f` in
 `tests/locations/trap_classes.c` that reaches the trap (`runTrapClasses`);
-`runUbTable` checks this table against `Trap.j2` and `j2Clause`.
+`runUbTable` checks this table against `Trap.j2` and `j2Clause`. The four
+traps of allocated storage name a suite instead: that file cannot declare
+the allocation functions without moving the lines `tests/crun_test.sh`
+pins, so `runHeapOps` is what reaches them (§5.15). `indetUse`,
+`mallocIndet` and `reallocIndet` are one use of an indeterminate value,
+named by the storage its never-written bytes were read from: a declared
+object's (entry 11), a block `malloc` gave (180), or the bytes `realloc`
+added past the old block (181) (§5.15).
 
 | Trap | J.2 | Clauses | Policy | Test |
 |---|---|---|---|---|
@@ -812,6 +851,10 @@ entry. The test column is the input of `f` in
 | `invalidBool` | 12 | 6.2.6.1 | trap | f(23) |
 | `addrTruncated` | 24 | 6.3.2.3 | trap in detection mode; truncates in defined mode | f(24) |
 | `aliasViolation` | 37 | 6.5 | trap in detection mode; reads or writes the bytes in defined mode | f(25) |
+| `doubleFree` | 179 | 7.22.3.3, 7.22.3.5 | trap | `runHeapOps` |
+| `invalidFree` | 179 | 7.22.3.3, 7.22.3.5 | trap | `runHeapOps` |
+| `mallocIndet` | 180 | 7.22.3.4 | trap | `runHeapOps` |
+| `reallocIndet` | 181 | 7.22.3.5 | trap | `runHeapOps` |
 
 The other `Trap` constructors (`unboundVar`, `unknownFunction`, `notCore`,
 `unrepresentableLiteral`) are constraint violations or surface forms, not
@@ -819,8 +862,9 @@ undefined behavior, and are rejected before a run. A trap in a static's
 initializer would happen in every run before it starts, and is rejected
 too (§5.8). The remaining J.2
 entries concern constructs the supported fragment does not accept
-(floating point, the library, the preprocessor, threads, variable length
-arrays, among others) and are out of scope until it does.
+(floating point, the library other than 7.22.3's allocation functions, the
+preprocessor, threads, variable length arrays, among others) and are out of
+scope until it does.
 
 A run ends with a resource outcome instead (`outOfFuel`, `outOfMemory`,
 §4) when a budget the runner sets runs out: the step budget, which bounds
@@ -926,6 +970,12 @@ reports those, and still gives its result (ADR 0021):
   does: two calls storing the same value are noted too. Reads alone are
   never noted. In the corpus only `stored_values` has notes, three, on
   every input (`runCallOrder`).
+- **A call that frees.** A read the run orders after a call that frees
+  its block traps `deadDeref` even where gcc and clang read first;
+  6.5.2.2p10 allows either order. So `*p + rel(p)`, `rel` freeing `p`,
+  is undefined here, in both modes and with no note (notes are printed
+  for defined runs only), where every native build, the address
+  sanitizer's included, gives `*p` (`runHeapOps`).
 
 ---
 
@@ -1390,9 +1440,10 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
   holds them per block as offset-and-type pairs, newest first — a list, not
   one type, so the record is per byte range: a store's type is the effective
   type of the bytes it covers, and the bytes it does not cover keep what an
-  older record gave them, or none.  Storage with no declared type takes its
-  types that way (the heap), and a declared object's one pair covers its
-  whole block.  `Mem.layouts`, which `initConfig` fills from `layoutOf` for
+  older record gave them, or none.  A declared object's one pair covers
+  its whole block; storage with no declared type (the heap) keeps a record
+  per byte of its own instead, and is checked by its own model (§5.15),
+  not by the rules of this section.  `Mem.layouts`, which `initConfig` fills from `layoutOf` for
   every tag, holds each struct's and union's members with their offsets
   (§5.3).
 - **At an offset.**  The effective types at an offset (`effTypesAt`) are
@@ -1401,7 +1452,8 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
   member of a union at 0, and an array's element at the offset reduced
   modulo the element's size, recursively.  A struct's padding has none, so
   an `int` lvalue over the four padding bytes of a `struct { char c; long
-  l; }` is refused, and bytes no record covers have none at all.
+  l; }` is refused, and bytes no record covers have none at all.  A
+  declared object has one recorded type.
 - **The lvalue types allowed.**  6.5p7's own list, not 6.2.7 compatibility
   (`compatible`, §5): a type compatible with an effective type at that
   offset, qualified or not, so a `const` cast away changes nothing; its
@@ -1449,13 +1501,15 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
   `(unsigned char *)&u` all read the same union's bytes.
 - **Where it is checked.**  `effTypeOk` (`CSemantics/Eval.lean`), inside
   `loadVal` and before the two stores (`storeAt`, `storeIndex`,
-  `CSemantics/Step.lean`).  An access through a member designates a member
+  `CSemantics/Step.lean`), for a declared object; on allocated storage it
+  checks a load alone, by §5.15's model.  An access through a member
+  designates a member
   of an object of the pointer's own type (6.5.2.3p3, p4), so at those same
   loads and stores `designOk` checks that type too, for the object the
   pointer points to: `pb->y` read or written through a `struct B *` that
   holds a `struct A`'s address is refused even though the member's own type
   matches at the member's offset, since there is no `struct B` object
-  there.  `designOk` walks the address the access goes through — a member
+  there; on allocated storage it checks nothing (§5.15).  `designOk` walks the address the access goes through — a member
   of a member, an array member's element, an array's decay, and `+` or `-`
   on it (6.5.2.1p2), but not a cast — so `pb->in.x`, `pb->arr[1]`, `pb->arr[1]
   = v` and `*(pb->arr + 1)` are refused as `pb->y` is.  Over an array of
@@ -1502,17 +1556,15 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
   J.2 entry 37, clause 6.5 (§5.5, the deviation table).
 - **Gaps.**  A value copied into an object as an array of character type
   does not give the destination the source's effective type (6.5p6's third
-  sentence), and `memcpy` has no model, so neither way for storage with no
-  declared type to acquire one is implemented; both are reachable only once
-  there is allocated storage and a library.  Bytes no record covers refuse
-  no lvalue type at all, which is what such storage needs before a store
-  gives it a type; every block a declaration allocates records its type
-  over the whole block, since `allocObjs` and `placeArray` are the only two
-  allocation sites today.  A store's type is checked at the offset the
-  access starts at, not at every byte it covers, so a four-byte read at the
-  start of an `int` two of whose bytes a later `short` store took is still
-  read as the `int`.  A whole-aggregate or union access counts every
-  effective type at its offset for the aggregate bullet, members' too, so
+  sentence), and `memcpy` has no model, so of 6.5p6's two ways for storage
+  with no declared type to acquire one only the store is implemented
+  (§5.15).  Bytes no record covers refuse no lvalue type at all; every
+  block `allocObjs` and `placeArray` make records its declared type over
+  the whole block, so no declared object is ever in that state.  On
+  allocated storage a read is checked at every byte it covers (§5.15), so
+  a four-byte read at the start of an `int` two of whose bytes a later
+  `short` store took is refused.  A whole-aggregate or union access counts
+  every effective type at its offset for the aggregate bullet, members' too, so
   `*w` read or written through `struct wrap { int x; }` over a `struct pt`'s
   `x`, or a `union bits` lvalue there, is allowed, though `w->x` is refused
   (`designOk`'s narrower reading): a missed report, which gcc `-O2` acts on
@@ -1569,6 +1621,271 @@ own trap (`oobDeref`, `deadDeref`) in both modes;
 `runExposure`'s nested round trip through a punned lvalue, whose inner read
 6.5p7 refuses (§5.13);
 the corpus program `alias_views`, the allowed views only.
+
+---
+
+## 5.15 Allocated storage
+
+ADR `0030-heap.md`.  C11 7.22.3's four functions, `malloc`, `calloc`,
+`realloc` and `free`, are known by name once the program declares them at
+file scope, as corpus programs declare everything they call.  A call to one
+of them is a step of its own: it takes no frame and no body, `heapCall`
+(`CSemantics/Step.lean`) gives the memory it leaves and the value it
+returns, and the three call branches of `step?` and `Step` carry it
+(`heapDecl`, `heapAssign`, `heapExprstmt` and their trap and no-value
+cases).  The storage they give has no declared type and no name, the one
+kind of object §5.2's rules reach through a pointer only.
+
+- **The declaration.**  The front end reads a file-scope function
+  declaration (`_lib_decl`) and accepts it only when the name is one of the
+  four and its result and parameter types are the standard's own prototype
+  over `unsigned long` (`size_t` on x86-64, a typedef for it included):
+  `void *malloc(unsigned long)`, `void *calloc(unsigned long, unsigned
+  long)`, `void *realloc(void *, unsigned long)`, `void free(void *)`.  A
+  prototype need name no parameter (6.7.6.3p1), a parameter's own
+  qualifier is not part of its type (`void free(void *const p)`,
+  6.7.6.3p15), and a repeated identical
+  declaration is one declaration (6.7p3).  Any other name, or one of the
+  four at another type, is rejected there.  The names reach Lean as the
+  top-level `"libs"` array, `CProgram.libs`, in declaration order, less
+  any of them called before its declaration: there the name is not yet
+  declared (6.5.1p2; C11 has no implicit declarations), so `validate`
+  rejects the call as it rejects any undeclared callee (`UnknownFunction`).
+- **The name is reserved.**  A program that defines one of the four is
+  rejected: by the front end, and, for a document that names one anyway, by
+  `validate` with `ReservedFunction` (7.1.3).  So is an object or parameter
+  named after one, by the front end: one with external linkage (a
+  file-scope object not `static`, or a block-scope `extern`) as a reserved
+  name (7.1.3).  With internal linkage (a file-scope `static`, and a later
+  file-scope `extern` of it, 6.2.2p4) the name is reserved only where one of
+  the function's headers is included (7.1.3p1), and every `#include` is
+  rejected, so it is accepted (`static int calloc = 3;` reads as 3, as gcc
+  and clang give), unless the function is declared in the file too, before
+  or after it, which is one name for an object and a function (6.7p3).  One
+  without linkage is rejected where one of the four is declared before it,
+  as hiding the function, since a call in its scope would name the object
+  (6.2.1p4).  Before any declaration such a name is not reserved and hides
+  nothing, so it is accepted, and a call in its scope is to an undeclared
+  function (`UnknownFunction`).  An enumeration constant named after one is
+  rejected wherever the function is also declared, in either order: at
+  file scope it is one name for a constant and a function (6.7p3); one in
+  a block is rejected the same way, since the front end keeps enumeration
+  constants file-wide (after the declaration it would hide the function,
+  6.2.1p4).  With no declaration it is accepted.
+- **Typing a call.**  `calleeSig` (`CSemantics/Types.lean`) gives a callee's
+  result type and parameters: a function the program defines, else one of
+  the four when `TyCtx.libs` holds its name, from `heapSig`.  `typeOf`,
+  `validate`'s own call check and the elaborator all go through it, so a
+  call's arity and its arguments are checked exactly as a defined
+  function's: each argument is converted to its parameter's type
+  (6.5.2.2p7), and a `void *` result assigns to any object pointer
+  (6.3.2.3p1).  `int *p = malloc(sizeof(int))` elaborates to a `void *`
+  temporary holding the call and a cast from it, the shape the elaborator
+  already builds whenever a callee's result type differs from the
+  destination's; `free(p)` keeps the void-call path.
+- **Rendering.**  `render` prints one prototype per declared name before
+  everything else, so the identity render and the elaborated render of a
+  program that allocates both compile.
+- **Where a block comes from.**  The allocator is §5.2's own: `heapAlloc`
+  (`CSemantics/Memory.lean`) takes a block of the requested size from it,
+  aligned to 16 — glibc's alignment on x86-64, so a block is aligned for
+  any type that fits in it — and records it in `Mem.heaps` under the
+  location of the call that made it.  `heaps` keeps a block after it is
+  freed, so a freed block is still known to have come from an allocation,
+  which is what tells a second free of it from a free of a declared object
+  (below); the block itself is dead like any other, and is never reused
+  (§5.2), so a pointer into it still finds it.
+- **The block a call gives.**  `malloc(n)` is a block of n bytes, its bytes
+  indeterminate, so a read of one before it is written is an indeterminate
+  value and traps `mallocIndet` where it is used (§5.2), the use clang's
+  memory sanitizer reports, J.2's entry for 7.22.3.4 and not the one for an
+  automatic object's (`indetUse`): the value remembers the storage its
+  bytes were read from (`Indet`, `indetAt`), through copies into variables
+  and arithmetic on it, while bytes it is stored into are that object's own
+  never-written bytes again; the value is the block's address as a `void *`.
+  `calloc(n, s)` is n*s bytes, all zero.  A size of zero is a block of no
+  bytes at its own address: not null, and the bounds check makes it a trap
+  to dereference, while freeing it is fine.
+- **The null results.**  A request this allocator cannot meet is a null
+  pointer, which C lets any allocation be (7.22.3): one over the 16 MiB
+  object limit (`maxObj`, the limit a declared object has too), one that
+  would take the live blocks' total over it (`heapNew`, over the running
+  total `Mem.heapLive`, which `heapAlloc` and `heapFree` keep, so a run's
+  allocations cost no more than their own),
+  a `calloc` whose product leaves `unsigned long` (7.22.3.2), and one the
+  allocator has no addresses left for.  A program checks the result; this
+  is never a resource outcome, unlike a static or an array argument over
+  the same limit, which is `outOfMemory` (§5.8): a heap request has an
+  answer in C, so the run goes on with the program's own null path.
+- **`realloc`.**  `realloc(p, n)` is a new block of n bytes whose first
+  min(old, n) bytes are the old block's own cells, so a pointer fragment
+  keeps its provenance and a never-written byte stays indeterminate, with
+  the effective types of the bytes it kept; the old block is freed, so
+  the old pointer is dangling.  A never-written byte past the old block's
+  size traps `reallocIndet` where its value is used, J.2's entry for
+  7.22.3.5: `Mem.grown` holds the ranges each block realloc made added,
+  and a later `realloc` keeps the part of them it copies, so a byte added
+  by one `realloc` and copied by the next is still the first's; a
+  never-written byte the old block had is `mallocIndet`.  Its bytes leave
+  the live total before the
+  new block is asked for, so the limit is over the
+  new block alone: a 1 MiB block grows to 16 MiB though the two together
+  are over it.  `realloc(0, n)` is `malloc(n)`;
+  `realloc(p, 0)` frees p and is null.  A request the allocator cannot meet
+  leaves the old block alone, live and in the total.
+- **Effective types.**  Allocated storage is checked by one model of its
+  own (ADR 0030), not by §5.14's rules for declared objects, which need a
+  declared type it does not have.  Each byte of an allocated block is
+  untyped or belongs to one record, the start and type of the scalar stored
+  over it (`Mem.heapTys`).  Only detection mode records them, the one mode
+  that reads them, and `heapFree` drops a freed block's, so a run that
+  allocates and frees costs no more than its live blocks: a 16-byte node
+  allocated, stored and freed 8000 times takes 0.6 s through `crun
+  --detect`, an `int` buffer grown by one element 2000 times by `realloc`
+  1.5 s.  Stores into one large live block are still quadratic in
+  detection mode, since each store copies the records: filling a
+  32000-element `int` block takes 24.2 s there, 4.1 s in defined mode.
+  A store is never refused, since it is what gives the bytes their type
+  (6.5p6's second sentence).  It takes the records off the bytes it
+  writes, then each scalar of the stored type (`leavesAt`, through arrays
+  and nested structs) gives each of its bytes its start and type
+  (`recordEffTy`); a character type, a union, and a struct's padding leave
+  their bytes untyped, since a character store gives no type and a whole
+  union's active member is not known.  The bytes a store does not reach
+  keep their records: after `*p = i; *(short *)p = 1` the `int`'s last two
+  bytes are still the `int`'s, and `*p = j` makes all four the `int`'s
+  again.  `calloc`'s bytes are untyped; `realloc` keeps the records lying
+  wholly inside the bytes it keeps, and one across the cut leaves its kept
+  bytes untyped.
+  A read checks each scalar of its type (`heapReadOk`): a character type
+  always passes, and otherwise every byte the scalar covers must be untyped
+  or belong to a record that starts where the scalar does, has its size,
+  and has a type it may read (6.5p7's list, `aliasBase`).  So untyped bytes
+  are read at any type whatever else in the block is typed (6.5p6's last
+  sentence) — a `calloc`'d array one element of which is typed is read at
+  every other element — and a struct stored member by member, some members
+  untyped or `char`, is copied whole, member by member with padding
+  skipped.  A stored `int` read through `short *` at either half, read
+  whole after a `short` store over part of it, or read with untyped bytes
+  through `long *` is refused, and so is a stored `long` read through
+  `long long *`.  A union subobject is a region a read does not check, a
+  whole-union read is not checked, and a read whose lvalue goes through a
+  union member (`p->s`, `p->st.x`, `p->a[0]`; `viaUnion` walks the address
+  as `designOk` does) is not checked, since 6.5.2.3p3 makes it a
+  reinterpretation of the bytes.  A store through a union member records
+  the member's type like any store, so `p->i = 1` then a read through
+  `(short *)p` is refused.  `initConfig` gives run time the union tags
+  (`Mem.unions`, from `CStructDef.isUnion`).
+  Six gaps, each in the deviation table (§5): a copy into a block through
+  a character type gives it no type at all, where 6.5p6 gives it the
+  source's; an access path is not checked, so `((struct B *)p)->y` over
+  bytes stored as a `struct A` checks only `y`'s own scalar (`designOk`
+  checks the struct for a declared object only); a read through a union
+  member is not checked whatever the bytes hold, so `((union u *)p)->s`
+  over bytes stored as a `struct pt` is not reported; a whole-union read
+  is not, so `union u t = *(union u *)l` over a stored `long` is not,
+  though no member of `union u` is a `long`; a union region inside a
+  struct read whole is not, so `struct a c = *(struct a *)q` over a
+  `_Bool` stored at its union member is not; and arithmetic on a union
+  member's address keeps the read a union path, so `*(&p->i + 0)` over a
+  stored `long` is not.
+- **`free`.**  `free(0)` does nothing (7.22.3.3p2).  A pointer to the base
+  of a live block an allocation returned frees it, and the block stays
+  recorded, which is what tells a second free from a free of something no
+  allocation returned: the first is `doubleFree`, the second `invalidFree`
+  (a declared object, a string literal, an interior pointer, a pointer with
+  no provenance).  A pointer with no provenance whose address is a freed
+  block's base is `doubleFree`: a freed block is no longer exposed, so an
+  address rebuilt from an integer after the free finds no block to take
+  provenance from, and `heapBlock` looks it up among the recorded
+  allocations instead.  `heapBlock` is the one check behind both, so
+  `realloc` tells them apart the same way.  Both are J.2's entry for
+  7.22.3.3 and 7.22.3.5 (§5.5),
+  and both trap in either mode; the address sanitizer reports them as a
+  double free and as a free on an address no allocation returned.  A use
+  after free and an access past a block's end keep the traps any object
+  has: `deadDeref`, `deadPtrUse`, `oobDeref`, `ptrArithOOB`.  A read the
+  run orders after a call that frees its block traps `deadDeref` even
+  where gcc and clang read first; 6.5.2.2p10 allows either order (§5.7).
+- **Leaks.**  A block still allocated when the run ends is a note, not a
+  trap: a leak is not undefined behavior, and the run's outcome and exit
+  status are the same either way.  `leaksOf` (`CSemantics/Run.lean`) reads
+  them off the final memory, each with the location of the call that made
+  it and its size, in block order; `ending` collects them into `Obs.leaks`
+  at whatever step ends the run, in detection mode only, and `runObs`
+  carries them out.  `crun --detect` prints one `file:line:col: leak: <n>
+  bytes` line per block on stderr, before the result; `crun --report` puts
+  them in a `leaks` array of `{loc, bytes}` (`docs/cli.md`).  Both print
+  them for a defined run, where the leak is the whole report; a trapped run
+  has its trap to report, and what it was holding where it stopped is not
+  one.  The report lists every block still allocated, a block a static
+  still points to included; the sanitizer's leak checker reports only the
+  blocks no pointer reaches when the run ends, so a block a static holds
+  at exit is a leak here and none there.  The oracle's gcc+ubsan+asan
+  build has its leak checker on, which
+  fails a leaking input, so every corpus program and oracle case frees what
+  it allocates, and the leak report is checked by the fixture and by `crun`
+  rather than by the corpus.
+
+Tests: `tests/locations/heap.c` (`runHeap`), one case per behavior of
+7.22.3 — a block written and read, `calloc`'s zeros, a `realloc` that keeps
+the elements it had and grows, a buffer grown in a loop as a growable array
+grows, `realloc` of a null pointer, a zero size, `free(0)`, a block's bytes
+read through `unsigned char *`, a struct in a block with one member written
+through a pointer to it, a block's pointer through `unsigned long` and back
+— each the value gcc and clang give at `-O0` and `-O2` and the same in both
+modes, then `realloc(p, 0)`, which C leaves to the implementation and no
+native build is compared on, then the cases C leaves undefined, each
+trapping on its own line (`deadDeref`, `doubleFree`, two `invalidFree`,
+`oobDeref`, and `aliasViolation` for a punned read of allocated storage,
+which defined mode gives its value instead), then the effective types of
+allocated storage: a `short` copied byte by byte over a stored `int`,
+structs stored member by member and copied, union members read after
+another was stored, untyped bytes beside typed ones, a block reused at
+another struct type, a stored `long` cut by `realloc`, each compared with
+the native builds and the same in both modes, then three reads 6.5p7
+refuses, trapping on their lines, then a union's array member read through
+arithmetic on its elements and through a second subscript, compared with
+the native builds, and the elaborated program
+compiled by gcc; the one case that keeps its block, its leak reported with
+the location of its `malloc` and its size in detection mode and not without
+it, and a case that frees what it allocated leaving none.  `runHeapOps`,
+what each call gives and every trap of allocated storage in both modes, the
+null over the object limit, the null a second live request over it gives
+with the third fitting again once the first is freed, a `realloc` that
+grows a block though the old and new together are over the limit, a second
+free through an address rebuilt from an integer and one after
+`realloc(p, 0)` freed the block, the 16-aligned
+address, a `calloc`'d block read at the elements no store has typed, the
+bytes a later store types back read at the type they had again, and the
+five punned reads — through `*p`, through `p[i]`, after a second store
+retypes the bytes, of a byte inside a stored `int`, and from untyped bytes
+into typed ones — and the other shapes of the fixture's effective-type
+cases, included, and a value of never-written bytes used: `malloc`'s, also
+copied by `realloc` (`mallocIndet`), bytes `realloc` added, also kept by a
+second `realloc` (`reallocIndet`), and a local's beside a block
+(`indetUse`); `runEffTypes`, the per-byte records a store leaves and
+the reads `heapReadOk` allows over them;
+`runHeapDecls`, the four declared and each call shape elaborated and
+rendered, then the programs C or 7.1.3 rejects, objects and parameters
+named after the four among them, and those named so before any
+declaration, with internal linkage, or as an enumeration constant with no
+declaration, run to their values; `oracleCases`, the accepted
+and rejected declarations against gcc and clang;
+`tests/test_frontend.py::test_heap_decls`, `::test_heap_decl_qualified_params`,
+`::test_heap_call_before_decl` and `::test_heap_decl_rejects`;
+`tests/crun_test.sh`, the leak line and the `leaks` array under `--report`,
+no leak line without `--detect`, and a second free's trap.  Corpus:
+`heap_buffer`, a growable array whose capacity `realloc` doubles,
+`heap_hist`, counters in one `calloc`'d block with half the elements left
+untyped and the first element's bytes typed back by a second store, and
+`heap_list`, a sorted linked list freed in order and walked into
+`calloc`'d counters, all leak-free under the sanitizer build (a leak there
+stops the baseline generator, `LEAK`, rather than being recorded as
+undefined behavior); `heap_faults`, one path per fault, whose flagged inputs
+`runDetectOracle` checks trap with a trap the sanitizer's label allows
+(`bench/baseline/heap_faults.ub.txt`: `heap-use-after-free`,
+`double-free`, `bad-free`, `heap-buffer-overflow`).
 
 ---
 
@@ -1720,9 +2037,9 @@ assumption about the semantics.
 The front end (`frontend/c_to_json.py`) emits a `"loc"` field on every
 statement node and every function definition it serializes to JSON, since
 schema version 2; a block comment becomes blanks that keep every line and
-column.  The current schema version is **13** (field
-`schema_version: 13` in the top-level object); the Lean importer accepts only
-13 and rejects anything else with an error naming the found and expected
+column.  The current schema version is **14** (field
+`schema_version: 14` in the top-level object); the Lean importer accepts only
+14 and rejects anything else with an error naming the found and expected
 versions.  Schema v6 gives an array type its length, `{"array": T, "len":
 E}` (§3).  Schema v5 carries case labels, enumerator values and
 `_Static_assert` conditions as expressions, each an integer constant

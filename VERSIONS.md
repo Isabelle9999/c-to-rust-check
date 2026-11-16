@@ -1,10 +1,40 @@
 # VERSIONS
-JSON AST schema: 13
-Semantics version: 13
+JSON AST schema: 14
+Semantics version: 14
 
-The Lean importer accepts only schema_version 13.  Documents with a missing or
+The Lean importer accepts only schema_version 14.  Documents with a missing or
 different schema_version are rejected before any other field is read, with an error
 naming the found and expected versions.
+
+Schema v13 → v14: a top-level `"libs"` array holds the library functions
+the program declared at file scope, in declaration order, each one of C11
+7.22.3's four (`malloc`, `calloc`, `realloc`, `free`) declared with its own
+prototype; a program may not define one (7.1.3).
+
+Semantics version 13 → 14: allocated storage (C11 7.22.3).  A call to one
+of the four declared allocation functions is a step: a block of the
+requested size aligned to 16, with indeterminate bytes from `malloc` and
+zero bytes from `calloc`; a size of zero a unique non-null block of no
+bytes, out of bounds to dereference and fine to free; a request over the
+16 MiB object limit, or one that takes the live heap over it, the null
+pointer C lets any allocation give; `realloc` a new block keeping the first
+min(old, n) bytes with their provenance and effective types and freeing the
+old one, whose bytes leave the live heap before the new block is counted,
+`realloc(p, 0)` freeing and giving null.  `free` of a null pointer
+does nothing, of anything that is not the base of a live allocated block
+traps `invalidFree`, and of a freed block `doubleFree`, through an address
+rebuilt from an integer too.  A value of never-written bytes used traps
+`mallocIndet` for bytes `malloc` gave and `reallocIndet` for bytes
+`realloc` added (J.2's entries for 7.22.3.4 and 7.22.3.5), not
+`indetUse`.  Allocated storage
+has its own effective-type model (6.5p6-7): each byte is untyped or a byte
+of the scalar stored over it; a store is never refused and records each
+scalar of its type over its own bytes, a character, a union and padding
+leaving theirs untyped; a read is allowed when each scalar it covers is a
+character type or its bytes are untyped or one stored scalar of its start,
+size and an allowed type; a read through a union member, and the struct an
+access goes through, are not checked there.  Detection mode reports the
+blocks a run leaves allocated, as a note and not a trap.
 
 Semantics version 12 → 13: every declared object has an effective type
 (C11 6.5p6), its declared type, recorded at offset 0 of its block, and an

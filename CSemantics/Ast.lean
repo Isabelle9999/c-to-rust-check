@@ -186,6 +186,9 @@ structure CProgram where
   -- _Static_assert declarations (C11 6.7.10), each with its location
   asserts   : List (CExpr × Option Loc) := []
   statics   : List CStatic := []
+  -- the library functions the program declared at file scope (C11 7.22.3's
+  -- four), in declaration order
+  libs      : List String := []
   deriving Repr, BEq
 
 -- e with f applied to every expression in it, innermost first

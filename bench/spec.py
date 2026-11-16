@@ -367,4 +367,28 @@ PROGRAMS = [
             {"kind": "scalar", "lo": -2147483648, "hi": 2147483647},
         ],
     ),
+    (
+        "heap_buffer",
+        [
+            {"kind": "scalar", "lo": -2147483648, "hi": 2147483647},
+            {"kind": "scalar", "lo": -2147483648, "hi": 2147483647},
+        ],
+    ),
+    (
+        "heap_hist",
+        [{"kind": "scalar", "lo": -1000, "hi": 1000}],
+    ),
+    (
+        "heap_list",
+        [{"kind": "scalar", "lo": -1000, "hi": 1000}],
+    ),
+    # a's ends and -1 and 1 select heap_faults' four undefined paths, so the
+    # boundary cases reach every one
+    (
+        "heap_faults",
+        [
+            {"kind": "scalar", "lo": -2, "hi": 12},
+            {"kind": "scalar", "lo": -2147483648, "hi": 2147483647},
+        ],
+    ),
 ]
