@@ -17,6 +17,13 @@ union un {
   unsigned char b[4];
 };
 
+struct bf {
+  unsigned a : 4;
+  unsigned b : 4;
+  unsigned c : 8;
+  int d;
+};
+
 enum { K2 = 2 };
 
 static const int tab[] = {4, 5, [5] = 6, 7};
@@ -133,6 +140,11 @@ int f(int i) {
     struct pt w = {1, 2};
     struct box b = {.p = w, .v[0] = setx(&w)};
     return b.p.x * 100 + b.v[0] * 10 + w.x;
+  }
+  if (i == 18) {
+    struct bf r = {.d = t(4), .b = t(2), .c = t(3), .a = t(1)};
+    struct bf q = (struct bf){.b = t(2), .a = t(1)};
+    return n * 10 + r.a + q.b;
   }
   return 0;
 }

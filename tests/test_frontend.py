@@ -32,7 +32,7 @@ _REJECTIONS = [
     ("goto", "RejectGoto"),
     ("preprocessor", "RejectPreprocessor"),
     ("float", "RejectFloat"),
-    ("flexible", "RejectUnsupported(flexible array member)"),
+    ("flexible", "RejectUnsupported(flexible array member not last)"),
     ("struct", "RejectUnsupported(struct or union defined in a block)"),
     ("vla", "RejectVLA"),
     ("bitfield", "RejectBitfield"),
@@ -105,14 +105,14 @@ def test_reject(name: str, error: str) -> None:
 
 
 def test_golden_schema_version() -> None:
-    """Every golden JSON must carry schema_version: 16."""
+    """Every golden JSON must carry schema_version: 19."""
     for name in _PROGRAMS:
         golden = os.path.join(_GOLDENS, f"{name}.json")
         with open(golden) as f:
             data = json.load(f)
         assert (
-            data.get("schema_version") == 16
-        ), f"{name}.json missing schema_version: 16"
+            data.get("schema_version") == 19
+        ), f"{name}.json missing schema_version: 19"
 
 
 def test_reject_goto_full_message() -> None:
@@ -765,7 +765,7 @@ def test_heap_decls(tmp_path: Any) -> None:
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
     assert data["libs"] == ["malloc", "calloc", "realloc", "free"]
-    assert data["schema_version"] == 16
+    assert data["schema_version"] == 19
     calls = [
         e
         for e in _collect_exprs(data["functions"][0])
@@ -873,7 +873,7 @@ def test_fn_pointer_types(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 16
+    assert data["schema_version"] == 19
     funcs = {fn["name"]: fn for fn in data["functions"]}
     assert funcs["apply"]["params"][0]["type"] == {"ptr": _FN2}
     assert funcs["pick"]["ret"] == {"ptr": _FN2}
@@ -1069,3 +1069,203 @@ def test_fn_pointer_rejects(tmp_path: Any) -> None:
         assert result.stderr.strip().endswith(
             f"RejectUnsupported({error})"
         ), f"{src}: {result.stderr.strip()}"
+
+
+_BF_SRC = (
+    "typedef unsigned u_t;\n"
+    "enum e { E0, E1 };\n"
+    "struct s { unsigned a : 3; int : 5; int : 0; enum e k : 1;\n"
+    "  u_t t : 2 * 3; _Bool b : 1; int y; };\n"
+    "int f(struct s *p) { return p != 0; }\n"
+)
+
+
+def _lit(v: int) -> dict[str, object]:
+    return {"kind": "intlit", "radix": 10, "suffix": "", "value": v}
+
+
+def test_bitfields(tmp_path: Any) -> None:
+    """A bit-field carries its width as an expression in "bits", an
+    unnamed one is the member named "", and other members have no "bits"."""
+    path = tmp_path / "t.c"
+    path.write_text(_BF_SRC)
+    result = subprocess.run(
+        ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)
+    fields = data["structs"][0]["fields"]
+    assert [(m["name"], m.get("bits")) for m in fields] == [
+        ("a", _lit(3)),
+        ("", _lit(5)),
+        ("", _lit(0)),
+        ("k", _lit(1)),
+        ("t", {"kind": "binop", "l": _lit(2), "op": "*", "r": _lit(3)}),
+        ("b", _lit(1)),
+        ("y", None),
+    ]
+    assert fields[3]["type"] == {"enum": "e"}
+    assert fields[4]["type"] == {"type": "uint", "typedef": "u_t"}
+
+
+_BF_REJECTS = ["int *p : 3;", "int a[2] : 3;", "struct t { int x; } m : 3;"]
+
+
+def test_bitfield_rejects(tmp_path: Any) -> None:
+    """A bit-field whose type is no integer type (6.7.2.1p5): a pointer, an
+    array, a struct."""
+    for i, member in enumerate(_BF_REJECTS):
+        path = tmp_path / f"t{i}.c"
+        path.write_text(
+            f"struct s {{ int x; {member} }};\nint f(void) {{ return 0; }}\n"
+        )
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+        )
+        assert result.returncode == 2, member
+        assert result.stderr.strip().endswith(": RejectBitfield"), result.stderr
+
+
+_PACK_SRC = (
+    "struct a { char c; int i; };\n"
+    "#pragma pack(1)\n"
+    "struct b { char c; int i; };\n"
+    "#pragma pack(push, 2)\n"
+    "struct c { char c; int i; };\n"
+    "#pragma pack(push)\n"
+    "union d { char c; int i; };\n"
+    "#pragma pack(push, 4)\n"
+    "struct e { char c; long i; };\n"
+    "#pragma pack(pop)\n"
+    "struct f { char c; int i; };\n"
+    "#pragma pack(pop)\n"
+    "#pragma pack(pop)\n"
+    "struct g { char c; int i; };\n"
+    "  #  pragma  pack ( 16 )\n"
+    "typedef struct { char c; int i; } h;\n"
+    "#pragma pack(8)\n"
+    "#pragma pack()\n"
+    "struct i { char c; int i; };\n"
+    "int f(struct b *p) { return p != 0; }\n"
+)
+
+
+def test_pragma_pack(tmp_path: Any) -> None:
+    """Each definition carries the pack value in effect at it: pack(N)
+    sets it, push saves it (and sets N if given), pop restores it, and
+    pack() clears it."""
+    path = tmp_path / "t.c"
+    path.write_text(_PACK_SRC)
+    result = subprocess.run(
+        ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)
+    assert data["schema_version"] == 19
+    assert [(s["name"], s.get("pack")) for s in data["structs"]] == [
+        ("a", None),
+        ("b", 1),
+        ("c", 2),
+        ("d", 2),
+        ("e", 4),
+        ("f", 2),
+        ("g", 1),
+        ("__anon_s0", 16),
+        ("i", None),
+    ]
+
+
+_PACK_REJECTS = [
+    ("#pragma pack(3)\n", "RejectUnsupported(pragma pack 3)"),
+    ("#pragma pack(push, 32)\n", "RejectUnsupported(pragma pack 32)"),
+    ("#pragma once\n", "RejectPreprocessor"),
+    ("#pragma pack(1) // one\n", "RejectPreprocessor"),
+    ('_Pragma("pack(1)")\n', "RejectUnsupported(Pragma)"),
+    ("#pragma pack(pop)\n", "RejectUnsupported(pragma pack pop without push)"),
+    (
+        "#pragma pack(push, 1)\n#pragma pack(pop)\n#pragma pack(pop)\n",
+        "RejectUnsupported(pragma pack pop without push)",
+    ),
+    (
+        "int g(void) {\n#pragma pack(1)\n  return 0;\n}\n",
+        "RejectUnsupported(pragma here)",
+    ),
+    (
+        "struct s { char c;\n#pragma pack(1)\n  int i; };\n",
+        "RejectUnsupported(pragma here)",
+    ),
+    (
+        "struct s { char c; int i; } __attribute__((packed));\n",
+        "RejectUnsupported(ParseError)",
+    ),
+]
+
+
+def test_pragma_pack_rejects(tmp_path: Any) -> None:
+    """A pack value gcc and clang do not share, another pragma, a pop with
+    nothing pushed, a pragma in a function or a member list, and the
+    packed attribute, each for its reason."""
+    for i, (src, error) in enumerate(_PACK_REJECTS):
+        path = tmp_path / f"t{i}.c"
+        path.write_text(src + "int f(void) { return 0; }\n")
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+        )
+        assert result.returncode == 2, src
+        assert result.stderr.strip().endswith(error), f"{src}: {result.stderr}"
+
+
+_FLEX_SRC = (
+    "struct s { long n; char c; int : 3; unsigned a[]; };\n"
+    "struct t { int n; int m[2][3]; int a[][3]; };\n"
+    "int f(struct s *p) { return p != 0; }\n"
+)
+
+
+def test_flexible_member(tmp_path: Any) -> None:
+    """A flexible array member is the last member, "flex" set and its type
+    the element's; the other members have no "flex"."""
+    path = tmp_path / "t.c"
+    path.write_text(_FLEX_SRC)
+    result = subprocess.run(
+        ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)
+    assert data["schema_version"] == 19
+    s, t = data["structs"]
+    assert [(m["name"], m.get("flex")) for m in s["fields"]] == [
+        ("n", None),
+        ("c", None),
+        ("", None),
+        ("a", True),
+    ]
+    assert s["fields"][3] == {"flex": True, "name": "a", "type": "uint"}
+    assert t["fields"][2] == {
+        "flex": True,
+        "name": "a",
+        "type": {"array": "int", "len": _lit(3)},
+    }
+
+
+_FLEX_REJECTS = [
+    ("union u { int n; int a[]; };\n", "flexible array member in a union"),
+    ("struct s { int a[]; };\n", "flexible array member alone"),
+    ("struct s { int : 3; int a[]; };\n", "flexible array member alone"),
+    ("struct s { int n; int a[]; int b[]; };\n", "flexible array member not last"),
+]
+
+
+def test_flexible_rejects(tmp_path: Any) -> None:
+    """A flexible array member in a union, with no other named member, or
+    not last (C11 6.7.2.1p3, p18), each for its reason."""
+    for i, (src, why) in enumerate(_FLEX_REJECTS):
+        path = tmp_path / f"t{i}.c"
+        path.write_text(src + "int f(void) { return 0; }\n")
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+        )
+        assert result.returncode == 2, src
+        assert result.stderr.strip().endswith(
+            f"RejectUnsupported({why})"
+        ), f"{src}: {result.stderr}"

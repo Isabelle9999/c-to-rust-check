@@ -195,9 +195,11 @@ private def castIfNeeded (ctx : TyCtx) (destTy : CType) (e : CExpr) : CExpr :=
 -- destination is an expression (a variable or array element) rather than a
 -- CType already in hand
 private def castToExprType (ctx : TyCtx) (lhs e : CExpr) : CExpr :=
-  match typeOf ctx [] [] lhs with
-  | .error _   => e
-  | .ok destTy => castIfNeeded ctx destTy e
+  match lhs, typeOf ctx [] [] lhs with
+  -- a bit-field takes its declared type, not its promoted one (6.5.16.1p2)
+  | .bitfield _ _ _ _ _ ty, _ => castIfNeeded ctx ty e
+  | _, .error _   => e
+  | _, .ok destTy => castIfNeeded ctx destTy e
 
 private def mkAssign (ctx : TyCtx) (lhs rhs : CExpr) : CStmt :=
   .assign "=" lhs (castToExprType ctx lhs rhs)
@@ -245,7 +247,7 @@ private def ownRead (ctx : TyCtx) (e : CExpr) : List Access :=
   let arr := match exprCType ctx e with | some (.array _ _) => true | _ => false
   match e with
   | .var v => if v.startsWith "__c" || arr then [] else [⟨one, false, e, false⟩]
-  | .deref _ | .index _ _ => if arr then [] else [⟨one, false, e, false⟩]
+  | .deref _ | .index _ _ | .bitfield _ _ _ _ _ _ => if arr then [] else [⟨one, false, e, false⟩]
   | _ => []
 
 -- the named object an address points into, if one is known
@@ -258,15 +260,23 @@ where
   lvBase : CExpr → Option String
     | .var v => some v
     | .index b _ => lvBase b
-    | .deref p => addrBase p
+    | .deref p | .bitfield p _ _ _ _ _ => addrBase p
     | _ => none
+
+-- a member address under a pack value below a: its struct's or an
+-- enclosing member's
+private def underPack (ctx : TyCtx) (a : Nat) : CExpr → Bool
+  | .field p _ _ _ => (match exprCType ctx p with
+      | some (.ptr (.struct tag _ _ _) _) => ((ctx.structs.find? (·.name == tag)).bind (·.pack)).any (· < a)
+      | _ => false) || underPack ctx a p
+  | _ => false
 
 -- two lvalues may be one object: a variable outside memory only itself;
 -- memory objects unless both have known, different names; a snapshot
 -- stands for the lvalue it was taken of; a call any memory object
 private def mayAlias (ctx : TyCtx) (l l' : CExpr) : Bool :=
   let orig (e : CExpr) := match e with
-    | .deref (.var p) => (ctx.snaps.lookup p).getD e
+    | .deref (.var p) | .bitfield (.var p) _ _ _ _ _ => (ctx.snaps.lookup p).getD e
     | _ => e
   let scalar (e : CExpr) := match e with
     | .var v => !ctx.objs.contains v
@@ -311,15 +321,16 @@ private def stable : CExpr → Bool
   | _ => false
 
 -- the address an access's lvalue has now, when it can change later: of
--- *e, e; of a[i], &a[i]; none for a variable outside memory, *&x, or a
+-- *e, e; of a[i], &a[i]; of a bit-field of the struct e points to, e, so
+-- the access keeps its bits; none for a variable outside memory, *&x, or a
 -- snapshot; a snapshot is assigned, so its type is a pointer (an array
 -- *a's is its first element's) and not const
 private def snapAddr (ctx : TyCtx) : CExpr → Option (CExpr × CType)
-  | .deref (.var p) =>
+  | .deref (.var p) | .bitfield (.var p) _ _ _ _ _ =>
       if p.startsWith "__cs" then none
       else (exprCType ctx (.var p)).map fun t => (.var p, unconst (decay t))
-  | .deref (.addrOf (.var _)) => none
-  | .deref e => (exprCType ctx e).map fun t => (e, unconst (decay t))
+  | .deref (.addrOf (.var _)) | .bitfield (.addrOf (.var _)) _ _ _ _ _ => none
+  | .deref e | .bitfield e _ _ _ _ _ => (exprCType ctx e).map fun t => (e, unconst (decay t))
   | .index b i =>
       (exprCType ctx (.addrOf (.index b i))).map fun t => (.addrOf (.index b i), unconst (decay t))
   | _ => none
@@ -345,7 +356,10 @@ private def snap (ctx : TyCtx) (a : List Access) : List CStmt × List Access × 
         let ctx3 := { addVar ctx2 p pty with snaps := (p, x.lv) :: ctx2.snaps }
         let set := if g == one then [CStmt.decl p pty (.some (.quiet addr))]
           else [.decl p pty .none, .ite g [.assign "=" (.var p) (.quiet addr)] .none]
-        (set.reverse ++ ss1.reverse ++ ss, { x with guard := g, lv := .deref (.var p) } :: acc, ctx3))
+        let lv := match x.lv with
+          | .bitfield _ f o s w t => .bitfield (.var p) f o s w t
+          | _ => .deref (.var p)
+        (set.reverse ++ ss1.reverse ++ ss, { x with guard := g, lv } :: acc, ctx3))
     ([], [], ctx)
   (ss.reverse, acc.reverse, ctx)
 
@@ -428,13 +442,20 @@ private def calleeFirst (ctx : TyCtx) (fe : CExpr) (ss : List CStmt) (n : Nat) :
 -- the value is used (6.5.2.2p10). A variable is read back right after the
 -- store; any other lvalue's address may depend on the object just stored
 -- (a[a[0]] = 5), so the temporary holds the converted right operand and
--- the store takes it
+-- the store takes it; a bit-field's value is the field's after the store
+-- (6.5.16p3), so its struct's address is kept and the field read back
 private def storeVal (ctx : TyCtx) (lhs rhs : CExpr) (n : Nat) : List CStmt × CExpr × Nat × TyCtx :=
   let ty := (typeOf ctx [] [] lhs).toOption.getD (.scalar ⟨true, .int_⟩ false)
   let (t, n') := fresh n
   let ctx' := addVar ctx t ty
   match lhs with
   | .var _ => ([mkAssign ctx lhs rhs, mkDecl ctx t ty lhs], .var t, n', ctx')
+  | .bitfield p f o s w fty =>
+      let (a, n2) := fresh n'
+      let pty := ((exprCType ctx p).map (unconst ∘ decay)).getD (.ptr (.void false) false)
+      let ctx2 := addVar ctx' a pty
+      let lv := CExpr.bitfield (.var a) f o s w fty
+      ([mkDecl ctx a pty p, mkAssign ctx2 lv rhs, mkDecl ctx2 t ty lv], .var t, n2, ctx2)
   | _ => ([mkDecl ctx t ty rhs, mkAssign ctx' lhs (.var t)], .var t, n', ctx')
 
 -- a value computed for its effects: only a temporary or a constant, which
@@ -686,7 +707,7 @@ private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × N
       -- each kept leaf elaborated by its item, looked for from the last
       -- one found on, so a list that goes forward is linear; a zero or a
       -- string's byte is its own value
-      let (its, n1, ctx1, accs, _) := ls.foldl (fun (its, n, c, accs, rest) (_, lty, _, e) =>
+      let (its, n1, ctx1, accs, _) := ls.foldl (fun (its, n, c, accs, rest) (_, lty, _, _, e) =>
           let found := match e with
             | .intlit _ _ _ | .agg _ [] => none
             | _ => after e rest <|> after e occ
@@ -701,7 +722,7 @@ private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × N
       let (o, n3) := fresh n2
       let ctx3 := { addVar ctx2 o ty with objs := o :: ctx2.objs }
       let v := match ty, ls.zip vs with
-        | .array _ _, lv | .struct _ _ _ _, lv => .agg ty (lv.map fun ((p, lty, off, _), v) => (p, off, lty, v))
+        | .array _ _, lv | .struct _ _ _ _, lv => .agg ty (lv.map fun ((p, lty, off, b, _), v) => (p, off, b, lty, v))
         | _, [(_, v)] => v
         | _, _ => .compound ty items
       let arr := match ty with | .array _ _ => true | _ => false
@@ -718,8 +739,12 @@ private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × N
       ([], .addrOf (.var v), n, ctx, [])
   | .addrOf e, n =>
       let (pre, e', n', ctx', a) := elabExprA ctx e n
-      -- &p[i] is p + i, as &*e is e
-      (pre, (match e' with | .deref x => x | _ => .addrOf e'), n', ctx', a)
+      -- &p[i] is p + i, as &*e is e; a packed member's address is cast to
+      -- its pointer type, which checks its alignment (6.3.2.3p7)
+      (pre, (match e' with
+        | .deref x@(.field _ _ _ t) => if underPack ctx' (typeAlign t) x then .cast (.ptr t false) x else x
+        | .deref x => x
+        | _ => .addrOf e'), n', ctx', a)
   | .deref e, n =>
       let (pre, e', n', ctx', a) := elabExprA ctx e n
       let (c, a') := readOf ctx' e' a
@@ -744,6 +769,12 @@ private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × N
             ((ctx1.structs.find? (·.name == tag)).bind (fun d =>
               ((layoutOf d).1.find? (·.1 == f)).map (·.2.2))).getD 0
         | _ => 0
+      -- a bit-field's bits (bitAt) and declared type
+      let bits := match sty with
+        | some (.struct tag _ _ _) => (ctx1.structs.find? (·.name == tag)).bind fun d =>
+            (d.fields.findIdx? (·.1 == f)).bind fun i =>
+              (bitAt d i).bind fun b => (d.fields[i]?).map fun (_, t) => (b, t)
+        | _ => none
       let (pre2, base, n2, ctx2) : List CStmt × CExpr × Nat × TyCtx :=
         if arrow then ([], e', n1, ctx1) else match e' with
           | .deref p     => ([], p, n1, ctx1)
@@ -754,10 +785,18 @@ private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × N
               let ctx2 := { addVar ctx1 o oty with objs := o :: ctx1.objs }
               ([.obj o oty (.some v)], .addrOf (.var o), n2, ctx2)
       let (c, a') := if arrow then readOf ctx1 e' a else ([], a)
-      (pre ++ c ++ pre2, .deref (.field base f off fty), n2, ctx2, a')
+      -- a flexible array member is its first element's address, bounded by
+      -- the block it lies in (6.7.2.1p18)
+      (pre ++ c ++ pre2, (match bits, fty with
+        | some ((s, w), dty), _ => .bitfield base f off s w dty
+        | none, .array _ 0 => .field base f off fty
+        | none, _ => .deref (.field base f off fty)), n2, ctx2, a')
   | .field p f off ty, n =>
       let (pre, p', n', ctx', a) := elabExprA ctx p n
       (pre, .field p' f off ty, n', ctx', a)
+  | .bitfield p f off s w ty, n =>
+      let (pre, p', n', ctx', a) := elabExprA ctx p n
+      (pre, .bitfield p' f off s w ty, n', ctx', a)
   -- C11 6.5.3.4p2: the size of e's type, e not evaluated
   | .sizeofExpr e, n =>
       ([], (match exprCType ctx e with
@@ -955,13 +994,13 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
         | .array _ _, _ | .struct _ _ _ _, _ =>
           let ls := settle leaves
           -- newest first, so a long list is linear
-          let (its, n1, ctx1) := ls.foldl (fun (its, n, c) (_, lty, _, e) =>
+          let (its, n1, ctx1) := ls.foldl (fun (its, n, c) (_, lty, _, _, e) =>
               let (pre, e', n', c') := elabExpr c e n
               ((pre, e', lty) :: its, n', c')) ([], n, ctx)
           let (pre, vs, n2) := inTurn ctx1 its.reverse n1
-          (pre ++ [.obj name ty (.some (.agg ty (ls.zip vs |>.map fun ((p, lty, off, _), v) => (p, off, lty, v))))],
+          (pre ++ [.obj name ty (.some (.agg ty (ls.zip vs |>.map fun ((p, lty, off, b, _), v) => (p, off, b, lty, v))))],
            n2, addVar ctx1 name ty)
-        | _, [(_, _, _, e)] =>
+        | _, [(_, _, _, _, e)] =>
           let (pre, e', n', ctx') := elabExpr ctx e n
           (pre ++ [mkDecl ctx' name ty e'], n', addVar ctx' name ty)
         | _, _ => ([.decl name ty (.some (.initList items))], n, addVar ctx name ty)
@@ -1161,13 +1200,13 @@ end
 private def namesE : CExpr → List String
   | .var v => [v]
   | .binop _ l r | .index l r => namesE l ++ namesE r
-  | .unop _ e | .cast _ e | .addrOf e | .deref e | .field e _ _ _ | .quiet e => namesE e
+  | .unop _ e | .cast _ e | .addrOf e | .deref e | .field e _ _ _ | .bitfield e _ _ _ _ _ | .quiet e => namesE e
   | .call _ args => args.attach.flatMap fun ⟨a, _⟩ => namesE a
   | .callPtr fe args => namesE fe ++ args.attach.flatMap fun ⟨a, _⟩ => namesE a
   | .unseq a b =>
       (a.attach.flatMap fun ⟨(g, _, lv), _⟩ => namesE g ++ namesE lv) ++
       (b.attach.flatMap fun ⟨(g, _, lv), _⟩ => namesE g ++ namesE lv)
-  | .agg _ items => items.attach.flatMap fun ⟨(_, _, _, e), _⟩ => namesE e
+  | .agg _ items => items.attach.flatMap fun ⟨(_, _, _, _, e), _⟩ => namesE e
   | _ => []
 termination_by e => sizeOf e
 decreasing_by all_goals first
@@ -1299,7 +1338,7 @@ private def resolveEnumsExpr (enums : List CEnumDef) : CExpr → CExpr
   | .compound ty its => .compound (resolveEnumsType enums ty)
       (its.attach.map fun ⟨(d, e), _⟩ => (d, resolveEnumsExpr enums e))
   | .agg ty its     => .agg (resolveEnumsType enums ty)
-      (its.attach.map fun ⟨(d, o, t, e), _⟩ => (d, o, resolveEnumsType enums t, resolveEnumsExpr enums e))
+      (its.attach.map fun ⟨(d, o, b, t, e), _⟩ => (d, o, b, resolveEnumsType enums t, resolveEnumsExpr enums e))
   | other           => other
 termination_by e => sizeOf e
 decreasing_by
@@ -1409,8 +1448,8 @@ private def elabStatic (ctx : TyCtx) (s : CStatic) : CStatic :=
   { s with init := s.init.map fun e => match initItems (initWalk ctx) s.ty (some e) with
     | some items => match resolveInit (initWalk ctx) false s.ty items, s.ty with
       | .ok (leaves, _), .array _ _ | .ok (leaves, _), .struct _ _ _ _ =>
-        .agg s.ty ((settle leaves).map fun (p, lty, off, e) => (p, off, lty, elabConst ctx lty e))
-      | .ok ([(_, _, _, e)], _), _ => elabConst ctx s.ty e
+        .agg s.ty ((settle leaves).map fun (p, lty, off, b, e) => (p, off, b, lty, elabConst ctx lty e))
+      | .ok ([(_, _, _, _, e)], _), _ => elabConst ctx s.ty e
       | _, _ => e
     | none => elabConst ctx s.ty e }
 

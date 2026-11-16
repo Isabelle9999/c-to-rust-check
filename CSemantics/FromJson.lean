@@ -398,11 +398,22 @@ private def complete : CType → Bool
   | .fn _ _         => false
   | _               => true
 
--- structs: [{"name": string, "union"?: true, "fields": [{"name": string,
--- "type": CType}]}] in definition order; every tag is known from the start,
--- with size 0 until its definition is read, so a member may point to a
--- struct defined later or to its own; a member's own type must be complete,
--- and the union or struct has at least one member (6.7.2.1p8)
+-- a bit-field's declared type's width: an integer type's, an enum's
+-- compatible type's (6.7.2.2p4); none for another type (6.7.2.1p5)
+private def fieldWidth (enums : List CEnumDef) : CType → Option Nat
+  | .scalar it _ => some (it.width x86_64)
+  | .enum n _    => (enums.find? (·.name == n)).map fun e => (enumIntType e.members).width x86_64
+  | _            => none
+
+-- structs: [{"name": string, "union"?: true, "pack"?: 1, 2, 4, 8 or 16,
+-- "fields": [{"name": string, "type": CType, "bits"?: expr, "flex"?: true}]}] in
+-- definition order; every tag is known
+-- from the start, with size 0 until its definition is read, so a member may
+-- point to a struct defined later or to its own; a member's own type must be
+-- complete, and the union or struct has a named member (6.7.2.1p8); a
+-- bit-field's width is an integer constant expression, at most its type's,
+-- and 0 only unnamed (p4, p5); an unnamed member is a bit-field; a flex
+-- member's type is its element's, the member .array T 0
 private def parseCStructDefs? (enums : List CEnumDef) (j : Json) :
     Except String (List CStructDef × List CType) := do
   let defs := (← j.getArr?).toList
@@ -410,12 +421,41 @@ private def parseCStructDefs? (enums : List CEnumDef) (j : Json) :
   let (ds, ss) ← defs.foldlM (fun (ds, ss) d => do
     let name ← d.getObjValAs? String "name"
     let isUnion := (d.getObjValAs? Bool "union").toOption.getD false
-    let fields ← (← d.getObjVal? "fields" >>= Json.getArr?).toList.mapM (fun f => do
+    let ms ← (← d.getObjVal? "fields" >>= Json.getArr?).toList.mapM (fun f => do
       let ty ← f.getObjVal? "type" >>= parseCType? enums ss
       if !complete ty then .error s!"{name}: member of incomplete type"
-      return (← f.getObjValAs? String "name", ty))
-    if fields.isEmpty then .error s!"{name}: no members"
-    let def_ : CStructDef := { name, isUnion, fields }
+      let n ← f.getObjValAs? String "name"
+      -- a flexible array member, its element's type given (6.7.2.1p18)
+      if (f.getObjValAs? Bool "flex").toOption == some true then
+        if n == "" || (f.getObjVal? "bits").toOption.isSome then
+          .error s!"{name}: flexible array member that is unnamed or a bit-field"
+        return ((n, CType.array ty 0), none, true)
+      match f.getObjVal? "bits" with
+      | .error _ =>
+        if n == "" then .error s!"{name}: unnamed member that is no bit-field"
+        return ((n, ty), none, false)
+      | .ok bj =>
+        let some tw := fieldWidth enums ty | .error s!"{name}: bit-field {n} of a type not an integer type"
+        let some w := constValue enums (← fromJsonCExpr? enums ss bj)
+          | .error s!"{name}: bit-field {n}'s width is not an integer constant expression"
+        if w < 0 then .error s!"{name}: bit-field {n}'s width {w} is negative"
+        if w > tw then .error s!"{name}: bit-field {n}'s width {w} exceeds its type's {tw}"
+        if w == 0 && n != "" then .error s!"{name}: bit-field {n} has a width of 0"
+        return ((n, ty), some w.toNat, false))
+    if ms.all (·.1.1 == "") then .error s!"{name}: no named members"
+    -- p3, p18: the last member of a struct with another named member
+    let flex := ms.any (·.2.2)
+    if flex && (isUnion || ms.dropLast.any (·.2.2) || (ms.filter (·.1.1 != "")).length < 2) then
+      .error s!"{name}: a flexible array member is not the last of a struct with another named member"
+    let fields := ms.map (·.1)
+    let widths := ms.zipIdx.filterMap fun ((_, w, _), i) => w.map (i, ·)
+    let pack ← match d.getObjVal? "pack" with
+      | .error _ => pure none
+      | .ok pj => do
+        let p ← pj.getNat?
+        if ![1, 2, 4, 8, 16].contains p then .error s!"{name}: pack {p} is not 1, 2, 4, 8 or 16"
+        pure (some p)
+    let def_ : CStructDef := { name, isUnion, fields, widths, pack, flex }
     let (_, size, align) := layoutOf def_
     let ss := ss.map (fun t => match t with
       | .struct n _ _ c => if n == name then .struct n size align c else t
@@ -451,7 +491,7 @@ private def parseStatic? (enums : List CEnumDef) (ss : List CType) (j : Json) :
 private def kids : CExpr → List CExpr
   | .binop _ l r | .comma l r | .index l r | .assign _ l r => [l, r]
   | .unop _ e | .incdec _ _ e | .cast _ e | .addrOf e | .deref e | .sizeofExpr e
-  | .member e _ _ | .quiet e | .field e _ _ _ => [e]
+  | .member e _ _ | .quiet e | .field e _ _ _ | .bitfield e _ _ _ _ _ => [e]
   | .ternary c t f => [c, t, f]
   | .call _ as => as
   | .callPtr e as => e :: as
@@ -589,15 +629,15 @@ private def parseLibs? (j : Json) : Except String (List String) := do
     else .ok ()
   return names
 
--- CProgram: schema_version must be exactly 16; checked before any other
+-- CProgram: schema_version must be exactly 19; checked before any other
 -- field; the enumerators come first, for the array lengths and assertions,
 -- then the structs and unions
 instance : Lean.FromJson CProgram where
   fromJson? j := do
     let sv ← match j.getObjVal? "schema_version" with
-      | .error _ => .error "schema_version: missing, expected 16"
+      | .error _ => .error "schema_version: missing, expected 19"
       | .ok v    => v.getInt?
-    if sv ≠ 16 then .error s!"schema_version: expected 16, got {sv}"
+    if sv ≠ 19 then .error s!"schema_version: expected 19, got {sv}"
     else do
     let file      ← j.getObjValAs? String       "file"
     let enums     ← match j.getObjVal? "enums" with
@@ -734,7 +774,7 @@ private def toJsonCExpr : CExpr → Json
     Json.mkObj ([("e", toJsonCExpr e), ("field", .str f), ("kind", .str "member")] ++
       if a then [("arrow", .bool true)] else [])
   -- core only, never in a document: written as the member access it is
-  | .field p f _ _   =>
+  | .field p f _ _ | .bitfield p f _ _ _ _ =>
     Json.mkObj [("arrow", .bool true), ("e", toJsonCExpr p), ("field", .str f), ("kind", .str "member")]
   -- core only, never in a document: written as the 0 it is when no
   -- object is shared
@@ -747,7 +787,7 @@ private def toJsonCExpr : CExpr → Json
   | .compound ty items => Json.mkObj [("items", .arr (items.attach.map fun ⟨(ds, e), _⟩ =>
       toJsonItem ds (toJsonCExpr e)).toArray), ("kind", .str "compound"), ("type", Lean.toJson ty)]
   -- core only, never in a document: written as the designated list it is
-  | .agg _ items     => Json.mkObj [("items", .arr (items.attach.map fun ⟨(ds, _, _, e), _⟩ =>
+  | .agg _ items     => Json.mkObj [("items", .arr (items.attach.map fun ⟨(ds, _, _, _, e), _⟩ =>
       toJsonItem ds (toJsonCExpr e)).toArray), ("kind", .str "initlist")]
 termination_by e => sizeOf e
 decreasing_by all_goals first
@@ -819,8 +859,13 @@ private def toJsonCEnumDef (e : CEnumDef) : Json :=
 instance : Lean.ToJson CEnumDef where toJson := toJsonCEnumDef
 
 private def toJsonCStructDef (d : CStructDef) : Json :=
-  Json.mkObj ([("fields", .arr (d.fields.map (fun (n, t) =>
-      Json.mkObj [("name", .str n), ("type", toJsonCType t)])).toArray), ("name", .str d.name)] ++
+  Json.mkObj ([("fields", .arr (d.fields.zipIdx.map (fun ((n, t), i) =>
+      match t, d.flex && i + 1 == d.fields.length with
+      | .array e _, true => Json.mkObj [("flex", .bool true), ("name", .str n), ("type", toJsonCType e)]
+      | _, _ =>
+      Json.mkObj ((d.widths.lookup i).toList.map (fun (w : Nat) => ("bits", toJsonCExpr (.intlit w .dec ""))) ++
+        [("name", .str n), ("type", toJsonCType t)]))).toArray), ("name", .str d.name)] ++
+    d.pack.toList.map (fun p => ("pack", .num p)) ++
     if d.isUnion then [("union", .bool true)] else [])
 
 private def toJsonCFunc (f : CFunc) : Json :=
@@ -836,7 +881,7 @@ instance : Lean.ToJson CProgram where
   toJson p :=
     let base := [("file",           .str p.file),
                  ("functions",      .arr (p.functions.map toJsonCFunc).toArray),
-                 ("schema_version", .num 16)]
+                 ("schema_version", .num 19)]
     let withEnums := if p.enums.isEmpty then base
       else base ++ [("enums", .arr (p.enums.map toJsonCEnumDef).toArray)]
     let withEnums := if p.structs.isEmpty then withEnums

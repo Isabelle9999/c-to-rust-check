@@ -414,4 +414,27 @@ PROGRAMS = [
             {"kind": "scalar", "lo": -2147483648, "hi": 2147483647},
         ],
     ),
+    (
+        "bitfield_flags",
+        [
+            {"kind": "scalar", "lo": -2147483648, "hi": 2147483647},
+            {"kind": "scalar", "lo": -2147483648, "hi": 2147483647},
+        ],
+    ),
+    (
+        "packed_records",
+        [
+            {"kind": "scalar", "lo": -2147483648, "hi": 2147483647},
+            {"kind": "scalar", "lo": -2147483648, "hi": 2147483647},
+        ],
+    ),
+    # a's top selects flex_buffer's read past the allocation, so the boundary
+    # cases reach it; its bottom, the first case, is defined
+    (
+        "flex_buffer",
+        [
+            {"kind": "scalar", "lo": 0, "hi": 8},
+            {"kind": "scalar", "lo": -2147483648, "hi": 2147483647},
+        ],
+    ),
 ]

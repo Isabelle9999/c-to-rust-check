@@ -1,10 +1,36 @@
 # VERSIONS
-JSON AST schema: 16
-Semantics version: 15
+JSON AST schema: 19
+Semantics version: 16
 
-The Lean importer accepts only schema_version 16.  Documents with a missing or
+The Lean importer accepts only schema_version 19.  Documents with a missing or
 different schema_version are rejected before any other field is read, with an error
 naming the found and expected versions.
+
+Schema v18 → v19: the last member of a struct may carry `"flex": true`, a
+flexible array member (C11 6.7.2.1p18), its `"type"` the element's; the
+importer gives the member the type `.array T 0`.
+
+Schema v17 → v18: a struct or union definition may carry `"pack": N`, N one
+of 1, 2, 4, 8 and 16: the value of a `#pragma pack` in effect where it is
+defined, so no member is aligned past N.
+
+Schema v16 → v17: a struct or union member may carry `"bits": <expr>`, its
+width as a bit-field (C11 6.7.2.1p9), an integer constant expression; an
+unnamed bit-field is the member named `""` (p12).
+
+Semantics version 15 → 16: struct layout (C11 6.7.2.1).  Bit-fields are
+placed in bits as the x86-64 System V ABI places them, from the least
+significant bit and never straddling a unit of their type; a bit-field is
+the core lvalue `bitfield`, read from its bits and promoted as clang
+promotes it (a field wider than `int` at its declared type), and stored by
+a step of its own, `assignBits`, converted to its declared type and
+wrapped to its width, the other bits of a never-written byte and an
+indeterminate value taken as 0 bits.  A definition under `#pragma pack`
+aligns no member past the pack value, a packed member is read and written
+as its bytes, and in detection mode the address of a member not aligned
+for its type traps `misaligned` at the `&`.  A flexible array member is
+left out of `sizeof` and reached as its first element's address, bounded
+by its block.
 
 Schema v15 → v16: a call through a pointer to a function is
 `{"kind": "callptr", "fn": <expr>, "args": [<expr>, ...]}` (C11 6.5.2.2p1),

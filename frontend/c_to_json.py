@@ -162,6 +162,10 @@ _HEAP_PROTOS: dict[str, tuple[object, list[object]]] = {
     "free": ("void", [_VOIDP]),
 }
 
+# the one directive kept: #pragma pack's forms gcc and clang share on
+# x86-64, (N), (), (push), (push, N) and (pop)
+_PACK = re.compile(r"pack\s*\(\s*(?:(push)\s*(?:,\s*(\d+)\s*)?|(pop)|(\d+))?\s*\)")
+
 
 def _no_typedef(ty: object) -> object:
     """A type with its use-site typedef names dropped, so a size_t typedef
@@ -283,6 +287,11 @@ def _is_object(node: Any) -> bool:
         and not isinstance(node.type, c_ast.FuncDecl)
         and "typedef" not in (node.storage or [])
     )
+
+
+def _flex(node: Any) -> bool:
+    """A member declared as an array of unknown size."""
+    return isinstance(node.type, c_ast.ArrayDecl) and node.type.dim is None
 
 
 class Exporter:
@@ -418,13 +427,28 @@ class Exporter:
             self._tags.add(tag)
         if node.decls is None:
             return tag
-        for d in node.decls:
+        named = [d for d in node.decls if not isinstance(d, c_ast.Pragma) and d.name]
+        for i, d in enumerate(node.decls):
             dcoord = getattr(d, "coord", coord)
-            if d.bitsize is not None:
-                self._reject(dcoord, "RejectBitfield")
-            if isinstance(d.type, c_ast.ArrayDecl) and d.type.dim is None:
-                self._reject(dcoord, "RejectUnsupported(flexible array member)")
-            if not d.name:
+            if isinstance(d, c_ast.Pragma):
+                self._reject(dcoord, "RejectUnsupported(pragma here)")
+                continue
+            # C11 6.7.2.1p3, p18: the last member of a struct with another
+            # named member
+            if _flex(d):
+                if is_union:
+                    self._reject(
+                        dcoord, "RejectUnsupported(flexible array member in a union)"
+                    )
+                if i + 1 < len(node.decls):
+                    self._reject(
+                        dcoord, "RejectUnsupported(flexible array member not last)"
+                    )
+                if len(named) < 2:
+                    self._reject(
+                        dcoord, "RejectUnsupported(flexible array member alone)"
+                    )
+            if not d.name and d.bitsize is None:
                 self._reject(dcoord, "RejectUnsupported(anonymous member)")
         if self._scopes:
             self._reject(coord, "RejectUnsupported(struct or union defined in a block)")
@@ -432,12 +456,34 @@ class Exporter:
             self._reject(
                 coord, f"RejectUnsupported(struct or union {tag} defined twice)"
             )
-        fields = [
-            {"name": d.name, "type": self._local_type(d.type)} for d in node.decls
-        ]
+        fields = []
+        for d in node.decls:
+            if _flex(d):
+                fields.append(
+                    {
+                        "flex": True,
+                        "name": d.name,
+                        "type": self._local_type(d.type.type),
+                    }
+                )
+                continue
+            ty = self._local_type(d.type)
+            if d.bitsize is None:
+                fields.append({"name": d.name, "type": ty})
+                continue
+            # an integer, _Bool or enum type, through a typedef too
+            if not isinstance(ty, str) and not (
+                isinstance(ty, dict) and ("type" in ty or "enum" in ty)
+            ):
+                self._reject(getattr(d, "coord", coord), "RejectBitfield")
+            fields.append(
+                {"name": d.name or "", "type": ty, "bits": self._expr(d.bitsize)}
+            )
         result: dict = {"fields": fields, "name": tag}  # type: ignore[type-arg]
         if is_union:
             result["union"] = True
+        if self._pack is not None:
+            result["pack"] = self._pack
         self._structs[tag] = result
         return tag
 
@@ -574,6 +620,33 @@ class Exporter:
             result["loc"] = loc
         self._asserts.append(result)
 
+    def _pragma(self, node: c_ast.Pragma) -> None:
+        """#pragma pack at file scope: N caps the alignment of each member of
+        a struct or union defined after it, () clears it, push saves it, pop
+        restores it."""
+        coord = getattr(node, "coord", None)
+        # the _Pragma operator's is a string literal
+        m = isinstance(node.string, str) and _PACK.fullmatch(node.string.strip())
+        if not m:
+            self._reject(coord, "RejectUnsupported(Pragma)")
+            return
+        push, pushed, pop, n = m.groups()
+        if pop:
+            if not self._packs:
+                # gcc and clang warn
+                self._reject(coord, "RejectUnsupported(pragma pack pop without push)")
+            self._pack = self._packs.pop()
+            return
+        if push:
+            self._packs.append(self._pack)
+        n = pushed or n
+        if n is not None:
+            if int(n) not in (1, 2, 4, 8, 16):
+                self._reject(coord, f"RejectUnsupported(pragma pack {n})")
+            self._pack = int(n)
+        elif not push:
+            self._pack = None
+
     def export(self, path: str) -> dict:  # type: ignore[type-arg]
         self._path = path
         self._typedefs = {}
@@ -584,13 +657,19 @@ class Exporter:
         self._tags = set()
         self._anon_tags: dict[int, str] = {}
         self._asserts = []
+        # the pack value in effect, and those push saved
+        self._pack: int | None = None
+        self._packs: list[int | None] = []
         try:
             src = open(path, encoding="utf-8").read()
         except UnicodeDecodeError as exc:
             raise Reject(f"{path}: RejectUnsupported(source not UTF-8)") from exc
-        # reject preprocessor directives before stripping comments
+        # reject preprocessor directives before stripping comments, but for
+        # #pragma pack, which the parser keeps
         for i, line in enumerate(src.splitlines(), 1):
-            if line.lstrip().startswith("#"):
+            if line.lstrip().startswith("#") and not re.fullmatch(
+                r"\s*#\s*pragma\s+" + _PACK.pattern + r"\s*", line
+            ):
                 raise Reject(f"{path}:{i}: RejectPreprocessor")
             # a trigraph is replaced before anything else is read (5.2.1.1);
             # in a comment only ??/ changes the program, joining two lines
@@ -635,6 +714,8 @@ class Exporter:
                 ]
                 while stack:
                     n = stack.pop()
+                    if isinstance(n, c_ast.Pragma):
+                        self._reject(n.coord, "RejectUnsupported(pragma here)")
                     if isinstance(n, c_ast.Decl) and n.name:
                         inner.add(n.name)
                         if _is_object(n) and "static" in (n.storage or []):
@@ -692,6 +773,8 @@ class Exporter:
                 self._register_typedef_node(node)
             elif isinstance(node, c_ast.StaticAssert):
                 self._static_assert(node)
+            elif isinstance(node, c_ast.Pragma):
+                self._pragma(node)
             else:
                 coord = getattr(node, "coord", None)
                 self._reject(coord, f"RejectUnsupported({type(node).__name__})")
@@ -728,7 +811,7 @@ class Exporter:
         result: dict = {
             "file": os.path.basename(path),
             "functions": funcs,
-            "schema_version": 16,
+            "schema_version": 19,
         }
         # one called before its declaration is left out, so validate rejects
         # the call as undeclared (UnknownFunction)

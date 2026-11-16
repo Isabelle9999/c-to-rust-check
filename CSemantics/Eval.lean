@@ -193,6 +193,11 @@ def typeAlign : CType → Nat
   | .struct _ _ align _ => align
   | ty                  => (chunkOfType ty).size
 
+-- a flexible array member's type (CStructDef.flex)
+def isFlex : CType → Bool
+  | .array _ 0 => true
+  | _          => false
+
 -- where a variable's block goes: the ABI (3.1.2) gives an array variable of
 -- 16 bytes or more at least 16-byte alignment, as gcc and clang place one;
 -- _Alignof keeps typeAlign (gcc gives _Alignof(int[8]) 4), and a member's
@@ -204,7 +209,8 @@ def typeAlign : CType → Nat
 
 -- the subobject types at d bytes into ty: ty itself where d is 0, a struct's
 -- or union's members covering d (so every member of a union at 0 is one),
--- and an array's element at d reduced modulo its size. fuel bounds the
+-- and an array's element at d reduced modulo its size, a flexible array
+-- member's at every d from its offset on. fuel bounds the
 -- descent through the layout table at one level per tag, since a member's
 -- own struct is defined before it (constMember, Types.lean), while an array
 -- descends structurally
@@ -218,7 +224,13 @@ private def subTypesAt (layouts : Std.HashMap String (List (CType × Nat)))
   | .struct tag _ _ _ =>
       if fuel = 0 then [] else
       (layouts.getD tag []).flatMap fun (mt, mo) =>
-        if mo ≤ d && d - mo < typeSize mt then subTypesAt layouts (fuel - 1) (d - mo) mt else []
+        match mt with
+        | .array e 0 =>
+            let s := typeSize e
+            if mo ≤ d && 0 < s then
+              (if d == mo then [mt] else []) ++ subTypesAt layouts (fuel - 1) ((d - mo) % s) e
+            else []
+        | _ => if mo ≤ d && d - mo < typeSize mt then subTypesAt layouts (fuel - 1) (d - mo) mt else []
   | _ => []
 termination_by (fuel, sizeOf ty)
 
@@ -256,7 +268,8 @@ def aliasBase : CType → CType → Bool
             | _, _             => false
 
 -- 6.5p7's last bullet: an aggregate or union type holding one of ets among
--- its members, at any depth; fuel as subTypesAt's
+-- its members, at any depth, a bit-field none (Mem.layouts); fuel as
+-- subTypesAt's
 private def aliasMember (layouts : Std.HashMap String (List (CType × Nat)))
     (ets : List CType) (fuel : Nat) (ty : CType) : Bool :=
   match ty with
@@ -268,18 +281,18 @@ private def aliasMember (layouts : Std.HashMap String (List (CType × Nat)))
   | _ => false
 termination_by (fuel, sizeOf ty)
 
--- the scalar leaves of ty, each at its offset; a struct past the fuel
--- stays whole, so no leaf check allows it
-private def leavesOf (layouts : Std.HashMap String (List (CType × Nat)))
-    (fuel : Nat) (ty : CType) : List (CType × Nat) :=
+-- the scalar leaves of ty, each at its offset; a struct past the fuel or
+-- with a bit-field (Mem.bitTags) stays whole, so no leaf check allows it
+private def leavesOf (mem : Mem) (fuel : Nat) (ty : CType) : List (CType × Nat) :=
   match ty with
   | .array e len =>
-      let ls := leavesOf layouts fuel e
+      let ls := leavesOf mem fuel e
       (List.range len).flatMap fun i => ls.map fun (t, o) => (t, i * typeSize e + o)
   | .struct tag _ _ _ =>
       if fuel = 0 then [(ty, 0)] else
-      (layouts.getD tag []).flatMap fun (mt, mo) =>
-        (leavesOf layouts (fuel - 1) mt).map fun (t, o) => (t, mo + o)
+      if mem.bitTags.contains tag then [(ty, 0)] else
+      (mem.layouts.getD tag []).flatMap fun (mt, mo) =>
+        (leavesOf mem (fuel - 1) mt).map fun (t, o) => (t, mo + o)
   | _ => [(ty, 0)]
 termination_by (fuel, sizeOf ty)
 
@@ -305,7 +318,7 @@ def overArray (mem : Mem) (lv : CType) (b : BlockId) (off : Nat) : Bool :=
       match elemOver t (off - o) n with
       | some (.array _ _, _) | some (.struct _ _ _ _, _) | some (.void _, _) | none => false
       | some (e, d) =>
-          (leavesOf mem.layouts mem.layouts.size lv).all fun (lt, lo) =>
+          (leavesOf mem mem.layouts.size lv).all fun (lt, lo) =>
             match lt with
             | .scalar ⟨_, .char_⟩ _ | .scalar ⟨_, .plainChar_⟩ _ => true
             | _ => (d + lo) % typeSize e == 0 && aliasBase lt e
@@ -477,7 +490,7 @@ def loadVal (det : Bool) (mem : Mem) (ty : CType) (p : Ptr) (viaU := false) :
   | .ptr _, _         => throw (.notCore "ptr-load")
   | .indet _, _       => return .indet ty (indetAt mem p (chunkOfType ty).size)
 
--- two objects of unseq share a byte: one variable, or overlapping bytes
+-- two objects of unseq share a bit: one variable, or overlapping bits
 def overlaps : String ⊕ (Nat × Nat) → String ⊕ (Nat × Nat) → Bool
   | .inl x, .inl y => x == y
   | .inr (a, s), .inr (b, t) => a < b + t && b < a + s
@@ -517,6 +530,37 @@ def valCells : Value → List Memval
 -- cells with bs written from off, in place
 def setCells (cs : Array Memval) (off : Nat) (bs : List Memval) : Array Memval :=
   (bs.foldl (fun (cs, i) b => (cs.setIfInBounds i b, i + 1)) (cs, off)).1
+
+-- a bit-field's bits from its item's value v of declared type ty: 0 or 1
+-- for _Bool (6.3.1.2), otherwise v modulo 2^w; indeterminate, 0
+def fieldBits (ty : CType) (w : Nat) : Value → Nat
+  | .int _ n => match ty with
+    | .scalar ⟨_, .bool_⟩ _ => if n == 0 then 0 else 1
+    | _ => (n % (2 ^ w : Int)).toNat
+  | _ => 0
+
+-- a w-bit field of declared type ty in an expression (C11 6.3.1.1p2, as
+-- clang applies it to every integer type): int below int's width; at it,
+-- int for a signed type, unsigned int otherwise; wider, ty itself, where gcc
+-- computes at the field's own width
+def bitType (ty : CType) (w : Nat) : CType :=
+  match ty with
+  | .scalar it _ =>
+      if w < x86_64.intWidth then .scalar ⟨true, .int_⟩ false
+      else if w == x86_64.intWidth then .scalar ⟨it.signed, .int_⟩ false
+      else .scalar it false
+  | _ => .scalar ⟨true, .int_⟩ false
+
+-- cells with the w bits from bit b of byte off on set to v, little-endian,
+-- the other bits of those bytes kept; a fragment's byte is its address
+-- byte, a byte never written 0
+def setBits (cs : Array Memval) (off b w v : Nat) : Array Memval :=
+  let n := (b + w + 7) / 8
+  let old := (List.range n).foldr (fun i acc =>
+    let c := match cs.getD (off + i) .undef with
+      | .byte x => x.val | .frag p j => (addrByte p j).val | .undef => 0
+    c + 256 * acc) 0
+  setCells cs off (natBytes n (old % 2 ^ b + v * 2 ^ b + old / 2 ^ (b + w) * 2 ^ (b + w)))
 
 -- pure evaluator for core-form expressions (no call/assign/incdec/ternary/comma)
 def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
@@ -661,11 +705,14 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
   | .initList _    => throw (.notCore "initializer")
   | .compound _ _  => throw (.notCore "compound literal")
   -- an object's value from its initializer: zero (C11 6.7.9p10, p21) but
-  -- for the items, each at its offset, the later over the earlier (p19)
+  -- for the items, each at its offset, the later over the earlier (p19),
+  -- a bit-field's in its bits only
   | .agg ty items => do
-      let cells ← items.attach.foldlM (fun cs ⟨(_, off, _, e), _⟩ => do
+      let cells ← items.attach.foldlM (fun cs ⟨(_, off, bits, lty, e), _⟩ => do
         let v ← evalExpr mem env e
-        return setCells cs off (valCells v)) (Array.replicate (typeSize ty) (.byte 0))
+        return match bits with
+          | some (b, w) => setBits cs off b w (fieldBits lty w v)
+          | none => setCells cs off (valCells v)) (Array.replicate (typeSize ty) (.byte 0))
       return .agg ty cells.toList
   -- a member's address (C11 6.5.2.3p3, p4): the whole struct or union p
   -- points to lies in p's live block (D8), and the member sits off bytes in.
@@ -675,9 +722,34 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
       match ← evalExpr mem env p with
       | .ptr sty q => do
           arrayAt mem sty q
-          return .ptr ty ⟨q.addr + off, q.prov⟩
+          -- a flexible array member's first element (6.7.2.1p18)
+          return .ptr (match ty with | .array t 0 => t | _ => ty) ⟨q.addr + off, q.prov⟩
       | .indet _ o => throw o.trap
       | _        => throw (.notCore "field")
+  -- a bit-field's value (6.7.2.1p10): p's struct and the chain p goes
+  -- through checked as designOk checks a member access, the struct its own
+  -- member, since the field is no member of its unit's type; then
+  -- the bits of the bytes the field lies in, sign-extended for a signed
+  -- type, at bitType; a byte never written gives an indeterminate value
+  | .bitfield p _ off shift width ty => do
+      match ← evalExpr mem env p with
+      | .ptr sty q => do
+          arrayAt mem sty q
+          effTypeOk env.detect mem sty q (some (0, sty))
+          if env.detect then designOk mem env p
+          let bt := bitType ty width
+          let fq : Ptr := ⟨q.addr + off, q.prov⟩
+          let n := (shift + width + 7) / 8
+          let cells ← (loadBytes mem fq n).mapError memTrap
+          match memvalsToNat cells, bt with
+          | some u, .scalar it _ =>
+              let v : Int := (u / 2 ^ shift % 2 ^ width : Nat)
+              let signed := match ty with | .scalar t _ => t.signed | _ => false
+              return mkVal it (if signed && v ≥ 2 ^ (width - 1) then v - 2 ^ width else v)
+          | none, _ => return .indet bt (indetAt mem fq n)
+          | _, _ => throw (.notCore "bitfield")
+      | .indet _ o => throw o.trap
+      | _        => throw (.notCore "bitfield")
   | .addrOf (.index b i) => do
       let (p, e, len, n) ← evalArr mem env b
       return .ptr e (← elemPtr n p e len (← evalExpr mem env i) true)
@@ -770,7 +842,8 @@ def viaUnion (mem : Mem) (env : Env) : CExpr → Bool
 termination_by e => sizeOf e
 
 -- the object an access of unseq touches, when its guard is nonzero: a
--- variable's name, or the address and size of its bytes; none when it
+-- variable's name, or its first bit and its size in bits, so two
+-- bit-fields of one byte are two objects (6.5p2); none when it
 -- did not run, or its object can't be found (the program traps there
 -- itself, so the check leaves that trap to it)
 def accLoc (mem : Mem) (env : Env) : CExpr × Bool × CExpr → Option (Bool × (String ⊕ (Nat × Nat)))
@@ -785,7 +858,7 @@ def accLoc (mem : Mem) (env : Env) : CExpr × Bool × CExpr → Option (Bool × 
               match evalArr mem env b, evalExpr mem env i with
               | .ok (p, e, len, n), .ok iv =>
                   match elemPtr n p e len iv false with
-                  | .ok q => some (w, .inr (q.addr, typeSize e))
+                  | .ok q => some (w, .inr (8 * q.addr, 8 * typeSize e))
                   | .error _ => none
               | _, _ => none
           | .deref pe =>
@@ -794,7 +867,14 @@ def accLoc (mem : Mem) (env : Env) : CExpr × Bool × CExpr → Option (Bool × 
               -- the end: the program traps there itself)
               | .ok (.ptr ty p) =>
                   match arrayAt mem ty p with
-                  | .ok _    => some (w, .inr (p.addr, typeSize ty))
+                  | .ok _    => some (w, .inr (8 * p.addr, 8 * typeSize ty))
+                  | .error _ => none
+              | _ => none
+          | .bitfield pe _ off shift width _ =>
+              match evalExpr mem env pe with
+              | .ok (.ptr ty p) =>
+                  match arrayAt mem ty p with
+                  | .ok _    => some (w, .inr (8 * (p.addr + off) + shift, width))
                   | .error _ => none
               | _ => none
           | _ => none
@@ -820,6 +900,15 @@ def exposes (mem : Mem) (env : Env) : CExpr → List BlockId
         | .ok (.ptr ty p) => fragsAt mem ty p
         | _ => []
       own ++ exposes mem env pe
+  -- the bytes the field lies in, as the read loads them
+  | .bitfield pe _ off shift width _ =>
+      let own := match evalExpr mem env pe with
+        | .ok (.ptr _ q) =>
+            match loadBytes mem ⟨q.addr + off, q.prov⟩ ((shift + width + 7) / 8) with
+            | .ok cells => cells.filterMap fun | .frag r _ => r.prov | _ => none
+            | .error _ => []
+        | _ => []
+      own ++ exposes mem env pe
   | .binop op l r =>
       let skip := (op == "&&" || op == "||") &&
         match evalExpr mem env l with
@@ -836,7 +925,7 @@ def exposes (mem : Mem) (env : Env) : CExpr → List BlockId
         | _, _ => []
       own ++ exposes mem env e
   | .unop _ e | .quiet e | .field e _ _ _ => exposes mem env e
-  | .agg _ items => items.attach.flatMap fun ⟨(_, _, _, e), _⟩ => exposes mem env e
+  | .agg _ items => items.attach.flatMap fun ⟨(_, _, _, _, e), _⟩ => exposes mem env e
   | .callPtr fe args => exposes mem env fe ++ args.attach.flatMap fun ⟨a, _⟩ => exposes mem env a
   -- a check evaluates each guard, and the address of each access whose
   -- guard is nonzero (accLoc), so an access reached through an integer

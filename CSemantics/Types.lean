@@ -27,17 +27,40 @@ structure TyCtx where
 -- round n up to a multiple of a (a ≥ 1)
 private def alignUp (n a : Nat) : Nat := (n + a - 1) / a * a
 
--- the members' byte offsets, then the size and alignment (ABI 3.1.2, C11
--- 6.7.2.1p15-17): a struct places each member at the next offset its
--- alignment allows, a union every member at 0; both are as aligned as their
--- most aligned member and padded at the end to a multiple of it
+-- the members' first bits, then the size and alignment (ABI 3.1.2, C11
+-- 6.7.2.1p11-17): a bit-field of type T takes the next bits of the unit of
+-- T's size it lies in, from the least significant, or starts the next one
+-- when fewer bits are left than its width, so it never straddles one; a
+-- width of 0 moves to the next multiple of T's alignment and takes none;
+-- another member starts at the next byte its alignment allows; a union puts
+-- every member at bit 0. both are as aligned as their most aligned member,
+-- an unnamed bit-field's type not counted, and padded at the end to a
+-- multiple of it. under a pack value n, as gcc and clang lay it out on
+-- x86-64: a member's alignment is at most n, and a bit-field takes the next
+-- bits, straddling or not; a width of 0 still moves to T's alignment
+private def place (d : CStructDef) : List (String × CType × Nat) × Nat × Nat :=
+  let al (ty : CType) := match d.pack with | some p => min p (typeAlign ty) | none => typeAlign ty
+  let (ms, hi, align) := d.fields.zipIdx.foldl (fun (ms, bit, a) ((n, ty), i) =>
+      let u := 8 * typeSize ty
+      let (pos, w, a) := match d.widths.lookup i with
+        | some 0 => (alignUp bit (8 * typeAlign ty), 0, a)
+        | some w => (if d.pack.isNone && bit % u + w > u then alignUp bit u else bit, w,
+                     if n == "" then a else max a (al ty))
+        | none   => (alignUp bit (8 * al ty), u, max a (al ty))
+      if d.isUnion then (ms ++ [(n, ty, 0)], max bit w, a)
+      else (ms ++ [(n, ty, pos)], pos + w, a))
+    ([], 0, 1)
+  (ms, alignUp ((hi + 7) / 8) align, align)
+
+-- the members' byte offsets, a bit-field's the byte its first bit lies in,
+-- then the size and alignment
 def layoutOf (d : CStructDef) : List (String × CType × Nat) × Nat × Nat :=
-  let align := d.fields.foldl (fun a (_, ty) => max a (typeAlign ty)) 1
-  let (offs, endOff) := d.fields.foldl (fun (acc, off) (n, ty) =>
-      if d.isUnion then (acc ++ [(n, ty, 0)], max off (typeSize ty))
-      else let o := alignUp off (typeAlign ty); (acc ++ [(n, ty, o)], o + typeSize ty))
-    ([], 0)
-  (offs, alignUp endOff align, align)
+  let (ms, size, align) := place d
+  (ms.map fun (n, ty, b) => (n, ty, b / 8), size, align)
+
+-- the i-th member's bit within its byte and width, if it is a bit-field
+def bitAt (d : CStructDef) (i : Nat) : Option (Nat × Nat) :=
+  (d.widths.lookup i).bind fun w => ((place d).1[i]?).map fun (_, _, b) => (b % 8, w)
 
 -- declared (name, type) pairs anywhere in a statement; flow-insensitive, no
 -- ordering check. Seeds a function's TyCtx.vars (Elab.lean's elaborator,
@@ -114,6 +137,8 @@ inductive TypeError where
   -- C11 6.8.6.4p1: a value returned from a void function (true), or none
   -- from a function of another type (false)
   | BadReturn       (withValue : Bool)
+  -- a bit-field as the operand of & or sizeof (6.5.3.2p1, 6.5.3.4p1)
+  | BitfieldOperand (e : CExpr)
   deriving Repr
 
 -- Usual arithmetic conversions (C11 6.3.1.8): promote both, then the common
@@ -463,7 +488,7 @@ def checkSwitchLabels (enumTypes : List CEnumDef) (ty : CType) (cases : List CCa
 -- an element, a *e, an e->f and a compound literal are lvalues; e.f is one
 -- only when e is (mk().x is not)
 def isLvalue : CExpr → Bool
-  | .var _ | .index _ _ | .deref _ | .compound _ _ => true
+  | .var _ | .index _ _ | .deref _ | .compound _ _ | .bitfield _ _ _ _ _ _ => true
   | .member e _ arrow => arrow || isLvalue e
   | _ => false
 
@@ -536,6 +561,15 @@ def fnObj (name : String) : String := "__fn_" ++ name
 def calleeName : CExpr → String
   | .var n => n
   | _      => "(*)"
+
+-- member f of the struct or union bt is a bit-field (arrow: of the one bt
+-- points to)
+private def bitMember (ctx : TyCtx) (bt : CType) (f : String) (arrow : Bool) : Bool :=
+  let sty := if arrow then (match decay bt with | .ptr p _ => p | t => t) else bt
+  match sty with
+  | .struct tag _ _ _ => (ctx.structs.find? (·.name == tag)).any fun d =>
+      (d.fields.findIdx? (·.1 == f)).any fun i => (d.widths.lookup i).isSome
+  | _ => false
 
 -- Static type of an expression; does NOT require core-normal form.
 -- enumConsts: enumerator member names (for .enumConst lookup).
@@ -727,6 +761,15 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
     match decay ty with
     | .ptr p _ => .ok (.ptr p false)
     | _        => .error (.NotPointer ty)
+  -- C11 6.5.3.2p1: a bit-field has no address
+  | .addrOf (.member b f arrow) =>
+    typeOf ctx enumConsts enumTypes b >>= fun bt =>
+    if bitMember ctx bt f arrow then .error (.BitfieldOperand (.member b f arrow)) else
+    (if isLvalue (.member b f arrow) then .ok () else .error (.NotLvalue (.member b f arrow))) *>
+    typeOf ctx enumConsts enumTypes (.member b f arrow) >>= fun ty =>
+    -- a flexible array member's: no CType points to an array of unknown length
+    if isFlex ty then .error (.IncompleteType ty) else
+    .ok (.ptr ty false)
   | .addrOf e =>
     -- C11 6.5.3.2p1: operand is a variable, an element a[i] or a *e; the
     -- result is a pointer to the operand's own type, qualifiers kept (an
@@ -742,6 +785,13 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
     | .ptr (.void c) _ => .error (.IncompleteType (.void c))
     | .ptr pointee _ => .ok pointee
     | _              => .error (.NotPointer ty)
+  -- C11 6.5.3.4p1: a bit-field has no size, a flexible array member's
+  -- type is incomplete
+  | .sizeofExpr (.member b f arrow) =>
+    typeOf ctx enumConsts enumTypes b >>= fun bt =>
+    if bitMember ctx bt f arrow then .error (.BitfieldOperand (.member b f arrow)) else
+    typeOf ctx enumConsts enumTypes (.member b f arrow) >>= fun ty =>
+    if noObject ty || isFlex ty then .error (.IncompleteType ty) else .ok (.scalar x86_64.size false)
   -- C11 6.5.3.4p1, p2, p5: e is typed, not evaluated, and not decayed, and
   -- a complete object type, so neither void nor a function type; the result
   -- is a size_t, unsigned long on x86-64
@@ -758,11 +808,23 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
      else .ok ty) >>= fun sty =>
     match sty with
     | .struct tag _ _ c =>
-      match (ctx.structs.find? (·.name == tag)).bind (fun d => d.fields.lookup f) with
-      | some fty => .ok (if c then addConst fty else fty)
-      | none     => .error (.NoMember sty f)
+      match ctx.structs.find? (·.name == tag) with
+      | some d =>
+        match d.fields.findIdx? (·.1 == f) with
+        | some i =>
+          match d.fields[i]?, d.widths.lookup i with
+          -- a bit-field at its promoted type (bitType)
+          | some (_, fty), some w =>
+            let bt := bitType ((resolveIntType enumTypes fty).toOption.map (.scalar · false) |>.getD fty) w
+            .ok (if c || topConst fty then addConst bt else bt)
+          | some (_, fty), none => .ok (if c then addConst fty else fty)
+          | none, _ => .error (.NoMember sty f)
+        | none => .error (.NoMember sty f)
+      | none => .error (.NoMember sty f)
     | _ => .error (.NoMember sty f)
-  | .field _ _ _ ty => .ok (.ptr ty false)
+  -- a flexible array member's is its first element's address
+  | .field _ _ _ ty => .ok (.ptr (match ty with | .array t 0 => t | _ => ty) false)
+  | .bitfield _ _ _ _ w ty => .ok (bitType ty w)
   | .unseq _ _ => .ok (.scalar ⟨true, .int_⟩ false)
   | .quiet e => typeOf ctx enumConsts enumTypes e
   | .initList _ => .error (.BadInitializer "an initializer list is not an expression")
@@ -789,23 +851,32 @@ def fnSig (ctx : TyCtx) (fe : CExpr) : Option (CType × List Param) :=
 -- expression meets the first scalar left, or a whole struct or union of
 -- its own type (p13), and a list without braces for an aggregate takes as
 -- many items as the aggregate needs (p20); a designator starts again from
--- the list's own object (p17); the subobjects not set are zero (p21)
-abbrev Leaf := List (Sum Nat String) × CType × Nat × CExpr
+-- the list's own object (p17); the subobjects not set are zero (p21); a
+-- bit-field's leaf has its bit within the byte and width (bitAt)
+abbrev Leaf := List (Sum Nat String) × CType × Nat × Option (Nat × Nat) × CExpr
+
+-- one past the last byte a leaf sets: a bit-field's, the bytes its bits
+-- lie in
+private def leafEnd : Leaf → Nat
+  | (_, _, o, some (b, w), _) => o + (b + w + 7) / 8
+  | (_, t, o, none, _) => o + typeSize t
 
 -- an object type's subobjects: count (none: the length of an array that
 -- the initializer gives), and the one at a position: designator, type,
--- offset
+-- offset, bit-field's bits; an unnamed member takes no item (p9)
 private def subCount (structs : List CStructDef) (open_ : Bool) : CType → Option Nat
   | .array _ n => if open_ then none else some n
-  | .struct tag _ _ _ => some ((structs.find? (·.name == tag)).map (·.fields.length) |>.getD 0)
+  | .struct tag _ _ _ => some ((structs.find? (·.name == tag)).map
+      (fun d => (d.fields.filter (·.1 != "")).length) |>.getD 0)
   | _ => some 0
 
 private def subAt (structs : List CStructDef) (ty : CType) (i : Nat) :
-    Option (Sum Nat String × CType × Nat) :=
+    Option (Sum Nat String × CType × Nat × Option (Nat × Nat)) :=
   match ty with
-  | .array e _ => some (.inl i, e, i * typeSize e)
+  | .array e _ => some (.inl i, e, i * typeSize e, none)
   | .struct tag _ _ _ => (structs.find? (·.name == tag)).bind fun d =>
-      ((layoutOf d).1[i]?).map fun (f, t, o) => (.inr f, t, o)
+      (((layoutOf d).1.zipIdx.filter (·.1.1 != ""))[i]?).map fun ((f, t, o), j) =>
+        (.inr f, t, o, bitAt d j)
   | _ => none
 
 private def isUnionTy (structs : List CStructDef) : CType → Bool
@@ -847,7 +918,7 @@ private def strLeaves (ty : CType) (path : List (Sum Nat String)) (off : Nat) (o
     else
       let k := if open_ then bs.length + 1 else min n (bs.length + 1)
       let new : List Leaf := ((bs ++ [0]).take k).zipIdx.map fun ((b : Nat), i) =>
-        (path ++ [Sum.inl i], e, off + i, CExpr.intlit (b : Int) .dec "")
+        (path ++ [Sum.inl i], e, off + i, none, CExpr.intlit (b : Int) .dec "")
       .ok (new.reverse ++ ls, if open_ then k else 0)
 
 private def sameStruct : CType → CType → Bool
@@ -863,26 +934,25 @@ private structure St where
 
 -- a leaf added
 private def St.add (st : St) (l : Leaf) : St :=
-  let (_, t, o, _) := l
-  { st with ls := l :: st.ls, hi := max st.hi (o + typeSize t) }
+  { st with ls := l :: st.ls, hi := max st.hi (leafEnd l) }
 
 -- a leaf zeroing a subobject: .agg with no items
 private def clearOf (path : List (Sum Nat String)) (ty : CType) (off : Nat) : Leaf :=
-  (path, ty, off, .agg ty [])
+  (path, ty, off, none, .agg ty [])
 
 -- the last leaf so far that sets a byte of [off, off + size); none at once
 -- past every leaf, as when items go forward
 private def lastIn (st : St) (off size : Nat) : Option Leaf :=
   if st.hi ≤ off then none
-  else st.ls.find? fun (_, t, o, _) => o < off + size && off < o + typeSize t
+  else st.ls.find? fun l@(_, _, o, _, _) => o < off + size && off < leafEnd l
 
 -- a list in braces initializes its whole subobject, what earlier items set
 -- in it included (DR 253): a zeroing leaf first, unless it is still zero
 private def braceClear (ty : CType) (path : List (Sum Nat String)) (off : Nat) (st : St) : St :=
   match lastIn st off (typeSize ty) with
   | none => st
-  | some (_, t, o, .agg _ []) => if o ≤ off && off + typeSize ty ≤ o + typeSize t then st
-                                 else st.add (clearOf path ty off)
+  | some l@(_, _, o, _, .agg _ []) => if o ≤ off && off + typeSize ty ≤ leafEnd l then st
+                                      else st.add (clearOf path ty off)
   | some _ => st.add (clearOf path ty off)
 
 -- a union holds one member: choosing another than the one an earlier item
@@ -892,7 +962,7 @@ private def unionClear (w : InitWalk) (ty : CType) (path : List (Sum Nat String)
     (d : Sum Nat String) (st : St) : St :=
   if !isUnionTy w.structs ty then st else
   match lastIn st off (typeSize ty) with
-  | some (p, _, _, _) =>
+  | some (p, _, _, _, _) =>
     if p.length > path.length && p.take path.length == path && p[path.length]? != some d then
       st.add (clearOf path ty off)
     else st
@@ -927,16 +997,19 @@ private def fill (w : InitWalk) (fuel : Nat) (open_ : Bool) (ty : CType)
         else .error "too many initializers"
       else match subAt w.structs ty pos with
         | none => .error "too many initializers"
-        | some (d, sty, soff) => do
+        | some (d, sty, soff, bits) =>
+          -- a gcc extension
+          if isFlex sty then .error "initialization of a flexible array member" else do
           let st := { st with mx := if open_ then max st.mx (pos + 1) else st.mx }
           let st := unionClear w ty path off d st
-          let (st, rest') ← one w fuel sty (path ++ [d]) (off + soff) e rest st
+          let (st, rest') ← one w fuel sty (path ++ [d]) (off + soff) bits e rest st
           let next := if isUnionTy w.structs ty then (subCount w.structs open_ ty).getD 0 else pos + 1
           fill w fuel open_ ty path off next implicit rest' st
 
--- one subobject of type ty from expression or list e, without designators
+-- one subobject of type ty from expression or list e, without designators;
+-- bits: a bit-field's (bitAt)
 private def one (w : InitWalk) (fuel : Nat) (ty : CType) (path : List (Sum Nat String)) (off : Nat)
-    (e : CExpr) (rest : List (List (Sum Nat String) × CExpr)) (st : St) :
+    (bits : Option (Nat × Nat)) (e : CExpr) (rest : List (List (Sum Nat String) × CExpr)) (st : St) :
     Except String (St × List (List (Sum Nat String) × CExpr)) :=
   match fuel with
   | 0 => .error "initializer too deep"
@@ -961,13 +1034,13 @@ private def one (w : InitWalk) (fuel : Nat) (ty : CType) (path : List (Sum Nat S
     else match its with
       | [([], x)] => match x with
         | .initList _ => .error "too many braces around a scalar initializer"
-        | _ => .ok (st.add (path, ty, off, x), rest)
+        | _ => .ok (st.add (path, ty, off, bits, x), rest)
       -- p6, p7: a designator names an element or a member
       | (_ :: _, _) :: _ => .error "designator in a scalar's initializer"
       | _ => .error "too many initializers"
   | x =>
     if !isAgg ty || (w.tyOf x).any (sameStruct ty) then
-      .ok (st.add (path, ty, off, x), rest)
+      .ok (st.add (path, ty, off, bits, x), rest)
     else
       fill w fuel false ty path off 0 true (([], x) :: rest) st
 
@@ -988,17 +1061,19 @@ private def designate (w : InitWalk) (fuel : Nat) (open_ : Bool) (ty : CType)
       | .inl i, .array _ n => if !open_ && i ≥ n then .error "array index in initializer out of bounds"
                               else .ok i
       | .inr f, .struct tag _ _ _ =>
-        match (w.structs.find? (·.name == tag)).bind (fun s => s.fields.findIdx? (·.1 == f)) with
+        match (w.structs.find? (·.name == tag)).bind (fun s =>
+            (s.fields.filter (·.1 != "")).findIdx? (·.1 == f)) with
         | some i => .ok i
         | none => .error s!"no member {f} to initialize"
       | .inl _, _ => .error "array index in initializer of a non-array"
       | .inr f, _ => .error s!"member {f} in initializer of a non-struct"
-    let some (sd, sty, soff) := subAt w.structs ty pos | .error "bad designator"
+    let some (sd, sty, soff, bits) := subAt w.structs ty pos | .error "bad designator"
+    if isFlex sty then .error "initialization of a flexible array member"
     let st := { st with mx := if open_ then max st.mx (pos + 1) else st.mx }
     let next := if isUnionTy w.structs ty then (subCount w.structs open_ ty).getD 0 else pos + 1
     let st := unionClear w ty path off sd st
     if ds'.isEmpty then do
-      let (st, rest') ← one w fuel sty (path ++ [sd]) (off + soff) e rest st
+      let (st, rest') ← one w fuel sty (path ++ [sd]) (off + soff) bits e rest st
       .ok (st, rest', next)
     else if isAgg sty then do
       let (st, rest', p) ← designate w fuel false sty (path ++ [sd]) (off + soff) ds' e rest st
@@ -1027,22 +1102,24 @@ def resolveInit (w : InitWalk) (open_ : Bool) (ty : CType)
     let (st, _) ← fill w fuel open_ ty [] 0 0 false items st
     .ok (st.ls.reverse, st.mx)
   else do
-    let (st, _) ← one w fuel ty [] 0 (.initList items) [] st
+    let (st, _) ← one w fuel ty [] 0 none (.initList items) [] st
     .ok (st.ls.reverse, st.mx)
 
 -- the leaves a list runs, from resolveInit's, as gcc and clang run them:
 -- one that a later leaf sets again, or sets a subobject around, is not
 -- evaluated (C11 6.7.9p19 and its footnote, DR 208); the rest in the
--- order of their offsets (p23 leaves it open), a later leaf inside an
--- earlier one still after it, the sort being stable. A leaf past every
+-- order of their offsets, a bit-field's in bits (p23 leaves it open), a
+-- later leaf inside an earlier one still after it, the sort being
+-- stable. A leaf past every
 -- byte set so far drops nothing, so dropping is linear on a list that
 -- goes forward
 def settle (ls : List Leaf) : List Leaf :=
   let (kept, _) := ls.foldl (fun (ks, hi) l =>
-    let (p, t, o, _) := l
-    let ks := if hi ≤ o then ks else ks.filter fun (q, _, _, _) => !p.isPrefixOf q
-    (l :: ks, max hi (o + typeSize t))) (([] : List Leaf), 0)
-  kept.reverse.mergeSort fun (_, _, o, _) (_, _, o', _) => o ≤ o'
+    let (p, _, o, _, _) := l
+    let ks := if hi ≤ o then ks else ks.filter fun (q, _, _, _, _) => !p.isPrefixOf q
+    (l :: ks, max hi (leafEnd l))) (([] : List Leaf), 0)
+  kept.reverse.mergeSort fun (_, _, o, b, _) (_, _, o', b', _) =>
+    8 * o + (b.map (·.1)).getD 0 ≤ 8 * o' + (b'.map (·.1)).getD 0
 
 -- the walk for code typed by ctx
 def initWalk (ctx : TyCtx) (enumConsts : List String := []) (enums : List CEnumDef := []) : InitWalk :=
@@ -1072,7 +1149,7 @@ def checkInit (ctx : TyCtx) (enumConsts : List String) (enums : List CEnumDef)
   | some items, _, _ =>
     match resolveInit w false ty items with
     | .error m => .error (.BadInitializer m)
-    | .ok (leaves, _) => leaves.forM fun (_, lty, _, e) => match e with
+    | .ok (leaves, _) => leaves.forM fun (_, lty, _, _, e) => match e with
         -- a zeroing leaf
         | .agg _ [] => .ok ()
         | _ => chk lty e

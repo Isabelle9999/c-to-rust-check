@@ -413,17 +413,27 @@ those is not portable.  One goes the other way in both modes, trapping on
 a program C defines: a character read of a never-written byte.  Detection
 mode adds one more, an integer cast to a pointer type its address is not
 aligned for, where C leaves the conversion to the implementation and makes
-only the access undefined.  One row is a limit of this allocator, not of
-C: a request past 16 MiB of live allocated storage is a null pointer, which
-C allows and no native build gives.  Six rows are gaps rather than deviations,
-all on allocated storage: a copy into it through a character type leaves
-the bytes it writes with no effective type, whatever they had, where C
-gives them the source's, so detection mode reports nothing about a later
-access to them; an access path through a struct is not checked there; a
-read through a union member is not checked there; nor is a whole-union
-read, a union inside a struct read whole, or a read whose address is
-arithmetic on a union member's (§5.15).  The Lean
-column states what
+only the access undefined, and one on a program outside C, the address of
+a member under `#pragma pack` not aligned for its type, which it traps at
+the `&` where gcc and clang give a pointer (§5.17).  One row follows C
+where the sanitizers do not: `++` or `--` on a bit-field promoted to `int`
+that overflows it traps in detection mode, which neither sanitizer reports
+(§5.17).  One row is a limit of
+this allocator, not of C: a request past 16 MiB of live allocated storage
+is a null pointer, which C allows and no native build gives.  Seven rows
+are gaps rather than deviations.  Six are on allocated storage: a copy
+into it through a character type leaves the bytes it writes with no
+effective type, whatever they had, where C gives them the source's, so
+detection mode reports nothing about a later access to them; an access
+path through a struct, a bit-field's too, is not checked there, nor are a
+bit-field's own bits; a read
+through a union member is not checked there; nor is a whole-union read,
+a union inside a struct read whole, or a read whose address is
+arithmetic on a union member's (§5.15).  The seventh: a bit-field store
+takes a never-written byte it shares, and an indeterminate value it
+stores, as 0 bits, so detection mode reports nothing about a later read
+of them where clang's memory sanitizer does (§5.17).  The Lean column
+states what
 this semantics does.
 
 | Scenario | ISO C | This semantics |
@@ -448,6 +458,7 @@ this semantics does.
 | Store to a `const` object through a pointer that casts `const` away | Undefined behavior | `.trapped .constWrite` |
 | Store to a string literal (6.4.5p7) | Undefined behavior | `.trapped .literalWrite` (§5.10) |
 | Pointer cast to a type its address is not aligned for (6.3.2.3p7), or an integer cast to such a pointer type | Undefined behavior at the cast for a pointer source; for an integer source C leaves it to the access (6.3.2.3p5) | Kept: a load or store through it reads or writes the bytes at that address, as gcc and clang do on x86-64. In detection mode (§5.4), `.trapped .misaligned` at the cast either way, the stricter direction for an integer source (§5.12) |
+| The address of a member of a struct under `#pragma pack`, not aligned for the member's type (`&s.i` for `int i` at offset 1 under `pack(1)`) | Outside C: C has no `#pragma pack` (6.10.6 leaves a pragma to the implementation) | Kept: a load or store through it reads or writes the bytes at that address, as gcc and clang do on x86-64. In detection mode (§5.4), `.trapped .misaligned` at the `&`, as at a pointer cast (§5.17). gcc and clang accept the `&` under `-Werror` and their sanitizers report only an access through it, so an input that takes the address without such an access is DEFINED to the oracle and traps here in detection mode. A packed array member's decay (`s.a` for `int a[2]` at offset 1) is not checked, nor a load through it, but its conversion to another pointer type, `const int *` at a call too, traps `.misaligned` in detection mode as a cast does, on an input the sanitizers call DEFINED without an access |
 | Pointer cast to an integer type that cannot hold its address (6.3.2.3p6) | Undefined behavior | Truncated by `convert`, as gcc and clang do. In detection mode (§5.4), `.trapped .addrTruncated` at the cast |
 | Access to an object through an lvalue type 6.5p7 does not allow for its effective type (6.5p6) | Undefined behavior | Kept: the load or store reads or writes the bytes, as gcc and clang do at `-O0`. In detection mode (§5.4), `.trapped .aliasViolation` at the access (§5.14) |
 | `free` or `realloc` of a pointer that is not the base of a live block an allocation returned: a declared object's address, a string literal, an interior pointer, one with no provenance | Undefined behavior | `.trapped .invalidFree`, in both modes (§5.15) |
@@ -458,7 +469,7 @@ this semantics does.
 | Call through a null function pointer (6.5.3.2p4) | Undefined behavior | `.trapped .nullDeref`, J.2 43, in both modes (§5.16) |
 | Store through an object pointer at a function's address (one a union or a byte copy rebuilt from a function pointer) | Undefined behavior, with no J.2 entry of its own | `.trapped .constWrite`, J.2 64 as for a `const` object, in both modes, where gcc and clang fault: a function's block is read-only (§5.16) |
 | A value copied into allocated storage as an array of character type | The destination takes the source's effective type (6.5p6) | Each character store leaves the byte it writes with none, the type it had removed, so a later access to those bytes at any type is allowed until a non-character store types them again: a gap in detection mode, which reports no 6.5p7 violation there (§5.15) |
-| A member access on allocated storage through a struct type the bytes were not stored as (`((struct B *)p)->y` over bytes stored as a `struct A`) | Undefined behavior when the struct's type is not one 6.5p7 allows for the object (6.5.2.3p3, 6.5p7) | Only the member's own scalar is checked against the bytes' records; the struct the access goes through is not, since allocated storage has no declared aggregate to check it against: a gap in detection mode (§5.15) |
+| A member access on allocated storage through a struct type the bytes were not stored as (`((struct B *)p)->y` over bytes stored as a `struct A`) | Undefined behavior when the struct's type is not one 6.5p7 allows for the object (6.5.2.3p3, 6.5p7) | Only the member's own scalar is checked against the bytes' records; the struct the access goes through is not, since allocated storage has no declared aggregate to check it against: a gap in detection mode (§5.15). A bit-field's own bits are not checked either: its read passes no load to `effTypeOk`, and `Mem.layouts` holds no bit-field for `heapReadOk` to walk, so `((struct bf *)m)->lo` over a stored `long` reads the bits in detection mode too (§5.17) |
 | A read of allocated storage through a union member (`((union u *)p)->s` over bytes stored as a `struct pt`) | Undefined behavior when the union's type is not one 6.5p7 allows for the object | Not checked in either mode, as every read through a union member of allocated storage is not (6.5.2.3p3 makes one a reinterpretation of the bytes): a gap in detection mode (§5.15) |
 | A whole-union read of allocated storage (`union u t = *(union u *)l` with `union u { int i; short s; }`, over bytes stored as a `long`) | Undefined behavior when no member of the union is a type 6.5p7 allows for the object | Not checked in either mode, since a whole union's active member is not known: a gap in detection mode (§5.15) |
 | A struct read whole from allocated storage over a union member's typed bytes (`struct a c = *(struct a *)q` with `struct a { int x; union u v; }`, over a `_Bool` stored at `v`) | Undefined behavior when no member of the union is a type 6.5p7 allows for the object | The struct's other members are checked, the union's region is not: a gap in detection mode (§5.15) |
@@ -467,11 +478,15 @@ this semantics does.
 | A whole-aggregate or union lvalue, read or written, whose member type matches a struct or union member's own subobject at that offset (`*(struct wrap *)&p` with `struct wrap { int x; }` over a `struct pt { int x; int y; }`'s `x`) | Undefined behavior as ADR 0029 reads 6.5p7 for a member access (there is no `struct wrap` object); C11's text does not settle it | Allowed in both modes: a missed report in detection mode, which gcc `-O2` acts on and clang's type sanitizer reports for the read; the same access by member, `w->x`, traps `.aliasViolation` in detection mode (§5.14) |
 | A never-written byte (a struct's padding, an uninitialized object's) read through a character type | Not undefined: padding takes unspecified values (6.2.6.1p6), and a read at a character type is defined whatever the representation (p5) | An indeterminate value, which traps `.indetUse` where it is used, as clang's memory sanitizer reports (§5.2, §5.12) |
 | Read of a never-written struct or union whose address is never taken, copied whole (6.3.2.1p2) | Undefined behavior | Copied, bytes and all; no trap: every struct and union is a memory object, and a struct value is never a trap representation (6.2.6.1p6); a member read from the copy is still an indeterminate value (§5.3) |
+| A bit-field store sharing a byte no store has written, or storing an indeterminate value | The other bits of that byte stay indeterminate; an indeterminate value stored stays one | The byte's other bits are taken as 0, and an indeterminate value is stored as 0 bits, in both modes: a gap in detection mode, which reports no `.indetUse` where clang's memory sanitizer reports the use (§5.17) |
 | Expression evaluation order | Unspecified | Fixed left-to-right (elaborator makes all side-effecting subexpressions explicit before evaluation) |
 | `malloc(0)`, a `calloc` with a zero factor, and `realloc(p, 0)` | Implementation-defined (7.22.3) | A request of size zero is a unique non-null block of no bytes, out of bounds to dereference and fine to free; `realloc(p, 0)` frees `p` and gives null — as glibc and the address sanitizer settle them (§5.15) |
 | A `malloc`, `calloc` or `realloc` request over 16 MiB, or one that takes the live allocated blocks' total over 16 MiB | Defined: any allocation may give a null pointer (7.22.3), and gcc, clang and the address sanitizer give a block | A null pointer (`heapNew`, `maxObj`, `Mem.heapLive`), so the result differs from every native build: a program that checks it takes its own null path, one that does not traps where it uses the null pointer (§5.15) |
 | Right-shift of negative signed integer | Implementation-defined | Arithmetic (sign-extending) shift on every signed type, since `x86_64.arithRShift = true` |
 | Enum's integer type | Implementation-defined | `unsigned int` when no enumerator is negative, else `int` |
+| A value a signed bit-field cannot hold, stored to it (6.3.1.3p3) | Implementation-defined | Wraps to the field's width, as gcc gives, in both modes: no trap (§5.17) |
+| The type of a bit-field wider than `int` in an expression (6.3.1.1p2, 6.7.2.1p10) | Implementation-defined | Its declared type, as clang gives; gcc computes at the field's own width, so the two split on a value past it (§5.17) |
+| `++` or `--` on a bit-field promoted to `int` (6.3.1.1p2), at a value the `+ 1` or `- 1` takes out of `int` (`unsigned u : 31` at 2³¹ − 1; `++E` is `E += 1`, 6.5.3.1p2) | Undefined behavior (6.5p5) | Wraps as signed integer overflow does above, and the store reduces the result to the field's width. In detection mode (§5.4), `.trapped .signedOverflow`, as for `s.u += 1`; gcc's and clang's undefined behavior sanitizers report `s.u += 1` but not `s.u++` or `s.u--`, so such an input is DEFINED to the oracle and traps here in detection mode (§5.17) |
 | Call to undeclared function | Undefined behavior | `.trapped (.unknownFunction name)` |
 | The `}` of a non-void function reached, its call's value used (6.9.1p12) | Undefined behavior | `.trapped (.noReturnValue fn)` |
 
@@ -534,6 +549,7 @@ under):
 | `DuplicateDefault` | a switch with more than one `default` label (6.8.4.2p3) |
 | `NotConstant e` | a case label or `_Static_assert` condition that is not an integer constant expression, or whose evaluation traps or overflows (6.6p4, p6; §5) |
 | `StaticAssert e` | a `_Static_assert` whose condition is 0 (6.7.10p2) |
+| `BitfieldOperand e` | a member access `e` naming a bit-field as the operand of `&` or `sizeof` (6.5.3.2p1, 6.5.3.4p1; §5.17) |
 
 ---
 
@@ -749,7 +765,10 @@ member's offset (the x86-64 System V ABI 3.1.2, C11 6.7.2.1p15-17): a struct
 places each member at the next offset its alignment allows, a union every
 member at 0; both are as aligned as their most aligned member and padded at
 the end to a multiple of that.  A member may point to a struct defined
-later or to its own; its own type must be complete.
+later or to its own; its own type must be complete.  Bit-fields, a
+definition under `#pragma pack` and a flexible array member change that
+layout as the ABI and gcc and clang give it, and a bit-field is read and
+stored by its own rules, not as `*` of an address: §5.17.
 
 - **Member access** (6.5.2.3).  `e.f` and `e->f` are the surface
   `CExpr.member`; the type checker gives the member's type, `const` when
@@ -779,8 +798,8 @@ later or to its own; its own type must be complete.
   prints a struct result the same way, so the differential gate compares
   them.
 
-**Not yet supported**: definitions inside a function, bitfields, flexible
-array members and anonymous members (rejected by the front end),
+**Not yet supported**: definitions inside a function and anonymous
+members (rejected by the front end),
 `c ? s : t` on structs, a pointer to a tag never
 defined; in the oracle harness, a struct result holding a pointer or an
 array whose length is not a literal.
@@ -806,7 +825,14 @@ A run is in one of two modes (ADR 0017), chosen when it starts
   pointer cast to an integer type that cannot hold its address traps with
   `.addrTruncated` (6.3.2.3p6, §5.13). An access to an object through an
   lvalue type 6.5p7 does not allow for its effective type (6.5p6) traps
-  with `.aliasViolation` (§5.14). Every other trap is
+  with `.aliasViolation` (§5.14). The address of a member of a struct
+  under `#pragma pack` that is not aligned for the member's type traps
+  with `.misaligned` at the `&`, as a pointer cast does (§5.17), the one
+  trap the layout work adds to this mode; no bit-field store's value traps
+  in either mode, since a value a field cannot hold wraps to its width,
+  but the `+`, `-` or other operator of a `++`, `--` or compound
+  assignment on a field promoted to `int` traps `.signedOverflow` as any
+  `int` operation does (§5.17). Every other trap is
   the same in both modes, and on an input with none of these the two
   modes give the same result. The two free traps are among those: a free
   of a pointer no allocation returned is `.invalidFree` and a second free
@@ -921,7 +947,9 @@ the same object (ADR 0019). The run detects it, per input:
   statement, after both sides have run. It evaluates each lvalue to its
   object, a variable outside memory by its name and a memory object by
   its bytes, and traps with `.unsequenced` when a write on one side and
-  an access on the other share a byte. An access in the unused operand of
+  an access on the other share a byte. The bytes are counted in bits, so
+  a bit-field is its own bits and two fields of one byte do not clash
+  (§5.17). An access in the unused operand of
   `&&`, `||` or `?:` carries a guard, the condition that decides it, and
   counts only when its guard is nonzero.
 - **When the objects are taken.** An access's object is the one it has
@@ -1105,7 +1133,9 @@ local or static.
   so in `{[0] = f(), [0] = 2}` `f` is not called; the rest run in the
   order of their subobjects, a subobject before the ones in it, each
   item's side effects and value before the next item's, so in
-  `{[1] = f(), [0] = g()}` `g` runs first, and in `{x, x++}` the first item
+  `{[1] = f(), [0] = g()}` `g` runs first, bit-fields of one byte by their
+  bits, so in `{.b = f(), .a = g()}` for `unsigned a : 4, b : 4` `g` runs
+  first too, and in `{x, x++}` the first item
   reads `x` before the increment.  An item's value is kept in a temporary
   only when a later item has side effects.  Where the two differ, an
   expression for a struct whose members later items set (Resolution,
@@ -1476,6 +1506,21 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
   an `int` lvalue over the four padding bytes of a `struct { char c; long
   l; }` is refused, and bytes no record covers have none at all.  A
   declared object has one recorded type.
+- **Layout (§5.17).**  A bit-field is no object of 6.5p6, so its store
+  records no effective type and `Mem.layouts` leaves it out, as it does
+  an unnamed member.  Nor is it a member of its unit's type for 6.5p7's
+  aggregate bullet, since 6.7.2.1p10 gives it an integer type of its own
+  width: `aliasMember` walks `Mem.layouts`, and `overArray` keeps a struct
+  with a named bit-field (`Mem.bitTags`, which `initConfig` fills beside
+  `Mem.layouts`) whole, so a struct of `unsigned` bit-fields is refused
+  over an `unsigned` object or array as over a `long` one, though
+  `struct { unsigned all; }` is allowed there.  Its read and store check
+  the struct its pointer
+  points to, and each struct that pointer goes through, as `designOk`
+  checks a member access (below).  A flexible array member's elements
+  are the struct's subobjects past `sizeof` too: `subTypesAt` takes its
+  `.array T 0` as covering every offset from its own, each its element
+  at the distance reduced modulo T's size.
 - **The lvalue types allowed.**  6.5p7's own list, not 6.2.7 compatibility
   (`compatible`, §5): a type compatible with an effective type at that
   offset, qualified or not, so a `const` cast away changes nothing; its
@@ -2191,6 +2236,328 @@ file.
 
 ---
 
+## 5.17 Layout
+
+A struct or union member may be a bit-field (C11 6.7.2.1p9-p12): a member
+with a width, laid out as the x86-64 System V ABI 3.1.2 lays it out, which
+gcc and clang follow.  A definition may be packed by `#pragma pack` (below).
+
+- **The definition.**  `CStructDef.widths` holds each bit-field's member
+  position and width (p9).  An unnamed bit-field is the member named `""`
+  (p12), which no expression names.
+- **Placement.**  `place` (`CSemantics/Types.lean`) places every member in
+  bits.  A bit-field of declared type T takes the next bits of the unit of
+  T's size it lies in, from the least significant (little-endian), or
+  starts the next such unit when fewer bits are left than its width, so it
+  never straddles one (ABI 3.1.2, p11); a width of 0 moves to the next
+  multiple of T's alignment and takes no bits (p12); any other member
+  starts at the next byte its alignment allows after the last bit used.  A
+  named bit-field's type counts toward the struct's alignment and an
+  unnamed one's does not (ABI 3.1.2).  A union puts every member at bit 0
+  and is as large as the most bytes any member reaches, then padded to its
+  alignment (p16).  `layoutOf` is defined from `place`: a bit-field's
+  offset is the byte its first bit lies in, and `bitAt` gives its bit
+  within that byte and its width.  So `sizeof` and `_Alignof` of a struct
+  with bit-fields are what gcc and clang give.
+- **The importer's checks.**  A member's `"bits"` is an integer constant
+  expression, evaluated as an array length is; the importer rejects, each
+  with its own message, a declared type that is not an integer or enum
+  type, a negative width, a width above the type's (`_Bool` 1, an enum its
+  compatible type's), a width of 0 with a name (p4), a member named `""`
+  without a width, and a struct or union with no named member (p8).  The
+  front end rejects a bit-field whose declared type, directly or through a
+  typedef, is a pointer, an array or a struct or union (`RejectBitfield`);
+  declared types other than `_Bool`, `int`, `signed int` and `unsigned int`
+  are accepted as gcc and clang accept them (p5's implementation-defined
+  types).
+- **Initializers.**  An unnamed bit-field takes no item of a list (6.7.9p9):
+  a list's positions and its designators count named members only.  A
+  bit-field's item carries its bit within the byte and its width beside its
+  offset (`CExpr.agg`); `evalExpr` writes its value into those bits only,
+  leaving the other bits of those bytes as they are: 0 or 1 for `_Bool`,
+  by comparing with 0 (6.3.1.2), any other value reduced modulo 2^width, as
+  gcc and clang do (6.3.1.3p3), and an indeterminate value as 0 bits.  The
+  bytes a bit-field's bits lie in are its extent where the list resolver
+  asks which items overlap.  The bits no member holds are 0, which a
+  static object needs (6.7.9p10) and an automatic one allows (6.2.6.1p6).
+- **Effective types.**  A bit-field is no object (6.5p6), so `Mem.layouts`
+  leaves bit-fields and unnamed members out, and a bit-field is no member
+  of its unit's type for 6.5p7's aggregate bullet (§5.15).
+- **Results.**  `crun` prints a bit-field member's value from its bits,
+  sign-extended for a signed declared type (a plain `int` or `char` field
+  is signed, as gcc and clang give on x86-64), and leaves out an unnamed
+  member; the oracle harness leaves it out too.  The renderer prints a
+  bit-field as `T n : w;` and an unnamed one as `T : w;`.
+- **The lvalue.**  The elaborator turns `e.f` or `e->f` naming a bit-field
+  into the core expression `CExpr.bitfield p f off shift width ty`, where
+  it gives `*(member address)` for any other member: `p` points to the
+  struct or union, the field's `width` bits start at bit `shift` of the
+  byte `off` bytes in (`bitAt`), and `ty` is its declared type.  A
+  bit-field has no address, so it is no `*` of one: a read of whole bytes
+  at a type would read its neighbours' bits too.
+- **Its type.**  `bitType` (`CSemantics/Eval.lean`) is the type a
+  bit-field has in an expression, 6.3.1.1p2 as clang applies it to every
+  integer type: below int's width `int`; at int's width `int` for a signed
+  declared type and `unsigned int` otherwise; wider, which only a `long` or
+  `long long` field can be, the declared type itself.  So `s.u - 8 < 0` is
+  1 for `unsigned u : 3` and 0 for `unsigned u : 32`.  For a field wider
+  than int gcc computes at the field's own width, so `x + 1` for
+  `unsigned long long x : 40` at its largest value is 0 under gcc and
+  2^40 under clang; this follows clang, as ADR 0023 settles a split
+  (deviation table).  `typeOf` gives a bit-field member `bitType`, `const`
+  when the struct or the member is, so a store to it is `AssignToConst`
+  (6.5.16p2); `&` and `sizeof` of one stay `BitfieldOperand` (6.5.3.2p1,
+  6.5.3.4p1).
+- **The read.**  `evalExpr` checks `p` as a member address's is checked
+  (the whole struct in a live block, and in detection mode 6.5p7 allows the
+  struct's own type there), then loads the `(shift + width + 7) / 8` bytes
+  the field lies in: a never-written byte among them gives an
+  indeterminate value of `bitType`, which traps `.indetUse` where it is
+  used, as any other does; otherwise the field's bits, sign-extended for a
+  signed declared type (6.7.2.1p10).  Those bytes, where a stored
+  pointer's, expose its object as any integer read of them does
+  (`exposes`, §5.12).
+- **The store.**  `p->f = e` is `storeBits` (`CSemantics/Step.lean`) and
+  the `Step` constructors `assignBits` and `assignBitsTrap`, `=` only: `p`
+  checked as the read checks it, then `e`'s value, 0 or 1 for `_Bool` by
+  comparing with 0, any other value reduced modulo 2^width, so a value a
+  signed field cannot hold wraps as gcc gives (6.3.1.3p3, in both modes);
+  the field's bits replaced in its bytes, a never-written byte's other bits
+  taken as 0 and an indeterminate value stored as 0 bits (deviation table),
+  and the bytes stored whole, so a `const` object's block traps
+  `.constWrite` and a literal's `.literalWrite`.  No effective type is
+  recorded: a bit-field is no object (6.5p6).  The elaborator converts the
+  right operand to the field's declared type, not its promoted one
+  (6.5.16.1p2: `_Bool b : 1` set from `1L << 32` is 1), and an
+  assignment's value is the field's after the store (6.5.16p3): the
+  struct's address is kept in a temporary, the store made through it and
+  the field read back.  `++`, `--` and compound assignment compute at the
+  field's promoted type (6.3.1.1p2; `++E` is `E += 1`, 6.5.3.1p2) and store
+  the result as `=` does, so the store wraps at the width, but the
+  operation itself can overflow: `++` on `unsigned u : 31` at 2^31 - 1 is
+  an `int` overflow, `.signedOverflow` in detection mode, where gcc's and
+  clang's undefined behavior sanitizers report `s.u += 1` and not `s.u++`
+  (deviation table).
+- **Unsequenced accesses.**  A check's locations are in bits (§5.6): a
+  byte range is 8 times its address and size, a bit-field its own bits, so
+  two bit-fields of one byte are two objects and `(s.a = k) + (s.b = k)` is
+  defined, as C makes it (6.5p2).
+
+Tests: `runBitfields` (`tests/GoldenTests.lean`) runs
+`tests/locations/bitfields.c`, sixteen cases each returning a size, an
+alignment, an offset after bit-fields or the bits a list or designated
+list set from its argument, read through `unsigned char *` with every bit
+no named member holds masked off: adjacent fields sharing a unit, a field
+that would straddle moved to the next unit, `int : 0`, an unnamed field
+padding, a `char` member before an `int` field, `_Bool`, `char`, `short`,
+`long long` and enum fields, a union of bit-fields, a static struct, a
+list passing over an unnamed field, a nested list and a value too wide for
+its field wrapping; then seventeen cases reading and storing fields: a read
+after a list, stores read back, `s.u - 8 < 0` for a 3-bit and a 32-bit
+unsigned field, a signed field wrapping, a `_Bool` field from a wide
+value, compound assignments, `++` and `--` wrapping at the width and their
+values, an assignment's value, two fields of one byte stored in one
+expression, a field through a pointer, of an array element, of a struct a
+call returns and of a const struct, `unsigned long long x : 40` at its
+largest value plus 1 (clang's value; gcc's is 0), and a pointer's bytes
+read through a bit-field of a union, `unsigned long a : 64` cast back to
+`int *` and `lo = lo` on an 8-bit field before a read through the
+pointer, so the read exposes the pointer's block and the pointer rebuilt
+from it reads the object (TS 6010 4.2.5) — each against gcc and clang at
+-O0 and -O2 and unchanged in detection mode, the elaborated render
+compiled by gcc; then the undefined cases, each trapping on its line in both modes:
+a field no store reached read as a condition (`.indetUse`), a store
+through a pointer casting a const struct's `const` away (`.constWrite`)
+and one field stored twice unordered (`.unsequenced`); and `++` on
+`unsigned u : 31` at 2^31 - 1, `.signedOverflow` in detection mode and 0
+in defined mode.  It checks that a store elaborates to a `.bitfield`
+target and a cast to the declared type, and rejects each width C forbids,
+a struct with no named member, `&s.b`, `sizeof s.b` and `int *q = &s.b;`,
+each for its reason, and a store and `++` to a `const int a : 3` member,
+`AssignToConst`.  `oracleCases` adds 20 programs over `_Bool`, `int`,
+`signed int` and `unsigned int` fields, the only ones `-pedantic-errors`
+takes: 6 accepted size and alignment assertions and 6 rejected, then 5
+accepted reads and stores (`s.b = k`, `s.b++`, `s.b += k`, `p->b = k` and
+a field read in a condition) and 3 rejected (`&s.b`, `sizeof s.b`, `s.b`
+passed for an `int *`).  `tests/test_frontend.py::test_bitfields` and
+`::test_bitfield_rejects`, `tests/test_oracle.py::test_struct_view_bitfields`,
+and the type fixture `tests/types/bitfields.c`, round-tripped and rendered
+under gcc and clang.
+
+A struct or union may be packed by `#pragma pack`, which gcc and clang
+honor alike on x86-64 (C leaves a pragma to the implementation, 6.10.6):
+
+- **The pragmas.**  The front end keeps a line `#pragma pack(N)`,
+  `pack()`, `pack(push)`, `pack(push, N)` or `pack(pop)` and rejects any
+  other directive (`RejectPreprocessor`).  At file scope it keeps the value
+  in effect and a stack: `pack(N)` sets it, `pack()` clears it, `push`
+  saves it and sets N if given, `pop` restores it.  N other than 1, 2, 4, 8
+  and 16 is `RejectUnsupported(pragma pack N)`, a pop with nothing pushed
+  `RejectUnsupported(pragma pack pop without push)` (gcc and clang warn),
+  and a pragma in a function or a member list
+  `RejectUnsupported(pragma here)`.  A definition made while a value is in
+  effect carries it as `"pack"`, which the importer reads into
+  `CStructDef.pack` (one of the five values).
+- **Placement.**  Under a pack value N, `place` aligns each member to the
+  smaller of N and its type's alignment, so the struct is aligned to at
+  most N, and a bit-field takes the next bits after the last one used,
+  straddling a unit of its type or not, as gcc and clang lay it out (both
+  drop the no-straddle rule under any pack value, 8 and 16 too); a width of
+  0 still moves to the next multiple of its type's whole alignment, and a
+  named bit-field counts toward the struct's alignment at the smaller of N
+  and its type's.  A struct of such a type inside an unpacked one is placed
+  at its own alignment.
+- **Reads and writes.**  A packed member is read and written as its bytes:
+  a load or store checks no alignment, so a misaligned `int` member reads,
+  stores and increments as gcc and clang give, and a copy or a struct
+  passed by value copies its bytes.
+- **Its address.**  `&e` for a member of a struct whose pack value, or an
+  enclosing member's struct's, is below the member type's alignment
+  elaborates to `(T *)` of the member's address, so in detection mode a
+  `&` whose address is not aligned for T traps `.misaligned` there, as a
+  pointer cast does (6.3.2.3p7); defined mode keeps the pointer and reads
+  its bytes (deviation table).  The renderer prints a packed definition
+  between `#pragma pack(push, N)` and `#pragma pack(pop)`.
+
+Tests: `runPacked` (`tests/GoldenTests.lean`) runs
+`tests/locations/packed.c`, eleven cases: sizes, alignments and offsets
+read through `unsigned char *` under `pack(1)`, `pack(2)` and `pack(4)`,
+push and pop nested, a packed struct inside an unpacked one and an array
+of packed structs, a misaligned `int` member read, stored and incremented,
+a copy and a struct passed by value, bit-fields under `pack(1)` and
+`pack(2)` with one that would straddle an `int` unit, and `pack()`
+resetting — each against gcc and clang at -O0 and -O2 and unchanged in
+detection mode — and last a misaligned member's address read through,
+the compilers' value in defined mode and `.misaligned` on its line in
+detection mode; the elaborated render compiled by gcc.  `oracleCases` adds
+3 accepted size and alignment assertions, under `pack(1)`, `pack(2)` and
+`pack(push, 1)` with `pack(pop)`, each with a packed struct inside an
+unpacked one, and the same 3 with the unpacked sizes rejected; none takes
+a packed member's address.  gcc and clang accept such an `&` under
+`-Werror` (`-Waddress-of-packed-member` fires for `__attribute__((packed))`
+only), and their sanitizers report only an access through it, so an input
+that takes the address and accesses nothing through it is DEFINED to the
+oracle and traps `.misaligned` here in detection mode (deviation table).
+`tests/test_frontend.py::test_pragma_pack` and
+`::test_pragma_pack_rejects`, and the type fixture `tests/types/packed.c`,
+round-tripped and rendered under gcc and clang.
+
+The last member of a struct may be a flexible array member, `T a[];`
+(C11 6.7.2.1p18):
+
+- **The front end.**  It emits the last member `T a[];` of a struct with
+  another named member as `{"name": "a", "type": T, "flex": true}`, the
+  element's type, and rejects one that is not last
+  (`RejectUnsupported(flexible array member not last)`), one in a union
+  (`RejectUnsupported(flexible array member in a union)`) and one with no
+  other named member, an unnamed bit-field not counting
+  (`RejectUnsupported(flexible array member alone)`), p3 and p18.
+- **The importer.**  It accepts `"flex"` only on the last member of a
+  struct with another named member, named and no bit-field, its element
+  complete; the member's type is `.array T 0`, the one array of length 0
+  once every array of unknown size is given its initializer's length, and
+  `CStructDef.flex` is set.  `layoutOf` needs no case of its own: the
+  member's size is 0 and its alignment T's, so it sits at the next offset
+  T's alignment allows and `sizeof` leaves the array out, with the padding
+  the ABI puts after it (`{long n; char c; int a[];}` is 16 bytes, `a` at
+  12), as gcc and clang give.
+- **The member.**  The elaborator gives `e->a` or `e.a` as `.field p a off
+  (.array T 0)`, which `typeOf` and `evalExpr` take as its first element's
+  address, a `T *`, where any other array member is `*` of its address.  So
+  `p->a[i]` is the pointer subscript, bounded by the block the struct lies
+  in (`ptrAdd`'s D8 check and the access's range), not by a length: an
+  allocation of `sizeof(struct S) + n * sizeof(T)` bytes has room for n
+  elements, and `realloc` grows it.  A declared object of the type has no
+  room past its size, so an element there traps `.oobDeref` as any access
+  past a block does, while one inside the padding after the member's
+  offset is defined (p18: the array is the longest that fits the object).
+  A copy or a struct passed by value copies `sizeof` bytes, so it leaves
+  the array out.  The renderer prints the member as `T a[];` and the
+  expression as `p->a`.
+- **Effective types.**  `subTypesAt` takes a member `.array T 0` as
+  covering every offset from its own, its element at the distance reduced
+  modulo T's size, so in detection mode an element covered by a struct's
+  effective type (a declared object's padding, a copied struct's bytes) is
+  one of its subobjects.
+- **Rejected uses.**  `sizeof p->a` and `&p->a` are `IncompleteType`
+  (6.5.3.4p1; a pointer to an array of unknown length has no `CType`); a
+  list item that reaches the array, positionally or by a designator, is
+  `BadInitializer "initialization of a flexible array member"` (a gcc
+  extension); and `validate` rejects such a struct, or a union holding one
+  at any depth, as an array's element or a struct member's type
+  (`FlexibleMember`, p3), over every member, static, parameter, result,
+  declared, cast and compound literal type.  A union may hold one, as C
+  allows.
+- **Results.**  `crun` and the oracle harness leave a flexible array
+  member out of a struct result.
+
+Tests: `runFlex` (`tests/GoldenTests.lean`) runs `tests/locations/flex.c`,
+seven defined cases: `sizeof`, the member's offset through `unsigned char *`
+and `_Alignof` for `{int n; char a[];}`, `{char c; int a[];}` and `{long n;
+char c; int a[];}`; an allocation with room for 5 elements filled and summed
+through `p->a[i]`; a copy leaving the array out; `realloc` growing one; an
+element in a declared object's padding after the member's offset — each in
+both modes and against gcc and clang at -O0 and -O2; then two undefined
+cases, `.oobDeref` on its line in both modes: an element past an allocation
+and one past a declared object's block.  The elaborated render is compiled
+by gcc, and nine programs are rejected, each for its reason: `sizeof p->a`,
+`&p->a`, an array of the struct at file scope and in a block, the struct as
+a member, a union holding it as a member, and three lists setting the
+array.  `oracleCases` adds the three shapes' `sizeof` and `_Alignof`
+assertions and an allocation's `p->a[3] = 1` accepted, and the same
+assertions counting one element, `sizeof p->a`, a flexible array member not
+last, alone or in a union, an array of the struct and a list setting the
+array rejected.  `tests/test_frontend.py::test_flexible_member` and
+`::test_flexible_rejects`, `tests/test_oracle.py::test_struct_view_flex`,
+and the type fixture `tests/types/flex.c`, round-tripped and rendered under
+gcc and clang.
+
+Across the three, the type fixtures `tests/types/bitfields.c`, `packed.c`
+and `flex.c` are round-tripped (`runTypeFixtureTests`) and their renders
+compiled by gcc and clang (`runRenderCheck`); `runBitfields`, `runPacked`
+and `runFlex` compile each location fixture's elaborated render by gcc;
+and `oracleCases`' layout groups, for bit-fields, `#pragma pack` and
+flexible array members, are accepted and rejected as gcc and clang accept
+and reject them under `-pedantic-errors`.  Corpus: `bitfield_flags`, the
+status word a driver or a protocol decoder keeps, one-bit flags, small
+counters, a signed delta and level, an unnamed pad and a zero-width field
+closing the first unit, updated by ors, increments and compound
+assignments that wrap at the fields' widths and copied whole, on 125
+inputs; `packed_records`, fixed records under `#pragma pack(push, 1)`,
+an array of them filled through `->` and summed member by member and
+byte by byte through `unsigned char *`, with the `sizeof` of the record
+and of its unpacked twin, no packed member's address taken, on 125
+inputs; and `flex_buffer`, a length-prefixed buffer allocated for its
+length, filled, hashed and freed, which at the top of its sampling domain
+reads one element past the allocation, `heap-buffer-overflow` to the
+sanitizer builds and `.oobDeref` to detection mode on 14 of its 101
+inputs — each at zero divergence against the five builds.  The corpus's
+bit-fields are of the four types p5 names, the only ones
+`-pedantic-errors` takes; `char`, `short`, `long long` and enum fields
+are checked by `tests/locations/bitfields.c` alone.  ADR
+`0032-layout.md`.
+
+**Not yet supported**: assigning a pointer to a `_Bool` bit-field, which
+C allows (6.5.16.1p1) and the type checker rejects, since it checks the
+assignment at the field's promoted type, `int`.  `__attribute__((packed))`,
+which the parser does not read (`RejectUnsupported(ParseError)`).  A
+`#pragma pack` in a function or a member list
+(`RejectUnsupported(pragma here)`).  A
+packed array member's decay is not checked: `s.a` for `int a[2]` at a
+misaligned offset gives an `int *` unchecked, and a load through it is not
+checked either, which the undefined behavior sanitizer reports.  A
+later conversion of it to another pointer type, a `const`-adding one at a
+call, an assignment or a return too (`first(s.a)` for a `const int *`
+parameter), is a cast and traps `.misaligned` in detection mode, as any
+cast does, where the sanitizers report nothing without an access.
+`&p->a` for a flexible array member, which C allows, since no `CType` is
+a pointer to an array of unknown length.  A bit-field of a declared type
+other than `_Bool`, `int`, `signed int` and `unsigned int` is laid out,
+read and stored as gcc and clang give, but no corpus program has one, so
+the fixtures are its only check.
+
+---
+
 ## 6. Running the differential gate
 
 The differential gate compares the Lean runner's output against `gcc`
@@ -2340,9 +2707,9 @@ assumption about the semantics.
 The front end (`frontend/c_to_json.py`) emits a `"loc"` field on every
 statement node and every function definition it serializes to JSON, since
 schema version 2; a block comment becomes blanks that keep every line and
-column.  The current schema version is **16** (field
-`schema_version: 16` in the top-level object); the Lean importer accepts only
-16 and rejects anything else with an error naming the found and expected
+column.  The current schema version is **19** (field
+`schema_version: 19` in the top-level object); the Lean importer accepts only
+19 and rejects anything else with an error naming the found and expected
 versions.  Schema v6 gives an array type its length, `{"array": T, "len":
 E}` (§3).  Schema v5 carries case labels, enumerator values and
 `_Static_assert` conditions as expressions, each an integer constant

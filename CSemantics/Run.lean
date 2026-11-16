@@ -131,11 +131,11 @@ theorem run_stuck_stable {c c0 : Config} {n : Nat}
 -- C11 6.5.2.2p10: a call's body has no order with the evaluations around
 -- it in its expression, so a result can depend on the order the run takes
 -- (left to right). An observer over step?, which it leaves as it is:
--- each active call's footprint, the bytes its statements read and write,
+-- each active call's footprint, the bits its statements read and write,
 -- its own calls' included; at a check (CExpr.unseq), a call entry's
 -- footprint against the other side's accesses and calls
 
--- bytes touched: (write, address, size)
+-- bits touched: (write, first bit, size in bits), as accLoc gives them
 abbrev Foot := Std.HashSet (Bool × Nat × Nat)
 
 -- the blocks an allocation returned (C11 7.22.3) that are still live, each
@@ -179,9 +179,10 @@ def readsE (mem : Mem) (env : Env) : CExpr → List CExpr
   | .unop _ e => readsE mem env e
   | .cast _ e => readsE mem env e
   | .field p _ _ _ => readsE mem env p
+  | .bitfield p f off sh w ty => .bitfield p f off sh w ty :: readsE mem env p
   | .call _ args => args.attach.flatMap fun ⟨a, _⟩ => readsE mem env a
   | .callPtr fe args => readsE mem env fe ++ args.attach.flatMap fun ⟨a, _⟩ => readsE mem env a
-  | .agg _ items => items.attach.flatMap fun ⟨(_, _, _, e), _⟩ => readsE mem env e
+  | .agg _ items => items.attach.flatMap fun ⟨(_, _, _, _, e), _⟩ => readsE mem env e
   | _ => []
 termination_by e => sizeOf e
 decreasing_by all_goals first
@@ -191,14 +192,14 @@ decreasing_by all_goals first
 
 -- the lvalues computing lv's address reads
 def addrReads (mem : Mem) (env : Env) : CExpr → List CExpr
-  | .deref p => readsE mem env p
+  | .deref p | .bitfield p _ _ _ _ _ => readsE mem env p
   | .index b i => addrReads mem env b ++ readsE mem env i
   | _ => []
 termination_by e => sizeOf e
 
 end
 
--- the bytes c's next step reads and writes, in the memory the step
+-- the bits c's next step reads and writes, in the memory the step
 -- evaluates in: with the exposures of what it evaluates (step?'s seen)
 def stepFoot (c : Config) : List (Bool × Nat × Nat) :=
   -- a call evaluates its arguments
@@ -212,6 +213,7 @@ def stepFoot (c : Config) : List (Bool × Nat × Nat) :=
       | .assign _ (.var x) e => (ev e, some e, some (.var x))
       | .assign _ (.index b i) e => ([b, i, e], some e, some (.index b i))
       | .assign _ (.deref p) e => ([p, e], some e, some (.deref p))
+      | .assign _ (.bitfield p f off sh wd ty) e => ([p, e], some e, some (.bitfield p f off sh wd ty))
       | .assign _ lhs e => ([], some e, some lhs)
       | _ => ([], none, none)
     | _ => ([], none, none)
@@ -223,7 +225,7 @@ def stepFoot (c : Config) : List (Bool × Nat × Nat) :=
   ls.flatMap (loc false) ++ (w.map (loc true)).getD []
 
 -- at a check: each call entry's footprint against the other side's
--- accesses and call entries; the calls of each pair that share a byte one
+-- accesses and call entries; the calls of each pair that share a bit one
 -- of them writes
 def orderNotes (c : Config) (done : Std.HashMap String Foot) (a b : List (CExpr × Bool × CExpr)) :
     List (List String) :=
@@ -325,17 +327,27 @@ def locToString (file : String) (l : Loc) : String :=
 -- the structured view of a struct or union value: its members decoded
 -- from its bytes, in declaration order, as {x = 1, a = {2, 3}}; a union
 -- shows its first member, the one an initializer would set (C11 6.7.9p17);
--- a member never written is INDET, a pointer PTR and its address
+-- a member never written is INDET, a pointer PTR and its address; a
+-- bit-field its bits' value, sign-extended for a signed type; an unnamed
+-- member and a flexible array member not shown
 partial def viewValue (structs : List CStructDef) (ty : CType) (cells : List Memval) : String :=
   let list (xs : List String) := "{" ++ ", ".intercalate xs ++ "}"
   match ty with
   | .struct tag _ _ _ =>
       match structs.find? (·.name == tag) with
       | some d =>
-          let ms := (layoutOf d).1
+          let ms := (layoutOf d).1.zipIdx.filter fun ((n, t, _), _) => n != "" && !isFlex t
           let ms := if d.isUnion then ms.take 1 else ms
-          list (ms.map (fun (n, t, off) =>
-            n ++ " = " ++ viewValue structs t ((cells.drop off).take (typeSize t))))
+          list (ms.map (fun ((n, t, off), i) =>
+            n ++ " = " ++ match bitAt d i with
+              | some (b, w) =>
+                match memvalsToNat ((cells.drop off).take ((b + w + 7) / 8)) with
+                | some u =>
+                  let v : Int := (u / 2 ^ b % 2 ^ w : Nat)
+                  let signed := match t with | .scalar it _ => it.signed | _ => false
+                  toString (if signed && v ≥ 2 ^ (w - 1) then v - 2 ^ w else v)
+                | none => "INDET"
+              | none => viewValue structs t ((cells.drop off).take (typeSize t))))
       | none => "INDET"
   | .array e len =>
       list ((List.range len).map (fun i =>
@@ -567,7 +579,8 @@ private theorem coreNF_callPtr {fe : CExpr} {args : List CExpr} (f : String)
 
 private theorem coreNF_assign {b : Bool} {op : String} {l r : CExpr}
     (h : coreNFStmt b (.assign op l r) = true) :
-    op = "=" ∧ ((∃ x, l = .var x) ∨ (∃ b i, l = .index b i) ∨ (∃ p, l = .deref p)) := by
+    op = "=" ∧ ((∃ x, l = .var x) ∨ (∃ b i, l = .index b i) ∨ (∃ p, l = .deref p) ∨
+      (∃ p f off sh w ty, l = .bitfield p f off sh w ty)) := by
   unfold coreNFStmt at h
   split at h <;> simp_all
 
@@ -589,8 +602,11 @@ theorem step_progress {c : Config} (h : Runnable c) : step? c ≠ none := by
       have hs := hk.1.1
       cases s with
       | assign op l r =>
-          obtain ⟨rfl, ⟨x, rfl⟩ | ⟨a, i, rfl⟩ | ⟨p, rfl⟩⟩ := coreNF_assign hs
+          obtain ⟨rfl, ⟨x, rfl⟩ | ⟨a, i, rfl⟩ | ⟨p, rfl⟩ | ⟨p, f, off, sh, w, ty, rfl⟩⟩ := coreNF_assign hs
           · cases r <;> simp only [step?, hc, noncall] <;> repeat' split
+            all_goals simp_all
+          · simp only [step?, hc]
+            repeat' split
             all_goals simp_all
           · simp only [step?, hc]
             repeat' split
@@ -655,7 +671,7 @@ theorem step_runnable {c c' : Config} (h : Runnable c) (hs : Step c (.cont c')) 
       simp only [contOK, List.all_cons, Bool.and_eq_true] at hr ⊢
       exact ⟨⟨hs, hr.1⟩, hr.2⟩
   | declNone hcont | declOk hcont _ _ | assignScalar hcont _ _ _ | assignIndex hcont _
-  | exprstmtOk hcont _ _ | whlEnterSkip hcont _ _ | assignDeref hcont _ | objOk hcont _
+  | exprstmtOk hcont _ _ | whlEnterSkip hcont _ _ | assignDeref hcont _ | assignBits hcont _ | objOk hcont _
   | heapDecl hcont _ _ | heapAssign hcont _ _ _ | heapExprstmt hcont _ _ =>
       rw [hcont] at hk
       exact ⟨(contOK_tail hk).2, rfl, hfr, hf⟩

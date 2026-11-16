@@ -46,6 +46,9 @@ inductive ValidationError where
   -- C11 7.1.3: a library function's name is reserved, so the program may
   -- not define one of 7.22.3's four
   | ReservedFunction (name : String)
+  -- C11 6.7.2.1p3: a struct with a flexible array member, or a union
+  -- holding one, is no array's element and no struct's member
+  | FlexibleMember (tag : String)
   deriving Repr
 
 -- validation error paired with an optional source location
@@ -109,13 +112,14 @@ def coreNFExpr : CExpr → Bool
   | .sizeofExpr _  => false
   | .member _ _ _  => false
   | .field p _ _ _ => coreNFExpr p
+  | .bitfield p _ _ _ _ _ => coreNFExpr p
   | .quiet e       => coreNFExpr e
   | .unseq a b     =>
       (a.attach.all fun ⟨(g, _, lv), _⟩ => coreNFExpr g && (callEntry lv || coreNFExpr lv)) &&
       (b.attach.all fun ⟨(g, _, lv), _⟩ => coreNFExpr g && (callEntry lv || coreNFExpr lv))
   | .initList _    => false
   | .compound _ _  => false
-  | .agg _ items   => items.attach.all fun ⟨(_, _, _, e), _⟩ => coreNFExpr e
+  | .agg _ items   => items.attach.all fun ⟨(_, _, _, _, e), _⟩ => coreNFExpr e
 termination_by e => sizeOf e
 decreasing_by all_goals first
   | decreasing_tactic
@@ -136,6 +140,7 @@ def coreNFStmt (inLoop : Bool) : CStmt → Bool
   | .assign "=" (.var _) r => coreNFExpr r || isCallWithCoreArgs r
   | .assign "=" (.index b i) r => coreNFExpr b && coreNFExpr i && coreNFExpr r
   | .assign "=" (.deref p) r => coreNFExpr p && coreNFExpr r
+  | .assign "=" (.bitfield p _ _ _ _ _) r => coreNFExpr p && coreNFExpr r
   | .assign _ _ _   => false
   | .ite e thn els =>
       coreNFExpr e &&
@@ -229,6 +234,28 @@ private def checkCType (enumTypes : List CEnumDef) (fn : String) (curLoc : Optio
     ps.attach.forM (fun ⟨p, _⟩ => checkCType enumTypes fn curLoc p)
   | _              => .ok ()
 
+-- the tags 6.7.2.1p3 keeps out of arrays and structs: each struct with a
+-- flexible array member and each union holding one, at any depth; a
+-- member's own type is defined before it
+private def flexTags (ds : List CStructDef) : List String :=
+  ds.foldl (fun acc d =>
+    if d.flex || d.isUnion && d.fields.any (fun (_, t) => match t with
+        | .struct n _ _ _ => acc.contains n
+        | _ => false)
+    then acc ++ [d.name] else acc) []
+
+-- an array of one of tags anywhere in ty, as checkCType walks it
+private def checkFlex (tags : List String) (curLoc : Option Loc) (ty : CType) :
+    Except (Located ValidationError) Unit :=
+  match ty with
+  | .array (.struct n _ _ _) _ =>
+    if tags.contains n then .error ⟨curLoc, .FlexibleMember n⟩ else .ok ()
+  | .array e _ | .ptr e _ => checkFlex tags curLoc e
+  | .fn ret ps =>
+    checkFlex tags curLoc ret *>
+    ps.attach.forM (fun ⟨p, _⟩ => checkFlex tags curLoc p)
+  | _ => .ok ()
+
 -- scope: the names declared so far in the blocks enclosing this expression
 -- constVars: names of const-typed scalars (subset of scope)
 -- libs: the library functions the program declared (CProgram.libs)
@@ -291,7 +318,8 @@ private def checkExpr (funs : Std.HashMap String CFunc) (libs : List String)
   | .deref e  => checkExpr funs libs scope constVars fn curLoc enumConsts enumTypes e
   | .sizeofExpr e => checkExpr funs libs scope constVars fn curLoc enumConsts enumTypes e
   | .member e _ _ => checkExpr funs libs scope constVars fn curLoc enumConsts enumTypes e
-  | .field p _ _ _ => checkExpr funs libs scope constVars fn curLoc enumConsts enumTypes p
+  | .field p _ _ _ | .bitfield p _ _ _ _ _ =>
+    checkExpr funs libs scope constVars fn curLoc enumConsts enumTypes p
   | .quiet e => checkExpr funs libs scope constVars fn curLoc enumConsts enumTypes e
   | .initList items => items.attach.forM (fun ⟨(_, e), _⟩ =>
       checkExpr funs libs scope constVars fn curLoc enumConsts enumTypes e)
@@ -299,7 +327,7 @@ private def checkExpr (funs : Std.HashMap String CFunc) (libs : List String)
     checkCType enumTypes fn curLoc ty *>
     items.attach.forM (fun ⟨(_, e), _⟩ =>
       checkExpr funs libs scope constVars fn curLoc enumConsts enumTypes e)
-  | .agg _ items => items.attach.forM (fun ⟨(_, _, _, e), _⟩ =>
+  | .agg _ items => items.attach.forM (fun ⟨(_, _, _, _, e), _⟩ =>
       checkExpr funs libs scope constVars fn curLoc enumConsts enumTypes e)
   | .unseq a b =>
     -- a call entry is not evaluated: it names a call by its result
@@ -489,10 +517,12 @@ private def checkConvSite (ctx : TyCtx)
 private def checkConvStmt (ctx : TyCtx)
     (enumConsts : List String) (enumTypes : List CEnumDef) (fn : String) (retTy : CType) (curLoc : Option Loc) :
     CStmt → Except (Located ValidationError) Unit
-  | .obj _ _ (.some (.agg _ items)) => items.forM fun (_, _, lty, e) =>
+  | .obj _ _ (.some (.agg _ items)) => items.forM fun (_, _, _, lty, e) =>
       checkConvSite ctx enumConsts enumTypes fn "init" curLoc lty e
   | .decl _ ty (.some e) | .obj _ ty (.some e) => checkConvSite ctx enumConsts enumTypes fn "init" curLoc ty e
   | .decl _ _ .none | .obj _ _ .none => .ok ()
+  -- a bit-field is stored at its declared type (6.5.16.1p2)
+  | .assign _ (.bitfield _ _ _ _ _ ty) rhs => checkConvSite ctx enumConsts enumTypes fn "assign" curLoc ty rhs
   | .assign _ lhs rhs =>
     (match typeOf ctx enumConsts enumTypes lhs with
      | .error _  => .error ⟨curLoc, .ConversionCheckFailed fn "assign"⟩
@@ -542,7 +572,7 @@ def checkConversions (funs : Std.HashMap String CFunc)
     funs.toList.map (fun (n, f) => (fnObj n, fnType f))
   let sctx : TyCtx := { vars := statics, funcs := funs.toList, libs := prog.libs }
   prog.statics.forM (fun s => match s.init with
-    | some (.agg _ items) => items.forM fun (_, _, lty, e) =>
+    | some (.agg _ items) => items.forM fun (_, _, _, lty, e) =>
         checkConvSite sctx enumConsts enumTypes s.name "init" s.loc lty e
     | some e => checkConvSite sctx enumConsts enumTypes s.name "init" s.loc s.ty e
     | none => .ok ()) *>
@@ -644,10 +674,10 @@ private def constInit (ctx : TyCtx) (sn : List String) (enums : List CEnumDef) (
   match s.init, initItems (initWalk ctx [] enums) s.ty s.init with
   | none, _ => true
   | _, some items => match resolveInit (initWalk ctx [] enums) false s.ty items with
-    | .ok (leaves, _) => leaves.all fun (_, lty, _, e) => constOf ctx sn enums lty e
+    | .ok (leaves, _) => leaves.all fun (_, lty, _, _, e) => constOf ctx sn enums lty e
     -- the type checker says why
     | .error _ => true
-  | some (.agg _ items), _ => items.all fun (_, _, lty, e) => constOf ctx sn enums lty e
+  | some (.agg _ items), _ => items.all fun (_, _, _, lty, e) => constOf ctx sn enums lty e
   -- an array takes only a list or a string literal: the type checker says why
   | some e, _ => match s.ty with
     | .array _ _ => true
@@ -669,6 +699,24 @@ def validate (prog : CProgram) : Except (Located ValidationError) ValidatedProgr
     if value < IntType.minVal x86_64 ⟨true, .int_⟩ || value > IntType.maxVal x86_64 ⟨true, .int_⟩
     then .error ⟨.none, .EnumValueRange name value⟩
     else .ok ()))
+  -- C11 6.7.2.1p3: every member's, static's, parameter's, result's,
+  -- declared, cast and compound literal type
+  let tags := flexTags prog.structs
+  prog.structs.forM (fun d => d.fields.forM fun (_, t) =>
+    checkFlex tags .none t *>
+    match t with
+    | .struct n _ _ _ =>
+      if !d.isUnion && tags.contains n then .error ⟨.none, .FlexibleMember n⟩ else .ok ()
+    | _ => .ok ())
+  prog.statics.forM (fun s => checkFlex tags s.loc s.ty)
+  prog.functions.forM (fun f =>
+    let inner := ((f.body.mapM (mapS (m := StateM (List CType)) fun e => do
+      match e with
+      | .cast t _ | .compound t _ => modify (t :: ·)
+      | _ => pure ()
+      pure e)).run []).2
+    (f.ret :: f.params.map (·.ty) ++ (f.body.flatMap declaredTypes).map (·.2) ++ inner).forM
+      (checkFlex tags f.loc))
   -- statics: a name each, apart from the functions', one type, and a
   -- constant initializer
   let names := prog.statics.map (·.name)
@@ -757,11 +805,15 @@ def initConfig (vp : ValidatedProgram) (fn : String) (args : List Arg) (detect :
     .error (.ArgCountMismatch f.params.length args.length)
   let (mem0, statics) ← initStatics vp.prog.statics vp.prog.functions
   -- each tag's members and their offsets, for the subobject types an
-  -- effective type covers (6.5p6), and the union tags, for a read through
-  -- a member (6.5.2.3p3)
+  -- effective type covers (6.5p6), a bit-field none, since it has no
+  -- address, nor a member for the aggregate bullet (6.5p7), so the tags
+  -- with one; and the union tags, for a read through a member (6.5.2.3p3)
   let mem0 := { mem0 with
     layouts := vp.prog.structs.foldl (fun ls d =>
-      ls.insert d.name ((layoutOf d).1.map (fun (_, ty, off) => (ty, off)))) ∅
+      ls.insert d.name (((layoutOf d).1.zipIdx.filter (fun ((n, _), i) =>
+        n != "" && (d.widths.lookup i).isNone)).map (fun ((_, ty, off), _) => (ty, off)))) ∅
+    bitTags := .ofList ((vp.prog.structs.filter fun d =>
+      d.widths.any fun (i, _) => (d.fields[i]?.map (·.1 != "")).getD false).map (·.name))
     unions := .ofList ((vp.prog.structs.filter (·.isUnion)).map (·.name)) }
   let (scalars, mem) ← (f.params.zip args).foldlM
     (fun (sc, m) (p, arg) =>

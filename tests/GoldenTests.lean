@@ -2220,8 +2220,9 @@ private def runCommaVoid : IO Unit := do
 -- part of the expression reads or writes; none for reads only, different
 -- objects, a call that did not run (7; 9's second time round, though it
 -- wrote a[1] the first), or an array a call only takes the address of
--- (10). In the corpus, only stored_values's three assignments next to
--- put, on every input
+-- (10); bf(0) notes seta, which stores the field read beside it, bf(1)
+-- none, as seta stores another field of the byte. In the corpus, only
+-- stored_values's three assignments next to put, on every input
 private def runCallOrder : IO Unit := do
   let notes (vp : ValidatedProgram) (fn : String) (args : List Arg) : IO (List (Nat × List String)) := do
     let c ← ofExcept (initConfig vp fn args false |>.mapError (fun e => s!"call order: {repr e}"))
@@ -2236,6 +2237,10 @@ private def runCallOrder : IO Unit := do
       (11, []), (12, [(45, ["setv"])])] do
     let got ← notes vp "f" [.scalar (vi32 k)]
     if got != want then throw (IO.userError s!"call order: f({k}): expected {want}, got {got}")
+  -- a bit-field a call stores, read beside it; another field of its byte is no note
+  for (k, want) in [(0, [(56, ["seta"])]), (1, [])] do
+    let got ← notes vp "bf" [.scalar (vi32 k)]
+    if got != want then throw (IO.userError s!"call order: bf({k}): expected {want}, got {got}")
   -- x reached through an integer, by the check (f(11)) or by s's store
   -- (f(-11)): each is found in the memory its statement evaluates in, with
   -- that statement's own exposures (§5.13); gcc and clang give f(11) = 111
@@ -2523,20 +2528,21 @@ private def runCompounds : IO Unit := do
 -- one a later item sets again, or sets a subobject around, never run, as
 -- gcc and clang (f(5) and f(11) as clang; gcc drops the expression), so
 -- f(16)'s division by zero never runs, and f(17)'s struct is read before
--- the later item's call changes it. Then lists C rejects, each for its
--- reason
+-- the later item's call changes it, and f(18)'s bit-fields of one byte run
+-- in the order of their bits. Then lists C rejects, each for its reason
 private def runInits : IO Unit := do
   let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/inits.c"] }
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
   let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"inits: {repr e}"))
-  for (k, t, line) in [(0, Trap.divByZero, 44), (1, Trap.indetUse, 49), (6, Trap.constWrite, 83)] do
+  for (k, t, line) in [(0, Trap.divByZero, 51), (1, Trap.indetUse, 56), (6, Trap.constWrite, 90)] do
     match runProgram vp "f" [.scalar (vi32 k)] 1000 with
     | .ok (.trapped t' (some l)) =>
       if t' != t || l.line != line then
         throw (IO.userError s!"inits: f({k}): expected {repr t} on line {line}, got {repr t'} on {l.line}")
     | r => throw (IO.userError s!"inits: f({k}): expected {repr t}, got {repr r}")
   for (k, v) in [(2, 408), (3, 1190), (4, 983), (5, 75), (7, 2), (8, 1233), (9, 323), (10, 20011),
-      (11, 1731), (12, 333), (13, 135), (14, 520), (15, 613256401), (16, 34), (17, 119)] do
+      (11, 1731), (12, 333), (13, 135), (14, 520), (15, 613256401), (16, 34), (17, 119),
+      (18, 1234123)] do
     match runProgram vp "f" [.scalar (vi32 k)] 1000 with
     | .ok (.done (some (.int _ v'))) =>
       if v' != v then throw (IO.userError s!"inits: f({k}): expected {v}, got {v'}")
@@ -2593,7 +2599,7 @@ private def runInits : IO Unit := do
   if ((render vp.prog).splitOn "{.c = ((char)(0))}").length != 3 then
     throw (IO.userError ("inits: rendered union lists not {.c = ((char)(0))}: " ++ render vp.prog))
   -- an array of unknown size reaches the checker only through a document
-  let doc := "{\"schema_version\": 16, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", \"ret\": \"int\", " ++
+  let doc := "{\"schema_version\": 19, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", \"ret\": \"int\", " ++
     "\"params\": [], \"body\": [{\"kind\": \"decl\", \"name\": \"a\", \"type\": {\"array\": \"int\", \"open\": true}}, " ++
     "{\"kind\": \"return\", \"value\": {\"kind\": \"intlit\", \"radix\": 10, \"suffix\": \"\", \"value\": 0}}]}]}"
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse doc) : Except String CProgram))
@@ -3080,8 +3086,9 @@ private def runEffTypes : IO Unit := do
       | "inner" => (8, 4) | "outer" => (16, 4) | "sw" | "pw" => (1, 1) | _ => (4, 4)
     if (size, align) != want then
       throw (IO.userError s!"eff types: {d.name}: expected size and align {want}, got {(size, align)}")
-  let m : Mem := { Mem.empty with layouts := defs.foldl (fun ls d =>
-    ls.insert d.name ((layoutOf d).1.map (fun (_, ty, off) => (ty, off)))) ∅ }
+  let ls := defs.foldl (fun ls d =>
+    ls.insert d.name ((layoutOf d).1.map (fun (_, ty, off) => (ty, off)))) ∅
+  let m : Mem := { Mem.empty with layouts := ls }
   -- one block per object, as allocObjs leaves them, and one with nothing
   -- recorded, as allocated storage is until a store gives it a type
   let objs : List (String × CType × Nat × Nat) :=
@@ -3500,7 +3507,7 @@ private def runHeapDecls : IO Unit := do
       throw (IO.userError s!"heap: {src}: expected {want}, got {got}")
   -- a document the front end would never emit: a definition of one of the
   -- four reaches validate, which rejects the reserved name
-  let doc := "{\"schema_version\": 16, \"file\": \"t.c\", \"libs\": [\"malloc\"], \"functions\": " ++
+  let doc := "{\"schema_version\": 19, \"file\": \"t.c\", \"libs\": [\"malloc\"], \"functions\": " ++
     "[{\"name\": \"malloc\", \"ret\": {\"ptr\": \"void\"}, \"params\": [{\"name\": \"n\", " ++
     "\"type\": \"ulong\"}], \"body\": [{\"kind\": \"return\", \"value\": {\"kind\": \"cast\", " ++
     "\"type\": {\"ptr\": \"void\"}, \"e\": {\"kind\": \"var\", \"name\": \"n\"}}}]}]}"
@@ -3512,7 +3519,7 @@ private def runHeapDecls : IO Unit := do
   | .ok _ => throw (IO.userError "heap: a definition of malloc accepted")
   -- and a name 7.22.3 does not give
   match (Lean.fromJson? (← ofExcept (Lean.Json.parse
-      "{\"schema_version\": 16, \"file\": \"t.c\", \"libs\": [\"puts\"], \"functions\": []}"))
+      "{\"schema_version\": 19, \"file\": \"t.c\", \"libs\": [\"puts\"], \"functions\": []}"))
       : Except String CProgram) with
   | .error e =>
     if (e.splitOn "unknown library function puts").length < 2 then
@@ -3605,7 +3612,7 @@ private def runFnTypes : IO Unit := do
     if (got.splitOn want).length < 2 then
       throw (IO.userError s!"fnTypes: {src}: expected {want}, got {got}")
   -- a document whose function type carries a qualifier (6.7.3p9)
-  let doc := "{\"schema_version\": 16, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", " ++
+  let doc := "{\"schema_version\": 19, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", " ++
     "\"ret\": \"int\", \"params\": [{\"name\": \"p\", \"type\": {\"ptr\": {\"const\": true, " ++
     "\"fn\": \"int\", \"params\": [\"int\"]}}}], \"body\": [{\"kind\": \"return\", \"value\": " ++
     "{\"kind\": \"intlit\", \"radix\": 10, \"suffix\": \"\", \"value\": 0}}]}]}"
@@ -4105,7 +4112,7 @@ private def runFnPtrs : IO Unit := do
   let addr (n : String) : CExpr := .addrOf (.var ("__fn_" ++ n))
   match vp.prog.statics.find? (·.name == "tab") with
   | some { init := some (.agg _ items), .. } =>
-    if items.map (·.2.2.2) != [addr "g", addr "h", addr "g"] then
+    if items.map (·.2.2.2.2) != [addr "g", addr "h", addr "g"] then
       throw (IO.userError s!"fnptrs: tab's items: {repr items}")
   | s => throw (IO.userError s!"fnptrs: tab: {repr s}")
   -- g, &g, *g and **g elaborate to one expression
@@ -4205,6 +4212,340 @@ private def runFnPtrs : IO Unit := do
     let got := o.notes.map fun (l, cs) => ((l.map (·.line)).getD 0, cs)
     if got != want then throw (IO.userError s!"fnptrs: order{i}: expected notes {want}, got {got}")
   IO.println "function pointers: a designator, &f and *f are one pointer value; tables, members, byte copies, casts and callbacks give the value gcc and clang give in both modes; a call through a pointer no function or another function's type traps, as does a callee unsequenced with an argument; an indirect call's order notes name its callee"
+
+-- bit-fields (C11 6.7.2.1p9-p12, ABI 3.1.2): each case of the fixture, a
+-- size, an alignment, an offset or the bytes a list sets read through
+-- unsigned char, or a field read, stored, compound-assigned or incremented
+-- (6.3.1.1p2, 6.5.16.1p2), gives what gcc and clang give at -O0 and -O2,
+-- the same in detection mode; a field wider than int (case 30) is clang's
+-- alone, as gcc computes it at its own width; the undefined cases trap on
+-- their lines in both modes, one field stored twice unordered (case 35,
+-- 6.5p2) too; a pointer's bytes read through a bit-field expose it (cases
+-- 31, 32); ++ past int on a 31-bit field traps in detection mode only
+-- (case 36); a struct of bit-fields over a long, over an unsigned object
+-- or array (a bit-field no member of its unit's type), another struct
+-- type, and a wrapper over a member object trap aliasViolation in
+-- detection mode only (37 to 45); a store elaborates to a .bitfield target and a
+-- cast to the declared type; the elaborated render compiles; a width C
+-- forbids, a struct with no named member, and & or sizeof of a bit-field
+-- are rejected, each for its reason
+private def runBitfields : IO Unit := do
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/bitfields.c"] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"bitfields: {repr e}"))
+  let fn (k : Int) := if k < 37 then "f" else "g"
+  let run (k : Int) (d : Bool) := runProgram vp (fn k) [.scalar (vi32 k)] 100000 d
+  let vals : List Int := [404, 804, 822, 433, 24044, 15551, 88, 44007, 2309, 12091009, 44046,
+    411, 4815, 13013, 6, 11, 31632, 11717, 10, 93, 10, 43163, 7003100, 742, 2241, 26125, 326,
+    27254, 2828, 52930, 256, 42, 42]
+  let ks : List Int := (List.range vals.length).map Int.ofNat
+  for (k, v) in ks.zip vals do
+    match run k false with
+    | .ok (.done (some (.int _ v'))) =>
+      if v' != v then throw (IO.userError s!"bitfields: f({k}): expected {v}, got {v'}")
+    | r => throw (IO.userError s!"bitfields: f({k}): expected {v}, got {repr r}")
+    if (run k true).toOption != (run k false).toOption then
+      throw (IO.userError s!"bitfields: f({k}): detection mode gives {repr (run k true)}")
+  -- an undefined case traps on its own line, in both modes
+  for (k, t, line) in [(33, Trap.indetUse, 311), (34, .constWrite, 318), (35, .unsequenced, 325)] do
+    for d in [false, true] do
+      match run k d with
+      | .ok (.trapped t' (some l)) =>
+        if t' != t || l.line != line then
+          throw (IO.userError s!"bitfields: f({k}): expected {repr t} on line {line}, got {repr t'} on {l.line}")
+      | r => throw (IO.userError s!"bitfields: f({k}): expected {repr t}, got {repr r}")
+  -- ++ on a 31-bit unsigned field at its largest value overflows int:
+  -- detection mode traps, defined mode wraps and stores 0
+  match run 36 true, run 36 false with
+  | .ok (.trapped .signedOverflow (some l)), .ok (.done (some (.int _ 0))) =>
+    if l.line != 331 then throw (IO.userError s!"bitfields: f(36): trapped on line {l.line}")
+  | r, r' => throw (IO.userError s!"bitfields: f(36): expected signedOverflow and 0, got {repr r}, {repr r'}")
+  -- 6.5p7 through a bit-field: the read's and the store's own check (37,
+  -- 38, 41 to 45) and the struct the access goes through (39, 40, designOk)
+  -- trap on their lines in detection mode; defined mode gives gcc's -O0 value
+  for (k, v, line) in [(37, 5, 369), (38, 3, 375), (39, 3, 380), (40, 5, 384), (43, 35, 391),
+      (41, 13293, 399), (42, 4697, 404), (44, 294, 412), (45, 4711, 417)] do
+    match run k true, run k false with
+    | .ok (.trapped .aliasViolation (some l)), .ok (.done (some (.int _ v'))) =>
+      if l.line != line || v' != v then
+        throw (IO.userError s!"bitfields: g({k}): trapped on line {l.line}, gave {v'}")
+    | r, r' => throw (IO.userError s!"bitfields: g({k}): expected aliasViolation and {v}, got {repr r}, {repr r'}")
+  -- against gcc and clang, as runFnPtrs compares
+  let src ← IO.FS.readFile "tests/locations/bitfields.c"
+  let cSrc := "#include <stdio.h>\n" ++ src ++
+    "int main(void) {\n" ++
+    String.join (ks.map fun k => s!"    printf(\"%d\\n\", {fn k}({k}));\n") ++
+    "    return 0;\n" ++
+    "}\n"
+  let tmpDir := "/tmp/lean_bitfields"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
+  IO.FS.writeFile s!"{tmpDir}/t.c" cSrc
+  -- gcc: case 18's u : 32 is unsigned, so its < 0 is false, which gcc
+  -- warns of; case 31 is undefined by design
+  let quiet := #["-Wno-type-limits", "-Wno-maybe-uninitialized"]
+  for (compilerPath, compilerName, off) in [("/usr/bin/gcc", "gcc", quiet), ("/usr/bin/clang", "clang", #[])] do
+    if !(← System.FilePath.pathExists compilerPath) then
+      throw (IO.userError s!"bitfields: compiler not found: {compilerPath}")
+    for opt in ["-O0", "-O2"] do
+      let binFile := s!"{tmpDir}/t_{compilerName}{opt}"
+      let cc ← IO.Process.output { cmd := compilerPath, args :=
+        #["-std=c11", "-Wall", "-Wextra", "-Werror", opt] ++ off ++ #["-o", binFile, s!"{tmpDir}/t.c"] }
+      if cc.exitCode != 0 then
+        throw (IO.userError s!"bitfields: {compilerName} {opt} compile failed:\n{cc.stderr}")
+      let r ← IO.Process.output { cmd := binFile, args := #[] }
+      if r.exitCode != 0 then throw (IO.userError s!"bitfields: {compilerName} {opt} run failed")
+      let cOut := r.stdout.splitOn "\n" |>.filter (!·.isEmpty)
+      if cOut.length != vals.length then
+        throw (IO.userError
+          s!"bitfields: {compilerName} {opt}: got {cOut.length} lines, expected {vals.length}")
+      for (k, (got, v)) in ks.zip (cOut.zip vals) do
+        let .some nv := parseDecIntLocal got
+          | throw (IO.userError s!"bitfields: {compilerName} {opt}: f({k}): unreadable {got}")
+        -- gcc's own value for a field wider than int is 0 (§5.17)
+        let v := if compilerName == "gcc" && k == 30 then 0 else v
+        if nv != v then
+          throw (IO.userError s!"bitfields: f({k}): lean={v} {compilerName} {opt}={nv}")
+  -- the elaborated program renders as C gcc compiles, with
+  -- translation_validate.sh's flags for an elaborated render
+  IO.FS.writeFile "/tmp/lean_bitfields_render.c" (render vp.prog)
+  let rc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra", "-Werror",
+    "-Wno-unused-variable"] ++ quiet ++ #["-c", "/tmp/lean_bitfields_render.c", "-o", "/tmp/lean_bitfields_render.o"] }
+  if rc.exitCode != 0 then
+    throw (IO.userError s!"bitfields: rendered program does not compile: {rc.stderr}")
+  -- a store is to a .bitfield target, of the value cast to the field's
+  -- declared type, not its promoted one
+  let path := s!"{tmpDir}/store.c"
+  IO.FS.writeFile path ("struct s { int a; _Bool b : 1; };\n" ++
+    "int f(int k) { struct s x = {0, 0}; x.b = (long)k << 32; return x.b; }\n")
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"bitfields: {repr e}"))
+  let body := ((vp.prog.functions.find? (·.name == "f")).map (·.body.map stripLocs)).getD []
+  let bool_ : CType := .scalar ⟨false, .bool_⟩ false
+  let store (s : CStmt) : Bool := match s with
+    | .assign "=" (.bitfield (.addrOf (.var "x")) "b" 4 0 1 t) (.cast t' _) => t == bool_ && t' == bool_
+    | _ => false
+  if !(body.flatMap fun s => match s with | .block ss => ss | s => [s]).any store then
+    throw (IO.userError s!"bitfields: the store elaborates to {repr body}")
+  match runProgram vp "f" [.scalar (vi32 1)] 10000 false with
+  | .ok (.done (some (.int _ 1))) => pure ()
+  | r => throw (IO.userError s!"bitfields: the store's program: expected 1, got {repr r}")
+  -- a gap, pinned: a field read of allocated storage over a stored long is
+  -- not checked, so detection mode gives 5 too, as gcc -O0 and clang
+  -- -O0 and -O2 do (gcc -O2 drops the store and gives 0)
+  let path := s!"{tmpDir}/heap.c"
+  IO.FS.writeFile path ("void *malloc(unsigned long);\nvoid free(void *);\n" ++
+    "struct bf { unsigned lo : 3; unsigned hi : 5; };\n" ++
+    "int f(int k) { long *m = malloc(8); if (!m) return -1; *m = 0x35 + k; " ++
+    "int r = ((struct bf *)m)->lo; free(m); return r; }\n")
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"bitfields: heap: {repr e}"))
+  for d in [false, true] do
+    match runProgram vp "f" [.scalar (vi32 0)] 10000 d with
+    | .ok (.done (some (.int _ 5))) => pure ()
+    | r => throw (IO.userError s!"bitfields: heap detect={d}: expected 5, got {repr r}")
+  -- each rejected for its reason: the importer's message, or the type error
+  let rejects : List (String × String) := [
+    ("struct s { int b : 33; };", "width 33 exceeds its type's 32"),
+    ("struct s { int b : -1; };", "width -1 is negative"),
+    ("struct s { int a; int b : 0; };", "bit-field b has a width of 0"),
+    ("struct s { _Bool b : 2; };", "width 2 exceeds its type's 1"),
+    ("struct s { int : 3; };", "no named members"),
+    ("struct s { int a; unsigned b : 3; };\nint g(int k) { struct s x = {k, k}; return &x.b != 0; }",
+      "BitfieldOperand"),
+    ("struct s { int a; unsigned b : 3; };\nint g(int k) { struct s x = {k, k}; return (int)sizeof x.b; }",
+      "BitfieldOperand"),
+    ("struct s { int a; unsigned b : 3; };\nint g(int k) { struct s x = {k, k}; int *q = &x.b; return *q; }",
+      "BitfieldOperand"),
+    ("struct s { const int a : 3; int b; };\nint g(int k) { struct s x = {0, 0}; x.a = k; return x.b; }",
+      "AssignToConst"),
+    ("struct s { const int a : 3; int b; };\nint g(int k) { struct s x = {0, k}; x.a++; return x.b; }",
+      "AssignToConst")]
+  for (i, (decl, why)) in (List.range rejects.length).zip rejects do
+    let path := s!"{tmpDir}/r{i}.c"
+    IO.FS.writeFile path (decl ++ "\nint f(int k) { return k; }\n")
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+    let msg := match (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram)) with
+      | .error m => m
+      | .ok p => match fullPipeline p with
+        | .error e => s!"{repr e}"
+        | .ok _ => "accepted"
+    if (msg.splitOn why).length < 2 then
+      throw (IO.userError s!"bitfields: {decl}: expected {why}, got {msg}")
+  IO.println "bit-fields: layout and initializers give the bytes gcc and clang give; reads, stores, compound assignments and increments give the values gcc and clang give in both modes; widths and operands C forbids rejected, each for its reason"
+
+-- tests/locations/packed.c: under #pragma pack(1), (2), (4), push and pop,
+-- and pack(), each size, alignment, offset read through unsigned char, a
+-- misaligned member read, stored and incremented, a copy, a struct passed
+-- by value and bit-fields give what gcc and clang give at -O0 and -O2, the
+-- same in detection mode; a misaligned member's address read through gives
+-- the compilers' value in defined mode and traps misaligned at the & in
+-- detection mode, as a packed array member's decay does at a const int *
+-- parameter; the elaborated render compiles
+private def runPacked : IO Unit := do
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/packed.c"] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"packed: {repr e}"))
+  let run (k : Int) (d : Bool) := runProgram vp "f" [.scalar (vi32 k)] 100000 d
+  let vals : List Int := [151157, 162272, 164052, 5658, 314520216, 20097, 61509, 5146535,
+    10209180, 844, 12]
+  let ks : List Int := (List.range vals.length).map Int.ofNat
+  for (k, v) in ks.zip vals do
+    match run k false with
+    | .ok (.done (some (.int _ v'))) =>
+      if v' != v then throw (IO.userError s!"packed: f({k}): expected {v}, got {v'}")
+    | r => throw (IO.userError s!"packed: f({k}): expected {v}, got {repr r}")
+    if k + 1 < ks.length && (run k true).toOption != (run k false).toOption then
+      throw (IO.userError s!"packed: f({k}): detection mode gives {repr (run k true)}")
+  -- the last case's & traps on its line, in detection mode only
+  match run 10 true with
+  | .ok (.trapped .misaligned (some l)) =>
+    if l.line != 204 then throw (IO.userError s!"packed: f(10): misaligned on line {l.line}, expected 204")
+  | r => throw (IO.userError s!"packed: f(10): expected misaligned, got {repr r}")
+  -- against gcc and clang, as runBitfields compares
+  let src ← IO.FS.readFile "tests/locations/packed.c"
+  let cSrc := "#include <stdio.h>\n" ++ src ++
+    "int main(void) {\n" ++
+    s!"    for (int i = 0; i < {ks.length}; i++) printf(\"%d\\n\", f(i));\n" ++
+    "    return 0;\n" ++
+    "}\n"
+  let tmpDir := "/tmp/lean_packed"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
+  IO.FS.writeFile s!"{tmpDir}/t.c" cSrc
+  for (compilerPath, compilerName) in [("/usr/bin/gcc", "gcc"), ("/usr/bin/clang", "clang")] do
+    if !(← System.FilePath.pathExists compilerPath) then
+      throw (IO.userError s!"packed: compiler not found: {compilerPath}")
+    for opt in ["-O0", "-O2"] do
+      let binFile := s!"{tmpDir}/t_{compilerName}{opt}"
+      let cc ← IO.Process.output { cmd := compilerPath, args :=
+        #["-std=c11", "-Wall", "-Wextra", "-Werror", opt, "-o", binFile, s!"{tmpDir}/t.c"] }
+      if cc.exitCode != 0 then
+        throw (IO.userError s!"packed: {compilerName} {opt} compile failed:\n{cc.stderr}")
+      let r ← IO.Process.output { cmd := binFile, args := #[] }
+      if r.exitCode != 0 then throw (IO.userError s!"packed: {compilerName} {opt} run failed")
+      let cOut := r.stdout.splitOn "\n" |>.filter (!·.isEmpty)
+      if cOut.length != vals.length then
+        throw (IO.userError
+          s!"packed: {compilerName} {opt}: got {cOut.length} lines, expected {vals.length}")
+      for (k, (got, v)) in ks.zip (cOut.zip vals) do
+        let .some nv := parseDecIntLocal got
+          | throw (IO.userError s!"packed: {compilerName} {opt}: f({k}): unreadable {got}")
+        if nv != v then
+          throw (IO.userError s!"packed: f({k}): lean={v} {compilerName} {opt}={nv}")
+  -- the elaborated program renders as C gcc compiles, with
+  -- translation_validate.sh's flags for an elaborated render
+  IO.FS.writeFile "/tmp/lean_packed_render.c" (render vp.prog)
+  let rc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra", "-Werror",
+    "-Wno-unused-variable", "-c", "/tmp/lean_packed_render.c", "-o", "/tmp/lean_packed_render.o"] }
+  if rc.exitCode != 0 then
+    throw (IO.userError s!"packed: rendered program does not compile: {rc.stderr}")
+  -- a packed array member's decay is not checked, but its conversion to
+  -- const int * at a call is a cast: 1 in defined mode, misaligned at the
+  -- call in detection mode, where the sanitizers report nothing
+  let path := s!"{tmpDir}/decay.c"
+  IO.FS.writeFile path ("#pragma pack(push, 1)\nstruct pa { char c; int a[2]; };\n#pragma pack(pop)\n" ++
+    "int first(const int *p) { return p != 0; }\n" ++
+    "int f(int k) {\n    struct pa s = {0, {k, 2}};\n    return first(s.a);\n}\n")
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"packed: decay: {repr e}"))
+  match runProgram vp "f" [.scalar (vi32 1)] 10000 false, runProgram vp "f" [.scalar (vi32 1)] 10000 true with
+  | .ok (.done (some (.int _ 1))), .ok (.trapped .misaligned (some l)) =>
+    if l.line != 7 then throw (IO.userError s!"packed: decay: misaligned on line {l.line}, expected 7")
+  | r, r' => throw (IO.userError s!"packed: decay: expected 1 and misaligned, got {repr r}, {repr r'}")
+  IO.println "packed structs: #pragma pack lays out, reads and writes members as gcc and clang do; a misaligned member's address traps in detection mode"
+
+-- tests/locations/flex.c: flexible array members (C11 6.7.2.1p18). each
+-- shape's size, the member's offset through unsigned char and alignment, an
+-- allocation filled and summed, a copy, a realloc and an element in a
+-- declared object's padding give what gcc and clang give at -O0 and -O2,
+-- the same in detection mode; an element past an allocation and one past a
+-- declared object trap on their lines in both modes; the elaborated render
+-- compiles; the uses C forbids are rejected, each for its reason
+private def runFlex : IO Unit := do
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/flex.c"] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"flex: {repr e}"))
+  let run (k : Int) (d : Bool) := runProgram vp "f" [.scalar (vi32 k)] 100000 d
+  let vals : List Int := [444, 444, 1728, 655, 756, 430, 126]
+  let ks : List Int := (List.range vals.length).map Int.ofNat
+  for (k, v) in ks.zip vals do
+    for d in [false, true] do
+      match run k d with
+      | .ok (.done (some (.int _ v'))) =>
+        if v' != v then throw (IO.userError s!"flex: f({k}) detect={d}: expected {v}, got {v'}")
+      | r => throw (IO.userError s!"flex: f({k}) detect={d}: expected {v}, got {repr r}")
+  -- past the allocation, past the declared object
+  for (k, line) in [((7 : Int), 101), (8, 108)] do
+    for d in [false, true] do
+      match run k d with
+      | .ok (.trapped .oobDeref (some l)) =>
+        if l.line != line then
+          throw (IO.userError s!"flex: f({k}) detect={d}: oobDeref on line {l.line}, expected {line}")
+      | r => throw (IO.userError s!"flex: f({k}) detect={d}: expected oobDeref, got {repr r}")
+  -- against gcc and clang, as runPacked compares; the undefined cases'
+  -- warnings off, so the translation unit builds
+  let src ← IO.FS.readFile "tests/locations/flex.c"
+  let cSrc := "#include <stdio.h>\n" ++ src ++
+    "int main(void) {\n" ++
+    s!"    for (int i = 0; i < {ks.length}; i++) printf(\"%d\\n\", f(i));\n" ++
+    "    return 0;\n" ++
+    "}\n"
+  let tmpDir := "/tmp/lean_flex"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
+  IO.FS.writeFile s!"{tmpDir}/t.c" cSrc
+  let quiet := #["-Wno-array-bounds", "-Wno-maybe-uninitialized"]
+  for (compilerPath, compilerName, off) in [("/usr/bin/gcc", "gcc", quiet), ("/usr/bin/clang", "clang", #[])] do
+    if !(← System.FilePath.pathExists compilerPath) then
+      throw (IO.userError s!"flex: compiler not found: {compilerPath}")
+    for opt in ["-O0", "-O2"] do
+      let binFile := s!"{tmpDir}/t_{compilerName}{opt}"
+      let cc ← IO.Process.output { cmd := compilerPath, args :=
+        #["-std=c11", "-Wall", "-Wextra", "-Werror", opt] ++ off ++ #["-o", binFile, s!"{tmpDir}/t.c"] }
+      if cc.exitCode != 0 then
+        throw (IO.userError s!"flex: {compilerName} {opt} compile failed:\n{cc.stderr}")
+      let r ← IO.Process.output { cmd := binFile, args := #[] }
+      if r.exitCode != 0 then throw (IO.userError s!"flex: {compilerName} {opt} run failed")
+      let cOut := r.stdout.splitOn "\n" |>.filter (!·.isEmpty)
+      if cOut.length != vals.length then
+        throw (IO.userError
+          s!"flex: {compilerName} {opt}: got {cOut.length} lines, expected {vals.length}")
+      for (k, (got, v)) in ks.zip (cOut.zip vals) do
+        let .some nv := parseDecIntLocal got
+          | throw (IO.userError s!"flex: {compilerName} {opt}: f({k}): unreadable {got}")
+        if nv != v then
+          throw (IO.userError s!"flex: f({k}): lean={v} {compilerName} {opt}={nv}")
+  -- the elaborated program renders as C gcc compiles
+  IO.FS.writeFile "/tmp/lean_flex_render.c" (render vp.prog)
+  let rc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra", "-Werror",
+    "-Wno-unused-variable"] ++ quiet ++ #["-c", "/tmp/lean_flex_render.c", "-o", "/tmp/lean_flex_render.o"] }
+  if rc.exitCode != 0 then
+    throw (IO.userError s!"flex: rendered program does not compile: {rc.stderr}")
+  -- each rejected for its reason: the type error, validate's, or the list's
+  let s := "struct s { int n; int a[]; };\n"
+  let rejects : List (String × String) := [
+    (s ++ "int g(struct s *p) { return (int)sizeof p->a; }", "IncompleteType"),
+    (s ++ "int g(struct s *p) { return &p->a == 0; }", "IncompleteType"),
+    (s ++ "struct s xs[2];", "FlexibleMember"),
+    (s ++ "int g(void) { struct s xs[2]; xs[0].n = 1; return xs[0].n; }", "FlexibleMember"),
+    (s ++ "struct t { int k; struct s m; };", "FlexibleMember"),
+    (s ++ "union u { struct s m; int k; };\nstruct t { int k; union u m; };", "FlexibleMember"),
+    (s ++ "int g(void) { struct s x = {1, {2}}; return x.n; }", "initialization of a flexible array member"),
+    (s ++ "int g(void) { struct s x = {.a = {2}}; return x.n; }", "initialization of a flexible array member"),
+    (s ++ "int g(void) { struct s x = {1, 2}; return x.n; }", "initialization of a flexible array member")]
+  for (i, (decl, why)) in (List.range rejects.length).zip rejects do
+    let path := s!"{tmpDir}/r{i}.c"
+    IO.FS.writeFile path (decl ++ "\nint f(int k) { return k; }\n")
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+    let msg := match (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram)) with
+      | .error m => m
+      | .ok p => match fullPipeline p with
+        | .error e => s!"{repr e}"
+        | .ok _ => "accepted"
+    if (msg.splitOn why).length < 2 then
+      throw (IO.userError s!"flex: {decl}: expected {why}, got {msg}")
+  IO.println "flexible array members: sizeof leaves the array out, malloc gives it room, an access past the allocation traps; uses C forbids rejected, each for its reason"
 
 -- the refinement proof runs CPrograms.PairOrder: it must be the pipeline's
 -- own output for the corpus program, and start what initConfig starts
@@ -4337,9 +4678,10 @@ where
     | .index b i    => findIntlitExpr b |>.orElse (fun () => findIntlitExpr i)
     | .call _ args  => args.findSome? findIntlitExpr
     | .callPtr fe args => findIntlitExpr fe |>.orElse (fun () => args.findSome? findIntlitExpr)
-    | .addrOf e | .deref e | .sizeofExpr e | .member e _ _ | .field e _ _ _ => findIntlitExpr e
+    | .addrOf e | .deref e | .sizeofExpr e | .member e _ _ | .field e _ _ _ | .bitfield e _ _ _ _ _ =>
+        findIntlitExpr e
     | .initList its | .compound _ its => its.findSome? (findIntlitExpr ·.2)
-    | .agg _ its    => its.findSome? (findIntlitExpr ·.2.2.2)
+    | .agg _ its    => its.findSome? (findIntlitExpr ·.2.2.2.2)
     | .incdec _ _ _ | .var _ | .enumConst _ | .unseq _ _ | .quiet _ => none
   findIntlitStmt : CStmt → Option (Int × LitRadix × String)
     | .decl _ _ (.some e)   => findIntlitExpr e
@@ -4385,24 +4727,24 @@ where
     | .codeLoc _ s        => findCastStmt s
     | _                   => none
 
--- schema_version gate: v15 and missing-version docs must be rejected with a
+-- schema_version gate: v18 and missing-version docs must be rejected with a
 -- clear error naming found and expected versions, before any field is read
 private def runSchemaVersionTest : IO Unit := do
-  -- schema_version 15: error must name both versions, not mention "radix"
-  let sv15doc := "{\"schema_version\": 15, \"file\": \"t.c\", \"functions\": []}"
-  let j ← ofExcept (Lean.Json.parse sv15doc)
+  -- schema_version 18: error must name both versions, not mention "radix"
+  let sv18doc := "{\"schema_version\": 18, \"file\": \"t.c\", \"functions\": []}"
+  let j ← ofExcept (Lean.Json.parse sv18doc)
   match (Lean.fromJson? j : Except String CProgram) with
-  | .ok _  => throw (IO.userError "schema_version gate: v15 doc unexpectedly accepted")
+  | .ok _  => throw (IO.userError "schema_version gate: v18 doc unexpectedly accepted")
   | .error msg =>
     if !msg.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: error has wrong prefix: {msg}")
-    if (msg.splitOn "15").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name found version 15: {msg}")
-    if (msg.splitOn "16").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name expected version 16: {msg}")
+    if (msg.splitOn "18").length < 2 then
+      throw (IO.userError s!"schema_version gate: error does not name found version 18: {msg}")
+    if (msg.splitOn "19").length < 2 then
+      throw (IO.userError s!"schema_version gate: error does not name expected version 19: {msg}")
     if (msg.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: error mentions 'radix' (too late): {msg}")
-    IO.println s!"schema_version gate (v15 rejected): {msg}"
+    IO.println s!"schema_version gate (v18 rejected): {msg}"
   -- missing schema_version: also rejected before field parsing
   let nodoc := "{\"file\": \"t.c\", \"functions\": []}"
   let j2 ← ofExcept (Lean.Json.parse nodoc)
@@ -4411,19 +4753,20 @@ private def runSchemaVersionTest : IO Unit := do
   | .error msg2 =>
     if !msg2.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: missing-version error has wrong prefix: {msg2}")
-    if (msg2.splitOn "16").length < 2 then
-      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 16: {msg2}")
+    if (msg2.splitOn "19").length < 2 then
+      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 19: {msg2}")
     if (msg2.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: missing-version error mentions 'radix': {msg2}")
     IO.println s!"schema_version gate (missing rejected): {msg2}"
   IO.println "schema_version gate: ok"
 
 private def runTypeFixtureTests : IO Unit := do
-  -- round-trip all 12 type fixtures (including enum, void_params, pointer_types,
-  -- fn_pointers)
+  -- round-trip all 15 type fixtures (including enum, void_params, pointer_types,
+  -- fn_pointers, bitfields, packed, flex)
   for name in (["all_types", "type_spellings", "typedef_basic", "typedef_chain",
                 "const_param", "restrict_drop", "cast_expr", "lit_radix", "enum",
-                "void_params", "pointer_types", "fn_pointers"] : List String) do
+                "void_params", "pointer_types", "fn_pointers", "bitfields", "packed",
+                "flex"] : List String) do
     roundTripTypeFixture name
 
   -- all_types: 12 canonical param types survive round-trip
@@ -5145,7 +5488,7 @@ private def runRenderCheck : IO Unit := do
   let fixtures : List String :=
     ["all_types", "type_spellings", "typedef_basic", "typedef_chain",
      "const_param", "restrict_drop", "cast_expr", "lit_radix", "enum",
-     "void_params", "pointer_types", "fn_pointers"]
+     "void_params", "pointer_types", "fn_pointers", "bitfields", "packed", "flex"]
   for name in fixtures do
     let prog ← parseTypeFixture name
     let src  := render prog
@@ -5549,6 +5892,103 @@ private def oracleCases : List (Bool × String) := [
   (false, "int g(int x){ return x; } int f(void){ int (*p)(int) = g; return p(1, 2); }"),
   (false, "int g(int x){ return x; } int f(void){ int (*p)(int) = g; return p(); }"),
   (false, "int g(int *x){ return *x; } int f(void){ long l = 1; int (*p)(int *) = g; return p(&l); }"),
+  -- bit-fields of the types 6.7.2.1p5 names, laid out as the ABI (3.1.2)
+  -- lays them: adjacent ones share a unit, one never straddles its unit,
+  -- int : 0 ends one, an unnamed one pads and does not align the struct
+  (true,  "struct S { unsigned a : 3; unsigned b : 5; unsigned c : 8; };\n" ++
+          "_Static_assert(sizeof(struct S) == 4, \"\"); _Static_assert(_Alignof(struct S) == 4, \"\");\n" ++
+          "int f(void){ return 0; }"),
+  (true,  "struct S { unsigned a : 30; unsigned b : 4; }; _Static_assert(sizeof(struct S) == 8, \"\");\n" ++
+          "int f(void){ return 0; }"),
+  (true,  "struct S { int a : 3; int : 0; int b : 3; }; _Static_assert(sizeof(struct S) == 8, \"\");\n" ++
+          "int f(void){ return 0; }"),
+  (true,  "struct S { _Bool a : 1; unsigned : 7; signed int b : 2; };\n" ++
+          "_Static_assert(sizeof(struct S) == 4, \"\"); _Static_assert(_Alignof(struct S) == 4, \"\");\n" ++
+          "int f(void){ return 0; }"),
+  (true,  "struct S { _Bool a : 1; int : 9; };\n" ++
+          "_Static_assert(sizeof(struct S) == 2, \"\"); _Static_assert(_Alignof(struct S) == 1, \"\");\n" ++
+          "int f(void){ return 0; }"),
+  (true,  "union U { unsigned a : 3; int b : 12; };\n" ++
+          "_Static_assert(sizeof(union U) == 4, \"\"); _Static_assert(_Alignof(union U) == 4, \"\");\n" ++
+          "int f(void){ return 0; }"),
+  (false, "struct S { unsigned a : 3; unsigned b : 5; }; _Static_assert(sizeof(struct S) == 1, \"\");\n" ++
+          "int f(void){ return 0; }"),
+  -- 6.7.2.1p4: a width at most the type's, not negative, 0 only unnamed
+  (false, "struct S { int b : 33; }; int f(void){ return 0; }"),
+  (false, "struct S { int b : -1; }; int f(void){ return 0; }"),
+  (false, "struct S { int a; int b : 0; }; int f(void){ return 0; }"),
+  (false, "struct S { _Bool b : 2; }; int f(void){ return 0; }"),
+  -- 6.7.2.1p8: a struct with no named member
+  (false, "struct s { int : 3; }; int f(void){ return 0; }"),
+  -- a bit-field read and stored (6.3.1.1p2, 6.5.16.1p2), but with no
+  -- address or size (6.5.3.2p1, 6.5.3.4p1), and an int, never a pointer
+  (true,  "struct S { int a; unsigned b : 3; }; int f(void){ struct S s = {0, 0}; s.b = 5; return s.b; }"),
+  (true,  "struct S { _Bool t : 1; signed int b : 4; }; int f(void){ struct S s = {0, 0}; s.b++; return s.b; }"),
+  (true,  "struct S { int a; unsigned b : 5; }; int f(void){ struct S s = {1, 2}; s.b += 3; return s.b; }"),
+  (true,  "struct S { int a; int b : 4; }; int f(void){ struct S s = {0, 0}; struct S *p = &s; p->b = 3; return s.b; }"),
+  (true,  "struct S { _Bool t : 1; unsigned b : 3; }; int f(void){ struct S s = {1, 2}; if (s.t) return s.b; return 0; }"),
+  (false, "struct S { int a; unsigned b : 3; }; int f(void){ struct S s = {0, 0}; return &s.b != 0; }"),
+  (false, "struct S { int a; unsigned b : 3; }; int f(void){ struct S s = {0, 0}; return (int)sizeof s.b; }"),
+  (false, "struct S { int a; unsigned b : 3; }; int g(int *p){ return *p; }\n" ++
+          "int f(void){ struct S s = {0, 0}; return g(s.b); }"),
+  -- #pragma pack: no member aligned past the pack value, the struct no
+  -- further, and a packed struct inside an unpacked one at its own
+  -- alignment; the same assertions with the unpacked sizes rejected
+  (true,  "#pragma pack(1)\nstruct S { char c; int i; short s; };\n#pragma pack()\n" ++
+          "struct T { char c; struct S s; int i; };\n" ++
+          "_Static_assert(sizeof(struct S) == 7, \"\"); _Static_assert(_Alignof(struct S) == 1, \"\");\n" ++
+          "_Static_assert(sizeof(struct T) == 12, \"\");\nint f(void){ return 0; }"),
+  (true,  "#pragma pack(2)\nstruct S { char c; int i; };\n#pragma pack()\n" ++
+          "struct T { char c; struct S s; };\n" ++
+          "_Static_assert(sizeof(struct S) == 6, \"\"); _Static_assert(_Alignof(struct S) == 2, \"\");\n" ++
+          "_Static_assert(sizeof(struct T) == 8, \"\");\nint f(void){ return 0; }"),
+  (true,  "#pragma pack(push, 1)\nstruct S { char c; long long l; };\n#pragma pack(pop)\n" ++
+          "struct T { char c; struct S s; };\n" ++
+          "_Static_assert(sizeof(struct S) == 9, \"\"); _Static_assert(_Alignof(struct S) == 1, \"\");\n" ++
+          "_Static_assert(sizeof(struct T) == 10, \"\");\nint f(void){ return 0; }"),
+  (false, "#pragma pack(1)\nstruct S { char c; int i; short s; };\n#pragma pack()\n" ++
+          "struct T { char c; struct S s; int i; };\n" ++
+          "_Static_assert(sizeof(struct S) == 12, \"\"); _Static_assert(_Alignof(struct S) == 4, \"\");\n" ++
+          "_Static_assert(sizeof(struct T) == 20, \"\");\nint f(void){ return 0; }"),
+  (false, "#pragma pack(2)\nstruct S { char c; int i; };\n#pragma pack()\n" ++
+          "struct T { char c; struct S s; };\n" ++
+          "_Static_assert(sizeof(struct S) == 8, \"\"); _Static_assert(_Alignof(struct S) == 4, \"\");\n" ++
+          "_Static_assert(sizeof(struct T) == 12, \"\");\nint f(void){ return 0; }"),
+  (false, "#pragma pack(push, 1)\nstruct S { char c; long long l; };\n#pragma pack(pop)\n" ++
+          "struct T { char c; struct S s; };\n" ++
+          "_Static_assert(sizeof(struct S) == 16, \"\"); _Static_assert(_Alignof(struct S) == 8, \"\");\n" ++
+          "_Static_assert(sizeof(struct T) == 24, \"\");\nint f(void){ return 0; }"),
+  -- flexible array members: sizeof leaves the array out, with the padding
+  -- after it, and the struct is as aligned as the element; the same
+  -- assertions counting one element rejected; an allocation gives it room;
+  -- sizeof of it, one not last, alone or in a union, an array of the
+  -- struct and a list setting the array rejected
+  (true,  "struct S { int n; char a[]; };\n" ++
+          "_Static_assert(sizeof(struct S) == 4, \"\"); _Static_assert(_Alignof(struct S) == 4, \"\");\n" ++
+          "int f(void){ return 0; }"),
+  (true,  "struct S { char c; int a[]; };\n" ++
+          "_Static_assert(sizeof(struct S) == 4, \"\"); _Static_assert(_Alignof(struct S) == 4, \"\");\n" ++
+          "int f(void){ return 0; }"),
+  (true,  "struct S { long n; char c; int a[]; };\n" ++
+          "_Static_assert(sizeof(struct S) == 16, \"\"); _Static_assert(_Alignof(struct S) == 8, \"\");\n" ++
+          "int f(void){ return 0; }"),
+  (true,  "void *malloc(unsigned long);\nstruct S { int n; int a[]; };\n" ++
+          "int f(void){ struct S *p = malloc(sizeof(struct S) + 4 * sizeof(int)); p->a[3] = 1; return 0; }"),
+  (false, "struct S { int n; char a[]; };\n" ++
+          "_Static_assert(sizeof(struct S) == 5, \"\"); _Static_assert(_Alignof(struct S) == 4, \"\");\n" ++
+          "int f(void){ return 0; }"),
+  (false, "struct S { char c; int a[]; };\n" ++
+          "_Static_assert(sizeof(struct S) == 8, \"\"); _Static_assert(_Alignof(struct S) == 4, \"\");\n" ++
+          "int f(void){ return 0; }"),
+  (false, "struct S { long n; char c; int a[]; };\n" ++
+          "_Static_assert(sizeof(struct S) == 20, \"\"); _Static_assert(_Alignof(struct S) == 8, \"\");\n" ++
+          "int f(void){ return 0; }"),
+  (false, "struct S { int n; int a[]; }; int f(struct S *p){ return (int)sizeof p->a; }"),
+  (false, "struct S { int a[]; int n; }; int f(void){ return 0; }"),
+  (false, "struct S { int a[]; }; int f(void){ return 0; }"),
+  (false, "union S { int n; int a[]; }; int f(void){ return 0; }"),
+  (false, "struct S { int n; int a[]; }; struct S xs[2]; int f(void){ return 0; }"),
+  (false, "struct S { int n; int a[]; }; int f(void){ struct S s = {1, {2}}; return s.n; }"),
   -- one name for an enumeration constant and a function (6.7p3)
   (false, "enum e { g = 0 }; int g(int x){ return x; } int f(void){ return 0; }"),
   -- an object of internal linkage named after one (7.1.3p1), and one name
@@ -6386,6 +6826,9 @@ def main : IO Unit := do
   runHeapOps
   runHeap
   runFnPtrs
+  runBitfields
+  runPacked
+  runFlex
   runFnTypes
   runStrings
   runCompounds

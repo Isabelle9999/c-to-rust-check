@@ -50,7 +50,9 @@ lifetimes, where arrays, multidimensional ones included, live as objects
 and a value read from uninitialized memory is carried until it is used.
 Structs and unions: member access, layout by the x86-64 System V ABI,
 whole-struct copies, passing and returning by value, and a union's members
-sharing bytes. Objects with static storage: file-scope objects and
+sharing bytes; bit-fields, definitions under `#pragma pack` and flexible
+array members, laid out as the ABI and gcc and clang lay them, a
+bit-field read and stored in its own bits. Objects with static storage: file-scope objects and
 block-scope statics, zero or initialized by a constant expression before
 the run, alive for all of it. Initializer lists for arrays, structs and
 unions, local or static, with designators, braces left out, and arrays

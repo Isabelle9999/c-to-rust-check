@@ -98,6 +98,28 @@ def storeAt (mem : Mem) (env : Env) (pe e : CExpr) : Except Trap Mem := do
   | .indet _ o => throw o.trap
   | _        => throw (.notCore "deref")
 
+-- p->f = e for a bit-field f (C11 6.5.16.1p2): p as the read checks it
+-- (designOk's member check, the struct its own member),
+-- then the value, 0 or 1 for _Bool, else modulo 2^width, so a value a signed
+-- field cannot hold wraps as gcc gives (6.3.1.3p3), an indeterminate one 0;
+-- the field's bits replaced in its bytes, a never-written byte's other bits
+-- taken as 0, and stored whole, so a read-only block traps. a bit-field is
+-- no object (6.5p6): no effective type recorded
+def storeBits (mem : Mem) (env : Env) (p : CExpr) (off shift width : Nat) (ty : CType) (e : CExpr) :
+    Except Trap Mem := do
+  let mem := seen mem env [p, e]
+  match ← evalExpr mem env p with
+  | .ptr sty q => do
+      arrayAt mem sty q
+      effTypeOk env.detect mem sty q (some (0, sty))
+      if env.detect then designOk mem env p
+      let v ← evalExpr mem env e
+      let fq : Ptr := ⟨q.addr + off, q.prov⟩
+      let old ← (loadBytes mem fq ((shift + width + 7) / 8)).mapError memTrap
+      (storeBytes mem fq (setBits old.toArray 0 shift width (fieldBits ty width v)).toList).mapError memTrap
+  | .indet _ o => throw o.trap
+  | _        => throw (.notCore "bitfield")
+
 -- b[i] = e: the element's address (D8: i below b's length), then the value
 def storeIndex (mem : Mem) (env : Env) (b i e : CExpr) : Except Trap Mem := do
   let mem := seen mem env [b, i, e]
@@ -357,7 +379,7 @@ def step? (c : Config) : Option Next :=
             -- noncall = true for all; unreachable since noncall e = false iff e is a call
             | .intlit _ _ _ | .var _ | .binop _ _ _ | .unop _ _ | .index _ _
             | .assign _ _ _ | .incdec _ _ _ | .ternary _ _ _ | .comma _ _ | .cast _ _ | .enumConst _
-            | .addrOf _ | .deref _ | .sizeofExpr _ | .member _ _ _ | .field _ _ _ _ | .unseq _ _ | .quiet _
+            | .addrOf _ | .deref _ | .sizeofExpr _ | .member _ _ _ | .field _ _ _ _ | .bitfield _ _ _ _ _ _ | .unseq _ _ | .quiet _
             | .initList _ | .compound _ _ | .agg _ _ => none
       | .assign op (.var x) e =>
           if op == "=" && noncall e then
@@ -415,7 +437,7 @@ def step? (c : Config) : Option Next :=
               -- noncall = true for all; unreachable since noncall e = false iff e is a call
               | .intlit _ _ _ | .var _ | .binop _ _ _ | .unop _ _ | .index _ _
               | .assign _ _ _ | .incdec _ _ _ | .ternary _ _ _ | .comma _ _ | .cast _ _ | .enumConst _
-              | .addrOf _ | .deref _ | .sizeofExpr _ | .member _ _ _ | .field _ _ _ _ | .unseq _ _ | .quiet _
+              | .addrOf _ | .deref _ | .sizeofExpr _ | .member _ _ _ | .field _ _ _ _ | .bitfield _ _ _ _ _ _ | .unseq _ _ | .quiet _
               | .initList _ | .compound _ _ | .agg _ _ => none
           else none
       | .assign op (.index b i) e =>
@@ -427,6 +449,12 @@ def step? (c : Config) : Option Next :=
       | .assign op (.deref pe) e =>
           if op == "=" then
             match storeAt c.mem c.env pe e with
+            | .error t => some (.halt (.trapped t))
+            | .ok m    => some (.cont { c with cont := .seq rest k, mem := m })
+          else none
+      | .assign op (.bitfield p _ off sh w ty) e =>
+          if op == "=" then
+            match storeBits c.mem c.env p off sh w ty e with
             | .error t => some (.halt (.trapped t))
             | .ok m    => some (.cont { c with cont := .seq rest k, mem := m })
           else none
@@ -472,7 +500,7 @@ def step? (c : Config) : Option Next :=
             -- noncall = true for all; unreachable since noncall e = false iff e is a call
             | .intlit _ _ _ | .var _ | .binop _ _ _ | .unop _ _ | .index _ _
             | .assign _ _ _ | .incdec _ _ _ | .ternary _ _ _ | .comma _ _ | .cast _ _ | .enumConst _
-            | .addrOf _ | .deref _ | .sizeofExpr _ | .member _ _ _ | .field _ _ _ _ | .unseq _ _ | .quiet _
+            | .addrOf _ | .deref _ | .sizeofExpr _ | .member _ _ _ | .field _ _ _ _ | .bitfield _ _ _ _ _ _ | .unseq _ _ | .quiet _
             | .initList _ | .compound _ _ | .agg _ _ => none
       | .ite cond thn els =>
           let m := seen c.mem c.env [cond]
@@ -766,6 +794,14 @@ inductive Step : Config → Next → Prop
       c.cont = .seq (.assign "=" (.deref pe) e :: rest) k →
       storeAt c.mem c.env pe e = .ok m →
       Step c (.cont { c with cont := .seq rest k, mem := m })
+  | assignBitsTrap {c p f off sh w ty e rest k t} :
+      c.cont = .seq (.assign "=" (.bitfield p f off sh w ty) e :: rest) k →
+      storeBits c.mem c.env p off sh w ty e = .error t →
+      Step c (.halt (.trapped t))
+  | assignBits {c p f off sh w ty e rest k m} :
+      c.cont = .seq (.assign "=" (.bitfield p f off sh w ty) e :: rest) k →
+      storeBits c.mem c.env p off sh w ty e = .ok m →
+      Step c (.cont { c with cont := .seq rest k, mem := m })
   | exprstmtTrap {c e rest k t} :
       c.cont = .seq (.exprstmt e :: rest) k →
       noncall e = true →
@@ -1001,7 +1037,7 @@ theorem step?_sound : ∀ c n, step? c = some n → Step c n := by
                 exact Step.ptrDeclTrap hcont hf
               · rename_i f hf; cases Option.some.inj h
                 exact Step.ptrDecl hcont hf
-          | intlit _ _ _ | var _ | binop _ _ _ | unop _ _ | index _ _ | assign _ _ _ | incdec _ _ _ | ternary _ _ _ | comma _ _ | cast _ _ | enumConst _ | addrOf _ | deref _ | sizeofExpr _ | member _ _ _ | field _ _ _ _ | unseq _ _ | quiet _ | initList _ | compound _ _ | agg _ _ =>
+          | intlit _ _ _ | var _ | binop _ _ _ | unop _ _ | index _ _ | assign _ _ _ | incdec _ _ _ | ternary _ _ _ | comma _ _ | cast _ _ | enumConst _ | addrOf _ | deref _ | sizeofExpr _ | member _ _ _ | field _ _ _ _ | bitfield _ _ _ _ _ _ | unseq _ _ | quiet _ | initList _ | compound _ _ | agg _ _ =>
               simp [step?, hcont, noncall] at h
               split at h
               · rename_i t heval; cases Option.some.inj h
@@ -1055,7 +1091,7 @@ theorem step?_sound : ∀ c n, step? c = some n → Step c n := by
                     · rename_i f hf; cases Option.some.inj h
                       exact Step.ptrAssign hcont hx hf
               · simp [step?, hcont, noncall, hop] at h
-          | intlit _ _ _ | var _ | binop _ _ _ | unop _ _ | index _ _ | assign _ _ _ | incdec _ _ _ | ternary _ _ _ | comma _ _ | cast _ _ | enumConst _ | addrOf _ | deref _ | sizeofExpr _ | member _ _ _ | field _ _ _ _ | unseq _ _ | quiet _ | initList _ | compound _ _ | agg _ _ =>
+          | intlit _ _ _ | var _ | binop _ _ _ | unop _ _ | index _ _ | assign _ _ _ | incdec _ _ _ | ternary _ _ _ | comma _ _ | cast _ _ | enumConst _ | addrOf _ | deref _ | sizeofExpr _ | member _ _ _ | field _ _ _ _ | bitfield _ _ _ _ _ _ | unseq _ _ | quiet _ | initList _ | compound _ _ | agg _ _ =>
               by_cases hop : op = "="
               · subst hop
                 cases hx : c.env.scalars.contains x with
@@ -1095,6 +1131,18 @@ theorem step?_sound : ∀ c n, step? c = some n → Step c n := by
             · rename_i m hs; cases Option.some.inj h
               exact Step.assignDeref hcont hs
           · simp at h
+      | .assign op (.bitfield p f off sh w ty) e =>
+          simp only [step?, hcont] at h
+          split at h
+          · rename_i hop
+            have hop' : op = "=" := beq_iff_eq.mp hop
+            subst hop'
+            split at h
+            · rename_i t hs; cases Option.some.inj h
+              exact Step.assignBitsTrap hcont hs
+            · rename_i m hs; cases Option.some.inj h
+              exact Step.assignBits hcont hs
+          · simp at h
       | .assign _ (.intlit _ _ _) _ | .assign _ (.binop _ _ _) _ | .assign _ (.unop _ _) _
       | .assign _ (.call _ _) _ | .assign _ (.callPtr _ _) _ | .assign _ (.assign _ _ _) _ | .assign _ (.incdec _ _ _) _
       | .assign _ (.ternary _ _ _) _ | .assign _ (.comma _ _) _ | .assign _ (.cast _ _) _
@@ -1129,7 +1177,7 @@ theorem step?_sound : ∀ c n, step? c = some n → Step c n := by
                 exact Step.ptrExprstmtTrap hcont hf
               · rename_i f hf; cases Option.some.inj h
                 exact Step.ptrExprstmt hcont hf
-          | intlit _ _ _ | var _ | binop _ _ _ | unop _ _ | index _ _ | assign _ _ _ | incdec _ _ _ | ternary _ _ _ | comma _ _ | cast _ _ | enumConst _ | addrOf _ | deref _ | sizeofExpr _ | member _ _ _ | field _ _ _ _ | unseq _ _ | quiet _ | initList _ | compound _ _ | agg _ _ =>
+          | intlit _ _ _ | var _ | binop _ _ _ | unop _ _ | index _ _ | assign _ _ _ | incdec _ _ _ | ternary _ _ _ | comma _ _ | cast _ _ | enumConst _ | addrOf _ | deref _ | sizeofExpr _ | member _ _ _ | field _ _ _ _ | bitfield _ _ _ _ _ _ | unseq _ _ | quiet _ | initList _ | compound _ _ | agg _ _ =>
               simp [step?, hcont, noncall] at h
               split at h
               · rename_i t heval; cases Option.some.inj h
@@ -1301,6 +1349,10 @@ theorem step?_complete : ∀ c n, Step c n → step? c = some n := by
   | assignDerefTrap hcont hs =>
       simp [step?, hcont, hs]
   | assignDeref hcont hs =>
+      simp [step?, hcont, hs]
+  | assignBitsTrap hcont hs =>
+      simp [step?, hcont, hs]
+  | assignBits hcont hs =>
       simp [step?, hcont, hs]
   | exprstmtTrap hcont hnc heval =>
       simp [step?, hcont, hnc, heval]

@@ -43,8 +43,8 @@ private def commas (xs : List String) : String :=
 -- an item zeroing the whole object, as a union given another member is:
 -- settle has dropped the items before it, and C zeroes what a list leaves
 -- (6.7.9p21), so it renders as nothing
-private def rootZero : List (Sum Nat String) × Nat × CType × CExpr → Bool
-  | ([], _, _, .agg _ []) => true
+private def rootZero : List (Sum Nat String) × Nat × Option (Nat × Nat) × CType × CExpr → Bool
+  | ([], _, _, _, .agg _ []) => true
   | _ => false
 
 -- an initializer item's designators, [i] or .f each, then " = "
@@ -96,7 +96,10 @@ private def renderExpr : CExpr → String
   | .deref e         => "(*" ++ renderExpr e ++ ")"
   | .sizeofExpr e    => "(sizeof " ++ renderExpr e ++ ")"
   | .member e f a    => "(" ++ renderExpr e ++ (if a then "->" else ".") ++ f ++ ")"
+  -- a flexible array member decays to its first element's address
+  | .field p f _ (.array _ 0) => "(" ++ renderExpr p ++ "->" ++ f ++ ")"
   | .field p f _ _   => "(&" ++ renderExpr p ++ "->" ++ f ++ ")"
+  | .bitfield p f _ _ _ _ => "(" ++ renderExpr p ++ "->" ++ f ++ ")"
   -- the check changes nothing on an input that is defined
   | .unseq _ _       => "((void)0)"
   | .quiet e         => "(" ++ renderExpr e ++ ")"
@@ -108,7 +111,7 @@ private def renderExpr : CExpr → String
   | .agg _ items     =>
       let its := items.attach.filter fun ⟨it, _⟩ => !rootZero it
       if its.isEmpty then "{0}" else
-      "{" ++ commas (its.map fun ⟨(ds, _, _, e), _⟩ => renderDesig ds ++ renderExpr e) ++ "}"
+      "{" ++ commas (its.map fun ⟨(ds, _, _, _, e), _⟩ => renderDesig ds ++ renderExpr e) ++ "}"
 termination_by e => sizeOf e
 decreasing_by
   all_goals first
@@ -231,12 +234,18 @@ private def renderEnumDef (e : CEnumDef) : String :=
   "enum " ++ e.name ++ " {\n" ++ String.join rows ++ "};\n"
 
 -- each tag's typedef first, so a member may point to a struct defined later;
--- then the definitions in order
+-- then the definitions in order, a packed one between its pragmas; a
+-- flexible array member as T a[]
 private def renderStructDefs (ds : List CStructDef) : String :=
   let kw (d : CStructDef) := if d.isUnion then "union " else "struct "
+  let def_ (d : CStructDef) := kw d ++ d.name ++ " {\n" ++
+    String.join (d.fields.zipIdx.map (fun ((n, t), i) => "  " ++
+      (match t with | .array e 0 => renderDecl e (n ++ "[]") | _ => renderDecl t n) ++
+      ((d.widths.lookup i).map (s!" : {·}")).getD "" ++ ";\n")) ++ "};\n"
   String.join (ds.map (fun d => "typedef " ++ kw d ++ d.name ++ " __s_" ++ d.name ++ ";\n")) ++
-  String.join (ds.map (fun d => kw d ++ d.name ++ " {\n" ++
-    String.join (d.fields.map (fun (n, t) => "  " ++ renderDecl t n ++ ";\n")) ++ "};\n"))
+  String.join (ds.map (fun d => match d.pack with
+    | some p => s!"#pragma pack(push, {p})\n" ++ def_ d ++ "#pragma pack(pop)\n"
+    | none => def_ d))
 
 -- lv set to v, a value of type ty, by a copy: C assigns no array and no
 -- const object; a struct's value that is no list is an object's (the
@@ -244,7 +253,7 @@ private def renderStructDefs (ds : List CStructDef) : String :=
 private def copyTo (lv : CExpr) (ty : CType) (v : CExpr) : CStmt :=
   let src : CExpr := match v, ty with
     | .agg _ items, _ =>
-      let its := (items.filter (!rootZero ·)).map fun (ds, _, _, e) => (ds, e)
+      let its := (items.filter (!rootZero ·)).map fun (ds, _, _, _, e) => (ds, e)
       .compound ty (if its.isEmpty then [([], .intlit 0 .dec "")] else its)
     | e, .struct _ _ _ _ => e
     | e, _ => .compound ty [([], e)]

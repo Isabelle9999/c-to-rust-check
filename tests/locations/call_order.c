@@ -45,3 +45,13 @@ int f(int k) {
   if (k == 12) return x + (setv(&x, 3), 0);
   return 0;
 }
+
+struct { unsigned a : 4; unsigned b : 4; } bg;
+
+int seta(void) { bg.a = 9; return 1; }
+
+int bf(int k) {
+  bg.a = 1;
+  if (k) return bg.b + seta();
+  return bg.a + seta();
+}

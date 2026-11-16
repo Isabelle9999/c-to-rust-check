@@ -88,10 +88,12 @@ _UNSIGNED = {"bool", "uchar", "ushort", "uint", "ulong", "ullong"}
 def _view(data: dict[str, Any], ty: Any, expr: str) -> tuple[str, list[str]]:
     """printf format and arguments printing expr of type ty as crun's
     structured view does: {m = v, ...} for a struct, its first member for a
-    union, {v, ...} for an array, every integer as a decimal number."""
+    union, {v, ...} for an array, every integer as a decimal number; an
+    unnamed bit-field and a flexible array member not shown."""
     if isinstance(ty, dict) and "struct" in ty:
         sd = next(d for d in data["structs"] if d["name"] == ty["struct"])
-        fields = sd["fields"][:1] if sd.get("union") else sd["fields"]
+        fields = [f for f in sd["fields"] if f["name"] and not f.get("flex")]
+        fields = fields[:1] if sd.get("union") else fields
         parts = [_view(data, f["type"], f"{expr}.{f['name']}") for f in fields]
         fmt = (
             "{"
@@ -107,7 +109,8 @@ def _view(data: dict[str, Any], ty: Any, expr: str) -> tuple[str, list[str]]:
         ]
     if isinstance(ty, dict) and "ptr" in ty:
         _die("a pointer in a struct result has no address to compare")
-    name = ty["type"] if isinstance(ty, dict) and "type" in ty else ty
+    # an enum: none
+    name = ty.get("type") if isinstance(ty, dict) else ty
     if name in _UNSIGNED:
         return "%llu", [f"(unsigned long long){expr}"]
     return "%lld", [f"(long long){expr}"]

@@ -43,11 +43,20 @@ inductive CType where
   | fn     (ret : CType) (params : List CType)
   deriving Repr, BEq
 
--- struct or union definition: tag, kind, members in declaration order
+-- struct or union definition: tag, kind, members in declaration order;
+-- widths: each bit-field's member position and width (C11 6.7.2.1p9). an
+-- unnamed bit-field is the member named "" (p12), which no expression names.
+-- pack: the n of a #pragma pack(n) in effect at the definition, so no member
+-- is aligned past n (the definition's own, not C's). flex: the last member
+-- is a flexible array member, typed .array T 0, the one array of length 0
+-- (C11 6.7.2.1p18)
 structure CStructDef where
   name    : String
   isUnion : Bool
   fields  : List (String × CType)
+  widths  : List (Nat × Nat) := []
+  pack    : Option Nat := none
+  flex    : Bool := false
   deriving Repr, BEq, Inhabited
 
 -- function parameter
@@ -88,6 +97,10 @@ inductive CExpr where
   -- core only: the address of member name, of type ty at byte offset off,
   -- of the struct or union p points to
   | field     (p : CExpr) (name : String) (off : Nat) (ty : CType)
+  -- core only: the bit-field name of the struct or union p points to, its
+  -- width bits from bit shift of the byte off bytes in (C11 6.7.2.1p11), of
+  -- declared type ty; an lvalue, read by evalExpr and written by assignBits
+  | bitfield  (p : CExpr) (name : String) (off shift width : Nat) (ty : CType)
   -- core only: C11 6.5p2 between two evaluations with no order between
   -- them; each access is (guard, write, lvalue), counted when its guard is
   -- nonzero; traps when one side writes an object the other side accesses.
@@ -109,8 +122,9 @@ inductive CExpr where
   -- of its block
   | compound  (ty : CType) (items : List (List (Sum Nat String) × CExpr))
   -- core only: the value of an object of type ty that is zero but for the
-  -- items: each at its path, byte offset and type, from its expression
-  | agg       (ty : CType) (items : List (List (Sum Nat String) × Nat × CType × CExpr))
+  -- items: each at its path, byte offset, bit-field's bit in that byte and
+  -- width (none for any other), and type, from its expression
+  | agg       (ty : CType) (items : List (List (Sum Nat String) × Nat × Option (Nat × Nat) × CType × CExpr))
   deriving Repr, BEq
 
 -- switch case label: integer constant expressions (C11 6.8.4.2p3) or default
@@ -218,12 +232,13 @@ partial def mapE {m : Type → Type} [Monad m] (f : CExpr → m CExpr) (e : CExp
     | .initList its    => do pure (CExpr.initList (← its.mapM fun (d, x) => do pure (d, ← g x)))
     | .compound t its  => do pure (CExpr.compound t (← its.mapM fun (d, x) => do pure (d, ← g x)))
     | .field p n o t   => do pure (CExpr.field (← g p) n o t)
+    | .bitfield p n o s w t => do pure (CExpr.bitfield (← g p) n o s w t)
     | .quiet x         => do pure (CExpr.quiet (← g x))
     | .unseq a b       => do
       let h (acc : CExpr × Bool × CExpr) : m (CExpr × Bool × CExpr) := do
         pure (← g acc.1, acc.2.1, ← g acc.2.2)
       pure (CExpr.unseq (← a.mapM h) (← b.mapM h))
-    | .agg t its       => do pure (CExpr.agg t (← its.mapM fun (d, o, t, x) => do pure (d, o, t, ← g x)))
+    | .agg t its       => do pure (CExpr.agg t (← its.mapM fun (d, o, b, t, x) => do pure (d, o, b, t, ← g x)))
     | x                => pure x
   f x
 

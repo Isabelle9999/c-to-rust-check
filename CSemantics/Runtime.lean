@@ -483,6 +483,9 @@ structure Mem where
   -- each struct or union tag's members with their offsets, for the
   -- subobject types an effective type covers
   layouts : Std.HashMap String (List (CType × Nat)) := ∅
+  -- the struct or union tags with a named bit-field, which overArray keeps
+  -- whole, since a bit-field is no member of its unit's type (6.7.2.1p10)
+  bitTags : Std.HashSet String := ∅
   -- the effective type of each byte of allocated storage (C11 6.5p6): the
   -- start and type of the scalar stored over it; absent is untyped. kept in
   -- detection mode only, and a freed block's dropped (heapFree)
