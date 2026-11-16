@@ -1676,13 +1676,25 @@ kind of object §5.2's rules reach through a pointer only.
 - **The name is reserved.**  A program that defines one of the four is
   rejected: by the front end, and, for a document that names one anyway, by
   `validate` with `ReservedFunction` (7.1.3).  So is an object or parameter
-  named after one, by the front end: one with linkage (file scope, or a
-  block-scope `extern`) as a reserved name (7.1.3); one without linkage is
-  rejected where one of the four is declared before it, as hiding the
-  function, since a call in its scope would name the object (6.2.1p4).
-  Before any declaration such a name is not reserved and hides nothing, so
-  it is accepted, and a call in its scope calls the object, which is no
-  pointer to a function (`NotPointer`, 6.5.2.2p1; §5.16).
+  named after one, by the front end: one with external linkage (a
+  file-scope object not `static`, or a block-scope `extern`) as a reserved
+  name (7.1.3).  With internal linkage (a file-scope `static`, and a later
+  file-scope `extern` of it, 6.2.2p4) the name is reserved only where one of
+  the function's headers is included (7.1.3p1), and every `#include` is
+  rejected, so it is accepted (`static int calloc = 3;` reads as 3, as gcc
+  and clang give), unless the function is declared in the file too, before
+  or after it, which is one name for an object and a function (6.7p3).  One
+  without linkage is rejected where one of the four is declared before it,
+  as hiding the function, since a call in its scope would name the object
+  (6.2.1p4).  Before any declaration such a name is not reserved and hides
+  nothing, so it is accepted, and a call in its scope calls the object,
+  which is no pointer to a function (`NotPointer`, 6.5.2.2p1; §5.16).  An
+  enumeration constant named after one is rejected wherever the function is
+  also declared, in either order: at file scope it is one name for a
+  constant and a function (6.7p3); one in a block is rejected the same way,
+  since the front end keeps enumeration constants file-wide (after the
+  declaration it would hide the function, 6.2.1p4).  With no declaration it
+  is accepted.
 - **Typing a call.**  `calleeSig` (`CSemantics/Types.lean`) gives a callee's
   result type and parameters: a function the program defines, else one of
   the four when `TyCtx.libs` holds its name, from `heapSig`.  `typeOf`,
@@ -1880,6 +1892,7 @@ the reads `heapReadOk` allows over them;
 `runHeapDecls`, the four declared and each call shape elaborated and
 rendered, then the programs C or 7.1.3 rejects, objects and parameters
 named after the four among them, and those named so before any
+declaration, with internal linkage, or as an enumeration constant with no
 declaration, run to their values; `oracleCases`, the accepted
 and rejected declarations against gcc and clang;
 `tests/test_frontend.py::test_heap_decls`, `::test_heap_decl_qualified_params`,

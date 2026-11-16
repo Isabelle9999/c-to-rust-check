@@ -381,6 +381,12 @@ class Exporter:
             return tag
         members: list = []
         for e in node.values.enumerators if node.values else []:
+            if e.name in self._libs:
+                # 6.7p3, or hiding the declared function (6.2.1p4)
+                self._reject(
+                    getattr(e, "coord", coord),
+                    f"RejectUnsupported({e.name} declared as an enumeration constant)",
+                )
             member: dict = {"name": e.name}  # type: ignore[type-arg]
             if e.value is not None:
                 member["value"] = self._expr(e.value)
@@ -463,14 +469,18 @@ class Exporter:
         difference in one file, and a later extern keeps the earlier
         linkage (6.2.2p4)."""
         coord = getattr(node, "coord", None)
-        if node.name in _HEAP_PROTOS:
-            # C11 7.1.3: the name is reserved
-            self._reject(coord, f"RejectUnsupported({node.name} declared as an object)")
         st = self._storage(node)
         if st in ("register", "auto"):
             # 6.9p2
             self._reject(coord, f"RejectUnsupported({st} at file scope)")
         prev = self._file.get(node.name)
+        if node.name in _HEAP_PROTOS and (
+            node.name in self._libs
+            or not (prev["internal"] if prev else st == "static")
+        ):
+            # reserved with external linkage (7.1.3), and one name for an
+            # object and a declared function (6.7p3)
+            self._reject(coord, f"RejectUnsupported({node.name} declared as an object)")
         # 6.2.2p7: internal and external linkage for one name; an extern in
         # a block before any file-scope declaration gives external linkage
         if (
@@ -1052,6 +1062,13 @@ class Exporter:
         st = self._storage(node)
         if st not in ("", "extern"):
             self._reject(coord, f"RejectUnsupported(storage {st} on {name})")
+        # one name, a function and an object or constant before it (6.7p3)
+        if name in self._file:
+            self._reject(coord, f"RejectUnsupported({name} declared as an object)")
+        if name in self._enum_consts:
+            self._reject(
+                coord, f"RejectUnsupported({name} declared as an enumeration constant)"
+            )
         func_decl = node.type
         ret_decl = func_decl.type
         ret = (
