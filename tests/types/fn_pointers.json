@@ -1,0 +1,856 @@
+{
+  "file": "fn_pointers.c",
+  "functions": [
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 38,
+            "line": 5
+          },
+          "value": {
+            "kind": "binop",
+            "l": {
+              "kind": "var",
+              "name": "p"
+            },
+            "op": "==",
+            "r": {
+              "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
+              "value": 0
+            }
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 5
+      },
+      "name": "f_fp_param",
+      "params": [
+        {
+          "name": "p",
+          "type": {
+            "ptr": {
+              "fn": "int",
+              "params": [
+                "int",
+                "int"
+              ]
+            }
+          }
+        }
+      ],
+      "ret": "int"
+    },
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 44,
+            "line": 6
+          },
+          "value": {
+            "kind": "binop",
+            "l": {
+              "kind": "var",
+              "name": "p"
+            },
+            "op": "!=",
+            "r": {
+              "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
+              "value": 0
+            }
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 6
+      },
+      "name": "f_constfp_param",
+      "params": [
+        {
+          "name": "p",
+          "type": {
+            "const": true,
+            "ptr": {
+              "fn": "int",
+              "params": [
+                "int"
+              ]
+            }
+          }
+        }
+      ],
+      "ret": "int"
+    },
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 42,
+            "line": 7
+          },
+          "value": {
+            "kind": "binop",
+            "l": {
+              "e": {
+                "kind": "var",
+                "name": "pp"
+              },
+              "kind": "deref"
+            },
+            "op": "==",
+            "r": {
+              "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
+              "value": 0
+            }
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 7
+      },
+      "name": "f_fppp_param",
+      "params": [
+        {
+          "name": "pp",
+          "type": {
+            "ptr": {
+              "ptr": {
+                "fn": "int",
+                "params": [
+                  "int",
+                  "int"
+                ]
+              }
+            }
+          }
+        }
+      ],
+      "ret": "int"
+    },
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 49,
+            "line": 9
+          },
+          "value": {
+            "kind": "var",
+            "name": "p"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 7,
+        "line": 9
+      },
+      "name": "f_fp_ret",
+      "params": [
+        {
+          "name": "p",
+          "type": {
+            "ptr": {
+              "fn": "int",
+              "params": [
+                "int",
+                "int"
+              ]
+            }
+          }
+        }
+      ],
+      "ret": {
+        "ptr": {
+          "fn": "int",
+          "params": [
+            "int",
+            "int"
+          ]
+        }
+      }
+    },
+    {
+      "body": [
+        {
+          "init": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 0
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 10,
+            "line": 12
+          },
+          "name": "p",
+          "type": {
+            "ptr": {
+              "fn": "int",
+              "params": [
+                "int",
+                "int"
+              ]
+            }
+          }
+        },
+        {
+          "init": {
+            "kind": "var",
+            "name": "p"
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 13,
+            "line": 13
+          },
+          "name": "t",
+          "type": {
+            "ptr": {
+              "fn": "int",
+              "params": [
+                "int",
+                "int"
+              ]
+            },
+            "typedef": "binop_t"
+          }
+        },
+        {
+          "init": {
+            "kind": "var",
+            "name": "p"
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 10,
+            "line": 14
+          },
+          "name": "c",
+          "type": {
+            "const": true,
+            "ptr": {
+              "fn": "int",
+              "params": [
+                "int",
+                "int"
+              ]
+            }
+          }
+        },
+        {
+          "init": {
+            "items": [
+              {
+                "init": {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 0
+                }
+              },
+              {
+                "init": {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 0
+                }
+              },
+              {
+                "init": {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 0
+                }
+              }
+            ],
+            "kind": "initlist"
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 11,
+            "line": 15
+          },
+          "name": "tab",
+          "type": {
+            "array": {
+              "ptr": {
+                "fn": "int",
+                "params": [
+                  "int",
+                  "int"
+                ]
+              }
+            },
+            "len": {
+              "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
+              "value": 3
+            }
+          }
+        },
+        {
+          "kind": "return",
+          "loc": {
+            "col": 5,
+            "line": 16
+          },
+          "value": {
+            "kind": "binop",
+            "l": {
+              "kind": "binop",
+              "l": {
+                "kind": "binop",
+                "l": {
+                  "kind": "binop",
+                  "l": {
+                    "kind": "binop",
+                    "l": {
+                      "kind": "var",
+                      "name": "p"
+                    },
+                    "op": "==",
+                    "r": {
+                      "kind": "intlit",
+                      "radix": 10,
+                      "suffix": "",
+                      "value": 0
+                    }
+                  },
+                  "op": "+",
+                  "r": {
+                    "kind": "binop",
+                    "l": {
+                      "kind": "var",
+                      "name": "t"
+                    },
+                    "op": "==",
+                    "r": {
+                      "kind": "var",
+                      "name": "p"
+                    }
+                  }
+                },
+                "op": "+",
+                "r": {
+                  "kind": "binop",
+                  "l": {
+                    "kind": "var",
+                    "name": "c"
+                  },
+                  "op": "==",
+                  "r": {
+                    "kind": "var",
+                    "name": "t"
+                  }
+                }
+              },
+              "op": "+",
+              "r": {
+                "kind": "binop",
+                "l": {
+                  "base": {
+                    "kind": "var",
+                    "name": "tab"
+                  },
+                  "idx": {
+                    "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
+                    "value": 0
+                  },
+                  "kind": "index"
+                },
+                "op": "==",
+                "r": {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 0
+                }
+              }
+            },
+            "op": "+",
+            "r": {
+              "kind": "binop",
+              "l": {
+                "base": {
+                  "kind": "var",
+                  "name": "tab"
+                },
+                "idx": {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 2
+                },
+                "kind": "index"
+              },
+              "op": "==",
+              "r": {
+                "base": {
+                  "kind": "var",
+                  "name": "tab"
+                },
+                "idx": {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 1
+                },
+                "kind": "index"
+              }
+            }
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 11
+      },
+      "name": "f_fp_local",
+      "params": [],
+      "ret": "int"
+    },
+    {
+      "body": [
+        {
+          "init": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 0
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 10,
+            "line": 20
+          },
+          "name": "p",
+          "type": {
+            "ptr": {
+              "fn": "int",
+              "params": [
+                "int",
+                "int"
+              ]
+            }
+          }
+        },
+        {
+          "init": {
+            "e": {
+              "kind": "var",
+              "name": "p"
+            },
+            "kind": "cast",
+            "type": {
+              "ptr": {
+                "fn": "int",
+                "params": [
+                  {
+                    "const": true,
+                    "type": "int"
+                  },
+                  "int"
+                ]
+              }
+            }
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 10,
+            "line": 21
+          },
+          "name": "q",
+          "type": {
+            "ptr": {
+              "fn": "int",
+              "params": [
+                {
+                  "const": true,
+                  "type": "int"
+                },
+                "int"
+              ]
+            }
+          }
+        },
+        {
+          "init": {
+            "e": {
+              "kind": "var",
+              "name": "q"
+            },
+            "kind": "cast",
+            "type": {
+              "ptr": {
+                "fn": "int",
+                "params": [
+                  "int",
+                  "int"
+                ]
+              }
+            }
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 10,
+            "line": 22
+          },
+          "name": "r",
+          "type": {
+            "ptr": {
+              "fn": "int",
+              "params": [
+                "int",
+                "int"
+              ]
+            }
+          }
+        },
+        {
+          "kind": "return",
+          "loc": {
+            "col": 5,
+            "line": 23
+          },
+          "value": {
+            "kind": "binop",
+            "l": {
+              "kind": "binop",
+              "l": {
+                "kind": "var",
+                "name": "q"
+              },
+              "op": "==",
+              "r": {
+                "kind": "intlit",
+                "radix": 10,
+                "suffix": "",
+                "value": 0
+              }
+            },
+            "op": "+",
+            "r": {
+              "kind": "binop",
+              "l": {
+                "kind": "var",
+                "name": "r"
+              },
+              "op": "==",
+              "r": {
+                "kind": "var",
+                "name": "p"
+              }
+            }
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 19
+      },
+      "name": "f_fp_cast",
+      "params": [],
+      "ret": "int"
+    },
+    {
+      "body": [
+        {
+          "kind": "decl",
+          "loc": {
+            "col": 16,
+            "line": 27
+          },
+          "name": "o",
+          "type": {
+            "struct": "ops"
+          }
+        },
+        {
+          "kind": "assign",
+          "lhs": {
+            "e": {
+              "kind": "var",
+              "name": "o"
+            },
+            "field": "unary",
+            "kind": "member"
+          },
+          "loc": {
+            "col": 5,
+            "line": 28
+          },
+          "op": "=",
+          "rhs": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 0
+          }
+        },
+        {
+          "kind": "assign",
+          "lhs": {
+            "e": {
+              "kind": "var",
+              "name": "o"
+            },
+            "field": "binary",
+            "kind": "member"
+          },
+          "loc": {
+            "col": 5,
+            "line": 29
+          },
+          "op": "=",
+          "rhs": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 0
+          }
+        },
+        {
+          "kind": "return",
+          "loc": {
+            "col": 5,
+            "line": 30
+          },
+          "value": {
+            "kind": "binop",
+            "l": {
+              "kind": "binop",
+              "l": {
+                "e": {
+                  "kind": "var",
+                  "name": "o"
+                },
+                "field": "unary",
+                "kind": "member"
+              },
+              "op": "==",
+              "r": {
+                "kind": "intlit",
+                "radix": 10,
+                "suffix": "",
+                "value": 0
+              }
+            },
+            "op": "+",
+            "r": {
+              "kind": "binop",
+              "l": {
+                "e": {
+                  "kind": "var",
+                  "name": "o"
+                },
+                "field": "binary",
+                "kind": "member"
+              },
+              "op": "==",
+              "r": {
+                "kind": "intlit",
+                "radix": 10,
+                "suffix": "",
+                "value": 0
+              }
+            }
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 26
+      },
+      "name": "f_fp_member",
+      "params": [],
+      "ret": "int"
+    },
+    {
+      "body": [
+        {
+          "init": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 0
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 10,
+            "line": 34
+          },
+          "name": "p",
+          "type": {
+            "ptr": {
+              "fn": "int",
+              "params": [
+                "int",
+                "int"
+              ]
+            }
+          }
+        },
+        {
+          "init": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 0
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 35
+          },
+          "name": "n",
+          "type": "int"
+        },
+        {
+          "cond": {
+            "kind": "var",
+            "name": "p"
+          },
+          "kind": "if",
+          "loc": {
+            "col": 5,
+            "line": 36
+          },
+          "then": [
+            {
+              "kind": "assign",
+              "lhs": {
+                "kind": "var",
+                "name": "n"
+              },
+              "loc": {
+                "col": 14,
+                "line": 36
+              },
+              "op": "=",
+              "rhs": {
+                "kind": "intlit",
+                "radix": 10,
+                "suffix": "",
+                "value": 1
+              }
+            }
+          ]
+        },
+        {
+          "kind": "return",
+          "loc": {
+            "col": 5,
+            "line": 37
+          },
+          "value": {
+            "kind": "binop",
+            "l": {
+              "kind": "binop",
+              "l": {
+                "e": {
+                  "kind": "var",
+                  "name": "p"
+                },
+                "kind": "unop",
+                "op": "!"
+              },
+              "op": "+",
+              "r": {
+                "kind": "var",
+                "name": "n"
+              }
+            },
+            "op": "+",
+            "r": {
+              "cond": {
+                "kind": "var",
+                "name": "p"
+              },
+              "f": {
+                "kind": "intlit",
+                "radix": 10,
+                "suffix": "",
+                "value": 0
+              },
+              "kind": "ternary",
+              "t": {
+                "kind": "intlit",
+                "radix": 10,
+                "suffix": "",
+                "value": 1
+              }
+            }
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 33
+      },
+      "name": "f_fp_truthy",
+      "params": [],
+      "ret": "int"
+    }
+  ],
+  "schema_version": 16,
+  "structs": [
+    {
+      "fields": [
+        {
+          "name": "unary",
+          "type": {
+            "ptr": {
+              "fn": "int",
+              "params": [
+                "int"
+              ]
+            }
+          }
+        },
+        {
+          "name": "binary",
+          "type": {
+            "ptr": {
+              "fn": "int",
+              "params": [
+                "int",
+                "int"
+              ]
+            },
+            "typedef": "binop_t"
+          }
+        }
+      ],
+      "name": "ops"
+    }
+  ]
+}

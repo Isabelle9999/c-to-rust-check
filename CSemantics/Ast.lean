@@ -37,6 +37,10 @@ inductive CType where
   -- C11 6.2.5p19: no values; a function's result, a pointer's pointee or a
   -- cast's type, never an object's
   | void   (isConst : Bool)
+  -- C11 6.2.5p20: a function type names its result and its parameters'
+  -- types; it carries no qualifier (6.7.3p9) and is never an object's type.
+  -- no variadic case: the front end rejects an ellipsis parameter
+  | fn     (ret : CType) (params : List CType)
   deriving Repr, BEq
 
 -- struct or union definition: tag, kind, members in declaration order
@@ -63,6 +67,8 @@ inductive CExpr where
   | comma   (first second : CExpr)
   | index   (base idx : CExpr)
   | call    (name : String) (args : List CExpr)
+  -- a call through a pointer to a function (C11 6.5.2.2p1)
+  | callPtr (fn : CExpr) (args : List CExpr)
   -- surface: assign in expression position; elaborator lifts to CStmt.assign
   | assign  (op : String) (lhs : CExpr) (rhs : CExpr)
   -- explicit type conversion; evaluates operand then applies convert to target type
@@ -202,6 +208,7 @@ partial def mapE {m : Type → Type} [Monad m] (f : CExpr → m CExpr) (e : CExp
     | .comma a b       => do pure (CExpr.comma (← g a) (← g b))
     | .index b i       => do pure (CExpr.index (← g b) (← g i))
     | .call n as       => do pure (CExpr.call n (← as.mapM g))
+    | .callPtr x as    => do pure (CExpr.callPtr (← g x) (← as.mapM g))
     | .assign o l r    => do pure (CExpr.assign o (← g l) (← g r))
     | .cast t x        => do pure (CExpr.cast t (← g x))
     | .addrOf x        => do pure (CExpr.addrOf (← g x))

@@ -307,11 +307,14 @@ class Exporter:
         self._uses: set[str] = set()  # file-scope objects evaluated
         self._seen: set[str] = set()  # file-scope objects mentioned
         self._sizeof = 0  # depth of sizeof operands, not evaluated
+        self._plist = 0  # depth of parameter lists being read
+        self._tags: set[str] = set()  # struct tags declared at file scope
         self._func_name = ""  # the function being read
         self._register: set[str] = set()  # register objects, this function
         self._lines: list[str] = []  # the source, for designators
         self._libs: list[str] = []  # library functions declared, in order
         self._unseen: set[str] = set()  # library functions called undeclared
+        self._fnames: set[str] = set()  # functions defined, and library ones
 
     def _loc_dict(self, coord: object) -> dict:  # type: ignore[type-arg]
         """Return a loc dict from a pycparser Coord, or empty dict if absent."""
@@ -336,15 +339,20 @@ class Exporter:
         loc = _loc_str(self._path, coord)
         raise Reject(f"{loc}: {msg}" if loc else msg)
 
-    def _declare(self, name: str) -> str:
+    def _declare(self, name: str, param: bool = False) -> str:
         """Bind name in the innermost scope; a name another scope of this
         function already declared gets a fresh one (C11 6.2.1p4), so names
-        stay unique per function."""
+        stay unique per function; so does a local named like a function,
+        which it hides only to its block's end."""
         scope = self._scopes[-1]
         if name in scope:
             return scope[name]  # same scope twice: validation rejects it
         new, k = name, 0
-        while new in self._used or (k > 0 and new in self._taken):
+        while (
+            new in self._used
+            or (new in self._fnames and not (param and k == 0))
+            or (k > 0 and new in self._taken)
+        ):
             k += 1
             new = f"{name}_{k}"
         self._used.add(new)
@@ -373,8 +381,10 @@ class Exporter:
             return tag
         members: list = []
         for e in node.values.enumerators if node.values else []:
-            if e.name in self._libs:
-                # 6.7p3, or hiding the declared function (6.2.1p4)
+            if e.name in self._libs or (
+                e.name in self._fnames and e.name not in _HEAP_PROTOS
+            ):
+                # 6.7p3, or hiding a function (6.2.1p4)
                 self._reject(
                     getattr(e, "coord", coord),
                     f"RejectUnsupported({e.name} declared as an enumeration constant)",
@@ -397,6 +407,15 @@ class Exporter:
         tag = node.name or self._anon_tags.setdefault(
             id(node), f"__anon_s{len(self._anon_tags)}"
         )
+        # 6.2.1p4: a tag first declared in a parameter list has prototype or
+        # block scope, its type no other type is compatible with
+        if self._plist and tag not in self._tags:
+            self._reject(
+                node.coord or coord,
+                f"RejectUnsupported(struct or union {tag} first declared in a parameter list)",
+            )
+        if not self._plist and not self._scopes:
+            self._tags.add(tag)
         if node.decls is None:
             return tag
         for d in node.decls:
@@ -562,6 +581,7 @@ class Exporter:
         self._enums = {}
         self._enum_consts = set()
         self._structs = {}
+        self._tags = set()
         self._anon_tags: dict[int, str] = {}
         self._asserts = []
         try:
@@ -591,6 +611,9 @@ class Exporter:
         self._statics, self._file, self._hoist, self._externs = [], {}, {}, []
         self._gname, self._early, self._xbind = {}, set(), set()
         self._uses, self._seen = set(), set()
+        self._fnames = {
+            n.decl.name for n in tree.ext if isinstance(n, c_ast.FuncDef)
+        } | set(_HEAP_PROTOS)
         # one name means one static object in every function: a file-scope
         # object named like a declaration inside a function, and every
         # block-scope static, get a name nothing else in the file has
@@ -705,7 +728,7 @@ class Exporter:
         result: dict = {
             "file": os.path.basename(path),
             "functions": funcs,
-            "schema_version": 14,
+            "schema_version": 16,
         }
         # one called before its declaration is left out, so validate rejects
         # the call as undeclared (UnknownFunction)
@@ -851,12 +874,44 @@ class Exporter:
         ty_json = self._ident_type_json(node.type, coord, typedef_name=None)
         return self._type_with_const(ty_json, is_const)
 
+    def _fn_type(self, node: c_ast.FuncDecl, coord: object) -> dict[str, object]:
+        """Return {"fn": result, "params": [type, ...]} for a FuncDecl.
+
+        A function type names its result and its parameters' types (C11
+        6.2.5p20) and takes no qualifier (6.7.3p9); a prototype need name no
+        parameter (6.7.6.3p1), and (void) and () are no parameters.
+        """
+        if self._quals_extract(getattr(node, "quals", None), coord):
+            self._reject(coord, "RejectUnsupported(qualified function type)")
+        ret_decl = node.type
+        # 6.7.6.3p1
+        if isinstance(ret_decl, (c_ast.FuncDecl, c_ast.ArrayDecl)):
+            self._reject(
+                coord, "RejectUnsupported(function returning a function or an array)"
+            )
+            raise Reject("unreachable")
+        ret = (
+            self._ptr_type(ret_decl)
+            if isinstance(ret_decl, c_ast.PtrDecl)
+            else self._scalar_type(ret_decl)
+        )
+        given = node.args.params if node.args else []
+        params: list[object] = []
+        self._plist += 1
+        for p in [] if self._void_params(given) else given:
+            if isinstance(p, c_ast.EllipsisParam):
+                self._reject(coord, "RejectUnsupported(variadic function type)")
+                raise Reject("unreachable")
+            params.append(self._param_type(p.type))
+        self._plist -= 1
+        return {"fn": ret, "params": params}
+
     def _ptr_type(self, node: c_ast.PtrDecl) -> object:
         """Return {"ptr": pointee, "const": true?} for a PtrDecl.
 
         The pointee is an integer type, an enum, a typedef'd integer type,
-        another pointer (recurses), or an array; a pointer to a function
-        (FuncDecl under this PtrDecl) still gives RejectPointer.
+        another pointer (recurses), an array, or a function (FuncDecl under
+        this PtrDecl, C11 6.7.6.1).
         """
         coord = getattr(node, "coord", None)
         is_const = self._quals_extract(node.quals, coord)
@@ -870,6 +925,8 @@ class Exporter:
             pointee = self._type_with_const(ty_json, inner_const)
         elif isinstance(inner, c_ast.ArrayDecl):
             pointee = self._local_type(inner)
+        elif isinstance(inner, c_ast.FuncDecl):
+            pointee = self._fn_type(inner, coord)
         else:
             self._reject(coord, "RejectPointer")
             raise Reject("unreachable")
@@ -940,24 +997,29 @@ class Exporter:
 
     # ── params ────────────────────────────────────────────────────────────────
 
+    def _void_params(self, params: list[Any]) -> bool:
+        """C11 6.7.6.3p10: (void) means no parameters."""
+        if len(params) != 1:
+            return False
+        p = params[0]
+        return (
+            not isinstance(p, c_ast.EllipsisParam)
+            and p.name is None
+            and isinstance(p.type, c_ast.TypeDecl)
+            and isinstance(p.type.type, c_ast.IdentifierType)
+            and p.type.type.names == ["void"]
+        )
+
     def _params(self, param_list: Any) -> list:  # type: ignore[type-arg]
         # () is unspecified in standard C; in a single-translation-unit setting
         # there are no external callers to satisfy, so treat it as no parameters.
         if param_list is None:
             return []
         params = param_list.params
-        # C11 6.7.6.3p10: (void) means no parameters.
-        if len(params) == 1:
-            p = params[0]
-            if (
-                not isinstance(p, c_ast.EllipsisParam)
-                and p.name is None
-                and isinstance(p.type, c_ast.TypeDecl)
-                and isinstance(p.type.type, c_ast.IdentifierType)
-                and p.type.type.names == ["void"]
-            ):
-                return []
+        if self._void_params(params):
+            return []
         result = []
+        self._plist += 1
         for p in params:
             if isinstance(p, c_ast.EllipsisParam):
                 raise Reject("RejectUnsupported(EllipsisParam)")
@@ -974,7 +1036,7 @@ class Exporter:
                     f"RejectUnsupported({p.name} hides the library function)",
                 )
             ty = self._param_type(p.type)
-            name = self._declare(p.name)
+            name = self._declare(p.name, param=True)
             # 6.7.6.3p2: register is a parameter's only storage class
             st = self._storage(p) if isinstance(p, c_ast.Decl) else ""
             if st not in ("", "register"):
@@ -984,6 +1046,7 @@ class Exporter:
             if st == "register" and name is not None:
                 self._register.add(name)
             result.append({"name": name, "type": ty})
+        self._plist -= 1
         return result
 
     # ── function ──────────────────────────────────────────────────────────────
@@ -1017,6 +1080,7 @@ class Exporter:
         )
         # a prototype need name no parameter (6.7.6.3p1)
         params: list[object] = []
+        self._plist += 1
         for p in func_decl.args.params if func_decl.args else []:
             if isinstance(p, c_ast.EllipsisParam):
                 self._reject(
@@ -1028,6 +1092,7 @@ class Exporter:
             if isinstance(ty, dict) and ty.pop("const", False) and set(ty) == {"type"}:
                 ty = ty["type"]
             params.append(ty)
+        self._plist -= 1
         if (_no_typedef(ret), params) != proto:
             self._reject(coord, f"RejectUnsupported({name} not its 7.22.3 prototype)")
         if name not in self._libs:
@@ -1412,11 +1477,16 @@ class Exporter:
             return self._member(node)
 
         if isinstance(node, c_ast.FuncCall):
-            if not isinstance(node.name, c_ast.ID):
-                raise Reject(
-                    f"RejectUnsupported(FuncCall.name={type(node.name).__name__})"
-                )
+            # a name no object has is a function's, called by name; any
+            # other callee is a pointer to a function (6.5.2.2p1)
+            direct = (
+                isinstance(node.name, c_ast.ID)
+                and self._lookup(node.name.name)[0] is None
+            )
+            fn = None if direct else self._expr(node.name)
             args = [self._expr(a) for a in (node.args.exprs if node.args else [])]
+            if fn is not None:
+                return {"args": args, "fn": fn, "kind": "callptr"}
             # called before its declaration: undeclared (6.5.1p2)
             if node.name.name in _HEAP_PROTOS and node.name.name not in self._libs:
                 self._unseen.add(node.name.name)

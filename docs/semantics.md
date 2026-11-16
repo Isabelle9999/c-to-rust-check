@@ -264,6 +264,13 @@ A call pushes a frame recording the caller's continuation and local state
 onto the call stack; return pops it, propagates results, and resumes the
 caller.
 
+A call through a pointer to a function (6.5.2.2p1) takes one step more
+before that: a resolve step evaluates the callee, finds the function its
+pointer points to (`fnOf`), or traps, and leaves the same statement as a
+call by that name, which the rules above then enter.  Its frame's
+`callee` is the resolved name, so nothing after the resolve step tells
+the two calls apart (§5.16).
+
 ---
 
 ## 4. Runner outcomes
@@ -445,6 +452,11 @@ this semantics does.
 | Access to an object through an lvalue type 6.5p7 does not allow for its effective type (6.5p6) | Undefined behavior | Kept: the load or store reads or writes the bytes, as gcc and clang do at `-O0`. In detection mode (§5.4), `.trapped .aliasViolation` at the access (§5.14) |
 | `free` or `realloc` of a pointer that is not the base of a live block an allocation returned: a declared object's address, a string literal, an interior pointer, one with no provenance | Undefined behavior | `.trapped .invalidFree`, in both modes (§5.15) |
 | `free` or `realloc` of a block already freed | Undefined behavior | `.trapped .doubleFree`, in both modes (§5.15) |
+| Call through a pointer to a function type not compatible with the function's (6.3.2.3p8) | Undefined behavior | `.trapped .badFnCall`, in both modes (§5.16) |
+| Call through a pointer whose function type differs from the function's only in which enum (of one integer type) stands where (6.5.2.2p9) | Undefined behavior | Not trapped: enums are resolved to their integer types before the run, so the call runs (§5.16) |
+| Call through a pointer that is not a function's address: no provenance, an object's block, past a function's own | Undefined behavior, with no J.2 entry of its own | `.trapped .badFnCall`, J.2 26 as for the incompatible type, in both modes (§5.16) |
+| Call through a null function pointer (6.5.3.2p4) | Undefined behavior | `.trapped .nullDeref`, J.2 43, in both modes (§5.16) |
+| Store through an object pointer at a function's address (one a union or a byte copy rebuilt from a function pointer) | Undefined behavior, with no J.2 entry of its own | `.trapped .constWrite`, J.2 64 as for a `const` object, in both modes, where gcc and clang fault: a function's block is read-only (§5.16) |
 | A value copied into allocated storage as an array of character type | The destination takes the source's effective type (6.5p6) | Each character store leaves the byte it writes with none, the type it had removed, so a later access to those bytes at any type is allowed until a non-character store types them again: a gap in detection mode, which reports no 6.5p7 violation there (§5.15) |
 | A member access on allocated storage through a struct type the bytes were not stored as (`((struct B *)p)->y` over bytes stored as a `struct A`) | Undefined behavior when the struct's type is not one 6.5p7 allows for the object (6.5.2.3p3, 6.5p7) | Only the member's own scalar is checked against the bytes' records; the struct the access goes through is not, since allocated storage has no declared aggregate to check it against: a gap in detection mode (§5.15) |
 | A read of allocated storage through a union member (`((union u *)p)->s` over bytes stored as a `struct pt`) | Undefined behavior when the union's type is not one 6.5p7 allows for the object | Not checked in either mode, as every read through a union member of allocated storage is not (6.5.2.3p3 makes one a reinterpretation of the bytes): a gap in detection mode (§5.15) |
@@ -545,7 +557,9 @@ pointers.  A pointer as a condition (`if`,
 either or both arms of `?:` itself.  Casts from one object pointer type to
 another (6.3.2.3p7), that turn a null pointer constant into a pointer,
 that turn a pointer into `_Bool`, or that go either way between a pointer
-and any integer type (6.3.2.3p5, p6, §5.13).
+and any integer type (6.3.2.3p5, p6, §5.13).  A pointer to a function is
+no object pointer: what this section says of object pointers does not
+apply to it, and §5.16 gives its rules.
 
 **Static rules** (`CSemantics/Types.lean`'s `typeOf`):
 
@@ -796,7 +810,10 @@ A run is in one of two modes (ADR 0017), chosen when it starts
   the same in both modes, and on an input with none of these the two
   modes give the same result. The two free traps are among those: a free
   of a pointer no allocation returned is `.invalidFree` and a second free
-  of a block is `.doubleFree` in either mode (§5.15). What detection mode
+  of a block is `.doubleFree` in either mode (§5.15). So are the two call
+traps: a call through a pointer to no function, or to one of a type not
+compatible with the function's, is `.badFnCall`, and through a null one
+`.nullDeref`, in either mode (§5.16). What detection mode
   adds beyond traps is one report per block a run leaves allocated, with
   the location of the call that made it; a leak is not undefined behavior,
   so that is a note and not a trap, and it changes neither the outcome nor
@@ -820,11 +837,11 @@ entry. The test column is the input of `f` in
 `runUbTable` checks this table against `Trap.j2` and `j2Clause`. The four
 traps of allocated storage name a suite instead: that file cannot declare
 the allocation functions without moving the lines `tests/crun_test.sh`
-pins, so `runHeapOps` is what reaches them (§5.15). `indetUse`,
-`mallocIndet` and `reallocIndet` are one use of an indeterminate value,
-named by the storage its never-written bytes were read from: a declared
-object's (entry 11), a block `malloc` gave (180), or the bytes `realloc`
-added past the old block (181) (§5.15).
+pins, so `runHeapOps` is what reaches them (§5.15); `badFnCall` is reached
+by `runFnPtrs` (§5.16). `indetUse`, `mallocIndet` and `reallocIndet` are
+one use of an indeterminate value, named by the storage its never-written
+bytes were read from: a declared object's (entry 11), a block `malloc` gave
+(180), or the bytes `realloc` added past the old block (181) (§5.15).
 
 | Trap | J.2 | Clauses | Policy | Test |
 |---|---|---|---|---|
@@ -855,6 +872,7 @@ added past the old block (181) (§5.15).
 | `invalidFree` | 179 | 7.22.3.3, 7.22.3.5 | trap | `runHeapOps` |
 | `mallocIndet` | 180 | 7.22.3.4 | trap | `runHeapOps` |
 | `reallocIndet` | 181 | 7.22.3.5 | trap | `runHeapOps` |
+| `badFnCall` | 26 | 6.3.2.3 | trap (§5.16) | `runFnPtrs` |
 
 The other `Trap` constructors (`unboundVar`, `unknownFunction`, `notCore`,
 `unrepresentableLiteral`) are constraint violations or surface forms, not
@@ -954,7 +972,11 @@ reports those, and still gives its result (ADR 0021):
   pairs with any memory object, and with any other call. `evalExpr`
   skips call entries, so the semantics is unchanged. A call that is a
   whole assignment's right operand is checked against the target's own
-  accesses (`a[i] = f(&i)`).
+  accesses (`a[i] = f(&i)`).  A call through a pointer is listed the same
+  way, but its function is known only at run time, when the resolve step
+  (§3) finds it, so its entry names the callee's own spelling when the
+  callee is a variable (`fp`) and `(*)` otherwise (`tab[i](x)`),
+  `calleeName` (§5.16).
 - **Footprints.** `runObs` runs `step?` with an observer: for each active
   call, the bytes its statements read and write, its own calls'
   included, recorded under the result variable when it returns; a step's
@@ -1665,13 +1687,14 @@ kind of object §5.2's rules reach through a pointer only.
   without linkage is rejected where one of the four is declared before it,
   as hiding the function, since a call in its scope would name the object
   (6.2.1p4).  Before any declaration such a name is not reserved and hides
-  nothing, so it is accepted, and a call in its scope is to an undeclared
-  function (`UnknownFunction`).  An enumeration constant named after one is
-  rejected wherever the function is also declared, in either order: at
-  file scope it is one name for a constant and a function (6.7p3); one in
-  a block is rejected the same way, since the front end keeps enumeration
-  constants file-wide (after the declaration it would hide the function,
-  6.2.1p4).  With no declaration it is accepted.
+  nothing, so it is accepted, and a call in its scope calls the object,
+  which is no pointer to a function (`NotPointer`, 6.5.2.2p1; §5.16).  An
+  enumeration constant named after one is rejected wherever the function is
+  also declared, in either order: at file scope it is one name for a
+  constant and a function (6.7p3); one in a block is rejected the same way,
+  since the front end keeps enumeration constants file-wide (after the
+  declaration it would hide the function, 6.2.1p4).  With no declaration it
+  is accepted.
 - **Typing a call.**  `calleeSig` (`CSemantics/Types.lean`) gives a callee's
   result type and parameters: a function the program defines, else one of
   the four when `TyCtx.libs` holds its name, from `heapSig`.  `typeOf`,
@@ -1889,6 +1912,285 @@ undefined behavior); `heap_faults`, one path per fault, whose flagged inputs
 
 ---
 
+## 5.16 Function pointers
+
+A function type names its result and its parameters' types (C11 6.2.5p20).
+No object has one, so it stands only as a pointer's pointee and as a
+function designator's type; what a program names is the pointer.  C allows
+no array of functions (6.7.6.2p1), no member of function type (6.7.2.1p3)
+and no cast to one (6.5.4p2), and a typedef naming one, which C allows, is
+not supported here; each is rejected (below).
+
+- **The type.**  `CType.fn ret params`, beside `void`
+  (`CSemantics/Ast.lean`).  It carries no qualifier (6.7.3p9), so
+  `topConst` gives it `false` and `addConst` leaves it alone, and
+  `resolveIntType` gives it `NotScalar`.  Two function types are
+  compatible when their results are and their parameter lists are of one
+  length and pairwise compatible (6.7.6.3p15, `compatible` with
+  `compatibleAll`); a parameter is read at the unqualified version of its
+  type and an array parameter as the pointer it is adjusted to
+  (6.7.6.3p7, p15, `parseParamType?`), so `int (*)(const int)` and
+  `int (*)(int)` are one `CType`.  `chunkOfType` gives a function type one
+  character byte, as `void` has; it is never loaded or stored.
+- **Decay.**  6.3.2.1p4: a function designator is a pointer to the
+  function, so `decay` takes `.fn r ps` to `.ptr (.fn r ps) false` at
+  every site that already decays an array, which is what will make `f`,
+  `&f`, `*f` and `**f` one pointer.
+- **The conversions C gives.**  A null pointer constant assigns to a
+  function pointer (6.3.2.3p3).  Two function pointers assign, compare
+  with `==` and `!=`, and stand as a `?:`'s arms when their pointees are
+  compatible (6.5.16.1p1, 6.5.9p2, 6.5.15p6).  A cast converts a pointer
+  to a function to a pointer to any function type (6.3.2.3p8), compatible
+  or not; gcc and clang refuse an incompatible one under
+  `-Wcast-function-type`, so that cast is no oracle case.
+- **The conversions it does not.**  6.3.2.3p1 is about object pointers, so
+  a `void *` neither assigns to nor from a function pointer, and neither
+  compares with one nor shares a `?:` with one; `voidMix`
+  (`CSemantics/Types.lean`) is where the three sites agree on that.  The
+  null pointer constant `(void *)0` is the exception at all three
+  (6.3.2.3p3): it assigns to, compares with and shares a `?:` with any
+  function pointer, on either side of `==` and `!=`.  A
+  cast between a function pointer and an object pointer is `BadCast`.  So
+  is one between a function pointer and an integer, which 6.3.2.3p5 and p6
+  leave to the implementation and gcc and clang accept: it is not
+  supported here, and so is no oracle case either.  `_Bool` is the
+  exception: a function pointer converts to it as an object pointer does,
+  compared with null (6.3.1.2, 6.5.16.1p1), by a cast, an initializer or
+  an assignment, exposing nothing.
+- **What needs an object.**  `p + n`, `p - n`, `p - q`, `p[i]`, `p++`,
+  `p--`, `p += n`, `p -= n`, `<`, `<=`, `>`, `>=` and `sizeof *p` need a
+  complete object pointee, which a function type is not (6.5.6p2, p3,
+  6.5.8p2, 6.5.2.1p1, 6.5.2.4p2, 6.5.3.4p1): `noObject` beside `isVoid`
+  marks void and a function type alike, and each is `IncompleteType`.
+  `*p` is the function type itself, so `**p` and `(*p)` decay to the same
+  pointer.
+- **The front end.**  `_fn_type` reads a `FuncDecl` to `{"fn": <result>,
+  "params": [<type>, ...]}`, the result as a function definition's is and
+  each parameter by `_param_type`, naming none (a prototype need name no
+  parameter, 6.7.6.3p1), with `(void)` and `()` both no parameters
+  (6.7.6.3p10).  A pointer's pointee reaches it (`_ptr_type`), which gives
+  declarations, parameters, members, array elements, casts and typedefs at
+  once.  An ellipsis parameter and a qualifier on the function type are
+  rejected there; a typedef of a bare function type, an object declared
+  with function type and a cast whose destination is one are rejected
+  where they are read.  The importer rejects a `"const"` beside `"fn"`
+  (6.7.3p9), and a member, an array element or a declared object of
+  function type (`complete`); `checkCType` walks a function type's result
+  and parameters.
+- **Rendered C.**  `renderDecl` puts a function type's parameters after
+  the declarator and parenthesizes a pointer to one as it does a pointer
+  to an array, so `int (*fp)(int, int)`, `int (*const tab[4])(int)`, the
+  cast `(int (*)(int))` and a function returning a function pointer,
+  `int (*g(int))(int)`, all print as C reads them.  An empty parameter
+  list prints as `(void)`, a prototype (6.7.6.3p10), since the front end
+  reads `()` and `(void)` alike.
+
+A function designator's value is a pointer to the function (6.3.2.1p4):
+
+- **The function's object.**  A function whose address the program takes
+  has a block of its own, named `fnObj f`, `__fn_f`, as a string literal's
+  object is named `__litK`, at its type `fnType f` (its result and its
+  parameters' unqualified types, as the front end reads a pointer's
+  function type).  `initStatics` allocates the blocks after the statics',
+  so no static's address moves, and puts them in the one map
+  `Config.statics` holds, which seeds every callee's `Env.objs`, before
+  any static's initializer runs, so one may take a function's address.  A
+  block is one byte at its type's alignment: nothing C defines reads a
+  function's bytes, and a size keeps every two functions' addresses
+  apart.  It is read-only, so a store into it traps `constWrite` where a
+  native run faults on writing code.  A function no expression names gets
+  none, so a program without a designator starts in the memory it started
+  in before.
+- **Typing.**  `typeOf` types a name no variable has as the function's
+  `fnType` when a function has it, so a local or a parameter of the same
+  name still hides the function; `decay` makes it the pointer.  A local
+  hides it only to its block's end (6.2.1p4), so the front end's
+  `_declare` gives a local named like a function, a defined one or one of
+  7.22.3's, a fresh name (`g` becomes `g_1`), as it does a local hiding
+  another local; a parameter, in scope for the whole body, keeps its
+  name.  `validate`
+  takes every function's name, and its object's, as in scope in every
+  function, and a declaration named like a function's object
+  (`__fn_g` beside `g`) is `Redeclaration`.  Assigning to a designator,
+  `sizeof g`, `g + 1` and `&g + 1` are rejected as for any function type
+  (`NotScalar`, `IncompleteType`), and a designator meets the
+  assignability rules as a pointer: to an `int` or to a pointer to an
+  incompatible function type it is `NotAssignable`.
+- **Elaboration.**  `f` and `&f` both become `&__fn_f`, `.addrOf (.var
+  "__fn_f")`, which `evalExpr` already gives as the block's address with
+  the block as provenance; `*e` whose operand is a pointer to a function
+  is the operand itself (6.3.2.1p4: `*f` designates the function again),
+  so `*f`, `**f` and `&*f` are `&__fn_f` too and `*fp` is `fp`.  `==` and
+  `!=` compare the addresses (6.5.9p6).
+- **Address constants.**  A function designator, `&f`, `*f`, and a cast
+  of one, initialize a static (6.6p9): `addrConst` takes the functions'
+  names and their objects' as static names, so a file-scope table
+  `static int (*const tab[3])(int) = {g, &h, *g};` is a list of `&__fn_g`,
+  `&__fn_h`, `&__fn_g`.
+- **Exposure.**  A function's block is a block like any other to TS 6010's
+  rules here: a byte-by-byte copy of a stored function pointer keeps its
+  fragments and so its provenance, and a read of those bytes at an integer
+  type exposes the block, so a pointer later rebuilt from bytes no
+  pointer store wrote takes it by synthesis and calls the function, as
+  gcc and clang do.  Without that read the rebuilt pointer has no
+  provenance.  No conversion between a function
+  pointer and an integer exists here (`BadCast`), and `==` compares
+  addresses alone, so only a call depends on the difference: through the
+  pointer with provenance it calls the function, through the one without
+  it traps `badFnCall` (below).
+- **Rendered C.**  `renderExpr` prints `__fn_f` as `f`, and `render`
+  defines the statics after the functions, each still declared `extern`
+  before them (the front end takes no function declaration but 7.22.3's
+  four), so both renders of a program that names a function compile.
+
+A call through a pointer calls the function it points to (6.5.2.2p1):
+
+- **The document.**  `{"kind": "callptr", "fn": <expr>, "args": [...]}`,
+  `CExpr.callPtr fn args` (schema 16).  The front end reads a call whose
+  callee is a name no object in scope has as a call by name, as before,
+  and any other as `callptr` with the callee as its expression: a
+  variable or parameter, `(*fp)`, `tab[i]`, `o.fn`, `(c ? f : g)` and a
+  call's result alike.  A name no declaration or function has stays a
+  call, so validate still reports `UnknownFunction` for it.
+- **Typing.**  The callee's type, decayed, must be `.ptr (.fn ret ps)`
+  (else `NotPointer`); the arguments must be as many as `ps`
+  (`ArityMismatch`, the callee named by `calleeName`: a variable's own
+  name, else `(*)`), each assignable to its parameter's type, as a
+  direct call's (6.5.2.2p2); the result is `ret`.  `fnSig` gives the same
+  result and parameters to the elaborator and the conversion check.
+- **Elaboration.**  The callee is elaborated first and then the arguments
+  left to right (6.5.2.2p10 leaves the order open; this elaborator fixes
+  it), with no order between any two of them (§5.6), each argument cast
+  to its parameter's type and the call kept in statement position or
+  lifted to a temporary of the result's type exactly as a direct call is;
+  its call-order entry is `callAcc (calleeName fe) t` (§5.7).  A callee
+  that the arguments' statements could change (one read from memory, not
+  a plain local, a temporary or a function's address) is read into a
+  temporary before those statements (`calleeFirst`), as gcc and clang
+  read it: with `gp` a global and `s` storing to it, `gp(s(5))` calls the
+  function `gp` held before `s` ran.  The order stays unspecified, so the
+  run still notes it (`order-dependent`).
+- **The resolve step.**  A call through a pointer in one of the three call
+  positions (an initializer, an assignment to a variable, an expression
+  statement) steps to the same statement over the name of the function
+  the callee points to, in the memory the callee is evaluated in (`seen`),
+  and the existing call rules enter the frame on the next step, so no
+  frame logic exists twice.  `Step` has seven constructors for it,
+  `ptrDecl`, `ptrDeclTrap`, `ptrAssignUnbound`, `ptrAssign`,
+  `ptrAssignTrap`, `ptrExprstmt` and `ptrExprstmtTrap`, each keyed on
+  `fnOf`'s result (and, for an assignment, on whether the variable is
+  bound, as `callAssignUnbound` is); `step_iff` covers them, and
+  `fns_unchanged` (`CSemantics/Frame.lean`) says no step changes
+  `Config.fns`, the function each function's block holds, which
+  `initConfig` fills from the blocks `initStatics` allocates.
+- **`fnOf`'s checks, in order.**  The callee's value by `evalDet` (an
+  indeterminate one is `indetUse`, D5); address 0 is `nullDeref`, J.2 43,
+  since `fp(x)` is `(*fp)(x)` (6.5.3.2p4); no provenance, a block
+  `Config.fns` does not hold, or an address past that block's own base is
+  `badFnCall`; a function the program does not have is `unknownFunction`
+  (unreachable from a validated program); a pointee type `compatible`
+  refuses beside the function's `fnType` is `badFnCall`, J.2 26 (6.3.2.3p8:
+  a pointer used to call a function whose type is not compatible with the
+  pointed-to type).  Both traps are the same in both modes.  Enums are
+  resolved to their integer types before the run, so a call through a
+  type that differs from the function's only in which enum (of one integer
+  type) stands where is not trapped (a deviation row).  So a pointer
+  cast to another function type and back calls the function, a byte copy
+  keeps the provenance and calls it too, and a pointer whose bytes an
+  integer wrote has none unless the block was exposed (§5.13).
+- **Rendered C.**  `renderExpr` prints the parenthesized callee applied to
+  its arguments, `(fp)(x)`, in an expression and as a statement.
+
+Tests: `tests/locations/fnptrs.c` (`runFnPtrs`), f(0) to f(9) for
+designators: `g`, `&g`, `*g` and `**g` compared, two functions' pointers,
+null pointers, a const pointer, a local table, a member, a byte copy, the
+static table, a round trip through `void (*)(void)` and `?:`; f(10) to
+f(19) for calls: through a pointer, through `*fp` and `**fp`, through
+table elements, through a struct member by `.` and `->`, through a `?:`,
+through a parameter (a callback), a callback that takes a callback, a
+pointer copied byte by byte, a void function through a pointer, and a call
+whose callee and arguments both have side effects; f(20), `(void *)0`
+compared with function pointers on either side; f(21), a local hiding a
+function to its block's end only; f(26), an enum in a function's type;
+f(27), the callee read before an argument's call changes it, in each call
+position; f(28), a function pointer converted to `_Bool` by a cast, an
+initializer and an assignment; f(29), a pointer rebuilt from bytes a
+`long` read exposed — each against gcc and clang at -O0 and -O2 and
+unchanged in detection mode, the elaborated render compiled by gcc; then
+f(22) to f(25), a call through a pointer cast to an incompatible type
+(`badFnCall`), through a pointer a union's `long` member wrote
+(`badFnCall`), through a null pointer (`nullDeref`), and a store into a
+function through a union's `unsigned char *` member (`constWrite`), and
+f(31), a call through a pointer one byte past a function's own address
+(`badFnCall`), and f(32) to f(34), calls through a pointer cast to a type
+of the function's arity with another parameter type, result type or both
+(`badFnCall`), each on its line in both modes; f(30), a call through
+another enum's function type, which C leaves undefined and this
+semantics runs, giving 1 in both modes (a deviation row); the native build turning off only
+`-Wcast-function-type` (gcc) and `-Wcast-function-type-mismatch` (clang)
+for f(22)'s cast; the elaborated shape of the designators and of one
+indirect call, its argument cast and its result through a temporary; and
+`t[i++](i)` and `q((q = h, 5))`, a callee and an argument unsequenced
+(6.5p2), each returned and as an initializer, trapping `unsequenced` on
+the call's line in both modes.
+`runFnTypes`, a null function pointer declared, cast, compared and run,
+its elaborated render compiled, the two conversions 6.3.2.3p8 gives, the
+ones C or this semantics refuses each for its reason (a function pointer
+and a `void *` compared or as `?:` arms are the type checker's
+`BadOperands`), and a document whose
+function type is `const`; `oracleCases`, 42 programs against gcc and
+clang, 19 accepted and 23 rejected — the types, the designators, the
+conversions to and from `void *` both compilers refuse, a function pointer
+and a `void *` compared by `==` or `!=` or as the arms of a `?:`
+(`voidMix`), and a designator
+assigned to a pointer whose type differs from the function's only in a
+result or a parameter type, and a call through one with an argument too
+many, too few or not assignable to its parameter (6.5.2.2p2);
+`tests/test_frontend.py::test_fn_pointer_types`,
+`::test_fn_pointer_rejects` (a tag first declared in a parameter list
+among them), `::test_fn_tag_declared_first` and `::test_fn_calls`; the type fixture
+`tests/types/fn_pointers.c`, a typedef'd function-pointer type, a
+function-pointer parameter, a pointer to one, a const function pointer, an
+array of them, a struct member, a cast between two spellings of one
+function type and a function returning a function pointer, round-tripped
+and rendered under gcc and clang (`runTypeFixtureTests`,
+`runRenderCheck`).  Corpus: `fn_dispatch`, an interpreter's dispatch
+table, a const file-scope array of pointers indexed by an opcode;
+`fn_sort`, an insertion sort taking its comparator through a parameter;
+and `fn_apply`, reduce and filter helpers whose step and predicate come
+through pointers, the predicate passed on through two frames — all
+well-typed, since no build in the oracle checks an indirect call's types
+(clang's function sanitizer is in none of the five), so the traps are the
+fixture's alone.  ADR `0031-function-pointers.md`.
+
+**Not supported**: a conversion between a function pointer and an object
+pointer or an integer other than `_Bool` (`NotAssignable`, `BadCast`),
+which gcc and clang accept as a cast to an integer and clang to `void *`;
+a variadic function type, which the front end rejects; a typedef naming a
+function type, `typedef int F(int);`, which the front end rejects (`typedef
+to non-scalar`); an unprototyped function type: `()` is read as `(void)`,
+so `int (*fp)() = g;` with `g` taking an `int` is `NotAssignable` at the
+initializer, and a call through such a pointer with arguments is
+`ArityMismatch`; a struct or union tag first declared in a parameter list,
+whose scope ends with the list or the function (6.2.1p4), so no type
+outside is compatible with it, which the front end rejects (`first
+declared in a parameter list`); a parameter declared with a function
+type, `int apply(int fn(int), int x)`, which C adjusts to a pointer to
+the function (6.7.6.3p8) and the front end rejects
+(`RejectUnsupported(FuncDecl)`), so such a parameter is written
+`int (*fn)(int)`; a function declaration other than
+the four allocation functions' (§5.15), which the front end rejects
+(`declared, not defined`) as it did before function pointers, a forward
+prototype of a function defined later included, so a pointer to a
+function declared and never defined cannot be taken; and an enumeration
+constant named like a function the program defines, which the front end
+rejects (`declared as an enumeration constant`): at file scope C forbids
+it (6.7p3); in a block C lets it hide the function to the block's end
+(6.2.1p4), but the front end keeps enumeration constants for the whole
+file.
+
+---
+
 ## 6. Running the differential gate
 
 The differential gate compares the Lean runner's output against `gcc`
@@ -1956,6 +2258,7 @@ No `sorryAx` appears anywhere in the build.
 | `unwindToLoop_spec` | `Step.lean` | `[propext]` |
 | `funcs_unchanged` | `Frame.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `statics_unchanged` | `Frame.lean` | `[propext, Classical.choice, Quot.sound]` |
+| `fns_unchanged` | `Frame.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `run_zero` | `Run.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `run_mono_of_cont` | `Run.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `run_halt_stable` | `Run.lean` | `[propext, Classical.choice, Quot.sound]` |
@@ -2037,9 +2340,9 @@ assumption about the semantics.
 The front end (`frontend/c_to_json.py`) emits a `"loc"` field on every
 statement node and every function definition it serializes to JSON, since
 schema version 2; a block comment becomes blanks that keep every line and
-column.  The current schema version is **14** (field
-`schema_version: 14` in the top-level object); the Lean importer accepts only
-14 and rejects anything else with an error naming the found and expected
+column.  The current schema version is **16** (field
+`schema_version: 16` in the top-level object); the Lean importer accepts only
+16 and rejects anything else with an error naming the found and expected
 versions.  Schema v6 gives an array type its length, `{"array": T, "len":
 E}` (§3).  Schema v5 carries case labels, enumerator values and
 `_Static_assert` conditions as expressions, each an integer constant

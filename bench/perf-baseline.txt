@@ -27,6 +27,9 @@ fact_rec                    8      194.9
 ffs32                      47      195.9
 ffs_linear                169      197.9
 fls32                      27      197.2
+fn_apply                  260      203.0
+fn_dispatch               196      198.0
+fn_sort                   344      201.0
 gcd                        12      194.5
 gcd_rec                    17      196.6
 heap_buffer               322      200.1
@@ -71,4 +74,4 @@ u16_mul_wrap               13      195.5
 u8_wrap_add                13      195.5
 ub_arith                   11      195.8
 weekday                    18      196.6
-TOTAL                       -    13261.3
+TOTAL                       -    13863.3

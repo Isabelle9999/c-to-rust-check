@@ -180,6 +180,7 @@ def readsE (mem : Mem) (env : Env) : CExpr → List CExpr
   | .cast _ e => readsE mem env e
   | .field p _ _ _ => readsE mem env p
   | .call _ args => args.attach.flatMap fun ⟨a, _⟩ => readsE mem env a
+  | .callPtr fe args => readsE mem env fe ++ args.attach.flatMap fun ⟨a, _⟩ => readsE mem env a
   | .agg _ items => items.attach.flatMap fun ⟨(_, _, _, e), _⟩ => readsE mem env e
   | _ => []
 termination_by e => sizeOf e
@@ -557,6 +558,13 @@ private theorem contOK_tail {s : CStmt} {rest : List CStmt} {k : Kont}
   simp only [contOK, List.all_cons, Bool.and_eq_true] at h ⊢
   exact ⟨h.1.1, h.1.2, h.2⟩
 
+-- a call through a pointer is core where a call is, so its statement over
+-- the name it resolves to is core too
+private theorem coreNF_callPtr {fe : CExpr} {args : List CExpr} (f : String)
+    (h : isCallWithCoreArgs (.callPtr fe args) = true) : isCallWithCoreArgs (.call f args) = true := by
+  simp only [isCallWithCoreArgs, Bool.and_eq_true] at h ⊢
+  exact h.2
+
 private theorem coreNF_assign {b : Bool} {op : String} {l r : CExpr}
     (h : coreNFStmt b (.assign op l r) = true) :
     op = "=" ∧ ((∃ x, l = .var x) ∨ (∃ b i, l = .index b i) ∨ (∃ p, l = .deref p)) := by
@@ -651,6 +659,14 @@ theorem step_runnable {c c' : Config} (h : Runnable c) (hs : Step c (.cont c')) 
   | heapDecl hcont _ _ | heapAssign hcont _ _ _ | heapExprstmt hcont _ _ =>
       rw [hcont] at hk
       exact ⟨(contOK_tail hk).2, rfl, hfr, hf⟩
+  | ptrDecl hcont _ | ptrAssign hcont _ _ | ptrExprstmt hcont _ =>
+      rw [hcont] at hk
+      refine ⟨?_, rfl, hfr, hf⟩
+      simp only [contOK, List.all_cons, Bool.and_eq_true] at hk ⊢
+      refine ⟨⟨?_, hk.1.2⟩, hk.2⟩
+      have hs := hk.1.1
+      simp only [coreNFStmt, Option.all_some, coreNFExpr, Bool.false_or] at hs ⊢
+      exact coreNF_callPtr _ hs
   | brkUnwind hcont hu =>
       rw [hcont] at hk
       obtain ⟨h1, h2⟩ := contOK_unwind (contOK_tail hk).2 hu

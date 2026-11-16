@@ -1,10 +1,36 @@
 # VERSIONS
-JSON AST schema: 14
-Semantics version: 14
+JSON AST schema: 16
+Semantics version: 15
 
-The Lean importer accepts only schema_version 14.  Documents with a missing or
+The Lean importer accepts only schema_version 16.  Documents with a missing or
 different schema_version are rejected before any other field is read, with an error
 naming the found and expected versions.
+
+Schema v15 → v16: a call through a pointer to a function is
+`{"kind": "callptr", "fn": <expr>, "args": [<expr>, ...]}` (C11 6.5.2.2p1),
+its callee an expression of pointer to function type; a call whose callee
+is a name no object in scope has stays `{"kind": "call", "name": ...}`.
+
+Schema v14 → v15: a type may be a function type, `{"fn": <result>,
+"params": [<type>, ...]}`, which names a function's result and its
+parameters' types (C11 6.2.5p20), each parameter at the unqualified
+version of its type (6.7.6.3p15) and an array parameter as the pointer it
+is adjusted to (6.7.6.3p7); it takes no `"const"` of its own (6.7.3p9),
+and only a pointer's pointee may be one, since no object has a function
+type and C allows no array of functions, no member of function type and no
+cast to one (6.7.6.2p1, 6.7.2.1p3, 6.5.4p2).
+
+Semantics version 14 → 15: function pointers (C11 6.3.2.1p4, 6.5.2.2p1).
+A function designator, `&f`, `*f` and `**f` are one pointer value, over a
+one-byte block per function the program names, allocated after the
+statics' blocks; it is stored, copied byte by byte and compared like any
+pointer, and is an address constant.  Conversions between function
+pointer types are allowed (6.3.2.3p8), to `_Bool` compares with null
+(6.3.1.2), and to or from an object pointer or another integer rejected.  A call through a pointer is one step that
+evaluates the callee and continues as a call by the function's name; a
+callee whose type is not compatible with the function's, or that is no
+function's address, traps `badFnCall` (J.2 26), and a null one
+`nullDeref`, in both modes.
 
 Schema v13 → v14: a top-level `"libs"` array holds the library functions
 the program declared at file scope, in declaration order, each one of C11

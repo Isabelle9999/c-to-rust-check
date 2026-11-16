@@ -26,9 +26,14 @@ private def renderDecl : CType → String → String
   | .struct n _ _ c, d => (if c then "const " else "") ++ "__s_" ++ n ++ (if d.isEmpty then "" else " " ++ d)
   | .void c, d      => (if c then "const " else "") ++ "void" ++ (if d.isEmpty then "" else " " ++ d)
   | .array e len, d => renderDecl e (d ++ "[" ++ toString len ++ "]")
+  -- a function type's parameters follow the declarator (6.7.6.3); none is
+  -- (void), a prototype (p10), as () declares none (p14)
+  | .fn ret ps, d   =>
+      renderDecl ret (d ++ "(" ++ (if ps.isEmpty then "void" else
+        String.intercalate ", " (ps.attach.map (fun ⟨p, _⟩ => renderDecl p ""))) ++ ")")
   | .ptr p c, d     =>
       let d := "*" ++ (if c then " const" ++ (if d.isEmpty then "" else " " ++ d) else d)
-      renderDecl p (match p with | .array _ _ => "(" ++ d ++ ")" | _ => d)
+      renderDecl p (match p with | .array _ _ | .fn _ _ => "(" ++ d ++ ")" | _ => d)
 
 private def renderType (ty : CType) : String := renderDecl ty ""
 
@@ -68,7 +73,8 @@ private def renderExpr : CExpr → String
   -- a string literal's object as the literal
   | .var n           => match lits.get? n with
     | some bs => cString bs
-    | none    => n
+    -- a function's object (fnObj) as the function, so &f stays &f
+    | none    => if n.startsWith "__fn_" then (n.drop 5).toString else n
   | .binop op l r    => "(" ++ renderExpr l ++ " " ++ op ++ " " ++ renderExpr r ++ ")"
   | .unop op e       => "(" ++ op ++ renderExpr e ++ ")"
   | .incdec op pos t =>
@@ -81,6 +87,8 @@ private def renderExpr : CExpr → String
   | .call n args     =>
       let argStrs := args.attach.map fun ⟨e, _⟩ => renderExpr e
       n ++ "(" ++ commas argStrs ++ ")"
+  | .callPtr fe args =>
+      "(" ++ renderExpr fe ++ ")(" ++ commas (args.attach.map fun ⟨e, _⟩ => renderExpr e) ++ ")"
   | .assign op l r   => "(" ++ renderExpr l ++ " " ++ op ++ " " ++ renderExpr r ++ ")"
   | .cast ty e       => "((" ++ renderType ty ++ ")(" ++ renderExpr e ++ "))"
   | .enumConst n     => n
@@ -177,6 +185,7 @@ private def renderStmt : String → CStmt → String
   | _, .exprstmt (.unseq _ _) => ""
   -- an expression statement is a void expression (6.8.3p2)
   | ind, .exprstmt (.call f as) => ind ++ renderExpr lits (.call f as) ++ ";\n"
+  | ind, .exprstmt (.callPtr fe as) => ind ++ renderExpr lits (.callPtr fe as) ++ ";\n"
   | ind, .exprstmt e    => ind ++ "(void)" ++ renderExpr lits e ++ ";\n"
   | ind, .block body    => ind ++ "{\n" ++ renderStmts (ind ++ "    ") body ++ ind ++ "}\n"
   | ind, .codeLoc _ s   => renderStmt ind s
@@ -277,10 +286,11 @@ private partial def armSet (ss : List CStmt) : List CStmt := ss.flatMap fun s =>
 end
 
 -- Render a CProgram to compilable C.
--- Enum definitions are emitted first, then structs and unions, then objects
--- with static storage, all at file scope, each declared before any is
--- defined, so an initializer may take any one's address; then static
--- assertions, then functions in their original order.
+-- Enum definitions are emitted first, then structs and unions, then each
+-- object with static storage declared, all at file scope; then static
+-- assertions, then functions in their original order, then the objects
+-- defined, so an initializer may take any object's address or a
+-- function's (the front end takes no function declaration).
 def render (prog : CProgram) : String :=
   -- a string literal's object has no declaration of its own
   let lits := prog.lits
@@ -290,10 +300,10 @@ def render (prog : CProgram) : String :=
     let (ret, params) := heapSig h
     renderDecl ret (n ++ "(" ++ commas (params.map (fun p => renderDecl p.ty p.name)) ++ ")") ++ ";\n")
   let enumPart := libPart ++ String.join (prog.enums.map renderEnumDef) ++ renderStructDefs prog.structs ++
-    String.join (statics.map (fun s => "extern " ++ renderDecl s.ty s.name ++ ";\n")) ++
-    String.join (statics.map (fun s =>
+    String.join (statics.map (fun s => "extern " ++ renderDecl s.ty s.name ++ ";\n"))
+  let defPart := String.join (statics.map (fun s =>
       renderDecl s.ty s.name ++ (s.init.map (" = " ++ renderExpr lits ·)).getD "" ++ ";\n"))
   let assertPart := String.join (prog.asserts.map (fun (e, _) =>
     "_Static_assert(" ++ renderExpr lits e ++ ", \"\");\n"))
   let funcPart := String.join (prog.functions.map fun f => renderFuncDef lits { f with body := hoistArms f.body })
-  enumPart ++ assertPart ++ funcPart
+  enumPart ++ assertPart ++ funcPart ++ defPart

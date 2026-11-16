@@ -2076,6 +2076,8 @@ private def trapInput : Trap → Option Int
   -- reached by runHeapOps instead: trap_classes.c cannot declare the
   -- allocation functions without moving the lines tests/crun_test.sh pins
   | .doubleFree | .invalidFree | .mallocIndet | .reallocIndet => none
+  -- reached by runFnPtrs instead
+  | .badFnCall => none
 
 private def runTrapClasses : IO Unit := do
   let src ← IO.FS.readFile "tests/locations/trap_classes.c"
@@ -2120,7 +2122,7 @@ private def runUbTable : IO Unit := do
     .indetUse, .ptrArithOOB, .deadPtrUse, .crossObjectPtrOp, .noReturnValue "fall",
     .signedOverflow, .badLeftShift, .unsequenced, .literalWrite, .misaligned, .invalidBool,
     .addrTruncated, .aliasViolation, .doubleFree, .invalidFree, .mallocIndet, .reallocIndet,
-    .unboundVar "x", .notCore "c",
+    .badFnCall, .unboundVar "x", .notCore "c",
     .unknownFunction "g", .unrepresentableLiteral 0 .dec ""]
   let name (t : Trap) := ((toString (repr t)).splitOn " ").head!.replace "Trap." ""
   let doc ← IO.FS.readFile "docs/semantics.md"
@@ -2591,7 +2593,7 @@ private def runInits : IO Unit := do
   if ((render vp.prog).splitOn "{.c = ((char)(0))}").length != 3 then
     throw (IO.userError ("inits: rendered union lists not {.c = ((char)(0))}: " ++ render vp.prog))
   -- an array of unknown size reaches the checker only through a document
-  let doc := "{\"schema_version\": 14, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", \"ret\": \"int\", " ++
+  let doc := "{\"schema_version\": 16, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", \"ret\": \"int\", " ++
     "\"params\": [], \"body\": [{\"kind\": \"decl\", \"name\": \"a\", \"type\": {\"array\": \"int\", \"open\": true}}, " ++
     "{\"kind\": \"return\", \"value\": {\"kind\": \"intlit\", \"radix\": 10, \"suffix\": \"\", \"value\": 0}}]}]}"
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse doc) : Except String CProgram))
@@ -3480,9 +3482,10 @@ private def runHeapDecls : IO Unit := do
       ("int g(void){ int free = 8; return free; } void *malloc(unsigned long);" ++
         " void free(void *); int f(void){ void *p = malloc(4); free(p); return g(); }",
         "accepted 8"),
-      -- a call in such an object's scope is to an undeclared function
+      -- a call in such an object's scope calls the object, no function
+      -- pointer (6.5.2.2p1)
       ("int f(void){ int malloc = 2; void *p = malloc(4); return p != 0; }",
-        "UnknownFunction \"malloc\""),
+        "TypeError.NotPointer (CType.scalar { signed := true, rank := Rank.int_ } false)"),
       ("void *malloc(unsigned long); int f(void){ static int malloc = 4; return malloc; }",
         "malloc hides the library function"),
       ("void *realloc(void *, unsigned long); int f(void){" ++
@@ -3497,7 +3500,7 @@ private def runHeapDecls : IO Unit := do
       throw (IO.userError s!"heap: {src}: expected {want}, got {got}")
   -- a document the front end would never emit: a definition of one of the
   -- four reaches validate, which rejects the reserved name
-  let doc := "{\"schema_version\": 14, \"file\": \"t.c\", \"libs\": [\"malloc\"], \"functions\": " ++
+  let doc := "{\"schema_version\": 16, \"file\": \"t.c\", \"libs\": [\"malloc\"], \"functions\": " ++
     "[{\"name\": \"malloc\", \"ret\": {\"ptr\": \"void\"}, \"params\": [{\"name\": \"n\", " ++
     "\"type\": \"ulong\"}], \"body\": [{\"kind\": \"return\", \"value\": {\"kind\": \"cast\", " ++
     "\"type\": {\"ptr\": \"void\"}, \"e\": {\"kind\": \"var\", \"name\": \"n\"}}}]}]}"
@@ -3509,13 +3512,109 @@ private def runHeapDecls : IO Unit := do
   | .ok _ => throw (IO.userError "heap: a definition of malloc accepted")
   -- and a name 7.22.3 does not give
   match (Lean.fromJson? (← ofExcept (Lean.Json.parse
-      "{\"schema_version\": 14, \"file\": \"t.c\", \"libs\": [\"puts\"], \"functions\": []}"))
+      "{\"schema_version\": 16, \"file\": \"t.c\", \"libs\": [\"puts\"], \"functions\": []}"))
       : Except String CProgram) with
   | .error e =>
     if (e.splitOn "unknown library function puts").length < 2 then
       throw (IO.userError s!"heap: libs with an unknown name: {e}")
   | .ok _ => throw (IO.userError "heap: libs with an unknown name accepted")
   IO.println "heap declarations: the four functions declared, their calls elaborated and rendered; each declaration C rejects rejected for its reason"
+
+-- the type of a pointer to a function (C11 6.2.5p20, 6.7.6.1): one declared,
+-- cast, compared and rendered, and the conversions 6.3.2.3 does not give,
+-- each rejected for its reason
+private def runFnTypes : IO Unit := do
+  let path := "/tmp/lean_fnptr.c"
+  let src := "int f(int k) { int (*fp)(int) = 0; int (*gp)(int) = (int (*)(int))fp; " ++
+    "return (fp == 0) + (gp == fp) + (!fp) + k; }"
+  IO.FS.writeFile path (src ++ "\n")
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"fnTypes: {repr e}"))
+  -- both objects have the one pointer type, the pointee a function type
+  let int_ : CType := .scalar ⟨true, .int_⟩ false
+  let fnPtr : CType := .ptr (.fn int_ [int_]) false
+  let body : List CStmt := match vp.prog.functions with
+    | [g] => g.body.map stripLocs
+    | _   => []
+  let decls := body.filterMap fun s => match s with
+    | .decl n ty _ => some (n, ty)
+    | _            => none
+  if decls.lookup "fp" != some fnPtr || decls.lookup "gp" != some fnPtr then
+    throw (IO.userError s!"fnTypes: the declared types: {repr decls}")
+  -- a null function pointer compares equal to 0 and to a cast of itself
+  for k in [0, 1, 2] do
+    match ← runSrc src [.scalar (vi32 k)] with
+    | .done (some (.int _ v)) =>
+      if v != 3 + k then throw (IO.userError s!"fnTypes: f({k}): expected {3 + k}, got {v}")
+    | r => throw (IO.userError s!"fnTypes: f({k}): {repr r}")
+  -- the elaborated program renders as C gcc compiles
+  IO.FS.writeFile "/tmp/lean_fnptr_render.c" (render vp.prog)
+  -- translation_validate.sh's flags for an elaborated render
+  let cc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra", "-Werror",
+    "-Wno-unused-variable", "-c", "/tmp/lean_fnptr_render.c", "-o", "/tmp/lean_fnptr_render.o"] }
+  if cc.exitCode != 0 then
+    throw (IO.userError s!"fnTypes: the elaborated render does not compile: {cc.stderr}")
+  -- the conversions C gives between two function pointer types (6.3.2.3p8),
+  -- which gcc and clang refuse under -Wcast-function-type, so neither is an
+  -- oracle case
+  let verdict (src : String) : IO String := do
+    IO.FS.writeFile path (src ++ "\n")
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+    if fe.exitCode != 0 then pure fe.stderr else
+    match (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram)) with
+    | .error e => pure e
+    | .ok prog => match fullPipeline prog with
+      | .error e => pure (toString (repr e))
+      | .ok _ => pure "accepted"
+  for src in [
+      "int f(void){ int (*p)(int) = 0; int (*q)(long) = (int (*)(long))p; return q == 0; }",
+      "int f(void){ int (*p)(const int) = 0; int (*q)(int) = p; return q == 0; }"] do
+    let got ← verdict src
+    if got != "accepted" then throw (IO.userError s!"fnTypes: {src}: {got}")
+  -- and the ones it does not, each for its reason; the two integer
+  -- conversions are the ones 6.3.2.3p5 and p6 leave to the implementation,
+  -- rejected here as not supported, so gcc and clang accept them and they
+  -- are no oracle cases either
+  let inc := "IncompleteType"
+  for (src, want) in [
+      ("int f(void){ int (*fp)(int) = 0; void *v = fp; return v == 0; }", "NotAssignable"),
+      ("int f(void){ void *v = 0; int (*fp)(int) = v; return fp == 0; }", "NotAssignable"),
+      ("int f(void){ void *v = 0; int (*fp)(int) = (int (*)(int))v; return fp == 0; }", "BadCast"),
+      ("int f(void){ int (*fp)(int) = 0; unsigned long u = (unsigned long)fp; return u == 0; }",
+        "BadCast"),
+      ("int f(void){ unsigned long u = 0; int (*fp)(int) = (int (*)(int))u; return fp == 0; }",
+        "BadCast"),
+      ("int f(void){ int (*fp)(int) = 0; int (*gp)(int) = fp + 1; return gp == 0; }", inc),
+      ("int f(void){ int (*fp)(int) = 0; return fp[0]; }", inc),
+      ("int f(void){ int (*fp)(int) = 0; fp++; return fp == 0; }", inc),
+      ("int f(void){ int (*p)(int) = 0; int (*q)(int) = 0; return p < q; }", inc),
+      ("int f(void){ int (*fp)(int) = 0; return (int)sizeof *fp; }", inc),
+      ("int f(void){ int (*fp)(int) = 0; int g = fp; return g; }", "NotAssignable"),
+      -- a void * beside one, compared or as the other arm (voidMix)
+      ("int f(void){ int (*fp)(int) = 0; void *vp = 0; return fp == vp; }", "BadOperands"),
+      ("int f(void){ int (*fp)(int) = 0; void *vp = 0; return vp != fp; }", "BadOperands"),
+      ("int f(int k){ int (*fp)(int) = 0; void *vp = 0; return (k ? fp : vp) == 0; }",
+        "BadOperands"),
+      ("int f(int k){ int (*fp)(int) = 0; const void *vp = 0; return (k ? vp : fp) == 0; }",
+        "BadOperands"),
+      -- an object of function type, and a cast to one: the front end's reason
+      ("int f(void){ int (fo)(int); return fo == 0; }", "FuncDecl"),
+      ("int f(void){ int (*fp)(int) = 0; return (int (int))fp == 0; }", "Cast to non-scalar")] do
+    let got ← verdict src
+    if (got.splitOn want).length < 2 then
+      throw (IO.userError s!"fnTypes: {src}: expected {want}, got {got}")
+  -- a document whose function type carries a qualifier (6.7.3p9)
+  let doc := "{\"schema_version\": 16, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", " ++
+    "\"ret\": \"int\", \"params\": [{\"name\": \"p\", \"type\": {\"ptr\": {\"const\": true, " ++
+    "\"fn\": \"int\", \"params\": [\"int\"]}}}], \"body\": [{\"kind\": \"return\", \"value\": " ++
+    "{\"kind\": \"intlit\", \"radix\": 10, \"suffix\": \"\", \"value\": 0}}]}]}"
+  match (Lean.fromJson? (← ofExcept (Lean.Json.parse doc)) : Except String CProgram) with
+  | .error e =>
+    if (e.splitOn "a function type is const").length < 2 then
+      throw (IO.userError s!"fnTypes: a const function type: {e}")
+  | .ok _ => throw (IO.userError "fnTypes: a const function type accepted")
+  IO.println "function-pointer types: a pointer to a function declared, cast, compared and rendered; the conversions C forbids rejected, each for its reason"
 
 -- the allocation functions as steps (C11 7.22.3): what each call gives, and
 -- the undefined behavior of allocated storage. every program declares what
@@ -3920,6 +4019,193 @@ private def runHeap : IO Unit := do
   if !o.leaks.isEmpty then throw (IO.userError s!"heap: f(0): expected no leaks, got {o.leaks.length}")
   IO.println "heap fixture: each allocation C defines gives the value gcc and clang give in both modes; each one it leaves undefined traps in detection mode on its line; a run's leaked blocks are reported there, with their allocation's location"
 
+-- a function designator as a pointer value (C11 6.3.2.1p4), and a call
+-- through one (6.5.2.2p1): every case of the fixture C defines, none
+-- showing an address, gives what gcc and clang give at -O0 and -O2, and the
+-- same in detection mode; f, &f and *f elaborate to the one address of the
+-- function's object; a call through a pointer to no function, or to one of
+-- an incompatible type, traps on its line in both modes, as does a store
+-- into a function; one through another enum's type does not. an indirect
+-- call's order notes name its callee's spelling
+private def runFnPtrs : IO Unit := do
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/fnptrs.c"] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"fnptrs: {repr e}"))
+  let run (k : Int) (d : Bool) := runProgram vp "f" [.scalar (vi32 k)] 10000 d
+  let vals : List Int := [15, 1, 111, 11, 111, 311, 11, 111, 11, 11,
+    11, 14, 226, 32, 17, 32, 64, 18, 20, 1217, 1111, 1056, 101, 29203, 11001, 30]
+  -- f(22) to f(25) are the traps below
+  let ks : List Int := (List.range 22).map Int.ofNat ++ [26, 27, 28, 29]
+  let mut lean : List Int := []
+  for (k, v) in ks.zip vals do
+    match run k false with
+    | .ok (.done (some (.int _ v'))) =>
+      if v' != v then throw (IO.userError s!"fnptrs: f({k}): expected {v}, got {v'}")
+      lean := lean ++ [v']
+    | r => throw (IO.userError s!"fnptrs: f({k}): expected {v}, got {repr r}")
+    if (run k true).toOption != (run k false).toOption then
+      throw (IO.userError s!"fnptrs: f({k}): detection mode gives {repr (run k true)}")
+  -- a call C leaves undefined traps on its own line, in both modes
+  for (k, t, line) in [((22 : Int), Trap.badFnCall, 135), (23, .badFnCall, 141), (24, .nullDeref, 146),
+      (25, .constWrite, 152), (31, .badFnCall, 203), (32, .badFnCall, 208), (33, .badFnCall, 212),
+      (34, .badFnCall, 216)] do
+    for d in [false, true] do
+      match run k d with
+      | .ok (.trapped t' (some l)) =>
+        if t' != t || l.line != line then
+          throw (IO.userError s!"fnptrs: f({k}) detect={d}: expected {repr t} on line {line}, got {repr t'} on {l.line}")
+      | r => throw (IO.userError s!"fnptrs: f({k}) detect={d}: expected {repr t}, got {repr r}")
+  -- f(30): undefined, not trapped (enums resolved before the run), pinned
+  for d in [false, true] do
+    match run 30 d with
+    | .ok (.done (some (.int _ 1))) => pure ()
+    | r => throw (IO.userError s!"fnptrs: f(30) detect={d}: expected 1, got {repr r}")
+  -- against gcc and clang, as runAliasing compares. the incompatible cast
+  -- f(22) makes is a warning by design, off by the flag that names it
+  let src ← IO.FS.readFile "tests/locations/fnptrs.c"
+  let cSrc := "#include <stdio.h>\n" ++ src ++
+    "int main(void) {\n" ++
+    "    static const int ks[] = {" ++ ", ".intercalate (ks.map toString) ++ "};\n" ++
+    s!"    for (int i = 0; i < {ks.length}; i++) printf(\"%d\\n\", f(ks[i]));\n" ++
+    "    return 0;\n" ++
+    "}\n"
+  let tmpDir := "/tmp/lean_fnptrs"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
+  IO.FS.writeFile s!"{tmpDir}/t.c" cSrc
+  for (compilerPath, compilerName, off) in [("/usr/bin/gcc", "gcc", "-Wno-cast-function-type"),
+      ("/usr/bin/clang", "clang", "-Wno-cast-function-type-mismatch")] do
+    if !(← System.FilePath.pathExists compilerPath) then
+      throw (IO.userError s!"fnptrs: compiler not found: {compilerPath}")
+    for opt in ["-O0", "-O2"] do
+      let binFile := s!"{tmpDir}/t_{compilerName}{opt}"
+      let cc ← IO.Process.output { cmd := compilerPath, args :=
+        #["-std=c11", "-Wall", "-Wextra", "-Werror", off, opt, "-o", binFile, s!"{tmpDir}/t.c"] }
+      if cc.exitCode != 0 then
+        throw (IO.userError s!"fnptrs: {compilerName} {opt} compile failed:\n{cc.stderr}")
+      let r ← IO.Process.output { cmd := binFile, args := #[] }
+      if r.exitCode != 0 then throw (IO.userError s!"fnptrs: {compilerName} {opt} run failed")
+      let cOut := r.stdout.splitOn "\n" |>.filter (!·.isEmpty)
+      if cOut.length != vals.length then
+        throw (IO.userError
+          s!"fnptrs: {compilerName} {opt}: got {cOut.length} lines, expected {vals.length}")
+      for (k, (got, lv)) in ks.zip (cOut.zip lean) do
+        let .some nv := parseDecIntLocal got
+          | throw (IO.userError s!"fnptrs: {compilerName} {opt}: f({k}): unreadable {got}")
+        if nv != lv then
+          throw (IO.userError s!"fnptrs: f({k}): lean={lv} {compilerName} {opt}={nv}")
+  -- the elaborated program renders as C gcc compiles
+  IO.FS.writeFile "/tmp/lean_fnptrs_render.c" (render vp.prog)
+  -- translation_validate.sh's flags for an elaborated render
+  let rc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra", "-Werror",
+    "-Wno-unused-variable", "-Wno-cast-function-type", "-c", "/tmp/lean_fnptrs_render.c", "-o",
+    "/tmp/lean_fnptrs_render.o"] }
+  if rc.exitCode != 0 then
+    throw (IO.userError s!"fnptrs: rendered program does not compile: {rc.stderr}")
+  -- the fixture's static table holds its functions' addresses
+  let addr (n : String) : CExpr := .addrOf (.var ("__fn_" ++ n))
+  match vp.prog.statics.find? (·.name == "tab") with
+  | some { init := some (.agg _ items), .. } =>
+    if items.map (·.2.2.2) != [addr "g", addr "h", addr "g"] then
+      throw (IO.userError s!"fnptrs: tab's items: {repr items}")
+  | s => throw (IO.userError s!"fnptrs: tab: {repr s}")
+  -- g, &g, *g and **g elaborate to one expression
+  let path := "/tmp/lean_fnptrs_shape.c"
+  IO.FS.writeFile path ("int g(int x) { return x; }\n" ++
+    "int f(int k) { int (*a)(int) = g; int (*b)(int) = &g; int (*c)(int) = *g; " ++
+    "int (*d)(int) = **g; return (a == b) + (c == d) + k; }\n")
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"fnptrs: {repr e}"))
+  let body := ((vp.prog.functions.find? (·.name == "f")).map (·.body.map stripLocs)).getD []
+  let inits := body.filterMap fun s => match s with
+    | .decl n _ (some e) => some (n, e)
+    | _                  => none
+  if inits != ["a", "b", "c", "d"].map (·, addr "g") then
+    throw (IO.userError s!"fnptrs: the designators elaborate to {repr inits}")
+  match runProgram vp "f" [.scalar (vi32 1)] 10000 false with
+  | .ok (.done (some (.int _ 3))) => pure ()
+  | r => throw (IO.userError s!"fnptrs: the designators' program: expected 3, got {repr r}")
+  -- an indirect call stays in statement position with its own callee, its
+  -- argument cast to the parameter's type and its result through a
+  -- temporary of the result's type, as a direct call's
+  let path := "/tmp/lean_fnptrs_call.c"
+  IO.FS.writeFile path ("int g(int x) { return x; }\n" ++
+    "int f(int k) { int (*p)(int) = g; char c = (char)k; long r = p(c); return (int)r; }\n")
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"fnptrs: {repr e}"))
+  let body := ((vp.prog.functions.find? (·.name == "f")).map (·.body.map stripLocs)).getD []
+  let int_ : CType := .scalar ⟨true, .int_⟩ false
+  let long_ : CType := .scalar ⟨true, .long_⟩ false
+  let want : List CStmt := [.decl "__ct0" int_ (some (.callPtr (.var "p") [.cast int_ (.var "c")])),
+    .decl "r" long_ (some (.cast long_ (.var "__ct0")))]
+  if (body.drop 2).take 2 != want then
+    throw (IO.userError s!"fnptrs: the indirect call elaborates to {repr body}")
+  match runProgram vp "f" [.scalar (vi32 7)] 10000 false with
+  | .ok (.done (some (.int _ 7))) => pure ()
+  | r => throw (IO.userError s!"fnptrs: the indirect call's program: expected 7, got {repr r}")
+  -- a parameter's qualifier is not part of the function's type (6.7.6.3p15):
+  -- the type checker's side, then fnOf's
+  let consts := [
+    ("int g(const int x) { return x + 1; }\nint r(int *const p) { return *p; }\n" ++
+      "int f(int k) { int (*p)(int) = g; int (*q)(int *) = r; return p(k) + q(&k); }", 15),
+    ("int g(const int x) { return x + 1; }\n" ++
+      "int f(int k) { int (*p)(int) = (int (*)(int))g; return p(k); }", 8)]
+  for (src, n) in consts do
+    for d in [false, true] do
+      match ← runSrc src [.scalar (vi32 7)] d with
+      | .done (some (.int _ v)) =>
+        if v != n then
+          throw (IO.userError s!"fnptrs: const parameter (detect {d}): expected {n}, got {v}")
+      | r => throw (IO.userError s!"fnptrs: const parameter (detect {d}): expected {n}, got {repr r}")
+  -- the callee and an argument unsequenced (6.5p2, 6.5.2.2p10): a write in
+  -- one and an access in the other trap on the call's line in both modes,
+  -- the call in an expression and as an initializer
+  let gh := "int g(int x) { return x + 1; }\nint h(int x) { return x * 2; }\nint f(int k) {\n"
+  let tI := "    int (*t[2])(int) = {g, h};\n    int i = k;\n"
+  let qI := "    int (*q)(int) = g;\n"
+  for (i, src, line) in [(0, tI ++ "    return t[i++](i);\n", 6),
+      (1, tI ++ "    int r = t[i++](i);\n    return r;\n", 6),
+      (2, qI ++ "    return q((q = h, 5));\n", 5),
+      (3, qI ++ "    int r = q((q = h, 5));\n    return r;\n", 5)] do
+    let path := s!"/tmp/lean_fnptrs_unseq{i}.c"
+    IO.FS.writeFile path (gh ++ src ++ "}\n")
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+    let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+    let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"fnptrs: unseq{i}: {repr e}"))
+    for d in [false, true] do
+      match runProgram vp "f" [.scalar (vi32 1)] 10000 d with
+      | .ok (.trapped .unsequenced (some l)) =>
+        if l.line != line then
+          throw (IO.userError s!"fnptrs: unseq{i} detect={d}: expected line {line}, got {l.line}")
+      | r => throw (IO.userError s!"fnptrs: unseq{i} detect={d}: expected unsequenced, got {repr r}")
+  -- order notes (6.5.2.2p10) for indirect calls: a callee's read of a
+  -- pointer another call sets, and a call writing what the expression
+  -- reads, named by the callee's spelling, global or local, else (*)
+  let use := "int g(int x) { return x + 1; }\nint h(int x) { return x * 2; }\nint (*gp)(int) = g;\n" ++
+    "int use(int k) { return gp(k); }\nint retarget(int k) { gp = h; return k; }\n" ++
+    "int f(int k) {\n    int r = use(k) + retarget(k);\n    return r;\n}\n"
+  let wr := "int x;\nint w(int v) { x = v; return 1; }\nvoid wv(int v) { x = v; }\n" ++
+    "int (*p)(int) = w;\nvoid (*pv)(int) = wv;\nint f(int k) {\n    int (*q)(int) = w;\n" ++
+    "    int a = x + p(k);\n    int b = x + (*p)(k);\n    int c = x + q(k);\n    int d = x + (pv(k), 1);\n" ++
+    "    int e[2] = {0, 0};\n    x = 0;\n    e[x] = p(1);\n    return a + b + c + d + e[0];\n}\n"
+  for (i, src, v, want) in [(0, use, (7 : Int), [(7, ["use", "retarget"])]),
+      (1, wr, 16, [(8, ["p"]), (9, ["(*)"]), (10, ["q"]), (11, ["pv"]), (14, ["p"])])] do
+    let path := s!"/tmp/lean_fnptrs_order{i}.c"
+    IO.FS.writeFile path src
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+    let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+    let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"fnptrs: order{i}: {repr e}"))
+    let c ← ofExcept (initConfig vp "f" [.scalar (vi32 3)] false |>.mapError (fun e => s!"fnptrs: order{i}: {repr e}"))
+    let (_, r, o) := runObs c {} 10000
+    match r with
+    | .done (some (.int _ v')) =>
+      if v' != v then throw (IO.userError s!"fnptrs: order{i}: expected {v}, got {v'}")
+    | r => throw (IO.userError s!"fnptrs: order{i}: expected {v}, got {repr r}")
+    let got := o.notes.map fun (l, cs) => ((l.map (·.line)).getD 0, cs)
+    if got != want then throw (IO.userError s!"fnptrs: order{i}: expected notes {want}, got {got}")
+  IO.println "function pointers: a designator, &f and *f are one pointer value; tables, members, byte copies, casts and callbacks give the value gcc and clang give in both modes; a call through a pointer no function or another function's type traps, as does a callee unsequenced with an argument; an indirect call's order notes name its callee"
+
 -- the refinement proof runs CPrograms.PairOrder: it must be the pipeline's
 -- own output for the corpus program, and start what initConfig starts
 private def runPairOrderLink : IO Unit := do
@@ -4050,6 +4336,7 @@ where
     | .comma a b    => findIntlitExpr a |>.orElse (fun () => findIntlitExpr b)
     | .index b i    => findIntlitExpr b |>.orElse (fun () => findIntlitExpr i)
     | .call _ args  => args.findSome? findIntlitExpr
+    | .callPtr fe args => findIntlitExpr fe |>.orElse (fun () => args.findSome? findIntlitExpr)
     | .addrOf e | .deref e | .sizeofExpr e | .member e _ _ | .field e _ _ _ => findIntlitExpr e
     | .initList its | .compound _ its => its.findSome? (findIntlitExpr ·.2)
     | .agg _ its    => its.findSome? (findIntlitExpr ·.2.2.2)
@@ -4098,24 +4385,24 @@ where
     | .codeLoc _ s        => findCastStmt s
     | _                   => none
 
--- schema_version gate: v13 and missing-version docs must be rejected with a
+-- schema_version gate: v15 and missing-version docs must be rejected with a
 -- clear error naming found and expected versions, before any field is read
 private def runSchemaVersionTest : IO Unit := do
-  -- schema_version 13: error must name both versions, not mention "radix"
-  let sv13doc := "{\"schema_version\": 13, \"file\": \"t.c\", \"functions\": []}"
-  let j ← ofExcept (Lean.Json.parse sv13doc)
+  -- schema_version 15: error must name both versions, not mention "radix"
+  let sv15doc := "{\"schema_version\": 15, \"file\": \"t.c\", \"functions\": []}"
+  let j ← ofExcept (Lean.Json.parse sv15doc)
   match (Lean.fromJson? j : Except String CProgram) with
-  | .ok _  => throw (IO.userError "schema_version gate: v13 doc unexpectedly accepted")
+  | .ok _  => throw (IO.userError "schema_version gate: v15 doc unexpectedly accepted")
   | .error msg =>
     if !msg.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: error has wrong prefix: {msg}")
-    if (msg.splitOn "13").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name found version 13: {msg}")
-    if (msg.splitOn "14").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name expected version 14: {msg}")
+    if (msg.splitOn "15").length < 2 then
+      throw (IO.userError s!"schema_version gate: error does not name found version 15: {msg}")
+    if (msg.splitOn "16").length < 2 then
+      throw (IO.userError s!"schema_version gate: error does not name expected version 16: {msg}")
     if (msg.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: error mentions 'radix' (too late): {msg}")
-    IO.println s!"schema_version gate (v13 rejected): {msg}"
+    IO.println s!"schema_version gate (v15 rejected): {msg}"
   -- missing schema_version: also rejected before field parsing
   let nodoc := "{\"file\": \"t.c\", \"functions\": []}"
   let j2 ← ofExcept (Lean.Json.parse nodoc)
@@ -4124,18 +4411,19 @@ private def runSchemaVersionTest : IO Unit := do
   | .error msg2 =>
     if !msg2.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: missing-version error has wrong prefix: {msg2}")
-    if (msg2.splitOn "14").length < 2 then
-      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 14: {msg2}")
+    if (msg2.splitOn "16").length < 2 then
+      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 16: {msg2}")
     if (msg2.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: missing-version error mentions 'radix': {msg2}")
     IO.println s!"schema_version gate (missing rejected): {msg2}"
   IO.println "schema_version gate: ok"
 
 private def runTypeFixtureTests : IO Unit := do
-  -- round-trip all 11 type fixtures (including enum, void_params, pointer_types)
+  -- round-trip all 12 type fixtures (including enum, void_params, pointer_types,
+  -- fn_pointers)
   for name in (["all_types", "type_spellings", "typedef_basic", "typedef_chain",
                 "const_param", "restrict_drop", "cast_expr", "lit_radix", "enum",
-                "void_params", "pointer_types"] : List String) do
+                "void_params", "pointer_types", "fn_pointers"] : List String) do
     roundTripTypeFixture name
 
   -- all_types: 12 canonical param types survive round-trip
@@ -4857,7 +5145,7 @@ private def runRenderCheck : IO Unit := do
   let fixtures : List String :=
     ["all_types", "type_spellings", "typedef_basic", "typedef_chain",
      "const_param", "restrict_drop", "cast_expr", "lit_radix", "enum",
-     "void_params", "pointer_types"]
+     "void_params", "pointer_types", "fn_pointers"]
   for name in fixtures do
     let prog ← parseTypeFixture name
     let src  := render prog
@@ -5207,6 +5495,62 @@ private def oracleCases : List (Bool × String) := [
   (false, "int f(void){ int *p = malloc(4); return p != 0; }\nvoid *malloc(unsigned long);"),
   (false, "void *g(void){ return malloc(4); }\nvoid *malloc(unsigned long); void free(void *);\n" ++
           "int f(void){ void *p = malloc(4); free(p); free(g()); return 0; }"),
+  -- pointers to functions (6.2.5p20, 6.7.6.1); a cast between two function
+  -- pointer types C does not make compatible is no oracle case, since
+  -- -Wcast-function-type is on under -Wextra and these builds use -Werror,
+  -- and neither is a cast between a function pointer and an integer, which
+  -- 6.3.2.3p5 and p6 leave to the implementation and gcc and clang accept
+  (true,  "int f(void){ int (*fp)(int) = 0; return fp == 0; }"),
+  (true,  "int g(int (*p)(int)){ return p == 0; } int f(void){ return g(0); }"),
+  (true,  "struct S { int (*op)(int); }; int f(void){ struct S s; s.op = 0; return s.op == 0; }"),
+  (true,  "int f(void){ int (*tab[2])(int) = {0, 0}; return tab[0] == 0; }"),
+  (true,  "typedef int (*fp_t)(int); int f(void){ fp_t t = 0; return t == 0; }"),
+  (true,  "int f(void){ int (*p)(int) = 0; int (*q)(const int) = (int (*)(const int))p;\n" ++
+          "return q == 0; }"),
+  (true,  "int f(void){ int (*p)(int) = (int (*)(int))0; return p == 0; }"),
+  (true,  "int f(void){ int (*const p)(int) = 0; return p == 0; }"),
+  (true,  "int f(void){ int (*p)(int) = 0; int n = 0; if (p) { n = 1; } return (p == 0) + !p + n; }"),
+  (true,  "int (*g(int (*p)(int)))(int){ return p; } int f(void){ return g(0) == 0; }"),
+  (false, "int f(void){ int (*fp)(int) = 0; void *v = fp; return v == 0; }"),
+  (false, "int f(void){ void *v = 0; int (*fp)(int) = v; return fp == 0; }"),
+  -- nor compared with one, nor an arm beside one (6.5.9p2, 6.5.15p3)
+  (false, "int f(void){ int (*fp)(int) = 0; void *vp = 0; return fp == vp; }"),
+  (false, "int f(void){ int (*fp)(int) = 0; void *vp = 0; return vp != fp; }"),
+  (false, "int f(int k){ int (*fp)(int) = 0; void *vp = 0; return (k ? fp : vp) == 0; }"),
+  (false, "int f(int k){ int (*fp)(int) = 0; const void *vp = 0; return (k ? vp : fp) == 0; }"),
+  (false, "int f(void){ int (*fp)(int) = 0; int (*gp)(int) = fp + 1; return gp == 0; }"),
+  (false, "int f(void){ int (*fp)(int) = 0; return fp[0]; }"),
+  (false, "int f(void){ int (*p)(int) = 0; int (*q)(int) = 0; return p < q; }"),
+  (false, "int f(void){ int (*p)(int) = 0; int (*q)(int) = 0; return (int)(p - q); }"),
+  (false, "int f(void){ int (*fp)(int) = 0; return (int)sizeof *fp; }"),
+  (false, "int g(int); int f(void){ int h = g; return h; }"),
+  -- a function designator is a pointer to the function (6.3.2.1p4), by &
+  -- and by * too (6.5.3.2p3, p4), and an address constant (6.6p9)
+  (true,  "int g(int x){ return x; } int f(void){ int (*fp)(int) = g; return fp == 0; }"),
+  (true,  "int g(int x){ return x; } int f(void){ int (*fp)(int) = &g; return fp == 0; }"),
+  (true,  "int g(int x){ return x; } int f(void){ int (*fp)(int) = *g; return fp == 0; }"),
+  (true,  "int g(int x){ return x; } int f(void){ int (*fp)(int) = **g; return fp == 0; }"),
+  (true,  "int g(int x){ return x; } int f(void){ int (*fp)(int) = 0; return fp == g; }"),
+  (true,  "int g(int x){ return x; } int h(int x){ return -x; }\n" ++
+          "int f(void){ int (*t[2])(int) = {g, &h}; return t[0] == g; }"),
+  (true,  "int g(int x){ return x; } static int (*p)(int) = g; int f(void){ return p == &g; }"),
+  (true,  "int g(int x){ return x; } int h(int (*p)(int)){ return p == g; } int f(void){ return h(g); }"),
+  (true,  "int g(int x){ return x; } int h(int x){ return -x; }\n" ++
+          "int f(int k){ int (*p)(int) = k ? g : h; return p == h; }"),
+  (false, "int g(int x){ return x; } int f(void){ g = 0; return 0; }"),
+  (false, "int g(int x){ return x; } int f(void){ return (int)sizeof g; }"),
+  (false, "int g(int x){ return x; } int f(void){ int (*p)(int) = g + 1; return p == 0; }"),
+  (false, "int g(int x){ return x; } int f(void){ int (*p)(int) = &g + 1; return p == 0; }"),
+  (false, "int g(int x){ return x; } int f(void){ int n = g; return n; }"),
+  (false, "int g(int x){ return x; } int f(void){ long (*p)(long) = g; return p == 0; }"),
+  (false, "int g(int x){ return x; } int f(void){ long (*p)(int) = g; return p == 0; }"),
+  (false, "int g(int x){ return x; } int f(void){ int (*p)(unsigned) = g; return p == 0; }"),
+  -- a call through one: an argument per parameter, each assignable (6.5.2.2p2)
+  (false, "int g(int x){ return x; } int f(void){ int (*p)(int) = g; return p(1, 2); }"),
+  (false, "int g(int x){ return x; } int f(void){ int (*p)(int) = g; return p(); }"),
+  (false, "int g(int *x){ return *x; } int f(void){ long l = 1; int (*p)(int *) = g; return p(&l); }"),
+  -- one name for an enumeration constant and a function (6.7p3)
+  (false, "enum e { g = 0 }; int g(int x){ return x; } int f(void){ return 0; }"),
   -- an object of internal linkage named after one (7.1.3p1), and one name
   -- for it, or an enumeration constant, and a declared function (6.7p3)
   (true,  "static int calloc = 3; int f(void){ return calloc; }"),
@@ -6041,6 +6385,8 @@ def main : IO Unit := do
   runHeapDecls
   runHeapOps
   runHeap
+  runFnPtrs
+  runFnTypes
   runStrings
   runCompounds
   runPairOrderLink

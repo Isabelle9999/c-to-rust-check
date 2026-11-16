@@ -382,6 +382,7 @@ inductive Trap where
   | invalidFree                               -- free of a pointer no allocation returned (7.22.3.3)
   | mallocIndet                               -- indetUse of bytes malloc gave (7.22.3.4)
   | reallocIndet                              -- indetUse of bytes realloc added (7.22.3.5)
+  | badFnCall                                 -- a call through a pointer to no function, or to one of an incompatible type (6.3.2.3p8)
   deriving Repr, BEq
 
 -- the trap a use of an indeterminate value read from o is
@@ -412,6 +413,7 @@ def Trap.j2 : Trap → List Nat
   | .unsequenced => [35]
   | .addrTruncated => [24]
   | .misaligned => [25]
+  | .badFnCall => [26]
   | .aliasViolation => [37]
   | .doubleFree | .invalidFree => [179]
   | .mallocIndet => [180]
@@ -420,7 +422,7 @@ def Trap.j2 : Trap → List Nat
 
 -- the clauses J.2 cites for its entry n
 def j2Clause : Nat → String
-  | 9 | 10 => "6.2.4" | 11 => "6.2.4, 6.7.9, 6.8" | 12 => "6.2.6.1" | 24 | 25 => "6.3.2.3"
+  | 9 | 10 => "6.2.4" | 11 => "6.2.4, 6.7.9, 6.8" | 12 => "6.2.6.1" | 24 | 25 | 26 => "6.3.2.3"
   | 35 | 36 | 37 => "6.5" | 43 => "6.5.3.2" | 45 => "6.5.5" | 46 | 47 | 48 | 49 => "6.5.6"
   | 33 => "6.4.5" | 51 | 52 => "6.5.7" | 53 => "6.5.8" | 64 => "6.7.3" | 88 => "6.9.1"
   | 179 => "7.22.3.3, 7.22.3.5" | 180 => "7.22.3.4" | 181 => "7.22.3.5"
@@ -501,6 +503,8 @@ structure Config where
   env     : Env
   calls   : List Frame
   funcs   : Std.HashMap String CFunc := ∅
+  -- the function each function's block holds (a function's address)
+  fns     : Std.HashMap BlockId String := ∅
   curLoc  : Option Loc := none        -- location of the most recent codeLoc step
   mem     : Mem := Mem.empty
   -- objects with static storage, every function's from its call

@@ -53,6 +53,7 @@ private def addrTakenExpr : CExpr → List String
   | .comma a b       => addrTakenExpr a ++ addrTakenExpr b
   | .index b i       => addrTakenExpr b ++ addrTakenExpr i
   | .call _ args     => args.attach.flatMap (fun ⟨e, _⟩ => addrTakenExpr e)
+  | .callPtr fe args => addrTakenExpr fe ++ args.attach.flatMap (fun ⟨e, _⟩ => addrTakenExpr e)
   | .assign _ l r    => addrTakenExpr l ++ addrTakenExpr r
   | .cast _ e        => addrTakenExpr e
   | .addrOf e        => addrTakenExpr e
@@ -271,7 +272,7 @@ private def mayAlias (ctx : TyCtx) (l l' : CExpr) : Bool :=
     | .var v => !ctx.objs.contains v
     | _ => false
   match l, l' with
-  | .call _ _, x | x, .call _ _ => !scalar x
+  | .call _ _, x | x, .call _ _ | .callPtr _ _, x | x, .callPtr _ _ => !scalar x
   | _, _ =>
   match scalar l, scalar l' with
   | true, true => l == l'
@@ -407,6 +408,21 @@ private def inTurn (ctx : TyCtx) (its : List (List CStmt × CExpr × CType)) (n 
     else (pre ++ ss, castIfNeeded ctx ty e :: vs, n, later')) ([], [], n, false)
   (ss, vs, n)
 
+-- a callee the arguments' statements ss could change, kept in a temporary
+-- before them, as inTurn keeps a value: gcc and clang read it first
+private def calleeFirst (ctx : TyCtx) (fe : CExpr) (ss : List CStmt) (n : Nat) :
+    List CStmt × CExpr × Nat × TyCtx :=
+  let fixed := match fe with
+    | .var v => !ctx.objs.contains v
+    | .addrOf (.var _) => true
+    | _ => false
+  match fixed || ss.isEmpty, exprCType ctx fe with
+  | false, some ty =>
+      let (t, n') := fresh n
+      let ty := unconst (decay ty)
+      ([mkDecl ctx t ty fe], .var t, n', addVar ctx t ty)
+  | _, _ => ([], fe, n, ctx)
+
 -- an assignment's value is the value stored (C11 6.5.16p3), kept in a
 -- temporary: a call later in the expression may change the object before
 -- the value is used (6.5.2.2p10). A variable is read back right after the
@@ -442,7 +458,11 @@ private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × N
   | .intlit i r s, n  => ([], .intlit i r s, n, ctx, [])
   -- a memory object is read and written as *&v (C11 6.5.3.2p3's own
   -- equivalence); an array stays itself, its first element's address
+  -- C11 6.3.2.1p4: a function designator is its object's address, unless
+  -- a variable hides the function
   | .var v, n     =>
+      if (ctx.vars.lookup v).isNone && (ctx.funcs.lookup v).isSome
+      then ([], .addrOf (.var (fnObj v)), n, ctx, []) else
       let arr := match ctx.vars.lookup v with | some (.array _ _) => true | _ => false
       ([], if ctx.objs.contains v && !arr then .deref (.addrOf (.var v)) else .var v, n, ctx, [])
   | .binop op l r, n =>
@@ -527,6 +547,34 @@ private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × N
       let (t, n2) := fresh n1
       let ctx3 := addVar ctx2 t cfRet
       (pre ++ sa ++ [mkDecl ctx2 t cfRet (.call f args'')], .var t, n2, ctx3, early acc' ++ [callAcc f t])
+  | .callPtr fe args, n =>
+      -- the callee, then the arguments, left to right (C11 6.5.2.2p10
+      -- leaves the order open), with no order between any two of them;
+      -- the callee read before the arguments' statements (calleeFirst);
+      -- lifted to a temporary typed by the callee's own type, as a call is
+      let (pre0, fe', n0, ctx0, a0) := elabExprA ctx fe n
+      let (c0, af) := readOf ctx0 fe' a0
+      let (pre, args', n1, ctx1, acc) := args.attach.foldl
+        (fun (acc : List CStmt × List CExpr × Nat × TyCtx × List Access) ⟨e, _⟩ =>
+          let (preAcc, esAcc, nAcc, ctxAcc, aAcc) := acc
+          let (pre1, e', n1, ctx1, a1) := elabExprA ctxAcc e nAcc
+          let (c, ae) := readOf ctx1 e' a1
+          (preAcc ++ pre1 ++ c ++ unseqCheck ctx1 aAcc ae, esAcc ++ [e'], n1, ctx1, aAcc ++ ae))
+        ([], [], n0, ctx0, af)
+      let (b, fe'', n1, ctx1) := calleeFirst ctx1 fe' pre n1
+      let pre := pre0 ++ c0 ++ b ++ pre
+      let (sa, acc', ctx2) := snap ctx1 acc
+      let (cfRet, ps) := (fnSig ctx2 fe'').getD (.scalar ⟨true, .int_⟩ false, [])
+      let call := CExpr.callPtr fe'' (castArgsAt ctx2 ps args')
+      if isVoid cfRet then
+        let t := s!"__cv{n1}"
+        let ity : CType := .scalar ⟨true, .int_⟩ false
+        (pre ++ sa ++ [.exprstmt call, .decl t ity (.some (.intlit 0 .dec ""))], .intlit 0 .dec "",
+         n1 + 1, addVar ctx2 t ity, early acc' ++ [callAcc (calleeName fe) t])
+      else
+      let (t, n2) := fresh n1
+      (pre ++ sa ++ [mkDecl ctx2 t cfRet call], .var t, n2, addVar ctx2 t cfRet,
+       early acc' ++ [callAcc (calleeName fe) t])
   | .assign op lhs rhs, n =>
       -- lvalues are pure (var or index with pure index) in accepted surface; lPre empty in practice
       let (lPre, l', n1, ctx1, al) := elabExprA ctx lhs n
@@ -664,7 +712,10 @@ private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × N
       let (pre, e', n', ctx', a) := elabExprA ctx inner n
       let (c, a') := readOf ctx' e' a
       (pre ++ c, e', n', ctx', a')
-  | .addrOf (.var v), n => ([], .addrOf (.var v), n, ctx, [])
+  -- 6.5.3.2p3: &f is the address f's designator gives
+  | .addrOf (.var v), n =>
+      let v := if (ctx.vars.lookup v).isNone && (ctx.funcs.lookup v).isSome then fnObj v else v
+      ([], .addrOf (.var v), n, ctx, [])
   | .addrOf e, n =>
       let (pre, e', n', ctx', a) := elabExprA ctx e n
       -- &p[i] is p + i, as &*e is e
@@ -672,7 +723,10 @@ private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × N
   | .deref e, n =>
       let (pre, e', n', ctx', a) := elabExprA ctx e n
       let (c, a') := readOf ctx' e' a
-      (pre ++ c, .deref e', n', ctx', a')
+      -- 6.3.2.1p4: *f designates the function again, so its address is f's
+      match exprCType ctx' e' with
+      | some (.ptr (.fn _ _) _) => (pre ++ c, e', n', ctx', a')
+      | _ => (pre ++ c, .deref e', n', ctx', a')
   -- C11 6.5.2.3p3, p4: e.f is the member at f's offset in the struct or
   -- union e designates, e->f in the one e points to: *(the member's
   -- address); e's own address is the pointer under its *, or &e for an
@@ -794,17 +848,30 @@ private def whlWithCond (ctx : TyCtx) (condPre : List CStmt) (cond' : CExpr)
 -- each argument is then cast to its parameter's type (C11 6.5.2.2p7).
 -- used by call-position cases in elabStmt to keep the outer call in place;
 -- the arguments have no order between them (6.5.2.2p10), and their
--- accesses are returned
-private def elabCallArgs (ctx : TyCtx) (callee : String) (args : List CExpr) (n : Nat) :
-    List CStmt × List CExpr × Nat × TyCtx × List Access :=
+-- accesses are returned, after a0 (a callee's)
+private def elabCallArgs (ctx : TyCtx) (params : List Param) (args : List CExpr) (n : Nat)
+    (a0 : List Access := []) : List CStmt × List CExpr × Nat × TyCtx × List Access :=
   let (pre, args', n1, ctx1, acc) := args.attach.foldl
     (fun (acc : List CStmt × List CExpr × Nat × TyCtx × List Access) ⟨e, _⟩ =>
       let (preAcc, esAcc, nAcc, ctxAcc, aAcc) := acc
       let (pre1, e', n1, ctx1, a1) := elabExprA ctxAcc e nAcc
       let (c, ae) := readOf ctx1 e' a1
       (preAcc ++ pre1 ++ c ++ unseqCheck ctx1 aAcc ae, esAcc ++ [e'], n1, ctx1, aAcc ++ ae))
-    ([], [], n, ctx, [])
-  (pre, castArgsTo ctx1 callee args', n1, ctx1, acc)
+    ([], [], n, ctx, a0)
+  (pre, castArgsAt ctx1 params args', n1, ctx1, acc)
+
+-- a call through a pointer: the callee as an argument before the rest,
+-- read before their statements (calleeFirst); the callee's name for
+-- messages, the call, its result type, and the accesses
+private def elabPtrCall (ctx : TyCtx) (fe : CExpr) (args : List CExpr) (n : Nat) :
+    List CStmt × String × CExpr × Option CType × Nat × TyCtx × List Access :=
+  let (pre0, fe', n0, ctx0, a0) := elabExprA ctx fe n
+  let (c0, af) := readOf ctx0 fe' a0
+  let (pre, es, n1, ctx1, acc) := elabCallArgs ctx0 [] args n0 af
+  let (b, fe'', n2, ctx2) := calleeFirst ctx1 fe' pre n1
+  let sig := fnSig ctx2 fe''
+  (pre0 ++ c0 ++ b ++ pre, calleeName fe, .callPtr fe'' (castArgsAt ctx2 ((sig.map (·.2)).getD []) es),
+   sig.map (·.1), n2, ctx2, acc)
 
 mutual
 
@@ -824,8 +891,12 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
          [mkAssign ctx' target' (.binop delta target' (.intlit 1 .dec ""))], n', ctx')
   -- call-position: entire exprstmt is a call; elaborate+cast args only, keep call in place
   | .exprstmt (.call f args), n =>
-      let (pre, args', n', ctx', _) := elabCallArgs ctx f args n
+      let (pre, args', n', ctx', _) := elabCallArgs ctx (((calleeSig ctx f).map (·.2)).getD []) args n
       (pre ++ [.exprstmt (.call f args')], n', ctx')
+  -- through a pointer: the callee first, as an argument before the rest
+  | .exprstmt (.callPtr fe args), n =>
+      let (pre, _, call, _, n', ctx', _) := elabPtrCall ctx fe args n
+      (pre ++ [.exprstmt call], n', ctx')
   | .exprstmt e, n =>
       let (pre, e', n', ctx') := elabExpr ctx e n
       -- a void expression leaves no value to evaluate
@@ -840,7 +911,7 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
   -- decl's own initializer (unlike an assignment) is never subject to that
   -- check, and this is name's one and only initialization either way.
   | .decl name ty (.some (.call f args)), n =>
-      let (pre, args', n1, ctx1, _) := elabCallArgs ctx f args n
+      let (pre, args', n1, ctx1, _) := elabCallArgs ctx (((calleeSig ctx f).map (·.2)).getD []) args n
       match (calleeSig ctx1 f).map (·.1) with
       | .none =>
           (pre ++ [.decl name ty (.some (.call f args'))], n1, addVar ctx1 name ty)
@@ -854,6 +925,20 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
             (pre ++ [.decl t cfRet (.some (.call f args')),
                      mkDecl ctx3 name ty (.var t)],
              n2, ctx3)
+  -- through a pointer, as a call by name
+  | .decl name ty (.some (.callPtr fe args)), n =>
+      let (pre, _, call, ret, n1, ctx1, _) := elabPtrCall ctx fe args n
+      match ret with
+      | .none =>
+          (pre ++ [.decl name ty (.some call)], n1, addVar ctx1 name ty)
+      | .some cfRet =>
+          if !ctx1.objs.contains name && sameType ty cfRet then
+            (pre ++ [.decl name ty (.some call)], n1, addVar ctx1 name ty)
+          else
+            let (t, n2) := fresh n1
+            let ctx2 := addVar ctx1 t cfRet
+            let ctx3 := addVar ctx2 name ty
+            (pre ++ [.decl t cfRet (.some call), mkDecl ctx3 name ty (.var t)], n2, ctx3)
   -- C11 6.7.9: an initializer list sets the subobjects it names, the rest
   -- zero; its expressions run in order, each converted to its subobject's
   -- type, then the object takes the whole value; a scalar's is its one
@@ -981,7 +1066,7 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
   -- this keeps p = twice(p) unchanged (pow2sum pattern; no type info needed; arg is pure var)
   | .assign "=" lhs (.call f args), n =>
       let (lhsPre0, lhs', n0, ctx0, al) := elabExprA ctx lhs n
-      let (pre, args', n1, ctx1, aa) := elabCallArgs ctx0 f args n0
+      let (pre, args', n1, ctx1, aa) := elabCallArgs ctx0 (((calleeSig ctx0 f).map (·.2)).getD []) args n0
       -- C11 6.5.16p3: the store follows the operands' value computations,
       -- not the late side effects inside them; the arguments' own side
       -- effects precede the call, and the call's body is indeterminately
@@ -1004,6 +1089,25 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
                 let ctx2 := addVar ctx1 t cfRet
                 (lhsPre ++ [.decl t cfRet (.some (.call f args'))] ++ unseqCheck ctx2 al [callAcc f t] ++
                    [mkAssign ctx2 lhs' (.var t)],
+                 n2, ctx2)
+  -- through a pointer, as a call by name
+  | .assign "=" lhs (.callPtr fe args), n =>
+      let (lhsPre0, lhs', n0, ctx0, al) := elabExprA ctx lhs n
+      let (pre, name, call, ret, n1, ctx1, aa) := elabPtrCall ctx0 fe args n0
+      let lhsPre := lhsPre0 ++ pre ++ unseqCheck ctx1 al aa ++ storeCheck ctx1 ⟨one, true, lhs', true⟩ al
+      match ret with
+      | .none => (lhsPre ++ [.assign "=" lhs' call], n1, ctx1)
+      | .some cfRet =>
+          match typeOf ctx1 [] [] lhs' with
+          | .error _  => (lhsPre ++ [.assign "=" lhs' call], n1, ctx1)
+          | .ok lhsTy =>
+              if (match lhs' with | .var _ => true | _ => false) && sameType lhsTy cfRet then
+                (lhsPre ++ [.assign "=" lhs' call], n1, ctx1)
+              else
+                let (t, n2) := fresh n1
+                let ctx2 := addVar ctx1 t cfRet
+                (lhsPre ++ [.decl t cfRet (.some call)] ++
+                   unseqCheck ctx2 al [callAcc name t] ++ [mkAssign ctx2 lhs' (.var t)],
                  n2, ctx2)
   | .assign op lhs rhs, n =>
       -- lhs appears twice: intentional for pure lvalues (var, index with pure index expr);
@@ -1059,6 +1163,7 @@ private def namesE : CExpr → List String
   | .binop _ l r | .index l r => namesE l ++ namesE r
   | .unop _ e | .cast _ e | .addrOf e | .deref e | .field e _ _ _ | .quiet e => namesE e
   | .call _ args => args.attach.flatMap fun ⟨a, _⟩ => namesE a
+  | .callPtr fe args => namesE fe ++ args.attach.flatMap fun ⟨a, _⟩ => namesE a
   | .unseq a b =>
       (a.attach.flatMap fun ⟨(g, _, lv), _⟩ => namesE g ++ namesE lv) ++
       (b.attach.flatMap fun ⟨(g, _, lv), _⟩ => namesE g ++ namesE lv)
@@ -1132,7 +1237,7 @@ private def elabFuncs (funcTable : List (String × CFunc)) (structs : List CStru
   | [],      n => ([], n)
   | f :: fs, n =>
       -- every array, struct and union is an object too (D3), parameters
-      -- included, and so is every static
+      -- included, and so is every static and every function's own object
       let objs := statics.map (·.1) ++ f.body.flatMap addrTaken ++
         (f.params.map (fun p => (p.name, p.ty)) ++ f.body.flatMap declaredTypes).filterMap
         (fun (x, ty) => match ty with | .array _ _ | .struct _ _ _ _ => some x | _ => none)
@@ -1168,6 +1273,7 @@ private def resolveEnumsType (enums : List CEnumDef) : CType → CType
   | .enum n c => .scalar ((resolveIntType enums (.enum n c)).toOption.getD ⟨true, .int_⟩) c
   | .ptr p c  => .ptr (resolveEnumsType enums p) c
   | .array e n => .array (resolveEnumsType enums e) n
+  | .fn r ps  => .fn (resolveEnumsType enums r) (ps.attach.map (fun ⟨p, _⟩ => resolveEnumsType enums p))
   | other     => other
 
 private def resolveEnumsExpr (enums : List CEnumDef) : CExpr → CExpr
@@ -1183,6 +1289,8 @@ private def resolveEnumsExpr (enums : List CEnumDef) : CExpr → CExpr
   | .cast ty e      => .cast (resolveEnumsType enums ty) (resolveEnumsExpr enums e)
   | .assign op l r  => .assign op (resolveEnumsExpr enums l) (resolveEnumsExpr enums r)
   | .call f args    => .call f (args.attach.map (fun ⟨e, _⟩ => resolveEnumsExpr enums e))
+  | .callPtr fe args => .callPtr (resolveEnumsExpr enums fe)
+      (args.attach.map (fun ⟨e, _⟩ => resolveEnumsExpr enums e))
   | .addrOf e       => .addrOf (resolveEnumsExpr enums e)
   | .deref e        => .deref (resolveEnumsExpr enums e)
   | .sizeofExpr e   => .sizeofExpr (resolveEnumsExpr enums e)
@@ -1309,7 +1417,9 @@ private def elabStatic (ctx : TyCtx) (s : CStatic) : CStatic :=
 def elabProg (prog : CProgram) : CProgram :=
   let prog' := resolveEnumsProg prog
   let funcTable := prog'.functions.map (fun f => (f.name, f))
-  let statics := prog'.statics.map (fun s => (s.name, s.ty))
+  -- each function's own object too, whose address its designator is
+  let statics := prog'.statics.map (fun s => (s.name, s.ty)) ++
+    prog'.functions.map (fun f => (fnObj f.name, fnType f))
   let ctx : TyCtx := { vars := statics, funcs := funcTable, objs := statics.map (·.1),
                        structs := prog'.structs, lits := prog'.lits, libs := prog'.libs }
   let (fns', _) := elabFuncs funcTable prog'.structs statics prog'.lits prog'.libs prog'.functions

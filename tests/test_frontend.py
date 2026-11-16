@@ -34,7 +34,6 @@ _REJECTIONS = [
     ("float", "RejectFloat"),
     ("flexible", "RejectUnsupported(flexible array member)"),
     ("struct", "RejectUnsupported(struct or union defined in a block)"),
-    ("pointer", "RejectPointer"),
     ("vla", "RejectVLA"),
     ("bitfield", "RejectBitfield"),
     ("continue", "RejectContinue"),
@@ -106,14 +105,14 @@ def test_reject(name: str, error: str) -> None:
 
 
 def test_golden_schema_version() -> None:
-    """Every golden JSON must carry schema_version: 14."""
+    """Every golden JSON must carry schema_version: 16."""
     for name in _PROGRAMS:
         golden = os.path.join(_GOLDENS, f"{name}.json")
         with open(golden) as f:
             data = json.load(f)
         assert (
-            data.get("schema_version") == 14
-        ), f"{name}.json missing schema_version: 14"
+            data.get("schema_version") == 16
+        ), f"{name}.json missing schema_version: 16"
 
 
 def test_reject_goto_full_message() -> None:
@@ -228,6 +227,7 @@ _TYPE_FIXTURES = [
     "enum",
     "void_params",
     "pointer_types",
+    "fn_pointers",
 ]
 
 
@@ -765,7 +765,7 @@ def test_heap_decls(tmp_path: Any) -> None:
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
     assert data["libs"] == ["malloc", "calloc", "realloc", "free"]
-    assert data["schema_version"] == 14
+    assert data["schema_version"] == 16
     calls = [
         e
         for e in _collect_exprs(data["functions"][0])
@@ -788,6 +788,8 @@ _HEAP_REJECTS = [
     ("void *malloc();", "malloc not its 7.22.3 prototype"),
     ("void *realloc(void *, unsigned long, ...);", "realloc not its 7.22.3 prototype"),
     ("int puts(const char *);", "puts declared, not defined"),
+    # a forward prototype too
+    ("int g(int k);\nint g(int k){ return k; }", "g declared, not defined"),
     ("static void free(void *);", "storage static on free"),
     # a declaration in a block: no type of its own to read
     ("int g(void){ void *malloc(unsigned long); return 0; }", "FuncDecl"),
@@ -836,6 +838,230 @@ def test_heap_decl_rejects(tmp_path: Any) -> None:
     for i, (src, error) in enumerate(_HEAP_REJECTS):
         path = tmp_path / f"t{i}.c"
         path.write_text(src + "\nint f(void){ return 0; }\n")
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+        )
+        assert result.returncode == 2, src
+        assert result.stderr.strip().endswith(
+            f"RejectUnsupported({error})"
+        ), f"{src}: {result.stderr.strip()}"
+
+
+_FN_SRC = (
+    "typedef int (*binop_t)(int, int);\n"
+    "struct ops { int (*unary)(int); binop_t binary; };\n"
+    "int apply(int (*p)(int, int)) { return p == 0; }\n"
+    "int (*pick(int (*p)(int, int)))(int, int) { return p; }\n"
+    "int f(void) { int (*fp)(int) = 0; int (*const cfp)(int) = fp;\n"
+    "  int (*tab[2])(int) = {0, 0}; binop_t t = 0;\n"
+    "  int (*q)(int) = (int (*)(int))fp;\n"
+    "  return (fp == 0) + (cfp == 0) + (tab[0] == 0) + (t == 0) + (q == 0); }\n"
+)
+
+_FN1: dict[str, object] = {"fn": "int", "params": ["int"]}
+_FN2: dict[str, object] = {"fn": "int", "params": ["int", "int"]}
+
+
+def test_fn_pointer_types(tmp_path: Any) -> None:
+    """A function type is {"fn": result, "params": [...]}, reached through a
+    pointer in a local, a parameter, a member, an array, a typedef, a cast,
+    and a function's own result."""
+    path = tmp_path / "t.c"
+    path.write_text(_FN_SRC)
+    result = subprocess.run(
+        ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)
+    assert data["schema_version"] == 16
+    funcs = {fn["name"]: fn for fn in data["functions"]}
+    assert funcs["apply"]["params"][0]["type"] == {"ptr": _FN2}
+    assert funcs["pick"]["ret"] == {"ptr": _FN2}
+    members = {m["name"]: m["type"] for m in data["structs"][0]["fields"]}
+    assert members["unary"] == {"ptr": _FN1}
+    assert members["binary"] == {"ptr": _FN2, "typedef": "binop_t"}
+    decls = {s["name"]: s["type"] for s in funcs["f"]["body"] if s["kind"] == "decl"}
+    assert decls["fp"] == {"ptr": _FN1}
+    assert decls["cfp"] == {"const": True, "ptr": _FN1}
+    assert decls["t"] == {"ptr": _FN2, "typedef": "binop_t"}
+    assert decls["tab"]["array"] == {"ptr": _FN1}
+    casts = [
+        e
+        for e in _collect_exprs(funcs["f"])
+        if isinstance(e, dict) and e.get("kind") == "cast"
+    ]
+    assert [c["type"] for c in casts] == [{"ptr": _FN1}]
+
+
+_CALL_SRC = (
+    "void *malloc(unsigned long);\n"
+    "int g(int x) { return x; }\n"
+    "struct op { int (*fn)(int); };\n"
+    "int f(int k) {\n"
+    "  int (*fp)(int) = g; int (*tab[2])(int) = {g, g}; struct op o = {g};\n"
+    "  void *m = malloc(1); (void)m;\n"
+    "  return fp(k) + (*fp)(k) + tab[1](k) + (k ? g : g)(k) + o.fn(k) + g(k); }\n"
+)
+
+
+def test_fn_calls(tmp_path: Any) -> None:
+    """A call through a variable, through *fp, through a table element,
+    through a ?: and through a member is a callptr node holding its callee;
+    a call of a defined or a library function stays a call by
+    name (6.5.2.2p1)."""
+    path = tmp_path / "t.c"
+    path.write_text(_CALL_SRC)
+    result = subprocess.run(
+        ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)
+    f = [fn for fn in data["functions"] if fn["name"] == "f"][0]
+    exprs = [e for e in _collect_exprs(f) if isinstance(e, dict)]
+    ptrs = [e for e in exprs if e.get("kind") == "callptr"]
+    assert [p["fn"]["kind"] for p in ptrs] == [
+        "var",
+        "deref",
+        "index",
+        "ternary",
+        "member",
+    ]
+    assert ptrs[0]["fn"] == {"kind": "var", "name": "fp"}
+    assert ptrs[1]["fn"]["e"] == {"kind": "var", "name": "fp"}
+    assert ptrs[2]["fn"]["base"] == {"kind": "var", "name": "tab"}
+    assert all(len(p["args"]) == 1 for p in ptrs)
+    calls = [e["name"] for e in exprs if e.get("kind") == "call"]
+    assert sorted(calls) == ["g", "malloc"]
+
+
+def test_fn_hidden(tmp_path: Any) -> None:
+    """A local named like a function hides it to its block's end only
+    (6.2.1p4), so it gets a fresh name and the function's name stays the
+    function's; a parameter, in scope for the whole body, keeps its
+    name."""
+    path = tmp_path / "t.c"
+    path.write_text(
+        "int g(int x) { return x; }\n"
+        "int g_1(int x) { return x; }\n"
+        "int ap(int (*g)(int), int x) { return g(x); }\n"
+        "int f(int k) {\n"
+        "  { int (*g)(int) = g_1; k += g(k); }\n"
+        "  int (*q)(int) = g; return q(k); }\n"
+    )
+    result = subprocess.run(
+        ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)
+    funcs = {fn["name"]: fn for fn in data["functions"]}
+    assert funcs["ap"]["params"][0]["name"] == "g"
+    block, q, _ = funcs["f"]["body"]
+    decl, call = block["body"]
+    assert (decl["name"], decl["init"]) == ("g_2", {"kind": "var", "name": "g_1"})
+    assert call["rhs"]["fn"] == {"kind": "var", "name": "g_2"}
+    assert (q["name"], q["init"]) == ("q", {"kind": "var", "name": "g"})
+
+
+_FN_REJECTS = [
+    # 6.7.6.3: an ellipsis parameter has no type to read
+    ("int f(int (*p)(int, ...)) { return p == 0; }", "variadic function type"),
+    # 6.7.3p9: a function type takes no qualifier, so a typedef naming one
+    # has no type of its own to qualify
+    (
+        "typedef int F(int);\nconst F g;\nint f(void){ return 0; }",
+        "typedef to non-scalar: F",
+    ),
+    # 6.2.5p20: no object has a function type
+    ("int f(void){ int (fo)(int); return fo == 0; }", "FuncDecl"),
+    # 6.7.6.3p8 adjusts a function-typed parameter; not supported
+    ("int ap(int fn(int), int x) { return fn(x); }", "FuncDecl"),
+    # 6.3.2.3p8 converts to a pointer to a function, never to one
+    (
+        "int f(void){ int (*p)(int) = 0; return (int (int))p == 0; }",
+        "Cast to non-scalar",
+    ),
+    # 6.2.1p4: a tag first declared in a prototype has prototype scope, so
+    # visit's struct node is not the one defined after it
+    (
+        "typedef int (*visit)(struct node *);\nstruct node { int v; };\n"
+        "int val(struct node *n) { return n->v; }\n"
+        "int f(int k) { visit fp = val; struct node n = {k}; return fp(&n); }",
+        "struct or union node first declared in a parameter list",
+    ),
+    # and in a definition's parameter list, the function's block scope
+    (
+        "int val(struct node *n) { return n == 0; }",
+        "struct or union node first declared in a parameter list",
+    ),
+    (
+        "int f(int (*p)(struct s { int a; } *)) { return p == 0; }",
+        "struct or union s first declared in a parameter list",
+    ),
+    # 6.7.6.3p1: no function returns a function or an array
+    (
+        "int f(void){ int (*p)(int)(int) = 0; return p == 0; }",
+        "function returning a function or an array",
+    ),
+    (
+        "int f(int (*p)(int)(int)){ return p == 0; }",
+        "function returning a function or an array",
+    ),
+    (
+        "typedef int (*T)(int)(int);\nint f(void){ return 0; }",
+        "function returning a function or an array",
+    ),
+    (
+        "int (*tab[2])(int)[3];\nint f(void){ return 0; }",
+        "function returning a function or an array",
+    ),
+    # 6.2.1p4: a block's constant hides the function to the block's end
+    # only; the front end keeps constants for the file
+    (
+        "int g(int x) { return x + 1; }\nint f(int k) {\n  int r;\n"
+        "  { enum e { g = 0 } x = g; r = x; }\n  int (*p)(int) = g;\n"
+        "  return r + (p ? p(k) : 99);\n}",
+        "g declared as an enumeration constant",
+    ),
+    (
+        "int f1(void) { enum e { g = 0 } x = g; return x; }\n"
+        "int g(int x) { return x + 1; }\nint f(void){ return 0; }",
+        "g declared as an enumeration constant",
+    ),
+    # 6.7p3: one name, a constant and a function at file scope
+    (
+        "enum e { g = 0 };\nint g(int x) { return x + 1; }\n"
+        "int f(void){ return 0; }",
+        "g declared as an enumeration constant",
+    ),
+]
+
+
+def test_fn_tag_declared_first(tmp_path: Any) -> None:
+    """A tag declared at file scope before a parameter list, or in the
+    definition whose member names it, is the file-scope tag there."""
+    path = tmp_path / "t.c"
+    path.write_text(
+        "struct node { struct node *next; int (*visit)(struct node *); };\n"
+        "typedef int (*visit_t)(struct node *);\n"
+        "int val(struct node *n) { return n->next == 0; }\n"
+        "int f(int k) { visit_t fp = val; struct node n = {0, val};"
+        " return fp(&n) + n.visit(&n) + k; }\n"
+    )
+    result = subprocess.run(
+        ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    fields = json.loads(result.stdout)["structs"][0]["fields"]
+    assert fields[1]["type"] == {
+        "ptr": {"fn": "int", "params": [{"ptr": {"struct": "node"}}]}
+    }
+
+
+def test_fn_pointer_rejects(tmp_path: Any) -> None:
+    """A function type C does not allow, or one no object may have."""
+    for i, (src, error) in enumerate(_FN_REJECTS):
+        path = tmp_path / f"t{i}.c"
+        path.write_text(src + "\n")
         result = subprocess.run(
             ["python3", _FRONTEND, str(path)], capture_output=True, text=True
         )
