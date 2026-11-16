@@ -3467,8 +3467,27 @@ private def runHeapDecls : IO Unit := do
       -- declared, so a call would name it (6.2.1p4); before any declaration
       -- the name is not reserved and nothing is hidden
       ("int free; int f(void){ return free + 3; }", "free declared as an object"),
-      ("static int calloc; int f(void){ return calloc; }", "calloc declared as an object"),
+      ("extern int malloc; int f(void){ return 0; }", "malloc declared as an object"),
       ("int f(void){ extern int realloc; return 0; }", "realloc declared as an object"),
+      -- with internal linkage it is reserved only where a header is
+      -- included (7.1.3p1), and every include is rejected; a later extern
+      -- keeps that linkage (6.2.2p4)
+      ("static int calloc = 3; int f(void){ return calloc; }", "accepted 3"),
+      ("static int free = 3; extern int free; int f(void){ return free + 1; }", "accepted 4"),
+      -- one name for it and a declared function, in either order (6.7p3)
+      ("void *calloc(unsigned long, unsigned long); static int calloc; int f(void){ return 0; }",
+        "calloc declared as an object"),
+      ("static int calloc; void *calloc(unsigned long, unsigned long); int f(void){ return 0; }",
+        "calloc declared as an object"),
+      -- an enumeration constant: one name with a declared function, in
+      -- either order (6.7p3), or hiding it in a block (6.2.1p4)
+      ("void *malloc(unsigned long); enum e { malloc = 2 }; int f(int k){ return malloc + k; }",
+        "malloc declared as an enumeration constant"),
+      ("enum e { free = 1 }; void free(void *); int f(void){ return free + 3; }",
+        "free declared as an enumeration constant"),
+      ("void free(void *); int f(void){ enum e { free = 1 } x = free; return x; }",
+        "free declared as an enumeration constant"),
+      ("enum e { realloc = 2 }; int f(void){ return realloc + 1; }", "accepted 3"),
       ("int f(void){ int malloc = 2; return malloc + 3; }", "accepted 5"),
       ("int f(void){ static int calloc = 4; return calloc; }", "accepted 4"),
       ("int f(void){ int k = 0; for (int realloc = 0; realloc < 3; realloc++) k += realloc;" ++
@@ -4140,6 +4159,20 @@ private def runFnPtrs : IO Unit := do
   match runProgram vp "f" [.scalar (vi32 7)] 10000 false with
   | .ok (.done (some (.int _ 7))) => pure ()
   | r => throw (IO.userError s!"fnptrs: the indirect call's program: expected 7, got {repr r}")
+  -- a parameter's qualifier is not part of the function's type (6.7.6.3p15):
+  -- the type checker's side, then fnOf's
+  let consts := [
+    ("int g(const int x) { return x + 1; }\nint r(int *const p) { return *p; }\n" ++
+      "int f(int k) { int (*p)(int) = g; int (*q)(int *) = r; return p(k) + q(&k); }", 15),
+    ("int g(const int x) { return x + 1; }\n" ++
+      "int f(int k) { int (*p)(int) = (int (*)(int))g; return p(k); }", 8)]
+  for (src, n) in consts do
+    for d in [false, true] do
+      match ← runSrc src [.scalar (vi32 7)] d with
+      | .done (some (.int _ v)) =>
+        if v != n then
+          throw (IO.userError s!"fnptrs: const parameter (detect {d}): expected {n}, got {v}")
+      | r => throw (IO.userError s!"fnptrs: const parameter (detect {d}): expected {n}, got {repr r}")
   -- the callee and an argument unsequenced (6.5p2, 6.5.2.2p10): a write in
   -- one and an access in the other trap on the call's line in both modes,
   -- the call in an expression and as an initializer
@@ -4306,7 +4339,8 @@ private def runBitfields : IO Unit := do
   | .ok (.done (some (.int _ 1))) => pure ()
   | r => throw (IO.userError s!"bitfields: the store's program: expected 1, got {repr r}")
   -- a gap, pinned: a field read of allocated storage over a stored long is
-  -- not checked, so detection mode gives 5 too (gcc -O2 gives 8)
+  -- not checked, so detection mode gives 5 too, as gcc -O0 and clang
+  -- -O0 and -O2 do (gcc -O2 drops the store and gives 0)
   let path := s!"{tmpDir}/heap.c"
   IO.FS.writeFile path ("void *malloc(unsigned long);\nvoid free(void *);\n" ++
     "struct bf { unsigned lo : 3; unsigned hi : 5; };\n" ++
@@ -5962,7 +5996,21 @@ private def oracleCases : List (Bool × String) := [
   (false, "struct S { int a[]; }; int f(void){ return 0; }"),
   (false, "union S { int n; int a[]; }; int f(void){ return 0; }"),
   (false, "struct S { int n; int a[]; }; struct S xs[2]; int f(void){ return 0; }"),
-  (false, "struct S { int n; int a[]; }; int f(void){ struct S s = {1, {2}}; return s.n; }")]
+  (false, "struct S { int n; int a[]; }; int f(void){ struct S s = {1, {2}}; return s.n; }"),
+  -- one name for an enumeration constant and a function (6.7p3)
+  (false, "enum e { g = 0 }; int g(int x){ return x; } int f(void){ return 0; }"),
+  -- an object of internal linkage named after one (7.1.3p1), and one name
+  -- for it, or an enumeration constant, and a declared function (6.7p3)
+  (true,  "static int calloc = 3; int f(void){ return calloc; }"),
+  (true,  "static int free = 3; extern int free; int f(void){ return free; }"),
+  (true,  "enum e { realloc = 2 }; int f(void){ return realloc + 1; }"),
+  (false, "void *calloc(unsigned long, unsigned long); static int calloc;\n" ++
+          "int f(void){ return calloc; }"),
+  (false, "static int calloc; void *calloc(unsigned long, unsigned long);\n" ++
+          "int f(void){ return calloc; }"),
+  (false, "void *malloc(unsigned long); enum e { malloc = 2 };\n" ++
+          "int f(int k){ return malloc + k; }"),
+  (false, "enum e { free = 1 }; void free(void *);\nint f(void){ return free + 3; }")]
 
 -- our own verdict: frontend-reject or any pipeline error means reject
 private def pipelineAccepts (src : String) (path : String) : IO Bool := do

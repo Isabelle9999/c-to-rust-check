@@ -1014,6 +1014,25 @@ _FN_REJECTS = [
         "int (*tab[2])(int)[3];\nint f(void){ return 0; }",
         "function returning a function or an array",
     ),
+    # 6.2.1p4: a block's constant hides the function to the block's end
+    # only; the front end keeps constants for the file
+    (
+        "int g(int x) { return x + 1; }\nint f(int k) {\n  int r;\n"
+        "  { enum e { g = 0 } x = g; r = x; }\n  int (*p)(int) = g;\n"
+        "  return r + (p ? p(k) : 99);\n}",
+        "g declared as an enumeration constant",
+    ),
+    (
+        "int f1(void) { enum e { g = 0 } x = g; return x; }\n"
+        "int g(int x) { return x + 1; }\nint f(void){ return 0; }",
+        "g declared as an enumeration constant",
+    ),
+    # 6.7p3: one name, a constant and a function at file scope
+    (
+        "enum e { g = 0 };\nint g(int x) { return x + 1; }\n"
+        "int f(void){ return 0; }",
+        "g declared as an enumeration constant",
+    ),
 ]
 
 
