@@ -1,6 +1,6 @@
 # VERSIONS
 JSON AST schema: 20
-Semantics version: 16
+Semantics version: 17
 
 The Lean importer accepts only schema_version 20.  Documents with a missing or
 different schema_version are rejected before any other field is read, with an error
@@ -11,6 +11,21 @@ Schema v19 → v20: statement kinds `label` (field `name`, C11 6.8.1), `goto`
 0 when absent; 6.8.6.1) and `continue` (6.8.6.2).  A labeled statement is its
 `label` marker followed by its statement in the same list, and a null
 statement (6.8.3) emits nothing.
+
+Semantics version 16 → 17: `goto` and labels within a function (C11
+6.8.1, 6.8.6.1) as core statements.  A goto's step finds its label by a
+search of the running function's body, `Config.entry` naming the run's
+first function, and the goto's own position by the number the elaborator
+gives each goto; the blocks it leaves end, the ones enclosing both ends
+keep their objects, the ones it enters start with indeterminate objects
+and no initializer it passes runs, and each scalar declaration it passes
+is bound with no value, a read of it trapping `uninitRead` (6.2.4p6,
+6.8p3).  A memory object reached again without an initializer is
+indeterminate again.  `continue` is lowered to the goto 6.8.6.2p2
+defines, so one in a switch reaches its loop; a label a goto names in a
+switch case sets the switch's selector, and an unused label is dropped.
+A goto whose label is not found traps `unknownLabel`, which no validated
+program reaches.
 
 Schema v18 → v19: the last member of a struct may carry `"flex": true`, a
 flexible array member (C11 6.7.2.1p18), its `"type"` the element's; the

@@ -22,12 +22,12 @@ A program is in core form when:
   see below).
 - **Statements** are `decl`, `obj` (a memory object's declaration, §5.2),
   `assign` with a plain `=` operator, `exprstmt`, `ite`, `ret`, `whl`, `brk`
-  (only inside a `whl` body), and `block` (a statement list that declares
-  memory objects, §5.2).  The right-hand side of an `assign` to a bare
-  variable, the initializer of a `decl`, and the expression of an
-  `exprstmt` may be a `call` expression — calls are permitted in statement
-  position only.  Surface forms `for_`, `dowhile`, and `switch` are
-  rejected.
+  (only inside a `whl` body), `block` (a statement list that declares
+  memory objects, §5.2), and `label` and `goto` (§5.18).  The right-hand
+  side of an `assign` to a bare variable, the initializer of a `decl`, and
+  the expression of an `exprstmt` may be a `call` expression — calls are permitted in statement
+  position only.  Surface forms `for_`, `dowhile`, `switch` and `contin`
+  (`continue`) are rejected.
 - **Assignments** target a bare variable (`x`), an array element (`a[i]`,
   `a` an array: a variable, an element of an enclosing array, or `*p`), or
   `*e`.  No compound operators (`+=`, `-=`, …).
@@ -84,6 +84,14 @@ leading case of their own, numbered the same way but never selected by the
 `if`-chain or the default — it is never entered — though a variable
 declared there still hoists, and still loses only its initializer, like
 any other case's — see `docs/adr/0004-switch-lowering.md`.
+A `continue` is lowered to the goto 6.8.6.2p2 defines, to a fresh label
+after its innermost loop's body (before a `for`'s step, before a `do`'s
+test), so one in a switch passes through the switch's `while (1)` to its
+loop. Labels a goto names are kept through every lowering: one in case i
+of a switch is followed by `k = i` for that switch's selector and every
+enclosing one's, and a block holding one stays a block; a label no goto
+names is dropped. The gotos of a function are numbered in statement order
+(§5.18).
 `fullPipeline` (`CSemantics/Run.lean`) enforces core form on the elaborated
 program via `checkCoreForm`, rejecting any function the elaborator left not
 fully reduced (`NotCoreForm` error, located at the function's own `f.loc`).
@@ -219,6 +227,18 @@ scope-exit:   seq [] (scope ids k)     →  seq [] k           (ids freed)
 `brk` frees the blocks of every `scope` frame it passes on the way to the
 loop's exit, and a return to a caller those of every `scope` frame of the
 returning activation.
+
+A `label` does nothing, and a `goto` replaces the continuation with the one
+`jump` builds for its label from the running function's body (§5.18):
+
+```
+label-skip:  seq (label l :: rest) k   →  seq rest k
+goto-jump:   seq (goto l n :: rest) k  →  k'            (jump c l n k = ok (k', env, m))
+goto-halt:   seq (goto l n :: rest) k  →  halt o        (jump c l n k = error o)
+```
+
+The running function is the head call frame's callee, or `Config.entry`,
+the function the run started in, with no call frame.
 
 This is a standard continuation-passing style: one frame kind holds a
 pending statement sequence, another holds a loop's retest point, and a
@@ -446,6 +466,7 @@ this semantics does.
 | Shift count ≥ the promoted left operand's width, or negative | Undefined behavior | `.trapped .shiftOverflow` |
 | Signed `<<` with a negative left operand, or a result that doesn't fit the promoted left operand's type (C11 §6.5.7p4) | Undefined behavior | Same as signed integer overflow above: `a * 2^count` wraps modulo `2^width` for the promoted left operand's own `IntType`; no trap. In detection mode (§5.4), `.trapped .badLeftShift` |
 | Read of uninitialized variable | Undefined behavior | `.trapped (.uninitRead name)` |
+| A forward `goto` over a scalar declaration that execution already reached in the same block instance, after an earlier backward jump (`L: if (n) goto M; int x = 1; n = 1; goto L; M: return x;`) | Defined: the object's lifetime is the block's (6.2.4p6), and it keeps the value it has | The scalar is bound with no value, as for every declaration a jump passes, and a read traps `.trapped (.uninitRead name)`, in both modes: `jump` sees the positions, not which declarations this block instance reached (§5.18) |
 | Use of an indeterminate value: a memory object's never-written bytes, or a value computed from them (§5.2) | Undefined behavior where it is used | `.trapped .indetUse` where it decides a condition, computes an address, divides, or crosses a call, `.mallocIndet` or `.reallocIndet` for bytes `malloc` gave or `realloc` added (§5.15); a copy or an operation on it gives another indeterminate value |
 | Subscript of an array outside its length, also inside the enclosing array (`a[1][7]` in `int a[4][5]`) | Undefined behavior | `.trapped (.indexOOB name idx len)`, against the subscripted array type's own length |
 | Pointer arithmetic leaving its array (start to one past the end), or from a null pointer | Undefined behavior | `.trapped .ptrArithOOB` at the arithmetic, whether or not the result is dereferenced |
@@ -900,9 +921,10 @@ bytes were read from: a declared object's (entry 11), a block `malloc` gave
 | `reallocIndet` | 181 | 7.22.3.5 | trap | `runHeapOps` |
 | `badFnCall` | 26 | 6.3.2.3 | trap (§5.16) | `runFnPtrs` |
 
-The other `Trap` constructors (`unboundVar`, `unknownFunction`, `notCore`,
-`unrepresentableLiteral`) are constraint violations or surface forms, not
-undefined behavior, and are rejected before a run. A trap in a static's
+The other `Trap` constructors (`unboundVar`, `unknownFunction`,
+`unknownLabel`, `notCore`, `unrepresentableLiteral`) are constraint
+violations or surface forms, not undefined behavior, and are rejected
+before a run; no validated program reaches them (`unknownLabel`: §5.18). A trap in a static's
 initializer would happen in every run before it starts, and is rejected
 too (§5.8). The remaining J.2
 entries concern constructs the supported fragment does not accept
@@ -2561,6 +2583,132 @@ other than `_Bool`, `int`, `signed int` and `unsigned int` is laid out,
 read and stored as gcc and clang give, but no corpus program has one, so
 the fixtures are its only check.
 
+## 5.18 Jumps
+
+A label names a position in its function (C11 6.8.1), with function scope
+(6.2.1p3) and a name space of its own (6.2.3), and `goto` jumps to it
+(6.8.6.1); `continue` is a goto (6.8.6.2p2).  The jump is a step of the
+core, not a rewrite of the control flow, so the blocks of the source stay
+the blocks of the run and the lifetimes are the ones 6.2.4p6 gives.
+
+- **The front end.**  A labeled statement is its marker, `{"kind":
+  "label", "name": l}`, then its statement in the same list; `goto l` is
+  `{"kind": "goto", "label": l}` and `continue` `{"kind": "continue"}`.
+  The null statement (6.8.3) emits nothing, so `out: ;` is the marker
+  alone and `for (...) ;` has an empty body.  A label on a declaration
+  (`RejectUnsupported(label on a declaration)`) and at the end of a block
+  (`RejectUnsupported(label at the end of a block)`) are rejected, since
+  C11's labeled statement labels a statement (6.8.1); gcc's computed goto
+  and labels as values do not parse (`RejectUnsupported(ParseError)`).
+- **Validation.**  `validate` rejects the three constraint violations: a
+  label name twice in a function (`DuplicateLabel`, 6.8.1p3), a goto to a
+  label its function does not have (`UnknownLabel`, 6.8.6.1p1), and a
+  `continue` in no loop body, a switch not counting (`ContinueOutsideLoop`,
+  6.8.6.2p1).  A label may share its name with a variable.
+- **The elaborator.**  A `continue` becomes `goto` to a fresh label after
+  its innermost loop's body: in a `while`, at the body's end; in a `for`,
+  before the step; in a `do`, before the test.  The label is added only to
+  a loop whose body has a `continue`, and the switch lowering's one-pass
+  `while (1)` is not a loop to it, so a `continue` in a switch reaches the
+  switch's loop.  Every label a goto names is kept through the `for`, `do`
+  and `switch` lowerings.  In case i of a lowered switch such a label is
+  followed by `k = i`, for that switch's selector and every enclosing
+  switch's, so a jump into a case, from outside the switch or from another
+  case, runs the later cases as a fall-through does (the `k <= i` guards,
+  §1).  A block holding such a label stays a block, where another block
+  without a memory object is spliced into its list, so a jump into it
+  enters it.  A label no goto names is dropped, as gcc's `-Wunused-label`
+  would fail the render under `-Werror`.  Last, `elabFuncs` numbers the
+  function's gotos 0, 1, ... in statement order (`numL`): `CStmt.goto l n`.
+- **The search.**  `pathTo p ss` is the position of the first statement
+  `p` holds of in a statement list: at each level the index of the
+  statement holding it and whether through an `if`'s else arm, through
+  `block`, `whl` and both arms of `ite`, a `codeLoc` adding no level.
+  `jump c l n k` takes the running function's body (`curFn`: the head call
+  frame's callee, else `Config.entry`) and finds two paths in it, `pl` to
+  `label l` and `pg` to `goto l n`.  The number is what makes `pg` the
+  goto's own position: two `goto l` with the same statements after them
+  leave the same continuation, and so would be one position to a search
+  over the continuation.  The paths' common prefix, d levels, is what
+  encloses both ends.
+- **What each block becomes.**  Of the scope frames of `k`, the outer ones
+  belonging to the blocks among the first d levels are kept, with their
+  objects' addresses and values; the inner ones are the blocks the jump
+  leaves, freed (`freeAll`) as `brk` frees them.  Each block on the
+  label's path from level d on is one the jump enters: its objects are
+  allocated (`allocObjs`), their bytes indeterminate, and no initializer
+  the jump passes runs (6.8p3).  An allocation the 16 MiB limit refuses
+  ends the run `outOfMemory`, as a block's entry does.
+- **The passed declarations.**  Every scalar declaration the jump passes
+  is bound with no value: at level d, those strictly between the goto's
+  statement and the label's when the goto is before it; at every deeper
+  level, those before the label's position.  A read of one is the
+  `uninitRead` trap, never `unboundVar` and never stuck.  A backward jump
+  at level d binds nothing: execution reaches those declarations again,
+  and each binds its scalar as its step does, to its initializer's value
+  or to none (6.2.4p6).  A forward jump over a declaration a backward jump
+  already took this block instance past binds it with no value too, where C
+  keeps its value (deviation table).
+- **The frames.**  `kontAt` builds the continuation a run that reached the
+  label would have, down the label's path from `.stop`: a block's level
+  pushes a scope frame with its blocks (the kept ones, outermost first,
+  then the new ones), a loop's level a loop frame at the location of the
+  nearest `codeLoc` above it, so a loop entered by a jump tests its
+  condition at the end of its body, an `if`'s level the statements after
+  it; the last level is the list from the label on.  `Step`'s `gotoJump`
+  and `gotoHalt` take `jump`'s result, as `step?` does, so the two share
+  it as they share `evalExpr`; `labelSkip` steps past a label.
+- **`initObj`'s reset.**  A memory object's declaration without an
+  initializer sets its bytes indeterminate (`setUndef`), as `alloc` gave
+  them, so an object reached again after a backward jump is indeterminate
+  again, and one with an initializer stores it again.  On a first arrival
+  the bytes are already indeterminate, so a program with no jump runs as
+  before.
+- **`unknownLabel`.**  A label or goto the search does not find, or a path
+  `kontAt` cannot follow, traps `unknownLabel l`, a trap of no J.2 entry
+  (§5.5).  `validate` rejects a goto to a label its function does not
+  have, and the elaborator keeps every label a goto names and numbers
+  every goto, so no validated program reaches it.
+
+Tests: `runLabelChecks` (`tests/GoldenTests.lean`) reads labels, a goto, a
+`continue` and null statements from the front end and checks the three
+rejections, each for its reason on its line.  `runGotoSteps` runs jumps
+forward over a declaration with and without an initializer, back in a
+retry, out of two loops (and a pointer into the block left, `deadDeref`),
+into a loop body, into a block past an array's initializer (`indetUse`),
+back over an object with and without an initializer, within a block that
+keeps its object's address and value, and from an `if`'s then arm into its
+else arm, each in both modes, and steps a body without the label to
+`unknownLabel`.  `runJumpElab` checks the elaboration of `continue` in a
+`for`, a `while`, a `do`, a switch and nested loops, of labels in a `for`,
+a `do` and a switch's cases (with `k` set, a jump in from before the switch
+and from a later case), an unused label, a labeled block and the gotos'
+numbering, runs each against C's values in both modes, and compiles each
+render.  `runGoto` runs `tests/locations/goto.c`: f(0) to f(14), the
+jumps C defines (a cleanup ladder, leaving nested loops, a retry, a state
+machine, `continue` in each loop and in a switch, jumps into a loop, into a
+case and back to an earlier one, back over declarations, a block enclosing
+both ends, an else arm, null statements), each at gcc's and clang's value at
+`-O0` and `-O2` in both modes; f(15) to f(20), the ones it leaves
+undefined, each trapping on its line in both modes (`uninitRead`,
+`deadDeref`, `deadPtrUse`, and `indetUse` three times); and its render,
+compiled by gcc.  Corpus: `goto_cleanup`, a constructor's error path
+freeing in reverse what it acquired; `goto_nested`, a search leaving two
+loops by one goto and resuming a row scan by a jump into it; `goto_retry`,
+a retry loop and a jump back over a declaration with an initializer;
+`goto_states`, a scanner whose states are labels; `continue_forms`, the
+four `continue`s, the last through a switch; and `goto_scope`, a pointer
+kept across four jumps out of a block (backward, forward, out of a loop
+body, to an enclosing block), read through on 48 of its inputs before the
+block is entered again: the sanitizer builds report
+`stack-use-after-scope` there (`bench/baseline/goto_scope.ub.txt`), and
+`runDetectOracle` checks that detection mode traps `deadDeref` or
+`deadPtrUse` on each and on no other.  Each is at zero divergence against
+the five builds.  ADR `0033-goto.md`.
+
+**Not yet supported**: a label on a declaration or at the end of a block,
+which C23 allows; a computed goto.
+
 ---
 
 ## 6. Running the differential gate
@@ -2639,6 +2787,7 @@ No `sorryAx` appears anywhere in the build.
 | `step_progress` | `Run.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `step_runnable` | `Run.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `run_not_stuck` | `Run.lean` | `[propext, Classical.choice, Quot.sound]` |
+| `contOK_kontAt` | `Run.lean` | `[propext, Quot.sound]` |
 | `mkVal_inRange` | `Runtime.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `mkVal_idem` | `Runtime.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `mkVal_unsigned_mod` | `Runtime.lean` | `[propext]` |
