@@ -2489,6 +2489,77 @@ private def runJumpElab : IO Unit := do
     "labels kept through every lowering, unused ones dropped; a jump into a switch case falls through; " ++
     "gotos numbered; the render compiles")
 
+-- goto (tests/locations/goto.c): one case per jump shape. Cases 0 to 14
+-- are the ones C defines: each gives the value gcc and clang give at -O0
+-- and -O2, in both modes. Cases 15 to 20 are the ones the jumps leave
+-- undefined: each traps on its line in both modes. A native build compiles
+-- them but main does not run them, since a native build may do anything
+-- there
+private def runGoto : IO Unit := do
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/goto.c"] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"goto: {repr e}"))
+  let run (k : Int) (d : Bool) := runProgram vp "f" [.scalar (vi32 k)] 10000 d
+  let vals : List Int := [10137, 2687, 5243, 209, 8126, 1046, 418, 2308, 1110, 1111, 369, 66, 133, 11, 9]
+  let ks : List Int := (List.range vals.length).map Int.ofNat
+  for (k, v) in ks.zip vals do
+    for d in [false, true] do
+      match run k d with
+      | .ok (.done (some (.int _ v'))) =>
+        if v' != v then throw (IO.userError s!"goto: f({k}) detect={d}: expected {v}, got {v'}")
+      | r => throw (IO.userError s!"goto: f({k}) detect={d}: expected {v}, got {repr r}")
+  -- a use C leaves undefined traps on its own line, in both modes
+  for (k, t, line) in [((15 : Int), Trap.uninitRead "u", 227), (16, .deadDeref, 238),
+      (17, .deadPtrUse, 249), (18, .indetUse, 258), (19, .indetUse, 267), (20, .indetUse, 277)] do
+    for d in [false, true] do
+      match run k d with
+      | .ok (.trapped t' (some l)) =>
+        if t' != t || l.line != line then
+          throw (IO.userError s!"goto: f({k}) detect={d}: expected {repr t} on line {line}, got {repr t'} on {l.line}")
+      | r => throw (IO.userError s!"goto: f({k}) detect={d}: expected {repr t}, got {repr r}")
+  -- against gcc and clang, as runFnPtrs compares. the undefined cases are
+  -- warnings by design, each off by the flag that names it: gcc's
+  -- maybe-uninitialized (15, 16, 18, 19) and dangling-pointer (16, 17),
+  -- clang's uninitialized (15)
+  let src ← IO.FS.readFile "tests/locations/goto.c"
+  let cSrc := "#include <stdio.h>\n" ++ src ++
+    "int main(void) {\n" ++
+    s!"    for (int k = 0; k < {vals.length}; k++) printf(\"%d\\n\", f(k));\n" ++
+    "    return 0;\n" ++
+    "}\n"
+  let tmpDir := "/tmp/lean_goto"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
+  IO.FS.writeFile s!"{tmpDir}/t.c" cSrc
+  let quiet := #["-Wno-maybe-uninitialized", "-Wno-dangling-pointer"]
+  for (compilerPath, compilerName, off) in [("/usr/bin/gcc", "gcc", quiet),
+      ("/usr/bin/clang", "clang", #["-Wno-uninitialized"])] do
+    if !(← System.FilePath.pathExists compilerPath) then
+      throw (IO.userError s!"goto: compiler not found: {compilerPath}")
+    for opt in ["-O0", "-O2"] do
+      let binFile := s!"{tmpDir}/t_{compilerName}{opt}"
+      let cc ← IO.Process.output { cmd := compilerPath, args :=
+        #["-std=c11", "-Wall", "-Wextra", "-Werror"] ++ off ++ #[opt, "-o", binFile, s!"{tmpDir}/t.c"] }
+      if cc.exitCode != 0 then
+        throw (IO.userError s!"goto: {compilerName} {opt} compile failed:\n{cc.stderr}")
+      let r ← IO.Process.output { cmd := binFile, args := #[] }
+      if r.exitCode != 0 then throw (IO.userError s!"goto: {compilerName} {opt} run failed")
+      let cOut := r.stdout.splitOn "\n" |>.filter (!·.isEmpty)
+      if cOut.length != vals.length then
+        throw (IO.userError s!"goto: {compilerName} {opt}: got {cOut.length} lines, expected {vals.length}")
+      for (k, (got, v)) in ks.zip (cOut.zip vals) do
+        let .some nv := parseDecIntLocal got
+          | throw (IO.userError s!"goto: {compilerName} {opt}: f({k}): unreadable {got}")
+        if nv != v then
+          throw (IO.userError s!"goto: f({k}): lean={v} {compilerName} {opt}={nv}")
+  -- the elaborated program renders as C gcc compiles
+  IO.FS.writeFile "/tmp/lean_goto_render.c" (render vp.prog)
+  -- translation_validate.sh's flags for an elaborated render
+  let rc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra", "-Werror",
+    "-Wno-unused-variable"] ++ quiet ++ #["-c", "/tmp/lean_goto_render.c", "-o", "/tmp/lean_goto_render.o"] }
+  if rc.exitCode != 0 then
+    throw (IO.userError s!"goto: rendered program does not compile: {rc.stderr}")
+  IO.println "goto fixture: each jump C defines gives gcc's and clang's value in both modes; each one C leaves undefined traps on its line"
+
 -- objects with static storage (tests/locations/statics.c): f(0) reads a
 -- zero pointer, f(1) writes a const one; f(2)-f(5) give C's values. Then
 -- static initializers that are not constants, or trap, are rejected
@@ -7035,6 +7106,7 @@ def main : IO Unit := do
   runLabelChecks
   runGotoSteps
   runJumpElab
+  runGoto
   runStatics
   runInits
   runVoids
