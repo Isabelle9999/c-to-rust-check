@@ -30,11 +30,13 @@ oracle checks that and the semantics traps it, so
 
 ## tier rules
 
-**core** — follows a discipline where all expressions are pure and terminate; assignments and function calls appear only as statements; no side effects occur inside expressions; only `while` loops are used. The constructs `for`, `do-while`, compound assignment, `++`/`--`, `?:`, comma, `switch`, and a nested block (`{ ... }`) do not appear.
+**core** — follows a discipline where all expressions are pure and terminate; assignments and function calls appear only as statements; no side effects occur inside expressions; only `while` loops are used. The constructs `for`, `do-while`, `continue`, compound assignment, `++`/`--`, `?:`, comma, `switch`, and a nested block (`{ ... }`) do not appear.
 
-**surface** — uses one or more constructs from the elaborator target set: `for`/`do-while`, compound assignment, `++`/`--`, `?:`, comma, `switch`, or a nested block. The harness runs gcc on the original surface program and the Lean runner on the elaborated core output, validating the elaborator end-to-end. The elaboration architecture moves side-effecting subexpressions into explicit statement sequences before evaluation.
+**surface** — uses one or more constructs from the elaborator target set: `for`/`do-while`, `continue`, compound assignment, `++`/`--`, `?:`, comma, `switch`, or a nested block. The harness runs gcc on the original surface program and the Lean runner on the elaborated core output, validating the elaborator end-to-end. The elaboration architecture moves side-effecting subexpressions into explicit statement sequences before evaluation.
 
-No program uses `goto`, `#include`, floating-point types, variable-length arrays, or `main`. The one preprocessor line a program may hold is `#pragma pack`.
+`goto` and labels may appear in either tier, since they are core statements.
+
+No program uses `#include`, floating-point types, variable-length arrays, or `main`. The one preprocessor line a program may hold is `#pragma pack`.
 
 A bit-field's declared type in the corpus is `_Bool`, `int`, `signed int` or `unsigned int`; the others are implementation-defined, covered by `tests/locations/bitfields.c`.
 

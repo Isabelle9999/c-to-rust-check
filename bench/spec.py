@@ -400,6 +400,46 @@ PROGRAMS = [
             {"kind": "scalar", "lo": -2147483648, "hi": 2147483647},
         ],
     ),
+    # a's residue picks the step that fails, b's the data; the full range
+    # reaches every label of the ladder
+    (
+        "goto_cleanup",
+        [
+            {"kind": "scalar", "lo": -2147483648, "hi": 2147483647},
+            {"kind": "scalar", "lo": -2147483648, "hi": 2147483647},
+        ],
+    ),
+    (
+        "goto_nested",
+        [
+            {"kind": "scalar", "lo": -2147483648, "hi": 2147483647},
+            {"kind": "scalar", "lo": -2147483648, "hi": 2147483647},
+        ],
+    ),
+    (
+        "goto_retry",
+        [{"kind": "scalar", "lo": -2147483648, "hi": 2147483647}],
+    ),
+    (
+        "goto_states",
+        [{"kind": "scalar", "lo": -2147483648, "hi": 2147483647}],
+    ),
+    (
+        "continue_forms",
+        [
+            {"kind": "scalar", "lo": -2147483648, "hi": 2147483647},
+            {"kind": "scalar", "lo": -2147483648, "hi": 2147483647},
+        ],
+    ),
+    # a's ends and -1 and 1 select goto_scope's four uses after scope, so
+    # the boundary cases reach every one
+    (
+        "goto_scope",
+        [
+            {"kind": "scalar", "lo": -2, "hi": 12},
+            {"kind": "scalar", "lo": -2147483648, "hi": 2147483647},
+        ],
+    ),
     (
         "fn_sort",
         [

@@ -5568,6 +5568,8 @@ private def labelTraps : String → List Trap
   | "double-free" => [.doubleFree]
   | "bad-free" => [.invalidFree]
   | "heap-buffer-overflow" => [.oobDeref, .ptrArithOOB]
+  -- a block a goto left (§5.18)
+  | "stack-use-after-scope" => [.deadDeref, .deadPtrUse]
   | _ => []
 
 -- detection mode (ADR 0017) against the sanitizer builds: on every corpus

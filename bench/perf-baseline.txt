@@ -23,6 +23,7 @@ clz32                      27      202.8
 compound_args             143      216.8
 const_exprs               383      208.5
 const_scale                 7      200.4
+continue_forms           1931      204.6
 conv_sites                115      205.3
 ctz32                      42      201.3
 enum_underlying             9      198.6
@@ -38,6 +39,11 @@ fn_dispatch               196      213.5
 fn_sort                   344      206.4
 gcd                        12      204.0
 gcd_rec                    17      201.3
+goto_cleanup              142      198.2
+goto_nested               833      198.2
+goto_retry                 89      195.7
+goto_scope                321      200.0
+goto_states               276      198.0
 heap_buffer               322      203.9
 heap_faults                82      204.3
 heap_hist                 151      201.6
@@ -91,4 +97,4 @@ ub_arith                   11      200.6
 utf8_check                152      213.3
 vec_ops                   715      213.2
 weekday                    18      206.1
-TOTAL                       -    17674.2
+TOTAL                       -    18868.9
