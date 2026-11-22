@@ -2396,6 +2396,99 @@ private def runGotoSteps : IO Unit := do
     "labels with the lifetimes C11 6.2.4p6 gives, in both modes; a goto whose label is not " ++
     "found traps unknownLabel")
 
+-- continue as the goto C11 6.8.6.2p2 defines, and labels through the for,
+-- do and switch lowerings: each body's elaboration, its values against
+-- C's in both modes, and its render compiled
+private def runJumpElab : IO Unit := do
+  let path := "/tmp/lean_jumps.c"
+  let cases : List (String × List (Int × Int) × (List CStmt → Bool)) := [
+    -- continue in a for: the label before the step
+    ("int f(int k){ int s = 0; for (int i = 0; i < k; i++) { if (i == 1) continue; s += i; } " ++
+      "return s; }", [(4, 5)],
+      fun | [_, _, .whl _ [.ite _ [.goto "__ct0" 0] none, _, .label "__ct0", _], _] => true | _ => false),
+    -- in a while: at the body's end
+    ("int f(int k){ int s = 0; while (k > 0) { k--; if (k == 2) continue; s += k; } return s; }",
+      [(4, 4)],
+      fun | [_, .whl _ [_, .ite _ [.goto "__ct0" 0] none, _, .label "__ct0"], _] => true | _ => false),
+    -- in a do: before the test
+    ("int f(int k){ int s = 0; do { k--; if (k == 2) continue; s += k; } while (k > 0); return s; }",
+      [(4, 4), (3, 1)],
+      fun | [_, .whl _ [_, .ite _ [.goto "__ct0" 0] none, _, .label "__ct0", .ite _ [] (some [.brk])], _] => true
+          | _ => false),
+    -- through a switch's while (1) to its loop
+    ("int f(int k){ int s = 0; for (int i = 0; i < k; i++) { switch (i) { case 1: continue; " ++
+      "default: s += i; } s += 10; } return s; }", [(4, 35)],
+      fun | [_, _, .whl _ [_, _, _, .whl _ (.ite _ [.goto "__ct0" 0] none :: _), _, .label "__ct0", _], _] => true
+          | _ => false),
+    -- nested loops: each to its own
+    ("int f(int k){ int s = 0; while (k > 0) { k--; for (int i = 0; i < k; i++) { if (i == 1) " ++
+      "continue; s += i; } if (k == 1) continue; s += 100; } return s; }", [(4, 302)],
+      fun | [_, .whl _ [_, _, .whl _ [.ite _ [.goto "__ct1" 0] none, _, .label "__ct1", _],
+              .ite _ [.goto "__ct0" 1] none, _, .label "__ct0"], _] => true
+          | _ => false),
+    -- a label in a for, its block kept
+    ("int f(int k){ int s = 0; for (int i = 0; i < 3; i++) { if (i == k) goto in; s += 1; " ++
+      "in: s += 10; } return s; }", [(0, 32), (5, 33)],
+      fun | [_, .block [_, .whl _ [.ite _ [.goto "in" 0] none, _, .label "in", _, _]], _] => true
+          | _ => false),
+    -- in a do
+    ("int f(int k){ int s = 0; do { again: s++; if (s < k) goto again; } while (0); return s; }",
+      [(3, 3)],
+      fun | [_, .whl _ [.label "again", _, .ite _ [.goto "again" 0] none, .ite _ [] (some [.brk])], _] => true
+          | _ => false),
+    -- in a switch case, then its k: a jump in from before the switch
+    -- falls through the later cases
+    ("int f(int k){ int s = 0; if (k == 9) goto mid; switch (k) { case 0: s += 1; mid: s += 10; " ++
+      "case 1: s += 100; } return s; }", [(9, 110), (0, 111), (1, 100)],
+      fun | [_, _, _, _, _, .whl _ [.ite _ [_, .label "mid", .assign "=" (.var "__ct1") (.intlit 1 _ _), _] none,
+              _, .brk], _] => true
+          | _ => false),
+    -- from one case back to an earlier one, then through the case between
+    ("int f(int k){ int s = 0; int n = 0; switch (k) { case 0: back: s += 1; case 1: s += 10; " ++
+      "break; case 2: s += 100; if (n++ < 1) goto back; } return s; }", [(2, 111), (0, 11), (1, 10)],
+      fun | [_, _, _, _, _, _, .whl _ (.ite _ [.label "back", .assign "=" (.var "__ct1") (.intlit 1 _ _), _] none :: _),
+              _] => true
+          | _ => false),
+    -- into an inner switch's case from outside both: both k set, or the
+    -- run reads an unset one
+    ("int f(int k){ int s = 0; if (k == 9) goto in; switch (k) { case 0: s += 1; switch (s) { " ++
+      "case 5: s += 2; in: s += 10; case 6: s += 100; } case 1: s += 1000; } return s; }",
+      [(9, 1110), (0, 1001)], fun _ => true),
+    -- an unused label dropped
+    ("int f(int k){ unused: k++; return k; }", [(1, 2)],
+      fun | [.assign _ _ _, .ret _] => true | _ => false),
+    -- a labeled block with no object stays a block
+    ("int f(int k){ int s = 0; if (k) goto in; { int x = 1; s = x; in: s += 1; } return s; }",
+      [(1, 1), (0, 2)],
+      fun | [_, _, .block [_, _, .label "in", _], _] => true | _ => false),
+    -- gotos numbered in order
+    ("int f(int k){ if (k == 1) goto a; if (k == 2) goto b; goto c; a: k += 10; b: k += 100; " ++
+      "c: return k; }", [(1, 111), (2, 102), (0, 0)],
+      fun | [.ite _ [.goto "a" 0] none, .ite _ [.goto "b" 1] none, .goto "c" 2, .label "a", _, .label "b", _,
+              .label "c", _] => true
+          | _ => false)]
+  for (src, runs, shape) in cases do
+    IO.FS.writeFile path (src ++ "\n")
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+    let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+    let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"jumps: {src}: {repr e}"))
+    let body := ((vp.prog.functions.find? (·.name == "f")).map (·.body.map stripLocs)).getD []
+    if !shape body then throw (IO.userError s!"jumps: {src}: elaborates to {repr body}")
+    for (k, v) in runs do
+      for d in [false, true] do
+        match runProgram vp "f" [.scalar (vi32 k)] 10000 d with
+        | .ok (.done (some (.int _ v'))) =>
+          if v' != v then throw (IO.userError s!"jumps: {src} f({k}) detect={d}: expected {v}, got {v'}")
+        | r => throw (IO.userError s!"jumps: {src} f({k}) detect={d}: expected {v}, got {repr r}")
+    IO.FS.writeFile "/tmp/lean_jumps_render.c" (render vp.prog)
+    -- translation_validate.sh's flags for an elaborated render
+    let cc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra", "-Werror",
+      "-Wno-unused-variable", "-c", "/tmp/lean_jumps_render.c", "-o", "/tmp/lean_jumps_render.o"] }
+    if cc.exitCode != 0 then throw (IO.userError s!"jumps: {src}: rendered program does not compile: {cc.stderr}")
+  IO.println ("jump elaboration: continue reaches its loop in for, while and do and through a switch; " ++
+    "labels kept through every lowering, unused ones dropped; a jump into a switch case falls through; " ++
+    "gotos numbered; the render compiles")
+
 -- objects with static storage (tests/locations/statics.c): f(0) reads a
 -- zero pointer, f(1) writes a const one; f(2)-f(5) give C's values. Then
 -- static initializers that are not constants, or trap, are rejected
@@ -6112,6 +6205,15 @@ private def oracleCases : List (Bool × String) := [
   (true,  "int f(int k){ int n = 0; again: n++; if (n < k) goto again; return n; }"),
   (true,  "int f(int k){ int i, j; for (i = 0; i < k; i++) for (j = 0; j < k; j++) " ++
           "if (i * j > 4) goto done; done: return k; }"),
+  -- continue in each loop and through a switch, and the null statement
+  (true,  "int f(int k){ int s = 0; for (int i = 0; i < k; i++) { if (i & 1) continue; s += i; } return s; }"),
+  (true,  "int f(int k){ int s = 0; while (k-- > 0) { if (k & 1) continue; s += k; } return s; }"),
+  (true,  "int f(int k){ int s = 0; do { if (--k & 1) continue; s += k; } while (k > 0); return s; }"),
+  (true,  "int f(int k){ int s = 0; while (k-- > 0) { switch (k) { case 1: continue; default: s++; } } " ++
+          "return s; }"),
+  (true,  "void f(int *p){ if (!p) goto out; *p = 1; out: ; }"),
+  -- clang's -Wempty-body passes a null body on its own line
+  (true,  "int f(int k){ int i; for (i = 0; i < k; i++)\n  ;\n  return i; }"),
   (false, "int f(int k){ L: k++; L: return k; }"),
   (false, "int f(int k){ if (k) goto out; return k; }"),
   (false, "int f(int k){ if (k) continue; return k; }"),
@@ -6932,6 +7034,7 @@ def main : IO Unit := do
   runLoopTest
   runLabelChecks
   runGotoSteps
+  runJumpElab
   runStatics
   runInits
   runVoids
