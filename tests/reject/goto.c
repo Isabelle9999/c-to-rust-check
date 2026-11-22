@@ -1,7 +1,6 @@
 int foo(int x) {
-    if (x > 0) {
-        goto done;
-    }
+    void *p = &&done;
+    goto *p;
     done:
     return x;
 }

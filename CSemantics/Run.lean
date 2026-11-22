@@ -459,7 +459,7 @@ private def typeCheckStmt (ctx : TyCtx) (enumConsts : List String) (enumTypes : 
        wrapTE curLoc (checkSwitchLabels enumTypes eTy cases)) *>
       cases.attach.forM (fun ⟨c, _⟩ => match c with
         | .mk _ body => body.attach.forM (fun ⟨s, _⟩ => typeCheckStmt ctx enumConsts enumTypes retTy curLoc s))
-  | .brk            => .ok ()
+  | .brk | .label _ | .goto _ _ | .contin => .ok ()
   -- C11 6.8.6.4p1: a value from a function not void, assignable to its
   -- return type (p3), and none from a void one
   | .ret v          => match v, retTy with
@@ -618,7 +618,8 @@ theorem step_progress {c : Config} (h : Runnable c) : step? c ≠ none := by
           simp only [coreNFStmt, Option.isSome_iff_exists] at hs
           obtain ⟨k', hk'⟩ := hs
           simp [step?, hc, hk']
-      | dowhile _ _ | for_ _ _ _ _ | switch _ _ => simp [coreNFStmt] at hs
+      | dowhile _ _ | for_ _ _ _ _ | switch _ _ | label _ | goto _ _ | contin =>
+          simp [coreNFStmt] at hs
       | decl _ _ init =>
           cases init with
           | none => simp [step?, hc]

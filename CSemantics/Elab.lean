@@ -29,6 +29,7 @@ private def ctIdsInStmt : CStmt → List String
         match c with
         | .mk _ body => body.attach.flatMap (fun ⟨s, _⟩ => ctIdsInStmt s))
   | .brk            => []
+  | .label _ | .goto _ _ | .contin => []
   | .ret _          => []
   | .exprstmt _     => []
   | .block body     => body.attach.flatMap (fun ⟨s, _⟩ => ctIdsInStmt s)
@@ -89,6 +90,7 @@ private def addrTaken : CStmt → List String
         match c with
         | .mk _ body => body.attach.flatMap (fun ⟨s, _⟩ => addrTaken s))
   | .brk            => []
+  | .label _ | .goto _ _ | .contin => []
   | .ret v          => v.elim [] addrTakenExpr
   | .exprstmt e     => addrTakenExpr e
   | .block body     => body.attach.flatMap (fun ⟨s, _⟩ => addrTaken s)
@@ -1061,8 +1063,8 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
   -- every later case's body running too, until a break leaves the one-pass
   -- loop (C11 6.8.6.3) or a return leaves the function; break and return
   -- inside a body are elaborated as written and stay. A continue would be
-  -- caught by this same loop rather than an enclosing one, but the front
-  -- end rejects continue (frontend/c_to_json.py), so this never arises.
+  -- caught by this same loop rather than an enclosing one; it is kept as
+  -- written, so checkCoreForm rejects it until it is lowered to a goto.
   | .switch e cases, n =>
       -- tName's type is the controlling expression's own integer-promoted
       -- type (C11 6.8.4.2p5), not a hardcoded int: an already-≥-int
@@ -1387,6 +1389,9 @@ private def resolveEnumsStmt (enums : List CEnumDef) : CStmt → CStmt
   | .block body => .block (body.attach.map (fun ⟨s, _⟩ => resolveEnumsStmt enums s))
   | .codeLoc l s => .codeLoc l (resolveEnumsStmt enums s)
   | .brk => .brk
+  | .label n => .label n
+  | .goto l i => .goto l i
+  | .contin => .contin
 termination_by s => sizeOf s
 decreasing_by
   all_goals first

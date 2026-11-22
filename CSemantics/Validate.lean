@@ -12,6 +12,12 @@ inductive ValidationError where
   | UnboundVar        (name fn : String)
   | Redeclaration     (name fn : String)
   | BreakOutsideLoop  (fn : String)
+  -- C11 6.8.1p3: one label name twice in a function
+  | DuplicateLabel    (name fn : String)
+  -- C11 6.8.6.1p1: a goto to a label its function does not have
+  | UnknownLabel      (name fn : String)
+  -- C11 6.8.6.2p1: a continue in no loop body
+  | ContinueOutsideLoop (fn : String)
   | UnknownEnumConst  (name fn : String)
   | UnknownEnumType   (name fn : String)
   | AssignToConst     (name fn : String)
@@ -155,6 +161,8 @@ def coreNFStmt (inLoop : Bool) : CStmt → Bool
   | .dowhile _ _   => false
   | .for_ _ _ _ _  => false
   | .switch _ _    => false
+  -- no step takes these yet
+  | .label _ | .goto _ _ | .contin => false
   | .block body    => body.attach.all (fun ⟨s, _⟩ => coreNFStmt inLoop s)
   | .codeLoc _ s   => coreNFStmt inLoop s
 termination_by s => sizeOf s
@@ -402,7 +410,7 @@ private def checkStmt (funs : Std.HashMap String CFunc) (libs : List String)
       | .mk _ body => body.attach.foldlM
           (fun sc ⟨s, _⟩ => checkStmt funs libs sc constVars fn curLoc enumConsts enumTypes s) sc) scope *>
     .ok scope
-  | .brk => .ok scope
+  | .brk | .label _ | .goto _ _ | .contin => .ok scope
   | .ret v => v.elim (.ok ()) (checkExpr funs libs scope constVars fn curLoc enumConsts enumTypes) *> .ok scope
   | .exprstmt e => checkExpr funs libs scope constVars fn curLoc enumConsts enumTypes e *> .ok scope
   | .block body =>
@@ -422,29 +430,35 @@ decreasing_by
 -- brk is valid only when nested (at any depth of ite) inside whl/dowhile/for_/switch
 -- after elaboration all remaining brk are inside whl bodies (switch breaks stripped)
 -- curLoc: updated on entry to each codeLoc node
-private def checkBreaks (fn : String) (inLoop : Bool) (curLoc : Option Loc) :
+-- inIter: inside a loop body, through a switch too (C11 6.8.6.2p1);
+-- labels: the function's labels
+private def checkBreaks (fn : String) (inLoop inIter : Bool) (labels : List String) (curLoc : Option Loc) :
     CStmt → Except (Located ValidationError) Unit
   | .brk =>
     if inLoop then .ok () else .error ⟨curLoc, .BreakOutsideLoop fn⟩
-  | .decl _ _ _ | .obj _ _ _ | .ret _ | .exprstmt _ | .assign _ _ _ => .ok ()
+  | .contin =>
+    if inIter then .ok () else .error ⟨curLoc, .ContinueOutsideLoop fn⟩
+  | .goto l _ =>
+    if labels.contains l then .ok () else .error ⟨curLoc, .UnknownLabel l fn⟩
+  | .decl _ _ _ | .obj _ _ _ | .ret _ | .exprstmt _ | .assign _ _ _ | .label _ => .ok ()
   | .ite _ thn els =>
-    thn.attach.forM (fun ⟨s, _⟩ => checkBreaks fn inLoop curLoc s) *>
+    thn.attach.forM (fun ⟨s, _⟩ => checkBreaks fn inLoop inIter labels curLoc s) *>
     (match els with
      | .none    => .ok ()
-     | .some ls => ls.attach.forM (fun ⟨s, _⟩ => checkBreaks fn inLoop curLoc s))
+     | .some ls => ls.attach.forM (fun ⟨s, _⟩ => checkBreaks fn inLoop inIter labels curLoc s))
   | .whl _ body =>
-    body.attach.forM (fun ⟨s, _⟩ => checkBreaks fn true curLoc s)
+    body.attach.forM (fun ⟨s, _⟩ => checkBreaks fn true true labels curLoc s)
   | .dowhile _ body =>
-    body.attach.forM (fun ⟨s, _⟩ => checkBreaks fn true curLoc s)
+    body.attach.forM (fun ⟨s, _⟩ => checkBreaks fn true true labels curLoc s)
   | .for_ _ _ _ body =>
-    body.attach.forM (fun ⟨s, _⟩ => checkBreaks fn true curLoc s)
+    body.attach.forM (fun ⟨s, _⟩ => checkBreaks fn true true labels curLoc s)
   | .switch _ cases =>
     cases.attach.forM (fun ⟨c, _⟩ =>
       match c with
-      | .mk _ body => body.attach.forM (fun ⟨s, _⟩ => checkBreaks fn true curLoc s))
+      | .mk _ body => body.attach.forM (fun ⟨s, _⟩ => checkBreaks fn true inIter labels curLoc s))
   | .block body =>
-    body.attach.forM (fun ⟨s, _⟩ => checkBreaks fn inLoop curLoc s)
-  | .codeLoc l s => checkBreaks fn inLoop (some l) s
+    body.attach.forM (fun ⟨s, _⟩ => checkBreaks fn inLoop inIter labels curLoc s)
+  | .codeLoc l s => checkBreaks fn inLoop inIter labels (some l) s
 termination_by s => sizeOf s
 decreasing_by
   all_goals first
@@ -541,7 +555,7 @@ private def checkConvStmt (ctx : TyCtx)
   | .switch _ cases =>
     cases.attach.forM (fun ⟨c, _⟩ => match c with
       | .mk _ body => body.attach.forM (fun ⟨s, _⟩ => checkConvStmt ctx enumConsts enumTypes fn retTy curLoc s))
-  | .brk           => .ok ()
+  | .brk | .label _ | .goto _ _ | .contin => .ok ()
   | .ret (.some e) => checkConvSite ctx enumConsts enumTypes fn "return" curLoc retTy e
   | .ret .none     => .ok ()
   | .exprstmt e    => checkConvCall ctx enumConsts enumTypes fn curLoc e
@@ -599,9 +613,13 @@ private def validateFunc (funs : Std.HashMap String CFunc) (libs : List String)
   let constParams := f.params.filter (fun p => isConst p.ty) |>.map (·.name)
   let constBody   := f.body.flatMap constDeclNames
   let constVars   := constParams ++ constBody ++ (statics.filter (fun s => isConst s.ty)).map (·.name)
-  match allNames.find? (fun n => (allNames.filter (· == n)).length > 1) with
-  | .some dup => .error ⟨f.loc, .Redeclaration dup f.name⟩
-  | .none     =>
+  -- labels have function scope (6.2.1p3)
+  let labels      := f.body.flatMap labelsIn
+  match allNames.find? (fun n => (allNames.filter (· == n)).length > 1),
+        labels.find? (fun n => (labels.filter (· == n)).length > 1) with
+  | .some dup, _ => .error ⟨f.loc, .Redeclaration dup f.name⟩
+  | .none, .some dup => .error ⟨f.loc, .DuplicateLabel dup f.name⟩
+  | .none, .none =>
     -- checkCType (decl/cast sites) already rejects a signed _Bool; params
     -- and the return type carry no decl/cast node of their own, so they're
     -- checked directly here (narrower than checkCType: no enum-tag check,
@@ -609,7 +627,7 @@ private def validateFunc (funs : Std.HashMap String CFunc) (libs : List String)
     -- place to start)
     f.params.forM (fun p => checkNotSignedBool f.name f.loc p.ty) *>
     checkNotSignedBool f.name f.loc f.ret *>
-    f.body.forM (checkBreaks f.name false .none) *>
+    f.body.forM (checkBreaks f.name false false labels .none) *>
     f.body.foldlM (fun sc s => checkStmt funs libs sc constVars f.name .none enumConsts enumTypes s)
       (paramNames ++ staticNames ++ fnNames ++ objNames) *>
     .ok ()

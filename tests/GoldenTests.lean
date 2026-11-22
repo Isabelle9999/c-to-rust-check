@@ -2303,6 +2303,41 @@ private def runLoopTest : IO Unit := do
     if got != [(line, ["put"])] then throw (IO.userError s!"loop test: f({k}): expected put on line {line}, got {got}")
   IO.println "loop test: a loop's test traps and notes at the loop's line on every pass"
 
+-- labels (C11 6.8.1), goto (6.8.6.1), continue (6.8.6.2) and the null
+-- statement (6.8.3) read from the front end, then checked by validate
+private def runLabelChecks : IO Unit := do
+  let path := "/tmp/lean_labels.c"
+  let read (src : String) : IO CProgram := do
+    IO.FS.writeFile path (src ++ "\n")
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+    if fe.exitCode ≠ 0 then throw (IO.userError s!"labels: {src}: front end: {fe.stderr}")
+    ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let prog ← read "int f(int k) {\n  L1: L2: k++;\n  ;\n  while (k) { continue; }\n  goto L1;\n  out: ;\n  return k;\n}"
+  match (prog.functions.map (·.body.map stripLocs) : List (List CStmt)) with
+  | [[.label "L1", .label "L2", .exprstmt (.incdec _ _ (.var "k")), .whl _ [.contin], .goto "L1" 0,
+      .label "out", .ret (some (.var "k"))]] => pure ()
+  | b => throw (IO.userError s!"labels: imported body: {repr b}")
+  let reject (src : String) (ok : ValidationError → Bool) (line : Nat) : IO Unit := do
+    match validate (← read src) with
+    | .error le =>
+      if !ok le.err || (le.loc.map (·.line)) != some line then
+        throw (IO.userError s!"labels: {src}: got {repr le.err} at {repr le.loc}")
+    | .ok _ => throw (IO.userError s!"labels: {src}: accepted")
+  reject "int f(int k) {\n  L: k++;\n  L: return k;\n}"
+    (fun | .DuplicateLabel "L" "f" => true | _ => false) 1
+  reject "int f(int k) {\n  if (k) goto out;\n  return k;\n}"
+    (fun | .UnknownLabel "out" "f" => true | _ => false) 2
+  reject "int f(int k) {\n  switch (k) {\n  case 1:\n    continue;\n  }\n  return k;\n}"
+    (fun | .ContinueOutsideLoop "f" => true | _ => false) 4
+  let ok ← read ("int f(int k) {\n  while (k) {\n    k--;\n    switch (k) { case 1: continue; }\n  }\n" ++
+    "  for (; k < 3; k++) { if (k) continue; }\n  do { continue; } while (0);\n  return k;\n}")
+  match validate ok with
+  | .ok _ => pure ()
+  | .error le => throw (IO.userError s!"labels: continue in a loop: {repr le.err} at {repr le.loc}")
+  IO.println ("labels: read from the front end, each before its statement and a null statement as " ++
+    "nothing; a label twice in a function, a goto to a label it does not have and a continue " ++
+    "outside a loop rejected, each for its reason at its line")
+
 -- objects with static storage (tests/locations/statics.c): f(0) reads a
 -- zero pointer, f(1) writes a const one; f(2)-f(5) give C's values. Then
 -- static initializers that are not constants, or trap, are rejected
@@ -2607,7 +2642,7 @@ private def runInits : IO Unit := do
   if ((render vp.prog).splitOn "{.c = ((char)(0))}").length != 3 then
     throw (IO.userError ("inits: rendered union lists not {.c = ((char)(0))}: " ++ render vp.prog))
   -- an array of unknown size reaches the checker only through a document
-  let doc := "{\"schema_version\": 19, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", \"ret\": \"int\", " ++
+  let doc := "{\"schema_version\": 20, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", \"ret\": \"int\", " ++
     "\"params\": [], \"body\": [{\"kind\": \"decl\", \"name\": \"a\", \"type\": {\"array\": \"int\", \"open\": true}}, " ++
     "{\"kind\": \"return\", \"value\": {\"kind\": \"intlit\", \"radix\": 10, \"suffix\": \"\", \"value\": 0}}]}]}"
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse doc) : Except String CProgram))
@@ -3515,7 +3550,7 @@ private def runHeapDecls : IO Unit := do
       throw (IO.userError s!"heap: {src}: expected {want}, got {got}")
   -- a document the front end would never emit: a definition of one of the
   -- four reaches validate, which rejects the reserved name
-  let doc := "{\"schema_version\": 19, \"file\": \"t.c\", \"libs\": [\"malloc\"], \"functions\": " ++
+  let doc := "{\"schema_version\": 20, \"file\": \"t.c\", \"libs\": [\"malloc\"], \"functions\": " ++
     "[{\"name\": \"malloc\", \"ret\": {\"ptr\": \"void\"}, \"params\": [{\"name\": \"n\", " ++
     "\"type\": \"ulong\"}], \"body\": [{\"kind\": \"return\", \"value\": {\"kind\": \"cast\", " ++
     "\"type\": {\"ptr\": \"void\"}, \"e\": {\"kind\": \"var\", \"name\": \"n\"}}}]}]}"
@@ -3527,7 +3562,7 @@ private def runHeapDecls : IO Unit := do
   | .ok _ => throw (IO.userError "heap: a definition of malloc accepted")
   -- and a name 7.22.3 does not give
   match (Lean.fromJson? (← ofExcept (Lean.Json.parse
-      "{\"schema_version\": 19, \"file\": \"t.c\", \"libs\": [\"puts\"], \"functions\": []}"))
+      "{\"schema_version\": 20, \"file\": \"t.c\", \"libs\": [\"puts\"], \"functions\": []}"))
       : Except String CProgram) with
   | .error e =>
     if (e.splitOn "unknown library function puts").length < 2 then
@@ -3620,7 +3655,7 @@ private def runFnTypes : IO Unit := do
     if (got.splitOn want).length < 2 then
       throw (IO.userError s!"fnTypes: {src}: expected {want}, got {got}")
   -- a document whose function type carries a qualifier (6.7.3p9)
-  let doc := "{\"schema_version\": 19, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", " ++
+  let doc := "{\"schema_version\": 20, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", " ++
     "\"ret\": \"int\", \"params\": [{\"name\": \"p\", \"type\": {\"ptr\": {\"const\": true, " ++
     "\"fn\": \"int\", \"params\": [\"int\"]}}}], \"body\": [{\"kind\": \"return\", \"value\": " ++
     "{\"kind\": \"intlit\", \"radix\": 10, \"suffix\": \"\", \"value\": 0}}]}]}"
@@ -4735,24 +4770,24 @@ where
     | .codeLoc _ s        => findCastStmt s
     | _                   => none
 
--- schema_version gate: v18 and missing-version docs must be rejected with a
+-- schema_version gate: v19 and missing-version docs must be rejected with a
 -- clear error naming found and expected versions, before any field is read
 private def runSchemaVersionTest : IO Unit := do
-  -- schema_version 18: error must name both versions, not mention "radix"
-  let sv18doc := "{\"schema_version\": 18, \"file\": \"t.c\", \"functions\": []}"
-  let j ← ofExcept (Lean.Json.parse sv18doc)
+  -- schema_version 19: error must name both versions, not mention "radix"
+  let sv19doc := "{\"schema_version\": 19, \"file\": \"t.c\", \"functions\": []}"
+  let j ← ofExcept (Lean.Json.parse sv19doc)
   match (Lean.fromJson? j : Except String CProgram) with
-  | .ok _  => throw (IO.userError "schema_version gate: v18 doc unexpectedly accepted")
+  | .ok _  => throw (IO.userError "schema_version gate: v19 doc unexpectedly accepted")
   | .error msg =>
     if !msg.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: error has wrong prefix: {msg}")
-    if (msg.splitOn "18").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name found version 18: {msg}")
     if (msg.splitOn "19").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name expected version 19: {msg}")
+      throw (IO.userError s!"schema_version gate: error does not name found version 19: {msg}")
+    if (msg.splitOn "20").length < 2 then
+      throw (IO.userError s!"schema_version gate: error does not name expected version 20: {msg}")
     if (msg.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: error mentions 'radix' (too late): {msg}")
-    IO.println s!"schema_version gate (v18 rejected): {msg}"
+    IO.println s!"schema_version gate (v19 rejected): {msg}"
   -- missing schema_version: also rejected before field parsing
   let nodoc := "{\"file\": \"t.c\", \"functions\": []}"
   let j2 ← ofExcept (Lean.Json.parse nodoc)
@@ -4761,8 +4796,8 @@ private def runSchemaVersionTest : IO Unit := do
   | .error msg2 =>
     if !msg2.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: missing-version error has wrong prefix: {msg2}")
-    if (msg2.splitOn "19").length < 2 then
-      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 19: {msg2}")
+    if (msg2.splitOn "20").length < 2 then
+      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 20: {msg2}")
     if (msg2.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: missing-version error mentions 'radix': {msg2}")
     IO.println s!"schema_version gate (missing rejected): {msg2}"
@@ -6010,7 +6045,17 @@ private def oracleCases : List (Bool × String) := [
           "int f(void){ return calloc; }"),
   (false, "void *malloc(unsigned long); enum e { malloc = 2 };\n" ++
           "int f(int k){ return malloc + k; }"),
-  (false, "enum e { free = 1 }; void free(void *);\nint f(void){ return free + 3; }")]
+  (false, "enum e { free = 1 }; void free(void *);\nint f(void){ return free + 3; }"),
+  -- a label twice (6.8.1p3), a goto to no label (6.8.6.1p1), a continue
+  -- in no loop (6.8.6.2p1), a label on a declaration (6.8.1), and the
+  -- computed goto and label address C does not have
+  (false, "int f(int k){ L: k++; L: return k; }"),
+  (false, "int f(int k){ if (k) goto out; return k; }"),
+  (false, "int f(int k){ if (k) continue; return k; }"),
+  (false, "int f(int k){ switch (k) { case 1: continue; } return k; }"),
+  (false, "int f(int k){ goto L; L: int x = k; return x; }"),
+  (false, "int f(void *p){ goto *p; out: return 0; }"),
+  (false, "int f(void){ void *p = &&out; out: return p != 0; }")]
 
 -- our own verdict: frontend-reject or any pipeline error means reject
 private def pipelineAccepts (src : String) (path : String) : IO Bool := do
@@ -6822,6 +6867,7 @@ def main : IO Unit := do
   runCommaVoid
   runCallOrder
   runLoopTest
+  runLabelChecks
   runStatics
   runInits
   runVoids

@@ -578,6 +578,7 @@ def step? (c : Config) : Option Next :=
       | .dowhile _ _   => none
       | .for_ _ _ _ _  => none
       | .switch _ _    => none
+      | .label _ | .goto _ _ | .contin => none
 
 -- relational small-step semantics
 inductive Step : Config → Next → Prop
@@ -1264,7 +1265,7 @@ theorem step?_sound : ∀ c n, step? c = some n → Step c n := by
             exact Step.objTrap hcont hi
           · rename_i m hi; cases Option.some.inj h
             exact Step.objOk hcont hi
-      | .dowhile _ _ | .for_ _ _ _ _ | .switch _ _ =>
+      | .dowhile _ _ | .for_ _ _ _ _ | .switch _ _ | .label _ | .goto _ _ | .contin =>
           simp only [step?, hcont] at h; simp at h
 
 -- completeness: Step implies step? gives the same result

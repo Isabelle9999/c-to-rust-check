@@ -1,10 +1,16 @@
 # VERSIONS
-JSON AST schema: 19
+JSON AST schema: 20
 Semantics version: 16
 
-The Lean importer accepts only schema_version 19.  Documents with a missing or
+The Lean importer accepts only schema_version 20.  Documents with a missing or
 different schema_version are rejected before any other field is read, with an error
 naming the found and expected versions.
+
+Schema v19 → v20: statement kinds `label` (field `name`, C11 6.8.1), `goto`
+(field `label`, and an optional `id`, the goto's number in its function,
+0 when absent; 6.8.6.1) and `continue` (6.8.6.2).  A labeled statement is its
+`label` marker followed by its statement in the same list, and a null
+statement (6.8.3) emits nothing.
 
 Schema v18 → v19: the last member of a struct may carry `"flex": true`, a
 flexible array member (C11 6.7.2.1p18), its `"type"` the element's; the
