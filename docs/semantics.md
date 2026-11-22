@@ -466,7 +466,7 @@ this semantics does.
 | Shift count ≥ the promoted left operand's width, or negative | Undefined behavior | `.trapped .shiftOverflow` |
 | Signed `<<` with a negative left operand, or a result that doesn't fit the promoted left operand's type (C11 §6.5.7p4) | Undefined behavior | Same as signed integer overflow above: `a * 2^count` wraps modulo `2^width` for the promoted left operand's own `IntType`; no trap. In detection mode (§5.4), `.trapped .badLeftShift` |
 | Read of uninitialized variable | Undefined behavior | `.trapped (.uninitRead name)` |
-| A forward `goto` over a scalar declaration that execution already reached in the same block instance, after an earlier backward jump (`L: if (n) goto M; int x = 1; n = 1; goto L; M: return x;`) | Defined: the object's lifetime is the block's (6.2.4p6), and it keeps the value it has | The scalar is bound with no value, as for every declaration a jump passes, and a read traps `.trapped (.uninitRead name)`, in both modes: `jump` sees the positions, not which declarations this block instance reached (§5.18) |
+| A forward `goto` over a scalar declaration, both ends in a list entered anew since the scalar was last set: the next pass of a loop body (`for (i = 0; i < 2; i++) { if (i) goto M; int x = 5; M: r += x; }`) | Undefined behavior: the declaration is not reached in this instance, so the value is indeterminate (6.2.4p6, 6.3.2.1p2) | The scalar keeps the earlier pass's value, and the read gives it instead of trapping `.trapped (.uninitRead name)`, in both modes: a missed report, never a false trap. `jump` keeps a passed declaration's binding in the lists both ends share, since a run may have reached it in this instance, and sees the positions, not which declarations this instance reached (§5.18) |
 | Use of an indeterminate value: a memory object's never-written bytes, or a value computed from them (§5.2) | Undefined behavior where it is used | `.trapped .indetUse` where it decides a condition, computes an address, divides, or crosses a call, `.mallocIndet` or `.reallocIndet` for bytes `malloc` gave or `realloc` added (§5.15); a copy or an operation on it gives another indeterminate value |
 | Subscript of an array outside its length, also inside the enclosing array (`a[1][7]` in `int a[4][5]`) | Undefined behavior | `.trapped (.indexOOB name idx len)`, against the subscripted array type's own length |
 | Pointer arithmetic leaving its array (start to one past the end), or from a null pointer | Undefined behavior | `.trapped .ptrArithOOB` at the arithmetic, whether or not the result is dereferenced |
@@ -2639,16 +2639,21 @@ the blocks of the run and the lifetimes are the ones 6.2.4p6 gives.
   allocated (`allocObjs`), their bytes indeterminate, and no initializer
   the jump passes runs (6.8p3).  An allocation the 16 MiB limit refuses
   ends the run `outOfMemory`, as a block's entry does.
-- **The passed declarations.**  Every scalar declaration the jump passes
-  is bound with no value: at level d, those strictly between the goto's
-  statement and the label's when the goto is before it; at every deeper
-  level, those before the label's position.  A read of one is the
-  `uninitRead` trap, never `unboundVar` and never stuck.  A backward jump
-  at level d binds nothing: execution reaches those declarations again,
-  and each binds its scalar as its step does, to its initializer's value
-  or to none (6.2.4p6).  A forward jump over a declaration a backward jump
-  already took this block instance past binds it with no value too, where C
-  keeps its value (deviation table).
+- **The passed declarations.**  At every level deeper than d, the lists
+  the jump enters, new instances, each scalar declaration before the
+  label's position is bound with no value.  At level d, a list both ends
+  share, a declaration strictly between the goto's statement and the
+  label's, when the goto is before it, keeps its scalar's binding, since
+  execution may have reached it in this instance after a backward jump and
+  C keeps that value (6.2.4p6); a scalar not bound yet is bound with no
+  value.  Levels above d hold no passed declaration.  A read of a scalar
+  with no value is the `uninitRead` trap, never `unboundVar` and never
+  stuck.  A backward jump at level d binds nothing: execution reaches
+  those declarations again, and each binds its scalar as its step does, to
+  its initializer's value or to none (6.2.4p6).  A forward jump at level d
+  in a list entered anew since the scalar was last set, the next pass of a
+  loop body, keeps the earlier pass's value where C makes it indeterminate
+  (deviation table).
 - **The frames.**  `kontAt` builds the continuation a run that reached the
   label would have, down the label's path from `.stop`: a block's level
   pushes a scope frame with its blocks (the kept ones, outermost first,
@@ -2676,7 +2681,8 @@ rejections, each for its reason on its line.  `runGotoSteps` runs jumps
 forward over a declaration with and without an initializer, back in a
 retry, out of two loops (and a pointer into the block left, `deadDeref`),
 into a loop body, into a block past an array's initializer (`indetUse`),
-back over an object with and without an initializer, within a block that
+into a block and into a loop body past a scalar's initializer
+(`uninitRead`), back over an object with and without an initializer, within a block that
 keeps its object's address and value, and from an `if`'s then arm into its
 else arm, each in both modes, and steps a body without the label to
 `unknownLabel`.  `runJumpElab` checks the elaboration of `continue` in a
@@ -2688,11 +2694,14 @@ render.  `runGoto` runs `tests/locations/goto.c`: f(0) to f(14), the
 jumps C defines (a cleanup ladder, leaving nested loops, a retry, a state
 machine, `continue` in each loop and in a switch, jumps into a loop, into a
 case and back to an earlier one, back over declarations, a block enclosing
-both ends, an else arm, null statements), each at gcc's and clang's value at
+both ends, an else arm, null statements) and f(21) and f(22), a forward
+jump past a scalar declaration and an object's that the block instance
+already reached, keeping their values, each at gcc's and clang's value at
 `-O0` and `-O2` in both modes; f(15) to f(20), the ones it leaves
 undefined, each trapping on its line in both modes (`uninitRead`,
-`deadDeref`, `deadPtrUse`, and `indetUse` three times); and its render,
-compiled by gcc.  Corpus: `goto_cleanup`, a constructor's error path
+`deadDeref`, `deadPtrUse`, and `indetUse` three times); f(23), the
+deviation table's missed report, the earlier pass's value pinned; and its
+render, compiled by gcc.  Corpus: `goto_cleanup`, a constructor's error path
 freeing in reverse what it acquired; `goto_nested`, a search leaving two
 loops by one goto and resuming a row scan by a jump into it; `goto_retry`,
 a retry loop and a jump back over a declaration with an initializer;

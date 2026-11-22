@@ -901,6 +901,9 @@ theorem run_not_stuck {prog : CProgram} {vp : ValidatedProgram} {fn : String}
       exact run_runnable (initConfig_runnable
         (fun _ _ hf => checkCoreForm_body hc (validate_funs hv hf)) hi) fuel c
 
+/-- info: 'contOK_kontAt' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms contOK_kontAt
+
 /-- info: 'step_progress' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms step_progress
 
