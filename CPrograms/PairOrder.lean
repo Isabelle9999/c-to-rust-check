@@ -160,7 +160,7 @@ def start (a b : Int) : Config :=
   { cont := .seq body .stop,
     env := { scalars := ((∅ : Std.HashMap String (Option Value)).insert "a"
       (some (.int int32 a))).insert "b" (some (.int int32 b)) },
-    calls := [], funcs := funs, mem := memStart }
+    calls := [], funcs := funs, mem := memStart, entry := "pair_order" }
 
 
 set_option maxHeartbeats 1000000
@@ -210,6 +210,12 @@ private theorem recordEffTy_blk (bs : Array Memval) (ex : List BlockId) (ty : CT
 private theorem setEffTy_blk (bs : Array Memval) :
     setEffTy (blk0 bs) 0 0 (.struct "pair" 8 4 false) = blk bs := by
   simp [setEffTy, blk, blk0]
+
+-- an object without an initializer is set indeterminate, as s already is
+-- when it is declared; any bs, since csimp unfolds undef8
+private theorem setUndef_blk (bs : Array Memval) (ex : List BlockId) :
+    setUndef (blk bs ex) 0 = blk undef8 ex := by
+  simp [setUndef, blk, undef8]
 
 private theorem wf_blk (bs : Array Memval) (ex : List BlockId) (h : bs.size = 8) : (blk bs ex).wf := by
   refine ⟨by simp [blk], ?_, ?_, ?_, ?_⟩ <;> intro i hi <;> simp [blk] at hi <;> subst hi <;>
@@ -270,7 +276,7 @@ macro_rules
       allocObjs, maxObj, typeSize, typeAlign, chunkOfType, Chunk.size, IntType.minVal,
       IntType.maxVal, IntType.modulus, IntType.width, initObj, topConst, storeAt, storeVal,
       evalExpr, evalDet, evalCond, evalCallArgs, noncall, arrayAt, loadVal, isZero, scopes,
-      seen, expose_blk, effTypeOk, setEffTy_blk, recordEffTy_blk,
+      seen, expose_blk, effTypeOk, setEffTy_blk, recordEffTy_blk, setUndef_blk,
       freeAll, conv, promote, intTy, applyBinop, applyBinopSame, checked, usualArithType, ptrTy?,
       notDead, int32, Std.HashMap.getElem_insert, alloc_blk, objPtr_blk, loadBytes_blk,
       store_lo, store_hi, load_lo, load_hi, load_lo_of_hi, setBytes_size, undef8, pure,

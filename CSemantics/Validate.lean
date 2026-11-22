@@ -161,8 +161,9 @@ def coreNFStmt (inLoop : Bool) : CStmt → Bool
   | .dowhile _ _   => false
   | .for_ _ _ _ _  => false
   | .switch _ _    => false
-  -- no step takes these yet
-  | .label _ | .goto _ _ | .contin => false
+  | .label _ | .goto _ _ => true
+  -- lowered to a goto
+  | .contin        => false
   | .block body    => body.attach.all (fun ⟨s, _⟩ => coreNFStmt inLoop s)
   | .codeLoc _ s   => coreNFStmt inLoop s
 termination_by s => sizeOf s
@@ -848,4 +849,4 @@ def initConfig (vp : ValidatedProgram) (fn : String) (args : List Arg) (detect :
     | some (_, b) => m.insert b f.name
     | none        => m) ∅
   return { cont := .seq f.body .stop, env := { scalars, objs := statics, detect }, calls := [],
-           funcs := vp.funs, fns, mem, statics }
+           funcs := vp.funs, fns, mem, statics, entry := fn }

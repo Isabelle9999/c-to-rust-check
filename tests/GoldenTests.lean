@@ -2070,9 +2070,11 @@ private def trapInput : Trap → Option Int
   | .signedOverflow => some 16 | .badLeftShift => some 17 | .unsequenced => some 20
   | .literalWrite => some 21 | .misaligned => some 22 | .invalidBool => some 23
   | .addrTruncated => some 24 | .aliasViolation => some 25
-  -- rejected before a run: validate (unboundVar, unknownFunction), core
-  -- form (notCore), the type checker (unrepresentableLiteral)
-  | .unboundVar _ | .notCore _ | .unknownFunction _ | .unrepresentableLiteral _ _ _ => none
+  -- rejected before a run: validate (unboundVar, unknownFunction,
+  -- unknownLabel), core form (notCore), the type checker
+  -- (unrepresentableLiteral)
+  | .unboundVar _ | .notCore _ | .unknownFunction _ | .unknownLabel _
+  | .unrepresentableLiteral _ _ _ => none
   -- reached by runHeapOps instead: trap_classes.c cannot declare the
   -- allocation functions without moving the lines tests/crun_test.sh pins
   | .doubleFree | .invalidFree | .mallocIndet | .reallocIndet => none
@@ -2123,7 +2125,7 @@ private def runUbTable : IO Unit := do
     .signedOverflow, .badLeftShift, .unsequenced, .literalWrite, .misaligned, .invalidBool,
     .addrTruncated, .aliasViolation, .doubleFree, .invalidFree, .mallocIndet, .reallocIndet,
     .badFnCall, .unboundVar "x", .notCore "c",
-    .unknownFunction "g", .unrepresentableLiteral 0 .dec ""]
+    .unknownFunction "g", .unknownLabel "L", .unrepresentableLiteral 0 .dec ""]
   let name (t : Trap) := ((toString (repr t)).splitOn " ").head!.replace "Trap." ""
   let doc ← IO.FS.readFile "docs/semantics.md"
   let sec := ((doc.splitOn "## 5.5 Undefined behavior table").getD 1 "").splitOn "\n## " |>.head!
@@ -2337,6 +2339,62 @@ private def runLabelChecks : IO Unit := do
   IO.println ("labels: read from the front end, each before its statement and a null statement as " ++
     "nothing; a label twice in a function, a goto to a label it does not have and a continue " ++
     "outside a loop rejected, each for its reason at its line")
+
+-- goto (C11 6.8.6.1) to its label, with the lifetimes 6.2.4p6 and 6.8p3
+-- give the blocks a jump leaves, keeps and enters, each in both modes
+private def runGotoSteps : IO Unit := do
+  let out := "int f(int k) { int r = 0; int *p = 0; while (1) { while (1) { int y = k; p = &y; " ++
+    "r = 7; goto out; } } out: if (k) return *p; return r; }"
+  let cases : List (String × Int × (RunResult → Bool)) := [
+    -- over a declaration with an initializer: no value
+    ("int f(int k) { goto L; int x = 1; L: return x + k; }", 0,
+      fun | .trapped (.uninitRead "x") _ => true | _ => false),
+    -- over one without: bound, so stored and read
+    ("int f(int k) { goto L; int x; L: x = k + 1; return x; }", 4,
+      fun | .done (some (.int _ 5)) => true | _ => false),
+    -- a retry loop
+    ("int f(int k) { int n = 0; again: n++; if (n < 3) goto again; return n + k; }", 0,
+      fun | .done (some (.int _ 3)) => true | _ => false),
+    -- out of two loops; a pointer to an object of the block it left is dead
+    (out, 0, fun | .done (some (.int _ 7)) => true | _ => false),
+    (out, 1, fun | .trapped .deadDeref _ => true | _ => false),
+    -- into a loop body: the rest of it, then the test
+    ("int f(int k) { int i = k; int s = 0; goto in; while (i < 3) { s += 10; in: s++; i++; } " ++
+      "return s; }", 0,
+      fun | .done (some (.int _ 23)) => true | _ => false),
+    -- into a block past an array's initializer
+    ("int f(int k) { goto in; { int a[2] = {1, 2}; in: return a[k]; } }", 0,
+      fun | .trapped .indetUse _ => true | _ => false),
+    -- back over an object with an initializer: it runs again
+    ("int f(int k) { int n = 0; int s = k; { back: ; int a[1] = {n}; s += a[0]; n++; " ++
+      "if (n < 3) goto back; } return s; }", 0,
+      fun | .done (some (.int _ 3)) => true | _ => false),
+    -- back over one without: indeterminate again
+    ("int f(int k) { int n = 0; { back: ; int a[1]; if (n) return a[0]; a[0] = k; n++; " ++
+      "goto back; } }", 5,
+      fun | .trapped .indetUse _ => true | _ => false),
+    -- a block enclosing both ends keeps its object's address and value
+    ("int f(int k) { int r = 0; int n = 0; { int x = k; int *p = &x; again: n++; " ++
+      "{ int y = n; int *q = &y; if (*q < 2) goto again; } r = (p == &x) * 10 + *p; } return r; }", 5,
+      fun | .done (some (.int _ 15)) => true | _ => false),
+    -- from an if's then arm into its else arm
+    ("int f(int k) { int r = 0; if (k) { r = 1; goto e; } else { r = 2; e: r += 10; } return r; }", 1,
+      fun | .done (some (.int _ 11)) => true | _ => false)]
+  for (src, k, ok) in cases do
+    for d in [false, true] do
+      let r ← runSrc src [.scalar (vi32 k)] d
+      if !ok r then throw (IO.userError s!"goto: {src} f({k}) detect={d}: got {repr r}")
+  -- a body without the label: step? itself traps
+  let body : List CStmt := [.goto "L" 0, .ret (some (.intlit 0 .dec ""))]
+  let fn : CFunc := { name := "g", ret := .scalar ⟨true, .int_⟩ false, params := [], body }
+  let c : Config := { cont := .seq body .stop, env := { scalars := ∅ }, calls := [],
+                      funcs := (∅ : Std.HashMap String CFunc).insert "g" fn, entry := "g" }
+  match step? c with
+  | some (.halt (.trapped (.unknownLabel "L"))) => pure ()
+  | r => throw (IO.userError s!"goto: no label: got {repr r}")
+  IO.println ("goto: jumps forward, backward, out of loops and blocks and into them reach their " ++
+    "labels with the lifetimes C11 6.2.4p6 gives, in both modes; a goto whose label is not " ++
+    "found traps unknownLabel")
 
 -- objects with static storage (tests/locations/statics.c): f(0) reads a
 -- zero pointer, f(1) writes a const one; f(2)-f(5) give C's values. Then
@@ -6049,6 +6107,11 @@ private def oracleCases : List (Bool × String) := [
   -- a label twice (6.8.1p3), a goto to no label (6.8.6.1p1), a continue
   -- in no loop (6.8.6.2p1), a label on a declaration (6.8.1), and the
   -- computed goto and label address C does not have
+  -- a forward goto, a backward one and one out of a nested loop
+  (true,  "int f(int k){ if (k) goto out; k = 2; out: return k; }"),
+  (true,  "int f(int k){ int n = 0; again: n++; if (n < k) goto again; return n; }"),
+  (true,  "int f(int k){ int i, j; for (i = 0; i < k; i++) for (j = 0; j < k; j++) " ++
+          "if (i * j > 4) goto done; done: return k; }"),
   (false, "int f(int k){ L: k++; L: return k; }"),
   (false, "int f(int k){ if (k) goto out; return k; }"),
   (false, "int f(int k){ if (k) continue; return k; }"),
@@ -6868,6 +6931,7 @@ def main : IO Unit := do
   runCallOrder
   runLoopTest
   runLabelChecks
+  runGotoSteps
   runStatics
   runInits
   runVoids

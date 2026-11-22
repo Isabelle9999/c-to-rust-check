@@ -564,6 +564,67 @@ private theorem contOK_unwind {k k' : Kont} (hk : contOK k) (hu : unwindToLoop k
       simp only [contOK] at hk
       exact ih hk hu
 
+private theorem all_drop {q : CStmt → Bool} {ss : List CStmt} (n : Nat) (h : ss.all q = true) :
+    (ss.drop n).all q = true :=
+  List.all_eq_true.mpr fun x hx => List.all_eq_true.mp h x (List.mem_of_mem_drop hx)
+
+private theorem coreNF_unLoc {b : Bool} {s : CStmt} (h : coreNFStmt b s = true) :
+    coreNFStmt b (unLoc s) = true := by
+  cases s with
+  | codeLoc l s => simpa [unLoc, coreNFStmt] using h
+  | _ => exact h
+
+-- the continuation a goto builds is one a run reaches: core below each
+-- frame, a loop frame under a seq
+theorem contOK_kontAt {ss : List CStmt} {k k' : Kont} {loc : Option Loc}
+    {ids : List (List BlockId)} {p : List (Nat × Bool)}
+    (hs : ss.all (coreNFStmt (unwindToLoop k).isSome) = true) (hk : contOK k = true)
+    (h : kontAt ss k loc ids p = some k') : contOK k' = true ∧ seqCanPop k' = true := by
+  induction p generalizing ss k loc ids with
+  | nil => simp [kontAt] at h
+  | cons x p ih =>
+    obtain ⟨i, e⟩ := x
+    cases p with
+    | nil =>
+        simp only [kontAt, Option.some.injEq] at h; subst h
+        simp only [contOK, Bool.and_eq_true, seqCanPop]
+        exact ⟨⟨all_drop i hs, hk⟩, trivial⟩
+    | cons y q =>
+        simp only [kontAt] at h
+        split at h
+        · simp at h
+        · rename_i s hget
+          have hs2 := coreNF_unLoc (List.all_eq_true.mp hs s (List.mem_of_getElem? hget))
+          have hr : contOK (.seq (ss.drop (i + 1)) k) = true := by
+            simp only [contOK, Bool.and_eq_true]; exact ⟨all_drop _ hs, hk⟩
+          split at h
+          · rename_i b b0 bs hu
+            rw [hu] at hs2
+            refine ih ?_ (by simpa [contOK] using hr) h
+            simpa [coreNFStmt, unwindToLoop] using hs2
+          · rename_i c b _ hu
+            rw [hu] at hs2
+            simp only [coreNFStmt, Bool.and_eq_true] at hs2
+            refine ih ?_ ?_ h
+            · simpa [unwindToLoop] using hs2.2
+            · simp only [contOK, Bool.and_eq_true, seqCanPop] at hr ⊢
+              exact ⟨⟨by simpa using hs2.2, trivial⟩, hr⟩
+          · rename_i _ cnd thn els hu
+            rw [hu] at hs2
+            refine ih ?_ hr h
+            cases e <;> cases els <;> simp_all [coreNFStmt, unwindToLoop]
+          · simp at h
+
+-- a goto's continuation is kontAt's over the running function's body
+private theorem jump_kont {c : Config} {l : String} {n : Nat} {k k' : Kont} {env : Env} {m : Mem}
+    (h : jump c l n k = .ok (k', env, m)) :
+    ∃ cf ids p, c.funcs[curFn c]? = some cf ∧ kontAt cf.body .stop none ids p = some k' := by
+  simp only [jump] at h
+  repeat' split at h
+  all_goals first
+    | (cases h; done)
+    | (cases h; exact ⟨_, _, _, by assumption, by assumption⟩)
+
 private theorem contOK_tail {s : CStmt} {rest : List CStmt} {k : Kont}
     (h : contOK (.seq (s :: rest) k)) :
     coreNFStmt (unwindToLoop k).isSome s ∧ contOK (.seq rest k) := by
@@ -618,7 +679,7 @@ theorem step_progress {c : Config} (h : Runnable c) : step? c ≠ none := by
           simp only [coreNFStmt, Option.isSome_iff_exists] at hs
           obtain ⟨k', hk'⟩ := hs
           simp [step?, hc, hk']
-      | dowhile _ _ | for_ _ _ _ _ | switch _ _ | label _ | goto _ _ | contin =>
+      | dowhile _ _ | for_ _ _ _ _ | switch _ _ | contin =>
           simp [coreNFStmt] at hs
       | decl _ _ init =>
           cases init with
@@ -673,7 +734,7 @@ theorem step_runnable {c c' : Config} (h : Runnable c) (hs : Step c (.cont c')) 
       exact ⟨⟨hs, hr.1⟩, hr.2⟩
   | declNone hcont | declOk hcont _ _ | assignScalar hcont _ _ _ | assignIndex hcont _
   | exprstmtOk hcont _ _ | whlEnterSkip hcont _ _ | assignDeref hcont _ | assignBits hcont _ | objOk hcont _
-  | heapDecl hcont _ _ | heapAssign hcont _ _ _ | heapExprstmt hcont _ _ =>
+  | heapDecl hcont _ _ | heapAssign hcont _ _ _ | heapExprstmt hcont _ _ | labelSkip hcont =>
       rw [hcont] at hk
       exact ⟨(contOK_tail hk).2, rfl, hfr, hf⟩
   | ptrDecl hcont _ | ptrAssign hcont _ _ | ptrExprstmt hcont _ =>
@@ -684,6 +745,10 @@ theorem step_runnable {c c' : Config} (h : Runnable c) (hs : Step c (.cont c')) 
       have hs := hk.1.1
       simp only [coreNFStmt, Option.all_some, coreNFExpr, Bool.false_or] at hs ⊢
       exact coreNF_callPtr _ hs
+  | gotoJump _ hj =>
+      obtain ⟨cf, _, _, hcf, hk'⟩ := jump_kont hj
+      obtain ⟨h1, h2⟩ := contOK_kontAt (by simpa [unwindToLoop] using hf _ _ hcf) rfl hk'
+      exact ⟨h1, h2, hfr, hf⟩
   | brkUnwind hcont hu =>
       rw [hcont] at hk
       obtain ⟨h1, h2⟩ := contOK_unwind (contOK_tail hk).2 hu

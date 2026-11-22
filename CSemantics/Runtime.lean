@@ -363,6 +363,7 @@ inductive Trap where
   | uninitRead      (name : String)           -- declared but never assigned
   | notCore         (constructor : String)    -- surface-only in evalExpr
   | unknownFunction (name : String)           -- call to undeclared function
+  | unknownLabel    (name : String)           -- goto whose label or own position is not found
   | noReturnValue          (fn : String)             -- dest=some but callee returned void
   | unrepresentableLiteral (v : Int) (radix : LitRadix) (suffix : String)
   | nullDeref | deadDeref | oobDeref | constWrite
@@ -418,7 +419,8 @@ def Trap.j2 : Trap → List Nat
   | .doubleFree | .invalidFree => [179]
   | .mallocIndet => [180]
   | .reallocIndet => [181]
-  | .unboundVar _ | .notCore _ | .unknownFunction _ | .unrepresentableLiteral _ _ _ => []
+  | .unboundVar _ | .notCore _ | .unknownFunction _ | .unknownLabel _
+  | .unrepresentableLiteral _ _ _ => []
 
 -- the clauses J.2 cites for its entry n
 def j2Clause : Nat → String
@@ -512,6 +514,8 @@ structure Config where
   mem     : Mem := Mem.empty
   -- objects with static storage, every function's from its call
   statics : Std.HashMap String (CType × BlockId) := ∅
+  -- the function the run started in
+  entry   : String := ""
   deriving Repr, BEq
 
 -- construction sanity: empty call stack, one scalar binding, one statement

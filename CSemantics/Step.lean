@@ -28,6 +28,87 @@ def scopes (toLoop : Bool) : Kont → List BlockId
   | .loop _ _ k _ => if toLoop then [] else scopes toLoop k
   | .scope ids k  => ids ++ scopes toLoop k
 
+-- the function running: the innermost call's callee, else the run's first
+def curFn (c : Config) : String :=
+  match c.calls with
+  | fr :: _ => fr.callee
+  | []      => c.entry
+
+-- each scope frame's blocks, innermost first, to the end of the activation
+def scopeFrames : Kont → List (List BlockId)
+  | .stop         => []
+  | .seq _ k      => scopeFrames k
+  | .loop _ _ k _ => scopeFrames k
+  | .scope ids k  => ids :: scopeFrames k
+
+-- the position of the first statement p holds of, in statement order: at
+-- each level the index of the statement holding it and whether through an
+-- if's else arm; a codeLoc adds no level
+mutual
+def pathIn (p : CStmt → Bool) (s : CStmt) : Option (Bool × List (Nat × Bool)) :=
+  if p s then some (false, []) else
+  match s with
+  | .codeLoc _ s        => pathIn p s
+  | .block b | .whl _ b => (pathFrom p 0 b).map ((false, ·))
+  | .ite _ t none       => (pathFrom p 0 t).map ((false, ·))
+  | .ite _ t (some e)   =>
+      match pathFrom p 0 t with
+      | some q => some (false, q)
+      | none   => (pathFrom p 0 e).map ((true, ·))
+  | _                   => none
+
+def pathFrom (p : CStmt → Bool) (i : Nat) : List CStmt → Option (List (Nat × Bool))
+  | []      => none
+  | s :: ss =>
+      match pathIn p s with
+      | some (e, q) => some ((i, e) :: q)
+      | none        => pathFrom p (i + 1) ss
+end
+
+def pathTo (p : CStmt → Bool) (ss : List CStmt) : Option (List (Nat × Bool)) :=
+  pathFrom p 0 ss
+
+-- the continuation a run that reached the path's position in ss has: the
+-- frames blockEnter (a block's from ids, outermost first), whlEnterLoop (at
+-- loc, the nearest codeLoc above) and iteTrue/iteFalse push
+def kontAt (ss : List CStmt) (k : Kont) (loc : Option Loc) (ids : List (List BlockId)) :
+    List (Nat × Bool) → Option Kont
+  | []           => none
+  | [(i, _)]     => some (.seq (ss.drop i) k)
+  | (i, e) :: p  =>
+      match ss[i]? with
+      | none   => none
+      | some s =>
+          let loc := match s with
+            | .codeLoc l _ => some l
+            | _            => loc
+          match unLoc s, ids with
+          | .block b, b0 :: bs => kontAt b (.scope b0 (.seq (ss.drop (i + 1)) k)) loc bs p
+          | .whl c b, _        => kontAt b (.loop c b (.seq (ss.drop (i + 1)) k) loc) loc ids p
+          | .ite _ t els, _    =>
+              kontAt (if e then els.getD [] else t) (.seq (ss.drop (i + 1)) k) loc ids p
+          | _, _               => none
+
+-- the list, index and statement (codeLoc seen through) at each level of a path
+def levels (ss : List CStmt) : List (Nat × Bool) → List (List CStmt × Nat × CStmt)
+  | []          => []
+  | (i, e) :: p =>
+      match ss[i]?.map unLoc with
+      | none   => []
+      | some s =>
+          let inner := match s, e with
+            | .block b, _ | .whl _ b, _ => b
+            | .ite _ t _, false         => t
+            | .ite _ _ els, true        => els.getD []
+            | _, _                      => []
+          (ss, i, s) :: levels inner p
+
+-- the scalars the statements declare directly
+def declsIn (ss : List CStmt) : List String :=
+  ss.filterMap fun s => match unLoc s with
+    | .decl x _ _ => some x
+    | _           => none
+
 -- evalCallArgs: each argument's value bound to its parameter, or a Trap; an
 -- array argument is its first element's address (C11 6.3.2.1p3, 6.7.6.3p7)
 def evalCallArgs (mem : Mem) (env : Env) (params : List Param) (args : List CExpr)
@@ -132,16 +213,17 @@ def storeIndex (mem : Mem) (env : Env) (b i e : CExpr) : Except Trap Mem := do
   return if env.detect then recordEffTy m ty q else m
 
 -- an obj statement: store the initializer in the object's block, then a
--- const object turns read-only (D1); without one, the block is still as
--- allocated, never written. An object of a loop's condition is set on each
--- pass, a const one too (C11 6.5.2.5p15)
+-- const object turns read-only (D1); without one, its bytes indeterminate,
+-- as allocated, also when a backward goto reaches it again (C11 6.2.4p6).
+-- An object of a loop's condition is set on each pass, a const one too
+-- (C11 6.5.2.5p15)
 def initObj (mem : Mem) (env : Env) (x : String) (ty : CType) (init : Option CExpr) :
     Except Trap Mem := do
   let b ← match env.objs[x]? with
     | .some (_, b) => pure b
     | .none        => throw (.unboundVar x)
   let m ← match init with
-    | .none   => pure mem
+    | .none   => pure (setUndef (if topConst ty then setWritable mem b else mem) b)
     | .some e => do
       let mem := seen mem env [e]
       let v ← evalExpr mem env e
@@ -167,6 +249,45 @@ def allocObjs (m : Mem) (os : Std.HashMap String (CType × BlockId)) :
 
 def freeAll (m : Mem) (ids : List BlockId) : Mem :=
   ids.foldl (fun m b => (free m b).getD m) m
+
+-- goto l (C11 6.8.6.1), the n-th of the function: the label's position by a
+-- search of the function's body; the blocks enclosing both ends keep their
+-- objects, the ones it leaves end and the ones it enters start them
+-- indeterminate (6.2.4p6, 6.8p3), and a scalar whose declaration it passes
+-- has no value
+def jump (c : Config) (l : String) (n : Nat) (k : Kont) : Except Outcome (Kont × Env × Mem) :=
+  let f := curFn c
+  match c.funcs[f]? with
+  | none    => .error (.trapped (.unknownFunction f))
+  | some cf =>
+  match pathTo (· == .label l) cf.body, pathTo (· == .goto l n) cf.body with
+  | some pl, some pg =>
+      let d := ((pl.zip pg).takeWhile fun (a, b) => a == b).length
+      let lv := levels cf.body pl
+      -- frames of the blocks enclosing both ends
+      let nk := ((lv.take d).filter fun (_, _, s) => s matches .block _).length
+      let fs := scopeFrames k
+      let mem := (fs.take (fs.length - nk)).foldl freeAll c.mem
+      let entered := (lv.drop d).filterMap fun (_, _, s) => match s with
+        | .block b => some b
+        | _        => none
+      let r := entered.foldl (fun r b => r.bind fun (m, os, acc) =>
+        (allocObjs m os (blockObjs b)).map fun (m, os, ids) => (m, os, acc ++ [ids]))
+        (some (mem, c.env.objs, []))
+      match r with
+      | none => .error .outOfMemory
+      | some (m, os, nids) =>
+          -- at level d the statements between a goto and the label after
+          -- it, and below, those before the label's position
+          let at_d := match lv[d]?, pg[d]? with
+            | some (ss, i, _), some (j, _) => if j < i then declsIn ((ss.drop (j + 1)).take (i - j - 1)) else []
+            | _, _ => []
+          let xs := at_d ++ (lv.drop (d + 1)).flatMap fun (ss, i, _) => declsIn (ss.take i)
+          let env := { c.env with objs := os, scalars := xs.foldl (fun sc x => sc.insert x none) c.env.scalars }
+          match kontAt cf.body .stop none ((fs.drop (fs.length - nk)).reverse ++ nids) pl with
+          | none    => .error (.trapped (.unknownLabel l))
+          | some k' => .ok (k', env, m)
+  | _, _ => .error (.trapped (.unknownLabel l))
 
 -- a block of n bytes, or none for a request this allocator cannot meet: one
 -- over the object limit on its own or together with the live heap
@@ -575,10 +696,15 @@ def step? (c : Config) : Option Next :=
           match initObj c.mem c.env name ty init with
           | .error t => some (.halt (.trapped t))
           | .ok m    => some (.cont { c with cont := .seq rest k, mem := m })
+      | .label _ => some (.cont { c with cont := .seq rest k })
+      | .goto l n =>
+          match jump c l n k with
+          | .ok (k', env, m) => some (.cont { c with cont := k', env := env, mem := m })
+          | .error o         => some (.halt o)
       | .dowhile _ _   => none
       | .for_ _ _ _ _  => none
       | .switch _ _    => none
-      | .label _ | .goto _ _ | .contin => none
+      | .contin        => none
 
 -- relational small-step semantics
 inductive Step : Config → Next → Prop
@@ -936,6 +1062,17 @@ inductive Step : Config → Next → Prop
       c.cont = .seq (.brk :: rest) k →
       unwindToLoop k = some k' →
       Step c (.cont { c with cont := k', mem := freeAll c.mem (scopes true k) })
+  | labelSkip {c x rest k} :
+      c.cont = .seq (.label x :: rest) k →
+      Step c (.cont { c with cont := .seq rest k })
+  | gotoJump {c l n rest k k' env m} :
+      c.cont = .seq (.goto l n :: rest) k →
+      jump c l n k = .ok (k', env, m) →
+      Step c (.cont { c with cont := k', env := env, mem := m })
+  | gotoHalt {c l n rest k o} :
+      c.cont = .seq (.goto l n :: rest) k →
+      jump c l n k = .error o →
+      Step c (.halt o)
   | blockEnter {c body rest k m os ids} :
       c.cont = .seq (.block body :: rest) k →
       allocObjs c.mem c.env.objs (blockObjs body) = some (m, os, ids) →
@@ -1251,6 +1388,16 @@ theorem step?_sound : ∀ c n, step? c = some n → Step c n := by
           · rename_i k' hunwind; cases Option.some.inj h
             exact Step.brkUnwind hcont hunwind
           · simp at h
+      | .label x =>
+          simp only [step?, hcont] at h; cases Option.some.inj h
+          exact Step.labelSkip hcont
+      | .goto l n =>
+          simp only [step?, hcont] at h
+          split at h
+          · rename_i k' env m hj; cases Option.some.inj h
+            exact Step.gotoJump hcont hj
+          · rename_i o hj; cases Option.some.inj h
+            exact Step.gotoHalt hcont hj
       | .block body =>
           simp only [step?, hcont] at h
           split at h
@@ -1265,7 +1412,7 @@ theorem step?_sound : ∀ c n, step? c = some n → Step c n := by
             exact Step.objTrap hcont hi
           · rename_i m hi; cases Option.some.inj h
             exact Step.objOk hcont hi
-      | .dowhile _ _ | .for_ _ _ _ _ | .switch _ _ | .label _ | .goto _ _ | .contin =>
+      | .dowhile _ _ | .for_ _ _ _ _ | .switch _ _ | .contin =>
           simp only [step?, hcont] at h; simp at h
 
 -- completeness: Step implies step? gives the same result
@@ -1401,6 +1548,12 @@ theorem step?_complete : ∀ c n, Step c n → step? c = some n := by
       simp [step?, hcont, heval, hnonzero]
   | brkUnwind hcont hunwind =>
       simp [step?, hcont, hunwind]
+  | labelSkip hcont =>
+      simp [step?, hcont]
+  | gotoJump hcont hj =>
+      simp [step?, hcont, hj]
+  | gotoHalt hcont hj =>
+      simp [step?, hcont, hj]
   | blockEnter hcont halloc =>
       simp [step?, hcont, halloc]
   | blockOutOfMemory hcont halloc =>

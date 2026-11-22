@@ -1272,6 +1272,31 @@ private def pruneSnaps (body : List CStmt) : Nat → List CStmt
       let body' := pruneL (body.flatMap namesS) body
       if body' == body then body else pruneSnaps body' k
 
+mutual
+-- number the gotos from n in statement order, so each names its own position
+private def numS : CStmt → Nat → CStmt × Nat
+  | .ite c thn els, n =>
+      let (thn, n) := numL thn n
+      let (els, n) := numO els n
+      (.ite c thn els, n)
+  | .whl c body, n => let (b, n) := numL body n; (.whl c b, n)
+  | .block body, n => let (b, n) := numL body n; (.block b, n)
+  | .codeLoc l s, n => let (s, n) := numS s n; (.codeLoc l s, n)
+  | .goto l _, n => (.goto l n, n + 1)
+  | s, n => (s, n)
+
+private def numL : List CStmt → Nat → List CStmt × Nat
+  | [], n => ([], n)
+  | s :: ss, n =>
+      let (s, n) := numS s n
+      let (ss, n) := numL ss n
+      (s :: ss, n)
+
+private def numO : Option (List CStmt) → Nat → Option (List CStmt) × Nat
+  | none, n => (none, n)
+  | some ss, n => let (ss, n) := numL ss n; (some ss, n)
+end
+
 private def elabFuncs (funcTable : List (String × CFunc)) (structs : List CStructDef)
     (statics : List (String × CType)) (lits : Std.HashMap String (List Nat)) (libs : List String) :
     List CFunc → Nat → List CFunc × Nat
@@ -1300,7 +1325,7 @@ private def elabFuncs (funcTable : List (String × CFunc)) (structs : List CStru
       let (fs',   n3) := elabFuncs funcTable structs statics lits libs fs n2
       -- each pass drops a statement, and a snapshot made at most three
       let body'' := pruneSnaps body' (3 * ctx'.snapN + 1)
-      ({ f with params := params, body := wrapObjs (pre ++ body'') } :: fs', n3)
+      ({ f with params := params, body := (numL (wrapObjs (pre ++ body'')) 0).1 } :: fs', n3)
 
 -- enum pre-pass: substitute enumConst and enum type references before elaboration
 
