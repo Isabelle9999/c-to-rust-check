@@ -19,11 +19,13 @@ first function, and the goto's own position by the number the elaborator
 gives each goto; the blocks it leaves end, the ones enclosing both ends
 keep their objects, the ones it enters start with indeterminate objects
 and no initializer it passes runs, and each scalar declaration it passes
-is bound with no value, a read of it trapping `uninitRead` (6.2.4p6,
-6.8p3).  A memory object reached again without an initializer is
+in a block it enters is bound with no value, a read of it trapping
+`uninitRead` (6.2.4p6, 6.8p3); one it passes in a list both ends share
+keeps its binding, and is bound with no value only if not bound yet.  A memory object reached again without an initializer is
 indeterminate again.  `continue` is lowered to the goto 6.8.6.2p2
 defines, so one in a switch reaches its loop; a label a goto names in a
-switch case sets the switch's selector, and an unused label is dropped.
+switch case sets the switch's selector, a block or switch holding one
+stays a block, and an unused label is dropped.
 A goto whose label is not found traps `unknownLabel`, which no validated
 program reaches.
 

@@ -1138,9 +1138,11 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
           CStmt.ite (.binop "<=" (.var kName) (.intlit (i : Int) .dec "")) resid .none) ++
         [CStmt.brk]
       let whileLoop := CStmt.whl (.intlit 1 .dec "") loopBody
-      -- a switch is a block, its controlling expression's objects its own
-      (wrapObjs (sPre ++ [mkDecl ctx1 tName scrutTy s'] ++ hoisted ++ [kDecl] ++ ifChain ++ [whileLoop]),
-       n4, ctx3)
+      -- a switch is a block, its controlling expression's objects its own;
+      -- one holding a label a goto names stays a block, as a block does, so
+      -- a jump into it enters it and binds t, k and the hoisted with no value
+      let ss := sPre ++ [mkDecl ctx1 tName scrutTy s'] ++ hoisted ++ [kDecl] ++ ifChain ++ [whileLoop]
+      (if (ss.flatMap labelsIn).any ctx.labels.contains then [.block ss] else wrapObjs ss, n4, ctx3)
   -- call-position: plain assign whose entire rhs is a call; args cast per callee's
   -- params; result decomposed through a temp when the callee's return type
   -- differs from lhs's static type (same reasoning as the decl-init-call case)

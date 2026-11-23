@@ -2365,6 +2365,12 @@ private def runGotoSteps : IO Unit := do
     -- into a block past an array's initializer
     ("int f(int k) { goto in; { int a[2] = {1, 2}; in: return a[k]; } }", 0,
       fun | .trapped .indetUse _ => true | _ => false),
+    -- into a block past a scalar's initializer: no value
+    ("int f(int k) { goto in; { int x = 1; in: return x + k; } }", 0,
+      fun | .trapped (.uninitRead "x") _ => true | _ => false),
+    -- into a loop body past one
+    ("int f(int k) { goto in; while (k < 3) { int y = 2; in: return y + k; } return 0; }", 0,
+      fun | .trapped (.uninitRead "y") _ => true | _ => false),
     -- back over an object with an initializer: it runs again
     ("int f(int k) { int n = 0; int s = k; { back: ; int a[1] = {n}; s += a[0]; n++; " ++
       "if (n < 3) goto back; } return s; }", 0,
@@ -2440,13 +2446,13 @@ private def runJumpElab : IO Unit := do
     -- falls through the later cases
     ("int f(int k){ int s = 0; if (k == 9) goto mid; switch (k) { case 0: s += 1; mid: s += 10; " ++
       "case 1: s += 100; } return s; }", [(9, 110), (0, 111), (1, 100)],
-      fun | [_, _, _, _, _, .whl _ [.ite _ [_, .label "mid", .assign "=" (.var "__ct1") (.intlit 1 _ _), _] none,
-              _, .brk], _] => true
+      fun | [_, _, .block [_, _, _, .whl _ [.ite _ [_, .label "mid", .assign "=" (.var "__ct1") (.intlit 1 _ _), _] none,
+              _, .brk]], _] => true
           | _ => false),
     -- from one case back to an earlier one, then through the case between
     ("int f(int k){ int s = 0; int n = 0; switch (k) { case 0: back: s += 1; case 1: s += 10; " ++
       "break; case 2: s += 100; if (n++ < 1) goto back; } return s; }", [(2, 111), (0, 11), (1, 10)],
-      fun | [_, _, _, _, _, _, .whl _ (.ite _ [.label "back", .assign "=" (.var "__ct1") (.intlit 1 _ _), _] none :: _),
+      fun | [_, _, .block [_, _, _, _, .whl _ (.ite _ [.label "back", .assign "=" (.var "__ct1") (.intlit 1 _ _), _] none :: _)],
               _] => true
           | _ => false),
     -- into an inner switch's case from outside both: both k set, or the
@@ -2489,19 +2495,21 @@ private def runJumpElab : IO Unit := do
     "labels kept through every lowering, unused ones dropped; a jump into a switch case falls through; " ++
     "gotos numbered; the render compiles")
 
--- goto (tests/locations/goto.c): one case per jump shape. Cases 0 to 14
--- are the ones C defines: each gives the value gcc and clang give at -O0
--- and -O2, in both modes. Cases 15 to 20 are the ones the jumps leave
--- undefined: each traps on its line in both modes. A native build compiles
--- them but main does not run them, since a native build may do anything
--- there
+-- goto (tests/locations/goto.c): one case per jump shape. Cases 0 to 14,
+-- 21 and 22 are the ones C defines: each gives the value gcc and clang
+-- give at -O0 and -O2, in both modes. Cases 15 to 20 and 23 to 25 are the
+-- ones the jumps leave undefined: 15 to 20 and 24 trap on their lines in
+-- both modes, 23 and 25 are the deviation table's missed reports, their
+-- values pinned. A native
+-- build compiles them but main does not run them, since a native build may
+-- do anything there
 private def runGoto : IO Unit := do
   let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/goto.c"] }
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
   let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"goto: {repr e}"))
   let run (k : Int) (d : Bool) := runProgram vp "f" [.scalar (vi32 k)] 10000 d
-  let vals : List Int := [10137, 2687, 5243, 209, 8126, 1046, 418, 2308, 1110, 1111, 369, 66, 133, 11, 9]
-  let ks : List Int := (List.range vals.length).map Int.ofNat
+  let vals : List Int := [10137, 2687, 5243, 209, 8126, 1046, 418, 2308, 1110, 1111, 369, 66, 133, 11, 9, 5, 6]
+  let ks : List Int := (List.range 15).map Int.ofNat ++ [21, 22]
   for (k, v) in ks.zip vals do
     for d in [false, true] do
       match run k d with
@@ -2510,13 +2518,21 @@ private def runGoto : IO Unit := do
       | r => throw (IO.userError s!"goto: f({k}) detect={d}: expected {v}, got {repr r}")
   -- a use C leaves undefined traps on its own line, in both modes
   for (k, t, line) in [((15 : Int), Trap.uninitRead "u", 227), (16, .deadDeref, 238),
-      (17, .deadPtrUse, 249), (18, .indetUse, 258), (19, .indetUse, 267), (20, .indetUse, 277)] do
+      (17, .deadPtrUse, 249), (18, .indetUse, 258), (19, .indetUse, 267), (20, .indetUse, 277),
+      (24, .uninitRead "w", 335)] do
     for d in [false, true] do
       match run k d with
       | .ok (.trapped t' (some l)) =>
         if t' != t || l.line != line then
           throw (IO.userError s!"goto: f({k}) detect={d}: expected {repr t} on line {line}, got {repr t'} on {l.line}")
       | r => throw (IO.userError s!"goto: f({k}) detect={d}: expected {repr t}, got {repr r}")
+  -- the missed reports: the earlier pass's value, the value kept, in both modes
+  for (k, v) in [((23 : Int), (55 : Int)), (25, 7)] do
+    for d in [false, true] do
+      match run k d with
+      | .ok (.done (some (.int _ v'))) =>
+        if v' != v then throw (IO.userError s!"goto: f({k}) detect={d}: expected {v}, got {v'}")
+      | r => throw (IO.userError s!"goto: f({k}) detect={d}: expected {v}, got {repr r}")
   -- against gcc and clang, as runFnPtrs compares. the undefined cases are
   -- warnings by design, each off by the flag that names it: gcc's
   -- maybe-uninitialized (15, 16, 18, 19) and dangling-pointer (16, 17),
@@ -2524,7 +2540,8 @@ private def runGoto : IO Unit := do
   let src ← IO.FS.readFile "tests/locations/goto.c"
   let cSrc := "#include <stdio.h>\n" ++ src ++
     "int main(void) {\n" ++
-    s!"    for (int k = 0; k < {vals.length}; k++) printf(\"%d\\n\", f(k));\n" ++
+    "    int ks[] = {" ++ ", ".intercalate (ks.map toString) ++ "};\n" ++
+    s!"    for (int i = 0; i < {ks.length}; i++) printf(\"%d\\n\", f(ks[i]));\n" ++
     "    return 0;\n" ++
     "}\n"
   let tmpDir := "/tmp/lean_goto"
@@ -2558,7 +2575,9 @@ private def runGoto : IO Unit := do
     "-Wno-unused-variable"] ++ quiet ++ #["-c", "/tmp/lean_goto_render.c", "-o", "/tmp/lean_goto_render.o"] }
   if rc.exitCode != 0 then
     throw (IO.userError s!"goto: rendered program does not compile: {rc.stderr}")
-  IO.println "goto fixture: each jump C defines gives gcc's and clang's value in both modes; each one C leaves undefined traps on its line"
+  IO.println ("goto fixture: each jump C defines gives gcc's and clang's value in both modes, a forward " ++
+    "jump past a declaration already reached keeping its value; each one C leaves undefined traps on " ++
+    "its line, a switch body entered again included, but the missed reports, their values pinned")
 
 -- objects with static storage (tests/locations/statics.c): f(0) reads a
 -- zero pointer, f(1) writes a const one; f(2)-f(5) give C's values. Then

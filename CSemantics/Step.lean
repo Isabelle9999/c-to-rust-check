@@ -253,8 +253,9 @@ def freeAll (m : Mem) (ids : List BlockId) : Mem :=
 -- goto l (C11 6.8.6.1), the n-th of the function: the label's position by a
 -- search of the function's body; the blocks enclosing both ends keep their
 -- objects, the ones it leaves end and the ones it enters start them
--- indeterminate (6.2.4p6, 6.8p3), and a scalar whose declaration it passes
--- has no value
+-- indeterminate (6.2.4p6, 6.8p3); a scalar whose declaration it passes in
+-- a list it enters has no value, and in one both ends share keeps the value
+-- it has, none if not bound yet
 def jump (c : Config) (l : String) (n : Nat) (k : Kont) : Except Outcome (Kont × Env × Mem) :=
   let f := curFn c
   match c.funcs[f]? with
@@ -282,8 +283,9 @@ def jump (c : Config) (l : String) (n : Nat) (k : Kont) : Except Outcome (Kont �
           let at_d := match lv[d]?, pg[d]? with
             | some (ss, i, _), some (j, _) => if j < i then declsIn ((ss.drop (j + 1)).take (i - j - 1)) else []
             | _, _ => []
-          let xs := at_d ++ (lv.drop (d + 1)).flatMap fun (ss, i, _) => declsIn (ss.take i)
-          let env := { c.env with objs := os, scalars := xs.foldl (fun sc x => sc.insert x none) c.env.scalars }
+          let xs := (lv.drop (d + 1)).flatMap fun (ss, i, _) => declsIn (ss.take i)
+          let sc := at_d.foldl (fun sc x => if sc.contains x then sc else sc.insert x none) c.env.scalars
+          let env := { c.env with objs := os, scalars := xs.foldl (fun sc x => sc.insert x none) sc }
           match kontAt cf.body .stop none ((fs.drop (fs.length - nk)).reverse ++ nids) pl with
           | none    => .error (.trapped (.unknownLabel l))
           | some k' => .ok (k', env, m)
