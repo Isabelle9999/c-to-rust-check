@@ -2080,6 +2080,8 @@ private def trapInput : Trap → Option Int
   | .doubleFree | .invalidFree | .mallocIndet | .reallocIndet => none
   -- reached by runFnPtrs instead
   | .badFnCall => none
+  -- reached by runNoProto instead
+  | .argCount _ | .argType _ => none
 
 private def runTrapClasses : IO Unit := do
   let src ← IO.FS.readFile "tests/locations/trap_classes.c"
@@ -2124,7 +2126,7 @@ private def runUbTable : IO Unit := do
     .indetUse, .ptrArithOOB, .deadPtrUse, .crossObjectPtrOp, .noReturnValue "fall",
     .signedOverflow, .badLeftShift, .unsequenced, .literalWrite, .misaligned, .invalidBool,
     .addrTruncated, .aliasViolation, .doubleFree, .invalidFree, .mallocIndet, .reallocIndet,
-    .badFnCall, .unboundVar "x", .notCore "c",
+    .badFnCall, .argCount "g", .argType "g", .unboundVar "x", .notCore "c",
     .unknownFunction "g", .unknownLabel "L", .unrepresentableLiteral 0 .dec ""]
   let name (t : Trap) := ((toString (repr t)).splitOn " ").head!.replace "Trap." ""
   let doc ← IO.FS.readFile "docs/semantics.md"
@@ -4564,6 +4566,121 @@ private def runFnDecls : IO Unit := do
   IO.println ("fn decls: prototypes, forward, block-scope and static declarations read; calls before " ++
     "the definition run; incompatible declarations rejected as ConflictingTypes; the render compiles")
 
+-- declarations without a prototype (C11 6.7.6.3p14-15, 6.5.2.2p6): each
+-- defined case of tests/locations/noproto.c gives gcc's and clang's value
+-- in both modes; each undefined one traps on its line, argCount, argType
+-- or an argument's own trap first; a matching call elaborates to a call
+-- through the prototype, a mismatched one to badCall; a definition not
+-- compatible with such a declaration is ConflictingTypes; the render
+-- compiles
+private def runNoProto : IO Unit := do
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/noproto.c"] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"noproto: {repr e}"))
+  let run (k : Int) (d : Bool) := runProgram vp "f" [.scalar (vi32 k)] 10000 d
+  let vals : List Int := [81, 123, 77, 266, 12, 11]
+  let ks : List Int := (List.range vals.length).map Int.ofNat
+  for (k, v) in ks.zip vals do
+    for d in [false, true] do
+      match run k d with
+      | .ok (.done (some (.int _ v'))) =>
+        if v' != v then throw (IO.userError s!"noproto: f({k}) detect={d}: expected {v}, got {v'}")
+      | r => throw (IO.userError s!"noproto: f({k}) detect={d}: expected {v}, got {repr r}")
+  for (k, t, line) in [((6 : Int), Trap.argCount "g", 32), (7, .argCount "g", 33), (8, .argType "g", 34),
+      (9, .argType "g", 35), (10, .divByZero, 37)] do
+    for d in [false, true] do
+      match run k d with
+      | .ok (.trapped t' (some l)) =>
+        if t' != t || l.line != line then
+          throw (IO.userError s!"noproto: f({k}) detect={d}: expected {repr t} on line {line}, got {repr t'} on {l.line}")
+      | r => throw (IO.userError s!"noproto: f({k}) detect={d}: expected {repr t}, got {repr r}")
+  -- against gcc and clang, as runFnPtrs compares; the undefined cases are
+  -- compiled, not run
+  let src ← IO.FS.readFile "tests/locations/noproto.c"
+  let cSrc := "#include <stdio.h>\n" ++ src ++
+    "int main(void) {\n" ++
+    "    static const int ks[] = {" ++ ", ".intercalate (ks.map toString) ++ "};\n" ++
+    s!"    for (int i = 0; i < {ks.length}; i++) printf(\"%d\\n\", f(ks[i]));\n" ++
+    "    return 0;\n" ++
+    "}\n"
+  let tmpDir := "/tmp/lean_noproto"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
+  IO.FS.writeFile s!"{tmpDir}/t.c" cSrc
+  -- gcc -O2 inlines case 7's g(), whose x is unset by design; clang warns
+  -- by default of every argument passed without a prototype
+  for (compilerPath, compilerName, off) in [("/usr/bin/gcc", "gcc", "-Wno-maybe-uninitialized"),
+      ("/usr/bin/clang", "clang", "-Wno-deprecated-non-prototype")] do
+    if !(← System.FilePath.pathExists compilerPath) then
+      throw (IO.userError s!"noproto: compiler not found: {compilerPath}")
+    for opt in ["-O0", "-O2"] do
+      let binFile := s!"{tmpDir}/t_{compilerName}{opt}"
+      let cc ← IO.Process.output { cmd := compilerPath, args :=
+        #["-std=c11", "-Wall", "-Wextra", "-Werror", off, opt, "-o", binFile, s!"{tmpDir}/t.c"] }
+      if cc.exitCode != 0 then
+        throw (IO.userError s!"noproto: {compilerName} {opt} compile failed:\n{cc.stderr}")
+      let r ← IO.Process.output { cmd := binFile, args := #[] }
+      if r.exitCode != 0 then throw (IO.userError s!"noproto: {compilerName} {opt} run failed")
+      let cOut := r.stdout.splitOn "\n" |>.filter (!·.isEmpty)
+      if cOut.length != vals.length then
+        throw (IO.userError
+          s!"noproto: {compilerName} {opt}: got {cOut.length} lines, expected {vals.length}")
+      for (k, (got, v)) in ks.zip (cOut.zip vals) do
+        let .some nv := parseDecIntLocal got
+          | throw (IO.userError s!"noproto: {compilerName} {opt}: f({k}): unreadable {got}")
+        if nv != v then
+          throw (IO.userError s!"noproto: f({k}): lean={v} {compilerName} {opt}={nv}")
+  -- the elaborated program renders as C gcc compiles, with
+  -- translation_validate.sh's flags for an elaborated render
+  IO.FS.writeFile "/tmp/lean_noproto_render.c" (render vp.prog)
+  let rc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra", "-Werror",
+    "-Wno-unused-variable", "-c", "/tmp/lean_noproto_render.c", "-o", "/tmp/lean_noproto_render.o"] }
+  if rc.exitCode != 0 then
+    throw (IO.userError s!"noproto: rendered program does not compile: {rc.stderr}")
+  -- a matching call is a call with its argument cast, a mismatched one a
+  -- badCall with the arguments as they are
+  let path := "/tmp/lean_noproto_shape.c"
+  IO.FS.writeFile path ("int g();\n" ++
+    "int f(int k) { char c = (char)k; if (k > 5) return g(c, 1); return g(c); }\n" ++
+    "int g(int x) { return x; }\n")
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"noproto: shape: {repr e}"))
+  let body := ((vp.prog.functions.find? (·.name == "f")).map (·.body.map stripLocs)).getD []
+  let rec flat : List CStmt → List CStmt
+    | [] => []
+    | .ite _ t none :: ss => flat t ++ flat ss
+    | .ite _ t (some e) :: ss => flat t ++ flat e ++ flat ss
+    | s :: ss => s :: flat ss
+  let int_ : CType := .scalar ⟨true, .int_⟩ false
+  let ss := flat body
+  let good := ss.filter fun s => match s with
+    | .decl _ t (some (.call "g" as)) => t == int_ && as == [.cast int_ (.var "c")]
+    | _ => false
+  let bad := ss.filter fun s => match s with | .badCall _ _ _ => true | _ => false
+  if good.length != 1 || bad != [.badCall "g" true [.var "c", .intlit 1 .dec ""]] then
+    throw (IO.userError s!"noproto: the calls elaborate to {repr body}")
+  match runProgram vp "f" [.scalar (vi32 4)] 10000 false, runProgram vp "f" [.scalar (vi32 6)] 10000 false with
+  | .ok (.done (some (.int _ 4))), .ok (.trapped (.argCount "g") _) => pure ()
+  | r, r' => throw (IO.userError s!"noproto: shape: expected 4 and argCount, got {repr r}, {repr r'}")
+  -- 6.7.6.3p15: a parameter the promotions change, or another result
+  for s in ["int g(); int g(char c) { return c; }", "int g(); long g(void) { return 0; }"] do
+    IO.FS.writeFile path (s ++ "\n")
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+    let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+    match fullPipeline prog with
+    | .error e =>
+      if ((toString (repr e)).splitOn "ConflictingTypes \"g\"").length < 2 then
+        throw (IO.userError s!"noproto: {s}: expected ConflictingTypes g, got {repr e}")
+    | .ok _ => throw (IO.userError s!"noproto: {s}: accepted")
+  -- the step itself: a badCall with no arguments halts with its trap
+  let cfg : Config := { cont := .seq [.badCall "g" true []] .stop, env := { scalars := ∅ }, calls := [] }
+  match step? cfg with
+  | some (.halt (.trapped (.argCount "g"))) => pure ()
+  | _ => throw (IO.userError "noproto: a badCall does not step to argCount")
+  IO.println ("noproto: calls through a declaration without a prototype run when the promoted arguments " ++
+    "match the definition, give gcc's and clang's values, and trap argCount or argType on their line when " ++
+    "they do not; incompatible declarations rejected")
+
 -- bit-fields (C11 6.7.2.1p9-p12, ABI 3.1.2): each case of the fixture, a
 -- size, an alignment, an offset or the bytes a list sets read through
 -- unsigned char, or a field read, stored, compound-assigned or incremented
@@ -5027,7 +5144,7 @@ where
     | .assign _ l r => findIntlitExpr l |>.orElse (fun () => findIntlitExpr r)
     | .comma a b    => findIntlitExpr a |>.orElse (fun () => findIntlitExpr b)
     | .index b i    => findIntlitExpr b |>.orElse (fun () => findIntlitExpr i)
-    | .call _ args  => args.findSome? findIntlitExpr
+    | .call _ args | .callNp _ args => args.findSome? findIntlitExpr
     | .callPtr fe args => findIntlitExpr fe |>.orElse (fun () => args.findSome? findIntlitExpr)
     | .addrOf e | .deref e | .sizeofExpr e | .member e _ _ | .field e _ _ _ | .bitfield e _ _ _ _ _ =>
         findIntlitExpr e
@@ -6396,7 +6513,12 @@ private def oracleCases : List (Bool × String) := [
   (false, "int g(int);\nint g(long);\nint g(int x){ return x; }\nint f(int k){ return g(k); }"),
   (false, "int g(int);\nstatic int g(int x){ return x; }\nint f(int k){ return g(k); }"),
   (false, "int f(int k){ static int g(int); return g(k); }\nstatic int g(int x){ return x; }"),
-  (false, "int g(a);\nint f(int k){ return k; }")]
+  (false, "int g(a);\nint f(int k){ return k; }"),
+  -- a definition not compatible with a declaration without a prototype
+  -- (6.7.6.3p15); none is accepted, as -pedantic-errors rejects every such
+  -- declaration (-Wstrict-prototypes)
+  (false, "int g(); int g(char c) { return c; }"),
+  (false, "int g(); long g(void) { return 0; }")]
 
 -- our own verdict: frontend-reject or any pipeline error means reject
 private def pipelineAccepts (src : String) (path : String) : IO Bool := do
@@ -7225,6 +7347,7 @@ def main : IO Unit := do
   runHeap
   runFnPtrs
   runFnDecls
+  runNoProto
   runBitfields
   runPacked
   runFlex

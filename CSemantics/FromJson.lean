@@ -185,6 +185,8 @@ private partial def fromJsonCExpr? (enums : List CEnumDef) (ss : List CType) (j 
     let name    ← j.getObjValAs? String "name"
     let argsArr ← j.getObjVal? "args" >>= Json.getArr?
     let args    ← argsArr.toList.mapM (fromJsonCExpr? enums ss)
+    -- through a declaration without a prototype (C11 6.5.2.2p6)
+    if (j.getObjValAs? Bool "noproto").toOption == some true then return .callNp name args
     return .call name args
   | "callptr" =>
     let argsArr ← j.getObjVal? "args" >>= Json.getArr?
@@ -348,8 +350,9 @@ private def parseParam? (enums : List CEnumDef) (ss : List CType) (j : Json) : E
   let tj ← j.getObjVal? "type"
   return { name, ty := ← parseParamType? enums ss tj }
 
--- functions: [{"name", "ret", "params", "body", "loc"?, "redecls"?}], the
--- redecls the types of its other declarations
+-- functions: [{"name", "ret", "params", "body", "loc"?, "redecls"?,
+-- "np_rets"?}], the redecls the types of its other declarations, np_rets
+-- the results of those without a prototype
 private def parseCFunc? (enums : List CEnumDef) (ss : List CType) (j : Json) : Except String CFunc := do
   let name   ← j.getObjValAs? String "name"
   let ret    ← j.getObjVal? "ret" >>= parseCType? enums ss
@@ -359,7 +362,10 @@ private def parseCFunc? (enums : List CEnumDef) (ss : List CType) (j : Json) : E
   let redecls ← match j.getObjVal? "redecls" with
     | .ok rs   => (← rs.getArr?).toList.mapM (parseCType? enums ss)
     | .error _ => pure []
-  return { name, ret, params, body, loc, redecls }
+  let npRets ← match j.getObjVal? "np_rets" with
+    | .ok rs   => (← rs.getArr?).toList.mapM (parseCType? enums ss)
+    | .error _ => pure []
+  return { name, ret, params, body, loc, redecls, npRets }
 
 instance : Lean.FromJson Param where fromJson? := parseParam? [] []
 instance : Lean.FromJson CFunc where fromJson? := parseCFunc? [] []
@@ -502,7 +508,7 @@ private def kids : CExpr → List CExpr
   | .unop _ e | .incdec _ _ e | .cast _ e | .addrOf e | .deref e | .sizeofExpr e
   | .member e _ _ | .quiet e | .field e _ _ _ | .bitfield e _ _ _ _ _ => [e]
   | .ternary c t f => [c, t, f]
-  | .call _ as => as
+  | .call _ as | .callNp _ as => as
   | .callPtr e as => e :: as
   | .initList its | .compound _ its => its.map (·.2)
   | _ => []
@@ -767,6 +773,9 @@ private def toJsonCExpr : CExpr → Json
     Json.mkObj [("args", .arr (args.map toJsonCExpr).toArray), ("kind", .str "call"), ("name", .str n)]
   | .callPtr fe args =>
     Json.mkObj [("args", .arr (args.map toJsonCExpr).toArray), ("fn", toJsonCExpr fe), ("kind", .str "callptr")]
+  | .callNp n args   =>
+    Json.mkObj [("args", .arr (args.map toJsonCExpr).toArray), ("kind", .str "call"), ("name", .str n),
+                ("noproto", .bool true)]
   | .assign op l r   =>
     Json.mkObj [("kind", .str "assign"), ("lhs", toJsonCExpr l), ("op", .str op), ("rhs", toJsonCExpr r)]
   | .cast ty e       =>
@@ -832,6 +841,10 @@ mutual
     | .label n => Json.mkObj [("kind", .str "label"), ("name", .str n)]
     | .goto l i => Json.mkObj [("id", .num i), ("kind", .str "goto"), ("label", .str l)]
     | .contin => Json.mkObj [("kind", .str "continue")]
+    -- core only, never in a document
+    | .badCall f b args =>
+      Json.mkObj [("args", .arr (args.map toJsonCExpr).toArray), ("count", .bool b),
+                  ("kind", .str "badcall"), ("name", .str f)]
     | .ret v =>
       Json.mkObj ([("kind", .str "return")] ++
         match v with | .none => [] | .some e => [("value", toJsonCExpr e)])
@@ -886,6 +899,7 @@ private def toJsonCFunc (f : CFunc) : Json :=
                ("name",   .str f.name),
                ("params", .arr (f.params.map toJsonParam).toArray),
                ("ret",    Lean.toJson f.ret)] ++
+    (if f.npRets.isEmpty then [] else [("np_rets", .arr (f.npRets.map toJsonCType).toArray)]) ++
     if f.redecls.isEmpty then [] else [("redecls", .arr (f.redecls.map toJsonCType).toArray)])
 
 instance : Lean.ToJson CFunc where toJson := toJsonCFunc

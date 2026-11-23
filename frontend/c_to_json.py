@@ -325,6 +325,7 @@ class Exporter:
         self._unseen: set[str] = set()  # library functions called undeclared
         self._fnames: set[str] = set()  # functions declared, and library ones
         self._fdecls: dict[str, dict] = {}  # function → linkage, redecls, coord
+        self._bproto: set[tuple] = set()  # (scope, name) declared with a prototype
 
     def _loc_dict(self, coord: object) -> dict:  # type: ignore[type-arg]
         """Return a loc dict from a pycparser Coord, or empty dict if absent."""
@@ -695,7 +696,7 @@ class Exporter:
         self._statics, self._file, self._hoist, self._externs = [], {}, {}, []
         self._gname, self._early, self._xbind = {}, set(), set()
         self._uses, self._seen = set(), set()
-        self._fdecls = {}
+        self._fdecls, self._bproto = {}, set()
         self._fnames = {
             n.decl.name if isinstance(n, c_ast.FuncDef) else n.name
             for n in tree.ext
@@ -826,6 +827,9 @@ class Exporter:
             # the validator checks the types are compatible (6.7p4)
             if self._fdecls[fn["name"]]["redecls"]:
                 fn["redecls"] = self._fdecls[fn["name"]]["redecls"]
+            # 6.7.6.3p15
+            if self._fdecls[fn["name"]]["np_rets"]:
+                fn["np_rets"] = self._fdecls[fn["name"]]["np_rets"]
         result: dict = {
             "file": os.path.basename(path),
             "functions": funcs,
@@ -1115,8 +1119,7 @@ class Exporter:
         )
 
     def _params(self, param_list: Any) -> list:  # type: ignore[type-arg]
-        # () is unspecified in standard C; in a single-translation-unit setting
-        # there are no external callers to satisfy, so treat it as no parameters.
+        # () in a definition: no parameters, and no prototype (6.9.1p7)
         if param_list is None:
             return []
         params = param_list.params
@@ -1214,7 +1217,16 @@ class Exporter:
         # linkage
         hid = next((s[name] for s in reversed(self._scopes) if name in s), None)
         if prev is None:
-            prev = {"internal": st == "static", "redecls": [], "coord": coord}
+            # file, proto: a file-scope declaration so far, and one with a
+            # prototype (6.2.7p3)
+            prev = {
+                "internal": st == "static",
+                "redecls": [],
+                "np_rets": [],
+                "coord": coord,
+                "file": False,
+                "proto": False,
+            }
             self._fdecls[name] = prev
         elif st == "static" and not prev["internal"] or hid and prev["internal"]:
             # p7
@@ -1241,10 +1253,7 @@ class Exporter:
             self._reject(
                 coord, f"RejectUnsupported({name} declared as an enumeration constant)"
             )
-        if node.type.args is None:
-            self._reject(
-                coord, f"RejectUnsupported({name} declared without a prototype)"
-            )
+        proto = node.type.args is not None
         ty = self._fn_type(node.type, coord)
         params = ty["params"]
         assert isinstance(params, list)
@@ -1252,10 +1261,22 @@ class Exporter:
         for i, p in enumerate(params):
             if isinstance(p, dict) and p.pop("const", False) and set(p) == {"type"}:
                 params[i] = p["type"]
-        entry["redecls"].append(ty)
+        if proto:
+            entry["redecls"].append(ty)
+        else:
+            # 6.7.6.3p14: its result only
+            entry["np_rets"].append(ty["fn"])
         if block:
             # a function, so a call by the name stays direct
             self._scopes[-1][name] = ""
+            key = (id(self._scopes[-1]), name)
+            if proto:
+                self._bproto.add(key)
+            else:
+                self._bproto.discard(key)
+        else:
+            entry["file"] = True
+            entry["proto"] = entry["proto"] or proto
 
     def _func(self, node: c_ast.FuncDef) -> dict:  # type: ignore[type-arg]
         decl = node.decl
@@ -1265,8 +1286,11 @@ class Exporter:
                 getattr(decl, "coord", None),
                 f"RejectUnsupported(definition of {decl.name})",
             )
-        self._link(decl, False)
+        entry = self._link(decl, False)
         func_decl = decl.type  # FuncDecl
+        # visible from here; () gives no prototype (6.9.1p7)
+        entry["file"] = True
+        entry["proto"] = entry["proto"] or func_decl.args is not None
         if node.param_decls or any(
             isinstance(p, c_ast.ID)
             for p in (func_decl.args.params if func_decl.args else [])
@@ -1681,10 +1705,22 @@ class Exporter:
             args = [self._expr(a) for a in (node.args.exprs if node.args else [])]
             if fn is not None:
                 return {"args": args, "fn": fn, "kind": "callptr"}
+            name = node.name.name
             # called before its declaration: undeclared (6.5.1p2)
-            if node.name.name in _HEAP_PROTOS and node.name.name not in self._libs:
-                self._unseen.add(node.name.name)
-            return {"args": args, "kind": "call", "name": node.name.name}
+            if name in _HEAP_PROTOS and name not in self._libs:
+                self._unseen.add(name)
+            call = {"args": args, "kind": "call", "name": name}
+            # no visible declaration with a prototype (6.5.2.2p6, 6.2.7p3)
+            e = self._fdecls.get(name)
+            inner = [sc for sc in self._scopes if sc.get(name) == ""]
+            if (
+                e is not None
+                and (e["file"] or inner)
+                and not e["proto"]
+                and not any((id(sc), name) in self._bproto for sc in inner)
+            ):
+                call["noproto"] = True
+            return call
 
         # assignment expression (e.g. inside comma in min3)
         if isinstance(node, c_ast.Assignment):

@@ -886,7 +886,9 @@ entry. The test column is the input of `f` in
 traps of allocated storage name a suite instead: that file cannot declare
 the allocation functions without moving the lines `tests/crun_test.sh`
 pins, so `runHeapOps` is what reaches them (§5.15); `badFnCall` is reached
-by `runFnPtrs` (§5.16). `indetUse`, `mallocIndet` and `reallocIndet` are
+by `runFnPtrs` (§5.16), and `argCount` and `argType`, a call through a
+declaration without a prototype that does not match the definition, by
+`runNoProto` (§5.19). `indetUse`, `mallocIndet` and `reallocIndet` are
 one use of an indeterminate value, named by the storage its never-written
 bytes were read from: a declared object's (entry 11), a block `malloc` gave
 (180), or the bytes `realloc` added past the old block (181) (§5.15).
@@ -921,6 +923,8 @@ bytes were read from: a declared object's (entry 11), a block `malloc` gave
 | `mallocIndet` | 180 | 7.22.3.4 | trap | `runHeapOps` |
 | `reallocIndet` | 181 | 7.22.3.5 | trap | `runHeapOps` |
 | `badFnCall` | 26 | 6.3.2.3 | trap (§5.16) | `runFnPtrs` |
+| `argCount` | 38 | 6.5.2.2 | trap (§5.19) | `runNoProto` |
+| `argType` | 39 | 6.5.2.2 | trap (§5.19) | `runNoProto` |
 
 The other `Trap` constructors (`unboundVar`, `unknownFunction`,
 `unknownLabel`, `notCore`, `unrepresentableLiteral`) are constraint

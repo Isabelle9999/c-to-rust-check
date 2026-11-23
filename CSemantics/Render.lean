@@ -94,6 +94,7 @@ private def renderExpr : CExpr → String
       n ++ "(" ++ commas argStrs ++ ")"
   | .callPtr fe args =>
       "(" ++ renderExpr fe ++ ")(" ++ commas (args.attach.map fun ⟨e, _⟩ => renderExpr e) ++ ")"
+  | .callNp n args   => n ++ "(" ++ commas (args.attach.map fun ⟨e, _⟩ => renderExpr e) ++ ")"
   | .assign op l r   => "(" ++ renderExpr l ++ " " ++ op ++ " " ++ renderExpr r ++ ")"
   | .cast ty e       => "((" ++ renderType ty ++ ")(" ++ renderExpr e ++ "))"
   | .enumConst n     => n
@@ -141,9 +142,19 @@ private def renderForPart : CStmt → String
   | .label _             => "#error unsupported for-header statement"
   | .goto _ _            => "#error unsupported for-header statement"
   | .contin              => "#error unsupported for-header statement"
+  | .badCall _ _ _       => "#error unsupported for-header statement"
   | .ret _              => "#error unsupported for-header statement"
   | .block _             => "#error unsupported for-header statement"
   | .codeLoc _ s         => renderForPart s
+
+-- the program's functions, for a badCall's result type
+variable (fns : List CFunc)
+
+-- a badCall through a pointer to f's type without a prototype, as the
+-- source calls it (C11 6.5.2.2p6)
+private def badCallC (f : String) (as : List CExpr) : String :=
+  let r := ((fns.find? (·.name == f)).map (·.ret)).getD (.scalar ⟨true, .int_⟩ false)
+  "((" ++ renderDecl r "(*)()" ++ ")(void (*)(void))" ++ f ++ ")(" ++ commas (as.map (renderExpr lits)) ++ ")"
 
 mutual
 
@@ -194,6 +205,7 @@ private def renderStmt : String → CStmt → String
   | ind, .label n       => ind ++ n ++ ": ;\n"
   | ind, .goto l _      => ind ++ "goto " ++ l ++ ";\n"
   | ind, .contin        => ind ++ "continue;\n"
+  | ind, .badCall f _ as => ind ++ badCallC lits fns f as ++ ";\n"
   | ind, .ret (.some e) => ind ++ "return " ++ renderExpr lits e ++ ";\n"
   | ind, .ret .none     => ind ++ "return;\n"
   -- a check changes nothing, so the C has none
@@ -208,6 +220,12 @@ termination_by _ s => sizeOf s
 
 private def renderStmts : String → List CStmt → String
   | _,   []      => ""
+  -- a badCall's result kept in the temporary declared after it, so the C
+  -- reads the call's value
+  | ind, s :: d :: ss => match unLoc s, unLoc d with
+    | .badCall f _ as, .decl t ty .none =>
+        ind ++ renderDecl ty t ++ " = " ++ badCallC lits fns f as ++ ";\n" ++ renderStmts ind ss
+    | _, _ => renderStmt ind s ++ renderStmts ind (d :: ss)
   | ind, s :: ss => renderStmt ind s ++ renderStmts ind ss
 termination_by _ ss => sizeOf ss
 
@@ -235,7 +253,7 @@ end
 
 private def renderFuncDef (f : CFunc) : String :=
   renderSig f ++ " {\n" ++
-  renderStmts lits "    " f.body ++ "}\n"
+  renderStmts lits fns "    " f.body ++ "}\n"
 
 end
 
@@ -328,5 +346,5 @@ def render (prog : CProgram) : String :=
       renderDecl s.ty s.name ++ (s.init.map (" = " ++ renderExpr lits ·)).getD "" ++ ";\n"))
   let assertPart := String.join (prog.asserts.map (fun (e, _) =>
     "_Static_assert(" ++ renderExpr lits e ++ ", \"\");\n"))
-  let funcPart := String.join (prog.functions.map fun f => renderFuncDef lits { f with body := hoistArms f.body })
+  let funcPart := String.join (prog.functions.map fun f => renderFuncDef lits prog.functions { f with body := hoistArms f.body })
   enumPart ++ assertPart ++ funcPart ++ defPart

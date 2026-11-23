@@ -1,16 +1,30 @@
 # VERSIONS
 JSON AST schema: 21
-Semantics version: 17
+Semantics version: 18
 
 The Lean importer accepts only schema_version 21.  Documents with a missing or
 different schema_version are rejected before any other field is read, with an error
 naming the found and expected versions.
 
+Semantics version 17 → 18: calls through a declaration without a
+prototype (C11 6.5.2.2p6).  One whose promoted arguments match the
+definition's parameters is a call through its prototype; any other is the
+core statement `badCall`, which evaluates its arguments left to right and
+halts with `argCount` (J.2 38) or `argType` (J.2 39), or with an
+argument's own trap first.
+
 Schema v20 → v21: a function's optional `redecls`, the types of its other
 declarations (prototypes at file and block scope, C11 6.7.6.3), each a
 function type `{"fn": R, "params": [...]}` with every parameter unqualified
 (6.7.6.3p15), in source order; absent when empty.  The validator rejects one
-not compatible with the definition's type (6.7p4, 6.2.7p2).
+not compatible with the definition's type (6.7p4, 6.2.7p2).  A function's
+optional `np_rets`, the result types of its declarations without a
+prototype (6.7.6.3p14), in source order, absent when empty; the validator
+rejects a definition whose result is not compatible with one, or whose
+parameter types the default argument promotions change (6.7.6.3p15).  A
+call's optional `noproto: true`, a direct call while no visible declaration
+of the callee has a prototype (6.5.2.2p6, 6.2.7p3), a `()` definition's
+included (6.9.1p7); absent otherwise.
 
 Schema v19 → v20: statement kinds `label` (field `name`, C11 6.8.1), `goto`
 (field `label`, and an optional `id`, the goto's number in its function,

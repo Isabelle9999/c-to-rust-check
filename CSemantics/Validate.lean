@@ -106,6 +106,7 @@ def coreNFExpr : CExpr → Bool
   | .cast _ e     => coreNFExpr e
   | .call _ _      => false
   | .callPtr _ _   => false
+  | .callNp _ _    => false
   | .assign _ _ _  => false
   | .incdec _ _ _  => false
   | .ternary _ _ _ => false
@@ -164,6 +165,7 @@ def coreNFStmt (inLoop : Bool) : CStmt → Bool
   | .label _ | .goto _ _ => true
   -- lowered to a goto
   | .contin        => false
+  | .badCall _ _ args => args.all coreNFExpr
   | .block body    => body.attach.all (fun ⟨s, _⟩ => coreNFStmt inLoop s)
   | .codeLoc _ s   => coreNFStmt inLoop s
 termination_by s => sizeOf s
@@ -306,6 +308,11 @@ private def checkExpr (funs : Std.HashMap String CFunc) (libs : List String)
         .error ⟨curLoc, .ArityMismatch callee arity args.length⟩
       else args.attach.forM
         (fun ⟨a, _⟩ => checkExpr funs libs scope constVars fn curLoc enumConsts enumTypes a)
+  -- through a declaration without a prototype: no arity (C11 6.5.2.2p6)
+  | .callNp callee args =>
+    if !funs.contains callee then .error ⟨curLoc, .UnknownFunction callee fn⟩ else
+    args.attach.forM
+      (fun ⟨a, _⟩ => checkExpr funs libs scope constVars fn curLoc enumConsts enumTypes a)
   -- the arity is typeOf's, from the callee's type
   | .callPtr fe args =>
     checkExpr funs libs scope constVars fn curLoc enumConsts enumTypes fe *>
@@ -412,6 +419,9 @@ private def checkStmt (funs : Std.HashMap String CFunc) (libs : List String)
           (fun sc ⟨s, _⟩ => checkStmt funs libs sc constVars fn curLoc enumConsts enumTypes s) sc) scope *>
     .ok scope
   | .brk | .label _ | .goto _ _ | .contin => .ok scope
+  | .badCall f _ args =>
+    if !funs.contains f then .error ⟨curLoc, .UnknownFunction f fn⟩ else
+    args.forM (checkExpr funs libs scope constVars fn curLoc enumConsts enumTypes) *> .ok scope
   | .ret v => v.elim (.ok ()) (checkExpr funs libs scope constVars fn curLoc enumConsts enumTypes) *> .ok scope
   | .exprstmt e => checkExpr funs libs scope constVars fn curLoc enumConsts enumTypes e *> .ok scope
   | .block body =>
@@ -441,7 +451,8 @@ private def checkBreaks (fn : String) (inLoop inIter : Bool) (labels : List Stri
     if inIter then .ok () else .error ⟨curLoc, .ContinueOutsideLoop fn⟩
   | .goto l _ =>
     if labels.contains l then .ok () else .error ⟨curLoc, .UnknownLabel l fn⟩
-  | .decl _ _ _ | .obj _ _ _ | .ret _ | .exprstmt _ | .assign _ _ _ | .label _ => .ok ()
+  | .decl _ _ _ | .obj _ _ _ | .ret _ | .exprstmt _ | .assign _ _ _ | .label _
+  | .badCall _ _ _ => .ok ()
   | .ite _ thn els =>
     thn.attach.forM (fun ⟨s, _⟩ => checkBreaks fn inLoop inIter labels curLoc s) *>
     (match els with
@@ -556,7 +567,7 @@ private def checkConvStmt (ctx : TyCtx)
   | .switch _ cases =>
     cases.attach.forM (fun ⟨c, _⟩ => match c with
       | .mk _ body => body.attach.forM (fun ⟨s, _⟩ => checkConvStmt ctx enumConsts enumTypes fn retTy curLoc s))
-  | .brk | .label _ | .goto _ _ | .contin => .ok ()
+  | .brk | .label _ | .goto _ _ | .contin | .badCall _ _ _ => .ok ()
   | .ret (.some e) => checkConvSite ctx enumConsts enumTypes fn "return" curLoc retTy e
   | .ret .none     => .ok ()
   | .exprstmt e    => checkConvCall ctx enumConsts enumTypes fn curLoc e
@@ -757,6 +768,14 @@ def validate (prog : CProgram) : Except (Located ValidationError) ValidatedProgr
   -- C11 6.7p4, 6.2.7p2: every declaration of a function has a compatible type
   prog.functions.forM (fun f =>
     if f.redecls.all (compatible enumTypes (fnType f)) then .ok ()
+    else .error ⟨f.loc, .ConflictingTypes f.name⟩)
+  -- 6.7.6.3p15: one without a prototype, with the result and parameters
+  -- the default argument promotions leave as they are
+  prog.functions.forM (fun f =>
+    if f.npRets.isEmpty || f.npRets.all (compatible enumTypes f.ret) &&
+        f.params.all fun p =>
+          compatible enumTypes (argPromote (stripTopConst p.ty)) (stripTopConst p.ty)
+    then .ok ()
     else .error ⟨f.loc, .ConflictingTypes f.name⟩)
   let _ ← prog.functions.mapM (validateFunc funs prog.libs enumConsts enumTypes prog.statics)
   return { prog, funs }

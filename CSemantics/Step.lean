@@ -500,7 +500,7 @@ def step? (c : Config) : Option Next :=
                       cont := .seq (.decl name ty (.some (.call f args)) :: rest) k
                       mem  := seen c.mem c.env [fe] })
             -- noncall = true for all; unreachable since noncall e = false iff e is a call
-            | .intlit _ _ _ | .var _ | .binop _ _ _ | .unop _ _ | .index _ _
+            | .intlit _ _ _ | .var _ | .binop _ _ _ | .unop _ _ | .index _ _ | .callNp _ _
             | .assign _ _ _ | .incdec _ _ _ | .ternary _ _ _ | .comma _ _ | .cast _ _ | .enumConst _
             | .addrOf _ | .deref _ | .sizeofExpr _ | .member _ _ _ | .field _ _ _ _ | .bitfield _ _ _ _ _ _ | .unseq _ _ | .quiet _
             | .initList _ | .compound _ _ | .agg _ _ => none
@@ -558,7 +558,7 @@ def step? (c : Config) : Option Next :=
                         cont := .seq (.assign "=" (.var x) (.call f args) :: rest) k
                         mem  := seen c.mem c.env [fe] })
               -- noncall = true for all; unreachable since noncall e = false iff e is a call
-              | .intlit _ _ _ | .var _ | .binop _ _ _ | .unop _ _ | .index _ _
+              | .intlit _ _ _ | .var _ | .binop _ _ _ | .unop _ _ | .index _ _ | .callNp _ _
               | .assign _ _ _ | .incdec _ _ _ | .ternary _ _ _ | .comma _ _ | .cast _ _ | .enumConst _
               | .addrOf _ | .deref _ | .sizeofExpr _ | .member _ _ _ | .field _ _ _ _ | .bitfield _ _ _ _ _ _ | .unseq _ _ | .quiet _
               | .initList _ | .compound _ _ | .agg _ _ => none
@@ -621,7 +621,7 @@ def step? (c : Config) : Option Next :=
                       cont := .seq (.exprstmt (.call f args) :: rest) k
                       mem  := seen c.mem c.env [fe] })
             -- noncall = true for all; unreachable since noncall e = false iff e is a call
-            | .intlit _ _ _ | .var _ | .binop _ _ _ | .unop _ _ | .index _ _
+            | .intlit _ _ _ | .var _ | .binop _ _ _ | .unop _ _ | .index _ _ | .callNp _ _
             | .assign _ _ _ | .incdec _ _ _ | .ternary _ _ _ | .comma _ _ | .cast _ _ | .enumConst _
             | .addrOf _ | .deref _ | .sizeofExpr _ | .member _ _ _ | .field _ _ _ _ | .bitfield _ _ _ _ _ _ | .unseq _ _ | .quiet _
             | .initList _ | .compound _ _ | .agg _ _ => none
@@ -703,6 +703,11 @@ def step? (c : Config) : Option Next :=
           match jump c l n k with
           | .ok (k', env, m) => some (.cont { c with cont := k', env := env, mem := m })
           | .error o         => some (.halt o)
+      -- the arguments by evalDet, left to right (D5), then the trap
+      | .badCall f n args =>
+          match args.mapM (evalDet (seen c.mem c.env args) c.env) with
+          | .error t => some (.halt (.trapped t))
+          | .ok _    => some (.halt (.trapped (if n then .argCount f else .argType f)))
       | .dowhile _ _   => none
       | .for_ _ _ _ _  => none
       | .switch _ _    => none
@@ -1075,6 +1080,14 @@ inductive Step : Config → Next → Prop
       c.cont = .seq (.goto l n :: rest) k →
       jump c l n k = .error o →
       Step c (.halt o)
+  | badCallArgTrap {c f n args rest k t} :
+      c.cont = .seq (.badCall f n args :: rest) k →
+      args.mapM (evalDet (seen c.mem c.env args) c.env) = .error t →
+      Step c (.halt (.trapped t))
+  | badCallMismatch {c f n args rest k vs} :
+      c.cont = .seq (.badCall f n args :: rest) k →
+      args.mapM (evalDet (seen c.mem c.env args) c.env) = .ok vs →
+      Step c (.halt (.trapped (if n then .argCount f else .argType f)))
   | blockEnter {c body rest k m os ids} :
       c.cont = .seq (.block body :: rest) k →
       allocObjs c.mem c.env.objs (blockObjs body) = some (m, os, ids) →
@@ -1177,7 +1190,7 @@ theorem step?_sound : ∀ c n, step? c = some n → Step c n := by
                 exact Step.ptrDeclTrap hcont hf
               · rename_i f hf; cases Option.some.inj h
                 exact Step.ptrDecl hcont hf
-          | intlit _ _ _ | var _ | binop _ _ _ | unop _ _ | index _ _ | assign _ _ _ | incdec _ _ _ | ternary _ _ _ | comma _ _ | cast _ _ | enumConst _ | addrOf _ | deref _ | sizeofExpr _ | member _ _ _ | field _ _ _ _ | bitfield _ _ _ _ _ _ | unseq _ _ | quiet _ | initList _ | compound _ _ | agg _ _ =>
+          | intlit _ _ _ | var _ | binop _ _ _ | unop _ _ | index _ _ | assign _ _ _ | incdec _ _ _ | ternary _ _ _ | comma _ _ | cast _ _ | enumConst _ | addrOf _ | deref _ | sizeofExpr _ | member _ _ _ | field _ _ _ _ | bitfield _ _ _ _ _ _ | unseq _ _ | quiet _ | initList _ | compound _ _ | agg _ _ | callNp _ _ =>
               simp [step?, hcont, noncall] at h
               split at h
               · rename_i t heval; cases Option.some.inj h
@@ -1231,7 +1244,7 @@ theorem step?_sound : ∀ c n, step? c = some n → Step c n := by
                     · rename_i f hf; cases Option.some.inj h
                       exact Step.ptrAssign hcont hx hf
               · simp [step?, hcont, noncall, hop] at h
-          | intlit _ _ _ | var _ | binop _ _ _ | unop _ _ | index _ _ | assign _ _ _ | incdec _ _ _ | ternary _ _ _ | comma _ _ | cast _ _ | enumConst _ | addrOf _ | deref _ | sizeofExpr _ | member _ _ _ | field _ _ _ _ | bitfield _ _ _ _ _ _ | unseq _ _ | quiet _ | initList _ | compound _ _ | agg _ _ =>
+          | intlit _ _ _ | var _ | binop _ _ _ | unop _ _ | index _ _ | assign _ _ _ | incdec _ _ _ | ternary _ _ _ | comma _ _ | cast _ _ | enumConst _ | addrOf _ | deref _ | sizeofExpr _ | member _ _ _ | field _ _ _ _ | bitfield _ _ _ _ _ _ | unseq _ _ | quiet _ | initList _ | compound _ _ | agg _ _ | callNp _ _ =>
               by_cases hop : op = "="
               · subst hop
                 cases hx : c.env.scalars.contains x with
@@ -1284,7 +1297,7 @@ theorem step?_sound : ∀ c n, step? c = some n → Step c n := by
               exact Step.assignBits hcont hs
           · simp at h
       | .assign _ (.intlit _ _ _) _ | .assign _ (.binop _ _ _) _ | .assign _ (.unop _ _) _
-      | .assign _ (.call _ _) _ | .assign _ (.callPtr _ _) _ | .assign _ (.assign _ _ _) _ | .assign _ (.incdec _ _ _) _
+      | .assign _ (.call _ _) _ | .assign _ (.callPtr _ _) _ | .assign _ (.callNp _ _) _ | .assign _ (.assign _ _ _) _ | .assign _ (.incdec _ _ _) _
       | .assign _ (.ternary _ _ _) _ | .assign _ (.comma _ _) _ | .assign _ (.cast _ _) _
       | .assign _ (.enumConst _) _ | .assign _ (.addrOf _) _ | .assign _ (.sizeofExpr _) _
       | .assign _ (.member _ _ _) _ | .assign _ (.field _ _ _ _) _ | .assign _ (.unseq _ _) _ | .assign _ (.quiet _) _
@@ -1317,7 +1330,7 @@ theorem step?_sound : ∀ c n, step? c = some n → Step c n := by
                 exact Step.ptrExprstmtTrap hcont hf
               · rename_i f hf; cases Option.some.inj h
                 exact Step.ptrExprstmt hcont hf
-          | intlit _ _ _ | var _ | binop _ _ _ | unop _ _ | index _ _ | assign _ _ _ | incdec _ _ _ | ternary _ _ _ | comma _ _ | cast _ _ | enumConst _ | addrOf _ | deref _ | sizeofExpr _ | member _ _ _ | field _ _ _ _ | bitfield _ _ _ _ _ _ | unseq _ _ | quiet _ | initList _ | compound _ _ | agg _ _ =>
+          | intlit _ _ _ | var _ | binop _ _ _ | unop _ _ | index _ _ | assign _ _ _ | incdec _ _ _ | ternary _ _ _ | comma _ _ | cast _ _ | enumConst _ | addrOf _ | deref _ | sizeofExpr _ | member _ _ _ | field _ _ _ _ | bitfield _ _ _ _ _ _ | unseq _ _ | quiet _ | initList _ | compound _ _ | agg _ _ | callNp _ _ =>
               simp [step?, hcont, noncall] at h
               split at h
               · rename_i t heval; cases Option.some.inj h
@@ -1400,6 +1413,13 @@ theorem step?_sound : ∀ c n, step? c = some n → Step c n := by
             exact Step.gotoJump hcont hj
           · rename_i o hj; cases Option.some.inj h
             exact Step.gotoHalt hcont hj
+      | .badCall f n args =>
+          simp only [step?, hcont] at h
+          split at h
+          · rename_i t ha; cases Option.some.inj h
+            exact Step.badCallArgTrap hcont ha
+          · rename_i vs ha; cases Option.some.inj h
+            exact Step.badCallMismatch hcont ha
       | .block body =>
           simp only [step?, hcont] at h
           split at h
@@ -1556,6 +1576,10 @@ theorem step?_complete : ∀ c n, Step c n → step? c = some n := by
       simp [step?, hcont, hj]
   | gotoHalt hcont hj =>
       simp [step?, hcont, hj]
+  | badCallArgTrap hcont ha =>
+      simp [step?, hcont, ha]
+  | badCallMismatch hcont ha =>
+      simp [step?, hcont, ha]
   | blockEnter hcont halloc =>
       simp [step?, hcont, halloc]
   | blockOutOfMemory hcont halloc =>
