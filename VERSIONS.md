@@ -24,7 +24,10 @@ rejects a definition whose result is not compatible with one, or whose
 parameter types the default argument promotions change (6.7.6.3p15).  A
 call's optional `noproto: true`, a direct call while no visible declaration
 of the callee has a prototype (6.5.2.2p6, 6.2.7p3), a `()` definition's
-included (6.9.1p7); absent otherwise.
+included (6.9.1p7); absent otherwise.  A program may come from several
+translation units, given to the front end in order and linked by name
+(6.2.2): `file` names the first unit, and every location in another unit or
+in a header carries its `file`.
 
 Schema v19 → v20: statement kinds `label` (field `name`, C11 6.8.1), `goto`
 (field `label`, and an optional `id`, the goto's number in its function,

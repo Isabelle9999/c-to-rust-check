@@ -2003,6 +2003,21 @@ private def runSrc (src : String) (args : List Arg) (detect : Bool := false) : I
   let vp ← IO.ofExcept (fullPipeline prog |>.mapError (fun e => s!"runSrc: {repr e}"))
   IO.ofExcept (runProgram vp "f" args 10000 detect |>.mapError (fun e => s!"runSrc: {repr e}"))
 
+-- run several named files' f: written to a fresh directory, the .c ones
+-- given to the front end in order as one program
+private def runSrcs (files : List (String × String)) (args : List Arg) (detect : Bool := false) :
+    IO RunResult := do
+  let dir := "/tmp/lean_run_srcs"
+  if ← System.FilePath.pathExists dir then IO.FS.removeDirAll dir
+  IO.FS.createDirAll dir
+  for (name, src) in files do IO.FS.writeFile s!"{dir}/{name}" (src ++ "\n")
+  let cs := files.filterMap fun (n, _) => if n.endsWith ".c" then some s!"{dir}/{n}" else none
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py"] ++ cs.toArray }
+  if fe.exitCode != 0 then throw (IO.userError s!"runSrcs: {fe.stderr}")
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← IO.ofExcept (fullPipeline prog |>.mapError (fun e => s!"runSrcs: {repr e}"))
+  IO.ofExcept (runProgram vp "f" args 10000 detect |>.mapError (fun e => s!"runSrcs: {repr e}"))
+
 -- fixture k: arrays as objects (tests/locations/arrays.c); case k of f is on
 -- line 31 + k, and case 6 traps in row, on line 9
 private def runLocFixtureK : IO Unit := do
@@ -4681,6 +4696,53 @@ private def runNoProto : IO Unit := do
     "match the definition, give gcc's and clang's values, and trap argCount or argType on their line when " ++
     "they do not; incompatible declarations rejected")
 
+-- several translation units (C11 5.1.1.1, 6.2.2): a program split over two
+-- units and a header gives its value in both modes, each unit's static
+-- helper and enumeration its own, an object one unit writes the other
+-- reads; a trap in a header's function names the header; declarations of
+-- an external name not compatible across the units (6.2.7p2), through a
+-- function's type or a struct tag's (6.2.7p1), are ConflictingTypes; two
+-- definitions are the front end's rejection
+private def runLink : IO Unit := do
+  let hdr := "#ifndef H_H\n#define H_H\nstruct acc { int sum; int n; };\n" ++
+    "int add(struct acc *a, int v);\nint other(int k);\nextern int shared;\n" ++
+    "static int div_by(int a, int b) { return a / b; }\n#endif"
+  let prog := "#include \"h.h\"\nenum mode { LO = 1, HI = 2 };\n" ++
+    "static int helper(int x) { return x + LO; }\n" ++
+    "int f(int k) {\n  struct acc a = {0, 0};\n  add(&a, k);\n  add(&a, helper(k));\n" ++
+    "  shared = k * 10;\n  return a.sum * 1000 + other(k) * 10 + div_by(100, k);\n}"
+  let b := "#include \"h.h\"\nenum mode { LO = 5, HI = 7 };\nint shared;\n" ++
+    "static int helper(int x) { return x * HI; }\n" ++
+    "int add(struct acc *a, int v) { a->sum += v; a->n++; return a->n; }\n" ++
+    "int other(int k) { return helper(k) + shared + LO; }"
+  let files := [("h.h", hdr), ("prog.c", prog), ("b.c", b)]
+  -- f(k) = (2k + 1) * 1000 + (17k + 5) * 10 + 100 / k
+  for (k, v) in [((2 : Int), (5440 : Int)), (3, 7593)] do
+    for d in [false, true] do
+      match ← runSrcs files [.scalar (vi32 k)] d with
+      | .done (some (.int _ v')) =>
+        if v' != v then throw (IO.userError s!"link: f({k}) detect={d}: expected {v}, got {v'}")
+      | r => throw (IO.userError s!"link: f({k}) detect={d}: expected {v}, got {repr r}")
+  match ← runSrcs files [.scalar (vi32 0)] with
+  | .trapped .divByZero (some l) =>
+    if l.file != some "h.h" || l.line != 7 then
+      throw (IO.userError s!"link: f(0): expected divByZero at h.h:7, got {repr l}")
+  | r => throw (IO.userError s!"link: f(0): expected divByZero, got {repr r}")
+  for (a, b, want) in [
+      ("int g(int);\nint f(void) { return g(1); }", "long g(int x) { return x; }",
+        "ConflictingTypes \"g\""),
+      ("struct s { int a; };\nextern struct s v;\nint f(void) { return v.a; }",
+        "struct s { long a; };\nstruct s v;", "ConflictingTypes \"v\""),
+      ("int g(void) { return 1; }\nint f(void) { return g(); }", "int g(void) { return 2; }",
+        "RejectUnsupported(g defined twice)")] do
+    let got ← try (do let r ← runSrcs [("a.c", a), ("b.c", b)] []; pure s!"ran {repr r}")
+      catch e => pure (toString e)
+    if (got.splitOn want).length < 2 then
+      throw (IO.userError s!"link: {a} | {b}: expected {want}, got {got}")
+  IO.println ("link: several translation units run as one program; internal names apart, external " ++
+    "names one, a header's types one, incompatible declarations and two definitions rejected, " ++
+    "locations name their file")
+
 -- bit-fields (C11 6.7.2.1p9-p12, ABI 3.1.2): each case of the fixture, a
 -- size, an alignment, an offset or the bytes a list sets read through
 -- unsigned char, or a field read, stored, compound-assigned or incremented
@@ -7348,6 +7410,7 @@ def main : IO Unit := do
   runFnPtrs
   runFnDecls
   runNoProto
+  runLink
   runBitfields
   runPacked
   runFlex

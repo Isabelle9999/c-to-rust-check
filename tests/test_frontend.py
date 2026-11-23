@@ -1604,3 +1604,143 @@ def test_flexible_rejects(tmp_path: Any) -> None:
         assert result.stderr.strip().endswith(
             f"RejectUnsupported({why})"
         ), f"{src}: {result.stderr}"
+
+
+_LINK_HEADER = (
+    "#ifndef H_H\n"
+    "#define H_H\n"
+    "struct pt { int x; int y; };\n"
+    "typedef struct { int lo; int hi; } range;\n"
+    "int scale(int v);\n"
+    "extern int total;\n"
+    "#endif\n"
+)
+
+_LINK_PROG = (
+    '#include "h.h"\n'
+    "static int clamp(int v) { return v < 0 ? 0 : v; }\n"
+    "static int count = 1;\n"
+    "int total = 5;\n"
+    "int f(int k) {\n"
+    "    struct pt p = {k, 2};\n"
+    "    range r = {0, 9};\n"
+    "    return clamp(scale(p.x)) + count + total + r.hi;\n"
+    "}\n"
+)
+
+_LINK_B = (
+    '#include "h.h"\n'
+    "static int clamp(int v) { return v > 100 ? 100 : v; }\n"
+    "static int count = 2;\n"
+    "int scale(int v) {\n"
+    "    struct pt p = {v, 0};\n"
+    "    range q = {1, 2};\n"
+    "    count++;\n"
+    "    total += 1;\n"
+    "    return clamp(p.x * 2) + q.lo;\n"
+    "}\n"
+)
+
+
+def _export(*paths: Any) -> Any:
+    result = subprocess.run(
+        ["python3", _FRONTEND] + [str(p) for p in paths],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def test_link_units(tmp_path: Any) -> None:
+    """Two units sharing a header are one program (C11 6.2.2): the header's
+    struct and typedef'd anonymous struct one type each, internal functions
+    and objects of one name apart, each unit calling its own, an external
+    object one static, a function's declarations in both units in its
+    redecls, a location in the second unit naming its file; the first unit
+    alone exports as before."""
+    (tmp_path / "h.h").write_text(_LINK_HEADER)
+    (tmp_path / "prog.c").write_text(_LINK_PROG)
+    (tmp_path / "b.c").write_text(_LINK_B)
+    data = _export(tmp_path / "prog.c", tmp_path / "b.c")
+    assert data["file"] == "prog.c"
+    # one definition each
+    assert [s["name"] for s in data["structs"]] == ["pt", "__anon_s0"]
+    funcs = {fn["name"]: fn for fn in data["functions"]}
+    assert list(funcs) == ["clamp", "f", "clamp_1", "scale"]
+    decls = {d["name"]: d["type"] for d in funcs["scale"]["body"] if "type" in d}
+    assert decls == {
+        "p": {"struct": "pt"},
+        "q": {"struct": "__anon_s0", "typedef": "range"},
+    }
+
+    def calls(fn: str) -> list[str]:
+        exprs = _collect_exprs(funcs[fn]["body"])
+        return [e["name"] for e in exprs if e["kind"] == "call"]
+
+    def reads(fn: str) -> set[str]:
+        return {
+            e["name"] for e in _collect_exprs(funcs[fn]["body"]) if e["kind"] == "var"
+        }
+
+    assert calls("f") == ["clamp", "scale"]
+    assert calls("scale") == ["clamp_1"]
+    # a static object in each unit
+    statics = {s["name"]: s for s in data["statics"]}
+    assert list(statics) == ["total", "count", "count_1"]
+    assert statics["count"]["init"]["value"] == 1
+    assert statics["count_1"]["init"]["value"] == 2
+    assert {"count", "total"} <= reads("f") and "count_1" not in reads("f")
+    assert {"count_1", "total"} <= reads("scale") and "count" not in reads("scale")
+    # the header's extern in each unit, and prog.c's definition
+    assert statics["total"]["init"]["value"] == 5
+    assert statics["total"]["redecls"] == ["int", "int"]
+    # the header's prototype, read in each unit
+    assert funcs["scale"]["redecls"] == [_FN1, _FN1]
+    assert funcs["scale"]["loc"] == {"file": "b.c", "line": 4, "col": 5}
+    assert funcs["clamp_1"]["loc"]["file"] == "b.c"
+    assert "file" not in funcs["f"]["loc"]
+    # prog.c alone, scale only declared
+    alone = _export(tmp_path / "prog.c")
+    assert alone["file"] == "prog.c"
+    assert alone["structs"] == data["structs"]
+    assert alone["functions"] == [funcs["clamp"], funcs["f"]]
+    assert [s["name"] for s in alone["statics"]] == ["total", "count"]
+    assert alone["statics"][0]["redecls"] == ["int"]
+
+
+_LINK_REJECTS = [
+    (
+        "int g(void) { return 1; }\n",
+        "int g(void) { return 2; }\n",
+        "b.c:1:5",
+        "g defined twice",
+    ),
+    ("int g;\n", "int g;\n", "b.c:1:5", "g defined twice"),
+    ("int g(void);\n", "int g = 3;\n", "b.c:1:5", "g declared as an object"),
+    (
+        "extern int g;\n",
+        "extern int g;\nint h(void) { return g; }\n",
+        "b.c:1:12",
+        "extern g not defined here",
+    ),
+]
+
+
+def test_link_rejects(tmp_path: Any) -> None:
+    """Across units: two external definitions of a function, a tentative
+    definition in each unit (6.9p5, 6.9.2p2), a function in one unit and an
+    object in the other (6.2.2p2), an extern object evaluated and defined
+    nowhere; each at its place."""
+    for i, (a, b, loc, error) in enumerate(_LINK_REJECTS):
+        d = tmp_path / f"t{i}"
+        d.mkdir()
+        (d / "a.c").write_text(a + "int f(void) { return 0; }\n")
+        (d / "b.c").write_text(b)
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(d / "a.c"), str(d / "b.c")],
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 2, a + b
+        assert result.stderr.strip() == f"{d}/{loc}: RejectUnsupported({error})", a + b
