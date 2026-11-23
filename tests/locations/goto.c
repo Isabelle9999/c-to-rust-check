@@ -321,5 +321,37 @@ int f(int k) {
         }
         return r;
     }
+    /* undefined: 6.2.4p6, a switch body entered again by a jump past its
+       initializer */
+    if (k == 24) {
+        int n = 0;
+    top24:
+        if (n) goto in24;
+        switch (k) {
+        case 24:
+            n = 1;
+            int w = 5;
+        in24:
+            if (n == 2) return w;
+            n = 2;
+        }
+        goto top24;
+    }
+    /* undefined: 6.2.4p6, back over a declaration without an initializer
+       in a case; here the value kept, a missed report */
+    if (k == 25) {
+        int r = 0;
+        switch (k) {
+        case 25:
+            r = 0;
+        again25: ;
+            int z;
+            if (r == 1) return z;
+            z = 7;
+            r = 1;
+            goto again25;
+        }
+        return r;
+    }
     return 0;
 }

@@ -24,7 +24,8 @@ in a block it enters is bound with no value, a read of it trapping
 keeps its binding, and is bound with no value only if not bound yet.  A memory object reached again without an initializer is
 indeterminate again.  `continue` is lowered to the goto 6.8.6.2p2
 defines, so one in a switch reaches its loop; a label a goto names in a
-switch case sets the switch's selector, and an unused label is dropped.
+switch case sets the switch's selector, a block or switch holding one
+stays a block, and an unused label is dropped.
 A goto whose label is not found traps `unknownLabel`, which no validated
 program reaches.
 

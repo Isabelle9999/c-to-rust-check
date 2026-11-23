@@ -2446,13 +2446,13 @@ private def runJumpElab : IO Unit := do
     -- falls through the later cases
     ("int f(int k){ int s = 0; if (k == 9) goto mid; switch (k) { case 0: s += 1; mid: s += 10; " ++
       "case 1: s += 100; } return s; }", [(9, 110), (0, 111), (1, 100)],
-      fun | [_, _, _, _, _, .whl _ [.ite _ [_, .label "mid", .assign "=" (.var "__ct1") (.intlit 1 _ _), _] none,
-              _, .brk], _] => true
+      fun | [_, _, .block [_, _, _, .whl _ [.ite _ [_, .label "mid", .assign "=" (.var "__ct1") (.intlit 1 _ _), _] none,
+              _, .brk]], _] => true
           | _ => false),
     -- from one case back to an earlier one, then through the case between
     ("int f(int k){ int s = 0; int n = 0; switch (k) { case 0: back: s += 1; case 1: s += 10; " ++
       "break; case 2: s += 100; if (n++ < 1) goto back; } return s; }", [(2, 111), (0, 11), (1, 10)],
-      fun | [_, _, _, _, _, _, .whl _ (.ite _ [.label "back", .assign "=" (.var "__ct1") (.intlit 1 _ _), _] none :: _),
+      fun | [_, _, .block [_, _, _, _, .whl _ (.ite _ [.label "back", .assign "=" (.var "__ct1") (.intlit 1 _ _), _] none :: _)],
               _] => true
           | _ => false),
     -- into an inner switch's case from outside both: both k set, or the
@@ -2497,9 +2497,10 @@ private def runJumpElab : IO Unit := do
 
 -- goto (tests/locations/goto.c): one case per jump shape. Cases 0 to 14,
 -- 21 and 22 are the ones C defines: each gives the value gcc and clang
--- give at -O0 and -O2, in both modes. Cases 15 to 20 and 23 are the ones
--- the jumps leave undefined: 15 to 20 trap on their lines in both modes,
--- 23 is the deviation table's missed report, its value pinned. A native
+-- give at -O0 and -O2, in both modes. Cases 15 to 20 and 23 to 25 are the
+-- ones the jumps leave undefined: 15 to 20 and 24 trap on their lines in
+-- both modes, 23 and 25 are the deviation table's missed reports, their
+-- values pinned. A native
 -- build compiles them but main does not run them, since a native build may
 -- do anything there
 private def runGoto : IO Unit := do
@@ -2517,18 +2518,21 @@ private def runGoto : IO Unit := do
       | r => throw (IO.userError s!"goto: f({k}) detect={d}: expected {v}, got {repr r}")
   -- a use C leaves undefined traps on its own line, in both modes
   for (k, t, line) in [((15 : Int), Trap.uninitRead "u", 227), (16, .deadDeref, 238),
-      (17, .deadPtrUse, 249), (18, .indetUse, 258), (19, .indetUse, 267), (20, .indetUse, 277)] do
+      (17, .deadPtrUse, 249), (18, .indetUse, 258), (19, .indetUse, 267), (20, .indetUse, 277),
+      (24, .uninitRead "w", 335)] do
     for d in [false, true] do
       match run k d with
       | .ok (.trapped t' (some l)) =>
         if t' != t || l.line != line then
           throw (IO.userError s!"goto: f({k}) detect={d}: expected {repr t} on line {line}, got {repr t'} on {l.line}")
       | r => throw (IO.userError s!"goto: f({k}) detect={d}: expected {repr t}, got {repr r}")
-  -- the missed report: the earlier pass's value, in both modes
-  for d in [false, true] do
-    match run 23 d with
-    | .ok (.done (some (.int _ 55))) => pure ()
-    | r => throw (IO.userError s!"goto: f(23) detect={d}: expected 55, got {repr r}")
+  -- the missed reports: the earlier pass's value, the value kept, in both modes
+  for (k, v) in [((23 : Int), (55 : Int)), (25, 7)] do
+    for d in [false, true] do
+      match run k d with
+      | .ok (.done (some (.int _ v'))) =>
+        if v' != v then throw (IO.userError s!"goto: f({k}) detect={d}: expected {v}, got {v'}")
+      | r => throw (IO.userError s!"goto: f({k}) detect={d}: expected {v}, got {repr r}")
   -- against gcc and clang, as runFnPtrs compares. the undefined cases are
   -- warnings by design, each off by the flag that names it: gcc's
   -- maybe-uninitialized (15, 16, 18, 19) and dangling-pointer (16, 17),
@@ -2573,7 +2577,7 @@ private def runGoto : IO Unit := do
     throw (IO.userError s!"goto: rendered program does not compile: {rc.stderr}")
   IO.println ("goto fixture: each jump C defines gives gcc's and clang's value in both modes, a forward " ++
     "jump past a declaration already reached keeping its value; each one C leaves undefined traps on " ++
-    "its line, but the missed report, its value pinned")
+    "its line, a switch body entered again included, but the missed reports, their values pinned")
 
 -- objects with static storage (tests/locations/statics.c): f(0) reads a
 -- zero pointer, f(1) writes a const one; f(2)-f(5) give C's values. Then
