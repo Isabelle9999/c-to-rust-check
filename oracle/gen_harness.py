@@ -203,8 +203,9 @@ def _gen_harness(
     out_args = ", ".join(out)
 
     return (
-        f"#include <stdio.h>\n"
+        # prog.c first, as the front end sees it alone
         f'#include "{rel}"\n'
+        f"#include <stdio.h>\n"
         f"\n"
         f"int main(void) {{\n"
         f"{body}\n"

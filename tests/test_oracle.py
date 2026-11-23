@@ -456,3 +456,33 @@ def test_harness_several_units(tmp_path: Path) -> None:
     )
     assert r.returncode == 0, r.stderr
     assert r.stdout == "41\n"
+
+
+_PP_PROG = (
+    "/* pp | pp | int pp(int a) */\n"
+    "#ifdef EOF\n"
+    "int pp(int a) { return a + 1; }\n"
+    "#else\n"
+    "int pp(int a) { return a; }\n"
+    "#endif\n"
+)
+
+
+def test_harness_include_order(tmp_path: Path) -> None:
+    # prog.c is preprocessed before stdio.h, as the front end reads it
+    (tmp_path / "prog.c").write_text(_PP_PROG)
+    (tmp_path / "input.txt").write_text("3\n")
+    r = subprocess.run(
+        [
+            "bash",
+            os.path.join(_ROOT, "oracle", "run_native.sh"),
+            "gcc",
+            "",
+            str(tmp_path),
+            str(tmp_path / "input.txt"),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == "3\n"
