@@ -61,7 +61,7 @@ where
       let rest ← go restP restToks
       some (.scalar v :: rest)
 
-private def usage := "usage: crun <file.c> <fn> [--fuel N] [--steps] [--detect] [--report] <arg>..."
+private def usage := "usage: crun <file.c|dir> <fn> [--fuel N] [--steps] [--detect] [--report] <arg>..."
 
 -- --report: the run as one JSON object (ADR 0018); a defined run whose
 -- result may depend on call order lists where (ADR 0021), and the blocks it
@@ -109,8 +109,15 @@ def main (args : List String) : IO Unit := do
     | .ok r    => pure r
     | .error e => exitWith 1 s!"crun: {e}"
 
-  -- 1. parse via the front-end
-  let out ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", file] }
+  -- 1. parse via the front-end; a directory is its prog.c, then its other
+  -- .c files in name order
+  let units ← if ← System.FilePath.isDir file then do
+      let es ← System.FilePath.readDir file
+      let other := es.toList.filter (fun e => e.fileName.endsWith ".c" && e.fileName != "prog.c")
+      pure ((System.FilePath.mk file / "prog.c").toString ::
+        (other.map (·.path.toString)).mergeSort)
+    else pure [file]
+  let out ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py"] ++ units.toArray }
   if out.exitCode != 0 then exitWith 1 out.stderr.trimAscii.toString
   let prog : CProgram ← match (do
       let j ← Lean.Json.parse out.stdout

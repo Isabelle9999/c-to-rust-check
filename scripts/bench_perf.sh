@@ -31,7 +31,7 @@ total_ms=0
 for name in "${PROGRAMS[@]}"; do
   input=$(grep -v '^#' "$BASELINE_DIR/${name}.txt" | head -1 | cut -f1)
   start=$EPOCHREALTIME
-  err=$(lake exe crun "bench/corpus/${name}/prog.c" "$name" --steps $input 2>&1 >/dev/null) || true
+  err=$(lake exe crun "bench/corpus/${name}" "$name" --steps $input 2>&1 >/dev/null) || true
   end=$EPOCHREALTIME
   steps=$(printf '%s\n' "$err" | sed -n 's/^STEPS //p')
   ms=$(awk -v s="$start" -v e="$end" 'BEGIN { printf "%.1f", (e - s) * 1000 }')

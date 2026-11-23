@@ -4,10 +4,12 @@
 Usage: gen_harness.py <prog.c> [<out-dir>]
 
 Reads the header comment from prog.c to determine the target function name and
-parameter shapes.  Cross-checks against frontend/c_to_json.py output.  Writes
-a compilable C harness to stdout; the harness is intended to be placed in
-<out-dir> and compiled from there, so the #include path is relative to that
-directory.
+parameter shapes.  Cross-checks against frontend/c_to_json.py output, run on
+the program's units (prog.c, then the other .c files beside it in name order).
+Writes a compilable C harness to stdout; the harness is intended to be placed
+in <out-dir> and compiled from there, so the #include path is relative to that
+directory.  The harness includes prog.c only; the other units are compiled
+with it.
 
 If <out-dir> is omitted the current directory is used.
 """
@@ -66,7 +68,12 @@ def _frontend(prog_c: str) -> dict[str, Any]:
         "frontend",
         "c_to_json.py",
     )
-    r = subprocess.run(["python3", script, prog_c], capture_output=True, text=True)
+    # the program's units: prog.c, then the other .c files, in name order
+    d = os.path.dirname(prog_c)
+    own = os.path.basename(prog_c)
+    other = sorted(f for f in os.listdir(d or ".") if f.endswith(".c") and f != own)
+    srcs = [prog_c] + [os.path.join(d, f) for f in other]
+    r = subprocess.run(["python3", script] + srcs, capture_output=True, text=True)
     if r.returncode != 0:
         _die(f"frontend failed: {r.stderr.strip()}")
     return json.loads(r.stdout)  # type: ignore[no-any-return]

@@ -76,10 +76,13 @@ _STMT_KINDS = {
 
 @pytest.mark.parametrize("name", _PROGRAMS)
 def test_golden(name: str) -> None:
-    src = os.path.join(_CORPUS, name, "prog.c")
+    # the program's units: prog.c, then its other .c files, in name order
+    d = os.path.join(_CORPUS, name)
+    other = sorted(f for f in os.listdir(d) if f.endswith(".c") and f != "prog.c")
+    srcs = [os.path.join(d, f) for f in ["prog.c"] + other]
     golden = os.path.join(_GOLDENS, f"{name}.json")
     result = subprocess.run(
-        ["python3", _FRONTEND, src],
+        ["python3", _FRONTEND] + srcs,
         capture_output=True,
         text=True,
     )

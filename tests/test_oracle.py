@@ -11,6 +11,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 import pytest
 
@@ -417,3 +418,41 @@ def test_struct_view_flex() -> None:
         'printf("{n = %llu, c = %lld}\\n", '
         "(unsigned long long)_result.n, (long long)_result.c);"
     )
+
+
+_UNITS_H = "#ifndef H_H\n#define H_H\nint scale(int v);\n#endif\n"
+
+_UNITS_PROG = (
+    "/* surface | f | int f(int k) */\n"
+    '#include "h.h"\n'
+    "static int step(int v) { return v + 1; }\n"
+    "int f(int k) { return step(scale(k)); }\n"
+)
+
+_UNITS_B = (
+    '#include "h.h"\n'
+    "static int step(int v) { return v * 10; }\n"
+    "int scale(int v) { return step(v); }\n"
+)
+
+
+def test_harness_several_units(tmp_path: Path) -> None:
+    # the harness links prog.c with b.c, each calling its own static step
+    (tmp_path / "h.h").write_text(_UNITS_H)
+    (tmp_path / "prog.c").write_text(_UNITS_PROG)
+    (tmp_path / "b.c").write_text(_UNITS_B)
+    (tmp_path / "input.txt").write_text("4\n")
+    r = subprocess.run(
+        [
+            "bash",
+            os.path.join(_ROOT, "oracle", "run_native.sh"),
+            "gcc",
+            "",
+            str(tmp_path),
+            str(tmp_path / "input.txt"),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == "41\n"
