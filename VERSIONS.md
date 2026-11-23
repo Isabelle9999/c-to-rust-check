@@ -6,13 +6,6 @@ The Lean importer accepts only schema_version 21.  Documents with a missing or
 different schema_version are rejected before any other field is read, with an error
 naming the found and expected versions.
 
-Semantics version 17 → 18: calls through a declaration without a
-prototype (C11 6.5.2.2p6).  One whose promoted arguments match the
-definition's parameters is a call through its prototype; any other is the
-core statement `badCall`, which evaluates its arguments left to right and
-halts with `argCount` (J.2 38) or `argType` (J.2 39), or with an
-argument's own trap first.
-
 Schema v20 → v21: a function's optional `redecls`, the types of its other
 declarations (prototypes at file and block scope, C11 6.7.6.3), each a
 function type `{"fn": R, "params": [...]}` with every parameter unqualified
@@ -28,6 +21,19 @@ included (6.9.1p7); absent otherwise.  A program may come from several
 translation units, given to the front end in order and linked by name
 (6.2.2): `file` names the first unit, and every location in another unit or
 in a header carries its `file`.
+
+Semantics version 17 → 18: function declarations and linkage (C11
+6.7.6.3, 6.2.2; ADR 0034).  A function may be declared before its
+definition, at file or block scope, and be `static`; a program may be
+several translation units and include its own headers, each unit read as
+the front end preprocessor below gives it, and the units are linked by
+name in the front end, so Lean still receives one program.  Calls through
+a declaration without a prototype (6.5.2.2p6): one whose promoted
+arguments match the definition's parameters is a call through its
+prototype; any other is the core statement `badCall`, which evaluates its
+arguments left to right and halts with `argCount` (J.2 38) or `argType`
+(J.2 39), or with an argument's own trap first.  A program of one file
+with no function declaration runs in the same steps as before.
 
 Schema v19 → v20: statement kinds `label` (field `name`, C11 6.8.1), `goto`
 (field `label`, and an optional `id`, the goto's number in its function,
