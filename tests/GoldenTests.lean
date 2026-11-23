@@ -4739,6 +4739,8 @@ private def runLink : IO Unit := do
       -- 6.5.1p2: the other unit's definition declares nothing here
       ("int f(void) { return g(3) + 1; }", "long g(long x) { return x * 2; }",
         "RejectUnsupported(g undeclared)"),
+      ("int f(int k) { int (*p)(int) = g; return p(k); }", "int g(int x) { return x * 3; }",
+        "RejectUnsupported(g undeclared)"),
       -- a length other than a literal is compared as spelled
       ("struct s { int b[3]; };\nint get(struct s *p);\n" ++
         "int f(void) { struct s v = {{1, 2, 3}}; return get(&v); }",

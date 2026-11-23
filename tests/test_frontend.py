@@ -1074,6 +1074,9 @@ def test_noproto_decls(tmp_path: Any) -> None:
             "int f(int k) { return u(k); }\nint u(int x) { return x; }\n",
             "int f(int k) { { int u(int); } return u(k); }\n"
             "int u(int x) { return x; }\n",
+            "int f(int k) { return (*u)(k); }\nint u(int x) { return x; }\n",
+            "int f(int k) { int (*p)(int) = u; return p(k); }\n"
+            "int u(int x) { return x; }\n",
         ]
     ):
         path = tmp_path / f"u{i}.c"
@@ -1746,6 +1749,12 @@ _LINK_REJECTS = [
         "a.c:1:23",
         "g undeclared",
     ),
+    (
+        "int h(int k) { int (*p)(int) = g; return p(k); }\n",
+        "int g(int x) { return x * 3; }\n",
+        "a.c:1:32",
+        "g undeclared",
+    ),
 ]
 
 
@@ -1753,7 +1762,8 @@ def test_link_rejects(tmp_path: Any) -> None:
     """Across units: two external definitions of a function, a tentative
     definition in each unit (6.9p5, 6.9.2p2), a function in one unit and an
     object in the other (6.2.2p2), an extern object evaluated and defined
-    nowhere, a call with only the other unit's declaration (6.5.1p2); each
+    nowhere, a call or a designator with only the other unit's declaration
+    (6.5.1p2); each
     at its place."""
     for i, (a, b, loc, error) in enumerate(_LINK_REJECTS):
         d = tmp_path / f"t{i}"

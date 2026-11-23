@@ -59,7 +59,9 @@ mismatch across units, and none of the oracle's five builds checks it.
   direct call with no declaration of the callee visible, the definition
   later in the unit or in another unit only, or a block's declaration out
   of scope, is rejected (`g undeclared`, 6.5.1p2), as gcc rejects it at
-  `-std=c11`; a call to one of the allocation functions keeps 0030's rule.
+  `-std=c11`, and so is a designator used as a value (`int (*p)(int) = g;`,
+  `(*g)(k)`) with none visible; a call to one of the allocation functions
+  keeps 0030's rule.
   The importer makes a marked call the surface expression `CExpr.callNp`.
 - **The matching call and `badCall`.** The elaborator's first pass
   (`matchNp`) compares a `callNp`'s arguments, their static types promoted

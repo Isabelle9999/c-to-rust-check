@@ -1897,6 +1897,18 @@ class Exporter:
                     getattr(node, "coord", None),
                     f"RejectUnsupported({node.name} used before its declaration)",
                 )
+            # a designator with no declaration visible (6.5.1p2)
+            if (
+                local is None
+                and node.name in self._fnames
+                and node.name not in _HEAP_PROTOS
+            ):
+                e = self._fdecls.get(node.name)
+                inner = [sc for sc in self._scopes if sc.get(node.name) == ""]
+                if e is None or not (e["file"] or inner):
+                    self._reject(
+                        node.coord, f"RejectUnsupported({node.name} undeclared)"
+                    )
             if glob and local is not None:
                 self._seen.add(local)
                 if not self._sizeof:

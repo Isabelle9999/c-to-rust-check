@@ -2815,8 +2815,9 @@ translation units, which the front end links by name into one program
   `CExpr.callNp`.  A direct call with no declaration of the callee
   visible, the definition later in the unit or only in another unit, or a
   block's declaration out of scope, is rejected (`RejectUnsupported(g
-  undeclared)`, 6.5.1p2), as gcc rejects it at `-std=c11`; the allocation
-  functions keep §5.15's rule.
+  undeclared)`, 6.5.1p2), as gcc rejects it at `-std=c11`, and so is a
+  designator used as a value (`int (*p)(int) = g;`, `(*g)(k)`) with none
+  visible; the allocation functions keep §5.15's rule.
 - **The mismatch traps.**  A call through such a declaration passes its
   arguments with the default argument promotions (6.5.2.2p6): an integer
   type's promotion, an array or function decayed (`argPromote`).  The
