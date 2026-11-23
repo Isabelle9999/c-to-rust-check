@@ -42,7 +42,12 @@ refine the original C. See `docs/adr/0001-direction.md`.
 
 Current coverage: all 12 integer types (x86-64 LP64), C11 promotions and
 conversions, control flow (`goto` and labels within a function,
-`continue`, the null statement), function calls and recursion, enums, casts,
+`continue`, the null statement), function calls and recursion, function
+declarations (prototypes, forward and block-scope declarations, and
+declarations without a prototype, a call through one that does not match
+the definition its own trap), static functions, programs of several
+translation units linked by name, the program's own headers read through
+gcc's preprocessor, enums, casts,
 typedefs, integer constant expressions and `_Static_assert`, `sizeof` and
 `_Alignof`, a static type checker, the `crun` CLI, and pointers (address-of, dereference, arithmetic,
 comparison and subtraction within an array, loads and stores through them,

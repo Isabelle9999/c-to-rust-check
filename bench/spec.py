@@ -477,6 +477,27 @@ PROGRAMS = [
             {"kind": "scalar", "lo": -2147483648, "hi": 2147483647},
         ],
     ),
+    # b % 24 past the table's 16 slots fills it; a negative b inserts none
+    (
+        "link_module",
+        [
+            {"kind": "scalar", "lo": -50, "hi": 50},
+            {"kind": "scalar", "lo": -5, "hi": 47},
+        ],
+    ),
+    # both ends clamp every step, the middle some
+    (
+        "link_state",
+        [{"kind": "scalar", "lo": -60, "hi": 60}],
+    ),
+    # |a| bounds the parity recursion's depth
+    (
+        "fwd_decls",
+        [
+            {"kind": "scalar", "lo": -60, "hi": 60},
+            {"kind": "scalar", "lo": -100, "hi": 100},
+        ],
+    ),
     (
         "ht_hash",
         [

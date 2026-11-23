@@ -6,34 +6,11 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
 import sys
 from typing import Any
 
 from pycparser import CParser, c_ast  # type: ignore[import-untyped]
-
-# ── comment stripper ──────────────────────────────────────────────────────────
-
-_COMMENT_RE = re.compile(
-    r'"(?:[^"\\]|\\.)*"'  # string literal – keep
-    r"|'(?:[^'\\]|\\.)*'"  # char literal – keep
-    r"|//[^\n]*"  # line comment – drop
-    r"|/\*.*?\*/",  # block comment – drop
-    re.DOTALL,
-)
-
-
-def _strip_comments(src: str) -> str:
-    def _rep(m: re.Match[str]) -> str:
-        s = m.group(0)
-        if s.startswith("/*"):
-            # blanks that keep every line and column
-            return re.sub(r"[^\n]", " ", s)
-        if s.startswith("//"):
-            return ""
-        return s
-
-    return _COMMENT_RE.sub(_rep, src)
-
 
 # ── parser ────────────────────────────────────────────────────────────────────
 
@@ -100,7 +77,39 @@ def _loc_str(path: str, coord: object | None) -> str:
     if line is None:
         return ""
     col_part = f":{col}" if col is not None else ""
-    return f"{path}:{line}{col_part}"
+    # a header's own name
+    file_ = getattr(coord, "file", None) or path
+    return f"{file_}:{line}{col_part}"
+
+
+def _cpp(path: str) -> str:
+    """The unit as the oracle's gcc preprocesses it, line markers kept; a
+    failure is rejected at gcc's first error."""
+    res = subprocess.run(
+        ["gcc", "-E", "-std=c11", "-nostdinc", "-iquote"]
+        + [os.path.dirname(path) or ".", path],
+        capture_output=True,
+        env={**os.environ, "LC_ALL": "C"},
+    )
+    if res.returncode != 0:
+        err = res.stderr.decode("utf-8", "replace")
+        m = re.search(r"^(.*?): (?:fatal )?error: (.*)$", err, re.M)
+        loc, msg = (m[1], m[2]) if m else (path, err.strip())
+        if not re.fullmatch(r".+:\d+:\d+", loc):
+            raise Reject(f"{path}: RejectUnsupported(preprocessor: {msg})")
+        name = re.fullmatch(r"(.+): No such file or directory", msg)
+        if name:
+            file_, line, _ = loc.rsplit(":", 2)
+            with open(file_, encoding="utf-8", errors="replace") as f:
+                text = f.read().splitlines()[int(line) - 1]
+            # program-entry brings the standard headers
+            if re.match(r"\s*#\s*include\s*<" + re.escape(name[1]) + ">", text):
+                raise Reject(f"{loc}: RejectUnsupported(include <{name[1]}>)")
+        raise Reject(f"{loc}: RejectUnsupported(preprocessor: {msg})")
+    try:
+        return res.stdout.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise Reject(f"{path}: RejectUnsupported(source not UTF-8)") from exc
 
 
 # ── integer type specifier table ─────────────────────────────────────────────
@@ -162,9 +171,13 @@ _HEAP_PROTOS: dict[str, tuple[object, list[object]]] = {
     "free": ("void", [_VOIDP]),
 }
 
-# the one directive kept: #pragma pack's forms gcc and clang share on
-# x86-64, (N), (), (push), (push, N) and (pop)
+# #pragma pack, which survives gcc -E as a #pragma line: the forms gcc and
+# clang share on x86-64, (N), (), (push), (push, N) and (pop)
 _PACK = re.compile(r"pack\s*\(\s*(?:(push)\s*(?:,\s*(\d+)\s*)?|(pop)|(\d+))?\s*\)")
+
+# gcc -E's line marker, # n "file" flags: the next line is line n of file,
+# the name read as pycparser reads it
+_MARKER = re.compile(r'# (\d+) "((?:[^"\\]|\\.)*)"')
 
 
 def _no_typedef(ty: object) -> object:
@@ -174,6 +187,57 @@ def _no_typedef(ty: object) -> object:
         out = {k: _no_typedef(v) for k, v in ty.items() if k != "typedef"}
         return out["type"] if set(out) == {"type"} else out
     return ty
+
+
+def _retag(v: Any, s: dict[str, str], e: dict[str, str], c: dict[str, str]) -> Any:
+    """A unit's JSON with its struct and union tags, enumeration tags and
+    enumeration constants renamed."""
+    if isinstance(v, list):
+        return [_retag(x, s, e, c) for x in v]
+    if not isinstance(v, dict):
+        return v
+    out = {k: _retag(x, s, e, c) for k, x in v.items()}
+    if isinstance(out.get("struct"), str):
+        out["struct"] = s.get(out["struct"], out["struct"])
+    if isinstance(out.get("enum"), str):
+        out["enum"] = e.get(out["enum"], out["enum"])
+    if out.get("kind") == "enumconst":
+        out["name"] = c.get(out["name"], out["name"])
+    return out
+
+
+def _body(v: Any) -> Any:
+    """A struct or union definition as two units' are compared (C11
+    6.2.7p1): typedef names dropped, a length, width or value that is an
+    integer literal by its value; other constant expressions as spelled."""
+    if isinstance(v, list):
+        return [_body(x) for x in v]
+    if not isinstance(v, dict):
+        return v
+    out = {
+        k: x["value"]
+        if k in ("len", "bits", "value")
+        and isinstance(x, dict)
+        and x.get("kind") == "intlit"
+        else _body(x)
+        for k, x in v.items()
+        if k != "typedef"
+    }
+    return out["type"] if set(out) == {"type"} else out
+
+
+def _members(ms: list[Any]) -> list[Any]:
+    """An enumeration's members as two units' are compared (C11 6.2.7p1):
+    names and values, an implicit one the previous plus one (6.7.2.2p3),
+    when each given value is an integer literal; as spelled otherwise."""
+    out = _body(ms)
+    if any(isinstance(m.get("value"), dict) for m in out):
+        return out
+    n, vals = -1, []
+    for m in out:
+        n = m.get("value", n + 1)
+        vals.append((m["name"], n))
+    return vals
 
 
 # ── integer constant parsing ──────────────────────────────────────────────────
@@ -320,10 +384,21 @@ class Exporter:
         self._tags: set[str] = set()  # struct tags declared at file scope
         self._func_name = ""  # the function being read
         self._register: set[str] = set()  # register objects, this function
-        self._lines: list[str] = []  # the source, for designators
+        self._lines: list[str] = []  # the preprocessed text, for designators
+        self._at: dict[tuple[str, int], int] = {}  # (file, line) → its index
         self._libs: list[str] = []  # library functions declared, in order
         self._unseen: set[str] = set()  # library functions called undeclared
-        self._fnames: set[str] = set()  # functions defined, and library ones
+        self._fnames: set[str] = set()  # functions declared, and library ones
+        self._fdecls: dict[str, dict] = {}  # function → linkage, redecls, coord
+        self._bproto: set[tuple] = set()  # (scope, name) declared with a prototype
+        self._main = ""  # the first unit
+        self._ren: dict[str, str] = {}  # internal function → its name, this unit
+        self._ufn: set[str] = set()  # functions this unit declares
+        self._xobj: dict[str, str] = {}  # external object → its name, program
+        self._xdefs: dict[str, str] = {}  # external function → its defining unit
+        self._snames: set[str] = set()  # every static's name, program
+        self._anon0 = 0  # anonymous struct tags before this unit
+        self._enum0 = 0  # enumerations before this unit
 
     def _loc_dict(self, coord: object) -> dict:  # type: ignore[type-arg]
         """Return a loc dict from a pycparser Coord, or empty dict if absent."""
@@ -337,7 +412,7 @@ class Exporter:
         result: dict = {"line": line}  # type: ignore[type-arg]
         if file_:
             basename = os.path.basename(file_)
-            if basename != os.path.basename(self._path):
+            if basename != os.path.basename(self._main):
                 result["file"] = basename
         if col:
             result["col"] = col
@@ -373,10 +448,11 @@ class Exporter:
 
     def _lookup(self, name: str) -> tuple[str | None, bool]:
         """The emitted name, and whether it names a file-scope object: one
-        declared so far, or one a block-scope extern names."""
+        declared so far, or one a block-scope extern names; none for a
+        function a block declares, bound as ""."""
         for scope in reversed(self._scopes):
             if name in scope:
-                return scope[name], (id(scope), name) in self._xbind
+                return scope[name] or None, (id(scope), name) in self._xbind
         if name in self._file:
             return self._file[name]["name"], True
         return None, False
@@ -385,13 +461,13 @@ class Exporter:
         """Process an enum definition; register members; return tag name.
         An explicit value is emitted as its expression, which the importer
         evaluates as an integer constant expression."""
-        tag = node.name or f"__anon{len(self._enums)}"
+        tag = node.name or f"__anon{self._enum0 + len(self._enums)}"
         if tag in self._enums:
             return tag
         members: list = []
         for e in node.values.enumerators if node.values else []:
             if e.name in self._libs or (
-                e.name in self._fnames and e.name not in _HEAP_PROTOS
+                e.name in self._ufn and e.name not in _HEAP_PROTOS
             ):
                 # 6.7p3, or hiding a function (6.2.1p4)
                 self._reject(
@@ -414,7 +490,7 @@ class Exporter:
         # an anonymous tag is fixed before the members are read, so a nested
         # anonymous struct gets its own
         tag = node.name or self._anon_tags.setdefault(
-            id(node), f"__anon_s{len(self._anon_tags)}"
+            id(node), f"__anon_s{self._anon0 + len(self._anon_tags)}"
         )
         # 6.2.1p4: a tag first declared in a parameter list has prototype or
         # block scope, its type no other type is compatible with
@@ -544,6 +620,9 @@ class Exporter:
             and prev["internal"]
         ):
             self._reject(coord, f"RejectUnsupported(linkage of {node.name} changes)")
+        if node.name in self._fdecls:
+            # 6.7p3
+            self._reject(coord, f"RejectUnsupported({node.name} declared as an object)")
         if prev is None:
             # in scope from its declarator on, its initializer too (6.2.1p7)
             self._file[node.name] = {"name": self._gname[node.name]}
@@ -596,7 +675,9 @@ class Exporter:
                 (node.name, self._local_type(node.type), getattr(node, "coord", None))
             )
             scope = self._scopes[-1]
-            scope[node.name] = self._gname.get(node.name, node.name)
+            scope[node.name] = self._gname.get(node.name) or self._xobj.get(
+                node.name, node.name
+            )
             self._xbind.add((id(scope), node.name))
             return
         name = self._hoist[id(node)]
@@ -647,8 +728,298 @@ class Exporter:
         elif not push:
             self._pack = None
 
-    def export(self, path: str) -> dict:  # type: ignore[type-arg]
-        self._path = path
+    def _parse(self, path: str) -> tuple[Any, ...]:
+        """A unit as gcc -E gives it: its lines, each source line's index
+        in them, and its tree."""
+        src = _cpp(path)
+        lines = src.split("\n")
+        # each line as pycparser numbers it; a marker or a #pragma is no
+        # source line
+        at: dict[tuple[str, int], int] = {}
+        file_, n = path, 1
+        for i, text in enumerate(lines):
+            m = _MARKER.match(text)
+            if m:
+                file_, n = m[2], int(m[1])
+                continue
+            if not text.startswith("#"):
+                key = (file_, n)
+                at[key] = -1 if key in at else i
+            n += 1
+        try:
+            tree = _Parser().parse(src, filename=path)
+        except Exception as exc:
+            raise Reject("RejectUnsupported(ParseError)") from exc
+        return path, lines, at, tree
+
+    def export(self, paths: list[str]) -> dict[str, Any]:
+        """The program its units make (C11 5.1.1.1), linked by name
+        (6.2.2): each internal name its own, each external name one
+        function or object."""
+        self._main = paths[0]
+        units = [self._parse(p) for p in paths]
+        # one name means one static object in every function: a file-scope
+        # object named like a declaration inside a function, and every
+        # block-scope static, get a name nothing else in the program has
+        taken = set().union(*(_names(u[3]) for u in units))
+
+        def fresh(name: str, used: set[str] = taken) -> str:
+            k = 1
+            while f"{name}_{k}" in used:
+                k += 1
+            used.add(f"{name}_{k}")
+            return f"{name}_{k}"
+
+        inner: set[str] = set()
+        info = []
+        for path, _, _, tree in units:
+            self._path = path
+            # name → a function?, internal?, coord: by its first file-scope
+            # declaration, external with none (6.2.2p4, p5)
+            link: dict[str, tuple[Any, ...]] = {}
+            fns: set[str] = set()
+            blocks: list[Any] = []
+            for node in tree.ext:
+                d = node.decl if isinstance(node, c_ast.FuncDef) else node
+                fn = isinstance(d, c_ast.Decl) and isinstance(d.type, c_ast.FuncDecl)
+                if fn or _is_object(d):
+                    if fn:
+                        fns.add(d.name)
+                    st = "static" in (d.storage or [])
+                    link.setdefault(d.name, (fn, st, d.coord))
+            for node in tree.ext:
+                if isinstance(node, c_ast.FuncDef):
+                    stack: list[Any] = [node.body] + [
+                        c for _, c in node.decl.type.children()
+                    ]
+                    while stack:
+                        n = stack.pop()
+                        if isinstance(n, c_ast.Pragma):
+                            self._reject(n.coord, "RejectUnsupported(pragma here)")
+                        if isinstance(n, c_ast.Decl) and n.name:
+                            inner.add(n.name)
+                            fn = isinstance(n.type, c_ast.FuncDecl)
+                            if fn:
+                                fns.add(n.name)
+                            if _is_object(n) and "static" in (n.storage or []):
+                                blocks.append(n)
+                            if fn or _is_object(n) and "extern" in (n.storage or []):
+                                link.setdefault(n.name, (fn, False, n.coord))
+                        stack.extend(reversed([c for _, c in n.children()]))
+            info.append((link, fns, blocks))
+        # an external name is one entity: a function or an object (6.2.2p2)
+        ext: dict[str, bool] = {}
+        for link, _, _ in info:
+            for name, (fn, internal, coord) in link.items():
+                if internal:
+                    continue
+                if ext.get(name, fn) != fn:
+                    self._reject(
+                        coord, f"RejectUnsupported({name} declared as an object)"
+                    )
+                ext[name] = fn
+        # an internal name an earlier unit has, or any unit's external one,
+        # is renamed
+        self._fnames = set(_HEAP_PROTOS)
+        self._hoist, self._xobj, self._xdefs = {}, {}, {}
+        prior: set[str] = set()
+        maps = []
+        for (_, _, _, tree), (link, fns, blocks) in zip(units, info):
+            gname: dict[str, str] = {}
+            for node in tree.ext:
+                if _is_object(node) and node.name not in gname:
+                    n = node.name
+                    if link[n][1]:
+                        clash = n in inner or n in prior or n in ext
+                        gname[n] = fresh(n) if clash else n
+                    else:
+                        gname[n] = self._xobj.setdefault(
+                            n, fresh(n) if n in inner else n
+                        )
+            ren = {
+                n: fresh(n)
+                for n, (fn, internal, _) in link.items()
+                if fn and internal and (n in prior or n in ext)
+            }
+            self._fnames |= {ren.get(n, n) for n in fns}
+            for n in blocks:
+                self._hoist[id(n)] = fresh(n.name)
+            prior |= {n for n, v in link.items() if v[1]}
+            maps.append((gname, ren, fns))
+        self._snames = set(self._hoist.values()).union(*(m[0].values() for m in maps))
+        self._anon0 = self._enum0 = 0
+        parts = [self._unit(u, m) for u, m in zip(units, maps)]
+        # tags and enumerations per unit: a later unit's defined alike, its
+        # members' types after the renames so far, is the same type
+        # (6.2.7p1), any other renamed apart, until none changes
+        ps, pe = dict(parts[0]["structs"]), dict(parts[0]["enums"])
+        consts = {m["name"] for ms in pe.values() for m in ms}
+        tags = set().union(*(set(p["structs"]) | set(p["enums"]) for p in parts))
+        for part in parts[1:]:
+            s: dict[str, str] = {}
+            e: dict[str, str] = {}
+            c: dict[str, str] = {}
+            apart: set[str] = set()
+            while True:
+                state = (dict(s), dict(e), dict(c), set(apart))
+                for tag, d in part["structs"].items():
+                    if tag in apart:
+                        continue
+                    body = _body(_retag({**d, "name": ""}, s, e, c))
+                    if tag.startswith("__anon_s"):
+                        # an identical earlier anonymous one
+                        hit = s.get(tag) or next(
+                            (
+                                t
+                                for t, x in ps.items()
+                                if t.startswith("__anon_s")
+                                and _body({**x, "name": ""}) == body
+                            ),
+                            None,
+                        )
+                        if hit is not None and _body({**ps[hit], "name": ""}) == body:
+                            s[tag] = hit
+                            continue
+                        s.pop(tag, None)
+                    elif tag in ps:
+                        if _body({**ps[tag], "name": ""}) == body:
+                            continue
+                        s[tag] = fresh(tag, tags)
+                    apart.add(tag)
+                for tag, ms in part["enums"].items():
+                    if tag in apart:
+                        continue
+                    body = _members(_retag(ms, s, e, c))
+                    if tag.startswith("__anon"):
+                        hit = e.get(tag) or next(
+                            (
+                                t
+                                for t, x in pe.items()
+                                if t.startswith("__anon") and _members(x) == body
+                            ),
+                            None,
+                        )
+                        if hit is not None and _members(pe[hit]) == body:
+                            e[tag] = hit
+                            continue
+                        e.pop(tag, None)
+                    elif tag in pe:
+                        if _members(pe[tag]) == body:
+                            continue
+                        e[tag] = fresh(tag, tags)
+                    apart.add(tag)
+                    for m in ms:
+                        if m["name"] in consts:
+                            c[m["name"]] = fresh(m["name"])
+                if (s, e, c, apart) == state:
+                    break
+            for k in ("funcs", "statics", "asserts", "fdecls"):
+                part[k] = _retag(part[k], s, e, c)
+            for tag, d in part["structs"].items():
+                if tag in apart:
+                    ps[s.get(tag, tag)] = {
+                        **_retag(d, s, e, c),
+                        "name": s.get(tag, tag),
+                    }
+            for tag, ms in part["enums"].items():
+                if tag in apart:
+                    pe[e.get(tag, tag)] = [
+                        {**_retag(m, s, e, c), "name": c.get(m["name"], m["name"])}
+                        for m in ms
+                    ]
+                    consts |= {m["name"] for m in pe[e.get(tag, tag)]}
+        # functions in unit order, each with every unit's declarations of it
+        funcs: list[dict[str, Any]] = []
+        decls: dict[str, dict[str, Any]] = {}
+        for part in parts:
+            funcs += part["funcs"]
+            for name, d in part["fdecls"].items():
+                x = decls.setdefault(name, {"redecls": [], "np_rets": []})
+                x["redecls"] += d["redecls"]
+                x["np_rets"] += d["np_rets"]
+        for fn in funcs:
+            # the validator checks the types are compatible (6.7p4)
+            if decls[fn["name"]]["redecls"]:
+                fn["redecls"] = decls[fn["name"]]["redecls"]
+            # 6.7.6.3p15
+            if decls[fn["name"]]["np_rets"]:
+                fn["np_rets"] = decls[fn["name"]]["np_rets"]
+        # an external object's declarations in every unit are one object
+        back = {v: k for k, v in self._xobj.items()}
+        statics: list[dict[str, Any]] = []
+        xs: dict[str, dict[str, Any]] = {}
+        for part in parts:
+            for ent in part["statics"]:
+                base = ent
+                if not ent.get("internal", True):
+                    base = xs.setdefault(ent["name"], ent)
+                if base is ent:
+                    statics.append(ent)
+                    continue
+                if ent["defined"] and base["defined"]:
+                    # 6.9p5, a tentative definition one too (6.9.2p2)
+                    name = back.get(ent["name"], ent["name"])
+                    self._reject(
+                        ent["coord"], f"RejectUnsupported({name} defined twice)"
+                    )
+                base["redecls"] += [ent["type"]] + ent["redecls"]
+                if "init" in ent:
+                    base["init"] = ent["init"]
+                    if "loc" in ent:
+                        base["loc"] = ent["loc"]
+                if ent["used"] and not base["used"]:
+                    base["coord"] = ent["coord"]
+                for k in ("defined", "used", "seen"):
+                    base[k] = base[k] or ent[k]
+        for ent in list(statics):
+            if not ent.get("defined", True):
+                # an object only declared: some unit defines it, needed
+                # unless only sizeof reads it (6.9p5)
+                if ent["used"]:
+                    name = back.get(ent["name"], ent["name"])
+                    self._reject(
+                        ent["coord"],
+                        f"RejectUnsupported(extern {name} not defined here)",
+                    )
+                if not ent["seen"]:
+                    statics.remove(ent)
+        result: dict = {
+            "file": os.path.basename(paths[0]),
+            "functions": funcs,
+            "schema_version": 21,
+        }
+        # one called before its declaration is left out, so validate rejects
+        # the call as undeclared (UnknownFunction)
+        unseen = set().union(*(p["unseen"] for p in parts))
+        libs: list[str] = []
+        for p in parts:
+            libs += [n for n in p["libs"] if n not in libs and n not in unseen]
+        if libs:
+            result["libs"] = libs
+        if statics:
+            result["statics"] = [
+                {
+                    k: v
+                    for k, v in e.items()
+                    if k not in ("internal", "defined", "coord", "used", "seen")
+                    and not (k == "redecls" and not v)
+                }
+                for e in statics
+            ]
+        if pe:
+            result["enums"] = [{"members": v, "name": k} for k, v in pe.items()]
+        if ps:
+            result["structs"] = list(ps.values())
+        asserts = [a for p in parts for a in p["asserts"]]
+        if asserts:
+            result["asserts"] = asserts
+        return result
+
+    def _unit(self, unit: tuple[Any, ...], maps: tuple[Any, ...]) -> dict[str, Any]:
+        """One unit's functions, statics, tags and declarations, under the
+        program's names for it."""
+        self._path, self._lines, self._at, tree = unit
+        self._gname, self._ren, self._ufn = maps
         self._typedefs = {}
         self._restrict_count = 0
         self._enums = {}
@@ -660,81 +1031,22 @@ class Exporter:
         # the pack value in effect, and those push saved
         self._pack: int | None = None
         self._packs: list[int | None] = []
-        try:
-            src = open(path, encoding="utf-8").read()
-        except UnicodeDecodeError as exc:
-            raise Reject(f"{path}: RejectUnsupported(source not UTF-8)") from exc
-        # reject preprocessor directives before stripping comments, but for
-        # #pragma pack, which the parser keeps
-        for i, line in enumerate(src.splitlines(), 1):
-            if line.lstrip().startswith("#") and not re.fullmatch(
-                r"\s*#\s*pragma\s+" + _PACK.pattern + r"\s*", line
-            ):
-                raise Reject(f"{path}:{i}: RejectPreprocessor")
-            # a trigraph is replaced before anything else is read (5.2.1.1);
-            # in a comment only ??/ changes the program, joining two lines
-            if "??/" in line:
-                raise Reject(f"{path}:{i}: RejectUnsupported(trigraph)")
-        stripped = _strip_comments(src)
-        self._lines = stripped.split("\n")
-        for i, line in enumerate(self._lines, 1):
-            if re.search(r"\?\?[=(/)'<!>-]", line):
-                raise Reject(f"{path}:{i}: RejectUnsupported(trigraph)")
-        parser = _Parser()
-        try:
-            tree = parser.parse(stripped, filename=path)
-        except Exception as exc:
-            raise Reject("RejectUnsupported(ParseError)") from exc
         funcs = []
         self._libs, self._unseen = [], set()
-        self._statics, self._file, self._hoist, self._externs = [], {}, {}, []
-        self._gname, self._early, self._xbind = {}, set(), set()
+        self._statics, self._file, self._externs = [], {}, []
+        self._early, self._xbind = set(), set()
         self._uses, self._seen = set(), set()
-        self._fnames = {
-            n.decl.name for n in tree.ext if isinstance(n, c_ast.FuncDef)
-        } | set(_HEAP_PROTOS)
-        # one name means one static object in every function: a file-scope
-        # object named like a declaration inside a function, and every
-        # block-scope static, get a name nothing else in the file has
-        taken = _names(tree)
-
-        def fresh(name: str) -> str:
-            k = 1
-            while f"{name}_{k}" in taken:
-                k += 1
-            taken.add(f"{name}_{k}")
-            return f"{name}_{k}"
-
-        inner: set[str] = set()
-        blocks: list[Any] = []
-        for node in tree.ext:
-            if isinstance(node, c_ast.FuncDef):
-                stack: list[Any] = [node.body] + [
-                    c for _, c in node.decl.type.children()
-                ]
-                while stack:
-                    n = stack.pop()
-                    if isinstance(n, c_ast.Pragma):
-                        self._reject(n.coord, "RejectUnsupported(pragma here)")
-                    if isinstance(n, c_ast.Decl) and n.name:
-                        inner.add(n.name)
-                        if _is_object(n) and "static" in (n.storage or []):
-                            blocks.append(n)
-                    stack.extend(reversed([c for _, c in n.children()]))
-        for node in tree.ext:
-            if _is_object(node) and node.name not in self._gname:
-                self._gname[node.name] = (
-                    fresh(node.name) if node.name in inner else node.name
-                )
-        for n in blocks:
-            self._hoist[id(n)] = fresh(n.name)
+        self._fdecls, self._bproto = {}, set()
         for node in tree.ext:
             if _is_object(node):
                 self._file_object(node)
             elif isinstance(node, c_ast.FuncDef):
                 funcs.append(self._func(node))
             elif isinstance(node, c_ast.Decl) and isinstance(node.type, c_ast.FuncDecl):
-                self._lib_decl(node)
+                if node.name in _HEAP_PROTOS:
+                    self._lib_decl(node)
+                else:
+                    self._fn_decl(node, False)
             elif isinstance(node, c_ast.Decl) and isinstance(node.type, c_ast.TypeDecl):
                 # typedef or bare enum definition at file scope
                 if "typedef" in (node.quals or []) or (
@@ -778,65 +1090,39 @@ class Exporter:
             else:
                 coord = getattr(node, "coord", None)
                 self._reject(coord, f"RejectUnsupported({type(node).__name__})")
-        for name, entry in list(self._file.items()):
-            if not entry["defined"]:
-                # an object only declared: another file would define it,
-                # needed unless only sizeof reads it (6.9p5)
-                if entry["name"] in self._uses:
-                    self._reject(
-                        entry["coord"],
-                        f"RejectUnsupported(extern {name} not defined here)",
-                    )
-                if entry["name"] not in self._seen:
-                    self._statics.remove(entry)
-                    del self._file[name]
-        fnames = {n.decl.name for n in tree.ext if isinstance(n, c_ast.FuncDef)}
         for name, ty, coord in self._externs:
-            if name in fnames:
+            if name in self._fdecls:
                 # 6.7p3: one name, an object and a function
                 self._reject(coord, f"RejectUnsupported({name} declared as an object)")
-            if name not in self._file:
-                # as at file scope: evaluated needs a definition, sizeof not
-                if name in self._uses:
-                    self._reject(
-                        coord, f"RejectUnsupported(extern {name} not defined here)"
-                    )
-                if name not in self._seen:
-                    continue
-                entry: dict = {"name": name, "type": ty, "redecls": []}  # type: ignore[type-arg]
-                self._file[name] = entry
-                self._statics.append(entry)
+            if name in self._file:
+                self._file[name]["redecls"].append(ty)
                 continue
-            self._file[name]["redecls"].append(ty)
-        result: dict = {
-            "file": os.path.basename(path),
-            "functions": funcs,
-            "schema_version": 20,
+            entry: dict[str, Any] = {
+                "name": self._xobj.get(name, name),
+                "type": ty,
+                "redecls": [],
+                "internal": False,
+                "defined": False,
+                "coord": coord,
+            }
+            self._file[name] = entry
+            self._statics.append(entry)
+        # evaluated, or only mentioned, here
+        for entry in self._statics:
+            entry["used"] = entry["name"] in self._uses
+            entry["seen"] = entry["name"] in self._seen
+        self._anon0 += len(self._anon_tags)
+        self._enum0 += len(self._enums)
+        return {
+            "funcs": funcs,
+            "statics": self._statics,
+            "libs": self._libs,
+            "unseen": self._unseen,
+            "fdecls": {self._ren.get(n, n): d for n, d in self._fdecls.items()},
+            "enums": self._enums,
+            "structs": self._structs,
+            "asserts": self._asserts,
         }
-        # one called before its declaration is left out, so validate rejects
-        # the call as undeclared (UnknownFunction)
-        libs = [n for n in self._libs if n not in self._unseen]
-        if libs:
-            result["libs"] = libs
-        if self._statics:
-            result["statics"] = [
-                {
-                    k: v
-                    for k, v in e.items()
-                    if k not in ("internal", "defined", "coord")
-                    and not (k == "redecls" and not v)
-                }
-                for e in self._statics
-            ]
-        if self._enums:
-            result["enums"] = [
-                {"members": v, "name": k} for k, v in self._enums.items()
-            ]
-        if self._structs:
-            result["structs"] = list(self._structs.values())
-        if self._asserts:
-            result["asserts"] = self._asserts
-        return result
 
     def _register_typedef(self, node: c_ast.Decl) -> None:
         """Register a typedef from a Decl node with storage=["typedef"]."""
@@ -979,6 +1265,9 @@ class Exporter:
             else self._scalar_type(ret_decl)
         )
         given = node.args.params if node.args else []
+        if any(isinstance(p, c_ast.ID) for p in given):
+            # 6.7.6.3p3: only in a definition, and not supported there
+            self._reject(coord, "RejectUnsupported(identifier list)")
         params: list[object] = []
         self._plist += 1
         for p in [] if self._void_params(given) else given:
@@ -1094,8 +1383,7 @@ class Exporter:
         )
 
     def _params(self, param_list: Any) -> list:  # type: ignore[type-arg]
-        # () is unspecified in standard C; in a single-translation-unit setting
-        # there are no external callers to satisfy, so treat it as no parameters.
+        # () in a definition: no parameters, and no prototype (6.9.1p7)
         if param_list is None:
             return []
         params = param_list.params
@@ -1140,10 +1428,7 @@ class Exporter:
         (6.7p3)."""
         coord = getattr(node, "coord", None)
         name = node.name
-        proto = _HEAP_PROTOS.get(name)
-        if proto is None:
-            self._reject(coord, f"RejectUnsupported({name} declared, not defined)")
-            raise Reject("unreachable")
+        proto = _HEAP_PROTOS[name]
         st = self._storage(node)
         if st not in ("", "extern"):
             self._reject(coord, f"RejectUnsupported(storage {st} on {name})")
@@ -1181,6 +1466,84 @@ class Exporter:
         if name not in self._libs:
             self._libs.append(name)
 
+    def _link(self, node: c_ast.Decl, block: bool) -> dict:
+        """A function declaration's entry in the unit's table, with its
+        linkage (C11 6.2.2): static gives internal (p3); none or extern
+        keeps a visible earlier declaration's, external without one (p4,
+        p5); in a block only extern is allowed (6.7.1p7)."""
+        coord = getattr(node, "coord", None)
+        name = node.name
+        st = self._storage(node)
+        if st not in ("", "extern") and (block or st != "static"):
+            self._reject(coord, f"RejectUnsupported(storage {st} on {name})")
+        prev = self._fdecls.get(name)
+        # an object it hides in a block is the visible declaration, of no
+        # linkage
+        hid = next((s[name] for s in reversed(self._scopes) if name in s), None)
+        if prev is None:
+            # file, proto: a file-scope declaration so far, and one with a
+            # prototype (6.2.7p3)
+            prev = {
+                "internal": st == "static",
+                "redecls": [],
+                "np_rets": [],
+                "coord": coord,
+                "file": False,
+                "proto": False,
+            }
+            self._fdecls[name] = prev
+        elif st == "static" and not prev["internal"] or hid and prev["internal"]:
+            # p7
+            self._reject(coord, f"RejectUnsupported(linkage of {name} changes)")
+        if "inline" in (node.funcspec or []) and not prev["internal"]:
+            # 6.7.4p7's inline definitions
+            self._reject(coord, "RejectUnsupported(inline function)")
+        return prev
+
+    def _fn_decl(self, node: c_ast.Decl, block: bool) -> None:
+        """A function declaration that is not a definition (C11 6.7.6.3): its
+        type, which the validator checks against the definition's (6.7p4);
+        in a block it hides an outer object to the block's end (6.2.1p4)."""
+        coord = getattr(node, "coord", None)
+        name = node.name
+        if block and self._scopes[-1].get(name):
+            # 6.7p3
+            self._reject(coord, f"RejectUnsupported({name} declared as an object)")
+        entry = self._link(node, block)
+        # one name, a function and an object or constant before it (6.7p3)
+        if name in self._file:
+            self._reject(coord, f"RejectUnsupported({name} declared as an object)")
+        if name in self._enum_consts:
+            self._reject(
+                coord, f"RejectUnsupported({name} declared as an enumeration constant)"
+            )
+        proto = node.type.args is not None
+        ty = self._fn_type(node.type, coord)
+        params = ty["params"]
+        assert isinstance(params, list)
+        # a parameter's own qualifier is not its type's (6.7.6.3p15)
+        for i, p in enumerate(params):
+            if isinstance(p, dict) and p.pop("const", False) and set(p) == {"type"}:
+                params[i] = p["type"]
+        if proto:
+            entry["redecls"].append(ty)
+        else:
+            # 6.7.6.3p14: its result only
+            entry["np_rets"].append(ty["fn"])
+        if block:
+            # a function, so a call by the name stays direct
+            key = (id(self._scopes[-1]), name)
+            if proto:
+                self._bproto.add(key)
+            elif self._scopes[-1].get(name) != "":
+                # first in the block: a reused scope id's entry dropped; a
+                # later one keeps the composite's prototype (6.2.7p4)
+                self._bproto.discard(key)
+            self._scopes[-1][name] = ""
+        else:
+            entry["file"] = True
+            entry["proto"] = entry["proto"] or proto
+
     def _func(self, node: c_ast.FuncDef) -> dict:  # type: ignore[type-arg]
         decl = node.decl
         if decl.name in _HEAP_PROTOS:
@@ -1189,7 +1552,27 @@ class Exporter:
                 getattr(decl, "coord", None),
                 f"RejectUnsupported(definition of {decl.name})",
             )
+        entry = self._link(decl, False)
+        if not entry["internal"] and (
+            self._xdefs.setdefault(decl.name, self._path) != self._path
+        ):
+            # 6.9p5: one external definition in the program
+            self._reject(
+                getattr(decl, "coord", None),
+                f"RejectUnsupported({decl.name} defined twice)",
+            )
         func_decl = decl.type  # FuncDecl
+        # visible from here; () gives no prototype (6.9.1p7)
+        entry["file"] = True
+        entry["proto"] = entry["proto"] or func_decl.args is not None
+        if node.param_decls or any(
+            isinstance(p, c_ast.ID)
+            for p in (func_decl.args.params if func_decl.args else [])
+        ):
+            # 6.9.1p13, an obsolescent form (6.11.7)
+            self._reject(
+                getattr(decl, "coord", None), "RejectUnsupported(identifier list)"
+            )
         ret_decl = func_decl.type  # TypeDecl or PtrDecl
         ret = (
             self._ptr_type(ret_decl)
@@ -1199,11 +1582,7 @@ class Exporter:
         self._scopes = [{}]
         self._used = set()
         self._taken = (
-            _names(node)
-            | set(self._enum_consts)
-            | set(self._typedefs)
-            | set(self._hoist.values())
-            | set(self._gname.values())
+            _names(node) | set(self._enum_consts) | set(self._typedefs) | self._snames
         )
         self._register = set()
         self._func_name = decl.name
@@ -1212,7 +1591,7 @@ class Exporter:
         self._scopes = []
         result: dict = {  # type: ignore[type-arg]
             "kind": "func",
-            "name": decl.name,
+            "name": self._ren.get(decl.name, decl.name),
             "ret": ret,
             "params": params,
             "body": body,
@@ -1230,8 +1609,18 @@ class Exporter:
     def _items(self, items: list) -> list:  # type: ignore[type-arg]
         result = []
         for i, item in enumerate(items):
+            fn = isinstance(item, c_ast.Decl) and isinstance(item.type, c_ast.FuncDecl)
+            scope = self._scopes[-1]
+            if isinstance(item, c_ast.Decl) and not fn and scope.get(item.name) == "":
+                # 6.7p3: a function declared in this block
+                self._reject(
+                    getattr(item, "coord", None),
+                    f"RejectUnsupported({item.name} declared as an object)",
+                )
             if isinstance(item, c_ast.StaticAssert):
                 self._static_assert(item)
+            elif fn and item.name not in _HEAP_PROTOS:
+                self._fn_decl(item, True)
             elif _is_object(item) and set(item.storage or []) & {"static", "extern"}:
                 self._block_static(item)
             else:
@@ -1510,11 +1899,23 @@ class Exporter:
                     getattr(node, "coord", None),
                     f"RejectUnsupported({node.name} used before its declaration)",
                 )
+            # a designator with no declaration visible (6.5.1p2)
+            if (
+                local is None
+                and node.name in self._fnames
+                and node.name not in _HEAP_PROTOS
+            ):
+                e = self._fdecls.get(node.name)
+                inner = [sc for sc in self._scopes if sc.get(node.name) == ""]
+                if e is None or not (e["file"] or inner):
+                    self._reject(
+                        node.coord, f"RejectUnsupported({node.name} undeclared)"
+                    )
             if glob and local is not None:
                 self._seen.add(local)
                 if not self._sizeof:
                     self._uses.add(local)
-            return {"kind": "var", "name": local or node.name}
+            return {"kind": "var", "name": local or self._ren.get(node.name, node.name)}
 
         if isinstance(node, c_ast.BinaryOp):
             valid = {
@@ -1586,10 +1987,25 @@ class Exporter:
             args = [self._expr(a) for a in (node.args.exprs if node.args else [])]
             if fn is not None:
                 return {"args": args, "fn": fn, "kind": "callptr"}
+            name = node.name.name
             # called before its declaration: undeclared (6.5.1p2)
-            if node.name.name in _HEAP_PROTOS and node.name.name not in self._libs:
-                self._unseen.add(node.name.name)
-            return {"args": args, "kind": "call", "name": node.name.name}
+            if name in _HEAP_PROTOS and name not in self._libs:
+                self._unseen.add(name)
+            call = {"args": args, "kind": "call", "name": self._ren.get(name, name)}
+            e = self._fdecls.get(name)
+            inner = [sc for sc in self._scopes if sc.get(name) == ""]
+            if name not in _HEAP_PROTOS and (e is None or not (e["file"] or inner)):
+                # no declaration visible (6.5.1p2)
+                self._reject(node.coord, f"RejectUnsupported({name} undeclared)")
+            # no visible declaration with a prototype (6.5.2.2p6, 6.2.7p3)
+            if (
+                e is not None
+                and (e["file"] or inner)
+                and not e["proto"]
+                and not any((id(sc), name) in self._bproto for sc in inner)
+            ):
+                call["noproto"] = True
+            return call
 
         # assignment expression (e.g. inside comma in min3)
         if isinstance(node, c_ast.Assignment):
@@ -1662,21 +2078,24 @@ class Exporter:
     def _string(self, node: c_ast.Constant) -> list[int]:
         """A string literal's bytes, without the null (C11 6.4.5). pycparser
         joins adjacent literals as text, which can run an escape across the
-        join ("\\x1" "2"), so each piece is read from the source."""
+        join ("\\x1" "2"), so each piece is read from the text parsed."""
         coord = getattr(node, "coord", None)
         if coord is None:
             raise Reject("RejectUnsupported(string literal without a location)")
-        line, col = coord.line - 1, coord.column - 1
+        line, col = self._index(coord), coord.column - 1
         out: list[int] = []
         first = True
         while True:
-            # the next piece: past spaces and line ends, a literal or the end
+            # the next piece: past spaces, line ends and markers, a literal
+            # or the end
             while line < len(self._lines) and (
                 col >= len(self._lines[line]) or self._lines[line][col].isspace()
             ):
                 col += 1
                 if col >= len(self._lines[line]):
                     line, col = line + 1, 0
+                    while line < len(self._lines) and _MARKER.match(self._lines[line]):
+                        line += 1
             if line >= len(self._lines):
                 break
             text = self._lines[line]
@@ -1741,11 +2160,11 @@ class Exporter:
 
     def _is_field(self, d: object) -> bool:
         """A designator .f, not [e]: pycparser gives an ID for both, so the
-        source before it tells."""
+        text parsed before it tells."""
         coord = getattr(d, "coord", None)
         if not isinstance(d, c_ast.ID) or coord is None:
             return False
-        line, col = coord.line - 1, coord.column - 2
+        line, col = self._index(coord), coord.column - 2
         while line >= 0:
             text = self._lines[line]
             while col >= 0 and text[col].isspace():
@@ -1753,8 +2172,20 @@ class Exporter:
             if col >= 0:
                 return text[col] == "."
             line -= 1
-            col = len(self._lines[line]) - 1 if line >= 0 else -1
+            # a marker holds no source
+            prev = self._lines[line] if line >= 0 else ""
+            col = -1 if _MARKER.match(prev) else len(prev) - 1
         return False
+
+    def _index(self, coord: Any) -> int:
+        """The preprocessed line coord names."""
+        i = self._at.get((coord.file, coord.line))
+        if i is None or i < 0:
+            # -1: a header included twice, without a guard
+            why = "not found" if i is None else "read twice"
+            self._reject(coord, f"RejectUnsupported(source line {why})")
+            raise Reject("unreachable")
+        return i
 
     def _unary_expr(self, node: c_ast.UnaryOp) -> dict:  # type: ignore[type-arg]
         op = node.op
@@ -1824,12 +2255,11 @@ class Exporter:
 
 
 def main() -> None:
-    if len(sys.argv) != 2:
-        print("usage: c_to_json.py <file.c>", file=sys.stderr)
+    if len(sys.argv) < 2:
+        print("usage: c_to_json.py <file.c> [<file.c> ...]", file=sys.stderr)
         sys.exit(1)
-    path = sys.argv[1]
     try:
-        result = Exporter().export(path)
+        result = Exporter().export(sys.argv[1:])
         print(json.dumps(result, indent=2, sort_keys=True))
     except Reject as exc:
         print(exc.args[0], file=sys.stderr)

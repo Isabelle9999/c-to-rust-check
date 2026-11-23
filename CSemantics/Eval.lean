@@ -694,6 +694,7 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
             return convert x86_64 it v
   | .call _ _      => throw (.notCore "call")
   | .callPtr _ _   => throw (.notCore "callptr")
+  | .callNp _ _    => throw (.notCore "callnp")
   | .assign _ _ _  => throw (.notCore "assign")
   | .incdec _ _ _  => throw (.notCore "incdec")
   | .ternary _ _ _ => throw (.notCore "ternary")

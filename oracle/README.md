@@ -14,9 +14,9 @@ This methodology follows established differential-testing practice for C impleme
 python3 oracle/gen_harness.py <prog.c> [<out-dir>]
 ```
 
-Reads the one-line header comment in `prog.c` to determine the target function name and parameter shapes, cross-checks against `frontend/c_to_json.py` output, then writes a compilable C harness to stdout. The function returns `int`, printed in decimal, or a struct, printed as `crun` prints one: `{x = 1, a = {2, 3}}`, members in order, a union as its first member (`docs/semantics.md` §5.3).
+Reads the one-line header comment in `prog.c` to determine the target function name and parameter shapes, cross-checks against `frontend/c_to_json.py` output on the program's units (`prog.c`, then the other `.c` files beside it in name order), then writes a compilable C harness to stdout. The function returns `int`, printed in decimal, or a struct, printed as `crun` prints one: `{x = 1, a = {2, 3}}`, members in order, a union as its first member (`docs/semantics.md` §5.3).
 
-The harness `#include`s `prog.c` by a path relative to `<out-dir>` (defaults to the current directory).  The harness reads input from stdin, calls the target function, and prints `%d\n` to stdout.
+The harness `#include`s `prog.c` by a path relative to `<out-dir>` (defaults to the current directory), and only `prog.c`: the program's other units are compiled with the harness, so each keeps its own internal names.  The harness reads input from stdin, calls the target function, and prints `%d\n` to stdout.
 
 Exits nonzero and prints a diagnostic to stderr if the header is malformed, the frontend rejects the file, or the header and frontend disagree on parameter names or shapes.
 
@@ -26,7 +26,7 @@ Exits nonzero and prints a diagnostic to stderr if the header is malformed, the 
 bash oracle/run_native.sh <compiler> <san-flags> <bench-dir> [<input-file>]
 ```
 
-Generates the harness for `<bench-dir>/prog.c`, compiles it with the pinned base flags plus any sanitizer flags, and runs it.  Both `<compiler>` and `<san-flags>` are required; there is no default that silently picks `gcc`.  Pass `""` as `<san-flags>` for a plain (non-sanitized) build.
+Generates the harness for `<bench-dir>/prog.c`, compiles it and the directory's other `.c` files with the pinned base flags plus any sanitizer flags, and runs it.  Both `<compiler>` and `<san-flags>` are required; there is no default that silently picks `gcc`.  Pass `""` as `<san-flags>` for a plain (non-sanitized) build.
 
 Input is read from stdin by default.  Pass a file path as an optional fourth argument to read from that file instead; pass `"-"` to force stdin explicitly.
 

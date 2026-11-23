@@ -617,6 +617,12 @@ def calleeSig (ctx : TyCtx) (name : String) : Option (CType × List Param) :=
 -- (6.7.6.3p15), as the front end reads a pointer's function type
 def fnType (f : CFunc) : CType := .fn f.ret (f.params.map (stripTopConst ·.ty))
 
+-- C11 6.5.2.2p6: the default argument promotions of an argument's type, an
+-- integer type's promotion and an array or function decayed, unqualified
+def argPromote : CType → CType
+  | .scalar it _ => .scalar (promoteType it) false
+  | t            => stripTopConst (decay t)
+
 -- the object a function's address is taken of, named as a string
 -- literal's __litK is
 def fnObj (name : String) : String := "__fn_" ++ name
@@ -804,6 +810,15 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
         fun argTys =>
         checkCallArgs enumTypes params args argTys *>
         .ok ret
+  -- C11 6.5.2.2p6: through a declaration without a prototype, no count or
+  -- type checked
+  | .callNp name args =>
+    match calleeSig ctx name with
+    | .none => .error (.UnboundVar name)
+    | .some (ret, _) =>
+      (args.attach.mapM (fun ⟨a, _⟩ => typeOf ctx enumConsts enumTypes a) :
+          Except TypeError (List CType)) *>
+      .ok ret
   -- C11 6.5.2.2p1, p2: a pointer to a function, called with an argument
   -- for each parameter, each assignable to it
   | .callPtr fe args =>

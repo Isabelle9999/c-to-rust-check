@@ -279,5 +279,79 @@ int f(int k) {
             goto back20;
         }
     }
+    /* forward past a declaration this block instance already reached: it
+       keeps its value (6.2.4p6) */
+    if (k == 21) {
+        int r = 0, n = 0;
+        {
+        top21:
+            if (n) goto past21;
+            int a = 5;
+            n = 1;
+            goto top21;
+        past21:
+            r = a;
+        }
+        return r;
+    }
+    /* and a pointer to an object declared before it */
+    if (k == 22) {
+        int r = 0, n = 0;
+        {
+        top22:
+            if (n) goto past22;
+            int a = 5;
+            int *p = &a;
+            n = 1;
+            goto top22;
+        past22:
+            r = a + (p == &a);
+        }
+        return r;
+    }
+    /* undefined: 6.2.4p6, a loop body's next pass past its declaration;
+       here the earlier pass's value, a missed report */
+    if (k == 23) {
+        int r = 0;
+        for (int i = 0; i < 2; i++) {
+            if (i) goto past23;
+            int a = 5;
+        past23:
+            r = r * 10 + a;
+        }
+        return r;
+    }
+    /* undefined: 6.2.4p6, a switch body entered again by a jump past its
+       initializer */
+    if (k == 24) {
+        int n = 0;
+    top24:
+        if (n) goto in24;
+        switch (k) {
+        case 24:
+            n = 1;
+            int w = 5;
+        in24:
+            if (n == 2) return w;
+            n = 2;
+        }
+        goto top24;
+    }
+    /* undefined: 6.2.4p6, back over a declaration without an initializer
+       in a case; here the value kept, a missed report */
+    if (k == 25) {
+        int r = 0;
+        switch (k) {
+        case 25:
+            r = 0;
+        again25: ;
+            int z;
+            if (r == 1) return z;
+            z = 7;
+            r = 1;
+            goto again25;
+        }
+        return r;
+    }
     return 0;
 }

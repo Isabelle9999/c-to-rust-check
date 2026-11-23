@@ -147,10 +147,14 @@ def _random_rows(params: list, rng: random.Random) -> list[list]:
     return rows
 
 
-def _compile_one(compiler: str, flags: list[str], src: str, exe: str) -> None:
-    """Compile src to exe; raises RuntimeError on failure."""
+def _compile_one(
+    compiler: str, flags: list[str], src: str | list[str], exe: str
+) -> None:
+    """Compile src, one source or several, to exe; raises RuntimeError on
+    failure."""
+    srcs = [src] if isinstance(src, str) else src
     r = subprocess.run(
-        [compiler] + flags + ["-o", exe, src],
+        [compiler] + flags + ["-o", exe] + srcs,
         capture_output=True,
     )
     if r.returncode != 0:
@@ -167,11 +171,15 @@ def _compile_all(name: str, td: str) -> dict[str, str]:
     gen = os.path.join(_ROOT, "oracle", "gen_harness.py")
     with open(h, "w") as fh:
         subprocess.run(["python3", gen, prog, td], stdout=fh, check=True)
+    # the harness includes prog.c; the other units, in name order
+    d = os.path.dirname(prog)
+    other = sorted(f for f in os.listdir(d) if f.endswith(".c") and f != "prog.c")
+    srcs = [h] + [os.path.join(d, f) for f in other]
     exes: dict[str, str] = {}
     for bname, compiler, extra_flags in _BUILDS:
         exe = os.path.join(td, f"prog_{bname}")
         try:
-            _compile_one(compiler[0], _BASE_FLAGS + extra_flags, h, exe)
+            _compile_one(compiler[0], _BASE_FLAGS + extra_flags, srcs, exe)
         except RuntimeError as e:
             print(f"  {name}: build {bname}: {e}", file=sys.stderr)
             sys.exit(1)

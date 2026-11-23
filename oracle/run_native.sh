@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # oracle/run_native.sh <compiler> <san-flags> <bench-dir> [<input-file>]
 #
-# Generates a C harness for bench-dir/prog.c, compiles it with the pinned
-# base flags plus any sanitizer flags, and runs it printing one decimal line.
+# Generates a C harness for bench-dir/prog.c, compiles it and the directory's
+# other .c files with the pinned base flags plus any sanitizer flags, and runs
+# it printing one decimal line.
 #
 # <compiler>   required: compiler binary, e.g. gcc or clang
 # <san-flags>  required: extra flags string (may be empty ""), e.g.
@@ -54,8 +55,11 @@ python3 "$SCRIPT_DIR/gen_harness.py" "$PROG_C" "$WORKDIR" > "$HARNESS"
 # split san-flags into an array (word-splitting is correct for these flags)
 read -ra san_arr <<< "$SAN_FLAGS"
 
+# the program's other units, in name order
+mapfile -t units < <(find "$BENCH_DIR" -mindepth 1 -maxdepth 1 -type f -name '*.c' ! -name prog.c | LC_ALL=C sort)
+
 if ! "$COMPILER" -std=c11 -Wall -Wextra -Werror -O0 "${san_arr[@]}" \
-        -o "$BINARY" "$HARNESS"; then
+        -o "$BINARY" "$HARNESS" "${units[@]}"; then
     echo "CompileError: failed to compile harness for $PROG_C" >&2
     exit 1
 fi

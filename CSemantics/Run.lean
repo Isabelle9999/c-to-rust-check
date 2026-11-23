@@ -180,7 +180,7 @@ def readsE (mem : Mem) (env : Env) : CExpr → List CExpr
   | .cast _ e => readsE mem env e
   | .field p _ _ _ => readsE mem env p
   | .bitfield p f off sh w ty => .bitfield p f off sh w ty :: readsE mem env p
-  | .call _ args => args.attach.flatMap fun ⟨a, _⟩ => readsE mem env a
+  | .call _ args | .callNp _ args => args.attach.flatMap fun ⟨a, _⟩ => readsE mem env a
   | .callPtr fe args => readsE mem env fe ++ args.attach.flatMap fun ⟨a, _⟩ => readsE mem env a
   | .agg _ items => items.attach.flatMap fun ⟨(_, _, _, _, e), _⟩ => readsE mem env e
   | _ => []
@@ -459,7 +459,7 @@ private def typeCheckStmt (ctx : TyCtx) (enumConsts : List String) (enumTypes : 
        wrapTE curLoc (checkSwitchLabels enumTypes eTy cases)) *>
       cases.attach.forM (fun ⟨c, _⟩ => match c with
         | .mk _ body => body.attach.forM (fun ⟨s, _⟩ => typeCheckStmt ctx enumConsts enumTypes retTy curLoc s))
-  | .brk | .label _ | .goto _ _ | .contin => .ok ()
+  | .brk | .label _ | .goto _ _ | .contin | .badCall _ _ _ => .ok ()
   -- C11 6.8.6.4p1: a value from a function not void, assignable to its
   -- return type (p3), and none from a void one
   | .ret v          => match v, retTy with
@@ -900,6 +900,9 @@ theorem run_not_stuck {prog : CProgram} {vp : ValidatedProgram} {fn : String}
       subst hr
       exact run_runnable (initConfig_runnable
         (fun _ _ hf => checkCoreForm_body hc (validate_funs hv hf)) hi) fuel c
+
+/-- info: 'contOK_kontAt' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms contOK_kontAt
 
 /-- info: 'step_progress' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms step_progress
