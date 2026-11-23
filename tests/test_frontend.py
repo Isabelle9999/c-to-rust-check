@@ -30,7 +30,7 @@ _PROGRAMS = sorted(
 
 _REJECTIONS = [
     ("goto", "RejectUnsupported(ParseError)"),
-    ("preprocessor", "RejectPreprocessor"),
+    ("preprocessor", "RejectUnsupported(include <stdio.h>)"),
     ("float", "RejectFloat"),
     ("flexible", "RejectUnsupported(flexible array member not last)"),
     ("struct", "RejectUnsupported(struct or union defined in a block)"),
@@ -754,17 +754,6 @@ def test_string_open_array(tmp_path: Any) -> None:
     assert decl["init"] == {"bytes": [97, 98], "kind": "strlit"}
 
 
-def test_trigraph_rejected(tmp_path: Any) -> None:
-    """A trigraph changes the source before it is read (5.2.1.1)."""
-    path = tmp_path / "t.c"
-    path.write_text('int f(void) { char *p = "a??=b"; return p != 0; }\n')
-    result = subprocess.run(
-        ["python3", _FRONTEND, str(path)], capture_output=True, text=True
-    )
-    assert result.returncode == 2
-    assert result.stderr.strip().endswith("RejectUnsupported(trigraph)")
-
-
 def test_string_ucn(tmp_path: Any) -> None:
     """A universal character name is its character's UTF-8 bytes (6.4.3)."""
     decl = _init(
@@ -773,22 +762,26 @@ def test_string_ucn(tmp_path: Any) -> None:
     assert decl["init"]["bytes"] == [195, 169, 240, 159, 152, 128, 36]
 
 
-@pytest.mark.parametrize(
-    "src,ok",
-    [
-        ("int f(void) { return 1; } /* what??! */\n", True),
-        ("int f(void) { return 1; } // a ??/\n\n", False),
-        ('int f(void) { char *p = "a??!"; return p != 0; }\n', False),
-    ],
-)
-def test_trigraph_in_comment(tmp_path: Any, src: str, ok: bool) -> None:
-    """In a comment only ??/ changes the program: it joins two lines."""
+def test_trigraphs_as_gcc(tmp_path: Any) -> None:
+    """Trigraphs are replaced first (5.2.1.1), as gcc -E -std=c11 does: ??=
+    is #, ??( and ??) brackets, ??! in a literal |, and ??/ ending a comment
+    joins the next line to it; ??! in a block comment is nothing."""
     path = tmp_path / "t.c"
-    path.write_text(src)
+    path.write_text(
+        "??=define N 2\n"
+        "int f(void) { int a??(N??) = { 1, 2 }; /* what??! */ // a ??/\n"
+        "  return 9;\n"
+        '  char *p = "a??!"; return a??(1??) + p[1]; }\n'
+    )
     result = subprocess.run(
         ["python3", _FRONTEND, str(path)], capture_output=True, text=True
     )
-    assert (result.returncode == 0) == ok, result.stderr
+    assert result.returncode == 0, result.stderr
+    body = json.loads(result.stdout)["functions"][0]["body"]
+    assert [s["kind"] for s in body] == ["decl", "decl", "return"]
+    assert body[0]["type"] == {"array": "int", "len": _lit(2)}
+    assert body[1]["init"] == {"bytes": [97, 124], "kind": "strlit"}
+    assert body[2]["value"]["kind"] == "binop"
 
 
 def test_source_not_utf8(tmp_path: Any) -> None:
@@ -1405,9 +1398,6 @@ def test_pragma_pack(tmp_path: Any) -> None:
 _PACK_REJECTS = [
     ("#pragma pack(3)\n", "RejectUnsupported(pragma pack 3)"),
     ("#pragma pack(push, 32)\n", "RejectUnsupported(pragma pack 32)"),
-    ("#pragma once\n", "RejectPreprocessor"),
-    ("#pragma pack(1) // one\n", "RejectPreprocessor"),
-    ('_Pragma("pack(1)")\n', "RejectUnsupported(Pragma)"),
     ("#pragma pack(pop)\n", "RejectUnsupported(pragma pack pop without push)"),
     (
         "#pragma pack(push, 1)\n#pragma pack(pop)\n#pragma pack(pop)\n",
@@ -1440,6 +1430,124 @@ def test_pragma_pack_rejects(tmp_path: Any) -> None:
         )
         assert result.returncode == 2, src
         assert result.stderr.strip().endswith(error), f"{src}: {result.stderr}"
+
+
+_PP_HEADER = (
+    "#ifndef H_H\n"
+    "#define H_H\n"
+    "#define N 3\n"
+    "#define SQ(x) ((x) * (x))\n"
+    '#define MSG "ab\\x1" \\\n'
+    '  "2"\n'
+    "#define F .f\n"
+    "#if N > 2\n"
+    "#define PICK 1\n"
+    "#else\n"
+    "#define PICK 0\n"
+    "#endif\n"
+    "struct s { int f; int g; };\n"
+    "int hf(int a) { return a + N; }\n"
+    "#endif\n"
+)
+
+_PP_UNIT = (
+    '#include "h.h"\n'
+    '#include "h.h"\n'
+    "#pragma pack(1)\n"
+    "struct p1 { char c; int i; };\n"
+    '_Pragma("pack(2)")\n'
+    "struct p2 { char c; int i; };\n"
+    "??=define T 1\n"
+    "int g(int x) {\n"
+    "  struct s v = { F = SQ(x), .g = PICK };\n"
+    "  char *m = MSG;\n"
+    "  return v.f + N + T + m[0];\n"
+    "}\n"
+)
+
+# the unit with every directive and macro expanded by hand
+_PP_EXPANDED = (
+    "struct s { int f; int g; };\n"
+    "int hf(int a) { return a + 3; }\n"
+    "#pragma pack(1)\n"
+    "struct p1 { char c; int i; };\n"
+    "#pragma pack(2)\n"
+    "struct p2 { char c; int i; };\n"
+    "int g(int x) {\n"
+    "  struct s v = { .f = ((x) * (x)), .g = 1 };\n"
+    '  char *m = "ab\\x1" "2";\n'
+    "  return v.f + 3 + 1 + m[0];\n"
+    "}\n"
+)
+
+
+def _no_loc(v: Any) -> Any:
+    if isinstance(v, dict):
+        return {k: _no_loc(x) for k, x in v.items() if k != "loc"}
+    if isinstance(v, list):
+        return [_no_loc(x) for x in v]
+    return v
+
+
+def test_preprocess(tmp_path: Any) -> None:
+    """The unit is read as gcc -E -std=c11 gives it: a guarded header
+    included twice, object-like and function-like macros, #if, a literal and
+    a designator from macros, both pragma forms and a trigraph directive,
+    with a header's locations naming the header."""
+    (tmp_path / "h.h").write_text(_PP_HEADER)
+    (tmp_path / "u.c").write_text(_PP_UNIT)
+    (tmp_path / "e.c").write_text(_PP_EXPANDED)
+    out = {}
+    for name in ("u", "e"):
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(tmp_path / f"{name}.c")],
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 0, result.stderr
+        out[name] = json.loads(result.stdout)
+    assert _no_loc(out["u"]) == {**_no_loc(out["e"]), "file": "u.c"}
+    hf, g = out["u"]["functions"]
+    assert hf["loc"]["file"] == "h.h" and hf["loc"]["line"] == 14
+    assert "file" not in g["loc"] and g["loc"]["line"] == 8
+    v, m, _ = g["body"]
+    assert m["init"] == {"bytes": [97, 98, 1, 50], "kind": "strlit"}
+    assert [it["desig"] for it in v["init"]["items"]] == [
+        [{"field": "f"}],
+        [{"field": "g"}],
+    ]
+    assert [(s["name"], s.get("pack")) for s in out["u"]["structs"]] == [
+        ("s", None),
+        ("p1", 1),
+        ("p2", 2),
+    ]
+
+
+def test_preprocess_rejects(tmp_path: Any) -> None:
+    """A standard header until program-entry, a missing header and #error,
+    each at gcc's location, and a rejection in a header at the header's."""
+    (tmp_path / "std.h").write_text("int a;\n#include <stdio.h>\n")
+    (tmp_path / "plus.h").write_text("int h(void) { return +1; }\n")
+    cases = [
+        ("#include <stdio.h>\n", "t0.c:1:10", "include <stdio.h>"),
+        (
+            'int a;\n#include "nope.h"\n',
+            "t1.c:2:10",
+            "preprocessor: nope.h: No such file or directory",
+        ),
+        ("#error stop here\n", "t2.c:1:2", "preprocessor: #error stop here"),
+        ('#include "std.h"\n', "std.h:2:10", "include <stdio.h>"),
+        ('#include "plus.h"\n', "plus.h:1:23", "UnaryOp.op=+"),
+    ]
+    for i, (src, loc, error) in enumerate(cases):
+        path = tmp_path / f"t{i}.c"
+        path.write_text(src + "int f(void) { return 0; }\n")
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+        )
+        assert result.returncode == 2, src
+        expected = f"{tmp_path}/{loc}: RejectUnsupported({error})"
+        assert result.stderr.strip() == expected, src
 
 
 _FLEX_SRC = (

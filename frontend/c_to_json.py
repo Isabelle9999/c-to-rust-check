@@ -6,34 +6,11 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
 import sys
 from typing import Any
 
 from pycparser import CParser, c_ast  # type: ignore[import-untyped]
-
-# ── comment stripper ──────────────────────────────────────────────────────────
-
-_COMMENT_RE = re.compile(
-    r'"(?:[^"\\]|\\.)*"'  # string literal – keep
-    r"|'(?:[^'\\]|\\.)*'"  # char literal – keep
-    r"|//[^\n]*"  # line comment – drop
-    r"|/\*.*?\*/",  # block comment – drop
-    re.DOTALL,
-)
-
-
-def _strip_comments(src: str) -> str:
-    def _rep(m: re.Match[str]) -> str:
-        s = m.group(0)
-        if s.startswith("/*"):
-            # blanks that keep every line and column
-            return re.sub(r"[^\n]", " ", s)
-        if s.startswith("//"):
-            return ""
-        return s
-
-    return _COMMENT_RE.sub(_rep, src)
-
 
 # ── parser ────────────────────────────────────────────────────────────────────
 
@@ -100,7 +77,39 @@ def _loc_str(path: str, coord: object | None) -> str:
     if line is None:
         return ""
     col_part = f":{col}" if col is not None else ""
-    return f"{path}:{line}{col_part}"
+    # a header's own name
+    file_ = getattr(coord, "file", None) or path
+    return f"{file_}:{line}{col_part}"
+
+
+def _cpp(path: str) -> str:
+    """The unit as the oracle's gcc preprocesses it, line markers kept; a
+    failure is rejected at gcc's first error."""
+    res = subprocess.run(
+        ["gcc", "-E", "-std=c11", "-nostdinc", "-iquote"]
+        + [os.path.dirname(path) or ".", path],
+        capture_output=True,
+        env={**os.environ, "LC_ALL": "C"},
+    )
+    if res.returncode != 0:
+        err = res.stderr.decode("utf-8", "replace")
+        m = re.search(r"^(.*?): (?:fatal )?error: (.*)$", err, re.M)
+        loc, msg = (m[1], m[2]) if m else (path, err.strip())
+        if not re.fullmatch(r".+:\d+:\d+", loc):
+            raise Reject(f"{path}: RejectUnsupported(preprocessor: {msg})")
+        name = re.fullmatch(r"(.+): No such file or directory", msg)
+        if name:
+            file_, line, _ = loc.rsplit(":", 2)
+            with open(file_, encoding="utf-8", errors="replace") as f:
+                text = f.read().splitlines()[int(line) - 1]
+            # program-entry brings the standard headers
+            if re.match(r"\s*#\s*include\s*<" + re.escape(name[1]) + ">", text):
+                raise Reject(f"{loc}: RejectUnsupported(include <{name[1]}>)")
+        raise Reject(f"{loc}: RejectUnsupported(preprocessor: {msg})")
+    try:
+        return res.stdout.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise Reject(f"{path}: RejectUnsupported(source not UTF-8)") from exc
 
 
 # ── integer type specifier table ─────────────────────────────────────────────
@@ -162,9 +171,13 @@ _HEAP_PROTOS: dict[str, tuple[object, list[object]]] = {
     "free": ("void", [_VOIDP]),
 }
 
-# the one directive kept: #pragma pack's forms gcc and clang share on
-# x86-64, (N), (), (push), (push, N) and (pop)
+# #pragma pack, which survives gcc -E as a #pragma line: the forms gcc and
+# clang share on x86-64, (N), (), (push), (push, N) and (pop)
 _PACK = re.compile(r"pack\s*\(\s*(?:(push)\s*(?:,\s*(\d+)\s*)?|(pop)|(\d+))?\s*\)")
+
+# gcc -E's line marker, # n "file" flags: the next line is line n of file,
+# the name read as pycparser reads it
+_MARKER = re.compile(r'# (\d+) "((?:[^"\\]|\\.)*)"')
 
 
 def _no_typedef(ty: object) -> object:
@@ -320,7 +333,8 @@ class Exporter:
         self._tags: set[str] = set()  # struct tags declared at file scope
         self._func_name = ""  # the function being read
         self._register: set[str] = set()  # register objects, this function
-        self._lines: list[str] = []  # the source, for designators
+        self._lines: list[str] = []  # the preprocessed text, for designators
+        self._at: dict[tuple[str, int], int] = {}  # (file, line) → its index
         self._libs: list[str] = []  # library functions declared, in order
         self._unseen: set[str] = set()  # library functions called undeclared
         self._fnames: set[str] = set()  # functions declared, and library ones
@@ -666,29 +680,24 @@ class Exporter:
         # the pack value in effect, and those push saved
         self._pack: int | None = None
         self._packs: list[int | None] = []
-        try:
-            src = open(path, encoding="utf-8").read()
-        except UnicodeDecodeError as exc:
-            raise Reject(f"{path}: RejectUnsupported(source not UTF-8)") from exc
-        # reject preprocessor directives before stripping comments, but for
-        # #pragma pack, which the parser keeps
-        for i, line in enumerate(src.splitlines(), 1):
-            if line.lstrip().startswith("#") and not re.fullmatch(
-                r"\s*#\s*pragma\s+" + _PACK.pattern + r"\s*", line
-            ):
-                raise Reject(f"{path}:{i}: RejectPreprocessor")
-            # a trigraph is replaced before anything else is read (5.2.1.1);
-            # in a comment only ??/ changes the program, joining two lines
-            if "??/" in line:
-                raise Reject(f"{path}:{i}: RejectUnsupported(trigraph)")
-        stripped = _strip_comments(src)
-        self._lines = stripped.split("\n")
-        for i, line in enumerate(self._lines, 1):
-            if re.search(r"\?\?[=(/)'<!>-]", line):
-                raise Reject(f"{path}:{i}: RejectUnsupported(trigraph)")
+        src = _cpp(path)
+        self._lines = src.split("\n")
+        # each line as pycparser numbers it; a marker or a #pragma is no
+        # source line
+        self._at = {}
+        file_, n = path, 1
+        for i, text in enumerate(self._lines):
+            m = _MARKER.match(text)
+            if m:
+                file_, n = m[2], int(m[1])
+                continue
+            if not text.startswith("#"):
+                key = (file_, n)
+                self._at[key] = -1 if key in self._at else i
+            n += 1
         parser = _Parser()
         try:
-            tree = parser.parse(stripped, filename=path)
+            tree = parser.parse(src, filename=path)
         except Exception as exc:
             raise Reject("RejectUnsupported(ParseError)") from exc
         funcs = []
@@ -1793,21 +1802,24 @@ class Exporter:
     def _string(self, node: c_ast.Constant) -> list[int]:
         """A string literal's bytes, without the null (C11 6.4.5). pycparser
         joins adjacent literals as text, which can run an escape across the
-        join ("\\x1" "2"), so each piece is read from the source."""
+        join ("\\x1" "2"), so each piece is read from the text parsed."""
         coord = getattr(node, "coord", None)
         if coord is None:
             raise Reject("RejectUnsupported(string literal without a location)")
-        line, col = coord.line - 1, coord.column - 1
+        line, col = self._index(coord), coord.column - 1
         out: list[int] = []
         first = True
         while True:
-            # the next piece: past spaces and line ends, a literal or the end
+            # the next piece: past spaces, line ends and markers, a literal
+            # or the end
             while line < len(self._lines) and (
                 col >= len(self._lines[line]) or self._lines[line][col].isspace()
             ):
                 col += 1
                 if col >= len(self._lines[line]):
                     line, col = line + 1, 0
+                    while line < len(self._lines) and _MARKER.match(self._lines[line]):
+                        line += 1
             if line >= len(self._lines):
                 break
             text = self._lines[line]
@@ -1872,11 +1884,11 @@ class Exporter:
 
     def _is_field(self, d: object) -> bool:
         """A designator .f, not [e]: pycparser gives an ID for both, so the
-        source before it tells."""
+        text parsed before it tells."""
         coord = getattr(d, "coord", None)
         if not isinstance(d, c_ast.ID) or coord is None:
             return False
-        line, col = coord.line - 1, coord.column - 2
+        line, col = self._index(coord), coord.column - 2
         while line >= 0:
             text = self._lines[line]
             while col >= 0 and text[col].isspace():
@@ -1884,8 +1896,20 @@ class Exporter:
             if col >= 0:
                 return text[col] == "."
             line -= 1
-            col = len(self._lines[line]) - 1 if line >= 0 else -1
+            # a marker holds no source
+            prev = self._lines[line] if line >= 0 else ""
+            col = -1 if _MARKER.match(prev) else len(prev) - 1
         return False
+
+    def _index(self, coord: Any) -> int:
+        """The preprocessed line coord names."""
+        i = self._at.get((coord.file, coord.line))
+        if i is None or i < 0:
+            # -1: a header included twice, without a guard
+            why = "not found" if i is None else "read twice"
+            self._reject(coord, f"RejectUnsupported(source line {why})")
+            raise Reject("unreachable")
+        return i
 
     def _unary_expr(self, node: c_ast.UnaryOp) -> dict:  # type: ignore[type-arg]
         op = node.op
