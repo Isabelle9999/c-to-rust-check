@@ -4677,6 +4677,17 @@ private def runNoProto : IO Unit := do
   match runProgram vp "f" [.scalar (vi32 4)] 10000 false, runProgram vp "f" [.scalar (vi32 6)] 10000 false with
   | .ok (.done (some (.int _ 4))), .ok (.trapped (.argCount "g") _) => pure ()
   | r, r' => throw (IO.userError s!"noproto: shape: expected 4 and argCount, got {repr r}, {repr r'}")
+  -- a later () in the block keeps the composite's prototype (6.2.7p4):
+  -- gcc and clang give 23
+  IO.FS.writeFile path ("int f(int k) {\n  int g(int);\n  int g();\n  return g(2L) + k;\n}\n" ++
+    "int g(int x) { return x * 10; }\n")
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"noproto: composite: {repr e}"))
+  for d in [false, true] do
+    match runProgram vp "f" [.scalar (vi32 3)] 10000 d with
+    | .ok (.done (some (.int _ 23))) => pure ()
+    | r => throw (IO.userError s!"noproto: composite: detect={d}: expected 23, got {repr r}")
   -- 6.7.6.3p15: a parameter the promotions change, or another result
   for s in ["int g(); int g(char c) { return c; }", "int g(); long g(void) { return 0; }"] do
     IO.FS.writeFile path (s ++ "\n")

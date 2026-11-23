@@ -1532,12 +1532,14 @@ class Exporter:
             entry["np_rets"].append(ty["fn"])
         if block:
             # a function, so a call by the name stays direct
-            self._scopes[-1][name] = ""
             key = (id(self._scopes[-1]), name)
             if proto:
                 self._bproto.add(key)
-            else:
+            elif self._scopes[-1].get(name) != "":
+                # first in the block: a reused scope id's entry dropped; a
+                # later one keeps the composite's prototype (6.2.7p4)
                 self._bproto.discard(key)
+            self._scopes[-1][name] = ""
         else:
             entry["file"] = True
             entry["proto"] = entry["proto"] or proto

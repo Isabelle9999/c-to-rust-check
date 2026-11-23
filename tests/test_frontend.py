@@ -1069,6 +1069,18 @@ def test_noproto_decls(tmp_path: Any) -> None:
     # after the prototype
     after = funcs["q"]["body"][0]["value"]
     assert after["name"] == "p" and "noproto" not in after
+    # a later () in the block keeps the composite's prototype (6.2.7p4)
+    path = tmp_path / "b.c"
+    path.write_text(
+        "int f(int k) { int g(int); int g(); return g(2L) + k; }\n"
+        "int g(int x) { return x * 10; }\n"
+    )
+    result = subprocess.run(
+        ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    ret = json.loads(result.stdout)["functions"][0]["body"][-1]["value"]
+    assert ret["l"]["name"] == "g" and "noproto" not in ret["l"]
     for i, src in enumerate(
         [
             "int f(int k) { return u(k); }\nint u(int x) { return x; }\n",
