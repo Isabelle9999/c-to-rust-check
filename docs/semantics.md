@@ -1304,7 +1304,9 @@ object of the enclosing block (p5).
   since C would end it with the arm, and is set by a copy
   (`__builtin_memcpy` from a compound literal of its value) where the arm
   set it; an object of a loop's condition or step renders so before the
-  loop.
+  loop.  A render with such a copy declares `__builtin_memcpy` at file
+  scope, since the front end rejects a call with no declaration in scope
+  and the differential harness reads the render again.
 - **Order.**  As a declaration's list (§5.9): the items in the order of
   their subobjects, each one's side effects and value before the next,
   and one a later item overrides not evaluated, as gcc and clang do.

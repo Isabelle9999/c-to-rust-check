@@ -347,4 +347,7 @@ def render (prog : CProgram) : String :=
   let assertPart := String.join (prog.asserts.map (fun (e, _) =>
     "_Static_assert(" ++ renderExpr lits e ++ ", \"\");\n"))
   let funcPart := String.join (prog.functions.map fun f => renderFuncDef lits prog.functions { f with body := hoistArms f.body })
-  enumPart ++ assertPart ++ funcPart ++ defPart
+  -- the copies' callee declared, as the front end reads a call
+  let copyPart := if (funcPart.splitOn "__builtin_memcpy(").length > 1 then
+    "void *__builtin_memcpy(void *, const void *, unsigned long);\n" else ""
+  copyPart ++ enumPart ++ assertPart ++ funcPart ++ defPart
