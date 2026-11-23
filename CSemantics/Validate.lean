@@ -754,6 +754,10 @@ def validate (prog : CProgram) : Except (Located ValidationError) ValidatedProgr
     else checkCType enumTypes s.name s.loc s.ty *>
       if constInit ctx sn enumTypes s then .ok ()
       else .error ⟨s.loc, .NotConstantInit s.name⟩)
+  -- C11 6.7p4, 6.2.7p2: every declaration of a function has a compatible type
+  prog.functions.forM (fun f =>
+    if f.redecls.all (compatible enumTypes (fnType f)) then .ok ()
+    else .error ⟨f.loc, .ConflictingTypes f.name⟩)
   let _ ← prog.functions.mapM (validateFunc funs prog.libs enumConsts enumTypes prog.statics)
   return { prog, funs }
 

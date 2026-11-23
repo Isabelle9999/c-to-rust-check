@@ -108,14 +108,14 @@ def test_reject(name: str, error: str) -> None:
 
 
 def test_golden_schema_version() -> None:
-    """Every golden JSON must carry schema_version: 20."""
+    """Every golden JSON must carry schema_version: 21."""
     for name in _PROGRAMS:
         golden = os.path.join(_GOLDENS, f"{name}.json")
         with open(golden) as f:
             data = json.load(f)
         assert (
-            data.get("schema_version") == 20
-        ), f"{name}.json missing schema_version: 20"
+            data.get("schema_version") == 21
+        ), f"{name}.json missing schema_version: 21"
 
 
 def test_reject_label_decl_full_message() -> None:
@@ -643,7 +643,7 @@ def test_param_keeps_name(tmp_path: Any) -> None:
             "int f(void){ for (static int i = 0; i < 1; i++) {} return 0; }",
             "static declaration here",
         ),
-        ("int f(void){ static int g(void); return 0; }", "static declaration here"),
+        ("int f(void){ static int g(void); return 0; }", "storage static on g"),
         ("int f(void){ return g; } int g;", "g used before its declaration"),
         (
             "int g(void){ return 1; } int f(void){ extern int g; return 0; }",
@@ -859,7 +859,7 @@ def test_heap_decls(tmp_path: Any) -> None:
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
     assert data["libs"] == ["malloc", "calloc", "realloc", "free"]
-    assert data["schema_version"] == 20
+    assert data["schema_version"] == 21
     calls = [
         e
         for e in _collect_exprs(data["functions"][0])
@@ -881,9 +881,6 @@ _HEAP_REJECTS = [
     ("void *malloc(unsigned long, int);", "malloc not its 7.22.3 prototype"),
     ("void *malloc();", "malloc not its 7.22.3 prototype"),
     ("void *realloc(void *, unsigned long, ...);", "realloc not its 7.22.3 prototype"),
-    ("int puts(const char *);", "puts declared, not defined"),
-    # a forward prototype too
-    ("int g(int k);\nint g(int k){ return k; }", "g declared, not defined"),
     ("static void free(void *);", "storage static on free"),
     # a declaration in a block: no type of its own to read
     ("int g(void){ void *malloc(unsigned long); return 0; }", "FuncDecl"),
@@ -941,6 +938,97 @@ def test_heap_decl_rejects(tmp_path: Any) -> None:
         ), f"{src}: {result.stderr.strip()}"
 
 
+_FN_DECLS_SRC = (
+    "int g(int);\n"
+    "int h(int, const int b);\n"
+    "int h(int x, int y);\n"
+    "static int s(void);\n"
+    "static inline int si(int x) { return x + 1; }\n"
+    "int puts(const char *);\n"
+    "int f(int k) {\n"
+    "  int t = k;\n"
+    "  { int t(int q); k = t(k); }\n"
+    "  return g(k) + h(k, t) + s() + si(k); }\n"
+    "int g(int x) { return x * 2; }\n"
+    "int h(int a, int b) { return a - b; }\n"
+    "static int s(void) { return 7; }\n"
+    "extern int g(int y);\n"
+    "int t(int z) { return z; }\n"
+)
+
+
+def test_fn_decls(tmp_path: Any) -> None:
+    """Function declarations (C11 6.7.6.3): each definition carries its other
+    declarations' types, parameters unnamed or named apart and unqualified
+    (6.7.6.3p15); a block-scope one hides an outer local and the call by
+    its name stays a call; a declaration alone emits nothing."""
+    path = tmp_path / "t.c"
+    path.write_text(_FN_DECLS_SRC)
+    result = subprocess.run(
+        ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)
+    funcs = {fn["name"]: fn for fn in data["functions"]}
+    assert list(funcs) == ["si", "f", "g", "h", "s", "t"]
+    # a prototype before the call, and an extern after the definition
+    assert funcs["g"]["redecls"] == [_FN1, _FN1]
+    assert funcs["h"]["redecls"] == [_FN2, _FN2]
+    # a static function and a static inline one
+    assert funcs["s"]["redecls"] == [{"fn": "int", "params": []}]
+    assert "redecls" not in funcs["si"]
+    # the block-scope prototype
+    assert funcs["t"]["redecls"] == [_FN1]
+    body = funcs["f"]["body"]
+    assert body[0]["name"] == "t_1"
+    assert body[1]["body"] == [
+        {
+            "kind": "assign",
+            "lhs": {"kind": "var", "name": "k"},
+            "op": "=",
+            "rhs": {
+                "args": [{"kind": "var", "name": "k"}],
+                "kind": "call",
+                "name": "t",
+            },
+            "loc": {"line": 9, "col": 19},
+        }
+    ]
+    assert body[2]["value"]["l"]["l"]["r"]["args"][1] == {
+        "kind": "var",
+        "name": "t_1",
+    }
+
+
+_FN_DECL_REJECTS = [
+    ("inline int g(void){ return 1; }", "inline function"),
+    ("extern inline int g(void){ return 1; }", "inline function"),
+    ("int g(a) int a; { return a; }", "identifier list"),
+    ("int g(a, b);", "identifier list"),
+    ("int g(void);\nstatic int g(void){ return 1; }", "linkage of g changes"),
+    ("int h(void){ static int g(void); return 0; }", "storage static on g"),
+    ("register int g(void);", "storage register on g"),
+    ("int g();", "g declared without a prototype"),
+    # 6.7p3, in either order
+    ("int g(void);\nint g;", "g declared as an object"),
+    ("int g;\nint g(void);", "g declared as an object"),
+]
+
+
+def test_fn_decl_rejects(tmp_path: Any) -> None:
+    """A function declaration C does not allow, or that is not supported."""
+    for i, (src, error) in enumerate(_FN_DECL_REJECTS):
+        path = tmp_path / f"t{i}.c"
+        path.write_text(src + "\nint f(void){ return 0; }\n")
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+        )
+        assert result.returncode == 2, src
+        assert result.stderr.strip().endswith(
+            f"RejectUnsupported({error})"
+        ), f"{src}: {result.stderr.strip()}"
+
+
 _FN_SRC = (
     "typedef int (*binop_t)(int, int);\n"
     "struct ops { int (*unary)(int); binop_t binary; };\n"
@@ -967,7 +1055,7 @@ def test_fn_pointer_types(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 20
+    assert data["schema_version"] == 21
     funcs = {fn["name"]: fn for fn in data["functions"]}
     assert funcs["apply"]["params"][0]["type"] == {"ptr": _FN2}
     assert funcs["pick"]["ret"] == {"ptr": _FN2}
@@ -1065,8 +1153,6 @@ _FN_REJECTS = [
         "typedef int F(int);\nconst F g;\nint f(void){ return 0; }",
         "typedef to non-scalar: F",
     ),
-    # 6.2.5p20: no object has a function type
-    ("int f(void){ int (fo)(int); return fo == 0; }", "FuncDecl"),
     # 6.7.6.3p8 adjusts a function-typed parameter; not supported
     ("int ap(int fn(int), int x) { return fn(x); }", "FuncDecl"),
     # 6.3.2.3p8 converts to a pointer to a function, never to one
@@ -1255,7 +1341,7 @@ def test_pragma_pack(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 20
+    assert data["schema_version"] == 21
     assert [(s["name"], s.get("pack")) for s in data["structs"]] == [
         ("a", None),
         ("b", 1),
@@ -1326,7 +1412,7 @@ def test_flexible_member(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 20
+    assert data["schema_version"] == 21
     s, t = data["structs"]
     assert [(m["name"], m.get("flex")) for m in s["fields"]] == [
         ("n", None),

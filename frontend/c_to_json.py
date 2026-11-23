@@ -323,7 +323,8 @@ class Exporter:
         self._lines: list[str] = []  # the source, for designators
         self._libs: list[str] = []  # library functions declared, in order
         self._unseen: set[str] = set()  # library functions called undeclared
-        self._fnames: set[str] = set()  # functions defined, and library ones
+        self._fnames: set[str] = set()  # functions declared, and library ones
+        self._fdecls: dict[str, dict] = {}  # function → linkage, redecls, coord
 
     def _loc_dict(self, coord: object) -> dict:  # type: ignore[type-arg]
         """Return a loc dict from a pycparser Coord, or empty dict if absent."""
@@ -373,10 +374,11 @@ class Exporter:
 
     def _lookup(self, name: str) -> tuple[str | None, bool]:
         """The emitted name, and whether it names a file-scope object: one
-        declared so far, or one a block-scope extern names."""
+        declared so far, or one a block-scope extern names; none for a
+        function a block declares, bound as ""."""
         for scope in reversed(self._scopes):
             if name in scope:
-                return scope[name], (id(scope), name) in self._xbind
+                return scope[name] or None, (id(scope), name) in self._xbind
         if name in self._file:
             return self._file[name]["name"], True
         return None, False
@@ -544,6 +546,9 @@ class Exporter:
             and prev["internal"]
         ):
             self._reject(coord, f"RejectUnsupported(linkage of {node.name} changes)")
+        if node.name in self._fdecls:
+            # 6.7p3
+            self._reject(coord, f"RejectUnsupported({node.name} declared as an object)")
         if prev is None:
             # in scope from its declarator on, its initializer too (6.2.1p7)
             self._file[node.name] = {"name": self._gname[node.name]}
@@ -690,8 +695,13 @@ class Exporter:
         self._statics, self._file, self._hoist, self._externs = [], {}, {}, []
         self._gname, self._early, self._xbind = {}, set(), set()
         self._uses, self._seen = set(), set()
+        self._fdecls = {}
         self._fnames = {
-            n.decl.name for n in tree.ext if isinstance(n, c_ast.FuncDef)
+            n.decl.name if isinstance(n, c_ast.FuncDef) else n.name
+            for n in tree.ext
+            if isinstance(n, c_ast.FuncDef)
+            or isinstance(n, c_ast.Decl)
+            and isinstance(n.type, c_ast.FuncDecl)
         } | set(_HEAP_PROTOS)
         # one name means one static object in every function: a file-scope
         # object named like a declaration inside a function, and every
@@ -718,6 +728,8 @@ class Exporter:
                         self._reject(n.coord, "RejectUnsupported(pragma here)")
                     if isinstance(n, c_ast.Decl) and n.name:
                         inner.add(n.name)
+                        if isinstance(n.type, c_ast.FuncDecl):
+                            self._fnames.add(n.name)
                         if _is_object(n) and "static" in (n.storage or []):
                             blocks.append(n)
                     stack.extend(reversed([c for _, c in n.children()]))
@@ -734,7 +746,10 @@ class Exporter:
             elif isinstance(node, c_ast.FuncDef):
                 funcs.append(self._func(node))
             elif isinstance(node, c_ast.Decl) and isinstance(node.type, c_ast.FuncDecl):
-                self._lib_decl(node)
+                if node.name in _HEAP_PROTOS:
+                    self._lib_decl(node)
+                else:
+                    self._fn_decl(node, False)
             elif isinstance(node, c_ast.Decl) and isinstance(node.type, c_ast.TypeDecl):
                 # typedef or bare enum definition at file scope
                 if "typedef" in (node.quals or []) or (
@@ -790,9 +805,8 @@ class Exporter:
                 if entry["name"] not in self._seen:
                     self._statics.remove(entry)
                     del self._file[name]
-        fnames = {n.decl.name for n in tree.ext if isinstance(n, c_ast.FuncDef)}
         for name, ty, coord in self._externs:
-            if name in fnames:
+            if name in self._fdecls:
                 # 6.7p3: one name, an object and a function
                 self._reject(coord, f"RejectUnsupported({name} declared as an object)")
             if name not in self._file:
@@ -808,10 +822,14 @@ class Exporter:
                 self._statics.append(entry)
                 continue
             self._file[name]["redecls"].append(ty)
+        for fn in funcs:
+            # the validator checks the types are compatible (6.7p4)
+            if self._fdecls[fn["name"]]["redecls"]:
+                fn["redecls"] = self._fdecls[fn["name"]]["redecls"]
         result: dict = {
             "file": os.path.basename(path),
             "functions": funcs,
-            "schema_version": 20,
+            "schema_version": 21,
         }
         # one called before its declaration is left out, so validate rejects
         # the call as undeclared (UnknownFunction)
@@ -979,6 +997,9 @@ class Exporter:
             else self._scalar_type(ret_decl)
         )
         given = node.args.params if node.args else []
+        if any(isinstance(p, c_ast.ID) for p in given):
+            # 6.7.6.3p3: only in a definition, and not supported there
+            self._reject(coord, "RejectUnsupported(identifier list)")
         params: list[object] = []
         self._plist += 1
         for p in [] if self._void_params(given) else given:
@@ -1140,10 +1161,7 @@ class Exporter:
         (6.7p3)."""
         coord = getattr(node, "coord", None)
         name = node.name
-        proto = _HEAP_PROTOS.get(name)
-        if proto is None:
-            self._reject(coord, f"RejectUnsupported({name} declared, not defined)")
-            raise Reject("unreachable")
+        proto = _HEAP_PROTOS[name]
         st = self._storage(node)
         if st not in ("", "extern"):
             self._reject(coord, f"RejectUnsupported(storage {st} on {name})")
@@ -1181,6 +1199,64 @@ class Exporter:
         if name not in self._libs:
             self._libs.append(name)
 
+    def _link(self, node: c_ast.Decl, block: bool) -> dict:
+        """A function declaration's entry in the unit's table, with its
+        linkage (C11 6.2.2): static gives internal (p3); none or extern
+        keeps a visible earlier declaration's, external without one (p4,
+        p5); in a block only extern is allowed (6.7.1p7)."""
+        coord = getattr(node, "coord", None)
+        name = node.name
+        st = self._storage(node)
+        if st not in ("", "extern") and (block or st != "static"):
+            self._reject(coord, f"RejectUnsupported(storage {st} on {name})")
+        prev = self._fdecls.get(name)
+        # an object it hides in a block is the visible declaration, of no
+        # linkage
+        hid = next((s[name] for s in reversed(self._scopes) if name in s), None)
+        if prev is None:
+            prev = {"internal": st == "static", "redecls": [], "coord": coord}
+            self._fdecls[name] = prev
+        elif st == "static" and not prev["internal"] or hid and prev["internal"]:
+            # p7
+            self._reject(coord, f"RejectUnsupported(linkage of {name} changes)")
+        if "inline" in (node.funcspec or []) and not prev["internal"]:
+            # 6.7.4p7's inline definitions
+            self._reject(coord, "RejectUnsupported(inline function)")
+        return prev
+
+    def _fn_decl(self, node: c_ast.Decl, block: bool) -> None:
+        """A function declaration that is not a definition (C11 6.7.6.3): its
+        type, which the validator checks against the definition's (6.7p4);
+        in a block it hides an outer object to the block's end (6.2.1p4)."""
+        coord = getattr(node, "coord", None)
+        name = node.name
+        if block and self._scopes[-1].get(name):
+            # 6.7p3
+            self._reject(coord, f"RejectUnsupported({name} declared as an object)")
+        entry = self._link(node, block)
+        # one name, a function and an object or constant before it (6.7p3)
+        if name in self._file:
+            self._reject(coord, f"RejectUnsupported({name} declared as an object)")
+        if name in self._enum_consts:
+            self._reject(
+                coord, f"RejectUnsupported({name} declared as an enumeration constant)"
+            )
+        if node.type.args is None:
+            self._reject(
+                coord, f"RejectUnsupported({name} declared without a prototype)"
+            )
+        ty = self._fn_type(node.type, coord)
+        params = ty["params"]
+        assert isinstance(params, list)
+        # a parameter's own qualifier is not its type's (6.7.6.3p15)
+        for i, p in enumerate(params):
+            if isinstance(p, dict) and p.pop("const", False) and set(p) == {"type"}:
+                params[i] = p["type"]
+        entry["redecls"].append(ty)
+        if block:
+            # a function, so a call by the name stays direct
+            self._scopes[-1][name] = ""
+
     def _func(self, node: c_ast.FuncDef) -> dict:  # type: ignore[type-arg]
         decl = node.decl
         if decl.name in _HEAP_PROTOS:
@@ -1189,7 +1265,16 @@ class Exporter:
                 getattr(decl, "coord", None),
                 f"RejectUnsupported(definition of {decl.name})",
             )
+        self._link(decl, False)
         func_decl = decl.type  # FuncDecl
+        if node.param_decls or any(
+            isinstance(p, c_ast.ID)
+            for p in (func_decl.args.params if func_decl.args else [])
+        ):
+            # 6.9.1p13, an obsolescent form (6.11.7)
+            self._reject(
+                getattr(decl, "coord", None), "RejectUnsupported(identifier list)"
+            )
         ret_decl = func_decl.type  # TypeDecl or PtrDecl
         ret = (
             self._ptr_type(ret_decl)
@@ -1230,8 +1315,18 @@ class Exporter:
     def _items(self, items: list) -> list:  # type: ignore[type-arg]
         result = []
         for i, item in enumerate(items):
+            fn = isinstance(item, c_ast.Decl) and isinstance(item.type, c_ast.FuncDecl)
+            scope = self._scopes[-1]
+            if isinstance(item, c_ast.Decl) and not fn and scope.get(item.name) == "":
+                # 6.7p3: a function declared in this block
+                self._reject(
+                    getattr(item, "coord", None),
+                    f"RejectUnsupported({item.name} declared as an object)",
+                )
             if isinstance(item, c_ast.StaticAssert):
                 self._static_assert(item)
+            elif fn and item.name not in _HEAP_PROTOS:
+                self._fn_decl(item, True)
             elif _is_object(item) and set(item.storage or []) & {"static", "extern"}:
                 self._block_static(item)
             else:

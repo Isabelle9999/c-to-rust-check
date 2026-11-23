@@ -40,6 +40,11 @@ private def renderType (ty : CType) : String := renderDecl ty ""
 private def commas (xs : List String) : String :=
   xs.foldl (fun acc s => if acc.isEmpty then s else acc ++ ", " ++ s) ""
 
+-- a function's declarator, void for no parameters (C11 6.7.6.3p10)
+private def renderSig (f : CFunc) : String :=
+  renderDecl f.ret (f.name ++ "(" ++
+    (if f.params.isEmpty then "void" else commas (f.params.map (fun p => renderDecl p.ty p.name))) ++ ")")
+
 -- an item zeroing the whole object, as a union given another member is:
 -- settle has dropped the items before it, and C zeroes what a list leaves
 -- (6.7.9p21), so it renders as nothing
@@ -229,7 +234,7 @@ termination_by _ cs => sizeOf cs
 end
 
 private def renderFuncDef (f : CFunc) : String :=
-  renderDecl f.ret (f.name ++ "(" ++ commas (f.params.map (fun p => renderDecl p.ty p.name)) ++ ")") ++ " {\n" ++
+  renderSig f ++ " {\n" ++
   renderStmts lits "    " f.body ++ "}\n"
 
 end
@@ -303,10 +308,11 @@ end
 
 -- Render a CProgram to compilable C.
 -- Enum definitions are emitted first, then structs and unions, then each
--- object with static storage declared, all at file scope; then static
--- assertions, then functions in their original order, then the objects
--- defined, so an initializer may take any object's address or a
--- function's (the front end takes no function declaration).
+-- object with static storage declared and each function's prototype, all
+-- at file scope; then static assertions, then functions in their original
+-- order, then the objects defined, so an initializer may take any
+-- object's address or a function's, and a call may come before its
+-- callee's definition.
 def render (prog : CProgram) : String :=
   -- a string literal's object has no declaration of its own
   let lits := prog.lits
@@ -316,7 +322,8 @@ def render (prog : CProgram) : String :=
     let (ret, params) := heapSig h
     renderDecl ret (n ++ "(" ++ commas (params.map (fun p => renderDecl p.ty p.name)) ++ ")") ++ ";\n")
   let enumPart := libPart ++ String.join (prog.enums.map renderEnumDef) ++ renderStructDefs prog.structs ++
-    String.join (statics.map (fun s => "extern " ++ renderDecl s.ty s.name ++ ";\n"))
+    String.join (statics.map (fun s => "extern " ++ renderDecl s.ty s.name ++ ";\n")) ++
+    String.join (prog.functions.map (renderSig · ++ ";\n"))
   let defPart := String.join (statics.map (fun s =>
       renderDecl s.ty s.name ++ (s.init.map (" = " ++ renderExpr lits ·)).getD "" ++ ";\n"))
   let assertPart := String.join (prog.asserts.map (fun (e, _) =>

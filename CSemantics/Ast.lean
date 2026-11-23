@@ -183,12 +183,14 @@ end
 deriving instance Repr for CStmt, CCase
 deriving instance BEq for CStmt, CCase
 
+-- redecls: the types of its other declarations
 structure CFunc where
-  name   : String
-  ret    : CType
-  params : List Param
-  body   : List CStmt
-  loc    : Option Loc := none
+  name    : String
+  ret     : CType
+  params  : List Param
+  body    : List CStmt
+  loc     : Option Loc := none
+  redecls : List CType := []
   deriving Repr, BEq
 
 -- an object with static storage duration (C11 6.2.4p3): one at file scope,

@@ -2880,9 +2880,9 @@ assumption about the semantics.
 The front end (`frontend/c_to_json.py`) emits a `"loc"` field on every
 statement node and every function definition it serializes to JSON, since
 schema version 2; a block comment becomes blanks that keep every line and
-column.  The current schema version is **20** (field
-`schema_version: 20` in the top-level object); the Lean importer accepts only
-20 and rejects anything else with an error naming the found and expected
+column.  The current schema version is **21** (field
+`schema_version: 21` in the top-level object); the Lean importer accepts only
+21 and rejects anything else with an error naming the found and expected
 versions.  Schema v6 gives an array type its length, `{"array": T, "len":
 E}` (§3).  Schema v5 carries case labels, enumerator values and
 `_Static_assert` conditions as expressions, each an integer constant

@@ -2883,7 +2883,7 @@ private def runInits : IO Unit := do
   if ((render vp.prog).splitOn "{.c = ((char)(0))}").length != 3 then
     throw (IO.userError ("inits: rendered union lists not {.c = ((char)(0))}: " ++ render vp.prog))
   -- an array of unknown size reaches the checker only through a document
-  let doc := "{\"schema_version\": 20, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", \"ret\": \"int\", " ++
+  let doc := "{\"schema_version\": 21, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", \"ret\": \"int\", " ++
     "\"params\": [], \"body\": [{\"kind\": \"decl\", \"name\": \"a\", \"type\": {\"array\": \"int\", \"open\": true}}, " ++
     "{\"kind\": \"return\", \"value\": {\"kind\": \"intlit\", \"radix\": 10, \"suffix\": \"\", \"value\": 0}}]}]}"
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse doc) : Except String CProgram))
@@ -3791,7 +3791,7 @@ private def runHeapDecls : IO Unit := do
       throw (IO.userError s!"heap: {src}: expected {want}, got {got}")
   -- a document the front end would never emit: a definition of one of the
   -- four reaches validate, which rejects the reserved name
-  let doc := "{\"schema_version\": 20, \"file\": \"t.c\", \"libs\": [\"malloc\"], \"functions\": " ++
+  let doc := "{\"schema_version\": 21, \"file\": \"t.c\", \"libs\": [\"malloc\"], \"functions\": " ++
     "[{\"name\": \"malloc\", \"ret\": {\"ptr\": \"void\"}, \"params\": [{\"name\": \"n\", " ++
     "\"type\": \"ulong\"}], \"body\": [{\"kind\": \"return\", \"value\": {\"kind\": \"cast\", " ++
     "\"type\": {\"ptr\": \"void\"}, \"e\": {\"kind\": \"var\", \"name\": \"n\"}}}]}]}"
@@ -3803,7 +3803,7 @@ private def runHeapDecls : IO Unit := do
   | .ok _ => throw (IO.userError "heap: a definition of malloc accepted")
   -- and a name 7.22.3 does not give
   match (Lean.fromJson? (← ofExcept (Lean.Json.parse
-      "{\"schema_version\": 20, \"file\": \"t.c\", \"libs\": [\"puts\"], \"functions\": []}"))
+      "{\"schema_version\": 21, \"file\": \"t.c\", \"libs\": [\"puts\"], \"functions\": []}"))
       : Except String CProgram) with
   | .error e =>
     if (e.splitOn "unknown library function puts").length < 2 then
@@ -3889,14 +3889,15 @@ private def runFnTypes : IO Unit := do
         "BadOperands"),
       ("int f(int k){ int (*fp)(int) = 0; const void *vp = 0; return (k ? vp : fp) == 0; }",
         "BadOperands"),
-      -- an object of function type, and a cast to one: the front end's reason
-      ("int f(void){ int (fo)(int); return fo == 0; }", "FuncDecl"),
+      -- a declaration of function type declares a function, here never
+      -- defined (6.9p5); a cast to one: the front end's reason
+      ("int f(void){ int (fo)(int); return fo == 0; }", "UnboundVar \"fo\""),
       ("int f(void){ int (*fp)(int) = 0; return (int (int))fp == 0; }", "Cast to non-scalar")] do
     let got ← verdict src
     if (got.splitOn want).length < 2 then
       throw (IO.userError s!"fnTypes: {src}: expected {want}, got {got}")
   -- a document whose function type carries a qualifier (6.7.3p9)
-  let doc := "{\"schema_version\": 20, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", " ++
+  let doc := "{\"schema_version\": 21, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", " ++
     "\"ret\": \"int\", \"params\": [{\"name\": \"p\", \"type\": {\"ptr\": {\"const\": true, " ++
     "\"fn\": \"int\", \"params\": [\"int\"]}}}], \"body\": [{\"kind\": \"return\", \"value\": " ++
     "{\"kind\": \"intlit\", \"radix\": 10, \"suffix\": \"\", \"value\": 0}}]}]}"
@@ -4497,6 +4498,72 @@ private def runFnPtrs : IO Unit := do
     if got != want then throw (IO.userError s!"fnptrs: order{i}: expected notes {want}, got {got}")
   IO.println "function pointers: a designator, &f and *f are one pointer value; tables, members, byte copies, casts and callbacks give the value gcc and clang give in both modes; a call through a pointer no function or another function's type traps, as does a callee unsequenced with an argument; an indirect call's order notes name its callee"
 
+-- function declarations (C11 6.7.6.3): a call through a prototype to a
+-- function defined later, mutual recursion, a block-scope prototype hiding
+-- a local (6.2.1p4), static and static inline functions, and parameters
+-- unnamed or named apart give C's values in both modes; declarations of one
+-- function not compatible (6.7p4, 6.2.7p2) are ConflictingTypes; a use of
+-- one declared and never defined is rejected; the render of a forward call
+-- compiles
+private def runFnDecls : IO Unit := do
+  let fwd := "int g(int x);\nint f(int k) { return g(k) + 1; }\nint g(int x) { return x * 3; }"
+  for (src, k, v) in [(fwd, (4 : Int), (13 : Int)),
+      ("int odd(int n);\nint even(int n) { return n == 0 ? 1 : odd(n - 1); }\n" ++
+        "int odd(int n) { return n == 0 ? 0 : even(n - 1); }\n" ++
+        "int f(int k) { return even(k) * 10 + odd(k + 1); }", 6, 11),
+      ("int f(int k) { int g = k; { int g(int); k = g(k); } return k + g; }\n" ++
+        "int g(int x) { return x * 2; }", 5, 15),
+      ("static int s(int);\nstatic inline int si(int x) { return x + 1; }\n" ++
+        "int f(int k) { return s(k) + si(k); }\nstatic int s(int x) { return x * 10; }", 2, 23),
+      ("int g(int a, int b);\nint g(int, int);\nint f(int k) { return g(k, 1); }\n" ++
+        "int g(int x, int y) { return x - y; }", 9, 8)] do
+    for d in [false, true] do
+      match ← runSrc src [.scalar (vi32 k)] d with
+      | .done (some (.int _ v')) =>
+        if v' != v then throw (IO.userError s!"fn decls: {src}: f({k}) detect={d}: expected {v}, got {v'}")
+      | r => throw (IO.userError s!"fn decls: {src}: f({k}) detect={d}: expected {v}, got {repr r}")
+  let path := "/tmp/lean_fn_decls.c"
+  let verdict (src : String) : IO String := do
+    IO.FS.writeFile path (src ++ "\n")
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+    if fe.exitCode != 0 then pure fe.stderr else
+    match (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram)) with
+    | .error e => pure e
+    | .ok prog => match fullPipeline prog with
+      | .error e => pure (toString (repr e))
+      | .ok vp => match runProgram vp "f" [] 10000 false with
+        | .ok (.done (some (.int _ v))) => pure s!"accepted {v}"
+        | r => pure s!"accepted, ran {repr r}"
+  for (src, want) in [
+      ("int g(int); long g(int x) { return x; } int f(void) { return 0; }", "ConflictingTypes \"g\""),
+      ("int g(int x) { return x; } int f(void) { long g(int); return 0; }", "ConflictingTypes \"g\""),
+      -- a parameter's qualifier, and an array parameter's adjustment, are
+      -- not part of the type (6.7.6.3p7, p15)
+      ("int g(const int); int g(int x) { return x; } int f(void) { return g(4); }", "accepted 4"),
+      ("int g(int a[3]); int g(int *a) { return a[0]; } int f(void) { int b[3] = {5, 6, 7}; return g(b); }",
+        "accepted 5"),
+      -- declared and never defined (6.9p5)
+      ("int g(int); int f(void) { return g(1); }", "UnknownFunction \"g\""),
+      ("int f(void) { int (fo)(int); int (*p)(int) = fo; return p == 0; }", "UnboundVar \"fo\"")] do
+    let got ← verdict src
+    if (got.splitOn want).length < 2 then
+      throw (IO.userError s!"fn decls: {src}: expected {want}, got {got}")
+  -- both renders carry a prototype for each function, so both compile
+  IO.FS.writeFile path (fwd ++ "\n")
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"fn decls: {repr e}"))
+  for (mode, p, flags) in [("identity", prog, #[]), ("elab", vp.prog, #["-Wno-unused-variable"])] do
+    let out := s!"/tmp/lean_fn_decls_{mode}.c"
+    IO.FS.writeFile out (render p)
+    -- translation_validate.sh's flags for each mode
+    let cc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra",
+      "-Werror"] ++ flags ++ #["-c", out, "-o", s!"/tmp/lean_fn_decls_{mode}.o"] }
+    if cc.exitCode != 0 then
+      throw (IO.userError s!"fn decls: the {mode} render does not compile: {cc.stderr}")
+  IO.println ("fn decls: prototypes, forward, block-scope and static declarations read; calls before " ++
+    "the definition run; incompatible declarations rejected as ConflictingTypes; the render compiles")
+
 -- bit-fields (C11 6.7.2.1p9-p12, ABI 3.1.2): each case of the fixture, a
 -- size, an alignment, an offset or the bytes a list sets read through
 -- unsigned char, or a field read, stored, compound-assigned or incremented
@@ -5011,24 +5078,24 @@ where
     | .codeLoc _ s        => findCastStmt s
     | _                   => none
 
--- schema_version gate: v19 and missing-version docs must be rejected with a
+-- schema_version gate: v20 and missing-version docs must be rejected with a
 -- clear error naming found and expected versions, before any field is read
 private def runSchemaVersionTest : IO Unit := do
-  -- schema_version 19: error must name both versions, not mention "radix"
-  let sv19doc := "{\"schema_version\": 19, \"file\": \"t.c\", \"functions\": []}"
-  let j ← ofExcept (Lean.Json.parse sv19doc)
+  -- schema_version 20: error must name both versions, not mention "radix"
+  let sv20doc := "{\"schema_version\": 20, \"file\": \"t.c\", \"functions\": []}"
+  let j ← ofExcept (Lean.Json.parse sv20doc)
   match (Lean.fromJson? j : Except String CProgram) with
-  | .ok _  => throw (IO.userError "schema_version gate: v19 doc unexpectedly accepted")
+  | .ok _  => throw (IO.userError "schema_version gate: v20 doc unexpectedly accepted")
   | .error msg =>
     if !msg.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: error has wrong prefix: {msg}")
-    if (msg.splitOn "19").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name found version 19: {msg}")
     if (msg.splitOn "20").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name expected version 20: {msg}")
+      throw (IO.userError s!"schema_version gate: error does not name found version 20: {msg}")
+    if (msg.splitOn "21").length < 2 then
+      throw (IO.userError s!"schema_version gate: error does not name expected version 21: {msg}")
     if (msg.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: error mentions 'radix' (too late): {msg}")
-    IO.println s!"schema_version gate (v19 rejected): {msg}"
+    IO.println s!"schema_version gate (v20 rejected): {msg}"
   -- missing schema_version: also rejected before field parsing
   let nodoc := "{\"file\": \"t.c\", \"functions\": []}"
   let j2 ← ofExcept (Lean.Json.parse nodoc)
@@ -5037,8 +5104,8 @@ private def runSchemaVersionTest : IO Unit := do
   | .error msg2 =>
     if !msg2.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: missing-version error has wrong prefix: {msg2}")
-    if (msg2.splitOn "20").length < 2 then
-      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 20: {msg2}")
+    if (msg2.splitOn "21").length < 2 then
+      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 21: {msg2}")
     if (msg2.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: missing-version error mentions 'radix': {msg2}")
     IO.println s!"schema_version gate (missing rejected): {msg2}"
@@ -6312,7 +6379,24 @@ private def oracleCases : List (Bool × String) := [
   (false, "int f(int k){ switch (k) { case 1: continue; } return k; }"),
   (false, "int f(int k){ goto L; L: int x = k; return x; }"),
   (false, "int f(void *p){ goto *p; out: return 0; }"),
-  (false, "int f(void){ void *p = &&out; out: return p != 0; }")]
+  (false, "int f(void){ void *p = &&out; out: return p != 0; }"),
+  -- function declarations (6.7.6.3): a call before the definition, mutual
+  -- recursion, a block-scope prototype, static and static inline
+  -- functions, extern, and unnamed parameters (6.7.6.3p1)
+  (true,  "int g(int x);\nint f(int k){ return g(k); }\nint g(int x){ return x + 1; }"),
+  (true,  "int odd(int n);\nint even(int n){ return n == 0 ? 1 : odd(n - 1); }\n" ++
+          "int odd(int n){ return n == 0 ? 0 : even(n - 1); }\nint f(int k){ return even(k); }"),
+  (true,  "int f(int k){ int g(int); return g(k); }\nint g(int x){ return x; }"),
+  (true,  "static int g(int x){ return x; }\nstatic inline int h(int x){ return x + 1; }\n" ++
+          "int f(int k){ return g(k) + h(k); }"),
+  (true,  "extern int g(int);\nint f(int k){ return g(k); }\nint g(int x){ return x; }"),
+  (true,  "int g(int, int);\nint f(int k){ return g(k, 1); }\nint g(int a, int b){ return a + b; }"),
+  -- incompatible declarations (6.7p4), both linkages (6.2.2p7), static in
+  -- a block (6.7.1p7), and an identifier list in a declaration (6.7.6.3p3)
+  (false, "int g(int);\nint g(long);\nint g(int x){ return x; }\nint f(int k){ return g(k); }"),
+  (false, "int g(int);\nstatic int g(int x){ return x; }\nint f(int k){ return g(k); }"),
+  (false, "int f(int k){ static int g(int); return g(k); }\nstatic int g(int x){ return x; }"),
+  (false, "int g(a);\nint f(int k){ return k; }")]
 
 -- our own verdict: frontend-reject or any pipeline error means reject
 private def pipelineAccepts (src : String) (path : String) : IO Bool := do
@@ -7140,6 +7224,7 @@ def main : IO Unit := do
   runHeapOps
   runHeap
   runFnPtrs
+  runFnDecls
   runBitfields
   runPacked
   runFlex

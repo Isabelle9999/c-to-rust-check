@@ -1,10 +1,16 @@
 # VERSIONS
-JSON AST schema: 20
+JSON AST schema: 21
 Semantics version: 17
 
-The Lean importer accepts only schema_version 20.  Documents with a missing or
+The Lean importer accepts only schema_version 21.  Documents with a missing or
 different schema_version are rejected before any other field is read, with an error
 naming the found and expected versions.
+
+Schema v20 → v21: a function's optional `redecls`, the types of its other
+declarations (prototypes at file and block scope, C11 6.7.6.3), each a
+function type `{"fn": R, "params": [...]}` with every parameter unqualified
+(6.7.6.3p15), in source order; absent when empty.  The validator rejects one
+not compatible with the definition's type (6.7p4, 6.2.7p2).
 
 Schema v19 → v20: statement kinds `label` (field `name`, C11 6.8.1), `goto`
 (field `label`, and an optional `id`, the goto's number in its function,

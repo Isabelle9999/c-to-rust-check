@@ -348,13 +348,18 @@ private def parseParam? (enums : List CEnumDef) (ss : List CType) (j : Json) : E
   let tj ← j.getObjVal? "type"
   return { name, ty := ← parseParamType? enums ss tj }
 
+-- functions: [{"name", "ret", "params", "body", "loc"?, "redecls"?}], the
+-- redecls the types of its other declarations
 private def parseCFunc? (enums : List CEnumDef) (ss : List CType) (j : Json) : Except String CFunc := do
   let name   ← j.getObjValAs? String "name"
   let ret    ← j.getObjVal? "ret" >>= parseCType? enums ss
   let params ← (← j.getObjVal? "params" >>= Json.getArr?).toList.mapM (parseParam? enums ss)
   let body   ← j.getObjVal? "body" >>= fromJsonCStmts? enums ss
   let loc    ← parseLocOpt? j
-  return { name, ret, params, body, loc }
+  let redecls ← match j.getObjVal? "redecls" with
+    | .ok rs   => (← rs.getArr?).toList.mapM (parseCType? enums ss)
+    | .error _ => pure []
+  return { name, ret, params, body, loc, redecls }
 
 instance : Lean.FromJson Param where fromJson? := parseParam? [] []
 instance : Lean.FromJson CFunc where fromJson? := parseCFunc? [] []
@@ -633,15 +638,15 @@ private def parseLibs? (j : Json) : Except String (List String) := do
     else .ok ()
   return names
 
--- CProgram: schema_version must be exactly 20; checked before any other
+-- CProgram: schema_version must be exactly 21; checked before any other
 -- field; the enumerators come first, for the array lengths and assertions,
 -- then the structs and unions
 instance : Lean.FromJson CProgram where
   fromJson? j := do
     let sv ← match j.getObjVal? "schema_version" with
-      | .error _ => .error "schema_version: missing, expected 20"
+      | .error _ => .error "schema_version: missing, expected 21"
       | .ok v    => v.getInt?
-    if sv ≠ 20 then .error s!"schema_version: expected 20, got {sv}"
+    if sv ≠ 21 then .error s!"schema_version: expected 21, got {sv}"
     else do
     let file      ← j.getObjValAs? String       "file"
     let enums     ← match j.getObjVal? "enums" with
@@ -876,11 +881,12 @@ private def toJsonCStructDef (d : CStructDef) : Json :=
     if d.isUnion then [("union", .bool true)] else [])
 
 private def toJsonCFunc (f : CFunc) : Json :=
-  Json.mkObj [("body",   .arr (f.body.map   toJsonCStmt).toArray),
-              ("kind",   .str "func"),
-              ("name",   .str f.name),
-              ("params", .arr (f.params.map toJsonParam).toArray),
-              ("ret",    Lean.toJson f.ret)]
+  Json.mkObj ([("body",   .arr (f.body.map   toJsonCStmt).toArray),
+               ("kind",   .str "func"),
+               ("name",   .str f.name),
+               ("params", .arr (f.params.map toJsonParam).toArray),
+               ("ret",    Lean.toJson f.ret)] ++
+    if f.redecls.isEmpty then [] else [("redecls", .arr (f.redecls.map toJsonCType).toArray)])
 
 instance : Lean.ToJson CFunc where toJson := toJsonCFunc
 
@@ -888,7 +894,7 @@ instance : Lean.ToJson CProgram where
   toJson p :=
     let base := [("file",           .str p.file),
                  ("functions",      .arr (p.functions.map toJsonCFunc).toArray),
-                 ("schema_version", .num 20)]
+                 ("schema_version", .num 21)]
     let withEnums := if p.enums.isEmpty then base
       else base ++ [("enums", .arr (p.enums.map toJsonCEnumDef).toArray)]
     let withEnums := if p.structs.isEmpty then withEnums
