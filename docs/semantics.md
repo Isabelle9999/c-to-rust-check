@@ -517,6 +517,7 @@ this semantics does.
 | Call through a pointer that is not a function's address: no provenance, an object's block, past a function's own | Undefined behavior, with no J.2 entry of its own | `.trapped .badFnCall`, J.2 26 as for the incompatible type, in both modes (§5.16) |
 | Call through a null function pointer (6.5.3.2p4) | Undefined behavior | `.trapped .nullDeref`, J.2 43, in both modes (§5.16) |
 | Store through an object pointer at a function's address (one a union or a byte copy rebuilt from a function pointer) | Undefined behavior, with no J.2 entry of its own | `.trapped .constWrite`, J.2 64 as for a `const` object, in both modes, where gcc and clang fault: a function's block is read-only (§5.16) |
+| A call through a declaration without a prototype whose promoted arguments do not match the definition's parameters in number or type (6.5.2.2p6) | Undefined behavior | `.trapped (.argCount f)` or `.trapped (.argType f)`, J.2 38 / 39, in both modes; no native build reports it (§5.19) |
 | A value copied into allocated storage as an array of character type | The destination takes the source's effective type (6.5p6) | Each character store leaves the byte it writes with none, the type it had removed, so a later access to those bytes at any type is allowed until a non-character store types them again: a gap in detection mode, which reports no 6.5p7 violation there (§5.15) |
 | A member access on allocated storage through a struct type the bytes were not stored as (`((struct B *)p)->y` over bytes stored as a `struct A`) | Undefined behavior when the struct's type is not one 6.5p7 allows for the object (6.5.2.3p3, 6.5p7) | Only the member's own scalar is checked against the bytes' records; the struct the access goes through is not, since allocated storage has no declared aggregate to check it against: a gap in detection mode (§5.15). A bit-field's own bits are not checked either: its read passes no load to `effTypeOk`, and `Mem.layouts` holds no bit-field for `heapReadOk` to walk, so `((struct bf *)m)->lo` over a stored `long` reads the bits in detection mode too (§5.17) |
 | A read of allocated storage through a union member (`((union u *)p)->s` over bytes stored as a `struct pt`) | Undefined behavior when the union's type is not one 6.5p7 allows for the object | Not checked in either mode, as every read through a union member of allocated storage is not (6.5.2.3p3 makes one a reinterpretation of the bytes): a gap in detection mode (§5.15) |
@@ -2811,7 +2812,11 @@ translation units, which the front end links by name into one program
   front end marks a direct call `"noproto": true` while no declaration of
   the callee visible at it has a prototype, since the composite type has
   one once any of them has (6.2.7p3); the importer reads it as the surface
-  `CExpr.callNp`.  A call with no declaration visible is read as before.
+  `CExpr.callNp`.  A direct call with no declaration of the callee
+  visible, the definition later in the unit or only in another unit, or a
+  block's declaration out of scope, is rejected (`RejectUnsupported(g
+  undeclared)`, 6.5.1p2), as gcc rejects it at `-std=c11`; the allocation
+  functions keep §5.15's rule.
 - **The mismatch traps.**  A call through such a declaration passes its
   arguments with the default argument promotions (6.5.2.2p6): an integer
   type's promotion, an array or function decayed (`argPromote`).  The
@@ -2872,7 +2877,13 @@ translation units, which the front end links by name into one program
   earlier one did, the same members, names and order and the same types
   after the renames so far (6.2.7p1), is the same tag, an anonymous one
   matched by its definition; any other is renamed `tag_k`, its enumeration
-  constants with it.  The renaming repeats until nothing changes.
+  constants with it.  The definitions are compared with typedef names read
+  as the types they name, a length, width or value that is an integer
+  literal by its value, and an enumeration by its constants' names and
+  values, an implicit value the previous plus one (6.7.2.2p3), when each
+  given value is an integer literal; any other constant expression is
+  compared as spelled, so `int b[1 + 2]` and `int b[3]` make two tags (not
+  supported).  The renaming repeats until nothing changes.
   `compatible` compares tags by name, so a header's types shared by two
   units are compatible and two units' different `struct s` are not: an
   external object declared through each is `ConflictingTypes`.
@@ -2884,10 +2895,11 @@ translation units, which the front end links by name into one program
   prototype).  A `badCall` renders as the call through a pointer to the
   function's type without a prototype, its value kept in the temporary
   that follows it, so gcc compiles the call the source made.
-- **Behavior.**  The deviation table gains no row: nothing here changes a
-  defined program's behavior, a matching call through a declaration
-  without a prototype gives the values the prototype's conversions give,
-  and every mismatch is undefined.
+- **Behavior.**  The deviation table gains one row, the mismatched call
+  through a declaration without a prototype: it is undefined (6.5.2.2p6)
+  and traps `argCount` or `argType` in both modes, where no native build
+  reports it.  A matching call gives the values the prototype's
+  conversions give.
 
 Tests: `runFnDecls` runs a call before the definition through a
 prototype, mutual recursion, a block-scope prototype hiding a local,
@@ -2911,8 +2923,12 @@ elaborating to a call with its argument cast and a mismatched one to
 `runLink` runs a program over two units and a header, each unit's static
 helper and enumeration its own and an object one unit writes and the
 other reads, in both modes; a trap in the header's function located in
-the header; and rejects declarations incompatible across units, through a
-function's type and a struct tag's, and two definitions.  `oracleCases`
+the header; a tag spelled two compatible ways in two units as one type
+(an enumerator's value given or implicit, a member through a typedef, a
+length's radix and suffix); and rejects declarations incompatible across
+units, through a function's type and a struct tag's, two definitions, a
+call only another unit declares, and `int b[1 + 2]` against `int b[3]`.
+`oracleCases`
 gains 12 programs against gcc and clang, 6 accepted (a forward call,
 mutual recursion, a block-scope prototype, static and static inline
 functions, `extern`, unnamed parameters) and 6 rejected (incompatible
@@ -2943,7 +2959,10 @@ linkage; identifier lists; `#include <...>`, until the repo's standard
 headers exist.  A pointer parameter's array length is judged by the
 definition's type, where the composite type could take a length a later
 declaration completes.  Two units with one file name in different
-directories read their locations as one file's.
+directories read their locations as one file's.  A tag's length, width or
+enumeration value that is a constant expression other than an integer
+literal is compared across units as spelled, so two compatible definitions
+spelled apart are two types.
 
 ---
 

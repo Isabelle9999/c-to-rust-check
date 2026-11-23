@@ -206,6 +206,40 @@ def _retag(v: Any, s: dict[str, str], e: dict[str, str], c: dict[str, str]) -> A
     return out
 
 
+def _body(v: Any) -> Any:
+    """A struct or union definition as two units' are compared (C11
+    6.2.7p1): typedef names dropped, a length, width or value that is an
+    integer literal by its value; other constant expressions as spelled."""
+    if isinstance(v, list):
+        return [_body(x) for x in v]
+    if not isinstance(v, dict):
+        return v
+    out = {
+        k: x["value"]
+        if k in ("len", "bits", "value")
+        and isinstance(x, dict)
+        and x.get("kind") == "intlit"
+        else _body(x)
+        for k, x in v.items()
+        if k != "typedef"
+    }
+    return out["type"] if set(out) == {"type"} else out
+
+
+def _members(ms: list[Any]) -> list[Any]:
+    """An enumeration's members as two units' are compared (C11 6.2.7p1):
+    names and values, an implicit one the previous plus one (6.7.2.2p3),
+    when each given value is an integer literal; as spelled otherwise."""
+    out = _body(ms)
+    if any(isinstance(m.get("value"), dict) for m in out):
+        return out
+    n, vals = -1, []
+    for m in out:
+        n = m.get("value", n + 1)
+        vals.append((m["name"], n))
+    return vals
+
+
 # ── integer constant parsing ──────────────────────────────────────────────────
 
 _HEX_DIGITS = "0123456789abcdefABCDEF"
@@ -831,7 +865,7 @@ class Exporter:
                 for tag, d in part["structs"].items():
                     if tag in apart:
                         continue
-                    body = _retag({**d, "name": ""}, s, e, c)
+                    body = _body(_retag({**d, "name": ""}, s, e, c))
                     if tag.startswith("__anon_s"):
                         # an identical earlier anonymous one
                         hit = s.get(tag) or next(
@@ -839,38 +873,38 @@ class Exporter:
                                 t
                                 for t, x in ps.items()
                                 if t.startswith("__anon_s")
-                                and {**x, "name": ""} == body
+                                and _body({**x, "name": ""}) == body
                             ),
                             None,
                         )
-                        if hit is not None and {**ps[hit], "name": ""} == body:
+                        if hit is not None and _body({**ps[hit], "name": ""}) == body:
                             s[tag] = hit
                             continue
                         s.pop(tag, None)
                     elif tag in ps:
-                        if {**ps[tag], "name": ""} == body:
+                        if _body({**ps[tag], "name": ""}) == body:
                             continue
                         s[tag] = fresh(tag, tags)
                     apart.add(tag)
                 for tag, ms in part["enums"].items():
                     if tag in apart:
                         continue
-                    body = _retag(ms, s, e, c)
+                    body = _members(_retag(ms, s, e, c))
                     if tag.startswith("__anon"):
                         hit = e.get(tag) or next(
                             (
                                 t
                                 for t, x in pe.items()
-                                if t.startswith("__anon") and x == body
+                                if t.startswith("__anon") and _members(x) == body
                             ),
                             None,
                         )
-                        if hit is not None and pe[hit] == body:
+                        if hit is not None and _members(pe[hit]) == body:
                             e[tag] = hit
                             continue
                         e.pop(tag, None)
                     elif tag in pe:
-                        if pe[tag] == body:
+                        if _members(pe[tag]) == body:
                             continue
                         e[tag] = fresh(tag, tags)
                     apart.add(tag)
@@ -1944,9 +1978,12 @@ class Exporter:
             if name in _HEAP_PROTOS and name not in self._libs:
                 self._unseen.add(name)
             call = {"args": args, "kind": "call", "name": self._ren.get(name, name)}
-            # no visible declaration with a prototype (6.5.2.2p6, 6.2.7p3)
             e = self._fdecls.get(name)
             inner = [sc for sc in self._scopes if sc.get(name) == ""]
+            if name not in _HEAP_PROTOS and (e is None or not (e["file"] or inner)):
+                # no declaration visible (6.5.1p2)
+                self._reject(node.coord, f"RejectUnsupported({name} undeclared)")
+            # no visible declaration with a prototype (6.5.2.2p6, 6.2.7p3)
             if (
                 e is not None
                 and (e["file"] or inner)

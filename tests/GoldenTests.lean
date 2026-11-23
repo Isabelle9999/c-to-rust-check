@@ -4702,7 +4702,8 @@ private def runNoProto : IO Unit := do
 -- reads; a trap in a header's function names the header; declarations of
 -- an external name not compatible across the units (6.2.7p2), through a
 -- function's type or a struct tag's (6.2.7p1), are ConflictingTypes; two
--- definitions are the front end's rejection
+-- definitions, and a call the unit declares nothing for, are the front
+-- end's rejections; a tag spelled two ways alike is one type
 private def runLink : IO Unit := do
   let hdr := "#ifndef H_H\n#define H_H\nstruct acc { int sum; int n; };\n" ++
     "int add(struct acc *a, int v);\nint other(int k);\nextern int shared;\n" ++
@@ -4734,11 +4735,33 @@ private def runLink : IO Unit := do
       ("struct s { int a; };\nextern struct s v;\nint f(void) { return v.a; }",
         "struct s { long a; };\nstruct s v;", "ConflictingTypes \"v\""),
       ("int g(void) { return 1; }\nint f(void) { return g(); }", "int g(void) { return 2; }",
-        "RejectUnsupported(g defined twice)")] do
+        "RejectUnsupported(g defined twice)"),
+      -- 6.5.1p2: the other unit's definition declares nothing here
+      ("int f(void) { return g(3) + 1; }", "long g(long x) { return x * 2; }",
+        "RejectUnsupported(g undeclared)"),
+      -- a length other than a literal is compared as spelled
+      ("struct s { int b[3]; };\nint get(struct s *p);\n" ++
+        "int f(void) { struct s v = {{1, 2, 3}}; return get(&v); }",
+        "struct s { int b[1 + 2]; };\nint get(struct s *p) { return p->b[2]; }",
+        "ConflictingTypes \"get\"")] do
     let got ← try (do let r ← runSrcs [("a.c", a), ("b.c", b)] []; pure s!"ran {repr r}")
       catch e => pure (toString e)
     if (got.splitOn want).length < 2 then
       throw (IO.userError s!"link: {a} | {b}: expected {want}, got {got}")
+  -- one tag in two spellings is one type (6.2.7p1): an enumerator's value
+  -- given or implicit, a member through a typedef, a length's radix and
+  -- suffix
+  for (a, b, v) in [
+      ("enum e { A, B };\nint pick(enum e x);\nint f(void) { return pick(B); }",
+        "enum e { A = 0, B = 1 };\nint pick(enum e x) { return x == B ? 7 : 3; }", (7 : Int)),
+      ("typedef int I;\nstruct s { I a; int b[3]; };\nint get(struct s *p);\n" ++
+        "int f(void) { struct s v = {4, {1, 2, 3}}; return get(&v); }",
+        "struct s { int a; int b[0x3u]; };\nint get(struct s *p) { return p->a * 10 + p->b[2]; }",
+        43)] do
+    match ← runSrcs [("a.c", a), ("b.c", b)] [] with
+    | .done (some (.int _ v')) =>
+      if v' != v then throw (IO.userError s!"link: {a} | {b}: expected {v}, got {v'}")
+    | r => throw (IO.userError s!"link: {a} | {b}: expected {v}, got {repr r}")
   IO.println ("link: several translation units run as one program; internal names apart, external " ++
     "names one, a header's types one, incompatible declarations and two definitions rejected, " ++
     "locations name their file")

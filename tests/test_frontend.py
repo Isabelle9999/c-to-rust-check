@@ -1029,7 +1029,7 @@ _NOPROTO_SRC = (
     "int h() { return 1; }\n"
     "int p();\n"
     "int f(int k) {\n"
-    "    int a = g(k) + h() + u(k) + p(k);\n"
+    "    int a = g(k) + h() + p(k);\n"
     "    { int m(); a += m(k); }\n"
     "    return a;\n"
     "}\n"
@@ -1038,7 +1038,6 @@ _NOPROTO_SRC = (
     "int g(int x) { return x; }\n"
     "int m(int x) { return x; }\n"
     "int p(int x) { return x; }\n"
-    "int u(int x) { return x; }\n"
 )
 
 
@@ -1046,8 +1045,8 @@ def test_noproto_decls(tmp_path: Any) -> None:
     """Declarations without a prototype (C11 6.7.6.3p14), at file and block
     scope, give the definition their results; a call is marked noproto
     while no visible declaration has a prototype (6.5.2.2p6, 6.2.7p3), a
-    () definition's included (6.9.1p7), and a call with none visible is
-    not."""
+    () definition's included (6.9.1p7); a call with none visible, before
+    the definition or after a block's declaration, is rejected (6.5.1p2)."""
     path = tmp_path / "t.c"
     path.write_text(_NOPROTO_SRC)
     result = subprocess.run(
@@ -1060,16 +1059,30 @@ def test_noproto_decls(tmp_path: Any) -> None:
     assert funcs["m"]["np_rets"] == ["int"]
     assert funcs["p"]["np_rets"] == ["int"]
     assert funcs["p"]["redecls"] == [_FN1]
-    assert "np_rets" not in funcs["h"] and "np_rets" not in funcs["u"]
+    assert "np_rets" not in funcs["h"]
     body = funcs["f"]["body"]
     init = body[0]["init"]
-    calls = [init["l"]["l"]["l"], init["l"]["l"]["r"], init["l"]["r"], init["r"]]
-    assert [c["name"] for c in calls] == ["g", "h", "u", "p"]
-    assert [c.get("noproto") for c in calls] == [True, True, None, True]
+    calls = [init["l"]["l"], init["l"]["r"], init["r"]]
+    assert [c["name"] for c in calls] == ["g", "h", "p"]
+    assert [c.get("noproto") for c in calls] == [True, True, True]
     assert body[1]["body"][0]["rhs"]["noproto"] is True
     # after the prototype
     after = funcs["q"]["body"][0]["value"]
     assert after["name"] == "p" and "noproto" not in after
+    for i, src in enumerate(
+        [
+            "int f(int k) { return u(k); }\nint u(int x) { return x; }\n",
+            "int f(int k) { { int u(int); } return u(k); }\n"
+            "int u(int x) { return x; }\n",
+        ]
+    ):
+        path = tmp_path / f"u{i}.c"
+        path.write_text(src)
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+        )
+        assert result.returncode == 2, src
+        assert result.stderr.strip().endswith("RejectUnsupported(u undeclared)"), src
 
 
 _FN_SRC = (
@@ -1727,6 +1740,12 @@ _LINK_REJECTS = [
         "b.c:1:12",
         "extern g not defined here",
     ),
+    (
+        "int h(int k) { return g(k) + 1; }\n",
+        "long g(long x) { return x * 2; }\n",
+        "a.c:1:23",
+        "g undeclared",
+    ),
 ]
 
 
@@ -1734,7 +1753,8 @@ def test_link_rejects(tmp_path: Any) -> None:
     """Across units: two external definitions of a function, a tentative
     definition in each unit (6.9p5, 6.9.2p2), a function in one unit and an
     object in the other (6.2.2p2), an extern object evaluated and defined
-    nowhere; each at its place."""
+    nowhere, a call with only the other unit's declaration (6.5.1p2); each
+    at its place."""
     for i, (a, b, loc, error) in enumerate(_LINK_REJECTS):
         d = tmp_path / f"t{i}"
         d.mkdir()

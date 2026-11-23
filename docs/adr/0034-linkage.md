@@ -56,8 +56,11 @@ mismatch across units, and none of the oracle's five builds checks it.
   `noproto` while no visible declaration of the callee has a prototype:
   the composite type has one once any visible declaration has (6.2.7p3),
   and a definition `T f() {...}` is a declaration without one (6.9.1p7). A
-  call with no declaration visible is read as before. The importer makes a
-  marked call the surface expression `CExpr.callNp`.
+  direct call with no declaration of the callee visible, the definition
+  later in the unit or in another unit only, or a block's declaration out
+  of scope, is rejected (`g undeclared`, 6.5.1p2), as gcc rejects it at
+  `-std=c11`; a call to one of the allocation functions keeps 0030's rule.
+  The importer makes a marked call the surface expression `CExpr.callNp`.
 - **The matching call and `badCall`.** The elaborator's first pass
   (`matchNp`) compares a `callNp`'s arguments, their static types promoted
   (`argPromote`), with the definition's parameters: one that matches in
@@ -99,8 +102,12 @@ mismatch across units, and none of the oracle's five builds checks it.
   earlier one did (the same members, names, order and types after the
   renames so far, 6.2.7p1) is the same tag, an anonymous one matched by its
   definition; any other is renamed `tag_k`, and an enumeration's tag and
-  constants follow the same rule. The renaming repeats until nothing
-  changes, and an anonymous tag that stops matching becomes a type of its
+  constants follow the same rule. The definitions are compared with
+  typedef names read as the types they name, a length, width or value that
+  is an integer literal by its value, and an enumeration by its constants'
+  names and values, an implicit value the previous plus one (6.7.2.2p3),
+  when each given value is an integer literal. The renaming repeats until
+  nothing changes, and an anonymous tag that stops matching becomes a type of its
   own, so it ends. `compatible` compares tags by name, so a shared header's
   types are compatible across units and different ones are not, which is
   how an external declaration whose type crosses units through a tag is
@@ -161,9 +168,10 @@ hiding a local, static and static inline functions and parameters named
 apart, rejects incompatible declarations and the use of one never defined,
 and compiles both renders; `runLink` runs a program over two units and a
 header, each unit's static helper and enumeration its own, a trap in the
-header's function located there, and rejects declarations incompatible
-across units, by a function's type and by a struct tag's, and two
-definitions. The corpus adds `fwd_decls`, `link_module` and `link_state`,
+header's function located there, a tag spelled two compatible ways in two
+units as one type, and rejects declarations incompatible across units, by
+a function's type and by a struct tag's, two definitions, and a call only
+another unit declares. The corpus adds `fwd_decls`, `link_module` and `link_state`,
 the last two over two units and a header each, at zero divergence against
 the five builds.
 
@@ -173,11 +181,17 @@ Semantics version 18. The JSON AST schema is 21: `redecls`, `np_rets` and a
 call's `noproto`. `CExpr` gains the surface `callNp`, `CStmt` the core
 `badCall`, `CFunc` `redecls` and `npRets`, and `Trap` `argCount` and
 `argType`. A program of one file with no declaration exports as before,
-but for the schema version, and runs in the same steps. Nothing here
-changes a defined program's behavior, so the deviation table gains no row.
+but for the schema version, and runs in the same steps. The deviation
+table gains a row for the mismatched call: it is undefined (6.5.2.2p6),
+traps `argCount` or `argType` in both modes, and no native build reports
+it.
 
 Not supported: plain and `extern` inline functions of external linkage,
-and identifier lists. A pointer parameter's array length is judged by the
+and identifier lists. A length, width or enumeration value that is a
+constant expression other than an integer literal is compared across
+units as spelled, so `int b[1 + 2]` in one unit and `int b[3]` in another
+make two tags, and an external declaration through them is rejected
+(`ConflictingTypes`). A pointer parameter's array length is judged by the
 definition's: a later declaration may complete a length the definition
 leaves open, and the composite type would take it. `#include <...>` waits
 for the repo's own standard headers. Two units with one file name in
