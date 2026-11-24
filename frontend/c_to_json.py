@@ -166,8 +166,8 @@ _ITYPE_MAP: dict[tuple[str, ...], str] = {
 # parameter types and its clause, 7.22.3's allocation functions, 7.21.6's
 # formatted i/o, whose parameter lists end in "..." for the ellipsis,
 # 7.21.7's character i/o, 7.22.4.4's exit, 7.22.6's abs and div and 7.24's
-# search and compare functions; size_t as unsigned long on x86-64; a struct
-# result as the front end writes it.
+# copying, search and compare functions; size_t as unsigned long on x86-64;
+# a struct result as the front end writes it.
 # the semantics models those not in _LIB_C, and frontend/lib's units
 # define the rest in C
 _VOIDP: dict[str, object] = {"ptr": "void"}
@@ -212,6 +212,13 @@ _LIB_PROTOS: dict[str, tuple[object, list[object], str]] = {
     "strrchr": ({"ptr": "char"}, [_CSTR, "int"], "7.24.5.5"),
     "strspn": ("ulong", [_CSTR, _CSTR], "7.24.5.6"),
     "strstr": ({"ptr": "char"}, [_CSTR, _CSTR], "7.24.5.7"),
+    "memcpy": (_VOIDP, [_VOIDP, _CVOIDP, "ulong"], "7.24.2.1"),
+    "memmove": (_VOIDP, [_VOIDP, _CVOIDP, "ulong"], "7.24.2.2"),
+    "strcpy": ({"ptr": "char"}, [{"ptr": "char"}, _CSTR], "7.24.2.3"),
+    "strncpy": ({"ptr": "char"}, [{"ptr": "char"}, _CSTR, "ulong"], "7.24.2.4"),
+    "strcat": ({"ptr": "char"}, [{"ptr": "char"}, _CSTR], "7.24.3.1"),
+    "strncat": ({"ptr": "char"}, [{"ptr": "char"}, _CSTR, "ulong"], "7.24.3.2"),
+    "memset": (_VOIDP, [_VOIDP, "int", "ulong"], "7.24.6.1"),
     # the library's own check, declared only by a library unit
     "__lib_nonnull": ("void", [_CVOIDP], "7.1.4"),
 }

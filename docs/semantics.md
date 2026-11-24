@@ -507,9 +507,10 @@ trap of the operation in its C, not by J.2's entry for the function:
 this allocator, not of C: a request past 16 MiB of live allocated storage
 is a null pointer, which C allows and no native build gives.  Seven rows
 are gaps rather than deviations.  Six are on allocated storage: a copy
-into it through a character type leaves the bytes it writes with no
-effective type, whatever they had, where C gives them the source's, so
-detection mode reports nothing about a later access to them; an access
+into it through a character type, a loop's or a str copy's, leaves the
+bytes it writes with no effective type, whatever they had, where C gives
+them the source's, so detection mode reports nothing about a later access
+to them, while `memcpy` and `memmove` now carry the source's (§5.22); an access
 path through a struct, a bit-field's too, is not checked there, nor are a
 bit-field's own bits; a read
 through a union member is not checked there; nor is a whole-union read,
@@ -557,13 +558,14 @@ this semantics does.
 | Store through an object pointer at a function's address (one a union or a byte copy rebuilt from a function pointer) | Undefined behavior, with no J.2 entry of its own | `.trapped .constWrite`, J.2 64 as for a `const` object, in both modes, where gcc and clang fault: a function's block is read-only (§5.16) |
 | A call through a declaration without a prototype whose promoted arguments do not match the definition's parameters in number or type (6.5.2.2p6) | Undefined behavior | `.trapped (.argCount f)` or `.trapped (.argType f)`, J.2 38 / 39, in both modes; no native build reports it (§5.19) |
 | A stream argument not one of the three standard streams, a null pointer included (7.1.4p1) | Undefined behavior | `.trapped .badStream`, J.2 108, in both modes; a native build faults or reports nothing (§5.20) |
-| A null pointer argument to a string.h function (`strlen(NULL)`, `memcmp(NULL, s, 0)`; 7.1.4p1) | Undefined behavior | Detection mode traps `.trapped .nullArg`, J.2 108, at the program's call, whatever the size, as the undefined behavior sanitizer's nonnull check reports for glibc's declarations. Defined mode: with a size of 0 the call does nothing, as glibc; otherwise the access traps `.trapped .nullDeref` (§5.22) |
+| A null pointer argument to a string.h function, a search, compare or copying one (`strlen(NULL)`, `memcmp(NULL, s, 0)`, `memcpy(NULL, s, 0)`, `strcpy(NULL, s)`; 7.1.4p1) | Undefined behavior | Detection mode traps `.trapped .nullArg`, J.2 108, at the program's call, whatever the size, as the undefined behavior sanitizer's nonnull check reports for glibc's declarations. Defined mode: with a size of 0 the call does nothing, as glibc, and a copying function returns its destination; otherwise the access traps `.trapped .nullDeref` (§5.22) |
+| A copy between overlapping objects by `memcpy`, `strcpy`, `strncpy`, `strcat` or `strncat` (`memcpy(d + 1, d, 4)`, `strcat(t, t)`; 7.24.2.1p2, 7.24.2.3p2, 7.24.2.4p2, 7.24.3.1p2, 7.24.3.2p2) | Undefined behavior | `.trapped .overlap`, J.2 100, in both modes, at the program's call, before any byte is stored, where glibc gives no stable result; the address sanitizer reports it as `memcpy-param-overlap`, `strcpy-param-overlap` and the like. `memmove` and `memset` have no overlap (§5.22) |
 | An integer argument of a printf conversion's signed or unsigned counterpart type whose value its own type cannot represent (`printf("%u", -1)`, `printf("%d", 3000000000u)`; 7.21.6.1p9, 7.16.1.1p2) | Undefined behavior | Defined mode prints what glibc prints, the value reduced to the conversion's type as `va_arg` reads it; detection mode traps `.trapped .fmtArg`, J.2 154, on the call (§5.21) |
 | A converted value that the object a scanf conversion stores to cannot represent (`sscanf("99999999999", "%d", &i)`, `%u` of `-1`, `%hhd` of 300; 7.21.6.2p10) | Undefined behavior | Defined mode stores glibc's value, strtol's or strtoul's over 64 bits, saturated, reduced modulo 2^N to the object's width; detection mode traps `.trapped .scanRange`, J.2 166, on the call (§5.21) |
 | `sprintf` or `snprintf` whose destination overlaps a `%s` argument (7.21.6.6p2, 7.21.6.5p2) | Undefined behavior | Not detected: the output is formed from the arguments before any byte is stored, so the call stores that output and does not trap (§5.21) |
 | `sscanf` whose string overlaps a `%s`, `%[` or `%c` destination (7.21.6.7p2) | Undefined behavior | Not detected: the string is read to its null before any store, so the stores are of the bytes as they were (§5.21) |
 | `abs`, `labs` or `llabs` of its type's minimum (7.22.6.1p2), and `div`, `ldiv` or `lldiv` of the minimum by -1 (7.22.6.2p2) | Undefined behavior | `abs` wraps to the minimum in defined mode, as glibc gives, and is `.trapped .signedOverflow`, J.2 36, in detection mode, from the library's own negation; `div` is `.trapped .divOverflow` in both modes, from its `/`; each at the program's call. J.2's own 7.22.6 entry is not the one reported (§5.22) |
-| A value copied into allocated storage as an array of character type | The destination takes the source's effective type (6.5p6) | Each character store leaves the byte it writes with none, the type it had removed, so a later access to those bytes at any type is allowed until a non-character store types them again: a gap in detection mode, which reports no 6.5p7 violation there (§5.15) |
+| A value copied into allocated storage as an array of character type, by a loop or by `strcpy`, `strncpy`, `strcat` or `strncat`, whose stores are character stores | The destination takes the source's effective type (6.5p6) | Each character store leaves the byte it writes with none, the type it had removed, so a later access to those bytes at any type is allowed until a non-character store types them again: a gap in detection mode, which reports no 6.5p7 violation there (§5.15). `memcpy` and `memmove` carry the effective types with the bytes, so they are not in this row (§5.22) |
 | A member access on allocated storage through a struct type the bytes were not stored as (`((struct B *)p)->y` over bytes stored as a `struct A`) | Undefined behavior when the struct's type is not one 6.5p7 allows for the object (6.5.2.3p3, 6.5p7) | Only the member's own scalar is checked against the bytes' records; the struct the access goes through is not, since allocated storage has no declared aggregate to check it against: a gap in detection mode (§5.15). A bit-field's own bits are not checked either: its read passes no load to `effTypeOk`, and `Mem.layouts` holds no bit-field for `heapReadOk` to walk, so `((struct bf *)m)->lo` over a stored `long` reads the bits in detection mode too (§5.17) |
 | A read of allocated storage through a union member (`((union u *)p)->s` over bytes stored as a `struct pt`) | Undefined behavior when the union's type is not one 6.5p7 allows for the object | Not checked in either mode, as every read through a union member of allocated storage is not (6.5.2.3p3 makes one a reinterpretation of the bytes): a gap in detection mode (§5.15) |
 | A whole-union read of allocated storage (`union u t = *(union u *)l` with `union u { int i; short s; }`, over bytes stored as a `long`) | Undefined behavior when no member of the union is a type 6.5p7 allows for the object | Not checked in either mode, since a whole union's active member is not known: a gap in detection mode (§5.15) |
@@ -966,7 +968,8 @@ three standard streams, by `runIo`, and `fmtArg`, an argument for a
 conversion's counterpart not representable in both, by `runPrintf`,
 and `scanRange`, a formatted input conversion's result its object cannot
 represent, by `runScanf` (§5.21), and `nullArg`, a null pointer argument
-to a string.h function in detection mode, by `runStrSearch` (§5.22). `indetUse`, `mallocIndet` and `reallocIndet` are
+to a string.h function in detection mode, by `runStrSearch`, and
+`overlap`, a copy between overlapping objects, by `runStrCopy` (§5.22). `indetUse`, `mallocIndet` and `reallocIndet` are
 one use of an indeterminate value, named by the storage its never-written
 bytes were read from: a declared object's (entry 11), a block `malloc` gave
 (180), or the bytes `realloc` added past the old block (181) (§5.15).
@@ -1007,6 +1010,7 @@ bytes were read from: a declared object's (entry 11), a block `malloc` gave
 | `fmtArg` | 154 | 7.21.6.1, 7.21.6.2, 7.29.2.1, 7.29.2.2 | trap in detection mode; glibc's output in defined mode (§5.21) | `runPrintf` |
 | `scanRange` | 166 | 7.21.6.2, 7.29.2.2 | trap in detection mode; glibc's stored value in defined mode (§5.21) | `runScanf` |
 | `nullArg` | 108 | 7.1.4 | trap in detection mode; an access's own trap, or nothing for a size of 0, in defined mode (§5.22) | `runStrSearch` |
+| `overlap` | 100 | 7 | trap in both modes (§5.22) | `runStrCopy` |
 
 The other `Trap` constructors (`unboundVar`, `unknownFunction`,
 `unknownLabel`, `notCore`, `unrepresentableLiteral`) are constraint
@@ -1760,9 +1764,10 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
   J.2 entry 37, clause 6.5 (§5.5, the deviation table).
 - **Gaps.**  A value copied into an object as an array of character type
   does not give the destination the source's effective type (6.5p6's third
-  sentence), and `memcpy` has no model, so of 6.5p6's two ways for storage
-  with no declared type to acquire one only the store is implemented
-  (§5.15).  Bytes no record covers refuse no lvalue type at all; every
+  sentence); `memcpy` and `memmove` are modeled and do (`copyTys`, §5.22),
+  so of 6.5p6's two ways for storage with no declared type to acquire one
+  the store and those two copies are implemented, and a copy by a
+  character loop is not (§5.15).  Bytes no record covers refuse no lvalue type at all; every
   block `allocObjs` and `placeArray` make records its declared type over
   the whole block, so no declared object is ever in that state.  On
   allocated storage a read is checked at every byte it covers (§5.15), so
@@ -1961,7 +1966,10 @@ kind of object §5.2's rules reach through a pointer only.
   bytes are still the `int`'s, and `*p = j` makes all four the `int`'s
   again.  `calloc`'s bytes are untyped; `realloc` keeps the records lying
   wholly inside the bytes it keeps, and one across the cut leaves its kept
-  bytes untyped.
+  bytes untyped.  `memcpy` and `memmove` into a block give its bytes the
+  source's records the same way, those of a declared source taken from its
+  declared type's scalars (§5.22); `memset` stores characters, so the
+  bytes it writes are untyped.
   A read checks each scalar of its type (`heapReadOk`): a character type
   always passes, and otherwise every byte the scalar covers must be untyped
   or belong to a record that starts where the scalar does, has its size,
@@ -1982,8 +1990,8 @@ kind of object §5.2's rules reach through a pointer only.
   `(short *)p` is refused.  `initConfig` gives run time the union tags
   (`Mem.unions`, from `CStructDef.isUnion`).
   Six gaps, each in the deviation table (§5): a copy into a block through
-  a character type gives it no type at all, where 6.5p6 gives it the
-  source's; an access path is not checked, so `((struct B *)p)->y` over
+  a character type, a loop's or a str copy's, gives it no type at all,
+  where 6.5p6 gives it the source's, as `memcpy` and `memmove` now do; an access path is not checked, so `((struct B *)p)->y` over
   bytes stored as a `struct A` checks only `y`'s own scalar (`designOk`
   checks the struct for a declared object only); a read through a union
   member is not checked whatever the bytes hold, so `((union u *)p)->s`
@@ -3655,8 +3663,9 @@ linked into the program by name; the rest is modeled in Lean as steps, as
   comparing pointers into different objects, which C code cannot do
   (`crossObjectPtrOp`), and carry effective types.  Built so far: `abs`,
   `labs`, `llabs`, `div`, `ldiv`, `lldiv`, `errno` and string.h's ten
-  search and compare functions, all in C; the others are not declared
-  yet, so a call of one is the undeclared-name rejection.
+  search and compare functions, all in C, and the seven copying functions
+  in Lean; the others are not declared yet, so a call of one is the
+  undeclared-name rejection.
 - **The library's units.**  `frontend/lib` holds the library's C source,
   written for this repo (MIT), nothing copied from a C library:
   `stdlib.c` defines the six functions, `string.c` the ten string
@@ -3743,6 +3752,59 @@ linked into the program by name; the rest is modeled in Lean as steps, as
   `RejectUnsupported(__lib_nonnull is the library's own)`, and `libs`
   names it, so the importer reads it as the program's other library
   functions; the render includes no header for it.
+- **Copies** (7.24.2, 7.24.3, 7.24.6.1).  `memcpy`, `memmove`, `memset`,
+  `strcpy`, `strncpy`, `strcat` and `strncat` are declared by `string.h`
+  with their 7.24 prototypes, `restrict` left out, are in `libs`, and are
+  `HeapFn` arms (`heapCall`, `CSemantics/Step.lean`) reached through the
+  heap call's `Step` constructors as `free` is, with no constructor or
+  `step_iff` case of their own; the render includes `string.h` for them.
+  Each call evaluates its arguments, then, in this order: in detection
+  mode a null pointer argument traps `nullArg` (7.1.4p1), whatever the
+  size; the bytes it reads; the overlap check; the stores; and it returns
+  its destination.  An overlap is two byte ranges of one block that
+  intersect, an empty range overlapping nothing, and traps `overlap`
+  (J.2 100) in both modes, before any byte is stored.
+  - `memcpy(d, s, n)` and `memmove(d, s, n)`: `n = 0` does nothing
+    (7.24.1p2); `memcpy`'s `[d, d+n)` against `[s, s+n)` (7.24.2.1p2);
+    the `n` bytes at `s` read by `loadBytes` and stored at `d` by
+    `storeBytes`, so the cells go as they are: a pointer fragment keeps
+    its provenance and a never-written byte stays indeterminate, and the
+    accesses' traps are `memTrap`'s (`nullDeref`, `deadDeref`,
+    `oobDeref`, `constWrite`, `literalWrite`).  `memmove` reads every byte
+    before it stores one (7.24.2.2p2), so an overlap is copied as if
+    through a temporary.
+  - The effective types (6.5p6, third sentence) go with the bytes in
+    detection mode (`copyTys`): the records lying wholly inside the bytes
+    read, each byte's (`Mem.heapTys`) for allocated storage and each
+    scalar's of the declared type (`leavesAt` over `Mem.effTys`) for a
+    declared object, shifted to `d` and written as `recordEffTy` writes
+    them, the bytes copied losing their own first, when `d`'s block is
+    allocated.  A declared destination keeps its declared type.  So an
+    `int` copied into allocated storage reads back as `int` and traps
+    `aliasViolation` read as `short`.
+  - `memset(s, c, n)`: `n = 0` does nothing; otherwise `n` bytes of
+    `(unsigned char)c` (7.24.6.1p2) stored by `storeChars`, so in
+    allocated storage they are untyped, as a character store leaves them.
+  - `strcpy(d, s)`: the string at `s` by `strAt`, then `[d, d+len+1)`
+    against `[s, s+len+1)` (7.24.2.3p2), then the string and its null
+    stored by `storeChars`.
+  - `strncpy(d, s, n)`: `n = 0` reads and stores nothing; otherwise at
+    most `n` bytes of `s` by `strUpTo`, then `[d, d+n)` against the bytes
+    read, the null included when it came before `n` (7.24.2.4p2), then
+    those bytes and nulls up to `n` (p3), so a source of `n` bytes or more
+    leaves `d` unterminated.
+  - `strcat(d, s)`: `d`'s string and `s`'s by `strAt`, then
+    `[d, d+|d|+|s|+1)` against `[s, s+|s|+1)` (7.24.3.1p2), then `s` and
+    its null stored at `d+|d|`.
+  - `strncat(d, s, n)`: `d`'s string by `strAt`, at most `n` bytes of `s`
+    by `strUpTo` (none for `n = 0`), then `[d, d+|d|+k+1)`, `k` the bytes
+    taken, against the bytes of `s` read (7.24.3.2p2), then those bytes
+    and a null stored at `d+|d|`.
+  The str copies store characters, so the bytes they write into allocated
+  storage are untyped, the character-array row of §5's deviation table.
+  The unsequenced check's footprint of a call (`ioFoot`,
+  `CSemantics/Run.lean`) has the bytes each reads and stores, computed by
+  the same `strAt` and `strUpTo`.
 
 Tests: `runLibLink` (`tests/GoldenTests.lean`, over
 `tests/locations/absdiv.c`): each defined case, `abs`, `labs` and `llabs`
@@ -3766,7 +3828,29 @@ modes; `strlen`, `strcmp` and `strstr` of a null pointer trap `nullArg`
 in detection mode and `nullDeref` in defined mode, and `memcmp`, `memchr`
 and `strncmp` of one with a size of 0 trap `nullArg` in detection mode
 and give 0 or a null pointer in defined mode; the render starts with
-`string.h`'s include, holds no `__lib_`, and compiles.  pytest:
+`string.h`'s include, holds no `__lib_`, and compiles.  `runStrCopy`
+(over `tests/locations/strcopy.c`): each copying function with `n` of 0,
+1 and the whole array, `strncpy`'s null padding and its unterminated copy,
+`strncat` with `n` shorter and longer than `s`, `memmove` over overlapping
+ranges both ways, `memset` of 0, 255 and 300, a struct holding a pointer
+copied by `memcpy` and the copied pointer dereferenced, and an `int`
+copied by `memcpy` and `memmove` into allocated storage and read as
+`int`, gives gcc's and clang's result, a hash of the destination's bytes,
+at `-O0` and `-O2` in both modes.  In Lean only: that copy read as
+`short` traps `aliasViolation` in detection mode and gives the bytes in
+defined mode; an uninitialized `int` copied by `memcpy` and used traps
+`indetUse`; a character loop's copy and `memset` into allocated storage,
+then read as `short`, do not trap.  Each overlap traps `overlap` in both
+modes on its line; `memcpy`, `memset` and `strncpy` of a null pointer
+with a size of 0 trap `nullArg` in detection mode and return it in
+defined mode; `memcpy(NULL, s, 4)` and `strcpy(NULL, s)` trap `nullArg`
+in detection mode and `nullDeref` in defined mode; a store past the array
+and a read past the source trap `oobDeref`, and `strcpy` into a string
+literal `literalWrite`.  gcc's build under the oracle's gcc+ubsan+asan
+flags reports `memcpy-param-overlap`, `strcpy-param-overlap`,
+`strncpy-param-overlap`, `strcat-param-overlap` and
+`strncat-param-overlap` for the five overlaps and nothing for a defined
+case.  pytest:
 `tests/test_frontend.py::test_lib_units`,
 `tests/test_frontend.py::test_string_decls`, and
 `tests/test_oracle.py::test_std_headers_agree` with `EDOM`, `ERANGE`,

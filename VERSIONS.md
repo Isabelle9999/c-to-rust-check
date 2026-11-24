@@ -10,7 +10,9 @@ Schema v23 → v24: a function and a static may carry `lib: true`, the
 library's own, from a unit in `frontend/lib` the front end linked; absent
 is false.  `libs` never names a function the library defines in C.
 `libs` may name `__lib_nonnull`, the library's check of a pointer
-argument (7.1.4p1), which only a library unit declares.
+argument (7.1.4p1), which only a library unit declares, and 7.24's
+copying functions, `memcpy`, `memmove`, `memset`, `strcat`, `strcpy`,
+`strncat` and `strncpy`, which the semantics models.
 
 Schema v22 → v23: `libs` may name 7.21.6's seven functions (`printf`,
 `fprintf`, `sprintf`, `snprintf`, `scanf`, `fscanf`, `sscanf`), whose
@@ -30,7 +32,14 @@ trap inside a library function reports the program's call (`trapLoc`).
 reads'; a null pointer argument is the new trap `nullArg` (J.2 108) in
 detection mode, through `__lib_nonnull`, a `HeapFn` arm, and in defined
 mode does nothing for a size of 0 and is the read's `nullDeref`
-otherwise.
+otherwise.  String copies: `memcpy`, `memmove`, `memset`, `strcpy`,
+`strncpy`, `strcat` and `strncat` (7.24.2, 7.24.3, 7.24.6.1) are steps,
+`HeapFn` arms of `heapCall`: `memcpy` and `memmove` copy the bytes as
+they are, provenance and indeterminate bytes with them, and in detection
+mode their effective types into allocated storage; `memset` and the str
+copies store characters.  A copy between overlapping objects other than
+`memmove`'s is the new trap `overlap` (J.2 100) in both modes, and a null
+argument `nullArg` in detection mode.
 
 Semantics version 19 → 20: printf's family as steps (C11 7.21.6.1,
 7.21.6.3, 7.21.6.5, 7.21.6.6; ADR 0036).  A call of `printf`, `fprintf`,

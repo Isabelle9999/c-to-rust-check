@@ -100,6 +100,27 @@ function's own location.
     exists in detection mode only.
   - The render includes no header for `__lib_nonnull`, and `string.h`
     after `stdlib.h`.
+- Decided in the session that added string.h's copying functions:
+  - The seven are `HeapFn` arms as `free` and `__lib_nonnull` are, so they
+    are steps through the heap call's `Step` constructors, with no
+    constructor or `step_iff` case of their own. `heapCall` now follows
+    the string helpers it uses (`bytesLeft`, `strAt`, `strUpTo`,
+    `storeChars`), moved ahead of it unchanged.
+  - Each checks in one order: a null argument (`nullArg`, detection mode
+    only), the bytes it reads, the overlap, the stores. An overlap is two
+    byte ranges of one block that intersect, an empty one none.
+    `overlap` is a new trap, J.2's entry 100, counted as ADR 0018 counts:
+    the bullet citing clause 7 for a copy to an overlapping object by a
+    library function other than as explicitly allowed, the first of
+    clause 7's, eight before 108 (7.1.4); recalled from the list's order,
+    not read from the text, as 154 was.
+  - strcat's destination range is `|d| + |s| + 1` bytes from `d`, and
+    strncat's `|d| + k + 1` for the `k` bytes it takes, its source range
+    those `k` bytes and the null when it came before `n`, the ranges the
+    address sanitizer checks.
+  - A copy into allocated storage takes the source's records
+    (`copyTys`): of allocated storage each byte's, as `realloc` keeps
+    them; of a declared object its declared type's scalars.
 
 ## Grounds
 
@@ -136,6 +157,29 @@ defined mode where the call reads, and nothing for a size of 0; the
 render includes `string.h`, holds no `__lib_`, and compiles.
 `tests/test_frontend.py::test_string_decls` checks the ten marked and
 kept out of `libs`, `__lib_nonnull` in it, and four rejections.
+
+C11 6.5p6, 7.24.1p2, 7.24.2.1 to 7.24.2.4, 7.24.3.1, 7.24.3.2, 7.24.6.1.
+`runStrCopy` (over `tests/locations/strcopy.c`) runs each copying
+function's defined cases in both modes against gcc and clang at `-O0` and
+`-O2`, its result a hash of the destination's bytes: sizes of 0, 1 and
+the whole array, `strncpy`'s padding and unterminated copy, `strncat`
+shorter and longer than its source, `memmove` both ways over an overlap,
+`memset` of 0, 255 and 300, a copied pointer dereferenced, an `int`
+copied into allocated storage read as `int`. In Lean only, that copy
+read as `short` traps `aliasViolation` in detection mode, a copied
+uninitialized `int` traps `indetUse` where it is used, and a character
+loop's copy and `memset` read as `short` do not trap. Each overlap traps
+`overlap` in both modes on its line, a null argument `nullArg` in
+detection mode, and a store past the array or a read past the source
+`oobDeref`. The fixture built under the oracle's gcc+ubsan+asan flags
+reports `memcpy-param-overlap`, `strcpy-param-overlap`,
+`strncpy-param-overlap`, `strcat-param-overlap` and
+`strncat-param-overlap` for the five overlaps and nothing for a defined
+case; the overlapping `memcpy` has a size known only at run time, since
+gcc expands a small constant one inline where the sanitizer does not see
+it. `tests/test_frontend.py::test_string_decls` checks the seven in
+`libs` and a `memcpy` declaration without its 7.24.2.1 prototype
+rejected.
 
 ## Consequences
 

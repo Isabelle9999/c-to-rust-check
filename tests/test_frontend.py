@@ -2191,6 +2191,17 @@ _STRING_TEN = [
     "strstr",
 ]
 
+# 7.24's copying functions, which the semantics models
+_STRING_SEVEN = [
+    "memcpy",
+    "memmove",
+    "memset",
+    "strcat",
+    "strcpy",
+    "strncat",
+    "strncpy",
+]
+
 _STRING_PROG = (
     "#include <string.h>\n"
     "int f(int k) {\n"
@@ -2209,6 +2220,7 @@ _STRING_REJECTS = [
         "strlen undeclared",
     ),
     ("void __lib_nonnull(const void *);", "__lib_nonnull is the library's own"),
+    ("void *memcpy(void *, void *, size_t);", "memcpy not its 7.24.2.1 prototype"),
 ]
 
 
@@ -2217,7 +2229,8 @@ def test_string_decls(tmp_path: Any) -> None:
     linked when a program calls one, with the library's own null check in
     libs and no string.h name; another declaration of one, a definition, a
     call before the header, and a program's declaration of the check
-    rejected."""
+    rejected; the seven copying functions in libs, and a declaration of
+    memcpy not its prototype rejected."""
     (tmp_path / "t.c").write_text(_STRING_PROG)
     data = _export(tmp_path / "t.c")
     funcs = {fn["name"]: fn for fn in data["functions"]}
@@ -2228,6 +2241,7 @@ def test_string_decls(tmp_path: Any) -> None:
     assert funcs["f"].get("lib") is None
     assert "__lib_nonnull" in data["libs"]
     assert not set(data["libs"]) & set(_STRING_TEN)
+    assert set(_STRING_SEVEN) <= set(data["libs"])
     for i, (src, error) in enumerate(_STRING_REJECTS):
         path = tmp_path / f"r{i}.c"
         path.write_text("#include <stddef.h>\n" + src + "\nint f(void){ return 0; }\n")

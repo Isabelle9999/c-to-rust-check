@@ -589,10 +589,11 @@ private def checkCallArgs (enumTypes : List CEnumDef) (params : List Param)
     checkAssignable enumTypes p.ty a t *> checkCallArgs enumTypes ps as' ts
   | _, _, _ => .ok ()
 
--- C11 7.22.3: the allocation functions, by name, and the library's own
--- null check (7.1.4p1)
+-- C11 7.22.3: the allocation functions, by name, the library's own
+-- null check (7.1.4p1), and 7.24's copying functions
 inductive HeapFn where
   | malloc | calloc | realloc | free_ | libNonnull
+  | memcpy | memmove | memset | strcpy | strncpy | strcat | strncat
   deriving Repr, BEq
 
 def heapFn? : String → Option HeapFn
@@ -601,11 +602,20 @@ def heapFn? : String → Option HeapFn
   | "realloc" => some .realloc
   | "free"    => some .free_
   | "__lib_nonnull" => some .libNonnull
+  | "memcpy"  => some .memcpy
+  | "memmove" => some .memmove
+  | "memset"  => some .memset
+  | "strcpy"  => some .strcpy
+  | "strncpy" => some .strncpy
+  | "strcat"  => some .strcat
+  | "strncat" => some .strncat
   | _         => none
 
 -- each one's own prototype (7.22.3.1p1, 7.22.3.4p1, 7.22.3.5p1,
 -- 7.22.3.3p1), size_t as unsigned long on x86-64, parameters named as the
--- standard names them; the check's void (const void *)
+-- standard names them; the check's void (const void *); the copies'
+-- (7.24.2.1p1 to 7.24.2.4p1, 7.24.3.1p1, 7.24.3.2p1, 7.24.6.1p1), restrict
+-- left out
 def heapSig : HeapFn → CType × List Param
   | .malloc  => (.ptr (.void false) false, [⟨"size", .scalar x86_64.size false⟩])
   | .calloc  => (.ptr (.void false) false,
@@ -614,6 +624,22 @@ def heapSig : HeapFn → CType × List Param
       [⟨"ptr", .ptr (.void false) false⟩, ⟨"size", .scalar x86_64.size false⟩])
   | .free_   => (.void false, [⟨"ptr", .ptr (.void false) false⟩])
   | .libNonnull => (.void false, [⟨"p", .ptr (.void true) false⟩])
+  | .memcpy  => (.ptr (.void false) false, [⟨"s1", .ptr (.void false) false⟩,
+      ⟨"s2", .ptr (.void true) false⟩, ⟨"n", .scalar x86_64.size false⟩])
+  | .memmove => (.ptr (.void false) false, [⟨"s1", .ptr (.void false) false⟩,
+      ⟨"s2", .ptr (.void true) false⟩, ⟨"n", .scalar x86_64.size false⟩])
+  | .memset  => (.ptr (.void false) false, [⟨"s", .ptr (.void false) false⟩,
+      ⟨"c", .scalar ⟨true, .int_⟩ false⟩, ⟨"n", .scalar x86_64.size false⟩])
+  | .strcpy  => (.ptr (.scalar mkCharType false) false,
+      [⟨"s1", .ptr (.scalar mkCharType false) false⟩, ⟨"s2", .ptr (.scalar mkCharType true) false⟩])
+  | .strncpy => (.ptr (.scalar mkCharType false) false,
+      [⟨"s1", .ptr (.scalar mkCharType false) false⟩, ⟨"s2", .ptr (.scalar mkCharType true) false⟩,
+       ⟨"n", .scalar x86_64.size false⟩])
+  | .strcat  => (.ptr (.scalar mkCharType false) false,
+      [⟨"s1", .ptr (.scalar mkCharType false) false⟩, ⟨"s2", .ptr (.scalar mkCharType true) false⟩])
+  | .strncat => (.ptr (.scalar mkCharType false) false,
+      [⟨"s1", .ptr (.scalar mkCharType false) false⟩, ⟨"s2", .ptr (.scalar mkCharType true) false⟩,
+       ⟨"n", .scalar x86_64.size false⟩])
 
 -- C11 7.21.7: the character input and output functions, by name, 7.21.6's
 -- formatted ones and 7.22.4.4's exit

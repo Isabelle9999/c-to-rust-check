@@ -2190,6 +2190,8 @@ private def trapInput : Trap → Option Int
   | .scanRange => none
   -- reached by runStrSearch instead
   | .nullArg => none
+  -- reached by runStrCopy instead
+  | .overlap => none
 
 private def runTrapClasses : IO Unit := do
   let src ← IO.FS.readFile "tests/locations/trap_classes.c"
@@ -2234,7 +2236,7 @@ private def runUbTable : IO Unit := do
     .indetUse, .ptrArithOOB, .deadPtrUse, .crossObjectPtrOp, .noReturnValue "fall",
     .signedOverflow, .badLeftShift, .unsequenced, .literalWrite, .misaligned, .invalidBool,
     .addrTruncated, .aliasViolation, .doubleFree, .invalidFree, .mallocIndet, .reallocIndet,
-    .badFnCall, .argCount "g", .argType "g", .badStream, .fmtArg, .scanRange, .nullArg, .unboundVar "x",
+    .badFnCall, .argCount "g", .argType "g", .badStream, .fmtArg, .scanRange, .nullArg, .overlap, .unboundVar "x",
     .notCore "c", .unknownFunction "g", .unknownLabel "L", .unrepresentableLiteral 0 .dec ""]
   let name (t : Trap) := ((toString (repr t)).splitOn " ").head!.replace "Trap." ""
   let doc ← IO.FS.readFile "docs/semantics.md"
@@ -4159,6 +4161,94 @@ private def runStrSearch : IO Unit := do
   if rc.exitCode != 0 then
     throw (IO.userError s!"string search: rendered program does not compile: {rc.stderr}")
   IO.println "string search: strlen, strcmp, strncmp, strchr, strrchr, strstr, strspn, strcspn, memcmp and memchr give gcc's and clang's results; a read past the array its access's trap at the program's call; a null argument nullArg in detection mode whatever the size, nothing in defined mode for a size of 0"
+
+-- string.h's copying functions, Lean models (tests/locations/strcopy.c):
+-- each defined case gives gcc's and clang's result in both modes, a hash
+-- of the destination's bytes; the lean-only cases their effective types
+-- and indeterminate bytes; each undefined one traps on its line, an
+-- overlap in both modes where ASan reports its param-overlap check
+private def runStrCopy : IO Unit := do
+  let src ← IO.FS.readFile "tests/locations/strcopy.c"
+  -- case k's result, k from 0
+  let defs : List Int := [401800, 886278, 835810, 401800, 886278, 835810, 317415, 631733, 0,
+    184459, 102203, 401800, 627989, 352497, 839181, 835810, 401800, 886278, 662435, 772532,
+    835866, 291703, 662435, 157991, 401800, 291703, 291703, 662435, 939882, 233487, 42,
+    1234567, 7654321]
+  let cases := defs.zipIdx.map fun (v, k) => ((k : Int), v)
+  for (k, v) in cases do
+    for d in [false, true] do
+      match ← runSrc src [.scalar (vi32 k)] d with
+      | .done (some (.int _ v')) =>
+        if v' != v then throw (IO.userError s!"string copy: f({k}) detect={d}: expected {v}, got {v'}")
+      | r => throw (IO.userError s!"string copy: f({k}) detect={d}: expected {v}, got {repr r}")
+  -- the lean-only and undefined cases: k, its line, and in detection and
+  -- defined mode its trap or its result
+  let undefs : List (Int × Nat × Except Trap Int × Except Trap Int) := [
+    (33, 63, .error .aliasViolation, .ok 3), (34, 64, .error .indetUse, .error .indetUse),
+    (35, 65, .ok 772, .ok 772),
+    (36, 67, .error .overlap, .error .overlap), (37, 68, .error .overlap, .error .overlap),
+    (38, 69, .error .overlap, .error .overlap), (39, 70, .error .overlap, .error .overlap),
+    (40, 71, .error .overlap, .error .overlap),
+    (41, 72, .error .nullArg, .ok 1), (42, 73, .error .nullArg, .ok 1), (43, 74, .error .nullArg, .ok 1),
+    (44, 75, .error .nullArg, .error .nullDeref), (45, 76, .error .nullArg, .error .nullDeref),
+    (46, 77, .error .oobDeref, .error .oobDeref), (47, 78, .error .oobDeref, .error .oobDeref),
+    (48, 79, .error .literalWrite, .error .literalWrite)]
+  for (k, line, dt, dm) in undefs do
+    for d in [false, true] do
+      let want := if d then dt else dm
+      match want, ← runSrc src [.scalar (vi32 k)] d with
+      | .ok w, .done (some (.int _ v)) =>
+        if v != w then throw (IO.userError s!"string copy: f({k}) detect={d}: expected {w}, got {v}")
+      | .error te, .trapped t' (some l) =>
+        if t' != te || l.line != line || l.file.isSome then
+          throw (IO.userError s!"string copy: f({k}) detect={d}: expected {repr te} on line {line}, got {repr t'} at {repr l}")
+      | _, r => throw (IO.userError s!"string copy: f({k}) detect={d}: expected {repr want} on line {line}, got {repr r}")
+  -- against gcc and clang, as runStrSearch builds strsearch.c; the
+  -- undefined cases compiled, not run, with the warnings constant
+  -- arguments raise off, a defined case's zero sizes and short copies too
+  let tmpDir := "/tmp/lean_str_copy"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
+  let mainC := "int main(int argc, char **argv) {\n    (void)argc;\n" ++
+    "    printf(\"%d\\n\", f(atoi(argv[1])));\n    return 0;\n}\n"
+  IO.FS.writeFile s!"{tmpDir}/t.c" ("#include <stdio.h>\n#include <stdlib.h>\n" ++ src ++ mainC)
+  let run (bin : String) (k : Int) (env : Array (String × Option String) := #[]) : IO IO.Process.Output :=
+    IO.Process.output { cmd := bin, args := #[toString k], env }
+  let gccOff := #["-Wno-nonnull", "-Wno-restrict", "-Wno-memset-transposed-args",
+    "-Wno-stringop-truncation", "-Wno-stringop-overflow", "-Wno-stringop-overread", "-Wno-array-bounds",
+    "-Wno-maybe-uninitialized"]
+  let clangOff := #["-Wno-nonnull", "-Wno-memset-transposed-args", "-Wno-uninitialized-const-pointer"]
+  for (cc, name, off) in [("/usr/bin/gcc", "gcc", gccOff), ("/usr/bin/clang", "clang", clangOff)] do
+    if !(← System.FilePath.pathExists cc) then
+      throw (IO.userError s!"string copy: compiler not found: {cc}")
+    for opt in ["-O0", "-O2"] do
+      let bin := s!"{tmpDir}/t_{name}{opt}"
+      let r ← IO.Process.output { cmd := cc, args :=
+        #["-std=c11", "-Wall", "-Wextra", "-Werror"] ++ off ++ #[opt, "-o", bin, s!"{tmpDir}/t.c"] }
+      if r.exitCode != 0 then
+        throw (IO.userError s!"string copy: {name} {opt} compile failed:\n{r.stderr}")
+      for (k, v) in cases do
+        let out ← run bin k
+        if out.exitCode != 0 || out.stdout != s!"{v}\n" then
+          throw (IO.userError s!"string copy: f({k}): lean={v} {name} {opt}={repr out.stdout} rc {out.exitCode}")
+  -- the oracle's gcc+ubsan+asan build (VERSIONS.md), as runScanf builds
+  -- scanf.c: each overlap's param-overlap check, and no defined case's
+  let asan := s!"{tmpDir}/t_asan"
+  let cc ← IO.Process.output { cmd := "/usr/bin/gcc", args :=
+    #["-std=c11", "-Wall", "-Wextra", "-Werror"] ++ gccOff ++ #["-O0",
+      "-fsanitize=undefined,address,pointer-compare,pointer-subtract", "-fno-sanitize-recover=all",
+      "-g", "-o", asan, s!"{tmpDir}/t.c"] }
+  if cc.exitCode != 0 then throw (IO.userError s!"string copy: gcc asan compile failed:\n{cc.stderr}")
+  let env := #[("ASAN_OPTIONS", some "detect_invalid_pointer_pairs=2"),
+    ("UBSAN_OPTIONS", some "report_error_type=1:print_summary=1")]
+  for (k, _) in cases do
+    let out ← run asan k env
+    if (out.stderr.splitOn "SUMMARY").length > 1 then
+      throw (IO.userError s!"string copy: f({k}) asan: expected no report, got {repr out.stderr}")
+  for (k, fn) in [((36 : Int), "memcpy"), (37, "strcpy"), (38, "strncpy"), (39, "strcat"), (40, "strncat")] do
+    let out ← run asan k env
+    if (out.stderr.splitOn s!"SUMMARY: AddressSanitizer: {fn}-param-overlap").length < 2 then
+      throw (IO.userError s!"string copy: f({k}) asan: expected {fn}-param-overlap, got {repr out.stderr}")
+  IO.println "string copy: memcpy, memmove, memset, strcpy, strncpy, strcat and strncat give gcc's and clang's results and bytes; memcpy and memmove copy provenance, indeterminate bytes and effective types; an overlap other than memmove's traps overlap in both modes where ASan reports it; a null argument nullArg in detection mode; a store past the array its access's trap"
 
 -- the type of a pointer to a function (C11 6.2.5p20, 6.7.6.1): one declared,
 -- cast, compared and rendered, and the conversions 6.3.2.3 does not give,
@@ -8408,6 +8498,7 @@ def main : IO Unit := do
   runStdDecls
   runLibLink
   runStrSearch
+  runStrCopy
   runHeapOps
   runHeap
   runFnPtrs

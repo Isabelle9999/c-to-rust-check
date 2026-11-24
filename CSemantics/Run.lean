@@ -218,7 +218,9 @@ end
 -- stores (7.21.7.2p2), and sprintf and snprintf (7.21.6.5p2, 7.21.6.6p2);
 -- the string puts and fputs read, and each %s string printf's family
 -- reads (printfOut); each object scanf's family stores and the string
--- sscanf reads (scanIn). none for exit, nor a call that traps
+-- sscanf reads (scanIn); the bytes 7.24's copying functions read and
+-- store, by strAt and strUpTo as heapCall reads them, and strcat's and
+-- strncat's destination string. none for exit, nor a call that traps
 def ioFoot (c : Config) : CExpr → List (Bool × Nat × Nat)
   | .call f args =>
       let m := seen c.mem c.env args
@@ -243,6 +245,34 @@ def ioFoot (c : Config) : CExpr → List (Bool × Nat × Nat)
             | _ => []
         | .error _ => []
       let inp := c.io.stdin.drop c.io.pos
+      -- n bytes read at p
+      let ld (p : Ptr) (n : Nat) : List (Bool × Nat × Nat) := if n == 0 then [] else [(false, 8 * p.addr, 8 * n)]
+      let str (p : Ptr) : Option (List UInt8) := (strAt false m p (bytesLeft m p)).toOption
+      let upTo (p : Ptr) (n : Nat) : Option (List UInt8) := (strUpTo false m p (bytesLeft m p) n).toOption
+      match heapFn? f, args.mapM (evalDet m c.env) with
+      | some .memcpy, .ok [.ptr _ d, .ptr _ s, nv] | some .memmove, .ok [.ptr _ d, .ptr _ s, nv] =>
+          let n := (toInt nv).toNat
+          if n == 0 then [] else ld s n ++ st d n
+      | some .memset, .ok [.ptr _ d, _, nv] =>
+          let n := (toInt nv).toNat
+          if n == 0 then [] else st d n
+      | some .strcpy, .ok [.ptr _ d, .ptr _ s] =>
+          ((str s).map fun bs => ld s (bs.length + 1) ++ st d (bs.length + 1)).getD []
+      | some .strncpy, .ok [.ptr _ d, .ptr _ s, nv] =>
+          let n := (toInt nv).toNat
+          if n == 0 then [] else ((upTo s n).map fun bs => ld s (upToLen bs n) ++ st d n).getD []
+      | some .strcat, .ok [.ptr _ d, .ptr _ s] =>
+          match str d, str s with
+          | some ds, some ss => ld d (ds.length + 1) ++ ld s (ss.length + 1) ++
+              st ⟨d.addr + ds.length, d.prov⟩ (ss.length + 1)
+          | _, _ => []
+      | some .strncat, .ok [.ptr _ d, .ptr _ s, nv] =>
+          let n := (toInt nv).toNat
+          match str d, upTo s n with
+          | some ds, some ss => ld d (ds.length + 1) ++ ld s (upToLen ss n) ++
+              st ⟨d.addr + ds.length, d.prov⟩ (ss.length + 1)
+          | _, _ => []
+      | _, _ =>
       match ioFn? f, args.mapM (evalDet m c.env) with
       | some .puts, .ok [.ptr _ p] => on 1 ++ rd p
       | some .putchar, .ok _ | some .puts, .ok _ => on 1

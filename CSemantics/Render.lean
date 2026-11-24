@@ -335,15 +335,17 @@ private partial def armSet (ss : List CStmt) : List CStmt := ss.flatMap fun s =>
 end
 
 -- the real header declaring a library name: a function, a stream or errno;
--- exit is stdlib.h's (7.22.4.4); the library's null check none
+-- exit is stdlib.h's (7.22.4.4); the library's null check none; the
+-- copying functions string.h's, though heapFn? names them
 private def libHeader (n : String) : Option String :=
   if n == "__lib_nonnull" then none
+  else if ["memchr", "memcmp", "memcpy", "memmove", "memset", "strcat", "strchr", "strcmp",
+      "strcpy", "strcspn", "strlen", "strncat", "strncmp", "strncpy", "strrchr", "strspn",
+      "strstr"].contains n then some "string.h"
   else if n == "exit" || (heapFn? n).isSome ||
       ["abs", "labs", "llabs", "div", "ldiv", "lldiv"].contains n then some "stdlib.h"
   else if (ioFn? n).isSome || ["stdin", "stdout", "stderr"].contains n then some "stdio.h"
   else if n == "errno" then some "errno.h"
-  else if ["memchr", "memcmp", "strchr", "strcmp", "strcspn", "strlen", "strncmp", "strrchr",
-      "strspn", "strstr"].contains n then some "string.h"
   else none
 
 -- Render a CProgram to compilable C.

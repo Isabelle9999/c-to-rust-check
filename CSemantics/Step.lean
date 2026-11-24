@@ -337,8 +337,85 @@ def fnOf (c : Config) (fe : CExpr) : Except Trap String := do
   if !compatible [] pt (fnType cf) then throw .badFnCall
   return f
 
--- a call to one of C11 7.22.3's four functions, or the library's null
--- check: each argument by evalDet,
+-- the bytes left in p's block from p
+def bytesLeft (mem : Mem) (p : Ptr) : Nat :=
+  match p.prov.bind (mem.blocks[·]?) with
+  | some blk => blk.base + blk.size - p.addr
+  | none     => 0
+
+-- the string at p (7.1.1p1), each byte a load of an unsigned char
+-- (7.24.1p3), to its null: a null p is nullDeref, a byte past the block
+-- oobDeref, a never-written one indetUse; n the bytes left in the block
+def strAt (det : Bool) (mem : Mem) (p : Ptr) : Nat → Except Trap (List UInt8)
+  | 0 => do
+      let _ ← loadVal det mem (.scalar ⟨false, .char_⟩ false) p
+      throw .oobDeref
+  | n + 1 => do
+      match ← loadVal det mem (.scalar ⟨false, .char_⟩ false) p with
+      | .int _ 0   => return []
+      | .int _ v   => return UInt8.ofNat v.toNat :: (← strAt det mem ⟨p.addr + 1, p.prov⟩ n)
+      | .indet _ o => throw o.trap
+      | _          => throw (.notCore "string")
+
+-- strAt to at most k bytes (7.21.6.1p8, s with a precision): to a null
+-- or k bytes, none read past them
+def strUpTo (det : Bool) (mem : Mem) (p : Ptr) : Nat → Nat → Except Trap (List UInt8)
+  | _, 0 => pure []
+  | 0, _ + 1 => do
+      let _ ← loadVal det mem (.scalar ⟨false, .char_⟩ false) p
+      throw .oobDeref
+  | n + 1, k + 1 => do
+      match ← loadVal det mem (.scalar ⟨false, .char_⟩ false) p with
+      | .int _ 0   => return []
+      | .int _ v   => return UInt8.ofNat v.toNat :: (← strUpTo det mem ⟨p.addr + 1, p.prov⟩ n k)
+      | .indet _ o => throw o.trap
+      | _          => throw (.notCore "string")
+
+-- the bytes stored at p and on, each as an unsigned char, as a store by
+-- the program (storeAt): one past the array is oobDeref
+def storeChars (det : Bool) (mem : Mem) (p : Ptr) : List UInt8 → Except Trap Mem
+  | [] => pure mem
+  | b :: bs => do
+      let m ← (store mem p (.int ⟨false, .char_⟩ b.toNat)).mapError memTrap
+      let m := if det then recordEffTy m (.scalar ⟨false, .char_⟩ false) p else m
+      storeChars det m ⟨p.addr + 1, p.prov⟩ bs
+
+-- the bytes strUpTo reads for k: the string and its null, or k bytes
+-- when they came first
+def upToLen (bs : List UInt8) (k : Nat) : Nat :=
+  if bs.length < k then bs.length + 1 else k
+
+-- the effective types n bytes copied from s give d's (6.5p6, third
+-- sentence), as realloc keeps them: the records wholly inside the bytes
+-- read, each byte's (heapTys) for allocated storage, each scalar's of the
+-- declared type (leavesAt over Mem.effTys) for a declared object, shifted
+-- to d and written as recordEffTy writes them, the bytes copied losing
+-- their own first, when d's block is allocated; a declared d keeps its
+-- declared type
+def copyTys (mem : Mem) (d s : Ptr) (n : Nat) : Mem :=
+  match d.prov, s.prov with
+  | some db, some sb =>
+      if !mem.heaps.contains db then mem
+      else
+        let doff := d.addr - (mem.blocks[db]?.map (·.base)).getD 0
+        let soff := s.addr - (mem.blocks[sb]?.map (·.base)).getD 0
+        let inside (o : Nat) (t : CType) := soff ≤ o && o + typeSize t ≤ soff + n
+        -- each byte's offset, its record's start, its type, from s
+        let rs : List (Nat × Nat × CType) :=
+          if mem.heaps.contains sb then
+            (List.range n).filterMap fun i =>
+              (mem.heapTys[(sb, soff + i)]?).filter (fun (o, t) => inside o t) |>.map
+                fun (o, t) => (i, o - soff, t)
+          else
+            (((mem.effTys.getD sb []).flatMap fun (o, t) => leavesAt mem mem.layouts.size o t).filter
+              fun (o, t) => typesBytes t && inside o t).flatMap fun (o, t) =>
+                (List.range (typeSize t)).map fun i => (o - soff + i, o - soff, t)
+        let ts := (List.range n).foldl (fun ts i => ts.erase (db, doff + i)) mem.heapTys
+        { mem with heapTys := rs.foldl (fun ts (i, o, t) => ts.insert (db, doff + i) (doff + o, t)) ts }
+  | _, _ => mem
+
+-- a call to one of C11 7.22.3's four functions, the library's null
+-- check, or one of 7.24's copying functions: each argument by evalDet,
 -- left to right (D5), then the memory the call leaves and the value it
 -- gives, or the trap free and realloc raise. a zero size is a block of no
 -- bytes at its own address, which the bounds check makes a trap to
@@ -348,6 +425,14 @@ def fnOf (c : Config) (fe : CExpr) : Except Trap String := do
 def heapCall (mem : Mem) (env : Env) (loc : Option Loc) (h : HeapFn) (args : List CExpr)
     : Except Trap (Mem × Option Value) := do
   let vs ← args.mapM (evalDet mem env)
+  -- a copy's checks: a null argument (7.1.4p1) in detection mode, and two
+  -- byte ranges of one block that intersect, an empty one none
+  let nn (ps : List Ptr) : Except Trap Unit :=
+    if env.detect && ps.any (·.addr == 0) then throw .nullArg else pure ()
+  let ovl (p : Ptr) (m : Nat) (q : Ptr) (n : Nat) : Bool :=
+    p.prov.isSome && p.prov == q.prov && 0 < m && 0 < n && overlaps (.inr (p.addr, m)) (.inr (q.addr, n))
+  let vp (p : Ptr) : Option Value := some (.ptr (.void false) p)
+  let cp (p : Ptr) : Option Value := some (.ptr (.scalar mkCharType false) p)
   match h, vs with
   | .malloc, [n] =>
       let (m, b?) := heapNew mem loc (toInt n).toNat
@@ -407,6 +492,54 @@ def heapCall (mem : Mem) (env : Env) (loc : Option Loc) (h : HeapFn) (args : Lis
       let .ptr _ q := pv | throw (.notCore "heap-arg")
       if q.addr == 0 && env.detect then throw .nullArg
       return (mem, none)
+  -- 7.24.2.1, 7.24.2.2: n bytes of s2 stored at s1 as they are, so a
+  -- pointer fragment keeps its provenance and a never-written byte stays
+  -- indeterminate, and in detection mode their effective types (copyTys);
+  -- n = 0 copies nothing (7.24.1p2); memcpy's overlap traps (7.24.2.1p2)
+  | .memcpy, [.ptr _ d, .ptr _ s, nv] | .memmove, [.ptr _ d, .ptr _ s, nv] =>
+      nn [d, s]
+      let n := (toInt nv).toNat
+      if n == 0 then return (mem, vp d)
+      if h == .memcpy && ovl d n s n then throw .overlap
+      let cells ← (loadBytes mem s n).mapError memTrap
+      let m ← (storeBytes mem d cells).mapError memTrap
+      return (if env.detect then copyTys m d s n else m, vp d)
+  -- 7.24.6.1: n bytes of (unsigned char)c, each as a character store
+  | .memset, [.ptr _ d, cv, nv] =>
+      nn [d]
+      let n := (toInt nv).toNat
+      if n == 0 then return (mem, vp d)
+      return (← storeChars env.detect mem d (List.replicate n (UInt8.ofNat (toInt cv % 256).toNat)), vp d)
+  -- 7.24.2.3: the string at s2 and its null
+  | .strcpy, [.ptr _ d, .ptr _ s] =>
+      nn [d, s]
+      let bs ← strAt env.detect mem s (bytesLeft mem s)
+      if ovl d (bs.length + 1) s (bs.length + 1) then throw .overlap
+      return (← storeChars env.detect mem d (bs ++ [0]), cp d)
+  -- 7.24.2.4: at most n bytes of s2, then nulls to n (p3), so no null when
+  -- s2 has n bytes before its own
+  | .strncpy, [.ptr _ d, .ptr _ s, nv] =>
+      nn [d, s]
+      let n := (toInt nv).toNat
+      if n == 0 then return (mem, cp d)
+      let bs ← strUpTo env.detect mem s (bytesLeft mem s) n
+      if ovl d n s (upToLen bs n) then throw .overlap
+      return (← storeChars env.detect mem d (bs ++ List.replicate (n - bs.length) 0), cp d)
+  -- 7.24.3.1: s2 and its null over the null of s1's string
+  | .strcat, [.ptr _ d, .ptr _ s] =>
+      nn [d, s]
+      let ds ← strAt env.detect mem d (bytesLeft mem d)
+      let ss ← strAt env.detect mem s (bytesLeft mem s)
+      if ovl d (ds.length + ss.length + 1) s (ss.length + 1) then throw .overlap
+      return (← storeChars env.detect mem ⟨d.addr + ds.length, d.prov⟩ (ss ++ [0]), cp d)
+  -- 7.24.3.2: at most n bytes of s2 and a null there (p2)
+  | .strncat, [.ptr _ d, .ptr _ s, nv] =>
+      nn [d, s]
+      let n := (toInt nv).toNat
+      let ds ← strAt env.detect mem d (bytesLeft mem d)
+      let ss ← strUpTo env.detect mem s (bytesLeft mem s) n
+      if ovl d (ds.length + ss.length + 1) s (upToLen ss n) then throw .overlap
+      return (← storeChars env.detect mem ⟨d.addr + ds.length, d.prov⟩ (ss ++ [0]), cp d)
   -- an arity validate rejects (ArityMismatch)
   | _, _ => throw (.notCore "heap-args")
 
@@ -419,40 +552,6 @@ def streamOf (mem : Mem) (files : Std.HashMap BlockId Nat) : Value → Except Tr
       | some n => if (objPtr mem b).addr == a then .ok n else .error .badStream
       | none   => .error .badStream
   | _ => .error .badStream
-
--- the bytes left in p's block from p
-def bytesLeft (mem : Mem) (p : Ptr) : Nat :=
-  match p.prov.bind (mem.blocks[·]?) with
-  | some blk => blk.base + blk.size - p.addr
-  | none     => 0
-
--- the string at p (7.1.1p1), each byte a load of an unsigned char
--- (7.24.1p3), to its null: a null p is nullDeref, a byte past the block
--- oobDeref, a never-written one indetUse; n the bytes left in the block
-def strAt (det : Bool) (mem : Mem) (p : Ptr) : Nat → Except Trap (List UInt8)
-  | 0 => do
-      let _ ← loadVal det mem (.scalar ⟨false, .char_⟩ false) p
-      throw .oobDeref
-  | n + 1 => do
-      match ← loadVal det mem (.scalar ⟨false, .char_⟩ false) p with
-      | .int _ 0   => return []
-      | .int _ v   => return UInt8.ofNat v.toNat :: (← strAt det mem ⟨p.addr + 1, p.prov⟩ n)
-      | .indet _ o => throw o.trap
-      | _          => throw (.notCore "string")
-
--- strAt to at most k bytes (7.21.6.1p8, s with a precision): to a null
--- or k bytes, none read past them
-def strUpTo (det : Bool) (mem : Mem) (p : Ptr) : Nat → Nat → Except Trap (List UInt8)
-  | _, 0 => pure []
-  | 0, _ + 1 => do
-      let _ ← loadVal det mem (.scalar ⟨false, .char_⟩ false) p
-      throw .oobDeref
-  | n + 1, k + 1 => do
-      match ← loadVal det mem (.scalar ⟨false, .char_⟩ false) p with
-      | .int _ 0   => return []
-      | .int _ v   => return UInt8.ofNat v.toNat :: (← strUpTo det mem ⟨p.addr + 1, p.prov⟩ n k)
-      | .indet _ o => throw o.trap
-      | _          => throw (.notCore "string")
 
 -- C11 7.21.6.1p3-p9: the bytes the format at fv writes with the arguments
 -- vs after it (Spec.fmt), and each %s string's bytes read, its address
@@ -511,15 +610,6 @@ where
         let (o, r) ← conv s (vs.take k)
         let (o', r') ← go ps (vs.drop k)
         pure (o ++ o', r ++ r')
-
--- the bytes stored at p and on, each as an unsigned char, as a store by
--- the program (storeAt): one past the array is oobDeref
-def storeChars (det : Bool) (mem : Mem) (p : Ptr) : List UInt8 → Except Trap Mem
-  | [] => pure mem
-  | b :: bs => do
-      let m ← (store mem p (.int ⟨false, .char_⟩ b.toNat)).mapError memTrap
-      let m := if det then recordEffTy m (.scalar ⟨false, .char_⟩ false) p else m
-      storeChars det m ⟨p.addr + 1, p.prov⟩ bs
 
 -- C11 7.21.6.2: the format at fv, by strAt and parseScanf, over the input
 -- bytes inp (scan): the bytes consumed, the stores and the result
