@@ -121,6 +121,20 @@ function's own location.
   - A copy into allocated storage takes the source's records
     (`copyTys`): of allocated storage each byte's, as `realloc` keeps
     them; of a declared object its declared type's scalars.
+- Decided in the session that added ctype.h and setlocale:
+  - The fourteen are C in `ctype.c`, by comparisons on the `int`, no
+    table and no static object, each `is` function returning the bit
+    glibc's macro gives. The check is `__lib_ctype`, a `HeapFn` arm
+    (`libCtype`) as `__lib_nonnull` is, only a library unit declaring it.
+  - `ctypeArg` is a new trap, J.2's entry 113, counted as ADR 0018
+    counts: after 108 (7.1.4), 109 the array parameter's (7.1.4), 110 and
+    111 assert's (7.2), 112 the pragmas' (7.3.4, 7.6.1, 7.12.2); recalled
+    from the list's order, as 100 was.
+  - On -128 to -2, `tolower` and `toupper` give `c + 256`, which is what
+    glibc's table holds there and gcc's and clang's builds give, not `c`
+    itself; the classes give 0 there, as glibc's.
+  - `setlocale` sets no `errno`; `locale.h`'s prototype names no
+    parameter, as `string.h`'s do.
 
 ## Grounds
 
@@ -180,6 +194,21 @@ gcc expands a small constant one inline where the sanitizer does not see
 it. `tests/test_frontend.py::test_string_decls` checks the seven in
 `libs` and a `memcpy` declaration without its 7.24.2.1 prototype
 rejected.
+
+C11 7.4p1, 7.4.1, 7.4.2, 7.11.1.1. `runCtype` (over
+`tests/locations/chars.c`) runs each of the fourteen functions on `EOF`,
+0, `'\t'`, `' '`, `'0'`, `'9'`, `'A'`, `'Z'`, `'a'`, `'z'`, `'_'`, 127
+and 200, and `setlocale` of `"C"`, `"POSIX"`, `""`, a query, `"fr_FR"`,
+category 99 and a query after a failed request, in both modes against gcc
+and clang at `-O0` and `-O2`, the native runs with no locale variable;
+`isalpha(-2)`, `toupper(-50)` and `isdigit(-128)` give glibc's table
+result in defined mode and trap `ctypeArg` in detection mode on their
+lines; `isalpha(256)` and `tolower(1000)` trap `ctypeArg` in detection
+mode; a store through `setlocale`'s result traps `literalWrite`.
+`tests/test_oracle.py::test_ctype_agrees` runs `tests/oracle/ctype_all.c`,
+the fourteen on every value from -1 to 255, under gcc and clang against
+glibc and under the semantics, one stdout and exit code;
+`test_std_headers_agree` checks the `LC_` macros.
 
 ## Consequences
 

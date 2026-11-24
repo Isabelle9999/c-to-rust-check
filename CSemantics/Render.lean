@@ -335,10 +335,13 @@ private partial def armSet (ss : List CStmt) : List CStmt := ss.flatMap fun s =>
 end
 
 -- the real header declaring a library name: a function, a stream or errno;
--- exit is stdlib.h's (7.22.4.4); the library's null check none; the
+-- exit is stdlib.h's (7.22.4.4); the library's checks none; the
 -- copying functions string.h's, though heapFn? names them
 private def libHeader (n : String) : Option String :=
-  if n == "__lib_nonnull" then none
+  if n == "__lib_nonnull" || n == "__lib_ctype" then none
+  else if ["isalnum", "isalpha", "isblank", "iscntrl", "isdigit", "isgraph", "islower", "isprint",
+      "ispunct", "isspace", "isupper", "isxdigit", "tolower", "toupper"].contains n then some "ctype.h"
+  else if n == "setlocale" then some "locale.h"
   else if ["memchr", "memcmp", "memcpy", "memmove", "memset", "strcat", "strchr", "strcmp",
       "strcpy", "strcspn", "strlen", "strncat", "strncmp", "strncpy", "strrchr", "strspn",
       "strstr"].contains n then some "string.h"
@@ -364,7 +367,7 @@ def render (prog : CProgram) : String :=
   let fns := prog.functions.filter (!·.lib)
   let hs := (prog.libs ++ ((prog.functions.filter (·.lib)).map (·.name)) ++
     ((prog.statics.filter (fun s => s.lib || s.stream.isSome)).map (·.name))).filterMap libHeader
-  let libPart := String.join ((["stdio.h", "stdlib.h", "string.h", "errno.h"].filter hs.contains).map
+  let libPart := String.join ((["stdio.h", "stdlib.h", "string.h", "errno.h", "ctype.h", "locale.h"].filter hs.contains).map
     (s!"#include <{·}>\n"))
   let enumPart := String.join (prog.enums.map renderEnumDef) ++ renderStructDefs prog.structs ++
     String.join (statics.map (fun s => "extern " ++ renderDecl s.ty s.name ++ ";\n")) ++

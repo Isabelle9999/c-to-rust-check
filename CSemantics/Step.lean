@@ -492,6 +492,12 @@ def heapCall (mem : Mem) (env : Env) (loc : Option Loc) (h : HeapFn) (args : Lis
       let .ptr _ q := pv | throw (.notCore "heap-arg")
       if q.addr == 0 && env.detect then throw .nullArg
       return (mem, none)
+  -- the library's character check (7.4p1): neither EOF nor an unsigned
+  -- char value traps in detection mode, and otherwise does nothing
+  | .libCtype, [cv] =>
+      let c := toInt cv
+      if c != -1 && (c < 0 || c > 255) && env.detect then throw .ctypeArg
+      return (mem, none)
   -- 7.24.2.1, 7.24.2.2: n bytes of s2 stored at s1 as they are, so a
   -- pointer fragment keeps its provenance and a never-written byte stays
   -- indeterminate, and in detection mode their effective types (copyTys);

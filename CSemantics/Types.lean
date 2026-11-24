@@ -590,9 +590,10 @@ private def checkCallArgs (enumTypes : List CEnumDef) (params : List Param)
   | _, _, _ => .ok ()
 
 -- C11 7.22.3: the allocation functions, by name, the library's own
--- null check (7.1.4p1), and 7.24's copying functions
+-- null check (7.1.4p1), its character check (7.4p1), and 7.24's copying
+-- functions
 inductive HeapFn where
-  | malloc | calloc | realloc | free_ | libNonnull
+  | malloc | calloc | realloc | free_ | libNonnull | libCtype
   | memcpy | memmove | memset | strcpy | strncpy | strcat | strncat
   deriving Repr, BEq
 
@@ -602,6 +603,7 @@ def heapFn? : String → Option HeapFn
   | "realloc" => some .realloc
   | "free"    => some .free_
   | "__lib_nonnull" => some .libNonnull
+  | "__lib_ctype" => some .libCtype
   | "memcpy"  => some .memcpy
   | "memmove" => some .memmove
   | "memset"  => some .memset
@@ -613,7 +615,7 @@ def heapFn? : String → Option HeapFn
 
 -- each one's own prototype (7.22.3.1p1, 7.22.3.4p1, 7.22.3.5p1,
 -- 7.22.3.3p1), size_t as unsigned long on x86-64, parameters named as the
--- standard names them; the check's void (const void *); the copies'
+-- standard names them; the checks' void (const void *) and void (int); the copies'
 -- (7.24.2.1p1 to 7.24.2.4p1, 7.24.3.1p1, 7.24.3.2p1, 7.24.6.1p1), restrict
 -- left out
 def heapSig : HeapFn → CType × List Param
@@ -624,6 +626,7 @@ def heapSig : HeapFn → CType × List Param
       [⟨"ptr", .ptr (.void false) false⟩, ⟨"size", .scalar x86_64.size false⟩])
   | .free_   => (.void false, [⟨"ptr", .ptr (.void false) false⟩])
   | .libNonnull => (.void false, [⟨"p", .ptr (.void true) false⟩])
+  | .libCtype => (.void false, [⟨"c", .scalar ⟨true, .int_⟩ false⟩])
   | .memcpy  => (.ptr (.void false) false, [⟨"s1", .ptr (.void false) false⟩,
       ⟨"s2", .ptr (.void true) false⟩, ⟨"n", .scalar x86_64.size false⟩])
   | .memmove => (.ptr (.void false) false, [⟨"s1", .ptr (.void false) false⟩,

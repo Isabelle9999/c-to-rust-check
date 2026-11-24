@@ -6,6 +6,8 @@
 #include <stdint.h>
 #include <errno.h>
 #include <string.h>
+#include <ctype.h>
+#include <locale.h>
 /* each macro's value, size and signedness, then each type's size and
    signedness, a line each after its source line's number */
 
@@ -125,6 +127,12 @@ int main(void) {
     M(EDOM);
     M(ERANGE);
     M(EILSEQ);
+    M(LC_CTYPE);
+    M(LC_NUMERIC);
+    M(LC_TIME);
+    M(LC_COLLATE);
+    M(LC_MONETARY);
+    M(LC_ALL);
     T(size_t);
     T(ptrdiff_t);
     T(wchar_t);

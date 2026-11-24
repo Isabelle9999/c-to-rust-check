@@ -2192,6 +2192,8 @@ private def trapInput : Trap → Option Int
   | .nullArg => none
   -- reached by runStrCopy instead
   | .overlap => none
+  -- reached by runCtype instead
+  | .ctypeArg => none
 
 private def runTrapClasses : IO Unit := do
   let src ← IO.FS.readFile "tests/locations/trap_classes.c"
@@ -2236,7 +2238,7 @@ private def runUbTable : IO Unit := do
     .indetUse, .ptrArithOOB, .deadPtrUse, .crossObjectPtrOp, .noReturnValue "fall",
     .signedOverflow, .badLeftShift, .unsequenced, .literalWrite, .misaligned, .invalidBool,
     .addrTruncated, .aliasViolation, .doubleFree, .invalidFree, .mallocIndet, .reallocIndet,
-    .badFnCall, .argCount "g", .argType "g", .badStream, .fmtArg, .scanRange, .nullArg, .overlap, .unboundVar "x",
+    .badFnCall, .argCount "g", .argType "g", .badStream, .fmtArg, .scanRange, .nullArg, .overlap, .ctypeArg, .unboundVar "x",
     .notCore "c", .unknownFunction "g", .unknownLabel "L", .unrepresentableLiteral 0 .dec ""]
   let name (t : Trap) := ((toString (repr t)).splitOn " ").head!.replace "Trap." ""
   let doc ← IO.FS.readFile "docs/semantics.md"
@@ -4249,6 +4251,67 @@ private def runStrCopy : IO Unit := do
     if (out.stderr.splitOn s!"SUMMARY: AddressSanitizer: {fn}-param-overlap").length < 2 then
       throw (IO.userError s!"string copy: f({k}) asan: expected {fn}-param-overlap, got {repr out.stderr}")
   IO.println "string copy: memcpy, memmove, memset, strcpy, strncpy, strcat and strncat give gcc's and clang's results and bytes; memcpy and memmove copy provenance, indeterminate bytes and effective types; an overlap other than memmove's traps overlap in both modes where ASan reports it; a null argument nullArg in detection mode; a store past the array its access's trap"
+
+-- ctype.h and setlocale, in C (tests/locations/chars.c): each defined case
+-- gives gcc's and clang's result in both modes, the natives run with no
+-- locale variable; an argument below EOF glibc's table in defined mode and
+-- ctypeArg in detection mode; the undefined ones trap on their lines
+private def runCtype : IO Unit := do
+  let src ← IO.FS.readFile "tests/locations/chars.c"
+  -- case k's result, k from 0
+  let defs : List Int := [804193, 492380, 827890, 590441, 888036, 570275, 404925, 298771, 196,
+    54534, 420634, 499393, -270233, -660621, 1, 1, 1, 1, 1, 1, 1]
+  let cases := defs.zipIdx.map fun (v, k) => ((k : Int), v)
+  for (k, v) in cases do
+    for d in [false, true] do
+      match ← runSrc src [.scalar (vi32 k)] d with
+      | .done (some (.int _ v')) =>
+        if v' != v then throw (IO.userError s!"ctype: f({k}) detect={d}: expected {v}, got {v'}")
+      | r => throw (IO.userError s!"ctype: f({k}) detect={d}: expected {v}, got {repr r}")
+  -- the out-of-range and undefined cases: k, its line, and in detection and
+  -- defined mode its trap or its result
+  let outs : List (Int × Nat × Except Trap Int × Except Trap Int) := [
+    (21, 42, .error .ctypeArg, .ok 0), (22, 43, .error .ctypeArg, .ok 206),
+    (23, 44, .error .ctypeArg, .ok 0)]
+  let undefs : List (Int × Nat × Except Trap Int × Except Trap Int) := [
+    (24, 46, .error .ctypeArg, .ok 0), (25, 47, .error .ctypeArg, .ok 1000),
+    (26, 48, .error .literalWrite, .error .literalWrite)]
+  for (k, line, dt, dm) in outs ++ undefs do
+    for d in [false, true] do
+      let want := if d then dt else dm
+      match want, ← runSrc src [.scalar (vi32 k)] d with
+      | .ok w, .done (some (.int _ v)) =>
+        if v != w then throw (IO.userError s!"ctype: f({k}) detect={d}: expected {w}, got {v}")
+      | .error te, .trapped t' (some l) =>
+        if t' != te || l.line != line || l.file.isSome then
+          throw (IO.userError s!"ctype: f({k}) detect={d}: expected {repr te} on line {line}, got {repr t'} at {repr l}")
+      | _, r => throw (IO.userError s!"ctype: f({k}) detect={d}: expected {repr want} on line {line}, got {repr r}")
+  -- against gcc and clang, as runStrCopy builds strcopy.c, the defined and
+  -- out-of-range cases run with every locale variable glibc reads removed,
+  -- so setlocale's "" is "C"; the undefined ones compiled, not run
+  let tmpDir := "/tmp/lean_ctype"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
+  let mainC := "int main(int argc, char **argv) {\n    (void)argc;\n" ++
+    "    printf(\"%d\\n\", f(atoi(argv[1])));\n    return 0;\n}\n"
+  IO.FS.writeFile s!"{tmpDir}/t.c" ("#include <stdio.h>\n#include <stdlib.h>\n" ++ src ++ mainC)
+  let env : Array (String × Option String) := #["LC_ALL", "LANG", "LC_CTYPE", "LC_NUMERIC",
+    "LC_TIME", "LC_COLLATE", "LC_MONETARY", "LC_MESSAGES", "LC_PAPER", "LC_NAME", "LC_ADDRESS",
+    "LC_TELEPHONE", "LC_MEASUREMENT", "LC_IDENTIFICATION"].map (·, none)
+  let natives := cases ++ outs.filterMap fun (k, _, _, dm) => dm.toOption.map (k, ·)
+  for (cc, name) in [("/usr/bin/gcc", "gcc"), ("/usr/bin/clang", "clang")] do
+    if !(← System.FilePath.pathExists cc) then
+      throw (IO.userError s!"ctype: compiler not found: {cc}")
+    for opt in ["-O0", "-O2"] do
+      let bin := s!"{tmpDir}/t_{name}{opt}"
+      let r ← IO.Process.output { cmd := cc, args :=
+        #["-std=c11", "-Wall", "-Wextra", "-Werror", opt, "-o", bin, s!"{tmpDir}/t.c"] }
+      if r.exitCode != 0 then
+        throw (IO.userError s!"ctype: {name} {opt} compile failed:\n{r.stderr}")
+      for (k, v) in natives do
+        let out ← IO.Process.output { cmd := bin, args := #[toString k], env }
+        if out.exitCode != 0 || out.stdout != s!"{v}\n" then
+          throw (IO.userError s!"ctype: f({k}): lean={v} {name} {opt}={repr out.stdout} rc {out.exitCode}")
+  IO.println "ctype: the twelve classification functions, tolower and toupper give glibc's values for EOF and every unsigned char value; any other argument traps ctypeArg in detection mode and gives glibc's table result in defined mode; setlocale stays in the C locale, giving \"C\" for \"C\", \"POSIX\", \"\" and a query and a null pointer for any other name"
 
 -- the type of a pointer to a function (C11 6.2.5p20, 6.7.6.1): one declared,
 -- cast, compared and rendered, and the conversions 6.3.2.3 does not give,
@@ -8499,6 +8562,7 @@ def main : IO Unit := do
   runLibLink
   runStrSearch
   runStrCopy
+  runCtype
   runHeapOps
   runHeap
   runFnPtrs

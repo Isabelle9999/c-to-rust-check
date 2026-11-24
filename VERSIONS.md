@@ -10,7 +10,8 @@ Schema v23 → v24: a function and a static may carry `lib: true`, the
 library's own, from a unit in `frontend/lib` the front end linked; absent
 is false.  `libs` never names a function the library defines in C.
 `libs` may name `__lib_nonnull`, the library's check of a pointer
-argument (7.1.4p1), which only a library unit declares, and 7.24's
+argument (7.1.4p1), and `__lib_ctype`, its check of a character
+argument (7.4p1), which only a library unit declares, and 7.24's
 copying functions, `memcpy`, `memmove`, `memset`, `strcat`, `strcpy`,
 `strncat` and `strncpy`, which the semantics models.
 
@@ -39,7 +40,14 @@ they are, provenance and indeterminate bytes with them, and in detection
 mode their effective types into allocated storage; `memset` and the str
 copies store characters.  A copy between overlapping objects other than
 `memmove`'s is the new trap `overlap` (J.2 100) in both modes, and a null
-argument `nullArg` in detection mode.
+argument `nullArg` in detection mode.  ctype: the twelve classification
+functions, `tolower` and `toupper` (7.4) are C in `frontend/lib/ctype.c`,
+in the "C" locale, each `is` function returning glibc's bit; an argument
+neither `EOF` nor an `unsigned char` value is the new trap `ctypeArg`
+(J.2 113) in detection mode, through `__lib_ctype`, a `HeapFn` arm, and
+glibc's table result in defined mode.  setlocale (7.11.1.1) is C in
+`frontend/lib/locale.c`: the locale stays "C", a query, "C", "POSIX" and
+"" giving the read-only "C" and any other name a null pointer.
 
 Semantics version 19 → 20: printf's family as steps (C11 7.21.6.1,
 7.21.6.3, 7.21.6.5, 7.21.6.6; ADR 0036).  A call of `printf`, `fprintf`,

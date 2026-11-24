@@ -565,6 +565,7 @@ this semantics does.
 | `sprintf` or `snprintf` whose destination overlaps a `%s` argument (7.21.6.6p2, 7.21.6.5p2) | Undefined behavior | Not detected: the output is formed from the arguments before any byte is stored, so the call stores that output and does not trap (§5.21) |
 | `sscanf` whose string overlaps a `%s`, `%[` or `%c` destination (7.21.6.7p2) | Undefined behavior | Not detected: the string is read to its null before any store, so the stores are of the bytes as they were (§5.21) |
 | `abs`, `labs` or `llabs` of its type's minimum (7.22.6.1p2), and `div`, `ldiv` or `lldiv` of the minimum by -1 (7.22.6.2p2) | Undefined behavior | `abs` wraps to the minimum in defined mode, as glibc gives, and is `.trapped .signedOverflow`, J.2 36, in detection mode, from the library's own negation; `div` is `.trapped .divOverflow` in both modes, from its `/`; each at the program's call. J.2's own 7.22.6 entry is not the one reported (§5.22) |
+| A ctype.h function's argument neither `EOF` nor representable as `unsigned char` (`isalpha(-2)`, `toupper(-50)`, `isalpha(256)`; 7.4p1) | Undefined behavior | Detection mode traps `.trapped .ctypeArg`, J.2 113, at the program's call. Defined mode gives glibc's table result on -128 to -2, 0 for a class and `c + 256` for `tolower` and `toupper`, and outside -128 to 255 the comparisons' result, 0 and `c` itself, where glibc reads past its table (§5.22) |
 | A value copied into allocated storage as an array of character type, by a loop or by `strcpy`, `strncpy`, `strcat` or `strncat`, whose stores are character stores | The destination takes the source's effective type (6.5p6) | Each character store leaves the byte it writes with none, the type it had removed, so a later access to those bytes at any type is allowed until a non-character store types them again: a gap in detection mode, which reports no 6.5p7 violation there (§5.15). `memcpy` and `memmove` carry the effective types with the bytes, so they are not in this row (§5.22) |
 | A member access on allocated storage through a struct type the bytes were not stored as (`((struct B *)p)->y` over bytes stored as a `struct A`) | Undefined behavior when the struct's type is not one 6.5p7 allows for the object (6.5.2.3p3, 6.5p7) | Only the member's own scalar is checked against the bytes' records; the struct the access goes through is not, since allocated storage has no declared aggregate to check it against: a gap in detection mode (§5.15). A bit-field's own bits are not checked either: its read passes no load to `effTypeOk`, and `Mem.layouts` holds no bit-field for `heapReadOk` to walk, so `((struct bf *)m)->lo` over a stored `long` reads the bits in detection mode too (§5.17) |
 | A read of allocated storage through a union member (`((union u *)p)->s` over bytes stored as a `struct pt`) | Undefined behavior when the union's type is not one 6.5p7 allows for the object | Not checked in either mode, as every read through a union member of allocated storage is not (6.5.2.3p3 makes one a reinterpretation of the bytes): a gap in detection mode (§5.15) |
@@ -969,7 +970,9 @@ conversion's counterpart not representable in both, by `runPrintf`,
 and `scanRange`, a formatted input conversion's result its object cannot
 represent, by `runScanf` (§5.21), and `nullArg`, a null pointer argument
 to a string.h function in detection mode, by `runStrSearch`, and
-`overlap`, a copy between overlapping objects, by `runStrCopy` (§5.22). `indetUse`, `mallocIndet` and `reallocIndet` are
+`overlap`, a copy between overlapping objects, by `runStrCopy`, and
+`ctypeArg`, a character handling function's argument neither `EOF` nor
+an `unsigned char` value in detection mode, by `runCtype` (§5.22). `indetUse`, `mallocIndet` and `reallocIndet` are
 one use of an indeterminate value, named by the storage its never-written
 bytes were read from: a declared object's (entry 11), a block `malloc` gave
 (180), or the bytes `realloc` added past the old block (181) (§5.15).
@@ -1011,6 +1014,7 @@ bytes were read from: a declared object's (entry 11), a block `malloc` gave
 | `scanRange` | 166 | 7.21.6.2, 7.29.2.2 | trap in detection mode; glibc's stored value in defined mode (§5.21) | `runScanf` |
 | `nullArg` | 108 | 7.1.4 | trap in detection mode; an access's own trap, or nothing for a size of 0, in defined mode (§5.22) | `runStrSearch` |
 | `overlap` | 100 | 7 | trap in both modes (§5.22) | `runStrCopy` |
+| `ctypeArg` | 113 | 7.4 | trap in detection mode; glibc's table result in defined mode (§5.22) | `runCtype` |
 
 The other `Trap` constructors (`unboundVar`, `unknownFunction`,
 `unknownLabel`, `notCore`, `unrepresentableLiteral`) are constraint
@@ -3111,7 +3115,8 @@ any call depth (C11 5.1.2.2).
   `quick_exit` are not declared, so a call of one is the undeclared-name
   rejection.
 - **Standard headers.**  `frontend/include` holds `stdio.h`, `stdlib.h`,
-  `string.h`, `stddef.h`, `limits.h`, `stdbool.h`, `stdint.h` and `errno.h`, written for this repo
+  `string.h`, `stddef.h`, `limits.h`, `stdbool.h`, `stdint.h`, `errno.h`, `ctype.h` and
+  `locale.h`, written for this repo
   (MIT), nothing copied from a C library, and the front end's preprocessor
   searches it with `-isystem frontend/include` (§5.19, §8).  Their types
   and macro values are glibc's on x86-64 (`size_t` `unsigned long`,
@@ -3129,7 +3134,10 @@ any call depth (C11 5.1.2.2).
   `div_t`, `ldiv_t` and `lldiv_t` (§5.22); `string.h` `NULL`, `size_t`
   and 7.24's `memchr`, `memcmp`, `strchr`, `strcmp`, `strcspn`, `strlen`,
   `strncmp`, `strrchr`, `strspn` and `strstr` (§5.22); `errno.h` `errno`, `EDOM` 33,
-  `ERANGE` 34 and `EILSEQ` 84 (§5.22);
+  `ERANGE` 34 and `EILSEQ` 84 (§5.22); `ctype.h` 7.4's twelve classification
+  functions, `tolower` and `toupper`, and `locale.h` `NULL`, `LC_CTYPE` 0,
+  `LC_NUMERIC` 1, `LC_TIME` 2, `LC_COLLATE` 3, `LC_MONETARY` 4, `LC_ALL` 6
+  and `setlocale` (§5.22);
   `stddef.h` `size_t`, `ptrdiff_t`, `wchar_t` and `NULL`; `limits.h`
   5.2.4.2.1's macros; `stdbool.h` `bool`, `true`, `false` and
   `__bool_true_false_are_defined`; `stdint.h` 7.20's exact-width,
@@ -3662,15 +3670,17 @@ linked into the program by name; the rest is modeled in Lean as steps, as
   `strncat`) are Lean models, since they must detect overlap without
   comparing pointers into different objects, which C code cannot do
   (`crossObjectPtrOp`), and carry effective types.  Built so far: `abs`,
-  `labs`, `llabs`, `div`, `ldiv`, `lldiv`, `errno` and string.h's ten
-  search and compare functions, all in C, and the seven copying functions
-  in Lean; the others are not declared yet, so a call of one is the
+  `labs`, `llabs`, `div`, `ldiv`, `lldiv`, `errno`, string.h's ten
+  search and compare functions, ctype.h's fourteen functions and
+  `setlocale`, all in C, and the seven copying functions in Lean; the
+  others are not declared yet, so a call of one is the
   undeclared-name rejection.
 - **The library's units.**  `frontend/lib` holds the library's C source,
   written for this repo (MIT), nothing copied from a C library:
   `stdlib.c` defines the six functions, `string.c` the ten string
-  functions and `errno.c` `int errno;`; `lib.h` declares the library's
-  own check, `__lib_nonnull`.  The
+  functions, `ctype.c` ctype.h's fourteen, `locale.c` `setlocale` and
+  `errno.c` `int errno;`; `lib.h` declares the library's own checks,
+  `__lib_nonnull` and `__lib_ctype`.  The
   front end's `_LIB_C` maps each name a unit defines to its file.  After
   parsing the program's units, `export` appends each library unit that a
   unit linked so far names by an identifier, and repeats until none is
@@ -3697,7 +3707,8 @@ linked into the program by name; the rest is modeled in Lean as steps, as
   the program's own, and a call pushes a frame (§3).  The render (§8)
   leaves out the library's functions and objects and includes the real
   header of each library name the program uses, each once, `stdio.h`, then
-  `stdlib.h`, then `string.h`, then `errno.h` (`libHeader`, `CSemantics/Render.lean`), so
+  `stdlib.h`, then `string.h`, then `errno.h`, then `ctype.h`, then
+  `locale.h` (`libHeader`, `CSemantics/Render.lean`), so
   the rendered program runs against the C library the native builds
   link.  The tags `__div`, `__ldiv` and `__lldiv` render as `div_t`,
   `ldiv_t` and `lldiv_t`, their definitions left to the real header, as
@@ -3805,6 +3816,40 @@ linked into the program by name; the rest is modeled in Lean as steps, as
   The unsequenced check's footprint of a call (`ioFoot`,
   `CSemantics/Run.lean`) has the bytes each reads and stores, computed by
   the same `strAt` and `strUpTo`.
+- **ctype** (7.4).  `isalnum`, `isalpha`, `isblank`, `iscntrl`,
+  `isdigit`, `isgraph`, `islower`, `isprint`, `ispunct`, `isspace`,
+  `isupper`, `isxdigit`, `tolower` and `toupper` are C in `ctype.c`,
+  declared by `ctype.h` with their 7.4 prototypes, in the `"C"` locale,
+  the one every program starts in (7.11.1.1p4).  Each first calls
+  `__lib_ctype` on its argument, then classifies it by comparisons on the
+  `int`, with no table and no static object: upper `A`-`Z`, lower
+  `a`-`z`, alpha the two, digit `0`-`9`, xdigit the digits, `A`-`F` and
+  `a`-`f`, space ` ` and `\t` to `\r`, print 32 to 126, graph 33 to 126,
+  blank ` ` and `\t`, cntrl 0 to 31 and 127, punct graph and not alnum,
+  alnum alpha and digit (7.4.1); 128 to 255 and `EOF` are in no class.
+  An `is` function returns the bit glibc's macro gives, upper 256, lower
+  512, alpha 1024, digit 2048, xdigit 4096, space 8192, print 16384,
+  graph 32768, blank 1, cntrl 2, punct 4, alnum 8, and otherwise 0.
+  `tolower` and `toupper` map `A`-`Z` and `a`-`z` and give any other
+  value as it is, except -128 to -2, which give `c + 256`, glibc's table.
+- **ctypeArg** (7.4p1).  An argument neither `EOF` (-1) nor 0 to 255 is
+  undefined.  `__lib_ctype` is a `HeapFn` arm (`libCtype`, `void (int)`),
+  reached through the heap call's `Step` constructors as `__lib_nonnull`
+  is, declared by `lib.h` and only a library unit may declare it
+  (`RejectUnsupported(__lib_ctype is the library's own)`).  In detection
+  mode it traps `ctypeArg` (J.2 113) at the program's call; otherwise it
+  does nothing, so -128 to -2 give glibc's table result and a value
+  outside -128 to 255 the comparisons', 0 and `c` itself, where glibc
+  reads past its table (§5's deviation table).  The render includes no
+  header for it.
+- **setlocale** (7.11.1.1).  `locale.h` gives `NULL`, the `LC_` macros
+  with glibc's values and `setlocale`, C in `locale.c`.  The locale stays
+  `"C"`: a category outside 0 to 6 gives a null pointer; a null locale,
+  a query, gives the string literal `"C"`; `"C"`, `"POSIX"` and `""`,
+  compared by `strcmp`, give that same literal, `""` being `"C"` because
+  the runs set no locale variables; any other name gives a null pointer
+  and changes nothing (7.11.1.1p8).  The literal is read-only, so a store
+  through the result traps `literalWrite`.  `errno` is not set.
 
 Tests: `runLibLink` (`tests/GoldenTests.lean`, over
 `tests/locations/absdiv.c`): each defined case, `abs`, `labs` and `llabs`
@@ -3850,11 +3895,25 @@ literal `literalWrite`.  gcc's build under the oracle's gcc+ubsan+asan
 flags reports `memcpy-param-overlap`, `strcpy-param-overlap`,
 `strncpy-param-overlap`, `strcat-param-overlap` and
 `strncat-param-overlap` for the five overlaps and nothing for a defined
-case.  pytest:
+case.  `runCtype` (over `tests/locations/chars.c`): each of the fourteen
+functions on `EOF`, 0, `'\t'`, `' '`, `'0'`, `'9'`, `'A'`, `'Z'`, `'a'`,
+`'z'`, `'_'`, 127 and 200, `setlocale` of `"C"`, `"POSIX"`, `""`, a
+query, `"fr_FR"`, category 99, and a query after a failed request, gives
+gcc's and clang's result at `-O0` and `-O2` in both modes, the native
+runs with every locale variable glibc reads removed; `isalpha(-2)`,
+`toupper(-50)` and `isdigit(-128)` give glibc's table result in defined
+mode, natively too, and trap `ctypeArg` on their lines in detection mode;
+`isalpha(256)` and `tolower(1000)` trap `ctypeArg` in detection mode and
+give the comparisons' result in defined mode, in Lean only; a store
+through `setlocale`'s result traps `literalWrite` in both modes.  pytest:
 `tests/test_frontend.py::test_lib_units`,
-`tests/test_frontend.py::test_string_decls`, and
+`tests/test_frontend.py::test_string_decls`,
 `tests/test_oracle.py::test_std_headers_agree` with `EDOM`, `ERANGE`,
-`EILSEQ` and the three structs' sizes.
+`EILSEQ`, the `LC_` macros and the three structs' sizes, and
+`tests/test_oracle.py::test_ctype_agrees`, which runs
+`tests/oracle/ctype_all.c`, the fourteen functions on -1 to 255, under
+gcc and clang against glibc and under the semantics, one stdout and exit
+code.
 
 ---
 

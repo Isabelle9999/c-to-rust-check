@@ -166,7 +166,8 @@ _ITYPE_MAP: dict[tuple[str, ...], str] = {
 # parameter types and its clause, 7.22.3's allocation functions, 7.21.6's
 # formatted i/o, whose parameter lists end in "..." for the ellipsis,
 # 7.21.7's character i/o, 7.22.4.4's exit, 7.22.6's abs and div and 7.24's
-# copying, search and compare functions; size_t as unsigned long on x86-64;
+# copying, search and compare functions, 7.4's character handling and
+# 7.11.1.1's setlocale; size_t as unsigned long on x86-64;
 # a struct result as the front end writes it.
 # the semantics models those not in _LIB_C, and frontend/lib's units
 # define the rest in C
@@ -219,8 +220,24 @@ _LIB_PROTOS: dict[str, tuple[object, list[object], str]] = {
     "strcat": ({"ptr": "char"}, [{"ptr": "char"}, _CSTR], "7.24.3.1"),
     "strncat": ({"ptr": "char"}, [{"ptr": "char"}, _CSTR, "ulong"], "7.24.3.2"),
     "memset": (_VOIDP, [_VOIDP, "int", "ulong"], "7.24.6.1"),
-    # the library's own check, declared only by a library unit
+    "isalnum": ("int", ["int"], "7.4.1.1"),
+    "isalpha": ("int", ["int"], "7.4.1.2"),
+    "isblank": ("int", ["int"], "7.4.1.3"),
+    "iscntrl": ("int", ["int"], "7.4.1.4"),
+    "isdigit": ("int", ["int"], "7.4.1.5"),
+    "isgraph": ("int", ["int"], "7.4.1.6"),
+    "islower": ("int", ["int"], "7.4.1.7"),
+    "isprint": ("int", ["int"], "7.4.1.8"),
+    "ispunct": ("int", ["int"], "7.4.1.9"),
+    "isspace": ("int", ["int"], "7.4.1.10"),
+    "isupper": ("int", ["int"], "7.4.1.11"),
+    "isxdigit": ("int", ["int"], "7.4.1.12"),
+    "tolower": ("int", ["int"], "7.4.2.1"),
+    "toupper": ("int", ["int"], "7.4.2.2"),
+    "setlocale": ({"ptr": "char"}, ["int", _CSTR], "7.11.1.1"),
+    # the library's own checks, declared only by a library unit
     "__lib_nonnull": ("void", [_CVOIDP], "7.1.4"),
+    "__lib_ctype": ("void", ["int"], "7.4"),
 }
 
 # the library's own C units (frontend/lib): each name one defines, its
@@ -245,6 +262,21 @@ _LIB_C = {
     "strrchr": "string.c",
     "strspn": "string.c",
     "strstr": "string.c",
+    "isalnum": "ctype.c",
+    "isalpha": "ctype.c",
+    "isblank": "ctype.c",
+    "iscntrl": "ctype.c",
+    "isdigit": "ctype.c",
+    "isgraph": "ctype.c",
+    "islower": "ctype.c",
+    "isprint": "ctype.c",
+    "ispunct": "ctype.c",
+    "isspace": "ctype.c",
+    "isupper": "ctype.c",
+    "isxdigit": "ctype.c",
+    "tolower": "ctype.c",
+    "toupper": "ctype.c",
+    "setlocale": "locale.c",
 }
 
 # 7.21.1p3: the standard streams, objects the library defines
@@ -1576,7 +1608,7 @@ class Exporter:
         (6.7p3)."""
         coord = getattr(node, "coord", None)
         name = node.name
-        if name == "__lib_nonnull" and not self._lib:
+        if name in ("__lib_nonnull", "__lib_ctype") and not self._lib:
             self._reject(coord, f"RejectUnsupported({name} is the library's own)")
         ret0, params0, clause = _LIB_PROTOS[name]
         bad = f"RejectUnsupported({name} not its {clause} prototype)"

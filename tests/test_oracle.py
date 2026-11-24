@@ -576,3 +576,35 @@ def test_std_headers_agree(tmp_path: Path) -> None:
     assert got["gcc"][1], "no output"
     for k, v in got.items():
         assert v == got["gcc"], f"{k} differs from gcc: {v!r} vs {got['gcc']!r}"
+
+
+def test_ctype_agrees(tmp_path: Path) -> None:
+    # ctype.h's fourteen functions on EOF and every unsigned char value:
+    # gcc and clang built against glibc's, the semantics run on the
+    # library's C, one stdout and exit code
+    src = os.path.join(_ORACLE, "ctype_all.c")
+    got: dict[str, tuple[int, bytes]] = {}
+    for cc in ("gcc", "clang"):
+        os.makedirs(tmp_path / cc)
+        exe = str(tmp_path / cc / "driver")
+        _compile_one(cc, _BASE_FLAGS, src, exe)
+        rc, out, err, _ = _run_program(exe, [], "")
+        assert rc == 0 and not err, f"{cc}: rc={rc} {err!r}"
+        got[cc] = (rc, out)
+    r = subprocess.run(
+        [
+            "lake",
+            "exe",
+            "crun",
+            "tests/oracle/ctype_all.c",
+            "main",
+            "--fuel",
+            "10000000",
+        ],
+        cwd=_ROOT,
+        capture_output=True,
+    )
+    got["semantics"] = (r.returncode, r.stdout)
+    assert got["gcc"][1], "no output"
+    for k, v in got.items():
+        assert v == got["gcc"], f"{k} differs from gcc: {v!r} vs {got['gcc']!r}"
