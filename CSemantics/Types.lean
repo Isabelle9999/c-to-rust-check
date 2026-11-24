@@ -1,4 +1,5 @@
 import CSemantics.Eval
+import CSemantics.Format
 
 -- a program's string literals' objects and their bytes, without the null
 def CProgram.lits (p : CProgram) : Std.HashMap String (List Nat) :=
@@ -194,6 +195,10 @@ inductive TypeError where
   -- C11 6.7.9p1-p7: an initializer list that does not fit its object, or
   -- one where only an expression can stand
   | BadInitializer  (msg : String)
+  -- C11 7.21.6.1p2, p9, 7.21.6.2p2, p13: a format not a string literal, or
+  -- one with a conversion C leaves undefined or that does not take its
+  -- argument's promoted type
+  | BadFormat       (callee : String) (msg : String)
   -- C11 6.2.5p19, 6.2.5p20, 6.7p7, 6.5.3.4p1, 6.5.6p2-3: void or a function
   -- type where a complete object type is needed (an object, a pointer's
   -- pointee in arithmetic or *, sizeof)
@@ -607,10 +612,11 @@ def heapSig : HeapFn → CType × List Param
       [⟨"ptr", .ptr (.void false) false⟩, ⟨"size", .scalar x86_64.size false⟩])
   | .free_   => (.void false, [⟨"ptr", .ptr (.void false) false⟩])
 
--- C11 7.21.7: the character input and output functions, by name, and
--- 7.22.4.4's exit
+-- C11 7.21.7: the character input and output functions, by name, 7.21.6's
+-- formatted ones and 7.22.4.4's exit
 inductive IoFn where
   | putchar | puts | fputs | fputc | putc | getchar | getc | fgetc | fgets | exit_
+  | printf | fprintf | sprintf | snprintf | scanf | fscanf | sscanf
   deriving Repr, BEq
 
 def ioFn? : String → Option IoFn
@@ -624,15 +630,39 @@ def ioFn? : String → Option IoFn
   | "fgetc"   => some .fgetc
   | "fgets"   => some .fgets
   | "exit"    => some .exit_
+  | "printf"  => some .printf
+  | "fprintf" => some .fprintf
+  | "sprintf" => some .sprintf
+  | "snprintf" => some .snprintf
+  | "scanf"   => some .scanf
+  | "fscanf"  => some .fscanf
+  | "sscanf"  => some .sscanf
   | _         => none
 
--- each one's own prototype (7.21.7.1p1 to 7.21.7.9p1, 7.22.4.4p1), FILE * a pointer to
--- the incomplete struct __file, parameters named as the standard names them
+-- 7.21.6's: a prototype ending in an ellipsis
+def IoFn.variadic : IoFn → Bool
+  | .printf | .fprintf | .sprintf | .snprintf | .scanf | .fscanf | .sscanf => true
+  | _ => false
+
+def libVariadic (n : String) : Bool := (ioFn? n).any (·.variadic)
+
+-- each one's own prototype (7.21.6.1p1 to 7.21.6.7p1, 7.21.7.1p1 to
+-- 7.21.7.9p1, 7.22.4.4p1), FILE * a pointer to the incomplete struct
+-- __file, parameters named as the standard names them; 7.21.6's fixed
+-- ones, before the ellipsis
 def ioSig : IoFn → CType × List Param :=
   let int : CType := .scalar ⟨true, .int_⟩ false
   let file : CType := .ptr (.struct "__file" 0 0 false) false
   let cstr : CType := .ptr (.scalar mkCharType true) false
+  let buf : CType := .ptr (.scalar mkCharType false) false
   fun
+  | .printf   => (int, [⟨"format", cstr⟩])
+  | .fprintf  => (int, [⟨"stream", file⟩, ⟨"format", cstr⟩])
+  | .sprintf  => (int, [⟨"s", buf⟩, ⟨"format", cstr⟩])
+  | .snprintf => (int, [⟨"s", buf⟩, ⟨"n", .scalar x86_64.size false⟩, ⟨"format", cstr⟩])
+  | .scanf    => (int, [⟨"format", cstr⟩])
+  | .fscanf   => (int, [⟨"stream", file⟩, ⟨"format", cstr⟩])
+  | .sscanf   => (int, [⟨"s", cstr⟩, ⟨"format", cstr⟩])
   | .putchar => (int, [⟨"c", int⟩])
   | .puts    => (int, [⟨"s", cstr⟩])
   | .fputs   => (int, [⟨"s", cstr⟩, ⟨"stream", file⟩])
@@ -674,6 +704,50 @@ def fnObj (name : String) : String := "__fn_" ++ name
 def calleeName : CExpr → String
   | .var n => n
   | _      => "(*)"
+
+private def charRank : Rank → Bool
+  | .char_ | .plainChar_ => true
+  | _ => false
+
+-- a promoted argument's type t takes a conversion's want: an integer of its
+-- rank either signed or unsigned (7.16.1.1p2), a pointer to a character
+-- type, to void or one, or to a modifiable object of the want's rank or a
+-- character array
+private def wantOk (enumTypes : List CEnumDef) : Want → CType → Bool
+  | .int it, t => match resolveIntType enumTypes t with
+    | .ok g => (promoteType g).rank == it.rank
+    | .error _ => false
+  | .str, .ptr (.scalar g _) _ => charRank g.rank
+  | .ptr, .ptr (.void _) _ => true
+  | .ptr, .ptr (.scalar g _) _ => charRank g.rank
+  | .intPtr it, .ptr (.scalar g false) _ => g.rank == it.rank
+  | .chars, .ptr (.scalar g false) _ => charRank g.rank
+  | _, _ => false
+
+-- C11 7.21.6.1p2, p9, 7.21.6.2p2, p13: a call of 7.21.6's function f, its
+-- format the last of its k fixed parameters' arguments: a string literal,
+-- the elaborated call's under its cast; each conversion's want taken by
+-- the promoted argument after it, extra arguments evaluated and ignored
+def checkFormat (ctx : TyCtx) (enumTypes : List CEnumDef) (f : String) (k : Nat)
+    (args : List CExpr) (tys : List CType) : Except TypeError Unit := do
+  let bad := fun {α} (m : String) => (Except.error (.BadFormat f m) : Except TypeError α)
+  let bs ← match args[k - 1]? with
+    | some (.var n) | some (.cast _ (.var n)) => match ctx.lits.get? n with
+      | some bs => pure (bs.map Nat.toUInt8)
+      | none => bad "the format is not a string literal"
+    | _ => bad "the format is not a string literal"
+  let scans := match ioFn? f with
+    | some .scanf | some .fscanf | some .sscanf => true
+    | _ => false
+  let ws ← (if scans then (parseScanf bs).map (·.flatMap fun d => d.wants.map (d.name, ·))
+            else (parsePrintf bs).map (·.flatMap fun
+              | .spec s => s.wants.map (s.name, ·)
+              | .lit _ => [])).mapError (.BadFormat f)
+  let rest := tys.drop k
+  if rest.length < ws.length then bad "too few arguments"
+  (ws.zip rest).zipIdx.forM fun (((n, w), t), i) =>
+    if wantOk enumTypes w (argPromote t) then pure ()
+    else bad s!"{n}: argument {k + i + 1} does not have the type it takes"
 
 -- member f of the struct or union bt is a bit-field (arrow: of the one bt
 -- points to)
@@ -845,13 +919,17 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
     match calleeSig ctx name with
     | .none => .error (.UnboundVar name)
     | .some (ret, params) =>
-      if args.length ≠ params.length then
+      -- 6.5.2.2p2, p7: a variadic one at least its fixed parameters
+      if args.length < params.length ||
+          (!libVariadic name && args.length != params.length) then
         .error (.ArityMismatch name params.length args.length)
       else
         (args.attach.mapM (fun ⟨a, _⟩ => typeOf ctx enumConsts enumTypes a) :
             Except TypeError (List CType)) >>=
         fun argTys =>
         checkCallArgs enumTypes params args argTys *>
+        (if libVariadic name then checkFormat ctx enumTypes name params.length args argTys
+         else .ok ()) *>
         .ok ret
   -- C11 6.5.2.2p6: through a declaration without a prototype, no count or
   -- type checked

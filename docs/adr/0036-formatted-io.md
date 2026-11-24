@@ -1,0 +1,123 @@
+# 0036 Formatted input and output
+
+Status: accepted, 2026-11-24; extends 0035's library calls to 7.21.6's
+printf and scanf families, declared and checked; their steps follow
+
+## Context
+
+The front end rejected every ellipsis, and the repo's `stdio.h` declared
+only 7.21.7's character functions, so a program could not call `printf`
+or `scanf`, which nearly every command-line program and most of a
+migration suite's test cases use. A call's arguments past its parameters
+were passed as they were and counted as an arity mismatch. A variadic
+call's arguments are not converted by a parameter: they get the default
+argument promotions (C11 6.5.2.2p7), and the format decides what each
+must be (7.21.6.1p8, p9, 7.21.6.2p10, p13), undefined behavior when it is
+not. Checking that at run time needs the type of every argument at the
+call, which the core does not carry.
+
+## Decision
+
+- **Functions.** `printf`, `fprintf`, `sprintf`, `snprintf`, `scanf`,
+  `fscanf` and `sscanf`, declared by the repo's `stdio.h` with their
+  7.21.6 prototypes, `restrict` left out (it does not change a parameter's
+  type for compatibility, 6.7.6.3p15). The front end reads a library
+  prototype's ellipsis as a last `"..."` in its parameter list; any other
+  ellipsis stays rejected, so a variadic function type and a variadic
+  function a program defines (`va_list`) are not supported. `IoFn` names
+  the seven, `ioSig` gives their fixed parameters, named as 7.21.6 names
+  them, and `libVariadic` marks them.
+- **Default argument promotions.** The elaborator casts each argument past
+  the fixed parameters to its own type's promotions (`argPromote`), and
+  `checkConversions` checks each such argument of the elaborated program
+  against its own type's promotion. `validate` and `typeOf` accept at
+  least the fixed parameters' number for a variadic callee.
+- **The format is a string literal**, adjacent literals included; any
+  other format is `BadFormat <callee> "the format is not a string
+  literal"`. Every format check is then static; only the arguments'
+  values are left to the run.
+- **Conversions.** printf: `d i u o x X c s p %`, the flags `- + space #
+  0`, a width and a precision, each possibly `*`, and the lengths `hh h l
+  ll z t j`. scanf: `d i u o x X c s [ %` with widths and the same
+  lengths, white-space directives and ordinary bytes. The flag, length and
+  precision combinations C leaves undefined are rejected, each with its
+  reason, as are floating conversions and `L` (floating types are not
+  supported yet), `%n`, scanf's `*`, a scanf width of 0, wide characters,
+  an unterminated scanset and a width or precision past `INT_MAX`. A
+  scanset reads `]` first as a member and a `-` between two members, the
+  first not above the second, as their range, as glibc does.
+  `CSemantics/Format.lean` parses formats; it has no memory and no
+  configuration, so the steps can use the same parse.
+- **Argument types.** Each argument's promoted type must take its
+  conversion: an integer of the conversion's type or its signed or
+  unsigned counterpart (7.16.1.1p2), a pointer to a character type for
+  `%s`, to `void` or a character type for `%p`; for scanf, a pointer to a
+  non-`const` object of the type or its counterpart, or to a non-`const`
+  character type for `%c`, `%s` and `%[`. Fewer arguments than the format
+  takes is rejected; more are evaluated and ignored (7.21.6.1p2,
+  7.21.6.2p2). gcc's `-Wformat`, in the oracle builds, rejects these
+  mismatches too.
+- Decided in the session that made this:
+  - A `Spec`'s and a `Dir`'s conversion is a `Char`, the format's byte as
+    a code point below 256, so the parse and the wants match on character
+    literals; ordinary bytes and scanset members stay `UInt8`.
+  - The format ends at its first null byte, as the library reads it.
+  - An array argument after the format is left as it is: it decays to the
+    pointer its promotion is, and `castIfNeeded` adds no cast between
+    pointers to the same type, as for a fixed `char *` parameter.
+  - A call through a pointer is given its callee's parameters before its
+    arguments are elaborated, so the new promotion of arguments past the
+    parameters does not apply to them; its elaborated form is unchanged.
+  - scanf's `%d` into an `unsigned int *` is accepted, as the task gives
+    it, though gcc's `-pedantic-errors` rejects it.
+
+## Grounds
+
+C11 6.5.2.2p2, p7 (function calls), 6.7.6.3p15, 7.16.1.1p2 (`va_arg`'s
+counterpart types), 7.21.6.1p2-p9, 7.21.6.2p2-p13, 7.21.6.3 to 7.21.6.7,
+and J.2's entries for an invalid conversion specification and an argument
+not of the type its conversion takes.
+
+`runFormats` accepts each printf conversion with each flag C gives it a
+meaning for, widths, precisions, `*` for both, each length, each scanf
+conversion with widths and lengths, white space, ordinary bytes, `%%`,
+three scansets, adjacent literals, the counterparts and extra arguments,
+and gcc compiles the accepted program's render; it finds the elaborated
+call's `char`, `short`, `unsigned char` and `_Bool` arguments cast to
+`int`, an array and a `long` as they are and the format under its
+`const char *` cast; and it rejects fifty-five calls, each with its callee
+and message, two arities and a fixed argument's type.
+`runOracleTest` gains one accepted function, with `%hhd` of an `int`, `%u`
+of an `int`, `%d` of an `unsigned int`, `%s` of an `unsigned char *`, `%zd`,
+`%jd` and `%td` of a `long` and three scanf conversions, and eighteen
+rejected ones, from `%+u` to scanf's `%ld` into an `int *`, on each of
+which gcc and clang agree with this verdict.
+`tests/test_frontend.py::test_format_decls` reads the seven's prototypes
+and rejects other declarations of them, a definition and a program's own
+variadic function.
+
+## Consequences
+
+The JSON AST schema is 23: `libs` may name the seven; no field or kind
+changes. The semantics version is unchanged: no step changes, and a run
+that reaches one of the seven ends as a call outside the core does
+(`notCore`) until their steps are added. `TypeError` gains `BadFormat`.
+No corpus program calls one of the seven, so every baseline, golden
+result and translation-validation count is unchanged. A program whose
+format is built at run time is rejected; real programs nearly always use
+literals.
+
+## Alternatives considered
+
+Writing printf in C through the semantics: it needs variadic functions
+and would still need a model of each conversion's output. Run-time
+formats: a non-literal format would need run-time type checks of variadic
+arguments and an outcome that is neither a trap nor a rejection. A
+run-time check of each argument against its conversion: the core's
+values do not carry their C types (an `int` and an `unsigned int`, or two
+pointer types, can be the same value), so the check would need the
+elaborator to annotate every argument, and it would turn a mismatch the
+compilers reject into a trap only some inputs reach. New `Step`
+constructors per family: the seven share one call shape with 7.21.7's
+functions, so they join `ioCall`'s family, which already lands `Step`,
+`step?` and `step_iff` for every `IoFn`.

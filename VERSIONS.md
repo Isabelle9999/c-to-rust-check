@@ -1,10 +1,15 @@
 # VERSIONS
-JSON AST schema: 22
+JSON AST schema: 23
 Semantics version: 19
 
-The Lean importer accepts only schema_version 22.  Documents with a missing or
+The Lean importer accepts only schema_version 23.  Documents with a missing or
 different schema_version are rejected before any other field is read, with an error
 naming the found and expected versions.
+
+Schema v22 → v23: `libs` may name 7.21.6's seven functions (`printf`,
+`fprintf`, `sprintf`, `snprintf`, `scanf`, `fscanf`, `sscanf`), whose
+prototypes end in `...`, the front end reading a library prototype's
+ellipsis; no field or kind changes.
 
 Schema v21 → v22: a static's optional `stream`, 0, 1 or 2, marks one of
 the three standard streams (C11 7.21.1p3), `stdin`, `stdout` or `stderr`,

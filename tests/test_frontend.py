@@ -114,14 +114,14 @@ def test_reject(name: str, error: str) -> None:
 
 
 def test_golden_schema_version() -> None:
-    """Every golden JSON must carry schema_version: 22."""
+    """Every golden JSON must carry schema_version: 23."""
     for name in _PROGRAMS:
         golden = os.path.join(_GOLDENS, f"{name}.json")
         with open(golden) as f:
             data = json.load(f)
         assert (
-            data.get("schema_version") == 22
-        ), f"{name}.json missing schema_version: 22"
+            data.get("schema_version") == 23
+        ), f"{name}.json missing schema_version: 23"
 
 
 def test_reject_label_decl_full_message() -> None:
@@ -858,7 +858,7 @@ def test_heap_decls(tmp_path: Any) -> None:
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
     assert data["libs"] == ["malloc", "calloc", "realloc", "free"]
-    assert data["schema_version"] == 22
+    assert data["schema_version"] == 23
     calls = [
         e
         for e in _collect_exprs(data["functions"][0])
@@ -969,13 +969,20 @@ def test_std_headers(tmp_path: Any) -> None:
     assert data["libs"] == [
         "fgetc",
         "fgets",
+        "fprintf",
         "fputc",
         "fputs",
+        "fscanf",
         "getc",
         "getchar",
+        "printf",
         "putc",
         "putchar",
         "puts",
+        "scanf",
+        "snprintf",
+        "sprintf",
+        "sscanf",
         "malloc",
         "calloc",
         "realloc",
@@ -1033,6 +1040,74 @@ def test_std_header_rejects(tmp_path: Any) -> None:
     """A declaration the repo's headers' library does not allow, and a
     header the repo has none of."""
     for i, (src, error) in enumerate(_STD_REJECTS):
+        path = tmp_path / f"t{i}.c"
+        path.write_text(src + "\nint f(void){ return 0; }\n")
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+        )
+        assert result.returncode == 2, src
+        assert result.stderr.strip().endswith(
+            f"RejectUnsupported({error})"
+        ), f"{src}: {result.stderr.strip()}"
+
+
+_FORMAT_SRC = (
+    "#include <stdio.h>\n"
+    "int f(int k) {\n"
+    "  char b[8]; int n = 0;\n"
+    '  printf("%d\\n", k); fprintf(stderr, "%s", "x");\n'
+    '  sprintf(b, "%c", 65); snprintf(b, sizeof b, "%u", 1u);\n'
+    '  scanf("%d", &n); fscanf(stdin, "%d", &n); sscanf("7", "%d", &n);\n'
+    "  return n; }\n"
+)
+
+_FORMAT_REJECTS = [
+    ("int printf(const char *);", "printf not its 7.21.6.3 prototype"),
+    ("int printf(char *, ...);", "printf not its 7.21.6.3 prototype"),
+    ("int sprintf(char *, const char *);", "sprintf not its 7.21.6.6 prototype"),
+    # 6.7.6.3p1: no parameter before the ellipsis, which pycparser rejects
+    ("int printf(...);", "ParseError"),
+    ("int printf(const char *s, ...) { return *s; }", "definition of printf"),
+    # a program's own variadic function (va_list)
+    ("int g(int k, ...) { return k; }", "EllipsisParam"),
+]
+
+
+def test_format_decls(tmp_path: Any) -> None:
+    """7.21.6's seven declared by stdio.h with their prototypes, each
+    ellipsis read; any other declaration of them, a definition of one, and
+    a variadic function a program defines rejected."""
+    path = tmp_path / "t.c"
+    path.write_text(_FORMAT_SRC)
+    result = subprocess.run(
+        ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)
+    assert [n for n in data["libs"] if "printf" in n or "scanf" in n] == [
+        "fprintf",
+        "fscanf",
+        "printf",
+        "scanf",
+        "snprintf",
+        "sprintf",
+        "sscanf",
+    ]
+    calls = [
+        e
+        for e in _collect_exprs(data["functions"][0])
+        if isinstance(e, dict) and e.get("kind") == "call"
+    ]
+    assert [(c["name"], len(c["args"])) for c in calls] == [
+        ("printf", 2),
+        ("fprintf", 3),
+        ("sprintf", 3),
+        ("snprintf", 4),
+        ("scanf", 2),
+        ("fscanf", 3),
+        ("sscanf", 3),
+    ]
+    for i, (src, error) in enumerate(_FORMAT_REJECTS):
         path = tmp_path / f"t{i}.c"
         path.write_text(src + "\nint f(void){ return 0; }\n")
         result = subprocess.run(
@@ -1265,7 +1340,7 @@ def test_fn_pointer_types(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 22
+    assert data["schema_version"] == 23
     funcs = {fn["name"]: fn for fn in data["functions"]}
     assert funcs["apply"]["params"][0]["type"] == {"ptr": _FN2}
     assert funcs["pick"]["ret"] == {"ptr": _FN2}
@@ -1551,7 +1626,7 @@ def test_pragma_pack(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 22
+    assert data["schema_version"] == 23
     assert [(s["name"], s.get("pack")) for s in data["structs"]] == [
         ("a", None),
         ("b", 1),
@@ -1786,7 +1861,7 @@ def test_flexible_member(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 22
+    assert data["schema_version"] == 23
     s, t = data["structs"]
     assert [(m["name"], m.get("flex")) for m in s["fields"]] == [
         ("n", None),

@@ -335,8 +335,10 @@ A call of a library function the program declared pushes no frame: it is
 one step, which gives its memory and value or halts.  The library is
 7.22.3's allocation functions (`heapCall`, §5.15), 7.21.7's `putchar`,
 `puts`, `fputs`, `fputc`, `putc`, `getchar`, `getc`, `fgetc` and `fgets`,
-which also read or write the standard streams, and 7.22.4.4's `exit`
-(`ioCall`, §5.20).  `exit` ends the run from any call depth, every
+which also read or write the standard streams, 7.21.6's `printf`,
+`fprintf`, `sprintf`, `snprintf`, `scanf`, `fscanf` and `sscanf`, whose
+literal formats are checked against their promoted arguments (§5.21), and
+7.22.4.4's `exit` (`ioCall`, §5.20).  `exit` ends the run from any call depth, every
 suspended caller with it, as the outcome `exit` with its status.
 
 ---
@@ -2323,7 +2325,8 @@ fixture's alone.  ADR `0031-function-pointers.md`.
 **Not supported**: a conversion between a function pointer and an object
 pointer or an integer other than `_Bool` (`NotAssignable`, `BadCast`),
 which gcc and clang accept as a cast to an integer and clang to `void *`;
-a variadic function type, which the front end rejects; a typedef naming a
+a variadic function type, which the front end rejects, while the ellipsis
+of a library prototype, 7.21.6's seven (§5.21), is read; a typedef naming a
 function type, `typedef int F(int);`, which the front end rejects (`typedef
 to non-scalar`); an unprototyped function type: `()` is read as `(void)`,
 so `int (*fp)() = g;` with `g` taking an `int` is `NotAssignable` at the
@@ -3085,9 +3088,10 @@ any call depth (C11 5.1.2.2).
   and 64-bit types `long` and `unsigned long`, `CHAR_MIN` -128,
   `MB_LEN_MAX` 16, `EOF` -1, `EXIT_FAILURE` 1).  `stdio.h` declares `FILE`
   as `typedef struct __file FILE`, `stdin`, `stdout` and `stderr` as
-  `extern FILE *` objects, `EOF`, `NULL`, `size_t`, and 7.21.7's `fgetc`,
-  `fgets`, `fputc`, `fputs`, `getc`, `getchar`, `putc`, `putchar` and
-  `puts`; `stdlib.h` `NULL`, `size_t`, `EXIT_SUCCESS`, `EXIT_FAILURE`,
+  `extern FILE *` objects, `EOF`, `NULL`, `size_t`, 7.21.6's `fprintf`,
+  `fscanf`, `printf`, `scanf`, `snprintf`, `sprintf` and `sscanf` (§5.21),
+  and 7.21.7's `fgetc`, `fgets`, `fputc`, `fputs`, `getc`, `getchar`,
+  `putc`, `putchar` and `puts`; `stdlib.h` `NULL`, `size_t`, `EXIT_SUCCESS`, `EXIT_FAILURE`,
   7.22.3's four allocation functions and `exit`, so a program that
   declares the four itself with their prototypes stays valid (6.7p3);
   `stddef.h` `size_t`, `ptrdiff_t`, `wchar_t` and `NULL`; `limits.h`
@@ -3184,7 +3188,7 @@ any call depth (C11 5.1.2.2).
   (`encodeResult`), or the result line for a run with no status, or
   `UNSUPPORTED env` for a vector with `env`.
 - **Translation validation.**  The elaborated render includes the real
-  `stdio.h` when the program names a 7.21.7 function or a stream and the
+  `stdio.h` when the program names a 7.21.6 or 7.21.7 function or a stream and the
   real `stdlib.h` when it names an allocation function, prints none of
   the repo headers' declarations, and writes `FILE` for `struct __file`,
   so it compiles and links against glibc.  For a program-level program
@@ -3241,6 +3245,152 @@ A program that defines or declares, with a type of its own, a name the
 real headers declare and the repo's do not (`int div(int, int)` beside
 `stdlib.h`) is accepted, but its render does not compile against glibc's
 headers.
+
+## 5.21 Formatted input and output
+
+ADR `0036-formatted-io.md`.  The printf and scanf families (C11 7.21.6)
+are declared by the repo's `stdio.h` with their prototypes, `restrict`
+left out, as it does not change a parameter's type for compatibility
+(6.7.6.3p15):
+
+```
+int fprintf(FILE *, const char *, ...);          /* 7.21.6.1 */
+int fscanf(FILE *, const char *, ...);           /* 7.21.6.2 */
+int printf(const char *, ...);                   /* 7.21.6.3 */
+int scanf(const char *, ...);                    /* 7.21.6.4 */
+int snprintf(char *, size_t, const char *, ...); /* 7.21.6.5 */
+int sprintf(char *, const char *, ...);          /* 7.21.6.6 */
+int sscanf(const char *, const char *, ...);     /* 7.21.6.7 */
+```
+
+The front end reads a library prototype's ellipsis as a last `"..."` in
+its parameter list (`_LIB_PROTOS`), so these seven may be declared, by the
+header or by the program with the same prototype; any other declaration
+of one is `RejectUnsupported(<name> not its <clause> prototype)`, a
+definition `RejectUnsupported(definition of <name>)`.  A variadic function
+type and a variadic function a program defines stay rejected
+(`RejectUnsupported(variadic function type)`, `EllipsisParam`): `va_list`
+is not supported.  Their calls are not yet steps: a run that reaches one
+ends as a call outside the core does (`notCore`).
+
+- **Arity.**  A call passes at least the fixed parameters (6.5.2.2p2);
+  fewer is `ArityMismatch`, in `validate` and in `typeOf`.  The fixed
+  arguments are checked and converted by their parameters, as any
+  prototype's (§3); the format is always the last of them.
+- **Default argument promotions.**  The elaborator casts each argument
+  past the parameters to its own type's promotions (6.5.2.2p7,
+  `argPromote`): a `char`, `signed char`, `unsigned char`, `short`,
+  `unsigned short` or `_Bool` to `int`, an array or a function to its
+  pointer, unqualified; an `int`, a `long` or a pointer is left as it is.
+  `checkConversions` checks each such argument of the elaborated program
+  against its own type's promotion (site `arg<i>:<callee>`), so an
+  elaborated call that skipped one is rejected.
+- **The format is a string literal** (`TypeError.BadFormat <callee> "the
+  format is not a string literal"` otherwise), adjacent literals included,
+  which the front end joins: a `const char *` variable or a `char` array
+  object holding a format is rejected.  So every check below is static,
+  made by `typeOf` on the source and again on the elaborated call, where
+  the literal is under its `const char *` cast; only the arguments'
+  values are left to the run.  A non-literal format would need each
+  variadic argument's type checked when the call runs, and an outcome
+  that is neither a trap nor a rejection.  The format ends at its first
+  null byte, as the library reads it.
+- **Parsing** (`CSemantics/Format.lean`, no memory and no
+  configuration).  `parsePrintf` reads a format into ordinary bytes and
+  specifications (`Spec`: the flags `-`, `+`, space, `#` and `0`, a width
+  and a precision each none, a number or `*`, a length and the conversion,
+  7.21.6.1p4); `parseScanf` into directives (`Dir`: white space, a run of
+  the C locale's `isspace` bytes, space, `\t`, `\n`, `\v`, `\f` and `\r`;
+  an ordinary byte; `%%`; or a conversion with its width, length and, for
+  `[`, its members and whether `^` negates them, 7.21.6.2p3).  In a
+  scanset, `]` first, after any `^`, is a member, and a `-` between two
+  members, the first not above the second, is the range between them,
+  otherwise itself, as glibc reads it.
+- **What each conversion takes** (`Spec.wants`, `Dir.wants`).  printf: a
+  `*` width, then a `*` precision, each an `int`, then the conversion's
+  argument: `d` and `i` an `int` for no length, `hh` and `h` (the
+  promoted type), `long` for `l`, `z`, `t` and `j` (`size_t`'s and
+  `ptrdiff_t`'s signed types and `intmax_t`, `long` here), `long long` for
+  `ll`; `u`, `o`, `x` and `X` the unsigned types of the same widths; `c`
+  an `int`, `s` a string, `p` a pointer, `%` none.  scanf: `d` and `i` a
+  pointer to `signed char`, `short`, `int`, `long` or `long long` by the
+  length (`z`, `t` and `j` `long`), `u`, `o`, `x` and `X` to the unsigned
+  ones; `c`, `s` and `[` a character array.
+- **Argument types.**  Each argument's promoted type must take its
+  conversion: for an integer, the type or the one of the same rank with
+  the other signedness (7.16.1.1p2), so `%u` of an `int`, `%d` of an
+  `unsigned int`, `%hhu` of a `char` and `%zd` of a `long` are accepted;
+  for `s`, a pointer to `char`, `signed char` or `unsigned char`, any
+  qualifier; for `p`, a pointer to `void` or to a character type; for
+  scanf's integers, a pointer to the type or its counterpart, the pointee
+  not `const`, so `%d` into an `unsigned int *` is accepted; for `c`, `s`
+  and `[`, a pointer to a non-`const` character type.  Anything else is
+  `BadFormat <callee> "<conversion>: argument <n> does not have the type
+  it takes"`, `n` the argument's place in the call from 1: `%ld` or `%c`
+  of an `int` or a `long` the other way, `%s` or `%p` of an `int *`,
+  `%zu` of an `unsigned int`, scanf's `%ld` into an `int *`, `%d` into a
+  `const int *` or of an `int`, `%hhd` into a `char *` (plain `char` is
+  not `signed char`), `%c` into an `int *` (J.2: the argument is not of
+  the type the conversion takes, 7.21.6.1p9, 7.21.6.2p13).  Fewer
+  arguments after the format than it takes is `"too few arguments"`
+  (7.21.6.1p2); more are evaluated and ignored, as p2 and 7.21.6.2p2 say.
+- **Rejected in a printf format**, each `BadFormat <callee>
+  "<specification>: <reason>"`: a floating conversion, `f F e E g G a A`
+  or the `L` length (`a floating conversion`: no floating types yet); `n`
+  (`the n conversion`); any other conversion byte (`no conversion <c>`);
+  a format ending inside a specification (`the format ends inside a
+  conversion specification`); `l` with `c` or `s` (`wide characters`);
+  another length with `c`, `s`, `p` or `%` (`a length modifier with
+  <c>`, 7.21.6.1p7); `#` with `d i u c s p` (`the # flag with <c>`, p6);
+  `0` with `c s p` (`the 0 flag with <c>`, p6); `+` or space with `u o x X
+  c s p` (`the + flag with <c>`, `the space flag with <c>`); a precision
+  with `c` or `p` (`a precision with <c>`, p4); a flag, width or
+  precision between `%` and `%` (`anything between % and %`, p8); a
+  width or precision past `INT_MAX` (`a width or precision past
+  INT_MAX`).  The flags, lengths and precisions are J.2's: "an invalid
+  conversion specification is found in the format" (7.21.6.1p9) and the
+  flag or length given with a conversion it is not defined for.  gcc's and
+  clang's `-Wformat`, in the oracle builds' `-Wall -Werror`, reject each
+  flag, precision and length case, an unknown conversion, a trailing `%`
+  and the argument mismatches above, but clang accepts `%l%` and `%5%`,
+  and both accept `%n` and `%lc`, rejected here as not supported; the
+  cases both reject are `runOracleTest`'s.
+- **Rejected in a scanf format**, the same way: `*`, assignment
+  suppression (`assignment suppression`: no argument to check its
+  conversion's type against is the one case it leaves, and the corpus
+  does not use it); a floating conversion or `L`; `n`; any other
+  conversion byte, `p` among them; a width of 0 (`a width of 0`,
+  7.21.6.2p3); `l` with `c`, `s` or `[` (`wide characters`); another
+  length with `c`, `s`, `[` or `%`; a width or length between `%` and `%`;
+  a `[` with no closing `]` (`an unterminated [`).  gcc and clang reject
+  a width of 0, an unterminated `[` and the pointer mismatches but `%hhd`
+  into a `char *` (clang accepts it), and accept `*` and `%lf`; gcc's
+  `-pedantic-errors` rejects `%d` into an `unsigned int *`, which is
+  accepted here as the counterpart.
+
+Tests: `runFormats` accepts a function using each printf conversion with
+each flag C gives it a meaning for, widths, precisions, `*` for both and
+each length, each scanf conversion with widths and lengths, white space,
+ordinary bytes, `%%`, `%[^\n]`, `%[]a-]` and `%3[a-z]`, adjacent literals
+and the counterparts, and compiles its render with gcc under
+`translation_validate.sh`'s flags; accepts extra arguments, `%p` of a
+`char *` and `%s` of a `const unsigned char *`; finds the elaborated call's
+`char`, `short`, `unsigned char` and `_Bool` arguments cast to `int`, an
+array and a `long` as they are, and the format under its `const char *`
+cast; and rejects fifty-five calls each with its `BadFormat` callee and
+message, `printf()` and `snprintf(b, 4)` with `ArityMismatch`, and
+`fprintf("x", "y")` with a type error.  `runOracleTest`'s cases: one
+accepted function with `%hhd` of an `int`, `%u` of an `int`, `%d` of an
+`unsigned int`, `%s` of an `unsigned char *`, `%hd` of a `char`, `%zd`,
+`%jd` and `%td` of a `long`, `%x` of an `int`, `%c` of an `unsigned int`,
+and scanf's `%c` into an `unsigned char *`, `%s` into a `signed char *` and
+`%3[a-z]`, and eighteen rejected ones, gcc and clang agreeing.  pytest:
+`tests/test_frontend.py::test_format_decls`.
+
+**Not supported**: floating conversions, `%n`, scanf's `*`, wide
+characters, a format that is not a string literal, a program's own
+variadic functions, and the positional `%n$` forms, which C does not
+define.
 
 ---
 

@@ -21,12 +21,19 @@ extern FILE *stderr;
 
 int fgetc(FILE *);
 char *fgets(char *, int, FILE *);
+int fprintf(FILE *, const char *, ...);
 int fputc(int, FILE *);
 int fputs(const char *, FILE *);
+int fscanf(FILE *, const char *, ...);
 int getc(FILE *);
 int getchar(void);
+int printf(const char *, ...);
 int putc(int, FILE *);
 int putchar(int);
 int puts(const char *);
+int scanf(const char *, ...);
+int snprintf(char *, size_t, const char *, ...);
+int sprintf(char *, const char *, ...);
+int sscanf(const char *, const char *, ...);
 
 #endif

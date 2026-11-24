@@ -2003,20 +2003,27 @@
   "libs": [
     "fgetc",
     "fgets",
+    "fprintf",
     "fputc",
     "fputs",
+    "fscanf",
     "getc",
     "getchar",
+    "printf",
     "putc",
     "putchar",
     "puts",
+    "scanf",
+    "snprintf",
+    "sprintf",
+    "sscanf",
     "malloc",
     "calloc",
     "realloc",
     "free",
     "exit"
   ],
-  "schema_version": 22,
+  "schema_version": 23,
   "statics": [
     {
       "loc": {

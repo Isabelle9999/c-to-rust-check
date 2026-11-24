@@ -5,6 +5,7 @@ import CSemantics.Ast
 import CSemantics.Runtime
 import CSemantics.Memory
 import CSemantics.LitType
+import CSemantics.Format
 import CSemantics.Types
 import CSemantics.FromJson
 import CSemantics.Validate
