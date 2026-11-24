@@ -2900,7 +2900,7 @@ private def runInits : IO Unit := do
   if ((render vp.prog).splitOn "{.c = ((char)(0))}").length != 3 then
     throw (IO.userError ("inits: rendered union lists not {.c = ((char)(0))}: " ++ render vp.prog))
   -- an array of unknown size reaches the checker only through a document
-  let doc := "{\"schema_version\": 21, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", \"ret\": \"int\", " ++
+  let doc := "{\"schema_version\": 22, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", \"ret\": \"int\", " ++
     "\"params\": [], \"body\": [{\"kind\": \"decl\", \"name\": \"a\", \"type\": {\"array\": \"int\", \"open\": true}}, " ++
     "{\"kind\": \"return\", \"value\": {\"kind\": \"intlit\", \"radix\": 10, \"suffix\": \"\", \"value\": 0}}]}]}"
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse doc) : Except String CProgram))
@@ -3808,7 +3808,7 @@ private def runHeapDecls : IO Unit := do
       throw (IO.userError s!"heap: {src}: expected {want}, got {got}")
   -- a document the front end would never emit: a definition of one of the
   -- four reaches validate, which rejects the reserved name
-  let doc := "{\"schema_version\": 21, \"file\": \"t.c\", \"libs\": [\"malloc\"], \"functions\": " ++
+  let doc := "{\"schema_version\": 22, \"file\": \"t.c\", \"libs\": [\"malloc\"], \"functions\": " ++
     "[{\"name\": \"malloc\", \"ret\": {\"ptr\": \"void\"}, \"params\": [{\"name\": \"n\", " ++
     "\"type\": \"ulong\"}], \"body\": [{\"kind\": \"return\", \"value\": {\"kind\": \"cast\", " ++
     "\"type\": {\"ptr\": \"void\"}, \"e\": {\"kind\": \"var\", \"name\": \"n\"}}}]}]}"
@@ -3818,15 +3818,90 @@ private def runHeapDecls : IO Unit := do
     if ((toString (repr e)).splitOn "ReservedFunction \"malloc\"").length < 2 then
       throw (IO.userError s!"heap: a definition of malloc: {repr e}")
   | .ok _ => throw (IO.userError "heap: a definition of malloc accepted")
-  -- and a name 7.22.3 does not give
+  -- and a name no header of the repo's declares
   match (Lean.fromJson? (← ofExcept (Lean.Json.parse
-      "{\"schema_version\": 21, \"file\": \"t.c\", \"libs\": [\"puts\"], \"functions\": []}"))
+      "{\"schema_version\": 22, \"file\": \"t.c\", \"libs\": [\"abort\"], \"functions\": []}"))
       : Except String CProgram) with
   | .error e =>
-    if (e.splitOn "unknown library function puts").length < 2 then
+    if (e.splitOn "unknown library function abort").length < 2 then
       throw (IO.userError s!"heap: libs with an unknown name: {e}")
   | .ok _ => throw (IO.userError "heap: libs with an unknown name accepted")
   IO.println "heap declarations: the four functions declared, their calls elaborated and rendered; each declaration C rejects rejected for its reason"
+
+-- the repo's standard headers (frontend/include): each 7.21.7 function
+-- declared by stdio.h called and converted by its prototype, the render
+-- including the real headers; FILE an incomplete type, used only through
+-- a pointer; each call or use C or the headers reject rejected
+private def runStdDecls : IO Unit := do
+  let src := "#include <stdio.h>\n#include <stdlib.h>\n" ++
+    "int f(int k) {\n  char s[8] = \"ab\";\n  char c = 'x';\n  int r = putchar(c);\n" ++
+    "  r += puts(s) + fputs(s, stdout) + fputc(k, stderr) + putc(k, stdout);\n" ++
+    "  r += getchar() + getc(stdin) + fgetc(stdin);\n  char *q = fgets(s, 8, stdin);\n" ++
+    "  void *m = malloc(4);\n  free(m);\n  return r + (q != 0); }"
+  let path := "/tmp/lean_std_decls.c"
+  IO.FS.writeFile path (src ++ "\n")
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  if fe.exitCode != 0 then throw (IO.userError s!"std decls: front end: {fe.stderr}")
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  if (prog.statics.filter (·.lit.isNone)).map (fun s => (s.name, s.stream)) !=
+      [("stdin", some 0), ("stdout", some 1), ("stderr", some 2)] then
+    throw (IO.userError s!"std decls: streams: {repr prog.statics}")
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"std decls: {repr e}"))
+  let body := match vp.prog.functions with
+    | [f] => f.body.map stripLocs
+    | _   => []
+  -- every expression of the elaborated body
+  let es := ((body.mapM (mapS (m := StateM (List CExpr)) fun e => do
+    modify (e :: ·); pure e)).run []).2
+  let int : CType := .scalar ⟨true, .int_⟩ false
+  if !es.contains (.call "putchar" [.cast int (.var "c")]) then
+    throw (IO.userError s!"std decls: putchar's char argument not cast to int: {repr body}")
+  let called := ["putchar", "puts", "fputs", "fputc", "putc", "getchar", "getc", "fgetc", "fgets"]
+  for g in called do
+    if !es.any (fun e => match e with | .call h _ => h == g | _ => false) then
+      throw (IO.userError s!"std decls: no call of {g}")
+  -- the render includes the real headers and none of the repo's FILE
+  let r := render vp.prog
+  if !r.startsWith "#include <stdio.h>\n#include <stdlib.h>\n" || (r.splitOn "__file").length > 1 then
+    throw (IO.userError s!"std decls: render: {r}")
+  IO.FS.writeFile "/tmp/lean_std_render.c" r
+  -- translation_validate.sh's flags for an elaborated render
+  let rc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra", "-Werror",
+    "-Wno-unused-variable", "-c", "/tmp/lean_std_render.c", "-o", "/tmp/lean_std_render.o"] }
+  if rc.exitCode != 0 then
+    throw (IO.userError s!"std decls: rendered program does not compile: {rc.stderr}")
+  -- the front end's reason where it rejects, the pipeline's otherwise
+  let verdict (src : String) : IO String := do
+    IO.FS.writeFile path (src ++ "\n")
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+    if fe.exitCode != 0 then pure fe.stderr else
+    match (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram)) with
+    | .error e => pure e
+    | .ok prog => match fullPipeline prog with
+      | .error e => pure (toString (repr e))
+      | .ok vp => match runProgram vp "f" [.scalar (vi32 3)] 10000 false with
+        | .ok (.done (some (.int _ v))) => pure s!"accepted {v}"
+        | r => pure s!"accepted, ran {repr r}"
+  let io := "#include <stdio.h>\n"
+  for (src, want) in [
+      (io ++ "int f(int k){ return putchar(1, 2) + k; }", "ArityMismatch \"putchar\" 1 2"),
+      (io ++ "int f(int k){ return fputs(1, stdout) + k; }", "TypeError"),
+      (io ++ "int f(int k){ return (int)sizeof *stdout + k; }", "IncompleteType"),
+      -- sizeof of a type is its value once read, so the importer refuses it
+      (io ++ "int f(int k){ return (int)sizeof(FILE) + k; }", "incomplete type struct __file"),
+      (io ++ "int f(int k){ FILE f; (void)f; return k; }", "IncompleteType"),
+      (io ++ "int f(int k){ return *stdout == 0 ? k : 0; }", "IncompleteType"),
+      (io ++ "int f(FILE p){ (void)p; return 0; }", "IncompleteType"),
+      (io ++ "FILE a[2]; int f(int k){ return k; }", "array of incomplete type"),
+      (io ++ "struct s { FILE f; }; int f(int k){ return k; }", "member of incomplete type"),
+      -- 6.2.5p22: a pointer to a struct the program never defines
+      ("struct opaque; int f(int k) { struct opaque *p = 0; return p == 0; }", "accepted 1"),
+      (io ++ "int f(int k){ FILE *p = stdout; return (p == stdout) + (int)sizeof(FILE *) + k; }",
+        "accepted 12")] do
+    let got ← verdict src
+    if (got.splitOn want).length < 2 then
+      throw (IO.userError s!"std decls: {src}: expected {want}, got {got}")
+  IO.println "std decls: the repo's headers read; library calls checked and converted by their prototypes; incomplete struct types only through pointers; the render includes the real headers and compiles"
 
 -- the type of a pointer to a function (C11 6.2.5p20, 6.7.6.1): one declared,
 -- cast, compared and rendered, and the conversions 6.3.2.3 does not give,
@@ -3914,7 +3989,7 @@ private def runFnTypes : IO Unit := do
     if (got.splitOn want).length < 2 then
       throw (IO.userError s!"fnTypes: {src}: expected {want}, got {got}")
   -- a document whose function type carries a qualifier (6.7.3p9)
-  let doc := "{\"schema_version\": 21, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", " ++
+  let doc := "{\"schema_version\": 22, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", " ++
     "\"ret\": \"int\", \"params\": [{\"name\": \"p\", \"type\": {\"ptr\": {\"const\": true, " ++
     "\"fn\": \"int\", \"params\": [\"int\"]}}}], \"body\": [{\"kind\": \"return\", \"value\": " ++
     "{\"kind\": \"intlit\", \"radix\": 10, \"suffix\": \"\", \"value\": 0}}]}]}"
@@ -5296,21 +5371,21 @@ where
 -- schema_version gate: v20 and missing-version docs must be rejected with a
 -- clear error naming found and expected versions, before any field is read
 private def runSchemaVersionTest : IO Unit := do
-  -- schema_version 20: error must name both versions, not mention "radix"
-  let sv20doc := "{\"schema_version\": 20, \"file\": \"t.c\", \"functions\": []}"
-  let j ← ofExcept (Lean.Json.parse sv20doc)
+  -- schema_version 21: error must name both versions, not mention "radix"
+  let sv21doc := "{\"schema_version\": 21, \"file\": \"t.c\", \"functions\": []}"
+  let j ← ofExcept (Lean.Json.parse sv21doc)
   match (Lean.fromJson? j : Except String CProgram) with
-  | .ok _  => throw (IO.userError "schema_version gate: v20 doc unexpectedly accepted")
+  | .ok _  => throw (IO.userError "schema_version gate: v21 doc unexpectedly accepted")
   | .error msg =>
     if !msg.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: error has wrong prefix: {msg}")
-    if (msg.splitOn "20").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name found version 20: {msg}")
     if (msg.splitOn "21").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name expected version 21: {msg}")
+      throw (IO.userError s!"schema_version gate: error does not name found version 21: {msg}")
+    if (msg.splitOn "22").length < 2 then
+      throw (IO.userError s!"schema_version gate: error does not name expected version 22: {msg}")
     if (msg.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: error mentions 'radix' (too late): {msg}")
-    IO.println s!"schema_version gate (v20 rejected): {msg}"
+    IO.println s!"schema_version gate (v21 rejected): {msg}"
   -- missing schema_version: also rejected before field parsing
   let nodoc := "{\"file\": \"t.c\", \"functions\": []}"
   let j2 ← ofExcept (Lean.Json.parse nodoc)
@@ -5319,8 +5394,8 @@ private def runSchemaVersionTest : IO Unit := do
   | .error msg2 =>
     if !msg2.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: missing-version error has wrong prefix: {msg2}")
-    if (msg2.splitOn "21").length < 2 then
-      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 21: {msg2}")
+    if (msg2.splitOn "22").length < 2 then
+      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 22: {msg2}")
     if (msg2.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: missing-version error mentions 'radix': {msg2}")
     IO.println s!"schema_version gate (missing rejected): {msg2}"
@@ -6616,7 +6691,14 @@ private def oracleCases : List (Bool × String) := [
   -- (6.7.6.3p15); none is accepted, as -pedantic-errors rejects every such
   -- declaration (-Wstrict-prototypes)
   (false, "int g(); int g(char c) { return c; }"),
-  (false, "int g(); long g(void) { return 0; }")]
+  (false, "int g(); long g(void) { return 0; }"),
+  -- the repo's standard headers, the compilers reading the real ones; a
+  -- FILE object or its size is no case, as glibc's FILE is complete
+  (true,  "#include <stdio.h>\n#include <stdlib.h>\n#include <stddef.h>\n#include <limits.h>\n" ++
+          "#include <stdbool.h>\n#include <stdint.h>\nint f(void){ size_t n = sizeof(int64_t); " ++
+          "bool b = n == 8; FILE *p = stdout; int *q = NULL; " ++
+          "return (p == stdout) + b + (q == NULL) + (EOF < 0) + (INT_MAX > 0); }"),
+  (false, "#include <stdio.h>\nint f(void){ return putchar(1, 2); }")]
 
 -- our own verdict: frontend-reject or any pipeline error means reject
 private def pipelineAccepts (src : String) (path : String) : IO Bool := do
@@ -7441,6 +7523,7 @@ def main : IO Unit := do
   runEffTypes
   runAliasing
   runHeapDecls
+  runStdDecls
   runHeapOps
   runHeap
   runFnPtrs

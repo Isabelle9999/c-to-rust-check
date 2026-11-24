@@ -2686,7 +2686,7 @@
     "realloc",
     "free"
   ],
-  "schema_version": 21,
+  "schema_version": 22,
   "structs": [
     {
       "fields": [

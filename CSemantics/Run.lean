@@ -427,8 +427,11 @@ private def typeCheckAssign (ctx : TyCtx) (enumConsts : List String) (enumTypes 
 -- traversal (C11 6.8.6.4p3), mirroring Elab.lean's elabStmt
 private def typeCheckStmt (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) (retTy : CType)
     (curLoc : Option Loc) : CStmt → Except (Option Loc × TypeError) Unit
-  -- C11 6.7p7: an object's type is complete, so never void
+  -- C11 6.7p7: an object's type is complete, so never void nor a struct
+  -- the program never defines
   | .decl _ (.void c) _ | .obj _ (.void c) _ => .error (curLoc, .IncompleteType (.void c))
+  | .decl _ (.struct t 0 a c) _ | .obj _ (.struct t 0 a c) _ =>
+    .error (curLoc, .IncompleteType (.struct t 0 a c))
   | .decl _ ty init | .obj _ ty init =>
     wrapTE curLoc (checkInit ctx enumConsts enumTypes (fun d e =>
       checkCompounds ctx enumConsts enumTypes e *> assignableTo ctx enumConsts enumTypes d e) ty init)
@@ -496,7 +499,8 @@ private def typeCheckProg (prog : CProgram) (enumConsts : List String) (enumType
     typeCheckStmt ctx0 enumConsts enumTypes (.scalar ⟨true, .int_⟩ false) s.loc (.decl s.name s.ty s.init)
   prog.functions.forM fun f => do
     -- C11 6.7.6.3p4: a parameter's type is complete
-    if let some p := f.params.find? (isVoid ·.ty) then .error (f.loc, .IncompleteType p.ty)
+    if let some p := f.params.find? (fun p => isVoid p.ty || p.ty matches .struct _ 0 _ _) then
+      .error (f.loc, .IncompleteType p.ty)
     let scope := f.params.map (fun p => (p.name, p.ty)) ++ f.body.flatMap declaredTypes ++ statics
     let ctx : TyCtx := { vars := scope, funcs, structs := prog.structs, lits := prog.lits,
                          libs := prog.libs }

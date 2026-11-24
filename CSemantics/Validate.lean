@@ -301,7 +301,7 @@ private def checkExpr (funs : Std.HashMap String CFunc) (libs : List String)
   | .call callee args =>
     -- a function the program defines, or a library function it declared
     match (funs.get? callee).map (·.params.length) <|>
-          (if libs.contains callee then (heapFn? callee).map (heapSig · |>.2.length) else .none) with
+          (if libs.contains callee then (libSig? callee).map (·.2.length) else .none) with
     | .none => .error ⟨curLoc, .UnknownFunction callee fn⟩
     | .some arity =>
       if args.length ≠ arity then
@@ -719,9 +719,9 @@ def validate (prog : CProgram) : Except (Located ValidationError) ValidatedProgr
       if m.contains f.name then .error ⟨.none, .DuplicateFunction f.name⟩
       else .ok (m.insert f.name f))
     (∅ : Std.HashMap String CFunc)
-  -- C11 7.1.3: an allocation function's name is reserved
+  -- C11 7.1.3: a library function's name is reserved
   prog.functions.forM (fun f =>
-    if (heapFn? f.name).isSome then .error ⟨f.loc, .ReservedFunction f.name⟩ else .ok ())
+    if (libSig? f.name).isSome then .error ⟨f.loc, .ReservedFunction f.name⟩ else .ok ())
   let enumConsts := prog.enums.flatMap (fun e => e.members.map (·.1))
   let enumTypes  := prog.enums
   -- C11 6.7.2.2p2: every enumerator's value must fit in int
@@ -1052,7 +1052,7 @@ private theorem foldlM_ok {ε α β : Type} {l : List α} {f : β → α → Exc
 private theorem checkExpr_ok {funs : Std.HashMap String CFunc} {libs scope cv : List String}
     {fn : String} {loc : Option Loc} {ec : List String} {et : List CEnumDef} (e : CExpr)
     (h : checkExpr funs libs scope cv fn loc ec et e = .ok ()) :
-    (∀ g ∈ callsE e, funs.contains g ∨ (libs.contains g ∧ (heapFn? g).isSome)) ∧
+    (∀ g ∈ callsE e, funs.contains g ∨ (libs.contains g ∧ (libSig? g).isSome)) ∧
     ∀ x ∈ varsE e, x ∈ scope := by
   match e, h with
   | .intlit _ _ _, _ | .enumConst _, _ => simp [callsE, varsE]
@@ -1075,7 +1075,7 @@ private theorem checkExpr_ok {funs : Std.HashMap String CFunc} {libs scope cv : 
       split at h
       · cases h
       · have ih := fun a (ha : a ∈ args) => checkExpr_ok a (forM_ok h ⟨a, ha⟩ (List.mem_attach _ _))
-        have hc : funs.contains callee ∨ (libs.contains callee ∧ (heapFn? callee).isSome) := by
+        have hc : funs.contains callee ∨ (libs.contains callee ∧ (libSig? callee).isSome) := by
           cases hg : funs.get? callee with
           | some _ =>
             left; simp only [Std.HashMap.get?_eq_getElem?] at hg
@@ -1240,7 +1240,7 @@ private theorem checkStmt_ok {funs : Std.HashMap String CFunc} {libs cv : List S
     (hs : ∀ x ∈ scope, x ∈ L) (hd : ∀ p ∈ declaredTypes s, p.1 ∈ L)
     (ht : ∀ x ∈ stepNames s, x ∈ L)
     (h : checkStmt funs libs scope cv fn loc ec et s = .ok sc) :
-    ((∀ g ∈ callsS s, funs.contains g ∨ (libs.contains g ∧ (heapFn? g).isSome)) ∧
+    ((∀ g ∈ callsS s, funs.contains g ∨ (libs.contains g ∧ (libSig? g).isSome)) ∧
       ∀ x ∈ varsS s, x ∈ L) ∧ ∀ x ∈ sc, x ∈ L := by
   match s, h with
   | .decl n ty init, h | .obj n ty init, h =>
@@ -1379,7 +1379,7 @@ private theorem checkStmt_ok {funs : Std.HashMap String CFunc} {libs cv : List S
     have := checkExpr_ok e h0
     obtain ⟨-, hc⟩ := foldlM_ok (fun b => ∀ x ∈ b, x ∈ L)
       (fun a => ∀ lbl body, a.1 = .mk lbl body → ∀ s ∈ body,
-        (∀ g ∈ callsS s, funs.contains g ∨ (libs.contains g ∧ (heapFn? g).isSome)) ∧
+        (∀ g ∈ callsS s, funs.contains g ∨ (libs.contains g ∧ (libSig? g).isSome)) ∧
           ∀ x ∈ varsS s, x ∈ L)
       (fun ⟨c, hcm⟩ _ b b' hb hf => by
         cases c with
@@ -1549,7 +1549,7 @@ private theorem validate_ok {p : CProgram} {vp : ValidatedProgram} (h : validate
 private theorem validateFunc_ok {funs : Std.HashMap String CFunc} {libs ec : List String}
     {et : List CEnumDef} {statics : List CStatic} {f : CFunc}
     (h : validateFunc funs libs ec et statics f = .ok ()) : ∀ s ∈ f.body,
-      (∀ g ∈ callsS s, funs.contains g ∨ (libs.contains g ∧ (heapFn? g).isSome)) ∧
+      (∀ g ∈ callsS s, funs.contains g ∨ (libs.contains g ∧ (libSig? g).isSome)) ∧
       ∀ x ∈ varsS s, x ∈ f.params.map (·.name) ++ f.body.flatMap declaredNames ++
         f.body.flatMap stepNames ++ statics.map (·.name) ++ funs.toList.map (·.1) ++
         (funs.toList.map (·.1)).map fnObj := by
@@ -1581,7 +1581,7 @@ theorem validate_prog {p : CProgram} {vp : ValidatedProgram} (h : validate p = .
 -- function the table holds, or a library function it declared
 theorem validate_calls {p : CProgram} {vp : ValidatedProgram} (h : validate p = .ok vp)
     {f : CFunc} (hf : f ∈ p.functions) {g : String} (hg : g ∈ f.body.flatMap callsS) :
-    vp.funs.contains g ∨ (p.libs.contains g ∧ (heapFn? g).isSome) := by
+    vp.funs.contains g ∨ (p.libs.contains g ∧ (libSig? g).isSome) := by
   obtain ⟨s, hs, hg⟩ := List.mem_flatMap.mp hg
   exact (validateFunc_ok ((validate_ok h).2.2 f hf) s hs).1 g hg
 

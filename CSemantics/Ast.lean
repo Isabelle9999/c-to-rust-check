@@ -215,6 +215,9 @@ structure CStatic where
   -- a string literal's object (6.4.5p6), read-only; bytes: its bytes,
   -- without the null
   lit     : Option (List Nat) := none
+  -- one of the three standard streams (C11 7.21.1p3), 0 stdin, 1 stdout,
+  -- 2 stderr
+  stream  : Option Nat := none
   deriving Repr, BEq
 
 structure CProgram where
@@ -226,7 +229,7 @@ structure CProgram where
   asserts   : List (CExpr × Option Loc) := []
   statics   : List CStatic := []
   -- the library functions the program declared at file scope (C11 7.22.3's
-  -- four), in declaration order
+  -- four and 7.21.7's), in declaration order
   libs      : List String := []
   deriving Repr, BEq
 

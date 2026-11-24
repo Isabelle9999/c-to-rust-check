@@ -85,8 +85,9 @@ def _loc_str(path: str, coord: object | None) -> str:
 def _cpp(path: str) -> str:
     """The unit as the oracle's gcc preprocesses it, line markers kept; a
     failure is rejected at gcc's first error."""
+    inc = os.path.join(os.path.dirname(os.path.abspath(__file__)), "include")
     res = subprocess.run(
-        ["gcc", "-E", "-std=c11", "-nostdinc", "-iquote"]
+        ["gcc", "-E", "-std=c11", "-nostdinc", "-isystem", inc, "-iquote"]
         + [os.path.dirname(path) or ".", path],
         capture_output=True,
         env={**os.environ, "LC_ALL": "C"},
@@ -102,7 +103,7 @@ def _cpp(path: str) -> str:
             file_, line, _ = loc.rsplit(":", 2)
             with open(file_, encoding="utf-8", errors="replace") as f:
                 text = f.read().splitlines()[int(line) - 1]
-            # program-entry brings the standard headers
+            # a standard header the repo has none of
             if re.match(r"\s*#\s*include\s*<" + re.escape(name[1]) + ">", text):
                 raise Reject(f"{loc}: RejectUnsupported(include <{name[1]}>)")
         raise Reject(f"{loc}: RejectUnsupported(preprocessor: {msg})")
@@ -160,16 +161,31 @@ _ITYPE_MAP: dict[tuple[str, ...], str] = {
     ("int", "long", "long", "unsigned"): "ullong",
 }
 
-# C11 7.22.3: the allocation functions a program may declare at file scope,
-# each with its own prototype's result and parameter types, size_t as
-# unsigned long on x86-64
+# the library functions a program may declare at file scope, the repo's
+# headers or its own declarations: each with its prototype's result and
+# parameter types and its clause, 7.22.3's allocation functions and
+# 7.21.7's character i/o; size_t as unsigned long on x86-64
 _VOIDP: dict[str, object] = {"ptr": "void"}
-_HEAP_PROTOS: dict[str, tuple[object, list[object]]] = {
-    "malloc": (_VOIDP, ["ulong"]),
-    "calloc": (_VOIDP, ["ulong", "ulong"]),
-    "realloc": (_VOIDP, [_VOIDP, "ulong"]),
-    "free": ("void", [_VOIDP]),
+_FILEP: dict[str, object] = {"ptr": {"struct": "__file"}}
+_CSTR: dict[str, object] = {"ptr": {"const": True, "type": "char"}}
+_LIB_PROTOS: dict[str, tuple[object, list[object], str]] = {
+    "malloc": (_VOIDP, ["ulong"], "7.22.3"),
+    "calloc": (_VOIDP, ["ulong", "ulong"], "7.22.3"),
+    "realloc": (_VOIDP, [_VOIDP, "ulong"], "7.22.3"),
+    "free": ("void", [_VOIDP], "7.22.3"),
+    "fgetc": ("int", [_FILEP], "7.21.7.1"),
+    "fgets": ({"ptr": "char"}, [{"ptr": "char"}, "int", _FILEP], "7.21.7.2"),
+    "fputc": ("int", ["int", _FILEP], "7.21.7.3"),
+    "fputs": ("int", [_CSTR, _FILEP], "7.21.7.4"),
+    "getc": ("int", [_FILEP], "7.21.7.5"),
+    "getchar": ("int", [], "7.21.7.6"),
+    "putc": ("int", ["int", _FILEP], "7.21.7.7"),
+    "putchar": ("int", ["int"], "7.21.7.8"),
+    "puts": ("int", [_CSTR], "7.21.7.9"),
 }
+
+# 7.21.1p3: the standard streams, objects the library defines
+_STREAMS = {"stdin": 0, "stdout": 1, "stderr": 2}
 
 # #pragma pack, which survives gcc -E as a #pragma line: the forms gcc and
 # clang share on x86-64, (N), (), (push), (push, N) and (pop)
@@ -426,14 +442,15 @@ class Exporter:
     def _declare(self, name: str, param: bool = False) -> str:
         """Bind name in the innermost scope; a name another scope of this
         function already declared gets a fresh one (C11 6.2.1p4), so names
-        stay unique per function; so does a local named like a function,
-        which it hides only to its block's end."""
+        stay unique per function; so does a local named like a function or
+        a standard stream, which it hides only to its block's end."""
         scope = self._scopes[-1]
         if name in scope:
             return scope[name]  # same scope twice: validation rejects it
         new, k = name, 0
         while (
             new in self._used
+            or new in _STREAMS
             or (new in self._fnames and not (param and k == 0))
             or (k > 0 and new in self._taken)
         ):
@@ -467,7 +484,7 @@ class Exporter:
         members: list = []
         for e in node.values.enumerators if node.values else []:
             if e.name in self._libs or (
-                e.name in self._ufn and e.name not in _HEAP_PROTOS
+                e.name in self._ufn and e.name not in _LIB_PROTOS
             ):
                 # 6.7p3, or hiding a function (6.2.1p4)
                 self._reject(
@@ -598,7 +615,29 @@ class Exporter:
             # 6.9p2
             self._reject(coord, f"RejectUnsupported({st} at file scope)")
         prev = self._file.get(node.name)
-        if node.name in _HEAP_PROTOS and (
+        if node.name in _STREAMS:
+            # the library's object, as the header declares it (7.21.1p3)
+            if (
+                st != "extern"
+                or node.init is not None
+                or node.name in self._fdecls
+                or _no_typedef(self._obj_type(node)) != _FILEP
+            ):
+                self._reject(
+                    coord, f"RejectUnsupported({node.name} declared as an object)"
+                )
+            entry = self._entry(node.name, node)
+            if prev is not None:
+                prev["redecls"].append(entry["type"])
+                return
+            entry["stream"] = _STREAMS[node.name]
+            entry["internal"] = False
+            entry["defined"] = True
+            entry["coord"] = coord
+            self._file[node.name] = entry
+            self._statics.append(entry)
+            return
+        if node.name in _LIB_PROTOS and (
             node.name in self._libs
             or not (prev["internal"] if prev else st == "static")
         ):
@@ -649,7 +688,7 @@ class Exporter:
         """A block-scope static (6.2.4p3) is an object for the whole run, under
         a name no other declaration in the file has; a block-scope extern
         names the file-scope object (6.2.2p4)."""
-        if node.name in _HEAP_PROTOS and (
+        if node.name in _LIB_PROTOS and (
             self._storage(node) == "extern" or node.name in self._libs
         ):
             # an extern one is reserved (7.1.3), a static one hides the
@@ -663,6 +702,11 @@ class Exporter:
                 getattr(node, "coord", None), f"RejectUnsupported({node.name} {what})"
             )
         if self._storage(node) == "extern":
+            if node.name in _STREAMS:
+                self._reject(
+                    getattr(node, "coord", None),
+                    f"RejectUnsupported(extern {node.name} in a block)",
+                )
             if node.init is not None:
                 # 6.7.9p5
                 self._reject(
@@ -820,7 +864,7 @@ class Exporter:
                 ext[name] = fn
         # an internal name an earlier unit has, or any unit's external one,
         # is renamed
-        self._fnames = set(_HEAP_PROTOS)
+        self._fnames = set(_LIB_PROTOS)
         self._hoist, self._xobj, self._xdefs = {}, {}, {}
         prior: set[str] = set()
         maps = []
@@ -829,7 +873,10 @@ class Exporter:
             for node in tree.ext:
                 if _is_object(node) and node.name not in gname:
                     n = node.name
-                    if link[n][1]:
+                    if n in _STREAMS:
+                        # the library's name, a local renamed instead
+                        gname[n] = n
+                    elif link[n][1]:
                         clash = n in inner or n in prior or n in ext
                         gname[n] = fresh(n) if clash else n
                     else:
@@ -956,7 +1003,7 @@ class Exporter:
                 if base is ent:
                     statics.append(ent)
                     continue
-                if ent["defined"] and base["defined"]:
+                if ent["defined"] and base["defined"] and "stream" not in ent:
                     # 6.9p5, a tentative definition one too (6.9.2p2)
                     name = back.get(ent["name"], ent["name"])
                     self._reject(
@@ -986,7 +1033,7 @@ class Exporter:
         result: dict = {
             "file": os.path.basename(paths[0]),
             "functions": funcs,
-            "schema_version": 21,
+            "schema_version": 22,
         }
         # one called before its declaration is left out, so validate rejects
         # the call as undeclared (UnknownFunction)
@@ -1043,7 +1090,7 @@ class Exporter:
             elif isinstance(node, c_ast.FuncDef):
                 funcs.append(self._func(node))
             elif isinstance(node, c_ast.Decl) and isinstance(node.type, c_ast.FuncDecl):
-                if node.name in _HEAP_PROTOS:
+                if node.name in _LIB_PROTOS:
                     self._lib_decl(node)
                 else:
                     self._fn_decl(node, False)
@@ -1068,9 +1115,9 @@ class Exporter:
                 isinstance(node, c_ast.Decl)
                 and isinstance(node.type, (c_ast.Struct, c_ast.Union))
                 and not node.name
-                and node.type.decls is not None
             ):
-                # bare struct or union definition at file scope
+                # bare struct or union definition at file scope, or a tag
+                # declared incomplete (6.7.2.3p7)
                 self._register_struct(node.type, getattr(node, "coord", None))
             elif isinstance(node, c_ast.Decl) and isinstance(node.type, c_ast.Enum):
                 # bare enum definition at file scope: enum E { A, B };
@@ -1400,7 +1447,7 @@ class Exporter:
                     getattr(p, "coord", None),
                     "RejectUnsupported(parameter without a name)",
                 )
-            if p.name in _HEAP_PROTOS and p.name in self._libs:
+            if p.name in _LIB_PROTOS and p.name in self._libs:
                 # it hides the declared function (6.2.1p4)
                 self._reject(
                     getattr(p, "coord", None),
@@ -1423,12 +1470,13 @@ class Exporter:
     # ── function ──────────────────────────────────────────────────────────────
 
     def _lib_decl(self, node: c_ast.Decl) -> None:
-        """A file-scope function declaration: one of C11 7.22.3's four, with
+        """A file-scope function declaration: one of the library's, with
         its own prototype; a repeated identical one is one declaration
         (6.7p3)."""
         coord = getattr(node, "coord", None)
         name = node.name
-        proto = _HEAP_PROTOS[name]
+        ret0, params0, clause = _LIB_PROTOS[name]
+        bad = f"RejectUnsupported({name} not its {clause} prototype)"
         st = self._storage(node)
         if st not in ("", "extern"):
             self._reject(coord, f"RejectUnsupported(storage {st} on {name})")
@@ -1446,14 +1494,15 @@ class Exporter:
             if isinstance(ret_decl, c_ast.PtrDecl)
             else self._scalar_type(ret_decl)
         )
-        # a prototype need name no parameter (6.7.6.3p1)
+        # a prototype need name no parameter (6.7.6.3p1), and () is none
+        if func_decl.args is None:
+            self._reject(coord, bad)
+        args = func_decl.args.params
         params: list[object] = []
         self._plist += 1
-        for p in func_decl.args.params if func_decl.args else []:
+        for p in [] if self._void_params(args) else args:
             if isinstance(p, c_ast.EllipsisParam):
-                self._reject(
-                    coord, f"RejectUnsupported({name} not its 7.22.3 prototype)"
-                )
+                self._reject(coord, bad)
                 raise Reject("unreachable")
             ty = _no_typedef(self._param_type(p.type))
             # a parameter's own qualifier is not its type's (6.7.6.3p15)
@@ -1461,8 +1510,8 @@ class Exporter:
                 ty = ty["type"]
             params.append(ty)
         self._plist -= 1
-        if (_no_typedef(ret), params) != proto:
-            self._reject(coord, f"RejectUnsupported({name} not its 7.22.3 prototype)")
+        if (_no_typedef(ret), params) != (ret0, params0):
+            self._reject(coord, bad)
         if name not in self._libs:
             self._libs.append(name)
 
@@ -1546,7 +1595,7 @@ class Exporter:
 
     def _func(self, node: c_ast.FuncDef) -> dict:  # type: ignore[type-arg]
         decl = node.decl
-        if decl.name in _HEAP_PROTOS:
+        if decl.name in _LIB_PROTOS:
             # C11 7.1.3: the name is reserved
             self._reject(
                 getattr(decl, "coord", None),
@@ -1619,7 +1668,7 @@ class Exporter:
                 )
             if isinstance(item, c_ast.StaticAssert):
                 self._static_assert(item)
-            elif fn and item.name not in _HEAP_PROTOS:
+            elif fn and item.name not in _LIB_PROTOS:
                 self._fn_decl(item, True)
             elif _is_object(item) and set(item.storage or []) & {"static", "extern"}:
                 self._block_static(item)
@@ -1706,7 +1755,7 @@ class Exporter:
             # a for declaration (6.8.5p3), or not an object in a block
             self._reject(coord, f"RejectUnsupported({st} declaration here)")
         ty = self._obj_type(node)
-        if node.name in _HEAP_PROTOS and node.name in self._libs:
+        if node.name in _LIB_PROTOS and node.name in self._libs:
             # it hides the declared function (6.2.1p4)
             self._reject(
                 coord, f"RejectUnsupported({node.name} hides the library function)"
@@ -1903,7 +1952,7 @@ class Exporter:
             if (
                 local is None
                 and node.name in self._fnames
-                and node.name not in _HEAP_PROTOS
+                and node.name not in _LIB_PROTOS
             ):
                 e = self._fdecls.get(node.name)
                 inner = [sc for sc in self._scopes if sc.get(node.name) == ""]
@@ -1989,12 +2038,12 @@ class Exporter:
                 return {"args": args, "fn": fn, "kind": "callptr"}
             name = node.name.name
             # called before its declaration: undeclared (6.5.1p2)
-            if name in _HEAP_PROTOS and name not in self._libs:
+            if name in _LIB_PROTOS and name not in self._libs:
                 self._unseen.add(name)
             call = {"args": args, "kind": "call", "name": self._ren.get(name, name)}
             e = self._fdecls.get(name)
             inner = [sc for sc in self._scopes if sc.get(name) == ""]
-            if name not in _HEAP_PROTOS and (e is None or not (e["file"] or inner)):
+            if name not in _LIB_PROTOS and (e is None or not (e["file"] or inner)):
                 # no declaration visible (6.5.1p2)
                 self._reject(node.coord, f"RejectUnsupported({name} undeclared)")
             # no visible declaration with a prototype (6.5.2.2p6, 6.2.7p3)

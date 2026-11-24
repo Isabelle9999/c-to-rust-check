@@ -30,7 +30,7 @@ _PROGRAMS = sorted(
 
 _REJECTIONS = [
     ("goto", "RejectUnsupported(ParseError)"),
-    ("preprocessor", "RejectUnsupported(include <stdio.h>)"),
+    ("preprocessor", "RejectUnsupported(include <setjmp.h>)"),
     ("float", "RejectFloat"),
     ("flexible", "RejectUnsupported(flexible array member not last)"),
     ("struct", "RejectUnsupported(struct or union defined in a block)"),
@@ -111,14 +111,14 @@ def test_reject(name: str, error: str) -> None:
 
 
 def test_golden_schema_version() -> None:
-    """Every golden JSON must carry schema_version: 21."""
+    """Every golden JSON must carry schema_version: 22."""
     for name in _PROGRAMS:
         golden = os.path.join(_GOLDENS, f"{name}.json")
         with open(golden) as f:
             data = json.load(f)
         assert (
-            data.get("schema_version") == 21
-        ), f"{name}.json missing schema_version: 21"
+            data.get("schema_version") == 22
+        ), f"{name}.json missing schema_version: 22"
 
 
 def test_reject_label_decl_full_message() -> None:
@@ -855,7 +855,7 @@ def test_heap_decls(tmp_path: Any) -> None:
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
     assert data["libs"] == ["malloc", "calloc", "realloc", "free"]
-    assert data["schema_version"] == 21
+    assert data["schema_version"] == 22
     calls = [
         e
         for e in _collect_exprs(data["functions"][0])
@@ -934,6 +934,103 @@ def test_heap_decl_rejects(tmp_path: Any) -> None:
         ), f"{src}: {result.stderr.strip()}"
 
 
+_STD_SRC = (
+    "#include <stdio.h>\n"
+    "#include <stdlib.h>\n"
+    "#include <stddef.h>\n"
+    "#include <limits.h>\n"
+    "#include <stdbool.h>\n"
+    "#include <stdint.h>\n"
+    "#include <stdio.h>\n"
+    "static int k = INT_MAX;\n"
+    "int f(int n) {\n"
+    "  FILE *fp = stderr;\n"
+    "  size_t a = 1; int64_t b = 2; uint8_t c = 3; int_fast16_t d = 4;\n"
+    "  int e = EOF; bool t = true;\n"
+    "  int stdout = n;\n"
+    "  return (fp == stdin) + (int)a + (int)b + c + (int)d + e + t + stdout + k; }\n"
+)
+
+
+def test_std_headers(tmp_path: Any) -> None:
+    """The repo's six headers, one included twice: their library functions
+    in header order, the three streams under their own names, the types
+    and macros as glibc gives them on x86-64."""
+    path = tmp_path / "t.c"
+    path.write_text(_STD_SRC)
+    result = subprocess.run(
+        ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)
+    assert data["libs"] == [
+        "fgetc",
+        "fgets",
+        "fputc",
+        "fputs",
+        "getc",
+        "getchar",
+        "putc",
+        "putchar",
+        "puts",
+        "malloc",
+        "calloc",
+        "realloc",
+        "free",
+    ]
+    statics = {s["name"]: s for s in data["statics"]}
+    assert [(n, s.get("stream")) for n, s in statics.items()] == [
+        ("stdin", 0),
+        ("stdout", 1),
+        ("stderr", 2),
+        ("k", None),
+    ]
+    assert statics["k"]["init"]["value"] == 2147483647
+    body = data["functions"][0]["body"]
+    decls = {s["name"]: s for s in body if s["kind"] == "decl"}
+    assert decls["fp"]["type"] == {"ptr": {"struct": "__file", "typedef": "FILE"}}
+    assert [decls[n]["type"]["type"] for n in "abcd"] == [
+        "ulong",
+        "long",
+        "uchar",
+        "long",
+    ]
+    lit = {"kind": "intlit", "radix": 10, "suffix": "", "value": 1}
+    assert decls["e"]["init"] == {"e": lit, "kind": "unop", "op": "-"}
+    assert decls["t"]["init"] == lit
+    # the local renamed, the stream keeping its name
+    assert "stdout" not in decls and decls["stdout_1"]["type"] == "int"
+    refs = {e["name"] for e in _collect_exprs(body[-1]) if e.get("kind") == "var"}
+    assert {"stdin", "stdout_1", "k"} <= refs
+
+
+_STD_REJECTS = [
+    ("#include <stdio.h>\nint putchar(char);", "putchar not its 7.21.7.8 prototype"),
+    ("#include <stdio.h>\nint puts(const char *s){ return *s; }", "definition of puts"),
+    ("#include <stdio.h>\nFILE *stdout;", "stdout declared as an object"),
+    (
+        "#include <stdio.h>\nint g(void){ extern FILE *stderr; return 0; }",
+        "extern stderr in a block",
+    ),
+    ("#include <setjmp.h>", "include <setjmp.h>"),
+]
+
+
+def test_std_header_rejects(tmp_path: Any) -> None:
+    """A declaration the repo's headers' library does not allow, and a
+    header the repo has none of."""
+    for i, (src, error) in enumerate(_STD_REJECTS):
+        path = tmp_path / f"t{i}.c"
+        path.write_text(src + "\nint f(void){ return 0; }\n")
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+        )
+        assert result.returncode == 2, src
+        assert result.stderr.strip().endswith(
+            f"RejectUnsupported({error})"
+        ), f"{src}: {result.stderr.strip()}"
+
+
 _FN_DECLS_SRC = (
     "int g(int);\n"
     "int h(int, const int b);\n"
@@ -967,6 +1064,8 @@ def test_fn_decls(tmp_path: Any) -> None:
     data = json.loads(result.stdout)
     funcs = {fn["name"]: fn for fn in data["functions"]}
     assert list(funcs) == ["si", "f", "g", "h", "s", "t"]
+    # 7.21.7.9's prototype, a library declaration
+    assert data["libs"] == ["puts"]
     # a prototype before the call, and an extern after the definition
     assert funcs["g"]["redecls"] == [_FN1, _FN1]
     assert funcs["h"]["redecls"] == [_FN2, _FN2]
@@ -1126,7 +1225,7 @@ def test_fn_pointer_types(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 21
+    assert data["schema_version"] == 22
     funcs = {fn["name"]: fn for fn in data["functions"]}
     assert funcs["apply"]["params"][0]["type"] == {"ptr": _FN2}
     assert funcs["pick"]["ret"] == {"ptr": _FN2}
@@ -1412,7 +1511,7 @@ def test_pragma_pack(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 21
+    assert data["schema_version"] == 22
     assert [(s["name"], s.get("pack")) for s in data["structs"]] == [
         ("a", None),
         ("b", 1),
@@ -1555,19 +1654,20 @@ def test_preprocess(tmp_path: Any) -> None:
 
 
 def test_preprocess_rejects(tmp_path: Any) -> None:
-    """A standard header until program-entry, a missing header and #error,
-    each at gcc's location, and a rejection in a header at the header's."""
-    (tmp_path / "std.h").write_text("int a;\n#include <stdio.h>\n")
+    """A standard header the repo has none of, a missing header and
+    #error, each at gcc's location, and a rejection in a header at the
+    header's."""
+    (tmp_path / "std.h").write_text("int a;\n#include <setjmp.h>\n")
     (tmp_path / "plus.h").write_text("int h(void) { return +1; }\n")
     cases = [
-        ("#include <stdio.h>\n", "t0.c:1:10", "include <stdio.h>"),
+        ("#include <setjmp.h>\n", "t0.c:1:10", "include <setjmp.h>"),
         (
             'int a;\n#include "nope.h"\n',
             "t1.c:2:10",
             "preprocessor: nope.h: No such file or directory",
         ),
         ("#error stop here\n", "t2.c:1:2", "preprocessor: #error stop here"),
-        ('#include "std.h"\n', "std.h:2:10", "include <stdio.h>"),
+        ('#include "std.h"\n', "std.h:2:10", "include <setjmp.h>"),
         ('#include "plus.h"\n', "plus.h:1:23", "UnaryOp.op=+"),
     ]
     for i, (src, loc, error) in enumerate(cases):
@@ -1598,7 +1698,7 @@ def test_flexible_member(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 21
+    assert data["schema_version"] == 22
     s, t = data["structs"]
     assert [(m["name"], m.get("flex")) for m in s["fields"]] == [
         ("n", None),

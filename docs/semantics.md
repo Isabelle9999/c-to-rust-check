@@ -2836,17 +2836,45 @@ translation units, which the front end links by name into one program
   does not warn of a mismatch across units, and none of the oracle's five
   builds checks it, so the traps are the fixture's alone.
 - **Preprocessing.**  The front end runs the oracle's pinned gcc as the
-  preprocessor on each unit, `gcc -E -std=c11 -nostdinc -iquote <the
-  unit's directory>` (`VERSIONS.md`), with `LC_ALL=C` so its messages are
-  matched in English, and parses its output.  `#include "x.h"` of the
-  program's own headers, `#define`, conditionals and include guards work;
-  a trigraph is gcc's (§5.10); `#pragma pack` survives as a pragma line,
-  `_Pragma` too (§5.17).  `#include <name>` is rejected
-  (`RejectUnsupported(include <name>)`) at gcc's location until the repo's
-  own standard headers exist; any other failure of gcc is
+  preprocessor on each unit, `gcc -E -std=c11 -nostdinc -isystem
+  frontend/include -iquote <the unit's directory>` (`VERSIONS.md`), with
+  `LC_ALL=C` so its messages are matched in English, and parses its
+  output.  `#include "x.h"` of the program's own headers, `#define`,
+  conditionals and include guards work; a trigraph is gcc's (§5.10);
+  `#pragma pack` survives as a pragma line, `_Pragma` too (§5.17).
+  `#include <name>` reads the repo's own header of that name; one the repo
+  has none of is rejected (`RejectUnsupported(include <name>)`) at gcc's
+  location; any other failure of gcc is
   `RejectUnsupported(preprocessor: <gcc's message>)`, at gcc's location or,
   when it gives none, at the unit's path.  A rejection inside a header is
   located in the header.
+- **Standard headers.**  `frontend/include` holds `stdio.h`, `stdlib.h`,
+  `stddef.h`, `limits.h`, `stdbool.h` and `stdint.h`, written for this repo
+  (MIT).  Their types and macro values are glibc's on x86-64 (`size_t`
+  `unsigned long`, `ptrdiff_t` and `intptr_t` `long`, the fast 16-, 32-
+  and 64-bit types `long` and `unsigned long`, `CHAR_MIN` -128,
+  `MB_LEN_MAX` 16, `EOF` -1, `EXIT_FAILURE` 1).  Each declares only what
+  the semantics provides: `stdlib.h` 7.22.3's four allocation functions,
+  `stdio.h` 7.21.7's `fgetc`, `fgets`, `fputc`, `fputs`, `getc`,
+  `getchar`, `putc`, `putchar` and `puts`, `FILE` as `typedef struct
+  __file FILE`, and `stdin`, `stdout` and `stderr` as `extern FILE *`
+  objects.  A call of anything else is the undeclared-name rejection.  A
+  library function is reserved (7.1.3): one declared with another type is
+  `RejectUnsupported(<name> not its <clause> prototype)`, a definition of
+  one `RejectUnsupported(definition of <name>)`.  A stream is the library's
+  object: it keeps its name, a local of that name is renamed, another
+  file-scope declaration of the name is `RejectUnsupported(<name> declared
+  as an object)`, and a block-scope `extern` of it `RejectUnsupported(extern
+  <name> in a block)`.  The elaborated render includes the real `stdio.h`
+  and `stdlib.h` for the names it uses and prints none of their
+  declarations, so it compiles against glibc's headers.
+- **Incomplete struct types.**  A struct or union tag the program never
+  defines (`struct opaque;`, or `FILE`) is an incomplete type (6.2.5p22,
+  6.7.2.3p8): a pointer to it may be declared, compared and passed, and an
+  object, array element, member or parameter of it, a dereference, pointer
+  arithmetic, an index and `sizeof` through a pointer to it are rejected
+  (`IncompleteType`, or the importer's error for `sizeof` of the type
+  itself, which it reads as a value).
 - **Locations.**  Line markers give each location its file and line, so a
   trap or a rejection in a header names the header (§8).  Columns are
   those of the preprocessed text, which differ from the source's where gcc
@@ -3136,10 +3164,10 @@ line markers gcc keeps give each location its file and line, and columns
 are those of the preprocessed text, which differ from the source's where
 gcc changed the line (a comment, a macro, a spliced line).  A failure of
 the preprocessor is a rejection, `RejectUnsupported(include <name>)` for
-a standard header and `RejectUnsupported(preprocessor: <gcc's message>)`
-otherwise, at gcc's location.  The current schema version is **21** (field
-`schema_version: 21` in the top-level object); the Lean importer accepts only
-21 and rejects anything else with an error naming the found and expected
+a standard header the repo has none of and `RejectUnsupported(preprocessor:
+<gcc's message>)` otherwise, at gcc's location.  The current schema version
+is **22** (field `schema_version: 22` in the top-level object); the Lean
+importer accepts only 22 and rejects anything else with an error naming the found and expected
 versions.  Schema v6 gives an array type its length, `{"array": T, "len":
 E}` (§3).  Schema v5 carries case labels, enumerator values and
 `_Static_assert` conditions as expressions, each an integer constant
