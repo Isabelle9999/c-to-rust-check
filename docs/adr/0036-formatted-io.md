@@ -71,6 +71,10 @@ call, which the core does not carry.
     parameters does not apply to them; its elaborated form is unchanged.
   - scanf's `%d` into an `unsigned int *` is accepted, as the task gives
     it, though gcc's `-pedantic-errors` rejects it.
+  - An `sscanf` string that overlaps a `%s`, `%[` or `%c` destination
+    (7.21.6.7p2) is not detected: the string is read to its null before
+    any store, so the stores are of the bytes as they were, a deviation
+    in docs/semantics.md §5's table, as for `sprintf`'s overlap.
 
 ## Grounds
 
@@ -124,7 +128,9 @@ and `0xg`, stdin's one position with `getchar` and `fgets`, `EOF` at the
 start, the counts at matching failures, a short `%5c`, four scansets, a
 local string, `fscanf` of each stream and `%u` into an `int *`; the four
 out of range store glibc's values in defined mode and trap `scanRange`
-on their lines in detection mode; the six undefined cases trap on their
+on their lines in detection mode, and `%d` into a `long` through an
+`int *` traps `aliasViolation` there, as the same store by the program
+does; the six undefined cases trap on their
 lines. gcc's build under the oracle's gcc+ubsan+asan flags reports a
 `SUMMARY` for each store past an array, from ASan's scanf interceptor,
 and none for an in-range defined case; not for the unterminated `sscanf`

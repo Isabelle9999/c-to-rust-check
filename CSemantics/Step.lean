@@ -527,7 +527,9 @@ def scanIn (det : Bool) (mem : Mem) (fv : Value) (inp : List UInt8) :
 -- scanIn, then each store through its pointer in vs, in order (p10): an
 -- integer at the pointee's type by store, a value 64 bits, the
 -- conversion's type or the object's cannot hold scanRange in detection
--- mode, else as glibc stores it, reduced to the object's width; c's, s's
+-- mode, else as glibc stores it, reduced to the object's width; a type the
+-- object's effective type refuses aliasViolation there, by effTypeOk as
+-- storeAt; c's, s's
 -- and ['s bytes by storeChars. the memory, the bytes consumed, the result
 def scanCall (det : Bool) (mem : Mem) (fv : Value) (inp : List UInt8) (vs : List Value) :
     Except Trap (Mem × Nat × Int) := do
@@ -539,6 +541,7 @@ where
     | .int v ok :: as, .ptr t p :: vs => do
         let .scalar it _ := t | throw (.notCore "io-arg")
         if det && !(ok && it.minVal x86_64 ≤ v && v ≤ it.maxVal x86_64) then throw .scanRange
+        effTypeOk det mem t p
         let m ← (store mem p (.int it (mkVal it v).toIntVal)).mapError memTrap
         go (if det then recordEffTy m t p else m) as vs
     | .chars bs :: as, .ptr _ p :: vs => do go (← storeChars det mem p bs) as vs

@@ -138,5 +138,7 @@ int f(int k) {
     if (k == 25) { int *z = 0; return scanf("%d", z); }
     if (k == 26) { char a[2] = {'5', '6'}; return sscanf(a, "%d", &n); }
     if (k == 27) return fscanf((FILE *)&k, "%d", &n);
+    /* an int store into a long: gcc's bytes, aliasViolation in detection mode */
+    if (k == 28) { long l = 0; n = sscanf("5", "%d", (int *)&l); return n * 10 + (l == 5); }
     return 0;
 }

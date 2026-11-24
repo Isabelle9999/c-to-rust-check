@@ -555,6 +555,7 @@ this semantics does.
 | An integer argument of a printf conversion's signed or unsigned counterpart type whose value its own type cannot represent (`printf("%u", -1)`, `printf("%d", 3000000000u)`; 7.21.6.1p9, 7.16.1.1p2) | Undefined behavior | Defined mode prints what glibc prints, the value reduced to the conversion's type as `va_arg` reads it; detection mode traps `.trapped .fmtArg`, J.2 154, on the call (§5.21) |
 | A converted value that the object a scanf conversion stores to cannot represent (`sscanf("99999999999", "%d", &i)`, `%u` of `-1`, `%hhd` of 300; 7.21.6.2p10) | Undefined behavior | Defined mode stores glibc's value, strtol's or strtoul's over 64 bits, saturated, reduced modulo 2^N to the object's width; detection mode traps `.trapped .scanRange`, J.2 166, on the call (§5.21) |
 | `sprintf` or `snprintf` whose destination overlaps a `%s` argument (7.21.6.6p2, 7.21.6.5p2) | Undefined behavior | Not detected: the output is formed from the arguments before any byte is stored, so the call stores that output and does not trap (§5.21) |
+| `sscanf` whose string overlaps a `%s`, `%[` or `%c` destination (7.21.6.7p2) | Undefined behavior | Not detected: the string is read to its null before any store, so the stores are of the bytes as they were (§5.21) |
 | A value copied into allocated storage as an array of character type | The destination takes the source's effective type (6.5p6) | Each character store leaves the byte it writes with none, the type it had removed, so a later access to those bytes at any type is allowed until a non-character store types them again: a gap in detection mode, which reports no 6.5p7 violation there (§5.15) |
 | A member access on allocated storage through a struct type the bytes were not stored as (`((struct B *)p)->y` over bytes stored as a `struct A`) | Undefined behavior when the struct's type is not one 6.5p7 allows for the object (6.5.2.3p3, 6.5p7) | Only the member's own scalar is checked against the bytes' records; the struct the access goes through is not, since allocated storage has no declared aggregate to check it against: a gap in detection mode (§5.15). A bit-field's own bits are not checked either: its read passes no load to `effTypeOk`, and `Mem.layouts` holds no bit-field for `heapReadOk` to walk, so `((struct bf *)m)->lo` over a stored `long` reads the bits in detection mode too (§5.17) |
 | A read of allocated storage through a union member (`((union u *)p)->s` over bytes stored as a `struct pt`) | Undefined behavior when the union's type is not one 6.5p7 allows for the object | Not checked in either mode, as every read through a union member of allocated storage is not (6.5.2.3p3 makes one a reinterpretation of the bytes): a gap in detection mode (§5.15) |
@@ -3494,8 +3495,10 @@ stores.
   ")` 0, `sscanf("5", "%d%%", &n)` 1).
 - **Stores** (p10), in order, each through its pointer, as a store by the
   program: an integer at the pointee's type by `store`, its effective
-  type recorded in detection mode, so a null pointer is `nullDeref` and
-  one past the array `oobDeref`; `c`'s, `s`'s and `[`'s bytes by
+  type recorded in detection mode, so a null pointer is `nullDeref`, one
+  past the array `oobDeref`, and in detection mode a type the object's
+  effective type refuses `aliasViolation` (`effTypeOk`, as `storeAt`;
+  6.5p7, 7.21.6.2p10); `c`'s, `s`'s and `[`'s bytes by
   `storeChars`, so a string longer than its array is `oobDeref` at the
   first byte past it.  The stores before a trap are made.
 - **Out of range** (p10).  A value outside 64 bits, the conversion's
@@ -3513,7 +3516,10 @@ stores.
   (glibc, probed: `fscanf(stdout, "%d", &x)` and `fscanf(stderr, " ")`
   give -1).  **sscanf** reads its string by `strAt` to its null before the
   scan, so a missing null is `oobDeref` and a null pointer `nullDeref`;
-  its scan ends at the null.
+  its scan ends at the null.  A string that overlaps a `%s`, `%[` or `%c`
+  destination (7.21.6.7p2) is not detected: the stores are of the string
+  as it was read, where glibc reads bytes already stored (§5's deviation
+  table).
 - **Footprints** (§5.7): `scanf` and `fscanf` write stdin's position and
   each object they store, `sscanf` reads its string with its null and
   writes each object it stores; so two `scanf` calls in one expression and
@@ -3553,7 +3559,9 @@ a later `getchar` shows each case's stdin position.  It compares each
 result and output with gcc and clang at `-O0` and `-O2`, the four out of
 range (`%d` of 99999999999, `%u` of -1, `%hhd` of 300, `%ld` of
 99999999999999999999) included, which store glibc's values in defined
-mode and trap `scanRange` on their lines in detection mode.  The six
+mode and trap `scanRange` on their lines in detection mode, and `%d`
+into a `long` through an `int *`, which stores gcc's bytes in defined
+mode and traps `aliasViolation` on its line in detection mode.  The six
 undefined cases trap on their lines in both modes: `%s`, `%3c` and
 `%[a-z]` past their arrays and an unterminated `sscanf` string
 (`oobDeref`), a null pointer (`nullDeref`), and a stream that is not one
