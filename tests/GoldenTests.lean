@@ -4882,7 +4882,7 @@ private def runIo : IO Unit := do
     (4, [], -1, "", ""), (5, [], -1, "", ""), (6, b "abc\nde", 6, "", ""),
     (7, b "ab\ncd", 111, "ab\ncdcd", ""), (8, b "q", 113111, "", ""),
     (9, b "abcdefg\n", 3, "abc|def|g\n|", ""), (10, b "xy\nz\n", 1332, "y\n", ""),
-    (11, [255, 0], 2549999, "", "")]
+    (11, [255, 0], 2549999, "", ""), (18, [], 1, "", "")]
   for (k, i, v, so, se) in defs do
     for d in [false, true] do
       match ← runSrcIO src [.scalar (vi32 k)] i d with
@@ -4947,8 +4947,6 @@ private def runIo : IO Unit := do
 -- block left at exit is a leak note, and main's other forms are BadMain
 private def runEntry : IO Unit := do
   let b (s : String) : List UInt8 := s.toUTF8.toList
-  -- no literal on the first line after the headers, which the front end
-  -- reads twice
   let hdr := "#include <stdio.h>\n#include <stdlib.h>\n"
   -- name, source, argv, stdin, stdout, stderr, status
   let defs : List (String × String × List String × String × String × String × Int) := [
@@ -4970,7 +4968,12 @@ private def runEntry : IO Unit := do
     ("leak", hdr ++ "int main(void) { int *p = malloc(4); if (!p) return 1; *p = 1; exit(0); }",
       [], "", "", "", 0),
     ("typedef", "typedef char *str;\nint main(int c, str v[]) { return c + (v[c] == 0); }",
-      [], "", "", "", 2)]
+      [], "", "", "", 2),
+    -- a literal on the line after the headers, and on one with their macros
+    ("first", hdr ++ "int main(void) { puts(\"hello\"); return 0; }", [], "", "hello\n", "", 0),
+    ("usage", hdr ++ "int main(int argc, char **argv) {\n  (void)argv;\n" ++
+      "  if (argc < 2) { fputs(\"usage: driver FILE\\n\", stderr); exit(EXIT_FAILURE); }\n" ++
+      "  return fputs(\"x\", stdout) == EOF; }", [], "", "", "usage: driver FILE\n", 1)]
   for (name, src, argv, i, so, se, st) in defs do
     for d in [false, true] do
       let (r, o) ← runMainSrc src argv (b i) d
@@ -5000,6 +5003,24 @@ private def runEntry : IO Unit := do
     let got ← verdict src
     if (got.splitOn "BadMain").length < 2 then
       throw (IO.userError s!"entry: {src}: expected BadMain, got {got}")
+  -- order notes (6.5.2.2p10): two calls on one stream, gcc "ba" and clang
+  -- "ab"; fgets's stores read beside its caller, gcc 219 and clang 194, as
+  -- a store by hand; none for two streams
+  let two := "static int two(int a, int b) { return a - b; }\n"
+  let rd := "static char *rd(char *b) { return fgets(b, 8, stdin); }\n" ++
+    "static char *wr(char *b) { b[0] = 'a'; return b; }\n" ++
+    "static int sum(char *p, char c) { return p[0] + c; }\n" ++
+    "int main(int argc, char **argv) {\n  char buf[8] = \"x\"; (void)argv;\n" ++
+    "  if (argc > 1) return sum(wr(buf), buf[0]);\n  return sum(rd(buf), buf[0]); }"
+  for (name, src, argv, want) in [
+      ("streams", hdr ++ two ++ "int main(void) { return two(putchar('a'), putchar('b')); }", [], [(4, ["putchar", "putchar"])]),
+      ("two", hdr ++ two ++ "int main(void) { int a = two(putchar('a'), fputc('b', stderr));\n" ++
+        "  return a + two(getchar(), fputs(\"c\", stderr)); }", [], []),
+      ("fgets", hdr ++ rd, [], [(9, ["rd"])]), ("store", hdr ++ rd, ["w"], [(8, ["wr"])])] do
+    for d in [false, true] do
+      let (_, o) ← runMainSrc src argv (b "q\n") d
+      let got := o.notes.map fun (l, cs) => ((l.map (·.line)).getD 0, cs)
+      if got != want then throw (IO.userError s!"entry: {name} detect={d}: expected notes {want}, got {got}")
   -- against gcc and clang, each run as ./driver with its argv and stdin
   let tmpDir := "/tmp/lean_entry"
   let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
@@ -5026,7 +5047,8 @@ private def runEntry : IO Unit := do
           throw (IO.userError s!"entry: {name}: lean={repr so} {repr se} {st % 256} {compilerName} {opt}={repr out} {repr err} rc {rc}")
   IO.println ("entry: main's three forms run with argc and argv as 5.1.2.2.1 gives them, other forms rejected " ++
     "as BadMain; exit ends the run from any depth with its status; main's return and closing brace give " ++
-    "the status; stdout, stderr and status & 255 agree with gcc and clang")
+    "the status; stdout, stderr and status & 255 agree with gcc and clang; calls on one stream, and " ++
+    "fgets's stores, are order notes")
 
 -- several translation units (C11 5.1.1.1, 6.2.2): a program split over two
 -- units and a header gives its value in both modes, each unit's static

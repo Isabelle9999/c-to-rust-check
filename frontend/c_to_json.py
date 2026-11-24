@@ -403,7 +403,7 @@ class Exporter:
         self._func_name = ""  # the function being read
         self._register: set[str] = set()  # register objects, this function
         self._lines: list[str] = []  # the preprocessed text, for designators
-        self._at: dict[tuple[str, int], int] = {}  # (file, line) → its index
+        self._at: dict[tuple[str, int], list[int]] = {}  # (file, line) → its pieces
         self._libs: list[str] = []  # library functions declared, in order
         self._unseen: set[str] = set()  # library functions called undeclared
         self._fnames: set[str] = set()  # functions declared, and library ones
@@ -775,13 +775,13 @@ class Exporter:
             self._pack = None
 
     def _parse(self, path: str) -> tuple[Any, ...]:
-        """A unit as gcc -E gives it: its lines, each source line's index
+        """A unit as gcc -E gives it: its lines, each source line's indices
         in them, and its tree."""
         src = _cpp(path)
         lines = src.split("\n")
         # each line as pycparser numbers it; a marker or a #pragma is no
         # source line
-        at: dict[tuple[str, int], int] = {}
+        at: dict[tuple[str, int], list[int]] = {}
         file_, n = path, 1
         for i, text in enumerate(lines):
             m = _MARKER.match(text)
@@ -790,7 +790,17 @@ class Exporter:
                 continue
             if not text.startswith("#"):
                 key = (file_, n)
-                at[key] = -1 if key in at else i
+                prev = at.get(key)
+                if prev is None:
+                    at[key] = [i]
+                elif prev and prev[-1] == i - 2 and _MARKER.match(lines[i - 1]):
+                    # a piece: gcc splits a line around a system header's
+                    # macro, and after the last #include
+                    prev.append(i)
+                elif prev and not any(lines[j].strip() for j in prev):
+                    at[key] = [i]
+                else:
+                    at[key] = []
             n += 1
         try:
             tree = _Parser().parse(src, filename=path)
@@ -2229,14 +2239,23 @@ class Exporter:
         return False
 
     def _index(self, coord: Any) -> int:
-        """The preprocessed line coord names."""
-        i = self._at.get((coord.file, coord.line))
-        if i is None or i < 0:
-            # -1: a header included twice, without a guard
-            why = "not found" if i is None else "read twice"
+        """The preprocessed line coord names: of a line gcc split, the last
+        piece starting at or before its column, gcc padding each piece to
+        its source column."""
+        at = self._at.get((coord.file, coord.line))
+        if not at:
+            # []: a header included twice, without a guard
+            why = "not found" if at is None else "read twice"
             self._reject(coord, f"RejectUnsupported(source line {why})")
             raise Reject("unreachable")
-        return i
+        col = coord.column - 1
+        starts = [
+            i
+            for i in at
+            if self._lines[i].strip()
+            and len(self._lines[i]) - len(self._lines[i].lstrip()) <= col
+        ]
+        return max(starts, default=at[0])
 
     def _unary_expr(self, node: c_ast.UnaryOp) -> dict:  # type: ignore[type-arg]
         op = node.op

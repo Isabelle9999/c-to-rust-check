@@ -209,6 +209,33 @@ termination_by e => sizeOf e
 
 end
 
+-- the bits an I/O call e writes as c's next step makes it (ioCall): its
+-- stream, a byte below every block (Mem.empty) at 1 for stdin, whose
+-- position all reads share, 2 for stdout, 3 for stderr; and the bytes
+-- fgets stores (7.21.7.2p2). none for exit, nor a call that traps
+def ioFoot (c : Config) : CExpr → List (Bool × Nat × Nat)
+  | .call f args =>
+      let m := seen c.mem c.env args
+      let on (n : Nat) : List (Bool × Nat × Nat) := [(true, 8 * (n + 1), 8)]
+      match ioFn? f, args.mapM (evalDet m c.env) with
+      | some .putchar, .ok _ | some .puts, .ok _ => on 1
+      | some .getchar, .ok _ => on 0
+      | some .exit_, _ | none, _ | some _, .error _ => []
+      | some g, .ok vs =>
+          match vs.getLast?.map (streamOf m c.files), g, vs with
+          | some (.ok k), .fgets, [.ptr _ q, nv, _] =>
+              let n := toInt nv
+              -- the null alone, or the line and its null
+              let len := if n == 1 then 1
+                else if n > 1 && k == 0 then
+                  let j := (c.io.line (n - 1).toNat).length
+                  if j > 0 then j + 1 else 0
+                else 0
+              on k ++ (if len > 0 then [(true, 8 * q.addr, 8 * len)] else [])
+          | some (.ok k), _, _ => on k
+          | _, _, _ => []
+  | _ => []
+
 -- the bits c's next step reads and writes, in the memory the step
 -- evaluates in: with the exposures of what it evaluates (step?'s seen)
 def stepFoot (c : Config) : List (Bool × Nat × Nat) :=
@@ -232,7 +259,11 @@ def stepFoot (c : Config) : List (Bool × Nat × Nat) :=
   let loc (w : Bool) (lv : CExpr) := match accLoc m c.env (.intlit 1 .dec "", w, lv) with
     | some (w, .inr (p, n)) => [(w, p, n)]
     | _ => []
-  ls.flatMap (loc false) ++ (w.map (loc true)).getD []
+  -- a call statement's own, an I/O call's
+  let io := match c.cont with
+    | .seq (.decl _ _ (some e) :: _) _ | .seq (.exprstmt e :: _) _ | .seq (.assign _ _ e :: _) _ => ioFoot c e
+    | _ => []
+  ls.flatMap (loc false) ++ (w.map (loc true)).getD [] ++ io
 
 -- at a check: each call entry's footprint against the other side's
 -- accesses and call entries; the calls of each pair that share a bit one
@@ -269,6 +300,12 @@ def observe (c c' : Config) (o : Obs) : Obs :=
   | (fp, done) :: up =>
     -- the outermost frame's own footprint is never compared
     let fp := if up.isEmpty then fp else (stepFoot c).foldl (·.insert ·) fp
+    -- an I/O call's footprint, by its result variable as a call's
+    let done := match c.cont with
+      | .seq (.decl t _ (some e) :: _) _ => match ioFoot c e with
+        | [] => done
+        | io => done.insert t (io.foldl (·.insert ·) ∅)
+      | _ => done
     let notes := match c.cont with
       -- in the memory the check evaluates in, as stepFoot
       | .seq (.exprstmt (.unseq a b) :: _) _ =>

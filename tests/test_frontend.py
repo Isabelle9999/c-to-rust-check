@@ -1712,6 +1712,54 @@ def test_preprocess_rejects(tmp_path: Any) -> None:
         assert result.stderr.strip() == expected, src
 
 
+_SPLIT_SRC = (
+    "#include <stdio.h>\n"
+    "#include <stdlib.h>\n"
+    'struct s { int x; int y; }; static const char *m = "m";\n'
+    "int main(int argc, char **argv) {\n"
+    "    (void)argv; (void)m;\n"
+    '    if (argc < 2) { fputs("usage: driver FILE\\n", stderr); exit(EXIT_FAILURE); }\n'
+    '    char *p = NULL; struct s v = { EOF, .y = 2 }; fputs("y", p == NULL ? stdout : stderr);\n'
+    "    return v.x + v.y;\n"
+    "}\n"
+)
+
+
+def test_split_lines(tmp_path: Any) -> None:
+    """A line gcc splits under -isystem, after the last #include and
+    around a header's macro: its literals and designators read, each
+    statement at its column in the text gcc gives; a header with a literal
+    included twice without a guard is still rejected."""
+    path = tmp_path / "t.c"
+    path.write_text(_SPLIT_SRC)
+    result = subprocess.run(
+        ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)
+    assert data["statics"][-1]["init"] == {"bytes": [109], "kind": "strlit"}
+    body = data["functions"][0]["body"]
+    usage = body[2]["then"]
+    assert usage[0]["expr"]["args"][0]["bytes"] == list(b"usage: driver FILE\n")
+    assert [s["loc"]["col"] for s in usage] == [21, 60]
+    v = body[4]
+    assert [it.get("desig") for it in v["init"]["items"]] == [None, [{"field": "y"}]]
+    assert body[5]["expr"]["args"][0]["bytes"] == [121]
+    # v and fputs in later pieces, a column short of the source's
+    assert [s["loc"]["col"] for s in body[3:6]] == [10, 29, 50]
+    (tmp_path / "h.h").write_text('"twice"\n')
+    path.write_text(
+        'const char *f(void) { return\n#include "h.h"\n; }\n'
+        'const char *g(void) { return\n#include "h.h"\n; }\n'
+    )
+    result = subprocess.run(
+        ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 2
+    want = f"{tmp_path}/h.h:1:1: RejectUnsupported(source line read twice)"
+    assert result.stderr.strip() == want
+
+
 _FLEX_SRC = (
     "struct s { long n; char c; int : 3; unsigned a[]; };\n"
     "struct t { int n; int m[2][3]; int a[][3]; };\n"

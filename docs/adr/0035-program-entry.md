@@ -66,7 +66,11 @@ translation can be compared on. The semantics had no notion of it.
   stays valid (6.7p3); the other four have types and macros only. Every
   macro value and type is glibc's on x86-64. A header declares only what
   the semantics provides, so a call of anything else is the front end's
-  rejection of an undeclared name.
+  rejection of an undeclared name. Under `-isystem` gcc splits a line
+  around a header's macro, and after the last `#include`, with line
+  markers; the front end reads such a line as its pieces, so a literal or
+  a designator on it is read, and only a line gcc's output holds twice
+  otherwise, a header included twice without a guard, is rejected.
 - **The functions.** `putchar`, `puts`, `fputs`, `fputc` and `putc` (to
   stdout or stderr), `getchar`, `getc` and `fgetc` on stdin, `fgets` on
   stdin, and `exit`, each checked and converted by its prototype. Their
@@ -76,7 +80,9 @@ translation can be compared on. The semantics had no notion of it.
   null pointer when the end comes before any byte (7.21.7.2). Where C
   leaves a result to the implementation, it is glibc's: `puts` returns the
   length plus one, at most `INT_MAX`, and `fputs` 1; a write to stdin or a
-  read from stdout or stderr returns `EOF` (a null pointer for `fgets`);
+  read from stdout or stderr returns `EOF` (a null pointer for `fgets`),
+  except `fputs` of an empty string to stdin, which writes all of it and
+  returns 1;
   `fgets` with `n <= 0` returns a null pointer and with `n == 1` stores
   the null alone. A store past the array is the existing bounds trap, and
   a string is read as `unsigned char` loads (7.24.1p3), with their traps.
@@ -123,19 +129,25 @@ converted by its prototype (`putchar`'s `char` argument cast to `int`), the
 three streams numbered, `FILE` usable only through a pointer and the
 rejections of every other use, and compiles the render, which includes the
 real headers and not `__file`, with gcc. `runIo` runs
-`tests/locations/stdio.c`: f(0) to f(11), each defined case fed its stdin,
-give gcc's and clang's result, stdout and stderr at `-O0` and `-O2`, in
-both modes, and so glibc's own results for `puts`, `fputs`, a write to
-stdin and a read from stdout; f(12) to f(17), a pointer that is not a
+`tests/locations/stdio.c`: f(0) to f(11) and f(18), each defined case fed
+its stdin, give gcc's and clang's result, stdout and stderr at `-O0` and
+`-O2`, in both modes, and so glibc's own results for `puts`, `fputs`, a
+write to stdin, an empty string to it and a read from stdout; f(12) to f(17), a pointer that is not a
 stream, a null stream, a null string, a string without a null, a line
 past its array and a never-written string, trap `badStream`, `nullDeref`,
 `oobDeref` and `indetUse` on their lines with the output before them.
-`runEntry` runs nine programs, `exit` from a nested call, a status of 300,
-`EXIT_FAILURE`, a return, the closing brace, `int main()`, `argv` read,
-written and swapped, a block left at `exit` and a typedef'd `argv`, in both
-modes and against gcc and clang at `-O0` and `-O2` run as `./driver`;
-`argv[2][3]` past a null traps `oobDeref`, and five other forms of `main`
-are `BadMain`. `runPrograms` runs every DEFINED vector of every
+`runEntry` runs eleven programs, `exit` from a nested call, a status of
+300, `EXIT_FAILURE`, a return, the closing brace, `int main()`, `argv`
+read, written and swapped, a block left at `exit`, a typedef'd `argv`, a
+literal on the line after the headers and a usage message on a line with
+their macros, in both modes and against gcc and clang at `-O0` and `-O2`
+run as `./driver`; `argv[2][3]` past a null traps `oobDeref`, and five
+other forms of `main` are `BadMain`. Two `putchar` calls with no order
+between them (gcc writes `ba`, clang `ab`) are an order note, as is a
+call whose `fgets` stores what the expression reads beside it (gcc 219,
+clang 194), and calls on two streams are none.
+`tests/test_frontend.py::test_split_lines` reads the lines gcc splits and
+still rejects a header included twice without a guard. `runPrograms` runs every DEFINED vector of every
 program-level program in both modes against its baseline, with no trap
 and no leak in detection mode. The corpus's `arg_check`, `exit_nested`,
 `line_filter` and `status_wrap`, ten vectors each, are at zero divergence
@@ -161,8 +173,13 @@ and stdout and stderr are compared apart, so their interleaving, which
 buffering changes, is not observed.
 
 The order of output across calls whose order C leaves unspecified
-(`f() + g()`, both printing) is not noted (§5.7 of `docs/semantics.md`):
-the footprints compared are memory's, and a stream is not memory.
+(`f() + g()`, both printing) is an order note (§5.7 of
+`docs/semantics.md`), as a migration suite's expected output comes from
+one native build and the note explains a divergence from it. An I/O
+call's footprint is a write of its stream, a byte below every block at 1
+(stdin, whose position every read shares), 2 (stdout) or 3 (stderr), and
+`fgets`'s the bytes it stores too; `exit` has none. Two calls on two
+streams are not noted: stdout and stderr are compared apart.
 
 A program that defines or declares a name the real headers declare and
 the repo's do not, with a type of its own (`int div(int, int)` beside

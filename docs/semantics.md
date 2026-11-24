@@ -1121,13 +1121,18 @@ reports those, and still gives its result (ADR 0021):
   is undefined here, in both modes and with no note (notes are printed
   for defined runs only), where every native build, the address
   sanitizer's included, gives `*p` (`runHeapOps`).
-- **Output is not noted.**  A footprint is bytes of memory, and a stream
-  is not memory: two calls that both write output or read stdin
-  (`f() + g()`, each printing) are never noted, though another order
-  writes the bytes in another order or gives each call other input.  A
-  library call pushes no frame (§3), so its own footprint is empty, the
-  bytes `fgets` stores included.  The run writes in its own order, left to
-  right (§5.20).
+- **Output is noted.**  An I/O call (§5.20) pushes no frame (§3), so
+  `ioFoot` gives its own footprint at its step: a write of its stream, a
+  byte below every block (`Mem.empty`) at 1 for stdin, whose position
+  every read shares, 2 for stdout and 3 for stderr, and for `fgets` the
+  bytes it stores; `exit` has none.  The step adds it to its frame's, and
+  a call in a declaration records it under the declared variable, as a
+  returning call's.  So two calls that write one stream or both read
+  stdin (`f() + g()`, each printing; `two(putchar('a'), putchar('b'))`,
+  gcc `ba` and clang `ab`) are noted, and so is a call whose `fgets`
+  stores what the expression reads beside it.  Calls on two streams are
+  not: stdout and stderr are compared apart.  The run writes in its own
+  order, left to right (§5.20).
 
 ---
 
@@ -2896,9 +2901,12 @@ translation units, which the front end links by name into one program
   changed the line (a comment, a macro, a spliced line): no gcc mode keeps
   them.  Where the front end reads text by a coordinate (a string
   literal's pieces, §5.10, and a designator's `.`), it reads the
-  preprocessed text pycparser parsed, and a line gcc's output holds twice,
-  a header included twice without a guard, is rejected there
-  (`RejectUnsupported(source line read twice)`).
+  preprocessed text pycparser parsed.  A line gcc splits, around a macro
+  of a header under `-isystem` or after the last `#include`, is one line
+  in pieces, each padded to its column; the front end reads the last
+  piece starting at or before the coordinate's column.  A line gcc's
+  output holds twice otherwise, a header included twice without a guard,
+  is rejected there (`RejectUnsupported(source line read twice)`).
 - **Several units.**  The front end takes the program's files in order:
   for a corpus program `prog.c`, or `main.c` for a program-level one
   (§5.20), then its other `.c` files by name.  Each
@@ -3104,7 +3112,8 @@ any call depth (C11 5.1.2.2).
   return it.  `puts` writes the string and a newline to stdout and returns
   its length plus one, at most `INT_MAX`, and `fputs` writes the string and
   returns 1, as glibc does.  A write to stdin returns `EOF` and writes
-  nothing.  `getchar`, `getc` and `fgetc` return stdin's next byte as
+  nothing, but `fputs` of an empty string to it returns 1, as glibc's,
+  which writes all of it.  `getchar`, `getc` and `fgetc` return stdin's next byte as
   `unsigned char` converted to `int`, or `EOF` at the end, and `EOF` on
   stdout or stderr.  `fgets(s, n, f)` reads at most `n - 1` bytes, through a
   newline, stores them and a null, and returns `s`; it returns a null
@@ -3184,25 +3193,29 @@ to `int`), the three streams numbered, and the render including the real
 headers and not `__file`, compiled by gcc; it rejects an arity, an
 argument type, and every use of `FILE` but through a pointer, and accepts
 a pointer to a struct the program never defines.  `runIo` runs
-`tests/locations/stdio.c`: f(0) to f(11), each defined case, fed its
-stdin, gives gcc's and clang's result, stdout and stderr at `-O0` and
-`-O2`, in both modes, and so glibc's results for `puts`, `fputs`, a write
-to stdin and a read from stdout; f(12) to f(17), each undefined one, traps
+`tests/locations/stdio.c`: f(0) to f(11) and f(18), each defined case,
+fed its stdin, gives gcc's and clang's result, stdout and stderr at `-O0`
+and `-O2`, in both modes, and so glibc's results for `puts`, `fputs`, a
+write to stdin, an empty string to it and a read from stdout; f(12) to f(17), each undefined one, traps
 on its line, `badStream` for a pointer that is not a stream and for a
 null one, `nullDeref`, `oobDeref` twice and `indetUse` for a bad string or
-a line past its array, with its output so far.  `runEntry` runs nine
+a line past its array, with its output so far.  `runEntry` runs eleven
 programs (`exit` from a nested call, `exit(300)`, `EXIT_FAILURE`, a
 return, the closing brace, `int main()`, `argv` read, written and swapped,
-a block left at `exit`, a typedef'd `argv`), in both modes and against gcc
-and clang at `-O0` and `-O2` run as `./driver`: one stdout, stderr and
-`status & 255`; `argv[2][3]`, past a null, traps `oobDeref`; five other
-forms of `main` are `BadMain`.  `runPrograms` runs every DEFINED vector of
+a block left at `exit`, a typedef'd `argv`, a literal on the line after
+the headers, a usage message on a line with their macros), in both modes
+and against gcc and clang at `-O0` and `-O2` run as `./driver`: one
+stdout, stderr and `status & 255`; `argv[2][3]`, past a null, traps
+`oobDeref`; five other forms of `main` are `BadMain`; two `putchar` calls
+with no order between them and a call whose `fgets` stores what is read
+beside it are order notes (§5.7), calls on two streams none.  `runPrograms` runs every DEFINED vector of
 every program-level program in both modes and gives its baseline line,
 with no trap and no leak in detection mode.  `tests/crun_test.sh` runs
 `tests/locations/entry.c` as `main`: its stdout and stderr apart, its
 status 257 as exit code 1, and `--report`'s object.  pytest:
-`tests/test_frontend.py::test_std_headers`, `::test_std_header_rejects`
-and `::test_exit_decl`; `tests/test_oracle.py::test_program_classes`,
+`tests/test_frontend.py::test_std_headers`, `::test_std_header_rejects`,
+`::test_exit_decl` and `::test_split_lines`, the lines gcc splits under
+`-isystem` read and a header included twice without a guard rejected; `tests/test_oracle.py::test_program_classes`,
 `::test_program_run` and `::test_run_native_program`, the classes and
 the native runner on a program; `::test_std_headers_agree`, which
 compiles `tests/oracle/std_headers.c`, each macro's value, size and
@@ -3223,8 +3236,7 @@ a vector with `env` is reported as not supported); `offsetof` and
 A program that defines or declares, with a type of its own, a name the
 real headers declare and the repo's do not (`int div(int, int)` beside
 `stdlib.h`) is accepted, but its render does not compile against glibc's
-headers.  Output order across calls C leaves unordered is not noted
-(§5.7).
+headers.
 
 ---
 

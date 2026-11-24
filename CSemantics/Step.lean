@@ -468,7 +468,8 @@ def IOState.line (io : IOState) (n : Nat) : List UInt8 :=
 -- (unsigned char)c and give it (7.21.7.3p2, 7.21.7.8p2, 7.21.7.9p2); puts
 -- writes the string and a newline to stdout (7.21.7.9p2), giving its
 -- length + 1 up to INT_MAX, and fputs the string (7.21.7.4p2), giving 1,
--- as glibc does; a write to stdin gives EOF and writes nothing. getchar,
+-- as glibc does; a write to stdin gives EOF and writes nothing, but
+-- fputs of an empty string 1, as glibc's. getchar,
 -- getc and fgetc read stdin's next byte (7.21.7.1p2), and on stdout or
 -- stderr give EOF. fgets(s, n, f) reads at most n - 1 bytes, through a
 -- newline, and stores them and a null (7.21.7.2p2): n <= 0 gives a null
@@ -499,11 +500,12 @@ def ioCall (mem : Mem) (env : Env) (files : Std.HashMap BlockId Nat) (io : IOSta
   | .puts, [s] =>
       let bs ← str s
       return (mem, io.put 1 (bs ++ [10]), some (int (min (bs.length + 1) 2147483647)))
-  -- the string first, as glibc's fputs takes its length before the stream
+  -- the string first, as glibc's fputs takes its length before the stream;
+  -- to stdin, all of an empty string is written
   | .fputs, [s, f] =>
       let bs ← str s
       let n ← streamOf mem files f
-      if n == 0 then return (mem, io, some (int (-1)))
+      if n == 0 then return (mem, io, some (int (if bs.isEmpty then 1 else -1)))
       return (mem, io.put n bs, some (int 1))
   | .getchar, [] =>
       let (v, io) := io.next

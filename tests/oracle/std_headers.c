@@ -26,7 +26,7 @@ static void line(int at, int neg, unsigned long long mag, unsigned long size, in
     putchar('\n');
 }
 
-/* no name: a string literal and a header's macro on one line the front end rejects */
+/* each by its line, no name */
 #define M(x)                                                                    \
     line(__LINE__, (x) * 1 < 0,                                                 \
          (x) * 1 < 0 ? 0ULL - (unsigned long long)(x) : (unsigned long long)(x), \

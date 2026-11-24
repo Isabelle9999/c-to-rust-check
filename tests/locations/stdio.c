@@ -75,5 +75,7 @@ int f(int k) {
     if (k == 15) { char u[2] = {'a', 'b'}; return puts(u); }
     if (k == 16) { char s[4]; putchar('a'); return fgets(s, 8, stdin) != 0; }
     if (k == 17) { char w[4]; return puts(w); }
+    /* all of an empty string, to stdin */
+    if (k == 18) return fputs("", stdin);
     return 0;
 }
