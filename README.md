@@ -17,7 +17,8 @@ output. This project supplies the missing reference.
   uninitialized memory, dereferences of null pointers, uses of dangling
   pointers, stores to const objects, a second free of an allocated block,
   a free of something no allocation returned, a call through a pointer
-  that is not a function of that type, and an object written and
+  that is not a function of that type, a stream argument that is not one
+  of the three standard streams, and an object written and
   accessed in one expression with no order between the two (`i = i++`),
   with a source location. The detection mode below also reports, as a note
   and not a trap, each block a run leaves allocated, with the call that
@@ -42,7 +43,20 @@ refine the original C. See `docs/adr/0001-direction.md`.
 
 Current coverage: all 12 integer types (x86-64 LP64), C11 promotions and
 conversions, control flow (`goto` and labels within a function,
-`continue`, the null statement), function calls and recursion, enums, casts,
+`continue`, the null statement), function calls and recursion, function
+declarations (prototypes, forward and block-scope declarations, and
+declarations without a prototype, a call through one that does not match
+the definition its own trap), static functions, programs of several
+translation units linked by name, the program's own headers read through
+gcc's preprocessor, whole programs that start at `main` with `argc` and
+`argv` and end by a return or `exit` with an exit status, the standard
+streams and character I/O (`putchar`, `puts`, `fputs`, `fputc`, `putc`,
+`getchar`, `getc`, `fgetc`, `fgets`), the printf and scanf families
+(`printf`, `fprintf`, `sprintf`, `snprintf`, `scanf`, `fscanf`,
+`sscanf`) with literal formats and integer and string conversions, a run's stdout, stderr and exit
+status being what it is compared on, the repo's own standard headers
+(`stdio.h`, `stdlib.h`, `stddef.h`, `limits.h`, `stdbool.h`,
+`stdint.h`, agreeing with glibc's on x86-64), enums, casts,
 typedefs, integer constant expressions and `_Static_assert`, `sizeof` and
 `_Alignof`, a static type checker, the `crun` CLI, and pointers (address-of, dereference, arithmetic,
 comparison and subtraction within an array, loads and stores through them,
@@ -72,13 +86,15 @@ an effective type, its declared type, and the views of it C allows — its
 unsigned counterpart, a union's other members, any character type, a
 whole-struct copy — are told from the ones C makes undefined.
 A detection mode (`crun --detect`) traps on signed overflow, undefined
-left shifts, misaligned pointer casts, truncated addresses and an access
-through a type the effective-type rule refuses instead of
-wrapping; on the corpus it traps on every input a sanitizer flags, with the trap the sanitizer's label names, and changes no
+left shifts, misaligned pointer casts, truncated addresses, an access
+through a type the effective-type rule refuses, a printf argument its
+conversion's type cannot represent (`fmtArg`) and a scanf value its
+object cannot (`scanRange`) instead of wrapping; on the corpus it traps on every input a sanitizer flags, with the trap the sanitizer's label names, and changes no
 other result. Each trap names its C11 Annex J.2 entries
 (`docs/semantics.md` §5.5), and `crun --report` prints a run as one JSON
-object: defined with its result, undefined with the entry and location, or
-stopped by a resource limit. A defined result that the order of a call
+object: defined with its result, a program's exit with its status,
+undefined with the entry and location, or stopped by a resource limit, a
+program's stdout and stderr with each. A defined result that the order of a call
 and the rest of its expression can change, an order C leaves unspecified
 (`f(p) + g(p)` with both writing `*p`), is reported with its location.
 The first refinement proof exists: for one corpus program, a safe Rust

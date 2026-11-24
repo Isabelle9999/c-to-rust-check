@@ -1,0 +1,11 @@
+# seed=20260101 count=10
+bench/corpus/num_reader/vectors/01-default.json	rc=0;out=count 4\x0asum 51\x0amin -1\x0amax 42\x0a;err=
+bench/corpus/num_reader/vectors/02-bases.json	rc=0;out=count 4\x0asum 44\x0amin -7\x0amax 31\x0a;err=
+bench/corpus/num_reader/vectors/03-unsigned.json	rc=0;out=count 6\x0asum 4000000294\x0amin 1\x0amax 4000000000\x0a;err=
+bench/corpus/num_reader/vectors/04-narrow.json	rc=0;out=count 4\x0asum -2\x0amin -32768\x0amax 32767\x0a;err=
+bench/corpus/num_reader/vectors/05-long.json	rc=0;out=count 2\x0asum 8999999997852516351\x0amin -2147483649\x0amax 9000000000000000000\x0a;err=
+bench/corpus/num_reader/vectors/06-sizes.json	rc=0;out=count 3\x0asum -8981553255932\x0amin -9000000000000\x0amax 18446744073\x0a;err=
+bench/corpus/num_reader/vectors/07-bad-bytes.json	rc=1;out=count 3\x0asum 18\x0amin 5\x0amax 7\x0a;err=./driver: number 2: bad input 'x'\x0a./driver: number 3: bad input 'y'\x0a
+bench/corpus/num_reader/vectors/08-bad-hex.json	rc=1;out=count 1\x0asum 31\x0amin 31\x0amax 31\x0a;err=./driver: number 1: bad input 'g'\x0a
+bench/corpus/num_reader/vectors/09-empty.json	rc=0;out=count 0\x0a;err=
+bench/corpus/num_reader/vectors/10-bad-flag.json	rc=2;out=;err=./driver: bad flag '-q'\x0ausage: ./driver [-d|-i|-u|-o|-x|-hhd|-hd|-ld|-lld|-zu|-td|-jd]...\x0a

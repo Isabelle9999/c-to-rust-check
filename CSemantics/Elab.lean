@@ -31,7 +31,7 @@ private def ctIdsInStmt : CStmt → List String
   | .brk            => []
   -- a label too: a continue label is one
   | .label n        => [n]
-  | .goto _ _ | .contin => []
+  | .goto _ _ | .contin | .badCall _ _ _ => []
   | .ret _          => []
   | .exprstmt _     => []
   | .block body     => body.attach.flatMap (fun ⟨s, _⟩ => ctIdsInStmt s)
@@ -55,7 +55,7 @@ private def addrTakenExpr : CExpr → List String
   | .ternary c t f   => addrTakenExpr c ++ addrTakenExpr t ++ addrTakenExpr f
   | .comma a b       => addrTakenExpr a ++ addrTakenExpr b
   | .index b i       => addrTakenExpr b ++ addrTakenExpr i
-  | .call _ args     => args.attach.flatMap (fun ⟨e, _⟩ => addrTakenExpr e)
+  | .call _ args | .callNp _ args => args.attach.flatMap (fun ⟨e, _⟩ => addrTakenExpr e)
   | .callPtr fe args => addrTakenExpr fe ++ args.attach.flatMap (fun ⟨e, _⟩ => addrTakenExpr e)
   | .assign _ l r    => addrTakenExpr l ++ addrTakenExpr r
   | .cast _ e        => addrTakenExpr e
@@ -93,6 +93,7 @@ private def addrTaken : CStmt → List String
         | .mk _ body => body.attach.flatMap (fun ⟨s, _⟩ => addrTaken s))
   | .brk            => []
   | .label _ | .goto _ _ | .contin => []
+  | .badCall _ _ args => args.flatMap addrTakenExpr
   | .ret v          => v.elim [] addrTakenExpr
   | .exprstmt e     => addrTakenExpr e
   | .block body     => body.attach.flatMap (fun ⟨s, _⟩ => addrTaken s)
@@ -237,10 +238,14 @@ private def mkDecl (ctx : TyCtx) (name : String) (ty : CType) (e : CExpr) : CStm
   if ctx.objs.contains name then .obj name ty (.some (castIfNeeded ctx ty e))
   else .decl name ty (.some (castIfNeeded ctx ty e))
 
--- cast args[i] to params[i]'s type. Length-preserving even when args and
--- params differ in length (an arity mismatch validate rejects separately).
+-- cast args[i] to params[i]'s type, and each argument past the parameters,
+-- a variadic call's, to its own type's default argument promotions (C11
+-- 6.5.2.2p7). Length-preserving even when an arity mismatch validate
+-- rejects separately leaves fewer.
 private def castArgsAt (ctx : TyCtx) : List Param → List CExpr → List CExpr
-  | [], args => args
+  | [], args => args.map fun a => match exprCType ctx a with
+    | some t => castIfNeeded ctx (argPromote t) a
+    | none   => a
   | _,  []   => []
   | p :: ps, a :: as' => castIfNeeded ctx p.ty a :: castArgsAt ctx ps as'
 
@@ -310,7 +315,8 @@ private def mayAlias (ctx : TyCtx) (l l' : CExpr) : Bool :=
     | .var v => !ctx.objs.contains v
     | _ => false
   match l, l' with
-  | .call _ _, x | x, .call _ _ | .callPtr _ _, x | x, .callPtr _ _ => !scalar x
+  | .call _ _, x | x, .call _ _ | .callPtr _ _, x | x, .callPtr _ _
+  | .callNp _ _, x | x, .callNp _ _ => !scalar x
   | _, _ =>
   match scalar l, scalar l' with
   | true, true => l == l'
@@ -596,6 +602,24 @@ private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × N
       let (t, n2) := fresh n1
       let ctx3 := addVar ctx2 t cfRet
       (pre ++ sa ++ [mkDecl ctx2 t cfRet (.call f args'')], .var t, n2, ctx3, early acc' ++ [callAcc f t])
+  | .callNp f args, n =>
+      -- a mismatch: the arguments left to right as a call's, then the
+      -- trap (C11 6.5.2.2p6); t is never read
+      let (pre, args', n1, ctx1, acc) := args.attach.foldl
+        (fun (acc : List CStmt × List CExpr × Nat × TyCtx × List Access) ⟨e, _⟩ =>
+          let (preAcc, esAcc, nAcc, ctxAcc, aAcc) := acc
+          let (pre1, e', n1, ctx1, a1) := elabExprA ctxAcc e nAcc
+          let (c, ae) := readOf ctx1 e' a1
+          (preAcc ++ pre1 ++ c ++ unseqCheck ctx1 aAcc ae, esAcc ++ [e'], n1, ctx1, aAcc ++ ae))
+        ([], [], n, ctx, [])
+      let (sa, acc', ctx2) := snap ctx1 acc
+      let (cfRet, ps) := (calleeSig ctx2 f).getD (.scalar ⟨true, .int_⟩ false, [])
+      let bad := CStmt.badCall f (args.length != ps.length) args'
+      if isVoid cfRet then
+        (pre ++ sa ++ [bad], .intlit 0 .dec "", n1, ctx2, early acc')
+      else
+      let (t, n2) := fresh n1
+      (pre ++ sa ++ [bad, .decl t cfRet .none], .var t, n2, addVar ctx2 t cfRet, early acc')
   | .callPtr fe args, n =>
       -- the callee, then the arguments, left to right (C11 6.5.2.2p10
       -- leaves the order open), with no order between any two of them;
@@ -938,11 +962,11 @@ private def elabPtrCall (ctx : TyCtx) (fe : CExpr) (args : List CExpr) (n : Nat)
     List CStmt × String × CExpr × Option CType × Nat × TyCtx × List Access :=
   let (pre0, fe', n0, ctx0, a0) := elabExprA ctx fe n
   let (c0, af) := readOf ctx0 fe' a0
-  let (pre, es, n1, ctx1, acc) := elabCallArgs ctx0 [] args n0 af
+  -- the callee's type, which its temporary keeps
+  let sig := fnSig ctx0 fe'
+  let (pre, es, n1, ctx1, acc) := elabCallArgs ctx0 ((sig.map (·.2)).getD []) args n0 af
   let (b, fe'', n2, ctx2) := calleeFirst ctx1 fe' pre n1
-  let sig := fnSig ctx2 fe''
-  (pre0 ++ c0 ++ b ++ pre, calleeName fe, .callPtr fe'' (castArgsAt ctx2 ((sig.map (·.2)).getD []) es),
-   sig.map (·.1), n2, ctx2, acc)
+  (pre0 ++ c0 ++ b ++ pre, calleeName fe, .callPtr fe'' es, sig.map (·.1), n2, ctx2, acc)
 
 mutual
 
@@ -1138,9 +1162,11 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
           CStmt.ite (.binop "<=" (.var kName) (.intlit (i : Int) .dec "")) resid .none) ++
         [CStmt.brk]
       let whileLoop := CStmt.whl (.intlit 1 .dec "") loopBody
-      -- a switch is a block, its controlling expression's objects its own
-      (wrapObjs (sPre ++ [mkDecl ctx1 tName scrutTy s'] ++ hoisted ++ [kDecl] ++ ifChain ++ [whileLoop]),
-       n4, ctx3)
+      -- a switch is a block, its controlling expression's objects its own;
+      -- one holding a label a goto names stays a block, as a block does, so
+      -- a jump into it enters it and binds t, k and the hoisted with no value
+      let ss := sPre ++ [mkDecl ctx1 tName scrutTy s'] ++ hoisted ++ [kDecl] ++ ifChain ++ [whileLoop]
+      (if (ss.flatMap labelsIn).any ctx.labels.contains then [.block ss] else wrapObjs ss, n4, ctx3)
   -- call-position: plain assign whose entire rhs is a call; args cast per callee's
   -- params; result decomposed through a temp when the callee's return type
   -- differs from lhs's static type (same reasoning as the decl-init-call case)
@@ -1256,7 +1282,7 @@ private def namesE : CExpr → List String
   | .var v => [v]
   | .binop _ l r | .index l r => namesE l ++ namesE r
   | .unop _ e | .cast _ e | .addrOf e | .deref e | .field e _ _ _ | .bitfield e _ _ _ _ _ | .quiet e => namesE e
-  | .call _ args => args.attach.flatMap fun ⟨a, _⟩ => namesE a
+  | .call _ args | .callNp _ args => args.attach.flatMap fun ⟨a, _⟩ => namesE a
   | .callPtr fe args => namesE fe ++ args.attach.flatMap fun ⟨a, _⟩ => namesE a
   | .unseq a b =>
       (a.attach.flatMap fun ⟨(g, _, lv), _⟩ => namesE g ++ namesE lv) ++
@@ -1408,6 +1434,7 @@ private def resolveEnumsExpr (enums : List CEnumDef) : CExpr → CExpr
   | .cast ty e      => .cast (resolveEnumsType enums ty) (resolveEnumsExpr enums e)
   | .assign op l r  => .assign op (resolveEnumsExpr enums l) (resolveEnumsExpr enums r)
   | .call f args    => .call f (args.attach.map (fun ⟨e, _⟩ => resolveEnumsExpr enums e))
+  | .callNp f args  => .callNp f (args.attach.map (fun ⟨e, _⟩ => resolveEnumsExpr enums e))
   | .callPtr fe args => .callPtr (resolveEnumsExpr enums fe)
       (args.attach.map (fun ⟨e, _⟩ => resolveEnumsExpr enums e))
   | .addrOf e       => .addrOf (resolveEnumsExpr enums e)
@@ -1470,6 +1497,7 @@ private def resolveEnumsStmt (enums : List CEnumDef) : CStmt → CStmt
   | .label n => .label n
   | .goto l i => .goto l i
   | .contin => .contin
+  | .badCall f b args => .badCall f b (args.map (resolveEnumsExpr enums))
 termination_by s => sizeOf s
 decreasing_by
   all_goals first
@@ -1502,6 +1530,31 @@ def resolveEnumsProg (prog : CProgram) : CProgram :=
       ty := resolveEnumsType prog.enums s.ty, init := s.init.map (resolveEnumsExpr prog.enums) })
     structs   := prog.structs.map (fun d =>
       { d with fields := d.fields.map (fun (n, t) => (n, resolveEnumsType prog.enums t)) }) }
+
+-- a call through a declaration without a prototype whose promoted
+-- arguments match the callee's parameters (C11 6.5.2.2p6) is a call
+-- through its prototype, whose conversions give the same values
+def matchNp (prog : CProgram) : CProgram :=
+  let funcTable := prog.functions.map (fun f => (f.name, f))
+  let statics := prog.statics.map (fun s => (s.name, s.ty)) ++
+    prog.functions.map (fun f => (fnObj f.name, fnType f))
+  let fix (f : CFunc) : CFunc :=
+    let ctx : TyCtx := { vars := f.params.map (fun p => (p.name, p.ty)) ++
+                           f.body.flatMap declaredTypes ++ statics,
+                         funcs := funcTable, structs := prog.structs, lits := prog.lits,
+                         libs := prog.libs }
+    let ok (a : CExpr) (p : Param) : Bool := match typeOf ctx [] [] a with
+      | .ok t => compatible prog.enums (argPromote t) (stripTopConst p.ty)
+      | .error _ => false
+    let g (e : CExpr) : CExpr := match e with
+      | .callNp n args => match calleeSig ctx n with
+        | some (_, ps) =>
+          if args.length == ps.length && (args.zip ps).all (fun (a, p) => ok a p)
+          then .call n args else e
+        | none => e
+      | _ => e
+    { f with body := f.body.map fun s => Id.run (mapS (m := Id) (pure ∘ g) s) }
+  { prog with functions := prog.functions.map fix }
 
 -- each integer constant expression in an address constant by its value
 private def foldConsts (e : CExpr) : CExpr :=
@@ -1537,7 +1590,7 @@ private def elabStatic (ctx : TyCtx) (s : CStatic) : CStatic :=
     | none => elabConst ctx s.ty e }
 
 def elabProg (prog : CProgram) : CProgram :=
-  let prog' := resolveEnumsProg prog
+  let prog' := matchNp (resolveEnumsProg prog)
   let funcTable := prog'.functions.map (fun f => (f.name, f))
   -- each function's own object too, whose address its designator is
   let statics := prog'.statics.map (fun s => (s.name, s.ty)) ++
