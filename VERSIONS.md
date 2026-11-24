@@ -1,6 +1,6 @@
 # VERSIONS
 JSON AST schema: 23
-Semantics version: 19
+Semantics version: 20
 
 The Lean importer accepts only schema_version 23.  Documents with a missing or
 different schema_version are rejected before any other field is read, with an error
@@ -10,6 +10,20 @@ Schema v22 → v23: `libs` may name 7.21.6's seven functions (`printf`,
 `fprintf`, `sprintf`, `snprintf`, `scanf`, `fscanf`, `sscanf`), whose
 prototypes end in `...`, the front end reading a library prototype's
 ellipsis; no field or kind changes.
+
+Semantics version 19 → 20: printf's family as steps (C11 7.21.6.1,
+7.21.6.3, 7.21.6.5, 7.21.6.6; ADR 0036).  A call of `printf`, `fprintf`,
+`sprintf` or `snprintf` is a step of `ioCall`: its output, each
+conversion's bytes as glibc writes them, is formed before anything is
+written or stored; `printf` and `fprintf` return the bytes written,
+`fprintf` to stdin -1; `sprintf` stores the output and a null,
+`snprintf` at most n - 1 bytes and a null, nothing for n = 0, returning
+the whole length.  `%s` reads to its null, or its precision's bytes; a
+null `%s` traps `nullDeref`, a store past the destination `oobDeref`.
+An argument for a conversion's counterpart not representable in both
+traps the new `fmtArg` (J.2 154) in detection mode and prints glibc's
+output in defined mode.  No corpus program calls one, so every baseline
+and result is unchanged.
 
 Schema v21 → v22: a static's optional `stream`, 0, 1 or 2, marks one of
 the three standard streams (C11 7.21.1p3), `stdin`, `stdout` or `stderr`,

@@ -228,3 +228,51 @@ def Spec.name (s : Spec) : String :=
 def Dir.name : Dir → String
   | .conv w len c _ _ => "%" ++ ((w.map toString).getD "") ++ (len.map Len.str).getD "" ++ c.toString
   | _ => "%"
+
+-- the type printf reads an integer argument as (7.21.6.1p7, p8, 7.16.1.1):
+-- int for hh, h, c and *, which take promoted values; else d's and i's
+-- signed type, the others' unsigned one, by the length
+def Spec.argType (s : Spec) : IntType :=
+  match s.len, s.conv with
+  | some .hh, _ | some .h, _ | _, 'c' => ⟨true, .int_⟩
+  | l, c => ⟨"di".contains c, argRank l⟩
+
+-- the type an integer conversion prints: hh and h narrow (7.21.6.1p7)
+private def Spec.convType (s : Spec) : IntType := ⟨"di".contains s.conv, objRank s.len⟩
+
+-- a conversion's argument as printf has read it (Want's int, str, ptr):
+-- the value, the string's bytes, or the address
+inductive PArg where
+  | int (v : Int) | str (bs : List UInt8) | ptr (a : Nat)
+  deriving Repr, BEq
+
+-- the bytes glibc writes for a conversion other than %, with its field
+-- width w, left adjusted or not, and precision (7.21.6.1p4-p8)
+def Spec.fmt (s : Spec) (w : Nat) (left : Bool) (prec : Option Nat) (a : PArg) : List UInt8 :=
+  let pad (cs : List Char) : List UInt8 :=
+    let sp := List.replicate (w - cs.length) ' '
+    (if left then cs ++ sp else sp ++ cs).map byte
+  let hex (n : Nat) := Nat.toDigits 16 n
+  match a with
+  | .str bs =>
+      let bs := match prec with | some p => bs.take p | none => bs
+      pad (bs.map (Char.ofNat ·.toNat))
+  | .ptr n => pad (if n == 0 then "(nil)".toList else '0' :: 'x' :: hex n)
+  | .int v =>
+    if s.conv == 'c' then pad [Char.ofNat (v % 256).toNat]
+    else
+      let v := (mkVal s.convType v).toIntVal
+      let n := v.natAbs
+      let base := match s.conv with | 'o' => 8 | 'x' | 'X' => 16 | _ => 10
+      -- p8: precision 0 and value 0, no digits
+      let ds := if prec == some 0 && n == 0 then [] else Nat.toDigits base n
+      let ds := List.replicate (prec.getD 1 - ds.length) '0' ++ ds
+      -- p6: # makes o's first digit 0, gives x and X a nonzero value's 0x
+      let ds := if s.hash && s.conv == 'o' && ds.head? != some '0' then '0' :: ds else ds
+      let ds := if s.conv == 'X' then ds.map Char.toUpper else ds
+      let sign := if v < 0 then "-" else if s.plus then "+" else if s.space then " " else ""
+      let pre := sign.toList ++ (if s.hash && n != 0 && s.conv == 'x' then ['0', 'x']
+        else if s.hash && n != 0 && s.conv == 'X' then ['0', 'X'] else [])
+      -- p6: 0 pads after the sign and prefix, not with - or a precision
+      let z := if s.zero && !left && prec.isNone then w - pre.length - ds.length else 0
+      pad (pre ++ List.replicate z '0' ++ ds)

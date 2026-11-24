@@ -1,7 +1,8 @@
 # 0036 Formatted input and output
 
 Status: accepted, 2026-11-24; extends 0035's library calls to 7.21.6's
-printf and scanf families, declared and checked; their steps follow
+printf and scanf families, declared and checked; printf's family's
+steps added, scanf's follow
 
 ## Context
 
@@ -96,6 +97,25 @@ which gcc and clang agree with this verdict.
 and rejects other declarations of them, a definition and a program's own
 variadic function.
 
+`runPrintf` runs `tests/locations/printf.c`'s defined cases, every flag,
+width, precision and length on the edge values, `%c`, `%s`, `%%`, a null
+`%p`, `fprintf` to stderr and stdin, `sprintf`'s and `snprintf`'s results
+and buffers, the counterparts and an extra argument, in both modes and
+against gcc and clang at `-O0` and `-O2`, which print glibc's bytes; the
+two counterparts not representable in both trap `fmtArg` on their lines
+in detection mode; the five undefined cases trap on their lines with
+their output so far. glibc was probed where `-Wformat` rejects the call:
+the `0` flag with `-` or a precision (`%-08d` of 5 is `5       `,
+`%08.3x` of 255 is `     0ff`, `%05.*d` of -1 and 8 is `00008`), `#`
+with a precision (`%#.3o` of 8 is `010`, `%#.0o` of 0 is `0`, `%#5.0x`
+of 0 is five spaces), and `fprintf(stdin, "")` and
+`fprintf(stdin, "ab")`, -1 each; `runPrintf` pins those bytes in Lean.
+`fmtArg` is J.2's entry 154, counted as ADR 0018 counts: the bullet
+citing 7.21.6.1, 7.21.6.2, 7.29.2.1 and 7.29.2.2 for insufficient
+arguments or an argument without an appropriate type, 25 bullets before
+179 (7.22.3.3, 7.22.3.5) and after 7.21.5.6's (setvbuf's array); recalled
+from the list's order, not read from the text, as 179 was.
+
 ## Consequences
 
 The JSON AST schema is 23: `libs` may name the seven; no field or kind
@@ -103,7 +123,10 @@ changes. The semantics version is unchanged: no step changes, and a run
 that reaches one of the seven ends as a call outside the core does
 (`notCore`) until their steps are added. `TypeError` gains `BadFormat`.
 No corpus program calls one of the seven, so every baseline, golden
-result and translation-validation count is unchanged. A program whose
+result and translation-validation count is unchanged. The steps of
+`printf`, `fprintf`, `sprintf` and `snprintf` (docs/semantics.md §5.21)
+then make the semantics version 20 and add `Trap.fmtArg`, with no new
+`Step` constructor. A program whose
 format is built at run time is rejected; real programs nearly always use
 literals.
 

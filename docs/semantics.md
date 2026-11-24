@@ -552,6 +552,8 @@ this semantics does.
 | Store through an object pointer at a function's address (one a union or a byte copy rebuilt from a function pointer) | Undefined behavior, with no J.2 entry of its own | `.trapped .constWrite`, J.2 64 as for a `const` object, in both modes, where gcc and clang fault: a function's block is read-only (§5.16) |
 | A call through a declaration without a prototype whose promoted arguments do not match the definition's parameters in number or type (6.5.2.2p6) | Undefined behavior | `.trapped (.argCount f)` or `.trapped (.argType f)`, J.2 38 / 39, in both modes; no native build reports it (§5.19) |
 | A stream argument not one of the three standard streams, a null pointer included (7.1.4p1) | Undefined behavior | `.trapped .badStream`, J.2 108, in both modes; a native build faults or reports nothing (§5.20) |
+| An integer argument of a printf conversion's signed or unsigned counterpart type whose value its own type cannot represent (`printf("%u", -1)`, `printf("%d", 3000000000u)`; 7.21.6.1p9, 7.16.1.1p2) | Undefined behavior | Defined mode prints what glibc prints, the value reduced to the conversion's type as `va_arg` reads it; detection mode traps `.trapped .fmtArg`, J.2 154, on the call (§5.21) |
+| `sprintf` or `snprintf` whose destination overlaps a `%s` argument (7.21.6.6p2, 7.21.6.5p2) | Undefined behavior | Not detected: the output is formed from the arguments before any byte is stored, so the call stores that output and does not trap (§5.21) |
 | A value copied into allocated storage as an array of character type | The destination takes the source's effective type (6.5p6) | Each character store leaves the byte it writes with none, the type it had removed, so a later access to those bytes at any type is allowed until a non-character store types them again: a gap in detection mode, which reports no 6.5p7 violation there (§5.15) |
 | A member access on allocated storage through a struct type the bytes were not stored as (`((struct B *)p)->y` over bytes stored as a `struct A`) | Undefined behavior when the struct's type is not one 6.5p7 allows for the object (6.5.2.3p3, 6.5p7) | Only the member's own scalar is checked against the bytes' records; the struct the access goes through is not, since allocated storage has no declared aggregate to check it against: a gap in detection mode (§5.15). A bit-field's own bits are not checked either: its read passes no load to `effTypeOk`, and `Mem.layouts` holds no bit-field for `heapReadOk` to walk, so `((struct bf *)m)->lo` over a stored `long` reads the bits in detection mode too (§5.17) |
 | A read of allocated storage through a union member (`((union u *)p)->s` over bytes stored as a `struct pt`) | Undefined behavior when the union's type is not one 6.5p7 allows for the object | Not checked in either mode, as every read through a union member of allocated storage is not (6.5.2.3p3 makes one a reinterpretation of the bytes): a gap in detection mode (§5.15) |
@@ -951,7 +953,9 @@ pins, so `runHeapOps` is what reaches them (§5.15); `badFnCall` is reached
 by `runFnPtrs` (§5.16), and `argCount` and `argType`, a call through a
 declaration without a prototype that does not match the definition, by
 `runNoProto` (§5.19), and `badStream`, a stream argument not one of the
-three standard streams, by `runIo`. `indetUse`, `mallocIndet` and `reallocIndet` are
+three standard streams, by `runIo`, and `fmtArg`, an argument for a
+conversion's counterpart not representable in both, by `runPrintf`
+(§5.21). `indetUse`, `mallocIndet` and `reallocIndet` are
 one use of an indeterminate value, named by the storage its never-written
 bytes were read from: a declared object's (entry 11), a block `malloc` gave
 (180), or the bytes `realloc` added past the old block (181) (§5.15).
@@ -989,6 +993,7 @@ bytes were read from: a declared object's (entry 11), a block `malloc` gave
 | `argCount` | 38 | 6.5.2.2 | trap (§5.19) | `runNoProto` |
 | `argType` | 39 | 6.5.2.2 | trap (§5.19) | `runNoProto` |
 | `badStream` | 108 | 7.1.4 | trap (§5.20) | `runIo` |
+| `fmtArg` | 154 | 7.21.6.1, 7.21.6.2, 7.29.2.1, 7.29.2.2 | trap in detection mode; glibc's output in defined mode (§5.21) | `runPrintf` |
 
 The other `Trap` constructors (`unboundVar`, `unknownFunction`,
 `unknownLabel`, `notCore`, `unrepresentableLiteral`) are constraint
@@ -998,7 +1003,8 @@ initializer would happen in every run before it starts, and is rejected
 too (§5.8). The remaining J.2
 entries concern constructs the supported fragment does not accept
 (floating point, the library other than 7.22.3's allocation functions,
-7.21.7's character input and output and `exit`, the preprocessor,
+7.21.7's character input and output, 7.21.6's formatted output and
+`exit`, the preprocessor,
 threads, variable length arrays, among others) and are out of
 scope until it does.
 
@@ -1126,8 +1132,11 @@ reports those, and still gives its result (ADR 0021):
 - **Output is noted.**  An I/O call (§5.20) pushes no frame (§3), so
   `ioFoot` gives its own footprint at its step: a write of its stream, a
   byte below every block (`Mem.empty`) at 1 for stdin, whose position
-  every read shares, 2 for stdout and 3 for stderr, and for `fgets` the
-  bytes it stores; `exit` has none.  The step adds it to its frame's, and
+  every read shares, 2 for stdout and 3 for stderr; for `fgets`,
+  `sprintf` and `snprintf` the bytes they store, and for `puts`, `fputs`
+  and printf's family each string they read, a `%s` string with its null
+  or its precision's bytes, as `printfOut` reads them (§5.21); `exit` has
+  none.  The step adds it to its frame's, and
   a call in a declaration records it under the declared variable, as a
   returning call's.  So two calls that write one stream or both read
   stdin (`f() + g()`, each printing; `two(putchar('a'), putchar('b'))`,
@@ -3270,8 +3279,10 @@ of one is `RejectUnsupported(<name> not its <clause> prototype)`, a
 definition `RejectUnsupported(definition of <name>)`.  A variadic function
 type and a variadic function a program defines stay rejected
 (`RejectUnsupported(variadic function type)`, `EllipsisParam`): `va_list`
-is not supported.  Their calls are not yet steps: a run that reaches one
-ends as a call outside the core does (`notCore`).
+is not supported.  A call of `printf`, `fprintf`, `sprintf` or
+`snprintf` is a step (the output rules below); a call of one of the
+three scanf functions is not yet one: a run that reaches it ends as a
+call outside the core does (`notCore`).
 
 - **Arity.**  A call passes at least the fixed parameters (6.5.2.2p2);
   fewer is `ArityMismatch`, in `validate` and in `typeOf`.  The fixed
@@ -3368,7 +3379,93 @@ ends as a call outside the core does (`notCore`).
   `-pedantic-errors` rejects `%d` into an `unsigned int *`, which is
   accepted here as the counterpart.
 
-Tests: `runFormats` accepts a function using each printf conversion with
+The output (`ioCall`'s arms, `printfOut` in `CSemantics/Step.lean`,
+`Spec.fmt` in `CSemantics/Format.lean`).  Each call's arguments are
+evaluated left to right, as every library call's (§5.20); then
+`printfOut` reads the format from its literal (`strAt`), parses it
+again with `parsePrintf`, and forms the whole output, a pure function of
+the arguments and the memory, before anything is written or stored.  No
+trap writes output, so a call that traps leaves the output of the calls
+before it and none of its own.
+
+- **Arguments.**  Each conversion takes its `*` width, its `*` precision,
+  then its value, left to right (7.21.6.1p5); arguments past the last
+  conversion are evaluated and ignored.  A negative `*` width is the `-`
+  flag and its magnitude, a negative `*` precision none.  An integer is
+  read as the type the conversion's `va_arg` reads (`Spec.argType`): `int`
+  for `hh`, `h`, `c` and `*`, whose values are promoted, else `d`'s and
+  `i`'s signed type and `u`'s, `o`'s, `x`'s and `X`'s unsigned one, by the
+  length.  An argument of that type's counterpart (7.16.1.1p2) whose value
+  the type cannot represent, `%u` of `-1` or `%d` of `3000000000u`, is
+  undefined (7.21.6.1p9): detection mode traps `fmtArg` (J.2 154), and
+  defined mode reduces it to the type, which is what glibc prints
+  (`4294967295`, `-1294967296`).
+- **Integers** (7.21.6.1p6-p8), as glibc writes them: the value is first
+  converted to the conversion's type, so `hh` and `h` narrow (`%hhd` of
+  300 is `44`); digits are decimal, octal, lowercase hex for `x`,
+  uppercase for `X`; the precision is the minimum digit count, 1 by
+  default, and precision 0 with value 0 gives no digits; `#` makes `o`'s
+  first digit 0 (so `%#.0o` of 0 is `0`) and gives `x` and `X` a nonzero
+  value's `0x` or `0X`; `+` and space sign a non-negative `d` or `i`; `0`
+  pads with zeros after the sign and prefix to the width and is ignored
+  with `-` or a precision; the width pads with spaces on the left, or on
+  the right with `-`.
+- **`c`** writes `(unsigned char)` of its `int`; **`%`** writes `%`.
+- **`s`** reads its string by `strAt` to its null, each byte a load of an
+  `unsigned char`: a null pointer is `nullDeref` in both modes, whatever
+  the precision (gcc may turn `printf("%s\n", p)` into `puts(p)`, which
+  faults); a byte past its block `oobDeref`; a never-written byte
+  `indetUse`.  With a precision p it reads at most p bytes, stopping at a
+  null (`strUpTo`), so `%.3s` of an unterminated `char[3]` is defined.
+- **`p`** writes `(nil)` for a null pointer, else `0x` and this
+  allocator's address in lowercase hex, as glibc's `%#lx`, padded by the
+  width.  The addresses are not a native build's, so the corpus does not
+  print them.
+- **printf** writes to stdout, **fprintf** to its stream, checked first
+  (`streamOf`: `badStream` otherwise, before the format is read); each
+  returns the bytes written (7.21.6.1p14).  `fprintf` to stdin writes
+  nothing, reads no string and returns -1, as glibc's (probed:
+  `fprintf(stdin, "")` and `fprintf(stdin, "ab")` both give -1).
+- **sprintf** stores the output and a null by `storeChars`, as stores by
+  the program, and returns the output's length (7.21.6.6p2-3).
+  **snprintf**`(s, n, ...)` stores the first `min(len, n - 1)` bytes and a
+  null when n > 0, nothing when n = 0 (`s` may then be null), and returns
+  the whole length `len` (7.21.6.5p2-3).  A store past the destination's
+  array is `oobDeref`, to a null `s` with n > 0 `nullDeref`, from the
+  store; the output before the call stays written.  A destination that
+  overlaps a `%s` argument (7.21.6.6p2) is not detected: the output was
+  formed first, so the call stores it (§5's deviation table).
+- **Footprints** (§5.7): `printf` and `fprintf` write their stream,
+  `sprintf` and `snprintf` the bytes they store, and all four read each
+  `%s` string, with its null or its precision's bytes; so two `printf`
+  calls in one expression, an `sprintf` beside a read of its buffer, and a
+  `%s` read beside a store to its string are order notes.
+
+The arms change the streams only by `IOState.put`, so `ioCall_extends`
+and `out_extends` (`CSemantics/Frame.lean`) cover them unchanged, and the
+four reach `Step` and `step?` through the I/O constructors with no new
+case in `step_iff`.
+
+Tests: `runPrintf` runs each defined case of `tests/locations/printf.c`
+in both modes, every flag on `d i u o x X` with widths and precisions,
+`*` widths and precisions negative ones included, each length on 0, -1
+and its type's limits, `INT_MIN`, `#` with 0, precision 0 with value 0,
+`%hhd` of 300, `%c`, `%s` with and without a precision, `%.3s` of an
+unterminated `char[3]`, `%%`, a null `%p`, `fprintf` to stderr and to
+stdin, `sprintf`'s and `snprintf`'s results and buffers (`n` = 1, and 0
+with a null pointer), the counterparts and an extra argument that writes
+to stderr, and compares each with gcc and clang at `-O0` and `-O2`; the
+two counterparts not representable in both give glibc's output in
+defined mode and `fmtArg` on their lines in detection mode.  The five
+undefined cases trap on their lines in both modes with their output so
+far: a null `%s` (`nullDeref`), an unterminated one (`oobDeref`),
+`sprintf` and `snprintf` past a `char[4]` (`oobDeref`), and a stream that
+is not one (`badStream`).  In Lean only: a non-null `%p` is `0x` and its
+pointer's address as `%#lx` prints it; the `0` flag with `-` or a
+precision, which `-Wformat` rejects, matches glibc's probed bytes; and
+the order notes above.
+
+`runFormats` accepts a function using each printf conversion with
 each flag C gives it a meaning for, widths, precisions, `*` for both and
 each length, each scanf conversion with widths and lengths, white space,
 ordinary bytes, `%%`, `%[^\n]`, `%[]a-]` and `%3[a-z]`, adjacent literals
@@ -3387,7 +3484,7 @@ and scanf's `%c` into an `unsigned char *`, `%s` into a `signed char *` and
 `%3[a-z]`, and eighteen rejected ones, gcc and clang agreeing.  pytest:
 `tests/test_frontend.py::test_format_decls`.
 
-**Not supported**: floating conversions, `%n`, scanf's `*`, wide
+**Not supported**: the scanf family's steps, floating conversions, `%n`, scanf's `*`, wide
 characters, a format that is not a string literal, a program's own
 variadic functions, and the positional `%n$` forms, which C does not
 define.

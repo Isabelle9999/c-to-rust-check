@@ -433,6 +433,78 @@ def strAt (det : Bool) (mem : Mem) (p : Ptr) : Nat → Except Trap (List UInt8)
       | .indet _ o => throw o.trap
       | _          => throw (.notCore "string")
 
+-- strAt to at most k bytes (7.21.6.1p8, s with a precision): to a null
+-- or k bytes, none read past them
+def strUpTo (det : Bool) (mem : Mem) (p : Ptr) : Nat → Nat → Except Trap (List UInt8)
+  | _, 0 => pure []
+  | 0, _ + 1 => do
+      let _ ← loadVal det mem (.scalar ⟨false, .char_⟩ false) p
+      throw .oobDeref
+  | n + 1, k + 1 => do
+      match ← loadVal det mem (.scalar ⟨false, .char_⟩ false) p with
+      | .int _ 0   => return []
+      | .int _ v   => return UInt8.ofNat v.toNat :: (← strUpTo det mem ⟨p.addr + 1, p.prov⟩ n k)
+      | .indet _ o => throw o.trap
+      | _          => throw (.notCore "string")
+
+-- C11 7.21.6.1p3-p9: the bytes the format at fv writes with the arguments
+-- vs after it (Spec.fmt), and each %s string's bytes read, its address
+-- and length; the format by strAt and parsePrintf. each conversion takes
+-- its * width, * precision, then its value, left to right; a negative *
+-- width is - and its magnitude, a negative * precision none (p5). an
+-- integer for a conversion's counterpart (7.16.1.1p2) not representable
+-- in its type traps fmtArg in detection mode, else is reduced to it, as
+-- va_arg reads it. %s of a null pointer is nullDeref; with a precision
+-- it reads at most that many bytes (p8)
+def printfOut (det : Bool) (mem : Mem) (fv : Value) (vs : List Value) :
+    Except Trap (List UInt8 × List (Nat × Nat)) := do
+  let .ptr _ fp := fv | throw (.notCore "io-arg")
+  match parsePrintf (← strAt det mem fp (bytesLeft mem fp)) with
+  | .ok ps => go ps vs
+  -- checkFormat parsed it first
+  | .error _ => throw (.notCore "format")
+where
+  num (t : IntType) : Value → Except Trap Int
+    | .int _ v =>
+        if v < t.minVal x86_64 || v > t.maxVal x86_64 then
+          if det then throw .fmtArg else pure (mkVal t v).toIntVal
+        else pure v
+    | _ => throw (.notCore "io-arg")
+  conv (s : Spec) (as : List Value) : Except Trap (List UInt8 × List (Nat × Nat)) := do
+    let int : IntType := ⟨true, .int_⟩
+    let (w, left, as) ← match s.width, as with
+      | .star, a :: as => do let v ← num int a; pure (v.natAbs, s.minus || v < 0, as)
+      | .lit n, as => pure (n, s.minus, as)
+      | _, as => pure (0, s.minus, as)
+    let (prec, as) ← match s.prec, as with
+      | .star, a :: as => do let v ← num int a; pure (if v < 0 then none else some v.toNat, as)
+      | .lit n, as => pure (some n, as)
+      | _, as => pure (none, as)
+    match s.conv, as with
+    | '%', _ => pure ([37], [])
+    | 's', [.ptr _ p] =>
+        if p.addr == 0 then throw .nullDeref
+        else do
+          let bs ← match prec with
+            | some k => strUpTo det mem p (bytesLeft mem p) k
+            | none   => strAt det mem p (bytesLeft mem p)
+          -- the null too, unless the precision's bytes came first
+          let n := if prec == some bs.length then bs.length else bs.length + 1
+          pure (s.fmt w left prec (.str bs), [(p.addr, n)])
+    | 'p', [.ptr _ p] => pure (s.fmt w left prec (.ptr p.addr), [])
+    | _, [a] => do pure (s.fmt w left prec (.int (← num s.argType a)), [])
+    | _, _ => throw (.notCore "io-args")
+  go : List Piece → List Value → Except Trap (List UInt8 × List (Nat × Nat))
+    | [], _ => pure ([], [])
+    | .lit b :: ps, vs => do
+        let (o, r) ← go ps vs
+        pure (b :: o, r)
+    | .spec s :: ps, vs => do
+        let k := s.wants.length
+        let (o, r) ← conv s (vs.take k)
+        let (o', r') ← go ps (vs.drop k)
+        pure (o ++ o', r ++ r')
+
 -- the bytes stored at p and on, each as an unsigned char, as a store by
 -- the program (storeAt): one past the array is oobDeref
 def storeChars (det : Bool) (mem : Mem) (p : Ptr) : List UInt8 → Except Trap Mem
@@ -477,7 +549,13 @@ def IOState.line (io : IOState) (n : Nat) : List UInt8 :=
 -- any byte, or f stdout or stderr, gives a null pointer, nothing stored
 -- (p3). the stream is checked first (7.1.4p1). no trap writes output.
 -- exit(status) ends the run, from any call depth, with its status as
--- given (7.22.4.4p5)
+-- given (7.22.4.4p5). 7.21.6's output, formed by printfOut before any
+-- byte is stored: printf writes it to stdout (7.21.6.3p2) and fprintf to
+-- its stream (7.21.6.1p2), each giving the bytes written (p14), fprintf
+-- to stdin -1, nothing read, as glibc's; sprintf stores it and a null,
+-- giving its length (7.21.6.6p2-3); snprintf(s, n, ...) stores at most
+-- n - 1 bytes of it and a null, nothing for n = 0, giving its whole
+-- length (7.21.6.5p2-3)
 def ioCall (mem : Mem) (env : Env) (files : Std.HashMap BlockId Nat) (io : IOState) (g : IoFn)
     (args : List CExpr) : Except Outcome (Mem × IOState × Option Value) :=
   match g, args with
@@ -485,6 +563,7 @@ def ioCall (mem : Mem) (env : Env) (files : Std.HashMap BlockId Nat) (io : IOSta
   | _, _ => Except.mapError .trapped do
   let vs ← args.mapM (evalDet mem env)
   let int (v : Int) : Value := .int ⟨true, .int_⟩ v
+  let cnt (bs : List UInt8) : Value := int (min bs.length 2147483647)
   let str (v : Value) : Except Trap (List UInt8) := match v with
     | .ptr _ p => strAt env.detect mem p (bytesLeft mem p)
     | _        => throw (.notCore "io-arg")
@@ -527,6 +606,24 @@ def ioCall (mem : Mem) (env : Env) (files : Std.HashMap BlockId Nat) (io : IOSta
       if bs.isEmpty then return (mem, io, some null)
       let m ← storeChars env.detect mem q (bs ++ [0])
       return (m, { io with pos := io.pos + bs.length }, some sv)
+  | .printf, fv :: as =>
+      let (bs, _) ← printfOut env.detect mem fv as
+      return (mem, io.put 1 bs, some (cnt bs))
+  | .fprintf, f :: fv :: as =>
+      let n ← streamOf mem files f
+      if n == 0 then return (mem, io, some (int (-1)))
+      let (bs, _) ← printfOut env.detect mem fv as
+      return (mem, io.put n bs, some (cnt bs))
+  | .sprintf, sv :: fv :: as =>
+      let (bs, _) ← printfOut env.detect mem fv as
+      let .ptr _ q := sv | throw (.notCore "io-arg")
+      return (← storeChars env.detect mem q (bs ++ [0]), io, some (cnt bs))
+  | .snprintf, sv :: nv :: fv :: as =>
+      let (bs, _) ← printfOut env.detect mem fv as
+      let n := toInt nv
+      if n == 0 then return (mem, io, some (cnt bs))
+      let .ptr _ q := sv | throw (.notCore "io-arg")
+      return (← storeChars env.detect mem q (bs.take (n - 1).toNat ++ [0]), io, some (cnt bs))
   -- an arity validate rejects (ArityMismatch)
   | _, _ => throw (.notCore "io-args")
 

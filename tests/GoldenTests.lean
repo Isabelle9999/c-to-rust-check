@@ -2184,6 +2184,8 @@ private def trapInput : Trap → Option Int
   | .argCount _ | .argType _ => none
   -- reached by runIo instead
   | .badStream => none
+  -- reached by runPrintf instead
+  | .fmtArg => none
 
 private def runTrapClasses : IO Unit := do
   let src ← IO.FS.readFile "tests/locations/trap_classes.c"
@@ -2228,7 +2230,7 @@ private def runUbTable : IO Unit := do
     .indetUse, .ptrArithOOB, .deadPtrUse, .crossObjectPtrOp, .noReturnValue "fall",
     .signedOverflow, .badLeftShift, .unsequenced, .literalWrite, .misaligned, .invalidBool,
     .addrTruncated, .aliasViolation, .doubleFree, .invalidFree, .mallocIndet, .reallocIndet,
-    .badFnCall, .argCount "g", .argType "g", .badStream, .unboundVar "x", .notCore "c",
+    .badFnCall, .argCount "g", .argType "g", .badStream, .fmtArg, .unboundVar "x", .notCore "c",
     .unknownFunction "g", .unknownLabel "L", .unrepresentableLiteral 0 .dec ""]
   let name (t : Trap) := ((toString (repr t)).splitOn " ").head!.replace "Trap." ""
   let doc ← IO.FS.readFile "docs/semantics.md"
@@ -5104,6 +5106,136 @@ private def runIo : IO Unit := do
         if rc != 0 || out != want || err != se then
           throw (IO.userError s!"io: f({k}): lean={repr want} {repr se} {compilerName} {opt}={repr out} {repr err} rc {rc}")
   IO.println "io: putchar, puts, fputs, fputc, putc, getchar, getc, fgetc and fgets give gcc's and clang's output, results and stdin positions; a stream not one of the three traps badStream and a bad string its access's trap, the output before the trap kept"
+
+-- formatted output (C11 7.21.6): each defined case of
+-- tests/locations/printf.c gives gcc's and clang's result, stdout and
+-- stderr in both modes, the two not representable in both in defined mode
+-- and fmtArg in detection mode; each undefined one traps on its line with
+-- its output so far; %p, the 0 flag with - or a precision, and the order
+-- notes in Lean only
+private def runPrintf : IO Unit := do
+  let src ← IO.FS.readFile "tests/locations/printf.c"
+  let b (s : String) : List UInt8 := s.toUTF8.toList
+  -- k, result, stdout, stderr
+  let defs : List (Int × Int × String × String) := [
+    (0, 55, "[42   |+42| 42|-0042|+7    | 0007|-007|   -0123|+0005]\n", ""),
+    (1, 82, "[7     |000007|0007|010|  010|010     |ff|0xff|0x0000ff|0XFF      |0000FF|0X00FF]\n", ""),
+    (2, 42, "[    1|2    |3    |004|5|   0ff|a  |9   ]\n", ""),
+    (3, 56, "0 -1 -128 127 0 255 ff|0 -1 -32768 32767 0 65535 177777\n", ""),
+    (4, 136, "0 -1 -2147483648 2147483647 0 4294967295 ffffffff|0 -1 -9223372036854775808 " ++
+      "9223372036854775807 0 18446744073709551615 ffffffffffffffff\n", ""),
+    (5, 243, "0 -1 -9223372036854775808 9223372036854775807 18446744073709551615 FFFFFFFFFFFFFFFF|" ++
+      "0 18446744073709551615 -1 ffffffffffffffff|0 -1 -9223372036854775808 9223372036854775807|" ++
+      "0 -1 -9223372036854775808 18446744073709551615 1777777777777777777777\n", ""),
+    (6, 35, "[0|0|0||||0||     |44|44|4464|1|+]\n", ""),
+    (7, 73, "[A|  b|c  |d|hello|he|hello|     hel|hello  ||%|(nil)|   (nil)|(nil)   ]\n", ""),
+    (8, 11, "abc|ab|abc\n", ""), (9, 31, "o", "e9\n"), (10, -11, "", ""), (11, 6, "-12-xy\n", ""),
+    (12, 635, "123\n\n", ""), (13, 8, "5 7 9 B\n", ""), (14, 2, "x\n", "e"),
+    (15, 11, "4294967295\n", ""), (16, 12, "-1294967296\n", "")]
+  for (k, v, so, se) in defs do
+    for d in [false, true] do
+      match ← runSrcIO src [.scalar (vi32 k)] [] d, d && (k == 15 || k == 16) with
+      | (.trapped .fmtArg (some l), io), true =>
+        if l.line != (if k == 15 then 78 else 79) || !io.out.isEmpty || !io.err.isEmpty then
+          throw (IO.userError s!"printf: f({k}) detect: expected fmtArg on its line, got line {l.line} after {repr io.out}")
+      | (.done (some (.int _ v')), io), false =>
+        if v' != v || io.out != b so || io.err != b se then
+          throw (IO.userError s!"printf: f({k}) detect={d}: expected {v} {repr so} {repr se}, got {v'} {repr io.out} {repr io.err}")
+      | (r, _), _ => throw (IO.userError s!"printf: f({k}) detect={d}: expected {v}, got {repr r}")
+  -- this allocator's address, as glibc's %#lx
+  for d in [false, true] do
+    match ← runSrcIO src [.scalar (vi32 17)] [] d with
+    | (.done (some (.int _ v)), io) =>
+      let s := String.fromUTF8! (ByteArray.mk io.out.toArray)
+      match s.splitOn " " with
+      | [p, q] =>
+        if p != q || !p.startsWith "0x" || p.length < 3 || v != s.length then
+          throw (IO.userError s!"printf: %p detect={d}: got {repr s} {v}")
+      | _ => throw (IO.userError s!"printf: %p detect={d}: got {repr s}")
+    | (r, _) => throw (IO.userError s!"printf: %p detect={d}: got {repr r}")
+  -- k, trap, line, stdout before it
+  let undefs : List (Int × Trap × Nat × String) := [
+    (18, .nullDeref, 83, "so far"), (19, .oobDeref, 84, ""), (20, .oobDeref, 85, "ok"),
+    (21, .oobDeref, 86, ""), (22, .badStream, 87, "")]
+  for (k, t, line, so) in undefs do
+    for d in [false, true] do
+      match ← runSrcIO src [.scalar (vi32 k)] [] d with
+      | (.trapped t' (some l), io) =>
+        if t' != t || l.line != line || io.out != b so || !io.err.isEmpty then
+          throw (IO.userError s!"printf: f({k}) detect={d}: expected {repr t} on line {line} after {repr so}, got {repr t'} on {l.line} after {repr io.out}")
+      | (r, _) => throw (IO.userError s!"printf: f({k}) detect={d}: expected {repr t}, got {repr r}")
+  -- the 0 flag with - or a precision, which -Wformat rejects, a negative *
+  -- precision with it, # with a precision, and fprintf(stdin, ""): glibc's
+  -- bytes, probed
+  let probe := "#include <stdio.h>\nint f(int k) {\n" ++
+    "  int r = printf(\"[%-08d|%08.3x|%05.*d|%0-5d|%#.3o|%#.0o|%#5.0x|%+5d|% -5d]\\n\", " ++
+    "5, 255u, -1, 8, 3, 8u, 0u, 0u, 3, k);\n  return r + fprintf(stdin, \"\") + fprintf(stdin, \"ab\"); }"
+  for d in [false, true] do
+    match ← runSrcIO probe [.scalar (vi32 3)] [] d with
+    | (.done (some (.int _ 54)), io) =>
+      if io.out != b "[5       |     0ff|00008|3    |010|0|     |   +3| 3   ]\n" then
+        throw (IO.userError s!"printf: probe detect={d}: got {repr io.out}")
+    | (r, _) => throw (IO.userError s!"printf: probe detect={d}: got {repr r}")
+  -- order notes (6.5.2.2p10): two printf calls, gcc "ba" and clang "ab";
+  -- sprintf's store beside a read of its buffer, and a %s read beside a
+  -- store to its string
+  let hdr := "#include <stdio.h>\n#include <stdlib.h>\n"
+  let two := "static int two(int a, int b) { return a - b; }\n"
+  let buf := "static char buf[4] = \"ab\";\nstatic int wr(void) { buf[0] = 'x'; return 0; }\n"
+  for (name, src, want) in [
+      ("printf", hdr ++ two ++ "int main(void) { return two(printf(\"a\"), printf(\"b\")); }",
+        [(4, ["printf", "printf"])]),
+      ("sprintf", hdr ++ two ++ buf ++ "int main(void) { return two(sprintf(buf, \"x\"), buf[0]); }",
+        [(6, ["sprintf"])]),
+      ("snprintf", hdr ++ two ++ buf ++ "int main(void) { return two(snprintf(buf, 1, \"x\"), buf[0]); }",
+        [(6, ["snprintf"])]),
+      ("%s", hdr ++ two ++ buf ++ "int main(void) { char t[4]; return two(sprintf(t, \"%s\", buf), wr()); }",
+        [(6, ["sprintf", "wr"])]),
+      ("streams", hdr ++ two ++ "int main(void) { return two(printf(\"a\"), fprintf(stderr, \"b\")); }", [])] do
+    for d in [false, true] do
+      let (_, o) ← runMainSrc src [] [] d
+      let got := o.notes.map fun (l, cs) => ((l.map (·.line)).getD 0, cs)
+      if got != want then throw (IO.userError s!"printf: {name} detect={d}: expected notes {want}, got {got}")
+  -- against gcc and clang, each defined case's result printed after its
+  -- own output; %p and the undefined cases compiled, not run
+  let cSrc := "#include <stdlib.h>\n" ++ src ++
+    "int main(int argc, char **argv) {\n" ++
+    "    (void)argc;\n" ++
+    "    printf(\"%d\\n\", f(atoi(argv[1])));\n" ++
+    "    return 0;\n" ++
+    "}\n"
+  let tmpDir := "/tmp/lean_printf"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
+  IO.FS.writeFile s!"{tmpDir}/t.c" cSrc
+  -- an extra argument, a null %s, a short destination, a size past it
+  let fmt := #["-Wno-format-extra-args", "-Wno-format-overflow", "-Wno-format-truncation"]
+  for (compilerPath, compilerName, off) in [("/usr/bin/gcc", "gcc", #["-Wno-nonnull",
+      "-Wno-maybe-uninitialized", "-Wno-stringop-overflow", "-Wno-attribute-warning"] ++ fmt),
+      ("/usr/bin/clang", "clang", #["-Wno-nonnull", "-Wno-fortify-source"] ++ fmt)] do
+    if !(← System.FilePath.pathExists compilerPath) then
+      throw (IO.userError s!"printf: compiler not found: {compilerPath}")
+    for opt in ["-O0", "-O2"] do
+      let binFile := s!"{tmpDir}/t_{compilerName}{opt}"
+      let cc ← IO.Process.output { cmd := compilerPath, args :=
+        #["-std=c11", "-Wall", "-Wextra", "-Werror"] ++ off ++ #[opt, "-o", binFile, s!"{tmpDir}/t.c"] }
+      if cc.exitCode != 0 then
+        throw (IO.userError s!"printf: {compilerName} {opt} compile failed:\n{cc.stderr}")
+      for (k, v, so, se) in defs do
+        let sp : IO.Process.SpawnArgs := { cmd := binFile, args := #[toString k] }
+        let child ← IO.Process.spawn { sp with stdin := .piped, stdout := .piped, stderr := .piped }
+        let (hin, child) ← child.takeStdin
+        hin.flush
+        let out ← IO.asTask child.stdout.readToEnd Task.Priority.dedicated
+        let err ← child.stderr.readToEnd
+        let rc ← child.wait
+        let out ← IO.ofExcept out.get
+        let want := so ++ toString v ++ "\n"
+        if rc != 0 || out != want || err != se then
+          throw (IO.userError s!"printf: f({k}): lean={repr want} {repr se} {compilerName} {opt}={repr out} {repr err} rc {rc}")
+  IO.println ("printf: printf, fprintf, sprintf and snprintf give glibc's bytes and results for every flag, " ++
+    "width, precision and length on the edge values, as gcc and clang print them; a value for a " ++
+    "conversion's counterpart not representable in both traps fmtArg in detection mode; a bad string " ++
+    "or destination its access's trap, the output before it kept")
 
 -- program entry (C11 5.1.2.2.1, 5.1.2.2.3, 7.22.4.4): each defined program,
 -- run as main with its argv and stdin, gives its stdout, stderr and status
@@ -7996,6 +8128,7 @@ def main : IO Unit := do
   runFnDecls
   runNoProto
   runIo
+  runPrintf
   runFormats
   runEntry
   runLink
