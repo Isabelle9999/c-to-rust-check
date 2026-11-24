@@ -2186,6 +2186,8 @@ private def trapInput : Trap → Option Int
   | .badStream => none
   -- reached by runPrintf instead
   | .fmtArg => none
+  -- reached by runScanf instead
+  | .scanRange => none
 
 private def runTrapClasses : IO Unit := do
   let src ← IO.FS.readFile "tests/locations/trap_classes.c"
@@ -2230,8 +2232,8 @@ private def runUbTable : IO Unit := do
     .indetUse, .ptrArithOOB, .deadPtrUse, .crossObjectPtrOp, .noReturnValue "fall",
     .signedOverflow, .badLeftShift, .unsequenced, .literalWrite, .misaligned, .invalidBool,
     .addrTruncated, .aliasViolation, .doubleFree, .invalidFree, .mallocIndet, .reallocIndet,
-    .badFnCall, .argCount "g", .argType "g", .badStream, .fmtArg, .unboundVar "x", .notCore "c",
-    .unknownFunction "g", .unknownLabel "L", .unrepresentableLiteral 0 .dec ""]
+    .badFnCall, .argCount "g", .argType "g", .badStream, .fmtArg, .scanRange, .unboundVar "x",
+    .notCore "c", .unknownFunction "g", .unknownLabel "L", .unrepresentableLiteral 0 .dec ""]
   let name (t : Trap) := ((toString (repr t)).splitOn " ").head!.replace "Trap." ""
   let doc ← IO.FS.readFile "docs/semantics.md"
   let sec := ((doc.splitOn "## 5.5 Undefined behavior table").getD 1 "").splitOn "\n## " |>.head!
@@ -5237,6 +5239,124 @@ private def runPrintf : IO Unit := do
     "conversion's counterpart not representable in both traps fmtArg in detection mode; a bad string " ++
     "or destination its access's trap, the output before it kept")
 
+-- formatted input (C11 7.21.6.2): each defined case of
+-- tests/locations/scanf.c, fed its stdin, gives gcc's and clang's result
+-- and stdout in both modes, the four out of range in defined mode and
+-- scanRange in detection mode; each undefined one traps on its line; gcc's
+-- ASan build reports each store past an array and no defined case; the
+-- order notes in Lean only
+private def runScanf : IO Unit := do
+  let src ← IO.FS.readFile "tests/locations/scanf.c"
+  let b (s : String) : List UInt8 := s.toUTF8.toList
+  -- k, stdin, result, stdout
+  let defs : List (Int × String × Int × String) := [
+    (0, "12 -34 56 17 ff FF 12345", 701841, ""), (1, "12345671777FFz", 614821, ""),
+    (2, "abc  xyzw123% r", 6114, "[a|bczzw z|xyz|123]"), (3, "abcdefg hi", 3032, "[abc|de|fg]"),
+    (4, "", 11, "-5 255 -300 65535 -9000000000 9223372036854775807 18446744073709551615 " ++
+      "4000000000 -7 -123456789012 511\n"),
+    (5, "", 632415, ""), (6, "key = 12 , 34;\n", 21244, ""), (7, "-x", 120, ""), (8, "12x", 112120, ""),
+    (9, "0xg", 103, ""), (10, "42 rest of line\nnext", 11421, " rest of line\n"), (11, "", -11111, ""),
+    (12, "7 y", 101010128, ""), (13, "ab", -1, "[abzzzzz]"), (14, "", 4, "[hello|wor]ld|-a-d|!]"),
+    (15, "", 3060, ""), (16, "9", -108991, ""), (17, "", 14000, ""),
+    (18, "", 11, ""), (19, "", 11, ""), (20, "", 1044, ""), (21, "", 11, "")]
+  for (k, i, v, so) in defs do
+    for d in [false, true] do
+      match ← runSrcIO src [.scalar (vi32 k)] (b i) d, d && k ≥ 18 with
+      | (.trapped .scanRange (some l), io), true =>
+        if l.line != (k + 112).toNat || !io.out.isEmpty || !io.err.isEmpty then
+          throw (IO.userError s!"scanf: f({k}) detect: expected scanRange on its line, got line {l.line} after {repr io.out}")
+      | (.done (some (.int _ v')), io), false =>
+        if v' != v || io.out != b so || !io.err.isEmpty then
+          throw (IO.userError s!"scanf: f({k}) detect={d}: expected {v} {repr so}, got {v'} {repr io.out} {repr io.err}")
+      | (r, _), _ => throw (IO.userError s!"scanf: f({k}) detect={d}: expected {v}, got {repr r}")
+  -- k, stdin, trap, line
+  let undefs : List (Int × String × Trap × Nat) := [
+    (22, "abcdefgh", .oobDeref, 135), (23, "xyz", .oobDeref, 136), (24, "abcdef", .oobDeref, 137),
+    (25, "5", .nullDeref, 138), (26, "", .oobDeref, 139), (27, "", .badStream, 140)]
+  for (k, i, t, line) in undefs do
+    for d in [false, true] do
+      match ← runSrcIO src [.scalar (vi32 k)] (b i) d with
+      | (.trapped t' (some l), io) =>
+        if t' != t || l.line != line || !io.out.isEmpty || !io.err.isEmpty then
+          throw (IO.userError s!"scanf: f({k}) detect={d}: expected {repr t} on line {line}, got {repr t'} on {l.line}")
+      | (r, _) => throw (IO.userError s!"scanf: f({k}) detect={d}: expected {repr t}, got {repr r}")
+  -- order notes (6.5.2.2p10): two scanf calls on stdin's one position, an
+  -- sscanf's store beside a read of its object, and none across streams
+  let hdr := "#include <stdio.h>\n#include <stdlib.h>\n"
+  let two := "static int two(int a, int b) { return a - b; }\n"
+  for (name, src, want) in [
+      ("scanf", hdr ++ two ++ "int main(void) { int a, c; return two(scanf(\"%d\", &a), scanf(\"%d\", &c)); }",
+        [(4, ["scanf", "scanf"])]),
+      ("sscanf", hdr ++ two ++ "static int x;\nint main(void) { return two(sscanf(\"5\", \"%d\", &x), x); }",
+        [(5, ["sscanf"])]),
+      ("streams", hdr ++ two ++ "int main(void) { int a; return two(scanf(\"%d\", &a), printf(\"b\")); }", [])] do
+    for d in [false, true] do
+      let (_, o) ← runMainSrc src [] [] d
+      let got := o.notes.map fun (l, cs) => ((l.map (·.line)).getD 0, cs)
+      if got != want then throw (IO.userError s!"scanf: {name} detect={d}: expected notes {want}, got {got}")
+  -- against gcc and clang, each defined case fed its stdin, its result
+  -- printed after its own output, glibc's stores out of range included;
+  -- the undefined cases compiled, not run
+  let cSrc := "#include <stdlib.h>\n" ++ src ++
+    "int main(int argc, char **argv) {\n" ++
+    "    (void)argc;\n" ++
+    "    printf(\"%d\\n\", f(atoi(argv[1])));\n" ++
+    "    return 0;\n" ++
+    "}\n"
+  let tmpDir := "/tmp/lean_scanf"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
+  IO.FS.writeFile s!"{tmpDir}/t.c" cSrc
+  let run (bin : String) (k : Int) (i : String) (env : Array (String × Option String) := #[]) :
+      IO (UInt32 × String × String) := do
+    let sp : IO.Process.SpawnArgs := { cmd := bin, args := #[toString k], env }
+    let child ← IO.Process.spawn { sp with stdin := .piped, stdout := .piped, stderr := .piped }
+    let (hin, child) ← child.takeStdin
+    hin.write i.toUTF8
+    hin.flush
+    let out ← IO.asTask child.stdout.readToEnd Task.Priority.dedicated
+    let err ← child.stderr.readToEnd
+    let rc ← child.wait
+    return (rc, ← IO.ofExcept out.get, err)
+  let off := #["-Wno-nonnull", "-Wno-maybe-uninitialized", "-Wno-stringop-overflow", "-Wno-attribute-warning"]
+  for (compilerPath, compilerName, off) in [("/usr/bin/gcc", "gcc", off),
+      ("/usr/bin/clang", "clang", #["-Wno-nonnull", "-Wno-fortify-source"])] do
+    if !(← System.FilePath.pathExists compilerPath) then
+      throw (IO.userError s!"scanf: compiler not found: {compilerPath}")
+    for opt in ["-O0", "-O2"] do
+      let binFile := s!"{tmpDir}/t_{compilerName}{opt}"
+      let cc ← IO.Process.output { cmd := compilerPath, args :=
+        #["-std=c11", "-Wall", "-Wextra", "-Werror"] ++ off ++ #[opt, "-o", binFile, s!"{tmpDir}/t.c"] }
+      if cc.exitCode != 0 then
+        throw (IO.userError s!"scanf: {compilerName} {opt} compile failed:\n{cc.stderr}")
+      for (k, i, v, so) in defs do
+        let (rc, out, err) ← run binFile k i
+        let want := so ++ toString v ++ "\n"
+        if rc != 0 || out != want || err != "" then
+          throw (IO.userError s!"scanf: f({k}): lean={repr want} {compilerName} {opt}={repr out} {repr err} rc {rc}")
+  -- the oracle's gcc+ubsan+asan build (VERSIONS.md): ASan's scanf
+  -- interceptor reports each store past an array, and no defined case;
+  -- not f(26)'s unterminated string, which glibc reads with its own strlen
+  let asan := s!"{tmpDir}/t_asan"
+  let cc ← IO.Process.output { cmd := "/usr/bin/gcc", args :=
+    #["-std=c11", "-Wall", "-Wextra", "-Werror"] ++ off ++ #["-O0",
+      "-fsanitize=undefined,address,pointer-compare,pointer-subtract", "-fno-sanitize-recover=all",
+      "-g", "-o", asan, s!"{tmpDir}/t.c"] }
+  if cc.exitCode != 0 then throw (IO.userError s!"scanf: gcc asan compile failed:\n{cc.stderr}")
+  let env := #[("ASAN_OPTIONS", some "detect_invalid_pointer_pairs=2"),
+    ("UBSAN_OPTIONS", some "report_error_type=1:print_summary=1")]
+  for (k, i, _, _) in defs.filter (·.1 < 18) do
+    let (_, _, err) ← run asan k i env
+    if (err.splitOn "SUMMARY").length > 1 then
+      throw (IO.userError s!"scanf: f({k}) asan: expected no report, got {repr err}")
+  for (k, i, t, _) in undefs.filter fun u => u.2.2.1 == .oobDeref && u.1 != 26 do
+    let (_, _, err) ← run asan k i env
+    if (err.splitOn "SUMMARY: AddressSanitizer").length < 2 then
+      throw (IO.userError s!"scanf: f({k}) asan: expected a report for {repr t}, got {repr err}")
+  IO.println ("scanf: scanf, fscanf and sscanf give glibc's assignments, results and stdin positions for " ++
+    "every conversion, width and length, as gcc and clang read them; a value the object cannot represent " ++
+    "traps scanRange in detection mode and stores glibc's value in defined mode; a store past the array " ++
+    "is oobDeref where ASan reports it")
+
 -- program entry (C11 5.1.2.2.1, 5.1.2.2.3, 7.22.4.4): each defined program,
 -- run as main with its argv and stdin, gives its stdout, stderr and status
 -- in both modes, and gcc's and clang's at -O0 and -O2 as ./driver, the
@@ -8129,6 +8249,7 @@ def main : IO Unit := do
   runNoProto
   runIo
   runPrintf
+  runScanf
   runFormats
   runEntry
   runLink

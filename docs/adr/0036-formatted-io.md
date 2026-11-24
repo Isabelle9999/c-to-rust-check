@@ -1,8 +1,8 @@
 # 0036 Formatted input and output
 
 Status: accepted, 2026-11-24; extends 0035's library calls to 7.21.6's
-printf and scanf families, declared and checked; printf's family's
-steps added, scanf's follow
+printf and scanf families, declared and checked, and both families'
+steps
 
 ## Context
 
@@ -116,6 +116,31 @@ arguments or an argument without an appropriate type, 25 bullets before
 179 (7.22.3.3, 7.22.3.5) and after 7.21.5.6's (setvbuf's array); recalled
 from the list's order, not read from the text, as 179 was.
 
+`runScanf` runs `tests/locations/scanf.c`'s defined cases, fed their
+stdin, in both modes and against gcc and clang at `-O0` and `-O2`: each
+conversion with widths, each length into an object of its type, `i`'s
+three bases, white space and ordinary bytes, the push-back of `-x`, `12x`
+and `0xg`, stdin's one position with `getchar` and `fgets`, `EOF` at the
+start, the counts at matching failures, a short `%5c`, four scansets, a
+local string, `fscanf` of each stream and `%u` into an `int *`; the four
+out of range store glibc's values in defined mode and trap `scanRange`
+on their lines in detection mode; the six undefined cases trap on their
+lines. gcc's build under the oracle's gcc+ubsan+asan flags reports a
+`SUMMARY` for each store past an array, from ASan's scanf interceptor,
+and none for an in-range defined case; not for the unterminated `sscanf`
+string, which glibc reads with its own `strlen`, out of ASan's reach. glibc was probed for the
+rules the cases do not reach: `sscanf("", "abc")` and
+`sscanf("x", "x%d", &n)` give -1, `sscanf("  ", " ")` 0, `%2x` of `0x1f`
+a matching failure, `%lu` of -18446744073709551615 1 and of -18446744073709551616
+`ULONG_MAX`, `%ld` of -9223372036854775809 `LONG_MIN`, and
+`fscanf(stderr, " ")` -1. `scanRange` is J.2's entry 166, counted as ADR
+0018 counts: the bullet citing 7.21.6.2 and 7.29.2.2 for a conversion's
+result its object cannot represent, twelve after 154 (the format's
+multibyte sequence, a precision, a missing `*` argument, `#` or `0`, a
+length, `%s`'s null, `%n`, `%%`, an invalid specification, and output
+and assignment counts past `INT_MAX` between them) and thirteen before
+179; recalled from the list's order, not read from the text, as 154 was.
+
 ## Consequences
 
 The JSON AST schema is 23: `libs` may name the seven; no field or kind
@@ -125,8 +150,9 @@ that reaches one of the seven ends as a call outside the core does
 No corpus program calls one of the seven, so every baseline, golden
 result and translation-validation count is unchanged. The steps of
 `printf`, `fprintf`, `sprintf` and `snprintf` (docs/semantics.md §5.21)
-then make the semantics version 20 and add `Trap.fmtArg`, with no new
-`Step` constructor. A program whose
+then make the semantics version 20 and add `Trap.fmtArg`, and the
+steps of `scanf`, `fscanf` and `sscanf` add `Trap.scanRange` in the same
+version, with no new `Step` constructor. A program whose
 format is built at run time is rejected; real programs nearly always use
 literals.
 

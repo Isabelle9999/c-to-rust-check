@@ -214,7 +214,8 @@ end
 -- position all reads share, 2 for stdout, 3 for stderr; the bytes fgets
 -- stores (7.21.7.2p2), and sprintf and snprintf (7.21.6.5p2, 7.21.6.6p2);
 -- the string puts and fputs read, and each %s string printf's family
--- reads (printfOut). none for exit, nor a call that traps
+-- reads (printfOut); each object scanf's family stores and the string
+-- sscanf reads (scanIn). none for exit, nor a call that traps
 def ioFoot (c : Config) : CExpr → List (Bool × Nat × Nat)
   | .call f args =>
       let m := seen c.mem c.env args
@@ -230,6 +231,15 @@ def ioFoot (c : Config) : CExpr → List (Bool × Nat × Nat)
           (rs.map fun (a, n) => (false, 8 * a, 8 * n), bs.length)
       -- n bytes stored at q
       let st (q : Ptr) (n : Nat) : List (Bool × Nat × Nat) := [(true, 8 * q.addr, 8 * n)]
+      -- each object a scan of inp stores
+      let sc (fv : Value) (inp : List UInt8) (as : List Value) : List (Bool × Nat × Nat) :=
+        match scanIn false m fv inp with
+        | .ok (_, ss, _) => (ss.zip as).flatMap fun
+            | (.int _ _, .ptr t q) => st q (typeSize t)
+            | (.chars bs, .ptr _ q) => st q bs.length
+            | _ => []
+        | .error _ => []
+      let inp := c.io.stdin.drop c.io.pos
       match ioFn? f, args.mapM (evalDet m c.env) with
       | some .puts, .ok [.ptr _ p] => on 1 ++ rd p
       | some .putchar, .ok _ | some .puts, .ok _ => on 1
@@ -245,7 +255,17 @@ def ioFoot (c : Config) : CExpr → List (Bool × Nat × Nat)
           let k := toInt nv
           ((pf fv as).map fun (rs, n) =>
             rs ++ (if k > 0 then st q (min n (k - 1).toNat + 1) else [])).getD []
-      | some .printf, _ | some .fprintf, _ | some .sprintf, _ | some .snprintf, _ => []
+      | some .scanf, .ok (fv :: as) => on 0 ++ sc fv inp as
+      | some .fscanf, .ok (fs :: fv :: as) =>
+          match streamOf m c.files fs with
+          | .ok k => on k ++ (if k == 0 then sc fv inp as else [])
+          | .error _ => []
+      | some .sscanf, .ok (.ptr _ p :: fv :: as) =>
+          match strAt false m p (bytesLeft m p) with
+          | .ok bs => (false, 8 * p.addr, 8 * (bs.length + 1)) :: sc fv bs as
+          | .error _ => []
+      | some .printf, _ | some .fprintf, _ | some .sprintf, _ | some .snprintf, _
+      | some .scanf, _ | some .fscanf, _ | some .sscanf, _ => []
       | some .exit_, _ | none, _ | some _, .error _ => []
       | some g, .ok vs =>
           match vs.getLast?.map (streamOf m c.files), g, vs with

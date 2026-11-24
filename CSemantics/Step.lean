@@ -514,6 +514,36 @@ def storeChars (det : Bool) (mem : Mem) (p : Ptr) : List UInt8 → Except Trap M
       let m := if det then recordEffTy m (.scalar ⟨false, .char_⟩ false) p else m
       storeChars det m ⟨p.addr + 1, p.prov⟩ bs
 
+-- C11 7.21.6.2: the format at fv, by strAt and parseScanf, over the input
+-- bytes inp (scan): the bytes consumed, the stores and the result
+def scanIn (det : Bool) (mem : Mem) (fv : Value) (inp : List UInt8) :
+    Except Trap (Nat × List Asg × Int) := do
+  let .ptr _ fp := fv | throw (.notCore "io-arg")
+  match parseScanf (← strAt det mem fp (bytesLeft mem fp)) with
+  | .ok ds => pure (scan ds inp)
+  -- checkFormat parsed it first
+  | .error _ => throw (.notCore "format")
+
+-- scanIn, then each store through its pointer in vs, in order (p10): an
+-- integer at the pointee's type by store, a value 64 bits, the
+-- conversion's type or the object's cannot hold scanRange in detection
+-- mode, else as glibc stores it, reduced to the object's width; c's, s's
+-- and ['s bytes by storeChars. the memory, the bytes consumed, the result
+def scanCall (det : Bool) (mem : Mem) (fv : Value) (inp : List UInt8) (vs : List Value) :
+    Except Trap (Mem × Nat × Int) := do
+  let (n, st, r) ← scanIn det mem fv inp
+  return (← go mem st vs, n, r)
+where
+  go (mem : Mem) : List Asg → List Value → Except Trap Mem
+    | [], _ => pure mem
+    | .int v ok :: as, .ptr t p :: vs => do
+        let .scalar it _ := t | throw (.notCore "io-arg")
+        if det && !(ok && it.minVal x86_64 ≤ v && v ≤ it.maxVal x86_64) then throw .scanRange
+        let m ← (store mem p (.int it (mkVal it v).toIntVal)).mapError memTrap
+        go (if det then recordEffTy m t p else m) as vs
+    | .chars bs :: as, .ptr _ p :: vs => do go (← storeChars det mem p bs) as vs
+    | _, _ => throw (.notCore "io-args")
+
 -- bytes written to stream n: 1 stdout, 2 stderr
 def IOState.put (io : IOState) (n : Nat) (bs : List UInt8) : IOState :=
   if n == 1 then { io with out := io.out ++ bs }
@@ -555,7 +585,11 @@ def IOState.line (io : IOState) (n : Nat) : List UInt8 :=
 -- to stdin -1, nothing read, as glibc's; sprintf stores it and a null,
 -- giving its length (7.21.6.6p2-3); snprintf(s, n, ...) stores at most
 -- n - 1 bytes of it and a null, nothing for n = 0, giving its whole
--- length (7.21.6.5p2-3)
+-- length (7.21.6.5p2-3). 7.21.6.2's input, by scanCall: scanf
+-- (7.21.6.4p2) and fscanf (7.21.6.2p2) read stdin from its one position
+-- and move it past the bytes consumed, so getchar and fgets read on from
+-- there; fscanf of stdout or stderr gives -1, nothing read or stored, as
+-- glibc's; sscanf reads its string to the null (7.21.6.7p2)
 def ioCall (mem : Mem) (env : Env) (files : Std.HashMap BlockId Nat) (io : IOState) (g : IoFn)
     (args : List CExpr) : Except Outcome (Mem × IOState × Option Value) :=
   match g, args with
@@ -624,6 +658,18 @@ def ioCall (mem : Mem) (env : Env) (files : Std.HashMap BlockId Nat) (io : IOSta
       if n == 0 then return (mem, io, some (cnt bs))
       let .ptr _ q := sv | throw (.notCore "io-arg")
       return (← storeChars env.detect mem q (bs.take (n - 1).toNat ++ [0]), io, some (cnt bs))
+  | .scanf, fv :: as =>
+      let (m, n, r) ← scanCall env.detect mem fv (io.stdin.drop io.pos) as
+      return (m, { io with pos := io.pos + n }, some (int r))
+  | .fscanf, f :: fv :: as =>
+      let k ← streamOf mem files f
+      if k != 0 then return (mem, io, some (int (-1)))
+      let (m, n, r) ← scanCall env.detect mem fv (io.stdin.drop io.pos) as
+      return (m, { io with pos := io.pos + n }, some (int r))
+  | .sscanf, sv :: fv :: as =>
+      let bs ← str sv
+      let (m, _, r) ← scanCall env.detect mem fv bs as
+      return (m, io, some (int r))
   -- an arity validate rejects (ArityMismatch)
   | _, _ => throw (.notCore "io-args")
 

@@ -276,3 +276,93 @@ def Spec.fmt (s : Spec) (w : Nat) (left : Bool) (prec : Option Nat) (a : PArg) :
       -- p6: 0 pads after the sign and prefix, not with - or a precision
       let z := if s.zero && !left && prec.isNone then w - pre.length - ds.length else 0
       pad (pre ++ List.replicate z '0' ++ ds)
+
+-- a store a scan makes (7.21.6.2p10, p12): an integer conversion's value
+-- before narrowing, and whether 64 bits and the conversion's type hold it;
+-- or the bytes c, s and [ store
+inductive Asg where
+  | int (v : Int) (ok : Bool)
+  | chars (bs : List UInt8)
+  deriving Repr, BEq
+
+private def sp (b : UInt8) : Bool := isWs (Char.ofNat b.toNat)
+
+-- a digit's value in base k
+private def digit (k : Nat) (b : UInt8) : Option Nat :=
+  let c := (Char.ofNat b.toNat).toLower
+  let d := if c.isDigit then some (c.toNat - '0'.toNat)
+    else if 'a' ≤ c && c ≤ 'z' then some (c.toNat - 'a'.toNat + 10) else none
+  d.filter (· < k)
+
+-- the integer item at r for conversion c, at most w bytes (p9, p12): the
+-- longest prefix of a matching sequence, a sign, 0x or 0X for x and X, i's
+-- base by its prefix, then digits; the bytes it takes, and its value as
+-- strtol (d, i) or strtoul (the others) gives it over 64 bits, saturated,
+-- if it is a matching sequence. the value is ok when 64 bits and t hold it
+private def intItem (c : Char) (t : IntType) (w : Nat) (r : List UInt8) : Nat × Option Asg :=
+  let sg := if w > 0 && (r.head? == some (byte '-') || r.head? == some (byte '+')) then 1 else 0
+  let neg := sg == 1 && r.head? == some (byte '-')
+  let r1 := r.drop sg
+  let w1 := w - sg
+  let k0 := match c with | 'o' => 8 | 'x' | 'X' => 16 | 'i' => 0 | _ => 10
+  let zero := r1.head? == some (byte '0')
+  let hex := (k0 == 16 || k0 == 0) && w1 ≥ 2 && zero &&
+    (r1[1]? == some (byte 'x') || r1[1]? == some (byte 'X'))
+  let pre := if hex then 2 else 0
+  let k := if hex then 16 else if k0 == 0 then (if zero then 8 else 10) else k0
+  let ds := ((r1.drop pre).take (w1 - pre)).takeWhile (digit k · |>.isSome)
+  let n := sg + pre + ds.length
+  if ds.isEmpty then (n, none)
+  else
+    let m := ds.foldl (fun m d => k * m + (digit k d).getD 0) 0
+    let lo := IntType.minVal x86_64 ⟨true, .long_⟩
+    let hi := IntType.maxVal x86_64 ⟨true, .long_⟩
+    let um := IntType.maxVal x86_64 ⟨false, .long_⟩
+    let (v, over) : Int × Bool :=
+      if t.signed then
+        let v : Int := if neg then -m else m
+        (max lo (min hi v), v < lo || v > hi)
+      else if m > um then (um, true)
+      else (if neg then (um + 1 - m) % (um + 1) else m, false)
+    (n, some (.int v (!over && t.minVal x86_64 ≤ v && v ≤ t.maxVal x86_64)))
+
+-- C11 7.21.6.2p5-p16: the directives ds over the input bytes inp: the
+-- bytes consumed, the stores in order and the result. white space skips
+-- any white space (p5); an ordinary byte must be the next (p6); every
+-- conversion but c and [ skips white space first (p8). c takes exactly its
+-- width, default 1, s non-white-space bytes and [ its set's, each to its
+-- width, then a null (p12). the item's bytes are consumed and the next
+-- byte left, one byte of push-back (p9). a byte that does not match is a
+-- matching failure, the end an input failure, and an input failure before
+-- the first conversion gives EOF (p16), else the number of assignments;
+-- c's bytes before the end are stored, as glibc stores them
+def scan (ds : List Dir) (inp : List UInt8) : Nat × List Asg × Int :=
+  let (r, as, n) := go ds inp 0 []
+  (inp.length - r.length, as, n)
+where
+  eof (k : Nat) : Int := if k == 0 then -1 else k
+  go : List Dir → List UInt8 → Nat → List Asg → List UInt8 × List Asg × Int
+    | [], r, k, as => (r, as, k)
+    | .ws :: ds, r, k, as => go ds (r.dropWhile sp) k as
+    | .lit b :: ds, r, k, as => match r with
+      | [] => (r, as, eof k)
+      | c :: r' => if c == b then go ds r' k as else (r, as, k)
+    | .pct :: ds, r, k, as => match r.dropWhile sp with
+      | [] => ([], as, eof k)
+      | c :: r' => if c == byte '%' then go ds r' k as else (c :: r', as, k)
+    | .conv w len c set neg :: ds, r, k, as =>
+      let r := if c == 'c' || c == '[' then r else r.dropWhile sp
+      if r.isEmpty then (r, as, eof k)
+      else if c == 'c' then
+        let bs := r.take (w.getD 1)
+        if bs.length < w.getD 1 then ([], as ++ [.chars bs], eof k)
+        else go ds (r.drop bs.length) (k + 1) (as ++ [.chars bs])
+      else if c == 's' || c == '[' then
+        let ok := fun b => if c == 's' then !sp b else set.contains b != neg
+        let bs := (r.takeWhile ok).take (w.getD r.length)
+        if bs.isEmpty then (r, as, k)
+        else go ds (r.drop bs.length) (k + 1) (as ++ [.chars (bs ++ [0])])
+      else
+        match intItem c ⟨"di".contains c, objRank len⟩ (w.getD r.length) r with
+        | (n, some a) => go ds (r.drop n) (k + 1) (as ++ [a])
+        | (n, none) => (r.drop n, as, k)
