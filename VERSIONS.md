@@ -1,6 +1,6 @@
 # VERSIONS
 JSON AST schema: 22
-Semantics version: 18
+Semantics version: 19
 
 The Lean importer accepts only schema_version 22.  Documents with a missing or
 different schema_version are rejected before any other field is read, with an error
@@ -18,6 +18,23 @@ A struct or union tag the program never defines is an incomplete type
 (6.2.5p22, 6.7.2.3p8), read with size 0: a pointer to it is allowed, and an
 object, array element, member or parameter of it, a dereference, pointer
 arithmetic, an index and `sizeof` through a pointer to it are rejected.
+
+Semantics version 18 → 19: program entry and observable behavior (C11
+5.1.2.2, 5.1.2.3p6; ADR 0035).  `main` is `int main(void)`, `int main()`
+or `int main(int argc, char *argv[])` and its equivalents, any other
+`BadMain`; `argv[0]` is `./driver`, each string a modifiable `char` array
+and `argv[argc]` a null pointer.  `Config.io` holds stdin, read at one
+position, and the bytes written to stdout and stderr, which with the exit
+status are the run's observable behavior; buffering is not modeled.  A
+call of 7.21.7's `putchar`, `puts`, `fputs`, `fputc`, `putc`, `getchar`,
+`getc`, `fgetc` or `fgets` is a step on the three standard streams, and a
+stream argument not one of them traps `badStream` (J.2 108).  `exit` ends
+the run from any call depth as the outcome `exit`, the runner's
+`.exited`, with its status as given; a return from `main` gives its
+value and its closing `}` 0, compared as `status & 255`.  `out_extends`:
+no step removes output.  The repo's standard headers are read with
+`-isystem frontend/include`.  A program that includes no header and names
+no stream runs in the same steps as before.
 
 Schema v20 → v21: a function's optional `redecls`, the types of its other
 declarations (prototypes at file and block scope, C11 6.7.6.3), each a

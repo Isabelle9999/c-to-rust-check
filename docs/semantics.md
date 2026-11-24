@@ -257,6 +257,19 @@ badcall-arg:       seq (badCall f n args :: rest) k  →  halt (trapped t)   (an
 badcall-mismatch:  seq (badCall f n args :: rest) k  →  halt (trapped t')  (t' = argCount f if n, else argType f)
 ```
 
+A call of one of 7.21.7's functions or of `exit`, in any of the three
+statement positions a call takes (`s` below: `decl x ty (call f args)`,
+`x = call f args` or `exprstmt (call f args)`), is one step: `ioCall`
+evaluates its arguments by `evalDet`, left to right in the memory a
+call's are evaluated in, and halts on its outcome or continues with its
+memory, streams and value (§5.20):
+
+```
+io-halt:      seq (s :: rest) k  →  halt o                           (ioCall = error o: a trap, or exit's status)
+io-continue:  seq (s :: rest) k  →  seq rest k                       (ioCall = ok (m, io, v): mem m, io io, s's x, if any, bound to v)
+io-novalue:   seq (s :: rest) k  →  halt (trapped (noReturnValue f))  (ioCall = ok (m, io, none), s with a destination)
+```
+
 This is a standard continuation-passing style: one frame kind holds a
 pending statement sequence, another holds a loop's retest point, and a
 third the memory blocks a statement list allocated.
@@ -318,15 +331,24 @@ definition's parameters it is the call above, and otherwise it is
 `badCall`, which evaluates them and traps `argCount` or `argType`, never
 entering the callee.
 
+A call of a library function the program declared pushes no frame: it is
+one step, which gives its memory and value or halts.  The library is
+7.22.3's allocation functions (`heapCall`, §5.15), 7.21.7's `putchar`,
+`puts`, `fputs`, `fputc`, `putc`, `getchar`, `getc`, `fgetc` and `fgets`,
+which also read or write the standard streams, and 7.22.4.4's `exit`
+(`ioCall`, §5.20).  `exit` ends the run from any call depth, every
+suspended caller with it, as the outcome `exit` with its status.
+
 ---
 
 ## 4. Runner outcomes
 
-`run (c : Config) (fuel : Nat) : RunResult` produces one of five outcomes:
+`run (c : Config) (fuel : Nat) : RunResult` produces one of six outcomes:
 
 | Outcome | Meaning |
 |---|---|
 | `.done (v : Option Value)` | Program halted normally; `v` is the return value (`.none` for void). |
+| `.exited (status : Int)` | A call of `exit` ended the run (7.22.4.4), at any call depth; `status` is its argument as given (§5.20). |
 | `.trapped (t : Trap)` | A defined-trap condition was hit; `t` names the cause (see §5). |
 | `.outOfFuel` | The fuel counter hit zero before halting. Increase fuel or check for divergence. |
 | `.outOfMemory` | An allocation would have passed the largest address, or an object is over 16 MiB, beyond any native stack (§5.2), or a static's or an array argument's block cannot be placed before the run (§5.8): a resource limit, like fuel, not a trap. |
@@ -345,8 +367,17 @@ program (`checkCoreForm` passed on every function in `validate`'s table),
 `step_runnable` proves every `Step` keeps a config `Runnable`, and
 `step_progress` proves `step?` is never `none` on a `Runnable` config.  The
 stuck-freedom test (`runStuckFreedomTests` in `tests/GoldenTests.lean`)
-also runs every corpus program on its first baseline input with 100 000
-fuel and asserts `.done`.
+also runs every function-level corpus program on its first baseline input
+with 100 000 fuel and asserts `.done`.
+
+A run of `main` has an exit status, `exitStatus` (`CSemantics/Run.lean`):
+an `.exited` run's status, `main`'s return value for `.done (some v)`
+(5.1.2.2.3), and 0 for `.done none`, its closing `}`; a trap, fuel, the
+memory limit and `stuck` have none.  The exit code compared with the
+native builds is `status & 255`.  A run's trace, the bytes it wrote to
+stdout and stderr, is not a field of the result: `runObs` returns it in
+`Obs.io`, the streams of the configuration the run stops in, which every
+outcome has, a trapped run's the output before the trap (§5.20).
 
 `outOfFuel` is distinct from `stuck` so that divergent programs (infinite
 loops) are distinguishable from genuinely stuck states.  `runObs` runs the
@@ -964,8 +995,9 @@ before a run; no validated program reaches them (`unknownLabel`: §5.18). A trap
 initializer would happen in every run before it starts, and is rejected
 too (§5.8). The remaining J.2
 entries concern constructs the supported fragment does not accept
-(floating point, the library other than 7.22.3's allocation functions, the
-preprocessor, threads, variable length arrays, among others) and are out of
+(floating point, the library other than 7.22.3's allocation functions,
+7.21.7's character input and output and `exit`, the preprocessor,
+threads, variable length arrays, among others) and are out of
 scope until it does.
 
 A run ends with a resource outcome instead (`outOfFuel`, `outOfMemory`,
@@ -1089,6 +1121,13 @@ reports those, and still gives its result (ADR 0021):
   is undefined here, in both modes and with no note (notes are printed
   for defined runs only), where every native build, the address
   sanitizer's included, gives `*p` (`runHeapOps`).
+- **Output is not noted.**  A footprint is bytes of memory, and a stream
+  is not memory: two calls that both write output or read stdin
+  (`f() + g()`, each printing) are never noted, though another order
+  writes the bytes in another order or gives each call other input.  A
+  library call pushes no frame (§3), so its own footprint is empty, the
+  bytes `fgets` stores included.  The run writes in its own order, left to
+  right (§5.20).
 
 ---
 
@@ -2845,39 +2884,12 @@ translation units, which the front end links by name into one program
   output.  `#include "x.h"` of the program's own headers, `#define`,
   conditionals and include guards work; a trigraph is gcc's (§5.10);
   `#pragma pack` survives as a pragma line, `_Pragma` too (§5.17).
-  `#include <name>` reads the repo's own header of that name; one the repo
-  has none of is rejected (`RejectUnsupported(include <name>)`) at gcc's
-  location; any other failure of gcc is
+  `#include <name>` reads the repo's own header of that name (§5.20); one
+  the repo has none of is rejected (`RejectUnsupported(include <name>)`)
+  at gcc's location; any other failure of gcc is
   `RejectUnsupported(preprocessor: <gcc's message>)`, at gcc's location or,
   when it gives none, at the unit's path.  A rejection inside a header is
   located in the header.
-- **Standard headers.**  `frontend/include` holds `stdio.h`, `stdlib.h`,
-  `stddef.h`, `limits.h`, `stdbool.h` and `stdint.h`, written for this repo
-  (MIT).  Their types and macro values are glibc's on x86-64 (`size_t`
-  `unsigned long`, `ptrdiff_t` and `intptr_t` `long`, the fast 16-, 32-
-  and 64-bit types `long` and `unsigned long`, `CHAR_MIN` -128,
-  `MB_LEN_MAX` 16, `EOF` -1, `EXIT_FAILURE` 1).  Each declares only what
-  the semantics provides: `stdlib.h` 7.22.3's four allocation functions,
-  `stdio.h` 7.21.7's `fgetc`, `fgets`, `fputc`, `fputs`, `getc`,
-  `getchar`, `putc`, `putchar` and `puts`, `FILE` as `typedef struct
-  __file FILE`, and `stdin`, `stdout` and `stderr` as `extern FILE *`
-  objects.  A call of anything else is the undeclared-name rejection.  A
-  library function is reserved (7.1.3): one declared with another type is
-  `RejectUnsupported(<name> not its <clause> prototype)`, a definition of
-  one `RejectUnsupported(definition of <name>)`.  A stream is the library's
-  object: it keeps its name, a local of that name is renamed, another
-  file-scope declaration of the name is `RejectUnsupported(<name> declared
-  as an object)`, and a block-scope `extern` of it `RejectUnsupported(extern
-  <name> in a block)`.  The elaborated render includes the real `stdio.h`
-  and `stdlib.h` for the names it uses and prints none of their
-  declarations, so it compiles against glibc's headers.
-- **Incomplete struct types.**  A struct or union tag the program never
-  defines (`struct opaque;`, or `FILE`) is an incomplete type (6.2.5p22,
-  6.7.2.3p8): a pointer to it may be declared, compared and passed, and an
-  object, array element, member or parameter of it, a dereference, pointer
-  arithmetic, an index and `sizeof` through a pointer to it are rejected
-  (`IncompleteType`, or the importer's error for `sizeof` of the type
-  itself, which it reads as a value).
 - **Locations.**  Line markers give each location its file and line, so a
   trap or a rejection in a header names the header (§8).  Columns are
   those of the preprocessed text, which differ from the source's where gcc
@@ -2888,7 +2900,8 @@ translation units, which the front end links by name into one program
   a header included twice without a guard, is rejected there
   (`RejectUnsupported(source line read twice)`).
 - **Several units.**  The front end takes the program's files in order:
-  for a corpus program `prog.c`, then its other `.c` files by name.  Each
+  for a corpus program `prog.c`, or `main.c` for a program-level one
+  (§5.20), then its other `.c` files by name.  Each
   unit is preprocessed and parsed on its own, and the program's `file` is
   the first unit's.  A name with external linkage is one function or
   object in every unit; a name with internal linkage is its unit's own.
@@ -2989,8 +3002,8 @@ macros and conditionals.  Each is at zero divergence against the five
 builds, which compile every `.c` file of the program together.
 
 **Not yet supported**: plain and `extern` inline functions of external
-linkage; identifier lists; `#include <...>`, until the repo's standard
-headers exist.  A pointer parameter's array length is judged by the
+linkage; identifier lists; `#include <...>` of a standard header the
+repo has none of (§5.20).  A pointer parameter's array length is judged by the
 definition's type, where the composite type could take a length a later
 declaration completes.  Two units with one file name in different
 directories read their locations as one file's.  A tag's length, width or
@@ -3000,20 +3013,93 @@ spelled apart are two types.
 
 ---
 
-## 5.20 Character input and output
+## 5.20 Program entry and observable behavior
 
-A call of one of 7.21.7's functions the repo's `stdio.h` declares is a step
-(`ioCall`, `CSemantics/Step.lean`; `Step`'s `io` constructors), as a call
-of an allocation function is (§5.15).  `Config.io` holds the three standard
-streams: stdin, a byte string given when the run starts (`initConfig`'s
-`stdin`) and read at one position every read shares, and the bytes written
-to stdout and to stderr, each in order, which with the result are the
-run's observable behavior (5.1.2.3p6).  Output is recorded when the call
-writes it; buffering is not modeled.  `initStatics` gives each stream the
-program names a read-only block of one byte, after every other static
-block, and stores its address in the stream's `FILE *` object
-(`Config.files`); a program that names no stream starts as before.
+ADR `0035-program-entry.md`.  A program may be a whole command-line
+program: it starts at `main` with its arguments as strings, reads stdin,
+writes stdout and stderr through the repo's own `stdio.h`, and ends with
+an exit status, by a return from `main`, its closing `}`, or `exit` from
+any call depth (C11 5.1.2.2).
 
+- **Observable behavior** (5.1.2.3p6).  The bytes written to stdout, the
+  bytes written to stderr, each in order, and the exit status, compared as
+  `status & 255`, the exit code a native run's parent sees.  `Config.io`
+  (`IOState`, `CSemantics/Runtime.lean`) holds stdin, its position and
+  the two outputs.  A call of one of 7.21.7's functions the repo's
+  `stdio.h` declares, or of `exit`, is a step (`ioCall`,
+  `CSemantics/Step.lean`; `Step`'s `io` constructors, §2), as a call of an
+  allocation function is (§5.15).
+- **stdin.**  A byte string given when the run starts (`initConfig`'s
+  `stdin`: a vector's `stdin` as UTF-8, or the bytes of `crun --stdin
+  <file>`, none without it), consumed by reads: `getchar`, `getc`, `fgetc`
+  and `fgets` share one position, so a `getchar` after an `fgets` reads the
+  byte after its line.
+- **Buffering** is not modeled: output is recorded when the call writes
+  it.  A buffer is observable only when a process ends without flushing
+  it (a signal, `_exit`), which a program of the fragment reaches only
+  through undefined behavior, whose output is never compared; and stdout
+  and stderr are compared apart, never their interleaving, which
+  buffering changes.  So for a defined program the unbuffered trace is a
+  native run's.
+- **Entry** (5.1.2.2.1).  `main` is `int main(void)`, `int main()` or
+  `int main(int argc, char *argv[])`, `char **argv`, a typedef name and a
+  parameter's top-level `const` included; `validate` rejects any other
+  function named `main`, `void main(void)`, `long main(void)`, one
+  parameter, `char *b` or `const char **b` among them (`BadMain`).  For a
+  `main` with parameters, `mainArgs` gives `argc` and the strings
+  `./driver`, then the run's arguments as UTF-8, so `argv[0]` is
+  `./driver` in every run, the semantics' and each native build's, run as
+  `./driver` from its build directory.  `initConfig` places each string
+  as a modifiable `char` array holding its bytes and a null, then the
+  array of their addresses and a null pointer, `argv[argc]`, its array
+  type its effective type (`placeStrings`, `CSemantics/Validate.lean`):
+  ordinary blocks alive for the whole run, so a read past a string's null
+  is `oobDeref` and a store into an argument or a swap of two pointers is
+  defined (p2).
+- **Termination.**  A return from the first call of `main` ends the run
+  with its value as the status (5.1.2.2.3), and reaching `main`'s closing
+  `}` gives 0; both are the runner's `.done`, read by `exitStatus` (§4).
+  `exit(status)` (7.22.4.4) evaluates its argument and halts with the
+  outcome `exit`, the runner's `.exited status`, from any call depth,
+  every caller's frame left unreturned: its own outcome, apart from a
+  trap, fuel, the memory limit and validation failure.  The status is kept
+  as given (`exit(300)` is 300, its exit code 44).  `EXIT_SUCCESS` is 0 and
+  `EXIT_FAILURE` 1, as in glibc.  Blocks left allocated at `exit` are leak
+  notes in detection mode, as at a return.  `abort`, `atexit`, `_Exit` and
+  `quick_exit` are not declared, so a call of one is the undeclared-name
+  rejection.
+- **Standard headers.**  `frontend/include` holds `stdio.h`, `stdlib.h`,
+  `stddef.h`, `limits.h`, `stdbool.h` and `stdint.h`, written for this repo
+  (MIT), nothing copied from a C library, and the front end's preprocessor
+  searches it with `-isystem frontend/include` (§5.19, §8).  Their types
+  and macro values are glibc's on x86-64 (`size_t` `unsigned long`,
+  `ptrdiff_t` and `intptr_t` `long`, `wchar_t` `int`, the fast 16-, 32-
+  and 64-bit types `long` and `unsigned long`, `CHAR_MIN` -128,
+  `MB_LEN_MAX` 16, `EOF` -1, `EXIT_FAILURE` 1).  `stdio.h` declares `FILE`
+  as `typedef struct __file FILE`, `stdin`, `stdout` and `stderr` as
+  `extern FILE *` objects, `EOF`, `NULL`, `size_t`, and 7.21.7's `fgetc`,
+  `fgets`, `fputc`, `fputs`, `getc`, `getchar`, `putc`, `putchar` and
+  `puts`; `stdlib.h` `NULL`, `size_t`, `EXIT_SUCCESS`, `EXIT_FAILURE`,
+  7.22.3's four allocation functions and `exit`, so a program that
+  declares the four itself with their prototypes stays valid (6.7p3);
+  `stddef.h` `size_t`, `ptrdiff_t`, `wchar_t` and `NULL`; `limits.h`
+  5.2.4.2.1's macros; `stdbool.h` `bool`, `true`, `false` and
+  `__bool_true_false_are_defined`; `stdint.h` 7.20's exact-width,
+  least-width, fast, pointer and greatest-width types with their limits,
+  `PTRDIFF_MIN` to `WCHAR_MAX`, and the constant macros.  Each declares
+  only what the semantics provides, so a call of anything else is the
+  undeclared-name rejection.  A library function is reserved (7.1.3): one
+  declared with another type is `RejectUnsupported(<name> not its <clause>
+  prototype)`, a definition of one `RejectUnsupported(definition of
+  <name>)`.  A stream is the library's object: it keeps its name, a local
+  of that name is renamed, another file-scope declaration of the name is
+  `RejectUnsupported(<name> declared as an object)`, and a block-scope
+  `extern` of it `RejectUnsupported(extern <name> in a block)`.
+- **Streams.**  `initStatics` gives each stream the program names a
+  read-only block of one byte, after every other static block, and stores
+  its address in the stream's `FILE *` object; `Config.files` maps each
+  such block to its stream, 0 stdin, 1 stdout, 2 stderr.  A program that
+  names no stream starts as before.
 - **Results.**  `putchar`, `fputc` and `putc` write `(unsigned char)c` and
   return it.  `puts` writes the string and a newline to stdout and returns
   its length plus one, at most `INT_MAX`, and `fputs` writes the string and
@@ -3037,11 +3123,108 @@ block, and stores its address in the stream's `FILE *` object
   before the trap.  `runObs` returns the trace of the configuration the run
   stops in (`Obs.io`), and `crun` prints stdout's and stderr's bytes before
   its result line.  `out_extends` (`Frame.lean`): no step removes output,
-  each step's stdout and stderr extending the ones before it.
+  each step's stdout and stderr extending the ones before it, so the
+  trace of the configuration a run stops in is the run's.
+  `files_unchanged`: no step changes `Config.files`, so a stream is the
+  same block for the whole run.
+- **`FILE` and incomplete struct types.**  A struct or union tag the
+  program never defines (`struct opaque;`, or `FILE`'s `struct __file`) is
+  an incomplete type (6.2.5p22, 6.7.2.3p8), read with size 0: a pointer to
+  it may be declared, compared and passed, and an object, array element,
+  member or parameter of it, a dereference, pointer arithmetic, an index
+  and `sizeof` through a pointer to it are rejected (`IncompleteType`, or
+  the importer's error for `sizeof` of the type itself, which it reads as
+  a value).  `sizeof(FILE *)` is 8.
+- **`crun`'s program mode.**  `lake exe crun <file.c|dir> main [--fuel N]
+  [--steps] [--detect] [--report] [--stdin <file>] <argv>...` runs `main`:
+  the options end at the first other token, which starts `argv[1]`, and a
+  directory is its `main.c`, else its `prog.c`, then its other `.c` files
+  in name order.  `crun` writes the run's stdout bytes to its stdout and
+  its stderr bytes to its stderr, then any order-dependent and leak notes
+  to stderr, and exits with `status & 255`; a run that ends otherwise
+  prints its result line (`file:line:col: TRAP ...`) to stderr after the
+  output and exits 5 for a trap, 6 for fuel, 7 for `stuck` and 8 for the
+  memory limit.  `--report` prints one JSON object instead: `"outcome":
+  "exit"` with `status`, `rc` (`status & 255`) and `steps` for a run that
+  ends, a trap's or a limit's object otherwise, and `stdout` and `stderr`,
+  each byte one code point, on every one.  Any other entry function runs
+  as before; an `exit` there prints `EXIT <status>`.
+- **Program-level corpus.**  A directory of `bench/corpus` holding
+  `main.c`, with any other `.c` and `.h` files of its own, is a
+  program-level program, beside the function-level `prog.c` ones, in the
+  one list every gate reads; it may `#include <...>` the repo's headers.
+  Its inputs are `vectors/*.json`, each an object with exactly `argv`, a
+  list of strings from `argv[1]` on, and `stdin`, a string: inputs only,
+  the expected outputs coming from its baseline.  `bench/gen_baselines.py`
+  compiles its units together in each of the five builds, runs each as
+  `./driver` on each vector, and classifies the vector as a
+  function-level input is, over its exit code, stdout and stderr, a
+  nonzero exit code a result: DEFINED when all five builds and a second
+  plain-gcc run agree on all three.  Its baseline line is `<vector path
+  from the repo root>\trc=<status & 255>;out=<stdout>;err=<stderr>`, a
+  backslash written as two, and `;` and every byte outside 0x20-0x7e as
+  `\x` and two lowercase hex digits, so one result has one spelling.
+  `bench/baseline/oracle-env.json` is unchanged: the same builds and
+  flags.  Every vector of a program is DEFINED, and the Lean runner must
+  give every one's line: `lean_diff` with the entry `main` reads each
+  vector, runs `main` on its `argv` and `stdin`, and prints the line
+  (`encodeResult`), or the result line for a run with no status, or
+  `UNSUPPORTED env` for a vector with `env`.
+- **Translation validation.**  The elaborated render includes the real
+  `stdio.h` when the program names a 7.21.7 function or a stream and the
+  real `stdlib.h` when it names an allocation function, prints none of
+  the repo headers' declarations, and writes `FILE` for `struct __file`,
+  so it compiles and links against glibc.  For a program-level program
+  `scripts/translation_validate.sh` writes the render as `main.c`, with no
+  header line, and runs each vector through `oracle/run_native.sh`.
 
-Tests: `runIo` (`tests/locations/stdio.c`), each defined case against gcc
-and clang at `-O0` and `-O2` fed its stdin, in both modes, and each
-undefined one trapping on its line with its output so far.
+Tests: `runStdDecls` reads the repo's headers and finds each 7.21.7 call
+checked and converted by its prototype (`putchar`'s `char` argument cast
+to `int`), the three streams numbered, and the render including the real
+headers and not `__file`, compiled by gcc; it rejects an arity, an
+argument type, and every use of `FILE` but through a pointer, and accepts
+a pointer to a struct the program never defines.  `runIo` runs
+`tests/locations/stdio.c`: f(0) to f(11), each defined case, fed its
+stdin, gives gcc's and clang's result, stdout and stderr at `-O0` and
+`-O2`, in both modes, and so glibc's results for `puts`, `fputs`, a write
+to stdin and a read from stdout; f(12) to f(17), each undefined one, traps
+on its line, `badStream` for a pointer that is not a stream and for a
+null one, `nullDeref`, `oobDeref` twice and `indetUse` for a bad string or
+a line past its array, with its output so far.  `runEntry` runs nine
+programs (`exit` from a nested call, `exit(300)`, `EXIT_FAILURE`, a
+return, the closing brace, `int main()`, `argv` read, written and swapped,
+a block left at `exit`, a typedef'd `argv`), in both modes and against gcc
+and clang at `-O0` and `-O2` run as `./driver`: one stdout, stderr and
+`status & 255`; `argv[2][3]`, past a null, traps `oobDeref`; five other
+forms of `main` are `BadMain`.  `runPrograms` runs every DEFINED vector of
+every program-level program in both modes and gives its baseline line,
+with no trap and no leak in detection mode.  `tests/crun_test.sh` runs
+`tests/locations/entry.c` as `main`: its stdout and stderr apart, its
+status 257 as exit code 1, and `--report`'s object.  pytest:
+`tests/test_frontend.py::test_std_headers`, `::test_std_header_rejects`
+and `::test_exit_decl`; `tests/test_oracle.py::test_program_classes`,
+`::test_program_run` and `::test_run_native_program`, the classes and
+the native runner on a program; `::test_std_headers_agree`, which
+compiles `tests/oracle/std_headers.c`, each macro's value, size and
+signedness and each type's size and signedness in the six headers, with
+gcc and clang against glibc's headers and runs it under the semantics
+against the repo's, one stdout and exit code; and
+`tests/test_corpus.py::test_program_vectors`, each vector `argv` and
+`stdin` only and in exactly one baseline line.  Corpus, ten vectors each,
+at zero divergence against the five builds: `arg_check`, argument checks
+with a usage message on stderr and status 1; `line_filter`, a line filter
+over stdin read a fixed-size chunk at a time; `exit_nested`, an
+expression parser that exits from its recursion; and `status_wrap`, exit
+statuses above 255, by return and by `exit`.
+
+**Not yet supported**: environment variables (`getenv` is not declared;
+a vector with `env` is reported as not supported); `offsetof` and
+`max_align_t` (`stddef.h` has neither); the rest of the standard library.
+A program that defines or declares, with a type of its own, a name the
+real headers declare and the repo's do not (`int div(int, int)` beside
+`stdlib.h`) is accepted, but its render does not compile against glibc's
+headers.  Output order across calls C leaves unordered is not noted
+(§5.7).
 
 ---
 
@@ -3083,6 +3266,19 @@ suites all read `bench/corpus` directly, so a new program just needs its
 directory, a `bench/spec.py` entry, its generated golden and baseline, and
 a regenerated `bench/perf-baseline.txt` (see `bench/README.md`). Run
 `lake test` to confirm it passes.
+
+**Program-level programs:**
+
+A directory holding `main.c` is a program-level program (§5.20): it has
+no `bench/spec.py` entry, and its inputs are its `vectors/*.json`.
+`scripts/lean_diff.sh` runs `lean_diff` on it with the entry `main`, which
+runs each vector's `argv` and `stdin` and prints
+`rc=<status & 255>;out=<stdout>;err=<stderr>`, compared byte for byte
+with its baseline's lines, as a function-level program's values are; the
+gate passes only when every vector's exit code, stdout and stderr agree
+with the five builds.  `runPrograms` in `lake test` checks the same lines
+in both modes, and `scripts/translation_validate.sh` runs each vector on
+the program's identity and elaborated renders with gcc.
 
 ### Outcome classes
 
@@ -3164,6 +3360,11 @@ parameter, a local, a static, a function or a function's object;
 `initConfig_funcs` says a run starts with the validated table, which
 `funcs_unchanged` keeps.
 
+`files_unchanged` says no step changes `Config.files`, the standard
+streams' blocks, and `out_extends` that each step's stdout and stderr
+extend the ones before it, so no step removes output and the trace a run
+stops with is its whole trace (§5.20).
+
 `Classical.choice` appears in soundness, completeness, and stability proofs
 because `cases` on inductive types under dependent pattern matching uses it
 internally.  Every memory theorem carries it too, since `Mem` has
@@ -3209,7 +3410,8 @@ assumption about the semantics.
 
 The front end (`frontend/c_to_json.py`) emits a `"loc"` field on every
 statement node and every function definition it serializes to JSON, since
-schema version 2.  It reads each unit as `gcc -E` gives it (§5.19): the
+schema version 2.  It reads each unit as `gcc -E` gives it (§5.19), with
+`-isystem frontend/include`, the repo's standard headers (§5.20): the
 line markers gcc keeps give each location its file and line, and columns
 are those of the preprocessed text, which differ from the source's where
 gcc changed the line (a comment, a macro, a spliced line).  A failure of
