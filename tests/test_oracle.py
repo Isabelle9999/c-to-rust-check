@@ -8,6 +8,7 @@ outcome.
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -24,8 +25,11 @@ from gen_baselines import (  # noqa: E402
     _BUILDS,
     _SAN_ENV,
     _classify_input,
+    _classify_program,
     _classify_results,
+    _classify_vector,
     _compile_one,
+    _compile_program,
     _run_binary,
 )
 
@@ -339,6 +343,68 @@ def test_unit_defined() -> None:
     kind, data = _classify_results(results, gcc_run2)
     assert kind == "DEFINED"
     assert data == "42"
+
+
+def test_program_classes() -> None:
+    # a program's runs, a nonzero exit code a result
+    ok = (1, b"", b"usage: driver N\n", False)
+    base: dict[str, tuple[int, bytes, bytes, bool]] = {b: ok for b, _, _ in _BUILDS}
+    assert _classify_program(base, ok) == (
+        "DEFINED",
+        "rc=1;out=;err=usage: driver N\\x0a",
+    )
+    kind, data = _classify_program({**base, "gcc": (1, b"x", ok[2], False)}, None)
+    assert kind == "DISAGREE"
+    assert data == (
+        "rc=1;out=x;err=usage: driver N\\x0a",
+        "rc=1;out=;err=usage: driver N\\x0a",
+    )
+    ub = b"SUMMARY: UndefinedBehaviorSanitizer: signed-integer-overflow a.c:3:5 in main\n"
+    assert _classify_program({**base, "clang_san": (1, b"", ub, False)}, None) == (
+        "UB",
+        "signed-integer-overflow",
+    )
+    leak = (
+        b"==1==ERROR: LeakSanitizer: detected memory leaks\n"
+        b"SUMMARY: AddressSanitizer: 4 byte(s) leaked in 1 allocation(s).\n"
+    )
+    assert _classify_program({**base, "gcc_san": (1, b"", leak, False)}, None) == (
+        "LEAK",
+        "gcc_san",
+    )
+    kind, data = _classify_program({**base, "clang": (-1, b"", b"", True)}, None)
+    assert kind == "RESOURCE"
+    assert isinstance(data, str) and "timeout" in data
+
+
+# argv_echo as a program, and the vector it is run on
+_ECHO_VEC = '{"argv": ["a b", "c"], "stdin": "x;y"}'
+_ECHO_LINE = "rc=3;out=./driver\\x0aa b\\x0ac\\x0ax\\x3by;err="
+
+
+def test_program_run(tmp_path: Path) -> None:
+    shutil.copy(os.path.join(_ORACLE, "argv_echo.c"), tmp_path / "main.c")
+    exes = _compile_program(str(tmp_path), str(tmp_path / "builds"))
+    assert _classify_vector(exes, ["a b", "c"], "x;y") == ("DEFINED", _ECHO_LINE)
+
+
+def test_run_native_program(tmp_path: Path) -> None:
+    shutil.copy(os.path.join(_ORACLE, "argv_echo.c"), tmp_path / "main.c")
+    (tmp_path / "v.json").write_text(_ECHO_VEC)
+    r = subprocess.run(
+        [
+            "bash",
+            os.path.join(_ROOT, "oracle", "run_native.sh"),
+            "gcc",
+            "",
+            str(tmp_path),
+            str(tmp_path / "v.json"),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == _ECHO_LINE + "\n"
 
 
 _BF_SRC = (

@@ -8,6 +8,7 @@ keeps each program's input spec and is read by bench/gen_baselines.py.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import sys
@@ -24,17 +25,22 @@ sys.path.insert(0, os.path.join(_ROOT, "bench"))
 from spec import PROGRAMS  # noqa: E402
 
 
-def _corpus_names() -> set[str]:
+# the programs whose first unit is f: prog.c, function-level; main.c, program-level
+def _names(f: str) -> set[str]:
     return {
         name
         for name in os.listdir(_CORPUS)
-        if os.path.isfile(os.path.join(_CORPUS, name, "prog.c"))
+        if os.path.isfile(os.path.join(_CORPUS, name, f))
     }
+
+
+def _corpus_names() -> set[str]:
+    return _names("prog.c") | _names("main.c")
 
 
 def test_spec_matches_corpus() -> None:
     spec_names = {name for name, _ in PROGRAMS}
-    corpus_names = _corpus_names()
+    corpus_names = _names("prog.c")
     only_in_spec = sorted(spec_names - corpus_names)
     only_in_corpus = sorted(corpus_names - spec_names)
     assert not only_in_spec and not only_in_corpus, (
@@ -73,8 +79,64 @@ def test_perf_baseline_matches_corpus() -> None:
     )
 
 
+def test_program_vectors() -> None:
+    bad: list[str] = []
+    for name in sorted(_names("main.c")):
+        vdir = os.path.join(_CORPUS, name, "vectors")
+        vecs = (
+            {
+                f"bench/corpus/{name}/vectors/{f}"
+                for f in os.listdir(vdir)
+                if f.endswith(".json")
+            }
+            if os.path.isdir(vdir)
+            else set()
+        )
+        if not vecs:
+            bad.append(f"{name}: no vectors/*.json")
+        for path in sorted(vecs):
+            with open(os.path.join(_ROOT, path)) as f:
+                v = json.load(f)
+            ok = (
+                isinstance(v, dict)
+                and set(v) == {"argv", "stdin"}
+                and isinstance(v["argv"], list)
+                and all(isinstance(a, str) for a in v["argv"])
+                and isinstance(v["stdin"], str)
+            )
+            if not ok:
+                bad.append(
+                    f"{path}: not argv (a list of strings) and stdin (a string) only"
+                )
+        # every baseline input one of its vectors, and every vector in one line
+        inputs: list[str] = []
+        for suffix in (".txt", ".ub.txt", ".resource.txt"):
+            p = os.path.join(_BASELINE, name + suffix)
+            if os.path.isfile(p):
+                with open(p) as f:
+                    inputs += [
+                        ln.split("\t")[0]
+                        for ln in f.read().splitlines()
+                        if ln and not ln.startswith("#")
+                    ]
+        bad += [
+            f"{name}: baseline input {i} is not one of its vectors"
+            for i in inputs
+            if i not in vecs
+        ]
+        bad += [
+            f"{name}: vector {p} has no baseline line"
+            for p in sorted(vecs - set(inputs))
+        ]
+    assert not bad, f"program-level vectors: {bad}"
+
+
+# the program's first unit
 def _adapted(name: str) -> bool:
-    with open(os.path.join(_CORPUS, name, "prog.c")) as f:
+    first = (
+        "prog.c" if os.path.isfile(os.path.join(_CORPUS, name, "prog.c")) else "main.c"
+    )
+    with open(os.path.join(_CORPUS, name, first)) as f:
         f.readline()
         return f.readline().startswith("/* adapted")
 
@@ -82,7 +144,7 @@ def _adapted(name: str) -> bool:
 def test_adapted_programs_have_notices() -> None:
     with open(_NOTICES) as f:
         text = f.read()
-    path_re = re.compile(r"bench/corpus/(\w+)/prog\.c(:.*)?")
+    path_re = re.compile(r"bench/corpus/(\w+)/(?:prog|main)\.c(:.*)?")
     noted = {m.group(1) for ln in text.splitlines() if (m := path_re.fullmatch(ln))}
     corpus_names = _corpus_names()
     adapted = {name for name in corpus_names if _adapted(name)}
@@ -184,7 +246,7 @@ def _license(text: str) -> str | None:
 def test_notices_pinned() -> None:
     with open(_NOTICES) as f:
         text = f.read()
-    path_re = re.compile(r"bench/corpus/(\w+)/prog\.c(:.*)?")
+    path_re = re.compile(r"bench/corpus/(\w+)/(?:prog|main)\.c(:.*)?")
     bad: list[str] = []
     seen: set[str] = set()
     for block in re.split(r"^=+$", text, flags=re.M):

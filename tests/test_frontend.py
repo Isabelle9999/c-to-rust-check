@@ -26,6 +26,7 @@ _PROGRAMS = sorted(
     name
     for name in os.listdir(_CORPUS)
     if os.path.isfile(os.path.join(_CORPUS, name, "prog.c"))
+    or os.path.isfile(os.path.join(_CORPUS, name, "main.c"))
 )
 
 _REJECTIONS = [
@@ -76,10 +77,12 @@ _STMT_KINDS = {
 
 @pytest.mark.parametrize("name", _PROGRAMS)
 def test_golden(name: str) -> None:
-    # the program's units: prog.c, then its other .c files, in name order
+    # the program's units: prog.c, or a program's main.c, then its other .c
+    # files, in name order
     d = os.path.join(_CORPUS, name)
-    other = sorted(f for f in os.listdir(d) if f.endswith(".c") and f != "prog.c")
-    srcs = [os.path.join(d, f) for f in ["prog.c"] + other]
+    first = "main.c" if os.path.isfile(os.path.join(d, "main.c")) else "prog.c"
+    other = sorted(f for f in os.listdir(d) if f.endswith(".c") and f != first)
+    srcs = [os.path.join(d, f) for f in [first] + other]
     golden = os.path.join(_GOLDENS, f"{name}.json")
     result = subprocess.run(
         ["python3", _FRONTEND] + srcs,

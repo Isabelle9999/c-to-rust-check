@@ -26,6 +26,15 @@ private def corpusNames : IO (List String) := do
       names := names ++ [e.fileName]
   pure names.mergeSort
 
+-- program-level corpus program names, sorted: the directories holding main.c
+private def programNames : IO (List String) := do
+  let entries ← System.FilePath.readDir "bench/corpus"
+  let mut names : List String := []
+  for e in entries do
+    if ← System.FilePath.pathExists (e.path / "main.c") then
+      names := names ++ [e.fileName]
+  pure names.mergeSort
+
 -- Parse a decimal integer string (positive or negative)
 private def parseDecIntLocal (s : String) : Option Int :=
   if s.startsWith "-" then
@@ -1460,6 +1469,53 @@ private def runStuckFreedomTests : IO Unit := do
     | .ok (.exited s)    => throw (IO.userError s!"stuck-free {name}: unexpected .exited {s}")
     | .ok (.trapped t _) => throw (IO.userError s!"stuck-free {name}: unexpected .trapped {repr t}")
   IO.println s!"stuck-freedom: all {names.length} done ok"
+
+-- a program's result as its baseline line gives it (mirrors LeanDiff.lean's
+-- encodeResult)
+private def encodeResultLocal (s : Int) (io : IOState) : String :=
+  let esc (bs : List UInt8) := String.join (bs.map fun b =>
+    if b == 92 then "\\\\"
+    else if 32 ≤ b && b ≤ 126 && b != 59 then String.singleton (Char.ofNat b.toNat)
+    else "\\x" ++ String.ofList ((Nat.toDigits 16 (b.toNat + 256)).drop 1))
+  s!"rc={s % 256};out={esc io.out};err={esc io.err}"
+
+-- program-level corpus programs: each golden's round trip and validate, and
+-- each DEFINED vector, run as main with its argv and stdin, gives its
+-- baseline's result line in both modes, with no trap and no leak in
+-- detection mode
+private def runPrograms : IO Unit := do
+  for name in ← programNames do
+    let v0 ← parseGolden name
+    let v1 : CProgram ← ofExcept (Lean.fromJson? (Lean.toJson v0))
+    if !(stripLocsProgram v0 == v1) then
+      throw (IO.userError s!"program {name}: structural round-trip failed")
+    if let .error le := validate v0 then
+      throw (IO.userError s!"program {name}: validate failed: {repr le.err}")
+    let vp ← ofExcept (fullPipeline v0 |>.mapError (fun e => s!"program {name}: {repr e}"))
+    let some f := vp.prog.functions.find? (·.name == "main")
+      | throw (IO.userError s!"program {name}: no main")
+    for line in (← IO.FS.readFile s!"bench/baseline/{name}.txt").splitOn "\n" do
+      if line.isEmpty || line.startsWith "#" then continue
+      let [path, want] := line.splitOn "\t"
+        | throw (IO.userError s!"program {name}: bad baseline line {line}")
+      let j ← ofExcept (Lean.Json.parse (← IO.FS.readFile path))
+      if (j.getObjVal? "env").toOption.isSome then
+        throw (IO.userError s!"program {name}: {path}: env is not supported")
+      let argv ← ofExcept (j.getObjValAs? (List String) "argv")
+      let stdin ← ofExcept (j.getObjValAs? String "stdin")
+      for d in [false, true] do
+        let c ← ofExcept (initConfig vp "main" (mainArgs f argv) d stdin.toUTF8.toList
+          |>.mapError (fun e => s!"program {name}: {path}: {repr e}"))
+        let (_, r, o) := runObs c {} 100000
+        let got := match exitStatus r with
+          | some s => encodeResultLocal s o.io
+          | none   => renderResult v0.file r vp.prog.structs
+        if got != want then
+          throw (IO.userError s!"program {name}: {path} detect={d}: expected {want}, got {got}")
+        if d && ((r matches .trapped _ _) || !o.leaks.isEmpty) then
+          throw (IO.userError s!"program {name}: {path}: detection mode: {repr r}, leaks {repr o.leaks}")
+    IO.println s!"program {name}: every vector agrees in both modes"
+  IO.println "programs: every vector of every program-level corpus program agrees with its baseline, in both modes"
 
 -- trap-path differential: three scalar programs that trigger defined trap outcomes
 -- native C behavior for these inputs is undefined; the Lean semantics deliberately
@@ -7666,6 +7722,9 @@ def main : IO Unit := do
 
   -- ── stuck-freedom: 7 corpus programs reach .done ─────────────────────────
   runStuckFreedomTests
+
+  -- program-level corpus programs on their vectors
+  runPrograms
 
   -- ── trap-path differential: 3 scalar programs reach defined traps ─────────
   runTrapTests
