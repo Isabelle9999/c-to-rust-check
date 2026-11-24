@@ -2018,6 +2018,18 @@ private def runSrcs (files : List (String × String)) (args : List Arg) (detect 
   let vp ← IO.ofExcept (fullPipeline prog |>.mapError (fun e => s!"runSrcs: {repr e}"))
   IO.ofExcept (runProgram vp "f" args 10000 detect |>.mapError (fun e => s!"runSrcs: {repr e}"))
 
+-- runSrc fed stdin, through runObs: the result and the run's trace
+private def runSrcIO (src : String) (args : List Arg) (stdin : List UInt8) (detect : Bool := false) :
+    IO (RunResult × IOState) := do
+  let path := "/tmp/lean_run_src.c"
+  IO.FS.writeFile path (src ++ "\n")
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← IO.ofExcept (fullPipeline prog |>.mapError (fun e => s!"runSrcIO: {repr e}"))
+  let c ← IO.ofExcept (initConfig vp "f" args detect stdin |>.mapError (fun e => s!"runSrcIO: {repr e}"))
+  let (_, r, o) := runObs c {} 10000
+  return (r, o.io)
+
 -- fixture k: arrays as objects (tests/locations/arrays.c); case k of f is on
 -- line 31 + k, and case 6 traps in row, on line 9
 private def runLocFixtureK : IO Unit := do
@@ -2097,6 +2109,8 @@ private def trapInput : Trap → Option Int
   | .badFnCall => none
   -- reached by runNoProto instead
   | .argCount _ | .argType _ => none
+  -- reached by runIo instead
+  | .badStream => none
 
 private def runTrapClasses : IO Unit := do
   let src ← IO.FS.readFile "tests/locations/trap_classes.c"
@@ -2141,7 +2155,7 @@ private def runUbTable : IO Unit := do
     .indetUse, .ptrArithOOB, .deadPtrUse, .crossObjectPtrOp, .noReturnValue "fall",
     .signedOverflow, .badLeftShift, .unsequenced, .literalWrite, .misaligned, .invalidBool,
     .addrTruncated, .aliasViolation, .doubleFree, .invalidFree, .mallocIndet, .reallocIndet,
-    .badFnCall, .argCount "g", .argType "g", .unboundVar "x", .notCore "c",
+    .badFnCall, .argCount "g", .argType "g", .badStream, .unboundVar "x", .notCore "c",
     .unknownFunction "g", .unknownLabel "L", .unrepresentableLiteral 0 .dec ""]
   let name (t : Trap) := ((toString (repr t)).splitOn " ").head!.replace "Trap." ""
   let doc ← IO.FS.readFile "docs/semantics.md"
@@ -4781,6 +4795,77 @@ private def runNoProto : IO Unit := do
   IO.println ("noproto: calls through a declaration without a prototype run when the promoted arguments " ++
     "match the definition, give gcc's and clang's values, and trap argCount or argType on their line when " ++
     "they do not; incompatible declarations rejected")
+
+-- character I/O (C11 7.21.7): each defined case of tests/locations/stdio.c,
+-- fed its stdin, gives gcc's and clang's result, stdout and stderr in both
+-- modes; each undefined one traps on its line, badStream or its string's
+-- own access trap, with its output so far
+private def runIo : IO Unit := do
+  let src ← IO.FS.readFile "tests/locations/stdio.c"
+  let b (s : String) : List UInt8 := s.toUTF8.toList
+  -- k, stdin, result, stdout, stderr
+  let defs : List (Int × List UInt8 × Int × String × String) := [
+    (0, [], 65, "A", ""), (1, [], 3, "hi\n", ""), (2, [], 1, "", "oops\n"), (3, [], 438, "op", "er"),
+    (4, [], -1, "", ""), (5, [], -1, "", ""), (6, b "abc\nde", 6, "", ""),
+    (7, b "ab\ncd", 111, "ab\ncdcd", ""), (8, b "q", 113111, "", ""),
+    (9, b "abcdefg\n", 3, "abc|def|g\n|", ""), (10, b "xy\nz\n", 1332, "y\n", ""),
+    (11, [255, 0], 2549999, "", "")]
+  for (k, i, v, so, se) in defs do
+    for d in [false, true] do
+      match ← runSrcIO src [.scalar (vi32 k)] i d with
+      | (.done (some (.int _ v')), io) =>
+        if v' != v || io.out != b so || io.err != b se then
+          throw (IO.userError s!"io: f({k}) detect={d}: expected {v} {repr so} {repr se}, got {v'} {repr io.out} {repr io.err}")
+      | (r, _) => throw (IO.userError s!"io: f({k}) detect={d}: expected {v}, got {repr r}")
+  -- k, stdin, trap, line, stdout before it
+  let undefs : List (Int × List UInt8 × Trap × Nat × String) := [
+    (12, [], .badStream, 72, "so far"), (13, [], .badStream, 73, ""), (14, [], .nullDeref, 74, ""),
+    (15, [], .oobDeref, 75, ""), (16, b "abcdefgh\n", .oobDeref, 76, "a"), (17, [], .indetUse, 77, "")]
+  for (k, i, t, line, so) in undefs do
+    for d in [false, true] do
+      match ← runSrcIO src [.scalar (vi32 k)] i d with
+      | (.trapped t' (some l), io) =>
+        if t' != t || l.line != line || io.out != b so || !io.err.isEmpty then
+          throw (IO.userError s!"io: f({k}) detect={d}: expected {repr t} on line {line} after {repr so}, got {repr t'} on {l.line} after {repr io.out}")
+      | (r, _) => throw (IO.userError s!"io: f({k}) detect={d}: expected {repr t}, got {repr r}")
+  -- against gcc and clang, each case fed its stdin, its result printed after
+  -- its own output; the undefined cases are compiled, not run
+  let cSrc := "#include <stdlib.h>\n" ++ src ++
+    "int main(int argc, char **argv) {\n" ++
+    "    (void)argc;\n" ++
+    "    printf(\"%d\\n\", f(atoi(argv[1])));\n" ++
+    "    return 0;\n" ++
+    "}\n"
+  let tmpDir := "/tmp/lean_io"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
+  IO.FS.writeFile s!"{tmpDir}/t.c" cSrc
+  -- the undefined cases' null arguments, unset array and short buffer,
+  -- which the compilers see
+  for (compilerPath, compilerName, off) in [("/usr/bin/gcc", "gcc", #["-Wno-nonnull",
+      "-Wno-maybe-uninitialized", "-Wno-stringop-overflow", "-Wno-attribute-warning"]),
+      ("/usr/bin/clang", "clang", #["-Wno-nonnull"])] do
+    if !(← System.FilePath.pathExists compilerPath) then
+      throw (IO.userError s!"io: compiler not found: {compilerPath}")
+    for opt in ["-O0", "-O2"] do
+      let binFile := s!"{tmpDir}/t_{compilerName}{opt}"
+      let cc ← IO.Process.output { cmd := compilerPath, args :=
+        #["-std=c11", "-Wall", "-Wextra", "-Werror"] ++ off ++ #[opt, "-o", binFile, s!"{tmpDir}/t.c"] }
+      if cc.exitCode != 0 then
+        throw (IO.userError s!"io: {compilerName} {opt} compile failed:\n{cc.stderr}")
+      for (k, i, v, so, se) in defs do
+        let sp : IO.Process.SpawnArgs := { cmd := binFile, args := #[toString k] }
+        let child ← IO.Process.spawn { sp with stdin := .piped, stdout := .piped, stderr := .piped }
+        let (hin, child) ← child.takeStdin
+        hin.write (ByteArray.mk i.toArray)
+        hin.flush
+        let out ← IO.asTask child.stdout.readToEnd Task.Priority.dedicated
+        let err ← child.stderr.readToEnd
+        let rc ← child.wait
+        let out ← IO.ofExcept out.get
+        let want := so ++ toString v ++ "\n"
+        if rc != 0 || out != want || err != se then
+          throw (IO.userError s!"io: f({k}): lean={repr want} {repr se} {compilerName} {opt}={repr out} {repr err} rc {rc}")
+  IO.println "io: putchar, puts, fputs, fputc, putc, getchar, getc, fgetc and fgets give gcc's and clang's output, results and stdin positions; a stream not one of the three traps badStream and a bad string its access's trap, the output before the trap kept"
 
 -- several translation units (C11 5.1.1.1, 6.2.2): a program split over two
 -- units and a header gives its value in both modes, each unit's static
@@ -7529,6 +7614,7 @@ def main : IO Unit := do
   runFnPtrs
   runFnDecls
   runNoProto
+  runIo
   runLink
   runBitfields
   runPacked

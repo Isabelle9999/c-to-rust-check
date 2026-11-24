@@ -518,6 +518,7 @@ this semantics does.
 | Call through a null function pointer (6.5.3.2p4) | Undefined behavior | `.trapped .nullDeref`, J.2 43, in both modes (§5.16) |
 | Store through an object pointer at a function's address (one a union or a byte copy rebuilt from a function pointer) | Undefined behavior, with no J.2 entry of its own | `.trapped .constWrite`, J.2 64 as for a `const` object, in both modes, where gcc and clang fault: a function's block is read-only (§5.16) |
 | A call through a declaration without a prototype whose promoted arguments do not match the definition's parameters in number or type (6.5.2.2p6) | Undefined behavior | `.trapped (.argCount f)` or `.trapped (.argType f)`, J.2 38 / 39, in both modes; no native build reports it (§5.19) |
+| A stream argument not one of the three standard streams, a null pointer included (7.1.4p1) | Undefined behavior | `.trapped .badStream`, J.2 108, in both modes; a native build faults or reports nothing (§5.20) |
 | A value copied into allocated storage as an array of character type | The destination takes the source's effective type (6.5p6) | Each character store leaves the byte it writes with none, the type it had removed, so a later access to those bytes at any type is allowed until a non-character store types them again: a gap in detection mode, which reports no 6.5p7 violation there (§5.15) |
 | A member access on allocated storage through a struct type the bytes were not stored as (`((struct B *)p)->y` over bytes stored as a `struct A`) | Undefined behavior when the struct's type is not one 6.5p7 allows for the object (6.5.2.3p3, 6.5p7) | Only the member's own scalar is checked against the bytes' records; the struct the access goes through is not, since allocated storage has no declared aggregate to check it against: a gap in detection mode (§5.15). A bit-field's own bits are not checked either: its read passes no load to `effTypeOk`, and `Mem.layouts` holds no bit-field for `heapReadOk` to walk, so `((struct bf *)m)->lo` over a stored `long` reads the bits in detection mode too (§5.17) |
 | A read of allocated storage through a union member (`((union u *)p)->s` over bytes stored as a `struct pt`) | Undefined behavior when the union's type is not one 6.5p7 allows for the object | Not checked in either mode, as every read through a union member of allocated storage is not (6.5.2.3p3 makes one a reinterpretation of the bytes): a gap in detection mode (§5.15) |
@@ -916,7 +917,8 @@ the allocation functions without moving the lines `tests/crun_test.sh`
 pins, so `runHeapOps` is what reaches them (§5.15); `badFnCall` is reached
 by `runFnPtrs` (§5.16), and `argCount` and `argType`, a call through a
 declaration without a prototype that does not match the definition, by
-`runNoProto` (§5.19). `indetUse`, `mallocIndet` and `reallocIndet` are
+`runNoProto` (§5.19), and `badStream`, a stream argument not one of the
+three standard streams, by `runIo`. `indetUse`, `mallocIndet` and `reallocIndet` are
 one use of an indeterminate value, named by the storage its never-written
 bytes were read from: a declared object's (entry 11), a block `malloc` gave
 (180), or the bytes `realloc` added past the old block (181) (§5.15).
@@ -953,6 +955,7 @@ bytes were read from: a declared object's (entry 11), a block `malloc` gave
 | `badFnCall` | 26 | 6.3.2.3 | trap (§5.16) | `runFnPtrs` |
 | `argCount` | 38 | 6.5.2.2 | trap (§5.19) | `runNoProto` |
 | `argType` | 39 | 6.5.2.2 | trap (§5.19) | `runNoProto` |
+| `badStream` | 108 | 7.1.4 | trap (§5.20) | `runIo` |
 
 The other `Trap` constructors (`unboundVar`, `unknownFunction`,
 `unknownLabel`, `notCore`, `unrepresentableLiteral`) are constraint
@@ -2997,6 +3000,51 @@ spelled apart are two types.
 
 ---
 
+## 5.20 Character input and output
+
+A call of one of 7.21.7's functions the repo's `stdio.h` declares is a step
+(`ioCall`, `CSemantics/Step.lean`; `Step`'s `io` constructors), as a call
+of an allocation function is (§5.15).  `Config.io` holds the three standard
+streams: stdin, a byte string given when the run starts (`initConfig`'s
+`stdin`) and read at one position every read shares, and the bytes written
+to stdout and to stderr, each in order, which with the result are the
+run's observable behavior (5.1.2.3p6).  Output is recorded when the call
+writes it; buffering is not modeled.  `initStatics` gives each stream the
+program names a read-only block of one byte, after every other static
+block, and stores its address in the stream's `FILE *` object
+(`Config.files`); a program that names no stream starts as before.
+
+- **Results.**  `putchar`, `fputc` and `putc` write `(unsigned char)c` and
+  return it.  `puts` writes the string and a newline to stdout and returns
+  its length plus one, at most `INT_MAX`, and `fputs` writes the string and
+  returns 1, as glibc does.  A write to stdin returns `EOF` and writes
+  nothing.  `getchar`, `getc` and `fgetc` return stdin's next byte as
+  `unsigned char` converted to `int`, or `EOF` at the end, and `EOF` on
+  stdout or stderr.  `fgets(s, n, f)` reads at most `n - 1` bytes, through a
+  newline, stores them and a null, and returns `s`; it returns a null
+  pointer, storing nothing, when the end comes before any byte or `f` is
+  stdout or stderr (7.21.7.2).  As glibc does, `n <= 0` returns a null
+  pointer and `n == 1` stores the null alone.
+- **Undefined behavior.**  A stream argument that is not a pointer to one of
+  the three streams' blocks at its own address, a null pointer included, is
+  `.trapped .badStream` (7.1.4p1, J.2 108), checked before the rest of the
+  call except `fputs`'s string, which glibc reads first.  A string is read
+  byte by byte as `unsigned char` loads (7.24.1p3), so a null pointer is
+  `nullDeref`, a string without a null in its block `oobDeref` and a
+  never-written byte `indetUse`; `fgets` stores through the ordinary store,
+  so a line past the array is `oobDeref`.
+- **Trace.**  No trap writes output, so a trapped run's trace is the output
+  before the trap.  `runObs` returns the trace of the configuration the run
+  stops in (`Obs.io`), and `crun` prints stdout's and stderr's bytes before
+  its result line.  `out_extends` (`Frame.lean`): no step removes output,
+  each step's stdout and stderr extending the ones before it.
+
+Tests: `runIo` (`tests/locations/stdio.c`), each defined case against gcc
+and clang at `-O0` and `-O2` fed its stdin, in both modes, and each
+undefined one trapping on its line with its output so far.
+
+---
+
 ## 6. Running the differential gate
 
 The differential gate compares the Lean runner's output against `gcc`
@@ -3065,6 +3113,8 @@ No `sorryAx` appears anywhere in the build.
 | `funcs_unchanged` | `Frame.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `statics_unchanged` | `Frame.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `fns_unchanged` | `Frame.lean` | `[propext, Classical.choice, Quot.sound]` |
+| `files_unchanged` | `Frame.lean` | `[propext, Classical.choice, Quot.sound]` |
+| `out_extends` | `Frame.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `run_zero` | `Run.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `run_mono_of_cont` | `Run.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `run_halt_stable` | `Run.lean` | `[propext, Classical.choice, Quot.sound]` |

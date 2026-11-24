@@ -936,9 +936,12 @@ private def placeArray (m : Mem) (it : IntType) (vs : Array Value) : Option (Mem
 -- read-only, so a store into it traps as a store into code faults; after
 -- the statics', so none of theirs moves, and none for a function no
 -- expression names, so a program without a designator starts as before;
--- in the one map before any initializer runs, so one may take its address
+-- in the one map before any initializer runs, so one may take its address.
+-- last, a block for each standard stream the program names (7.21.1p3),
+-- one read-only byte, as a function's, its address in the stream's
+-- pointer object; with each stream's number
 def initStatics (ss : List CStatic) (fs : List CFunc) :
-    Except InitError (Mem × Std.HashMap String (CType × BlockId)) := do
+    Except InitError (Mem × Std.HashMap String (CType × BlockId) × List (Nat × BlockId)) := do
   let objs : Std.HashSet String := .ofList (fs.map (fnObj ·.name))
   let see (e : CExpr) : StateM (List String) CExpr := do
     if let .var n := e then if objs.contains n then modify (n :: ·)
@@ -959,7 +962,13 @@ def initStatics (ss : List CStatic) (fs : List CFunc) :
     -- a string literal's: a write is its own trap (6.4.5p7)
     return if s.lit.isSome then setLiteral m b else if topConst s.ty then setReadOnly m b else m) m
   -- a function's block: read-only, as its code is
-  return ((ids.drop ss.length).foldl setReadOnly m, os)
+  let m := (ids.drop ss.length).foldl setReadOnly m
+  let (m, strs) ← (ss.zip ids).foldlM (fun (m, strs) (s, b) => do
+    let some n := s.stream | return (m, strs)
+    let some (m, fb) := alloc m 1 1 | throw .OutOfMemory
+    let m ← (storeVal m (objPtr m b) (.ptr (.struct "__file" 0 0 false) (objPtr m fb))).mapError (.StaticTrap s)
+    return (setReadOnly m fb, strs ++ [(n, fb)])) (m, [])
+  return (m, os, strs)
 
 -- a static's initializer that traps would in every run, before it starts:
 -- rejected (out of memory is a run's outcome, not a program's error)
@@ -971,15 +980,15 @@ def checkStatics (prog : CProgram) : Except (Located ValidationError) Unit :=
 -- initConfig: build starting Config for a validated program's entry function;
 -- a scalar Arg binds its parameter, and an array Arg is placed in memory
 -- for a pointer-to-integer parameter (C11 6.7.6.3p7); detect selects
--- detection mode (ADR 0017)
+-- detection mode (ADR 0017); stdin is the bytes the run reads
 def initConfig (vp : ValidatedProgram) (fn : String) (args : List Arg) (detect : Bool := false)
-    : Except InitError Config := do
+    (stdin : List UInt8 := []) : Except InitError Config := do
   let f ← match vp.funs.get? fn with
     | .none   => .error (.NoSuchFunction fn)
     | .some f => .ok f
   if args.length ≠ f.params.length then
     .error (.ArgCountMismatch f.params.length args.length)
-  let (mem0, statics) ← initStatics vp.prog.statics vp.prog.functions
+  let (mem0, statics, strs) ← initStatics vp.prog.statics vp.prog.functions
   -- each tag's members and their offsets, for the subobject types an
   -- effective type covers (6.5p6), a bit-field none, since it has no
   -- address, nor a member for the aggregate bullet (6.5p7), so the tags
@@ -1005,8 +1014,10 @@ def initConfig (vp : ValidatedProgram) (fn : String) (args : List Arg) (detect :
   let fns := vp.prog.functions.foldl (fun m f => match statics[fnObj f.name]? with
     | some (_, b) => m.insert b f.name
     | none        => m) ∅
+  -- each stream's block, by its number
+  let files := strs.foldl (fun m (n, b) => m.insert b n) ∅
   return { cont := .seq f.body .stop, env := { scalars, objs := statics, detect }, calls := [],
-           funcs := vp.funs, fns, mem, statics, entry := fn }
+           funcs := vp.funs, fns, mem, statics, entry := fn, io := { stdin }, files }
 
 private theorem bind_ok {ε α β : Type} {x : Except ε α} {f : α → Except ε β} {b : β}
     (h : x >>= f = .ok b) : ∃ a, x = .ok a ∧ f a = .ok b := by

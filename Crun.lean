@@ -152,6 +152,13 @@ def main (args : List String) : IO Unit := do
   | .error e  => exitWith 4 s!"crun: {repr e}"
   | .ok c0 =>
     let (n, r, o) := runObs c0 {} fuel
+    -- the run's trace, as bytes
+    let so ← IO.getStdout
+    so.write (ByteArray.mk o.io.out.toArray)
+    so.flush
+    let se ← IO.getStderr
+    se.write (ByteArray.mk o.io.err.toArray)
+    se.flush
     if steps then IO.eprintln s!"STEPS {n}"
     -- a result another call order may change (C11 6.5.2.2p10), and the
     -- blocks the run left allocated (7.22.3)

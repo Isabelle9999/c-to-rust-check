@@ -149,11 +149,12 @@ def leaksOf (m : Mem) : List (Option Loc × Nat) :=
 -- per active frame, innermost first: its footprint so far and its finished
 -- calls' footprints by result variable; the notes, each a check's location
 -- and the calls whose order matters there; and the blocks the run left
--- allocated, in detection mode
+-- allocated, in detection mode; and the run's trace
 structure Obs where
   frames : List (Foot × Std.HashMap String Foot) := [(∅, ∅)]
   notes  : List (Option Loc × List String) := []
   leaks  : List (Option Loc × Nat) := []
+  io     : IOState := {}
 
 mutual
 
@@ -279,8 +280,11 @@ def observe (c c' : Config) (o : Obs) : Obs :=
     { frames, notes }
 
 -- the observer at the step that ends the run: the blocks left allocated,
--- in detection mode
+-- in detection mode, and in both modes the trace of the configuration the
+-- run stops in, which is the run's: a halting step writes nothing
+-- (ioCall), and no step removes output (out_extends)
 def ending (c : Config) (o : Obs) : Obs :=
+  let o := { o with io := c.io }
   if c.env.detect then { o with leaks := leaksOf c.mem } else o
 
 -- run with the observer: run's result (runObs_run), the steps taken, and
@@ -738,7 +742,8 @@ theorem step_runnable {c c' : Config} (h : Runnable c) (hs : Step c (.cont c')) 
       exact ⟨⟨hs, hr.1⟩, hr.2⟩
   | declNone hcont | declOk hcont _ _ | assignScalar hcont _ _ _ | assignIndex hcont _
   | exprstmtOk hcont _ _ | whlEnterSkip hcont _ _ | assignDeref hcont _ | assignBits hcont _ | objOk hcont _
-  | heapDecl hcont _ _ | heapAssign hcont _ _ _ | heapExprstmt hcont _ _ | labelSkip hcont =>
+  | heapDecl hcont _ _ | heapAssign hcont _ _ _ | heapExprstmt hcont _ _ | labelSkip hcont
+  | ioDecl hcont _ _ _ | ioAssign hcont _ _ _ _ | ioExprstmt hcont _ _ _ =>
       rw [hcont] at hk
       exact ⟨(contOK_tail hk).2, rfl, hfr, hf⟩
   | ptrDecl hcont _ | ptrAssign hcont _ _ | ptrExprstmt hcont _ =>
@@ -757,7 +762,7 @@ theorem step_runnable {c c' : Config} (h : Runnable c) (hs : Step c (.cont c')) 
       rw [hcont] at hk
       obtain ⟨h1, h2⟩ := contOK_unwind (contOK_tail hk).2 hu
       exact ⟨h1, h2, hfr, hf⟩
-  | callDecl hcont _ hfunc _ | callAssign hcont _ _ hfunc _ | callExprstmt hcont _ hfunc _ =>
+  | callDecl hcont _ _ hfunc _ | callAssign hcont _ _ _ hfunc _ | callExprstmt hcont _ _ hfunc _ =>
       rw [hcont] at hk
       refine ⟨?_, rfl, ?_, hf⟩
       · simp only [contOK, unwindToLoop, Option.isSome_none, Bool.and_true]
