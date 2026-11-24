@@ -1,0 +1,11 @@
+# seed=20260101 count=10
+bench/corpus/status_wrap/vectors/01-none.json	rc=0;out=status 0\x0a;err=
+bench/corpus/status_wrap/vectors/02-one-exit.json	rc=1;out=status 1\x0a;err=
+bench/corpus/status_wrap/vectors/03-255.json	rc=255;out=status 255\x0a;err=
+bench/corpus/status_wrap/vectors/04-256-exit.json	rc=0;out=status 256\x0a;err=
+bench/corpus/status_wrap/vectors/05-300.json	rc=44;out=status 300\x0a;err=
+bench/corpus/status_wrap/vectors/06-511-exit.json	rc=255;out=status 511\x0a;err=
+bench/corpus/status_wrap/vectors/07-long-number.json	rc=7;out=status 7\x0a;err=
+bench/corpus/status_wrap/vectors/08-zero-exit.json	rc=0;out=status 0\x0a;err=
+bench/corpus/status_wrap/vectors/09-256.json	rc=0;out=status 256\x0a;err=
+bench/corpus/status_wrap/vectors/10-300-exit.json	rc=44;out=status 300\x0a;err=

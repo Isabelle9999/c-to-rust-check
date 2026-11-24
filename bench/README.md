@@ -19,9 +19,12 @@ from public C to Rust migration test suites first (see
 
 where `tier` is `core` or `surface`, `name` is the function name, and `signature` is the full C signature.
 
+A program may instead be program-level: `bench/corpus/<name>/main.c`, which defines `main`, plus `.c` and `.h` files of its own, and its inputs `vectors/*.json`, each an object with exactly the keys `argv` (a list of strings, `argv[1]` on; `argv[0]` is `./driver`) and `stdin` (a string). A vector holds inputs only: the expected exit code, stdout and stderr come from the baseline. Its units are `main.c`, then its other `.c` files in name order. The first line of its `main.c` is the same header with `main` as the name and `int main(int argc, char *argv[])` (or `int main(void)`) as the signature, and the second a comment giving its provenance, as for any other program.
+
 A program that allocates declares `malloc`, `calloc`, `realloc` and `free`
-itself, with the standard prototypes over `unsigned long`, and frees what it
-allocates, since the sanitizer build's leak checker fails a leaking input.
+itself, with the standard prototypes over `unsigned long`, or, program-level,
+includes `stdlib.h`, and frees what it allocates, since the sanitizer
+build's leak checker fails a leaking input.
 
 A program may call through a pointer to a function it defines itself, but
 never through a pointer whose type is not the function's: no build in the
@@ -36,7 +39,7 @@ oracle checks that and the semantics traps it, so
 
 `goto` and labels may appear in either tier, since they are core statements. So may function declarations, several units and the program's own headers.
 
-No program uses `#include <...>`, floating-point types, variable-length arrays, or `main`. A program's preprocessor lines are `#include "x.h"` of its own headers, `#define`, conditionals, include guards and `#pragma pack`.
+No program uses floating-point types or variable-length arrays. No function-level program uses `#include <...>` or `main`. A program's preprocessor lines are `#include "x.h"` of its own headers, `#define`, conditionals, include guards and `#pragma pack`; a program-level one may also `#include <...>` the repo's standard headers (`frontend/include`: `stdio.h`, `stdlib.h`, `stddef.h`, `limits.h`, `stdbool.h`, `stdint.h`), and its native builds compile against glibc's.
 
 A bit-field's declared type in the corpus is `_Bool`, `int`, `signed int` or `unsigned int`; the others are implementation-defined, covered by `tests/locations/bitfields.c`.
 
@@ -54,6 +57,15 @@ units in order) and baseline (`bench/baseline/<name>.txt` and
 `bench/perf-baseline.txt` (`bash scripts/bench_perf.sh`; a test checks it
 lists exactly the corpus programs) — and nothing else.
 
+A program-level program takes its directory (`main.c`, its other `.c` and
+`.h` files, and `vectors/*.json`) and no `bench/spec.py` entry; its golden
+from `python3 frontend/c_to_json.py` over its units in order; its baseline
+from `bench/gen_baselines.py`'s `generate_program('<name>')`, which runs the
+five builds on each vector and leaves `bench/baseline/oracle-env.json` as it
+is; and its `bench/perf-baseline.txt` row, the steps of `lake exe crun
+bench/corpus/<name> main --steps` on its first DEFINED vector. Its vectors
+must all be DEFINED, and each must stay within `scripts/lean_diff.sh`'s fuel.
+
 ## input classification
 
 Each input is classified by running five build variants (gcc plain, clang plain, gcc+ubsan+asan, clang+ubsan+asan, clang+msan) and applying these rules in order:
@@ -69,6 +81,8 @@ Each input is classified by running five build variants (gcc plain, clang plain,
 ## baseline provenance
 
 `bench/baseline/<name>.txt` holds the committed native-oracle transcript for each corpus program.  Each file begins with a `# seed=SEED count=N` header, followed by one line per DEFINED case in the form `<stdin>\t<output>`.  Cases are boundary first (all combinations of per-parameter boundary values: min, max, 0 and ±1 where in range; arrays: empty and one-element), then `N_RANDOM=100` seeded-random cases.
+
+A program-level program's baseline has the same header, then one line per DEFINED vector in name order, `<vector path from the repo root>\trc=<status & 255>;out=<stdout>;err=<stderr>`, stdout and stderr with a backslash written as two, and `;` and every byte outside 0x20-0x7e as `\x` and two lowercase hex digits. A vector is DEFINED when all five builds and a second plain-gcc run agree on the exit code, stdout and stderr; a nonzero exit code is a result, not a failure.
 
 `bench/baseline/<name>.ub.txt` lists UB inputs as `<stdin>\t<check-name>` (created only when non-empty).
 

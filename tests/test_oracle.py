@@ -31,6 +31,7 @@ from gen_baselines import (  # noqa: E402
     _compile_one,
     _compile_program,
     _run_binary,
+    _run_program,
 )
 
 _ORACLE = os.path.join(_HERE, "oracle")
@@ -552,3 +553,26 @@ def test_harness_include_order(tmp_path: Path) -> None:
     )
     assert r.returncode == 0, r.stderr
     assert r.stdout == "3\n"
+
+
+def test_std_headers_agree(tmp_path: Path) -> None:
+    # the repo's six headers agree with glibc's: gcc and clang built against
+    # glibc's, the semantics run against the repo's, one stdout and exit code
+    src = os.path.join(_ORACLE, "std_headers.c")
+    got: dict[str, tuple[int, bytes]] = {}
+    for cc in ("gcc", "clang"):
+        os.makedirs(tmp_path / cc)
+        exe = str(tmp_path / cc / "driver")
+        _compile_one(cc, _BASE_FLAGS, src, exe)
+        rc, out, err, _ = _run_program(exe, [], "")
+        assert rc == 0 and not err, f"{cc}: rc={rc} {err!r}"
+        got[cc] = (rc, out)
+    r = subprocess.run(
+        ["lake", "exe", "crun", "tests/oracle/std_headers.c", "main"],
+        cwd=_ROOT,
+        capture_output=True,
+    )
+    got["semantics"] = (r.returncode, r.stdout)
+    assert got["gcc"][1], "no output"
+    for k, v in got.items():
+        assert v == got["gcc"], f"{k} differs from gcc: {v!r} vs {got['gcc']!r}"
