@@ -3249,7 +3249,10 @@ at zero divergence against the five builds: `arg_check`, argument checks
 with a usage message on stderr and status 1; `line_filter`, a line filter
 over stdin read a fixed-size chunk at a time; `exit_nested`, an
 expression parser that exits from its recursion; and `status_wrap`, exit
-statuses above 255, by return and by `exit`.
+statuses above 255, by return and by `exit`.  With formatted I/O (§5.21):
+`table_fmt`, a column formatter on printf's flags and lengths, and
+`num_reader`, a scanf loop over each integer conversion, ten vectors
+each, and `line_parse`, a `fgets` and `sscanf` record parser, seven.
 
 **Not yet supported**: environment variables (`getenv` is not declared;
 a vector with `env` is reported as not supported); `offsetof` and
@@ -3578,6 +3581,35 @@ accepted function with `%hhd` of an `int`, `%u` of an `int`, `%d` of an
 and scanf's `%c` into an `unsigned char *`, `%s` into a `signed char *` and
 `%3[a-z]`, and eighteen rejected ones, gcc and clang agreeing.  pytest:
 `tests/test_frontend.py::test_format_decls`.
+
+Corpus, program-level programs (§5.20) at zero divergence against the
+five builds and in both modes.  `table_fmt`, a column formatter,
+`driver [-w WIDTH] [-x] NUM...`, reads its numbers with a digit reader
+of its own into an array it allocates and prints them as a table: `%*d`
+and `%-*s` at the run's width, `%+d`, `% d`, `%05d`, `%.3d`, `%4.0d` of 0,
+a cut `%-4.4s` and, with `-x`, `%#o`, `%#x` and `%#X`, 0 among them; each
+length on a value of its type, `%hhd` of a `signed char`, `%hd` of a
+`short`, `%zu` of a `size_t` count, `%ld`, `%lld`, `%td` of a pointer
+difference and `%jd` of an `intmax_t`; a totals line whose cells come
+from `snprintf`, its size the run's width, cut with its full length
+shown, and `sprintf`; and a bad argument, a usage line by `fprintf` on
+stderr with status 1.  `num_reader` reads numbers from stdin with
+`scanf` in a loop, each column's conversion picked by a mode flag, `%d
+%i %u %o %x %hhd %hd %ld %lld %zu %td %jd`, and checks every return:
+`EOF` ends the loop, and a 0 is reported by `fprintf` on stderr and its
+bad byte skipped with `getchar`, the push-back of `-y` and `0xg` among
+them; it prints the count, sum, minimum and maximum, and gives status 1
+for bad input, 2 for a bad flag.  `line_parse` reads stdin with `fgets`
+and parses each line with `sscanf(line, "%15[a-z_]:%c %d %39[^\n]",
+...)` into a struct, a key by a scanset, a kind by `%c`, a number and the
+rest; a line giving fewer than three fields (0, 1 and 2 among the
+vectors, a key past its width among them) or a kind not a lowercase
+letter is reported with its number on stderr, a rest past 39 bytes is
+cut, and it exits with the number of bad lines.  Each printf flag and
+each length of both families is in a DEFINED vector.  No vector gives a
+value outside its type or a counterpart not representable in both, since
+a DEFINED vector runs without a trap in detection mode; those stay
+`runPrintf`'s and `runScanf`'s.
 
 **Not supported**: floating conversions, `%n`, scanf's `*`, wide
 characters, a format that is not a string literal, a program's own

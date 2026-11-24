@@ -1,0 +1,1 @@
+{"argv": [], "stdin": "a_very_long_key_name:k 5 x\nk:v 3 a rest longer than forty bytes is cut short here\n"}

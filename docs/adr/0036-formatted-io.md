@@ -141,6 +141,20 @@ length, `%s`'s null, `%n`, `%%`, an invalid specification, and output
 and assignment counts past `INT_MAX` between them) and thirteen before
 179; recalled from the list's order, not read from the text, as 154 was.
 
+Three program-level corpus programs run the two families end to end, at
+zero divergence against the five builds and in both modes: `table_fmt`,
+a column formatter on each printf flag, `*` widths, precisions, `%.0d` of
+0, a cut `%.4s` and each length on a value of its type, with `snprintf`
+and `sprintf` cells and a usage line by `fprintf`; `num_reader`, a
+`scanf` loop over each integer conversion and length, picked by mode
+flags, checking every return, `EOF`, and a 0 reported and its byte
+skipped with `getchar`; and `line_parse`, a `fgets` loop parsing each line
+with `sscanf` by a scanset, `%c`, `%d` and `%[^\n]`, a malformed line
+reported with its number. Each printf flag and each length of both
+families is in a DEFINED vector; out-of-range values stay with
+`runPrintf` and `runScanf`, since a DEFINED vector must not trap in
+detection mode.
+
 ## Consequences
 
 The JSON AST schema is 23: `libs` may name the seven; no field or kind
