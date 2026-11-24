@@ -39,6 +39,11 @@ theorem ioCall_extends {mem env files io g args m io' v}
     (h : ioCall mem env files io g args = .ok (m, io', v)) :
     io.out <+: io'.out ∧ io.err <+: io'.err := by
   unfold ioCall at h
+  split at h
+  -- exit returns no value
+  · simp only [Except.mapError, bind, Except.bind] at h
+    repeat' split at h
+    all_goals cases h
   simp only [Except.mapError] at h
   split at h
   · cases h

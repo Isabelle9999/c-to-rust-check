@@ -448,11 +448,13 @@ inductive Kont where
   deriving Repr, BEq
 
 -- terminal result; outOfMemory: the allocator ran out of addresses (D2),
--- a resource limit like fuel, not a trap
+-- a resource limit like fuel, not a trap; exit: a call to exit (7.22.4.4),
+-- its status as given
 inductive Outcome where
   | done    (v : Option Value)
   | trapped (t : Trap)
   | outOfMemory
+  | exit    (status : Int)
   deriving Repr, BEq
 
 -- suspended caller frame

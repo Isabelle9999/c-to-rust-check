@@ -12,7 +12,8 @@ an `extern FILE *` the repo's `stdio.h` declares; the importer rejects one
 whose number is not its name's, whose type is not a pointer to struct
 `__file`, or that has an initializer.  `libs` may name 7.21.7's functions
 (`fgetc`, `fgets`, `fputc`, `fputs`, `getc`, `getchar`, `putc`, `putchar`,
-`puts`) beside 7.22.3's four, each checked and converted by its prototype.
+`puts`) and 7.22.4.4's `exit` beside 7.22.3's four, each checked and
+converted by its prototype.
 A struct or union tag the program never defines is an incomplete type
 (6.2.5p22, 6.7.2.3p8), read with size 0: a pointer to it is allowed, and an
 object, array element, member or parameter of it, a dereference, pointer

@@ -169,6 +169,7 @@ private def runResultEqIgnoreLoc : RunResult → RunResult → Bool
   | .trapped t1 _,  .trapped t2 _  => t1 == t2
   | .outOfFuel _,   .outOfFuel _   => true
   | .outOfMemory _, .outOfMemory _ => true
+  | .exited s1,     .exited s2     => s1 == s2
   | .stuck c1,      .stuck c2      => c1 == c2
   | _,              _              => false
 
@@ -1456,6 +1457,7 @@ private def runStuckFreedomTests : IO Unit := do
     | .ok (.stuck _)     => throw (IO.userError s!"stuck-free {name}: unexpected .stuck")
     | .ok (.outOfFuel _) => throw (IO.userError s!"stuck-free {name}: unexpected .outOfFuel")
     | .ok (.outOfMemory _) => throw (IO.userError s!"stuck-free {name}: unexpected .outOfMemory")
+    | .ok (.exited s)    => throw (IO.userError s!"stuck-free {name}: unexpected .exited {s}")
     | .ok (.trapped t _) => throw (IO.userError s!"stuck-free {name}: unexpected .trapped {repr t}")
   IO.println s!"stuck-freedom: all {names.length} done ok"
 
@@ -2029,6 +2031,21 @@ private def runSrcIO (src : String) (args : List Arg) (stdin : List UInt8) (dete
   let c ← IO.ofExcept (initConfig vp "f" args detect stdin |>.mapError (fun e => s!"runSrcIO: {repr e}"))
   let (_, r, o) := runObs c {} 10000
   return (r, o.io)
+
+-- runSrcIO for a program: main run with mainArgs and stdin, through
+-- runObs: the result and the observer
+private def runMainSrc (src : String) (argv : List String) (stdin : List UInt8) (detect : Bool := false) :
+    IO (RunResult × Obs) := do
+  let path := "/tmp/lean_run_src.c"
+  IO.FS.writeFile path (src ++ "\n")
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  if fe.exitCode != 0 then throw (IO.userError s!"runMainSrc: {fe.stderr}")
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← IO.ofExcept (fullPipeline prog |>.mapError (fun e => s!"runMainSrc: {repr e}"))
+  let some f := vp.prog.functions.find? (·.name == "main") | throw (IO.userError "runMainSrc: no main")
+  let c ← IO.ofExcept (initConfig vp "main" (mainArgs f argv) detect stdin |>.mapError (fun e => s!"runMainSrc: {repr e}"))
+  let (_, r, o) := runObs c {} 10000
+  return (r, o)
 
 -- fixture k: arrays as objects (tests/locations/arrays.c); case k of f is on
 -- line 31 + k, and case 6 traps in row, on line 9
@@ -4867,6 +4884,94 @@ private def runIo : IO Unit := do
           throw (IO.userError s!"io: f({k}): lean={repr want} {repr se} {compilerName} {opt}={repr out} {repr err} rc {rc}")
   IO.println "io: putchar, puts, fputs, fputc, putc, getchar, getc, fgetc and fgets give gcc's and clang's output, results and stdin positions; a stream not one of the three traps badStream and a bad string its access's trap, the output before the trap kept"
 
+-- program entry (C11 5.1.2.2.1, 5.1.2.2.3, 7.22.4.4): each defined program,
+-- run as main with its argv and stdin, gives its stdout, stderr and status
+-- in both modes, and gcc's and clang's at -O0 and -O2 as ./driver, the
+-- status & 255 their exit code; a read past an argument's null traps, a
+-- block left at exit is a leak note, and main's other forms are BadMain
+private def runEntry : IO Unit := do
+  let b (s : String) : List UInt8 := s.toUTF8.toList
+  -- no literal on the first line after the headers, which the front end
+  -- reads twice
+  let hdr := "#include <stdio.h>\n#include <stdlib.h>\n"
+  -- name, source, argv, stdin, stdout, stderr, status
+  let defs : List (String × String × List String × String × String × String × Int) := [
+    ("deep", hdr ++ "static void g(void) {\n  puts(\"in g\"); exit(3); }\n" ++
+      "static void h(void) { fputs(\"in h\\n\", stderr); g(); puts(\"after\"); }\n" ++
+      "int main(void) { putchar('a'); h(); return 0; }", [], "", "ain g\n", "in h\n", 3),
+    ("wide", hdr ++ "int main(void) { exit(300); }", [], "", "", "", 300),
+    ("failure", hdr ++ "int main(void) { exit(EXIT_FAILURE); }", [], "", "", "", 1),
+    ("ret", "int main(void) { return 7; }", [], "", "", "", 7),
+    ("brace", hdr ++ "int main(void) {\n  puts(\"x\"); }", [], "", "x\n", "", 0),
+    ("noproto", "int main() { return 2; }", [], "", "", "", 2),
+    ("argv", hdr ++ "int main(int argc, char **argv) {\n" ++
+      "  if (argc != 3 || argv[3] != 0) return 100;\n" ++
+      "  fputs(argv[0], stdout); putchar('\\n');\n" ++
+      "  argv[1][0] = 'A';\n" ++
+      "  char *t = argv[1]; argv[1] = argv[2]; argv[2] = t;\n" ++
+      "  puts(argv[1]); puts(argv[2]); putchar(getchar());\n" ++
+      "  return argc; }", ["a", "bc"], "z", "./driver\nbc\nA\nz", "", 3),
+    ("leak", hdr ++ "int main(void) { int *p = malloc(4); if (!p) return 1; *p = 1; exit(0); }",
+      [], "", "", "", 0),
+    ("typedef", "typedef char *str;\nint main(int c, str v[]) { return c + (v[c] == 0); }",
+      [], "", "", "", 2)]
+  for (name, src, argv, i, so, se, st) in defs do
+    for d in [false, true] do
+      let (r, o) ← runMainSrc src argv (b i) d
+      if exitStatus r != some st || o.io.out != b so || o.io.err != b se then
+        throw (IO.userError s!"entry: {name} detect={d}: expected {st} {repr so} {repr se}, got {repr r} {repr o.io.out} {repr o.io.err}")
+      -- exit's status as given, the leak noted in detection mode
+      if name == "wide" && !(r matches .exited 300) then
+        throw (IO.userError s!"entry: wide: expected exited 300, got {repr r}")
+      if name == "leak" && (o.leaks.map (·.2) != if d then [4] else []) then
+        throw (IO.userError s!"entry: leak detect={d}: got {repr o.leaks}")
+  -- one byte past "bc"'s null
+  for d in [false, true] do
+    match ← runMainSrc "int main(int argc, char **argv) { (void)argc; return argv[2][3]; }" ["a", "bc"] [] d with
+    | (.trapped .oobDeref _, _) => pure ()
+    | (r, _) => throw (IO.userError s!"entry: argv[2][3] detect={d}: expected oobDeref, got {repr r}")
+  -- main's other forms
+  let verdict (src : String) : IO String := do
+    IO.FS.writeFile "/tmp/lean_entry_v.c" (src ++ "\n")
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "/tmp/lean_entry_v.c"] }
+    if fe.exitCode != 0 then return fe.stderr
+    let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+    return match fullPipeline prog with
+      | .error e => toString (repr e)
+      | .ok _ => "ok"
+  for src in ["int main(int a) { return a; }", "void main(void) { }", "long main(void) { return 0; }",
+      "int main(int a, char *b) { return a + *b; }", "int main(int a, const char **b) { return a + **b; }"] do
+    let got ← verdict src
+    if (got.splitOn "BadMain").length < 2 then
+      throw (IO.userError s!"entry: {src}: expected BadMain, got {got}")
+  -- against gcc and clang, each run as ./driver with its argv and stdin
+  let tmpDir := "/tmp/lean_entry"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
+  for (name, src, argv, i, so, se, st) in defs do
+    IO.FS.writeFile s!"{tmpDir}/{name}.c" (src ++ "\n")
+    for (compilerPath, compilerName) in [("/usr/bin/gcc", "gcc"), ("/usr/bin/clang", "clang")] do
+      if !(← System.FilePath.pathExists compilerPath) then
+        throw (IO.userError s!"entry: compiler not found: {compilerPath}")
+      for opt in ["-O0", "-O2"] do
+        let cc ← IO.Process.output { cmd := compilerPath, args :=
+          #["-std=c11", "-Wall", "-Wextra", "-Werror", opt, "-o", s!"{tmpDir}/driver", s!"{tmpDir}/{name}.c"] }
+        if cc.exitCode != 0 then
+          throw (IO.userError s!"entry: {name}: {compilerName} {opt} compile failed:\n{cc.stderr}")
+        let sp : IO.Process.SpawnArgs := { cmd := "./driver", args := argv.toArray, cwd := tmpDir }
+        let child ← IO.Process.spawn { sp with stdin := .piped, stdout := .piped, stderr := .piped }
+        let (hin, child) ← child.takeStdin
+        hin.write (ByteArray.mk (b i).toArray)
+        hin.flush
+        let out ← IO.asTask child.stdout.readToEnd Task.Priority.dedicated
+        let err ← child.stderr.readToEnd
+        let rc ← child.wait
+        let out ← IO.ofExcept out.get
+        if rc.toNat != (st % 256).toNat || out != so || err != se then
+          throw (IO.userError s!"entry: {name}: lean={repr so} {repr se} {st % 256} {compilerName} {opt}={repr out} {repr err} rc {rc}")
+  IO.println ("entry: main's three forms run with argc and argv as 5.1.2.2.1 gives them, other forms rejected " ++
+    "as BadMain; exit ends the run from any depth with its status; main's return and closing brace give " ++
+    "the status; stdout, stderr and status & 255 agree with gcc and clang")
+
 -- several translation units (C11 5.1.1.1, 6.2.2): a program split over two
 -- units and a header gives its value in both modes, each unit's static
 -- helper and enumeration its own, an object one unit writes the other
@@ -7615,6 +7720,7 @@ def main : IO Unit := do
   runFnDecls
   runNoProto
   runIo
+  runEntry
   runLink
   runBitfields
   runPacked

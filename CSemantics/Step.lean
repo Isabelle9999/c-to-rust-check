@@ -474,10 +474,14 @@ def IOState.line (io : IOState) (n : Nat) : List UInt8 :=
 -- newline, and stores them and a null (7.21.7.2p2): n <= 0 gives a null
 -- pointer and n = 1 stores the null alone, as glibc does; the end before
 -- any byte, or f stdout or stderr, gives a null pointer, nothing stored
--- (p3). the stream is checked first (7.1.4p1). no trap writes output
+-- (p3). the stream is checked first (7.1.4p1). no trap writes output.
+-- exit(status) ends the run, from any call depth, with its status as
+-- given (7.22.4.4p5)
 def ioCall (mem : Mem) (env : Env) (files : Std.HashMap BlockId Nat) (io : IOState) (g : IoFn)
     (args : List CExpr) : Except Outcome (Mem × IOState × Option Value) :=
-  Except.mapError .trapped do
+  match g, args with
+  | .exit_, [a] => do throw (.exit (toInt (← (evalDet mem env a).mapError .trapped)))
+  | _, _ => Except.mapError .trapped do
   let vs ← args.mapM (evalDet mem env)
   let int (v : Int) : Value := .int ⟨true, .int_⟩ v
   let str (v : Value) : Except Trap (List UInt8) := match v with

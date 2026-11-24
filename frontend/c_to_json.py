@@ -164,7 +164,8 @@ _ITYPE_MAP: dict[tuple[str, ...], str] = {
 # the library functions a program may declare at file scope, the repo's
 # headers or its own declarations: each with its prototype's result and
 # parameter types and its clause, 7.22.3's allocation functions and
-# 7.21.7's character i/o; size_t as unsigned long on x86-64
+# 7.21.7's character i/o and 7.22.4.4's exit; size_t as unsigned long on
+# x86-64
 _VOIDP: dict[str, object] = {"ptr": "void"}
 _FILEP: dict[str, object] = {"ptr": {"struct": "__file"}}
 _CSTR: dict[str, object] = {"ptr": {"const": True, "type": "char"}}
@@ -182,6 +183,7 @@ _LIB_PROTOS: dict[str, tuple[object, list[object], str]] = {
     "putc": ("int", ["int", _FILEP], "7.21.7.7"),
     "putchar": ("int", ["int"], "7.21.7.8"),
     "puts": ("int", [_CSTR], "7.21.7.9"),
+    "exit": ("void", ["int"], "7.22.4.4"),
 }
 
 # 7.21.1p3: the standard streams, objects the library defines

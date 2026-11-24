@@ -607,9 +607,10 @@ def heapSig : HeapFn → CType × List Param
       [⟨"ptr", .ptr (.void false) false⟩, ⟨"size", .scalar x86_64.size false⟩])
   | .free_   => (.void false, [⟨"ptr", .ptr (.void false) false⟩])
 
--- C11 7.21.7: the character input and output functions, by name
+-- C11 7.21.7: the character input and output functions, by name, and
+-- 7.22.4.4's exit
 inductive IoFn where
-  | putchar | puts | fputs | fputc | putc | getchar | getc | fgetc | fgets
+  | putchar | puts | fputs | fputc | putc | getchar | getc | fgetc | fgets | exit_
   deriving Repr, BEq
 
 def ioFn? : String → Option IoFn
@@ -622,9 +623,10 @@ def ioFn? : String → Option IoFn
   | "getc"    => some .getc
   | "fgetc"   => some .fgetc
   | "fgets"   => some .fgets
+  | "exit"    => some .exit_
   | _         => none
 
--- each one's own prototype (7.21.7.1p1 to 7.21.7.9p1), FILE * a pointer to
+-- each one's own prototype (7.21.7.1p1 to 7.21.7.9p1, 7.22.4.4p1), FILE * a pointer to
 -- the incomplete struct __file, parameters named as the standard names them
 def ioSig : IoFn → CType × List Param :=
   let int : CType := .scalar ⟨true, .int_⟩ false
@@ -641,6 +643,7 @@ def ioSig : IoFn → CType × List Param :=
   | .fgetc   => (int, [⟨"stream", file⟩])
   | .fgets   => (.ptr (.scalar mkCharType false) false,
       [⟨"s", .ptr (.scalar mkCharType false) false⟩, ⟨"n", int⟩, ⟨"stream", file⟩])
+  | .exit_   => (.void false, [⟨"status", int⟩])
 
 -- a library function's prototype, by name
 def libSig? (n : String) : Option (CType × List Param) :=

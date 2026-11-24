@@ -2,10 +2,11 @@ import CSemantics.Step
 import CSemantics.Validate
 import CSemantics.Elab
 
--- five-outcome result; outOfFuel, outOfMemory and stuck are distinct from
--- semantic outcomes
+-- six-outcome result; outOfFuel, outOfMemory and stuck are distinct from
+-- semantic outcomes; exited: a call to exit (7.22.4.4), its status as given
 inductive RunResult where
   | done        (v : Option Value)
+  | exited      (status : Int)
   | trapped     (t : Trap) (loc : Option Loc)
   | outOfFuel   (loc : Option Loc)
   | outOfMemory (loc : Option Loc)
@@ -29,6 +30,7 @@ def run (c : Config) : Nat → RunResult
              | some (.halt (.done v))    => .done v
              | some (.halt (.trapped t)) => .trapped t (trapLoc c t)
              | some (.halt .outOfMemory) => .outOfMemory c.curLoc
+             | some (.halt (.exit s))    => .exited s
              | some (.cont c')           => run c' n
 
 theorem run_zero (c : Config) : run c 0 = .outOfFuel c.curLoc := rfl
@@ -38,7 +40,7 @@ theorem run_mono_of_cont {c c' : Config} {n : Nat}
   simp [run, hs]
 
 private def isTerminal : RunResult → Bool
-  | .done _ | .trapped _ _ | .outOfMemory _ => true
+  | .done _ | .exited _ | .trapped _ _ | .outOfMemory _ => true
   | _                                       => false
 
 -- helper with explicit n for induction
@@ -71,6 +73,12 @@ private theorem run_halt_stable' (n : Nat) :
           | succ j => simp [run, hs]
         | outOfMemory =>
           have hrk : run c (k + 1) = .outOfMemory c.curLoc := by simp [run, hs]
+          rw [hrk] at h; rw [hrk]
+          cases m with
+          | zero  => omega
+          | succ j => simp [run, hs]
+        | exit s =>
+          have hrk : run c (k + 1) = .exited s := by simp [run, hs]
           rw [hrk] at h; rw [hrk]
           cases m with
           | zero  => omega
@@ -114,6 +122,7 @@ private theorem run_stuck_stable' (n : Nat) (c0 : Config) :
         | done v    => simp [run, hs] at h
         | trapped t => simp [run, hs] at h
         | outOfMemory => simp [run, hs] at h
+        | exit s => simp [run, hs] at h
       | cont c' =>
         simp only [run, hs] at h
         cases m with
@@ -296,6 +305,7 @@ def runObs (c : Config) (o : Obs) : Nat → Nat × RunResult × Obs
              | some (.halt (.done v))    => (0, .done v, ending c o)
              | some (.halt (.trapped t)) => (0, .trapped t (trapLoc c t), ending c o)
              | some (.halt .outOfMemory) => (0, .outOfMemory c.curLoc, ending c o)
+             | some (.halt (.exit s))    => (0, .exited s, ending c o)
              | some (.cont c')           =>
                  let (k, r, o') := runObs c' (observe c c' o) n
                  (k + 1, r, o')
@@ -372,6 +382,7 @@ def renderResult (file : String) (r : RunResult) (structs : List CStructDef := [
   | .done (.some (.indet _ _)) => "INDET"
   | .done (.some (.agg ty cells)) => viewValue structs ty cells
   | .done .none               => "DONE_VOID"
+  | .exited s                 => s!"EXIT {s}"
   | .trapped t loc            =>
     let locPfx := match loc with | .none => "" | .some l => locToString file l ++ ": "
     s!"{locPfx}TRAP {repr t}"
@@ -380,6 +391,14 @@ def renderResult (file : String) (r : RunResult) (structs : List CStructDef := [
   | .outOfMemory loc          =>
     match loc with | .none => "OUTOFMEMORY" | .some l => s!"{locToString file l}: OUTOFMEMORY"
   | .stuck _                  => "STUCK"
+
+-- main's exit status: exit's argument, main's return value (5.1.2.2.3) or
+-- 0 at its closing brace; read this way only for a run whose entry is main
+def exitStatus : RunResult → Option Int
+  | .exited s          => some s
+  | .done (some v)     => some (toInt v)
+  | .done none         => some 0
+  | _                  => none
 
 /-- info: 'run_zero' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms run_zero

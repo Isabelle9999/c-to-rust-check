@@ -977,6 +977,7 @@ def test_std_headers(tmp_path: Any) -> None:
         "calloc",
         "realloc",
         "free",
+        "exit",
     ]
     statics = {s["name"]: s for s in data["statics"]}
     assert [(n, s.get("stream")) for n, s in statics.items()] == [
@@ -1020,6 +1021,33 @@ def test_std_header_rejects(tmp_path: Any) -> None:
     """A declaration the repo's headers' library does not allow, and a
     header the repo has none of."""
     for i, (src, error) in enumerate(_STD_REJECTS):
+        path = tmp_path / f"t{i}.c"
+        path.write_text(src + "\nint f(void){ return 0; }\n")
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+        )
+        assert result.returncode == 2, src
+        assert result.stderr.strip().endswith(
+            f"RejectUnsupported({error})"
+        ), f"{src}: {result.stderr.strip()}"
+
+
+def test_exit_decl(tmp_path: Any) -> None:
+    """exit (C11 7.22.4.4): declared by stdlib.h with its own prototype,
+    any other declaration of it and a definition rejected."""
+    path = tmp_path / "t.c"
+    path.write_text("#include <stdlib.h>\nint f(int k) { if (k) exit(k); return 0; }\n")
+    result = subprocess.run(
+        ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    assert "exit" in json.loads(result.stdout)["libs"]
+    for i, (src, error) in enumerate(
+        [
+            ("int exit(int);", "exit not its 7.22.4.4 prototype"),
+            ("void exit(int status) { (void)status; }", "definition of exit"),
+        ]
+    ):
         path = tmp_path / f"t{i}.c"
         path.write_text(src + "\nint f(void){ return 0; }\n")
         result = subprocess.run(

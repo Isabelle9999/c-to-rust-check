@@ -55,6 +55,9 @@ inductive ValidationError where
   -- C11 6.7.2.1p3: a struct with a flexible array member, or a union
   -- holding one, is no array's element and no struct's member
   | FlexibleMember (tag : String)
+  -- C11 5.1.2.2.1p1: main returns int and takes no parameters, or an int
+  -- and a pointer to a pointer to char
+  | BadMain
   deriving Repr
 
 -- validation error paired with an optional source location
@@ -64,10 +67,12 @@ structure Located (α : Type) where
   deriving Repr
 
 -- argument to an entry function: a scalar, or an array for a pointer
--- parameter, passed as its first element's address
+-- parameter, passed as its first element's address, or strings for a
+-- pointer to a pointer to char, passed as their pointer array's
 inductive Arg where
-  | scalar (v : Value)
-  | array  (vs : Array Value)
+  | scalar  (v : Value)
+  | array   (vs : Array Value)
+  | strings (ss : List (List UInt8))
 
 -- OutOfMemory: an array argument's or a static's block could not be
 -- placed; StaticTrap: a static's initializer traps (validation rejects it)
@@ -722,6 +727,12 @@ def validate (prog : CProgram) : Except (Located ValidationError) ValidatedProgr
   -- C11 7.1.3: a library function's name is reserved
   prog.functions.forM (fun f =>
     if (libSig? f.name).isSome then .error ⟨f.loc, .ReservedFunction f.name⟩ else .ok ())
+  -- C11 5.1.2.2.1p1: main's two forms, or their equivalents
+  prog.functions.forM (fun f =>
+    let ok := f.ret == .scalar ⟨true, .int_⟩ false && match f.params.map (stripTopConst ·.ty) with
+      | [] | [.scalar ⟨true, .int_⟩ false, .ptr (.ptr (.scalar ⟨_, .plainChar_⟩ false) false) false] => true
+      | _ => false
+    if f.name != "main" || ok then .ok () else .error ⟨f.loc, .BadMain⟩)
   let enumConsts := prog.enums.flatMap (fun e => e.members.map (·.1))
   let enumTypes  := prog.enums
   -- C11 6.7.2.2p2: every enumerator's value must fit in int
@@ -927,6 +938,22 @@ private def placeArray (m : Mem) (it : IntType) (vs : Array Value) : Option (Mem
     (store m ⟨p.addr + i * sz, p.prov⟩ (.int it (convert x86_64 it v).toIntVal)).toOption) m
   return (m, p)
 
+-- argv's strings (5.1.2.2.1p2): a char array each, its bytes and a null,
+-- placed as placeArray places one, then the array of their addresses and
+-- a null pointer, its array type its effective type; each block writable
+private def placeStrings (m : Mem) (it : IntType) (ss : List (List UInt8)) : Option (Mem × Ptr) := do
+  let (m, ps) ← ss.foldlM (fun (m, ps) s => do
+    let (m, q) ← placeArray m it ((s ++ [0]).map fun (b : UInt8) => Value.int ⟨false, .char_⟩ b.toNat).toArray
+    return (m, ps ++ [q])) (m, [])
+  let pt : CType := .ptr (.scalar it false) false
+  let ty : CType := .array pt (ps.length + 1)
+  let (m, b) ← alloc m (typeSize ty) (objAlign ty)
+  let m := setEffTy m b 0 ty
+  let p := objPtr m b
+  let m ← (ps ++ [(⟨0, none⟩ : Ptr)]).zipIdx.foldlM (fun m (q, i) =>
+    (store m ⟨p.addr + i * typeSize pt, p.prov⟩ (.ptr q)).toOption) m
+  return (m, p)
+
 -- objects with static storage (C11 6.2.4p3), set up before the run: a
 -- block each, all its bytes zero (6.7.9p10), then each initializer's value;
 -- a const one read-only after. then a block for each function whose
@@ -1007,8 +1034,12 @@ def initConfig (vp : ValidatedProgram) (fn : String) (args : List Arg) (detect :
           match placeArray m it vs with
           | some (m, q) => .ok (sc.insert p.name (.some (.ptr pt q)), m)
           | none        => .error .OutOfMemory
+      | .ptr pt@(.ptr (.scalar it _) _) _, .strings ss =>
+          match placeStrings m it ss with
+          | some (m, q) => .ok (sc.insert p.name (.some (.ptr pt q)), m)
+          | none        => .error .OutOfMemory
       | _, .scalar v => .ok (sc.insert p.name (.some v), m)
-      | _, .array _  => .error (.ArgTypeMismatch p.name))
+      | _, .array _ | _, .strings _ => .error (.ArgTypeMismatch p.name))
     ((∅ : Std.HashMap String (Option Value)), mem0)
   -- each function's block, by the function it holds
   let fns := vp.prog.functions.foldl (fun m f => match statics[fnObj f.name]? with
@@ -1018,6 +1049,13 @@ def initConfig (vp : ValidatedProgram) (fn : String) (args : List Arg) (detect :
   let files := strs.foldl (fun m (n, b) => m.insert b n) ∅
   return { cont := .seq f.body .stop, env := { scalars, objs := statics, detect }, calls := [],
            funcs := vp.funs, fns, mem, statics, entry := fn, io := { stdin }, files }
+
+-- main's arguments (5.1.2.2.1p2): none for a main without parameters,
+-- else argc and argv's strings, argv[0] ./driver and then argv, as UTF-8
+def mainArgs (f : CFunc) (argv : List String) : List Arg :=
+  if f.params.isEmpty then [] else
+  let ss := "./driver" :: argv
+  [.scalar (.int ⟨true, .int_⟩ ss.length), .strings (ss.map (·.toUTF8.toList))]
 
 private theorem bind_ok {ε α β : Type} {x : Except ε α} {f : α → Except ε β} {b : β}
     (h : x >>= f = .ok b) : ∃ a, x = .ok a ∧ f a = .ok b := by
