@@ -2188,6 +2188,8 @@ private def trapInput : Trap → Option Int
   | .fmtArg => none
   -- reached by runScanf instead
   | .scanRange => none
+  -- reached by runStrSearch instead
+  | .nullArg => none
 
 private def runTrapClasses : IO Unit := do
   let src ← IO.FS.readFile "tests/locations/trap_classes.c"
@@ -2232,7 +2234,7 @@ private def runUbTable : IO Unit := do
     .indetUse, .ptrArithOOB, .deadPtrUse, .crossObjectPtrOp, .noReturnValue "fall",
     .signedOverflow, .badLeftShift, .unsequenced, .literalWrite, .misaligned, .invalidBool,
     .addrTruncated, .aliasViolation, .doubleFree, .invalidFree, .mallocIndet, .reallocIndet,
-    .badFnCall, .argCount "g", .argType "g", .badStream, .fmtArg, .scanRange, .unboundVar "x",
+    .badFnCall, .argCount "g", .argType "g", .badStream, .fmtArg, .scanRange, .nullArg, .unboundVar "x",
     .notCore "c", .unknownFunction "g", .unknownLabel "L", .unrepresentableLiteral 0 .dec ""]
   let name (t : Trap) := ((toString (repr t)).splitOn " ").head!.replace "Trap." ""
   let doc ← IO.FS.readFile "docs/semantics.md"
@@ -4079,7 +4081,84 @@ private def runLibLink : IO Unit := do
   if lk.exitCode != 0 then
     throw (IO.userError s!"lib link: rendered program does not link: {lk.stderr}")
   check s!"{tmpDir}/render" "render"
-  IO.println "lib link: the library's C units linked when a unit names what they define, their own names reserved and the program's unchanged; abs, labs, llabs, div, ldiv and lldiv as gcc and clang give them, the minimum's abs signedOverflow in detection mode and its div by -1 divOverflow, each at the program's call; errno 0 at the start; the render includes the real headers and none of the library"
+  IO.println "lib link:the library's C units linked when a unit names what they define, their own names reserved and the program's unchanged; abs, labs, llabs, div, ldiv and lldiv as gcc and clang give them, the minimum's abs signedOverflow in detection mode and its div by -1 divOverflow, each at the program's call; errno 0 at the start; the render includes the real headers and none of the library"
+
+-- string.h's search and compare functions, in C (tests/locations/strsearch.c):
+-- each defined case gives gcc's and clang's result in both modes; each
+-- undefined one traps at the program's call, a null argument nullArg in
+-- detection mode and, with a size of 0, nothing in defined mode; the render
+-- includes string.h and none of the library
+private def runStrSearch : IO Unit := do
+  let src ← IO.FS.readFile "tests/locations/strsearch.c"
+  -- case k's result, k from 0
+  let defs : List Int := [0, 1, 6, 0, -1, 1, 0, -1, 1, 0, 1, 0, -1, 0, -1, 0, 1, -1,
+    -1, 0, 0, 2, 5, -1, 6, 0, -1, 0, 3, 5, 0, -1, 6, 3, 0, 0, -1, 0, 0, 2, 3, -1, -1,
+    0, 1, 2, 6, 0, 0, 0, 0, 2, 5, 6, 6, 0, 0, -1, -1, 1, 0, 1, 2, -1, 6, -1, 0, 1, 1]
+  let cases := defs.zipIdx.map fun (v, k) => ((k : Int), v)
+  for (k, v) in cases do
+    for d in [false, true] do
+      match ← runSrc src [.scalar (vi32 k)] d with
+      | .done (some (.int _ v')) =>
+        if v' != v then throw (IO.userError s!"string search: f({k}) detect={d}: expected {v}, got {v'}")
+      | r => throw (IO.userError s!"string search: f({k}) detect={d}: expected {v}, got {repr r}")
+  -- k, its line, its trap in detection mode, and in defined mode its trap
+  -- or its result
+  let undefs : List (Int × Nat × Trap × Except Trap Int) := [
+    (69, 87, .oobDeref, .error .oobDeref), (70, 88, .oobDeref, .error .oobDeref),
+    (71, 89, .indetUse, .error .indetUse), (72, 90, .nullArg, .error .nullDeref),
+    (73, 91, .nullArg, .error .nullDeref), (74, 92, .nullArg, .error .nullDeref),
+    (75, 93, .nullArg, .ok 0), (76, 94, .nullArg, .ok (-1)), (77, 95, .nullArg, .ok 0)]
+  for (k, line, t, dm) in undefs do
+    for d in [false, true] do
+      let want : Except Trap Int := if d then .error t else dm
+      match want, ← runSrc src [.scalar (vi32 k)] d with
+      | .ok w, .done (some (.int _ v)) =>
+        if v != w then throw (IO.userError s!"string search: f({k}) detect={d}: expected {w}, got {v}")
+      | .error te, .trapped t' (some l) =>
+        if t' != te || l.line != line || l.file.isSome then
+          throw (IO.userError s!"string search: f({k}) detect={d}: expected {repr te} on line {line}, got {repr t'} at {repr l}")
+      | _, r => throw (IO.userError s!"string search: f({k}) detect={d}: expected {repr want} on line {line}, got {repr r}")
+  -- against gcc and clang, as runIo builds stdio.c; the undefined cases are
+  -- compiled, not run, their null arguments and short array seen
+  let tmpDir := "/tmp/lean_str_search"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
+  let mainC := "int main(int argc, char **argv) {\n    (void)argc;\n" ++
+    "    printf(\"%d\\n\", f(atoi(argv[1])));\n    return 0;\n}\n"
+  IO.FS.writeFile s!"{tmpDir}/t.c" ("#include <stdio.h>\n#include <stdlib.h>\n" ++ src ++ mainC)
+  let check (bin what : String) : IO Unit := do
+    for (k, v) in cases do
+      let out ← IO.Process.output { cmd := bin, args := #[toString k] }
+      if out.exitCode != 0 || out.stdout != s!"{v}\n" then
+        throw (IO.userError s!"string search: f({k}): lean={v} {what}={repr out.stdout} rc {out.exitCode}")
+  let gccOff := #["-Wno-nonnull", "-Wno-stringop-overread"]
+  for (cc, name, off) in [("/usr/bin/gcc", "gcc", gccOff), ("/usr/bin/clang", "clang", #["-Wno-nonnull"])] do
+    if !(← System.FilePath.pathExists cc) then
+      throw (IO.userError s!"string search: compiler not found: {cc}")
+    for opt in ["-O0", "-O2"] do
+      let bin := s!"{tmpDir}/t_{name}{opt}"
+      let r ← IO.Process.output { cmd := cc, args :=
+        #["-std=c11", "-Wall", "-Wextra", "-Werror"] ++ off ++ #[opt, "-o", bin, s!"{tmpDir}/t.c"] }
+      if r.exitCode != 0 then
+        throw (IO.userError s!"string search: {name} {opt} compile failed:\n{r.stderr}")
+      check bin s!"{name} {opt}"
+  -- the render: string.h, none of the library, the check left out
+  let path := s!"{tmpDir}/strsearch.c"
+  IO.FS.writeFile path src
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  if fe.exitCode != 0 then throw (IO.userError s!"string search: front end: {fe.stderr}")
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  if !prog.libs.contains "__lib_nonnull" then
+    throw (IO.userError s!"string search: libs {prog.libs} without __lib_nonnull")
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"string search: {repr e}"))
+  let r := render vp.prog
+  if !r.startsWith "#include <string.h>\n" || (r.splitOn "__lib_").length > 1 then
+    throw (IO.userError s!"string search: render: {r}")
+  IO.FS.writeFile s!"{tmpDir}/render.c" r
+  let rc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra", "-Werror",
+    "-Wno-unused-variable"] ++ gccOff ++ #["-c", s!"{tmpDir}/render.c", "-o", s!"{tmpDir}/render.o"] }
+  if rc.exitCode != 0 then
+    throw (IO.userError s!"string search: rendered program does not compile: {rc.stderr}")
+  IO.println "string search: strlen, strcmp, strncmp, strchr, strrchr, strstr, strspn, strcspn, memcmp and memchr give gcc's and clang's results; a read past the array its access's trap at the program's call; a null argument nullArg in detection mode whatever the size, nothing in defined mode for a size of 0"
 
 -- the type of a pointer to a function (C11 6.2.5p20, 6.7.6.1): one declared,
 -- cast, compared and rendered, and the conversions 6.3.2.3 does not give,
@@ -8328,6 +8407,7 @@ def main : IO Unit := do
   runHeapDecls
   runStdDecls
   runLibLink
+  runStrSearch
   runHeapOps
   runHeap
   runFnPtrs

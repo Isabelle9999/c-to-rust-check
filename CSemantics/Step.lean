@@ -337,7 +337,8 @@ def fnOf (c : Config) (fe : CExpr) : Except Trap String := do
   if !compatible [] pt (fnType cf) then throw .badFnCall
   return f
 
--- a call to one of C11 7.22.3's four functions: each argument by evalDet,
+-- a call to one of C11 7.22.3's four functions, or the library's null
+-- check: each argument by evalDet,
 -- left to right (D5), then the memory the call leaves and the value it
 -- gives, or the trap free and realloc raise. a zero size is a block of no
 -- bytes at its own address, which the bounds check makes a trap to
@@ -400,6 +401,12 @@ def heapCall (mem : Mem) (env : Env) (loc : Option Loc) (h : HeapFn) (args : Lis
       if q.addr == 0 then return (mem, none)
       let b ← heapBlock mem q
       return (heapFree mem b, none)
+  -- the library's check (7.1.4p1): null traps in detection mode, and
+  -- otherwise does nothing
+  | .libNonnull, [pv] =>
+      let .ptr _ q := pv | throw (.notCore "heap-arg")
+      if q.addr == 0 && env.detect then throw .nullArg
+      return (mem, none)
   -- an arity validate rejects (ArityMismatch)
   | _, _ => throw (.notCore "heap-args")
 

@@ -88,6 +88,18 @@ function's own location.
   - A program that defines `errno` at file scope, a tentative definition
     included, is rejected; one that declares it `extern` itself links
     `errno.c` as the header's declaration does.
+- Decided in the session that added string.h's search and compare
+  functions:
+  - The ten are C in `string.c`, each byte read as an `unsigned char`
+    through a pointer walked along the array, not by an index, so a null
+    pointer's first read is `nullDeref` rather than the `ptrArithOOB` of
+    `p + 0`.
+  - The null check is `__lib_nonnull`, a `HeapFn` arm (`libNonnull`) as
+    `free` is, declared by `frontend/lib/lib.h`, and only a library unit
+    may declare it. `nullArg` is a new trap, J.2 108 as `badStream`; it
+    exists in detection mode only.
+  - The render includes no header for `__lib_nonnull`, and `string.h`
+    after `stdlib.h`.
 
 ## Grounds
 
@@ -112,7 +124,18 @@ names nothing, a program's JSON alike with a call of `abs` and without,
 every `frontend/lib` unit's own names reserved and each definition with
 its prototype, and four rejections. `test_std_headers_agree` checks
 `EDOM`, `ERANGE`, `EILSEQ` and the three structs' sizes against glibc's
-headers.
+headers, and includes `string.h`.
+
+C11 7.1.4p1 (a null pointer argument), 7.24.1p3, 7.24.4p1, 7.24.5.
+`runStrSearch` (over `tests/locations/strsearch.c`) runs each string
+search and compare function's defined cases in both modes against gcc
+and clang at `-O0` and `-O2`; a read past an array traps `oobDeref` and
+a never-written byte `indetUse` at the program's call; a null argument
+traps `nullArg` in detection mode whatever the size, `nullDeref` in
+defined mode where the call reads, and nothing for a size of 0; the
+render includes `string.h`, holds no `__lib_`, and compiles.
+`tests/test_frontend.py::test_string_decls` checks the ten marked and
+kept out of `libs`, `__lib_nonnull` in it, and four rejections.
 
 ## Consequences
 

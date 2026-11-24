@@ -589,9 +589,10 @@ private def checkCallArgs (enumTypes : List CEnumDef) (params : List Param)
     checkAssignable enumTypes p.ty a t *> checkCallArgs enumTypes ps as' ts
   | _, _, _ => .ok ()
 
--- C11 7.22.3: the allocation functions, by name
+-- C11 7.22.3: the allocation functions, by name, and the library's own
+-- null check (7.1.4p1)
 inductive HeapFn where
-  | malloc | calloc | realloc | free_
+  | malloc | calloc | realloc | free_ | libNonnull
   deriving Repr, BEq
 
 def heapFn? : String → Option HeapFn
@@ -599,11 +600,12 @@ def heapFn? : String → Option HeapFn
   | "calloc"  => some .calloc
   | "realloc" => some .realloc
   | "free"    => some .free_
+  | "__lib_nonnull" => some .libNonnull
   | _         => none
 
 -- each one's own prototype (7.22.3.1p1, 7.22.3.4p1, 7.22.3.5p1,
 -- 7.22.3.3p1), size_t as unsigned long on x86-64, parameters named as the
--- standard names them
+-- standard names them; the check's void (const void *)
 def heapSig : HeapFn → CType × List Param
   | .malloc  => (.ptr (.void false) false, [⟨"size", .scalar x86_64.size false⟩])
   | .calloc  => (.ptr (.void false) false,
@@ -611,6 +613,7 @@ def heapSig : HeapFn → CType × List Param
   | .realloc => (.ptr (.void false) false,
       [⟨"ptr", .ptr (.void false) false⟩, ⟨"size", .scalar x86_64.size false⟩])
   | .free_   => (.void false, [⟨"ptr", .ptr (.void false) false⟩])
+  | .libNonnull => (.void false, [⟨"p", .ptr (.void true) false⟩])
 
 -- C11 7.21.7: the character input and output functions, by name, 7.21.6's
 -- formatted ones and 7.22.4.4's exit

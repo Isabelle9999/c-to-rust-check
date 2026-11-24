@@ -9,6 +9,8 @@ naming the found and expected versions.
 Schema v23 → v24: a function and a static may carry `lib: true`, the
 library's own, from a unit in `frontend/lib` the front end linked; absent
 is false.  `libs` never names a function the library defines in C.
+`libs` may name `__lib_nonnull`, the library's check of a pointer
+argument (7.1.4p1), which only a library unit declares.
 
 Schema v22 → v23: `libs` may name 7.21.6's seven functions (`printf`,
 `fprintf`, `sprintf`, `snprintf`, `scanf`, `fscanf`, `sscanf`), whose
@@ -22,7 +24,13 @@ run as its own functions, a frame pushed: the minimum's `abs` wraps in
 defined mode and is `signedOverflow` in detection mode, `div` of the
 minimum by -1 is `divOverflow` and by 0 `divByZero` in both modes.  A
 trap inside a library function reports the program's call (`trapLoc`).
-`errno` is 0 at the start.
+`errno` is 0 at the start.  String search: `memchr`, `memcmp`, `strchr`,
+`strcmp`, `strcspn`, `strlen`, `strncmp`, `strrchr`, `strspn` and
+`strstr` (7.24) are C in `frontend/lib/string.c`, their traps their
+reads'; a null pointer argument is the new trap `nullArg` (J.2 108) in
+detection mode, through `__lib_nonnull`, a `HeapFn` arm, and in defined
+mode does nothing for a size of 0 and is the read's `nullDeref`
+otherwise.
 
 Semantics version 19 → 20: printf's family as steps (C11 7.21.6.1,
 7.21.6.3, 7.21.6.5, 7.21.6.6; ADR 0036).  A call of `printf`, `fprintf`,

@@ -2176,3 +2176,65 @@ def test_lib_units(tmp_path: Any) -> None:
         assert result.stderr.strip().endswith(
             f"RejectUnsupported({error})"
         ), f"{src}: {result.stderr.strip()}"
+
+
+_STRING_TEN = [
+    "memchr",
+    "memcmp",
+    "strchr",
+    "strcmp",
+    "strcspn",
+    "strlen",
+    "strncmp",
+    "strrchr",
+    "strspn",
+    "strstr",
+]
+
+_STRING_PROG = (
+    "#include <string.h>\n"
+    "int f(int k) {\n"
+    '  const char *s = "abc";\n'
+    "  return (int)strlen(s) + strcmp(s, s) + strncmp(s, s, 1) + (strchr(s, k) != 0)\n"
+    '    + (strrchr(s, k) != 0) + (strstr(s, "b") != 0) + (int)strspn(s, "a")\n'
+    '    + (int)strcspn(s, "c") + memcmp(s, s, 2) + (memchr(s, k, 3) != 0);\n'
+    "}\n"
+)
+
+_STRING_REJECTS = [
+    ("size_t strlen(char *);", "strlen not its 7.24.6.3 prototype"),
+    ("size_t strlen(const char *s) { return *s; }", "definition of strlen"),
+    (
+        'int g(void) { return (int)strlen("x"); }\n#include <string.h>',
+        "strlen undeclared",
+    ),
+    ("void __lib_nonnull(const void *);", "__lib_nonnull is the library's own"),
+]
+
+
+def test_string_decls(tmp_path: Any) -> None:
+    """string.h's ten search and compare functions: string.c's, marked lib,
+    linked when a program calls one, with the library's own null check in
+    libs and no string.h name; another declaration of one, a definition, a
+    call before the header, and a program's declaration of the check
+    rejected."""
+    (tmp_path / "t.c").write_text(_STRING_PROG)
+    data = _export(tmp_path / "t.c")
+    funcs = {fn["name"]: fn for fn in data["functions"]}
+    assert sorted(funcs) == sorted(["f"] + _STRING_TEN)
+    for n in _STRING_TEN:
+        assert funcs[n].get("lib") is True, n
+        assert funcs[n]["loc"]["file"] == "string.c", n
+    assert funcs["f"].get("lib") is None
+    assert "__lib_nonnull" in data["libs"]
+    assert not set(data["libs"]) & set(_STRING_TEN)
+    for i, (src, error) in enumerate(_STRING_REJECTS):
+        path = tmp_path / f"r{i}.c"
+        path.write_text("#include <stddef.h>\n" + src + "\nint f(void){ return 0; }\n")
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+        )
+        assert result.returncode == 2, src
+        assert result.stderr.strip().endswith(
+            f"RejectUnsupported({error})"
+        ), f"{src}: {result.stderr.strip()}"

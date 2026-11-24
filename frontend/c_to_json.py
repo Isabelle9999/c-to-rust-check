@@ -165,13 +165,15 @@ _ITYPE_MAP: dict[tuple[str, ...], str] = {
 # headers or its own declarations: each with its prototype's result and
 # parameter types and its clause, 7.22.3's allocation functions, 7.21.6's
 # formatted i/o, whose parameter lists end in "..." for the ellipsis,
-# 7.21.7's character i/o, 7.22.4.4's exit and 7.22.6's abs and div; size_t
-# as unsigned long on x86-64; a struct result as the front end writes it.
+# 7.21.7's character i/o, 7.22.4.4's exit, 7.22.6's abs and div and 7.24's
+# search and compare functions; size_t as unsigned long on x86-64; a struct
+# result as the front end writes it.
 # the semantics models those not in _LIB_C, and frontend/lib's units
 # define the rest in C
 _VOIDP: dict[str, object] = {"ptr": "void"}
 _FILEP: dict[str, object] = {"ptr": {"struct": "__file"}}
 _CSTR: dict[str, object] = {"ptr": {"const": True, "type": "char"}}
+_CVOIDP: dict[str, object] = {"ptr": {"const": True, "type": "void"}}
 _LIB_PROTOS: dict[str, tuple[object, list[object], str]] = {
     "malloc": (_VOIDP, ["ulong"], "7.22.3"),
     "calloc": (_VOIDP, ["ulong", "ulong"], "7.22.3"),
@@ -200,6 +202,18 @@ _LIB_PROTOS: dict[str, tuple[object, list[object], str]] = {
     "div": ({"struct": "__div"}, ["int", "int"], "7.22.6.2"),
     "ldiv": ({"struct": "__ldiv"}, ["long", "long"], "7.22.6.2"),
     "lldiv": ({"struct": "__lldiv"}, ["llong", "llong"], "7.22.6.2"),
+    "memchr": (_VOIDP, [_CVOIDP, "int", "ulong"], "7.24.5.1"),
+    "memcmp": ("int", [_CVOIDP, _CVOIDP, "ulong"], "7.24.4.1"),
+    "strchr": ({"ptr": "char"}, [_CSTR, "int"], "7.24.5.2"),
+    "strcmp": ("int", [_CSTR, _CSTR], "7.24.4.2"),
+    "strcspn": ("ulong", [_CSTR, _CSTR], "7.24.5.3"),
+    "strlen": ("ulong", [_CSTR], "7.24.6.3"),
+    "strncmp": ("int", [_CSTR, _CSTR, "ulong"], "7.24.4.4"),
+    "strrchr": ({"ptr": "char"}, [_CSTR, "int"], "7.24.5.5"),
+    "strspn": ("ulong", [_CSTR, _CSTR], "7.24.5.6"),
+    "strstr": ({"ptr": "char"}, [_CSTR, _CSTR], "7.24.5.7"),
+    # the library's own check, declared only by a library unit
+    "__lib_nonnull": ("void", [_CVOIDP], "7.1.4"),
 }
 
 # the library's own C units (frontend/lib): each name one defines, its
@@ -214,6 +228,16 @@ _LIB_C = {
     "ldiv": "stdlib.c",
     "lldiv": "stdlib.c",
     "errno": "errno.c",
+    "memchr": "string.c",
+    "memcmp": "string.c",
+    "strchr": "string.c",
+    "strcmp": "string.c",
+    "strcspn": "string.c",
+    "strlen": "string.c",
+    "strncmp": "string.c",
+    "strrchr": "string.c",
+    "strspn": "string.c",
+    "strstr": "string.c",
 }
 
 # 7.21.1p3: the standard streams, objects the library defines
@@ -1545,6 +1569,8 @@ class Exporter:
         (6.7p3)."""
         coord = getattr(node, "coord", None)
         name = node.name
+        if name == "__lib_nonnull" and not self._lib:
+            self._reject(coord, f"RejectUnsupported({name} is the library's own)")
         ret0, params0, clause = _LIB_PROTOS[name]
         bad = f"RejectUnsupported({name} not its {clause} prototype)"
         st = self._storage(node)

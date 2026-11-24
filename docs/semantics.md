@@ -557,6 +557,7 @@ this semantics does.
 | Store through an object pointer at a function's address (one a union or a byte copy rebuilt from a function pointer) | Undefined behavior, with no J.2 entry of its own | `.trapped .constWrite`, J.2 64 as for a `const` object, in both modes, where gcc and clang fault: a function's block is read-only (§5.16) |
 | A call through a declaration without a prototype whose promoted arguments do not match the definition's parameters in number or type (6.5.2.2p6) | Undefined behavior | `.trapped (.argCount f)` or `.trapped (.argType f)`, J.2 38 / 39, in both modes; no native build reports it (§5.19) |
 | A stream argument not one of the three standard streams, a null pointer included (7.1.4p1) | Undefined behavior | `.trapped .badStream`, J.2 108, in both modes; a native build faults or reports nothing (§5.20) |
+| A null pointer argument to a string.h function (`strlen(NULL)`, `memcmp(NULL, s, 0)`; 7.1.4p1) | Undefined behavior | Detection mode traps `.trapped .nullArg`, J.2 108, at the program's call, whatever the size, as the undefined behavior sanitizer's nonnull check reports for glibc's declarations. Defined mode: with a size of 0 the call does nothing, as glibc; otherwise the access traps `.trapped .nullDeref` (§5.22) |
 | An integer argument of a printf conversion's signed or unsigned counterpart type whose value its own type cannot represent (`printf("%u", -1)`, `printf("%d", 3000000000u)`; 7.21.6.1p9, 7.16.1.1p2) | Undefined behavior | Defined mode prints what glibc prints, the value reduced to the conversion's type as `va_arg` reads it; detection mode traps `.trapped .fmtArg`, J.2 154, on the call (§5.21) |
 | A converted value that the object a scanf conversion stores to cannot represent (`sscanf("99999999999", "%d", &i)`, `%u` of `-1`, `%hhd` of 300; 7.21.6.2p10) | Undefined behavior | Defined mode stores glibc's value, strtol's or strtoul's over 64 bits, saturated, reduced modulo 2^N to the object's width; detection mode traps `.trapped .scanRange`, J.2 166, on the call (§5.21) |
 | `sprintf` or `snprintf` whose destination overlaps a `%s` argument (7.21.6.6p2, 7.21.6.5p2) | Undefined behavior | Not detected: the output is formed from the arguments before any byte is stored, so the call stores that output and does not trap (§5.21) |
@@ -964,7 +965,8 @@ declaration without a prototype that does not match the definition, by
 three standard streams, by `runIo`, and `fmtArg`, an argument for a
 conversion's counterpart not representable in both, by `runPrintf`,
 and `scanRange`, a formatted input conversion's result its object cannot
-represent, by `runScanf` (§5.21). `indetUse`, `mallocIndet` and `reallocIndet` are
+represent, by `runScanf` (§5.21), and `nullArg`, a null pointer argument
+to a string.h function in detection mode, by `runStrSearch` (§5.22). `indetUse`, `mallocIndet` and `reallocIndet` are
 one use of an indeterminate value, named by the storage its never-written
 bytes were read from: a declared object's (entry 11), a block `malloc` gave
 (180), or the bytes `realloc` added past the old block (181) (§5.15).
@@ -1004,6 +1006,7 @@ bytes were read from: a declared object's (entry 11), a block `malloc` gave
 | `badStream` | 108 | 7.1.4 | trap (§5.20) | `runIo` |
 | `fmtArg` | 154 | 7.21.6.1, 7.21.6.2, 7.29.2.1, 7.29.2.2 | trap in detection mode; glibc's output in defined mode (§5.21) | `runPrintf` |
 | `scanRange` | 166 | 7.21.6.2, 7.29.2.2 | trap in detection mode; glibc's stored value in defined mode (§5.21) | `runScanf` |
+| `nullArg` | 108 | 7.1.4 | trap in detection mode; an access's own trap, or nothing for a size of 0, in defined mode (§5.22) | `runStrSearch` |
 
 The other `Trap` constructors (`unboundVar`, `unknownFunction`,
 `unknownLabel`, `notCore`, `unrepresentableLiteral`) are constraint
@@ -3100,7 +3103,7 @@ any call depth (C11 5.1.2.2).
   `quick_exit` are not declared, so a call of one is the undeclared-name
   rejection.
 - **Standard headers.**  `frontend/include` holds `stdio.h`, `stdlib.h`,
-  `stddef.h`, `limits.h`, `stdbool.h`, `stdint.h` and `errno.h`, written for this repo
+  `string.h`, `stddef.h`, `limits.h`, `stdbool.h`, `stdint.h` and `errno.h`, written for this repo
   (MIT), nothing copied from a C library, and the front end's preprocessor
   searches it with `-isystem frontend/include` (§5.19, §8).  Their types
   and macro values are glibc's on x86-64 (`size_t` `unsigned long`,
@@ -3115,7 +3118,9 @@ any call depth (C11 5.1.2.2).
   7.22.3's four allocation functions and `exit`, so a program that
   declares the four itself with their prototypes stays valid (6.7p3),
   and 7.22.6's `abs`, `labs`, `llabs`, `div`, `ldiv` and `lldiv` with
-  `div_t`, `ldiv_t` and `lldiv_t` (§5.22); `errno.h` `errno`, `EDOM` 33,
+  `div_t`, `ldiv_t` and `lldiv_t` (§5.22); `string.h` `NULL`, `size_t`
+  and 7.24's `memchr`, `memcmp`, `strchr`, `strcmp`, `strcspn`, `strlen`,
+  `strncmp`, `strrchr`, `strspn` and `strstr` (§5.22); `errno.h` `errno`, `EDOM` 33,
   `ERANGE` 34 and `EILSEQ` 84 (§5.22);
   `stddef.h` `size_t`, `ptrdiff_t`, `wchar_t` and `NULL`; `limits.h`
   5.2.4.2.1's macros; `stdbool.h` `bool`, `true`, `false` and
@@ -3649,12 +3654,14 @@ linked into the program by name; the rest is modeled in Lean as steps, as
   `strncat`) are Lean models, since they must detect overlap without
   comparing pointers into different objects, which C code cannot do
   (`crossObjectPtrOp`), and carry effective types.  Built so far: `abs`,
-  `labs`, `llabs`, `div`, `ldiv`, `lldiv` and `errno`, all in C; the
-  others are not declared yet, so a call of one is the undeclared-name
-  rejection.
+  `labs`, `llabs`, `div`, `ldiv`, `lldiv`, `errno` and string.h's ten
+  search and compare functions, all in C; the others are not declared
+  yet, so a call of one is the undeclared-name rejection.
 - **The library's units.**  `frontend/lib` holds the library's C source,
   written for this repo (MIT), nothing copied from a C library:
-  `stdlib.c` defines the six functions and `errno.c` `int errno;`.  The
+  `stdlib.c` defines the six functions, `string.c` the ten string
+  functions and `errno.c` `int errno;`; `lib.h` declares the library's
+  own check, `__lib_nonnull`.  The
   front end's `_LIB_C` maps each name a unit defines to its file.  After
   parsing the program's units, `export` appends each library unit that a
   unit linked so far names by an identifier, and repeats until none is
@@ -3681,7 +3688,7 @@ linked into the program by name; the rest is modeled in Lean as steps, as
   the program's own, and a call pushes a frame (§3).  The render (§8)
   leaves out the library's functions and objects and includes the real
   header of each library name the program uses, each once, `stdio.h`, then
-  `stdlib.h`, then `errno.h` (`libHeader`, `CSemantics/Render.lean`), so
+  `stdlib.h`, then `string.h`, then `errno.h` (`libHeader`, `CSemantics/Render.lean`), so
   the rendered program runs against the C library the native builds
   link.  The tags `__div`, `__ldiv` and `__lldiv` render as `div_t`,
   `ldiv_t` and `lldiv_t`, their definitions left to the real header, as
@@ -3708,6 +3715,34 @@ linked into the program by name; the rest is modeled in Lean as steps, as
   table).  The results are structs: `div_t` is `struct __div { int quot;
   int rem; }`, `ldiv_t` the same of two `long`s and `lldiv_t` of two `long
   long`s, as glibc lays them out.
+- **String search** (7.24.4, 7.24.5, 7.24.6.3).  `memchr`, `memcmp`,
+  `strchr`, `strcmp`, `strcspn`, `strlen`, `strncmp`, `strrchr`, `strspn`
+  and `strstr` are C in `string.c`, declared by `string.h` with their 7.24
+  prototypes, `restrict` left out.  Each reads every byte as an `unsigned
+  char` (7.24.1p3) through a pointer it walks along the array, and a
+  comparison gives the difference of the first differing pair as
+  `unsigned char`s (7.24.4p1), so only its sign is glibc's; a search
+  returns its pointer with the `const` cast away, as 7.24.5 types it, and
+  `strchr` and `strrchr` convert `c` and match the null too.  Their traps
+  are their reads', at the program's call: a read past the array is
+  `oobDeref`, and a never-written byte that decides a comparison
+  `indetUse`.  `strncmp`, `memcmp` and `memchr` read
+  nothing for a size of 0, as glibc.
+- **nullArg** (7.1.4p1).  glibc declares every pointer parameter of the
+  ten nonnull, so each function first calls `__lib_nonnull` on each of
+  them.  The check is a Lean model, since C code cannot raise the trap: a
+  `HeapFn` arm (`libNonnull`, `void (const void *)`), reached through the
+  heap call's `Step` constructors as `free` is, with no constructor or
+  `step_iff` case of its own.  A null pointer is `nullArg` (J.2 108) in
+  detection mode, whatever the size, as the undefined behavior
+  sanitizer's nonnull check reports; in defined mode the check does
+  nothing, so with a size of 0 the call reads nothing and gives 0 or a
+  null pointer, as glibc does, and otherwise the first read is
+  `nullDeref` (§5's deviation table).  Only a library unit may declare
+  `__lib_nonnull`: a program's declaration is
+  `RejectUnsupported(__lib_nonnull is the library's own)`, and `libs`
+  names it, so the importer reads it as the program's other library
+  functions; the render includes no header for it.
 
 Tests: `runLibLink` (`tests/GoldenTests.lean`, over
 `tests/locations/absdiv.c`): each defined case, `abs`, `labs` and `llabs`
@@ -3718,8 +3753,22 @@ gives gcc's and clang's result at `-O0` and `-O2` in both modes; each
 undefined case traps on the line of its call, its location naming no
 library file, the minimum's `abs` the minimum in defined mode; the render
 includes `stdlib.h` and `errno.h`, holds none of the library, compiles,
-and gives the defined cases' results.  pytest:
-`tests/test_frontend.py::test_lib_units`, and
+and gives the defined cases' results.  `runStrSearch` (over
+`tests/locations/strsearch.c`): each function on empty and one-byte
+strings and with a match at the start, the middle, the end and none,
+`strchr` and `strrchr` of the null, `strstr` with an empty needle,
+`strspn` and `strcspn` with an empty set, `strncmp` and `memcmp` with `n`
+shorter and longer than the strings and bytes above 127, gives gcc's and
+clang's result at `-O0` and `-O2` in both modes; `strlen` of an
+unterminated array and `memcmp` past one trap `oobDeref` and `memchr`
+over a never-written byte `indetUse` on the line of the call in both
+modes; `strlen`, `strcmp` and `strstr` of a null pointer trap `nullArg`
+in detection mode and `nullDeref` in defined mode, and `memcmp`, `memchr`
+and `strncmp` of one with a size of 0 trap `nullArg` in detection mode
+and give 0 or a null pointer in defined mode; the render starts with
+`string.h`'s include, holds no `__lib_`, and compiles.  pytest:
+`tests/test_frontend.py::test_lib_units`,
+`tests/test_frontend.py::test_string_decls`, and
 `tests/test_oracle.py::test_std_headers_agree` with `EDOM`, `ERANGE`,
 `EILSEQ` and the three structs' sizes.
 

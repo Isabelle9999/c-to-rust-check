@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <errno.h>
+#include <string.h>
 /* each macro's value, size and signedness, then each type's size and
    signedness, a line each after its source line's number */
 

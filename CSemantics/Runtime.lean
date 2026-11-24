@@ -389,6 +389,7 @@ inductive Trap where
   | badStream                                 -- a stream argument not one of the three, null included (7.1.4p1)
   | fmtArg                                    -- detection mode: an argument for a conversion's signed or unsigned counterpart whose value is not representable in both (7.21.6.1p9, 7.16.1.1p2)
   | scanRange                                 -- a formatted input conversion's result that its object cannot represent (7.21.6.2p10)
+  | nullArg                                   -- detection mode: a null pointer where a library function's parameter needs a valid one (7.1.4p1)
   deriving Repr, BEq
 
 -- the trap a use of an indeterminate value read from o is
@@ -423,7 +424,7 @@ def Trap.j2 : Trap → List Nat
   | .aliasViolation => [37]
   | .argCount _ => [38]
   | .argType _ => [39]
-  | .badStream => [108]
+  | .badStream | .nullArg => [108]
   | .fmtArg => [154]
   | .scanRange => [166]
   | .doubleFree | .invalidFree => [179]
