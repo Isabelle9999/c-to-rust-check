@@ -1,0 +1,11 @@
+# seed=20260101 count=10
+bench/corpus/line_filter/vectors/01-match.json	rc=0;out=1:the cat sat\x0a2:on a mat\x0a;err=driver: 2 of 3 lines\x0a
+bench/corpus/line_filter/vectors/02-no-match.json	rc=1;out=;err=driver: 0 of 2 lines\x0a
+bench/corpus/line_filter/vectors/03-long-line.json	rc=0;out=1:the cat sat\x0a2:on a mat with a very long line, a cat of many chunks\x0a3:catalog\x0a5:end cat\x0a;err=driver: 4 of 5 lines\x0a
+bench/corpus/line_filter/vectors/04-no-newline.json	rc=0;out=2:b\x0a;err=driver: 1 of 2 lines\x0a
+bench/corpus/line_filter/vectors/05-empty-pattern.json	rc=0;out=1:one\x0a2:\x0a3:three\x0a;err=driver: 3 of 3 lines\x0a
+bench/corpus/line_filter/vectors/06-empty-stdin.json	rc=1;out=;err=driver: 0 of 0 lines\x0a
+bench/corpus/line_filter/vectors/07-count.json	rc=0;out=5\x0a0\x0a25\x0a;err=driver: 33 characters\x0a
+bench/corpus/line_filter/vectors/08-count-no-newline.json	rc=0;out=2\x0a2\x0a;err=driver: 5 characters\x0a
+bench/corpus/line_filter/vectors/09-usage.json	rc=1;out=;err=usage: driver -c | driver PATTERN\x0a
+bench/corpus/line_filter/vectors/10-usage-two.json	rc=1;out=;err=usage: driver -c | driver PATTERN\x0a

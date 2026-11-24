@@ -870,7 +870,7 @@
     "calloc",
     "free"
   ],
-  "schema_version": 20,
+  "schema_version": 22,
   "structs": [
     {
       "fields": [

@@ -55,6 +55,9 @@ inductive ValidationError where
   -- C11 6.7.2.1p3: a struct with a flexible array member, or a union
   -- holding one, is no array's element and no struct's member
   | FlexibleMember (tag : String)
+  -- C11 5.1.2.2.1p1: main returns int and takes no parameters, or an int
+  -- and a pointer to a pointer to char
+  | BadMain
   deriving Repr
 
 -- validation error paired with an optional source location
@@ -64,10 +67,12 @@ structure Located (α : Type) where
   deriving Repr
 
 -- argument to an entry function: a scalar, or an array for a pointer
--- parameter, passed as its first element's address
+-- parameter, passed as its first element's address, or strings for a
+-- pointer to a pointer to char, passed as their pointer array's
 inductive Arg where
-  | scalar (v : Value)
-  | array  (vs : Array Value)
+  | scalar  (v : Value)
+  | array   (vs : Array Value)
+  | strings (ss : List (List UInt8))
 
 -- OutOfMemory: an array argument's or a static's block could not be
 -- placed; StaticTrap: a static's initializer traps (validation rejects it)
@@ -106,6 +111,7 @@ def coreNFExpr : CExpr → Bool
   | .cast _ e     => coreNFExpr e
   | .call _ _      => false
   | .callPtr _ _   => false
+  | .callNp _ _    => false
   | .assign _ _ _  => false
   | .incdec _ _ _  => false
   | .ternary _ _ _ => false
@@ -164,6 +170,7 @@ def coreNFStmt (inLoop : Bool) : CStmt → Bool
   | .label _ | .goto _ _ => true
   -- lowered to a goto
   | .contin        => false
+  | .badCall _ _ args => args.all coreNFExpr
   | .block body    => body.attach.all (fun ⟨s, _⟩ => coreNFStmt inLoop s)
   | .codeLoc _ s   => coreNFStmt inLoop s
 termination_by s => sizeOf s
@@ -299,13 +306,18 @@ private def checkExpr (funs : Std.HashMap String CFunc) (libs : List String)
   | .call callee args =>
     -- a function the program defines, or a library function it declared
     match (funs.get? callee).map (·.params.length) <|>
-          (if libs.contains callee then (heapFn? callee).map (heapSig · |>.2.length) else .none) with
+          (if libs.contains callee then (libSig? callee).map (·.2.length) else .none) with
     | .none => .error ⟨curLoc, .UnknownFunction callee fn⟩
     | .some arity =>
       if args.length ≠ arity then
         .error ⟨curLoc, .ArityMismatch callee arity args.length⟩
       else args.attach.forM
         (fun ⟨a, _⟩ => checkExpr funs libs scope constVars fn curLoc enumConsts enumTypes a)
+  -- through a declaration without a prototype: no arity (C11 6.5.2.2p6)
+  | .callNp callee args =>
+    if !funs.contains callee then .error ⟨curLoc, .UnknownFunction callee fn⟩ else
+    args.attach.forM
+      (fun ⟨a, _⟩ => checkExpr funs libs scope constVars fn curLoc enumConsts enumTypes a)
   -- the arity is typeOf's, from the callee's type
   | .callPtr fe args =>
     checkExpr funs libs scope constVars fn curLoc enumConsts enumTypes fe *>
@@ -412,6 +424,9 @@ private def checkStmt (funs : Std.HashMap String CFunc) (libs : List String)
           (fun sc ⟨s, _⟩ => checkStmt funs libs sc constVars fn curLoc enumConsts enumTypes s) sc) scope *>
     .ok scope
   | .brk | .label _ | .goto _ _ | .contin => .ok scope
+  | .badCall f _ args =>
+    if !funs.contains f then .error ⟨curLoc, .UnknownFunction f fn⟩ else
+    args.forM (checkExpr funs libs scope constVars fn curLoc enumConsts enumTypes) *> .ok scope
   | .ret v => v.elim (.ok ()) (checkExpr funs libs scope constVars fn curLoc enumConsts enumTypes) *> .ok scope
   | .exprstmt e => checkExpr funs libs scope constVars fn curLoc enumConsts enumTypes e *> .ok scope
   | .block body =>
@@ -441,7 +456,8 @@ private def checkBreaks (fn : String) (inLoop inIter : Bool) (labels : List Stri
     if inIter then .ok () else .error ⟨curLoc, .ContinueOutsideLoop fn⟩
   | .goto l _ =>
     if labels.contains l then .ok () else .error ⟨curLoc, .UnknownLabel l fn⟩
-  | .decl _ _ _ | .obj _ _ _ | .ret _ | .exprstmt _ | .assign _ _ _ | .label _ => .ok ()
+  | .decl _ _ _ | .obj _ _ _ | .ret _ | .exprstmt _ | .assign _ _ _ | .label _
+  | .badCall _ _ _ => .ok ()
   | .ite _ thn els =>
     thn.attach.forM (fun ⟨s, _⟩ => checkBreaks fn inLoop inIter labels curLoc s) *>
     (match els with
@@ -556,7 +572,7 @@ private def checkConvStmt (ctx : TyCtx)
   | .switch _ cases =>
     cases.attach.forM (fun ⟨c, _⟩ => match c with
       | .mk _ body => body.attach.forM (fun ⟨s, _⟩ => checkConvStmt ctx enumConsts enumTypes fn retTy curLoc s))
-  | .brk | .label _ | .goto _ _ | .contin => .ok ()
+  | .brk | .label _ | .goto _ _ | .contin | .badCall _ _ _ => .ok ()
   | .ret (.some e) => checkConvSite ctx enumConsts enumTypes fn "return" curLoc retTy e
   | .ret .none     => .ok ()
   | .exprstmt e    => checkConvCall ctx enumConsts enumTypes fn curLoc e
@@ -708,9 +724,15 @@ def validate (prog : CProgram) : Except (Located ValidationError) ValidatedProgr
       if m.contains f.name then .error ⟨.none, .DuplicateFunction f.name⟩
       else .ok (m.insert f.name f))
     (∅ : Std.HashMap String CFunc)
-  -- C11 7.1.3: an allocation function's name is reserved
+  -- C11 7.1.3: a library function's name is reserved
   prog.functions.forM (fun f =>
-    if (heapFn? f.name).isSome then .error ⟨f.loc, .ReservedFunction f.name⟩ else .ok ())
+    if (libSig? f.name).isSome then .error ⟨f.loc, .ReservedFunction f.name⟩ else .ok ())
+  -- C11 5.1.2.2.1p1: main's two forms, or their equivalents
+  prog.functions.forM (fun f =>
+    let ok := f.ret == .scalar ⟨true, .int_⟩ false && match f.params.map (stripTopConst ·.ty) with
+      | [] | [.scalar ⟨true, .int_⟩ false, .ptr (.ptr (.scalar ⟨_, .plainChar_⟩ false) false) false] => true
+      | _ => false
+    if f.name != "main" || ok then .ok () else .error ⟨f.loc, .BadMain⟩)
   let enumConsts := prog.enums.flatMap (fun e => e.members.map (·.1))
   let enumTypes  := prog.enums
   -- C11 6.7.2.2p2: every enumerator's value must fit in int
@@ -754,8 +776,154 @@ def validate (prog : CProgram) : Except (Located ValidationError) ValidatedProgr
     else checkCType enumTypes s.name s.loc s.ty *>
       if constInit ctx sn enumTypes s then .ok ()
       else .error ⟨s.loc, .NotConstantInit s.name⟩)
+  -- C11 6.7p4, 6.2.7p2: every declaration of a function has a compatible type
+  prog.functions.forM (fun f =>
+    if f.redecls.all (compatible enumTypes (fnType f)) then .ok ()
+    else .error ⟨f.loc, .ConflictingTypes f.name⟩)
+  -- 6.7.6.3p15: one without a prototype, with the result and parameters
+  -- the default argument promotions leave as they are
+  prog.functions.forM (fun f =>
+    if f.npRets.isEmpty || f.npRets.all (compatible enumTypes f.ret) &&
+        f.params.all fun p =>
+          compatible enumTypes (argPromote (stripTopConst p.ty)) (stripTopConst p.ty)
+    then .ok ()
+    else .error ⟨f.loc, .ConflictingTypes f.name⟩)
   let _ ← prog.functions.mapM (validateFunc funs prog.libs enumConsts enumTypes prog.statics)
   return { prog, funs }
+
+-- direct callees, as checkExpr walks; an unseq call entry skipped
+def callsE : CExpr → List String
+  | .intlit _ _ _ | .var _ | .enumConst _ => []
+  | .call f args | .callNp f args => f :: args.attach.flatMap fun ⟨a, _⟩ => callsE a
+  | .binop _ l r | .comma l r | .index l r | .assign _ l r => callsE l ++ callsE r
+  | .ternary c t f => callsE c ++ callsE t ++ callsE f
+  | .unop _ e | .incdec _ _ e | .cast _ e | .addrOf e | .deref e | .sizeofExpr e
+  | .member e _ _ | .field e _ _ _ | .bitfield e _ _ _ _ _ | .quiet e => callsE e
+  | .callPtr fe args => callsE fe ++ args.attach.flatMap fun ⟨a, _⟩ => callsE a
+  | .initList items | .compound _ items => items.attach.flatMap fun ⟨(_, e), _⟩ => callsE e
+  | .agg _ items => items.attach.flatMap fun ⟨(_, _, _, _, e), _⟩ => callsE e
+  | .unseq a b =>
+      (a.attach.flatMap fun ⟨(g, _, lv), _⟩ => callsE g ++ if callEntry lv then [] else callsE lv) ++
+      (b.attach.flatMap fun ⟨(g, _, lv), _⟩ => callsE g ++ if callEntry lv then [] else callsE lv)
+termination_by e => sizeOf e
+decreasing_by all_goals first
+  | decreasing_tactic
+  | (have := List.sizeOf_lt_of_mem ‹_ ∈ _›; simp only [Prod.mk.sizeOf_spec] at this; simp_wf; omega)
+
+-- variables read, as checkExpr walks
+def varsE : CExpr → List String
+  | .var n => [n]
+  | .intlit _ _ _ | .enumConst _ => []
+  | .call _ args | .callNp _ args => args.attach.flatMap fun ⟨a, _⟩ => varsE a
+  | .binop _ l r | .comma l r | .index l r | .assign _ l r => varsE l ++ varsE r
+  | .ternary c t f => varsE c ++ varsE t ++ varsE f
+  | .unop _ e | .incdec _ _ e | .cast _ e | .addrOf e | .deref e | .sizeofExpr e
+  | .member e _ _ | .field e _ _ _ | .bitfield e _ _ _ _ _ | .quiet e => varsE e
+  | .callPtr fe args => varsE fe ++ args.attach.flatMap fun ⟨a, _⟩ => varsE a
+  | .initList items | .compound _ items => items.attach.flatMap fun ⟨(_, e), _⟩ => varsE e
+  | .agg _ items => items.attach.flatMap fun ⟨(_, _, _, _, e), _⟩ => varsE e
+  | .unseq a b =>
+      (a.attach.flatMap fun ⟨(g, _, lv), _⟩ => varsE g ++ if callEntry lv then [] else varsE lv) ++
+      (b.attach.flatMap fun ⟨(g, _, lv), _⟩ => varsE g ++ if callEntry lv then [] else varsE lv)
+termination_by e => sizeOf e
+decreasing_by all_goals first
+  | decreasing_tactic
+  | (have := List.sizeOf_lt_of_mem ‹_ ∈ _›; simp only [Prod.mk.sizeOf_spec] at this; simp_wf; omega)
+
+-- direct callees, as checkStmt walks; no case label
+def callsS : CStmt → List String
+  | .decl _ _ init | .obj _ _ init => init.elim [] callsE
+  | .assign _ l r => callsE l ++ callsE r
+  | .ite c thn els =>
+      callsE c ++ thn.attach.flatMap (fun ⟨s, _⟩ => callsS s) ++
+      (match els with
+       | .none    => []
+       | .some ls => ls.attach.flatMap (fun ⟨s, _⟩ => callsS s))
+  | .whl c body | .dowhile c body => callsE c ++ body.attach.flatMap (fun ⟨s, _⟩ => callsS s)
+  | .for_ ini c st body =>
+      (match ini with | .none => [] | .some s => callsS s) ++ c.elim [] callsE ++
+      (match st with | .none => [] | .some s => callsS s) ++
+      body.attach.flatMap (fun ⟨s, _⟩ => callsS s)
+  | .switch e cases =>
+      callsE e ++ cases.attach.flatMap (fun ⟨c, _⟩ =>
+        match c with
+        | .mk _ body => body.attach.flatMap (fun ⟨s, _⟩ => callsS s))
+  | .brk | .label _ | .goto _ _ | .contin => []
+  | .badCall f _ args => f :: args.flatMap callsE
+  | .ret v => v.elim [] callsE
+  | .exprstmt e => callsE e
+  | .block body => body.attach.flatMap (fun ⟨s, _⟩ => callsS s)
+  | .codeLoc _ s => callsS s
+termination_by s => sizeOf s
+decreasing_by
+  all_goals first
+    | (have h1 := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›
+       have h2 := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CCase)›
+       simp at h1 h2 ⊢; omega)
+    | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›; simp at h ⊢; omega)
+    | simp_wf; omega
+
+-- variables read, as checkStmt walks
+def varsS : CStmt → List String
+  | .decl _ _ init | .obj _ _ init => init.elim [] varsE
+  | .assign _ l r => varsE l ++ varsE r
+  | .ite c thn els =>
+      varsE c ++ thn.attach.flatMap (fun ⟨s, _⟩ => varsS s) ++
+      (match els with
+       | .none    => []
+       | .some ls => ls.attach.flatMap (fun ⟨s, _⟩ => varsS s))
+  | .whl c body | .dowhile c body => varsE c ++ body.attach.flatMap (fun ⟨s, _⟩ => varsS s)
+  | .for_ ini c st body =>
+      (match ini with | .none => [] | .some s => varsS s) ++ c.elim [] varsE ++
+      (match st with | .none => [] | .some s => varsS s) ++
+      body.attach.flatMap (fun ⟨s, _⟩ => varsS s)
+  | .switch e cases =>
+      varsE e ++ cases.attach.flatMap (fun ⟨c, _⟩ =>
+        match c with
+        | .mk _ body => body.attach.flatMap (fun ⟨s, _⟩ => varsS s))
+  | .brk | .label _ | .goto _ _ | .contin => []
+  | .badCall _ _ args => args.flatMap varsE
+  | .ret v => v.elim [] varsE
+  | .exprstmt e => varsE e
+  | .block body => body.attach.flatMap (fun ⟨s, _⟩ => varsS s)
+  | .codeLoc _ s => varsS s
+termination_by s => sizeOf s
+decreasing_by
+  all_goals first
+    | (have h1 := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›
+       have h2 := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CCase)›
+       simp at h1 h2 ⊢; omega)
+    | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›; simp at h ⊢; omega)
+    | simp_wf; omega
+
+-- names a for step declares, which checkStmt scopes and declaredNames
+-- does not list
+def stepNames : CStmt → List String
+  | .ite _ thn els =>
+      thn.attach.flatMap (fun ⟨s, _⟩ => stepNames s) ++
+      (match els with
+       | .none    => []
+       | .some ls => ls.attach.flatMap (fun ⟨s, _⟩ => stepNames s))
+  | .whl _ body | .dowhile _ body => body.attach.flatMap (fun ⟨s, _⟩ => stepNames s)
+  | .for_ ini _ st body =>
+      (match ini with | .none => [] | .some s => stepNames s) ++
+      (match st with | .none => [] | .some s => declaredNames s ++ stepNames s) ++
+      body.attach.flatMap (fun ⟨s, _⟩ => stepNames s)
+  | .switch _ cases =>
+      cases.attach.flatMap (fun ⟨c, _⟩ =>
+        match c with
+        | .mk _ body => body.attach.flatMap (fun ⟨s, _⟩ => stepNames s))
+  | .block body => body.attach.flatMap (fun ⟨s, _⟩ => stepNames s)
+  | .codeLoc _ s => stepNames s
+  | _ => []
+termination_by s => sizeOf s
+decreasing_by
+  all_goals first
+    | (have h1 := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›
+       have h2 := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CCase)›
+       simp at h1 h2 ⊢; omega)
+    | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›; simp at h ⊢; omega)
+    | simp_wf; omega
 
 -- an array argument: a block holding its elements, each converted to the
 -- element type it, aligned as a variable of that array type is, its array
@@ -770,6 +938,22 @@ private def placeArray (m : Mem) (it : IntType) (vs : Array Value) : Option (Mem
     (store m ⟨p.addr + i * sz, p.prov⟩ (.int it (convert x86_64 it v).toIntVal)).toOption) m
   return (m, p)
 
+-- argv's strings (5.1.2.2.1p2): a char array each, its bytes and a null,
+-- placed as placeArray places one, then the array of their addresses and
+-- a null pointer, its array type its effective type; each block writable
+private def placeStrings (m : Mem) (it : IntType) (ss : List (List UInt8)) : Option (Mem × Ptr) := do
+  let (m, ps) ← ss.foldlM (fun (m, ps) s => do
+    let (m, q) ← placeArray m it ((s ++ [0]).map fun (b : UInt8) => Value.int ⟨false, .char_⟩ b.toNat).toArray
+    return (m, ps ++ [q])) (m, [])
+  let pt : CType := .ptr (.scalar it false) false
+  let ty : CType := .array pt (ps.length + 1)
+  let (m, b) ← alloc m (typeSize ty) (objAlign ty)
+  let m := setEffTy m b 0 ty
+  let p := objPtr m b
+  let m ← (ps ++ [(⟨0, none⟩ : Ptr)]).zipIdx.foldlM (fun m (q, i) =>
+    (store m ⟨p.addr + i * typeSize pt, p.prov⟩ (.ptr q)).toOption) m
+  return (m, p)
+
 -- objects with static storage (C11 6.2.4p3), set up before the run: a
 -- block each, all its bytes zero (6.7.9p10), then each initializer's value;
 -- a const one read-only after. then a block for each function whose
@@ -779,9 +963,12 @@ private def placeArray (m : Mem) (it : IntType) (vs : Array Value) : Option (Mem
 -- read-only, so a store into it traps as a store into code faults; after
 -- the statics', so none of theirs moves, and none for a function no
 -- expression names, so a program without a designator starts as before;
--- in the one map before any initializer runs, so one may take its address
+-- in the one map before any initializer runs, so one may take its address.
+-- last, a block for each standard stream the program names (7.21.1p3),
+-- one read-only byte, as a function's, its address in the stream's
+-- pointer object; with each stream's number
 def initStatics (ss : List CStatic) (fs : List CFunc) :
-    Except InitError (Mem × Std.HashMap String (CType × BlockId)) := do
+    Except InitError (Mem × Std.HashMap String (CType × BlockId) × List (Nat × BlockId)) := do
   let objs : Std.HashSet String := .ofList (fs.map (fnObj ·.name))
   let see (e : CExpr) : StateM (List String) CExpr := do
     if let .var n := e then if objs.contains n then modify (n :: ·)
@@ -802,7 +989,13 @@ def initStatics (ss : List CStatic) (fs : List CFunc) :
     -- a string literal's: a write is its own trap (6.4.5p7)
     return if s.lit.isSome then setLiteral m b else if topConst s.ty then setReadOnly m b else m) m
   -- a function's block: read-only, as its code is
-  return ((ids.drop ss.length).foldl setReadOnly m, os)
+  let m := (ids.drop ss.length).foldl setReadOnly m
+  let (m, strs) ← (ss.zip ids).foldlM (fun (m, strs) (s, b) => do
+    let some n := s.stream | return (m, strs)
+    let some (m, fb) := alloc m 1 1 | throw .OutOfMemory
+    let m ← (storeVal m (objPtr m b) (.ptr (.struct "__file" 0 0 false) (objPtr m fb))).mapError (.StaticTrap s)
+    return (setReadOnly m fb, strs ++ [(n, fb)])) (m, [])
+  return (m, os, strs)
 
 -- a static's initializer that traps would in every run, before it starts:
 -- rejected (out of memory is a run's outcome, not a program's error)
@@ -814,15 +1007,15 @@ def checkStatics (prog : CProgram) : Except (Located ValidationError) Unit :=
 -- initConfig: build starting Config for a validated program's entry function;
 -- a scalar Arg binds its parameter, and an array Arg is placed in memory
 -- for a pointer-to-integer parameter (C11 6.7.6.3p7); detect selects
--- detection mode (ADR 0017)
+-- detection mode (ADR 0017); stdin is the bytes the run reads
 def initConfig (vp : ValidatedProgram) (fn : String) (args : List Arg) (detect : Bool := false)
-    : Except InitError Config := do
+    (stdin : List UInt8 := []) : Except InitError Config := do
   let f ← match vp.funs.get? fn with
     | .none   => .error (.NoSuchFunction fn)
     | .some f => .ok f
   if args.length ≠ f.params.length then
     .error (.ArgCountMismatch f.params.length args.length)
-  let (mem0, statics) ← initStatics vp.prog.statics vp.prog.functions
+  let (mem0, statics, strs) ← initStatics vp.prog.statics vp.prog.functions
   -- each tag's members and their offsets, for the subobject types an
   -- effective type covers (6.5p6), a bit-field none, since it has no
   -- address, nor a member for the aggregate bullet (6.5p7), so the tags
@@ -841,12 +1034,652 @@ def initConfig (vp : ValidatedProgram) (fn : String) (args : List Arg) (detect :
           match placeArray m it vs with
           | some (m, q) => .ok (sc.insert p.name (.some (.ptr pt q)), m)
           | none        => .error .OutOfMemory
+      | .ptr pt@(.ptr (.scalar it _) _) _, .strings ss =>
+          match placeStrings m it ss with
+          | some (m, q) => .ok (sc.insert p.name (.some (.ptr pt q)), m)
+          | none        => .error .OutOfMemory
       | _, .scalar v => .ok (sc.insert p.name (.some v), m)
-      | _, .array _  => .error (.ArgTypeMismatch p.name))
+      | _, .array _ | _, .strings _ => .error (.ArgTypeMismatch p.name))
     ((∅ : Std.HashMap String (Option Value)), mem0)
   -- each function's block, by the function it holds
   let fns := vp.prog.functions.foldl (fun m f => match statics[fnObj f.name]? with
     | some (_, b) => m.insert b f.name
     | none        => m) ∅
+  -- each stream's block, by its number
+  let files := strs.foldl (fun m (n, b) => m.insert b n) ∅
   return { cont := .seq f.body .stop, env := { scalars, objs := statics, detect }, calls := [],
-           funcs := vp.funs, fns, mem, statics, entry := fn }
+           funcs := vp.funs, fns, mem, statics, entry := fn, io := { stdin }, files }
+
+-- main's arguments (5.1.2.2.1p2): none for a main without parameters,
+-- else argc and argv's strings, argv[0] ./driver and then argv, as UTF-8
+def mainArgs (f : CFunc) (argv : List String) : List Arg :=
+  if f.params.isEmpty then [] else
+  let ss := "./driver" :: argv
+  [.scalar (.int ⟨true, .int_⟩ ss.length), .strings (ss.map (·.toUTF8.toList))]
+
+private theorem bind_ok {ε α β : Type} {x : Except ε α} {f : α → Except ε β} {b : β}
+    (h : x >>= f = .ok b) : ∃ a, x = .ok a ∧ f a = .ok b := by
+  cases x with
+  | error e => cases h
+  | ok a => exact ⟨a, rfl, h⟩
+
+private theorem seq_ok {ε α β : Type} {x : Except ε α} {y : Except ε β} {b : β}
+    (h : (x *> y) = .ok b) : (∃ a, x = .ok a) ∧ y = .ok b := by
+  cases x with
+  | error e => cases h
+  | ok a => exact ⟨⟨a, rfl⟩, h⟩
+
+private theorem forM_ok {ε α : Type} {l : List α} {g : α → Except ε PUnit}
+    (h : l.forM g = .ok ()) : ∀ a ∈ l, g a = .ok () := by
+  induction l with
+  | nil => simp
+  | cons a l ih =>
+    simp only [List.forM_eq_forM, List.forM_cons] at h
+    obtain ⟨⟨⟩, ha, h⟩ := bind_ok h
+    intro b hb
+    rcases List.mem_cons.mp hb with rfl | hb
+    · exact ha
+    · exact ih h b hb
+
+private theorem foldlM_ok {ε α β : Type} {l : List α} {f : β → α → Except ε β}
+    (P : β → Prop) (Q : α → Prop) (hf : ∀ a ∈ l, ∀ b b', P b → f b a = .ok b' → P b' ∧ Q a) :
+    ∀ b b', P b → l.foldlM f b = .ok b' → P b' ∧ ∀ a ∈ l, Q a := by
+  induction l with
+  | nil =>
+    intro b b' hb h
+    simp only [List.foldlM_nil] at h
+    cases h; exact ⟨hb, by simp⟩
+  | cons a l ih =>
+    intro b b' hb h
+    simp only [List.foldlM_cons] at h
+    obtain ⟨c, hc, h⟩ := bind_ok h
+    obtain ⟨pc, qa⟩ := hf a List.mem_cons_self b c hb hc
+    obtain ⟨pb', ql⟩ := ih (fun a ha => hf a (List.mem_cons_of_mem _ ha)) c b' pc h
+    exact ⟨pb', fun x hx => (List.mem_cons.mp hx).elim (fun e => e ▸ qa) (ql x)⟩
+
+-- a checked expression's calls and variables resolve
+private theorem checkExpr_ok {funs : Std.HashMap String CFunc} {libs scope cv : List String}
+    {fn : String} {loc : Option Loc} {ec : List String} {et : List CEnumDef} (e : CExpr)
+    (h : checkExpr funs libs scope cv fn loc ec et e = .ok ()) :
+    (∀ g ∈ callsE e, funs.contains g ∨ (libs.contains g ∧ (libSig? g).isSome)) ∧
+    ∀ x ∈ varsE e, x ∈ scope := by
+  match e, h with
+  | .intlit _ _ _, _ | .enumConst _, _ => simp [callsE, varsE]
+  | .var n, h =>
+    simp only [checkExpr] at h
+    split at h
+    · simp_all [callsE, varsE]
+    · cases h
+  | .binop _ l r, h | .comma l r, h | .index l r, h =>
+    simp only [checkExpr] at h
+    obtain ⟨⟨⟨⟩, hl⟩, hr⟩ := seq_ok h
+    have := checkExpr_ok l hl
+    have := checkExpr_ok r hr
+    simp only [callsE, varsE, List.mem_append]; grind
+  | .call callee args, h =>
+    simp only [checkExpr] at h
+    split at h
+    · cases h
+    · rename_i arity heq
+      split at h
+      · cases h
+      · have ih := fun a (ha : a ∈ args) => checkExpr_ok a (forM_ok h ⟨a, ha⟩ (List.mem_attach _ _))
+        have hc : funs.contains callee ∨ (libs.contains callee ∧ (libSig? callee).isSome) := by
+          cases hg : funs.get? callee with
+          | some _ =>
+            left; simp only [Std.HashMap.get?_eq_getElem?] at hg
+            rw [Std.HashMap.contains_eq_isSome_getElem?, hg]; rfl
+          | none =>
+            simp only [hg, Option.map_none] at heq
+            split at heq
+            · obtain ⟨a, ha, -⟩ := Option.map_eq_some_iff.mp heq
+              exact .inr ⟨‹_›, by simp [ha]⟩
+            · cases heq
+        simp only [callsE, varsE, List.mem_cons, List.mem_flatMap, List.mem_attach, true_and,
+          Subtype.exists, exists_prop]
+        grind
+  | .callNp callee args, h =>
+    simp only [checkExpr] at h
+    split at h
+    · cases h
+    · rename_i hc
+      have ih := fun a (ha : a ∈ args) => checkExpr_ok a (forM_ok h ⟨a, ha⟩ (List.mem_attach _ _))
+      simp only [Bool.not_eq_true', Bool.not_eq_false] at hc
+      simp only [callsE, varsE, List.mem_cons, List.mem_flatMap, List.mem_attach, true_and,
+        Subtype.exists, exists_prop]
+      grind
+  | .callPtr fe args, h =>
+    simp only [checkExpr] at h
+    obtain ⟨⟨⟨⟩, hf⟩, h⟩ := seq_ok h
+    have := checkExpr_ok fe hf
+    have ih := fun a (ha : a ∈ args) => checkExpr_ok a (forM_ok h ⟨a, ha⟩ (List.mem_attach _ _))
+    simp only [callsE, varsE, List.mem_append, List.mem_flatMap, List.mem_attach, true_and,
+      Subtype.exists, exists_prop]
+    grind
+  | .unop _ x, h | .addrOf x, h | .deref x, h | .sizeofExpr x, h | .member x _ _, h
+  | .field x _ _ _, h | .bitfield x _ _ _ _ _, h | .quiet x, h =>
+    simp only [checkExpr] at h
+    have := checkExpr_ok x h
+    simpa only [callsE, varsE] using this
+  | .incdec _ _ x, h | .cast _ x, h =>
+    rw [checkExpr.eq_def] at h; dsimp only at h
+    obtain ⟨-, h⟩ := seq_ok h
+    have := checkExpr_ok x h
+    simpa only [callsE, varsE] using this
+  | .ternary c t f, h =>
+    simp only [checkExpr] at h
+    obtain ⟨⟨_, h1⟩, h2⟩ := seq_ok h
+    obtain ⟨⟨⟨⟩, h0⟩, h1⟩ := seq_ok h1
+    have := checkExpr_ok c h0
+    have := checkExpr_ok t h1
+    have := checkExpr_ok f h2
+    simp only [callsE, varsE, List.mem_append]; grind
+  | .assign _ l r, h =>
+    rw [checkExpr.eq_def] at h; dsimp only at h
+    obtain ⟨⟨_, h1⟩, h2⟩ := seq_ok h
+    obtain ⟨-, h1⟩ := seq_ok h1
+    have := checkExpr_ok l h1
+    have := checkExpr_ok r h2
+    simp only [callsE, varsE, List.mem_append]; grind
+  | .initList items, h =>
+    simp only [checkExpr] at h
+    have ih := fun d x (hx : (d, x) ∈ items) =>
+      checkExpr_ok x (forM_ok h ⟨(d, x), hx⟩ (List.mem_attach _ _))
+    simp only [callsE, varsE, List.mem_flatMap, List.mem_attach, true_and,
+      Subtype.exists, exists_prop, Prod.exists]
+    grind
+  | .compound _ items, h =>
+    simp only [checkExpr] at h
+    obtain ⟨-, h⟩ := seq_ok h
+    have ih := fun d x (hx : (d, x) ∈ items) =>
+      checkExpr_ok x (forM_ok h ⟨(d, x), hx⟩ (List.mem_attach _ _))
+    simp only [callsE, varsE, List.mem_flatMap, List.mem_attach, true_and,
+      Subtype.exists, exists_prop, Prod.exists]
+    grind
+  | .agg _ items, h =>
+    simp only [checkExpr] at h
+    have ih := fun d o b t x (hx : (d, o, b, t, x) ∈ items) =>
+      checkExpr_ok x (forM_ok h ⟨(d, o, b, t, x), hx⟩ (List.mem_attach _ _))
+    simp only [callsE, varsE, List.mem_flatMap, List.mem_attach, true_and,
+      Subtype.exists, exists_prop, Prod.exists]
+    grind
+  | .unseq a b, h =>
+    simp only [checkExpr] at h
+    obtain ⟨⟨⟨⟩, ha⟩, hb⟩ := seq_ok h
+    have iha := fun g w lv (hx : (g, w, lv) ∈ a) =>
+      let h := seq_ok (forM_ok ha ⟨(g, w, lv), hx⟩ (List.mem_attach _ _))
+      (⟨checkExpr_ok g (by obtain ⟨⟨⟨⟩, h⟩, -⟩ := h; exact h),
+        fun (hc : callEntry lv = false) => checkExpr_ok lv (by simpa [hc] using h.2)⟩ :
+        _ ∧ (callEntry lv = false → _))
+    have ihb := fun g w lv (hx : (g, w, lv) ∈ b) =>
+      let h := seq_ok (forM_ok hb ⟨(g, w, lv), hx⟩ (List.mem_attach _ _))
+      (⟨checkExpr_ok g (by obtain ⟨⟨⟨⟩, h⟩, -⟩ := h; exact h),
+        fun (hc : callEntry lv = false) => checkExpr_ok lv (by simpa [hc] using h.2)⟩ :
+        _ ∧ (callEntry lv = false → _))
+    simp only [callsE, varsE, List.mem_append, List.mem_flatMap, List.mem_attach, true_and,
+      Subtype.exists, exists_prop, Prod.exists]
+    grind
+termination_by sizeOf e
+decreasing_by all_goals first
+  | decreasing_tactic
+  | (have := List.sizeOf_lt_of_mem ‹_ ∈ _›; simp only [Prod.mk.sizeOf_spec] at this; simp_wf; omega)
+
+-- the objects a block allocates it declares
+mutual
+private theorem stmtObjs_sub : ∀ (s : CStmt) (p : String × CType),
+    p ∈ stmtObjs s → p ∈ declaredTypes s
+  | .obj _ _ _, _, h => by simpa [stmtObjs, declaredTypes] using h
+  | .ite _ t none, p, h => by
+    simp only [stmtObjs] at h
+    obtain ⟨s, hs, hp⟩ := blockObjs_sub t p h
+    simp only [declaredTypes, List.mem_append, List.mem_flatMap, List.mem_attach, true_and,
+      Subtype.exists, exists_prop, List.not_mem_nil, or_false]
+    exact ⟨s, hs, hp⟩
+  | .ite _ t (some e), p, h => by
+    simp only [stmtObjs, List.mem_append] at h
+    simp only [declaredTypes, List.mem_append, List.mem_flatMap, List.mem_attach, true_and,
+      Subtype.exists, exists_prop]
+    rcases h with h | h
+    · obtain ⟨s, hs, hp⟩ := blockObjs_sub t p h
+      exact .inl ⟨s, hs, hp⟩
+    · obtain ⟨s, hs, hp⟩ := blockObjs_sub e p h
+      exact .inr ⟨s, hs, hp⟩
+  | .whl _ b, p, h => by
+    simp only [stmtObjs] at h
+    obtain ⟨s, hs, hp⟩ := blockObjs_sub b p h
+    simp only [declaredTypes, List.mem_flatMap, List.mem_attach, true_and, Subtype.exists,
+      exists_prop]
+    exact ⟨s, hs, hp⟩
+  | .codeLoc _ s, p, h => by
+    simp only [stmtObjs] at h
+    simpa only [declaredTypes] using stmtObjs_sub s p h
+  | .decl _ _ _, _, h | .assign _ _ _, _, h | .dowhile _ _, _, h | .for_ _ _ _ _, _, h
+  | .switch _ _, _, h | .brk, _, h | .label _, _, h | .goto _ _, _, h | .contin, _, h
+  | .badCall _ _ _, _, h | .ret _, _, h | .exprstmt _, _, h | .block _, _, h => by
+    simp [stmtObjs] at h
+
+private theorem blockObjs_sub : ∀ (l : List CStmt) (p : String × CType),
+    p ∈ blockObjs l → ∃ s ∈ l, p ∈ declaredTypes s
+  | [], _, h => by simp [blockObjs] at h
+  | s :: l, p, h => by
+    simp only [blockObjs, List.mem_append] at h
+    rcases h with h | h
+    · exact ⟨s, List.mem_cons_self, stmtObjs_sub s p h⟩
+    · obtain ⟨s', hs, hp⟩ := blockObjs_sub l p h
+      exact ⟨s', List.mem_cons_of_mem _ hs, hp⟩
+end
+
+-- a body's statements, each checked in the scope the one before leaves
+private theorem body_ok {ε : Type} {L : List String} {body : List CStmt}
+    {f : List String → {s // s ∈ body} → Except ε (List String)} {R : CStmt → Prop}
+    {scope sc : List String}
+    (ih : ∀ s (hm : s ∈ body) b b', (∀ x ∈ b, x ∈ L) → f b ⟨s, hm⟩ = .ok b' →
+      R s ∧ ∀ x ∈ b', x ∈ L)
+    (hs : ∀ x ∈ scope, x ∈ L) (h : body.attach.foldlM f scope = .ok sc) :
+    (∀ s ∈ body, R s) ∧ ∀ x ∈ sc, x ∈ L := by
+  obtain ⟨p, q⟩ := foldlM_ok (fun b => ∀ x ∈ b, x ∈ L) (fun a => R a.1)
+    (fun ⟨s, hm⟩ _ b b' hb hf => (ih s hm b b' hb hf).symm) scope sc hs h
+  exact ⟨fun s hm => q ⟨s, hm⟩ (List.mem_attach _ _), p⟩
+
+-- a checked statement's calls and variables resolve, and the scope after
+-- it stays within L, given the names it declares are in L
+private theorem checkStmt_ok {funs : Std.HashMap String CFunc} {libs cv : List String}
+    {fn : String} {ec : List String} {et : List CEnumDef} {L : List String}
+    (s : CStmt) (scope : List String) (loc : Option Loc) (sc : List String)
+    (hs : ∀ x ∈ scope, x ∈ L) (hd : ∀ p ∈ declaredTypes s, p.1 ∈ L)
+    (ht : ∀ x ∈ stepNames s, x ∈ L)
+    (h : checkStmt funs libs scope cv fn loc ec et s = .ok sc) :
+    ((∀ g ∈ callsS s, funs.contains g ∨ (libs.contains g ∧ (libSig? g).isSome)) ∧
+      ∀ x ∈ varsS s, x ∈ L) ∧ ∀ x ∈ sc, x ∈ L := by
+  match s, h with
+  | .decl n ty init, h | .obj n ty init, h =>
+    simp only [checkStmt] at h
+    obtain ⟨⟨_, h1⟩, h2⟩ := seq_ok h
+    obtain ⟨-, h1⟩ := seq_ok h1
+    cases h2
+    have hn : n ∈ L := hd (n, ty) (by simp [declaredTypes])
+    cases init with
+    | none => simp only [callsS, varsS, Option.elim]; grind
+    | some e =>
+      have := checkExpr_ok e h1
+      simp only [callsS, varsS, Option.elim]; grind
+  | .assign _ l r, h =>
+    rw [checkStmt.eq_def] at h; dsimp only at h
+    obtain ⟨⟨_, h1⟩, h2⟩ := seq_ok h
+    cases h2
+    obtain ⟨⟨_, h1⟩, h2⟩ := seq_ok h1
+    obtain ⟨-, h1⟩ := seq_ok h1
+    have := checkExpr_ok l h1
+    have := checkExpr_ok r h2
+    simp only [callsS, varsS, List.mem_append]; grind
+  | .brk, h | .label _, h | .goto _ _, h | .contin, h =>
+    simp only [checkStmt] at h
+    cases h
+    simp only [callsS, varsS]; grind
+  | .exprstmt e, h =>
+    simp only [checkStmt] at h
+    obtain ⟨⟨⟨⟩, h1⟩, h2⟩ := seq_ok h
+    cases h2
+    have := checkExpr_ok e h1
+    simp only [callsS, varsS]; grind
+  | .ret v, h =>
+    simp only [checkStmt] at h
+    obtain ⟨⟨⟨⟩, h1⟩, h2⟩ := seq_ok h
+    cases h2
+    cases v with
+    | none => simp only [callsS, varsS, Option.elim]; grind
+    | some e =>
+      have := checkExpr_ok e h1
+      simp only [callsS, varsS, Option.elim]; grind
+  | .badCall f _ args, h =>
+    simp only [checkStmt] at h
+    split at h
+    · cases h
+    · rename_i hc
+      obtain ⟨⟨⟨⟩, h1⟩, h2⟩ := seq_ok h
+      cases h2
+      have ih := fun a (ha : a ∈ args) => checkExpr_ok a (forM_ok h1 a ha)
+      simp only [Bool.not_eq_true', Bool.not_eq_false] at hc
+      simp only [callsS, varsS, List.mem_cons, List.mem_flatMap]
+      grind
+  | .codeLoc l t, h =>
+    simp only [checkStmt] at h
+    simpa only [callsS, varsS] using
+      checkStmt_ok t scope (some l) sc hs (fun p hp => hd p (by simp only [declaredTypes]; exact hp))
+        (fun x hx => ht x (by simp only [stepNames]; exact hx)) h
+  | .block body, h =>
+    simp only [checkStmt] at h
+    obtain ⟨⟨_, h1⟩, h2⟩ := seq_ok h
+    cases h2
+    have := body_ok (fun s hm b b' hb hf => checkStmt_ok s b loc b' hb
+      (fun p hp => hd p (by simp only [declaredTypes]; exact List.mem_flatMap.mpr ⟨⟨s, hm⟩, List.mem_attach _ _, hp⟩))
+      (fun x hx => ht x (by simp only [stepNames]; exact List.mem_flatMap.mpr ⟨⟨s, hm⟩, List.mem_attach _ _, hx⟩)) hf) hs h1
+    simp only [callsS, varsS, List.mem_flatMap, List.mem_attach,
+      true_and, Subtype.exists, exists_prop]
+    grind
+  | .ite e thn none, h =>
+      rw [checkStmt.eq_def] at h
+      dsimp only at h
+      obtain ⟨⟨_, h1⟩, h2⟩ := seq_ok h
+      cases h2
+      obtain ⟨⟨_, h1⟩, h3⟩ := seq_ok h1
+      obtain ⟨⟨⟨⟩, h0⟩, h1⟩ := seq_ok h1
+      have := checkExpr_ok e h0
+      have : ∀ x ∈ (stmtObjs (.ite e thn none)).map (·.1), x ∈ L :=
+        fun x hx => by
+          obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hx
+          exact hd p (stmtObjs_sub _ p hp)
+      have := body_ok (fun s hm b b' hb hf => checkStmt_ok s b loc b' hb
+        (fun p hp => hd p (by simp only [declaredTypes]; exact List.mem_append_left _ (List.mem_flatMap.mpr ⟨⟨s, hm⟩, List.mem_attach _ _, hp⟩)))
+        (fun x hx => ht x (by simp only [stepNames]; exact List.mem_append_left _ (List.mem_flatMap.mpr ⟨⟨s, hm⟩, List.mem_attach _ _, hx⟩))) hf) hs h1
+      simp only [callsS, varsS, List.mem_append, List.mem_flatMap, List.mem_attach,
+      true_and, Subtype.exists, exists_prop]
+      grind
+  | .ite e thn (some ls), h =>
+      rw [checkStmt.eq_def] at h
+      dsimp only at h
+      obtain ⟨⟨_, h1⟩, h2⟩ := seq_ok h
+      cases h2
+      obtain ⟨⟨_, h1⟩, h3⟩ := seq_ok h1
+      obtain ⟨⟨⟨⟩, h0⟩, h1⟩ := seq_ok h1
+      have := checkExpr_ok e h0
+      have : ∀ x ∈ (stmtObjs (.ite e thn (some ls))).map (·.1), x ∈ L :=
+        fun x hx => by
+          obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hx
+          exact hd p (stmtObjs_sub _ p hp)
+      have := body_ok (fun s hm b b' hb hf => checkStmt_ok s b loc b' hb
+        (fun p hp => hd p (by simp only [declaredTypes]; exact List.mem_append_left _ (List.mem_flatMap.mpr ⟨⟨s, hm⟩, List.mem_attach _ _, hp⟩)))
+        (fun x hx => ht x (by simp only [stepNames]; exact List.mem_append_left _ (List.mem_flatMap.mpr ⟨⟨s, hm⟩, List.mem_attach _ _, hx⟩))) hf) hs h1
+      have := body_ok (fun s hm b b' hb hf => checkStmt_ok s b loc b' hb
+        (fun p hp => hd p (by simp only [declaredTypes]; exact List.mem_append_right _ (List.mem_flatMap.mpr ⟨⟨s, hm⟩, List.mem_attach _ _, hp⟩)))
+        (fun x hx => ht x (by simp only [stepNames]; exact List.mem_append_right _ (List.mem_flatMap.mpr ⟨⟨s, hm⟩, List.mem_attach _ _, hx⟩))) hf) hs h3
+      simp only [callsS, varsS, List.mem_append, List.mem_flatMap, List.mem_attach,
+      true_and, Subtype.exists, exists_prop]
+      grind
+  | .whl e body, h =>
+    simp only [checkStmt] at h
+    obtain ⟨⟨_, h1⟩, h2⟩ := seq_ok h
+    cases h2
+    obtain ⟨⟨⟨⟩, h0⟩, h1⟩ := seq_ok h1
+    have := checkExpr_ok e h0
+    have := body_ok (fun s hm b b' hb hf => checkStmt_ok s b loc b' hb
+      (fun p hp => hd p (by simp only [declaredTypes]; exact List.mem_flatMap.mpr ⟨⟨s, hm⟩, List.mem_attach _ _, hp⟩))
+      (fun x hx => ht x (by simp only [stepNames]; exact List.mem_flatMap.mpr ⟨⟨s, hm⟩, List.mem_attach _ _, hx⟩)) hf) hs h1
+    simp only [callsS, varsS, List.mem_append, List.mem_flatMap, List.mem_attach,
+      true_and, Subtype.exists, exists_prop]
+    grind
+  | .dowhile e body, h =>
+    simp only [checkStmt] at h
+    obtain ⟨⟨_, h1⟩, h2⟩ := seq_ok h
+    cases h2
+    obtain ⟨⟨_, h1⟩, h0⟩ := seq_ok h1
+    have := checkExpr_ok e h0
+    have := body_ok (fun s hm b b' hb hf => checkStmt_ok s b loc b' hb
+      (fun p hp => hd p (by simp only [declaredTypes]; exact List.mem_flatMap.mpr ⟨⟨s, hm⟩, List.mem_attach _ _, hp⟩))
+      (fun x hx => ht x (by simp only [stepNames]; exact List.mem_flatMap.mpr ⟨⟨s, hm⟩, List.mem_attach _ _, hx⟩)) hf) hs h1
+    simp only [callsS, varsS, List.mem_append, List.mem_flatMap, List.mem_attach,
+      true_and, Subtype.exists, exists_prop]
+    grind
+  | .switch e cases, h =>
+    simp only [checkStmt] at h
+    obtain ⟨⟨_, h1⟩, h2⟩ := seq_ok h
+    cases h2
+    obtain ⟨⟨⟨⟩, h0⟩, h1⟩ := seq_ok h1
+    have := checkExpr_ok e h0
+    obtain ⟨-, hc⟩ := foldlM_ok (fun b => ∀ x ∈ b, x ∈ L)
+      (fun a => ∀ lbl body, a.1 = .mk lbl body → ∀ s ∈ body,
+        (∀ g ∈ callsS s, funs.contains g ∨ (libs.contains g ∧ (libSig? g).isSome)) ∧
+          ∀ x ∈ varsS s, x ∈ L)
+      (fun ⟨c, hcm⟩ _ b b' hb hf => by
+        cases c with
+        | mk lbl body =>
+          have := body_ok (fun s hm b b' hb hf => checkStmt_ok s b loc b' hb
+            (fun p hp => hd p (by simp only [declaredTypes]; exact List.mem_flatMap.mpr ⟨⟨_, hcm⟩, List.mem_attach _ _, List.mem_flatMap.mpr ⟨⟨s, hm⟩, List.mem_attach _ _, hp⟩⟩))
+            (fun x hx => ht x (by simp only [stepNames]; exact List.mem_flatMap.mpr ⟨⟨_, hcm⟩, List.mem_attach _ _, List.mem_flatMap.mpr ⟨⟨s, hm⟩, List.mem_attach _ _, hx⟩⟩)) hf) hb hf
+          exact ⟨this.2, fun _ _ he => by cases he; exact this.1⟩) scope _ hs h1
+    simp only [callsS, varsS, List.mem_append, List.mem_flatMap, List.mem_attach, true_and,
+      Subtype.exists]
+    refine ⟨⟨?_, ?_⟩, hs⟩
+    · rintro g (hg | ⟨⟨lbl, body⟩, hm, hg⟩)
+      · exact this.1 g hg
+      · simp only [List.mem_flatMap, List.mem_attach, true_and, Subtype.exists, exists_prop] at hg
+        obtain ⟨s, hm', hg⟩ := hg
+        exact (hc ⟨_, hm⟩ (List.mem_attach _ _) lbl body rfl s hm').1 g hg
+    · rintro x (hx | ⟨⟨lbl, body⟩, hm, hx⟩)
+      · exact hs x (this.2 x hx)
+      · simp only [List.mem_flatMap, List.mem_attach, true_and, Subtype.exists, exists_prop] at hx
+        obtain ⟨s, hm', hx⟩ := hx
+        exact (hc ⟨_, hm⟩ (List.mem_attach _ _) lbl body rfl s hm').2 x hx
+  | .for_ (some ini) con (some stp) body, h =>
+    simp only [checkStmt] at h
+    obtain ⟨sc1, hi, h⟩ := bind_ok h
+    obtain ⟨_, hc, h⟩ := bind_ok h
+    obtain ⟨_, hst, h⟩ := bind_ok h
+    obtain ⟨_, hbd, h⟩ := bind_ok h
+    cases h
+    have hi := checkStmt_ok ini scope loc sc1 hs
+      (fun p hp => hd p (by simp only [declaredTypes]; exact List.mem_append_left _ (hp)))
+      (fun x hx => ht x (by simp only [stepNames]; exact List.mem_append_left _ (List.mem_append_left _ (hx)))) hi
+    have hst := checkStmt_ok stp sc1 loc _ hi.2
+      (fun p hp => ht p.1 (by simp only [stepNames]; exact List.mem_append_left _ (List.mem_append_right _ (List.mem_append_left _ (List.mem_map_of_mem (f := (·.1)) hp)))))
+      (fun x hx => ht x (by simp only [stepNames]; exact List.mem_append_left _ (List.mem_append_right _ (List.mem_append_right _ (hx))))) hst
+    have := body_ok (fun s hm b b' hb hf => checkStmt_ok s b loc b' hb
+      (fun p hp => hd p (by simp only [declaredTypes]; exact List.mem_append_right _ (List.mem_flatMap.mpr ⟨⟨s, hm⟩, List.mem_attach _ _, hp⟩)))
+      (fun x hx => ht x (by simp only [stepNames]; exact List.mem_append_right _ (List.mem_flatMap.mpr ⟨⟨s, hm⟩, List.mem_attach _ _, hx⟩))) hf) hi.2 hbd
+    cases con with
+    | none =>
+      simp only [callsS, varsS, Option.elim, List.mem_append, List.mem_flatMap, List.mem_attach,
+      true_and, Subtype.exists, exists_prop]
+      grind
+    | some c =>
+      have := checkExpr_ok c (by simpa only [Option.elim] using hc)
+      simp only [callsS, varsS, Option.elim, List.mem_append, List.mem_flatMap, List.mem_attach,
+      true_and, Subtype.exists, exists_prop]
+      grind
+  | .for_ (some ini) con none body, h =>
+    simp only [checkStmt] at h
+    obtain ⟨sc1, hi, h⟩ := bind_ok h
+    obtain ⟨_, hc, h⟩ := bind_ok h
+    obtain ⟨_, hbd, h⟩ := bind_ok h
+    cases h
+    have hi := checkStmt_ok ini scope loc sc1 hs
+      (fun p hp => hd p (by simp only [declaredTypes]; exact List.mem_append_left _ (hp)))
+      (fun x hx => ht x (by simp only [stepNames]; exact List.mem_append_left _ (List.mem_append_left _ (hx)))) hi
+    have := body_ok (fun s hm b b' hb hf => checkStmt_ok s b loc b' hb
+      (fun p hp => hd p (by simp only [declaredTypes]; exact List.mem_append_right _ (List.mem_flatMap.mpr ⟨⟨s, hm⟩, List.mem_attach _ _, hp⟩)))
+      (fun x hx => ht x (by simp only [stepNames]; exact List.mem_append_right _ (List.mem_flatMap.mpr ⟨⟨s, hm⟩, List.mem_attach _ _, hx⟩))) hf) hi.2 hbd
+    cases con with
+    | none =>
+      simp only [callsS, varsS, Option.elim, List.mem_append, List.mem_flatMap, List.mem_attach,
+      true_and, Subtype.exists, exists_prop]
+      grind
+    | some c =>
+      have := checkExpr_ok c (by simpa only [Option.elim] using hc)
+      simp only [callsS, varsS, Option.elim, List.mem_append, List.mem_flatMap, List.mem_attach,
+      true_and, Subtype.exists, exists_prop]
+      grind
+  | .for_ none con (some stp) body, h =>
+    simp only [checkStmt] at h
+    obtain ⟨⟨_, h1⟩, h2⟩ := seq_ok h
+    cases h2
+    obtain ⟨⟨_, h1⟩, hbd⟩ := seq_ok h1
+    obtain ⟨⟨_, hc⟩, hst⟩ := seq_ok h1
+    have hst := checkStmt_ok stp scope loc _ hs
+      (fun p hp => ht p.1 (by simp only [stepNames]; exact List.mem_append_left _ (List.mem_append_right _ (List.mem_append_left _ (List.mem_map_of_mem (f := (·.1)) hp)))))
+      (fun x hx => ht x (by simp only [stepNames]; exact List.mem_append_left _ (List.mem_append_right _ (List.mem_append_right _ (hx))))) hst
+    have := body_ok (fun s hm b b' hb hf => checkStmt_ok s b loc b' hb
+      (fun p hp => hd p (by simp only [declaredTypes]; exact List.mem_append_right _ (List.mem_flatMap.mpr ⟨⟨s, hm⟩, List.mem_attach _ _, hp⟩)))
+      (fun x hx => ht x (by simp only [stepNames]; exact List.mem_append_right _ (List.mem_flatMap.mpr ⟨⟨s, hm⟩, List.mem_attach _ _, hx⟩))) hf) hs hbd
+    cases con with
+    | none =>
+      simp only [callsS, varsS, Option.elim, List.mem_append, List.mem_flatMap, List.mem_attach,
+      true_and, Subtype.exists, exists_prop]
+      grind
+    | some c =>
+      have := checkExpr_ok c (by simpa only [Option.elim] using hc)
+      simp only [callsS, varsS, Option.elim, List.mem_append, List.mem_flatMap, List.mem_attach,
+      true_and, Subtype.exists, exists_prop]
+      grind
+  | .for_ none con none body, h =>
+    simp only [checkStmt] at h
+    obtain ⟨⟨_, h1⟩, h2⟩ := seq_ok h
+    cases h2
+    obtain ⟨⟨_, hc⟩, hbd⟩ := seq_ok h1
+    have := body_ok (fun s hm b b' hb hf => checkStmt_ok s b loc b' hb
+      (fun p hp => hd p (by simp only [declaredTypes]; exact List.mem_append_right _ (List.mem_flatMap.mpr ⟨⟨s, hm⟩, List.mem_attach _ _, hp⟩)))
+      (fun x hx => ht x (by simp only [stepNames]; exact List.mem_append_right _ (List.mem_flatMap.mpr ⟨⟨s, hm⟩, List.mem_attach _ _, hx⟩))) hf) hs hbd
+    cases con with
+    | none =>
+      simp only [callsS, varsS, Option.elim, List.mem_append, List.mem_flatMap, List.mem_attach,
+      true_and, Subtype.exists, exists_prop]
+      grind
+    | some c =>
+      have := checkExpr_ok c (by simpa only [Option.elim] using hc)
+      simp only [callsS, varsS, Option.elim, List.mem_append, List.mem_flatMap, List.mem_attach,
+      true_and, Subtype.exists, exists_prop]
+      grind
+termination_by sizeOf s
+decreasing_by
+  all_goals first
+    | (have h1 := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›
+       have h2 := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CCase)›
+       simp at h1 h2 ⊢; omega)
+    | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›; simp at h ⊢; omega)
+    | (simp_wf; omega)
+
+private theorem mapM_ok {ε α β : Type} {l : List α} {g : α → Except ε β} {r : List β}
+    (h : l.mapM g = .ok r) : ∀ a ∈ l, ∃ b, g a = .ok b := by
+  induction l generalizing r with
+  | nil => simp
+  | cons a l ih =>
+    simp only [List.mapM_cons] at h
+    obtain ⟨b, hb, h⟩ := bind_ok h
+    obtain ⟨_, hl, -⟩ := bind_ok h
+    intro x hx
+    rcases List.mem_cons.mp hx with rfl | hx
+    · exact ⟨b, hb⟩
+    · exact ih hl x hx
+
+-- the table holds the functions' names only
+private theorem funs_names {fs : List CFunc} {funs : Std.HashMap String CFunc}
+    (h : fs.foldlM (fun (m : Std.HashMap String CFunc) f => if m.contains f.name then
+            (.error ⟨.none, .DuplicateFunction f.name⟩ : Except (Located ValidationError) _)
+          else .ok (m.insert f.name f)) ∅ = .ok funs) :
+    ∀ x, funs.contains x → x ∈ fs.map (·.name) := by
+  refine (foldlM_ok (fun m => ∀ x, m.contains x → x ∈ fs.map (·.name)) (fun _ => True)
+    (fun a ha b b' hb hf => ?_) ∅ funs (by simp) h).1
+  split at hf
+  · cases hf
+  · cases hf
+    refine ⟨fun x hx => ?_, trivial⟩
+    rw [Std.HashMap.contains_insert] at hx
+    rcases Bool.or_eq_true_iff.mp hx with hx | hx
+    · rw [beq_iff_eq] at hx
+      exact hx ▸ List.mem_map_of_mem ha
+    · exact hb x hx
+
+private theorem validate_ok {p : CProgram} {vp : ValidatedProgram} (h : validate p = .ok vp) :
+    vp.prog = p ∧ (∀ x, vp.funs.contains x → x ∈ p.functions.map (·.name)) ∧
+    ∀ f ∈ p.functions, validateFunc vp.funs p.libs (p.enums.flatMap fun e => e.members.map (·.1))
+      p.enums p.statics f = .ok () := by
+  unfold validate at h
+  simp only [bind, Except.bind] at h
+  split at h
+  · cases h
+  · rename_i funs hfold
+    repeat' split at h
+    all_goals cases h
+    refine ⟨rfl, funs_names hfold, fun f hf => ?_⟩
+    obtain ⟨⟨⟩, hv⟩ := mapM_ok ‹List.mapM _ _ = Except.ok _› f hf
+    exact hv
+
+-- a validated function's statements: their calls resolve, and the names
+-- they read are its parameters, its locals, statics or functions
+private theorem validateFunc_ok {funs : Std.HashMap String CFunc} {libs ec : List String}
+    {et : List CEnumDef} {statics : List CStatic} {f : CFunc}
+    (h : validateFunc funs libs ec et statics f = .ok ()) : ∀ s ∈ f.body,
+      (∀ g ∈ callsS s, funs.contains g ∨ (libs.contains g ∧ (libSig? g).isSome)) ∧
+      ∀ x ∈ varsS s, x ∈ f.params.map (·.name) ++ f.body.flatMap declaredNames ++
+        f.body.flatMap stepNames ++ statics.map (·.name) ++ funs.toList.map (·.1) ++
+        (funs.toList.map (·.1)).map fnObj := by
+  unfold validateFunc at h
+  dsimp only at h
+  split at h
+  · cases h
+  · cases h
+  · obtain ⟨⟨_, h⟩, -⟩ := seq_ok h
+    obtain ⟨-, h⟩ := seq_ok h
+    refine (foldlM_ok (fun b => ∀ x ∈ b, x ∈ _) _ (fun s hs b b' hb hf =>
+      (checkStmt_ok s b .none b' hb
+        (fun p hp => List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _
+          (List.mem_append_left _ (List.mem_append_right _
+            (List.mem_flatMap.mpr ⟨s, hs, List.mem_map_of_mem (f := (·.1)) hp⟩))))))
+        (fun x hx => List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _
+          (List.mem_append_right _ (List.mem_flatMap.mpr ⟨s, hs, hx⟩))))) hf).symm)
+      _ _ ?_ h).2
+    intro x hx
+    simp only [List.mem_append] at hx ⊢
+    grind
+
+-- a validated program is the program it validated
+theorem validate_prog {p : CProgram} {vp : ValidatedProgram} (h : validate p = .ok vp) :
+    vp.prog = p :=
+  (validate_ok h).1
+
+-- the function table: each direct call in a validated program names a
+-- function the table holds, or a library function it declared
+theorem validate_calls {p : CProgram} {vp : ValidatedProgram} (h : validate p = .ok vp)
+    {f : CFunc} (hf : f ∈ p.functions) {g : String} (hg : g ∈ f.body.flatMap callsS) :
+    vp.funs.contains g ∨ (p.libs.contains g ∧ (libSig? g).isSome) := by
+  obtain ⟨s, hs, hg⟩ := List.mem_flatMap.mp hg
+  exact (validateFunc_ok ((validate_ok h).2.2 f hf) s hs).1 g hg
+
+-- the global table: each name an expression reads is a parameter, a
+-- local, a static, a function or a function's object
+theorem validate_vars {p : CProgram} {vp : ValidatedProgram} (h : validate p = .ok vp)
+    {f : CFunc} (hf : f ∈ p.functions) {x : String} (hx : x ∈ f.body.flatMap varsS) :
+    x ∈ f.params.map (·.name) ++ f.body.flatMap declaredNames ++ f.body.flatMap stepNames ++
+      p.statics.map (·.name) ++ p.functions.map (·.name) ++ p.functions.map (fnObj ·.name) := by
+  obtain ⟨_, hn, hv⟩ := validate_ok h
+  obtain ⟨s, hs, hx⟩ := List.mem_flatMap.mp hx
+  have hk : ∀ y ∈ vp.funs.toList.map (·.1), y ∈ p.functions.map (·.name) := fun y hy => by
+    have : y ∈ vp.funs.keys := by rw [← Std.HashMap.map_fst_toList_eq_keys]; exact hy
+    exact hn y (Std.HashMap.mem_iff_contains.mp (Std.HashMap.mem_keys.mp this))
+  have ho : x ∈ (vp.funs.toList.map (·.1)).map fnObj → x ∈ p.functions.map (fnObj ·.name) :=
+    fun hx => by
+      obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
+      obtain ⟨g, hg, rfl⟩ := List.mem_map.mp (hk y hy)
+      exact List.mem_map_of_mem (f := (fnObj ·.name)) hg
+  have hm := (validateFunc_ok (hv f hf) s hs).2 x hx
+  have := hk x
+  simp only [List.mem_append] at hm ⊢
+  grind
+
+-- a run starts with the validated table; funcs_unchanged keeps it
+theorem initConfig_funcs {vp : ValidatedProgram} {fn : String} {args : List Arg} {d : Bool}
+    {c : Config} (h : initConfig vp fn args d = .ok c) : c.funcs = vp.funs := by
+  unfold initConfig at h
+  simp only [Std.HashMap.get?_eq_getElem?] at h
+  split at h
+  · cases h
+  · obtain ⟨_, hg, h⟩ := bind_ok h
+    cases hg
+    split at h
+    · obtain ⟨_, h1, -⟩ := bind_ok h
+      cases h1
+    · obtain ⟨_, -, h⟩ := bind_ok h
+      obtain ⟨_, -, h⟩ := bind_ok h
+      cases h
+      rfl
+
+/-- info: 'validate_prog' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms validate_prog
+
+/-- info: 'validate_calls' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms validate_calls
+
+/-- info: 'validate_vars' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms validate_vars
+
+/-- info: 'initConfig_funcs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms initConfig_funcs

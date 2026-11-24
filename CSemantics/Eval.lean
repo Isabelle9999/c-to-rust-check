@@ -673,7 +673,8 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
                     let a := (convert x86_64 x86_64.uintptr v).toIntVal.toNat
                     pure (Ptr.mk a (synth mem a))
                 | _        => throw (.notCore "cast-ptr")
-              if env.detect && p.addr % typeAlign pt != 0 then throw .misaligned
+              -- an incomplete struct has alignment 0
+              if env.detect && typeAlign pt != 0 && p.addr % typeAlign pt != 0 then throw .misaligned
               return .ptr pt p
       | _ =>
         match ctypeToIntType ty with
@@ -694,6 +695,7 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
             return convert x86_64 it v
   | .call _ _      => throw (.notCore "call")
   | .callPtr _ _   => throw (.notCore "callptr")
+  | .callNp _ _    => throw (.notCore "callnp")
   | .assign _ _ _  => throw (.notCore "assign")
   | .incdec _ _ _  => throw (.notCore "incdec")
   | .ternary _ _ _ => throw (.notCore "ternary")

@@ -1,0 +1,11 @@
+# seed=20260101 count=10
+bench/corpus/arg_check/vectors/01-repeat.json	rc=0;out=ab cd\x0aab cd\x0aab cd\x0a;err=
+bench/corpus/arg_check/vectors/02-upper.json	rc=0;out=HELLO WO-RLD9\x0aHELLO WO-RLD9\x0a;err=
+bench/corpus/arg_check/vectors/03-zero.json	rc=0;out=;err=
+bench/corpus/arg_check/vectors/04-limit.json	rc=0;out=x\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0ax\x0a;err=
+bench/corpus/arg_check/vectors/05-over.json	rc=1;out=;err=driver: bad count '101' (0 to 100)\x0a
+bench/corpus/arg_check/vectors/06-not-digits.json	rc=1;out=;err=driver: bad count '1x' (0 to 100)\x0a
+bench/corpus/arg_check/vectors/07-empty-count.json	rc=1;out=;err=driver: bad count '' (0 to 100)\x0a
+bench/corpus/arg_check/vectors/08-no-args.json	rc=1;out=;err=usage: driver [-u] COUNT WORD...\x0a
+bench/corpus/arg_check/vectors/09-flag-only.json	rc=1;out=;err=usage: driver [-u] COUNT WORD...\x0a
+bench/corpus/arg_check/vectors/10-flag-later.json	rc=0;out=-u b\x0a;err=

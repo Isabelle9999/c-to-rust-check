@@ -1,0 +1,11 @@
+# seed=20260101 count=10
+bench/corpus/exit_nested/vectors/01-precedence.json	rc=0;out=7\x0a;err=
+bench/corpus/exit_nested/vectors/02-parens.json	rc=0;out=78\x0a;err=
+bench/corpus/exit_nested/vectors/03-negative.json	rc=0;out=-8\x0a;err=
+bench/corpus/exit_nested/vectors/04-help.json	rc=0;out=usage: driver EXPR\x0aevaluates EXPR: numbers, + - * and parentheses\x0a;err=
+bench/corpus/exit_nested/vectors/05-empty.json	rc=2;out=;err=driver: expected a number at column 1\x0a
+bench/corpus/exit_nested/vectors/06-trailing-op.json	rc=2;out=;err=driver: expected a number at column 4\x0a
+bench/corpus/exit_nested/vectors/07-unclosed.json	rc=2;out=;err=driver: expected ')' at column 7\x0a
+bench/corpus/exit_nested/vectors/08-stray.json	rc=2;out=;err=driver: unexpected character at column 3\x0a
+bench/corpus/exit_nested/vectors/09-no-args.json	rc=1;out=;err=usage: driver EXPR\x0a
+bench/corpus/exit_nested/vectors/10-deep.json	rc=0;out=-1\x0a;err=

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Performance baseline: runs every corpus program through the Lean runner
 # (via `lake exe crun --steps`) on its first committed DEFINED baseline
-# input, recording steps executed and wall time per program plus a total.
+# input, a program-level program's main on its first DEFINED vector,
+# recording steps executed and wall time per program plus a total.
 # Not a CI gate; a committed reference for future performance work.
 set -euo pipefail
 
@@ -27,13 +28,29 @@ lake build crun >/dev/null
   echo "# program  steps  wall_ms"
 } > "$OUT"
 
+STDIN_FILE=$(mktemp)
+trap 'rm -f "$STDIN_FILE"' EXIT
+
 total_ms=0
 for name in "${PROGRAMS[@]}"; do
   input=$(grep -v '^#' "$BASELINE_DIR/${name}.txt" | head -1 | cut -f1)
-  start=$EPOCHREALTIME
-  err=$(lake exe crun "bench/corpus/${name}/prog.c" "$name" --steps $input 2>&1 >/dev/null) || true
-  end=$EPOCHREALTIME
-  steps=$(printf '%s\n' "$err" | sed -n 's/^STEPS //p')
+  if [[ -f "bench/corpus/${name}/main.c" ]]; then
+    # a program: main on the vector's argv, its stdin in a file
+    python3 -c 'import json, sys; sys.stdout.write(json.load(open(sys.argv[1]))["stdin"])' \
+      "$input" > "$STDIN_FILE"
+    mapfile -d '' argv < <(python3 -c \
+      'import json, sys; sys.stdout.write("".join(a + "\0" for a in json.load(open(sys.argv[1]))["argv"]))' \
+      "$input")
+    start=$EPOCHREALTIME
+    err=$(lake exe crun "bench/corpus/${name}" main --steps --stdin "$STDIN_FILE" "${argv[@]}" 2>&1 >/dev/null) || true
+    end=$EPOCHREALTIME
+  else
+    start=$EPOCHREALTIME
+    err=$(lake exe crun "bench/corpus/${name}" "$name" --steps $input 2>&1 >/dev/null) || true
+    end=$EPOCHREALTIME
+  fi
+  # a program's own stderr comes before the count
+  steps=$(printf '%s\n' "$err" | sed -n 's/^.*STEPS \([0-9][0-9]*\)$/\1/p' | tail -1)
   ms=$(awk -v s="$start" -v e="$end" 'BEGIN { printf "%.1f", (e - s) * 1000 }')
   total_ms=$(awk -v t="$total_ms" -v m="$ms" 'BEGIN { printf "%.1f", t + m }')
   if [[ -z "$steps" ]]; then
