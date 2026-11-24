@@ -2023,7 +2023,7 @@
     "free",
     "exit"
   ],
-  "schema_version": 23,
+  "schema_version": 24,
   "statics": [
     {
       "loc": {
@@ -2069,6 +2069,47 @@
           "typedef": "FILE"
         }
       }
+    }
+  ],
+  "structs": [
+    {
+      "fields": [
+        {
+          "name": "quot",
+          "type": "int"
+        },
+        {
+          "name": "rem",
+          "type": "int"
+        }
+      ],
+      "name": "__div"
+    },
+    {
+      "fields": [
+        {
+          "name": "quot",
+          "type": "long"
+        },
+        {
+          "name": "rem",
+          "type": "long"
+        }
+      ],
+      "name": "__ldiv"
+    },
+    {
+      "fields": [
+        {
+          "name": "quot",
+          "type": "llong"
+        },
+        {
+          "name": "rem",
+          "type": "llong"
+        }
+      ],
+      "name": "__lldiv"
     }
   ]
 }

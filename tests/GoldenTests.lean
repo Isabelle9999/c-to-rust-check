@@ -2991,7 +2991,7 @@ private def runInits : IO Unit := do
   if ((render vp.prog).splitOn "{.c = ((char)(0))}").length != 3 then
     throw (IO.userError ("inits: rendered union lists not {.c = ((char)(0))}: " ++ render vp.prog))
   -- an array of unknown size reaches the checker only through a document
-  let doc := "{\"schema_version\": 23, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", \"ret\": \"int\", " ++
+  let doc := "{\"schema_version\": 24, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", \"ret\": \"int\", " ++
     "\"params\": [], \"body\": [{\"kind\": \"decl\", \"name\": \"a\", \"type\": {\"array\": \"int\", \"open\": true}}, " ++
     "{\"kind\": \"return\", \"value\": {\"kind\": \"intlit\", \"radix\": 10, \"suffix\": \"\", \"value\": 0}}]}]}"
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse doc) : Except String CProgram))
@@ -3899,7 +3899,7 @@ private def runHeapDecls : IO Unit := do
       throw (IO.userError s!"heap: {src}: expected {want}, got {got}")
   -- a document the front end would never emit: a definition of one of the
   -- four reaches validate, which rejects the reserved name
-  let doc := "{\"schema_version\": 23, \"file\": \"t.c\", \"libs\": [\"malloc\"], \"functions\": " ++
+  let doc := "{\"schema_version\": 24, \"file\": \"t.c\", \"libs\": [\"malloc\"], \"functions\": " ++
     "[{\"name\": \"malloc\", \"ret\": {\"ptr\": \"void\"}, \"params\": [{\"name\": \"n\", " ++
     "\"type\": \"ulong\"}], \"body\": [{\"kind\": \"return\", \"value\": {\"kind\": \"cast\", " ++
     "\"type\": {\"ptr\": \"void\"}, \"e\": {\"kind\": \"var\", \"name\": \"n\"}}}]}]}"
@@ -3911,7 +3911,7 @@ private def runHeapDecls : IO Unit := do
   | .ok _ => throw (IO.userError "heap: a definition of malloc accepted")
   -- and a name no header of the repo's declares
   match (Lean.fromJson? (← ofExcept (Lean.Json.parse
-      "{\"schema_version\": 23, \"file\": \"t.c\", \"libs\": [\"abort\"], \"functions\": []}"))
+      "{\"schema_version\": 24, \"file\": \"t.c\", \"libs\": [\"abort\"], \"functions\": []}"))
       : Except String CProgram) with
   | .error e =>
     if (e.splitOn "unknown library function abort").length < 2 then
@@ -4002,6 +4002,85 @@ private def runStdDecls : IO Unit := do
         throw (IO.userError s!"std decls: {src} detect={d}: expected accepted 4, got {got}")
   IO.println "std decls: the repo's headers read; library calls checked and converted by their prototypes; incomplete struct types only through pointers, a pointer converted to one aligned in both modes; the render includes the real headers and compiles"
 
+-- the library's C units (frontend/lib), linked when a unit names what they
+-- define: each defined case of tests/locations/absdiv.c gives gcc's and
+-- clang's result in both modes; each undefined one traps at the program's
+-- call, the minimum's abs the minimum in defined mode; the render includes
+-- the real headers and none of the library
+private def runLibLink : IO Unit := do
+  let src ← IO.FS.readFile "tests/locations/absdiv.c"
+  -- case k's result, k from 0
+  let defs : List Int := [0, 1, 1, 2147483647, 2147483647, 0, 1, 1, 675344, 675344,
+    0, 1, 1, 675344, 675344, 94, -94, -92, 92, -14793417, 477206, -32,
+    94, -94, -92, 92, -20935695, 675344, -32, 94, -94, -92, 92, -20935695, 675344, -32,
+    65, 0, 5, 333484]
+  let cases := defs.zipIdx.map fun (v, k) => ((k : Int), v)
+  for (k, v) in cases do
+    for d in [false, true] do
+      match ← runSrc src [.scalar (vi32 k)] d with
+      | .done (some (.int _ v')) =>
+        if v' != v then throw (IO.userError s!"lib link: f({k}) detect={d}: expected {v}, got {v'}")
+      | r => throw (IO.userError s!"lib link: f({k}) detect={d}: expected {v}, got {repr r}")
+  -- k, its line, its trap, and abs's result in defined mode
+  let undefs : List (Int × Nat × Trap × Option Int) := [
+    (40, 68, .signedOverflow, some (-2147483648)), (41, 69, .signedOverflow, some (-675345)),
+    (42, 70, .signedOverflow, some (-675345)), (43, 71, .divOverflow, none),
+    (44, 72, .divOverflow, none), (45, 73, .divOverflow, none), (46, 74, .divByZero, none)]
+  for (k, line, t, wrap) in undefs do
+    for d in [false, true] do
+      match wrap.filter (fun _ => !d), ← runSrc src [.scalar (vi32 k)] d with
+      | some w, .done (some (.int _ v)) =>
+        if v != w then throw (IO.userError s!"lib link: f({k}) detect={d}: expected {w}, got {v}")
+      | none, .trapped t' (some l) =>
+        if t' != t || l.line != line || l.file.isSome then
+          throw (IO.userError s!"lib link: f({k}) detect={d}: expected {repr t} on line {line}, got {repr t'} at {repr l}")
+      | _, r => throw (IO.userError s!"lib link: f({k}) detect={d}: expected {repr t} on line {line}, got {repr r}")
+  -- against gcc and clang; the undefined cases are compiled, not run
+  let tmpDir := "/tmp/lean_lib_link"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
+  let mainC := "int main(int argc, char **argv) {\n    (void)argc;\n" ++
+    "    printf(\"%d\\n\", f(atoi(argv[1])));\n    return 0;\n}\n"
+  IO.FS.writeFile s!"{tmpDir}/t.c" ("#include <stdio.h>\n" ++ src ++ mainC)
+  let check (bin what : String) : IO Unit := do
+    for (k, v) in cases do
+      let out ← IO.Process.output { cmd := bin, args := #[toString k] }
+      if out.exitCode != 0 || out.stdout != s!"{v}\n" then
+        throw (IO.userError s!"lib link: f({k}): lean={v} {what}={repr out.stdout} rc {out.exitCode}")
+  for (cc, name) in [("/usr/bin/gcc", "gcc"), ("/usr/bin/clang", "clang")] do
+    if !(← System.FilePath.pathExists cc) then
+      throw (IO.userError s!"lib link: compiler not found: {cc}")
+    for opt in ["-O0", "-O2"] do
+      let bin := s!"{tmpDir}/t_{name}{opt}"
+      let r ← IO.Process.output { cmd := cc, args :=
+        #["-std=c11", "-Wall", "-Wextra", "-Werror", opt, "-o", bin, s!"{tmpDir}/t.c"] }
+      if r.exitCode != 0 then
+        throw (IO.userError s!"lib link: {name} {opt} compile failed:\n{r.stderr}")
+      check bin s!"{name} {opt}"
+  -- the render: the real headers, none of the library
+  let path := s!"{tmpDir}/absdiv.c"
+  IO.FS.writeFile path src
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  if fe.exitCode != 0 then throw (IO.userError s!"lib link: front end: {fe.stderr}")
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"lib link: {repr e}"))
+  let r := render vp.prog
+  if !r.startsWith "#include <stdlib.h>\n#include <errno.h>\n" ||
+      ["__lib_", "__div", "int abs("].any (fun s => (r.splitOn s).length > 1) then
+    throw (IO.userError s!"lib link: render: {r}")
+  IO.FS.writeFile s!"{tmpDir}/render.c" r
+  -- runStdDecls' flags
+  let rc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra", "-Werror",
+    "-Wno-unused-variable", "-c", s!"{tmpDir}/render.c", "-o", s!"{tmpDir}/render.o"] }
+  if rc.exitCode != 0 then
+    throw (IO.userError s!"lib link: rendered program does not compile: {rc.stderr}")
+  IO.FS.writeFile s!"{tmpDir}/main.c" ("#include <stdio.h>\n#include <stdlib.h>\nint f(int);\n" ++ mainC)
+  let lk ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-o", s!"{tmpDir}/render",
+    s!"{tmpDir}/render.o", s!"{tmpDir}/main.c"] }
+  if lk.exitCode != 0 then
+    throw (IO.userError s!"lib link: rendered program does not link: {lk.stderr}")
+  check s!"{tmpDir}/render" "render"
+  IO.println "lib link: the library's C units linked when a unit names what they define, their own names reserved and the program's unchanged; abs, labs, llabs, div, ldiv and lldiv as gcc and clang give them, the minimum's abs signedOverflow in detection mode and its div by -1 divOverflow, each at the program's call; errno 0 at the start; the render includes the real headers and none of the library"
+
 -- the type of a pointer to a function (C11 6.2.5p20, 6.7.6.1): one declared,
 -- cast, compared and rendered, and the conversions 6.3.2.3 does not give,
 -- each rejected for its reason
@@ -4088,7 +4167,7 @@ private def runFnTypes : IO Unit := do
     if (got.splitOn want).length < 2 then
       throw (IO.userError s!"fnTypes: {src}: expected {want}, got {got}")
   -- a document whose function type carries a qualifier (6.7.3p9)
-  let doc := "{\"schema_version\": 23, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", " ++
+  let doc := "{\"schema_version\": 24, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", " ++
     "\"ret\": \"int\", \"params\": [{\"name\": \"p\", \"type\": {\"ptr\": {\"const\": true, " ++
     "\"fn\": \"int\", \"params\": [\"int\"]}}}], \"body\": [{\"kind\": \"return\", \"value\": " ++
     "{\"kind\": \"intlit\", \"radix\": 10, \"suffix\": \"\", \"value\": 0}}]}]}"
@@ -6067,21 +6146,21 @@ where
 -- schema_version gate: v20 and missing-version docs must be rejected with a
 -- clear error naming found and expected versions, before any field is read
 private def runSchemaVersionTest : IO Unit := do
-  -- schema_version 22: error must name both versions, not mention "radix"
-  let sv22doc := "{\"schema_version\": 22, \"file\": \"t.c\", \"functions\": []}"
-  let j ← ofExcept (Lean.Json.parse sv22doc)
+  -- schema_version 23: error must name both versions, not mention "radix"
+  let sv23doc := "{\"schema_version\": 23, \"file\": \"t.c\", \"functions\": []}"
+  let j ← ofExcept (Lean.Json.parse sv23doc)
   match (Lean.fromJson? j : Except String CProgram) with
-  | .ok _  => throw (IO.userError "schema_version gate: v22 doc unexpectedly accepted")
+  | .ok _  => throw (IO.userError "schema_version gate: v23 doc unexpectedly accepted")
   | .error msg =>
     if !msg.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: error has wrong prefix: {msg}")
-    if (msg.splitOn "22").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name found version 22: {msg}")
     if (msg.splitOn "23").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name expected version 23: {msg}")
+      throw (IO.userError s!"schema_version gate: error does not name found version 23: {msg}")
+    if (msg.splitOn "24").length < 2 then
+      throw (IO.userError s!"schema_version gate: error does not name expected version 24: {msg}")
     if (msg.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: error mentions 'radix' (too late): {msg}")
-    IO.println s!"schema_version gate (v22 rejected): {msg}"
+    IO.println s!"schema_version gate (v23 rejected): {msg}"
   -- missing schema_version: also rejected before field parsing
   let nodoc := "{\"file\": \"t.c\", \"functions\": []}"
   let j2 ← ofExcept (Lean.Json.parse nodoc)
@@ -6090,8 +6169,8 @@ private def runSchemaVersionTest : IO Unit := do
   | .error msg2 =>
     if !msg2.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: missing-version error has wrong prefix: {msg2}")
-    if (msg2.splitOn "23").length < 2 then
-      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 23: {msg2}")
+    if (msg2.splitOn "24").length < 2 then
+      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 24: {msg2}")
     if (msg2.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: missing-version error mentions 'radix': {msg2}")
     IO.println s!"schema_version gate (missing rejected): {msg2}"
@@ -8248,6 +8327,7 @@ def main : IO Unit := do
   runAliasing
   runHeapDecls
   runStdDecls
+  runLibLink
   runHeapOps
   runHeap
   runFnPtrs

@@ -19,12 +19,19 @@ private def renderIntType : IntType → String
 -- declarator and a pointer's star precedes it, in parentheses when the
 -- pointer points to an array; renderType is the abstract form, d empty; a
 -- struct or union goes by the typedef name render gives its tag, so the
--- type alone need not say which of the two it is; the header's FILE as the
--- real header's
+-- type alone need not say which of the two it is; the headers' FILE, div_t,
+-- ldiv_t and lldiv_t as the real headers'
+private def libTag : String → Option String
+  | "__file"  => some "FILE"
+  | "__div"   => some "div_t"
+  | "__ldiv"  => some "ldiv_t"
+  | "__lldiv" => some "lldiv_t"
+  | _         => none
+
 private def renderDecl : CType → String → String
   | .scalar it c, d => (if c then "const " else "") ++ renderIntType it ++ (if d.isEmpty then "" else " " ++ d)
   | .enum n c, d    => (if c then "const " else "") ++ "enum " ++ n ++ (if d.isEmpty then "" else " " ++ d)
-  | .struct n _ _ c, d => (if c then "const " else "") ++ (if n == "__file" then "FILE" else "__s_" ++ n) ++
+  | .struct n _ _ c, d => (if c then "const " else "") ++ (libTag n).getD ("__s_" ++ n) ++
       (if d.isEmpty then "" else " " ++ d)
   | .void c, d      => (if c then "const " else "") ++ "void" ++ (if d.isEmpty then "" else " " ++ d)
   | .array e len, d => renderDecl e (d ++ "[" ++ toString len ++ "]")
@@ -267,8 +274,9 @@ private def renderEnumDef (e : CEnumDef) : String :=
 
 -- each tag's typedef first, so a member may point to a struct defined later;
 -- then the definitions in order, a packed one between its pragmas; a
--- flexible array member as T a[]
+-- flexible array member as T a[]; a header's own left to the real header
 private def renderStructDefs (ds : List CStructDef) : String :=
+  let ds := ds.filter (fun d => (libTag d.name).isNone)
   let kw (d : CStructDef) := if d.isUnion then "union " else "struct "
   let def_ (d : CStructDef) := kw d ++ d.name ++ " {\n" ++
     String.join (d.fields.zipIdx.map (fun ((n, t), i) => "  " ++
@@ -326,6 +334,15 @@ private partial def armSet (ss : List CStmt) : List CStmt := ss.flatMap fun s =>
   | s => hoistS s
 end
 
+-- the real header declaring a library name: a function, a stream or errno;
+-- exit is stdlib.h's (7.22.4.4)
+private def libHeader (n : String) : Option String :=
+  if n == "exit" || (heapFn? n).isSome ||
+      ["abs", "labs", "llabs", "div", "ldiv", "lldiv"].contains n then some "stdlib.h"
+  else if (ioFn? n).isSome || ["stdin", "stdout", "stderr"].contains n then some "stdio.h"
+  else if n == "errno" then some "errno.h"
+  else none
+
 -- Render a CProgram to compilable C.
 -- The real standard headers for the library names it uses come first, so
 -- it compiles against the C library the native builds link; then enum
@@ -333,22 +350,25 @@ end
 -- storage declared and each function's prototype, all at file scope; then
 -- static assertions, then functions in their original order, then the
 -- objects defined, so an initializer may take any object's address or a
--- function's, and a call may come before its callee's definition.
+-- function's, and a call may come before its callee's definition. The
+-- library's own functions and objects are the real library's.
 def render (prog : CProgram) : String :=
   -- a string literal's object has no declaration of its own, nor a stream
   let lits := prog.lits
-  let statics := prog.statics.filter (fun s => s.lit.isNone && s.stream.isNone)
-  let stdio := prog.libs.any (ioFn? · |>.isSome) || prog.statics.any (·.stream.isSome)
-  let libPart := (if stdio then "#include <stdio.h>\n" else "") ++
-    if prog.libs.any (heapFn? · |>.isSome) then "#include <stdlib.h>\n" else ""
+  let statics := prog.statics.filter (fun s => s.lit.isNone && s.stream.isNone && !s.lib)
+  let fns := prog.functions.filter (!·.lib)
+  let hs := (prog.libs ++ ((prog.functions.filter (·.lib)).map (·.name)) ++
+    ((prog.statics.filter (fun s => s.lib || s.stream.isSome)).map (·.name))).filterMap libHeader
+  let libPart := String.join ((["stdio.h", "stdlib.h", "errno.h"].filter hs.contains).map
+    (s!"#include <{·}>\n"))
   let enumPart := String.join (prog.enums.map renderEnumDef) ++ renderStructDefs prog.structs ++
     String.join (statics.map (fun s => "extern " ++ renderDecl s.ty s.name ++ ";\n")) ++
-    String.join (prog.functions.map (renderSig · ++ ";\n"))
+    String.join (fns.map (renderSig · ++ ";\n"))
   let defPart := String.join (statics.map (fun s =>
       renderDecl s.ty s.name ++ (s.init.map (" = " ++ renderExpr lits ·)).getD "" ++ ";\n"))
   let assertPart := String.join (prog.asserts.map (fun (e, _) =>
     "_Static_assert(" ++ renderExpr lits e ++ ", \"\");\n"))
-  let funcPart := String.join (prog.functions.map fun f => renderFuncDef lits prog.functions { f with body := hoistArms f.body })
+  let funcPart := String.join (fns.map fun f => renderFuncDef lits prog.functions { f with body := hoistArms f.body })
   -- the copies' callee declared, as the front end reads a call
   let copyPart := if (funcPart.splitOn "__builtin_memcpy(").length > 1 then
     "void *__builtin_memcpy(void *, const void *, unsigned long);\n" else ""

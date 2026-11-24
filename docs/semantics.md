@@ -339,7 +339,10 @@ which also read or write the standard streams, 7.21.6's `printf`,
 `fprintf`, `sprintf`, `snprintf`, `scanf`, `fscanf` and `sscanf`, whose
 literal formats are checked against their promoted arguments (§5.21), and
 7.22.4.4's `exit` (`ioCall`, §5.20).  `exit` ends the run from any call depth, every
-suspended caller with it, as the outcome `exit` with its status.
+suspended caller with it, as the outcome `exit` with its status.  A library
+function written in C (§5.22), `abs` or `div` among them, is not one of
+these: it is a function of the program, linked from `frontend/lib`, and a
+call of it is called as the program's are, a frame pushed.
 
 ---
 
@@ -498,7 +501,9 @@ a member under `#pragma pack` not aligned for its type, which it traps at
 the `&` where gcc and clang give a pointer (§5.17).  One row follows C
 where the sanitizers do not: `++` or `--` on a bit-field promoted to `int`
 that overflows it traps in detection mode, which neither sanitizer reports
-(§5.17).  One row is a limit of
+(§5.17).  One row reports a library function's undefined behavior by the
+trap of the operation in its C, not by J.2's entry for the function:
+`abs` and `div` of the minimum (§5.22).  One row is a limit of
 this allocator, not of C: a request past 16 MiB of live allocated storage
 is a null pointer, which C allows and no native build gives.  Seven rows
 are gaps rather than deviations.  Six are on allocated storage: a copy
@@ -556,6 +561,7 @@ this semantics does.
 | A converted value that the object a scanf conversion stores to cannot represent (`sscanf("99999999999", "%d", &i)`, `%u` of `-1`, `%hhd` of 300; 7.21.6.2p10) | Undefined behavior | Defined mode stores glibc's value, strtol's or strtoul's over 64 bits, saturated, reduced modulo 2^N to the object's width; detection mode traps `.trapped .scanRange`, J.2 166, on the call (§5.21) |
 | `sprintf` or `snprintf` whose destination overlaps a `%s` argument (7.21.6.6p2, 7.21.6.5p2) | Undefined behavior | Not detected: the output is formed from the arguments before any byte is stored, so the call stores that output and does not trap (§5.21) |
 | `sscanf` whose string overlaps a `%s`, `%[` or `%c` destination (7.21.6.7p2) | Undefined behavior | Not detected: the string is read to its null before any store, so the stores are of the bytes as they were (§5.21) |
+| `abs`, `labs` or `llabs` of its type's minimum (7.22.6.1p2), and `div`, `ldiv` or `lldiv` of the minimum by -1 (7.22.6.2p2) | Undefined behavior | `abs` wraps to the minimum in defined mode, as glibc gives, and is `.trapped .signedOverflow`, J.2 36, in detection mode, from the library's own negation; `div` is `.trapped .divOverflow` in both modes, from its `/`; each at the program's call. J.2's own 7.22.6 entry is not the one reported (§5.22) |
 | A value copied into allocated storage as an array of character type | The destination takes the source's effective type (6.5p6) | Each character store leaves the byte it writes with none, the type it had removed, so a later access to those bytes at any type is allowed until a non-character store types them again: a gap in detection mode, which reports no 6.5p7 violation there (§5.15) |
 | A member access on allocated storage through a struct type the bytes were not stored as (`((struct B *)p)->y` over bytes stored as a `struct A`) | Undefined behavior when the struct's type is not one 6.5p7 allows for the object (6.5.2.3p3, 6.5p7) | Only the member's own scalar is checked against the bytes' records; the struct the access goes through is not, since allocated storage has no declared aggregate to check it against: a gap in detection mode (§5.15). A bit-field's own bits are not checked either: its read passes no load to `effTypeOk`, and `Mem.layouts` holds no bit-field for `heapReadOk` to walk, so `((struct bf *)m)->lo` over a stored `long` reads the bits in detection mode too (§5.17) |
 | A read of allocated storage through a union member (`((union u *)p)->s` over bytes stored as a `struct pt`) | Undefined behavior when the union's type is not one 6.5p7 allows for the object | Not checked in either mode, as every read through a union member of allocated storage is not (6.5.2.3p3 makes one a reinterpretation of the bytes): a gap in detection mode (§5.15) |
@@ -3094,7 +3100,7 @@ any call depth (C11 5.1.2.2).
   `quick_exit` are not declared, so a call of one is the undeclared-name
   rejection.
 - **Standard headers.**  `frontend/include` holds `stdio.h`, `stdlib.h`,
-  `stddef.h`, `limits.h`, `stdbool.h` and `stdint.h`, written for this repo
+  `stddef.h`, `limits.h`, `stdbool.h`, `stdint.h` and `errno.h`, written for this repo
   (MIT), nothing copied from a C library, and the front end's preprocessor
   searches it with `-isystem frontend/include` (§5.19, §8).  Their types
   and macro values are glibc's on x86-64 (`size_t` `unsigned long`,
@@ -3107,7 +3113,10 @@ any call depth (C11 5.1.2.2).
   and 7.21.7's `fgetc`, `fgets`, `fputc`, `fputs`, `getc`, `getchar`,
   `putc`, `putchar` and `puts`; `stdlib.h` `NULL`, `size_t`, `EXIT_SUCCESS`, `EXIT_FAILURE`,
   7.22.3's four allocation functions and `exit`, so a program that
-  declares the four itself with their prototypes stays valid (6.7p3);
+  declares the four itself with their prototypes stays valid (6.7p3),
+  and 7.22.6's `abs`, `labs`, `llabs`, `div`, `ldiv` and `lldiv` with
+  `div_t`, `ldiv_t` and `lldiv_t` (§5.22); `errno.h` `errno`, `EDOM` 33,
+  `ERANGE` 34 and `EILSEQ` 84 (§5.22);
   `stddef.h` `size_t`, `ptrdiff_t`, `wchar_t` and `NULL`; `limits.h`
   5.2.4.2.1's macros; `stdbool.h` `bool`, `true`, `false` and
   `__bool_true_false_are_defined`; `stdint.h` 7.20's exact-width,
@@ -3623,6 +3632,96 @@ a DEFINED vector runs without a trap in detection mode; those stay
 characters, a format that is not a string literal, a program's own
 variadic functions, and the positional `%n$` forms, which C does not
 define.
+
+## 5.22 The C library: strings, conversions and characters
+
+ADR `0037-libc-strings.md`.  The rest of the library a command-line
+program uses: 7.24's string functions, 7.22.1's conversions, 7.22.6's
+integer arithmetic, 7.4's character handling, `setlocale` for `"C"` and
+7.5's `errno`.  Part of it is written in C and run through the semantics,
+linked into the program by name; the rest is modeled in Lean as steps, as
+§5.20's and §5.21's functions are.
+
+- **C or Lean.**  A function is written in C where C code gives it the
+  traps the standard gives it: the read-only string functions, the strto
+  and ato families, `abs` and `div`, and ctype.h's functions.  The copying
+  functions (`memcpy`, `memmove`, `memset`, `strcpy`, `strncpy`, `strcat`,
+  `strncat`) are Lean models, since they must detect overlap without
+  comparing pointers into different objects, which C code cannot do
+  (`crossObjectPtrOp`), and carry effective types.  Built so far: `abs`,
+  `labs`, `llabs`, `div`, `ldiv`, `lldiv` and `errno`, all in C; the
+  others are not declared yet, so a call of one is the undeclared-name
+  rejection.
+- **The library's units.**  `frontend/lib` holds the library's C source,
+  written for this repo (MIT), nothing copied from a C library:
+  `stdlib.c` defines the six functions and `errno.c` `int errno;`.  The
+  front end's `_LIB_C` maps each name a unit defines to its file.  After
+  parsing the program's units, `export` appends each library unit that a
+  unit linked so far names by an identifier, and repeats until none is
+  new, each parsed once, in the order first named, by the same
+  preprocessor as the program's, so a unit includes the repo's headers.
+  The linked units then go through linkage's renames, tags and statics as
+  any other unit (§5.19).  Every identifier a unit declares other than the
+  standard names it defines begins with `__lib_`, a reserved name
+  (7.1.3p1), so linking renames no name of the program: its objects,
+  locals and parameters export alike with a call of `abs` and without.  A
+  program that includes the headers and names nothing links nothing.
+- **Rules.**  In a library unit, and only there, a library function may be
+  defined, its type checked against its prototype as a declaration's is,
+  and `errno` may be defined.  In a program, a file-scope definition of
+  `errno` is `RejectUnsupported(definition of errno)` (7.5p2), and a call
+  or a designator of a function in C with no declaration visible
+  `RejectUnsupported(<name> undeclared)`; a Lean-modeled function called
+  before its declaration is still left out of `libs` for `validate` to
+  reject (§5.20).
+- **The lib marker.**  Each function and each object of a library unit
+  carries `"lib": true` (`CFunc.lib`, `CStatic.lib`), and `libs` never
+  names a function in C.  Otherwise a library function is a function of
+  the program: `validate`, the elaborator and the type checker treat it as
+  the program's own, and a call pushes a frame (§3).  The render (§8)
+  leaves out the library's functions and objects and includes the real
+  header of each library name the program uses, each once, `stdio.h`, then
+  `stdlib.h`, then `errno.h` (`libHeader`, `CSemantics/Render.lean`), so
+  the rendered program runs against the C library the native builds
+  link.  The tags `__div`, `__ldiv` and `__lldiv` render as `div_t`,
+  `ldiv_t` and `lldiv_t`, their definitions left to the real header, as
+  `__file` renders as `FILE`.
+- **Locations.**  A trap inside a library function reports the program's
+  call: while the innermost frames of `Config.calls` are calls of library
+  functions, `trapLoc` (`CSemantics/Run.lean`) gives the `callerLoc` of
+  the outermost of them, the location of the call in the program.
+  Elsewhere it keeps its two rules (§8).
+- **errno** is an `int` object the library defines, declared by `errno.h`
+  as `extern int errno;`, with `EDOM` 33, `ERANGE` 34 and `EILSEQ` 84,
+  glibc's values.  It has static storage, so it is 0 at the start
+  (7.5p3), and no library function sets it to 0.  glibc's `errno.h` makes
+  it a macro, `(*__errno_location ())`; the render includes that header
+  and names `errno`, which the macro takes over.
+- **abs and div** (7.22.6).  `abs`, `labs` and `llabs` are `n < 0 ? -n :
+  n`: of the type's minimum (7.22.6.1p2) the negation overflows,
+  `signedOverflow` (J.2 36) in detection mode, and wraps to the minimum in
+  defined mode, as glibc gives.  `div`, `ldiv` and `lldiv` compute `quot`
+  by `/` and then `rem` by `%`, the quotient truncated toward zero
+  (6.5.5p6, 7.22.6.2p2): the minimum by -1 is `divOverflow` and a zero
+  divisor `divByZero`, in both modes.  Each traps at the program's call,
+  and J.2's own entry for 7.22.6 is not the one reported (§5's deviation
+  table).  The results are structs: `div_t` is `struct __div { int quot;
+  int rem; }`, `ldiv_t` the same of two `long`s and `lldiv_t` of two `long
+  long`s, as glibc lays them out.
+
+Tests: `runLibLink` (`tests/GoldenTests.lean`, over
+`tests/locations/absdiv.c`): each defined case, `abs`, `labs` and `llabs`
+of 0, 1, -1, the maximum and the minimum plus 1, `div`, `ldiv` and
+`lldiv` of each sign pair and of the limits, a `div_t` held, passed and
+returned, and `errno` at the start, after a store and its three macros,
+gives gcc's and clang's result at `-O0` and `-O2` in both modes; each
+undefined case traps on the line of its call, its location naming no
+library file, the minimum's `abs` the minimum in defined mode; the render
+includes `stdlib.h` and `errno.h`, holds none of the library, compiles,
+and gives the defined cases' results.  pytest:
+`tests/test_frontend.py::test_lib_units`, and
+`tests/test_oracle.py::test_std_headers_agree` with `EDOM`, `ERANGE`,
+`EILSEQ` and the three structs' sizes.
 
 ---
 

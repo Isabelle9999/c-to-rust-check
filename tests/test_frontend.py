@@ -114,14 +114,14 @@ def test_reject(name: str, error: str) -> None:
 
 
 def test_golden_schema_version() -> None:
-    """Every golden JSON must carry schema_version: 23."""
+    """Every golden JSON must carry schema_version: 24."""
     for name in _PROGRAMS:
         golden = os.path.join(_GOLDENS, f"{name}.json")
         with open(golden) as f:
             data = json.load(f)
         assert (
-            data.get("schema_version") == 23
-        ), f"{name}.json missing schema_version: 23"
+            data.get("schema_version") == 24
+        ), f"{name}.json missing schema_version: 24"
 
 
 def test_reject_label_decl_full_message() -> None:
@@ -858,7 +858,7 @@ def test_heap_decls(tmp_path: Any) -> None:
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
     assert data["libs"] == ["malloc", "calloc", "realloc", "free"]
-    assert data["schema_version"] == 23
+    assert data["schema_version"] == 24
     calls = [
         e
         for e in _collect_exprs(data["functions"][0])
@@ -1340,7 +1340,7 @@ def test_fn_pointer_types(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 23
+    assert data["schema_version"] == 24
     funcs = {fn["name"]: fn for fn in data["functions"]}
     assert funcs["apply"]["params"][0]["type"] == {"ptr": _FN2}
     assert funcs["pick"]["ret"] == {"ptr": _FN2}
@@ -1626,7 +1626,7 @@ def test_pragma_pack(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 23
+    assert data["schema_version"] == 24
     assert [(s["name"], s.get("pack")) for s in data["structs"]] == [
         ("a", None),
         ("b", 1),
@@ -1861,7 +1861,7 @@ def test_flexible_member(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 23
+    assert data["schema_version"] == 24
     s, t = data["structs"]
     assert [(m["name"], m.get("flex")) for m in s["fields"]] == [
         ("n", None),
@@ -2052,3 +2052,127 @@ def test_link_rejects(tmp_path: Any) -> None:
         )
         assert result.returncode == 2, a + b
         assert result.stderr.strip() == f"{d}/{loc}: RejectUnsupported({error})", a + b
+
+
+_LIB_PROG = (
+    "#include <stdlib.h>\n"
+    "#include <errno.h>\n"
+    "int f(int k) {\n"
+    "  div_t d = div(k, 3);\n"
+    "  return abs(k) + d.quot + errno;\n"
+    "}\n"
+)
+
+_LIB_OWN = (
+    "#include <stdlib.h>\n"
+    "static int n = 2;\n"
+    "int g(int n, int quot) { int rem = n % quot; return rem; }\n"
+    "int f(int k) {\n"
+    "  int d = k + n, r = g(d, 3);\n"
+    "  return r + CALL;\n"
+    "}\n"
+)
+
+_LIB_REJECTS = [
+    ("int abs(long);", "abs not its 7.22.6.1 prototype"),
+    ("int abs(int x) { return x; }", "definition of abs"),
+    ("int errno;", "definition of errno"),
+    ("int g(int k) { return abs(k); }\n#include <stdlib.h>", "abs undeclared"),
+]
+
+
+def test_lib_units(tmp_path: Any) -> None:
+    """The library's C units (frontend/lib), linked when a unit names what
+    they define: their functions and errno marked lib and kept out of libs;
+    nothing linked when nothing is named; the program's names unchanged by
+    a link; each unit's own names reserved (7.1.3p1), each definition with
+    its prototype; each use C or the library rejects rejected."""
+    from c_to_json import _LIB, _LIB_C, _LIB_PROTOS, _Parser, _cpp
+
+    (tmp_path / "t.c").write_text(_LIB_PROG)
+    data = _export(tmp_path / "t.c")
+    funcs = {fn["name"]: fn for fn in data["functions"]}
+    six = ["abs", "labs", "llabs", "div", "ldiv", "lldiv"]
+    assert list(funcs) == ["f"] + six
+    assert [funcs[n].get("lib") for n in funcs] == [None] + [True] * 6
+    assert all(funcs[n]["loc"]["file"] == "stdlib.c" for n in six)
+    statics = {s["name"]: s for s in data["statics"]}
+    assert list(statics) == ["errno"]
+    assert statics["errno"]["lib"] is True and "init" not in statics["errno"]
+    assert not set(data["libs"]) & set(_LIB_C)
+    # both headers, nothing named
+    (tmp_path / "none.c").write_text(
+        "#include <stdlib.h>\n#include <errno.h>\nint f(int k) { return k; }\n"
+    )
+    data = _export(tmp_path / "none.c")
+    assert [fn["name"] for fn in data["functions"]] == ["f"]
+    assert "statics" not in data
+    assert not set(data["libs"]) & set(_LIB_C)
+
+    # the program's own, with the call and without
+    def own(call: str) -> Any:
+        path = tmp_path / "own.c"
+        path.write_text(_LIB_OWN.replace("CALL", call))
+        return _export(path)
+
+    def drop(v: Any) -> Any:
+        if isinstance(v, list):
+            return [drop(x) for x in v]
+        if not isinstance(v, dict):
+            return v
+        if v.get("kind") == "call" and v.get("name") == "abs":
+            return drop(v["args"][0])
+        return {k: drop(x) for k, x in v.items()}
+
+    def names(v: Any) -> set[str]:
+        if isinstance(v, list):
+            return set().union(*(names(x) for x in v))
+        if not isinstance(v, dict):
+            return set()
+        out = {v["name"]} if isinstance(v.get("name"), str) else set()
+        return out.union(*(names(x) for x in v.values()))
+
+    with_call, without = own("abs(k)"), own("k")
+    mine = [fn for fn in with_call["functions"] if not fn.get("lib")]
+    assert drop(mine) == without["functions"]
+    assert names(drop(mine)) == names(without["functions"])
+    assert [s for s in with_call["statics"] if not s.get("lib")] == without["statics"]
+    assert [fn["name"] for fn in with_call["functions"] if fn.get("lib")] == six
+    # each unit's own declarations: the standard names it defines, the rest
+    # reserved; each function it defines one with its prototype
+    units = sorted(f for f in os.listdir(_LIB) if f.endswith(".c"))
+    assert sorted(set(_LIB_C.values())) == units
+    for unit in units:
+        path = os.path.join(_LIB, unit)
+        stack: list[Any] = [_Parser().parse(_cpp(path), filename=path)]
+        declared: set[str] = set()
+        defs: set[str] = set()
+        while stack:
+            n = stack.pop()
+            name = getattr(n, "name", None)
+            coord = getattr(n, "coord", None)
+            if (
+                isinstance(name, str)
+                and type(n).__name__ in ("Decl", "Typedef", "Enumerator", "Struct")
+                and coord is not None
+                and coord.file == path
+            ):
+                declared.add(name)
+            if type(n).__name__ == "FuncDef":
+                defs.add(n.decl.name)
+            stack.extend(c for _, c in n.children())
+        for name in declared - set(_LIB_C) - set(_LIB_PROTOS):
+            assert name.startswith("__lib_"), f"{unit}: {name}"
+        defined = {n for n, f in _LIB_C.items() if f == unit}
+        assert defined <= declared, unit
+        assert defs == {n for n in defined if n in _LIB_PROTOS}, unit
+    for i, (src, error) in enumerate(_LIB_REJECTS):
+        path = tmp_path / f"r{i}.c"
+        path.write_text(src + "\nint f(void){ return 0; }\n")
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+        )
+        assert result.returncode == 2, src
+        assert result.stderr.strip().endswith(
+            f"RejectUnsupported({error})"
+        ), f"{src}: {result.stderr.strip()}"

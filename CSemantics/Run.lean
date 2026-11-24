@@ -13,11 +13,14 @@ inductive RunResult where
   | stuck       (c : Config)
   deriving Repr, BEq
 
--- pick the right location for a trap about to be raised from config c
+-- pick the right location for a trap about to be raised from config c: in
+-- the library's own functions, the program's call of the outermost of them
 private def trapLoc (c : Config) (t : Trap) : Option Loc :=
-  match t with
-  | .noReturnValue _ => c.calls.head?.bind (·.callerLoc)
-  | _ =>
+  let lib := c.calls.takeWhile (fun fr => (c.funcs[fr.callee]?.map (·.lib)).getD false)
+  match lib.getLast?, t with
+  | some fr, _ => fr.callerLoc
+  | none, .noReturnValue _ => c.calls.head?.bind (·.callerLoc)
+  | none, _ =>
     match c.cont with
     | .seq [] (.loop _ _ _ loc) => loc
     | _                         => c.curLoc

@@ -556,7 +556,7 @@ def test_harness_include_order(tmp_path: Path) -> None:
 
 
 def test_std_headers_agree(tmp_path: Path) -> None:
-    # the repo's six headers agree with glibc's: gcc and clang built against
+    # the repo's headers agree with glibc's: gcc and clang built against
     # glibc's, the semantics run against the repo's, one stdout and exit code
     src = os.path.join(_ORACLE, "std_headers.c")
     got: dict[str, tuple[int, bytes]] = {}

@@ -1,15 +1,28 @@
 # VERSIONS
-JSON AST schema: 23
-Semantics version: 20
+JSON AST schema: 24
+Semantics version: 21
 
-The Lean importer accepts only schema_version 23.  Documents with a missing or
+The Lean importer accepts only schema_version 24.  Documents with a missing or
 different schema_version are rejected before any other field is read, with an error
 naming the found and expected versions.
+
+Schema v23 → v24: a function and a static may carry `lib: true`, the
+library's own, from a unit in `frontend/lib` the front end linked; absent
+is false.  `libs` never names a function the library defines in C.
 
 Schema v22 → v23: `libs` may name 7.21.6's seven functions (`printf`,
 `fprintf`, `sprintf`, `snprintf`, `scanf`, `fscanf`, `sscanf`), whose
 prototypes end in `...`, the front end reading a library prototype's
 ellipsis; no field or kind changes.
+
+Semantics version 20 → 21: the library's C units (ADR 0037).  `abs`,
+`labs`, `llabs`, `div`, `ldiv` and `lldiv` (C11 7.22.6) and `errno`
+(7.5) are C in `frontend/lib`, linked into a program that names them and
+run as its own functions, a frame pushed: the minimum's `abs` wraps in
+defined mode and is `signedOverflow` in detection mode, `div` of the
+minimum by -1 is `divOverflow` and by 0 `divByZero` in both modes.  A
+trap inside a library function reports the program's call (`trapLoc`).
+`errno` is 0 at the start.
 
 Semantics version 19 → 20: printf's family as steps (C11 7.21.6.1,
 7.21.6.3, 7.21.6.5, 7.21.6.6; ADR 0036).  A call of `printf`, `fprintf`,

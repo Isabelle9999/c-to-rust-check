@@ -1,0 +1,140 @@
+# 0037 The C library: strings, conversions and characters
+
+Status: accepted, 2026-11-24; extends 0035's and 0036's library with the
+library's own C units, linked by name, and 7.22.6's `abs` and `div` and
+7.5's `errno` as the first of them
+
+## Context
+
+A command-line program calls more of the library than 7.21's i/o:
+string.h, the strto and ato families, `abs` and `div`, ctype.h,
+`setlocale` and `errno`. Each Lean-modeled function is a step with its own
+`Step` constructor, `step?` arm and `step_iff` case, and its traps are
+written by hand. Most of these functions are short loops over bytes whose
+undefined behavior is what the same loop's reads and arithmetic already
+trap on in this semantics: a read past an array, a signed overflow, a
+division of the minimum by -1. Written in C and run through the
+semantics, such a function gets those traps for free. There was no way to
+link C that is not the program's: the front end linked only the program's
+own files, rejected a definition of any library name, the render printed
+every function and object it was given, and a trap reported the running
+function's own location.
+
+## Decision
+
+- **Functions.** string.h's `strlen`, `strcmp`, `strncmp`, `strcpy`,
+  `strncpy`, `strcat`, `strncat`, `strchr`, `strrchr`, `strstr`,
+  `strspn`, `strcspn`, `memcpy`, `memmove`, `memset`, `memcmp` and
+  `memchr`; stdlib.h's `atoi`, `atol`, `atoll`, `strtol`, `strtoll`,
+  `strtoul`, `strtoull`, `abs`, `labs`, `llabs`, `div`, `ldiv` and
+  `lldiv`, with `div_t`, `ldiv_t` and `lldiv_t`; ctype.h's twelve `is`
+  functions, `tolower` and `toupper` in the `"C"` locale (7.11.1.1p4);
+  locale.h's `LC_` macros with glibc's values and `setlocale`, the locale
+  staying `"C"`: `"C"`, `"POSIX"` and `""` succeed, a query returns the
+  read-only `"C"`, any other name a null pointer (7.11.1.1p8); errno.h's
+  `errno`, `EDOM`, `ERANGE` and `EILSEQ` with glibc's values.
+- **C or Lean.** A function is written in C and run through the semantics
+  where C code gives it the traps the standard gives it: the read-only
+  string functions, the strto and ato families, `abs` and `div`
+  (`abs(INT_MIN)` and `div(INT_MIN, -1)` then trap as signed overflow and
+  `divOverflow`), and ctype. The copying functions are Lean models: they
+  must detect overlap without comparing pointers across objects (a
+  `crossObjectPtrOp` trap here) and carry effective types.
+- **The library's C** is written for this repo (MIT), never copied from a
+  C library, in `frontend/lib`. It is linked through linkage's mechanism
+  (0034's units) under reserved names (7.1.3): every identifier a unit
+  declares other than the standard names it defines begins with
+  `__lib_`, so the program's names stay its own. `_LIB_C` maps each name
+  a unit defines to its file; `export` appends each unit a unit linked so
+  far names by an identifier, until none is new, each parsed once in the
+  order first named.
+- **Marked, and left to the real library in the render.** Each function
+  and object of a library unit carries `lib: true` (schema 24), and `libs`
+  never names a function in C. The render leaves them out and includes
+  the real header of each library name the program uses (`libHeader`),
+  `exit` now `stdlib.h`'s; the tags `__div`, `__ldiv` and `__lldiv`
+  render as `div_t`, `ldiv_t` and `lldiv_t`.
+- **A trap inside a library function reports the program's call**: the
+  `callerLoc` of the outermost of the innermost frames that are calls of
+  library functions (`trapLoc`).
+- **errno** is 0 at the start (7.5p3), and no library function sets it to
+  0. Its header form is an object, `extern int errno;`, defined by the
+  library's `errno.c`; the render includes the real `errno.h`, whose
+  macro takes the name over.
+- **Copies, overlap, null arguments, the strto family, `atoi`, ctype**:
+  as the decision record gives them, for the commits that add them:
+  `memcpy` and `memmove` copy bytes as they are, provenance, indeterminate
+  bytes and effective types with them; overlap traps in both modes with
+  a new structured trap; a null argument traps in detection mode whatever
+  the size, and with a size of 0 defined mode does nothing; the strto
+  family follows 7.22.1.4 and glibc, a bad base `EINVAL` and 0; `atoi` of
+  a value `int` cannot hold traps in detection mode and gives glibc's
+  `(int)strtol(...)` in defined mode; a ctype argument neither `EOF` nor
+  an `unsigned char` traps in detection mode and gives glibc's table
+  result in defined mode.
+- Decided in the session that made this:
+  - abs is `n < 0 ? -n : n` and div computes `quot` by `/`, then `rem` by
+    `%`, so the minimum's `abs` wraps in defined mode, as glibc gives, and
+    is `signedOverflow` in detection mode, and `div` of the minimum by -1
+    is `divOverflow` and a zero divisor `divByZero` in both modes; J.2's
+    own 7.22.6 entry is not the one reported, a row in docs/semantics.md
+    §5's deviation table.
+  - A designator of a function in C with no declaration visible is
+    rejected as a call of one is (`<name> undeclared`), so the linked
+    definition is never reached through an undeclared name.
+  - The render maps `exit` to `stdlib.h`, where 7.22.4.4 declares it; it
+    had been `stdio.h`'s, so a program including only `stdlib.h` and its
+    `errno.h` rendered with `stdio.h` first.
+  - A program that defines `errno` at file scope, a tentative definition
+    included, is rejected; one that declares it `extern` itself links
+    `errno.c` as the header's declaration does.
+
+## Grounds
+
+C11 7.1.3p1 (reserved identifiers), 7.5p2-p3 (`errno`, 0 at startup),
+7.22.6.1p2 and 7.22.6.2p2 (`abs` and `div` undefined when the result is
+not representable, the quotient truncated toward zero), 6.5.5p6, 6.5p5.
+
+`runLibLink` (`tests/GoldenTests.lean`, over `tests/locations/absdiv.c`)
+runs each defined case, `abs`, `labs` and `llabs` of 0, 1, -1, the
+maximum and the minimum plus 1, `div`, `ldiv` and `lldiv` of each sign
+pair and of the limits, a `div_t` held, passed and returned, and `errno`
+at the start, after a store, and its three macros, in both modes and
+against gcc and clang at `-O0` and `-O2`; each undefined case traps on
+the line of its call, its location naming no library file, the
+minimum's `abs` giving the minimum in defined mode; and the render starts
+with `stdlib.h`'s and `errno.h`'s includes, holds no `__lib_`, no `__div`
+and no definition of `abs`, compiles, and its `f` gives the defined
+cases' results against glibc's own functions.
+`tests/test_frontend.py::test_lib_units` checks the six functions and
+`errno` marked and kept out of `libs`, nothing linked for a program that
+names nothing, a program's JSON alike with a call of `abs` and without,
+every `frontend/lib` unit's own names reserved and each definition with
+its prototype, and four rejections. `test_std_headers_agree` checks
+`EDOM`, `ERANGE`, `EILSEQ` and the three structs' sizes against glibc's
+headers.
+
+## Consequences
+
+The JSON AST schema is 24 and the semantics version 21. No step changes:
+a library function in C runs as the program's own functions do, so no
+`Step` constructor, `step?` arm or `step_iff` case is added for it, and
+its traps are the core's. Every program including `stdlib.h` gains the
+three result structs in its JSON. No corpus program calls a function in
+C, so every baseline, differential result and translation-validation
+count is unchanged. A later function written in C is a definition in a
+`frontend/lib` unit, a `_LIB_C` row and a prototype; one that needs
+another library name links its unit by naming it.
+
+## Alternatives considered
+
+The decision record's two: all of it in Lean, which loses the exact
+traps the read-only functions get from the semantics for free and goes
+against writing the library in C where possible; and `qsort`, `bsearch`,
+`rand` and `getenv`, needed by no program in scope. The library compiled
+once to a JSON document that Lean links at build time: it would keep the
+front end's link step out of every run, but it needs a second linker in
+Lean, beside the front end's, with its own renames and tag merging, and
+the program's names could clash with the library's there. Every function
+a Lean model: each would need its own step and proof, and its traps
+written by hand rather than found by the semantics.
