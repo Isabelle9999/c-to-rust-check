@@ -1016,6 +1016,15 @@ _STD_REJECTS = [
         "#include <stdio.h>\nint g(void){ extern FILE *stderr; return 0; }",
         "extern stderr in a block",
     ),
+    (
+        '#include <stdio.h>\nint g(void){ stdout = stderr; return puts("x"); }',
+        "store to a standard stream",
+    ),
+    (
+        "#include <stdio.h>\n"
+        "int g(void){ FILE **p = &stdout; *p = stderr; return putchar('y'); }",
+        "store to a standard stream",
+    ),
     ("#include <setjmp.h>", "include <setjmp.h>"),
 ]
 

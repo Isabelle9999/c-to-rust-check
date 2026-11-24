@@ -1903,8 +1903,15 @@ class Exporter:
 
     # ── lvalues ───────────────────────────────────────────────────────────────
 
+    def _no_stream_store(self, node: c_ast.ID) -> None:
+        """A store to a standard stream, or its address taken: the library
+        writes to the stream it names, not to the object's value."""
+        if self._resolve(node.name) in _STREAMS:
+            self._reject(node.coord, "RejectUnsupported(store to a standard stream)")
+
     def _lv(self, node: object) -> dict:  # type: ignore[type-arg]
         if isinstance(node, c_ast.ID):
+            self._no_stream_store(node)
             return self._expr(node)
         if isinstance(node, c_ast.ArrayRef):
             return {
@@ -2304,6 +2311,8 @@ class Exporter:
                 and self._resolve(base.name) in self._register
             ):
                 self._reject(coord, "RejectUnsupported(address of register object)")
+            if isinstance(node.expr, c_ast.ID):
+                self._no_stream_store(node.expr)
             return {"e": self._expr(node.expr), "kind": "addrof"}
         if op == "*":
             return {"e": self._expr(node.expr), "kind": "deref"}

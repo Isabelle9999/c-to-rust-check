@@ -209,15 +209,22 @@ termination_by e => sizeOf e
 
 end
 
--- the bits an I/O call e writes as c's next step makes it (ioCall): its
+-- the bits an I/O call e touches as c's next step makes it (ioCall): its
 -- stream, a byte below every block (Mem.empty) at 1 for stdin, whose
--- position all reads share, 2 for stdout, 3 for stderr; and the bytes
--- fgets stores (7.21.7.2p2). none for exit, nor a call that traps
+-- position all reads share, 2 for stdout, 3 for stderr; the bytes fgets
+-- stores (7.21.7.2p2); and the string puts and fputs read. none for exit,
+-- nor a call that traps
 def ioFoot (c : Config) : CExpr → List (Bool × Nat × Nat)
   | .call f args =>
       let m := seen c.mem c.env args
       let on (n : Nat) : List (Bool × Nat × Nat) := [(true, 8 * (n + 1), 8)]
+      -- the string and its null
+      let rd (p : Ptr) : List (Bool × Nat × Nat) :=
+        match strAt false m p (bytesLeft m p) with
+        | .ok bs => [(false, 8 * p.addr, 8 * (bs.length + 1))]
+        | .error _ => []
       match ioFn? f, args.mapM (evalDet m c.env) with
+      | some .puts, .ok [.ptr _ p] => on 1 ++ rd p
       | some .putchar, .ok _ | some .puts, .ok _ => on 1
       | some .getchar, .ok _ => on 0
       | some .exit_, _ | none, _ | some _, .error _ => []
@@ -232,6 +239,7 @@ def ioFoot (c : Config) : CExpr → List (Bool × Nat × Nat)
                   if j > 0 then j + 1 else 0
                 else 0
               on k ++ (if len > 0 then [(true, 8 * q.addr, 8 * len)] else [])
+          | some (.ok k), .fputs, [.ptr _ p, _] => on k ++ rd p
           | some (.ok k), _, _ => on k
           | _, _, _ => []
   | _ => []

@@ -3102,7 +3102,11 @@ any call depth (C11 5.1.2.2).
   <name>)`.  A stream is the library's object: it keeps its name, a local
   of that name is renamed, another file-scope declaration of the name is
   `RejectUnsupported(<name> declared as an object)`, and a block-scope
-  `extern` of it `RejectUnsupported(extern <name> in a block)`.
+  `extern` of it `RejectUnsupported(extern <name> in a block)`.  A store
+  to a stream (`=`, a compound assignment, `++` or `--`) and `&` of one are
+  `RejectUnsupported(store to a standard stream)`: glibc's `puts`,
+  `putchar` and `getchar` follow the object's value, these steps write
+  the fixed stream, and 7.21.1p3 does not require the names to be lvalues.
 - **Streams.**  `initStatics` gives each stream the program names a
   read-only block of one byte, after every other static block, and stores
   its address in the stream's `FILE *` object; `Config.files` maps each

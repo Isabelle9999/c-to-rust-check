@@ -3958,7 +3958,7 @@ private def runStdDecls : IO Unit := do
   if rc.exitCode != 0 then
     throw (IO.userError s!"std decls: rendered program does not compile: {rc.stderr}")
   -- the front end's reason where it rejects, the pipeline's otherwise
-  let verdict (src : String) : IO String := do
+  let verdict (src : String) (d : Bool) : IO String := do
     IO.FS.writeFile path (src ++ "\n")
     let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
     if fe.exitCode != 0 then pure fe.stderr else
@@ -3966,7 +3966,7 @@ private def runStdDecls : IO Unit := do
     | .error e => pure e
     | .ok prog => match fullPipeline prog with
       | .error e => pure (toString (repr e))
-      | .ok vp => match runProgram vp "f" [.scalar (vi32 3)] 10000 false with
+      | .ok vp => match runProgram vp "f" [.scalar (vi32 3)] 10000 d with
         | .ok (.done (some (.int _ v))) => pure s!"accepted {v}"
         | r => pure s!"accepted, ran {repr r}"
   let io := "#include <stdio.h>\n"
@@ -3985,10 +3985,18 @@ private def runStdDecls : IO Unit := do
       ("struct opaque; int f(int k) { struct opaque *p = 0; return p == 0; }", "accepted 1"),
       (io ++ "int f(int k){ FILE *p = stdout; return (p == stdout) + (int)sizeof(FILE *) + k; }",
         "accepted 12")] do
-    let got ← verdict src
+    let got ← verdict src false
     if (got.splitOn want).length < 2 then
       throw (IO.userError s!"std decls: {src}: expected {want}, got {got}")
-  IO.println "std decls: the repo's headers read; library calls checked and converted by their prototypes; incomplete struct types only through pointers; the render includes the real headers and compiles"
+  -- a pointer converted to an incomplete struct's pointer, not misaligned
+  -- in detection mode either (6.3.2.3p1, p7)
+  for src in [io ++ "int f(int k){ void *p = stdout; FILE *g = p; return (g == stdout) + k; }",
+      "struct handle; int f(int k) { void *p = &k; struct handle *h = p; return (h != 0) + k; }"] do
+    for d in [false, true] do
+      let got ← verdict src d
+      if got != "accepted 4" then
+        throw (IO.userError s!"std decls: {src} detect={d}: expected accepted 4, got {got}")
+  IO.println "std decls: the repo's headers read; library calls checked and converted by their prototypes; incomplete struct types only through pointers, a pointer converted to one aligned in both modes; the render includes the real headers and compiles"
 
 -- the type of a pointer to a function (C11 6.2.5p20, 6.7.6.1): one declared,
 -- cast, compared and rendered, and the conversions 6.3.2.3 does not give,
@@ -5012,11 +5020,16 @@ private def runEntry : IO Unit := do
     "static int sum(char *p, char c) { return p[0] + c; }\n" ++
     "int main(int argc, char **argv) {\n  char buf[8] = \"x\"; (void)argv;\n" ++
     "  if (argc > 1) return sum(wr(buf), buf[0]);\n  return sum(rd(buf), buf[0]); }"
+  -- the string puts and fputs read stored beside them: gcc "xb", clang "ab"
+  let wb := "static char buf[4] = \"ab\";\nstatic int wr(void) { buf[0] = 'x'; return 0; }\n"
   for (name, src, argv, want) in [
       ("streams", hdr ++ two ++ "int main(void) { return two(putchar('a'), putchar('b')); }", [], [(4, ["putchar", "putchar"])]),
       ("two", hdr ++ two ++ "int main(void) { int a = two(putchar('a'), fputc('b', stderr));\n" ++
         "  return a + two(getchar(), fputs(\"c\", stderr)); }", [], []),
-      ("fgets", hdr ++ rd, [], [(9, ["rd"])]), ("store", hdr ++ rd, ["w"], [(8, ["wr"])])] do
+      ("fgets", hdr ++ rd, [], [(9, ["rd"])]), ("store", hdr ++ rd, ["w"], [(8, ["wr"])]),
+      ("puts", hdr ++ two ++ wb ++ "int main(void) { return two(puts(buf), wr()); }", [], [(6, ["puts", "wr"])]),
+      ("fputs", hdr ++ two ++ wb ++ "int main(void) { return two(fputs(buf, stdout), wr()); }", [],
+        [(6, ["fputs", "wr"])])] do
     for d in [false, true] do
       let (_, o) ← runMainSrc src argv (b "q\n") d
       let got := o.notes.map fun (l, cs) => ((l.map (·.line)).getD 0, cs)
@@ -5048,7 +5061,7 @@ private def runEntry : IO Unit := do
   IO.println ("entry: main's three forms run with argc and argv as 5.1.2.2.1 gives them, other forms rejected " ++
     "as BadMain; exit ends the run from any depth with its status; main's return and closing brace give " ++
     "the status; stdout, stderr and status & 255 agree with gcc and clang; calls on one stream, and " ++
-    "fgets's stores, are order notes")
+    "fgets's stores and the strings puts and fputs read, are order notes")
 
 -- several translation units (C11 5.1.1.1, 6.2.2): a program split over two
 -- units and a header gives its value in both modes, each unit's static
