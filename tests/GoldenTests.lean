@@ -7014,12 +7014,17 @@ private def labelTraps : String → List Trap
   | "heap-buffer-overflow" => [.oobDeref, .ptrArithOOB]
   -- a block a goto left (§5.18)
   | "stack-use-after-scope" => [.deadDeref, .deadPtrUse]
+  -- the library's copies and null arguments (§5.22)
+  | "memcpy-param-overlap" | "strcpy-param-overlap" | "strncpy-param-overlap"
+  | "strcat-param-overlap" | "strncat-param-overlap" => [.overlap]
+  | "invalid-null-argument" => [.nullArg]
   | _ => []
 
 -- detection mode (ADR 0017) against the sanitizer builds: on every corpus
 -- input the baselines record as defined, both modes give the same result;
 -- on every input a sanitizer flags (bench/baseline/<name>.ub.txt), detection
--- mode traps with a trap the sanitizer's label allows
+-- mode traps with a trap the sanitizer's label allows, a program-level
+-- program's vectors run as main
 private def runDetectOracle : IO Unit := do
   let mut agree : Nat := 0
   let mut trapped : Nat := 0
@@ -7051,7 +7056,30 @@ private def runDetectOracle : IO Unit := do
           if d != w then
             throw (IO.userError s!"detect {name}: defined input {inputStr}: detection {repr d}, defined {repr w}")
           agree := agree + 1
-  IO.println s!"detect oracle: {agree} defined inputs agree in both modes, {trapped} sanitizer-flagged inputs trap"
+  -- program-level: each flagged vector run as main
+  let mut vecs : Nat := 0
+  for name in ← programNames do
+    let ubPath := s!"bench/baseline/{name}.ub.txt"
+    if !(← System.FilePath.pathExists ubPath) then continue
+    let vp ← ofExcept (fullPipeline (← parseGolden name) |>.mapError (fun e => s!"detect {name}: {repr e}"))
+    let some f := vp.prog.functions.find? (·.name == "main")
+      | throw (IO.userError s!"detect {name}: no main")
+    for line in (← IO.FS.readFile ubPath).splitOn "\n" do
+      if line.isEmpty then continue
+      let [path, label] := line.splitOn "\t"
+        | throw (IO.userError s!"detect {name}: bad ub line {line}")
+      let j ← ofExcept (Lean.Json.parse (← IO.FS.readFile path))
+      let argv ← ofExcept (j.getObjValAs? (List String) "argv")
+      let stdin ← ofExcept (j.getObjValAs? String "stdin")
+      let c ← ofExcept (initConfig vp "main" (mainArgs f argv) true stdin.toUTF8.toList
+        |>.mapError (fun e => s!"detect {name}: {path}: {repr e}"))
+      let (_, r, _) := runObs c {} 100000
+      let .trapped t _ := r
+        | throw (IO.userError s!"detect {name}: sanitizer-flagged vector {path} ran to {repr r}")
+      if !(labelTraps label).contains t then
+        throw (IO.userError s!"detect {name}: {path}: sanitizer says {label}, run trapped {repr t}")
+      vecs := vecs + 1
+  IO.println s!"detect oracle: {agree} defined inputs agree in both modes, {trapped} sanitizer-flagged inputs trap, {vecs} sanitizer-flagged program vectors trap"
 
 -- compiler-oracle test for result types: one C file that, for every ordered
 -- pair of the 12 canonical integer types (144 pairs: 12×12 — bool, char,

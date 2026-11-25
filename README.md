@@ -53,10 +53,18 @@ gcc's preprocessor, whole programs that start at `main` with `argc` and
 streams and character I/O (`putchar`, `puts`, `fputs`, `fputc`, `putc`,
 `getchar`, `getc`, `fgetc`, `fgets`), the printf and scanf families
 (`printf`, `fprintf`, `sprintf`, `snprintf`, `scanf`, `fscanf`,
-`sscanf`) with literal formats and integer and string conversions, a run's stdout, stderr and exit
-status being what it is compared on, the repo's own standard headers
-(`stdio.h`, `stdlib.h`, `stddef.h`, `limits.h`, `stdbool.h`,
-`stdint.h`, agreeing with glibc's on x86-64), enums, casts,
+`sscanf`) with literal formats and integer and string conversions,
+string.h's search, compare and copying functions (`strlen`, `strcmp`,
+`strncmp`, `strchr`, `strrchr`, `strstr`, `strspn`, `strcspn`, `memchr`,
+`memcmp`, `memcpy`, `memmove`, `memset`, `strcpy`, `strncpy`, `strcat`,
+`strncat`), stdlib.h's conversions and integer arithmetic (`atoi`,
+`atol`, `atoll`, `strtol`, `strtoll`, `strtoul`, `strtoull`, `abs`,
+`labs`, `llabs`, `div`, `ldiv`, `lldiv`), ctype.h's fourteen functions,
+locale.h's `setlocale` for the `"C"` locale and `errno`, a run's stdout,
+stderr and exit status being what it is compared on, the repo's own
+standard headers (`stdio.h`, `stdlib.h`, `stddef.h`, `limits.h`,
+`stdbool.h`, `stdint.h`, `string.h`, `ctype.h`, `locale.h`, `errno.h`,
+agreeing with glibc's on x86-64), enums, casts,
 typedefs, integer constant expressions and `_Static_assert`, `sizeof` and
 `_Alignof`, a static type checker, the `crun` CLI, and pointers (address-of, dereference, arithmetic,
 comparison and subtraction within an array, loads and stores through them,
@@ -88,9 +96,13 @@ whole-struct copy — are told from the ones C makes undefined.
 A detection mode (`crun --detect`) traps on signed overflow, undefined
 left shifts, misaligned pointer casts, truncated addresses, an access
 through a type the effective-type rule refuses, a printf argument its
-conversion's type cannot represent (`fmtArg`) and a scanf value its
-object cannot (`scanRange`) instead of wrapping; on the corpus it traps on every input a sanitizer flags, with the trap the sanitizer's label names, and changes no
-other result. Each trap names its C11 Annex J.2 entries
+conversion's type cannot represent (`fmtArg`), a scanf value its
+object cannot (`scanRange`), a null pointer passed to a library function
+(`nullArg`), a character function's argument that is neither `EOF` nor
+an `unsigned char` (`ctypeArg`) and an `atoi` value out of `int`
+(`convRange`) instead of wrapping or going on; on the corpus it traps on every input a sanitizer flags, with the trap the sanitizer's label names, and changes no
+other result. A copy between overlapping objects other than `memmove`'s
+(`overlap`) traps in both modes. Each trap names its C11 Annex J.2 entries
 (`docs/semantics.md` §5.5), and `crun --report` prints a run as one JSON
 object: defined with its result, a program's exit with its status,
 undefined with the entry and location, or stopped by a resource limit, a

@@ -243,15 +243,27 @@ defined mode, and `strtol` of an unterminated array `oobDeref`.
 functions, `__lib_strto` among them, and ctype.c's, which its `isspace`
 links.
 
+The corpus's program-level programs `tokenize` (string.h's search and
+compare functions), `num_parse` (the strto and ato families, `errno`,
+`abs` and `div`), `char_class` (ctype.h and `setlocale`) and `buf_shift`
+(the copying functions) call every function of this record in a DEFINED
+vector, each agreeing with the five builds in both modes. `buf_shift`'s
+two UB vectors, a `memcpy` between overlapping ranges and a `memcpy` of a
+null pointer with a size of 0, are `memcpy-param-overlap` and
+`invalid-null-argument` in `bench/baseline/buf_shift.ub.txt`;
+`runDetectOracle` runs each program-level UB vector as `main` in
+detection mode and requires `overlap` for the five `*-param-overlap`
+labels and `nullArg` for `invalid-null-argument`.
+
 ## Consequences
 
 The JSON AST schema is 24 and the semantics version 21. No step changes:
 a library function in C runs as the program's own functions do, so no
 `Step` constructor, `step?` arm or `step_iff` case is added for it, and
 its traps are the core's. Every program including `stdlib.h` gains the
-three result structs in its JSON. No corpus program calls a function in
-C, so every baseline, differential result and translation-validation
-count is unchanged. A later function written in C is a definition in a
+three result structs in its JSON. Until the four corpus programs above,
+no corpus program called a function in C, so every earlier baseline,
+differential result and translation-validation count is unchanged. A later function written in C is a definition in a
 `frontend/lib` unit, a `_LIB_C` row and a prototype; one that needs
 another library name links its unit by naming it.
 

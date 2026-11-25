@@ -1,0 +1,2 @@
+bench/corpus/buf_shift/vectors/07-overlap.json	memcpy-param-overlap
+bench/corpus/buf_shift/vectors/08-null-paste.json	invalid-null-argument

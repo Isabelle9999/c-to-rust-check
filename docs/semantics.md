@@ -3290,6 +3290,11 @@ statuses above 255, by return and by `exit`.  With formatted I/O (§5.21):
 `table_fmt`, a column formatter on printf's flags and lengths, and
 `num_reader`, a scanf loop over each integer conversion, ten vectors
 each, and `line_parse`, a `fgets` and `sscanf` record parser, seven.
+With the library (§5.22): `tokenize`, a word splitter on string.h's
+search functions, eight; `num_parse`, a number checker on the strto and
+ato families, `abs` and `div`, ten; `char_class`, a ctype census over
+stdin, eight; and `buf_shift`, a line editor on the copying functions,
+six DEFINED and two UB.
 
 **Not yet supported**: environment variables (`getenv` is not declared;
 a vector with `env` is reported as not supported); `offsetof` and
@@ -3978,6 +3983,45 @@ unterminated `char[2]` `oobDeref`.  pytest:
 `tests/oracle/ctype_all.c`, the fourteen functions on -1 to 255, under
 gcc and clang against glibc and under the semantics, one stdout and exit
 code.
+
+Corpus, program-level programs (§5.20) at zero divergence against the
+five builds and in both modes on every DEFINED vector.  `tokenize` reads
+stdin with `fgets`, cuts the newline `memchr` finds and splits each line
+into words by `strspn` and `strcspn` over blanks and commas; it matches a
+keyword by `strcmp` and a `no` prefix by `strncmp`, splits `key=value` at
+`strchr`'s `=`, names a file's suffix by `strrchr`, gives where `strstr`
+finds a needle, orders two fields by `memcmp` and pads by the widest
+`strlen`; an unknown keyword or a missing operand is a line on stderr and
+status 1.  `num_parse`, `driver [-b BASE] [-g GROUP] [-u] [-l] NUM...`,
+takes the base from `atoi` and the group from `atol` and `atoll`, and
+converts each number by `strtol`, `strtoll`, `strtoul` or `strtoull` by
+flag, `errno` set to 0 before each call, checking `endptr` for no digits
+and trailing bytes and `errno` for `ERANGE` on each, both limits and
+`strtoul` of a negative number among them; it prints each signed number's
+magnitude and its quotient and remainder by `abs` and `div`, `labs` and
+`ldiv` past `int`, or `llabs` and `lldiv`; a bad flag, base or group
+gives status 2.  `char_class` calls `setlocale(LC_ALL, "C")` and checks
+its name, reads stdin with `getchar`, counts each byte as an `unsigned
+char` in the twelve classes, `EOF` in none, control bytes, `DEL` and
+bytes above 127 among them, and prints the input folded by `toupper` and
+`tolower`, cut at 47 bytes.  `buf_shift` edits one line in a block it
+allocates by commands in its arguments: `strcpy`, `strncpy` padded and
+cut, `strcat`, `strncat` shorter and longer than its source, an insert
+and a delete by `memmove` over the overlapping tail, a yank into a block
+of its own and a doubling through a fresh one by `memcpy`, a paste, and a
+clear by `memset`; a command that does not fit is a line on stderr and
+status 1.  Its two UB vectors are a `memcpy` within the line between
+overlapping ranges, `memcpy-param-overlap` under the address sanitizer,
+and a paste before any yank, `memcpy` of a null pointer with a size of
+0, `invalid-null-argument` under the undefined behavior sanitizer's
+nonnull check; `runDetectOracle` runs each vector a program's
+`bench/baseline/<name>.ub.txt` lists as `main` in detection mode and
+requires a trap the label allows, `overlap` for the five
+`*-param-overlap` labels and `nullArg` for `invalid-null-argument`.
+Every function of this section is called by a DEFINED vector.  No
+DEFINED vector gives `atoi` a value out of `int`, a ctype function a value
+out of range or `abs` a minimum, since a DEFINED vector runs without a
+trap in detection mode; those stay `runStrto`'s and `runCtype`'s.
 
 ---
 
