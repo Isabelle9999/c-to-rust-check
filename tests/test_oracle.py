@@ -920,3 +920,167 @@ def test_battery_outcomes(tmp_path: Path) -> None:
     for expect in ((8, 3), (7, 2)):
         with pytest.raises(SystemExit):
             run_battery(str(tmp_path), 1000, expect)
+
+
+def test_battery_explain(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # each failing vector's kind from the gcc and clang builds, its entry
+    # checked against it, and --check
+    import json
+
+    import battery
+    from battery import explain, render, run_battery
+
+    def pat(p: str) -> dict[str, object]:
+        # no is_regex: exact
+        return {"pattern": p}
+
+    # an unused variable: a warning only
+    warn = '#include <stdio.h>\nint main(void) {\n  int u;\n  puts("ok");\n  return 0;\n}\n'
+    no, ok = {"stdout": pat("no\n")}, {"stdout": pat("ok\n")}
+    lib = {"main.c": warn}
+    base = tmp_path / "corpus" / "Public-Tests" / "B01_synthetic"
+    _battery_case(base, "a_libc", lib, {"1.json": no, "2.json": no, "3.json": ok})
+    _battery_case(base, "b_oob", {"main.c": _OOB}, {f"{i}.json": {} for i in (1, 2, 3)})
+    # the build's -I finds this stdio.h, the front end's -iquote does not
+    nb = {
+        "main.c": '#include <stdio.h>\nint main(void) { puts("x"); return 0; }\n',
+        "stdio.h": "#error native\n",
+    }
+    _battery_case(base, "c_nobuild", nb, {"1.json": {"stdout": pat("y\n")}})
+    mth = "#include <math.h>\nint main(void) { return 0; }\n"
+    _battery_case(base, "d_rej", {"main.c": mth}, {"1.json": {}})
+
+    def c(cause: str) -> dict[str, str]:
+        return {"kind": "compilers", "cause": cause}
+
+    def d(i: str) -> dict[str, str]:
+        return {"kind": "divergence", "cause": "c" + i, "id": i}
+
+    causes = {
+        "a_libc/1.json": c("glibc"),
+        "a_libc/3.json": c("x"),
+        "a_libc/9.json": c("x"),
+        "b_oob/1.json": d("D1"),
+        "b_oob/2.json": d("D9"),
+        "b_oob/3.json": c("x"),
+        "c_nobuild/1.json": c("x"),
+        "d_rej/1.json": c("x"),
+    }
+    cf = tmp_path / "causes.json"
+    cf.write_text(json.dumps(causes))
+    head = "### Battery 01's executable vectors"
+    docs = f"## 6\n\n{head}\n\nD1 is one.\n\n---\n\nD9 is after the rule.\n"
+    corpus = str(tmp_path / "corpus")
+    rows = run_battery(corpus, 1000, (4, 0))
+    unx = explain(rows, corpus, str(cf), docs)
+    want = [
+        ("a_libc", "1.json", "fail", "compilers: glibc"),
+        ("a_libc", "2.json", "fail", "unexplained"),
+        ("a_libc", "3.json", "pass", "unexplained"),
+        ("b_oob", "1.json", "trapped", "divergence D1: cD1"),
+        ("b_oob", "2.json", "trapped", "unexplained"),
+        ("b_oob", "3.json", "trapped", "unexplained"),
+        ("c_nobuild", "1.json", "fail", "unexplained"),
+        ("d_rej", "1.json", "rejected", "unexplained"),
+    ]
+    got = [(r["case"], r["vec"], r["outcome"], r["expl"]) for r in rows]
+    assert got == want, got
+    assert unx == [
+        ["a_libc", "2.json", "fail", "no entry"],
+        ["a_libc", "3.json", "pass", "entry, outcome pass"],
+        ["a_libc", "9.json", "no such vector", "entry"],
+        ["b_oob", "2.json", "trapped", "D9 not in docs/semantics.md's subsection"],
+        ["b_oob", "3.json", "trapped", "entry compilers, computed divergence"],
+        ["c_nobuild", "1.json", "fail", "gcc build fails"],
+        ["d_rej", "1.json", "rejected", "entry, outcome rejected"],
+    ], unx
+    lines = render(rows, "c0", 1000, unx).splitlines()
+    assert lines[-1] == "unexplained: 7"
+    assert "## Unexplained" in lines
+    assert "| a_libc | 9.json | no such vector | entry |" in lines
+    for bad in ({"kind": "compilers"}, {"kind": "divergence", "cause": "x"}, d("D0")):
+        cf.write_text(json.dumps({"a_libc/1.json": bad}))
+        with pytest.raises(SystemExit) as e:
+            explain(rows, corpus, str(cf), docs)
+        assert "a_libc/1.json" in str(e.value), bad
+    # --check, over a corpus of the explained test case only
+    ok_root = tmp_path / "ok"
+    oks = ok_root / "Public-Tests" / "B01_synthetic"
+    _battery_case(oks, "a_libc", lib, {"1.json": no, "2.json": no})
+    out, df = tmp_path / "results.md", tmp_path / "semantics.md"
+    df.write_text(docs)
+    cf.write_text(json.dumps({"a_libc/1.json": c("a"), "a_libc/2.json": c("b")}))
+    for k, v in (("_OUT", out), ("_CAUSES", cf), ("_DOCS", df)):
+        monkeypatch.setattr(battery, k, str(v))
+    monkeypatch.setattr(battery, "_EXPECT", (1, 0))
+
+    def run(check: bool) -> int:
+        args = ["battery.py", "--root", str(ok_root), "--fuel", "1000"]
+        monkeypatch.setattr(sys, "argv", args + ["--check"] * check)
+        try:
+            battery.main()
+        except SystemExit as e:
+            return int(e.code or 0)
+        return 0
+
+    assert run(False) == 0
+    text = out.read_text()
+    assert text.splitlines()[-1] == "unexplained: 0"
+    assert "| a_libc | 2.json | fail | stdout | 5 | compilers: b |" in text, text
+    capsys.readouterr()
+    # one byte changed, then restored
+    cases = [(text.replace("# B", "! B", 1), 1, "+# Battery 01"), (text, 0, "")]
+    for t, code, diff in cases:
+        out.write_text(t)
+        assert run(True) == code, t[:20]
+        assert diff in capsys.readouterr().out
+        assert out.read_text() == t
+    cf.write_text(json.dumps({"a_libc/1.json": c("a")}))
+    assert run(False) == 1
+    assert out.read_text().splitlines()[-1] == "unexplained: 1"
+    capsys.readouterr()
+    assert run(True) == 1
+    assert capsys.readouterr().out == ""
+
+
+def test_battery_results() -> None:
+    # the committed results, causes and docs agree
+    import json
+    import re
+
+    from battery import _OUTCOMES, _subsection
+
+    d = os.path.join(_ROOT, "bench", "battery01")
+    with open(os.path.join(d, "results.md")) as f:
+        lines = f.read().splitlines()
+    with open(os.path.join(d, "causes.json")) as f:
+        causes = json.load(f)
+    with open(os.path.join(_ROOT, "docs", "semantics.md")) as f:
+        sub = _subsection(f.read())
+    assert lines[-1] == "unexplained: 0"
+    i = lines.index("## Vectors")
+    rows = []
+    for ln in lines[i + 4 :]:
+        if not ln.startswith("|"):
+            break
+        rows.append([c.strip() for c in re.split(r"(?<!\\)\|", ln)[1:-1]])
+    assert len(rows) > 0
+    for o in _OUTCOMES:
+        assert f"- {o}: {sum(r[2] == o for r in rows)}" in lines, o
+    with open(os.path.join(_ROOT, "scripts", "fetch_battery.sh")) as f:
+        pin = re.search(r"^commit=(\w+)$", f.read(), re.M)
+    assert pin and f"commit: {pin.group(1)}" in lines
+    by = {f"{r[0]}/{r[1]}": r[5] for r in rows}
+    for k, e in causes.items():
+        kind = "compilers:" if e["kind"] == "compilers" else f"divergence {e['id']}:"
+        assert by.get(k, "").startswith(kind), k
+        if e["kind"] == "divergence":
+            assert re.search(rf"\b{e['id']}\b", sub), k
+    with open(os.path.join(_ROOT, "README.md")) as f:
+        readme = " ".join(f.read().split())
+    fr = [ln.split(": ")[-1] for ln in lines if ln.startswith("pass fraction")]
+    assert len(fr) == 2
+    for x in fr:
+        assert x in readme, x

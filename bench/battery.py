@@ -1,32 +1,50 @@
 """Battery 01 of the public test corpus: each executable vector run under
 the semantics, its outcome written to bench/battery01/results.md.
 
-    python3 bench/battery.py [--root DIR] [--fuel N]
+    python3 bench/battery.py [--root DIR] [--fuel N] [--check]
 
 Without --root the corpus is fetched by scripts/fetch_battery.sh at its
 pinned commit. A vector runs as crun's main with argv[0] ./driver, then its
 argv and stdin; a vector not marked has_ub in defined mode, one marked
-has_ub in detection mode, for the UB report. Exits 1 when a vector is
-unexplained.
+has_ub in detection mode, for the UB report. A vector that fails, traps or
+runs out of fuel also runs under plain gcc and clang builds, and is
+explained by its bench/battery01/causes.json entry: compilers when the
+semantics exited and both builds give its rc, stdout and stderr, otherwise
+a divergence that docs/semantics.md's battery subsection names. Exits 1
+when a vector is unexplained.
+
+--check regenerates the results in memory, without writing, and exits 1,
+printing a unified diff, when they differ from the committed
+bench/battery01/results.md, or when a vector is unexplained. It is the CI
+job's command, not yet wired into CI.
 """
 
 from __future__ import annotations
 
 import argparse
+import difflib
 import glob
 import json
 import os
 import re
-import string
 import subprocess
 import sys
 import tempfile
 from typing import NoReturn
 
+from gen_baselines import _BASE_FLAGS, _compile_one, _run_program
+
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _CRUN = os.path.join(_ROOT, ".lake", "build", "bin", "crun")
 _OUT = os.path.join(_ROOT, "bench", "battery01", "results.md")
+_CAUSES = os.path.join(_ROOT, "bench", "battery01", "causes.json")
+_DOCS = os.path.join(_ROOT, "docs", "semantics.md")
+_HEAD = "### Battery 01's executable vectors"
 _FUEL = 10_000_000
+
+# 43 test cases and 13 has_ub vectors: the decision record's counts at the
+# pinned commit
+_EXPECT = (43, 13)
 
 # a vector's keys
 _KEYS = {"argv", "stdin", "env", "rc", "stdout", "stderr", "has_ub", "note"}
@@ -63,11 +81,13 @@ def pattern_re(p: str, name: str) -> str:
     def bad(why: str) -> NoReturn:
         _stop(f"{name}: pattern {p!r}: {why}")
 
-    # an escape: control, perl class, or ascii punctuation; the crate's
-    # \< and \> are word boundaries
+    # an escape: control, perl class, or any other ascii neither letter nor
+    # digit, a literal; the crate's \< and \> are word boundaries
     def esc(i: int) -> str:
         e = p[i + 1 : i + 2]
-        if e and (e in "ntrdDsSwW" or e in string.punctuation and e not in "<>"):
+        if e and (
+            e in "ntrdDsSwW" or e.isascii() and not e.isalnum() and e not in "<>"
+        ):
             return "\\" + e
         bad(f"escape \\{e}")
 
@@ -131,12 +151,12 @@ def pattern_re(p: str, name: str) -> str:
 
 def _pattern(v: object, name: str) -> tuple[bool, str] | None:
     """A stdout or stderr pattern as (is_regex, text), the regex
-    translated; None when absent."""
+    translated; None when absent. is_regex defaults to false."""
     if v is None:
         return None
-    if not isinstance(v, dict) or set(v) != {"pattern", "is_regex"}:
+    if not isinstance(v, dict) or set(v) - {"is_regex"} != {"pattern"}:
         _stop(f"{name}: pattern {v!r} is not {{pattern, is_regex}}")
-    if v["is_regex"]:
+    if v.get("is_regex"):
         return True, pattern_re(v["pattern"], name)
     return False, v["pattern"]
 
@@ -245,6 +265,8 @@ def _row(case: str, vec: str, v: dict | None) -> dict:
         "j2": "",
         "loc": "",
         "expl": "",
+        # the semantics' exit: rc, stdout, stderr
+        "got": None,
     }
 
 
@@ -304,6 +326,7 @@ def run_battery(root: str, fuel: int, expect: tuple[int, int]) -> list[dict]:
                 row["detail"] = f"at {rep['loc']}" if rep["loc"] else ""
             elif kind == "exit":
                 row["ubres"] = "no trap"
+                row["got"] = (rep["rc"], _bytes(rep["stdout"]), _bytes(rep["stderr"]))
                 diff = []
                 if rep["rc"] != v["rc"] & 255:
                     diff.append(f"rc {rep['rc']} not {v['rc'] & 255}")
@@ -322,6 +345,122 @@ def run_battery(root: str, fuel: int, expect: tuple[int, int]) -> list[dict]:
     return rows
 
 
+def _subsection(docs: str) -> str:
+    """docs/semantics.md's battery subsection, up to the next heading or
+    rule; empty when absent."""
+    i = docs.find(_HEAD + "\n")
+    if i < 0:
+        return ""
+    rest = docs[i + len(_HEAD) :]
+    m = re.search(r"^(?:#{1,3} |---$)", rest, re.M)
+    return rest[: m.start()] if m else rest
+
+
+def _native(src: str, td: str) -> tuple[dict[str, str] | None, str]:
+    """src's units in name order built with gcc and clang, each as driver
+    in its own directory; None and the reason when a build fails."""
+    srcs = sorted(glob.glob(os.path.join(src, "*.c")))
+    # no -Werror: the repo's own rule, and a warning changes no code
+    flags = [f for f in _BASE_FLAGS if f != "-Werror"] + ["-I", src]
+    exes = {}
+    for cc in ("gcc", "clang"):
+        os.makedirs(os.path.join(td, cc))
+        exes[cc] = os.path.join(td, cc, "driver")
+        try:
+            _compile_one(cc, flags, srcs, exes[cc])
+        except RuntimeError:
+            return None, f"{cc} build fails"
+    return exes, ""
+
+
+def _kind(
+    got: tuple[int, bytes, bytes] | None, exes: dict[str, str], v: dict
+) -> tuple[str | None, str]:
+    """compilers when the semantics exited and both builds give its rc,
+    stdout and stderr, else divergence; None and the reason when a run
+    times out."""
+    same = got is not None
+    for cc, exe in exes.items():
+        rc, out, err, to = _run_program(exe, v["argv"], v["stdin"])
+        if to:
+            return None, f"{cc} run times out"
+        same = same and (rc, out, err) == got
+    return ("compilers" if same else "divergence"), ""
+
+
+def _entry(k: str, e: object, path: str) -> dict:
+    """A causes.json entry, {kind, cause} and a divergence's id; stops on
+    any other shape."""
+    keys = {"kind", "cause"}
+    if isinstance(e, dict) and e.get("kind") == "divergence":
+        keys |= {"id"}
+    if (
+        not isinstance(e, dict)
+        or set(e) != keys
+        or e["kind"] not in ("compilers", "divergence")
+        or not isinstance(e["cause"], str)
+        or not e["cause"]
+        or "id" in e
+        and not (isinstance(e["id"], str) and re.fullmatch(r"D[1-9][0-9]*", e["id"]))
+    ):
+        _stop(f"{path}: {k}: entry {e!r} is not {{kind, cause}} or a divergence's id")
+    return e
+
+
+def explain(rows: list[dict], root: str, causes: str, docs: str) -> list[list[str]]:
+    """Each failing, trapping or out-of-fuel vector's explanation column
+    from the causes file, its kind computed from the gcc and clang builds,
+    a divergence's id named in the docs text's battery subsection; the
+    unexplained as [test case, vector, outcome, reason], an entry for a
+    vector that needs none among them."""
+    with open(causes, encoding="utf-8") as f:
+        cs = {k: _entry(k, e, causes) for k, e in json.load(f).items()}
+    sub = _subsection(docs)
+    cases = {n: (src, vs) for n, src, vs in find_cases(os.path.abspath(root))}
+    unx = []
+    done = set()
+    with tempfile.TemporaryDirectory() as td:
+        exes: dict[str, tuple[dict[str, str] | None, str]] = {}
+        for r in rows:
+            if r["outcome"] not in _EXPLAIN:
+                continue
+            k = f"{r['case']}/{r['vec']}"
+            done.add(k)
+            src, vs = cases[r["case"]]
+            if r["case"] not in exes:
+                exes[r["case"]] = _native(src, os.path.join(td, r["case"]))
+            built, why = exes[r["case"]]
+            kind = None
+            if built:
+                path = os.path.join(os.path.dirname(vs[0]), r["vec"])
+                kind, why = _kind(r["got"], built, load_vector(path, k))
+            e = cs.get(k)
+            if e is None:
+                why = "no entry"
+            elif kind and e["kind"] != kind:
+                why = f"entry {e['kind']}, computed {kind}"
+            elif kind == "divergence" and not re.search(rf"\b{e['id']}\b", sub):
+                why = f"{e['id']} not in docs/semantics.md's subsection"
+            elif kind:
+                r["expl"] = (
+                    f"compilers: {e['cause']}"
+                    if kind == "compilers"
+                    else f"divergence {e['id']}: {e['cause']}"
+                )
+                continue
+            r["expl"] = "unexplained"
+            unx.append([r["case"], r["vec"], r["outcome"], why])
+    by = {f"{r['case']}/{r['vec']}": r for r in rows if r["vec"]}
+    for k in sorted(set(cs) - done):
+        r = by.get(k)
+        case, _, vec = k.partition("/")
+        if r:
+            r["expl"] = "unexplained"
+        out = r["outcome"] if r else "no such vector"
+        unx.append([case, vec, out, f"entry, outcome {out}" if r else "entry"])
+    return sorted(unx)
+
+
 def _cell(s: str) -> str:
     return s.replace("\\", "\\\\").replace("|", "\\|").replace("\n", " ")
 
@@ -335,8 +474,17 @@ def _table(head: list[str], rows: list[list[str]]) -> list[str]:
     return out + ["| " + " | ".join(_cell(c) for c in r) + " |" for r in rows]
 
 
-def render(rows: list[dict], commit: str, fuel: int) -> str:
-    """The results as Markdown."""
+def render(
+    rows: list[dict], commit: str, fuel: int, unx: list[list[str]] | None = None
+) -> str:
+    """The results as Markdown; unx as explain gives it, or each row marked
+    unexplained with no entry."""
+    if unx is None:
+        unx = [
+            [r["case"], r["vec"], r["outcome"], "no entry"]
+            for r in rows
+            if r["expl"] == "unexplained"
+        ]
     vecs = [r for r in rows if r["vec"]]
     defd = [r for r in vecs if not r["ub"]]
     out_cases = {
@@ -394,7 +542,10 @@ def render(rows: list[dict], commit: str, fuel: int) -> str:
             if r["ub"]
         ],
     )
-    lines += ["", f"unexplained: {sum(r['expl'] == 'unexplained' for r in rows)}", ""]
+    if unx:
+        lines += ["", "## Unexplained", ""]
+        lines += _table(["test case", "vector", "outcome", "reason"], unx)
+    lines += ["", f"unexplained: {len(unx)}", ""]
     return "\n".join(lines)
 
 
@@ -402,6 +553,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Battery 01's executable vectors")
     ap.add_argument("--root")
     ap.add_argument("--fuel", type=int, default=_FUEL)
+    ap.add_argument("--check", action="store_true")
     a = ap.parse_args()
     if a.root:
         root, commit = os.path.abspath(a.root), "none (--root)"
@@ -421,13 +573,29 @@ def main() -> None:
             text=True,
             check=True,
         ).stdout.strip()
-    # 43 test cases and 13 has_ub vectors: the decision record's counts at
-    # the pinned commit
-    rows = run_battery(root, a.fuel, (43, 13))
-    os.makedirs(os.path.dirname(_OUT), exist_ok=True)
-    with open(_OUT, "w", encoding="utf-8") as f:
-        f.write(render(rows, commit, a.fuel))
-    if any(r["expl"] == "unexplained" for r in rows):
+    rows = run_battery(root, a.fuel, _EXPECT)
+    with open(_DOCS, encoding="utf-8") as f:
+        docs = f.read()
+    unx = explain(rows, root, _CAUSES, docs)
+    text = render(rows, commit, a.fuel, unx)
+    if a.check:
+        old = ""
+        if os.path.exists(_OUT):
+            with open(_OUT, encoding="utf-8") as f:
+                old = f.read()
+        if old != text:
+            rel = os.path.relpath(_OUT, _ROOT)
+            d = difflib.unified_diff(
+                old.splitlines(True), text.splitlines(True), rel, rel + " (regenerated)"
+            )
+            sys.stdout.writelines(d)
+            sys.exit(1)
+    else:
+        os.makedirs(os.path.dirname(_OUT), exist_ok=True)
+        with open(_OUT, "w", encoding="utf-8") as f:
+            f.write(text)
+    if unx:
+        print(f"battery: {len(unx)} unexplained", file=sys.stderr)
         sys.exit(1)
 
 
