@@ -720,10 +720,12 @@ def test_battery_vectors(tmp_path: Path) -> None:
                 "stdout": None,
                 "stderr": None,
                 "ub": False,
+                "why": "",
             },
         ),
-        ({"has_ub": False}, {"ub": True}),
-        ({"has_ub": True, "note": "n"}, {"ub": True, "note": "n"}),
+        ({"has_ub": False}, {"ub": True, "why": ""}),
+        ({"has_ub": True, "note": "n"}, {"ub": True, "why": "", "note": "n"}),
+        ({"has_ub": "Integer overflow"}, {"ub": True, "why": "Integer overflow"}),
         (
             {"stdout": {"pattern": "a$", "is_regex": True}, "rc": 3},
             {"stdout": (True, "a\\Z"), "rc": 3},
@@ -854,7 +856,7 @@ def test_battery_outcomes(tmp_path: Path) -> None:
     _battery_case(base, "d_oob", {"main.c": _OOB}, {"1.json": {}})
     loop = "int main(void) {\n  for (;;) {\n  }\n}\n"
     _battery_case(base, "e_loop", {"main.c": loop}, {"1.json": {}})
-    ub1 = {"argv": ["a"], "has_ub": True, "note": "overflow"}
+    ub1 = {"argv": ["a"], "has_ub": "Integer overflow", "note": "overflow"}
     _battery_case(
         base, "f_ub", {"main.c": _UB}, {"1.json": ub1, "2.json": {"has_ub": False}}
     )
@@ -911,9 +913,9 @@ def test_battery_outcomes(tmp_path: Path) -> None:
         "pass fraction, non-UB vectors of test cases neither rejected nor"
         " unsupported: 2/6 (33.3%)",
         f"| {rej} | 1 | 2 |",
-        "| f_ub | 1.json | overflow | signedOverflow | 36 | main.c:4:3 |",
-        "| f_ub | 2.json |  | no trap |  |  |",
-        f"| c_math | 2.json | math | rejected: {rej} |  |  |",
+        "| f_ub | 1.json | Integer overflow | overflow | signedOverflow | 36 | main.c:4:3 |",
+        "| f_ub | 2.json |  |  | no trap |  |  |",
+        f"| c_math | 2.json |  | math | rejected: {rej} |  |  |",
     ):
         assert s in lines, s
     assert lines[-1] == "unexplained: 4"

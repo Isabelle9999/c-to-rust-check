@@ -47,7 +47,9 @@ that fails.
   absent; anything else stops the runner. A non-empty `env` makes the
   vector `unsupported (env)`. A `has_ub` key, `false` too, marks the
   vector, which runs in detection mode with the trap, J.2 entry and
-  location in the UB report; every other vector runs in defined mode.
+  location in the UB report, beside the `has_ub` value when it is a
+  string, the corpus's description of the undefined behavior, and the
+  `note`; every other vector runs in defined mode.
 - **Patterns.** An exact pattern is compared as bytes with its UTF-8; a
   regex is translated for `re.search` over the output decoded as UTF-8
   with replacement: `$` outside a class becomes `\Z`, since the corpus's
@@ -125,8 +127,14 @@ vector needs an explanation and `causes.json` is empty: 139/208 (66.8%)
 of the vectors not marked `has_ub` pass, and 139/139 (100.0%) of those
 of accepted test cases. The rejections are floating types (`RejectFloat`,
 `math.h`, and two typedefs of a struct or union with a `double` member),
-variable length arrays, `alloca.h`, `iso646.h` and `fread`. The UB report
-gives a trap for each of the twelve `has_ub` vectors that run.
+`RejectVLA`, `alloca.h`, `iso646.h` and `fread`. Of the two `RejectVLA`
+test cases, `031_disjoint_arrays`'s `int out[len]` is a variable length
+array (6.7.6.2p4), but `037_cast_to_char_ptr_int_no_strict_aliasing`'s
+`char raw[sizeof(x)]` is not, `sizeof(x)` being an integer constant
+expression (6.6p6): the front end rejects any name in an array length
+but an enumeration constant, one under `sizeof` too, a gap left for a
+later item. The UB report gives a trap for each of the twelve `has_ub`
+vectors that run, beside its `has_ub` text.
 
 ## Consequences
 

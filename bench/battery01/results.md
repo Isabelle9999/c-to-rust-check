@@ -265,20 +265,20 @@ pass fraction, non-UB vectors of test cases neither rejected nor unsupported: 13
 
 ## UB report
 
-| test case | vector | note | trap | J.2 | location |
-|---|---|---|---|---|---|
-| 009_stack_buffer_overflow | test07_overflow_buf2.json |  | indexOOB | 49 | main.c:42:13 |
-| 009_stack_buffer_overflow | test09_overflow_int2.json |  | convRange | 119 | main.c:94:13 |
-| 010_integer_overflow | overflow.json |  | fmtArg | 154 | main.c:8:5 |
-| 011_uninit_char_ptr | bad.json |  | uninitRead | 11 | main.c:17:5 |
-| 012_uninit_int_ptr | bad.json |  | uninitRead | 11 | main.c:14:5 |
-| 015_return_stack_buffer | bad.json |  | deadPtrUse | 10 | main.c:8:5 |
-| 016_divide_by_zero_float | test04.json |  | rejected: RejectUnsupported(include <math.h>) |  |  |
-| 017_signed_length_confusion | test01.json |  | oobDeref | 47 | main.c:39:13 |
-| 017_signed_length_confusion | test08.json |  | oobDeref | 47 | main.c:39:13 |
-| 019_integer_overflow_char_max_multiply | bad.json |  | fmtArg | 154 | main.c:18:5 |
-| 022_stdlib_div | test06.json |  | divByZero | 45 | main.c:10:11 |
-| 030_mutable_buffer_overlap_extrahard | test04.json |  | signedOverflow | 36 | main.c:8:9 |
-| 030_mutable_buffer_overlap_extrahard | test06.json |  | scanRange | 166 | main.c:23:9 |
+| test case | vector | has_ub | note | trap | J.2 | location |
+|---|---|---|---|---|---|---|
+| 009_stack_buffer_overflow | test07_overflow_buf2.json | Buffer overflow |  | indexOOB | 49 | main.c:42:13 |
+| 009_stack_buffer_overflow | test09_overflow_int2.json | This test should segfault |  | convRange | 119 | main.c:94:13 |
+| 010_integer_overflow | overflow.json | Integer overflow |  | fmtArg | 154 | main.c:8:5 |
+| 011_uninit_char_ptr | bad.json | Program is killed after segmentation fault |  | uninitRead | 11 | main.c:17:5 |
+| 012_uninit_int_ptr | bad.json | Uses an uninitialized pointer |  | uninitRead | 11 | main.c:14:5 |
+| 015_return_stack_buffer | bad.json | Returns buffer allocated on the stack |  | deadPtrUse | 10 | main.c:8:5 |
+| 016_divide_by_zero_float | test04.json | Divides by zero: floating point |  | rejected: RejectUnsupported(include <math.h>) |  |  |
+| 017_signed_length_confusion | test01.json | buffer overflow or fail in call to fgets |  | oobDeref | 47 | main.c:39:13 |
+| 017_signed_length_confusion | test08.json | Possible buffer overflow |  | oobDeref | 47 | main.c:39:13 |
+| 019_integer_overflow_char_max_multiply | bad.json | This test exhibits integer overflow in C |  | fmtArg | 154 | main.c:18:5 |
+| 022_stdlib_div | test06.json | Divides by 0 |  | divByZero | 45 | main.c:10:11 |
+| 030_mutable_buffer_overlap_extrahard | test04.json | Overflow |  | signedOverflow | 36 | main.c:8:9 |
+| 030_mutable_buffer_overlap_extrahard | test06.json | Overflow |  | scanRange | 166 | main.c:23:9 |
 
 unexplained: 0

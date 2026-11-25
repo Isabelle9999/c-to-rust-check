@@ -4114,7 +4114,9 @@ are not run.  A test case's `.c` files are its translation units, given to
 (§5.20).  A vector not marked `has_ub` runs in defined mode
 (`crun --defined --report`); one marked `has_ub`, with any value, runs in
 detection mode and is left out of the pass count, its trap, J.2 entry and
-location listed beside its note in the results' UB report.  The exit code
+location listed beside its `has_ub` text and note in the results' UB
+report, the `has_ub` text being the value when it is a string, as the
+corpus uses it to describe the undefined behavior.  The exit code
 compared is `status & 255` against the vector's `rc`, 0 when absent;
 stdout and stderr are compared as bytes when the pattern is exact, the
 default when `is_regex` is absent, and with Python's `re.search` when it
@@ -4153,9 +4155,18 @@ corpus, so it has no vectors.
   `RejectUnsupported(typedef to non-scalar: raw_double_t)`: a typedef of a
   struct or union with a `double` member; the front end rejects the
   member's floating type and reports it as the typedef's.
-- `RejectVLA`: an array's length names something other than an
-  enumeration constant, which makes a variable length array (6.7.6.2p4),
-  and the semantics has none.
+- `RejectVLA`, in two test cases for two causes:
+  - `031_disjoint_arrays`'s `int out[len]`, whose length `len` is a
+    parameter, is a variable length array (6.7.6.2p4), and the semantics
+    has none.
+  - `037_cast_to_char_ptr_int_no_strict_aliasing`'s `char raw[sizeof(x)]`
+    is not one: `sizeof(x)` is an integer constant expression (6.6p6), so
+    by 6.7.6.2p4 the array has a constant size, and gcc and clang with
+    `-Wvla` accept it.  The front end's `_check_dim` rejects any name in
+    an array length other than an enumeration constant, one under
+    `sizeof` too, so this defined program is rejected: a front-end gap,
+    whose fix, `sizeof` in an array length through the elaborator, is a
+    later item.
 - `RejectUnsupported(include <alloca.h>)`: `alloca` is not a standard
   function, and the repo's standard headers do not include its header.
 - `RejectUnsupported(preprocessor: iso646.h: No such file or directory)`:

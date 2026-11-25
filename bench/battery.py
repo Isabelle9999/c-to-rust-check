@@ -178,6 +178,8 @@ def load_vector(path: str, name: str) -> dict:
         "stderr": _pattern(v.get("stderr"), name),
         # any has_ub key, false too
         "ub": "has_ub" in v,
+        # has_ub's text
+        "why": v["has_ub"] if isinstance(v.get("has_ub"), str) else "",
         "note": v.get("note") or "",
     }
 
@@ -257,6 +259,7 @@ def _row(case: str, vec: str, v: dict | None) -> dict:
         "case": case,
         "vec": vec,
         "ub": bool(v and v["ub"]),
+        "why": v["why"] if v else "",
         "note": v["note"] if v else "",
         "outcome": "no vectors",
         "detail": "",
@@ -535,9 +538,9 @@ def render(
     )
     lines += ["", "## UB report", ""]
     lines += _table(
-        ["test case", "vector", "note", "trap", "J.2", "location"],
+        ["test case", "vector", "has_ub", "note", "trap", "J.2", "location"],
         [
-            [r["case"], r["vec"], r["note"], r["ubres"], r["j2"], r["loc"]]
+            [r["case"], r["vec"], r["why"], r["note"], r["ubres"], r["j2"], r["loc"]]
             for r in key
             if r["ub"]
         ],
