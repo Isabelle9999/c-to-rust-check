@@ -244,7 +244,7 @@
                 "name": "c"
               },
               "loc": {
-                "col": 47,
+                "col": 46,
                 "line": 15
               },
               "op": "=",
@@ -329,7 +329,7 @@
                 "name": "c"
               },
               "loc": {
-                "col": 47,
+                "col": 46,
                 "line": 16
               },
               "op": "=",
@@ -414,7 +414,7 @@
                 "name": "c"
               },
               "loc": {
-                "col": 47,
+                "col": 46,
                 "line": 17
               },
               "op": "=",
@@ -500,5 +500,5 @@
       "ret": "int"
     }
   ],
-  "schema_version": 20
+  "schema_version": 24
 }

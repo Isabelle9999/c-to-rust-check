@@ -78,6 +78,9 @@ inductive CExpr where
   | call    (name : String) (args : List CExpr)
   -- a call through a pointer to a function (C11 6.5.2.2p1)
   | callPtr (fn : CExpr) (args : List CExpr)
+  -- surface only: a call through a declaration without a prototype
+  -- (C11 6.5.2.2p6)
+  | callNp  (name : String) (args : List CExpr)
   -- surface: assign in expression position; elaborator lifts to CStmt.assign
   | assign  (op : String) (lhs : CExpr) (rhs : CExpr)
   -- explicit type conversion; evaluates operand then applies convert to target type
@@ -162,6 +165,10 @@ inductive CStmt where
   | goto     (label : String) (id : Nat)
   -- surface only: continue (6.8.6.2), lowered to a goto
   | contin
+  -- core only: a call whose arguments, after the default argument
+  -- promotions, do not match fn's parameters (C11 6.5.2.2p6), in number
+  -- when byCount
+  | badCall  (fn : String) (byCount : Bool) (args : List CExpr)
   | ret      (value : Option CExpr)
   | exprstmt (expr : CExpr)
   -- compound statement { ... } (C11 6.8.2); the elaborator keeps one that
@@ -183,12 +190,18 @@ end
 deriving instance Repr for CStmt, CCase
 deriving instance BEq for CStmt, CCase
 
+-- redecls: the types of its other declarations; npRets: the result types
+-- of its declarations without a prototype
 structure CFunc where
-  name   : String
-  ret    : CType
-  params : List Param
-  body   : List CStmt
-  loc    : Option Loc := none
+  name    : String
+  ret     : CType
+  params  : List Param
+  body    : List CStmt
+  loc     : Option Loc := none
+  redecls : List CType := []
+  npRets  : List CType := []
+  -- the library's own, from frontend/lib
+  lib     : Bool := false
   deriving Repr, BEq
 
 -- an object with static storage duration (C11 6.2.4p3): one at file scope,
@@ -204,6 +217,11 @@ structure CStatic where
   -- a string literal's object (6.4.5p6), read-only; bytes: its bytes,
   -- without the null
   lit     : Option (List Nat) := none
+  -- one of the three standard streams (C11 7.21.1p3), 0 stdin, 1 stdout,
+  -- 2 stderr
+  stream  : Option Nat := none
+  -- the library's own, from frontend/lib
+  lib     : Bool := false
   deriving Repr, BEq
 
 structure CProgram where
@@ -215,7 +233,7 @@ structure CProgram where
   asserts   : List (CExpr × Option Loc) := []
   statics   : List CStatic := []
   -- the library functions the program declared at file scope (C11 7.22.3's
-  -- four), in declaration order
+  -- four and 7.21.7's), in declaration order
   libs      : List String := []
   deriving Repr, BEq
 
@@ -231,6 +249,7 @@ partial def mapE {m : Type → Type} [Monad m] (f : CExpr → m CExpr) (e : CExp
     | .index b i       => do pure (CExpr.index (← g b) (← g i))
     | .call n as       => do pure (CExpr.call n (← as.mapM g))
     | .callPtr x as    => do pure (CExpr.callPtr (← g x) (← as.mapM g))
+    | .callNp n as     => do pure (CExpr.callNp n (← as.mapM g))
     | .assign o l r    => do pure (CExpr.assign o (← g l) (← g r))
     | .cast t x        => do pure (CExpr.cast t (← g x))
     | .addrOf x        => do pure (CExpr.addrOf (← g x))
@@ -275,6 +294,7 @@ partial def mapS {m : Type → Type} [Monad m] (f : CExpr → m CExpr) (s : CStm
   | .label n        => return .label n
   | .goto l i       => return .goto l i
   | .contin         => return .contin
+  | .badCall f b as => return .badCall f b (← as.mapM e)
 
 -- strip outermost codeLoc wrapper; identity on non-codeLoc statements
 def unLoc : CStmt → CStmt

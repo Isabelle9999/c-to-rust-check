@@ -1,4 +1,5 @@
 import CSemantics.Eval
+import CSemantics.Format
 
 -- a program's string literals' objects and their bytes, without the null
 def CProgram.lits (p : CProgram) : Std.HashMap String (List Nat) :=
@@ -194,6 +195,10 @@ inductive TypeError where
   -- C11 6.7.9p1-p7: an initializer list that does not fit its object, or
   -- one where only an expression can stand
   | BadInitializer  (msg : String)
+  -- C11 7.21.6.1p2, p9, 7.21.6.2p2, p13: a format not a string literal, or
+  -- one with a conversion C leaves undefined or that does not take its
+  -- argument's promoted type
+  | BadFormat       (callee : String) (msg : String)
   -- C11 6.2.5p19, 6.2.5p20, 6.7p7, 6.5.3.4p1, 6.5.6p2-3: void or a function
   -- type where a complete object type is needed (an object, a pointer's
   -- pointee in arithmetic or *, sizeof)
@@ -382,11 +387,12 @@ def isVoid : CType → Bool
   | .void _ => true
   | _       => false
 
--- no object has this type: void (6.2.5p19) or a function type (6.2.5p20),
--- so pointer arithmetic, indexing and sizeof refuse it
+-- no object has this type: void (6.2.5p19), a function type (6.2.5p20) or
+-- a struct the program never defines (6.2.5p22, size 0), so pointer
+-- arithmetic, indexing and sizeof refuse it
 def noObject : CType → Bool
-  | .void _ | .fn _ _ => true
-  | _                 => false
+  | .void _ | .fn _ _ | .struct _ 0 _ _ => true
+  | _                                   => false
 
 -- C11 6.3.2.3p1: a void * converts to and from a pointer to any object, so
 -- two pointers mix when either pointee is void; a pointer to a function has
@@ -583,9 +589,12 @@ private def checkCallArgs (enumTypes : List CEnumDef) (params : List Param)
     checkAssignable enumTypes p.ty a t *> checkCallArgs enumTypes ps as' ts
   | _, _, _ => .ok ()
 
--- C11 7.22.3: the allocation functions, by name
+-- C11 7.22.3: the allocation functions, by name, the library's own
+-- null check (7.1.4p1), its character check (7.4p1), its check of a
+-- conversion's int result (7.22.1p1), and 7.24's copying functions
 inductive HeapFn where
-  | malloc | calloc | realloc | free_
+  | malloc | calloc | realloc | free_ | libNonnull | libCtype | libInt
+  | memcpy | memmove | memset | strcpy | strncpy | strcat | strncat
   deriving Repr, BEq
 
 def heapFn? : String → Option HeapFn
@@ -593,11 +602,24 @@ def heapFn? : String → Option HeapFn
   | "calloc"  => some .calloc
   | "realloc" => some .realloc
   | "free"    => some .free_
+  | "__lib_nonnull" => some .libNonnull
+  | "__lib_ctype" => some .libCtype
+  | "__lib_int" => some .libInt
+  | "memcpy"  => some .memcpy
+  | "memmove" => some .memmove
+  | "memset"  => some .memset
+  | "strcpy"  => some .strcpy
+  | "strncpy" => some .strncpy
+  | "strcat"  => some .strcat
+  | "strncat" => some .strncat
   | _         => none
 
 -- each one's own prototype (7.22.3.1p1, 7.22.3.4p1, 7.22.3.5p1,
 -- 7.22.3.3p1), size_t as unsigned long on x86-64, parameters named as the
--- standard names them
+-- standard names them; the checks' void (const void *), void (int) and
+-- int (long); the copies'
+-- (7.24.2.1p1 to 7.24.2.4p1, 7.24.3.1p1, 7.24.3.2p1, 7.24.6.1p1), restrict
+-- left out
 def heapSig : HeapFn → CType × List Param
   | .malloc  => (.ptr (.void false) false, [⟨"size", .scalar x86_64.size false⟩])
   | .calloc  => (.ptr (.void false) false,
@@ -605,17 +627,109 @@ def heapSig : HeapFn → CType × List Param
   | .realloc => (.ptr (.void false) false,
       [⟨"ptr", .ptr (.void false) false⟩, ⟨"size", .scalar x86_64.size false⟩])
   | .free_   => (.void false, [⟨"ptr", .ptr (.void false) false⟩])
+  | .libNonnull => (.void false, [⟨"p", .ptr (.void true) false⟩])
+  | .libCtype => (.void false, [⟨"c", .scalar ⟨true, .int_⟩ false⟩])
+  | .libInt => (.scalar ⟨true, .int_⟩ false, [⟨"v", .scalar ⟨true, .long_⟩ false⟩])
+  | .memcpy  => (.ptr (.void false) false, [⟨"s1", .ptr (.void false) false⟩,
+      ⟨"s2", .ptr (.void true) false⟩, ⟨"n", .scalar x86_64.size false⟩])
+  | .memmove => (.ptr (.void false) false, [⟨"s1", .ptr (.void false) false⟩,
+      ⟨"s2", .ptr (.void true) false⟩, ⟨"n", .scalar x86_64.size false⟩])
+  | .memset  => (.ptr (.void false) false, [⟨"s", .ptr (.void false) false⟩,
+      ⟨"c", .scalar ⟨true, .int_⟩ false⟩, ⟨"n", .scalar x86_64.size false⟩])
+  | .strcpy  => (.ptr (.scalar mkCharType false) false,
+      [⟨"s1", .ptr (.scalar mkCharType false) false⟩, ⟨"s2", .ptr (.scalar mkCharType true) false⟩])
+  | .strncpy => (.ptr (.scalar mkCharType false) false,
+      [⟨"s1", .ptr (.scalar mkCharType false) false⟩, ⟨"s2", .ptr (.scalar mkCharType true) false⟩,
+       ⟨"n", .scalar x86_64.size false⟩])
+  | .strcat  => (.ptr (.scalar mkCharType false) false,
+      [⟨"s1", .ptr (.scalar mkCharType false) false⟩, ⟨"s2", .ptr (.scalar mkCharType true) false⟩])
+  | .strncat => (.ptr (.scalar mkCharType false) false,
+      [⟨"s1", .ptr (.scalar mkCharType false) false⟩, ⟨"s2", .ptr (.scalar mkCharType true) false⟩,
+       ⟨"n", .scalar x86_64.size false⟩])
+
+-- C11 7.21.7: the character input and output functions, by name, 7.21.6's
+-- formatted ones and 7.22.4.4's exit
+inductive IoFn where
+  | putchar | puts | fputs | fputc | putc | getchar | getc | fgetc | fgets | exit_
+  | printf | fprintf | sprintf | snprintf | scanf | fscanf | sscanf
+  deriving Repr, BEq
+
+def ioFn? : String → Option IoFn
+  | "putchar" => some .putchar
+  | "puts"    => some .puts
+  | "fputs"   => some .fputs
+  | "fputc"   => some .fputc
+  | "putc"    => some .putc
+  | "getchar" => some .getchar
+  | "getc"    => some .getc
+  | "fgetc"   => some .fgetc
+  | "fgets"   => some .fgets
+  | "exit"    => some .exit_
+  | "printf"  => some .printf
+  | "fprintf" => some .fprintf
+  | "sprintf" => some .sprintf
+  | "snprintf" => some .snprintf
+  | "scanf"   => some .scanf
+  | "fscanf"  => some .fscanf
+  | "sscanf"  => some .sscanf
+  | _         => none
+
+-- 7.21.6's: a prototype ending in an ellipsis
+def IoFn.variadic : IoFn → Bool
+  | .printf | .fprintf | .sprintf | .snprintf | .scanf | .fscanf | .sscanf => true
+  | _ => false
+
+def libVariadic (n : String) : Bool := (ioFn? n).any (·.variadic)
+
+-- each one's own prototype (7.21.6.1p1 to 7.21.6.7p1, 7.21.7.1p1 to
+-- 7.21.7.9p1, 7.22.4.4p1), FILE * a pointer to the incomplete struct
+-- __file, parameters named as the standard names them; 7.21.6's fixed
+-- ones, before the ellipsis
+def ioSig : IoFn → CType × List Param :=
+  let int : CType := .scalar ⟨true, .int_⟩ false
+  let file : CType := .ptr (.struct "__file" 0 0 false) false
+  let cstr : CType := .ptr (.scalar mkCharType true) false
+  let buf : CType := .ptr (.scalar mkCharType false) false
+  fun
+  | .printf   => (int, [⟨"format", cstr⟩])
+  | .fprintf  => (int, [⟨"stream", file⟩, ⟨"format", cstr⟩])
+  | .sprintf  => (int, [⟨"s", buf⟩, ⟨"format", cstr⟩])
+  | .snprintf => (int, [⟨"s", buf⟩, ⟨"n", .scalar x86_64.size false⟩, ⟨"format", cstr⟩])
+  | .scanf    => (int, [⟨"format", cstr⟩])
+  | .fscanf   => (int, [⟨"stream", file⟩, ⟨"format", cstr⟩])
+  | .sscanf   => (int, [⟨"s", cstr⟩, ⟨"format", cstr⟩])
+  | .putchar => (int, [⟨"c", int⟩])
+  | .puts    => (int, [⟨"s", cstr⟩])
+  | .fputs   => (int, [⟨"s", cstr⟩, ⟨"stream", file⟩])
+  | .fputc   => (int, [⟨"c", int⟩, ⟨"stream", file⟩])
+  | .putc    => (int, [⟨"c", int⟩, ⟨"stream", file⟩])
+  | .getchar => (int, [])
+  | .getc    => (int, [⟨"stream", file⟩])
+  | .fgetc   => (int, [⟨"stream", file⟩])
+  | .fgets   => (.ptr (.scalar mkCharType false) false,
+      [⟨"s", .ptr (.scalar mkCharType false) false⟩, ⟨"n", int⟩, ⟨"stream", file⟩])
+  | .exit_   => (.void false, [⟨"status", int⟩])
+
+-- a library function's prototype, by name
+def libSig? (n : String) : Option (CType × List Param) :=
+  (heapFn? n).map heapSig <|> (ioFn? n).map ioSig
 
 -- a callee's result type and parameters: a function the program defines,
 -- else a library function it declared
 def calleeSig (ctx : TyCtx) (name : String) : Option (CType × List Param) :=
   match ctx.funcs.find? (fun p => p.1 == name) with
   | .some (_, cf) => .some (cf.ret, cf.params)
-  | .none         => if ctx.libs.contains name then (heapFn? name).map heapSig else .none
+  | .none         => if ctx.libs.contains name then libSig? name else .none
 
 -- a function's own type (C11 6.2.5p20), each parameter unqualified
 -- (6.7.6.3p15), as the front end reads a pointer's function type
 def fnType (f : CFunc) : CType := .fn f.ret (f.params.map (stripTopConst ·.ty))
+
+-- C11 6.5.2.2p6: the default argument promotions of an argument's type, an
+-- integer type's promotion and an array or function decayed, unqualified
+def argPromote : CType → CType
+  | .scalar it _ => .scalar (promoteType it) false
+  | t            => stripTopConst (decay t)
 
 -- the object a function's address is taken of, named as a string
 -- literal's __litK is
@@ -625,6 +739,50 @@ def fnObj (name : String) : String := "__fn_" ++ name
 def calleeName : CExpr → String
   | .var n => n
   | _      => "(*)"
+
+private def charRank : Rank → Bool
+  | .char_ | .plainChar_ => true
+  | _ => false
+
+-- a promoted argument's type t takes a conversion's want: an integer of its
+-- rank either signed or unsigned (7.16.1.1p2), a pointer to a character
+-- type, to void or one, or to a modifiable object of the want's rank or a
+-- character array
+private def wantOk (enumTypes : List CEnumDef) : Want → CType → Bool
+  | .int it, t => match resolveIntType enumTypes t with
+    | .ok g => (promoteType g).rank == it.rank
+    | .error _ => false
+  | .str, .ptr (.scalar g _) _ => charRank g.rank
+  | .ptr, .ptr (.void _) _ => true
+  | .ptr, .ptr (.scalar g _) _ => charRank g.rank
+  | .intPtr it, .ptr (.scalar g false) _ => g.rank == it.rank
+  | .chars, .ptr (.scalar g false) _ => charRank g.rank
+  | _, _ => false
+
+-- C11 7.21.6.1p2, p9, 7.21.6.2p2, p13: a call of 7.21.6's function f, its
+-- format the last of its k fixed parameters' arguments: a string literal,
+-- the elaborated call's under its cast; each conversion's want taken by
+-- the promoted argument after it, extra arguments evaluated and ignored
+def checkFormat (ctx : TyCtx) (enumTypes : List CEnumDef) (f : String) (k : Nat)
+    (args : List CExpr) (tys : List CType) : Except TypeError Unit := do
+  let bad := fun {α} (m : String) => (Except.error (.BadFormat f m) : Except TypeError α)
+  let bs ← match args[k - 1]? with
+    | some (.var n) | some (.cast _ (.var n)) => match ctx.lits.get? n with
+      | some bs => pure (bs.map Nat.toUInt8)
+      | none => bad "the format is not a string literal"
+    | _ => bad "the format is not a string literal"
+  let scans := match ioFn? f with
+    | some .scanf | some .fscanf | some .sscanf => true
+    | _ => false
+  let ws ← (if scans then (parseScanf bs).map (·.flatMap fun d => d.wants.map (d.name, ·))
+            else (parsePrintf bs).map (·.flatMap fun
+              | .spec s => s.wants.map (s.name, ·)
+              | .lit _ => [])).mapError (.BadFormat f)
+  let rest := tys.drop k
+  if rest.length < ws.length then bad "too few arguments"
+  (ws.zip rest).zipIdx.forM fun (((n, w), t), i) =>
+    if wantOk enumTypes w (argPromote t) then pure ()
+    else bad s!"{n}: argument {k + i + 1} does not have the type it takes"
 
 -- member f of the struct or union bt is a bit-field (arrow: of the one bt
 -- points to)
@@ -796,14 +954,27 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
     match calleeSig ctx name with
     | .none => .error (.UnboundVar name)
     | .some (ret, params) =>
-      if args.length ≠ params.length then
+      -- 6.5.2.2p2, p7: a variadic one at least its fixed parameters
+      if args.length < params.length ||
+          (!libVariadic name && args.length != params.length) then
         .error (.ArityMismatch name params.length args.length)
       else
         (args.attach.mapM (fun ⟨a, _⟩ => typeOf ctx enumConsts enumTypes a) :
             Except TypeError (List CType)) >>=
         fun argTys =>
         checkCallArgs enumTypes params args argTys *>
+        (if libVariadic name then checkFormat ctx enumTypes name params.length args argTys
+         else .ok ()) *>
         .ok ret
+  -- C11 6.5.2.2p6: through a declaration without a prototype, no count or
+  -- type checked
+  | .callNp name args =>
+    match calleeSig ctx name with
+    | .none => .error (.UnboundVar name)
+    | .some (ret, _) =>
+      (args.attach.mapM (fun ⟨a, _⟩ => typeOf ctx enumConsts enumTypes a) :
+          Except TypeError (List CType)) *>
+      .ok ret
   -- C11 6.5.2.2p1, p2: a pointer to a function, called with an argument
   -- for each parameter, each assignable to it
   | .callPtr fe args =>
@@ -847,6 +1018,8 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
     -- not to void: gcc warns, and its value could not be used
     match decay ty with
     | .ptr (.void c) _ => .error (.IncompleteType (.void c))
+    -- nor to a struct the program never defines (6.2.5p22)
+    | .ptr (.struct t 0 a c) _ => .error (.IncompleteType (.struct t 0 a c))
     | .ptr pointee _ => .ok pointee
     | _              => .error (.NotPointer ty)
   -- C11 6.5.3.4p1: a bit-field has no size, a flexible array member's

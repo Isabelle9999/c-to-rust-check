@@ -1,0 +1,172 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <stddef.h>
+#include <limits.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <errno.h>
+#include <string.h>
+#include <ctype.h>
+#include <locale.h>
+/* each macro's value, size and signedness, then each type's size and
+   signedness, a line each after its source line's number */
+
+static void pu(unsigned long long v) {
+    if (v >= 10)
+        pu(v / 10);
+    putchar((int)('0' + v % 10));
+}
+
+static void line(int at, int neg, unsigned long long mag, unsigned long size, int sgn) {
+    pu((unsigned long long)at);
+    putchar(' ');
+    if (neg)
+        putchar('-');
+    pu(mag);
+    putchar(' ');
+    pu(size);
+    putchar(' ');
+    putchar(sgn ? 's' : 'u');
+    putchar('\n');
+}
+
+/* each by its line, no name */
+#define M(x)                                                                    \
+    line(__LINE__, (x) * 1 < 0,                                                 \
+         (x) * 1 < 0 ? 0ULL - (unsigned long long)(x) : (unsigned long long)(x), \
+         sizeof(x), (x) * 0 - 1 < 0)
+
+#define T(t) line(__LINE__, 0, 0, sizeof(t), (t)-1 < 0)
+
+/* a struct type's size alone */
+#define S(t) line(__LINE__, 0, 0, sizeof(t), 0)
+
+int main(void) {
+    M(CHAR_BIT);
+    M(SCHAR_MIN);
+    M(SCHAR_MAX);
+    M(UCHAR_MAX);
+    M(CHAR_MIN);
+    M(CHAR_MAX);
+    M(MB_LEN_MAX);
+    M(SHRT_MIN);
+    M(SHRT_MAX);
+    M(USHRT_MAX);
+    M(INT_MIN);
+    M(INT_MAX);
+    M(UINT_MAX);
+    M(LONG_MIN);
+    M(LONG_MAX);
+    M(ULONG_MAX);
+    M(LLONG_MIN);
+    M(LLONG_MAX);
+    M(ULLONG_MAX);
+    M(INT8_MIN);
+    M(INT16_MIN);
+    M(INT32_MIN);
+    M(INT64_MIN);
+    M(INT8_MAX);
+    M(INT16_MAX);
+    M(INT32_MAX);
+    M(INT64_MAX);
+    M(UINT8_MAX);
+    M(UINT16_MAX);
+    M(UINT32_MAX);
+    M(UINT64_MAX);
+    M(INT_LEAST8_MIN);
+    M(INT_LEAST16_MIN);
+    M(INT_LEAST32_MIN);
+    M(INT_LEAST64_MIN);
+    M(INT_LEAST8_MAX);
+    M(INT_LEAST16_MAX);
+    M(INT_LEAST32_MAX);
+    M(INT_LEAST64_MAX);
+    M(UINT_LEAST8_MAX);
+    M(UINT_LEAST16_MAX);
+    M(UINT_LEAST32_MAX);
+    M(UINT_LEAST64_MAX);
+    M(INT_FAST8_MIN);
+    M(INT_FAST16_MIN);
+    M(INT_FAST32_MIN);
+    M(INT_FAST64_MIN);
+    M(INT_FAST8_MAX);
+    M(INT_FAST16_MAX);
+    M(INT_FAST32_MAX);
+    M(INT_FAST64_MAX);
+    M(UINT_FAST8_MAX);
+    M(UINT_FAST16_MAX);
+    M(UINT_FAST32_MAX);
+    M(UINT_FAST64_MAX);
+    M(INTPTR_MIN);
+    M(INTPTR_MAX);
+    M(UINTPTR_MAX);
+    M(INTMAX_MIN);
+    M(INTMAX_MAX);
+    M(UINTMAX_MAX);
+    M(PTRDIFF_MIN);
+    M(PTRDIFF_MAX);
+    M(SIZE_MAX);
+    M(WCHAR_MIN);
+    M(WCHAR_MAX);
+    M(INT8_C(-7));
+    M(INT16_C(-7));
+    M(INT32_C(-7));
+    M(INT64_C(-7));
+    M(UINT8_C(7));
+    M(UINT16_C(7));
+    M(UINT32_C(7));
+    M(UINT64_C(7));
+    M(INTMAX_C(-7));
+    M(UINTMAX_C(7));
+    M(EOF);
+    M(EXIT_SUCCESS);
+    M(EXIT_FAILURE);
+    M(true);
+    M(false);
+    M(NULL == 0);
+    M(EDOM);
+    M(ERANGE);
+    M(EILSEQ);
+    M(LC_CTYPE);
+    M(LC_NUMERIC);
+    M(LC_TIME);
+    M(LC_COLLATE);
+    M(LC_MONETARY);
+    M(LC_ALL);
+    T(size_t);
+    T(ptrdiff_t);
+    T(wchar_t);
+    T(bool);
+    T(int8_t);
+    T(int16_t);
+    T(int32_t);
+    T(int64_t);
+    T(uint8_t);
+    T(uint16_t);
+    T(uint32_t);
+    T(uint64_t);
+    T(int_least8_t);
+    T(int_least16_t);
+    T(int_least32_t);
+    T(int_least64_t);
+    T(uint_least8_t);
+    T(uint_least16_t);
+    T(uint_least32_t);
+    T(uint_least64_t);
+    T(int_fast8_t);
+    T(int_fast16_t);
+    T(int_fast32_t);
+    T(int_fast64_t);
+    T(uint_fast8_t);
+    T(uint_fast16_t);
+    T(uint_fast32_t);
+    T(uint_fast64_t);
+    T(intptr_t);
+    T(uintptr_t);
+    T(intmax_t);
+    T(uintmax_t);
+    S(div_t);
+    S(ldiv_t);
+    S(lldiv_t);
+    return 0;
+}

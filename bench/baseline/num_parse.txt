@@ -1,0 +1,11 @@
+# seed=20260101 count=10
+bench/corpus/num_parse/vectors/01-errors.json	rc=1;out=12: 12, size 12, 1 groups and 2\x0a-7: -7, size 7, 0 groups and -7\x0a+300: 300, size 300, 30 groups and 0\x0a;err=./driver: '12x': trailing bytes 'x'\x0a./driver: '': no digits\x0a./driver: 'abc': no digits\x0a./driver: '99999999999999999999': out of range\x0a./driver: '-99999999999999999999': out of range\x0a
+bench/corpus/num_parse/vectors/02-hex.json	rc=0;out=0x1f: 31, size 31, 1 groups and 15\x0aff: 255, size 255, 15 groups and 15\x0a-A: -10, size 10, 0 groups and -10\x0a 7: 7, size 7, 0 groups and 7\x0a;err=
+bench/corpus/num_parse/vectors/03-base0.json	rc=0;out=010: 8, size 8, 0 groups and 8\x0a0x10: 16, size 16, 0 groups and 16\x0a-0X7fff: -32767, size 32767, -32 groups and -767\x0a5000000000: 5000000000, size 5000000000, 5000000 groups and 0\x0a-9223372036854775807: -9223372036854775807, size 9223372036854775807, -9223372036854775 groups and -807\x0a;err=
+bench/corpus/num_parse/vectors/04-wide.json	rc=1;out=-9000000000000000000: -9000000000000000000, size 9000000000000000000, -1285714285714285714 groups and -2\x0a123: 123, size 123, 17 groups and 4\x0a;err=./driver: '9223372036854775808': out of range\x0a
+bench/corpus/num_parse/vectors/05-unsigned.json	rc=1;out=4000000000: 4000000000 0xee6b2800, 400000000 groups and 0\x0a-1: 18446744073709551615 0xffffffffffffffff, 1844674407370955161 groups and 5\x0a18446744073709551615: 18446744073709551615 0xffffffffffffffff, 1844674407370955161 groups and 5\x0a;err=./driver: '18446744073709551616': out of range\x0a
+bench/corpus/num_parse/vectors/06-unsigned-wide.json	rc=1;out=1011: 11 0xb, 3 groups and 2\x0a-10: 18446744073709551614 0xfffffffffffffffe, 6148914691236517204 groups and 2\x0a;err=./driver: '102': trailing bytes '2'\x0a
+bench/corpus/num_parse/vectors/07-bad-base.json	rc=2;out=;err=./driver: bad base\x0ausage: ./driver [-b BASE] [-g GROUP] [-u] [-l] NUM...\x0a
+bench/corpus/num_parse/vectors/08-bad-group.json	rc=2;out=;err=./driver: bad group\x0ausage: ./driver [-b BASE] [-g GROUP] [-u] [-l] NUM...\x0a
+bench/corpus/num_parse/vectors/09-bad-flag.json	rc=2;out=;err=./driver: bad flag\x0ausage: ./driver [-b BASE] [-g GROUP] [-u] [-l] NUM...\x0a
+bench/corpus/num_parse/vectors/10-no-number.json	rc=2;out=;err=./driver: no number\x0ausage: ./driver [-b BASE] [-g GROUP] [-u] [-l] NUM...\x0a

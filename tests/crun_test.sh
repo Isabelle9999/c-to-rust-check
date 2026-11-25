@@ -86,6 +86,27 @@ check "a second free traps" "heap.c:101:59: TRAP Trap.doubleFree" "5" \
 # upstream's trie_del leaks here
 check "--detect: char_trie's fixed trie_del leaves no block allocated" "893202832" "0" \
   bench/corpus/char_trie/prog.c char_trie --detect -1 2147483647
+# main: its stdout and stderr apart, its status & 255 crun's exit code
+check "main: argv printed, exit(argc + 254) is 257, exit code 1" "./driver
+a
+bc
+done" "1" tests/locations/entry.c main a bc
+check "main: no arguments, exit(255)" "./driver
+done" "255" tests/locations/entry.c main
+out=$(lake exe crun tests/locations/entry.c main x 2>/dev/null) && code=0 || code=$?
+if [[ "$out" == $'./driver\nx' && "$code" == "0" ]]; then
+  printf 'PASS: %s\n' "main: stdout alone on stdout"
+  pass=$((pass + 1))
+else
+  printf 'FAIL: %s\n  got: out=%q code=%s\n' "main: stdout alone on stdout" "$out" "$code"
+  fail=$((fail + 1))
+fi
+check "--report: main's exit, its status, rc, stdout and stderr" \
+  '{"outcome":"exit","rc":1,"status":257,"stderr":"done\n","stdout":"./driver\na\nbc\n","steps":30}' "1" \
+  tests/locations/entry.c main --report a bc
+check "--report: main's options end at its first argument" \
+  '{"outcome":"exit","rc":2,"status":258,"stderr":"done\n","stdout":"./driver\nx\n--fuel\n9\n","steps":37}' "2" \
+  tests/locations/entry.c main --report x --fuel 9
 
 printf '\nResults: %d passed, %d failed\n' "$pass" "$fail"
 [[ $fail -eq 0 ]]

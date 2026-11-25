@@ -1,10 +1,142 @@
 # VERSIONS
-JSON AST schema: 20
-Semantics version: 17
+JSON AST schema: 24
+Semantics version: 21
 
-The Lean importer accepts only schema_version 20.  Documents with a missing or
+The Lean importer accepts only schema_version 24.  Documents with a missing or
 different schema_version are rejected before any other field is read, with an error
 naming the found and expected versions.
+
+Schema v23 → v24: a function and a static may carry `lib: true`, the
+library's own, from a unit in `frontend/lib` the front end linked; absent
+is false.  `libs` never names a function the library defines in C.
+`libs` may name `__lib_nonnull`, the library's check of a pointer
+argument (7.1.4p1), `__lib_ctype`, its check of a character
+argument (7.4p1), and `__lib_int`, its check of a conversion's `int`
+result (7.22.1p1), which only a library unit declares, and 7.24's
+copying functions, `memcpy`, `memmove`, `memset`, `strcat`, `strcpy`,
+`strncat` and `strncpy`, which the semantics models.
+
+Schema v22 → v23: `libs` may name 7.21.6's seven functions (`printf`,
+`fprintf`, `sprintf`, `snprintf`, `scanf`, `fscanf`, `sscanf`), whose
+prototypes end in `...`, the front end reading a library prototype's
+ellipsis; no field or kind changes.
+
+Semantics version 20 → 21: the library's C units (ADR 0037).  `abs`,
+`labs`, `llabs`, `div`, `ldiv` and `lldiv` (C11 7.22.6) and `errno`
+(7.5) are C in `frontend/lib`, linked into a program that names them and
+run as its own functions, a frame pushed: the minimum's `abs` wraps in
+defined mode and is `signedOverflow` in detection mode, `div` of the
+minimum by -1 is `divOverflow` and by 0 `divByZero` in both modes.  A
+trap inside a library function reports the program's call (`trapLoc`).
+`errno` is 0 at the start.  String search: `memchr`, `memcmp`, `strchr`,
+`strcmp`, `strcspn`, `strlen`, `strncmp`, `strrchr`, `strspn` and
+`strstr` (7.24) are C in `frontend/lib/string.c`, their traps their
+reads'; a null pointer argument is the new trap `nullArg` (J.2 108) in
+detection mode, through `__lib_nonnull`, a `HeapFn` arm, and in defined
+mode does nothing for a size of 0 and is the read's `nullDeref`
+otherwise.  String copies: `memcpy`, `memmove`, `memset`, `strcpy`,
+`strncpy`, `strcat` and `strncat` (7.24.2, 7.24.3, 7.24.6.1) are steps,
+`HeapFn` arms of `heapCall`: `memcpy` and `memmove` copy the bytes as
+they are, provenance and indeterminate bytes with them, and in detection
+mode their effective types into allocated storage; `memset` and the str
+copies store characters.  A copy between overlapping objects other than
+`memmove`'s is the new trap `overlap` (J.2 100) in both modes, and a null
+argument `nullArg` in detection mode.  ctype: the twelve classification
+functions, `tolower` and `toupper` (7.4) are C in `frontend/lib/ctype.c`,
+in the "C" locale, each `is` function returning glibc's bit; an argument
+neither `EOF` nor an `unsigned char` value is the new trap `ctypeArg`
+(J.2 113) in detection mode, through `__lib_ctype`, a `HeapFn` arm, and
+glibc's table result in defined mode.  setlocale (7.11.1.1) is C in
+`frontend/lib/locale.c`: the locale stays "C", a query, "C", "POSIX" and
+"" giving the read-only "C" and any other name a null pointer.
+Conversions: `strtol`, `strtoll`, `strtoul`, `strtoull`, `atoi`, `atol`
+and `atoll` (7.22.1.2, 7.22.1.4) are C in `frontend/lib/stdlib.c`, as
+glibc: the limit and `ERANGE` on overflow, `strtoul` of a negative number
+negated in the unsigned type, a base other than 0 or 2 to 36 0 and errno
+22; an `atoi` value `int` cannot represent is the new trap `convRange`
+(J.2 119) in detection mode, through `__lib_int`, a `HeapFn` arm, and
+glibc's `(int)strtol` in defined mode.
+
+Semantics version 19 → 20: printf's family as steps (C11 7.21.6.1,
+7.21.6.3, 7.21.6.5, 7.21.6.6; ADR 0036).  A call of `printf`, `fprintf`,
+`sprintf` or `snprintf` is a step of `ioCall`: its output, each
+conversion's bytes as glibc writes them, is formed before anything is
+written or stored; `printf` and `fprintf` return the bytes written,
+`fprintf` to stdin -1; `sprintf` stores the output and a null,
+`snprintf` at most n - 1 bytes and a null, nothing for n = 0, returning
+the whole length.  `%s` reads to its null, or its precision's bytes; a
+null `%s` traps `nullDeref`, a store past the destination `oobDeref`.
+An argument for a conversion's counterpart not representable in both
+traps the new `fmtArg` (J.2 154) in detection mode and prints glibc's
+output in defined mode.  scanf's family as steps (7.21.6.2, 7.21.6.4,
+7.21.6.7): `scanf` and `fscanf` scan stdin from its one position and
+move it past the bytes consumed, `fscanf` of stdout or stderr giving -1;
+`sscanf` scans its string to the null.  The input item is the longest
+prefix of a matching sequence, one byte pushed back; each conversion's
+stores are made in order, `c`, `s` and `[` past the array `oobDeref`; the
+result is the number of assignments, or -1 on an input failure before the
+first.  A value the object cannot represent traps the new `scanRange`
+(J.2 166) in detection mode and stores glibc's value in defined mode.  No
+corpus program calls one, so every baseline and result is unchanged.
+
+Schema v21 → v22: a static's optional `stream`, 0, 1 or 2, marks one of
+the three standard streams (C11 7.21.1p3), `stdin`, `stdout` or `stderr`,
+an `extern FILE *` the repo's `stdio.h` declares; the importer rejects one
+whose number is not its name's, whose type is not a pointer to struct
+`__file`, or that has an initializer.  `libs` may name 7.21.7's functions
+(`fgetc`, `fgets`, `fputc`, `fputs`, `getc`, `getchar`, `putc`, `putchar`,
+`puts`) and 7.22.4.4's `exit` beside 7.22.3's four, each checked and
+converted by its prototype.
+A struct or union tag the program never defines is an incomplete type
+(6.2.5p22, 6.7.2.3p8), read with size 0: a pointer to it is allowed, and an
+object, array element, member or parameter of it, a dereference, pointer
+arithmetic, an index and `sizeof` through a pointer to it are rejected.
+
+Semantics version 18 → 19: program entry and observable behavior (C11
+5.1.2.2, 5.1.2.3p6; ADR 0035).  `main` is `int main(void)`, `int main()`
+or `int main(int argc, char *argv[])` and its equivalents, any other
+`BadMain`; `argv[0]` is `./driver`, each string a modifiable `char` array
+and `argv[argc]` a null pointer.  `Config.io` holds stdin, read at one
+position, and the bytes written to stdout and stderr, which with the exit
+status are the run's observable behavior; buffering is not modeled.  A
+call of 7.21.7's `putchar`, `puts`, `fputs`, `fputc`, `putc`, `getchar`,
+`getc`, `fgetc` or `fgets` is a step on the three standard streams, and a
+stream argument not one of them traps `badStream` (J.2 108).  `exit` ends
+the run from any call depth as the outcome `exit`, the runner's
+`.exited`, with its status as given; a return from `main` gives its
+value and its closing `}` 0, compared as `status & 255`.  `out_extends`:
+no step removes output.  The repo's standard headers are read with
+`-isystem frontend/include`.  A program that includes no header and names
+no stream runs in the same steps as before.
+
+Schema v20 → v21: a function's optional `redecls`, the types of its other
+declarations (prototypes at file and block scope, C11 6.7.6.3), each a
+function type `{"fn": R, "params": [...]}` with every parameter unqualified
+(6.7.6.3p15), in source order; absent when empty.  The validator rejects one
+not compatible with the definition's type (6.7p4, 6.2.7p2).  A function's
+optional `np_rets`, the result types of its declarations without a
+prototype (6.7.6.3p14), in source order, absent when empty; the validator
+rejects a definition whose result is not compatible with one, or whose
+parameter types the default argument promotions change (6.7.6.3p15).  A
+call's optional `noproto: true`, a direct call while no visible declaration
+of the callee has a prototype (6.5.2.2p6, 6.2.7p3), a `()` definition's
+included (6.9.1p7); absent otherwise.  A program may come from several
+translation units, given to the front end in order and linked by name
+(6.2.2): `file` names the first unit, and every location in another unit or
+in a header carries its `file`.
+
+Semantics version 17 → 18: function declarations and linkage (C11
+6.7.6.3, 6.2.2; ADR 0034).  A function may be declared before its
+definition, at file or block scope, and be `static`; a program may be
+several translation units and include its own headers, each unit read as
+the front end preprocessor below gives it, and the units are linked by
+name in the front end, so Lean still receives one program.  Calls through
+a declaration without a prototype (6.5.2.2p6): one whose promoted
+arguments match the definition's parameters is a call through its
+prototype; any other is the core statement `badCall`, which evaluates its
+arguments left to right and halts with `argCount` (J.2 38) or `argType`
+(J.2 39), or with an argument's own trap first.  A program of one file
+with no function declaration runs in the same steps as before.
 
 Schema v19 → v20: statement kinds `label` (field `name`, C11 6.8.1), `goto`
 (field `label`, and an optional `id`, the goto's number in its function,
@@ -19,11 +151,13 @@ first function, and the goto's own position by the number the elaborator
 gives each goto; the blocks it leaves end, the ones enclosing both ends
 keep their objects, the ones it enters start with indeterminate objects
 and no initializer it passes runs, and each scalar declaration it passes
-is bound with no value, a read of it trapping `uninitRead` (6.2.4p6,
-6.8p3).  A memory object reached again without an initializer is
+in a block it enters is bound with no value, a read of it trapping
+`uninitRead` (6.2.4p6, 6.8p3); one it passes in a list both ends share
+keeps its binding, and is bound with no value only if not bound yet.  A memory object reached again without an initializer is
 indeterminate again.  `continue` is lowered to the goto 6.8.6.2p2
 defines, so one in a switch reaches its loop; a label a goto names in a
-switch case sets the switch's selector, and an unused label is dropped.
+switch case sets the switch's selector, a block or switch holding one
+stays a block, and an unused label is dropped.
 A goto whose label is not found traps `unknownLabel`, which no validated
 program reaches.
 
@@ -252,6 +386,7 @@ oracle gcc+ubsan+asan: gcc -std=c11 -Wall -Wextra -Werror -O0 -fsanitize=undefin
 oracle clang+ubsan+asan: clang -std=c11 -Wall -Wextra -Werror -O0 -fsanitize=undefined,address,pointer-compare,pointer-subtract -fno-sanitize-recover=all -g
 oracle clang+msan: clang -std=c11 -Wall -Wextra -Werror -O0 -fsanitize=memory -fno-sanitize-recover=all -g
 oracle sanitizer runs: UBSAN_OPTIONS=report_error_type=1:print_summary=1 ASAN_OPTIONS=detect_invalid_pointer_pairs=2
+front end preprocessor: gcc -E -std=c11 -nostdinc -isystem frontend/include -iquote <the unit's directory>
 
 exact apt package versions on the machine the above was recorded on (for the
 Dockerfile and the `pinned-toolchain-gates` CI job): gcc-15=15.2.0-16ubuntu1,

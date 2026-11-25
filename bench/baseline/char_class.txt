@@ -1,0 +1,9 @@
+# seed=20260101 count=8
+bench/corpus/char_class/vectors/01-text.json	rc=0;out=18 bytes\x0aalnum  13\x0aalpha  10\x0ablank  2\x0acntrl  1\x0adigit  3\x0agraph  15\x0alower  8\x0aprint  17\x0apunct  2\x0aspace  3\x0aupper  2\x0axdigit 5\x0aupper [HELLO, WORLD 123!.]\x0alower [hello, world 123!.]\x0a;err=
+bench/corpus/char_class/vectors/02-controls.json	rc=0;out=10 bytes\x0aalnum  2\x0aalpha  2\x0ablank  2\x0acntrl  7\x0adigit  0\x0agraph  2\x0alower  2\x0aprint  3\x0apunct  0\x0aspace  6\x0aupper  0\x0axdigit 2\x0a;err=
+bench/corpus/char_class/vectors/03-fold.json	rc=0;out=upper [MIXED CASE_42 {OK} @[]^`~.]\x0alower [mixed case_42 {ok} @[]^`~.]\x0a;err=
+bench/corpus/char_class/vectors/04-hex.json	rc=0;out=17 bytes\x0aalnum  13\x0aalpha  11\x0ablank  3\x0acntrl  1\x0adigit  2\x0agraph  13\x0alower  6\x0aprint  16\x0apunct  0\x0aspace  4\x0aupper  5\x0axdigit 11\x0aupper [0X1F CAFE BABE G.]\x0alower [0x1f cafe babe g.]\x0a;err=
+bench/corpus/char_class/vectors/05-high.json	rc=0;out=10 bytes\x0aalnum  3\x0aalpha  3\x0ablank  1\x0acntrl  1\x0adigit  0\x0agraph  4\x0alower  3\x0aprint  5\x0apunct  1\x0aspace  2\x0aupper  0\x0axdigit 3\x0aupper [CAF\xc3\xa9 \xc3\xbf!.]\x0alower [caf\xc3\xa9 \xc3\xbf!.]\x0a;err=
+bench/corpus/char_class/vectors/06-long.json	rc=0;out=upper [THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG\x3b TH] cut\x0alower [the quick brown fox jumps over the lazy dog\x3b th]\x0a;err=
+bench/corpus/char_class/vectors/07-empty.json	rc=0;out=0 bytes\x0aalnum  0\x0aalpha  0\x0ablank  0\x0acntrl  0\x0adigit  0\x0agraph  0\x0alower  0\x0aprint  0\x0apunct  0\x0aspace  0\x0aupper  0\x0axdigit 0\x0aupper []\x0alower []\x0a;err=
+bench/corpus/char_class/vectors/08-usage.json	rc=2;out=;err=usage: ./driver [-c|-f] < FILE\x0a

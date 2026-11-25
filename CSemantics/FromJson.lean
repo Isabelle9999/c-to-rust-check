@@ -55,7 +55,7 @@ private def enumsDefined (enums : List CEnumDef) : CType → Bool
   | .ptr p _        => enumsDefined enums p
   | .array e _      => enumsDefined enums e
   | .scalar _ _     => true
-  | .struct _ s _ _ => s > 0
+  | .struct _ _ _ _ => true
   | .void _         => true
   | .fn r ps        => enumsDefined enums r && ps.attach.all (fun ⟨p, _⟩ => enumsDefined enums p)
 
@@ -97,15 +97,17 @@ private partial def parseCType? (enums : List CEnumDef) (ss : List CType) (j : J
     | .ok tagJ =>
       let tag ← tagJ.getStr?
       let isConst := (j.getObjValAs? Bool "const").toOption.getD false
+      -- one the program never defines is incomplete (6.2.5p22, 6.7.2.3p8)
       match ss.find? (fun t => match t with | .struct n _ _ _ => n == tag | _ => false) with
       | some (.struct _ size align _) => return .struct tag size align isConst
-      | _ => .error s!"struct or union {tag} is not defined"
+      | _ => return .struct tag 0 0 isConst
     | .error _ =>
     match j.getObjVal? "array" with
     | .ok arrJ =>
       let elem ← parseCType? enums ss arrJ
       -- C11 6.7.6.2p1: an element's type is complete
       if isVoid elem then .error "array of void"
+      if noObject elem then .error "array of incomplete type"
       match constValue enums (← j.getObjVal? "len" >>= fromJsonCExpr? enums ss) with
       | some n =>
         if n ≤ 0 then .error s!"array length {n} is not above 0"
@@ -185,6 +187,8 @@ private partial def fromJsonCExpr? (enums : List CEnumDef) (ss : List CType) (j 
     let name    ← j.getObjValAs? String "name"
     let argsArr ← j.getObjVal? "args" >>= Json.getArr?
     let args    ← argsArr.toList.mapM (fromJsonCExpr? enums ss)
+    -- through a declaration without a prototype (C11 6.5.2.2p6)
+    if (j.getObjValAs? Bool "noproto").toOption == some true then return .callNp name args
     return .call name args
   | "callptr" =>
     let argsArr ← j.getObjVal? "args" >>= Json.getArr?
@@ -254,6 +258,8 @@ private partial def fromJsonCExpr? (enums : List CEnumDef) (ss : List CType) (j 
 private partial def typeArg? (enums : List CEnumDef) (ss : List CType) (j : Json) : Except String CType := do
   let ty ← parseCType? enums ss j
   if isVoid ty then .error "sizeof or _Alignof of void"
+  -- a struct not defined, or still being read (6.2.5p22)
+  if let .struct t 0 _ _ := ty then .error s!"sizeof or _Alignof of incomplete type struct {t}"
   if enumsDefined enums ty then return ty
   else .error "sizeof or _Alignof of an enumeration not defined before it"
 end
@@ -348,13 +354,25 @@ private def parseParam? (enums : List CEnumDef) (ss : List CType) (j : Json) : E
   let tj ← j.getObjVal? "type"
   return { name, ty := ← parseParamType? enums ss tj }
 
+-- functions: [{"name", "ret", "params", "body", "loc"?, "redecls"?,
+-- "np_rets"?, "lib"?}], the redecls the types of its other declarations,
+-- np_rets the results of those without a prototype, lib the library's own
 private def parseCFunc? (enums : List CEnumDef) (ss : List CType) (j : Json) : Except String CFunc := do
   let name   ← j.getObjValAs? String "name"
   let ret    ← j.getObjVal? "ret" >>= parseCType? enums ss
   let params ← (← j.getObjVal? "params" >>= Json.getArr?).toList.mapM (parseParam? enums ss)
   let body   ← j.getObjVal? "body" >>= fromJsonCStmts? enums ss
   let loc    ← parseLocOpt? j
-  return { name, ret, params, body, loc }
+  let redecls ← match j.getObjVal? "redecls" with
+    | .ok rs   => (← rs.getArr?).toList.mapM (parseCType? enums ss)
+    | .error _ => pure []
+  let npRets ← match j.getObjVal? "np_rets" with
+    | .ok rs   => (← rs.getArr?).toList.mapM (parseCType? enums ss)
+    | .error _ => pure []
+  let lib ← match j.getObjVal? "lib" with
+    | .ok b    => b.getBool?
+    | .error _ => pure false
+  return { name, ret, params, body, loc, redecls, npRets, lib }
 
 instance : Lean.FromJson Param where fromJson? := parseParam? [] []
 instance : Lean.FromJson CFunc where fromJson? := parseCFunc? [] []
@@ -471,9 +489,9 @@ private def parseCStructDefs? (enums : List CEnumDef) (j : Json) :
 private def parseAssert? (enums : List CEnumDef) (ss : List CType) (j : Json) : Except String (CExpr × Option Loc) := do
   return (← j.getObjVal? "cond" >>= fromJsonCExpr? enums ss, ← parseLocOpt? j)
 
--- statics: [{"name", "type", "init"?, "loc"?, "func"?, "redecls"?}], each
--- object with static storage, a block-scope one with its function; its
--- type complete
+-- statics: [{"name", "type", "init"?, "loc"?, "func"?, "redecls"?,
+-- "stream"?, "lib"?}], each object with static storage, a block-scope one
+-- with its function; its type complete; lib the library's own
 private def parseStatic? (enums : List CEnumDef) (ss : List CType) (j : Json) :
     Except String (CStatic × Option String) := do
   let name ← j.getObjValAs? String "name"
@@ -482,13 +500,27 @@ private def parseStatic? (enums : List CEnumDef) (ss : List CType) (j : Json) :
   let init ← match j.getObjVal? "init" with
     | .ok e    => some <$> fromJsonCExpr? enums ss e
     | .error _ => pure none
+  -- the library's stream of that name, a FILE * with no initializer
+  let stream ← match j.getObjVal? "stream" with
+    | .ok k    => do
+      let k ← k.getNat?
+      if ["stdin", "stdout", "stderr"].idxOf? name != some k then
+        .error s!"{name}: stream {k} is not its stream"
+      if ty != .ptr (.struct "__file" 0 0 false) false then
+        .error s!"{name}: a stream that is not a FILE *"
+      if init.isSome then .error s!"{name}: a stream with an initializer"
+      pure (some k)
+    | .error _ => pure none
   let redecls ← match j.getObjVal? "redecls" with
     | .ok rs   => (← rs.getArr?).toList.mapM (parseObjType? enums ss)
     | .error _ => pure []
   let lit ← match j.getObjVal? "literal" with
     | .ok bs   => some <$> (← bs.getArr?).toList.mapM (·.getNat?)
     | .error _ => pure none
-  return ({ name, ty, init, loc := ← parseLocOpt? j, redecls, lit },
+  let lib ← match j.getObjVal? "lib" with
+    | .ok b    => b.getBool?
+    | .error _ => pure false
+  return ({ name, ty, init, loc := ← parseLocOpt? j, redecls, lit, stream, lib },
           (j.getObjValAs? String "func").toOption)
 
 -- the expressions an expression holds
@@ -497,7 +529,7 @@ private def kids : CExpr → List CExpr
   | .unop _ e | .incdec _ _ e | .cast _ e | .addrOf e | .deref e | .sizeofExpr e
   | .member e _ _ | .quiet e | .field e _ _ _ | .bitfield e _ _ _ _ _ => [e]
   | .ternary c t f => [c, t, f]
-  | .call _ as => as
+  | .call _ as | .callNp _ as => as
   | .callPtr e as => e :: as
   | .initList its | .compound _ its => its.map (·.2)
   | _ => []
@@ -623,25 +655,26 @@ private partial def openLens (ctx : TyCtx) (consts : List String) (enums : List 
   | s                => return s
 where go := openLens ctx consts enums
 
--- the library functions a program declared: each name one of 7.22.3's four,
--- each once (6.7p3's repeated declarations are merged by the front end)
+-- the library functions a program declared: each name one of 7.22.3's
+-- four, 7.21.6's or 7.21.7's, each once (6.7p3's repeated declarations are merged by the
+-- front end)
 private def parseLibs? (j : Json) : Except String (List String) := do
   let names ← (← j.getArr?).toList.mapM Json.getStr?
   names.forM fun n =>
-    if (heapFn? n).isNone then .error s!"libs: unknown library function {n}"
+    if (libSig? n).isNone then .error s!"libs: unknown library function {n}"
     else if (names.filter (· == n)).length > 1 then .error s!"libs: {n} declared twice"
     else .ok ()
   return names
 
--- CProgram: schema_version must be exactly 20; checked before any other
+-- CProgram: schema_version must be exactly 24; checked before any other
 -- field; the enumerators come first, for the array lengths and assertions,
 -- then the structs and unions
 instance : Lean.FromJson CProgram where
   fromJson? j := do
     let sv ← match j.getObjVal? "schema_version" with
-      | .error _ => .error "schema_version: missing, expected 20"
+      | .error _ => .error "schema_version: missing, expected 24"
       | .ok v    => v.getInt?
-    if sv ≠ 20 then .error s!"schema_version: expected 20, got {sv}"
+    if sv ≠ 24 then .error s!"schema_version: expected 24, got {sv}"
     else do
     let file      ← j.getObjValAs? String       "file"
     let enums     ← match j.getObjVal? "enums" with
@@ -762,6 +795,9 @@ private def toJsonCExpr : CExpr → Json
     Json.mkObj [("args", .arr (args.map toJsonCExpr).toArray), ("kind", .str "call"), ("name", .str n)]
   | .callPtr fe args =>
     Json.mkObj [("args", .arr (args.map toJsonCExpr).toArray), ("fn", toJsonCExpr fe), ("kind", .str "callptr")]
+  | .callNp n args   =>
+    Json.mkObj [("args", .arr (args.map toJsonCExpr).toArray), ("kind", .str "call"), ("name", .str n),
+                ("noproto", .bool true)]
   | .assign op l r   =>
     Json.mkObj [("kind", .str "assign"), ("lhs", toJsonCExpr l), ("op", .str op), ("rhs", toJsonCExpr r)]
   | .cast ty e       =>
@@ -827,6 +863,10 @@ mutual
     | .label n => Json.mkObj [("kind", .str "label"), ("name", .str n)]
     | .goto l i => Json.mkObj [("id", .num i), ("kind", .str "goto"), ("label", .str l)]
     | .contin => Json.mkObj [("kind", .str "continue")]
+    -- core only, never in a document
+    | .badCall f b args =>
+      Json.mkObj [("args", .arr (args.map toJsonCExpr).toArray), ("count", .bool b),
+                  ("kind", .str "badcall"), ("name", .str f)]
     | .ret v =>
       Json.mkObj ([("kind", .str "return")] ++
         match v with | .none => [] | .some e => [("value", toJsonCExpr e)])
@@ -876,11 +916,14 @@ private def toJsonCStructDef (d : CStructDef) : Json :=
     if d.isUnion then [("union", .bool true)] else [])
 
 private def toJsonCFunc (f : CFunc) : Json :=
-  Json.mkObj [("body",   .arr (f.body.map   toJsonCStmt).toArray),
-              ("kind",   .str "func"),
-              ("name",   .str f.name),
-              ("params", .arr (f.params.map toJsonParam).toArray),
-              ("ret",    Lean.toJson f.ret)]
+  Json.mkObj ([("body",   .arr (f.body.map   toJsonCStmt).toArray),
+               ("kind",   .str "func"),
+               ("name",   .str f.name),
+               ("params", .arr (f.params.map toJsonParam).toArray),
+               ("ret",    Lean.toJson f.ret)] ++
+    (if f.npRets.isEmpty then [] else [("np_rets", .arr (f.npRets.map toJsonCType).toArray)]) ++
+    (if f.redecls.isEmpty then [] else [("redecls", .arr (f.redecls.map toJsonCType).toArray)]) ++
+    if f.lib then [("lib", .bool true)] else [])
 
 instance : Lean.ToJson CFunc where toJson := toJsonCFunc
 
@@ -888,7 +931,7 @@ instance : Lean.ToJson CProgram where
   toJson p :=
     let base := [("file",           .str p.file),
                  ("functions",      .arr (p.functions.map toJsonCFunc).toArray),
-                 ("schema_version", .num 20)]
+                 ("schema_version", .num 24)]
     let withEnums := if p.enums.isEmpty then base
       else base ++ [("enums", .arr (p.enums.map toJsonCEnumDef).toArray)]
     let withEnums := if p.structs.isEmpty then withEnums
@@ -901,7 +944,9 @@ instance : Lean.ToJson CProgram where
         Json.mkObj ([("name", .str s.name), ("type", toJsonCType s.ty)] ++
           s.init.toList.map (fun e => ("init", toJsonCExpr e)) ++
           (if s.redecls.isEmpty then [] else [("redecls", .arr (s.redecls.map toJsonCType).toArray)]) ++
-          s.lit.toList.map (fun bs => ("literal", .arr (bs.map (fun b => .num b)).toArray))))).toArray)]
+          s.lit.toList.map (fun bs => ("literal", .arr (bs.map (fun b => .num b)).toArray)) ++
+          s.stream.toList.map (fun k => ("stream", Lean.toJson k)) ++
+          (if s.lib then [("lib", .bool true)] else [])))).toArray)]
     let withLibs := if p.libs.isEmpty then withStatics
       else withStatics ++ [("libs", .arr (p.libs.map (Json.str ·)).toArray)]
     Json.mkObj withLibs

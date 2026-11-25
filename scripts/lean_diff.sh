@@ -17,8 +17,10 @@ fail=0
 for name in "${PROGRAMS[@]}"; do
   golden="$GOLDEN_DIR/${name}.json"
   baseline="$BASELINE_DIR/${name}.txt"
+  # a program-level program runs main on its vectors
+  fn="$name"; [[ -f "$REPO/bench/corpus/${name}/main.c" ]] && fn=main
 
-  lean_out=$(cd "$REPO" && lake exe lean_diff "$golden" "$baseline" "$name" "$FUEL")
+  lean_out=$(cd "$REPO" && lake exe lean_diff "$golden" "$baseline" "$fn" "$FUEL")
   expected=$(grep -v '^#' "$baseline" | awk -F'\t' '{print $2}')
 
   if [[ "$lean_out" == "$expected" ]]; then

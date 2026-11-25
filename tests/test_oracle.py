@@ -8,9 +8,11 @@ outcome.
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 import pytest
 
@@ -23,9 +25,13 @@ from gen_baselines import (  # noqa: E402
     _BUILDS,
     _SAN_ENV,
     _classify_input,
+    _classify_program,
     _classify_results,
+    _classify_vector,
     _compile_one,
+    _compile_program,
     _run_binary,
+    _run_program,
 )
 
 _ORACLE = os.path.join(_HERE, "oracle")
@@ -340,6 +346,68 @@ def test_unit_defined() -> None:
     assert data == "42"
 
 
+def test_program_classes() -> None:
+    # a program's runs, a nonzero exit code a result
+    ok = (1, b"", b"usage: driver N\n", False)
+    base: dict[str, tuple[int, bytes, bytes, bool]] = {b: ok for b, _, _ in _BUILDS}
+    assert _classify_program(base, ok) == (
+        "DEFINED",
+        "rc=1;out=;err=usage: driver N\\x0a",
+    )
+    kind, data = _classify_program({**base, "gcc": (1, b"x", ok[2], False)}, None)
+    assert kind == "DISAGREE"
+    assert data == (
+        "rc=1;out=x;err=usage: driver N\\x0a",
+        "rc=1;out=;err=usage: driver N\\x0a",
+    )
+    ub = b"SUMMARY: UndefinedBehaviorSanitizer: signed-integer-overflow a.c:3:5 in main\n"
+    assert _classify_program({**base, "clang_san": (1, b"", ub, False)}, None) == (
+        "UB",
+        "signed-integer-overflow",
+    )
+    leak = (
+        b"==1==ERROR: LeakSanitizer: detected memory leaks\n"
+        b"SUMMARY: AddressSanitizer: 4 byte(s) leaked in 1 allocation(s).\n"
+    )
+    assert _classify_program({**base, "gcc_san": (1, b"", leak, False)}, None) == (
+        "LEAK",
+        "gcc_san",
+    )
+    kind, data = _classify_program({**base, "clang": (-1, b"", b"", True)}, None)
+    assert kind == "RESOURCE"
+    assert isinstance(data, str) and "timeout" in data
+
+
+# argv_echo as a program, and the vector it is run on
+_ECHO_VEC = '{"argv": ["a b", "c"], "stdin": "x;y"}'
+_ECHO_LINE = "rc=3;out=./driver\\x0aa b\\x0ac\\x0ax\\x3by;err="
+
+
+def test_program_run(tmp_path: Path) -> None:
+    shutil.copy(os.path.join(_ORACLE, "argv_echo.c"), tmp_path / "main.c")
+    exes = _compile_program(str(tmp_path), str(tmp_path / "builds"))
+    assert _classify_vector(exes, ["a b", "c"], "x;y") == ("DEFINED", _ECHO_LINE)
+
+
+def test_run_native_program(tmp_path: Path) -> None:
+    shutil.copy(os.path.join(_ORACLE, "argv_echo.c"), tmp_path / "main.c")
+    (tmp_path / "v.json").write_text(_ECHO_VEC)
+    r = subprocess.run(
+        [
+            "bash",
+            os.path.join(_ROOT, "oracle", "run_native.sh"),
+            "gcc",
+            "",
+            str(tmp_path),
+            str(tmp_path / "v.json"),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == _ECHO_LINE + "\n"
+
+
 _BF_SRC = (
     "/* bf | DEFINED | struct s f(int k) */\n"
     "struct s { unsigned a : 3; int : 5; int c : 4; };\n"
@@ -417,3 +485,126 @@ def test_struct_view_flex() -> None:
         'printf("{n = %llu, c = %lld}\\n", '
         "(unsigned long long)_result.n, (long long)_result.c);"
     )
+
+
+_UNITS_H = "#ifndef H_H\n#define H_H\nint scale(int v);\n#endif\n"
+
+_UNITS_PROG = (
+    "/* surface | f | int f(int k) */\n"
+    '#include "h.h"\n'
+    "static int step(int v) { return v + 1; }\n"
+    "int f(int k) { return step(scale(k)); }\n"
+)
+
+_UNITS_B = (
+    '#include "h.h"\n'
+    "static int step(int v) { return v * 10; }\n"
+    "int scale(int v) { return step(v); }\n"
+)
+
+
+def test_harness_several_units(tmp_path: Path) -> None:
+    # the harness links prog.c with b.c, each calling its own static step
+    (tmp_path / "h.h").write_text(_UNITS_H)
+    (tmp_path / "prog.c").write_text(_UNITS_PROG)
+    (tmp_path / "b.c").write_text(_UNITS_B)
+    (tmp_path / "input.txt").write_text("4\n")
+    r = subprocess.run(
+        [
+            "bash",
+            os.path.join(_ROOT, "oracle", "run_native.sh"),
+            "gcc",
+            "",
+            str(tmp_path),
+            str(tmp_path / "input.txt"),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == "41\n"
+
+
+_PP_PROG = (
+    "/* pp | pp | int pp(int a) */\n"
+    "#ifdef EOF\n"
+    "int pp(int a) { return a + 1; }\n"
+    "#else\n"
+    "int pp(int a) { return a; }\n"
+    "#endif\n"
+)
+
+
+def test_harness_include_order(tmp_path: Path) -> None:
+    # prog.c is preprocessed before stdio.h, as the front end reads it
+    (tmp_path / "prog.c").write_text(_PP_PROG)
+    (tmp_path / "input.txt").write_text("3\n")
+    r = subprocess.run(
+        [
+            "bash",
+            os.path.join(_ROOT, "oracle", "run_native.sh"),
+            "gcc",
+            "",
+            str(tmp_path),
+            str(tmp_path / "input.txt"),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == "3\n"
+
+
+def test_std_headers_agree(tmp_path: Path) -> None:
+    # the repo's headers agree with glibc's: gcc and clang built against
+    # glibc's, the semantics run against the repo's, one stdout and exit code
+    src = os.path.join(_ORACLE, "std_headers.c")
+    got: dict[str, tuple[int, bytes]] = {}
+    for cc in ("gcc", "clang"):
+        os.makedirs(tmp_path / cc)
+        exe = str(tmp_path / cc / "driver")
+        _compile_one(cc, _BASE_FLAGS, src, exe)
+        rc, out, err, _ = _run_program(exe, [], "")
+        assert rc == 0 and not err, f"{cc}: rc={rc} {err!r}"
+        got[cc] = (rc, out)
+    r = subprocess.run(
+        ["lake", "exe", "crun", "tests/oracle/std_headers.c", "main"],
+        cwd=_ROOT,
+        capture_output=True,
+    )
+    got["semantics"] = (r.returncode, r.stdout)
+    assert got["gcc"][1], "no output"
+    for k, v in got.items():
+        assert v == got["gcc"], f"{k} differs from gcc: {v!r} vs {got['gcc']!r}"
+
+
+def test_ctype_agrees(tmp_path: Path) -> None:
+    # ctype.h's fourteen functions on EOF and every unsigned char value:
+    # gcc and clang built against glibc's, the semantics run on the
+    # library's C, one stdout and exit code
+    src = os.path.join(_ORACLE, "ctype_all.c")
+    got: dict[str, tuple[int, bytes]] = {}
+    for cc in ("gcc", "clang"):
+        os.makedirs(tmp_path / cc)
+        exe = str(tmp_path / cc / "driver")
+        _compile_one(cc, _BASE_FLAGS, src, exe)
+        rc, out, err, _ = _run_program(exe, [], "")
+        assert rc == 0 and not err, f"{cc}: rc={rc} {err!r}"
+        got[cc] = (rc, out)
+    r = subprocess.run(
+        [
+            "lake",
+            "exe",
+            "crun",
+            "tests/oracle/ctype_all.c",
+            "main",
+            "--fuel",
+            "10000000",
+        ],
+        cwd=_ROOT,
+        capture_output=True,
+    )
+    got["semantics"] = (r.returncode, r.stdout)
+    assert got["gcc"][1], "no output"
+    for k, v in got.items():
+        assert v == got["gcc"], f"{k} differs from gcc: {v!r} vs {got['gcc']!r}"
