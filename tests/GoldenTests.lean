@@ -4196,7 +4196,8 @@ private def runStrCopy : IO Unit := do
     (41, 72, .error .nullArg, .ok 1), (42, 73, .error .nullArg, .ok 1), (43, 74, .error .nullArg, .ok 1),
     (44, 75, .error .nullArg, .error .nullDeref), (45, 76, .error .nullArg, .error .nullDeref),
     (46, 77, .error .oobDeref, .error .oobDeref), (47, 78, .error .oobDeref, .error .oobDeref),
-    (48, 79, .error .literalWrite, .error .literalWrite)]
+    (48, 79, .error .literalWrite, .error .literalWrite),
+    (49, 81, .error .oobDeref, .error .oobDeref), (50, 82, .error .oobDeref, .error .oobDeref)]
   for (k, line, dt, dm) in undefs do
     for d in [false, true] do
       let want := if d then dt else dm

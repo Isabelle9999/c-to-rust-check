@@ -77,5 +77,8 @@ int f(int k) {
     if (k == 46) { char w[4]; return chk(strcpy(w, s), w, 4); }
     if (k == 47) { char w[4] = "abc"; return chk(memcpy(d, w, 8), d, 8); }
     if (k == 48) { char *p = "abc"; return chk(strcpy(p, "x"), p, 4); }
+    /* a size of (size_t)-1 */
+    if (k == 49) return chk(memset(d, 0, (size_t)(k - 50)), d, 8);
+    if (k == 50) return chk(strncpy(d, "ab", (size_t)(k - 51)), d, 8);
     return -2;
 }

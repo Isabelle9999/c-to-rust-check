@@ -518,12 +518,14 @@ def heapCall (mem : Mem) (env : Env) (loc : Option Loc) (h : HeapFn) (args : Lis
       let cells ← (loadBytes mem s n).mapError memTrap
       let m ← (storeBytes mem d cells).mapError memTrap
       return (if env.detect then copyTys m d s n else m, vp d)
-  -- 7.24.6.1: n bytes of (unsigned char)c, each as a character store
+  -- 7.24.6.1: n bytes of (unsigned char)c, each as a character store;
+  -- at most one past the block, the first store that fails
   | .memset, [.ptr _ d, cv, nv] =>
       nn [d]
       let n := (toInt nv).toNat
       if n == 0 then return (mem, vp d)
-      return (← storeChars env.detect mem d (List.replicate n (UInt8.ofNat (toInt cv % 256).toNat)), vp d)
+      let k := min n (bytesLeft mem d + 1)
+      return (← storeChars env.detect mem d (List.replicate k (UInt8.ofNat (toInt cv % 256).toNat)), vp d)
   -- 7.24.2.3: the string at s2 and its null
   | .strcpy, [.ptr _ d, .ptr _ s] =>
       nn [d, s]
@@ -531,14 +533,14 @@ def heapCall (mem : Mem) (env : Env) (loc : Option Loc) (h : HeapFn) (args : Lis
       if ovl d (bs.length + 1) s (bs.length + 1) then throw .overlap
       return (← storeChars env.detect mem d (bs ++ [0]), cp d)
   -- 7.24.2.4: at most n bytes of s2, then nulls to n (p3), so no null when
-  -- s2 has n bytes before its own
+  -- s2 has n bytes before its own; the nulls at most to one past the block
   | .strncpy, [.ptr _ d, .ptr _ s, nv] =>
       nn [d, s]
       let n := (toInt nv).toNat
       if n == 0 then return (mem, cp d)
       let bs ← strUpTo env.detect mem s (bytesLeft mem s) n
       if ovl d n s (upToLen bs n) then throw .overlap
-      return (← storeChars env.detect mem d (bs ++ List.replicate (n - bs.length) 0), cp d)
+      return (← storeChars env.detect mem d (bs ++ List.replicate (min n (bytesLeft mem d + 1) - bs.length) 0), cp d)
   -- 7.24.3.1: s2 and its null over the null of s1's string
   | .strcat, [.ptr _ d, .ptr _ s] =>
       nn [d, s]

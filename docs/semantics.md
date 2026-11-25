@@ -567,6 +567,7 @@ this semantics does.
 | `abs`, `labs` or `llabs` of its type's minimum (7.22.6.1p2), and `div`, `ldiv` or `lldiv` of the minimum by -1 (7.22.6.2p2) | Undefined behavior | `abs` wraps to the minimum in defined mode, as glibc gives, and is `.trapped .signedOverflow`, J.2 36, in detection mode, from the library's own negation; `div` is `.trapped .divOverflow` in both modes, from its `/`; each at the program's call. J.2's own 7.22.6 entry is not the one reported (§5.22) |
 | A ctype.h function's argument neither `EOF` nor representable as `unsigned char` (`isalpha(-2)`, `toupper(-50)`, `isalpha(256)`; 7.4p1) | Undefined behavior | Detection mode traps `.trapped .ctypeArg`, J.2 113, at the program's call. Defined mode gives glibc's table result on -128 to -2, 0 for a class and `c + 256` for `tolower` and `toupper`, and outside -128 to 255 the comparisons' result, 0 and `c` itself, where glibc reads past its table (§5.22) |
 | `atoi` of a value `int` cannot represent (`atoi("99999999999")`, `atoi("-2147483649")`; 7.22.1p1) | Undefined behavior | Defined mode gives glibc's `(int)strtol`, the value reduced modulo 2^32; detection mode traps `.trapped .convRange`, J.2 119, at the program's call (§5.22) |
+| `atol` or `atoll` of a value `long` cannot represent (`atol("99999999999999999999")`, `atoll("-99999999999999999999")`; 7.22.1p1) | Undefined behavior | `strtol`'s `LONG_MAX` or `LONG_MIN`, with `errno` `ERANGE`, in both modes, as glibc; not trapped: a gap in detection mode (§5.22) |
 | `strtol`, `strtoll`, `strtoul` or `strtoull` with a base other than 0 or 2 to 36 | Not a base 7.22.1.4p3 gives | 0, with `errno` 22, glibc's `EINVAL`, and no end stored, as in glibc (§5.22) |
 | A value copied into allocated storage as an array of character type, by a loop or by `strcpy`, `strncpy`, `strcat` or `strncat`, whose stores are character stores | The destination takes the source's effective type (6.5p6) | Each character store leaves the byte it writes with none, the type it had removed, so a later access to those bytes at any type is allowed until a non-character store types them again: a gap in detection mode, which reports no 6.5p7 violation there (§5.15). `memcpy` and `memmove` carry the effective types with the bytes, so they are not in this row (§5.22) |
 | A member access on allocated storage through a struct type the bytes were not stored as (`((struct B *)p)->y` over bytes stored as a `struct A`) | Undefined behavior when the struct's type is not one 6.5p7 allows for the object (6.5.2.3p3, 6.5p7) | Only the member's own scalar is checked against the bytes' records; the struct the access goes through is not, since allocated storage has no declared aggregate to check it against: a gap in detection mode (§5.15). A bit-field's own bits are not checked either: its read passes no load to `effTypeOk`, and `Mem.layouts` holds no bit-field for `heapReadOk` to walk, so `((struct bf *)m)->lo` over a stored `long` reads the bits in detection mode too (§5.17) |
@@ -3790,7 +3791,10 @@ linked into the program by name; the rest is modeled in Lean as steps, as
   (`RejectUnsupported(__lib_int is the library's own)`).  In detection
   mode it traps `convRange` (J.2 119) at the program's call; otherwise it
   gives the value reduced to `int` by `mkVal`, glibc's `(int)strtol` (§5's
-  deviation table).  The render includes no header for it.
+  deviation table).  The render includes no header for it.  `atol` and
+  `atoll` are not checked: a value `long` cannot represent, as undefined
+  (7.22.1p1), gives `strtol`'s limit and `ERANGE` in both modes, a gap in
+  detection mode (§5's deviation table).
 - **String search** (7.24.4, 7.24.5, 7.24.6.3).  `memchr`, `memcmp`,
   `strchr`, `strcmp`, `strcspn`, `strlen`, `strncmp`, `strrchr`, `strspn`
   and `strstr` are C in `string.c`, declared by `string.h` with their 7.24
@@ -3852,6 +3856,8 @@ linked into the program by name; the rest is modeled in Lean as steps, as
   - `memset(s, c, n)`: `n = 0` does nothing; otherwise `n` bytes of
     `(unsigned char)c` (7.24.6.1p2) stored by `storeChars`, so in
     allocated storage they are untyped, as a character store leaves them.
+    At most one byte past `s`'s block is formed, the first store that
+    fails, so a size such as `(size_t)-1` traps as that store does.
   - `strcpy(d, s)`: the string at `s` by `strAt`, then `[d, d+len+1)`
     against `[s, s+len+1)` (7.24.2.3p2), then the string and its null
     stored by `storeChars`.
@@ -3859,7 +3865,8 @@ linked into the program by name; the rest is modeled in Lean as steps, as
     most `n` bytes of `s` by `strUpTo`, then `[d, d+n)` against the bytes
     read, the null included when it came before `n` (7.24.2.4p2), then
     those bytes and nulls up to `n` (p3), so a source of `n` bytes or more
-    leaves `d` unterminated.
+    leaves `d` unterminated.  The nulls stop one byte past `d`'s block,
+    as `memset`'s bytes do.
   - `strcat(d, s)`: `d`'s string and `s`'s by `strAt`, then
     `[d, d+|d|+|s|+1)` against `[s, s+|s|+1)` (7.24.3.1p2), then `s` and
     its null stored at `d+|d|`.
@@ -3945,8 +3952,9 @@ then read as `short`, do not trap.  Each overlap traps `overlap` in both
 modes on its line; `memcpy`, `memset` and `strncpy` of a null pointer
 with a size of 0 trap `nullArg` in detection mode and return it in
 defined mode; `memcpy(NULL, s, 4)` and `strcpy(NULL, s)` trap `nullArg`
-in detection mode and `nullDeref` in defined mode; a store past the array
-and a read past the source trap `oobDeref`, and `strcpy` into a string
+in detection mode and `nullDeref` in defined mode; a store past the array,
+`memset` and `strncpy` with a size of `(size_t)-1` included, and a read
+past the source trap `oobDeref`, and `strcpy` into a string
 literal `literalWrite`.  gcc's build under the oracle's gcc+ubsan+asan
 flags reports `memcpy-param-overlap`, `strcpy-param-overlap`,
 `strncpy-param-overlap`, `strcat-param-overlap` and
