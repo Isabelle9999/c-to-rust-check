@@ -2085,17 +2085,25 @@ def test_lib_units(tmp_path: Any) -> None:
     """The library's C units (frontend/lib), linked when a unit names what
     they define: their functions and errno marked lib and kept out of libs;
     nothing linked when nothing is named; the program's names unchanged by
-    a link; each unit's own names reserved (7.1.3p1), each definition with
-    its prototype; each use C or the library rejects rejected."""
+    a link; each unit's own names reserved (7.1.3p1), each definition one
+    with its prototype or a reserved one; each use C or the library rejects
+    rejected."""
     from c_to_json import _LIB, _LIB_C, _LIB_PROTOS, _Parser, _cpp
 
     (tmp_path / "t.c").write_text(_LIB_PROG)
     data = _export(tmp_path / "t.c")
     funcs = {fn["name"]: fn for fn in data["functions"]}
-    six = ["abs", "labs", "llabs", "div", "ldiv", "lldiv"]
-    assert list(funcs) == ["f"] + six
-    assert [funcs[n].get("lib") for n in funcs] == [None] + [True] * 6
-    assert all(funcs[n]["loc"]["file"] == "stdlib.c" for n in six)
+    # stdlib.c's, then ctype.c's, which its isspace links
+    std = ["abs", "labs", "llabs", "div", "ldiv", "lldiv", "__lib_strto"]
+    std += ["strtol", "strtoll", "strtoul", "strtoull", "atoi", "atol", "atoll"]
+    ctype = ["isalnum", "isalpha", "isblank", "iscntrl", "isdigit", "isgraph"]
+    ctype += ["islower", "isprint", "ispunct", "isspace", "isupper", "isxdigit"]
+    ctype += ["tolower", "toupper"]
+    lib = std + ctype
+    assert list(funcs) == ["f"] + lib
+    assert [funcs[n].get("lib") for n in funcs] == [None] + [True] * len(lib)
+    assert all(funcs[n]["loc"]["file"] == "stdlib.c" for n in std)
+    assert all(funcs[n]["loc"]["file"] == "ctype.c" for n in ctype)
     statics = {s["name"]: s for s in data["statics"]}
     assert list(statics) == ["errno"]
     assert statics["errno"]["lib"] is True and "init" not in statics["errno"]
@@ -2137,9 +2145,9 @@ def test_lib_units(tmp_path: Any) -> None:
     assert drop(mine) == without["functions"]
     assert names(drop(mine)) == names(without["functions"])
     assert [s for s in with_call["statics"] if not s.get("lib")] == without["statics"]
-    assert [fn["name"] for fn in with_call["functions"] if fn.get("lib")] == six
+    assert [fn["name"] for fn in with_call["functions"] if fn.get("lib")] == lib
     # each unit's own declarations: the standard names it defines, the rest
-    # reserved; each function it defines one with its prototype
+    # reserved; each standard function it defines one with its prototype
     units = sorted(f for f in os.listdir(_LIB) if f.endswith(".c"))
     assert sorted(set(_LIB_C.values())) == units
     for unit in units:
@@ -2165,7 +2173,8 @@ def test_lib_units(tmp_path: Any) -> None:
             assert name.startswith("__lib_"), f"{unit}: {name}"
         defined = {n for n, f in _LIB_C.items() if f == unit}
         assert defined <= declared, unit
-        assert defs == {n for n in defined if n in _LIB_PROTOS}, unit
+        std_defs = {n for n in defs if not n.startswith("__lib_")}
+        assert std_defs == {n for n in defined if n in _LIB_PROTOS}, unit
     for i, (src, error) in enumerate(_LIB_REJECTS):
         path = tmp_path / f"r{i}.c"
         path.write_text(src + "\nint f(void){ return 0; }\n")

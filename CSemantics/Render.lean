@@ -338,7 +338,7 @@ end
 -- exit is stdlib.h's (7.22.4.4); the library's checks none; the
 -- copying functions string.h's, though heapFn? names them
 private def libHeader (n : String) : Option String :=
-  if n == "__lib_nonnull" || n == "__lib_ctype" then none
+  if n == "__lib_nonnull" || n == "__lib_ctype" || n == "__lib_int" then none
   else if ["isalnum", "isalpha", "isblank", "iscntrl", "isdigit", "isgraph", "islower", "isprint",
       "ispunct", "isspace", "isupper", "isxdigit", "tolower", "toupper"].contains n then some "ctype.h"
   else if n == "setlocale" then some "locale.h"
@@ -346,7 +346,8 @@ private def libHeader (n : String) : Option String :=
       "strcpy", "strcspn", "strlen", "strncat", "strncmp", "strncpy", "strrchr", "strspn",
       "strstr"].contains n then some "string.h"
   else if n == "exit" || (heapFn? n).isSome ||
-      ["abs", "labs", "llabs", "div", "ldiv", "lldiv"].contains n then some "stdlib.h"
+      ["abs", "labs", "llabs", "div", "ldiv", "lldiv", "atoi", "atol", "atoll", "strtol", "strtoll",
+        "strtoul", "strtoull"].contains n then some "stdlib.h"
   else if (ioFn? n).isSome || ["stdin", "stdout", "stderr"].contains n then some "stdio.h"
   else if n == "errno" then some "errno.h"
   else none

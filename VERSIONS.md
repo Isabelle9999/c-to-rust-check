@@ -10,8 +10,9 @@ Schema v23 → v24: a function and a static may carry `lib: true`, the
 library's own, from a unit in `frontend/lib` the front end linked; absent
 is false.  `libs` never names a function the library defines in C.
 `libs` may name `__lib_nonnull`, the library's check of a pointer
-argument (7.1.4p1), and `__lib_ctype`, its check of a character
-argument (7.4p1), which only a library unit declares, and 7.24's
+argument (7.1.4p1), `__lib_ctype`, its check of a character
+argument (7.4p1), and `__lib_int`, its check of a conversion's `int`
+result (7.22.1p1), which only a library unit declares, and 7.24's
 copying functions, `memcpy`, `memmove`, `memset`, `strcat`, `strcpy`,
 `strncat` and `strncpy`, which the semantics models.
 
@@ -48,6 +49,13 @@ neither `EOF` nor an `unsigned char` value is the new trap `ctypeArg`
 glibc's table result in defined mode.  setlocale (7.11.1.1) is C in
 `frontend/lib/locale.c`: the locale stays "C", a query, "C", "POSIX" and
 "" giving the read-only "C" and any other name a null pointer.
+Conversions: `strtol`, `strtoll`, `strtoul`, `strtoull`, `atoi`, `atol`
+and `atoll` (7.22.1.2, 7.22.1.4) are C in `frontend/lib/stdlib.c`, as
+glibc: the limit and `ERANGE` on overflow, `strtoul` of a negative number
+negated in the unsigned type, a base other than 0 or 2 to 36 0 and errno
+22; an `atoi` value `int` cannot represent is the new trap `convRange`
+(J.2 119) in detection mode, through `__lib_int`, a `HeapFn` arm, and
+glibc's `(int)strtol` in defined mode.
 
 Semantics version 19 → 20: printf's family as steps (C11 7.21.6.1,
 7.21.6.3, 7.21.6.5, 7.21.6.6; ADR 0036).  A call of `printf`, `fprintf`,

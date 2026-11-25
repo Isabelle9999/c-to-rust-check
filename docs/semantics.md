@@ -566,6 +566,8 @@ this semantics does.
 | `sscanf` whose string overlaps a `%s`, `%[` or `%c` destination (7.21.6.7p2) | Undefined behavior | Not detected: the string is read to its null before any store, so the stores are of the bytes as they were (§5.21) |
 | `abs`, `labs` or `llabs` of its type's minimum (7.22.6.1p2), and `div`, `ldiv` or `lldiv` of the minimum by -1 (7.22.6.2p2) | Undefined behavior | `abs` wraps to the minimum in defined mode, as glibc gives, and is `.trapped .signedOverflow`, J.2 36, in detection mode, from the library's own negation; `div` is `.trapped .divOverflow` in both modes, from its `/`; each at the program's call. J.2's own 7.22.6 entry is not the one reported (§5.22) |
 | A ctype.h function's argument neither `EOF` nor representable as `unsigned char` (`isalpha(-2)`, `toupper(-50)`, `isalpha(256)`; 7.4p1) | Undefined behavior | Detection mode traps `.trapped .ctypeArg`, J.2 113, at the program's call. Defined mode gives glibc's table result on -128 to -2, 0 for a class and `c + 256` for `tolower` and `toupper`, and outside -128 to 255 the comparisons' result, 0 and `c` itself, where glibc reads past its table (§5.22) |
+| `atoi` of a value `int` cannot represent (`atoi("99999999999")`, `atoi("-2147483649")`; 7.22.1p1) | Undefined behavior | Defined mode gives glibc's `(int)strtol`, the value reduced modulo 2^32; detection mode traps `.trapped .convRange`, J.2 119, at the program's call (§5.22) |
+| `strtol`, `strtoll`, `strtoul` or `strtoull` with a base other than 0 or 2 to 36 | Not a base 7.22.1.4p3 gives | 0, with `errno` 22, glibc's `EINVAL`, and no end stored, as in glibc (§5.22) |
 | A value copied into allocated storage as an array of character type, by a loop or by `strcpy`, `strncpy`, `strcat` or `strncat`, whose stores are character stores | The destination takes the source's effective type (6.5p6) | Each character store leaves the byte it writes with none, the type it had removed, so a later access to those bytes at any type is allowed until a non-character store types them again: a gap in detection mode, which reports no 6.5p7 violation there (§5.15). `memcpy` and `memmove` carry the effective types with the bytes, so they are not in this row (§5.22) |
 | A member access on allocated storage through a struct type the bytes were not stored as (`((struct B *)p)->y` over bytes stored as a `struct A`) | Undefined behavior when the struct's type is not one 6.5p7 allows for the object (6.5.2.3p3, 6.5p7) | Only the member's own scalar is checked against the bytes' records; the struct the access goes through is not, since allocated storage has no declared aggregate to check it against: a gap in detection mode (§5.15). A bit-field's own bits are not checked either: its read passes no load to `effTypeOk`, and `Mem.layouts` holds no bit-field for `heapReadOk` to walk, so `((struct bf *)m)->lo` over a stored `long` reads the bits in detection mode too (§5.17) |
 | A read of allocated storage through a union member (`((union u *)p)->s` over bytes stored as a `struct pt`) | Undefined behavior when the union's type is not one 6.5p7 allows for the object | Not checked in either mode, as every read through a union member of allocated storage is not (6.5.2.3p3 makes one a reinterpretation of the bytes): a gap in detection mode (§5.15) |
@@ -972,7 +974,9 @@ represent, by `runScanf` (§5.21), and `nullArg`, a null pointer argument
 to a string.h function in detection mode, by `runStrSearch`, and
 `overlap`, a copy between overlapping objects, by `runStrCopy`, and
 `ctypeArg`, a character handling function's argument neither `EOF` nor
-an `unsigned char` value in detection mode, by `runCtype` (§5.22). `indetUse`, `mallocIndet` and `reallocIndet` are
+an `unsigned char` value in detection mode, by `runCtype`, and
+`convRange`, an `atoi` value `int` cannot represent in detection mode, by
+`runStrto` (§5.22). `indetUse`, `mallocIndet` and `reallocIndet` are
 one use of an indeterminate value, named by the storage its never-written
 bytes were read from: a declared object's (entry 11), a block `malloc` gave
 (180), or the bytes `realloc` added past the old block (181) (§5.15).
@@ -1015,6 +1019,7 @@ bytes were read from: a declared object's (entry 11), a block `malloc` gave
 | `nullArg` | 108 | 7.1.4 | trap in detection mode; an access's own trap, or nothing for a size of 0, in defined mode (§5.22) | `runStrSearch` |
 | `overlap` | 100 | 7 | trap in both modes (§5.22) | `runStrCopy` |
 | `ctypeArg` | 113 | 7.4 | trap in detection mode; glibc's table result in defined mode (§5.22) | `runCtype` |
+| `convRange` | 119 | 7.8.2.1, 7.8.2.2, 7.8.2.3, 7.8.2.4, 7.22.6.1, 7.22.6.2, 7.22.1 | trap in detection mode; glibc's value in defined mode (§5.22) | `runStrto` |
 
 The other `Trap` constructors (`unboundVar`, `unknownFunction`,
 `unknownLabel`, `notCore`, `unrepresentableLiteral`) are constraint
@@ -3130,7 +3135,8 @@ any call depth (C11 5.1.2.2).
   `putc`, `putchar` and `puts`; `stdlib.h` `NULL`, `size_t`, `EXIT_SUCCESS`, `EXIT_FAILURE`,
   7.22.3's four allocation functions and `exit`, so a program that
   declares the four itself with their prototypes stays valid (6.7p3),
-  and 7.22.6's `abs`, `labs`, `llabs`, `div`, `ldiv` and `lldiv` with
+  7.22.1's `atoi`, `atol`, `atoll`, `strtol`, `strtoll`, `strtoul` and
+  `strtoull`, and 7.22.6's `abs`, `labs`, `llabs`, `div`, `ldiv` and `lldiv` with
   `div_t`, `ldiv_t` and `lldiv_t` (§5.22); `string.h` `NULL`, `size_t`
   and 7.24's `memchr`, `memcmp`, `strchr`, `strcmp`, `strcspn`, `strlen`,
   `strncmp`, `strrchr`, `strspn` and `strstr` (§5.22); `errno.h` `errno`, `EDOM` 33,
@@ -3669,18 +3675,18 @@ linked into the program by name; the rest is modeled in Lean as steps, as
   functions (`memcpy`, `memmove`, `memset`, `strcpy`, `strncpy`, `strcat`,
   `strncat`) are Lean models, since they must detect overlap without
   comparing pointers into different objects, which C code cannot do
-  (`crossObjectPtrOp`), and carry effective types.  Built so far: `abs`,
-  `labs`, `llabs`, `div`, `ldiv`, `lldiv`, `errno`, string.h's ten
-  search and compare functions, ctype.h's fourteen functions and
-  `setlocale`, all in C, and the seven copying functions in Lean; the
-  others are not declared yet, so a call of one is the
-  undeclared-name rejection.
+  (`crossObjectPtrOp`), and carry effective types.  Built: `abs`,
+  `labs`, `llabs`, `div`, `ldiv`, `lldiv`, the seven strto and ato
+  functions, `errno`, string.h's ten search and compare functions,
+  ctype.h's fourteen functions and `setlocale`, all in C, and the seven
+  copying functions in Lean.
 - **The library's units.**  `frontend/lib` holds the library's C source,
   written for this repo (MIT), nothing copied from a C library:
-  `stdlib.c` defines the six functions, `string.c` the ten string
+  `stdlib.c` defines the six functions, the seven conversions and their
+  scan, `__lib_strto`, `string.c` the ten string
   functions, `ctype.c` ctype.h's fourteen, `locale.c` `setlocale` and
   `errno.c` `int errno;`; `lib.h` declares the library's own checks,
-  `__lib_nonnull` and `__lib_ctype`.  The
+  `__lib_nonnull`, `__lib_ctype` and `__lib_int`.  The
   front end's `_LIB_C` maps each name a unit defines to its file.  After
   parsing the program's units, `export` appends each library unit that a
   unit linked so far names by an identifier, and repeats until none is
@@ -3718,10 +3724,16 @@ linked into the program by name; the rest is modeled in Lean as steps, as
   functions, `trapLoc` (`CSemantics/Run.lean`) gives the `callerLoc` of
   the outermost of them, the location of the call in the program.
   Elsewhere it keeps its two rules (§8).
+- **A unit's own functions.**  A unit may define a function of its own
+  under a reserved name, as `stdlib.c`'s `__lib_strto`; it is linked with
+  its unit and marked `lib` as the standard ones are.  `stdlib.c` calls
+  `isspace`, so a program naming any of its functions links `ctype.c`
+  and `errno.c` too.
 - **errno** is an `int` object the library defines, declared by `errno.h`
   as `extern int errno;`, with `EDOM` 33, `ERANGE` 34 and `EILSEQ` 84,
   glibc's values.  It has static storage, so it is 0 at the start
-  (7.5p3), and no library function sets it to 0.  glibc's `errno.h` makes
+  (7.5p3), and no library function sets it to 0; the strto family sets
+  it to `ERANGE` or to 22, glibc's `EINVAL`.  glibc's `errno.h` makes
   it a macro, `(*__errno_location ())`; the render includes that header
   and names `errno`, which the macro takes over.
 - **abs and div** (7.22.6).  `abs`, `labs` and `llabs` are `n < 0 ? -n :
@@ -3735,6 +3747,45 @@ linked into the program by name; the rest is modeled in Lean as steps, as
   table).  The results are structs: `div_t` is `struct __div { int quot;
   int rem; }`, `ldiv_t` the same of two `long`s and `lldiv_t` of two `long
   long`s, as glibc lays them out.
+- **The strto and ato families** (7.22.1.2, 7.22.1.4).  `strtol`,
+  `strtoll`, `strtoul`, `strtoull`, `atoi`, `atol` and `atoll` are C in
+  `stdlib.c`, declared by `stdlib.h` with their 7.22.1 prototypes,
+  `restrict` left out, over one scan, `__lib_strto`, as glibc:
+  - `__lib_nonnull` on the string; `endptr` may be null.
+  - A base other than 0 or 2 to 36 gives 0 with `errno` 22, glibc's
+    `EINVAL`, and stores no end (§5's deviation table).
+  - Leading bytes `isspace` (ctype.c's) gives true are skipped, then one
+    `+` or `-`.
+  - Base 0 reads `0x` or `0X` as base 16, a leading `0` as base 8, and
+    otherwise base 10; base 16 takes an optional `0x` or `0X`.  A `0x`
+    with no hex digit after it is the number 0, its end at the `x`.
+  - The digits, `0`-`9`, then `a`-`z` and `A`-`Z` as 10 to 35, below the
+    base, accumulate in `unsigned long long`, past its maximum only
+    marked, so the library itself traps no `signedOverflow`; the end is
+    the first byte not read, stored when `endptr` is not null.  Nothing
+    converted gives 0 with the end at the start and `errno` unchanged.
+  - On overflow, `strtol` and `strtoll` give `LONG_MAX` or `LONG_MIN` and
+    `strtoul` and `strtoull` `ULONG_MAX`, with `errno` `ERANGE` (34).  A
+    negative number is negated in the unsigned type (7.22.1.4p5), so
+    `strtoul("-1")` is `ULONG_MAX` with no error; one past `ULONG_MAX` is
+    `ULONG_MAX` and `ERANGE`.
+  - `strtoll` and `strtoull` give `strtol`'s and `strtoul`'s values,
+    `long long` being as wide as `long`.  `atoi` is
+    `__lib_int(strtol(s, 0, 10))`; `atol` and `atoll` give `strtol`'s
+    value, as glibc.
+  - No function sets `errno` to 0 (7.5p3), so a call that converts in
+    range leaves it as it found it.
+  Their traps are their reads' at the program's call: a null string is
+  `nullArg` in detection mode and `nullDeref` in defined mode, and a read
+  past an unterminated array `oobDeref`.
+- **convRange** (7.22.1p1).  An `atoi` value `int` cannot represent is
+  undefined.  `__lib_int` is a `HeapFn` arm (`libInt`, `int (long)`),
+  reached through the heap call's `Step` constructors as `__lib_ctype`
+  is, declared by `lib.h` and only a library unit may declare it
+  (`RejectUnsupported(__lib_int is the library's own)`).  In detection
+  mode it traps `convRange` (J.2 119) at the program's call; otherwise it
+  gives the value reduced to `int` by `mkVal`, glibc's `(int)strtol` (§5's
+  deviation table).  The render includes no header for it.
 - **String search** (7.24.4, 7.24.5, 7.24.6.3).  `memchr`, `memcmp`,
   `strchr`, `strcmp`, `strcspn`, `strlen`, `strncmp`, `strrchr`, `strspn`
   and `strstr` are C in `string.c`, declared by `string.h` with their 7.24
@@ -3905,7 +3956,20 @@ runs with every locale variable glibc reads removed; `isalpha(-2)`,
 mode, natively too, and trap `ctypeArg` on their lines in detection mode;
 `isalpha(256)` and `tolower(1000)` trap `ctypeArg` in detection mode and
 give the comparisons' result in defined mode, in Lean only; a store
-through `setlocale`'s result traps `literalWrite` in both modes.  pytest:
+through `setlocale`'s result traps `literalWrite` in both modes.
+`runStrto` (over `tests/locations/strto.c`): `strtol` in bases 0, 2, 8,
+10, 16 and 36, the prefixes `0x`, `0X` and `0` and a lone `0x`, each
+leading whitespace byte, `+` and `-`, an empty string and one with no
+digits, `LONG_MAX`, `LONG_MIN` and one past each, `strtoul` of -1 and of
+a negative number past `ULONG_MAX`, `strtoll`, `strtoull`, bases 1 and
+37, a null `endptr`, `errno` left as a call found it, and `atoi`, `atol`
+and `atoll` in range, each a mix of the value, the end's offset and
+`errno`, gives gcc's and clang's result at `-O0` and `-O2` in both modes;
+`atoi("99999999999")` and `atoi("-2147483649")` give glibc's value in
+defined mode, natively too, and trap `convRange` on their lines in
+detection mode; `atoi(0)` and `strtol(0, 0, 10)` trap `nullArg` in
+detection mode and `nullDeref` in defined mode, and `strtol` of an
+unterminated `char[2]` `oobDeref`.  pytest:
 `tests/test_frontend.py::test_lib_units`,
 `tests/test_frontend.py::test_string_decls`,
 `tests/test_oracle.py::test_std_headers_agree` with `EDOM`, `ERANGE`,

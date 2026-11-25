@@ -165,8 +165,9 @@ _ITYPE_MAP: dict[tuple[str, ...], str] = {
 # headers or its own declarations: each with its prototype's result and
 # parameter types and its clause, 7.22.3's allocation functions, 7.21.6's
 # formatted i/o, whose parameter lists end in "..." for the ellipsis,
-# 7.21.7's character i/o, 7.22.4.4's exit, 7.22.6's abs and div and 7.24's
-# copying, search and compare functions, 7.4's character handling and
+# 7.21.7's character i/o, 7.22.4.4's exit, 7.22.1's conversions, 7.22.6's
+# abs and div and 7.24's copying, search and compare functions, 7.4's
+# character handling and
 # 7.11.1.1's setlocale; size_t as unsigned long on x86-64;
 # a struct result as the front end writes it.
 # the semantics models those not in _LIB_C, and frontend/lib's units
@@ -197,6 +198,13 @@ _LIB_PROTOS: dict[str, tuple[object, list[object], str]] = {
     "putchar": ("int", ["int"], "7.21.7.8"),
     "puts": ("int", [_CSTR], "7.21.7.9"),
     "exit": ("void", ["int"], "7.22.4.4"),
+    "atoi": ("int", [_CSTR], "7.22.1.2"),
+    "atol": ("long", [_CSTR], "7.22.1.2"),
+    "atoll": ("llong", [_CSTR], "7.22.1.2"),
+    "strtol": ("long", [_CSTR, {"ptr": {"ptr": "char"}}, "int"], "7.22.1.4"),
+    "strtoll": ("llong", [_CSTR, {"ptr": {"ptr": "char"}}, "int"], "7.22.1.4"),
+    "strtoul": ("ulong", [_CSTR, {"ptr": {"ptr": "char"}}, "int"], "7.22.1.4"),
+    "strtoull": ("ullong", [_CSTR, {"ptr": {"ptr": "char"}}, "int"], "7.22.1.4"),
     "abs": ("int", ["int"], "7.22.6.1"),
     "labs": ("long", ["long"], "7.22.6.1"),
     "llabs": ("llong", ["llong"], "7.22.6.1"),
@@ -238,6 +246,7 @@ _LIB_PROTOS: dict[str, tuple[object, list[object], str]] = {
     # the library's own checks, declared only by a library unit
     "__lib_nonnull": ("void", [_CVOIDP], "7.1.4"),
     "__lib_ctype": ("void", ["int"], "7.4"),
+    "__lib_int": ("int", ["long"], "7.22.1"),
 }
 
 # the library's own C units (frontend/lib): each name one defines, its
@@ -251,6 +260,13 @@ _LIB_C = {
     "div": "stdlib.c",
     "ldiv": "stdlib.c",
     "lldiv": "stdlib.c",
+    "atoi": "stdlib.c",
+    "atol": "stdlib.c",
+    "atoll": "stdlib.c",
+    "strtol": "stdlib.c",
+    "strtoll": "stdlib.c",
+    "strtoul": "stdlib.c",
+    "strtoull": "stdlib.c",
     "errno": "errno.c",
     "memchr": "string.c",
     "memcmp": "string.c",
@@ -1608,7 +1624,7 @@ class Exporter:
         (6.7p3)."""
         coord = getattr(node, "coord", None)
         name = node.name
-        if name in ("__lib_nonnull", "__lib_ctype") and not self._lib:
+        if name in ("__lib_nonnull", "__lib_ctype", "__lib_int") and not self._lib:
             self._reject(coord, f"RejectUnsupported({name} is the library's own)")
         ret0, params0, clause = _LIB_PROTOS[name]
         bad = f"RejectUnsupported({name} not its {clause} prototype)"

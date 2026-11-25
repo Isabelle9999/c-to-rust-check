@@ -135,6 +135,22 @@ function's own location.
     itself; the classes give 0 there, as glibc's.
   - `setlocale` sets no `errno`; `locale.h`'s prototype names no
     parameter, as `string.h`'s do.
+- Decided in the session that added the strto and ato families:
+  - The seven are C in `stdlib.c` over one scan, `__lib_strto`, which
+    accumulates in `unsigned long long` and gives the value there, a
+    negative one negated; `strtol` takes it back to `long` by negating a
+    value below `LONG_MAX`, so no conversion leaves its type's range and
+    the library traps no `signedOverflow`. `isspace` is ctype.c's, so a
+    program naming any of stdlib.c's functions links ctype.c and errno.c
+    too.
+  - The check is `__lib_int`, a `HeapFn` arm (`libInt`, `int (long)`) as
+    `__lib_ctype` is, only a library unit declaring it. `convRange` is a
+    new trap, J.2's entry 119, counted as ADR 0018 counts: after 113
+    (7.4), 114 errno's (7.5), 115 to 118 the floating-point
+    environment's (7.6.1, 7.6.2, 7.6.2.4, 7.6.4.3); recalled from the
+    list's order, as 113 was.
+  - `EINVAL` is not in `errno.h`, which gives the three macros the
+    record names, so a bad base stores glibc's value, 22, written out.
 
 ## Grounds
 
@@ -209,6 +225,23 @@ mode; a store through `setlocale`'s result traps `literalWrite`.
 the fourteen on every value from -1 to 255, under gcc and clang against
 glibc and under the semantics, one stdout and exit code;
 `test_std_headers_agree` checks the `LC_` macros.
+
+C11 7.22.1p1, 7.22.1.2, 7.22.1.4. `runStrto` (over
+`tests/locations/strto.c`) runs `strtol` in bases 0, 2, 8, 10, 16 and 36,
+the prefixes `0x`, `0X` and `0` and a lone `0x`, each leading whitespace
+byte, `+` and `-`, an empty string and one with no digits, `LONG_MAX`,
+`LONG_MIN` and one past each, `strtoul` of -1 and of a negative number
+past `ULONG_MAX`, `strtoll` and `strtoull`, bases 1 and 37, a null
+`endptr`, `errno` left as a call found it, and `atoi`, `atol` and `atoll`
+in range, each a mix of the value, the end's offset and `errno`, in both
+modes against gcc and clang at `-O0` and `-O2`; `atoi("99999999999")` and
+`atoi("-2147483649")` give glibc's value in defined mode, natively too,
+and trap `convRange` in detection mode on their lines; `atoi(0)` and
+`strtol(0, 0, 10)` trap `nullArg` in detection mode and `nullDeref` in
+defined mode, and `strtol` of an unterminated array `oobDeref`.
+`tests/test_frontend.py::test_lib_units` checks stdlib.c's fourteen
+functions, `__lib_strto` among them, and ctype.c's, which its `isspace`
+links.
 
 ## Consequences
 

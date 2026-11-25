@@ -498,6 +498,14 @@ def heapCall (mem : Mem) (env : Env) (loc : Option Loc) (h : HeapFn) (args : Lis
       let c := toInt cv
       if c != -1 && (c < 0 || c > 255) && env.detect then throw .ctypeArg
       return (mem, none)
+  -- the library's check of a conversion's int result (7.22.1p1): a value
+  -- int cannot represent traps in detection mode, and otherwise is reduced
+  -- to int, as glibc's (int)strtol
+  | .libInt, [lv] =>
+      let v := toInt lv
+      let t : IntType := ⟨true, .int_⟩
+      if (v < t.minVal x86_64 || v > t.maxVal x86_64) && env.detect then throw .convRange
+      return (mem, some (mkVal t v))
   -- 7.24.2.1, 7.24.2.2: n bytes of s2 stored at s1 as they are, so a
   -- pointer fragment keeps its provenance and a never-written byte stays
   -- indeterminate, and in detection mode their effective types (copyTys);
