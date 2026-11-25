@@ -10,11 +10,15 @@ as the other scripts in this repository do).
 ## Usage
 
 ```
-lake exe crun <file.c> <fn> [--fuel N] [--steps] [--detect] [--report] <arg>...
+lake exe crun <file.c|dir> <fn> [--fuel N] [--steps] [--detect] [--report] [--defined] [--stdin <file>] [--] <arg>...
 ```
 
 - `<file.c>` — a C source file, in the same supported fragment as
   `bench/corpus/` (see `docs/semantics.md` §1 and the type set in §5).
+  A directory is a program of several translation units: its `main.c`,
+  else its `prog.c`, then its other `.c` files in name order; with
+  neither, its `.c` files in name order. A directory with no `.c` file
+  exits 1 naming it.
 - `<fn>` — the name of the function to call.
 - `<arg>...` — one decimal integer token per scalar parameter, in
   declaration order. A pointer-to-integer parameter followed by a scalar
@@ -57,6 +61,14 @@ lake exe crun <file.c> <fn> [--fuel N] [--steps] [--detect] [--report] <arg>...
   a block allocated also has `leaks`, a list of `{loc, bytes}`, one per
   block, in block order. Exit codes are as without the flag. A program
   rejected before the run is reported as in the table below, not as JSON.
+- `--defined` — with `--report`, the run is in defined mode, as without
+  `--detect`; the report's JSON is otherwise unchanged. Without
+  `--report` it changes nothing. With `--detect` it exits 1 with
+  `crun: --defined and --detect together`.
+- `--` — ends the options and is not passed on: every token after it is an
+  argument, so `crun d main --report -- --fuel` runs `main` with
+  `argv[1]` `--fuel`. Without it, `main`'s options end at its first
+  argument.
 
 A defined run whose result can depend on the order of a call and the rest
 of its expression (C11 6.5.2.2p10, `docs/semantics.md` §5.7) prints, to

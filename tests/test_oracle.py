@@ -608,3 +608,315 @@ def test_ctype_agrees(tmp_path: Path) -> None:
     assert got["gcc"][1], "no output"
     for k, v in got.items():
         assert v == got["gcc"], f"{k} differs from gcc: {v!r} vs {got['gcc']!r}"
+
+
+_DEFINED_MAIN = (
+    "#include <stdio.h>\n"
+    "#include <stdlib.h>\n"
+    "int main(int argc, char **argv) {\n"
+    "  int x = atoi(argv[argc - 1]);\n"
+    "  puts(argv[argc - 1]);\n"
+    '  printf("%d\\n", x + 1);\n'
+    "  return x + 1 < 0 ? 9 : 0;\n"
+    "}\n"
+)
+
+
+def _crun(args: list[str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["lake", "exe", "crun"] + args, cwd=_ROOT, capture_output=True, text=True
+    )
+
+
+def test_crun_defined_report(tmp_path: Path) -> None:
+    # --defined: --report in defined mode; -- ends the options; a directory
+    # with neither main.c nor prog.c is its .c files
+    import json
+
+    (tmp_path / "main.c").write_text(_DEFINED_MAIN)
+    m = str(tmp_path / "main.c")
+    cases = [
+        (
+            [m, "main", "--report", "--defined", "2147483647"],
+            9,
+            {"outcome": "exit", "rc": 9, "stdout": "2147483647\n-2147483648\n"},
+        ),
+        (
+            [m, "main", "--report", "2147483647"],
+            5,
+            {
+                "outcome": "undefined",
+                "trap": "signedOverflow",
+                "stdout": "2147483647\n",
+            },
+        ),
+        (
+            [m, "main", "--report", "--defined", "--", "--fuel"],
+            0,
+            {"outcome": "exit", "rc": 0, "stdout": "--fuel\n1\n"},
+        ),
+    ]
+    for args, code, want in cases:
+        r = _crun(args)
+        assert r.returncode == code, (args, r.stdout, r.stderr)
+        rep = json.loads(r.stdout)
+        for k, v in want.items():
+            assert rep[k] == v, (args, k, rep)
+    r = _crun([m, "main", "--defined", "--detect", "1"])
+    assert r.returncode == 1 and r.stdout == ""
+    assert r.stderr.strip() == "crun: --defined and --detect together"
+    d = tmp_path / "units"
+    d.mkdir()
+    (d / "b.c").write_text(
+        "#include <stdio.h>\nint g(void);\n"
+        'int main(void) { printf("%d\\n", g()); return 3; }\n'
+    )
+    (d / "a.c").write_text("int g(void) { return 41; }\n")
+    r = _crun([str(d), "main"])
+    assert (r.returncode, r.stdout) == (3, "41\n"), r.stderr
+
+
+_COMMIT = "37960ee08a7c644ee66e29855eca33903f702e67"
+
+
+def test_fetch_battery_refuses(tmp_path: Path) -> None:
+    # a target that is not the checkout is left as it is, with no fetch
+    for case in ("stray", "empty_repo"):
+        cache = tmp_path / case
+        target = cache / "lean-c-semantics" / f"battery01-{_COMMIT}"
+        target.mkdir(parents=True)
+        if case == "stray":
+            (target / "x.txt").write_text("keep\n")
+        else:
+            subprocess.run(["git", "init", "-q", str(target)], check=True)
+        before = sorted(p.name for p in target.iterdir())
+        r = subprocess.run(
+            ["bash", "scripts/fetch_battery.sh"],
+            cwd=_ROOT,
+            capture_output=True,
+            text=True,
+            env={**os.environ, "XDG_CACHE_HOME": str(cache)},
+        )
+        assert r.returncode == 1, (case, r.stdout, r.stderr)
+        assert r.stdout == "" and str(target) in r.stderr, (case, r.stderr)
+        assert sorted(p.name for p in target.iterdir()) == before, case
+        if case == "stray":
+            assert (target / "x.txt").read_text() == "keep\n"
+
+
+def test_battery_vectors(tmp_path: Path) -> None:
+    # the vector schema: defaults, unknown keys, has_ub, env
+    import json
+
+    from battery import load_vector, run_battery
+
+    cases = [
+        (
+            {},
+            {
+                "argv": [],
+                "stdin": "",
+                "rc": 0,
+                "stdout": None,
+                "stderr": None,
+                "ub": False,
+            },
+        ),
+        ({"has_ub": False}, {"ub": True}),
+        ({"has_ub": True, "note": "n"}, {"ub": True, "note": "n"}),
+        (
+            {"stdout": {"pattern": "a$", "is_regex": True}, "rc": 3},
+            {"stdout": (True, "a\\Z"), "rc": 3},
+        ),
+        ({"stderr": {"pattern": "x", "is_regex": False}}, {"stderr": (False, "x")}),
+    ]
+    for i, (v, want) in enumerate(cases):
+        p = tmp_path / f"{i}.json"
+        p.write_text(json.dumps(v))
+        got = load_vector(str(p), f"t/{i}.json")
+        for k, w in want.items():
+            assert got[k] == w, (v, k, got)
+    p = tmp_path / "bad.json"
+    p.write_text(json.dumps({"argv": [], "args": []}))
+    with pytest.raises(SystemExit) as e:
+        load_vector(str(p), "t/bad.json")
+    assert "t/bad.json" in str(e.value) and "args" in str(e.value)
+    # a non-empty env is not run
+    base = tmp_path / "corpus" / "Public-Tests" / "B01_synthetic" / "env"
+    (base / "test_case" / "src").mkdir(parents=True)
+    (base / "test_case" / "src" / "main.c").write_text("int main(void) { return 0; }\n")
+    (base / "test_vectors").mkdir()
+    (base / "test_vectors" / "1.json").write_text(json.dumps({"env": {"A": "1"}}))
+    rows = run_battery(str(tmp_path / "corpus"), 1000, (1, 0))
+    got = [(r["vec"], r["outcome"]) for r in rows]
+    assert got == [("1.json", "unsupported (env)")]
+
+
+def test_battery_patterns() -> None:
+    # regexes as the rust crate reads them, and the constructs refused
+    import re
+
+    from battery import pattern_re
+
+    cases = [
+        ("^ab.*$", "ab", True),
+        ("^ab.*$", "ab\n", False),
+        ("a.c", "xabc", True),
+        ("^[a-c]*x$", "bcax", True),
+        ("[^0-9]", "5", False),
+        ("[\\]\\-]", "-", True),
+        ("[]a]", "]", True),
+        ("[$]", "$", True),
+        ("\\d\\D\\s\\S\\w\\W", "1a b_!", True),
+        ("\\n\\t\\r", "x\n\t\r", True),
+        ("\\.\\*\\$\\^\\[", ".*$^[", True),
+        ("[\\d\\n]", "\n", True),
+        ("^é x$", "é x", True),
+    ]
+    for p, s, want in cases:
+        assert (re.search(pattern_re(p, "t/1.json"), s) is not None) == want, (p, s)
+    refused = ["a+", "a?", "a|b", "(a)", "a{2}", "\\bx", "[[:alpha:]]"]
+    for p in refused + ["\\<a", "[a&&b]", "[a--b]", "[a~~b]", "[ab"]:
+        with pytest.raises(SystemExit) as e:
+            pattern_re(p, "t/1.json")
+        assert "t/1.json" in str(e.value) and repr(p) in str(e.value), p
+
+
+def _battery_case(
+    base: Path, name: str, src: dict[str, str], vecs: dict[str, object]
+) -> None:
+    import json
+
+    d = base / name / "test_case" / "src"
+    d.mkdir(parents=True)
+    for f, s in src.items():
+        (d / f).write_text(s)
+    (base / name / "test_vectors").mkdir()
+    for f, v in vecs.items():
+        (base / name / "test_vectors" / f).write_text(json.dumps(v))
+
+
+_ECHO = (
+    "#include <stdio.h>\n"
+    "int main(int argc, char **argv) {\n"
+    "  char buf[16];\n"
+    "  if (fgets(buf, sizeof buf, stdin)) fputs(buf, stdout);\n"
+    "  fputs(argv[argc - 1], stdout);\n"
+    '  fputs("e\\n", stderr);\n'
+    "  return argc;\n"
+    "}\n"
+)
+
+_OOB = (
+    "int a[2];\n"
+    "int main(int argc, char **argv) {\n"
+    "  int *p = a + argc + 1;\n"
+    "  (void)argv;\n"
+    "  return *p;\n"
+    "}\n"
+)
+
+_UB = (
+    "int main(int argc, char **argv) {\n"
+    "  (void)argv;\n"
+    "  int x = 2147483646;\n"
+    "  return (x + argc) & 1;\n"
+    "}\n"
+)
+
+
+def test_battery_outcomes(tmp_path: Path) -> None:
+    # every outcome on a fake corpus in the battery's layout
+    from battery import render, run_battery
+
+    base = tmp_path / "Public-Tests" / "B01_synthetic"
+
+    def pat(p: str, r: bool = False) -> dict[str, object]:
+        return {"pattern": p, "is_regex": r}
+
+    v1 = {"argv": ["x"], "stdin": "hi\n", "rc": 2}
+    v2 = {"argv": ["y", "zz"], "stdin": "q\n", "rc": 3}
+    v1 |= {"stdout": pat("hi\nx"), "stderr": pat("e\n")}
+    v2 |= {"stdout": pat("^q\\n[a-z]*$", True)}
+    _battery_case(base, "a_pass", {"main.c": _ECHO}, {"1.json": v1, "2.json": v2})
+    _battery_case(
+        base,
+        "b_fail",
+        {"main.c": '#include <stdio.h>\nint main(void) { puts("ok"); return 1; }\n'},
+        {"1.json": {"rc": 1, "stdout": pat("no\n")}, "2.json": {"stdout": pat("ok\n")}},
+    )
+    _battery_case(
+        base,
+        "c_math",
+        {"main.c": "#include <math.h>\nint main(void) { return 0; }\n"},
+        {"1.json": {}, "2.json": {"has_ub": True, "note": "math"}},
+    )
+    _battery_case(base, "d_oob", {"main.c": _OOB}, {"1.json": {}})
+    loop = "int main(void) {\n  for (;;) {\n  }\n}\n"
+    _battery_case(base, "e_loop", {"main.c": loop}, {"1.json": {}})
+    ub1 = {"argv": ["a"], "has_ub": True, "note": "overflow"}
+    _battery_case(
+        base, "f_ub", {"main.c": _UB}, {"1.json": ub1, "2.json": {"has_ub": False}}
+    )
+    ok = "int main(void) { return 0; }\n"
+    _battery_case(base, "g_bak", {"main.c": ok}, {"76.json.bak": {}})
+    _battery_case(base, "h_lib", {"lib.c": ok}, {"1.json": {}})
+    (base / "h_lib" / "runner" / "src").mkdir(parents=True)
+    (base / "h_lib" / "runner" / "src" / "main.rs").write_text("fn main() {}\n")
+
+    rows = run_battery(str(tmp_path), 1000, (7, 3))
+    rej = "RejectUnsupported(include <math.h>)"
+    want = [
+        ("a_pass", "1.json", "pass", "", ""),
+        ("a_pass", "2.json", "pass", "", ""),
+        ("b_fail", "1.json", "fail", "stdout", "unexplained"),
+        ("b_fail", "2.json", "fail", "rc 1 not 0", "unexplained"),
+        ("c_math", "1.json", "rejected", rej, ""),
+        ("c_math", "2.json", "rejected", rej, ""),
+        ("d_oob", "1.json", "trapped", "oobDeref, J.2 ", "unexplained"),
+        ("e_loop", "1.json", "out of fuel", "at main.c:", "unexplained"),
+        ("f_ub", "1.json", "has_ub", "signedOverflow", ""),
+        ("f_ub", "2.json", "has_ub", "no trap", ""),
+        ("g_bak", "", "no vectors", "", ""),
+    ]
+    got = [(r["case"], r["vec"], r["outcome"], r["detail"], r["expl"]) for r in rows]
+    assert len(got) == len(want), got
+    for g, w in zip(got, want):
+        assert g[:3] == w[:3] and g[3].startswith(w[3]) and g[4] == w[4], (g, w)
+    by = {(r["case"], r["vec"]): r for r in rows}
+    oob = by[("d_oob", "1.json")]
+    assert oob["loc"] == "main.c:5:3" and "/" not in oob["detail"], oob
+    assert by[("e_loop", "1.json")]["steps"] == "1000"
+    ub = by[("f_ub", "1.json")]
+    assert (ub["ubres"], ub["j2"], ub["loc"]) == ("signedOverflow", "36", "main.c:4:3")
+    assert by[("c_math", "2.json")]["ubres"] == f"rejected: {rej}"
+    text = render(rows, "c0", 1000)
+    assert text == render(run_battery(str(tmp_path), 1000, (7, 3)), "c0", 1000)
+    lines = text.splitlines()
+    assert lines[0] == "# Battery 01 of the public test corpus: executable vectors"
+    for s in (
+        "commit: c0",
+        "fuel: 1000",
+        "- test cases: 7",
+        "- vectors: 10",
+        "- UB vectors: 3",
+        "- pass: 2",
+        "- fail: 2",
+        "- rejected: 2",
+        "- trapped: 1",
+        "- out of fuel: 1",
+        "- has_ub: 2",
+        "- no vectors: 1",
+        "pass fraction, non-UB vectors: 2/7 (28.6%)",
+        "pass fraction, non-UB vectors of test cases neither rejected nor"
+        " unsupported: 2/6 (33.3%)",
+        f"| {rej} | 1 | 2 |",
+        "| f_ub | 1.json | overflow | signedOverflow | 36 | main.c:4:3 |",
+        "| f_ub | 2.json |  | no trap |  |  |",
+        f"| c_math | 2.json | math | rejected: {rej} |  |  |",
+    ):
+        assert s in lines, s
+    assert lines[-1] == "unexplained: 4"
+    for expect in ((8, 3), (7, 2)):
+        with pytest.raises(SystemExit):
+            run_battery(str(tmp_path), 1000, expect)
