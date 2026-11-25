@@ -93,5 +93,6 @@ int f(int k) {
     if (k == 75) return memcmp(NULL, s, 0);
     if (k == 76) return at(s, memchr(NULL, 'a', 0));
     if (k == 77) return strncmp(NULL, s, 0);
+    if (k == 78) { char x[4] = "abc", y[4] = "xyz"; return sg(memcmp(x, y, (size_t)(k - 70))); }
     return -2;
 }

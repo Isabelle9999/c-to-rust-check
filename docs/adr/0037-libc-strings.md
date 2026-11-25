@@ -116,8 +116,21 @@ function's own location.
     not read from the text, as 154 was.
   - strcat's destination range is `|d| + |s| + 1` bytes from `d`, and
     strncat's `|d| + k + 1` for the `k` bytes it takes, its source range
-    those `k` bytes and the null when it came before `n`, the ranges the
-    address sanitizer checks.
+    those `k` bytes and the null when it came before `n`. The address
+    sanitizer checks less (nothing for an empty source; strncpy only
+    `min(n, |s| + 1)` bytes) and, for strncat, one byte more. These are
+    the copies between overlapping objects the standard makes undefined,
+    so the model keeps them: an empty source at `d`'s own null for strcat
+    or strncat, and strncpy's nulls written over its source, trap where
+    the sanitizer is silent, and a strncat source just past the null it
+    stores does not trap where the sanitizer reports it (§5's deviation
+    table).
+- Decided in the milestone's second review:
+  - `memcmp` reads all `n` bytes of both and keeps the first
+    difference, as the sanitizers' `memcmp` checks do, since 7.24.4.1
+    compares the first `n` characters of each object and a read past one
+    is undefined (7.24.1p1); stopping at the first difference let a size
+    past the arrays return normally in detection mode.
   - A copy into allocated storage takes the source's records
     (`copyTys`): of allocated storage each byte's, as `realloc` keeps
     them; of a declared object its declared type's scalars.
@@ -180,7 +193,8 @@ headers, and includes `string.h`.
 C11 7.1.4p1 (a null pointer argument), 7.24.1p3, 7.24.4p1, 7.24.5.
 `runStrSearch` (over `tests/locations/strsearch.c`) runs each string
 search and compare function's defined cases in both modes against gcc
-and clang at `-O0` and `-O2`; a read past an array traps `oobDeref` and
+and clang at `-O0` and `-O2`; a read past an array traps `oobDeref`,
+`memcmp`'s past two arrays differing in their first byte too, and
 a never-written byte `indetUse` at the program's call; a null argument
 traps `nullArg` in detection mode whatever the size, `nullDeref` in
 defined mode where the call reads, and nothing for a size of 0; the

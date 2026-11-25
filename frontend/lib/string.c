@@ -24,14 +24,16 @@ int memcmp(const void *__lib_s1, const void *__lib_s2, size_t __lib_n) {
     __lib_nonnull(__lib_s2);
     const unsigned char *__lib_a = __lib_s1;
     const unsigned char *__lib_b = __lib_s2;
+    int __lib_r = 0;
+    /* all n read */
     while (__lib_n > 0) {
-        if (*__lib_a != *__lib_b)
-            return *__lib_a - *__lib_b;
+        if (*__lib_a != *__lib_b && __lib_r == 0)
+            __lib_r = *__lib_a - *__lib_b;
         __lib_a++;
         __lib_b++;
         __lib_n--;
     }
-    return 0;
+    return __lib_r;
 }
 
 char *strchr(const char *__lib_s, int __lib_c) {

@@ -3973,41 +3973,80 @@
           }
         },
         {
+          "init": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 0
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 9,
+            "file": "string.c",
+            "line": 27
+          },
+          "name": "__lib_r",
+          "type": "int"
+        },
+        {
           "body": [
             {
               "cond": {
                 "kind": "binop",
                 "l": {
-                  "e": {
-                    "kind": "var",
-                    "name": "__lib_a"
+                  "kind": "binop",
+                  "l": {
+                    "e": {
+                      "kind": "var",
+                      "name": "__lib_a"
+                    },
+                    "kind": "deref"
                   },
-                  "kind": "deref"
+                  "op": "!=",
+                  "r": {
+                    "e": {
+                      "kind": "var",
+                      "name": "__lib_b"
+                    },
+                    "kind": "deref"
+                  }
                 },
-                "op": "!=",
+                "op": "&&",
                 "r": {
-                  "e": {
+                  "kind": "binop",
+                  "l": {
                     "kind": "var",
-                    "name": "__lib_b"
+                    "name": "__lib_r"
                   },
-                  "kind": "deref"
+                  "op": "==",
+                  "r": {
+                    "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
+                    "value": 0
+                  }
                 }
               },
               "kind": "if",
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 28
+                "line": 30
               },
               "then": [
                 {
-                  "kind": "return",
+                  "kind": "assign",
+                  "lhs": {
+                    "kind": "var",
+                    "name": "__lib_r"
+                  },
                   "loc": {
                     "col": 13,
                     "file": "string.c",
-                    "line": 29
+                    "line": 31
                   },
-                  "value": {
+                  "op": "=",
+                  "rhs": {
                     "kind": "binop",
                     "l": {
                       "e": {
@@ -4042,7 +4081,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 30
+                "line": 32
               }
             },
             {
@@ -4059,7 +4098,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 31
+                "line": 33
               }
             },
             {
@@ -4076,7 +4115,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 32
+                "line": 34
               }
             }
           ],
@@ -4098,7 +4137,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 27
+            "line": 29
           }
         },
         {
@@ -4106,13 +4145,11 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 34
+            "line": 36
           },
           "value": {
-            "kind": "intlit",
-            "radix": 10,
-            "suffix": "",
-            "value": 0
+            "kind": "var",
+            "name": "__lib_r"
           }
         }
       ],
@@ -4170,7 +4207,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 38
+            "line": 40
           }
         },
         {
@@ -4191,7 +4228,7 @@
           "loc": {
             "col": 25,
             "file": "string.c",
-            "line": 39
+            "line": 41
           },
           "name": "__lib_p",
           "type": {
@@ -4214,7 +4251,7 @@
           "loc": {
             "col": 19,
             "file": "string.c",
-            "line": 40
+            "line": 42
           },
           "name": "__lib_ch",
           "type": "uchar"
@@ -4243,7 +4280,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 42
+                "line": 44
               },
               "then": [
                 {
@@ -4251,7 +4288,7 @@
                   "loc": {
                     "col": 13,
                     "file": "string.c",
-                    "line": 43
+                    "line": 45
                   },
                   "value": {
                     "kind": "intlit",
@@ -4276,7 +4313,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 44
+                "line": 46
               }
             }
           ],
@@ -4299,7 +4336,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 41
+            "line": 43
           }
         },
         {
@@ -4307,7 +4344,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 46
+            "line": 48
           },
           "value": {
             "e": {
@@ -4326,7 +4363,7 @@
       "loc": {
         "col": 7,
         "file": "string.c",
-        "line": 37
+        "line": 39
       },
       "name": "strchr",
       "params": [
@@ -4365,7 +4402,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 50
+            "line": 52
           }
         },
         {
@@ -4383,7 +4420,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 51
+            "line": 53
           }
         },
         {
@@ -4404,7 +4441,7 @@
           "loc": {
             "col": 25,
             "file": "string.c",
-            "line": 52
+            "line": 54
           },
           "name": "__lib_a",
           "type": {
@@ -4432,7 +4469,7 @@
           "loc": {
             "col": 25,
             "file": "string.c",
-            "line": 53
+            "line": 55
           },
           "name": "__lib_b",
           "type": {
@@ -4458,7 +4495,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 55
+                "line": 57
               }
             },
             {
@@ -4475,7 +4512,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 56
+                "line": 58
               }
             }
           ],
@@ -4522,7 +4559,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 54
+            "line": 56
           }
         },
         {
@@ -4530,7 +4567,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 58
+            "line": 60
           },
           "value": {
             "kind": "binop",
@@ -4557,7 +4594,7 @@
       "loc": {
         "col": 5,
         "file": "string.c",
-        "line": 49
+        "line": 51
       },
       "name": "strcmp",
       "params": [
@@ -4599,7 +4636,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 63
+            "line": 65
           }
         },
         {
@@ -4617,7 +4654,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 64
+            "line": 66
           }
         },
         {
@@ -4638,7 +4675,7 @@
           "loc": {
             "col": 25,
             "file": "string.c",
-            "line": 65
+            "line": 67
           },
           "name": "__lib_a",
           "type": {
@@ -4657,7 +4694,7 @@
           "loc": {
             "col": 25,
             "file": "string.c",
-            "line": 66
+            "line": 68
           },
           "name": "__lib_p",
           "type": {
@@ -4672,7 +4709,7 @@
           "loc": {
             "col": 25,
             "file": "string.c",
-            "line": 67
+            "line": 69
           },
           "name": "__lib_q",
           "type": {
@@ -4693,7 +4730,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 69
+                "line": 71
               },
               "op": "=",
               "rhs": {
@@ -4726,7 +4763,7 @@
                   "loc": {
                     "col": 13,
                     "file": "string.c",
-                    "line": 71
+                    "line": 73
                   }
                 }
               ],
@@ -4773,7 +4810,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 70
+                "line": 72
               }
             },
             {
@@ -4798,7 +4835,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 72
+                "line": 74
               },
               "then": [
                 {
@@ -4806,7 +4843,7 @@
                   "loc": {
                     "col": 13,
                     "file": "string.c",
-                    "line": 73
+                    "line": 75
                   }
                 }
               ]
@@ -4825,7 +4862,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 74
+                "line": 76
               }
             }
           ],
@@ -4850,7 +4887,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 68
+            "line": 70
           }
         },
         {
@@ -4858,7 +4895,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 76
+            "line": 78
           },
           "value": {
             "e": {
@@ -4886,7 +4923,7 @@
       "loc": {
         "col": 8,
         "file": "string.c",
-        "line": 62
+        "line": 64
       },
       "name": "strcspn",
       "params": [
@@ -4931,7 +4968,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 80
+            "line": 82
           }
         },
         {
@@ -4952,7 +4989,7 @@
           "loc": {
             "col": 25,
             "file": "string.c",
-            "line": 81
+            "line": 83
           },
           "name": "__lib_a",
           "type": {
@@ -4971,7 +5008,7 @@
           "loc": {
             "col": 25,
             "file": "string.c",
-            "line": 82
+            "line": 84
           },
           "name": "__lib_p",
           "type": {
@@ -4997,7 +5034,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 84
+                "line": 86
               }
             }
           ],
@@ -5022,7 +5059,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 83
+            "line": 85
           }
         },
         {
@@ -5030,7 +5067,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 85
+            "line": 87
           },
           "value": {
             "e": {
@@ -5058,7 +5095,7 @@
       "loc": {
         "col": 8,
         "file": "string.c",
-        "line": 79
+        "line": 81
       },
       "name": "strlen",
       "params": [
@@ -5094,7 +5131,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 89
+            "line": 91
           }
         },
         {
@@ -5112,7 +5149,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 90
+            "line": 92
           }
         },
         {
@@ -5133,7 +5170,7 @@
           "loc": {
             "col": 25,
             "file": "string.c",
-            "line": 91
+            "line": 93
           },
           "name": "__lib_a",
           "type": {
@@ -5161,7 +5198,7 @@
           "loc": {
             "col": 25,
             "file": "string.c",
-            "line": 92
+            "line": 94
           },
           "name": "__lib_b",
           "type": {
@@ -5196,7 +5233,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 94
+                "line": 96
               },
               "then": [
                 {
@@ -5204,7 +5241,7 @@
                   "loc": {
                     "col": 13,
                     "file": "string.c",
-                    "line": 95
+                    "line": 97
                   },
                   "value": {
                     "kind": "binop",
@@ -5249,7 +5286,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 96
+                "line": 98
               },
               "then": [
                 {
@@ -5257,7 +5294,7 @@
                   "loc": {
                     "col": 13,
                     "file": "string.c",
-                    "line": 97
+                    "line": 99
                   },
                   "value": {
                     "kind": "intlit",
@@ -5282,7 +5319,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 98
+                "line": 100
               }
             },
             {
@@ -5299,7 +5336,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 99
+                "line": 101
               }
             },
             {
@@ -5316,7 +5353,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 100
+                "line": 102
               }
             }
           ],
@@ -5338,7 +5375,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 93
+            "line": 95
           }
         },
         {
@@ -5346,7 +5383,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 102
+            "line": 104
           },
           "value": {
             "kind": "intlit",
@@ -5361,7 +5398,7 @@
       "loc": {
         "col": 5,
         "file": "string.c",
-        "line": 88
+        "line": 90
       },
       "name": "strncmp",
       "params": [
@@ -5410,7 +5447,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 107
+            "line": 109
           }
         },
         {
@@ -5431,7 +5468,7 @@
           "loc": {
             "col": 25,
             "file": "string.c",
-            "line": 108
+            "line": 110
           },
           "name": "__lib_p",
           "type": {
@@ -5452,7 +5489,7 @@
           "loc": {
             "col": 25,
             "file": "string.c",
-            "line": 109
+            "line": 111
           },
           "name": "__lib_r",
           "type": {
@@ -5475,7 +5512,7 @@
           "loc": {
             "col": 19,
             "file": "string.c",
-            "line": 110
+            "line": 112
           },
           "name": "__lib_ch",
           "type": "uchar"
@@ -5502,7 +5539,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 112
+                "line": 114
               },
               "then": [
                 {
@@ -5514,7 +5551,7 @@
                   "loc": {
                     "col": 13,
                     "file": "string.c",
-                    "line": 113
+                    "line": 115
                   },
                   "op": "=",
                   "rhs": {
@@ -5538,7 +5575,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 114
+                "line": 116
               }
             }
           ],
@@ -5563,7 +5600,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 111
+            "line": 113
           }
         },
         {
@@ -5585,7 +5622,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 116
+            "line": 118
           },
           "then": [
             {
@@ -5597,7 +5634,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 117
+                "line": 119
               },
               "op": "=",
               "rhs": {
@@ -5612,7 +5649,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 118
+            "line": 120
           },
           "value": {
             "e": {
@@ -5631,7 +5668,7 @@
       "loc": {
         "col": 7,
         "file": "string.c",
-        "line": 106
+        "line": 108
       },
       "name": "strrchr",
       "params": [
@@ -5670,7 +5707,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 123
+            "line": 125
           }
         },
         {
@@ -5688,7 +5725,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 124
+            "line": 126
           }
         },
         {
@@ -5709,7 +5746,7 @@
           "loc": {
             "col": 25,
             "file": "string.c",
-            "line": 125
+            "line": 127
           },
           "name": "__lib_a",
           "type": {
@@ -5728,7 +5765,7 @@
           "loc": {
             "col": 25,
             "file": "string.c",
-            "line": 126
+            "line": 128
           },
           "name": "__lib_p",
           "type": {
@@ -5743,7 +5780,7 @@
           "loc": {
             "col": 25,
             "file": "string.c",
-            "line": 127
+            "line": 129
           },
           "name": "__lib_q",
           "type": {
@@ -5764,7 +5801,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 129
+                "line": 131
               },
               "op": "=",
               "rhs": {
@@ -5797,7 +5834,7 @@
                   "loc": {
                     "col": 13,
                     "file": "string.c",
-                    "line": 131
+                    "line": 133
                   }
                 }
               ],
@@ -5844,7 +5881,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 130
+                "line": 132
               }
             },
             {
@@ -5869,7 +5906,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 132
+                "line": 134
               },
               "then": [
                 {
@@ -5877,7 +5914,7 @@
                   "loc": {
                     "col": 13,
                     "file": "string.c",
-                    "line": 133
+                    "line": 135
                   }
                 }
               ]
@@ -5896,7 +5933,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 134
+                "line": 136
               }
             }
           ],
@@ -5921,7 +5958,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 128
+            "line": 130
           }
         },
         {
@@ -5929,7 +5966,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 136
+            "line": 138
           },
           "value": {
             "e": {
@@ -5957,7 +5994,7 @@
       "loc": {
         "col": 8,
         "file": "string.c",
-        "line": 122
+        "line": 124
       },
       "name": "strspn",
       "params": [
@@ -6002,7 +6039,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 141
+            "line": 143
           }
         },
         {
@@ -6020,7 +6057,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 142
+            "line": 144
           }
         },
         {
@@ -6041,7 +6078,7 @@
           "loc": {
             "col": 25,
             "file": "string.c",
-            "line": 143
+            "line": 145
           },
           "name": "__lib_a",
           "type": {
@@ -6056,7 +6093,7 @@
           "loc": {
             "col": 25,
             "file": "string.c",
-            "line": 144
+            "line": 146
           },
           "name": "__lib_p",
           "type": {
@@ -6071,7 +6108,7 @@
           "loc": {
             "col": 25,
             "file": "string.c",
-            "line": 145
+            "line": 147
           },
           "name": "__lib_q",
           "type": {
@@ -6092,7 +6129,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 147
+                "line": 149
               },
               "op": "=",
               "rhs": {
@@ -6109,7 +6146,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 148
+                "line": 150
               },
               "op": "=",
               "rhs": {
@@ -6142,7 +6179,7 @@
                   "loc": {
                     "col": 13,
                     "file": "string.c",
-                    "line": 150
+                    "line": 152
                   }
                 },
                 {
@@ -6159,7 +6196,7 @@
                   "loc": {
                     "col": 13,
                     "file": "string.c",
-                    "line": 151
+                    "line": 153
                   }
                 }
               ],
@@ -6206,7 +6243,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 149
+                "line": 151
               }
             },
             {
@@ -6231,7 +6268,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 153
+                "line": 155
               },
               "then": [
                 {
@@ -6239,7 +6276,7 @@
                   "loc": {
                     "col": 13,
                     "file": "string.c",
-                    "line": 154
+                    "line": 156
                   },
                   "value": {
                     "e": {
@@ -6276,7 +6313,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 155
+                "line": 157
               },
               "then": [
                 {
@@ -6284,7 +6321,7 @@
                   "loc": {
                     "col": 13,
                     "file": "string.c",
-                    "line": 156
+                    "line": 158
                   },
                   "value": {
                     "kind": "intlit",
@@ -6309,7 +6346,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 157
+                "line": 159
               }
             }
           ],
@@ -6323,7 +6360,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 146
+            "line": 148
           }
         }
       ],
@@ -6332,7 +6369,7 @@
       "loc": {
         "col": 7,
         "file": "string.c",
-        "line": 140
+        "line": 142
       },
       "name": "strstr",
       "params": [

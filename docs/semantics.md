@@ -559,7 +559,7 @@ this semantics does.
 | A call through a declaration without a prototype whose promoted arguments do not match the definition's parameters in number or type (6.5.2.2p6) | Undefined behavior | `.trapped (.argCount f)` or `.trapped (.argType f)`, J.2 38 / 39, in both modes; no native build reports it (§5.19) |
 | A stream argument not one of the three standard streams, a null pointer included (7.1.4p1) | Undefined behavior | `.trapped .badStream`, J.2 108, in both modes; a native build faults or reports nothing (§5.20) |
 | A null pointer argument to a string.h function, a search, compare or copying one (`strlen(NULL)`, `memcmp(NULL, s, 0)`, `memcpy(NULL, s, 0)`, `strcpy(NULL, s)`; 7.1.4p1) | Undefined behavior | Detection mode traps `.trapped .nullArg`, J.2 108, at the program's call, whatever the size, as the undefined behavior sanitizer's nonnull check reports for glibc's declarations. Defined mode: with a size of 0 the call does nothing, as glibc, and a copying function returns its destination; otherwise the access traps `.trapped .nullDeref` (§5.22) |
-| A copy between overlapping objects by `memcpy`, `strcpy`, `strncpy`, `strcat` or `strncat` (`memcpy(d + 1, d, 4)`, `strcat(t, t)`; 7.24.2.1p2, 7.24.2.3p2, 7.24.2.4p2, 7.24.3.1p2, 7.24.3.2p2) | Undefined behavior | `.trapped .overlap`, J.2 100, in both modes, at the program's call, before any byte is stored, where glibc gives no stable result; the address sanitizer reports it as `memcpy-param-overlap`, `strcpy-param-overlap` and the like. `memmove` and `memset` have no overlap (§5.22) |
+| A copy between overlapping objects by `memcpy`, `strcpy`, `strncpy`, `strcat` or `strncat` (`memcpy(d + 1, d, 4)`, `strcat(t, t)`; 7.24.2.1p2, 7.24.2.3p2, 7.24.2.4p2, 7.24.3.1p2, 7.24.3.2p2) | Undefined behavior | `.trapped .overlap`, J.2 100, in both modes, at the program's call, before any byte is stored, where glibc gives no stable result; the address sanitizer reports it as `memcpy-param-overlap`, `strcpy-param-overlap` and the like. Also traps where the address sanitizer does not: an empty source at `d`'s own null for `strcat` or `strncat`, and `strncpy`'s nulls written over its source. Where no byte overlaps, `strncat` with its source at `d+|d|+k+1`, just past the null it stores, does not trap, though the address sanitizer's `strncat-param-overlap` reports it. `memmove` and `memset` have no overlap (§5.22) |
 | An integer argument of a printf conversion's signed or unsigned counterpart type whose value its own type cannot represent (`printf("%u", -1)`, `printf("%d", 3000000000u)`; 7.21.6.1p9, 7.16.1.1p2) | Undefined behavior | Defined mode prints what glibc prints, the value reduced to the conversion's type as `va_arg` reads it; detection mode traps `.trapped .fmtArg`, J.2 154, on the call (§5.21) |
 | A converted value that the object a scanf conversion stores to cannot represent (`sscanf("99999999999", "%d", &i)`, `%u` of `-1`, `%hhd` of 300; 7.21.6.2p10) | Undefined behavior | Defined mode stores glibc's value, strtol's or strtoul's over 64 bits, saturated, reduced modulo 2^N to the object's width; detection mode traps `.trapped .scanRange`, J.2 166, on the call (§5.21) |
 | `sprintf` or `snprintf` whose destination overlaps a `%s` argument (7.21.6.6p2, 7.21.6.5p2) | Undefined behavior | Not detected: the output is formed from the arguments before any byte is stored, so the call stores that output and does not trap (§5.21) |
@@ -3806,7 +3806,10 @@ linked into the program by name; the rest is modeled in Lean as steps, as
   `strchr` and `strrchr` convert `c` and match the null too.  Their traps
   are their reads', at the program's call: a read past the array is
   `oobDeref`, and a never-written byte that decides a comparison
-  `indetUse`.  `strncmp`, `memcmp` and `memchr` read
+  `indetUse`.  `memcmp` reads all `n` bytes of both, as the sanitizers'
+  `memcmp` checks do, so a size past either array is `oobDeref` and a
+  never-written byte among them `indetUse` even after the first
+  difference (7.24.4.1p2, 7.24.1p1).  `strncmp`, `memcmp` and `memchr` read
   nothing for a size of 0, as glibc.
 - **nullArg** (7.1.4p1).  glibc declares every pointer parameter of the
   ten nonnull, so each function first calls `__lib_nonnull` on each of
@@ -3930,7 +3933,8 @@ strings and with a match at the start, the middle, the end and none,
 `strspn` and `strcspn` with an empty set, `strncmp` and `memcmp` with `n`
 shorter and longer than the strings and bytes above 127, gives gcc's and
 clang's result at `-O0` and `-O2` in both modes; `strlen` of an
-unterminated array and `memcmp` past one trap `oobDeref` and `memchr`
+unterminated array, `memcmp` past one and `memcmp` past two arrays that
+differ in their first byte trap `oobDeref` and `memchr`
 over a never-written byte `indetUse` on the line of the call in both
 modes; `strlen`, `strcmp` and `strstr` of a null pointer trap `nullArg`
 in detection mode and `nullDeref` in defined mode, and `memcmp`, `memchr`

@@ -4113,7 +4113,8 @@ private def runStrSearch : IO Unit := do
     (69, 87, .oobDeref, .error .oobDeref), (70, 88, .oobDeref, .error .oobDeref),
     (71, 89, .indetUse, .error .indetUse), (72, 90, .nullArg, .error .nullDeref),
     (73, 91, .nullArg, .error .nullDeref), (74, 92, .nullArg, .error .nullDeref),
-    (75, 93, .nullArg, .ok 0), (76, 94, .nullArg, .ok (-1)), (77, 95, .nullArg, .ok 0)]
+    (75, 93, .nullArg, .ok 0), (76, 94, .nullArg, .ok (-1)), (77, 95, .nullArg, .ok 0),
+    (78, 96, .oobDeref, .error .oobDeref)]
   for (k, line, t, dm) in undefs do
     for d in [false, true] do
       let want : Except Trap Int := if d then .error t else dm
