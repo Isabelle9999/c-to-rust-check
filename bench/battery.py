@@ -6,7 +6,9 @@ the semantics, its outcome written to bench/battery01/results.md.
 Without --root the corpus is fetched by scripts/fetch_battery.sh at its
 pinned commit. A vector runs as crun's main with argv[0] ./driver, then its
 argv and stdin; a vector not marked has_ub in defined mode, one marked
-has_ub in detection mode, for the UB report. A vector that fails, traps or
+has_ub in detection mode, for the UB report. One not marked that exits
+also runs in detection mode, and a trap there puts it in the UB report as
+not marked. A vector that fails, traps or
 runs out of fuel also runs under plain gcc and clang builds, and is
 explained by its bench/battery01/causes.json entry: compilers when the
 semantics exited and both builds give its rc, stdout and stderr, otherwise
@@ -259,6 +261,8 @@ def _row(case: str, vec: str, v: dict | None) -> dict:
         "case": case,
         "vec": vec,
         "ub": bool(v and v["ub"]),
+        # not marked, trapped in detection mode
+        "unmarked": False,
         "why": v["why"] if v else "",
         "note": v["note"] if v else "",
         "outcome": "no vectors",
@@ -339,6 +343,12 @@ def run_battery(root: str, fuel: int, expect: tuple[int, int]) -> list[dict]:
                     diff.append("stderr")
                 row["outcome"] = "fail" if diff else "pass"
                 row["detail"] = ", ".join(diff)
+                if not v["ub"]:
+                    # detection mode too, for the UB report
+                    d = _run(src, {**v, "ub": True}, fuel, f"{n}/{vec}")
+                    if d.get("outcome") == "undefined":
+                        row["ubres"], row["j2"], row["loc"] = _trap(d)
+                        row["unmarked"] = True
             else:
                 _stop(f"{n}/{vec}: outcome {kind}")
             if v["ub"]:
@@ -507,6 +517,7 @@ def render(
         f"- test cases: {len({r['case'] for r in rows})}",
         f"- vectors: {len(vecs)}",
         f"- UB vectors: {sum(r['ub'] for r in vecs)}",
+        f"- unmarked UB: {sum(r['unmarked'] for r in vecs)}",
     ]
     lines += [f"- {o}: {sum(r['outcome'] == o for r in rows)}" for o in _OUTCOMES]
     lines += [
@@ -540,9 +551,17 @@ def render(
     lines += _table(
         ["test case", "vector", "has_ub", "note", "trap", "J.2", "location"],
         [
-            [r["case"], r["vec"], r["why"], r["note"], r["ubres"], r["j2"], r["loc"]]
+            [
+                r["case"],
+                r["vec"],
+                "(not marked)" if r["unmarked"] else r["why"],
+                r["note"],
+                r["ubres"],
+                r["j2"],
+                r["loc"],
+            ]
             for r in key
-            if r["ub"]
+            if r["ub"] or r["unmarked"]
         ],
     )
     if unx:

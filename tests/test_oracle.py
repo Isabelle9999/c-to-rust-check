@@ -865,8 +865,19 @@ def test_battery_outcomes(tmp_path: Path) -> None:
     _battery_case(base, "h_lib", {"lib.c": ok}, {"1.json": {}})
     (base / "h_lib" / "runner" / "src").mkdir(parents=True)
     (base / "h_lib" / "runner" / "src" / "main.rs").write_text("fn main() {}\n")
+    # atoi out of int's range, not marked: glibc's value, and convRange
+    atoi = (
+        "#include <stdlib.h>\n"
+        "int main(int argc, char **argv) {\n"
+        "  (void)argc;\n"
+        "  return atoi(argv[1]) & 0;\n"
+        "}\n"
+    )
+    _battery_case(
+        base, "i_atoi", {"main.c": atoi}, {"1.json": {"argv": ["9000000000"]}}
+    )
 
-    rows = run_battery(str(tmp_path), 1000, (7, 3))
+    rows = run_battery(str(tmp_path), 1000, (8, 3))
     rej = "RejectUnsupported(include <math.h>)"
     want = [
         ("a_pass", "1.json", "pass", "", ""),
@@ -880,6 +891,7 @@ def test_battery_outcomes(tmp_path: Path) -> None:
         ("f_ub", "1.json", "has_ub", "signedOverflow", ""),
         ("f_ub", "2.json", "has_ub", "no trap", ""),
         ("g_bak", "", "no vectors", "", ""),
+        ("i_atoi", "1.json", "pass", "", ""),
     ]
     got = [(r["case"], r["vec"], r["outcome"], r["detail"], r["expl"]) for r in rows]
     assert len(got) == len(want), got
@@ -892,34 +904,37 @@ def test_battery_outcomes(tmp_path: Path) -> None:
     ub = by[("f_ub", "1.json")]
     assert (ub["ubres"], ub["j2"], ub["loc"]) == ("signedOverflow", "36", "main.c:4:3")
     assert by[("c_math", "2.json")]["ubres"] == f"rejected: {rej}"
+    assert [r["case"] for r in rows if r["unmarked"]] == ["i_atoi"]
     text = render(rows, "c0", 1000)
-    assert text == render(run_battery(str(tmp_path), 1000, (7, 3)), "c0", 1000)
+    assert text == render(run_battery(str(tmp_path), 1000, (8, 3)), "c0", 1000)
     lines = text.splitlines()
     assert lines[0] == "# Battery 01 of the public test corpus: executable vectors"
     for s in (
         "commit: c0",
         "fuel: 1000",
-        "- test cases: 7",
-        "- vectors: 10",
+        "- test cases: 8",
+        "- vectors: 11",
         "- UB vectors: 3",
-        "- pass: 2",
+        "- unmarked UB: 1",
+        "- pass: 3",
         "- fail: 2",
         "- rejected: 2",
         "- trapped: 1",
         "- out of fuel: 1",
         "- has_ub: 2",
         "- no vectors: 1",
-        "pass fraction, non-UB vectors: 2/7 (28.6%)",
+        "pass fraction, non-UB vectors: 3/8 (37.5%)",
         "pass fraction, non-UB vectors of test cases neither rejected nor"
-        " unsupported: 2/6 (33.3%)",
+        " unsupported: 3/7 (42.9%)",
         f"| {rej} | 1 | 2 |",
         "| f_ub | 1.json | Integer overflow | overflow | signedOverflow | 36 | main.c:4:3 |",
         "| f_ub | 2.json |  |  | no trap |  |  |",
         f"| c_math | 2.json |  | math | rejected: {rej} |  |  |",
+        "| i_atoi | 1.json | (not marked) |  | convRange | 119 | main.c:4:3 |",
     ):
         assert s in lines, s
     assert lines[-1] == "unexplained: 4"
-    for expect in ((8, 3), (7, 2)):
+    for expect in ((9, 3), (8, 2)):
         with pytest.raises(SystemExit):
             run_battery(str(tmp_path), 1000, expect)
 

@@ -9,6 +9,7 @@ fuel: 10000000
 - test cases: 43
 - vectors: 221
 - UB vectors: 13
+- unmarked UB: 1
 - pass: 139
 - fail: 0
 - rejected: 70
@@ -268,6 +269,7 @@ pass fraction, non-UB vectors of test cases neither rejected nor unsupported: 13
 | test case | vector | has_ub | note | trap | J.2 | location |
 |---|---|---|---|---|---|---|
 | 009_stack_buffer_overflow | test07_overflow_buf2.json | Buffer overflow |  | indexOOB | 49 | main.c:42:13 |
+| 009_stack_buffer_overflow | test08_overflow_int1.json | (not marked) |  | convRange | 119 | main.c:94:13 |
 | 009_stack_buffer_overflow | test09_overflow_int2.json | This test should segfault |  | convRange | 119 | main.c:94:13 |
 | 010_integer_overflow | overflow.json | Integer overflow |  | fmtArg | 154 | main.c:8:5 |
 | 011_uninit_char_ptr | bad.json | Program is killed after segmentation fault |  | uninitRead | 11 | main.c:17:5 |

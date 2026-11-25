@@ -4116,7 +4116,13 @@ are not run.  A test case's `.c` files are its translation units, given to
 detection mode and is left out of the pass count, its trap, J.2 entry and
 location listed beside its `has_ub` text and note in the results' UB
 report, the `has_ub` text being the value when it is a string, as the
-corpus uses it to describe the undefined behavior.  The exit code
+corpus uses it to describe the undefined behavior.  A vector not marked
+`has_ub` that exits also runs in detection mode, and when that run traps,
+its trap, J.2 entry and location go in the UB report with `(not marked)`
+as its `has_ub` text, its outcome still the defined-mode run's; at the
+pinned commit that is `009_stack_buffer_overflow`'s
+`test08_overflow_int1.json`, a pass whose `atoi` of 9000000000 is outside
+`int`'s range (7.22.1p1), `convRange`, J.2 119.  The exit code
 compared is `status & 255` against the vector's `rc`, 0 when absent;
 stdout and stderr are compared as bytes when the pattern is exact, the
 default when `is_regex` is absent, and with Python's `re.search` when it

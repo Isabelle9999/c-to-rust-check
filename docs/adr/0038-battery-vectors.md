@@ -49,7 +49,10 @@ that fails.
   vector, which runs in detection mode with the trap, J.2 entry and
   location in the UB report, beside the `has_ub` value when it is a
   string, the corpus's description of the undefined behavior, and the
-  `note`; every other vector runs in defined mode.
+  `note`; every other vector runs in defined mode, and when it exits, in
+  detection mode too, a trap there going in the UB report with
+  `(not marked)` as its `has_ub` text and a count, `unmarked UB`, in the
+  summary, its outcome still the defined-mode run's.
 - **Patterns.** An exact pattern is compared as bytes with its UTF-8; a
   regex is translated for `re.search` over the output decoded as UTF-8
   with replacement: `$` outside a class becomes `\Z`, since the corpus's
@@ -107,7 +110,8 @@ directory and an empty repository left as they are; `test_battery_vectors`
 the vector schema's defaults, an unknown key and `env`;
 `test_battery_patterns` thirteen regexes as the corpus's engine reads
 them and twelve refused; `test_battery_outcomes` every outcome, the
-locations, the UB report's columns, the counts and both fractions;
+locations, the UB report's columns, the counts and both fractions, and an
+`atoi` out of range in a vector not marked, a pass in the UB report;
 `test_battery_explain` a failing vector the builds agree with as
 `compilers`, a trapping one as `divergence` with its id in the docs text
 and unexplained without it, a missing entry, a `compilers` entry for a
@@ -134,7 +138,9 @@ array (6.7.6.2p4), but `037_cast_to_char_ptr_int_no_strict_aliasing`'s
 expression (6.6p6): the front end rejects any name in an array length
 but an enumeration constant, one under `sizeof` too, a gap left for a
 later item. The UB report gives a trap for each of the twelve `has_ub`
-vectors that run, beside its `has_ub` text.
+vectors that run, beside its `has_ub` text, and for one vector not
+marked, `009_stack_buffer_overflow`'s `test08_overflow_int1.json`, whose
+`atoi` of 9000000000 traps `convRange` (7.22.1p1, J.2 119).
 
 ## Consequences
 
