@@ -2687,7 +2687,8 @@ the blocks of the run and the lifetimes are the ones 6.2.4p6 gives.
   label name twice in a function (`DuplicateLabel`, 6.8.1p3), a goto to a
   label its function does not have (`UnknownLabel`, 6.8.6.1p1), and a
   `continue` in no loop body, a switch not counting (`ContinueOutsideLoop`,
-  6.8.6.2p1).  A label may share its name with a variable.
+  6.8.6.2p1), each at its line, a repeated label at its second occurrence.
+  A label may share its name with a variable.
 - **The elaborator.**  A `continue` becomes `goto` to a fresh label after
   its innermost loop's body: in a `while`, at the body's end; in a `for`,
   before the step; in a `do`, before the test.  The label is added only to
@@ -2731,7 +2732,10 @@ the blocks of the run and the lifetimes are the ones 6.2.4p6 gives.
   label's, when the goto is before it, keeps its scalar's binding, since
   execution may have reached it in this instance after a backward jump and
   C keeps that value (6.2.4p6); a scalar not bound yet is bound with no
-  value.  Levels above d hold no passed declaration.  A read of a scalar
+  value.  A `const` memory object whose declaration the jump passes, at
+  level d or in a list it enters, is made read-only as its declaration
+  would leave it, so a store through a pointer casting `const` away traps
+  `constWrite`.  Levels above d hold no passed declaration.  A read of a scalar
   with no value is the `uninitRead` trap, never `unboundVar` and never
   stuck.  A backward jump at level d binds nothing: execution reaches
   those declarations again, and each binds its scalar as its step does, to
@@ -2829,7 +2833,11 @@ translation units, which the front end links by name into one program
   declaration alone emits nothing; a function declared but defined in no
   unit is accepted until it is used, and a use is rejected as an
   undeclared name's is: a call `UnknownFunction`, a designator
-  `UnboundVar` (6.9p5).  Calls are checked and converted against the
+  `UnboundVar` (6.9p5).  A function of internal linkage its unit does not
+  define is rejected by the front end at each use, a call or a designator,
+  `sizeof`'s operand too, named as the source names it, though it is
+  renamed apart from another unit's (`RejectUnsupported(h not defined
+  here)`, 6.9p3).  Calls are checked and converted against the
   definition's type, and no composite type (6.2.7p3) is built: every
   declaration is compatible with the definition, so a conversion to its
   parameter type gives the value a conversion to the composite's would.
@@ -2858,9 +2866,13 @@ translation units, which the front end links by name into one program
   with a parameter the default argument promotions change, a `char` or a
   `short` (`ConflictingTypes`, 6.7.6.3p15).  A definition `T g() {...}` has
   no parameters, and is a declaration without a prototype (6.9.1p7).  The
-  front end marks a direct call `"noproto": true` while no declaration of
-  the callee visible at it has a prototype, since the composite type has
-  one once any of them has (6.2.7p3); the importer reads it as the surface
+  front end marks a direct call `"noproto": true` when the declaration of
+  the callee visible at it has no prototype, its composite type with the
+  declarations visible before it included (6.2.7p3): a block's declaration
+  takes the prototype of the prior declaration visible where it is made,
+  but none past an object of its name hiding that one, since a composite
+  is formed only with a visible prior declaration (6.2.7p4); the importer
+  reads it as the surface
   `CExpr.callNp`.  A direct call with no declaration of the callee
   visible, the definition later in the unit or only in another unit, or a
   block's declaration out of scope, is rejected (`RejectUnsupported(g
@@ -2896,15 +2908,23 @@ translation units, which the front end links by name into one program
   when it gives none, at the unit's path.  A rejection inside a header is
   located in the header.
 - **Locations.**  Line markers give each location its file and line, so a
-  trap or a rejection in a header names the header (§8).  Columns are
-  those of the preprocessed text, which differ from the source's where gcc
-  changed the line (a comment, a macro, a spliced line): no gcc mode keeps
-  them.  Where the front end reads text by a coordinate (a string
+  trap or a rejection in a header names the header (§8).  Columns are the
+  source's, a tab one column.  gcc's output keeps each source line's
+  tokens on a line of their own, padded to the first token's column, but
+  turns a comment and every run of white space into one space and
+  expands macros; so the front end maps each column of a line gcc changed
+  back: the tokens are matched in order against the source line from that
+  first column, a token of a macro's expansion takes the column of the
+  macro's name, and tokens of an invocation an earlier line began are
+  skipped.  On a line it cannot match (a trigraph, a token a splice
+  divides), a column is that of the line's first token.  Where the front
+  end reads text by a coordinate (a string
   literal's pieces, §5.10, and a designator's `.`), it reads the
   preprocessed text pycparser parsed.  A line gcc splits, around a macro
   of a header under `-isystem` or after the last `#include`, is one line
-  in pieces, each padded to its column; the front end reads the last
-  piece starting at or before the coordinate's column.  A line gcc's
+  in pieces, each padded near its column; the front end reads, and maps
+  the columns of, the last piece starting at or before the coordinate's
+  column.  A line gcc's
   output holds twice otherwise, a header included twice without a guard,
   is rejected there (`RejectUnsupported(source line read twice)`).
 - **Several units.**  The front end takes the program's files in order:
