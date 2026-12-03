@@ -2640,7 +2640,8 @@ the blocks of the run and the lifetimes are the ones 6.2.4p6 gives.
   label name twice in a function (`DuplicateLabel`, 6.8.1p3), a goto to a
   label its function does not have (`UnknownLabel`, 6.8.6.1p1), and a
   `continue` in no loop body, a switch not counting (`ContinueOutsideLoop`,
-  6.8.6.2p1).  A label may share its name with a variable.
+  6.8.6.2p1), each at its line, a repeated label at its second occurrence.
+  A label may share its name with a variable.
 - **The elaborator.**  A `continue` becomes `goto` to a fresh label after
   its innermost loop's body: in a `while`, at the body's end; in a `for`,
   before the step; in a `do`, before the test.  The label is added only to
@@ -2684,7 +2685,10 @@ the blocks of the run and the lifetimes are the ones 6.2.4p6 gives.
   label's, when the goto is before it, keeps its scalar's binding, since
   execution may have reached it in this instance after a backward jump and
   C keeps that value (6.2.4p6); a scalar not bound yet is bound with no
-  value.  Levels above d hold no passed declaration.  A read of a scalar
+  value.  A `const` memory object whose declaration the jump passes, at
+  level d or in a list it enters, is made read-only as its declaration
+  would leave it, so a store through a pointer casting `const` away traps
+  `constWrite`.  Levels above d hold no passed declaration.  A read of a scalar
   with no value is the `uninitRead` trap, never `unboundVar` and never
   stuck.  A backward jump at level d binds nothing: execution reaches
   those declarations again, and each binds its scalar as its step does, to

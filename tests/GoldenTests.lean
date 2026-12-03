@@ -2342,8 +2342,13 @@ private def runLabelChecks : IO Unit := do
       if !ok le.err || (le.loc.map (·.line)) != some line then
         throw (IO.userError s!"labels: {src}: got {repr le.err} at {repr le.loc}")
     | .ok _ => throw (IO.userError s!"labels: {src}: accepted")
+  -- at the second occurrence, as gcc reports it
   reject "int f(int k) {\n  L: k++;\n  L: return k;\n}"
-    (fun | .DuplicateLabel "L" "f" => true | _ => false) 1
+    (fun | .DuplicateLabel "L" "f" => true | _ => false) 3
+  reject "int f(int k) {\n  L: k++;\n  M: k++;\n  L: k++;\n  L: return k;\n}"
+    (fun | .DuplicateLabel "L" "f" => true | _ => false) 4
+  reject "int f(int k) {\n  L: k++;\n  while (k) {\n    k--;\n    L: ;\n  }\n  return k;\n}"
+    (fun | .DuplicateLabel "L" "f" => true | _ => false) 5
   reject "int f(int k) {\n  if (k) goto out;\n  return k;\n}"
     (fun | .UnknownLabel "out" "f" => true | _ => false) 2
   reject "int f(int k) {\n  switch (k) {\n  case 1:\n    continue;\n  }\n  return k;\n}"
@@ -2362,6 +2367,12 @@ private def runLabelChecks : IO Unit := do
 private def runGotoSteps : IO Unit := do
   let out := "int f(int k) { int r = 0; int *p = 0; while (1) { while (1) { int y = k; p = &y; " ++
     "r = 7; goto out; } } out: if (k) return *p; return r; }"
+  let two := "int f(int k) { int n = 0; if (k) goto L; { int a[1] = {5}; L: n++; if (n < 3) goto L; " ++
+    "return a[0] * 10 + n; } }"
+  let cpass := "int f(int k) { int *p; if (k) goto L; const int a[2] = {1, 2}; L: p = (int *)a; p[0] = 3; " ++
+    "return p[0]; }"
+  let callee := "static int g(int n) { int s = 0; again: if (n <= 0) goto out; s += n; n--; goto again; " ++
+    "out: return s; } int f(int k) { int t = 0; if (k) goto out; t = 100; out: return t + g(k + 3); }"
   let cases : List (String × Int × (RunResult → Bool)) := [
     -- over a declaration with an initializer: no value
     ("int f(int k) { goto L; int x = 1; L: return x + k; }", 0,
@@ -2402,7 +2413,20 @@ private def runGotoSteps : IO Unit := do
       fun | .done (some (.int _ 15)) => true | _ => false),
     -- from an if's then arm into its else arm
     ("int f(int k) { int r = 0; if (k) { r = 1; goto e; } else { r = 2; e: r += 10; } return r; }", 1,
-      fun | .done (some (.int _ 11)) => true | _ => false)]
+      fun | .done (some (.int _ 11)) => true | _ => false),
+    -- the goto's own number: from outside the block, then back inside it
+    (two, 0, fun | .done (some (.int _ 53)) => true | _ => false),
+    (two, 1, fun | .trapped .indetUse _ => true | _ => false),
+    -- in a called function: its own body searched, not the entry's
+    (callee, 0, fun | .done (some (.int _ 106)) => true | _ => false),
+    (callee, 2, fun | .done (some (.int _ 15)) => true | _ => false),
+    -- a const object a forward jump passes, or one in a block it enters,
+    -- read-only as its declaration leaves it
+    (cpass, 0, fun | .trapped .constWrite _ => true | _ => false),
+    (cpass, 1, fun | .trapped .constWrite _ => true | _ => false),
+    ("int f(int k) { goto L; { const int a[2] = {1, 2}; L: ; int *p = (int *)a; p[k] = 3; " ++
+      "return p[k]; } }", 0,
+      fun | .trapped .constWrite _ => true | _ => false)]
   for (src, k, ok) in cases do
     for d in [false, true] do
       let r ← runSrc src [.scalar (vi32 k)] d
@@ -2416,7 +2440,8 @@ private def runGotoSteps : IO Unit := do
   | some (.halt (.trapped (.unknownLabel "L"))) => pure ()
   | r => throw (IO.userError s!"goto: no label: got {repr r}")
   IO.println ("goto: jumps forward, backward, out of loops and blocks and into them reach their " ++
-    "labels with the lifetimes C11 6.2.4p6 gives, in both modes; a goto whose label is not " ++
+    "labels with the lifetimes C11 6.2.4p6 gives, a const object they pass read-only, each goto " ++
+    "from its own position, and in a called function, in both modes; a goto whose label is not " ++
     "found traps unknownLabel")
 
 -- continue as the goto C11 6.8.6.2p2 defines, and labels through the for,

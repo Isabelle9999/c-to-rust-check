@@ -255,7 +255,8 @@ def freeAll (m : Mem) (ids : List BlockId) : Mem :=
 -- objects, the ones it leaves end and the ones it enters start them
 -- indeterminate (6.2.4p6, 6.8p3); a scalar whose declaration it passes in
 -- a list it enters has no value, and in one both ends share keeps the value
--- it has, none if not bound yet
+-- it has, none if not bound yet; a const object whose declaration it
+-- passes is read-only, as initObj leaves it (D1)
 def jump (c : Config) (l : String) (n : Nat) (k : Kont) : Except Outcome (Kont × Env × Mem) :=
   let f := curFn c
   match c.funcs[f]? with
@@ -280,12 +281,16 @@ def jump (c : Config) (l : String) (n : Nat) (k : Kont) : Except Outcome (Kont �
       | some (m, os, nids) =>
           -- at level d the statements between a goto and the label after
           -- it, and below, those before the label's position
-          let at_d := match lv[d]?, pg[d]? with
-            | some (ss, i, _), some (j, _) => if j < i then declsIn ((ss.drop (j + 1)).take (i - j - 1)) else []
+          let pd := match lv[d]?, pg[d]? with
+            | some (ss, i, _), some (j, _) => if j < i then (ss.drop (j + 1)).take (i - j - 1) else []
             | _, _ => []
-          let xs := (lv.drop (d + 1)).flatMap fun (ss, i, _) => declsIn (ss.take i)
-          let sc := at_d.foldl (fun sc x => if sc.contains x then sc else sc.insert x none) c.env.scalars
-          let env := { c.env with objs := os, scalars := xs.foldl (fun sc x => sc.insert x none) sc }
+          let pe := (lv.drop (d + 1)).map fun (ss, i, _) => ss.take i
+          let sc := (declsIn pd).foldl (fun sc x => if sc.contains x then sc else sc.insert x none) c.env.scalars
+          let env := { c.env with objs := os, scalars := (pe.flatMap declsIn).foldl (fun sc x => sc.insert x none) sc }
+          -- passed const objects
+          let m := (pd :: pe).flatMap blockObjs |>.foldl (fun m (x, _) => match os[x]? with
+            | some (ty, b) => if topConst ty then setReadOnly m b else m
+            | none         => m) m
           match kontAt cf.body .stop none ((fs.drop (fs.length - nk)).reverse ++ nids) pl with
           | none    => .error (.trapped (.unknownLabel l))
           | some k' => .ok (k', env, m)
