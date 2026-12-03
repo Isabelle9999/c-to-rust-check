@@ -2354,6 +2354,8 @@ private def runGotoSteps : IO Unit := do
     "return a[0] * 10 + n; } }"
   let cpass := "int f(int k) { int *p; if (k) goto L; const int a[2] = {1, 2}; L: p = (int *)a; p[0] = 3; " ++
     "return p[0]; }"
+  let callee := "static int g(int n) { int s = 0; again: if (n <= 0) goto out; s += n; n--; goto again; " ++
+    "out: return s; } int f(int k) { int t = 0; if (k) goto out; t = 100; out: return t + g(k + 3); }"
   let cases : List (String × Int × (RunResult → Bool)) := [
     -- over a declaration with an initializer: no value
     ("int f(int k) { goto L; int x = 1; L: return x + k; }", 0,
@@ -2398,6 +2400,9 @@ private def runGotoSteps : IO Unit := do
     -- the goto's own number: from outside the block, then back inside it
     (two, 0, fun | .done (some (.int _ 53)) => true | _ => false),
     (two, 1, fun | .trapped .indetUse _ => true | _ => false),
+    -- in a called function: its own body searched, not the entry's
+    (callee, 0, fun | .done (some (.int _ 106)) => true | _ => false),
+    (callee, 2, fun | .done (some (.int _ 15)) => true | _ => false),
     -- a const object a forward jump passes, or one in a block it enters,
     -- read-only as its declaration leaves it
     (cpass, 0, fun | .trapped .constWrite _ => true | _ => false),
@@ -2419,7 +2424,7 @@ private def runGotoSteps : IO Unit := do
   | r => throw (IO.userError s!"goto: no label: got {repr r}")
   IO.println ("goto: jumps forward, backward, out of loops and blocks and into them reach their " ++
     "labels with the lifetimes C11 6.2.4p6 gives, a const object they pass read-only, each goto " ++
-    "from its own position, in both modes; a goto whose label is not " ++
+    "from its own position, and in a called function, in both modes; a goto whose label is not " ++
     "found traps unknownLabel")
 
 -- continue as the goto C11 6.8.6.2p2 defines, and labels through the for,
