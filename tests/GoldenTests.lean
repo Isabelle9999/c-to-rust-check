@@ -4610,7 +4610,8 @@ private def runFnDecls : IO Unit := do
 -- defined case of tests/locations/noproto.c gives gcc's and clang's value
 -- in both modes; each undefined one traps on its line, argCount, argType
 -- or an argument's own trap first; a matching call elaborates to a call
--- through the prototype, a mismatched one to badCall; a definition not
+-- through the prototype, a mismatched one to badCall; a block's () keeps
+-- the file's prototype unless an object hides it; a definition not
 -- compatible with such a declaration is ConflictingTypes; the render
 -- compiles
 private def runNoProto : IO Unit := do
@@ -4713,6 +4714,18 @@ private def runNoProto : IO Unit := do
     match runProgram vp "f" [.scalar (vi32 3)] 10000 d with
     | .ok (.done (some (.int _ 23))) => pure ()
     | r => throw (IO.userError s!"noproto: composite: detect={d}: expected 23, got {repr r}")
+  -- an object hiding the file's prototype: the block's () forms no
+  -- composite (6.2.7p4), so g(2L) is undefined (6.5.2.2p6) and traps
+  IO.FS.writeFile path ("int g(int);\nint f(int a) { int r = 0; if (a == 1) { int g = 1; " ++
+    "{ int g(); r = g(2L); } } return r; }\nint g(int x) { return x * 10; }\n")
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"noproto: hidden: {repr e}"))
+  for d in [false, true] do
+    match runProgram vp "f" [.scalar (vi32 1)] 10000 d, runProgram vp "f" [.scalar (vi32 0)] 10000 d with
+    | .ok (.trapped (.argType "g") (some l)), .ok (.done (some (.int _ 0))) =>
+      if l.line != 2 then throw (IO.userError s!"noproto: hidden: detect={d}: trapped on line {l.line}")
+    | r, r' => throw (IO.userError s!"noproto: hidden: detect={d}: expected argType g and 0, got {repr r}, {repr r'}")
   -- 6.7.6.3p15: a parameter the promotions change, or another result
   for s in ["int g(); int g(char c) { return c; }", "int g(); long g(void) { return 0; }"] do
     IO.FS.writeFile path (s ++ "\n")
@@ -4735,11 +4748,14 @@ private def runNoProto : IO Unit := do
 -- several translation units (C11 5.1.1.1, 6.2.2): a program split over two
 -- units and a header gives its value in both modes, each unit's static
 -- helper and enumeration its own, an object one unit writes the other
--- reads; a trap in a header's function names the header; declarations of
+-- reads; a trap in a header's function names the header, and a trap's
+-- column is the source's on a line gcc -E rewrites; an internal function
+-- and the other unit's external one of its name are two; declarations of
 -- an external name not compatible across the units (6.2.7p2), through a
 -- function's type or a struct tag's (6.2.7p1), are ConflictingTypes; two
--- definitions, and a call the unit declares nothing for, are the front
--- end's rejections; a tag spelled two ways alike is one type
+-- definitions, a call the unit declares nothing for, and a call of an
+-- internal function its unit does not define, are the front end's
+-- rejections; a tag spelled two ways alike is one type
 private def runLink : IO Unit := do
   let hdr := "#ifndef H_H\n#define H_H\nstruct acc { int sum; int n; };\n" ++
     "int add(struct acc *a, int v);\nint other(int k);\nextern int shared;\n" ++
@@ -4765,6 +4781,27 @@ private def runLink : IO Unit := do
     if l.file != some "h.h" || l.line != 7 then
       throw (IO.userError s!"link: f(0): expected divByZero at h.h:7, got {repr l}")
   | r => throw (IO.userError s!"link: f(0): expected divByZero, got {repr r}")
+  -- columns the source's on lines gcc -E rewrites: tabs, runs of spaces,
+  -- a comment, after a macro, inside a macro's expansion, in a header
+  let files := [("h.h", "static int dv(int a, int b) {\n\t\tint r = a;  /* note */  int z = a  /  b;\n" ++
+      "\treturn r + z;\n}"),
+    ("prog.c", "#include \"h.h\"\n#define D(x) dv((x), (x) - 2)\n#define CHK(x) if (x) return 1 / ((x) - 1);\n" ++
+      "int f(int k) {\n\tint   v   = D(k) ;  int w = 10  /  (k - 1);\n\t  CHK(k == 4)\n\treturn v + w;\n}")]
+  for (k, file, line, col) in [((1 : Int), "prog.c", 5, 26), (2, "h.h", 2, 31), (4, "prog.c", 6, 4)] do
+    match ← runSrcs files [.scalar (vi32 k)] with
+    | .trapped .divByZero (some l) =>
+      if l.file != (if file == "prog.c" then none else some file) || l.line != line || l.col != some col then
+        throw (IO.userError s!"link: columns: f({k}): expected divByZero at {file}:{line}:{col}, got {repr l}")
+    | r => throw (IO.userError s!"link: columns: f({k}): expected divByZero, got {repr r}")
+  match ← runSrcs files [.scalar (vi32 3)] with
+  | .done (some (.int _ 11)) => pure ()
+  | r => throw (IO.userError s!"link: columns: f(3): expected 11, got {repr r}")
+  -- an internal name renamed apart from the other unit's external one,
+  -- which no earlier unit has: gcc and clang give 12
+  match ← runSrcs [("a.c", "static int h(void) { return 5; }\nint k(void);\nint f(void) { return h() + k(); }"),
+      ("b.c", "int h(void) { return 7; }\nint k(void) { return h(); }")] [] with
+  | .done (some (.int _ 12)) => pure ()
+  | r => throw (IO.userError s!"link: static h and external h: expected 12, got {repr r}")
   for (a, b, want) in [
       ("int g(int);\nint f(void) { return g(1); }", "long g(int x) { return x; }",
         "ConflictingTypes \"g\""),
@@ -4777,6 +4814,9 @@ private def runLink : IO Unit := do
         "RejectUnsupported(g undeclared)"),
       ("int f(int k) { int (*p)(int) = g; return p(k); }", "int g(int x) { return x * 3; }",
         "RejectUnsupported(g undeclared)"),
+      -- 6.9p3: named as the source names it, not as renamed
+      ("static int h(void);\nint f(void) { return h(); }", "int h(void) { return 2; }",
+        "RejectUnsupported(h not defined here)"),
       -- a length other than a literal is compared as spelled
       ("struct s { int b[3]; };\nint get(struct s *p);\n" ++
         "int f(void) { struct s v = {{1, 2, 3}}; return get(&v); }",

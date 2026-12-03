@@ -1554,11 +1554,44 @@ def test_preprocess(tmp_path: Any) -> None:
     ]
 
 
+def test_col_map() -> None:
+    """A line gcc -E rewrote, its columns to the source's: tokens in order
+    past tabs, runs of spaces and a comment, a macro's expansion at its
+    name, the tokens after it matched again, the rest of an invocation an
+    earlier line began skipped; an unchanged line has no map."""
+    from c_to_json import _col_map
+
+    pp, src = "  int r = a; int z = 1;", "\t\tint r = a;  /* note */  int z = 1;"
+    m = _col_map(pp, src)
+    assert m is not None
+    assert m[pp.index("z") + 1] == src.index("z") + 1 == 31
+    assert m[pp.index("1") + 1] == src.index("1") + 1
+    pp, src = " int s = ((x) / (a))", "\tint s = DIV(x,"
+    m = _col_map(pp, src)
+    assert m is not None
+    assert {m[c] for c in range(pp.index("(") + 1, len(pp) + 1) if c in m} == {
+        src.index("DIV") + 1
+    }
+    pp, src = (
+        "               ; int t = (1+2) + 3;",
+        "\t            a);\tint t = E   +  3;",
+    )
+    m = _col_map(pp, src)
+    assert m is not None
+    assert m[pp.index(";") + 1] == src.index(";") + 1
+    assert m[pp.index("(") + 1] == m[pp.index("2") + 1] == src.index("E") + 1
+    assert m[pp.rindex("+") + 1] == src.rindex("+") + 1
+    assert m[pp.index("3") + 1] == src.index("3") + 1
+    assert _col_map(" int x = 1;", "\tint x = 1;") is None
+
+
 def test_preprocess_rejects(tmp_path: Any) -> None:
     """A standard header until program-entry, a missing header and #error,
-    each at gcc's location, and a rejection in a header at the header's."""
+    each at gcc's location, and a rejection in a header at the header's;
+    on a line gcc rewrites, at the source's column."""
     (tmp_path / "std.h").write_text("int a;\n#include <stdio.h>\n")
     (tmp_path / "plus.h").write_text("int h(void) { return +1; }\n")
+    (tmp_path / "tab.h").write_text("int h(void) {\treturn  +1; }\n")
     cases = [
         ("#include <stdio.h>\n", "t0.c:1:10", "include <stdio.h>"),
         (
@@ -1569,6 +1602,8 @@ def test_preprocess_rejects(tmp_path: Any) -> None:
         ("#error stop here\n", "t2.c:1:2", "preprocessor: #error stop here"),
         ('#include "std.h"\n', "std.h:2:10", "include <stdio.h>"),
         ('#include "plus.h"\n', "plus.h:1:23", "UnaryOp.op=+"),
+        ('#include "tab.h"\n', "tab.h:1:24", "UnaryOp.op=+"),
+        ("int g(void) {\n\t\treturn  1  +  +2;\n}\n", "t6.c:2:18", "UnaryOp.op=+"),
     ]
     for i, (src, loc, error) in enumerate(cases):
         path = tmp_path / f"t{i}.c"
@@ -1767,6 +1802,18 @@ _LINK_REJECTS = [
         "a.c:1:32",
         "g undeclared",
     ),
+    (
+        "static int h(void);\nint g(void) { return h(); }\n",
+        "int h(void) { return 2; }\n",
+        "a.c:2:22",
+        "h not defined here",
+    ),
+    (
+        "static int h(void);\nint g(void) {\treturn  sizeof  h(); }\n",
+        "int h(void) { return 2; }\n",
+        "a.c:2:31",
+        "h not defined here",
+    ),
 ]
 
 
@@ -1775,8 +1822,9 @@ def test_link_rejects(tmp_path: Any) -> None:
     definition in each unit (6.9p5, 6.9.2p2), a function in one unit and an
     object in the other (6.2.2p2), an extern object evaluated and defined
     nowhere, a call or a designator with only the other unit's declaration
-    (6.5.1p2); each
-    at its place."""
+    (6.5.1p2), a call of an internal function its unit does not define
+    while the other unit defines an external one (6.9p3), by its source
+    name; each at its source place."""
     for i, (a, b, loc, error) in enumerate(_LINK_REJECTS):
         d = tmp_path / f"t{i}"
         d.mkdir()
