@@ -3943,7 +3943,7 @@ private def runHeapDecls : IO Unit := do
 -- the repo's standard headers (frontend/include): each 7.21.7 function
 -- declared by stdio.h called and converted by its prototype, the render
 -- including the real headers; FILE an incomplete type, used only through
--- a pointer; each call or use C or the headers reject rejected
+-- a pointer; each call or use C or the headers reject rejected; offsetof
 private def runStdDecls : IO Unit := do
   let src := "#include <stdio.h>\n#include <stdlib.h>\n" ++
     "int f(int k) {\n  char s[8] = \"ab\";\n  char c = 'x';\n  int r = putchar(c);\n" ++
@@ -3976,12 +3976,20 @@ private def runStdDecls : IO Unit := do
   let r := render vp.prog
   if !r.startsWith "#include <stdio.h>\n#include <stdlib.h>\n" || (r.splitOn "__file").length > 1 then
     throw (IO.userError s!"std decls: render: {r}")
-  IO.FS.writeFile "/tmp/lean_std_render.c" r
-  -- translation_validate.sh's flags for an elaborated render
-  let rc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra", "-Werror",
-    "-Wno-unused-variable", "-c", "/tmp/lean_std_render.c", "-o", "/tmp/lean_std_render.o"] }
-  if rc.exitCode != 0 then
-    throw (IO.userError s!"std decls: rendered program does not compile: {rc.stderr}")
+  -- exit declared by the program itself, and no allocation function
+  let exitSrc := "void exit(int); int puts(const char *); int main(void){puts(\"x\"); exit(2);}"
+  IO.FS.writeFile path (exitSrc ++ "\n")
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  if fe.exitCode != 0 then throw (IO.userError s!"std decls: exit: front end: {fe.stderr}")
+  let ep : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let evp ← ofExcept (fullPipeline ep |>.mapError (fun e => s!"std decls: exit: {repr e}"))
+  for (out, src) in [("/tmp/lean_std_render.c", r), ("/tmp/lean_std_exit.c", render evp.prog)] do
+    IO.FS.writeFile out src
+    -- translation_validate.sh's flags for an elaborated render
+    let rc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra", "-Werror",
+      "-Wno-unused-variable", "-c", out, "-o", out ++ ".o"] }
+    if rc.exitCode != 0 then
+      throw (IO.userError s!"std decls: rendered program does not compile: {rc.stderr}")
   -- the front end's reason where it rejects, the pipeline's otherwise
   let verdict (src : String) (d : Bool) : IO String := do
     IO.FS.writeFile path (src ++ "\n")
@@ -4013,6 +4021,24 @@ private def runStdDecls : IO Unit := do
     let got ← verdict src false
     if (got.splitOn want).length < 2 then
       throw (IO.userError s!"std decls: {src}: expected {want}, got {got}")
+  -- offsetof (7.19p3) from the layout, an integer constant expression: in
+  -- an array length and an assertion; each designator C or p3 rejects
+  let sd := "#include <stddef.h>\nstruct s { char c; int b[3]; struct { short h; char d; } in; int w : 3; };\n"
+  for (src, want) in [
+      (sd ++ "int f(int k){ return (int)offsetof(struct s, b[2]) + k; }", "accepted 15"),
+      (sd ++ "_Static_assert(offsetof(struct s, in.d) == 18, \"\");\n" ++
+        "int f(int k){ char p[offsetof(struct s, in)]; (void)p; return (int)sizeof p + k; }", "accepted 19"),
+      (sd ++ "int f(int k){ return (int)offsetof(struct s, b[3]) + k; }", "accepted 19"),
+      (sd ++ "int f(int k){ return (int)offsetof(struct s, b[4]) + k; }", "offsetof: index 4 past an array of 3"),
+      (sd ++ "int f(int k){ return (int)offsetof(struct s, b[3].x) + k; }", "offsetof: index 3 past an array of 3"),
+      (sd ++ "int f(int k){ return (int)offsetof(struct s, w) + k; }", "offsetof of bit-field w"),
+      (sd ++ "int f(int k){ return (int)offsetof(struct s, z) + k; }", "struct s has no member z"),
+      (sd ++ "struct t;\nint f(int k){ return (int)offsetof(struct t, a) + k; }", "offsetof of incomplete type struct t"),
+      (sd ++ "int f(int k){ return (int)offsetof(struct s, c.d) + k; }", "offsetof: a step its type does not have"),
+      ("struct s { int a; };\nint f(int k){ return (int)offsetof(struct s, a) + k; }", "offsetof undeclared")] do
+    let got ← verdict src false
+    if (got.splitOn want).length < 2 then
+      throw (IO.userError s!"std decls: {src}: expected {want}, got {got}")
   -- a pointer converted to an incomplete struct's pointer, not misaligned
   -- in detection mode either (6.3.2.3p1, p7)
   for src in [io ++ "int f(int k){ void *p = stdout; FILE *g = p; return (g == stdout) + k; }",
@@ -4021,7 +4047,7 @@ private def runStdDecls : IO Unit := do
       let got ← verdict src d
       if got != "accepted 4" then
         throw (IO.userError s!"std decls: {src} detect={d}: expected accepted 4, got {got}")
-  IO.println "std decls: the repo's headers read; library calls checked and converted by their prototypes; incomplete struct types only through pointers, a pointer converted to one aligned in both modes; the render includes the real headers and compiles"
+  IO.println "std decls: the repo's headers read; library calls checked and converted by their prototypes; incomplete struct types only through pointers, a pointer converted to one aligned in both modes; offsetof read from the layout as a constant, each designator C rejects rejected; the render includes the real headers, stdlib.h for exit, and compiles"
 
 -- the type of a pointer to a function (C11 6.2.5p20, 6.7.6.1): one declared,
 -- cast, compared and rendered, and the conversions 6.3.2.3 does not give,
@@ -4917,8 +4943,8 @@ private def runNoProto : IO Unit := do
 
 -- character I/O (C11 7.21.7): each defined case of tests/locations/stdio.c,
 -- fed its stdin, gives gcc's and clang's result, stdout and stderr in both
--- modes; each undefined one traps on its line, badStream or its string's
--- own access trap, with its output so far
+-- modes; each undefined one traps on its line, badStream, its string's
+-- own access trap or fgets's destination's, with its output so far
 private def runIo : IO Unit := do
   let src ← IO.FS.readFile "tests/locations/stdio.c"
   let b (s : String) : List UInt8 := s.toUTF8.toList
@@ -4939,7 +4965,10 @@ private def runIo : IO Unit := do
   -- k, stdin, trap, line, stdout before it
   let undefs : List (Int × List UInt8 × Trap × Nat × String) := [
     (12, [], .badStream, 72, "so far"), (13, [], .badStream, 73, ""), (14, [], .nullDeref, 74, ""),
-    (15, [], .oobDeref, 75, ""), (16, b "abcdefgh\n", .oobDeref, 76, "a"), (17, [], .indetUse, 77, "")]
+    (15, [], .oobDeref, 75, ""), (16, b "abcdefgh\n", .oobDeref, 76, "a"), (17, [], .indetUse, 77, ""),
+    -- fgets at the end, n <= 0 and n > 1, with s null, a literal, one past
+    (19, [], .nullDeref, 81, ""), (20, [], .nullDeref, 82, ""), (21, [], .literalWrite, 83, ""),
+    (22, [], .oobDeref, 84, "")]
   for (k, i, t, line, so) in undefs do
     for d in [false, true] do
       match ← runSrcIO src [.scalar (vi32 k)] i d with

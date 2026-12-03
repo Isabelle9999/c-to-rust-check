@@ -77,5 +77,10 @@ int f(int k) {
     if (k == 17) { char w[4]; return puts(w); }
     /* all of an empty string, to stdin */
     if (k == 18) return fputs("", stdin);
+    /* undefined: s no modifiable array, though nothing is stored */
+    if (k == 19) { char *p = 0; return fgets(p, 10, stdin) != 0; }
+    if (k == 20) return fgets(0, 0, stdin) != 0;
+    if (k == 21) return fgets((char *)"ab", 3, stdin) != 0;
+    if (k == 22) return fgets(b + 8, 2, stdin) != 0;
     return 0;
 }

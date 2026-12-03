@@ -63,7 +63,10 @@ translation can be compared on. The semantics had no notion of it.
   `size_t` and the functions below; `stdlib.h` has `exit`,
   `EXIT_SUCCESS`, `EXIT_FAILURE`, `NULL`, `size_t` and 7.22.3's four
   functions with their prototypes, so a program that declares those itself
-  stays valid (6.7p3); the other four have types and macros only. Every
+  stays valid (6.7p3); the other four have types and macros only, and
+  `stddef.h`'s `offsetof` (7.19p3) is the front end's own: it reads the
+  type and the designator, and the importer folds them to the offset from
+  the layout, an integer constant of type `size_t`, as `sizeof`'s. Every
   macro value and type is glibc's on x86-64. A header declares only what
   the semantics provides, so a call of anything else is the front end's
   rejection of an undeclared name. Under `-isystem` gcc splits a line
@@ -86,6 +89,9 @@ translation can be compared on. The semantics had no notion of it.
   `fgets` with `n <= 0` returns a null pointer and with `n == 1` stores
   the null alone. A store past the array is the existing bounds trap, and
   a string is read as `unsigned char` loads (7.24.1p3), with their traps.
+  `fgets`'s `s` must point at a byte of a live, modifiable array before
+  anything returns, stored to or not (7.1.4p1), so a null, dead, one-past
+  or read-only `s` traps its store's trap even when nothing is read.
 - **`badStream`.** A stream argument that is not one of the three, a null
   pointer included, is undefined (7.1.4p1, J.2 108) and traps
   `badStream` in both modes, before the rest of the call except `fputs`'s
@@ -107,15 +113,24 @@ translation can be compared on. The semantics had no notion of it.
   `bench/baseline/oracle-env.json` is unchanged. The Lean runner must match
   every DEFINED vector. The programs are written as command-line tools
   are, each freeing what it allocates.
-- **`crun`'s program mode.** `crun <file|dir> main [options] <argv>...`
-  runs `main` on the arguments after its options and the bytes of
-  `--stdin <file>`, writes the run's stdout and stderr to its own, and
-  exits with `status & 255`; `--report` gives one JSON object with the
-  outcome, status, `rc`, stdout and stderr. The vector runner uses it.
+- **`crun`'s program mode.** `crun <file|dir> main --outcome <file>
+  [options] <argv>...` runs `main` on the arguments after its options and
+  the bytes of `--stdin <file>`, and keeps the program and the run apart
+  (CLAUDE.md: outcomes are never conflated). Its stdout and stderr are the
+  program's bytes alone, and its exit code is `status & 255` only when the
+  program exited. Everything else goes to the outcome file, a channel the
+  program cannot write: one JSON object, `"outcome": "exit"` with
+  `status`, `rc` and `steps` and the order and leak notes, a trap's or a
+  limit's object, or `"outcome": "rejected"` with the front end's or the
+  pipeline's message. A run that does not exit exits as a function run
+  does (5 to 8, 1 to 4 for a rejection), codes a program's `exit` gives
+  too, so only the outcome file tells them apart; `--outcome` is
+  required, and `--steps` and `--report`, which would write to the
+  program's streams, are refused.
 - **Translation validation.** The elaborated render includes the real
-  `stdio.h` and `stdlib.h` for the library names it uses and prints none
-  of the repo headers' declarations, `FILE` included, so it compiles and
-  links against glibc.
+  `stdio.h` and `stdlib.h` for the library names it uses, `stdlib.h` for
+  an allocation function or `exit`, and prints none of the repo headers'
+  declarations, `FILE` included, so it compiles and links against glibc.
 
 ## Grounds
 
@@ -135,7 +150,12 @@ its stdin, give gcc's and clang's result, stdout and stderr at `-O0` and
 write to stdin, an empty string to it and a read from stdout; f(12) to f(17), a pointer that is not a
 stream, a null stream, a null string, a string without a null, a line
 past its array and a never-written string, trap `badStream`, `nullDeref`,
-`oobDeref` and `indetUse` on their lines with the output before them.
+`oobDeref` and `indetUse` on their lines with the output before them, and
+f(19) to f(22), `fgets` at the end of stdin or with `n == 0` into a null,
+a literal and one past an array, trap `nullDeref`, `literalWrite` and
+`oobDeref`. `tests/crun_test.sh` tells a program that exits 261, exit
+code 5, from one that traps, exit code 5 too, by the outcome file, the
+trapping one's stderr its own line alone.
 `runEntry` runs eleven programs, `exit` from a nested call, a status of
 300, `EXIT_FAILURE`, a return, the closing brace, `int main()`, `argv`
 read, written and swapped, a block left at `exit`, a typedef'd `argv`, a
@@ -153,7 +173,8 @@ and no leak in detection mode. The corpus's `arg_check`, `exit_nested`,
 `line_filter` and `status_wrap`, ten vectors each, are at zero divergence
 against the five builds. `tests/test_oracle.py::test_std_headers_agree`
 compiles `tests/oracle/std_headers.c`, every macro's value, size and
-signedness and every type's size and signedness of the six headers, with
+signedness and every type's size and signedness of the six headers, and
+`offsetof`'s values, with
 gcc and clang against glibc's headers, and runs it under the semantics
 against the repo's: one stdout and exit code.
 
@@ -187,7 +208,12 @@ the repo's do not, with a type of its own (`int div(int, int)` beside
 render does not compile against glibc's headers, so it cannot be
 translation-validated.
 
-`stddef.h` has no `offsetof` and no `max_align_t`.
+`stddef.h` has no `max_align_t`: glibc's x86-64 one is aligned to 16, by
+a `long double` member, and the fragment has no type aligned to more
+than 8 (no floating types, no `_Alignas`), so no definition would agree.
+A program naming it is rejected (`RejectUnsupported(ParseError)`). An
+enumerator's value is read before any struct, so `offsetof` in one is
+rejected as of an incomplete type.
 
 Environment variables are not supported: `getenv` is not declared, and a
 vector with `env` is reported as not supported.

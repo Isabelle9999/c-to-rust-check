@@ -434,12 +434,24 @@ def _parse_int_literal(node_type: str, value: str) -> dict:  # type: ignore[type
 # ── exporter ──────────────────────────────────────────────────────────────────
 
 
-def _names(node: Any) -> set[str]:
-    """Every identifier declared or referenced under node."""
+def _names(node: Any, ice: bool = False) -> set[str]:
+    """Every identifier declared or referenced under node; with ice, of an
+    offsetof only its indexes', its type and members naming no object."""
     out: set[str] = set()
     stack = [node]
     while stack:
         n = stack.pop()
+        if (
+            ice
+            and isinstance(n, c_ast.FuncCall)
+            and getattr(n.name, "name", None) == "offsetof"
+        ):
+            d = n.args.exprs[1]
+            while isinstance(d, (c_ast.StructRef, c_ast.ArrayRef)):
+                if isinstance(d, c_ast.ArrayRef):
+                    stack.append(d.subscript)
+                d = d.name
+            continue
         if (
             isinstance(n, (c_ast.Decl, c_ast.ID, c_ast.Enumerator, c_ast.Typedef))
             and n.name
@@ -1527,9 +1539,10 @@ class Exporter:
         return self._local_type(t)
 
     def _check_dim(self, dim: object, coord: object) -> None:
-        """An array length naming anything but an enumeration constant makes
-        a variable length array, which is not supported."""
-        if any(n not in self._enum_consts for n in _names(dim)):
+        """An array length naming anything but an enumeration constant or
+        an offsetof's type and members makes a variable length array, which
+        is not supported."""
+        if any(n not in self._enum_consts for n in _names(dim, True)):
             self._reject(coord, "RejectVLA")
 
     def _local_type(self, node: object) -> object:
@@ -2178,6 +2191,13 @@ class Exporter:
         if isinstance(node, c_ast.StructRef):
             return self._member(node)
 
+        # pycparser reads offsetof itself, a keyword
+        if (
+            isinstance(node, c_ast.FuncCall)
+            and getattr(node.name, "name", None) == "offsetof"
+        ):
+            return self._offsetof(node)
+
         if isinstance(node, c_ast.FuncCall):
             # a name no object has is a function's, called by name; any
             # other callee is a pointer to a function (6.5.2.2p1)
@@ -2280,6 +2300,31 @@ class Exporter:
             getattr(node, "coord", None), f"RejectUnsupported({type(node).__name__})"
         )
         raise Reject("unreachable")
+
+    def _offsetof(self, node: c_ast.FuncCall) -> dict[str, Any]:
+        """offsetof(type, member-designator) (C11 7.19p3), the repo's
+        stddef.h's macro: the type and the designator's steps, written as
+        an initializer's designators are, which the importer folds to the
+        offset; without stddef.h, undeclared."""
+        hdr = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "include", "stddef.h"
+        )
+        if not any((m := _MARKER.match(t)) and m[2] == hdr for t in self._lines):
+            self._reject(node.coord, "RejectUnsupported(offsetof undeclared)")
+        ty, d = node.args.exprs
+        path: list[dict[str, Any]] = []
+        while isinstance(d, (c_ast.StructRef, c_ast.ArrayRef)):
+            if isinstance(d, c_ast.StructRef):
+                path.append({"field": d.field.name})
+            else:
+                path.append({"index": self._expr(d.subscript)})
+            d = d.name
+        path.append({"field": d.name})
+        return {
+            "kind": "offsetof",
+            "path": path[::-1],
+            "type": self._local_type(ty.type),
+        }
 
     def _string(self, node: c_ast.Constant) -> list[int]:
         """A string literal's bytes, without the null (C11 6.4.5). pycparser

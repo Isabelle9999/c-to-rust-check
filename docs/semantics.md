@@ -3110,7 +3110,17 @@ any call depth (C11 5.1.2.2).
   `puts`; `stdlib.h` `NULL`, `size_t`, `EXIT_SUCCESS`, `EXIT_FAILURE`,
   7.22.3's four allocation functions and `exit`, so a program that
   declares the four itself with their prototypes stays valid (6.7p3);
-  `stddef.h` `size_t`, `ptrdiff_t`, `wchar_t` and `NULL`; `limits.h`
+  `stddef.h` `size_t`, `ptrdiff_t`, `wchar_t`, `NULL` and `offsetof`
+  (7.19p3), a macro the front end reads itself: `{"kind": "offsetof",
+  "type": T, "path": [{"field": f} | {"index": E}]}`, the designator's
+  steps written as an initializer's designators, which the importer folds
+  to the offset from the layout (`layoutOf`), an integer constant of type
+  `unsigned long`, as `sizeof`'s, so it may be an array length or an
+  assertion's; a member of a type not defined, a bit-field (undefined,
+  p3), a member the type lacks, a negative index, or one past the array's
+  end but as the last step (`&t.a[n]`, an address constant, 6.6p9) is
+  rejected, and `offsetof` in a unit that does not include `stddef.h` is
+  `RejectUnsupported(offsetof undeclared)`; `limits.h`
   5.2.4.2.1's macros; `stdbool.h` `bool`, `true`, `false` and
   `__bool_true_false_are_defined`; `stdint.h` 7.20's exact-width,
   least-width, fast, pointer and greatest-width types with their limits,
@@ -3151,7 +3161,11 @@ any call depth (C11 5.1.2.2).
   byte by byte as `unsigned char` loads (7.24.1p3), so a null pointer is
   `nullDeref`, a string without a null in its block `oobDeref` and a
   never-written byte `indetUse`; `fgets` stores through the ordinary store,
-  so a line past the array is `oobDeref`.
+  so a line past the array is `oobDeref`, and after the stream checks that
+  `s` points at a byte of a live, modifiable array before anything
+  returns, stored to or not (7.1.4p1): a null `s` is `nullDeref`, a dead
+  one `deadDeref`, one past the array `oobDeref` and a literal
+  `literalWrite`, at the end of stdin and with `n <= 0` too.
 - **Trace.**  No trap writes output, so a trapped run's trace is the output
   before the trap.  `runObs` returns the trace of the configuration the run
   stops in (`Obs.io`), and `crun` prints stdout's and stderr's bytes before
@@ -3168,20 +3182,25 @@ any call depth (C11 5.1.2.2).
   and `sizeof` through a pointer to it are rejected (`IncompleteType`, or
   the importer's error for `sizeof` of the type itself, which it reads as
   a value).  `sizeof(FILE *)` is 8.
-- **`crun`'s program mode.**  `lake exe crun <file.c|dir> main [--fuel N]
-  [--steps] [--detect] [--report] [--stdin <file>] <argv>...` runs `main`:
+- **`crun`'s program mode.**  `lake exe crun <file.c|dir> main --outcome
+  <file> [--fuel N] [--detect] [--stdin <file>] <argv>...` runs `main`:
   the options end at the first other token, which starts `argv[1]`, and a
   directory is its `main.c`, else its `prog.c`, then its other `.c` files
-  in name order.  `crun` writes the run's stdout bytes to its stdout and
-  its stderr bytes to its stderr, then any order-dependent and leak notes
-  to stderr, and exits with `status & 255`; a run that ends otherwise
-  prints its result line (`file:line:col: TRAP ...`) to stderr after the
-  output and exits 5 for a trap, 6 for fuel, 7 for `stuck` and 8 for the
-  memory limit.  `--report` prints one JSON object instead: `"outcome":
-  "exit"` with `status`, `rc` (`status & 255`) and `steps` for a run that
-  ends, a trap's or a limit's object otherwise, and `stdout` and `stderr`,
-  each byte one code point, on every one.  Any other entry function runs
-  as before; an `exit` there prints `EXIT <status>`.
+  in name order.  The program and the run are kept apart: `crun` writes
+  the run's stdout bytes to its stdout and its stderr bytes to its
+  stderr, nothing else, and exits with `status & 255` only when the
+  program exited.  The outcome file, which the program cannot write,
+  gets one JSON object: `"outcome": "exit"` with `status`, `rc` (`status
+  & 255`), `steps` and any `order` and `leaks` notes; a trap's or a
+  limit's object, as `--report` writes it, for a run that ends otherwise,
+  which exits 5 for a trap, 6 for fuel, 7 for `stuck` and 8 for the
+  memory limit; or `"outcome": "rejected"` with the message, for a
+  program the front end or the pipeline rejects, exit code 1 to 4.  A
+  program's `exit` can give each of those codes, so only the outcome file
+  tells the run's outcome.  Without `--outcome` nothing runs, and
+  `--steps` and `--report` are refused, as they would write to the
+  program's streams (`docs/cli.md`).  Any other entry function runs as
+  before; an `exit` there prints `EXIT <status>`.
 - **Program-level corpus.**  A directory of `bench/corpus` holding
   `main.c`, with any other `.c` and `.h` files of its own, is a
   program-level program, beside the function-level `prog.c` ones, in the
@@ -3205,7 +3224,8 @@ any call depth (C11 5.1.2.2).
   `UNSUPPORTED env` for a vector with `env`.
 - **Translation validation.**  The elaborated render includes the real
   `stdio.h` when the program names a 7.21.7 function or a stream and the
-  real `stdlib.h` when it names an allocation function, prints none of
+  real `stdlib.h` when it names an allocation function or `exit`, its own
+  declaration of it too, prints none of
   the repo headers' declarations, and writes `FILE` for `struct __file`,
   so it compiles and links against glibc.  For a program-level program
   `scripts/translation_validate.sh` writes the render as `main.c`, with no
@@ -3223,7 +3243,13 @@ and `-O2`, in both modes, and so glibc's results for `puts`, `fputs`, a
 write to stdin, an empty string to it and a read from stdout; f(12) to f(17), each undefined one, traps
 on its line, `badStream` for a pointer that is not a stream and for a
 null one, `nullDeref`, `oobDeref` twice and `indetUse` for a bad string or
-a line past its array, with its output so far.  `runEntry` runs eleven
+a line past its array, with its output so far; f(19) to f(22), `fgets`
+storing nothing into a null `s`, at the end of stdin and with `n == 0`, a
+literal and one past an array, trap `nullDeref` twice, `literalWrite` and
+`oobDeref`.  `runStdDecls` also renders a program that declares `exit`
+itself and no allocation function, and compiles it, and reads `offsetof`
+as a value, an array length and an assertion's, and rejects each
+designator C or 7.19p3 rejects.  `runEntry` runs eleven
 programs (`exit` from a nested call, `exit(300)`, `EXIT_FAILURE`, a
 return, the closing brace, `int main()`, `argv` read, written and swapped,
 a block left at `exit`, a typedef'd `argv`, a literal on the line after
@@ -3235,17 +3261,22 @@ with no order between them and a call whose `fgets` stores what is read
 beside it are order notes (§5.7), calls on two streams none.  `runPrograms` runs every DEFINED vector of
 every program-level program in both modes and gives its baseline line,
 with no trap and no leak in detection mode.  `tests/crun_test.sh` runs
-`tests/locations/entry.c` as `main`: its stdout and stderr apart, its
-status 257 as exit code 1, and `--report`'s object.  pytest:
+`tests/locations/entry.c` and `tests/locations/main_mode.c` as `main`:
+its stdout and stderr the program's bytes alone, its status 257 as exit
+code 1, a status of 261 and a trap both exit code 5 and told apart by the
+outcome file, an order note and a rejection in the outcome file, and
+`--outcome` required, `--steps` and `--report` refused.  pytest:
 `tests/test_frontend.py::test_std_headers`, `::test_std_header_rejects`,
 `::test_exit_decl` and `::test_split_lines`, the lines gcc splits under
 `-isystem` read and a header included twice without a guard rejected; `tests/test_oracle.py::test_program_classes`,
 `::test_program_run` and `::test_run_native_program`, the classes and
 the native runner on a program; `::test_std_headers_agree`, which
 compiles `tests/oracle/std_headers.c`, each macro's value, size and
-signedness and each type's size and signedness in the six headers, with
+signedness and each type's size and signedness in the six headers, and
+`offsetof` a macro and its value for members past padding, in an array,
+one past it, in a nested struct and a union, and as an array length, with
 gcc and clang against glibc's headers and runs it under the semantics
-against the repo's, one stdout and exit code; and
+against the repo's, one stdout and exit code, the outcome an exit; and
 `tests/test_corpus.py::test_program_vectors`, each vector `argv` and
 `stdin` only and in exactly one baseline line.  Corpus, ten vectors each,
 at zero divergence against the five builds: `arg_check`, argument checks
@@ -3255,8 +3286,11 @@ expression parser that exits from its recursion; and `status_wrap`, exit
 statuses above 255, by return and by `exit`.
 
 **Not yet supported**: environment variables (`getenv` is not declared;
-a vector with `env` is reported as not supported); `offsetof` and
-`max_align_t` (`stddef.h` has neither); the rest of the standard library.
+a vector with `env` is reported as not supported); `max_align_t`, which
+glibc aligns to 16 by a `long double` member, where the fragment has no
+type aligned to more than 8, so `stddef.h` lacks it; `offsetof` in an
+enumerator's value, read before any struct, rejected as of an incomplete
+type; the rest of the standard library.
 A program that defines or declares, with a type of its own, a name the
 real headers declare and the repo's do not (`int div(int, int)` beside
 `stdlib.h`) is accepted, but its render does not compile against glibc's

@@ -567,11 +567,22 @@ def test_std_headers_agree(tmp_path: Path) -> None:
         rc, out, err, _ = _run_program(exe, [], "")
         assert rc == 0 and not err, f"{cc}: rc={rc} {err!r}"
         got[cc] = (rc, out)
+    # main's outcome apart from its own stdout and stderr
+    outcome = tmp_path / "outcome.json"
     r = subprocess.run(
-        ["lake", "exe", "crun", "tests/oracle/std_headers.c", "main"],
+        [
+            "lake",
+            "exe",
+            "crun",
+            "tests/oracle/std_headers.c",
+            "main",
+            "--outcome",
+            str(outcome),
+        ],
         cwd=_ROOT,
         capture_output=True,
     )
+    assert '"outcome":"exit"' in outcome.read_text() and not r.stderr, r.stderr
     got["semantics"] = (r.returncode, r.stdout)
     assert got["gcc"][1], "no output"
     for k, v in got.items():

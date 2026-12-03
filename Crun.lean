@@ -61,62 +61,70 @@ where
       let rest ← go restP restToks
       some (.scalar v :: rest)
 
-private def usage := "usage: crun <file.c|dir> <fn> [--fuel N] [--steps] [--detect] [--report] [--stdin <file>] <arg>..."
+private def usage := "usage: crun <file.c|dir> <fn> [--fuel N] [--steps] [--detect] [--report] [--stdin <file>] <arg>...\n" ++
+  "       crun <file.c|dir> main --outcome <file> [--fuel N] [--detect] [--stdin <file>] <argv>..."
+
+-- a rejection before the run: main's in its outcome file, which the
+-- program cannot write, else on stderr
+private def reject {α : Type} (out : Option String) (code : UInt8) (msg : String) : IO α := do
+  match out with
+  | .some f =>
+    IO.FS.writeFile f ((Lean.Json.mkObj [("outcome", "rejected"), ("message", msg)]).compress ++ "\n")
+    IO.Process.exit code
+  | .none => exitWith code msg
 
 -- --report: the run as one JSON object (ADR 0018); a defined run whose
 -- result may depend on call order lists where (ADR 0021), and the blocks it
 -- left allocated (7.22.3), which are a note and not a trap. a run of main
--- (io) ends by exit with its status, rc the one a process exits with, and
--- every object has its stdout and stderr, a byte a code point each
+-- (isMain) ends by exit with its status, rc the one a process exits with
 private def report (file : String) (n : Nat) (r : RunResult) (structs : List CStructDef)
     (notes : List (Option Loc × List String)) (leaks : List (Option Loc × Nat))
-    (io : Option IOState := none) : Lean.Json :=
+    (isMain : Bool := false) : Lean.Json :=
   let loc : Option Loc → Lean.Json
     | .some l => .str (locToString file l)
     | .none   => .null
-  let bytes (bs : List UInt8) : Lean.Json := .str (String.ofList (bs.map (Char.ofNat ·.toNat)))
   let ends := (if notes.isEmpty then [] else
         [("order", Lean.toJson (notes.map fun (l, cs) => Lean.Json.mkObj [("loc", loc l), ("calls", Lean.toJson cs)]))]) ++
       if leaks.isEmpty then [] else
         [("leaks", Lean.toJson (leaks.map fun (l, b) => Lean.Json.mkObj [("loc", loc l), ("bytes", Lean.toJson b)]))]
   let exit (s : Int) : List (String × Lean.Json) :=
     [("outcome", ("exit" : Lean.Json)), ("status", Lean.toJson s), ("rc", Lean.toJson (s % 256)), ("steps", n)] ++ ends
-  .mkObj ((match r with
+  .mkObj (match r with
   | .exited s => exit s
-  | .done _ => match io with
-    | .some _ => exit ((exitStatus r).getD 0)
-    | .none   => [("outcome", ("defined" : Lean.Json)), ("result", renderResult file r structs), ("steps", n)] ++ ends
+  | .done _ =>
+    if isMain then exit ((exitStatus r).getD 0)
+    else [("outcome", ("defined" : Lean.Json)), ("result", renderResult file r structs), ("steps", n)] ++ ends
   | .trapped t l => [("outcome", "undefined"),
       ("trap", ((toString (repr t)).splitOn " ").head!.replace "Trap." ""),
       ("j2", Lean.toJson t.j2), ("clauses", Lean.toJson (t.j2.map j2Clause)),
       ("loc", loc l), ("steps", n)]
   | .outOfFuel l => [("outcome", "resource"), ("limit", "fuel"), ("loc", loc l), ("steps", n)]
   | .outOfMemory l => [("outcome", "resource"), ("limit", "memory"), ("loc", loc l), ("steps", n)]
-  | .stuck _ => [("outcome", "stuck"), ("steps", n)]) ++
-    match io with
-    | .some io => [("stdout", bytes io.out), ("stderr", bytes io.err)]
-    | .none    => [])
+  | .stuck _ => [("outcome", "stuck"), ("steps", n)])
 
--- scan CLI tokens for --fuel N, --steps and --stdin <file>, collecting the
--- rest as argument tokens in order (array args are "<len> <elem0> <elem1>
--- ..." per parseArgs); main reads --detect and --report. for main the
--- options end at the first other token, which starts its argv
-private def scanArgs (isMain : Bool) : List String → Nat → Bool → Option String → List String →
-    Except String (Nat × Bool × Option String × List String)
-  | [], fuel, steps, inp, toks => .ok (fuel, steps, inp, toks)
-  | "--fuel" :: n :: rest, _, steps, inp, toks =>
+-- scan CLI tokens for --fuel N, --steps, --stdin <file> and --outcome
+-- <file>, collecting the rest as argument tokens in order (array args are
+-- "<len> <elem0> <elem1> ..." per parseArgs); main reads --detect and
+-- --report. for main the options end at the first other token, which
+-- starts its argv
+private def scanArgs (isMain : Bool) : List String → Nat → Bool → Option String → Option String →
+    List String → Except String (Nat × Bool × Option String × Option String × List String)
+  | [], fuel, steps, inp, out, toks => .ok (fuel, steps, inp, out, toks)
+  | "--fuel" :: n :: rest, _, steps, inp, out, toks =>
       match n.toNat? with
-      | .some f => scanArgs isMain rest f steps inp toks
+      | .some f => scanArgs isMain rest f steps inp out toks
       | .none   => .error s!"bad --fuel value: {n}"
-  | ["--fuel"], _, _, _, _ => .error "--fuel requires a value"
-  | "--stdin" :: f :: rest, fuel, steps, _, toks => scanArgs isMain rest fuel steps (some f) toks
-  | ["--stdin"], _, _, _, _ => .error "--stdin requires a file"
-  | "--steps" :: rest, fuel, _, inp, toks => scanArgs isMain rest fuel true inp toks
-  | "--detect" :: rest, fuel, steps, inp, toks | "--report" :: rest, fuel, steps, inp, toks =>
-      scanArgs isMain rest fuel steps inp toks
-  | tok :: rest, fuel, steps, inp, toks =>
-      if isMain then .ok (fuel, steps, inp, toks ++ tok :: rest)
-      else scanArgs isMain rest fuel steps inp (toks ++ [tok])
+  | ["--fuel"], _, _, _, _, _ => .error "--fuel requires a value"
+  | "--stdin" :: f :: rest, fuel, steps, _, out, toks => scanArgs isMain rest fuel steps (some f) out toks
+  | ["--stdin"], _, _, _, _, _ => .error "--stdin requires a file"
+  | "--outcome" :: f :: rest, fuel, steps, inp, _, toks => scanArgs isMain rest fuel steps inp (some f) toks
+  | ["--outcome"], _, _, _, _, _ => .error "--outcome requires a file"
+  | "--steps" :: rest, fuel, _, inp, out, toks => scanArgs isMain rest fuel true inp out toks
+  | "--detect" :: rest, fuel, steps, inp, out, toks | "--report" :: rest, fuel, steps, inp, out, toks =>
+      scanArgs isMain rest fuel steps inp out toks
+  | tok :: rest, fuel, steps, inp, out, toks =>
+      if isMain then .ok (fuel, steps, inp, out, toks ++ tok :: rest)
+      else scanArgs isMain rest fuel steps inp out (toks ++ [tok])
 
 def main (args : List String) : IO Unit := do
   if args.length < 2 then exitWith 1 usage
@@ -124,13 +132,18 @@ def main (args : List String) : IO Unit := do
   let fn   := args[1]!
   -- main: a program run, its argv the tokens after the options
   let isMain := fn == "main"
-  let (fuel, steps, inp, argToks) ← match scanArgs isMain (args.drop 2) 100000 false none [] with
+  let (fuel, steps, inp, out, argToks) ← match scanArgs isMain (args.drop 2) 100000 false none none [] with
     | .ok r    => pure r
     | .error e => exitWith 1 s!"crun: {e}"
   let opts := (args.drop 2).take (args.length - 2 - if isMain then argToks.length else 0)
   -- --detect: detection mode (ADR 0017); --report runs in it too
   let rep := opts.contains "--report"
   let detect := rep || opts.contains "--detect"
+  -- main's stdout and stderr are the program's alone: its outcome, steps
+  -- and notes go to the outcome file
+  if isMain && out.isNone then exitWith 1 "crun: main needs --outcome <file>"
+  if isMain && (steps || rep) then exitWith 1 "crun: main writes its steps and report to --outcome"
+  if !isMain && out.isSome then exitWith 1 "crun: --outcome is main's"
 
   -- 1. parse via the front-end; a directory is its main.c, else its prog.c,
   -- then its other .c files in name order
@@ -141,54 +154,68 @@ def main (args : List String) : IO Unit := do
       pure ((System.FilePath.mk file / first).toString ::
         (other.map (·.path.toString)).mergeSort)
     else pure [file]
-  let out ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py"] ++ units.toArray }
-  if out.exitCode != 0 then exitWith 1 out.stderr.trimAscii.toString
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py"] ++ units.toArray }
+  if fe.exitCode != 0 then reject out 1 fe.stderr.trimAscii.toString
   let prog : CProgram ← match (do
-      let j ← Lean.Json.parse out.stdout
+      let j ← Lean.Json.parse fe.stdout
       (Lean.fromJson? j : Except String CProgram)) with
     | .ok p    => pure p
-    | .error e => exitWith 1 s!"crun: parse error: {e}"
+    | .error e => reject out 1 s!"crun: parse error: {e}"
 
   -- 2-4b. validate (surface) → type-check (surface) → elaborate → validate
   -- (elaborated) → check core form → check conversions (CSemantics/Run.lean's
   -- fullPipeline; also used by LeanDiff.lean and tests/GoldenTests.lean)
   let vp ← match fullPipeline prog with
-    | .error (.validation le)  => exitWith 3 (withLoc prog.file le.loc s!"ValidationError {repr le.err}")
-    | .error (.typeError loc e) => exitWith 2 (withLoc prog.file loc s!"TypeError {repr e}")
+    | .error (.validation le)  => reject out 3 (withLoc prog.file le.loc s!"ValidationError {repr le.err}")
+    | .error (.typeError loc e) => reject out 2 (withLoc prog.file loc s!"TypeError {repr e}")
     | .ok vp => pure vp
 
   let entry ← match vp.prog.functions.find? (·.name == fn) with
     | .some f => pure f
-    | .none   => exitWith 4 s!"crun: no function named '{fn}'"
+    | .none   => reject out 4 s!"crun: no function named '{fn}'"
   let argList ← if isMain then pure (mainArgs entry argToks) else match parseArgs entry.params argToks with
     | .some a => pure a
     | .none   => exitWith 4 "crun: bad arguments for entry function"
   let stdin ← match inp with
     | .some f => do pure (← IO.FS.readBinFile f).toList
     | .none   => pure []
-  let io : Option IOState := if isMain then some {} else none
+  -- the exit code of a run with no status of its own
+  let code (r : RunResult) : UInt8 := match r with
+    | .done _ | .exited _ => 0
+    | .trapped _ _ => 5
+    | .outOfFuel _ => 6
+    | .stuck _     => 7
+    | .outOfMemory _ => 8
 
   -- 5. run
   match initConfig vp fn argList detect stdin with
   -- a block that cannot be placed before the run: the memory limit
   | .error .OutOfMemory =>
     let r : RunResult := .outOfMemory none
-    if steps then IO.eprintln "STEPS 0"
-    if rep then IO.println (report prog.file 0 r vp.prog.structs [] [] io).compress
-    else if isMain then IO.eprintln (renderResult prog.file r vp.prog.structs)
-    else IO.println (renderResult prog.file r vp.prog.structs)
+    if let .some f := out then
+      IO.FS.writeFile f ((report prog.file 0 r vp.prog.structs [] [] true).compress ++ "\n")
+    else
+      if steps then IO.eprintln "STEPS 0"
+      if rep then IO.println (report prog.file 0 r vp.prog.structs [] []).compress
+      else IO.println (renderResult prog.file r vp.prog.structs)
     IO.Process.exit 8
-  | .error e  => exitWith 4 s!"crun: {repr e}"
+  | .error e  => reject out 4 s!"crun: {repr e}"
   | .ok c0 =>
     let (n, r, o) := runObs c0 {} fuel
-    -- the run's trace, as bytes; main's goes in its report
-    if !(isMain && rep) then
-      let so ← IO.getStdout
-      so.write (ByteArray.mk o.io.out.toArray)
-      so.flush
-      let se ← IO.getStderr
-      se.write (ByteArray.mk o.io.err.toArray)
-      se.flush
+    -- the run's trace, as bytes
+    let so ← IO.getStdout
+    so.write (ByteArray.mk o.io.out.toArray)
+    so.flush
+    let se ← IO.getStderr
+    se.write (ByteArray.mk o.io.err.toArray)
+    se.flush
+    -- main: its outcome apart, and its status & 255 the exit code only when
+    -- it exited (5.1.2.2.3, 7.22.4.4p5)
+    if let .some f := out then
+      IO.FS.writeFile f ((report prog.file n r vp.prog.structs o.notes o.leaks true).compress ++ "\n")
+      match exitStatus r with
+      | .some s => IO.Process.exit (s % 256).toNat.toUInt8
+      | .none   => IO.Process.exit (code r)
     if steps then IO.eprintln s!"STEPS {n}"
     let ended := match r with | .done _ | .exited _ => true | _ => false
     -- a result another call order may change (C11 6.5.2.2p10), and the
@@ -198,15 +225,6 @@ def main (args : List String) : IO Unit := do
         IO.eprintln (withLoc prog.file l s!"order-dependent: {", ".intercalate cs}")
       for (l, b) in o.leaks do
         IO.eprintln (withLoc prog.file l s!"leak: {b} bytes")
-    if rep then IO.println (report prog.file n r vp.prog.structs o.notes o.leaks (io.map fun _ => o.io)).compress
-    else if !isMain then IO.println (renderResult prog.file r vp.prog.structs)
-    else if !ended then IO.eprintln (renderResult prog.file r vp.prog.structs)
-    -- main's status, as a process exits with it (5.1.2.2.3, 7.22.4.4p5)
-    if isMain then
-      if let .some s := exitStatus r then IO.Process.exit (s % 256).toNat.toUInt8
-    match r with
-    | .done _ | .exited _ => IO.Process.exit 0
-    | .trapped _ _ => IO.Process.exit 5
-    | .outOfFuel _ => IO.Process.exit 6
-    | .stuck _     => IO.Process.exit 7
-    | .outOfMemory _ => IO.Process.exit 8
+    if rep then IO.println (report prog.file n r vp.prog.structs o.notes o.leaks).compress
+    else IO.println (renderResult prog.file r vp.prog.structs)
+    IO.Process.exit (code r)

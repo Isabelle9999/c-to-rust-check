@@ -480,7 +480,10 @@ def IOState.line (io : IOState) (n : Nat) : List UInt8 :=
 -- newline, and stores them and a null (7.21.7.2p2): n <= 0 gives a null
 -- pointer and n = 1 stores the null alone, as glibc does; the end before
 -- any byte, or f stdout or stderr, gives a null pointer, nothing stored
--- (p3). the stream is checked first (7.1.4p1). no trap writes output.
+-- (p3). the stream is checked first, then s, which points at a byte of a
+-- live, modifiable array before anything returns, so a null, dead,
+-- one-past or read-only s traps its store's trap (7.1.4p1). no trap
+-- writes output.
 -- exit(status) ends the run, from any call depth, with its status as
 -- given (7.22.4.4p5)
 def ioCall (mem : Mem) (env : Env) (files : Std.HashMap BlockId Nat) (io : IOState) (g : IoFn)
@@ -523,6 +526,9 @@ def ioCall (mem : Mem) (env : Env) (files : Std.HashMap BlockId Nat) (io : IOSta
   | .fgets, [sv, nv, f] =>
       let k ← streamOf mem files f
       let .ptr _ q := sv | throw (.notCore "io-arg")
+      -- s at a byte of a live, modifiable array, stored to or not
+      let _ ← (storeBytes mem q []).mapError memTrap
+      let _ ← (loadBytes mem q 1).mapError memTrap
       let n := toInt nv
       let null : Value := .ptr (.scalar mkCharType false) ⟨0, none⟩
       if n ≤ 0 then return (mem, io, some null)
