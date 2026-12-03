@@ -2650,7 +2650,10 @@ the blocks of the run and the lifetimes are the ones 6.2.4p6 gives.
   label's, when the goto is before it, keeps its scalar's binding, since
   execution may have reached it in this instance after a backward jump and
   C keeps that value (6.2.4p6); a scalar not bound yet is bound with no
-  value.  Levels above d hold no passed declaration.  A read of a scalar
+  value.  A `const` memory object whose declaration the jump passes, at
+  level d or in a list it enters, is made read-only as its declaration
+  would leave it, so a store through a pointer casting `const` away traps
+  `constWrite`.  Levels above d hold no passed declaration.  A read of a scalar
   with no value is the `uninitRead` trap, never `unboundVar` and never
   stuck.  A backward jump at level d binds nothing: execution reaches
   those declarations again, and each binds its scalar as its step does, to
