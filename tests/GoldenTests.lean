@@ -2325,8 +2325,13 @@ private def runLabelChecks : IO Unit := do
       if !ok le.err || (le.loc.map (·.line)) != some line then
         throw (IO.userError s!"labels: {src}: got {repr le.err} at {repr le.loc}")
     | .ok _ => throw (IO.userError s!"labels: {src}: accepted")
+  -- at the second occurrence, as gcc reports it
   reject "int f(int k) {\n  L: k++;\n  L: return k;\n}"
-    (fun | .DuplicateLabel "L" "f" => true | _ => false) 1
+    (fun | .DuplicateLabel "L" "f" => true | _ => false) 3
+  reject "int f(int k) {\n  L: k++;\n  M: k++;\n  L: k++;\n  L: return k;\n}"
+    (fun | .DuplicateLabel "L" "f" => true | _ => false) 4
+  reject "int f(int k) {\n  L: k++;\n  while (k) {\n    k--;\n    L: ;\n  }\n  return k;\n}"
+    (fun | .DuplicateLabel "L" "f" => true | _ => false) 5
   reject "int f(int k) {\n  if (k) goto out;\n  return k;\n}"
     (fun | .UnknownLabel "out" "f" => true | _ => false) 2
   reject "int f(int k) {\n  switch (k) {\n  case 1:\n    continue;\n  }\n  return k;\n}"

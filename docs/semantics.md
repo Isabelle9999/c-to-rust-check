@@ -2605,7 +2605,8 @@ the blocks of the run and the lifetimes are the ones 6.2.4p6 gives.
   label name twice in a function (`DuplicateLabel`, 6.8.1p3), a goto to a
   label its function does not have (`UnknownLabel`, 6.8.6.1p1), and a
   `continue` in no loop body, a switch not counting (`ContinueOutsideLoop`,
-  6.8.6.2p1).  A label may share its name with a variable.
+  6.8.6.2p1), each at its line, a repeated label at its second occurrence.
+  A label may share its name with a variable.
 - **The elaborator.**  A `continue` becomes `goto` to a fresh label after
   its innermost loop's body: in a `while`, at the body's end; in a `for`,
   before the step; in a `do`, before the test.  The label is added only to
