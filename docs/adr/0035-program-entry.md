@@ -37,8 +37,11 @@ translation can be compared on. The semantics had no notion of it.
   each native build's, run as `./driver` from its build directory, and the
   vector runner's. `argv[1]` on are the vector's `argv`, as UTF-8.
 - **Termination.** A return from the first call of `main` is `exit` with
-  its value (5.1.2.2.3), and reaching `main`'s closing `}` gives 0; a
-  later call of `main` returns as any call does. `exit(status)` ends the
+  its value (5.1.2.2.3). Reaching `main`'s closing `}` returns 0 from
+  every call of `main`, the first or a recursive one: the elaborator ends
+  `main`'s body with `return 0;`, as gcc and clang do, so the transitions
+  are unchanged. Only a return from the first call ends the run; a later
+  call of `main` returns to its caller as any call does. `exit(status)` ends the
   run from any call depth (7.22.4.4) as the outcome `Outcome.exit`, and the
   runner's `RunResult.exited`, distinct from a trap, fuel, the memory
   limit and validation failure. The status is kept as given;

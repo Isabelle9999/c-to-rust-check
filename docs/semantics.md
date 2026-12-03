@@ -3085,8 +3085,12 @@ any call depth (C11 5.1.2.2).
   is `oobDeref` and a store into an argument or a swap of two pointers is
   defined (p2).
 - **Termination.**  A return from the first call of `main` ends the run
-  with its value as the status (5.1.2.2.3), and reaching `main`'s closing
-  `}` gives 0; both are the runner's `.done`, read by `exitStatus` (§4).
+  with its value as the status (5.1.2.2.3), the runner's `.done`, read by
+  `exitStatus` (§4).  Reaching `main`'s closing `}` returns 0 from every
+  call of `main` (5.1.2.2.3p1), a recursive one included: the elaborator
+  ends `main`'s body with `return 0;` (`elabFuncs`), as gcc and clang do,
+  so a recursive call's value is 0, not `noReturnValue`, and only the
+  first call's return ends the run.
   `exit(status)` (7.22.4.4) evaluates its argument and halts with the
   outcome `exit`, the runner's `.exited status`, from any call depth,
   every caller's frame left unreturned: its own outcome, apart from a

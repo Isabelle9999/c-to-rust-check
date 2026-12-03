@@ -5048,7 +5048,11 @@ private def runEntry : IO Unit := do
     ("first", hdr ++ "int main(void) { puts(\"hello\"); return 0; }", [], "", "hello\n", "", 0),
     ("usage", hdr ++ "int main(int argc, char **argv) {\n  (void)argv;\n" ++
       "  if (argc < 2) { fputs(\"usage: driver FILE\\n\", stderr); exit(EXIT_FAILURE); }\n" ++
-      "  return fputs(\"x\", stdout) == EOF; }", [], "", "", "usage: driver FILE\n", 1)]
+      "  return fputs(\"x\", stdout) == EOF; }", [], "", "", "usage: driver FILE\n", 1),
+    -- a recursive call of main reaching its closing brace returns 0
+    ("recurse", hdr ++ "int main(int argc, char *argv[]) {\n  if (argc > 1) { putchar('r'); }\n" ++
+      "  else { int r = main(2, argv); putchar('0' + r); putchar('\\n'); return 5 + r; }\n}",
+      [], "", "r0\n", "", 5)]
   for (name, src, argv, i, so, se, st) in defs do
     for d in [false, true] do
       let (r, o) ← runMainSrc src argv (b i) d
@@ -5127,7 +5131,7 @@ private def runEntry : IO Unit := do
           throw (IO.userError s!"entry: {name}: lean={repr so} {repr se} {st % 256} {compilerName} {opt}={repr out} {repr err} rc {rc}")
   IO.println ("entry: main's three forms run with argc and argv as 5.1.2.2.1 gives them, other forms rejected " ++
     "as BadMain; exit ends the run from any depth with its status; main's return and closing brace give " ++
-    "the status; stdout, stderr and status & 255 agree with gcc and clang; calls on one stream, and " ++
+    "the status, a recursive call's closing brace 0; stdout, stderr and status & 255 agree with gcc and clang; calls on one stream, and " ++
     "fgets's stores and the strings puts and fputs read, are order notes")
 
 -- several translation units (C11 5.1.1.1, 6.2.2): a program split over two
