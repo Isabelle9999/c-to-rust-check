@@ -3105,7 +3105,8 @@ any call depth (C11 5.1.2.2).
   and 64-bit types `long` and `unsigned long`, `CHAR_MIN` -128,
   `MB_LEN_MAX` 16, `EOF` -1, `EXIT_FAILURE` 1).  `stdio.h` declares `FILE`
   as `typedef struct __file FILE`, `stdin`, `stdout` and `stderr` as
-  `extern FILE *` objects, `EOF`, `NULL`, `size_t`, and 7.21.7's `fgetc`,
+  `extern FILE *` objects, each also a macro naming itself (7.21.1p3
+  lists them among the macros, so `#ifdef stdout` holds), `EOF`, `NULL`, `size_t`, and 7.21.7's `fgetc`,
   `fgets`, `fputc`, `fputs`, `getc`, `getchar`, `putc`, `putchar` and
   `puts`; `stdlib.h` `NULL`, `size_t`, `EXIT_SUCCESS`, `EXIT_FAILURE`,
   7.22.3's four allocation functions and `exit`, so a program that
@@ -3124,7 +3125,11 @@ any call depth (C11 5.1.2.2).
   5.2.4.2.1's macros; `stdbool.h` `bool`, `true`, `false` and
   `__bool_true_false_are_defined`; `stdint.h` 7.20's exact-width,
   least-width, fast, pointer and greatest-width types with their limits,
-  `PTRDIFF_MIN` to `WCHAR_MAX`, and the constant macros.  Each declares
+  `PTRDIFF_MIN` to `WCHAR_MAX`, `SIG_ATOMIC_MIN`, `SIG_ATOMIC_MAX`,
+  `WINT_MIN` and `WINT_MAX` (7.20.3 requires these limits though no repo
+  header declares `sig_atomic_t` or `wint_t`), and the constant macros.
+  `tests/oracle/std_headers.c` checks every value and type, and that the
+  streams and `offsetof` are macros, against glibc.  Each declares
   only what the semantics provides, so a call of anything else is the
   undeclared-name rejection.  A library function is reserved (7.1.3): one
   declared with another type is `RejectUnsupported(<name> not its <clause>

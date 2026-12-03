@@ -39,6 +39,17 @@ static void line(int at, int neg, unsigned long long mag, unsigned long size, in
 #error offsetof is not a macro
 #endif
 
+/* 7.21.1p3: the streams macros */
+#ifndef stdin
+#error stdin is not a macro
+#endif
+#ifndef stdout
+#error stdout is not a macro
+#endif
+#ifndef stderr
+#error stderr is not a macro
+#endif
+
 /* members past padding, in an array, in a nested struct and a union */
 struct off {
     char c;
@@ -121,6 +132,10 @@ int main(void) {
     M(SIZE_MAX);
     M(WCHAR_MIN);
     M(WCHAR_MAX);
+    M(SIG_ATOMIC_MIN);
+    M(SIG_ATOMIC_MAX);
+    M(WINT_MIN);
+    M(WINT_MAX);
     M(INT8_C(-7));
     M(INT16_C(-7));
     M(INT32_C(-7));

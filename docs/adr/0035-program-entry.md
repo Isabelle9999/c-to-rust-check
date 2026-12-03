@@ -59,7 +59,8 @@ translation can be compared on. The semantics had no notion of it.
   `stdlib.h`, `stddef.h`, `limits.h`, `stdbool.h` and `stdint.h`, written
   for this repo (MIT), nothing copied from any C library, and passed to
   the preprocessor with `-isystem frontend/include`. `stdio.h` has `FILE`
-  as an incomplete struct type, `stdin`, `stdout`, `stderr`, `EOF`, `NULL`,
+  as an incomplete struct type, `stdin`, `stdout`, `stderr` (objects, and
+  macros naming themselves, as 7.21.1p3 lists them), `EOF`, `NULL`,
   `size_t` and the functions below; `stdlib.h` has `exit`,
   `EXIT_SUCCESS`, `EXIT_FAILURE`, `NULL`, `size_t` and 7.22.3's four
   functions with their prototypes, so a program that declares those itself
@@ -67,7 +68,9 @@ translation can be compared on. The semantics had no notion of it.
   `stddef.h`'s `offsetof` (7.19p3) is the front end's own: it reads the
   type and the designator, and the importer folds them to the offset from
   the layout, an integer constant of type `size_t`, as `sizeof`'s. Every
-  macro value and type is glibc's on x86-64. A header declares only what
+  macro value and type is glibc's on x86-64. `stdint.h` has the
+  `SIG_ATOMIC_*` and `WINT_*` limits, which 7.20.3 requires though no
+  repo header declares `sig_atomic_t` or `wint_t`. A header declares only what
   the semantics provides, so a call of anything else is the front end's
   rejection of an undeclared name. Under `-isystem` gcc splits a line
   around a header's macro, and after the last `#include`, with line
