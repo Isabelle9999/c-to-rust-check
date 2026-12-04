@@ -278,10 +278,10 @@ def Spec.fmt (s : Spec) (w : Nat) (left : Bool) (prec : Option Nat) (a : PArg) :
       pad (pre ++ List.replicate z '0' ++ ds)
 
 -- a store a scan makes (7.21.6.2p10, p12): an integer conversion's value
--- before narrowing, and whether 64 bits and the conversion's type hold it;
--- or the bytes c, s and [ store
+-- before narrowing, the conversion's type, and whether 64 bits and that
+-- type hold it; or the bytes c, s and [ store
 inductive Asg where
-  | int (v : Int) (ok : Bool)
+  | int (v : Int) (t : IntType) (ok : Bool)
   | chars (bs : List UInt8)
   deriving Repr, BEq
 
@@ -324,7 +324,7 @@ private def intItem (c : Char) (t : IntType) (w : Nat) (r : List UInt8) : Nat ×
         (max lo (min hi v), v < lo || v > hi)
       else if m > um then (um, true)
       else (if neg then (um + 1 - m) % (um + 1) else m, false)
-    (n, some (.int v (!over && t.minVal x86_64 ≤ v && v ≤ t.maxVal x86_64)))
+    (n, some (.int v t (!over &&t.minVal x86_64 ≤ v && v ≤ t.maxVal x86_64)))
 
 -- C11 7.21.6.2p5-p16: the directives ds over the input bytes inp: the
 -- bytes consumed, the stores in order and the result. white space skips

@@ -138,7 +138,7 @@
         {
           "kind": "decl",
           "loc": {
-            "col": 29,
+            "col": 30,
             "line": 25
           },
           "name": "copy",

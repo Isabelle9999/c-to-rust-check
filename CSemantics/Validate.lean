@@ -486,6 +486,35 @@ decreasing_by
     | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›; simp at h ⊢; omega)
     | (simp_wf; omega)
 
+-- labelsIn's walk, each label with its line
+private def labelLocs (curLoc : Option Loc) : CStmt → List (String × Option Loc)
+  | .label n => [(n, curLoc)]
+  | .ite _ thn els =>
+      thn.attach.flatMap (fun ⟨s, _⟩ => labelLocs curLoc s) ++
+      (match els with
+       | .none    => []
+       | .some ls => ls.attach.flatMap (fun ⟨s, _⟩ => labelLocs curLoc s))
+  | .whl _ body     => body.attach.flatMap (fun ⟨s, _⟩ => labelLocs curLoc s)
+  | .dowhile _ body => body.attach.flatMap (fun ⟨s, _⟩ => labelLocs curLoc s)
+  | .for_ ini _ _ body =>
+      (match ini with | .none => [] | .some s => labelLocs curLoc s) ++
+      body.attach.flatMap (fun ⟨s, _⟩ => labelLocs curLoc s)
+  | .switch _ cases =>
+      cases.attach.flatMap (fun ⟨c, _⟩ =>
+        match c with
+        | .mk _ body => body.attach.flatMap (fun ⟨s, _⟩ => labelLocs curLoc s))
+  | .block body => body.attach.flatMap (fun ⟨s, _⟩ => labelLocs curLoc s)
+  | .codeLoc l s => labelLocs (some l) s
+  | _ => []
+termination_by s => sizeOf s
+decreasing_by
+  all_goals first
+    | (have h1 := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›
+       have h2 := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CCase)›
+       simp at h1 h2 ⊢; omega)
+    | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›; simp at h ⊢; omega)
+    | (simp_wf; omega)
+
 -- checkConvExpr: e's static type (via Types.typeOf) must equal `want`
 -- exactly: for a pointer, pointee-exact (the pointer's own const, like a
 -- scalar's, is irrelevant to representation); otherwise IntType-exact (so
@@ -638,12 +667,13 @@ private def validateFunc (funs : Std.HashMap String CFunc) (libs : List String)
   let constParams := f.params.filter (fun p => isConst p.ty) |>.map (·.name)
   let constBody   := f.body.flatMap constDeclNames
   let constVars   := constParams ++ constBody ++ (statics.filter (fun s => isConst s.ty)).map (·.name)
-  -- labels have function scope (6.2.1p3)
-  let labels      := f.body.flatMap labelsIn
+  -- labels have function scope (6.2.1p3); a repeat at its own line
+  let named       := f.body.flatMap (labelLocs .none)
+  let labels      := named.map (·.1)
   match allNames.find? (fun n => (allNames.filter (· == n)).length > 1),
-        labels.find? (fun n => (labels.filter (· == n)).length > 1) with
+        named.zipIdx.find? (fun ((n, _), i) => (labels.take i).contains n) with
   | .some dup, _ => .error ⟨f.loc, .Redeclaration dup f.name⟩
-  | .none, .some dup => .error ⟨f.loc, .DuplicateLabel dup f.name⟩
+  | .none, .some ((dup, l), _) => .error ⟨l <|> f.loc, .DuplicateLabel dup f.name⟩
   | .none, .none =>
     -- checkCType (decl/cast sites) already rejects a signed _Bool; params
     -- and the return type carry no decl/cast node of their own, so they're

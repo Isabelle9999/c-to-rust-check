@@ -14,4 +14,7 @@ typedef int wchar_t;
 #define NULL ((void *)0)
 #endif
 
+/* the front end reads offsetof itself, from the layout */
+#define offsetof(type, member) offsetof(type, member)
+
 #endif

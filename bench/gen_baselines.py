@@ -3,6 +3,11 @@
 
 Run from the repository root:
     python3 bench/gen_baselines.py
+    python3 bench/gen_baselines.py --check   (the glibc check alone)
+
+Both first check the running glibc against the one oracle-env.json records
+and fail on another upstream version, the first line of ldd --version
+compared without the distribution's revision.
 
 Each program is compiled with five builds:
   gcc         plain gcc
@@ -33,7 +38,8 @@ Each input is classified as:
 bench/baseline/<name>.txt holds only DEFINED cases (same format as before).
 bench/baseline/<name>.ub.txt holds UB cases (input TAB check-name).
 bench/baseline/<name>.resource.txt holds RESOURCE cases (input TAB reason).
-bench/baseline/oracle-env.json records compiler versions and exact flags.
+bench/baseline/oracle-env.json records compiler versions, the glibc version
+and exact flags.
 
 A program-level program, a bench/corpus directory holding main.c, is run
 on its vectors/*.json, each {"argv": [...], "stdin": "..."}, after the
@@ -461,10 +467,36 @@ def _compiler_version(cmd: str) -> str:
     return r.stdout.split("\n")[0].strip()
 
 
+def _glibc_version() -> str:
+    """The first line of ldd --version, glibc's ldd naming the C library."""
+    r = subprocess.run(["ldd", "--version"], capture_output=True, text=True)
+    return r.stdout.split("\n")[0].strip()
+
+
+# glibc's ldd: 'ldd (<distribution's version>) <upstream version>'
+_GLIBC_RE = re.compile(r"ldd \(.*\) (\d+(?:\.\d+)+)")
+
+
+def _check_glibc(recorded: str, running: str) -> str | None:
+    """None when the running glibc's upstream version is the recorded one, a
+    message naming both otherwise; the distribution's revision is not
+    compared, so a security update of the same version passes."""
+    rec = _GLIBC_RE.fullmatch(recorded)
+    run = _GLIBC_RE.fullmatch(running)
+    if rec and run and rec.group(1) == run.group(1):
+        return None
+    return (
+        f"glibc mismatch: bench/baseline/oracle-env.json records {recorded!r}, "
+        f"running {running!r}; the baselines and the library models follow "
+        "the recorded upstream version (VERSIONS.md)"
+    )
+
+
 def _write_env_json(outdir: str) -> None:
     data = {
         "gcc_version": _compiler_version("gcc"),
         "clang_version": _compiler_version("clang"),
+        "glibc_version": _glibc_version(),
         "builds": {
             bname: {
                 "compiler": cc[0],
@@ -614,6 +646,19 @@ def generate_program(name: str) -> None:
 
 
 def main() -> None:
+    args = sys.argv[1:]
+    if args not in ([], ["--check"]):
+        print("usage: python3 bench/gen_baselines.py [--check]", file=sys.stderr)
+        sys.exit(2)
+    with open(os.path.join(_ROOT, "bench", "baseline", "oracle-env.json")) as fh:
+        recorded = json.load(fh).get("glibc_version", "")
+    err = _check_glibc(recorded, _glibc_version())
+    if err:
+        print(err, file=sys.stderr)
+        sys.exit(1)
+    if args:
+        print(f"glibc: {_glibc_version()}, as recorded")
+        return
     for name, params in PROGRAMS:
         generate(name, params)
     for name in _program_names():

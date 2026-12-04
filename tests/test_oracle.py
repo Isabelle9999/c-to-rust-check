@@ -7,6 +7,7 @@ outcome.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -24,6 +25,7 @@ from gen_baselines import (  # noqa: E402
     _BASE_FLAGS,
     _BUILDS,
     _SAN_ENV,
+    _check_glibc,
     _classify_input,
     _classify_program,
     _classify_results,
@@ -32,6 +34,7 @@ from gen_baselines import (  # noqa: E402
     _compile_program,
     _run_binary,
     _run_program,
+    main,
 )
 
 _ORACLE = os.path.join(_HERE, "oracle")
@@ -567,11 +570,22 @@ def test_std_headers_agree(tmp_path: Path) -> None:
         rc, out, err, _ = _run_program(exe, [], "")
         assert rc == 0 and not err, f"{cc}: rc={rc} {err!r}"
         got[cc] = (rc, out)
+    # main's outcome apart from its own stdout and stderr
+    outcome = tmp_path / "outcome.json"
     r = subprocess.run(
-        ["lake", "exe", "crun", "tests/oracle/std_headers.c", "main"],
+        [
+            "lake",
+            "exe",
+            "crun",
+            "tests/oracle/std_headers.c",
+            "main",
+            "--outcome",
+            str(outcome),
+        ],
         cwd=_ROOT,
         capture_output=True,
     )
+    assert '"outcome":"exit"' in outcome.read_text() and not r.stderr, r.stderr
     got["semantics"] = (r.returncode, r.stdout)
     assert got["gcc"][1], "no output"
     for k, v in got.items():
@@ -591,6 +605,7 @@ def test_ctype_agrees(tmp_path: Path) -> None:
         rc, out, err, _ = _run_program(exe, [], "")
         assert rc == 0 and not err, f"{cc}: rc={rc} {err!r}"
         got[cc] = (rc, out)
+    outcome = tmp_path / "outcome.json"
     r = subprocess.run(
         [
             "lake",
@@ -598,13 +613,64 @@ def test_ctype_agrees(tmp_path: Path) -> None:
             "crun",
             "tests/oracle/ctype_all.c",
             "main",
+            "--outcome",
+            str(outcome),
             "--fuel",
             "10000000",
         ],
         cwd=_ROOT,
         capture_output=True,
     )
+    assert '"outcome":"exit"' in outcome.read_text() and not r.stderr, r.stderr
     got["semantics"] = (r.returncode, r.stdout)
     assert got["gcc"][1], "no output"
     for k, v in got.items():
         assert v == got["gcc"], f"{k} differs from gcc: {v!r} vs {got['gcc']!r}"
+
+
+_GLIBC = "ldd (Ubuntu GLIBC 2.43-2ubuntu2.7) 2.43"
+_GLIBC_OLD = "ldd (Ubuntu GLIBC 2.39-0ubuntu8.4) 2.39"
+
+
+def test_glibc_check() -> None:
+    # another ubuntu revision of the upstream version passes; another
+    # upstream version, none recorded and an ldd not glibc's fail
+    assert _check_glibc(_GLIBC, "ldd (Ubuntu GLIBC 2.43-2ubuntu3.1) 2.43") is None
+    assert _check_glibc(_GLIBC, _GLIBC) is None
+    for rec, run in [
+        (_GLIBC_OLD, _GLIBC),
+        (_GLIBC, _GLIBC_OLD),
+        (_GLIBC, "ldd (Ubuntu GLIBC 2.43.1-0ubuntu1) 2.43.1"),
+        ("", _GLIBC),
+        (_GLIBC, ""),
+        (_GLIBC, "musl libc (x86_64)"),
+    ]:
+        err = _check_glibc(rec, run)
+        assert err and err.startswith("glibc mismatch"), (rec, run)
+
+
+def test_glibc_check_mode(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # --check on a recorded oracle-env.json: another upstream version exits
+    # 1, another revision of the same one passes, writing nothing
+    d = tmp_path / "bench" / "baseline"
+    d.mkdir(parents=True)
+    env = d / "oracle-env.json"
+    monkeypatch.setattr("gen_baselines._ROOT", str(tmp_path))
+    monkeypatch.setattr("gen_baselines._glibc_version", lambda: _GLIBC)
+    monkeypatch.setattr(sys, "argv", ["gen_baselines.py", "--check"])
+    env.write_text(json.dumps({"glibc_version": _GLIBC_OLD}))
+    with pytest.raises(SystemExit) as e:
+        main()
+    assert e.value.code == 1
+    env.write_text(
+        json.dumps({"glibc_version": "ldd (Ubuntu GLIBC 2.43-2ubuntu2.1) 2.43"})
+    )
+    main()
+    assert os.listdir(d) == ["oracle-env.json"]
+
+
+def test_glibc_recorded() -> None:
+    # the committed oracle-env.json records glibc 2.43, as VERSIONS.md says
+    with open(os.path.join(_ROOT, "bench", "baseline", "oracle-env.json")) as fh:
+        rec = json.load(fh)["glibc_version"]
+    assert rec.endswith(") 2.43"), rec

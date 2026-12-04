@@ -53,9 +53,10 @@ mismatch across units, and none of the oracle's five builds checks it.
   `validate` rejects a definition whose result is not compatible with it,
   or whose parameters the default argument promotions change
   (`ConflictingTypes`, 6.7.6.3p15). The front end marks a direct call
-  `noproto` while no visible declaration of the callee has a prototype:
+  `noproto` when the visible declaration of the callee has no prototype:
   the composite type has one once any visible declaration has (6.2.7p3),
-  and a definition `T f() {...}` is a declaration without one (6.9.1p7). A
+  a block's declaration composed with the prior declaration visible where
+  it is made, none past an object hiding it (6.2.7p4), and a definition `T f() {...}` is a declaration without one (6.9.1p7). A
   direct call with no declaration of the callee visible, the definition
   later in the unit or in another unit only, or a block's declaration out
   of scope, is rejected (`g undeclared`, 6.5.1p2), as gcc rejects it at
@@ -97,7 +98,9 @@ mismatch across units, and none of the oracle's five builds checks it.
   as an object`, 6.2.2p2), two external definitions are rejected (`g defined
   twice`, 6.9p5), a tentative definition in each of two units counting as
   two (6.9.2p2), and an external object evaluated and defined in no unit
-  is rejected (`extern g not defined here`). Two definitions of one
+  is rejected (`extern g not defined here`); so is each use of a function
+  of internal linkage its unit does not define, by its source name, not
+  the name it is renamed to (`h not defined here`, 6.9p3). Two definitions of one
   function in one unit stay `validate`'s `DuplicateFunction`.
 - **Tags and enumerations.** Tags, typedefs and enumeration constants are
   per unit, kept apart by renaming. A tag a later unit defines as an
@@ -125,9 +128,13 @@ mismatch across units, and none of the oracle's five builds checks it.
   `preprocessor: <gcc's message>`, at its location or at the unit's path
   when it gives none.
 - **Locations.** Line markers give every location's file and line, so a
-  trap in a header names the header. Columns are those of the
-  preprocessed text the parser reads: no gcc mode keeps the columns inside
-  a line it changes. The front end reads the preprocessed text wherever
+  trap in a header names the header. Columns are the source's: gcc turns
+  a comment and each run of white space into one space and expands
+  macros, but keeps each line's tokens on their own line padded to the
+  first one's column, so the front end matches a changed line's tokens in
+  order against the source line, a macro's expansion at the macro's name,
+  and on a line it cannot match gives the first token's column. The
+  front end reads the preprocessed text wherever
   it reads source by a coordinate (a string literal's pieces, a
   designator), and rejects such a read on a line gcc's output holds twice,
   a header included twice without a guard (`source line read twice`).

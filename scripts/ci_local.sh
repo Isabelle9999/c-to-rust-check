@@ -4,7 +4,8 @@
 # Setup steps are this machine's own (checkout, Python with requirements.txt,
 # Lean from lean-toolchain, lean-action's build and test as lake build and
 # lake test). The pinned-toolchain job checks that gcc and clang are the
-# pinned majors (VERSIONS.md); its gates are lean-build's and
+# pinned majors (VERSIONS.md) and that glibc is the upstream version
+# bench/baseline/oracle-env.json records; its gates are lean-build's and
 # translation-validation's, which run with those same compilers here.
 # One line per job, its output in a log; exits nonzero if any job fails.
 set -uo pipefail
@@ -58,7 +59,8 @@ proofs() { (cd proofs && lake exe cache get && lake build) && cargo test --manif
 
 pinned-toolchain-gates() {
   gcc --version && clang --version && python3 --version &&
-    gcc --version | head -1 | grep -q ' 15\.' && clang --version | head -1 | grep -q 'version 21\.'
+    gcc --version | head -1 | grep -q ' 15\.' && clang --version | head -1 | grep -q 'version 21\.' &&
+    python3 bench/gen_baselines.py --check
 }
 
 jobs=(lean-build no-sorry python-lint python-test oracle-smoke baseline-check

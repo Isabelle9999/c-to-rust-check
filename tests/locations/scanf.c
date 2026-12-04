@@ -9,7 +9,7 @@ int f(int k) {
     char t[16] = "";
     char w[16] = "";
     char c = 0;
-    int v[4] = {0, 0, 0, 0};
+    int v[5] = {0, 0, 0, 0, 0};
     unsigned x[4] = {0, 0, 0, 0};
     int n = 0;
     /* each integer conversion, with widths */
@@ -54,8 +54,8 @@ int f(int k) {
     }
     /* i's three bases */
     if (k == 5) {
-        n = sscanf("0x1F 017 19 -0X10 08", "%i%i%i%i%i%c", &v[0], &v[1], &v[2], &v[3], &x[0], &c);
-        return n * 100000 + v[0] * 1000 + v[1] * 100 + v[2] + v[3] * 10 + (int)x[0] + c;
+        n = sscanf("0x1F 017 19 -0X10 08", "%i%i%i%i%i%c", &v[0], &v[1], &v[2], &v[3], &v[4], &c);
+        return n * 100000 + v[0] * 1000 + v[1] * 100 + v[2] + v[3] * 10 + v[4] + c;
     }
     /* white space directives and ordinary bytes */
     if (k == 6) {
@@ -140,5 +140,8 @@ int f(int k) {
     if (k == 27) return fscanf((FILE *)&k, "%d", &n);
     /* an int store into a long: gcc's bytes, aliasViolation in detection mode */
     if (k == 28) { long l = 0; n = sscanf("5", "%d", (int *)&l); return n * 10 + (l == 5); }
+    /* the other signedness: glibc's bytes, scanRange in detection mode */
+    if (k == 29) { n = sscanf("5", "%d", &x[0]); return n * 10 + (x[0] == 5); }
+    if (k == 30) { unsigned char u = 0; n = sscanf("7", "%hhd", &u); return n * 1000 + u; }
     return 0;
 }

@@ -240,7 +240,7 @@ def ioFoot (c : Config) : CExpr → List (Bool × Nat × Nat)
       let sc (fv : Value) (inp : List UInt8) (as : List Value) : List (Bool × Nat × Nat) :=
         match scanIn false m fv inp with
         | .ok (_, ss, _) => (ss.zip as).flatMap fun
-            | (.int _ _, .ptr t q) => st q (typeSize t)
+            | (.int _ _ _, .ptr t q) => st q (typeSize t)
             | (.chars bs, .ptr _ q) => st q bs.length
             | _ => []
         | .error _ => []
@@ -509,8 +509,9 @@ def renderResult (file : String) (r : RunResult) (structs : List CStructDef := [
     match loc with | .none => "OUTOFMEMORY" | .some l => s!"{locToString file l}: OUTOFMEMORY"
   | .stuck _                  => "STUCK"
 
--- main's exit status: exit's argument, main's return value (5.1.2.2.3) or
--- 0 at its closing brace; read this way only for a run whose entry is main
+-- main's exit status: exit's argument or main's return value (5.1.2.2.3),
+-- its closing brace an elaborated return 0; read this way only for a run
+-- whose entry is main
 def exitStatus : RunResult → Option Int
   | .exited s          => some s
   | .done (some v)     => some (toInt v)

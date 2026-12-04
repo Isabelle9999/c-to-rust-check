@@ -75,7 +75,8 @@ move it past the bytes consumed, `fscanf` of stdout or stderr giving -1;
 prefix of a matching sequence, one byte pushed back; each conversion's
 stores are made in order, `c`, `s` and `[` past the array `oobDeref`; the
 result is the number of assignments, or -1 on an input failure before the
-first.  A value the object cannot represent traps the new `scanRange`
+first.  A value the object cannot represent, or an object of the
+conversion's other signedness, traps the new `scanRange`
 (J.2 166) in detection mode and stores glibc's value in defined mode.  No
 corpus program calls one, so every baseline and result is unchanged.
 
@@ -86,7 +87,12 @@ whose number is not its name's, whose type is not a pointer to struct
 `__file`, or that has an initializer.  `libs` may name 7.21.7's functions
 (`fgetc`, `fgets`, `fputc`, `fputs`, `getc`, `getchar`, `putc`, `putchar`,
 `puts`) and 7.22.4.4's `exit` beside 7.22.3's four, each checked and
-converted by its prototype.
+converted by its prototype.  `offsetof(T, d)` (7.19p3), the repo's
+`stddef.h`'s macro, is `{"kind": "offsetof", "type": T, "path":
+[{"field": f} | {"index": E}]}`, d's steps as an initializer's
+designators; the importer folds it to the offset from the layout, an
+`unsigned long` literal, and rejects a type not defined, a bit-field, a
+member the type lacks and an index past the array.
 A struct or union tag the program never defines is an incomplete type
 (6.2.5p22, 6.7.2.3p8), read with size 0: a pointer to it is allowed, and an
 object, array element, member or parameter of it, a dereference, pointer
@@ -101,7 +107,9 @@ position, and the bytes written to stdout and stderr, which with the exit
 status are the run's observable behavior; buffering is not modeled.  A
 call of 7.21.7's `putchar`, `puts`, `fputs`, `fputc`, `putc`, `getchar`,
 `getc`, `fgetc` or `fgets` is a step on the three standard streams, and a
-stream argument not one of them traps `badStream` (J.2 108).  `exit` ends
+stream argument not one of them traps `badStream` (J.2 108); `fgets`'s
+`s` not at a byte of a live, modifiable array traps its store's trap
+before anything returns, stored to or not (7.1.4p1).  `exit` ends
 the run from any call depth as the outcome `exit`, the runner's
 `.exited`, with its status as given; a return from `main` gives its
 value and its closing `}` 0, compared as `status & 255`.  `out_extends`:
@@ -375,6 +383,8 @@ current importer.
 lean-toolchain: leanprover/lean4:v4.35.0
 gcc: gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0
 clang: Ubuntu clang version 21.1.8 (6ubuntu1)
+glibc: ldd (Ubuntu GLIBC 2.43-2ubuntu2.7) 2.43
+os: Ubuntu 26.04 LTS
 python: Python 3.13.13
 pycparser: 3.00
 pytest: 8.3.5
@@ -389,11 +399,25 @@ oracle sanitizer runs: UBSAN_OPTIONS=report_error_type=1:print_summary=1 ASAN_OP
 front end preprocessor: gcc -E -std=c11 -nostdinc -isystem frontend/include -iquote <the unit's directory>
 
 exact apt package versions on the machine the above was recorded on (for the
-Dockerfile and the `pinned-toolchain-gates` CI job): gcc-15=15.2.0-16ubuntu1,
-clang-21=1:21.1.8-6ubuntu1, libclang-rt-21-dev=1:21.1.8-6ubuntu1.  These are
-Ubuntu-release-specific micro-versions; the Dockerfile and CI job pin the
-major version (gcc-15, clang-21) via the ubuntu-toolchain-r PPA and
-apt.llvm.org respectively, which is the strongest pin available from a
-stable public Ubuntu base image — see the Dockerfile's header comment and
-`docs/cli.md`/`bench/README.md` for related notes found while expanding the
-corpus.
+Dockerfile and the CI jobs): gcc-15=15.2.0-16ubuntu1,
+clang-21=1:21.1.8-6ubuntu1, libclang-rt-21-dev=1:21.1.8-6ubuntu1, all from
+Ubuntu 26.04's own archive.  The Dockerfile and every CI job that compiles
+or runs C use `ubuntu:26.04` and install these exact versions.  26.04's
+archive has no Python 3.13, so 3.13.13 is installed by uv 0.13.7
+(`uv venv --seed --python 3.13.13`) — see the Dockerfile's header comment
+and `docs/cli.md`/`bench/README.md` for related notes found while expanding
+the corpus.
+
+The C library is glibc 2.43, recorded as `glibc_version` (the first line
+of `ldd --version`) in `bench/baseline/oracle-env.json`.  The baselines
+were made with it, and the library models (printf's and scanf's families,
+`docs/semantics.md` §5.21) follow it.  `python3 bench/gen_baselines.py`
+and its `--check` mode, run by the `pinned-toolchain-gates` job, fail when
+the running glibc's upstream version differs from the recorded one; the
+distribution's revision (`2ubuntu2.7`) is not compared.  glibc 2.39
+(`ubuntu:24.04`) answers two scanf cases differently from 2.43: `%x` of
+`0xg` (2.43 consumes `0x`, fails, and leaves `g`; `runScanf` case 9 and
+`num_reader`'s vector `08-bad-hex`), and `%Nc` given fewer than N bytes
+(2.43 stores the bytes read and gives `EOF`, `%5c` of `ab`; `runScanf`
+case 13).  A run on another glibc that differs there is that difference,
+not a divergence of the semantics.
