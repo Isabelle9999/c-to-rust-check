@@ -34,6 +34,37 @@ static void line(int at, int neg, unsigned long long mag, unsigned long size, in
 
 #define T(t) line(__LINE__, 0, 0, sizeof(t), (t)-1 < 0)
 
+/* 7.19p3: offsetof a macro */
+#ifndef offsetof
+#error offsetof is not a macro
+#endif
+
+/* 7.21.1p3: the streams macros */
+#ifndef stdin
+#error stdin is not a macro
+#endif
+#ifndef stdout
+#error stdout is not a macro
+#endif
+#ifndef stderr
+#error stderr is not a macro
+#endif
+
+/* members past padding, in an array, in a nested struct and a union */
+struct off {
+    char c;
+    long l;
+    short s[3];
+    struct {
+        int i;
+        char d;
+    } in;
+    union {
+        char u;
+        long v;
+    } un;
+};
+
 int main(void) {
     M(CHAR_BIT);
     M(SCHAR_MIN);
@@ -101,6 +132,10 @@ int main(void) {
     M(SIZE_MAX);
     M(WCHAR_MIN);
     M(WCHAR_MAX);
+    M(SIG_ATOMIC_MIN);
+    M(SIG_ATOMIC_MAX);
+    M(WINT_MIN);
+    M(WINT_MAX);
     M(INT8_C(-7));
     M(INT16_C(-7));
     M(INT32_C(-7));
@@ -117,6 +152,14 @@ int main(void) {
     M(true);
     M(false);
     M(NULL == 0);
+    M(offsetof(struct off, c));
+    M(offsetof(struct off, l));
+    M(offsetof(struct off, s));
+    M(offsetof(struct off, s[2]));
+    M(offsetof(struct off, s[3]));
+    M(offsetof(struct off, in.d));
+    M(offsetof(struct off, un.v));
+    M(sizeof(char[offsetof(struct off, in)]));
     T(size_t);
     T(ptrdiff_t);
     T(wchar_t);

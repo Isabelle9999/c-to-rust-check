@@ -2704,7 +2704,8 @@ the blocks of the run and the lifetimes are the ones 6.2.4p6 gives.
   label name twice in a function (`DuplicateLabel`, 6.8.1p3), a goto to a
   label its function does not have (`UnknownLabel`, 6.8.6.1p1), and a
   `continue` in no loop body, a switch not counting (`ContinueOutsideLoop`,
-  6.8.6.2p1).  A label may share its name with a variable.
+  6.8.6.2p1), each at its line, a repeated label at its second occurrence.
+  A label may share its name with a variable.
 - **The elaborator.**  A `continue` becomes `goto` to a fresh label after
   its innermost loop's body: in a `while`, at the body's end; in a `for`,
   before the step; in a `do`, before the test.  The label is added only to
@@ -2748,7 +2749,10 @@ the blocks of the run and the lifetimes are the ones 6.2.4p6 gives.
   label's, when the goto is before it, keeps its scalar's binding, since
   execution may have reached it in this instance after a backward jump and
   C keeps that value (6.2.4p6); a scalar not bound yet is bound with no
-  value.  Levels above d hold no passed declaration.  A read of a scalar
+  value.  A `const` memory object whose declaration the jump passes, at
+  level d or in a list it enters, is made read-only as its declaration
+  would leave it, so a store through a pointer casting `const` away traps
+  `constWrite`.  Levels above d hold no passed declaration.  A read of a scalar
   with no value is the `uninitRead` trap, never `unboundVar` and never
   stuck.  A backward jump at level d binds nothing: execution reaches
   those declarations again, and each binds its scalar as its step does, to
@@ -2846,7 +2850,11 @@ translation units, which the front end links by name into one program
   declaration alone emits nothing; a function declared but defined in no
   unit is accepted until it is used, and a use is rejected as an
   undeclared name's is: a call `UnknownFunction`, a designator
-  `UnboundVar` (6.9p5).  Calls are checked and converted against the
+  `UnboundVar` (6.9p5).  A function of internal linkage its unit does not
+  define is rejected by the front end at each use, a call or a designator,
+  `sizeof`'s operand too, named as the source names it, though it is
+  renamed apart from another unit's (`RejectUnsupported(h not defined
+  here)`, 6.9p3).  Calls are checked and converted against the
   definition's type, and no composite type (6.2.7p3) is built: every
   declaration is compatible with the definition, so a conversion to its
   parameter type gives the value a conversion to the composite's would.
@@ -2875,9 +2883,13 @@ translation units, which the front end links by name into one program
   with a parameter the default argument promotions change, a `char` or a
   `short` (`ConflictingTypes`, 6.7.6.3p15).  A definition `T g() {...}` has
   no parameters, and is a declaration without a prototype (6.9.1p7).  The
-  front end marks a direct call `"noproto": true` while no declaration of
-  the callee visible at it has a prototype, since the composite type has
-  one once any of them has (6.2.7p3); the importer reads it as the surface
+  front end marks a direct call `"noproto": true` when the declaration of
+  the callee visible at it has no prototype, its composite type with the
+  declarations visible before it included (6.2.7p3): a block's declaration
+  takes the prototype of the prior declaration visible where it is made,
+  but none past an object of its name hiding that one, since a composite
+  is formed only with a visible prior declaration (6.2.7p4); the importer
+  reads it as the surface
   `CExpr.callNp`.  A direct call with no declaration of the callee
   visible, the definition later in the unit or only in another unit, or a
   block's declaration out of scope, is rejected (`RejectUnsupported(g
@@ -2913,15 +2925,23 @@ translation units, which the front end links by name into one program
   when it gives none, at the unit's path.  A rejection inside a header is
   located in the header.
 - **Locations.**  Line markers give each location its file and line, so a
-  trap or a rejection in a header names the header (§8).  Columns are
-  those of the preprocessed text, which differ from the source's where gcc
-  changed the line (a comment, a macro, a spliced line): no gcc mode keeps
-  them.  Where the front end reads text by a coordinate (a string
+  trap or a rejection in a header names the header (§8).  Columns are the
+  source's, a tab one column.  gcc's output keeps each source line's
+  tokens on a line of their own, padded to the first token's column, but
+  turns a comment and every run of white space into one space and
+  expands macros; so the front end maps each column of a line gcc changed
+  back: the tokens are matched in order against the source line from that
+  first column, a token of a macro's expansion takes the column of the
+  macro's name, and tokens of an invocation an earlier line began are
+  skipped.  On a line it cannot match (a trigraph, a token a splice
+  divides), a column is that of the line's first token.  Where the front
+  end reads text by a coordinate (a string
   literal's pieces, §5.10, and a designator's `.`), it reads the
   preprocessed text pycparser parsed.  A line gcc splits, around a macro
   of a header under `-isystem` or after the last `#include`, is one line
-  in pieces, each padded to its column; the front end reads the last
-  piece starting at or before the coordinate's column.  A line gcc's
+  in pieces, each padded near its column; the front end reads, and maps
+  the columns of, the last piece starting at or before the coordinate's
+  column.  A line gcc's
   output holds twice otherwise, a header included twice without a guard,
   is rejected there (`RejectUnsupported(source line read twice)`).
 - **Several units.**  The front end takes the program's files in order:
@@ -3082,8 +3102,12 @@ any call depth (C11 5.1.2.2).
   is `oobDeref` and a store into an argument or a swap of two pointers is
   defined (p2).
 - **Termination.**  A return from the first call of `main` ends the run
-  with its value as the status (5.1.2.2.3), and reaching `main`'s closing
-  `}` gives 0; both are the runner's `.done`, read by `exitStatus` (§4).
+  with its value as the status (5.1.2.2.3), the runner's `.done`, read by
+  `exitStatus` (§4).  Reaching `main`'s closing `}` returns 0 from every
+  call of `main` (5.1.2.2.3p1), a recursive one included: the elaborator
+  ends `main`'s body with `return 0;` (`elabFuncs`), as gcc and clang do,
+  so a recursive call's value is 0, not `noReturnValue`, and only the
+  first call's return ends the run.
   `exit(status)` (7.22.4.4) evaluates its argument and halts with the
   outcome `exit`, the runner's `.exited status`, from any call depth,
   every caller's frame left unreturned: its own outcome, apart from a
@@ -3102,17 +3126,33 @@ any call depth (C11 5.1.2.2).
   and 64-bit types `long` and `unsigned long`, `CHAR_MIN` -128,
   `MB_LEN_MAX` 16, `EOF` -1, `EXIT_FAILURE` 1).  `stdio.h` declares `FILE`
   as `typedef struct __file FILE`, `stdin`, `stdout` and `stderr` as
-  `extern FILE *` objects, `EOF`, `NULL`, `size_t`, 7.21.6's `fprintf`,
-  `fscanf`, `printf`, `scanf`, `snprintf`, `sprintf` and `sscanf` (§5.21),
-  and 7.21.7's `fgetc`, `fgets`, `fputc`, `fputs`, `getc`, `getchar`,
-  `putc`, `putchar` and `puts`; `stdlib.h` `NULL`, `size_t`, `EXIT_SUCCESS`, `EXIT_FAILURE`,
+  `extern FILE *` objects, each also a macro naming itself (7.21.1p3
+  lists them among the macros, so `#ifdef stdout` holds), `EOF`, `NULL`,
+  `size_t`, 7.21.6's `fprintf`, `fscanf`, `printf`, `scanf`, `snprintf`,
+  `sprintf` and `sscanf` (§5.21), and 7.21.7's `fgetc`, `fgets`, `fputc`,
+  `fputs`, `getc`, `getchar`, `putc`, `putchar` and `puts`; `stdlib.h`
+  `NULL`, `size_t`, `EXIT_SUCCESS`, `EXIT_FAILURE`,
   7.22.3's four allocation functions and `exit`, so a program that
   declares the four itself with their prototypes stays valid (6.7p3);
-  `stddef.h` `size_t`, `ptrdiff_t`, `wchar_t` and `NULL`; `limits.h`
+  `stddef.h` `size_t`, `ptrdiff_t`, `wchar_t`, `NULL` and `offsetof`
+  (7.19p3), a macro the front end reads itself: `{"kind": "offsetof",
+  "type": T, "path": [{"field": f} | {"index": E}]}`, the designator's
+  steps written as an initializer's designators, which the importer folds
+  to the offset from the layout (`layoutOf`), an integer constant of type
+  `unsigned long`, as `sizeof`'s, so it may be an array length or an
+  assertion's; a member of a type not defined, a bit-field (undefined,
+  p3), a member the type lacks, a negative index, or one past the array's
+  end but as the last step (`&t.a[n]`, an address constant, 6.6p9) is
+  rejected, and `offsetof` in a unit that does not include `stddef.h` is
+  `RejectUnsupported(offsetof undeclared)`; `limits.h`
   5.2.4.2.1's macros; `stdbool.h` `bool`, `true`, `false` and
   `__bool_true_false_are_defined`; `stdint.h` 7.20's exact-width,
   least-width, fast, pointer and greatest-width types with their limits,
-  `PTRDIFF_MIN` to `WCHAR_MAX`, and the constant macros.  Each declares
+  `PTRDIFF_MIN` to `WCHAR_MAX`, `SIG_ATOMIC_MIN`, `SIG_ATOMIC_MAX`,
+  `WINT_MIN` and `WINT_MAX` (7.20.3 requires these limits though no repo
+  header declares `sig_atomic_t` or `wint_t`), and the constant macros.
+  `tests/oracle/std_headers.c` checks every value and type, and that the
+  streams and `offsetof` are macros, against glibc.  Each declares
   only what the semantics provides, so a call of anything else is the
   undeclared-name rejection.  A library function is reserved (7.1.3): one
   declared with another type is `RejectUnsupported(<name> not its <clause>
@@ -3149,7 +3189,11 @@ any call depth (C11 5.1.2.2).
   byte by byte as `unsigned char` loads (7.24.1p3), so a null pointer is
   `nullDeref`, a string without a null in its block `oobDeref` and a
   never-written byte `indetUse`; `fgets` stores through the ordinary store,
-  so a line past the array is `oobDeref`.
+  so a line past the array is `oobDeref`, and after the stream checks that
+  `s` points at a byte of a live, modifiable array before anything
+  returns, stored to or not (7.1.4p1): a null `s` is `nullDeref`, a dead
+  one `deadDeref`, one past the array `oobDeref` and a literal
+  `literalWrite`, at the end of stdin and with `n <= 0` too.
 - **Trace.**  No trap writes output, so a trapped run's trace is the output
   before the trap.  `runObs` returns the trace of the configuration the run
   stops in (`Obs.io`), and `crun` prints stdout's and stderr's bytes before
@@ -3166,20 +3210,25 @@ any call depth (C11 5.1.2.2).
   and `sizeof` through a pointer to it are rejected (`IncompleteType`, or
   the importer's error for `sizeof` of the type itself, which it reads as
   a value).  `sizeof(FILE *)` is 8.
-- **`crun`'s program mode.**  `lake exe crun <file.c|dir> main [--fuel N]
-  [--steps] [--detect] [--report] [--stdin <file>] <argv>...` runs `main`:
+- **`crun`'s program mode.**  `lake exe crun <file.c|dir> main --outcome
+  <file> [--fuel N] [--detect] [--stdin <file>] <argv>...` runs `main`:
   the options end at the first other token, which starts `argv[1]`, and a
   directory is its `main.c`, else its `prog.c`, then its other `.c` files
-  in name order.  `crun` writes the run's stdout bytes to its stdout and
-  its stderr bytes to its stderr, then any order-dependent and leak notes
-  to stderr, and exits with `status & 255`; a run that ends otherwise
-  prints its result line (`file:line:col: TRAP ...`) to stderr after the
-  output and exits 5 for a trap, 6 for fuel, 7 for `stuck` and 8 for the
-  memory limit.  `--report` prints one JSON object instead: `"outcome":
-  "exit"` with `status`, `rc` (`status & 255`) and `steps` for a run that
-  ends, a trap's or a limit's object otherwise, and `stdout` and `stderr`,
-  each byte one code point, on every one.  Any other entry function runs
-  as before; an `exit` there prints `EXIT <status>`.
+  in name order.  The program and the run are kept apart: `crun` writes
+  the run's stdout bytes to its stdout and its stderr bytes to its
+  stderr, nothing else, and exits with `status & 255` only when the
+  program exited.  The outcome file, which the program cannot write,
+  gets one JSON object: `"outcome": "exit"` with `status`, `rc` (`status
+  & 255`), `steps` and any `order` and `leaks` notes; a trap's or a
+  limit's object, as `--report` writes it, for a run that ends otherwise,
+  which exits 5 for a trap, 6 for fuel, 7 for `stuck` and 8 for the
+  memory limit; or `"outcome": "rejected"` with the message, for a
+  program the front end or the pipeline rejects, exit code 1 to 4.  A
+  program's `exit` can give each of those codes, so only the outcome file
+  tells the run's outcome.  Without `--outcome` nothing runs, and
+  `--steps` and `--report` are refused, as they would write to the
+  program's streams (`docs/cli.md`).  Any other entry function runs as
+  before; an `exit` there prints `EXIT <status>`.
 - **Program-level corpus.**  A directory of `bench/corpus` holding
   `main.c`, with any other `.c` and `.h` files of its own, is a
   program-level program, beside the function-level `prog.c` ones, in the
@@ -3202,8 +3251,9 @@ any call depth (C11 5.1.2.2).
   (`encodeResult`), or the result line for a run with no status, or
   `UNSUPPORTED env` for a vector with `env`.
 - **Translation validation.**  The elaborated render includes the real
-  `stdio.h` when the program names a 7.21.6 or 7.21.7 function or a stream and the
-  real `stdlib.h` when it names an allocation function, prints none of
+  `stdio.h` when the program names a 7.21.6 or 7.21.7 function or a stream
+  and the real `stdlib.h` when it names an allocation function or `exit`,
+  its own declaration of it too, prints none of
   the repo headers' declarations, and writes `FILE` for `struct __file`,
   so it compiles and links against glibc.  For a program-level program
   `scripts/translation_validate.sh` writes the render as `main.c`, with no
@@ -3221,7 +3271,13 @@ and `-O2`, in both modes, and so glibc's results for `puts`, `fputs`, a
 write to stdin, an empty string to it and a read from stdout; f(12) to f(17), each undefined one, traps
 on its line, `badStream` for a pointer that is not a stream and for a
 null one, `nullDeref`, `oobDeref` twice and `indetUse` for a bad string or
-a line past its array, with its output so far.  `runEntry` runs eleven
+a line past its array, with its output so far; f(19) to f(22), `fgets`
+storing nothing into a null `s`, at the end of stdin and with `n == 0`, a
+literal and one past an array, trap `nullDeref` twice, `literalWrite` and
+`oobDeref`.  `runStdDecls` also renders a program that declares `exit`
+itself and no allocation function, and compiles it, and reads `offsetof`
+as a value, an array length and an assertion's, and rejects each
+designator C or 7.19p3 rejects.  `runEntry` runs eleven
 programs (`exit` from a nested call, `exit(300)`, `EXIT_FAILURE`, a
 return, the closing brace, `int main()`, `argv` read, written and swapped,
 a block left at `exit`, a typedef'd `argv`, a literal on the line after
@@ -3233,17 +3289,22 @@ with no order between them and a call whose `fgets` stores what is read
 beside it are order notes (§5.7), calls on two streams none.  `runPrograms` runs every DEFINED vector of
 every program-level program in both modes and gives its baseline line,
 with no trap and no leak in detection mode.  `tests/crun_test.sh` runs
-`tests/locations/entry.c` as `main`: its stdout and stderr apart, its
-status 257 as exit code 1, and `--report`'s object.  pytest:
+`tests/locations/entry.c` and `tests/locations/main_mode.c` as `main`:
+its stdout and stderr the program's bytes alone, its status 257 as exit
+code 1, a status of 261 and a trap both exit code 5 and told apart by the
+outcome file, an order note and a rejection in the outcome file, and
+`--outcome` required, `--steps` and `--report` refused.  pytest:
 `tests/test_frontend.py::test_std_headers`, `::test_std_header_rejects`,
 `::test_exit_decl` and `::test_split_lines`, the lines gcc splits under
 `-isystem` read and a header included twice without a guard rejected; `tests/test_oracle.py::test_program_classes`,
 `::test_program_run` and `::test_run_native_program`, the classes and
 the native runner on a program; `::test_std_headers_agree`, which
 compiles `tests/oracle/std_headers.c`, each macro's value, size and
-signedness and each type's size and signedness in the six headers, with
+signedness and each type's size and signedness in the six headers, and
+`offsetof` a macro and its value for members past padding, in an array,
+one past it, in a nested struct and a union, and as an array length, with
 gcc and clang against glibc's headers and runs it under the semantics
-against the repo's, one stdout and exit code; and
+against the repo's, one stdout and exit code, the outcome an exit; and
 `tests/test_corpus.py::test_program_vectors`, each vector `argv` and
 `stdin` only and in exactly one baseline line.  Corpus, ten vectors each,
 at zero divergence against the five builds: `arg_check`, argument checks
@@ -3256,8 +3317,11 @@ statuses above 255, by return and by `exit`.  With formatted I/O (§5.21):
 each, and `line_parse`, a `fgets` and `sscanf` record parser, seven.
 
 **Not yet supported**: environment variables (`getenv` is not declared;
-a vector with `env` is reported as not supported); `offsetof` and
-`max_align_t` (`stddef.h` has neither); the rest of the standard library.
+a vector with `env` is reported as not supported); `max_align_t`, which
+glibc aligns to 16 by a `long double` member, where the fragment has no
+type aligned to more than 8, so `stddef.h` lacks it; `offsetof` in an
+enumerator's value, read before any struct, rejected as of an incomplete
+type; the rest of the standard library.
 A program that defines or declares, with a type of its own, a name the
 real headers declare and the repo's do not (`int div(int, int)` beside
 `stdlib.h`) is accepted, but its render does not compile against glibc's

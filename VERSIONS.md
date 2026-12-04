@@ -40,7 +40,12 @@ whose number is not its name's, whose type is not a pointer to struct
 `__file`, or that has an initializer.  `libs` may name 7.21.7's functions
 (`fgetc`, `fgets`, `fputc`, `fputs`, `getc`, `getchar`, `putc`, `putchar`,
 `puts`) and 7.22.4.4's `exit` beside 7.22.3's four, each checked and
-converted by its prototype.
+converted by its prototype.  `offsetof(T, d)` (7.19p3), the repo's
+`stddef.h`'s macro, is `{"kind": "offsetof", "type": T, "path":
+[{"field": f} | {"index": E}]}`, d's steps as an initializer's
+designators; the importer folds it to the offset from the layout, an
+`unsigned long` literal, and rejects a type not defined, a bit-field, a
+member the type lacks and an index past the array.
 A struct or union tag the program never defines is an incomplete type
 (6.2.5p22, 6.7.2.3p8), read with size 0: a pointer to it is allowed, and an
 object, array element, member or parameter of it, a dereference, pointer
@@ -55,7 +60,9 @@ position, and the bytes written to stdout and stderr, which with the exit
 status are the run's observable behavior; buffering is not modeled.  A
 call of 7.21.7's `putchar`, `puts`, `fputs`, `fputc`, `putc`, `getchar`,
 `getc`, `fgetc` or `fgets` is a step on the three standard streams, and a
-stream argument not one of them traps `badStream` (J.2 108).  `exit` ends
+stream argument not one of them traps `badStream` (J.2 108); `fgets`'s
+`s` not at a byte of a live, modifiable array traps its store's trap
+before anything returns, stored to or not (7.1.4p1).  `exit` ends
 the run from any call depth as the outcome `exit`, the runner's
 `.exited`, with its status as given; a return from `main` gives its
 value and its closing `}` 0, compared as `status & 255`.  `out_extends`:

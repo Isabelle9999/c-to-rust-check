@@ -2433,8 +2433,13 @@ private def runLabelChecks : IO Unit := do
       if !ok le.err || (le.loc.map (·.line)) != some line then
         throw (IO.userError s!"labels: {src}: got {repr le.err} at {repr le.loc}")
     | .ok _ => throw (IO.userError s!"labels: {src}: accepted")
+  -- at the second occurrence, as gcc reports it
   reject "int f(int k) {\n  L: k++;\n  L: return k;\n}"
-    (fun | .DuplicateLabel "L" "f" => true | _ => false) 1
+    (fun | .DuplicateLabel "L" "f" => true | _ => false) 3
+  reject "int f(int k) {\n  L: k++;\n  M: k++;\n  L: k++;\n  L: return k;\n}"
+    (fun | .DuplicateLabel "L" "f" => true | _ => false) 4
+  reject "int f(int k) {\n  L: k++;\n  while (k) {\n    k--;\n    L: ;\n  }\n  return k;\n}"
+    (fun | .DuplicateLabel "L" "f" => true | _ => false) 5
   reject "int f(int k) {\n  if (k) goto out;\n  return k;\n}"
     (fun | .UnknownLabel "out" "f" => true | _ => false) 2
   reject "int f(int k) {\n  switch (k) {\n  case 1:\n    continue;\n  }\n  return k;\n}"
@@ -2453,6 +2458,12 @@ private def runLabelChecks : IO Unit := do
 private def runGotoSteps : IO Unit := do
   let out := "int f(int k) { int r = 0; int *p = 0; while (1) { while (1) { int y = k; p = &y; " ++
     "r = 7; goto out; } } out: if (k) return *p; return r; }"
+  let two := "int f(int k) { int n = 0; if (k) goto L; { int a[1] = {5}; L: n++; if (n < 3) goto L; " ++
+    "return a[0] * 10 + n; } }"
+  let cpass := "int f(int k) { int *p; if (k) goto L; const int a[2] = {1, 2}; L: p = (int *)a; p[0] = 3; " ++
+    "return p[0]; }"
+  let callee := "static int g(int n) { int s = 0; again: if (n <= 0) goto out; s += n; n--; goto again; " ++
+    "out: return s; } int f(int k) { int t = 0; if (k) goto out; t = 100; out: return t + g(k + 3); }"
   let cases : List (String × Int × (RunResult → Bool)) := [
     -- over a declaration with an initializer: no value
     ("int f(int k) { goto L; int x = 1; L: return x + k; }", 0,
@@ -2493,7 +2504,20 @@ private def runGotoSteps : IO Unit := do
       fun | .done (some (.int _ 15)) => true | _ => false),
     -- from an if's then arm into its else arm
     ("int f(int k) { int r = 0; if (k) { r = 1; goto e; } else { r = 2; e: r += 10; } return r; }", 1,
-      fun | .done (some (.int _ 11)) => true | _ => false)]
+      fun | .done (some (.int _ 11)) => true | _ => false),
+    -- the goto's own number: from outside the block, then back inside it
+    (two, 0, fun | .done (some (.int _ 53)) => true | _ => false),
+    (two, 1, fun | .trapped .indetUse _ => true | _ => false),
+    -- in a called function: its own body searched, not the entry's
+    (callee, 0, fun | .done (some (.int _ 106)) => true | _ => false),
+    (callee, 2, fun | .done (some (.int _ 15)) => true | _ => false),
+    -- a const object a forward jump passes, or one in a block it enters,
+    -- read-only as its declaration leaves it
+    (cpass, 0, fun | .trapped .constWrite _ => true | _ => false),
+    (cpass, 1, fun | .trapped .constWrite _ => true | _ => false),
+    ("int f(int k) { goto L; { const int a[2] = {1, 2}; L: ; int *p = (int *)a; p[k] = 3; " ++
+      "return p[k]; } }", 0,
+      fun | .trapped .constWrite _ => true | _ => false)]
   for (src, k, ok) in cases do
     for d in [false, true] do
       let r ← runSrc src [.scalar (vi32 k)] d
@@ -2507,7 +2531,8 @@ private def runGotoSteps : IO Unit := do
   | some (.halt (.trapped (.unknownLabel "L"))) => pure ()
   | r => throw (IO.userError s!"goto: no label: got {repr r}")
   IO.println ("goto: jumps forward, backward, out of loops and blocks and into them reach their " ++
-    "labels with the lifetimes C11 6.2.4p6 gives, in both modes; a goto whose label is not " ++
+    "labels with the lifetimes C11 6.2.4p6 gives, a const object they pass read-only, each goto " ++
+    "from its own position, and in a called function, in both modes; a goto whose label is not " ++
     "found traps unknownLabel")
 
 -- continue as the goto C11 6.8.6.2p2 defines, and labels through the for,
@@ -3922,7 +3947,7 @@ private def runHeapDecls : IO Unit := do
 -- the repo's standard headers (frontend/include): each 7.21.7 function
 -- declared by stdio.h called and converted by its prototype, the render
 -- including the real headers; FILE an incomplete type, used only through
--- a pointer; each call or use C or the headers reject rejected
+-- a pointer; each call or use C or the headers reject rejected; offsetof
 private def runStdDecls : IO Unit := do
   let src := "#include <stdio.h>\n#include <stdlib.h>\n" ++
     "int f(int k) {\n  char s[8] = \"ab\";\n  char c = 'x';\n  int r = putchar(c);\n" ++
@@ -3955,12 +3980,20 @@ private def runStdDecls : IO Unit := do
   let r := render vp.prog
   if !r.startsWith "#include <stdio.h>\n#include <stdlib.h>\n" || (r.splitOn "__file").length > 1 then
     throw (IO.userError s!"std decls: render: {r}")
-  IO.FS.writeFile "/tmp/lean_std_render.c" r
-  -- translation_validate.sh's flags for an elaborated render
-  let rc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra", "-Werror",
-    "-Wno-unused-variable", "-c", "/tmp/lean_std_render.c", "-o", "/tmp/lean_std_render.o"] }
-  if rc.exitCode != 0 then
-    throw (IO.userError s!"std decls: rendered program does not compile: {rc.stderr}")
+  -- exit declared by the program itself, and no allocation function
+  let exitSrc := "void exit(int); int puts(const char *); int main(void){puts(\"x\"); exit(2);}"
+  IO.FS.writeFile path (exitSrc ++ "\n")
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  if fe.exitCode != 0 then throw (IO.userError s!"std decls: exit: front end: {fe.stderr}")
+  let ep : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let evp ← ofExcept (fullPipeline ep |>.mapError (fun e => s!"std decls: exit: {repr e}"))
+  for (out, src) in [("/tmp/lean_std_render.c", r), ("/tmp/lean_std_exit.c", render evp.prog)] do
+    IO.FS.writeFile out src
+    -- translation_validate.sh's flags for an elaborated render
+    let rc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra", "-Werror",
+      "-Wno-unused-variable", "-c", out, "-o", out ++ ".o"] }
+    if rc.exitCode != 0 then
+      throw (IO.userError s!"std decls: rendered program does not compile: {rc.stderr}")
   -- the front end's reason where it rejects, the pipeline's otherwise
   let verdict (src : String) (d : Bool) : IO String := do
     IO.FS.writeFile path (src ++ "\n")
@@ -3992,6 +4025,24 @@ private def runStdDecls : IO Unit := do
     let got ← verdict src false
     if (got.splitOn want).length < 2 then
       throw (IO.userError s!"std decls: {src}: expected {want}, got {got}")
+  -- offsetof (7.19p3) from the layout, an integer constant expression: in
+  -- an array length and an assertion; each designator C or p3 rejects
+  let sd := "#include <stddef.h>\nstruct s { char c; int b[3]; struct { short h; char d; } in; int w : 3; };\n"
+  for (src, want) in [
+      (sd ++ "int f(int k){ return (int)offsetof(struct s, b[2]) + k; }", "accepted 15"),
+      (sd ++ "_Static_assert(offsetof(struct s, in.d) == 18, \"\");\n" ++
+        "int f(int k){ char p[offsetof(struct s, in)]; (void)p; return (int)sizeof p + k; }", "accepted 19"),
+      (sd ++ "int f(int k){ return (int)offsetof(struct s, b[3]) + k; }", "accepted 19"),
+      (sd ++ "int f(int k){ return (int)offsetof(struct s, b[4]) + k; }", "offsetof: index 4 past an array of 3"),
+      (sd ++ "int f(int k){ return (int)offsetof(struct s, b[3].x) + k; }", "offsetof: index 3 past an array of 3"),
+      (sd ++ "int f(int k){ return (int)offsetof(struct s, w) + k; }", "offsetof of bit-field w"),
+      (sd ++ "int f(int k){ return (int)offsetof(struct s, z) + k; }", "struct s has no member z"),
+      (sd ++ "struct t;\nint f(int k){ return (int)offsetof(struct t, a) + k; }", "offsetof of incomplete type struct t"),
+      (sd ++ "int f(int k){ return (int)offsetof(struct s, c.d) + k; }", "offsetof: a step its type does not have"),
+      ("struct s { int a; };\nint f(int k){ return (int)offsetof(struct s, a) + k; }", "offsetof undeclared")] do
+    let got ← verdict src false
+    if (got.splitOn want).length < 2 then
+      throw (IO.userError s!"std decls: {src}: expected {want}, got {got}")
   -- a pointer converted to an incomplete struct's pointer, not misaligned
   -- in detection mode either (6.3.2.3p1, p7)
   for src in [io ++ "int f(int k){ void *p = stdout; FILE *g = p; return (g == stdout) + k; }",
@@ -4000,7 +4051,7 @@ private def runStdDecls : IO Unit := do
       let got ← verdict src d
       if got != "accepted 4" then
         throw (IO.userError s!"std decls: {src} detect={d}: expected accepted 4, got {got}")
-  IO.println "std decls: the repo's headers read; library calls checked and converted by their prototypes; incomplete struct types only through pointers, a pointer converted to one aligned in both modes; the render includes the real headers and compiles"
+  IO.println "std decls: the repo's headers read; library calls checked and converted by their prototypes; incomplete struct types only through pointers, a pointer converted to one aligned in both modes; offsetof read from the layout as a constant, each designator C rejects rejected; the render includes the real headers, stdlib.h for exit, and compiles"
 
 -- the type of a pointer to a function (C11 6.2.5p20, 6.7.6.1): one declared,
 -- cast, compared and rendered, and the conversions 6.3.2.3 does not give,
@@ -4759,7 +4810,8 @@ private def runFnDecls : IO Unit := do
 -- defined case of tests/locations/noproto.c gives gcc's and clang's value
 -- in both modes; each undefined one traps on its line, argCount, argType
 -- or an argument's own trap first; a matching call elaborates to a call
--- through the prototype, a mismatched one to badCall; a definition not
+-- through the prototype, a mismatched one to badCall; a block's () keeps
+-- the file's prototype unless an object hides it; a definition not
 -- compatible with such a declaration is ConflictingTypes; the render
 -- compiles
 private def runNoProto : IO Unit := do
@@ -4862,6 +4914,18 @@ private def runNoProto : IO Unit := do
     match runProgram vp "f" [.scalar (vi32 3)] 10000 d with
     | .ok (.done (some (.int _ 23))) => pure ()
     | r => throw (IO.userError s!"noproto: composite: detect={d}: expected 23, got {repr r}")
+  -- an object hiding the file's prototype: the block's () forms no
+  -- composite (6.2.7p4), so g(2L) is undefined (6.5.2.2p6) and traps
+  IO.FS.writeFile path ("int g(int);\nint f(int a) { int r = 0; if (a == 1) { int g = 1; " ++
+    "{ int g(); r = g(2L); } } return r; }\nint g(int x) { return x * 10; }\n")
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"noproto: hidden: {repr e}"))
+  for d in [false, true] do
+    match runProgram vp "f" [.scalar (vi32 1)] 10000 d, runProgram vp "f" [.scalar (vi32 0)] 10000 d with
+    | .ok (.trapped (.argType "g") (some l)), .ok (.done (some (.int _ 0))) =>
+      if l.line != 2 then throw (IO.userError s!"noproto: hidden: detect={d}: trapped on line {l.line}")
+    | r, r' => throw (IO.userError s!"noproto: hidden: detect={d}: expected argType g and 0, got {repr r}, {repr r'}")
   -- 6.7.6.3p15: a parameter the promotions change, or another result
   for s in ["int g(); int g(char c) { return c; }", "int g(); long g(void) { return 0; }"] do
     IO.FS.writeFile path (s ++ "\n")
@@ -5040,8 +5104,8 @@ private def runFormats : IO Unit := do
 
 -- character I/O (C11 7.21.7): each defined case of tests/locations/stdio.c,
 -- fed its stdin, gives gcc's and clang's result, stdout and stderr in both
--- modes; each undefined one traps on its line, badStream or its string's
--- own access trap, with its output so far
+-- modes; each undefined one traps on its line, badStream, its string's
+-- own access trap or fgets's destination's, with its output so far
 private def runIo : IO Unit := do
   let src ← IO.FS.readFile "tests/locations/stdio.c"
   let b (s : String) : List UInt8 := s.toUTF8.toList
@@ -5062,7 +5126,10 @@ private def runIo : IO Unit := do
   -- k, stdin, trap, line, stdout before it
   let undefs : List (Int × List UInt8 × Trap × Nat × String) := [
     (12, [], .badStream, 72, "so far"), (13, [], .badStream, 73, ""), (14, [], .nullDeref, 74, ""),
-    (15, [], .oobDeref, 75, ""), (16, b "abcdefgh\n", .oobDeref, 76, "a"), (17, [], .indetUse, 77, "")]
+    (15, [], .oobDeref, 75, ""), (16, b "abcdefgh\n", .oobDeref, 76, "a"), (17, [], .indetUse, 77, ""),
+    -- fgets at the end, n <= 0 and n > 1, with s null, a literal, one past
+    (19, [], .nullDeref, 81, ""), (20, [], .nullDeref, 82, ""), (21, [], .literalWrite, 83, ""),
+    (22, [], .oobDeref, 84, "")]
   for (k, i, t, line, so) in undefs do
     for d in [false, true] do
       match ← runSrcIO src [.scalar (vi32 k)] i d with
@@ -5396,7 +5463,11 @@ private def runEntry : IO Unit := do
     ("first", hdr ++ "int main(void) { puts(\"hello\"); return 0; }", [], "", "hello\n", "", 0),
     ("usage", hdr ++ "int main(int argc, char **argv) {\n  (void)argv;\n" ++
       "  if (argc < 2) { fputs(\"usage: driver FILE\\n\", stderr); exit(EXIT_FAILURE); }\n" ++
-      "  return fputs(\"x\", stdout) == EOF; }", [], "", "", "usage: driver FILE\n", 1)]
+      "  return fputs(\"x\", stdout) == EOF; }", [], "", "", "usage: driver FILE\n", 1),
+    -- a recursive call of main reaching its closing brace returns 0
+    ("recurse", hdr ++ "int main(int argc, char *argv[]) {\n  if (argc > 1) { putchar('r'); }\n" ++
+      "  else { int r = main(2, argv); putchar('0' + r); putchar('\\n'); return 5 + r; }\n}",
+      [], "", "r0\n", "", 5)]
   for (name, src, argv, i, so, se, st) in defs do
     for d in [false, true] do
       let (r, o) ← runMainSrc src argv (b i) d
@@ -5475,17 +5546,20 @@ private def runEntry : IO Unit := do
           throw (IO.userError s!"entry: {name}: lean={repr so} {repr se} {st % 256} {compilerName} {opt}={repr out} {repr err} rc {rc}")
   IO.println ("entry: main's three forms run with argc and argv as 5.1.2.2.1 gives them, other forms rejected " ++
     "as BadMain; exit ends the run from any depth with its status; main's return and closing brace give " ++
-    "the status; stdout, stderr and status & 255 agree with gcc and clang; calls on one stream, and " ++
+    "the status, a recursive call's closing brace 0; stdout, stderr and status & 255 agree with gcc and clang; calls on one stream, and " ++
     "fgets's stores and the strings puts and fputs read, are order notes")
 
 -- several translation units (C11 5.1.1.1, 6.2.2): a program split over two
 -- units and a header gives its value in both modes, each unit's static
 -- helper and enumeration its own, an object one unit writes the other
--- reads; a trap in a header's function names the header; declarations of
+-- reads; a trap in a header's function names the header, and a trap's
+-- column is the source's on a line gcc -E rewrites; an internal function
+-- and the other unit's external one of its name are two; declarations of
 -- an external name not compatible across the units (6.2.7p2), through a
 -- function's type or a struct tag's (6.2.7p1), are ConflictingTypes; two
--- definitions, and a call the unit declares nothing for, are the front
--- end's rejections; a tag spelled two ways alike is one type
+-- definitions, a call the unit declares nothing for, and a call of an
+-- internal function its unit does not define, are the front end's
+-- rejections; a tag spelled two ways alike is one type
 private def runLink : IO Unit := do
   let hdr := "#ifndef H_H\n#define H_H\nstruct acc { int sum; int n; };\n" ++
     "int add(struct acc *a, int v);\nint other(int k);\nextern int shared;\n" ++
@@ -5511,6 +5585,27 @@ private def runLink : IO Unit := do
     if l.file != some "h.h" || l.line != 7 then
       throw (IO.userError s!"link: f(0): expected divByZero at h.h:7, got {repr l}")
   | r => throw (IO.userError s!"link: f(0): expected divByZero, got {repr r}")
+  -- columns the source's on lines gcc -E rewrites: tabs, runs of spaces,
+  -- a comment, after a macro, inside a macro's expansion, in a header
+  let files := [("h.h", "static int dv(int a, int b) {\n\t\tint r = a;  /* note */  int z = a  /  b;\n" ++
+      "\treturn r + z;\n}"),
+    ("prog.c", "#include \"h.h\"\n#define D(x) dv((x), (x) - 2)\n#define CHK(x) if (x) return 1 / ((x) - 1);\n" ++
+      "int f(int k) {\n\tint   v   = D(k) ;  int w = 10  /  (k - 1);\n\t  CHK(k == 4)\n\treturn v + w;\n}")]
+  for (k, file, line, col) in [((1 : Int), "prog.c", 5, 26), (2, "h.h", 2, 31), (4, "prog.c", 6, 4)] do
+    match ← runSrcs files [.scalar (vi32 k)] with
+    | .trapped .divByZero (some l) =>
+      if l.file != (if file == "prog.c" then none else some file) || l.line != line || l.col != some col then
+        throw (IO.userError s!"link: columns: f({k}): expected divByZero at {file}:{line}:{col}, got {repr l}")
+    | r => throw (IO.userError s!"link: columns: f({k}): expected divByZero, got {repr r}")
+  match ← runSrcs files [.scalar (vi32 3)] with
+  | .done (some (.int _ 11)) => pure ()
+  | r => throw (IO.userError s!"link: columns: f(3): expected 11, got {repr r}")
+  -- an internal name renamed apart from the other unit's external one,
+  -- which no earlier unit has: gcc and clang give 12
+  match ← runSrcs [("a.c", "static int h(void) { return 5; }\nint k(void);\nint f(void) { return h() + k(); }"),
+      ("b.c", "int h(void) { return 7; }\nint k(void) { return h(); }")] [] with
+  | .done (some (.int _ 12)) => pure ()
+  | r => throw (IO.userError s!"link: static h and external h: expected 12, got {repr r}")
   for (a, b, want) in [
       ("int g(int);\nint f(void) { return g(1); }", "long g(int x) { return x; }",
         "ConflictingTypes \"g\""),
@@ -5523,6 +5618,9 @@ private def runLink : IO Unit := do
         "RejectUnsupported(g undeclared)"),
       ("int f(int k) { int (*p)(int) = g; return p(k); }", "int g(int x) { return x * 3; }",
         "RejectUnsupported(g undeclared)"),
+      -- 6.9p3: named as the source names it, not as renamed
+      ("static int h(void);\nint f(void) { return h(); }", "int h(void) { return 2; }",
+        "RejectUnsupported(h not defined here)"),
       -- a length other than a literal is compared as spelled
       ("struct s { int b[3]; };\nint get(struct s *p);\n" ++
         "int f(void) { struct s v = {{1, 2, 3}}; return get(&v); }",

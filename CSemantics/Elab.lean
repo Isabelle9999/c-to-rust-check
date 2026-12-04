@@ -1400,7 +1400,9 @@ private def elabFuncs (funcTable : List (String × CFunc)) (structs : List CStru
         f.params.map (fun p => (p.name, p.ty)) ++ f.body.flatMap declaredTypes ++ statics
       let ctx : TyCtx := { vars := initVars, funcs := funcTable, objs := objs, structs := structs,
                            lits, libs, labels := f.body.flatMap gotosIn }
-      let (body', n2, ctx') := elabStmts f.ret ctx f.body n1
+      -- main's closing brace returns 0 from every call (5.1.2.2.3p1)
+      let body := if f.name == "main" then f.body ++ [atLoc (.ret (.some (.intlit 0 .dec "")))] else f.body
+      let (body', n2, ctx') := elabStmts f.ret ctx body n1
       let (fs',   n3) := elabFuncs funcTable structs statics lits libs fs n2
       -- each pass drops a statement, and a snapshot made at most three
       let body'' := pruneSnaps body' (3 * ctx'.snapN + 1)

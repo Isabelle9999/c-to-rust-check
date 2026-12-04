@@ -29,7 +29,8 @@ lake build crun >/dev/null
 } > "$OUT"
 
 STDIN_FILE=$(mktemp)
-trap 'rm -f "$STDIN_FILE"' EXIT
+OUTCOME=$(mktemp)
+trap 'rm -f "$STDIN_FILE" "$OUTCOME"' EXIT
 
 total_ms=0
 for name in "${PROGRAMS[@]}"; do
@@ -42,15 +43,19 @@ for name in "${PROGRAMS[@]}"; do
       'import json, sys; sys.stdout.write("".join(a + "\0" for a in json.load(open(sys.argv[1]))["argv"]))' \
       "$input")
     start=$EPOCHREALTIME
-    err=$(lake exe crun "bench/corpus/${name}" main --steps --stdin "$STDIN_FILE" "${argv[@]}" 2>&1 >/dev/null) || true
+    : >"$OUTCOME"
+    lake exe crun "bench/corpus/${name}" main --outcome "$OUTCOME" --stdin "$STDIN_FILE" "${argv[@]}" \
+      >/dev/null 2>&1 || true
     end=$EPOCHREALTIME
+    # the steps in main's outcome, apart from its own output
+    err=$(cat "$OUTCOME")
+    steps=$(printf '%s\n' "$err" | sed -n 's/^.*"steps":\([0-9][0-9]*\).*$/\1/p')
   else
     start=$EPOCHREALTIME
     err=$(lake exe crun "bench/corpus/${name}" "$name" --steps $input 2>&1 >/dev/null) || true
     end=$EPOCHREALTIME
+    steps=$(printf '%s\n' "$err" | sed -n 's/^.*STEPS \([0-9][0-9]*\)$/\1/p' | tail -1)
   fi
-  # a program's own stderr comes before the count
-  steps=$(printf '%s\n' "$err" | sed -n 's/^.*STEPS \([0-9][0-9]*\)$/\1/p' | tail -1)
   ms=$(awk -v s="$start" -v e="$end" 'BEGIN { printf "%.1f", (e - s) * 1000 }')
   total_ms=$(awk -v t="$total_ms" -v m="$ms" 'BEGIN { printf "%.1f", t + m }')
   if [[ -z "$steps" ]]; then

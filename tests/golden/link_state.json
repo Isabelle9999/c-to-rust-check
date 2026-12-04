@@ -234,7 +234,7 @@
                 },
                 "kind": "exprstmt",
                 "loc": {
-                  "col": 34,
+                  "col": 33,
                   "line": 21
                 }
               }

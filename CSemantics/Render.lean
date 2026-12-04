@@ -327,7 +327,8 @@ private partial def armSet (ss : List CStmt) : List CStmt := ss.flatMap fun s =>
 end
 
 -- Render a CProgram to compilable C.
--- The real standard headers for the library names it uses come first, so
+-- The real standard headers for the library names it uses come first,
+-- stdlib.h for an allocation function or exit, so
 -- it compiles against the C library the native builds link; then enum
 -- definitions, then structs and unions, then each object with static
 -- storage declared and each function's prototype, all at file scope; then
@@ -339,8 +340,10 @@ def render (prog : CProgram) : String :=
   let lits := prog.lits
   let statics := prog.statics.filter (fun s => s.lit.isNone && s.stream.isNone)
   let stdio := prog.libs.any (ioFn? · |>.isSome) || prog.statics.any (·.stream.isSome)
+  -- exit is stdlib.h's (7.22.4.4)
+  let stdlib := prog.libs.any fun n => (heapFn? n).isSome || ioFn? n == some .exit_
   let libPart := (if stdio then "#include <stdio.h>\n" else "") ++
-    if prog.libs.any (heapFn? · |>.isSome) then "#include <stdlib.h>\n" else ""
+    if stdlib then "#include <stdlib.h>\n" else ""
   let enumPart := String.join (prog.enums.map renderEnumDef) ++ renderStructDefs prog.structs ++
     String.join (statics.map (fun s => "extern " ++ renderDecl s.ty s.name ++ ";\n")) ++
     String.join (prog.functions.map (renderSig · ++ ";\n"))

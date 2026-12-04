@@ -1006,7 +1006,7 @@
                 },
                 "kind": "exprstmt",
                 "loc": {
-                  "col": 29,
+                  "col": 37,
                   "file": "table.c",
                   "line": 12
                 }
@@ -1447,7 +1447,7 @@
                 },
                 "kind": "exprstmt",
                 "loc": {
-                  "col": 29,
+                  "col": 37,
                   "file": "table.c",
                   "line": 22
                 }
@@ -1762,7 +1762,7 @@
                 },
                 "kind": "exprstmt",
                 "loc": {
-                  "col": 43,
+                  "col": 51,
                   "file": "table.c",
                   "line": 42
                 }
