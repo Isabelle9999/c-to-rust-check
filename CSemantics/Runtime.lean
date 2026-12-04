@@ -388,7 +388,7 @@ inductive Trap where
   | argType  (fn : String)                    -- the same, a promoted argument's type not its parameter's (6.5.2.2p6)
   | badStream                                 -- a stream argument not one of the three, null included (7.1.4p1)
   | fmtArg                                    -- detection mode: an argument for a conversion's signed or unsigned counterpart whose value is not representable in both (7.21.6.1p9, 7.16.1.1p2)
-  | scanRange                                 -- a formatted input conversion's result that its object cannot represent (7.21.6.2p10)
+  | scanRange                                 -- a formatted input conversion's result that its object cannot represent, or an object of the conversion's other signedness (7.21.6.2p10, p12)
   deriving Repr, BEq
 
 -- the trap a use of an indeterminate value read from o is

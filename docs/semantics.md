@@ -554,6 +554,7 @@ this semantics does.
 | A stream argument not one of the three standard streams, a null pointer included (7.1.4p1) | Undefined behavior | `.trapped .badStream`, J.2 108, in both modes; a native build faults or reports nothing (§5.20) |
 | An integer argument of a printf conversion's signed or unsigned counterpart type whose value its own type cannot represent (`printf("%u", -1)`, `printf("%d", 3000000000u)`; 7.21.6.1p9, 7.16.1.1p2) | Undefined behavior | Defined mode prints what glibc prints, the value reduced to the conversion's type as `va_arg` reads it; detection mode traps `.trapped .fmtArg`, J.2 154, on the call (§5.21) |
 | A converted value that the object a scanf conversion stores to cannot represent (`sscanf("99999999999", "%d", &i)`, `%u` of `-1`, `%hhd` of 300; 7.21.6.2p10) | Undefined behavior | Defined mode stores glibc's value, strtol's or strtoul's over 64 bits, saturated, reduced modulo 2^N to the object's width; detection mode traps `.trapped .scanRange`, J.2 166, on the call (§5.21) |
+| A scanf integer conversion into an object of its rank and the other signedness (`%d` into an `unsigned int *`, `%u` into an `int *`, `%hhd` into an `unsigned char *`; 7.21.6.2p12), accepted by the type check as gcc and clang accept it without `-Wformat-signedness` | Undefined behavior | Defined mode stores glibc's value reduced modulo 2^N to the object's width; detection mode traps `.trapped .scanRange`, J.2 166, on the call, whatever the value (§5.21) |
 | `sprintf` or `snprintf` whose destination overlaps a `%s` argument (7.21.6.6p2, 7.21.6.5p2) | Undefined behavior | Not detected: the output is formed from the arguments before any byte is stored, so the call stores that output and does not trap (§5.21) |
 | `sscanf` whose string overlaps a `%s`, `%[` or `%c` destination (7.21.6.7p2) | Undefined behavior | Not detected: the string is read to its null before any store, so the stores are of the bytes as they were (§5.21) |
 | A value copied into allocated storage as an array of character type | The destination takes the source's effective type (6.5p6) | Each character store leaves the byte it writes with none, the type it had removed, so a later access to those bytes at any type is allowed until a non-character store types them again: a gap in detection mode, which reports no 6.5p7 violation there (§5.15) |
@@ -958,7 +959,8 @@ declaration without a prototype that does not match the definition, by
 three standard streams, by `runIo`, and `fmtArg`, an argument for a
 conversion's counterpart not representable in both, by `runPrintf`,
 and `scanRange`, a formatted input conversion's result its object cannot
-represent, by `runScanf` (§5.21). `indetUse`, `mallocIndet` and `reallocIndet` are
+represent or an object of the conversion's other signedness, by
+`runScanf` (§5.21). `indetUse`, `mallocIndet` and `reallocIndet` are
 one use of an indeterminate value, named by the storage its never-written
 bytes were read from: a declared object's (entry 11), a block `malloc` gave
 (180), or the bytes `realloc` added past the old block (181) (§5.15).
@@ -3404,8 +3406,12 @@ is not supported.  A call of any of the seven is a step: `printf`,
   `unsigned int`, `%hhu` of a `char` and `%zd` of a `long` are accepted;
   for `s`, a pointer to `char`, `signed char` or `unsigned char`, any
   qualifier; for `p`, a pointer to `void` or to a character type; for
-  scanf's integers, a pointer to the type or its counterpart, the pointee
-  not `const`, so `%d` into an `unsigned int *` is accepted; for `c`, `s`
+  scanf's integers, a pointer to the type or to the one of the same rank
+  with the other signedness, the pointee not `const`, so `%d` into an
+  `unsigned int *` is accepted here and traps `scanRange` at its store in
+  detection mode (7.16.1.1p2's counterparts are `va_arg`'s values, not a
+  pointer's pointee, and 7.21.6.2p12 gives `d` a pointer to a signed
+  integer: the store is undefined, J.2 166); for `c`, `s`
   and `[`, a pointer to a non-`const` character type.  Anything else is
   `BadFormat <callee> "<conversion>: argument <n> does not have the type
   it takes"`, `n` the argument's place in the call from 1: `%ld` or `%c`
@@ -3448,7 +3454,8 @@ is not supported.  A call of any of the seven is a step: `printf`,
   a width of 0, an unterminated `[` and the pointer mismatches but `%hhd`
   into a `char *` (clang accepts it), and accept `*` and `%lf`; gcc's
   `-pedantic-errors` rejects `%d` into an `unsigned int *`, which is
-  accepted here as the counterpart.
+  accepted here, as gcc and clang accept it without
+  `-Wformat-signedness`, and traps at its store in detection mode.
 
 The output (`ioCall`'s arms, `printfOut` in `CSemantics/Step.lean`,
 `Spec.fmt` in `CSemantics/Format.lean`).  Each call's arguments are
@@ -3573,6 +3580,12 @@ stores.
   1215752191, `%d` of 2147483648 -2147483648, `%hu` of 70000 4464, `%u`
   of -1 4294967295, `%ld` of 99999999999999999999 `LONG_MAX`, `%ld` of
   -9223372036854775809 `LONG_MIN`).
+- **The other signedness** (p12).  An object of the conversion's rank
+  and the other signedness (`%d` into an `unsigned int *`, `%u` into an
+  `int *`, `%hhd` into an `unsigned char *`) does not have the type the
+  conversion takes, whatever the value: detection mode traps `scanRange`
+  (J.2 166) on the call, and defined mode stores as glibc does, the value
+  reduced modulo 2^N to the object's width, as for a value out of range.
 - **scanf** and **fscanf** read stdin from its one position, shared with
   `getchar`, `getc`, `fgetc` and `fgets`, and move it past the bytes
   consumed, so those read on from there.  `fscanf`'s stream is checked
@@ -3618,12 +3631,15 @@ its type, `i`'s three bases, white space and ordinary bytes, the
 push-back of `-x`, `12x` and `0xg`, `scanf` then `fgets` on the rest of
 the line, `EOF` at the start, the counts at matching failures, `%5c` of a
 short input, the scansets `^`, `]` first, a range and `d-a`, a local
-string, `fscanf` of stdout, stderr and stdin, and `%u` into an `int *`;
+string, and `fscanf` of stdout, stderr and stdin;
 a later `getchar` shows each case's stdin position.  It compares each
 result and output with gcc and clang at `-O0` and `-O2`, the four out of
 range (`%d` of 99999999999, `%u` of -1, `%hhd` of 300, `%ld` of
-99999999999999999999) included, which store glibc's values in defined
-mode and trap `scanRange` on their lines in detection mode, and `%d`
+99999999999999999999) and the three into the other signedness (`%u` into
+an `int *`, `%d` into an `unsigned int *`, `%hhd` into an `unsigned char
+*`, each of a value both types hold) included, which store glibc's
+values in defined mode and trap `scanRange` on their lines in detection
+mode, and `%d`
 into a `long` through an `int *`, which stores gcc's bytes in defined
 mode and traps `aliasViolation` on its line in detection mode.  The six
 undefined cases trap on their lines in both modes: `%s`, `%3c` and

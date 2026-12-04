@@ -29,7 +29,8 @@ move it past the bytes consumed, `fscanf` of stdout or stderr giving -1;
 prefix of a matching sequence, one byte pushed back; each conversion's
 stores are made in order, `c`, `s` and `[` past the array `oobDeref`; the
 result is the number of assignments, or -1 on an input failure before the
-first.  A value the object cannot represent traps the new `scanRange`
+first.  A value the object cannot represent, or an object of the
+conversion's other signedness, traps the new `scanRange`
 (J.2 166) in detection mode and stores glibc's value in defined mode.  No
 corpus program calls one, so every baseline and result is unchanged.
 

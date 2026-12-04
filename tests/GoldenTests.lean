@@ -5308,7 +5308,8 @@ private def runPrintf : IO Unit := do
 
 -- formatted input (C11 7.21.6.2): each defined case of
 -- tests/locations/scanf.c, fed its stdin, gives gcc's and clang's result
--- and stdout in both modes, the four out of range in defined mode and
+-- and stdout in both modes, the four out of range and the three into an
+-- object of the conversion's other signedness in defined mode and
 -- scanRange in detection mode, an int store into a long aliasViolation
 -- there; each undefined one traps on its line; gcc's
 -- ASan build reports each store past an array and no defined case; the
@@ -5326,10 +5327,13 @@ private def runScanf : IO Unit := do
     (9, "0xg", 103, ""), (10, "42 rest of line\nnext", 11421, " rest of line\n"), (11, "", -11111, ""),
     (12, "7 y", 101010128, ""), (13, "ab", -1, "[abzzzzz]"), (14, "", 4, "[hello|wor]ld|-a-d|!]"),
     (15, "", 3060, ""), (16, "9", -108991, ""), (17, "", 14000, ""),
-    (18, "", 11, ""), (19, "", 11, ""), (20, "", 1044, ""), (21, "", 11, ""), (28, "", 11, "")]
+    (18, "", 11, ""), (19, "", 11, ""), (20, "", 1044, ""), (21, "", 11, ""), (28, "", 11, ""),
+    (29, "", 11, ""), (30, "", 1007, "")]
   -- detection mode's trap and line
   let dt (k : Int) : Option (Trap × Nat) :=
     if k == 28 then some (.aliasViolation, 142)
+    else if k == 17 then some (.scanRange, 126)
+    else if k ≥ 29 then some (.scanRange, (k + 115).toNat)
     else if k ≥ 18 then some (.scanRange, (k + 112).toNat) else none
   for (k, i, v, so) in defs do
     for d in [false, true] do
@@ -5426,7 +5430,8 @@ private def runScanf : IO Unit := do
       throw (IO.userError s!"scanf: f({k}) asan: expected a report for {repr t}, got {repr err}")
   IO.println ("scanf: scanf, fscanf and sscanf give glibc's assignments, results and stdin positions for " ++
     "every conversion, width and length, as gcc and clang read them; a value the object cannot represent " ++
-    "traps scanRange in detection mode and stores glibc's value in defined mode, an int store into a long " ++
+    "or an object of the conversion's other signedness traps scanRange in detection mode and stores " ++
+    "glibc's value in defined mode, an int store into a long " ++
     "aliasViolation in detection mode; a store past the array " ++
     "is oobDeref where ASan reports it")
 
