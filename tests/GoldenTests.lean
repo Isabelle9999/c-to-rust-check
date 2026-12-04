@@ -4138,7 +4138,36 @@ private def runLibLink : IO Unit := do
   if lk.exitCode != 0 then
     throw (IO.userError s!"lib link: rendered program does not link: {lk.stderr}")
   check s!"{tmpDir}/render" "render"
-  IO.println "lib link:the library's C units linked when a unit names what they define, their own names reserved and the program's unchanged; abs, labs, llabs, div, ldiv and lldiv as gcc and clang give them, the minimum's abs signedOverflow in detection mode and its div by -1 divOverflow, each at the program's call; errno 0 at the start; the render includes the real headers and none of the library"
+  -- the step and memory limits inside the library at the program's call,
+  -- as a trap there: strlen's loop over a 4999-byte string (string.c),
+  -- the fuel ending at each of its steps, and a function marked the
+  -- library's whose block is over 16 MiB
+  let pipe (src : String) (ls : List String) : IO ValidatedProgram := do
+    IO.FS.writeFile s!"{tmpDir}/limits.c" src
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", s!"{tmpDir}/limits.c"] }
+    if fe.exitCode != 0 then throw (IO.userError s!"lib link: limits: {fe.stderr}")
+    let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+    let mark (g : CFunc) : CFunc := { g with lib := g.lib || ls.contains g.name }
+    let prog := { prog with functions := prog.functions.map mark }
+    ofExcept (fullPipeline prog |>.mapError (fun e => s!"lib link: limits: {repr e}"))
+  let vp ← pipe ("#include <string.h>\nchar s[5000];\nint f(int k) {\n    memset(s, 'a', 4999);\n" ++
+    "    return (int)strlen(s) + k;\n}\n") []
+  for fuel in [3000, 3001, 3002, 3003, 3004, 3005] do
+    match runProgram vp "f" [.scalar (vi32 1)] fuel with
+    | .ok (.outOfFuel (some l)) =>
+      if l.line != 5 || l.file.isSome then
+        throw (IO.userError s!"lib link: strlen, fuel {fuel}: expected line 5, got {repr l}")
+    | r => throw (IO.userError s!"lib link: strlen, fuel {fuel}: expected outOfFuel, got {repr r}")
+  let vp ← pipe ("int g(int k) {\n    k = k + 1;\n    {\n        char a[16777217];\n" ++
+    "        a[0] = (char)k;\n        return a[0];\n    }\n}\n" ++
+    "int f(int k) {\n    return g(k) + 1;\n}\n") ["g"]
+  for d in [false, true] do
+    match runProgram vp "f" [.scalar (vi32 1)] 10000 d with
+    | .ok (.outOfMemory (some l)) =>
+      if l.line != 10 || l.file.isSome then
+        throw (IO.userError s!"lib link: 16 MiB block detect={d}: expected line 10, got {repr l}")
+    | r => throw (IO.userError s!"lib link: 16 MiB block detect={d}: expected outOfMemory, got {repr r}")
+  IO.println "lib link:the library's C units linked when a unit names what they define, their own names reserved and the program's unchanged; abs, labs, llabs, div, ldiv and lldiv as gcc and clang give them, the minimum's abs signedOverflow in detection mode and its div by -1 divOverflow, each at the program's call, and the step and memory limits there too; errno 0 at the start; the render includes the real headers and none of the library"
 
 -- string.h's search and compare functions, in C (tests/locations/strsearch.c):
 -- each defined case gives gcc's and clang's result in both modes; each
@@ -5112,7 +5141,64 @@ private def runFnPtrs : IO Unit := do
     | r => throw (IO.userError s!"fnptrs: order{i}: expected {v}, got {repr r}")
     let got := o.notes.map fun (l, cs) => ((l.map (·.line)).getD 0, cs)
     if got != want then throw (IO.userError s!"fnptrs: order{i}: expected notes {want}, got {got}")
-  IO.println "function pointers: a designator, &f and *f are one pointer value; tables, members, byte copies, casts and callbacks give the value gcc and clang give in both modes; a call through a pointer no function or another function's type traps, as does a callee unsequenced with an argument; an indirect call's order notes name its callee"
+  -- the library functions the semantics runs as steps, through pointers
+  -- (tests/locations/libptrs.c): each case's result, stdout and exit as
+  -- gcc and clang give them in both modes; a misuse's trap at the
+  -- program's call
+  let src ← IO.FS.readFile "tests/locations/libptrs.c"
+  let b (s : String) : List UInt8 := s.toUTF8.toList
+  let lvals : List (Int × Int × String) := [(0, 349075, ""), (1, 586562, ""), (2, 974395, ""),
+    (3, 672151, ""), (4, 138744, ""), (5, 966757, ""), (6, 966757, ""), (7, 42, ""), (8, 0, ""),
+    (9, 9, ""), (10, 69, "Abc\nd\n"), (11, 127, "")]
+  for (k, v, so) in lvals do
+    for d in [false, true] do
+      match ← runSrcIO src [.scalar (vi32 k)] [] d with
+      | (.done (some (.int _ v')), io) =>
+        if v' != v || io.out != b so || !io.err.isEmpty then
+          throw (IO.userError s!"lib pointers: f({k}) detect={d}: expected {v} {repr so}, got {v'} {repr io.out}")
+      | (r, _) => throw (IO.userError s!"lib pointers: f({k}) detect={d}: expected {v}, got {repr r}")
+  for d in [false, true] do
+    match ← runSrc src [.scalar (vi32 12)] d with
+    | .exited 3 => pure ()
+    | r => throw (IO.userError s!"lib pointers: f(12) detect={d}: expected exit 3, got {repr r}")
+  for (k, t, line) in [((13 : Int), Trap.overlap, 43), (14, .doubleFree, 44), (15, .badFnCall, 45),
+      (16, .badFnCall, 46)] do
+    for d in [false, true] do
+      match ← runSrc src [.scalar (vi32 k)] d with
+      | .trapped t' (some l) =>
+        if t' != t || l.line != line || l.file.isSome then
+          throw (IO.userError s!"lib pointers: f({k}) detect={d}: expected {repr t} on line {line}, got {repr t'} at {repr l}")
+      | r => throw (IO.userError s!"lib pointers: f({k}) detect={d}: expected {repr t}, got {repr r}")
+  -- against gcc and clang; the undefined cases are compiled, not run
+  let mainC := "int main(int argc, char **argv) {\n    (void)argc;\n" ++
+    "    printf(\"%d\\n\", f(atoi(argv[1])));\n    return 0;\n}\n"
+  IO.FS.writeFile s!"{tmpDir}/libptrs.c" (src ++ mainC)
+  let gccOff := #["-Wno-cast-function-type", "-Wno-restrict", "-Wno-stringop-truncation",
+    "-Wno-maybe-uninitialized", "-Wno-use-after-free"]
+  for (cc, name, off) in [("/usr/bin/gcc", "gcc", gccOff),
+      ("/usr/bin/clang", "clang", #["-Wno-cast-function-type-mismatch"])] do
+    for opt in ["-O0", "-O2"] do
+      let bin := s!"{tmpDir}/libptrs_{name}{opt}"
+      let r ← IO.Process.output { cmd := cc, args :=
+        #["-std=c11", "-Wall", "-Wextra", "-Werror"] ++ off ++ #[opt, "-o", bin, s!"{tmpDir}/libptrs.c"] }
+      if r.exitCode != 0 then
+        throw (IO.userError s!"lib pointers: {name} {opt} compile failed:\n{r.stderr}")
+      for (k, v, so) in lvals ++ [(12, 0, "")] do
+        let out ← IO.Process.output { cmd := bin, args := #[toString k] }
+        let want := if k == 12 then ("", 3) else (so ++ s!"{v}\n", 0)
+        if (out.stdout, out.exitCode) != want then
+          throw (IO.userError s!"lib pointers: f({k}): {name} {opt} gives {repr out.stdout} rc {out.exitCode}")
+  -- the render takes each address by its name again, and compiles
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/libptrs.c"] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"lib pointers: {repr e}"))
+  IO.FS.writeFile s!"{tmpDir}/libptrs_render.c" (render vp.prog)
+  let rc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra", "-Werror",
+    "-Wno-unused-variable", "-Wno-cast-function-type", "-c", s!"{tmpDir}/libptrs_render.c", "-o",
+    s!"{tmpDir}/libptrs_render.o"] }
+  if rc.exitCode != 0 then
+    throw (IO.userError s!"lib pointers: rendered program does not compile: {rc.stderr}")
+  IO.println "function pointers: a designator, &f and *f are one pointer value; tables, members, byte copies, casts and callbacks give the value gcc and clang give in both modes; a call through a pointer no function or another function's type traps, as does a callee unsequenced with an argument; an indirect call's order notes name its callee; the library's step functions through pointers as gcc and clang run them, a misuse trapped at the program's call"
 
 -- function declarations (C11 6.7.6.3): a call through a prototype to a
 -- function defined later, mutual recursion, a block-scope prototype hiding

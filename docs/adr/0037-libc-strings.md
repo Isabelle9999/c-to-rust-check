@@ -56,7 +56,15 @@ function's own location.
   render as `div_t`, `ldiv_t` and `lldiv_t`.
 - **A trap inside a library function reports the program's call**: the
   `callerLoc` of the outermost of the innermost frames that are calls of
-  library functions (`trapLoc`).
+  library functions (`trapLoc`); so do the step and memory limits there
+  (`outLoc`), so no outcome names a library file.
+- **The step functions as function pointers.** A declared library
+  function the semantics runs as a step, the copying functions, 7.22.3's
+  four, `exit` and 7.21.7's, is a designator with an object as a defined
+  function is, at its prototype's type (`libFnType?`), and a call through
+  a pointer to it takes the step a call by name takes. 7.21.6's, whose
+  prototypes end in an ellipsis no pointer type here has, are rejected as
+  addresses (`RejectUnsupported(address of printf)`).
 - **errno** is 0 at the start (7.5p3), and no library function sets it to
   0. Its header form is an object, `extern int errno;`, defined by the
   library's `errno.c`; the render includes the real `errno.h`, whose

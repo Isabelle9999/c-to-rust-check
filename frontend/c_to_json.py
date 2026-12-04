@@ -2254,11 +2254,16 @@ class Exporter:
                     getattr(node, "coord", None),
                     f"RejectUnsupported({node.name} used before its declaration)",
                 )
-            # a designator with no declaration visible (6.5.1p2)
-            if local is None and node.name in _LIB_PROTOS.keys() & _LIB_C:
+            # a designator with no declaration visible (6.5.1p2); a
+            # variadic one's type, which no pointer here has
+            if local is None and node.name in _LIB_PROTOS:
                 if node.name not in self._libs:
                     self._reject(
                         node.coord, f"RejectUnsupported({node.name} undeclared)"
+                    )
+                if "..." in _LIB_PROTOS[node.name][1]:
+                    self._reject(
+                        node.coord, f"RejectUnsupported(address of {node.name})"
                     )
             elif (
                 local is None

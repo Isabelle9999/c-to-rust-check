@@ -885,6 +885,8 @@ _HEAP_REJECTS = [
     ("int g(void){ void *malloc(unsigned long); return 0; }", "FuncDecl"),
     # 7.1.3: the name is reserved
     ("void free(void *p){ (void)p; }", "definition of free"),
+    # a designator with no declaration visible (6.5.1p2)
+    ("int g(void){ return free != 0; }", "free undeclared"),
 ]
 
 
@@ -1070,6 +1072,11 @@ _FORMAT_REJECTS = [
     ("int printf(const char *s, ...) { return *s; }", "definition of printf"),
     # a program's own variadic function (va_list)
     ("int g(int k, ...) { return k; }", "EllipsisParam"),
+    # its address: no pointer type here has an ellipsis
+    (
+        "int printf(const char *, ...);\nint g(void){ return printf != 0; }",
+        "address of printf",
+    ),
 ]
 
 

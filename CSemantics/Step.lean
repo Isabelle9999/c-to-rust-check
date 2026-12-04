@@ -331,15 +331,17 @@ def heapBlock (m : Mem) (p : Ptr) : Except Trap BlockId := do
 -- callee's value, determinate (D5); a null one is nullDeref, as fp(x) is
 -- (*fp)(x); one at no function's own address, or at a function whose type
 -- the pointee is not compatible with, is badFnCall (6.3.2.3p8). enums are
--- resolved before a run, so one enum for another is not trapped
+-- resolved before a run, so one enum for another is not trapped. a library
+-- function's type is its prototype's (libFnType?), its call the step a
+-- call by name takes
 def fnOf (c : Config) (fe : CExpr) : Except Trap String := do
   let .ptr pt p ← evalDet (seen c.mem c.env [fe]) c.env fe | throw (.notCore "callptr")
   if p.addr == 0 then throw .nullDeref
   let some b := p.prov | throw .badFnCall
   let some f := c.fns[b]? | throw .badFnCall
   if (objPtr c.mem b).addr != p.addr then throw .badFnCall
-  let some cf := c.funcs[f]? | throw (.unknownFunction f)
-  if !compatible [] pt (fnType cf) then throw .badFnCall
+  let some t := (c.funcs[f]?.map fnType) <|> libFnType? f | throw (.unknownFunction f)
+  if !compatible [] pt t then throw .badFnCall
   return f
 
 -- the bytes left in p's block from p

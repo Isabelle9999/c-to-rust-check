@@ -2244,6 +2244,33 @@ A function designator's value is a pointer to the function (6.3.2.1p4):
   defines the statics after the functions, each still declared `extern`
   before them, as each function is by its prototype (§5.19), so both
   renders of a program that names a function compile.
+- **A library function the semantics runs as a step.**  `memcpy`,
+  `memmove`, `memset`, `strcpy`, `strncpy`, `strcat`, `strncat`, 7.22.3's
+  four, `exit` and 7.21.7's functions, declared, are designators too:
+  `libFnType?` (`CSemantics/Types.lean`) gives the type of each one's
+  prototype, as `fnType` gives a defined function's, `typeOf` types the
+  name by it when no variable or defined function has it, `designates`
+  makes the elaborator take `&__fn_memcpy` for it, and `libObjs` adds its
+  object wherever a defined function's is (`validate`'s scope and
+  address constants, `checkConversions`, `elabProg`, `initStatics`), so a
+  program without one starts in the memory it started in before.
+  `initConfig` maps the block to the name, `fnOf` checks the pointee
+  against `libFnType?` where the program defines no function of the name,
+  and the call by name the resolve step leaves takes the step a direct
+  call takes, so a trap there is at the program's call.  7.21.6's
+  functions have no such type, their prototypes ending in an ellipsis no
+  pointer type here has: the front end rejects one's address,
+  `RejectUnsupported(address of printf)`, and a library function's name
+  used as a designator with no declaration visible,
+  `RejectUnsupported(memcpy undeclared)` (6.5.1p2).  Tests:
+  `tests/locations/libptrs.c` (`runFnPtrs`), f(0) to f(11) each of them
+  called through a pointer, a file-scope one among them, and compared
+  with its designator, and f(12) `exit`, each against gcc and clang at
+  -O0 and -O2, stdout and exit code too, and unchanged in detection mode;
+  f(13) an overlapping copy (`overlap`), f(14) a second free
+  (`doubleFree`), f(15) and f(16) a call through another function type
+  (`badFnCall`), each on its line in both modes; the elaborated render
+  compiled by gcc.
 
 A call through a pointer calls the function it points to (6.5.2.2p1):
 
@@ -3820,7 +3847,11 @@ linked into the program by name; the rest is modeled in Lean as steps, as
   call: while the innermost frames of `Config.calls` are calls of library
   functions, `trapLoc` (`CSemantics/Run.lean`) gives the `callerLoc` of
   the outermost of them, the location of the call in the program.
-  Elsewhere it keeps its two rules (§8).
+  Elsewhere it keeps its two rules (§8).  The step and memory limits
+  there (`outOfFuel`, `outOfMemory`) report the same call (`libLoc`,
+  `outLoc`), so no outcome names a library file (`runLibLink`: strlen's
+  loop out of fuel at each of its steps, and a function marked the
+  library's whose block is over 16 MiB).
 - **A unit's own functions.**  A unit may define a function of its own
   under a reserved name, as `stdlib.c`'s `__lib_strto`; it is linked with
   its unit and marked `lib` as the standard ones are.  `stdlib.c` calls
@@ -4255,7 +4286,9 @@ The four in `Validate.lean` are the function-table and global-table
 invariants (ADR 0034): in a validated program, `validate_calls` says each
 direct call names a function the table holds, or a library function the
 program declared; `validate_vars` says each name an expression reads is a
-parameter, a local, a static, a function or a function's object;
+parameter, a local, a static, a function or a function's object, a
+library function the program declared and that has a type (`libFnType?`)
+or its object;
 `validate_prog` says the validated program is the program given; and
 `initConfig_funcs` says a run starts with the validated table, which
 `funcs_unchanged` keeps.
@@ -4370,7 +4403,10 @@ When the runner raises a trap, `trapLoc c t` selects the reported location:
 | Any trap at loop retest (`c.cont = .seq [] (.loop _ _ _ loc)`) | `loc` — the loop-entry location stored when the loop first entered its body |
 | All other traps | `c.curLoc` — the most recent `codeLoc` annotation |
 
-`outOfFuel` always uses `c.curLoc`.
+Inside a library function every one of these is replaced by the
+program's call of the outermost library frame (`libLoc`, §5.22).
+`outOfFuel` and `outOfMemory` use that call there too, and `c.curLoc`
+elsewhere (`outLoc`).
 
 ### Rendered output format
 

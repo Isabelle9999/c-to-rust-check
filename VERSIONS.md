@@ -27,7 +27,9 @@ Semantics version 20 → 21: the library's C units (ADR 0037).  `abs`,
 run as its own functions, a frame pushed: the minimum's `abs` wraps in
 defined mode and is `signedOverflow` in detection mode, `div` of the
 minimum by -1 is `divOverflow` and by 0 `divByZero` in both modes.  A
-trap inside a library function reports the program's call (`trapLoc`).
+trap, an out of fuel or an out of memory inside a library function
+reports the program's call (`trapLoc`, `outLoc`); the library functions
+run as steps, 7.21.6's apart, may be called through pointers.
 `errno` is 0 at the start.  String search: `memchr`, `memcmp`, `strchr`,
 `strcmp`, `strcspn`, `strlen`, `strncmp`, `strrchr`, `strspn` and
 `strstr` (7.24) are C in `frontend/lib/string.c`, their traps their
