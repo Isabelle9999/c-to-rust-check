@@ -1,39 +1,39 @@
 # Pins the toolchain this project's baselines and gates were generated with
 # (see VERSIONS.md), for local reproducibility off the development machine.
 #
-# gcc-15, clang-21, and python3.13 are not Ubuntu 24.04's default packages
-# (24.04 ships gcc-13/gcc-14, clang-18, python3.12), so they are pulled from
-# the ubuntu-toolchain-r PPA, apt.llvm.org, and the deadsnakes PPA
-# respectively (the standard, widely-used mechanisms for installing a
-# specific upstream version on a stable Ubuntu base). This pins the *major*
-# version (15 / 21 / 3.13); VERSIONS.md's exact micro-version strings
-# (15.2.0-16ubuntu1, 1:21.1.8-6ubuntu1) were recorded on a point-in-time
-# snapshot of a newer Ubuntu release and are not reproducible from a stable
-# public base image — if that distinction matters, build on that exact
-# release's base image instead and drop the PPA/LLVM-repo steps below.
+# Ubuntu 26.04 LTS is the release the baselines were made on: its glibc
+# (2.43, the version bench/baseline/oracle-env.json records and the library
+# models follow) and its own archive's gcc-15 and clang-21 at the exact
+# versions VERSIONS.md records. An older release's glibc answers two scanf
+# cases differently (VERSIONS.md). An install step that fails because the
+# archive moved past these versions is the signal to revisit this file and
+# VERSIONS.md together.
+#
+# Python: 26.04's archive has 3.14 only, so the pinned 3.13.13 is installed
+# by uv, itself pinned, into a virtual environment first on PATH.
 #
 # Build:  docker build -t lean-c-semantics .
-# Run:    docker run --rm -it lean-c-semantics bash
-#         (inside: lake build && lake test && bash scripts/translation_validate.sh)
+# Run:    docker run --rm -it --cap-add=SYS_PTRACE lean-c-semantics bash
+#         (inside: lake build && lake test && bash scripts/translation_validate.sh;
+#         SYS_PTRACE for the address sanitizer's leak checker)
 
-FROM ubuntu:24.04
+FROM ubuntu:26.04
 
 ENV DEBIAN_FRONTEND=noninteractive
-ENV PATH="/root/.elan/bin:${PATH}"
+ENV PATH="/opt/py/bin:/root/.elan/bin:${PATH}"
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      software-properties-common gnupg wget curl ca-certificates git \
-    && add-apt-repository -y ppa:deadsnakes/ppa \
-    && add-apt-repository -y ppa:ubuntu-toolchain-r/test \
-    && apt-get update && apt-get install -y --no-install-recommends \
-      python3.13 python3.13-venv python3-pip gcc-15 g++-15 \
+      ca-certificates curl git libc6-dev \
+      gcc-15=15.2.0-16ubuntu1 g++-15=15.2.0-16ubuntu1 \
+      clang-21=1:21.1.8-6ubuntu1 libclang-rt-21-dev=1:21.1.8-6ubuntu1 \
     && update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-15 100 \
     && update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-15 100 \
-    && wget -O /tmp/llvm.sh https://apt.llvm.org/llvm.sh \
-    && chmod +x /tmp/llvm.sh && /tmp/llvm.sh 21 \
     && update-alternatives --install /usr/bin/clang clang /usr/bin/clang-21 100 \
     && update-alternatives --install /usr/bin/clang++ clang++ /usr/bin/clang++-21 100 \
-    && rm -rf /var/lib/apt/lists/* /tmp/llvm.sh
+    && rm -rf /var/lib/apt/lists/*
+
+RUN curl -LsSf https://astral.sh/uv/0.13.7/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh \
+    && uv venv --seed --python 3.13.13 /opt/py
 
 # elan + the exact Lean toolchain pinned in lean-toolchain (leanprover/lean4:v4.35.0)
 RUN curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
@@ -44,7 +44,7 @@ COPY . .
 RUN elan toolchain install "$(cat lean-toolchain | sed 's#.*:##')" \
     && elan default "$(cat lean-toolchain | sed 's#.*:##')"
 
-RUN python3.13 -m pip install --break-system-packages -r requirements.txt
+RUN pip install -r requirements.txt
 
 RUN lake build
 

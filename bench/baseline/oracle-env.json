@@ -1,6 +1,7 @@
 {
   "gcc_version": "gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0",
   "clang_version": "Ubuntu clang version 21.1.8 (6ubuntu1)",
+  "glibc_version": "ldd (Ubuntu GLIBC 2.43-2ubuntu2.7) 2.43",
   "builds": {
     "gcc": {
       "compiler": "gcc",

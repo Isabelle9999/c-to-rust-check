@@ -3357,6 +3357,17 @@ is not supported.  A call of any of the seven is a step: `printf`,
 `fprintf`, `sprintf` and `snprintf` by the output rules below, `scanf`,
 `fscanf` and `sscanf` by the input rules after them.
 
+The library models follow glibc 2.43, the oracle's C library
+(`glibc_version` in `bench/baseline/oracle-env.json`, Ubuntu 26.04 LTS;
+VERSIONS.md): where C leaves a result to the implementation, or "glibc,
+probed" is written below, the answer is 2.43's.  `bench/gen_baselines.py`
+fails on another upstream glibc version.  glibc 2.39 answers two scanf
+cases differently: `%x` of `0xg`, which 2.43 fails after consuming `0x`,
+leaving `g` (`runScanf` case 9, `num_reader`'s `08-bad-hex`), and `%Nc`
+given fewer than N bytes, where 2.43 stores the bytes read and gives `EOF`
+(`%5c` of `ab`, `runScanf` case 13); a run against such a glibc differs
+there.
+
 - **Arity.**  A call passes at least the fixed parameters (6.5.2.2p2);
   fewer is `ArityMismatch`, in `validate` and in `typeOf`.  The fixed
   arguments are checked and converted by their parameters, as any
