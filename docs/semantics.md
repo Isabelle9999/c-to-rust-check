@@ -4012,7 +4012,11 @@ linked into the program by name; the rest is modeled in Lean as steps, as
   storage are untyped, the character-array row of §5's deviation table.
   The unsequenced check's footprint of a call (`ioFoot`,
   `CSemantics/Run.lean`) has the bytes each reads and stores, computed by
-  the same `strAt` and `strUpTo`.
+  the same `strAt` and `strUpTo`.  A copy through a pointer has the same:
+  its first step resolves the callee (`fnOf`) and leaves the call by name,
+  whose step `ioFoot` sees, the note naming the pointer
+  (`tests/locations/call_order.c` `cp`, each copy and `memset` through a
+  pointer).
 - **ctype** (7.4).  `isalnum`, `isalpha`, `isblank`, `iscntrl`,
   `isdigit`, `isgraph`, `islower`, `isprint`, `ispunct`, `isspace`,
   `isupper`, `isxdigit`, `tolower` and `toupper` are C in `ctype.c`,

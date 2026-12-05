@@ -2347,7 +2347,8 @@ private def runCommaVoid : IO Unit := do
 -- objects, a call that did not run (7; 9's second time round, though it
 -- wrote a[1] the first), or an array a call only takes the address of
 -- (10); bf(0) notes seta, which stores the field read beside it, bf(1)
--- none, as seta stores another field of the byte. In the corpus, only
+-- none, as seta stores another field of the byte; cp(k) a copy's bytes,
+-- by name or through a pointer. In the corpus, only
 -- stored_values's three assignments next to put, on every input
 private def runCallOrder : IO Unit := do
   let notes (vp : ValidatedProgram) (fn : String) (args : List Arg) : IO (List (Nat × List String)) := do
@@ -2367,6 +2368,14 @@ private def runCallOrder : IO Unit := do
   for (k, want) in [(0, [(56, ["seta"])]), (1, [])] do
     let got ← notes vp "bf" [.scalar (vi32 k)]
     if got != want then throw (IO.userError s!"call order: bf({k}): expected {want}, got {got}")
+  -- a copy's footprint (ioFoot): the bytes it stores, read beside it, and
+  -- the bytes it reads, stored beside it; none for reads only (2) or bytes
+  -- past its store (8); through a pointer (9) as by name
+  for (k, want) in [(0, [(66, ["memset"])]), (1, [(67, ["strcpy"])]), (2, []), (3, [(69, ["memcpy"])]),
+      (4, [(70, ["memmove"])]), (5, [(71, ["strncpy"])]), (6, [(72, ["strcat"])]), (7, [(73, ["strncat"])]),
+      (8, []), (9, [(75, ["ms"])])] do
+    let got ← notes vp "cp" [.scalar (vi32 k)]
+    if got != want then throw (IO.userError s!"call order: cp({k}): expected {want}, got {got}")
   -- x reached through an integer, by the check (f(11)) or by s's store
   -- (f(-11)): each is found in the memory its statement evaluates in, with
   -- that statement's own exposures (§5.13); gcc and clang give f(11) = 111
@@ -2398,7 +2407,7 @@ private def runCallOrder : IO Unit := do
       seen := (got.map fun (l, cs) => (name, l, cs)).foldl (fun s x => if s.contains x then s else s ++ [x]) seen
   if seen != [("stored_values", 30, ["put"]), ("stored_values", 31, ["put"]), ("stored_values", 33, ["put"])] then
     throw (IO.userError s!"call order: corpus notes {seen}")
-  IO.println "call order: f's notes on their lines, a check and a call reaching an object through an integer too; in the corpus only stored_values's three, on every input"
+  IO.println "call order: f's notes on their lines, each copy's bytes by name and through a pointer, a check and a call reaching an object through an integer too; in the corpus only stored_values's three, on every input"
 
 -- a loop's test (tests/locations/loop_test.c) runs before or after each
 -- pass: from the second, what it traps or notes is at the loop's line, a
