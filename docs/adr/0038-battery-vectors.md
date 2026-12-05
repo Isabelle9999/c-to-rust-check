@@ -112,7 +112,8 @@ that fails.
   vector is unexplained; `--check` regenerates it in memory and exits 1,
   printing a unified diff, when it differs from the committed file or a
   vector is unexplained. It is the command of the CI job the decision
-  asks for, which this change does not add.
+  asks for, which this change did not add; a later change added it as
+  the `battery` job (see Consequences).
 
 ## Grounds
 
@@ -168,12 +169,17 @@ The 80 library test cases, whose vectors drive a harness in another
 language over each library's functions, go with the plan's function-level
 harness, which generates a C caller per harness. No library function
 lands here: a function a vector needs is a rejection reason in the
-results (`fread` today) and a later item. The CI job is left for a later
-change naming `scripts/ci_local.sh` and `.github/workflows/ci.yml`; until
-then `test_battery_results` checks the committed files offline in the
-existing pytest job, and a change to the semantics that changes a
-vector's outcome shows only when `python3 bench/battery.py --check` is
-run. No step changes and the semantics version stays 21.
+results (`fread` today) and a later item. The CI job came in a later
+change: `scripts/ci_local.sh` and `.github/workflows/ci.yml` have a
+`battery` job running `bash scripts/fetch_battery.sh && python3
+bench/battery.py --check`, which fails when the regenerated results
+differ from `bench/battery01/results.md` or a vector is unexplained, so a
+change to the semantics that changes a vector's outcome fails CI. The
+corpus checkout is cached by its pinned commit, in the fetch script's
+cache directory locally and by `actions/cache` keyed on that commit in
+the workflow. `test_battery_results` still checks the committed files
+offline in the pytest job. No step changes and the semantics version
+stays 21.
 
 ## Alternatives considered
 

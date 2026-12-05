@@ -17,8 +17,10 @@ when a vector is unexplained.
 
 --check regenerates the results in memory, without writing, and exits 1,
 printing a unified diff, when they differ from the committed
-bench/battery01/results.md, or when a vector is unexplained. It is the CI
-job's command, not yet wired into CI.
+bench/battery01/results.md, or when a vector is unexplained. The battery
+job of scripts/ci_local.sh and .github/workflows/ci.yml runs it after
+scripts/fetch_battery.sh, so a change that moves any vector's outcome, or
+leaves one unexplained, fails CI.
 """
 
 from __future__ import annotations

@@ -4350,9 +4350,15 @@ vector and writes `bench/battery01/results.md`, exiting 1 when a vector
 is unexplained; `--root DIR` runs a checkout already on disk.
 `python3 bench/battery.py --check` regenerates the results in memory and
 exits 1, printing a unified diff, when they differ from the committed
-file, or when a vector is unexplained.  It is the command of a CI job
-that does not exist yet: neither `scripts/ci_local.sh` nor
-`.github/workflows/ci.yml` runs it.
+file, or when a vector is unexplained.  The `battery` job of
+`scripts/ci_local.sh` and `.github/workflows/ci.yml` runs
+`bash scripts/fetch_battery.sh && python3 bench/battery.py --check`, so a
+change to the semantics or the front end that moves any vector's outcome,
+detail, steps or UB report line, or leaves a vector unexplained, fails CI
+until the results are regenerated and committed.  The corpus is fetched
+once and then read from the fetch script's cache, keyed by the pinned
+commit; the workflow keeps that directory with `actions/cache` under the
+same key.
 
 ---
 

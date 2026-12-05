@@ -63,8 +63,12 @@ pinned-toolchain-gates() {
     python3 bench/gen_baselines.py --check
 }
 
+# battery 01's vectors regenerated against the committed results; the corpus
+# is fetched once, then read from fetch_battery.sh's cache by commit
+battery() { bash scripts/fetch_battery.sh && python3 bench/battery.py --check; }
+
 jobs=(lean-build no-sorry python-lint python-test oracle-smoke baseline-check
-  translation-validation lean-differential pinned-toolchain-gates proofs)
+  translation-validation lean-differential pinned-toolchain-gates battery proofs)
 if [ $# -gt 0 ]; then jobs=("$@"); fi
 logs=$(mktemp -d)
 fail=0
