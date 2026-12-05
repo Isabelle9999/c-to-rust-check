@@ -4123,7 +4123,7 @@ private def runLibLink : IO Unit := do
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
   let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"lib link: {repr e}"))
   let r := render vp.prog
-  if !r.startsWith "#include <stdlib.h>\n#include <errno.h>\n" ||
+  if !r.startsWith "#include <stdlib.h>\n#include <string.h>\n#include <errno.h>\n" ||
       ["__lib_", "__div", "int abs("].any (fun s => (r.splitOn s).length > 1) then
     throw (IO.userError s!"lib link: render: {r}")
   IO.FS.writeFile s!"{tmpDir}/render.c" r
@@ -4194,7 +4194,8 @@ private def runStrSearch : IO Unit := do
     (71, 89, .indetUse, .error .indetUse), (72, 90, .nullArg, .error .nullDeref),
     (73, 91, .nullArg, .error .nullDeref), (74, 92, .nullArg, .error .nullDeref),
     (75, 93, .nullArg, .ok 0), (76, 94, .nullArg, .ok (-1)), (77, 95, .nullArg, .ok 0),
-    (78, 96, .oobDeref, .error .oobDeref)]
+    (78, 96, .oobDeref, .error .oobDeref), (79, 98, .oobDeref, .error .oobDeref),
+    (80, 99, .oobDeref, .error .oobDeref), (81, 100, .oobDeref, .error .oobDeref)]
   for (k, line, t, dm) in undefs do
     for d in [false, true] do
       let want : Except Trap Int := if d then .error t else dm
@@ -4245,7 +4246,7 @@ private def runStrSearch : IO Unit := do
     "-Wno-unused-variable"] ++ gccOff ++ #["-c", s!"{tmpDir}/render.c", "-o", s!"{tmpDir}/render.o"] }
   if rc.exitCode != 0 then
     throw (IO.userError s!"string search: rendered program does not compile: {rc.stderr}")
-  IO.println "string search: strlen, strcmp, strncmp, strchr, strrchr, strstr, strspn, strcspn, memcmp and memchr give gcc's and clang's results; a read past the array its access's trap at the program's call; a null argument nullArg in detection mode whatever the size, nothing in defined mode for a size of 0"
+  IO.println "string search: strlen, strcmp, strncmp, strchr, strrchr, strstr, strspn, strcspn, memcmp and memchr give gcc's and clang's results; a read past the array its access's trap at the program's call, an unterminated set or needle too; a null argument nullArg in detection mode whatever the size, nothing in defined mode for a size of 0"
 
 -- string.h's copying functions, Lean models (tests/locations/strcopy.c):
 -- each defined case gives gcc's and clang's result in both modes, a hash
@@ -4278,7 +4279,10 @@ private def runStrCopy : IO Unit := do
     (44, 75, .error .nullArg, .error .nullDeref), (45, 76, .error .nullArg, .error .nullDeref),
     (46, 77, .error .oobDeref, .error .oobDeref), (47, 78, .error .oobDeref, .error .oobDeref),
     (48, 79, .error .literalWrite, .error .literalWrite),
-    (49, 81, .error .oobDeref, .error .oobDeref), (50, 82, .error .oobDeref, .error .oobDeref)]
+    (49, 81, .error .oobDeref, .error .oobDeref), (50, 82, .error .oobDeref, .error .oobDeref),
+    (51, 84, .error .nullArg, .error .nullDeref), (52, 85, .error .nullArg, .error .nullDeref),
+    (53, 86, .error .nullArg, .error .nullDeref), (54, 87, .error .nullArg, .error .nullDeref),
+    (55, 88, .error .nullArg, .error .nullDeref), (56, 89, .error .nullArg, .ok 401800)]
   for (k, line, dt, dm) in undefs do
     for d in [false, true] do
       let want := if d then dt else dm
@@ -4334,7 +4338,7 @@ private def runStrCopy : IO Unit := do
     let out ← run asan k env
     if (out.stderr.splitOn s!"SUMMARY: AddressSanitizer: {fn}-param-overlap").length < 2 then
       throw (IO.userError s!"string copy: f({k}) asan: expected {fn}-param-overlap, got {repr out.stderr}")
-  IO.println "string copy: memcpy, memmove, memset, strcpy, strncpy, strcat and strncat give gcc's and clang's results and bytes; memcpy and memmove copy provenance, indeterminate bytes and effective types; an overlap other than memmove's traps overlap in both modes where ASan reports it; a null argument nullArg in detection mode; a store past the array its access's trap"
+  IO.println "string copy: memcpy, memmove, memset, strcpy, strncpy, strcat and strncat give gcc's and clang's results and bytes; memcpy and memmove copy provenance, indeterminate bytes and effective types; an overlap other than memmove's traps overlap in both modes where ASan reports it; a null argument, each pointer parameter's, nullArg in detection mode; a store past the array its access's trap"
 
 -- ctype.h and setlocale, in C (tests/locations/chars.c): each defined case
 -- gives gcc's and clang's result in both modes, the natives run with no
@@ -4409,7 +4413,8 @@ private def runStrto : IO Unit := do
     150300, 100, 100, 100, 100, 70700, 50200, -160500, 0, 0, 0, 0, 559751901, -559761999,
     559751935, -559762033, 559752334, 559751600, 119480201, 119482000, 119482035, 119482134,
     12100, 160600, 119470200, -559762033, 1230300, 222, 222, -77, 507, -123, 646352, 85422, -85422]
-  let cases := defs.zipIdx.map fun (v, k) => ((k : Int), v)
+  -- and past the undefined ones, a const char * end, no trap in either mode
+  let cases := defs.zipIdx.map (fun (v, k) => ((k : Int), v)) ++ [(48, 420303)]
   for (k, v) in cases do
     for d in [false, true] do
       match ← runSrc src [.scalar (vi32 k)] d with
@@ -4454,7 +4459,7 @@ private def runStrto : IO Unit := do
         let out ← IO.Process.output { cmd := bin, args := #[toString k] }
         if out.exitCode != 0 || out.stdout != s!"{v}\n" then
           throw (IO.userError s!"strto: f({k}): lean={v} {name} {opt}={repr out.stdout} rc {out.exitCode}")
-  IO.println "strto: strtol, strtoll, strtoul, strtoull, atoi, atol and atoll give glibc's values, end pointers and errno for every base, sign, prefix and limit, as gcc and clang run them; an atoi value int cannot represent traps convRange in detection mode and gives glibc's value in defined mode; a null string nullArg in detection mode"
+  IO.println "strto: strtol, strtoll, strtoul, strtoull, atoi, atol and atoll give glibc's values, end pointers and errno for every base, sign, prefix and limit, as gcc and clang run them; an atoi value int cannot represent traps convRange in detection mode and gives glibc's value in defined mode; a null string nullArg in detection mode; an end declared const char * stored without a trap"
 
 -- the type of a pointer to a function (C11 6.2.5p20, 6.7.6.1): one declared,
 -- cast, compared and rendered, and the conversions 6.3.2.3 does not give,

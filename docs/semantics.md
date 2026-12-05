@@ -3856,7 +3856,7 @@ linked into the program by name; the rest is modeled in Lean as steps, as
   under a reserved name, as `stdlib.c`'s `__lib_strto`; it is linked with
   its unit and marked `lib` as the standard ones are.  `stdlib.c` calls
   `isspace`, so a program naming any of its functions links `ctype.c`
-  and `errno.c` too.
+  and `errno.c` too, and `memcpy`, so its render includes `string.h`.
 - **errno** is an `int` object the library defines, declared by `errno.h`
   as `extern int errno;`, with `EDOM` 33, `ERANGE` 34 and `EILSEQ` 84,
   glibc's values.  It has static storage, so it is 0 at the start
@@ -3892,6 +3892,12 @@ linked into the program by name; the rest is modeled in Lean as steps, as
     marked, so the library itself traps no `signedOverflow`; the end is
     the first byte not read, stored when `endptr` is not null.  Nothing
     converted gives 0 with the end at the start and `errno` unchanged.
+  - The end is stored by `memcpy`, as bytes, not through a `char **`
+    lvalue: 7.22.1.4p5 gives the store to the library and no lvalue
+    type, so `strtol(s, (char **)&e, 10)` with `const char *e` keeps
+    `e`'s declared type and traps nothing in detection mode, as the
+    sanitizers are silent; in allocated storage the end's bytes take
+    `char *`'s record (`copyTys`), as a store would.
   - On overflow, `strtol` and `strtoll` give `LONG_MAX` or `LONG_MIN` and
     `strtoul` and `strtoull` `ULONG_MAX`, with `errno` `ERANGE` (34).  A
     negative number is negated in the unsigned type (7.22.1.4p5), so
@@ -3928,7 +3934,10 @@ linked into the program by name; the rest is modeled in Lean as steps, as
   `strchr` and `strrchr` convert `c` and match the null too.  Their traps
   are their reads', at the program's call: a read past the array is
   `oobDeref`, and a never-written byte that decides a comparison
-  `indetUse`.  `memcmp` reads all `n` bytes of both, as the sanitizers'
+  `indetUse`.  `strcspn`, `strspn` and `strstr` first read the set or
+  needle to its null, as the address sanitizer's checks of them do, since
+  7.1.4p1 makes it a string: an unterminated one is `oobDeref` even when
+  the answer comes before its end.  `memcmp` reads all `n` bytes of both, as the sanitizers'
   `memcmp` checks do, so a size past either array is `oobDeref` and a
   never-written byte among them `indetUse` even after the first
   difference (7.24.4.1p2, 7.24.1p1).  `strncmp`, `memcmp` and `memchr` read
@@ -4047,8 +4056,8 @@ returned, and `errno` at the start, after a store and its three macros,
 gives gcc's and clang's result at `-O0` and `-O2` in both modes; each
 undefined case traps on the line of its call, its location naming no
 library file, the minimum's `abs` the minimum in defined mode; the render
-includes `stdlib.h` and `errno.h`, holds none of the library, compiles,
-and gives the defined cases' results.  `runStrSearch` (over
+includes `stdlib.h`, `string.h` and `errno.h`, holds none of the library,
+compiles, and gives the defined cases' results.  `runStrSearch` (over
 `tests/locations/strsearch.c`): each function on empty and one-byte
 strings and with a match at the start, the middle, the end and none,
 `strchr` and `strrchr` of the null, `strstr` with an empty needle,
@@ -4056,7 +4065,9 @@ strings and with a match at the start, the middle, the end and none,
 shorter and longer than the strings and bytes above 127, gives gcc's and
 clang's result at `-O0` and `-O2` in both modes; `strlen` of an
 unterminated array, `memcmp` past one and `memcmp` past two arrays that
-differ in their first byte trap `oobDeref` and `memchr`
+differ in their first byte, and `strspn`, `strcspn` and `strstr` with an
+unterminated set or needle whose answer comes before its end, trap
+`oobDeref`, and `memchr`
 over a never-written byte `indetUse` on the line of the call in both
 modes; `strlen`, `strcmp` and `strstr` of a null pointer trap `nullArg`
 in detection mode and `nullDeref` in defined mode, and `memcmp`, `memchr`
@@ -4078,7 +4089,10 @@ then read as `short`, do not trap.  Each overlap traps `overlap` in both
 modes on its line; `memcpy`, `memset` and `strncpy` of a null pointer
 with a size of 0 trap `nullArg` in detection mode and return it in
 defined mode; `memcpy(NULL, s, 4)` and `strcpy(NULL, s)` trap `nullArg`
-in detection mode and `nullDeref` in defined mode; a store past the array,
+in detection mode and `nullDeref` in defined mode, as do `memmove`,
+`strcat` and `strncat` to a null pointer and `strcpy` and `strncpy` from
+one, each null known only at run time, while `memmove` from one with a
+size of 0 returns its destination in defined mode; a store past the array,
 `memset` and `strncpy` with a size of `(size_t)-1` included, and a read
 past the source trap `oobDeref`, and `strcpy` into a string
 literal `literalWrite`.  gcc's build under the oracle's gcc+ubsan+asan
@@ -4108,7 +4122,9 @@ and `atoll` in range, each a mix of the value, the end's offset and
 defined mode, natively too, and trap `convRange` on their lines in
 detection mode; `atoi(0)` and `strtol(0, 0, 10)` trap `nullArg` in
 detection mode and `nullDeref` in defined mode, and `strtol` of an
-unterminated `char[2]` `oobDeref`.  pytest:
+unterminated `char[2]` `oobDeref`; `strtol` and `strtoul` storing into a
+`const char *` end through a `(char **)` cast give gcc's and clang's end
+offsets in both modes, with no trap.  pytest:
 `tests/test_frontend.py::test_lib_units`,
 `tests/test_frontend.py::test_string_decls`,
 `tests/test_oracle.py::test_std_headers_agree` with `EDOM`, `ERANGE`,

@@ -3751,11 +3751,24 @@
           }
         },
         {
+          "init": {
+            "e": {
+              "kind": "var",
+              "name": "__lib_s2"
+            },
+            "kind": "cast",
+            "type": {
+              "ptr": {
+                "const": true,
+                "type": "uchar"
+              }
+            }
+          },
           "kind": "decl",
           "loc": {
             "col": 25,
             "file": "string.c",
-            "line": 69
+            "line": 70
           },
           "name": "__lib_q",
           "type": {
@@ -3763,6 +3776,50 @@
               "const": true,
               "type": "uchar"
             }
+          }
+        },
+        {
+          "body": [
+            {
+              "expr": {
+                "kind": "incdec",
+                "op": "++",
+                "pos": "post",
+                "target": {
+                  "kind": "var",
+                  "name": "__lib_q"
+                }
+              },
+              "kind": "exprstmt",
+              "loc": {
+                "col": 9,
+                "file": "string.c",
+                "line": 72
+              }
+            }
+          ],
+          "cond": {
+            "kind": "binop",
+            "l": {
+              "e": {
+                "kind": "var",
+                "name": "__lib_q"
+              },
+              "kind": "deref"
+            },
+            "op": "!=",
+            "r": {
+              "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
+              "value": 0
+            }
+          },
+          "kind": "while",
+          "loc": {
+            "col": 5,
+            "file": "string.c",
+            "line": 71
           }
         },
         {
@@ -3776,7 +3833,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 71
+                "line": 74
               },
               "op": "=",
               "rhs": {
@@ -3809,7 +3866,7 @@
                   "loc": {
                     "col": 13,
                     "file": "string.c",
-                    "line": 73
+                    "line": 76
                   }
                 }
               ],
@@ -3856,7 +3913,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 72
+                "line": 75
               }
             },
             {
@@ -3881,7 +3938,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 74
+                "line": 77
               },
               "then": [
                 {
@@ -3889,7 +3946,7 @@
                   "loc": {
                     "col": 13,
                     "file": "string.c",
-                    "line": 75
+                    "line": 78
                   }
                 }
               ]
@@ -3908,7 +3965,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 76
+                "line": 79
               }
             }
           ],
@@ -3933,7 +3990,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 70
+            "line": 73
           }
         },
         {
@@ -3941,7 +3998,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 78
+            "line": 81
           },
           "value": {
             "e": {
@@ -4014,7 +4071,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 82
+            "line": 85
           }
         },
         {
@@ -4035,7 +4092,7 @@
           "loc": {
             "col": 25,
             "file": "string.c",
-            "line": 83
+            "line": 86
           },
           "name": "__lib_a",
           "type": {
@@ -4054,7 +4111,7 @@
           "loc": {
             "col": 25,
             "file": "string.c",
-            "line": 84
+            "line": 87
           },
           "name": "__lib_p",
           "type": {
@@ -4080,7 +4137,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 86
+                "line": 89
               }
             }
           ],
@@ -4105,7 +4162,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 85
+            "line": 88
           }
         },
         {
@@ -4113,7 +4170,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 87
+            "line": 90
           },
           "value": {
             "e": {
@@ -4141,7 +4198,7 @@
       "loc": {
         "col": 8,
         "file": "string.c",
-        "line": 81
+        "line": 84
       },
       "name": "strlen",
       "params": [
@@ -4177,7 +4234,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 91
+            "line": 94
           }
         },
         {
@@ -4195,7 +4252,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 92
+            "line": 95
           }
         },
         {
@@ -4216,7 +4273,7 @@
           "loc": {
             "col": 25,
             "file": "string.c",
-            "line": 93
+            "line": 96
           },
           "name": "__lib_a",
           "type": {
@@ -4244,7 +4301,7 @@
           "loc": {
             "col": 25,
             "file": "string.c",
-            "line": 94
+            "line": 97
           },
           "name": "__lib_b",
           "type": {
@@ -4279,7 +4336,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 96
+                "line": 99
               },
               "then": [
                 {
@@ -4287,7 +4344,7 @@
                   "loc": {
                     "col": 13,
                     "file": "string.c",
-                    "line": 97
+                    "line": 100
                   },
                   "value": {
                     "kind": "binop",
@@ -4332,7 +4389,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 98
+                "line": 101
               },
               "then": [
                 {
@@ -4340,7 +4397,7 @@
                   "loc": {
                     "col": 13,
                     "file": "string.c",
-                    "line": 99
+                    "line": 102
                   },
                   "value": {
                     "kind": "intlit",
@@ -4365,7 +4422,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 100
+                "line": 103
               }
             },
             {
@@ -4382,7 +4439,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 101
+                "line": 104
               }
             },
             {
@@ -4399,7 +4456,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 102
+                "line": 105
               }
             }
           ],
@@ -4421,7 +4478,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 95
+            "line": 98
           }
         },
         {
@@ -4429,7 +4486,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 104
+            "line": 107
           },
           "value": {
             "kind": "intlit",
@@ -4444,7 +4501,7 @@
       "loc": {
         "col": 5,
         "file": "string.c",
-        "line": 90
+        "line": 93
       },
       "name": "strncmp",
       "params": [
@@ -4493,7 +4550,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 109
+            "line": 112
           }
         },
         {
@@ -4514,7 +4571,7 @@
           "loc": {
             "col": 25,
             "file": "string.c",
-            "line": 110
+            "line": 113
           },
           "name": "__lib_p",
           "type": {
@@ -4535,7 +4592,7 @@
           "loc": {
             "col": 25,
             "file": "string.c",
-            "line": 111
+            "line": 114
           },
           "name": "__lib_r",
           "type": {
@@ -4558,7 +4615,7 @@
           "loc": {
             "col": 19,
             "file": "string.c",
-            "line": 112
+            "line": 115
           },
           "name": "__lib_ch",
           "type": "uchar"
@@ -4585,7 +4642,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 114
+                "line": 117
               },
               "then": [
                 {
@@ -4597,7 +4654,7 @@
                   "loc": {
                     "col": 13,
                     "file": "string.c",
-                    "line": 115
+                    "line": 118
                   },
                   "op": "=",
                   "rhs": {
@@ -4621,7 +4678,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 116
+                "line": 119
               }
             }
           ],
@@ -4646,7 +4703,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 113
+            "line": 116
           }
         },
         {
@@ -4668,7 +4725,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 118
+            "line": 121
           },
           "then": [
             {
@@ -4680,7 +4737,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 119
+                "line": 122
               },
               "op": "=",
               "rhs": {
@@ -4695,7 +4752,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 120
+            "line": 123
           },
           "value": {
             "e": {
@@ -4714,7 +4771,7 @@
       "loc": {
         "col": 7,
         "file": "string.c",
-        "line": 108
+        "line": 111
       },
       "name": "strrchr",
       "params": [
@@ -4753,7 +4810,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 125
+            "line": 128
           }
         },
         {
@@ -4771,7 +4828,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 126
+            "line": 129
           }
         },
         {
@@ -4792,7 +4849,7 @@
           "loc": {
             "col": 25,
             "file": "string.c",
-            "line": 127
+            "line": 130
           },
           "name": "__lib_a",
           "type": {
@@ -4811,7 +4868,7 @@
           "loc": {
             "col": 25,
             "file": "string.c",
-            "line": 128
+            "line": 131
           },
           "name": "__lib_p",
           "type": {
@@ -4822,11 +4879,24 @@
           }
         },
         {
+          "init": {
+            "e": {
+              "kind": "var",
+              "name": "__lib_s2"
+            },
+            "kind": "cast",
+            "type": {
+              "ptr": {
+                "const": true,
+                "type": "uchar"
+              }
+            }
+          },
           "kind": "decl",
           "loc": {
             "col": 25,
             "file": "string.c",
-            "line": 129
+            "line": 133
           },
           "name": "__lib_q",
           "type": {
@@ -4834,6 +4904,50 @@
               "const": true,
               "type": "uchar"
             }
+          }
+        },
+        {
+          "body": [
+            {
+              "expr": {
+                "kind": "incdec",
+                "op": "++",
+                "pos": "post",
+                "target": {
+                  "kind": "var",
+                  "name": "__lib_q"
+                }
+              },
+              "kind": "exprstmt",
+              "loc": {
+                "col": 9,
+                "file": "string.c",
+                "line": 135
+              }
+            }
+          ],
+          "cond": {
+            "kind": "binop",
+            "l": {
+              "e": {
+                "kind": "var",
+                "name": "__lib_q"
+              },
+              "kind": "deref"
+            },
+            "op": "!=",
+            "r": {
+              "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
+              "value": 0
+            }
+          },
+          "kind": "while",
+          "loc": {
+            "col": 5,
+            "file": "string.c",
+            "line": 134
           }
         },
         {
@@ -4847,7 +4961,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 131
+                "line": 137
               },
               "op": "=",
               "rhs": {
@@ -4880,7 +4994,7 @@
                   "loc": {
                     "col": 13,
                     "file": "string.c",
-                    "line": 133
+                    "line": 139
                   }
                 }
               ],
@@ -4927,7 +5041,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 132
+                "line": 138
               }
             },
             {
@@ -4952,7 +5066,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 134
+                "line": 140
               },
               "then": [
                 {
@@ -4960,7 +5074,7 @@
                   "loc": {
                     "col": 13,
                     "file": "string.c",
-                    "line": 135
+                    "line": 141
                   }
                 }
               ]
@@ -4979,7 +5093,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 136
+                "line": 142
               }
             }
           ],
@@ -5004,7 +5118,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 130
+            "line": 136
           }
         },
         {
@@ -5012,7 +5126,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 138
+            "line": 144
           },
           "value": {
             "e": {
@@ -5040,7 +5154,7 @@
       "loc": {
         "col": 8,
         "file": "string.c",
-        "line": 124
+        "line": 127
       },
       "name": "strspn",
       "params": [
@@ -5085,7 +5199,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 143
+            "line": 149
           }
         },
         {
@@ -5103,7 +5217,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 144
+            "line": 150
           }
         },
         {
@@ -5124,7 +5238,7 @@
           "loc": {
             "col": 25,
             "file": "string.c",
-            "line": 145
+            "line": 151
           },
           "name": "__lib_a",
           "type": {
@@ -5139,7 +5253,7 @@
           "loc": {
             "col": 25,
             "file": "string.c",
-            "line": 146
+            "line": 152
           },
           "name": "__lib_p",
           "type": {
@@ -5150,11 +5264,24 @@
           }
         },
         {
+          "init": {
+            "e": {
+              "kind": "var",
+              "name": "__lib_s2"
+            },
+            "kind": "cast",
+            "type": {
+              "ptr": {
+                "const": true,
+                "type": "uchar"
+              }
+            }
+          },
           "kind": "decl",
           "loc": {
             "col": 25,
             "file": "string.c",
-            "line": 147
+            "line": 154
           },
           "name": "__lib_q",
           "type": {
@@ -5162,6 +5289,50 @@
               "const": true,
               "type": "uchar"
             }
+          }
+        },
+        {
+          "body": [
+            {
+              "expr": {
+                "kind": "incdec",
+                "op": "++",
+                "pos": "post",
+                "target": {
+                  "kind": "var",
+                  "name": "__lib_q"
+                }
+              },
+              "kind": "exprstmt",
+              "loc": {
+                "col": 9,
+                "file": "string.c",
+                "line": 156
+              }
+            }
+          ],
+          "cond": {
+            "kind": "binop",
+            "l": {
+              "e": {
+                "kind": "var",
+                "name": "__lib_q"
+              },
+              "kind": "deref"
+            },
+            "op": "!=",
+            "r": {
+              "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
+              "value": 0
+            }
+          },
+          "kind": "while",
+          "loc": {
+            "col": 5,
+            "file": "string.c",
+            "line": 155
           }
         },
         {
@@ -5175,7 +5346,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 149
+                "line": 158
               },
               "op": "=",
               "rhs": {
@@ -5192,7 +5363,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 150
+                "line": 159
               },
               "op": "=",
               "rhs": {
@@ -5225,7 +5396,7 @@
                   "loc": {
                     "col": 13,
                     "file": "string.c",
-                    "line": 152
+                    "line": 161
                   }
                 },
                 {
@@ -5242,7 +5413,7 @@
                   "loc": {
                     "col": 13,
                     "file": "string.c",
-                    "line": 153
+                    "line": 162
                   }
                 }
               ],
@@ -5289,7 +5460,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 151
+                "line": 160
               }
             },
             {
@@ -5314,7 +5485,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 155
+                "line": 164
               },
               "then": [
                 {
@@ -5322,7 +5493,7 @@
                   "loc": {
                     "col": 13,
                     "file": "string.c",
-                    "line": 156
+                    "line": 165
                   },
                   "value": {
                     "e": {
@@ -5359,7 +5530,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 157
+                "line": 166
               },
               "then": [
                 {
@@ -5367,7 +5538,7 @@
                   "loc": {
                     "col": 13,
                     "file": "string.c",
-                    "line": 158
+                    "line": 167
                   },
                   "value": {
                     "kind": "intlit",
@@ -5392,7 +5563,7 @@
               "loc": {
                 "col": 9,
                 "file": "string.c",
-                "line": 159
+                "line": 168
               }
             }
           ],
@@ -5406,7 +5577,7 @@
           "loc": {
             "col": 5,
             "file": "string.c",
-            "line": 148
+            "line": 157
           }
         }
       ],
@@ -5415,7 +5586,7 @@
       "loc": {
         "col": 7,
         "file": "string.c",
-        "line": 142
+        "line": 148
       },
       "name": "strstr",
       "params": [
@@ -5449,7 +5620,7 @@
           "loc": {
             "col": 24,
             "file": "stdlib.c",
-            "line": 8
+            "line": 9
           },
           "value": {
             "cond": {
@@ -5487,7 +5658,7 @@
       "loc": {
         "col": 5,
         "file": "stdlib.c",
-        "line": 8
+        "line": 9
       },
       "name": "abs",
       "params": [
@@ -5505,7 +5676,7 @@
           "loc": {
             "col": 27,
             "file": "stdlib.c",
-            "line": 10
+            "line": 11
           },
           "value": {
             "cond": {
@@ -5543,7 +5714,7 @@
       "loc": {
         "col": 6,
         "file": "stdlib.c",
-        "line": 10
+        "line": 11
       },
       "name": "labs",
       "params": [
@@ -5561,7 +5732,7 @@
           "loc": {
             "col": 38,
             "file": "stdlib.c",
-            "line": 12
+            "line": 13
           },
           "value": {
             "cond": {
@@ -5599,7 +5770,7 @@
       "loc": {
         "col": 11,
         "file": "stdlib.c",
-        "line": 12
+        "line": 13
       },
       "name": "llabs",
       "params": [
@@ -5617,7 +5788,7 @@
           "loc": {
             "col": 11,
             "file": "stdlib.c",
-            "line": 15
+            "line": 16
           },
           "name": "__lib_r",
           "type": {
@@ -5638,7 +5809,7 @@
           "loc": {
             "col": 5,
             "file": "stdlib.c",
-            "line": 16
+            "line": 17
           },
           "op": "=",
           "rhs": {
@@ -5667,7 +5838,7 @@
           "loc": {
             "col": 5,
             "file": "stdlib.c",
-            "line": 17
+            "line": 18
           },
           "op": "=",
           "rhs": {
@@ -5688,7 +5859,7 @@
           "loc": {
             "col": 5,
             "file": "stdlib.c",
-            "line": 18
+            "line": 19
           },
           "value": {
             "kind": "var",
@@ -5701,7 +5872,7 @@
       "loc": {
         "col": 7,
         "file": "stdlib.c",
-        "line": 14
+        "line": 15
       },
       "name": "div",
       "params": [
@@ -5726,7 +5897,7 @@
           "loc": {
             "col": 12,
             "file": "stdlib.c",
-            "line": 22
+            "line": 23
           },
           "name": "__lib_r",
           "type": {
@@ -5747,7 +5918,7 @@
           "loc": {
             "col": 5,
             "file": "stdlib.c",
-            "line": 23
+            "line": 24
           },
           "op": "=",
           "rhs": {
@@ -5776,7 +5947,7 @@
           "loc": {
             "col": 5,
             "file": "stdlib.c",
-            "line": 24
+            "line": 25
           },
           "op": "=",
           "rhs": {
@@ -5797,7 +5968,7 @@
           "loc": {
             "col": 5,
             "file": "stdlib.c",
-            "line": 25
+            "line": 26
           },
           "value": {
             "kind": "var",
@@ -5810,7 +5981,7 @@
       "loc": {
         "col": 8,
         "file": "stdlib.c",
-        "line": 21
+        "line": 22
       },
       "name": "ldiv",
       "params": [
@@ -5835,7 +6006,7 @@
           "loc": {
             "col": 13,
             "file": "stdlib.c",
-            "line": 29
+            "line": 30
           },
           "name": "__lib_r",
           "type": {
@@ -5856,7 +6027,7 @@
           "loc": {
             "col": 5,
             "file": "stdlib.c",
-            "line": 30
+            "line": 31
           },
           "op": "=",
           "rhs": {
@@ -5885,7 +6056,7 @@
           "loc": {
             "col": 5,
             "file": "stdlib.c",
-            "line": 31
+            "line": 32
           },
           "op": "=",
           "rhs": {
@@ -5906,7 +6077,7 @@
           "loc": {
             "col": 5,
             "file": "stdlib.c",
-            "line": 32
+            "line": 33
           },
           "value": {
             "kind": "var",
@@ -5919,7 +6090,7 @@
       "loc": {
         "col": 9,
         "file": "stdlib.c",
-        "line": 28
+        "line": 29
       },
       "name": "lldiv",
       "params": [
@@ -5954,7 +6125,7 @@
           "loc": {
             "col": 5,
             "file": "stdlib.c",
-            "line": 39
+            "line": 40
           }
         },
         {
@@ -6012,7 +6183,7 @@
           "loc": {
             "col": 5,
             "file": "stdlib.c",
-            "line": 41
+            "line": 42
           },
           "then": [
             {
@@ -6024,7 +6195,7 @@
               "loc": {
                 "col": 9,
                 "file": "stdlib.c",
-                "line": 42
+                "line": 43
               },
               "op": "=",
               "rhs": {
@@ -6039,7 +6210,7 @@
               "loc": {
                 "col": 9,
                 "file": "stdlib.c",
-                "line": 43
+                "line": 44
               },
               "value": {
                 "kind": "intlit",
@@ -6068,7 +6239,7 @@
           "loc": {
             "col": 25,
             "file": "stdlib.c",
-            "line": 45
+            "line": 46
           },
           "name": "__lib_p",
           "type": {
@@ -6089,7 +6260,7 @@
           "loc": {
             "col": 25,
             "file": "stdlib.c",
-            "line": 46
+            "line": 47
           },
           "name": "__lib_x",
           "type": {
@@ -6115,7 +6286,7 @@
               "loc": {
                 "col": 9,
                 "file": "stdlib.c",
-                "line": 48
+                "line": 49
               }
             }
           ],
@@ -6136,7 +6307,7 @@
           "loc": {
             "col": 5,
             "file": "stdlib.c",
-            "line": 47
+            "line": 48
           }
         },
         {
@@ -6161,7 +6332,7 @@
           "loc": {
             "col": 9,
             "file": "stdlib.c",
-            "line": 49
+            "line": 50
           },
           "name": "__lib_neg",
           "type": "int"
@@ -6209,7 +6380,7 @@
           "loc": {
             "col": 5,
             "file": "stdlib.c",
-            "line": 50
+            "line": 51
           },
           "then": [
             {
@@ -6226,7 +6397,7 @@
               "loc": {
                 "col": 9,
                 "file": "stdlib.c",
-                "line": 51
+                "line": 52
               }
             }
           ]
@@ -6359,7 +6530,7 @@
               "loc": {
                 "col": 12,
                 "file": "stdlib.c",
-                "line": 57
+                "line": 58
               },
               "then": [
                 {
@@ -6371,7 +6542,7 @@
                   "loc": {
                     "col": 9,
                     "file": "stdlib.c",
-                    "line": 58
+                    "line": 59
                   },
                   "op": "=",
                   "rhs": {
@@ -6414,7 +6585,7 @@
           "loc": {
             "col": 5,
             "file": "stdlib.c",
-            "line": 52
+            "line": 53
           },
           "then": [
             {
@@ -6426,7 +6597,7 @@
               "loc": {
                 "col": 9,
                 "file": "stdlib.c",
-                "line": 54
+                "line": 55
               },
               "op": "=",
               "rhs": {
@@ -6453,7 +6624,7 @@
               "loc": {
                 "col": 9,
                 "file": "stdlib.c",
-                "line": 55
+                "line": 56
               },
               "op": "+=",
               "rhs": {
@@ -6472,7 +6643,7 @@
               "loc": {
                 "col": 9,
                 "file": "stdlib.c",
-                "line": 56
+                "line": 57
               },
               "op": "=",
               "rhs": {
@@ -6493,7 +6664,7 @@
           "loc": {
             "col": 25,
             "file": "stdlib.c",
-            "line": 59
+            "line": 60
           },
           "name": "__lib_d",
           "type": {
@@ -6514,7 +6685,7 @@
           "loc": {
             "col": 24,
             "file": "stdlib.c",
-            "line": 60
+            "line": 61
           },
           "name": "__lib_m",
           "type": "ullong"
@@ -6530,7 +6701,7 @@
           "loc": {
             "col": 9,
             "file": "stdlib.c",
-            "line": 61
+            "line": 62
           },
           "name": "__lib_ov",
           "type": "int"
@@ -6540,7 +6711,7 @@
           "loc": {
             "col": 9,
             "file": "stdlib.c",
-            "line": 62
+            "line": 63
           },
           "name": "__lib_v",
           "type": "int"
@@ -6672,7 +6843,7 @@
                           "loc": {
                             "col": 13,
                             "file": "stdlib.c",
-                            "line": 71
+                            "line": 72
                           }
                         }
                       ],
@@ -6680,7 +6851,7 @@
                       "loc": {
                         "col": 14,
                         "file": "stdlib.c",
-                        "line": 68
+                        "line": 69
                       },
                       "then": [
                         {
@@ -6692,7 +6863,7 @@
                           "loc": {
                             "col": 13,
                             "file": "stdlib.c",
-                            "line": 69
+                            "line": 70
                           },
                           "op": "=",
                           "rhs": {
@@ -6730,7 +6901,7 @@
                   "loc": {
                     "col": 14,
                     "file": "stdlib.c",
-                    "line": 66
+                    "line": 67
                   },
                   "then": [
                     {
@@ -6742,7 +6913,7 @@
                       "loc": {
                         "col": 13,
                         "file": "stdlib.c",
-                        "line": 67
+                        "line": 68
                       },
                       "op": "=",
                       "rhs": {
@@ -6780,7 +6951,7 @@
               "loc": {
                 "col": 9,
                 "file": "stdlib.c",
-                "line": 64
+                "line": 65
               },
               "then": [
                 {
@@ -6792,7 +6963,7 @@
                   "loc": {
                     "col": 13,
                     "file": "stdlib.c",
-                    "line": 65
+                    "line": 66
                   },
                   "op": "=",
                   "rhs": {
@@ -6832,7 +7003,7 @@
               "loc": {
                 "col": 9,
                 "file": "stdlib.c",
-                "line": 72
+                "line": 73
               },
               "then": [
                 {
@@ -6840,7 +7011,7 @@
                   "loc": {
                     "col": 13,
                     "file": "stdlib.c",
-                    "line": 73
+                    "line": 74
                   }
                 }
               ]
@@ -6886,7 +7057,7 @@
                   "loc": {
                     "col": 13,
                     "file": "stdlib.c",
-                    "line": 77
+                    "line": 78
                   },
                   "op": "=",
                   "rhs": {
@@ -6915,7 +7086,7 @@
               "loc": {
                 "col": 9,
                 "file": "stdlib.c",
-                "line": 74
+                "line": 75
               },
               "then": [
                 {
@@ -6927,7 +7098,7 @@
                   "loc": {
                     "col": 13,
                     "file": "stdlib.c",
-                    "line": 75
+                    "line": 76
                   },
                   "op": "=",
                   "rhs": {
@@ -6953,7 +7124,7 @@
               "loc": {
                 "col": 9,
                 "file": "stdlib.c",
-                "line": 78
+                "line": 79
               }
             }
           ],
@@ -6967,35 +7138,29 @@
           "loc": {
             "col": 5,
             "file": "stdlib.c",
-            "line": 63
+            "line": 64
           }
         },
         {
-          "cond": {
-            "kind": "binop",
-            "l": {
-              "kind": "var",
-              "name": "__lib_p"
+          "init": {
+            "cond": {
+              "kind": "binop",
+              "l": {
+                "kind": "var",
+                "name": "__lib_p"
+              },
+              "op": "!=",
+              "r": {
+                "kind": "var",
+                "name": "__lib_d"
+              }
             },
-            "op": "==",
-            "r": {
-              "kind": "var",
-              "name": "__lib_d"
-            }
-          },
-          "kind": "if",
-          "loc": {
-            "col": 5,
-            "file": "stdlib.c",
-            "line": 81
-          },
-          "then": [
-            {
+            "f": {
               "cond": {
                 "kind": "binop",
                 "l": {
                   "kind": "var",
-                  "name": "__lib_end"
+                  "name": "__lib_x"
                 },
                 "op": "!=",
                 "r": {
@@ -7005,83 +7170,50 @@
                   "value": 0
                 }
               },
-              "kind": "if",
-              "loc": {
-                "col": 9,
-                "file": "stdlib.c",
-                "line": 82
-              },
-              "then": [
-                {
-                  "kind": "assign",
-                  "lhs": {
-                    "e": {
-                      "kind": "var",
-                      "name": "__lib_end"
-                    },
-                    "kind": "deref"
-                  },
-                  "loc": {
-                    "col": 14,
-                    "file": "stdlib.c",
-                    "line": 83
-                  },
-                  "op": "=",
-                  "rhs": {
-                    "cond": {
-                      "kind": "binop",
-                      "l": {
-                        "kind": "var",
-                        "name": "__lib_x"
-                      },
-                      "op": "!=",
-                      "r": {
-                        "kind": "intlit",
-                        "radix": 10,
-                        "suffix": "",
-                        "value": 0
-                      }
-                    },
-                    "f": {
-                      "e": {
-                        "kind": "var",
-                        "name": "__lib_s"
-                      },
-                      "kind": "cast",
-                      "type": {
-                        "ptr": "char"
-                      }
-                    },
-                    "kind": "ternary",
-                    "t": {
-                      "e": {
-                        "kind": "var",
-                        "name": "__lib_x"
-                      },
-                      "kind": "cast",
-                      "type": {
-                        "ptr": "char"
-                      }
-                    }
-                  }
+              "f": {
+                "e": {
+                  "kind": "var",
+                  "name": "__lib_s"
+                },
+                "kind": "cast",
+                "type": {
+                  "ptr": "char"
                 }
-              ]
-            },
-            {
-              "kind": "return",
-              "loc": {
-                "col": 9,
-                "file": "stdlib.c",
-                "line": 84
               },
-              "value": {
-                "kind": "intlit",
-                "radix": 10,
-                "suffix": "",
-                "value": 0
+              "kind": "ternary",
+              "t": {
+                "e": {
+                  "kind": "var",
+                  "name": "__lib_x"
+                },
+                "kind": "cast",
+                "type": {
+                  "ptr": "char"
+                }
+              }
+            },
+            "kind": "ternary",
+            "t": {
+              "e": {
+                "kind": "var",
+                "name": "__lib_p"
+              },
+              "kind": "cast",
+              "type": {
+                "ptr": "char"
               }
             }
-          ]
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 10,
+            "file": "stdlib.c",
+            "line": 83
+          },
+          "name": "__lib_e",
+          "type": {
+            "ptr": "char"
+          }
         },
         {
           "cond": {
@@ -7102,33 +7234,75 @@
           "loc": {
             "col": 5,
             "file": "stdlib.c",
+            "line": 84
+          },
+          "then": [
+            {
+              "expr": {
+                "args": [
+                  {
+                    "kind": "var",
+                    "name": "__lib_end"
+                  },
+                  {
+                    "e": {
+                      "kind": "var",
+                      "name": "__lib_e"
+                    },
+                    "kind": "addrof"
+                  },
+                  {
+                    "e": {
+                      "kind": "var",
+                      "name": "__lib_e"
+                    },
+                    "kind": "sizeof"
+                  }
+                ],
+                "kind": "call",
+                "name": "memcpy"
+              },
+              "kind": "exprstmt",
+              "loc": {
+                "col": 9,
+                "file": "stdlib.c",
+                "line": 85
+              }
+            }
+          ]
+        },
+        {
+          "cond": {
+            "kind": "binop",
+            "l": {
+              "kind": "var",
+              "name": "__lib_p"
+            },
+            "op": "==",
+            "r": {
+              "kind": "var",
+              "name": "__lib_d"
+            }
+          },
+          "kind": "if",
+          "loc": {
+            "col": 5,
+            "file": "stdlib.c",
             "line": 86
           },
           "then": [
             {
-              "kind": "assign",
-              "lhs": {
-                "e": {
-                  "kind": "var",
-                  "name": "__lib_end"
-                },
-                "kind": "deref"
-              },
+              "kind": "return",
               "loc": {
-                "col": 10,
+                "col": 9,
                 "file": "stdlib.c",
                 "line": 87
               },
-              "op": "=",
-              "rhs": {
-                "e": {
-                  "kind": "var",
-                  "name": "__lib_p"
-                },
-                "kind": "cast",
-                "type": {
-                  "ptr": "char"
-                }
+              "value": {
+                "kind": "intlit",
+                "radix": 10,
+                "suffix": "",
+                "value": 0
               }
             }
           ]
@@ -7333,7 +7507,7 @@
       "loc": {
         "col": 20,
         "file": "stdlib.c",
-        "line": 38
+        "line": 39
       },
       "name": "__lib_strto",
       "params": [

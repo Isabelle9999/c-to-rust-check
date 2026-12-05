@@ -80,5 +80,12 @@ int f(int k) {
     /* a size of (size_t)-1 */
     if (k == 49) return chk(memset(d, 0, (size_t)(k - 50)), d, 8);
     if (k == 50) return chk(strncpy(d, "ab", (size_t)(k - 51)), d, 8);
+    /* a null known at run time, each pointer argument */
+    if (k == 51) { char *nul = k > 100 ? d : NULL; return memmove(nul, s, 4) == NULL; }
+    if (k == 52) { char *nul = k > 100 ? d : NULL; return strcat(nul, s) == NULL; }
+    if (k == 53) { char *nul = k > 100 ? d : NULL; return strncat(nul, s, 1) == NULL; }
+    if (k == 54) { char *nul = k > 100 ? d : NULL; return chk(strcpy(d, nul), d, 8); }
+    if (k == 55) { char *nul = k > 100 ? d : NULL; return chk(strncpy(d, nul, 2), d, 8); }
+    if (k == 56) { char *nul = k > 100 ? d : NULL; return chk(memmove(d, nul, 0), d, 8); }
     return -2;
 }
