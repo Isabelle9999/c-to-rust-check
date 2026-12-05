@@ -3,6 +3,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <limits.h>
+#include <string.h>
 #include "lib.h"
 
 int abs(int __lib_n) { return __lib_n < 0 ? -__lib_n : __lib_n; }
@@ -77,14 +78,13 @@ unsigned long long __lib_strto(const char *__lib_s, char **__lib_end, int __lib_
             __lib_m = __lib_m * __lib_b + __lib_v;
         __lib_p++;
     }
-    /* nothing converted: the start, or a lone 0x's x */
-    if (__lib_p == __lib_d) {
-        if (__lib_end != 0)
-            *__lib_end = __lib_x != 0 ? (char *)__lib_x : (char *)__lib_s;
-        return 0;
-    }
+    /* nothing converted: the start, or a lone 0x's x; stored as bytes,
+       its object's type kept */
+    char *__lib_e = __lib_p != __lib_d ? (char *)__lib_p : __lib_x != 0 ? (char *)__lib_x : (char *)__lib_s;
     if (__lib_end != 0)
-        *__lib_end = (char *)__lib_p;
+        memcpy(__lib_end, &__lib_e, sizeof __lib_e);
+    if (__lib_p == __lib_d)
+        return 0;
     if (__lib_sgn) {
         unsigned long long __lib_lim = __lib_neg ? (unsigned long long)LONG_MAX + 1 : LONG_MAX;
         if (__lib_ov || __lib_m > __lib_lim) {

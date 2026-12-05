@@ -255,7 +255,8 @@ def freeAll (m : Mem) (ids : List BlockId) : Mem :=
 -- objects, the ones it leaves end and the ones it enters start them
 -- indeterminate (6.2.4p6, 6.8p3); a scalar whose declaration it passes in
 -- a list it enters has no value, and in one both ends share keeps the value
--- it has, none if not bound yet
+-- it has, none if not bound yet; a const object whose declaration it
+-- passes is read-only, as initObj leaves it (D1)
 def jump (c : Config) (l : String) (n : Nat) (k : Kont) : Except Outcome (Kont × Env × Mem) :=
   let f := curFn c
   match c.funcs[f]? with
@@ -280,12 +281,16 @@ def jump (c : Config) (l : String) (n : Nat) (k : Kont) : Except Outcome (Kont �
       | some (m, os, nids) =>
           -- at level d the statements between a goto and the label after
           -- it, and below, those before the label's position
-          let at_d := match lv[d]?, pg[d]? with
-            | some (ss, i, _), some (j, _) => if j < i then declsIn ((ss.drop (j + 1)).take (i - j - 1)) else []
+          let pd := match lv[d]?, pg[d]? with
+            | some (ss, i, _), some (j, _) => if j < i then (ss.drop (j + 1)).take (i - j - 1) else []
             | _, _ => []
-          let xs := (lv.drop (d + 1)).flatMap fun (ss, i, _) => declsIn (ss.take i)
-          let sc := at_d.foldl (fun sc x => if sc.contains x then sc else sc.insert x none) c.env.scalars
-          let env := { c.env with objs := os, scalars := xs.foldl (fun sc x => sc.insert x none) sc }
+          let pe := (lv.drop (d + 1)).map fun (ss, i, _) => ss.take i
+          let sc := (declsIn pd).foldl (fun sc x => if sc.contains x then sc else sc.insert x none) c.env.scalars
+          let env := { c.env with objs := os, scalars := (pe.flatMap declsIn).foldl (fun sc x => sc.insert x none) sc }
+          -- passed const objects
+          let m := (pd :: pe).flatMap blockObjs |>.foldl (fun m (x, _) => match os[x]? with
+            | some (ty, b) => if topConst ty then setReadOnly m b else m
+            | none         => m) m
           match kontAt cf.body .stop none ((fs.drop (fs.length - nk)).reverse ++ nids) pl with
           | none    => .error (.trapped (.unknownLabel l))
           | some k' => .ok (k', env, m)
@@ -326,15 +331,17 @@ def heapBlock (m : Mem) (p : Ptr) : Except Trap BlockId := do
 -- callee's value, determinate (D5); a null one is nullDeref, as fp(x) is
 -- (*fp)(x); one at no function's own address, or at a function whose type
 -- the pointee is not compatible with, is badFnCall (6.3.2.3p8). enums are
--- resolved before a run, so one enum for another is not trapped
+-- resolved before a run, so one enum for another is not trapped. a library
+-- function's type is its prototype's (libFnType?), its call the step a
+-- call by name takes
 def fnOf (c : Config) (fe : CExpr) : Except Trap String := do
   let .ptr pt p ← evalDet (seen c.mem c.env [fe]) c.env fe | throw (.notCore "callptr")
   if p.addr == 0 then throw .nullDeref
   let some b := p.prov | throw .badFnCall
   let some f := c.fns[b]? | throw .badFnCall
   if (objPtr c.mem b).addr != p.addr then throw .badFnCall
-  let some cf := c.funcs[f]? | throw (.unknownFunction f)
-  if !compatible [] pt (fnType cf) then throw .badFnCall
+  let some t := (c.funcs[f]?.map fnType) <|> libFnType? f | throw (.unknownFunction f)
+  if !compatible [] pt t then throw .badFnCall
   return f
 
 -- the bytes left in p's block from p
@@ -639,8 +646,9 @@ def scanIn (det : Bool) (mem : Mem) (fv : Value) (inp : List UInt8) :
 
 -- scanIn, then each store through its pointer in vs, in order (p10): an
 -- integer at the pointee's type by store, a value 64 bits, the
--- conversion's type or the object's cannot hold scanRange in detection
--- mode, else as glibc stores it, reduced to the object's width; a type the
+-- conversion's type or the object's cannot hold, or an object of the
+-- conversion's other signedness (p12), scanRange in detection mode, else
+-- as glibc stores it, reduced to the object's width; a type the
 -- object's effective type refuses aliasViolation there, by effTypeOk as
 -- storeAt; c's, s's
 -- and ['s bytes by storeChars. the memory, the bytes consumed, the result
@@ -651,9 +659,10 @@ def scanCall (det : Bool) (mem : Mem) (fv : Value) (inp : List UInt8) (vs : List
 where
   go (mem : Mem) : List Asg → List Value → Except Trap Mem
     | [], _ => pure mem
-    | .int v ok :: as, .ptr t p :: vs => do
+    | .int v ct ok :: as, .ptr t p :: vs => do
         let .scalar it _ := t | throw (.notCore "io-arg")
-        if det && !(ok && it.minVal x86_64 ≤ v && v ≤ it.maxVal x86_64) then throw .scanRange
+        if det && !(ok && it.signed == ct.signed && it.minVal x86_64 ≤ v && v ≤ it.maxVal x86_64) then
+          throw .scanRange
         effTypeOk det mem t p
         let m ← (store mem p (.int it (mkVal it v).toIntVal)).mapError memTrap
         go (if det then recordEffTy m t p else m) as vs
@@ -693,7 +702,10 @@ def IOState.line (io : IOState) (n : Nat) : List UInt8 :=
 -- newline, and stores them and a null (7.21.7.2p2): n <= 0 gives a null
 -- pointer and n = 1 stores the null alone, as glibc does; the end before
 -- any byte, or f stdout or stderr, gives a null pointer, nothing stored
--- (p3). the stream is checked first (7.1.4p1). no trap writes output.
+-- (p3). the stream is checked first, then s, which points at a byte of a
+-- live, modifiable array before anything returns, so a null, dead,
+-- one-past or read-only s traps its store's trap (7.1.4p1). no trap
+-- writes output.
 -- exit(status) ends the run, from any call depth, with its status as
 -- given (7.22.4.4p5). 7.21.6's output, formed by printfOut before any
 -- byte is stored: printf writes it to stdout (7.21.6.3p2) and fprintf to
@@ -747,6 +759,9 @@ def ioCall (mem : Mem) (env : Env) (files : Std.HashMap BlockId Nat) (io : IOSta
   | .fgets, [sv, nv, f] =>
       let k ← streamOf mem files f
       let .ptr _ q := sv | throw (.notCore "io-arg")
+      -- s at a byte of a live, modifiable array, stored to or not
+      let _ ← (storeBytes mem q []).mapError memTrap
+      let _ ← (loadBytes mem q 1).mapError memTrap
       let n := toInt nv
       let null : Value := .ptr (.scalar mkCharType false) ⟨0, none⟩
       if n ≤ 0 then return (mem, io, some null)

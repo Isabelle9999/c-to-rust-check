@@ -66,7 +66,10 @@ size_t strcspn(const char *__lib_s1, const char *__lib_s2) {
     __lib_nonnull(__lib_s2);
     const unsigned char *__lib_a = (const unsigned char *)__lib_s1;
     const unsigned char *__lib_p = __lib_a;
-    const unsigned char *__lib_q;
+    /* the set read to its null */
+    const unsigned char *__lib_q = (const unsigned char *)__lib_s2;
+    while (*__lib_q != 0)
+        __lib_q++;
     while (*__lib_p != 0) {
         __lib_q = (const unsigned char *)__lib_s2;
         while (*__lib_q != 0 && *__lib_q != *__lib_p)
@@ -126,7 +129,10 @@ size_t strspn(const char *__lib_s1, const char *__lib_s2) {
     __lib_nonnull(__lib_s2);
     const unsigned char *__lib_a = (const unsigned char *)__lib_s1;
     const unsigned char *__lib_p = __lib_a;
-    const unsigned char *__lib_q;
+    /* the set read to its null */
+    const unsigned char *__lib_q = (const unsigned char *)__lib_s2;
+    while (*__lib_q != 0)
+        __lib_q++;
     while (*__lib_p != 0) {
         __lib_q = (const unsigned char *)__lib_s2;
         while (*__lib_q != 0 && *__lib_q != *__lib_p)
@@ -144,7 +150,10 @@ char *strstr(const char *__lib_s1, const char *__lib_s2) {
     __lib_nonnull(__lib_s2);
     const unsigned char *__lib_a = (const unsigned char *)__lib_s1;
     const unsigned char *__lib_p;
-    const unsigned char *__lib_q;
+    /* the needle read to its null */
+    const unsigned char *__lib_q = (const unsigned char *)__lib_s2;
+    while (*__lib_q != 0)
+        __lib_q++;
     while (1) {
         __lib_p = __lib_a;
         __lib_q = (const unsigned char *)__lib_s2;

@@ -13,12 +13,19 @@ inductive RunResult where
   | stuck       (c : Config)
   deriving Repr, BEq
 
--- pick the right location for a trap about to be raised from config c: in
--- the library's own functions, the program's call of the outermost of them
+-- in the library's own functions, the program's call of the outermost of
+-- them: where any outcome there is reported
+private def libLoc (c : Config) : Option (Option Loc) :=
+  (c.calls.takeWhile (fun fr => (c.funcs[fr.callee]?.map (·.lib)).getD false)).getLast?.map
+    (·.callerLoc)
+
+-- an outcome's location other than a trap's: libLoc's, else curLoc
+private def outLoc (c : Config) : Option Loc := (libLoc c).getD c.curLoc
+
+-- pick the right location for a trap about to be raised from config c
 private def trapLoc (c : Config) (t : Trap) : Option Loc :=
-  let lib := c.calls.takeWhile (fun fr => (c.funcs[fr.callee]?.map (·.lib)).getD false)
-  match lib.getLast?, t with
-  | some fr, _ => fr.callerLoc
+  match libLoc c, t with
+  | some l, _ => l
   | none, .noReturnValue _ => c.calls.head?.bind (·.callerLoc)
   | none, _ =>
     match c.cont with
@@ -27,16 +34,16 @@ private def trapLoc (c : Config) (t : Trap) : Option Loc :=
 
 -- fuel-bounded runner; structural recursion on Nat, total
 def run (c : Config) : Nat → RunResult
-  | 0     => .outOfFuel c.curLoc
+  | 0     => .outOfFuel (outLoc c)
   | n + 1 => match step? c with
              | none                      => .stuck c
              | some (.halt (.done v))    => .done v
              | some (.halt (.trapped t)) => .trapped t (trapLoc c t)
-             | some (.halt .outOfMemory) => .outOfMemory c.curLoc
+             | some (.halt .outOfMemory) => .outOfMemory (outLoc c)
              | some (.halt (.exit s))    => .exited s
              | some (.cont c')           => run c' n
 
-theorem run_zero (c : Config) : run c 0 = .outOfFuel c.curLoc := rfl
+theorem run_zero (c : Config) : run c 0 = .outOfFuel (outLoc c) := rfl
 
 theorem run_mono_of_cont {c c' : Config} {n : Nat}
     (hs : step? c = some (.cont c')) : run c (n + 1) = run c' n := by
@@ -75,7 +82,7 @@ private theorem run_halt_stable' (n : Nat) :
           | zero  => omega
           | succ j => simp [run, hs]
         | outOfMemory =>
-          have hrk : run c (k + 1) = .outOfMemory c.curLoc := by simp [run, hs]
+          have hrk : run c (k + 1) = .outOfMemory (outLoc c) := by simp [run, hs]
           rw [hrk] at h; rw [hrk]
           cases m with
           | zero  => omega
@@ -240,7 +247,7 @@ def ioFoot (c : Config) : CExpr → List (Bool × Nat × Nat)
       let sc (fv : Value) (inp : List UInt8) (as : List Value) : List (Bool × Nat × Nat) :=
         match scanIn false m fv inp with
         | .ok (_, ss, _) => (ss.zip as).flatMap fun
-            | (.int _ _, .ptr t q) => st q (typeSize t)
+            | (.int _ _ _, .ptr t q) => st q (typeSize t)
             | (.chars bs, .ptr _ q) => st q bs.length
             | _ => []
         | .error _ => []
@@ -416,12 +423,12 @@ def ending (c : Config) (o : Obs) : Obs :=
 -- run with the observer: run's result (runObs_run), the steps taken, and
 -- the observer
 def runObs (c : Config) (o : Obs) : Nat → Nat × RunResult × Obs
-  | 0     => (0, .outOfFuel c.curLoc, ending c o)
+  | 0     => (0, .outOfFuel (outLoc c), ending c o)
   | n + 1 => match step? c with
              | none                      => (0, .stuck c, ending c o)
              | some (.halt (.done v))    => (0, .done v, ending c o)
              | some (.halt (.trapped t)) => (0, .trapped t (trapLoc c t), ending c o)
-             | some (.halt .outOfMemory) => (0, .outOfMemory c.curLoc, ending c o)
+             | some (.halt .outOfMemory) => (0, .outOfMemory (outLoc c), ending c o)
              | some (.halt (.exit s))    => (0, .exited s, ending c o)
              | some (.cont c')           =>
                  let (k, r, o') := runObs c' (observe c c' o) n
@@ -509,8 +516,9 @@ def renderResult (file : String) (r : RunResult) (structs : List CStructDef := [
     match loc with | .none => "OUTOFMEMORY" | .some l => s!"{locToString file l}: OUTOFMEMORY"
   | .stuck _                  => "STUCK"
 
--- main's exit status: exit's argument, main's return value (5.1.2.2.3) or
--- 0 at its closing brace; read this way only for a run whose entry is main
+-- main's exit status: exit's argument or main's return value (5.1.2.2.3),
+-- its closing brace an elaborated return 0; read this way only for a run
+-- whose entry is main
 def exitStatus : RunResult → Option Int
   | .exited s          => some s
   | .done (some v)     => some (toInt v)

@@ -53,7 +53,8 @@ call, which the core does not carry.
   conversion: an integer of the conversion's type or its signed or
   unsigned counterpart (7.16.1.1p2), a pointer to a character type for
   `%s`, to `void` or a character type for `%p`; for scanf, a pointer to a
-  non-`const` object of the type or its counterpart, or to a non-`const`
+  non-`const` object of the type or of the one of its rank with the other
+  signedness, or to a non-`const`
   character type for `%c`, `%s` and `%[`. Fewer arguments than the format
   takes is rejected; more are evaluated and ignored (7.21.6.1p2,
   7.21.6.2p2). gcc's `-Wformat`, in the oracle builds, rejects these
@@ -71,6 +72,14 @@ call, which the core does not carry.
     parameters does not apply to them; its elaborated form is unchanged.
   - scanf's `%d` into an `unsigned int *` is accepted, as the task gives
     it, though gcc's `-pedantic-errors` rejects it.
+  - Amended 2026-12-03: that acceptance is not 7.16.1.1p2's counterpart
+    rule, which is for `va_arg`'s integer values, not a pointer's pointee;
+    7.21.6.2p12 gives `d` a pointer to a signed integer and `u` one to an
+    unsigned integer, so an object of the other signedness is undefined
+    (J.2 166). gcc and clang accept the call without `-Wformat-signedness`,
+    so it stays accepted, and its store traps `scanRange` in detection mode
+    whatever the value; defined mode stores glibc's value reduced to the
+    object's width. `Asg.int` carries the conversion's type for the check.
   - An `sscanf` string that overlaps a `%s`, `%[` or `%c` destination
     (7.21.6.7p2) is not detected: the string is read to its null before
     any store, so the stores are of the bytes as they were, a deviation
@@ -126,9 +135,11 @@ conversion with widths, each length into an object of its type, `i`'s
 three bases, white space and ordinary bytes, the push-back of `-x`, `12x`
 and `0xg`, stdin's one position with `getchar` and `fgets`, `EOF` at the
 start, the counts at matching failures, a short `%5c`, four scansets, a
-local string, `fscanf` of each stream and `%u` into an `int *`; the four
-out of range store glibc's values in defined mode and trap `scanRange`
-on their lines in detection mode, and `%d` into a `long` through an
+local string and `fscanf` of each stream; the four out of range and the
+three into the other signedness (`%u` into an `int *`, `%d` into an
+`unsigned int *`, `%hhd` into an `unsigned char *`) store glibc's values
+in defined mode and trap `scanRange` on their lines in detection mode,
+and `%d` into a `long` through an
 `int *` traps `aliasViolation` there, as the same store by the program
 does; the six undefined cases trap on their
 lines. gcc's build under the oracle's gcc+ubsan+asan flags reports a

@@ -68,12 +68,12 @@ class Reject(Exception):
     pass
 
 
-def _loc_str(path: str, coord: object | None) -> str:
-    """GNU-format location string: file:line:col or file:line."""
+def _loc_str(path: str, coord: object | None, col: int | None) -> str:
+    """GNU-format location string: file:line:col or file:line, col the
+    source's."""
     if coord is None:
         return ""
     line = getattr(coord, "line", None)
-    col = getattr(coord, "column", None)
     if line is None:
         return ""
     col_part = f":{col}" if col is not None else ""
@@ -306,6 +306,94 @@ _PACK = re.compile(r"pack\s*\(\s*(?:(push)\s*(?:,\s*(\d+)\s*)?|(pop)|(\d+))?\s*\
 # the name read as pycparser reads it
 _MARKER = re.compile(r'# (\d+) "((?:[^"\\]|\\.)*)"')
 
+# a token, or white space or a comment, which gcc -E drops: a literal, a
+# pp-number, a name, a punctuator, any other character
+_TOKEN = re.compile(
+    r"\s+|/\*.*?(?:\*/|$)|//.*"
+    r"|(?:u8|[uUL])?(?:\"(?:[^\"\\]|\\.)*\"?|'(?:[^'\\]|\\.)*'?)"
+    r"|\.?\d(?:[eEpP][+-]|[\w.])*|[A-Za-z_$][\w$]*"
+    r"|%:%:|\.\.\.|<<=|>>=|->|\+\+|--|<<|>>|&&|\|\||##|<:|:>|<%|%>|%:"
+    r"|[<>=!*/%+\-&^|]=|."
+)
+
+
+def _tokens(text: str, start: int) -> list[tuple[int, str]]:
+    """A line's tokens from a column on, each with its column."""
+    return [
+        (m.start() + 1, m[0])
+        for m in _TOKEN.finditer(text, start)
+        if not (m[0].isspace() or m[0].startswith(("/*", "//")))
+    ]
+
+
+def _col_map(pp: str, src: str) -> dict[int, int] | None:
+    """Each token column of a line gcc -E rewrote, to the source's: tokens
+    matched in order, a macro's expansion at its name, the rest of the line
+    at its first token when no match is found; none for an unchanged line.
+    gcc pads a line to its first token's source column."""
+    start = len(pp) - len(pp.lstrip(" "))
+    if pp[start:] == src[start:]:
+        return None
+    p, s = _tokens(pp, start), _tokens(src, start)
+    if not s or s[0][0] != start + 1:
+        return {c: start + 1 for c, _ in p}
+    # tokens alike up to the first macro
+    q = 0
+    while q < len(p) and q < len(s) and p[q][1] == s[q][1]:
+        q += 1
+    out = {p[k][0]: s[k][0] for k in range(q)}
+    P, S = p[q:], s[q:]
+    n, m = len(S), len(P)
+    # a name's invocation ends past its parenthesized arguments, or the line
+    ends = []
+    for i, (_, t) in enumerate(S):
+        e = i + 1
+        if e < n and S[e][1] == "(":
+            depth = 0
+            while e < n:
+                depth += {"(": 1, ")": -1}.get(S[e][1], 0)
+                e += 1
+                if depth == 0:
+                    break
+        ends.append(e if re.match(r"[A-Za-z_$]", t) else -1)
+    # ok[i][j]: S[i:] gives P[j:]; any_[i][j]: so does some P[k:], k >= j
+    ok = [[j == m for j in range(m + 1)] for _ in range(n + 1)]
+    any_ = [[True] * (m + 2) for _ in range(n + 1)]
+    any_[n][m + 1] = False
+    for i in range(n - 1, -1, -1):
+        any_[i][m + 1] = False
+        for j in range(m, -1, -1):
+            if j < m:
+                ok[i][j] = (S[i][1] == P[j][1] and ok[i + 1][j + 1]) or (
+                    ends[i] >= 0 and any_[ends[i]][j]
+                )
+            any_[i][j] = ok[i][j] or any_[i][j + 1]
+    if not ok[0][0]:
+        return {**out, **{c: start + 1 for c, _ in P}}
+    i = j = 0
+    while j < m:
+        if S[i][1] == P[j][1] and ok[i + 1][j + 1]:
+            out[P[j][0]] = S[i][0]
+            i, j = i + 1, j + 1
+            continue
+        e = ends[i]
+        k = next(k for k in range(j, m + 1) if ok[e][k])
+        for c, _ in P[j:k]:
+            out[c] = S[i][0]
+        i, j = e, k
+    return out
+
+
+def _piece(lines: list[str], at: list[int], col: int) -> int:
+    """Of a line gcc split, the last piece starting at or before a column,
+    from 0, gcc padding each piece to its source column."""
+    starts = [
+        i
+        for i in at
+        if lines[i].strip() and len(lines[i]) - len(lines[i].lstrip()) <= col
+    ]
+    return max(starts, default=at[0])
+
 
 def _no_typedef(ty: object) -> object:
     """A type with its use-site typedef names dropped, so a size_t typedef
@@ -455,12 +543,24 @@ def _parse_int_literal(node_type: str, value: str) -> dict:  # type: ignore[type
 # ── exporter ──────────────────────────────────────────────────────────────────
 
 
-def _names(node: Any) -> set[str]:
-    """Every identifier declared or referenced under node."""
+def _names(node: Any, ice: bool = False) -> set[str]:
+    """Every identifier declared or referenced under node; with ice, of an
+    offsetof only its indexes', its type and members naming no object."""
     out: set[str] = set()
     stack = [node]
     while stack:
         n = stack.pop()
+        if (
+            ice
+            and isinstance(n, c_ast.FuncCall)
+            and getattr(n.name, "name", None) == "offsetof"
+        ):
+            d = n.args.exprs[1]
+            while isinstance(d, (c_ast.StructRef, c_ast.ArrayRef)):
+                if isinstance(d, c_ast.ArrayRef):
+                    stack.append(d.subscript)
+                d = d.name
+            continue
         if (
             isinstance(n, (c_ast.Decl, c_ast.ID, c_ast.Enumerator, c_ast.Typedef))
             and n.name
@@ -513,6 +613,7 @@ class Exporter:
         self._register: set[str] = set()  # register objects, this function
         self._lines: list[str] = []  # the preprocessed text, for designators
         self._at: dict[tuple[str, int], list[int]] = {}  # (file, line) → its pieces
+        self._cols: dict[str, tuple] = {}  # unit → its lines, rewritten columns
         self._libs: list[str] = []  # library functions declared, in order
         self._unseen: set[str] = set()  # library functions called undeclared
         self._fnames: set[str] = set()  # functions declared, and library ones
@@ -521,6 +622,7 @@ class Exporter:
         self._main = ""  # the first unit
         self._ren: dict[str, str] = {}  # internal function → its name, this unit
         self._ufn: set[str] = set()  # functions this unit declares
+        self._undef: set[str] = set()  # internal functions it does not define
         self._xobj: dict[str, str] = {}  # external object → its name, program
         self._xdefs: dict[str, str] = {}  # external function → its defining unit
         self._snames: set[str] = set()  # every static's name, program
@@ -543,12 +645,26 @@ class Exporter:
             if basename != os.path.basename(self._main):
                 result["file"] = basename
         if col:
-            result["col"] = col
+            result["col"] = self._col(coord)
         return result
+
+    def _col(self, coord: Any) -> int:
+        """A coord's source column: the current unit's line, else the first
+        unit's that reads it; of a split line, its piece's."""
+        key = (coord.file, coord.line)
+        here = self._cols.get(self._path, ([], {}, {}))
+        for lines, at, cols in [here, *self._cols.values()]:
+            if key in at:
+                p = at[key]
+                m = cols.get(_piece(lines, p, coord.column - 1), {}) if p else {}
+                c = max((c for c in m if c <= coord.column), default=None)
+                return coord.column if c is None else m[c]
+        return int(coord.column)
 
     def _reject(self, coord: object, msg: str) -> None:
         """Raise Reject with GNU-format location prefix when coord is available."""
-        loc = _loc_str(self._path, coord)
+        col = self._col(coord) if getattr(coord, "column", None) else None
+        loc = _loc_str(self._path, coord, col)
         raise Reject(f"{loc}: {msg}" if loc else msg)
 
     def _declare(self, name: str, param: bool = False) -> str:
@@ -921,6 +1037,21 @@ class Exporter:
                 else:
                     at[key] = []
             n += 1
+        # each rewritten piece's columns, to the source's
+        srcs: dict[str, list[str]] = {}
+        cols: dict[int, dict[int, int]] = {}
+        self._cols[path] = (lines, at, cols)
+        for (file_, n), pieces in at.items():
+            if file_ not in srcs:
+                try:
+                    with open(file_, encoding="utf-8", errors="replace") as f:
+                        srcs[file_] = f.read().split("\n")
+                except OSError:
+                    srcs[file_] = []
+            for i in pieces if n <= len(srcs[file_]) else []:
+                m = _col_map(lines[i], srcs[file_][n - 1])
+                if m is not None:
+                    cols[i] = m
         try:
             tree = _Parser().parse(src, filename=path)
         except Exception as exc:
@@ -1034,7 +1165,10 @@ class Exporter:
             for n in blocks:
                 self._hoist[id(n)] = fresh(n.name)
             prior |= {n for n, v in link.items() if v[1]}
-            maps.append((gname, ren, fns))
+            # internal functions the unit does not define (6.9p3)
+            defs = {n.decl.name for n in tree.ext if isinstance(n, c_ast.FuncDef)}
+            undef = {n for n, v in link.items() if v[0] and v[1] and n not in defs}
+            maps.append((gname, ren, fns, undef))
         self._snames = set(self._hoist.values()).union(*(m[0].values() for m in maps))
         self._anon0 = self._enum0 = 0
         parts = [self._unit(u, m) for u, m in zip(units, maps)]
@@ -1215,7 +1349,7 @@ class Exporter:
         program's names for it."""
         self._path, self._lines, self._at, tree = unit
         self._lib = os.path.dirname(os.path.abspath(self._path)) == _LIB
-        self._gname, self._ren, self._ufn = maps
+        self._gname, self._ren, self._ufn, self._undef = maps
         self._typedefs = {}
         self._restrict_count = 0
         self._enums = {}
@@ -1542,9 +1676,10 @@ class Exporter:
         return self._local_type(t)
 
     def _check_dim(self, dim: object, coord: object) -> None:
-        """An array length naming anything but an enumeration constant makes
-        a variable length array, which is not supported."""
-        if any(n not in self._enum_consts for n in _names(dim)):
+        """An array length naming anything but an enumeration constant or
+        an offsetof's type and members makes a variable length array, which
+        is not supported."""
+        if any(n not in self._enum_consts for n in _names(dim, True)):
             self._reject(coord, "RejectVLA")
 
     def _local_type(self, node: object) -> object:
@@ -1734,12 +1869,19 @@ class Exporter:
         if block:
             # a function, so a call by the name stays direct
             key = (id(self._scopes[-1]), name)
-            if proto:
-                self._bproto.add(key)
-            elif self._scopes[-1].get(name) != "":
-                # first in the block: a reused scope id's entry dropped; a
-                # later one keeps the composite's prototype (6.2.7p4)
+            if self._scopes[-1].get(name) != "":
+                # first in the block: the composite with the visible prior
+                # declaration's (6.2.7p4), none past a hiding object
+                sc = next((s for s in reversed(self._scopes[:-1]) if name in s), None)
+                if sc is None:
+                    proto = proto or entry["file"] and entry["proto"]
+                elif sc[name] == "":
+                    proto = proto or (id(sc), name) in self._bproto
+                # a reused scope id's entry dropped
                 self._bproto.discard(key)
+            if proto:
+                # a later one keeps the composite's prototype
+                self._bproto.add(key)
             self._scopes[-1][name] = ""
         else:
             entry["file"] = True
@@ -2112,11 +2254,16 @@ class Exporter:
                     getattr(node, "coord", None),
                     f"RejectUnsupported({node.name} used before its declaration)",
                 )
-            # a designator with no declaration visible (6.5.1p2)
-            if local is None and node.name in _LIB_PROTOS.keys() & _LIB_C:
+            # a designator with no declaration visible (6.5.1p2); a
+            # variadic one's type, which no pointer here has
+            if local is None and node.name in _LIB_PROTOS:
                 if node.name not in self._libs:
                     self._reject(
                         node.coord, f"RejectUnsupported({node.name} undeclared)"
+                    )
+                if "..." in _LIB_PROTOS[node.name][1]:
+                    self._reject(
+                        node.coord, f"RejectUnsupported(address of {node.name})"
                     )
             elif (
                 local is None
@@ -2129,6 +2276,11 @@ class Exporter:
                     self._reject(
                         node.coord, f"RejectUnsupported({node.name} undeclared)"
                     )
+            if local is None and node.name in self._undef:
+                # 6.9p3
+                self._reject(
+                    node.coord, f"RejectUnsupported({node.name} not defined here)"
+                )
             if glob and local is not None:
                 self._seen.add(local)
                 if not self._sizeof:
@@ -2194,6 +2346,13 @@ class Exporter:
         if isinstance(node, c_ast.StructRef):
             return self._member(node)
 
+        # pycparser reads offsetof itself, a keyword
+        if (
+            isinstance(node, c_ast.FuncCall)
+            and getattr(node.name, "name", None) == "offsetof"
+        ):
+            return self._offsetof(node)
+
         if isinstance(node, c_ast.FuncCall):
             # a name no object has is a function's, called by name; any
             # other callee is a pointer to a function (6.5.2.2p1)
@@ -2217,13 +2376,17 @@ class Exporter:
             if name not in _LIB_PROTOS and (e is None or not (e["file"] or inner)):
                 # no declaration visible (6.5.1p2)
                 self._reject(node.coord, f"RejectUnsupported({name} undeclared)")
-            # no visible declaration with a prototype (6.5.2.2p6, 6.2.7p3)
-            if (
-                e is not None
-                and (e["file"] or inner)
-                and not e["proto"]
-                and not any((id(sc), name) in self._bproto for sc in inner)
-            ):
+            if name in self._undef:
+                # internal, its unit defines it nowhere (6.9p3)
+                self._reject(node.coord, f"RejectUnsupported({name} not defined here)")
+            # the visible declaration has no prototype (6.5.2.2p6): the
+            # innermost block's, its composite's, or the file's
+            proto = (
+                (id(inner[-1]), name) in self._bproto
+                if inner
+                else e is not None and e["proto"]
+            )
+            if e is not None and (e["file"] or inner) and not proto:
                 call["noproto"] = True
             return call
 
@@ -2294,6 +2457,31 @@ class Exporter:
             getattr(node, "coord", None), f"RejectUnsupported({type(node).__name__})"
         )
         raise Reject("unreachable")
+
+    def _offsetof(self, node: c_ast.FuncCall) -> dict[str, Any]:
+        """offsetof(type, member-designator) (C11 7.19p3), the repo's
+        stddef.h's macro: the type and the designator's steps, written as
+        an initializer's designators are, which the importer folds to the
+        offset; without stddef.h, undeclared."""
+        hdr = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "include", "stddef.h"
+        )
+        if not any((m := _MARKER.match(t)) and m[2] == hdr for t in self._lines):
+            self._reject(node.coord, "RejectUnsupported(offsetof undeclared)")
+        ty, d = node.args.exprs
+        path: list[dict[str, Any]] = []
+        while isinstance(d, (c_ast.StructRef, c_ast.ArrayRef)):
+            if isinstance(d, c_ast.StructRef):
+                path.append({"field": d.field.name})
+            else:
+                path.append({"index": self._expr(d.subscript)})
+            d = d.name
+        path.append({"field": d.name})
+        return {
+            "kind": "offsetof",
+            "path": path[::-1],
+            "type": self._local_type(ty.type),
+        }
 
     def _string(self, node: c_ast.Constant) -> list[int]:
         """A string literal's bytes, without the null (C11 6.4.5). pycparser
@@ -2407,14 +2595,7 @@ class Exporter:
             why = "not found" if at is None else "read twice"
             self._reject(coord, f"RejectUnsupported(source line {why})")
             raise Reject("unreachable")
-        col = coord.column - 1
-        starts = [
-            i
-            for i in at
-            if self._lines[i].strip()
-            and len(self._lines[i]) - len(self._lines[i].lstrip()) <= col
-        ]
-        return max(starts, default=at[0])
+        return _piece(self._lines, at, coord.column - 1)
 
     def _unary_expr(self, node: c_ast.UnaryOp) -> dict:  # type: ignore[type-arg]
         op = node.op

@@ -111,5 +111,13 @@ int f(int k) {
     if (k == 45) return atoi(0);
     if (k == 46) return (int)strtol(0, 0, 10);
     if (k == 47) { char a[2] = {'1', '2'}; return (int)strtol(a, 0, 10); }
+    /* a const char * end through a cast, a number and nothing converted */
+    if (k == 48) {
+        const char *s = " 42 x", *e = s;
+        long v = strtol(s, (char **)&e, 10);
+        int r = (int)(v * 100 + (e - s));
+        strtoul(s + 3, (char **)&e, 16);
+        return r * 100 + (int)(e - s);
+    }
     return -2;
 }

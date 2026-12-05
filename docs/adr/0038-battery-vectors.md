@@ -35,7 +35,9 @@ that fails.
   only vector file is set aside (`76.json.bak`) gets one `no vectors` row.
 - **crun.** `--defined` makes `--report` run in defined mode, a usage
   error with `--detect`, and `--` ends the options, so no vector's `argv`
-  is read as one. A directory holding neither `main.c` nor `prog.c` is its
+  is read as one. A vector runs in 0035's program mode, `--outcome`, its
+  exit code, stdout and stderr crun's own, its outcome, steps and trap
+  read from the outcome file, `--detect` for detection mode. A directory holding neither `main.c` nor `prog.c` is its
   `.c` files in name order. The runner builds crun once by `lake build
   crun` and runs it from the repo root, its src directory as the program.
   The front end gets no `-I`: its `-iquote` already finds a quoted header
@@ -66,7 +68,8 @@ that fails.
 - **Outcomes.** pass, fail, rejected, unsupported (env), trapped, out of
   fuel, resource (memory) and has_ub, a `has_ub` vector of a rejected or
   unsupported test case keeping that outcome; a stuck run stops the
-  runner. A rejection's reason is crun's last stderr line, its location
+  runner. A rejection's reason is the last line of the outcome file's `message`,
+  the diagnostic crun prints on stderr for a function run, its location
   stripped, found on the first vector that runs and given to the rest.
   Locations are relative to the src directory, rows sorted by test case
   and vector file. The fuel is 10,000,000 steps a vector, each vector's

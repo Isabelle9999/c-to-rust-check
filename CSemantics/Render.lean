@@ -353,7 +353,8 @@ private def libHeader (n : String) : Option String :=
   else none
 
 -- Render a CProgram to compilable C.
--- The real standard headers for the library names it uses come first, so
+-- The real standard headers for the library names it uses come first,
+-- stdlib.h for an allocation function or exit, so
 -- it compiles against the C library the native builds link; then enum
 -- definitions, then structs and unions, then each object with static
 -- storage declared and each function's prototype, all at file scope; then

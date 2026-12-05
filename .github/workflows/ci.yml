@@ -1,13 +1,35 @@
 name: ci
 on: [push, pull_request]
+# the jobs that compile or run C run in ubuntu:26.04, the release the
+# baselines were made on: its glibc 2.43 (bench/baseline/oracle-env.json)
+# and its own archive's gcc and clang at VERSIONS.md's exact versions;
+# python 3.13.13 by a pinned uv, as the Dockerfile installs it. the address
+# sanitizer's leak checker needs SYS_PTRACE in a container.
+env:
+  BASE_PKGS: ca-certificates curl git libc6-dev
+  GCC_PKGS: gcc-15=15.2.0-16ubuntu1 g++-15=15.2.0-16ubuntu1
+  CLANG_PKGS: clang-21=1:21.1.8-6ubuntu1 libclang-rt-21-dev=1:21.1.8-6ubuntu1
+  UV_VERSION: 0.13.7
+  PY_VERSION: 3.13.13
 jobs:
   lean-build:
     runs-on: ubuntu-latest
+    container:
+      image: ubuntu:26.04
+      options: --cap-add=SYS_PTRACE
     steps:
+      - name: toolchain from ubuntu 26.04's archive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends $BASE_PKGS $GCC_PKGS $CLANG_PKGS
+          update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-15 100
+          update-alternatives --install /usr/bin/clang clang /usr/bin/clang-21 100
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
+      - name: python 3.13.13
+        run: |
+          curl -LsSf https://astral.sh/uv/$UV_VERSION/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh
+          uv venv --seed --python $PY_VERSION /opt/py
+          echo /opt/py/bin >> "$GITHUB_PATH"
       - run: pip install -r requirements.txt
       - uses: leanprover/lean-action@v1
   no-sorry:
@@ -29,20 +51,40 @@ jobs:
       - run: pyright frontend/ tests/ bench/ oracle/
   python-test:
     runs-on: ubuntu-latest
+    container:
+      image: ubuntu:26.04
+      options: --cap-add=SYS_PTRACE
     steps:
+      - name: toolchain from ubuntu 26.04's archive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends $BASE_PKGS $GCC_PKGS $CLANG_PKGS
+          update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-15 100
+          update-alternatives --install /usr/bin/clang clang /usr/bin/clang-21 100
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
+      - name: python 3.13.13
+        run: |
+          curl -LsSf https://astral.sh/uv/$UV_VERSION/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh
+          uv venv --seed --python $PY_VERSION /opt/py
+          echo /opt/py/bin >> "$GITHUB_PATH"
       - run: pip install -r requirements.txt
       - run: pytest tests/ -v
   oracle-smoke:
     runs-on: ubuntu-latest
+    container: ubuntu:26.04
     steps:
+      - name: toolchain from ubuntu 26.04's archive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends $BASE_PKGS $GCC_PKGS $CLANG_PKGS
+          update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-15 100
+          update-alternatives --install /usr/bin/clang clang /usr/bin/clang-21 100
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
+      - name: python 3.13.13
+        run: |
+          curl -LsSf https://astral.sh/uv/$UV_VERSION/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh
+          uv venv --seed --python $PY_VERSION /opt/py
+          echo /opt/py/bin >> "$GITHUB_PATH"
       - run: pip install -r requirements.txt
       - name: smoke max2
         run: |
@@ -58,11 +100,22 @@ jobs:
           [ "$out" = "7" ] || { echo "pow2sum: expected 7, got $out"; exit 1; }
   baseline-check:
     runs-on: ubuntu-latest
+    container:
+      image: ubuntu:26.04
+      options: --cap-add=SYS_PTRACE
     steps:
+      - name: toolchain from ubuntu 26.04's archive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends $BASE_PKGS $GCC_PKGS $CLANG_PKGS
+          update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-15 100
+          update-alternatives --install /usr/bin/clang clang /usr/bin/clang-21 100
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
+      - name: python 3.13.13
+        run: |
+          curl -LsSf https://astral.sh/uv/$UV_VERSION/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh
+          uv venv --seed --python $PY_VERSION /opt/py
+          echo /opt/py/bin >> "$GITHUB_PATH"
       - run: pip install -r requirements.txt
       - name: verify clang and sanitizer runtimes
         run: |
@@ -106,22 +159,44 @@ jobs:
           [ "$diff_found" -eq 0 ] || { echo "baseline drift detected"; exit 1; }
   translation-validation:
     runs-on: ubuntu-latest
+    container:
+      image: ubuntu:26.04
+      options: --cap-add=SYS_PTRACE
     steps:
+      - name: toolchain from ubuntu 26.04's archive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends $BASE_PKGS $GCC_PKGS $CLANG_PKGS
+          update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-15 100
+          update-alternatives --install /usr/bin/clang clang /usr/bin/clang-21 100
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
+      - name: python 3.13.13
+        run: |
+          curl -LsSf https://astral.sh/uv/$UV_VERSION/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh
+          uv venv --seed --python $PY_VERSION /opt/py
+          echo /opt/py/bin >> "$GITHUB_PATH"
       - run: pip install -r requirements.txt
       - uses: leanprover/lean-action@v1
       - name: run translation validation
         run: bash scripts/translation_validate.sh
   lean-differential:
     runs-on: ubuntu-latest
+    container:
+      image: ubuntu:26.04
+      options: --cap-add=SYS_PTRACE
     steps:
+      - name: toolchain from ubuntu 26.04's archive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends $BASE_PKGS $GCC_PKGS $CLANG_PKGS
+          update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-15 100
+          update-alternatives --install /usr/bin/clang clang /usr/bin/clang-21 100
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
+      - name: python 3.13.13
+        run: |
+          curl -LsSf https://astral.sh/uv/$UV_VERSION/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh
+          uv venv --seed --python $PY_VERSION /opt/py
+          echo /opt/py/bin >> "$GITHUB_PATH"
       - run: pip install -r requirements.txt
       - uses: leanprover/lean-action@v1
       - name: run lean differential
@@ -129,43 +204,47 @@ jobs:
       - name: run crun smoke test
         run: bash tests/crun_test.sh
   pinned-toolchain-gates:
-    # Explicit pinned-version install rather than building Dockerfile in CI:
-    # a from-scratch image build (apt installs + elan toolchain download)
-    # could not be measured here (no docker daemon available while writing
-    # this), so this job pins gcc-15/clang-21 directly on the runner instead
-    # and documents the reproducibility caveat below. The Dockerfile is
-    # committed for local/self-hosted use where the build cost is paid once.
-    # Pins the *major* gcc/clang version (15 / 21), matching VERSIONS.md;
-    # the exact micro-version strings there were recorded on a point-in-time
-    # snapshot of a newer Ubuntu release and can drift as the PPA / LLVM apt
-    # repo serve whatever micro-version is current — a failure in the
-    # "install pinned" steps below is the intended signal to revisit this
-    # job and VERSIONS.md together, not a flake to retry past.
+    # ubuntu 26.04's own archive has gcc and clang at VERSIONS.md's exact
+    # versions, which the install steps below pin; an install that fails
+    # because the archive moved past them is the intended signal to revisit
+    # this job and VERSIONS.md together, not a flake to retry past.
     runs-on: ubuntu-latest
+    container:
+      image: ubuntu:26.04
+      options: --cap-add=SYS_PTRACE
     steps:
+      - name: toolchain from ubuntu 26.04's archive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends $BASE_PKGS $GCC_PKGS $CLANG_PKGS
+          update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-15 100
+          update-alternatives --install /usr/bin/clang clang /usr/bin/clang-21 100
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
+      - name: python 3.13.13
+        run: |
+          curl -LsSf https://astral.sh/uv/$UV_VERSION/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh
+          uv venv --seed --python $PY_VERSION /opt/py
+          echo /opt/py/bin >> "$GITHUB_PATH"
       - run: pip install -r requirements.txt
       - uses: leanprover/lean-action@v1
       - name: install pinned gcc-15
         run: |
-          sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
-          sudo apt-get update
-          sudo apt-get install -y gcc-15 g++-15
-          sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-15 100
+          apt-get install -y --no-install-recommends $GCC_PKGS
+          update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-15 100
       - name: install pinned clang-21
         run: |
-          wget -O /tmp/llvm.sh https://apt.llvm.org/llvm.sh
-          chmod +x /tmp/llvm.sh
-          sudo /tmp/llvm.sh 21
-          sudo update-alternatives --install /usr/bin/clang clang /usr/bin/clang-21 100
+          apt-get install -y --no-install-recommends $CLANG_PKGS
+          update-alternatives --install /usr/bin/clang clang /usr/bin/clang-21 100
       - name: record installed versions
         run: |
           gcc --version
           clang --version
           python3 --version
+      - name: check pinned majors and glibc
+        run: |
+          gcc --version | head -1 | grep -q ' 15\.'
+          clang --version | head -1 | grep -q 'version 21\.'
+          python3 bench/gen_baselines.py --check
       - run: lake build
       - run: lake test
       - run: bash scripts/translation_validate.sh

@@ -56,7 +56,15 @@ function's own location.
   render as `div_t`, `ldiv_t` and `lldiv_t`.
 - **A trap inside a library function reports the program's call**: the
   `callerLoc` of the outermost of the innermost frames that are calls of
-  library functions (`trapLoc`).
+  library functions (`trapLoc`); so do the step and memory limits there
+  (`outLoc`), so no outcome names a library file.
+- **The step functions as function pointers.** A declared library
+  function the semantics runs as a step, the copying functions, 7.22.3's
+  four, `exit` and 7.21.7's, is a designator with an object as a defined
+  function is, at its prototype's type (`libFnType?`), and a call through
+  a pointer to it takes the step a call by name takes. 7.21.6's, whose
+  prototypes end in an ellipsis no pointer type here has, are rejected as
+  addresses (`RejectUnsupported(address of printf)`).
 - **errno** is 0 at the start (7.5p3), and no library function sets it to
   0. Its header form is an object, `extern int errno;`, defined by the
   library's `errno.c`; the render includes the real `errno.h`, whose
@@ -134,6 +142,18 @@ function's own location.
   - A copy into allocated storage takes the source's records
     (`copyTys`): of allocated storage each byte's, as `realloc` keeps
     them; of a declared object its declared type's scalars.
+- Decided in the milestone's third review:
+  - `strcspn`, `strspn` and `strstr` read the set or needle to its null
+    before searching, as the address sanitizer's checks of them do, since
+    7.1.4p1 makes it a string; stopping at the answer let an unterminated
+    one return normally in detection mode.
+  - `__lib_strto` stores the end by `memcpy`, as bytes: 7.22.1.4p5 gives
+    the store to the library and no lvalue type, so ADR 0029's rule on
+    the program's lvalues does not apply, and `strtol(s, (char **)&e, b)`
+    with `const char *e`, which the sanitizers accept, keeps `e`'s
+    declared type and does not trap `aliasViolation`. stdlib.c includes
+    `string.h` for it, so the render of a program linking stdlib.c
+    includes `string.h` too.
 - Decided in the session that added ctype.h and setlocale:
   - The fourteen are C in `ctype.c`, by comparisons on the `int`, no
     table and no static object, each `is` function returning the bit
@@ -179,7 +199,7 @@ at the start, after a store, and its three macros, in both modes and
 against gcc and clang at `-O0` and `-O2`; each undefined case traps on
 the line of its call, its location naming no library file, the
 minimum's `abs` giving the minimum in defined mode; and the render starts
-with `stdlib.h`'s and `errno.h`'s includes, holds no `__lib_`, no `__div`
+with `stdlib.h`'s, `string.h`'s and `errno.h`'s includes, holds no `__lib_`, no `__div`
 and no definition of `abs`, compiles, and its `f` gives the defined
 cases' results against glibc's own functions.
 `tests/test_frontend.py::test_lib_units` checks the six functions and
@@ -194,7 +214,8 @@ C11 7.1.4p1 (a null pointer argument), 7.24.1p3, 7.24.4p1, 7.24.5.
 `runStrSearch` (over `tests/locations/strsearch.c`) runs each string
 search and compare function's defined cases in both modes against gcc
 and clang at `-O0` and `-O2`; a read past an array traps `oobDeref`,
-`memcmp`'s past two arrays differing in their first byte too, and
+`memcmp`'s past two arrays differing in their first byte too, and an
+unterminated set or needle whose answer comes before its end, and
 a never-written byte `indetUse` at the program's call; a null argument
 traps `nullArg` in detection mode whatever the size, `nullDeref` in
 defined mode where the call reads, and nothing for a size of 0; the
@@ -214,7 +235,8 @@ read as `short` traps `aliasViolation` in detection mode, a copied
 uninitialized `int` traps `indetUse` where it is used, and a character
 loop's copy and `memset` read as `short` do not trap. Each overlap traps
 `overlap` in both modes on its line, a null argument `nullArg` in
-detection mode, and a store past the array or a read past the source
+detection mode, each pointer parameter of `memmove`, `strcat`, `strncat`,
+`strcpy` and `strncpy` among them, and a store past the array or a read past the source
 `oobDeref`. The fixture built under the oracle's gcc+ubsan+asan flags
 reports `memcpy-param-overlap`, `strcpy-param-overlap`,
 `strncpy-param-overlap`, `strcat-param-overlap` and
@@ -252,7 +274,9 @@ modes against gcc and clang at `-O0` and `-O2`; `atoi("99999999999")` and
 `atoi("-2147483649")` give glibc's value in defined mode, natively too,
 and trap `convRange` in detection mode on their lines; `atoi(0)` and
 `strtol(0, 0, 10)` trap `nullArg` in detection mode and `nullDeref` in
-defined mode, and `strtol` of an unterminated array `oobDeref`.
+defined mode, and `strtol` of an unterminated array `oobDeref`; a
+`const char *` end passed as `(char **)&e` gets gcc's and clang's end
+offsets in both modes with no trap.
 `tests/test_frontend.py::test_lib_units` checks stdlib.c's fourteen
 functions, `__lib_strto` among them, and ctype.c's, which its `isspace`
 links.

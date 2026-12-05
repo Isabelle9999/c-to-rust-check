@@ -54,25 +54,25 @@ pass fraction, non-UB vectors of test cases neither rejected nor unsupported: 13
 | 003_string_slicing | empty.json | pass |  | 8 |  |
 | 003_string_slicing | four_args.json | pass |  | 8 |  |
 | 003_string_slicing | helloworld.json | pass |  | 71 |  |
-| 003_string_slicing | helloworld_2.json | pass |  | 190 |  |
-| 003_string_slicing | helloworld_3.json | pass |  | 310 |  |
-| 003_string_slicing | long.json | pass |  | 773 |  |
+| 003_string_slicing | helloworld_2.json | pass |  | 199 |  |
+| 003_string_slicing | helloworld_3.json | pass |  | 328 |  |
+| 003_string_slicing | long.json | pass |  | 791 |  |
 | 003_string_slicing | nul.json | pass |  | 8 |  |
-| 003_string_slicing | off_end.json | pass |  | 361 |  |
-| 003_string_slicing | start_not_number.json | pass |  | 177 |  |
-| 003_string_slicing | start_too_large.json | pass |  | 239 |  |
-| 003_string_slicing | stop_before_start.json | pass |  | 348 |  |
-| 003_string_slicing | stop_not_number.json | pass |  | 299 |  |
-| 004_nineality_sieve | test1.json | pass |  | 197 |  |
-| 004_nineality_sieve | test2.json | pass |  | 173 |  |
+| 003_string_slicing | off_end.json | pass |  | 379 |  |
+| 003_string_slicing | start_not_number.json | pass |  | 184 |  |
+| 003_string_slicing | start_too_large.json | pass |  | 248 |  |
+| 003_string_slicing | stop_before_start.json | pass |  | 366 |  |
+| 003_string_slicing | stop_not_number.json | pass |  | 321 |  |
+| 004_nineality_sieve | test1.json | pass |  | 206 |  |
+| 004_nineality_sieve | test2.json | pass |  | 182 |  |
 | 004_nineality_sieve | test3.json | pass |  | 6 |  |
-| 004_nineality_sieve | test4.json | pass |  | 99 |  |
-| 005_static_loop | test1.json | pass |  | 239 |  |
-| 005_static_loop | test2.json | pass |  | 239 |  |
-| 005_static_loop | test3.json | pass |  | 241 |  |
-| 006_static_alias | test1.json | pass |  | 395 |  |
-| 006_static_alias | test2.json | pass |  | 355 |  |
-| 006_static_alias | test3.json | pass |  | 426 |  |
+| 004_nineality_sieve | test4.json | pass |  | 106 |  |
+| 005_static_loop | test1.json | pass |  | 248 |  |
+| 005_static_loop | test2.json | pass |  | 248 |  |
+| 005_static_loop | test3.json | pass |  | 250 |  |
+| 006_static_alias | test1.json | pass |  | 413 |  |
+| 006_static_alias | test2.json | pass |  | 373 |  |
+| 006_static_alias | test3.json | pass |  | 444 |  |
 | 007_errno_pow | test1.json | rejected | RejectUnsupported(include <math.h>) |  |  |
 | 007_errno_pow | test10.json | rejected | RejectUnsupported(include <math.h>) |  |  |
 | 007_errno_pow | test11.json | rejected | RejectUnsupported(include <math.h>) |  |  |
@@ -86,15 +86,15 @@ pass fraction, non-UB vectors of test cases neither rejected nor unsupported: 13
 | 007_errno_pow | test8.json | rejected | RejectUnsupported(include <math.h>) |  |  |
 | 007_errno_pow | test9.json | rejected | RejectUnsupported(include <math.h>) |  |  |
 | 008_long_run |  | no vectors |  |  |  |
-| 009_stack_buffer_overflow | test01_ok1.json | pass |  | 642 |  |
-| 009_stack_buffer_overflow | test02_fgets_fail1.json | pass |  | 446 |  |
+| 009_stack_buffer_overflow | test01_ok1.json | pass |  | 660 |  |
+| 009_stack_buffer_overflow | test02_fgets_fail1.json | pass |  | 455 |  |
 | 009_stack_buffer_overflow | test03_fgets_fail2.json | pass |  | 250 |  |
-| 009_stack_buffer_overflow | test04_neg1.json | pass |  | 556 |  |
-| 009_stack_buffer_overflow | test05_neg2.json | pass |  | 470 |  |
-| 009_stack_buffer_overflow | test06_overflow_buf1.json | pass |  | 586 |  |
-| 009_stack_buffer_overflow | test07_overflow_buf2.json | has_ub | indexOOB | 507 |  |
-| 009_stack_buffer_overflow | test08_overflow_int1.json | pass |  | 698 |  |
-| 009_stack_buffer_overflow | test09_overflow_int2.json | has_ub | convRange | 399 |  |
+| 009_stack_buffer_overflow | test04_neg1.json | pass |  | 574 |  |
+| 009_stack_buffer_overflow | test05_neg2.json | pass |  | 488 |  |
+| 009_stack_buffer_overflow | test06_overflow_buf1.json | pass |  | 604 |  |
+| 009_stack_buffer_overflow | test07_overflow_buf2.json | has_ub | indexOOB | 525 |  |
+| 009_stack_buffer_overflow | test08_overflow_int1.json | pass |  | 716 |  |
+| 009_stack_buffer_overflow | test09_overflow_int2.json | has_ub | convRange | 408 |  |
 | 010_integer_overflow | empty.json | pass |  | 16 |  |
 | 010_integer_overflow | long.json | pass |  | 16 |  |
 | 010_integer_overflow | overflow.json | has_ub | fmtArg | 12 |  |
@@ -112,13 +112,13 @@ pass fraction, non-UB vectors of test cases neither rejected nor unsupported: 13
 | 016_divide_by_zero_float | test03.json | rejected | RejectUnsupported(include <math.h>) |  |  |
 | 016_divide_by_zero_float | test04.json | rejected | RejectUnsupported(include <math.h>) |  |  |
 | 017_signed_length_confusion | test01.json | has_ub | oobDeref | 35 |  |
-| 017_signed_length_confusion | test02.json | pass |  | 159 |  |
-| 017_signed_length_confusion | test03.json | pass |  | 175 |  |
-| 017_signed_length_confusion | test04.json | pass |  | 175 |  |
-| 017_signed_length_confusion | test05.json | pass |  | 175 |  |
-| 017_signed_length_confusion | test06.json | pass |  | 187 |  |
-| 017_signed_length_confusion | test07.json | pass |  | 203 |  |
-| 017_signed_length_confusion | test08.json | has_ub | oobDeref | 145 |  |
+| 017_signed_length_confusion | test02.json | pass |  | 168 |  |
+| 017_signed_length_confusion | test03.json | pass |  | 184 |  |
+| 017_signed_length_confusion | test04.json | pass |  | 184 |  |
+| 017_signed_length_confusion | test05.json | pass |  | 184 |  |
+| 017_signed_length_confusion | test06.json | pass |  | 196 |  |
+| 017_signed_length_confusion | test07.json | pass |  | 212 |  |
+| 017_signed_length_confusion | test08.json | has_ub | oobDeref | 154 |  |
 | 018_stack_buffer_overflow_loop1 | good.json | rejected | RejectUnsupported(include <alloca.h>) |  |  |
 | 019_integer_overflow_char_max_multiply | bad.json | has_ub | fmtArg | 20 |  |
 | 019_integer_overflow_char_max_multiply | good.json | pass |  | 57 |  |
@@ -201,12 +201,12 @@ pass fraction, non-UB vectors of test cases neither rejected nor unsupported: 13
 | 027_ctype_ascii | test21.json | pass |  | 256 |  |
 | 028_strchr | test01.json | rejected | RejectUnsupported(fread undeclared) |  |  |
 | 028_strchr | test02.json | rejected | RejectUnsupported(fread undeclared) |  |  |
-| 029_strcspn | test01.json | pass |  | 161 |  |
-| 029_strcspn | test02.json | pass |  | 104 |  |
-| 029_strcspn | test03.json | pass |  | 186 |  |
-| 029_strcspn | test04.json | pass |  | 142 |  |
-| 029_strcspn | test05.json | pass |  | 235 |  |
-| 029_strcspn | test06.json | pass |  | 163 |  |
+| 029_strcspn | test01.json | pass |  | 172 |  |
+| 029_strcspn | test02.json | pass |  | 115 |  |
+| 029_strcspn | test03.json | pass |  | 194 |  |
+| 029_strcspn | test04.json | pass |  | 147 |  |
+| 029_strcspn | test05.json | pass |  | 237 |  |
+| 029_strcspn | test06.json | pass |  | 174 |  |
 | 030_mutable_buffer_overlap_extrahard | test01.json | pass |  | 87 |  |
 | 030_mutable_buffer_overlap_extrahard | test02.json | pass |  | 87 |  |
 | 030_mutable_buffer_overlap_extrahard | test03.json | pass |  | 87 |  |

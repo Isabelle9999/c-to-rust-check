@@ -885,6 +885,8 @@ _HEAP_REJECTS = [
     ("int g(void){ void *malloc(unsigned long); return 0; }", "FuncDecl"),
     # 7.1.3: the name is reserved
     ("void free(void *p){ (void)p; }", "definition of free"),
+    # a designator with no declaration visible (6.5.1p2)
+    ("int g(void){ return free != 0; }", "free undeclared"),
 ]
 
 
@@ -1070,6 +1072,11 @@ _FORMAT_REJECTS = [
     ("int printf(const char *s, ...) { return *s; }", "definition of printf"),
     # a program's own variadic function (va_list)
     ("int g(int k, ...) { return k; }", "EllipsisParam"),
+    # its address: no pointer type here has an ellipsis
+    (
+        "int printf(const char *, ...);\nint g(void){ return printf != 0; }",
+        "address of printf",
+    ),
 ]
 
 
@@ -1768,12 +1775,44 @@ def test_preprocess(tmp_path: Any) -> None:
     ]
 
 
+def test_col_map() -> None:
+    """A line gcc -E rewrote, its columns to the source's: tokens in order
+    past tabs, runs of spaces and a comment, a macro's expansion at its
+    name, the tokens after it matched again, the rest of an invocation an
+    earlier line began skipped; an unchanged line has no map."""
+    from c_to_json import _col_map
+
+    pp, src = "  int r = a; int z = 1;", "\t\tint r = a;  /* note */  int z = 1;"
+    m = _col_map(pp, src)
+    assert m is not None
+    assert m[pp.index("z") + 1] == src.index("z") + 1 == 31
+    assert m[pp.index("1") + 1] == src.index("1") + 1
+    pp, src = " int s = ((x) / (a))", "\tint s = DIV(x,"
+    m = _col_map(pp, src)
+    assert m is not None
+    assert {m[c] for c in range(pp.index("(") + 1, len(pp) + 1) if c in m} == {
+        src.index("DIV") + 1
+    }
+    pp, src = (
+        "               ; int t = (1+2) + 3;",
+        "\t            a);\tint t = E   +  3;",
+    )
+    m = _col_map(pp, src)
+    assert m is not None
+    assert m[pp.index(";") + 1] == src.index(";") + 1
+    assert m[pp.index("(") + 1] == m[pp.index("2") + 1] == src.index("E") + 1
+    assert m[pp.rindex("+") + 1] == src.rindex("+") + 1
+    assert m[pp.index("3") + 1] == src.index("3") + 1
+    assert _col_map(" int x = 1;", "\tint x = 1;") is None
+
+
 def test_preprocess_rejects(tmp_path: Any) -> None:
     """A standard header the repo has none of, a missing header and
     #error, each at gcc's location, and a rejection in a header at the
-    header's."""
+    header's; on a line gcc rewrites, at the source's column."""
     (tmp_path / "std.h").write_text("int a;\n#include <setjmp.h>\n")
     (tmp_path / "plus.h").write_text("int h(void) { return +1; }\n")
+    (tmp_path / "tab.h").write_text("int h(void) {\treturn  +1; }\n")
     cases = [
         ("#include <setjmp.h>\n", "t0.c:1:10", "include <setjmp.h>"),
         (
@@ -1784,6 +1823,8 @@ def test_preprocess_rejects(tmp_path: Any) -> None:
         ("#error stop here\n", "t2.c:1:2", "preprocessor: #error stop here"),
         ('#include "std.h"\n', "std.h:2:10", "include <setjmp.h>"),
         ('#include "plus.h"\n', "plus.h:1:23", "UnaryOp.op=+"),
+        ('#include "tab.h"\n', "tab.h:1:24", "UnaryOp.op=+"),
+        ("int g(void) {\n\t\treturn  1  +  +2;\n}\n", "t6.c:2:18", "UnaryOp.op=+"),
     ]
     for i, (src, loc, error) in enumerate(cases):
         path = tmp_path / f"t{i}.c"
@@ -1812,7 +1853,7 @@ _SPLIT_SRC = (
 def test_split_lines(tmp_path: Any) -> None:
     """A line gcc splits under -isystem, after the last #include and
     around a header's macro: its literals and designators read, each
-    statement at its column in the text gcc gives; a header with a literal
+    statement at its source column; a header with a literal
     included twice without a guard is still rejected."""
     path = tmp_path / "t.c"
     path.write_text(_SPLIT_SRC)
@@ -1829,8 +1870,8 @@ def test_split_lines(tmp_path: Any) -> None:
     v = body[4]
     assert [it.get("desig") for it in v["init"]["items"]] == [None, [{"field": "y"}]]
     assert body[5]["expr"]["args"][0]["bytes"] == [121]
-    # v and fputs in later pieces, a column short of the source's
-    assert [s["loc"]["col"] for s in body[3:6]] == [10, 29, 50]
+    # v and fputs in later pieces, at the source's columns
+    assert [s["loc"]["col"] for s in body[3:6]] == [10, 30, 51]
     (tmp_path / "h.h").write_text('"twice"\n')
     path.write_text(
         'const char *f(void) { return\n#include "h.h"\n; }\n'
@@ -2030,6 +2071,18 @@ _LINK_REJECTS = [
         "a.c:1:32",
         "g undeclared",
     ),
+    (
+        "static int h(void);\nint g(void) { return h(); }\n",
+        "int h(void) { return 2; }\n",
+        "a.c:2:22",
+        "h not defined here",
+    ),
+    (
+        "static int h(void);\nint g(void) {\treturn  sizeof  h(); }\n",
+        "int h(void) { return 2; }\n",
+        "a.c:2:31",
+        "h not defined here",
+    ),
 ]
 
 
@@ -2038,8 +2091,9 @@ def test_link_rejects(tmp_path: Any) -> None:
     definition in each unit (6.9p5, 6.9.2p2), a function in one unit and an
     object in the other (6.2.2p2), an extern object evaluated and defined
     nowhere, a call or a designator with only the other unit's declaration
-    (6.5.1p2); each
-    at its place."""
+    (6.5.1p2), a call of an internal function its unit does not define
+    while the other unit defines an external one (6.9p3), by its source
+    name; each at its source place."""
     for i, (a, b, loc, error) in enumerate(_LINK_REJECTS):
         d = tmp_path / f"t{i}"
         d.mkdir()

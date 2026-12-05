@@ -735,6 +735,21 @@ def argPromote : CType → CType
 -- literal's __litK is
 def fnObj (name : String) : String := "__fn_" ++ name
 
+-- a library function's own type, as fnType gives a defined one's; none for
+-- 7.21.6's, whose ellipsis no CType has
+def libFnType? (n : String) : Option CType :=
+  if libVariadic n then none else (libSig? n).map fun (r, ps) => .fn r (ps.map (stripTopConst ·.ty))
+
+-- each declared library function a designator may name, and its object
+def libObjs (libs : List String) : List (String × CType) :=
+  libs.filterMap fun n => (libFnType? n).map (fnObj n, ·)
+
+-- v names a function, unless a variable hides it: a defined one or a
+-- declared library one
+def designates (ctx : TyCtx) (v : String) : Bool :=
+  (ctx.vars.lookup v).isNone &&
+    ((ctx.funcs.lookup v).isSome || (ctx.libs.contains v && (libFnType? v).isSome))
+
 -- a call through a pointer's callee, by name in messages
 def calleeName : CExpr → String
   | .var n => n
@@ -811,7 +826,9 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
     -- C11 6.3.2.1p4: a function designator, at the function's type
     | .none         => match ctx.funcs.find? (fun p => p.1 == n) with
       | .some (_, f) => .ok (fnType f)
-      | .none        => .error (.UnboundVar n)
+      | .none        => match (if ctx.libs.contains n then libFnType? n else none) with
+        | some t => .ok t
+        | none   => .error (.UnboundVar n)
   | .enumConst n =>
     if enumConsts.contains n then .ok (.scalar ⟨true, .int_⟩ false)
     else .error (.UnboundVar n)

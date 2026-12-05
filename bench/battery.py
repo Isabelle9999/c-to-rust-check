@@ -220,32 +220,28 @@ def _rel(s: str, src: str) -> str:
 
 
 def _run(src: str, v: dict, fuel: int, name: str) -> dict:
-    """One crun run of a vector: its report, or {"rejected": reason}."""
+    """One crun run of a vector: its outcome file with the program's stdout
+    and stderr, or {"rejected": reason}."""
     _build()
-    with tempfile.NamedTemporaryFile() as f:
+    with tempfile.NamedTemporaryFile() as f, tempfile.NamedTemporaryFile() as o:
         f.write(v["stdin"].encode())
         f.flush()
-        cmd = [_CRUN, src, "main", "--stdin", f.name, "--fuel", str(fuel), "--report"]
-        if not v["ub"]:
-            cmd.append("--defined")
+        cmd = [_CRUN, src, "main", "--stdin", f.name, "--fuel", str(fuel)]
+        cmd += ["--outcome", o.name] + ["--detect"] * v["ub"]
         r = subprocess.run(cmd + ["--"] + v["argv"], cwd=_ROOT, capture_output=True)
-    if not r.stdout and 1 <= r.returncode <= 4:
-        err = r.stderr.decode(errors="replace").strip().splitlines()
+        try:
+            rep = json.loads(o.read())
+        except ValueError:
+            _stop(f"{name}: crun exit {r.returncode}, no outcome: {r.stderr!r}")
+    if rep["outcome"] == "rejected":
+        err = rep["message"].strip().splitlines()
         return {"rejected": _LOC.sub("", _rel(err[-1] if err else "", src))}
-    try:
-        rep = json.loads(r.stdout)
-    except ValueError:
-        _stop(f"{name}: crun exit {r.returncode}, no report: {r.stderr!r}")
     if rep["outcome"] == "stuck":
         _stop(f"{name}: stuck")
+    rep["stdout"], rep["stderr"] = r.stdout, r.stderr
     if rep.get("loc"):
         rep["loc"] = _rel(rep["loc"], src)
     return rep
-
-
-def _bytes(s: str) -> bytes:
-    # a byte a code point
-    return bytes(ord(c) for c in s)
 
 
 def _matches(pat: tuple[bool, str] | None, got: bytes) -> bool:
@@ -333,13 +329,13 @@ def run_battery(root: str, fuel: int, expect: tuple[int, int]) -> list[dict]:
                 row["detail"] = f"at {rep['loc']}" if rep["loc"] else ""
             elif kind == "exit":
                 row["ubres"] = "no trap"
-                row["got"] = (rep["rc"], _bytes(rep["stdout"]), _bytes(rep["stderr"]))
+                row["got"] = (rep["rc"], rep["stdout"], rep["stderr"])
                 diff = []
                 if rep["rc"] != v["rc"] & 255:
                     diff.append(f"rc {rep['rc']} not {v['rc'] & 255}")
-                if not _matches(v["stdout"], _bytes(rep["stdout"])):
+                if not _matches(v["stdout"], rep["stdout"]):
                     diff.append("stdout")
-                if not _matches(v["stderr"], _bytes(rep["stderr"])):
+                if not _matches(v["stderr"], rep["stderr"]):
                     diff.append("stderr")
                 row["outcome"] = "fail" if diff else "pass"
                 row["detail"] = ", ".join(diff)

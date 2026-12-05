@@ -486,6 +486,35 @@ decreasing_by
     | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›; simp at h ⊢; omega)
     | (simp_wf; omega)
 
+-- labelsIn's walk, each label with its line
+private def labelLocs (curLoc : Option Loc) : CStmt → List (String × Option Loc)
+  | .label n => [(n, curLoc)]
+  | .ite _ thn els =>
+      thn.attach.flatMap (fun ⟨s, _⟩ => labelLocs curLoc s) ++
+      (match els with
+       | .none    => []
+       | .some ls => ls.attach.flatMap (fun ⟨s, _⟩ => labelLocs curLoc s))
+  | .whl _ body     => body.attach.flatMap (fun ⟨s, _⟩ => labelLocs curLoc s)
+  | .dowhile _ body => body.attach.flatMap (fun ⟨s, _⟩ => labelLocs curLoc s)
+  | .for_ ini _ _ body =>
+      (match ini with | .none => [] | .some s => labelLocs curLoc s) ++
+      body.attach.flatMap (fun ⟨s, _⟩ => labelLocs curLoc s)
+  | .switch _ cases =>
+      cases.attach.flatMap (fun ⟨c, _⟩ =>
+        match c with
+        | .mk _ body => body.attach.flatMap (fun ⟨s, _⟩ => labelLocs curLoc s))
+  | .block body => body.attach.flatMap (fun ⟨s, _⟩ => labelLocs curLoc s)
+  | .codeLoc l s => labelLocs (some l) s
+  | _ => []
+termination_by s => sizeOf s
+decreasing_by
+  all_goals first
+    | (have h1 := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›
+       have h2 := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CCase)›
+       simp at h1 h2 ⊢; omega)
+    | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›; simp at h ⊢; omega)
+    | (simp_wf; omega)
+
 -- checkConvExpr: e's static type (via Types.typeOf) must equal `want`
 -- exactly: for a pointer, pointee-exact (the pointer's own const, like a
 -- scalar's, is irrelevant to representation); otherwise IntType-exact (so
@@ -607,7 +636,7 @@ def checkConversions (funs : Std.HashMap String CFunc)
     Except (Located ValidationError) Unit :=
   -- each function's own object, whose address a designator is
   let statics := prog.statics.map (fun s => (s.name, s.ty)) ++
-    funs.toList.map (fun (n, f) => (fnObj n, fnType f))
+    funs.toList.map (fun (n, f) => (fnObj n, fnType f)) ++ libObjs prog.libs
   let sctx : TyCtx := { vars := statics, funcs := funs.toList, lits := prog.lits, libs := prog.libs }
   prog.statics.forM (fun s => match s.init with
     | some (.agg _ items) => items.forM fun (_, _, _, lty, e) =>
@@ -631,19 +660,20 @@ private def validateFunc (funs : Std.HashMap String CFunc) (libs : List String)
   let staticNames := statics.map (·.name)
   -- a designator, and its function's object in the elaborated program; a
   -- local named like a function hides it, one named like its object not
-  let fnNames     := funs.toList.map (·.1)
+  let fnNames     := funs.toList.map (·.1) ++ libs.filter (libFnType? · |>.isSome)
   let objNames    := fnNames.map fnObj
   let allNames    := paramNames ++ bodyDecls ++ staticNames ++ objNames
   let isConst (ty : CType) := match ty with | .scalar _ true | .enum _ true | .ptr _ true => true | _ => false
   let constParams := f.params.filter (fun p => isConst p.ty) |>.map (·.name)
   let constBody   := f.body.flatMap constDeclNames
   let constVars   := constParams ++ constBody ++ (statics.filter (fun s => isConst s.ty)).map (·.name)
-  -- labels have function scope (6.2.1p3)
-  let labels      := f.body.flatMap labelsIn
+  -- labels have function scope (6.2.1p3); a repeat at its own line
+  let named       := f.body.flatMap (labelLocs .none)
+  let labels      := named.map (·.1)
   match allNames.find? (fun n => (allNames.filter (· == n)).length > 1),
-        labels.find? (fun n => (labels.filter (· == n)).length > 1) with
+        named.zipIdx.find? (fun ((n, _), i) => (labels.take i).contains n) with
   | .some dup, _ => .error ⟨f.loc, .Redeclaration dup f.name⟩
-  | .none, .some dup => .error ⟨f.loc, .DuplicateLabel dup f.name⟩
+  | .none, .some ((dup, l), _) => .error ⟨l <|> f.loc, .DuplicateLabel dup f.name⟩
   | .none, .none =>
     -- checkCType (decl/cast sites) already rejects a signed _Bool; params
     -- and the return type carry no decl/cast node of their own, so they're
@@ -771,11 +801,12 @@ def validate (prog : CProgram) : Except (Located ValidationError) ValidatedProgr
   let names := prog.statics.map (·.name)
   -- a function's address is a constant too (6.6p9): by its designator, and
   -- in the elaborated program by its object's
-  let fns := prog.functions.map (fun f => (fnObj f.name, fnType f))
+  let fns := prog.functions.map (fun f => (fnObj f.name, fnType f)) ++ libObjs prog.libs
   let ctx : TyCtx := { vars := prog.statics.map (fun s => (s.name, s.ty)) ++ fns,
                        funcs := funs.toList, lits := prog.lits, structs := prog.structs,
                        libs := prog.libs }
-  let sn := names ++ prog.functions.map (·.name) ++ fns.map (·.1)
+  let sn := names ++ prog.functions.map (·.name) ++ prog.libs.filter (libFnType? · |>.isSome) ++
+    fns.map (·.1)
   prog.statics.forM (fun s =>
     if funs.contains s.name || (names.filter (· == s.name)).length > 1
     then .error ⟨s.loc, .DuplicateStatic s.name⟩
@@ -964,8 +995,9 @@ private def placeStrings (m : Mem) (it : IntType) (ss : List (List UInt8)) : Opt
 
 -- objects with static storage (C11 6.2.4p3), set up before the run: a
 -- block each, all its bytes zero (6.7.9p10), then each initializer's value;
--- a const one read-only after. then a block for each function whose
--- address the program takes, under its fnObj name, the address its
+-- a const one read-only after. then a block for each function, a declared
+-- library one's too (libObjs), whose address the program takes, under its
+-- fnObj name, the address its
 -- designator is (6.3.2.1p4): one byte, as nothing C defines reads a
 -- function's bytes and a size keeps two functions' addresses apart, and
 -- read-only, so a store into it traps as a store into code faults; after
@@ -975,17 +1007,18 @@ private def placeStrings (m : Mem) (it : IntType) (ss : List (List UInt8)) : Opt
 -- last, a block for each standard stream the program names (7.21.1p3),
 -- one read-only byte, as a function's, its address in the stream's
 -- pointer object; with each stream's number
-def initStatics (ss : List CStatic) (fs : List CFunc) :
+def initStatics (ss : List CStatic) (fs : List CFunc) (libs : List String) :
     Except InitError (Mem × Std.HashMap String (CType × BlockId) × List (Nat × BlockId)) := do
-  let objs : Std.HashSet String := .ofList (fs.map (fnObj ·.name))
+  let objs : Std.HashSet String := .ofList (fs.map (fnObj ·.name) ++ (libObjs libs).map (·.1))
   let see (e : CExpr) : StateM (List String) CExpr := do
     if let .var n := e then if objs.contains n then modify (n :: ·)
     pure e
   let named := ((fs.forM fun f => f.body.forM fun s => discard (mapS see s)) *>
     ss.forM fun s => s.init.forM fun e => discard (mapE see e)).run [] |>.2
   let fs := fs.filter (fun f => named.contains (fnObj f.name))
+  let ls := (libObjs libs).filter (named.contains ·.1)
   let some (m, os, ids) := allocObjs Mem.empty ∅
-      (ss.map (fun s => (s.name, s.ty)) ++ fs.map (fun f => (fnObj f.name, fnType f)))
+      (ss.map (fun s => (s.name, s.ty)) ++ fs.map (fun f => (fnObj f.name, fnType f)) ++ ls)
     | throw .OutOfMemory
   let env : Env := { scalars := ∅, objs := os }
   let m ← (ss.zip ids).foldlM (fun m (s, b) => do
@@ -1008,7 +1041,7 @@ def initStatics (ss : List CStatic) (fs : List CFunc) :
 -- a static's initializer that traps would in every run, before it starts:
 -- rejected (out of memory is a run's outcome, not a program's error)
 def checkStatics (prog : CProgram) : Except (Located ValidationError) Unit :=
-  match initStatics prog.statics prog.functions with
+  match initStatics prog.statics prog.functions prog.libs with
   | .error (.StaticTrap s t) => .error ⟨s.loc, .StaticInitTrap s.name t⟩
   | _ => .ok ()
 
@@ -1023,7 +1056,7 @@ def initConfig (vp : ValidatedProgram) (fn : String) (args : List Arg) (detect :
     | .some f => .ok f
   if args.length ≠ f.params.length then
     .error (.ArgCountMismatch f.params.length args.length)
-  let (mem0, statics, strs) ← initStatics vp.prog.statics vp.prog.functions
+  let (mem0, statics, strs) ← initStatics vp.prog.statics vp.prog.functions vp.prog.libs
   -- each tag's members and their offsets, for the subobject types an
   -- effective type covers (6.5p6), a bit-field none, since it has no
   -- address, nor a member for the aggregate bullet (6.5p7), so the tags
@@ -1049,9 +1082,10 @@ def initConfig (vp : ValidatedProgram) (fn : String) (args : List Arg) (detect :
       | _, .scalar v => .ok (sc.insert p.name (.some v), m)
       | _, .array _ | _, .strings _ => .error (.ArgTypeMismatch p.name))
     ((∅ : Std.HashMap String (Option Value)), mem0)
-  -- each function's block, by the function it holds
-  let fns := vp.prog.functions.foldl (fun m f => match statics[fnObj f.name]? with
-    | some (_, b) => m.insert b f.name
+  -- each function's block, by the function it holds, a library one's too
+  let fns := (vp.prog.functions.map (·.name) ++ vp.prog.libs).foldl (fun m n =>
+    match statics[fnObj n]? with
+    | some (_, b) => m.insert b n
     | none        => m) ∅
   -- each stream's block, by its number
   let files := strs.foldl (fun m (n, b) => m.insert b n) ∅
@@ -1608,8 +1642,9 @@ private theorem validateFunc_ok {funs : Std.HashMap String CFunc} {libs ec : Lis
     (h : validateFunc funs libs ec et statics f = .ok ()) : ∀ s ∈ f.body,
       (∀ g ∈ callsS s, funs.contains g ∨ (libs.contains g ∧ (libSig? g).isSome)) ∧
       ∀ x ∈ varsS s, x ∈ f.params.map (·.name) ++ f.body.flatMap declaredNames ++
-        f.body.flatMap stepNames ++ statics.map (·.name) ++ funs.toList.map (·.1) ++
-        (funs.toList.map (·.1)).map fnObj := by
+        f.body.flatMap stepNames ++ statics.map (·.name) ++
+        (funs.toList.map (·.1) ++ libs.filter (libFnType? · |>.isSome)) ++
+        (funs.toList.map (·.1) ++ libs.filter (libFnType? · |>.isSome)).map fnObj := by
   unfold validateFunc at h
   dsimp only at h
   split at h
@@ -1643,11 +1678,13 @@ theorem validate_calls {p : CProgram} {vp : ValidatedProgram} (h : validate p = 
   exact (validateFunc_ok ((validate_ok h).2.2 f hf) s hs).1 g hg
 
 -- the global table: each name an expression reads is a parameter, a
--- local, a static, a function or a function's object
+-- local, a static, a function or a function's object, a declared library
+-- function's too
 theorem validate_vars {p : CProgram} {vp : ValidatedProgram} (h : validate p = .ok vp)
     {f : CFunc} (hf : f ∈ p.functions) {x : String} (hx : x ∈ f.body.flatMap varsS) :
     x ∈ f.params.map (·.name) ++ f.body.flatMap declaredNames ++ f.body.flatMap stepNames ++
-      p.statics.map (·.name) ++ p.functions.map (·.name) ++ p.functions.map (fnObj ·.name) := by
+      p.statics.map (·.name) ++ p.functions.map (·.name) ++ p.functions.map (fnObj ·.name) ++
+      p.libs.filter (libFnType? · |>.isSome) ++ (p.libs.filter (libFnType? · |>.isSome)).map fnObj := by
   obtain ⟨_, hn, hv⟩ := validate_ok h
   obtain ⟨s, hs, hx⟩ := List.mem_flatMap.mp hx
   have hk : ∀ y ∈ vp.funs.toList.map (·.1), y ∈ p.functions.map (·.name) := fun y hy => by
@@ -1660,7 +1697,7 @@ theorem validate_vars {p : CProgram} {vp : ValidatedProgram} (h : validate p = .
       exact List.mem_map_of_mem (f := (fnObj ·.name)) hg
   have hm := (validateFunc_ok (hv f hf) s hs).2 x hx
   have := hk x
-  simp only [List.mem_append] at hm ⊢
+  simp only [List.map_append, List.mem_append] at hm ⊢
   grind
 
 -- a run starts with the validated table; funcs_unchanged keeps it

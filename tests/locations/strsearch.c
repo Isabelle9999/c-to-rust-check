@@ -94,5 +94,9 @@ int f(int k) {
     if (k == 76) return at(s, memchr(NULL, 'a', 0));
     if (k == 77) return strncmp(NULL, s, 0);
     if (k == 78) { char x[4] = "abc", y[4] = "xyz"; return sg(memcmp(x, y, (size_t)(k - 70))); }
+    /* an unterminated set or needle, its answer before its end */
+    if (k == 79) { char w[2] = {'a', 'b'}; return (int)strspn(one, w); }
+    if (k == 80) { char w[2] = {'a', 'b'}; return (int)strcspn("b", w); }
+    if (k == 81) { char w[2] = {'a', 'b'}; return at(u, strstr(u, w)); }
     return -2;
 }
