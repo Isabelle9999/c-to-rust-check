@@ -24,7 +24,11 @@ that fails.
   into `${XDG_CACHE_HOME:-$HOME/.cache}/lean-c-semantics/battery01-<commit>`
   with a sparse checkout of `Public-Tests/B01_synthetic`, fails unless the
   checkout's head is `37960ee08a7c644ee66e29855eca33903f702e67`, never
-  overwrites a directory holding anything else, and prints the path.
+  overwrites a directory holding anything else, and prints the path. A
+  cached checkout is taken only when `git status --porcelain
+  --untracked-files=all --ignored` prints nothing, checked before its
+  head, so an edited, added or ignored file in it is refused, left as it
+  is.
   `VERSIONS.md` records the pin. No file of the corpus enters the repo;
   repo text calls it Battery 01 of the public test corpus, and its owner
   appears only in the fetch script's address and in THIRD_PARTY_NOTICES.
@@ -75,7 +79,15 @@ that fails.
   and vector file. The fuel is 10,000,000 steps a vector, each vector's
   steps in the results. Two pass fractions: passing vectors not marked
   `has_ub` over all of those, and over those of the test cases neither
-  rejected nor unsupported.
+  rejected nor unsupported. The exit code compared is `status & 255`
+  against the vector's `rc`, `rc` itself unmasked, so a vector expecting
+  256 or -1 fails on any exit.
+- **Rejection reasons.** A typedef whose type the front end rejects keeps
+  that cause after its name, `RejectUnsupported(typedef to non-scalar:
+  house_t: RejectFloat)`, and an array length whose names other than
+  enumeration constants are all under a `sizeof e` is
+  `RejectUnsupported(sizeof e in an array length)`, not `RejectVLA`: it
+  is constant (6.6p6), and only `sizeof e`'s value is not yet read there.
 - **Explanations.** Every vector not marked `has_ub` that fails, traps or
   runs out of fuel also runs under plain gcc and clang builds: the test
   case's `.c` files in name order, built once a test case by
@@ -109,12 +121,17 @@ that fails.
 `test_crun_defined_report` checks `--defined` with `--report`, the
 default detection mode, `--` before an `argv` of `--fuel`, the usage
 error and a directory of two units; `test_fetch_battery_refuses` a stray
-directory and an empty repository left as they are; `test_battery_vectors`
+directory and an empty repository left as they are;
+`test_fetch_battery_dirty` a repository with an edited, an added and an
+ignored file refused before its head is read and left as it is;
+`test_battery_vectors`
 the vector schema's defaults, an unknown key and `env`;
 `test_battery_patterns` thirteen regexes as the corpus's engine reads
 them and twelve refused; `test_battery_outcomes` every outcome, the
 locations, the UB report's columns, the counts and both fractions, and an
 `atoi` out of range in a vector not marked, a pass in the UB report;
+`test_battery_rc` exits 0, 255 and `exit(256)` against vectors expecting
+0, 255, 256 and -1;
 `test_battery_explain` a failing vector the builds agree with as
 `compilers`, a trapping one as `divergence` with its id in the docs text
 and unexplained without it, a missing entry, a `compilers` entry for a
@@ -133,14 +150,14 @@ case with no vectors, and none failing, trapping or out of fuel, so no
 vector needs an explanation and `causes.json` is empty: 139/208 (66.8%)
 of the vectors not marked `has_ub` pass, and 139/139 (100.0%) of those
 of accepted test cases. The rejections are floating types (`RejectFloat`,
-`math.h`, and two typedefs of a struct or union with a `double` member),
-`RejectVLA`, `alloca.h`, `iso646.h` and `fread`. Of the two `RejectVLA`
-test cases, `031_disjoint_arrays`'s `int out[len]` is a variable length
-array (6.7.6.2p4), but `037_cast_to_char_ptr_int_no_strict_aliasing`'s
+`math.h`, and two typedefs of a struct or union with a `double` member,
+each `RejectFloat` after the typedef's name), `RejectVLA`, `sizeof e` in
+an array length, `alloca.h`, `iso646.h` and `fread`.
+`031_disjoint_arrays`'s `int out[len]` is a variable length array
+(6.7.6.2p4); `037_cast_to_char_ptr_int_no_strict_aliasing`'s
 `char raw[sizeof(x)]` is not, `sizeof(x)` being an integer constant
-expression (6.6p6): the front end rejects any name in an array length
-but an enumeration constant, one under `sizeof` too, a gap left for a
-later item. The UB report gives a trap for each of the twelve `has_ub`
+expression (6.6p6), but `sizeof e` is not yet read as one, a gap left for
+a later item. The UB report gives a trap for each of the twelve `has_ub`
 vectors that run, beside its `has_ub` text, and for one vector not
 marked, `009_stack_buffer_overflow`'s `test08_overflow_int1.json`, whose
 `atoi` of 9000000000 traps `convRange` (7.22.1p1, J.2 119).

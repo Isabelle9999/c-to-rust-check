@@ -331,8 +331,10 @@ def run_battery(root: str, fuel: int, expect: tuple[int, int]) -> list[dict]:
                 row["ubres"] = "no trap"
                 row["got"] = (rep["rc"], rep["stdout"], rep["stderr"])
                 diff = []
-                if rep["rc"] != v["rc"] & 255:
-                    diff.append(f"rc {rep['rc']} not {v['rc'] & 255}")
+                # status & 255 against rc, rc unmasked
+                rc = rep["status"] & 255
+                if rc != v["rc"]:
+                    diff.append(f"rc {rc} not {v['rc']}")
                 if not _matches(v["stdout"], rep["stdout"]):
                     diff.append("stdout")
                 if not _matches(v["stderr"], rep["stderr"]):

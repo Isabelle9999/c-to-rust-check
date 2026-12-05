@@ -33,9 +33,10 @@ pass fraction, non-UB vectors of test cases neither rejected nor unsupported: 13
 | RejectUnsupported(include <alloca.h>) | 1 | 1 |
 | RejectUnsupported(include <math.h>) | 2 | 16 |
 | RejectUnsupported(preprocessor: iso646.h: No such file or directory) | 1 | 8 |
-| RejectUnsupported(typedef to non-scalar: house_t) | 5 | 18 |
-| RejectUnsupported(typedef to non-scalar: raw_double_t) | 1 | 5 |
-| RejectVLA | 2 | 8 |
+| RejectUnsupported(sizeof e in an array length) | 1 | 4 |
+| RejectUnsupported(typedef to non-scalar: house_t: RejectFloat) | 5 | 18 |
+| RejectUnsupported(typedef to non-scalar: raw_double_t: RejectFloat) | 1 | 5 |
+| RejectVLA | 1 | 4 |
 
 ## Vectors
 
@@ -158,20 +159,20 @@ pass fraction, non-UB vectors of test cases neither rejected nor unsupported: 13
 | 022_stdlib_div | test04.json | pass |  | 23 |  |
 | 022_stdlib_div | test05.json | pass |  | 23 |  |
 | 022_stdlib_div | test06.json | has_ub | divByZero | 13 |  |
-| 023_struct_and_errno | test01.json | rejected | RejectUnsupported(typedef to non-scalar: house_t) |  |  |
-| 023_struct_and_errno | test03.json | rejected | RejectUnsupported(typedef to non-scalar: house_t) |  |  |
-| 023_struct_and_errno | test04.json | rejected | RejectUnsupported(typedef to non-scalar: house_t) |  |  |
-| 023_struct_and_errno | test05.json | rejected | RejectUnsupported(typedef to non-scalar: house_t) |  |  |
-| 023_struct_and_errno | test06.json | rejected | RejectUnsupported(typedef to non-scalar: house_t) |  |  |
-| 023_struct_and_errno | test07.json | rejected | RejectUnsupported(typedef to non-scalar: house_t) |  |  |
-| 024_struct_and_static | test1.json | rejected | RejectUnsupported(typedef to non-scalar: house_t) |  |  |
-| 024_struct_and_static | test2.json | rejected | RejectUnsupported(typedef to non-scalar: house_t) |  |  |
-| 025_struct_and_errno_and_static | test01.json | rejected | RejectUnsupported(typedef to non-scalar: house_t) |  |  |
-| 025_struct_and_errno_and_static | test03.json | rejected | RejectUnsupported(typedef to non-scalar: house_t) |  |  |
-| 025_struct_and_errno_and_static | test04.json | rejected | RejectUnsupported(typedef to non-scalar: house_t) |  |  |
-| 025_struct_and_errno_and_static | test05.json | rejected | RejectUnsupported(typedef to non-scalar: house_t) |  |  |
-| 025_struct_and_errno_and_static | test06.json | rejected | RejectUnsupported(typedef to non-scalar: house_t) |  |  |
-| 025_struct_and_errno_and_static | test07.json | rejected | RejectUnsupported(typedef to non-scalar: house_t) |  |  |
+| 023_struct_and_errno | test01.json | rejected | RejectUnsupported(typedef to non-scalar: house_t: RejectFloat) |  |  |
+| 023_struct_and_errno | test03.json | rejected | RejectUnsupported(typedef to non-scalar: house_t: RejectFloat) |  |  |
+| 023_struct_and_errno | test04.json | rejected | RejectUnsupported(typedef to non-scalar: house_t: RejectFloat) |  |  |
+| 023_struct_and_errno | test05.json | rejected | RejectUnsupported(typedef to non-scalar: house_t: RejectFloat) |  |  |
+| 023_struct_and_errno | test06.json | rejected | RejectUnsupported(typedef to non-scalar: house_t: RejectFloat) |  |  |
+| 023_struct_and_errno | test07.json | rejected | RejectUnsupported(typedef to non-scalar: house_t: RejectFloat) |  |  |
+| 024_struct_and_static | test1.json | rejected | RejectUnsupported(typedef to non-scalar: house_t: RejectFloat) |  |  |
+| 024_struct_and_static | test2.json | rejected | RejectUnsupported(typedef to non-scalar: house_t: RejectFloat) |  |  |
+| 025_struct_and_errno_and_static | test01.json | rejected | RejectUnsupported(typedef to non-scalar: house_t: RejectFloat) |  |  |
+| 025_struct_and_errno_and_static | test03.json | rejected | RejectUnsupported(typedef to non-scalar: house_t: RejectFloat) |  |  |
+| 025_struct_and_errno_and_static | test04.json | rejected | RejectUnsupported(typedef to non-scalar: house_t: RejectFloat) |  |  |
+| 025_struct_and_errno_and_static | test05.json | rejected | RejectUnsupported(typedef to non-scalar: house_t: RejectFloat) |  |  |
+| 025_struct_and_errno_and_static | test06.json | rejected | RejectUnsupported(typedef to non-scalar: house_t: RejectFloat) |  |  |
+| 025_struct_and_errno_and_static | test07.json | rejected | RejectUnsupported(typedef to non-scalar: house_t: RejectFloat) |  |  |
 | 026_goto_and_static | test01.json | pass |  | 27 |  |
 | 026_goto_and_static | test02.json | pass |  | 28 |  |
 | 026_goto_and_static | test03.json | pass |  | 28 |  |
@@ -232,29 +233,29 @@ pass fraction, non-UB vectors of test cases neither rejected nor unsupported: 13
 | 035_cast_to_char_ptr_float | test04.json | rejected | RejectFloat |  |  |
 | 035_cast_to_char_ptr_float | test05.json | rejected | RejectFloat |  |  |
 | 035_cast_to_char_ptr_float | test06.json | rejected | RejectFloat |  |  |
-| 036_cast_to_char_ptr_struct | test01.json | rejected | RejectUnsupported(typedef to non-scalar: house_t) |  |  |
-| 036_cast_to_char_ptr_struct | test02.json | rejected | RejectUnsupported(typedef to non-scalar: house_t) |  |  |
-| 037_cast_to_char_ptr_int_no_strict_aliasing | test01.json | rejected | RejectVLA |  |  |
-| 037_cast_to_char_ptr_int_no_strict_aliasing | test02.json | rejected | RejectVLA |  |  |
-| 037_cast_to_char_ptr_int_no_strict_aliasing | test03.json | rejected | RejectVLA |  |  |
-| 037_cast_to_char_ptr_int_no_strict_aliasing | test04.json | rejected | RejectVLA |  |  |
+| 036_cast_to_char_ptr_struct | test01.json | rejected | RejectUnsupported(typedef to non-scalar: house_t: RejectFloat) |  |  |
+| 036_cast_to_char_ptr_struct | test02.json | rejected | RejectUnsupported(typedef to non-scalar: house_t: RejectFloat) |  |  |
+| 037_cast_to_char_ptr_int_no_strict_aliasing | test01.json | rejected | RejectUnsupported(sizeof e in an array length) |  |  |
+| 037_cast_to_char_ptr_int_no_strict_aliasing | test02.json | rejected | RejectUnsupported(sizeof e in an array length) |  |  |
+| 037_cast_to_char_ptr_int_no_strict_aliasing | test03.json | rejected | RejectUnsupported(sizeof e in an array length) |  |  |
+| 037_cast_to_char_ptr_int_no_strict_aliasing | test04.json | rejected | RejectUnsupported(sizeof e in an array length) |  |  |
 | 038_cast_to_char_ptr_float_no_strict_aliasing | test01.json | rejected | RejectFloat |  |  |
 | 038_cast_to_char_ptr_float_no_strict_aliasing | test02.json | rejected | RejectFloat |  |  |
 | 038_cast_to_char_ptr_float_no_strict_aliasing | test03.json | rejected | RejectFloat |  |  |
 | 038_cast_to_char_ptr_float_no_strict_aliasing | test04.json | rejected | RejectFloat |  |  |
 | 038_cast_to_char_ptr_float_no_strict_aliasing | test05.json | rejected | RejectFloat |  |  |
 | 038_cast_to_char_ptr_float_no_strict_aliasing | test06.json | rejected | RejectFloat |  |  |
-| 039_cast_to_char_ptr_struct_no_strict_aliasing | test01.json | rejected | RejectUnsupported(typedef to non-scalar: house_t) |  |  |
-| 039_cast_to_char_ptr_struct_no_strict_aliasing | test02.json | rejected | RejectUnsupported(typedef to non-scalar: house_t) |  |  |
+| 039_cast_to_char_ptr_struct_no_strict_aliasing | test01.json | rejected | RejectUnsupported(typedef to non-scalar: house_t: RejectFloat) |  |  |
+| 039_cast_to_char_ptr_struct_no_strict_aliasing | test02.json | rejected | RejectUnsupported(typedef to non-scalar: house_t: RejectFloat) |  |  |
 | 040_storage_class_auto | test01.json | pass |  | 16 |  |
 | 040_storage_class_auto | test02.json | pass |  | 16 |  |
 | 041_storage_class_register | test01.json | pass |  | 16 |  |
 | 041_storage_class_register | test02.json | pass |  | 16 |  |
-| 042_float_union | test01.json | rejected | RejectUnsupported(typedef to non-scalar: raw_double_t) |  |  |
-| 042_float_union | test02.json | rejected | RejectUnsupported(typedef to non-scalar: raw_double_t) |  |  |
-| 042_float_union | test03.json | rejected | RejectUnsupported(typedef to non-scalar: raw_double_t) |  |  |
-| 042_float_union | test04.json | rejected | RejectUnsupported(typedef to non-scalar: raw_double_t) |  |  |
-| 042_float_union | test05.json | rejected | RejectUnsupported(typedef to non-scalar: raw_double_t) |  |  |
+| 042_float_union | test01.json | rejected | RejectUnsupported(typedef to non-scalar: raw_double_t: RejectFloat) |  |  |
+| 042_float_union | test02.json | rejected | RejectUnsupported(typedef to non-scalar: raw_double_t: RejectFloat) |  |  |
+| 042_float_union | test03.json | rejected | RejectUnsupported(typedef to non-scalar: raw_double_t: RejectFloat) |  |  |
+| 042_float_union | test04.json | rejected | RejectUnsupported(typedef to non-scalar: raw_double_t: RejectFloat) |  |  |
+| 042_float_union | test05.json | rejected | RejectUnsupported(typedef to non-scalar: raw_double_t: RejectFloat) |  |  |
 | 043_iso646_and_digraphs | test01.json | rejected | RejectUnsupported(preprocessor: iso646.h: No such file or directory) |  |  |
 | 043_iso646_and_digraphs | test02.json | rejected | RejectUnsupported(preprocessor: iso646.h: No such file or directory) |  |  |
 | 043_iso646_and_digraphs | test03.json | rejected | RejectUnsupported(preprocessor: iso646.h: No such file or directory) |  |  |

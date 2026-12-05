@@ -849,8 +849,9 @@ pointer always finds its dead block.
 
 **Not yet supported**: `sizeof e` of an expression
 in a constant expression (`NotConstant` in a case label or assertion,
-rejected when read in an enumerator, `RejectVLA` from the front end in an
-array length, and rejected when read in a designator's index; `sizeof` of
+rejected when read in an enumerator, `RejectUnsupported(sizeof e in an
+array length)` from the front end in an array length that names objects
+only under `sizeof`, and rejected when read in a designator's index; `sizeof` of
 a type is supported everywhere); a cast between a pointer and an integer
 in a constant expression (`static uintptr_t u = (uintptr_t)&a;` is
 `NotConstantInit`, which 6.6p7 and p9 allow, though gcc and clang accept
@@ -4247,7 +4248,8 @@ clang.
 **What runs.** `scripts/fetch_battery.sh` fetches Battery 01 of the public
 test corpus at its pinned commit, a sparse checkout of
 `Public-Tests/B01_synthetic` in the user's cache, and nothing of it enters
-the repo.  `bench/battery.py` runs its 43 executable test cases, the ones
+the repo; a cached checkout with an edited, added or ignored file is
+refused, not used.  `bench/battery.py` runs its 43 executable test cases, the ones
 with `test_case/src/*.c` and `test_vectors/` and no `runner/src/main.rs`;
 the library test cases, whose vectors drive a harness in another language,
 are not run.  A test case's `.c` files are its translation units, given to
@@ -4265,7 +4267,8 @@ as its `has_ub` text, its outcome still the defined-mode run's; at the
 pinned commit that is `009_stack_buffer_overflow`'s
 `test08_overflow_int1.json`, a pass whose `atoi` of 9000000000 is outside
 `int`'s range (7.22.1p1), `convRange`, J.2 119.  The exit code
-compared is `status & 255` against the vector's `rc`, 0 when absent;
+compared is `status & 255` against the vector's `rc`, 0 when absent,
+`rc` itself unmasked, so a vector expecting 256 or -1 never passes;
 stdout and stderr are compared as bytes when the pattern is exact, the
 default when `is_regex` is absent, and with Python's `re.search` when it
 is a regex.  The vectors' regexes are written for a regex engine whose
@@ -4299,22 +4302,23 @@ corpus, so it has no vectors.
 - `RejectUnsupported(include <math.h>)`: the program includes `math.h`,
   whose functions are all on floating types, so the repo has no such
   header.
-- `RejectUnsupported(typedef to non-scalar: house_t)` and
-  `RejectUnsupported(typedef to non-scalar: raw_double_t)`: a typedef of a
-  struct or union with a `double` member; the front end rejects the
-  member's floating type and reports it as the typedef's.
-- `RejectVLA`, in two test cases for two causes:
-  - `031_disjoint_arrays`'s `int out[len]`, whose length `len` is a
-    parameter, is a variable length array (6.7.6.2p4), and the semantics
-    has none.
-  - `037_cast_to_char_ptr_int_no_strict_aliasing`'s `char raw[sizeof(x)]`
-    is not one: `sizeof(x)` is an integer constant expression (6.6p6), so
-    by 6.7.6.2p4 the array has a constant size, and gcc and clang with
-    `-Wvla` accept it.  The front end's `_check_dim` rejects any name in
-    an array length other than an enumeration constant, one under
-    `sizeof` too, so this defined program is rejected: a front-end gap,
-    whose fix, `sizeof` in an array length through the elaborator, is a
-    later item.
+- `RejectUnsupported(typedef to non-scalar: house_t: RejectFloat)` and
+  `RejectUnsupported(typedef to non-scalar: raw_double_t: RejectFloat)`: a
+  typedef of a struct or union with a `double` member; the front end
+  rejects the member's floating type, and the typedef's reason carries
+  that cause after its name.  A typedef of a struct or union without one
+  is supported.
+- `RejectVLA`: `031_disjoint_arrays`'s `int out[len]`, whose length `len`
+  is a parameter, is a variable length array (6.7.6.2p4), and the
+  semantics has none.
+- `RejectUnsupported(sizeof e in an array length)`:
+  `037_cast_to_char_ptr_int_no_strict_aliasing`'s `char raw[sizeof(x)]`
+  is not a variable length array: `sizeof(x)` is an integer constant
+  expression (6.6p6), so by 6.7.6.2p4 the array has a constant size, and
+  gcc and clang with `-Wvla` accept it.  `sizeof e` is not yet an integer
+  constant expression here (§5.2), so this defined program is rejected: a
+  front-end gap, whose fix, `sizeof` in an array length through the
+  elaborator, is a later item.
 - `RejectUnsupported(include <alloca.h>)`: `alloca` is not a standard
   function, and the repo's standard headers do not include its header.
 - `RejectUnsupported(preprocessor: iso646.h: No such file or directory)`:

@@ -721,6 +721,44 @@ def test_fetch_battery_refuses(tmp_path: Path) -> None:
             assert (target / "x.txt").read_text() == "keep\n"
 
 
+def test_fetch_battery_dirty(tmp_path: Path) -> None:
+    # a checkout with an edited, added or ignored file is refused before
+    # its head is read, and left as it is
+    rel = "Public-Tests/B01_synthetic/a/test_vectors"
+    for case in ("edited", "added", "ignored"):
+        cache = tmp_path / case
+        target = cache / "lean-c-semantics" / f"battery01-{_COMMIT}"
+        (target / rel).mkdir(parents=True)
+        vec = target / rel / "1.json"
+        vec.write_text("{}\n")
+        (target / ".gitignore").write_text("*.o\n")
+        git = ["git", "-C", str(target), "-c", "user.name=t", "-c", "user.email=t"]
+        subprocess.run(["git", "init", "-q", str(target)], check=True)
+        subprocess.run(git + ["add", "-A"], check=True)
+        subprocess.run(git + ["commit", "-qm", "c"], check=True)
+        if case == "edited":
+            vec.write_text("{} ")
+        elif case == "added":
+            (target / rel / "2.json").write_text("{}\n")
+        else:
+            (target / rel / "x.o").write_text("")
+        before = sorted(str(p.relative_to(target)) for p in target.rglob("*"))
+        r = subprocess.run(
+            ["bash", "scripts/fetch_battery.sh"],
+            cwd=_ROOT,
+            capture_output=True,
+            text=True,
+            env={**os.environ, "XDG_CACHE_HOME": str(cache)},
+        )
+        assert r.returncode == 1, (case, r.stdout, r.stderr)
+        assert r.stdout == "", (case, r.stdout)
+        assert f"{target} has local changes" in r.stderr, (case, r.stderr)
+        after = sorted(str(p.relative_to(target)) for p in target.rglob("*"))
+        assert after == before, case
+        if case == "edited":
+            assert vec.read_text() == "{} "
+
+
 def test_battery_vectors(tmp_path: Path) -> None:
     # the vector schema: defaults, unknown keys, has_ub, env
     import json
@@ -954,6 +992,40 @@ def test_battery_outcomes(tmp_path: Path) -> None:
     for expect in ((9, 3), (8, 2)):
         with pytest.raises(SystemExit):
             run_battery(str(tmp_path), 1000, expect)
+
+
+def test_battery_rc(tmp_path: Path) -> None:
+    # status & 255 against rc, rc itself never masked
+    from battery import run_battery
+
+    base = tmp_path / "Public-Tests" / "B01_synthetic"
+    src = (
+        "#include <stdlib.h>\n"
+        "int main(int argc, char **argv) {\n"
+        "  (void)argv;\n"
+        "  if (argc == 3) exit(256);\n"
+        "  return argc == 1 ? 0 : 255;\n"
+        "}\n"
+    )
+    vecs: dict[str, object] = {
+        "1.json": {"rc": 256},
+        "2.json": {"argv": ["x"], "rc": -1},
+        "3.json": {},
+        "4.json": {"argv": ["x"], "rc": 255},
+        "5.json": {"argv": ["x", "y"]},
+        "6.json": {"argv": ["x", "y"], "rc": 256},
+    }
+    _battery_case(base, "a_rc", {"main.c": src}, vecs)
+    rows = run_battery(str(tmp_path), 1000, (1, 0))
+    got = [(r["vec"], r["outcome"], r["detail"]) for r in rows]
+    assert got == [
+        ("1.json", "fail", "rc 0 not 256"),
+        ("2.json", "fail", "rc 255 not -1"),
+        ("3.json", "pass", ""),
+        ("4.json", "pass", ""),
+        ("5.json", "pass", ""),
+        ("6.json", "fail", "rc 0 not 256"),
+    ], got
 
 
 def test_battery_explain(

@@ -8,8 +8,17 @@ tag=v2
 commit=37960ee08a7c644ee66e29855eca33903f702e67
 dir="${XDG_CACHE_HOME:-$HOME/.cache}/lean-c-semantics/battery01-$commit"
 
-# a checkout at the commit, or nothing touched
+# a clean checkout at the commit, or nothing touched
 if [[ -e "$dir" ]]; then
+  # edited, added or ignored files, or a failed status, refused first
+  if [[ -d "$dir/.git" ]]; then
+    st=$(git -C "$dir" status --porcelain --untracked-files=all --ignored 2>&1) ||
+      st="git status failed: $st"
+    if [[ -n "$st" ]]; then
+      printf 'fetch_battery: %s has local changes:\n%s\n' "$dir" "$st" >&2
+      exit 1
+    fi
+  fi
   head=$(git -C "$dir" rev-parse HEAD 2>/dev/null || true)
   if [[ -d "$dir/.git" && "$head" == "$commit" && -d "$dir/Public-Tests/B01_synthetic" ]]; then
     printf '%s\n' "$dir"

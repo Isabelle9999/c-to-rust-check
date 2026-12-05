@@ -543,13 +543,21 @@ def _parse_int_literal(node_type: str, value: str) -> dict:  # type: ignore[type
 # ── exporter ──────────────────────────────────────────────────────────────────
 
 
-def _names(node: Any, ice: bool = False) -> set[str]:
+def _names(node: Any, ice: bool = False, sz: bool = False) -> set[str]:
     """Every identifier declared or referenced under node; with ice, of an
-    offsetof only its indexes', its type and members naming no object."""
+    offsetof only its indexes', its type and members naming no object;
+    with sz, none of a sizeof e's operand."""
     out: set[str] = set()
     stack = [node]
     while stack:
         n = stack.pop()
+        if (
+            sz
+            and isinstance(n, c_ast.UnaryOp)
+            and n.op == "sizeof"
+            and not isinstance(n.expr, c_ast.Typename)
+        ):
+            continue
         if (
             ice
             and isinstance(n, c_ast.FuncCall)
@@ -662,10 +670,11 @@ class Exporter:
         return int(coord.column)
 
     def _reject(self, coord: object, msg: str) -> None:
-        """Raise Reject with GNU-format location prefix when coord is available."""
+        """Raise Reject with GNU-format location prefix when coord is available,
+        the bare reason its last argument."""
         col = self._col(coord) if getattr(coord, "column", None) else None
         loc = _loc_str(self._path, coord, col)
-        raise Reject(f"{loc}: {msg}" if loc else msg)
+        raise Reject(f"{loc}: {msg}" if loc else msg, msg)
 
     def _declare(self, name: str, param: bool = False) -> str:
         """Bind name in the innermost scope; a name another scope of this
@@ -1462,8 +1471,12 @@ class Exporter:
         if isinstance(ty_node, c_ast.TypeDecl):
             try:
                 ty_json = self._ident_type_json(ty_node.type, coord, typedef_name=None)
-            except Reject:
-                self._reject(coord, f"RejectUnsupported(typedef to non-scalar: {name})")
+            except Reject as e:
+                # the cause kept
+                self._reject(
+                    coord,
+                    f"RejectUnsupported(typedef to non-scalar: {name}: {e.args[-1]})",
+                )
                 raise
             self._typedefs[name] = ty_json
         elif isinstance(ty_node, c_ast.PtrDecl):
@@ -1479,8 +1492,12 @@ class Exporter:
         if isinstance(ty_node, c_ast.TypeDecl):
             try:
                 ty_json = self._ident_type_json(ty_node.type, coord, typedef_name=None)
-            except Reject:
-                self._reject(coord, f"RejectUnsupported(typedef to non-scalar: {name})")
+            except Reject as e:
+                # the cause kept
+                self._reject(
+                    coord,
+                    f"RejectUnsupported(typedef to non-scalar: {name}: {e.args[-1]})",
+                )
                 raise
             self._typedefs[name] = ty_json
         elif isinstance(ty_node, c_ast.PtrDecl):
@@ -1678,9 +1695,12 @@ class Exporter:
     def _check_dim(self, dim: object, coord: object) -> None:
         """An array length naming anything but an enumeration constant or
         an offsetof's type and members makes a variable length array, which
-        is not supported."""
-        if any(n not in self._enum_consts for n in _names(dim, True)):
+        is not supported; one naming an object only in a sizeof e is
+        constant (6.6p6), but sizeof e is not yet read as one."""
+        if any(n not in self._enum_consts for n in _names(dim, True, True)):
             self._reject(coord, "RejectVLA")
+        if any(n not in self._enum_consts for n in _names(dim, True)):
+            self._reject(coord, "RejectUnsupported(sizeof e in an array length)")
 
     def _local_type(self, node: object) -> object:
         coord = getattr(node, "coord", None)
