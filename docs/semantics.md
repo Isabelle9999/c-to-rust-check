@@ -560,9 +560,9 @@ this semantics does.
 | A stream argument not one of the three standard streams, a null pointer included (7.1.4p1) | Undefined behavior | `.trapped .badStream`, J.2 108, in both modes; a native build faults or reports nothing (§5.20) |
 | A null pointer argument to a string.h function, a search, compare or copying one (`strlen(NULL)`, `memcmp(NULL, s, 0)`, `memcpy(NULL, s, 0)`, `strcpy(NULL, s)`; 7.1.4p1) | Undefined behavior | Detection mode traps `.trapped .nullArg`, J.2 108, at the program's call, whatever the size, as the undefined behavior sanitizer's nonnull check reports for glibc's declarations. Defined mode: with a size of 0 the call does nothing, as glibc, and a copying function returns its destination; otherwise the access traps `.trapped .nullDeref` (§5.22) |
 | A copy between overlapping objects by `memcpy`, `strcpy`, `strncpy`, `strcat` or `strncat` (`memcpy(d + 1, d, 4)`, `strcat(t, t)`; 7.24.2.1p2, 7.24.2.3p2, 7.24.2.4p2, 7.24.3.1p2, 7.24.3.2p2) | Undefined behavior | `.trapped .overlap`, J.2 100, in both modes, at the program's call, before any byte is stored, where glibc gives no stable result; the address sanitizer reports it as `memcpy-param-overlap`, `strcpy-param-overlap` and the like. Also traps where the address sanitizer does not: an empty source at `d`'s own null for `strcat` or `strncat`, and `strncpy`'s nulls written over its source. Where no byte overlaps, `strncat` with its source at `d+|d|+k+1`, just past the null it stores, does not trap, though the address sanitizer's `strncat-param-overlap` reports it. `memmove` and `memset` have no overlap (§5.22) |
-| An integer argument of a printf conversion's signed or unsigned counterpart type whose value its own type cannot represent (`printf("%u", -1)`, `printf("%d", 3000000000u)`; 7.21.6.1p9, 7.16.1.1p2) | Undefined behavior | Defined mode prints what glibc prints, the value reduced to the conversion's type as `va_arg` reads it; detection mode traps `.trapped .fmtArg`, J.2 154, on the call (§5.21) |
-| A converted value that the object a scanf conversion stores to cannot represent (`sscanf("99999999999", "%d", &i)`, `%u` of `-1`, `%hhd` of 300; 7.21.6.2p10) | Undefined behavior | Defined mode stores glibc's value, strtol's or strtoul's over 64 bits, saturated, reduced modulo 2^N to the object's width; detection mode traps `.trapped .scanRange`, J.2 166, on the call (§5.21) |
-| A scanf integer conversion into an object of its rank and the other signedness (`%d` into an `unsigned int *`, `%u` into an `int *`, `%hhd` into an `unsigned char *`; 7.21.6.2p12), accepted by the type check as gcc and clang accept it without `-Wformat-signedness` | Undefined behavior | Defined mode stores glibc's value reduced modulo 2^N to the object's width; detection mode traps `.trapped .scanRange`, J.2 166, on the call, whatever the value (§5.21) |
+| An integer argument of a printf conversion's signed or unsigned counterpart type whose value its own type cannot represent (`printf("%u", -1)`, `printf("%d", 3000000000u)`; 7.21.6.1p9, 7.16.1.1p2) | Undefined behavior | Defined mode prints what glibc prints, the value reduced to the conversion's type as `va_arg` reads it; detection mode traps `.trapped .fmtArg`, J.2 153, on the call (§5.21) |
+| A converted value that the object a scanf conversion stores to cannot represent (`sscanf("99999999999", "%d", &i)`, `%u` of `-1`, `%hhd` of 300; 7.21.6.2p10) | Undefined behavior | Defined mode stores glibc's value, strtol's or strtoul's over 64 bits, saturated, reduced modulo 2^N to the object's width; detection mode traps `.trapped .scanRange`, J.2 165, on the call (§5.21) |
+| A scanf integer conversion into an object of its rank and the other signedness (`%d` into an `unsigned int *`, `%u` into an `int *`, `%hhd` into an `unsigned char *`; 7.21.6.2p12), accepted by the type check as gcc and clang accept it without `-Wformat-signedness` | Undefined behavior | Defined mode stores glibc's value reduced modulo 2^N to the object's width; detection mode traps `.trapped .scanRange`, J.2 165, on the call, whatever the value (§5.21) |
 | `sprintf` or `snprintf` whose destination overlaps a `%s` argument (7.21.6.6p2, 7.21.6.5p2) | Undefined behavior | Not detected: the output is formed from the arguments before any byte is stored, so the call stores that output and does not trap (§5.21) |
 | `sscanf` whose string overlaps a `%s`, `%[` or `%c` destination (7.21.6.7p2) | Undefined behavior | Not detected: the string is read to its null before any store, so the stores are of the bytes as they were (§5.21) |
 | `abs`, `labs` or `llabs` of its type's minimum (7.22.6.1p2), and `div`, `ldiv` or `lldiv` of the minimum by -1 (7.22.6.2p2) | Undefined behavior | `abs` wraps to the minimum in defined mode, as glibc gives, and is `.trapped .signedOverflow`, J.2 36, in detection mode, from the library's own negation; `div` is `.trapped .divOverflow` in both modes, from its `/`; each at the program's call. J.2's own 7.22.6 entry is not the one reported (§5.22) |
@@ -1017,8 +1017,8 @@ bytes were read from: a declared object's (entry 11), a block `malloc` gave
 | `argCount` | 38 | 6.5.2.2 | trap (§5.19) | `runNoProto` |
 | `argType` | 39 | 6.5.2.2 | trap (§5.19) | `runNoProto` |
 | `badStream` | 108 | 7.1.4 | trap (§5.20) | `runIo` |
-| `fmtArg` | 154 | 7.21.6.1, 7.21.6.2, 7.29.2.1, 7.29.2.2 | trap in detection mode; glibc's output in defined mode (§5.21) | `runPrintf` |
-| `scanRange` | 166 | 7.21.6.2, 7.29.2.2 | trap in detection mode; glibc's stored value in defined mode (§5.21) | `runScanf` |
+| `fmtArg` | 153 | 7.21.6.1, 7.21.6.2, 7.29.2.1, 7.29.2.2 | trap in detection mode; glibc's output in defined mode (§5.21) | `runPrintf` |
+| `scanRange` | 165 | 7.21.6.2, 7.29.2.2 | trap in detection mode; glibc's stored value in defined mode (§5.21) | `runScanf` |
 | `nullArg` | 108 | 7.1.4 | trap in detection mode; an access's own trap, or nothing for a size of 0, in defined mode (§5.22) | `runStrSearch` |
 | `overlap` | 100 | 7 | trap in both modes (§5.22) | `runStrCopy` |
 | `ctypeArg` | 113 | 7.4 | trap in detection mode; glibc's table result in defined mode (§5.22) | `runCtype` |
@@ -3491,7 +3491,7 @@ there.
   `unsigned int *` is accepted here and traps `scanRange` at its store in
   detection mode (7.16.1.1p2's counterparts are `va_arg`'s values, not a
   pointer's pointee, and 7.21.6.2p12 gives `d` a pointer to a signed
-  integer: the store is undefined, J.2 166); for `c`, `s`
+  integer: the store is undefined, J.2 165); for `c`, `s`
   and `[`, a pointer to a non-`const` character type.  Anything else is
   `BadFormat <callee> "<conversion>: argument <n> does not have the type
   it takes"`, `n` the argument's place in the call from 1: `%ld` or `%c`
@@ -3555,7 +3555,7 @@ before it and none of its own.
   `i`'s signed type and `u`'s, `o`'s, `x`'s and `X`'s unsigned one, by the
   length.  An argument of that type's counterpart (7.16.1.1p2) whose value
   the type cannot represent, `%u` of `-1` or `%d` of `3000000000u`, is
-  undefined (7.21.6.1p9): detection mode traps `fmtArg` (J.2 154), and
+  undefined (7.21.6.1p9): detection mode traps `fmtArg` (J.2 153), and
   defined mode reduces it to the type, which is what glibc prints
   (`4294967295`, `-1294967296`).
 - **Integers** (7.21.6.1p6-p8), as glibc writes them: the value is first
@@ -3654,7 +3654,7 @@ stores.
   first byte past it.  The stores before a trap are made.
 - **Out of range** (p10).  A value outside 64 bits, the conversion's
   type, or the object's type (`%u` into an `int *` of `3000000000`) is
-  undefined: detection mode traps `scanRange` (J.2 166) on the call, and
+  undefined: detection mode traps `scanRange` (J.2 165) on the call, and
   defined mode stores glibc's value, the saturated one reduced modulo 2^N
   to the object's width (glibc, probed: `%d` of 99999999999 stores
   1215752191, `%d` of 2147483648 -2147483648, `%hu` of 70000 4464, `%u`
@@ -3664,7 +3664,7 @@ stores.
   and the other signedness (`%d` into an `unsigned int *`, `%u` into an
   `int *`, `%hhd` into an `unsigned char *`) does not have the type the
   conversion takes, whatever the value: detection mode traps `scanRange`
-  (J.2 166) on the call, and defined mode stores as glibc does, the value
+  (J.2 165) on the call, and defined mode stores as glibc does, the value
   reduced modulo 2^N to the object's width, as for a value out of range.
 - **scanf** and **fscanf** read stdin from its one position, shared with
   `getchar`, `getc`, `fgetc` and `fgets`, and move it past the bytes

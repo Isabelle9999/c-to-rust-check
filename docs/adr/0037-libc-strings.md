@@ -121,7 +121,7 @@ function's own location.
     the bullet citing clause 7 for a copy to an overlapping object by a
     library function other than as explicitly allowed, the first of
     clause 7's, eight before 108 (7.1.4); recalled from the list's order,
-    not read from the text, as 154 was.
+    not read from the text, as 153 was.
   - strcat's destination range is `|d| + |s| + 1` bytes from `d`, and
     strncat's `|d| + k + 1` for the `k` bytes it takes, its source range
     those `k` bytes and the null when it came before `n`. The address
