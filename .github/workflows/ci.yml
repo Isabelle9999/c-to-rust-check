@@ -4,7 +4,8 @@ on: [push, pull_request]
 # baselines were made on: its glibc 2.43 (bench/baseline/oracle-env.json)
 # and its own archive's gcc and clang at VERSIONS.md's exact versions;
 # python 3.13.13 by a pinned uv, as the Dockerfile installs it. the address
-# sanitizer's leak checker needs SYS_PTRACE in a container.
+# sanitizer's leak checker needs SYS_PTRACE in a container, and the memory
+# sanitizer re-execs without aslr, which docker's default seccomp refuses.
 env:
   BASE_PKGS: ca-certificates curl git libc6-dev
   GCC_PKGS: gcc-15=15.2.0-16ubuntu1 g++-15=15.2.0-16ubuntu1
@@ -53,7 +54,7 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: ubuntu:26.04
-      options: --cap-add=SYS_PTRACE
+      options: --cap-add=SYS_PTRACE --security-opt seccomp=unconfined
     steps:
       - name: toolchain from ubuntu 26.04's archive
         run: |
@@ -106,7 +107,7 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: ubuntu:26.04
-      options: --cap-add=SYS_PTRACE
+      options: --cap-add=SYS_PTRACE --security-opt seccomp=unconfined
     steps:
       - name: toolchain from ubuntu 26.04's archive
         run: |
