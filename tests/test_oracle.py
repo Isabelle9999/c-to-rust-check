@@ -1048,6 +1048,18 @@ def test_battery_explain(
     lib = {"main.c": warn}
     base = tmp_path / "corpus" / "Public-Tests" / "B01_synthetic"
     _battery_case(base, "a_libc", lib, {"1.json": no, "2.json": no, "3.json": ok})
+    # rc, stdout and stderr each compared
+    a = base / "a_libc"
+    exes, _ = battery._native(str(a / "test_case" / "src"), str(tmp_path / "nat"))
+    assert exes
+    v = battery.load_vector(str(a / "test_vectors" / "1.json"), "a_libc/1.json")
+    for got, kind in (
+        ((0, b"no\n", b""), "divergence"),
+        ((0, b"ok\n", b"x"), "divergence"),
+        ((1, b"ok\n", b""), "divergence"),
+        ((0, b"ok\n", b""), "compilers"),
+    ):
+        assert battery._kind(got, exes, v) == (kind, ""), got
     _battery_case(base, "b_oob", {"main.c": _OOB}, {f"{i}.json": {} for i in "1234"})
     # the build's -I finds this stdio.h, the front end's -iquote does not
     nb = {
