@@ -23,11 +23,14 @@ A program is in core form when:
 - **Statements** are `decl`, `obj` (a memory object's declaration, §5.2),
   `assign` with a plain `=` operator, `exprstmt`, `ite`, `ret`, `whl`, `brk`
   (only inside a `whl` body), `block` (a statement list that declares
-  memory objects, §5.2), and `label` and `goto` (§5.18).  The right-hand
+  memory objects, §5.2), `label` and `goto` (§5.18), and `badCall`, a
+  call through a declaration without a prototype that does not match the
+  definition (§5.19).  The right-hand
   side of an `assign` to a bare variable, the initializer of a `decl`, and
   the expression of an `exprstmt` may be a `call` expression — calls are permitted in statement
   position only.  Surface forms `for_`, `dowhile`, `switch` and `contin`
-  (`continue`) are rejected.
+  (`continue`) are rejected, and so is the surface call `callNp`, a call
+  through a declaration without a prototype, in any position (§5.19).
 - **Assignments** target a bare variable (`x`), an array element (`a[i]`,
   `a` an array: a variable, an element of an enclosing array, or `*p`), or
   `*e`.  No compound operators (`+=`, `-=`, …).
@@ -92,6 +95,12 @@ of a switch is followed by `k = i` for that switch's selector and every
 enclosing one's, and a block or switch holding one stays a block; a label no goto
 names is dropped. The gotos of a function are numbered in statement order
 (§5.18).
+After the enum pre-pass and before the rest, a `callNp` whose arguments, their types promoted
+(6.5.2.2p6), match the definition's parameters in number and type becomes
+a `call`, converted as a call through a prototype is (`matchNp`); any
+other is lowered to its arguments' statements, left to right as a call's,
+then `badCall`, then a temporary of the callee's result type that nothing
+reads (§5.19).
 `fullPipeline` (`CSemantics/Run.lean`) enforces core form on the elaborated
 program via `checkCoreForm`, rejecting any function the elaborator left not
 fully reduced (`NotCoreForm` error, located at the function's own `f.loc`).
@@ -240,6 +249,14 @@ goto-halt:   seq (goto l n :: rest) k  →  halt o        (jump c l n k = error 
 The running function is the head call frame's callee, or `Config.entry`,
 the function the run started in, with no call frame.
 
+A `badCall` evaluates its arguments by `evalDet`, left to right in the
+memory a call's are evaluated in, and halts either way (§5.19):
+
+```
+badcall-arg:       seq (badCall f n args :: rest) k  →  halt (trapped t)   (an argument traps t)
+badcall-mismatch:  seq (badCall f n args :: rest) k  →  halt (trapped t')  (t' = argCount f if n, else argType f)
+```
+
 This is a standard continuation-passing style: one frame kind holds a
 pending statement sequence, another holds a loop's retest point, and a
 third the memory blocks a statement list allocated.
@@ -290,6 +307,16 @@ pointer points to (`fnOf`), or traps, and leaves the same statement as a
 call by that name, which the rules above then enter.  Its frame's
 `callee` is the resolved name, so nothing after the resolve step tells
 the two calls apart (§5.16).
+
+A function may be declared before its definition, at file or block scope,
+and called before it is defined; a `static` one has internal linkage, and
+a program of several translation units is linked by name before Lean sees
+it, so the function table holds one function per name and a call names
+one (§5.19).  A call through a declaration without a prototype passes its
+arguments promoted, not converted (6.5.2.2p6): when they match the
+definition's parameters it is the call above, and otherwise it is
+`badCall`, which evaluates them and traps `argCount` or `argType`, never
+entering the callee.
 
 ---
 
@@ -490,6 +517,7 @@ this semantics does.
 | Call through a pointer that is not a function's address: no provenance, an object's block, past a function's own | Undefined behavior, with no J.2 entry of its own | `.trapped .badFnCall`, J.2 26 as for the incompatible type, in both modes (§5.16) |
 | Call through a null function pointer (6.5.3.2p4) | Undefined behavior | `.trapped .nullDeref`, J.2 43, in both modes (§5.16) |
 | Store through an object pointer at a function's address (one a union or a byte copy rebuilt from a function pointer) | Undefined behavior, with no J.2 entry of its own | `.trapped .constWrite`, J.2 64 as for a `const` object, in both modes, where gcc and clang fault: a function's block is read-only (§5.16) |
+| A call through a declaration without a prototype whose promoted arguments do not match the definition's parameters in number or type (6.5.2.2p6) | Undefined behavior | `.trapped (.argCount f)` or `.trapped (.argType f)`, J.2 38 / 39, in both modes; no native build reports it (§5.19) |
 | A value copied into allocated storage as an array of character type | The destination takes the source's effective type (6.5p6) | Each character store leaves the byte it writes with none, the type it had removed, so a later access to those bytes at any type is allowed until a non-character store types them again: a gap in detection mode, which reports no 6.5p7 violation there (§5.15) |
 | A member access on allocated storage through a struct type the bytes were not stored as (`((struct B *)p)->y` over bytes stored as a `struct A`) | Undefined behavior when the struct's type is not one 6.5p7 allows for the object (6.5.2.3p3, 6.5p7) | Only the member's own scalar is checked against the bytes' records; the struct the access goes through is not, since allocated storage has no declared aggregate to check it against: a gap in detection mode (§5.15). A bit-field's own bits are not checked either: its read passes no load to `effTypeOk`, and `Mem.layouts` holds no bit-field for `heapReadOk` to walk, so `((struct bf *)m)->lo` over a stored `long` reads the bits in detection mode too (§5.17) |
 | A read of allocated storage through a union member (`((union u *)p)->s` over bytes stored as a `struct pt`) | Undefined behavior when the union's type is not one 6.5p7 allows for the object | Not checked in either mode, as every read through a union member of allocated storage is not (6.5.2.3p3 makes one a reinterpretation of the bytes): a gap in detection mode (§5.15) |
@@ -886,7 +914,9 @@ entry. The test column is the input of `f` in
 traps of allocated storage name a suite instead: that file cannot declare
 the allocation functions without moving the lines `tests/crun_test.sh`
 pins, so `runHeapOps` is what reaches them (§5.15); `badFnCall` is reached
-by `runFnPtrs` (§5.16). `indetUse`, `mallocIndet` and `reallocIndet` are
+by `runFnPtrs` (§5.16), and `argCount` and `argType`, a call through a
+declaration without a prototype that does not match the definition, by
+`runNoProto` (§5.19). `indetUse`, `mallocIndet` and `reallocIndet` are
 one use of an indeterminate value, named by the storage its never-written
 bytes were read from: a declared object's (entry 11), a block `malloc` gave
 (180), or the bytes `realloc` added past the old block (181) (§5.15).
@@ -921,6 +951,8 @@ bytes were read from: a declared object's (entry 11), a block `malloc` gave
 | `mallocIndet` | 180 | 7.22.3.4 | trap | `runHeapOps` |
 | `reallocIndet` | 181 | 7.22.3.5 | trap | `runHeapOps` |
 | `badFnCall` | 26 | 6.3.2.3 | trap (§5.16) | `runFnPtrs` |
+| `argCount` | 38 | 6.5.2.2 | trap (§5.19) | `runNoProto` |
+| `argType` | 39 | 6.5.2.2 | trap (§5.19) | `runNoProto` |
 
 The other `Trap` constructors (`unboundVar`, `unknownFunction`,
 `unknownLabel`, `notCore`, `unrepresentableLiteral`) are constraint
@@ -1107,7 +1139,7 @@ location.
   its address stays valid after the function that took it returns.
   `statics_unchanged`: no step changes the table.
 
-**Not yet supported**: more than one file.
+Several translation units, and an object's linkage across them: §5.19.
 
 ## 5.9 Initializer lists
 
@@ -1194,12 +1226,15 @@ undefined behavior (p7, J.2 entry 33).
   bytes without the null: each escape's value (6.4.4.4), and a source
   character's or a universal character name's UTF-8 bytes (6.4.3).
   pycparser joins adjacent literals as text, which can run an escape across
-  the join (`"\x1" "2"` is two bytes, not one), so each piece is read from
-  the source on its own.  Rejected: wide and UTF literals (`L`, `u`, `U`,
+  the join (`"\x1" "2"` is two bytes, not one), so each piece is read on
+  its own from the preprocessed text pycparser parsed (§5.19), a piece a
+  macro gave included.  Rejected: wide and UTF literals (`L`, `u`, `U`,
   `u8`), an escape past 255, an escape C does not define, a universal
-  character name 6.4.3p2 forbids, a source that is not UTF-8, and a
-  trigraph outside a comment or `??/` inside one: gcc replaces trigraphs
-  before reading the source (5.2.1.1), pycparser does not.
+  character name 6.4.3p2 forbids, and a source that is not UTF-8.  A
+  trigraph is replaced before anything else is read (5.2.1.1), by
+  `gcc -E -std=c11`, whose output the front end reads: `"a??!"` is the
+  bytes of `a|`, and `??/` ending a `//` comment joins the next line to
+  it.
 - **Objects.**  The importer makes each literal an object: a static
   `char[n + 1]` under a name no other name in the program has (`__lit0`,
   ...), flagged `lit`, and puts a reference to it where the literal was.
@@ -1269,7 +1304,9 @@ object of the enclosing block (p5).
   since C would end it with the arm, and is set by a copy
   (`__builtin_memcpy` from a compound literal of its value) where the arm
   set it; an object of a loop's condition or step renders so before the
-  loop.
+  loop.  A render with such a copy declares `__builtin_memcpy` at file
+  scope, since the front end rejects a call with no declaration in scope
+  and the differential harness reads the render again.
 - **Order.**  As a declaration's list (§5.9): the items in the order of
   their subobjects, each one's side effects and value before the next,
   and one a later item overrides not evaluated, as gcc and clang do.
@@ -1753,8 +1790,8 @@ kind of object §5.2's rules reach through a pointer only.
   file-scope object not `static`, or a block-scope `extern`) as a reserved
   name (7.1.3).  With internal linkage (a file-scope `static`, and a later
   file-scope `extern` of it, 6.2.2p4) the name is reserved only where one of
-  the function's headers is included (7.1.3p1), and every `#include` is
-  rejected, so it is accepted (`static int calloc = 3;` reads as 3, as gcc
+  the function's headers is included (7.1.3p1), and every `#include <...>`
+  is rejected (§5.19), so it is accepted (`static int calloc = 3;` reads as 3, as gcc
   and clang give), unless the function is declared in the file too, before
   or after it, which is one name for an object and a function (6.7p3).  One
   without linkage is rejected where one of the four is declared before it,
@@ -2113,8 +2150,8 @@ A function designator's value is a pointer to the function (6.3.2.1p4):
   it traps `badFnCall` (below).
 - **Rendered C.**  `renderExpr` prints `__fn_f` as `f`, and `render`
   defines the statics after the functions, each still declared `extern`
-  before them (the front end takes no function declaration but 7.22.3's
-  four), so both renders of a program that names a function compile.
+  before them, as each function is by its prototype (§5.19), so both
+  renders of a program that names a function compile.
 
 A call through a pointer calls the function it points to (6.5.2.2p1):
 
@@ -2251,11 +2288,8 @@ declared in a parameter list`); a parameter declared with a function
 type, `int apply(int fn(int), int x)`, which C adjusts to a pointer to
 the function (6.7.6.3p8) and the front end rejects
 (`RejectUnsupported(FuncDecl)`), so such a parameter is written
-`int (*fn)(int)`; a function declaration other than
-the four allocation functions' (§5.15), which the front end rejects
-(`declared, not defined`) as it did before function pointers, a forward
-prototype of a function defined later included, so a pointer to a
-function declared and never defined cannot be taken; and an enumeration
+`int (*fn)(int)`; a pointer to a function declared and never defined,
+whose designator `validate` rejects (`UnboundVar`, §5.19); and an enumeration
 constant named like a function the program defines, which the front end
 rejects (`declared as an enumeration constant`): at file scope C forbids
 it (6.7p3); in a block C lets it hide the function to the block's end
@@ -2415,9 +2449,10 @@ under gcc and clang.
 A struct or union may be packed by `#pragma pack`, which gcc and clang
 honor alike on x86-64 (C leaves a pragma to the implementation, 6.10.6):
 
-- **The pragmas.**  The front end keeps a line `#pragma pack(N)`,
-  `pack()`, `pack(push)`, `pack(push, N)` or `pack(pop)` and rejects any
-  other directive (`RejectPreprocessor`).  At file scope it keeps the value
+- **The pragmas.**  `gcc -E` leaves a `#pragma` line in its output, and
+  makes `_Pragma("...")` one (§5.19).  The front end reads a pragma
+  `pack(N)`, `pack()`, `pack(push)`, `pack(push, N)` or `pack(pop)` and
+  rejects any other (`RejectUnsupported(Pragma)`).  At file scope it keeps the value
   in effect and a stack: `pack(N)` sets it, `pack()` clears it, `push`
   saves it and sets N if given, `pop` restores it.  N other than 1, 2, 4, 8
   and 16 is `RejectUnsupported(pragma pack N)`, a pop with nothing pushed
@@ -2732,6 +2767,225 @@ the five builds.  ADR `0033-goto.md`.
 **Not yet supported**: a label on a declaration or at the end of a block,
 which C23 allows; a computed goto.
 
+## 5.19 Linkage
+
+ADR `0034-linkage.md`.  A program may declare a function before it defines
+it, keep a helper `static`, include its own headers, and come in several
+translation units, which the front end links by name into one program
+(C11 5.1.1.1, 6.2.2).  Lean receives one `CProgram`, as before.
+
+- **Declarations.**  A prototype at file or block scope declares a
+  function (6.7.6.3), and a call may come before the definition; parameter
+  names may differ from the definition's or be missing (p1).  A
+  definition carries every other declaration's type, in every unit, in
+  source order (`CFunc.redecls`, the document's `redecls`), each parameter
+  unqualified and an array parameter a pointer (p7, p15), and `validate`
+  rejects one not compatible with it (`ConflictingTypes`, 6.7p4, 6.2.7p2).
+  A block-scope declaration hides an outer local of its name to the end of
+  the block (6.2.1p4), and the call by the name calls the function.  A
+  declaration alone emits nothing; a function declared but defined in no
+  unit is accepted until it is used, and a use is rejected as an
+  undeclared name's is: a call `UnknownFunction`, a designator
+  `UnboundVar` (6.9p5).  A function of internal linkage its unit does not
+  define is rejected by the front end at each use, a call or a designator,
+  `sizeof`'s operand too, named as the source names it, though it is
+  renamed apart from another unit's (`RejectUnsupported(h not defined
+  here)`, 6.9p3).  Calls are checked and converted against the
+  definition's type, and no composite type (6.2.7p3) is built: every
+  declaration is compatible with the definition, so a conversion to its
+  parameter type gives the value a conversion to the composite's would.
+  The allocation functions keep §5.15's rule.
+- **Storage classes and linkage.**  A function declared `static` has
+  internal linkage (6.2.2p3); one with no storage class or `extern` has
+  external linkage (p5), or, with an earlier declaration visible, that
+  declaration's (p4).  A block-scope function declaration takes `extern`
+  or nothing (6.7.1p7).  `inline` is accepted on a function of internal
+  linkage, a `static inline` function among them, which is a static
+  function.
+- **Rejected.**  The front end rejects, each at its declaration: one name
+  with both linkages in a unit (`linkage of g changes`, 6.2.2p7); one name
+  for a function and an object (`g declared as an object`, 6.7p3), in
+  either order and in a block too; another storage class on a function,
+  `static` in a block among them (`storage static on g`); `inline` on a
+  function of external linkage, plain `inline` and `extern inline`
+  (`inline function`), whose inline definitions (6.7.4p7) are not
+  modelled; and an identifier list, in a definition or a declaration
+  (`identifier list`, 6.9.1p13, 6.11.7).  A definition of one function
+  twice in one unit is `validate`'s `DuplicateFunction`.
+- **Declarations without a prototype.**  `int g();` declares `g` with no
+  information on its parameters (6.7.6.3p14), and is accepted.  Its result
+  type goes to the definition (`CFunc.npRets`, `np_rets`); `validate`
+  rejects a definition whose result is not compatible with it, or one
+  with a parameter the default argument promotions change, a `char` or a
+  `short` (`ConflictingTypes`, 6.7.6.3p15).  A definition `T g() {...}` has
+  no parameters, and is a declaration without a prototype (6.9.1p7).  The
+  front end marks a direct call `"noproto": true` when the declaration of
+  the callee visible at it has no prototype, its composite type with the
+  declarations visible before it included (6.2.7p3): a block's declaration
+  takes the prototype of the prior declaration visible where it is made,
+  but none past an object of its name hiding that one, since a composite
+  is formed only with a visible prior declaration (6.2.7p4); the importer
+  reads it as the surface
+  `CExpr.callNp`.  A direct call with no declaration of the callee
+  visible, the definition later in the unit or only in another unit, or a
+  block's declaration out of scope, is rejected (`RejectUnsupported(g
+  undeclared)`, 6.5.1p2), as gcc rejects it at `-std=c11`, and so is a
+  designator used as a value (`int (*p)(int) = g;`, `(*g)(k)`) with none
+  visible; the allocation functions keep §5.15's rule.
+- **The mismatch traps.**  A call through such a declaration passes its
+  arguments with the default argument promotions (6.5.2.2p6): an integer
+  type's promotion, an array or function decayed (`argPromote`).  The
+  elaborator compares them with the definition's parameters before the
+  run (`matchNp`): a call that matches in number and in every type is a
+  `call`, its arguments converted as through the prototype, which changes
+  no value; any other is lowered to the core statement `badCall f byCount
+  args` (§1).  Its step evaluates the arguments left to right by
+  `evalDet`, as a call's are, and halts with an argument's own trap if one
+  traps, else with `argCount f` (J.2 entry 38) when the number differs or
+  `argType f` (entry 39) when a type does (§2, §5.5).  The behavior is
+  undefined only when the call runs, so a program with a mismatched call on
+  a path its input does not take runs as gcc's and clang's builds do.  gcc
+  does not warn of a mismatch across units, and none of the oracle's five
+  builds checks it, so the traps are the fixture's alone.
+- **Preprocessing.**  The front end runs the oracle's pinned gcc as the
+  preprocessor on each unit, `gcc -E -std=c11 -nostdinc -iquote <the
+  unit's directory>` (`VERSIONS.md`), with `LC_ALL=C` so its messages are
+  matched in English, and parses its output.  `#include "x.h"` of the
+  program's own headers, `#define`, conditionals and include guards work;
+  a trigraph is gcc's (§5.10); `#pragma pack` survives as a pragma line,
+  `_Pragma` too (§5.17).  `#include <name>` is rejected
+  (`RejectUnsupported(include <name>)`) at gcc's location until the repo's
+  own standard headers exist; any other failure of gcc is
+  `RejectUnsupported(preprocessor: <gcc's message>)`, at gcc's location or,
+  when it gives none, at the unit's path.  A rejection inside a header is
+  located in the header.
+- **Locations.**  Line markers give each location its file and line, so a
+  trap or a rejection in a header names the header (§8).  Columns are the
+  source's, a tab one column.  gcc's output keeps each source line's
+  tokens on a line of their own, padded to the first token's column, but
+  turns a comment and every run of white space into one space and
+  expands macros; so the front end maps each column of a line gcc changed
+  back: the tokens are matched in order against the source line from that
+  first column, a token of a macro's expansion takes the column of the
+  macro's name, and tokens of an invocation an earlier line began are
+  skipped.  On a line it cannot match (a trigraph, a token a splice
+  divides), a column is that of the line's first token.  Where the front
+  end reads text by a coordinate (a string
+  literal's pieces, §5.10, and a designator's `.`), it reads the
+  preprocessed text pycparser parsed, and a line gcc's output holds twice,
+  a header included twice without a guard, is rejected there
+  (`RejectUnsupported(source line read twice)`).
+- **Several units.**  The front end takes the program's files in order:
+  for a corpus program `prog.c`, then its other `.c` files by name.  Each
+  unit is preprocessed and parsed on its own, and the program's `file` is
+  the first unit's.  A name with external linkage is one function or
+  object in every unit; a name with internal linkage is its unit's own.
+  The rejections, each at the later unit's declaration: a name that is a
+  function in one unit and an object in another (`g declared as an
+  object`, 6.2.2p2), two external definitions (`g defined twice`, 6.9p5), a
+  tentative definition in each of two units counting as two (6.9.2p2, as
+  gcc 10 and later link with `-fno-common`), and an external object an
+  expression evaluates and no unit defines (`extern g not defined here`).
+  Declarations of one external name in several units not compatible are
+  `validate`'s `ConflictingTypes`, through the function's `redecls` or the
+  object's (§5.8).
+- **Naming.**  As §5.8 names statics: the first unit keeps its names; a
+  later unit's internal name is renamed `name_k` when an earlier unit has
+  it, and any unit's when another unit gives the name external linkage; an
+  external object named like a declaration inside any unit's function gets
+  one program-wide fresh name.  A program of one file exports as before.
+- **Tags and enumerations.**  Tags, typedefs and enumeration constants are
+  per unit.  A struct, union or enumeration a later unit defines as an
+  earlier one did, the same members, names and order and the same types
+  after the renames so far (6.2.7p1), is the same tag, an anonymous one
+  matched by its definition; any other is renamed `tag_k`, its enumeration
+  constants with it.  The definitions are compared with typedef names read
+  as the types they name, a length, width or value that is an integer
+  literal by its value, and an enumeration by its constants' names and
+  values, an implicit value the previous plus one (6.7.2.2p3), when each
+  given value is an integer literal; any other constant expression is
+  compared as spelled, so `int b[1 + 2]` and `int b[3]` make two tags (not
+  supported).  The renaming repeats until nothing changes.
+  `compatible` compares tags by name, so a header's types shared by two
+  units are compatible and two units' different `struct s` are not: an
+  external object declared through each is `ConflictingTypes`.
+- **Rendered C.**  The elaborated render is one file, since internal names
+  are already unique.  It prints every function's prototype after the
+  statics' `extern` declarations, so a forward call and a call between
+  units compile, and `(void)` for an empty parameter list, in definitions
+  too (clang with `-Werror` rejects a `()` definition after a `(void)`
+  prototype).  A `badCall` renders as the call through a pointer to the
+  function's type without a prototype, its value kept in the temporary
+  that follows it, so gcc compiles the call the source made.
+- **Behavior.**  The deviation table gains one row, the mismatched call
+  through a declaration without a prototype: it is undefined (6.5.2.2p6)
+  and traps `argCount` or `argType` in both modes, where no native build
+  reports it.  A matching call gives the values the prototype's
+  conversions give.
+
+Tests: `runFnDecls` runs a call before the definition through a
+prototype, mutual recursion, a block-scope prototype hiding a local,
+static and static inline functions, and parameters named apart, in both
+modes; rejects incompatible declarations, at file and block scope, as
+`ConflictingTypes` and accepts a parameter's qualifier and an array
+parameter's adjustment; rejects a call to and a designator of a function
+never defined; and compiles both renders of a forward call.  `runNoProto`
+runs `tests/locations/noproto.c`: f(0) to f(5), the calls C defines (an
+`int`, a `char` promoted, none to a `()` definition, a prototype declared
+after the first declaration, a block-scope declaration, a mismatch on a
+path not taken), each at gcc's and clang's value at `-O0` and `-O2` in both
+modes, clang's builds with `-Wno-deprecated-non-prototype` since its
+`-Werror` rejects passing arguments through a declaration without a
+prototype; f(6) to f(9), too many arguments, too few, a `long` and a
+pointer for an `int`, trapping `argCount`, `argCount`, `argType` and
+`argType` on their lines in both modes, and f(10) an argument's
+`divByZero` first; the elaborated render, compiled by gcc; a matching call
+elaborating to a call with its argument cast and a mismatched one to
+`badCall`; the two definitions 6.7.6.3p15 refuses; and the `badCall` step.
+`runLink` runs a program over two units and a header, each unit's static
+helper and enumeration its own and an object one unit writes and the
+other reads, in both modes; a trap in the header's function located in
+the header; a tag spelled two compatible ways in two units as one type
+(an enumerator's value given or implicit, a member through a typedef, a
+length's radix and suffix); and rejects declarations incompatible across
+units, through a function's type and a struct tag's, two definitions, a
+call only another unit declares, and `int b[1 + 2]` against `int b[3]`.
+`oracleCases`
+gains 12 programs against gcc and clang, 6 accepted (a forward call,
+mutual recursion, a block-scope prototype, static and static inline
+functions, `extern`, unnamed parameters) and 6 rejected (incompatible
+declarations, both linkages, `static` in a block, an identifier list, and
+the two definitions 6.7.6.3p15 refuses).
+`tests/test_frontend.py::test_fn_decls`, `::test_fn_decl_rejects`,
+`::test_noproto_decls`, `::test_trigraphs_as_gcc`, `::test_preprocess` (a
+unit read as its hand-expanded text is, with a guarded header included
+twice, macros, `#if`, a literal and a designator from macros, both pragma
+forms and a trigraph directive), `::test_preprocess_rejects`,
+`::test_link_units` and `::test_link_rejects`, and
+`tests/test_oracle.py::test_harness_several_units`, the native harness
+building a program of two units.  Corpus: `fwd_decls`, one file's forward
+declarations, mutual recursion through a prototype, a block-scope
+prototype, a function declared with unnamed parameters and again as
+`extern`, and static and static inline helpers; `link_module`, a hash
+table module in its own unit behind a shared header, both units with an
+internal `hash` and `probes`, and the module's version through a
+declaration without a prototype, called with no arguments since clang's
+`-Werror` builds reject passing any; and `link_state`, state shared through
+`extern` declarations in a header and defined in the other unit, one by a
+tentative definition, an internal `last` in each unit and the header's
+macros and conditionals.  Each is at zero divergence against the five
+builds, which compile every `.c` file of the program together.
+
+**Not yet supported**: plain and `extern` inline functions of external
+linkage; identifier lists; `#include <...>`, until the repo's standard
+headers exist.  A pointer parameter's array length is judged by the
+definition's type, where the composite type could take a length a later
+declaration completes.  Two units with one file name in different
+directories read their locations as one file's.  A tag's length, width or
+enumeration value that is a constant expression other than an integer
+literal is compared across units as spelled, so two compatible definitions
+spelled apart are two types.
+
 ---
 
 ## 6. Running the differential gate
@@ -2811,6 +3065,10 @@ No `sorryAx` appears anywhere in the build.
 | `step_runnable` | `Run.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `run_not_stuck` | `Run.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `contOK_kontAt` | `Run.lean` | `[propext, Quot.sound]` |
+| `validate_prog` | `Validate.lean` | `[propext, Classical.choice, Quot.sound]` |
+| `validate_calls` | `Validate.lean` | `[propext, Classical.choice, Quot.sound]` |
+| `validate_vars` | `Validate.lean` | `[propext, Classical.choice, Quot.sound]` |
+| `initConfig_funcs` | `Validate.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `mkVal_inRange` | `Runtime.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `mkVal_idem` | `Runtime.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `mkVal_unsigned_mod` | `Runtime.lean` | `[propext]` |
@@ -2837,6 +3095,15 @@ No `sorryAx` appears anywhere in the build.
 | `load_alloc_same` | `Memory.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `load_free` | `Memory.lean` | `[propext, Classical.choice, Quot.sound]` |
 | `load_free_other` | `Memory.lean` | `[propext, Classical.choice, Quot.sound]` |
+
+The four in `Validate.lean` are the function-table and global-table
+invariants (ADR 0034): in a validated program, `validate_calls` says each
+direct call names a function the table holds, or a library function the
+program declared; `validate_vars` says each name an expression reads is a
+parameter, a local, a static, a function or a function's object;
+`validate_prog` says the validated program is the program given; and
+`initConfig_funcs` says a run starts with the validated table, which
+`funcs_unchanged` keeps.
 
 `Classical.choice` appears in soundness, completeness, and stability proofs
 because `cases` on inductive types under dependent pattern matching uses it
@@ -2883,10 +3150,15 @@ assumption about the semantics.
 
 The front end (`frontend/c_to_json.py`) emits a `"loc"` field on every
 statement node and every function definition it serializes to JSON, since
-schema version 2; a block comment becomes blanks that keep every line and
-column.  The current schema version is **20** (field
-`schema_version: 20` in the top-level object); the Lean importer accepts only
-20 and rejects anything else with an error naming the found and expected
+schema version 2.  It reads each unit as `gcc -E` gives it (§5.19): the
+line markers gcc keeps give each location its file and line, and columns
+are those of the preprocessed text, which differ from the source's where
+gcc changed the line (a comment, a macro, a spliced line).  A failure of
+the preprocessor is a rejection, `RejectUnsupported(include <name>)` for
+a standard header and `RejectUnsupported(preprocessor: <gcc's message>)`
+otherwise, at gcc's location.  The current schema version is **21** (field
+`schema_version: 21` in the top-level object); the Lean importer accepts only
+21 and rejects anything else with an error naming the found and expected
 versions.  Schema v6 gives an array type its length, `{"array": T, "len":
 E}` (§3).  Schema v5 carries case labels, enumerator values and
 `_Static_assert` conditions as expressions, each an integer constant
@@ -2906,11 +3178,12 @@ through v12→v13.
 { file : Option String, line : Nat, col : Option Nat }
 ```
 
-`file` is `none` when the location is in the program's own file — the
-common case — and otherwise the basename of the other file pycparser names
-(a `#include`d header, were one ever accepted); the front end never
-emits a full or repository-relative path.  `col` uses 1-based column
-numbers matching pycparser's `Coord.column` attribute.  Both fields are
+`file` is `none` when the location is in the program's own file, its
+first unit — the common case — and otherwise the basename of the file a
+line marker names, another unit or a `#include`d header; the front end
+never emits a full or repository-relative path.  `col` uses 1-based column
+numbers matching pycparser's `Coord.column` attribute, in the preprocessed
+text.  Both fields are
 optional so that hand-constructed programs (unit tests, bench programs) can
 omit them without issue.
 
@@ -2966,4 +3239,6 @@ file:line:col: RejectName
 ```
 
 The rejection name is unchanged; only a location prefix is prepended when
-coordinate information is available from pycparser.
+coordinate information is available from pycparser, or from gcc for a
+preprocessor's rejection.  `file` is the path the front end was given, or
+a header's path as gcc names it.

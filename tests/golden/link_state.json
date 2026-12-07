@@ -1,0 +1,595 @@
+{
+  "file": "prog.c",
+  "functions": [
+    {
+      "body": [
+        {
+          "init": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 0
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 9,
+            "line": 20
+          },
+          "name": "acc",
+          "type": "int"
+        },
+        {
+          "body": [
+            {
+              "init": {
+                "kind": "intlit",
+                "radix": 10,
+                "suffix": "",
+                "value": 0
+              },
+              "kind": "decl",
+              "loc": {
+                "col": 14,
+                "line": 21
+              },
+              "name": "i",
+              "type": "int"
+            },
+            {
+              "body": [
+                {
+                  "init": {
+                    "args": [
+                      {
+                        "kind": "binop",
+                        "l": {
+                          "kind": "var",
+                          "name": "a"
+                        },
+                        "op": "-",
+                        "r": {
+                          "kind": "binop",
+                          "l": {
+                            "kind": "var",
+                            "name": "i"
+                          },
+                          "op": "*",
+                          "r": {
+                            "kind": "intlit",
+                            "radix": 10,
+                            "suffix": "",
+                            "value": 9
+                          }
+                        }
+                      }
+                    ],
+                    "kind": "call",
+                    "name": "state_step"
+                  },
+                  "kind": "decl",
+                  "loc": {
+                    "col": 13,
+                    "line": 22
+                  },
+                  "name": "r",
+                  "type": "int"
+                },
+                {
+                  "kind": "assign",
+                  "lhs": {
+                    "kind": "var",
+                    "name": "acc"
+                  },
+                  "loc": {
+                    "col": 9,
+                    "line": 23
+                  },
+                  "op": "=",
+                  "rhs": {
+                    "kind": "binop",
+                    "l": {
+                      "kind": "binop",
+                      "l": {
+                        "kind": "binop",
+                        "l": {
+                          "kind": "var",
+                          "name": "acc"
+                        },
+                        "op": "*",
+                        "r": {
+                          "kind": "intlit",
+                          "radix": 10,
+                          "suffix": "",
+                          "value": 3
+                        }
+                      },
+                      "op": "+",
+                      "r": {
+                        "args": [
+                          {
+                            "kind": "var",
+                            "name": "r"
+                          }
+                        ],
+                        "kind": "call",
+                        "name": "state_mix"
+                      }
+                    },
+                    "op": "-",
+                    "r": {
+                      "kind": "var",
+                      "name": "last"
+                    }
+                  }
+                },
+                {
+                  "kind": "assign",
+                  "lhs": {
+                    "kind": "var",
+                    "name": "last"
+                  },
+                  "loc": {
+                    "col": 9,
+                    "line": 24
+                  },
+                  "op": "=",
+                  "rhs": {
+                    "cond": {
+                      "kind": "binop",
+                      "l": {
+                        "kind": "var",
+                        "name": "acc"
+                      },
+                      "op": "<",
+                      "r": {
+                        "e": {
+                          "kind": "intlit",
+                          "radix": 10,
+                          "suffix": "",
+                          "value": 100
+                        },
+                        "kind": "unop",
+                        "op": "-"
+                      }
+                    },
+                    "f": {
+                      "cond": {
+                        "kind": "binop",
+                        "l": {
+                          "kind": "var",
+                          "name": "acc"
+                        },
+                        "op": ">",
+                        "r": {
+                          "kind": "intlit",
+                          "radix": 10,
+                          "suffix": "",
+                          "value": 100
+                        }
+                      },
+                      "f": {
+                        "kind": "var",
+                        "name": "acc"
+                      },
+                      "kind": "ternary",
+                      "t": {
+                        "kind": "intlit",
+                        "radix": 10,
+                        "suffix": "",
+                        "value": 100
+                      }
+                    },
+                    "kind": "ternary",
+                    "t": {
+                      "e": {
+                        "kind": "intlit",
+                        "radix": 10,
+                        "suffix": "",
+                        "value": 100
+                      },
+                      "kind": "unop",
+                      "op": "-"
+                    }
+                  }
+                }
+              ],
+              "cond": {
+                "kind": "binop",
+                "l": {
+                  "kind": "var",
+                  "name": "i"
+                },
+                "op": "<",
+                "r": {
+                  "kind": "binop",
+                  "l": {
+                    "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
+                    "value": 2
+                  },
+                  "op": "+",
+                  "r": {
+                    "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
+                    "value": 3
+                  }
+                }
+              },
+              "kind": "for",
+              "loc": {
+                "col": 5,
+                "line": 21
+              },
+              "step": {
+                "expr": {
+                  "kind": "incdec",
+                  "op": "++",
+                  "pos": "post",
+                  "target": {
+                    "kind": "var",
+                    "name": "i"
+                  }
+                },
+                "kind": "exprstmt",
+                "loc": {
+                  "col": 33,
+                  "line": 21
+                }
+              }
+            }
+          ],
+          "kind": "block",
+          "loc": {
+            "col": 5,
+            "line": 21
+          }
+        },
+        {
+          "kind": "return",
+          "loc": {
+            "col": 5,
+            "line": 26
+          },
+          "value": {
+            "kind": "binop",
+            "l": {
+              "kind": "binop",
+              "l": {
+                "kind": "binop",
+                "l": {
+                  "kind": "var",
+                  "name": "acc"
+                },
+                "op": "*",
+                "r": {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 1000
+                }
+              },
+              "op": "+",
+              "r": {
+                "kind": "binop",
+                "l": {
+                  "kind": "var",
+                  "name": "state_total"
+                },
+                "op": "*",
+                "r": {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 10
+                }
+              }
+            },
+            "op": "+",
+            "r": {
+              "kind": "var",
+              "name": "state_steps"
+            }
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 19
+      },
+      "name": "link_state",
+      "params": [
+        {
+          "name": "a",
+          "type": "int"
+        }
+      ],
+      "ret": "int"
+    },
+    {
+      "body": [
+        {
+          "init": {
+            "cond": {
+              "kind": "binop",
+              "l": {
+                "kind": "var",
+                "name": "v"
+              },
+              "op": "<",
+              "r": {
+                "e": {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 20
+                },
+                "kind": "unop",
+                "op": "-"
+              }
+            },
+            "f": {
+              "cond": {
+                "kind": "binop",
+                "l": {
+                  "kind": "var",
+                  "name": "v"
+                },
+                "op": ">",
+                "r": {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 20
+                }
+              },
+              "f": {
+                "kind": "var",
+                "name": "v"
+              },
+              "kind": "ternary",
+              "t": {
+                "kind": "intlit",
+                "radix": 10,
+                "suffix": "",
+                "value": 20
+              }
+            },
+            "kind": "ternary",
+            "t": {
+              "e": {
+                "kind": "intlit",
+                "radix": 10,
+                "suffix": "",
+                "value": 20
+              },
+              "kind": "unop",
+              "op": "-"
+            }
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 9,
+            "file": "state.c",
+            "line": 10
+          },
+          "name": "c",
+          "type": "int"
+        },
+        {
+          "kind": "assign",
+          "lhs": {
+            "kind": "var",
+            "name": "state_total"
+          },
+          "loc": {
+            "col": 5,
+            "file": "state.c",
+            "line": 11
+          },
+          "op": "+=",
+          "rhs": {
+            "kind": "var",
+            "name": "c"
+          }
+        },
+        {
+          "expr": {
+            "kind": "incdec",
+            "op": "++",
+            "pos": "post",
+            "target": {
+              "kind": "var",
+              "name": "state_steps"
+            }
+          },
+          "kind": "exprstmt",
+          "loc": {
+            "col": 5,
+            "file": "state.c",
+            "line": 12
+          }
+        },
+        {
+          "kind": "assign",
+          "lhs": {
+            "kind": "var",
+            "name": "last_1"
+          },
+          "loc": {
+            "col": 5,
+            "file": "state.c",
+            "line": 13
+          },
+          "op": "=",
+          "rhs": {
+            "kind": "var",
+            "name": "c"
+          }
+        },
+        {
+          "kind": "return",
+          "loc": {
+            "col": 5,
+            "file": "state.c",
+            "line": 14
+          },
+          "value": {
+            "kind": "var",
+            "name": "last_1"
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "file": "state.c",
+        "line": 9
+      },
+      "name": "state_step",
+      "params": [
+        {
+          "name": "v",
+          "type": "int"
+        }
+      ],
+      "redecls": [
+        {
+          "fn": "int",
+          "params": [
+            "int"
+          ]
+        },
+        {
+          "fn": "int",
+          "params": [
+            "int"
+          ]
+        }
+      ],
+      "ret": "int"
+    },
+    {
+      "body": [
+        {
+          "kind": "return",
+          "loc": {
+            "col": 5,
+            "file": "state.c",
+            "line": 19
+          },
+          "value": {
+            "kind": "binop",
+            "l": {
+              "kind": "binop",
+              "l": {
+                "kind": "var",
+                "name": "v"
+              },
+              "op": "*",
+              "r": {
+                "kind": "intlit",
+                "radix": 10,
+                "suffix": "",
+                "value": 2
+              }
+            },
+            "op": "+",
+            "r": {
+              "kind": "var",
+              "name": "last_1"
+            }
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "file": "state.c",
+        "line": 18
+      },
+      "name": "state_mix",
+      "params": [
+        {
+          "name": "v",
+          "type": "int"
+        }
+      ],
+      "redecls": [
+        {
+          "fn": "int",
+          "params": [
+            "int"
+          ]
+        },
+        {
+          "fn": "int",
+          "params": [
+            "int"
+          ]
+        }
+      ],
+      "ret": "int"
+    }
+  ],
+  "schema_version": 21,
+  "statics": [
+    {
+      "loc": {
+        "col": 12,
+        "file": "state.h",
+        "line": 7
+      },
+      "name": "state_total",
+      "redecls": [
+        "int",
+        "int"
+      ],
+      "type": "int"
+    },
+    {
+      "init": {
+        "kind": "intlit",
+        "radix": 10,
+        "suffix": "",
+        "value": 0
+      },
+      "loc": {
+        "col": 5,
+        "file": "state.c",
+        "line": 4
+      },
+      "name": "state_steps",
+      "redecls": [
+        "int",
+        "int"
+      ],
+      "type": "int"
+    },
+    {
+      "init": {
+        "kind": "intlit",
+        "radix": 10,
+        "suffix": "",
+        "value": 7
+      },
+      "loc": {
+        "col": 12,
+        "line": 11
+      },
+      "name": "last",
+      "type": "int"
+    },
+    {
+      "loc": {
+        "col": 12,
+        "file": "state.c",
+        "line": 7
+      },
+      "name": "last_1",
+      "type": "int"
+    }
+  ]
+}

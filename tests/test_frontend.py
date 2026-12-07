@@ -30,7 +30,7 @@ _PROGRAMS = sorted(
 
 _REJECTIONS = [
     ("goto", "RejectUnsupported(ParseError)"),
-    ("preprocessor", "RejectPreprocessor"),
+    ("preprocessor", "RejectUnsupported(include <stdio.h>)"),
     ("float", "RejectFloat"),
     ("flexible", "RejectUnsupported(flexible array member not last)"),
     ("struct", "RejectUnsupported(struct or union defined in a block)"),
@@ -76,10 +76,13 @@ _STMT_KINDS = {
 
 @pytest.mark.parametrize("name", _PROGRAMS)
 def test_golden(name: str) -> None:
-    src = os.path.join(_CORPUS, name, "prog.c")
+    # the program's units: prog.c, then its other .c files, in name order
+    d = os.path.join(_CORPUS, name)
+    other = sorted(f for f in os.listdir(d) if f.endswith(".c") and f != "prog.c")
+    srcs = [os.path.join(d, f) for f in ["prog.c"] + other]
     golden = os.path.join(_GOLDENS, f"{name}.json")
     result = subprocess.run(
-        ["python3", _FRONTEND, src],
+        ["python3", _FRONTEND] + srcs,
         capture_output=True,
         text=True,
     )
@@ -108,14 +111,14 @@ def test_reject(name: str, error: str) -> None:
 
 
 def test_golden_schema_version() -> None:
-    """Every golden JSON must carry schema_version: 20."""
+    """Every golden JSON must carry schema_version: 21."""
     for name in _PROGRAMS:
         golden = os.path.join(_GOLDENS, f"{name}.json")
         with open(golden) as f:
             data = json.load(f)
         assert (
-            data.get("schema_version") == 20
-        ), f"{name}.json missing schema_version: 20"
+            data.get("schema_version") == 21
+        ), f"{name}.json missing schema_version: 21"
 
 
 def test_reject_label_decl_full_message() -> None:
@@ -643,7 +646,7 @@ def test_param_keeps_name(tmp_path: Any) -> None:
             "int f(void){ for (static int i = 0; i < 1; i++) {} return 0; }",
             "static declaration here",
         ),
-        ("int f(void){ static int g(void); return 0; }", "static declaration here"),
+        ("int f(void){ static int g(void); return 0; }", "storage static on g"),
         ("int f(void){ return g; } int g;", "g used before its declaration"),
         (
             "int g(void){ return 1; } int f(void){ extern int g; return 0; }",
@@ -754,17 +757,6 @@ def test_string_open_array(tmp_path: Any) -> None:
     assert decl["init"] == {"bytes": [97, 98], "kind": "strlit"}
 
 
-def test_trigraph_rejected(tmp_path: Any) -> None:
-    """A trigraph changes the source before it is read (5.2.1.1)."""
-    path = tmp_path / "t.c"
-    path.write_text('int f(void) { char *p = "a??=b"; return p != 0; }\n')
-    result = subprocess.run(
-        ["python3", _FRONTEND, str(path)], capture_output=True, text=True
-    )
-    assert result.returncode == 2
-    assert result.stderr.strip().endswith("RejectUnsupported(trigraph)")
-
-
 def test_string_ucn(tmp_path: Any) -> None:
     """A universal character name is its character's UTF-8 bytes (6.4.3)."""
     decl = _init(
@@ -773,22 +765,26 @@ def test_string_ucn(tmp_path: Any) -> None:
     assert decl["init"]["bytes"] == [195, 169, 240, 159, 152, 128, 36]
 
 
-@pytest.mark.parametrize(
-    "src,ok",
-    [
-        ("int f(void) { return 1; } /* what??! */\n", True),
-        ("int f(void) { return 1; } // a ??/\n\n", False),
-        ('int f(void) { char *p = "a??!"; return p != 0; }\n', False),
-    ],
-)
-def test_trigraph_in_comment(tmp_path: Any, src: str, ok: bool) -> None:
-    """In a comment only ??/ changes the program: it joins two lines."""
+def test_trigraphs_as_gcc(tmp_path: Any) -> None:
+    """Trigraphs are replaced first (5.2.1.1), as gcc -E -std=c11 does: ??=
+    is #, ??( and ??) brackets, ??! in a literal |, and ??/ ending a comment
+    joins the next line to it; ??! in a block comment is nothing."""
     path = tmp_path / "t.c"
-    path.write_text(src)
+    path.write_text(
+        "??=define N 2\n"
+        "int f(void) { int a??(N??) = { 1, 2 }; /* what??! */ // a ??/\n"
+        "  return 9;\n"
+        '  char *p = "a??!"; return a??(1??) + p[1]; }\n'
+    )
     result = subprocess.run(
         ["python3", _FRONTEND, str(path)], capture_output=True, text=True
     )
-    assert (result.returncode == 0) == ok, result.stderr
+    assert result.returncode == 0, result.stderr
+    body = json.loads(result.stdout)["functions"][0]["body"]
+    assert [s["kind"] for s in body] == ["decl", "decl", "return"]
+    assert body[0]["type"] == {"array": "int", "len": _lit(2)}
+    assert body[1]["init"] == {"bytes": [97, 124], "kind": "strlit"}
+    assert body[2]["value"]["kind"] == "binop"
 
 
 def test_source_not_utf8(tmp_path: Any) -> None:
@@ -859,7 +855,7 @@ def test_heap_decls(tmp_path: Any) -> None:
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
     assert data["libs"] == ["malloc", "calloc", "realloc", "free"]
-    assert data["schema_version"] == 20
+    assert data["schema_version"] == 21
     calls = [
         e
         for e in _collect_exprs(data["functions"][0])
@@ -881,9 +877,6 @@ _HEAP_REJECTS = [
     ("void *malloc(unsigned long, int);", "malloc not its 7.22.3 prototype"),
     ("void *malloc();", "malloc not its 7.22.3 prototype"),
     ("void *realloc(void *, unsigned long, ...);", "realloc not its 7.22.3 prototype"),
-    ("int puts(const char *);", "puts declared, not defined"),
-    # a forward prototype too
-    ("int g(int k);\nint g(int k){ return k; }", "g declared, not defined"),
     ("static void free(void *);", "storage static on free"),
     # a declaration in a block: no type of its own to read
     ("int g(void){ void *malloc(unsigned long); return 0; }", "FuncDecl"),
@@ -941,6 +934,172 @@ def test_heap_decl_rejects(tmp_path: Any) -> None:
         ), f"{src}: {result.stderr.strip()}"
 
 
+_FN_DECLS_SRC = (
+    "int g(int);\n"
+    "int h(int, const int b);\n"
+    "int h(int x, int y);\n"
+    "static int s(void);\n"
+    "static inline int si(int x) { return x + 1; }\n"
+    "int puts(const char *);\n"
+    "int f(int k) {\n"
+    "  int t = k;\n"
+    "  { int t(int q); k = t(k); }\n"
+    "  return g(k) + h(k, t) + s() + si(k); }\n"
+    "int g(int x) { return x * 2; }\n"
+    "int h(int a, int b) { return a - b; }\n"
+    "static int s(void) { return 7; }\n"
+    "extern int g(int y);\n"
+    "int t(int z) { return z; }\n"
+)
+
+
+def test_fn_decls(tmp_path: Any) -> None:
+    """Function declarations (C11 6.7.6.3): each definition carries its other
+    declarations' types, parameters unnamed or named apart and unqualified
+    (6.7.6.3p15); a block-scope one hides an outer local and the call by
+    its name stays a call; a declaration alone emits nothing."""
+    path = tmp_path / "t.c"
+    path.write_text(_FN_DECLS_SRC)
+    result = subprocess.run(
+        ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)
+    funcs = {fn["name"]: fn for fn in data["functions"]}
+    assert list(funcs) == ["si", "f", "g", "h", "s", "t"]
+    # a prototype before the call, and an extern after the definition
+    assert funcs["g"]["redecls"] == [_FN1, _FN1]
+    assert funcs["h"]["redecls"] == [_FN2, _FN2]
+    # a static function and a static inline one
+    assert funcs["s"]["redecls"] == [{"fn": "int", "params": []}]
+    assert "redecls" not in funcs["si"]
+    # the block-scope prototype
+    assert funcs["t"]["redecls"] == [_FN1]
+    body = funcs["f"]["body"]
+    assert body[0]["name"] == "t_1"
+    assert body[1]["body"] == [
+        {
+            "kind": "assign",
+            "lhs": {"kind": "var", "name": "k"},
+            "op": "=",
+            "rhs": {
+                "args": [{"kind": "var", "name": "k"}],
+                "kind": "call",
+                "name": "t",
+            },
+            "loc": {"line": 9, "col": 19},
+        }
+    ]
+    assert body[2]["value"]["l"]["l"]["r"]["args"][1] == {
+        "kind": "var",
+        "name": "t_1",
+    }
+
+
+_FN_DECL_REJECTS = [
+    ("inline int g(void){ return 1; }", "inline function"),
+    ("extern inline int g(void){ return 1; }", "inline function"),
+    ("int g(a) int a; { return a; }", "identifier list"),
+    ("int g(a, b);", "identifier list"),
+    ("int g(void);\nstatic int g(void){ return 1; }", "linkage of g changes"),
+    ("int h(void){ static int g(void); return 0; }", "storage static on g"),
+    ("register int g(void);", "storage register on g"),
+    # 6.7p3, in either order
+    ("int g(void);\nint g;", "g declared as an object"),
+    ("int g;\nint g(void);", "g declared as an object"),
+]
+
+
+def test_fn_decl_rejects(tmp_path: Any) -> None:
+    """A function declaration C does not allow, or that is not supported."""
+    for i, (src, error) in enumerate(_FN_DECL_REJECTS):
+        path = tmp_path / f"t{i}.c"
+        path.write_text(src + "\nint f(void){ return 0; }\n")
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+        )
+        assert result.returncode == 2, src
+        assert result.stderr.strip().endswith(
+            f"RejectUnsupported({error})"
+        ), f"{src}: {result.stderr.strip()}"
+
+
+_NOPROTO_SRC = (
+    "int g();\n"
+    "int h() { return 1; }\n"
+    "int p();\n"
+    "int f(int k) {\n"
+    "    int a = g(k) + h() + p(k);\n"
+    "    { int m(); a += m(k); }\n"
+    "    return a;\n"
+    "}\n"
+    "int p(int x);\n"
+    "int q(void) { return p(1); }\n"
+    "int g(int x) { return x; }\n"
+    "int m(int x) { return x; }\n"
+    "int p(int x) { return x; }\n"
+)
+
+
+def test_noproto_decls(tmp_path: Any) -> None:
+    """Declarations without a prototype (C11 6.7.6.3p14), at file and block
+    scope, give the definition their results; a call is marked noproto
+    while no visible declaration has a prototype (6.5.2.2p6, 6.2.7p3), a
+    () definition's included (6.9.1p7); a call with none visible, before
+    the definition or after a block's declaration, is rejected (6.5.1p2)."""
+    path = tmp_path / "t.c"
+    path.write_text(_NOPROTO_SRC)
+    result = subprocess.run(
+        ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    funcs = {fn["name"]: fn for fn in json.loads(result.stdout)["functions"]}
+    assert funcs["g"]["np_rets"] == ["int"]
+    assert "redecls" not in funcs["g"]
+    assert funcs["m"]["np_rets"] == ["int"]
+    assert funcs["p"]["np_rets"] == ["int"]
+    assert funcs["p"]["redecls"] == [_FN1]
+    assert "np_rets" not in funcs["h"]
+    body = funcs["f"]["body"]
+    init = body[0]["init"]
+    calls = [init["l"]["l"], init["l"]["r"], init["r"]]
+    assert [c["name"] for c in calls] == ["g", "h", "p"]
+    assert [c.get("noproto") for c in calls] == [True, True, True]
+    assert body[1]["body"][0]["rhs"]["noproto"] is True
+    # after the prototype
+    after = funcs["q"]["body"][0]["value"]
+    assert after["name"] == "p" and "noproto" not in after
+    # a later () in the block keeps the composite's prototype (6.2.7p4)
+    path = tmp_path / "b.c"
+    path.write_text(
+        "int f(int k) { int g(int); int g(); return g(2L) + k; }\n"
+        "int g(int x) { return x * 10; }\n"
+    )
+    result = subprocess.run(
+        ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    ret = json.loads(result.stdout)["functions"][0]["body"][-1]["value"]
+    assert ret["l"]["name"] == "g" and "noproto" not in ret["l"]
+    for i, src in enumerate(
+        [
+            "int f(int k) { return u(k); }\nint u(int x) { return x; }\n",
+            "int f(int k) { { int u(int); } return u(k); }\n"
+            "int u(int x) { return x; }\n",
+            "int f(int k) { return (*u)(k); }\nint u(int x) { return x; }\n",
+            "int f(int k) { int (*p)(int) = u; return p(k); }\n"
+            "int u(int x) { return x; }\n",
+        ]
+    ):
+        path = tmp_path / f"u{i}.c"
+        path.write_text(src)
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+        )
+        assert result.returncode == 2, src
+        assert result.stderr.strip().endswith("RejectUnsupported(u undeclared)"), src
+
+
 _FN_SRC = (
     "typedef int (*binop_t)(int, int);\n"
     "struct ops { int (*unary)(int); binop_t binary; };\n"
@@ -967,7 +1126,7 @@ def test_fn_pointer_types(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 20
+    assert data["schema_version"] == 21
     funcs = {fn["name"]: fn for fn in data["functions"]}
     assert funcs["apply"]["params"][0]["type"] == {"ptr": _FN2}
     assert funcs["pick"]["ret"] == {"ptr": _FN2}
@@ -1065,8 +1224,6 @@ _FN_REJECTS = [
         "typedef int F(int);\nconst F g;\nint f(void){ return 0; }",
         "typedef to non-scalar: F",
     ),
-    # 6.2.5p20: no object has a function type
-    ("int f(void){ int (fo)(int); return fo == 0; }", "FuncDecl"),
     # 6.7.6.3p8 adjusts a function-typed parameter; not supported
     ("int ap(int fn(int), int x) { return fn(x); }", "FuncDecl"),
     # 6.3.2.3p8 converts to a pointer to a function, never to one
@@ -1255,7 +1412,7 @@ def test_pragma_pack(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 20
+    assert data["schema_version"] == 21
     assert [(s["name"], s.get("pack")) for s in data["structs"]] == [
         ("a", None),
         ("b", 1),
@@ -1272,9 +1429,6 @@ def test_pragma_pack(tmp_path: Any) -> None:
 _PACK_REJECTS = [
     ("#pragma pack(3)\n", "RejectUnsupported(pragma pack 3)"),
     ("#pragma pack(push, 32)\n", "RejectUnsupported(pragma pack 32)"),
-    ("#pragma once\n", "RejectPreprocessor"),
-    ("#pragma pack(1) // one\n", "RejectPreprocessor"),
-    ('_Pragma("pack(1)")\n', "RejectUnsupported(Pragma)"),
     ("#pragma pack(pop)\n", "RejectUnsupported(pragma pack pop without push)"),
     (
         "#pragma pack(push, 1)\n#pragma pack(pop)\n#pragma pack(pop)\n",
@@ -1309,6 +1463,159 @@ def test_pragma_pack_rejects(tmp_path: Any) -> None:
         assert result.stderr.strip().endswith(error), f"{src}: {result.stderr}"
 
 
+_PP_HEADER = (
+    "#ifndef H_H\n"
+    "#define H_H\n"
+    "#define N 3\n"
+    "#define SQ(x) ((x) * (x))\n"
+    '#define MSG "ab\\x1" \\\n'
+    '  "2"\n'
+    "#define F .f\n"
+    "#if N > 2\n"
+    "#define PICK 1\n"
+    "#else\n"
+    "#define PICK 0\n"
+    "#endif\n"
+    "struct s { int f; int g; };\n"
+    "int hf(int a) { return a + N; }\n"
+    "#endif\n"
+)
+
+_PP_UNIT = (
+    '#include "h.h"\n'
+    '#include "h.h"\n'
+    "#pragma pack(1)\n"
+    "struct p1 { char c; int i; };\n"
+    '_Pragma("pack(2)")\n'
+    "struct p2 { char c; int i; };\n"
+    "??=define T 1\n"
+    "int g(int x) {\n"
+    "  struct s v = { F = SQ(x), .g = PICK };\n"
+    "  char *m = MSG;\n"
+    "  return v.f + N + T + m[0];\n"
+    "}\n"
+)
+
+# the unit with every directive and macro expanded by hand
+_PP_EXPANDED = (
+    "struct s { int f; int g; };\n"
+    "int hf(int a) { return a + 3; }\n"
+    "#pragma pack(1)\n"
+    "struct p1 { char c; int i; };\n"
+    "#pragma pack(2)\n"
+    "struct p2 { char c; int i; };\n"
+    "int g(int x) {\n"
+    "  struct s v = { .f = ((x) * (x)), .g = 1 };\n"
+    '  char *m = "ab\\x1" "2";\n'
+    "  return v.f + 3 + 1 + m[0];\n"
+    "}\n"
+)
+
+
+def _no_loc(v: Any) -> Any:
+    if isinstance(v, dict):
+        return {k: _no_loc(x) for k, x in v.items() if k != "loc"}
+    if isinstance(v, list):
+        return [_no_loc(x) for x in v]
+    return v
+
+
+def test_preprocess(tmp_path: Any) -> None:
+    """The unit is read as gcc -E -std=c11 gives it: a guarded header
+    included twice, object-like and function-like macros, #if, a literal and
+    a designator from macros, both pragma forms and a trigraph directive,
+    with a header's locations naming the header."""
+    (tmp_path / "h.h").write_text(_PP_HEADER)
+    (tmp_path / "u.c").write_text(_PP_UNIT)
+    (tmp_path / "e.c").write_text(_PP_EXPANDED)
+    out = {}
+    for name in ("u", "e"):
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(tmp_path / f"{name}.c")],
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 0, result.stderr
+        out[name] = json.loads(result.stdout)
+    assert _no_loc(out["u"]) == {**_no_loc(out["e"]), "file": "u.c"}
+    hf, g = out["u"]["functions"]
+    assert hf["loc"]["file"] == "h.h" and hf["loc"]["line"] == 14
+    assert "file" not in g["loc"] and g["loc"]["line"] == 8
+    v, m, _ = g["body"]
+    assert m["init"] == {"bytes": [97, 98, 1, 50], "kind": "strlit"}
+    assert [it["desig"] for it in v["init"]["items"]] == [
+        [{"field": "f"}],
+        [{"field": "g"}],
+    ]
+    assert [(s["name"], s.get("pack")) for s in out["u"]["structs"]] == [
+        ("s", None),
+        ("p1", 1),
+        ("p2", 2),
+    ]
+
+
+def test_col_map() -> None:
+    """A line gcc -E rewrote, its columns to the source's: tokens in order
+    past tabs, runs of spaces and a comment, a macro's expansion at its
+    name, the tokens after it matched again, the rest of an invocation an
+    earlier line began skipped; an unchanged line has no map."""
+    from c_to_json import _col_map
+
+    pp, src = "  int r = a; int z = 1;", "\t\tint r = a;  /* note */  int z = 1;"
+    m = _col_map(pp, src)
+    assert m is not None
+    assert m[pp.index("z") + 1] == src.index("z") + 1 == 31
+    assert m[pp.index("1") + 1] == src.index("1") + 1
+    pp, src = " int s = ((x) / (a))", "\tint s = DIV(x,"
+    m = _col_map(pp, src)
+    assert m is not None
+    assert {m[c] for c in range(pp.index("(") + 1, len(pp) + 1) if c in m} == {
+        src.index("DIV") + 1
+    }
+    pp, src = (
+        "               ; int t = (1+2) + 3;",
+        "\t            a);\tint t = E   +  3;",
+    )
+    m = _col_map(pp, src)
+    assert m is not None
+    assert m[pp.index(";") + 1] == src.index(";") + 1
+    assert m[pp.index("(") + 1] == m[pp.index("2") + 1] == src.index("E") + 1
+    assert m[pp.rindex("+") + 1] == src.rindex("+") + 1
+    assert m[pp.index("3") + 1] == src.index("3") + 1
+    assert _col_map(" int x = 1;", "\tint x = 1;") is None
+
+
+def test_preprocess_rejects(tmp_path: Any) -> None:
+    """A standard header until program-entry, a missing header and #error,
+    each at gcc's location, and a rejection in a header at the header's;
+    on a line gcc rewrites, at the source's column."""
+    (tmp_path / "std.h").write_text("int a;\n#include <stdio.h>\n")
+    (tmp_path / "plus.h").write_text("int h(void) { return +1; }\n")
+    (tmp_path / "tab.h").write_text("int h(void) {\treturn  +1; }\n")
+    cases = [
+        ("#include <stdio.h>\n", "t0.c:1:10", "include <stdio.h>"),
+        (
+            'int a;\n#include "nope.h"\n',
+            "t1.c:2:10",
+            "preprocessor: nope.h: No such file or directory",
+        ),
+        ("#error stop here\n", "t2.c:1:2", "preprocessor: #error stop here"),
+        ('#include "std.h"\n', "std.h:2:10", "include <stdio.h>"),
+        ('#include "plus.h"\n', "plus.h:1:23", "UnaryOp.op=+"),
+        ('#include "tab.h"\n', "tab.h:1:24", "UnaryOp.op=+"),
+        ("int g(void) {\n\t\treturn  1  +  +2;\n}\n", "t6.c:2:18", "UnaryOp.op=+"),
+    ]
+    for i, (src, loc, error) in enumerate(cases):
+        path = tmp_path / f"t{i}.c"
+        path.write_text(src + "int f(void) { return 0; }\n")
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+        )
+        assert result.returncode == 2, src
+        expected = f"{tmp_path}/{loc}: RejectUnsupported({error})"
+        assert result.stderr.strip() == expected, src
+
+
 _FLEX_SRC = (
     "struct s { long n; char c; int : 3; unsigned a[]; };\n"
     "struct t { int n; int m[2][3]; int a[][3]; };\n"
@@ -1326,7 +1633,7 @@ def test_flexible_member(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 20
+    assert data["schema_version"] == 21
     s, t = data["structs"]
     assert [(m["name"], m.get("flex")) for m in s["fields"]] == [
         ("n", None),
@@ -1363,3 +1670,170 @@ def test_flexible_rejects(tmp_path: Any) -> None:
         assert result.stderr.strip().endswith(
             f"RejectUnsupported({why})"
         ), f"{src}: {result.stderr}"
+
+
+_LINK_HEADER = (
+    "#ifndef H_H\n"
+    "#define H_H\n"
+    "struct pt { int x; int y; };\n"
+    "typedef struct { int lo; int hi; } range;\n"
+    "int scale(int v);\n"
+    "extern int total;\n"
+    "#endif\n"
+)
+
+_LINK_PROG = (
+    '#include "h.h"\n'
+    "static int clamp(int v) { return v < 0 ? 0 : v; }\n"
+    "static int count = 1;\n"
+    "int total = 5;\n"
+    "int f(int k) {\n"
+    "    struct pt p = {k, 2};\n"
+    "    range r = {0, 9};\n"
+    "    return clamp(scale(p.x)) + count + total + r.hi;\n"
+    "}\n"
+)
+
+_LINK_B = (
+    '#include "h.h"\n'
+    "static int clamp(int v) { return v > 100 ? 100 : v; }\n"
+    "static int count = 2;\n"
+    "int scale(int v) {\n"
+    "    struct pt p = {v, 0};\n"
+    "    range q = {1, 2};\n"
+    "    count++;\n"
+    "    total += 1;\n"
+    "    return clamp(p.x * 2) + q.lo;\n"
+    "}\n"
+)
+
+
+def _export(*paths: Any) -> Any:
+    result = subprocess.run(
+        ["python3", _FRONTEND] + [str(p) for p in paths],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def test_link_units(tmp_path: Any) -> None:
+    """Two units sharing a header are one program (C11 6.2.2): the header's
+    struct and typedef'd anonymous struct one type each, internal functions
+    and objects of one name apart, each unit calling its own, an external
+    object one static, a function's declarations in both units in its
+    redecls, a location in the second unit naming its file; the first unit
+    alone exports as before."""
+    (tmp_path / "h.h").write_text(_LINK_HEADER)
+    (tmp_path / "prog.c").write_text(_LINK_PROG)
+    (tmp_path / "b.c").write_text(_LINK_B)
+    data = _export(tmp_path / "prog.c", tmp_path / "b.c")
+    assert data["file"] == "prog.c"
+    # one definition each
+    assert [s["name"] for s in data["structs"]] == ["pt", "__anon_s0"]
+    funcs = {fn["name"]: fn for fn in data["functions"]}
+    assert list(funcs) == ["clamp", "f", "clamp_1", "scale"]
+    decls = {d["name"]: d["type"] for d in funcs["scale"]["body"] if "type" in d}
+    assert decls == {
+        "p": {"struct": "pt"},
+        "q": {"struct": "__anon_s0", "typedef": "range"},
+    }
+
+    def calls(fn: str) -> list[str]:
+        exprs = _collect_exprs(funcs[fn]["body"])
+        return [e["name"] for e in exprs if e["kind"] == "call"]
+
+    def reads(fn: str) -> set[str]:
+        return {
+            e["name"] for e in _collect_exprs(funcs[fn]["body"]) if e["kind"] == "var"
+        }
+
+    assert calls("f") == ["clamp", "scale"]
+    assert calls("scale") == ["clamp_1"]
+    # a static object in each unit
+    statics = {s["name"]: s for s in data["statics"]}
+    assert list(statics) == ["total", "count", "count_1"]
+    assert statics["count"]["init"]["value"] == 1
+    assert statics["count_1"]["init"]["value"] == 2
+    assert {"count", "total"} <= reads("f") and "count_1" not in reads("f")
+    assert {"count_1", "total"} <= reads("scale") and "count" not in reads("scale")
+    # the header's extern in each unit, and prog.c's definition
+    assert statics["total"]["init"]["value"] == 5
+    assert statics["total"]["redecls"] == ["int", "int"]
+    # the header's prototype, read in each unit
+    assert funcs["scale"]["redecls"] == [_FN1, _FN1]
+    assert funcs["scale"]["loc"] == {"file": "b.c", "line": 4, "col": 5}
+    assert funcs["clamp_1"]["loc"]["file"] == "b.c"
+    assert "file" not in funcs["f"]["loc"]
+    # prog.c alone, scale only declared
+    alone = _export(tmp_path / "prog.c")
+    assert alone["file"] == "prog.c"
+    assert alone["structs"] == data["structs"]
+    assert alone["functions"] == [funcs["clamp"], funcs["f"]]
+    assert [s["name"] for s in alone["statics"]] == ["total", "count"]
+    assert alone["statics"][0]["redecls"] == ["int"]
+
+
+_LINK_REJECTS = [
+    (
+        "int g(void) { return 1; }\n",
+        "int g(void) { return 2; }\n",
+        "b.c:1:5",
+        "g defined twice",
+    ),
+    ("int g;\n", "int g;\n", "b.c:1:5", "g defined twice"),
+    ("int g(void);\n", "int g = 3;\n", "b.c:1:5", "g declared as an object"),
+    (
+        "extern int g;\n",
+        "extern int g;\nint h(void) { return g; }\n",
+        "b.c:1:12",
+        "extern g not defined here",
+    ),
+    (
+        "int h(int k) { return g(k) + 1; }\n",
+        "long g(long x) { return x * 2; }\n",
+        "a.c:1:23",
+        "g undeclared",
+    ),
+    (
+        "int h(int k) { int (*p)(int) = g; return p(k); }\n",
+        "int g(int x) { return x * 3; }\n",
+        "a.c:1:32",
+        "g undeclared",
+    ),
+    (
+        "static int h(void);\nint g(void) { return h(); }\n",
+        "int h(void) { return 2; }\n",
+        "a.c:2:22",
+        "h not defined here",
+    ),
+    (
+        "static int h(void);\nint g(void) {\treturn  sizeof  h(); }\n",
+        "int h(void) { return 2; }\n",
+        "a.c:2:31",
+        "h not defined here",
+    ),
+]
+
+
+def test_link_rejects(tmp_path: Any) -> None:
+    """Across units: two external definitions of a function, a tentative
+    definition in each unit (6.9p5, 6.9.2p2), a function in one unit and an
+    object in the other (6.2.2p2), an extern object evaluated and defined
+    nowhere, a call or a designator with only the other unit's declaration
+    (6.5.1p2), a call of an internal function its unit does not define
+    while the other unit defines an external one (6.9p3), by its source
+    name; each at its source place."""
+    for i, (a, b, loc, error) in enumerate(_LINK_REJECTS):
+        d = tmp_path / f"t{i}"
+        d.mkdir()
+        (d / "a.c").write_text(a + "int f(void) { return 0; }\n")
+        (d / "b.c").write_text(b)
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(d / "a.c"), str(d / "b.c")],
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 2, a + b
+        assert result.stderr.strip() == f"{d}/{loc}: RejectUnsupported({error})", a + b

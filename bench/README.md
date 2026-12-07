@@ -11,7 +11,7 @@ from public C to Rust migration test suites first (see
 
 ## directory convention
 
-`bench/corpus/<name>/prog.c` contains the target function(s) only — no `main`, no `#include`. The first line of every file is a comment header:
+`bench/corpus/<name>/prog.c` contains the target function(s) only — no `main`, no `#include <...>`. A program may be several files: `prog.c`, which holds the target, plus `.c` and `.h` files of its own in its directory. Its units are `prog.c`, then its other `.c` files in name order, all compiled together, and `prog.c` and the other units may `#include "x.h"` the program's own headers. The first line of every `prog.c` is a comment header:
 
 ```
 /* tier | name | signature */
@@ -34,9 +34,9 @@ oracle checks that and the semantics traps it, so
 
 **surface** — uses one or more constructs from the elaborator target set: `for`/`do-while`, `continue`, compound assignment, `++`/`--`, `?:`, comma, `switch`, or a nested block. The harness runs gcc on the original surface program and the Lean runner on the elaborated core output, validating the elaborator end-to-end. The elaboration architecture moves side-effecting subexpressions into explicit statement sequences before evaluation.
 
-`goto` and labels may appear in either tier, since they are core statements.
+`goto` and labels may appear in either tier, since they are core statements. So may function declarations, several units and the program's own headers.
 
-No program uses `#include`, floating-point types, variable-length arrays, or `main`. The one preprocessor line a program may hold is `#pragma pack`.
+No program uses `#include <...>`, floating-point types, variable-length arrays, or `main`. A program's preprocessor lines are `#include "x.h"` of its own headers, `#define`, conditionals, include guards and `#pragma pack`.
 
 A bit-field's declared type in the corpus is `_Bool`, `int`, `signed int` or `unsigned int`; the others are implementation-defined, covered by `tests/locations/bitfields.c`.
 
@@ -45,9 +45,11 @@ A bit-field's declared type in the corpus is `_Bool`, `int`, `signed int` or `un
 `bench/corpus` is the single source of truth for "every program": the
 differential gate, the translation-validation harness, and the test suites
 all read this directory instead of keeping their own lists. Adding a program
-takes its directory (`bench/corpus/<name>/prog.c`), its `bench/spec.py`
+takes its directory (`bench/corpus/<name>/prog.c`, and its other `.c` and
+`.h` files if it has any), its `bench/spec.py`
 entry (its input sampling domain), and its generated golden
-(`tests/golden/<name>.json`) and baseline (`bench/baseline/<name>.txt` and
+(`tests/golden/<name>.json`, from `python3 frontend/c_to_json.py` over its
+units in order) and baseline (`bench/baseline/<name>.txt` and
 `.sha256`, from `python3 bench/gen_baselines.py`), and a regenerated
 `bench/perf-baseline.txt` (`bash scripts/bench_perf.sh`; a test checks it
 lists exactly the corpus programs) — and nothing else.
@@ -86,7 +88,7 @@ Programs whose header says `adapted` contain code derived from third-party
 sources; their notices are in `THIRD_PARTY_NOTICES`. All other programs were
 written for this repository.
 
-Only permissively licensed code is adapted. An adapted program is one file
+Only permissively licensed code is adapted. An adapted program stays one file
 with no headers: it declares its own typedefs and allocation functions,
 expands macros by hand, replaces a library call the fragment lacks by a loop,
 and adds an entry function that builds its data from two integers and calls
