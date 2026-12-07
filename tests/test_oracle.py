@@ -1048,7 +1048,7 @@ def test_battery_explain(
     lib = {"main.c": warn}
     base = tmp_path / "corpus" / "Public-Tests" / "B01_synthetic"
     _battery_case(base, "a_libc", lib, {"1.json": no, "2.json": no, "3.json": ok})
-    _battery_case(base, "b_oob", {"main.c": _OOB}, {f"{i}.json": {} for i in (1, 2, 3)})
+    _battery_case(base, "b_oob", {"main.c": _OOB}, {f"{i}.json": {} for i in "1234"})
     # the build's -I finds this stdio.h, the front end's -iquote does not
     nb = {
         "main.c": '#include <stdio.h>\nint main(void) { puts("x"); return 0; }\n',
@@ -1071,13 +1071,15 @@ def test_battery_explain(
         "b_oob/1.json": d("D1"),
         "b_oob/2.json": d("D9"),
         "b_oob/3.json": c("x"),
+        "b_oob/4.json": d("D2"),
         "c_nobuild/1.json": c("x"),
         "d_rej/1.json": c("x"),
     }
     cf = tmp_path / "causes.json"
     cf.write_text(json.dumps(causes))
     head = "### Battery 01's executable vectors"
-    docs = f"## 6\n\n{head}\n\nD1 is one.\n\n---\n\nD9 is after the rule.\n"
+    # D2 in running text only
+    docs = f"## 6\n\n{head}\n\n**D1.** is one, like D2.\n\n---\n\n**D9.** is after.\n"
     corpus = str(tmp_path / "corpus")
     rows = run_battery(corpus, 1000, (4, 0))
     unx = explain(rows, corpus, str(cf), docs)
@@ -1088,6 +1090,7 @@ def test_battery_explain(
         ("b_oob", "1.json", "trapped", "divergence D1: cD1"),
         ("b_oob", "2.json", "trapped", "unexplained"),
         ("b_oob", "3.json", "trapped", "unexplained"),
+        ("b_oob", "4.json", "trapped", "unexplained"),
         ("c_nobuild", "1.json", "fail", "unexplained"),
         ("d_rej", "1.json", "rejected", "unexplained"),
     ]
@@ -1097,13 +1100,14 @@ def test_battery_explain(
         ["a_libc", "2.json", "fail", "no entry"],
         ["a_libc", "3.json", "pass", "entry, outcome pass"],
         ["a_libc", "9.json", "no such vector", "entry"],
-        ["b_oob", "2.json", "trapped", "D9 not in docs/semantics.md's subsection"],
+        ["b_oob", "2.json", "trapped", "no D9 paragraph in docs/semantics.md"],
         ["b_oob", "3.json", "trapped", "entry compilers, computed divergence"],
+        ["b_oob", "4.json", "trapped", "no D2 paragraph in docs/semantics.md"],
         ["c_nobuild", "1.json", "fail", "gcc build fails"],
         ["d_rej", "1.json", "rejected", "entry, outcome rejected"],
     ], unx
     lines = render(rows, "c0", 1000, unx).splitlines()
-    assert lines[-1] == "unexplained: 7"
+    assert lines[-1] == "unexplained: 8"
     assert "## Unexplained" in lines
     assert "| a_libc | 9.json | no such vector | entry |" in lines
     for bad in ({"kind": "compilers"}, {"kind": "divergence", "cause": "x"}, d("D0")):
@@ -1183,7 +1187,7 @@ def test_battery_results() -> None:
         kind = "compilers:" if e["kind"] == "compilers" else f"divergence {e['id']}:"
         assert by.get(k, "").startswith(kind), k
         if e["kind"] == "divergence":
-            assert re.search(rf"\b{e['id']}\b", sub), k
+            assert re.search(rf"^\*\*{e['id']}\.\*\*", sub, re.M), k
     with open(os.path.join(_ROOT, "README.md")) as f:
         readme = " ".join(f.read().split())
     fr = [ln.split(": ")[-1] for ln in lines if ln.startswith("pass fraction")]

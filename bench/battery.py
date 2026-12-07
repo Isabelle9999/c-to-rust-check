@@ -423,9 +423,9 @@ def _entry(k: str, e: object, path: str) -> dict:
 def explain(rows: list[dict], root: str, causes: str, docs: str) -> list[list[str]]:
     """Each failing, trapping or out-of-fuel vector's explanation column
     from the causes file, its kind computed from the gcc and clang builds,
-    a divergence's id named in the docs text's battery subsection; the
-    unexplained as [test case, vector, outcome, reason], an entry for a
-    vector that needs none among them."""
+    a divergence's id leading a paragraph, **Dn.**, in the docs text's
+    battery subsection; the unexplained as [test case, vector, outcome,
+    reason], an entry for a vector that needs none among them."""
     with open(causes, encoding="utf-8") as f:
         cs = {k: _entry(k, e, causes) for k, e in json.load(f).items()}
     sub = _subsection(docs)
@@ -452,8 +452,10 @@ def explain(rows: list[dict], root: str, causes: str, docs: str) -> list[list[st
                 why = "no entry"
             elif kind and e["kind"] != kind:
                 why = f"entry {e['kind']}, computed {kind}"
-            elif kind == "divergence" and not re.search(rf"\b{e['id']}\b", sub):
-                why = f"{e['id']} not in docs/semantics.md's subsection"
+            elif kind == "divergence" and not re.search(
+                rf"^\*\*{e['id']}\.\*\*", sub, re.M
+            ):
+                why = f"no {e['id']} paragraph in docs/semantics.md"
             elif kind:
                 r["expl"] = (
                     f"compilers: {e['cause']}"

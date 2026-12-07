@@ -4337,11 +4337,13 @@ warning changes no generated code.  `bench/battery01/causes.json` maps
 code, stdout and stderr byte for byte, so that the vector's expectation
 is what differs, for example glibc against the reference's C library;
 otherwise the vector is a `divergence`, with an `id`, `D1`, `D2` and so
-on, whose paragraph here gives its cause in the semantics, the C clause
-and what a fix would take.  A vector is unexplained when it has no entry,
-its entry's kind is not the computed one, a build fails or a run times
-out, or its divergence's id is not named in this subsection; an entry for
-a vector that passes, is rejected or does not exist is unexplained too.
+on, whose paragraph here, starting with the id in bold and a period
+(`**D1.**`), gives its cause in the semantics, the C clause and what a
+fix would take.  A vector is unexplained when it has no entry, its
+entry's kind is not the computed one, a build fails or a run times out,
+or no paragraph of this subsection starts with its divergence's id; an
+entry for a vector that passes, is rejected or does not exist is
+unexplained too.
 At the pinned commit no vector needs an explanation, so `causes.json` is
 empty and no divergence is recorded.
 
