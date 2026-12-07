@@ -116,8 +116,8 @@ The program and the run are kept apart:
 
 - crun's stdout and stderr are the program's stdout and stderr, byte for
   byte, and nothing else: no result line, no `STEPS`, no notes.
-- crun's exit code is the program's status `& 255`, as POSIX wait reports
-  it (`exit(257)` exits 1), when the program exited: returned from
+- crun's exit code is the program's status `& 255`, as a native run's parent
+  sees it (`exit(257)` exits 1), when the program exited: returned from
   `main`, reached its closing `}` (status 0) or called `exit`.
 - the outcome file, which the program cannot write, gets the run as one
   JSON object on one line, written for every run past the options:

@@ -53,7 +53,9 @@ translation can be compared on. The semantics had no notion of it.
 - **Observable behavior** (5.1.2.3p6). The bytes written to stdout, the
   bytes written to stderr, each in order, and the exit status. stdin is a
   byte string given when the run starts and consumed by reads, every read
-  at one shared position. `Config.io` (`IOState`) carries all of it, and
+  at one shared position. `Config.io` (`IOState`) carries all of it,
+  stdin as its unread bytes and each output newest byte first, so a read
+  or a write takes time in the bytes it moves (ADR 0039), and
   every I/O call is a step, `Step`, `step?` and `step_iff` together.
   Output is recorded when the call writes it: buffering is not modeled. A
   trapped run reports the trap and the output before it, since no trap
@@ -137,6 +139,12 @@ translation can be compared on. The semantics had no notion of it.
   `stdio.h` and `stdlib.h` for the library names it uses, `stdlib.h` for
   an allocation function or `exit`, and prints none of the repo headers'
   declarations, `FILE` included, so it compiles and links against glibc.
+- **The program mode's choices**, made when it was written and recorded
+  here after review: `main` needs `--outcome`, the only channel the
+  program cannot write; `--steps` and `--report` are refused in main
+  mode, as they would write to the program's streams; and `max_align_t`
+  is not added to `stddef.h`, for the reason under Consequences. The lean
+  differential at program-entry's head: 99 agree, 0 divergent.
 
 ## Grounds
 
@@ -162,11 +170,12 @@ a literal and one past an array, trap `nullDeref`, `literalWrite` and
 `oobDeref`. `tests/crun_test.sh` tells a program that exits 261, exit
 code 5, from one that traps, exit code 5 too, by the outcome file, the
 trapping one's stderr its own line alone.
-`runEntry` runs eleven programs, `exit` from a nested call, a status of
+`runEntry` runs thirteen programs, `exit` from a nested call, a status of
 300, `EXIT_FAILURE`, a return, the closing brace, `int main()`, `argv`
 read, written and swapped, a block left at `exit`, a typedef'd `argv`, a
-literal on the line after the headers and a usage message on a line with
-their macros, in both modes and against gcc and clang at `-O0` and `-O2`
+literal on the line after the headers, a usage message on a line with
+their macros, a recursive call reaching the closing brace and negative
+characters written as `unsigned char`, in both modes and against gcc and clang at `-O0` and `-O2`
 run as `./driver`; `argv[2][3]` past a null traps `oobDeref`, and five
 other forms of `main` are `BadMain`. Two `putchar` calls with no order
 between them (gcc writes `ba`, clang `ab`) are an order note, as is a

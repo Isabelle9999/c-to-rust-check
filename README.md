@@ -104,9 +104,10 @@ an `unsigned char` (`ctypeArg`) and an `atoi` value out of `int`
 other result. A copy between overlapping objects other than `memmove`'s
 (`overlap`) traps in both modes. Each trap names its C11 Annex J.2 entries
 (`docs/semantics.md` §5.5), and `crun --report` prints a run as one JSON
-object: defined with its result, a program's exit with its status,
-undefined with the entry and location, or stopped by a resource limit, a
-program's stdout and stderr with each. A defined result that the order of a call
+object: defined with its result, undefined with the entry and location,
+or stopped by a resource limit, and `crun <dir> main --outcome <file>`
+writes a program's run, its exit status included, to that file, its
+stdout and stderr being the program's own. A defined result that the order of a call
 and the rest of its expression can change, an order C leaves unspecified
 (`f(p) + g(p)` with both writing `*p`), is reported with its location.
 Battery 01 of the public test corpus's executable vectors run under the

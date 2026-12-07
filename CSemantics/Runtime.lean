@@ -523,15 +523,18 @@ structure Mem where
 -- above 2^32, as on x86-64
 def Mem.empty : Mem := { blocks := #[], next := 2 ^ 32 + 4096 }
 
--- the three standard streams (C11 7.21.3p7): stdin, given at the start and
--- read at the one position all reads share, and the bytes written to
--- stdout and stderr, each in order, observable behavior (5.1.2.3p6)
+-- the three standard streams (C11 7.21.3p7): stdin's unread bytes, given
+-- at the start and consumed by every read, and the bytes written to stdout
+-- and stderr, newest first, observable behavior (5.1.2.3p6)
 structure IOState where
-  stdin : List UInt8 := []
-  pos   : Nat := 0
-  out   : List UInt8 := []
-  err   : List UInt8 := []
+  stdin  : List UInt8 := []
+  outRev : List UInt8 := []
+  errRev : List UInt8 := []
   deriving Repr, BEq
+
+-- the bytes written, in order
+def IOState.out (io : IOState) : List UInt8 := io.outRev.reverse
+def IOState.err (io : IOState) : List UInt8 := io.errRev.reverse
 
 -- machine configuration
 structure Config where

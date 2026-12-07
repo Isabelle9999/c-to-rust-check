@@ -23,11 +23,13 @@ theorem files_unchanged {c c' : Config} (h : Step c (.cont c')) : c'.files = c.f
 -- an I/O call only appends to stdout and stderr
 theorem put_extends (io : IOState) (n : Nat) (bs : List UInt8) :
     io.out <+: (io.put n bs).out ∧ io.err <+: (io.put n bs).err := by
-  unfold IOState.put
+  unfold IOState.put IOState.out IOState.err
   split
-  · exact ⟨List.prefix_append _ _, List.prefix_refl _⟩
+  · rw [List.reverse_append]
+    exact ⟨List.prefix_append _ _, List.prefix_refl _⟩
   · split
-    · exact ⟨List.prefix_refl _, List.prefix_append _ _⟩
+    · rw [List.reverse_append]
+      exact ⟨List.prefix_refl _, List.prefix_append _ _⟩
     · exact ⟨List.prefix_refl _, List.prefix_refl _⟩
 
 theorem next_extends (io : IOState) :

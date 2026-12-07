@@ -1800,9 +1800,15 @@ class Exporter:
             if isinstance(ret_decl, c_ast.PtrDecl)
             else self._scalar_type(ret_decl)
         )
-        # a prototype need name no parameter (6.7.6.3p1), and () is none
+        # () gives no parameter types, compatible with the prototype when
+        # the result is its (6.7.6.3p15); calls still take the prototype.
+        # one with parameters too, but clang's -Werror build rejects it
         if func_decl.args is None:
-            self._reject(coord, bad)
+            if _no_typedef(ret) != ret0 or params0:
+                self._reject(coord, bad)
+            if name not in self._libs:
+                self._libs.append(name)
+            return
         args = func_decl.args.params
         params: list[object] = []
         self._plist += 1

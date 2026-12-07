@@ -376,8 +376,9 @@ also runs every function-level corpus program on its first baseline input
 with 100 000 fuel and asserts `.done`.
 
 A run of `main` has an exit status, `exitStatus` (`CSemantics/Run.lean`):
-an `.exited` run's status, `main`'s return value for `.done (some v)`
-(5.1.2.2.3), and 0 for `.done none`, its closing `}`; a trap, fuel, the
+an `.exited` run's status, and `main`'s return value for `.done (some v)`
+(5.1.2.2.3), its closing `}` included, which the elaborator makes
+`return 0`; a trap, fuel, the
 memory limit and `stuck` have none.  The exit code compared with the
 native builds is `status & 255`.  A run's trace, the bytes it wrote to
 stdout and stderr, is not a field of the result: `runObs` returns it in
@@ -3126,8 +3127,11 @@ any call depth (C11 5.1.2.2).
 - **Observable behavior** (5.1.2.3p6).  The bytes written to stdout, the
   bytes written to stderr, each in order, and the exit status, compared as
   `status & 255`, the exit code a native run's parent sees.  `Config.io`
-  (`IOState`, `CSemantics/Runtime.lean`) holds stdin, its position and
-  the two outputs.  A call of one of 7.21.7's functions the repo's
+  (`IOState`, `CSemantics/Runtime.lean`) holds stdin's unread bytes and
+  the two outputs, each newest byte first (`outRev`, `errRev`), so a read
+  and a write take time in the bytes they move, not in those before;
+  `IOState.out` and `IOState.err` are their reversals, the bytes in
+  order.  A call of one of 7.21.7's functions the repo's
   `stdio.h` declares, or of `exit`, is a step (`ioCall`,
   `CSemantics/Step.lean`; `Step`'s `io` constructors, §2), as a call of an
   allocation function is (§5.15).
@@ -3221,10 +3225,16 @@ any call depth (C11 5.1.2.2).
   `tests/oracle/std_headers.c` checks every value and type, and that the
   streams and `offsetof` are macros, against glibc.  Each declares
   only what the semantics provides, so a call of anything else is the
-  undeclared-name rejection.  A library function is reserved (7.1.3): one
+  undeclared-name rejection.  No function a header declares names a
+  parameter, so a program's macro (`#define status 3`) cannot change a
+  declaration.  A library function is reserved (7.1.3): one
   declared with another type is `RejectUnsupported(<name> not its <clause>
   prototype)`, a definition of one `RejectUnsupported(definition of
-  <name>)`.  A stream is the library's object: it keeps its name, a local
+  <name>)`.  One of no parameters declared with `()` and its prototype's
+  result type is compatible with the prototype (6.7.6.3p15) and accepted
+  (`int getchar();`), with `stdio.h` or without it, and its calls are
+  checked and converted by the prototype; `()` for one with parameters is
+  rejected, as clang's `-Werror` build rejects it.  A stream is the library's object: it keeps its name, a local
   of that name is renamed, another file-scope declaration of the name is
   `RejectUnsupported(<name> declared as an object)`, and a block-scope
   `extern` of it `RejectUnsupported(extern <name> in a block)`.  A store
@@ -3344,11 +3354,13 @@ literal and one past an array, trap `nullDeref` twice, `literalWrite` and
 `oobDeref`.  `runStdDecls` also renders a program that declares `exit`
 itself and no allocation function, and compiles it, and reads `offsetof`
 as a value, an array length and an assertion's, and rejects each
-designator C or 7.19p3 rejects.  `runEntry` runs eleven
+designator C or 7.19p3 rejects.  `runEntry` runs thirteen
 programs (`exit` from a nested call, `exit(300)`, `EXIT_FAILURE`, a
 return, the closing brace, `int main()`, `argv` read, written and swapped,
 a block left at `exit`, a typedef'd `argv`, a literal on the line after
-the headers, a usage message on a line with their macros), in both modes
+the headers, a usage message on a line with their macros, a recursive
+call reaching the closing brace, negative characters written as
+`unsigned char`), in both modes
 and against gcc and clang at `-O0` and `-O2` run as `./driver`: one
 stdout, stderr and `status & 255`; `argv[2][3]`, past a null, traps
 `oobDeref`; five other forms of `main` are `BadMain`; two `putchar` calls
@@ -3362,7 +3374,9 @@ code 1, a status of 261 and a trap both exit code 5 and told apart by the
 outcome file, an order note and a rejection in the outcome file, and
 `--outcome` required, `--steps` and `--report` refused.  pytest:
 `tests/test_frontend.py::test_std_headers`, `::test_std_header_rejects`,
-`::test_exit_decl` and `::test_split_lines`, the lines gcc splits under
+`::test_exit_decl`, `::test_lib_noproto_decl`, `int getchar();` accepted
+and `long getchar();` and `int putchar();` rejected, `::test_headers_name_no_parameters`, no
+header naming a parameter and a `status` macro before `stdlib.h`, and `::test_split_lines`, the lines gcc splits under
 `-isystem` read and a header included twice without a guard rejected; `tests/test_oracle.py::test_program_classes`,
 `::test_program_run` and `::test_run_native_program`, the classes and
 the native runner on a program; `::test_std_headers_agree`, which

@@ -251,7 +251,7 @@ def ioFoot (c : Config) : CExpr → List (Bool × Nat × Nat)
             | (.chars bs, .ptr _ q) => st q bs.length
             | _ => []
         | .error _ => []
-      let inp := c.io.stdin.drop c.io.pos
+      let inp := c.io.stdin
       -- n bytes read at p
       let ld (p : Ptr) (n : Nat) : List (Bool × Nat × Nat) := if n == 0 then [] else [(false, 8 * p.addr, 8 * n)]
       let str (p : Ptr) : Option (List UInt8) := (strAt false m p (bytesLeft m p)).toOption

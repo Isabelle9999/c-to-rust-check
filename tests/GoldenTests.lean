@@ -5946,7 +5946,10 @@ private def runEntry : IO Unit := do
     -- a recursive call of main reaching its closing brace returns 0
     ("recurse", hdr ++ "int main(int argc, char *argv[]) {\n  if (argc > 1) { putchar('r'); }\n" ++
       "  else { int r = main(2, argv); putchar('0' + r); putchar('\\n'); return 5 + r; }\n}",
-      [], "", "r0\n", "", 5)]
+      [], "", "r0\n", "", 5),
+    -- a negative character written as unsigned char (7.21.7.3p2)
+    ("negchar", hdr ++ "int main(void) {\n  int r = putchar(-191);\n  r += fputc(-200, stderr);\n" ++
+      "  r += putc(-158, stdout);\n  return r; }", [], "", "Ab", "8", 219)]
   for (name, src, argv, i, so, se, st) in defs do
     for d in [false, true] do
       let (r, o) ← runMainSrc src argv (b i) d

@@ -671,20 +671,20 @@ where
 
 -- bytes written to stream n: 1 stdout, 2 stderr
 def IOState.put (io : IOState) (n : Nat) (bs : List UInt8) : IOState :=
-  if n == 1 then { io with out := io.out ++ bs }
-  else if n == 2 then { io with err := io.err ++ bs }
+  if n == 1 then { io with outRev := bs.reverse ++ io.outRev }
+  else if n == 2 then { io with errRev := bs.reverse ++ io.errRev }
   else io
 
 -- the next byte of stdin as unsigned char converted to int, or EOF at the
 -- end (7.21.7.1p2-3)
 def IOState.next (io : IOState) : Int × IOState :=
-  match io.stdin[io.pos]? with
-  | some b => (b.toNat, { io with pos := io.pos + 1 })
-  | none   => (-1, io)
+  match io.stdin with
+  | b :: bs => (b.toNat, { io with stdin := bs })
+  | []      => (-1, io)
 
 -- at most n bytes of stdin, through the first newline (7.21.7.2p2)
 def IOState.line (io : IOState) (n : Nat) : List UInt8 :=
-  let bs := (io.stdin.drop io.pos).take n
+  let bs := io.stdin.take n
   match bs.findIdx? (· == 10) with
   | some i => bs.take (i + 1)
   | none   => bs
@@ -770,7 +770,7 @@ def ioCall (mem : Mem) (env : Env) (files : Std.HashMap BlockId Nat) (io : IOSta
       let bs := io.line (n - 1).toNat
       if bs.isEmpty then return (mem, io, some null)
       let m ← storeChars env.detect mem q (bs ++ [0])
-      return (m, { io with pos := io.pos + bs.length }, some sv)
+      return (m, { io with stdin := io.stdin.drop bs.length }, some sv)
   | .printf, fv :: as =>
       let (bs, _) ← printfOut env.detect mem fv as
       return (mem, io.put 1 bs, some (cnt bs))
@@ -790,13 +790,13 @@ def ioCall (mem : Mem) (env : Env) (files : Std.HashMap BlockId Nat) (io : IOSta
       let .ptr _ q := sv | throw (.notCore "io-arg")
       return (← storeChars env.detect mem q (bs.take (n - 1).toNat ++ [0]), io, some (cnt bs))
   | .scanf, fv :: as =>
-      let (m, n, r) ← scanCall env.detect mem fv (io.stdin.drop io.pos) as
-      return (m, { io with pos := io.pos + n }, some (int r))
+      let (m, n, r) ← scanCall env.detect mem fv io.stdin as
+      return (m, { io with stdin := io.stdin.drop n }, some (int r))
   | .fscanf, f :: fv :: as =>
       let k ← streamOf mem files f
       if k != 0 then return (mem, io, some (int (-1)))
-      let (m, n, r) ← scanCall env.detect mem fv (io.stdin.drop io.pos) as
-      return (m, { io with pos := io.pos + n }, some (int r))
+      let (m, n, r) ← scanCall env.detect mem fv io.stdin as
+      return (m, { io with stdin := io.stdin.drop n }, some (int r))
   | .sscanf, sv :: fv :: as =>
       let bs ← str sv
       let (m, _, r) ← scanCall env.detect mem fv bs as

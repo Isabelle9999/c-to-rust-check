@@ -1056,6 +1056,64 @@ def test_std_header_rejects(tmp_path: Any) -> None:
         ), f"{src}: {result.stderr.strip()}"
 
 
+def test_lib_noproto_decl(tmp_path: Any) -> None:
+    """A library function of no parameters declared with () and its
+    prototype's result, with stdio.h and without it (6.7.6.3p15): declared,
+    its call the prototype's; another result rejected, and () for one with
+    parameters, which clang's -Werror build rejects."""
+    bads = [
+        ("long getchar();", "getchar not its 7.21.7.6 prototype"),
+        ("int putchar();", "putchar not its 7.21.7.8 prototype"),
+    ]
+    for i, inc in enumerate(["#include <stdio.h>\n", ""]):
+        path = tmp_path / f"t{i}.c"
+        path.write_text(inc + "int getchar();\nint f(void){ return getchar() + 2; }\n")
+        data = _export(path)
+        assert "getchar" in data["libs"], inc
+        calls = [
+            e
+            for e in _collect_exprs(data["functions"][0])
+            if isinstance(e, dict) and e.get("kind") == "call"
+        ]
+        assert [c["name"] for c in calls] == ["getchar"], inc
+        assert "noproto" not in calls[0], inc
+        for j, (src, error) in enumerate(bads):
+            bad = tmp_path / f"b{i}_{j}.c"
+            bad.write_text(inc + src + "\nint f(void){ return 0; }\n")
+            result = subprocess.run(
+                ["python3", _FRONTEND, str(bad)], capture_output=True, text=True
+            )
+            assert result.returncode == 2, src
+            assert result.stderr.strip().endswith(
+                f"RejectUnsupported({error})"
+            ), result.stderr
+
+
+def test_headers_name_no_parameters(tmp_path: Any) -> None:
+    """No function the repo's headers declare names a parameter, so no
+    macro of a program's can break one; a program's status macro before
+    stdlib.h."""
+    from c_to_json import _Parser, _cpp
+
+    inc = os.path.join(_ROOT, "frontend", "include")
+    hdrs = sorted(f for f in os.listdir(inc) if f.endswith(".h"))
+    src = tmp_path / "all.c"
+    src.write_text("".join(f"#include <{h}>\n" for h in hdrs))
+    stack: list[Any] = [_Parser().parse(_cpp(str(src)), filename=str(src))]
+    named = []
+    while stack:
+        n = stack.pop()
+        if type(n).__name__ == "FuncDecl" and n.args is not None:
+            named += [p.name for p in n.args.params if getattr(p, "name", None)]
+        stack.extend(c for _, c in n.children())
+    assert named == []
+    path = tmp_path / "t.c"
+    path.write_text(
+        "#define status 3\n#include <stdlib.h>\nint f(void){ exit(status); return 0; }\n"
+    )
+    assert "exit" in _export(path)["libs"]
+
+
 _FORMAT_SRC = (
     "#include <stdio.h>\n"
     "int f(int k) {\n"
