@@ -35,6 +35,10 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install -r requirements.txt
+      - uses: leanprover/lean-action@v1
+        with:
+          auto-config: false
+          build: true
       - run: pytest tests/ -v
   oracle-smoke:
     runs-on: ubuntu-latest
