@@ -1,8 +1,9 @@
 # 0039 Review follow-up
 
 Status: accepted, 2026-12-07; changes 0035's streams' representation and
-library declarations, and records the open findings of the reviews of
-0034 to 0038 closed
+library declarations, adds the trap `arrayArg` and widens `nullArg` to
+the library functions modeled in Lean, and records the open findings of
+the reviews of 0034 to 0038 closed
 
 ## Context
 
@@ -48,6 +49,29 @@ Runs of many generated inputs that print come next.
   `exitStatus`, the `runEntry` count, `bench/README.md`'s perf-row
   command, no standard body named in `docs/cli.md`, and program-entry's
   own choices and differential counts recorded in ADR 0035.
+- **Library argument traps** (record findings 2, 11's citation, 17 and
+  18). An access a Lean-modeled library function makes through one of
+  its pointer arguments, the copying functions' (`heapCall`) and 7.21's
+  (`ioCall`: a string read by `strAt` or `strUpTo`, a store by
+  `storeChars`, `storeBytes`, `loadBytes`, `fgets`' check of its
+  destination, `printfOut`'s format and `%s` reads, `scanCall`'s
+  stores), traps through one helper, `argTrap`, applied where those
+  calls are made: in detection mode `nullDeref` becomes `nullArg` (J.2
+  108) and `oobDeref` the new trap `arrayArg` (J.2 109), the cause being
+  an invalid argument to a library function (7.1.4p1), not a unary `*`
+  or pointer arithmetic the program does not contain. In defined mode
+  each stays the access's own trap, and `deadDeref`, `indetUse`,
+  `constWrite` and `literalWrite` stay as they are in both modes. The
+  functions written in C keep their reads' own traps at the program's
+  call, their null checks `__lib_nonnull`'s. `Step`, `step?` and
+  `step_iff` share `heapCall` and `ioCall`, so no constructor changes and
+  `ioCall_extends` keeps its tactic.
+- **The library's checks tested** (record finding 2): ten null cases in
+  `tests/locations/strsearch.c` and ten ctype cases in
+  `tests/locations/chars.c`, added before `return -2;`.
+- **`&errno`** (record finding 18): validation's names of objects with a
+  constant address are the program's statics', not the library's, so
+  `static int *ep = &errno;` is `NotConstantInit` (7.5p2, 6.6p9).
 - Decided in the planning of this milestone:
   - stdio in linear time: the recommended fix as written, Lists kept,
     `stdin` the unread bytes, output stored newest first with
@@ -59,7 +83,8 @@ Runs of many generated inputs that print come next.
 
 ## Grounds
 
-C11 5.1.2.3p6, 6.7.6.3p15, 7.1.3, 7.21.7.
+C11 5.1.2.3p6, 6.6p9, 6.7.6.3p15, 6.7.9p4, 7.1.3, 7.1.4p1, 7.5p2,
+7.21.6, 7.21.7, 7.24.
 
 Times of `lake exe crun <dir> main --outcome <file> --fuel 100000000`, on
 one machine, before and after the change: `p9` calls `putchar('x')` n
@@ -90,10 +115,46 @@ getchar();` and `int putchar();`; `::test_headers_name_no_parameters` parses eve
 parameter, and exports a program defining `status` as a macro before
 `stdlib.h`. Each fails with the old code.
 
+`arrayArg` is J.2's entry 109, counted as ADR 0018 counts: "The
+pointer passed to a library function array parameter does not have a
+value such that all address computations and object accesses are valid
+(7.1.4)." It is the bullet after 108, `nullArg`'s and `badStream`'s
+(an argument to a library function with an invalid value, 7.1.4), and
+four before 113, `ctypeArg`'s: 110 and 111 assert's (7.2), 112 the
+pragmas' (7.3.4, 7.6.1, 7.12.2), the order ADR 0037 used to count 113.
+It is recalled from the list's order, not read from the C11 text, which
+was not reachable here, as 100, 113 and 153 were.
+
+`runStrSearch` runs the ten new null cases, `strchr`, `strrchr`, both of
+`strspn`'s and `strcspn`'s, and the second of `strcmp`'s, `strncmp`'s and
+`memcmp`'s and the first of `strstr`'s, each null known only at run time:
+`nullArg` in detection mode, `nullDeref` in defined mode, or 0 for
+`strncmp` and `memcmp` with a size of 0. `runCtype` runs `isalnum`,
+`isblank`, `iscntrl`, `isgraph`, `islower`, `isprint`, `ispunct`,
+`isspace`, `isupper` and `isxdigit` of 256: `ctypeArg` in detection mode
+and 0 in defined mode. Removing any one of the twenty `__lib_nonnull` and
+`__lib_ctype` calls these reach from `frontend/lib/string.c` or
+`ctype.c` fails `lake test`. `runIo`, `runPrintf`, `runScanf` and
+`runStrCopy` give each undefined case's detection-mode trap, `nullArg`
+or `arrayArg` where the cause is an invalid argument, and its defined
+mode trap, the access's; `runUbTable` checks the new row of §5.5; the
+corpus's detection oracle allows `arrayArg` for `heap-buffer-overflow`.
+`runLibLink` rejects `static int *ep = &errno;` with `NotConstantInit`
+for `ep`; with `sn` built from every static it is accepted.
+
 ## Consequences
 
-The semantics' results are unchanged: every trace, status and step count
-is the one before, and the lean differential agrees on every program.
+The streams change no result: every trace, status and step count is
+the one before, and the lean differential agrees on every program. The
+semantics version is 22 for the argument traps: a detection-mode run of
+a Lean-modeled library function given a null or too short argument
+reports `nullArg` or `arrayArg`, J.2 108 or 109 and clause 7.1.4, where
+it reported `nullDeref` or `oobDeref`, J.2 43 or 47; defined mode, every
+defined result and every program written in C are unchanged. A program
+taking `&errno` in a static's initializer, accepted before, is rejected.
+In `bench/battery01/results.md`, `017_signed_length_confusion`'s
+`test01` and `test08`, an `fgets` past its array, now report `arrayArg`
+and J.2 109, the only rows that change.
 `IOState`'s fields are now `stdin`, `outRev` and `errRev`; code that
 built one with `out` or `err` builds it with their reversals. A program
 declaring a library function with `()` and its result type, rejected

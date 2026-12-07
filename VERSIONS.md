@@ -1,6 +1,6 @@
 # VERSIONS
 JSON AST schema: 24
-Semantics version: 21
+Semantics version: 22
 
 The Lean importer accepts only schema_version 24.  Documents with a missing or
 different schema_version are rejected before any other field is read, with an error
@@ -20,6 +20,20 @@ Schema v22 → v23: `libs` may name 7.21.6's seven functions (`printf`,
 `fprintf`, `sprintf`, `snprintf`, `scanf`, `fscanf`, `sscanf`), whose
 prototypes end in `...`, the front end reading a library prototype's
 ellipsis; no field or kind changes.
+
+Semantics version 21 → 22: the library's argument traps (C11 7.1.4p1,
+ADR 0039).  The functions modeled in Lean, the copying functions and
+7.21's, make each access through a pointer argument as the library: in
+detection mode a null pointer is `nullArg` (J.2 108), now for `puts`,
+`fputs`, `fgets`, `printf`'s `%s`, `sprintf`, `snprintf`, the `scanf`
+family's stores and `sscanf`'s string too, and an access past the array
+the argument points into is the new trap `arrayArg` (J.2 109), where
+both were `nullDeref` and `oobDeref`.  Defined mode is unchanged, and so
+are the functions written in C.  `&errno` in a static's initializer is
+`NotConstantInit` (7.5p2, 6.6p9).  No baseline or defined result
+changes; Battery 01's two undefined `017_signed_length_confusion`
+vectors, an `fgets` past its array, report `arrayArg` (J.2 109) where
+they reported `oobDeref` (47).
 
 Semantics version 20 → 21: the library's C units (ADR 0037).  `abs`,
 `labs`, `llabs`, `div`, `ldiv` and `lldiv` (C11 7.22.6) and `errno`

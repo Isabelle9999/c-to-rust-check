@@ -976,7 +976,9 @@ conversion's counterpart not representable in both, by `runPrintf`,
 and `scanRange`, a formatted input conversion's result its object cannot
 represent or an object of the conversion's other signedness, by
 `runScanf` (§5.21), and `nullArg`, a null pointer argument
-to a string.h function in detection mode, by `runStrSearch`, and
+to a string.h or stdio.h function in detection mode, by `runStrSearch`,
+and `arrayArg`, an access past the array a pointer argument of a
+function modeled in Lean points into, in detection mode, and
 `overlap`, a copy between overlapping objects, by `runStrCopy`, and
 `ctypeArg`, a character handling function's argument neither `EOF` nor
 an `unsigned char` value in detection mode, by `runCtype`, and
@@ -1021,7 +1023,8 @@ bytes were read from: a declared object's (entry 11), a block `malloc` gave
 | `badStream` | 108 | 7.1.4 | trap (§5.20) | `runIo` |
 | `fmtArg` | 153 | 7.21.6.1, 7.21.6.2, 7.29.2.1, 7.29.2.2 | trap in detection mode; glibc's output in defined mode (§5.21) | `runPrintf` |
 | `scanRange` | 165 | 7.21.6.2, 7.29.2.2 | trap in detection mode; glibc's stored value in defined mode (§5.21) | `runScanf` |
-| `nullArg` | 108 | 7.1.4 | trap in detection mode; an access's own trap, or nothing for a size of 0, in defined mode (§5.22) | `runStrSearch` |
+| `nullArg` | 108 | 7.1.4 | trap in detection mode, for string.h's and stdio.h's functions; an access's own trap, or nothing for a size of 0, in defined mode (§5.20, §5.21, §5.22) | `runStrSearch` |
+| `arrayArg` | 109 | 7.1.4 | trap in detection mode; the access's own trap in defined mode (§5.20, §5.21, §5.22) | `runStrCopy` |
 | `overlap` | 100 | 7 | trap in both modes (§5.22) | `runStrCopy` |
 | `ctypeArg` | 113 | 7.4 | trap in detection mode; glibc's table result in defined mode (§5.22) | `runCtype` |
 | `convRange` | 119 | 7.8.2.1, 7.8.2.2, 7.8.2.3, 7.8.2.4, 7.22.6.1, 7.22.6.2, 7.22.1 | trap in detection mode; glibc's value in defined mode (§5.22) | `runStrto` |
@@ -3270,7 +3273,13 @@ any call depth (C11 5.1.2.2).
   `s` points at a byte of a live, modifiable array before anything
   returns, stored to or not (7.1.4p1): a null `s` is `nullDeref`, a dead
   one `deadDeref`, one past the array `oobDeref` and a literal
-  `literalWrite`, at the end of stdin and with `n <= 0` too.
+  `literalWrite`, at the end of stdin and with `n <= 0` too.  These
+  accesses are the library's through its pointer arguments (7.1.4p1), so
+  in detection mode `puts`', `fputs`' and `fgets`' null pointer is
+  `nullArg` (J.2 108) and their access past the array `arrayArg` (J.2
+  109), by `argTrap` (`Step.lean`); defined mode keeps the access's own
+  trap, and `deadDeref`, `indetUse` and `literalWrite` are the access's
+  in both modes.
 - **Trace.**  No trap writes output, so a trapped run's trace is the output
   before the trap.  `runObs` returns the trace of the configuration the run
   stops in (`Obs.io`), and `crun` prints stdout's and stderr's bytes before
@@ -3348,10 +3357,12 @@ and `-O2`, in both modes, and so glibc's results for `puts`, `fputs`, a
 write to stdin, an empty string to it and a read from stdout; f(12) to f(17), each undefined one, traps
 on its line, `badStream` for a pointer that is not a stream and for a
 null one, `nullDeref`, `oobDeref` twice and `indetUse` for a bad string or
-a line past its array, with its output so far; f(19) to f(22), `fgets`
+a line past its array, with its output so far, the first three `nullArg`,
+`arrayArg` and `arrayArg` in detection mode; f(19) to f(22), `fgets`
 storing nothing into a null `s`, at the end of stdin and with `n == 0`, a
 literal and one past an array, trap `nullDeref` twice, `literalWrite` and
-`oobDeref`.  `runStdDecls` also renders a program that declares `exit`
+`oobDeref`, in detection mode `nullArg` twice, `literalWrite` and
+`arrayArg`.  `runStdDecls` also renders a program that declares `exit`
 itself and no allocation function, and compiles it, and reads `offsetof`
 as a value, an array length and an assertion's, and rejects each
 designator C or 7.19p3 rejects.  `runEntry` runs thirteen
@@ -3585,10 +3596,11 @@ before it and none of its own.
   the right with `-`.
 - **`c`** writes `(unsigned char)` of its `int`; **`%`** writes `%`.
 - **`s`** reads its string by `strAt` to its null, each byte a load of an
-  `unsigned char`: a null pointer is `nullDeref` in both modes, whatever
-  the precision (gcc may turn `printf("%s\n", p)` into `puts(p)`, which
-  faults); a byte past its block `oobDeref`; a never-written byte
-  `indetUse`.  With a precision p it reads at most p bytes, stopping at a
+  `unsigned char`: a null pointer is `nullDeref` in defined mode and
+  `nullArg` in detection mode, whatever the precision (gcc may turn
+  `printf("%s\n", p)` into `puts(p)`, which faults); a byte past its
+  block `oobDeref` in defined mode and `arrayArg` in detection mode; a
+  never-written byte `indetUse`.  With a precision p it reads at most p bytes, stopping at a
   null (`strUpTo`), so `%.3s` of an unterminated `char[3]` is defined.
 - **`p`** writes `(nil)` for a null pointer, else `0x` and this
   allocator's address in lowercase hex, as glibc's `%#lx`, padded by the
@@ -3605,7 +3617,8 @@ before it and none of its own.
   null when n > 0, nothing when n = 0 (`s` may then be null), and returns
   the whole length `len` (7.21.6.5p2-3).  A store past the destination's
   array is `oobDeref`, to a null `s` with n > 0 `nullDeref`, from the
-  store; the output before the call stays written.  A destination that
+  store, and in detection mode `arrayArg` and `nullArg`; the output before
+  the call stays written.  A destination that
   overlaps a `%s` argument (7.21.6.6p2) is not detected: the output was
   formed first, so the call stores it (§5's deviation table).
 - **Footprints** (§5.7): `printf` and `fprintf` write their stream,
@@ -3662,11 +3675,14 @@ stores.
 - **Stores** (p10), in order, each through its pointer, as a store by the
   program: an integer at the pointee's type by `store`, its effective
   type recorded in detection mode, so a null pointer is `nullDeref`, one
-  past the array `oobDeref`, and in detection mode a type the object's
+  past the array `oobDeref` (in detection mode `nullArg` and `arrayArg`,
+  as every access through a pointer argument; §5.22), and in detection
+  mode a type the object's
   effective type refuses `aliasViolation` (`effTypeOk`, as `storeAt`;
   6.5p7, 7.21.6.2p10); `c`'s, `s`'s and `[`'s bytes by
   `storeChars`, so a string longer than its array is `oobDeref` at the
-  first byte past it.  The stores before a trap are made.
+  first byte past it, `arrayArg` in detection mode.  The stores before a
+  trap are made.
 - **Out of range** (p10).  A value outside 64 bits, the conversion's
   type, or the object's type (`%u` into an `int *` of `3000000000`) is
   undefined: detection mode traps `scanRange` (J.2 165) on the call, and
@@ -3687,8 +3703,8 @@ stores.
   first (`streamOf`): stdout or stderr give -1 with nothing read or stored
   (glibc, probed: `fscanf(stdout, "%d", &x)` and `fscanf(stderr, " ")`
   give -1).  **sscanf** reads its string by `strAt` to its null before the
-  scan, so a missing null is `oobDeref` and a null pointer `nullDeref`;
-  its scan ends at the null.  A string that overlaps a `%s`, `%[` or `%c`
+  scan, so a missing null is `oobDeref` and a null pointer `nullDeref`,
+  in detection mode `arrayArg` and `nullArg`; its scan ends at the null.  A string that overlaps a `%s`, `%[` or `%c`
   destination (7.21.6.7p2) is not detected: the stores are of the string
   as it was read, where glibc reads bytes already stored (§5's deviation
   table).
@@ -3712,9 +3728,10 @@ to stderr, and compares each with gcc and clang at `-O0` and `-O2`; the
 two counterparts not representable in both give glibc's output in
 defined mode and `fmtArg` on their lines in detection mode.  The five
 undefined cases trap on their lines in both modes with their output so
-far: a null `%s` (`nullDeref`), an unterminated one (`oobDeref`),
-`sprintf` and `snprintf` past a `char[4]` (`oobDeref`), and a stream that
-is not one (`badStream`).  In Lean only: a non-null `%p` is `0x` and its
+far: a null `%s` (`nullDeref`, `nullArg` in detection mode), an
+unterminated one (`oobDeref`, `arrayArg` in detection mode), `sprintf`
+and `snprintf` past a `char[4]` (the same), and a stream that is not one
+(`badStream`).  In Lean only: a non-null `%p` is `0x` and its
 pointer's address as `%#lx` prints it; the `0` flag with `-` or a
 precision, which `-Wformat` rejects, matches glibc's probed bytes; and
 the order notes above.
@@ -3739,7 +3756,8 @@ into a `long` through an `int *`, which stores gcc's bytes in defined
 mode and traps `aliasViolation` on its line in detection mode.  The six
 undefined cases trap on their lines in both modes: `%s`, `%3c` and
 `%[a-z]` past their arrays and an unterminated `sscanf` string
-(`oobDeref`), a null pointer (`nullDeref`), and a stream that is not one
+(`oobDeref`, `arrayArg` in detection mode), a null pointer (`nullDeref`,
+`nullArg` in detection mode), and a stream that is not one
 (`badStream`).  gcc's build under the oracle's gcc+ubsan+asan flags
 reports a `SUMMARY` on stderr for each store past an array, from ASan's
 scanf interceptor, and none for any in-range defined case; it does not
@@ -3878,7 +3896,11 @@ linked into the program by name; the rest is modeled in Lean as steps, as
   (7.5p3), and no library function sets it to 0; the strto family sets
   it to `ERANGE` or to 22, glibc's `EINVAL`.  glibc's `errno.h` makes
   it a macro, `(*__errno_location ())`; the render includes that header
-  and names `errno`, which the macro takes over.
+  and names `errno`, which the macro takes over.  `errno` has thread
+  storage duration (7.5p2), so `&errno` is no address constant (6.6p9):
+  a static whose initializer takes it is `NotConstantInit`, as gcc and
+  clang reject it, the library's objects being left out of the names a
+  constant address may take.
 - **abs and div** (7.22.6).  `abs`, `labs` and `llabs` are `n < 0 ? -n :
   n`: of the type's minimum (7.22.6.1p2) the negation overflows,
   `signedOverflow` (J.2 36) in detection mode, and wraps to the minimum in
@@ -3971,7 +3993,28 @@ linked into the program by name; the rest is modeled in Lean as steps, as
   `__lib_nonnull`: a program's declaration is
   `RejectUnsupported(__lib_nonnull is the library's own)`, and `libs`
   names it, so the importer reads it as the program's other library
-  functions; the render includes no header for it.
+  functions; the render includes no header for it.  The functions in C
+  keep their reads' own traps, at the program's call: a read past the
+  array is `oobDeref` in both modes.
+- **arrayArg** (7.1.4p1).  The functions modeled in Lean, the copying
+  functions here and 7.21's (§5.20, §5.21), make their accesses through
+  their pointer arguments as the library, not as the program: each read
+  or store through one goes through `argTrap` (`Step.lean`), so in
+  detection mode a null pointer is `nullArg` (J.2 108) and an access past
+  the array the argument points into `arrayArg` (J.2 109, the bullet
+  after 108: a pointer passed to a library function array parameter
+  whose address computations and object accesses are not all valid).  In
+  defined mode each stays the access's own, `nullDeref` or `oobDeref`;
+  `deadDeref`, `indetUse`, `constWrite` and `literalWrite` are the
+  access's in both modes.  Per function: `memcpy` and `memmove` read past
+  the source or store past the destination, `memset`, `strcpy`,
+  `strncpy`, `strcat` and `strncat` store past the destination, and
+  `strcpy`, `strncpy`, `strcat` and `strncat` read a string past its
+  array, each `arrayArg`; a null one of each is `nullArg` before any
+  access (the check below); `puts`, `fputs` and `sscanf`'s string and
+  `fgets`' destination, `printf`'s `%s`, `sprintf`'s and `snprintf`'s
+  destination and the `scanf` family's stores are `nullArg` when null and
+  `arrayArg` past the array.
 - **Copies** (7.24.2, 7.24.3, 7.24.6.1).  `memcpy`, `memmove`, `memset`,
   `strcpy`, `strncpy`, `strcat` and `strncat` are declared by `string.h`
   with their 7.24 prototypes, `restrict` left out, are in `libs`, and are
@@ -3990,7 +4033,7 @@ linked into the program by name; the rest is modeled in Lean as steps, as
     `storeBytes`, so the cells go as they are: a pointer fragment keeps
     its provenance and a never-written byte stays indeterminate, and the
     accesses' traps are `memTrap`'s (`nullDeref`, `deadDeref`,
-    `oobDeref`, `constWrite`, `literalWrite`).  `memmove` reads every byte
+    `oobDeref`, `constWrite`, `literalWrite`), through `argTrap`.  `memmove` reads every byte
     before it stores one (7.24.2.2p2), so an overlap is copied as if
     through a temporary.
   - The effective types (6.5p6, third sentence) go with the bytes in
@@ -4072,7 +4115,8 @@ Tests: `runLibLink` (`tests/GoldenTests.lean`, over
 of 0, 1, -1, the maximum and the minimum plus 1, `div`, `ldiv` and
 `lldiv` of each sign pair and of the limits, a `div_t` held, passed and
 returned, and `errno` at the start, after a store and its three macros,
-gives gcc's and clang's result at `-O0` and `-O2` in both modes; each
+gives gcc's and clang's result at `-O0` and `-O2` in both modes;
+`static int *ep = &errno;` is `NotConstantInit`; each
 undefined case traps on the line of its call, its location naming no
 library file, the minimum's `abs` the minimum in defined mode; the render
 includes `stdlib.h`, `string.h` and `errno.h`, holds none of the library,
@@ -4091,7 +4135,12 @@ over a never-written byte `indetUse` on the line of the call in both
 modes; `strlen`, `strcmp` and `strstr` of a null pointer trap `nullArg`
 in detection mode and `nullDeref` in defined mode, and `memcmp`, `memchr`
 and `strncmp` of one with a size of 0 trap `nullArg` in detection mode
-and give 0 or a null pointer in defined mode; the render starts with
+and give 0 or a null pointer in defined mode; a null known only at run
+time for each pointer parameter those leave, `strchr`'s, `strrchr`'s,
+both of `strspn`'s and `strcspn`'s, and the second of `strcmp`'s,
+`strncmp`'s and `memcmp`'s and the first of `strstr`'s, traps `nullArg`
+in detection mode, and in defined mode `nullDeref`, or gives 0 for
+`strncmp` and `memcmp` with a size of 0; the render starts with
 `string.h`'s include, holds no `__lib_`, and compiles.  `runStrCopy`
 (over `tests/locations/strcopy.c`): each copying function with `n` of 0,
 1 and the whole array, `strncpy`'s null padding and its unterminated copy,
@@ -4113,7 +4162,8 @@ in detection mode and `nullDeref` in defined mode, as do `memmove`,
 one, each null known only at run time, while `memmove` from one with a
 size of 0 returns its destination in defined mode; a store past the array,
 `memset` and `strncpy` with a size of `(size_t)-1` included, and a read
-past the source trap `oobDeref`, and `strcpy` into a string
+past the source trap `arrayArg` in detection mode and `oobDeref` in
+defined mode, and `strcpy` into a string
 literal `literalWrite`.  gcc's build under the oracle's gcc+ubsan+asan
 flags reports `memcpy-param-overlap`, `strcpy-param-overlap`,
 `strncpy-param-overlap`, `strcat-param-overlap` and
@@ -4127,8 +4177,9 @@ runs with every locale variable glibc reads removed; `isalpha(-2)`,
 `toupper(-50)` and `isdigit(-128)` give glibc's table result in defined
 mode, natively too, and trap `ctypeArg` on their lines in detection mode;
 `isalpha(256)` and `tolower(1000)` trap `ctypeArg` in detection mode and
-give the comparisons' result in defined mode, in Lean only; a store
-through `setlocale`'s result traps `literalWrite` in both modes.
+give the comparisons' result in defined mode, in Lean only, and so do
+the other ten classes of 256; a store through `setlocale`'s result traps
+`literalWrite` in both modes.
 `runStrto` (over `tests/locations/strto.c`): `strtol` in bases 0, 2, 8,
 10, 16 and 36, the prefixes `0x`, `0X` and `0` and a lone `0x`, each
 leading whitespace byte, `+` and `-`, an empty string and one with no

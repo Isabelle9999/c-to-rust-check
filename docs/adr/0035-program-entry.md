@@ -233,6 +233,14 @@ rejected as of an incomplete type.
 Environment variables are not supported: `getenv` is not declared, and a
 vector with `env` is reported as not supported.
 
+Amended 2026-12-07 (ADR 0039): an invalid pointer argument to a 7.21.7
+function, `puts`'s or `fputs`' string or `fgets`' destination, is
+`nullArg` when null and `arrayArg` when the access passes its array
+(J.2 108, 109; 7.1.4p1) in detection mode, and its access's trap
+(`nullDeref`, `oobDeref`) in defined mode; a dead one is `deadDeref`, a
+never-written byte `indetUse` and a literal `literalWrite` in both
+modes.
+
 ## Alternatives considered
 
 Preprocessing against glibc's own headers: pycparser cannot parse their

@@ -98,7 +98,8 @@ left shifts, misaligned pointer casts, truncated addresses, an access
 through a type the effective-type rule refuses, a printf argument its
 conversion's type cannot represent (`fmtArg`), a scanf value its
 object cannot (`scanRange`), a null pointer passed to a library function
-(`nullArg`), a character function's argument that is neither `EOF` nor
+(`nullArg`), an access past the array a library function's pointer
+argument points into (`arrayArg`), a character function's argument that is neither `EOF` nor
 an `unsigned char` (`ctypeArg`) and an `atoi` value out of `int`
 (`convRange`) instead of wrapping or going on; on the corpus it traps on every input a sanitizer flags, with the trap the sanitizer's label names, and changes no
 other result. A copy between overlapping objects other than `memmove`'s

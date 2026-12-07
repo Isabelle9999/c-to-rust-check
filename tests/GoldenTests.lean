@@ -2191,6 +2191,8 @@ private def trapInput : Trap → Option Int
   -- reached by runStrSearch instead
   | .nullArg => none
   -- reached by runStrCopy instead
+  | .arrayArg => none
+  -- reached by runStrCopy instead
   | .overlap => none
   -- reached by runCtype instead
   | .ctypeArg => none
@@ -2240,7 +2242,7 @@ private def runUbTable : IO Unit := do
     .indetUse, .ptrArithOOB, .deadPtrUse, .crossObjectPtrOp, .noReturnValue "fall",
     .signedOverflow, .badLeftShift, .unsequenced, .literalWrite, .misaligned, .invalidBool,
     .addrTruncated, .aliasViolation, .doubleFree, .invalidFree, .mallocIndet, .reallocIndet,
-    .badFnCall, .argCount "g", .argType "g", .badStream, .fmtArg, .scanRange, .nullArg, .overlap, .ctypeArg, .convRange, .unboundVar "x",
+    .badFnCall, .argCount "g", .argType "g", .badStream, .fmtArg, .scanRange, .nullArg, .arrayArg, .overlap, .ctypeArg, .convRange, .unboundVar "x",
     .notCore "c", .unknownFunction "g", .unknownLabel "L", .unrepresentableLiteral 0 .dec ""]
   let name (t : Trap) := ((toString (repr t)).splitOn " ").head!.replace "Trap." ""
   let doc ← IO.FS.readFile "docs/semantics.md"
@@ -4176,7 +4178,18 @@ private def runLibLink : IO Unit := do
       if l.line != 10 || l.file.isSome then
         throw (IO.userError s!"lib link: 16 MiB block detect={d}: expected line 10, got {repr l}")
     | r => throw (IO.userError s!"lib link: 16 MiB block detect={d}: expected outOfMemory, got {repr r}")
-  IO.println "lib link:the library's C units linked when a unit names what they define, their own names reserved and the program's unchanged; abs, labs, llabs, div, ldiv and lldiv as gcc and clang give them, the minimum's abs signedOverflow in detection mode and its div by -1 divOverflow, each at the program's call, and the step and memory limits there too; errno 0 at the start; the render includes the real headers and none of the library"
+  -- errno's thread storage duration (7.5p2): no address constant (6.6p9)
+  IO.FS.writeFile s!"{tmpDir}/ep.c" ("#include <errno.h>\nstatic int *ep = &errno;\n" ++
+    "int f(int k) {\n    *ep = k;\n    return errno;\n}\n")
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", s!"{tmpDir}/ep.c"] }
+  if fe.exitCode != 0 then throw (IO.userError s!"lib link: &errno: {fe.stderr}")
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  match fullPipeline prog with
+  | .error e =>
+    if ((toString (repr e)).splitOn "NotConstantInit \"ep\"").length < 2 then
+      throw (IO.userError s!"lib link: &errno: expected NotConstantInit for ep, got {repr e}")
+  | .ok _ => throw (IO.userError "lib link: &errno: accepted, expected NotConstantInit for ep")
+  IO.println "lib link:the library's C units linked when a unit names what they define, their own names reserved and the program's unchanged; abs, labs, llabs, div, ldiv and lldiv as gcc and clang give them, the minimum's abs signedOverflow in detection mode and its div by -1 divOverflow, each at the program's call, and the step and memory limits there too; errno 0 at the start, &errno in a static's initializer NotConstantInit; the render includes the real headers and none of the library"
 
 -- string.h's search and compare functions, in C (tests/locations/strsearch.c):
 -- each defined case gives gcc's and clang's result in both modes; each
@@ -4204,7 +4217,13 @@ private def runStrSearch : IO Unit := do
     (73, 91, .nullArg, .error .nullDeref), (74, 92, .nullArg, .error .nullDeref),
     (75, 93, .nullArg, .ok 0), (76, 94, .nullArg, .ok (-1)), (77, 95, .nullArg, .ok 0),
     (78, 96, .oobDeref, .error .oobDeref), (79, 98, .oobDeref, .error .oobDeref),
-    (80, 99, .oobDeref, .error .oobDeref), (81, 100, .oobDeref, .error .oobDeref)]
+    (80, 99, .oobDeref, .error .oobDeref), (81, 100, .oobDeref, .error .oobDeref),
+    -- a null known at run time, each pointer parameter the cases above leave
+    (82, 101, .nullArg, .error .nullDeref), (83, 102, .nullArg, .error .nullDeref),
+    (84, 103, .nullArg, .error .nullDeref), (85, 104, .nullArg, .error .nullDeref),
+    (86, 105, .nullArg, .error .nullDeref), (87, 106, .nullArg, .error .nullDeref),
+    (88, 107, .nullArg, .error .nullDeref), (89, 108, .nullArg, .ok 0),
+    (90, 109, .nullArg, .ok 0), (91, 110, .nullArg, .error .nullDeref)]
   for (k, line, t, dm) in undefs do
     for d in [false, true] do
       let want : Except Trap Int := if d then .error t else dm
@@ -4286,9 +4305,9 @@ private def runStrCopy : IO Unit := do
     (40, 71, .error .overlap, .error .overlap),
     (41, 72, .error .nullArg, .ok 1), (42, 73, .error .nullArg, .ok 1), (43, 74, .error .nullArg, .ok 1),
     (44, 75, .error .nullArg, .error .nullDeref), (45, 76, .error .nullArg, .error .nullDeref),
-    (46, 77, .error .oobDeref, .error .oobDeref), (47, 78, .error .oobDeref, .error .oobDeref),
+    (46, 77, .error .arrayArg, .error .oobDeref), (47, 78, .error .arrayArg, .error .oobDeref),
     (48, 79, .error .literalWrite, .error .literalWrite),
-    (49, 81, .error .oobDeref, .error .oobDeref), (50, 82, .error .oobDeref, .error .oobDeref),
+    (49, 81, .error .arrayArg, .error .oobDeref), (50, 82, .error .arrayArg, .error .oobDeref),
     (51, 84, .error .nullArg, .error .nullDeref), (52, 85, .error .nullArg, .error .nullDeref),
     (53, 86, .error .nullArg, .error .nullDeref), (54, 87, .error .nullArg, .error .nullDeref),
     (55, 88, .error .nullArg, .error .nullDeref), (56, 89, .error .nullArg, .ok 401800)]
@@ -4347,7 +4366,7 @@ private def runStrCopy : IO Unit := do
     let out ← run asan k env
     if (out.stderr.splitOn s!"SUMMARY: AddressSanitizer: {fn}-param-overlap").length < 2 then
       throw (IO.userError s!"string copy: f({k}) asan: expected {fn}-param-overlap, got {repr out.stderr}")
-  IO.println "string copy: memcpy, memmove, memset, strcpy, strncpy, strcat and strncat give gcc's and clang's results and bytes; memcpy and memmove copy provenance, indeterminate bytes and effective types; an overlap other than memmove's traps overlap in both modes where ASan reports it; a null argument, each pointer parameter's, nullArg in detection mode; a store past the array its access's trap"
+  IO.println "string copy: memcpy, memmove, memset, strcpy, strncpy, strcat and strncat give gcc's and clang's results and bytes; memcpy and memmove copy provenance, indeterminate bytes and effective types; an overlap other than memmove's traps overlap in both modes where ASan reports it; a null argument, each pointer parameter's, nullArg in detection mode; a read or store past the array arrayArg in detection mode and its access's trap in defined mode"
 
 -- ctype.h and setlocale, in C (tests/locations/chars.c): each defined case
 -- gives gcc's and clang's result in both modes, the natives run with no
@@ -4372,7 +4391,13 @@ private def runCtype : IO Unit := do
     (23, 44, .error .ctypeArg, .ok 0)]
   let undefs : List (Int × Nat × Except Trap Int × Except Trap Int) := [
     (24, 46, .error .ctypeArg, .ok 0), (25, 47, .error .ctypeArg, .ok 1000),
-    (26, 48, .error .literalWrite, .error .literalWrite)]
+    (26, 48, .error .literalWrite, .error .literalWrite),
+    -- the ten other classes of 256
+    (27, 49, .error .ctypeArg, .ok 0), (28, 50, .error .ctypeArg, .ok 0),
+    (29, 51, .error .ctypeArg, .ok 0), (30, 52, .error .ctypeArg, .ok 0),
+    (31, 53, .error .ctypeArg, .ok 0), (32, 54, .error .ctypeArg, .ok 0),
+    (33, 55, .error .ctypeArg, .ok 0), (34, 56, .error .ctypeArg, .ok 0),
+    (35, 57, .error .ctypeArg, .ok 0), (36, 58, .error .ctypeArg, .ok 0)]
   for (k, line, dt, dm) in outs ++ undefs do
     for d in [false, true] do
       let want := if d then dt else dm
@@ -5597,15 +5622,17 @@ private def runIo : IO Unit := do
         if v' != v || io.out != b so || io.err != b se then
           throw (IO.userError s!"io: f({k}) detect={d}: expected {v} {repr so} {repr se}, got {v'} {repr io.out} {repr io.err}")
       | (r, _) => throw (IO.userError s!"io: f({k}) detect={d}: expected {v}, got {repr r}")
-  -- k, stdin, trap, line, stdout before it
-  let undefs : List (Int × List UInt8 × Trap × Nat × String) := [
-    (12, [], .badStream, 72, "so far"), (13, [], .badStream, 73, ""), (14, [], .nullDeref, 74, ""),
-    (15, [], .oobDeref, 75, ""), (16, b "abcdefgh\n", .oobDeref, 76, "a"), (17, [], .indetUse, 77, ""),
+  -- k, stdin, trap in detection and in defined mode, line, stdout before it
+  let undefs : List (Int × List UInt8 × Trap × Trap × Nat × String) := [
+    (12, [], .badStream, .badStream, 72, "so far"), (13, [], .badStream, .badStream, 73, ""),
+    (14, [], .nullArg, .nullDeref, 74, ""), (15, [], .arrayArg, .oobDeref, 75, ""),
+    (16, b "abcdefgh\n", .arrayArg, .oobDeref, 76, "a"), (17, [], .indetUse, .indetUse, 77, ""),
     -- fgets at the end, n <= 0 and n > 1, with s null, a literal, one past
-    (19, [], .nullDeref, 81, ""), (20, [], .nullDeref, 82, ""), (21, [], .literalWrite, 83, ""),
-    (22, [], .oobDeref, 84, "")]
-  for (k, i, t, line, so) in undefs do
+    (19, [], .nullArg, .nullDeref, 81, ""), (20, [], .nullArg, .nullDeref, 82, ""),
+    (21, [], .literalWrite, .literalWrite, 83, ""), (22, [], .arrayArg, .oobDeref, 84, "")]
+  for (k, i, dt, dm, line, so) in undefs do
     for d in [false, true] do
+      let t := if d then dt else dm
       match ← runSrcIO src [.scalar (vi32 k)] i d with
       | (.trapped t' (some l), io) =>
         if t' != t || l.line != line || io.out != b so || !io.err.isEmpty then
@@ -5648,7 +5675,7 @@ private def runIo : IO Unit := do
         let want := so ++ toString v ++ "\n"
         if rc != 0 || out != want || err != se then
           throw (IO.userError s!"io: f({k}): lean={repr want} {repr se} {compilerName} {opt}={repr out} {repr err} rc {rc}")
-  IO.println "io: putchar, puts, fputs, fputc, putc, getchar, getc, fgetc and fgets give gcc's and clang's output, results and stdin positions; a stream not one of the three traps badStream and a bad string its access's trap, the output before the trap kept"
+  IO.println "io: putchar, puts, fputs, fputc, putc, getchar, getc, fgetc and fgets give gcc's and clang's output, results and stdin positions; a stream not one of the three traps badStream; a null or too short string or destination traps nullArg or arrayArg in detection mode and its access's trap in defined mode, the output before the trap kept"
 
 -- formatted output (C11 7.21.6): each defined case of
 -- tests/locations/printf.c gives gcc's and clang's result, stdout and
@@ -5696,12 +5723,14 @@ private def runPrintf : IO Unit := do
           throw (IO.userError s!"printf: %p detect={d}: got {repr s} {v}")
       | _ => throw (IO.userError s!"printf: %p detect={d}: got {repr s}")
     | (r, _) => throw (IO.userError s!"printf: %p detect={d}: got {repr r}")
-  -- k, trap, line, stdout before it
-  let undefs : List (Int × Trap × Nat × String) := [
-    (18, .nullDeref, 83, "so far"), (19, .oobDeref, 84, ""), (20, .oobDeref, 85, "ok"),
-    (21, .oobDeref, 86, ""), (22, .badStream, 87, "")]
-  for (k, t, line, so) in undefs do
+  -- k, trap in detection and in defined mode, line, stdout before it
+  let undefs : List (Int × Trap × Trap × Nat × String) := [
+    (18, .nullArg, .nullDeref, 83, "so far"), (19, .arrayArg, .oobDeref, 84, ""),
+    (20, .arrayArg, .oobDeref, 85, "ok"), (21, .arrayArg, .oobDeref, 86, ""),
+    (22, .badStream, .badStream, 87, "")]
+  for (k, dt, dm, line, so) in undefs do
     for d in [false, true] do
+      let t := if d then dt else dm
       match ← runSrcIO src [.scalar (vi32 k)] [] d with
       | (.trapped t' (some l), io) =>
         if t' != t || l.line != line || io.out != b so || !io.err.isEmpty then
@@ -5777,8 +5806,9 @@ private def runPrintf : IO Unit := do
           throw (IO.userError s!"printf: f({k}): lean={repr want} {repr se} {compilerName} {opt}={repr out} {repr err} rc {rc}")
   IO.println ("printf: printf, fprintf, sprintf and snprintf give glibc's bytes and results for every flag, " ++
     "width, precision and length on the edge values, as gcc and clang print them; a value for a " ++
-    "conversion's counterpart not representable in both traps fmtArg in detection mode; a bad string " ++
-    "or destination its access's trap, the output before it kept")
+    "conversion's counterpart not representable in both traps fmtArg in detection mode; a null or too " ++
+    "short string or destination traps nullArg or arrayArg in detection mode and its access's trap in " ++
+    "defined mode, the output before it kept")
 
 -- formatted input (C11 7.21.6.2): each defined case of
 -- tests/locations/scanf.c, fed its stdin, gives gcc's and clang's result
@@ -5819,12 +5849,14 @@ private def runScanf : IO Unit := do
         if v' != v || io.out != b so || !io.err.isEmpty then
           throw (IO.userError s!"scanf: f({k}) detect={d}: expected {v} {repr so}, got {v'} {repr io.out} {repr io.err}")
       | (r, _), _ => throw (IO.userError s!"scanf: f({k}) detect={d}: expected {v}, got {repr r}")
-  -- k, stdin, trap, line
-  let undefs : List (Int × String × Trap × Nat) := [
-    (22, "abcdefgh", .oobDeref, 135), (23, "xyz", .oobDeref, 136), (24, "abcdef", .oobDeref, 137),
-    (25, "5", .nullDeref, 138), (26, "", .oobDeref, 139), (27, "", .badStream, 140)]
-  for (k, i, t, line) in undefs do
+  -- k, stdin, trap in defined and in detection mode, line
+  let undefs : List (Int × String × Trap × Trap × Nat) := [
+    (22, "abcdefgh", .oobDeref, .arrayArg, 135), (23, "xyz", .oobDeref, .arrayArg, 136),
+    (24, "abcdef", .oobDeref, .arrayArg, 137), (25, "5", .nullDeref, .nullArg, 138),
+    (26, "", .oobDeref, .arrayArg, 139), (27, "", .badStream, .badStream, 140)]
+  for (k, i, dm, dt, line) in undefs do
     for d in [false, true] do
+      let t := if d then dt else dm
       match ← runSrcIO src [.scalar (vi32 k)] (b i) d with
       | (.trapped t' (some l), io) =>
         if t' != t || l.line != line || !io.out.isEmpty || !io.err.isEmpty then
@@ -5906,8 +5938,8 @@ private def runScanf : IO Unit := do
     "every conversion, width and length, as gcc and clang read them; a value the object cannot represent " ++
     "or an object of the conversion's other signedness traps scanRange in detection mode and stores " ++
     "glibc's value in defined mode, an int store into a long " ++
-    "aliasViolation in detection mode; a store past the array " ++
-    "is oobDeref where ASan reports it")
+    "aliasViolation in detection mode; a null or past-the-array store traps nullArg or arrayArg in " ++
+    "detection mode and its access's trap in defined mode")
 
 -- program entry (C11 5.1.2.2.1, 5.1.2.2.3, 7.22.4.4): each defined program,
 -- run as main with its argv and stdin, gives its stdout, stderr and status
@@ -7219,7 +7251,7 @@ private def labelTraps : String → List Trap
   | "heap-use-after-free" => [.deadDeref, .deadPtrUse]
   | "double-free" => [.doubleFree]
   | "bad-free" => [.invalidFree]
-  | "heap-buffer-overflow" => [.oobDeref, .ptrArithOOB]
+  | "heap-buffer-overflow" => [.oobDeref, .ptrArithOOB, .arrayArg]
   -- a block a goto left (§5.18)
   | "stack-use-after-scope" => [.deadDeref, .deadPtrUse]
   -- the library's copies and null arguments (§5.22)

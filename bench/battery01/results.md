@@ -112,14 +112,14 @@ pass fraction, non-UB vectors of test cases neither rejected nor unsupported: 13
 | 016_divide_by_zero_float | test02.json | rejected | RejectUnsupported(include <math.h>) |  |  |
 | 016_divide_by_zero_float | test03.json | rejected | RejectUnsupported(include <math.h>) |  |  |
 | 016_divide_by_zero_float | test04.json | rejected | RejectUnsupported(include <math.h>) |  |  |
-| 017_signed_length_confusion | test01.json | has_ub | oobDeref | 35 |  |
+| 017_signed_length_confusion | test01.json | has_ub | arrayArg | 35 |  |
 | 017_signed_length_confusion | test02.json | pass |  | 168 |  |
 | 017_signed_length_confusion | test03.json | pass |  | 184 |  |
 | 017_signed_length_confusion | test04.json | pass |  | 184 |  |
 | 017_signed_length_confusion | test05.json | pass |  | 184 |  |
 | 017_signed_length_confusion | test06.json | pass |  | 196 |  |
 | 017_signed_length_confusion | test07.json | pass |  | 212 |  |
-| 017_signed_length_confusion | test08.json | has_ub | oobDeref | 154 |  |
+| 017_signed_length_confusion | test08.json | has_ub | arrayArg | 154 |  |
 | 018_stack_buffer_overflow_loop1 | good.json | rejected | RejectUnsupported(include <alloca.h>) |  |  |
 | 019_integer_overflow_char_max_multiply | bad.json | has_ub | fmtArg | 20 |  |
 | 019_integer_overflow_char_max_multiply | good.json | pass |  | 57 |  |
@@ -277,8 +277,8 @@ pass fraction, non-UB vectors of test cases neither rejected nor unsupported: 13
 | 012_uninit_int_ptr | bad.json | Uses an uninitialized pointer |  | uninitRead | 11 | main.c:14:5 |
 | 015_return_stack_buffer | bad.json | Returns buffer allocated on the stack |  | deadPtrUse | 10 | main.c:8:5 |
 | 016_divide_by_zero_float | test04.json | Divides by zero: floating point |  | rejected: RejectUnsupported(include <math.h>) |  |  |
-| 017_signed_length_confusion | test01.json | buffer overflow or fail in call to fgets |  | oobDeref | 47 | main.c:39:13 |
-| 017_signed_length_confusion | test08.json | Possible buffer overflow |  | oobDeref | 47 | main.c:39:13 |
+| 017_signed_length_confusion | test01.json | buffer overflow or fail in call to fgets |  | arrayArg | 109 | main.c:39:13 |
+| 017_signed_length_confusion | test08.json | Possible buffer overflow |  | arrayArg | 109 | main.c:39:13 |
 | 019_integer_overflow_char_max_multiply | bad.json | This test exhibits integer overflow in C |  | fmtArg | 153 | main.c:18:5 |
 | 022_stdlib_div | test06.json | Divides by 0 |  | divByZero | 45 | main.c:10:11 |
 | 030_mutable_buffer_overlap_extrahard | test04.json | Overflow |  | signedOverflow | 36 | main.c:8:9 |

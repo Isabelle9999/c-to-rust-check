@@ -98,5 +98,15 @@ int f(int k) {
     if (k == 79) { char w[2] = {'a', 'b'}; return (int)strspn(one, w); }
     if (k == 80) { char w[2] = {'a', 'b'}; return (int)strcspn("b", w); }
     if (k == 81) { char w[2] = {'a', 'b'}; return at(u, strstr(u, w)); }
+    if (k == 82) { const char *nul = k > 100 ? s : NULL; return at(s, strchr(nul, 'a')); }
+    if (k == 83) { const char *nul = k > 100 ? s : NULL; return at(s, strrchr(nul, 'a')); }
+    if (k == 84) { const char *nul = k > 100 ? s : NULL; return (int)strspn(nul, s); }
+    if (k == 85) { const char *nul = k > 100 ? s : NULL; return (int)strspn(s, nul); }
+    if (k == 86) { const char *nul = k > 100 ? s : NULL; return (int)strcspn(nul, s); }
+    if (k == 87) { const char *nul = k > 100 ? s : NULL; return (int)strcspn(s, nul); }
+    if (k == 88) { const char *nul = k > 100 ? s : NULL; return sg(strcmp(s, nul)); }
+    if (k == 89) { const char *nul = k > 100 ? s : NULL; return strncmp(s, nul, 0); }
+    if (k == 90) { const char *nul = k > 100 ? s : NULL; return memcmp(s, nul, 0); }
+    if (k == 91) { const char *nul = k > 100 ? s : NULL; return at(s, strstr(nul, s)); }
     return -2;
 }

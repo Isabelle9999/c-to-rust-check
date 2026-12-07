@@ -390,6 +390,7 @@ inductive Trap where
   | fmtArg                                    -- detection mode: an argument for a conversion's signed or unsigned counterpart whose value is not representable in both (7.21.6.1p9, 7.16.1.1p2)
   | scanRange                                 -- a formatted input conversion's result that its object cannot represent, or an object of the conversion's other signedness (7.21.6.2p10, p12)
   | nullArg                                  -- detection mode: a null pointer where a library function's parameter needs a valid one (7.1.4p1)
+  | arrayArg                                  -- detection mode: an access past the array a library function's pointer argument points into (7.1.4p1)
   | overlap                                   -- a copy between overlapping objects, other than memmove's (7.24.2.1p2, 7.24.2.3p2, 7.24.2.4p2, 7.24.3.1p2, 7.24.3.2p2)
   | ctypeArg                                  -- detection mode: a character handling function's argument neither EOF nor representable as unsigned char (7.4p1)
   | convRange                                 -- detection mode: a conversion function's result that its type cannot represent (7.22.1p1)
@@ -429,6 +430,7 @@ def Trap.j2 : Trap → List Nat
   | .argType _ => [39]
   | .overlap => [100]
   | .badStream | .nullArg => [108]
+  | .arrayArg => [109]
   | .ctypeArg => [113]
   | .convRange => [119]
   | .fmtArg => [153]
@@ -444,7 +446,7 @@ def j2Clause : Nat → String
   | 9 | 10 => "6.2.4" | 11 => "6.2.4, 6.7.9, 6.8" | 12 => "6.2.6.1" | 24 | 25 | 26 => "6.3.2.3"
   | 35 | 36 | 37 => "6.5" | 38 | 39 => "6.5.2.2" | 43 => "6.5.3.2" | 45 => "6.5.5" | 46 | 47 | 48 | 49 => "6.5.6"
   | 33 => "6.4.5" | 51 | 52 => "6.5.7" | 53 => "6.5.8" | 64 => "6.7.3" | 88 => "6.9.1"
-  | 100 => "7" | 108 => "7.1.4" | 113 => "7.4"
+  | 100 => "7" | 108 | 109 => "7.1.4" | 113 => "7.4"
   | 119 => "7.8.2.1, 7.8.2.2, 7.8.2.3, 7.8.2.4, 7.22.6.1, 7.22.6.2, 7.22.1" | 153 => "7.21.6.1, 7.21.6.2, 7.29.2.1, 7.29.2.2" | 165 => "7.21.6.2, 7.29.2.2"
   | 179 => "7.22.3.3, 7.22.3.5" | 180 => "7.22.3.4" | 181 => "7.22.3.5"
   | _ => ""

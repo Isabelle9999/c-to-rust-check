@@ -350,9 +350,19 @@ def bytesLeft (mem : Mem) (p : Ptr) : Nat :=
   | some blk => blk.base + blk.size - p.addr
   | none     => 0
 
+-- an access a library function makes through a pointer argument
+-- (7.1.4p1): in detection mode a null one is nullArg and one past the
+-- array arrayArg; any other trap, and in defined mode every one, the
+-- access's own
+def argTrap (det : Bool) : Trap → Trap
+  | .nullDeref => if det then .nullArg else .nullDeref
+  | .oobDeref  => if det then .arrayArg else .oobDeref
+  | t          => t
+
 -- the string at p (7.1.1p1), each byte a load of an unsigned char
 -- (7.24.1p3), to its null: a null p is nullDeref, a byte past the block
--- oobDeref, a never-written one indetUse; n the bytes left in the block
+-- oobDeref, a never-written one indetUse, each through argTrap where a
+-- library call reads it; n the bytes left in the block
 def strAt (det : Bool) (mem : Mem) (p : Ptr) : Nat → Except Trap (List UInt8)
   | 0 => do
       let _ ← loadVal det mem (.scalar ⟨false, .char_⟩ false) p
@@ -438,6 +448,8 @@ def heapCall (mem : Mem) (env : Env) (loc : Option Loc) (h : HeapFn) (args : Lis
     if env.detect && ps.any (·.addr == 0) then throw .nullArg else pure ()
   let ovl (p : Ptr) (m : Nat) (q : Ptr) (n : Nat) : Bool :=
     p.prov.isSome && p.prov == q.prov && 0 < m && 0 < n && overlaps (.inr (p.addr, m)) (.inr (q.addr, n))
+  -- a copy's accesses through its arguments
+  let arg := argTrap env.detect
   let vp (p : Ptr) : Option Value := some (.ptr (.void false) p)
   let cp (p : Ptr) : Option Value := some (.ptr (.scalar mkCharType false) p)
   match h, vs with
@@ -522,8 +534,8 @@ def heapCall (mem : Mem) (env : Env) (loc : Option Loc) (h : HeapFn) (args : Lis
       let n := (toInt nv).toNat
       if n == 0 then return (mem, vp d)
       if h == .memcpy && ovl d n s n then throw .overlap
-      let cells ← (loadBytes mem s n).mapError memTrap
-      let m ← (storeBytes mem d cells).mapError memTrap
+      let cells ← (loadBytes mem s n).mapError (arg ∘ memTrap)
+      let m ← (storeBytes mem d cells).mapError (arg ∘ memTrap)
       return (if env.detect then copyTys m d s n else m, vp d)
   -- 7.24.6.1: n bytes of (unsigned char)c, each as a character store;
   -- at most one past the block, the first store that fails
@@ -532,37 +544,37 @@ def heapCall (mem : Mem) (env : Env) (loc : Option Loc) (h : HeapFn) (args : Lis
       let n := (toInt nv).toNat
       if n == 0 then return (mem, vp d)
       let k := min n (bytesLeft mem d + 1)
-      return (← storeChars env.detect mem d (List.replicate k (UInt8.ofNat (toInt cv % 256).toNat)), vp d)
+      return (← (storeChars env.detect mem d (List.replicate k (UInt8.ofNat (toInt cv % 256).toNat))).mapError arg, vp d)
   -- 7.24.2.3: the string at s2 and its null
   | .strcpy, [.ptr _ d, .ptr _ s] =>
       nn [d, s]
-      let bs ← strAt env.detect mem s (bytesLeft mem s)
+      let bs ← (strAt env.detect mem s (bytesLeft mem s)).mapError arg
       if ovl d (bs.length + 1) s (bs.length + 1) then throw .overlap
-      return (← storeChars env.detect mem d (bs ++ [0]), cp d)
+      return (← (storeChars env.detect mem d (bs ++ [0])).mapError arg, cp d)
   -- 7.24.2.4: at most n bytes of s2, then nulls to n (p3), so no null when
   -- s2 has n bytes before its own; the nulls at most to one past the block
   | .strncpy, [.ptr _ d, .ptr _ s, nv] =>
       nn [d, s]
       let n := (toInt nv).toNat
       if n == 0 then return (mem, cp d)
-      let bs ← strUpTo env.detect mem s (bytesLeft mem s) n
+      let bs ← (strUpTo env.detect mem s (bytesLeft mem s) n).mapError arg
       if ovl d n s (upToLen bs n) then throw .overlap
-      return (← storeChars env.detect mem d (bs ++ List.replicate (min n (bytesLeft mem d + 1) - bs.length) 0), cp d)
+      return (← (storeChars env.detect mem d (bs ++ List.replicate (min n (bytesLeft mem d + 1) - bs.length) 0)).mapError arg, cp d)
   -- 7.24.3.1: s2 and its null over the null of s1's string
   | .strcat, [.ptr _ d, .ptr _ s] =>
       nn [d, s]
-      let ds ← strAt env.detect mem d (bytesLeft mem d)
-      let ss ← strAt env.detect mem s (bytesLeft mem s)
+      let ds ← (strAt env.detect mem d (bytesLeft mem d)).mapError arg
+      let ss ← (strAt env.detect mem s (bytesLeft mem s)).mapError arg
       if ovl d (ds.length + ss.length + 1) s (ss.length + 1) then throw .overlap
-      return (← storeChars env.detect mem ⟨d.addr + ds.length, d.prov⟩ (ss ++ [0]), cp d)
+      return (← (storeChars env.detect mem ⟨d.addr + ds.length, d.prov⟩ (ss ++ [0])).mapError arg, cp d)
   -- 7.24.3.2: at most n bytes of s2 and a null there (p2)
   | .strncat, [.ptr _ d, .ptr _ s, nv] =>
       nn [d, s]
       let n := (toInt nv).toNat
-      let ds ← strAt env.detect mem d (bytesLeft mem d)
-      let ss ← strUpTo env.detect mem s (bytesLeft mem s) n
+      let ds ← (strAt env.detect mem d (bytesLeft mem d)).mapError arg
+      let ss ← (strUpTo env.detect mem s (bytesLeft mem s) n).mapError arg
       if ovl d (ds.length + ss.length + 1) s (upToLen ss n) then throw .overlap
-      return (← storeChars env.detect mem ⟨d.addr + ds.length, d.prov⟩ (ss ++ [0]), cp d)
+      return (← (storeChars env.detect mem ⟨d.addr + ds.length, d.prov⟩ (ss ++ [0])).mapError arg, cp d)
   -- an arity validate rejects (ArityMismatch)
   | _, _ => throw (.notCore "heap-args")
 
@@ -583,8 +595,9 @@ def streamOf (mem : Mem) (files : Std.HashMap BlockId Nat) : Value → Except Tr
 -- width is - and its magnitude, a negative * precision none (p5). an
 -- integer for a conversion's counterpart (7.16.1.1p2) not representable
 -- in its type traps fmtArg in detection mode, else is reduced to it, as
--- va_arg reads it. %s of a null pointer is nullDeref; with a precision
--- it reads at most that many bytes (p8)
+-- va_arg reads it. %s of a null pointer is nullDeref, nullArg through
+-- argTrap at the call; with a precision it reads at most that many bytes
+-- (p8)
 def printfOut (det : Bool) (mem : Mem) (fv : Value) (vs : List Value) :
     Except Trap (List UInt8 × List (Nat × Nat)) := do
   let .ptr _ fp := fv | throw (.notCore "io-arg")
@@ -704,8 +717,9 @@ def IOState.line (io : IOState) (n : Nat) : List UInt8 :=
 -- any byte, or f stdout or stderr, gives a null pointer, nothing stored
 -- (p3). the stream is checked first, then s, which points at a byte of a
 -- live, modifiable array before anything returns, so a null, dead,
--- one-past or read-only s traps its store's trap (7.1.4p1). no trap
--- writes output.
+-- one-past or read-only s traps its store's trap (7.1.4p1). each access
+-- through a pointer argument, a string read, a store, printfOut's and
+-- scanCall's, traps through argTrap. no trap writes output.
 -- exit(status) ends the run, from any call depth, with its status as
 -- given (7.22.4.4p5). 7.21.6's output, formed by printfOut before any
 -- byte is stored: printf writes it to stdout (7.21.6.3p2) and fprintf to
@@ -726,8 +740,10 @@ def ioCall (mem : Mem) (env : Env) (files : Std.HashMap BlockId Nat) (io : IOSta
   let vs ← args.mapM (evalDet mem env)
   let int (v : Int) : Value := .int ⟨true, .int_⟩ v
   let cnt (bs : List UInt8) : Value := int (min bs.length 2147483647)
+  -- the call's accesses through its arguments
+  let arg := argTrap env.detect
   let str (v : Value) : Except Trap (List UInt8) := match v with
-    | .ptr _ p => strAt env.detect mem p (bytesLeft mem p)
+    | .ptr _ p => (strAt env.detect mem p (bytesLeft mem p)).mapError arg
     | _        => throw (.notCore "io-arg")
   match g, vs with
   | .putchar, [c] =>
@@ -760,46 +776,46 @@ def ioCall (mem : Mem) (env : Env) (files : Std.HashMap BlockId Nat) (io : IOSta
       let k ← streamOf mem files f
       let .ptr _ q := sv | throw (.notCore "io-arg")
       -- s at a byte of a live, modifiable array, stored to or not
-      let _ ← (storeBytes mem q []).mapError memTrap
-      let _ ← (loadBytes mem q 1).mapError memTrap
+      let _ ← (storeBytes mem q []).mapError (arg ∘ memTrap)
+      let _ ← (loadBytes mem q 1).mapError (arg ∘ memTrap)
       let n := toInt nv
       let null : Value := .ptr (.scalar mkCharType false) ⟨0, none⟩
       if n ≤ 0 then return (mem, io, some null)
-      if n == 1 then return (← storeChars env.detect mem q [0], io, some sv)
+      if n == 1 then return (← (storeChars env.detect mem q [0]).mapError arg, io, some sv)
       if k != 0 then return (mem, io, some null)
       let bs := io.line (n - 1).toNat
       if bs.isEmpty then return (mem, io, some null)
-      let m ← storeChars env.detect mem q (bs ++ [0])
+      let m ← (storeChars env.detect mem q (bs ++ [0])).mapError arg
       return (m, { io with stdin := io.stdin.drop bs.length }, some sv)
   | .printf, fv :: as =>
-      let (bs, _) ← printfOut env.detect mem fv as
+      let (bs, _) ← (printfOut env.detect mem fv as).mapError arg
       return (mem, io.put 1 bs, some (cnt bs))
   | .fprintf, f :: fv :: as =>
       let n ← streamOf mem files f
       if n == 0 then return (mem, io, some (int (-1)))
-      let (bs, _) ← printfOut env.detect mem fv as
+      let (bs, _) ← (printfOut env.detect mem fv as).mapError arg
       return (mem, io.put n bs, some (cnt bs))
   | .sprintf, sv :: fv :: as =>
-      let (bs, _) ← printfOut env.detect mem fv as
+      let (bs, _) ← (printfOut env.detect mem fv as).mapError arg
       let .ptr _ q := sv | throw (.notCore "io-arg")
-      return (← storeChars env.detect mem q (bs ++ [0]), io, some (cnt bs))
+      return (← (storeChars env.detect mem q (bs ++ [0])).mapError arg, io, some (cnt bs))
   | .snprintf, sv :: nv :: fv :: as =>
-      let (bs, _) ← printfOut env.detect mem fv as
+      let (bs, _) ← (printfOut env.detect mem fv as).mapError arg
       let n := toInt nv
       if n == 0 then return (mem, io, some (cnt bs))
       let .ptr _ q := sv | throw (.notCore "io-arg")
-      return (← storeChars env.detect mem q (bs.take (n - 1).toNat ++ [0]), io, some (cnt bs))
+      return (← (storeChars env.detect mem q (bs.take (n - 1).toNat ++ [0])).mapError arg, io, some (cnt bs))
   | .scanf, fv :: as =>
-      let (m, n, r) ← scanCall env.detect mem fv io.stdin as
+      let (m, n, r) ← (scanCall env.detect mem fv io.stdin as).mapError arg
       return (m, { io with stdin := io.stdin.drop n }, some (int r))
   | .fscanf, f :: fv :: as =>
       let k ← streamOf mem files f
       if k != 0 then return (mem, io, some (int (-1)))
-      let (m, n, r) ← scanCall env.detect mem fv io.stdin as
+      let (m, n, r) ← (scanCall env.detect mem fv io.stdin as).mapError arg
       return (m, { io with stdin := io.stdin.drop n }, some (int r))
   | .sscanf, sv :: fv :: as =>
       let bs ← str sv
-      let (m, _, r) ← scanCall env.detect mem fv bs as
+      let (m, _, r) ← (scanCall env.detect mem fv bs as).mapError arg
       return (m, io, some (int r))
   -- an arity validate rejects (ArityMismatch)
   | _, _ => throw (.notCore "io-args")
