@@ -29,6 +29,9 @@ private def ctIdsInStmt : CStmt → List String
         match c with
         | .mk _ body => body.attach.flatMap (fun ⟨s, _⟩ => ctIdsInStmt s))
   | .brk            => []
+  -- a label too: a continue label is one
+  | .label n        => [n]
+  | .goto _ _ | .contin => []
   | .ret _          => []
   | .exprstmt _     => []
   | .block body     => body.attach.flatMap (fun ⟨s, _⟩ => ctIdsInStmt s)
@@ -89,10 +92,35 @@ private def addrTaken : CStmt → List String
         match c with
         | .mk _ body => body.attach.flatMap (fun ⟨s, _⟩ => addrTaken s))
   | .brk            => []
+  | .label _ | .goto _ _ | .contin => []
   | .ret v          => v.elim [] addrTakenExpr
   | .exprstmt e     => addrTakenExpr e
   | .block body     => body.attach.flatMap (fun ⟨s, _⟩ => addrTaken s)
   | .codeLoc _ s    => addrTaken s
+termination_by s => sizeOf s
+decreasing_by
+  all_goals first
+    | (have h1 := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›
+       have h2 := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CCase)›
+       simp at h1 h2 ⊢; omega)
+    | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›; simp at h ⊢; omega)
+    | simp_wf; omega
+
+-- a continue not inside a nested loop; a switch does not stop it
+private def contIn : CStmt → Bool
+  | .contin => true
+  | .ite _ thn els =>
+      thn.attach.any (fun ⟨s, _⟩ => contIn s) ||
+      (match els with
+       | .none    => false
+       | .some ls => ls.attach.any (fun ⟨s, _⟩ => contIn s))
+  | .switch _ cases =>
+      cases.attach.any (fun ⟨c, _⟩ =>
+        match c with
+        | .mk _ body => body.attach.any (fun ⟨s, _⟩ => contIn s))
+  | .block body => body.attach.any (fun ⟨s, _⟩ => contIn s)
+  | .codeLoc _ s => contIn s
+  | _ => false
 termination_by s => sizeOf s
 decreasing_by
   all_goals first
@@ -883,6 +911,10 @@ private def whlWithCond (ctx : TyCtx) (condPre : List CStmt) (cond' : CExpr)
     -- the condition's objects are the loop's, one each for every pass
     wrapObjs [CStmt.whl (.intlit 1 .dec "") (atLoop ctx (condPre ++ [CStmt.ite cond' [] (.some [CStmt.brk])]) ++ body)]
 
+-- a loop's continue label, when its body has a continue (C11 6.8.6.2p2)
+private def contFor (body : List CStmt) (n : Nat) : Option String × Nat :=
+  if body.any contIn then let (l, m) := fresh n; (some l, m) else (none, n)
+
 -- elaborate a list of call arguments left-to-right; inner calls lifted by elabExpr;
 -- each argument is then cast to its parameter's type (C11 6.5.2.2p7).
 -- used by call-position cases in elabStmt to keep the outer call in place;
@@ -1022,18 +1054,25 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
       let (condPre, condExpr, n2, ctx2) : List CStmt × CExpr × Nat × TyCtx := match cond with
         | .none   => ([], CExpr.intlit 1 .dec "", n1, ctx1)
         | .some c => elabExpr ctx1 c n1
-      let (bodySs, n3, ctx3) := elabStmts retTy ctx2 body n2
+      -- a continue's label, before the step
+      let (cl, n2) := contFor body n2
+      let (bodySs, n3, ctx3) := elabStmts retTy { ctx2 with contLbl := cl } body n2
       let (stepSs, n4, ctx4) := match step with
         | .none    => ([], n3, ctx3)
         | .some st => elabStmt retTy ctx3 st n3
       -- a for is a block, its init's, condition's and step's objects its own
-      (wrapObjs (iniSs ++ whlWithCond ctx condPre condExpr (wrapObjs bodySs ++ stepSs)), n4, ctx4)
+      (wrapObjs (iniSs ++ whlWithCond ctx condPre condExpr
+          (wrapObjs bodySs ++ atLoop ctx (cl.toList.map .label) ++ stepSs)), n4,
+       { ctx4 with contLbl := ctx.contLbl })
   | .dowhile cond body, n =>
       -- while(1) { body; condPre; if cond' {} else { break } } — single body, test after
       let (condPre, cond', n0, ctx0) : List CStmt × CExpr × Nat × TyCtx := elabExpr ctx cond n
-      let (bodySs, n', ctx') := elabStmts retTy ctx0 body n0
+      -- a continue's label, before the test
+      let (cl, n0) := contFor body n0
+      let (bodySs, n', ctx') := elabStmts retTy { ctx0 with contLbl := cl } body n0
       (wrapObjs [CStmt.whl (.intlit 1 .dec "")
-          (wrapObjs bodySs ++ atLoop ctx (condPre ++ [CStmt.ite cond' [] (.some [CStmt.brk])]))], n', ctx')
+          (wrapObjs bodySs ++ atLoop ctx (cl.toList.map .label ++ condPre ++
+            [CStmt.ite cond' [] (.some [CStmt.brk])]))], n', { ctx' with contLbl := ctx.contLbl })
   | .ite c thn els, n =>
       -- condition evaluated once; condPre runs before the branch
       let (condPre, c', n0, ctx0) : List CStmt × CExpr × Nat × TyCtx := elabExpr ctx c n
@@ -1047,8 +1086,11 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
   | .whl c body, n =>
       -- condition re-evaluated each iteration; effectful condition restructured
       let (condPre, c', n0, ctx0) : List CStmt × CExpr × Nat × TyCtx := elabExpr ctx c n
-      let (bodySs, n', ctx') := elabStmts retTy ctx0 body n0
-      (whlWithCond ctx condPre c' (wrapObjs bodySs), n', ctx')
+      -- a continue's label, at the body's end
+      let (cl, n0) := contFor body n0
+      let (bodySs, n', ctx') := elabStmts retTy { ctx0 with contLbl := cl } body n0
+      (whlWithCond ctx condPre c' (wrapObjs bodySs ++ atLoop ctx (cl.toList.map .label)), n',
+       { ctx' with contLbl := ctx.contLbl })
   -- one lowering for every switch (C11 6.8.4.2), no matter its case shapes:
   --   T t = <scrutinee>; U x; ...; int k = d;
   --   if (t == (T)c1) k = 1; else if (t == (T)c2) k = 2; ...
@@ -1060,9 +1102,10 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
   -- default, wherever it sits) and the "k <= i" guards (not "k == i") keep
   -- every later case's body running too, until a break leaves the one-pass
   -- loop (C11 6.8.6.3) or a return leaves the function; break and return
-  -- inside a body are elaborated as written and stay. A continue would be
-  -- caught by this same loop rather than an enclosing one, but the front
-  -- end rejects continue (frontend/c_to_json.py), so this never arises.
+  -- inside a body are elaborated as written and stay. A continue is a goto
+  -- to its loop's label (6.8.6.2p2) and passes through this while (1). A
+  -- label a goto names in case i sets k = i, this switch's and every
+  -- enclosing one's, so a jump into it runs the later cases too.
   | .switch e cases, n =>
       -- tName's type is the controlling expression's own integer-promoted
       -- type (C11 6.8.4.2p5), not a hardcoded int: an already-≥-int
@@ -1079,7 +1122,7 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
       let (kName, n3) := fresh n2
       let kTy : CType := .scalar ⟨true, .int_⟩ false
       let ctx2 := addVar ctx1' kName kTy
-      let (lowered, n4, ctx3) := lowerCases retTy ctx2 cases n3
+      let (lowered, n4, ctx3) := lowerCases retTy ctx2 kName 1 cases n3
       -- number every case entry (default included) 1..n in source order;
       -- an empty body (pycparser's stacked-label shape) is just a body
       let numbered := lowered.mapIdx (fun idx (lbl, body) => (idx + 1, lbl, body))
@@ -1095,9 +1138,11 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
           CStmt.ite (.binop "<=" (.var kName) (.intlit (i : Int) .dec "")) resid .none) ++
         [CStmt.brk]
       let whileLoop := CStmt.whl (.intlit 1 .dec "") loopBody
-      -- a switch is a block, its controlling expression's objects its own
-      (wrapObjs (sPre ++ [mkDecl ctx1 tName scrutTy s'] ++ hoisted ++ [kDecl] ++ ifChain ++ [whileLoop]),
-       n4, ctx3)
+      -- a switch is a block, its controlling expression's objects its own;
+      -- one holding a label a goto names stays a block, as a block does, so
+      -- a jump into it enters it and binds t, k and the hoisted with no value
+      let ss := sPre ++ [mkDecl ctx1 tName scrutTy s'] ++ hoisted ++ [kDecl] ++ ifChain ++ [whileLoop]
+      (if (ss.flatMap labelsIn).any ctx.labels.contains then [.block ss] else wrapObjs ss, n4, ctx3)
   -- call-position: plain assign whose entire rhs is a call; args cast per callee's
   -- params; result decomposed through a temp when the callee's return type
   -- differs from lhs's static type (same reasoning as the decl-init-call case)
@@ -1161,10 +1206,21 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
       match compoundToBinop op with
       | .some bop => (lhsPre ++ rhsPre ++ chk ++ [mkAssign ctx1 lhs' (.binop bop lhs' rhs')], n1, ctx1)
       | .none     => (lhsPre ++ rhsPre ++ chk ++ [mkAssign ctx1 lhs' rhs'], n1, ctx1)
-  -- a block's statements each carry their own location
+  -- a block's statements each carry their own location; one holding a
+  -- label a goto names stays, so a jump into it enters it
   | .block body, n | .codeLoc _ (.block body), n =>
       let (ss, n', ctx') := elabStmts retTy ctx body n
-      (wrapObjs ss, n', ctx')
+      (if (ss.flatMap labelsIn).any ctx.labels.contains then [.block ss] else wrapObjs ss, n', ctx')
+  -- a label a goto names, then each enclosing switch's k set to its case;
+  -- any other is dropped
+  | .label l, n =>
+      (if ctx.labels.contains l then
+         .label l :: ctx.sw.map fun (k, i) => mkAssign ctx (.var k) (.intlit (i : Int) .dec "")
+       else [], n, ctx)
+  -- numbered by elabFuncs
+  | .goto l _, n => ([.goto l 0], n, ctx)
+  -- the goto C11 6.8.6.2p2 defines; validate rejected one outside a loop
+  | .contin, n => ((ctx.contLbl.map fun cl => [.goto cl 0]).getD [.contin], n, ctx)
   | .codeLoc l s, n =>
       let (stmts, n', ctx') := elabStmt retTy { ctx with loc := some l } s n
       -- a switch's block: the location goes on the statements inside
@@ -1184,13 +1240,14 @@ termination_by ss _ => sizeOf ss
 
 
 -- lowerCases: elaborate each case body as written; break and return stay
--- (the uniform switch lowering above numbers and dispatches to them)
-private def lowerCases (retTy : CType) (ctx : TyCtx) :
+-- (the uniform switch lowering above numbers and dispatches to them);
+-- case i's body with (kName, i) on ctx.sw
+private def lowerCases (retTy : CType) (ctx : TyCtx) (kName : String) (i : Nat) :
     List CCase → Nat → List (CaseLabel × List CStmt) × Nat × TyCtx
   | [],                   n => ([], n, ctx)
   | .mk lbl body :: rest, n =>
-      let (bodySs, n1, ctx1) := elabStmts retTy ctx body n
-      let (rest', n2, ctx2)  := lowerCases retTy ctx1 rest n1
+      let (bodySs, n1, ctx1) := elabStmts retTy { ctx with sw := (kName, i) :: ctx.sw } body n
+      let (rest', n2, ctx2)  := lowerCases retTy { ctx1 with sw := ctx.sw } kName (i + 1) rest n1
       ((lbl, bodySs) :: rest', n2, ctx2)
 termination_by cs _ => sizeOf cs
 
@@ -1270,6 +1327,31 @@ private def pruneSnaps (body : List CStmt) : Nat → List CStmt
       let body' := pruneL (body.flatMap namesS) body
       if body' == body then body else pruneSnaps body' k
 
+mutual
+-- number the gotos from n in statement order, so each names its own position
+private def numS : CStmt → Nat → CStmt × Nat
+  | .ite c thn els, n =>
+      let (thn, n) := numL thn n
+      let (els, n) := numO els n
+      (.ite c thn els, n)
+  | .whl c body, n => let (b, n) := numL body n; (.whl c b, n)
+  | .block body, n => let (b, n) := numL body n; (.block b, n)
+  | .codeLoc l s, n => let (s, n) := numS s n; (.codeLoc l s, n)
+  | .goto l _, n => (.goto l n, n + 1)
+  | s, n => (s, n)
+
+private def numL : List CStmt → Nat → List CStmt × Nat
+  | [], n => ([], n)
+  | s :: ss, n =>
+      let (s, n) := numS s n
+      let (ss, n) := numL ss n
+      (s :: ss, n)
+
+private def numO : Option (List CStmt) → Nat → Option (List CStmt) × Nat
+  | none, n => (none, n)
+  | some ss, n => let (ss, n) := numL ss n; (some ss, n)
+end
+
 private def elabFuncs (funcTable : List (String × CFunc)) (structs : List CStructDef)
     (statics : List (String × CType)) (lits : Std.HashMap String (List Nat)) (libs : List String) :
     List CFunc → Nat → List CFunc × Nat
@@ -1293,12 +1375,12 @@ private def elabFuncs (funcTable : List (String × CFunc)) (structs : List CStru
       let initVars := params.map (fun p => (p.name, p.ty)) ++
         f.params.map (fun p => (p.name, p.ty)) ++ f.body.flatMap declaredTypes ++ statics
       let ctx : TyCtx := { vars := initVars, funcs := funcTable, objs := objs, structs := structs,
-                           lits, libs }
+                           lits, libs, labels := f.body.flatMap gotosIn }
       let (body', n2, ctx') := elabStmts f.ret ctx f.body n1
       let (fs',   n3) := elabFuncs funcTable structs statics lits libs fs n2
       -- each pass drops a statement, and a snapshot made at most three
       let body'' := pruneSnaps body' (3 * ctx'.snapN + 1)
-      ({ f with params := params, body := wrapObjs (pre ++ body'') } :: fs', n3)
+      ({ f with params := params, body := (numL (wrapObjs (pre ++ body'')) 0).1 } :: fs', n3)
 
 -- enum pre-pass: substitute enumConst and enum type references before elaboration
 
@@ -1387,6 +1469,9 @@ private def resolveEnumsStmt (enums : List CEnumDef) : CStmt → CStmt
   | .block body => .block (body.attach.map (fun ⟨s, _⟩ => resolveEnumsStmt enums s))
   | .codeLoc l s => .codeLoc l (resolveEnumsStmt enums s)
   | .brk => .brk
+  | .label n => .label n
+  | .goto l i => .goto l i
+  | .contin => .contin
 termination_by s => sizeOf s
 decreasing_by
   all_goals first

@@ -2070,9 +2070,11 @@ private def trapInput : Trap → Option Int
   | .signedOverflow => some 16 | .badLeftShift => some 17 | .unsequenced => some 20
   | .literalWrite => some 21 | .misaligned => some 22 | .invalidBool => some 23
   | .addrTruncated => some 24 | .aliasViolation => some 25
-  -- rejected before a run: validate (unboundVar, unknownFunction), core
-  -- form (notCore), the type checker (unrepresentableLiteral)
-  | .unboundVar _ | .notCore _ | .unknownFunction _ | .unrepresentableLiteral _ _ _ => none
+  -- rejected before a run: validate (unboundVar, unknownFunction,
+  -- unknownLabel), core form (notCore), the type checker
+  -- (unrepresentableLiteral)
+  | .unboundVar _ | .notCore _ | .unknownFunction _ | .unknownLabel _
+  | .unrepresentableLiteral _ _ _ => none
   -- reached by runHeapOps instead: trap_classes.c cannot declare the
   -- allocation functions without moving the lines tests/crun_test.sh pins
   | .doubleFree | .invalidFree | .mallocIndet | .reallocIndet => none
@@ -2123,7 +2125,7 @@ private def runUbTable : IO Unit := do
     .signedOverflow, .badLeftShift, .unsequenced, .literalWrite, .misaligned, .invalidBool,
     .addrTruncated, .aliasViolation, .doubleFree, .invalidFree, .mallocIndet, .reallocIndet,
     .badFnCall, .unboundVar "x", .notCore "c",
-    .unknownFunction "g", .unrepresentableLiteral 0 .dec ""]
+    .unknownFunction "g", .unknownLabel "L", .unrepresentableLiteral 0 .dec ""]
   let name (t : Trap) := ((toString (repr t)).splitOn " ").head!.replace "Trap." ""
   let doc ← IO.FS.readFile "docs/semantics.md"
   let sec := ((doc.splitOn "## 5.5 Undefined behavior table").getD 1 "").splitOn "\n## " |>.head!
@@ -2302,6 +2304,305 @@ private def runLoopTest : IO Unit := do
     let got := o.notes.map fun (l, cs) => ((l.map (·.line)).getD 0, cs)
     if got != [(line, ["put"])] then throw (IO.userError s!"loop test: f({k}): expected put on line {line}, got {got}")
   IO.println "loop test: a loop's test traps and notes at the loop's line on every pass"
+
+-- labels (C11 6.8.1), goto (6.8.6.1), continue (6.8.6.2) and the null
+-- statement (6.8.3) read from the front end, then checked by validate
+private def runLabelChecks : IO Unit := do
+  let path := "/tmp/lean_labels.c"
+  let read (src : String) : IO CProgram := do
+    IO.FS.writeFile path (src ++ "\n")
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+    if fe.exitCode ≠ 0 then throw (IO.userError s!"labels: {src}: front end: {fe.stderr}")
+    ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let prog ← read "int f(int k) {\n  L1: L2: k++;\n  ;\n  while (k) { continue; }\n  goto L1;\n  out: ;\n  return k;\n}"
+  match (prog.functions.map (·.body.map stripLocs) : List (List CStmt)) with
+  | [[.label "L1", .label "L2", .exprstmt (.incdec _ _ (.var "k")), .whl _ [.contin], .goto "L1" 0,
+      .label "out", .ret (some (.var "k"))]] => pure ()
+  | b => throw (IO.userError s!"labels: imported body: {repr b}")
+  let reject (src : String) (ok : ValidationError → Bool) (line : Nat) : IO Unit := do
+    match validate (← read src) with
+    | .error le =>
+      if !ok le.err || (le.loc.map (·.line)) != some line then
+        throw (IO.userError s!"labels: {src}: got {repr le.err} at {repr le.loc}")
+    | .ok _ => throw (IO.userError s!"labels: {src}: accepted")
+  -- at the second occurrence, as gcc reports it
+  reject "int f(int k) {\n  L: k++;\n  L: return k;\n}"
+    (fun | .DuplicateLabel "L" "f" => true | _ => false) 3
+  reject "int f(int k) {\n  L: k++;\n  M: k++;\n  L: k++;\n  L: return k;\n}"
+    (fun | .DuplicateLabel "L" "f" => true | _ => false) 4
+  reject "int f(int k) {\n  L: k++;\n  while (k) {\n    k--;\n    L: ;\n  }\n  return k;\n}"
+    (fun | .DuplicateLabel "L" "f" => true | _ => false) 5
+  reject "int f(int k) {\n  if (k) goto out;\n  return k;\n}"
+    (fun | .UnknownLabel "out" "f" => true | _ => false) 2
+  reject "int f(int k) {\n  switch (k) {\n  case 1:\n    continue;\n  }\n  return k;\n}"
+    (fun | .ContinueOutsideLoop "f" => true | _ => false) 4
+  let ok ← read ("int f(int k) {\n  while (k) {\n    k--;\n    switch (k) { case 1: continue; }\n  }\n" ++
+    "  for (; k < 3; k++) { if (k) continue; }\n  do { continue; } while (0);\n  return k;\n}")
+  match validate ok with
+  | .ok _ => pure ()
+  | .error le => throw (IO.userError s!"labels: continue in a loop: {repr le.err} at {repr le.loc}")
+  IO.println ("labels: read from the front end, each before its statement and a null statement as " ++
+    "nothing; a label twice in a function, a goto to a label it does not have and a continue " ++
+    "outside a loop rejected, each for its reason at its line")
+
+-- goto (C11 6.8.6.1) to its label, with the lifetimes 6.2.4p6 and 6.8p3
+-- give the blocks a jump leaves, keeps and enters, each in both modes
+private def runGotoSteps : IO Unit := do
+  let out := "int f(int k) { int r = 0; int *p = 0; while (1) { while (1) { int y = k; p = &y; " ++
+    "r = 7; goto out; } } out: if (k) return *p; return r; }"
+  let two := "int f(int k) { int n = 0; if (k) goto L; { int a[1] = {5}; L: n++; if (n < 3) goto L; " ++
+    "return a[0] * 10 + n; } }"
+  let cpass := "int f(int k) { int *p; if (k) goto L; const int a[2] = {1, 2}; L: p = (int *)a; p[0] = 3; " ++
+    "return p[0]; }"
+  let callee := "static int g(int n) { int s = 0; again: if (n <= 0) goto out; s += n; n--; goto again; " ++
+    "out: return s; } int f(int k) { int t = 0; if (k) goto out; t = 100; out: return t + g(k + 3); }"
+  let cases : List (String × Int × (RunResult → Bool)) := [
+    -- over a declaration with an initializer: no value
+    ("int f(int k) { goto L; int x = 1; L: return x + k; }", 0,
+      fun | .trapped (.uninitRead "x") _ => true | _ => false),
+    -- over one without: bound, so stored and read
+    ("int f(int k) { goto L; int x; L: x = k + 1; return x; }", 4,
+      fun | .done (some (.int _ 5)) => true | _ => false),
+    -- a retry loop
+    ("int f(int k) { int n = 0; again: n++; if (n < 3) goto again; return n + k; }", 0,
+      fun | .done (some (.int _ 3)) => true | _ => false),
+    -- out of two loops; a pointer to an object of the block it left is dead
+    (out, 0, fun | .done (some (.int _ 7)) => true | _ => false),
+    (out, 1, fun | .trapped .deadDeref _ => true | _ => false),
+    -- into a loop body: the rest of it, then the test
+    ("int f(int k) { int i = k; int s = 0; goto in; while (i < 3) { s += 10; in: s++; i++; } " ++
+      "return s; }", 0,
+      fun | .done (some (.int _ 23)) => true | _ => false),
+    -- into a block past an array's initializer
+    ("int f(int k) { goto in; { int a[2] = {1, 2}; in: return a[k]; } }", 0,
+      fun | .trapped .indetUse _ => true | _ => false),
+    -- into a block past a scalar's initializer: no value
+    ("int f(int k) { goto in; { int x = 1; in: return x + k; } }", 0,
+      fun | .trapped (.uninitRead "x") _ => true | _ => false),
+    -- into a loop body past one
+    ("int f(int k) { goto in; while (k < 3) { int y = 2; in: return y + k; } return 0; }", 0,
+      fun | .trapped (.uninitRead "y") _ => true | _ => false),
+    -- back over an object with an initializer: it runs again
+    ("int f(int k) { int n = 0; int s = k; { back: ; int a[1] = {n}; s += a[0]; n++; " ++
+      "if (n < 3) goto back; } return s; }", 0,
+      fun | .done (some (.int _ 3)) => true | _ => false),
+    -- back over one without: indeterminate again
+    ("int f(int k) { int n = 0; { back: ; int a[1]; if (n) return a[0]; a[0] = k; n++; " ++
+      "goto back; } }", 5,
+      fun | .trapped .indetUse _ => true | _ => false),
+    -- a block enclosing both ends keeps its object's address and value
+    ("int f(int k) { int r = 0; int n = 0; { int x = k; int *p = &x; again: n++; " ++
+      "{ int y = n; int *q = &y; if (*q < 2) goto again; } r = (p == &x) * 10 + *p; } return r; }", 5,
+      fun | .done (some (.int _ 15)) => true | _ => false),
+    -- from an if's then arm into its else arm
+    ("int f(int k) { int r = 0; if (k) { r = 1; goto e; } else { r = 2; e: r += 10; } return r; }", 1,
+      fun | .done (some (.int _ 11)) => true | _ => false),
+    -- the goto's own number: from outside the block, then back inside it
+    (two, 0, fun | .done (some (.int _ 53)) => true | _ => false),
+    (two, 1, fun | .trapped .indetUse _ => true | _ => false),
+    -- in a called function: its own body searched, not the entry's
+    (callee, 0, fun | .done (some (.int _ 106)) => true | _ => false),
+    (callee, 2, fun | .done (some (.int _ 15)) => true | _ => false),
+    -- a const object a forward jump passes, or one in a block it enters,
+    -- read-only as its declaration leaves it
+    (cpass, 0, fun | .trapped .constWrite _ => true | _ => false),
+    (cpass, 1, fun | .trapped .constWrite _ => true | _ => false),
+    ("int f(int k) { goto L; { const int a[2] = {1, 2}; L: ; int *p = (int *)a; p[k] = 3; " ++
+      "return p[k]; } }", 0,
+      fun | .trapped .constWrite _ => true | _ => false)]
+  for (src, k, ok) in cases do
+    for d in [false, true] do
+      let r ← runSrc src [.scalar (vi32 k)] d
+      if !ok r then throw (IO.userError s!"goto: {src} f({k}) detect={d}: got {repr r}")
+  -- a body without the label: step? itself traps
+  let body : List CStmt := [.goto "L" 0, .ret (some (.intlit 0 .dec ""))]
+  let fn : CFunc := { name := "g", ret := .scalar ⟨true, .int_⟩ false, params := [], body }
+  let c : Config := { cont := .seq body .stop, env := { scalars := ∅ }, calls := [],
+                      funcs := (∅ : Std.HashMap String CFunc).insert "g" fn, entry := "g" }
+  match step? c with
+  | some (.halt (.trapped (.unknownLabel "L"))) => pure ()
+  | r => throw (IO.userError s!"goto: no label: got {repr r}")
+  IO.println ("goto: jumps forward, backward, out of loops and blocks and into them reach their " ++
+    "labels with the lifetimes C11 6.2.4p6 gives, a const object they pass read-only, each goto " ++
+    "from its own position, and in a called function, in both modes; a goto whose label is not " ++
+    "found traps unknownLabel")
+
+-- continue as the goto C11 6.8.6.2p2 defines, and labels through the for,
+-- do and switch lowerings: each body's elaboration, its values against
+-- C's in both modes, and its render compiled
+private def runJumpElab : IO Unit := do
+  let path := "/tmp/lean_jumps.c"
+  let cases : List (String × List (Int × Int) × (List CStmt → Bool)) := [
+    -- continue in a for: the label before the step
+    ("int f(int k){ int s = 0; for (int i = 0; i < k; i++) { if (i == 1) continue; s += i; } " ++
+      "return s; }", [(4, 5)],
+      fun | [_, _, .whl _ [.ite _ [.goto "__ct0" 0] none, _, .label "__ct0", _], _] => true | _ => false),
+    -- in a while: at the body's end
+    ("int f(int k){ int s = 0; while (k > 0) { k--; if (k == 2) continue; s += k; } return s; }",
+      [(4, 4)],
+      fun | [_, .whl _ [_, .ite _ [.goto "__ct0" 0] none, _, .label "__ct0"], _] => true | _ => false),
+    -- in a do: before the test
+    ("int f(int k){ int s = 0; do { k--; if (k == 2) continue; s += k; } while (k > 0); return s; }",
+      [(4, 4), (3, 1)],
+      fun | [_, .whl _ [_, .ite _ [.goto "__ct0" 0] none, _, .label "__ct0", .ite _ [] (some [.brk])], _] => true
+          | _ => false),
+    -- through a switch's while (1) to its loop
+    ("int f(int k){ int s = 0; for (int i = 0; i < k; i++) { switch (i) { case 1: continue; " ++
+      "default: s += i; } s += 10; } return s; }", [(4, 35)],
+      fun | [_, _, .whl _ [_, _, _, .whl _ (.ite _ [.goto "__ct0" 0] none :: _), _, .label "__ct0", _], _] => true
+          | _ => false),
+    -- nested loops: each to its own
+    ("int f(int k){ int s = 0; while (k > 0) { k--; for (int i = 0; i < k; i++) { if (i == 1) " ++
+      "continue; s += i; } if (k == 1) continue; s += 100; } return s; }", [(4, 302)],
+      fun | [_, .whl _ [_, _, .whl _ [.ite _ [.goto "__ct1" 0] none, _, .label "__ct1", _],
+              .ite _ [.goto "__ct0" 1] none, _, .label "__ct0"], _] => true
+          | _ => false),
+    -- a label in a for, its block kept
+    ("int f(int k){ int s = 0; for (int i = 0; i < 3; i++) { if (i == k) goto in; s += 1; " ++
+      "in: s += 10; } return s; }", [(0, 32), (5, 33)],
+      fun | [_, .block [_, .whl _ [.ite _ [.goto "in" 0] none, _, .label "in", _, _]], _] => true
+          | _ => false),
+    -- in a do
+    ("int f(int k){ int s = 0; do { again: s++; if (s < k) goto again; } while (0); return s; }",
+      [(3, 3)],
+      fun | [_, .whl _ [.label "again", _, .ite _ [.goto "again" 0] none, .ite _ [] (some [.brk])], _] => true
+          | _ => false),
+    -- in a switch case, then its k: a jump in from before the switch
+    -- falls through the later cases
+    ("int f(int k){ int s = 0; if (k == 9) goto mid; switch (k) { case 0: s += 1; mid: s += 10; " ++
+      "case 1: s += 100; } return s; }", [(9, 110), (0, 111), (1, 100)],
+      fun | [_, _, .block [_, _, _, .whl _ [.ite _ [_, .label "mid", .assign "=" (.var "__ct1") (.intlit 1 _ _), _] none,
+              _, .brk]], _] => true
+          | _ => false),
+    -- from one case back to an earlier one, then through the case between
+    ("int f(int k){ int s = 0; int n = 0; switch (k) { case 0: back: s += 1; case 1: s += 10; " ++
+      "break; case 2: s += 100; if (n++ < 1) goto back; } return s; }", [(2, 111), (0, 11), (1, 10)],
+      fun | [_, _, .block [_, _, _, _, .whl _ (.ite _ [.label "back", .assign "=" (.var "__ct1") (.intlit 1 _ _), _] none :: _)],
+              _] => true
+          | _ => false),
+    -- into an inner switch's case from outside both: both k set, or the
+    -- run reads an unset one
+    ("int f(int k){ int s = 0; if (k == 9) goto in; switch (k) { case 0: s += 1; switch (s) { " ++
+      "case 5: s += 2; in: s += 10; case 6: s += 100; } case 1: s += 1000; } return s; }",
+      [(9, 1110), (0, 1001)], fun _ => true),
+    -- an unused label dropped
+    ("int f(int k){ unused: k++; return k; }", [(1, 2)],
+      fun | [.assign _ _ _, .ret _] => true | _ => false),
+    -- a labeled block with no object stays a block
+    ("int f(int k){ int s = 0; if (k) goto in; { int x = 1; s = x; in: s += 1; } return s; }",
+      [(1, 1), (0, 2)],
+      fun | [_, _, .block [_, _, .label "in", _], _] => true | _ => false),
+    -- gotos numbered in order
+    ("int f(int k){ if (k == 1) goto a; if (k == 2) goto b; goto c; a: k += 10; b: k += 100; " ++
+      "c: return k; }", [(1, 111), (2, 102), (0, 0)],
+      fun | [.ite _ [.goto "a" 0] none, .ite _ [.goto "b" 1] none, .goto "c" 2, .label "a", _, .label "b", _,
+              .label "c", _] => true
+          | _ => false)]
+  for (src, runs, shape) in cases do
+    IO.FS.writeFile path (src ++ "\n")
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+    let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+    let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"jumps: {src}: {repr e}"))
+    let body := ((vp.prog.functions.find? (·.name == "f")).map (·.body.map stripLocs)).getD []
+    if !shape body then throw (IO.userError s!"jumps: {src}: elaborates to {repr body}")
+    for (k, v) in runs do
+      for d in [false, true] do
+        match runProgram vp "f" [.scalar (vi32 k)] 10000 d with
+        | .ok (.done (some (.int _ v'))) =>
+          if v' != v then throw (IO.userError s!"jumps: {src} f({k}) detect={d}: expected {v}, got {v'}")
+        | r => throw (IO.userError s!"jumps: {src} f({k}) detect={d}: expected {v}, got {repr r}")
+    IO.FS.writeFile "/tmp/lean_jumps_render.c" (render vp.prog)
+    -- translation_validate.sh's flags for an elaborated render
+    let cc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra", "-Werror",
+      "-Wno-unused-variable", "-c", "/tmp/lean_jumps_render.c", "-o", "/tmp/lean_jumps_render.o"] }
+    if cc.exitCode != 0 then throw (IO.userError s!"jumps: {src}: rendered program does not compile: {cc.stderr}")
+  IO.println ("jump elaboration: continue reaches its loop in for, while and do and through a switch; " ++
+    "labels kept through every lowering, unused ones dropped; a jump into a switch case falls through; " ++
+    "gotos numbered; the render compiles")
+
+-- goto (tests/locations/goto.c): one case per jump shape. Cases 0 to 14,
+-- 21 and 22 are the ones C defines: each gives the value gcc and clang
+-- give at -O0 and -O2, in both modes. Cases 15 to 20 and 23 to 25 are the
+-- ones the jumps leave undefined: 15 to 20 and 24 trap on their lines in
+-- both modes, 23 and 25 are the deviation table's missed reports, their
+-- values pinned. A native
+-- build compiles them but main does not run them, since a native build may
+-- do anything there
+private def runGoto : IO Unit := do
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/goto.c"] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"goto: {repr e}"))
+  let run (k : Int) (d : Bool) := runProgram vp "f" [.scalar (vi32 k)] 10000 d
+  let vals : List Int := [10137, 2687, 5243, 209, 8126, 1046, 418, 2308, 1110, 1111, 369, 66, 133, 11, 9, 5, 6]
+  let ks : List Int := (List.range 15).map Int.ofNat ++ [21, 22]
+  for (k, v) in ks.zip vals do
+    for d in [false, true] do
+      match run k d with
+      | .ok (.done (some (.int _ v'))) =>
+        if v' != v then throw (IO.userError s!"goto: f({k}) detect={d}: expected {v}, got {v'}")
+      | r => throw (IO.userError s!"goto: f({k}) detect={d}: expected {v}, got {repr r}")
+  -- a use C leaves undefined traps on its own line, in both modes
+  for (k, t, line) in [((15 : Int), Trap.uninitRead "u", 227), (16, .deadDeref, 238),
+      (17, .deadPtrUse, 249), (18, .indetUse, 258), (19, .indetUse, 267), (20, .indetUse, 277),
+      (24, .uninitRead "w", 335)] do
+    for d in [false, true] do
+      match run k d with
+      | .ok (.trapped t' (some l)) =>
+        if t' != t || l.line != line then
+          throw (IO.userError s!"goto: f({k}) detect={d}: expected {repr t} on line {line}, got {repr t'} on {l.line}")
+      | r => throw (IO.userError s!"goto: f({k}) detect={d}: expected {repr t}, got {repr r}")
+  -- the missed reports: the earlier pass's value, the value kept, in both modes
+  for (k, v) in [((23 : Int), (55 : Int)), (25, 7)] do
+    for d in [false, true] do
+      match run k d with
+      | .ok (.done (some (.int _ v'))) =>
+        if v' != v then throw (IO.userError s!"goto: f({k}) detect={d}: expected {v}, got {v'}")
+      | r => throw (IO.userError s!"goto: f({k}) detect={d}: expected {v}, got {repr r}")
+  -- against gcc and clang, as runFnPtrs compares. the undefined cases are
+  -- warnings by design, each off by the flag that names it: gcc's
+  -- maybe-uninitialized (15, 16, 18, 19) and dangling-pointer (16, 17),
+  -- clang's uninitialized (15)
+  let src ← IO.FS.readFile "tests/locations/goto.c"
+  let cSrc := "#include <stdio.h>\n" ++ src ++
+    "int main(void) {\n" ++
+    "    int ks[] = {" ++ ", ".intercalate (ks.map toString) ++ "};\n" ++
+    s!"    for (int i = 0; i < {ks.length}; i++) printf(\"%d\\n\", f(ks[i]));\n" ++
+    "    return 0;\n" ++
+    "}\n"
+  let tmpDir := "/tmp/lean_goto"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
+  IO.FS.writeFile s!"{tmpDir}/t.c" cSrc
+  let quiet := #["-Wno-maybe-uninitialized", "-Wno-dangling-pointer"]
+  for (compilerPath, compilerName, off) in [("/usr/bin/gcc", "gcc", quiet),
+      ("/usr/bin/clang", "clang", #["-Wno-uninitialized"])] do
+    if !(← System.FilePath.pathExists compilerPath) then
+      throw (IO.userError s!"goto: compiler not found: {compilerPath}")
+    for opt in ["-O0", "-O2"] do
+      let binFile := s!"{tmpDir}/t_{compilerName}{opt}"
+      let cc ← IO.Process.output { cmd := compilerPath, args :=
+        #["-std=c11", "-Wall", "-Wextra", "-Werror"] ++ off ++ #[opt, "-o", binFile, s!"{tmpDir}/t.c"] }
+      if cc.exitCode != 0 then
+        throw (IO.userError s!"goto: {compilerName} {opt} compile failed:\n{cc.stderr}")
+      let r ← IO.Process.output { cmd := binFile, args := #[] }
+      if r.exitCode != 0 then throw (IO.userError s!"goto: {compilerName} {opt} run failed")
+      let cOut := r.stdout.splitOn "\n" |>.filter (!·.isEmpty)
+      if cOut.length != vals.length then
+        throw (IO.userError s!"goto: {compilerName} {opt}: got {cOut.length} lines, expected {vals.length}")
+      for (k, (got, v)) in ks.zip (cOut.zip vals) do
+        let .some nv := parseDecIntLocal got
+          | throw (IO.userError s!"goto: {compilerName} {opt}: f({k}): unreadable {got}")
+        if nv != v then
+          throw (IO.userError s!"goto: f({k}): lean={v} {compilerName} {opt}={nv}")
+  -- the elaborated program renders as C gcc compiles
+  IO.FS.writeFile "/tmp/lean_goto_render.c" (render vp.prog)
+  -- translation_validate.sh's flags for an elaborated render
+  let rc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra", "-Werror",
+    "-Wno-unused-variable"] ++ quiet ++ #["-c", "/tmp/lean_goto_render.c", "-o", "/tmp/lean_goto_render.o"] }
+  if rc.exitCode != 0 then
+    throw (IO.userError s!"goto: rendered program does not compile: {rc.stderr}")
+  IO.println ("goto fixture: each jump C defines gives gcc's and clang's value in both modes, a forward " ++
+    "jump past a declaration already reached keeping its value; each one C leaves undefined traps on " ++
+    "its line, a switch body entered again included, but the missed reports, their values pinned")
 
 -- objects with static storage (tests/locations/statics.c): f(0) reads a
 -- zero pointer, f(1) writes a const one; f(2)-f(5) give C's values. Then
@@ -2607,7 +2908,7 @@ private def runInits : IO Unit := do
   if ((render vp.prog).splitOn "{.c = ((char)(0))}").length != 3 then
     throw (IO.userError ("inits: rendered union lists not {.c = ((char)(0))}: " ++ render vp.prog))
   -- an array of unknown size reaches the checker only through a document
-  let doc := "{\"schema_version\": 19, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", \"ret\": \"int\", " ++
+  let doc := "{\"schema_version\": 20, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", \"ret\": \"int\", " ++
     "\"params\": [], \"body\": [{\"kind\": \"decl\", \"name\": \"a\", \"type\": {\"array\": \"int\", \"open\": true}}, " ++
     "{\"kind\": \"return\", \"value\": {\"kind\": \"intlit\", \"radix\": 10, \"suffix\": \"\", \"value\": 0}}]}]}"
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse doc) : Except String CProgram))
@@ -3515,7 +3816,7 @@ private def runHeapDecls : IO Unit := do
       throw (IO.userError s!"heap: {src}: expected {want}, got {got}")
   -- a document the front end would never emit: a definition of one of the
   -- four reaches validate, which rejects the reserved name
-  let doc := "{\"schema_version\": 19, \"file\": \"t.c\", \"libs\": [\"malloc\"], \"functions\": " ++
+  let doc := "{\"schema_version\": 20, \"file\": \"t.c\", \"libs\": [\"malloc\"], \"functions\": " ++
     "[{\"name\": \"malloc\", \"ret\": {\"ptr\": \"void\"}, \"params\": [{\"name\": \"n\", " ++
     "\"type\": \"ulong\"}], \"body\": [{\"kind\": \"return\", \"value\": {\"kind\": \"cast\", " ++
     "\"type\": {\"ptr\": \"void\"}, \"e\": {\"kind\": \"var\", \"name\": \"n\"}}}]}]}"
@@ -3527,7 +3828,7 @@ private def runHeapDecls : IO Unit := do
   | .ok _ => throw (IO.userError "heap: a definition of malloc accepted")
   -- and a name 7.22.3 does not give
   match (Lean.fromJson? (← ofExcept (Lean.Json.parse
-      "{\"schema_version\": 19, \"file\": \"t.c\", \"libs\": [\"puts\"], \"functions\": []}"))
+      "{\"schema_version\": 20, \"file\": \"t.c\", \"libs\": [\"puts\"], \"functions\": []}"))
       : Except String CProgram) with
   | .error e =>
     if (e.splitOn "unknown library function puts").length < 2 then
@@ -3620,7 +3921,7 @@ private def runFnTypes : IO Unit := do
     if (got.splitOn want).length < 2 then
       throw (IO.userError s!"fnTypes: {src}: expected {want}, got {got}")
   -- a document whose function type carries a qualifier (6.7.3p9)
-  let doc := "{\"schema_version\": 19, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", " ++
+  let doc := "{\"schema_version\": 20, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", " ++
     "\"ret\": \"int\", \"params\": [{\"name\": \"p\", \"type\": {\"ptr\": {\"const\": true, " ++
     "\"fn\": \"int\", \"params\": [\"int\"]}}}], \"body\": [{\"kind\": \"return\", \"value\": " ++
     "{\"kind\": \"intlit\", \"radix\": 10, \"suffix\": \"\", \"value\": 0}}]}]}"
@@ -4735,24 +5036,24 @@ where
     | .codeLoc _ s        => findCastStmt s
     | _                   => none
 
--- schema_version gate: v18 and missing-version docs must be rejected with a
+-- schema_version gate: v19 and missing-version docs must be rejected with a
 -- clear error naming found and expected versions, before any field is read
 private def runSchemaVersionTest : IO Unit := do
-  -- schema_version 18: error must name both versions, not mention "radix"
-  let sv18doc := "{\"schema_version\": 18, \"file\": \"t.c\", \"functions\": []}"
-  let j ← ofExcept (Lean.Json.parse sv18doc)
+  -- schema_version 19: error must name both versions, not mention "radix"
+  let sv19doc := "{\"schema_version\": 19, \"file\": \"t.c\", \"functions\": []}"
+  let j ← ofExcept (Lean.Json.parse sv19doc)
   match (Lean.fromJson? j : Except String CProgram) with
-  | .ok _  => throw (IO.userError "schema_version gate: v18 doc unexpectedly accepted")
+  | .ok _  => throw (IO.userError "schema_version gate: v19 doc unexpectedly accepted")
   | .error msg =>
     if !msg.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: error has wrong prefix: {msg}")
-    if (msg.splitOn "18").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name found version 18: {msg}")
     if (msg.splitOn "19").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name expected version 19: {msg}")
+      throw (IO.userError s!"schema_version gate: error does not name found version 19: {msg}")
+    if (msg.splitOn "20").length < 2 then
+      throw (IO.userError s!"schema_version gate: error does not name expected version 20: {msg}")
     if (msg.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: error mentions 'radix' (too late): {msg}")
-    IO.println s!"schema_version gate (v18 rejected): {msg}"
+    IO.println s!"schema_version gate (v19 rejected): {msg}"
   -- missing schema_version: also rejected before field parsing
   let nodoc := "{\"file\": \"t.c\", \"functions\": []}"
   let j2 ← ofExcept (Lean.Json.parse nodoc)
@@ -4761,8 +5062,8 @@ private def runSchemaVersionTest : IO Unit := do
   | .error msg2 =>
     if !msg2.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: missing-version error has wrong prefix: {msg2}")
-    if (msg2.splitOn "19").length < 2 then
-      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 19: {msg2}")
+    if (msg2.splitOn "20").length < 2 then
+      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 20: {msg2}")
     if (msg2.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: missing-version error mentions 'radix': {msg2}")
     IO.println s!"schema_version gate (missing rejected): {msg2}"
@@ -5311,6 +5612,8 @@ private def labelTraps : String → List Trap
   | "double-free" => [.doubleFree]
   | "bad-free" => [.invalidFree]
   | "heap-buffer-overflow" => [.oobDeref, .ptrArithOOB]
+  -- a block a goto left (§5.18)
+  | "stack-use-after-scope" => [.deadDeref, .deadPtrUse]
   | _ => []
 
 -- detection mode (ADR 0017) against the sanitizer builds: on every corpus
@@ -6010,7 +6313,31 @@ private def oracleCases : List (Bool × String) := [
           "int f(void){ return calloc; }"),
   (false, "void *malloc(unsigned long); enum e { malloc = 2 };\n" ++
           "int f(int k){ return malloc + k; }"),
-  (false, "enum e { free = 1 }; void free(void *);\nint f(void){ return free + 3; }")]
+  (false, "enum e { free = 1 }; void free(void *);\nint f(void){ return free + 3; }"),
+  -- a label twice (6.8.1p3), a goto to no label (6.8.6.1p1), a continue
+  -- in no loop (6.8.6.2p1), a label on a declaration (6.8.1), and the
+  -- computed goto and label address C does not have
+  -- a forward goto, a backward one and one out of a nested loop
+  (true,  "int f(int k){ if (k) goto out; k = 2; out: return k; }"),
+  (true,  "int f(int k){ int n = 0; again: n++; if (n < k) goto again; return n; }"),
+  (true,  "int f(int k){ int i, j; for (i = 0; i < k; i++) for (j = 0; j < k; j++) " ++
+          "if (i * j > 4) goto done; done: return k; }"),
+  -- continue in each loop and through a switch, and the null statement
+  (true,  "int f(int k){ int s = 0; for (int i = 0; i < k; i++) { if (i & 1) continue; s += i; } return s; }"),
+  (true,  "int f(int k){ int s = 0; while (k-- > 0) { if (k & 1) continue; s += k; } return s; }"),
+  (true,  "int f(int k){ int s = 0; do { if (--k & 1) continue; s += k; } while (k > 0); return s; }"),
+  (true,  "int f(int k){ int s = 0; while (k-- > 0) { switch (k) { case 1: continue; default: s++; } } " ++
+          "return s; }"),
+  (true,  "void f(int *p){ if (!p) goto out; *p = 1; out: ; }"),
+  -- clang's -Wempty-body passes a null body on its own line
+  (true,  "int f(int k){ int i; for (i = 0; i < k; i++)\n  ;\n  return i; }"),
+  (false, "int f(int k){ L: k++; L: return k; }"),
+  (false, "int f(int k){ if (k) goto out; return k; }"),
+  (false, "int f(int k){ if (k) continue; return k; }"),
+  (false, "int f(int k){ switch (k) { case 1: continue; } return k; }"),
+  (false, "int f(int k){ goto L; L: int x = k; return x; }"),
+  (false, "int f(void *p){ goto *p; out: return 0; }"),
+  (false, "int f(void){ void *p = &&out; out: return p != 0; }")]
 
 -- our own verdict: frontend-reject or any pipeline error means reject
 private def pipelineAccepts (src : String) (path : String) : IO Bool := do
@@ -6822,6 +7149,10 @@ def main : IO Unit := do
   runCommaVoid
   runCallOrder
   runLoopTest
+  runLabelChecks
+  runGotoSteps
+  runJumpElab
+  runGoto
   runStatics
   runInits
   runVoids

@@ -133,7 +133,10 @@ private def renderForPart : CStmt → String
   | .for_ _ _ _ _        => "#error unsupported for-header statement"
   | .switch _ _          => "#error unsupported for-header statement"
   | .brk                 => "#error unsupported for-header statement"
-  | .ret _               => "#error unsupported for-header statement"
+  | .label _             => "#error unsupported for-header statement"
+  | .goto _ _            => "#error unsupported for-header statement"
+  | .contin              => "#error unsupported for-header statement"
+  | .ret _              => "#error unsupported for-header statement"
   | .block _             => "#error unsupported for-header statement"
   | .codeLoc _ s         => renderForPart s
 
@@ -182,6 +185,10 @@ private def renderStmt : String → CStmt → String
       renderCases ind1 cases ++
       ind ++ "}\n"
   | ind, .brk           => ind ++ "break;\n"
+  -- a null statement after, so it labels a statement
+  | ind, .label n       => ind ++ n ++ ": ;\n"
+  | ind, .goto l _      => ind ++ "goto " ++ l ++ ";\n"
+  | ind, .contin        => ind ++ "continue;\n"
   | ind, .ret (.some e) => ind ++ "return " ++ renderExpr lits e ++ ";\n"
   | ind, .ret .none     => ind ++ "return;\n"
   -- a check changes nothing, so the C has none

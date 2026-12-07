@@ -313,7 +313,11 @@ mutual
       let cases    ← casesArr.toList.mapM (fromJsonCCase? enums ss)
       return .switch scrut cases
     | "break"    => return .brk
-    | "return"   => return .ret (← optF j "value" (fromJsonCExpr? enums ss))
+    | "label"    => return .label (← j.getObjValAs? String "name")
+    | "goto"     =>
+      return .goto (← j.getObjValAs? String "label") ((← optF j "id" Lean.fromJson?).getD 0)
+    | "continue" => return .contin
+    | "return"  => return .ret (← optF j "value" (fromJsonCExpr? enums ss))
     | "exprstmt" => return .exprstmt (← j.getObjVal? "expr" >>= fromJsonCExpr? enums ss)
     | "block"    => return .block (← j.getObjVal? "body" >>= fromJsonCStmts? enums ss)
     | k          => .error s!"CStmt: unknown kind \"{k}\""
@@ -629,15 +633,15 @@ private def parseLibs? (j : Json) : Except String (List String) := do
     else .ok ()
   return names
 
--- CProgram: schema_version must be exactly 19; checked before any other
+-- CProgram: schema_version must be exactly 20; checked before any other
 -- field; the enumerators come first, for the array lengths and assertions,
 -- then the structs and unions
 instance : Lean.FromJson CProgram where
   fromJson? j := do
     let sv ← match j.getObjVal? "schema_version" with
-      | .error _ => .error "schema_version: missing, expected 19"
+      | .error _ => .error "schema_version: missing, expected 20"
       | .ok v    => v.getInt?
-    if sv ≠ 19 then .error s!"schema_version: expected 19, got {sv}"
+    if sv ≠ 20 then .error s!"schema_version: expected 20, got {sv}"
     else do
     let file      ← j.getObjValAs? String       "file"
     let enums     ← match j.getObjVal? "enums" with
@@ -820,6 +824,9 @@ mutual
       Json.mkObj [("cases", .arr (cases.map toJsonCCase).toArray),
                   ("kind", .str "switch"), ("scrut", toJsonCExpr scrut)]
     | .brk => Json.mkObj [("kind", .str "break")]
+    | .label n => Json.mkObj [("kind", .str "label"), ("name", .str n)]
+    | .goto l i => Json.mkObj [("id", .num i), ("kind", .str "goto"), ("label", .str l)]
+    | .contin => Json.mkObj [("kind", .str "continue")]
     | .ret v =>
       Json.mkObj ([("kind", .str "return")] ++
         match v with | .none => [] | .some e => [("value", toJsonCExpr e)])
@@ -881,7 +888,7 @@ instance : Lean.ToJson CProgram where
   toJson p :=
     let base := [("file",           .str p.file),
                  ("functions",      .arr (p.functions.map toJsonCFunc).toArray),
-                 ("schema_version", .num 19)]
+                 ("schema_version", .num 20)]
     let withEnums := if p.enums.isEmpty then base
       else base ++ [("enums", .arr (p.enums.map toJsonCEnumDef).toArray)]
     let withEnums := if p.structs.isEmpty then withEnums

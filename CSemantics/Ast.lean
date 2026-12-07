@@ -154,6 +154,14 @@ inductive CStmt where
              (step : Option CStmt) (body : List CStmt)
   | switch   (scrut : CExpr) (cases : List CCase)
   | brk
+  -- a position a goto reaches; does nothing (C11 6.8.1). a labeled
+  -- statement is its marker before its statement
+  | label    (name : String)
+  -- C11 6.8.6.1; id: the goto's number in its function, 0 until the
+  -- elaborator numbers it
+  | goto     (label : String) (id : Nat)
+  -- surface only: continue (6.8.6.2), lowered to a goto
+  | contin
   | ret      (value : Option CExpr)
   | exprstmt (expr : CExpr)
   -- compound statement { ... } (C11 6.8.2); the elaborator keeps one that
@@ -264,6 +272,9 @@ partial def mapS {m : Type → Type} [Monad m] (f : CExpr → m CExpr) (s : CStm
   | .block b        => return .block (← b.mapM g)
   | .codeLoc l x    => return .codeLoc l (← g x)
   | .brk            => return .brk
+  | .label n        => return .label n
+  | .goto l i       => return .goto l i
+  | .contin         => return .contin
 
 -- strip outermost codeLoc wrapper; identity on non-codeLoc statements
 def unLoc : CStmt → CStmt

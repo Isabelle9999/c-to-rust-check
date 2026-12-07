@@ -221,6 +221,13 @@ def setWritable (m : Mem) (b : BlockId) : Mem :=
     { m with blocks := m.blocks.set b { m.blocks[b] with readOnly := false } h }
   else m
 
+-- every byte of a block indeterminate again, as alloc gives them: an object
+-- reached again without an initializer (C11 6.2.4p6)
+def setUndef (m : Mem) (b : BlockId) : Mem :=
+  if h : b < m.blocks.size then
+    { m with blocks := m.blocks.set b { m.blocks[b] with bytes := Array.replicate m.blocks[b].size .undef } h }
+  else m
+
 -- a string literal's block: read-only, a write its own trap
 def setLiteral (m : Mem) (b : BlockId) : Mem :=
   if h : b < m.blocks.size then

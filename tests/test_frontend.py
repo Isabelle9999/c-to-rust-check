@@ -29,14 +29,14 @@ _PROGRAMS = sorted(
 )
 
 _REJECTIONS = [
-    ("goto", "RejectGoto"),
+    ("goto", "RejectUnsupported(ParseError)"),
     ("preprocessor", "RejectPreprocessor"),
     ("float", "RejectFloat"),
     ("flexible", "RejectUnsupported(flexible array member not last)"),
     ("struct", "RejectUnsupported(struct or union defined in a block)"),
     ("vla", "RejectVLA"),
     ("bitfield", "RejectBitfield"),
-    ("continue", "RejectContinue"),
+    ("label_decl", "RejectUnsupported(label on a declaration)"),
     ("unsupported", "RejectUnsupported(UnaryOp.op=+)"),
     ("volatile", "RejectVolatile"),
 ]
@@ -68,6 +68,9 @@ _STMT_KINDS = {
     "dowhile",
     "for",
     "block",
+    "label",
+    "goto",
+    "continue",
 }
 
 
@@ -105,20 +108,20 @@ def test_reject(name: str, error: str) -> None:
 
 
 def test_golden_schema_version() -> None:
-    """Every golden JSON must carry schema_version: 19."""
+    """Every golden JSON must carry schema_version: 20."""
     for name in _PROGRAMS:
         golden = os.path.join(_GOLDENS, f"{name}.json")
         with open(golden) as f:
             data = json.load(f)
         assert (
-            data.get("schema_version") == 19
-        ), f"{name}.json missing schema_version: 19"
+            data.get("schema_version") == 20
+        ), f"{name}.json missing schema_version: 20"
 
 
-def test_reject_goto_full_message() -> None:
-    """goto rejection emits an exact GNU-format error with file:line:col."""
+def test_reject_label_decl_full_message() -> None:
+    """a label on a declaration is rejected at the label's file:line:col."""
     result = subprocess.run(
-        ["python3", _FRONTEND, "tests/reject/goto.c"],
+        ["python3", _FRONTEND, "tests/reject/label_decl.c"],
         capture_output=True,
         text=True,
         cwd=_ROOT,
@@ -126,8 +129,99 @@ def test_reject_goto_full_message() -> None:
     assert result.returncode == 2
     stderr = result.stderr.strip()
     assert (
-        stderr == "tests/reject/goto.c:3:9: RejectGoto"
+        stderr
+        == "tests/reject/label_decl.c:3:5: RejectUnsupported(label on a declaration)"
     ), f"unexpected full message: {stderr!r}"
+
+
+_JUMP_SRC = (
+    "int f(int k) {\n"
+    "  L1: L2: k++;\n"
+    "  out: ;\n"
+    "  for (;;) ;\n"
+    "  if (k) ; else k++;\n"
+    "  { ;; }\n"
+    "  switch (k) { case 1: M: k++; break; }\n"
+    "  while (k) { continue; }\n"
+    "  goto out;\n"
+    "}\n"
+)
+
+
+def _at(line: int, col: int) -> dict[str, int]:
+    return {"col": col, "line": line}
+
+
+def test_labels_and_jumps(tmp_path: Any) -> None:
+    """a label is its marker before its statement, a null statement is
+    nothing, and goto and continue are statements of their own."""
+    path = tmp_path / "t.c"
+    path.write_text(_JUMP_SRC)
+    result = subprocess.run(
+        ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    body = json.loads(result.stdout)["functions"][0]["body"]
+    assert [s["kind"] for s in body] == [
+        "label",
+        "label",
+        "exprstmt",
+        "label",
+        "for",
+        "if",
+        "block",
+        "switch",
+        "while",
+        "goto",
+    ]
+    assert body[0] == {"kind": "label", "loc": _at(2, 3), "name": "L1"}
+    assert body[1] == {"kind": "label", "loc": _at(2, 7), "name": "L2"}
+    assert body[3] == {"kind": "label", "loc": _at(3, 3), "name": "out"}
+    assert body[4]["body"] == []
+    assert body[5]["then"] == [] and len(body[5]["else"]) == 1
+    assert body[6]["body"] == []
+    case = body[7]["cases"][0]["body"]
+    assert [s["kind"] for s in case] == ["label", "exprstmt", "break"]
+    assert case[0] == {"kind": "label", "loc": _at(7, 24), "name": "M"}
+    assert body[8]["body"] == [{"kind": "continue", "loc": _at(8, 15)}]
+    assert body[9] == {"kind": "goto", "label": "out", "loc": _at(9, 3)}
+
+
+_JUMP_REJECTS = [
+    (
+        "int f(void) { void *p = &&out; out: return p != 0; }",
+        "RejectUnsupported(ParseError)",
+    ),
+    (
+        "int f(void *p) { goto *p; out: return 0; }",
+        "RejectUnsupported(ParseError)",
+    ),
+    (
+        "int f(void) { L: int x = 1; goto L; return x; }",
+        "t2.c:1:15: RejectUnsupported(label on a declaration)",
+    ),
+    (
+        "int f(int k) { if (k) goto L; return 0; L: }",
+        "t3.c:1:41: RejectUnsupported(label at the end of a block)",
+    ),
+    (
+        "int f(int k) { switch (k) { case 1: int x = 1; return x; } return 0; }",
+        "t4.c:1:29: RejectUnsupported(label on a declaration)",
+    ),
+]
+
+
+def test_jump_rejects(tmp_path: Any) -> None:
+    """a label's address, a computed goto, a label on a declaration or on
+    no statement at all."""
+    for i, (src, error) in enumerate(_JUMP_REJECTS):
+        path = tmp_path / f"t{i}.c"
+        path.write_text(src + "\n")
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+        )
+        assert result.returncode == 2, src
+        assert result.stderr.strip().endswith(error), f"{src}: {result.stderr}"
 
 
 def _collect_stmts(obj: Any) -> list[dict]:  # type: ignore[type-arg]
@@ -765,7 +859,7 @@ def test_heap_decls(tmp_path: Any) -> None:
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
     assert data["libs"] == ["malloc", "calloc", "realloc", "free"]
-    assert data["schema_version"] == 19
+    assert data["schema_version"] == 20
     calls = [
         e
         for e in _collect_exprs(data["functions"][0])
@@ -873,7 +967,7 @@ def test_fn_pointer_types(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 19
+    assert data["schema_version"] == 20
     funcs = {fn["name"]: fn for fn in data["functions"]}
     assert funcs["apply"]["params"][0]["type"] == {"ptr": _FN2}
     assert funcs["pick"]["ret"] == {"ptr": _FN2}
@@ -1161,7 +1255,7 @@ def test_pragma_pack(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 19
+    assert data["schema_version"] == 20
     assert [(s["name"], s.get("pack")) for s in data["structs"]] == [
         ("a", None),
         ("b", 1),
@@ -1232,7 +1326,7 @@ def test_flexible_member(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 19
+    assert data["schema_version"] == 20
     s, t = data["structs"]
     assert [(m["name"], m.get("flex")) for m in s["fields"]] == [
         ("n", None),

@@ -811,7 +811,7 @@ class Exporter:
         result: dict = {
             "file": os.path.basename(path),
             "functions": funcs,
-            "schema_version": 19,
+            "schema_version": 20,
         }
         # one called before its declaration is left out, so validate rejects
         # the call as undeclared (UnknownFunction)
@@ -1234,14 +1234,9 @@ class Exporter:
                 self._static_assert(item)
             elif _is_object(item) and set(item.storage or []) & {"static", "extern"}:
                 self._block_static(item)
-            # pycparser leaves a block-scope _Static_assert's ';' as an
-            # empty statement after it
-            elif not (
-                isinstance(item, c_ast.EmptyStatement)
-                and i > 0
-                and isinstance(items[i - 1], c_ast.StaticAssert)
-            ):
-                result.append(self._stmt(item))
+            else:
+                nxt = items[i + 1] if i + 1 < len(items) else None
+                result.extend(self._stmts(item, nxt))
         return result
 
     def _block_or_single(self, node: object) -> list:  # type: ignore[type-arg]
@@ -1250,9 +1245,32 @@ class Exporter:
         if isinstance(node, c_ast.Compound):
             body = self._block(node)
         else:
-            body = [self._stmt(node)]
+            body = self._stmts(node)
         self._scopes.pop()
         return body
+
+    def _stmts(self, node: object, nxt: object = None) -> list[dict[str, Any]]:
+        # a labeled statement is its marker, then its statement; a null
+        # statement is nothing (6.8.3)
+        if isinstance(node, c_ast.Label):
+            coord = getattr(node, "coord", None)
+            self._labeled(coord, node.stmt, nxt)
+            mark: dict[str, Any] = {"kind": "label", "name": node.name}
+            loc = self._loc_dict(coord)
+            if loc:
+                mark["loc"] = loc
+            return [mark] + self._stmts(node.stmt, nxt)
+        if isinstance(node, c_ast.EmptyStatement):
+            return []
+        return [self._stmt(node)]
+
+    def _labeled(self, coord: object, stmt: object, nxt: object) -> None:
+        # a label labels a statement (6.8.1); with none after it pycparser
+        # makes an empty one at the label's own place
+        if isinstance(stmt, c_ast.EmptyStatement) and str(stmt.coord) == str(coord):
+            if isinstance(nxt, c_ast.Decl):
+                self._reject(coord, "RejectUnsupported(label on a declaration)")
+            self._reject(coord, "RejectUnsupported(label at the end of a block)")
 
     def _stmt(self, node: object) -> dict:  # type: ignore[type-arg]
         coord = getattr(node, "coord", None)
@@ -1279,14 +1297,9 @@ class Exporter:
         elif isinstance(node, c_ast.Return):
             result = self._return_stmt(node)
         elif isinstance(node, c_ast.Goto):
-            self._reject(coord, "RejectGoto")
-            raise Reject("unreachable")
+            result = {"kind": "goto", "label": node.name}
         elif isinstance(node, c_ast.Continue):
-            self._reject(coord, "RejectContinue")
-            raise Reject("unreachable")
-        elif isinstance(node, c_ast.EmptyStatement):
-            self._reject(coord, "RejectUnsupported(EmptyStatement)")
-            raise Reject("unreachable")
+            result = {"kind": "continue"}
         else:
             # expression-as-statement
             result = {"kind": "exprstmt", "expr": self._expr(node)}
@@ -1411,6 +1424,9 @@ class Exporter:
         if leading:
             result.append({"body": self._items(leading), "vals": []})
         for item in items[i:]:
+            ss = getattr(item, "stmts", None) or []
+            if ss:
+                self._labeled(item.coord, ss[0], ss[1] if len(ss) > 1 else None)
             if isinstance(item, c_ast.Case):
                 result.append(
                     {

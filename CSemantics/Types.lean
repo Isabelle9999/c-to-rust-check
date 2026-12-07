@@ -23,6 +23,12 @@ structure TyCtx where
   -- the library functions the program declared at file scope (7.22.3's
   -- four), in declaration order
   libs    : List String := []
+  -- the innermost loop's continue label (C11 6.8.6.2p2)
+  contLbl : Option String := none
+  -- the labels the function's gotos name
+  labels  : List String := []
+  -- each enclosing lowered switch's k and the case being elaborated
+  sw      : List (String × Nat) := []
 
 -- round n up to a multiple of a (a ≥ 1)
 private def alignUp (n a : Nat) : Nat := (n + a - 1) / a * a
@@ -84,6 +90,64 @@ def declaredTypes : CStmt → List (String × CType)
         | .mk _ body => body.attach.flatMap (fun ⟨s, _⟩ => declaredTypes s))
   | .block body => body.attach.flatMap (fun ⟨s, _⟩ => declaredTypes s)
   | .codeLoc _ s => declaredTypes s
+  | _ => []
+termination_by s => sizeOf s
+decreasing_by
+  all_goals first
+    | (have h1 := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›
+       have h2 := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CCase)›
+       simp at h1 h2 ⊢; omega)
+    | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›; simp at h ⊢; omega)
+    | simp_wf; omega
+
+-- label names anywhere in a statement (C11 6.8.1), as declaredTypes walks
+def labelsIn : CStmt → List String
+  | .label n => [n]
+  | .ite _ thn els =>
+      thn.attach.flatMap (fun ⟨s, _⟩ => labelsIn s) ++
+      (match els with
+       | .none    => []
+       | .some ls => ls.attach.flatMap (fun ⟨s, _⟩ => labelsIn s))
+  | .whl _ body     => body.attach.flatMap (fun ⟨s, _⟩ => labelsIn s)
+  | .dowhile _ body => body.attach.flatMap (fun ⟨s, _⟩ => labelsIn s)
+  | .for_ ini _ _ body =>
+      (match ini with | .none => [] | .some s => labelsIn s) ++
+      body.attach.flatMap (fun ⟨s, _⟩ => labelsIn s)
+  | .switch _ cases =>
+      cases.attach.flatMap (fun ⟨c, _⟩ =>
+        match c with
+        | .mk _ body => body.attach.flatMap (fun ⟨s, _⟩ => labelsIn s))
+  | .block body => body.attach.flatMap (fun ⟨s, _⟩ => labelsIn s)
+  | .codeLoc _ s => labelsIn s
+  | _ => []
+termination_by s => sizeOf s
+decreasing_by
+  all_goals first
+    | (have h1 := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›
+       have h2 := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CCase)›
+       simp at h1 h2 ⊢; omega)
+    | (have h := List.sizeOf_lt_of_mem ‹_ ∈ (_ : List CStmt)›; simp at h ⊢; omega)
+    | simp_wf; omega
+
+-- the labels a statement's gotos name, as labelsIn walks
+def gotosIn : CStmt → List String
+  | .goto l _ => [l]
+  | .ite _ thn els =>
+      thn.attach.flatMap (fun ⟨s, _⟩ => gotosIn s) ++
+      (match els with
+       | .none    => []
+       | .some ls => ls.attach.flatMap (fun ⟨s, _⟩ => gotosIn s))
+  | .whl _ body     => body.attach.flatMap (fun ⟨s, _⟩ => gotosIn s)
+  | .dowhile _ body => body.attach.flatMap (fun ⟨s, _⟩ => gotosIn s)
+  | .for_ ini _ _ body =>
+      (match ini with | .none => [] | .some s => gotosIn s) ++
+      body.attach.flatMap (fun ⟨s, _⟩ => gotosIn s)
+  | .switch _ cases =>
+      cases.attach.flatMap (fun ⟨c, _⟩ =>
+        match c with
+        | .mk _ body => body.attach.flatMap (fun ⟨s, _⟩ => gotosIn s))
+  | .block body => body.attach.flatMap (fun ⟨s, _⟩ => gotosIn s)
+  | .codeLoc _ s => gotosIn s
   | _ => []
 termination_by s => sizeOf s
 decreasing_by
