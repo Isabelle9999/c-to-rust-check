@@ -76,7 +76,7 @@ call, which the core does not carry.
     rule, which is for `va_arg`'s integer values, not a pointer's pointee;
     7.21.6.2p12 gives `d` a pointer to a signed integer and `u` one to an
     unsigned integer, so an object of the other signedness is undefined
-    (J.2 166). gcc and clang accept the call without `-Wformat-signedness`,
+    (J.2 165). gcc and clang accept the call without `-Wformat-signedness`,
     so it stays accepted, and its store traps `scanRange` in detection mode
     whatever the value; defined mode stores glibc's value reduced to the
     object's width. `Asg.int` carries the conversion's type for the check.
@@ -123,11 +123,19 @@ the `0` flag with `-` or a precision (`%-08d` of 5 is `5       `,
 with a precision (`%#.3o` of 8 is `010`, `%#.0o` of 0 is `0`, `%#5.0x`
 of 0 is five spaces), and `fprintf(stdin, "")` and
 `fprintf(stdin, "ab")`, -1 each; `runPrintf` pins those bytes in Lean.
-`fmtArg` is J.2's entry 154, counted as ADR 0018 counts: the bullet
-citing 7.21.6.1, 7.21.6.2, 7.29.2.1 and 7.29.2.2 for insufficient
-arguments or an argument without an appropriate type, 25 bullets before
-179 (7.22.3.3, 7.22.3.5) and after 7.21.5.6's (setvbuf's array); recalled
-from the list's order, not read from the text, as 179 was.
+`fmtArg` is J.2's entry 153, counted as ADR 0018 counts: "There are
+insufficient arguments for the format in a call to one of the formatted
+input/output functions, or an argument does not have an appropriate type
+(7.21.6.1, 7.21.6.2, 7.29.2.1, 7.29.2.2)." It follows 7.21.5.6's bullet
+(setvbuf's array) and is 26 bullets before 179 (7.22.3.3, 7.22.3.5): the
+eleven below between it and `scanRange`'s, `scanRange`'s, and the
+thirteen below between that and 179.
+Amended 2026-12-05: it was 154 and `scanRange` 166, each one past, the
+count having left out one of the thirteen. The wording quoted here and
+the bullets listed are a listing of J.2 from 7.21.5.6's bullet to 179,
+made where no copy of the C11 text was reachable, as 179 was (ADR 0030);
+two counts reached 153 and 165 on their own. They are still to be checked
+against the text.
 
 `runScanf` runs `tests/locations/scanf.c`'s defined cases, fed their
 stdin, in both modes and against gcc and clang at `-O0` and `-O2`: each
@@ -150,13 +158,20 @@ rules the cases do not reach: `sscanf("", "abc")` and
 `sscanf("x", "x%d", &n)` give -1, `sscanf("  ", " ")` 0, `%2x` of `0x1f`
 a matching failure, `%lu` of -18446744073709551615 1 and of -18446744073709551616
 `ULONG_MAX`, `%ld` of -9223372036854775809 `LONG_MIN`, and
-`fscanf(stderr, " ")` -1. `scanRange` is J.2's entry 166, counted as ADR
-0018 counts: the bullet citing 7.21.6.2 and 7.29.2.2 for a conversion's
-result its object cannot represent, twelve after 154 (the format's
-multibyte sequence, a precision, a missing `*` argument, `#` or `0`, a
-length, `%s`'s null, `%n`, `%%`, an invalid specification, and output
-and assignment counts past `INT_MAX` between them) and thirteen before
-179; recalled from the list's order, not read from the text, as 154 was.
+`fscanf(stderr, " ")` -1. `scanRange` is J.2's entry 165, counted as ADR
+0018 counts: "The result of a conversion by one of the formatted input
+functions cannot be represented in the corresponding object, or the
+receiving object does not have an appropriate type (7.21.6.2,
+7.29.2.2)." It is twelve after 153 (the format's multibyte sequence, a
+precision, a missing `*` argument, `#` or `0`, a length, `%s`'s null,
+`%n`, `%%`, an invalid specification, and output and assignment counts
+past `INT_MAX` between them) and fourteen before 179 (a `c`, `s` or `[`
+array too small, an `l` one's invalid multibyte input, `%p`'s input item,
+the `v` functions' `va_list`, `fgets`'s array after a read error,
+`ungetc`'s file position, the file position after a `fread` or `fwrite`
+error, `fread`'s partial element, `fseek`, `fsetpos`, and 7.22.3's
+pointer from a zero-size request, pointer to freed space and
+`aligned_alloc` between them); listed as 153 was, above.
 
 Three program-level corpus programs run the two families end to end, at
 zero divergence against the five builds and in both modes: `table_fmt`,

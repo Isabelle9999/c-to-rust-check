@@ -69,7 +69,7 @@ written or stored; `printf` and `fprintf` return the bytes written,
 the whole length.  `%s` reads to its null, or its precision's bytes; a
 null `%s` traps `nullDeref`, a store past the destination `oobDeref`.
 An argument for a conversion's counterpart not representable in both
-traps the new `fmtArg` (J.2 154) in detection mode and prints glibc's
+traps the new `fmtArg` (J.2 153) in detection mode and prints glibc's
 output in defined mode.  scanf's family as steps (7.21.6.2, 7.21.6.4,
 7.21.6.7): `scanf` and `fscanf` scan stdin from its one position and
 move it past the bytes consumed, `fscanf` of stdout or stderr giving -1;
@@ -79,7 +79,7 @@ stores are made in order, `c`, `s` and `[` past the array `oobDeref`; the
 result is the number of assignments, or -1 on an input failure before the
 first.  A value the object cannot represent, or an object of the
 conversion's other signedness, traps the new `scanRange`
-(J.2 166) in detection mode and stores glibc's value in defined mode.  No
+(J.2 165) in detection mode and stores glibc's value in defined mode.  No
 corpus program calls one, so every baseline and result is unchanged.
 
 Schema v21 → v22: a static's optional `stream`, 0, 1 or 2, marks one of
