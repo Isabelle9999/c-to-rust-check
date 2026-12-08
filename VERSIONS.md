@@ -1,10 +1,20 @@
 # VERSIONS
-JSON AST schema: 25
+JSON AST schema: 26
 Semantics version: 22
 
-The Lean importer accepts only schema_version 25.  Documents with a missing or
+The Lean importer accepts only schema_version 26.  Documents with a missing or
 different schema_version are rejected before any other field is read, with an error
 naming the found and expected versions.
+
+Schema v25 → v26: a `sizeof` of an expression in an integer constant
+expression (an array length, an enumerator's value, a bit-field's width,
+a case label, a `_Static_assert`'s condition, a designator's index or an
+`offsetof` index) carries `vars`, an object mapping each object its
+operand names to `{"type": T}`, or `{"type": T, "init": E}` for an array
+of unknown size its initializer completes, as declared at that point; a
+parameter's array type is the pointer it is adjusted to.  The importer
+folds such a `sizeof` to its value; one without `vars` reads as before
+(ADR 0040).  No other field or kind changes.
 
 Schema v24 → v25: an optional top-level `names` object maps each name the
 front end emitted in place of a source name (a renamed internal function

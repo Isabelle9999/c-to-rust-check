@@ -488,8 +488,18 @@ and an array type of 2^63 bytes or more is rejected when read.
 evaluating `e` and without turning an array into a pointer, so `sizeof a
 / sizeof a[0]` counts `a`'s elements; the elaborator puts that size in its
 place (`.sizeofExpr` never reaches the core), and nothing in `e` runs: no
-increment, call or trap.  `sizeof e` is not yet an integer constant
-expression: the type of `e` is known only to the type checker.
+increment, call or trap.  `sizeof e` is an integer constant expression
+(6.6p6) when `e`'s type is complete and not a variable length array type
+(6.5.3.4p2), so it serves in an array length, a case label, an
+enumerator's value, a bit-field's width, a `_Static_assert`, a
+designator's index and an `offsetof` index (ADR
+`0040-battery-coverage.md`).  The front end gives each `sizeof e` in those
+positions the types of the objects its operand names, as declared at that
+point (`vars`; an array of unknown size with its initializer, a parameter
+at the pointer it is adjusted to), and the importer gives it its value as
+it gives a static initializer's (`foldSizeof`), its string literals typed
+by their bytes.  One whose operand's type is incomplete keeps no value,
+and its position fails as any other expression that is not constant.
 
 The following behaviors differ from ISO C.  Most are **defined** in this
 semantics but are **undefined behavior** in ISO C; code that relies on
@@ -849,12 +859,11 @@ pointer always finds its dead block.
   request the allocator cannot meet is a null pointer instead, the answer
   C gives one (§5.15).
 
-**Not yet supported**: `sizeof e` of an expression
-in a constant expression (`NotConstant` in a case label or assertion,
-rejected when read in an enumerator, `RejectUnsupported(sizeof e in an
-array length)` from the front end in an array length that names objects
-only under `sizeof`, and rejected when read in a designator's index; `sizeof` of
-a type is supported everywhere); a cast between a pointer and an integer
+**Not yet supported**: in a constant expression, `sizeof e` of an operand
+holding a call (`RejectUnsupported(sizeof of a call in a constant
+expression)` from the front end), and `sizeof e` of a struct or union
+object in an enumerator's value, which the importer reads before the
+structs (rejected when read); a cast between a pointer and an integer
 in a constant expression (`static uintptr_t u = (uintptr_t)&a;` is
 `NotConstantInit`, which 6.6p7 and p9 allow, though gcc and clang accept
 one as an extension).
@@ -4419,11 +4428,11 @@ results give two pass fractions, over every vector not marked `has_ub`,
 and the passes among the vectors not marked `has_ub` of the test cases
 neither rejected nor unsupported over those vectors, then the test cases
 neither rejected nor unsupported whose every vector not marked `has_ub`
-passes, over those with such a vector.  At the pinned commit 139
-vectors pass, 70 are rejected (one of them marked `has_ub`), 12 more are
-marked `has_ub`, and none fails, traps or runs out of fuel: 139/208
-(66.8%) of the vectors not marked `has_ub` pass, 139/139 (100.0%) of
-those of accepted test cases, and 27/27 (100.0%) accepted test cases
+passes, over those with such a vector.  At the pinned commit 143
+vectors pass, 66 are rejected (one of them marked `has_ub`), 12 more are
+marked `has_ub`, and none fails, traps or runs out of fuel: 143/208
+(68.8%) of the vectors not marked `has_ub` pass, 143/143 (100.0%) of
+those of accepted test cases, and 28/28 (100.0%) accepted test cases
 pass every such vector, one passing vector being the undefined `atoi`
 above.  `008_long_run`'s only vector is `76.json.bak`, set aside in the
 corpus, so it has no vectors.
@@ -4444,18 +4453,6 @@ corpus, so it has no vectors.
 - `RejectVLA`: `031_disjoint_arrays`'s `int out[len]`, whose length `len`
   is a parameter, is a variable length array (6.7.6.2p4), and the
   semantics has none.
-- `RejectUnsupported(sizeof e in an array length)`:
-  `037_cast_to_char_ptr_int_no_strict_aliasing`'s `char raw[sizeof(x)]`
-  is not a variable length array: `sizeof(x)` is an integer constant
-  expression (6.6p6), so by 6.7.6.2p4 the array has a constant size, and
-  gcc and clang with `-Wvla` accept it.  A `sizeof e` is constant unless
-  its operand has a variable length array type (6.5.3.4p2), a type name
-  in it declaring an array whose length names anything but an
-  enumeration constant, and such a length is `RejectVLA`.  `sizeof e` is
-  not yet an integer
-  constant expression here (§5.2), so this defined program is rejected: a
-  front-end gap, whose fix, `sizeof` in an array length through the
-  elaborator, is a later item.
 - `RejectUnsupported(include <alloca.h>)`: `alloca` is not a standard
   function, and the repo's standard headers do not include its header.
 - `RejectUnsupported(preprocessor: iso646.h: No such file or directory)`:
@@ -4628,9 +4625,11 @@ gcc changed the line (a comment, a macro, a spliced line).  A failure of
 the preprocessor is a rejection, `RejectUnsupported(include <name>)` for
 a standard header the repo has none of and `RejectUnsupported(preprocessor:
 <gcc's message>)` otherwise, at gcc's location.  The current schema version
-is **25** (field `schema_version: 25` in the top-level object); the Lean
-importer accepts only 25 and rejects anything else with an error naming the found and expected
-versions.  Schema v25 adds the optional top-level `names` object, each
+is **26** (field `schema_version: 26` in the top-level object); the Lean
+importer accepts only 26 and rejects anything else with an error naming the found and expected
+versions.  Schema v26 gives a `sizeof e` in an integer constant expression
+`vars`, the types of the objects its operand names, by which the importer
+folds it (§5).  Schema v25 adds the optional top-level `names` object, each
 name the front end emitted in place of a source name mapped to that
 source name, which messages print (§5.19).  Schema v6 gives an array type its length, `{"array": T, "len":
 E}` (§3).  Schema v5 carries case labels, enumerator values and

@@ -62,6 +62,10 @@ private def enumsDefined (enums : List CEnumDef) : CType → Bool
 -- a string literal before it has an object: a name no C identifier has
 private def litMark (bs : List Nat) : String := "\"" ++ ",".intercalate (bs.map toString)
 
+-- a mark's bytes
+private def litBytes (v : String) : List Nat :=
+  if v == "\"" then [] else ((v.drop 1).toString.splitOn ",").filterMap (·.toNat?)
+
 -- offsetof's bytes (C11 7.19p3) along its designator's steps, as
 -- Elab.lean's member offsets read layoutOf: a member of a struct or union
 -- ss defines, not a bit-field (undefined, p3); an index i of an array of
@@ -81,12 +85,53 @@ private def offsetIn (ss : List CStructDef) : CType → List (Nat ⊕ String) �
     else return i * typeSize e + (← offsetIn ss e rest)
   | _, _ => .error "offsetof: a step its type does not have"
 
+-- the expressions an expression holds
+private def kids : CExpr → List CExpr
+  | .binop _ l r | .comma l r | .index l r | .assign _ l r => [l, r]
+  | .unop _ e | .incdec _ _ e | .cast _ e | .addrOf e | .deref e | .sizeofExpr e
+  | .member e _ _ | .quiet e | .field e _ _ _ | .bitfield e _ _ _ _ _ => [e]
+  | .ternary c t f => [c, t, f]
+  | .call _ as | .callNp _ as => as
+  | .callPtr e as => e :: as
+  | .initList its | .compound _ its => its.map (·.2)
+  | _ => []
+
+-- the variable an lvalue is part of
+private partial def rootVar : CExpr → Option String
+  | .var v => some v
+  | .index b _ | .member b _ _ | .deref b | .addrOf b | .cast _ b | .quiet b => rootVar b
+  | _ => none
+
+-- a sizeof of v itself, still of unknown size in its own list (6.5.3.4p1)
+private partial def openSizeof (ctx : TyCtx) (consts : List String) (enums : List CEnumDef)
+    (v : String) (e : CExpr) : Bool :=
+  (match e with
+   | .sizeofExpr x => rootVar x == some v &&
+       (match typeOf ctx consts enums x with | .ok (.array _ 0) => true | _ => false)
+   | _ => false) || (kids e).any (openSizeof ctx consts enums v)
+
+-- an open array's length is its initializer list's (C11 6.7.9p22); a list
+-- in error leaves it open, for the type checker to report
+private def openLen (ctx : TyCtx) (consts : List String) (enums : List CEnumDef) (v : String)
+    (ty : CType) (init : Option CExpr) : Except String CType :=
+  let w := initWalk ctx consts enums
+  match ty, initItems w ty init with
+  | .array e 0, some items =>
+    if openSizeof ctx consts enums v (.initList items) then
+      .error s!"{v}: sizeof of an array of unknown size in its own initializer"
+    else match resolveInit w true ty items with
+    | .ok (_, n) =>
+      if n * typeSize e ≥ 2 ^ 63 then .error "array type is too large" else .ok (.array e n)
+    | .error _ => .ok ty
+  | _, _ => .ok ty
+
 -- CType: string (non-const scalar), {"ptr": CType, "const"?: bool},
 -- {"array": CType, "len": expr}, {"enum": string, "const"?: bool}, or
 -- {"struct": string, "const"?: bool}, or {"fn": CType, "params": [CType]},
 -- or {"type": string, "const"?: bool}, "void" among the strings;
 -- an array's length is an integer constant expression over the program's
--- enumerators, above 0 (C11 6.7.6.2p1); a struct or union is laid out by
+-- enumerators and its sizeof e's (a sizeof's "vars"), above 0 (C11
+-- 6.7.6.2p1); a struct or union is laid out by
 -- ss's definition of that tag (size 0 while it is still being read)
 mutual
 private partial def parseCType? (enums : List CEnumDef) (ss : List CStructDef) (j : Json) : Except String CType := do
@@ -230,10 +275,38 @@ private partial def fromJsonCExpr? (enums : List CEnumDef) (ss : List CStructDef
   -- sizeof and _Alignof of a type are its size and alignment, an unsigned
   -- long, x86-64's size_t, once read (C11 6.5.3.4p2, p3, p5); the "ul"
   -- suffix spells x86_64.size, which literalType gives it
+  -- {"e": E, "vars"?: {name: {"type": T, "init"?: E}}}: in an integer
+  -- constant expression, the objects e names as declared there, an open
+  -- one with its list; folded as a static initializer's sizeof, once its
+  -- type is complete (6.6p6), and its literals typed by their bytes
   | "sizeof" =>
     match j.getObjVal? "type" with
     | .ok tj   => return .intlit (typeSize (← typeArg? enums ss tj)) .dec "ul"
-    | .error _ => return .sizeofExpr (← j.getObjVal? "e" >>= fromJsonCExpr? enums ss)
+    | .error _ =>
+    let e ← j.getObjVal? "e" >>= fromJsonCExpr? enums ss
+    let .ok vj := j.getObjVal? "vars" | return .sizeofExpr e
+    let vs ← (← vj.getObj?).toList.mapM fun (n, o) => do
+      let tj ← o.getObjVal? "type"
+      let ty ← if (tj.getObjValAs? Bool "open").toOption == some true then
+          do pure (CType.array (← tj.getObjVal? "array" >>= parseCType? enums ss) 0)
+        else parseCType? enums ss tj
+      let init ← match o.getObjVal? "init" with
+        | .ok ij   => some <$> fromJsonCExpr? enums ss ij
+        | .error _ => pure none
+      return (n, ty, init)
+    let mark (x : CExpr) : StateM (List String) CExpr := do
+      if let .var v := x then if v.startsWith "\"" then modify (v :: ·)
+      pure x
+    let marks := ((e :: vs.filterMap (·.2.2)).mapM (mapE mark) |>.run []).2.eraseDups
+    let lv := marks.map fun m => (m, CType.array (.scalar mkCharType false) ((litBytes m).length + 1))
+    let consts := enums.flatMap (·.members.map (·.1))
+    let ctx : TyCtx := { vars := vs.map (fun (n, t, _) => (n, t)) ++ lv, funcs := [], structs := ss,
+                         lits := Std.HashMap.ofList (marks.map fun m => (m, litBytes m)) }
+    let vars ← vs.mapM fun (n, t, i) => return (n, ← openLen ctx consts enums n t i)
+    let ctx := { ctx with vars := vars ++ lv }
+    match typeOf ctx consts enums (.sizeofExpr e) with
+    | .ok _    => return foldSizeof ctx consts enums (.sizeofExpr e)
+    | .error _ => return .sizeofExpr e
   | "member" =>
     return .member (← j.getObjVal? "e" >>= fromJsonCExpr? enums ss)
                    (← j.getObjValAs? String "field")
@@ -550,17 +623,6 @@ private def parseStatic? (enums : List CEnumDef) (ss : List CStructDef) (j : Jso
   return ({ name, ty, init, loc := ← parseLocOpt? j, redecls, lit, stream, lib },
           (j.getObjValAs? String "func").toOption)
 
--- the expressions an expression holds
-private def kids : CExpr → List CExpr
-  | .binop _ l r | .comma l r | .index l r | .assign _ l r => [l, r]
-  | .unop _ e | .incdec _ _ e | .cast _ e | .addrOf e | .deref e | .sizeofExpr e
-  | .member e _ _ | .quiet e | .field e _ _ _ | .bitfield e _ _ _ _ _ => [e]
-  | .ternary c t f => [c, t, f]
-  | .call _ as | .callNp _ as => as
-  | .callPtr e as => e :: as
-  | .initList its | .compound _ its => its.map (·.2)
-  | _ => []
-
 -- every name the program declares, its enumerators too
 private def progNames (enums : List CEnumDef) (functions : List CFunc)
     (statics : List (CStatic × Option String)) : Std.HashSet String :=
@@ -580,7 +642,7 @@ private def litObjs (enums : List CEnumDef) (functions : List CFunc)
     match e with
     | .var v =>
       if !v.startsWith "\"" then return e
-      let bs := if v == "\"" then [] else ((v.drop 1).toString.splitOn ",").filterMap (·.toNat?)
+      let bs := litBytes v
       let (byBytes, objs, k) ← get
       match byBytes.get? bs with
       | some n => return .var n
@@ -640,35 +702,6 @@ private def openCompound (ctx : TyCtx) (consts : List String) (enums : List CEnu
     | .error _ => .ok (.compound (.array e 0) its)
   | x => .ok x
 
--- the variable an lvalue is part of
-private partial def rootVar : CExpr → Option String
-  | .var v => some v
-  | .index b _ | .member b _ _ | .deref b | .addrOf b | .cast _ b | .quiet b => rootVar b
-  | _ => none
-
--- a sizeof of v itself, still of unknown size in its own list (6.5.3.4p1)
-private partial def openSizeof (ctx : TyCtx) (consts : List String) (enums : List CEnumDef)
-    (v : String) (e : CExpr) : Bool :=
-  (match e with
-   | .sizeofExpr x => rootVar x == some v &&
-       (match typeOf ctx consts enums x with | .ok (.array _ 0) => true | _ => false)
-   | _ => false) || (kids e).any (openSizeof ctx consts enums v)
-
--- an open array's length is its initializer list's (C11 6.7.9p22); a list
--- in error leaves it open, for the type checker to report
-private def openLen (ctx : TyCtx) (consts : List String) (enums : List CEnumDef) (v : String)
-    (ty : CType) (init : Option CExpr) : Except String CType :=
-  let w := initWalk ctx consts enums
-  match ty, initItems w ty init with
-  | .array e 0, some items =>
-    if openSizeof ctx consts enums v (.initList items) then
-      .error s!"{v}: sizeof of an array of unknown size in its own initializer"
-    else match resolveInit w true ty items with
-    | .ok (_, n) =>
-      if n * typeSize e ≥ 2 ^ 63 then .error "array type is too large" else .ok (.array e n)
-    | .error _ => .ok ty
-  | _, _ => .ok ty
-
 private partial def openLens (ctx : TyCtx) (consts : List String) (enums : List CEnumDef) :
     CStmt → Except String CStmt
   | .decl n ty i     => return .decl n (← openLen ctx consts enums n ty i) i
@@ -693,15 +726,15 @@ private def parseLibs? (j : Json) : Except String (List String) := do
     else .ok ()
   return names
 
--- CProgram: schema_version must be exactly 25; checked before any other
+-- CProgram: schema_version must be exactly 26; checked before any other
 -- field; the enumerators come first, for the array lengths and assertions,
 -- then the structs and unions
 instance : Lean.FromJson CProgram where
   fromJson? j := do
     let sv ← match j.getObjVal? "schema_version" with
-      | .error _ => .error "schema_version: missing, expected 25"
+      | .error _ => .error "schema_version: missing, expected 26"
       | .ok v    => v.getInt?
-    if sv ≠ 25 then .error s!"schema_version: expected 25, got {sv}"
+    if sv ≠ 26 then .error s!"schema_version: expected 26, got {sv}"
     else do
     let file      ← j.getObjValAs? String       "file"
     let enums     ← match j.getObjVal? "enums" with
@@ -962,7 +995,7 @@ instance : Lean.ToJson CProgram where
   toJson p :=
     let base := [("file",           .str p.file),
                  ("functions",      .arr (p.functions.map toJsonCFunc).toArray),
-                 ("schema_version", .num 25)]
+                 ("schema_version", .num 26)]
     let withEnums := if p.enums.isEmpty then base
       else base ++ [("enums", .arr (p.enums.map toJsonCEnumDef).toArray)]
     let withEnums := if p.structs.isEmpty then withEnums

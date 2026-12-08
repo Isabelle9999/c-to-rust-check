@@ -10,9 +10,9 @@ fuel: 10000000
 - vectors: 221
 - UB vectors: 13
 - unmarked UB: 1
-- pass: 139
+- pass: 143
 - fail: 0
-- rejected: 70
+- rejected: 66
 - unsupported (env): 0
 - trapped: 0
 - out of fuel: 0
@@ -20,11 +20,11 @@ fuel: 10000000
 - has_ub: 12
 - no vectors: 1
 
-pass fraction, non-UB vectors: 139/208 (66.8%)
+pass fraction, non-UB vectors: 143/208 (68.8%)
 
-pass fraction, non-UB vectors of test cases neither rejected nor unsupported: 139/139 (100.0%)
+pass fraction, non-UB vectors of test cases neither rejected nor unsupported: 143/143 (100.0%)
 
-test cases passing every non-UB vector: 27/27 (100.0%)
+test cases passing every non-UB vector: 28/28 (100.0%)
 
 ## Rejections
 
@@ -35,7 +35,6 @@ test cases passing every non-UB vector: 27/27 (100.0%)
 | RejectUnsupported(include <alloca.h>) | 1 | 1 |
 | RejectUnsupported(include <math.h>) | 2 | 16 |
 | RejectUnsupported(preprocessor: iso646.h: No such file or directory) | 1 | 8 |
-| RejectUnsupported(sizeof e in an array length) | 1 | 4 |
 | RejectUnsupported(typedef to non-scalar: house_t: RejectFloat) | 5 | 18 |
 | RejectUnsupported(typedef to non-scalar: raw_double_t: RejectFloat) | 1 | 5 |
 | RejectVLA | 1 | 4 |
@@ -237,10 +236,10 @@ test cases passing every non-UB vector: 27/27 (100.0%)
 | 035_cast_to_char_ptr_float | test06.json | rejected | RejectFloat |  |  |
 | 036_cast_to_char_ptr_struct | test01.json | rejected | RejectUnsupported(typedef to non-scalar: house_t: RejectFloat) |  |  |
 | 036_cast_to_char_ptr_struct | test02.json | rejected | RejectUnsupported(typedef to non-scalar: house_t: RejectFloat) |  |  |
-| 037_cast_to_char_ptr_int_no_strict_aliasing | test01.json | rejected | RejectUnsupported(sizeof e in an array length) |  |  |
-| 037_cast_to_char_ptr_int_no_strict_aliasing | test02.json | rejected | RejectUnsupported(sizeof e in an array length) |  |  |
-| 037_cast_to_char_ptr_int_no_strict_aliasing | test03.json | rejected | RejectUnsupported(sizeof e in an array length) |  |  |
-| 037_cast_to_char_ptr_int_no_strict_aliasing | test04.json | rejected | RejectUnsupported(sizeof e in an array length) |  |  |
+| 037_cast_to_char_ptr_int_no_strict_aliasing | test01.json | pass |  | 49 |  |
+| 037_cast_to_char_ptr_int_no_strict_aliasing | test02.json | pass |  | 49 |  |
+| 037_cast_to_char_ptr_int_no_strict_aliasing | test03.json | pass |  | 49 |  |
+| 037_cast_to_char_ptr_int_no_strict_aliasing | test04.json | pass |  | 49 |  |
 | 038_cast_to_char_ptr_float_no_strict_aliasing | test01.json | rejected | RejectFloat |  |  |
 | 038_cast_to_char_ptr_float_no_strict_aliasing | test02.json | rejected | RejectFloat |  |  |
 | 038_cast_to_char_ptr_float_no_strict_aliasing | test03.json | rejected | RejectFloat |  |  |

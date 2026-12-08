@@ -86,6 +86,7 @@ pow2sum                    18      199.6
 reverse_bits8              95      201.1
 rotate_ptrs               282      203.9
 sieve                       6      202.4
+sizeof_consts             122      230.2
 sizeof_counts             270      203.8
 sparse_bits             10156      220.1
 stale_read                 67      205.2
@@ -111,4 +112,4 @@ ub_arith                   11      200.9
 utf8_check                152      211.0
 vec_ops                   715      209.1
 weekday                    18      201.5
-TOTAL                       -    22060.6
+TOTAL                       -    22290.8

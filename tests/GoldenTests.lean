@@ -2158,6 +2158,85 @@ private def runSizeofChecks : IO Unit := do
   | .done (some (.int _ 7077)) => IO.println "sizeof: operands typed, not evaluated, ok"
   | r => throw (IO.userError s!"sizeof: expected 7077, got {repr r}")
 
+-- sizeof e of an object, a member, a literal and an array of unknown size
+-- by its list is an integer constant expression (C11 6.6p6) in each of
+-- the seven positions, with gcc's and clang's values in both modes; a
+-- false assertion, a duplicate label and an incomplete operand rejected
+private def runSizeofConsts : IO Unit := do
+  let src := "#include <stddef.h>\n" ++
+    "static int t[] = {3, 1, 4, 1, 5, 9};\n" ++
+    "static long g;\n" ++
+    "struct P { char c; long v; short s[sizeof t / sizeof t[0]]; };\n" ++
+    "struct B { unsigned lo : sizeof g; unsigned hi : sizeof \"abc\"; };\n" ++
+    "enum { N = sizeof t / sizeof t[0], M = sizeof g * 2 };\n" ++
+    "_Static_assert(sizeof t == 24, \"t\");\n" ++
+    "int f(int k) {\n" ++
+    "  struct P p = {0};\n" ++
+    "  long x = k;\n" ++
+    "  char buf[sizeof x + sizeof k];\n" ++
+    "  int d[8] = {[sizeof p.c] = 7, [sizeof \"hello\" + 1] = 9};\n" ++
+    "  struct B b = {0};\n" ++
+    "  _Static_assert(sizeof p.s == 12, \"s\");\n" ++
+    "  b.hi = 15;\n" ++
+    "  switch (k) {\n" ++
+    "  case sizeof x: return (int)sizeof buf;\n" ++
+    "  case sizeof p.v + sizeof k: return d[1];\n" ++
+    "  case sizeof \"ab\": return d[7];\n" ++
+    "  case sizeof t / sizeof t[0]: return N + M;\n" ++
+    "  case sizeof k: return (int)offsetof(struct P, s[sizeof x - 3]);\n" ++
+    "  default: return (int)b.hi + (int)offsetof(struct P, s[sizeof p.c]) + (int)g + t[0];\n" ++
+    "  }\n" ++
+    "}\n"
+  let runs : List (Int × Int) := [(0, 36), (3, 9), (4, 26), (6, 22), (8, 12), (12, 7)]
+  for (k, v) in runs do
+    for d in [false, true] do
+      match ← runSrc src [.scalar (vi32 k)] d with
+      | .done (some (.int _ v')) =>
+        if v' != v then throw (IO.userError s!"sizeof consts: f({k}) detect={d}: expected {v}, got {v'}")
+      | r => throw (IO.userError s!"sizeof consts: f({k}) detect={d}: expected {v}, got {repr r}")
+  -- against gcc and clang, as runIo's
+  let tmpDir := "/tmp/lean_sizeof_consts"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
+  IO.FS.writeFile s!"{tmpDir}/t.c" ("#include <stdio.h>\n#include <stdlib.h>\n" ++ src ++
+    "int main(int argc, char **argv) {\n    (void)argc;\n    printf(\"%d\\n\", f(atoi(argv[1])));\n" ++
+    "    return 0;\n}\n")
+  for (cc, name) in [("/usr/bin/gcc", "gcc"), ("/usr/bin/clang", "clang")] do
+    if !(← System.FilePath.pathExists cc) then
+      throw (IO.userError s!"sizeof consts: compiler not found: {cc}")
+    for opt in ["-O0", "-O2"] do
+      let bin := s!"{tmpDir}/t_{name}{opt}"
+      let out ← IO.Process.output { cmd := cc, args :=
+        #["-std=c11", "-Wall", "-Wextra", "-Werror", opt, "-o", bin, s!"{tmpDir}/t.c"] }
+      if out.exitCode != 0 then
+        throw (IO.userError s!"sizeof consts: {name} {opt} compile failed:\n{out.stderr}")
+      for (k, v) in runs do
+        let r ← IO.Process.output { cmd := bin, args := #[toString k] }
+        if r.exitCode != 0 || r.stdout != s!"{v}\n" then
+          throw (IO.userError s!"sizeof consts: f({k}): lean={v} {name} {opt}={repr r.stdout} rc {r.exitCode}")
+  let path := "/tmp/lean_sizeof_consts.c"
+  let check (src : String) : IO (Except String (Except PipelineError ValidatedProgram)) := do
+    IO.FS.writeFile path (src ++ "\n")
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+    if fe.exitCode != 0 then return .error fe.stderr
+    return (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram)).map fullPipeline
+  match ← check "int f(int k) { long x = k; _Static_assert(sizeof x == 4, \"x\"); return (int)x; }" with
+  | .ok (.error (.typeError _ (.StaticAssert _))) => pure ()
+  | r => throw (IO.userError s!"sizeof consts: false assertion: expected StaticAssert, got {repr (r.map (·.map (·.prog.file)))}")
+  match ← check ("int f(int k) { int x = k; switch (k) { case sizeof x: return 1; case 4: return 2; } " ++
+      "return x; }") with
+  | .ok (.error (.typeError _ (.DuplicateCase 4))) => pure ()
+  | r => throw (IO.userError s!"sizeof consts: duplicate label: expected DuplicateCase 4, got {repr (r.map (·.map (·.prog.file)))}")
+  match ← check "int f(int k) { struct T *p; char b[sizeof *p]; (void)p; b[0] = 0; return k + b[0]; }" with
+  | .error e =>
+    if (e.splitOn "array length is not an integer constant expression").length < 2 then
+      throw (IO.userError s!"sizeof consts: incomplete operand: wrong error {e}")
+  | .ok _ => throw (IO.userError "sizeof consts: sizeof of an incomplete type in an array length read")
+  IO.println ("sizeof consts: sizeof e of an object, a member, a literal and an array of unknown size by its " ++
+    "initializer is an integer constant expression in array lengths, case labels, enumerator values, " ++
+    "bit-field widths, static assertions, designators and offsetof, with the values gcc and clang give in " ++
+    "both modes; a failing assertion StaticAssert, a duplicate label DuplicateCase, an operand of " ++
+    "incomplete type rejected when read")
+
 -- one undefined program per trap class (tests/locations/trap_classes.c):
 -- every Trap constructor is either reached by its input k, with exactly
 -- that trap, or listed as one no validated program reaches
@@ -3035,7 +3114,7 @@ private def runInits : IO Unit := do
   if ((render vp.prog).splitOn "{.c = ((char)(0))}").length != 3 then
     throw (IO.userError ("inits: rendered union lists not {.c = ((char)(0))}: " ++ render vp.prog))
   -- an array of unknown size reaches the checker only through a document
-  let doc := "{\"schema_version\": 25, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", \"ret\": \"int\", " ++
+  let doc := "{\"schema_version\": 26, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", \"ret\": \"int\", " ++
     "\"params\": [], \"body\": [{\"kind\": \"decl\", \"name\": \"a\", \"type\": {\"array\": \"int\", \"open\": true}}, " ++
     "{\"kind\": \"return\", \"value\": {\"kind\": \"intlit\", \"radix\": 10, \"suffix\": \"\", \"value\": 0}}]}]}"
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse doc) : Except String CProgram))
@@ -3943,7 +4022,7 @@ private def runHeapDecls : IO Unit := do
       throw (IO.userError s!"heap: {src}: expected {want}, got {got}")
   -- a document the front end would never emit: a definition of one of the
   -- four reaches validate, which rejects the reserved name
-  let doc := "{\"schema_version\": 25, \"file\": \"t.c\", \"libs\": [\"malloc\"], \"functions\": " ++
+  let doc := "{\"schema_version\": 26, \"file\": \"t.c\", \"libs\": [\"malloc\"], \"functions\": " ++
     "[{\"name\": \"malloc\", \"ret\": {\"ptr\": \"void\"}, \"params\": [{\"name\": \"n\", " ++
     "\"type\": \"ulong\"}], \"body\": [{\"kind\": \"return\", \"value\": {\"kind\": \"cast\", " ++
     "\"type\": {\"ptr\": \"void\"}, \"e\": {\"kind\": \"var\", \"name\": \"n\"}}}]}]}"
@@ -3955,7 +4034,7 @@ private def runHeapDecls : IO Unit := do
   | .ok _ => throw (IO.userError "heap: a definition of malloc accepted")
   -- and a name no header of the repo's declares
   match (Lean.fromJson? (← ofExcept (Lean.Json.parse
-      "{\"schema_version\": 25, \"file\": \"t.c\", \"libs\": [\"abort\"], \"functions\": []}"))
+      "{\"schema_version\": 26, \"file\": \"t.c\", \"libs\": [\"abort\"], \"functions\": []}"))
       : Except String CProgram) with
   | .error e =>
     if (e.splitOn "unknown library function abort").length < 2 then
@@ -4581,7 +4660,7 @@ private def runFnTypes : IO Unit := do
     if (got.splitOn want).length < 2 then
       throw (IO.userError s!"fnTypes: {src}: expected {want}, got {got}")
   -- a document whose function type carries a qualifier (6.7.3p9)
-  let doc := "{\"schema_version\": 25, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", " ++
+  let doc := "{\"schema_version\": 26, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", " ++
     "\"ret\": \"int\", \"params\": [{\"name\": \"p\", \"type\": {\"ptr\": {\"const\": true, " ++
     "\"fn\": \"int\", \"params\": [\"int\"]}}}], \"body\": [{\"kind\": \"return\", \"value\": " ++
     "{\"kind\": \"intlit\", \"radix\": 10, \"suffix\": \"\", \"value\": 0}}]}]}"
@@ -6716,21 +6795,21 @@ where
 -- schema_version gate: v20 and missing-version docs must be rejected with a
 -- clear error naming found and expected versions, before any field is read
 private def runSchemaVersionTest : IO Unit := do
-  -- schema_version 24: error must name both versions, not mention "radix"
-  let sv24doc := "{\"schema_version\": 24, \"file\": \"t.c\", \"functions\": []}"
-  let j ← ofExcept (Lean.Json.parse sv24doc)
+  -- schema_version 25: error must name both versions, not mention "radix"
+  let sv25doc := "{\"schema_version\": 25, \"file\": \"t.c\", \"functions\": []}"
+  let j ← ofExcept (Lean.Json.parse sv25doc)
   match (Lean.fromJson? j : Except String CProgram) with
-  | .ok _  => throw (IO.userError "schema_version gate: v24 doc unexpectedly accepted")
+  | .ok _  => throw (IO.userError "schema_version gate: v25 doc unexpectedly accepted")
   | .error msg =>
     if !msg.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: error has wrong prefix: {msg}")
-    if (msg.splitOn "24").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name found version 24: {msg}")
     if (msg.splitOn "25").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name expected version 25: {msg}")
+      throw (IO.userError s!"schema_version gate: error does not name found version 25: {msg}")
+    if (msg.splitOn "26").length < 2 then
+      throw (IO.userError s!"schema_version gate: error does not name expected version 26: {msg}")
     if (msg.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: error mentions 'radix' (too late): {msg}")
-    IO.println s!"schema_version gate (v24 rejected): {msg}"
+    IO.println s!"schema_version gate (v25 rejected): {msg}"
   -- missing schema_version: also rejected before field parsing
   let nodoc := "{\"file\": \"t.c\", \"functions\": []}"
   let j2 ← ofExcept (Lean.Json.parse nodoc)
@@ -6739,8 +6818,8 @@ private def runSchemaVersionTest : IO Unit := do
   | .error msg2 =>
     if !msg2.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: missing-version error has wrong prefix: {msg2}")
-    if (msg2.splitOn "25").length < 2 then
-      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 25: {msg2}")
+    if (msg2.splitOn "26").length < 2 then
+      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 26: {msg2}")
     if (msg2.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: missing-version error mentions 'radix': {msg2}")
     IO.println s!"schema_version gate (missing rejected): {msg2}"
@@ -8905,6 +8984,7 @@ def main : IO Unit := do
   runLocFixtureJ
   runLocFixtureK
   runSizeofChecks
+  runSizeofConsts
   runTrapClasses
   runUbTable
   runUnseq

@@ -252,6 +252,10 @@ PROGRAMS = [
         [{"kind": "scalar", "lo": -3, "hi": 130}],
     ),
     (
+        "sizeof_consts",
+        [{"kind": "scalar", "lo": -5, "hi": 40}],
+    ),
+    (
         "sieve",
         [{"kind": "scalar", "lo": -5, "hi": 250}],
     ),

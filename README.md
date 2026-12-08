@@ -112,8 +112,8 @@ stdout and stderr being the program's own. A defined result that the order of a 
 and the rest of its expression can change, an order C leaves unspecified
 (`f(p) + g(p)` with both writing `*p`), is reported with its location.
 Battery 01 of the public test corpus's executable vectors run under the
-semantics: 139/208 (66.8%) of the vectors not marked undefined pass, and
-139/139 (100.0%) of those of the test cases it accepts, the rest rejected
+semantics: 143/208 (68.8%) of the vectors not marked undefined pass, and
+143/143 (100.0%) of those of the test cases it accepts, the rest rejected
 with a reason and every failing vector explained, of which there are none
 (`bench/battery01/results.md`); one passing vector, an `atoi` out of
 `int`'s range, is undefined and listed in the UB report.
