@@ -1,0 +1,11 @@
+# seed=20260101 count=10
+bench/corpus/iso646_ops/vectors/01-none.json	rc=0;out=0644 rw-r--r--\x0a;err=
+bench/corpus/iso646_ops/vectors/02-add-x.json	rc=0;out=0755 rwxr-xr-x\x0a;err=
+bench/corpus/iso646_ops/vectors/03-clear-w.json	rc=0;out=0444 r--r--r--\x0a;err=
+bench/corpus/iso646_ops/vectors/04-flip-x.json	rc=0;out=0655 rw-r-xr-x\x0a;err=
+bench/corpus/iso646_ops/vectors/05-group-write.json	rc=0;out=0664 rw-rw-r--\x0agroup or others may write\x0a;err=
+bench/corpus/iso646_ops/vectors/06-who-sets.json	rc=0;out=0616 rw---xrw-\x0agroup or others may write\x0a;err=
+bench/corpus/iso646_ops/vectors/07-all-then-back.json	rc=0;out=0664 rw-rw-r--\x0agroup or others may write\x0a;err=
+bench/corpus/iso646_ops/vectors/08-usage-op.json	rc=2;out=;err=usage: ./driver [ugo][+-^][rwx]...\x0a
+bench/corpus/iso646_ops/vectors/09-usage-letter.json	rc=2;out=;err=usage: ./driver [ugo][+-^][rwx]...\x0a
+bench/corpus/iso646_ops/vectors/10-usage-empty.json	rc=2;out=;err=usage: ./driver [ugo][+-^][rwx]...\x0a

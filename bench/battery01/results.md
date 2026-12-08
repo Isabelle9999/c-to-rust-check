@@ -31,9 +31,9 @@ test cases passing every non-UB vector: 29/29 (100.0%)
 | reason | test cases | vectors |
 |---|---|---|
 | RejectFloat | 2 | 12 |
+| RejectUnsupported(ParseError) | 1 | 8 |
 | RejectUnsupported(include <alloca.h>) | 1 | 1 |
 | RejectUnsupported(include <math.h>) | 2 | 16 |
-| RejectUnsupported(preprocessor: iso646.h: No such file or directory) | 1 | 8 |
 | RejectUnsupported(typedef to non-scalar: house_t: RejectFloat) | 5 | 18 |
 | RejectUnsupported(typedef to non-scalar: raw_double_t: RejectFloat) | 1 | 5 |
 | RejectVLA | 1 | 4 |
@@ -256,14 +256,14 @@ test cases passing every non-UB vector: 29/29 (100.0%)
 | 042_float_union | test03.json | rejected | RejectUnsupported(typedef to non-scalar: raw_double_t: RejectFloat) |  |  |
 | 042_float_union | test04.json | rejected | RejectUnsupported(typedef to non-scalar: raw_double_t: RejectFloat) |  |  |
 | 042_float_union | test05.json | rejected | RejectUnsupported(typedef to non-scalar: raw_double_t: RejectFloat) |  |  |
-| 043_iso646_and_digraphs | test01.json | rejected | RejectUnsupported(preprocessor: iso646.h: No such file or directory) |  |  |
-| 043_iso646_and_digraphs | test02.json | rejected | RejectUnsupported(preprocessor: iso646.h: No such file or directory) |  |  |
-| 043_iso646_and_digraphs | test03.json | rejected | RejectUnsupported(preprocessor: iso646.h: No such file or directory) |  |  |
-| 043_iso646_and_digraphs | test04.json | rejected | RejectUnsupported(preprocessor: iso646.h: No such file or directory) |  |  |
-| 043_iso646_and_digraphs | test05.json | rejected | RejectUnsupported(preprocessor: iso646.h: No such file or directory) |  |  |
-| 043_iso646_and_digraphs | test06.json | rejected | RejectUnsupported(preprocessor: iso646.h: No such file or directory) |  |  |
-| 043_iso646_and_digraphs | test07.json | rejected | RejectUnsupported(preprocessor: iso646.h: No such file or directory) |  |  |
-| 043_iso646_and_digraphs | test08.json | rejected | RejectUnsupported(preprocessor: iso646.h: No such file or directory) |  |  |
+| 043_iso646_and_digraphs | test01.json | rejected | RejectUnsupported(ParseError) |  |  |
+| 043_iso646_and_digraphs | test02.json | rejected | RejectUnsupported(ParseError) |  |  |
+| 043_iso646_and_digraphs | test03.json | rejected | RejectUnsupported(ParseError) |  |  |
+| 043_iso646_and_digraphs | test04.json | rejected | RejectUnsupported(ParseError) |  |  |
+| 043_iso646_and_digraphs | test05.json | rejected | RejectUnsupported(ParseError) |  |  |
+| 043_iso646_and_digraphs | test06.json | rejected | RejectUnsupported(ParseError) |  |  |
+| 043_iso646_and_digraphs | test07.json | rejected | RejectUnsupported(ParseError) |  |  |
+| 043_iso646_and_digraphs | test08.json | rejected | RejectUnsupported(ParseError) |  |  |
 
 ## UB report
 

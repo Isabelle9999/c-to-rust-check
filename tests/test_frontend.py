@@ -1060,6 +1060,62 @@ def test_std_header_rejects(tmp_path: Any) -> None:
         ), f"{src}: {result.stderr.strip()}"
 
 
+_ISO646 = (
+    "int f(int a, int b) {\n"
+    "  int r = (a and b) bitor (a or b);\n"
+    "  if (not (a not_eq b))\n"
+    "    r = r xor compl a;\n"
+    "  return r bitand 7;\n"
+    "}\n"
+)
+
+
+def test_iso646(tmp_path: Any) -> None:
+    """iso646.h's macros the operators they spell (7.9p2): a unit using
+    them exports what the unit with the operators does; an assignment
+    macro rejected as its operator is; digraphs (6.4.6p3) not read."""
+    # those containing another first
+    ops = {
+        "bitand": "&",
+        "bitor": "|",
+        "xor": "^",
+        "not_eq": "!=",
+        "and": "&&",
+        "or": "||",
+        "not": "!",
+        "compl": "~",
+    }
+    plain = _ISO646
+    for k, v in ops.items():
+        plain = plain.replace(f"{k} ", f"{v} ")
+    cases = [
+        ("#include <iso646.h>\n" + _ISO646, "\n" + plain, None),
+        ("#include <iso646.h>\nvoid g(int a){ a and_eq 1; }\n", None, "&="),
+        ("#include <iso646.h>\nvoid g(int a){ a or_eq 1; }\n", None, "|="),
+        ("#include <iso646.h>\nvoid g(int a){ a xor_eq 1; }\n", None, "^="),
+        ("%:include <iso646.h>\nint g(int a) <% return a; %>\n", None, ""),
+    ]
+    for i, (src, want, op) in enumerate(cases):
+        path = tmp_path / f"t{i}.c"
+        path.write_text(src)
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+        )
+        if want is not None:
+            assert result.returncode == 0, result.stderr
+            ref = tmp_path / f"r{i}.c"
+            ref.write_text(want)
+            assert "and" not in want and "~" in want, want
+            got = json.loads(result.stdout)["functions"]
+            assert got == _export(ref)["functions"], src
+            continue
+        err = f"Assignment.op={op}" if op else "ParseError"
+        assert result.returncode == 2, src
+        assert result.stderr.strip().endswith(
+            f"RejectUnsupported({err})"
+        ), f"{src}: {result.stderr.strip()}"
+
+
 def test_lib_noproto_decl(tmp_path: Any) -> None:
     """A library function of no parameters declared with () and its
     prototype's result, with stdio.h and without it (6.7.6.3p15): declared,

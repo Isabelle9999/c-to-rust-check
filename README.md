@@ -64,7 +64,7 @@ locale.h's `setlocale` for the `"C"` locale and `errno`, a run's stdout,
 stderr and exit status being what it is compared on, the repo's own
 standard headers (`stdio.h`, `stdlib.h`, `stddef.h`, `limits.h`,
 `stdbool.h`, `stdint.h`, `string.h`, `ctype.h`, `locale.h`, `errno.h`,
-agreeing with glibc's on x86-64), enums, casts,
+`iso646.h`, agreeing with glibc's on x86-64), enums, casts,
 typedefs, integer constant expressions and `_Static_assert`, `sizeof` and
 `_Alignof`, a static type checker, the `crun` CLI, and pointers (address-of, dereference, arithmetic,
 comparison and subtraction within an array, loads and stores through them,

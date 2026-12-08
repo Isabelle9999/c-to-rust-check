@@ -2,7 +2,7 @@
 
 Status: accepted, 2026-12-08; makes `sizeof e` an integer constant
 expression (changes 0013's "Not yet"), adds a `sizeof`'s `vars` (schema
-26), and reruns Battery 01
+26), adds `fread` and `iso646.h`, and reruns Battery 01
 
 ## Context
 
@@ -68,6 +68,13 @@ outside their blocks. So `char raw[sizeof(x)]`, in
   - `ioFoot` gives the bytes stored, the lesser of the request and
     stdin's length, so a read of the destination beside the call is an
     order note, as for `fgets`.
+- **`iso646.h`.** The record's item 1: `frontend/include/iso646.h`, in
+  `stdbool.h`'s shape, defines 7.9p2's eleven macros. Nothing else
+  changes: the front end reads what they expand to. `and_eq`, `or_eq`
+  and `xor_eq` expand to `&=`, `|=` and `^=`, which the front end rejects
+  as `RejectUnsupported(Assignment.op=&=)` and the like, the elaborator
+  having no bitwise compound assignment, so a program using one is
+  rejected as one writing the operator is.
 
 ## Grounds
 
@@ -102,6 +109,18 @@ mode. With only whole elements stored `runIo` fails; without `ioFoot`'s
 reads stdin in rows of 8 bytes and in 4-byte words with `fread`, ten
 vectors at zero divergence against the five builds.
 
+C11 6.4.6p3, 7.9p1, p2. `tests/oracle/std_headers.c` includes
+`iso646.h`, errors unless each of the eleven is a macro, prints each's
+expansion by `#` and the value of an expression on each of the other
+eight, and `test_std_headers_agree` gives one stdout and exit code from
+gcc and clang on their own `iso646.h` and from the semantics on the
+repo's. `tests/test_frontend.py::test_iso646` exports a unit on the eight
+as the unit on their operators, rejects each assignment macro as its
+operator, and gives `RejectUnsupported(ParseError)` for `%:include
+<iso646.h>` with a `<% %>` body. Both fail with the header removed.
+`bench/corpus/iso646_ops`, a permission-mask tool over `argv` on the
+eight, runs ten vectors at zero divergence against the five builds.
+
 ## Consequences
 
 The JSON AST schema is 26: a `sizeof` in an integer constant expression
@@ -127,6 +146,23 @@ and not counted, as 7.21.8.1p3 and glibc give it, so it is no deviation
 and the deviation table gains no row. A read from stdout or stderr gives
 0 and leaves `errno` unset, where glibc sets `EBADF`, as `fgets`' and
 `getc`'s here.
+
+A program may include `iso646.h`. In `bench/battery01/results.md`,
+`043_iso646_and_digraphs`'s eight vectors stay rejected, now
+`RejectUnsupported(ParseError)` where they were
+`RejectUnsupported(preprocessor: iso646.h: No such file or directory)`:
+its `<%` and `%>` are digraphs (6.4.6p3), which gcc -E keeps and the
+parser does not read. Its `%:include` is a directive gcc reads, which is
+why the reason was the preprocessor's and not `include <iso646.h>`. No
+other row changes and the fractions stay 145/208 (69.7%), 145/145
+(100.0%) and 29/29.
+
+The 14 vectors of the Context, after this milestone:
+
+- `037_cast_to_char_ptr_int_no_strict_aliasing`, its four vectors: pass.
+- `028_strchr`, its two vectors: pass.
+- `043_iso646_and_digraphs`, `test01.json` to `test08.json`: rejected,
+  `RejectUnsupported(ParseError)`, for its digraphs.
 
 ## Alternatives considered
 

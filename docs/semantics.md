@@ -3220,8 +3220,8 @@ any call depth (C11 5.1.2.2).
   `quick_exit` are not declared, so a call of one is the undeclared-name
   rejection.
 - **Standard headers.**  `frontend/include` holds `stdio.h`, `stdlib.h`,
-  `string.h`, `stddef.h`, `limits.h`, `stdbool.h`, `stdint.h`, `errno.h`, `ctype.h` and
-  `locale.h`, written for this repo
+  `string.h`, `stddef.h`, `limits.h`, `stdbool.h`, `stdint.h`, `errno.h`, `ctype.h`,
+  `locale.h` and `iso646.h`, written for this repo
   (MIT), nothing copied from a C library, and the front end's preprocessor
   searches it with `-isystem frontend/include` (§5.19, §8).  Their types
   and macro values are glibc's on x86-64 (`size_t` `unsigned long`,
@@ -3263,9 +3263,16 @@ any call depth (C11 5.1.2.2).
   least-width, fast, pointer and greatest-width types with their limits,
   `PTRDIFF_MIN` to `WCHAR_MAX`, `SIG_ATOMIC_MIN`, `SIG_ATOMIC_MAX`,
   `WINT_MIN` and `WINT_MAX` (7.20.3 requires these limits though no repo
-  header declares `sig_atomic_t` or `wint_t`), and the constant macros.
-  `tests/oracle/std_headers.c` checks every value and type, and that the
-  streams and `offsetof` are macros, against glibc.  Each declares
+  header declares `sig_atomic_t` or `wint_t`), and the constant macros;
+  `iso646.h` 7.9's eleven macros, `and` `&&`, `and_eq` `&=`, `bitand` `&`,
+  `bitor` `|`, `compl` `~`, `not` `!`, `not_eq` `!=`, `or` `||`, `or_eq`
+  `|=`, `xor` `^` and `xor_eq` `^=`, the three assignment ones rejected
+  as their operators are (`RejectUnsupported(Assignment.op=&=)`), there
+  being no bitwise compound assignment.
+  `tests/oracle/std_headers.c` checks every value and type, that the
+  streams, `offsetof` and the eleven are macros, and each of the eleven's
+  expansion, spelled by `#`, against glibc and gcc's and clang's own
+  `iso646.h`.  Each declares
   only what the semantics provides, so a call of anything else is the
   undeclared-name rejection.  No function a header declares names a
   parameter, so a program's macro (`#define status 3`) cannot change a
@@ -3453,12 +3460,17 @@ outcome file, an order note and a rejection in the outcome file, and
 `tests/test_frontend.py::test_std_headers`, `::test_std_header_rejects`,
 `::test_exit_decl`, `::test_lib_noproto_decl`, `int getchar();` accepted
 and `long getchar();` and `int putchar();` rejected, `::test_headers_name_no_parameters`, no
-header naming a parameter and a `status` macro before `stdlib.h`, and `::test_split_lines`, the lines gcc splits under
-`-isystem` read and a header included twice without a guard rejected; `tests/test_oracle.py::test_program_classes`,
+header naming a parameter and a `status` macro before `stdlib.h`, `::test_split_lines`, the lines gcc splits under
+`-isystem` read and a header included twice without a guard rejected, and
+`::test_iso646`, a unit on `iso646.h`'s macros exported as the unit on
+their operators, each assignment macro rejected as its operator, and
+digraphs `RejectUnsupported(ParseError)`; `tests/test_oracle.py::test_program_classes`,
 `::test_program_run` and `::test_run_native_program`, the classes and
 the native runner on a program; `::test_std_headers_agree`, which
 compiles `tests/oracle/std_headers.c`, each macro's value, size and
-signedness and each type's size and signedness in the six headers, and
+signedness and each type's size and signedness in the six headers,
+`iso646.h`'s eleven spelled and the values of its eight that are not
+assignments, and
 `offsetof` a macro and its value for members past padding, in an array,
 one past it, in a nested struct and a union, and as an array length, with
 gcc and clang against glibc's headers and runs it under the semantics
@@ -3479,7 +3491,8 @@ ato families, `abs` and `div`, ten; `char_class`, a ctype census over
 stdin, eight; and `buf_shift`, a line editor on the copying functions,
 six DEFINED and two UB.  With `fread`: `byte_rows`, a dump of stdin in
 rows of 8 bytes and, with `-w`, a sum of 4-byte words with a partial last
-word, ten.
+word, ten.  With `iso646.h`: `iso646_ops`, a permission-mask tool over
+`argv` on its eight macros that are not assignments, ten.
 
 **Not yet supported**: environment variables (`getenv` is not declared;
 a vector with `env` is reported as not supported); `max_align_t`, which
@@ -4486,8 +4499,9 @@ corpus, so it has no vectors.
   semantics has none.
 - `RejectUnsupported(include <alloca.h>)`: `alloca` is not a standard
   function, and the repo's standard headers do not include its header.
-- `RejectUnsupported(preprocessor: iso646.h: No such file or directory)`:
-  the repo's standard headers do not include `iso646.h` (7.9).
+- `RejectUnsupported(ParseError)`: `043_iso646_and_digraphs` writes
+  digraphs (6.4.6p3), `<%` and `%>`, which gcc -E keeps and the parser
+  does not read; its `%:include <iso646.h>` finds the repo's header.
 
 **Explanations.** Every vector not marked `has_ub` that fails, traps or
 runs out of fuel also runs under plain gcc and clang builds of its test
