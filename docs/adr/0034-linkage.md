@@ -100,7 +100,9 @@ mismatch across units, and none of the oracle's five builds checks it.
   two (6.9.2p2), and an external object evaluated and defined in no unit
   is rejected (`extern g not defined here`); so is each use of a function
   of internal linkage its unit does not define, by its source name, not
-  the name it is renamed to (`h not defined here`, 6.9p3). Two definitions of one
+  the name it is renamed to (`h not defined here`, 6.9p3); a use in
+  `sizeof`'s operand, which 6.9p3 allows, is rejected too (not
+  supported). Two definitions of one
   function in one unit stay `validate`'s `DuplicateFunction`.
 - **Tags and enumerations.** Tags, typedefs and enumeration constants are
   per unit, kept apart by renaming. A tag a later unit defines as an
@@ -193,10 +195,16 @@ call's `noproto`. `CExpr` gains the surface `callNp`, `CStmt` the core
 but for the schema version, and runs in the same steps. The deviation
 table gains a row for the mismatched call: it is undefined (6.5.2.2p6),
 traps `argCount` or `argType` in both modes, and no native build reports
-it.
+it. The front end reads `T (*)()` as a pointer to a function with no
+parameters, since the schema's function type always carries its
+parameters, so a render with a `badCall` compiles with gcc but cannot be
+read back, and translation validation does not cover a program with a
+mismatched call.
 
 Not supported: plain and `extern` inline functions of external linkage,
-and identifier lists. A length, width or enumeration value that is a
+and identifier lists. A use of a function of internal linkage its unit
+does not define in `sizeof`'s operand, which 6.9p3 allows, is rejected
+(`h not defined here`). A length, width or enumeration value that is a
 constant expression other than an integer literal is compared across
 units as spelled, so `int b[1 + 2]` in one unit and `int b[3]` in another
 make two tags, and an external declaration through them is rejected

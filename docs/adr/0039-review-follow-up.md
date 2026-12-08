@@ -3,8 +3,9 @@
 Status: accepted, 2026-12-07; changes 0035's streams' representation and
 library declarations, adds the trap `arrayArg` and widens `nullArg` to
 the library functions modeled in Lean, bounds printf's widths by the
-object limit, gives its length past `INT_MAX` as glibc does, and records
-the open findings of
+object limit, gives its length past `INT_MAX` as glibc does, adds the
+document's `names` (schema 25) so messages name the source's names, and
+records the open findings of
 the reviews of 0034 to 0038 closed
 
 ## Context
@@ -110,6 +111,34 @@ Runs of many generated inputs that print come next.
     argument access, so it is not `argTrap`'s; `ioFoot` counts `errno`'s
     four bytes as written for a length past `INT_MAX`, so the order
     notes see it.
+- **The linkage review's lows** (record findings 3, 5, 6 and 7).
+  - Source names. The front end records each name it emits in place of a
+    source name, `fresh`'s (internal functions and objects, hoisted block
+    statics, tags, enumeration constants) and `_declare`'s (locals), and
+    emits those the document uses as the optional top-level `names`
+    object, emitted name to source name; schema 24 becomes 25, and
+    `CProgram` gains `names`, read and written by `FromJson`. A renamed
+    local avoids every name any unit mentions, and a renamed tag every
+    such name too, where each avoided only its function's names or the
+    tags, so no emitted name that differs from its source name is a
+    source name anywhere in the program, and the map's replacement is
+    exact. `srcNames`, beside `renderResult`, replaces each double-quoted
+    emitted name in a message by its source name; `crun` applies it to
+    `validate`'s and the type checker's messages, on stderr and in main's
+    outcome file, and to the result line, so the reviewer's probes give
+    `Trap.argType "h"` and `ConflictingTypes "v"` where they gave `h_1`
+    and `v_1`.
+  - The composite branches: `test_noproto_decls` gains the reviewer's two
+    programs, a block's `int g();` under the file's `int g(int);` and
+    under an outer block's, each with no `noproto` call.
+  - `badCall`'s render: docs only. Reading `T (*)()` as a function type
+    without a prototype would need the schema's function type to carry
+    one, wider than this milestone; §5.19 and ADR 0034 say that the render
+    cannot be read back and that translation validation does not cover a
+    program with a mismatched call.
+  - `sizeof`: a use of an undefined internal function in `sizeof`'s
+    operand, which 6.9p3 allows, stays rejected, now listed as not
+    supported in §5.19 and ADR 0034 rather than cited as 6.9p3's rule.
 - Decided in the planning of this milestone:
   - stdio in linear time: the recommended fix as written, Lists kept,
     `stdin` the unread bytes, output stored newest first with
@@ -204,6 +233,17 @@ and `fprintf`, not `sprintf` and `snprintf`, whose length past `INT_MAX`
 C11 gives no `int` for (7.21.6.5p3, 7.21.6.6p3), undefined by omission
 (4p2); the row covers both.
 
+`tests/test_frontend.py::test_link_source_names` exports the reviewer's
+two-unit probe with `names` mapping `h_1` to `h`, a local hiding an outer
+one with an entry, a program renaming nothing with no `names`, and a
+local renamed beside another function's `x_1` as `x_2`, which was `x_1`
+before. `tests/test_oracle.py::test_crun_source_names` runs that probe's
+`f 3` to `TRAP Trap.argType "h"` and rejects a block `extern long v;`
+against another unit's `int v = 3;` with `ConflictingTypes "v"`, on
+stderr and in main's outcome file; with `srcNames` the identity they
+print `h_1`. `test_noproto_decls` fails with the two composite branches
+replaced by `proto`.
+
 ## Consequences
 
 The streams change no result: every trace, status and step count is
@@ -226,6 +266,12 @@ length past `INT_MAX` is -1 with `errno` `EOVERFLOW`; no corpus program
 reaches either, so no baseline or result changes. A `void` argument
 after a format, accepted before, is rejected, and a static initialized to
 `sizeof` of a printf call, rejected before, runs.
+The JSON AST schema is 25: a document may carry `names`, and the
+importer rejects 24. A message that named a renamed name names the
+source's; no other output, result or step count changes. A local or tag
+renamed beside a name another function or unit has may take a higher
+`_k`; no corpus program has one, so every golden document changes only
+in its schema version and its `names`.
 
 ## Alternatives considered
 
@@ -235,3 +281,12 @@ type, where a reversed List keeps them. A position kept beside stdin with
 an Array for it: the reads would be constant time, but the footprint and
 the proofs that read stdin would need the position too. A timing test:
 too flaky on a shared machine to gate.
+
+The linkage reviewer's fix for the renamed names, docs only, saying that
+traps and `validate`'s messages name the program-wide name: the record
+asks for the source name, and a message naming `h_1`, which the source
+never contains, is the one place a user cannot find what it reports. A
+source name carried on each renamed node: every `CExpr`, `CStmt` and
+`Trap` holding a name would change, where one map read only by the
+printer changes no semantics. Replacing quoted names without the front
+end's guarantee: a source name like `x_1` would read as `x`.

@@ -1658,7 +1658,11 @@
       "ret": "int"
     }
   ],
-  "schema_version": 24,
+  "names": {
+    "i_1": "i",
+    "j_1": "j"
+  },
+  "schema_version": 25,
   "structs": [
     {
       "fields": [

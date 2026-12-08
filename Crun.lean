@@ -175,8 +175,9 @@ def main (args : List String) : IO Unit := do
   -- (elaborated) → check core form → check conversions (CSemantics/Run.lean's
   -- fullPipeline; also used by LeanDiff.lean and tests/GoldenTests.lean)
   let vp ← match fullPipeline prog with
-    | .error (.validation le)  => reject out 3 (withLoc prog.file le.loc s!"ValidationError {repr le.err}")
-    | .error (.typeError loc e) => reject out 2 (withLoc prog.file loc s!"TypeError {repr e}")
+    | .error (.validation le)  =>
+      reject out 3 (srcNames prog.names (withLoc prog.file le.loc s!"ValidationError {repr le.err}"))
+    | .error (.typeError loc e) => reject out 2 (srcNames prog.names (withLoc prog.file loc s!"TypeError {repr e}"))
     | .ok vp => pure vp
 
   let entry ← match vp.prog.functions.find? (·.name == fn) with
@@ -206,7 +207,7 @@ def main (args : List String) : IO Unit := do
     else
       if steps then IO.eprintln "STEPS 0"
       if rep then IO.println (report prog.file 0 r vp.prog.structs [] []).compress
-      else IO.println (renderResult prog.file r vp.prog.structs)
+      else IO.println (srcNames prog.names (renderResult prog.file r vp.prog.structs))
     IO.Process.exit 8
   | .error e  => reject out 4 s!"crun: {repr e}"
   | .ok c0 =>
@@ -235,5 +236,5 @@ def main (args : List String) : IO Unit := do
       for (l, b) in o.leaks do
         IO.eprintln (withLoc prog.file l s!"leak: {b} bytes")
     if rep then IO.println (report prog.file n r vp.prog.structs o.notes o.leaks).compress
-    else IO.println (renderResult prog.file r vp.prog.structs)
+    else IO.println (srcNames prog.names (renderResult prog.file r vp.prog.structs))
     IO.Process.exit (code r)

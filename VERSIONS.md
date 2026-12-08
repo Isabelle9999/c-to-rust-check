@@ -1,10 +1,17 @@
 # VERSIONS
-JSON AST schema: 24
+JSON AST schema: 25
 Semantics version: 22
 
-The Lean importer accepts only schema_version 24.  Documents with a missing or
+The Lean importer accepts only schema_version 25.  Documents with a missing or
 different schema_version are rejected before any other field is read, with an error
 naming the found and expected versions.
+
+Schema v24 → v25: an optional top-level `names` object maps each name the
+front end emitted in place of a source name (a renamed internal function
+or object, a hoisted block static, a renamed tag or enumeration constant,
+a renamed local) to that source name; absent when nothing is renamed.
+`CProgram.names` holds it, and `crun` prints a trap's and a message's
+names by it (ADR 0039).  No other field or kind changes.
 
 Schema v23 → v24: a function and a static may carry `lib: true`, the
 library's own, from a unit in `frontend/lib` the front end linked; absent

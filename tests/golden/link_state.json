@@ -534,7 +534,10 @@
       "ret": "int"
     }
   ],
-  "schema_version": 24,
+  "names": {
+    "last_1": "last"
+  },
+  "schema_version": 25,
   "statics": [
     {
       "loc": {

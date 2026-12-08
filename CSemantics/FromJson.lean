@@ -693,15 +693,15 @@ private def parseLibs? (j : Json) : Except String (List String) := do
     else .ok ()
   return names
 
--- CProgram: schema_version must be exactly 24; checked before any other
+-- CProgram: schema_version must be exactly 25; checked before any other
 -- field; the enumerators come first, for the array lengths and assertions,
 -- then the structs and unions
 instance : Lean.FromJson CProgram where
   fromJson? j := do
     let sv ← match j.getObjVal? "schema_version" with
-      | .error _ => .error "schema_version: missing, expected 24"
+      | .error _ => .error "schema_version: missing, expected 25"
       | .ok v    => v.getInt?
-    if sv ≠ 24 then .error s!"schema_version: expected 24, got {sv}"
+    if sv ≠ 25 then .error s!"schema_version: expected 25, got {sv}"
     else do
     let file      ← j.getObjValAs? String       "file"
     let enums     ← match j.getObjVal? "enums" with
@@ -720,6 +720,9 @@ instance : Lean.FromJson CProgram where
       | .error _ => pure []
     let libs      ← match j.getObjVal? "libs" with
       | .ok lj   => parseLibs? lj
+      | .error _ => pure []
+    let names     ← match j.getObjVal? "names" with
+      | .ok nj   => (← nj.getObj?).toList.mapM fun (k, v) => return (k, ← v.getStr?)
       | .error _ => pure []
     let consts := enums.flatMap (·.members.map (·.1))
     let (functions, statics, asserts) := litObjs enums functions statics asserts
@@ -751,7 +754,7 @@ instance : Lean.FromJson CProgram where
       let ctx : TyCtx := { vars := vars ++ locals, funcs := functions.map (fun f => (f.name, f)),
                            structs, lits, libs }
       { s with init := s.init.map (foldSizeof ctx consts enums) }
-    return { file, functions, enums, structs, asserts, statics, libs }
+    return { file, functions, enums, structs, asserts, statics, libs, names }
 
 -- ToJson: supports the stability check (fromJson? ∘ toJson ∘ fromJson? = fromJson?)
 
@@ -959,7 +962,7 @@ instance : Lean.ToJson CProgram where
   toJson p :=
     let base := [("file",           .str p.file),
                  ("functions",      .arr (p.functions.map toJsonCFunc).toArray),
-                 ("schema_version", .num 24)]
+                 ("schema_version", .num 25)]
     let withEnums := if p.enums.isEmpty then base
       else base ++ [("enums", .arr (p.enums.map toJsonCEnumDef).toArray)]
     let withEnums := if p.structs.isEmpty then withEnums
@@ -977,4 +980,6 @@ instance : Lean.ToJson CProgram where
           (if s.lib then [("lib", .bool true)] else [])))).toArray)]
     let withLibs := if p.libs.isEmpty then withStatics
       else withStatics ++ [("libs", .arr (p.libs.map (Json.str ·)).toArray)]
-    Json.mkObj withLibs
+    let withNames := if p.names.isEmpty then withLibs
+      else withLibs ++ [("names", Json.mkObj (p.names.map fun (k, v) => (k, .str v)))]
+    Json.mkObj withNames

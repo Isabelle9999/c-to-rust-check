@@ -521,6 +521,10 @@ def renderResult (file : String) (r : RunResult) (structs : List CStructDef := [
     match loc with | .none => "OUTOFMEMORY" | .some l => s!"{locToString file l}: OUTOFMEMORY"
   | .stuck _                  => "STUCK"
 
+-- a message with each quoted emitted name its source name (CProgram.names)
+def srcNames (names : List (String × String)) (msg : String) : String :=
+  names.foldl (fun m (e, s) => m.replace s!"\"{e}\"" s!"\"{s}\"") msg
+
 -- main's exit status: exit's argument or main's return value (5.1.2.2.3),
 -- its closing brace an elaborated return 0; read this way only for a run
 -- whose entry is main

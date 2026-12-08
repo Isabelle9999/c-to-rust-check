@@ -1493,7 +1493,10 @@
       "ret": "int"
     }
   ],
-  "schema_version": 24,
+  "names": {
+    "k_1": "k"
+  },
+  "schema_version": 25,
   "structs": [
     {
       "fields": [

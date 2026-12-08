@@ -2916,9 +2916,10 @@ translation units, which the front end links by name into one program
   undeclared name's is: a call `UnknownFunction`, a designator
   `UnboundVar` (6.9p5).  A function of internal linkage its unit does not
   define is rejected by the front end at each use, a call or a designator,
-  `sizeof`'s operand too, named as the source names it, though it is
-  renamed apart from another unit's (`RejectUnsupported(h not defined
-  here)`, 6.9p3).  Calls are checked and converted against the
+  named as the source names it, though it is renamed apart from another
+  unit's (`RejectUnsupported(h not defined here)`, 6.9p3); a use in
+  `sizeof`'s operand, which 6.9p3 allows, is rejected too (not
+  supported).  Calls are checked and converted against the
   definition's type, and no composite type (6.2.7p3) is built: every
   declaration is compatible with the definition, so a conversion to its
   parameter type gives the value a conversion to the composite's would.
@@ -3028,6 +3029,15 @@ translation units, which the front end links by name into one program
   it, and any unit's when another unit gives the name external linkage; an
   external object named like a declaration inside any unit's function gets
   one program-wide fresh name.  A program of one file exports as before.
+  A name emitted in place of a source name (a renamed internal function or
+  object, a hoisted block static, a renamed tag or enumeration constant, or
+  a local renamed apart from another in its function) is `name_k`, no
+  name any unit's source has; the document's `names` object maps each such
+  name to its source name (`CProgram.names`), and is absent when nothing is
+  renamed.  Front-end rejections, traps, and `validate`'s and the type
+  checker's messages name the source's names: `crun` prints the result line
+  and those messages with each quoted emitted name replaced by its source
+  name (`srcNames`), so a trap in a renamed `h` reads `Trap.argType "h"`.
 - **Tags and enumerations.**  Tags, typedefs and enumeration constants are
   per unit.  A struct, union or enumeration a later unit defines as an
   earlier one did, the same members, names and order and the same types
@@ -3050,7 +3060,11 @@ translation units, which the front end links by name into one program
   too (clang with `-Werror` rejects a `()` definition after a `(void)`
   prototype).  A `badCall` renders as the call through a pointer to the
   function's type without a prototype, its value kept in the temporary
-  that follows it, so gcc compiles the call the source made.
+  that follows it, so gcc compiles the call the source made.  The front
+  end reads `T (*)()` as a pointer to a function with no parameters, since
+  the schema's function type always carries its parameters, so a render
+  with a `badCall` compiles with gcc but cannot be read back, and
+  translation validation does not cover a program with a mismatched call.
 - **Behavior.**  The deviation table gains one row, the mismatched call
   through a declaration without a prototype: it is undefined (6.5.2.2p6)
   and traps `argCount` or `argType` in both modes, where no native build
@@ -3095,9 +3109,11 @@ the two definitions 6.7.6.3p15 refuses).
 unit read as its hand-expanded text is, with a guarded header included
 twice, macros, `#if`, a literal and a designator from macros, both pragma
 forms and a trigraph directive), `::test_preprocess_rejects`,
-`::test_link_units` and `::test_link_rejects`, and
+`::test_link_units`, `::test_link_rejects` and `::test_link_source_names`
+(the `names` object), and
 `tests/test_oracle.py::test_harness_several_units`, the native harness
-building a program of two units.  Corpus: `fwd_decls`, one file's forward
+building a program of two units, and `::test_crun_source_names`, a trap
+and a `validate` message in a renamed name printed by its source name.  Corpus: `fwd_decls`, one file's forward
 declarations, mutual recursion through a prototype, a block-scope
 prototype, a function declared with unnamed parameters and again as
 `extern`, and static and static inline helpers; `link_module`, a hash
@@ -3118,7 +3134,9 @@ declaration completes.  Two units with one file name in different
 directories read their locations as one file's.  A tag's length, width or
 enumeration value that is a constant expression other than an integer
 literal is compared across units as spelled, so two compatible definitions
-spelled apart are two types.
+spelled apart are two types.  A function of internal linkage its unit does
+not define, used in `sizeof`'s operand, which 6.9p3 allows, is rejected
+(`h not defined here`).
 
 ---
 
@@ -4589,9 +4607,11 @@ gcc changed the line (a comment, a macro, a spliced line).  A failure of
 the preprocessor is a rejection, `RejectUnsupported(include <name>)` for
 a standard header the repo has none of and `RejectUnsupported(preprocessor:
 <gcc's message>)` otherwise, at gcc's location.  The current schema version
-is **22** (field `schema_version: 22` in the top-level object); the Lean
-importer accepts only 22 and rejects anything else with an error naming the found and expected
-versions.  Schema v6 gives an array type its length, `{"array": T, "len":
+is **25** (field `schema_version: 25` in the top-level object); the Lean
+importer accepts only 25 and rejects anything else with an error naming the found and expected
+versions.  Schema v25 adds the optional top-level `names` object, each
+name the front end emitted in place of a source name mapped to that
+source name, which messages print (§5.19).  Schema v6 gives an array type its length, `{"array": T, "len":
 E}` (§3).  Schema v5 carries case labels, enumerator values and
 `_Static_assert` conditions as expressions, each an integer constant
 expression (§5).  Schema v4 added the pointer type and expression shapes described

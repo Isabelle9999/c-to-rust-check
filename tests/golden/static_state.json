@@ -608,7 +608,10 @@
       "ret": "int"
     }
   ],
-  "schema_version": 24,
+  "names": {
+    "calls_1": "calls"
+  },
+  "schema_version": 25,
   "statics": [
     {
       "init": {

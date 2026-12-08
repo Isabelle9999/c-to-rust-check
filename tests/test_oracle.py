@@ -693,6 +693,51 @@ def test_crun_defined_report(tmp_path: Path) -> None:
     assert (r.returncode, r.stdout) == (3, "41\n"), r.stderr
 
 
+_SRC_NAMES = [
+    # another unit's internal h, called without its prototype
+    (
+        {
+            "prog.c": "static int h = 2;\nint g(void) { return h; }\n",
+            "b.c": "static int h();\nint f(int k) { return h(1L) + k; }\n"
+            "static int h(int x) { return x; }\n",
+        },
+        ["f", "3"],
+        5,
+        'TRAP Trap.argType "h"',
+    ),
+    # a block extern against another unit's definition
+    (
+        {
+            "prog.c": "int f(int k) { extern long v; return (int)v + k; }\n"
+            "int main(void) { return f(0); }\n",
+            "b.c": "int v = 3;\n",
+        },
+        ["f", "1"],
+        3,
+        'ValidationError ValidationError.ConflictingTypes "v"',
+    ),
+]
+
+
+def test_crun_source_names(tmp_path: Path) -> None:
+    # traps and messages name the source's names, not the renamed ones; main's
+    # in its outcome file
+    o = tmp_path / "o.json"
+    for i, (units, args, code, want) in enumerate(_SRC_NAMES):
+        d = tmp_path / f"t{i}"
+        d.mkdir()
+        for f, src in units.items():
+            (d / f).write_text(src)
+        r = _crun([str(d)] + args)
+        out = r.stdout if code == 5 else r.stderr
+        assert r.returncode == code, (units, r)
+        assert out.strip().endswith(want), (units, r)
+        if code == 3:
+            r = _crun([str(d), "main", "--outcome", str(o)])
+            assert r.returncode == code, (units, r)
+            assert json.loads(o.read_text())["message"].endswith(want), units
+
+
 _COMMIT = "37960ee08a7c644ee66e29855eca33903f702e67"
 
 

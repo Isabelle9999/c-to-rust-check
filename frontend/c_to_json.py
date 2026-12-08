@@ -637,6 +637,8 @@ class Exporter:
         self._anon0 = 0  # anonymous struct tags before this unit
         self._enum0 = 0  # enumerations before this unit
         self._lib = False  # this unit is the library's, from frontend/lib
+        self._src: set[str] = set()  # every name any unit mentions
+        self._names: dict[str, str] = {}  # emitted name → source name
 
     def _loc_dict(self, coord: object) -> dict:  # type: ignore[type-arg]
         """Return a loc dict from a pycparser Coord, or empty dict if absent."""
@@ -680,7 +682,8 @@ class Exporter:
         """Bind name in the innermost scope; a name another scope of this
         function already declared gets a fresh one (C11 6.2.1p4), so names
         stay unique per function; so does a local named like a function or
-        a standard stream, which it hides only to its block's end."""
+        a standard stream, which it hides only to its block's end. A fresh
+        name is no name any unit has, and is recorded in names."""
         scope = self._scopes[-1]
         if name in scope:
             return scope[name]  # same scope twice: validation rejects it
@@ -695,6 +698,8 @@ class Exporter:
             new = f"{name}_{k}"
         self._used.add(new)
         scope[name] = new
+        if k:
+            self._names[new] = name
         return new
 
     def _resolve(self, name: str) -> str | None:
@@ -1088,12 +1093,14 @@ class Exporter:
         # object named like a declaration inside a function, and every
         # block-scope static, get a name nothing else in the program has
         taken = set().union(*(_names(u[3]) for u in units))
+        self._src = taken
 
         def fresh(name: str, used: set[str] = taken) -> str:
             k = 1
             while f"{name}_{k}" in used:
                 k += 1
             used.add(f"{name}_{k}")
+            self._names[f"{name}_{k}"] = name
             return f"{name}_{k}"
 
         inner: set[str] = set()
@@ -1186,7 +1193,7 @@ class Exporter:
         # (6.2.7p1), any other renamed apart, until none changes
         ps, pe = dict(parts[0]["structs"]), dict(parts[0]["enums"])
         consts = {m["name"] for ms in pe.values() for m in ms}
-        tags = set().union(*(set(p["structs"]) | set(p["enums"]) for p in parts))
+        tags = taken.union(*(set(p["structs"]) | set(p["enums"]) for p in parts))
         for part in parts[1:]:
             s: dict[str, str] = {}
             e: dict[str, str] = {}
@@ -1320,7 +1327,7 @@ class Exporter:
         result: dict = {
             "file": os.path.basename(paths[0]),
             "functions": funcs,
-            "schema_version": 24,
+            "schema_version": 25,
         }
         # one called before its declaration is left out, so validate rejects
         # the call as undeclared (UnknownFunction); one in C is a function
@@ -1351,6 +1358,11 @@ class Exporter:
         asserts = [a for p in parts for a in p["asserts"]]
         if asserts:
             result["asserts"] = asserts
+        # the names emitted in place of the source's, for messages
+        text = json.dumps(result)
+        names = {k: v for k, v in self._names.items() if f'"{k}"' in text}
+        if names:
+            result["names"] = names
         return result
 
     def _unit(self, unit: tuple[Any, ...], maps: tuple[Any, ...]) -> dict[str, Any]:
@@ -1954,7 +1966,11 @@ class Exporter:
         self._scopes = [{}]
         self._used = set()
         self._taken = (
-            _names(node) | set(self._enum_consts) | set(self._typedefs) | self._snames
+            _names(node)
+            | set(self._enum_consts)
+            | set(self._typedefs)
+            | self._snames
+            | self._src
         )
         self._register = set()
         self._func_name = decl.name

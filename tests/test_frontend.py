@@ -117,14 +117,14 @@ def test_reject(name: str, error: str) -> None:
 
 
 def test_golden_schema_version() -> None:
-    """Every golden JSON must carry schema_version: 24."""
+    """Every golden JSON must carry schema_version: 25."""
     for name in _PROGRAMS:
         golden = os.path.join(_GOLDENS, f"{name}.json")
         with open(golden) as f:
             data = json.load(f)
         assert (
-            data.get("schema_version") == 24
-        ), f"{name}.json missing schema_version: 24"
+            data.get("schema_version") == 25
+        ), f"{name}.json missing schema_version: 25"
 
 
 def test_reject_label_decl_full_message() -> None:
@@ -861,7 +861,7 @@ def test_heap_decls(tmp_path: Any) -> None:
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
     assert data["libs"] == ["malloc", "calloc", "realloc", "free"]
-    assert data["schema_version"] == 24
+    assert data["schema_version"] == 25
     calls = [
         e
         for e in _collect_exprs(data["functions"][0])
@@ -1363,6 +1363,20 @@ def test_noproto_decls(tmp_path: Any) -> None:
     assert result.returncode == 0, result.stderr
     ret = json.loads(result.stdout)["functions"][0]["body"][-1]["value"]
     assert ret["l"]["name"] == "g" and "noproto" not in ret["l"]
+    # a block's () takes the prototype visible where it is made (6.2.7p4)
+    for i, src in enumerate(
+        [
+            "int g(int);\nint f(void) { { int g(); return g(2L); } }\n",
+            "int g();\nint f(void) { { int g(int); { int g(); return g(2L); } } }\n",
+        ]
+    ):
+        path = tmp_path / f"c{i}.c"
+        path.write_text(src + "int g(int x) { return x * 10; }\n")
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+        )
+        assert result.returncode == 0, result.stderr
+        assert "noproto" not in result.stdout, src
     for i, src in enumerate(
         [
             "int f(int k) { return u(k); }\nint u(int x) { return x; }\n",
@@ -1408,7 +1422,7 @@ def test_fn_pointer_types(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 24
+    assert data["schema_version"] == 25
     funcs = {fn["name"]: fn for fn in data["functions"]}
     assert funcs["apply"]["params"][0]["type"] == {"ptr": _FN2}
     assert funcs["pick"]["ret"] == {"ptr": _FN2}
@@ -1694,7 +1708,7 @@ def test_pragma_pack(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 24
+    assert data["schema_version"] == 25
     assert [(s["name"], s.get("pack")) for s in data["structs"]] == [
         ("a", None),
         ("b", 1),
@@ -1963,7 +1977,7 @@ def test_flexible_member(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 24
+    assert data["schema_version"] == 25
     s, t = data["structs"]
     assert [(m["name"], m.get("flex")) for m in s["fields"]] == [
         ("n", None),
@@ -2138,6 +2152,7 @@ _LINK_REJECTS = [
         "a.c:2:22",
         "h not defined here",
     ),
+    # in sizeof's operand, which 6.9p3 allows: not supported
     (
         "static int h(void);\nint g(void) {\treturn  sizeof  h(); }\n",
         "int h(void) { return 2; }\n",
@@ -2153,8 +2168,9 @@ def test_link_rejects(tmp_path: Any) -> None:
     object in the other (6.2.2p2), an extern object evaluated and defined
     nowhere, a call or a designator with only the other unit's declaration
     (6.5.1p2), a call of an internal function its unit does not define
-    while the other unit defines an external one (6.9p3), by its source
-    name; each at its source place."""
+    while the other unit defines an external one (6.9p3), or a use in
+    sizeof's operand, which 6.9p3 allows but is not supported, by its
+    source name; each at its source place."""
     for i, (a, b, loc, error) in enumerate(_LINK_REJECTS):
         d = tmp_path / f"t{i}"
         d.mkdir()
@@ -2167,6 +2183,38 @@ def test_link_rejects(tmp_path: Any) -> None:
         )
         assert result.returncode == 2, a + b
         assert result.stderr.strip() == f"{d}/{loc}: RejectUnsupported({error})", a + b
+
+
+_HIDE = "int f(int k) { int x = k; { int x = 2; k += x; } return x + k; }\n"
+
+_SRC_NAMES: list[tuple[dict[str, str], dict[str, str] | None]] = [
+    # another unit's internal h
+    (
+        {
+            "prog.c": "static int h = 2;\nint g(void) { return h; }\n",
+            "b.c": "static int h();\nint f(int k) { return h(1L) + k; }\n"
+            "static int h(int x) { return x; }\n",
+        },
+        {"h_1": "h"},
+    ),
+    ({"prog.c": _HIDE}, {"x_1": "x"}),
+    ({"prog.c": "int f(int k) { return k; }\n"}, None),
+    # another function's x_1
+    ({"prog.c": _HIDE + "int g(void) { int x_1 = 3; return x_1; }\n"}, {"x_2": "x"}),
+]
+
+
+def test_link_source_names(tmp_path: Any) -> None:
+    """Each name emitted in place of a source name maps to it in names, absent
+    when nothing is renamed; a renamed local is no name any function's
+    source has."""
+    for i, (units, names) in enumerate(_SRC_NAMES):
+        d = tmp_path / f"t{i}"
+        d.mkdir()
+        for f, src in units.items():
+            (d / f).write_text(src)
+        data = _export(*[d / f for f in units])
+        assert data.get("names") == names, units
 
 
 _LIB_PROG = (
