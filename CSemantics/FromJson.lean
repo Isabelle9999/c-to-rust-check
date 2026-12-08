@@ -749,7 +749,7 @@ instance : Lean.FromJson CProgram where
         | some f => f.params.map (fun p => (p.name, p.ty)) ++ f.body.flatMap declaredTypes
         | none   => []
       let ctx : TyCtx := { vars := vars ++ locals, funcs := functions.map (fun f => (f.name, f)),
-                           structs, libs }
+                           structs, lits, libs }
       { s with init := s.init.map (foldSizeof ctx consts enums) }
     return { file, functions, enums, structs, asserts, statics, libs }
 

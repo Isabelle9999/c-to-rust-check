@@ -5502,6 +5502,10 @@ private def runFormats : IO Unit := do
       [.scalar (vi32 4)] with
   | .done (some (.int _ 5)) => pure ()
   | r => throw (IO.userError s!"formats: run: expected 5, got {repr r}")
+  -- sizeof of a call in a static's initializer, its value folded
+  match ← runSrc (io ++ "static int k = sizeof(printf(\"%d\\n\", 1));\nint f(void) { return k; }") [] with
+  | .done (some (.int _ 4)) => pure ()
+  | r => throw (IO.userError s!"formats: sizeof static: expected 4, got {repr r}")
   -- the elaborated call: each argument after the format its promotion, the
   -- format under its const char * cast; an array decays to the char * it
   -- is (castIfNeeded leaves it), a long as it is
@@ -5597,9 +5601,14 @@ private def runFormats : IO Unit := do
   match ← check (io ++ fn ++ "return fprintf(\"x\", \"y\"); }") with
   | .ok (.error (.typeError _ (.NotAssignable _ _))) => pure ()
   | r => throw (IO.userError s!"formats: fprintf(\"x\", \"y\"): expected a TypeError, got {repr (r.map (·.map (·.prog.file)))}")
+  -- a void argument (6.3.2.2p1, 6.5.2.2p4)
+  match ← check (io ++ "void g(void) { }\nint f(int k) { return printf(\"x%d\\n\", k, g()); }") with
+  | .ok (.error (.typeError _ (.IncompleteType (.void _)))) => pure ()
+  | r => throw (IO.userError s!"formats: void argument: expected IncompleteType, got {repr (r.map (·.map (·.prog.file)))}")
   IO.println ("formats: printf's and scanf's literal formats checked against their arguments' promoted types; " ++
     "each conversion, flag and length C leaves undefined, and each floating, %n or non-literal format, " ++
-    "rejected with its reason; the arguments past the format promoted (6.5.2.2p7)")
+    "rejected with its reason; the arguments past the format promoted (6.5.2.2p7), a void one rejected " ++
+    "as IncompleteType; sizeof of a call in a static's initializer folded")
 
 -- character I/O (C11 7.21.7): each defined case of tests/locations/stdio.c,
 -- fed its stdin, gives gcc's and clang's result, stdout and stderr in both
@@ -5736,6 +5745,33 @@ private def runPrintf : IO Unit := do
         if t' != t || l.line != line || io.out != b so || !io.err.isEmpty then
           throw (IO.userError s!"printf: f({k}) detect={d}: expected {repr t} on line {line} after {repr so}, got {repr t'} on {l.line} after {repr io.out}")
       | (r, _) => throw (IO.userError s!"printf: f({k}) detect={d}: expected {repr t}, got {repr r}")
+  -- a * width and a precision past the 16 MiB limit: the memory outcome
+  -- on its line, nothing written
+  for (k, line) in [(23, 89), (24, 90)] do
+    for d in [false, true] do
+      match ← runSrcIO src [.scalar (vi32 k)] [] d with
+      | (.outOfMemory (some l), io) =>
+        if l.line != line || !io.out.isEmpty || !io.err.isEmpty then
+          throw (IO.userError s!"printf: f({k}) detect={d}: expected outOfMemory on line {line}, got line {l.line} after {repr io.out} {repr io.err}")
+      | (r, _) => throw (IO.userError s!"printf: f({k}) detect={d}: expected outOfMemory, got {repr r}")
+  -- a length past INT_MAX (printfRes): -1 and errno EOVERFLOW, as glibc's;
+  -- no run builds 2^31 bytes in a test's time
+  IO.FS.writeFile "/tmp/lean_run_src.c" "#include <errno.h>\nint f(void) { return errno; }\n"
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "/tmp/lean_run_src.c"] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← IO.ofExcept (fullPipeline prog |>.mapError (fun e => s!"printf: errno: {repr e}"))
+  let c ← IO.ofExcept (initConfig vp "f" [] |>.mapError (fun e => s!"printf: errno: {repr e}"))
+  let some (_, eb) := c.statics["errno"]? | throw (IO.userError "printf: errno: no errno static")
+  let ld (m : Mem) := (loadBytes m (objPtr c.mem eb) 4).toOption
+  match printfRes c.mem c.statics 2147483647 with
+  | .ok (m, .int _ 2147483647) =>
+    if ld m != ld c.mem then throw (IO.userError "printf: INT_MAX: errno changed")
+  | r => throw (IO.userError s!"printf: INT_MAX: expected 2147483647, got {repr (r.map (·.2))}")
+  match printfRes c.mem c.statics 2147483648 with
+  | .ok (m, .int _ (-1)) =>
+    if ld m != some [.byte 75, .byte 0, .byte 0, .byte 0] then
+      throw (IO.userError s!"printf: past INT_MAX: expected errno 75, got {repr (ld m)}")
+  | r => throw (IO.userError s!"printf: past INT_MAX: expected -1, got {repr (r.map (·.2))}")
   -- the 0 flag with - or a precision, which -Wformat rejects, a negative *
   -- precision with it, # with a precision, and fprintf(stdin, ""): glibc's
   -- bytes, probed
@@ -5808,7 +5844,8 @@ private def runPrintf : IO Unit := do
     "width, precision and length on the edge values, as gcc and clang print them; a value for a " ++
     "conversion's counterpart not representable in both traps fmtArg in detection mode; a null or too " ++
     "short string or destination traps nullArg or arrayArg in detection mode and its access's trap in " ++
-    "defined mode, the output before it kept")
+    "defined mode, the output before it kept; a width or precision whose output passes 16 MiB ends at the " ++
+    "memory limit, nothing written; a result past INT_MAX is -1 with errno EOVERFLOW")
 
 -- formatted input (C11 7.21.6.2): each defined case of
 -- tests/locations/scanf.c, fed its stdin, gives gcc's and clang's result
@@ -5832,13 +5869,13 @@ private def runScanf : IO Unit := do
     (12, "7 y", 101010128, ""), (13, "ab", -1, "[abzzzzz]"), (14, "", 4, "[hello|wor]ld|-a-d|!]"),
     (15, "", 3060, ""), (16, "9", -108991, ""), (17, "", 14000, ""),
     (18, "", 11, ""), (19, "", 11, ""), (20, "", 1044, ""), (21, "", 11, ""), (28, "", 11, ""),
-    (29, "", 11, ""), (30, "", 1007, "")]
+    (29, "", 11, ""), (30, "", 1007, ""), (31, "", 35120, ""), (32, "", 107, "")]
   -- detection mode's trap and line
   let dt (k : Int) : Option (Trap × Nat) :=
     if k == 28 then some (.aliasViolation, 142)
     else if k == 17 then some (.scanRange, 126)
-    else if k ≥ 29 then some (.scanRange, (k + 115).toNat)
-    else if k ≥ 18 then some (.scanRange, (k + 112).toNat) else none
+    else if k == 29 || k == 30 then some (.scanRange, (k + 115).toNat)
+    else if k ≥ 18 && k ≤ 21 then some (.scanRange, (k + 112).toNat) else none
   for (k, i, v, so) in defs do
     for d in [false, true] do
       match ← runSrcIO src [.scalar (vi32 k)] (b i) d, if d then dt k else none with
@@ -5926,7 +5963,7 @@ private def runScanf : IO Unit := do
   if cc.exitCode != 0 then throw (IO.userError s!"scanf: gcc asan compile failed:\n{cc.stderr}")
   let env := #[("ASAN_OPTIONS", some "detect_invalid_pointer_pairs=2"),
     ("UBSAN_OPTIONS", some "report_error_type=1:print_summary=1")]
-  for (k, i, _, _) in defs.filter (·.1 < 18) do
+  for (k, i, _, _) in defs.filter (fun d => d.1 < 18 || d.1 > 30) do
     let (_, _, err) ← run asan k i env
     if (err.splitOn "SUMMARY").length > 1 then
       throw (IO.userError s!"scanf: f({k}) asan: expected no report, got {repr err}")

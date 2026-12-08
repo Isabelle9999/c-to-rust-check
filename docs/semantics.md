@@ -356,7 +356,7 @@ call of it is called as the program's are, a frame pushed.
 | `.exited (status : Int)` | A call of `exit` ended the run (7.22.4.4), at any call depth; `status` is its argument as given (§5.20). |
 | `.trapped (t : Trap)` | A defined-trap condition was hit; `t` names the cause (see §5). |
 | `.outOfFuel` | The fuel counter hit zero before halting. Increase fuel or check for divergence. |
-| `.outOfMemory` | An allocation would have passed the largest address, or an object is over 16 MiB, beyond any native stack (§5.2), or a static's or an array argument's block cannot be placed before the run (§5.8): a resource limit, like fuel, not a trap. |
+| `.outOfMemory` | An allocation would have passed the largest address, or an object is over 16 MiB, beyond any native stack (§5.2), or a printf conversion's width or precision is (§5.21), or a static's or an array argument's block cannot be placed before the run (§5.8): a resource limit, like fuel, not a trap. |
 | `.stuck (c : Config)` | `step?` returned `none` for a non-halted config. Never produced for a program `fullPipeline` accepts (`run_not_stuck`). |
 
 `stuck` is a diagnostic escape hatch, not a semantic outcome.
@@ -562,6 +562,7 @@ this semantics does.
 | A null pointer argument to a string.h function, a search, compare or copying one (`strlen(NULL)`, `memcmp(NULL, s, 0)`, `memcpy(NULL, s, 0)`, `strcpy(NULL, s)`; 7.1.4p1) | Undefined behavior | Detection mode traps `.trapped .nullArg`, J.2 108, at the program's call, whatever the size, as the undefined behavior sanitizer's nonnull check reports for glibc's declarations. Defined mode: with a size of 0 the call does nothing, as glibc, and a copying function returns its destination; otherwise the access traps `.trapped .nullDeref` (§5.22) |
 | A copy between overlapping objects by `memcpy`, `strcpy`, `strncpy`, `strcat` or `strncat` (`memcpy(d + 1, d, 4)`, `strcat(t, t)`; 7.24.2.1p2, 7.24.2.3p2, 7.24.2.4p2, 7.24.3.1p2, 7.24.3.2p2) | Undefined behavior | `.trapped .overlap`, J.2 100, in both modes, at the program's call, before any byte is stored, where glibc gives no stable result; the address sanitizer reports it as `memcpy-param-overlap`, `strcpy-param-overlap` and the like. Also traps where the address sanitizer does not: an empty source at `d`'s own null for `strcat` or `strncat`, and `strncpy`'s nulls written over its source. Where no byte overlaps, `strncat` with its source at `d+|d|+k+1`, just past the null it stores, does not trap, though the address sanitizer's `strncat-param-overlap` reports it. `memmove` and `memset` have no overlap (§5.22) |
 | An integer argument of a printf conversion's signed or unsigned counterpart type whose value its own type cannot represent (`printf("%u", -1)`, `printf("%d", 3000000000u)`; 7.21.6.1p9, 7.16.1.1p2) | Undefined behavior | Defined mode prints what glibc prints, the value reduced to the conversion's type as `va_arg` reads it; detection mode traps `.trapped .fmtArg`, J.2 153, on the call (§5.21) |
+| Output of `printf` or `fprintf` past `INT_MAX` bytes (J.2 163, 7.21.6.1p14), or an `sprintf` or `snprintf` length past it, which C11 gives no `int` result for (7.21.6.5p3, 7.21.6.6p3) | Undefined behavior | Not trapped, in either mode: the bytes are written or stored, and the call gives -1 with `errno` `EOVERFLOW` (75) where the program links `errno`, as glibc 2.43 gives (`printfRes`). A width or precision past 16 MiB ends the run at the memory limit first (§5.21) |
 | A converted value that the object a scanf conversion stores to cannot represent (`sscanf("99999999999", "%d", &i)`, `%u` of `-1`, `%hhd` of 300; 7.21.6.2p10) | Undefined behavior | Defined mode stores glibc's value, strtol's or strtoul's over 64 bits, saturated, reduced modulo 2^N to the object's width; detection mode traps `.trapped .scanRange`, J.2 165, on the call (§5.21) |
 | A scanf integer conversion into an object of its rank and the other signedness (`%d` into an `unsigned int *`, `%u` into an `int *`, `%hhd` into an `unsigned char *`; 7.21.6.2p12), accepted by the type check as gcc and clang accept it without `-Wformat-signedness` | Undefined behavior | Defined mode stores glibc's value reduced modulo 2^N to the object's width; detection mode traps `.trapped .scanRange`, J.2 165, on the call, whatever the value (§5.21) |
 | `sprintf` or `snprintf` whose destination overlaps a `%s` argument (7.21.6.6p2, 7.21.6.5p2) | Undefined behavior | Not detected: the output is formed from the arguments before any byte is stored, so the call stores that output and does not trap (§5.21) |
@@ -1044,7 +1045,9 @@ scope until it does.
 
 A run ends with a resource outcome instead (`outOfFuel`, `outOfMemory`,
 §4) when a budget the runner sets runs out: the step budget, which bounds
-loops and recursion alike, or the 16 MiB object limit. These are never
+loops and recursion alike, or the 16 MiB object limit, which also bounds
+a printf conversion's width and an integer conversion's precision
+(§5.21). These are never
 undefined behavior and never a result; the differential gate counts a
 defined input that exhausts fuel as a failure, because the budget is ours.
 
@@ -3528,6 +3531,9 @@ there.
   the type the conversion takes, 7.21.6.1p9, 7.21.6.2p13).  Fewer
   arguments after the format than it takes is `"too few arguments"`
   (7.21.6.1p2); more are evaluated and ignored, as p2 and 7.21.6.2p2 say.
+  An argument after the format of `void` type is `IncompleteType`: its
+  value cannot be used (6.3.2.2p1), and an argument has a
+  complete object type (6.5.2.2p4); gcc and clang reject it too.
 - **Rejected in a printf format**, each `BadFormat <callee>
   "<specification>: <reason>"`: a floating conversion, `f F e E g G a A`
   or the `L` length (`a floating conversion`: no floating types yet); `n`
@@ -3621,16 +3627,35 @@ before it and none of its own.
   the call stays written.  A destination that
   overlaps a `%s` argument (7.21.6.6p2) is not detected: the output was
   formed first, so the call stores it (§5's deviation table).
+- **Limits.**  A width, or a precision of `d i u o x X`, past 16 MiB
+  (`maxObj`, the object limit) ends the run with `outOfMemory` (§4) at
+  that conversion, before its bytes are formed, so nothing of the call
+  is written or stored; a `*` width of 20000000 and a literal precision
+  of 20000000 both do, though glibc would write them.  A `%s` precision
+  only bounds the bytes read and builds none, so it has no limit.
+- **The result past `INT_MAX`** (`printfRes`).  Each of the four gives
+  its length as an `int` (7.21.6.1p14, 7.21.6.3p3, 7.21.6.5p3,
+  7.21.6.6p3); a length past `INT_MAX` (2147483647) gives -1, after the
+  bytes are written or stored as they are, and stores `EOVERFLOW`, 75 on
+  x86-64, in `errno` when the program links it (`frontend/lib/errno.c`,
+  the configuration's statics naming `errno`), as glibc 2.43 does.  J.2
+  163 makes such output undefined for `printf` and `fprintf`, and C11
+  gives `sprintf` and `snprintf` no `int` for it: not trapped in either
+  mode (§5's deviation table).  No run builds 2^31 bytes in a test's
+  time, so `runPrintf` calls `printfRes` itself.
 - **Footprints** (§5.7): `printf` and `fprintf` write their stream,
   `sprintf` and `snprintf` the bytes they store, and all four read each
-  `%s` string, with its null or its precision's bytes; so two `printf`
+  `%s` string, with its null or its precision's bytes, and write `errno`
+  for a length past `INT_MAX`; so two `printf`
   calls in one expression, an `sprintf` beside a read of its buffer, and a
   `%s` read beside a store to its string are order notes.
 
 The arms change the streams only by `IOState.put`, so `ioCall_extends`
-and `out_extends` (`CSemantics/Frame.lean`) cover them unchanged, and the
-four reach `Step` and `step?` through the I/O constructors with no new
-case in `step_iff`.
+and `out_extends` (`CSemantics/Frame.lean`) cover them, and the four
+reach `Step` and `step?` through the I/O constructors with no new case in
+`step_iff`.  `ioCall` takes the configuration's statics, for `errno`,
+passed alike by each I/O constructor, by `step?` and in `step_iff`, and
+its error is an `Outcome`, a trap or the memory limit.
 
 The input (`ioCall`'s arms, `scanIn` and `scanCall` in
 `CSemantics/Step.lean`, `scan` in `CSemantics/Format.lean`).  Each call's
@@ -3733,8 +3758,12 @@ unterminated one (`oobDeref`, `arrayArg` in detection mode), `sprintf`
 and `snprintf` past a `char[4]` (the same), and a stream that is not one
 (`badStream`).  In Lean only: a non-null `%p` is `0x` and its
 pointer's address as `%#lx` prints it; the `0` flag with `-` or a
-precision, which `-Wformat` rejects, matches glibc's probed bytes; and
-the order notes above.
+precision, which `-Wformat` rejects, matches glibc's probed bytes; a `*`
+width of 20000000 to `printf` and a precision of 20000000 on `%d` to
+`fprintf` on stderr end with `outOfMemory` on their lines, nothing
+written, in both modes; `printfRes`, on the memory of a program that
+names `errno`, gives 2147483647 with `errno` unchanged and, at
+2147483648, -1 with `errno`'s bytes 75; and the order notes above.
 
 `runScanf` runs each defined case of `tests/locations/scanf.c` in both
 modes, fed its stdin: `d i u o x X` with and without widths, `c`, `s`,
@@ -3743,7 +3772,9 @@ its type, `i`'s three bases, white space and ordinary bytes, the
 push-back of `-x`, `12x` and `0xg`, `scanf` then `fgets` on the rest of
 the line, `EOF` at the start, the counts at matching failures, `%5c` of a
 short input, the scansets `^`, `]` first, a range and `d-a`, a local
-string, and `fscanf` of stdout, stderr and stdin;
+string, `fscanf` of stdout, stderr and stdin, `%1x` of `0x5`, which a
+width of 1 leaves no room for the prefix in, so it reads `0` and leaves
+`x` for a `%c`, and `%%%d` of `  %7`, `%%` skipping the white space;
 a later `getchar` shows each case's stdin position.  It compares each
 result and output with gcc and clang at `-O0` and `-O2`, the four out of
 range (`%d` of 99999999999, `%u` of -1, `%hhd` of 300, `%ld` of
@@ -3774,8 +3805,10 @@ and the counterparts, and compiles its render with gcc under
 `char`, `short`, `unsigned char` and `_Bool` arguments cast to `int`, an
 array and a `long` as they are, and the format under its `const char *`
 cast; and rejects fifty-five calls each with its `BadFormat` callee and
-message, `printf()` and `snprintf(b, 4)` with `ArityMismatch`, and
-`fprintf("x", "y")` with a type error.  `runOracleTest`'s cases: one
+message, `printf()` and `snprintf(b, 4)` with `ArityMismatch`,
+`fprintf("x", "y")` with a type error, and a `void` call's value after
+the format with `IncompleteType`; and runs a static initialized to
+`sizeof(printf("%d\n", 1))`, folded to 4 as `sizeof` of any call is.  `runOracleTest`'s cases: one
 accepted function with `%hhd` of an `int`, `%u` of an `int`, `%d` of an
 `unsigned int`, `%s` of an `unsigned char *`, `%hd` of a `char`, `%zd`,
 `%jd` and `%td` of a `long`, `%x` of an `int`, `%c` of an `unsigned int`,

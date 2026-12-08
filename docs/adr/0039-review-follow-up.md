@@ -2,7 +2,9 @@
 
 Status: accepted, 2026-12-07; changes 0035's streams' representation and
 library declarations, adds the trap `arrayArg` and widens `nullArg` to
-the library functions modeled in Lean, and records the open findings of
+the library functions modeled in Lean, bounds printf's widths by the
+object limit, gives its length past `INT_MAX` as glibc does, and records
+the open findings of
 the reviews of 0034 to 0038 closed
 
 ## Context
@@ -72,6 +74,42 @@ Runs of many generated inputs that print come next.
 - **`&errno`** (record finding 18): validation's names of objects with a
   constant address are the program's statics', not the library's, so
   `static int *ep = &errno;` is `NotConstantInit` (7.5p2, 6.6p9).
+- **The formatted-io review's lows** (record findings 12 to 16).
+  - `sizeof` in a static's initializer is folded in a typing context
+    with the program's string literals, as every other context has them,
+    so `static int k = sizeof(printf("%d\n", 1));` is 4, where
+    `checkFormat` found no literal and the static was a
+    `ConversionMismatch`.
+  - A `void` argument after a format is `IncompleteType` (6.3.2.2p1,
+    6.5.2.2p4), the reviewer's line in `checkFormat`, as gcc and clang
+    reject it; it ran before.
+  - scanf's hex prefix under a width and `%%`'s white-space skip get
+    cases 31 and 32 of `tests/locations/scanf.c`, the reviewer's inputs.
+  - A width, or a precision of `d i u o x X`, past `maxObj` (16 MiB)
+    ends the call with `outOfMemory` before its bytes are built, nothing
+    written or stored, where a `*` or literal width up to `INT_MAX` built
+    a list that long. `printfOut`'s error is an `Outcome`, a trap or the
+    limit, and `ioCall`'s block is in `Except Outcome`, its traps lifted
+    by `.trapped`. A `%s` precision builds no bytes and is not bounded.
+  - A length past `INT_MAX` gives -1, the bytes written or stored as they
+    are, and stores 75, glibc's `EOVERFLOW` on x86-64, in `errno` where
+    the program links `frontend/lib/errno.c` (`printfRes`), where it was
+    clamped to `INT_MAX`. `ioCall` takes the configuration's statics as a
+    new argument, passed alike by the three I/O constructor families of
+    `Step`, by `step?` and in `step_iff`; `ioCall_extends` keeps its
+    statement and axioms, its tactic now splitting the one block. C11
+    makes such output undefined (J.2 163), so §5's deviation table gains
+    a row: undefined, not trapped, glibc's -1 and `EOVERFLOW` given.
+  - VERSIONS.md's 19 to 20 entry and ADR 0036's Consequences give the
+    final state: schema 23, semantics version 20, `BadFormat`, `fmtArg`
+    and `scanRange`, and the three corpus programs that call the seven.
+  - Decided in the session that made these: the limit is checked after
+    the conversion's argument is read, so that argument's own trap
+    (`fmtArg`, `nullArg`) comes first, in the order of the reads; the
+    `errno` store is a store to a declared `int`, through `store`, not an
+    argument access, so it is not `argTrap`'s; `ioFoot` counts `errno`'s
+    four bytes as written for a length past `INT_MAX`, so the order
+    notes see it.
 - Decided in the planning of this milestone:
   - stdio in linear time: the recommended fix as written, Lists kept,
     `stdin` the unread bytes, output stored newest first with
@@ -83,7 +121,7 @@ Runs of many generated inputs that print come next.
 
 ## Grounds
 
-C11 5.1.2.3p6, 6.6p9, 6.7.6.3p15, 6.7.9p4, 7.1.3, 7.1.4p1, 7.5p2,
+C11 4p2, 5.1.2.3p6, 6.3.2.2p1, 6.5.2.2p4, 6.6p9, 6.7.6.3p15, 6.7.9p4, 7.1.3, 7.1.4p1, 7.5p2,
 7.21.6, 7.21.7, 7.24.
 
 Times of `lake exe crun <dir> main --outcome <file> --fuel 100000000`, on
@@ -142,6 +180,30 @@ corpus's detection oracle allows `arrayArg` for `heap-buffer-overflow`.
 `runLibLink` rejects `static int *ep = &errno;` with `NotConstantInit`
 for `ep`; with `sn` built from every static it is accepted.
 
+`runFormats` runs `static int k = sizeof(printf("%d\n", 1));` to 4 and
+rejects `printf("x%d\n", k, g())` with `void g(void)` as
+`IncompleteType`; without `lits` in the static's context the first is a
+`ConversionMismatch`, without the check the second runs. `runScanf` runs
+case 31, `sscanf("0x5 0x5", "%1x%c %2i", ...)`, 3 with 5, 0 and `x`, and
+case 32, `sscanf("  %7", "%%%d", ...)`, 1 with 7, the reviewer's probe
+values and gcc's and clang's at `-O0` and `-O2`; dropping `intItem`'s
+`w1 ≥ 2` bound fails case 31 and dropping the white-space skip before
+`%%` fails case 32. `runPrintf` runs case 23, a `*` width of 20000000 to
+`printf`, and case 24, a precision of 20000000 on `%d` to `fprintf` on
+stderr: each ends with `outOfMemory` on its line, nothing written, in
+both modes. No run builds 2^31 bytes in a test's time, so it calls
+`printfRes` on the memory of a program naming `errno`: 2147483647 gives
+itself with `errno` unchanged, 2147483648 gives -1 with `errno`'s bytes
+75, 0, 0, 0. The output count is J.2's entry 163, counted as ADR 0036
+counts 153 and 165: "The number of characters transmitted by a formatted
+output function is greater than INT_MAX (7.21.6.1, 7.21.6.3, 7.21.6.8,
+7.21.6.10)", the eleventh of the twelve bullets after 153 that ADR 0036
+lists, before the assignment count's, 164, and `scanRange`'s 165;
+recalled, as those were, not read from the C11 text. It names `printf`
+and `fprintf`, not `sprintf` and `snprintf`, whose length past `INT_MAX`
+C11 gives no `int` for (7.21.6.5p3, 7.21.6.6p3), undefined by omission
+(4p2); the row covers both.
+
 ## Consequences
 
 The streams change no result: every trace, status and step count is
@@ -158,7 +220,12 @@ and J.2 109, the only rows that change.
 `IOState`'s fields are now `stdin`, `outRev` and `errRev`; code that
 built one with `out` or `err` builds it with their reversals. A program
 declaring a library function with `()` and its result type, rejected
-before, runs.
+before, runs. In the same version, a printf conversion whose width or
+precision passes 16 MiB ends the run at the memory limit, and a printf
+length past `INT_MAX` is -1 with `errno` `EOVERFLOW`; no corpus program
+reaches either, so no baseline or result changes. A `void` argument
+after a format, accepted before, is rejected, and a static initialized to
+`sizeof` of a printf call, rejected before, runs.
 
 ## Alternatives considered
 

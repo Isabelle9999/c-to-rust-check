@@ -85,5 +85,8 @@ int f(int k) {
     if (k == 20) { char d[4]; printf("ok"); return sprintf(d, "abcde"); }
     if (k == 21) { char d[4]; return snprintf(d, 8, "%s", "abcdef"); }
     if (k == 22) return fprintf((FILE *)&k, "x");
+    /* past the 16 MiB limit: the memory outcome, nothing written */
+    if (k == 23) return printf("%*d", 20000000, k);
+    if (k == 24) return fprintf(stderr, "%.20000000d", k);
     return 0;
 }

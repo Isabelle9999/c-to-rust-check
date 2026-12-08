@@ -190,15 +190,13 @@ detection mode.
 ## Consequences
 
 The JSON AST schema is 23: `libs` may name the seven; no field or kind
-changes. The semantics version is unchanged: no step changes, and a run
-that reaches one of the seven ends as a call outside the core does
-(`notCore`) until their steps are added. `TypeError` gains `BadFormat`.
-No corpus program calls one of the seven, so every baseline, golden
-result and translation-validation count is unchanged. The steps of
-`printf`, `fprintf`, `sprintf` and `snprintf` (docs/semantics.md §5.21)
-then make the semantics version 20 and add `Trap.fmtArg`, and the
-steps of `scanf`, `fscanf` and `sscanf` add `Trap.scanRange` in the same
-version, with no new `Step` constructor. A program whose
+changes. The seven's steps (docs/semantics.md §5.21) make the semantics
+version 20, with no new `Step` constructor: they join `ioCall`'s family.
+`TypeError` gains `BadFormat`, and `Trap` gains `fmtArg` for printf's
+family and `scanRange` for scanf's. No existing baseline, golden result
+or translation-validation count changes; the three corpus programs above,
+`table_fmt`, `num_reader` and `line_parse`, added with version 20, call
+them. A program whose
 format is built at run time is rejected; real programs nearly always use
 literals.
 

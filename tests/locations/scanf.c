@@ -143,5 +143,11 @@ int f(int k) {
     /* the other signedness: glibc's bytes, scanRange in detection mode */
     if (k == 29) { n = sscanf("5", "%d", &x[0]); return n * 10 + (x[0] == 5); }
     if (k == 30) { unsigned char u = 0; n = sscanf("7", "%hhd", &u); return n * 1000 + u; }
+    /* no 0x under a width of 1, and %% skips white space */
+    if (k == 31) {
+        n = sscanf("0x5 0x5", "%1x%c %2i", &x[0], &c, &v[0]);
+        return n * 10000 + v[0] * 1000 + (int)x[0] * 100 + c;
+    }
+    if (k == 32) { n = sscanf("  %7", "%%%d", &v[0]); return n * 100 + v[0]; }
     return 0;
 }

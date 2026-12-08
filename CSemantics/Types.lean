@@ -794,6 +794,8 @@ def checkFormat (ctx : TyCtx) (enumTypes : List CEnumDef) (f : String) (k : Nat)
               | .spec s => s.wants.map (s.name, ·)
               | .lit _ => [])).mapError (.BadFormat f)
   let rest := tys.drop k
+  -- a void argument (6.3.2.2p1, 6.5.2.2p4)
+  if let some t := rest.find? (· matches .void _) then .error (.IncompleteType t)
   if rest.length < ws.length then bad "too few arguments"
   (ws.zip rest).zipIdx.forM fun (((n, w), t), i) =>
     if wantOk enumTypes w (argPromote t) then pure ()

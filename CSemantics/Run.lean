@@ -238,9 +238,14 @@ def ioFoot (c : Config) : CExpr → List (Bool × Nat × Nat)
         | .ok bs => [(false, 8 * p.addr, 8 * (bs.length + 1))]
         | .error _ => []
       -- the %s strings' bytes, and the output's length
+      -- errno, which a length past INT_MAX sets (printfRes)
+      let en : List (Bool × Nat × Nat) := match c.statics["errno"]? with
+        | some (_, b) => [(true, 8 * (objPtr m b).addr, 32)]
+        | none => []
       let pf (fv : Value) (as : List Value) : Option (List (Bool × Nat × Nat) × Nat) :=
         (printfOut false m fv as).toOption.map fun (bs, rs) =>
-          (rs.map fun (a, n) => (false, 8 * a, 8 * n), bs.length)
+          (rs.map (fun (a, n) => (false, 8 * a, 8 * n)) ++
+            (if bs.length > 2147483647 then en else []), bs.length)
       -- n bytes stored at q
       let st (q : Ptr) (n : Nat) : List (Bool × Nat × Nat) := [(true, 8 * q.addr, 8 * n)]
       -- each object a scan of inp stores

@@ -597,22 +597,24 @@ def streamOf (mem : Mem) (files : Std.HashMap BlockId Nat) : Value → Except Tr
 -- in its type traps fmtArg in detection mode, else is reduced to it, as
 -- va_arg reads it. %s of a null pointer is nullDeref, nullArg through
 -- argTrap at the call; with a precision it reads at most that many bytes
--- (p8)
+-- (p8). a width, or an integer conversion's precision, past the 16 MiB
+-- object limit (maxObj) ends the call at the memory limit before its
+-- bytes are built (D2)
 def printfOut (det : Bool) (mem : Mem) (fv : Value) (vs : List Value) :
-    Except Trap (List UInt8 × List (Nat × Nat)) := do
-  let .ptr _ fp := fv | throw (.notCore "io-arg")
-  match parsePrintf (← strAt det mem fp (bytesLeft mem fp)) with
+    Except Outcome (List UInt8 × List (Nat × Nat)) := do
+  let .ptr _ fp := fv | throw (.trapped (.notCore "io-arg"))
+  match parsePrintf (← (strAt det mem fp (bytesLeft mem fp)).mapError .trapped) with
   | .ok ps => go ps vs
   -- checkFormat parsed it first
-  | .error _ => throw (.notCore "format")
+  | .error _ => throw (.trapped (.notCore "format"))
 where
-  num (t : IntType) : Value → Except Trap Int
+  num (t : IntType) : Value → Except Outcome Int
     | .int _ v =>
         if v < t.minVal x86_64 || v > t.maxVal x86_64 then
-          if det then throw .fmtArg else pure (mkVal t v).toIntVal
+          if det then throw (.trapped .fmtArg) else pure (mkVal t v).toIntVal
         else pure v
-    | _ => throw (.notCore "io-arg")
-  conv (s : Spec) (as : List Value) : Except Trap (List UInt8 × List (Nat × Nat)) := do
+    | _ => throw (.trapped (.notCore "io-arg"))
+  conv (s : Spec) (as : List Value) : Except Outcome (List UInt8 × List (Nat × Nat)) := do
     let int : IntType := ⟨true, .int_⟩
     let (w, left, as) ← match s.width, as with
       | .star, a :: as => do let v ← num int a; pure (v.natAbs, s.minus || v < 0, as)
@@ -622,21 +624,23 @@ where
       | .star, a :: as => do let v ← num int a; pure (if v < 0 then none else some v.toNat, as)
       | .lit n, as => pure (some n, as)
       | _, as => pure (none, as)
-    match s.conv, as with
-    | '%', _ => pure ([37], [])
-    | 's', [.ptr _ p] =>
-        if p.addr == 0 then throw .nullDeref
-        else do
-          let bs ← match prec with
-            | some k => strUpTo det mem p (bytesLeft mem p) k
-            | none   => strAt det mem p (bytesLeft mem p)
-          -- the null too, unless the precision's bytes came first
-          let n := if prec == some bs.length then bs.length else bs.length + 1
-          pure (s.fmt w left prec (.str bs), [(p.addr, n)])
-    | 'p', [.ptr _ p] => pure (s.fmt w left prec (.ptr p.addr), [])
-    | _, [a] => do pure (s.fmt w left prec (.int (← num s.argType a)), [])
-    | _, _ => throw (.notCore "io-args")
-  go : List Piece → List Value → Except Trap (List UInt8 × List (Nat × Nat))
+    let (a, rs) ← match s.conv, as with
+      | '%', _ => return ([37], [])
+      | 's', [.ptr _ p] =>
+          if p.addr == 0 then throw (.trapped .nullDeref)
+          else do
+            let bs ← (match prec with
+              | some k => strUpTo det mem p (bytesLeft mem p) k
+              | none   => strAt det mem p (bytesLeft mem p)).mapError .trapped
+            -- the null too, unless the precision's bytes came first
+            let n := if prec == some bs.length then bs.length else bs.length + 1
+            pure (PArg.str bs, [(p.addr, n)])
+      | 'p', [.ptr _ p] => pure (.ptr p.addr, [])
+      | _, [a] => do pure (.int (← num s.argType a), [])
+      | _, _ => throw (.trapped (.notCore "io-args"))
+    if w > maxObj || ("diuoxX".contains s.conv && prec.getD 0 > maxObj) then throw .outOfMemory
+    pure (s.fmt w left prec a, rs)
+  go : List Piece → List Value → Except Outcome (List UInt8 × List (Nat × Nat))
     | [], _ => pure ([], [])
     | .lit b :: ps, vs => do
         let (o, r) ← go ps vs
@@ -688,6 +692,16 @@ def IOState.put (io : IOState) (n : Nat) (bs : List UInt8) : IOState :=
   else if n == 2 then { io with errRev := bs.reverse ++ io.errRev }
   else io
 
+-- 7.21.6.1p14: the value printf's family gives for n bytes; past INT_MAX
+-- -1, and EOVERFLOW (75) in errno where the program links it, as glibc's
+def printfRes (mem : Mem) (statics : Std.HashMap String (CType × BlockId)) (n : Nat) :
+    Except Trap (Mem × Value) := do
+  let int : IntType := ⟨true, .int_⟩
+  if n ≤ 2147483647 then return (mem, .int int n)
+  match statics["errno"]? with
+  | some (_, b) => return (← (store mem (objPtr mem b) (.int int 75)).mapError memTrap, .int int (-1))
+  | none => return (mem, .int int (-1))
+
 -- the next byte of stdin as unsigned char converted to int, or EOF at the
 -- end (7.21.7.1p2-3)
 def IOState.next (io : IOState) : Int × IOState :=
@@ -727,30 +741,35 @@ def IOState.line (io : IOState) (n : Nat) : List UInt8 :=
 -- to stdin -1, nothing read, as glibc's; sprintf stores it and a null,
 -- giving its length (7.21.6.6p2-3); snprintf(s, n, ...) stores at most
 -- n - 1 bytes of it and a null, nothing for n = 0, giving its whole
--- length (7.21.6.5p2-3). 7.21.6.2's input, by scanCall: scanf
--- (7.21.6.4p2) and fscanf (7.21.6.2p2) read stdin from its one position
+-- length (7.21.6.5p2-3); each length by printfRes. 7.21.6.2's input,
+-- by scanCall: scanf (7.21.6.4p2) and fscanf (7.21.6.2p2) read stdin from its one position
 -- and move it past the bytes consumed, so getchar and fgets read on from
 -- there; fscanf of stdout or stderr gives -1, nothing read or stored, as
 -- glibc's; sscanf reads its string to the null (7.21.6.7p2)
-def ioCall (mem : Mem) (env : Env) (files : Std.HashMap BlockId Nat) (io : IOState) (g : IoFn)
+def ioCall (mem : Mem) (env : Env) (files : Std.HashMap BlockId Nat)
+    (statics : Std.HashMap String (CType × BlockId)) (io : IOState) (g : IoFn)
     (args : List CExpr) : Except Outcome (Mem × IOState × Option Value) :=
   match g, args with
   | .exit_, [a] => do throw (.exit (toInt (← (evalDet mem env a).mapError .trapped)))
-  | _, _ => Except.mapError .trapped do
-  let vs ← args.mapM (evalDet mem env)
+  | _, _ => do
+  let vs ← (args.mapM (evalDet mem env)).mapError .trapped
   let int (v : Int) : Value := .int ⟨true, .int_⟩ v
-  let cnt (bs : List UInt8) : Value := int (min bs.length 2147483647)
+  let res (m : Mem) (bs : List UInt8) := (printfRes m statics bs.length).mapError Outcome.trapped
   -- the call's accesses through its arguments
-  let arg := argTrap env.detect
-  let str (v : Value) : Except Trap (List UInt8) := match v with
+  let arg (t : Trap) : Outcome := .trapped (argTrap env.detect t)
+  let out (o : Outcome) : Outcome := match o with
+    | .trapped t => arg t
+    | o          => o
+  let file (f : Value) := (streamOf mem files f).mapError Outcome.trapped
+  let str (v : Value) : Except Outcome (List UInt8) := match v with
     | .ptr _ p => (strAt env.detect mem p (bytesLeft mem p)).mapError arg
-    | _        => throw (.notCore "io-arg")
+    | _        => throw (.trapped (.notCore "io-arg"))
   match g, vs with
   | .putchar, [c] =>
       let b := (toInt c % 256).toNat
       return (mem, io.put 1 [UInt8.ofNat b], some (int b))
   | .fputc, [c, f] | .putc, [c, f] =>
-      let n ← streamOf mem files f
+      let n ← file f
       let b := (toInt c % 256).toNat
       if n == 0 then return (mem, io, some (int (-1)))
       return (mem, io.put n [UInt8.ofNat b], some (int b))
@@ -761,20 +780,20 @@ def ioCall (mem : Mem) (env : Env) (files : Std.HashMap BlockId Nat) (io : IOSta
   -- to stdin, all of an empty string is written
   | .fputs, [s, f] =>
       let bs ← str s
-      let n ← streamOf mem files f
+      let n ← file f
       if n == 0 then return (mem, io, some (int (if bs.isEmpty then 1 else -1)))
       return (mem, io.put n bs, some (int 1))
   | .getchar, [] =>
       let (v, io) := io.next
       return (mem, io, some (int v))
   | .getc, [f] | .fgetc, [f] =>
-      let n ← streamOf mem files f
+      let n ← file f
       if n != 0 then return (mem, io, some (int (-1)))
       let (v, io) := io.next
       return (mem, io, some (int v))
   | .fgets, [sv, nv, f] =>
-      let k ← streamOf mem files f
-      let .ptr _ q := sv | throw (.notCore "io-arg")
+      let k ← file f
+      let .ptr _ q := sv | throw (.trapped (.notCore "io-arg"))
       -- s at a byte of a live, modifiable array, stored to or not
       let _ ← (storeBytes mem q []).mapError (arg ∘ memTrap)
       let _ ← (loadBytes mem q 1).mapError (arg ∘ memTrap)
@@ -788,28 +807,34 @@ def ioCall (mem : Mem) (env : Env) (files : Std.HashMap BlockId Nat) (io : IOSta
       let m ← (storeChars env.detect mem q (bs ++ [0])).mapError arg
       return (m, { io with stdin := io.stdin.drop bs.length }, some sv)
   | .printf, fv :: as =>
-      let (bs, _) ← (printfOut env.detect mem fv as).mapError arg
-      return (mem, io.put 1 bs, some (cnt bs))
+      let (bs, _) ← (printfOut env.detect mem fv as).mapError out
+      let (m, v) ← res mem bs
+      return (m, io.put 1 bs, some v)
   | .fprintf, f :: fv :: as =>
-      let n ← streamOf mem files f
+      let n ← file f
       if n == 0 then return (mem, io, some (int (-1)))
-      let (bs, _) ← (printfOut env.detect mem fv as).mapError arg
-      return (mem, io.put n bs, some (cnt bs))
+      let (bs, _) ← (printfOut env.detect mem fv as).mapError out
+      let (m, v) ← res mem bs
+      return (m, io.put n bs, some v)
   | .sprintf, sv :: fv :: as =>
-      let (bs, _) ← (printfOut env.detect mem fv as).mapError arg
-      let .ptr _ q := sv | throw (.notCore "io-arg")
-      return (← (storeChars env.detect mem q (bs ++ [0])).mapError arg, io, some (cnt bs))
+      let (bs, _) ← (printfOut env.detect mem fv as).mapError out
+      let .ptr _ q := sv | throw (.trapped (.notCore "io-arg"))
+      let (m, v) ← res (← (storeChars env.detect mem q (bs ++ [0])).mapError arg) bs
+      return (m, io, some v)
   | .snprintf, sv :: nv :: fv :: as =>
-      let (bs, _) ← (printfOut env.detect mem fv as).mapError arg
+      let (bs, _) ← (printfOut env.detect mem fv as).mapError out
       let n := toInt nv
-      if n == 0 then return (mem, io, some (cnt bs))
-      let .ptr _ q := sv | throw (.notCore "io-arg")
-      return (← (storeChars env.detect mem q (bs.take (n - 1).toNat ++ [0])).mapError arg, io, some (cnt bs))
+      if n == 0 then
+        let (m, v) ← res mem bs
+        return (m, io, some v)
+      let .ptr _ q := sv | throw (.trapped (.notCore "io-arg"))
+      let (m, v) ← res (← (storeChars env.detect mem q (bs.take (n - 1).toNat ++ [0])).mapError arg) bs
+      return (m, io, some v)
   | .scanf, fv :: as =>
       let (m, n, r) ← (scanCall env.detect mem fv io.stdin as).mapError arg
       return (m, { io with stdin := io.stdin.drop n }, some (int r))
   | .fscanf, f :: fv :: as =>
-      let k ← streamOf mem files f
+      let k ← file f
       if k != 0 then return (mem, io, some (int (-1)))
       let (m, n, r) ← (scanCall env.detect mem fv io.stdin as).mapError arg
       return (m, { io with stdin := io.stdin.drop n }, some (int r))
@@ -818,7 +843,7 @@ def ioCall (mem : Mem) (env : Env) (files : Std.HashMap BlockId Nat) (io : IOSta
       let (m, _, r) ← (scanCall env.detect mem fv bs as).mapError arg
       return (m, io, some (int r))
   -- an arity validate rejects (ArityMismatch)
-  | _, _ => throw (.notCore "io-args")
+  | _, _ => throw (.trapped (.notCore "io-args"))
 
 -- step result: next config or terminal outcome
 inductive Next where
@@ -894,7 +919,7 @@ def step? (c : Config) : Option Next :=
                 | .none =>
                 match ioFn? f with
                 | .some g =>
-                    match ioCall (seen c.mem c.env args) c.env c.files c.io g args with
+                    match ioCall (seen c.mem c.env args) c.env c.files c.statics c.io g args with
                     | .error o             => some (.halt o)
                     | .ok (m, io, .some v) =>
                         some (.cont { c with
@@ -965,7 +990,7 @@ def step? (c : Config) : Option Next :=
                   | .none =>
                   match ioFn? f with
                   | .some g =>
-                      match ioCall (seen c.mem c.env args) c.env c.files c.io g args with
+                      match ioCall (seen c.mem c.env args) c.env c.files c.statics c.io g args with
                       | .error o             => some (.halt o)
                       | .ok (m, io, .some v) =>
                           some (.cont { c with
@@ -1040,7 +1065,7 @@ def step? (c : Config) : Option Next :=
                 | .none =>
                 match ioFn? f with
                 | .some g =>
-                    match ioCall (seen c.mem c.env args) c.env c.files c.io g args with
+                    match ioCall (seen c.mem c.env args) c.env c.files c.statics c.io g args with
                     | .error o        => some (.halt o)
                     | .ok (m, io, _)  => some (.cont { c with cont := .seq rest k, mem := m, io := io })
                 | .none =>
@@ -1239,13 +1264,13 @@ inductive Step : Config → Next → Prop
       c.cont = .seq (.decl name ty (.some (.call f args)) :: rest) k →
       heapFn? f = none →
       ioFn? f = some g →
-      ioCall (seen c.mem c.env args) c.env c.files c.io g args = .error o →
+      ioCall (seen c.mem c.env args) c.env c.files c.statics c.io g args = .error o →
       Step c (.halt o)
   | ioDecl {c name ty f args rest k g m io v} :
       c.cont = .seq (.decl name ty (.some (.call f args)) :: rest) k →
       heapFn? f = none →
       ioFn? f = some g →
-      ioCall (seen c.mem c.env args) c.env c.files c.io g args = .ok (m, io, some v) →
+      ioCall (seen c.mem c.env args) c.env c.files c.statics c.io g args = .ok (m, io, some v) →
       Step c (.cont { c with
         cont := .seq rest k
         env  := { c.env with scalars := c.env.scalars.insert name (.some v) }
@@ -1255,7 +1280,7 @@ inductive Step : Config → Next → Prop
       c.cont = .seq (.decl name ty (.some (.call f args)) :: rest) k →
       heapFn? f = none →
       ioFn? f = some g →
-      ioCall (seen c.mem c.env args) c.env c.files c.io g args = .ok (m, io, none) →
+      ioCall (seen c.mem c.env args) c.env c.files c.statics c.io g args = .ok (m, io, none) →
       Step c (.halt (.trapped (.noReturnValue f)))
   | callDeclUnknown {c name ty f args rest k} :
       c.cont = .seq (.decl name ty (.some (.call f args)) :: rest) k →
@@ -1345,14 +1370,14 @@ inductive Step : Config → Next → Prop
       c.env.scalars.contains x = true →
       heapFn? f = none →
       ioFn? f = some g →
-      ioCall (seen c.mem c.env args) c.env c.files c.io g args = .error o →
+      ioCall (seen c.mem c.env args) c.env c.files c.statics c.io g args = .error o →
       Step c (.halt o)
   | ioAssign {c x f args rest k g m io v} :
       c.cont = .seq (.assign "=" (.var x) (.call f args) :: rest) k →
       c.env.scalars.contains x = true →
       heapFn? f = none →
       ioFn? f = some g →
-      ioCall (seen c.mem c.env args) c.env c.files c.io g args = .ok (m, io, some v) →
+      ioCall (seen c.mem c.env args) c.env c.files c.statics c.io g args = .ok (m, io, some v) →
       Step c (.cont { c with
         cont := .seq rest k
         env  := { c.env with scalars := c.env.scalars.insert x (.some v) }
@@ -1363,7 +1388,7 @@ inductive Step : Config → Next → Prop
       c.env.scalars.contains x = true →
       heapFn? f = none →
       ioFn? f = some g →
-      ioCall (seen c.mem c.env args) c.env c.files c.io g args = .ok (m, io, none) →
+      ioCall (seen c.mem c.env args) c.env c.files c.statics c.io g args = .ok (m, io, none) →
       Step c (.halt (.trapped (.noReturnValue f)))
   | callAssignUnknown {c x f args rest k} :
       c.cont = .seq (.assign "=" (.var x) (.call f args) :: rest) k →
@@ -1460,13 +1485,13 @@ inductive Step : Config → Next → Prop
       c.cont = .seq (.exprstmt (.call f args) :: rest) k →
       heapFn? f = none →
       ioFn? f = some g →
-      ioCall (seen c.mem c.env args) c.env c.files c.io g args = .error o →
+      ioCall (seen c.mem c.env args) c.env c.files c.statics c.io g args = .error o →
       Step c (.halt o)
   | ioExprstmt {c f args rest k g m io v?} :
       c.cont = .seq (.exprstmt (.call f args) :: rest) k →
       heapFn? f = none →
       ioFn? f = some g →
-      ioCall (seen c.mem c.env args) c.env c.files c.io g args = .ok (m, io, v?) →
+      ioCall (seen c.mem c.env args) c.env c.files c.statics c.io g args = .ok (m, io, v?) →
       Step c (.cont { c with cont := .seq rest k, mem := m, io := io })
   | callExprstmtUnknown {c f args rest k} :
       c.cont = .seq (.exprstmt (.call f args) :: rest) k →

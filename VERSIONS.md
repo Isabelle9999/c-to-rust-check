@@ -30,7 +30,15 @@ family's stores and `sscanf`'s string too, and an access past the array
 the argument points into is the new trap `arrayArg` (J.2 109), where
 both were `nullDeref` and `oobDeref`.  Defined mode is unchanged, and so
 are the functions written in C.  `&errno` in a static's initializer is
-`NotConstantInit` (7.5p2, 6.6p9).  No baseline or defined result
+`NotConstantInit` (7.5p2, 6.6p9).  printf's family: a width, or an
+integer conversion's precision, past 16 MiB ends the run with
+`outOfMemory` before its bytes are formed, nothing of the call written,
+where the bytes were built; a length past `INT_MAX` gives -1 and stores
+`EOVERFLOW` (75) in `errno` when the program links it, as glibc 2.43,
+where it was clamped to `INT_MAX` (J.2 163, not trapped, in the
+deviation table).  A `void` argument after a format is `IncompleteType`,
+and `sizeof` of a printf call in a static's initializer is folded, where
+it was a `ConversionMismatch`.  No baseline or defined result
 changes; Battery 01's two undefined `017_signed_length_confusion`
 vectors, an `fgets` past its array, report `arrayArg` (J.2 109) where
 they reported `oobDeref` (47).
@@ -94,7 +102,8 @@ result is the number of assignments, or -1 on an input failure before the
 first.  A value the object cannot represent, or an object of the
 conversion's other signedness, traps the new `scanRange`
 (J.2 165) in detection mode and stores glibc's value in defined mode.  No
-corpus program calls one, so every baseline and result is unchanged.
+existing baseline or result changes; table_fmt, num_reader and
+line_parse, added with this version, call them.
 
 Schema v21 → v22: a static's optional `stream`, 0, 1 or 2, marks one of
 the three standard streams (C11 7.21.1p3), `stdin`, `stdout` or `stderr`,
