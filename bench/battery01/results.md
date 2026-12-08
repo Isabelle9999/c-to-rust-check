@@ -24,6 +24,8 @@ pass fraction, non-UB vectors: 139/208 (66.8%)
 
 pass fraction, non-UB vectors of test cases neither rejected nor unsupported: 139/139 (100.0%)
 
+test cases passing every non-UB vector: 27/27 (100.0%)
+
 ## Rejections
 
 | reason | test cases | vectors |

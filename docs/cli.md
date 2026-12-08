@@ -10,8 +10,8 @@ as the other scripts in this repository do).
 ## Usage
 
 ```
-lake exe crun <file.c|dir> <fn> [--fuel N] [--steps] [--detect] [--report] [--defined] [--stdin <file>] [--] <arg>...
-lake exe crun <file.c|dir> main --outcome <file> [--fuel N] [--detect] [--stdin <file>] [--] <argv>...
+lake exe crun <file.c|dir> <fn> [--fuel N] [--steps] [--detect] [--report] [--defined] [--stdin <file>] [-I <dir>]... [--] <arg>...
+lake exe crun <file.c|dir> main --outcome <file> [--fuel N] [--detect] [--stdin <file>] [-I <dir>]... [--] <argv>...
 ```
 
 The second form, the entry function `main`, is the program mode below.
@@ -34,6 +34,12 @@ The second form, the entry function `main`, is the program mode below.
   (exit 4).
 - `--fuel N` — fuel passed to the runner (default `100000`).
 - `--stdin <file>` — the run's stdin, the file's bytes (default empty).
+- `-I <dir>` — an include directory, given to the front end, which passes
+  it to the preprocessor before the repo's own headers, so a quote or
+  `<name>` include finds a header there as a native build given `-I`
+  does (`docs/semantics.md` §5.19); repeatable, searched in order.
+  Without it a quote include is searched for only in the including
+  file's directory.
 - `--steps` — print `STEPS <n>` to stderr before the result, where `<n>` is
   the number of `step?` transitions taken. stdout is unaffected by this
   flag; it is what `scripts/bench_perf.sh` uses to build the performance

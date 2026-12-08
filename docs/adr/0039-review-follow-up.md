@@ -4,8 +4,9 @@ Status: accepted, 2026-12-07; changes 0035's streams' representation and
 library declarations, adds the trap `arrayArg` and widens `nullArg` to
 the library functions modeled in Lean, bounds printf's widths by the
 object limit, gives its length past `INT_MAX` as glibc does, adds the
-document's `names` (schema 25) so messages name the source's names, and
-records the open findings of
+document's `names` (schema 25) so messages name the source's names,
+gives the front end and `crun` `-I <dir>`, fetches Battery 01 by its
+commit, and records the open findings of
 the reviews of 0034 to 0038 closed
 
 ## Context
@@ -139,6 +140,45 @@ Runs of many generated inputs that print come next.
   - `sizeof`: a use of an undefined internal function in `sizeof`'s
     operand, which 6.9p3 allows, stays rejected, now listed as not
     supported in §5.19 and ADR 0034 rather than cited as 6.9p3's rule.
+- **Header search and `-I`** (record findings 4 and 23). The front end
+  preprocesses with no `-iquote`: gcc searches the including file's own
+  directory first for a quote include, as the native builds do, so a
+  nested header's `"t.h"` that only the unit's directory holds is
+  rejected (`preprocessor: t.h: No such file or directory`, at the
+  header's line) where `-iquote <the unit's directory>` found it and
+  gcc and clang do not. `c_to_json.py` takes `-I <dir>` pairs before its
+  units and passes each to gcc before `-isystem frontend/include`, for
+  the program's units and not the library's in `frontend/lib`; `crun`
+  takes `-I <dir>` among its options and passes them on. Battery 01's
+  runner gives `crun` `-I` the test case's source directory, as the
+  test-vectors record builds a test case.
+- **A variable length array under `sizeof`** (record finding 22). In an
+  array length, a `sizeof e` whose operand holds a type name declaring
+  an array with a length naming anything but an enumeration constant has
+  a variable length array type, which `sizeof` evaluates (6.5.3.4p2), so
+  its names count and the length is `RejectVLA`, where it was
+  `RejectUnsupported(sizeof e in an array length)`.
+- **The battery runner** (record findings 19 to 21 and 24 to 27).
+  - The second pass fraction counts only the passes of the vectors it
+    divides by, those of the test cases neither rejected nor
+    unsupported; it counted every pass.
+  - A `rejected` outcome whose reason does not start `Reject`,
+    `TypeError` or `ValidationError`, a front-end crash or one of
+    `crun`'s own errors before the run, stops the runner, naming the
+    vector and `not a rejection`, where it was counted as explained.
+  - `\s`, `\S`, `\w` and `\W` stop the runner, their sets in the corpus's
+    regex engine not Python's; no pattern at the pinned commit uses one.
+  - The results give a third line, `test cases passing every non-UB
+    vector: p/n`, n the test cases neither rejected nor unsupported with
+    a vector not marked `has_ub`, p those whose every such vector passes.
+  - `scripts/fetch_battery.sh` fetches the pinned commit itself: `git
+    init`, `remote add origin`, `fetch --depth 1 --filter=blob:none
+    origin <commit>`, `sparse-checkout set Public-Tests/B01_synthetic`
+    and `checkout FETCH_HEAD`, the head still checked and a failure still
+    removing the directory, so a moved tag changes nothing.
+  - Repo text names the corpus's regex engine and its runner in another
+    language, not the project behind either, and README says that one
+    passing vector, an `atoi` out of `int`'s range, is undefined.
 - Decided in the planning of this milestone:
   - stdio in linear time: the recommended fix as written, Lists kept,
     `stdin` the unread bytes, output stored newest first with
@@ -244,6 +284,31 @@ stderr and in main's outcome file; with `srcNames` the identity they
 print `h_1`. `test_noproto_decls` fails with the two composite branches
 replaced by `proto`.
 
+`tests/test_frontend.py::test_preprocess_rejects` rejects a unit's
+`#include "sub/a.h"` whose `sub/a.h` includes `"t.h"`, present only in
+the unit's directory, at `sub/a.h:1:10`; `test_include_dirs` rejects
+`#include <local.h>` without `-I` and exports it with one;
+`test_sizeof_vla_lengths` gives `char b[sizeof(*(int (*)[n])p)];`
+`RejectVLA`, and keeps `sizeof((long)k)` and `sizeof(*(int (*)[E])p)`,
+`E` an enumeration constant, at `sizeof e`'s reason.
+`tests/test_oracle.py::test_fetch_battery_by_commit` runs the fetch
+script through a `git` that logs its arguments: the five steps in order,
+then `rev-parse HEAD`, and no `clone` and no tag;
+`test_battery_not_rejection` stops on a test case with no `main`;
+`test_battery_include_dir` passes a test case including `<local.h>` from
+its source directory; `test_battery_vectors` gives `0/0 (n/a)` for the
+second fraction of a test case with a passing and an `env` vector, where
+it gave `1/0`; `test_battery_patterns` refuses the four classes;
+`test_battery_outcomes` searches `\n$` in `e\n`, which `re.match` would
+not find, and gives the test case line `2/5 (40.0%)`;
+`test_battery_results` checks that line against the vector table.
+`test_battery_explain`'s test case that fails to build now does so by
+glibc's `__GLIBC__`, since a `stdio.h` in its source directory is the
+front end's too under `-I`. Each of these tests fails with its fix
+undone: `re.match` in `_matches`, the old numerator, a crash accepted,
+`\s` allowed, no `-I` from the runner or the front end, `-iquote` back,
+the `sizeof` operand always skipped, and a fetch by tag.
+
 ## Consequences
 
 The streams change no result: every trace, status and step count is
@@ -272,6 +337,13 @@ source's; no other output, result or step count changes. A local or tag
 renamed beside a name another function or unit has may take a higher
 `_k`; no corpus program has one, so every golden document changes only
 in its schema version and its `names`.
+A program whose nested header quotes a header only its unit's directory
+holds, accepted before, is rejected, as gcc and clang reject it; one
+whose `sizeof` in an array length has a variable length array type is
+`RejectVLA`. `c_to_json.py` and `crun` take `-I <dir>`; without it
+every output is the one before. In `bench/battery01/results.md` no row
+changes, the regenerated file gaining only `test cases passing every
+non-UB vector: 27/27 (100.0%)`, and `causes.json` stays empty.
 
 ## Alternatives considered
 

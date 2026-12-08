@@ -20,10 +20,14 @@ that fails.
 
 ## Decision
 
-- **Fetch, never vendor.** `scripts/fetch_battery.sh` fetches tag `v2`
-  into `${XDG_CACHE_HOME:-$HOME/.cache}/lean-c-semantics/battery01-<commit>`
-  with a sparse checkout of `Public-Tests/B01_synthetic`, fails unless the
-  checkout's head is `37960ee08a7c644ee66e29855eca33903f702e67`, never
+- **Fetch, never vendor.** `scripts/fetch_battery.sh` fetches the commit
+  `37960ee08a7c644ee66e29855eca33903f702e67`, tag `v2` when pinned, by
+  itself, not by the tag (ADR 0039), into
+  `${XDG_CACHE_HOME:-$HOME/.cache}/lean-c-semantics/battery01-<commit>`:
+  `git init`, `remote add origin`, `fetch --depth 1 --filter=blob:none
+  origin <commit>`, a sparse checkout of `Public-Tests/B01_synthetic` and
+  `checkout FETCH_HEAD`. It fails, removing the directory, unless the
+  checkout's head is that commit, never
   overwrites a directory holding anything else, and prints the path. A
   cached checkout is taken only when `git status --porcelain
   --untracked-files=all --ignored` prints nothing, checked before its
@@ -44,8 +48,10 @@ that fails.
   read from the outcome file, `--detect` for detection mode. A directory holding neither `main.c` nor `prog.c` is its
   `.c` files in name order. The runner builds crun once by `lake build
   crun` and runs it from the repo root, its src directory as the program.
-  The front end gets no `-I`: its `-iquote` already finds a quoted header
-  in that directory.
+  The front end gets `-I <src>` (`crun -I`, ADR 0039), as the record
+  builds a test case with `-I` its source directory, so a quote or
+  `<name>` include of a header there is found as the native builds find
+  it.
 - **Vectors.** Any key outside `argv`, `stdin`, `env`, `rc`, `stdout`,
   `stderr`, `has_ub` and `note` stops the runner. `argv` defaults to `[]`,
   `stdin` to `""`, `rc` to 0; an absent stdout or stderr is not compared.
@@ -64,22 +70,28 @@ that fails.
   with replacement: `$` outside a class becomes `\Z`, since the corpus's
   regex engine reads `$` as the end of the text only; literal characters,
   `^`, `.`, `*`, classes with ranges, negation and escapes, `\n`, `\t`,
-  `\r`, `\d`, `\D`, `\s`, `\S`, `\w`, `\W` and the escape of any other
-  ASCII character neither letter nor digit, which is that character, are
-  allowed. `\<` and `\>`, word boundaries there, a `[` inside a class,
-  `&&`, `--` or `~~` in one, and anything else stop the runner, naming the
-  vector and the pattern, when the vectors load.
+  `\r`, `\d`, `\D` and the escape of any other ASCII character neither
+  letter nor digit, which is that character, are allowed. `\<` and `\>`,
+  word boundaries there, `\s`, `\S`, `\w` and `\W`, whose sets there are
+  not Python's (ADR 0039), a `[` inside a class, `&&`, `--` or `~~` in
+  one, and anything else stop the runner, naming the vector and the
+  pattern, when the vectors load.
 - **Outcomes.** pass, fail, rejected, unsupported (env), trapped, out of
   fuel, resource (memory) and has_ub, a `has_ub` vector of a rejected or
   unsupported test case keeping that outcome; a stuck run stops the
   runner. A rejection's reason is the last line of the outcome file's `message`,
   the diagnostic crun prints on stderr for a function run, its location
-  stripped, found on the first vector that runs and given to the rest.
+  stripped, found on the first vector that runs and given to the rest;
+  one not starting `Reject`, `TypeError` or `ValidationError`, a
+  front-end crash or crun's own error, stops the runner naming the
+  vector and `not a rejection` (ADR 0039).
   Locations are relative to the src directory, rows sorted by test case
   and vector file. The fuel is 10,000,000 steps a vector, each vector's
   steps in the results. Two pass fractions: passing vectors not marked
-  `has_ub` over all of those, and over those of the test cases neither
-  rejected nor unsupported. The exit code compared is `status & 255`
+  `has_ub` over all of those, and those of the test cases neither
+  rejected nor unsupported over all of theirs; then, added by ADR 0039,
+  the test cases neither rejected nor unsupported whose every vector not
+  marked `has_ub` passes, over those with such a vector. The exit code compared is `status & 255`
   against the vector's `rc`, `rc` itself unmasked, so a vector expecting
   256 or -1 fails on any exit.
 - **Rejection reasons.** A typedef whose type the front end rejects keeps
@@ -87,7 +99,11 @@ that fails.
   house_t: RejectFloat)`, and an array length whose names other than
   enumeration constants are all under a `sizeof e` is
   `RejectUnsupported(sizeof e in an array length)`, not `RejectVLA`: it
-  is constant (6.6p6), and only `sizeof e`'s value is not yet read there.
+  is constant (6.6p6), unless its operand has a variable length array
+  type (6.5.3.4p2), and only `sizeof e`'s value is not yet read there. A
+  type name in the operand declaring an array whose length names
+  anything but an enumeration constant is such a type, and its length is
+  `RejectVLA` (ADR 0039).
 - **Explanations.** Every vector not marked `has_ub` that fails, traps or
   runs out of fuel also runs under plain gcc and clang builds: the test
   case's `.c` files in name order, built once a test case by
@@ -128,7 +144,7 @@ ignored file refused before its head is read and left as it is;
 `test_battery_vectors`
 the vector schema's defaults, an unknown key and `env`;
 `test_battery_patterns` thirteen regexes as the corpus's engine reads
-them and twelve refused; `test_battery_outcomes` every outcome, the
+them and seventeen refused, the four classes among them since ADR 0039; `test_battery_outcomes` every outcome, the
 locations, the UB report's columns, the counts and both fractions, and an
 `atoi` out of range in a vector not marked, a pass in the UB report;
 `test_battery_rc` exits 0, 255 and `exit(256)` against vectors expecting
@@ -150,7 +166,8 @@ vectors, 13 marked `has_ub`; 139 pass, 70 rejected, 12 `has_ub`, one test
 case with no vectors, and none failing, trapping or out of fuel, so no
 vector needs an explanation and `causes.json` is empty: 139/208 (66.8%)
 of the vectors not marked `has_ub` pass, and 139/139 (100.0%) of those
-of accepted test cases. The rejections are floating types (`RejectFloat`,
+of accepted test cases; all 27 accepted test cases with such a vector
+pass every one, 27/27 (100.0%), the line ADR 0039 adds. The rejections are floating types (`RejectFloat`,
 `math.h`, and two typedefs of a struct or union with a `double` member,
 each `RejectFloat` after the typedef's name), `RejectVLA`, `sizeof e` in
 an array length, `alloca.h`, `iso646.h` and `fread`.

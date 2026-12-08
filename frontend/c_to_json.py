@@ -82,13 +82,14 @@ def _loc_str(path: str, coord: object | None, col: int | None) -> str:
     return f"{file_}:{line}{col_part}"
 
 
-def _cpp(path: str) -> str:
-    """The unit as the oracle's gcc preprocesses it, line markers kept; a
-    failure is rejected at gcc's first error."""
+def _cpp(path: str, incs: list[str] | None = None) -> str:
+    """The unit as the oracle's gcc preprocesses it, line markers kept, each
+    of incs an -I directory; a failure is rejected at gcc's first error."""
     inc = os.path.join(os.path.dirname(os.path.abspath(__file__)), "include")
     res = subprocess.run(
-        ["gcc", "-E", "-std=c11", "-nostdinc", "-isystem", inc, "-iquote"]
-        + [os.path.dirname(path) or ".", path],
+        ["gcc", "-E", "-std=c11", "-nostdinc"]
+        + [a for d in incs or [] for a in ("-I", d)]
+        + ["-isystem", inc, path],
         capture_output=True,
         env={**os.environ, "LC_ALL": "C"},
     )
@@ -543,21 +544,32 @@ def _parse_int_literal(node_type: str, value: str) -> dict:  # type: ignore[type
 # ── exporter ──────────────────────────────────────────────────────────────────
 
 
-def _names(node: Any, ice: bool = False, sz: bool = False) -> set[str]:
+def _names(node: Any, ice: bool = False, sz: set[str] | None = None) -> set[str]:
     """Every identifier declared or referenced under node; with ice, of an
     offsetof only its indexes', its type and members naming no object;
-    with sz, none of a sizeof e's operand."""
+    with sz, the enumeration constants, none of a sizeof e's operand unless
+    a type name in it declares an array whose length names anything else,
+    a variable length array type, whose sizeof is evaluated (6.5.3.4p2)."""
     out: set[str] = set()
     stack = [node]
     while stack:
         n = stack.pop()
         if (
-            sz
+            sz is not None
             and isinstance(n, c_ast.UnaryOp)
             and n.op == "sizeof"
             and not isinstance(n.expr, c_ast.Typename)
         ):
-            continue
+            # an array declarator in an expression is a type name's
+            sub, vla = [n.expr], False
+            while sub and not vla:
+                m = sub.pop()
+                vla = isinstance(m, c_ast.ArrayDecl) and bool(
+                    m.dim and _names(m.dim, ice, sz) - sz
+                )
+                sub.extend(c for _, c in m.children())
+            if not vla:
+                continue
         if (
             ice
             and isinstance(n, c_ast.FuncCall)
@@ -1023,10 +1035,10 @@ class Exporter:
         elif not push:
             self._pack = None
 
-    def _parse(self, path: str) -> tuple[Any, ...]:
+    def _parse(self, path: str, incs: list[str] | None = None) -> tuple[Any, ...]:
         """A unit as gcc -E gives it: its lines, each source line's indices
         in them, and its tree."""
-        src = _cpp(path)
+        src = _cpp(path, incs)
         lines = src.split("\n")
         # each line as pycparser numbers it; a marker or a #pragma is no
         # source line
@@ -1072,12 +1084,13 @@ class Exporter:
             raise Reject("RejectUnsupported(ParseError)") from exc
         return path, lines, at, tree
 
-    def export(self, paths: list[str]) -> dict[str, Any]:
+    def export(self, paths: list[str], incs: list[str] | None = None) -> dict[str, Any]:
         """The program its units make (C11 5.1.1.1), linked by name
         (6.2.2): each internal name its own, each external name one
-        function or object."""
+        function or object; incs the program's -I directories, not the
+        library's."""
         self._main = paths[0]
-        units = [self._parse(p) for p in paths]
+        units = [self._parse(p, incs) for p in paths]
         # the library's units each unit linked so far names, in the order
         # first named, each once
         for unit in units:
@@ -1708,8 +1721,11 @@ class Exporter:
         """An array length naming anything but an enumeration constant or
         an offsetof's type and members makes a variable length array, which
         is not supported; one naming an object only in a sizeof e is
-        constant (6.6p6), but sizeof e is not yet read as one."""
-        if any(n not in self._enum_consts for n in _names(dim, True, True)):
+        constant (6.6p6), unless its operand has a variable length array
+        type (6.5.3.4p2), but sizeof e is not yet read as one."""
+        if any(
+            n not in self._enum_consts for n in _names(dim, True, self._enum_consts)
+        ):
             self._reject(coord, "RejectVLA")
         if any(n not in self._enum_consts for n in _names(dim, True)):
             self._reject(coord, "RejectUnsupported(sizeof e in an array length)")
@@ -2709,11 +2725,18 @@ class Exporter:
 
 
 def main() -> None:
-    if len(sys.argv) < 2:
-        print("usage: c_to_json.py <file.c> [<file.c> ...]", file=sys.stderr)
+    args, incs = sys.argv[1:], []
+    # -I <dir> pairs, then the units
+    while args[:1] == ["-I"] and len(args) > 2:
+        incs.append(args[1])
+        args = args[2:]
+    if not args or args[0] == "-I":
+        print(
+            "usage: c_to_json.py [-I <dir>]... <file.c> [<file.c> ...]", file=sys.stderr
+        )
         sys.exit(1)
     try:
-        result = Exporter().export(sys.argv[1:])
+        result = Exporter().export(args, incs)
         print(json.dumps(result, indent=2, sort_keys=True))
     except Reject as exc:
         print(exc.args[0], file=sys.stderr)

@@ -2977,12 +2977,19 @@ translation units, which the front end links by name into one program
   does not warn of a mismatch across units, and none of the oracle's five
   builds checks it, so the traps are the fixture's alone.
 - **Preprocessing.**  The front end runs the oracle's pinned gcc as the
-  preprocessor on each unit, `gcc -E -std=c11 -nostdinc -isystem
-  frontend/include -iquote <the unit's directory>` (`VERSIONS.md`), with
+  preprocessor on each unit, `gcc -E -std=c11 -nostdinc [-I <dir>]...
+  -isystem frontend/include <the unit>` (`VERSIONS.md`), with
   `LC_ALL=C` so its messages are matched in English, and parses its
   output.  `#include "x.h"` of the program's own headers, `#define`,
   conditionals and include guards work; a trigraph is gcc's (§5.10);
-  `#pragma pack` survives as a pragma line, `_Pragma` too (§5.17).
+  `#pragma pack` survives as a pragma line, `_Pragma` too (§5.17).  A
+  quote include is searched for first in the including file's own
+  directory, as the native builds search, so a nested header's `"t.h"`
+  that only the unit's directory holds is not found, by gcc and clang
+  either.  Each `-I <dir>` given to `c_to_json.py` before its units, or
+  to `crun` among its options, is searched next, for quote and `<name>`
+  includes alike, before the repo's headers, as a native build given
+  `-I` searches it; the library's own units in `frontend/lib` get none.
   `#include <name>` reads the repo's own header of that name (§5.20); one
   the repo has none of is rejected (`RejectUnsupported(include <name>)`)
   at gcc's location; any other failure of gcc is
@@ -4362,14 +4369,16 @@ clang.
 ### Battery 01's executable vectors
 
 **What runs.** `scripts/fetch_battery.sh` fetches Battery 01 of the public
-test corpus at its pinned commit, a sparse checkout of
+test corpus at its pinned commit, fetching that commit itself rather than
+a tag, a sparse checkout of
 `Public-Tests/B01_synthetic` in the user's cache, and nothing of it enters
 the repo; a cached checkout with an edited, added or ignored file is
 refused, not used.  `bench/battery.py` runs its 43 executable test cases, the ones
 with `test_case/src/*.c` and `test_vectors/` and no `runner/src/main.rs`;
 the library test cases, whose vectors drive a harness in another language,
 are not run.  A test case's `.c` files are its translation units, given to
-`crun` as a directory, and each vector, `test_vectors/*.json`, runs as
+`crun` as a directory with `-I` that directory, as a native build of the
+test case is given it (§5.19), and each vector, `test_vectors/*.json`, runs as
 `main` with `argv[0]` `./driver`, then its `argv`, and its `stdin`
 (§5.20).  A vector not marked `has_ub` runs in defined mode
 (`crun --outcome`); one marked `has_ub`, with any value, runs in
@@ -4392,23 +4401,31 @@ syntax is not Python's, so each is translated and any construct beyond the
 corpus's few stops the run rather than being read as Python would read
 it: `$` is the end of the text only (`\Z`), an escape of an ASCII
 character that is neither a letter nor a digit is that character, `\d`,
-`\s`, `\w`, their negations and `\n`, `\t`, `\r` are kept, and
-alternation, groups, repetition other than `*`, `\b`, `\<` and nested or
-set-operation classes are refused.  A vector with `env` is reported as
-unsupported.
+`\D`, `\n`, `\t` and `\r` are kept, and alternation, groups, repetition
+other than `*`, `\b`, `\<`, nested or set-operation classes, and `\s`,
+`\S`, `\w` and `\W`, whose sets in that engine are not Python's, are
+refused; no pattern at the pinned commit uses one of the four.  A vector
+with `env` is reported as unsupported.
 
 **Outcomes.** Each vector is one of: pass; fail, its exit code, stdout or
 stderr not the vector's; rejected, by the front end or `validate`, with the
-reason; unsupported (env); trapped, on a vector not marked `has_ub`; out of
+reason, which starts `Reject`, `TypeError` or `ValidationError`, the
+runner stopping, naming the vector and `not a rejection`, on any other,
+a front-end crash or one of `crun`'s own errors; unsupported (env);
+trapped, on a vector not marked `has_ub`; out of
 fuel, with the fuel used; resource (memory); has_ub, for every vector
 marked so; and a test case with no vector is listed as no vectors.  The
-results give two pass fractions: over every vector not marked `has_ub`,
-and over the vectors not marked `has_ub` of the test cases neither
-rejected nor unsupported.  At the pinned commit 139 vectors pass, 70 are
-rejected (one of them marked `has_ub`), 12 more are marked `has_ub`, and
-none fails, traps or runs out of fuel: 139/208 (66.8%) of the vectors
-not marked `has_ub` pass, and 139/139 (100.0%) of those of accepted test
-cases.  `008_long_run`'s only vector is `76.json.bak`, set aside in the
+results give two pass fractions, over every vector not marked `has_ub`,
+and the passes among the vectors not marked `has_ub` of the test cases
+neither rejected nor unsupported over those vectors, then the test cases
+neither rejected nor unsupported whose every vector not marked `has_ub`
+passes, over those with such a vector.  At the pinned commit 139
+vectors pass, 70 are rejected (one of them marked `has_ub`), 12 more are
+marked `has_ub`, and none fails, traps or runs out of fuel: 139/208
+(66.8%) of the vectors not marked `has_ub` pass, 139/139 (100.0%) of
+those of accepted test cases, and 27/27 (100.0%) accepted test cases
+pass every such vector, one passing vector being the undefined `atoi`
+above.  `008_long_run`'s only vector is `76.json.bak`, set aside in the
 corpus, so it has no vectors.
 
 **Rejection reasons.**
@@ -4431,7 +4448,11 @@ corpus, so it has no vectors.
   `037_cast_to_char_ptr_int_no_strict_aliasing`'s `char raw[sizeof(x)]`
   is not a variable length array: `sizeof(x)` is an integer constant
   expression (6.6p6), so by 6.7.6.2p4 the array has a constant size, and
-  gcc and clang with `-Wvla` accept it.  `sizeof e` is not yet an integer
+  gcc and clang with `-Wvla` accept it.  A `sizeof e` is constant unless
+  its operand has a variable length array type (6.5.3.4p2), a type name
+  in it declaring an array whose length names anything but an
+  enumeration constant, and such a length is `RejectVLA`.  `sizeof e` is
+  not yet an integer
   constant expression here (§5.2), so this defined program is rejected: a
   front-end gap, whose fix, `sizeof` in an array length through the
   elaborator, is a later item.

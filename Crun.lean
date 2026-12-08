@@ -61,8 +61,8 @@ where
       let rest ← go restP restToks
       some (.scalar v :: rest)
 
-private def usage := "usage: crun <file.c|dir> <fn> [--fuel N] [--steps] [--detect] [--report] [--defined] [--stdin <file>] [--] <arg>...\n" ++
-  "       crun <file.c|dir> main --outcome <file> [--fuel N] [--detect] [--stdin <file>] [--] <argv>..."
+private def usage := "usage: crun <file.c|dir> <fn> [--fuel N] [--steps] [--detect] [--report] [--defined] [--stdin <file>] [-I <dir>]... [--] <arg>...\n" ++
+  "       crun <file.c|dir> main --outcome <file> [--fuel N] [--detect] [--stdin <file>] [-I <dir>]... [--] <argv>..."
 
 -- a rejection before the run: main's in its outcome file, which the
 -- program cannot write, else on stderr
@@ -102,33 +102,35 @@ private def report (file : String) (n : Nat) (r : RunResult) (structs : List CSt
   | .outOfMemory l => [("outcome", "resource"), ("limit", "memory"), ("loc", loc l), ("steps", n)]
   | .stuck _ => [("outcome", "stuck"), ("steps", n)])
 
--- scan CLI tokens for --fuel N, --steps, --stdin <file> and --outcome
--- <file>, collecting the rest as argument tokens in order (array args are
+-- scan CLI tokens for --fuel N, --steps, --stdin <file>, --outcome
+-- <file> and -I <dir>, the front end's include directories, collecting the rest as argument tokens in order (array args are
 -- "<len> <elem0> <elem1> ..." per parseArgs), and --detect, --report and
 -- --defined as mode flags. for main the options end at the first other
 -- token, which starts its argv; for any entry they end at --, which is not
 -- passed on
 private def scanArgs (isMain : Bool) : List String → Nat → Bool → Option String → Option String →
-    List String → List String →
-    Except String (Nat × Bool × Option String × Option String × List String × List String)
-  | [], fuel, steps, inp, out, fl, toks => .ok (fuel, steps, inp, out, fl, toks)
-  | "--" :: rest, fuel, steps, inp, out, fl, toks => .ok (fuel, steps, inp, out, fl, toks ++ rest)
-  | "--fuel" :: n :: rest, _, steps, inp, out, fl, toks =>
+    List String → List String → List String →
+    Except String (Nat × Bool × Option String × Option String × List String × List String × List String)
+  | [], fuel, steps, inp, out, fl, incs, toks => .ok (fuel, steps, inp, out, fl, incs, toks)
+  | "--" :: rest, fuel, steps, inp, out, fl, incs, toks => .ok (fuel, steps, inp, out, fl, incs, toks ++ rest)
+  | "--fuel" :: n :: rest, _, steps, inp, out, fl, incs, toks =>
       match n.toNat? with
-      | .some f => scanArgs isMain rest f steps inp out fl toks
+      | .some f => scanArgs isMain rest f steps inp out fl incs toks
       | .none   => .error s!"bad --fuel value: {n}"
-  | ["--fuel"], _, _, _, _, _, _ => .error "--fuel requires a value"
-  | "--stdin" :: f :: rest, fuel, steps, _, out, fl, toks => scanArgs isMain rest fuel steps (some f) out fl toks
-  | ["--stdin"], _, _, _, _, _, _ => .error "--stdin requires a file"
-  | "--outcome" :: f :: rest, fuel, steps, inp, _, fl, toks => scanArgs isMain rest fuel steps inp (some f) fl toks
-  | ["--outcome"], _, _, _, _, _, _ => .error "--outcome requires a file"
-  | "--steps" :: rest, fuel, _, inp, out, fl, toks => scanArgs isMain rest fuel true inp out fl toks
-  | "--detect" :: rest, fuel, steps, inp, out, fl, toks => scanArgs isMain rest fuel steps inp out (fl ++ ["--detect"]) toks
-  | "--report" :: rest, fuel, steps, inp, out, fl, toks => scanArgs isMain rest fuel steps inp out (fl ++ ["--report"]) toks
-  | "--defined" :: rest, fuel, steps, inp, out, fl, toks => scanArgs isMain rest fuel steps inp out (fl ++ ["--defined"]) toks
-  | tok :: rest, fuel, steps, inp, out, fl, toks =>
-      if isMain then .ok (fuel, steps, inp, out, fl, toks ++ tok :: rest)
-      else scanArgs isMain rest fuel steps inp out fl (toks ++ [tok])
+  | ["--fuel"], _, _, _, _, _, _, _ => .error "--fuel requires a value"
+  | "--stdin" :: f :: rest, fuel, steps, _, out, fl, incs, toks => scanArgs isMain rest fuel steps (some f) out fl incs toks
+  | ["--stdin"], _, _, _, _, _, _, _ => .error "--stdin requires a file"
+  | "--outcome" :: f :: rest, fuel, steps, inp, _, fl, incs, toks => scanArgs isMain rest fuel steps inp (some f) fl incs toks
+  | ["--outcome"], _, _, _, _, _, _, _ => .error "--outcome requires a file"
+  | "--steps" :: rest, fuel, _, inp, out, fl, incs, toks => scanArgs isMain rest fuel true inp out fl incs toks
+  | "--detect" :: rest, fuel, steps, inp, out, fl, incs, toks => scanArgs isMain rest fuel steps inp out (fl ++ ["--detect"]) incs toks
+  | "--report" :: rest, fuel, steps, inp, out, fl, incs, toks => scanArgs isMain rest fuel steps inp out (fl ++ ["--report"]) incs toks
+  | "--defined" :: rest, fuel, steps, inp, out, fl, incs, toks => scanArgs isMain rest fuel steps inp out (fl ++ ["--defined"]) incs toks
+  | "-I" :: d :: rest, fuel, steps, inp, out, fl, incs, toks => scanArgs isMain rest fuel steps inp out fl (incs ++ [d]) toks
+  | ["-I"], _, _, _, _, _, _, _ => .error "-I requires a directory"
+  | tok :: rest, fuel, steps, inp, out, fl, incs, toks =>
+      if isMain then .ok (fuel, steps, inp, out, fl, incs, toks ++ tok :: rest)
+      else scanArgs isMain rest fuel steps inp out fl incs (toks ++ [tok])
 
 def main (args : List String) : IO Unit := do
   if args.length < 2 then exitWith 1 usage
@@ -136,7 +138,7 @@ def main (args : List String) : IO Unit := do
   let fn   := args[1]!
   -- main: a program run, its argv the tokens after the options
   let isMain := fn == "main"
-  let (fuel, steps, inp, out, opts, argToks) ← match scanArgs isMain (args.drop 2) 100000 false none none [] [] with
+  let (fuel, steps, inp, out, opts, incs, argToks) ← match scanArgs isMain (args.drop 2) 100000 false none none [] [] [] with
     | .ok r    => pure r
     | .error e => exitWith 1 s!"crun: {e}"
   -- --detect: detection mode (ADR 0017); --report runs in it too, unless
@@ -163,7 +165,7 @@ def main (args : List String) : IO Unit := do
       | .some f => pure (path f :: other f)
       | .none   => if cs.isEmpty then exitWith 1 s!"crun: no .c file in {file}" else pure (other "")
     else pure [file]
-  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py"] ++ units.toArray }
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py"] ++ (incs.flatMap (["-I", ·])).toArray ++ units.toArray }
   if fe.exitCode != 0 then reject out 1 fe.stderr.trimAscii.toString
   let prog : CProgram ← match (do
       let j ← Lean.Json.parse fe.stdout

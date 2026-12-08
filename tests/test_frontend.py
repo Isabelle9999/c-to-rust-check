@@ -1884,10 +1884,15 @@ def test_col_map() -> None:
 def test_preprocess_rejects(tmp_path: Any) -> None:
     """A standard header the repo has none of, a missing header and
     #error, each at gcc's location, and a rejection in a header at the
-    header's; on a line gcc rewrites, at the source's column."""
+    header's; on a line gcc rewrites, at the source's column; a nested
+    header's quote include not found from its own directory, as the
+    native builds find none."""
     (tmp_path / "std.h").write_text("int a;\n#include <setjmp.h>\n")
     (tmp_path / "plus.h").write_text("int h(void) { return +1; }\n")
     (tmp_path / "tab.h").write_text("int h(void) {\treturn  +1; }\n")
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "a.h").write_text('#include "t.h"\n')
+    (tmp_path / "t.h").write_text("int t;\n")
     cases = [
         ("#include <setjmp.h>\n", "t0.c:1:10", "include <setjmp.h>"),
         (
@@ -1900,6 +1905,11 @@ def test_preprocess_rejects(tmp_path: Any) -> None:
         ('#include "plus.h"\n', "plus.h:1:23", "UnaryOp.op=+"),
         ('#include "tab.h"\n', "tab.h:1:24", "UnaryOp.op=+"),
         ("int g(void) {\n\t\treturn  1  +  +2;\n}\n", "t6.c:2:18", "UnaryOp.op=+"),
+        (
+            '#include "sub/a.h"\n',
+            "sub/a.h:1:10",
+            "preprocessor: t.h: No such file or directory",
+        ),
     ]
     for i, (src, loc, error) in enumerate(cases):
         path = tmp_path / f"t{i}.c"
@@ -1910,6 +1920,66 @@ def test_preprocess_rejects(tmp_path: Any) -> None:
         assert result.returncode == 2, src
         expected = f"{tmp_path}/{loc}: RejectUnsupported({error})"
         assert result.stderr.strip() == expected, src
+
+
+def test_include_dirs(tmp_path: Any) -> None:
+    """An -I directory before the units: a <name> include of a header in
+    the unit's directory is found with it, rejected without it; -I with no
+    unit is a usage error."""
+    (tmp_path / "local.h").write_text("#define K 3\n")
+    path = tmp_path / "m.c"
+    path.write_text("#include <local.h>\nint f(void) { return K; }\n")
+    cases = [
+        ([], 2, f"{path}:1:10: RejectUnsupported(include <local.h>)"),
+        (["-I", str(tmp_path)], 0, ""),
+        (["-I", str(tmp_path), "-I", str(tmp_path / "none")], 0, ""),
+    ]
+    for args, code, err in cases:
+        result = subprocess.run(
+            ["python3", _FRONTEND] + args + [str(path)], capture_output=True, text=True
+        )
+        assert (result.returncode, result.stderr.strip()) == (code, err), args
+        if code == 0:
+            ret = json.loads(result.stdout)["functions"][0]["body"][0]
+            assert ret["value"]["value"] == 3, ret
+    for args in (["-I"], ["-I", str(tmp_path)]):
+        result = subprocess.run(
+            ["python3", _FRONTEND] + args, capture_output=True, text=True
+        )
+        assert result.returncode == 1 and "usage" in result.stderr, args
+
+
+_SIZEOF_VLA = [
+    # a pointer to a variable length array: its sizeof is evaluated
+    ("char b[sizeof(*(int (*)[n])p)];", "RejectVLA"),
+    ("char b[sizeof((long)k)];", "RejectUnsupported(sizeof e in an array length)"),
+    (
+        "char b[sizeof(*(int (*)[E])p)];",
+        "RejectUnsupported(sizeof e in an array length)",
+    ),
+]
+
+
+def test_sizeof_vla_lengths(tmp_path: Any) -> None:
+    """A sizeof e in an array length whose operand has a variable length
+    array type makes the array one (6.5.3.4p2); a type name with no array,
+    or one whose length is an enumeration constant, keeps sizeof e's
+    reason."""
+    for i, (decl, why) in enumerate(_SIZEOF_VLA):
+        path = tmp_path / f"t{i}.c"
+        path.write_text(
+            "enum { E = 3 };\n"
+            "int f(int n, void *p, long k) {\n"
+            f"  {decl}\n"
+            "  (void)n; (void)p; (void)k;\n"
+            "  return (int)sizeof b;\n"
+            "}\n"
+        )
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+        )
+        assert result.returncode == 2, decl
+        assert result.stderr.strip() == f"{path}:3:8: {why}", (decl, result.stderr)
 
 
 _SPLIT_SRC = (

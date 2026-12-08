@@ -120,9 +120,14 @@ mismatch across units, and none of the oracle's five builds checks it.
   how an external declaration whose type crosses units through a tag is
   checked.
 - **The preprocessor.** Each unit is read as the oracle's pinned gcc
-  preprocesses it: `gcc -E -std=c11 -nostdinc -iquote <the unit's
-  directory>`, run with `LC_ALL=C` so its messages can be matched; the
-  command is in `VERSIONS.md`. `#include "x.h"`, `#define`, conditionals
+  preprocesses it: `gcc -E -std=c11 -nostdinc <the unit>`, run with
+  `LC_ALL=C` so its messages can be matched; the command is in
+  `VERSIONS.md`. A quote include is searched for in the including file's
+  own directory, as the native builds search, and nowhere else; the
+  `-iquote <the unit's directory>` this change first passed also found a
+  nested header's `"t.h"` in the unit's directory, which gcc and clang
+  do not, and ADR 0039 dropped it and added `-I <dir>`.
+  `#include "x.h"`, `#define`, conditionals
   and include guards work, a trigraph is what gcc makes of it (5.2.1.1),
   and `#pragma pack` survives as a pragma line. `RejectPreprocessor` is
   gone. `#include <name>` is rejected (`include <name>`) at gcc's location
@@ -228,7 +233,9 @@ statics and keeps tags per unit. A run-time check in `evalCallArgs`: every
 call would carry the declaration it went through, and the three call
 positions of `step?`, `Step` and `step_iff` would each gain a mismatch
 branch, where the mismatch is known before the run and one statement
-carries it. `-I` the program's directory: `#include <x.h>` would find the
-program's own `x.h`, though `<...>` is rejected until the standard headers
-exist; `-iquote` searches the places the native builds search for a quote
-include.
+carries it. `-I` the program's directory always: `#include <x.h>` would
+find the program's own `x.h` though no native build was given that
+directory; it is passed only when asked for, as `-I <dir>` (ADR 0039).
+`-iquote` the unit's directory: it searches more than the native builds
+do, finding a nested header's `"t.h"` in the unit's directory where gcc
+and clang find none, so ADR 0039 dropped it.
