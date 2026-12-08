@@ -166,7 +166,7 @@ _ITYPE_MAP: dict[tuple[str, ...], str] = {
 # headers or its own declarations: each with its prototype's result and
 # parameter types and its clause, 7.22.3's allocation functions, 7.21.6's
 # formatted i/o, whose parameter lists end in "..." for the ellipsis,
-# 7.21.7's character i/o, 7.22.4.4's exit, 7.22.1's conversions, 7.22.6's
+# 7.21.7's character i/o, 7.21.8.1's fread, 7.22.4.4's exit, 7.22.1's conversions, 7.22.6's
 # abs and div and 7.24's copying, search and compare functions, 7.4's
 # character handling and
 # 7.11.1.1's setlocale; size_t as unsigned long on x86-64;
@@ -193,6 +193,7 @@ _LIB_PROTOS: dict[str, tuple[object, list[object], str]] = {
     "fgets": ({"ptr": "char"}, [{"ptr": "char"}, "int", _FILEP], "7.21.7.2"),
     "fputc": ("int", ["int", _FILEP], "7.21.7.3"),
     "fputs": ("int", [_CSTR, _FILEP], "7.21.7.4"),
+    "fread": ("ulong", [_VOIDP, "ulong", "ulong", _FILEP], "7.21.8.1"),
     "getc": ("int", [_FILEP], "7.21.7.5"),
     "getchar": ("int", [], "7.21.7.6"),
     "putc": ("int", ["int", _FILEP], "7.21.7.7"),

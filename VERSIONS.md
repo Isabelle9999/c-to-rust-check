@@ -1,6 +1,6 @@
 # VERSIONS
 JSON AST schema: 26
-Semantics version: 22
+Semantics version: 23
 
 The Lean importer accepts only schema_version 26.  Documents with a missing or
 different schema_version are rejected before any other field is read, with an error
@@ -14,7 +14,8 @@ operand names to `{"type": T}`, or `{"type": T, "init": E}` for an array
 of unknown size its initializer completes, as declared at that point; a
 parameter's array type is the pointer it is adjusted to.  The importer
 folds such a `sizeof` to its value; one without `vars` reads as before
-(ADR 0040).  No other field or kind changes.
+(ADR 0040).  `libs` may name `fread` (7.21.8.1), which `stdio.h`
+declares.  No other field or kind changes.
 
 Schema v24 → v25: an optional top-level `names` object maps each name the
 front end emitted in place of a source name (a renamed internal function
@@ -37,6 +38,17 @@ Schema v22 → v23: `libs` may name 7.21.6's seven functions (`printf`,
 `fprintf`, `sprintf`, `snprintf`, `scanf`, `fscanf`, `sscanf`), whose
 prototypes end in `...`, the front end reading a library prototype's
 ellipsis; no field or kind changes.
+
+Semantics version 22 → 23: `fread` (C11 7.21.8.1, ADR 0040) on the
+standard streams, a step of `ioCall` as `fgets` is: the stream, then the
+request `size * nmemb` modulo 2^64; a request of 0 gives 0, a null
+pointer then `nullArg` in detection mode; otherwise the destination
+checked as `fgets`'s, 0 from stdout or stderr, and from stdin the
+request's bytes, or all it has, stored and read, the result `nmemb` or
+the bytes read divided by `size`, a partial element at the end stored
+and not counted, as glibc 2.43.  Battery 01's two `028_strchr` vectors,
+rejected as `fread` undeclared, run.  No other baseline or result
+changes.
 
 Semantics version 21 → 22: the library's argument traps (C11 7.1.4p1,
 ADR 0039).  The functions modeled in Lean, the copying functions and

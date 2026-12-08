@@ -222,7 +222,8 @@ end
 -- the bits an I/O call e touches as c's next step makes it (ioCall): its
 -- stream, a byte below every block (Mem.empty) at 1 for stdin, whose
 -- position all reads share, 2 for stdout, 3 for stderr; the bytes fgets
--- stores (7.21.7.2p2), and sprintf and snprintf (7.21.6.5p2, 7.21.6.6p2);
+-- stores (7.21.7.2p2), fread from stdin (7.21.8.1p2), and sprintf and
+-- snprintf (7.21.6.5p2, 7.21.6.6p2);
 -- the string puts and fputs read, and each %s string printf's family
 -- reads (printfOut); each object scanf's family stores and the string
 -- sscanf reads (scanIn); the bytes 7.24's copying functions read and
@@ -323,6 +324,10 @@ def ioFoot (c : Config) : CExpr → List (Bool × Nat × Nat)
                   if j > 0 then j + 1 else 0
                 else 0
               on k ++ (if len > 0 then [(true, 8 * q.addr, 8 * len)] else [])
+          -- the request's bytes, or all stdin has
+          | some (.ok k), .fread, [.ptr _ q, sv, nv, _] =>
+              let n := if k == 0 then min ((toInt sv * toInt nv).toNat % 2 ^ 64) c.io.stdin.length else 0
+              on k ++ (if n > 0 then [(true, 8 * q.addr, 8 * n)] else [])
           | some (.ok k), .fputs, [.ptr _ p, _] => on k ++ rd p
           | some (.ok k), _, _ => on k
           | _, _, _ => []

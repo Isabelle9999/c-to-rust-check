@@ -647,10 +647,10 @@ def heapSig : HeapFn → CType × List Param
       [⟨"s1", .ptr (.scalar mkCharType false) false⟩, ⟨"s2", .ptr (.scalar mkCharType true) false⟩,
        ⟨"n", .scalar x86_64.size false⟩])
 
--- C11 7.21.7: the character input and output functions, by name, 7.21.6's
--- formatted ones and 7.22.4.4's exit
+-- C11 7.21.7: the character input and output functions, by name, 7.21.8.1's
+-- fread, 7.21.6's formatted ones and 7.22.4.4's exit
 inductive IoFn where
-  | putchar | puts | fputs | fputc | putc | getchar | getc | fgetc | fgets | exit_
+  | putchar | puts | fputs | fputc | putc | getchar | getc | fgetc | fgets | fread | exit_
   | printf | fprintf | sprintf | snprintf | scanf | fscanf | sscanf
   deriving Repr, BEq
 
@@ -664,6 +664,7 @@ def ioFn? : String → Option IoFn
   | "getc"    => some .getc
   | "fgetc"   => some .fgetc
   | "fgets"   => some .fgets
+  | "fread"   => some .fread
   | "exit"    => some .exit_
   | "printf"  => some .printf
   | "fprintf" => some .fprintf
@@ -682,7 +683,7 @@ def IoFn.variadic : IoFn → Bool
 def libVariadic (n : String) : Bool := (ioFn? n).any (·.variadic)
 
 -- each one's own prototype (7.21.6.1p1 to 7.21.6.7p1, 7.21.7.1p1 to
--- 7.21.7.9p1, 7.22.4.4p1), FILE * a pointer to the incomplete struct
+-- 7.21.7.9p1, 7.21.8.1p1, 7.22.4.4p1), FILE * a pointer to the incomplete struct
 -- __file, parameters named as the standard names them; 7.21.6's fixed
 -- ones, before the ellipsis
 def ioSig : IoFn → CType × List Param :=
@@ -708,6 +709,9 @@ def ioSig : IoFn → CType × List Param :=
   | .fgetc   => (int, [⟨"stream", file⟩])
   | .fgets   => (.ptr (.scalar mkCharType false) false,
       [⟨"s", .ptr (.scalar mkCharType false) false⟩, ⟨"n", int⟩, ⟨"stream", file⟩])
+  | .fread   => (.scalar x86_64.size false,
+      [⟨"ptr", .ptr (.void false) false⟩, ⟨"size", .scalar x86_64.size false⟩,
+       ⟨"nmemb", .scalar x86_64.size false⟩, ⟨"stream", file⟩])
   | .exit_   => (.void false, [⟨"status", int⟩])
 
 -- a library function's prototype, by name

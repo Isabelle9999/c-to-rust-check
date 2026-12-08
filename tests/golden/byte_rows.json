@@ -1,0 +1,4162 @@
+{
+  "file": "main.c",
+  "functions": [
+    {
+      "body": [
+        {
+          "kind": "decl",
+          "loc": {
+            "col": 19,
+            "line": 13
+          },
+          "name": "i",
+          "type": "ulong"
+        },
+        {
+          "expr": {
+            "args": [
+              {
+                "bytes": [
+                  37,
+                  48,
+                  56,
+                  108,
+                  120,
+                  32,
+                  32
+                ],
+                "kind": "strlit"
+              },
+              {
+                "kind": "var",
+                "name": "off"
+              }
+            ],
+            "kind": "call",
+            "name": "printf"
+          },
+          "kind": "exprstmt",
+          "loc": {
+            "col": 5,
+            "line": 14
+          }
+        },
+        {
+          "body": [
+            {
+              "cond": {
+                "kind": "binop",
+                "l": {
+                  "kind": "var",
+                  "name": "i"
+                },
+                "op": "<",
+                "r": {
+                  "kind": "var",
+                  "name": "n"
+                }
+              },
+              "else": [
+                {
+                  "expr": {
+                    "args": [
+                      {
+                        "bytes": [
+                          32,
+                          32,
+                          32
+                        ],
+                        "kind": "strlit"
+                      }
+                    ],
+                    "kind": "call",
+                    "name": "printf"
+                  },
+                  "kind": "exprstmt",
+                  "loc": {
+                    "col": 13,
+                    "line": 19
+                  }
+                }
+              ],
+              "kind": "if",
+              "loc": {
+                "col": 9,
+                "line": 16
+              },
+              "then": [
+                {
+                  "expr": {
+                    "args": [
+                      {
+                        "bytes": [
+                          37,
+                          48,
+                          50,
+                          120,
+                          32
+                        ],
+                        "kind": "strlit"
+                      },
+                      {
+                        "e": {
+                          "base": {
+                            "kind": "var",
+                            "name": "b"
+                          },
+                          "idx": {
+                            "kind": "var",
+                            "name": "i"
+                          },
+                          "kind": "index"
+                        },
+                        "kind": "cast",
+                        "type": "uint"
+                      }
+                    ],
+                    "kind": "call",
+                    "name": "printf"
+                  },
+                  "kind": "exprstmt",
+                  "loc": {
+                    "col": 13,
+                    "line": 17
+                  }
+                }
+              ]
+            }
+          ],
+          "cond": {
+            "kind": "binop",
+            "l": {
+              "kind": "var",
+              "name": "i"
+            },
+            "op": "<",
+            "r": {
+              "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
+              "value": 8
+            }
+          },
+          "init": {
+            "kind": "assign",
+            "lhs": {
+              "kind": "var",
+              "name": "i"
+            },
+            "loc": {
+              "col": 10,
+              "line": 15
+            },
+            "op": "=",
+            "rhs": {
+              "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
+              "value": 0
+            }
+          },
+          "kind": "for",
+          "loc": {
+            "col": 5,
+            "line": 15
+          },
+          "step": {
+            "expr": {
+              "kind": "incdec",
+              "op": "++",
+              "pos": "post",
+              "target": {
+                "kind": "var",
+                "name": "i"
+              }
+            },
+            "kind": "exprstmt",
+            "loc": {
+              "col": 24,
+              "line": 15
+            }
+          }
+        },
+        {
+          "expr": {
+            "args": [
+              {
+                "kind": "intlit",
+                "radix": "char",
+                "suffix": "",
+                "value": 124
+              }
+            ],
+            "kind": "call",
+            "name": "putchar"
+          },
+          "kind": "exprstmt",
+          "loc": {
+            "col": 5,
+            "line": 21
+          }
+        },
+        {
+          "body": [
+            {
+              "expr": {
+                "args": [
+                  {
+                    "cond": {
+                      "kind": "binop",
+                      "l": {
+                        "kind": "binop",
+                        "l": {
+                          "base": {
+                            "kind": "var",
+                            "name": "b"
+                          },
+                          "idx": {
+                            "kind": "var",
+                            "name": "i"
+                          },
+                          "kind": "index"
+                        },
+                        "op": ">=",
+                        "r": {
+                          "kind": "intlit",
+                          "radix": 10,
+                          "suffix": "",
+                          "value": 32
+                        }
+                      },
+                      "op": "&&",
+                      "r": {
+                        "kind": "binop",
+                        "l": {
+                          "base": {
+                            "kind": "var",
+                            "name": "b"
+                          },
+                          "idx": {
+                            "kind": "var",
+                            "name": "i"
+                          },
+                          "kind": "index"
+                        },
+                        "op": "<",
+                        "r": {
+                          "kind": "intlit",
+                          "radix": 10,
+                          "suffix": "",
+                          "value": 127
+                        }
+                      }
+                    },
+                    "f": {
+                      "kind": "intlit",
+                      "radix": "char",
+                      "suffix": "",
+                      "value": 46
+                    },
+                    "kind": "ternary",
+                    "t": {
+                      "base": {
+                        "kind": "var",
+                        "name": "b"
+                      },
+                      "idx": {
+                        "kind": "var",
+                        "name": "i"
+                      },
+                      "kind": "index"
+                    }
+                  }
+                ],
+                "kind": "call",
+                "name": "putchar"
+              },
+              "kind": "exprstmt",
+              "loc": {
+                "col": 9,
+                "line": 23
+              }
+            }
+          ],
+          "cond": {
+            "kind": "binop",
+            "l": {
+              "kind": "var",
+              "name": "i"
+            },
+            "op": "<",
+            "r": {
+              "kind": "var",
+              "name": "n"
+            }
+          },
+          "init": {
+            "kind": "assign",
+            "lhs": {
+              "kind": "var",
+              "name": "i"
+            },
+            "loc": {
+              "col": 10,
+              "line": 22
+            },
+            "op": "=",
+            "rhs": {
+              "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
+              "value": 0
+            }
+          },
+          "kind": "for",
+          "loc": {
+            "col": 5,
+            "line": 22
+          },
+          "step": {
+            "expr": {
+              "kind": "incdec",
+              "op": "++",
+              "pos": "post",
+              "target": {
+                "kind": "var",
+                "name": "i"
+              }
+            },
+            "kind": "exprstmt",
+            "loc": {
+              "col": 24,
+              "line": 22
+            }
+          }
+        },
+        {
+          "expr": {
+            "args": [
+              {
+                "bytes": [
+                  124,
+                  10
+                ],
+                "kind": "strlit"
+              }
+            ],
+            "kind": "call",
+            "name": "printf"
+          },
+          "kind": "exprstmt",
+          "loc": {
+            "col": 5,
+            "line": 24
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 13,
+        "line": 12
+      },
+      "name": "row",
+      "params": [
+        {
+          "name": "off",
+          "type": "ulong"
+        },
+        {
+          "name": "b",
+          "type": {
+            "ptr": {
+              "const": true,
+              "type": "uchar"
+            }
+          }
+        },
+        {
+          "name": "n",
+          "type": "ulong"
+        }
+      ],
+      "ret": "void"
+    },
+    {
+      "body": [
+        {
+          "init": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 0
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 18,
+            "line": 28
+          },
+          "name": "w",
+          "type": "uint"
+        },
+        {
+          "init": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 0
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 19,
+            "line": 29
+          },
+          "name": "sum",
+          "type": "ulong"
+        },
+        {
+          "init": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 0
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 28,
+            "line": 29
+          },
+          "name": "k",
+          "type": "ulong"
+        },
+        {
+          "init": {
+            "e": {
+              "e": {
+                "kind": "var",
+                "name": "w"
+              },
+              "kind": "addrof"
+            },
+            "kind": "cast",
+            "type": {
+              "ptr": {
+                "const": true,
+                "type": "uchar"
+              }
+            }
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 25,
+            "line": 30
+          },
+          "name": "p",
+          "type": {
+            "ptr": {
+              "const": true,
+              "type": "uchar"
+            }
+          }
+        },
+        {
+          "body": [
+            {
+              "kind": "assign",
+              "lhs": {
+                "kind": "var",
+                "name": "sum"
+              },
+              "loc": {
+                "col": 9,
+                "line": 32
+              },
+              "op": "+=",
+              "rhs": {
+                "kind": "var",
+                "name": "w"
+              }
+            },
+            {
+              "expr": {
+                "kind": "incdec",
+                "op": "++",
+                "pos": "post",
+                "target": {
+                  "kind": "var",
+                  "name": "k"
+                }
+              },
+              "kind": "exprstmt",
+              "loc": {
+                "col": 9,
+                "line": 33
+              }
+            },
+            {
+              "kind": "assign",
+              "lhs": {
+                "kind": "var",
+                "name": "w"
+              },
+              "loc": {
+                "col": 9,
+                "line": 34
+              },
+              "op": "=",
+              "rhs": {
+                "kind": "intlit",
+                "radix": 10,
+                "suffix": "",
+                "value": 0
+              }
+            }
+          ],
+          "cond": {
+            "kind": "binop",
+            "l": {
+              "args": [
+                {
+                  "e": {
+                    "kind": "var",
+                    "name": "w"
+                  },
+                  "kind": "addrof"
+                },
+                {
+                  "e": {
+                    "kind": "var",
+                    "name": "w"
+                  },
+                  "kind": "sizeof"
+                },
+                {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 1
+                },
+                {
+                  "kind": "var",
+                  "name": "stdin"
+                }
+              ],
+              "kind": "call",
+              "name": "fread"
+            },
+            "op": "==",
+            "r": {
+              "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
+              "value": 1
+            }
+          },
+          "kind": "while",
+          "loc": {
+            "col": 5,
+            "line": 31
+          }
+        },
+        {
+          "expr": {
+            "args": [
+              {
+                "bytes": [
+                  37,
+                  108,
+                  117,
+                  32,
+                  119,
+                  111,
+                  114,
+                  100,
+                  115,
+                  44,
+                  32,
+                  115,
+                  117,
+                  109,
+                  32,
+                  37,
+                  108,
+                  117,
+                  10
+                ],
+                "kind": "strlit"
+              },
+              {
+                "kind": "var",
+                "name": "k"
+              },
+              {
+                "kind": "var",
+                "name": "sum"
+              }
+            ],
+            "kind": "call",
+            "name": "printf"
+          },
+          "kind": "exprstmt",
+          "loc": {
+            "col": 5,
+            "line": 36
+          }
+        },
+        {
+          "cond": {
+            "kind": "binop",
+            "l": {
+              "kind": "var",
+              "name": "w"
+            },
+            "op": "!=",
+            "r": {
+              "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
+              "value": 0
+            }
+          },
+          "kind": "if",
+          "loc": {
+            "col": 5,
+            "line": 37
+          },
+          "then": [
+            {
+              "expr": {
+                "args": [
+                  {
+                    "bytes": [
+                      112,
+                      97,
+                      114,
+                      116,
+                      105,
+                      97,
+                      108,
+                      32,
+                      119,
+                      111,
+                      114,
+                      100,
+                      58,
+                      32,
+                      37,
+                      48,
+                      50,
+                      120,
+                      32,
+                      37,
+                      48,
+                      50,
+                      120,
+                      32,
+                      37,
+                      48,
+                      50,
+                      120,
+                      32,
+                      37,
+                      48,
+                      50,
+                      120,
+                      10
+                    ],
+                    "kind": "strlit"
+                  },
+                  {
+                    "e": {
+                      "base": {
+                        "kind": "var",
+                        "name": "p"
+                      },
+                      "idx": {
+                        "kind": "intlit",
+                        "radix": 10,
+                        "suffix": "",
+                        "value": 0
+                      },
+                      "kind": "index"
+                    },
+                    "kind": "cast",
+                    "type": "uint"
+                  },
+                  {
+                    "e": {
+                      "base": {
+                        "kind": "var",
+                        "name": "p"
+                      },
+                      "idx": {
+                        "kind": "intlit",
+                        "radix": 10,
+                        "suffix": "",
+                        "value": 1
+                      },
+                      "kind": "index"
+                    },
+                    "kind": "cast",
+                    "type": "uint"
+                  },
+                  {
+                    "e": {
+                      "base": {
+                        "kind": "var",
+                        "name": "p"
+                      },
+                      "idx": {
+                        "kind": "intlit",
+                        "radix": 10,
+                        "suffix": "",
+                        "value": 2
+                      },
+                      "kind": "index"
+                    },
+                    "kind": "cast",
+                    "type": "uint"
+                  },
+                  {
+                    "e": {
+                      "base": {
+                        "kind": "var",
+                        "name": "p"
+                      },
+                      "idx": {
+                        "kind": "intlit",
+                        "radix": 10,
+                        "suffix": "",
+                        "value": 3
+                      },
+                      "kind": "index"
+                    },
+                    "kind": "cast",
+                    "type": "uint"
+                  }
+                ],
+                "kind": "call",
+                "name": "printf"
+              },
+              "kind": "exprstmt",
+              "loc": {
+                "col": 9,
+                "line": 38
+              }
+            }
+          ]
+        },
+        {
+          "kind": "return",
+          "loc": {
+            "col": 5,
+            "line": 40
+          },
+          "value": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 0
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 12,
+        "line": 27
+      },
+      "name": "words",
+      "params": [],
+      "ret": "int"
+    },
+    {
+      "body": [
+        {
+          "kind": "decl",
+          "loc": {
+            "col": 19,
+            "line": 44
+          },
+          "name": "b",
+          "type": {
+            "array": "uchar",
+            "len": {
+              "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
+              "value": 8
+            }
+          }
+        },
+        {
+          "init": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 0
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 19,
+            "line": 45
+          },
+          "name": "off",
+          "type": "ulong"
+        },
+        {
+          "kind": "decl",
+          "loc": {
+            "col": 28,
+            "line": 45
+          },
+          "name": "n",
+          "type": "ulong"
+        },
+        {
+          "cond": {
+            "kind": "binop",
+            "l": {
+              "kind": "binop",
+              "l": {
+                "kind": "var",
+                "name": "argc"
+              },
+              "op": ">",
+              "r": {
+                "kind": "intlit",
+                "radix": 10,
+                "suffix": "",
+                "value": 2
+              }
+            },
+            "op": "||",
+            "r": {
+              "kind": "binop",
+              "l": {
+                "kind": "binop",
+                "l": {
+                  "kind": "var",
+                  "name": "argc"
+                },
+                "op": "==",
+                "r": {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 2
+                }
+              },
+              "op": "&&",
+              "r": {
+                "kind": "binop",
+                "l": {
+                  "args": [
+                    {
+                      "base": {
+                        "kind": "var",
+                        "name": "argv"
+                      },
+                      "idx": {
+                        "kind": "intlit",
+                        "radix": 10,
+                        "suffix": "",
+                        "value": 1
+                      },
+                      "kind": "index"
+                    },
+                    {
+                      "bytes": [
+                        45,
+                        119
+                      ],
+                      "kind": "strlit"
+                    }
+                  ],
+                  "kind": "call",
+                  "name": "strcmp"
+                },
+                "op": "!=",
+                "r": {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 0
+                }
+              }
+            }
+          },
+          "kind": "if",
+          "loc": {
+            "col": 5,
+            "line": 46
+          },
+          "then": [
+            {
+              "expr": {
+                "args": [
+                  {
+                    "kind": "var",
+                    "name": "stderr"
+                  },
+                  {
+                    "bytes": [
+                      117,
+                      115,
+                      97,
+                      103,
+                      101,
+                      58,
+                      32,
+                      37,
+                      115,
+                      32,
+                      91,
+                      45,
+                      119,
+                      93,
+                      32,
+                      60,
+                      32,
+                      70,
+                      73,
+                      76,
+                      69,
+                      10
+                    ],
+                    "kind": "strlit"
+                  },
+                  {
+                    "base": {
+                      "kind": "var",
+                      "name": "argv"
+                    },
+                    "idx": {
+                      "kind": "intlit",
+                      "radix": 10,
+                      "suffix": "",
+                      "value": 0
+                    },
+                    "kind": "index"
+                  }
+                ],
+                "kind": "call",
+                "name": "fprintf"
+              },
+              "kind": "exprstmt",
+              "loc": {
+                "col": 9,
+                "line": 47
+              }
+            },
+            {
+              "kind": "return",
+              "loc": {
+                "col": 9,
+                "line": 48
+              },
+              "value": {
+                "kind": "intlit",
+                "radix": 10,
+                "suffix": "",
+                "value": 2
+              }
+            }
+          ]
+        },
+        {
+          "cond": {
+            "kind": "binop",
+            "l": {
+              "kind": "var",
+              "name": "argc"
+            },
+            "op": "==",
+            "r": {
+              "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
+              "value": 2
+            }
+          },
+          "kind": "if",
+          "loc": {
+            "col": 5,
+            "line": 50
+          },
+          "then": [
+            {
+              "kind": "return",
+              "loc": {
+                "col": 9,
+                "line": 51
+              },
+              "value": {
+                "args": [],
+                "kind": "call",
+                "name": "words"
+              }
+            }
+          ]
+        },
+        {
+          "kind": "assign",
+          "lhs": {
+            "kind": "var",
+            "name": "n"
+          },
+          "loc": {
+            "col": 5,
+            "line": 52
+          },
+          "op": "=",
+          "rhs": {
+            "args": [
+              {
+                "kind": "var",
+                "name": "b"
+              },
+              {
+                "kind": "intlit",
+                "radix": 10,
+                "suffix": "",
+                "value": 1
+              },
+              {
+                "e": {
+                  "kind": "var",
+                  "name": "b"
+                },
+                "kind": "sizeof"
+              },
+              {
+                "kind": "var",
+                "name": "stdin"
+              }
+            ],
+            "kind": "call",
+            "name": "fread"
+          }
+        },
+        {
+          "body": [
+            {
+              "expr": {
+                "args": [
+                  {
+                    "kind": "var",
+                    "name": "off"
+                  },
+                  {
+                    "kind": "var",
+                    "name": "b"
+                  },
+                  {
+                    "kind": "var",
+                    "name": "n"
+                  }
+                ],
+                "kind": "call",
+                "name": "row"
+              },
+              "kind": "exprstmt",
+              "loc": {
+                "col": 9,
+                "line": 54
+              }
+            },
+            {
+              "kind": "assign",
+              "lhs": {
+                "kind": "var",
+                "name": "off"
+              },
+              "loc": {
+                "col": 9,
+                "line": 55
+              },
+              "op": "+=",
+              "rhs": {
+                "kind": "var",
+                "name": "n"
+              }
+            },
+            {
+              "kind": "assign",
+              "lhs": {
+                "kind": "var",
+                "name": "n"
+              },
+              "loc": {
+                "col": 9,
+                "line": 56
+              },
+              "op": "=",
+              "rhs": {
+                "args": [
+                  {
+                    "kind": "var",
+                    "name": "b"
+                  },
+                  {
+                    "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
+                    "value": 1
+                  },
+                  {
+                    "e": {
+                      "kind": "var",
+                      "name": "b"
+                    },
+                    "kind": "sizeof"
+                  },
+                  {
+                    "kind": "var",
+                    "name": "stdin"
+                  }
+                ],
+                "kind": "call",
+                "name": "fread"
+              }
+            }
+          ],
+          "cond": {
+            "kind": "binop",
+            "l": {
+              "kind": "var",
+              "name": "n"
+            },
+            "op": ">",
+            "r": {
+              "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
+              "value": 0
+            }
+          },
+          "kind": "while",
+          "loc": {
+            "col": 5,
+            "line": 53
+          }
+        },
+        {
+          "expr": {
+            "args": [
+              {
+                "bytes": [
+                  37,
+                  48,
+                  56,
+                  108,
+                  120,
+                  10
+                ],
+                "kind": "strlit"
+              },
+              {
+                "kind": "var",
+                "name": "off"
+              }
+            ],
+            "kind": "call",
+            "name": "printf"
+          },
+          "kind": "exprstmt",
+          "loc": {
+            "col": 5,
+            "line": 58
+          }
+        },
+        {
+          "kind": "return",
+          "loc": {
+            "col": 5,
+            "line": 59
+          },
+          "value": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 0
+          }
+        }
+      ],
+      "kind": "func",
+      "loc": {
+        "col": 5,
+        "line": 43
+      },
+      "name": "main",
+      "params": [
+        {
+          "name": "argc",
+          "type": "int"
+        },
+        {
+          "name": "argv",
+          "type": {
+            "array": {
+              "ptr": "char"
+            }
+          }
+        }
+      ],
+      "ret": "int"
+    },
+    {
+      "body": [
+        {
+          "expr": {
+            "args": [
+              {
+                "kind": "var",
+                "name": "__lib_s"
+              }
+            ],
+            "kind": "call",
+            "name": "__lib_nonnull"
+          },
+          "kind": "exprstmt",
+          "loc": {
+            "col": 5,
+            "file": "string.c",
+            "line": 10
+          }
+        },
+        {
+          "init": {
+            "kind": "var",
+            "name": "__lib_s"
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 25,
+            "file": "string.c",
+            "line": 11
+          },
+          "name": "__lib_p",
+          "type": {
+            "ptr": {
+              "const": true,
+              "type": "uchar"
+            }
+          }
+        },
+        {
+          "init": {
+            "e": {
+              "kind": "var",
+              "name": "__lib_c"
+            },
+            "kind": "cast",
+            "type": "uchar"
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 19,
+            "file": "string.c",
+            "line": 12
+          },
+          "name": "__lib_ch",
+          "type": "uchar"
+        },
+        {
+          "body": [
+            {
+              "cond": {
+                "kind": "binop",
+                "l": {
+                  "e": {
+                    "kind": "var",
+                    "name": "__lib_p"
+                  },
+                  "kind": "deref"
+                },
+                "op": "==",
+                "r": {
+                  "kind": "var",
+                  "name": "__lib_ch"
+                }
+              },
+              "kind": "if",
+              "loc": {
+                "col": 9,
+                "file": "string.c",
+                "line": 14
+              },
+              "then": [
+                {
+                  "kind": "return",
+                  "loc": {
+                    "col": 13,
+                    "file": "string.c",
+                    "line": 15
+                  },
+                  "value": {
+                    "e": {
+                      "kind": "var",
+                      "name": "__lib_p"
+                    },
+                    "kind": "cast",
+                    "type": {
+                      "ptr": "void"
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "expr": {
+                "kind": "incdec",
+                "op": "++",
+                "pos": "post",
+                "target": {
+                  "kind": "var",
+                  "name": "__lib_p"
+                }
+              },
+              "kind": "exprstmt",
+              "loc": {
+                "col": 9,
+                "file": "string.c",
+                "line": 16
+              }
+            },
+            {
+              "expr": {
+                "kind": "incdec",
+                "op": "--",
+                "pos": "post",
+                "target": {
+                  "kind": "var",
+                  "name": "__lib_n"
+                }
+              },
+              "kind": "exprstmt",
+              "loc": {
+                "col": 9,
+                "file": "string.c",
+                "line": 17
+              }
+            }
+          ],
+          "cond": {
+            "kind": "binop",
+            "l": {
+              "kind": "var",
+              "name": "__lib_n"
+            },
+            "op": ">",
+            "r": {
+              "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
+              "value": 0
+            }
+          },
+          "kind": "while",
+          "loc": {
+            "col": 5,
+            "file": "string.c",
+            "line": 13
+          }
+        },
+        {
+          "kind": "return",
+          "loc": {
+            "col": 5,
+            "file": "string.c",
+            "line": 19
+          },
+          "value": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 0
+          }
+        }
+      ],
+      "kind": "func",
+      "lib": true,
+      "loc": {
+        "col": 7,
+        "file": "string.c",
+        "line": 9
+      },
+      "name": "memchr",
+      "params": [
+        {
+          "name": "__lib_s",
+          "type": {
+            "ptr": {
+              "const": true,
+              "type": "void"
+            }
+          }
+        },
+        {
+          "name": "__lib_c",
+          "type": "int"
+        },
+        {
+          "name": "__lib_n",
+          "type": {
+            "type": "ulong",
+            "typedef": "size_t"
+          }
+        }
+      ],
+      "ret": {
+        "ptr": "void"
+      }
+    },
+    {
+      "body": [
+        {
+          "expr": {
+            "args": [
+              {
+                "kind": "var",
+                "name": "__lib_s1"
+              }
+            ],
+            "kind": "call",
+            "name": "__lib_nonnull"
+          },
+          "kind": "exprstmt",
+          "loc": {
+            "col": 5,
+            "file": "string.c",
+            "line": 23
+          }
+        },
+        {
+          "expr": {
+            "args": [
+              {
+                "kind": "var",
+                "name": "__lib_s2"
+              }
+            ],
+            "kind": "call",
+            "name": "__lib_nonnull"
+          },
+          "kind": "exprstmt",
+          "loc": {
+            "col": 5,
+            "file": "string.c",
+            "line": 24
+          }
+        },
+        {
+          "init": {
+            "kind": "var",
+            "name": "__lib_s1"
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 25,
+            "file": "string.c",
+            "line": 25
+          },
+          "name": "__lib_a",
+          "type": {
+            "ptr": {
+              "const": true,
+              "type": "uchar"
+            }
+          }
+        },
+        {
+          "init": {
+            "kind": "var",
+            "name": "__lib_s2"
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 25,
+            "file": "string.c",
+            "line": 26
+          },
+          "name": "__lib_b",
+          "type": {
+            "ptr": {
+              "const": true,
+              "type": "uchar"
+            }
+          }
+        },
+        {
+          "init": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 0
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 9,
+            "file": "string.c",
+            "line": 27
+          },
+          "name": "__lib_r",
+          "type": "int"
+        },
+        {
+          "body": [
+            {
+              "cond": {
+                "kind": "binop",
+                "l": {
+                  "kind": "binop",
+                  "l": {
+                    "e": {
+                      "kind": "var",
+                      "name": "__lib_a"
+                    },
+                    "kind": "deref"
+                  },
+                  "op": "!=",
+                  "r": {
+                    "e": {
+                      "kind": "var",
+                      "name": "__lib_b"
+                    },
+                    "kind": "deref"
+                  }
+                },
+                "op": "&&",
+                "r": {
+                  "kind": "binop",
+                  "l": {
+                    "kind": "var",
+                    "name": "__lib_r"
+                  },
+                  "op": "==",
+                  "r": {
+                    "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
+                    "value": 0
+                  }
+                }
+              },
+              "kind": "if",
+              "loc": {
+                "col": 9,
+                "file": "string.c",
+                "line": 30
+              },
+              "then": [
+                {
+                  "kind": "assign",
+                  "lhs": {
+                    "kind": "var",
+                    "name": "__lib_r"
+                  },
+                  "loc": {
+                    "col": 13,
+                    "file": "string.c",
+                    "line": 31
+                  },
+                  "op": "=",
+                  "rhs": {
+                    "kind": "binop",
+                    "l": {
+                      "e": {
+                        "kind": "var",
+                        "name": "__lib_a"
+                      },
+                      "kind": "deref"
+                    },
+                    "op": "-",
+                    "r": {
+                      "e": {
+                        "kind": "var",
+                        "name": "__lib_b"
+                      },
+                      "kind": "deref"
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "expr": {
+                "kind": "incdec",
+                "op": "++",
+                "pos": "post",
+                "target": {
+                  "kind": "var",
+                  "name": "__lib_a"
+                }
+              },
+              "kind": "exprstmt",
+              "loc": {
+                "col": 9,
+                "file": "string.c",
+                "line": 32
+              }
+            },
+            {
+              "expr": {
+                "kind": "incdec",
+                "op": "++",
+                "pos": "post",
+                "target": {
+                  "kind": "var",
+                  "name": "__lib_b"
+                }
+              },
+              "kind": "exprstmt",
+              "loc": {
+                "col": 9,
+                "file": "string.c",
+                "line": 33
+              }
+            },
+            {
+              "expr": {
+                "kind": "incdec",
+                "op": "--",
+                "pos": "post",
+                "target": {
+                  "kind": "var",
+                  "name": "__lib_n"
+                }
+              },
+              "kind": "exprstmt",
+              "loc": {
+                "col": 9,
+                "file": "string.c",
+                "line": 34
+              }
+            }
+          ],
+          "cond": {
+            "kind": "binop",
+            "l": {
+              "kind": "var",
+              "name": "__lib_n"
+            },
+            "op": ">",
+            "r": {
+              "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
+              "value": 0
+            }
+          },
+          "kind": "while",
+          "loc": {
+            "col": 5,
+            "file": "string.c",
+            "line": 29
+          }
+        },
+        {
+          "kind": "return",
+          "loc": {
+            "col": 5,
+            "file": "string.c",
+            "line": 36
+          },
+          "value": {
+            "kind": "var",
+            "name": "__lib_r"
+          }
+        }
+      ],
+      "kind": "func",
+      "lib": true,
+      "loc": {
+        "col": 5,
+        "file": "string.c",
+        "line": 22
+      },
+      "name": "memcmp",
+      "params": [
+        {
+          "name": "__lib_s1",
+          "type": {
+            "ptr": {
+              "const": true,
+              "type": "void"
+            }
+          }
+        },
+        {
+          "name": "__lib_s2",
+          "type": {
+            "ptr": {
+              "const": true,
+              "type": "void"
+            }
+          }
+        },
+        {
+          "name": "__lib_n",
+          "type": {
+            "type": "ulong",
+            "typedef": "size_t"
+          }
+        }
+      ],
+      "ret": "int"
+    },
+    {
+      "body": [
+        {
+          "expr": {
+            "args": [
+              {
+                "kind": "var",
+                "name": "__lib_s"
+              }
+            ],
+            "kind": "call",
+            "name": "__lib_nonnull"
+          },
+          "kind": "exprstmt",
+          "loc": {
+            "col": 5,
+            "file": "string.c",
+            "line": 40
+          }
+        },
+        {
+          "init": {
+            "e": {
+              "kind": "var",
+              "name": "__lib_s"
+            },
+            "kind": "cast",
+            "type": {
+              "ptr": {
+                "const": true,
+                "type": "uchar"
+              }
+            }
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 25,
+            "file": "string.c",
+            "line": 41
+          },
+          "name": "__lib_p",
+          "type": {
+            "ptr": {
+              "const": true,
+              "type": "uchar"
+            }
+          }
+        },
+        {
+          "init": {
+            "e": {
+              "kind": "var",
+              "name": "__lib_c"
+            },
+            "kind": "cast",
+            "type": "uchar"
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 19,
+            "file": "string.c",
+            "line": 42
+          },
+          "name": "__lib_ch",
+          "type": "uchar"
+        },
+        {
+          "body": [
+            {
+              "cond": {
+                "kind": "binop",
+                "l": {
+                  "e": {
+                    "kind": "var",
+                    "name": "__lib_p"
+                  },
+                  "kind": "deref"
+                },
+                "op": "==",
+                "r": {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 0
+                }
+              },
+              "kind": "if",
+              "loc": {
+                "col": 9,
+                "file": "string.c",
+                "line": 44
+              },
+              "then": [
+                {
+                  "kind": "return",
+                  "loc": {
+                    "col": 13,
+                    "file": "string.c",
+                    "line": 45
+                  },
+                  "value": {
+                    "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
+                    "value": 0
+                  }
+                }
+              ]
+            },
+            {
+              "expr": {
+                "kind": "incdec",
+                "op": "++",
+                "pos": "post",
+                "target": {
+                  "kind": "var",
+                  "name": "__lib_p"
+                }
+              },
+              "kind": "exprstmt",
+              "loc": {
+                "col": 9,
+                "file": "string.c",
+                "line": 46
+              }
+            }
+          ],
+          "cond": {
+            "kind": "binop",
+            "l": {
+              "e": {
+                "kind": "var",
+                "name": "__lib_p"
+              },
+              "kind": "deref"
+            },
+            "op": "!=",
+            "r": {
+              "kind": "var",
+              "name": "__lib_ch"
+            }
+          },
+          "kind": "while",
+          "loc": {
+            "col": 5,
+            "file": "string.c",
+            "line": 43
+          }
+        },
+        {
+          "kind": "return",
+          "loc": {
+            "col": 5,
+            "file": "string.c",
+            "line": 48
+          },
+          "value": {
+            "e": {
+              "kind": "var",
+              "name": "__lib_p"
+            },
+            "kind": "cast",
+            "type": {
+              "ptr": "char"
+            }
+          }
+        }
+      ],
+      "kind": "func",
+      "lib": true,
+      "loc": {
+        "col": 7,
+        "file": "string.c",
+        "line": 39
+      },
+      "name": "strchr",
+      "params": [
+        {
+          "name": "__lib_s",
+          "type": {
+            "ptr": {
+              "const": true,
+              "type": "char"
+            }
+          }
+        },
+        {
+          "name": "__lib_c",
+          "type": "int"
+        }
+      ],
+      "ret": {
+        "ptr": "char"
+      }
+    },
+    {
+      "body": [
+        {
+          "expr": {
+            "args": [
+              {
+                "kind": "var",
+                "name": "__lib_s1"
+              }
+            ],
+            "kind": "call",
+            "name": "__lib_nonnull"
+          },
+          "kind": "exprstmt",
+          "loc": {
+            "col": 5,
+            "file": "string.c",
+            "line": 52
+          }
+        },
+        {
+          "expr": {
+            "args": [
+              {
+                "kind": "var",
+                "name": "__lib_s2"
+              }
+            ],
+            "kind": "call",
+            "name": "__lib_nonnull"
+          },
+          "kind": "exprstmt",
+          "loc": {
+            "col": 5,
+            "file": "string.c",
+            "line": 53
+          }
+        },
+        {
+          "init": {
+            "e": {
+              "kind": "var",
+              "name": "__lib_s1"
+            },
+            "kind": "cast",
+            "type": {
+              "ptr": {
+                "const": true,
+                "type": "uchar"
+              }
+            }
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 25,
+            "file": "string.c",
+            "line": 54
+          },
+          "name": "__lib_a",
+          "type": {
+            "ptr": {
+              "const": true,
+              "type": "uchar"
+            }
+          }
+        },
+        {
+          "init": {
+            "e": {
+              "kind": "var",
+              "name": "__lib_s2"
+            },
+            "kind": "cast",
+            "type": {
+              "ptr": {
+                "const": true,
+                "type": "uchar"
+              }
+            }
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 25,
+            "file": "string.c",
+            "line": 55
+          },
+          "name": "__lib_b",
+          "type": {
+            "ptr": {
+              "const": true,
+              "type": "uchar"
+            }
+          }
+        },
+        {
+          "body": [
+            {
+              "expr": {
+                "kind": "incdec",
+                "op": "++",
+                "pos": "post",
+                "target": {
+                  "kind": "var",
+                  "name": "__lib_a"
+                }
+              },
+              "kind": "exprstmt",
+              "loc": {
+                "col": 9,
+                "file": "string.c",
+                "line": 57
+              }
+            },
+            {
+              "expr": {
+                "kind": "incdec",
+                "op": "++",
+                "pos": "post",
+                "target": {
+                  "kind": "var",
+                  "name": "__lib_b"
+                }
+              },
+              "kind": "exprstmt",
+              "loc": {
+                "col": 9,
+                "file": "string.c",
+                "line": 58
+              }
+            }
+          ],
+          "cond": {
+            "kind": "binop",
+            "l": {
+              "kind": "binop",
+              "l": {
+                "e": {
+                  "kind": "var",
+                  "name": "__lib_a"
+                },
+                "kind": "deref"
+              },
+              "op": "!=",
+              "r": {
+                "kind": "intlit",
+                "radix": 10,
+                "suffix": "",
+                "value": 0
+              }
+            },
+            "op": "&&",
+            "r": {
+              "kind": "binop",
+              "l": {
+                "e": {
+                  "kind": "var",
+                  "name": "__lib_a"
+                },
+                "kind": "deref"
+              },
+              "op": "==",
+              "r": {
+                "e": {
+                  "kind": "var",
+                  "name": "__lib_b"
+                },
+                "kind": "deref"
+              }
+            }
+          },
+          "kind": "while",
+          "loc": {
+            "col": 5,
+            "file": "string.c",
+            "line": 56
+          }
+        },
+        {
+          "kind": "return",
+          "loc": {
+            "col": 5,
+            "file": "string.c",
+            "line": 60
+          },
+          "value": {
+            "kind": "binop",
+            "l": {
+              "e": {
+                "kind": "var",
+                "name": "__lib_a"
+              },
+              "kind": "deref"
+            },
+            "op": "-",
+            "r": {
+              "e": {
+                "kind": "var",
+                "name": "__lib_b"
+              },
+              "kind": "deref"
+            }
+          }
+        }
+      ],
+      "kind": "func",
+      "lib": true,
+      "loc": {
+        "col": 5,
+        "file": "string.c",
+        "line": 51
+      },
+      "name": "strcmp",
+      "params": [
+        {
+          "name": "__lib_s1",
+          "type": {
+            "ptr": {
+              "const": true,
+              "type": "char"
+            }
+          }
+        },
+        {
+          "name": "__lib_s2",
+          "type": {
+            "ptr": {
+              "const": true,
+              "type": "char"
+            }
+          }
+        }
+      ],
+      "ret": "int"
+    },
+    {
+      "body": [
+        {
+          "expr": {
+            "args": [
+              {
+                "kind": "var",
+                "name": "__lib_s1"
+              }
+            ],
+            "kind": "call",
+            "name": "__lib_nonnull"
+          },
+          "kind": "exprstmt",
+          "loc": {
+            "col": 5,
+            "file": "string.c",
+            "line": 65
+          }
+        },
+        {
+          "expr": {
+            "args": [
+              {
+                "kind": "var",
+                "name": "__lib_s2"
+              }
+            ],
+            "kind": "call",
+            "name": "__lib_nonnull"
+          },
+          "kind": "exprstmt",
+          "loc": {
+            "col": 5,
+            "file": "string.c",
+            "line": 66
+          }
+        },
+        {
+          "init": {
+            "e": {
+              "kind": "var",
+              "name": "__lib_s1"
+            },
+            "kind": "cast",
+            "type": {
+              "ptr": {
+                "const": true,
+                "type": "uchar"
+              }
+            }
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 25,
+            "file": "string.c",
+            "line": 67
+          },
+          "name": "__lib_a",
+          "type": {
+            "ptr": {
+              "const": true,
+              "type": "uchar"
+            }
+          }
+        },
+        {
+          "init": {
+            "kind": "var",
+            "name": "__lib_a"
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 25,
+            "file": "string.c",
+            "line": 68
+          },
+          "name": "__lib_p",
+          "type": {
+            "ptr": {
+              "const": true,
+              "type": "uchar"
+            }
+          }
+        },
+        {
+          "init": {
+            "e": {
+              "kind": "var",
+              "name": "__lib_s2"
+            },
+            "kind": "cast",
+            "type": {
+              "ptr": {
+                "const": true,
+                "type": "uchar"
+              }
+            }
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 25,
+            "file": "string.c",
+            "line": 70
+          },
+          "name": "__lib_q",
+          "type": {
+            "ptr": {
+              "const": true,
+              "type": "uchar"
+            }
+          }
+        },
+        {
+          "body": [
+            {
+              "expr": {
+                "kind": "incdec",
+                "op": "++",
+                "pos": "post",
+                "target": {
+                  "kind": "var",
+                  "name": "__lib_q"
+                }
+              },
+              "kind": "exprstmt",
+              "loc": {
+                "col": 9,
+                "file": "string.c",
+                "line": 72
+              }
+            }
+          ],
+          "cond": {
+            "kind": "binop",
+            "l": {
+              "e": {
+                "kind": "var",
+                "name": "__lib_q"
+              },
+              "kind": "deref"
+            },
+            "op": "!=",
+            "r": {
+              "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
+              "value": 0
+            }
+          },
+          "kind": "while",
+          "loc": {
+            "col": 5,
+            "file": "string.c",
+            "line": 71
+          }
+        },
+        {
+          "body": [
+            {
+              "kind": "assign",
+              "lhs": {
+                "kind": "var",
+                "name": "__lib_q"
+              },
+              "loc": {
+                "col": 9,
+                "file": "string.c",
+                "line": 74
+              },
+              "op": "=",
+              "rhs": {
+                "e": {
+                  "kind": "var",
+                  "name": "__lib_s2"
+                },
+                "kind": "cast",
+                "type": {
+                  "ptr": {
+                    "const": true,
+                    "type": "uchar"
+                  }
+                }
+              }
+            },
+            {
+              "body": [
+                {
+                  "expr": {
+                    "kind": "incdec",
+                    "op": "++",
+                    "pos": "post",
+                    "target": {
+                      "kind": "var",
+                      "name": "__lib_q"
+                    }
+                  },
+                  "kind": "exprstmt",
+                  "loc": {
+                    "col": 13,
+                    "file": "string.c",
+                    "line": 76
+                  }
+                }
+              ],
+              "cond": {
+                "kind": "binop",
+                "l": {
+                  "kind": "binop",
+                  "l": {
+                    "e": {
+                      "kind": "var",
+                      "name": "__lib_q"
+                    },
+                    "kind": "deref"
+                  },
+                  "op": "!=",
+                  "r": {
+                    "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
+                    "value": 0
+                  }
+                },
+                "op": "&&",
+                "r": {
+                  "kind": "binop",
+                  "l": {
+                    "e": {
+                      "kind": "var",
+                      "name": "__lib_q"
+                    },
+                    "kind": "deref"
+                  },
+                  "op": "!=",
+                  "r": {
+                    "e": {
+                      "kind": "var",
+                      "name": "__lib_p"
+                    },
+                    "kind": "deref"
+                  }
+                }
+              },
+              "kind": "while",
+              "loc": {
+                "col": 9,
+                "file": "string.c",
+                "line": 75
+              }
+            },
+            {
+              "cond": {
+                "kind": "binop",
+                "l": {
+                  "e": {
+                    "kind": "var",
+                    "name": "__lib_q"
+                  },
+                  "kind": "deref"
+                },
+                "op": "!=",
+                "r": {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 0
+                }
+              },
+              "kind": "if",
+              "loc": {
+                "col": 9,
+                "file": "string.c",
+                "line": 77
+              },
+              "then": [
+                {
+                  "kind": "break",
+                  "loc": {
+                    "col": 13,
+                    "file": "string.c",
+                    "line": 78
+                  }
+                }
+              ]
+            },
+            {
+              "expr": {
+                "kind": "incdec",
+                "op": "++",
+                "pos": "post",
+                "target": {
+                  "kind": "var",
+                  "name": "__lib_p"
+                }
+              },
+              "kind": "exprstmt",
+              "loc": {
+                "col": 9,
+                "file": "string.c",
+                "line": 79
+              }
+            }
+          ],
+          "cond": {
+            "kind": "binop",
+            "l": {
+              "e": {
+                "kind": "var",
+                "name": "__lib_p"
+              },
+              "kind": "deref"
+            },
+            "op": "!=",
+            "r": {
+              "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
+              "value": 0
+            }
+          },
+          "kind": "while",
+          "loc": {
+            "col": 5,
+            "file": "string.c",
+            "line": 73
+          }
+        },
+        {
+          "kind": "return",
+          "loc": {
+            "col": 5,
+            "file": "string.c",
+            "line": 81
+          },
+          "value": {
+            "e": {
+              "kind": "binop",
+              "l": {
+                "kind": "var",
+                "name": "__lib_p"
+              },
+              "op": "-",
+              "r": {
+                "kind": "var",
+                "name": "__lib_a"
+              }
+            },
+            "kind": "cast",
+            "type": {
+              "type": "ulong",
+              "typedef": "size_t"
+            }
+          }
+        }
+      ],
+      "kind": "func",
+      "lib": true,
+      "loc": {
+        "col": 8,
+        "file": "string.c",
+        "line": 64
+      },
+      "name": "strcspn",
+      "params": [
+        {
+          "name": "__lib_s1",
+          "type": {
+            "ptr": {
+              "const": true,
+              "type": "char"
+            }
+          }
+        },
+        {
+          "name": "__lib_s2",
+          "type": {
+            "ptr": {
+              "const": true,
+              "type": "char"
+            }
+          }
+        }
+      ],
+      "ret": {
+        "type": "ulong",
+        "typedef": "size_t"
+      }
+    },
+    {
+      "body": [
+        {
+          "expr": {
+            "args": [
+              {
+                "kind": "var",
+                "name": "__lib_s"
+              }
+            ],
+            "kind": "call",
+            "name": "__lib_nonnull"
+          },
+          "kind": "exprstmt",
+          "loc": {
+            "col": 5,
+            "file": "string.c",
+            "line": 85
+          }
+        },
+        {
+          "init": {
+            "e": {
+              "kind": "var",
+              "name": "__lib_s"
+            },
+            "kind": "cast",
+            "type": {
+              "ptr": {
+                "const": true,
+                "type": "uchar"
+              }
+            }
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 25,
+            "file": "string.c",
+            "line": 86
+          },
+          "name": "__lib_a",
+          "type": {
+            "ptr": {
+              "const": true,
+              "type": "uchar"
+            }
+          }
+        },
+        {
+          "init": {
+            "kind": "var",
+            "name": "__lib_a"
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 25,
+            "file": "string.c",
+            "line": 87
+          },
+          "name": "__lib_p",
+          "type": {
+            "ptr": {
+              "const": true,
+              "type": "uchar"
+            }
+          }
+        },
+        {
+          "body": [
+            {
+              "expr": {
+                "kind": "incdec",
+                "op": "++",
+                "pos": "post",
+                "target": {
+                  "kind": "var",
+                  "name": "__lib_p"
+                }
+              },
+              "kind": "exprstmt",
+              "loc": {
+                "col": 9,
+                "file": "string.c",
+                "line": 89
+              }
+            }
+          ],
+          "cond": {
+            "kind": "binop",
+            "l": {
+              "e": {
+                "kind": "var",
+                "name": "__lib_p"
+              },
+              "kind": "deref"
+            },
+            "op": "!=",
+            "r": {
+              "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
+              "value": 0
+            }
+          },
+          "kind": "while",
+          "loc": {
+            "col": 5,
+            "file": "string.c",
+            "line": 88
+          }
+        },
+        {
+          "kind": "return",
+          "loc": {
+            "col": 5,
+            "file": "string.c",
+            "line": 90
+          },
+          "value": {
+            "e": {
+              "kind": "binop",
+              "l": {
+                "kind": "var",
+                "name": "__lib_p"
+              },
+              "op": "-",
+              "r": {
+                "kind": "var",
+                "name": "__lib_a"
+              }
+            },
+            "kind": "cast",
+            "type": {
+              "type": "ulong",
+              "typedef": "size_t"
+            }
+          }
+        }
+      ],
+      "kind": "func",
+      "lib": true,
+      "loc": {
+        "col": 8,
+        "file": "string.c",
+        "line": 84
+      },
+      "name": "strlen",
+      "params": [
+        {
+          "name": "__lib_s",
+          "type": {
+            "ptr": {
+              "const": true,
+              "type": "char"
+            }
+          }
+        }
+      ],
+      "ret": {
+        "type": "ulong",
+        "typedef": "size_t"
+      }
+    },
+    {
+      "body": [
+        {
+          "expr": {
+            "args": [
+              {
+                "kind": "var",
+                "name": "__lib_s1"
+              }
+            ],
+            "kind": "call",
+            "name": "__lib_nonnull"
+          },
+          "kind": "exprstmt",
+          "loc": {
+            "col": 5,
+            "file": "string.c",
+            "line": 94
+          }
+        },
+        {
+          "expr": {
+            "args": [
+              {
+                "kind": "var",
+                "name": "__lib_s2"
+              }
+            ],
+            "kind": "call",
+            "name": "__lib_nonnull"
+          },
+          "kind": "exprstmt",
+          "loc": {
+            "col": 5,
+            "file": "string.c",
+            "line": 95
+          }
+        },
+        {
+          "init": {
+            "e": {
+              "kind": "var",
+              "name": "__lib_s1"
+            },
+            "kind": "cast",
+            "type": {
+              "ptr": {
+                "const": true,
+                "type": "uchar"
+              }
+            }
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 25,
+            "file": "string.c",
+            "line": 96
+          },
+          "name": "__lib_a",
+          "type": {
+            "ptr": {
+              "const": true,
+              "type": "uchar"
+            }
+          }
+        },
+        {
+          "init": {
+            "e": {
+              "kind": "var",
+              "name": "__lib_s2"
+            },
+            "kind": "cast",
+            "type": {
+              "ptr": {
+                "const": true,
+                "type": "uchar"
+              }
+            }
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 25,
+            "file": "string.c",
+            "line": 97
+          },
+          "name": "__lib_b",
+          "type": {
+            "ptr": {
+              "const": true,
+              "type": "uchar"
+            }
+          }
+        },
+        {
+          "body": [
+            {
+              "cond": {
+                "kind": "binop",
+                "l": {
+                  "e": {
+                    "kind": "var",
+                    "name": "__lib_a"
+                  },
+                  "kind": "deref"
+                },
+                "op": "!=",
+                "r": {
+                  "e": {
+                    "kind": "var",
+                    "name": "__lib_b"
+                  },
+                  "kind": "deref"
+                }
+              },
+              "kind": "if",
+              "loc": {
+                "col": 9,
+                "file": "string.c",
+                "line": 99
+              },
+              "then": [
+                {
+                  "kind": "return",
+                  "loc": {
+                    "col": 13,
+                    "file": "string.c",
+                    "line": 100
+                  },
+                  "value": {
+                    "kind": "binop",
+                    "l": {
+                      "e": {
+                        "kind": "var",
+                        "name": "__lib_a"
+                      },
+                      "kind": "deref"
+                    },
+                    "op": "-",
+                    "r": {
+                      "e": {
+                        "kind": "var",
+                        "name": "__lib_b"
+                      },
+                      "kind": "deref"
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "cond": {
+                "kind": "binop",
+                "l": {
+                  "e": {
+                    "kind": "var",
+                    "name": "__lib_a"
+                  },
+                  "kind": "deref"
+                },
+                "op": "==",
+                "r": {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 0
+                }
+              },
+              "kind": "if",
+              "loc": {
+                "col": 9,
+                "file": "string.c",
+                "line": 101
+              },
+              "then": [
+                {
+                  "kind": "return",
+                  "loc": {
+                    "col": 13,
+                    "file": "string.c",
+                    "line": 102
+                  },
+                  "value": {
+                    "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
+                    "value": 0
+                  }
+                }
+              ]
+            },
+            {
+              "expr": {
+                "kind": "incdec",
+                "op": "++",
+                "pos": "post",
+                "target": {
+                  "kind": "var",
+                  "name": "__lib_a"
+                }
+              },
+              "kind": "exprstmt",
+              "loc": {
+                "col": 9,
+                "file": "string.c",
+                "line": 103
+              }
+            },
+            {
+              "expr": {
+                "kind": "incdec",
+                "op": "++",
+                "pos": "post",
+                "target": {
+                  "kind": "var",
+                  "name": "__lib_b"
+                }
+              },
+              "kind": "exprstmt",
+              "loc": {
+                "col": 9,
+                "file": "string.c",
+                "line": 104
+              }
+            },
+            {
+              "expr": {
+                "kind": "incdec",
+                "op": "--",
+                "pos": "post",
+                "target": {
+                  "kind": "var",
+                  "name": "__lib_n"
+                }
+              },
+              "kind": "exprstmt",
+              "loc": {
+                "col": 9,
+                "file": "string.c",
+                "line": 105
+              }
+            }
+          ],
+          "cond": {
+            "kind": "binop",
+            "l": {
+              "kind": "var",
+              "name": "__lib_n"
+            },
+            "op": ">",
+            "r": {
+              "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
+              "value": 0
+            }
+          },
+          "kind": "while",
+          "loc": {
+            "col": 5,
+            "file": "string.c",
+            "line": 98
+          }
+        },
+        {
+          "kind": "return",
+          "loc": {
+            "col": 5,
+            "file": "string.c",
+            "line": 107
+          },
+          "value": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 0
+          }
+        }
+      ],
+      "kind": "func",
+      "lib": true,
+      "loc": {
+        "col": 5,
+        "file": "string.c",
+        "line": 93
+      },
+      "name": "strncmp",
+      "params": [
+        {
+          "name": "__lib_s1",
+          "type": {
+            "ptr": {
+              "const": true,
+              "type": "char"
+            }
+          }
+        },
+        {
+          "name": "__lib_s2",
+          "type": {
+            "ptr": {
+              "const": true,
+              "type": "char"
+            }
+          }
+        },
+        {
+          "name": "__lib_n",
+          "type": {
+            "type": "ulong",
+            "typedef": "size_t"
+          }
+        }
+      ],
+      "ret": "int"
+    },
+    {
+      "body": [
+        {
+          "expr": {
+            "args": [
+              {
+                "kind": "var",
+                "name": "__lib_s"
+              }
+            ],
+            "kind": "call",
+            "name": "__lib_nonnull"
+          },
+          "kind": "exprstmt",
+          "loc": {
+            "col": 5,
+            "file": "string.c",
+            "line": 112
+          }
+        },
+        {
+          "init": {
+            "e": {
+              "kind": "var",
+              "name": "__lib_s"
+            },
+            "kind": "cast",
+            "type": {
+              "ptr": {
+                "const": true,
+                "type": "uchar"
+              }
+            }
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 25,
+            "file": "string.c",
+            "line": 113
+          },
+          "name": "__lib_p",
+          "type": {
+            "ptr": {
+              "const": true,
+              "type": "uchar"
+            }
+          }
+        },
+        {
+          "init": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 0
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 25,
+            "file": "string.c",
+            "line": 114
+          },
+          "name": "__lib_r",
+          "type": {
+            "ptr": {
+              "const": true,
+              "type": "uchar"
+            }
+          }
+        },
+        {
+          "init": {
+            "e": {
+              "kind": "var",
+              "name": "__lib_c"
+            },
+            "kind": "cast",
+            "type": "uchar"
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 19,
+            "file": "string.c",
+            "line": 115
+          },
+          "name": "__lib_ch",
+          "type": "uchar"
+        },
+        {
+          "body": [
+            {
+              "cond": {
+                "kind": "binop",
+                "l": {
+                  "e": {
+                    "kind": "var",
+                    "name": "__lib_p"
+                  },
+                  "kind": "deref"
+                },
+                "op": "==",
+                "r": {
+                  "kind": "var",
+                  "name": "__lib_ch"
+                }
+              },
+              "kind": "if",
+              "loc": {
+                "col": 9,
+                "file": "string.c",
+                "line": 117
+              },
+              "then": [
+                {
+                  "kind": "assign",
+                  "lhs": {
+                    "kind": "var",
+                    "name": "__lib_r"
+                  },
+                  "loc": {
+                    "col": 13,
+                    "file": "string.c",
+                    "line": 118
+                  },
+                  "op": "=",
+                  "rhs": {
+                    "kind": "var",
+                    "name": "__lib_p"
+                  }
+                }
+              ]
+            },
+            {
+              "expr": {
+                "kind": "incdec",
+                "op": "++",
+                "pos": "post",
+                "target": {
+                  "kind": "var",
+                  "name": "__lib_p"
+                }
+              },
+              "kind": "exprstmt",
+              "loc": {
+                "col": 9,
+                "file": "string.c",
+                "line": 119
+              }
+            }
+          ],
+          "cond": {
+            "kind": "binop",
+            "l": {
+              "e": {
+                "kind": "var",
+                "name": "__lib_p"
+              },
+              "kind": "deref"
+            },
+            "op": "!=",
+            "r": {
+              "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
+              "value": 0
+            }
+          },
+          "kind": "while",
+          "loc": {
+            "col": 5,
+            "file": "string.c",
+            "line": 116
+          }
+        },
+        {
+          "cond": {
+            "kind": "binop",
+            "l": {
+              "kind": "var",
+              "name": "__lib_ch"
+            },
+            "op": "==",
+            "r": {
+              "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
+              "value": 0
+            }
+          },
+          "kind": "if",
+          "loc": {
+            "col": 5,
+            "file": "string.c",
+            "line": 121
+          },
+          "then": [
+            {
+              "kind": "assign",
+              "lhs": {
+                "kind": "var",
+                "name": "__lib_r"
+              },
+              "loc": {
+                "col": 9,
+                "file": "string.c",
+                "line": 122
+              },
+              "op": "=",
+              "rhs": {
+                "kind": "var",
+                "name": "__lib_p"
+              }
+            }
+          ]
+        },
+        {
+          "kind": "return",
+          "loc": {
+            "col": 5,
+            "file": "string.c",
+            "line": 123
+          },
+          "value": {
+            "e": {
+              "kind": "var",
+              "name": "__lib_r"
+            },
+            "kind": "cast",
+            "type": {
+              "ptr": "char"
+            }
+          }
+        }
+      ],
+      "kind": "func",
+      "lib": true,
+      "loc": {
+        "col": 7,
+        "file": "string.c",
+        "line": 111
+      },
+      "name": "strrchr",
+      "params": [
+        {
+          "name": "__lib_s",
+          "type": {
+            "ptr": {
+              "const": true,
+              "type": "char"
+            }
+          }
+        },
+        {
+          "name": "__lib_c",
+          "type": "int"
+        }
+      ],
+      "ret": {
+        "ptr": "char"
+      }
+    },
+    {
+      "body": [
+        {
+          "expr": {
+            "args": [
+              {
+                "kind": "var",
+                "name": "__lib_s1"
+              }
+            ],
+            "kind": "call",
+            "name": "__lib_nonnull"
+          },
+          "kind": "exprstmt",
+          "loc": {
+            "col": 5,
+            "file": "string.c",
+            "line": 128
+          }
+        },
+        {
+          "expr": {
+            "args": [
+              {
+                "kind": "var",
+                "name": "__lib_s2"
+              }
+            ],
+            "kind": "call",
+            "name": "__lib_nonnull"
+          },
+          "kind": "exprstmt",
+          "loc": {
+            "col": 5,
+            "file": "string.c",
+            "line": 129
+          }
+        },
+        {
+          "init": {
+            "e": {
+              "kind": "var",
+              "name": "__lib_s1"
+            },
+            "kind": "cast",
+            "type": {
+              "ptr": {
+                "const": true,
+                "type": "uchar"
+              }
+            }
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 25,
+            "file": "string.c",
+            "line": 130
+          },
+          "name": "__lib_a",
+          "type": {
+            "ptr": {
+              "const": true,
+              "type": "uchar"
+            }
+          }
+        },
+        {
+          "init": {
+            "kind": "var",
+            "name": "__lib_a"
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 25,
+            "file": "string.c",
+            "line": 131
+          },
+          "name": "__lib_p",
+          "type": {
+            "ptr": {
+              "const": true,
+              "type": "uchar"
+            }
+          }
+        },
+        {
+          "init": {
+            "e": {
+              "kind": "var",
+              "name": "__lib_s2"
+            },
+            "kind": "cast",
+            "type": {
+              "ptr": {
+                "const": true,
+                "type": "uchar"
+              }
+            }
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 25,
+            "file": "string.c",
+            "line": 133
+          },
+          "name": "__lib_q",
+          "type": {
+            "ptr": {
+              "const": true,
+              "type": "uchar"
+            }
+          }
+        },
+        {
+          "body": [
+            {
+              "expr": {
+                "kind": "incdec",
+                "op": "++",
+                "pos": "post",
+                "target": {
+                  "kind": "var",
+                  "name": "__lib_q"
+                }
+              },
+              "kind": "exprstmt",
+              "loc": {
+                "col": 9,
+                "file": "string.c",
+                "line": 135
+              }
+            }
+          ],
+          "cond": {
+            "kind": "binop",
+            "l": {
+              "e": {
+                "kind": "var",
+                "name": "__lib_q"
+              },
+              "kind": "deref"
+            },
+            "op": "!=",
+            "r": {
+              "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
+              "value": 0
+            }
+          },
+          "kind": "while",
+          "loc": {
+            "col": 5,
+            "file": "string.c",
+            "line": 134
+          }
+        },
+        {
+          "body": [
+            {
+              "kind": "assign",
+              "lhs": {
+                "kind": "var",
+                "name": "__lib_q"
+              },
+              "loc": {
+                "col": 9,
+                "file": "string.c",
+                "line": 137
+              },
+              "op": "=",
+              "rhs": {
+                "e": {
+                  "kind": "var",
+                  "name": "__lib_s2"
+                },
+                "kind": "cast",
+                "type": {
+                  "ptr": {
+                    "const": true,
+                    "type": "uchar"
+                  }
+                }
+              }
+            },
+            {
+              "body": [
+                {
+                  "expr": {
+                    "kind": "incdec",
+                    "op": "++",
+                    "pos": "post",
+                    "target": {
+                      "kind": "var",
+                      "name": "__lib_q"
+                    }
+                  },
+                  "kind": "exprstmt",
+                  "loc": {
+                    "col": 13,
+                    "file": "string.c",
+                    "line": 139
+                  }
+                }
+              ],
+              "cond": {
+                "kind": "binop",
+                "l": {
+                  "kind": "binop",
+                  "l": {
+                    "e": {
+                      "kind": "var",
+                      "name": "__lib_q"
+                    },
+                    "kind": "deref"
+                  },
+                  "op": "!=",
+                  "r": {
+                    "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
+                    "value": 0
+                  }
+                },
+                "op": "&&",
+                "r": {
+                  "kind": "binop",
+                  "l": {
+                    "e": {
+                      "kind": "var",
+                      "name": "__lib_q"
+                    },
+                    "kind": "deref"
+                  },
+                  "op": "!=",
+                  "r": {
+                    "e": {
+                      "kind": "var",
+                      "name": "__lib_p"
+                    },
+                    "kind": "deref"
+                  }
+                }
+              },
+              "kind": "while",
+              "loc": {
+                "col": 9,
+                "file": "string.c",
+                "line": 138
+              }
+            },
+            {
+              "cond": {
+                "kind": "binop",
+                "l": {
+                  "e": {
+                    "kind": "var",
+                    "name": "__lib_q"
+                  },
+                  "kind": "deref"
+                },
+                "op": "==",
+                "r": {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 0
+                }
+              },
+              "kind": "if",
+              "loc": {
+                "col": 9,
+                "file": "string.c",
+                "line": 140
+              },
+              "then": [
+                {
+                  "kind": "break",
+                  "loc": {
+                    "col": 13,
+                    "file": "string.c",
+                    "line": 141
+                  }
+                }
+              ]
+            },
+            {
+              "expr": {
+                "kind": "incdec",
+                "op": "++",
+                "pos": "post",
+                "target": {
+                  "kind": "var",
+                  "name": "__lib_p"
+                }
+              },
+              "kind": "exprstmt",
+              "loc": {
+                "col": 9,
+                "file": "string.c",
+                "line": 142
+              }
+            }
+          ],
+          "cond": {
+            "kind": "binop",
+            "l": {
+              "e": {
+                "kind": "var",
+                "name": "__lib_p"
+              },
+              "kind": "deref"
+            },
+            "op": "!=",
+            "r": {
+              "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
+              "value": 0
+            }
+          },
+          "kind": "while",
+          "loc": {
+            "col": 5,
+            "file": "string.c",
+            "line": 136
+          }
+        },
+        {
+          "kind": "return",
+          "loc": {
+            "col": 5,
+            "file": "string.c",
+            "line": 144
+          },
+          "value": {
+            "e": {
+              "kind": "binop",
+              "l": {
+                "kind": "var",
+                "name": "__lib_p"
+              },
+              "op": "-",
+              "r": {
+                "kind": "var",
+                "name": "__lib_a"
+              }
+            },
+            "kind": "cast",
+            "type": {
+              "type": "ulong",
+              "typedef": "size_t"
+            }
+          }
+        }
+      ],
+      "kind": "func",
+      "lib": true,
+      "loc": {
+        "col": 8,
+        "file": "string.c",
+        "line": 127
+      },
+      "name": "strspn",
+      "params": [
+        {
+          "name": "__lib_s1",
+          "type": {
+            "ptr": {
+              "const": true,
+              "type": "char"
+            }
+          }
+        },
+        {
+          "name": "__lib_s2",
+          "type": {
+            "ptr": {
+              "const": true,
+              "type": "char"
+            }
+          }
+        }
+      ],
+      "ret": {
+        "type": "ulong",
+        "typedef": "size_t"
+      }
+    },
+    {
+      "body": [
+        {
+          "expr": {
+            "args": [
+              {
+                "kind": "var",
+                "name": "__lib_s1"
+              }
+            ],
+            "kind": "call",
+            "name": "__lib_nonnull"
+          },
+          "kind": "exprstmt",
+          "loc": {
+            "col": 5,
+            "file": "string.c",
+            "line": 149
+          }
+        },
+        {
+          "expr": {
+            "args": [
+              {
+                "kind": "var",
+                "name": "__lib_s2"
+              }
+            ],
+            "kind": "call",
+            "name": "__lib_nonnull"
+          },
+          "kind": "exprstmt",
+          "loc": {
+            "col": 5,
+            "file": "string.c",
+            "line": 150
+          }
+        },
+        {
+          "init": {
+            "e": {
+              "kind": "var",
+              "name": "__lib_s1"
+            },
+            "kind": "cast",
+            "type": {
+              "ptr": {
+                "const": true,
+                "type": "uchar"
+              }
+            }
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 25,
+            "file": "string.c",
+            "line": 151
+          },
+          "name": "__lib_a",
+          "type": {
+            "ptr": {
+              "const": true,
+              "type": "uchar"
+            }
+          }
+        },
+        {
+          "kind": "decl",
+          "loc": {
+            "col": 25,
+            "file": "string.c",
+            "line": 152
+          },
+          "name": "__lib_p",
+          "type": {
+            "ptr": {
+              "const": true,
+              "type": "uchar"
+            }
+          }
+        },
+        {
+          "init": {
+            "e": {
+              "kind": "var",
+              "name": "__lib_s2"
+            },
+            "kind": "cast",
+            "type": {
+              "ptr": {
+                "const": true,
+                "type": "uchar"
+              }
+            }
+          },
+          "kind": "decl",
+          "loc": {
+            "col": 25,
+            "file": "string.c",
+            "line": 154
+          },
+          "name": "__lib_q",
+          "type": {
+            "ptr": {
+              "const": true,
+              "type": "uchar"
+            }
+          }
+        },
+        {
+          "body": [
+            {
+              "expr": {
+                "kind": "incdec",
+                "op": "++",
+                "pos": "post",
+                "target": {
+                  "kind": "var",
+                  "name": "__lib_q"
+                }
+              },
+              "kind": "exprstmt",
+              "loc": {
+                "col": 9,
+                "file": "string.c",
+                "line": 156
+              }
+            }
+          ],
+          "cond": {
+            "kind": "binop",
+            "l": {
+              "e": {
+                "kind": "var",
+                "name": "__lib_q"
+              },
+              "kind": "deref"
+            },
+            "op": "!=",
+            "r": {
+              "kind": "intlit",
+              "radix": 10,
+              "suffix": "",
+              "value": 0
+            }
+          },
+          "kind": "while",
+          "loc": {
+            "col": 5,
+            "file": "string.c",
+            "line": 155
+          }
+        },
+        {
+          "body": [
+            {
+              "kind": "assign",
+              "lhs": {
+                "kind": "var",
+                "name": "__lib_p"
+              },
+              "loc": {
+                "col": 9,
+                "file": "string.c",
+                "line": 158
+              },
+              "op": "=",
+              "rhs": {
+                "kind": "var",
+                "name": "__lib_a"
+              }
+            },
+            {
+              "kind": "assign",
+              "lhs": {
+                "kind": "var",
+                "name": "__lib_q"
+              },
+              "loc": {
+                "col": 9,
+                "file": "string.c",
+                "line": 159
+              },
+              "op": "=",
+              "rhs": {
+                "e": {
+                  "kind": "var",
+                  "name": "__lib_s2"
+                },
+                "kind": "cast",
+                "type": {
+                  "ptr": {
+                    "const": true,
+                    "type": "uchar"
+                  }
+                }
+              }
+            },
+            {
+              "body": [
+                {
+                  "expr": {
+                    "kind": "incdec",
+                    "op": "++",
+                    "pos": "post",
+                    "target": {
+                      "kind": "var",
+                      "name": "__lib_p"
+                    }
+                  },
+                  "kind": "exprstmt",
+                  "loc": {
+                    "col": 13,
+                    "file": "string.c",
+                    "line": 161
+                  }
+                },
+                {
+                  "expr": {
+                    "kind": "incdec",
+                    "op": "++",
+                    "pos": "post",
+                    "target": {
+                      "kind": "var",
+                      "name": "__lib_q"
+                    }
+                  },
+                  "kind": "exprstmt",
+                  "loc": {
+                    "col": 13,
+                    "file": "string.c",
+                    "line": 162
+                  }
+                }
+              ],
+              "cond": {
+                "kind": "binop",
+                "l": {
+                  "kind": "binop",
+                  "l": {
+                    "e": {
+                      "kind": "var",
+                      "name": "__lib_q"
+                    },
+                    "kind": "deref"
+                  },
+                  "op": "!=",
+                  "r": {
+                    "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
+                    "value": 0
+                  }
+                },
+                "op": "&&",
+                "r": {
+                  "kind": "binop",
+                  "l": {
+                    "e": {
+                      "kind": "var",
+                      "name": "__lib_p"
+                    },
+                    "kind": "deref"
+                  },
+                  "op": "==",
+                  "r": {
+                    "e": {
+                      "kind": "var",
+                      "name": "__lib_q"
+                    },
+                    "kind": "deref"
+                  }
+                }
+              },
+              "kind": "while",
+              "loc": {
+                "col": 9,
+                "file": "string.c",
+                "line": 160
+              }
+            },
+            {
+              "cond": {
+                "kind": "binop",
+                "l": {
+                  "e": {
+                    "kind": "var",
+                    "name": "__lib_q"
+                  },
+                  "kind": "deref"
+                },
+                "op": "==",
+                "r": {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 0
+                }
+              },
+              "kind": "if",
+              "loc": {
+                "col": 9,
+                "file": "string.c",
+                "line": 164
+              },
+              "then": [
+                {
+                  "kind": "return",
+                  "loc": {
+                    "col": 13,
+                    "file": "string.c",
+                    "line": 165
+                  },
+                  "value": {
+                    "e": {
+                      "kind": "var",
+                      "name": "__lib_a"
+                    },
+                    "kind": "cast",
+                    "type": {
+                      "ptr": "char"
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "cond": {
+                "kind": "binop",
+                "l": {
+                  "e": {
+                    "kind": "var",
+                    "name": "__lib_a"
+                  },
+                  "kind": "deref"
+                },
+                "op": "==",
+                "r": {
+                  "kind": "intlit",
+                  "radix": 10,
+                  "suffix": "",
+                  "value": 0
+                }
+              },
+              "kind": "if",
+              "loc": {
+                "col": 9,
+                "file": "string.c",
+                "line": 166
+              },
+              "then": [
+                {
+                  "kind": "return",
+                  "loc": {
+                    "col": 13,
+                    "file": "string.c",
+                    "line": 167
+                  },
+                  "value": {
+                    "kind": "intlit",
+                    "radix": 10,
+                    "suffix": "",
+                    "value": 0
+                  }
+                }
+              ]
+            },
+            {
+              "expr": {
+                "kind": "incdec",
+                "op": "++",
+                "pos": "post",
+                "target": {
+                  "kind": "var",
+                  "name": "__lib_a"
+                }
+              },
+              "kind": "exprstmt",
+              "loc": {
+                "col": 9,
+                "file": "string.c",
+                "line": 168
+              }
+            }
+          ],
+          "cond": {
+            "kind": "intlit",
+            "radix": 10,
+            "suffix": "",
+            "value": 1
+          },
+          "kind": "while",
+          "loc": {
+            "col": 5,
+            "file": "string.c",
+            "line": 157
+          }
+        }
+      ],
+      "kind": "func",
+      "lib": true,
+      "loc": {
+        "col": 7,
+        "file": "string.c",
+        "line": 148
+      },
+      "name": "strstr",
+      "params": [
+        {
+          "name": "__lib_s1",
+          "type": {
+            "ptr": {
+              "const": true,
+              "type": "char"
+            }
+          }
+        },
+        {
+          "name": "__lib_s2",
+          "type": {
+            "ptr": {
+              "const": true,
+              "type": "char"
+            }
+          }
+        }
+      ],
+      "ret": {
+        "ptr": "char"
+      }
+    }
+  ],
+  "libs": [
+    "fgetc",
+    "fgets",
+    "fprintf",
+    "fputc",
+    "fputs",
+    "fread",
+    "fscanf",
+    "getc",
+    "getchar",
+    "printf",
+    "putc",
+    "putchar",
+    "puts",
+    "scanf",
+    "snprintf",
+    "sprintf",
+    "sscanf",
+    "memcpy",
+    "memmove",
+    "memset",
+    "strcat",
+    "strcpy",
+    "strncat",
+    "strncpy",
+    "__lib_nonnull",
+    "__lib_ctype",
+    "__lib_int"
+  ],
+  "schema_version": 26,
+  "statics": [
+    {
+      "loc": {
+        "col": 13,
+        "file": "stdio.h",
+        "line": 16
+      },
+      "name": "stdin",
+      "stream": 0,
+      "type": {
+        "ptr": {
+          "struct": "__file",
+          "typedef": "FILE"
+        }
+      }
+    },
+    {
+      "loc": {
+        "col": 13,
+        "file": "stdio.h",
+        "line": 17
+      },
+      "name": "stdout",
+      "stream": 1,
+      "type": {
+        "ptr": {
+          "struct": "__file",
+          "typedef": "FILE"
+        }
+      }
+    },
+    {
+      "loc": {
+        "col": 13,
+        "file": "stdio.h",
+        "line": 18
+      },
+      "name": "stderr",
+      "stream": 2,
+      "type": {
+        "ptr": {
+          "struct": "__file",
+          "typedef": "FILE"
+        }
+      }
+    }
+  ]
+}

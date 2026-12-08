@@ -16,6 +16,7 @@ bitfield_flags            300      209.0
 block_scopes               59      201.8
 buf_shift                1693      264.5
 buffer_grow               434      211.0
+byte_rows                  30      326.9
 byte_swap                 456      221.2
 call_into_array            12      202.3
 cast_narrow_chain          13      200.9
@@ -112,4 +113,4 @@ ub_arith                   11      200.9
 utf8_check                152      211.0
 vec_ops                   715      209.1
 weekday                    18      201.5
-TOTAL                       -    22290.8
+TOTAL                       -    22617.7

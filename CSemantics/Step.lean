@@ -734,6 +734,14 @@ def IOState.line (io : IOState) (n : Nat) : List UInt8 :=
 -- one-past or read-only s traps its store's trap (7.1.4p1). each access
 -- through a pointer argument, a string read, a store, printfOut's and
 -- scanCall's, traps through argTrap. no trap writes output.
+-- fread(ptr, size, nmemb, f) takes, as glibc's, the stream, then the
+-- request size * nmemb modulo 2^64: a request of 0 gives 0, nothing read
+-- or stored, though a null ptr is nullArg in detection mode (7.1.4p1);
+-- otherwise ptr points at a byte of a live, modifiable array, checked as
+-- fgets's s, then f stdout or stderr gives 0, nothing read, and stdin's
+-- first request bytes, or all it has, are stored at ptr and read
+-- (7.21.8.1p2). it gives nmemb when all were read, else the bytes read /
+-- size (p3): a partial element at the end is stored but not counted.
 -- exit(status) ends the run, from any call depth, with its status as
 -- given (7.22.4.4p5). 7.21.6's output, formed by printfOut before any
 -- byte is stored: printf writes it to stdout (7.21.6.3p2) and fprintf to
@@ -806,6 +814,23 @@ def ioCall (mem : Mem) (env : Env) (files : Std.HashMap BlockId Nat)
       if bs.isEmpty then return (mem, io, some null)
       let m ← (storeChars env.detect mem q (bs ++ [0])).mapError arg
       return (m, { io with stdin := io.stdin.drop bs.length }, some sv)
+  -- in glibc's order: the stream, then the request
+  | .fread, [pv, sv, nv, f] =>
+      let k ← file f
+      let .ptr _ q := pv | throw (.trapped (.notCore "io-arg"))
+      let ul (v : Nat) : Option Value := some (.int x86_64.size v)
+      let req := (toInt sv * toInt nv).toNat % 2 ^ 64
+      if req == 0 then
+        if env.detect && q.addr == 0 then throw (.trapped .nullArg)
+        return (mem, io, ul 0)
+      -- ptr at a byte of a live, modifiable array
+      let _ ← (storeBytes mem q []).mapError (arg ∘ memTrap)
+      let _ ← (loadBytes mem q 1).mapError (arg ∘ memTrap)
+      if k != 0 then return (mem, io, ul 0)
+      let bs := io.stdin.take req
+      let m ← (storeChars env.detect mem q bs).mapError arg
+      let n := if bs.length == req then (toInt nv).toNat else bs.length / (toInt sv).toNat
+      return (m, { io with stdin := io.stdin.drop bs.length }, ul n)
   | .printf, fv :: as =>
       let (bs, _) ← (printfOut env.detect mem fv as).mapError out
       let (m, v) ← res mem bs

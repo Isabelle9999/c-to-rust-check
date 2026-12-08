@@ -976,6 +976,7 @@ def test_std_headers(tmp_path: Any) -> None:
         "fprintf",
         "fputc",
         "fputs",
+        "fread",
         "fscanf",
         "getc",
         "getchar",
@@ -1035,6 +1036,10 @@ _STD_REJECTS = [
         "#include <stdio.h>\n"
         "int g(void){ FILE **p = &stdout; *p = stderr; return putchar('y'); }",
         "store to a standard stream",
+    ),
+    (
+        "#include <stdio.h>\nsize_t fread(char *, size_t, size_t, FILE *);",
+        "fread not its 7.21.8.1 prototype",
     ),
     ("#include <setjmp.h>", "include <setjmp.h>"),
 ]

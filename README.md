@@ -51,7 +51,7 @@ translation units linked by name, the program's own headers read through
 gcc's preprocessor, whole programs that start at `main` with `argc` and
 `argv` and end by a return or `exit` with an exit status, the standard
 streams and character I/O (`putchar`, `puts`, `fputs`, `fputc`, `putc`,
-`getchar`, `getc`, `fgetc`, `fgets`), the printf and scanf families
+`getchar`, `getc`, `fgetc`, `fgets`) and `fread`, the printf and scanf families
 (`printf`, `fprintf`, `sprintf`, `snprintf`, `scanf`, `fscanf`,
 `sscanf`) with literal formats and integer and string conversions,
 string.h's search, compare and copying functions (`strlen`, `strcmp`,
@@ -112,8 +112,8 @@ stdout and stderr being the program's own. A defined result that the order of a 
 and the rest of its expression can change, an order C leaves unspecified
 (`f(p) + g(p)` with both writing `*p`), is reported with its location.
 Battery 01 of the public test corpus's executable vectors run under the
-semantics: 143/208 (68.8%) of the vectors not marked undefined pass, and
-143/143 (100.0%) of those of the test cases it accepts, the rest rejected
+semantics: 145/208 (69.7%) of the vectors not marked undefined pass, and
+145/145 (100.0%) of those of the test cases it accepts, the rest rejected
 with a reason and every failing vector explained, of which there are none
 (`bench/battery01/results.md`); one passing vector, an `atoi` out of
 `int`'s range, is undefined and listed in the UB report.

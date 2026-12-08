@@ -5702,7 +5702,10 @@ private def runIo : IO Unit := do
     (4, [], -1, "", ""), (5, [], -1, "", ""), (6, b "abc\nde", 6, "", ""),
     (7, b "ab\ncd", 111, "ab\ncdcd", ""), (8, b "q", 113111, "", ""),
     (9, b "abcdefg\n", 3, "abc|def|g\n|", ""), (10, b "xy\nz\n", 1332, "y\n", ""),
-    (11, [255, 0], 2549999, "", ""), (18, [], 1, "", "")]
+    (11, [255, 0], 2549999, "", ""), (18, [], 1, "", ""),
+    -- fread: the bytes read, a partial element stored and not counted
+    (23, b "abc", 3, "abc", ""), (24, [1, 0, 0, 0, 2, 3], 1017699, "", ""), (25, b "q", 113, "", ""),
+    (26, [], 0, "", ""), (27, b "abcd\nxy", 3120, "abcd\n", ""), (28, b "abc", 3, "", "")]
   for (k, i, v, so, se) in defs do
     for d in [false, true] do
       match ← runSrcIO src [.scalar (vi32 k)] i d with
@@ -5717,7 +5720,10 @@ private def runIo : IO Unit := do
     (16, b "abcdefgh\n", .arrayArg, .oobDeref, 76, "a"), (17, [], .indetUse, .indetUse, 77, ""),
     -- fgets at the end, n <= 0 and n > 1, with s null, a literal, one past
     (19, [], .nullArg, .nullDeref, 81, ""), (20, [], .nullArg, .nullDeref, 82, ""),
-    (21, [], .literalWrite, .literalWrite, 83, ""), (22, [], .arrayArg, .oobDeref, 84, "")]
+    (21, [], .literalWrite, .literalWrite, 83, ""), (22, [], .arrayArg, .oobDeref, 84, ""),
+    -- fread's ptr null, one byte short, a literal; a stream not one of the three
+    (29, [], .nullArg, .nullDeref, 119, ""), (30, b "abcdefghi", .arrayArg, .oobDeref, 120, ""),
+    (31, [], .badStream, .badStream, 121, ""), (32, b "ab", .literalWrite, .literalWrite, 122, "")]
   for (k, i, dt, dm, line, so) in undefs do
     for d in [false, true] do
       let t := if d then dt else dm
@@ -5726,6 +5732,13 @@ private def runIo : IO Unit := do
         if t' != t || l.line != line || io.out != b so || !io.err.isEmpty then
           throw (IO.userError s!"io: f({k}) detect={d}: expected {repr t} on line {line} after {repr so}, got {repr t'} on {l.line} after {repr io.out}")
       | (r, _) => throw (IO.userError s!"io: f({k}) detect={d}: expected {repr t}, got {repr r}")
+  -- fread's null ptr with a request of 0: nullArg in detection mode only
+  for d in [false, true] do
+    match ← runSrcIO src [.scalar (vi32 33)] [] d, d with
+    | (.trapped .nullArg (some l), _), true =>
+      if l.line != 124 then throw (IO.userError s!"io: f(33): expected nullArg on line 124, got {l.line}")
+    | (.done (some (.int _ 0)), _), false => pure ()
+    | (r, _), _ => throw (IO.userError s!"io: f(33) detect={d}: got {repr r}")
   -- against gcc and clang, each case fed its stdin, its result printed after
   -- its own output; the undefined cases are compiled, not run
   let cSrc := "#include <stdlib.h>\n" ++ src ++
@@ -5738,9 +5751,10 @@ private def runIo : IO Unit := do
   let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
   IO.FS.writeFile s!"{tmpDir}/t.c" cSrc
   -- the undefined cases' null arguments, unset array and short buffer,
-  -- which the compilers see
+  -- which the compilers see; gcc's -O2 fortify off, whose fread check
+  -- aborts case 28 though 7.21.8.1 stores only the bytes read
   for (compilerPath, compilerName, off) in [("/usr/bin/gcc", "gcc", #["-Wno-nonnull",
-      "-Wno-maybe-uninitialized", "-Wno-stringop-overflow", "-Wno-attribute-warning"]),
+      "-Wno-maybe-uninitialized", "-Wno-stringop-overflow", "-Wno-attribute-warning", "-U_FORTIFY_SOURCE"]),
       ("/usr/bin/clang", "clang", #["-Wno-nonnull"])] do
     if !(← System.FilePath.pathExists compilerPath) then
       throw (IO.userError s!"io: compiler not found: {compilerPath}")
@@ -5750,7 +5764,7 @@ private def runIo : IO Unit := do
         #["-std=c11", "-Wall", "-Wextra", "-Werror"] ++ off ++ #[opt, "-o", binFile, s!"{tmpDir}/t.c"] }
       if cc.exitCode != 0 then
         throw (IO.userError s!"io: {compilerName} {opt} compile failed:\n{cc.stderr}")
-      for (k, i, v, so, se) in defs do
+      for (k, i, v, so, se) in defs ++ [(33, [], 0, "", "")] do
         let sp : IO.Process.SpawnArgs := { cmd := binFile, args := #[toString k] }
         let child ← IO.Process.spawn { sp with stdin := .piped, stdout := .piped, stderr := .piped }
         let (hin, child) ← child.takeStdin
@@ -5763,7 +5777,7 @@ private def runIo : IO Unit := do
         let want := so ++ toString v ++ "\n"
         if rc != 0 || out != want || err != se then
           throw (IO.userError s!"io: f({k}): lean={repr want} {repr se} {compilerName} {opt}={repr out} {repr err} rc {rc}")
-  IO.println "io: putchar, puts, fputs, fputc, putc, getchar, getc, fgetc and fgets give gcc's and clang's output, results and stdin positions; a stream not one of the three traps badStream; a null or too short string or destination traps nullArg or arrayArg in detection mode and its access's trap in defined mode, the output before the trap kept"
+  IO.println "io: putchar, puts, fputs, fputc, putc, getchar, getc, fgetc, fgets and fread give gcc's and clang's output, results and stdin positions, fread's partial element at the end stored and not counted; a stream not one of the three traps badStream; a null or too short string or destination traps nullArg or arrayArg in detection mode and its access's trap in defined mode, the output before the trap kept; fread's null pointer with nothing to read nullArg in detection mode only"
 
 -- formatted output (C11 7.21.6): each defined case of
 -- tests/locations/printf.c gives gcc's and clang's result, stdout and
@@ -6129,13 +6143,16 @@ private def runEntry : IO Unit := do
       throw (IO.userError s!"entry: {src}: expected BadMain, got {got}")
   -- order notes (6.5.2.2p10): two calls on one stream, gcc "ba" and clang
   -- "ab"; fgets's stores read beside its caller, gcc 219 and clang 194, as
-  -- a store by hand; none for two streams
+  -- a store by hand, and fread's; none for two streams
   let two := "static int two(int a, int b) { return a - b; }\n"
   let rd := "static char *rd(char *b) { return fgets(b, 8, stdin); }\n" ++
     "static char *wr(char *b) { b[0] = 'a'; return b; }\n" ++
     "static int sum(char *p, char c) { return p[0] + c; }\n" ++
     "int main(int argc, char **argv) {\n  char buf[8] = \"x\"; (void)argv;\n" ++
     "  if (argc > 1) return sum(wr(buf), buf[0]);\n  return sum(rd(buf), buf[0]); }"
+  let fr := "static unsigned long rd(char *b) { return fread(b, 1, 2, stdin); }\n" ++
+    "static int add(unsigned long n, char c) { return (int)n + c; }\n" ++
+    "int main(void) {\n  char buf[8] = \"x\";\n  return add(rd(buf), buf[0]); }"
   -- the string puts and fputs read stored beside them: gcc "xb", clang "ab"
   let wb := "static char buf[4] = \"ab\";\nstatic int wr(void) { buf[0] = 'x'; return 0; }\n"
   for (name, src, argv, want) in [
@@ -6143,6 +6160,7 @@ private def runEntry : IO Unit := do
       ("two", hdr ++ two ++ "int main(void) { int a = two(putchar('a'), fputc('b', stderr));\n" ++
         "  return a + two(getchar(), fputs(\"c\", stderr)); }", [], []),
       ("fgets", hdr ++ rd, [], [(9, ["rd"])]), ("store", hdr ++ rd, ["w"], [(8, ["wr"])]),
+      ("fread", hdr ++ fr, [], [(7, ["rd"])]),
       ("puts", hdr ++ two ++ wb ++ "int main(void) { return two(puts(buf), wr()); }", [], [(6, ["puts", "wr"])]),
       ("fputs", hdr ++ two ++ wb ++ "int main(void) { return two(fputs(buf, stdout), wr()); }", [],
         [(6, ["fputs", "wr"])])] do
@@ -6177,7 +6195,7 @@ private def runEntry : IO Unit := do
   IO.println ("entry: main's three forms run with argc and argv as 5.1.2.2.1 gives them, other forms rejected " ++
     "as BadMain; exit ends the run from any depth with its status; main's return and closing brace give " ++
     "the status, a recursive call's closing brace 0; stdout, stderr and status & 255 agree with gcc and clang; calls on one stream, and " ++
-    "fgets's stores and the strings puts and fputs read, are order notes")
+    "fgets's and fread's stores and the strings puts and fputs read, are order notes")
 
 -- several translation units (C11 5.1.1.1, 6.2.2): a program split over two
 -- units and a header gives its value in both modes, each unit's static

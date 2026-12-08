@@ -82,5 +82,45 @@ int f(int k) {
     if (k == 20) return fgets(0, 0, stdin) != 0;
     if (k == 21) return fgets((char *)"ab", 3, stdin) != 0;
     if (k == 22) return fgets(b + 8, 2, stdin) != 0;
+    /* fread: the bytes read, written back */
+    if (k == 23) {
+        n = (int)fread(b, 1, 8, stdin);
+        for (int i = 0; i < n; i++) putchar(b[i]);
+        return n;
+    }
+    /* a partial element at the end stored, not counted */
+    if (k == 24) {
+        int w[2] = {0, 0};
+        n = (int)fread(w, sizeof w[0], 2, stdin);
+        n = n * 100 + w[0];
+        n = n * 1000 + w[1];
+        return n * 10 + getchar();
+    }
+    /* a request of 0 reads nothing */
+    if (k == 25) {
+        n = (int)fread(b, 0, 4, stdin);
+        n += (int)fread(b, 4, 0, stdin);
+        return n * 1000 + getchar();
+    }
+    /* a read from stdout */
+    if (k == 26) return (int)fread(b, 1, 4, stdout);
+    /* one position for fread, fgets and getchar */
+    if (k == 27) {
+        n = (int)fread(b, 1, 2, stdin);
+        putchar(b[0]);
+        putchar(b[1]);
+        n += fgets(b, 8, stdin) == b;
+        fputs(b, stdout);
+        return n * 1000 + getchar();
+    }
+    /* a request past b, fewer bytes stored */
+    if (k == 28) return (int)fread(b, 1, 16, stdin);
+    /* undefined */
+    if (k == 29) return (int)fread(0, 1, 4, stdin);
+    if (k == 30) return (int)fread(b, 1, 9, stdin);
+    if (k == 31) { union pun u; u.i = &k; return (int)fread(b, 1, 1, u.f); }
+    if (k == 32) return (int)fread((char *)"ab", 1, 2, stdin);
+    /* a null ptr, nothing to read */
+    if (k == 33) return (int)fread(0, 1, 0, stdin);
     return 0;
 }

@@ -2430,6 +2430,7 @@
     "fprintf",
     "fputc",
     "fputs",
+    "fread",
     "fscanf",
     "getc",
     "getchar",

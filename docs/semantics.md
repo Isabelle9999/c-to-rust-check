@@ -334,8 +334,8 @@ entering the callee.
 A call of a library function the program declared pushes no frame: it is
 one step, which gives its memory and value or halts.  The library is
 7.22.3's allocation functions (`heapCall`, §5.15), 7.21.7's `putchar`,
-`puts`, `fputs`, `fputc`, `putc`, `getchar`, `getc`, `fgetc` and `fgets`,
-which also read or write the standard streams, 7.21.6's `printf`,
+`puts`, `fputs`, `fputc`, `putc`, `getchar`, `getc`, `fgetc` and `fgets`
+and 7.21.8.1's `fread`, which also read or write the standard streams, 7.21.6's `printf`,
 `fprintf`, `sprintf`, `snprintf`, `scanf`, `fscanf` and `sscanf`, whose
 literal formats are checked against their promoted arguments (§5.21), and
 7.22.4.4's `exit` (`ioCall`, §5.20).  `exit` ends the run from any call depth, every
@@ -1179,7 +1179,8 @@ reports those, and still gives its result (ADR 0021):
   `ioFoot` gives its own footprint at its step: a write of its stream, a
   byte below every block (`Mem.empty`) at 1 for stdin, whose position
   every read shares, 2 for stdout and 3 for stderr; for `fgets`,
-  `sprintf` and `snprintf` the bytes they store, and for `puts`, `fputs`
+  `sprintf` and `snprintf` the bytes they store, and for `fread` from
+  stdin the bytes it stores, the request's or all stdin has, the lesser, and for `puts`, `fputs`
   and printf's family each string they read, a `%s` string with its null
   or its precision's bytes, as `printfOut` reads them (§5.21); for scanf's
   family each object it stores, and for `sscanf` its string with its
@@ -1187,8 +1188,8 @@ reports those, and still gives its result (ADR 0021):
   a call in a declaration records it under the declared variable, as a
   returning call's.  So two calls that write one stream or both read
   stdin (`f() + g()`, each printing; `two(putchar('a'), putchar('b'))`,
-  gcc `ba` and clang `ab`) are noted, and so is a call whose `fgets`
-  stores what the expression reads beside it.  Calls on two streams are
+  gcc `ba` and clang `ab`) are noted, and so is a call whose `fgets` or
+  `fread` stores what the expression reads beside it.  Calls on two streams are
   not: stdout and stderr are compared apart.  The run writes in its own
   order, left to right (§5.20).
 
@@ -3172,14 +3173,14 @@ any call depth (C11 5.1.2.2).
   and a write take time in the bytes they move, not in those before;
   `IOState.out` and `IOState.err` are their reversals, the bytes in
   order.  A call of one of 7.21.7's functions the repo's
-  `stdio.h` declares, or of `exit`, is a step (`ioCall`,
+  `stdio.h` declares, of `fread` (7.21.8.1), or of `exit`, is a step (`ioCall`,
   `CSemantics/Step.lean`; `Step`'s `io` constructors, §2), as a call of an
   allocation function is (§5.15).
 - **stdin.**  A byte string given when the run starts (`initConfig`'s
   `stdin`: a vector's `stdin` as UTF-8, or the bytes of `crun --stdin
-  <file>`, none without it), consumed by reads: `getchar`, `getc`, `fgetc`
-  and `fgets` share one position, so a `getchar` after an `fgets` reads the
-  byte after its line.
+  <file>`, none without it), consumed by reads: `getchar`, `getc`, `fgetc`,
+  `fgets` and `fread` share one position, so a `getchar` after an `fgets`
+  reads the byte after its line.
 - **Buffering** is not modeled: output is recorded when the call writes
   it.  A buffer is observable only when a process ends without flushing
   it (a signal, `_exit`), which a program of the fragment reaches only
@@ -3231,8 +3232,9 @@ any call depth (C11 5.1.2.2).
   `extern FILE *` objects, each also a macro naming itself (7.21.1p3
   lists them among the macros, so `#ifdef stdout` holds), `EOF`, `NULL`,
   `size_t`, 7.21.6's `fprintf`, `fscanf`, `printf`, `scanf`, `snprintf`,
-  `sprintf` and `sscanf` (§5.21), and 7.21.7's `fgetc`, `fgets`, `fputc`,
-  `fputs`, `getc`, `getchar`, `putc`, `putchar` and `puts`; `stdlib.h`
+  `sprintf` and `sscanf` (§5.21), 7.21.7's `fgetc`, `fgets`, `fputc`,
+  `fputs`, `getc`, `getchar`, `putc`, `putchar` and `puts`, and
+  7.21.8.1's `fread`; `stdlib.h`
   `NULL`, `size_t`, `EXIT_SUCCESS`, `EXIT_FAILURE`,
   7.22.3's four allocation functions and `exit`, so a program that
   declares the four itself with their prototypes stays valid (6.7p3),
@@ -3299,6 +3301,16 @@ any call depth (C11 5.1.2.2).
   pointer, storing nothing, when the end comes before any byte or `f` is
   stdout or stderr (7.21.7.2).  As glibc does, `n <= 0` returns a null
   pointer and `n == 1` stores the null alone.
+  `fread(ptr, size, nmemb, f)` takes, in glibc 2.43's order, the stream,
+  then the request `size * nmemb` modulo 2^64: a request of 0 returns 0,
+  reading and storing nothing (7.21.8.1p3).  Otherwise it returns 0,
+  reading nothing, when `f` is stdout or stderr, and on stdin stores the
+  request's first bytes, or all stdin has, at `ptr` as `unsigned char`
+  (p2) and drops them from stdin.  It returns `nmemb` when every byte was
+  read and otherwise the bytes read divided by `size`: an element the end
+  of stdin cuts is stored but not counted, as p3 leaves its value
+  indeterminate and glibc stores the bytes it read, so its bytes are the
+  ones a native run leaves.  The result is an `unsigned long`.
 - **Undefined behavior.**  A stream argument that is not a pointer to one of
   the three streams' blocks at its own address, a null pointer included, is
   `.trapped .badStream` (7.1.4p1, J.2 108), checked before the rest of the
@@ -3310,9 +3322,15 @@ any call depth (C11 5.1.2.2).
   `s` points at a byte of a live, modifiable array before anything
   returns, stored to or not (7.1.4p1): a null `s` is `nullDeref`, a dead
   one `deadDeref`, one past the array `oobDeref` and a literal
-  `literalWrite`, at the end of stdin and with `n <= 0` too.  These
-  accesses are the library's through its pointer arguments (7.1.4p1), so
-  in detection mode `puts`', `fputs`' and `fgets`' null pointer is
+  `literalWrite`, at the end of stdin and with `n <= 0` too.  `fread`
+  checks `ptr` the same way after the stream when the request is not 0,
+  so on stdout too, and stores through the ordinary store, so the bytes
+  past the array are `oobDeref` when stdin has them and none when it has
+  fewer; with a request of 0, a null `ptr` is `nullArg` in detection mode
+  (7.1.4p1) and nothing in defined mode, as `memcmp`'s with a size of 0.
+  These accesses are the library's through its pointer arguments
+  (7.1.4p1), so in detection mode `puts`', `fputs`', `fgets`' and
+  `fread`'s null pointer is
   `nullArg` (J.2 108) and their access past the array `arrayArg` (J.2
   109), by `argTrap` (`Step.lean`); defined mode keeps the access's own
   trap, and `deadDeref`, `indetUse` and `literalWrite` are the access's
@@ -3374,7 +3392,7 @@ any call depth (C11 5.1.2.2).
   (`encodeResult`), or the result line for a run with no status, or
   `UNSUPPORTED env` for a vector with `env`.
 - **Translation validation.**  The elaborated render includes the real
-  `stdio.h` when the program names a 7.21.6 or 7.21.7 function or a stream
+  `stdio.h` when the program names a 7.21.6 or 7.21.7 function, `fread` or a stream
   and the real `stdlib.h` when it names an allocation function or `exit`,
   its own declaration of it too, prints none of
   the repo headers' declarations, and writes `FILE` for `struct __file`,
@@ -3399,7 +3417,18 @@ a line past its array, with its output so far, the first three `nullArg`,
 storing nothing into a null `s`, at the end of stdin and with `n == 0`, a
 literal and one past an array, trap `nullDeref` twice, `literalWrite` and
 `oobDeref`, in detection mode `nullArg` twice, `literalWrite` and
-`arrayArg`.  `runStdDecls` also renders a program that declares `exit`
+`arrayArg`.  f(23) to f(28), `fread`, against gcc and clang as the
+defined cases above, gcc's with its `-O2` fortify off, whose check
+aborts f(28), a request past the array with fewer bytes on stdin: the
+bytes read, a 4-byte element cut after two bytes stored and not counted,
+a request of 0 by either factor, a read from stdout, one stdin position
+for `fread`, `fgets` and `getchar`, and a request past the array with
+fewer bytes; f(29) to f(32), a null `ptr`, a byte past the array, a
+stream that is not one and a literal, trap `nullDeref`, `oobDeref`,
+`badStream` and `literalWrite`, in detection mode `nullArg`, `arrayArg`,
+`badStream` and `literalWrite`; f(33), a null `ptr` with a request of
+0, `nullArg` in detection mode and 0 in defined mode, as glibc.
+`runStdDecls` also renders a program that declares `exit`
 itself and no allocation function, and compiles it, and reads `offsetof`
 as a value, an array length and an assertion's, and rejects each
 designator C or 7.19p3 rejects.  `runEntry` runs thirteen
@@ -3412,8 +3441,8 @@ call reaching the closing brace, negative characters written as
 and against gcc and clang at `-O0` and `-O2` run as `./driver`: one
 stdout, stderr and `status & 255`; `argv[2][3]`, past a null, traps
 `oobDeref`; five other forms of `main` are `BadMain`; two `putchar` calls
-with no order between them and a call whose `fgets` stores what is read
-beside it are order notes (§5.7), calls on two streams none.  `runPrograms` runs every DEFINED vector of
+with no order between them and a call whose `fgets` or `fread` stores what
+is read beside it are order notes (§5.7), calls on two streams none.  `runPrograms` runs every DEFINED vector of
 every program-level program in both modes and gives its baseline line,
 with no trap and no leak in detection mode.  `tests/crun_test.sh` runs
 `tests/locations/entry.c` and `tests/locations/main_mode.c` as `main`:
@@ -3448,7 +3477,9 @@ With the library (§5.22): `tokenize`, a word splitter on string.h's
 search functions, eight; `num_parse`, a number checker on the strto and
 ato families, `abs` and `div`, ten; `char_class`, a ctype census over
 stdin, eight; and `buf_shift`, a line editor on the copying functions,
-six DEFINED and two UB.
+six DEFINED and two UB.  With `fread`: `byte_rows`, a dump of stdin in
+rows of 8 bytes and, with `-w`, a sum of 4-byte words with a partial last
+word, ten.
 
 **Not yet supported**: environment variables (`getenv` is not declared;
 a vector with `env` is reported as not supported); `max_align_t`, which
@@ -4428,11 +4459,11 @@ results give two pass fractions, over every vector not marked `has_ub`,
 and the passes among the vectors not marked `has_ub` of the test cases
 neither rejected nor unsupported over those vectors, then the test cases
 neither rejected nor unsupported whose every vector not marked `has_ub`
-passes, over those with such a vector.  At the pinned commit 143
-vectors pass, 66 are rejected (one of them marked `has_ub`), 12 more are
-marked `has_ub`, and none fails, traps or runs out of fuel: 143/208
-(68.8%) of the vectors not marked `has_ub` pass, 143/143 (100.0%) of
-those of accepted test cases, and 28/28 (100.0%) accepted test cases
+passes, over those with such a vector.  At the pinned commit 145
+vectors pass, 64 are rejected (one of them marked `has_ub`), 12 more are
+marked `has_ub`, and none fails, traps or runs out of fuel: 145/208
+(69.7%) of the vectors not marked `has_ub` pass, 145/145 (100.0%) of
+those of accepted test cases, and 29/29 (100.0%) accepted test cases
 pass every such vector, one passing vector being the undefined `atoi`
 above.  `008_long_run`'s only vector is `76.json.bak`, set aside in the
 corpus, so it has no vectors.
@@ -4457,8 +4488,6 @@ corpus, so it has no vectors.
   function, and the repo's standard headers do not include its header.
 - `RejectUnsupported(preprocessor: iso646.h: No such file or directory)`:
   the repo's standard headers do not include `iso646.h` (7.9).
-- `RejectUnsupported(fread undeclared)`: the program reads its input with
-  `fread` (7.21.8.1), which the repo's `stdio.h` does not declare.
 
 **Explanations.** Every vector not marked `has_ub` that fails, traps or
 runs out of fuel also runs under plain gcc and clang builds of its test

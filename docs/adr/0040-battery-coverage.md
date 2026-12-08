@@ -50,6 +50,24 @@ outside their blocks. So `char raw[sizeof(x)]`, in
     once `typeOf` accepts the `sizeof`, so an incomplete operand, a
     bit-field or a flexible array member keeps `.sizeofExpr e` and its
     position fails as any other expression that is not constant.
+- **`fread` on the standard streams.** The record's item 3: `fread`
+  (7.21.8.1) reads stdin only, as `fgets` does, and is an `IoFn` whose
+  call is `ioCall`'s, so `Step`, `step?` and `step_iff` take it as they
+  take `fgets`, with no case of their own.
+  - In glibc 2.43's `_IO_fread` order: the stream by `streamOf`, then the
+    request `size * nmemb` modulo 2^64. A request of 0 gives 0 and
+    touches nothing, but a null `ptr` is `nullArg` in detection mode
+    (7.1.4p1), as `memcmp`'s of size 0 is.
+  - Otherwise `ptr` is checked as `fgets`'s `s`, at a byte of a live,
+    modifiable array, before anything is read; stdout or stderr gives 0.
+  - On stdin the request's first bytes, or all stdin has, are stored at
+    `ptr` by `storeChars` through `argTrap` and dropped from stdin. The
+    result, an `unsigned long`, is `nmemb` when all were read and the
+    bytes read divided by `size` otherwise, so a partial element at the
+    end is stored and not counted.
+  - `ioFoot` gives the bytes stored, the lesser of the request and
+    stdin's length, so a read of the destination beside the call is an
+    order note, as for `fgets`.
 
 ## Grounds
 
@@ -73,6 +91,17 @@ the importer the corpus program and the test's source are rejected when
 read. `bench/corpus/sizeof_consts` covers the positions but `offsetof`
 end to end against the five builds.
 
+C11 7.1.4p1, 7.21.8.1p2, p3. `runIo` runs `tests/locations/stdio.c`'s
+f(23) to f(28) against gcc and clang at `-O0` and `-O2`, glibc's end of
+file in the middle of an element included, gcc's `-O2` fortify off,
+whose `__fread_chk` aborts f(28), a request past the array that stdin
+cannot fill; f(29) to f(32) trap on their lines and f(33), a null `ptr`
+with a request of 0, is `nullArg` in detection mode and 0 in defined
+mode. With only whole elements stored `runIo` fails; without `ioFoot`'s
+`fread` case `runEntry`'s order note is missing. `bench/corpus/byte_rows`
+reads stdin in rows of 8 bytes and in 4-byte words with `fread`, ten
+vectors at zero divergence against the five builds.
+
 ## Consequences
 
 The JSON AST schema is 26: a `sizeof` in an integer constant expression
@@ -87,6 +116,17 @@ accepted test cases, and 28/28 accepted test cases pass every such
 vector. A `sizeof` of a struct or union object in an enumerator's value
 stays rejected when read, the importer reading enumerations before
 structs; a call in the operand is rejected by the front end.
+
+A program may call `fread` on the standard streams; semantics version
+23. In `bench/battery01/results.md`, `028_strchr`'s two vectors pass,
+where they were `RejectUnsupported(fread undeclared)`, the only rows that
+change: 145/208 (69.7%) of the vectors not marked `has_ub` pass, 145/145
+(100.0%) of those of accepted test cases, and 29/29 accepted test cases
+pass every such vector. A partial element at the end of stdin is stored
+and not counted, as 7.21.8.1p3 and glibc give it, so it is no deviation
+and the deviation table gains no row. A read from stdout or stderr gives
+0 and leaves `errno` unset, where glibc sets `EBADF`, as `fgets`' and
+`getc`'s here.
 
 ## Alternatives considered
 
