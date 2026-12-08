@@ -138,7 +138,12 @@ assignment target's or array element's own type, the declared type of a
 function's return type — and wraps the source in `.cast destTy e` whenever
 they differ.  Compound assignment and `incdec` need no separate handling:
 both already desugar to a plain assignment (`x = x op e`), so the general
-assignment rule casts their write-back to `x`'s own type.  The `?:`
+assignment rule casts their write-back to `x`'s own type.  Compound
+assignment is all ten of 6.5.16.2's operators, `*=`, `/=`, `%=`, `+=`,
+`-=`, `<<=`, `>>=`, `&=`, `^=` and `|=`, each `op` the binary operator
+with its own rules, so `c <<= 1` on an `unsigned char` shifts the
+promoted `int` and stores it converted back, and a shift count outside
+the promoted type traps `.shiftOverflow` (6.5.7p3).  The `?:`
 temporary is typed by calling `typeOf` on the elaborated ternary itself
 (6.5.15p5, p6), not a fixed `int`: the usual arithmetic conversion of its
 two arms' own types, so a `long long`-ranged chosen arm reaches its
@@ -709,7 +714,9 @@ apply to it, and §5.16 gives its rules.
   `_Bool` and `S` is a pointer (6.3.1.2,
   6.5.16.1p1 last bullet).  Anything else is `NotAssignable want got`.
   Compound assignment checks its operands as the binary operator would
-  (6.5.16.2p1), so `p += 1` stays rejected.
+  (6.5.16.2p1), so `p += 1` stays rejected.  `&=`, `|=`, `^=`, `<<=` and
+  `>>=` take integer operands only (6.5.16.2p2): a pointer target is
+  `NotScalar`.
 - Modifiable lvalue (6.5.16p2, 6.5.2.4p1, 6.5.3.1p1): `=`, compound
   assignment, or `++`/`--` on an lvalue of `const` type — a `const`
   variable, a `const` pointer variable, or `*p` through a pointer to
@@ -3266,9 +3273,8 @@ any call depth (C11 5.1.2.2).
   header declares `sig_atomic_t` or `wint_t`), and the constant macros;
   `iso646.h` 7.9's eleven macros, `and` `&&`, `and_eq` `&=`, `bitand` `&`,
   `bitor` `|`, `compl` `~`, `not` `!`, `not_eq` `!=`, `or` `||`, `or_eq`
-  `|=`, `xor` `^` and `xor_eq` `^=`, the three assignment ones rejected
-  as their operators are (`RejectUnsupported(Assignment.op=&=)`), there
-  being no bitwise compound assignment.
+  `|=`, `xor` `^` and `xor_eq` `^=`, each read as the operator it
+  expands to.
   `tests/oracle/std_headers.c` checks every value and type, that the
   streams, `offsetof` and the eleven are macros, and each of the eleven's
   expansion, spelled by `#`, against glibc and gcc's and clang's own
@@ -3462,9 +3468,8 @@ outcome file, an order note and a rejection in the outcome file, and
 and `long getchar();` and `int putchar();` rejected, `::test_headers_name_no_parameters`, no
 header naming a parameter and a `status` macro before `stdlib.h`, `::test_split_lines`, the lines gcc splits under
 `-isystem` read and a header included twice without a guard rejected, and
-`::test_iso646`, a unit on `iso646.h`'s macros exported as the unit on
-their operators, each assignment macro rejected as its operator, and
-digraphs `RejectUnsupported(ParseError)`; `tests/test_oracle.py::test_program_classes`,
+`::test_iso646`, a unit on all eleven of `iso646.h`'s macros exported as
+the unit on their operators, and digraphs `RejectUnsupported(ParseError)`; `tests/test_oracle.py::test_program_classes`,
 `::test_program_run` and `::test_run_native_program`, the classes and
 the native runner on a program; `::test_std_headers_agree`, which
 compiles `tests/oracle/std_headers.c`, each macro's value, size and
@@ -3492,7 +3497,7 @@ stdin, eight; and `buf_shift`, a line editor on the copying functions,
 six DEFINED and two UB.  With `fread`: `byte_rows`, a dump of stdin in
 rows of 8 bytes and, with `-w`, a sum of 4-byte words with a partial last
 word, ten.  With `iso646.h`: `iso646_ops`, a permission-mask tool over
-`argv` on its eight macros that are not assignments, ten.
+`argv` on all eleven of its macros, ten.
 
 **Not yet supported**: environment variables (`getenv` is not declared;
 a vector with `env` is reported as not supported); `max_align_t`, which

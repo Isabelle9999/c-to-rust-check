@@ -2161,7 +2161,7 @@ class Exporter:
         return result
 
     def _assign_stmt(self, node: c_ast.Assignment) -> dict:  # type: ignore[type-arg]
-        valid = {"=", "+=", "-=", "*=", "/=", "%="}
+        valid = {"=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="}
         if node.op not in valid:
             raise Reject(f"RejectUnsupported(Assignment.op={node.op})")
         return {
@@ -2479,7 +2479,7 @@ class Exporter:
 
         # assignment expression (e.g. inside comma in min3)
         if isinstance(node, c_ast.Assignment):
-            valid = {"=", "+=", "-=", "*=", "/=", "%="}
+            valid = {"=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="}
             if node.op not in valid:
                 raise Reject(f"RejectUnsupported(Assignment.op={node.op})")
             return {

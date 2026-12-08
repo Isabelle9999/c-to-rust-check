@@ -50,13 +50,13 @@ static long apply(unsigned m, const char *a) {
         p = p bitor perm(*a);
         a++;
     }
-    p = p bitand w;
+    p and_eq w;
     if (op == '+')
-        m = m bitor p;
+        m or_eq p;
     else if (op == '-')
-        m = m bitand compl p;
+        m and_eq compl p;
     else
-        m = m xor p;
+        m xor_eq p;
     return (long)m;
 }
 

@@ -2237,6 +2237,81 @@ private def runSizeofConsts : IO Unit := do
     "both modes; a failing assertion StaticAssert, a duplicate label DuplicateCase, an operand of " ++
     "incomplete type rejected when read")
 
+-- &=, |=, ^=, <<= and >>= (C11 6.5.16.2) on a narrow type, a long, an
+-- element, a bit-field and in an expression, with gcc's and clang's values
+-- in both modes; a shift's traps; a pointer or const target rejected
+private def runCompoundBits : IO Unit := do
+  let src := "struct S { unsigned a : 3; int b : 5; };\n" ++
+    "int f(int k) {\n" ++
+    "  unsigned char c = 0x81;\n" ++
+    "  long l = 3;\n" ++
+    "  unsigned m = 0644;\n" ++
+    "  int r[3] = {16, 32, 64};\n" ++
+    "  int i = 0;\n" ++
+    "  struct S v = {5, -3};\n" ++
+    "  signed char s = 100;\n" ++
+    "  c <<= k % 4;\n" ++
+    "  l <<= 30 + k;\n" ++
+    "  m |= 0022;\n" ++
+    "  m &= ~0044u;\n" ++
+    "  m ^= (unsigned)k;\n" ++
+    "  r[i++] >>= 2;\n" ++
+    "  r[i] |= k;\n" ++
+    "  v.a ^= k;\n" ++
+    "  v.b &= 6;\n" ++
+    "  s <<= 1;\n" ++
+    "  i = (k ^= 5) + c;\n" ++
+    "  return (int)(l >> 32) + (int)m + r[0] + r[1] + v.a + v.b + s + i + k;\n" ++
+    "}\n"
+  let runs : List (Int × Int) := [(0, 530), (1, 403), (3, 420), (9, 818)]
+  for (k, v) in runs do
+    for d in [false, true] do
+      match ← runSrc src [.scalar (vi32 k)] d with
+      | .done (some (.int _ v')) =>
+        if v' != v then throw (IO.userError s!"compound bits: f({k}) detect={d}: expected {v}, got {v'}")
+      | r => throw (IO.userError s!"compound bits: f({k}) detect={d}: expected {v}, got {repr r}")
+  -- against gcc and clang, as runSizeofConsts'
+  let tmpDir := "/tmp/lean_compound_bits"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
+  IO.FS.writeFile s!"{tmpDir}/t.c" ("#include <stdio.h>\n#include <stdlib.h>\n" ++ src ++
+    "int main(int argc, char **argv) {\n    (void)argc;\n    printf(\"%d\\n\", f(atoi(argv[1])));\n" ++
+    "    return 0;\n}\n")
+  for (cc, name) in [("/usr/bin/gcc", "gcc"), ("/usr/bin/clang", "clang")] do
+    if !(← System.FilePath.pathExists cc) then
+      throw (IO.userError s!"compound bits: compiler not found: {cc}")
+    for opt in ["-O0", "-O2"] do
+      let bin := s!"{tmpDir}/t_{name}{opt}"
+      let out ← IO.Process.output { cmd := cc, args :=
+        #["-std=c11", "-Wall", "-Wextra", "-Werror", opt, "-o", bin, s!"{tmpDir}/t.c"] }
+      if out.exitCode != 0 then
+        throw (IO.userError s!"compound bits: {name} {opt} compile failed:\n{out.stderr}")
+      for (k, v) in runs do
+        let r ← IO.Process.output { cmd := bin, args := #[toString k] }
+        if r.exitCode != 0 || r.stdout != s!"{v}\n" then
+          throw (IO.userError s!"compound bits: f({k}): lean={v} {name} {opt}={repr r.stdout} rc {r.exitCode}")
+  -- 6.5.7p3, p4
+  match ← runSrc "int f(int k) { int x = 2147483647; x <<= k; return x; }" [.scalar (vi32 1)] true with
+  | .trapped .badLeftShift _ => pure ()
+  | r => throw (IO.userError s!"compound bits: <<= past int: expected badLeftShift, got {repr r}")
+  match ← runSrc "int f(int k) { int y = 1; y >>= k; return y; }" [.scalar (vi32 40)] with
+  | .trapped .shiftOverflow _ => pure ()
+  | r => throw (IO.userError s!"compound bits: >>= 40: expected shiftOverflow, got {repr r}")
+  let path := "/tmp/lean_compound_bits.c"
+  let check (src : String) : IO (Except String (Except PipelineError ValidatedProgram)) := do
+    IO.FS.writeFile path (src ++ "\n")
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+    if fe.exitCode != 0 then return .error fe.stderr
+    return (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram)).map fullPipeline
+  -- 6.5.16.2p2: integer operands only
+  match ← check "int f(int *p) { p &= 1; return 0; }" with
+  | .ok (.error (.typeError _ (.NotScalar _))) => pure ()
+  | r => throw (IO.userError s!"compound bits: p &= 1: expected NotScalar, got {repr (r.map (·.map (·.prog.file)))}")
+  match ← check "int f(int k) { const int c = 3; c |= k; return c; }" with
+  | .ok (.error (.validation ⟨_, .AssignToConst _ _⟩)) => pure ()
+  | r => throw (IO.userError s!"compound bits: const |=: expected AssignToConst, got {repr (r.map (·.map (·.prog.file)))}")
+  IO.println ("compound bits: &=, |=, ^=, <<= and >>= give gcc's and clang's values in both modes; " ++
+    "badLeftShift and shiftOverflow trapped; a pointer operand NotScalar, a const target AssignToConst")
+
 -- one undefined program per trap class (tests/locations/trap_classes.c):
 -- every Trap constructor is either reached by its input k, with exactly
 -- that trap, or listed as one no validated program reaches
@@ -8458,9 +8533,10 @@ def main : IO Unit := do
       throw (IO.userError s!"elab {name}: dowhile found after elaboration")
     IO.println s!"elab {name}: no for_ or dowhile ok"
 
-  -- compound assignment: each of the five ops maps to the correct binop
+  -- compound assignment: each of the ten ops maps to the correct binop
   let compoundOps : List (String × String) :=
-    [("+=", "+"), ("-=", "-"), ("*=", "*"), ("/=", "/"), ("%=", "%")]
+    [("+=", "+"), ("-=", "-"), ("*=", "*"), ("/=", "/"), ("%=", "%"),
+     ("&=", "&"), ("|=", "|"), ("^=", "^"), ("<<=", "<<"), (">>=", ">>")]
   for (cop, expectedBop) in compoundOps do
     let body : List CStmt := [.assign cop (.var "a") (.var "b")]
     let f : CFunc := { name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [], body := body }
@@ -8479,8 +8555,9 @@ def main : IO Unit := do
 
   -- corpus: no compound-op assign remains after elaboration
   -- not asserting full coreNF: incdec and other surface constructs remain in both programs
-  let compoundOpSet : List String := ["+=", "-=", "*=", "/=", "%="]
-  for name in (["accumulate", "pow2sum"] : List String) do
+  let compoundOpSet : List String :=
+    ["+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="]
+  for name in (["accumulate", "pow2sum", "iso646_ops"] : List String) do
     let prog ← parseGolden name
     let elabbed := elabProg prog
     if progHasStmt (fun | .assign op _ _ => compoundOpSet.contains op | _ => false) elabbed then
@@ -9003,6 +9080,7 @@ def main : IO Unit := do
   runLocFixtureK
   runSizeofChecks
   runSizeofConsts
+  runCompoundBits
   runTrapClasses
   runUbTable
   runUnseq

@@ -1065,6 +1065,9 @@ _ISO646 = (
     "  int r = (a and b) bitor (a or b);\n"
     "  if (not (a not_eq b))\n"
     "    r = r xor compl a;\n"
+    "  r and_eq 7;\n"
+    "  r or_eq b;\n"
+    "  r xor_eq a;\n"
     "  return r bitand 7;\n"
     "}\n"
 )
@@ -1072,10 +1075,13 @@ _ISO646 = (
 
 def test_iso646(tmp_path: Any) -> None:
     """iso646.h's macros the operators they spell (7.9p2): a unit using
-    them exports what the unit with the operators does; an assignment
-    macro rejected as its operator is; digraphs (6.4.6p3) not read."""
+    all eleven exports what the unit with the operators does; digraphs
+    (6.4.6p3) not read."""
     # those containing another first
     ops = {
+        "xor_eq": "^=",
+        "and_eq": "&=",
+        "or_eq": "|=",
         "bitand": "&",
         "bitor": "|",
         "xor": "^",
@@ -1089,13 +1095,10 @@ def test_iso646(tmp_path: Any) -> None:
     for k, v in ops.items():
         plain = plain.replace(f"{k} ", f"{v} ")
     cases = [
-        ("#include <iso646.h>\n" + _ISO646, "\n" + plain, None),
-        ("#include <iso646.h>\nvoid g(int a){ a and_eq 1; }\n", None, "&="),
-        ("#include <iso646.h>\nvoid g(int a){ a or_eq 1; }\n", None, "|="),
-        ("#include <iso646.h>\nvoid g(int a){ a xor_eq 1; }\n", None, "^="),
-        ("%:include <iso646.h>\nint g(int a) <% return a; %>\n", None, ""),
+        ("#include <iso646.h>\n" + _ISO646, "\n" + plain),
+        ("%:include <iso646.h>\nint g(int a) <% return a; %>\n", None),
     ]
-    for i, (src, want, op) in enumerate(cases):
+    for i, (src, want) in enumerate(cases):
         path = tmp_path / f"t{i}.c"
         path.write_text(src)
         result = subprocess.run(
@@ -1105,14 +1108,13 @@ def test_iso646(tmp_path: Any) -> None:
             assert result.returncode == 0, result.stderr
             ref = tmp_path / f"r{i}.c"
             ref.write_text(want)
-            assert "and" not in want and "~" in want, want
+            assert "and" not in want and "~" in want and "^=" in want, want
             got = json.loads(result.stdout)["functions"]
             assert got == _export(ref)["functions"], src
             continue
-        err = f"Assignment.op={op}" if op else "ParseError"
         assert result.returncode == 2, src
         assert result.stderr.strip().endswith(
-            f"RejectUnsupported({err})"
+            "RejectUnsupported(ParseError)"
         ), f"{src}: {result.stderr.strip()}"
 
 

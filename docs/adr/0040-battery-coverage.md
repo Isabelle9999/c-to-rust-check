@@ -69,12 +69,13 @@ outside their blocks. So `char raw[sizeof(x)]`, in
     stdin's length, so a read of the destination beside the call is an
     order note, as for `fgets`.
 - **`iso646.h`.** The record's item 1: `frontend/include/iso646.h`, in
-  `stdbool.h`'s shape, defines 7.9p2's eleven macros. Nothing else
-  changes: the front end reads what they expand to. `and_eq`, `or_eq`
-  and `xor_eq` expand to `&=`, `|=` and `^=`, which the front end rejects
-  as `RejectUnsupported(Assignment.op=&=)` and the like, the elaborator
-  having no bitwise compound assignment, so a program using one is
-  rejected as one writing the operator is.
+  `stdbool.h`'s shape, defines 7.9p2's eleven macros, and the front
+  end reads what they expand to. `and_eq`, `or_eq` and `xor_eq` expand to `&=`, `|=` and `^=`, so
+  compound assignment takes all ten of 6.5.16.2's operators: the front
+  end accepts `&=`, `|=`, `^=`, `<<=` and `>>=` beside the other five,
+  and the elaborator's `compoundToBinop` lowers each, as those, to
+  `x = x op e` with `x` evaluated once, the binary operator's typing,
+  conversions and traps applying (integer operands only, 6.5.16.2p2).
 
 ## Grounds
 
@@ -114,12 +115,18 @@ C11 6.4.6p3, 7.9p1, p2. `tests/oracle/std_headers.c` includes
 expansion by `#` and the value of an expression on each of the other
 eight, and `test_std_headers_agree` gives one stdout and exit code from
 gcc and clang on their own `iso646.h` and from the semantics on the
-repo's. `tests/test_frontend.py::test_iso646` exports a unit on the eight
-as the unit on their operators, rejects each assignment macro as its
-operator, and gives `RejectUnsupported(ParseError)` for `%:include
-<iso646.h>` with a `<% %>` body. Both fail with the header removed.
+repo's. `tests/test_frontend.py::test_iso646` exports a unit on the
+eleven as the unit on their operators, and gives
+`RejectUnsupported(ParseError)` for `%:include <iso646.h>` with a
+`<% %>` body. Both fail with the header removed.
 `bench/corpus/iso646_ops`, a permission-mask tool over `argv` on the
-eight, runs ten vectors at zero divergence against the five builds.
+eleven, runs ten vectors at zero divergence against the five builds.
+`runCompoundBits` (`tests/GoldenTests.lean`) runs `&=`, `|=`, `^=`, `<<=`
+and `>>=` on an `unsigned char`, a `long`, an element, two bit-fields and
+inside an expression, four inputs giving in both modes the values gcc
+and clang give at `-O0` and `-O2`; `<<=` past `int` traps
+`badLeftShift` in detection mode, `>>= 40` `shiftOverflow`, and a
+pointer target is `NotScalar`, a `const` one `AssignToConst`.
 
 ## Consequences
 
