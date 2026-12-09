@@ -735,7 +735,9 @@ def IOState.line (io : IOState) (n : Nat) : List UInt8 :=
 -- through a pointer argument, a string read, a store, printfOut's and
 -- scanCall's, traps through argTrap. no trap writes output.
 -- fread(ptr, size, nmemb, f) takes, as glibc's, the stream, then the
--- request size * nmemb modulo 2^64: a request of 0 gives 0, nothing read
+-- request, the product size * nmemb, 0 only when a factor is 0, and a
+-- product past the array, one of 2^64 or more included, traps (7.1.4p1):
+-- a request of 0 gives 0, nothing read
 -- or stored, though a null ptr is nullArg in detection mode (7.1.4p1);
 -- otherwise ptr points at a byte of a live, modifiable array, checked as
 -- fgets's s, then f stdout or stderr gives 0, nothing read, and stdin's
@@ -819,7 +821,7 @@ def ioCall (mem : Mem) (env : Env) (files : Std.HashMap BlockId Nat)
       let k ← file f
       let .ptr _ q := pv | throw (.trapped (.notCore "io-arg"))
       let ul (v : Nat) : Option Value := some (.int x86_64.size v)
-      let req := (toInt sv * toInt nv).toNat % 2 ^ 64
+      let req := (toInt sv * toInt nv).toNat
       if req == 0 then
         if env.detect && q.addr == 0 then throw (.trapped .nullArg)
         return (mem, io, ul 0)

@@ -124,5 +124,9 @@ int f(int k) {
     if (k == 33) return (int)fread(0, 1, 0, stdin);
     /* undefined: a request of all of size_t */
     if (k == 34) return (int)fread(b, 1, (size_t)-1, stdin);
+    /* undefined: a request past 2^64, wrapping to 2 */
+    if (k == 35) return (int)fread(b, ((size_t)1 << 63) + 1, 2, stdin);
+    /* undefined: a request of 2^64, wrapping to 0 */
+    if (k == 36) return (int)fread(b, (size_t)1 << 32, (size_t)1 << 32, stdin);
     return 0;
 }

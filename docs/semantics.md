@@ -3315,7 +3315,9 @@ any call depth (C11 5.1.2.2).
   stdout or stderr (7.21.7.2).  As glibc does, `n <= 0` returns a null
   pointer and `n == 1` stores the null alone.
   `fread(ptr, size, nmemb, f)` takes, in glibc 2.43's order, the stream,
-  then the request `size * nmemb` modulo 2^64: a request of 0 returns 0,
+  then the request, the product `size * nmemb`, 0 only when a factor is
+  0, and a product past the array, one of 2^64 or more included, traps
+  (below): a request of 0 returns 0,
   reading and storing nothing (7.21.8.1p3).  Otherwise it returns 0,
   reading nothing, when `f` is stdout or stderr, and on stdin stores the
   request's first bytes, or all stdin has, at `ptr` as `unsigned char`
@@ -3339,7 +3341,8 @@ any call depth (C11 5.1.2.2).
   checks `ptr` the same way after the stream when the request is not 0,
   so on stdout too, and as an array of the whole request, as `memset`
   checks its destination, so a request past the array is `oobDeref`
-  however few bytes stdin has; with a request of 0, a null `ptr` is `nullArg` in detection mode
+  however few bytes stdin has, a product of 2^64 or more included, which
+  is not reduced modulo 2^64; with a request of 0, a null `ptr` is `nullArg` in detection mode
   (7.1.4p1) and nothing in defined mode, as `memcmp`'s with a size of 0.
   These accesses are the library's through its pointer arguments
   (7.1.4p1), so in detection mode `puts`', `fputs`', `fgets`' and
@@ -3434,12 +3437,13 @@ literal and one past an array, trap `nullDeref` twice, `literalWrite` and
 defined cases above: the bytes read, a 4-byte element cut after two
 bytes stored and not counted, a request of 0 by either factor, a read
 from stdout, and one stdin position for `fread`, `fgets` and `getchar`;
-f(28) to f(32) and f(34), a request past the array with fewer bytes on
-stdin, a null `ptr`, a byte past the array, a stream that is not one, a
-literal and a request of `(size_t)-1`, trap `oobDeref`, `nullDeref`,
-`oobDeref`, `badStream`, `literalWrite` and `oobDeref`, in detection
-mode `arrayArg`, `nullArg`, `arrayArg`, `badStream`, `literalWrite` and
-`arrayArg`; f(33), a null `ptr` with a request of 0, `nullArg` in
+f(28) to f(32) and f(34) to f(36), a request past the array with fewer
+bytes on stdin, a null `ptr`, a byte past the array, a stream that is
+not one, a literal, a request of `(size_t)-1`, one past 2^64 that wraps
+to 2 and one of 2^64 that wraps to 0, trap `oobDeref`, `nullDeref`,
+`oobDeref`, `badStream`, `literalWrite` and `oobDeref` three times, in
+detection mode `arrayArg`, `nullArg`, `arrayArg`, `badStream`,
+`literalWrite` and `arrayArg` three times; f(33), a null `ptr` with a request of 0, `nullArg` in
 detection mode and 0 in defined mode, as glibc.
 `runStdDecls` also renders a program that declares `exit`
 itself and no allocation function, and compiles it, and reads `offsetof`

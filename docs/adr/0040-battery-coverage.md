@@ -55,7 +55,9 @@ outside their blocks. So `char raw[sizeof(x)]`, in
   call is `ioCall`'s, so `Step`, `step?` and `step_iff` take it as they
   take `fgets`, with no case of their own.
   - In glibc 2.43's `_IO_fread` order: the stream by `streamOf`, then the
-    request `size * nmemb` modulo 2^64. A request of 0 gives 0 and
+    request, the product `size * nmemb`, 0 only when a factor is 0, and
+    a product past the array, one of 2^64 or more included, traps, as
+    gcc's `-O2` `__fread_chk` aborts on it. A request of 0 gives 0 and
     touches nothing, but a null `ptr` is `nullArg` in detection mode
     (7.1.4p1), as `memcmp`'s of size 0 is.
   - Otherwise `ptr` is checked as `fgets`'s `s`, a live, modifiable
@@ -105,11 +107,13 @@ C11 7.1.4p1, 7.21.8.1p2, p3. `runIo` runs `tests/locations/stdio.c`'s
 f(23) to f(27) against gcc and clang at `-O0` and `-O2`, glibc's end of
 file in the middle of an element included; f(28), a request past the
 array that stdin cannot fill, which gcc's `-O2` `__fread_chk` aborts,
-f(29) to f(32) and f(34), a request of `(size_t)-1`, trap on their
+f(29) to f(32), f(34), a request of `(size_t)-1`, f(35), one past 2^64
+that wraps to 2, and f(36), one of 2^64 that wraps to 0, trap on their
 lines, and f(33), a null `ptr` with a request of 0, is `nullArg` in
 detection mode and 0 in defined mode. With only whole elements stored
-`runIo` fails, and with `ptr` checked at one byte f(28) and f(34) are
-defined and it fails; without `ioFoot`'s
+`runIo` fails, with `ptr` checked at one byte f(28) and f(34) are
+defined and it fails, and with the request modulo 2^64 f(35) returns 2
+and f(36) 0 and it fails; without `ioFoot`'s
 `fread` case `runEntry`'s order note is missing. `bench/corpus/byte_rows`
 reads stdin in rows of 8 bytes and in 4-byte words with `fread`, ten
 vectors at zero divergence against the five builds.

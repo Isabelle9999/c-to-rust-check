@@ -326,7 +326,7 @@ def ioFoot (c : Config) : CExpr → List (Bool × Nat × Nat)
               on k ++ (if len > 0 then [(true, 8 * q.addr, 8 * len)] else [])
           -- the request's bytes, or all stdin has
           | some (.ok k), .fread, [.ptr _ q, sv, nv, _] =>
-              let n := if k == 0 then min ((toInt sv * toInt nv).toNat % 2 ^ 64) c.io.stdin.length else 0
+              let n := if k == 0 then min (toInt sv * toInt nv).toNat c.io.stdin.length else 0
               on k ++ (if n > 0 then [(true, 8 * q.addr, 8 * n)] else [])
           | some (.ok k), .fputs, [.ptr _ p, _] => on k ++ rd p
           | some (.ok k), _, _ => on k

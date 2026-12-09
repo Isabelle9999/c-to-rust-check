@@ -41,7 +41,9 @@ ellipsis; no field or kind changes.
 
 Semantics version 22 → 23: `fread` (C11 7.21.8.1, ADR 0040) on the
 standard streams, a step of `ioCall` as `fgets` is: the stream, then the
-request `size * nmemb` modulo 2^64; a request of 0 gives 0, a null
+request, the product `size * nmemb`, not reduced modulo 2^64, so 0 only
+when a factor is 0 and a product of 2^64 or more past the destination;
+a request of 0 gives 0, a null
 pointer then `nullArg` in detection mode; otherwise the destination
 checked as `fgets`'s and for the whole request, as `memset`'s, so a
 request past it traps, 0 from stdout or stderr, and from stdin the

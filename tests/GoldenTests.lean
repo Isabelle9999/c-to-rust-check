@@ -5797,11 +5797,13 @@ private def runIo : IO Unit := do
     (19, [], .nullArg, .nullDeref, 81, ""), (20, [], .nullArg, .nullDeref, 82, ""),
     (21, [], .literalWrite, .literalWrite, 83, ""), (22, [], .arrayArg, .oobDeref, 84, ""),
     -- fread's request past ptr with stdin short, ptr null, one byte short,
-    -- a literal; a stream not one of the three; a request of all of size_t
+    -- a literal; a stream not one of the three; a request of all of size_t,
+    -- past 2^64 and of 2^64
     (28, b "abc", .arrayArg, .oobDeref, 117, ""),
     (29, [], .nullArg, .nullDeref, 119, ""), (30, b "abcdefghi", .arrayArg, .oobDeref, 120, ""),
     (31, [], .badStream, .badStream, 121, ""), (32, b "ab", .literalWrite, .literalWrite, 122, ""),
-    (34, b "abc", .arrayArg, .oobDeref, 126, "")]
+    (34, b "abc", .arrayArg, .oobDeref, 126, ""), (35, b "abc", .arrayArg, .oobDeref, 128, ""),
+    (36, b "abc", .arrayArg, .oobDeref, 130, "")]
   for (k, i, dt, dm, line, so) in undefs do
     for d in [false, true] do
       let t := if d then dt else dm
