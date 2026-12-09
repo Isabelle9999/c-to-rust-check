@@ -39,6 +39,7 @@ jobs:
         with:
           auto-config: false
           build: true
+          build-args: crun
       - run: pytest tests/ -v
   oracle-smoke:
     runs-on: ubuntu-latest
