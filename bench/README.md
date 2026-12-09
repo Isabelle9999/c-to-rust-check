@@ -39,7 +39,7 @@ oracle checks that and the semantics traps it, so
 
 `goto` and labels may appear in either tier, since they are core statements. So may function declarations, several units and the program's own headers.
 
-No program uses floating-point types or variable-length arrays. No function-level program uses `#include <...>` or `main`. A program's preprocessor lines are `#include "x.h"` of its own headers, `#define`, conditionals, include guards and `#pragma pack`; a program-level one may also `#include <...>` the repo's standard headers (`frontend/include`: `stdio.h`, `stdlib.h`, `stddef.h`, `limits.h`, `stdbool.h`, `stdint.h`), and its native builds compile against glibc's.
+No program uses floating-point types or variable-length arrays. No function-level program uses `#include <...>` or `main`. A program's preprocessor lines are `#include "x.h"` of its own headers, `#define`, conditionals, include guards and `#pragma pack`; a program-level one may also `#include <...>` the repo's standard headers (`frontend/include`: `stdio.h`, `stdlib.h`, `stddef.h`, `limits.h`, `stdbool.h`, `stdint.h`, `string.h`, `ctype.h`, `locale.h`, `errno.h`), and its native builds compile against glibc's.
 
 A bit-field's declared type in the corpus is `_Bool`, `int`, `signed int` or `unsigned int`; the others are implementation-defined, covered by `tests/locations/bitfields.c`.
 
@@ -64,7 +64,10 @@ from `bench/gen_baselines.py`'s `generate_program('<name>')`, which runs the
 five builds on each vector and leaves `bench/baseline/oracle-env.json` as it
 is; and its `bench/perf-baseline.txt` row, the steps of `lake exe crun
 bench/corpus/<name> main --steps` on its first DEFINED vector. Its vectors
-must all be DEFINED, and each must stay within `scripts/lean_diff.sh`'s fuel.
+must all be DEFINED, but for one written to be undefined, which
+`bench/baseline/<name>.ub.txt` lists and the detect oracle runs in
+detection mode for a trap its label allows, and each must stay within
+`scripts/lean_diff.sh`'s fuel.
 
 ## input classification
 

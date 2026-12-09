@@ -165,11 +165,17 @@ _ITYPE_MAP: dict[tuple[str, ...], str] = {
 # headers or its own declarations: each with its prototype's result and
 # parameter types and its clause, 7.22.3's allocation functions, 7.21.6's
 # formatted i/o, whose parameter lists end in "..." for the ellipsis,
-# 7.21.7's character i/o and 7.22.4.4's exit; size_t as unsigned long on
-# x86-64
+# 7.21.7's character i/o, 7.22.4.4's exit, 7.22.1's conversions, 7.22.6's
+# abs and div and 7.24's copying, search and compare functions, 7.4's
+# character handling and
+# 7.11.1.1's setlocale; size_t as unsigned long on x86-64;
+# a struct result as the front end writes it.
+# the semantics models those not in _LIB_C, and frontend/lib's units
+# define the rest in C
 _VOIDP: dict[str, object] = {"ptr": "void"}
 _FILEP: dict[str, object] = {"ptr": {"struct": "__file"}}
 _CSTR: dict[str, object] = {"ptr": {"const": True, "type": "char"}}
+_CVOIDP: dict[str, object] = {"ptr": {"const": True, "type": "void"}}
 _LIB_PROTOS: dict[str, tuple[object, list[object], str]] = {
     "malloc": (_VOIDP, ["ulong"], "7.22.3"),
     "calloc": (_VOIDP, ["ulong", "ulong"], "7.22.3"),
@@ -192,6 +198,101 @@ _LIB_PROTOS: dict[str, tuple[object, list[object], str]] = {
     "putchar": ("int", ["int"], "7.21.7.8"),
     "puts": ("int", [_CSTR], "7.21.7.9"),
     "exit": ("void", ["int"], "7.22.4.4"),
+    "atoi": ("int", [_CSTR], "7.22.1.2"),
+    "atol": ("long", [_CSTR], "7.22.1.2"),
+    "atoll": ("llong", [_CSTR], "7.22.1.2"),
+    "strtol": ("long", [_CSTR, {"ptr": {"ptr": "char"}}, "int"], "7.22.1.4"),
+    "strtoll": ("llong", [_CSTR, {"ptr": {"ptr": "char"}}, "int"], "7.22.1.4"),
+    "strtoul": ("ulong", [_CSTR, {"ptr": {"ptr": "char"}}, "int"], "7.22.1.4"),
+    "strtoull": ("ullong", [_CSTR, {"ptr": {"ptr": "char"}}, "int"], "7.22.1.4"),
+    "abs": ("int", ["int"], "7.22.6.1"),
+    "labs": ("long", ["long"], "7.22.6.1"),
+    "llabs": ("llong", ["llong"], "7.22.6.1"),
+    "div": ({"struct": "__div"}, ["int", "int"], "7.22.6.2"),
+    "ldiv": ({"struct": "__ldiv"}, ["long", "long"], "7.22.6.2"),
+    "lldiv": ({"struct": "__lldiv"}, ["llong", "llong"], "7.22.6.2"),
+    "memchr": (_VOIDP, [_CVOIDP, "int", "ulong"], "7.24.5.1"),
+    "memcmp": ("int", [_CVOIDP, _CVOIDP, "ulong"], "7.24.4.1"),
+    "strchr": ({"ptr": "char"}, [_CSTR, "int"], "7.24.5.2"),
+    "strcmp": ("int", [_CSTR, _CSTR], "7.24.4.2"),
+    "strcspn": ("ulong", [_CSTR, _CSTR], "7.24.5.3"),
+    "strlen": ("ulong", [_CSTR], "7.24.6.3"),
+    "strncmp": ("int", [_CSTR, _CSTR, "ulong"], "7.24.4.4"),
+    "strrchr": ({"ptr": "char"}, [_CSTR, "int"], "7.24.5.5"),
+    "strspn": ("ulong", [_CSTR, _CSTR], "7.24.5.6"),
+    "strstr": ({"ptr": "char"}, [_CSTR, _CSTR], "7.24.5.7"),
+    "memcpy": (_VOIDP, [_VOIDP, _CVOIDP, "ulong"], "7.24.2.1"),
+    "memmove": (_VOIDP, [_VOIDP, _CVOIDP, "ulong"], "7.24.2.2"),
+    "strcpy": ({"ptr": "char"}, [{"ptr": "char"}, _CSTR], "7.24.2.3"),
+    "strncpy": ({"ptr": "char"}, [{"ptr": "char"}, _CSTR, "ulong"], "7.24.2.4"),
+    "strcat": ({"ptr": "char"}, [{"ptr": "char"}, _CSTR], "7.24.3.1"),
+    "strncat": ({"ptr": "char"}, [{"ptr": "char"}, _CSTR, "ulong"], "7.24.3.2"),
+    "memset": (_VOIDP, [_VOIDP, "int", "ulong"], "7.24.6.1"),
+    "isalnum": ("int", ["int"], "7.4.1.1"),
+    "isalpha": ("int", ["int"], "7.4.1.2"),
+    "isblank": ("int", ["int"], "7.4.1.3"),
+    "iscntrl": ("int", ["int"], "7.4.1.4"),
+    "isdigit": ("int", ["int"], "7.4.1.5"),
+    "isgraph": ("int", ["int"], "7.4.1.6"),
+    "islower": ("int", ["int"], "7.4.1.7"),
+    "isprint": ("int", ["int"], "7.4.1.8"),
+    "ispunct": ("int", ["int"], "7.4.1.9"),
+    "isspace": ("int", ["int"], "7.4.1.10"),
+    "isupper": ("int", ["int"], "7.4.1.11"),
+    "isxdigit": ("int", ["int"], "7.4.1.12"),
+    "tolower": ("int", ["int"], "7.4.2.1"),
+    "toupper": ("int", ["int"], "7.4.2.2"),
+    "setlocale": ({"ptr": "char"}, ["int", _CSTR], "7.11.1.1"),
+    # the library's own checks, declared only by a library unit
+    "__lib_nonnull": ("void", [_CVOIDP], "7.1.4"),
+    "__lib_ctype": ("void", ["int"], "7.4"),
+    "__lib_int": ("int", ["long"], "7.22.1"),
+}
+
+# the library's own C units (frontend/lib): each name one defines, its
+# file; a unit is linked when a unit linked so far names one by an
+# identifier, its other names all __lib_ (7.1.3p1)
+_LIB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib")
+_LIB_C = {
+    "abs": "stdlib.c",
+    "labs": "stdlib.c",
+    "llabs": "stdlib.c",
+    "div": "stdlib.c",
+    "ldiv": "stdlib.c",
+    "lldiv": "stdlib.c",
+    "atoi": "stdlib.c",
+    "atol": "stdlib.c",
+    "atoll": "stdlib.c",
+    "strtol": "stdlib.c",
+    "strtoll": "stdlib.c",
+    "strtoul": "stdlib.c",
+    "strtoull": "stdlib.c",
+    "errno": "errno.c",
+    "memchr": "string.c",
+    "memcmp": "string.c",
+    "strchr": "string.c",
+    "strcmp": "string.c",
+    "strcspn": "string.c",
+    "strlen": "string.c",
+    "strncmp": "string.c",
+    "strrchr": "string.c",
+    "strspn": "string.c",
+    "strstr": "string.c",
+    "isalnum": "ctype.c",
+    "isalpha": "ctype.c",
+    "isblank": "ctype.c",
+    "iscntrl": "ctype.c",
+    "isdigit": "ctype.c",
+    "isgraph": "ctype.c",
+    "islower": "ctype.c",
+    "isprint": "ctype.c",
+    "ispunct": "ctype.c",
+    "isspace": "ctype.c",
+    "isupper": "ctype.c",
+    "isxdigit": "ctype.c",
+    "tolower": "ctype.c",
+    "toupper": "ctype.c",
+    "setlocale": "locale.c",
 }
 
 # 7.21.1p3: the standard streams, objects the library defines
@@ -527,6 +628,7 @@ class Exporter:
         self._snames: set[str] = set()  # every static's name, program
         self._anon0 = 0  # anonymous struct tags before this unit
         self._enum0 = 0  # enumerations before this unit
+        self._lib = False  # this unit is the library's, from frontend/lib
 
     def _loc_dict(self, coord: object) -> dict:  # type: ignore[type-arg]
         """Return a loc dict from a pycparser Coord, or empty dict if absent."""
@@ -728,6 +830,8 @@ class Exporter:
         loc = self._loc_dict(getattr(node, "coord", None))
         if loc:
             entry["loc"] = loc
+        if self._lib:
+            entry["lib"] = True
         return entry
 
     def _file_object(self, node: c_ast.Decl) -> None:
@@ -763,6 +867,13 @@ class Exporter:
             self._file[node.name] = entry
             self._statics.append(entry)
             return
+        if (
+            node.name == "errno"
+            and not self._lib
+            and (st != "extern" or node.init is not None)
+        ):
+            # the library's (7.5p2)
+            self._reject(coord, "RejectUnsupported(definition of errno)")
         if node.name in _LIB_PROTOS and (
             node.name in self._libs
             or not (prev["internal"] if prev else st == "static")
@@ -953,6 +1064,17 @@ class Exporter:
         function or object."""
         self._main = paths[0]
         units = [self._parse(p) for p in paths]
+        # the library's units each unit linked so far names, in the order
+        # first named, each once
+        for unit in units:
+            stack = [unit[3]]
+            while stack:
+                n = stack.pop()
+                if isinstance(n, c_ast.ID) and n.name in _LIB_C:
+                    p = os.path.join(_LIB, _LIB_C[n.name])
+                    if all(u[0] != p for u in units):
+                        units.append(self._parse(p))
+                stack.extend(reversed([c for _, c in n.children()]))
         # one name means one static object in every function: a file-scope
         # object named like a declaration inside a function, and every
         # block-scope static, get a name nothing else in the program has
@@ -1164,6 +1286,8 @@ class Exporter:
                         ent["coord"], f"RejectUnsupported({name} defined twice)"
                     )
                 base["redecls"] += [ent["type"]] + ent["redecls"]
+                if ent.get("lib"):
+                    base["lib"] = True
                 if "init" in ent:
                     base["init"] = ent["init"]
                     if "loc" in ent:
@@ -1187,14 +1311,18 @@ class Exporter:
         result: dict = {
             "file": os.path.basename(paths[0]),
             "functions": funcs,
-            "schema_version": 23,
+            "schema_version": 24,
         }
         # one called before its declaration is left out, so validate rejects
-        # the call as undeclared (UnknownFunction)
+        # the call as undeclared (UnknownFunction); one in C is a function
         unseen = set().union(*(p["unseen"] for p in parts))
         libs: list[str] = []
         for p in parts:
-            libs += [n for n in p["libs"] if n not in libs and n not in unseen]
+            libs += [
+                n
+                for n in p["libs"]
+                if n not in libs and n not in unseen and n not in _LIB_C
+            ]
         if libs:
             result["libs"] = libs
         if statics:
@@ -1220,6 +1348,7 @@ class Exporter:
         """One unit's functions, statics, tags and declarations, under the
         program's names for it."""
         self._path, self._lines, self._at, tree = unit
+        self._lib = os.path.dirname(os.path.abspath(self._path)) == _LIB
         self._gname, self._ren, self._ufn, self._undef = maps
         self._typedefs = {}
         self._restrict_count = 0
@@ -1630,6 +1759,8 @@ class Exporter:
         (6.7p3)."""
         coord = getattr(node, "coord", None)
         name = node.name
+        if name in ("__lib_nonnull", "__lib_ctype", "__lib_int") and not self._lib:
+            self._reject(coord, f"RejectUnsupported({name} is the library's own)")
         ret0, params0, clause = _LIB_PROTOS[name]
         bad = f"RejectUnsupported({name} not its {clause} prototype)"
         st = self._storage(node)
@@ -1758,7 +1889,10 @@ class Exporter:
 
     def _func(self, node: c_ast.FuncDef) -> dict:  # type: ignore[type-arg]
         decl = node.decl
-        if decl.name in _LIB_PROTOS:
+        if decl.name in _LIB_PROTOS and self._lib:
+            # the library's own, with its prototype
+            self._lib_decl(decl)
+        elif decl.name in _LIB_PROTOS:
             # C11 7.1.3: the name is reserved
             self._reject(
                 getattr(decl, "coord", None),
@@ -1811,6 +1945,8 @@ class Exporter:
         loc = self._loc_dict(getattr(decl, "coord", None))
         if loc:
             result["loc"] = loc
+        if self._lib:
+            result["lib"] = True
         return result
 
     # ── statements ────────────────────────────────────────────────────────────
@@ -2118,8 +2254,18 @@ class Exporter:
                     getattr(node, "coord", None),
                     f"RejectUnsupported({node.name} used before its declaration)",
                 )
-            # a designator with no declaration visible (6.5.1p2)
-            if (
+            # a designator with no declaration visible (6.5.1p2); a
+            # variadic one's type, which no pointer here has
+            if local is None and node.name in _LIB_PROTOS:
+                if node.name not in self._libs:
+                    self._reject(
+                        node.coord, f"RejectUnsupported({node.name} undeclared)"
+                    )
+                if "..." in _LIB_PROTOS[node.name][1]:
+                    self._reject(
+                        node.coord, f"RejectUnsupported(address of {node.name})"
+                    )
+            elif (
                 local is None
                 and node.name in self._fnames
                 and node.name not in _LIB_PROTOS
@@ -2220,6 +2366,8 @@ class Exporter:
                 return {"args": args, "fn": fn, "kind": "callptr"}
             name = node.name.name
             # called before its declaration: undeclared (6.5.1p2)
+            if name in _LIB_C and name not in self._libs:
+                self._reject(node.coord, f"RejectUnsupported({name} undeclared)")
             if name in _LIB_PROTOS and name not in self._libs:
                 self._unseen.add(name)
             call = {"args": args, "kind": "call", "name": self._ren.get(name, name)}

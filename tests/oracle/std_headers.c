@@ -4,6 +4,10 @@
 #include <limits.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <errno.h>
+#include <string.h>
+#include <ctype.h>
+#include <locale.h>
 /* each macro's value, size and signedness, then each type's size and
    signedness, a line each after its source line's number */
 
@@ -33,6 +37,9 @@ static void line(int at, int neg, unsigned long long mag, unsigned long size, in
          sizeof(x), (x) * 0 - 1 < 0)
 
 #define T(t) line(__LINE__, 0, 0, sizeof(t), (t)-1 < 0)
+
+/* a struct type's size alone */
+#define S(t) line(__LINE__, 0, 0, sizeof(t), 0)
 
 /* 7.19p3: offsetof a macro */
 #ifndef offsetof
@@ -152,6 +159,15 @@ int main(void) {
     M(true);
     M(false);
     M(NULL == 0);
+    M(EDOM);
+    M(ERANGE);
+    M(EILSEQ);
+    M(LC_CTYPE);
+    M(LC_NUMERIC);
+    M(LC_TIME);
+    M(LC_COLLATE);
+    M(LC_MONETARY);
+    M(LC_ALL);
     M(offsetof(struct off, c));
     M(offsetof(struct off, l));
     M(offsetof(struct off, s));
@@ -192,5 +208,8 @@ int main(void) {
     T(uintptr_t);
     T(intmax_t);
     T(uintmax_t);
+    S(div_t);
+    S(ldiv_t);
+    S(lldiv_t);
     return 0;
 }

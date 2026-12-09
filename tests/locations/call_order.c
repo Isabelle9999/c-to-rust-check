@@ -55,3 +55,23 @@ int bf(int k) {
   if (k) return bg.b + seta();
   return bg.a + seta();
 }
+
+#include <string.h>
+
+/* 7.24.2 and 7.24.3: the bytes each copy reads and stores */
+int cp(int k) {
+  char a[8] = "xyz";
+  char b[8] = "uvw";
+  void *(*ms)(void *, int, size_t) = memset;
+  if (k == 0) return a[0] + (memset(a, 0, 4) != 0);
+  if (k == 1) return a[1] + (strcpy(a, "ab") != 0);
+  if (k == 2) return b[0] + (memcpy(a, b, 2) != 0);
+  if (k == 3) return (b[1] = 9) + (memcpy(a, b, 2) != 0);
+  if (k == 4) return a[5] + (memmove(a + 4, b, 2) != 0);
+  if (k == 5) return a[3] + (strncpy(a, "q", 5) != 0);
+  if (k == 6) return a[3] + (strcat(a, "q") != 0);
+  if (k == 7) return a[4] + (strncat(a, "qrs", 1) != 0);
+  if (k == 8) return a[5] + (strcat(a, "q") != 0);
+  if (k == 9) return a[0] + (ms(a, 0, 4) != 0);
+  return 0;
+}

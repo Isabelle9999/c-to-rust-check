@@ -516,8 +516,7 @@ private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × N
   -- C11 6.3.2.1p4: a function designator is its object's address, unless
   -- a variable hides the function
   | .var v, n     =>
-      if (ctx.vars.lookup v).isNone && (ctx.funcs.lookup v).isSome
-      then ([], .addrOf (.var (fnObj v)), n, ctx, []) else
+      if designates ctx v then ([], .addrOf (.var (fnObj v)), n, ctx, []) else
       let arr := match ctx.vars.lookup v with | some (.array _ _) => true | _ => false
       ([], if ctx.objs.contains v && !arr then .deref (.addrOf (.var v)) else .var v, n, ctx, [])
   | .binop op l r, n =>
@@ -787,7 +786,7 @@ private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × N
       (pre ++ c, e', n', ctx', a')
   -- 6.5.3.2p3: &f is the address f's designator gives
   | .addrOf (.var v), n =>
-      let v := if (ctx.vars.lookup v).isNone && (ctx.funcs.lookup v).isSome then fnObj v else v
+      let v := if designates ctx v then fnObj v else v
       ([], .addrOf (.var v), n, ctx, [])
   | .addrOf e, n =>
       let (pre, e', n', ctx', a) := elabExprA ctx e n
@@ -1596,7 +1595,7 @@ def elabProg (prog : CProgram) : CProgram :=
   let funcTable := prog'.functions.map (fun f => (f.name, f))
   -- each function's own object too, whose address its designator is
   let statics := prog'.statics.map (fun s => (s.name, s.ty)) ++
-    prog'.functions.map (fun f => (fnObj f.name, fnType f))
+    prog'.functions.map (fun f => (fnObj f.name, fnType f)) ++ libObjs prog'.libs
   let ctx : TyCtx := { vars := statics, funcs := funcTable, objs := statics.map (·.1),
                        structs := prog'.structs, lits := prog'.lits, libs := prog'.libs }
   let (fns', _) := elabFuncs funcTable prog'.structs statics prog'.lits prog'.libs prog'.functions

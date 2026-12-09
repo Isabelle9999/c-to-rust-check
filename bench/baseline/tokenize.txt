@@ -1,0 +1,9 @@
+# seed=20260101 count=8
+bench/corpus/tokenize/vectors/01-set.json	rc=0;out=  name  = 'demo'\x0a  debug on\x0a  level = '3'\x0a  out   = 'a.out'\x0a2 lines\x0a;err=
+bench/corpus/tokenize/vectors/02-src.json	rc=0;out=  main.c         .c\x0a  lib/util.h     .h\x0a  Makefile       no suffix\x0a  .hidden        no suffix\x0a  archive.tar.gz .gz\x0a1 lines\x0a;err=
+bench/corpus/tokenize/vectors/03-find.json	rc=0;out=  abc at 0\x0a  cab at 1\x0a  xyz -\x0a  ab  at 0\x0a2 lines\x0a;err=
+bench/corpus/tokenize/vectors/04-same.json	rc=0;out=  abc is before abd\x0a  abd is after abc\x0a  ab is before abc\x0a  abc is same as abc\x0a  abc is after ab\x0a5 lines\x0a;err=
+bench/corpus/tokenize/vectors/05-flags.json	rc=0;out=  verbose off\x0a  a  = '1'\x0a  bb on\x0a5 lines\x0a;err=
+bench/corpus/tokenize/vectors/06-errors.json	rc=1;out=  x.c .c\x0a5 lines\x0a;err=./driver: line 1: same: wrong operands (1)\x0a./driver: line 2: find: wrong operands (0)\x0a./driver: line 3: unknown keyword 'no'\x0a./driver: line 4: unknown keyword 'make'\x0a
+bench/corpus/tokenize/vectors/07-usage.json	rc=2;out=;err=usage: ./driver < FILE\x0a
+bench/corpus/tokenize/vectors/08-empty.json	rc=0;out=0 lines\x0a;err=

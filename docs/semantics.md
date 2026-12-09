@@ -339,7 +339,10 @@ which also read or write the standard streams, 7.21.6's `printf`,
 `fprintf`, `sprintf`, `snprintf`, `scanf`, `fscanf` and `sscanf`, whose
 literal formats are checked against their promoted arguments (§5.21), and
 7.22.4.4's `exit` (`ioCall`, §5.20).  `exit` ends the run from any call depth, every
-suspended caller with it, as the outcome `exit` with its status.
+suspended caller with it, as the outcome `exit` with its status.  A library
+function written in C (§5.22), `abs` or `div` among them, is not one of
+these: it is a function of the program, linked from `frontend/lib`, and a
+call of it is called as the program's are, a frame pushed.
 
 ---
 
@@ -498,13 +501,16 @@ a member under `#pragma pack` not aligned for its type, which it traps at
 the `&` where gcc and clang give a pointer (§5.17).  One row follows C
 where the sanitizers do not: `++` or `--` on a bit-field promoted to `int`
 that overflows it traps in detection mode, which neither sanitizer reports
-(§5.17).  One row is a limit of
+(§5.17).  One row reports a library function's undefined behavior by the
+trap of the operation in its C, not by J.2's entry for the function:
+`abs` and `div` of the minimum (§5.22).  One row is a limit of
 this allocator, not of C: a request past 16 MiB of live allocated storage
 is a null pointer, which C allows and no native build gives.  Seven rows
 are gaps rather than deviations.  Six are on allocated storage: a copy
-into it through a character type leaves the bytes it writes with no
-effective type, whatever they had, where C gives them the source's, so
-detection mode reports nothing about a later access to them; an access
+into it through a character type, a loop's or a str copy's, leaves the
+bytes it writes with no effective type, whatever they had, where C gives
+them the source's, so detection mode reports nothing about a later access
+to them, while `memcpy` and `memmove` now carry the source's (§5.22); an access
 path through a struct, a bit-field's too, is not checked there, nor are a
 bit-field's own bits; a read
 through a union member is not checked there; nor is a whole-union read,
@@ -552,12 +558,19 @@ this semantics does.
 | Store through an object pointer at a function's address (one a union or a byte copy rebuilt from a function pointer) | Undefined behavior, with no J.2 entry of its own | `.trapped .constWrite`, J.2 64 as for a `const` object, in both modes, where gcc and clang fault: a function's block is read-only (§5.16) |
 | A call through a declaration without a prototype whose promoted arguments do not match the definition's parameters in number or type (6.5.2.2p6) | Undefined behavior | `.trapped (.argCount f)` or `.trapped (.argType f)`, J.2 38 / 39, in both modes; no native build reports it (§5.19) |
 | A stream argument not one of the three standard streams, a null pointer included (7.1.4p1) | Undefined behavior | `.trapped .badStream`, J.2 108, in both modes; a native build faults or reports nothing (§5.20) |
+| A null pointer argument to a string.h function, a search, compare or copying one (`strlen(NULL)`, `memcmp(NULL, s, 0)`, `memcpy(NULL, s, 0)`, `strcpy(NULL, s)`; 7.1.4p1) | Undefined behavior | Detection mode traps `.trapped .nullArg`, J.2 108, at the program's call, whatever the size, as the undefined behavior sanitizer's nonnull check reports for glibc's declarations. Defined mode: with a size of 0 the call does nothing, as glibc, and a copying function returns its destination; otherwise the access traps `.trapped .nullDeref` (§5.22) |
+| A copy between overlapping objects by `memcpy`, `strcpy`, `strncpy`, `strcat` or `strncat` (`memcpy(d + 1, d, 4)`, `strcat(t, t)`; 7.24.2.1p2, 7.24.2.3p2, 7.24.2.4p2, 7.24.3.1p2, 7.24.3.2p2) | Undefined behavior | `.trapped .overlap`, J.2 100, in both modes, at the program's call, before any byte is stored, where glibc gives no stable result; the address sanitizer reports it as `memcpy-param-overlap`, `strcpy-param-overlap` and the like. Also traps where the address sanitizer does not: an empty source at `d`'s own null for `strcat` or `strncat`, and `strncpy`'s nulls written over its source. Where no byte overlaps, `strncat` with its source at `d+|d|+k+1`, just past the null it stores, does not trap, though the address sanitizer's `strncat-param-overlap` reports it. `memmove` and `memset` have no overlap (§5.22) |
 | An integer argument of a printf conversion's signed or unsigned counterpart type whose value its own type cannot represent (`printf("%u", -1)`, `printf("%d", 3000000000u)`; 7.21.6.1p9, 7.16.1.1p2) | Undefined behavior | Defined mode prints what glibc prints, the value reduced to the conversion's type as `va_arg` reads it; detection mode traps `.trapped .fmtArg`, J.2 153, on the call (§5.21) |
 | A converted value that the object a scanf conversion stores to cannot represent (`sscanf("99999999999", "%d", &i)`, `%u` of `-1`, `%hhd` of 300; 7.21.6.2p10) | Undefined behavior | Defined mode stores glibc's value, strtol's or strtoul's over 64 bits, saturated, reduced modulo 2^N to the object's width; detection mode traps `.trapped .scanRange`, J.2 165, on the call (§5.21) |
 | A scanf integer conversion into an object of its rank and the other signedness (`%d` into an `unsigned int *`, `%u` into an `int *`, `%hhd` into an `unsigned char *`; 7.21.6.2p12), accepted by the type check as gcc and clang accept it without `-Wformat-signedness` | Undefined behavior | Defined mode stores glibc's value reduced modulo 2^N to the object's width; detection mode traps `.trapped .scanRange`, J.2 165, on the call, whatever the value (§5.21) |
 | `sprintf` or `snprintf` whose destination overlaps a `%s` argument (7.21.6.6p2, 7.21.6.5p2) | Undefined behavior | Not detected: the output is formed from the arguments before any byte is stored, so the call stores that output and does not trap (§5.21) |
 | `sscanf` whose string overlaps a `%s`, `%[` or `%c` destination (7.21.6.7p2) | Undefined behavior | Not detected: the string is read to its null before any store, so the stores are of the bytes as they were (§5.21) |
-| A value copied into allocated storage as an array of character type | The destination takes the source's effective type (6.5p6) | Each character store leaves the byte it writes with none, the type it had removed, so a later access to those bytes at any type is allowed until a non-character store types them again: a gap in detection mode, which reports no 6.5p7 violation there (§5.15) |
+| `abs`, `labs` or `llabs` of its type's minimum (7.22.6.1p2), and `div`, `ldiv` or `lldiv` of the minimum by -1 (7.22.6.2p2) | Undefined behavior | `abs` wraps to the minimum in defined mode, as glibc gives, and is `.trapped .signedOverflow`, J.2 36, in detection mode, from the library's own negation; `div` is `.trapped .divOverflow` in both modes, from its `/`; each at the program's call. J.2's own 7.22.6 entry is not the one reported (§5.22) |
+| A ctype.h function's argument neither `EOF` nor representable as `unsigned char` (`isalpha(-2)`, `toupper(-50)`, `isalpha(256)`; 7.4p1) | Undefined behavior | Detection mode traps `.trapped .ctypeArg`, J.2 113, at the program's call. Defined mode gives glibc's table result on -128 to -2, 0 for a class and `c + 256` for `tolower` and `toupper`, and outside -128 to 255 the comparisons' result, 0 and `c` itself, where glibc reads past its table (§5.22) |
+| `atoi` of a value `int` cannot represent (`atoi("99999999999")`, `atoi("-2147483649")`; 7.22.1p1) | Undefined behavior | Defined mode gives glibc's `(int)strtol`, the value reduced modulo 2^32; detection mode traps `.trapped .convRange`, J.2 119, at the program's call (§5.22) |
+| `atol` or `atoll` of a value `long` cannot represent (`atol("99999999999999999999")`, `atoll("-99999999999999999999")`; 7.22.1p1) | Undefined behavior | `strtol`'s `LONG_MAX` or `LONG_MIN`, with `errno` `ERANGE`, in both modes, as glibc; not trapped: a gap in detection mode (§5.22) |
+| `strtol`, `strtoll`, `strtoul` or `strtoull` with a base other than 0 or 2 to 36 | Not a base 7.22.1.4p3 gives | 0, with `errno` 22, glibc's `EINVAL`, and no end stored, as in glibc (§5.22) |
+| A value copied into allocated storage as an array of character type, by a loop or by `strcpy`, `strncpy`, `strcat` or `strncat`, whose stores are character stores | The destination takes the source's effective type (6.5p6) | Each character store leaves the byte it writes with none, the type it had removed, so a later access to those bytes at any type is allowed until a non-character store types them again: a gap in detection mode, which reports no 6.5p7 violation there (§5.15). `memcpy` and `memmove` carry the effective types with the bytes, so they are not in this row (§5.22) |
 | A member access on allocated storage through a struct type the bytes were not stored as (`((struct B *)p)->y` over bytes stored as a `struct A`) | Undefined behavior when the struct's type is not one 6.5p7 allows for the object (6.5.2.3p3, 6.5p7) | Only the member's own scalar is checked against the bytes' records; the struct the access goes through is not, since allocated storage has no declared aggregate to check it against: a gap in detection mode (§5.15). A bit-field's own bits are not checked either: its read passes no load to `effTypeOk`, and `Mem.layouts` holds no bit-field for `heapReadOk` to walk, so `((struct bf *)m)->lo` over a stored `long` reads the bits in detection mode too (§5.17) |
 | A read of allocated storage through a union member (`((union u *)p)->s` over bytes stored as a `struct pt`) | Undefined behavior when the union's type is not one 6.5p7 allows for the object | Not checked in either mode, as every read through a union member of allocated storage is not (6.5.2.3p3 makes one a reinterpretation of the bytes): a gap in detection mode (§5.15) |
 | A whole-union read of allocated storage (`union u t = *(union u *)l` with `union u { int i; short s; }`, over bytes stored as a `long`) | Undefined behavior when no member of the union is a type 6.5p7 allows for the object | Not checked in either mode, since a whole union's active member is not known: a gap in detection mode (§5.15) |
@@ -960,7 +973,13 @@ three standard streams, by `runIo`, and `fmtArg`, an argument for a
 conversion's counterpart not representable in both, by `runPrintf`,
 and `scanRange`, a formatted input conversion's result its object cannot
 represent or an object of the conversion's other signedness, by
-`runScanf` (§5.21). `indetUse`, `mallocIndet` and `reallocIndet` are
+`runScanf` (§5.21), and `nullArg`, a null pointer argument
+to a string.h function in detection mode, by `runStrSearch`, and
+`overlap`, a copy between overlapping objects, by `runStrCopy`, and
+`ctypeArg`, a character handling function's argument neither `EOF` nor
+an `unsigned char` value in detection mode, by `runCtype`, and
+`convRange`, an `atoi` value `int` cannot represent in detection mode, by
+`runStrto` (§5.22). `indetUse`, `mallocIndet` and `reallocIndet` are
 one use of an indeterminate value, named by the storage its never-written
 bytes were read from: a declared object's (entry 11), a block `malloc` gave
 (180), or the bytes `realloc` added past the old block (181) (§5.15).
@@ -1000,6 +1019,10 @@ bytes were read from: a declared object's (entry 11), a block `malloc` gave
 | `badStream` | 108 | 7.1.4 | trap (§5.20) | `runIo` |
 | `fmtArg` | 153 | 7.21.6.1, 7.21.6.2, 7.29.2.1, 7.29.2.2 | trap in detection mode; glibc's output in defined mode (§5.21) | `runPrintf` |
 | `scanRange` | 165 | 7.21.6.2, 7.29.2.2 | trap in detection mode; glibc's stored value in defined mode (§5.21) | `runScanf` |
+| `nullArg` | 108 | 7.1.4 | trap in detection mode; an access's own trap, or nothing for a size of 0, in defined mode (§5.22) | `runStrSearch` |
+| `overlap` | 100 | 7 | trap in both modes (§5.22) | `runStrCopy` |
+| `ctypeArg` | 113 | 7.4 | trap in detection mode; glibc's table result in defined mode (§5.22) | `runCtype` |
+| `convRange` | 119 | 7.8.2.1, 7.8.2.2, 7.8.2.3, 7.8.2.4, 7.22.6.1, 7.22.6.2, 7.22.1 | trap in detection mode; glibc's value in defined mode (§5.22) | `runStrto` |
 
 The other `Trap` constructors (`unboundVar`, `unknownFunction`,
 `unknownLabel`, `notCore`, `unrepresentableLiteral`) are constraint
@@ -1753,9 +1776,10 @@ defined mode reads or writes the bytes, as gcc and clang do at `-O0`.
   J.2 entry 37, clause 6.5 (§5.5, the deviation table).
 - **Gaps.**  A value copied into an object as an array of character type
   does not give the destination the source's effective type (6.5p6's third
-  sentence), and `memcpy` has no model, so of 6.5p6's two ways for storage
-  with no declared type to acquire one only the store is implemented
-  (§5.15).  Bytes no record covers refuse no lvalue type at all; every
+  sentence); `memcpy` and `memmove` are modeled and do (`copyTys`, §5.22),
+  so of 6.5p6's two ways for storage with no declared type to acquire one
+  the store and those two copies are implemented, and a copy by a
+  character loop is not (§5.15).  Bytes no record covers refuse no lvalue type at all; every
   block `allocObjs` and `placeArray` make records its declared type over
   the whole block, so no declared object is ever in that state.  On
   allocated storage a read is checked at every byte it covers (§5.15), so
@@ -1954,7 +1978,10 @@ kind of object §5.2's rules reach through a pointer only.
   bytes are still the `int`'s, and `*p = j` makes all four the `int`'s
   again.  `calloc`'s bytes are untyped; `realloc` keeps the records lying
   wholly inside the bytes it keeps, and one across the cut leaves its kept
-  bytes untyped.
+  bytes untyped.  `memcpy` and `memmove` into a block give its bytes the
+  source's records the same way, those of a declared source taken from its
+  declared type's scalars (§5.22); `memset` stores characters, so the
+  bytes it writes are untyped.
   A read checks each scalar of its type (`heapReadOk`): a character type
   always passes, and otherwise every byte the scalar covers must be untyped
   or belong to a record that starts where the scalar does, has its size,
@@ -1975,8 +2002,8 @@ kind of object §5.2's rules reach through a pointer only.
   `(short *)p` is refused.  `initConfig` gives run time the union tags
   (`Mem.unions`, from `CStructDef.isUnion`).
   Six gaps, each in the deviation table (§5): a copy into a block through
-  a character type gives it no type at all, where 6.5p6 gives it the
-  source's; an access path is not checked, so `((struct B *)p)->y` over
+  a character type, a loop's or a str copy's, gives it no type at all,
+  where 6.5p6 gives it the source's, as `memcpy` and `memmove` now do; an access path is not checked, so `((struct B *)p)->y` over
   bytes stored as a `struct A` checks only `y`'s own scalar (`designOk`
   checks the struct for a declared object only); a read through a union
   member is not checked whatever the bytes hold, so `((union u *)p)->s`
@@ -2217,6 +2244,33 @@ A function designator's value is a pointer to the function (6.3.2.1p4):
   defines the statics after the functions, each still declared `extern`
   before them, as each function is by its prototype (§5.19), so both
   renders of a program that names a function compile.
+- **A library function the semantics runs as a step.**  `memcpy`,
+  `memmove`, `memset`, `strcpy`, `strncpy`, `strcat`, `strncat`, 7.22.3's
+  four, `exit` and 7.21.7's functions, declared, are designators too:
+  `libFnType?` (`CSemantics/Types.lean`) gives the type of each one's
+  prototype, as `fnType` gives a defined function's, `typeOf` types the
+  name by it when no variable or defined function has it, `designates`
+  makes the elaborator take `&__fn_memcpy` for it, and `libObjs` adds its
+  object wherever a defined function's is (`validate`'s scope and
+  address constants, `checkConversions`, `elabProg`, `initStatics`), so a
+  program without one starts in the memory it started in before.
+  `initConfig` maps the block to the name, `fnOf` checks the pointee
+  against `libFnType?` where the program defines no function of the name,
+  and the call by name the resolve step leaves takes the step a direct
+  call takes, so a trap there is at the program's call.  7.21.6's
+  functions have no such type, their prototypes ending in an ellipsis no
+  pointer type here has: the front end rejects one's address,
+  `RejectUnsupported(address of printf)`, and a library function's name
+  used as a designator with no declaration visible,
+  `RejectUnsupported(memcpy undeclared)` (6.5.1p2).  Tests:
+  `tests/locations/libptrs.c` (`runFnPtrs`), f(0) to f(11) each of them
+  called through a pointer, a file-scope one among them, and compared
+  with its designator, and f(12) `exit`, each against gcc and clang at
+  -O0 and -O2, stdout and exit code too, and unchanged in detection mode;
+  f(13) an overlapping copy (`overlap`), f(14) a second free
+  (`doubleFree`), f(15) and f(16) a call through another function type
+  (`badFnCall`), each on its line in both modes; the elaborated render
+  compiled by gcc.
 
 A call through a pointer calls the function it points to (6.5.2.2p1):
 
@@ -3120,7 +3174,8 @@ any call depth (C11 5.1.2.2).
   `quick_exit` are not declared, so a call of one is the undeclared-name
   rejection.
 - **Standard headers.**  `frontend/include` holds `stdio.h`, `stdlib.h`,
-  `stddef.h`, `limits.h`, `stdbool.h` and `stdint.h`, written for this repo
+  `string.h`, `stddef.h`, `limits.h`, `stdbool.h`, `stdint.h`, `errno.h`, `ctype.h` and
+  `locale.h`, written for this repo
   (MIT), nothing copied from a C library, and the front end's preprocessor
   searches it with `-isystem frontend/include` (§5.19, §8).  Their types
   and macro values are glibc's on x86-64 (`size_t` `unsigned long`,
@@ -3135,7 +3190,16 @@ any call depth (C11 5.1.2.2).
   `fputs`, `getc`, `getchar`, `putc`, `putchar` and `puts`; `stdlib.h`
   `NULL`, `size_t`, `EXIT_SUCCESS`, `EXIT_FAILURE`,
   7.22.3's four allocation functions and `exit`, so a program that
-  declares the four itself with their prototypes stays valid (6.7p3);
+  declares the four itself with their prototypes stays valid (6.7p3),
+  7.22.1's `atoi`, `atol`, `atoll`, `strtol`, `strtoll`, `strtoul` and
+  `strtoull`, and 7.22.6's `abs`, `labs`, `llabs`, `div`, `ldiv` and `lldiv` with
+  `div_t`, `ldiv_t` and `lldiv_t` (§5.22); `string.h` `NULL`, `size_t`
+  and 7.24's `memchr`, `memcmp`, `strchr`, `strcmp`, `strcspn`, `strlen`,
+  `strncmp`, `strrchr`, `strspn` and `strstr` (§5.22); `errno.h` `errno`, `EDOM` 33,
+  `ERANGE` 34 and `EILSEQ` 84 (§5.22); `ctype.h` 7.4's twelve classification
+  functions, `tolower` and `toupper`, and `locale.h` `NULL`, `LC_CTYPE` 0,
+  `LC_NUMERIC` 1, `LC_TIME` 2, `LC_COLLATE` 3, `LC_MONETARY` 4, `LC_ALL` 6
+  and `setlocale` (§5.22);
   `stddef.h` `size_t`, `ptrdiff_t`, `wchar_t`, `NULL` and `offsetof`
   (7.19p3), a macro the front end reads itself: `{"kind": "offsetof",
   "type": T, "path": [{"field": f} | {"index": E}]}`, the designator's
@@ -3317,6 +3381,11 @@ statuses above 255, by return and by `exit`.  With formatted I/O (§5.21):
 `table_fmt`, a column formatter on printf's flags and lengths, and
 `num_reader`, a scanf loop over each integer conversion, ten vectors
 each, and `line_parse`, a `fgets` and `sscanf` record parser, seven.
+With the library (§5.22): `tokenize`, a word splitter on string.h's
+search functions, eight; `num_parse`, a number checker on the strto and
+ato families, `abs` and `div`, ten; `char_class`, a ctype census over
+stdin, eight; and `buf_shift`, a line editor on the copying functions,
+six DEFINED and two UB.
 
 **Not yet supported**: environment variables (`getenv` is not declared;
 a vector with `env` is reported as not supported); `max_align_t`, which
@@ -3715,6 +3784,399 @@ characters, a format that is not a string literal, a program's own
 variadic functions, and the positional `%n$` forms, which C does not
 define.
 
+## 5.22 The C library: strings, conversions and characters
+
+ADR `0037-libc-strings.md`.  The rest of the library a command-line
+program uses: 7.24's string functions, 7.22.1's conversions, 7.22.6's
+integer arithmetic, 7.4's character handling, `setlocale` for `"C"` and
+7.5's `errno`.  Part of it is written in C and run through the semantics,
+linked into the program by name; the rest is modeled in Lean as steps, as
+§5.20's and §5.21's functions are.
+
+- **C or Lean.**  A function is written in C where C code gives it the
+  traps the standard gives it: the read-only string functions, the strto
+  and ato families, `abs` and `div`, and ctype.h's functions.  The copying
+  functions (`memcpy`, `memmove`, `memset`, `strcpy`, `strncpy`, `strcat`,
+  `strncat`) are Lean models, since they must detect overlap without
+  comparing pointers into different objects, which C code cannot do
+  (`crossObjectPtrOp`), and carry effective types.  Built: `abs`,
+  `labs`, `llabs`, `div`, `ldiv`, `lldiv`, the seven strto and ato
+  functions, `errno`, string.h's ten search and compare functions,
+  ctype.h's fourteen functions and `setlocale`, all in C, and the seven
+  copying functions in Lean.
+- **The library's units.**  `frontend/lib` holds the library's C source,
+  written for this repo (MIT), nothing copied from a C library:
+  `stdlib.c` defines the six functions, the seven conversions and their
+  scan, `__lib_strto`, `string.c` the ten string
+  functions, `ctype.c` ctype.h's fourteen, `locale.c` `setlocale` and
+  `errno.c` `int errno;`; `lib.h` declares the library's own checks,
+  `__lib_nonnull`, `__lib_ctype` and `__lib_int`.  The
+  front end's `_LIB_C` maps each name a unit defines to its file.  After
+  parsing the program's units, `export` appends each library unit that a
+  unit linked so far names by an identifier, and repeats until none is
+  new, each parsed once, in the order first named, by the same
+  preprocessor as the program's, so a unit includes the repo's headers.
+  The linked units then go through linkage's renames, tags and statics as
+  any other unit (§5.19).  Every identifier a unit declares other than the
+  standard names it defines begins with `__lib_`, a reserved name
+  (7.1.3p1), so linking renames no name of the program: its objects,
+  locals and parameters export alike with a call of `abs` and without.  A
+  program that includes the headers and names nothing links nothing.
+- **Rules.**  In a library unit, and only there, a library function may be
+  defined, its type checked against its prototype as a declaration's is,
+  and `errno` may be defined.  In a program, a file-scope definition of
+  `errno` is `RejectUnsupported(definition of errno)` (7.5p2), and a call
+  or a designator of a function in C with no declaration visible
+  `RejectUnsupported(<name> undeclared)`; a Lean-modeled function called
+  before its declaration is still left out of `libs` for `validate` to
+  reject (§5.20).
+- **The lib marker.**  Each function and each object of a library unit
+  carries `"lib": true` (`CFunc.lib`, `CStatic.lib`), and `libs` never
+  names a function in C.  Otherwise a library function is a function of
+  the program: `validate`, the elaborator and the type checker treat it as
+  the program's own, and a call pushes a frame (§3).  The render (§8)
+  leaves out the library's functions and objects and includes the real
+  header of each library name the program uses, each once, `stdio.h`, then
+  `stdlib.h`, then `string.h`, then `errno.h`, then `ctype.h`, then
+  `locale.h` (`libHeader`, `CSemantics/Render.lean`), so
+  the rendered program runs against the C library the native builds
+  link.  The tags `__div`, `__ldiv` and `__lldiv` render as `div_t`,
+  `ldiv_t` and `lldiv_t`, their definitions left to the real header, as
+  `__file` renders as `FILE`.
+- **Locations.**  A trap inside a library function reports the program's
+  call: while the innermost frames of `Config.calls` are calls of library
+  functions, `trapLoc` (`CSemantics/Run.lean`) gives the `callerLoc` of
+  the outermost of them, the location of the call in the program.
+  Elsewhere it keeps its two rules (§8).  The step and memory limits
+  there (`outOfFuel`, `outOfMemory`) report the same call (`libLoc`,
+  `outLoc`), so no outcome names a library file (`runLibLink`: strlen's
+  loop out of fuel at each of its steps, and a function marked the
+  library's whose block is over 16 MiB).
+- **A unit's own functions.**  A unit may define a function of its own
+  under a reserved name, as `stdlib.c`'s `__lib_strto`; it is linked with
+  its unit and marked `lib` as the standard ones are.  `stdlib.c` calls
+  `isspace`, so a program naming any of its functions links `ctype.c`
+  and `errno.c` too, and `memcpy`, so its render includes `string.h`.
+- **errno** is an `int` object the library defines, declared by `errno.h`
+  as `extern int errno;`, with `EDOM` 33, `ERANGE` 34 and `EILSEQ` 84,
+  glibc's values.  It has static storage, so it is 0 at the start
+  (7.5p3), and no library function sets it to 0; the strto family sets
+  it to `ERANGE` or to 22, glibc's `EINVAL`.  glibc's `errno.h` makes
+  it a macro, `(*__errno_location ())`; the render includes that header
+  and names `errno`, which the macro takes over.
+- **abs and div** (7.22.6).  `abs`, `labs` and `llabs` are `n < 0 ? -n :
+  n`: of the type's minimum (7.22.6.1p2) the negation overflows,
+  `signedOverflow` (J.2 36) in detection mode, and wraps to the minimum in
+  defined mode, as glibc gives.  `div`, `ldiv` and `lldiv` compute `quot`
+  by `/` and then `rem` by `%`, the quotient truncated toward zero
+  (6.5.5p6, 7.22.6.2p2): the minimum by -1 is `divOverflow` and a zero
+  divisor `divByZero`, in both modes.  Each traps at the program's call,
+  and J.2's own entry for 7.22.6 is not the one reported (§5's deviation
+  table).  The results are structs: `div_t` is `struct __div { int quot;
+  int rem; }`, `ldiv_t` the same of two `long`s and `lldiv_t` of two `long
+  long`s, as glibc lays them out.
+- **The strto and ato families** (7.22.1.2, 7.22.1.4).  `strtol`,
+  `strtoll`, `strtoul`, `strtoull`, `atoi`, `atol` and `atoll` are C in
+  `stdlib.c`, declared by `stdlib.h` with their 7.22.1 prototypes,
+  `restrict` left out, over one scan, `__lib_strto`, as glibc:
+  - `__lib_nonnull` on the string; `endptr` may be null.
+  - A base other than 0 or 2 to 36 gives 0 with `errno` 22, glibc's
+    `EINVAL`, and stores no end (§5's deviation table).
+  - Leading bytes `isspace` (ctype.c's) gives true are skipped, then one
+    `+` or `-`.
+  - Base 0 reads `0x` or `0X` as base 16, a leading `0` as base 8, and
+    otherwise base 10; base 16 takes an optional `0x` or `0X`.  A `0x`
+    with no hex digit after it is the number 0, its end at the `x`.
+  - The digits, `0`-`9`, then `a`-`z` and `A`-`Z` as 10 to 35, below the
+    base, accumulate in `unsigned long long`, past its maximum only
+    marked, so the library itself traps no `signedOverflow`; the end is
+    the first byte not read, stored when `endptr` is not null.  Nothing
+    converted gives 0 with the end at the start and `errno` unchanged.
+  - The end is stored by `memcpy`, as bytes, not through a `char **`
+    lvalue: 7.22.1.4p5 gives the store to the library and no lvalue
+    type, so `strtol(s, (char **)&e, 10)` with `const char *e` keeps
+    `e`'s declared type and traps nothing in detection mode, as the
+    sanitizers are silent; in allocated storage the end's bytes take
+    `char *`'s record (`copyTys`), as a store would.
+  - On overflow, `strtol` and `strtoll` give `LONG_MAX` or `LONG_MIN` and
+    `strtoul` and `strtoull` `ULONG_MAX`, with `errno` `ERANGE` (34).  A
+    negative number is negated in the unsigned type (7.22.1.4p5), so
+    `strtoul("-1")` is `ULONG_MAX` with no error; one past `ULONG_MAX` is
+    `ULONG_MAX` and `ERANGE`.
+  - `strtoll` and `strtoull` give `strtol`'s and `strtoul`'s values,
+    `long long` being as wide as `long`.  `atoi` is
+    `__lib_int(strtol(s, 0, 10))`; `atol` and `atoll` give `strtol`'s
+    value, as glibc.
+  - No function sets `errno` to 0 (7.5p3), so a call that converts in
+    range leaves it as it found it.
+  Their traps are their reads' at the program's call: a null string is
+  `nullArg` in detection mode and `nullDeref` in defined mode, and a read
+  past an unterminated array `oobDeref`.
+- **convRange** (7.22.1p1).  An `atoi` value `int` cannot represent is
+  undefined.  `__lib_int` is a `HeapFn` arm (`libInt`, `int (long)`),
+  reached through the heap call's `Step` constructors as `__lib_ctype`
+  is, declared by `lib.h` and only a library unit may declare it
+  (`RejectUnsupported(__lib_int is the library's own)`).  In detection
+  mode it traps `convRange` (J.2 119) at the program's call; otherwise it
+  gives the value reduced to `int` by `mkVal`, glibc's `(int)strtol` (§5's
+  deviation table).  The render includes no header for it.  `atol` and
+  `atoll` are not checked: a value `long` cannot represent, as undefined
+  (7.22.1p1), gives `strtol`'s limit and `ERANGE` in both modes, a gap in
+  detection mode (§5's deviation table).
+- **String search** (7.24.4, 7.24.5, 7.24.6.3).  `memchr`, `memcmp`,
+  `strchr`, `strcmp`, `strcspn`, `strlen`, `strncmp`, `strrchr`, `strspn`
+  and `strstr` are C in `string.c`, declared by `string.h` with their 7.24
+  prototypes, `restrict` left out.  Each reads every byte as an `unsigned
+  char` (7.24.1p3) through a pointer it walks along the array, and a
+  comparison gives the difference of the first differing pair as
+  `unsigned char`s (7.24.4p1), so only its sign is glibc's; a search
+  returns its pointer with the `const` cast away, as 7.24.5 types it, and
+  `strchr` and `strrchr` convert `c` and match the null too.  Their traps
+  are their reads', at the program's call: a read past the array is
+  `oobDeref`, and a never-written byte that decides a comparison
+  `indetUse`.  `strcspn`, `strspn` and `strstr` first read the set or
+  needle to its null, as the address sanitizer's checks of them do, since
+  7.1.4p1 makes it a string: an unterminated one is `oobDeref` even when
+  the answer comes before its end.  `memcmp` reads all `n` bytes of both, as the sanitizers'
+  `memcmp` checks do, so a size past either array is `oobDeref` and a
+  never-written byte among them `indetUse` even after the first
+  difference (7.24.4.1p2, 7.24.1p1).  `strncmp`, `memcmp` and `memchr` read
+  nothing for a size of 0, as glibc.
+- **nullArg** (7.1.4p1).  glibc declares every pointer parameter of the
+  ten nonnull, so each function first calls `__lib_nonnull` on each of
+  them.  The check is a Lean model, since C code cannot raise the trap: a
+  `HeapFn` arm (`libNonnull`, `void (const void *)`), reached through the
+  heap call's `Step` constructors as `free` is, with no constructor or
+  `step_iff` case of its own.  A null pointer is `nullArg` (J.2 108) in
+  detection mode, whatever the size, as the undefined behavior
+  sanitizer's nonnull check reports; in defined mode the check does
+  nothing, so with a size of 0 the call reads nothing and gives 0 or a
+  null pointer, as glibc does, and otherwise the first read is
+  `nullDeref` (§5's deviation table).  Only a library unit may declare
+  `__lib_nonnull`: a program's declaration is
+  `RejectUnsupported(__lib_nonnull is the library's own)`, and `libs`
+  names it, so the importer reads it as the program's other library
+  functions; the render includes no header for it.
+- **Copies** (7.24.2, 7.24.3, 7.24.6.1).  `memcpy`, `memmove`, `memset`,
+  `strcpy`, `strncpy`, `strcat` and `strncat` are declared by `string.h`
+  with their 7.24 prototypes, `restrict` left out, are in `libs`, and are
+  `HeapFn` arms (`heapCall`, `CSemantics/Step.lean`) reached through the
+  heap call's `Step` constructors as `free` is, with no constructor or
+  `step_iff` case of their own; the render includes `string.h` for them.
+  Each call evaluates its arguments, then, in this order: in detection
+  mode a null pointer argument traps `nullArg` (7.1.4p1), whatever the
+  size; the bytes it reads; the overlap check; the stores; and it returns
+  its destination.  An overlap is two byte ranges of one block that
+  intersect, an empty range overlapping nothing, and traps `overlap`
+  (J.2 100) in both modes, before any byte is stored.
+  - `memcpy(d, s, n)` and `memmove(d, s, n)`: `n = 0` does nothing
+    (7.24.1p2); `memcpy`'s `[d, d+n)` against `[s, s+n)` (7.24.2.1p2);
+    the `n` bytes at `s` read by `loadBytes` and stored at `d` by
+    `storeBytes`, so the cells go as they are: a pointer fragment keeps
+    its provenance and a never-written byte stays indeterminate, and the
+    accesses' traps are `memTrap`'s (`nullDeref`, `deadDeref`,
+    `oobDeref`, `constWrite`, `literalWrite`).  `memmove` reads every byte
+    before it stores one (7.24.2.2p2), so an overlap is copied as if
+    through a temporary.
+  - The effective types (6.5p6, third sentence) go with the bytes in
+    detection mode (`copyTys`): the records lying wholly inside the bytes
+    read, each byte's (`Mem.heapTys`) for allocated storage and each
+    scalar's of the declared type (`leavesAt` over `Mem.effTys`) for a
+    declared object, shifted to `d` and written as `recordEffTy` writes
+    them, the bytes copied losing their own first, when `d`'s block is
+    allocated.  A declared destination keeps its declared type.  So an
+    `int` copied into allocated storage reads back as `int` and traps
+    `aliasViolation` read as `short`.
+  - `memset(s, c, n)`: `n = 0` does nothing; otherwise `n` bytes of
+    `(unsigned char)c` (7.24.6.1p2) stored by `storeChars`, so in
+    allocated storage they are untyped, as a character store leaves them.
+    At most one byte past `s`'s block is formed, the first store that
+    fails, so a size such as `(size_t)-1` traps as that store does.
+  - `strcpy(d, s)`: the string at `s` by `strAt`, then `[d, d+len+1)`
+    against `[s, s+len+1)` (7.24.2.3p2), then the string and its null
+    stored by `storeChars`.
+  - `strncpy(d, s, n)`: `n = 0` reads and stores nothing; otherwise at
+    most `n` bytes of `s` by `strUpTo`, then `[d, d+n)` against the bytes
+    read, the null included when it came before `n` (7.24.2.4p2), then
+    those bytes and nulls up to `n` (p3), so a source of `n` bytes or more
+    leaves `d` unterminated.  The nulls stop one byte past `d`'s block,
+    as `memset`'s bytes do.
+  - `strcat(d, s)`: `d`'s string and `s`'s by `strAt`, then
+    `[d, d+|d|+|s|+1)` against `[s, s+|s|+1)` (7.24.3.1p2), then `s` and
+    its null stored at `d+|d|`.
+  - `strncat(d, s, n)`: `d`'s string by `strAt`, at most `n` bytes of `s`
+    by `strUpTo` (none for `n = 0`), then `[d, d+|d|+k+1)`, `k` the bytes
+    taken, against the bytes of `s` read (7.24.3.2p2), then those bytes
+    and a null stored at `d+|d|`.
+  The str copies store characters, so the bytes they write into allocated
+  storage are untyped, the character-array row of §5's deviation table.
+  The unsequenced check's footprint of a call (`ioFoot`,
+  `CSemantics/Run.lean`) has the bytes each reads and stores, computed by
+  the same `strAt` and `strUpTo`.  A copy through a pointer has the same:
+  its first step resolves the callee (`fnOf`) and leaves the call by name,
+  whose step `ioFoot` sees, the note naming the pointer
+  (`tests/locations/call_order.c` `cp`, each copy and `memset` through a
+  pointer).
+- **ctype** (7.4).  `isalnum`, `isalpha`, `isblank`, `iscntrl`,
+  `isdigit`, `isgraph`, `islower`, `isprint`, `ispunct`, `isspace`,
+  `isupper`, `isxdigit`, `tolower` and `toupper` are C in `ctype.c`,
+  declared by `ctype.h` with their 7.4 prototypes, in the `"C"` locale,
+  the one every program starts in (7.11.1.1p4).  Each first calls
+  `__lib_ctype` on its argument, then classifies it by comparisons on the
+  `int`, with no table and no static object: upper `A`-`Z`, lower
+  `a`-`z`, alpha the two, digit `0`-`9`, xdigit the digits, `A`-`F` and
+  `a`-`f`, space ` ` and `\t` to `\r`, print 32 to 126, graph 33 to 126,
+  blank ` ` and `\t`, cntrl 0 to 31 and 127, punct graph and not alnum,
+  alnum alpha and digit (7.4.1); 128 to 255 and `EOF` are in no class.
+  An `is` function returns the bit glibc's macro gives, upper 256, lower
+  512, alpha 1024, digit 2048, xdigit 4096, space 8192, print 16384,
+  graph 32768, blank 1, cntrl 2, punct 4, alnum 8, and otherwise 0.
+  `tolower` and `toupper` map `A`-`Z` and `a`-`z` and give any other
+  value as it is, except -128 to -2, which give `c + 256`, glibc's table.
+- **ctypeArg** (7.4p1).  An argument neither `EOF` (-1) nor 0 to 255 is
+  undefined.  `__lib_ctype` is a `HeapFn` arm (`libCtype`, `void (int)`),
+  reached through the heap call's `Step` constructors as `__lib_nonnull`
+  is, declared by `lib.h` and only a library unit may declare it
+  (`RejectUnsupported(__lib_ctype is the library's own)`).  In detection
+  mode it traps `ctypeArg` (J.2 113) at the program's call; otherwise it
+  does nothing, so -128 to -2 give glibc's table result and a value
+  outside -128 to 255 the comparisons', 0 and `c` itself, where glibc
+  reads past its table (§5's deviation table).  The render includes no
+  header for it.
+- **setlocale** (7.11.1.1).  `locale.h` gives `NULL`, the `LC_` macros
+  with glibc's values and `setlocale`, C in `locale.c`.  The locale stays
+  `"C"`: a category outside 0 to 6 gives a null pointer; a null locale,
+  a query, gives the string literal `"C"`; `"C"`, `"POSIX"` and `""`,
+  compared by `strcmp`, give that same literal, `""` being `"C"` because
+  the runs set no locale variables; any other name gives a null pointer
+  and changes nothing (7.11.1.1p8).  The literal is read-only, so a store
+  through the result traps `literalWrite`.  `errno` is not set.
+
+Tests: `runLibLink` (`tests/GoldenTests.lean`, over
+`tests/locations/absdiv.c`): each defined case, `abs`, `labs` and `llabs`
+of 0, 1, -1, the maximum and the minimum plus 1, `div`, `ldiv` and
+`lldiv` of each sign pair and of the limits, a `div_t` held, passed and
+returned, and `errno` at the start, after a store and its three macros,
+gives gcc's and clang's result at `-O0` and `-O2` in both modes; each
+undefined case traps on the line of its call, its location naming no
+library file, the minimum's `abs` the minimum in defined mode; the render
+includes `stdlib.h`, `string.h` and `errno.h`, holds none of the library,
+compiles, and gives the defined cases' results.  `runStrSearch` (over
+`tests/locations/strsearch.c`): each function on empty and one-byte
+strings and with a match at the start, the middle, the end and none,
+`strchr` and `strrchr` of the null, `strstr` with an empty needle,
+`strspn` and `strcspn` with an empty set, `strncmp` and `memcmp` with `n`
+shorter and longer than the strings and bytes above 127, gives gcc's and
+clang's result at `-O0` and `-O2` in both modes; `strlen` of an
+unterminated array, `memcmp` past one and `memcmp` past two arrays that
+differ in their first byte, and `strspn`, `strcspn` and `strstr` with an
+unterminated set or needle whose answer comes before its end, trap
+`oobDeref`, and `memchr`
+over a never-written byte `indetUse` on the line of the call in both
+modes; `strlen`, `strcmp` and `strstr` of a null pointer trap `nullArg`
+in detection mode and `nullDeref` in defined mode, and `memcmp`, `memchr`
+and `strncmp` of one with a size of 0 trap `nullArg` in detection mode
+and give 0 or a null pointer in defined mode; the render starts with
+`string.h`'s include, holds no `__lib_`, and compiles.  `runStrCopy`
+(over `tests/locations/strcopy.c`): each copying function with `n` of 0,
+1 and the whole array, `strncpy`'s null padding and its unterminated copy,
+`strncat` with `n` shorter and longer than `s`, `memmove` over overlapping
+ranges both ways, `memset` of 0, 255 and 300, a struct holding a pointer
+copied by `memcpy` and the copied pointer dereferenced, and an `int`
+copied by `memcpy` and `memmove` into allocated storage and read as
+`int`, gives gcc's and clang's result, a hash of the destination's bytes,
+at `-O0` and `-O2` in both modes.  In Lean only: that copy read as
+`short` traps `aliasViolation` in detection mode and gives the bytes in
+defined mode; an uninitialized `int` copied by `memcpy` and used traps
+`indetUse`; a character loop's copy and `memset` into allocated storage,
+then read as `short`, do not trap.  Each overlap traps `overlap` in both
+modes on its line; `memcpy`, `memset` and `strncpy` of a null pointer
+with a size of 0 trap `nullArg` in detection mode and return it in
+defined mode; `memcpy(NULL, s, 4)` and `strcpy(NULL, s)` trap `nullArg`
+in detection mode and `nullDeref` in defined mode, as do `memmove`,
+`strcat` and `strncat` to a null pointer and `strcpy` and `strncpy` from
+one, each null known only at run time, while `memmove` from one with a
+size of 0 returns its destination in defined mode; a store past the array,
+`memset` and `strncpy` with a size of `(size_t)-1` included, and a read
+past the source trap `oobDeref`, and `strcpy` into a string
+literal `literalWrite`.  gcc's build under the oracle's gcc+ubsan+asan
+flags reports `memcpy-param-overlap`, `strcpy-param-overlap`,
+`strncpy-param-overlap`, `strcat-param-overlap` and
+`strncat-param-overlap` for the five overlaps and nothing for a defined
+case.  `runCtype` (over `tests/locations/chars.c`): each of the fourteen
+functions on `EOF`, 0, `'\t'`, `' '`, `'0'`, `'9'`, `'A'`, `'Z'`, `'a'`,
+`'z'`, `'_'`, 127 and 200, `setlocale` of `"C"`, `"POSIX"`, `""`, a
+query, `"fr_FR"`, category 99, and a query after a failed request, gives
+gcc's and clang's result at `-O0` and `-O2` in both modes, the native
+runs with every locale variable glibc reads removed; `isalpha(-2)`,
+`toupper(-50)` and `isdigit(-128)` give glibc's table result in defined
+mode, natively too, and trap `ctypeArg` on their lines in detection mode;
+`isalpha(256)` and `tolower(1000)` trap `ctypeArg` in detection mode and
+give the comparisons' result in defined mode, in Lean only; a store
+through `setlocale`'s result traps `literalWrite` in both modes.
+`runStrto` (over `tests/locations/strto.c`): `strtol` in bases 0, 2, 8,
+10, 16 and 36, the prefixes `0x`, `0X` and `0` and a lone `0x`, each
+leading whitespace byte, `+` and `-`, an empty string and one with no
+digits, `LONG_MAX`, `LONG_MIN` and one past each, `strtoul` of -1 and of
+a negative number past `ULONG_MAX`, `strtoll`, `strtoull`, bases 1 and
+37, a null `endptr`, `errno` left as a call found it, and `atoi`, `atol`
+and `atoll` in range, each a mix of the value, the end's offset and
+`errno`, gives gcc's and clang's result at `-O0` and `-O2` in both modes;
+`atoi("99999999999")` and `atoi("-2147483649")` give glibc's value in
+defined mode, natively too, and trap `convRange` on their lines in
+detection mode; `atoi(0)` and `strtol(0, 0, 10)` trap `nullArg` in
+detection mode and `nullDeref` in defined mode, and `strtol` of an
+unterminated `char[2]` `oobDeref`; `strtol` and `strtoul` storing into a
+`const char *` end through a `(char **)` cast give gcc's and clang's end
+offsets in both modes, with no trap.  pytest:
+`tests/test_frontend.py::test_lib_units`,
+`tests/test_frontend.py::test_string_decls`,
+`tests/test_oracle.py::test_std_headers_agree` with `EDOM`, `ERANGE`,
+`EILSEQ`, the `LC_` macros and the three structs' sizes, and
+`tests/test_oracle.py::test_ctype_agrees`, which runs
+`tests/oracle/ctype_all.c`, the fourteen functions on -1 to 255, under
+gcc and clang against glibc and under the semantics, one stdout and exit
+code.
+
+Corpus, program-level programs (§5.20) at zero divergence against the
+five builds and in both modes on every DEFINED vector.  `tokenize` reads
+stdin with `fgets`, cuts the newline `memchr` finds and splits each line
+into words by `strspn` and `strcspn` over blanks and commas; it matches a
+keyword by `strcmp` and a `no` prefix by `strncmp`, splits `key=value` at
+`strchr`'s `=`, names a file's suffix by `strrchr`, gives where `strstr`
+finds a needle, orders two fields by `memcmp` and pads by the widest
+`strlen`; an unknown keyword or a missing operand is a line on stderr and
+status 1.  `num_parse`, `driver [-b BASE] [-g GROUP] [-u] [-l] NUM...`,
+takes the base from `atoi` and the group from `atol` and `atoll`, and
+converts each number by `strtol`, `strtoll`, `strtoul` or `strtoull` by
+flag, `errno` set to 0 before each call, checking `endptr` for no digits
+and trailing bytes and `errno` for `ERANGE` on each, both limits and
+`strtoul` of a negative number among them; it prints each signed number's
+magnitude and its quotient and remainder by `abs` and `div`, `labs` and
+`ldiv` past `int`, or `llabs` and `lldiv`; a bad flag, base or group
+gives status 2.  `char_class` calls `setlocale(LC_ALL, "C")` and checks
+its name, reads stdin with `getchar`, counts each byte as an `unsigned
+char` in the twelve classes, `EOF` in none, control bytes, `DEL` and
+bytes above 127 among them, and prints the input folded by `toupper` and
+`tolower`, cut at 47 bytes.  `buf_shift` edits one line in a block it
+allocates by commands in its arguments: `strcpy`, `strncpy` padded and
+cut, `strcat`, `strncat` shorter and longer than its source, an insert
+and a delete by `memmove` over the overlapping tail, a yank into a block
+of its own and a doubling through a fresh one by `memcpy`, a paste, and a
+clear by `memset`; a command that does not fit is a line on stderr and
+status 1.  Its two UB vectors are a `memcpy` within the line between
+overlapping ranges, `memcpy-param-overlap` under the address sanitizer,
+and a paste before any yank, `memcpy` of a null pointer with a size of
+0, `invalid-null-argument` under the undefined behavior sanitizer's
+nonnull check; `runDetectOracle` runs each vector a program's
+`bench/baseline/<name>.ub.txt` lists as `main` in detection mode and
+requires a trap the label allows, `overlap` for the five
+`*-param-overlap` labels and `nullArg` for `invalid-null-argument`.
+Every function of this section is called by a DEFINED vector.  No
+DEFINED vector gives `atoi` a value out of `int`, a ctype function a value
+out of range or `abs` a minimum, since a DEFINED vector runs without a
+trap in detection mode; those stay `runStrto`'s and `runCtype`'s.
+
 ---
 
 ## 6. Running the differential gate
@@ -3844,7 +4306,9 @@ The four in `Validate.lean` are the function-table and global-table
 invariants (ADR 0034): in a validated program, `validate_calls` says each
 direct call names a function the table holds, or a library function the
 program declared; `validate_vars` says each name an expression reads is a
-parameter, a local, a static, a function or a function's object;
+parameter, a local, a static, a function or a function's object, a
+library function the program declared and that has a type (`libFnType?`)
+or its object;
 `validate_prog` says the validated program is the program given; and
 `initConfig_funcs` says a run starts with the validated table, which
 `funcs_unchanged` keeps.
@@ -3959,7 +4423,10 @@ When the runner raises a trap, `trapLoc c t` selects the reported location:
 | Any trap at loop retest (`c.cont = .seq [] (.loop _ _ _ loc)`) | `loc` — the loop-entry location stored when the loop first entered its body |
 | All other traps | `c.curLoc` — the most recent `codeLoc` annotation |
 
-`outOfFuel` always uses `c.curLoc`.
+Inside a library function every one of these is replaced by the
+program's call of the outermost library frame (`libLoc`, §5.22).
+`outOfFuel` and `outOfMemory` use that call there too, and `c.curLoc`
+elsewhere (`outLoc`).
 
 ### Rendered output format
 

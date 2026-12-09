@@ -559,7 +559,7 @@ def test_harness_include_order(tmp_path: Path) -> None:
 
 
 def test_std_headers_agree(tmp_path: Path) -> None:
-    # the repo's six headers agree with glibc's: gcc and clang built against
+    # the repo's headers agree with glibc's: gcc and clang built against
     # glibc's, the semantics run against the repo's, one stdout and exit code
     src = os.path.join(_ORACLE, "std_headers.c")
     got: dict[str, tuple[int, bytes]] = {}
@@ -581,6 +581,42 @@ def test_std_headers_agree(tmp_path: Path) -> None:
             "main",
             "--outcome",
             str(outcome),
+        ],
+        cwd=_ROOT,
+        capture_output=True,
+    )
+    assert '"outcome":"exit"' in outcome.read_text() and not r.stderr, r.stderr
+    got["semantics"] = (r.returncode, r.stdout)
+    assert got["gcc"][1], "no output"
+    for k, v in got.items():
+        assert v == got["gcc"], f"{k} differs from gcc: {v!r} vs {got['gcc']!r}"
+
+
+def test_ctype_agrees(tmp_path: Path) -> None:
+    # ctype.h's fourteen functions on EOF and every unsigned char value:
+    # gcc and clang built against glibc's, the semantics run on the
+    # library's C, one stdout and exit code
+    src = os.path.join(_ORACLE, "ctype_all.c")
+    got: dict[str, tuple[int, bytes]] = {}
+    for cc in ("gcc", "clang"):
+        os.makedirs(tmp_path / cc)
+        exe = str(tmp_path / cc / "driver")
+        _compile_one(cc, _BASE_FLAGS, src, exe)
+        rc, out, err, _ = _run_program(exe, [], "")
+        assert rc == 0 and not err, f"{cc}: rc={rc} {err!r}"
+        got[cc] = (rc, out)
+    outcome = tmp_path / "outcome.json"
+    r = subprocess.run(
+        [
+            "lake",
+            "exe",
+            "crun",
+            "tests/oracle/ctype_all.c",
+            "main",
+            "--outcome",
+            str(outcome),
+            "--fuel",
+            "10000000",
         ],
         cwd=_ROOT,
         capture_output=True,

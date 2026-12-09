@@ -589,9 +589,12 @@ private def checkCallArgs (enumTypes : List CEnumDef) (params : List Param)
     checkAssignable enumTypes p.ty a t *> checkCallArgs enumTypes ps as' ts
   | _, _, _ => .ok ()
 
--- C11 7.22.3: the allocation functions, by name
+-- C11 7.22.3: the allocation functions, by name, the library's own
+-- null check (7.1.4p1), its character check (7.4p1), its check of a
+-- conversion's int result (7.22.1p1), and 7.24's copying functions
 inductive HeapFn where
-  | malloc | calloc | realloc | free_
+  | malloc | calloc | realloc | free_ | libNonnull | libCtype | libInt
+  | memcpy | memmove | memset | strcpy | strncpy | strcat | strncat
   deriving Repr, BEq
 
 def heapFn? : String → Option HeapFn
@@ -599,11 +602,24 @@ def heapFn? : String → Option HeapFn
   | "calloc"  => some .calloc
   | "realloc" => some .realloc
   | "free"    => some .free_
+  | "__lib_nonnull" => some .libNonnull
+  | "__lib_ctype" => some .libCtype
+  | "__lib_int" => some .libInt
+  | "memcpy"  => some .memcpy
+  | "memmove" => some .memmove
+  | "memset"  => some .memset
+  | "strcpy"  => some .strcpy
+  | "strncpy" => some .strncpy
+  | "strcat"  => some .strcat
+  | "strncat" => some .strncat
   | _         => none
 
 -- each one's own prototype (7.22.3.1p1, 7.22.3.4p1, 7.22.3.5p1,
 -- 7.22.3.3p1), size_t as unsigned long on x86-64, parameters named as the
--- standard names them
+-- standard names them; the checks' void (const void *), void (int) and
+-- int (long); the copies'
+-- (7.24.2.1p1 to 7.24.2.4p1, 7.24.3.1p1, 7.24.3.2p1, 7.24.6.1p1), restrict
+-- left out
 def heapSig : HeapFn → CType × List Param
   | .malloc  => (.ptr (.void false) false, [⟨"size", .scalar x86_64.size false⟩])
   | .calloc  => (.ptr (.void false) false,
@@ -611,6 +627,25 @@ def heapSig : HeapFn → CType × List Param
   | .realloc => (.ptr (.void false) false,
       [⟨"ptr", .ptr (.void false) false⟩, ⟨"size", .scalar x86_64.size false⟩])
   | .free_   => (.void false, [⟨"ptr", .ptr (.void false) false⟩])
+  | .libNonnull => (.void false, [⟨"p", .ptr (.void true) false⟩])
+  | .libCtype => (.void false, [⟨"c", .scalar ⟨true, .int_⟩ false⟩])
+  | .libInt => (.scalar ⟨true, .int_⟩ false, [⟨"v", .scalar ⟨true, .long_⟩ false⟩])
+  | .memcpy  => (.ptr (.void false) false, [⟨"s1", .ptr (.void false) false⟩,
+      ⟨"s2", .ptr (.void true) false⟩, ⟨"n", .scalar x86_64.size false⟩])
+  | .memmove => (.ptr (.void false) false, [⟨"s1", .ptr (.void false) false⟩,
+      ⟨"s2", .ptr (.void true) false⟩, ⟨"n", .scalar x86_64.size false⟩])
+  | .memset  => (.ptr (.void false) false, [⟨"s", .ptr (.void false) false⟩,
+      ⟨"c", .scalar ⟨true, .int_⟩ false⟩, ⟨"n", .scalar x86_64.size false⟩])
+  | .strcpy  => (.ptr (.scalar mkCharType false) false,
+      [⟨"s1", .ptr (.scalar mkCharType false) false⟩, ⟨"s2", .ptr (.scalar mkCharType true) false⟩])
+  | .strncpy => (.ptr (.scalar mkCharType false) false,
+      [⟨"s1", .ptr (.scalar mkCharType false) false⟩, ⟨"s2", .ptr (.scalar mkCharType true) false⟩,
+       ⟨"n", .scalar x86_64.size false⟩])
+  | .strcat  => (.ptr (.scalar mkCharType false) false,
+      [⟨"s1", .ptr (.scalar mkCharType false) false⟩, ⟨"s2", .ptr (.scalar mkCharType true) false⟩])
+  | .strncat => (.ptr (.scalar mkCharType false) false,
+      [⟨"s1", .ptr (.scalar mkCharType false) false⟩, ⟨"s2", .ptr (.scalar mkCharType true) false⟩,
+       ⟨"n", .scalar x86_64.size false⟩])
 
 -- C11 7.21.7: the character input and output functions, by name, 7.21.6's
 -- formatted ones and 7.22.4.4's exit
@@ -700,6 +735,21 @@ def argPromote : CType → CType
 -- literal's __litK is
 def fnObj (name : String) : String := "__fn_" ++ name
 
+-- a library function's own type, as fnType gives a defined one's; none for
+-- 7.21.6's, whose ellipsis no CType has
+def libFnType? (n : String) : Option CType :=
+  if libVariadic n then none else (libSig? n).map fun (r, ps) => .fn r (ps.map (stripTopConst ·.ty))
+
+-- each declared library function a designator may name, and its object
+def libObjs (libs : List String) : List (String × CType) :=
+  libs.filterMap fun n => (libFnType? n).map (fnObj n, ·)
+
+-- v names a function, unless a variable hides it: a defined one or a
+-- declared library one
+def designates (ctx : TyCtx) (v : String) : Bool :=
+  (ctx.vars.lookup v).isNone &&
+    ((ctx.funcs.lookup v).isSome || (ctx.libs.contains v && (libFnType? v).isSome))
+
 -- a call through a pointer's callee, by name in messages
 def calleeName : CExpr → String
   | .var n => n
@@ -776,7 +826,9 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
     -- C11 6.3.2.1p4: a function designator, at the function's type
     | .none         => match ctx.funcs.find? (fun p => p.1 == n) with
       | .some (_, f) => .ok (fnType f)
-      | .none        => .error (.UnboundVar n)
+      | .none        => match (if ctx.libs.contains n then libFnType? n else none) with
+        | some t => .ok t
+        | none   => .error (.UnboundVar n)
   | .enumConst n =>
     if enumConsts.contains n then .ok (.scalar ⟨true, .int_⟩ false)
     else .error (.UnboundVar n)

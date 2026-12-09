@@ -200,6 +200,8 @@ structure CFunc where
   loc     : Option Loc := none
   redecls : List CType := []
   npRets  : List CType := []
+  -- the library's own, from frontend/lib
+  lib     : Bool := false
   deriving Repr, BEq
 
 -- an object with static storage duration (C11 6.2.4p3): one at file scope,
@@ -218,6 +220,8 @@ structure CStatic where
   -- one of the three standard streams (C11 7.21.1p3), 0 stdin, 1 stdout,
   -- 2 stderr
   stream  : Option Nat := none
+  -- the library's own, from frontend/lib
+  lib     : Bool := false
   deriving Repr, BEq
 
 structure CProgram where

@@ -695,7 +695,7 @@
     "malloc",
     "free"
   ],
-  "schema_version": 23,
+  "schema_version": 24,
   "structs": [
     {
       "fields": [

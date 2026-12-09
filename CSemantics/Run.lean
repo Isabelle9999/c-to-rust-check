@@ -13,27 +13,37 @@ inductive RunResult where
   | stuck       (c : Config)
   deriving Repr, BEq
 
+-- in the library's own functions, the program's call of the outermost of
+-- them: where any outcome there is reported
+private def libLoc (c : Config) : Option (Option Loc) :=
+  (c.calls.takeWhile (fun fr => (c.funcs[fr.callee]?.map (·.lib)).getD false)).getLast?.map
+    (·.callerLoc)
+
+-- an outcome's location other than a trap's: libLoc's, else curLoc
+private def outLoc (c : Config) : Option Loc := (libLoc c).getD c.curLoc
+
 -- pick the right location for a trap about to be raised from config c
 private def trapLoc (c : Config) (t : Trap) : Option Loc :=
-  match t with
-  | .noReturnValue _ => c.calls.head?.bind (·.callerLoc)
-  | _ =>
+  match libLoc c, t with
+  | some l, _ => l
+  | none, .noReturnValue _ => c.calls.head?.bind (·.callerLoc)
+  | none, _ =>
     match c.cont with
     | .seq [] (.loop _ _ _ loc) => loc
     | _                         => c.curLoc
 
 -- fuel-bounded runner; structural recursion on Nat, total
 def run (c : Config) : Nat → RunResult
-  | 0     => .outOfFuel c.curLoc
+  | 0     => .outOfFuel (outLoc c)
   | n + 1 => match step? c with
              | none                      => .stuck c
              | some (.halt (.done v))    => .done v
              | some (.halt (.trapped t)) => .trapped t (trapLoc c t)
-             | some (.halt .outOfMemory) => .outOfMemory c.curLoc
+             | some (.halt .outOfMemory) => .outOfMemory (outLoc c)
              | some (.halt (.exit s))    => .exited s
              | some (.cont c')           => run c' n
 
-theorem run_zero (c : Config) : run c 0 = .outOfFuel c.curLoc := rfl
+theorem run_zero (c : Config) : run c 0 = .outOfFuel (outLoc c) := rfl
 
 theorem run_mono_of_cont {c c' : Config} {n : Nat}
     (hs : step? c = some (.cont c')) : run c (n + 1) = run c' n := by
@@ -72,7 +82,7 @@ private theorem run_halt_stable' (n : Nat) :
           | zero  => omega
           | succ j => simp [run, hs]
         | outOfMemory =>
-          have hrk : run c (k + 1) = .outOfMemory c.curLoc := by simp [run, hs]
+          have hrk : run c (k + 1) = .outOfMemory (outLoc c) := by simp [run, hs]
           rw [hrk] at h; rw [hrk]
           cases m with
           | zero  => omega
@@ -215,7 +225,9 @@ end
 -- stores (7.21.7.2p2), and sprintf and snprintf (7.21.6.5p2, 7.21.6.6p2);
 -- the string puts and fputs read, and each %s string printf's family
 -- reads (printfOut); each object scanf's family stores and the string
--- sscanf reads (scanIn). none for exit, nor a call that traps
+-- sscanf reads (scanIn); the bytes 7.24's copying functions read and
+-- store, by strAt and strUpTo as heapCall reads them, and strcat's and
+-- strncat's destination string. none for exit, nor a call that traps
 def ioFoot (c : Config) : CExpr → List (Bool × Nat × Nat)
   | .call f args =>
       let m := seen c.mem c.env args
@@ -240,6 +252,34 @@ def ioFoot (c : Config) : CExpr → List (Bool × Nat × Nat)
             | _ => []
         | .error _ => []
       let inp := c.io.stdin.drop c.io.pos
+      -- n bytes read at p
+      let ld (p : Ptr) (n : Nat) : List (Bool × Nat × Nat) := if n == 0 then [] else [(false, 8 * p.addr, 8 * n)]
+      let str (p : Ptr) : Option (List UInt8) := (strAt false m p (bytesLeft m p)).toOption
+      let upTo (p : Ptr) (n : Nat) : Option (List UInt8) := (strUpTo false m p (bytesLeft m p) n).toOption
+      match heapFn? f, args.mapM (evalDet m c.env) with
+      | some .memcpy, .ok [.ptr _ d, .ptr _ s, nv] | some .memmove, .ok [.ptr _ d, .ptr _ s, nv] =>
+          let n := (toInt nv).toNat
+          if n == 0 then [] else ld s n ++ st d n
+      | some .memset, .ok [.ptr _ d, _, nv] =>
+          let n := (toInt nv).toNat
+          if n == 0 then [] else st d n
+      | some .strcpy, .ok [.ptr _ d, .ptr _ s] =>
+          ((str s).map fun bs => ld s (bs.length + 1) ++ st d (bs.length + 1)).getD []
+      | some .strncpy, .ok [.ptr _ d, .ptr _ s, nv] =>
+          let n := (toInt nv).toNat
+          if n == 0 then [] else ((upTo s n).map fun bs => ld s (upToLen bs n) ++ st d n).getD []
+      | some .strcat, .ok [.ptr _ d, .ptr _ s] =>
+          match str d, str s with
+          | some ds, some ss => ld d (ds.length + 1) ++ ld s (ss.length + 1) ++
+              st ⟨d.addr + ds.length, d.prov⟩ (ss.length + 1)
+          | _, _ => []
+      | some .strncat, .ok [.ptr _ d, .ptr _ s, nv] =>
+          let n := (toInt nv).toNat
+          match str d, upTo s n with
+          | some ds, some ss => ld d (ds.length + 1) ++ ld s (upToLen ss n) ++
+              st ⟨d.addr + ds.length, d.prov⟩ (ss.length + 1)
+          | _, _ => []
+      | _, _ =>
       match ioFn? f, args.mapM (evalDet m c.env) with
       | some .puts, .ok [.ptr _ p] => on 1 ++ rd p
       | some .putchar, .ok _ | some .puts, .ok _ => on 1
@@ -383,12 +423,12 @@ def ending (c : Config) (o : Obs) : Obs :=
 -- run with the observer: run's result (runObs_run), the steps taken, and
 -- the observer
 def runObs (c : Config) (o : Obs) : Nat → Nat × RunResult × Obs
-  | 0     => (0, .outOfFuel c.curLoc, ending c o)
+  | 0     => (0, .outOfFuel (outLoc c), ending c o)
   | n + 1 => match step? c with
              | none                      => (0, .stuck c, ending c o)
              | some (.halt (.done v))    => (0, .done v, ending c o)
              | some (.halt (.trapped t)) => (0, .trapped t (trapLoc c t), ending c o)
-             | some (.halt .outOfMemory) => (0, .outOfMemory c.curLoc, ending c o)
+             | some (.halt .outOfMemory) => (0, .outOfMemory (outLoc c), ending c o)
              | some (.halt (.exit s))    => (0, .exited s, ending c o)
              | some (.cont c')           =>
                  let (k, r, o') := runObs c' (observe c c' o) n
