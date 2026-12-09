@@ -86,6 +86,58 @@ check "a second free traps" "heap.c:101:59: TRAP Trap.doubleFree" "5" \
 # upstream's trie_del leaks here
 check "--detect: char_trie's fixed trie_del leaves no block allocated" "893202832" "0" \
   bench/corpus/char_trie/prog.c char_trie --detect -1 2147483647
+# main: its stdout, stderr and exit code the program's alone, byte for
+# byte; the run's outcome in the --outcome file, the exit code its status
+# & 255 only when it says exit
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+check_main() {
+  local desc="$1" want_code="$2" want_outcome="$3"
+  printf '%b' "$4" >"$T/want_out"
+  printf '%b' "$5" >"$T/want_err"
+  shift 5
+  local code outcome
+  rm -f "$T/outcome"
+  lake exe crun "$1" main --outcome "$T/outcome" "${@:2}" >"$T/out" 2>"$T/err" && code=0 || code=$?
+  outcome=$(cat "$T/outcome" 2>/dev/null || true)
+  if cmp -s "$T/out" "$T/want_out" && cmp -s "$T/err" "$T/want_err" &&
+      [[ "$code" == "$want_code" && "$outcome" == "$want_outcome" ]]; then
+    printf 'PASS: %s\n' "$desc"
+    pass=$((pass + 1))
+  else
+    printf 'FAIL: %s\n  expected: code=%s outcome=%s out=%q err=%q\n  got:      code=%s outcome=%s out=%q err=%q\n' \
+      "$desc" "$want_code" "$want_outcome" "$(cat "$T/want_out")" "$(cat "$T/want_err")" \
+      "$code" "$outcome" "$(cat "$T/out")" "$(cat "$T/err")"
+    fail=$((fail + 1))
+  fi
+}
+check_main "main: argv printed, exit(argc + 254) is 257, exit code 1" "1" \
+  '{"outcome":"exit","rc":1,"status":257,"steps":30}' './driver\na\nbc\n' 'done\n' \
+  tests/locations/entry.c a bc
+check_main "main: no arguments, exit(255)" "255" \
+  '{"outcome":"exit","rc":255,"status":255,"steps":16}' './driver\n' 'done\n' tests/locations/entry.c
+check_main "main: exit(261) is exit code 5, an exit" "5" \
+  '{"outcome":"exit","rc":5,"status":261,"steps":58}' './driver\na\nb\nc\nd\ne\nf\n' 'done\n' \
+  tests/locations/entry.c a b c d e f
+check_main "main: a trap exits 5 too, its outcome undefined and its stderr the program's alone" "5" \
+  '{"clauses":["6.5.6"],"j2":[46],"loc":"main_mode.c:8:3","outcome":"undefined","steps":6,"trap":"ptrArithOOB"}' \
+  '' 'so far\n' tests/locations/main_mode.c
+check_main "main: an order note in the outcome, not on stderr" "0" \
+  '{"order":[{"calls":["putchar","puts"],"loc":"main_mode.c:6:17"}],"outcome":"exit","rc":0,"status":0,"steps":9}' \
+  'ab\n' '' tests/locations/main_mode.c x
+check_main "main: its options end at its first argument" "2" \
+  '{"outcome":"exit","rc":2,"status":258,"steps":37}' './driver\nx\n--fuel\n9\n' 'done\n' \
+  tests/locations/entry.c x --fuel 9
+check_main "main: a rejection before the run is its outcome, nothing on stdout or stderr" "3" \
+  '{"message":"scope.c:3:3: ValidationError ValidationError.UnboundVar \"y\" \"f\"","outcome":"rejected"}' \
+  '' '' tests/locations/scope.c
+check "main: without --outcome nothing runs" "crun: main needs --outcome <file>" "1" \
+  tests/locations/entry.c main a
+check "main: --steps and --report are the outcome file's" \
+  "crun: main writes its steps and report to --outcome" "1" \
+  tests/locations/entry.c main --outcome /dev/null --steps a
+check "--outcome is main's alone" "crun: --outcome is main's" "1" \
+  bench/corpus/max2/prog.c max2 --outcome /dev/null 3 5
 
 printf '\nResults: %d passed, %d failed\n' "$pass" "$fail"
 [[ $fail -eq 0 ]]

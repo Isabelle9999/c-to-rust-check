@@ -382,11 +382,12 @@ def isVoid : CType → Bool
   | .void _ => true
   | _       => false
 
--- no object has this type: void (6.2.5p19) or a function type (6.2.5p20),
--- so pointer arithmetic, indexing and sizeof refuse it
+-- no object has this type: void (6.2.5p19), a function type (6.2.5p20) or
+-- a struct the program never defines (6.2.5p22, size 0), so pointer
+-- arithmetic, indexing and sizeof refuse it
 def noObject : CType → Bool
-  | .void _ | .fn _ _ => true
-  | _                 => false
+  | .void _ | .fn _ _ | .struct _ 0 _ _ => true
+  | _                                   => false
 
 -- C11 6.3.2.3p1: a void * converts to and from a pointer to any object, so
 -- two pointers mix when either pointee is void; a pointer to a function has
@@ -606,12 +607,54 @@ def heapSig : HeapFn → CType × List Param
       [⟨"ptr", .ptr (.void false) false⟩, ⟨"size", .scalar x86_64.size false⟩])
   | .free_   => (.void false, [⟨"ptr", .ptr (.void false) false⟩])
 
+-- C11 7.21.7: the character input and output functions, by name, and
+-- 7.22.4.4's exit
+inductive IoFn where
+  | putchar | puts | fputs | fputc | putc | getchar | getc | fgetc | fgets | exit_
+  deriving Repr, BEq
+
+def ioFn? : String → Option IoFn
+  | "putchar" => some .putchar
+  | "puts"    => some .puts
+  | "fputs"   => some .fputs
+  | "fputc"   => some .fputc
+  | "putc"    => some .putc
+  | "getchar" => some .getchar
+  | "getc"    => some .getc
+  | "fgetc"   => some .fgetc
+  | "fgets"   => some .fgets
+  | "exit"    => some .exit_
+  | _         => none
+
+-- each one's own prototype (7.21.7.1p1 to 7.21.7.9p1, 7.22.4.4p1), FILE * a pointer to
+-- the incomplete struct __file, parameters named as the standard names them
+def ioSig : IoFn → CType × List Param :=
+  let int : CType := .scalar ⟨true, .int_⟩ false
+  let file : CType := .ptr (.struct "__file" 0 0 false) false
+  let cstr : CType := .ptr (.scalar mkCharType true) false
+  fun
+  | .putchar => (int, [⟨"c", int⟩])
+  | .puts    => (int, [⟨"s", cstr⟩])
+  | .fputs   => (int, [⟨"s", cstr⟩, ⟨"stream", file⟩])
+  | .fputc   => (int, [⟨"c", int⟩, ⟨"stream", file⟩])
+  | .putc    => (int, [⟨"c", int⟩, ⟨"stream", file⟩])
+  | .getchar => (int, [])
+  | .getc    => (int, [⟨"stream", file⟩])
+  | .fgetc   => (int, [⟨"stream", file⟩])
+  | .fgets   => (.ptr (.scalar mkCharType false) false,
+      [⟨"s", .ptr (.scalar mkCharType false) false⟩, ⟨"n", int⟩, ⟨"stream", file⟩])
+  | .exit_   => (.void false, [⟨"status", int⟩])
+
+-- a library function's prototype, by name
+def libSig? (n : String) : Option (CType × List Param) :=
+  (heapFn? n).map heapSig <|> (ioFn? n).map ioSig
+
 -- a callee's result type and parameters: a function the program defines,
 -- else a library function it declared
 def calleeSig (ctx : TyCtx) (name : String) : Option (CType × List Param) :=
   match ctx.funcs.find? (fun p => p.1 == name) with
   | .some (_, cf) => .some (cf.ret, cf.params)
-  | .none         => if ctx.libs.contains name then (heapFn? name).map heapSig else .none
+  | .none         => if ctx.libs.contains name then libSig? name else .none
 
 -- a function's own type (C11 6.2.5p20), each parameter unqualified
 -- (6.7.6.3p15), as the front end reads a pointer's function type
@@ -862,6 +905,8 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
     -- not to void: gcc warns, and its value could not be used
     match decay ty with
     | .ptr (.void c) _ => .error (.IncompleteType (.void c))
+    -- nor to a struct the program never defines (6.2.5p22)
+    | .ptr (.struct t 0 a c) _ => .error (.IncompleteType (.struct t 0 a c))
     | .ptr pointee _ => .ok pointee
     | _              => .error (.NotPointer ty)
   -- C11 6.5.3.4p1: a bit-field has no size, a flexible array member's

@@ -1,10 +1,47 @@
 # VERSIONS
-JSON AST schema: 21
-Semantics version: 18
+JSON AST schema: 22
+Semantics version: 19
 
-The Lean importer accepts only schema_version 21.  Documents with a missing or
+The Lean importer accepts only schema_version 22.  Documents with a missing or
 different schema_version are rejected before any other field is read, with an error
 naming the found and expected versions.
+
+Schema v21 → v22: a static's optional `stream`, 0, 1 or 2, marks one of
+the three standard streams (C11 7.21.1p3), `stdin`, `stdout` or `stderr`,
+an `extern FILE *` the repo's `stdio.h` declares; the importer rejects one
+whose number is not its name's, whose type is not a pointer to struct
+`__file`, or that has an initializer.  `libs` may name 7.21.7's functions
+(`fgetc`, `fgets`, `fputc`, `fputs`, `getc`, `getchar`, `putc`, `putchar`,
+`puts`) and 7.22.4.4's `exit` beside 7.22.3's four, each checked and
+converted by its prototype.  `offsetof(T, d)` (7.19p3), the repo's
+`stddef.h`'s macro, is `{"kind": "offsetof", "type": T, "path":
+[{"field": f} | {"index": E}]}`, d's steps as an initializer's
+designators; the importer folds it to the offset from the layout, an
+`unsigned long` literal, and rejects a type not defined, a bit-field, a
+member the type lacks and an index past the array.
+A struct or union tag the program never defines is an incomplete type
+(6.2.5p22, 6.7.2.3p8), read with size 0: a pointer to it is allowed, and an
+object, array element, member or parameter of it, a dereference, pointer
+arithmetic, an index and `sizeof` through a pointer to it are rejected.
+
+Semantics version 18 → 19: program entry and observable behavior (C11
+5.1.2.2, 5.1.2.3p6; ADR 0035).  `main` is `int main(void)`, `int main()`
+or `int main(int argc, char *argv[])` and its equivalents, any other
+`BadMain`; `argv[0]` is `./driver`, each string a modifiable `char` array
+and `argv[argc]` a null pointer.  `Config.io` holds stdin, read at one
+position, and the bytes written to stdout and stderr, which with the exit
+status are the run's observable behavior; buffering is not modeled.  A
+call of 7.21.7's `putchar`, `puts`, `fputs`, `fputc`, `putc`, `getchar`,
+`getc`, `fgetc` or `fgets` is a step on the three standard streams, and a
+stream argument not one of them traps `badStream` (J.2 108); `fgets`'s
+`s` not at a byte of a live, modifiable array traps its store's trap
+before anything returns, stored to or not (7.1.4p1).  `exit` ends
+the run from any call depth as the outcome `exit`, the runner's
+`.exited`, with its status as given; a return from `main` gives its
+value and its closing `}` 0, compared as `status & 255`.  `out_extends`:
+no step removes output.  The repo's standard headers are read with
+`-isystem frontend/include`.  A program that includes no header and names
+no stream runs in the same steps as before.
 
 Schema v20 → v21: a function's optional `redecls`, the types of its other
 declarations (prototypes at file and block scope, C11 6.7.6.3), each a
@@ -283,7 +320,7 @@ oracle gcc+ubsan+asan: gcc -std=c11 -Wall -Wextra -Werror -O0 -fsanitize=undefin
 oracle clang+ubsan+asan: clang -std=c11 -Wall -Wextra -Werror -O0 -fsanitize=undefined,address,pointer-compare,pointer-subtract -fno-sanitize-recover=all -g
 oracle clang+msan: clang -std=c11 -Wall -Wextra -Werror -O0 -fsanitize=memory -fno-sanitize-recover=all -g
 oracle sanitizer runs: UBSAN_OPTIONS=report_error_type=1:print_summary=1 ASAN_OPTIONS=detect_invalid_pointer_pairs=2
-front end preprocessor: gcc -E -std=c11 -nostdinc -iquote <the unit's directory>
+front end preprocessor: gcc -E -std=c11 -nostdinc -isystem frontend/include -iquote <the unit's directory>
 
 exact apt package versions on the machine the above was recorded on (for the
 Dockerfile and the `pinned-toolchain-gates` CI job): gcc-15=15.2.0-16ubuntu1,

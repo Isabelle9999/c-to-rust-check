@@ -51,9 +51,19 @@ where
       let rest ← go restP restToks
       some (.scalar v :: rest)
 
+-- a program's result as its baseline line gives it (bench/gen_baselines.py's
+-- _encode_result): the status & 255, then stdout and stderr, a backslash as
+-- two, and ';' and every byte outside 0x20-0x7e as \x and two hex digits
+def encodeResult (s : Int) (io : IOState) : String :=
+  let esc (bs : List UInt8) := String.join (bs.map fun b =>
+    if b == 92 then "\\\\"
+    else if 32 ≤ b && b ≤ 126 && b != 59 then String.singleton (Char.ofNat b.toNat)
+    else "\\x" ++ String.ofList ((Nat.toDigits 16 (b.toNat + 256)).drop 1))
+  s!"rc={s % 256};out={esc io.out};err={esc io.err}"
+
 def main (args : List String) : IO Unit := do
   if args.length < 3 then
-    IO.eprintln "usage: lean_diff <golden.json> <baseline.txt> <fn_name> [fuel]"
+    IO.eprintln "usage: lean_diff <golden.json> <baseline.txt> <fn_name|main> [fuel]"
     IO.Process.exit 1
   let goldenPath   := args[0]!
   let baselinePath := args[1]!
@@ -81,6 +91,23 @@ def main (args : List String) : IO Unit := do
     if line.isEmpty || line.startsWith "#" then continue
     let cols := line.splitOn "\t"
     let input := cols.head?.getD ""
+    -- main: the input a vector's path, its argv and stdin
+    if fn == "main" then
+      let j ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile input))
+      if (j.getObjVal? "env").toOption.isSome then
+        IO.println "UNSUPPORTED env"
+        continue
+      let argv ← IO.ofExcept (j.getObjValAs? (List String) "argv")
+      let stdin ← IO.ofExcept (j.getObjValAs? String "stdin")
+      match initConfig vp fn (mainArgs entry argv) false stdin.toUTF8.toList with
+      | .error .OutOfMemory => IO.println (renderResult prog.file (.outOfMemory none) vp.prog.structs)
+      | .error e => IO.println s!"INITERROR {repr e}"
+      | .ok c =>
+        let (_, r, o) := runObs c {} fuel
+        IO.println (match exitStatus r with
+          | .some s => encodeResult s o.io
+          | .none   => renderResult prog.file r vp.prog.structs)
+      continue
     let tokens := (input.split Char.isWhitespace).toArray.toList.map (·.toString)
                     |>.filter fun s => !s.isEmpty
     match parseArgs params tokens with

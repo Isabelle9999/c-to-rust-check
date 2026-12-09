@@ -55,6 +55,9 @@ inductive ValidationError where
   -- C11 6.7.2.1p3: a struct with a flexible array member, or a union
   -- holding one, is no array's element and no struct's member
   | FlexibleMember (tag : String)
+  -- C11 5.1.2.2.1p1: main returns int and takes no parameters, or an int
+  -- and a pointer to a pointer to char
+  | BadMain
   deriving Repr
 
 -- validation error paired with an optional source location
@@ -64,10 +67,12 @@ structure Located (α : Type) where
   deriving Repr
 
 -- argument to an entry function: a scalar, or an array for a pointer
--- parameter, passed as its first element's address
+-- parameter, passed as its first element's address, or strings for a
+-- pointer to a pointer to char, passed as their pointer array's
 inductive Arg where
-  | scalar (v : Value)
-  | array  (vs : Array Value)
+  | scalar  (v : Value)
+  | array   (vs : Array Value)
+  | strings (ss : List (List UInt8))
 
 -- OutOfMemory: an array argument's or a static's block could not be
 -- placed; StaticTrap: a static's initializer traps (validation rejects it)
@@ -301,7 +306,7 @@ private def checkExpr (funs : Std.HashMap String CFunc) (libs : List String)
   | .call callee args =>
     -- a function the program defines, or a library function it declared
     match (funs.get? callee).map (·.params.length) <|>
-          (if libs.contains callee then (heapFn? callee).map (heapSig · |>.2.length) else .none) with
+          (if libs.contains callee then (libSig? callee).map (·.2.length) else .none) with
     | .none => .error ⟨curLoc, .UnknownFunction callee fn⟩
     | .some arity =>
       if args.length ≠ arity then
@@ -749,9 +754,15 @@ def validate (prog : CProgram) : Except (Located ValidationError) ValidatedProgr
       if m.contains f.name then .error ⟨.none, .DuplicateFunction f.name⟩
       else .ok (m.insert f.name f))
     (∅ : Std.HashMap String CFunc)
-  -- C11 7.1.3: an allocation function's name is reserved
+  -- C11 7.1.3: a library function's name is reserved
   prog.functions.forM (fun f =>
-    if (heapFn? f.name).isSome then .error ⟨f.loc, .ReservedFunction f.name⟩ else .ok ())
+    if (libSig? f.name).isSome then .error ⟨f.loc, .ReservedFunction f.name⟩ else .ok ())
+  -- C11 5.1.2.2.1p1: main's two forms, or their equivalents
+  prog.functions.forM (fun f =>
+    let ok := f.ret == .scalar ⟨true, .int_⟩ false && match f.params.map (stripTopConst ·.ty) with
+      | [] | [.scalar ⟨true, .int_⟩ false, .ptr (.ptr (.scalar ⟨_, .plainChar_⟩ false) false) false] => true
+      | _ => false
+    if f.name != "main" || ok then .ok () else .error ⟨f.loc, .BadMain⟩)
   let enumConsts := prog.enums.flatMap (fun e => e.members.map (·.1))
   let enumTypes  := prog.enums
   -- C11 6.7.2.2p2: every enumerator's value must fit in int
@@ -957,6 +968,22 @@ private def placeArray (m : Mem) (it : IntType) (vs : Array Value) : Option (Mem
     (store m ⟨p.addr + i * sz, p.prov⟩ (.int it (convert x86_64 it v).toIntVal)).toOption) m
   return (m, p)
 
+-- argv's strings (5.1.2.2.1p2): a char array each, its bytes and a null,
+-- placed as placeArray places one, then the array of their addresses and
+-- a null pointer, its array type its effective type; each block writable
+private def placeStrings (m : Mem) (it : IntType) (ss : List (List UInt8)) : Option (Mem × Ptr) := do
+  let (m, ps) ← ss.foldlM (fun (m, ps) s => do
+    let (m, q) ← placeArray m it ((s ++ [0]).map fun (b : UInt8) => Value.int ⟨false, .char_⟩ b.toNat).toArray
+    return (m, ps ++ [q])) (m, [])
+  let pt : CType := .ptr (.scalar it false) false
+  let ty : CType := .array pt (ps.length + 1)
+  let (m, b) ← alloc m (typeSize ty) (objAlign ty)
+  let m := setEffTy m b 0 ty
+  let p := objPtr m b
+  let m ← (ps ++ [(⟨0, none⟩ : Ptr)]).zipIdx.foldlM (fun m (q, i) =>
+    (store m ⟨p.addr + i * typeSize pt, p.prov⟩ (.ptr q)).toOption) m
+  return (m, p)
+
 -- objects with static storage (C11 6.2.4p3), set up before the run: a
 -- block each, all its bytes zero (6.7.9p10), then each initializer's value;
 -- a const one read-only after. then a block for each function whose
@@ -966,9 +993,12 @@ private def placeArray (m : Mem) (it : IntType) (vs : Array Value) : Option (Mem
 -- read-only, so a store into it traps as a store into code faults; after
 -- the statics', so none of theirs moves, and none for a function no
 -- expression names, so a program without a designator starts as before;
--- in the one map before any initializer runs, so one may take its address
+-- in the one map before any initializer runs, so one may take its address.
+-- last, a block for each standard stream the program names (7.21.1p3),
+-- one read-only byte, as a function's, its address in the stream's
+-- pointer object; with each stream's number
 def initStatics (ss : List CStatic) (fs : List CFunc) :
-    Except InitError (Mem × Std.HashMap String (CType × BlockId)) := do
+    Except InitError (Mem × Std.HashMap String (CType × BlockId) × List (Nat × BlockId)) := do
   let objs : Std.HashSet String := .ofList (fs.map (fnObj ·.name))
   let see (e : CExpr) : StateM (List String) CExpr := do
     if let .var n := e then if objs.contains n then modify (n :: ·)
@@ -989,7 +1019,13 @@ def initStatics (ss : List CStatic) (fs : List CFunc) :
     -- a string literal's: a write is its own trap (6.4.5p7)
     return if s.lit.isSome then setLiteral m b else if topConst s.ty then setReadOnly m b else m) m
   -- a function's block: read-only, as its code is
-  return ((ids.drop ss.length).foldl setReadOnly m, os)
+  let m := (ids.drop ss.length).foldl setReadOnly m
+  let (m, strs) ← (ss.zip ids).foldlM (fun (m, strs) (s, b) => do
+    let some n := s.stream | return (m, strs)
+    let some (m, fb) := alloc m 1 1 | throw .OutOfMemory
+    let m ← (storeVal m (objPtr m b) (.ptr (.struct "__file" 0 0 false) (objPtr m fb))).mapError (.StaticTrap s)
+    return (setReadOnly m fb, strs ++ [(n, fb)])) (m, [])
+  return (m, os, strs)
 
 -- a static's initializer that traps would in every run, before it starts:
 -- rejected (out of memory is a run's outcome, not a program's error)
@@ -1001,15 +1037,15 @@ def checkStatics (prog : CProgram) : Except (Located ValidationError) Unit :=
 -- initConfig: build starting Config for a validated program's entry function;
 -- a scalar Arg binds its parameter, and an array Arg is placed in memory
 -- for a pointer-to-integer parameter (C11 6.7.6.3p7); detect selects
--- detection mode (ADR 0017)
+-- detection mode (ADR 0017); stdin is the bytes the run reads
 def initConfig (vp : ValidatedProgram) (fn : String) (args : List Arg) (detect : Bool := false)
-    : Except InitError Config := do
+    (stdin : List UInt8 := []) : Except InitError Config := do
   let f ← match vp.funs.get? fn with
     | .none   => .error (.NoSuchFunction fn)
     | .some f => .ok f
   if args.length ≠ f.params.length then
     .error (.ArgCountMismatch f.params.length args.length)
-  let (mem0, statics) ← initStatics vp.prog.statics vp.prog.functions
+  let (mem0, statics, strs) ← initStatics vp.prog.statics vp.prog.functions
   -- each tag's members and their offsets, for the subobject types an
   -- effective type covers (6.5p6), a bit-field none, since it has no
   -- address, nor a member for the aggregate bullet (6.5p7), so the tags
@@ -1028,15 +1064,28 @@ def initConfig (vp : ValidatedProgram) (fn : String) (args : List Arg) (detect :
           match placeArray m it vs with
           | some (m, q) => .ok (sc.insert p.name (.some (.ptr pt q)), m)
           | none        => .error .OutOfMemory
+      | .ptr pt@(.ptr (.scalar it _) _) _, .strings ss =>
+          match placeStrings m it ss with
+          | some (m, q) => .ok (sc.insert p.name (.some (.ptr pt q)), m)
+          | none        => .error .OutOfMemory
       | _, .scalar v => .ok (sc.insert p.name (.some v), m)
-      | _, .array _  => .error (.ArgTypeMismatch p.name))
+      | _, .array _ | _, .strings _ => .error (.ArgTypeMismatch p.name))
     ((∅ : Std.HashMap String (Option Value)), mem0)
   -- each function's block, by the function it holds
   let fns := vp.prog.functions.foldl (fun m f => match statics[fnObj f.name]? with
     | some (_, b) => m.insert b f.name
     | none        => m) ∅
+  -- each stream's block, by its number
+  let files := strs.foldl (fun m (n, b) => m.insert b n) ∅
   return { cont := .seq f.body .stop, env := { scalars, objs := statics, detect }, calls := [],
-           funcs := vp.funs, fns, mem, statics, entry := fn }
+           funcs := vp.funs, fns, mem, statics, entry := fn, io := { stdin }, files }
+
+-- main's arguments (5.1.2.2.1p2): none for a main without parameters,
+-- else argc and argv's strings, argv[0] ./driver and then argv, as UTF-8
+def mainArgs (f : CFunc) (argv : List String) : List Arg :=
+  if f.params.isEmpty then [] else
+  let ss := "./driver" :: argv
+  [.scalar (.int ⟨true, .int_⟩ ss.length), .strings (ss.map (·.toUTF8.toList))]
 
 private theorem bind_ok {ε α β : Type} {x : Except ε α} {f : α → Except ε β} {b : β}
     (h : x >>= f = .ok b) : ∃ a, x = .ok a ∧ f a = .ok b := by
@@ -1082,7 +1131,7 @@ private theorem foldlM_ok {ε α β : Type} {l : List α} {f : β → α → Exc
 private theorem checkExpr_ok {funs : Std.HashMap String CFunc} {libs scope cv : List String}
     {fn : String} {loc : Option Loc} {ec : List String} {et : List CEnumDef} (e : CExpr)
     (h : checkExpr funs libs scope cv fn loc ec et e = .ok ()) :
-    (∀ g ∈ callsE e, funs.contains g ∨ (libs.contains g ∧ (heapFn? g).isSome)) ∧
+    (∀ g ∈ callsE e, funs.contains g ∨ (libs.contains g ∧ (libSig? g).isSome)) ∧
     ∀ x ∈ varsE e, x ∈ scope := by
   match e, h with
   | .intlit _ _ _, _ | .enumConst _, _ => simp [callsE, varsE]
@@ -1105,7 +1154,7 @@ private theorem checkExpr_ok {funs : Std.HashMap String CFunc} {libs scope cv : 
       split at h
       · cases h
       · have ih := fun a (ha : a ∈ args) => checkExpr_ok a (forM_ok h ⟨a, ha⟩ (List.mem_attach _ _))
-        have hc : funs.contains callee ∨ (libs.contains callee ∧ (heapFn? callee).isSome) := by
+        have hc : funs.contains callee ∨ (libs.contains callee ∧ (libSig? callee).isSome) := by
           cases hg : funs.get? callee with
           | some _ =>
             left; simp only [Std.HashMap.get?_eq_getElem?] at hg
@@ -1270,7 +1319,7 @@ private theorem checkStmt_ok {funs : Std.HashMap String CFunc} {libs cv : List S
     (hs : ∀ x ∈ scope, x ∈ L) (hd : ∀ p ∈ declaredTypes s, p.1 ∈ L)
     (ht : ∀ x ∈ stepNames s, x ∈ L)
     (h : checkStmt funs libs scope cv fn loc ec et s = .ok sc) :
-    ((∀ g ∈ callsS s, funs.contains g ∨ (libs.contains g ∧ (heapFn? g).isSome)) ∧
+    ((∀ g ∈ callsS s, funs.contains g ∨ (libs.contains g ∧ (libSig? g).isSome)) ∧
       ∀ x ∈ varsS s, x ∈ L) ∧ ∀ x ∈ sc, x ∈ L := by
   match s, h with
   | .decl n ty init, h | .obj n ty init, h =>
@@ -1409,7 +1458,7 @@ private theorem checkStmt_ok {funs : Std.HashMap String CFunc} {libs cv : List S
     have := checkExpr_ok e h0
     obtain ⟨-, hc⟩ := foldlM_ok (fun b => ∀ x ∈ b, x ∈ L)
       (fun a => ∀ lbl body, a.1 = .mk lbl body → ∀ s ∈ body,
-        (∀ g ∈ callsS s, funs.contains g ∨ (libs.contains g ∧ (heapFn? g).isSome)) ∧
+        (∀ g ∈ callsS s, funs.contains g ∨ (libs.contains g ∧ (libSig? g).isSome)) ∧
           ∀ x ∈ varsS s, x ∈ L)
       (fun ⟨c, hcm⟩ _ b b' hb hf => by
         cases c with
@@ -1579,7 +1628,7 @@ private theorem validate_ok {p : CProgram} {vp : ValidatedProgram} (h : validate
 private theorem validateFunc_ok {funs : Std.HashMap String CFunc} {libs ec : List String}
     {et : List CEnumDef} {statics : List CStatic} {f : CFunc}
     (h : validateFunc funs libs ec et statics f = .ok ()) : ∀ s ∈ f.body,
-      (∀ g ∈ callsS s, funs.contains g ∨ (libs.contains g ∧ (heapFn? g).isSome)) ∧
+      (∀ g ∈ callsS s, funs.contains g ∨ (libs.contains g ∧ (libSig? g).isSome)) ∧
       ∀ x ∈ varsS s, x ∈ f.params.map (·.name) ++ f.body.flatMap declaredNames ++
         f.body.flatMap stepNames ++ statics.map (·.name) ++ funs.toList.map (·.1) ++
         (funs.toList.map (·.1)).map fnObj := by
@@ -1611,7 +1660,7 @@ theorem validate_prog {p : CProgram} {vp : ValidatedProgram} (h : validate p = .
 -- function the table holds, or a library function it declared
 theorem validate_calls {p : CProgram} {vp : ValidatedProgram} (h : validate p = .ok vp)
     {f : CFunc} (hf : f ∈ p.functions) {g : String} (hg : g ∈ f.body.flatMap callsS) :
-    vp.funs.contains g ∨ (p.libs.contains g ∧ (heapFn? g).isSome) := by
+    vp.funs.contains g ∨ (p.libs.contains g ∧ (libSig? g).isSome) := by
   obtain ⟨s, hs, hg⟩ := List.mem_flatMap.mp hg
   exact (validateFunc_ok ((validate_ok h).2.2 f hf) s hs).1 g hg
 

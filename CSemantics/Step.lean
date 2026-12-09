@@ -408,6 +408,139 @@ def heapCall (mem : Mem) (env : Env) (loc : Option Loc) (h : HeapFn) (args : Lis
   -- an arity validate rejects (ArityMismatch)
   | _, _ => throw (.notCore "heap-args")
 
+-- the stream a FILE * argument is (7.21.1p3): a pointer to one of the
+-- three streams' blocks, at its own address; any other, null too, is
+-- badStream (7.1.4p1)
+def streamOf (mem : Mem) (files : Std.HashMap BlockId Nat) : Value → Except Trap Nat
+  | .ptr _ ⟨a, some b⟩ =>
+      match files[b]? with
+      | some n => if (objPtr mem b).addr == a then .ok n else .error .badStream
+      | none   => .error .badStream
+  | _ => .error .badStream
+
+-- the bytes left in p's block from p
+def bytesLeft (mem : Mem) (p : Ptr) : Nat :=
+  match p.prov.bind (mem.blocks[·]?) with
+  | some blk => blk.base + blk.size - p.addr
+  | none     => 0
+
+-- the string at p (7.1.1p1), each byte a load of an unsigned char
+-- (7.24.1p3), to its null: a null p is nullDeref, a byte past the block
+-- oobDeref, a never-written one indetUse; n the bytes left in the block
+def strAt (det : Bool) (mem : Mem) (p : Ptr) : Nat → Except Trap (List UInt8)
+  | 0 => do
+      let _ ← loadVal det mem (.scalar ⟨false, .char_⟩ false) p
+      throw .oobDeref
+  | n + 1 => do
+      match ← loadVal det mem (.scalar ⟨false, .char_⟩ false) p with
+      | .int _ 0   => return []
+      | .int _ v   => return UInt8.ofNat v.toNat :: (← strAt det mem ⟨p.addr + 1, p.prov⟩ n)
+      | .indet _ o => throw o.trap
+      | _          => throw (.notCore "string")
+
+-- the bytes stored at p and on, each as an unsigned char, as a store by
+-- the program (storeAt): one past the array is oobDeref
+def storeChars (det : Bool) (mem : Mem) (p : Ptr) : List UInt8 → Except Trap Mem
+  | [] => pure mem
+  | b :: bs => do
+      let m ← (store mem p (.int ⟨false, .char_⟩ b.toNat)).mapError memTrap
+      let m := if det then recordEffTy m (.scalar ⟨false, .char_⟩ false) p else m
+      storeChars det m ⟨p.addr + 1, p.prov⟩ bs
+
+-- bytes written to stream n: 1 stdout, 2 stderr
+def IOState.put (io : IOState) (n : Nat) (bs : List UInt8) : IOState :=
+  if n == 1 then { io with out := io.out ++ bs }
+  else if n == 2 then { io with err := io.err ++ bs }
+  else io
+
+-- the next byte of stdin as unsigned char converted to int, or EOF at the
+-- end (7.21.7.1p2-3)
+def IOState.next (io : IOState) : Int × IOState :=
+  match io.stdin[io.pos]? with
+  | some b => (b.toNat, { io with pos := io.pos + 1 })
+  | none   => (-1, io)
+
+-- at most n bytes of stdin, through the first newline (7.21.7.2p2)
+def IOState.line (io : IOState) (n : Nat) : List UInt8 :=
+  let bs := (io.stdin.drop io.pos).take n
+  match bs.findIdx? (· == 10) with
+  | some i => bs.take (i + 1)
+  | none   => bs
+
+-- a call to one of C11 7.21.7's functions on the three standard streams:
+-- each argument by evalDet, left to right (D5), then the memory, streams
+-- and value the call gives, or its trap. putchar, fputc and putc write
+-- (unsigned char)c and give it (7.21.7.3p2, 7.21.7.8p2, 7.21.7.9p2); puts
+-- writes the string and a newline to stdout (7.21.7.9p2), giving its
+-- length + 1 up to INT_MAX, and fputs the string (7.21.7.4p2), giving 1,
+-- as glibc does; a write to stdin gives EOF and writes nothing, but
+-- fputs of an empty string 1, as glibc's. getchar,
+-- getc and fgetc read stdin's next byte (7.21.7.1p2), and on stdout or
+-- stderr give EOF. fgets(s, n, f) reads at most n - 1 bytes, through a
+-- newline, and stores them and a null (7.21.7.2p2): n <= 0 gives a null
+-- pointer and n = 1 stores the null alone, as glibc does; the end before
+-- any byte, or f stdout or stderr, gives a null pointer, nothing stored
+-- (p3). the stream is checked first, then s, which points at a byte of a
+-- live, modifiable array before anything returns, so a null, dead,
+-- one-past or read-only s traps its store's trap (7.1.4p1). no trap
+-- writes output.
+-- exit(status) ends the run, from any call depth, with its status as
+-- given (7.22.4.4p5)
+def ioCall (mem : Mem) (env : Env) (files : Std.HashMap BlockId Nat) (io : IOState) (g : IoFn)
+    (args : List CExpr) : Except Outcome (Mem × IOState × Option Value) :=
+  match g, args with
+  | .exit_, [a] => do throw (.exit (toInt (← (evalDet mem env a).mapError .trapped)))
+  | _, _ => Except.mapError .trapped do
+  let vs ← args.mapM (evalDet mem env)
+  let int (v : Int) : Value := .int ⟨true, .int_⟩ v
+  let str (v : Value) : Except Trap (List UInt8) := match v with
+    | .ptr _ p => strAt env.detect mem p (bytesLeft mem p)
+    | _        => throw (.notCore "io-arg")
+  match g, vs with
+  | .putchar, [c] =>
+      let b := (toInt c % 256).toNat
+      return (mem, io.put 1 [UInt8.ofNat b], some (int b))
+  | .fputc, [c, f] | .putc, [c, f] =>
+      let n ← streamOf mem files f
+      let b := (toInt c % 256).toNat
+      if n == 0 then return (mem, io, some (int (-1)))
+      return (mem, io.put n [UInt8.ofNat b], some (int b))
+  | .puts, [s] =>
+      let bs ← str s
+      return (mem, io.put 1 (bs ++ [10]), some (int (min (bs.length + 1) 2147483647)))
+  -- the string first, as glibc's fputs takes its length before the stream;
+  -- to stdin, all of an empty string is written
+  | .fputs, [s, f] =>
+      let bs ← str s
+      let n ← streamOf mem files f
+      if n == 0 then return (mem, io, some (int (if bs.isEmpty then 1 else -1)))
+      return (mem, io.put n bs, some (int 1))
+  | .getchar, [] =>
+      let (v, io) := io.next
+      return (mem, io, some (int v))
+  | .getc, [f] | .fgetc, [f] =>
+      let n ← streamOf mem files f
+      if n != 0 then return (mem, io, some (int (-1)))
+      let (v, io) := io.next
+      return (mem, io, some (int v))
+  | .fgets, [sv, nv, f] =>
+      let k ← streamOf mem files f
+      let .ptr _ q := sv | throw (.notCore "io-arg")
+      -- s at a byte of a live, modifiable array, stored to or not
+      let _ ← (storeBytes mem q []).mapError memTrap
+      let _ ← (loadBytes mem q 1).mapError memTrap
+      let n := toInt nv
+      let null : Value := .ptr (.scalar mkCharType false) ⟨0, none⟩
+      if n ≤ 0 then return (mem, io, some null)
+      if n == 1 then return (← storeChars env.detect mem q [0], io, some sv)
+      if k != 0 then return (mem, io, some null)
+      let bs := io.line (n - 1).toNat
+      if bs.isEmpty then return (mem, io, some null)
+      let m ← storeChars env.detect mem q (bs ++ [0])
+      return (m, { io with pos := io.pos + bs.length }, some sv)
+  -- an arity validate rejects (ArityMismatch)
+  | _, _ => throw (.notCore "io-args")
+
 -- step result: next config or terminal outcome
 inductive Next where
   | cont (c : Config)
@@ -480,6 +613,18 @@ def step? (c : Config) : Option Next :=
                           mem  := m })
                     | .ok (_, .none)   => some (.halt (.trapped (.noReturnValue f)))
                 | .none =>
+                match ioFn? f with
+                | .some g =>
+                    match ioCall (seen c.mem c.env args) c.env c.files c.io g args with
+                    | .error o             => some (.halt o)
+                    | .ok (m, io, .some v) =>
+                        some (.cont { c with
+                          cont := .seq rest k
+                          env  := { c.env with scalars := c.env.scalars.insert name (.some v) }
+                          mem  := m
+                          io   := io })
+                    | .ok (_, _, .none)    => some (.halt (.trapped (.noReturnValue f)))
+                | .none =>
                 match c.funcs[f]? with
                 | .none     => some (.halt (.trapped (.unknownFunction f)))
                 | .some cf  =>
@@ -538,6 +683,18 @@ def step? (c : Config) : Option Next :=
                             env  := { c.env with scalars := c.env.scalars.insert x (.some v) }
                             mem  := m })
                       | .ok (_, .none)   => some (.halt (.trapped (.noReturnValue f)))
+                  | .none =>
+                  match ioFn? f with
+                  | .some g =>
+                      match ioCall (seen c.mem c.env args) c.env c.files c.io g args with
+                      | .error o             => some (.halt o)
+                      | .ok (m, io, .some v) =>
+                          some (.cont { c with
+                            cont := .seq rest k
+                            env  := { c.env with scalars := c.env.scalars.insert x (.some v) }
+                            mem  := m
+                            io   := io })
+                      | .ok (_, _, .none)    => some (.halt (.trapped (.noReturnValue f)))
                   | .none =>
                   match c.funcs[f]? with
                   | .none     => some (.halt (.trapped (.unknownFunction f)))
@@ -601,6 +758,12 @@ def step? (c : Config) : Option Next :=
                     match heapCall (seen c.mem c.env args) c.env c.curLoc hf args with
                     | .error t    => some (.halt (.trapped t))
                     | .ok (m, _)  => some (.cont { c with cont := .seq rest k, mem := m })
+                | .none =>
+                match ioFn? f with
+                | .some g =>
+                    match ioCall (seen c.mem c.env args) c.env c.files c.io g args with
+                    | .error o        => some (.halt o)
+                    | .ok (m, io, _)  => some (.cont { c with cont := .seq rest k, mem := m, io := io })
                 | .none =>
                 match c.funcs[f]? with
                 | .none     => some (.halt (.trapped (.unknownFunction f)))
@@ -793,20 +956,45 @@ inductive Step : Config → Next → Prop
       heapFn? f = some hf →
       heapCall (seen c.mem c.env args) c.env c.curLoc hf args = .ok (m, none) →
       Step c (.halt (.trapped (.noReturnValue f)))
+  | ioDeclHalt {c name ty f args rest k g o} :
+      c.cont = .seq (.decl name ty (.some (.call f args)) :: rest) k →
+      heapFn? f = none →
+      ioFn? f = some g →
+      ioCall (seen c.mem c.env args) c.env c.files c.io g args = .error o →
+      Step c (.halt o)
+  | ioDecl {c name ty f args rest k g m io v} :
+      c.cont = .seq (.decl name ty (.some (.call f args)) :: rest) k →
+      heapFn? f = none →
+      ioFn? f = some g →
+      ioCall (seen c.mem c.env args) c.env c.files c.io g args = .ok (m, io, some v) →
+      Step c (.cont { c with
+        cont := .seq rest k
+        env  := { c.env with scalars := c.env.scalars.insert name (.some v) }
+        mem  := m
+        io   := io })
+  | ioDeclNoReturn {c name ty f args rest k g m io} :
+      c.cont = .seq (.decl name ty (.some (.call f args)) :: rest) k →
+      heapFn? f = none →
+      ioFn? f = some g →
+      ioCall (seen c.mem c.env args) c.env c.files c.io g args = .ok (m, io, none) →
+      Step c (.halt (.trapped (.noReturnValue f)))
   | callDeclUnknown {c name ty f args rest k} :
       c.cont = .seq (.decl name ty (.some (.call f args)) :: rest) k →
       heapFn? f = none →
+      ioFn? f = none →
       c.funcs[f]? = none →
       Step c (.halt (.trapped (.unknownFunction f)))
   | callDeclArgTrap {c name ty f args rest k cf t} :
       c.cont = .seq (.decl name ty (.some (.call f args)) :: rest) k →
       heapFn? f = none →
+      ioFn? f = none →
       c.funcs[f]? = some cf →
       evalCallArgs (seen c.mem c.env args) c.env cf.params args = .error t →
       Step c (.halt (.trapped t))
   | callDecl {c name ty f args rest k cf sc} :
       c.cont = .seq (.decl name ty (.some (.call f args)) :: rest) k →
       heapFn? f = none →
+      ioFn? f = none →
       c.funcs[f]? = some cf →
       evalCallArgs (seen c.mem c.env args) c.env cf.params args = .ok sc →
       Step c (.cont { c with
@@ -873,16 +1061,43 @@ inductive Step : Config → Next → Prop
       heapFn? f = some hf →
       heapCall (seen c.mem c.env args) c.env c.curLoc hf args = .ok (m, none) →
       Step c (.halt (.trapped (.noReturnValue f)))
+  | ioAssignHalt {c x f args rest k g o} :
+      c.cont = .seq (.assign "=" (.var x) (.call f args) :: rest) k →
+      c.env.scalars.contains x = true →
+      heapFn? f = none →
+      ioFn? f = some g →
+      ioCall (seen c.mem c.env args) c.env c.files c.io g args = .error o →
+      Step c (.halt o)
+  | ioAssign {c x f args rest k g m io v} :
+      c.cont = .seq (.assign "=" (.var x) (.call f args) :: rest) k →
+      c.env.scalars.contains x = true →
+      heapFn? f = none →
+      ioFn? f = some g →
+      ioCall (seen c.mem c.env args) c.env c.files c.io g args = .ok (m, io, some v) →
+      Step c (.cont { c with
+        cont := .seq rest k
+        env  := { c.env with scalars := c.env.scalars.insert x (.some v) }
+        mem  := m
+        io   := io })
+  | ioAssignNoReturn {c x f args rest k g m io} :
+      c.cont = .seq (.assign "=" (.var x) (.call f args) :: rest) k →
+      c.env.scalars.contains x = true →
+      heapFn? f = none →
+      ioFn? f = some g →
+      ioCall (seen c.mem c.env args) c.env c.files c.io g args = .ok (m, io, none) →
+      Step c (.halt (.trapped (.noReturnValue f)))
   | callAssignUnknown {c x f args rest k} :
       c.cont = .seq (.assign "=" (.var x) (.call f args) :: rest) k →
       c.env.scalars.contains x = true →
       heapFn? f = none →
+      ioFn? f = none →
       c.funcs[f]? = none →
       Step c (.halt (.trapped (.unknownFunction f)))
   | callAssignArgTrap {c x f args rest k cf t} :
       c.cont = .seq (.assign "=" (.var x) (.call f args) :: rest) k →
       c.env.scalars.contains x = true →
       heapFn? f = none →
+      ioFn? f = none →
       c.funcs[f]? = some cf →
       evalCallArgs (seen c.mem c.env args) c.env cf.params args = .error t →
       Step c (.halt (.trapped t))
@@ -890,6 +1105,7 @@ inductive Step : Config → Next → Prop
       c.cont = .seq (.assign "=" (.var x) (.call f args) :: rest) k →
       c.env.scalars.contains x = true →
       heapFn? f = none →
+      ioFn? f = none →
       c.funcs[f]? = some cf →
       evalCallArgs (seen c.mem c.env args) c.env cf.params args = .ok sc →
       Step c (.cont { c with
@@ -961,20 +1177,35 @@ inductive Step : Config → Next → Prop
       heapFn? f = some hf →
       heapCall (seen c.mem c.env args) c.env c.curLoc hf args = .ok (m, v?) →
       Step c (.cont { c with cont := .seq rest k, mem := m })
+  | ioExprstmtHalt {c f args rest k g o} :
+      c.cont = .seq (.exprstmt (.call f args) :: rest) k →
+      heapFn? f = none →
+      ioFn? f = some g →
+      ioCall (seen c.mem c.env args) c.env c.files c.io g args = .error o →
+      Step c (.halt o)
+  | ioExprstmt {c f args rest k g m io v?} :
+      c.cont = .seq (.exprstmt (.call f args) :: rest) k →
+      heapFn? f = none →
+      ioFn? f = some g →
+      ioCall (seen c.mem c.env args) c.env c.files c.io g args = .ok (m, io, v?) →
+      Step c (.cont { c with cont := .seq rest k, mem := m, io := io })
   | callExprstmtUnknown {c f args rest k} :
       c.cont = .seq (.exprstmt (.call f args) :: rest) k →
       heapFn? f = none →
+      ioFn? f = none →
       c.funcs[f]? = none →
       Step c (.halt (.trapped (.unknownFunction f)))
   | callExprstmtArgTrap {c f args rest k cf t} :
       c.cont = .seq (.exprstmt (.call f args) :: rest) k →
       heapFn? f = none →
+      ioFn? f = none →
       c.funcs[f]? = some cf →
       evalCallArgs (seen c.mem c.env args) c.env cf.params args = .error t →
       Step c (.halt (.trapped t))
   | callExprstmt {c f args rest k cf sc} :
       c.cont = .seq (.exprstmt (.call f args) :: rest) k →
       heapFn? f = none →
+      ioFn? f = none →
       c.funcs[f]? = some cf →
       evalCallArgs (seen c.mem c.env args) c.env cf.params args = .ok sc →
       Step c (.cont { c with
@@ -1181,13 +1412,23 @@ theorem step?_sound : ∀ c n, step? c = some n → Step c n := by
                   exact Step.heapDeclNoReturn hcont hheap hcall
               · rename_i hheap
                 split at h
-                · rename_i hfunc; cases Option.some.inj h
-                  exact Step.callDeclUnknown hcont hheap hfunc
-                · rename_i cf hfunc; split at h
-                  · rename_i t hargs; cases Option.some.inj h
-                    exact Step.callDeclArgTrap hcont hheap hfunc hargs
-                  · rename_i sc hargs; cases Option.some.inj h
-                    exact Step.callDecl hcont hheap hfunc hargs
+                · rename_i g hio
+                  split at h
+                  · rename_i o hcall; cases Option.some.inj h
+                    exact Step.ioDeclHalt hcont hheap hio hcall
+                  · rename_i m io v hcall; cases Option.some.inj h
+                    exact Step.ioDecl hcont hheap hio hcall
+                  · rename_i m io hcall; cases Option.some.inj h
+                    exact Step.ioDeclNoReturn hcont hheap hio hcall
+                · rename_i hio
+                  split at h
+                  · rename_i hfunc; cases Option.some.inj h
+                    exact Step.callDeclUnknown hcont hheap hio hfunc
+                  · rename_i cf hfunc; split at h
+                    · rename_i t hargs; cases Option.some.inj h
+                      exact Step.callDeclArgTrap hcont hheap hio hfunc hargs
+                    · rename_i sc hargs; cases Option.some.inj h
+                      exact Step.callDecl hcont hheap hio hfunc hargs
           | callPtr fe args =>
               simp [step?, hcont, noncall] at h
               split at h
@@ -1225,13 +1466,23 @@ theorem step?_sound : ∀ c n, step? c = some n → Step c n := by
                         exact Step.heapAssignNoReturn hcont hx hheap hcall
                     · rename_i hheap
                       split at h
-                      · rename_i hfunc; cases Option.some.inj h
-                        exact Step.callAssignUnknown hcont hx hheap hfunc
-                      · rename_i cf hfunc; split at h
-                        · rename_i t hargs; cases Option.some.inj h
-                          exact Step.callAssignArgTrap hcont hx hheap hfunc hargs
-                        · rename_i sc hargs; cases Option.some.inj h
-                          exact Step.callAssign hcont hx hheap hfunc hargs
+                      · rename_i g hio
+                        split at h
+                        · rename_i o hcall; cases Option.some.inj h
+                          exact Step.ioAssignHalt hcont hx hheap hio hcall
+                        · rename_i m io v hcall; cases Option.some.inj h
+                          exact Step.ioAssign hcont hx hheap hio hcall
+                        · rename_i m io hcall; cases Option.some.inj h
+                          exact Step.ioAssignNoReturn hcont hx hheap hio hcall
+                      · rename_i hio
+                        split at h
+                        · rename_i hfunc; cases Option.some.inj h
+                          exact Step.callAssignUnknown hcont hx hheap hio hfunc
+                        · rename_i cf hfunc; split at h
+                          · rename_i t hargs; cases Option.some.inj h
+                            exact Step.callAssignArgTrap hcont hx hheap hio hfunc hargs
+                          · rename_i sc hargs; cases Option.some.inj h
+                            exact Step.callAssign hcont hx hheap hio hfunc hargs
               · simp [step?, hcont, noncall, hop] at h
           | callPtr fe args =>
               by_cases hop : op = "="
@@ -1321,13 +1572,21 @@ theorem step?_sound : ∀ c n, step? c = some n → Step c n := by
                   exact Step.heapExprstmt hcont hheap hcall
               · rename_i hheap
                 split at h
-                · rename_i hfunc; cases Option.some.inj h
-                  exact Step.callExprstmtUnknown hcont hheap hfunc
-                · rename_i cf hfunc; split at h
-                  · rename_i t hargs; cases Option.some.inj h
-                    exact Step.callExprstmtArgTrap hcont hheap hfunc hargs
-                  · rename_i sc hargs; cases Option.some.inj h
-                    exact Step.callExprstmt hcont hheap hfunc hargs
+                · rename_i g hio
+                  split at h
+                  · rename_i o hcall; cases Option.some.inj h
+                    exact Step.ioExprstmtHalt hcont hheap hio hcall
+                  · rename_i m io v? hcall; cases Option.some.inj h
+                    exact Step.ioExprstmt hcont hheap hio hcall
+                · rename_i hio
+                  split at h
+                  · rename_i hfunc; cases Option.some.inj h
+                    exact Step.callExprstmtUnknown hcont hheap hio hfunc
+                  · rename_i cf hfunc; split at h
+                    · rename_i t hargs; cases Option.some.inj h
+                      exact Step.callExprstmtArgTrap hcont hheap hio hfunc hargs
+                    · rename_i sc hargs; cases Option.some.inj h
+                      exact Step.callExprstmt hcont hheap hio hfunc hargs
           | callPtr fe args =>
               simp [step?, hcont, noncall] at h
               split at h
@@ -1481,12 +1740,18 @@ theorem step?_complete : ∀ c n, Step c n → step? c = some n := by
       simp [step?, hcont, noncall, hheap, hcall]
   | heapDeclNoReturn hcont hheap hcall =>
       simp [step?, hcont, noncall, hheap, hcall]
-  | callDeclUnknown hcont hheap hfunc =>
-      simp [step?, hcont, noncall, hheap, hfunc]
-  | callDeclArgTrap hcont hheap hfunc hargs =>
-      simp [step?, hcont, noncall, hheap, hfunc, hargs]
-  | callDecl hcont hheap hfunc hargs =>
-      simp [step?, hcont, noncall, hheap, hfunc, hargs]
+  | ioDeclHalt hcont hheap hio hcall =>
+      simp [step?, hcont, noncall, hheap, hio, hcall]
+  | ioDecl hcont hheap hio hcall =>
+      simp [step?, hcont, noncall, hheap, hio, hcall]
+  | ioDeclNoReturn hcont hheap hio hcall =>
+      simp [step?, hcont, noncall, hheap, hio, hcall]
+  | callDeclUnknown hcont hheap hio hfunc =>
+      simp [step?, hcont, noncall, hheap, hio, hfunc]
+  | callDeclArgTrap hcont hheap hio hfunc hargs =>
+      simp [step?, hcont, noncall, hheap, hio, hfunc, hargs]
+  | callDecl hcont hheap hio hfunc hargs =>
+      simp [step?, hcont, noncall, hheap, hio, hfunc, hargs]
   | ptrDeclTrap hcont hf =>
       simp [step?, hcont, noncall, hf]
   | ptrDecl hcont hf =>
@@ -1505,12 +1770,18 @@ theorem step?_complete : ∀ c n, Step c n → step? c = some n := by
       simp [step?, hcont, noncall, hbound, hheap, hcall]
   | heapAssignNoReturn hcont hbound hheap hcall =>
       simp [step?, hcont, noncall, hbound, hheap, hcall]
-  | callAssignUnknown hcont hbound hheap hfunc =>
-      simp [step?, hcont, noncall, hbound, hheap, hfunc]
-  | callAssignArgTrap hcont hbound hheap hfunc hargs =>
-      simp [step?, hcont, noncall, hbound, hheap, hfunc, hargs]
-  | callAssign hcont hbound hheap hfunc hargs =>
-      simp [step?, hcont, noncall, hbound, hheap, hfunc, hargs]
+  | ioAssignHalt hcont hbound hheap hio hcall =>
+      simp [step?, hcont, noncall, hbound, hheap, hio, hcall]
+  | ioAssign hcont hbound hheap hio hcall =>
+      simp [step?, hcont, noncall, hbound, hheap, hio, hcall]
+  | ioAssignNoReturn hcont hbound hheap hio hcall =>
+      simp [step?, hcont, noncall, hbound, hheap, hio, hcall]
+  | callAssignUnknown hcont hbound hheap hio hfunc =>
+      simp [step?, hcont, noncall, hbound, hheap, hio, hfunc]
+  | callAssignArgTrap hcont hbound hheap hio hfunc hargs =>
+      simp [step?, hcont, noncall, hbound, hheap, hio, hfunc, hargs]
+  | callAssign hcont hbound hheap hio hfunc hargs =>
+      simp [step?, hcont, noncall, hbound, hheap, hio, hfunc, hargs]
   | ptrAssignUnbound hcont hub =>
       simp [step?, hcont, noncall, hub]
   | ptrAssignTrap hcont hbound hf =>
@@ -1537,12 +1808,16 @@ theorem step?_complete : ∀ c n, Step c n → step? c = some n := by
       simp [step?, hcont, noncall, hheap, hcall]
   | heapExprstmt hcont hheap hcall =>
       simp [step?, hcont, noncall, hheap, hcall]
-  | callExprstmtUnknown hcont hheap hfunc =>
-      simp [step?, hcont, noncall, hheap, hfunc]
-  | callExprstmtArgTrap hcont hheap hfunc hargs =>
-      simp [step?, hcont, noncall, hheap, hfunc, hargs]
-  | callExprstmt hcont hheap hfunc hargs =>
-      simp [step?, hcont, noncall, hheap, hfunc, hargs]
+  | ioExprstmtHalt hcont hheap hio hcall =>
+      simp [step?, hcont, noncall, hheap, hio, hcall]
+  | ioExprstmt hcont hheap hio hcall =>
+      simp [step?, hcont, noncall, hheap, hio, hcall]
+  | callExprstmtUnknown hcont hheap hio hfunc =>
+      simp [step?, hcont, noncall, hheap, hio, hfunc]
+  | callExprstmtArgTrap hcont hheap hio hfunc hargs =>
+      simp [step?, hcont, noncall, hheap, hio, hfunc, hargs]
+  | callExprstmt hcont hheap hio hfunc hargs =>
+      simp [step?, hcont, noncall, hheap, hio, hfunc, hargs]
   | ptrExprstmtTrap hcont hf =>
       simp [step?, hcont, noncall, hf]
   | ptrExprstmt hcont hf =>

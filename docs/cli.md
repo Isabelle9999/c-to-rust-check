@@ -10,11 +10,16 @@ as the other scripts in this repository do).
 ## Usage
 
 ```
-lake exe crun <file.c> <fn> [--fuel N] [--steps] [--detect] [--report] <arg>...
+lake exe crun <file.c|dir> <fn> [--fuel N] [--steps] [--detect] [--report] [--stdin <file>] <arg>...
+lake exe crun <file.c|dir> main --outcome <file> [--fuel N] [--detect] [--stdin <file>] <argv>...
 ```
 
-- `<file.c>` — a C source file, in the same supported fragment as
-  `bench/corpus/` (see `docs/semantics.md` §1 and the type set in §5).
+The second form, the entry function `main`, is the program mode below.
+
+- `<file.c|dir>` — a C source file, in the same supported fragment as
+  `bench/corpus/` (see `docs/semantics.md` §1 and the type set in §5), or
+  a directory: its `main.c`, else its `prog.c`, then its other `.c` files
+  in name order, linked as one program.
 - `<fn>` — the name of the function to call.
 - `<arg>...` — one decimal integer token per scalar parameter, in
   declaration order. A pointer-to-integer parameter followed by a scalar
@@ -27,6 +32,7 @@ lake exe crun <file.c> <fn> [--fuel N] [--steps] [--detect] [--report] <arg>...
   takes no token, so an entry function with one is an argument mismatch
   (exit 4).
 - `--fuel N` — fuel passed to the runner (default `100000`).
+- `--stdin <file>` — the run's stdin, the file's bytes (default empty).
 - `--steps` — print `STEPS <n>` to stderr before the result, where `<n>` is
   the number of `step?` transitions taken. stdout is unaffected by this
   flag; it is what `scripts/bench_perf.sh` uses to build the performance
@@ -85,6 +91,62 @@ Run-phase outcomes, matching `CSemantics/Run.lean`'s `RunResult` and
 | `.outOfMemory loc` | `[file:line:col: ]OUTOFMEMORY` | **8** — the allocator ran out of addresses, during the run or placing a static or an array argument before it (`docs/semantics.md` §5.2, §5.8) |
 | `.stuck c` | `STUCK` | **7** — diagnostic only; never produced for a program the pipeline accepts (`run_not_stuck`, see `docs/semantics.md` §4) |
 
+A function run's stdout and stderr also carry what the function writes
+through `stdio.h`, before the result; an `exit` prints `EXIT <status>`.
+
+## Program mode
+
+`crun <file.c|dir> main --outcome <file> [--fuel N] [--detect] [--stdin
+<file>] <argv>...` runs a program (C11 5.1.2.2, `docs/semantics.md`
+§5.20). The options end at the first other token, which is `argv[1]`;
+`argv[0]` is `./driver`, as the native builds run, and `argc` counts it.
+stdin is the bytes of `--stdin <file>`, or empty.
+
+The program and the run are kept apart:
+
+- crun's stdout and stderr are the program's stdout and stderr, byte for
+  byte, and nothing else: no result line, no `STEPS`, no notes.
+- crun's exit code is the program's status `& 255`, as POSIX wait reports
+  it (`exit(257)` exits 1), when the program exited: returned from
+  `main`, reached its closing `}` (status 0) or called `exit`.
+- the outcome file, which the program cannot write, gets the run as one
+  JSON object on one line, written for every run past the options:
+
+| `outcome` | Fields | Exit code |
+|---|---|---|
+| `exit` | `status` as given, `rc` (`status & 255`), `steps`, and `order` and `leaks` as under `--report` | `status & 255` |
+| `undefined` | `trap`, `j2`, `clauses`, `loc`, `steps`, as under `--report` | **5** |
+| `resource` | `limit` (`fuel` or `memory`), `loc`, `steps` | **6** or **8** |
+| `stuck` | `steps` | **7** |
+| `rejected` | `message`, the diagnostic a function run prints on stderr | **1** to **4**, as in the pipeline table |
+
+A program's `exit` can give any code from 0 to 255, these among them, so
+the exit code says what the program did only when the outcome file says
+`exit`. Without `--outcome` nothing runs (exit 1, the message on
+stderr), and `--steps` and `--report`, which would write to the program's
+streams, are refused the same way; `--outcome` with any other entry
+function is refused too. Detection mode is `--detect`, as for a function
+run; its leak notes go to the outcome file.
+
+```
+$ lake exe crun tests/locations/entry.c main --outcome out.json a bc
+./driver          # stdout
+a
+bc
+done              # stderr
+$ echo $?
+1
+$ cat out.json
+{"outcome":"exit","rc":1,"status":257,"steps":30}
+
+$ lake exe crun tests/locations/main_mode.c main --outcome out.json
+so far            # stderr, the program's own line
+$ echo $?
+5
+$ cat out.json
+{"clauses":["6.5.6"],"j2":[46],"loc":"main_mode.c:8:3","outcome":"undefined","steps":6,"trap":"ptrArithOOB"}
+```
+
 A location prefix (`file:line:col:` or `file:line:`) is included whenever
 the diagnostic or trap carries one; `file` is the per-statement `loc`'s own
 file when set, else the program's own file name (see `docs/semantics.md`
@@ -115,4 +177,8 @@ STEPS 19          # stderr
 
 `tests/crun_test.sh` drives `crun` on three corpus programs (`max2`, `gcd`,
 `popcount32`) and on the trapping fixture `tests/locations/div_zero.c`,
-checking both stdout and exit code for each.
+checking both stdout and exit code for each, and runs
+`tests/locations/entry.c` and `tests/locations/main_mode.c` in program
+mode, checking stdout, stderr, the exit code and the outcome file: a
+program that exits 261 and one that traps both exit 5 and are told apart
+by the outcome file.

@@ -85,8 +85,9 @@ def _loc_str(path: str, coord: object | None, col: int | None) -> str:
 def _cpp(path: str) -> str:
     """The unit as the oracle's gcc preprocesses it, line markers kept; a
     failure is rejected at gcc's first error."""
+    inc = os.path.join(os.path.dirname(os.path.abspath(__file__)), "include")
     res = subprocess.run(
-        ["gcc", "-E", "-std=c11", "-nostdinc", "-iquote"]
+        ["gcc", "-E", "-std=c11", "-nostdinc", "-isystem", inc, "-iquote"]
         + [os.path.dirname(path) or ".", path],
         capture_output=True,
         env={**os.environ, "LC_ALL": "C"},
@@ -102,7 +103,7 @@ def _cpp(path: str) -> str:
             file_, line, _ = loc.rsplit(":", 2)
             with open(file_, encoding="utf-8", errors="replace") as f:
                 text = f.read().splitlines()[int(line) - 1]
-            # program-entry brings the standard headers
+            # a standard header the repo has none of
             if re.match(r"\s*#\s*include\s*<" + re.escape(name[1]) + ">", text):
                 raise Reject(f"{loc}: RejectUnsupported(include <{name[1]}>)")
         raise Reject(f"{loc}: RejectUnsupported(preprocessor: {msg})")
@@ -160,16 +161,33 @@ _ITYPE_MAP: dict[tuple[str, ...], str] = {
     ("int", "long", "long", "unsigned"): "ullong",
 }
 
-# C11 7.22.3: the allocation functions a program may declare at file scope,
-# each with its own prototype's result and parameter types, size_t as
-# unsigned long on x86-64
+# the library functions a program may declare at file scope, the repo's
+# headers or its own declarations: each with its prototype's result and
+# parameter types and its clause, 7.22.3's allocation functions and
+# 7.21.7's character i/o and 7.22.4.4's exit; size_t as unsigned long on
+# x86-64
 _VOIDP: dict[str, object] = {"ptr": "void"}
-_HEAP_PROTOS: dict[str, tuple[object, list[object]]] = {
-    "malloc": (_VOIDP, ["ulong"]),
-    "calloc": (_VOIDP, ["ulong", "ulong"]),
-    "realloc": (_VOIDP, [_VOIDP, "ulong"]),
-    "free": ("void", [_VOIDP]),
+_FILEP: dict[str, object] = {"ptr": {"struct": "__file"}}
+_CSTR: dict[str, object] = {"ptr": {"const": True, "type": "char"}}
+_LIB_PROTOS: dict[str, tuple[object, list[object], str]] = {
+    "malloc": (_VOIDP, ["ulong"], "7.22.3"),
+    "calloc": (_VOIDP, ["ulong", "ulong"], "7.22.3"),
+    "realloc": (_VOIDP, [_VOIDP, "ulong"], "7.22.3"),
+    "free": ("void", [_VOIDP], "7.22.3"),
+    "fgetc": ("int", [_FILEP], "7.21.7.1"),
+    "fgets": ({"ptr": "char"}, [{"ptr": "char"}, "int", _FILEP], "7.21.7.2"),
+    "fputc": ("int", ["int", _FILEP], "7.21.7.3"),
+    "fputs": ("int", [_CSTR, _FILEP], "7.21.7.4"),
+    "getc": ("int", [_FILEP], "7.21.7.5"),
+    "getchar": ("int", [], "7.21.7.6"),
+    "putc": ("int", ["int", _FILEP], "7.21.7.7"),
+    "putchar": ("int", ["int"], "7.21.7.8"),
+    "puts": ("int", [_CSTR], "7.21.7.9"),
+    "exit": ("void", ["int"], "7.22.4.4"),
 }
+
+# 7.21.1p3: the standard streams, objects the library defines
+_STREAMS = {"stdin": 0, "stdout": 1, "stderr": 2}
 
 # #pragma pack, which survives gcc -E as a #pragma line: the forms gcc and
 # clang share on x86-64, (N), (), (push), (push, N) and (pop)
@@ -255,6 +273,17 @@ def _col_map(pp: str, src: str) -> dict[int, int] | None:
             out[c] = S[i][0]
         i, j = e, k
     return out
+
+
+def _piece(lines: list[str], at: list[int], col: int) -> int:
+    """Of a line gcc split, the last piece starting at or before a column,
+    from 0, gcc padding each piece to its source column."""
+    starts = [
+        i
+        for i in at
+        if lines[i].strip() and len(lines[i]) - len(lines[i].lstrip()) <= col
+    ]
+    return max(starts, default=at[0])
 
 
 def _no_typedef(ty: object) -> object:
@@ -405,12 +434,24 @@ def _parse_int_literal(node_type: str, value: str) -> dict:  # type: ignore[type
 # ── exporter ──────────────────────────────────────────────────────────────────
 
 
-def _names(node: Any) -> set[str]:
-    """Every identifier declared or referenced under node."""
+def _names(node: Any, ice: bool = False) -> set[str]:
+    """Every identifier declared or referenced under node; with ice, of an
+    offsetof only its indexes', its type and members naming no object."""
     out: set[str] = set()
     stack = [node]
     while stack:
         n = stack.pop()
+        if (
+            ice
+            and isinstance(n, c_ast.FuncCall)
+            and getattr(n.name, "name", None) == "offsetof"
+        ):
+            d = n.args.exprs[1]
+            while isinstance(d, (c_ast.StructRef, c_ast.ArrayRef)):
+                if isinstance(d, c_ast.ArrayRef):
+                    stack.append(d.subscript)
+                d = d.name
+            continue
         if (
             isinstance(n, (c_ast.Decl, c_ast.ID, c_ast.Enumerator, c_ast.Typedef))
             and n.name
@@ -462,7 +503,7 @@ class Exporter:
         self._func_name = ""  # the function being read
         self._register: set[str] = set()  # register objects, this function
         self._lines: list[str] = []  # the preprocessed text, for designators
-        self._at: dict[tuple[str, int], int] = {}  # (file, line) → its index
+        self._at: dict[tuple[str, int], list[int]] = {}  # (file, line) → its pieces
         self._cols: dict[str, tuple] = {}  # unit → its lines, rewritten columns
         self._libs: list[str] = []  # library functions declared, in order
         self._unseen: set[str] = set()  # library functions called undeclared
@@ -499,11 +540,13 @@ class Exporter:
 
     def _col(self, coord: Any) -> int:
         """A coord's source column: the current unit's line, else the first
-        unit's that reads it."""
+        unit's that reads it; of a split line, its piece's."""
         key = (coord.file, coord.line)
-        for at, cols in [self._cols.get(self._path, ({}, {})), *self._cols.values()]:
+        here = self._cols.get(self._path, ([], {}, {}))
+        for lines, at, cols in [here, *self._cols.values()]:
             if key in at:
-                m = cols.get(key, {})
+                p = at[key]
+                m = cols.get(_piece(lines, p, coord.column - 1), {}) if p else {}
                 c = max((c for c in m if c <= coord.column), default=None)
                 return coord.column if c is None else m[c]
         return int(coord.column)
@@ -517,14 +560,15 @@ class Exporter:
     def _declare(self, name: str, param: bool = False) -> str:
         """Bind name in the innermost scope; a name another scope of this
         function already declared gets a fresh one (C11 6.2.1p4), so names
-        stay unique per function; so does a local named like a function,
-        which it hides only to its block's end."""
+        stay unique per function; so does a local named like a function or
+        a standard stream, which it hides only to its block's end."""
         scope = self._scopes[-1]
         if name in scope:
             return scope[name]  # same scope twice: validation rejects it
         new, k = name, 0
         while (
             new in self._used
+            or new in _STREAMS
             or (new in self._fnames and not (param and k == 0))
             or (k > 0 and new in self._taken)
         ):
@@ -558,7 +602,7 @@ class Exporter:
         members: list = []
         for e in node.values.enumerators if node.values else []:
             if e.name in self._libs or (
-                e.name in self._ufn and e.name not in _HEAP_PROTOS
+                e.name in self._ufn and e.name not in _LIB_PROTOS
             ):
                 # 6.7p3, or hiding a function (6.2.1p4)
                 self._reject(
@@ -689,7 +733,29 @@ class Exporter:
             # 6.9p2
             self._reject(coord, f"RejectUnsupported({st} at file scope)")
         prev = self._file.get(node.name)
-        if node.name in _HEAP_PROTOS and (
+        if node.name in _STREAMS:
+            # the library's object, as the header declares it (7.21.1p3)
+            if (
+                st != "extern"
+                or node.init is not None
+                or node.name in self._fdecls
+                or _no_typedef(self._obj_type(node)) != _FILEP
+            ):
+                self._reject(
+                    coord, f"RejectUnsupported({node.name} declared as an object)"
+                )
+            entry = self._entry(node.name, node)
+            if prev is not None:
+                prev["redecls"].append(entry["type"])
+                return
+            entry["stream"] = _STREAMS[node.name]
+            entry["internal"] = False
+            entry["defined"] = True
+            entry["coord"] = coord
+            self._file[node.name] = entry
+            self._statics.append(entry)
+            return
+        if node.name in _LIB_PROTOS and (
             node.name in self._libs
             or not (prev["internal"] if prev else st == "static")
         ):
@@ -740,7 +806,7 @@ class Exporter:
         """A block-scope static (6.2.4p3) is an object for the whole run, under
         a name no other declaration in the file has; a block-scope extern
         names the file-scope object (6.2.2p4)."""
-        if node.name in _HEAP_PROTOS and (
+        if node.name in _LIB_PROTOS and (
             self._storage(node) == "extern" or node.name in self._libs
         ):
             # an extern one is reserved (7.1.3), a static one hides the
@@ -754,6 +820,11 @@ class Exporter:
                 getattr(node, "coord", None), f"RejectUnsupported({node.name} {what})"
             )
         if self._storage(node) == "extern":
+            if node.name in _STREAMS:
+                self._reject(
+                    getattr(node, "coord", None),
+                    f"RejectUnsupported(extern {node.name} in a block)",
+                )
             if node.init is not None:
                 # 6.7.9p5
                 self._reject(
@@ -820,13 +891,13 @@ class Exporter:
             self._pack = None
 
     def _parse(self, path: str) -> tuple[Any, ...]:
-        """A unit as gcc -E gives it: its lines, each source line's index
+        """A unit as gcc -E gives it: its lines, each source line's indices
         in them, and its tree."""
         src = _cpp(path)
         lines = src.split("\n")
         # each line as pycparser numbers it; a marker or a #pragma is no
         # source line
-        at: dict[tuple[str, int], int] = {}
+        at: dict[tuple[str, int], list[int]] = {}
         file_, n = path, 1
         for i, text in enumerate(lines):
             m = _MARKER.match(text)
@@ -835,23 +906,33 @@ class Exporter:
                 continue
             if not text.startswith("#"):
                 key = (file_, n)
-                at[key] = -1 if key in at else i
+                prev = at.get(key)
+                if prev is None:
+                    at[key] = [i]
+                elif prev and prev[-1] == i - 2 and _MARKER.match(lines[i - 1]):
+                    # a piece: gcc splits a line around a system header's
+                    # macro, and after the last #include
+                    prev.append(i)
+                elif prev and not any(lines[j].strip() for j in prev):
+                    at[key] = [i]
+                else:
+                    at[key] = []
             n += 1
-        # each rewritten line's columns, to the source's
+        # each rewritten piece's columns, to the source's
         srcs: dict[str, list[str]] = {}
-        cols: dict[tuple[str, int], dict[int, int]] = {}
-        self._cols[path] = (at, cols)
-        for (file_, n), i in at.items():
+        cols: dict[int, dict[int, int]] = {}
+        self._cols[path] = (lines, at, cols)
+        for (file_, n), pieces in at.items():
             if file_ not in srcs:
                 try:
                     with open(file_, encoding="utf-8", errors="replace") as f:
                         srcs[file_] = f.read().split("\n")
                 except OSError:
                     srcs[file_] = []
-            if i >= 0 and n <= len(srcs[file_]):
+            for i in pieces if n <= len(srcs[file_]) else []:
                 m = _col_map(lines[i], srcs[file_][n - 1])
                 if m is not None:
-                    cols[file_, n] = m
+                    cols[i] = m
         try:
             tree = _Parser().parse(src, filename=path)
         except Exception as exc:
@@ -926,7 +1007,7 @@ class Exporter:
                 ext[name] = fn
         # an internal name an earlier unit has, or any unit's external one,
         # is renamed
-        self._fnames = set(_HEAP_PROTOS)
+        self._fnames = set(_LIB_PROTOS)
         self._hoist, self._xobj, self._xdefs = {}, {}, {}
         prior: set[str] = set()
         maps = []
@@ -935,7 +1016,10 @@ class Exporter:
             for node in tree.ext:
                 if _is_object(node) and node.name not in gname:
                     n = node.name
-                    if link[n][1]:
+                    if n in _STREAMS:
+                        # the library's name, a local renamed instead
+                        gname[n] = n
+                    elif link[n][1]:
                         clash = n in inner or n in prior or n in ext
                         gname[n] = fresh(n) if clash else n
                     else:
@@ -1065,7 +1149,7 @@ class Exporter:
                 if base is ent:
                     statics.append(ent)
                     continue
-                if ent["defined"] and base["defined"]:
+                if ent["defined"] and base["defined"] and "stream" not in ent:
                     # 6.9p5, a tentative definition one too (6.9.2p2)
                     name = back.get(ent["name"], ent["name"])
                     self._reject(
@@ -1095,7 +1179,7 @@ class Exporter:
         result: dict = {
             "file": os.path.basename(paths[0]),
             "functions": funcs,
-            "schema_version": 21,
+            "schema_version": 22,
         }
         # one called before its declaration is left out, so validate rejects
         # the call as undeclared (UnknownFunction)
@@ -1152,7 +1236,7 @@ class Exporter:
             elif isinstance(node, c_ast.FuncDef):
                 funcs.append(self._func(node))
             elif isinstance(node, c_ast.Decl) and isinstance(node.type, c_ast.FuncDecl):
-                if node.name in _HEAP_PROTOS:
+                if node.name in _LIB_PROTOS:
                     self._lib_decl(node)
                 else:
                     self._fn_decl(node, False)
@@ -1177,9 +1261,9 @@ class Exporter:
                 isinstance(node, c_ast.Decl)
                 and isinstance(node.type, (c_ast.Struct, c_ast.Union))
                 and not node.name
-                and node.type.decls is not None
             ):
-                # bare struct or union definition at file scope
+                # bare struct or union definition at file scope, or a tag
+                # declared incomplete (6.7.2.3p7)
                 self._register_struct(node.type, getattr(node, "coord", None))
             elif isinstance(node, c_ast.Decl) and isinstance(node.type, c_ast.Enum):
                 # bare enum definition at file scope: enum E { A, B };
@@ -1455,9 +1539,10 @@ class Exporter:
         return self._local_type(t)
 
     def _check_dim(self, dim: object, coord: object) -> None:
-        """An array length naming anything but an enumeration constant makes
-        a variable length array, which is not supported."""
-        if any(n not in self._enum_consts for n in _names(dim)):
+        """An array length naming anything but an enumeration constant or
+        an offsetof's type and members makes a variable length array, which
+        is not supported."""
+        if any(n not in self._enum_consts for n in _names(dim, True)):
             self._reject(coord, "RejectVLA")
 
     def _local_type(self, node: object) -> object:
@@ -1509,7 +1594,7 @@ class Exporter:
                     getattr(p, "coord", None),
                     "RejectUnsupported(parameter without a name)",
                 )
-            if p.name in _HEAP_PROTOS and p.name in self._libs:
+            if p.name in _LIB_PROTOS and p.name in self._libs:
                 # it hides the declared function (6.2.1p4)
                 self._reject(
                     getattr(p, "coord", None),
@@ -1532,12 +1617,13 @@ class Exporter:
     # ── function ──────────────────────────────────────────────────────────────
 
     def _lib_decl(self, node: c_ast.Decl) -> None:
-        """A file-scope function declaration: one of C11 7.22.3's four, with
+        """A file-scope function declaration: one of the library's, with
         its own prototype; a repeated identical one is one declaration
         (6.7p3)."""
         coord = getattr(node, "coord", None)
         name = node.name
-        proto = _HEAP_PROTOS[name]
+        ret0, params0, clause = _LIB_PROTOS[name]
+        bad = f"RejectUnsupported({name} not its {clause} prototype)"
         st = self._storage(node)
         if st not in ("", "extern"):
             self._reject(coord, f"RejectUnsupported(storage {st} on {name})")
@@ -1555,14 +1641,15 @@ class Exporter:
             if isinstance(ret_decl, c_ast.PtrDecl)
             else self._scalar_type(ret_decl)
         )
-        # a prototype need name no parameter (6.7.6.3p1)
+        # a prototype need name no parameter (6.7.6.3p1), and () is none
+        if func_decl.args is None:
+            self._reject(coord, bad)
+        args = func_decl.args.params
         params: list[object] = []
         self._plist += 1
-        for p in func_decl.args.params if func_decl.args else []:
+        for p in [] if self._void_params(args) else args:
             if isinstance(p, c_ast.EllipsisParam):
-                self._reject(
-                    coord, f"RejectUnsupported({name} not its 7.22.3 prototype)"
-                )
+                self._reject(coord, bad)
                 raise Reject("unreachable")
             ty = _no_typedef(self._param_type(p.type))
             # a parameter's own qualifier is not its type's (6.7.6.3p15)
@@ -1570,8 +1657,8 @@ class Exporter:
                 ty = ty["type"]
             params.append(ty)
         self._plist -= 1
-        if (_no_typedef(ret), params) != proto:
-            self._reject(coord, f"RejectUnsupported({name} not its 7.22.3 prototype)")
+        if (_no_typedef(ret), params) != (ret0, params0):
+            self._reject(coord, bad)
         if name not in self._libs:
             self._libs.append(name)
 
@@ -1662,7 +1749,7 @@ class Exporter:
 
     def _func(self, node: c_ast.FuncDef) -> dict:  # type: ignore[type-arg]
         decl = node.decl
-        if decl.name in _HEAP_PROTOS:
+        if decl.name in _LIB_PROTOS:
             # C11 7.1.3: the name is reserved
             self._reject(
                 getattr(decl, "coord", None),
@@ -1735,7 +1822,7 @@ class Exporter:
                 )
             if isinstance(item, c_ast.StaticAssert):
                 self._static_assert(item)
-            elif fn and item.name not in _HEAP_PROTOS:
+            elif fn and item.name not in _LIB_PROTOS:
                 self._fn_decl(item, True)
             elif _is_object(item) and set(item.storage or []) & {"static", "extern"}:
                 self._block_static(item)
@@ -1822,7 +1909,7 @@ class Exporter:
             # a for declaration (6.8.5p3), or not an object in a block
             self._reject(coord, f"RejectUnsupported({st} declaration here)")
         ty = self._obj_type(node)
-        if node.name in _HEAP_PROTOS and node.name in self._libs:
+        if node.name in _LIB_PROTOS and node.name in self._libs:
             # it hides the declared function (6.2.1p4)
             self._reject(
                 coord, f"RejectUnsupported({node.name} hides the library function)"
@@ -1958,8 +2045,15 @@ class Exporter:
 
     # ── lvalues ───────────────────────────────────────────────────────────────
 
+    def _no_stream_store(self, node: c_ast.ID) -> None:
+        """A store to a standard stream, or its address taken: the library
+        writes to the stream it names, not to the object's value."""
+        if self._resolve(node.name) in _STREAMS:
+            self._reject(node.coord, "RejectUnsupported(store to a standard stream)")
+
     def _lv(self, node: object) -> dict:  # type: ignore[type-arg]
         if isinstance(node, c_ast.ID):
+            self._no_stream_store(node)
             return self._expr(node)
         if isinstance(node, c_ast.ArrayRef):
             return {
@@ -2019,7 +2113,7 @@ class Exporter:
             if (
                 local is None
                 and node.name in self._fnames
-                and node.name not in _HEAP_PROTOS
+                and node.name not in _LIB_PROTOS
             ):
                 e = self._fdecls.get(node.name)
                 inner = [sc for sc in self._scopes if sc.get(node.name) == ""]
@@ -2097,6 +2191,13 @@ class Exporter:
         if isinstance(node, c_ast.StructRef):
             return self._member(node)
 
+        # pycparser reads offsetof itself, a keyword
+        if (
+            isinstance(node, c_ast.FuncCall)
+            and getattr(node.name, "name", None) == "offsetof"
+        ):
+            return self._offsetof(node)
+
         if isinstance(node, c_ast.FuncCall):
             # a name no object has is a function's, called by name; any
             # other callee is a pointer to a function (6.5.2.2p1)
@@ -2110,12 +2211,12 @@ class Exporter:
                 return {"args": args, "fn": fn, "kind": "callptr"}
             name = node.name.name
             # called before its declaration: undeclared (6.5.1p2)
-            if name in _HEAP_PROTOS and name not in self._libs:
+            if name in _LIB_PROTOS and name not in self._libs:
                 self._unseen.add(name)
             call = {"args": args, "kind": "call", "name": self._ren.get(name, name)}
             e = self._fdecls.get(name)
             inner = [sc for sc in self._scopes if sc.get(name) == ""]
-            if name not in _HEAP_PROTOS and (e is None or not (e["file"] or inner)):
+            if name not in _LIB_PROTOS and (e is None or not (e["file"] or inner)):
                 # no declaration visible (6.5.1p2)
                 self._reject(node.coord, f"RejectUnsupported({name} undeclared)")
             if name in self._undef:
@@ -2199,6 +2300,31 @@ class Exporter:
             getattr(node, "coord", None), f"RejectUnsupported({type(node).__name__})"
         )
         raise Reject("unreachable")
+
+    def _offsetof(self, node: c_ast.FuncCall) -> dict[str, Any]:
+        """offsetof(type, member-designator) (C11 7.19p3), the repo's
+        stddef.h's macro: the type and the designator's steps, written as
+        an initializer's designators are, which the importer folds to the
+        offset; without stddef.h, undeclared."""
+        hdr = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "include", "stddef.h"
+        )
+        if not any((m := _MARKER.match(t)) and m[2] == hdr for t in self._lines):
+            self._reject(node.coord, "RejectUnsupported(offsetof undeclared)")
+        ty, d = node.args.exprs
+        path: list[dict[str, Any]] = []
+        while isinstance(d, (c_ast.StructRef, c_ast.ArrayRef)):
+            if isinstance(d, c_ast.StructRef):
+                path.append({"field": d.field.name})
+            else:
+                path.append({"index": self._expr(d.subscript)})
+            d = d.name
+        path.append({"field": d.name})
+        return {
+            "kind": "offsetof",
+            "path": path[::-1],
+            "type": self._local_type(ty.type),
+        }
 
     def _string(self, node: c_ast.Constant) -> list[int]:
         """A string literal's bytes, without the null (C11 6.4.5). pycparser
@@ -2303,14 +2429,16 @@ class Exporter:
         return False
 
     def _index(self, coord: Any) -> int:
-        """The preprocessed line coord names."""
-        i = self._at.get((coord.file, coord.line))
-        if i is None or i < 0:
-            # -1: a header included twice, without a guard
-            why = "not found" if i is None else "read twice"
+        """The preprocessed line coord names: of a line gcc split, the last
+        piece starting at or before its column, gcc padding each piece to
+        its source column."""
+        at = self._at.get((coord.file, coord.line))
+        if not at:
+            # []: a header included twice, without a guard
+            why = "not found" if at is None else "read twice"
             self._reject(coord, f"RejectUnsupported(source line {why})")
             raise Reject("unreachable")
-        return i
+        return _piece(self._lines, at, coord.column - 1)
 
     def _unary_expr(self, node: c_ast.UnaryOp) -> dict:  # type: ignore[type-arg]
         op = node.op
@@ -2359,6 +2487,8 @@ class Exporter:
                 and self._resolve(base.name) in self._register
             ):
                 self._reject(coord, "RejectUnsupported(address of register object)")
+            if isinstance(node.expr, c_ast.ID):
+                self._no_stream_store(node.expr)
             return {"e": self._expr(node.expr), "kind": "addrof"}
         if op == "*":
             return {"e": self._expr(node.expr), "kind": "deref"}

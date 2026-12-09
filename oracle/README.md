@@ -32,12 +32,21 @@ Input is read from stdin by default.  Pass a file path as an optional fourth arg
 
 `UBSAN_OPTIONS=report_error_type=1:print_summary=1` is exported before running the binary so each sanitizer report ends with a `SUMMARY:` line, and `ASAN_OPTIONS=detect_invalid_pointer_pairs=2` so a build with `pointer-compare,pointer-subtract` checks that `<`, `<=`, `>`, `>=` and `-` take two pointers into one object, null ones included.
 
+A `<bench-dir>` holding `main.c` and no `prog.c` is a program-level program, and its fourth argument is a vector file, `{"argv": [...], "stdin": "..."}`.  Every `.c` file in the directory, `main.c` first and the rest in name order, is compiled with the same flags to `driver`, which is run as `./driver` from its own directory, so `argv[0]` is `./driver`, with the vector's `argv` after it and its `stdin` as UTF-8 bytes.  The script prints one line, the result as the program's baseline gives it (see below), and exits 0 whenever the program ran, whatever its exit code:
+
+```
+$ bash oracle/run_native.sh gcc "" <dir> v.json     # v.json: {"argv": ["a b", "c"], "stdin": "x;y"}
+rc=3;out=./driver\x0aa b\x0ac\x0ax\x3by;err=
+```
+
 Named error messages on stderr:
 
 | Condition | Message |
 |-----------|---------|
-| compilation fails | `CompileError: failed to compile harness for <path>` |
-| binary exits nonzero | `RuntimeError: binary exited with code N` |
+| compilation fails | `CompileError: failed to compile harness for <path>`, or for a program `CompileError: failed to compile <dir>` |
+| binary exits nonzero | `RuntimeError: binary exited with code N` (function-level only) |
+| a program times out or is killed by a signal | `RuntimeError: driver timed out`, `RuntimeError: driver killed by signal N` |
+| a program without a vector file, or a vector with `env` | `RunNativeError: ...` |
 
 ---
 
@@ -68,6 +77,8 @@ Each input is classified in this order:
 | **DEFINED** | both plain builds exit 0 with identical stdout; all three sanitizer builds exit 0 with that same stdout; and a second run of the plain-gcc binary produces the same output (non-determinism check) |
 | **DISAGREE** | plain gcc and plain clang produce different stdout while every sanitizer build is clean; generation fails and reports the program, input, and both outputs |
 
+A program-level program's vector is classified in the same order over its stdout, stderr and exit code, a nonzero exit code a result and not a failure: UB on a sanitizer build's `SUMMARY:` line (a leak is LEAK, a stack overflow RESOURCE); RESOURCE on a timeout or a signal; DEFINED when all five builds agree on all three and a second plain-gcc run gives the same (NONDETERMINISTIC when it does not); DISAGREE when plain gcc and plain clang differ while no sanitizer build has a `SUMMARY:` line.
+
 A program whose output differs between two runs of the plain-gcc binary (e.g., prints a pointer address) would otherwise be classified DEFINED but is instead reported as non-deterministic, causing generation to fail.  The detection approach is two separate runs; the second run's output is compared to the first.
 
 ---
@@ -81,6 +92,8 @@ A program whose output differs between two runs of the plain-gcc binary (e.g., p
 | `bench/baseline/<name>.ub.txt` | UB cases: `input<TAB>check-name` (created only when non-empty) |
 | `bench/baseline/<name>.resource.txt` | RESOURCE cases: `input<TAB>reason` (created only when non-empty) |
 | `bench/baseline/oracle-env.json` | compiler versions and exact flags per build |
+
+For a program-level program each line's input is the vector's path from the repo root, `bench/corpus/<name>/vectors/<v>.json`, and a DEFINED line's output is `rc=<status & 255>;out=<stdout>;err=<stderr>`.  In stdout and stderr a backslash is written as two backslashes, and `;` and every byte outside 0x20-0x7e as a backslash, `x` and two lowercase hex digits, so the line holds no tab or newline of its own.
 
 ---
 
