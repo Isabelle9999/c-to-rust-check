@@ -849,8 +849,9 @@ pointer always finds its dead block.
 
 **Not yet supported**: `sizeof e` of an expression
 in a constant expression (`NotConstant` in a case label or assertion,
-rejected when read in an enumerator, `RejectVLA` from the front end in an
-array length, and rejected when read in a designator's index; `sizeof` of
+rejected when read in an enumerator, `RejectUnsupported(sizeof e in an
+array length)` from the front end in an array length that names objects
+only under `sizeof`, and rejected when read in a designator's index; `sizeof` of
 a type is supported everywhere); a cast between a pointer and an integer
 in a constant expression (`static uintptr_t u = (uintptr_t)&a;` is
 `NotConstantInit`, which 6.6p7 and p9 allow, though gcc and clang accept
@@ -4241,6 +4242,125 @@ Sanitizers do not detect every kind of undefined behavior, so DEFINED means no
 sanitizer reported any, not that none exists; the planned detection mode
 narrows that gap. On DEFINED inputs this semantics must match both gcc and
 clang.
+
+### Battery 01's executable vectors
+
+**What runs.** `scripts/fetch_battery.sh` fetches Battery 01 of the public
+test corpus at its pinned commit, a sparse checkout of
+`Public-Tests/B01_synthetic` in the user's cache, and nothing of it enters
+the repo; a cached checkout with an edited, added or ignored file is
+refused, not used.  `bench/battery.py` runs its 43 executable test cases, the ones
+with `test_case/src/*.c` and `test_vectors/` and no `runner/src/main.rs`;
+the library test cases, whose vectors drive a harness in another language,
+are not run.  A test case's `.c` files are its translation units, given to
+`crun` as a directory, and each vector, `test_vectors/*.json`, runs as
+`main` with `argv[0]` `./driver`, then its `argv`, and its `stdin`
+(§5.20).  A vector not marked `has_ub` runs in defined mode
+(`crun --outcome`); one marked `has_ub`, with any value, runs in
+detection mode (`crun --outcome --detect`) and is left out of the pass count, its trap, J.2 entry and
+location listed beside its `has_ub` text and note in the results' UB
+report, the `has_ub` text being the value when it is a string, as the
+corpus uses it to describe the undefined behavior.  A vector not marked
+`has_ub` that exits also runs in detection mode, and when that run traps,
+its trap, J.2 entry and location go in the UB report with `(not marked)`
+as its `has_ub` text, its outcome still the defined-mode run's; at the
+pinned commit that is `009_stack_buffer_overflow`'s
+`test08_overflow_int1.json`, a pass whose `atoi` of 9000000000 is outside
+`int`'s range (7.22.1p1), `convRange`, J.2 119.  The exit code
+compared is `status & 255` against the vector's `rc`, 0 when absent,
+`rc` itself unmasked, so a vector expecting 256 or -1 never passes;
+stdout and stderr are compared as bytes when the pattern is exact, the
+default when `is_regex` is absent, and with Python's `re.search` when it
+is a regex.  The vectors' regexes are written for a regex engine whose
+syntax is not Python's, so each is translated and any construct beyond the
+corpus's few stops the run rather than being read as Python would read
+it: `$` is the end of the text only (`\Z`), an escape of an ASCII
+character that is neither a letter nor a digit is that character, `\d`,
+`\s`, `\w`, their negations and `\n`, `\t`, `\r` are kept, and
+alternation, groups, repetition other than `*`, `\b`, `\<` and nested or
+set-operation classes are refused.  A vector with `env` is reported as
+unsupported.
+
+**Outcomes.** Each vector is one of: pass; fail, its exit code, stdout or
+stderr not the vector's; rejected, by the front end or `validate`, with the
+reason; unsupported (env); trapped, on a vector not marked `has_ub`; out of
+fuel, with the fuel used; resource (memory); has_ub, for every vector
+marked so; and a test case with no vector is listed as no vectors.  The
+results give two pass fractions: over every vector not marked `has_ub`,
+and over the vectors not marked `has_ub` of the test cases neither
+rejected nor unsupported.  At the pinned commit 139 vectors pass, 70 are
+rejected (one of them marked `has_ub`), 12 more are marked `has_ub`, and
+none fails, traps or runs out of fuel: 139/208 (66.8%) of the vectors
+not marked `has_ub` pass, and 139/139 (100.0%) of those of accepted test
+cases.  `008_long_run`'s only vector is `76.json.bak`, set aside in the
+corpus, so it has no vectors.
+
+**Rejection reasons.**
+
+- `RejectFloat`: the program names a floating type or writes a floating
+  constant, and the semantics has no floating types.
+- `RejectUnsupported(include <math.h>)`: the program includes `math.h`,
+  whose functions are all on floating types, so the repo has no such
+  header.
+- `RejectUnsupported(typedef to non-scalar: house_t: RejectFloat)` and
+  `RejectUnsupported(typedef to non-scalar: raw_double_t: RejectFloat)`: a
+  typedef of a struct or union with a `double` member; the front end
+  rejects the member's floating type, and the typedef's reason carries
+  that cause after its name.  A typedef of a struct or union without one
+  is supported.
+- `RejectVLA`: `031_disjoint_arrays`'s `int out[len]`, whose length `len`
+  is a parameter, is a variable length array (6.7.6.2p4), and the
+  semantics has none.
+- `RejectUnsupported(sizeof e in an array length)`:
+  `037_cast_to_char_ptr_int_no_strict_aliasing`'s `char raw[sizeof(x)]`
+  is not a variable length array: `sizeof(x)` is an integer constant
+  expression (6.6p6), so by 6.7.6.2p4 the array has a constant size, and
+  gcc and clang with `-Wvla` accept it.  `sizeof e` is not yet an integer
+  constant expression here (§5.2), so this defined program is rejected: a
+  front-end gap, whose fix, `sizeof` in an array length through the
+  elaborator, is a later item.
+- `RejectUnsupported(include <alloca.h>)`: `alloca` is not a standard
+  function, and the repo's standard headers do not include its header.
+- `RejectUnsupported(preprocessor: iso646.h: No such file or directory)`:
+  the repo's standard headers do not include `iso646.h` (7.9).
+- `RejectUnsupported(fread undeclared)`: the program reads its input with
+  `fread` (7.21.8.1), which the repo's `stdio.h` does not declare.
+
+**Explanations.** Every vector not marked `has_ub` that fails, traps or
+runs out of fuel also runs under plain gcc and clang builds of its test
+case: the `.c` files in name order, the oracle's flags without `-Werror`
+and with `-I` the source directory, each built as `driver` in its own
+directory and run from it.  `-Werror` is the repo's own rule, and a
+warning changes no generated code.  `bench/battery01/causes.json` maps
+`<test case>/<vector file>` to its `kind` and `cause`.  The kind
+`compilers` holds when the semantics exited and both builds give its exit
+code, stdout and stderr byte for byte, so that the vector's expectation
+is what differs, for example glibc against the reference's C library;
+otherwise the vector is a `divergence`, with an `id`, `D1`, `D2` and so
+on, whose paragraph here, starting with the id in bold and a period
+(`**D1.**`), gives its cause in the semantics, the C clause and what a
+fix would take.  A vector is unexplained when it has no entry, its
+entry's kind is not the computed one, a build fails or a run times out,
+or no paragraph of this subsection starts with its divergence's id; an
+entry for a vector that passes, is rejected or does not exist is
+unexplained too.
+At the pinned commit no vector needs an explanation, so `causes.json` is
+empty and no divergence is recorded.
+
+**Running it.** `python3 bench/battery.py` fetches the corpus, runs every
+vector and writes `bench/battery01/results.md`, exiting 1 when a vector
+is unexplained; `--root DIR` runs a checkout already on disk.
+`python3 bench/battery.py --check` regenerates the results in memory and
+exits 1, printing a unified diff, when they differ from the committed
+file, or when a vector is unexplained.  The `battery` job of
+`scripts/ci_local.sh` and `.github/workflows/ci.yml` runs
+`bash scripts/fetch_battery.sh && python3 bench/battery.py --check`, so a
+change to the semantics or the front end that moves any vector's outcome,
+detail, steps or UB report line, or leaves a vector unexplained, fails CI
+until the results are regenerated and committed.  The corpus is fetched
+once and then read from the fetch script's cache, keyed by the pinned
+commit; the workflow keeps that directory with `actions/cache` under the
+same key.
 
 ---
 

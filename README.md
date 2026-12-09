@@ -109,6 +109,11 @@ undefined with the entry and location, or stopped by a resource limit, a
 program's stdout and stderr with each. A defined result that the order of a call
 and the rest of its expression can change, an order C leaves unspecified
 (`f(p) + g(p)` with both writing `*p`), is reported with its location.
+Battery 01 of the public test corpus's executable vectors run under the
+semantics: 139/208 (66.8%) of the vectors not marked undefined pass, and
+139/139 (100.0%) of those of the test cases it accepts, the rest rejected
+with a reason and every failing vector explained, of which there are none
+(`bench/battery01/results.md`).
 The first refinement proof exists: for one corpus program, a safe Rust
 translation returns the C result on every defined input, and an off-by-one
 translation provably does not. See `docs/adr/0016-first-refinement-proof.md`.

@@ -254,6 +254,39 @@ jobs:
       - run: lake build
       - run: lake test
       - run: bash scripts/translation_validate.sh
+  battery:
+    # battery 01's vectors regenerated against bench/battery01/results.md;
+    # the corpus checkout is cached by the commit fetch_battery.sh pins
+    runs-on: ubuntu-latest
+    container:
+      image: ubuntu:26.04
+      options: --cap-add=SYS_PTRACE
+    env:
+      XDG_CACHE_HOME: /opt/cache
+    steps:
+      - name: toolchain from ubuntu 26.04's archive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends $BASE_PKGS $GCC_PKGS $CLANG_PKGS
+          update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-15 100
+          update-alternatives --install /usr/bin/clang clang /usr/bin/clang-21 100
+      - uses: actions/checkout@v4
+      - name: python 3.13.13
+        run: |
+          curl -LsSf https://astral.sh/uv/$UV_VERSION/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh
+          uv venv --seed --python $PY_VERSION /opt/py
+          echo /opt/py/bin >> "$GITHUB_PATH"
+      - run: pip install -r requirements.txt
+      - uses: leanprover/lean-action@v1
+      - name: pinned corpus commit
+        id: pin
+        run: echo "commit=$(sed -n 's/^commit=//p' scripts/fetch_battery.sh)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: /opt/cache/lean-c-semantics/battery01-${{ steps.pin.outputs.commit }}
+          key: battery01-${{ steps.pin.outputs.commit }}
+      - name: run battery 01 and check for drift
+        run: bash scripts/fetch_battery.sh && python3 bench/battery.py --check
   proofs:
     runs-on: ubuntu-latest
     steps:
