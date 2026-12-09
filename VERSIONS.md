@@ -43,7 +43,8 @@ Semantics version 22 → 23: `fread` (C11 7.21.8.1, ADR 0040) on the
 standard streams, a step of `ioCall` as `fgets` is: the stream, then the
 request `size * nmemb` modulo 2^64; a request of 0 gives 0, a null
 pointer then `nullArg` in detection mode; otherwise the destination
-checked as `fgets`'s, 0 from stdout or stderr, and from stdin the
+checked as `fgets`'s and for the whole request, as `memset`'s, so a
+request past it traps, 0 from stdout or stderr, and from stdin the
 request's bytes, or all it has, stored and read, the result `nmemb` or
 the bytes read divided by `size`, a partial element at the end stored
 and not counted, as glibc 2.43.  Battery 01's two `028_strchr` vectors,

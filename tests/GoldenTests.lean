@@ -5780,7 +5780,7 @@ private def runIo : IO Unit := do
     (11, [255, 0], 2549999, "", ""), (18, [], 1, "", ""),
     -- fread: the bytes read, a partial element stored and not counted
     (23, b "abc", 3, "abc", ""), (24, [1, 0, 0, 0, 2, 3], 1017699, "", ""), (25, b "q", 113, "", ""),
-    (26, [], 0, "", ""), (27, b "abcd\nxy", 3120, "abcd\n", ""), (28, b "abc", 3, "", "")]
+    (26, [], 0, "", ""), (27, b "abcd\nxy", 3120, "abcd\n", "")]
   for (k, i, v, so, se) in defs do
     for d in [false, true] do
       match ← runSrcIO src [.scalar (vi32 k)] i d with
@@ -5796,9 +5796,12 @@ private def runIo : IO Unit := do
     -- fgets at the end, n <= 0 and n > 1, with s null, a literal, one past
     (19, [], .nullArg, .nullDeref, 81, ""), (20, [], .nullArg, .nullDeref, 82, ""),
     (21, [], .literalWrite, .literalWrite, 83, ""), (22, [], .arrayArg, .oobDeref, 84, ""),
-    -- fread's ptr null, one byte short, a literal; a stream not one of the three
+    -- fread's request past ptr with stdin short, ptr null, one byte short,
+    -- a literal; a stream not one of the three; a request of all of size_t
+    (28, b "abc", .arrayArg, .oobDeref, 117, ""),
     (29, [], .nullArg, .nullDeref, 119, ""), (30, b "abcdefghi", .arrayArg, .oobDeref, 120, ""),
-    (31, [], .badStream, .badStream, 121, ""), (32, b "ab", .literalWrite, .literalWrite, 122, "")]
+    (31, [], .badStream, .badStream, 121, ""), (32, b "ab", .literalWrite, .literalWrite, 122, ""),
+    (34, b "abc", .arrayArg, .oobDeref, 126, "")]
   for (k, i, dt, dm, line, so) in undefs do
     for d in [false, true] do
       let t := if d then dt else dm
@@ -5826,10 +5829,9 @@ private def runIo : IO Unit := do
   let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
   IO.FS.writeFile s!"{tmpDir}/t.c" cSrc
   -- the undefined cases' null arguments, unset array and short buffer,
-  -- which the compilers see; gcc's -O2 fortify off, whose fread check
-  -- aborts case 28 though 7.21.8.1 stores only the bytes read
+  -- which the compilers see
   for (compilerPath, compilerName, off) in [("/usr/bin/gcc", "gcc", #["-Wno-nonnull",
-      "-Wno-maybe-uninitialized", "-Wno-stringop-overflow", "-Wno-attribute-warning", "-U_FORTIFY_SOURCE"]),
+      "-Wno-maybe-uninitialized", "-Wno-stringop-overflow", "-Wno-attribute-warning"]),
       ("/usr/bin/clang", "clang", #["-Wno-nonnull"])] do
     if !(← System.FilePath.pathExists compilerPath) then
       throw (IO.userError s!"io: compiler not found: {compilerPath}")

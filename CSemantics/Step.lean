@@ -823,9 +823,10 @@ def ioCall (mem : Mem) (env : Env) (files : Std.HashMap BlockId Nat)
       if req == 0 then
         if env.detect && q.addr == 0 then throw (.trapped .nullArg)
         return (mem, io, ul 0)
-      -- ptr at a byte of a live, modifiable array
+      -- ptr a live, modifiable array of the whole request, at most one
+      -- past the block, as memset
       let _ ← (storeBytes mem q []).mapError (arg ∘ memTrap)
-      let _ ← (loadBytes mem q 1).mapError (arg ∘ memTrap)
+      let _ ← (loadBytes mem q (min req (bytesLeft mem q + 1))).mapError (arg ∘ memTrap)
       if k != 0 then return (mem, io, ul 0)
       let bs := io.stdin.take req
       let m ← (storeChars env.detect mem q bs).mapError arg

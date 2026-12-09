@@ -3337,9 +3337,9 @@ any call depth (C11 5.1.2.2).
   one `deadDeref`, one past the array `oobDeref` and a literal
   `literalWrite`, at the end of stdin and with `n <= 0` too.  `fread`
   checks `ptr` the same way after the stream when the request is not 0,
-  so on stdout too, and stores through the ordinary store, so the bytes
-  past the array are `oobDeref` when stdin has them and none when it has
-  fewer; with a request of 0, a null `ptr` is `nullArg` in detection mode
+  so on stdout too, and as an array of the whole request, as `memset`
+  checks its destination, so a request past the array is `oobDeref`
+  however few bytes stdin has; with a request of 0, a null `ptr` is `nullArg` in detection mode
   (7.1.4p1) and nothing in defined mode, as `memcmp`'s with a size of 0.
   These accesses are the library's through its pointer arguments
   (7.1.4p1), so in detection mode `puts`', `fputs`', `fgets`' and
@@ -3430,17 +3430,17 @@ a line past its array, with its output so far, the first three `nullArg`,
 storing nothing into a null `s`, at the end of stdin and with `n == 0`, a
 literal and one past an array, trap `nullDeref` twice, `literalWrite` and
 `oobDeref`, in detection mode `nullArg` twice, `literalWrite` and
-`arrayArg`.  f(23) to f(28), `fread`, against gcc and clang as the
-defined cases above, gcc's with its `-O2` fortify off, whose check
-aborts f(28), a request past the array with fewer bytes on stdin: the
-bytes read, a 4-byte element cut after two bytes stored and not counted,
-a request of 0 by either factor, a read from stdout, one stdin position
-for `fread`, `fgets` and `getchar`, and a request past the array with
-fewer bytes; f(29) to f(32), a null `ptr`, a byte past the array, a
-stream that is not one and a literal, trap `nullDeref`, `oobDeref`,
-`badStream` and `literalWrite`, in detection mode `nullArg`, `arrayArg`,
-`badStream` and `literalWrite`; f(33), a null `ptr` with a request of
-0, `nullArg` in detection mode and 0 in defined mode, as glibc.
+`arrayArg`.  f(23) to f(27), `fread`, against gcc and clang as the
+defined cases above: the bytes read, a 4-byte element cut after two
+bytes stored and not counted, a request of 0 by either factor, a read
+from stdout, and one stdin position for `fread`, `fgets` and `getchar`;
+f(28) to f(32) and f(34), a request past the array with fewer bytes on
+stdin, a null `ptr`, a byte past the array, a stream that is not one, a
+literal and a request of `(size_t)-1`, trap `oobDeref`, `nullDeref`,
+`oobDeref`, `badStream`, `literalWrite` and `oobDeref`, in detection
+mode `arrayArg`, `nullArg`, `arrayArg`, `badStream`, `literalWrite` and
+`arrayArg`; f(33), a null `ptr` with a request of 0, `nullArg` in
+detection mode and 0 in defined mode, as glibc.
 `runStdDecls` also renders a program that declares `exit`
 itself and no allocation function, and compiles it, and reads `offsetof`
 as a value, an array length and an assertion's, and rejects each

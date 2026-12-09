@@ -58,8 +58,10 @@ outside their blocks. So `char raw[sizeof(x)]`, in
     request `size * nmemb` modulo 2^64. A request of 0 gives 0 and
     touches nothing, but a null `ptr` is `nullArg` in detection mode
     (7.1.4p1), as `memcmp`'s of size 0 is.
-  - Otherwise `ptr` is checked as `fgets`'s `s`, at a byte of a live,
-    modifiable array, before anything is read; stdout or stderr gives 0.
+  - Otherwise `ptr` is checked as `fgets`'s `s`, a live, modifiable
+    array, and as `memset`'s destination, the whole request at most one
+    past its block, before anything is read, so a request past the array
+    traps however few bytes stdin has; stdout or stderr gives 0.
   - On stdin the request's first bytes, or all stdin has, are stored at
     `ptr` by `storeChars` through `argTrap` and dropped from stdin. The
     result, an `unsigned long`, is `nmemb` when all were read and the
@@ -100,12 +102,14 @@ read. `bench/corpus/sizeof_consts` covers the positions but `offsetof`
 end to end against the five builds.
 
 C11 7.1.4p1, 7.21.8.1p2, p3. `runIo` runs `tests/locations/stdio.c`'s
-f(23) to f(28) against gcc and clang at `-O0` and `-O2`, glibc's end of
-file in the middle of an element included, gcc's `-O2` fortify off,
-whose `__fread_chk` aborts f(28), a request past the array that stdin
-cannot fill; f(29) to f(32) trap on their lines and f(33), a null `ptr`
-with a request of 0, is `nullArg` in detection mode and 0 in defined
-mode. With only whole elements stored `runIo` fails; without `ioFoot`'s
+f(23) to f(27) against gcc and clang at `-O0` and `-O2`, glibc's end of
+file in the middle of an element included; f(28), a request past the
+array that stdin cannot fill, which gcc's `-O2` `__fread_chk` aborts,
+f(29) to f(32) and f(34), a request of `(size_t)-1`, trap on their
+lines, and f(33), a null `ptr` with a request of 0, is `nullArg` in
+detection mode and 0 in defined mode. With only whole elements stored
+`runIo` fails, and with `ptr` checked at one byte f(28) and f(34) are
+defined and it fails; without `ioFoot`'s
 `fread` case `runEntry`'s order note is missing. `bench/corpus/byte_rows`
 reads stdin in rows of 8 bytes and in 4-byte words with `fread`, ten
 vectors at zero divergence against the five builds.

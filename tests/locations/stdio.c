@@ -113,7 +113,7 @@ int f(int k) {
         fputs(b, stdout);
         return n * 1000 + getchar();
     }
-    /* a request past b, fewer bytes stored */
+    /* undefined: a request past b, though stdin is short */
     if (k == 28) return (int)fread(b, 1, 16, stdin);
     /* undefined */
     if (k == 29) return (int)fread(0, 1, 4, stdin);
@@ -122,5 +122,7 @@ int f(int k) {
     if (k == 32) return (int)fread((char *)"ab", 1, 2, stdin);
     /* a null ptr, nothing to read */
     if (k == 33) return (int)fread(0, 1, 0, stdin);
+    /* undefined: a request of all of size_t */
+    if (k == 34) return (int)fread(b, 1, (size_t)-1, stdin);
     return 0;
 }
