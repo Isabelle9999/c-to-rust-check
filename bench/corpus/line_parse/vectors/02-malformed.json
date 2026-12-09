@@ -1,0 +1,1 @@
+{"argv": [], "stdin": "ok:a 1 fine\n:b 2 no key\nbad line\nx:Q 3 caps\nnum:n abc\ny:{ 4 brace\n"}

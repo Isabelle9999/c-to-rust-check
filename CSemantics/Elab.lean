@@ -238,10 +238,14 @@ private def mkDecl (ctx : TyCtx) (name : String) (ty : CType) (e : CExpr) : CStm
   if ctx.objs.contains name then .obj name ty (.some (castIfNeeded ctx ty e))
   else .decl name ty (.some (castIfNeeded ctx ty e))
 
--- cast args[i] to params[i]'s type. Length-preserving even when args and
--- params differ in length (an arity mismatch validate rejects separately).
+-- cast args[i] to params[i]'s type, and each argument past the parameters,
+-- a variadic call's, to its own type's default argument promotions (C11
+-- 6.5.2.2p7). Length-preserving even when an arity mismatch validate
+-- rejects separately leaves fewer.
 private def castArgsAt (ctx : TyCtx) : List Param → List CExpr → List CExpr
-  | [], args => args
+  | [], args => args.map fun a => match exprCType ctx a with
+    | some t => castIfNeeded ctx (argPromote t) a
+    | none   => a
   | _,  []   => []
   | p :: ps, a :: as' => castIfNeeded ctx p.ty a :: castArgsAt ctx ps as'
 
@@ -958,11 +962,11 @@ private def elabPtrCall (ctx : TyCtx) (fe : CExpr) (args : List CExpr) (n : Nat)
     List CStmt × String × CExpr × Option CType × Nat × TyCtx × List Access :=
   let (pre0, fe', n0, ctx0, a0) := elabExprA ctx fe n
   let (c0, af) := readOf ctx0 fe' a0
-  let (pre, es, n1, ctx1, acc) := elabCallArgs ctx0 [] args n0 af
+  -- the callee's type, which its temporary keeps
+  let sig := fnSig ctx0 fe'
+  let (pre, es, n1, ctx1, acc) := elabCallArgs ctx0 ((sig.map (·.2)).getD []) args n0 af
   let (b, fe'', n2, ctx2) := calleeFirst ctx1 fe' pre n1
-  let sig := fnSig ctx2 fe''
-  (pre0 ++ c0 ++ b ++ pre, calleeName fe, .callPtr fe'' (castArgsAt ctx2 ((sig.map (·.2)).getD []) es),
-   sig.map (·.1), n2, ctx2, acc)
+  (pre0 ++ c0 ++ b ++ pre, calleeName fe, .callPtr fe'' es, sig.map (·.1), n2, ctx2, acc)
 
 mutual
 

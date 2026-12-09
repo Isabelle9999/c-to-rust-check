@@ -1,0 +1,8 @@
+# seed=20260101 count=7
+bench/corpus/line_parse/vectors/01-records.json	rc=0;out=apple           f     12 red and round\x0apear            f     -7 \x0ahammer          t      1 steel head\x0a3 records, 0 bad\x0a;err=
+bench/corpus/line_parse/vectors/02-malformed.json	rc=5;out=ok              a      1 fine\x0a1 records, 5 bad\x0a;err=./driver: line 2: malformed (0 fields)\x0a./driver: line 3: malformed (1 fields)\x0a./driver: line 4: malformed (4 fields)\x0a./driver: line 5: malformed (2 fields)\x0a./driver: line 6: malformed (4 fields)\x0a
+bench/corpus/line_parse/vectors/03-comments.json	rc=0;out=nail            t    250 box of   many\x0a1 records, 0 bad\x0a;err=
+bench/corpus/line_parse/vectors/04-no-newline.json	rc=0;out=last            z     99 no newline\x0a1 records, 0 bad\x0a;err=
+bench/corpus/line_parse/vectors/05-empty.json	rc=0;out=0 records, 0 bad\x0a;err=
+bench/corpus/line_parse/vectors/06-cut.json	rc=1;out=k               v      3 a rest longer than forty bytes is cut s\x0a1 records, 1 bad\x0a;err=./driver: line 1: malformed (1 fields)\x0a
+bench/corpus/line_parse/vectors/07-usage.json	rc=255;out=;err=usage: ./driver < FILE\x0a

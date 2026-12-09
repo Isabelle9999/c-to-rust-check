@@ -387,6 +387,8 @@ inductive Trap where
   | argCount (fn : String)                    -- a call through a declaration without a prototype, its argument count not fn's (6.5.2.2p6)
   | argType  (fn : String)                    -- the same, a promoted argument's type not its parameter's (6.5.2.2p6)
   | badStream                                 -- a stream argument not one of the three, null included (7.1.4p1)
+  | fmtArg                                    -- detection mode: an argument for a conversion's signed or unsigned counterpart whose value is not representable in both (7.21.6.1p9, 7.16.1.1p2)
+  | scanRange                                 -- a formatted input conversion's result that its object cannot represent, or an object of the conversion's other signedness (7.21.6.2p10, p12)
   deriving Repr, BEq
 
 -- the trap a use of an indeterminate value read from o is
@@ -422,6 +424,8 @@ def Trap.j2 : Trap → List Nat
   | .argCount _ => [38]
   | .argType _ => [39]
   | .badStream => [108]
+  | .fmtArg => [153]
+  | .scanRange => [165]
   | .doubleFree | .invalidFree => [179]
   | .mallocIndet => [180]
   | .reallocIndet => [181]
@@ -433,7 +437,7 @@ def j2Clause : Nat → String
   | 9 | 10 => "6.2.4" | 11 => "6.2.4, 6.7.9, 6.8" | 12 => "6.2.6.1" | 24 | 25 | 26 => "6.3.2.3"
   | 35 | 36 | 37 => "6.5" | 38 | 39 => "6.5.2.2" | 43 => "6.5.3.2" | 45 => "6.5.5" | 46 | 47 | 48 | 49 => "6.5.6"
   | 33 => "6.4.5" | 51 | 52 => "6.5.7" | 53 => "6.5.8" | 64 => "6.7.3" | 88 => "6.9.1"
-  | 108 => "7.1.4"
+  | 108 => "7.1.4" | 153 => "7.21.6.1, 7.21.6.2, 7.29.2.1, 7.29.2.2" | 165 => "7.21.6.2, 7.29.2.2"
   | 179 => "7.22.3.3, 7.22.3.5" | 180 => "7.22.3.4" | 181 => "7.22.3.5"
   | _ => ""
 

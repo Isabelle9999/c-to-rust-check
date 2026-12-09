@@ -676,8 +676,8 @@ private partial def openLens (ctx : TyCtx) (consts : List String) (enums : List 
   | s                => return s
 where go := openLens ctx consts enums
 
--- the library functions a program declared: each name one of 7.22.3's four
--- or 7.21.7's, each once (6.7p3's repeated declarations are merged by the
+-- the library functions a program declared: each name one of 7.22.3's
+-- four, 7.21.6's or 7.21.7's, each once (6.7p3's repeated declarations are merged by the
 -- front end)
 private def parseLibs? (j : Json) : Except String (List String) := do
   let names ← (← j.getArr?).toList.mapM Json.getStr?
@@ -687,15 +687,15 @@ private def parseLibs? (j : Json) : Except String (List String) := do
     else .ok ()
   return names
 
--- CProgram: schema_version must be exactly 22; checked before any other
+-- CProgram: schema_version must be exactly 23; checked before any other
 -- field; the enumerators come first, for the array lengths and assertions,
 -- then the structs and unions
 instance : Lean.FromJson CProgram where
   fromJson? j := do
     let sv ← match j.getObjVal? "schema_version" with
-      | .error _ => .error "schema_version: missing, expected 22"
+      | .error _ => .error "schema_version: missing, expected 23"
       | .ok v    => v.getInt?
-    if sv ≠ 22 then .error s!"schema_version: expected 22, got {sv}"
+    if sv ≠ 23 then .error s!"schema_version: expected 23, got {sv}"
     else do
     let file      ← j.getObjValAs? String       "file"
     let enums     ← match j.getObjVal? "enums" with
@@ -952,7 +952,7 @@ instance : Lean.ToJson CProgram where
   toJson p :=
     let base := [("file",           .str p.file),
                  ("functions",      .arr (p.functions.map toJsonCFunc).toArray),
-                 ("schema_version", .num 22)]
+                 ("schema_version", .num 23)]
     let withEnums := if p.enums.isEmpty then base
       else base ++ [("enums", .arr (p.enums.map toJsonCEnumDef).toArray)]
     let withEnums := if p.structs.isEmpty then withEnums

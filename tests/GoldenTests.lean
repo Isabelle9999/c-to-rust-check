@@ -2184,6 +2184,10 @@ private def trapInput : Trap → Option Int
   | .argCount _ | .argType _ => none
   -- reached by runIo instead
   | .badStream => none
+  -- reached by runPrintf instead
+  | .fmtArg => none
+  -- reached by runScanf instead
+  | .scanRange => none
 
 private def runTrapClasses : IO Unit := do
   let src ← IO.FS.readFile "tests/locations/trap_classes.c"
@@ -2228,8 +2232,8 @@ private def runUbTable : IO Unit := do
     .indetUse, .ptrArithOOB, .deadPtrUse, .crossObjectPtrOp, .noReturnValue "fall",
     .signedOverflow, .badLeftShift, .unsequenced, .literalWrite, .misaligned, .invalidBool,
     .addrTruncated, .aliasViolation, .doubleFree, .invalidFree, .mallocIndet, .reallocIndet,
-    .badFnCall, .argCount "g", .argType "g", .badStream, .unboundVar "x", .notCore "c",
-    .unknownFunction "g", .unknownLabel "L", .unrepresentableLiteral 0 .dec ""]
+    .badFnCall, .argCount "g", .argType "g", .badStream, .fmtArg, .scanRange, .unboundVar "x",
+    .notCore "c", .unknownFunction "g", .unknownLabel "L", .unrepresentableLiteral 0 .dec ""]
   let name (t : Trap) := ((toString (repr t)).splitOn " ").head!.replace "Trap." ""
   let doc ← IO.FS.readFile "docs/semantics.md"
   let sec := ((doc.splitOn "## 5.5 Undefined behavior table").getD 1 "").splitOn "\n## " |>.head!
@@ -3012,7 +3016,7 @@ private def runInits : IO Unit := do
   if ((render vp.prog).splitOn "{.c = ((char)(0))}").length != 3 then
     throw (IO.userError ("inits: rendered union lists not {.c = ((char)(0))}: " ++ render vp.prog))
   -- an array of unknown size reaches the checker only through a document
-  let doc := "{\"schema_version\": 22, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", \"ret\": \"int\", " ++
+  let doc := "{\"schema_version\": 23, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", \"ret\": \"int\", " ++
     "\"params\": [], \"body\": [{\"kind\": \"decl\", \"name\": \"a\", \"type\": {\"array\": \"int\", \"open\": true}}, " ++
     "{\"kind\": \"return\", \"value\": {\"kind\": \"intlit\", \"radix\": 10, \"suffix\": \"\", \"value\": 0}}]}]}"
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse doc) : Except String CProgram))
@@ -3920,7 +3924,7 @@ private def runHeapDecls : IO Unit := do
       throw (IO.userError s!"heap: {src}: expected {want}, got {got}")
   -- a document the front end would never emit: a definition of one of the
   -- four reaches validate, which rejects the reserved name
-  let doc := "{\"schema_version\": 22, \"file\": \"t.c\", \"libs\": [\"malloc\"], \"functions\": " ++
+  let doc := "{\"schema_version\": 23, \"file\": \"t.c\", \"libs\": [\"malloc\"], \"functions\": " ++
     "[{\"name\": \"malloc\", \"ret\": {\"ptr\": \"void\"}, \"params\": [{\"name\": \"n\", " ++
     "\"type\": \"ulong\"}], \"body\": [{\"kind\": \"return\", \"value\": {\"kind\": \"cast\", " ++
     "\"type\": {\"ptr\": \"void\"}, \"e\": {\"kind\": \"var\", \"name\": \"n\"}}}]}]}"
@@ -3932,7 +3936,7 @@ private def runHeapDecls : IO Unit := do
   | .ok _ => throw (IO.userError "heap: a definition of malloc accepted")
   -- and a name no header of the repo's declares
   match (Lean.fromJson? (← ofExcept (Lean.Json.parse
-      "{\"schema_version\": 22, \"file\": \"t.c\", \"libs\": [\"abort\"], \"functions\": []}"))
+      "{\"schema_version\": 23, \"file\": \"t.c\", \"libs\": [\"abort\"], \"functions\": []}"))
       : Except String CProgram) with
   | .error e =>
     if (e.splitOn "unknown library function abort").length < 2 then
@@ -4135,7 +4139,7 @@ private def runFnTypes : IO Unit := do
     if (got.splitOn want).length < 2 then
       throw (IO.userError s!"fnTypes: {src}: expected {want}, got {got}")
   -- a document whose function type carries a qualifier (6.7.3p9)
-  let doc := "{\"schema_version\": 22, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", " ++
+  let doc := "{\"schema_version\": 23, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", " ++
     "\"ret\": \"int\", \"params\": [{\"name\": \"p\", \"type\": {\"ptr\": {\"const\": true, " ++
     "\"fn\": \"int\", \"params\": [\"int\"]}}}], \"body\": [{\"kind\": \"return\", \"value\": " ++
     "{\"kind\": \"intlit\", \"radix\": 10, \"suffix\": \"\", \"value\": 0}}]}]}"
@@ -4941,6 +4945,163 @@ private def runNoProto : IO Unit := do
     "match the definition, give gcc's and clang's values, and trap argCount or argType on their line when " ++
     "they do not; incompatible declarations rejected")
 
+-- formatted i/o (C11 7.21.6): the seven's literal formats checked against
+-- their promoted arguments, the arguments past the format promoted
+-- (6.5.2.2p7); each rejection with its reason
+private def runFormats : IO Unit := do
+  let path := "/tmp/lean_formats.c"
+  let check (src : String) : IO (Except String (Except PipelineError ValidatedProgram)) := do
+    IO.FS.writeFile path (src ++ "\n")
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+    if fe.exitCode != 0 then return .error fe.stderr
+    let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+    return .ok (fullPipeline prog)
+  let io := "#include <stdio.h>\n"
+  -- each printf conversion with each flag C gives it a meaning, widths,
+  -- precisions, * for both, each length; each scanf conversion with
+  -- widths and lengths, white space, ordinary bytes, %% and scansets; the
+  -- counterparts (7.16.1.1p2), and adjacent literals
+  let src := io ++ "int f(int k) {\n" ++
+    "  char c = 'a'; short h = 2; unsigned short uh = 2; unsigned char uc = 3; signed char sc = 4;\n" ++
+    "  long l = 5; long long ll = 6; unsigned u = 7; unsigned long ul = 8; unsigned long long ull = 9;\n" ++
+    "  char b[16] = \"xy\"; unsigned char ub[4] = \"u\"; signed char sb[4] = \"s\"; void *p = b; int n = 0;\n" ++
+    "  int r = printf(\"%d %i %-d %+d % d %05d %5d %.3d %-+5.2d %*d %.*d %*.*d %.d\\n\",\n" ++
+    "    k, k, k, k, k, k, k, k, k, 3, k, 2, k, 4, 2, k, k);\n" ++
+    "  r += printf(\"%u %o %#o %x %#x %X %#X %-8x %08X %.0u %5.3o %-#10x\\n\", u, u, u, u, u, u, u, u, u, u, u, u);\n" ++
+    "  r += printf(\"%c %-3c %5c %s %-5s %.2s %*s %-*.*s %p %-20p %20p %%\\n\", k, c, uc, b, b, b, 4, b, 6, 1, b, p, p, p);\n" ++
+    "  r += printf(\"%hhd %hd %ld %lld %zd %td %jd %hhi %li\\n\", sc, h, l, ll, l, l, l, c, l);\n" ++
+    "  r += printf(\"%hhu %hu %lu %llu %zu %tu %ju %hhx %ho %lX %llo %zx %to %jX\\n\",\n" ++
+    "    uc, uh, ul, ull, ul, ul, ul, uc, uh, ul, ull, ul, ul, ul);\n" ++
+    "  r += printf(\"%u %d %hhu %zd %s %s\\n\", k, u, c, l, ub, sb);\n" ++
+    "  r += printf(\"%d\" \"\\n\", k);\n" ++
+    "  r += fprintf(stderr, \"%s=%d\\n\", b, k) + sprintf(b, \"%x\", u) + snprintf(b, sizeof b, \"%lu\", ul);\n" ++
+    "  r += scanf(\"%d %i %u %o %x %X %c %s %5d %3c %10s\", &n, &n, &u, &u, &u, &u, b, b, &n, b, b);\n" ++
+    "  r += scanf(\"%hhd %hd %ld %lld %zd %td %jd %hhu %hu %lu %llu %zu %tu %ju\",\n" ++
+    "    &sc, &h, &l, &ll, &l, &l, &l, &uc, &uh, &ul, &ull, &ul, &ul, &ul);\n" ++
+    "  r += scanf(\" a=%d,%%\\t\\n%[^\\n] %[]a-] %3[a-z]\", &n, b, b, b);\n" ++
+    "  r += fscanf(stdin, \"%d\", &n) + sscanf(\"12 34\", \"%d %u\", &n, &u) + scanf(\"%d\", &u);\n" ++
+    "  return r + n; }"
+  let vp ← match ← check src with
+    | .ok (.ok vp) => pure vp
+    | r => throw (IO.userError s!"formats: the accepted program: {repr (r.map (·.map (·.prog.file)))}")
+  -- translation_validate.sh's flags for an elaborated render
+  IO.FS.writeFile "/tmp/lean_formats_render.c" (render vp.prog)
+  let rc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra", "-Werror",
+    "-Wno-unused-variable", "-c", "/tmp/lean_formats_render.c", "-o", "/tmp/lean_formats_render.o"] }
+  if rc.exitCode != 0 then
+    throw (IO.userError s!"formats: rendered program does not compile: {rc.stderr}")
+  -- accepted, not rendered: gcc's -Wformat warns of these, C does not
+  -- (7.21.6.1p2, 7.16.1.1p2)
+  for s in ["int f(int k){ return printf(\"%d\\n\", k, k, \"x\"); }",
+      "int f(char *s){ return printf(\"%p %s\", s, (const unsigned char *)s); }",
+      "int f(char *s){ return sscanf(s, \"%d\", &(int){0}, 1); }"] do
+    match ← check (io ++ s) with
+    | .ok (.ok _) => pure ()
+    | r => throw (IO.userError s!"formats: {s}: expected accepted, got {repr (r.map (·.map (·.prog.file)))}")
+  -- a program with a call accepted runs
+  match ← runSrc (io ++ "int f(int k){ if (k < 0) return printf(\"%d\\n\", k); return k + 1; }")
+      [.scalar (vi32 4)] with
+  | .done (some (.int _ 5)) => pure ()
+  | r => throw (IO.userError s!"formats: run: expected 5, got {repr r}")
+  -- the elaborated call: each argument after the format its promotion, the
+  -- format under its const char * cast; an array decays to the char * it
+  -- is (castIfNeeded leaves it), a long as it is
+  match ← check (io ++ "int f(int k) { char c = 'a'; short h = 2; unsigned char uc = 3; _Bool t = 1;\n" ++
+      "  char b[4] = \"x\"; long l = 5; return printf(\"%d %d %d %d %s %ld\\n\", c, h, uc, t, b, l) + k; }") with
+  | .ok (.ok vp) =>
+    let body := ((vp.prog.functions.find? (·.name == "f")).map (·.body.map stripLocs)).getD []
+    let es := ((body.mapM (mapS (m := StateM (List CExpr)) fun e => do
+      modify (e :: ·); pure e)).run []).2
+    let int : CType := .scalar ⟨true, .int_⟩ false
+    let cstr : CType := .ptr (.scalar mkCharType true) false
+    let ok := es.any fun e => match e with
+      | .call "printf" (.cast t (.var n) :: as) =>
+        t == cstr && n.startsWith "__lit" &&
+        as == [.cast int (.var "c"), .cast int (.var "h"), .cast int (.var "uc"), .cast int (.var "t"),
+               .var "b", .var "l"]
+      | _ => false
+    if !ok then throw (IO.userError s!"formats: the call elaborates to {repr body}")
+  | r => throw (IO.userError s!"formats: shape: {repr (r.map (·.map (·.prog.file)))}")
+  -- rejected, each with its reason
+  let fn := "int f(int k, long l, unsigned u, int *ip, const int *cp, char *cs, void *vp) {\n  "
+  let rejects : List (String × String × String) := [
+    ("const char *s = \"%d\"; return printf(s, k);", "printf", "the format is not a string literal"),
+    ("char s[] = \"%d\"; return printf(s, k);", "printf", "the format is not a string literal"),
+    ("return printf(\"%f\", k);", "printf", "%f: a floating conversion"),
+    ("return printf(\"%e\", k);", "printf", "%e: a floating conversion"),
+    ("return printf(\"%g\", k);", "printf", "%g: a floating conversion"),
+    ("return printf(\"%a\", k);", "printf", "%a: a floating conversion"),
+    ("return printf(\"%Lf\", k);", "printf", "%L: a floating conversion"),
+    ("return printf(\"%n\", ip);", "printf", "%n: the n conversion"),
+    ("return printf(\"%k\", k);", "printf", "%k: no conversion k"),
+    ("return printf(\"a%\");", "printf", "%: the format ends inside a conversion specification"),
+    ("return printf(\"%lc\", k);", "printf", "%lc: wide characters"),
+    ("return printf(\"%ls\", cs);", "printf", "%ls: wide characters"),
+    ("return printf(\"%#d\", k);", "printf", "%#d: the # flag with d"),
+    ("return printf(\"%#s\", cs);", "printf", "%#s: the # flag with s"),
+    ("return printf(\"%#c\", k);", "printf", "%#c: the # flag with c"),
+    ("return printf(\"%#p\", vp);", "printf", "%#p: the # flag with p"),
+    ("return printf(\"%0s\", cs);", "printf", "%0s: the 0 flag with s"),
+    ("return printf(\"%0c\", k);", "printf", "%0c: the 0 flag with c"),
+    ("return printf(\"%0p\", vp);", "printf", "%0p: the 0 flag with p"),
+    ("return printf(\"%+u\", u);", "printf", "%+u: the + flag with u"),
+    ("return printf(\"% x\", u);", "printf", "% x: the space flag with x"),
+    ("return printf(\"%+s\", cs);", "printf", "%+s: the + flag with s"),
+    ("return printf(\"%+c\", k);", "printf", "%+c: the + flag with c"),
+    ("return printf(\"% p\", vp);", "printf", "% p: the space flag with p"),
+    ("return printf(\"%.3c\", k);", "printf", "%.3c: a precision with c"),
+    ("return printf(\"%.3p\", vp);", "printf", "%.3p: a precision with p"),
+    ("return printf(\"%hp\", vp);", "printf", "%hp: a length modifier with p"),
+    ("return printf(\"%hs\", cs);", "printf", "%hs: a length modifier with s"),
+    ("return printf(\"%hc\", k);", "printf", "%hc: a length modifier with c"),
+    ("return printf(\"%l%\");", "printf", "%l%: a length modifier with %"),
+    ("return printf(\"%5%\");", "printf", "%5%: anything between % and %"),
+    ("return printf(\"%2147483648d\", k);", "printf", "%2147483648d: a width or precision past INT_MAX"),
+    ("return printf(\"%d %d\", k);", "printf", "too few arguments"),
+    ("return printf(\"%ld\", k);", "printf", "%ld: argument 2 does not have the type it takes"),
+    ("return printf(\"%d\", l);", "printf", "%d: argument 2 does not have the type it takes"),
+    ("return printf(\"%c\", l);", "printf", "%c: argument 2 does not have the type it takes"),
+    ("return printf(\"%s\", ip);", "printf", "%s: argument 2 does not have the type it takes"),
+    ("return printf(\"%p\", ip);", "printf", "%p: argument 2 does not have the type it takes"),
+    ("return printf(\"%zu\", u);", "printf", "%zu: argument 2 does not have the type it takes"),
+    ("return printf(\"%*d\", l, k);", "printf", "%*d: argument 2 does not have the type it takes"),
+    ("return fprintf(stderr, \"%s\", k);", "fprintf", "%s: argument 3 does not have the type it takes"),
+    ("return scanf(\"%*d\");", "scanf", "%*: assignment suppression"),
+    ("return scanf(\"%0d\", ip);", "scanf", "%0d: a width of 0"),
+    ("return scanf(\"%ld\", ip);", "scanf", "%ld: argument 2 does not have the type it takes"),
+    ("return scanf(\"%d\", cp);", "scanf", "%d: argument 2 does not have the type it takes"),
+    ("return scanf(\"%d\", k);", "scanf", "%d: argument 2 does not have the type it takes"),
+    ("return scanf(\"%hhd\", cs);", "scanf", "%hhd: argument 2 does not have the type it takes"),
+    ("return scanf(\"%c\", ip);", "scanf", "%c: argument 2 does not have the type it takes"),
+    ("return scanf(\"%5[\", cs);", "scanf", "%5[: an unterminated ["),
+    ("return scanf(\"%lf\", ip);", "scanf", "%lf: a floating conversion"),
+    ("return scanf(\"%n\", ip);", "scanf", "%n: the n conversion"),
+    ("return scanf(\"%ls\", cs);", "scanf", "%ls: wide characters"),
+    ("return scanf(\"%hs\", cs);", "scanf", "%hs: a length modifier with s"),
+    ("return scanf(\"%d %d\", ip);", "scanf", "too few arguments"),
+    ("return sscanf(cs, \"%d\", u);", "sscanf", "%d: argument 3 does not have the type it takes")]
+  for (body, g, msg) in rejects do
+    match ← check (io ++ fn ++ body ++ " }") with
+    | .ok (.error (.typeError _ (.BadFormat g' m))) =>
+      if g' != g || m != msg then
+        throw (IO.userError s!"formats: {body}: expected {g} {repr msg}, got {g'} {repr m}")
+    | r => throw (IO.userError s!"formats: {body}: expected BadFormat {repr msg}, got {repr (r.map (·.map (·.prog.file)))}")
+  -- fewer arguments than the fixed parameters, and a fixed one not its
+  -- parameter's type
+  for (body, g, want, got) in [("return printf();", "printf", 1, 0),
+      ("char b[4]; return snprintf(b, 4);", "snprintf", 3, 2)] do
+    match ← check (io ++ fn ++ body ++ " }") with
+    | .ok (.error (.validation ⟨_, .ArityMismatch g' w n⟩)) =>
+      if g' != g || w != want || n != got then
+        throw (IO.userError s!"formats: {body}: expected ArityMismatch {g} {want} {got}")
+    | r => throw (IO.userError s!"formats: {body}: expected ArityMismatch, got {repr (r.map (·.map (·.prog.file)))}")
+  match ← check (io ++ fn ++ "return fprintf(\"x\", \"y\"); }") with
+  | .ok (.error (.typeError _ (.NotAssignable _ _))) => pure ()
+  | r => throw (IO.userError s!"formats: fprintf(\"x\", \"y\"): expected a TypeError, got {repr (r.map (·.map (·.prog.file)))}")
+  IO.println ("formats: printf's and scanf's literal formats checked against their arguments' promoted types; " ++
+    "each conversion, flag and length C leaves undefined, and each floating, %n or non-literal format, " ++
+    "rejected with its reason; the arguments past the format promoted (6.5.2.2p7)")
+
 -- character I/O (C11 7.21.7): each defined case of tests/locations/stdio.c,
 -- fed its stdin, gives gcc's and clang's result, stdout and stderr in both
 -- modes; each undefined one traps on its line, badStream, its string's
@@ -5014,6 +5175,265 @@ private def runIo : IO Unit := do
         if rc != 0 || out != want || err != se then
           throw (IO.userError s!"io: f({k}): lean={repr want} {repr se} {compilerName} {opt}={repr out} {repr err} rc {rc}")
   IO.println "io: putchar, puts, fputs, fputc, putc, getchar, getc, fgetc and fgets give gcc's and clang's output, results and stdin positions; a stream not one of the three traps badStream and a bad string its access's trap, the output before the trap kept"
+
+-- formatted output (C11 7.21.6): each defined case of
+-- tests/locations/printf.c gives gcc's and clang's result, stdout and
+-- stderr in both modes, the two not representable in both in defined mode
+-- and fmtArg in detection mode; each undefined one traps on its line with
+-- its output so far; %p, the 0 flag with - or a precision, and the order
+-- notes in Lean only
+private def runPrintf : IO Unit := do
+  let src ← IO.FS.readFile "tests/locations/printf.c"
+  let b (s : String) : List UInt8 := s.toUTF8.toList
+  -- k, result, stdout, stderr
+  let defs : List (Int × Int × String × String) := [
+    (0, 55, "[42   |+42| 42|-0042|+7    | 0007|-007|   -0123|+0005]\n", ""),
+    (1, 82, "[7     |000007|0007|010|  010|010     |ff|0xff|0x0000ff|0XFF      |0000FF|0X00FF]\n", ""),
+    (2, 42, "[    1|2    |3    |004|5|   0ff|a  |9   ]\n", ""),
+    (3, 56, "0 -1 -128 127 0 255 ff|0 -1 -32768 32767 0 65535 177777\n", ""),
+    (4, 136, "0 -1 -2147483648 2147483647 0 4294967295 ffffffff|0 -1 -9223372036854775808 " ++
+      "9223372036854775807 0 18446744073709551615 ffffffffffffffff\n", ""),
+    (5, 243, "0 -1 -9223372036854775808 9223372036854775807 18446744073709551615 FFFFFFFFFFFFFFFF|" ++
+      "0 18446744073709551615 -1 ffffffffffffffff|0 -1 -9223372036854775808 9223372036854775807|" ++
+      "0 -1 -9223372036854775808 18446744073709551615 1777777777777777777777\n", ""),
+    (6, 35, "[0|0|0||||0||     |44|44|4464|1|+]\n", ""),
+    (7, 73, "[A|  b|c  |d|hello|he|hello|     hel|hello  ||%|(nil)|   (nil)|(nil)   ]\n", ""),
+    (8, 11, "abc|ab|abc\n", ""), (9, 31, "o", "e9\n"), (10, -11, "", ""), (11, 6, "-12-xy\n", ""),
+    (12, 635, "123\n\n", ""), (13, 8, "5 7 9 B\n", ""), (14, 2, "x\n", "e"),
+    (15, 11, "4294967295\n", ""), (16, 12, "-1294967296\n", "")]
+  for (k, v, so, se) in defs do
+    for d in [false, true] do
+      match ← runSrcIO src [.scalar (vi32 k)] [] d, d && (k == 15 || k == 16) with
+      | (.trapped .fmtArg (some l), io), true =>
+        if l.line != (if k == 15 then 78 else 79) || !io.out.isEmpty || !io.err.isEmpty then
+          throw (IO.userError s!"printf: f({k}) detect: expected fmtArg on its line, got line {l.line} after {repr io.out}")
+      | (.done (some (.int _ v')), io), false =>
+        if v' != v || io.out != b so || io.err != b se then
+          throw (IO.userError s!"printf: f({k}) detect={d}: expected {v} {repr so} {repr se}, got {v'} {repr io.out} {repr io.err}")
+      | (r, _), _ => throw (IO.userError s!"printf: f({k}) detect={d}: expected {v}, got {repr r}")
+  -- this allocator's address, as glibc's %#lx
+  for d in [false, true] do
+    match ← runSrcIO src [.scalar (vi32 17)] [] d with
+    | (.done (some (.int _ v)), io) =>
+      let s := String.fromUTF8! (ByteArray.mk io.out.toArray)
+      match s.splitOn " " with
+      | [p, q] =>
+        if p != q || !p.startsWith "0x" || p.length < 3 || v != s.length then
+          throw (IO.userError s!"printf: %p detect={d}: got {repr s} {v}")
+      | _ => throw (IO.userError s!"printf: %p detect={d}: got {repr s}")
+    | (r, _) => throw (IO.userError s!"printf: %p detect={d}: got {repr r}")
+  -- k, trap, line, stdout before it
+  let undefs : List (Int × Trap × Nat × String) := [
+    (18, .nullDeref, 83, "so far"), (19, .oobDeref, 84, ""), (20, .oobDeref, 85, "ok"),
+    (21, .oobDeref, 86, ""), (22, .badStream, 87, "")]
+  for (k, t, line, so) in undefs do
+    for d in [false, true] do
+      match ← runSrcIO src [.scalar (vi32 k)] [] d with
+      | (.trapped t' (some l), io) =>
+        if t' != t || l.line != line || io.out != b so || !io.err.isEmpty then
+          throw (IO.userError s!"printf: f({k}) detect={d}: expected {repr t} on line {line} after {repr so}, got {repr t'} on {l.line} after {repr io.out}")
+      | (r, _) => throw (IO.userError s!"printf: f({k}) detect={d}: expected {repr t}, got {repr r}")
+  -- the 0 flag with - or a precision, which -Wformat rejects, a negative *
+  -- precision with it, # with a precision, and fprintf(stdin, ""): glibc's
+  -- bytes, probed
+  let probe := "#include <stdio.h>\nint f(int k) {\n" ++
+    "  int r = printf(\"[%-08d|%08.3x|%05.*d|%0-5d|%#.3o|%#.0o|%#5.0x|%+5d|% -5d]\\n\", " ++
+    "5, 255u, -1, 8, 3, 8u, 0u, 0u, 3, k);\n  return r + fprintf(stdin, \"\") + fprintf(stdin, \"ab\"); }"
+  for d in [false, true] do
+    match ← runSrcIO probe [.scalar (vi32 3)] [] d with
+    | (.done (some (.int _ 54)), io) =>
+      if io.out != b "[5       |     0ff|00008|3    |010|0|     |   +3| 3   ]\n" then
+        throw (IO.userError s!"printf: probe detect={d}: got {repr io.out}")
+    | (r, _) => throw (IO.userError s!"printf: probe detect={d}: got {repr r}")
+  -- order notes (6.5.2.2p10): two printf calls, gcc "ba" and clang "ab";
+  -- sprintf's store beside a read of its buffer, and a %s read beside a
+  -- store to its string
+  let hdr := "#include <stdio.h>\n#include <stdlib.h>\n"
+  let two := "static int two(int a, int b) { return a - b; }\n"
+  let buf := "static char buf[4] = \"ab\";\nstatic int wr(void) { buf[0] = 'x'; return 0; }\n"
+  for (name, src, want) in [
+      ("printf", hdr ++ two ++ "int main(void) { return two(printf(\"a\"), printf(\"b\")); }",
+        [(4, ["printf", "printf"])]),
+      ("sprintf", hdr ++ two ++ buf ++ "int main(void) { return two(sprintf(buf, \"x\"), buf[0]); }",
+        [(6, ["sprintf"])]),
+      ("snprintf", hdr ++ two ++ buf ++ "int main(void) { return two(snprintf(buf, 1, \"x\"), buf[0]); }",
+        [(6, ["snprintf"])]),
+      ("%s", hdr ++ two ++ buf ++ "int main(void) { char t[4]; return two(sprintf(t, \"%s\", buf), wr()); }",
+        [(6, ["sprintf", "wr"])]),
+      ("streams", hdr ++ two ++ "int main(void) { return two(printf(\"a\"), fprintf(stderr, \"b\")); }", [])] do
+    for d in [false, true] do
+      let (_, o) ← runMainSrc src [] [] d
+      let got := o.notes.map fun (l, cs) => ((l.map (·.line)).getD 0, cs)
+      if got != want then throw (IO.userError s!"printf: {name} detect={d}: expected notes {want}, got {got}")
+  -- against gcc and clang, each defined case's result printed after its
+  -- own output; %p and the undefined cases compiled, not run
+  let cSrc := "#include <stdlib.h>\n" ++ src ++
+    "int main(int argc, char **argv) {\n" ++
+    "    (void)argc;\n" ++
+    "    printf(\"%d\\n\", f(atoi(argv[1])));\n" ++
+    "    return 0;\n" ++
+    "}\n"
+  let tmpDir := "/tmp/lean_printf"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
+  IO.FS.writeFile s!"{tmpDir}/t.c" cSrc
+  -- an extra argument, a null %s, a short destination, a size past it
+  let fmt := #["-Wno-format-extra-args", "-Wno-format-overflow", "-Wno-format-truncation"]
+  for (compilerPath, compilerName, off) in [("/usr/bin/gcc", "gcc", #["-Wno-nonnull",
+      "-Wno-maybe-uninitialized", "-Wno-stringop-overflow", "-Wno-attribute-warning"] ++ fmt),
+      ("/usr/bin/clang", "clang", #["-Wno-nonnull", "-Wno-fortify-source"] ++ fmt)] do
+    if !(← System.FilePath.pathExists compilerPath) then
+      throw (IO.userError s!"printf: compiler not found: {compilerPath}")
+    for opt in ["-O0", "-O2"] do
+      let binFile := s!"{tmpDir}/t_{compilerName}{opt}"
+      let cc ← IO.Process.output { cmd := compilerPath, args :=
+        #["-std=c11", "-Wall", "-Wextra", "-Werror"] ++ off ++ #[opt, "-o", binFile, s!"{tmpDir}/t.c"] }
+      if cc.exitCode != 0 then
+        throw (IO.userError s!"printf: {compilerName} {opt} compile failed:\n{cc.stderr}")
+      for (k, v, so, se) in defs do
+        let sp : IO.Process.SpawnArgs := { cmd := binFile, args := #[toString k] }
+        let child ← IO.Process.spawn { sp with stdin := .piped, stdout := .piped, stderr := .piped }
+        let (hin, child) ← child.takeStdin
+        hin.flush
+        let out ← IO.asTask child.stdout.readToEnd Task.Priority.dedicated
+        let err ← child.stderr.readToEnd
+        let rc ← child.wait
+        let out ← IO.ofExcept out.get
+        let want := so ++ toString v ++ "\n"
+        if rc != 0 || out != want || err != se then
+          throw (IO.userError s!"printf: f({k}): lean={repr want} {repr se} {compilerName} {opt}={repr out} {repr err} rc {rc}")
+  IO.println ("printf: printf, fprintf, sprintf and snprintf give glibc's bytes and results for every flag, " ++
+    "width, precision and length on the edge values, as gcc and clang print them; a value for a " ++
+    "conversion's counterpart not representable in both traps fmtArg in detection mode; a bad string " ++
+    "or destination its access's trap, the output before it kept")
+
+-- formatted input (C11 7.21.6.2): each defined case of
+-- tests/locations/scanf.c, fed its stdin, gives gcc's and clang's result
+-- and stdout in both modes, the four out of range and the three into an
+-- object of the conversion's other signedness in defined mode and
+-- scanRange in detection mode, an int store into a long aliasViolation
+-- there; each undefined one traps on its line; gcc's
+-- ASan build reports each store past an array and no defined case; the
+-- order notes in Lean only
+private def runScanf : IO Unit := do
+  let src ← IO.FS.readFile "tests/locations/scanf.c"
+  let b (s : String) : List UInt8 := s.toUTF8.toList
+  -- k, stdin, result, stdout
+  let defs : List (Int × String × Int × String) := [
+    (0, "12 -34 56 17 ff FF 12345", 701841, ""), (1, "12345671777FFz", 614821, ""),
+    (2, "abc  xyzw123% r", 6114, "[a|bczzw z|xyz|123]"), (3, "abcdefg hi", 3032, "[abc|de|fg]"),
+    (4, "", 11, "-5 255 -300 65535 -9000000000 9223372036854775807 18446744073709551615 " ++
+      "4000000000 -7 -123456789012 511\n"),
+    (5, "", 632415, ""), (6, "key = 12 , 34;\n", 21244, ""), (7, "-x", 120, ""), (8, "12x", 112120, ""),
+    (9, "0xg", 103, ""), (10, "42 rest of line\nnext", 11421, " rest of line\n"), (11, "", -11111, ""),
+    (12, "7 y", 101010128, ""), (13, "ab", -1, "[abzzzzz]"), (14, "", 4, "[hello|wor]ld|-a-d|!]"),
+    (15, "", 3060, ""), (16, "9", -108991, ""), (17, "", 14000, ""),
+    (18, "", 11, ""), (19, "", 11, ""), (20, "", 1044, ""), (21, "", 11, ""), (28, "", 11, ""),
+    (29, "", 11, ""), (30, "", 1007, "")]
+  -- detection mode's trap and line
+  let dt (k : Int) : Option (Trap × Nat) :=
+    if k == 28 then some (.aliasViolation, 142)
+    else if k == 17 then some (.scanRange, 126)
+    else if k ≥ 29 then some (.scanRange, (k + 115).toNat)
+    else if k ≥ 18 then some (.scanRange, (k + 112).toNat) else none
+  for (k, i, v, so) in defs do
+    for d in [false, true] do
+      match ← runSrcIO src [.scalar (vi32 k)] (b i) d, if d then dt k else none with
+      | (.trapped t (some l), io), some (t', line) =>
+        if t != t' || l.line != line || !io.out.isEmpty || !io.err.isEmpty then
+          throw (IO.userError s!"scanf: f({k}) detect: expected {repr t'} on line {line}, got {repr t} on {l.line} after {repr io.out}")
+      | (.done (some (.int _ v')), io), none =>
+        if v' != v || io.out != b so || !io.err.isEmpty then
+          throw (IO.userError s!"scanf: f({k}) detect={d}: expected {v} {repr so}, got {v'} {repr io.out} {repr io.err}")
+      | (r, _), _ => throw (IO.userError s!"scanf: f({k}) detect={d}: expected {v}, got {repr r}")
+  -- k, stdin, trap, line
+  let undefs : List (Int × String × Trap × Nat) := [
+    (22, "abcdefgh", .oobDeref, 135), (23, "xyz", .oobDeref, 136), (24, "abcdef", .oobDeref, 137),
+    (25, "5", .nullDeref, 138), (26, "", .oobDeref, 139), (27, "", .badStream, 140)]
+  for (k, i, t, line) in undefs do
+    for d in [false, true] do
+      match ← runSrcIO src [.scalar (vi32 k)] (b i) d with
+      | (.trapped t' (some l), io) =>
+        if t' != t || l.line != line || !io.out.isEmpty || !io.err.isEmpty then
+          throw (IO.userError s!"scanf: f({k}) detect={d}: expected {repr t} on line {line}, got {repr t'} on {l.line}")
+      | (r, _) => throw (IO.userError s!"scanf: f({k}) detect={d}: expected {repr t}, got {repr r}")
+  -- order notes (6.5.2.2p10): two scanf calls on stdin's one position, an
+  -- sscanf's store beside a read of its object, and none across streams
+  let hdr := "#include <stdio.h>\n#include <stdlib.h>\n"
+  let two := "static int two(int a, int b) { return a - b; }\n"
+  for (name, src, want) in [
+      ("scanf", hdr ++ two ++ "int main(void) { int a, c; return two(scanf(\"%d\", &a), scanf(\"%d\", &c)); }",
+        [(4, ["scanf", "scanf"])]),
+      ("sscanf", hdr ++ two ++ "static int x;\nint main(void) { return two(sscanf(\"5\", \"%d\", &x), x); }",
+        [(5, ["sscanf"])]),
+      ("streams", hdr ++ two ++ "int main(void) { int a; return two(scanf(\"%d\", &a), printf(\"b\")); }", [])] do
+    for d in [false, true] do
+      let (_, o) ← runMainSrc src [] [] d
+      let got := o.notes.map fun (l, cs) => ((l.map (·.line)).getD 0, cs)
+      if got != want then throw (IO.userError s!"scanf: {name} detect={d}: expected notes {want}, got {got}")
+  -- against gcc and clang, each defined case fed its stdin, its result
+  -- printed after its own output, glibc's stores out of range included;
+  -- the undefined cases compiled, not run
+  let cSrc := "#include <stdlib.h>\n" ++ src ++
+    "int main(int argc, char **argv) {\n" ++
+    "    (void)argc;\n" ++
+    "    printf(\"%d\\n\", f(atoi(argv[1])));\n" ++
+    "    return 0;\n" ++
+    "}\n"
+  let tmpDir := "/tmp/lean_scanf"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
+  IO.FS.writeFile s!"{tmpDir}/t.c" cSrc
+  let run (bin : String) (k : Int) (i : String) (env : Array (String × Option String) := #[]) :
+      IO (UInt32 × String × String) := do
+    let sp : IO.Process.SpawnArgs := { cmd := bin, args := #[toString k], env }
+    let child ← IO.Process.spawn { sp with stdin := .piped, stdout := .piped, stderr := .piped }
+    let (hin, child) ← child.takeStdin
+    hin.write i.toUTF8
+    hin.flush
+    let out ← IO.asTask child.stdout.readToEnd Task.Priority.dedicated
+    let err ← child.stderr.readToEnd
+    let rc ← child.wait
+    return (rc, ← IO.ofExcept out.get, err)
+  let off := #["-Wno-nonnull", "-Wno-maybe-uninitialized", "-Wno-stringop-overflow", "-Wno-attribute-warning"]
+  for (compilerPath, compilerName, off) in [("/usr/bin/gcc", "gcc", off),
+      ("/usr/bin/clang", "clang", #["-Wno-nonnull", "-Wno-fortify-source"])] do
+    if !(← System.FilePath.pathExists compilerPath) then
+      throw (IO.userError s!"scanf: compiler not found: {compilerPath}")
+    for opt in ["-O0", "-O2"] do
+      let binFile := s!"{tmpDir}/t_{compilerName}{opt}"
+      let cc ← IO.Process.output { cmd := compilerPath, args :=
+        #["-std=c11", "-Wall", "-Wextra", "-Werror"] ++ off ++ #[opt, "-o", binFile, s!"{tmpDir}/t.c"] }
+      if cc.exitCode != 0 then
+        throw (IO.userError s!"scanf: {compilerName} {opt} compile failed:\n{cc.stderr}")
+      for (k, i, v, so) in defs do
+        let (rc, out, err) ← run binFile k i
+        let want := so ++ toString v ++ "\n"
+        if rc != 0 || out != want || err != "" then
+          throw (IO.userError s!"scanf: f({k}): lean={repr want} {compilerName} {opt}={repr out} {repr err} rc {rc}")
+  -- the oracle's gcc+ubsan+asan build (VERSIONS.md): ASan's scanf
+  -- interceptor reports each store past an array, and no defined case;
+  -- not f(26)'s unterminated string, which glibc reads with its own strlen
+  let asan := s!"{tmpDir}/t_asan"
+  let cc ← IO.Process.output { cmd := "/usr/bin/gcc", args :=
+    #["-std=c11", "-Wall", "-Wextra", "-Werror"] ++ off ++ #["-O0",
+      "-fsanitize=undefined,address,pointer-compare,pointer-subtract", "-fno-sanitize-recover=all",
+      "-g", "-o", asan, s!"{tmpDir}/t.c"] }
+  if cc.exitCode != 0 then throw (IO.userError s!"scanf: gcc asan compile failed:\n{cc.stderr}")
+  let env := #[("ASAN_OPTIONS", some "detect_invalid_pointer_pairs=2"),
+    ("UBSAN_OPTIONS", some "report_error_type=1:print_summary=1")]
+  for (k, i, _, _) in defs.filter (·.1 < 18) do
+    let (_, _, err) ← run asan k i env
+    if (err.splitOn "SUMMARY").length > 1 then
+      throw (IO.userError s!"scanf: f({k}) asan: expected no report, got {repr err}")
+  for (k, i, t, _) in undefs.filter fun u => u.2.2.1 == .oobDeref && u.1 != 26 do
+    let (_, _, err) ← run asan k i env
+    if (err.splitOn "SUMMARY: AddressSanitizer").length < 2 then
+      throw (IO.userError s!"scanf: f({k}) asan: expected a report for {repr t}, got {repr err}")
+  IO.println ("scanf: scanf, fscanf and sscanf give glibc's assignments, results and stdin positions for " ++
+    "every conversion, width and length, as gcc and clang read them; a value the object cannot represent " ++
+    "or an object of the conversion's other signedness traps scanRange in detection mode and stores " ++
+    "glibc's value in defined mode, an int store into a long " ++
+    "aliasViolation in detection mode; a store past the array " ++
+    "is oobDeref where ASan reports it")
 
 -- program entry (C11 5.1.2.2.1, 5.1.2.2.3, 7.22.4.4): each defined program,
 -- run as main with its argv and stdin, gives its stdout, stderr and status
@@ -5750,21 +6170,21 @@ where
 -- schema_version gate: v20 and missing-version docs must be rejected with a
 -- clear error naming found and expected versions, before any field is read
 private def runSchemaVersionTest : IO Unit := do
-  -- schema_version 21: error must name both versions, not mention "radix"
-  let sv21doc := "{\"schema_version\": 21, \"file\": \"t.c\", \"functions\": []}"
-  let j ← ofExcept (Lean.Json.parse sv21doc)
+  -- schema_version 22: error must name both versions, not mention "radix"
+  let sv22doc := "{\"schema_version\": 22, \"file\": \"t.c\", \"functions\": []}"
+  let j ← ofExcept (Lean.Json.parse sv22doc)
   match (Lean.fromJson? j : Except String CProgram) with
-  | .ok _  => throw (IO.userError "schema_version gate: v21 doc unexpectedly accepted")
+  | .ok _  => throw (IO.userError "schema_version gate: v22 doc unexpectedly accepted")
   | .error msg =>
     if !msg.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: error has wrong prefix: {msg}")
-    if (msg.splitOn "21").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name found version 21: {msg}")
     if (msg.splitOn "22").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name expected version 22: {msg}")
+      throw (IO.userError s!"schema_version gate: error does not name found version 22: {msg}")
+    if (msg.splitOn "23").length < 2 then
+      throw (IO.userError s!"schema_version gate: error does not name expected version 23: {msg}")
     if (msg.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: error mentions 'radix' (too late): {msg}")
-    IO.println s!"schema_version gate (v21 rejected): {msg}"
+    IO.println s!"schema_version gate (v22 rejected): {msg}"
   -- missing schema_version: also rejected before field parsing
   let nodoc := "{\"file\": \"t.c\", \"functions\": []}"
   let j2 ← ofExcept (Lean.Json.parse nodoc)
@@ -5773,8 +6193,8 @@ private def runSchemaVersionTest : IO Unit := do
   | .error msg2 =>
     if !msg2.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: missing-version error has wrong prefix: {msg2}")
-    if (msg2.splitOn "22").length < 2 then
-      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 22: {msg2}")
+    if (msg2.splitOn "23").length < 2 then
+      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 23: {msg2}")
     if (msg2.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: missing-version error mentions 'radix': {msg2}")
     IO.println s!"schema_version gate (missing rejected): {msg2}"
@@ -7077,7 +7497,32 @@ private def oracleCases : List (Bool × String) := [
           "#include <stdbool.h>\n#include <stdint.h>\nint f(void){ size_t n = sizeof(int64_t); " ++
           "bool b = n == 8; FILE *p = stdout; int *q = NULL; " ++
           "return (p == stdout) + b + (q == NULL) + (EOF < 0) + (INT_MAX > 0); }"),
-  (false, "#include <stdio.h>\nint f(void){ return putchar(1, 2); }")]
+  (false, "#include <stdio.h>\nint f(void){ return putchar(1, 2); }"),
+  -- 7.21.6's formats: the counterparts (7.16.1.1p2) and character
+  -- pointers, and conversions C leaves undefined or whose argument does not
+  -- take its type; scanf's %d into an unsigned int * is no case, as
+  -- -pedantic-errors rejects it in gcc
+  (true,  "#include <stdio.h>\nint f(int k){ unsigned u = 1; unsigned char uc = 2; char c = 3; long l = 4; " ++
+          "signed char sb[4] = \"a\"; unsigned char ub[4] = \"b\"; char b[4] = \"c\"; " ++
+          "int r = printf(\"%hhd %u %d %s %hd %zd %jd %td %x %c\\n\", k, k, u, ub, c, l, l, l, k, u); " ++
+          "return r + scanf(\"%c %s %3[a-z]\", &uc, sb, b); }"),
+  (false, "#include <stdio.h>\nint f(unsigned u){ return printf(\"%+u\", u); }"),
+  (false, "#include <stdio.h>\nint f(int k){ return printf(\"% x\", k); }"),
+  (false, "#include <stdio.h>\nint f(void){ return printf(\"%+s\", \"a\"); }"),
+  (false, "#include <stdio.h>\nint f(int k){ return printf(\"%#d\", k); }"),
+  (false, "#include <stdio.h>\nint f(unsigned u){ return printf(\"%#u\", u); }"),
+  (false, "#include <stdio.h>\nint f(void){ return printf(\"%05s\", \"a\"); }"),
+  (false, "#include <stdio.h>\nint f(void *p){ return printf(\"%020p\", p); }"),
+  (false, "#include <stdio.h>\nint f(int k){ return printf(\"%.3c\", k); }"),
+  (false, "#include <stdio.h>\nint f(void *p){ return printf(\"%.3p\", p); }"),
+  (false, "#include <stdio.h>\nint f(int k){ return printf(\"%ld\", k); }"),
+  (false, "#include <stdio.h>\nint f(long l){ return printf(\"%c\", l); }"),
+  (false, "#include <stdio.h>\nint f(unsigned u){ return printf(\"%Lx\", u); }"),
+  (false, "#include <stdio.h>\nint f(void *p){ return printf(\"%hp\", p); }"),
+  (false, "#include <stdio.h>\nint f(unsigned u){ return printf(\"%zu\", u); }"),
+  (false, "#include <stdio.h>\nint f(int k){ return printf(\"%d %d\", k); }"),
+  (false, "#include <stdio.h>\nint f(int *p){ return scanf(\"%d %d\", p); }"),
+  (false, "#include <stdio.h>\nint f(int *p){ return scanf(\"%ld\", p); }")]
 
 -- our own verdict: frontend-reject or any pipeline error means reject
 private def pipelineAccepts (src : String) (path : String) : IO Bool := do
@@ -7912,6 +8357,9 @@ def main : IO Unit := do
   runFnDecls
   runNoProto
   runIo
+  runPrintf
+  runScanf
+  runFormats
   runEntry
   runLink
   runBitfields

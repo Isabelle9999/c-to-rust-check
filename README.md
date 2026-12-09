@@ -51,7 +51,9 @@ translation units linked by name, the program's own headers read through
 gcc's preprocessor, whole programs that start at `main` with `argc` and
 `argv` and end by a return or `exit` with an exit status, the standard
 streams and character I/O (`putchar`, `puts`, `fputs`, `fputc`, `putc`,
-`getchar`, `getc`, `fgetc`, `fgets`), a run's stdout, stderr and exit
+`getchar`, `getc`, `fgetc`, `fgets`), the printf and scanf families
+(`printf`, `fprintf`, `sprintf`, `snprintf`, `scanf`, `fscanf`,
+`sscanf`) with literal formats and integer and string conversions, a run's stdout, stderr and exit
 status being what it is compared on, the repo's own standard headers
 (`stdio.h`, `stdlib.h`, `stddef.h`, `limits.h`, `stdbool.h`,
 `stdint.h`, agreeing with glibc's on x86-64), enums, casts,
@@ -84,9 +86,10 @@ an effective type, its declared type, and the views of it C allows — its
 unsigned counterpart, a union's other members, any character type, a
 whole-struct copy — are told from the ones C makes undefined.
 A detection mode (`crun --detect`) traps on signed overflow, undefined
-left shifts, misaligned pointer casts, truncated addresses and an access
-through a type the effective-type rule refuses instead of
-wrapping; on the corpus it traps on every input a sanitizer flags, with the trap the sanitizer's label names, and changes no
+left shifts, misaligned pointer casts, truncated addresses, an access
+through a type the effective-type rule refuses, a printf argument its
+conversion's type cannot represent (`fmtArg`) and a scanf value its
+object cannot (`scanRange`) instead of wrapping; on the corpus it traps on every input a sanitizer flags, with the trap the sanitizer's label names, and changes no
 other result. Each trap names its C11 Annex J.2 entries
 (`docs/semantics.md` §5.5), and `crun --report` prints a run as one JSON
 object: defined with its result, a program's exit with its status,

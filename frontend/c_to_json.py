@@ -163,7 +163,8 @@ _ITYPE_MAP: dict[tuple[str, ...], str] = {
 
 # the library functions a program may declare at file scope, the repo's
 # headers or its own declarations: each with its prototype's result and
-# parameter types and its clause, 7.22.3's allocation functions and
+# parameter types and its clause, 7.22.3's allocation functions, 7.21.6's
+# formatted i/o, whose parameter lists end in "..." for the ellipsis,
 # 7.21.7's character i/o and 7.22.4.4's exit; size_t as unsigned long on
 # x86-64
 _VOIDP: dict[str, object] = {"ptr": "void"}
@@ -174,6 +175,13 @@ _LIB_PROTOS: dict[str, tuple[object, list[object], str]] = {
     "calloc": (_VOIDP, ["ulong", "ulong"], "7.22.3"),
     "realloc": (_VOIDP, [_VOIDP, "ulong"], "7.22.3"),
     "free": ("void", [_VOIDP], "7.22.3"),
+    "fprintf": ("int", [_FILEP, _CSTR, "..."], "7.21.6.1"),
+    "fscanf": ("int", [_FILEP, _CSTR, "..."], "7.21.6.2"),
+    "printf": ("int", [_CSTR, "..."], "7.21.6.3"),
+    "scanf": ("int", [_CSTR, "..."], "7.21.6.4"),
+    "snprintf": ("int", [{"ptr": "char"}, "ulong", _CSTR, "..."], "7.21.6.5"),
+    "sprintf": ("int", [{"ptr": "char"}, _CSTR, "..."], "7.21.6.6"),
+    "sscanf": ("int", [_CSTR, _CSTR, "..."], "7.21.6.7"),
     "fgetc": ("int", [_FILEP], "7.21.7.1"),
     "fgets": ({"ptr": "char"}, [{"ptr": "char"}, "int", _FILEP], "7.21.7.2"),
     "fputc": ("int", ["int", _FILEP], "7.21.7.3"),
@@ -1179,7 +1187,7 @@ class Exporter:
         result: dict = {
             "file": os.path.basename(paths[0]),
             "functions": funcs,
-            "schema_version": 22,
+            "schema_version": 23,
         }
         # one called before its declaration is left out, so validate rejects
         # the call as undeclared (UnknownFunction)
@@ -1649,8 +1657,9 @@ class Exporter:
         self._plist += 1
         for p in [] if self._void_params(args) else args:
             if isinstance(p, c_ast.EllipsisParam):
-                self._reject(coord, bad)
-                raise Reject("unreachable")
+                # last, after a parameter (6.7.6.3p1), as pycparser parses it
+                params.append("...")
+                continue
             ty = _no_typedef(self._param_type(p.type))
             # a parameter's own qualifier is not its type's (6.7.6.3p15)
             if isinstance(ty, dict) and ty.pop("const", False) and set(ty) == {"type"}:

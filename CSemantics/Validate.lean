@@ -309,7 +309,8 @@ private def checkExpr (funs : Std.HashMap String CFunc) (libs : List String)
           (if libs.contains callee then (libSig? callee).map (·.2.length) else .none) with
     | .none => .error ⟨curLoc, .UnknownFunction callee fn⟩
     | .some arity =>
-      if args.length ≠ arity then
+      -- a variadic one at least its fixed parameters (6.5.2.2p2)
+      if args.length < arity || (!libVariadic callee && args.length != arity) then
         .error ⟨curLoc, .ArityMismatch callee arity args.length⟩
       else args.attach.forM
         (fun ⟨a, _⟩ => checkExpr funs libs scope constVars fn curLoc enumConsts enumTypes a)
@@ -537,7 +538,8 @@ private def checkConvExpr (ctx : TyCtx) (enumConsts : List String) (enumTypes : 
       | .ok w, .ok g => if w == g then .ok () else .error ⟨curLoc, .ConversionMismatch fn site want got⟩
       | _, _         => .error ⟨curLoc, .ConversionCheckFailed fn site⟩
 
--- checkConvArgsAt: args[i]'s type must equal params[i]'s type exactly
+-- checkConvArgsAt: args[i]'s type must equal params[i]'s type exactly, and
+-- an argument past them its own type's promotion (C11 6.5.2.2p7)
 private def checkConvArgsAt (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef)
     (fn : String) (curLoc : Option Loc) (callee : String) :
     List Param → List CExpr → Nat → Except (Located ValidationError) Unit
@@ -545,7 +547,12 @@ private def checkConvArgsAt (ctx : TyCtx) (enumConsts : List String) (enumTypes 
   | p :: ps, a :: as', i =>
     checkConvExpr ctx enumConsts enumTypes fn s!"arg{i}:{callee}" curLoc p.ty a *>
     checkConvArgsAt ctx enumConsts enumTypes fn curLoc callee ps as' (i + 1)
-  | _, _, _ => .ok ()
+  | [], a :: as', i =>
+    (match typeOf ctx enumConsts enumTypes a with
+     | .ok t    => checkConvExpr ctx enumConsts enumTypes fn s!"arg{i}:{callee}" curLoc (argPromote t) a
+     | .error _ => .error ⟨curLoc, .ConversionCheckFailed fn s!"arg{i}:{callee}"⟩) *>
+    checkConvArgsAt ctx enumConsts enumTypes fn curLoc callee [] as' (i + 1)
+  | _, [], _ => .ok ()
 
 -- checkConvCall: when e is a call, look up its callee (through a pointer,
 -- the callee's type), then check every argument against its parameter
@@ -630,7 +637,7 @@ def checkConversions (funs : Std.HashMap String CFunc)
   -- each function's own object, whose address a designator is
   let statics := prog.statics.map (fun s => (s.name, s.ty)) ++
     funs.toList.map (fun (n, f) => (fnObj n, fnType f))
-  let sctx : TyCtx := { vars := statics, funcs := funs.toList, libs := prog.libs }
+  let sctx : TyCtx := { vars := statics, funcs := funs.toList, lits := prog.lits, libs := prog.libs }
   prog.statics.forM (fun s => match s.init with
     | some (.agg _ items) => items.forM fun (_, _, _, lty, e) =>
         checkConvSite sctx enumConsts enumTypes s.name "init" s.loc lty e
@@ -638,7 +645,8 @@ def checkConversions (funs : Std.HashMap String CFunc)
     | none => .ok ()) *>
   prog.functions.forM fun f =>
     let varTypes := f.params.map (fun p => (p.name, p.ty)) ++ f.body.flatMap declaredTypes ++ statics
-    let ctx : TyCtx := { vars := varTypes, funcs := funs.toList, libs := prog.libs }
+    -- a format's literal (checkFormat)
+    let ctx : TyCtx := { vars := varTypes, funcs := funs.toList, lits := prog.lits, libs := prog.libs }
     f.body.forM (checkConvStmt ctx enumConsts enumTypes f.name f.ret .none)
 
 -- Redeclaration over params + all decls; each use checked against the names in scope
