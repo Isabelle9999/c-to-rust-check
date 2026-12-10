@@ -6,8 +6,10 @@ on: [push, pull_request]
 # python 3.13.13 by a pinned uv, as the Dockerfile installs it. the address
 # sanitizer's leak checker needs SYS_PTRACE in a container, and the memory
 # sanitizer re-execs without aslr, which docker's default seccomp refuses.
+# nodejs runs the javascript actions inside a job container when the
+# workflow runs locally under act, which mounts no node of its own.
 env:
-  BASE_PKGS: ca-certificates curl git libc6-dev
+  BASE_PKGS: ca-certificates curl git libc6-dev nodejs
   GCC_PKGS: gcc-15=15.2.0-16ubuntu1 g++-15=15.2.0-16ubuntu1
   CLANG_PKGS: clang-21=1:21.1.8-6ubuntu1 libclang-rt-21-dev=1:21.1.8-6ubuntu1
   UV_VERSION: 0.13.7
