@@ -14,6 +14,7 @@ env:
   CLANG_PKGS: clang-21=1:21.1.8-6ubuntu1 libclang-rt-21-dev=1:21.1.8-6ubuntu1
   UV_VERSION: 0.13.7
   PY_VERSION: 3.13.13
+  RUST_VERSION: 1.100.1
 jobs:
   lean-build:
     runs-on: ubuntu-latest
@@ -301,4 +302,8 @@ jobs:
         with:
           lake-package-directory: proofs
           use-mathlib-cache: true
+      - name: install rust
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain "$RUST_VERSION"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - run: cargo test --manifest-path proofs/rust/Cargo.toml
