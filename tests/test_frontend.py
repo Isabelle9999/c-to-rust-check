@@ -1076,7 +1076,7 @@ _ISO646 = (
 def test_iso646(tmp_path: Any) -> None:
     """iso646.h's macros the operators they spell (7.9p2): a unit using
     all eleven exports what the unit with the operators does; digraphs
-    (6.4.6p3) not read."""
+    (6.4.6p3) not read; bench/corpus/iso646_ops's code uses all eleven."""
     # those containing another first
     ops = {
         "xor_eq": "^=",
@@ -1116,6 +1116,10 @@ def test_iso646(tmp_path: Any) -> None:
         assert result.stderr.strip().endswith(
             "RejectUnsupported(ParseError)"
         ), f"{src}: {result.stderr.strip()}"
+    with open(os.path.join(_CORPUS, "iso646_ops", "main.c")) as fh:
+        code = "".join(p.split("*/")[-1] for p in fh.read().split("/*"))
+    words = set("".join(c if c.isalnum() or c == "_" else " " for c in code).split())
+    assert set(ops) <= words, set(ops) - words
 
 
 def test_lib_noproto_decl(tmp_path: Any) -> None:

@@ -9,12 +9,15 @@ naming the found and expected versions.
 Schema v25 → v26: a `sizeof` of an expression in an integer constant
 expression (an array length, an enumerator's value, a bit-field's width,
 a case label, a `_Static_assert`'s condition, a designator's index or an
-`offsetof` index) carries `vars`, an object mapping each object its
-operand names to `{"type": T}`, or `{"type": T, "init": E}` for an array
-of unknown size its initializer completes, as declared at that point; a
-parameter's array type is the pointer it is adjusted to.  The importer
-folds such a `sizeof` to its value; one without `vars` reads as before
-(ADR 0040).  `libs` may name `fread` (7.21.8.1), which `stdio.h`
+`offsetof` index) carries `vars`, one flat object mapping each object or
+function it depends on, each once, to `{"type": T}`, or `{"type": T,
+"init": E}` for an array of unknown size its initializer completes, as
+declared at that point: those its operand names and those their types
+and lists name; a parameter's array type is the pointer it is adjusted
+to, a function's type `{"fn": R, "params": [...]}`.  A `sizeof` inside
+the operand or a mapped type or list carries no `vars` and is read among
+the same map.  The importer folds such a `sizeof` to its value; one
+without `vars` outside such a map reads as before (ADR 0040).  `libs` may name `fread` (7.21.8.1), which `stdio.h`
 declares.  No other field or kind changes.
 
 Schema v24 → v25: an optional top-level `names` object maps each name the
@@ -458,6 +461,7 @@ oracle clang+msan: clang -std=c11 -Wall -Wextra -Werror -O0 -fsanitize=memory -f
 oracle sanitizer runs: UBSAN_OPTIONS=report_error_type=1:print_summary=1 ASAN_OPTIONS=detect_invalid_pointer_pairs=2
 Battery 01 of the public test corpus: commit 37960ee08a7c644ee66e29855eca33903f702e67 (tag v2 when pinned), the commit itself fetched by scripts/fetch_battery.sh
 front end preprocessor: gcc -E -std=c11 -nostdinc [-I <dir>]... -isystem frontend/include <the unit>
+gcc's fortify default: Ubuntu's gcc defines _FORTIFY_SOURCE=3 at -O1 and above (`gcc -O2 -dM -E`), none at the oracle's -O0; clang defines none
 
 exact apt package versions on the machine the above was recorded on (for the
 Dockerfile and the CI jobs): gcc-15=15.2.0-16ubuntu1,

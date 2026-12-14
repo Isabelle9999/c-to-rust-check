@@ -820,7 +820,8 @@ def ioCall (mem : Mem) (env : Env) (files : Std.HashMap BlockId Nat)
       if bs.isEmpty then return (mem, io, some null)
       let m ← (storeChars env.detect mem q (bs ++ [0])).mapError arg
       return (m, { io with stdin := io.stdin.drop bs.length }, some sv)
-  -- in glibc's order: the stream, then the request
+  -- the stream first (7.1.4p1), then the request; one no array holds
+  -- traps (7.1.4p1, 7.21.8.1p2)
   | .fread, [pv, sv, nv, f] =>
       let k ← file f
       let .ptr _ q := pv | throw (.trapped (.notCore "io-arg"))

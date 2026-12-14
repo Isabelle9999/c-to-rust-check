@@ -499,11 +499,15 @@ increment, call or trap.  `sizeof e` is an integer constant expression
 enumerator's value, a bit-field's width, a `_Static_assert`, a
 designator's index and an `offsetof` index (ADR
 `0040-battery-coverage.md`).  The front end gives each `sizeof e` in those
-positions the types of the objects its operand names, as declared at that
-point (`vars`; an array of unknown size with its initializer, a parameter
-at the pointer it is adjusted to), and the importer gives it its value as
-it gives a static initializer's (`foldSizeof`), its string literals typed
-by their bytes.  One whose operand's type is incomplete keeps no value,
+positions the types of the objects and functions it depends on, as
+declared at that point, each once: those its operand names and those
+their types and lists name (`vars`; an array of unknown size with its
+initializer, a parameter at the pointer it is adjusted to, a function at
+its type, so `sizeof &main` is constant), a `sizeof` within them read
+among the same map; the importer gives it its value as it gives a
+static initializer's (`foldSizeof`), its string literals typed by their
+bytes and an open compound literal, as in `sizeof (int[]){1, 2, 3}`, by
+its list.  One whose operand's type is incomplete keeps no value,
 and its position fails as any other expression that is not constant.
 Only the operand's own type counts: an array whose length, or an element
 array's, names anything but an enumeration constant, as `*(int (*)[n])p`
@@ -3322,10 +3326,13 @@ any call depth (C11 5.1.2.2).
   pointer, storing nothing, when the end comes before any byte or `f` is
   stdout or stderr (7.21.7.2).  As glibc does, `n <= 0` returns a null
   pointer and `n == 1` stores the null alone.
-  `fread(ptr, size, nmemb, f)` takes, in glibc 2.43's order, the stream,
+  `fread(ptr, size, nmemb, f)` takes the stream first, as the other
+  stream functions do, a bad one undefined (7.1.4p1), though glibc 2.43's
+  `_IO_fread` returns 0 for a request of 0 before it touches the stream;
   then the request, the product `size * nmemb`, 0 only when a factor is
   0, and a product past the array, one of 2^64 or more included, traps
-  (below): a request of 0 returns 0,
+  (below), as no array holds the request (7.1.4p1, 7.21.8.1p2): a
+  request of 0 returns 0,
   reading and storing nothing (7.21.8.1p3).  Otherwise it returns 0,
   reading nothing, when `f` is stdout or stderr, and on stdin stores the
   request's first bytes, or all stdin has, at `ptr` as `unsigned char`
@@ -4715,8 +4722,8 @@ a standard header the repo has none of and `RejectUnsupported(preprocessor:
 is **26** (field `schema_version: 26` in the top-level object); the Lean
 importer accepts only 26 and rejects anything else with an error naming the found and expected
 versions.  Schema v26 gives a `sizeof e` in an integer constant expression
-`vars`, the types of the objects its operand names, by which the importer
-folds it (§5).  Schema v25 adds the optional top-level `names` object, each
+`vars`, the types of the objects and functions it depends on, each once,
+by which the importer folds it (§5).  Schema v25 adds the optional top-level `names` object, each
 name the front end emitted in place of a source name mapped to that
 source name, which messages print (§5.19).  Schema v6 gives an array type its length, `{"array": T, "len":
 E}` (§3).  Schema v5 carries case labels, enumerator values and

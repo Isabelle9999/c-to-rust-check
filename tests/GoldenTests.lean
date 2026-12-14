@@ -2237,6 +2237,61 @@ private def runSizeofConsts : IO Unit := do
     "both modes; a failing assertion StaticAssert, a duplicate label DuplicateCase, an operand of " ++
     "incomplete type rejected when read")
 
+-- a chain of 24 arrays each sized by the two before it: each sizeof's
+-- vars lists every object it depends on once, so the JSON stays under a
+-- megabyte, with gcc's and clang's values in both modes; a defined and a
+-- declared function's address, past a parameter of its name, and an open
+-- compound literal fold too
+private def runSizeofChain : IO Unit := do
+  let n := 24
+  let decls := String.join ((List.range n).map fun i =>
+    if i < 2 then s!"char a{i}[1];\n" else s!"char a{i}[sizeof a{i - 1} + sizeof a{i - 2}];\n")
+  let cases := String.join ((List.range n).map fun i => s!"  case {i}: return (int)sizeof a{i};\n")
+  let src := decls ++ "int g(int);\n" ++
+    "int h(int g) { char b[sizeof g]; return (int)sizeof b; }\n" ++
+    "int f(int k) {\n" ++
+    "  char p[sizeof &f + sizeof &g];\n" ++
+    "  char q[sizeof (int[]){1, 2, 3}];\n" ++
+    "  switch (k) {\n" ++ cases ++
+    "  default: return (int)(sizeof p * 100 + sizeof q) + h(k);\n" ++
+    "  }\n" ++
+    "}\n" ++
+    "int g(int v) { return v; }\n"
+  let path := "/tmp/lean_sizeof_chain.c"
+  IO.FS.writeFile path src
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  if fe.exitCode != 0 then throw (IO.userError s!"sizeof chain: {fe.stderr}")
+  if fe.stdout.length ≥ 1000000 then
+    throw (IO.userError s!"sizeof chain: {fe.stdout.length} bytes of JSON")
+  let runs : List (Int × Int) := [(0, 1), (1, 1), (2, 2), (12, 233), (23, 46368), (24, 1616)]
+  for (k, v) in runs do
+    match ← runSrc src [.scalar (vi32 k)] with
+    | .done (some (.int _ v')) =>
+      if v' != v then throw (IO.userError s!"sizeof chain: f({k}): expected {v}, got {v'}")
+    | r => throw (IO.userError s!"sizeof chain: f({k}): expected {v}, got {repr r}")
+  -- against gcc and clang, as runSizeofConsts'
+  let tmpDir := "/tmp/lean_sizeof_chain"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
+  IO.FS.writeFile s!"{tmpDir}/t.c" ("#include <stdio.h>\n#include <stdlib.h>\n" ++ src ++
+    "int main(int argc, char **argv) {\n    (void)argc;\n    printf(\"%d\\n\", f(atoi(argv[1])));\n" ++
+    "    return 0;\n}\n")
+  for (cc, name) in [("/usr/bin/gcc", "gcc"), ("/usr/bin/clang", "clang")] do
+    if !(← System.FilePath.pathExists cc) then
+      throw (IO.userError s!"sizeof chain: compiler not found: {cc}")
+    for opt in ["-O0", "-O2"] do
+      let bin := s!"{tmpDir}/t_{name}{opt}"
+      let out ← IO.Process.output { cmd := cc, args :=
+        #["-std=c11", "-Wall", "-Wextra", "-Werror", opt, "-o", bin, s!"{tmpDir}/t.c"] }
+      if out.exitCode != 0 then
+        throw (IO.userError s!"sizeof chain: {name} {opt} compile failed:\n{out.stderr}")
+      for (k, v) in runs do
+        let r ← IO.Process.output { cmd := bin, args := #[toString k] }
+        if r.exitCode != 0 || r.stdout != s!"{v}\n" then
+          throw (IO.userError s!"sizeof chain: f({k}): lean={v} {name} {opt}={repr r.stdout} rc {r.exitCode}")
+  IO.println ("sizeof chain: 24 arrays sized by the two before them in " ++
+    s!"{fe.stdout.length} bytes of JSON, a function's address and an open compound literal, " ++
+    "with the values gcc and clang give in both modes")
+
 -- &=, |=, ^=, <<= and >>= (C11 6.5.16.2) on a narrow type, a long, an
 -- element, a bit-field and in an expression, with gcc's and clang's values
 -- in both modes; a shift's traps; a pointer or const target rejected
@@ -9085,6 +9140,7 @@ def main : IO Unit := do
   runLocFixtureK
   runSizeofChecks
   runSizeofConsts
+  runSizeofChain
   runCompoundBits
   runTrapClasses
   runUbTable

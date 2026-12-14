@@ -37,27 +37,47 @@ outside their blocks. So `char raw[sizeof(x)]`, in
   - While it exports an integer constant expression, an array
     declarator's length, an enumerator's value, a bit-field's width, a
     case label, a `_Static_assert`'s condition, a designator's index or
-    an `offsetof` index, each `sizeof e` gets `vars`: each recorded
-    object its exported operand names by a `var` node, mapped to
-    `{"type": T}` or, open, `{"type": T, "init": E}`. A call in the
-    operand there is `RejectUnsupported(sizeof of a call in a constant
+    an `offsetof` index, each `sizeof e` gets `vars`: one flat map of
+    every recorded object or function it depends on, each once, mapped
+    to `{"type": T}` or, open, `{"type": T, "init": E}`: those its
+    exported operand names by a `var` node, and those their types and
+    lists name, transitively. A `sizeof` inside the operand or inside a
+    recorded type or list has no `vars`, so the document grows with the
+    objects a `sizeof` depends on, not with its nesting: a chain of 24
+    arrays each sized by the two before it gave 729 MB of JSON when each
+    nested `sizeof` carried its own map, and gives 336 KB. A function is
+    recorded at its type, a definition's or a declaration's, one without
+    a prototype as a definition with `()` is, and a declared library
+    function at its prototype, so `sizeof &main` is constant; functions
+    are kept apart from the objects, so a parameter of a function's name
+    hides it only in its own function. A call in
+    the operand there is `RejectUnsupported(sizeof of a call in a constant
     expression)`. `_check_dim` keeps only its `RejectVLA` test.
   - The importer reads such a `sizeof` in `fromJsonCExpr?`, the one
-    reader of all seven positions: a `TyCtx` of `vars`' names at their
-    types, each read as a declared object's, an open one completed by
-    `openLen` on its list, and the operand's string literals under their
-    marks at `char[n + 1]` with their bytes; `foldSizeof` gives the value
-    once `typeOf` accepts the `sizeof`, so an incomplete operand, a
-    bit-field or a flexible array member keeps `.sizeofExpr e` and its
-    position fails as any other expression that is not constant.
+    reader of all seven positions: `vars`' entries, each read as a
+    declared object's, among the entries read before it, a round per
+    level of nesting, a `sizeof` without `vars` in them folded among
+    those; then `foldAmong` gives a `TyCtx` of their names at their
+    types, an open one completed by `openLen` on its list, an open
+    compound literal in the operand by its list, and the operand's
+    string literals under their marks at `char[n + 1]` with their
+    bytes, and `foldSizeof` gives the value once `typeOf` accepts the
+    `sizeof`, so an incomplete operand, a bit-field or a flexible array
+    member keeps `.sizeofExpr e` and its position fails as any other
+    expression that is not constant.
 - **`fread` on the standard streams.** The record's item 3: `fread`
   (7.21.8.1) reads stdin only, as `fgets` does, and is an `IoFn` whose
   call is `ioCall`'s, so `Step`, `step?` and `step_iff` take it as they
   take `fgets`, with no case of their own.
-  - In glibc 2.43's `_IO_fread` order: the stream by `streamOf`, then the
-    request, the product `size * nmemb`, 0 only when a factor is 0, and
-    a product past the array, one of 2^64 or more included, traps, as
-    gcc's `-O2` `__fread_chk` aborts on it. A request of 0 gives 0 and
+  - The stream by `streamOf` first, as the other stream functions, a bad
+    one undefined (7.1.4p1); glibc 2.43's `_IO_fread` returns 0 for a
+    request of 0 before it touches the stream, so this order is the
+    repo's, not glibc's. Then the request, the product `size * nmemb`, 0
+    only when a factor is 0, and a product past the array, one of 2^64
+    or more included, traps: no array holds the request (7.1.4p1,
+    7.21.8.1p2). gcc's `-O2` `__fread_chk` aborts on it only because
+    Ubuntu's gcc defines `_FORTIFY_SOURCE=3` there by default; plain
+    gcc, clang and gcc with ASan wrap instead. A request of 0 gives 0 and
     touches nothing, but a null `ptr` is `nullArg` in detection mode
     (7.1.4p1), as `memcmp`'s of size 0 is.
   - Otherwise `ptr` is checked as `fgets`'s `s`, a live, modifiable
@@ -101,12 +121,21 @@ length array and exports the two constant cases. With `_check_dim`'s
 second test restored the front-end test fails; with `vars` ignored by
 the importer the corpus program and the test's source are rejected when
 read. `bench/corpus/sizeof_consts` covers the positions but `offsetof`
-end to end against the five builds.
+end to end against the five builds. `runSizeofChain` exports a chain of
+24 arrays each sized by the two before it, `char p[sizeof &f + sizeof
+&g]` with `f` defined and `g` declared after a function `h` with a
+parameter `g`, and `char q[sizeof (int[]){1, 2,
+3}]`, under a megabyte of JSON, with the values gcc and clang give at
+`-O0` and `-O2`; with each nested `sizeof` carrying its own `vars` the
+JSON is 84 MB at 20 arrays, without the functions recorded their `vars`
+is empty, and without `openCompound` in `foldAmong` the source is
+rejected when read.
 
 C11 7.1.4p1, 7.21.8.1p2, p3. `runIo` runs `tests/locations/stdio.c`'s
 f(23) to f(27) against gcc and clang at `-O0` and `-O2`, glibc's end of
 file in the middle of an element included; f(28), a request past the
-array that stdin cannot fill, which gcc's `-O2` `__fread_chk` aborts,
+array that stdin cannot fill, which no array holds (gcc's `-O2`
+`__fread_chk` aborts it only under the fortify default, `VERSIONS.md`),
 f(29) to f(32), f(34), a request of `(size_t)-1`, f(35), one past 2^64
 that wraps to 2, and f(36), one of 2^64 that wraps to 0, trap on their
 lines, and f(33), a null `ptr` with a request of 0, is `nullArg` in

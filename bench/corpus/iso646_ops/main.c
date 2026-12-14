@@ -3,7 +3,8 @@
    are, spelled with iso646.h's macros; each argument, an optional set of
    u, g and o, then +, - or ^ and a set of r, w and x, sets, clears or flips
    those bits of a mask that starts at 0644; it prints the mask in octal and
-   as rwx letters, and a line when group or others may write; a bad
+   as rwx letters, a line when group or others may write and one when
+   group's bits and others' differ; a bad
    argument gives a usage line on stderr and status 2 */
 #include <stdio.h>
 #include <iso646.h>
@@ -79,5 +80,7 @@ int main(int argc, char *argv[]) {
     putchar('\n');
     if ((m bitand 0020) or (m bitand 0002))
         printf("group or others may write\n");
+    if (((m >> 3) xor m) bitand 0007)
+        printf("group and others differ\n");
     return 0;
 }
