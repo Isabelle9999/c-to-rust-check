@@ -83,7 +83,8 @@ The second form, the entry function `main`, is the program mode below.
 A defined run whose result can depend on the order of a call and the rest
 of its expression (C11 6.5.2.2p10, `docs/semantics.md` §5.7) prints, to
 stderr before the result, `file:line:col: order-dependent: <calls>` once
-per location and calls; stdout and the exit code are unchanged.
+per location and calls, each call by its source name, as `--report`'s
+`order` names them; stdout and the exit code are unchanged.
 
 ## Pipeline and exit codes
 

@@ -505,6 +505,13 @@ at the pointer it is adjusted to), and the importer gives it its value as
 it gives a static initializer's (`foldSizeof`), its string literals typed
 by their bytes.  One whose operand's type is incomplete keeps no value,
 and its position fails as any other expression that is not constant.
+Only the operand's own type counts: an array whose length, or an element
+array's, names anything but an enumeration constant, as `*(int (*)[n])p`
+has, makes an array length using it `RejectVLA` there; a variable length
+array type elsewhere in the operand, as in `(int (*)[n])p`, a pointer,
+or `k + sizeof(int[n])`, leaves `sizeof e` constant, and its own type name
+is `RejectVLA`, the semantics having no variable length arrays
+(`test_sizeof_vla_lengths`).
 
 The following behaviors differ from ISO C.  Most are **defined** in this
 semantics but are **undefined behavior** in ISO C; code that relies on
@@ -577,7 +584,7 @@ this semantics does.
 | A null pointer argument to a string.h function, a search, compare or copying one (`strlen(NULL)`, `memcmp(NULL, s, 0)`, `memcpy(NULL, s, 0)`, `strcpy(NULL, s)`; 7.1.4p1) | Undefined behavior | Detection mode traps `.trapped .nullArg`, J.2 108, at the program's call, whatever the size, as the undefined behavior sanitizer's nonnull check reports for glibc's declarations. Defined mode: with a size of 0 the call does nothing, as glibc, and a copying function returns its destination; otherwise the access traps `.trapped .nullDeref` (§5.22) |
 | A copy between overlapping objects by `memcpy`, `strcpy`, `strncpy`, `strcat` or `strncat` (`memcpy(d + 1, d, 4)`, `strcat(t, t)`; 7.24.2.1p2, 7.24.2.3p2, 7.24.2.4p2, 7.24.3.1p2, 7.24.3.2p2) | Undefined behavior | `.trapped .overlap`, J.2 100, in both modes, at the program's call, before any byte is stored, where glibc gives no stable result; the address sanitizer reports it as `memcpy-param-overlap`, `strcpy-param-overlap` and the like. Also traps where the address sanitizer does not: an empty source at `d`'s own null for `strcat` or `strncat`, and `strncpy`'s nulls written over its source. Where no byte overlaps, `strncat` with its source at `d+|d|+k+1`, just past the null it stores, does not trap, though the address sanitizer's `strncat-param-overlap` reports it. `memmove` and `memset` have no overlap (§5.22) |
 | An integer argument of a printf conversion's signed or unsigned counterpart type whose value its own type cannot represent (`printf("%u", -1)`, `printf("%d", 3000000000u)`; 7.21.6.1p9, 7.16.1.1p2) | Undefined behavior | Defined mode prints what glibc prints, the value reduced to the conversion's type as `va_arg` reads it; detection mode traps `.trapped .fmtArg`, J.2 153, on the call (§5.21) |
-| Output of `printf` or `fprintf` past `INT_MAX` bytes (J.2 163, 7.21.6.1p14), or an `sprintf` or `snprintf` length past it, which C11 gives no `int` result for (7.21.6.5p3, 7.21.6.6p3) | Undefined behavior | Not trapped, in either mode: the bytes are written or stored, and the call gives -1 with `errno` `EOVERFLOW` (75) where the program links `errno`, as glibc 2.43 gives (`printfRes`). A width or precision past 16 MiB ends the run at the memory limit first (§5.21) |
+| Output of `printf` or `fprintf` past `INT_MAX` bytes (J.2 163, 7.21.6.1p14), or an `sprintf` or `snprintf` length past it, which C11 gives no `int` result for (7.21.6.5p3, 7.21.6.6p3) | Undefined behavior | Not trapped, in either mode: the bytes are written or stored, and the call gives -1 with `errno` `EOVERFLOW` (75) where the program links `errno`, as glibc 2.43 gives (`printfRes`). A width or precision past 16 MiB, or a call's output past 16 MiB, ends the run at the memory limit first (§5.21) |
 | A converted value that the object a scanf conversion stores to cannot represent (`sscanf("99999999999", "%d", &i)`, `%u` of `-1`, `%hhd` of 300; 7.21.6.2p10) | Undefined behavior | Defined mode stores glibc's value, strtol's or strtoul's over 64 bits, saturated, reduced modulo 2^N to the object's width; detection mode traps `.trapped .scanRange`, J.2 165, on the call (§5.21) |
 | A scanf integer conversion into an object of its rank and the other signedness (`%d` into an `unsigned int *`, `%u` into an `int *`, `%hhd` into an `unsigned char *`; 7.21.6.2p12), accepted by the type check as gcc and clang accept it without `-Wformat-signedness` | Undefined behavior | Defined mode stores glibc's value reduced modulo 2^N to the object's width; detection mode traps `.trapped .scanRange`, J.2 165, on the call, whatever the value (§5.21) |
 | `sprintf` or `snprintf` whose destination overlaps a `%s` argument (7.21.6.6p2, 7.21.6.5p2) | Undefined behavior | Not detected: the output is formed from the arguments before any byte is stored, so the call stores that output and does not trap (§5.21) |
@@ -995,7 +1002,8 @@ represent or an object of the conversion's other signedness, by
 `runScanf` (§5.21), and `nullArg`, a null pointer argument
 to a string.h or stdio.h function in detection mode, by `runStrSearch`,
 and `arrayArg`, an access past the array a pointer argument of a
-function modeled in Lean points into, in detection mode, and
+library function points into, in detection mode, by `runStrCopy` and
+`runStrSearch`, and
 `overlap`, a copy between overlapping objects, by `runStrCopy`, and
 `ctypeArg`, a character handling function's argument neither `EOF` nor
 an `unsigned char` value in detection mode, by `runCtype`, and
@@ -1041,7 +1049,7 @@ bytes were read from: a declared object's (entry 11), a block `malloc` gave
 | `fmtArg` | 153 | 7.21.6.1, 7.21.6.2, 7.29.2.1, 7.29.2.2 | trap in detection mode; glibc's output in defined mode (§5.21) | `runPrintf` |
 | `scanRange` | 165 | 7.21.6.2, 7.29.2.2 | trap in detection mode; glibc's stored value in defined mode (§5.21) | `runScanf` |
 | `nullArg` | 108 | 7.1.4 | trap in detection mode, for string.h's and stdio.h's functions; an access's own trap, or nothing for a size of 0, in defined mode (§5.20, §5.21, §5.22) | `runStrSearch` |
-| `arrayArg` | 109 | 7.1.4 | trap in detection mode; the access's own trap in defined mode (§5.20, §5.21, §5.22) | `runStrCopy` |
+| `arrayArg` | 109 | 7.1.4 | trap in detection mode, for every library function, those written in C too; the access's own trap in defined mode (§5.20, §5.21, §5.22) | `runStrCopy`, `runStrSearch` |
 | `overlap` | 100 | 7 | trap in both modes (§5.22) | `runStrCopy` |
 | `ctypeArg` | 113 | 7.4 | trap in detection mode; glibc's table result in defined mode (§5.22) | `runCtype` |
 | `convRange` | 119 | 7.8.2.1, 7.8.2.2, 7.8.2.3, 7.8.2.4, 7.22.6.1, 7.22.6.2, 7.22.1 | trap in detection mode; glibc's value in defined mode (§5.22) | `runStrto` |
@@ -3719,7 +3727,14 @@ before it and none of its own.
   that conversion, before its bytes are formed, so nothing of the call
   is written or stored; a `*` width of 20000000 and a literal precision
   of 20000000 both do, though glibc would write them.  A `%s` precision
-  only bounds the bytes read and builds none, so it has no limit.
+  only bounds the bytes read and builds none, so it has no limit.  The
+  bound is per call too: the call's bytes are counted as they are
+  formed, each literal byte and each conversion's output, and the first
+  that takes the count past 16 MiB ends the run with `outOfMemory`
+  there, nothing of the call written or stored, so a call never holds
+  more than 16 MiB and one conversion's bytes.  Two `%16777216d`
+  conversions in one call do, and so does `%.16777216d` of -1, whose
+  sign makes 16777217 bytes (`runPrintf`, cases 25 and 26).
 - **The result past `INT_MAX`** (`printfRes`).  Each of the four gives
   its length as an `int` (7.21.6.1p14, 7.21.6.3p3, 7.21.6.5p3,
   7.21.6.6p3); a length past `INT_MAX` (2147483647) gives -1, after the
@@ -4000,6 +4015,9 @@ linked into the program by name; the rest is modeled in Lean as steps, as
   call: while the innermost frames of `Config.calls` are calls of library
   functions, `trapLoc` (`CSemantics/Run.lean`) gives the `callerLoc` of
   the outermost of them, the location of the call in the program.
+  There an `oobDeref`, a read past the array an argument points into, is
+  the argument's (`libTrap`, by `argTrap`): `arrayArg` in detection mode,
+  `oobDeref` in defined mode; every other trap is the access's own.
   Elsewhere it keeps its two rules (§8).  The step and memory limits
   there (`outOfFuel`, `outOfMemory`) report the same call (`libLoc`,
   `outLoc`), so no outcome names a library file (`runLibLink`: strlen's
@@ -4068,7 +4086,8 @@ linked into the program by name; the rest is modeled in Lean as steps, as
     range leaves it as it found it.
   Their traps are their reads' at the program's call: a null string is
   `nullArg` in detection mode and `nullDeref` in defined mode, and a read
-  past an unterminated array `oobDeref`.
+  past an unterminated array `arrayArg` in detection mode and `oobDeref`
+  in defined mode (`libTrap`).
 - **convRange** (7.22.1p1).  An `atoi` value `int` cannot represent is
   undefined.  `__lib_int` is a `HeapFn` arm (`libInt`, `int (long)`),
   reached through the heap call's `Step` constructors as `__lib_ctype`
@@ -4090,12 +4109,14 @@ linked into the program by name; the rest is modeled in Lean as steps, as
   returns its pointer with the `const` cast away, as 7.24.5 types it, and
   `strchr` and `strrchr` convert `c` and match the null too.  Their traps
   are their reads', at the program's call: a read past the array is
-  `oobDeref`, and a never-written byte that decides a comparison
+  `arrayArg` in detection mode and `oobDeref` in defined mode (`libTrap`),
+  and a never-written byte that decides a comparison
   `indetUse`.  `strcspn`, `strspn` and `strstr` first read the set or
   needle to its null, as the address sanitizer's checks of them do, since
-  7.1.4p1 makes it a string: an unterminated one is `oobDeref` even when
+  7.1.4p1 makes it a string: an unterminated one is a read past the array
+  even when
   the answer comes before its end.  `memcmp` reads all `n` bytes of both, as the sanitizers'
-  `memcmp` checks do, so a size past either array is `oobDeref` and a
+  `memcmp` checks do, so a size past either array is a read past it and a
   never-written byte among them `indetUse` even after the first
   difference (7.24.4.1p2, 7.24.1p1).  `strncmp`, `memcmp` and `memchr` read
   nothing for a size of 0, as glibc.
@@ -4114,8 +4135,10 @@ linked into the program by name; the rest is modeled in Lean as steps, as
   `RejectUnsupported(__lib_nonnull is the library's own)`, and `libs`
   names it, so the importer reads it as the program's other library
   functions; the render includes no header for it.  The functions in C
-  keep their reads' own traps, at the program's call: a read past the
-  array is `oobDeref` in both modes.
+  report their reads' traps at the program's call: a null one there is
+  the read's `nullDeref`, so in detection mode only the check gives
+  `nullArg`, and a read past the array is `arrayArg` in detection mode
+  and `oobDeref` in defined mode (below).
 - **arrayArg** (7.1.4p1).  The functions modeled in Lean, the copying
   functions here and 7.21's (§5.20, §5.21), make their accesses through
   their pointer arguments as the library, not as the program: each read
@@ -4134,7 +4157,18 @@ linked into the program by name; the rest is modeled in Lean as steps, as
   access (the check below); `puts`, `fputs` and `sscanf`'s string and
   `fgets`' destination, `printf`'s `%s`, `sprintf`'s and `snprintf`'s
   destination and the `scanf` family's stores are `nullArg` when null and
-  `arrayArg` past the array.
+  `arrayArg` past the array.  The functions written in C, `strlen`,
+  `strcmp`, `strncmp`, `strchr`, `strrchr`, `strstr`, `strspn`,
+  `strcspn`, `memcmp`, `memchr` and the others in `frontend/lib`, read
+  through their arguments by the program's own steps, so the runner
+  relabels a trap raised inside a library frame (`libTrap`,
+  `CSemantics/Run.lean`): an `oobDeref` there is `arrayArg` in detection
+  mode, as `strcpy` past its array is, and `oobDeref` in defined mode.
+  A `nullDeref` there is left as it is, so a null argument is `nullArg`
+  only by `__lib_nonnull`, and removing one of those checks fails
+  `runStrSearch`.  `runStrSearch` runs an unterminated argument of
+  `strlen`, `memcmp`, `strspn`, `strcspn` and `strstr` to `arrayArg` in
+  detection mode and `oobDeref` in defined mode.
 - **Copies** (7.24.2, 7.24.3, 7.24.6.1).  `memcpy`, `memmove`, `memset`,
   `strcpy`, `strncpy`, `strcat` and `strncat` are declared by `string.h`
   with their 7.24 prototypes, `restrict` left out, are in `libs`, and are
@@ -4250,7 +4284,7 @@ clang's result at `-O0` and `-O2` in both modes; `strlen` of an
 unterminated array, `memcmp` past one and `memcmp` past two arrays that
 differ in their first byte, and `strspn`, `strcspn` and `strstr` with an
 unterminated set or needle whose answer comes before its end, trap
-`oobDeref`, and `memchr`
+`arrayArg` in detection mode and `oobDeref` in defined mode, and `memchr`
 over a never-written byte `indetUse` on the line of the call in both
 modes; `strlen`, `strcmp` and `strstr` of a null pointer trap `nullArg`
 in detection mode and `nullDeref` in defined mode, and `memcmp`, `memchr`
@@ -4312,7 +4346,8 @@ and `atoll` in range, each a mix of the value, the end's offset and
 defined mode, natively too, and trap `convRange` on their lines in
 detection mode; `atoi(0)` and `strtol(0, 0, 10)` trap `nullArg` in
 detection mode and `nullDeref` in defined mode, and `strtol` of an
-unterminated `char[2]` `oobDeref`; `strtol` and `strtoul` storing into a
+unterminated `char[2]` `arrayArg` in detection mode and `oobDeref` in
+defined mode; `strtol` and `strtoul` storing into a
 `const char *` end through a `(char **)` cast give gcc's and clang's end
 offsets in both modes, with no trap.  pytest:
 `tests/test_frontend.py::test_lib_units`,
@@ -4734,7 +4769,8 @@ When the runner raises a trap, `trapLoc c t` selects the reported location:
 | All other traps | `c.curLoc` — the most recent `codeLoc` annotation |
 
 Inside a library function every one of these is replaced by the
-program's call of the outermost library frame (`libLoc`, §5.22).
+program's call of the outermost library frame (`libLoc`, §5.22), and an
+`oobDeref` there is `arrayArg` in detection mode (`libTrap`, §5.22).
 `outOfFuel` and `outOfMemory` use that call there too, and `c.curLoc`
 elsewhere (`outLoc`).
 
