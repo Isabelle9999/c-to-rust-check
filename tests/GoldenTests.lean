@@ -4212,12 +4212,12 @@ private def runStrSearch : IO Unit := do
   -- k, its line, its trap in detection mode, and in defined mode its trap
   -- or its result
   let undefs : List (Int × Nat × Trap × Except Trap Int) := [
-    (69, 87, .oobDeref, .error .oobDeref), (70, 88, .oobDeref, .error .oobDeref),
+    (69, 87, .arrayArg, .error .oobDeref), (70, 88, .arrayArg, .error .oobDeref),
     (71, 89, .indetUse, .error .indetUse), (72, 90, .nullArg, .error .nullDeref),
     (73, 91, .nullArg, .error .nullDeref), (74, 92, .nullArg, .error .nullDeref),
     (75, 93, .nullArg, .ok 0), (76, 94, .nullArg, .ok (-1)), (77, 95, .nullArg, .ok 0),
-    (78, 96, .oobDeref, .error .oobDeref), (79, 98, .oobDeref, .error .oobDeref),
-    (80, 99, .oobDeref, .error .oobDeref), (81, 100, .oobDeref, .error .oobDeref),
+    (78, 96, .arrayArg, .error .oobDeref), (79, 98, .arrayArg, .error .oobDeref),
+    (80, 99, .arrayArg, .error .oobDeref), (81, 100, .arrayArg, .error .oobDeref),
     -- a null known at run time, each pointer parameter the cases above leave
     (82, 101, .nullArg, .error .nullDeref), (83, 102, .nullArg, .error .nullDeref),
     (84, 103, .nullArg, .error .nullDeref), (85, 104, .nullArg, .error .nullDeref),
@@ -4274,7 +4274,7 @@ private def runStrSearch : IO Unit := do
     "-Wno-unused-variable"] ++ gccOff ++ #["-c", s!"{tmpDir}/render.c", "-o", s!"{tmpDir}/render.o"] }
   if rc.exitCode != 0 then
     throw (IO.userError s!"string search: rendered program does not compile: {rc.stderr}")
-  IO.println "string search: strlen, strcmp, strncmp, strchr, strrchr, strstr, strspn, strcspn, memcmp and memchr give gcc's and clang's results; a read past the array its access's trap at the program's call, an unterminated set or needle too; a null argument nullArg in detection mode whatever the size, nothing in defined mode for a size of 0"
+  IO.println "string search: strlen, strcmp, strncmp, strchr, strrchr, strstr, strspn, strcspn, memcmp and memchr give gcc's and clang's results; a read past the array arrayArg in detection mode and its access's trap in defined mode, at the program's call, an unterminated set or needle too; a null argument nullArg in detection mode whatever the size, nothing in defined mode for a size of 0"
 
 -- string.h's copying functions, Lean models (tests/locations/strcopy.c):
 -- each defined case gives gcc's and clang's result in both modes, a hash
@@ -4461,7 +4461,7 @@ private def runStrto : IO Unit := do
     (43, 108, .error .convRange, .ok 1215752191), (44, 109, .error .convRange, .ok 2147483647)]
   let undefs : List (Int × Nat × Except Trap Int × Except Trap Int) := [
     (45, 111, .error .nullArg, .error .nullDeref), (46, 112, .error .nullArg, .error .nullDeref),
-    (47, 113, .error .oobDeref, .error .oobDeref)]
+    (47, 113, .error .arrayArg, .error .oobDeref)]
   for (k, line, dt, dm) in outs ++ undefs do
     for d in [false, true] do
       let want := if d then dt else dm
@@ -5745,9 +5745,10 @@ private def runPrintf : IO Unit := do
         if t' != t || l.line != line || io.out != b so || !io.err.isEmpty then
           throw (IO.userError s!"printf: f({k}) detect={d}: expected {repr t} on line {line} after {repr so}, got {repr t'} on {l.line} after {repr io.out}")
       | (r, _) => throw (IO.userError s!"printf: f({k}) detect={d}: expected {repr t}, got {repr r}")
-  -- a * width and a precision past the 16 MiB limit: the memory outcome
-  -- on its line, nothing written
-  for (k, line) in [(23, 89), (24, 90)] do
+  -- a * width and a precision past the 16 MiB limit, and two widths at it
+  -- and a precision at it on a negative value, the call's output past it:
+  -- the memory outcome on its line, nothing written
+  for (k, line) in [(23, 89), (24, 90), (25, 91), (26, 92)] do
     for d in [false, true] do
       match ← runSrcIO src [.scalar (vi32 k)] [] d with
       | (.outOfMemory (some l), io) =>
@@ -5844,7 +5845,7 @@ private def runPrintf : IO Unit := do
     "width, precision and length on the edge values, as gcc and clang print them; a value for a " ++
     "conversion's counterpart not representable in both traps fmtArg in detection mode; a null or too " ++
     "short string or destination traps nullArg or arrayArg in detection mode and its access's trap in " ++
-    "defined mode, the output before it kept; a width or precision whose output passes 16 MiB ends at the " ++
+    "defined mode, the output before it kept; a width or precision past 16 MiB, or a call's output past it, ends at the " ++
     "memory limit, nothing written; a result past INT_MAX is -1 with errno EOVERFLOW")
 
 -- formatted input (C11 7.21.6.2): each defined case of

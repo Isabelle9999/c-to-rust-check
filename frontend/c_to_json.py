@@ -544,12 +544,84 @@ def _parse_int_literal(node_type: str, value: str) -> dict:  # type: ignore[type
 # ── exporter ──────────────────────────────────────────────────────────────────
 
 
+def _derived(t: Any, ice: bool, sz: set[str]) -> list[Any]:
+    """A declarator's derivations, outermost first: "*" a pointer, "f" a
+    function, and for an array whether its length names anything but an
+    enumeration constant."""
+    out: list[Any] = []
+    while isinstance(t, (c_ast.PtrDecl, c_ast.ArrayDecl, c_ast.FuncDecl)):
+        if isinstance(t, c_ast.ArrayDecl):
+            out.append(bool(t.dim and _names(t.dim, ice, sz) - sz))
+        else:
+            out.append("*" if isinstance(t, c_ast.PtrDecl) else "f")
+        t = t.type
+    return out
+
+
+def _etype(e: Any, ice: bool, sz: set[str]) -> list[Any]:
+    """The derivations of e's type (_derived), from the type names in it:
+    the declared objects of a program the front end accepts have no
+    variable length array in their types, so another operand is [].
+    Converted (6.3.2.1p3, p4) where the operator converts it."""
+
+    def conv(x: Any) -> list[Any]:
+        d = _etype(x, ice, sz)
+        if d and d[0] == "f":
+            return ["*"] + d
+        if d and isinstance(d[0], bool):
+            return ["*"] + d[1:]
+        return d
+
+    def pointee(*xs: Any) -> list[Any]:
+        ds = [d for d in map(conv, xs) if d and d[0] == "*"]
+        return ds[0][1:] if len(ds) == 1 else []
+
+    if isinstance(e, c_ast.Cast):
+        return _derived(e.to_type.type, ice, sz)
+    if isinstance(e, c_ast.CompoundLiteral):
+        return _derived(e.type.type, ice, sz)
+    if isinstance(e, c_ast.ArrayRef):
+        return pointee(e.name, e.subscript)
+    if isinstance(e, c_ast.FuncCall):
+        d = conv(e.name)
+        return d[2:] if d[:2] == ["*", "f"] else []
+    if isinstance(e, c_ast.UnaryOp) and e.op == "*":
+        return pointee(e.expr)
+    if isinstance(e, c_ast.UnaryOp) and e.op == "&":
+        d = _etype(e.expr, ice, sz)
+        return ["*"] + d if d else []
+    if isinstance(e, c_ast.UnaryOp) and e.op in ("++", "--", "p++", "p--"):
+        return _etype(e.expr, ice, sz)
+    if isinstance(e, c_ast.BinaryOp) and e.op in ("+", "-"):
+        d = pointee(e.left, e.right)
+        return ["*"] + d if d else []
+    if isinstance(e, c_ast.TernaryOp):
+        return conv(e.iftrue) or conv(e.iffalse)
+    if isinstance(e, c_ast.ExprList):
+        return conv(e.exprs[-1])
+    if isinstance(e, c_ast.Assignment):
+        return _etype(e.lvalue, ice, sz)
+    return []
+
+
+def _vla(e: Any, ice: bool, sz: set[str]) -> bool:
+    """e's type is a variable length array type: an array whose length, or
+    an array element's to the first pointer, is not constant (6.7.6.2p4)."""
+    d = _etype(e, ice, sz)
+    i = 0
+    while i < len(d) and isinstance(d[i], bool):
+        if d[i]:
+            return True
+        i += 1
+    return False
+
+
 def _names(node: Any, ice: bool = False, sz: set[str] | None = None) -> set[str]:
     """Every identifier declared or referenced under node; with ice, of an
     offsetof only its indexes', its type and members naming no object;
     with sz, the enumeration constants, none of a sizeof e's operand unless
-    a type name in it declares an array whose length names anything else,
-    a variable length array type, whose sizeof is evaluated (6.5.3.4p2)."""
+    its own type is a variable length array type, whose sizeof is
+    evaluated (6.5.3.4p2)."""
     out: set[str] = set()
     stack = [node]
     while stack:
@@ -559,17 +631,9 @@ def _names(node: Any, ice: bool = False, sz: set[str] | None = None) -> set[str]
             and isinstance(n, c_ast.UnaryOp)
             and n.op == "sizeof"
             and not isinstance(n.expr, c_ast.Typename)
+            and not _vla(n.expr, ice, sz)
         ):
-            # an array declarator in an expression is a type name's
-            sub, vla = [n.expr], False
-            while sub and not vla:
-                m = sub.pop()
-                vla = isinstance(m, c_ast.ArrayDecl) and bool(
-                    m.dim and _names(m.dim, ice, sz) - sz
-                )
-                sub.extend(c for _, c in m.children())
-            if not vla:
-                continue
+            continue
         if (
             ice
             and isinstance(n, c_ast.FuncCall)

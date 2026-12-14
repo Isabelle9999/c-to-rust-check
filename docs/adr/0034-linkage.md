@@ -123,7 +123,9 @@ mismatch across units, and none of the oracle's five builds checks it.
   preprocesses it: `gcc -E -std=c11 -nostdinc <the unit>`, run with
   `LC_ALL=C` so its messages can be matched; the command is in
   `VERSIONS.md`. A quote include is searched for in the including file's
-  own directory, as the native builds search, and nowhere else; the
+  own directory, as the native builds search, then in the `-I`
+  directories and `frontend/include` (`-isystem`), as an angle include
+  is; the
   `-iquote <the unit's directory>` this change first passed also found a
   nested header's `"t.h"` in the unit's directory, which gcc and clang
   do not, and ADR 0039 dropped it and added `-I <dir>`.

@@ -599,12 +599,13 @@ def streamOf (mem : Mem) (files : Std.HashMap BlockId Nat) : Value → Except Tr
 -- argTrap at the call; with a precision it reads at most that many bytes
 -- (p8). a width, or an integer conversion's precision, past the 16 MiB
 -- object limit (maxObj) ends the call at the memory limit before its
--- bytes are built (D2)
+-- bytes are built, and so does the call's output, counted as it is
+-- built, past that limit (D2)
 def printfOut (det : Bool) (mem : Mem) (fv : Value) (vs : List Value) :
     Except Outcome (List UInt8 × List (Nat × Nat)) := do
   let .ptr _ fp := fv | throw (.trapped (.notCore "io-arg"))
   match parsePrintf (← (strAt det mem fp (bytesLeft mem fp)).mapError .trapped) with
-  | .ok ps => go ps vs
+  | .ok ps => go 0 ps vs
   -- checkFormat parsed it first
   | .error _ => throw (.trapped (.notCore "format"))
 where
@@ -640,15 +641,18 @@ where
       | _, _ => throw (.trapped (.notCore "io-args"))
     if w > maxObj || ("diuoxX".contains s.conv && prec.getD 0 > maxObj) then throw .outOfMemory
     pure (s.fmt w left prec a, rs)
-  go : List Piece → List Value → Except Outcome (List UInt8 × List (Nat × Nat))
+  -- n: the call's bytes so far
+  go (n : Nat) : List Piece → List Value → Except Outcome (List UInt8 × List (Nat × Nat))
     | [], _ => pure ([], [])
     | .lit b :: ps, vs => do
-        let (o, r) ← go ps vs
+        if n + 1 > maxObj then throw .outOfMemory
+        let (o, r) ← go (n + 1) ps vs
         pure (b :: o, r)
     | .spec s :: ps, vs => do
         let k := s.wants.length
         let (o, r) ← conv s (vs.take k)
-        let (o', r') ← go ps (vs.drop k)
+        if n + o.length > maxObj then throw .outOfMemory
+        let (o', r') ← go (n + o.length) ps (vs.drop k)
         pure (o ++ o', r ++ r')
 
 -- C11 7.21.6.2: the format at fv, by strAt and parseScanf, over the input
@@ -742,9 +746,9 @@ def IOState.line (io : IOState) (n : Nat) : List UInt8 :=
 -- giving its length (7.21.6.6p2-3); snprintf(s, n, ...) stores at most
 -- n - 1 bytes of it and a null, nothing for n = 0, giving its whole
 -- length (7.21.6.5p2-3); each length by printfRes. 7.21.6.2's input,
--- by scanCall: scanf (7.21.6.4p2) and fscanf (7.21.6.2p2) read stdin from its one position
--- and move it past the bytes consumed, so getchar and fgets read on from
--- there; fscanf of stdout or stderr gives -1, nothing read or stored, as
+-- by scanCall: scanf (7.21.6.4p2) and fscanf (7.21.6.2p2) read stdin's
+-- unread bytes and drop the bytes consumed, so getchar and fgets read on
+-- from there; fscanf of stdout or stderr gives -1, nothing read or stored, as
 -- glibc's; sscanf reads its string to the null (7.21.6.7p2)
 def ioCall (mem : Mem) (env : Env) (files : Std.HashMap BlockId Nat)
     (statics : Std.HashMap String (CType × BlockId)) (io : IOState) (g : IoFn)

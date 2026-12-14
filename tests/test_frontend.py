@@ -1957,14 +1957,31 @@ _SIZEOF_VLA = [
         "char b[sizeof(*(int (*)[E])p)];",
         "RejectUnsupported(sizeof e in an array length)",
     ),
+    # a variable length array type in the operand, not the operand's own
+    (
+        "char b[sizeof((int (*)[n])p)];",
+        "RejectUnsupported(sizeof e in an array length)",
+    ),
+    (
+        "char b[sizeof(k + sizeof(int[n]))];",
+        "RejectUnsupported(sizeof e in an array length)",
+    ),
+    (
+        "char b[sizeof(*(int (**)[n])p)];",
+        "RejectUnsupported(sizeof e in an array length)",
+    ),
+    # the operand's own: an element, an array of them, a call's pointee
+    ("char b[sizeof(((int (*)[n])p)[0])];", "RejectVLA"),
+    ("char b[sizeof(*(int (*)[E][n])p)];", "RejectVLA"),
+    ("char b[sizeof(*((int (*(*)(void))[n])p)())];", "RejectVLA"),
 ]
 
 
 def test_sizeof_vla_lengths(tmp_path: Any) -> None:
     """A sizeof e in an array length whose operand has a variable length
     array type makes the array one (6.5.3.4p2); a type name with no array,
-    or one whose length is an enumeration constant, keeps sizeof e's
-    reason."""
+    one whose length is an enumeration constant, or a variable length
+    array type that is not the operand's own keeps sizeof e's reason."""
     for i, (decl, why) in enumerate(_SIZEOF_VLA):
         path = tmp_path / f"t{i}.c"
         path.write_text(

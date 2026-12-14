@@ -35,12 +35,15 @@ detection mode a null pointer is `nullArg` (J.2 108), now for `puts`,
 `fputs`, `fgets`, `printf`'s `%s`, `sprintf`, `snprintf`, the `scanf`
 family's stores and `sscanf`'s string too, and an access past the array
 the argument points into is the new trap `arrayArg` (J.2 109), where
-both were `nullDeref` and `oobDeref`.  Defined mode is unchanged, and so
-are the functions written in C.  `&errno` in a static's initializer is
+both were `nullDeref` and `oobDeref`.  The functions written in C read
+through their arguments as the library too: in detection mode a read
+past the array there is `arrayArg`, where it was `oobDeref`, and a null
+argument stays their `__lib_nonnull` check's `nullArg`.  Defined mode is
+unchanged.  `&errno` in a static's initializer is
 `NotConstantInit` (7.5p2, 6.6p9).  printf's family: a width, or an
-integer conversion's precision, past 16 MiB ends the run with
-`outOfMemory` before its bytes are formed, nothing of the call written,
-where the bytes were built; a length past `INT_MAX` gives -1 and stores
+integer conversion's precision, past 16 MiB, or a call's output past
+16 MiB, ends the run with `outOfMemory` before the bytes past it are
+formed, nothing of the call written, where the bytes were built; a length past `INT_MAX` gives -1 and stores
 `EOVERFLOW` (75) in `errno` when the program links it, as glibc 2.43,
 where it was clamped to `INT_MAX` (J.2 163, not trapped, in the
 deviation table).  A `void` argument after a format is `IncompleteType`,
