@@ -10,8 +10,8 @@ as the other scripts in this repository do).
 ## Usage
 
 ```
-lake exe crun <file.c|dir> <fn> [--fuel N] [--steps] [--detect] [--report] [--defined] [--stdin <file>] [--] <arg>...
-lake exe crun <file.c|dir> main --outcome <file> [--fuel N] [--detect] [--stdin <file>] [--] <argv>...
+lake exe crun <file.c|dir> <fn> [--fuel N] [--steps] [--detect] [--report] [--defined] [--stdin <file>] [-I <dir>]... [--] <arg>...
+lake exe crun <file.c|dir> main --outcome <file> [--fuel N] [--detect] [--stdin <file>] [-I <dir>]... [--] <argv>...
 ```
 
 The second form, the entry function `main`, is the program mode below.
@@ -34,6 +34,12 @@ The second form, the entry function `main`, is the program mode below.
   (exit 4).
 - `--fuel N` — fuel passed to the runner (default `100000`).
 - `--stdin <file>` — the run's stdin, the file's bytes (default empty).
+- `-I <dir>` — an include directory, given to the front end, which passes
+  it to the preprocessor before the repo's own headers, so a quote or
+  `<name>` include finds a header there as a native build given `-I`
+  does (`docs/semantics.md` §5.19); repeatable, searched in order.
+  Without it a quote include is searched for only in the including
+  file's directory.
 - `--steps` — print `STEPS <n>` to stderr before the result, where `<n>` is
   the number of `step?` transitions taken. stdout is unaffected by this
   flag; it is what `scripts/bench_perf.sh` uses to build the performance
@@ -77,7 +83,8 @@ The second form, the entry function `main`, is the program mode below.
 A defined run whose result can depend on the order of a call and the rest
 of its expression (C11 6.5.2.2p10, `docs/semantics.md` §5.7) prints, to
 stderr before the result, `file:line:col: order-dependent: <calls>` once
-per location and calls; stdout and the exit code are unchanged.
+per location and calls, each call by its source name, as `--report`'s
+`order` names them; stdout and the exit code are unchanged.
 
 ## Pipeline and exit codes
 
@@ -116,8 +123,8 @@ The program and the run are kept apart:
 
 - crun's stdout and stderr are the program's stdout and stderr, byte for
   byte, and nothing else: no result line, no `STEPS`, no notes.
-- crun's exit code is the program's status `& 255`, as POSIX wait reports
-  it (`exit(257)` exits 1), when the program exited: returned from
+- crun's exit code is the program's status `& 255`, as a native run's parent
+  sees it (`exit(257)` exits 1), when the program exited: returned from
   `main`, reached its closing `}` (status 0) or called `exit`.
 - the outcome file, which the program cannot write, gets the run as one
   JSON object on one line, written for every run past the options:

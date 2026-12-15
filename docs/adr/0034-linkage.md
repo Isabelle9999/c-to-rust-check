@@ -100,7 +100,9 @@ mismatch across units, and none of the oracle's five builds checks it.
   two (6.9.2p2), and an external object evaluated and defined in no unit
   is rejected (`extern g not defined here`); so is each use of a function
   of internal linkage its unit does not define, by its source name, not
-  the name it is renamed to (`h not defined here`, 6.9p3). Two definitions of one
+  the name it is renamed to (`h not defined here`, 6.9p3); a use in
+  `sizeof`'s operand, which 6.9p3 allows, is rejected too (not
+  supported). Two definitions of one
   function in one unit stay `validate`'s `DuplicateFunction`.
 - **Tags and enumerations.** Tags, typedefs and enumeration constants are
   per unit, kept apart by renaming. A tag a later unit defines as an
@@ -118,9 +120,16 @@ mismatch across units, and none of the oracle's five builds checks it.
   how an external declaration whose type crosses units through a tag is
   checked.
 - **The preprocessor.** Each unit is read as the oracle's pinned gcc
-  preprocesses it: `gcc -E -std=c11 -nostdinc -iquote <the unit's
-  directory>`, run with `LC_ALL=C` so its messages can be matched; the
-  command is in `VERSIONS.md`. `#include "x.h"`, `#define`, conditionals
+  preprocesses it: `gcc -E -std=c11 -nostdinc <the unit>`, run with
+  `LC_ALL=C` so its messages can be matched; the command is in
+  `VERSIONS.md`. A quote include is searched for in the including file's
+  own directory, as the native builds search, then in the `-I`
+  directories and `frontend/include` (`-isystem`), as an angle include
+  is; the
+  `-iquote <the unit's directory>` this change first passed also found a
+  nested header's `"t.h"` in the unit's directory, which gcc and clang
+  do not, and ADR 0039 dropped it and added `-I <dir>`.
+  `#include "x.h"`, `#define`, conditionals
   and include guards work, a trigraph is what gcc makes of it (5.2.1.1),
   and `#pragma pack` survives as a pragma line. `RejectPreprocessor` is
   gone. `#include <name>` is rejected (`include <name>`) at gcc's location
@@ -193,10 +202,16 @@ call's `noproto`. `CExpr` gains the surface `callNp`, `CStmt` the core
 but for the schema version, and runs in the same steps. The deviation
 table gains a row for the mismatched call: it is undefined (6.5.2.2p6),
 traps `argCount` or `argType` in both modes, and no native build reports
-it.
+it. The front end reads `T (*)()` as a pointer to a function with no
+parameters, since the schema's function type always carries its
+parameters, so a render with a `badCall` compiles with gcc but cannot be
+read back, and translation validation does not cover a program with a
+mismatched call.
 
 Not supported: plain and `extern` inline functions of external linkage,
-and identifier lists. A length, width or enumeration value that is a
+and identifier lists. A use of a function of internal linkage its unit
+does not define in `sizeof`'s operand, which 6.9p3 allows, is rejected
+(`h not defined here`). A length, width or enumeration value that is a
 constant expression other than an integer literal is compared across
 units as spelled, so `int b[1 + 2]` in one unit and `int b[3]` in another
 make two tags, and an external declaration through them is rejected
@@ -220,7 +235,9 @@ statics and keeps tags per unit. A run-time check in `evalCallArgs`: every
 call would carry the declaration it went through, and the three call
 positions of `step?`, `Step` and `step_iff` would each gain a mismatch
 branch, where the mismatch is known before the run and one statement
-carries it. `-I` the program's directory: `#include <x.h>` would find the
-program's own `x.h`, though `<...>` is rejected until the standard headers
-exist; `-iquote` searches the places the native builds search for a quote
-include.
+carries it. `-I` the program's directory always: `#include <x.h>` would
+find the program's own `x.h` though no native build was given that
+directory; it is passed only when asked for, as `-I <dir>` (ADR 0039).
+`-iquote` the unit's directory: it searches more than the native builds
+do, finding a nested header's `"t.h"` in the unit's directory where gcc
+and clang find none, so ADR 0039 dropped it.

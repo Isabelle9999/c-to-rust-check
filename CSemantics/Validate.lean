@@ -805,8 +805,9 @@ def validate (prog : CProgram) : Except (Located ValidationError) ValidatedProgr
   let ctx : TyCtx := { vars := prog.statics.map (fun s => (s.name, s.ty)) ++ fns,
                        funcs := funs.toList, lits := prog.lits, structs := prog.structs,
                        libs := prog.libs }
-  let sn := names ++ prog.functions.map (·.name) ++ prog.libs.filter (libFnType? · |>.isSome) ++
-    fns.map (·.1)
+  -- not the library's: errno is no address constant (7.5p2)
+  let sn := (prog.statics.filter (!·.lib)).map (·.name) ++ prog.functions.map (·.name) ++
+    prog.libs.filter (libFnType? · |>.isSome) ++ fns.map (·.1)
   prog.statics.forM (fun s =>
     if funs.contains s.name || (names.filter (· == s.name)).length > 1
     then .error ⟨s.loc, .DuplicateStatic s.name⟩

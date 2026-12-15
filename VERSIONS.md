@@ -1,10 +1,17 @@
 # VERSIONS
-JSON AST schema: 24
-Semantics version: 21
+JSON AST schema: 25
+Semantics version: 22
 
-The Lean importer accepts only schema_version 24.  Documents with a missing or
+The Lean importer accepts only schema_version 25.  Documents with a missing or
 different schema_version are rejected before any other field is read, with an error
 naming the found and expected versions.
+
+Schema v24 → v25: an optional top-level `names` object maps each name the
+front end emitted in place of a source name (a renamed internal function
+or object, a hoisted block static, a renamed tag or enumeration constant,
+a renamed local) to that source name; absent when nothing is renamed.
+`CProgram.names` holds it, and `crun` prints a trap's and a message's
+names by it (ADR 0039).  No other field or kind changes.
 
 Schema v23 → v24: a function and a static may carry `lib: true`, the
 library's own, from a unit in `frontend/lib` the front end linked; absent
@@ -20,6 +27,31 @@ Schema v22 → v23: `libs` may name 7.21.6's seven functions (`printf`,
 `fprintf`, `sprintf`, `snprintf`, `scanf`, `fscanf`, `sscanf`), whose
 prototypes end in `...`, the front end reading a library prototype's
 ellipsis; no field or kind changes.
+
+Semantics version 21 → 22: the library's argument traps (C11 7.1.4p1,
+ADR 0039).  The functions modeled in Lean, the copying functions and
+7.21's, make each access through a pointer argument as the library: in
+detection mode a null pointer is `nullArg` (J.2 108), now for `puts`,
+`fputs`, `fgets`, `printf`'s `%s`, `sprintf`, `snprintf`, the `scanf`
+family's stores and `sscanf`'s string too, and an access past the array
+the argument points into is the new trap `arrayArg` (J.2 109), where
+both were `nullDeref` and `oobDeref`.  The functions written in C read
+through their arguments as the library too: in detection mode a read
+past the array there is `arrayArg`, where it was `oobDeref`, and a null
+argument stays their `__lib_nonnull` check's `nullArg`.  Defined mode is
+unchanged.  `&errno` in a static's initializer is
+`NotConstantInit` (7.5p2, 6.6p9).  printf's family: a width, or an
+integer conversion's precision, past 16 MiB, or a call's output past
+16 MiB, ends the run with `outOfMemory` before the bytes past it are
+formed, nothing of the call written, where the bytes were built; a length past `INT_MAX` gives -1 and stores
+`EOVERFLOW` (75) in `errno` when the program links it, as glibc 2.43,
+where it was clamped to `INT_MAX` (J.2 163, not trapped, in the
+deviation table).  A `void` argument after a format is `IncompleteType`,
+and `sizeof` of a printf call in a static's initializer is folded, where
+it was a `ConversionMismatch`.  No baseline or defined result
+changes; Battery 01's two undefined `017_signed_length_confusion`
+vectors, an `fgets` past its array, report `arrayArg` (J.2 109) where
+they reported `oobDeref` (47).
 
 Semantics version 20 → 21: the library's C units (ADR 0037).  `abs`,
 `labs`, `llabs`, `div`, `ldiv` and `lldiv` (C11 7.22.6) and `errno`
@@ -80,7 +112,8 @@ result is the number of assignments, or -1 on an input failure before the
 first.  A value the object cannot represent, or an object of the
 conversion's other signedness, traps the new `scanRange`
 (J.2 165) in detection mode and stores glibc's value in defined mode.  No
-corpus program calls one, so every baseline and result is unchanged.
+existing baseline or result changes; table_fmt, num_reader and
+line_parse, added with this version, call them.
 
 Schema v21 → v22: a static's optional `stream`, 0, 1 or 2, marks one of
 the three standard streams (C11 7.21.1p3), `stdin`, `stdout` or `stderr`,
@@ -399,8 +432,8 @@ oracle gcc+ubsan+asan: gcc -std=c11 -Wall -Wextra -Werror -O0 -fsanitize=undefin
 oracle clang+ubsan+asan: clang -std=c11 -Wall -Wextra -Werror -O0 -fsanitize=undefined,address,pointer-compare,pointer-subtract -fno-sanitize-recover=all -g
 oracle clang+msan: clang -std=c11 -Wall -Wextra -Werror -O0 -fsanitize=memory -fno-sanitize-recover=all -g
 oracle sanitizer runs: UBSAN_OPTIONS=report_error_type=1:print_summary=1 ASAN_OPTIONS=detect_invalid_pointer_pairs=2
-Battery 01 of the public test corpus: tag v2, commit 37960ee08a7c644ee66e29855eca33903f702e67, fetched by scripts/fetch_battery.sh
-front end preprocessor: gcc -E -std=c11 -nostdinc -isystem frontend/include -iquote <the unit's directory>
+Battery 01 of the public test corpus: commit 37960ee08a7c644ee66e29855eca33903f702e67 (tag v2 when pinned), the commit itself fetched by scripts/fetch_battery.sh
+front end preprocessor: gcc -E -std=c11 -nostdinc [-I <dir>]... -isystem frontend/include <the unit>
 
 exact apt package versions on the machine the above was recorded on (for the
 Dockerfile and the CI jobs): gcc-15=15.2.0-16ubuntu1,

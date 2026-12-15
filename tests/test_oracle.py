@@ -693,6 +693,75 @@ def test_crun_defined_report(tmp_path: Path) -> None:
     assert (r.returncode, r.stdout) == (3, "41\n"), r.stderr
 
 
+_SRC_NAMES = [
+    # another unit's internal h, called without its prototype
+    (
+        {
+            "prog.c": "static int h = 2;\nint g(void) { return h; }\n",
+            "b.c": "static int h();\nint f(int k) { return h(1L) + k; }\n"
+            "static int h(int x) { return x; }\n",
+        },
+        ["f", "3"],
+        5,
+        'TRAP Trap.argType "h"',
+    ),
+    # a block extern against another unit's definition
+    (
+        {
+            "prog.c": "int f(int k) { extern long v; return (int)v + k; }\n"
+            "int main(void) { return f(0); }\n",
+            "b.c": "int v = 3;\n",
+        },
+        ["f", "1"],
+        3,
+        'ValidationError ValidationError.ConflictingTypes "v"',
+    ),
+]
+
+
+def test_crun_source_names(tmp_path: Path) -> None:
+    # traps and messages name the source's names, not the renamed ones; main's
+    # in its outcome file
+    o = tmp_path / "o.json"
+    for i, (units, args, code, want) in enumerate(_SRC_NAMES):
+        d = tmp_path / f"t{i}"
+        d.mkdir()
+        for f, src in units.items():
+            (d / f).write_text(src)
+        r = _crun([str(d)] + args)
+        out = r.stdout if code == 5 else r.stderr
+        assert r.returncode == code, (units, r)
+        assert out.strip().endswith(want), (units, r)
+        if code == 3:
+            r = _crun([str(d), "main", "--outcome", str(o)])
+            assert r.returncode == code, (units, r)
+            assert json.loads(o.read_text())["message"].endswith(want), units
+
+
+def test_crun_order_source_names(tmp_path: Path) -> None:
+    # an order note names the source's names: on stderr, in --report and in
+    # main's outcome file
+    (tmp_path / "prog.c").write_text(
+        "static int h(void) { return 1; }\nint g(void) { return h(); }\n"
+    )
+    (tmp_path / "b.c").write_text(
+        "static int t;\nstatic int h(void) { t = t * 2 + 1; return t; }\n"
+        "static int two(int a, int b) { return a - b; }\n"
+        "int f(int k) { return two(h(), h()) + k; }\n"
+        "int main(void) { return f(0) + 2; }\n"
+    )
+    want = [{"calls": ["h", "h"], "loc": "b.c:4:16"}]
+    r = _crun([str(tmp_path), "f", "0"])
+    assert (r.returncode, r.stdout) == (0, "-2\n"), r
+    assert r.stderr == "b.c:4:16: order-dependent: h, h\n", r
+    r = _crun([str(tmp_path), "f", "--report", "--defined", "0"])
+    assert json.loads(r.stdout)["order"] == want, r
+    o = tmp_path / "o.json"
+    r = _crun([str(tmp_path), "main", "--outcome", str(o)])
+    assert r.returncode == 0, r
+    assert json.loads(o.read_text())["order"] == want, r
+
+
 _COMMIT = "37960ee08a7c644ee66e29855eca33903f702e67"
 
 
@@ -759,11 +828,53 @@ def test_fetch_battery_dirty(tmp_path: Path) -> None:
             assert vec.read_text() == "{} "
 
 
+def test_fetch_battery_by_commit(tmp_path: Path) -> None:
+    # an empty cache fetches the pinned commit itself, never a tag, in the
+    # four steps, through a git that logs its arguments
+    log = tmp_path / "git.log"
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    git = bin_ / "git"
+    git.write_text(
+        "#!/bin/sh\n"
+        f'printf "%s\\n" "$*" >> "{log}"\n'
+        f'case "$*" in *"rev-parse HEAD") echo {_COMMIT} ;; esac\n'
+    )
+    git.chmod(0o755)
+    cache = tmp_path / "cache"
+    target = cache / "lean-c-semantics" / f"battery01-{_COMMIT}"
+    r = subprocess.run(
+        ["bash", "scripts/fetch_battery.sh"],
+        cwd=_ROOT,
+        capture_output=True,
+        text=True,
+        env={
+            **os.environ,
+            "XDG_CACHE_HOME": str(cache),
+            "PATH": f"{bin_}:{os.environ['PATH']}",
+        },
+    )
+    assert (r.returncode, r.stdout) == (0, f"{target}\n"), r.stderr
+    calls = log.read_text().splitlines()
+    want = [
+        f"init -q {target}",
+        "remote add origin https://",
+        f"fetch --depth 1 --filter=blob:none origin {_COMMIT}",
+        "sparse-checkout set Public-Tests/B01_synthetic",
+        "checkout -q FETCH_HEAD",
+        "rev-parse HEAD",
+    ]
+    assert len(calls) == len(want), calls
+    for c, w in zip(calls, want):
+        assert w in c, (c, w)
+    assert not any("clone" in c or "v2" in c for c in calls), calls
+
+
 def test_battery_vectors(tmp_path: Path) -> None:
     # the vector schema: defaults, unknown keys, has_ub, env
     import json
 
-    from battery import load_vector, run_battery
+    from battery import load_vector, render, run_battery
 
     cases = [
         (
@@ -798,19 +909,26 @@ def test_battery_vectors(tmp_path: Path) -> None:
     with pytest.raises(SystemExit) as e:
         load_vector(str(p), "t/bad.json")
     assert "t/bad.json" in str(e.value) and "args" in str(e.value)
-    # a non-empty env is not run
+    # a non-empty env is not run, and leaves its test case's passes out of
+    # the second fraction
     base = tmp_path / "corpus" / "Public-Tests" / "B01_synthetic" / "env"
     (base / "test_case" / "src").mkdir(parents=True)
     (base / "test_case" / "src" / "main.c").write_text("int main(void) { return 0; }\n")
     (base / "test_vectors").mkdir()
+    (base / "test_vectors" / "0.json").write_text(json.dumps({}))
     (base / "test_vectors" / "1.json").write_text(json.dumps({"env": {"A": "1"}}))
     rows = run_battery(str(tmp_path / "corpus"), 1000, (1, 0))
     got = [(r["vec"], r["outcome"]) for r in rows]
-    assert got == [("1.json", "unsupported (env)")]
+    assert got == [("0.json", "pass"), ("1.json", "unsupported (env)")]
+    text = render(rows, "c0", 1000)
+    assert "pass fraction, non-UB vectors: 1/2 (50.0%)" in text
+    assert "neither rejected nor unsupported: 0/0 (n/a)" in text
+    assert "test cases passing every non-UB vector: 0/0 (n/a)" in text
 
 
 def test_battery_patterns() -> None:
-    # regexes as the rust crate reads them, and the constructs refused
+    # regexes as the corpus's regex engine reads them, and the constructs
+    # refused
     import re
 
     from battery import pattern_re
@@ -824,7 +942,7 @@ def test_battery_patterns() -> None:
         ("[\\]\\-]", "-", True),
         ("[]a]", "]", True),
         ("[$]", "$", True),
-        ("\\d\\D\\s\\S\\w\\W", "1a b_!", True),
+        ("\\d\\D", "1a", True),
         ("\\n\\t\\r", "x\n\t\r", True),
         ("\\.\\*\\$\\^\\[", ".*$^[", True),
         ("[\\d\\n]", "\n", True),
@@ -833,6 +951,8 @@ def test_battery_patterns() -> None:
     for p, s, want in cases:
         assert (re.search(pattern_re(p, "t/1.json"), s) is not None) == want, (p, s)
     refused = ["a+", "a?", "a|b", "(a)", "a{2}", "\\bx", "[[:alpha:]]"]
+    # their sets are not python's
+    refused += ["\\s", "\\S", "\\w", "\\W", "[\\s]"]
     for p in refused + ["\\<a", "[a&&b]", "[a--b]", "[a~~b]", "[ab"]:
         with pytest.raises(SystemExit) as e:
             pattern_re(p, "t/1.json")
@@ -893,7 +1013,8 @@ def test_battery_outcomes(tmp_path: Path) -> None:
 
     v1 = {"argv": ["x"], "stdin": "hi\n", "rc": 2}
     v2 = {"argv": ["y", "zz"], "stdin": "q\n", "rc": 3}
-    v1 |= {"stdout": pat("hi\nx"), "stderr": pat("e\n")}
+    # searched, not anchored at the start
+    v1 |= {"stdout": pat("hi\nx"), "stderr": pat("\\n$", True)}
     v2 |= {"stdout": pat("^q\\n[a-z]*$", True)}
     _battery_case(base, "a_pass", {"main.c": _ECHO}, {"1.json": v1, "2.json": v2})
     _battery_case(
@@ -981,6 +1102,7 @@ def test_battery_outcomes(tmp_path: Path) -> None:
         "pass fraction, non-UB vectors: 3/8 (37.5%)",
         "pass fraction, non-UB vectors of test cases neither rejected nor"
         " unsupported: 3/7 (42.9%)",
+        "test cases passing every non-UB vector: 2/5 (40.0%)",
         f"| {rej} | 1 | 2 |",
         "| f_ub | 1.json | Integer overflow | overflow | signedOverflow | 36 | main.c:4:3 |",
         "| f_ub | 2.json |  |  | no trap |  |  |",
@@ -1028,6 +1150,36 @@ def test_battery_rc(tmp_path: Path) -> None:
     ], got
 
 
+def test_battery_not_rejection(tmp_path: Path) -> None:
+    # crun's own error before the run, no main, stops the runner, naming
+    # the vector, rather than counting as an explained rejection
+    from battery import run_battery
+
+    base = tmp_path / "Public-Tests" / "B01_synthetic"
+    _battery_case(
+        base, "a_nomain", {"main.c": "int f(void) { return 0; }\n"}, {"1.json": {}}
+    )
+    with pytest.raises(SystemExit) as e:
+        run_battery(str(tmp_path), 1000, (1, 0))
+    assert "a_nomain/1.json: not a rejection: crun:" in str(e.value), e.value
+
+
+def test_battery_include_dir(tmp_path: Path) -> None:
+    # the front end gets -I the src directory, so a <name> include of a
+    # header there is found
+    from battery import run_battery
+
+    base = tmp_path / "Public-Tests" / "B01_synthetic"
+    src = {
+        "main.c": "#include <local.h>\nint main(void) { return K; }\n",
+        "local.h": "#define K 3\n",
+    }
+    _battery_case(base, "a_inc", src, {"1.json": {"rc": 3}})
+    rows = run_battery(str(tmp_path), 1000, (1, 0))
+    got = [(r["vec"], r["outcome"], r["detail"]) for r in rows]
+    assert got == [("1.json", "pass", "")], got
+
+
 def test_battery_explain(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -1061,10 +1213,10 @@ def test_battery_explain(
     ):
         assert battery._kind(got, exes, v) == (kind, ""), got
     _battery_case(base, "b_oob", {"main.c": _OOB}, {f"{i}.json": {} for i in "1234"})
-    # the build's -I finds this stdio.h, the front end's -iquote does not
+    # glibc's headers define __GLIBC__, the repo's do not
     nb = {
-        "main.c": '#include <stdio.h>\nint main(void) { puts("x"); return 0; }\n',
-        "stdio.h": "#error native\n",
+        "main.c": "#include <stdio.h>\n#ifdef __GLIBC__\n#error native\n#endif\n"
+        'int main(void) { puts("x"); return 0; }\n',
     }
     _battery_case(base, "c_nobuild", nb, {"1.json": {"stdout": pat("y\n")}})
     mth = "#include <math.h>\nint main(void) { return 0; }\n"
@@ -1172,7 +1324,7 @@ def test_battery_results() -> None:
     import json
     import re
 
-    from battery import _OUTCOMES, _subsection
+    from battery import _OUTCOMES, _frac, _subsection
 
     d = os.path.join(_ROOT, "bench", "battery01")
     with open(os.path.join(d, "results.md")) as f:
@@ -1191,6 +1343,12 @@ def test_battery_results() -> None:
     assert len(rows) > 0
     for o in _OUTCOMES:
         assert f"- {o}: {sum(r[2] == o for r in rows)}" in lines, o
+    # accepted test cases with a non-UB vector, and those all passing
+    out = {r[0] for r in rows if r[2] in ("rejected", "unsupported (env)")}
+    acc = [r for r in rows if r[1] and r[2] != "has_ub" and r[0] not in out]
+    tcs = {r[0] for r in acc}
+    p = len(tcs - {r[0] for r in acc if r[2] != "pass"})
+    assert f"test cases passing every non-UB vector: {_frac(p, len(tcs))}" in lines
     with open(os.path.join(_ROOT, "scripts", "fetch_battery.sh")) as f:
         pin = re.search(r"^commit=(\w+)$", f.read(), re.M)
     assert pin and f"commit: {pin.group(1)}" in lines

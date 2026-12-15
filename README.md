@@ -98,22 +98,25 @@ left shifts, misaligned pointer casts, truncated addresses, an access
 through a type the effective-type rule refuses, a printf argument its
 conversion's type cannot represent (`fmtArg`), a scanf value its
 object cannot (`scanRange`), a null pointer passed to a library function
-(`nullArg`), a character function's argument that is neither `EOF` nor
+(`nullArg`), an access past the array a library function's pointer
+argument points into (`arrayArg`), a character function's argument that is neither `EOF` nor
 an `unsigned char` (`ctypeArg`) and an `atoi` value out of `int`
 (`convRange`) instead of wrapping or going on; on the corpus it traps on every input a sanitizer flags, with the trap the sanitizer's label names, and changes no
 other result. A copy between overlapping objects other than `memmove`'s
 (`overlap`) traps in both modes. Each trap names its C11 Annex J.2 entries
 (`docs/semantics.md` §5.5), and `crun --report` prints a run as one JSON
-object: defined with its result, a program's exit with its status,
-undefined with the entry and location, or stopped by a resource limit, a
-program's stdout and stderr with each. A defined result that the order of a call
+object: defined with its result, undefined with the entry and location,
+or stopped by a resource limit, and `crun <dir> main --outcome <file>`
+writes a program's run, its exit status included, to that file, its
+stdout and stderr being the program's own. A defined result that the order of a call
 and the rest of its expression can change, an order C leaves unspecified
 (`f(p) + g(p)` with both writing `*p`), is reported with its location.
 Battery 01 of the public test corpus's executable vectors run under the
 semantics: 139/208 (66.8%) of the vectors not marked undefined pass, and
 139/139 (100.0%) of those of the test cases it accepts, the rest rejected
 with a reason and every failing vector explained, of which there are none
-(`bench/battery01/results.md`).
+(`bench/battery01/results.md`); one passing vector, an `atoi` out of
+`int`'s range, is undefined and listed in the UB report.
 The first refinement proof exists: for one corpus program, a safe Rust
 translation returns the C result on every defined input, and an off-by-one
 translation provably does not. See `docs/adr/0016-first-refinement-proof.md`.

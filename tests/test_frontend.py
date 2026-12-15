@@ -117,14 +117,14 @@ def test_reject(name: str, error: str) -> None:
 
 
 def test_golden_schema_version() -> None:
-    """Every golden JSON must carry schema_version: 24."""
+    """Every golden JSON must carry schema_version: 25."""
     for name in _PROGRAMS:
         golden = os.path.join(_GOLDENS, f"{name}.json")
         with open(golden) as f:
             data = json.load(f)
         assert (
-            data.get("schema_version") == 24
-        ), f"{name}.json missing schema_version: 24"
+            data.get("schema_version") == 25
+        ), f"{name}.json missing schema_version: 25"
 
 
 def test_reject_label_decl_full_message() -> None:
@@ -861,7 +861,7 @@ def test_heap_decls(tmp_path: Any) -> None:
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
     assert data["libs"] == ["malloc", "calloc", "realloc", "free"]
-    assert data["schema_version"] == 24
+    assert data["schema_version"] == 25
     calls = [
         e
         for e in _collect_exprs(data["functions"][0])
@@ -1054,6 +1054,64 @@ def test_std_header_rejects(tmp_path: Any) -> None:
         assert result.stderr.strip().endswith(
             f"RejectUnsupported({error})"
         ), f"{src}: {result.stderr.strip()}"
+
+
+def test_lib_noproto_decl(tmp_path: Any) -> None:
+    """A library function of no parameters declared with () and its
+    prototype's result, with stdio.h and without it (6.7.6.3p15): declared,
+    its call the prototype's; another result rejected, and () for one with
+    parameters, which clang's -Werror build rejects."""
+    bads = [
+        ("long getchar();", "getchar not its 7.21.7.6 prototype"),
+        ("int putchar();", "putchar not its 7.21.7.8 prototype"),
+    ]
+    for i, inc in enumerate(["#include <stdio.h>\n", ""]):
+        path = tmp_path / f"t{i}.c"
+        path.write_text(inc + "int getchar();\nint f(void){ return getchar() + 2; }\n")
+        data = _export(path)
+        assert "getchar" in data["libs"], inc
+        calls = [
+            e
+            for e in _collect_exprs(data["functions"][0])
+            if isinstance(e, dict) and e.get("kind") == "call"
+        ]
+        assert [c["name"] for c in calls] == ["getchar"], inc
+        assert "noproto" not in calls[0], inc
+        for j, (src, error) in enumerate(bads):
+            bad = tmp_path / f"b{i}_{j}.c"
+            bad.write_text(inc + src + "\nint f(void){ return 0; }\n")
+            result = subprocess.run(
+                ["python3", _FRONTEND, str(bad)], capture_output=True, text=True
+            )
+            assert result.returncode == 2, src
+            assert result.stderr.strip().endswith(
+                f"RejectUnsupported({error})"
+            ), result.stderr
+
+
+def test_headers_name_no_parameters(tmp_path: Any) -> None:
+    """No function the repo's headers declare names a parameter, so no
+    macro of a program's can break one; a program's status macro before
+    stdlib.h."""
+    from c_to_json import _Parser, _cpp
+
+    inc = os.path.join(_ROOT, "frontend", "include")
+    hdrs = sorted(f for f in os.listdir(inc) if f.endswith(".h"))
+    src = tmp_path / "all.c"
+    src.write_text("".join(f"#include <{h}>\n" for h in hdrs))
+    stack: list[Any] = [_Parser().parse(_cpp(str(src)), filename=str(src))]
+    named = []
+    while stack:
+        n = stack.pop()
+        if type(n).__name__ == "FuncDecl" and n.args is not None:
+            named += [p.name for p in n.args.params if getattr(p, "name", None)]
+        stack.extend(c for _, c in n.children())
+    assert named == []
+    path = tmp_path / "t.c"
+    path.write_text(
+        "#define status 3\n#include <stdlib.h>\nint f(void){ exit(status); return 0; }\n"
+    )
+    assert "exit" in _export(path)["libs"]
 
 
 _FORMAT_SRC = (
@@ -1305,6 +1363,20 @@ def test_noproto_decls(tmp_path: Any) -> None:
     assert result.returncode == 0, result.stderr
     ret = json.loads(result.stdout)["functions"][0]["body"][-1]["value"]
     assert ret["l"]["name"] == "g" and "noproto" not in ret["l"]
+    # a block's () takes the prototype visible where it is made (6.2.7p4)
+    for i, src in enumerate(
+        [
+            "int g(int);\nint f(void) { { int g(); return g(2L); } }\n",
+            "int g();\nint f(void) { { int g(int); { int g(); return g(2L); } } }\n",
+        ]
+    ):
+        path = tmp_path / f"c{i}.c"
+        path.write_text(src + "int g(int x) { return x * 10; }\n")
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+        )
+        assert result.returncode == 0, result.stderr
+        assert "noproto" not in result.stdout, src
     for i, src in enumerate(
         [
             "int f(int k) { return u(k); }\nint u(int x) { return x; }\n",
@@ -1350,7 +1422,7 @@ def test_fn_pointer_types(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 24
+    assert data["schema_version"] == 25
     funcs = {fn["name"]: fn for fn in data["functions"]}
     assert funcs["apply"]["params"][0]["type"] == {"ptr": _FN2}
     assert funcs["pick"]["ret"] == {"ptr": _FN2}
@@ -1636,7 +1708,7 @@ def test_pragma_pack(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 24
+    assert data["schema_version"] == 25
     assert [(s["name"], s.get("pack")) for s in data["structs"]] == [
         ("a", None),
         ("b", 1),
@@ -1812,10 +1884,15 @@ def test_col_map() -> None:
 def test_preprocess_rejects(tmp_path: Any) -> None:
     """A standard header the repo has none of, a missing header and
     #error, each at gcc's location, and a rejection in a header at the
-    header's; on a line gcc rewrites, at the source's column."""
+    header's; on a line gcc rewrites, at the source's column; a nested
+    header's quote include not found from its own directory, as the
+    native builds find none."""
     (tmp_path / "std.h").write_text("int a;\n#include <setjmp.h>\n")
     (tmp_path / "plus.h").write_text("int h(void) { return +1; }\n")
     (tmp_path / "tab.h").write_text("int h(void) {\treturn  +1; }\n")
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "a.h").write_text('#include "t.h"\n')
+    (tmp_path / "t.h").write_text("int t;\n")
     cases = [
         ("#include <setjmp.h>\n", "t0.c:1:10", "include <setjmp.h>"),
         (
@@ -1828,6 +1905,11 @@ def test_preprocess_rejects(tmp_path: Any) -> None:
         ('#include "plus.h"\n', "plus.h:1:23", "UnaryOp.op=+"),
         ('#include "tab.h"\n', "tab.h:1:24", "UnaryOp.op=+"),
         ("int g(void) {\n\t\treturn  1  +  +2;\n}\n", "t6.c:2:18", "UnaryOp.op=+"),
+        (
+            '#include "sub/a.h"\n',
+            "sub/a.h:1:10",
+            "preprocessor: t.h: No such file or directory",
+        ),
     ]
     for i, (src, loc, error) in enumerate(cases):
         path = tmp_path / f"t{i}.c"
@@ -1838,6 +1920,83 @@ def test_preprocess_rejects(tmp_path: Any) -> None:
         assert result.returncode == 2, src
         expected = f"{tmp_path}/{loc}: RejectUnsupported({error})"
         assert result.stderr.strip() == expected, src
+
+
+def test_include_dirs(tmp_path: Any) -> None:
+    """An -I directory before the units: a <name> include of a header in
+    the unit's directory is found with it, rejected without it; -I with no
+    unit is a usage error."""
+    (tmp_path / "local.h").write_text("#define K 3\n")
+    path = tmp_path / "m.c"
+    path.write_text("#include <local.h>\nint f(void) { return K; }\n")
+    cases = [
+        ([], 2, f"{path}:1:10: RejectUnsupported(include <local.h>)"),
+        (["-I", str(tmp_path)], 0, ""),
+        (["-I", str(tmp_path), "-I", str(tmp_path / "none")], 0, ""),
+    ]
+    for args, code, err in cases:
+        result = subprocess.run(
+            ["python3", _FRONTEND] + args + [str(path)], capture_output=True, text=True
+        )
+        assert (result.returncode, result.stderr.strip()) == (code, err), args
+        if code == 0:
+            ret = json.loads(result.stdout)["functions"][0]["body"][0]
+            assert ret["value"]["value"] == 3, ret
+    for args in (["-I"], ["-I", str(tmp_path)]):
+        result = subprocess.run(
+            ["python3", _FRONTEND] + args, capture_output=True, text=True
+        )
+        assert result.returncode == 1 and "usage" in result.stderr, args
+
+
+_SIZEOF_VLA = [
+    # a pointer to a variable length array: its sizeof is evaluated
+    ("char b[sizeof(*(int (*)[n])p)];", "RejectVLA"),
+    ("char b[sizeof((long)k)];", "RejectUnsupported(sizeof e in an array length)"),
+    (
+        "char b[sizeof(*(int (*)[E])p)];",
+        "RejectUnsupported(sizeof e in an array length)",
+    ),
+    # a variable length array type in the operand, not the operand's own
+    (
+        "char b[sizeof((int (*)[n])p)];",
+        "RejectUnsupported(sizeof e in an array length)",
+    ),
+    (
+        "char b[sizeof(k + sizeof(int[n]))];",
+        "RejectUnsupported(sizeof e in an array length)",
+    ),
+    (
+        "char b[sizeof(*(int (**)[n])p)];",
+        "RejectUnsupported(sizeof e in an array length)",
+    ),
+    # the operand's own: an element, an array of them, a call's pointee
+    ("char b[sizeof(((int (*)[n])p)[0])];", "RejectVLA"),
+    ("char b[sizeof(*(int (*)[E][n])p)];", "RejectVLA"),
+    ("char b[sizeof(*((int (*(*)(void))[n])p)())];", "RejectVLA"),
+]
+
+
+def test_sizeof_vla_lengths(tmp_path: Any) -> None:
+    """A sizeof e in an array length whose operand has a variable length
+    array type makes the array one (6.5.3.4p2); a type name with no array,
+    one whose length is an enumeration constant, or a variable length
+    array type that is not the operand's own keeps sizeof e's reason."""
+    for i, (decl, why) in enumerate(_SIZEOF_VLA):
+        path = tmp_path / f"t{i}.c"
+        path.write_text(
+            "enum { E = 3 };\n"
+            "int f(int n, void *p, long k) {\n"
+            f"  {decl}\n"
+            "  (void)n; (void)p; (void)k;\n"
+            "  return (int)sizeof b;\n"
+            "}\n"
+        )
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+        )
+        assert result.returncode == 2, decl
+        assert result.stderr.strip() == f"{path}:3:8: {why}", (decl, result.stderr)
 
 
 _SPLIT_SRC = (
@@ -1905,7 +2064,7 @@ def test_flexible_member(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 24
+    assert data["schema_version"] == 25
     s, t = data["structs"]
     assert [(m["name"], m.get("flex")) for m in s["fields"]] == [
         ("n", None),
@@ -2080,6 +2239,7 @@ _LINK_REJECTS = [
         "a.c:2:22",
         "h not defined here",
     ),
+    # in sizeof's operand, which 6.9p3 allows: not supported
     (
         "static int h(void);\nint g(void) {\treturn  sizeof  h(); }\n",
         "int h(void) { return 2; }\n",
@@ -2095,8 +2255,9 @@ def test_link_rejects(tmp_path: Any) -> None:
     object in the other (6.2.2p2), an extern object evaluated and defined
     nowhere, a call or a designator with only the other unit's declaration
     (6.5.1p2), a call of an internal function its unit does not define
-    while the other unit defines an external one (6.9p3), by its source
-    name; each at its source place."""
+    while the other unit defines an external one (6.9p3), or a use in
+    sizeof's operand, which 6.9p3 allows but is not supported, by its
+    source name; each at its source place."""
     for i, (a, b, loc, error) in enumerate(_LINK_REJECTS):
         d = tmp_path / f"t{i}"
         d.mkdir()
@@ -2109,6 +2270,38 @@ def test_link_rejects(tmp_path: Any) -> None:
         )
         assert result.returncode == 2, a + b
         assert result.stderr.strip() == f"{d}/{loc}: RejectUnsupported({error})", a + b
+
+
+_HIDE = "int f(int k) { int x = k; { int x = 2; k += x; } return x + k; }\n"
+
+_SRC_NAMES: list[tuple[dict[str, str], dict[str, str] | None]] = [
+    # another unit's internal h
+    (
+        {
+            "prog.c": "static int h = 2;\nint g(void) { return h; }\n",
+            "b.c": "static int h();\nint f(int k) { return h(1L) + k; }\n"
+            "static int h(int x) { return x; }\n",
+        },
+        {"h_1": "h"},
+    ),
+    ({"prog.c": _HIDE}, {"x_1": "x"}),
+    ({"prog.c": "int f(int k) { return k; }\n"}, None),
+    # another function's x_1
+    ({"prog.c": _HIDE + "int g(void) { int x_1 = 3; return x_1; }\n"}, {"x_2": "x"}),
+]
+
+
+def test_link_source_names(tmp_path: Any) -> None:
+    """Each name emitted in place of a source name maps to it in names, absent
+    when nothing is renamed; a renamed local is no name any function's
+    source has."""
+    for i, (units, names) in enumerate(_SRC_NAMES):
+        d = tmp_path / f"t{i}"
+        d.mkdir()
+        for f, src in units.items():
+            (d / f).write_text(src)
+        data = _export(*[d / f for f in units])
+        assert data.get("names") == names, units
 
 
 _LIB_PROG = (

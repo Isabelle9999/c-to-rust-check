@@ -2191,6 +2191,8 @@ private def trapInput : Trap → Option Int
   -- reached by runStrSearch instead
   | .nullArg => none
   -- reached by runStrCopy instead
+  | .arrayArg => none
+  -- reached by runStrCopy instead
   | .overlap => none
   -- reached by runCtype instead
   | .ctypeArg => none
@@ -2240,7 +2242,7 @@ private def runUbTable : IO Unit := do
     .indetUse, .ptrArithOOB, .deadPtrUse, .crossObjectPtrOp, .noReturnValue "fall",
     .signedOverflow, .badLeftShift, .unsequenced, .literalWrite, .misaligned, .invalidBool,
     .addrTruncated, .aliasViolation, .doubleFree, .invalidFree, .mallocIndet, .reallocIndet,
-    .badFnCall, .argCount "g", .argType "g", .badStream, .fmtArg, .scanRange, .nullArg, .overlap, .ctypeArg, .convRange, .unboundVar "x",
+    .badFnCall, .argCount "g", .argType "g", .badStream, .fmtArg, .scanRange, .nullArg, .arrayArg, .overlap, .ctypeArg, .convRange, .unboundVar "x",
     .notCore "c", .unknownFunction "g", .unknownLabel "L", .unrepresentableLiteral 0 .dec ""]
   let name (t : Trap) := ((toString (repr t)).splitOn " ").head!.replace "Trap." ""
   let doc ← IO.FS.readFile "docs/semantics.md"
@@ -3033,7 +3035,7 @@ private def runInits : IO Unit := do
   if ((render vp.prog).splitOn "{.c = ((char)(0))}").length != 3 then
     throw (IO.userError ("inits: rendered union lists not {.c = ((char)(0))}: " ++ render vp.prog))
   -- an array of unknown size reaches the checker only through a document
-  let doc := "{\"schema_version\": 24, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", \"ret\": \"int\", " ++
+  let doc := "{\"schema_version\": 25, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", \"ret\": \"int\", " ++
     "\"params\": [], \"body\": [{\"kind\": \"decl\", \"name\": \"a\", \"type\": {\"array\": \"int\", \"open\": true}}, " ++
     "{\"kind\": \"return\", \"value\": {\"kind\": \"intlit\", \"radix\": 10, \"suffix\": \"\", \"value\": 0}}]}]}"
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse doc) : Except String CProgram))
@@ -3941,7 +3943,7 @@ private def runHeapDecls : IO Unit := do
       throw (IO.userError s!"heap: {src}: expected {want}, got {got}")
   -- a document the front end would never emit: a definition of one of the
   -- four reaches validate, which rejects the reserved name
-  let doc := "{\"schema_version\": 24, \"file\": \"t.c\", \"libs\": [\"malloc\"], \"functions\": " ++
+  let doc := "{\"schema_version\": 25, \"file\": \"t.c\", \"libs\": [\"malloc\"], \"functions\": " ++
     "[{\"name\": \"malloc\", \"ret\": {\"ptr\": \"void\"}, \"params\": [{\"name\": \"n\", " ++
     "\"type\": \"ulong\"}], \"body\": [{\"kind\": \"return\", \"value\": {\"kind\": \"cast\", " ++
     "\"type\": {\"ptr\": \"void\"}, \"e\": {\"kind\": \"var\", \"name\": \"n\"}}}]}]}"
@@ -3953,7 +3955,7 @@ private def runHeapDecls : IO Unit := do
   | .ok _ => throw (IO.userError "heap: a definition of malloc accepted")
   -- and a name no header of the repo's declares
   match (Lean.fromJson? (← ofExcept (Lean.Json.parse
-      "{\"schema_version\": 24, \"file\": \"t.c\", \"libs\": [\"abort\"], \"functions\": []}"))
+      "{\"schema_version\": 25, \"file\": \"t.c\", \"libs\": [\"abort\"], \"functions\": []}"))
       : Except String CProgram) with
   | .error e =>
     if (e.splitOn "unknown library function abort").length < 2 then
@@ -4176,7 +4178,18 @@ private def runLibLink : IO Unit := do
       if l.line != 10 || l.file.isSome then
         throw (IO.userError s!"lib link: 16 MiB block detect={d}: expected line 10, got {repr l}")
     | r => throw (IO.userError s!"lib link: 16 MiB block detect={d}: expected outOfMemory, got {repr r}")
-  IO.println "lib link:the library's C units linked when a unit names what they define, their own names reserved and the program's unchanged; abs, labs, llabs, div, ldiv and lldiv as gcc and clang give them, the minimum's abs signedOverflow in detection mode and its div by -1 divOverflow, each at the program's call, and the step and memory limits there too; errno 0 at the start; the render includes the real headers and none of the library"
+  -- errno's thread storage duration (7.5p2): no address constant (6.6p9)
+  IO.FS.writeFile s!"{tmpDir}/ep.c" ("#include <errno.h>\nstatic int *ep = &errno;\n" ++
+    "int f(int k) {\n    *ep = k;\n    return errno;\n}\n")
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", s!"{tmpDir}/ep.c"] }
+  if fe.exitCode != 0 then throw (IO.userError s!"lib link: &errno: {fe.stderr}")
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  match fullPipeline prog with
+  | .error e =>
+    if ((toString (repr e)).splitOn "NotConstantInit \"ep\"").length < 2 then
+      throw (IO.userError s!"lib link: &errno: expected NotConstantInit for ep, got {repr e}")
+  | .ok _ => throw (IO.userError "lib link: &errno: accepted, expected NotConstantInit for ep")
+  IO.println "lib link:the library's C units linked when a unit names what they define, their own names reserved and the program's unchanged; abs, labs, llabs, div, ldiv and lldiv as gcc and clang give them, the minimum's abs signedOverflow in detection mode and its div by -1 divOverflow, each at the program's call, and the step and memory limits there too; errno 0 at the start, &errno in a static's initializer NotConstantInit; the render includes the real headers and none of the library"
 
 -- string.h's search and compare functions, in C (tests/locations/strsearch.c):
 -- each defined case gives gcc's and clang's result in both modes; each
@@ -4199,12 +4212,18 @@ private def runStrSearch : IO Unit := do
   -- k, its line, its trap in detection mode, and in defined mode its trap
   -- or its result
   let undefs : List (Int × Nat × Trap × Except Trap Int) := [
-    (69, 87, .oobDeref, .error .oobDeref), (70, 88, .oobDeref, .error .oobDeref),
+    (69, 87, .arrayArg, .error .oobDeref), (70, 88, .arrayArg, .error .oobDeref),
     (71, 89, .indetUse, .error .indetUse), (72, 90, .nullArg, .error .nullDeref),
     (73, 91, .nullArg, .error .nullDeref), (74, 92, .nullArg, .error .nullDeref),
     (75, 93, .nullArg, .ok 0), (76, 94, .nullArg, .ok (-1)), (77, 95, .nullArg, .ok 0),
-    (78, 96, .oobDeref, .error .oobDeref), (79, 98, .oobDeref, .error .oobDeref),
-    (80, 99, .oobDeref, .error .oobDeref), (81, 100, .oobDeref, .error .oobDeref)]
+    (78, 96, .arrayArg, .error .oobDeref), (79, 98, .arrayArg, .error .oobDeref),
+    (80, 99, .arrayArg, .error .oobDeref), (81, 100, .arrayArg, .error .oobDeref),
+    -- a null known at run time, each pointer parameter the cases above leave
+    (82, 101, .nullArg, .error .nullDeref), (83, 102, .nullArg, .error .nullDeref),
+    (84, 103, .nullArg, .error .nullDeref), (85, 104, .nullArg, .error .nullDeref),
+    (86, 105, .nullArg, .error .nullDeref), (87, 106, .nullArg, .error .nullDeref),
+    (88, 107, .nullArg, .error .nullDeref), (89, 108, .nullArg, .ok 0),
+    (90, 109, .nullArg, .ok 0), (91, 110, .nullArg, .error .nullDeref)]
   for (k, line, t, dm) in undefs do
     for d in [false, true] do
       let want : Except Trap Int := if d then .error t else dm
@@ -4255,7 +4274,7 @@ private def runStrSearch : IO Unit := do
     "-Wno-unused-variable"] ++ gccOff ++ #["-c", s!"{tmpDir}/render.c", "-o", s!"{tmpDir}/render.o"] }
   if rc.exitCode != 0 then
     throw (IO.userError s!"string search: rendered program does not compile: {rc.stderr}")
-  IO.println "string search: strlen, strcmp, strncmp, strchr, strrchr, strstr, strspn, strcspn, memcmp and memchr give gcc's and clang's results; a read past the array its access's trap at the program's call, an unterminated set or needle too; a null argument nullArg in detection mode whatever the size, nothing in defined mode for a size of 0"
+  IO.println "string search: strlen, strcmp, strncmp, strchr, strrchr, strstr, strspn, strcspn, memcmp and memchr give gcc's and clang's results; a read past the array arrayArg in detection mode and its access's trap in defined mode, at the program's call, an unterminated set or needle too; a null argument nullArg in detection mode whatever the size, nothing in defined mode for a size of 0"
 
 -- string.h's copying functions, Lean models (tests/locations/strcopy.c):
 -- each defined case gives gcc's and clang's result in both modes, a hash
@@ -4286,9 +4305,9 @@ private def runStrCopy : IO Unit := do
     (40, 71, .error .overlap, .error .overlap),
     (41, 72, .error .nullArg, .ok 1), (42, 73, .error .nullArg, .ok 1), (43, 74, .error .nullArg, .ok 1),
     (44, 75, .error .nullArg, .error .nullDeref), (45, 76, .error .nullArg, .error .nullDeref),
-    (46, 77, .error .oobDeref, .error .oobDeref), (47, 78, .error .oobDeref, .error .oobDeref),
+    (46, 77, .error .arrayArg, .error .oobDeref), (47, 78, .error .arrayArg, .error .oobDeref),
     (48, 79, .error .literalWrite, .error .literalWrite),
-    (49, 81, .error .oobDeref, .error .oobDeref), (50, 82, .error .oobDeref, .error .oobDeref),
+    (49, 81, .error .arrayArg, .error .oobDeref), (50, 82, .error .arrayArg, .error .oobDeref),
     (51, 84, .error .nullArg, .error .nullDeref), (52, 85, .error .nullArg, .error .nullDeref),
     (53, 86, .error .nullArg, .error .nullDeref), (54, 87, .error .nullArg, .error .nullDeref),
     (55, 88, .error .nullArg, .error .nullDeref), (56, 89, .error .nullArg, .ok 401800)]
@@ -4347,7 +4366,7 @@ private def runStrCopy : IO Unit := do
     let out ← run asan k env
     if (out.stderr.splitOn s!"SUMMARY: AddressSanitizer: {fn}-param-overlap").length < 2 then
       throw (IO.userError s!"string copy: f({k}) asan: expected {fn}-param-overlap, got {repr out.stderr}")
-  IO.println "string copy: memcpy, memmove, memset, strcpy, strncpy, strcat and strncat give gcc's and clang's results and bytes; memcpy and memmove copy provenance, indeterminate bytes and effective types; an overlap other than memmove's traps overlap in both modes where ASan reports it; a null argument, each pointer parameter's, nullArg in detection mode; a store past the array its access's trap"
+  IO.println "string copy: memcpy, memmove, memset, strcpy, strncpy, strcat and strncat give gcc's and clang's results and bytes; memcpy and memmove copy provenance, indeterminate bytes and effective types; an overlap other than memmove's traps overlap in both modes where ASan reports it; a null argument, each pointer parameter's, nullArg in detection mode; a read or store past the array arrayArg in detection mode and its access's trap in defined mode"
 
 -- ctype.h and setlocale, in C (tests/locations/chars.c): each defined case
 -- gives gcc's and clang's result in both modes, the natives run with no
@@ -4372,7 +4391,13 @@ private def runCtype : IO Unit := do
     (23, 44, .error .ctypeArg, .ok 0)]
   let undefs : List (Int × Nat × Except Trap Int × Except Trap Int) := [
     (24, 46, .error .ctypeArg, .ok 0), (25, 47, .error .ctypeArg, .ok 1000),
-    (26, 48, .error .literalWrite, .error .literalWrite)]
+    (26, 48, .error .literalWrite, .error .literalWrite),
+    -- the ten other classes of 256
+    (27, 49, .error .ctypeArg, .ok 0), (28, 50, .error .ctypeArg, .ok 0),
+    (29, 51, .error .ctypeArg, .ok 0), (30, 52, .error .ctypeArg, .ok 0),
+    (31, 53, .error .ctypeArg, .ok 0), (32, 54, .error .ctypeArg, .ok 0),
+    (33, 55, .error .ctypeArg, .ok 0), (34, 56, .error .ctypeArg, .ok 0),
+    (35, 57, .error .ctypeArg, .ok 0), (36, 58, .error .ctypeArg, .ok 0)]
   for (k, line, dt, dm) in outs ++ undefs do
     for d in [false, true] do
       let want := if d then dt else dm
@@ -4436,7 +4461,7 @@ private def runStrto : IO Unit := do
     (43, 108, .error .convRange, .ok 1215752191), (44, 109, .error .convRange, .ok 2147483647)]
   let undefs : List (Int × Nat × Except Trap Int × Except Trap Int) := [
     (45, 111, .error .nullArg, .error .nullDeref), (46, 112, .error .nullArg, .error .nullDeref),
-    (47, 113, .error .oobDeref, .error .oobDeref)]
+    (47, 113, .error .arrayArg, .error .oobDeref)]
   for (k, line, dt, dm) in outs ++ undefs do
     for d in [false, true] do
       let want := if d then dt else dm
@@ -4556,7 +4581,7 @@ private def runFnTypes : IO Unit := do
     if (got.splitOn want).length < 2 then
       throw (IO.userError s!"fnTypes: {src}: expected {want}, got {got}")
   -- a document whose function type carries a qualifier (6.7.3p9)
-  let doc := "{\"schema_version\": 24, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", " ++
+  let doc := "{\"schema_version\": 25, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", " ++
     "\"ret\": \"int\", \"params\": [{\"name\": \"p\", \"type\": {\"ptr\": {\"const\": true, " ++
     "\"fn\": \"int\", \"params\": [\"int\"]}}}], \"body\": [{\"kind\": \"return\", \"value\": " ++
     "{\"kind\": \"intlit\", \"radix\": 10, \"suffix\": \"\", \"value\": 0}}]}]}"
@@ -5477,6 +5502,10 @@ private def runFormats : IO Unit := do
       [.scalar (vi32 4)] with
   | .done (some (.int _ 5)) => pure ()
   | r => throw (IO.userError s!"formats: run: expected 5, got {repr r}")
+  -- sizeof of a call in a static's initializer, its value folded
+  match ← runSrc (io ++ "static int k = sizeof(printf(\"%d\\n\", 1));\nint f(void) { return k; }") [] with
+  | .done (some (.int _ 4)) => pure ()
+  | r => throw (IO.userError s!"formats: sizeof static: expected 4, got {repr r}")
   -- the elaborated call: each argument after the format its promotion, the
   -- format under its const char * cast; an array decays to the char * it
   -- is (castIfNeeded leaves it), a long as it is
@@ -5572,9 +5601,14 @@ private def runFormats : IO Unit := do
   match ← check (io ++ fn ++ "return fprintf(\"x\", \"y\"); }") with
   | .ok (.error (.typeError _ (.NotAssignable _ _))) => pure ()
   | r => throw (IO.userError s!"formats: fprintf(\"x\", \"y\"): expected a TypeError, got {repr (r.map (·.map (·.prog.file)))}")
+  -- a void argument (6.3.2.2p1, 6.5.2.2p4)
+  match ← check (io ++ "void g(void) { }\nint f(int k) { return printf(\"x%d\\n\", k, g()); }") with
+  | .ok (.error (.typeError _ (.IncompleteType (.void _)))) => pure ()
+  | r => throw (IO.userError s!"formats: void argument: expected IncompleteType, got {repr (r.map (·.map (·.prog.file)))}")
   IO.println ("formats: printf's and scanf's literal formats checked against their arguments' promoted types; " ++
     "each conversion, flag and length C leaves undefined, and each floating, %n or non-literal format, " ++
-    "rejected with its reason; the arguments past the format promoted (6.5.2.2p7)")
+    "rejected with its reason; the arguments past the format promoted (6.5.2.2p7), a void one rejected " ++
+    "as IncompleteType; sizeof of a call in a static's initializer folded")
 
 -- character I/O (C11 7.21.7): each defined case of tests/locations/stdio.c,
 -- fed its stdin, gives gcc's and clang's result, stdout and stderr in both
@@ -5597,15 +5631,17 @@ private def runIo : IO Unit := do
         if v' != v || io.out != b so || io.err != b se then
           throw (IO.userError s!"io: f({k}) detect={d}: expected {v} {repr so} {repr se}, got {v'} {repr io.out} {repr io.err}")
       | (r, _) => throw (IO.userError s!"io: f({k}) detect={d}: expected {v}, got {repr r}")
-  -- k, stdin, trap, line, stdout before it
-  let undefs : List (Int × List UInt8 × Trap × Nat × String) := [
-    (12, [], .badStream, 72, "so far"), (13, [], .badStream, 73, ""), (14, [], .nullDeref, 74, ""),
-    (15, [], .oobDeref, 75, ""), (16, b "abcdefgh\n", .oobDeref, 76, "a"), (17, [], .indetUse, 77, ""),
+  -- k, stdin, trap in detection and in defined mode, line, stdout before it
+  let undefs : List (Int × List UInt8 × Trap × Trap × Nat × String) := [
+    (12, [], .badStream, .badStream, 72, "so far"), (13, [], .badStream, .badStream, 73, ""),
+    (14, [], .nullArg, .nullDeref, 74, ""), (15, [], .arrayArg, .oobDeref, 75, ""),
+    (16, b "abcdefgh\n", .arrayArg, .oobDeref, 76, "a"), (17, [], .indetUse, .indetUse, 77, ""),
     -- fgets at the end, n <= 0 and n > 1, with s null, a literal, one past
-    (19, [], .nullDeref, 81, ""), (20, [], .nullDeref, 82, ""), (21, [], .literalWrite, 83, ""),
-    (22, [], .oobDeref, 84, "")]
-  for (k, i, t, line, so) in undefs do
+    (19, [], .nullArg, .nullDeref, 81, ""), (20, [], .nullArg, .nullDeref, 82, ""),
+    (21, [], .literalWrite, .literalWrite, 83, ""), (22, [], .arrayArg, .oobDeref, 84, "")]
+  for (k, i, dt, dm, line, so) in undefs do
     for d in [false, true] do
+      let t := if d then dt else dm
       match ← runSrcIO src [.scalar (vi32 k)] i d with
       | (.trapped t' (some l), io) =>
         if t' != t || l.line != line || io.out != b so || !io.err.isEmpty then
@@ -5648,7 +5684,7 @@ private def runIo : IO Unit := do
         let want := so ++ toString v ++ "\n"
         if rc != 0 || out != want || err != se then
           throw (IO.userError s!"io: f({k}): lean={repr want} {repr se} {compilerName} {opt}={repr out} {repr err} rc {rc}")
-  IO.println "io: putchar, puts, fputs, fputc, putc, getchar, getc, fgetc and fgets give gcc's and clang's output, results and stdin positions; a stream not one of the three traps badStream and a bad string its access's trap, the output before the trap kept"
+  IO.println "io: putchar, puts, fputs, fputc, putc, getchar, getc, fgetc and fgets give gcc's and clang's output, results and stdin positions; a stream not one of the three traps badStream; a null or too short string or destination traps nullArg or arrayArg in detection mode and its access's trap in defined mode, the output before the trap kept"
 
 -- formatted output (C11 7.21.6): each defined case of
 -- tests/locations/printf.c gives gcc's and clang's result, stdout and
@@ -5696,17 +5732,47 @@ private def runPrintf : IO Unit := do
           throw (IO.userError s!"printf: %p detect={d}: got {repr s} {v}")
       | _ => throw (IO.userError s!"printf: %p detect={d}: got {repr s}")
     | (r, _) => throw (IO.userError s!"printf: %p detect={d}: got {repr r}")
-  -- k, trap, line, stdout before it
-  let undefs : List (Int × Trap × Nat × String) := [
-    (18, .nullDeref, 83, "so far"), (19, .oobDeref, 84, ""), (20, .oobDeref, 85, "ok"),
-    (21, .oobDeref, 86, ""), (22, .badStream, 87, "")]
-  for (k, t, line, so) in undefs do
+  -- k, trap in detection and in defined mode, line, stdout before it
+  let undefs : List (Int × Trap × Trap × Nat × String) := [
+    (18, .nullArg, .nullDeref, 83, "so far"), (19, .arrayArg, .oobDeref, 84, ""),
+    (20, .arrayArg, .oobDeref, 85, "ok"), (21, .arrayArg, .oobDeref, 86, ""),
+    (22, .badStream, .badStream, 87, "")]
+  for (k, dt, dm, line, so) in undefs do
     for d in [false, true] do
+      let t := if d then dt else dm
       match ← runSrcIO src [.scalar (vi32 k)] [] d with
       | (.trapped t' (some l), io) =>
         if t' != t || l.line != line || io.out != b so || !io.err.isEmpty then
           throw (IO.userError s!"printf: f({k}) detect={d}: expected {repr t} on line {line} after {repr so}, got {repr t'} on {l.line} after {repr io.out}")
       | (r, _) => throw (IO.userError s!"printf: f({k}) detect={d}: expected {repr t}, got {repr r}")
+  -- a * width and a precision past the 16 MiB limit, and two widths at it
+  -- and a precision at it on a negative value, the call's output past it:
+  -- the memory outcome on its line, nothing written
+  for (k, line) in [(23, 89), (24, 90), (25, 91), (26, 92)] do
+    for d in [false, true] do
+      match ← runSrcIO src [.scalar (vi32 k)] [] d with
+      | (.outOfMemory (some l), io) =>
+        if l.line != line || !io.out.isEmpty || !io.err.isEmpty then
+          throw (IO.userError s!"printf: f({k}) detect={d}: expected outOfMemory on line {line}, got line {l.line} after {repr io.out} {repr io.err}")
+      | (r, _) => throw (IO.userError s!"printf: f({k}) detect={d}: expected outOfMemory, got {repr r}")
+  -- a length past INT_MAX (printfRes): -1 and errno EOVERFLOW, as glibc's;
+  -- no run builds 2^31 bytes in a test's time
+  IO.FS.writeFile "/tmp/lean_run_src.c" "#include <errno.h>\nint f(void) { return errno; }\n"
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "/tmp/lean_run_src.c"] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← IO.ofExcept (fullPipeline prog |>.mapError (fun e => s!"printf: errno: {repr e}"))
+  let c ← IO.ofExcept (initConfig vp "f" [] |>.mapError (fun e => s!"printf: errno: {repr e}"))
+  let some (_, eb) := c.statics["errno"]? | throw (IO.userError "printf: errno: no errno static")
+  let ld (m : Mem) := (loadBytes m (objPtr c.mem eb) 4).toOption
+  match printfRes c.mem c.statics 2147483647 with
+  | .ok (m, .int _ 2147483647) =>
+    if ld m != ld c.mem then throw (IO.userError "printf: INT_MAX: errno changed")
+  | r => throw (IO.userError s!"printf: INT_MAX: expected 2147483647, got {repr (r.map (·.2))}")
+  match printfRes c.mem c.statics 2147483648 with
+  | .ok (m, .int _ (-1)) =>
+    if ld m != some [.byte 75, .byte 0, .byte 0, .byte 0] then
+      throw (IO.userError s!"printf: past INT_MAX: expected errno 75, got {repr (ld m)}")
+  | r => throw (IO.userError s!"printf: past INT_MAX: expected -1, got {repr (r.map (·.2))}")
   -- the 0 flag with - or a precision, which -Wformat rejects, a negative *
   -- precision with it, # with a precision, and fprintf(stdin, ""): glibc's
   -- bytes, probed
@@ -5777,8 +5843,10 @@ private def runPrintf : IO Unit := do
           throw (IO.userError s!"printf: f({k}): lean={repr want} {repr se} {compilerName} {opt}={repr out} {repr err} rc {rc}")
   IO.println ("printf: printf, fprintf, sprintf and snprintf give glibc's bytes and results for every flag, " ++
     "width, precision and length on the edge values, as gcc and clang print them; a value for a " ++
-    "conversion's counterpart not representable in both traps fmtArg in detection mode; a bad string " ++
-    "or destination its access's trap, the output before it kept")
+    "conversion's counterpart not representable in both traps fmtArg in detection mode; a null or too " ++
+    "short string or destination traps nullArg or arrayArg in detection mode and its access's trap in " ++
+    "defined mode, the output before it kept; a width or precision past 16 MiB, or a call's output past it, ends at the " ++
+    "memory limit, nothing written; a result past INT_MAX is -1 with errno EOVERFLOW")
 
 -- formatted input (C11 7.21.6.2): each defined case of
 -- tests/locations/scanf.c, fed its stdin, gives gcc's and clang's result
@@ -5802,13 +5870,13 @@ private def runScanf : IO Unit := do
     (12, "7 y", 101010128, ""), (13, "ab", -1, "[abzzzzz]"), (14, "", 4, "[hello|wor]ld|-a-d|!]"),
     (15, "", 3060, ""), (16, "9", -108991, ""), (17, "", 14000, ""),
     (18, "", 11, ""), (19, "", 11, ""), (20, "", 1044, ""), (21, "", 11, ""), (28, "", 11, ""),
-    (29, "", 11, ""), (30, "", 1007, "")]
+    (29, "", 11, ""), (30, "", 1007, ""), (31, "", 35120, ""), (32, "", 107, "")]
   -- detection mode's trap and line
   let dt (k : Int) : Option (Trap × Nat) :=
     if k == 28 then some (.aliasViolation, 142)
     else if k == 17 then some (.scanRange, 126)
-    else if k ≥ 29 then some (.scanRange, (k + 115).toNat)
-    else if k ≥ 18 then some (.scanRange, (k + 112).toNat) else none
+    else if k == 29 || k == 30 then some (.scanRange, (k + 115).toNat)
+    else if k ≥ 18 && k ≤ 21 then some (.scanRange, (k + 112).toNat) else none
   for (k, i, v, so) in defs do
     for d in [false, true] do
       match ← runSrcIO src [.scalar (vi32 k)] (b i) d, if d then dt k else none with
@@ -5819,12 +5887,14 @@ private def runScanf : IO Unit := do
         if v' != v || io.out != b so || !io.err.isEmpty then
           throw (IO.userError s!"scanf: f({k}) detect={d}: expected {v} {repr so}, got {v'} {repr io.out} {repr io.err}")
       | (r, _), _ => throw (IO.userError s!"scanf: f({k}) detect={d}: expected {v}, got {repr r}")
-  -- k, stdin, trap, line
-  let undefs : List (Int × String × Trap × Nat) := [
-    (22, "abcdefgh", .oobDeref, 135), (23, "xyz", .oobDeref, 136), (24, "abcdef", .oobDeref, 137),
-    (25, "5", .nullDeref, 138), (26, "", .oobDeref, 139), (27, "", .badStream, 140)]
-  for (k, i, t, line) in undefs do
+  -- k, stdin, trap in defined and in detection mode, line
+  let undefs : List (Int × String × Trap × Trap × Nat) := [
+    (22, "abcdefgh", .oobDeref, .arrayArg, 135), (23, "xyz", .oobDeref, .arrayArg, 136),
+    (24, "abcdef", .oobDeref, .arrayArg, 137), (25, "5", .nullDeref, .nullArg, 138),
+    (26, "", .oobDeref, .arrayArg, 139), (27, "", .badStream, .badStream, 140)]
+  for (k, i, dm, dt, line) in undefs do
     for d in [false, true] do
+      let t := if d then dt else dm
       match ← runSrcIO src [.scalar (vi32 k)] (b i) d with
       | (.trapped t' (some l), io) =>
         if t' != t || l.line != line || !io.out.isEmpty || !io.err.isEmpty then
@@ -5894,7 +5964,7 @@ private def runScanf : IO Unit := do
   if cc.exitCode != 0 then throw (IO.userError s!"scanf: gcc asan compile failed:\n{cc.stderr}")
   let env := #[("ASAN_OPTIONS", some "detect_invalid_pointer_pairs=2"),
     ("UBSAN_OPTIONS", some "report_error_type=1:print_summary=1")]
-  for (k, i, _, _) in defs.filter (·.1 < 18) do
+  for (k, i, _, _) in defs.filter (fun d => d.1 < 18 || d.1 > 30) do
     let (_, _, err) ← run asan k i env
     if (err.splitOn "SUMMARY").length > 1 then
       throw (IO.userError s!"scanf: f({k}) asan: expected no report, got {repr err}")
@@ -5906,8 +5976,8 @@ private def runScanf : IO Unit := do
     "every conversion, width and length, as gcc and clang read them; a value the object cannot represent " ++
     "or an object of the conversion's other signedness traps scanRange in detection mode and stores " ++
     "glibc's value in defined mode, an int store into a long " ++
-    "aliasViolation in detection mode; a store past the array " ++
-    "is oobDeref where ASan reports it")
+    "aliasViolation in detection mode; a null or past-the-array store traps nullArg or arrayArg in " ++
+    "detection mode and its access's trap in defined mode")
 
 -- program entry (C11 5.1.2.2.1, 5.1.2.2.3, 7.22.4.4): each defined program,
 -- run as main with its argv and stdin, gives its stdout, stderr and status
@@ -5946,7 +6016,10 @@ private def runEntry : IO Unit := do
     -- a recursive call of main reaching its closing brace returns 0
     ("recurse", hdr ++ "int main(int argc, char *argv[]) {\n  if (argc > 1) { putchar('r'); }\n" ++
       "  else { int r = main(2, argv); putchar('0' + r); putchar('\\n'); return 5 + r; }\n}",
-      [], "", "r0\n", "", 5)]
+      [], "", "r0\n", "", 5),
+    -- a negative character written as unsigned char (7.21.7.3p2)
+    ("negchar", hdr ++ "int main(void) {\n  int r = putchar(-191);\n  r += fputc(-200, stderr);\n" ++
+      "  r += putc(-158, stdout);\n  return r; }", [], "", "Ab", "8", 219)]
   for (name, src, argv, i, so, se, st) in defs do
     for d in [false, true] do
       let (r, o) ← runMainSrc src argv (b i) d
@@ -6644,21 +6717,21 @@ where
 -- schema_version gate: v20 and missing-version docs must be rejected with a
 -- clear error naming found and expected versions, before any field is read
 private def runSchemaVersionTest : IO Unit := do
-  -- schema_version 23: error must name both versions, not mention "radix"
-  let sv23doc := "{\"schema_version\": 23, \"file\": \"t.c\", \"functions\": []}"
-  let j ← ofExcept (Lean.Json.parse sv23doc)
+  -- schema_version 24: error must name both versions, not mention "radix"
+  let sv24doc := "{\"schema_version\": 24, \"file\": \"t.c\", \"functions\": []}"
+  let j ← ofExcept (Lean.Json.parse sv24doc)
   match (Lean.fromJson? j : Except String CProgram) with
-  | .ok _  => throw (IO.userError "schema_version gate: v23 doc unexpectedly accepted")
+  | .ok _  => throw (IO.userError "schema_version gate: v24 doc unexpectedly accepted")
   | .error msg =>
     if !msg.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: error has wrong prefix: {msg}")
-    if (msg.splitOn "23").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name found version 23: {msg}")
     if (msg.splitOn "24").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name expected version 24: {msg}")
+      throw (IO.userError s!"schema_version gate: error does not name found version 24: {msg}")
+    if (msg.splitOn "25").length < 2 then
+      throw (IO.userError s!"schema_version gate: error does not name expected version 25: {msg}")
     if (msg.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: error mentions 'radix' (too late): {msg}")
-    IO.println s!"schema_version gate (v23 rejected): {msg}"
+    IO.println s!"schema_version gate (v24 rejected): {msg}"
   -- missing schema_version: also rejected before field parsing
   let nodoc := "{\"file\": \"t.c\", \"functions\": []}"
   let j2 ← ofExcept (Lean.Json.parse nodoc)
@@ -6667,8 +6740,8 @@ private def runSchemaVersionTest : IO Unit := do
   | .error msg2 =>
     if !msg2.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: missing-version error has wrong prefix: {msg2}")
-    if (msg2.splitOn "24").length < 2 then
-      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 24: {msg2}")
+    if (msg2.splitOn "25").length < 2 then
+      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 25: {msg2}")
     if (msg2.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: missing-version error mentions 'radix': {msg2}")
     IO.println s!"schema_version gate (missing rejected): {msg2}"
@@ -7216,7 +7289,7 @@ private def labelTraps : String → List Trap
   | "heap-use-after-free" => [.deadDeref, .deadPtrUse]
   | "double-free" => [.doubleFree]
   | "bad-free" => [.invalidFree]
-  | "heap-buffer-overflow" => [.oobDeref, .ptrArithOOB]
+  | "heap-buffer-overflow" => [.oobDeref, .ptrArithOOB, .arrayArg]
   -- a block a goto left (§5.18)
   | "stack-use-after-scope" => [.deadDeref, .deadPtrUse]
   -- the library's copies and null arguments (§5.22)

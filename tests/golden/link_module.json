@@ -1920,7 +1920,12 @@
       "ret": "int"
     }
   ],
-  "schema_version": 24,
+  "names": {
+    "hash_1": "hash",
+    "i_1": "i",
+    "probes_1": "probes"
+  },
+  "schema_version": 25,
   "statics": [
     {
       "init": {

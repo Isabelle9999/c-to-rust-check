@@ -46,5 +46,15 @@ int f(int k) {
     if (k == 24) return isalpha(256);
     if (k == 25) return tolower(1000);
     if (k == 26) { char *p = setlocale(LC_ALL, 0); p[0] = 'D'; return 0; }
+    if (k == 27) return isalnum(256);
+    if (k == 28) return isblank(256);
+    if (k == 29) return iscntrl(256);
+    if (k == 30) return isgraph(256);
+    if (k == 31) return islower(256);
+    if (k == 32) return isprint(256);
+    if (k == 33) return ispunct(256);
+    if (k == 34) return isspace(256);
+    if (k == 35) return isupper(256);
+    if (k == 36) return isxdigit(256);
     return -2;
 }

@@ -79,19 +79,18 @@ def _stop(msg: str) -> NoReturn:
 
 
 def pattern_re(p: str, name: str) -> str:
-    """The regex p as the Rust regex crate reads it, for re.search; stops on
-    any construct outside the few the corpus uses."""
+    """The regex p as the corpus's regex engine reads it, for re.search;
+    stops on any construct outside the few the corpus uses."""
 
     def bad(why: str) -> NoReturn:
         _stop(f"{name}: pattern {p!r}: {why}")
 
-    # an escape: control, perl class, or any other ascii neither letter nor
-    # digit, a literal; the crate's \< and \> are word boundaries
+    # an escape: control, \d, \D, or any other ascii neither letter nor
+    # digit, a literal; the engine's \< and \> are word boundaries, its
+    # \s and \w sets not python's
     def esc(i: int) -> str:
         e = p[i + 1 : i + 2]
-        if e and (
-            e in "ntrdDsSwW" or e.isascii() and not e.isalnum() and e not in "<>"
-        ):
+        if e and (e in "ntrdD" or e.isascii() and not e.isalnum() and e not in "<>"):
             return "\\" + e
         bad(f"escape \\{e}")
 
@@ -103,7 +102,7 @@ def pattern_re(p: str, name: str) -> str:
             out.append(esc(i))
             i += 2
         elif c == "$":
-            # the crate's $ is the end of the text only, python's is also
+            # the engine's $ is the end of the text only, python's is also
             # before a final newline
             out.append(r"\Z")
             i += 1
@@ -111,7 +110,7 @@ def pattern_re(p: str, name: str) -> str:
             out.append(c)
             i += 1
         elif c == "[":
-            # the crate's classes nest and have set operations, python's
+            # the engine's classes nest and have set operations, python's
             # read those as literals, so neither is taken
             out.append("[")
             i += 1
@@ -190,7 +189,8 @@ def load_vector(path: str, name: str) -> dict:
 
 def find_cases(root: str) -> list[tuple[str, str, list[str]]]:
     """The executable test cases as (name, src dir, vector files), in name
-    order; a library one, with its rust runner, is not one."""
+    order; a library one, with its runner in another language, is not
+    one."""
     base = os.path.join(root, "Public-Tests", "B01_synthetic")
     out = []
     for n in sorted(os.listdir(base)):
@@ -229,7 +229,7 @@ def _run(src: str, v: dict, fuel: int, name: str) -> dict:
         f.write(v["stdin"].encode())
         f.flush()
         cmd = [_CRUN, src, "main", "--stdin", f.name, "--fuel", str(fuel)]
-        cmd += ["--outcome", o.name] + ["--detect"] * v["ub"]
+        cmd += ["--outcome", o.name, "-I", src] + ["--detect"] * v["ub"]
         r = subprocess.run(cmd + ["--"] + v["argv"], cwd=_ROOT, capture_output=True)
         try:
             rep = json.loads(o.read())
@@ -237,7 +237,11 @@ def _run(src: str, v: dict, fuel: int, name: str) -> dict:
             _stop(f"{name}: crun exit {r.returncode}, no outcome: {r.stderr!r}")
     if rep["outcome"] == "rejected":
         err = rep["message"].strip().splitlines()
-        return {"rejected": _LOC.sub("", _rel(err[-1] if err else "", src))}
+        why = _LOC.sub("", _rel(err[-1] if err else "", src))
+        # a crash or crun's own error is no rejection
+        if not re.match(r"(Reject|TypeError|ValidationError)", why):
+            _stop(f"{name}: not a rejection: {why}")
+        return {"rejected": why}
     if rep["outcome"] == "stuck":
         _stop(f"{name}: stuck")
     rep["stdout"], rep["stderr"] = r.stdout, r.stderr
@@ -507,6 +511,10 @@ def render(
     }
     acc = [r for r in defd if r["case"] not in out_cases]
     npass = sum(r["outcome"] == "pass" for r in defd)
+    nacc = sum(r["outcome"] == "pass" for r in acc)
+    # accepted test cases with a non-UB vector, and those all passing
+    tcs = {r["case"] for r in acc}
+    tpass = tcs - {r["case"] for r in acc if r["outcome"] != "pass"}
     lines = [
         "# Battery 01 of the public test corpus: executable vectors",
         "",
@@ -526,7 +534,9 @@ def render(
         "",
         f"pass fraction, non-UB vectors: {_frac(npass, len(defd))}",
         "",
-        f"pass fraction, non-UB vectors of test cases neither rejected nor unsupported: {_frac(npass, len(acc))}",
+        f"pass fraction, non-UB vectors of test cases neither rejected nor unsupported: {_frac(nacc, len(acc))}",
+        "",
+        f"test cases passing every non-UB vector: {_frac(len(tpass), len(tcs))}",
         "",
         "## Rejections",
         "",

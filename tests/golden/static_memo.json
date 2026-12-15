@@ -690,7 +690,12 @@
       "ret": "int"
     }
   ],
-  "schema_version": 24,
+  "names": {
+    "p_1": "p",
+    "table_1": "table",
+    "ticks_1": "ticks"
+  },
+  "schema_version": 25,
   "statics": [
     {
       "loc": {

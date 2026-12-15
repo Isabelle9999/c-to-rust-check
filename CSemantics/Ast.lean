@@ -235,6 +235,9 @@ structure CProgram where
   -- the library functions the program declared at file scope (C11 7.22.3's
   -- four and 7.21.7's), in declaration order
   libs      : List String := []
+  -- each name the front end emitted in place of a source name, with that
+  -- source name, for messages
+  names     : List (String × String) := []
   deriving Repr, BEq
 
 -- e with f applied to every expression in it, innermost first

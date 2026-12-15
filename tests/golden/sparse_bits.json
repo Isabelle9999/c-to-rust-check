@@ -1433,7 +1433,11 @@
       "ret": "int"
     }
   ],
-  "schema_version": 24,
+  "names": {
+    "fnv_offset_bias_1": "fnv_offset_bias",
+    "fnv_prime_1": "fnv_prime"
+  },
+  "schema_version": 25,
   "statics": [
     {
       "func": "hash_fnv1a",

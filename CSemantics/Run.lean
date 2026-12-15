@@ -32,13 +32,19 @@ private def trapLoc (c : Config) (t : Trap) : Option Loc :=
     | .seq [] (.loop _ _ _ loc) => loc
     | _                         => c.curLoc
 
+-- a trap in the library's own functions: a read past an argument's array
+-- the argument's (argTrap, 7.1.4p1); a null one stays the read's,
+-- __lib_nonnull's to report
+private def libTrap (c : Config) (t : Trap) : Trap :=
+  if (libLoc c).isSome && t matches .oobDeref then argTrap c.env.detect t else t
+
 -- fuel-bounded runner; structural recursion on Nat, total
 def run (c : Config) : Nat → RunResult
   | 0     => .outOfFuel (outLoc c)
   | n + 1 => match step? c with
              | none                      => .stuck c
              | some (.halt (.done v))    => .done v
-             | some (.halt (.trapped t)) => .trapped t (trapLoc c t)
+             | some (.halt (.trapped t)) => .trapped (libTrap c t) (trapLoc c t)
              | some (.halt .outOfMemory) => .outOfMemory (outLoc c)
              | some (.halt (.exit s))    => .exited s
              | some (.cont c')           => run c' n
@@ -76,7 +82,7 @@ private theorem run_halt_stable' (n : Nat) :
           | zero  => omega
           | succ j => simp [run, hs]
         | trapped t =>
-          have hrk : run c (k + 1) = .trapped t (trapLoc c t) := by simp [run, hs]
+          have hrk : run c (k + 1) = .trapped (libTrap c t) (trapLoc c t) := by simp [run, hs]
           rw [hrk] at h; rw [hrk]
           cases m with
           | zero  => omega
@@ -238,9 +244,14 @@ def ioFoot (c : Config) : CExpr → List (Bool × Nat × Nat)
         | .ok bs => [(false, 8 * p.addr, 8 * (bs.length + 1))]
         | .error _ => []
       -- the %s strings' bytes, and the output's length
+      -- errno, which a length past INT_MAX sets (printfRes)
+      let en : List (Bool × Nat × Nat) := match c.statics["errno"]? with
+        | some (_, b) => [(true, 8 * (objPtr m b).addr, 32)]
+        | none => []
       let pf (fv : Value) (as : List Value) : Option (List (Bool × Nat × Nat) × Nat) :=
         (printfOut false m fv as).toOption.map fun (bs, rs) =>
-          (rs.map fun (a, n) => (false, 8 * a, 8 * n), bs.length)
+          (rs.map (fun (a, n) => (false, 8 * a, 8 * n)) ++
+            (if bs.length > 2147483647 then en else []), bs.length)
       -- n bytes stored at q
       let st (q : Ptr) (n : Nat) : List (Bool × Nat × Nat) := [(true, 8 * q.addr, 8 * n)]
       -- each object a scan of inp stores
@@ -251,7 +262,7 @@ def ioFoot (c : Config) : CExpr → List (Bool × Nat × Nat)
             | (.chars bs, .ptr _ q) => st q bs.length
             | _ => []
         | .error _ => []
-      let inp := c.io.stdin.drop c.io.pos
+      let inp := c.io.stdin
       -- n bytes read at p
       let ld (p : Ptr) (n : Nat) : List (Bool × Nat × Nat) := if n == 0 then [] else [(false, 8 * p.addr, 8 * n)]
       let str (p : Ptr) : Option (List UInt8) := (strAt false m p (bytesLeft m p)).toOption
@@ -427,7 +438,7 @@ def runObs (c : Config) (o : Obs) : Nat → Nat × RunResult × Obs
   | n + 1 => match step? c with
              | none                      => (0, .stuck c, ending c o)
              | some (.halt (.done v))    => (0, .done v, ending c o)
-             | some (.halt (.trapped t)) => (0, .trapped t (trapLoc c t), ending c o)
+             | some (.halt (.trapped t)) => (0, .trapped (libTrap c t) (trapLoc c t), ending c o)
              | some (.halt .outOfMemory) => (0, .outOfMemory (outLoc c), ending c o)
              | some (.halt (.exit s))    => (0, .exited s, ending c o)
              | some (.cont c')           =>
@@ -515,6 +526,10 @@ def renderResult (file : String) (r : RunResult) (structs : List CStructDef := [
   | .outOfMemory loc          =>
     match loc with | .none => "OUTOFMEMORY" | .some l => s!"{locToString file l}: OUTOFMEMORY"
   | .stuck _                  => "STUCK"
+
+-- a message with each quoted emitted name its source name (CProgram.names)
+def srcNames (names : List (String × String)) (msg : String) : String :=
+  names.foldl (fun m (e, s) => m.replace s!"\"{e}\"" s!"\"{s}\"") msg
 
 -- main's exit status: exit's argument or main's return value (5.1.2.2.3),
 -- its closing brace an elaborated return 0; read this way only for a run

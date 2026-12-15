@@ -3606,7 +3606,13 @@
     "calloc",
     "free"
   ],
-  "schema_version": 24,
+  "names": {
+    "c_1": "c",
+    "c_2": "c",
+    "f_1": "f",
+    "f_2": "f"
+  },
+  "schema_version": 25,
   "structs": [
     {
       "fields": [

@@ -23,11 +23,13 @@ theorem files_unchanged {c c' : Config} (h : Step c (.cont c')) : c'.files = c.f
 -- an I/O call only appends to stdout and stderr
 theorem put_extends (io : IOState) (n : Nat) (bs : List UInt8) :
     io.out <+: (io.put n bs).out ∧ io.err <+: (io.put n bs).err := by
-  unfold IOState.put
+  unfold IOState.put IOState.out IOState.err
   split
-  · exact ⟨List.prefix_append _ _, List.prefix_refl _⟩
+  · rw [List.reverse_append]
+    exact ⟨List.prefix_append _ _, List.prefix_refl _⟩
   · split
-    · exact ⟨List.prefix_refl _, List.prefix_append _ _⟩
+    · rw [List.reverse_append]
+      exact ⟨List.prefix_refl _, List.prefix_append _ _⟩
     · exact ⟨List.prefix_refl _, List.prefix_refl _⟩
 
 theorem next_extends (io : IOState) :
@@ -35,8 +37,8 @@ theorem next_extends (io : IOState) :
   unfold IOState.next
   split <;> exact ⟨List.prefix_refl _, List.prefix_refl _⟩
 
-theorem ioCall_extends {mem env files io g args m io' v}
-    (h : ioCall mem env files io g args = .ok (m, io', v)) :
+theorem ioCall_extends {mem env files statics io g args m io' v}
+    (h : ioCall mem env files statics io g args = .ok (m, io', v)) :
     io.out <+: io'.out ∧ io.err <+: io'.err := by
   unfold ioCall at h
   split at h
@@ -44,16 +46,11 @@ theorem ioCall_extends {mem env files io g args m io' v}
   · simp only [Except.mapError, bind, Except.bind] at h
     repeat' split at h
     all_goals cases h
-  simp only [Except.mapError] at h
-  split at h
-  · cases h
-  rename_i r hr
-  cases h
-  simp only [bind, Except.bind, pure, Except.pure] at hr
-  repeat' split at hr
+  simp only [Except.mapError, bind, Except.bind, pure, Except.pure] at h
+  repeat' split at h
   all_goals first
-    | (cases hr; done)
-    | (cases hr <;> first
+    | (cases h; done)
+    | (cases h <;> first
         | exact put_extends _ _ _
         | exact next_extends _
         | exact ⟨List.prefix_refl _, List.prefix_refl _⟩)

@@ -62,8 +62,9 @@ A program-level program takes its directory (`main.c`, its other `.c` and
 from `python3 frontend/c_to_json.py` over its units in order; its baseline
 from `bench/gen_baselines.py`'s `generate_program('<name>')`, which runs the
 five builds on each vector and leaves `bench/baseline/oracle-env.json` as it
-is; and its `bench/perf-baseline.txt` row, the steps of `lake exe crun
-bench/corpus/<name> main --steps` on its first DEFINED vector. Its vectors
+is; and its `bench/perf-baseline.txt` row, the `steps` of the `--outcome`
+file of `lake exe crun bench/corpus/<name> main --outcome <file> --stdin
+<file> <argv>...` on its first DEFINED vector. Its vectors
 must all be DEFINED, but for one written to be undefined, which
 `bench/baseline/<name>.ub.txt` lists and the detect oracle runs in
 detection mode for a trap its label allows, and each must stay within

@@ -356,7 +356,7 @@ call of it is called as the program's are, a frame pushed.
 | `.exited (status : Int)` | A call of `exit` ended the run (7.22.4.4), at any call depth; `status` is its argument as given (§5.20). |
 | `.trapped (t : Trap)` | A defined-trap condition was hit; `t` names the cause (see §5). |
 | `.outOfFuel` | The fuel counter hit zero before halting. Increase fuel or check for divergence. |
-| `.outOfMemory` | An allocation would have passed the largest address, or an object is over 16 MiB, beyond any native stack (§5.2), or a static's or an array argument's block cannot be placed before the run (§5.8): a resource limit, like fuel, not a trap. |
+| `.outOfMemory` | An allocation would have passed the largest address, or an object is over 16 MiB, beyond any native stack (§5.2), or a printf conversion's width or precision is (§5.21), or a static's or an array argument's block cannot be placed before the run (§5.8): a resource limit, like fuel, not a trap. |
 | `.stuck (c : Config)` | `step?` returned `none` for a non-halted config. Never produced for a program `fullPipeline` accepts (`run_not_stuck`). |
 
 `stuck` is a diagnostic escape hatch, not a semantic outcome.
@@ -376,8 +376,9 @@ also runs every function-level corpus program on its first baseline input
 with 100 000 fuel and asserts `.done`.
 
 A run of `main` has an exit status, `exitStatus` (`CSemantics/Run.lean`):
-an `.exited` run's status, `main`'s return value for `.done (some v)`
-(5.1.2.2.3), and 0 for `.done none`, its closing `}`; a trap, fuel, the
+an `.exited` run's status, and `main`'s return value for `.done (some v)`
+(5.1.2.2.3), its closing `}` included, which the elaborator makes
+`return 0`; a trap, fuel, the
 memory limit and `stuck` have none.  The exit code compared with the
 native builds is `status & 255`.  A run's trace, the bytes it wrote to
 stdout and stderr, is not a field of the result: `runObs` returns it in
@@ -561,6 +562,7 @@ this semantics does.
 | A null pointer argument to a string.h function, a search, compare or copying one (`strlen(NULL)`, `memcmp(NULL, s, 0)`, `memcpy(NULL, s, 0)`, `strcpy(NULL, s)`; 7.1.4p1) | Undefined behavior | Detection mode traps `.trapped .nullArg`, J.2 108, at the program's call, whatever the size, as the undefined behavior sanitizer's nonnull check reports for glibc's declarations. Defined mode: with a size of 0 the call does nothing, as glibc, and a copying function returns its destination; otherwise the access traps `.trapped .nullDeref` (§5.22) |
 | A copy between overlapping objects by `memcpy`, `strcpy`, `strncpy`, `strcat` or `strncat` (`memcpy(d + 1, d, 4)`, `strcat(t, t)`; 7.24.2.1p2, 7.24.2.3p2, 7.24.2.4p2, 7.24.3.1p2, 7.24.3.2p2) | Undefined behavior | `.trapped .overlap`, J.2 100, in both modes, at the program's call, before any byte is stored, where glibc gives no stable result; the address sanitizer reports it as `memcpy-param-overlap`, `strcpy-param-overlap` and the like. Also traps where the address sanitizer does not: an empty source at `d`'s own null for `strcat` or `strncat`, and `strncpy`'s nulls written over its source. Where no byte overlaps, `strncat` with its source at `d+|d|+k+1`, just past the null it stores, does not trap, though the address sanitizer's `strncat-param-overlap` reports it. `memmove` and `memset` have no overlap (§5.22) |
 | An integer argument of a printf conversion's signed or unsigned counterpart type whose value its own type cannot represent (`printf("%u", -1)`, `printf("%d", 3000000000u)`; 7.21.6.1p9, 7.16.1.1p2) | Undefined behavior | Defined mode prints what glibc prints, the value reduced to the conversion's type as `va_arg` reads it; detection mode traps `.trapped .fmtArg`, J.2 153, on the call (§5.21) |
+| Output of `printf` or `fprintf` past `INT_MAX` bytes (J.2 163, 7.21.6.1p14), or an `sprintf` or `snprintf` length past it, which C11 gives no `int` result for (7.21.6.5p3, 7.21.6.6p3) | Undefined behavior | Not trapped, in either mode: the bytes are written or stored, and the call gives -1 with `errno` `EOVERFLOW` (75) where the program links `errno`, as glibc 2.43 gives (`printfRes`). A width or precision past 16 MiB, or a call's output past 16 MiB, ends the run at the memory limit first (§5.21) |
 | A converted value that the object a scanf conversion stores to cannot represent (`sscanf("99999999999", "%d", &i)`, `%u` of `-1`, `%hhd` of 300; 7.21.6.2p10) | Undefined behavior | Defined mode stores glibc's value, strtol's or strtoul's over 64 bits, saturated, reduced modulo 2^N to the object's width; detection mode traps `.trapped .scanRange`, J.2 165, on the call (§5.21) |
 | A scanf integer conversion into an object of its rank and the other signedness (`%d` into an `unsigned int *`, `%u` into an `int *`, `%hhd` into an `unsigned char *`; 7.21.6.2p12), accepted by the type check as gcc and clang accept it without `-Wformat-signedness` | Undefined behavior | Defined mode stores glibc's value reduced modulo 2^N to the object's width; detection mode traps `.trapped .scanRange`, J.2 165, on the call, whatever the value (§5.21) |
 | `sprintf` or `snprintf` whose destination overlaps a `%s` argument (7.21.6.6p2, 7.21.6.5p2) | Undefined behavior | Not detected: the output is formed from the arguments before any byte is stored, so the call stores that output and does not trap (§5.21) |
@@ -975,7 +977,10 @@ conversion's counterpart not representable in both, by `runPrintf`,
 and `scanRange`, a formatted input conversion's result its object cannot
 represent or an object of the conversion's other signedness, by
 `runScanf` (§5.21), and `nullArg`, a null pointer argument
-to a string.h function in detection mode, by `runStrSearch`, and
+to a string.h or stdio.h function in detection mode, by `runStrSearch`,
+and `arrayArg`, an access past the array a pointer argument of a
+library function points into, in detection mode, by `runStrCopy` and
+`runStrSearch`, and
 `overlap`, a copy between overlapping objects, by `runStrCopy`, and
 `ctypeArg`, a character handling function's argument neither `EOF` nor
 an `unsigned char` value in detection mode, by `runCtype`, and
@@ -1020,7 +1025,8 @@ bytes were read from: a declared object's (entry 11), a block `malloc` gave
 | `badStream` | 108 | 7.1.4 | trap (§5.20) | `runIo` |
 | `fmtArg` | 153 | 7.21.6.1, 7.21.6.2, 7.29.2.1, 7.29.2.2 | trap in detection mode; glibc's output in defined mode (§5.21) | `runPrintf` |
 | `scanRange` | 165 | 7.21.6.2, 7.29.2.2 | trap in detection mode; glibc's stored value in defined mode (§5.21) | `runScanf` |
-| `nullArg` | 108 | 7.1.4 | trap in detection mode; an access's own trap, or nothing for a size of 0, in defined mode (§5.22) | `runStrSearch` |
+| `nullArg` | 108 | 7.1.4 | trap in detection mode, for string.h's and stdio.h's functions; an access's own trap, or nothing for a size of 0, in defined mode (§5.20, §5.21, §5.22) | `runStrSearch` |
+| `arrayArg` | 109 | 7.1.4 | trap in detection mode, for every library function, those written in C too; the access's own trap in defined mode (§5.20, §5.21, §5.22) | `runStrCopy`, `runStrSearch` |
 | `overlap` | 100 | 7 | trap in both modes (§5.22) | `runStrCopy` |
 | `ctypeArg` | 113 | 7.4 | trap in detection mode; glibc's table result in defined mode (§5.22) | `runCtype` |
 | `convRange` | 119 | 7.8.2.1, 7.8.2.2, 7.8.2.3, 7.8.2.4, 7.22.6.1, 7.22.6.2, 7.22.1 | trap in detection mode; glibc's value in defined mode (§5.22) | `runStrto` |
@@ -1040,7 +1046,9 @@ scope until it does.
 
 A run ends with a resource outcome instead (`outOfFuel`, `outOfMemory`,
 §4) when a budget the runner sets runs out: the step budget, which bounds
-loops and recursion alike, or the 16 MiB object limit. These are never
+loops and recursion alike, or the 16 MiB object limit, which also bounds
+a printf conversion's width and an integer conversion's precision
+(§5.21). These are never
 undefined behavior and never a result; the differential gate counts a
 defined input that exhausts fuel as a failure, because the budget is ours.
 
@@ -2909,9 +2917,10 @@ translation units, which the front end links by name into one program
   undeclared name's is: a call `UnknownFunction`, a designator
   `UnboundVar` (6.9p5).  A function of internal linkage its unit does not
   define is rejected by the front end at each use, a call or a designator,
-  `sizeof`'s operand too, named as the source names it, though it is
-  renamed apart from another unit's (`RejectUnsupported(h not defined
-  here)`, 6.9p3).  Calls are checked and converted against the
+  named as the source names it, though it is renamed apart from another
+  unit's (`RejectUnsupported(h not defined here)`, 6.9p3); a use in
+  `sizeof`'s operand, which 6.9p3 allows, is rejected too (not
+  supported).  Calls are checked and converted against the
   definition's type, and no composite type (6.2.7p3) is built: every
   declaration is compatible with the definition, so a conversion to its
   parameter type gives the value a conversion to the composite's would.
@@ -2969,12 +2978,19 @@ translation units, which the front end links by name into one program
   does not warn of a mismatch across units, and none of the oracle's five
   builds checks it, so the traps are the fixture's alone.
 - **Preprocessing.**  The front end runs the oracle's pinned gcc as the
-  preprocessor on each unit, `gcc -E -std=c11 -nostdinc -isystem
-  frontend/include -iquote <the unit's directory>` (`VERSIONS.md`), with
+  preprocessor on each unit, `gcc -E -std=c11 -nostdinc [-I <dir>]...
+  -isystem frontend/include <the unit>` (`VERSIONS.md`), with
   `LC_ALL=C` so its messages are matched in English, and parses its
   output.  `#include "x.h"` of the program's own headers, `#define`,
   conditionals and include guards work; a trigraph is gcc's (§5.10);
-  `#pragma pack` survives as a pragma line, `_Pragma` too (§5.17).
+  `#pragma pack` survives as a pragma line, `_Pragma` too (§5.17).  A
+  quote include is searched for first in the including file's own
+  directory, as the native builds search, so a nested header's `"t.h"`
+  that only the unit's directory holds is not found, by gcc and clang
+  either.  Each `-I <dir>` given to `c_to_json.py` before its units, or
+  to `crun` among its options, is searched next, for quote and `<name>`
+  includes alike, before the repo's headers, as a native build given
+  `-I` searches it; the library's own units in `frontend/lib` get none.
   `#include <name>` reads the repo's own header of that name (§5.20); one
   the repo has none of is rejected (`RejectUnsupported(include <name>)`)
   at gcc's location; any other failure of gcc is
@@ -3021,6 +3037,15 @@ translation units, which the front end links by name into one program
   it, and any unit's when another unit gives the name external linkage; an
   external object named like a declaration inside any unit's function gets
   one program-wide fresh name.  A program of one file exports as before.
+  A name emitted in place of a source name (a renamed internal function or
+  object, a hoisted block static, a renamed tag or enumeration constant, or
+  a local renamed apart from another in its function) is `name_k`, no
+  name any unit's source has; the document's `names` object maps each such
+  name to its source name (`CProgram.names`), and is absent when nothing is
+  renamed.  Front-end rejections, traps, and `validate`'s and the type
+  checker's messages name the source's names: `crun` prints the result line
+  and those messages with each quoted emitted name replaced by its source
+  name (`srcNames`), so a trap in a renamed `h` reads `Trap.argType "h"`.
 - **Tags and enumerations.**  Tags, typedefs and enumeration constants are
   per unit.  A struct, union or enumeration a later unit defines as an
   earlier one did, the same members, names and order and the same types
@@ -3043,7 +3068,11 @@ translation units, which the front end links by name into one program
   too (clang with `-Werror` rejects a `()` definition after a `(void)`
   prototype).  A `badCall` renders as the call through a pointer to the
   function's type without a prototype, its value kept in the temporary
-  that follows it, so gcc compiles the call the source made.
+  that follows it, so gcc compiles the call the source made.  The front
+  end reads `T (*)()` as a pointer to a function with no parameters, since
+  the schema's function type always carries its parameters, so a render
+  with a `badCall` compiles with gcc but cannot be read back, and
+  translation validation does not cover a program with a mismatched call.
 - **Behavior.**  The deviation table gains one row, the mismatched call
   through a declaration without a prototype: it is undefined (6.5.2.2p6)
   and traps `argCount` or `argType` in both modes, where no native build
@@ -3088,9 +3117,11 @@ the two definitions 6.7.6.3p15 refuses).
 unit read as its hand-expanded text is, with a guarded header included
 twice, macros, `#if`, a literal and a designator from macros, both pragma
 forms and a trigraph directive), `::test_preprocess_rejects`,
-`::test_link_units` and `::test_link_rejects`, and
+`::test_link_units`, `::test_link_rejects` and `::test_link_source_names`
+(the `names` object), and
 `tests/test_oracle.py::test_harness_several_units`, the native harness
-building a program of two units.  Corpus: `fwd_decls`, one file's forward
+building a program of two units, and `::test_crun_source_names`, a trap
+and a `validate` message in a renamed name printed by its source name.  Corpus: `fwd_decls`, one file's forward
 declarations, mutual recursion through a prototype, a block-scope
 prototype, a function declared with unnamed parameters and again as
 `extern`, and static and static inline helpers; `link_module`, a hash
@@ -3111,7 +3142,9 @@ declaration completes.  Two units with one file name in different
 directories read their locations as one file's.  A tag's length, width or
 enumeration value that is a constant expression other than an integer
 literal is compared across units as spelled, so two compatible definitions
-spelled apart are two types.
+spelled apart are two types.  A function of internal linkage its unit does
+not define, used in `sizeof`'s operand, which 6.9p3 allows, is rejected
+(`h not defined here`).
 
 ---
 
@@ -3126,8 +3159,11 @@ any call depth (C11 5.1.2.2).
 - **Observable behavior** (5.1.2.3p6).  The bytes written to stdout, the
   bytes written to stderr, each in order, and the exit status, compared as
   `status & 255`, the exit code a native run's parent sees.  `Config.io`
-  (`IOState`, `CSemantics/Runtime.lean`) holds stdin, its position and
-  the two outputs.  A call of one of 7.21.7's functions the repo's
+  (`IOState`, `CSemantics/Runtime.lean`) holds stdin's unread bytes and
+  the two outputs, each newest byte first (`outRev`, `errRev`), so a read
+  and a write take time in the bytes they move, not in those before;
+  `IOState.out` and `IOState.err` are their reversals, the bytes in
+  order.  A call of one of 7.21.7's functions the repo's
   `stdio.h` declares, or of `exit`, is a step (`ioCall`,
   `CSemantics/Step.lean`; `Step`'s `io` constructors, §2), as a call of an
   allocation function is (§5.15).
@@ -3221,10 +3257,16 @@ any call depth (C11 5.1.2.2).
   `tests/oracle/std_headers.c` checks every value and type, and that the
   streams and `offsetof` are macros, against glibc.  Each declares
   only what the semantics provides, so a call of anything else is the
-  undeclared-name rejection.  A library function is reserved (7.1.3): one
+  undeclared-name rejection.  No function a header declares names a
+  parameter, so a program's macro (`#define status 3`) cannot change a
+  declaration.  A library function is reserved (7.1.3): one
   declared with another type is `RejectUnsupported(<name> not its <clause>
   prototype)`, a definition of one `RejectUnsupported(definition of
-  <name>)`.  A stream is the library's object: it keeps its name, a local
+  <name>)`.  One of no parameters declared with `()` and its prototype's
+  result type is compatible with the prototype (6.7.6.3p15) and accepted
+  (`int getchar();`), with `stdio.h` or without it, and its calls are
+  checked and converted by the prototype; `()` for one with parameters is
+  rejected, as clang's `-Werror` build rejects it.  A stream is the library's object: it keeps its name, a local
   of that name is renamed, another file-scope declaration of the name is
   `RejectUnsupported(<name> declared as an object)`, and a block-scope
   `extern` of it `RejectUnsupported(extern <name> in a block)`.  A store
@@ -3260,7 +3302,13 @@ any call depth (C11 5.1.2.2).
   `s` points at a byte of a live, modifiable array before anything
   returns, stored to or not (7.1.4p1): a null `s` is `nullDeref`, a dead
   one `deadDeref`, one past the array `oobDeref` and a literal
-  `literalWrite`, at the end of stdin and with `n <= 0` too.
+  `literalWrite`, at the end of stdin and with `n <= 0` too.  These
+  accesses are the library's through its pointer arguments (7.1.4p1), so
+  in detection mode `puts`', `fputs`' and `fgets`' null pointer is
+  `nullArg` (J.2 108) and their access past the array `arrayArg` (J.2
+  109), by `argTrap` (`Step.lean`); defined mode keeps the access's own
+  trap, and `deadDeref`, `indetUse` and `literalWrite` are the access's
+  in both modes.
 - **Trace.**  No trap writes output, so a trapped run's trace is the output
   before the trap.  `runObs` returns the trace of the configuration the run
   stops in (`Obs.io`), and `crun` prints stdout's and stderr's bytes before
@@ -3338,17 +3386,21 @@ and `-O2`, in both modes, and so glibc's results for `puts`, `fputs`, a
 write to stdin, an empty string to it and a read from stdout; f(12) to f(17), each undefined one, traps
 on its line, `badStream` for a pointer that is not a stream and for a
 null one, `nullDeref`, `oobDeref` twice and `indetUse` for a bad string or
-a line past its array, with its output so far; f(19) to f(22), `fgets`
+a line past its array, with its output so far, the first three `nullArg`,
+`arrayArg` and `arrayArg` in detection mode; f(19) to f(22), `fgets`
 storing nothing into a null `s`, at the end of stdin and with `n == 0`, a
 literal and one past an array, trap `nullDeref` twice, `literalWrite` and
-`oobDeref`.  `runStdDecls` also renders a program that declares `exit`
+`oobDeref`, in detection mode `nullArg` twice, `literalWrite` and
+`arrayArg`.  `runStdDecls` also renders a program that declares `exit`
 itself and no allocation function, and compiles it, and reads `offsetof`
 as a value, an array length and an assertion's, and rejects each
-designator C or 7.19p3 rejects.  `runEntry` runs eleven
+designator C or 7.19p3 rejects.  `runEntry` runs thirteen
 programs (`exit` from a nested call, `exit(300)`, `EXIT_FAILURE`, a
 return, the closing brace, `int main()`, `argv` read, written and swapped,
 a block left at `exit`, a typedef'd `argv`, a literal on the line after
-the headers, a usage message on a line with their macros), in both modes
+the headers, a usage message on a line with their macros, a recursive
+call reaching the closing brace, negative characters written as
+`unsigned char`), in both modes
 and against gcc and clang at `-O0` and `-O2` run as `./driver`: one
 stdout, stderr and `status & 255`; `argv[2][3]`, past a null, traps
 `oobDeref`; five other forms of `main` are `BadMain`; two `putchar` calls
@@ -3362,7 +3414,9 @@ code 1, a status of 261 and a trap both exit code 5 and told apart by the
 outcome file, an order note and a rejection in the outcome file, and
 `--outcome` required, `--steps` and `--report` refused.  pytest:
 `tests/test_frontend.py::test_std_headers`, `::test_std_header_rejects`,
-`::test_exit_decl` and `::test_split_lines`, the lines gcc splits under
+`::test_exit_decl`, `::test_lib_noproto_decl`, `int getchar();` accepted
+and `long getchar();` and `int putchar();` rejected, `::test_headers_name_no_parameters`, no
+header naming a parameter and a `status` macro before `stdlib.h`, and `::test_split_lines`, the lines gcc splits under
 `-isystem` read and a header included twice without a guard rejected; `tests/test_oracle.py::test_program_classes`,
 `::test_program_run` and `::test_run_native_program`, the classes and
 the native runner on a program; `::test_std_headers_agree`, which
@@ -3503,6 +3557,9 @@ there.
   the type the conversion takes, 7.21.6.1p9, 7.21.6.2p13).  Fewer
   arguments after the format than it takes is `"too few arguments"`
   (7.21.6.1p2); more are evaluated and ignored, as p2 and 7.21.6.2p2 say.
+  An argument after the format of `void` type is `IncompleteType`: its
+  value cannot be used (6.3.2.2p1), and an argument has a
+  complete object type (6.5.2.2p4); gcc and clang reject it too.
 - **Rejected in a printf format**, each `BadFormat <callee>
   "<specification>: <reason>"`: a floating conversion, `f F e E g G a A`
   or the `L` length (`a floating conversion`: no floating types yet); `n`
@@ -3571,10 +3628,11 @@ before it and none of its own.
   the right with `-`.
 - **`c`** writes `(unsigned char)` of its `int`; **`%`** writes `%`.
 - **`s`** reads its string by `strAt` to its null, each byte a load of an
-  `unsigned char`: a null pointer is `nullDeref` in both modes, whatever
-  the precision (gcc may turn `printf("%s\n", p)` into `puts(p)`, which
-  faults); a byte past its block `oobDeref`; a never-written byte
-  `indetUse`.  With a precision p it reads at most p bytes, stopping at a
+  `unsigned char`: a null pointer is `nullDeref` in defined mode and
+  `nullArg` in detection mode, whatever the precision (gcc may turn
+  `printf("%s\n", p)` into `puts(p)`, which faults); a byte past its
+  block `oobDeref` in defined mode and `arrayArg` in detection mode; a
+  never-written byte `indetUse`.  With a precision p it reads at most p bytes, stopping at a
   null (`strUpTo`), so `%.3s` of an unterminated `char[3]` is defined.
 - **`p`** writes `(nil)` for a null pointer, else `0x` and this
   allocator's address in lowercase hex, as glibc's `%#lx`, padded by the
@@ -3591,19 +3649,46 @@ before it and none of its own.
   null when n > 0, nothing when n = 0 (`s` may then be null), and returns
   the whole length `len` (7.21.6.5p2-3).  A store past the destination's
   array is `oobDeref`, to a null `s` with n > 0 `nullDeref`, from the
-  store; the output before the call stays written.  A destination that
+  store, and in detection mode `arrayArg` and `nullArg`; the output before
+  the call stays written.  A destination that
   overlaps a `%s` argument (7.21.6.6p2) is not detected: the output was
   formed first, so the call stores it (§5's deviation table).
+- **Limits.**  A width, or a precision of `d i u o x X`, past 16 MiB
+  (`maxObj`, the object limit) ends the run with `outOfMemory` (§4) at
+  that conversion, before its bytes are formed, so nothing of the call
+  is written or stored; a `*` width of 20000000 and a literal precision
+  of 20000000 both do, though glibc would write them.  A `%s` precision
+  only bounds the bytes read and builds none, so it has no limit.  The
+  bound is per call too: the call's bytes are counted as they are
+  formed, each literal byte and each conversion's output, and the first
+  that takes the count past 16 MiB ends the run with `outOfMemory`
+  there, nothing of the call written or stored, so a call never holds
+  more than 16 MiB and one conversion's bytes.  Two `%16777216d`
+  conversions in one call do, and so does `%.16777216d` of -1, whose
+  sign makes 16777217 bytes (`runPrintf`, cases 25 and 26).
+- **The result past `INT_MAX`** (`printfRes`).  Each of the four gives
+  its length as an `int` (7.21.6.1p14, 7.21.6.3p3, 7.21.6.5p3,
+  7.21.6.6p3); a length past `INT_MAX` (2147483647) gives -1, after the
+  bytes are written or stored as they are, and stores `EOVERFLOW`, 75 on
+  x86-64, in `errno` when the program links it (`frontend/lib/errno.c`,
+  the configuration's statics naming `errno`), as glibc 2.43 does.  J.2
+  163 makes such output undefined for `printf` and `fprintf`, and C11
+  gives `sprintf` and `snprintf` no `int` for it: not trapped in either
+  mode (§5's deviation table).  No run builds 2^31 bytes in a test's
+  time, so `runPrintf` calls `printfRes` itself.
 - **Footprints** (§5.7): `printf` and `fprintf` write their stream,
   `sprintf` and `snprintf` the bytes they store, and all four read each
-  `%s` string, with its null or its precision's bytes; so two `printf`
+  `%s` string, with its null or its precision's bytes, and write `errno`
+  for a length past `INT_MAX`; so two `printf`
   calls in one expression, an `sprintf` beside a read of its buffer, and a
   `%s` read beside a store to its string are order notes.
 
 The arms change the streams only by `IOState.put`, so `ioCall_extends`
-and `out_extends` (`CSemantics/Frame.lean`) cover them unchanged, and the
-four reach `Step` and `step?` through the I/O constructors with no new
-case in `step_iff`.
+and `out_extends` (`CSemantics/Frame.lean`) cover them, and the four
+reach `Step` and `step?` through the I/O constructors with no new case in
+`step_iff`.  `ioCall` takes the configuration's statics, for `errno`,
+passed alike by each I/O constructor, by `step?` and in `step_iff`, and
+its error is an `Outcome`, a trap or the memory limit.
 
 The input (`ioCall`'s arms, `scanIn` and `scanCall` in
 `CSemantics/Step.lean`, `scan` in `CSemantics/Format.lean`).  Each call's
@@ -3648,11 +3733,14 @@ stores.
 - **Stores** (p10), in order, each through its pointer, as a store by the
   program: an integer at the pointee's type by `store`, its effective
   type recorded in detection mode, so a null pointer is `nullDeref`, one
-  past the array `oobDeref`, and in detection mode a type the object's
+  past the array `oobDeref` (in detection mode `nullArg` and `arrayArg`,
+  as every access through a pointer argument; §5.22), and in detection
+  mode a type the object's
   effective type refuses `aliasViolation` (`effTypeOk`, as `storeAt`;
   6.5p7, 7.21.6.2p10); `c`'s, `s`'s and `[`'s bytes by
   `storeChars`, so a string longer than its array is `oobDeref` at the
-  first byte past it.  The stores before a trap are made.
+  first byte past it, `arrayArg` in detection mode.  The stores before a
+  trap are made.
 - **Out of range** (p10).  A value outside 64 bits, the conversion's
   type, or the object's type (`%u` into an `int *` of `3000000000`) is
   undefined: detection mode traps `scanRange` (J.2 165) on the call, and
@@ -3673,8 +3761,8 @@ stores.
   first (`streamOf`): stdout or stderr give -1 with nothing read or stored
   (glibc, probed: `fscanf(stdout, "%d", &x)` and `fscanf(stderr, " ")`
   give -1).  **sscanf** reads its string by `strAt` to its null before the
-  scan, so a missing null is `oobDeref` and a null pointer `nullDeref`;
-  its scan ends at the null.  A string that overlaps a `%s`, `%[` or `%c`
+  scan, so a missing null is `oobDeref` and a null pointer `nullDeref`,
+  in detection mode `arrayArg` and `nullArg`; its scan ends at the null.  A string that overlaps a `%s`, `%[` or `%c`
   destination (7.21.6.7p2) is not detected: the stores are of the string
   as it was read, where glibc reads bytes already stored (§5's deviation
   table).
@@ -3698,12 +3786,17 @@ to stderr, and compares each with gcc and clang at `-O0` and `-O2`; the
 two counterparts not representable in both give glibc's output in
 defined mode and `fmtArg` on their lines in detection mode.  The five
 undefined cases trap on their lines in both modes with their output so
-far: a null `%s` (`nullDeref`), an unterminated one (`oobDeref`),
-`sprintf` and `snprintf` past a `char[4]` (`oobDeref`), and a stream that
-is not one (`badStream`).  In Lean only: a non-null `%p` is `0x` and its
+far: a null `%s` (`nullDeref`, `nullArg` in detection mode), an
+unterminated one (`oobDeref`, `arrayArg` in detection mode), `sprintf`
+and `snprintf` past a `char[4]` (the same), and a stream that is not one
+(`badStream`).  In Lean only: a non-null `%p` is `0x` and its
 pointer's address as `%#lx` prints it; the `0` flag with `-` or a
-precision, which `-Wformat` rejects, matches glibc's probed bytes; and
-the order notes above.
+precision, which `-Wformat` rejects, matches glibc's probed bytes; a `*`
+width of 20000000 to `printf` and a precision of 20000000 on `%d` to
+`fprintf` on stderr end with `outOfMemory` on their lines, nothing
+written, in both modes; `printfRes`, on the memory of a program that
+names `errno`, gives 2147483647 with `errno` unchanged and, at
+2147483648, -1 with `errno`'s bytes 75; and the order notes above.
 
 `runScanf` runs each defined case of `tests/locations/scanf.c` in both
 modes, fed its stdin: `d i u o x X` with and without widths, `c`, `s`,
@@ -3712,7 +3805,9 @@ its type, `i`'s three bases, white space and ordinary bytes, the
 push-back of `-x`, `12x` and `0xg`, `scanf` then `fgets` on the rest of
 the line, `EOF` at the start, the counts at matching failures, `%5c` of a
 short input, the scansets `^`, `]` first, a range and `d-a`, a local
-string, and `fscanf` of stdout, stderr and stdin;
+string, `fscanf` of stdout, stderr and stdin, `%1x` of `0x5`, which a
+width of 1 leaves no room for the prefix in, so it reads `0` and leaves
+`x` for a `%c`, and `%%%d` of `  %7`, `%%` skipping the white space;
 a later `getchar` shows each case's stdin position.  It compares each
 result and output with gcc and clang at `-O0` and `-O2`, the four out of
 range (`%d` of 99999999999, `%u` of -1, `%hhd` of 300, `%ld` of
@@ -3725,7 +3820,8 @@ into a `long` through an `int *`, which stores gcc's bytes in defined
 mode and traps `aliasViolation` on its line in detection mode.  The six
 undefined cases trap on their lines in both modes: `%s`, `%3c` and
 `%[a-z]` past their arrays and an unterminated `sscanf` string
-(`oobDeref`), a null pointer (`nullDeref`), and a stream that is not one
+(`oobDeref`, `arrayArg` in detection mode), a null pointer (`nullDeref`,
+`nullArg` in detection mode), and a stream that is not one
 (`badStream`).  gcc's build under the oracle's gcc+ubsan+asan flags
 reports a `SUMMARY` on stderr for each store past an array, from ASan's
 scanf interceptor, and none for any in-range defined case; it does not
@@ -3742,8 +3838,10 @@ and the counterparts, and compiles its render with gcc under
 `char`, `short`, `unsigned char` and `_Bool` arguments cast to `int`, an
 array and a `long` as they are, and the format under its `const char *`
 cast; and rejects fifty-five calls each with its `BadFormat` callee and
-message, `printf()` and `snprintf(b, 4)` with `ArityMismatch`, and
-`fprintf("x", "y")` with a type error.  `runOracleTest`'s cases: one
+message, `printf()` and `snprintf(b, 4)` with `ArityMismatch`,
+`fprintf("x", "y")` with a type error, and a `void` call's value after
+the format with `IncompleteType`; and runs a static initialized to
+`sizeof(printf("%d\n", 1))`, folded to 4 as `sizeof` of any call is.  `runOracleTest`'s cases: one
 accepted function with `%hhd` of an `int`, `%u` of an `int`, `%d` of an
 `unsigned int`, `%s` of an `unsigned char *`, `%hd` of a `char`, `%zd`,
 `%jd` and `%td` of a `long`, `%x` of an `int`, `%c` of an `unsigned int`,
@@ -3848,6 +3946,9 @@ linked into the program by name; the rest is modeled in Lean as steps, as
   call: while the innermost frames of `Config.calls` are calls of library
   functions, `trapLoc` (`CSemantics/Run.lean`) gives the `callerLoc` of
   the outermost of them, the location of the call in the program.
+  There an `oobDeref`, a read past the array an argument points into, is
+  the argument's (`libTrap`, by `argTrap`): `arrayArg` in detection mode,
+  `oobDeref` in defined mode; every other trap is the access's own.
   Elsewhere it keeps its two rules (§8).  The step and memory limits
   there (`outOfFuel`, `outOfMemory`) report the same call (`libLoc`,
   `outLoc`), so no outcome names a library file (`runLibLink`: strlen's
@@ -3864,7 +3965,11 @@ linked into the program by name; the rest is modeled in Lean as steps, as
   (7.5p3), and no library function sets it to 0; the strto family sets
   it to `ERANGE` or to 22, glibc's `EINVAL`.  glibc's `errno.h` makes
   it a macro, `(*__errno_location ())`; the render includes that header
-  and names `errno`, which the macro takes over.
+  and names `errno`, which the macro takes over.  `errno` has thread
+  storage duration (7.5p2), so `&errno` is no address constant (6.6p9):
+  a static whose initializer takes it is `NotConstantInit`, as gcc and
+  clang reject it, the library's objects being left out of the names a
+  constant address may take.
 - **abs and div** (7.22.6).  `abs`, `labs` and `llabs` are `n < 0 ? -n :
   n`: of the type's minimum (7.22.6.1p2) the negation overflows,
   `signedOverflow` (J.2 36) in detection mode, and wraps to the minimum in
@@ -3912,7 +4017,8 @@ linked into the program by name; the rest is modeled in Lean as steps, as
     range leaves it as it found it.
   Their traps are their reads' at the program's call: a null string is
   `nullArg` in detection mode and `nullDeref` in defined mode, and a read
-  past an unterminated array `oobDeref`.
+  past an unterminated array `arrayArg` in detection mode and `oobDeref`
+  in defined mode (`libTrap`).
 - **convRange** (7.22.1p1).  An `atoi` value `int` cannot represent is
   undefined.  `__lib_int` is a `HeapFn` arm (`libInt`, `int (long)`),
   reached through the heap call's `Step` constructors as `__lib_ctype`
@@ -3934,12 +4040,14 @@ linked into the program by name; the rest is modeled in Lean as steps, as
   returns its pointer with the `const` cast away, as 7.24.5 types it, and
   `strchr` and `strrchr` convert `c` and match the null too.  Their traps
   are their reads', at the program's call: a read past the array is
-  `oobDeref`, and a never-written byte that decides a comparison
+  `arrayArg` in detection mode and `oobDeref` in defined mode (`libTrap`),
+  and a never-written byte that decides a comparison
   `indetUse`.  `strcspn`, `strspn` and `strstr` first read the set or
   needle to its null, as the address sanitizer's checks of them do, since
-  7.1.4p1 makes it a string: an unterminated one is `oobDeref` even when
+  7.1.4p1 makes it a string: an unterminated one is a read past the array
+  even when
   the answer comes before its end.  `memcmp` reads all `n` bytes of both, as the sanitizers'
-  `memcmp` checks do, so a size past either array is `oobDeref` and a
+  `memcmp` checks do, so a size past either array is a read past it and a
   never-written byte among them `indetUse` even after the first
   difference (7.24.4.1p2, 7.24.1p1).  `strncmp`, `memcmp` and `memchr` read
   nothing for a size of 0, as glibc.
@@ -3957,7 +4065,41 @@ linked into the program by name; the rest is modeled in Lean as steps, as
   `__lib_nonnull`: a program's declaration is
   `RejectUnsupported(__lib_nonnull is the library's own)`, and `libs`
   names it, so the importer reads it as the program's other library
-  functions; the render includes no header for it.
+  functions; the render includes no header for it.  The functions in C
+  report their reads' traps at the program's call: a null one there is
+  the read's `nullDeref`, so in detection mode only the check gives
+  `nullArg`, and a read past the array is `arrayArg` in detection mode
+  and `oobDeref` in defined mode (below).
+- **arrayArg** (7.1.4p1).  The functions modeled in Lean, the copying
+  functions here and 7.21's (§5.20, §5.21), make their accesses through
+  their pointer arguments as the library, not as the program: each read
+  or store through one goes through `argTrap` (`Step.lean`), so in
+  detection mode a null pointer is `nullArg` (J.2 108) and an access past
+  the array the argument points into `arrayArg` (J.2 109, the bullet
+  after 108: a pointer passed to a library function array parameter
+  whose address computations and object accesses are not all valid).  In
+  defined mode each stays the access's own, `nullDeref` or `oobDeref`;
+  `deadDeref`, `indetUse`, `constWrite` and `literalWrite` are the
+  access's in both modes.  Per function: `memcpy` and `memmove` read past
+  the source or store past the destination, `memset`, `strcpy`,
+  `strncpy`, `strcat` and `strncat` store past the destination, and
+  `strcpy`, `strncpy`, `strcat` and `strncat` read a string past its
+  array, each `arrayArg`; a null one of each is `nullArg` before any
+  access (the check below); `puts`, `fputs` and `sscanf`'s string and
+  `fgets`' destination, `printf`'s `%s`, `sprintf`'s and `snprintf`'s
+  destination and the `scanf` family's stores are `nullArg` when null and
+  `arrayArg` past the array.  The functions written in C, `strlen`,
+  `strcmp`, `strncmp`, `strchr`, `strrchr`, `strstr`, `strspn`,
+  `strcspn`, `memcmp`, `memchr` and the others in `frontend/lib`, read
+  through their arguments by the program's own steps, so the runner
+  relabels a trap raised inside a library frame (`libTrap`,
+  `CSemantics/Run.lean`): an `oobDeref` there is `arrayArg` in detection
+  mode, as `strcpy` past its array is, and `oobDeref` in defined mode.
+  A `nullDeref` there is left as it is, so a null argument is `nullArg`
+  only by `__lib_nonnull`, and removing one of those checks fails
+  `runStrSearch`.  `runStrSearch` runs an unterminated argument of
+  `strlen`, `memcmp`, `strspn`, `strcspn` and `strstr` to `arrayArg` in
+  detection mode and `oobDeref` in defined mode.
 - **Copies** (7.24.2, 7.24.3, 7.24.6.1).  `memcpy`, `memmove`, `memset`,
   `strcpy`, `strncpy`, `strcat` and `strncat` are declared by `string.h`
   with their 7.24 prototypes, `restrict` left out, are in `libs`, and are
@@ -3976,7 +4118,7 @@ linked into the program by name; the rest is modeled in Lean as steps, as
     `storeBytes`, so the cells go as they are: a pointer fragment keeps
     its provenance and a never-written byte stays indeterminate, and the
     accesses' traps are `memTrap`'s (`nullDeref`, `deadDeref`,
-    `oobDeref`, `constWrite`, `literalWrite`).  `memmove` reads every byte
+    `oobDeref`, `constWrite`, `literalWrite`), through `argTrap`.  `memmove` reads every byte
     before it stores one (7.24.2.2p2), so an overlap is copied as if
     through a temporary.
   - The effective types (6.5p6, third sentence) go with the bytes in
@@ -4058,7 +4200,8 @@ Tests: `runLibLink` (`tests/GoldenTests.lean`, over
 of 0, 1, -1, the maximum and the minimum plus 1, `div`, `ldiv` and
 `lldiv` of each sign pair and of the limits, a `div_t` held, passed and
 returned, and `errno` at the start, after a store and its three macros,
-gives gcc's and clang's result at `-O0` and `-O2` in both modes; each
+gives gcc's and clang's result at `-O0` and `-O2` in both modes;
+`static int *ep = &errno;` is `NotConstantInit`; each
 undefined case traps on the line of its call, its location naming no
 library file, the minimum's `abs` the minimum in defined mode; the render
 includes `stdlib.h`, `string.h` and `errno.h`, holds none of the library,
@@ -4072,12 +4215,17 @@ clang's result at `-O0` and `-O2` in both modes; `strlen` of an
 unterminated array, `memcmp` past one and `memcmp` past two arrays that
 differ in their first byte, and `strspn`, `strcspn` and `strstr` with an
 unterminated set or needle whose answer comes before its end, trap
-`oobDeref`, and `memchr`
+`arrayArg` in detection mode and `oobDeref` in defined mode, and `memchr`
 over a never-written byte `indetUse` on the line of the call in both
 modes; `strlen`, `strcmp` and `strstr` of a null pointer trap `nullArg`
 in detection mode and `nullDeref` in defined mode, and `memcmp`, `memchr`
 and `strncmp` of one with a size of 0 trap `nullArg` in detection mode
-and give 0 or a null pointer in defined mode; the render starts with
+and give 0 or a null pointer in defined mode; a null known only at run
+time for each pointer parameter those leave, `strchr`'s, `strrchr`'s,
+both of `strspn`'s and `strcspn`'s, and the second of `strcmp`'s,
+`strncmp`'s and `memcmp`'s and the first of `strstr`'s, traps `nullArg`
+in detection mode, and in defined mode `nullDeref`, or gives 0 for
+`strncmp` and `memcmp` with a size of 0; the render starts with
 `string.h`'s include, holds no `__lib_`, and compiles.  `runStrCopy`
 (over `tests/locations/strcopy.c`): each copying function with `n` of 0,
 1 and the whole array, `strncpy`'s null padding and its unterminated copy,
@@ -4099,7 +4247,8 @@ in detection mode and `nullDeref` in defined mode, as do `memmove`,
 one, each null known only at run time, while `memmove` from one with a
 size of 0 returns its destination in defined mode; a store past the array,
 `memset` and `strncpy` with a size of `(size_t)-1` included, and a read
-past the source trap `oobDeref`, and `strcpy` into a string
+past the source trap `arrayArg` in detection mode and `oobDeref` in
+defined mode, and `strcpy` into a string
 literal `literalWrite`.  gcc's build under the oracle's gcc+ubsan+asan
 flags reports `memcpy-param-overlap`, `strcpy-param-overlap`,
 `strncpy-param-overlap`, `strcat-param-overlap` and
@@ -4113,8 +4262,9 @@ runs with every locale variable glibc reads removed; `isalpha(-2)`,
 `toupper(-50)` and `isdigit(-128)` give glibc's table result in defined
 mode, natively too, and trap `ctypeArg` on their lines in detection mode;
 `isalpha(256)` and `tolower(1000)` trap `ctypeArg` in detection mode and
-give the comparisons' result in defined mode, in Lean only; a store
-through `setlocale`'s result traps `literalWrite` in both modes.
+give the comparisons' result in defined mode, in Lean only, and so do
+the other ten classes of 256; a store through `setlocale`'s result traps
+`literalWrite` in both modes.
 `runStrto` (over `tests/locations/strto.c`): `strtol` in bases 0, 2, 8,
 10, 16 and 36, the prefixes `0x`, `0X` and `0` and a lone `0x`, each
 leading whitespace byte, `+` and `-`, an empty string and one with no
@@ -4127,7 +4277,8 @@ and `atoll` in range, each a mix of the value, the end's offset and
 defined mode, natively too, and trap `convRange` on their lines in
 detection mode; `atoi(0)` and `strtol(0, 0, 10)` trap `nullArg` in
 detection mode and `nullDeref` in defined mode, and `strtol` of an
-unterminated `char[2]` `oobDeref`; `strtol` and `strtoul` storing into a
+unterminated `char[2]` `arrayArg` in detection mode and `oobDeref` in
+defined mode; `strtol` and `strtoul` storing into a
 `const char *` end through a `(char **)` cast give gcc's and clang's end
 offsets in both modes, with no trap.  pytest:
 `tests/test_frontend.py::test_lib_units`,
@@ -4246,14 +4397,16 @@ clang.
 ### Battery 01's executable vectors
 
 **What runs.** `scripts/fetch_battery.sh` fetches Battery 01 of the public
-test corpus at its pinned commit, a sparse checkout of
+test corpus at its pinned commit, fetching that commit itself rather than
+a tag, a sparse checkout of
 `Public-Tests/B01_synthetic` in the user's cache, and nothing of it enters
 the repo; a cached checkout with an edited, added or ignored file is
 refused, not used.  `bench/battery.py` runs its 43 executable test cases, the ones
 with `test_case/src/*.c` and `test_vectors/` and no `runner/src/main.rs`;
 the library test cases, whose vectors drive a harness in another language,
 are not run.  A test case's `.c` files are its translation units, given to
-`crun` as a directory, and each vector, `test_vectors/*.json`, runs as
+`crun` as a directory with `-I` that directory, as a native build of the
+test case is given it (§5.19), and each vector, `test_vectors/*.json`, runs as
 `main` with `argv[0]` `./driver`, then its `argv`, and its `stdin`
 (§5.20).  A vector not marked `has_ub` runs in defined mode
 (`crun --outcome`); one marked `has_ub`, with any value, runs in
@@ -4276,23 +4429,31 @@ syntax is not Python's, so each is translated and any construct beyond the
 corpus's few stops the run rather than being read as Python would read
 it: `$` is the end of the text only (`\Z`), an escape of an ASCII
 character that is neither a letter nor a digit is that character, `\d`,
-`\s`, `\w`, their negations and `\n`, `\t`, `\r` are kept, and
-alternation, groups, repetition other than `*`, `\b`, `\<` and nested or
-set-operation classes are refused.  A vector with `env` is reported as
-unsupported.
+`\D`, `\n`, `\t` and `\r` are kept, and alternation, groups, repetition
+other than `*`, `\b`, `\<`, nested or set-operation classes, and `\s`,
+`\S`, `\w` and `\W`, whose sets in that engine are not Python's, are
+refused; no pattern at the pinned commit uses one of the four.  A vector
+with `env` is reported as unsupported.
 
 **Outcomes.** Each vector is one of: pass; fail, its exit code, stdout or
 stderr not the vector's; rejected, by the front end or `validate`, with the
-reason; unsupported (env); trapped, on a vector not marked `has_ub`; out of
+reason, which starts `Reject`, `TypeError` or `ValidationError`, the
+runner stopping, naming the vector and `not a rejection`, on any other,
+a front-end crash or one of `crun`'s own errors; unsupported (env);
+trapped, on a vector not marked `has_ub`; out of
 fuel, with the fuel used; resource (memory); has_ub, for every vector
 marked so; and a test case with no vector is listed as no vectors.  The
-results give two pass fractions: over every vector not marked `has_ub`,
-and over the vectors not marked `has_ub` of the test cases neither
-rejected nor unsupported.  At the pinned commit 139 vectors pass, 70 are
-rejected (one of them marked `has_ub`), 12 more are marked `has_ub`, and
-none fails, traps or runs out of fuel: 139/208 (66.8%) of the vectors
-not marked `has_ub` pass, and 139/139 (100.0%) of those of accepted test
-cases.  `008_long_run`'s only vector is `76.json.bak`, set aside in the
+results give two pass fractions, over every vector not marked `has_ub`,
+and the passes among the vectors not marked `has_ub` of the test cases
+neither rejected nor unsupported over those vectors, then the test cases
+neither rejected nor unsupported whose every vector not marked `has_ub`
+passes, over those with such a vector.  At the pinned commit 139
+vectors pass, 70 are rejected (one of them marked `has_ub`), 12 more are
+marked `has_ub`, and none fails, traps or runs out of fuel: 139/208
+(66.8%) of the vectors not marked `has_ub` pass, 139/139 (100.0%) of
+those of accepted test cases, and 27/27 (100.0%) accepted test cases
+pass every such vector, one passing vector being the undefined `atoi`
+above.  `008_long_run`'s only vector is `76.json.bak`, set aside in the
 corpus, so it has no vectors.
 
 **Rejection reasons.**
@@ -4315,7 +4476,13 @@ corpus, so it has no vectors.
   `037_cast_to_char_ptr_int_no_strict_aliasing`'s `char raw[sizeof(x)]`
   is not a variable length array: `sizeof(x)` is an integer constant
   expression (6.6p6), so by 6.7.6.2p4 the array has a constant size, and
-  gcc and clang with `-Wvla` accept it.  `sizeof e` is not yet an integer
+  gcc and clang with `-Wvla` accept it.  A `sizeof e` is constant unless
+  its operand's own type is a variable length array type (6.5.3.4p2), an
+  array whose length, or an element array's, names anything but an
+  enumeration constant, as `*(int (*)[n])p` has, and such a length is
+  `RejectVLA`; `(int (*)[n])p`, a pointer, and `k + sizeof(int[n])`
+  are not, and keep the reason below.  `sizeof e` is
+  not yet an integer
   constant expression here (§5.2), so this defined program is rejected: a
   front-end gap, whose fix, `sizeof` in an array length through the
   elaborator, is a later item.
@@ -4491,9 +4658,11 @@ gcc changed the line (a comment, a macro, a spliced line).  A failure of
 the preprocessor is a rejection, `RejectUnsupported(include <name>)` for
 a standard header the repo has none of and `RejectUnsupported(preprocessor:
 <gcc's message>)` otherwise, at gcc's location.  The current schema version
-is **22** (field `schema_version: 22` in the top-level object); the Lean
-importer accepts only 22 and rejects anything else with an error naming the found and expected
-versions.  Schema v6 gives an array type its length, `{"array": T, "len":
+is **25** (field `schema_version: 25` in the top-level object); the Lean
+importer accepts only 25 and rejects anything else with an error naming the found and expected
+versions.  Schema v25 adds the optional top-level `names` object, each
+name the front end emitted in place of a source name mapped to that
+source name, which messages print (§5.19).  Schema v6 gives an array type its length, `{"array": T, "len":
 E}` (§3).  Schema v5 carries case labels, enumerator values and
 `_Static_assert` conditions as expressions, each an integer constant
 expression (§5).  Schema v4 added the pointer type and expression shapes described
@@ -4544,7 +4713,8 @@ When the runner raises a trap, `trapLoc c t` selects the reported location:
 | All other traps | `c.curLoc` — the most recent `codeLoc` annotation |
 
 Inside a library function every one of these is replaced by the
-program's call of the outermost library frame (`libLoc`, §5.22).
+program's call of the outermost library frame (`libLoc`, §5.22), and an
+`oobDeref` there is `arrayArg` in detection mode (`libTrap`, §5.22).
 `outOfFuel` and `outOfMemory` use that call there too, and `c.curLoc`
 elsewhere (`outLoc`).
 

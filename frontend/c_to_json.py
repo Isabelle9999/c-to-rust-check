@@ -82,13 +82,14 @@ def _loc_str(path: str, coord: object | None, col: int | None) -> str:
     return f"{file_}:{line}{col_part}"
 
 
-def _cpp(path: str) -> str:
-    """The unit as the oracle's gcc preprocesses it, line markers kept; a
-    failure is rejected at gcc's first error."""
+def _cpp(path: str, incs: list[str] | None = None) -> str:
+    """The unit as the oracle's gcc preprocesses it, line markers kept, each
+    of incs an -I directory; a failure is rejected at gcc's first error."""
     inc = os.path.join(os.path.dirname(os.path.abspath(__file__)), "include")
     res = subprocess.run(
-        ["gcc", "-E", "-std=c11", "-nostdinc", "-isystem", inc, "-iquote"]
-        + [os.path.dirname(path) or ".", path],
+        ["gcc", "-E", "-std=c11", "-nostdinc"]
+        + [a for d in incs or [] for a in ("-I", d)]
+        + ["-isystem", inc, path],
         capture_output=True,
         env={**os.environ, "LC_ALL": "C"},
     )
@@ -543,19 +544,94 @@ def _parse_int_literal(node_type: str, value: str) -> dict:  # type: ignore[type
 # ── exporter ──────────────────────────────────────────────────────────────────
 
 
-def _names(node: Any, ice: bool = False, sz: bool = False) -> set[str]:
+def _derived(t: Any, ice: bool, sz: set[str]) -> list[Any]:
+    """A declarator's derivations, outermost first: "*" a pointer, "f" a
+    function, and for an array whether its length names anything but an
+    enumeration constant."""
+    out: list[Any] = []
+    while isinstance(t, (c_ast.PtrDecl, c_ast.ArrayDecl, c_ast.FuncDecl)):
+        if isinstance(t, c_ast.ArrayDecl):
+            out.append(bool(t.dim and _names(t.dim, ice, sz) - sz))
+        else:
+            out.append("*" if isinstance(t, c_ast.PtrDecl) else "f")
+        t = t.type
+    return out
+
+
+def _etype(e: Any, ice: bool, sz: set[str]) -> list[Any]:
+    """The derivations of e's type (_derived), from the type names in it:
+    the declared objects of a program the front end accepts have no
+    variable length array in their types, so another operand is [].
+    Converted (6.3.2.1p3, p4) where the operator converts it."""
+
+    def conv(x: Any) -> list[Any]:
+        d = _etype(x, ice, sz)
+        if d and d[0] == "f":
+            return ["*"] + d
+        if d and isinstance(d[0], bool):
+            return ["*"] + d[1:]
+        return d
+
+    def pointee(*xs: Any) -> list[Any]:
+        ds = [d for d in map(conv, xs) if d and d[0] == "*"]
+        return ds[0][1:] if len(ds) == 1 else []
+
+    if isinstance(e, c_ast.Cast):
+        return _derived(e.to_type.type, ice, sz)
+    if isinstance(e, c_ast.CompoundLiteral):
+        return _derived(e.type.type, ice, sz)
+    if isinstance(e, c_ast.ArrayRef):
+        return pointee(e.name, e.subscript)
+    if isinstance(e, c_ast.FuncCall):
+        d = conv(e.name)
+        return d[2:] if d[:2] == ["*", "f"] else []
+    if isinstance(e, c_ast.UnaryOp) and e.op == "*":
+        return pointee(e.expr)
+    if isinstance(e, c_ast.UnaryOp) and e.op == "&":
+        d = _etype(e.expr, ice, sz)
+        return ["*"] + d if d else []
+    if isinstance(e, c_ast.UnaryOp) and e.op in ("++", "--", "p++", "p--"):
+        return _etype(e.expr, ice, sz)
+    if isinstance(e, c_ast.BinaryOp) and e.op in ("+", "-"):
+        d = pointee(e.left, e.right)
+        return ["*"] + d if d else []
+    if isinstance(e, c_ast.TernaryOp):
+        return conv(e.iftrue) or conv(e.iffalse)
+    if isinstance(e, c_ast.ExprList):
+        return conv(e.exprs[-1])
+    if isinstance(e, c_ast.Assignment):
+        return _etype(e.lvalue, ice, sz)
+    return []
+
+
+def _vla(e: Any, ice: bool, sz: set[str]) -> bool:
+    """e's type is a variable length array type: an array whose length, or
+    an array element's to the first pointer, is not constant (6.7.6.2p4)."""
+    d = _etype(e, ice, sz)
+    i = 0
+    while i < len(d) and isinstance(d[i], bool):
+        if d[i]:
+            return True
+        i += 1
+    return False
+
+
+def _names(node: Any, ice: bool = False, sz: set[str] | None = None) -> set[str]:
     """Every identifier declared or referenced under node; with ice, of an
     offsetof only its indexes', its type and members naming no object;
-    with sz, none of a sizeof e's operand."""
+    with sz, the enumeration constants, none of a sizeof e's operand unless
+    its own type is a variable length array type, whose sizeof is
+    evaluated (6.5.3.4p2)."""
     out: set[str] = set()
     stack = [node]
     while stack:
         n = stack.pop()
         if (
-            sz
+            sz is not None
             and isinstance(n, c_ast.UnaryOp)
             and n.op == "sizeof"
             and not isinstance(n.expr, c_ast.Typename)
+            and not _vla(n.expr, ice, sz)
         ):
             continue
         if (
@@ -637,6 +713,8 @@ class Exporter:
         self._anon0 = 0  # anonymous struct tags before this unit
         self._enum0 = 0  # enumerations before this unit
         self._lib = False  # this unit is the library's, from frontend/lib
+        self._src: set[str] = set()  # every name any unit mentions
+        self._names: dict[str, str] = {}  # emitted name → source name
 
     def _loc_dict(self, coord: object) -> dict:  # type: ignore[type-arg]
         """Return a loc dict from a pycparser Coord, or empty dict if absent."""
@@ -680,7 +758,8 @@ class Exporter:
         """Bind name in the innermost scope; a name another scope of this
         function already declared gets a fresh one (C11 6.2.1p4), so names
         stay unique per function; so does a local named like a function or
-        a standard stream, which it hides only to its block's end."""
+        a standard stream, which it hides only to its block's end. A fresh
+        name is no name any unit has, and is recorded in names."""
         scope = self._scopes[-1]
         if name in scope:
             return scope[name]  # same scope twice: validation rejects it
@@ -695,6 +774,8 @@ class Exporter:
             new = f"{name}_{k}"
         self._used.add(new)
         scope[name] = new
+        if k:
+            self._names[new] = name
         return new
 
     def _resolve(self, name: str) -> str | None:
@@ -1018,10 +1099,10 @@ class Exporter:
         elif not push:
             self._pack = None
 
-    def _parse(self, path: str) -> tuple[Any, ...]:
+    def _parse(self, path: str, incs: list[str] | None = None) -> tuple[Any, ...]:
         """A unit as gcc -E gives it: its lines, each source line's indices
         in them, and its tree."""
-        src = _cpp(path)
+        src = _cpp(path, incs)
         lines = src.split("\n")
         # each line as pycparser numbers it; a marker or a #pragma is no
         # source line
@@ -1067,12 +1148,13 @@ class Exporter:
             raise Reject("RejectUnsupported(ParseError)") from exc
         return path, lines, at, tree
 
-    def export(self, paths: list[str]) -> dict[str, Any]:
+    def export(self, paths: list[str], incs: list[str] | None = None) -> dict[str, Any]:
         """The program its units make (C11 5.1.1.1), linked by name
         (6.2.2): each internal name its own, each external name one
-        function or object."""
+        function or object; incs the program's -I directories, not the
+        library's."""
         self._main = paths[0]
-        units = [self._parse(p) for p in paths]
+        units = [self._parse(p, incs) for p in paths]
         # the library's units each unit linked so far names, in the order
         # first named, each once
         for unit in units:
@@ -1088,12 +1170,14 @@ class Exporter:
         # object named like a declaration inside a function, and every
         # block-scope static, get a name nothing else in the program has
         taken = set().union(*(_names(u[3]) for u in units))
+        self._src = taken
 
         def fresh(name: str, used: set[str] = taken) -> str:
             k = 1
             while f"{name}_{k}" in used:
                 k += 1
             used.add(f"{name}_{k}")
+            self._names[f"{name}_{k}"] = name
             return f"{name}_{k}"
 
         inner: set[str] = set()
@@ -1186,7 +1270,7 @@ class Exporter:
         # (6.2.7p1), any other renamed apart, until none changes
         ps, pe = dict(parts[0]["structs"]), dict(parts[0]["enums"])
         consts = {m["name"] for ms in pe.values() for m in ms}
-        tags = set().union(*(set(p["structs"]) | set(p["enums"]) for p in parts))
+        tags = taken.union(*(set(p["structs"]) | set(p["enums"]) for p in parts))
         for part in parts[1:]:
             s: dict[str, str] = {}
             e: dict[str, str] = {}
@@ -1320,7 +1404,7 @@ class Exporter:
         result: dict = {
             "file": os.path.basename(paths[0]),
             "functions": funcs,
-            "schema_version": 24,
+            "schema_version": 25,
         }
         # one called before its declaration is left out, so validate rejects
         # the call as undeclared (UnknownFunction); one in C is a function
@@ -1351,6 +1435,11 @@ class Exporter:
         asserts = [a for p in parts for a in p["asserts"]]
         if asserts:
             result["asserts"] = asserts
+        # the names emitted in place of the source's, for messages
+        text = json.dumps(result)
+        names = {k: v for k, v in self._names.items() if f'"{k}"' in text}
+        if names:
+            result["names"] = names
         return result
 
     def _unit(self, unit: tuple[Any, ...], maps: tuple[Any, ...]) -> dict[str, Any]:
@@ -1696,8 +1785,11 @@ class Exporter:
         """An array length naming anything but an enumeration constant or
         an offsetof's type and members makes a variable length array, which
         is not supported; one naming an object only in a sizeof e is
-        constant (6.6p6), but sizeof e is not yet read as one."""
-        if any(n not in self._enum_consts for n in _names(dim, True, True)):
+        constant (6.6p6), unless its operand has a variable length array
+        type (6.5.3.4p2), but sizeof e is not yet read as one."""
+        if any(
+            n not in self._enum_consts for n in _names(dim, True, self._enum_consts)
+        ):
             self._reject(coord, "RejectVLA")
         if any(n not in self._enum_consts for n in _names(dim, True)):
             self._reject(coord, "RejectUnsupported(sizeof e in an array length)")
@@ -1800,9 +1892,15 @@ class Exporter:
             if isinstance(ret_decl, c_ast.PtrDecl)
             else self._scalar_type(ret_decl)
         )
-        # a prototype need name no parameter (6.7.6.3p1), and () is none
+        # () gives no parameter types, compatible with the prototype when
+        # the result is its (6.7.6.3p15); calls still take the prototype.
+        # one with parameters too, but clang's -Werror build rejects it
         if func_decl.args is None:
-            self._reject(coord, bad)
+            if _no_typedef(ret) != ret0 or params0:
+                self._reject(coord, bad)
+            if name not in self._libs:
+                self._libs.append(name)
+            return
         args = func_decl.args.params
         params: list[object] = []
         self._plist += 1
@@ -1948,7 +2046,11 @@ class Exporter:
         self._scopes = [{}]
         self._used = set()
         self._taken = (
-            _names(node) | set(self._enum_consts) | set(self._typedefs) | self._snames
+            _names(node)
+            | set(self._enum_consts)
+            | set(self._typedefs)
+            | self._snames
+            | self._src
         )
         self._register = set()
         self._func_name = decl.name
@@ -2687,11 +2789,18 @@ class Exporter:
 
 
 def main() -> None:
-    if len(sys.argv) < 2:
-        print("usage: c_to_json.py <file.c> [<file.c> ...]", file=sys.stderr)
+    args, incs = sys.argv[1:], []
+    # -I <dir> pairs, then the units
+    while args[:1] == ["-I"] and len(args) > 2:
+        incs.append(args[1])
+        args = args[2:]
+    if not args or args[0] == "-I":
+        print(
+            "usage: c_to_json.py [-I <dir>]... <file.c> [<file.c> ...]", file=sys.stderr
+        )
         sys.exit(1)
     try:
-        result = Exporter().export(sys.argv[1:])
+        result = Exporter().export(args, incs)
         print(json.dumps(result, indent=2, sort_keys=True))
     except Reject as exc:
         print(exc.args[0], file=sys.stderr)

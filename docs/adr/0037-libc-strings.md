@@ -184,6 +184,13 @@ function's own location.
     list's order, as 113 was.
   - `EINVAL` is not in `errno.h`, which gives the three macros the
     record names, so a bad base stores glibc's value, 22, written out.
+- Decided in the review follow-up (ADR 0039):
+  - `&errno` is no address constant: `errno` has thread storage duration
+    (7.5p2), so a static whose initializer takes its address is
+    `NotConstantInit` (6.6p9, 6.7.9p4), as gcc and clang reject it.
+    Validation's names of objects with a constant address leave out the
+    library's statics, `errno` the only one; the duplicate check still
+    counts them.
 
 ## Grounds
 

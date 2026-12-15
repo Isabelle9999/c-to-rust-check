@@ -452,5 +452,10 @@
       "ret": "int"
     }
   ],
-  "schema_version": 24
+  "names": {
+    "i_1": "i",
+    "t_1": "t",
+    "x_1": "x"
+  },
+  "schema_version": 25
 }

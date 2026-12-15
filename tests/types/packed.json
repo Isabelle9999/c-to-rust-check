@@ -180,7 +180,7 @@
       "ret": "int"
     }
   ],
-  "schema_version": 24,
+  "schema_version": 25,
   "structs": [
     {
       "fields": [
