@@ -37,7 +37,6 @@ _REJECTIONS = [
     ("struct", "RejectUnsupported(struct or union defined in a block)"),
     ("vla", "RejectVLA"),
     ("vla_sizeof", "RejectVLA"),
-    ("sizeof_len", "RejectUnsupported(sizeof e in an array length)"),
     ("typedef_float", "RejectUnsupported(typedef to non-scalar: house_t: RejectFloat)"),
     ("bitfield", "RejectBitfield"),
     ("label_decl", "RejectUnsupported(label on a declaration)"),
@@ -117,14 +116,14 @@ def test_reject(name: str, error: str) -> None:
 
 
 def test_golden_schema_version() -> None:
-    """Every golden JSON must carry schema_version: 25."""
+    """Every golden JSON must carry schema_version: 26."""
     for name in _PROGRAMS:
         golden = os.path.join(_GOLDENS, f"{name}.json")
         with open(golden) as f:
             data = json.load(f)
         assert (
-            data.get("schema_version") == 25
-        ), f"{name}.json missing schema_version: 25"
+            data.get("schema_version") == 26
+        ), f"{name}.json missing schema_version: 26"
 
 
 def test_reject_label_decl_full_message() -> None:
@@ -861,7 +860,7 @@ def test_heap_decls(tmp_path: Any) -> None:
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
     assert data["libs"] == ["malloc", "calloc", "realloc", "free"]
-    assert data["schema_version"] == 25
+    assert data["schema_version"] == 26
     calls = [
         e
         for e in _collect_exprs(data["functions"][0])
@@ -977,6 +976,7 @@ def test_std_headers(tmp_path: Any) -> None:
         "fprintf",
         "fputc",
         "fputs",
+        "fread",
         "fscanf",
         "getc",
         "getchar",
@@ -1037,6 +1037,10 @@ _STD_REJECTS = [
         "int g(void){ FILE **p = &stdout; *p = stderr; return putchar('y'); }",
         "store to a standard stream",
     ),
+    (
+        "#include <stdio.h>\nsize_t fread(char *, size_t, size_t, FILE *);",
+        "fread not its 7.21.8.1 prototype",
+    ),
     ("#include <setjmp.h>", "include <setjmp.h>"),
 ]
 
@@ -1054,6 +1058,68 @@ def test_std_header_rejects(tmp_path: Any) -> None:
         assert result.stderr.strip().endswith(
             f"RejectUnsupported({error})"
         ), f"{src}: {result.stderr.strip()}"
+
+
+_ISO646 = (
+    "int f(int a, int b) {\n"
+    "  int r = (a and b) bitor (a or b);\n"
+    "  if (not (a not_eq b))\n"
+    "    r = r xor compl a;\n"
+    "  r and_eq 7;\n"
+    "  r or_eq b;\n"
+    "  r xor_eq a;\n"
+    "  return r bitand 7;\n"
+    "}\n"
+)
+
+
+def test_iso646(tmp_path: Any) -> None:
+    """iso646.h's macros the operators they spell (7.9p2): a unit using
+    all eleven exports what the unit with the operators does; digraphs
+    (6.4.6p3) not read; bench/corpus/iso646_ops's code uses all eleven."""
+    # those containing another first
+    ops = {
+        "xor_eq": "^=",
+        "and_eq": "&=",
+        "or_eq": "|=",
+        "bitand": "&",
+        "bitor": "|",
+        "xor": "^",
+        "not_eq": "!=",
+        "and": "&&",
+        "or": "||",
+        "not": "!",
+        "compl": "~",
+    }
+    plain = _ISO646
+    for k, v in ops.items():
+        plain = plain.replace(f"{k} ", f"{v} ")
+    cases = [
+        ("#include <iso646.h>\n" + _ISO646, "\n" + plain),
+        ("%:include <iso646.h>\nint g(int a) <% return a; %>\n", None),
+    ]
+    for i, (src, want) in enumerate(cases):
+        path = tmp_path / f"t{i}.c"
+        path.write_text(src)
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+        )
+        if want is not None:
+            assert result.returncode == 0, result.stderr
+            ref = tmp_path / f"r{i}.c"
+            ref.write_text(want)
+            assert "and" not in want and "~" in want and "^=" in want, want
+            got = json.loads(result.stdout)["functions"]
+            assert got == _export(ref)["functions"], src
+            continue
+        assert result.returncode == 2, src
+        assert result.stderr.strip().endswith(
+            "RejectUnsupported(ParseError)"
+        ), f"{src}: {result.stderr.strip()}"
+    with open(os.path.join(_CORPUS, "iso646_ops", "main.c")) as fh:
+        code = "".join(p.split("*/")[-1] for p in fh.read().split("/*"))
+    words = set("".join(c if c.isalnum() or c == "_" else " " for c in code).split())
+    assert set(ops) <= words, set(ops) - words
 
 
 def test_lib_noproto_decl(tmp_path: Any) -> None:
@@ -1422,7 +1488,7 @@ def test_fn_pointer_types(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 25
+    assert data["schema_version"] == 26
     funcs = {fn["name"]: fn for fn in data["functions"]}
     assert funcs["apply"]["params"][0]["type"] == {"ptr": _FN2}
     assert funcs["pick"]["ret"] == {"ptr": _FN2}
@@ -1708,7 +1774,7 @@ def test_pragma_pack(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 25
+    assert data["schema_version"] == 26
     assert [(s["name"], s.get("pack")) for s in data["structs"]] == [
         ("a", None),
         ("b", 1),
@@ -1951,37 +2017,27 @@ def test_include_dirs(tmp_path: Any) -> None:
 
 _SIZEOF_VLA = [
     # a pointer to a variable length array: its sizeof is evaluated
-    ("char b[sizeof(*(int (*)[n])p)];", "RejectVLA"),
-    ("char b[sizeof((long)k)];", "RejectUnsupported(sizeof e in an array length)"),
-    (
-        "char b[sizeof(*(int (*)[E])p)];",
-        "RejectUnsupported(sizeof e in an array length)",
-    ),
-    # a variable length array type in the operand, not the operand's own
-    (
-        "char b[sizeof((int (*)[n])p)];",
-        "RejectUnsupported(sizeof e in an array length)",
-    ),
-    (
-        "char b[sizeof(k + sizeof(int[n]))];",
-        "RejectUnsupported(sizeof e in an array length)",
-    ),
-    (
-        "char b[sizeof(*(int (**)[n])p)];",
-        "RejectUnsupported(sizeof e in an array length)",
-    ),
+    ("char b[sizeof(*(int (*)[n])p)];", "3:8: RejectVLA"),
+    ("char b[sizeof((long)k)];", None),
+    ("char b[sizeof(*(int (*)[E])p)];", None),
+    # a variable length array type in the operand, not the operand's own:
+    # the type name, not the array
+    ("char b[sizeof((int (*)[n])p)];", "3:23: RejectVLA"),
+    ("char b[sizeof(k + sizeof(int[n]))];", "3:31: RejectVLA"),
+    ("char b[sizeof(*(int (**)[n])p)];", "3:25: RejectVLA"),
     # the operand's own: an element, an array of them, a call's pointee
-    ("char b[sizeof(((int (*)[n])p)[0])];", "RejectVLA"),
-    ("char b[sizeof(*(int (*)[E][n])p)];", "RejectVLA"),
-    ("char b[sizeof(*((int (*(*)(void))[n])p)())];", "RejectVLA"),
+    ("char b[sizeof(((int (*)[n])p)[0])];", "3:8: RejectVLA"),
+    ("char b[sizeof(*(int (*)[E][n])p)];", "3:8: RejectVLA"),
+    ("char b[sizeof(*((int (*(*)(void))[n])p)())];", "3:8: RejectVLA"),
 ]
 
 
 def test_sizeof_vla_lengths(tmp_path: Any) -> None:
     """A sizeof e in an array length whose operand has a variable length
     array type makes the array one (6.5.3.4p2); a type name with no array,
-    one whose length is an enumeration constant, or a variable length
-    array type that is not the operand's own keeps sizeof e's reason."""
+    or one whose length is an enumeration constant, is an integer constant
+    expression (6.6p6), and exports; a variable length array type that is
+    not the operand's own is rejected at its type name, not the array."""
     for i, (decl, why) in enumerate(_SIZEOF_VLA):
         path = tmp_path / f"t{i}.c"
         path.write_text(
@@ -1995,8 +2051,107 @@ def test_sizeof_vla_lengths(tmp_path: Any) -> None:
         result = subprocess.run(
             ["python3", _FRONTEND, str(path)], capture_output=True, text=True
         )
+        if why is None:
+            assert result.returncode == 0, (decl, result.stderr)
+            continue
         assert result.returncode == 2, decl
-        assert result.stderr.strip() == f"{path}:3:8: {why}", (decl, result.stderr)
+        assert result.stderr.strip() == f"{path}:{why}", (decl, result.stderr)
+
+
+_SIZEOF_CONST_SRC = (
+    "#include <stddef.h>\n"
+    "static long g;\n"
+    "static int t[] = {1, 2, 3};\n"
+    "struct S { int a[4]; unsigned w : sizeof g; };\n"
+    "enum { E = sizeof t };\n"
+    '_Static_assert(sizeof g == 8, "g");\n'
+    "int f(int p, char q[3]) {\n"
+    "  int x = 0;\n"
+    "  static char h[2];\n"
+    "  char b[sizeof x] = {0};\n"
+    "  {\n"
+    "    long x = 1;\n"
+    "    int d[4] = {[sizeof h] = 1};\n"
+    '    _Static_assert(sizeof p == 4, "p");\n'
+    "    switch (p) {\n"
+    "    case sizeof x:\n"
+    "      return (int)offsetof(struct S, a[sizeof q - 5]) + d[2] + b[0];\n"
+    "    }\n"
+    "  }\n"
+    "  return (int)sizeof x;\n"
+    "}\n"
+)
+
+
+def test_sizeof_constant_exprs(tmp_path: Any) -> None:
+    """A sizeof e in an array length, an enumerator's value, a bit-field's
+    width, a case label, a _Static_assert, a designator and an offsetof
+    index exports with vars, the objects its operand names by their
+    emitted names, typed as declared there, an open array with its
+    initializer (6.6p6); one elsewhere has none; a call in its operand is
+    rejected."""
+    path = tmp_path / "c.c"
+    path.write_text(_SIZEOF_CONST_SRC)
+    result = subprocess.run(
+        ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    doc = json.loads(result.stdout)
+    st = {s["name"]: s for s in doc["statics"]}
+    h = next(n for n in st if n.startswith("h"))
+    g, ptr = {"type": "long"}, {"type": {"ptr": "char"}}
+    want = [
+        {"g": g},
+        {"t": {"type": st["t"]["type"], "init": st["t"]["init"]}},
+        {"g": g},
+        {"x": {"type": "int"}},
+        {h: {"type": st[h]["type"]}},
+        {"p": {"type": "int"}},
+        {"x_1": {"type": "long"}},
+        {"q": ptr},
+        None,
+    ]
+    assert st["t"]["type"].get("open"), st["t"]
+    got = []
+    stack = [doc]
+    while stack:
+        n = stack.pop()
+        if isinstance(n, list):
+            stack.extend(n)
+        elif isinstance(n, dict):
+            if n.get("kind") == "sizeof" and "e" in n:
+                got.append(n.get("vars"))
+            stack.extend(n.values())
+    assert sorted(json.dumps(v, sort_keys=True) for v in got) == sorted(
+        json.dumps(v, sort_keys=True) for v in want
+    ), got
+    for i, (src, why) in enumerate(
+        [
+            (
+                "int g(void); int f(void) { char b[sizeof g()]; return sizeof b; }",
+                "RejectUnsupported(sizeof of a call in a constant expression)",
+            ),
+            # tests/reject/sizeof_len.c's, which this replaces
+            (
+                "int foo(int x) {\n"
+                "    char raw[sizeof(x)];\n"
+                "    raw[0] = 0;\n"
+                "    return raw[0];\n"
+                "}\n",
+                None,
+            ),
+        ]
+    ):
+        path = tmp_path / f"r{i}.c"
+        path.write_text(src)
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+        )
+        if why is None:
+            assert result.returncode == 0, result.stderr
+            continue
+        assert result.returncode == 2, src
+        assert result.stderr.strip().endswith(f": {why}"), result.stderr
 
 
 _SPLIT_SRC = (
@@ -2064,7 +2219,7 @@ def test_flexible_member(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 25
+    assert data["schema_version"] == 26
     s, t = data["structs"]
     assert [(m["name"], m.get("flex")) for m in s["fields"]] == [
         ("n", None),

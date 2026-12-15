@@ -1,0 +1,11 @@
+# seed=20260101 count=10
+bench/corpus/byte_rows/vectors/01-empty.json	rc=0;out=00000000\x0a;err=
+bench/corpus/byte_rows/vectors/02-one-row.json	rc=0;out=00000000  68 69 0a                |hi.|\x0a00000003\x0a;err=
+bench/corpus/byte_rows/vectors/03-eight.json	rc=0;out=00000000  61 62 63 64 65 66 67 68 |abcdefgh|\x0a00000008\x0a;err=
+bench/corpus/byte_rows/vectors/04-thirteen.json	rc=0;out=00000000  68 65 6c 6c 6f 2c 20 77 |hello, w|\x0a00000008  6f 72 6c 64 0a          |orld.|\x0a0000000d\x0a;err=
+bench/corpus/byte_rows/vectors/05-controls.json	rc=0;out=00000000  74 61 62 09 68 65 72 65 |tab.here|\x0a00000008  01 7f 7e 20 65 6e 64 0d |..~ end.|\x0a00000010  0a 6f 6b 0a             |.ok.|\x0a00000014\x0a;err=
+bench/corpus/byte_rows/vectors/06-words-eight.json	rc=0;out=2 words, sum 3435841734\x0a;err=
+bench/corpus/byte_rows/vectors/07-words-ten.json	rc=0;out=2 words, sum 3435841734\x0apartial word: 69 6a 00 00\x0a;err=
+bench/corpus/byte_rows/vectors/08-words-empty.json	rc=0;out=0 words, sum 0\x0a;err=
+bench/corpus/byte_rows/vectors/09-usage.json	rc=2;out=;err=usage: ./driver [-w] < FILE\x0a
+bench/corpus/byte_rows/vectors/10-usage-two.json	rc=2;out=;err=usage: ./driver [-w] < FILE\x0a

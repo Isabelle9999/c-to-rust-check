@@ -1502,6 +1502,7 @@
     "fprintf",
     "fputc",
     "fputs",
+    "fread",
     "fscanf",
     "getc",
     "getchar",
@@ -1519,7 +1520,7 @@
     "free",
     "exit"
   ],
-  "schema_version": 25,
+  "schema_version": 26,
   "statics": [
     {
       "loc": {

@@ -37,7 +37,10 @@ enumerator values, does not know variables' types, and assertions are
 checked outside the blocks that declare them. So `case sizeof x:` and an
 assertion on `sizeof x` are `NotConstant`, an enumerator valued `sizeof
 x` is rejected when read, and an array length naming a variable inside
-`sizeof` is rejected by the front end as `RejectVLA`.
+`sizeof` is rejected by the front end as `RejectVLA`. ADR
+`0040-battery-coverage.md` makes `sizeof e` an integer constant
+expression: the front end gives each one in those positions the types
+of the objects its operand names, and the importer folds it.
 
 ## Grounds
 

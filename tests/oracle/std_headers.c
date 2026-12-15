@@ -8,6 +8,7 @@
 #include <string.h>
 #include <ctype.h>
 #include <locale.h>
+#include <iso646.h>
 /* each macro's value, size and signedness, then each type's size and
    signedness, a line each after its source line's number */
 
@@ -41,6 +42,18 @@ static void line(int at, int neg, unsigned long long mag, unsigned long size, in
 /* a struct type's size alone */
 #define S(t) line(__LINE__, 0, 0, sizeof(t), 0)
 
+static void str(int at, const char *s) {
+    pu((unsigned long long)at);
+    putchar(' ');
+    while (*s)
+        putchar(*s++);
+    putchar('\n');
+}
+
+/* a macro's expansion, spelled */
+#define Q(x) str(__LINE__, #x)
+#define E(x) Q(x)
+
 /* 7.19p3: offsetof a macro */
 #ifndef offsetof
 #error offsetof is not a macro
@@ -55,6 +68,41 @@ static void line(int at, int neg, unsigned long long mag, unsigned long size, in
 #endif
 #ifndef stderr
 #error stderr is not a macro
+#endif
+
+/* 7.9p1: the eleven macros */
+#ifndef and
+#error and is not a macro
+#endif
+#ifndef and_eq
+#error and_eq is not a macro
+#endif
+#ifndef bitand
+#error bitand is not a macro
+#endif
+#ifndef bitor
+#error bitor is not a macro
+#endif
+#ifndef compl
+#error compl is not a macro
+#endif
+#ifndef not
+#error not is not a macro
+#endif
+#ifndef not_eq
+#error not_eq is not a macro
+#endif
+#ifndef or
+#error or is not a macro
+#endif
+#ifndef or_eq
+#error or_eq is not a macro
+#endif
+#ifndef xor
+#error xor is not a macro
+#endif
+#ifndef xor_eq
+#error xor_eq is not a macro
 #endif
 
 /* members past padding, in an array, in a nested struct and a union */
@@ -73,6 +121,29 @@ struct off {
 };
 
 int main(void) {
+    int a = 6, b = 3;
+    M(a and b);
+    M(a and 0);
+    M(a bitand b);
+    M(a bitor b);
+    M(compl a);
+    M(not a);
+    M(not 0);
+    M(a not_eq b);
+    M(a or 0);
+    M(0 or 0);
+    M(a xor b);
+    E(and);
+    E(and_eq);
+    E(bitand);
+    E(bitor);
+    E(compl);
+    E(not);
+    E(not_eq);
+    E(or);
+    E(or_eq);
+    E(xor);
+    E(xor_eq);
     M(CHAR_BIT);
     M(SCHAR_MIN);
     M(SCHAR_MAX);

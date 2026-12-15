@@ -149,6 +149,11 @@ private def compoundToBinop : String → Option String
   | "*=" => .some "*"
   | "/=" => .some "/"
   | "%=" => .some "%"
+  | "&=" => .some "&"
+  | "|=" => .some "|"
+  | "^=" => .some "^"
+  | "<<=" => .some "<<"
+  | ">>=" => .some ">>"
   | _    => .none
 
 -- TyCtx (Types.lean) carries each function's variable types — grown with

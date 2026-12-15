@@ -51,7 +51,7 @@ translation units linked by name, the program's own headers read through
 gcc's preprocessor, whole programs that start at `main` with `argc` and
 `argv` and end by a return or `exit` with an exit status, the standard
 streams and character I/O (`putchar`, `puts`, `fputs`, `fputc`, `putc`,
-`getchar`, `getc`, `fgetc`, `fgets`), the printf and scanf families
+`getchar`, `getc`, `fgetc`, `fgets`) and `fread`, the printf and scanf families
 (`printf`, `fprintf`, `sprintf`, `snprintf`, `scanf`, `fscanf`,
 `sscanf`) with literal formats and integer and string conversions,
 string.h's search, compare and copying functions (`strlen`, `strcmp`,
@@ -64,7 +64,7 @@ locale.h's `setlocale` for the `"C"` locale and `errno`, a run's stdout,
 stderr and exit status being what it is compared on, the repo's own
 standard headers (`stdio.h`, `stdlib.h`, `stddef.h`, `limits.h`,
 `stdbool.h`, `stdint.h`, `string.h`, `ctype.h`, `locale.h`, `errno.h`,
-agreeing with glibc's on x86-64), enums, casts,
+`iso646.h`, agreeing with glibc's on x86-64), enums, casts,
 typedefs, integer constant expressions and `_Static_assert`, `sizeof` and
 `_Alignof`, a static type checker, the `crun` CLI, and pointers (address-of, dereference, arithmetic,
 comparison and subtraction within an array, loads and stores through them,
@@ -112,8 +112,8 @@ stdout and stderr being the program's own. A defined result that the order of a 
 and the rest of its expression can change, an order C leaves unspecified
 (`f(p) + g(p)` with both writing `*p`), is reported with its location.
 Battery 01 of the public test corpus's executable vectors run under the
-semantics: 139/208 (66.8%) of the vectors not marked undefined pass, and
-139/139 (100.0%) of those of the test cases it accepts, the rest rejected
+semantics: 145/208 (69.7%) of the vectors not marked undefined pass, and
+145/145 (100.0%) of those of the test cases it accepts, the rest rejected
 with a reason and every failing vector explained, of which there are none
 (`bench/battery01/results.md`); one passing vector, an `atoi` out of
 `int`'s range, is undefined and listed in the UB report.

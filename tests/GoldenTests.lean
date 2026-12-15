@@ -2158,6 +2158,215 @@ private def runSizeofChecks : IO Unit := do
   | .done (some (.int _ 7077)) => IO.println "sizeof: operands typed, not evaluated, ok"
   | r => throw (IO.userError s!"sizeof: expected 7077, got {repr r}")
 
+-- sizeof e of an object, a member, a literal and an array of unknown size
+-- by its list is an integer constant expression (C11 6.6p6) in each of
+-- the seven positions, with gcc's and clang's values in both modes; a
+-- false assertion, a duplicate label and an incomplete operand rejected
+private def runSizeofConsts : IO Unit := do
+  let src := "#include <stddef.h>\n" ++
+    "static int t[] = {3, 1, 4, 1, 5, 9};\n" ++
+    "static long g;\n" ++
+    "struct P { char c; long v; short s[sizeof t / sizeof t[0]]; };\n" ++
+    "struct B { unsigned lo : sizeof g; unsigned hi : sizeof \"abc\"; };\n" ++
+    "enum { N = sizeof t / sizeof t[0], M = sizeof g * 2 };\n" ++
+    "_Static_assert(sizeof t == 24, \"t\");\n" ++
+    "int f(int k) {\n" ++
+    "  struct P p = {0};\n" ++
+    "  long x = k;\n" ++
+    "  char buf[sizeof x + sizeof k];\n" ++
+    "  int d[8] = {[sizeof p.c] = 7, [sizeof \"hello\" + 1] = 9};\n" ++
+    "  struct B b = {0};\n" ++
+    "  _Static_assert(sizeof p.s == 12, \"s\");\n" ++
+    "  b.hi = 15;\n" ++
+    "  switch (k) {\n" ++
+    "  case sizeof x: return (int)sizeof buf;\n" ++
+    "  case sizeof p.v + sizeof k: return d[1];\n" ++
+    "  case sizeof \"ab\": return d[7];\n" ++
+    "  case sizeof t / sizeof t[0]: return N + M;\n" ++
+    "  case sizeof k: return (int)offsetof(struct P, s[sizeof x - 3]);\n" ++
+    "  default: return (int)b.hi + (int)offsetof(struct P, s[sizeof p.c]) + (int)g + t[0];\n" ++
+    "  }\n" ++
+    "}\n"
+  let runs : List (Int × Int) := [(0, 36), (3, 9), (4, 26), (6, 22), (8, 12), (12, 7)]
+  for (k, v) in runs do
+    for d in [false, true] do
+      match ← runSrc src [.scalar (vi32 k)] d with
+      | .done (some (.int _ v')) =>
+        if v' != v then throw (IO.userError s!"sizeof consts: f({k}) detect={d}: expected {v}, got {v'}")
+      | r => throw (IO.userError s!"sizeof consts: f({k}) detect={d}: expected {v}, got {repr r}")
+  -- against gcc and clang, as runIo's
+  let tmpDir := "/tmp/lean_sizeof_consts"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
+  IO.FS.writeFile s!"{tmpDir}/t.c" ("#include <stdio.h>\n#include <stdlib.h>\n" ++ src ++
+    "int main(int argc, char **argv) {\n    (void)argc;\n    printf(\"%d\\n\", f(atoi(argv[1])));\n" ++
+    "    return 0;\n}\n")
+  for (cc, name) in [("/usr/bin/gcc", "gcc"), ("/usr/bin/clang", "clang")] do
+    if !(← System.FilePath.pathExists cc) then
+      throw (IO.userError s!"sizeof consts: compiler not found: {cc}")
+    for opt in ["-O0", "-O2"] do
+      let bin := s!"{tmpDir}/t_{name}{opt}"
+      let out ← IO.Process.output { cmd := cc, args :=
+        #["-std=c11", "-Wall", "-Wextra", "-Werror", opt, "-o", bin, s!"{tmpDir}/t.c"] }
+      if out.exitCode != 0 then
+        throw (IO.userError s!"sizeof consts: {name} {opt} compile failed:\n{out.stderr}")
+      for (k, v) in runs do
+        let r ← IO.Process.output { cmd := bin, args := #[toString k] }
+        if r.exitCode != 0 || r.stdout != s!"{v}\n" then
+          throw (IO.userError s!"sizeof consts: f({k}): lean={v} {name} {opt}={repr r.stdout} rc {r.exitCode}")
+  let path := "/tmp/lean_sizeof_consts.c"
+  let check (src : String) : IO (Except String (Except PipelineError ValidatedProgram)) := do
+    IO.FS.writeFile path (src ++ "\n")
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+    if fe.exitCode != 0 then return .error fe.stderr
+    return (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram)).map fullPipeline
+  match ← check "int f(int k) { long x = k; _Static_assert(sizeof x == 4, \"x\"); return (int)x; }" with
+  | .ok (.error (.typeError _ (.StaticAssert _))) => pure ()
+  | r => throw (IO.userError s!"sizeof consts: false assertion: expected StaticAssert, got {repr (r.map (·.map (·.prog.file)))}")
+  match ← check ("int f(int k) { int x = k; switch (k) { case sizeof x: return 1; case 4: return 2; } " ++
+      "return x; }") with
+  | .ok (.error (.typeError _ (.DuplicateCase 4))) => pure ()
+  | r => throw (IO.userError s!"sizeof consts: duplicate label: expected DuplicateCase 4, got {repr (r.map (·.map (·.prog.file)))}")
+  match ← check "int f(int k) { struct T *p; char b[sizeof *p]; (void)p; b[0] = 0; return k + b[0]; }" with
+  | .error e =>
+    if (e.splitOn "array length is not an integer constant expression").length < 2 then
+      throw (IO.userError s!"sizeof consts: incomplete operand: wrong error {e}")
+  | .ok _ => throw (IO.userError "sizeof consts: sizeof of an incomplete type in an array length read")
+  IO.println ("sizeof consts: sizeof e of an object, a member, a literal and an array of unknown size by its " ++
+    "initializer is an integer constant expression in array lengths, case labels, enumerator values, " ++
+    "bit-field widths, static assertions, designators and offsetof, with the values gcc and clang give in " ++
+    "both modes; a failing assertion StaticAssert, a duplicate label DuplicateCase, an operand of " ++
+    "incomplete type rejected when read")
+
+-- a chain of 24 arrays each sized by the two before it: each sizeof's
+-- vars lists every object it depends on once, so the JSON stays under a
+-- megabyte, with gcc's and clang's values in both modes; a defined and a
+-- declared function's address, past a parameter of its name, and an open
+-- compound literal fold too
+private def runSizeofChain : IO Unit := do
+  let n := 24
+  let decls := String.join ((List.range n).map fun i =>
+    if i < 2 then s!"char a{i}[1];\n" else s!"char a{i}[sizeof a{i - 1} + sizeof a{i - 2}];\n")
+  let cases := String.join ((List.range n).map fun i => s!"  case {i}: return (int)sizeof a{i};\n")
+  let src := decls ++ "int g(int);\n" ++
+    "int h(int g) { char b[sizeof g]; return (int)sizeof b; }\n" ++
+    "int f(int k) {\n" ++
+    "  char p[sizeof &f + sizeof &g];\n" ++
+    "  char q[sizeof (int[]){1, 2, 3}];\n" ++
+    "  switch (k) {\n" ++ cases ++
+    "  default: return (int)(sizeof p * 100 + sizeof q) + h(k);\n" ++
+    "  }\n" ++
+    "}\n" ++
+    "int g(int v) { return v; }\n"
+  let path := "/tmp/lean_sizeof_chain.c"
+  IO.FS.writeFile path src
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  if fe.exitCode != 0 then throw (IO.userError s!"sizeof chain: {fe.stderr}")
+  if fe.stdout.length ≥ 1000000 then
+    throw (IO.userError s!"sizeof chain: {fe.stdout.length} bytes of JSON")
+  let runs : List (Int × Int) := [(0, 1), (1, 1), (2, 2), (12, 233), (23, 46368), (24, 1616)]
+  for (k, v) in runs do
+    match ← runSrc src [.scalar (vi32 k)] with
+    | .done (some (.int _ v')) =>
+      if v' != v then throw (IO.userError s!"sizeof chain: f({k}): expected {v}, got {v'}")
+    | r => throw (IO.userError s!"sizeof chain: f({k}): expected {v}, got {repr r}")
+  -- against gcc and clang, as runSizeofConsts'
+  let tmpDir := "/tmp/lean_sizeof_chain"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
+  IO.FS.writeFile s!"{tmpDir}/t.c" ("#include <stdio.h>\n#include <stdlib.h>\n" ++ src ++
+    "int main(int argc, char **argv) {\n    (void)argc;\n    printf(\"%d\\n\", f(atoi(argv[1])));\n" ++
+    "    return 0;\n}\n")
+  for (cc, name) in [("/usr/bin/gcc", "gcc"), ("/usr/bin/clang", "clang")] do
+    if !(← System.FilePath.pathExists cc) then
+      throw (IO.userError s!"sizeof chain: compiler not found: {cc}")
+    for opt in ["-O0", "-O2"] do
+      let bin := s!"{tmpDir}/t_{name}{opt}"
+      let out ← IO.Process.output { cmd := cc, args :=
+        #["-std=c11", "-Wall", "-Wextra", "-Werror", opt, "-o", bin, s!"{tmpDir}/t.c"] }
+      if out.exitCode != 0 then
+        throw (IO.userError s!"sizeof chain: {name} {opt} compile failed:\n{out.stderr}")
+      for (k, v) in runs do
+        let r ← IO.Process.output { cmd := bin, args := #[toString k] }
+        if r.exitCode != 0 || r.stdout != s!"{v}\n" then
+          throw (IO.userError s!"sizeof chain: f({k}): lean={v} {name} {opt}={repr r.stdout} rc {r.exitCode}")
+  IO.println ("sizeof chain: 24 arrays sized by the two before them in " ++
+    s!"{fe.stdout.length} bytes of JSON, a function's address and an open compound literal, " ++
+    "with the values gcc and clang give in both modes")
+
+-- &=, |=, ^=, <<= and >>= (C11 6.5.16.2) on a narrow type, a long, an
+-- element, a bit-field and in an expression, with gcc's and clang's values
+-- in both modes; a shift's traps; a pointer or const target rejected
+private def runCompoundBits : IO Unit := do
+  let src := "struct S { unsigned a : 3; int b : 5; };\n" ++
+    "int f(int k) {\n" ++
+    "  unsigned char c = 0x81;\n" ++
+    "  long l = 3;\n" ++
+    "  unsigned m = 0644;\n" ++
+    "  int r[3] = {16, 32, 64};\n" ++
+    "  int i = 0;\n" ++
+    "  struct S v = {5, -3};\n" ++
+    "  signed char s = 100;\n" ++
+    "  c <<= k % 4;\n" ++
+    "  l <<= 30 + k;\n" ++
+    "  m |= 0022;\n" ++
+    "  m &= ~0044u;\n" ++
+    "  m ^= (unsigned)k;\n" ++
+    "  r[i++] >>= 2;\n" ++
+    "  r[i] |= k;\n" ++
+    "  v.a ^= k;\n" ++
+    "  v.b &= 6;\n" ++
+    "  s <<= 1;\n" ++
+    "  i = (k ^= 5) + c;\n" ++
+    "  return (int)(l >> 32) + (int)m + r[0] + r[1] + v.a + v.b + s + i + k;\n" ++
+    "}\n"
+  let runs : List (Int × Int) := [(0, 530), (1, 403), (3, 420), (9, 818)]
+  for (k, v) in runs do
+    for d in [false, true] do
+      match ← runSrc src [.scalar (vi32 k)] d with
+      | .done (some (.int _ v')) =>
+        if v' != v then throw (IO.userError s!"compound bits: f({k}) detect={d}: expected {v}, got {v'}")
+      | r => throw (IO.userError s!"compound bits: f({k}) detect={d}: expected {v}, got {repr r}")
+  -- against gcc and clang, as runSizeofConsts'
+  let tmpDir := "/tmp/lean_compound_bits"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
+  IO.FS.writeFile s!"{tmpDir}/t.c" ("#include <stdio.h>\n#include <stdlib.h>\n" ++ src ++
+    "int main(int argc, char **argv) {\n    (void)argc;\n    printf(\"%d\\n\", f(atoi(argv[1])));\n" ++
+    "    return 0;\n}\n")
+  for (cc, name) in [("/usr/bin/gcc", "gcc"), ("/usr/bin/clang", "clang")] do
+    if !(← System.FilePath.pathExists cc) then
+      throw (IO.userError s!"compound bits: compiler not found: {cc}")
+    for opt in ["-O0", "-O2"] do
+      let bin := s!"{tmpDir}/t_{name}{opt}"
+      let out ← IO.Process.output { cmd := cc, args :=
+        #["-std=c11", "-Wall", "-Wextra", "-Werror", opt, "-o", bin, s!"{tmpDir}/t.c"] }
+      if out.exitCode != 0 then
+        throw (IO.userError s!"compound bits: {name} {opt} compile failed:\n{out.stderr}")
+      for (k, v) in runs do
+        let r ← IO.Process.output { cmd := bin, args := #[toString k] }
+        if r.exitCode != 0 || r.stdout != s!"{v}\n" then
+          throw (IO.userError s!"compound bits: f({k}): lean={v} {name} {opt}={repr r.stdout} rc {r.exitCode}")
+  -- 6.5.7p3, p4
+  match ← runSrc "int f(int k) { int x = 2147483647; x <<= k; return x; }" [.scalar (vi32 1)] true with
+  | .trapped .badLeftShift _ => pure ()
+  | r => throw (IO.userError s!"compound bits: <<= past int: expected badLeftShift, got {repr r}")
+  match ← runSrc "int f(int k) { int y = 1; y >>= k; return y; }" [.scalar (vi32 40)] with
+  | .trapped .shiftOverflow _ => pure ()
+  | r => throw (IO.userError s!"compound bits: >>= 40: expected shiftOverflow, got {repr r}")
+  let path := "/tmp/lean_compound_bits.c"
+  let check (src : String) : IO (Except String (Except PipelineError ValidatedProgram)) := do
+    IO.FS.writeFile path (src ++ "\n")
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+    if fe.exitCode != 0 then return .error fe.stderr
+    return (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram)).map fullPipeline
+  -- 6.5.16.2p2: integer operands only
+  match ← check "int f(int *p) { p &= 1; return 0; }" with
+  | .ok (.error (.typeError _ (.NotScalar _))) => pure ()
+  | r => throw (IO.userError s!"compound bits: p &= 1: expected NotScalar, got {repr (r.map (·.map (·.prog.file)))}")
+  match ← check "int f(int k) { const int c = 3; c |= k; return c; }" with
+  | .ok (.error (.validation ⟨_, .AssignToConst _ _⟩)) => pure ()
+  | r => throw (IO.userError s!"compound bits: const |=: expected AssignToConst, got {repr (r.map (·.map (·.prog.file)))}")
+  IO.println ("compound bits: &=, |=, ^=, <<= and >>= give gcc's and clang's values in both modes; " ++
+    "badLeftShift and shiftOverflow trapped; a pointer operand NotScalar, a const target AssignToConst")
+
 -- one undefined program per trap class (tests/locations/trap_classes.c):
 -- every Trap constructor is either reached by its input k, with exactly
 -- that trap, or listed as one no validated program reaches
@@ -3035,7 +3244,7 @@ private def runInits : IO Unit := do
   if ((render vp.prog).splitOn "{.c = ((char)(0))}").length != 3 then
     throw (IO.userError ("inits: rendered union lists not {.c = ((char)(0))}: " ++ render vp.prog))
   -- an array of unknown size reaches the checker only through a document
-  let doc := "{\"schema_version\": 25, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", \"ret\": \"int\", " ++
+  let doc := "{\"schema_version\": 26, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", \"ret\": \"int\", " ++
     "\"params\": [], \"body\": [{\"kind\": \"decl\", \"name\": \"a\", \"type\": {\"array\": \"int\", \"open\": true}}, " ++
     "{\"kind\": \"return\", \"value\": {\"kind\": \"intlit\", \"radix\": 10, \"suffix\": \"\", \"value\": 0}}]}]}"
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse doc) : Except String CProgram))
@@ -3943,7 +4152,7 @@ private def runHeapDecls : IO Unit := do
       throw (IO.userError s!"heap: {src}: expected {want}, got {got}")
   -- a document the front end would never emit: a definition of one of the
   -- four reaches validate, which rejects the reserved name
-  let doc := "{\"schema_version\": 25, \"file\": \"t.c\", \"libs\": [\"malloc\"], \"functions\": " ++
+  let doc := "{\"schema_version\": 26, \"file\": \"t.c\", \"libs\": [\"malloc\"], \"functions\": " ++
     "[{\"name\": \"malloc\", \"ret\": {\"ptr\": \"void\"}, \"params\": [{\"name\": \"n\", " ++
     "\"type\": \"ulong\"}], \"body\": [{\"kind\": \"return\", \"value\": {\"kind\": \"cast\", " ++
     "\"type\": {\"ptr\": \"void\"}, \"e\": {\"kind\": \"var\", \"name\": \"n\"}}}]}]}"
@@ -3955,7 +4164,7 @@ private def runHeapDecls : IO Unit := do
   | .ok _ => throw (IO.userError "heap: a definition of malloc accepted")
   -- and a name no header of the repo's declares
   match (Lean.fromJson? (← ofExcept (Lean.Json.parse
-      "{\"schema_version\": 25, \"file\": \"t.c\", \"libs\": [\"abort\"], \"functions\": []}"))
+      "{\"schema_version\": 26, \"file\": \"t.c\", \"libs\": [\"abort\"], \"functions\": []}"))
       : Except String CProgram) with
   | .error e =>
     if (e.splitOn "unknown library function abort").length < 2 then
@@ -4581,7 +4790,7 @@ private def runFnTypes : IO Unit := do
     if (got.splitOn want).length < 2 then
       throw (IO.userError s!"fnTypes: {src}: expected {want}, got {got}")
   -- a document whose function type carries a qualifier (6.7.3p9)
-  let doc := "{\"schema_version\": 25, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", " ++
+  let doc := "{\"schema_version\": 26, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", " ++
     "\"ret\": \"int\", \"params\": [{\"name\": \"p\", \"type\": {\"ptr\": {\"const\": true, " ++
     "\"fn\": \"int\", \"params\": [\"int\"]}}}], \"body\": [{\"kind\": \"return\", \"value\": " ++
     "{\"kind\": \"intlit\", \"radix\": 10, \"suffix\": \"\", \"value\": 0}}]}]}"
@@ -5623,7 +5832,10 @@ private def runIo : IO Unit := do
     (4, [], -1, "", ""), (5, [], -1, "", ""), (6, b "abc\nde", 6, "", ""),
     (7, b "ab\ncd", 111, "ab\ncdcd", ""), (8, b "q", 113111, "", ""),
     (9, b "abcdefg\n", 3, "abc|def|g\n|", ""), (10, b "xy\nz\n", 1332, "y\n", ""),
-    (11, [255, 0], 2549999, "", ""), (18, [], 1, "", "")]
+    (11, [255, 0], 2549999, "", ""), (18, [], 1, "", ""),
+    -- fread: the bytes read, a partial element stored and not counted
+    (23, b "abc", 3, "abc", ""), (24, [1, 0, 0, 0, 2, 3], 1017699, "", ""), (25, b "q", 113, "", ""),
+    (26, [], 0, "", ""), (27, b "abcd\nxy", 3120, "abcd\n", "")]
   for (k, i, v, so, se) in defs do
     for d in [false, true] do
       match ← runSrcIO src [.scalar (vi32 k)] i d with
@@ -5638,7 +5850,15 @@ private def runIo : IO Unit := do
     (16, b "abcdefgh\n", .arrayArg, .oobDeref, 76, "a"), (17, [], .indetUse, .indetUse, 77, ""),
     -- fgets at the end, n <= 0 and n > 1, with s null, a literal, one past
     (19, [], .nullArg, .nullDeref, 81, ""), (20, [], .nullArg, .nullDeref, 82, ""),
-    (21, [], .literalWrite, .literalWrite, 83, ""), (22, [], .arrayArg, .oobDeref, 84, "")]
+    (21, [], .literalWrite, .literalWrite, 83, ""), (22, [], .arrayArg, .oobDeref, 84, ""),
+    -- fread's request past ptr with stdin short, ptr null, one byte short,
+    -- a literal; a stream not one of the three; a request of all of size_t,
+    -- past 2^64 and of 2^64
+    (28, b "abc", .arrayArg, .oobDeref, 117, ""),
+    (29, [], .nullArg, .nullDeref, 119, ""), (30, b "abcdefghi", .arrayArg, .oobDeref, 120, ""),
+    (31, [], .badStream, .badStream, 121, ""), (32, b "ab", .literalWrite, .literalWrite, 122, ""),
+    (34, b "abc", .arrayArg, .oobDeref, 126, ""), (35, b "abc", .arrayArg, .oobDeref, 128, ""),
+    (36, b "abc", .arrayArg, .oobDeref, 130, "")]
   for (k, i, dt, dm, line, so) in undefs do
     for d in [false, true] do
       let t := if d then dt else dm
@@ -5647,6 +5867,13 @@ private def runIo : IO Unit := do
         if t' != t || l.line != line || io.out != b so || !io.err.isEmpty then
           throw (IO.userError s!"io: f({k}) detect={d}: expected {repr t} on line {line} after {repr so}, got {repr t'} on {l.line} after {repr io.out}")
       | (r, _) => throw (IO.userError s!"io: f({k}) detect={d}: expected {repr t}, got {repr r}")
+  -- fread's null ptr with a request of 0: nullArg in detection mode only
+  for d in [false, true] do
+    match ← runSrcIO src [.scalar (vi32 33)] [] d, d with
+    | (.trapped .nullArg (some l), _), true =>
+      if l.line != 124 then throw (IO.userError s!"io: f(33): expected nullArg on line 124, got {l.line}")
+    | (.done (some (.int _ 0)), _), false => pure ()
+    | (r, _), _ => throw (IO.userError s!"io: f(33) detect={d}: got {repr r}")
   -- against gcc and clang, each case fed its stdin, its result printed after
   -- its own output; the undefined cases are compiled, not run
   let cSrc := "#include <stdlib.h>\n" ++ src ++
@@ -5671,7 +5898,7 @@ private def runIo : IO Unit := do
         #["-std=c11", "-Wall", "-Wextra", "-Werror"] ++ off ++ #[opt, "-o", binFile, s!"{tmpDir}/t.c"] }
       if cc.exitCode != 0 then
         throw (IO.userError s!"io: {compilerName} {opt} compile failed:\n{cc.stderr}")
-      for (k, i, v, so, se) in defs do
+      for (k, i, v, so, se) in defs ++ [(33, [], 0, "", "")] do
         let sp : IO.Process.SpawnArgs := { cmd := binFile, args := #[toString k] }
         let child ← IO.Process.spawn { sp with stdin := .piped, stdout := .piped, stderr := .piped }
         let (hin, child) ← child.takeStdin
@@ -5684,7 +5911,7 @@ private def runIo : IO Unit := do
         let want := so ++ toString v ++ "\n"
         if rc != 0 || out != want || err != se then
           throw (IO.userError s!"io: f({k}): lean={repr want} {repr se} {compilerName} {opt}={repr out} {repr err} rc {rc}")
-  IO.println "io: putchar, puts, fputs, fputc, putc, getchar, getc, fgetc and fgets give gcc's and clang's output, results and stdin positions; a stream not one of the three traps badStream; a null or too short string or destination traps nullArg or arrayArg in detection mode and its access's trap in defined mode, the output before the trap kept"
+  IO.println "io: putchar, puts, fputs, fputc, putc, getchar, getc, fgetc, fgets and fread give gcc's and clang's output, results and stdin positions, fread's partial element at the end stored and not counted; a stream not one of the three traps badStream; a null or too short string or destination traps nullArg or arrayArg in detection mode and its access's trap in defined mode, the output before the trap kept; fread's null pointer with nothing to read nullArg in detection mode only"
 
 -- formatted output (C11 7.21.6): each defined case of
 -- tests/locations/printf.c gives gcc's and clang's result, stdout and
@@ -6051,13 +6278,16 @@ private def runEntry : IO Unit := do
       throw (IO.userError s!"entry: {src}: expected BadMain, got {got}")
   -- order notes (6.5.2.2p10): two calls on one stream, gcc "ba" and clang
   -- "ab"; fgets's stores read beside its caller, gcc 219 and clang 194, as
-  -- a store by hand; none for two streams
+  -- a store by hand, and fread's; none for two streams
   let two := "static int two(int a, int b) { return a - b; }\n"
   let rd := "static char *rd(char *b) { return fgets(b, 8, stdin); }\n" ++
     "static char *wr(char *b) { b[0] = 'a'; return b; }\n" ++
     "static int sum(char *p, char c) { return p[0] + c; }\n" ++
     "int main(int argc, char **argv) {\n  char buf[8] = \"x\"; (void)argv;\n" ++
     "  if (argc > 1) return sum(wr(buf), buf[0]);\n  return sum(rd(buf), buf[0]); }"
+  let fr := "static unsigned long rd(char *b) { return fread(b, 1, 2, stdin); }\n" ++
+    "static int add(unsigned long n, char c) { return (int)n + c; }\n" ++
+    "int main(void) {\n  char buf[8] = \"x\";\n  return add(rd(buf), buf[0]); }"
   -- the string puts and fputs read stored beside them: gcc "xb", clang "ab"
   let wb := "static char buf[4] = \"ab\";\nstatic int wr(void) { buf[0] = 'x'; return 0; }\n"
   for (name, src, argv, want) in [
@@ -6065,6 +6295,7 @@ private def runEntry : IO Unit := do
       ("two", hdr ++ two ++ "int main(void) { int a = two(putchar('a'), fputc('b', stderr));\n" ++
         "  return a + two(getchar(), fputs(\"c\", stderr)); }", [], []),
       ("fgets", hdr ++ rd, [], [(9, ["rd"])]), ("store", hdr ++ rd, ["w"], [(8, ["wr"])]),
+      ("fread", hdr ++ fr, [], [(7, ["rd"])]),
       ("puts", hdr ++ two ++ wb ++ "int main(void) { return two(puts(buf), wr()); }", [], [(6, ["puts", "wr"])]),
       ("fputs", hdr ++ two ++ wb ++ "int main(void) { return two(fputs(buf, stdout), wr()); }", [],
         [(6, ["fputs", "wr"])])] do
@@ -6099,7 +6330,7 @@ private def runEntry : IO Unit := do
   IO.println ("entry: main's three forms run with argc and argv as 5.1.2.2.1 gives them, other forms rejected " ++
     "as BadMain; exit ends the run from any depth with its status; main's return and closing brace give " ++
     "the status, a recursive call's closing brace 0; stdout, stderr and status & 255 agree with gcc and clang; calls on one stream, and " ++
-    "fgets's stores and the strings puts and fputs read, are order notes")
+    "fgets's and fread's stores and the strings puts and fputs read, are order notes")
 
 -- several translation units (C11 5.1.1.1, 6.2.2): a program split over two
 -- units and a header gives its value in both modes, each unit's static
@@ -6717,21 +6948,21 @@ where
 -- schema_version gate: v20 and missing-version docs must be rejected with a
 -- clear error naming found and expected versions, before any field is read
 private def runSchemaVersionTest : IO Unit := do
-  -- schema_version 24: error must name both versions, not mention "radix"
-  let sv24doc := "{\"schema_version\": 24, \"file\": \"t.c\", \"functions\": []}"
-  let j ← ofExcept (Lean.Json.parse sv24doc)
+  -- schema_version 25: error must name both versions, not mention "radix"
+  let sv25doc := "{\"schema_version\": 25, \"file\": \"t.c\", \"functions\": []}"
+  let j ← ofExcept (Lean.Json.parse sv25doc)
   match (Lean.fromJson? j : Except String CProgram) with
-  | .ok _  => throw (IO.userError "schema_version gate: v24 doc unexpectedly accepted")
+  | .ok _  => throw (IO.userError "schema_version gate: v25 doc unexpectedly accepted")
   | .error msg =>
     if !msg.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: error has wrong prefix: {msg}")
-    if (msg.splitOn "24").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name found version 24: {msg}")
     if (msg.splitOn "25").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name expected version 25: {msg}")
+      throw (IO.userError s!"schema_version gate: error does not name found version 25: {msg}")
+    if (msg.splitOn "26").length < 2 then
+      throw (IO.userError s!"schema_version gate: error does not name expected version 26: {msg}")
     if (msg.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: error mentions 'radix' (too late): {msg}")
-    IO.println s!"schema_version gate (v24 rejected): {msg}"
+    IO.println s!"schema_version gate (v25 rejected): {msg}"
   -- missing schema_version: also rejected before field parsing
   let nodoc := "{\"file\": \"t.c\", \"functions\": []}"
   let j2 ← ofExcept (Lean.Json.parse nodoc)
@@ -6740,8 +6971,8 @@ private def runSchemaVersionTest : IO Unit := do
   | .error msg2 =>
     if !msg2.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: missing-version error has wrong prefix: {msg2}")
-    if (msg2.splitOn "25").length < 2 then
-      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 25: {msg2}")
+    if (msg2.splitOn "26").length < 2 then
+      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 26: {msg2}")
     if (msg2.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: missing-version error mentions 'radix': {msg2}")
     IO.println s!"schema_version gate (missing rejected): {msg2}"
@@ -8362,9 +8593,10 @@ def main : IO Unit := do
       throw (IO.userError s!"elab {name}: dowhile found after elaboration")
     IO.println s!"elab {name}: no for_ or dowhile ok"
 
-  -- compound assignment: each of the five ops maps to the correct binop
+  -- compound assignment: each of the ten ops maps to the correct binop
   let compoundOps : List (String × String) :=
-    [("+=", "+"), ("-=", "-"), ("*=", "*"), ("/=", "/"), ("%=", "%")]
+    [("+=", "+"), ("-=", "-"), ("*=", "*"), ("/=", "/"), ("%=", "%"),
+     ("&=", "&"), ("|=", "|"), ("^=", "^"), ("<<=", "<<"), (">>=", ">>")]
   for (cop, expectedBop) in compoundOps do
     let body : List CStmt := [.assign cop (.var "a") (.var "b")]
     let f : CFunc := { name := "f", ret := .scalar ⟨true, .int_⟩ false, params := [], body := body }
@@ -8383,8 +8615,9 @@ def main : IO Unit := do
 
   -- corpus: no compound-op assign remains after elaboration
   -- not asserting full coreNF: incdec and other surface constructs remain in both programs
-  let compoundOpSet : List String := ["+=", "-=", "*=", "/=", "%="]
-  for name in (["accumulate", "pow2sum"] : List String) do
+  let compoundOpSet : List String :=
+    ["+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="]
+  for name in (["accumulate", "pow2sum", "iso646_ops"] : List String) do
     let prog ← parseGolden name
     let elabbed := elabProg prog
     if progHasStmt (fun | .assign op _ _ => compoundOpSet.contains op | _ => false) elabbed then
@@ -8906,6 +9139,9 @@ def main : IO Unit := do
   runLocFixtureJ
   runLocFixtureK
   runSizeofChecks
+  runSizeofConsts
+  runSizeofChain
+  runCompoundBits
   runTrapClasses
   runUbTable
   runUnseq

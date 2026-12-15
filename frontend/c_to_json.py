@@ -166,7 +166,7 @@ _ITYPE_MAP: dict[tuple[str, ...], str] = {
 # headers or its own declarations: each with its prototype's result and
 # parameter types and its clause, 7.22.3's allocation functions, 7.21.6's
 # formatted i/o, whose parameter lists end in "..." for the ellipsis,
-# 7.21.7's character i/o, 7.22.4.4's exit, 7.22.1's conversions, 7.22.6's
+# 7.21.7's character i/o, 7.21.8.1's fread, 7.22.4.4's exit, 7.22.1's conversions, 7.22.6's
 # abs and div and 7.24's copying, search and compare functions, 7.4's
 # character handling and
 # 7.11.1.1's setlocale; size_t as unsigned long on x86-64;
@@ -193,6 +193,7 @@ _LIB_PROTOS: dict[str, tuple[object, list[object], str]] = {
     "fgets": ({"ptr": "char"}, [{"ptr": "char"}, "int", _FILEP], "7.21.7.2"),
     "fputc": ("int", ["int", _FILEP], "7.21.7.3"),
     "fputs": ("int", [_CSTR, _FILEP], "7.21.7.4"),
+    "fread": ("ulong", [_VOIDP, "ulong", "ulong", _FILEP], "7.21.8.1"),
     "getc": ("int", [_FILEP], "7.21.7.5"),
     "getchar": ("int", [], "7.21.7.6"),
     "putc": ("int", ["int", _FILEP], "7.21.7.7"),
@@ -403,6 +404,15 @@ def _no_typedef(ty: object) -> object:
         out = {k: _no_typedef(v) for k, v in ty.items() if k != "typedef"}
         return out["type"] if set(out) == {"type"} else out
     return ty
+
+
+def _no_vars(x: Any) -> Any:
+    """x with its sizeofs' vars dropped."""
+    if isinstance(x, dict):
+        return {k: _no_vars(v) for k, v in x.items() if k != "vars"}
+    if isinstance(x, list):
+        return [_no_vars(v) for v in x]
+    return x
 
 
 def _retag(v: Any, s: dict[str, str], e: dict[str, str], c: dict[str, str]) -> Any:
@@ -619,9 +629,9 @@ def _vla(e: Any, ice: bool, sz: set[str]) -> bool:
 def _names(node: Any, ice: bool = False, sz: set[str] | None = None) -> set[str]:
     """Every identifier declared or referenced under node; with ice, of an
     offsetof only its indexes', its type and members naming no object;
-    with sz, the enumeration constants, none of a sizeof e's operand unless
-    its own type is a variable length array type, whose sizeof is
-    evaluated (6.5.3.4p2)."""
+    with sz, the enumeration constants, none of a sizeof e's operand, an
+    integer constant expression, unless its own type is a variable length
+    array type, whose sizeof is evaluated (6.5.3.4p2)."""
     out: set[str] = set()
     stack = [node]
     while stack:
@@ -691,6 +701,9 @@ class Exporter:
         self._uses: set[str] = set()  # file-scope objects evaluated
         self._seen: set[str] = set()  # file-scope objects mentioned
         self._sizeof = 0  # depth of sizeof operands, not evaluated
+        self._ice = 0  # depth of integer constant expressions
+        self._objs: dict[str, dict[str, object]] = {}  # emitted name → type, open init
+        self._ftys: dict[str, dict[str, object]] = {}  # function → its type, program
         self._plist = 0  # depth of parameter lists being read
         self._tags: set[str] = set()  # struct tags declared at file scope
         self._func_name = ""  # the function being read
@@ -778,6 +791,25 @@ class Exporter:
             self._names[new] = name
         return new
 
+    def _obj(self, name: str, ty: object, init: object = None) -> None:
+        """Record an object's type for a sizeof in a constant expression;
+        an open array's with its initializer; its sizeofs without vars."""
+        rec: dict[str, object] = {"type": _no_vars(ty)}
+        if init is not None and isinstance(ty, dict) and ty.get("open"):
+            rec["init"] = _no_vars(init)
+        self._objs[name] = rec
+
+    def _fty(self, name: str, ty: object) -> None:
+        """Record a function's type, as _obj an object's."""
+        self._ftys[name] = {"type": _no_vars(ty)}
+
+    def _const(self, node: object) -> dict[str, Any]:
+        """An integer constant expression (6.6p6), whose sizeof e's are."""
+        self._ice += 1
+        e = self._expr(node)
+        self._ice -= 1
+        return e
+
     def _resolve(self, name: str) -> str | None:
         return self._lookup(name)[0]
 
@@ -811,7 +843,7 @@ class Exporter:
                 )
             member: dict = {"name": e.name}  # type: ignore[type-arg]
             if e.value is not None:
-                member["value"] = self._expr(e.value)
+                member["value"] = self._const(e.value)
             members.append(member)
             self._enum_consts.add(e.name)
         self._enums[tag] = members
@@ -888,7 +920,7 @@ class Exporter:
             ):
                 self._reject(getattr(d, "coord", coord), "RejectBitfield")
             fields.append(
-                {"name": d.name or "", "type": ty, "bits": self._expr(d.bitsize)}
+                {"name": d.name or "", "type": ty, "bits": self._const(d.bitsize)}
             )
         result: dict = {"fields": fields, "name": tag}  # type: ignore[type-arg]
         if is_union:
@@ -915,8 +947,10 @@ class Exporter:
         """A static object's entry: name, type, initializer, location, and
         the types of its other declarations."""
         entry: dict = {"name": name, "type": self._obj_type(node), "redecls": []}  # type: ignore[type-arg]
+        self._obj(name, entry["type"])
         if node.init is not None:
             entry["init"] = self._expr(node.init)
+            self._obj(name, entry["type"], entry["init"])
         loc = self._loc_dict(getattr(node, "coord", None))
         if loc:
             entry["loc"] = loc
@@ -1042,14 +1076,14 @@ class Exporter:
                 )
             if node.name not in self._file:
                 self._early.add(node.name)
-            self._externs.append(
-                (node.name, self._local_type(node.type), getattr(node, "coord", None))
-            )
+            ty = self._local_type(node.type)
+            self._externs.append((node.name, ty, getattr(node, "coord", None)))
             scope = self._scopes[-1]
             scope[node.name] = self._gname.get(node.name) or self._xobj.get(
                 node.name, node.name
             )
             self._xbind.add((id(scope), node.name))
+            self._obj(scope[node.name], ty)
             return
         name = self._hoist[id(node)]
         self._scopes[-1][node.name] = name
@@ -1066,7 +1100,7 @@ class Exporter:
             self._reject(
                 getattr(node, "coord", None), "RejectUnsupported(StaticAssert)"
             )
-        result: dict = {"cond": self._expr(node.cond)}  # type: ignore[type-arg]
+        result: dict[str, object] = {"cond": self._const(node.cond)}
         loc = self._loc_dict(getattr(node, "coord", None))
         if loc:
             result["loc"] = loc
@@ -1404,7 +1438,7 @@ class Exporter:
         result: dict = {
             "file": os.path.basename(paths[0]),
             "functions": funcs,
-            "schema_version": 25,
+            "schema_version": 26,
         }
         # one called before its declaration is left out, so validate rejects
         # the call as undeclared (UnknownFunction); one in C is a function
@@ -1755,7 +1789,7 @@ class Exporter:
             ty: dict = {"array": self._local_type(node.type)}  # type: ignore[type-arg]
             if node.dim is not None:
                 self._check_dim(node.dim, coord)
-                ty["len"] = self._expr(node.dim)
+                ty["len"] = self._const(node.dim)
             if self._quals_extract(node.dim_quals, coord):
                 ty["const"] = True
             return ty
@@ -1784,15 +1818,13 @@ class Exporter:
     def _check_dim(self, dim: object, coord: object) -> None:
         """An array length naming anything but an enumeration constant or
         an offsetof's type and members makes a variable length array, which
-        is not supported; one naming an object only in a sizeof e is
-        constant (6.6p6), unless its operand has a variable length array
-        type (6.5.3.4p2), but sizeof e is not yet read as one."""
+        is not supported; one naming an object only in a sizeof e is an
+        integer constant expression (6.6p6), unless its operand has a
+        variable length array type (6.5.3.4p2)."""
         if any(
             n not in self._enum_consts for n in _names(dim, True, self._enum_consts)
         ):
             self._reject(coord, "RejectVLA")
-        if any(n not in self._enum_consts for n in _names(dim, True)):
-            self._reject(coord, "RejectUnsupported(sizeof e in an array length)")
 
     def _local_type(self, node: object) -> object:
         coord = getattr(node, "coord", None)
@@ -1804,7 +1836,7 @@ class Exporter:
             if node.dim is None:
                 self._reject(coord, "RejectUnsupported(ArrayDecl without length)")
             self._check_dim(node.dim, coord)
-            return {"array": self._local_type(node.type), "len": self._expr(node.dim)}
+            return {"array": self._local_type(node.type), "len": self._const(node.dim)}
         if isinstance(node, c_ast.PtrDecl):
             return self._ptr_type(node)
         self._reject(coord, f"RejectUnsupported({type(node).__name__})")
@@ -1860,6 +1892,14 @@ class Exporter:
             if st == "register" and name is not None:
                 self._register.add(name)
             result.append({"name": name, "type": ty})
+            # an array at the pointer it is adjusted to (6.7.6.3p7)
+            if isinstance(ty, dict) and "array" in ty:
+                adj: dict[str, object] = {"ptr": ty["array"]}
+                if ty.get("const"):
+                    adj["const"] = True
+                self._obj(name, adj)
+            else:
+                self._obj(name, ty)
         self._plist -= 1
         return result
 
@@ -1874,6 +1914,8 @@ class Exporter:
         if name in ("__lib_nonnull", "__lib_ctype", "__lib_int") and not self._lib:
             self._reject(coord, f"RejectUnsupported({name} is the library's own)")
         ret0, params0, clause = _LIB_PROTOS[name]
+        if "..." not in params0:
+            self._fty(name, {"fn": ret0, "params": params0})
         bad = f"RejectUnsupported({name} not its {clause} prototype)"
         st = self._storage(node)
         if st not in ("", "extern"):
@@ -1979,11 +2021,16 @@ class Exporter:
         for i, p in enumerate(params):
             if isinstance(p, dict) and p.pop("const", False) and set(p) == {"type"}:
                 params[i] = p["type"]
+        fname = self._ren.get(name, name)
         if proto:
             entry["redecls"].append(ty)
+            self._fty(fname, ty)
         else:
             # 6.7.6.3p14: its result only
             entry["np_rets"].append(ty["fn"])
+            if fname not in self._ftys:
+                # as a definition with () is typed
+                self._fty(fname, {"fn": ty["fn"], "params": []})
         if block:
             # a function, so a call by the name stays direct
             key = (id(self._scopes[-1]), name)
@@ -2054,12 +2101,16 @@ class Exporter:
         )
         self._register = set()
         self._func_name = decl.name
+        # the last function's objects out of scope
+        self._objs = {k: v for k, v in self._objs.items() if k in self._snames}
         params = self._params(func_decl.args)
+        fname = self._ren.get(decl.name, decl.name)
+        self._fty(fname, {"fn": ret, "params": [p["type"] for p in params]})
         body = self._block(node.body)
         self._scopes = []
         result: dict = {  # type: ignore[type-arg]
             "kind": "func",
-            "name": self._ren.get(decl.name, decl.name),
+            "name": fname,
             "ret": ret,
             "params": params,
             "body": body,
@@ -2188,14 +2239,14 @@ class Exporter:
                 self._reject(coord, "RejectUnsupported(register array)")
             self._register.add(name)
         result: dict = {"kind": "decl", "name": name, "type": ty}  # type: ignore[type-arg]
+        # in scope in its own initializer (6.2.1p7)
+        self._obj(name, ty)
         if node.init is not None:
             result["init"] = self._expr(node.init)
+            self._obj(name, ty, result["init"])
         return result
 
     def _assign_stmt(self, node: c_ast.Assignment) -> dict:  # type: ignore[type-arg]
-        valid = {"=", "+=", "-=", "*=", "/=", "%="}
-        if node.op not in valid:
-            raise Reject(f"RejectUnsupported(Assignment.op={node.op})")
         return {
             "kind": "assign",
             "lhs": self._lv(node.lvalue),
@@ -2287,12 +2338,9 @@ class Exporter:
             if ss:
                 self._labeled(item.coord, ss[0], ss[1] if len(ss) > 1 else None)
             if isinstance(item, c_ast.Case):
-                result.append(
-                    {
-                        "body": self._items(item.stmts or []),
-                        "vals": [self._expr(item.expr)],
-                    }
-                )
+                # the label before its body's declarations
+                vals = [self._const(item.expr)]
+                result.append({"body": self._items(item.stmts or []), "vals": vals})
             elif isinstance(item, c_ast.Default):
                 result.append(
                     {
@@ -2514,9 +2562,6 @@ class Exporter:
 
         # assignment expression (e.g. inside comma in min3)
         if isinstance(node, c_ast.Assignment):
-            valid = {"=", "+=", "-=", "*=", "/=", "%="}
-            if node.op not in valid:
-                raise Reject(f"RejectUnsupported(Assignment.op={node.op})")
             return {
                 "kind": "assign",
                 "lhs": self._lv(node.lvalue),
@@ -2556,7 +2601,7 @@ class Exporter:
                     item["desig"] = [
                         {"field": d.name}
                         if self._is_field(d)
-                        else {"index": self._expr(d)}
+                        else {"index": self._const(d)}
                         for d in x.name
                     ]
                     x = x.expr
@@ -2596,7 +2641,7 @@ class Exporter:
             if isinstance(d, c_ast.StructRef):
                 path.append({"field": d.field.name})
             else:
-                path.append({"index": self._expr(d.subscript)})
+                path.append({"index": self._const(d.subscript)})
             d = d.name
         path.append({"field": d.name})
         return {
@@ -2777,7 +2822,33 @@ class Exporter:
             self._sizeof += 1
             e = self._expr(node.expr)
             self._sizeof -= 1
-            return {"e": e, "kind": "sizeof"}
+            if not self._ice:
+                return {"e": e, "kind": "sizeof"}
+            # in a constant expression: every object or function it depends
+            # on, through their types and lists too, each once, typed as
+            # declared here, for the importer to fold it
+            e = _no_vars(e)
+            vs: dict[str, object] = {}
+            stack: list[tuple[Any, bool]] = [(e, True)]
+            while stack:
+                n, top = stack.pop()
+                if isinstance(n, list):
+                    stack.extend((v, top) for v in n)
+                    continue
+                if not isinstance(n, dict):
+                    continue
+                if top and n.get("kind") in ("call", "callptr"):
+                    self._reject(
+                        coord,
+                        "RejectUnsupported(sizeof of a call in a constant expression)",
+                    )
+                v = n["name"] if n.get("kind") == "var" else ""
+                rec = self._objs.get(v) or self._ftys.get(v)
+                if rec is not None and v not in vs:
+                    vs[v] = rec
+                    stack.append((rec, False))
+                stack.extend((x, top) for x in n.values())
+            return {"e": e, "kind": "sizeof", "vars": vs}
         if op in ("sizeof", "_Alignof"):
             kind = "sizeof" if op == "sizeof" else "alignof"
             return {"kind": kind, "type": self._local_type(node.expr.type)}

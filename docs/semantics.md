@@ -138,7 +138,12 @@ assignment target's or array element's own type, the declared type of a
 function's return type — and wraps the source in `.cast destTy e` whenever
 they differ.  Compound assignment and `incdec` need no separate handling:
 both already desugar to a plain assignment (`x = x op e`), so the general
-assignment rule casts their write-back to `x`'s own type.  The `?:`
+assignment rule casts their write-back to `x`'s own type.  Compound
+assignment is all ten of 6.5.16.2's operators, `*=`, `/=`, `%=`, `+=`,
+`-=`, `<<=`, `>>=`, `&=`, `^=` and `|=`, each `op` the binary operator
+with its own rules, so `c <<= 1` on an `unsigned char` shifts the
+promoted `int` and stores it converted back, and a shift count outside
+the promoted type traps `.shiftOverflow` (6.5.7p3).  The `?:`
 temporary is typed by calling `typeOf` on the elaborated ternary itself
 (6.5.15p5, p6), not a fixed `int`: the usual arithmetic conversion of its
 two arms' own types, so a `long long`-ranged chosen arm reaches its
@@ -334,8 +339,8 @@ entering the callee.
 A call of a library function the program declared pushes no frame: it is
 one step, which gives its memory and value or halts.  The library is
 7.22.3's allocation functions (`heapCall`, §5.15), 7.21.7's `putchar`,
-`puts`, `fputs`, `fputc`, `putc`, `getchar`, `getc`, `fgetc` and `fgets`,
-which also read or write the standard streams, 7.21.6's `printf`,
+`puts`, `fputs`, `fputc`, `putc`, `getchar`, `getc`, `fgetc` and `fgets`
+and 7.21.8.1's `fread`, which also read or write the standard streams, 7.21.6's `printf`,
 `fprintf`, `sprintf`, `snprintf`, `scanf`, `fscanf` and `sscanf`, whose
 literal formats are checked against their promoted arguments (§5.21), and
 7.22.4.4's `exit` (`ioCall`, §5.20).  `exit` ends the run from any call depth, every
@@ -488,8 +493,29 @@ and an array type of 2^63 bytes or more is rejected when read.
 evaluating `e` and without turning an array into a pointer, so `sizeof a
 / sizeof a[0]` counts `a`'s elements; the elaborator puts that size in its
 place (`.sizeofExpr` never reaches the core), and nothing in `e` runs: no
-increment, call or trap.  `sizeof e` is not yet an integer constant
-expression: the type of `e` is known only to the type checker.
+increment, call or trap.  `sizeof e` is an integer constant expression
+(6.6p6) when `e`'s type is complete and not a variable length array type
+(6.5.3.4p2), so it serves in an array length, a case label, an
+enumerator's value, a bit-field's width, a `_Static_assert`, a
+designator's index and an `offsetof` index (ADR
+`0040-battery-coverage.md`).  The front end gives each `sizeof e` in those
+positions the types of the objects and functions it depends on, as
+declared at that point, each once: those its operand names and those
+their types and lists name (`vars`; an array of unknown size with its
+initializer, a parameter at the pointer it is adjusted to, a function at
+its type, so `sizeof &main` is constant), a `sizeof` within them read
+among the same map; the importer gives it its value as it gives a
+static initializer's (`foldSizeof`), its string literals typed by their
+bytes and an open compound literal, as in `sizeof (int[]){1, 2, 3}`, by
+its list.  One whose operand's type is incomplete keeps no value,
+and its position fails as any other expression that is not constant.
+Only the operand's own type counts: an array whose length, or an element
+array's, names anything but an enumeration constant, as `*(int (*)[n])p`
+has, makes an array length using it `RejectVLA` there; a variable length
+array type elsewhere in the operand, as in `(int (*)[n])p`, a pointer,
+or `k + sizeof(int[n])`, leaves `sizeof e` constant, and its own type name
+is `RejectVLA`, the semantics having no variable length arrays
+(`test_sizeof_vla_lengths`).
 
 The following behaviors differ from ISO C.  Most are **defined** in this
 semantics but are **undefined behavior** in ISO C; code that relies on
@@ -699,7 +725,9 @@ apply to it, and §5.16 gives its rules.
   `_Bool` and `S` is a pointer (6.3.1.2,
   6.5.16.1p1 last bullet).  Anything else is `NotAssignable want got`.
   Compound assignment checks its operands as the binary operator would
-  (6.5.16.2p1), so `p += 1` stays rejected.
+  (6.5.16.2p1), so `p += 1` stays rejected.  `&=`, `|=`, `^=`, `<<=` and
+  `>>=` take integer operands only (6.5.16.2p2): a pointer target is
+  `NotScalar`.
 - Modifiable lvalue (6.5.16p2, 6.5.2.4p1, 6.5.3.1p1): `=`, compound
   assignment, or `++`/`--` on an lvalue of `const` type — a `const`
   variable, a `const` pointer variable, or `*p` through a pointer to
@@ -849,12 +877,11 @@ pointer always finds its dead block.
   request the allocator cannot meet is a null pointer instead, the answer
   C gives one (§5.15).
 
-**Not yet supported**: `sizeof e` of an expression
-in a constant expression (`NotConstant` in a case label or assertion,
-rejected when read in an enumerator, `RejectUnsupported(sizeof e in an
-array length)` from the front end in an array length that names objects
-only under `sizeof`, and rejected when read in a designator's index; `sizeof` of
-a type is supported everywhere); a cast between a pointer and an integer
+**Not yet supported**: in a constant expression, `sizeof e` of an operand
+holding a call (`RejectUnsupported(sizeof of a call in a constant
+expression)` from the front end), and `sizeof e` of a struct or union
+object in an enumerator's value, which the importer reads before the
+structs (rejected when read); a cast between a pointer and an integer
 in a constant expression (`static uintptr_t u = (uintptr_t)&a;` is
 `NotConstantInit`, which 6.6p7 and p9 allow, though gcc and clang accept
 one as an extension).
@@ -1171,7 +1198,8 @@ reports those, and still gives its result (ADR 0021):
   `ioFoot` gives its own footprint at its step: a write of its stream, a
   byte below every block (`Mem.empty`) at 1 for stdin, whose position
   every read shares, 2 for stdout and 3 for stderr; for `fgets`,
-  `sprintf` and `snprintf` the bytes they store, and for `puts`, `fputs`
+  `sprintf` and `snprintf` the bytes they store, and for `fread` from
+  stdin the bytes it stores, the request's or all stdin has, the lesser, and for `puts`, `fputs`
   and printf's family each string they read, a `%s` string with its null
   or its precision's bytes, as `printfOut` reads them (§5.21); for scanf's
   family each object it stores, and for `sscanf` its string with its
@@ -1179,8 +1207,8 @@ reports those, and still gives its result (ADR 0021):
   a call in a declaration records it under the declared variable, as a
   returning call's.  So two calls that write one stream or both read
   stdin (`f() + g()`, each printing; `two(putchar('a'), putchar('b'))`,
-  gcc `ba` and clang `ab`) are noted, and so is a call whose `fgets`
-  stores what the expression reads beside it.  Calls on two streams are
+  gcc `ba` and clang `ab`) are noted, and so is a call whose `fgets` or
+  `fread` stores what the expression reads beside it.  Calls on two streams are
   not: stdout and stderr are compared apart.  The run writes in its own
   order, left to right (§5.20).
 
@@ -3164,14 +3192,14 @@ any call depth (C11 5.1.2.2).
   and a write take time in the bytes they move, not in those before;
   `IOState.out` and `IOState.err` are their reversals, the bytes in
   order.  A call of one of 7.21.7's functions the repo's
-  `stdio.h` declares, or of `exit`, is a step (`ioCall`,
+  `stdio.h` declares, of `fread` (7.21.8.1), or of `exit`, is a step (`ioCall`,
   `CSemantics/Step.lean`; `Step`'s `io` constructors, §2), as a call of an
   allocation function is (§5.15).
 - **stdin.**  A byte string given when the run starts (`initConfig`'s
   `stdin`: a vector's `stdin` as UTF-8, or the bytes of `crun --stdin
-  <file>`, none without it), consumed by reads: `getchar`, `getc`, `fgetc`
-  and `fgets` share one position, so a `getchar` after an `fgets` reads the
-  byte after its line.
+  <file>`, none without it), consumed by reads: `getchar`, `getc`, `fgetc`,
+  `fgets` and `fread` share one position, so a `getchar` after an `fgets`
+  reads the byte after its line.
 - **Buffering** is not modeled: output is recorded when the call writes
   it.  A buffer is observable only when a process ends without flushing
   it (a signal, `_exit`), which a program of the fragment reaches only
@@ -3211,8 +3239,8 @@ any call depth (C11 5.1.2.2).
   `quick_exit` are not declared, so a call of one is the undeclared-name
   rejection.
 - **Standard headers.**  `frontend/include` holds `stdio.h`, `stdlib.h`,
-  `string.h`, `stddef.h`, `limits.h`, `stdbool.h`, `stdint.h`, `errno.h`, `ctype.h` and
-  `locale.h`, written for this repo
+  `string.h`, `stddef.h`, `limits.h`, `stdbool.h`, `stdint.h`, `errno.h`, `ctype.h`,
+  `locale.h` and `iso646.h`, written for this repo
   (MIT), nothing copied from a C library, and the front end's preprocessor
   searches it with `-isystem frontend/include` (§5.19, §8).  Their types
   and macro values are glibc's on x86-64 (`size_t` `unsigned long`,
@@ -3223,8 +3251,9 @@ any call depth (C11 5.1.2.2).
   `extern FILE *` objects, each also a macro naming itself (7.21.1p3
   lists them among the macros, so `#ifdef stdout` holds), `EOF`, `NULL`,
   `size_t`, 7.21.6's `fprintf`, `fscanf`, `printf`, `scanf`, `snprintf`,
-  `sprintf` and `sscanf` (§5.21), and 7.21.7's `fgetc`, `fgets`, `fputc`,
-  `fputs`, `getc`, `getchar`, `putc`, `putchar` and `puts`; `stdlib.h`
+  `sprintf` and `sscanf` (§5.21), 7.21.7's `fgetc`, `fgets`, `fputc`,
+  `fputs`, `getc`, `getchar`, `putc`, `putchar` and `puts`, and
+  7.21.8.1's `fread`; `stdlib.h`
   `NULL`, `size_t`, `EXIT_SUCCESS`, `EXIT_FAILURE`,
   7.22.3's four allocation functions and `exit`, so a program that
   declares the four itself with their prototypes stays valid (6.7p3),
@@ -3253,9 +3282,15 @@ any call depth (C11 5.1.2.2).
   least-width, fast, pointer and greatest-width types with their limits,
   `PTRDIFF_MIN` to `WCHAR_MAX`, `SIG_ATOMIC_MIN`, `SIG_ATOMIC_MAX`,
   `WINT_MIN` and `WINT_MAX` (7.20.3 requires these limits though no repo
-  header declares `sig_atomic_t` or `wint_t`), and the constant macros.
-  `tests/oracle/std_headers.c` checks every value and type, and that the
-  streams and `offsetof` are macros, against glibc.  Each declares
+  header declares `sig_atomic_t` or `wint_t`), and the constant macros;
+  `iso646.h` 7.9's eleven macros, `and` `&&`, `and_eq` `&=`, `bitand` `&`,
+  `bitor` `|`, `compl` `~`, `not` `!`, `not_eq` `!=`, `or` `||`, `or_eq`
+  `|=`, `xor` `^` and `xor_eq` `^=`, each read as the operator it
+  expands to.
+  `tests/oracle/std_headers.c` checks every value and type, that the
+  streams, `offsetof` and the eleven are macros, and each of the eleven's
+  expansion, spelled by `#`, against glibc and gcc's and clang's own
+  `iso646.h`.  Each declares
   only what the semantics provides, so a call of anything else is the
   undeclared-name rejection.  No function a header declares names a
   parameter, so a program's macro (`#define status 3`) cannot change a
@@ -3291,6 +3326,21 @@ any call depth (C11 5.1.2.2).
   pointer, storing nothing, when the end comes before any byte or `f` is
   stdout or stderr (7.21.7.2).  As glibc does, `n <= 0` returns a null
   pointer and `n == 1` stores the null alone.
+  `fread(ptr, size, nmemb, f)` takes the stream first, as the other
+  stream functions do, a bad one undefined (7.1.4p1), though glibc 2.43's
+  `_IO_fread` returns 0 for a request of 0 before it touches the stream;
+  then the request, the product `size * nmemb`, 0 only when a factor is
+  0, and a product past the array, one of 2^64 or more included, traps
+  (below), as no array holds the request (7.1.4p1, 7.21.8.1p2): a
+  request of 0 returns 0,
+  reading and storing nothing (7.21.8.1p3).  Otherwise it returns 0,
+  reading nothing, when `f` is stdout or stderr, and on stdin stores the
+  request's first bytes, or all stdin has, at `ptr` as `unsigned char`
+  (p2) and drops them from stdin.  It returns `nmemb` when every byte was
+  read and otherwise the bytes read divided by `size`: an element the end
+  of stdin cuts is stored but not counted, as p3 leaves its value
+  indeterminate and glibc stores the bytes it read, so its bytes are the
+  ones a native run leaves.  The result is an `unsigned long`.
 - **Undefined behavior.**  A stream argument that is not a pointer to one of
   the three streams' blocks at its own address, a null pointer included, is
   `.trapped .badStream` (7.1.4p1, J.2 108), checked before the rest of the
@@ -3302,9 +3352,16 @@ any call depth (C11 5.1.2.2).
   `s` points at a byte of a live, modifiable array before anything
   returns, stored to or not (7.1.4p1): a null `s` is `nullDeref`, a dead
   one `deadDeref`, one past the array `oobDeref` and a literal
-  `literalWrite`, at the end of stdin and with `n <= 0` too.  These
-  accesses are the library's through its pointer arguments (7.1.4p1), so
-  in detection mode `puts`', `fputs`' and `fgets`' null pointer is
+  `literalWrite`, at the end of stdin and with `n <= 0` too.  `fread`
+  checks `ptr` the same way after the stream when the request is not 0,
+  so on stdout too, and as an array of the whole request, as `memset`
+  checks its destination, so a request past the array is `oobDeref`
+  however few bytes stdin has, a product of 2^64 or more included, which
+  is not reduced modulo 2^64; with a request of 0, a null `ptr` is `nullArg` in detection mode
+  (7.1.4p1) and nothing in defined mode, as `memcmp`'s with a size of 0.
+  These accesses are the library's through its pointer arguments
+  (7.1.4p1), so in detection mode `puts`', `fputs`', `fgets`' and
+  `fread`'s null pointer is
   `nullArg` (J.2 108) and their access past the array `arrayArg` (J.2
   109), by `argTrap` (`Step.lean`); defined mode keeps the access's own
   trap, and `deadDeref`, `indetUse` and `literalWrite` are the access's
@@ -3366,7 +3423,7 @@ any call depth (C11 5.1.2.2).
   (`encodeResult`), or the result line for a run with no status, or
   `UNSUPPORTED env` for a vector with `env`.
 - **Translation validation.**  The elaborated render includes the real
-  `stdio.h` when the program names a 7.21.6 or 7.21.7 function or a stream
+  `stdio.h` when the program names a 7.21.6 or 7.21.7 function, `fread` or a stream
   and the real `stdlib.h` when it names an allocation function or `exit`,
   its own declaration of it too, prints none of
   the repo headers' declarations, and writes `FILE` for `struct __file`,
@@ -3391,7 +3448,19 @@ a line past its array, with its output so far, the first three `nullArg`,
 storing nothing into a null `s`, at the end of stdin and with `n == 0`, a
 literal and one past an array, trap `nullDeref` twice, `literalWrite` and
 `oobDeref`, in detection mode `nullArg` twice, `literalWrite` and
-`arrayArg`.  `runStdDecls` also renders a program that declares `exit`
+`arrayArg`.  f(23) to f(27), `fread`, against gcc and clang as the
+defined cases above: the bytes read, a 4-byte element cut after two
+bytes stored and not counted, a request of 0 by either factor, a read
+from stdout, and one stdin position for `fread`, `fgets` and `getchar`;
+f(28) to f(32) and f(34) to f(36), a request past the array with fewer
+bytes on stdin, a null `ptr`, a byte past the array, a stream that is
+not one, a literal, a request of `(size_t)-1`, one past 2^64 that wraps
+to 2 and one of 2^64 that wraps to 0, trap `oobDeref`, `nullDeref`,
+`oobDeref`, `badStream`, `literalWrite` and `oobDeref` three times, in
+detection mode `arrayArg`, `nullArg`, `arrayArg`, `badStream`,
+`literalWrite` and `arrayArg` three times; f(33), a null `ptr` with a request of 0, `nullArg` in
+detection mode and 0 in defined mode, as glibc.
+`runStdDecls` also renders a program that declares `exit`
 itself and no allocation function, and compiles it, and reads `offsetof`
 as a value, an array length and an assertion's, and rejects each
 designator C or 7.19p3 rejects.  `runEntry` runs thirteen
@@ -3404,8 +3473,8 @@ call reaching the closing brace, negative characters written as
 and against gcc and clang at `-O0` and `-O2` run as `./driver`: one
 stdout, stderr and `status & 255`; `argv[2][3]`, past a null, traps
 `oobDeref`; five other forms of `main` are `BadMain`; two `putchar` calls
-with no order between them and a call whose `fgets` stores what is read
-beside it are order notes (§5.7), calls on two streams none.  `runPrograms` runs every DEFINED vector of
+with no order between them and a call whose `fgets` or `fread` stores what
+is read beside it are order notes (§5.7), calls on two streams none.  `runPrograms` runs every DEFINED vector of
 every program-level program in both modes and gives its baseline line,
 with no trap and no leak in detection mode.  `tests/crun_test.sh` runs
 `tests/locations/entry.c` and `tests/locations/main_mode.c` as `main`:
@@ -3416,12 +3485,16 @@ outcome file, an order note and a rejection in the outcome file, and
 `tests/test_frontend.py::test_std_headers`, `::test_std_header_rejects`,
 `::test_exit_decl`, `::test_lib_noproto_decl`, `int getchar();` accepted
 and `long getchar();` and `int putchar();` rejected, `::test_headers_name_no_parameters`, no
-header naming a parameter and a `status` macro before `stdlib.h`, and `::test_split_lines`, the lines gcc splits under
-`-isystem` read and a header included twice without a guard rejected; `tests/test_oracle.py::test_program_classes`,
+header naming a parameter and a `status` macro before `stdlib.h`, `::test_split_lines`, the lines gcc splits under
+`-isystem` read and a header included twice without a guard rejected, and
+`::test_iso646`, a unit on all eleven of `iso646.h`'s macros exported as
+the unit on their operators, and digraphs `RejectUnsupported(ParseError)`; `tests/test_oracle.py::test_program_classes`,
 `::test_program_run` and `::test_run_native_program`, the classes and
 the native runner on a program; `::test_std_headers_agree`, which
 compiles `tests/oracle/std_headers.c`, each macro's value, size and
-signedness and each type's size and signedness in the six headers, and
+signedness and each type's size and signedness in the six headers,
+`iso646.h`'s eleven spelled and the values of its eight that are not
+assignments, and
 `offsetof` a macro and its value for members past padding, in an array,
 one past it, in a nested struct and a union, and as an array length, with
 gcc and clang against glibc's headers and runs it under the semantics
@@ -3440,7 +3513,10 @@ With the library (§5.22): `tokenize`, a word splitter on string.h's
 search functions, eight; `num_parse`, a number checker on the strto and
 ato families, `abs` and `div`, ten; `char_class`, a ctype census over
 stdin, eight; and `buf_shift`, a line editor on the copying functions,
-six DEFINED and two UB.
+six DEFINED and two UB.  With `fread`: `byte_rows`, a dump of stdin in
+rows of 8 bytes and, with `-w`, a sum of 4-byte words with a partial last
+word, ten.  With `iso646.h`: `iso646_ops`, a permission-mask tool over
+`argv` on all eleven of its macros, ten.
 
 **Not yet supported**: environment variables (`getenv` is not declared;
 a vector with `env` is reported as not supported); `max_align_t`, which
@@ -4447,11 +4523,11 @@ results give two pass fractions, over every vector not marked `has_ub`,
 and the passes among the vectors not marked `has_ub` of the test cases
 neither rejected nor unsupported over those vectors, then the test cases
 neither rejected nor unsupported whose every vector not marked `has_ub`
-passes, over those with such a vector.  At the pinned commit 139
-vectors pass, 70 are rejected (one of them marked `has_ub`), 12 more are
-marked `has_ub`, and none fails, traps or runs out of fuel: 139/208
-(66.8%) of the vectors not marked `has_ub` pass, 139/139 (100.0%) of
-those of accepted test cases, and 27/27 (100.0%) accepted test cases
+passes, over those with such a vector.  At the pinned commit 145
+vectors pass, 64 are rejected (one of them marked `has_ub`), 12 more are
+marked `has_ub`, and none fails, traps or runs out of fuel: 145/208
+(69.7%) of the vectors not marked `has_ub` pass, 145/145 (100.0%) of
+those of accepted test cases, and 29/29 (100.0%) accepted test cases
 pass every such vector, one passing vector being the undefined `atoi`
 above.  `008_long_run`'s only vector is `76.json.bak`, set aside in the
 corpus, so it has no vectors.
@@ -4472,26 +4548,11 @@ corpus, so it has no vectors.
 - `RejectVLA`: `031_disjoint_arrays`'s `int out[len]`, whose length `len`
   is a parameter, is a variable length array (6.7.6.2p4), and the
   semantics has none.
-- `RejectUnsupported(sizeof e in an array length)`:
-  `037_cast_to_char_ptr_int_no_strict_aliasing`'s `char raw[sizeof(x)]`
-  is not a variable length array: `sizeof(x)` is an integer constant
-  expression (6.6p6), so by 6.7.6.2p4 the array has a constant size, and
-  gcc and clang with `-Wvla` accept it.  A `sizeof e` is constant unless
-  its operand's own type is a variable length array type (6.5.3.4p2), an
-  array whose length, or an element array's, names anything but an
-  enumeration constant, as `*(int (*)[n])p` has, and such a length is
-  `RejectVLA`; `(int (*)[n])p`, a pointer, and `k + sizeof(int[n])`
-  are not, and keep the reason below.  `sizeof e` is
-  not yet an integer
-  constant expression here (§5.2), so this defined program is rejected: a
-  front-end gap, whose fix, `sizeof` in an array length through the
-  elaborator, is a later item.
 - `RejectUnsupported(include <alloca.h>)`: `alloca` is not a standard
   function, and the repo's standard headers do not include its header.
-- `RejectUnsupported(preprocessor: iso646.h: No such file or directory)`:
-  the repo's standard headers do not include `iso646.h` (7.9).
-- `RejectUnsupported(fread undeclared)`: the program reads its input with
-  `fread` (7.21.8.1), which the repo's `stdio.h` does not declare.
+- `RejectUnsupported(ParseError)`: `043_iso646_and_digraphs` writes
+  digraphs (6.4.6p3), `<%` and `%>`, which gcc -E keeps and the parser
+  does not read; its `%:include <iso646.h>` finds the repo's header.
 
 **Explanations.** Every vector not marked `has_ub` that fails, traps or
 runs out of fuel also runs under plain gcc and clang builds of its test
@@ -4658,9 +4719,11 @@ gcc changed the line (a comment, a macro, a spliced line).  A failure of
 the preprocessor is a rejection, `RejectUnsupported(include <name>)` for
 a standard header the repo has none of and `RejectUnsupported(preprocessor:
 <gcc's message>)` otherwise, at gcc's location.  The current schema version
-is **25** (field `schema_version: 25` in the top-level object); the Lean
-importer accepts only 25 and rejects anything else with an error naming the found and expected
-versions.  Schema v25 adds the optional top-level `names` object, each
+is **26** (field `schema_version: 26` in the top-level object); the Lean
+importer accepts only 26 and rejects anything else with an error naming the found and expected
+versions.  Schema v26 gives a `sizeof e` in an integer constant expression
+`vars`, the types of the objects and functions it depends on, each once,
+by which the importer folds it (§5).  Schema v25 adds the optional top-level `names` object, each
 name the front end emitted in place of a source name mapped to that
 source name, which messages print (§5.19).  Schema v6 gives an array type its length, `{"array": T, "len":
 E}` (§3).  Schema v5 carries case labels, enumerator values and

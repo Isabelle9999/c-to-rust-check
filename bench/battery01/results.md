@@ -10,9 +10,9 @@ fuel: 10000000
 - vectors: 221
 - UB vectors: 13
 - unmarked UB: 1
-- pass: 139
+- pass: 145
 - fail: 0
-- rejected: 70
+- rejected: 64
 - unsupported (env): 0
 - trapped: 0
 - out of fuel: 0
@@ -20,22 +20,20 @@ fuel: 10000000
 - has_ub: 12
 - no vectors: 1
 
-pass fraction, non-UB vectors: 139/208 (66.8%)
+pass fraction, non-UB vectors: 145/208 (69.7%)
 
-pass fraction, non-UB vectors of test cases neither rejected nor unsupported: 139/139 (100.0%)
+pass fraction, non-UB vectors of test cases neither rejected nor unsupported: 145/145 (100.0%)
 
-test cases passing every non-UB vector: 27/27 (100.0%)
+test cases passing every non-UB vector: 29/29 (100.0%)
 
 ## Rejections
 
 | reason | test cases | vectors |
 |---|---|---|
 | RejectFloat | 2 | 12 |
-| RejectUnsupported(fread undeclared) | 1 | 2 |
+| RejectUnsupported(ParseError) | 1 | 8 |
 | RejectUnsupported(include <alloca.h>) | 1 | 1 |
 | RejectUnsupported(include <math.h>) | 2 | 16 |
-| RejectUnsupported(preprocessor: iso646.h: No such file or directory) | 1 | 8 |
-| RejectUnsupported(sizeof e in an array length) | 1 | 4 |
 | RejectUnsupported(typedef to non-scalar: house_t: RejectFloat) | 5 | 18 |
 | RejectUnsupported(typedef to non-scalar: raw_double_t: RejectFloat) | 1 | 5 |
 | RejectVLA | 1 | 4 |
@@ -202,8 +200,8 @@ test cases passing every non-UB vector: 27/27 (100.0%)
 | 027_ctype_ascii | test19.json | pass |  | 256 |  |
 | 027_ctype_ascii | test20.json | pass |  | 256 |  |
 | 027_ctype_ascii | test21.json | pass |  | 256 |  |
-| 028_strchr | test01.json | rejected | RejectUnsupported(fread undeclared) |  |  |
-| 028_strchr | test02.json | rejected | RejectUnsupported(fread undeclared) |  |  |
+| 028_strchr | test01.json | pass |  | 286 |  |
+| 028_strchr | test02.json | pass |  | 580 |  |
 | 029_strcspn | test01.json | pass |  | 172 |  |
 | 029_strcspn | test02.json | pass |  | 115 |  |
 | 029_strcspn | test03.json | pass |  | 194 |  |
@@ -237,10 +235,10 @@ test cases passing every non-UB vector: 27/27 (100.0%)
 | 035_cast_to_char_ptr_float | test06.json | rejected | RejectFloat |  |  |
 | 036_cast_to_char_ptr_struct | test01.json | rejected | RejectUnsupported(typedef to non-scalar: house_t: RejectFloat) |  |  |
 | 036_cast_to_char_ptr_struct | test02.json | rejected | RejectUnsupported(typedef to non-scalar: house_t: RejectFloat) |  |  |
-| 037_cast_to_char_ptr_int_no_strict_aliasing | test01.json | rejected | RejectUnsupported(sizeof e in an array length) |  |  |
-| 037_cast_to_char_ptr_int_no_strict_aliasing | test02.json | rejected | RejectUnsupported(sizeof e in an array length) |  |  |
-| 037_cast_to_char_ptr_int_no_strict_aliasing | test03.json | rejected | RejectUnsupported(sizeof e in an array length) |  |  |
-| 037_cast_to_char_ptr_int_no_strict_aliasing | test04.json | rejected | RejectUnsupported(sizeof e in an array length) |  |  |
+| 037_cast_to_char_ptr_int_no_strict_aliasing | test01.json | pass |  | 49 |  |
+| 037_cast_to_char_ptr_int_no_strict_aliasing | test02.json | pass |  | 49 |  |
+| 037_cast_to_char_ptr_int_no_strict_aliasing | test03.json | pass |  | 49 |  |
+| 037_cast_to_char_ptr_int_no_strict_aliasing | test04.json | pass |  | 49 |  |
 | 038_cast_to_char_ptr_float_no_strict_aliasing | test01.json | rejected | RejectFloat |  |  |
 | 038_cast_to_char_ptr_float_no_strict_aliasing | test02.json | rejected | RejectFloat |  |  |
 | 038_cast_to_char_ptr_float_no_strict_aliasing | test03.json | rejected | RejectFloat |  |  |
@@ -258,14 +256,14 @@ test cases passing every non-UB vector: 27/27 (100.0%)
 | 042_float_union | test03.json | rejected | RejectUnsupported(typedef to non-scalar: raw_double_t: RejectFloat) |  |  |
 | 042_float_union | test04.json | rejected | RejectUnsupported(typedef to non-scalar: raw_double_t: RejectFloat) |  |  |
 | 042_float_union | test05.json | rejected | RejectUnsupported(typedef to non-scalar: raw_double_t: RejectFloat) |  |  |
-| 043_iso646_and_digraphs | test01.json | rejected | RejectUnsupported(preprocessor: iso646.h: No such file or directory) |  |  |
-| 043_iso646_and_digraphs | test02.json | rejected | RejectUnsupported(preprocessor: iso646.h: No such file or directory) |  |  |
-| 043_iso646_and_digraphs | test03.json | rejected | RejectUnsupported(preprocessor: iso646.h: No such file or directory) |  |  |
-| 043_iso646_and_digraphs | test04.json | rejected | RejectUnsupported(preprocessor: iso646.h: No such file or directory) |  |  |
-| 043_iso646_and_digraphs | test05.json | rejected | RejectUnsupported(preprocessor: iso646.h: No such file or directory) |  |  |
-| 043_iso646_and_digraphs | test06.json | rejected | RejectUnsupported(preprocessor: iso646.h: No such file or directory) |  |  |
-| 043_iso646_and_digraphs | test07.json | rejected | RejectUnsupported(preprocessor: iso646.h: No such file or directory) |  |  |
-| 043_iso646_and_digraphs | test08.json | rejected | RejectUnsupported(preprocessor: iso646.h: No such file or directory) |  |  |
+| 043_iso646_and_digraphs | test01.json | rejected | RejectUnsupported(ParseError) |  |  |
+| 043_iso646_and_digraphs | test02.json | rejected | RejectUnsupported(ParseError) |  |  |
+| 043_iso646_and_digraphs | test03.json | rejected | RejectUnsupported(ParseError) |  |  |
+| 043_iso646_and_digraphs | test04.json | rejected | RejectUnsupported(ParseError) |  |  |
+| 043_iso646_and_digraphs | test05.json | rejected | RejectUnsupported(ParseError) |  |  |
+| 043_iso646_and_digraphs | test06.json | rejected | RejectUnsupported(ParseError) |  |  |
+| 043_iso646_and_digraphs | test07.json | rejected | RejectUnsupported(ParseError) |  |  |
+| 043_iso646_and_digraphs | test08.json | rejected | RejectUnsupported(ParseError) |  |  |
 
 ## UB report
 

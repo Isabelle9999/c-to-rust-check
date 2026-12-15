@@ -6822,6 +6822,7 @@
     "fprintf",
     "fputc",
     "fputs",
+    "fread",
     "fscanf",
     "getc",
     "getchar",
@@ -6844,7 +6845,7 @@
     "__lib_ctype",
     "__lib_int"
   ],
-  "schema_version": 25,
+  "schema_version": 26,
   "statics": [
     {
       "loc": {

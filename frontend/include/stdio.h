@@ -27,6 +27,7 @@ char *fgets(char *, int, FILE *);
 int fprintf(FILE *, const char *, ...);
 int fputc(int, FILE *);
 int fputs(const char *, FILE *);
+size_t fread(void *, size_t, size_t, FILE *);
 int fscanf(FILE *, const char *, ...);
 int getc(FILE *);
 int getchar(void);
