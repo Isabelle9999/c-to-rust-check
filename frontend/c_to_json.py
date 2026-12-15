@@ -406,6 +406,15 @@ def _no_typedef(ty: object) -> object:
     return ty
 
 
+def _no_vars(x: Any) -> Any:
+    """x with its sizeofs' vars dropped."""
+    if isinstance(x, dict):
+        return {k: _no_vars(v) for k, v in x.items() if k != "vars"}
+    if isinstance(x, list):
+        return [_no_vars(v) for v in x]
+    return x
+
+
 def _retag(v: Any, s: dict[str, str], e: dict[str, str], c: dict[str, str]) -> Any:
     """A unit's JSON with its struct and union tags, enumeration tags and
     enumeration constants renamed."""
@@ -545,13 +554,84 @@ def _parse_int_literal(node_type: str, value: str) -> dict:  # type: ignore[type
 # ── exporter ──────────────────────────────────────────────────────────────────
 
 
+def _derived(t: Any, ice: bool, sz: set[str]) -> list[Any]:
+    """A declarator's derivations, outermost first: "*" a pointer, "f" a
+    function, and for an array whether its length names anything but an
+    enumeration constant."""
+    out: list[Any] = []
+    while isinstance(t, (c_ast.PtrDecl, c_ast.ArrayDecl, c_ast.FuncDecl)):
+        if isinstance(t, c_ast.ArrayDecl):
+            out.append(bool(t.dim and _names(t.dim, ice, sz) - sz))
+        else:
+            out.append("*" if isinstance(t, c_ast.PtrDecl) else "f")
+        t = t.type
+    return out
+
+
+def _etype(e: Any, ice: bool, sz: set[str]) -> list[Any]:
+    """The derivations of e's type (_derived), from the type names in it:
+    the declared objects of a program the front end accepts have no
+    variable length array in their types, so another operand is [].
+    Converted (6.3.2.1p3, p4) where the operator converts it."""
+
+    def conv(x: Any) -> list[Any]:
+        d = _etype(x, ice, sz)
+        if d and d[0] == "f":
+            return ["*"] + d
+        if d and isinstance(d[0], bool):
+            return ["*"] + d[1:]
+        return d
+
+    def pointee(*xs: Any) -> list[Any]:
+        ds = [d for d in map(conv, xs) if d and d[0] == "*"]
+        return ds[0][1:] if len(ds) == 1 else []
+
+    if isinstance(e, c_ast.Cast):
+        return _derived(e.to_type.type, ice, sz)
+    if isinstance(e, c_ast.CompoundLiteral):
+        return _derived(e.type.type, ice, sz)
+    if isinstance(e, c_ast.ArrayRef):
+        return pointee(e.name, e.subscript)
+    if isinstance(e, c_ast.FuncCall):
+        d = conv(e.name)
+        return d[2:] if d[:2] == ["*", "f"] else []
+    if isinstance(e, c_ast.UnaryOp) and e.op == "*":
+        return pointee(e.expr)
+    if isinstance(e, c_ast.UnaryOp) and e.op == "&":
+        d = _etype(e.expr, ice, sz)
+        return ["*"] + d if d else []
+    if isinstance(e, c_ast.UnaryOp) and e.op in ("++", "--", "p++", "p--"):
+        return _etype(e.expr, ice, sz)
+    if isinstance(e, c_ast.BinaryOp) and e.op in ("+", "-"):
+        d = pointee(e.left, e.right)
+        return ["*"] + d if d else []
+    if isinstance(e, c_ast.TernaryOp):
+        return conv(e.iftrue) or conv(e.iffalse)
+    if isinstance(e, c_ast.ExprList):
+        return conv(e.exprs[-1])
+    if isinstance(e, c_ast.Assignment):
+        return _etype(e.lvalue, ice, sz)
+    return []
+
+
+def _vla(e: Any, ice: bool, sz: set[str]) -> bool:
+    """e's type is a variable length array type: an array whose length, or
+    an array element's to the first pointer, is not constant (6.7.6.2p4)."""
+    d = _etype(e, ice, sz)
+    i = 0
+    while i < len(d) and isinstance(d[i], bool):
+        if d[i]:
+            return True
+        i += 1
+    return False
+
+
 def _names(node: Any, ice: bool = False, sz: set[str] | None = None) -> set[str]:
     """Every identifier declared or referenced under node; with ice, of an
     offsetof only its indexes', its type and members naming no object;
     with sz, the enumeration constants, none of a sizeof e's operand, an
-    integer constant expression, unless a type name in it declares an array
-    whose length names anything else, a variable length array type, whose
-    sizeof is evaluated (6.5.3.4p2)."""
+    integer constant expression, unless its own type is a variable length
+    array type, whose sizeof is evaluated (6.5.3.4p2)."""
     out: set[str] = set()
     stack = [node]
     while stack:
@@ -561,17 +641,9 @@ def _names(node: Any, ice: bool = False, sz: set[str] | None = None) -> set[str]
             and isinstance(n, c_ast.UnaryOp)
             and n.op == "sizeof"
             and not isinstance(n.expr, c_ast.Typename)
+            and not _vla(n.expr, ice, sz)
         ):
-            # an array declarator in an expression is a type name's
-            sub, vla = [n.expr], False
-            while sub and not vla:
-                m = sub.pop()
-                vla = isinstance(m, c_ast.ArrayDecl) and bool(
-                    m.dim and _names(m.dim, ice, sz) - sz
-                )
-                sub.extend(c for _, c in m.children())
-            if not vla:
-                continue
+            continue
         if (
             ice
             and isinstance(n, c_ast.FuncCall)
@@ -631,6 +703,7 @@ class Exporter:
         self._sizeof = 0  # depth of sizeof operands, not evaluated
         self._ice = 0  # depth of integer constant expressions
         self._objs: dict[str, dict[str, object]] = {}  # emitted name → type, open init
+        self._ftys: dict[str, dict[str, object]] = {}  # function → its type, program
         self._plist = 0  # depth of parameter lists being read
         self._tags: set[str] = set()  # struct tags declared at file scope
         self._func_name = ""  # the function being read
@@ -720,11 +793,15 @@ class Exporter:
 
     def _obj(self, name: str, ty: object, init: object = None) -> None:
         """Record an object's type for a sizeof in a constant expression;
-        an open array's with its initializer."""
-        rec: dict[str, object] = {"type": ty}
+        an open array's with its initializer; its sizeofs without vars."""
+        rec: dict[str, object] = {"type": _no_vars(ty)}
         if init is not None and isinstance(ty, dict) and ty.get("open"):
-            rec["init"] = init
+            rec["init"] = _no_vars(init)
         self._objs[name] = rec
+
+    def _fty(self, name: str, ty: object) -> None:
+        """Record a function's type, as _obj an object's."""
+        self._ftys[name] = {"type": _no_vars(ty)}
 
     def _const(self, node: object) -> dict[str, Any]:
         """An integer constant expression (6.6p6), whose sizeof e's are."""
@@ -1837,6 +1914,8 @@ class Exporter:
         if name in ("__lib_nonnull", "__lib_ctype", "__lib_int") and not self._lib:
             self._reject(coord, f"RejectUnsupported({name} is the library's own)")
         ret0, params0, clause = _LIB_PROTOS[name]
+        if "..." not in params0:
+            self._fty(name, {"fn": ret0, "params": params0})
         bad = f"RejectUnsupported({name} not its {clause} prototype)"
         st = self._storage(node)
         if st not in ("", "extern"):
@@ -1942,11 +2021,16 @@ class Exporter:
         for i, p in enumerate(params):
             if isinstance(p, dict) and p.pop("const", False) and set(p) == {"type"}:
                 params[i] = p["type"]
+        fname = self._ren.get(name, name)
         if proto:
             entry["redecls"].append(ty)
+            self._fty(fname, ty)
         else:
             # 6.7.6.3p14: its result only
             entry["np_rets"].append(ty["fn"])
+            if fname not in self._ftys:
+                # as a definition with () is typed
+                self._fty(fname, {"fn": ty["fn"], "params": []})
         if block:
             # a function, so a call by the name stays direct
             key = (id(self._scopes[-1]), name)
@@ -2020,11 +2104,13 @@ class Exporter:
         # the last function's objects out of scope
         self._objs = {k: v for k, v in self._objs.items() if k in self._snames}
         params = self._params(func_decl.args)
+        fname = self._ren.get(decl.name, decl.name)
+        self._fty(fname, {"fn": ret, "params": [p["type"] for p in params]})
         body = self._block(node.body)
         self._scopes = []
         result: dict = {  # type: ignore[type-arg]
             "kind": "func",
-            "name": self._ren.get(decl.name, decl.name),
+            "name": fname,
             "ret": ret,
             "params": params,
             "body": body,
@@ -2161,9 +2247,6 @@ class Exporter:
         return result
 
     def _assign_stmt(self, node: c_ast.Assignment) -> dict:  # type: ignore[type-arg]
-        valid = {"=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="}
-        if node.op not in valid:
-            raise Reject(f"RejectUnsupported(Assignment.op={node.op})")
         return {
             "kind": "assign",
             "lhs": self._lv(node.lvalue),
@@ -2479,9 +2562,6 @@ class Exporter:
 
         # assignment expression (e.g. inside comma in min3)
         if isinstance(node, c_ast.Assignment):
-            valid = {"=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="}
-            if node.op not in valid:
-                raise Reject(f"RejectUnsupported(Assignment.op={node.op})")
             return {
                 "kind": "assign",
                 "lhs": self._lv(node.lvalue),
@@ -2744,25 +2824,30 @@ class Exporter:
             self._sizeof -= 1
             if not self._ice:
                 return {"e": e, "kind": "sizeof"}
-            # in a constant expression: the objects it names, typed as
+            # in a constant expression: every object or function it depends
+            # on, through their types and lists too, each once, typed as
             # declared here, for the importer to fold it
-            names, stack = set(), [e]
+            e = _no_vars(e)
+            vs: dict[str, object] = {}
+            stack: list[tuple[Any, bool]] = [(e, True)]
             while stack:
-                n = stack.pop()
+                n, top = stack.pop()
                 if isinstance(n, list):
-                    stack.extend(n)
+                    stack.extend((v, top) for v in n)
                     continue
                 if not isinstance(n, dict):
                     continue
-                if n.get("kind") in ("call", "callptr"):
+                if top and n.get("kind") in ("call", "callptr"):
                     self._reject(
                         coord,
                         "RejectUnsupported(sizeof of a call in a constant expression)",
                     )
-                if n.get("kind") == "var" and n["name"] in self._objs:
-                    names.add(n["name"])
-                stack.extend(v for k, v in n.items() if k != "vars")
-            vs = {n: self._objs[n] for n in sorted(names)}
+                v = n["name"] if n.get("kind") == "var" else ""
+                rec = self._objs.get(v) or self._ftys.get(v)
+                if rec is not None and v not in vs:
+                    vs[v] = rec
+                    stack.append((rec, False))
+                stack.extend((x, top) for x in n.values())
             return {"e": e, "kind": "sizeof", "vars": vs}
         if op in ("sizeof", "_Alignof"):
             kind = "sizeof" if op == "sizeof" else "alignof"

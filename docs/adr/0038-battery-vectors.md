@@ -100,10 +100,10 @@ that fails.
   enumeration constants are all under a `sizeof e` is
   `RejectUnsupported(sizeof e in an array length)`, not `RejectVLA`: it
   is constant (6.6p6), unless its operand has a variable length array
-  type (6.5.3.4p2), and only `sizeof e`'s value is not yet read there. A
-  type name in the operand declaring an array whose length names
-  anything but an enumeration constant is such a type, and its length is
-  `RejectVLA` (ADR 0039).
+  type (6.5.3.4p2), and only `sizeof e`'s value is not yet read there. An
+  operand whose own type is an array whose length, or an element
+  array's, names anything but an enumeration constant has such a type,
+  and its length is `RejectVLA` (ADR 0039).
 - **Explanations.** Every vector not marked `has_ub` that fails, traps or
   runs out of fuel also runs under plain gcc and clang builds: the test
   case's `.c` files in name order, built once a test case by

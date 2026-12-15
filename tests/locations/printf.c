@@ -88,5 +88,7 @@ int f(int k) {
     /* past the 16 MiB limit: the memory outcome, nothing written */
     if (k == 23) return printf("%*d", 20000000, k);
     if (k == 24) return fprintf(stderr, "%.20000000d", k);
+    if (k == 25) return printf("%16777216d%16777216d", k, k);
+    if (k == 26) return printf("%.16777216d", -1);
     return 0;
 }

@@ -1076,7 +1076,7 @@ _ISO646 = (
 def test_iso646(tmp_path: Any) -> None:
     """iso646.h's macros the operators they spell (7.9p2): a unit using
     all eleven exports what the unit with the operators does; digraphs
-    (6.4.6p3) not read."""
+    (6.4.6p3) not read; bench/corpus/iso646_ops's code uses all eleven."""
     # those containing another first
     ops = {
         "xor_eq": "^=",
@@ -1116,6 +1116,10 @@ def test_iso646(tmp_path: Any) -> None:
         assert result.stderr.strip().endswith(
             "RejectUnsupported(ParseError)"
         ), f"{src}: {result.stderr.strip()}"
+    with open(os.path.join(_CORPUS, "iso646_ops", "main.c")) as fh:
+        code = "".join(p.split("*/")[-1] for p in fh.read().split("/*"))
+    words = set("".join(c if c.isalnum() or c == "_" else " " for c in code).split())
+    assert set(ops) <= words, set(ops) - words
 
 
 def test_lib_noproto_decl(tmp_path: Any) -> None:
@@ -2013,9 +2017,18 @@ def test_include_dirs(tmp_path: Any) -> None:
 
 _SIZEOF_VLA = [
     # a pointer to a variable length array: its sizeof is evaluated
-    ("char b[sizeof(*(int (*)[n])p)];", "RejectVLA"),
+    ("char b[sizeof(*(int (*)[n])p)];", "3:8: RejectVLA"),
     ("char b[sizeof((long)k)];", None),
     ("char b[sizeof(*(int (*)[E])p)];", None),
+    # a variable length array type in the operand, not the operand's own:
+    # the type name, not the array
+    ("char b[sizeof((int (*)[n])p)];", "3:23: RejectVLA"),
+    ("char b[sizeof(k + sizeof(int[n]))];", "3:31: RejectVLA"),
+    ("char b[sizeof(*(int (**)[n])p)];", "3:25: RejectVLA"),
+    # the operand's own: an element, an array of them, a call's pointee
+    ("char b[sizeof(((int (*)[n])p)[0])];", "3:8: RejectVLA"),
+    ("char b[sizeof(*(int (*)[E][n])p)];", "3:8: RejectVLA"),
+    ("char b[sizeof(*((int (*(*)(void))[n])p)())];", "3:8: RejectVLA"),
 ]
 
 
@@ -2023,7 +2036,8 @@ def test_sizeof_vla_lengths(tmp_path: Any) -> None:
     """A sizeof e in an array length whose operand has a variable length
     array type makes the array one (6.5.3.4p2); a type name with no array,
     or one whose length is an enumeration constant, is an integer constant
-    expression (6.6p6), and exports."""
+    expression (6.6p6), and exports; a variable length array type that is
+    not the operand's own is rejected at its type name, not the array."""
     for i, (decl, why) in enumerate(_SIZEOF_VLA):
         path = tmp_path / f"t{i}.c"
         path.write_text(
@@ -2041,7 +2055,7 @@ def test_sizeof_vla_lengths(tmp_path: Any) -> None:
             assert result.returncode == 0, (decl, result.stderr)
             continue
         assert result.returncode == 2, decl
-        assert result.stderr.strip() == f"{path}:3:8: {why}", (decl, result.stderr)
+        assert result.stderr.strip() == f"{path}:{why}", (decl, result.stderr)
 
 
 _SIZEOF_CONST_SRC = (

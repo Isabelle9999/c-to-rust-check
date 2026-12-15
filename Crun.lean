@@ -214,6 +214,8 @@ def main (args : List String) : IO Unit := do
   | .error e  => reject out 4 s!"crun: {repr e}"
   | .ok c0 =>
     let (n, r, o) := runObs c0 {} fuel
+    -- the notes' calls by their source names
+    let notes := o.notes.map fun (l, cs) => (l, cs.map fun f => (prog.names.lookup f).getD f)
     -- the run's trace, as bytes
     let so ← IO.getStdout
     so.write (ByteArray.mk o.io.out.toArray)
@@ -224,7 +226,7 @@ def main (args : List String) : IO Unit := do
     -- main: its outcome apart, and its status & 255 the exit code only when
     -- it exited (5.1.2.2.3, 7.22.4.4p5)
     if let .some f := out then
-      IO.FS.writeFile f ((report prog.file n r vp.prog.structs o.notes o.leaks true).compress ++ "\n")
+      IO.FS.writeFile f ((report prog.file n r vp.prog.structs notes o.leaks true).compress ++ "\n")
       match exitStatus r with
       | .some s => IO.Process.exit (s % 256).toNat.toUInt8
       | .none   => IO.Process.exit (code r)
@@ -233,10 +235,10 @@ def main (args : List String) : IO Unit := do
     -- a result another call order may change (C11 6.5.2.2p10), and the
     -- blocks the run left allocated (7.22.3)
     if !rep && ended then
-      for (l, cs) in o.notes do
+      for (l, cs) in notes do
         IO.eprintln (withLoc prog.file l s!"order-dependent: {", ".intercalate cs}")
       for (l, b) in o.leaks do
         IO.eprintln (withLoc prog.file l s!"leak: {b} bytes")
-    if rep then IO.println (report prog.file n r vp.prog.structs o.notes o.leaks).compress
+    if rep then IO.println (report prog.file n r vp.prog.structs notes o.leaks).compress
     else IO.println (srcNames prog.names (renderResult prog.file r vp.prog.structs))
     IO.Process.exit (code r)

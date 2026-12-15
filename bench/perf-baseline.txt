@@ -62,7 +62,7 @@ init_order                 70      207.3
 init_tables               117      208.2
 is_alpha_c                  5      201.6
 is_digit_c                  5      201.7
-iso646_ops                127      280.5
+iso646_ops                130      280.5
 json_hex                 1524      214.5
 line_filter               727      215.3
 line_parse                 98      211.9

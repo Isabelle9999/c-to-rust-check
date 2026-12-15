@@ -738,6 +738,30 @@ def test_crun_source_names(tmp_path: Path) -> None:
             assert json.loads(o.read_text())["message"].endswith(want), units
 
 
+def test_crun_order_source_names(tmp_path: Path) -> None:
+    # an order note names the source's names: on stderr, in --report and in
+    # main's outcome file
+    (tmp_path / "prog.c").write_text(
+        "static int h(void) { return 1; }\nint g(void) { return h(); }\n"
+    )
+    (tmp_path / "b.c").write_text(
+        "static int t;\nstatic int h(void) { t = t * 2 + 1; return t; }\n"
+        "static int two(int a, int b) { return a - b; }\n"
+        "int f(int k) { return two(h(), h()) + k; }\n"
+        "int main(void) { return f(0) + 2; }\n"
+    )
+    want = [{"calls": ["h", "h"], "loc": "b.c:4:16"}]
+    r = _crun([str(tmp_path), "f", "0"])
+    assert (r.returncode, r.stdout) == (0, "-2\n"), r
+    assert r.stderr == "b.c:4:16: order-dependent: h, h\n", r
+    r = _crun([str(tmp_path), "f", "--report", "--defined", "0"])
+    assert json.loads(r.stdout)["order"] == want, r
+    o = tmp_path / "o.json"
+    r = _crun([str(tmp_path), "main", "--outcome", str(o)])
+    assert r.returncode == 0, r
+    assert json.loads(o.read_text())["order"] == want, r
+
+
 _COMMIT = "37960ee08a7c644ee66e29855eca33903f702e67"
 
 

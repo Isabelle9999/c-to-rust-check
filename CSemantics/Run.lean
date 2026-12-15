@@ -32,13 +32,19 @@ private def trapLoc (c : Config) (t : Trap) : Option Loc :=
     | .seq [] (.loop _ _ _ loc) => loc
     | _                         => c.curLoc
 
+-- a trap in the library's own functions: a read past an argument's array
+-- the argument's (argTrap, 7.1.4p1); a null one stays the read's,
+-- __lib_nonnull's to report
+private def libTrap (c : Config) (t : Trap) : Trap :=
+  if (libLoc c).isSome && t matches .oobDeref then argTrap c.env.detect t else t
+
 -- fuel-bounded runner; structural recursion on Nat, total
 def run (c : Config) : Nat → RunResult
   | 0     => .outOfFuel (outLoc c)
   | n + 1 => match step? c with
              | none                      => .stuck c
              | some (.halt (.done v))    => .done v
-             | some (.halt (.trapped t)) => .trapped t (trapLoc c t)
+             | some (.halt (.trapped t)) => .trapped (libTrap c t) (trapLoc c t)
              | some (.halt .outOfMemory) => .outOfMemory (outLoc c)
              | some (.halt (.exit s))    => .exited s
              | some (.cont c')           => run c' n
@@ -76,7 +82,7 @@ private theorem run_halt_stable' (n : Nat) :
           | zero  => omega
           | succ j => simp [run, hs]
         | trapped t =>
-          have hrk : run c (k + 1) = .trapped t (trapLoc c t) := by simp [run, hs]
+          have hrk : run c (k + 1) = .trapped (libTrap c t) (trapLoc c t) := by simp [run, hs]
           rw [hrk] at h; rw [hrk]
           cases m with
           | zero  => omega
@@ -437,7 +443,7 @@ def runObs (c : Config) (o : Obs) : Nat → Nat × RunResult × Obs
   | n + 1 => match step? c with
              | none                      => (0, .stuck c, ending c o)
              | some (.halt (.done v))    => (0, .done v, ending c o)
-             | some (.halt (.trapped t)) => (0, .trapped t (trapLoc c t), ending c o)
+             | some (.halt (.trapped t)) => (0, .trapped (libTrap c t) (trapLoc c t), ending c o)
              | some (.halt .outOfMemory) => (0, .outOfMemory (outLoc c), ending c o)
              | some (.halt (.exit s))    => (0, .exited s, ending c o)
              | some (.cont c')           =>
