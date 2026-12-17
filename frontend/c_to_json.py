@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""pycparser -> curated JSON AST exporter for the lean-c-semantics surface language."""
+"""pycparser -> curated JSON AST exporter for the c-to-rust-check surface language."""
 
 from __future__ import annotations
 

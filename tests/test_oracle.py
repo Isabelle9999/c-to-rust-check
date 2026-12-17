@@ -762,6 +762,23 @@ def test_crun_order_source_names(tmp_path: Path) -> None:
     assert json.loads(o.read_text())["order"] == want, r
 
 
+def test_readme_example() -> None:
+    # the readme's example is get.c and its commands' real output
+    with open(os.path.join(_ROOT, "README.md")) as f:
+        lines = f.read().splitlines()
+    src = os.path.join("tests", "readme", "get.c")
+    with open(os.path.join(_ROOT, src)) as f:
+        want = f.read().splitlines()
+    i = lines.index("```c")
+    assert lines[i + 1 : lines.index("```", i)] == want
+    pre = "    $ lake exe crun get.c "
+    runs = [(ln, lines[k + 1]) for k, ln in enumerate(lines) if ln.startswith(pre)]
+    assert len(runs) == 2
+    for (ln, out), code in zip(runs, [0, 5]):
+        r = _crun([src] + ln[len(pre) :].split())
+        assert (r.returncode, r.stdout, r.stderr) == (code, out[4:] + "\n", ""), r
+
+
 _COMMIT = "37960ee08a7c644ee66e29855eca33903f702e67"
 
 
@@ -1358,12 +1375,17 @@ def test_battery_results() -> None:
         assert by.get(k, "").startswith(kind), k
         if e["kind"] == "divergence":
             assert re.search(rf"^\*\*{e['id']}\.\*\*", sub, re.M), k
-    with open(os.path.join(_ROOT, "README.md")) as f:
-        readme = " ".join(f.read().split())
+    with open(os.path.join(_ROOT, "docs", "semantics.md")) as f:
+        doc = " ".join(f.read().split())
     fr = [ln.split(": ")[-1] for ln in lines if ln.startswith("pass fraction")]
     assert len(fr) == 2
     for x in fr:
-        assert x in readme, x
+        assert x in doc, x
+    with open(os.path.join(_ROOT, "README.md")) as f:
+        readme = " ".join(f.read().split())
+    p, n = fr[0].split()[0].split("/")
+    assert f"{p} of {n} not marked undefined pass and none fail" in readme
+    assert "- fail: 0" in lines
 
 
 _GLIBC = "ldd (Ubuntu GLIBC 2.43-2ubuntu2.7) 2.43"

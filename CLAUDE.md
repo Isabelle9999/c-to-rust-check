@@ -4,12 +4,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-`lean-c-semantics` is an executable, proved-sound semantics of C in Lean 4,
+`c-to-rust-check` is an executable, proved-sound semantics of C in Lean 4,
 built as a trusted reference for C to Rust migration. Its purpose: run C as
 the oracle a Rust translation is checked against, label undefined behavior
 with a location and C11 Annex J.2 entry, and be the C side of proofs that a
 safe Rust translation, once modeled in Lean, refines the original. Most of
-this is not built yet; README.md lists what exists today. Direction:
+this is not built yet; README.md's sections are fixed: later milestones update its numbers, its Coverage paragraph and its *(planned)* markers, and keep its structure. Direction:
 `docs/adr/0001-direction.md`.
 
 Pipeline: preprocessed C is parsed to a JSON AST by `frontend/c_to_json.py`
