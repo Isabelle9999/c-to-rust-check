@@ -28,14 +28,14 @@ undefined behavior in the original C?
 
 ## How each part is handled
 
-**A precise notion of correct.** A translation is correct when it gives the
+**A precise notion of correct:** A translation is correct when it gives the
 same output and exit status as the C on every input where C's behavior is
 defined, except for differences declared in a list, such as aborting where C
 would wrap around. Every report cites the entry that excused a difference, so
 intended changes stay visible instead of being counted as bugs or hidden.
 *(List planned.)*
 
-**Undefined behavior, labeled from the source.** Every run of the C ends in
+**Undefined behavior, labeled from the source:** Every run of the C ends in
 one of three ways: defined, with its result; undefined, with the C11 Annex J.2
 entry and source line; or stopped by a resource limit. For an undefined
 input, the report gives the label and what the compiled C did, so a project
@@ -43,27 +43,27 @@ can require the Rust to match it or accept any result. Undefined inputs are
 never silently skipped and never counted as translation bugs.
 *(Compiled-C result planned.)*
 
-**Inputs beyond the tests.** The C and the Rust both run natively on generated
+**Inputs beyond the tests:** The C and the Rust both run natively on generated
 boundary and random inputs, which is fast and covers all of C. The semantics
 runs where a verdict is needed: on every input where they disagree and every
 input a sanitizer cannot settle. It decides each case as a translation bug or
 undefined behavior, and each bug is reduced to a small reproducer.
 *(Harness planned.)*
 
-**Proof across the two languages.** Rust has no formal semantics, but safe
+**Proof across the two languages:** Rust has no formal semantics, but safe
 Rust has a model in Lean. With the C also in Lean, the two can be related by a
 proof that covers every input, not only the tested ones. One program is proved
 so far (`docs/adr/0016-first-refinement-proof.md`); proofs for more safe-Rust
 translations follow.
 
-**Trusting the checker.** The step function that runs the C is proved
+**Trusting the checker:** The step function that runs the C is proved
 equivalent to a relational small-step semantics, and deterministic, with no
 `sorry`. It matches gcc and clang on every defined input of 109 programs,
 stops on every input their sanitizers flag, and also catches undefined
 behavior sanitizers miss, such as `i = i++`. It will also be compared with
 other executable C semantics on shared test suites. *(Comparison planned.)*
 
-**Not addressed.** Making translations safe. This project checks translations;
+**Not addressed:** Making translations safe. This project checks translations;
 it does not produce them. Unsafe Rust is checked by running it against the C,
 not by proof.
 
