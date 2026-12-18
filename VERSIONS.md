@@ -70,7 +70,13 @@ mode and plain gcc's `-O0` value in defined mode.  Floating operators
 comparisons, `! && ||`, `?:`, conditions, `++ --` and compound
 assignment; `%`, the bitwise operators, shifts and `~` on a floating
 operand, a floating `switch` and a floating side of pointer arithmetic
-are `BadOperands`.  The front end emits unary `+`, which it rejected.
+are `BadOperands`.  The front end emits unary `+`, which it rejected.  A
+`float` argument's default promotion is `double` (6.5.2.2p6), past a
+prototype's parameters and through a declaration without a prototype;
+`float.h` with gcc's x86-64 values; a static's arithmetic constant
+expression initializer (6.6p8) evaluated by `evalExpr`, one that traps
+or converts out of range `NotConstantInit`; in an integer constant
+expression a floating constant as a cast's immediate operand (6.6p6).
 
 Semantics version 22 → 23: `fread` (C11 7.21.8.1, ADR 0040) on the
 standard streams, a step of `ioCall` as `fgets` is: the stream, then the

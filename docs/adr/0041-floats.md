@@ -96,6 +96,28 @@ returns them.
 - Render prints a constant as a hexadecimal constant of the same bits
   (`0x1.8p+0`, `f` for a `float`, a subnormal `0x0.` and its digits at
   `p-1022` or `p-126`), which reads back exactly.
+- Calls: the default argument promotions make a `float` a `double`
+  (`argPromote`), so an argument past a prototype's parameters, as in
+  `printf`'s `...`, is cast to `double`, and a call through a
+  declaration without a prototype is a call through the definition's
+  prototype only when each promoted argument's type is its parameter's;
+  otherwise it traps `argType`, as for integers. A definition with a
+  `float` parameter and a declaration of it without a prototype are
+  `ConflictingTypes` (6.7.6.3p15).
+- `float.h` is the repo's own header with gcc's x86-64 values, the
+  floating macros hexadecimal constants of their own type, no `LDBL_`
+  macro; `tests/oracle/std_headers.c` checks it against gcc's and clang's.
+- A static of arithmetic type takes an arithmetic constant expression
+  (6.6p8, `arithConst`): integer constant expressions and floating
+  constants under the operators a floating operand takes, but `?:`, and
+  casts between arithmetic types. The elaborator keeps it as its
+  elaborated expression, cast to the static's type, and `initStatics`
+  evaluates it with `evalExpr`, so its value is the run's. One that
+  traps, overflows in integer arithmetic or converts a floating value
+  out of an integer type's range is `NotConstantInit` (6.6p4).
+- In an integer constant expression a floating constant may be only a
+  cast's immediate operand (6.6p6, `iceType`), its value out of the
+  cast's integer type not constant (`fltFits`, in `overflows`).
 
 ## Grounds
 
@@ -118,7 +140,11 @@ both orders among them, the result the semantics gives it, and gcc at
 `-O0` too but for three rows: of two NaNs under `+` or `*`, gcc keeps
 the one its operand order puts first, and that order depends on the
 operands' form, a variable, a call or a conversion, not on which is
-left; with two variables it is the left one's.
+left; with two variables it is the left one's. C11 6.5.2.2p6 and p7, 6.6p6 and p8,
+6.7.6.3p15, F.8.5; gcc and clang at `-O0` give every case of
+`tests/locations/fltcalls.c` the result the semantics gives it, each
+with its own `float.h`, but for `0.0 / 0.0` in a static's initializer,
+which both fold at translation time to the positive default NaN.
 
 ## Consequences
 
@@ -126,7 +152,10 @@ Schema 27 and semantics version 24. Every corpus program runs in the same
 steps. A program that declares, copies, passes, converts, computes with
 or compares floating values runs. Detection mode has one more trap,
 `floatRange`. A NaN result's sign and payload are SSE's, a row of the
-deviation table, since C leaves them unspecified.
+deviation table, since C leaves them unspecified. A static's floating
+initializer is evaluated as the run evaluates it, so an invalid operation
+there gives SSE's negative default NaN, where gcc and clang fold the
+positive one; the same row says so.
 
 ## Alternatives considered
 
@@ -147,4 +176,9 @@ defined mode follows elsewhere. Lean's own NaN results: they are
 canonical, positive, where SSE's default NaN is negative, and they lose
 a NaN operand's payload. Following gcc's choice of two NaNs under `+`
 and `*`: it is not a function of the operands' values and order, so no
-rule on values reproduces it.
+rule on values reproduces it. Folding a static's initializer apart
+from the run, as a translation-time evaluator: a second evaluator whose
+agreement with `evalExpr` would need its own proof, for one NaN sign.
+Accepting a floating operand anywhere in an integer constant expression,
+as gcc and clang do with a warning in some positions: 6.6p6 allows it only
+under a cast.

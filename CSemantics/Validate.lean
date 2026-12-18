@@ -733,8 +733,9 @@ termination_by e => (sizeOf e, 0)
 end
 
 -- C11 6.7.9p4: a static's initializer is a constant expression: an
--- integer constant expression for an integer (6.6p6), a null pointer
--- constant or an address constant for a pointer (6.6p7, p9)
+-- integer constant expression (6.6p6) or an arithmetic constant
+-- expression (6.6p8) for an arithmetic type, a null pointer constant or an
+-- address constant for a pointer (6.6p7, p9)
 private def constOf (ctx : TyCtx) (sn : List String) (enums : List CEnumDef) (ty : CType) (e : CExpr) : Bool :=
   -- a sizeof the importer left unfolded has an operand in error
   let left := ((mapE (m := StateM Bool) (fun x => do
@@ -743,7 +744,8 @@ private def constOf (ctx : TyCtx) (sn : List String) (enums : List CEnumDef) (ty
   match ty with
   -- an address constant here is still a constant, and so is a sizeof left
   -- unfolded; the type checker says why it does not fit
-  | .scalar _ _ | .enum _ _ => (constValue enums e).isSome || addrConst ctx sn enums e || left
+  | .scalar _ _ | .enum _ _ | .float _ _ =>
+      (constValue enums e).isSome || arithConst enums ty e || addrConst ctx sn enums e || left
   | .ptr _ _ => isNullPtrConst enums e || addrConst ctx sn enums e
   -- a list's zeroing leaf
   | _ => match e with | .agg _ [] => true | _ => false

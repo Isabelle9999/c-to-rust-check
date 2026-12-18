@@ -9,6 +9,7 @@
 #include <ctype.h>
 #include <locale.h>
 #include <iso646.h>
+#include <float.h>
 /* each macro's value, size and signedness, then each type's size and
    signedness, a line each after its source line's number */
 
@@ -41,6 +42,15 @@ static void line(int at, int neg, unsigned long long mag, unsigned long size, in
 
 /* a struct type's size alone */
 #define S(t) line(__LINE__, 0, 0, sizeof(t), 0)
+
+/* a floating macro's bits, by memcpy into u */
+#define B(t, u, x)                                          \
+    do {                                                    \
+        t fv = (x);                                         \
+        u fb;                                               \
+        memcpy(&fb, &fv, sizeof fb);                        \
+        line(__LINE__, 0, fb, sizeof(x), (x) * 0 - 1 < 0);  \
+    } while (0)
 
 static void str(int at, const char *s) {
     pu((unsigned long long)at);
@@ -239,6 +249,34 @@ int main(void) {
     M(LC_COLLATE);
     M(LC_MONETARY);
     M(LC_ALL);
+    M(FLT_RADIX);
+    M(FLT_ROUNDS);
+    M(FLT_EVAL_METHOD);
+    M(DECIMAL_DIG);
+    M(FLT_MANT_DIG);
+    M(FLT_DIG);
+    M(FLT_DECIMAL_DIG);
+    M(FLT_MIN_EXP);
+    M(FLT_MIN_10_EXP);
+    M(FLT_MAX_EXP);
+    M(FLT_MAX_10_EXP);
+    B(float, unsigned, FLT_MAX);
+    B(float, unsigned, FLT_EPSILON);
+    B(float, unsigned, FLT_MIN);
+    B(float, unsigned, FLT_TRUE_MIN);
+    M(FLT_HAS_SUBNORM);
+    M(DBL_MANT_DIG);
+    M(DBL_DIG);
+    M(DBL_DECIMAL_DIG);
+    M(DBL_MIN_EXP);
+    M(DBL_MIN_10_EXP);
+    M(DBL_MAX_EXP);
+    M(DBL_MAX_10_EXP);
+    B(double, unsigned long long, DBL_MAX);
+    B(double, unsigned long long, DBL_EPSILON);
+    B(double, unsigned long long, DBL_MIN);
+    B(double, unsigned long long, DBL_TRUE_MIN);
+    M(DBL_HAS_SUBNORM);
     M(offsetof(struct off, c));
     M(offsetof(struct off, l));
     M(offsetof(struct off, s));

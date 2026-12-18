@@ -263,7 +263,8 @@ def intOnly (op : String) : Bool :=
   ["%", "&", "|", "^", "<<", ">>", "%=", "&=", "|=", "^=", "<<=", ">>="].contains op
 
 -- C11 6.6p6: an integer constant expression's operands are integer,
--- character and enumeration constants, and casts to integer types; its
+-- character and enumeration constants, floating constants that are a
+-- cast's immediate operand, and casts to integer types; its
 -- type by typeOf's rules, or none if e is not one, found without evaluating
 -- e (6.5.15p4: the arm of ?: not chosen is not evaluated)
 private def iceType (enums : List CEnumDef) : CExpr → Option IntType
@@ -281,6 +282,7 @@ private def iceType (enums : List CEnumDef) : CExpr → Option IntType
   | .ternary c t f => do
       let _ ← iceType enums c
       return convType (← iceType enums t) (← iceType enums f)
+  | .cast ty (.fltlit _ _) => (resolveIntType enums ty).toOption
   | .cast ty e     => do
       let _ ← iceType enums e
       (resolveIntType enums ty).toOption
@@ -290,7 +292,8 @@ private def ev (e : CExpr) : Except Trap Value :=
   evalExpr Mem.empty { scalars := ∅ } e
 
 -- 6.6p4: a signed +, -, *, << or unary - whose exact result is outside its
--- type, which evalExpr wraps as it does at run time
+-- type, which evalExpr wraps as it does at run time, or a floating value
+-- cast to an integer type outside its range (fltFits)
 private def overflows : CExpr → Bool
   | .binop op l r =>
       overflows l ||
@@ -314,7 +317,11 @@ private def overflows : CExpr → Bool
       match op, ev (.unop op e), ev e with
       | "-", .ok (.int ty _), .ok (.int _ a) => ty.signed && -a > ty.maxVal x86_64
       | _, _, _ => false
-  | .cast _ e => overflows e
+  | .cast ty e =>
+      overflows e ||
+      match ty, ev e with
+      | .scalar it _, .ok (.flt d b) => !fltFits it d b
+      | _, _ => false
   | _ => false
 
 -- e with each enumeration constant replaced by its value (an int,
@@ -350,6 +357,25 @@ def constValue (enums : List CEnumDef) (e : CExpr) : Option Int := do
   match ev e with
   | .ok (.int _ v) => some v
   | _              => none
+
+-- C11 6.6p8: an arithmetic constant expression's operands are integer
+-- constant expressions and floating constants, under the operators a
+-- floating operand takes but ?:, and casts to arithmetic types
+private def arithExpr (enums : List CEnumDef) (e : CExpr) : Bool :=
+  (iceType enums e).isSome || match e with
+  | .fltlit _ _   => true
+  | .unop op x    => ["+", "-", "!"].contains op && arithExpr enums x
+  | .binop op l r => !intOnly op && arithExpr enums l && arithExpr enums r
+  | .cast ty x    => (ty matches .scalar _ _ | .enum _ _ | .float _ _) && arithExpr enums x
+  | _             => false
+
+-- C11 6.7.9p4, 6.6p7: e is an arithmetic constant expression whose value
+-- converts to ty, evaluated by evalExpr as the run evaluates it, with no
+-- trap or overflow (6.6p4)
+def arithConst (enums : List CEnumDef) (ty : CType) (e : CExpr) : Bool :=
+  arithExpr enums e && match foldICE enums (.cast ty e) with
+  | some e => !overflows e && (ev e).toBool
+  | none   => false
 
 -- C11 6.3.2.3p3: an integer constant expression whose value is 0, or one
 -- cast to void *
@@ -768,9 +794,11 @@ def calleeSig (ctx : TyCtx) (name : String) : Option (CType × List Param) :=
 def fnType (f : CFunc) : CType := .fn f.ret (f.params.map (stripTopConst ·.ty))
 
 -- C11 6.5.2.2p6: the default argument promotions of an argument's type, an
--- integer type's promotion and an array or function decayed, unqualified
+-- integer type's promotion, a float a double, and an array or function
+-- decayed, unqualified
 def argPromote : CType → CType
   | .scalar it _ => .scalar (promoteType it) false
+  | .float _ _   => .float true false
   | t            => stripTopConst (decay t)
 
 -- the object a function's address is taken of, named as a string

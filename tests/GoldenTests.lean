@@ -3728,6 +3728,122 @@ private def runFltOps : IO Unit := do
     if (v.splitOn want).length < 2 then throw (IO.userError s!"fltops: {src}: expected {want}, got {v}")
   IO.println "float operators: arithmetic, unary plus and minus, comparisons, logical operators, conditions, ?:, ++, -- and compound assignment on float and double as gcc and clang give their bits, NaNs propagated as SSE does; %, the bitwise operators, shifts and a floating switch rejected, each for its reason"
 
+-- floating calls, float.h and constant expressions
+-- (tests/locations/fltcalls.c): each case's bits or value as gcc and clang
+-- give them at -O0, each with its own float.h, through a driver printing
+-- every case, but for the rows foldVals lists, in both
+-- modes; a mismatched call through a declaration without a prototype
+-- traps argType on its line; a float past printf's format is cast to
+-- double; the rejections, each for its reason
+private def runFltCalls : IO Unit := do
+  let src ← IO.FS.readFile "tests/locations/fltcalls.c"
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/fltcalls.c"] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"fltcalls: {repr e}"))
+  let ks (n : Nat) : List Int := (List.range n).map Int.ofNat
+  let cases : List (String × List Int) := [("calls", ks 10), ("statics", ks 17), ("consts", ks 7),
+    ("limits", ks 29)]
+  let run (fn : String) (k : Int) (d : Bool) := runProgram vp fn [.scalar (vi32 k)] 100000 d
+  let mut got : List String := []
+  for (fn, xs) in cases do
+    for k in xs do
+      let r := run fn k false
+      let v ← match r with
+        | .ok (.done (some (.int _ v))) => pure v
+        | r => throw (IO.userError s!"fltcalls: {fn}({k}): {repr r}")
+      if (run fn k true).toOption != r.toOption then
+        throw (IO.userError s!"fltcalls: {fn}({k}): detection mode gives {repr (run fn k true)}")
+      got := got ++ [toString v]
+  let rows := cases.flatMap fun (fn, xs) => xs.map (fn, ·)
+  -- the task's named values: 1.0 / 3, 2 as a float, 2.5 * 2 as an int,
+  -- (int)2.5 as an array length and case (int)3.9
+  for (row, v) in [(("statics", (0 : Int)), "4599676419421066581"), (("statics", 1), "1073741824"),
+      (("statics", 2), "5"), (("consts", 0), "8"), (("consts", 3), "39")] do
+    if (rows.zip got).lookup row != some v then
+      throw (IO.userError s!"fltcalls: {row}: {(rows.zip got).lookup row}, not {v}")
+  -- where gcc and clang differ from the run: 0.0 / 0.0 in a static's
+  -- initializer, which both fold at translation time to the positive
+  -- default NaN, the run's SSE division giving the negative one
+  let foldVals : List ((String × Int) × String) := [(("statics", 16), "9221120237041090560")]
+  let calls := rows.map fun (fn, k) => s!"    printf(\"%llu\\n\", (unsigned long long){fn}({k}));\n"
+  let tmpDir := "/tmp/lean_fltcalls_diff"
+  IO.FS.createDirAll tmpDir
+  IO.FS.writeFile s!"{tmpDir}/t.c" ("#include <stdio.h>\n" ++ src ++ "\nint main(void) {\n" ++
+    String.join calls ++ "    return 0;\n}\n")
+  -- clang warns by default of every call through a declaration without a
+  -- prototype, as runNoProto's build
+  for (cc, name, off) in [("/usr/bin/gcc", "gcc", "-Wall"),
+      ("/usr/bin/clang", "clang", "-Wno-deprecated-non-prototype")] do
+    let bin := s!"{tmpDir}/t_{name}"
+    let c ← IO.Process.output { cmd := cc, args := #["-std=c11", "-Wall", "-Wextra", "-Werror", off, "-O0",
+      "-o", bin, s!"{tmpDir}/t.c"] }
+    if c.exitCode != 0 then throw (IO.userError s!"fltcalls: {name} compile failed:\n{c.stderr}")
+    let r ← IO.Process.output { cmd := bin, args := #[] }
+    let out := r.stdout.splitOn "\n" |>.filter (!·.isEmpty)
+    let want := (rows.zip got).map fun (row, g) => (foldVals.lookup row).getD g
+    if r.exitCode != 0 || out != want then
+      let diff := ((rows.zip (out.zip want)).filter fun (_, o, w) => o != w).take 20
+      throw (IO.userError s!"fltcalls: {name} differs at {diff}")
+  for (row, v) in foldVals do
+    if (rows.zip got).lookup row == some v then
+      throw (IO.userError s!"fltcalls: foldVals {row} is the run's value too")
+  -- C11 6.5.2.2p6: a float to an int parameter and an int to a double one
+  -- through a declaration without a prototype, on their lines
+  let lines := src.splitOn "\n"
+  let lineOf (s : String) : Nat := ((lines.findIdx? (fun l => (l.splitOn s).length > 1)).getD 0) + 1
+  for (k, t, s) in [((0 : Int), Trap.argType "ival", "return ival(y);"),
+      (1, .argType "twice", "return (int)twice(3);")] do
+    for d in [false, true] do
+      match run "bad" k d with
+      | .ok (.trapped t' (some l)) =>
+        if t' != t || l.line != lineOf s then
+          throw (IO.userError s!"fltcalls: bad({k}) detect={d}: {repr t'} on line {l.line}")
+      | r => throw (IO.userError s!"fltcalls: bad({k}) detect={d}: expected {repr t}, got {repr r}")
+  let path := "/tmp/lean_fltcalls.c"
+  let pipe (src : String) : IO (Except String ValidatedProgram) := do
+    IO.FS.writeFile path (src ++ "\n")
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+    if fe.exitCode != 0 then return .error fe.stderr
+    match (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram)) with
+    | .error e => return .error e
+    | .ok prog => return fullPipeline prog |>.mapError (toString ∘ repr)
+  -- 6.5.2.2p7: a float past printf's format is cast to double
+  let pvp ← IO.ofExcept (← pipe "#include <stdio.h>\nint f(void) { float x = 1; return printf(\"\\n\", x); }")
+  let body := ((pvp.prog.functions.find? (·.name == "f")).map (·.body.map stripLocs)).getD []
+  let cast := body.any fun s => match s with
+    | .decl _ _ (some (.call "printf" [_, .cast (.float true false) (.var "x")])) => true
+    | _ => false
+  if !cast then throw (IO.userError s!"fltcalls: printf's float argument elaborates to {repr body}")
+  for (src, want) in [
+      -- 6.7.6.3p15: a float parameter the promotions change
+      ("double k(); double k(float x) { return x; }", "ConflictingTypes \"k\""),
+      ("#include <stdio.h>\nint f(void) { float x = 1; return printf(\"%d\\n\", x); }",
+        "%d: argument 2 does not have the type it takes"),
+      ("#include <stdio.h>\nint f(void) { double x = 1; return printf(\"%f\\n\", x); }",
+        "a floating conversion"),
+      -- 6.6p4: out of the static's type, or an integer overflow
+      ("static int i = 1e10; int f(void) { return i; }", "NotConstantInit \"i\""),
+      ("static int i = (int)1e10; int f(void) { return i; }", "NotConstantInit \"i\""),
+      ("static unsigned u = -1.0; int f(void) { return (int)u; }", "NotConstantInit \"u\""),
+      ("static double d = 2147483647 + 1 + 0.5; int f(void) { return d > 0; }", "NotConstantInit \"d\""),
+      -- 6.6p6: a floating constant only as a cast's immediate operand
+      ("int a[(int)(2.5 * 2)]; int f(void) { return sizeof a; }",
+        "array length is not an integer constant expression"),
+      ("int f(int k) { switch (k) { case (int)(2.5 * 2): return 1; } return 0; }", "NotConstant"),
+      ("int f(int k) { switch (k) { case (int)-2.5: return 1; } return 0; }", "NotConstant"),
+      ("int f(int k) { switch (k) { case 2.5: return 1; } return 0; }", "NotConstant"),
+      ("int f(int k) { switch (k) { case (int)1e10: return 1; } return 0; }", "NotConstant"),
+      ("enum { E = (int)(2.5 * 2) }; int f(void) { return E; }",
+        "E's value is not an integer constant expression"),
+      ("struct s { unsigned x : (int)(2.5 * 2); }; int f(void) { struct s v = {1}; return (int)v.x; }",
+        "bit-field x's width is not an integer constant expression"),
+      ("_Static_assert((int)(2.5 * 2) == 5, \"x\"); int f(void) { return 0; }", "NotConstant")] do
+    let v ← match ← pipe src with
+      | .error e => pure e
+      | .ok _ => pure "accepted"
+    if (v.splitOn want).length < 2 then throw (IO.userError s!"fltcalls: {src}: expected {want}, got {v}")
+  IO.println "float calls: floating parameters and results, a float argument promoted to double without a prototype and past a format, float.h's values, and floating constant expressions in static initializers and integer constant expressions as gcc and clang give them"
+
 -- a statement sees its own exposures (TS 6010): an object a statement's
 -- expressions expose is exposed for all of them, so a round trip through an
 -- integer, a pointer copied byte by byte and a struct holding one keep
@@ -9544,6 +9660,7 @@ def main : IO Unit := do
   runFltConsts
   runFltConv
   runFltOps
+  runFltCalls
   runExposure
   runPtrInts
   runObjAlign
