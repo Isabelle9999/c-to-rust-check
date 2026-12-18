@@ -3631,6 +3631,103 @@ private def runFltConv : IO Unit := do
     if (v.splitOn want).length < 2 then throw (IO.userError s!"fltconv: {src}: expected {want}, got {v}")
   IO.println "float conversions: between every integer type, float, double and _Bool, implicit and by cast, as gcc and clang give them; a value out of an integer type's range, an infinity or a NaN traps floatRange in detection mode with J.2 17 and gives gcc's value in defined mode"
 
+-- floating operators (tests/locations/fltops.c): each case's bits or value
+-- as clang gives it at -O0 through a driver printing every case, and as gcc
+-- does but for the rows gccVals lists; detection mode gives the same, since
+-- no floating operation traps; the rejections, each for its reason
+private def runFltOps : IO Unit := do
+  let src ← IO.FS.readFile "tests/locations/fltops.c"
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/fltops.c"] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"fltops: {repr e}"))
+  let ks (n : Nat) : List Int := (List.range n).map Int.ofNat
+  let cases : List (String × List Int) := [("fops", ks 784), ("fcmp", ks 196), ("dops", ks 784),
+    ("dcmp", ks 196), ("fcond", ks 14), ("dcond", ks 14), ("mixed", ks 56)]
+  let run (fn : String) (k : Int) (d : Bool) := runProgram vp fn [.scalar (vi32 k)] 100000 d
+  let mut got : List String := []
+  for (fn, xs) in cases do
+    for k in xs do
+      let r := run fn k false
+      let v ← match r with
+        | .ok (.done (some (.int _ v))) => pure v
+        | r => throw (IO.userError s!"fltops: {fn}({k}): {repr r}")
+      if (run fn k true).toOption != r.toOption then
+        throw (IO.userError s!"fltops: {fn}({k}): detection mode gives {repr (run fn k true)}")
+      got := got ++ [toString v]
+  let rows := cases.flatMap fun (fn, xs) => xs.map (fn, ·)
+  let at_ (fn : String) (k : Int) : String := ((rows.zip got).lookup (fn, k)).getD ""
+  -- the task's named results: 2^24 + 1 in float stays 2^24, 0 * -1 is -0,
+  -- inf - inf and 0 / 0 the default NaN, 1 / 0 an infinity, - of a
+  -- signaling NaN only its sign flipped, and of two NaNs the left one's,
+  -- quieted, under each of + - * /, either order
+  let fk (i j op : Nat) : Int := ((i * 14 + j) * 4 + op : Nat)
+  let named : List ((String × Int) × Nat) := [(("mixed", 0), 0x4b800000), (("mixed", 3), 0x8000000000000000),
+    (("mixed", 4), 0x80000000), (("mixed", 5), 0xfff8000000000000), (("mixed", 6), 0xfff8000000000000),
+    (("mixed", 7), 0x7ff0000000000000), (("mixed", 18), 0xffa00002), (("mixed", 37), 3),
+    (("mixed", 44), 1), (("fops", fk 7 7 1), 0xffc00000), (("fops", fk 0 0 3), 0xffc00000)] ++
+    (List.range 4).flatMap fun op => [(("fops", fk 9 10 op), 0x7fc00001), (("fops", fk 10 9 op), 0xffc00123),
+      (("fops", fk 11 9 op), 0x7fe00002), (("dops", fk 9 10 op), 0x7ff8000000000001),
+      (("dops", fk 10 9 op), 0xfff8000000000123), (("dops", fk 11 9 op), 0x7ffc000000000002)]
+  for ((fn, k), v) in named do
+    if at_ fn k != toString v then throw (IO.userError s!"fltops: {fn}({k}): {at_ fn k}, not {v}")
+  -- where gcc's -O0 differs: of two NaNs under + or *, the one gcc keeps
+  -- depends on the operands' form, a call or a conversion, not their
+  -- order; here it keeps the right one's, clang and the semantics the left
+  let gccVals : List ((String × Int) × String) :=
+    [(("mixed", 10), "9221120237041090561"), (("mixed", 11), "9222246138021675008"),
+     (("mixed", 55), "4290773283")]
+  let calls := rows.map fun (fn, k) => s!"    printf(\"%llu\\n\", (unsigned long long){fn}({k}));\n"
+  let tmpDir := "/tmp/lean_fltops_diff"
+  IO.FS.createDirAll tmpDir
+  IO.FS.writeFile s!"{tmpDir}/t.c" ("#include <stdio.h>\n" ++ src ++ "\nint main(void) {\n" ++
+    String.join calls ++ "    return 0;\n}\n")
+  for (cc, name) in [("/usr/bin/gcc", "gcc"), ("/usr/bin/clang", "clang")] do
+    let bin := s!"{tmpDir}/t_{name}"
+    let c ← IO.Process.output { cmd := cc, args := #["-std=c11", "-Wall", "-Wextra", "-Werror", "-O0",
+      "-o", bin, s!"{tmpDir}/t.c"] }
+    if c.exitCode != 0 then throw (IO.userError s!"fltops: {name} compile failed:\n{c.stderr}")
+    let r ← IO.Process.output { cmd := bin, args := #[] }
+    let out := r.stdout.splitOn "\n" |>.filter (!·.isEmpty)
+    let want := if name == "clang" then got else
+      (rows.zip got).map fun (row, g) => (gccVals.lookup row).getD g
+    if r.exitCode != 0 || out != want then
+      let diff := ((rows.zip (out.zip want)).filter fun (_, o, w) => o != w).take 20
+      throw (IO.userError s!"fltops: {name} differs at {diff}")
+  for (row, v) in gccVals do
+    if (rows.zip got).lookup row == some v then
+      throw (IO.userError s!"fltops: gccVals {row} is the semantics' value too")
+  -- C11 6.5.5p2, 6.5.7p2, 6.5.10p2 to 6.5.12p2, 6.5.3.3p1, 6.8.4.2p1,
+  -- 6.5.6p2, 6.5.2.1p1, 6.5.16.2p2: integer operands only
+  let path := "/tmp/lean_fltops.c"
+  let verdict (src : String) : IO String := do
+    IO.FS.writeFile path (src ++ "\n")
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+    if fe.exitCode != 0 then pure fe.stderr
+    else match (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram)) with
+      | .error e => pure e
+      | .ok prog => match fullPipeline prog with
+        | .error (.typeError _ (.BadOperands o _ _)) => pure s!"BadOperands \"{o}\""
+        | .error e => pure (toString (repr e))
+        | .ok _ => pure "accepted"
+  for (src, op) in [
+      ("double f(double a, double b) { return a % b; }", "%"),
+      ("int f(double a, int b) { return a & b; }", "&"),
+      ("int f(int a, float b) { return a | b; }", "|"),
+      ("int f(double a) { return a ^ 1; }", "^"),
+      ("int f(double a) { return a << 1; }", "<<"),
+      ("int f(int a, double b) { return a >> b; }", ">>"),
+      ("int f(float a) { return ~a; }", "~"),
+      ("int f(double d) { switch (d) { case 1: return 1; } return 0; }", "switch"),
+      ("int f(int *p) { return *(p + 1.0); }", "+"),
+      ("int f(int *p) { return p[1.5f]; }", "[]"),
+      ("int f(int *p) { p -= 1.0; return *p; }", "-="),
+      ("int f(float x) { x %= 2; return 0; }", "%="),
+      ("int f(int i) { i <<= 1.0; return i; }", "<<=")] do
+    let v ← verdict src
+    let want := s!"BadOperands \"{op}\""
+    if (v.splitOn want).length < 2 then throw (IO.userError s!"fltops: {src}: expected {want}, got {v}")
+  IO.println "float operators: arithmetic, unary plus and minus, comparisons, logical operators, conditions, ?:, ++, -- and compound assignment on float and double as gcc and clang give their bits, NaNs propagated as SSE does; %, the bitwise operators, shifts and a floating switch rejected, each for its reason"
+
 -- a statement sees its own exposures (TS 6010): an object a statement's
 -- expressions expose is exposed for all of them, so a round trip through an
 -- integer, a pointer copied byte by byte and a struct holding one keep
@@ -9446,6 +9543,7 @@ def main : IO Unit := do
   runFloats
   runFltConsts
   runFltConv
+  runFltOps
   runExposure
   runPtrInts
   runObjAlign

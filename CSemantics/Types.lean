@@ -240,6 +240,28 @@ def resolveIntType (enumTypes : List CEnumDef) (ty : CType) :
     | .some def_ => .ok (enumIntType def_.members)
     | .none      => .error (.UnknownEnum n)
 
+-- a floating type's dbl; none for any other type
+def fltOf : CType → Option Bool
+  | .float d _ => some d
+  | _          => none
+
+-- C11 6.2.5p18: an arithmetic type, integer or floating (NotScalar otherwise)
+def checkArith (enumTypes : List CEnumDef) (ty : CType) : Except TypeError Unit :=
+  if (fltOf ty).isSome then .ok () else resolveIntType enumTypes ty *> .ok ()
+
+-- C11 6.3.1.8: the common type of two arithmetic types, a floating one by
+-- usualFltType (Runtime.lean), shared with Eval.lean's conv, else convType
+def arithType (enumTypes : List CEnumDef) (l r : CType) : Except TypeError CType :=
+  match usualFltType (fltOf l) (fltOf r) with
+  | some d => checkArith enumTypes l *> checkArith enumTypes r *> .ok (.float d false)
+  | none   => do
+    return .scalar (convType (← resolveIntType enumTypes l) (← resolveIntType enumTypes r)) false
+
+-- C11 6.5.5p2, 6.5.7p2, 6.5.10p2 to 6.5.12p2, 6.5.16.2p2: operators whose
+-- operands are integers, never floating
+def intOnly (op : String) : Bool :=
+  ["%", "&", "|", "^", "<<", ">>", "%=", "&=", "|=", "^=", "<<=", ">>="].contains op
+
 -- C11 6.6p6: an integer constant expression's operands are integer,
 -- character and enumeration constants, and casts to integer types; its
 -- type by typeOf's rules, or none if e is not one, found without evaluating
@@ -500,7 +522,7 @@ where
 def checkTruthy (enumTypes : List CEnumDef) (ty : CType) : Except TypeError Unit :=
   match decay ty with
   | .ptr _ _ => .ok ()
-  | _        => resolveIntType enumTypes ty *> .ok ()
+  | _        => checkArith enumTypes ty
 
 -- C11 6.5.9p2: == / != operand compatibility — both arithmetic; or both
 -- pointers whose pointees are compatible up to their own top-level const
@@ -508,7 +530,7 @@ def checkTruthy (enumTypes : List CEnumDef) (ty : CType) : Except TypeError Unit
 -- pointer constant, (void *)0 included, a function pointer's too
 private def checkEqOperands (enumTypes : List CEnumDef) (op : String)
     (l : CExpr) (lTy : CType) (r : CExpr) (rTy : CType) : Except TypeError Unit :=
-  match resolveIntType enumTypes lTy, resolveIntType enumTypes rTy with
+  match checkArith enumTypes lTy, checkArith enumTypes rTy with
   | .ok _, .ok _ => .ok ()
   | _, _ =>
     match lTy, rTy with
@@ -544,13 +566,14 @@ private def checkTernaryPtrs (enumTypes : List CEnumDef) (tTy fTy : CType) (t f 
   | _, _ => .error (.BadOperands "?:" tTy fTy)
 
 -- C11 6.8.4.2p1, p3: the controlling expression must be of integer type
--- (NotScalar otherwise); every case label is an integer constant
--- expression (NotConstant otherwise) whose value converts to that type's
--- own promotion (6.8.4.2p5, as the lowering's own cast does) before
--- comparison, and no two may convert to the same value; at most one
--- default label is allowed
+-- (BadOperands for a floating one, NotScalar otherwise); every case label
+-- is an integer constant expression (NotConstant otherwise) whose value
+-- converts to that type's own promotion (6.8.4.2p5, as the lowering's own
+-- cast does) before comparison, and no two may convert to the same value;
+-- at most one default label is allowed
 def checkSwitchLabels (enumTypes : List CEnumDef) (ty : CType) (cases : List CCase) :
     Except TypeError Unit := do
+  if (fltOf ty).isSome then throw (.BadOperands "switch" ty ty)
   let it ← resolveIntType enumTypes ty
   let pty := promoteType it
   let vals ← (cases.flatMap (fun c => match c with
@@ -584,9 +607,14 @@ def checkAssignStmt (enumTypes : List CEnumDef) (op : String)
    else match lTy with
      | .ptr p _ =>
        if op == "+=" || op == "-=" then
-         if noObject p then .error (.IncompleteType p) else resolveIntType enumTypes rTy *> .ok ()
+         if noObject p then .error (.IncompleteType p)
+         else if (fltOf rTy).isSome then .error (.BadOperands op lTy rTy)
+         else resolveIntType enumTypes rTy *> .ok ()
        else .error (.NotScalar lTy)
-     | _ => resolveIntType enumTypes lTy *> resolveIntType enumTypes rTy *> .ok ())
+     | _ =>
+       if intOnly op && ((fltOf lTy).isSome || (fltOf rTy).isSome) then
+         .error (.BadOperands op lTy rTy)
+       else checkArith enumTypes lTy *> checkArith enumTypes rTy)
   checkModifiable lTy lhs
 
 -- Check call argument types against parameter types (C11 6.5.2.2p2), each
@@ -897,6 +925,9 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
     typeOf ctx enumConsts enumTypes l >>= fun lTy =>
     typeOf ctx enumConsts enumTypes r >>= fun rTy =>
     let (lTy, rTy) := (decay lTy, decay rTy)
+    -- C11 6.5.6p2: a pointer's other operand is an integer
+    let intSide (t : CType) : Except TypeError Unit :=
+      if (fltOf t).isSome then .error (.BadOperands op lTy rTy) else resolveIntType enumTypes t *> .ok ()
     -- C11 6.5.6p3, p9, 6.5.8p2: two pointers to compatible types, each up
     -- to its own top-level const, subtract to a ptrdiff_t, long on x86-64,
     -- or compare to an int
@@ -912,8 +943,8 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
         else .error (.BadOperands op lTy rTy)
       -- C11 6.5.6p2, p3, p8: a pointer plus or minus an integer, or an
       -- integer plus a pointer, is a pointer of the same type
-      | "+", .ptr p _, _ | "-", .ptr p _, _ => resolveIntType enumTypes rTy *> .ok (.ptr p false)
-      | _, _, .ptr p _ => resolveIntType enumTypes lTy *> .ok (.ptr p false)
+      | "+", .ptr p _, _ | "-", .ptr p _, _ => intSide rTy *> .ok (.ptr p false)
+      | _, _, .ptr p _ => intSide lTy *> .ok (.ptr p false)
       | _, _, _ => .error (.BadOperands op lTy rTy)
     -- C11 6.5.8p2: both pointers to object types (void among them), so
     -- never to a function
@@ -929,6 +960,13 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
       checkEqOperands enumTypes op l lTy r rTy *> .ok (.scalar ⟨true, .int_⟩ false)
     else if op == "&&" || op == "||" then
       checkTruthy enumTypes lTy *> checkTruthy enumTypes rTy *> .ok (.scalar ⟨true, .int_⟩ false)
+    -- C11 6.5.5p2, 6.5.7p2, 6.5.10p2 to 6.5.12p2: no floating operand of
+    -- %, a shift or a bitwise operator; 6.5.8p6: a comparison is an int
+    else if (fltOf lTy).isSome || (fltOf rTy).isSome then
+      if intOnly op then .error (.BadOperands op lTy rTy)
+      else if op == "<" || op == "<=" || op == ">" || op == ">=" then
+        checkArith enumTypes lTy *> checkArith enumTypes rTy *> .ok (.scalar ⟨true, .int_⟩ false)
+      else arithType enumTypes lTy rTy
     else
     resolveIntType enumTypes lTy >>= fun li =>
     resolveIntType enumTypes rTy >>= fun ri =>
@@ -946,7 +984,10 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
     if op == "!" then
       -- C11 6.5.3.3p1, p5: a pointer operand is accepted; result is plain int
       checkTruthy enumTypes ty *> .ok (.scalar ⟨true, .int_⟩ false)
-    else
+    else match fltOf ty with
+      -- C11 6.5.3.3p1: ~ takes an integer, - and + any arithmetic operand
+      | some d => if op == "~" then .error (.BadOperands op ty ty) else .ok (.float d false)
+      | none =>
       resolveIntType enumTypes ty >>= fun it =>
       .ok (.scalar (promoteType it) false)
   | .index b i =>
@@ -954,7 +995,7 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
     -- own type, which is an array again for a multidimensional array
     typeOf ctx enumConsts enumTypes b >>= fun ty =>
     typeOf ctx enumConsts enumTypes i >>= fun iTy =>
-    resolveIntType enumTypes iTy *>
+    (if (fltOf iTy).isSome then .error (.BadOperands "[]" ty iTy) else resolveIntType enumTypes iTy *> .ok ()) *>
     match ty with
     | .ptr p _ | .array p _ =>
       if noObject p then .error (.IncompleteType p) else .ok p
@@ -971,10 +1012,7 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
     | .void _, .void _ => .ok (.void false)
     -- C11 6.5.15p3, p6: a pointer arm; otherwise the arithmetic rule
     | .ptr _ _, _ | _, .ptr _ _ => checkTernaryPtrs enumTypes tTy fTy t f
-    | _, _ =>
-      resolveIntType enumTypes tTy >>= fun ti =>
-      resolveIntType enumTypes fTy >>= fun fi =>
-      .ok (.scalar (convType ti fi) false)
+    | _, _ => arithType enumTypes tTy fTy
   -- C11 6.5.17p2: the left operand is evaluated, so it is checked too
   | .comma a b => typeOf ctx enumConsts enumTypes a *> decay <$> typeOf ctx enumConsts enumTypes b
   | .incdec _ _ tgt =>
@@ -985,6 +1023,7 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
     match ty with
     -- C11 6.5.2.4p2: p++ moves a pointer by one element, a complete object
     | .ptr p _ => if noObject p then .error (.IncompleteType p) else .ok (stripTopConst ty)
+    | .float d _ => .ok (.float d false)
     | _        => resolveIntType enumTypes ty >>= fun it => .ok (.scalar it false)
   | .assign op lhs rhs =>
     typeOf ctx enumConsts enumTypes lhs >>= fun lTy =>

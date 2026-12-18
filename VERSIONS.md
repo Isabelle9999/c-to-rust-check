@@ -64,7 +64,13 @@ and by cast (6.3.1.2, 6.3.1.4, 6.3.1.5): an integer rounded once to
 nearest even, a `double` out of `float`'s range an infinity, a NaN
 converted on its bits; a floating value out of an integer type's range,
 an infinity or a NaN, is the new trap `floatRange` (J.2 17) in detection
-mode and plain gcc's `-O0` value in defined mode.
+mode and plain gcc's `-O0` value in defined mode.  Floating operators
+(6.3.1.8, 6.5.3.3, 6.5.5 to 6.5.16): `+ - * /` through `Float32` and
+`Float` with SSE's NaN rules on the bits, unary `+` and `-`, the
+comparisons, `! && ||`, `?:`, conditions, `++ --` and compound
+assignment; `%`, the bitwise operators, shifts and `~` on a floating
+operand, a floating `switch` and a floating side of pointer arithmetic
+are `BadOperands`.  The front end emits unary `+`, which it rejected.
 
 Semantics version 22 → 23: `fread` (C11 7.21.8.1, ADR 0040) on the
 standard streams, a step of `ioCall` as `fgets` is: the stream, then the

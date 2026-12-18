@@ -99,6 +99,15 @@ def usualArithType (t : Target) (a b : IntType) : IntType :=
       -- neither: both convert to the unsigned version of the signed type
       ⟨false, ts.rank⟩
 
+-- C11 6.3.1.8 with a floating operand: each operand's floating type (some
+-- dbl) or none for an integer one; the common type is double when either
+-- is, else float, and none when neither is floating. Shared by Eval.lean's
+-- conv and Types.lean's arithType, as usualArithType is
+def usualFltType : Option Bool → Option Bool → Option Bool
+  | some a, some b => some (a || b)
+  | some a, none | none, some a => some a
+  | none, none => none
+
 -- block identifier: index into Mem.blocks
 abbrev BlockId := Nat
 
@@ -239,6 +248,11 @@ def fltToFlt (src dst : Bool) (b : Nat) : Nat :=
     if b / 2 ^ 23 % 2 ^ 8 == 255 && b % 2 ^ 23 != 0 then
       b / 2 ^ 31 * 2 ^ 63 + 0x7ff8000000000000 + b % 2 ^ 22 * 2 ^ 29
     else (Float32.ofBits (UInt32.ofNat b)).toFloat.toBits.toNat
+
+-- a NaN's bits: the exponent all ones, the fraction not 0
+def fltNaN (dbl : Bool) (b : Nat) : Bool :=
+  let mw := if dbl then 52 else 23
+  b / 2 ^ mw % 2 ^ (if dbl then 11 else 8) == (if dbl then 2047 else 255) && b % 2 ^ mw != 0
 
 -- Reduce the five concrete powers to numerals so omega can handle modular arithmetic.
 -- rfl suffices because Lean's kernel evaluates these definitionally.

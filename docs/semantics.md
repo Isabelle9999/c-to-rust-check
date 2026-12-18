@@ -611,6 +611,7 @@ this semantics does.
 | Read of a never-written struct or union whose address is never taken, copied whole (6.3.2.1p2) | Undefined behavior | Copied, bytes and all; no trap: every struct and union is a memory object, and a struct value is never a trap representation (6.2.6.1p6); a member read from the copy is still an indeterminate value (§5.3) |
 | A bit-field store sharing a byte no store has written, or storing an indeterminate value | The other bits of that byte stay indeterminate; an indeterminate value stored stays one | The byte's other bits are taken as 0, and an indeterminate value is stored as 0 bits, in both modes: a gap in detection mode, which reports no `.indetUse` where clang's memory sanitizer reports the use (§5.17) |
 | Expression evaluation order | Unspecified | Fixed left-to-right (elaborator makes all side-effecting subexpressions explicit before evaluation) |
+| The sign and payload of a NaN a floating operation gives (`0.0 / 0.0`, a NaN plus a NaN, `-` of a NaN) | Unspecified: Annex F and IEC 60559 do not say which NaN an operation gives, nor its sign | x86-64 SSE's, on the bits: a NaN operand propagates, quieted, of two the left operand's; an invalid operation on no NaN gives the default NaN, negative and quiet (`0xffc00000`, `0xfff8000000000000`); unary `-` flips the sign bit only. Clang's `-O0` agrees; gcc's `-O0` keeps the right operand's NaN of two under `+` or `*` in some operand forms (§5.23) |
 | `malloc(0)`, a `calloc` with a zero factor, and `realloc(p, 0)` | Implementation-defined (7.22.3) | A request of size zero is a unique non-null block of no bytes, out of bounds to dereference and fine to free; `realloc(p, 0)` frees `p` and gives null — as glibc and the address sanitizer settle them (§5.15) |
 | A `malloc`, `calloc` or `realloc` request over 16 MiB, or one that takes the live allocated blocks' total over 16 MiB | Defined: any allocation may give a null pointer (7.22.3), and gcc, clang and the address sanitizer give a block | A null pointer (`heapNew`, `maxObj`, `Mem.heapLive`), so the result differs from every native build: a program that checks it takes its own null path, one that does not traps where it uses the null pointer (§5.15) |
 | Right-shift of negative signed integer | Implementation-defined | Arithmetic (sign-extending) shift on every signed type, since `x86_64.arithRShift = true` |
@@ -664,7 +665,7 @@ under):
 |---|---|
 | `UnboundVar name` | a `var` (or `call`) name not in `ctx.vars` / `ctx.funcs` |
 | `UnknownEnum name` | an `enumConst` not in `enumConsts`, or an `enum` `CType` whose tag is not in `enumTypes` |
-| `NotScalar ty` | a type that is not an integer where one is required: an arithmetic operand (a pointer only under `+` and `-`, or `<`, `<=`, `>` and `>=` against a pointer, §5.2), an index, an index base other than an array or a pointer, a switch controlling expression (6.8.4.2p1); or an array as an assignment destination (6.5.16p2); or a void expression's value used (6.3.2.2p1, §5.12; beside `==` or `!=` it is `BadOperands`) |
+| `NotScalar ty` | a type that is not an integer where one is required, nor floating where an arithmetic type is: an arithmetic operand (a pointer only under `+` and `-`, or `<`, `<=`, `>` and `>=` against a pointer, §5.2), an index, an index base other than an array or a pointer, a switch controlling expression that is not floating (6.8.4.2p1); or an array as an assignment destination (6.5.16p2); or a void expression's value used (6.3.2.2p1, §5.12; beside `==` or `!=` it is `BadOperands`) |
 | `NotArithmetic ty` | reserved; not currently produced by any `typeOf` case |
 | `NotLvalue e` | the left-hand side of an `assign` is not a `var`, `index`, or `deref`, or the operand of `&` is not a `var`, `index` or `deref` (§5.2) |
 | `ArityMismatch callee expected got` | a `call`'s argument count doesn't match the callee's parameter count |
@@ -675,7 +676,7 @@ under):
 | `AssignToConst target` | an `assign` or `incdec` whose target (a `var`, `index`, or `deref`) has `const`-qualified type — see §5.2 |
 | `NotPointer ty` | unop `*`'s operand is not a pointer (§5.2) |
 | `NotAssignable want got` | a non-array, non-arithmetic, non-pointer-compatible assignment/initialization/argument/return pairing (§5.2) |
-| `BadOperands op l r` | `==`/`!=`, or `?:`'s arms, between operand types that are neither both arithmetic nor pointer-compatible; or `-`, `<`, `<=`, `>` or `>=` between two pointers whose pointees are not compatible (§5.2) |
+| `BadOperands op l r` | `==`/`!=`, or `?:`'s arms, between operand types that are neither both arithmetic nor pointer-compatible; or `-`, `<`, `<=`, `>` or `>=` between two pointers whose pointees are not compatible (§5.2); or a floating operand of `%`, `&`, `|`, `^`, `<<`, `>>`, `~` or their compound assignments (6.5.5p2, 6.5.7p2, 6.5.10p2 to 6.5.12p2, 6.5.3.3p1), a floating `switch` controlling expression (6.8.4.2p1, `switch` with `l` = `r`), or a floating integer side of a pointer's `+`, `-`, `+=`, `-=` or subscript (6.5.6p2, 6.5.2.1p1, `[]`) (§5.23) |
 | `DuplicateCase v` | two switch case constants equal after conversion to the switch's own promoted controlling type (6.8.4.2p3) |
 | `DuplicateDefault` | a switch with more than one `default` label (6.8.4.2p3) |
 | `NotConstant e` | a case label or `_Static_assert` condition that is not an integer constant expression, or whose evaluation traps or overflows (6.6p4, p6; §5) |
@@ -4458,9 +4459,48 @@ ADR `0041-floats.md`.  `float` and `double` are the real floating types
   its members and elements reached as any object's; a `double` constant
   is a value of `double`, a `float` one of `float`.  A static's
   floating initializer is not yet a constant expression
-  (`NotConstantInit`).  Arithmetic, comparisons,
-  conditions and `switch` on a floating operand are type errors for now
-  (`NotScalar`); a floating bit-field is rejected (6.7.2.1p5).
+  (`NotConstantInit`).  A floating bit-field is rejected (6.7.2.1p5).
+- **Operators.**  The usual arithmetic conversions (6.3.1.8) with a
+  floating operand convert the other to `double` when either is
+  `double`, else to `float` (`usualFltType`, which `typeOf`'s
+  `arithType` and `conv` share as they share `usualArithType`), an
+  integer rounded once as below; `FLT_EVAL_METHOD` is 0, so a `float`
+  operation is computed in `float`.  `+ - * /` compute a `float` through
+  Lean's `Float32` and a `double` through `Float`, each rounded to
+  nearest even (F.3), and then x86-64 SSE's NaN rules are applied on the
+  bits (`applyFlt`), since Lean canonicalizes NaNs: a NaN operand
+  propagates, quieted, and of two NaNs the left operand's; an invalid
+  operation with no NaN operand (`inf - inf`, `0 * inf`, `0 / 0`, `inf /
+  inf`) gives the default NaN, negative and quiet, `0xffc00000` or
+  `0xfff8000000000000`.  Division by zero gives an infinity, or the
+  default NaN for `0 / 0`, never `divByZero`, in either mode; overflow
+  gives an infinity; no floating operation traps (F.9).  Unary `-` flips
+  the sign bit only, so a NaN keeps its payload, quiet or signaling;
+  unary `+` is its promoted operand (6.5.3.3p2), on an integer operand
+  too.  `< <= > >= == !=` compare values: -0 equals +0, and with a NaN
+  operand each is false but `!=`, which is true (6.5.8p6, 6.5.9p3,
+  F.9.3).  `!`, `&&`, `||`, `?:`'s condition and every statement's
+  condition compare with 0 (`isZero`), so either zero is false and a NaN
+  or a subnormal true.  `?:` with arithmetic arms has their common type
+  (6.5.15p5).  `++`, `--` and `x op= y` (6.5.16.2p3) keep their lowering:
+  `x + 1` with the `int` 1 converted by the usual conversions, `x op y`
+  likewise, and the result converted back to `x`'s type, so `int i = 3;
+  i += 0.5` leaves 3, `float f; f *= 3` multiplies in `float`, and a
+  result out of `x`'s integer type's range traps `floatRange` in
+  detection mode as any conversion does.  An indeterminate operand gives
+  an indeterminate result, a floating divisor too, no value of which is
+  undefined.  Of two NaNs under `+` or `*`, gcc's `-O0` keeps the one
+  its operand order puts first, which depends on the operands' form (a
+  variable, a call, a conversion) and not on their order: `a + b` of two
+  variables keeps `a`'s, `f() * g()` of two calls `g()`'s; clang keeps
+  the left operand's throughout, as the semantics does (§5 deviation
+  table).
+- **Rejections.**  `%`, `&`, `|`, `^`, `<<`, `>>` and `~` with a floating
+  operand, and their compound assignments, a `switch` whose controlling
+  expression is floating (6.8.4.2p1), and pointer arithmetic, `+=`, `-=`
+  or a subscript whose integer side is floating (6.5.6p2, 6.5.2.1p1) are
+  `BadOperands op l r` with the operand types (`l` = `r` for `~` and
+  `switch`, `op` `[]` for a subscript).
 - **Conversions.**  Every integer type converts to both floating types,
   both to every integer type, and each to the other, implicitly at an
   assignment, an initialization, a prototyped argument and a return
@@ -4538,8 +4578,24 @@ result is gcc's and clang's at `-O0` through a driver, clang's ten
 differing rows listed by name in `clangVals`; in detection mode each
 out-of-range case traps `floatRange` on its conversion's line and every
 other gives its defined-mode result.
+`tests/locations/fltops.c` (`runFltOps`): `+ - * /` and the six
+comparisons on every pair of 14 `float` and 14 `double` values (each
+zero, 1, -1.5, 2^24 or 2^53, 3, 0.1, each infinity, quiet and signaling
+NaNs of either sign with payloads, the least subnormal and the greatest
+finite), so two NaNs in both orders under each operator; each value as
+the condition of `if`, `!`, `&&`, `||`, `?:`, `while`, `for` and `do`;
+and operands of different types, `16777216.0f + 1`, `0.0 * -1`, `inf -
+inf`, `0 / 0`, `1 / 0`, unary `-` and `+` of NaNs, `?:` with `int` and
+`double` arms, `++` and `--` on `float` and `double`, `int i; i += 0.5`,
+`float f; f *= 3` and mixed comparisons.  Every result is returned as
+its bits or as an integer and is clang's at `-O0` through a driver, and
+gcc's but for the three rows `gccVals` lists, two NaNs under `+` or `*`
+in a form gcc orders the other way; the named rows are checked against
+their bits too, and detection mode gives the same results.  The
+rejections above, each for its reason.
 `tests/test_frontend.py`: `test_float_types`, `test_float_type_rejects`,
-`test_float_constants` and `test_float_constant_rejects`.
+`test_float_constants`, `test_float_constant_rejects` and
+`test_unary_plus`.
 
 ---
 

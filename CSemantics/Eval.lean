@@ -45,9 +45,16 @@ private def ctdiv (a b : Int) : Int :=
 
 private def ctmod (a b : Int) : Int := a - b * ctdiv a b
 
+-- the floating type of a floating value, determinate or not
+def fltTy : Value → Option Bool
+  | .flt d _                => some d
+  | .indet (.float d _) _   => some d
+  | _                       => none
+
 -- C11 6.3.1.8 usual arithmetic conversions (after promotion, rank ≥ int).
 -- usualArithType (Runtime.lean) picks the common result type; shared with
--- Types.lean's convType so the static and dynamic results cannot drift.
+-- Types.lean's convType so the static and dynamic results cannot drift; a
+-- floating operand's by usualFltType, shared with Types.lean's arithType
 def conv (a b : Value) : Value × Value :=
   let a := promote a; let b := promote b
   match intTy a, intTy b with
@@ -57,7 +64,16 @@ def conv (a b : Value) : Value × Value :=
       | .indet _ o => .indet (.scalar ty false) o
       | v        => mkVal ty v.toIntVal
     (to a, to b)
-  | _, _ => (a, b)
+  | _, _ =>
+    match usualFltType (fltTy a) (fltTy b) with
+    | some d =>
+      let to : Value → Value
+        | .flt s x   => .flt d (fltToFlt s d x)
+        | .int _ n   => .flt d (intToFlt d n)
+        | .indet _ o => .indet (.float d false) o
+        | v          => v
+      (to a, to b)
+    | none => (a, b)
 
 -- unified arithmetic for all integer types; a b are already same type ty
 -- C11 6.5p5: in detection mode a signed result outside its type traps
@@ -97,9 +113,43 @@ def applyBinopSame (det : Bool) (op : String) (ty : IntType) (a b : Int) :
              return mkVal ty (Int.ofNat (ua ^^^ ub))
   | _    => throw (.notCore op)
 
+-- C11 6.5.5, 6.5.6, F.3 on a b of one floating type: + - * / rounded to
+-- nearest even through Float32 or Float, then SSE's NaN rules on the bits,
+-- since Lean canonicalizes NaNs: a NaN operand, the left one first,
+-- propagates quieted, and an invalid operation on none gives the default
+-- NaN, negative and quiet; never a trap (F.9). 6.5.8p6, 6.5.9p3: a
+-- comparison is false with a NaN but for !=, and -0 equals +0
+def applyFlt (op : String) (dbl : Bool) (a b : Nat) : Except Trap Value := do
+  let q := 2 ^ (if dbl then 51 else 22)
+  let quiet (x : Nat) := if x / q % 2 == 1 then x else x + q
+  -- a float widens exactly, so it compares as a double
+  let (x, y) := (Float.ofBits (.ofNat (fltToFlt dbl true a)), Float.ofBits (.ofNat (fltToFlt dbl true b)))
+  let cmp (r : Bool) : Except Trap Value := return mkVal ⟨true, .int_⟩ (if r then 1 else 0)
+  match op with
+  | "<"  => cmp (decide (x < y))
+  | "<=" => cmp (decide (x ≤ y))
+  | ">"  => cmp (decide (x > y))
+  | ">=" => cmp (decide (x ≥ y))
+  | "==" => cmp (x == y)
+  | "!=" => cmp (x != y)
+  | "+" | "-" | "*" | "/" =>
+    if fltNaN dbl a then return .flt dbl (quiet a)
+    if fltNaN dbl b then return .flt dbl (quiet b)
+    let r := if dbl then
+        let (x, y) := (Float.ofBits (.ofNat a), Float.ofBits (.ofNat b))
+        (match op with | "+" => x + y | "-" => x - y | "*" => x * y | _ => x / y).toBits.toNat
+      else
+        let (x, y) := (Float32.ofBits (.ofNat a), Float32.ofBits (.ofNat b))
+        (match op with | "+" => x + y | "-" => x - y | "*" => x * y | _ => x / y).toBits.toNat
+    return .flt dbl (if fltNaN dbl r then (if dbl then 0xfff8000000000000 else 0xffc00000) else r)
+  | _ => throw (.notCore op)
+
 def applyBinop (det : Bool) (op : String) : Value → Value → Except Trap Value
   | .int ta a, .int tb b =>
     if ta == tb then applyBinopSame det op ta a b
+    else throw (.notCore "type-mismatch")
+  | .flt da a, .flt db b =>
+    if da == db then applyFlt op da a b
     else throw (.notCore "type-mismatch")
   -- D5: an indeterminate divisor traps; any other indeterminate operand
   -- makes the result indeterminate
@@ -115,7 +165,14 @@ def applyBinop (det : Bool) (op : String) : Value → Value → Except Trap Valu
       else if ["<", "<=", ">", ">=", "==", "!="].contains op then
         return .indet (.scalar ⟨true, .int_⟩ false) o
       else return .indet (.scalar ty false) o
-    | _, _ => throw (.notCore "ptr-op")
+    | _, _ =>
+      -- a floating divisor never traps (F.9), so it is not checked
+      match fltTy a with
+      | some d =>
+        if ["<", "<=", ">", ">=", "==", "!="].contains op then
+          return .indet (.scalar ⟨true, .int_⟩ false) o
+        else return .indet (.float d false) o
+      | none => throw (.notCore "ptr-op")
 
 -- C11 6.5.7p3: each operand promoted separately (not conv's common type);
 -- the result has the promoted left operand's type; overflow is checked
@@ -146,10 +203,15 @@ private def evalShift (det shl : Bool) (lv rv : Value) : Except Trap Value := do
 private def evalUnop (det : Bool) (op : String) (v : Value) : Except Trap Value :=
   let v := promote v
   match op with
+  -- a floating value's sign bit flipped, a NaN's payload kept unquieted
   | "-" => match v with
              | .int ty a => checked det ty (-a)
+             | .flt d b  => let s := 2 ^ (if d then 63 else 31)
+                            return .flt d (if b ≥ s then b - s else b + s)
              | .indet ty o => return .indet ty o
              | _         => throw (.notCore "ptr-op")
+  -- 6.5.3.3p2: the promoted operand
+  | "+" => return v
   | "!" => match v with
              | .indet _ o => return .indet (.scalar ⟨true, .int_⟩ false) o
              | v        => return mkVal ⟨true, .int_⟩ (if isZero v then 1 else 0)

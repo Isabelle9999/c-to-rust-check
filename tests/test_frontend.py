@@ -43,7 +43,7 @@ _REJECTIONS = [
     ),
     ("bitfield", "RejectBitfield"),
     ("label_decl", "RejectUnsupported(label on a declaration)"),
-    ("unsupported", "RejectUnsupported(UnaryOp.op=+)"),
+    ("unsupported", "RejectUnsupported(inline function)"),
     ("volatile", "RejectVolatile"),
 ]
 
@@ -713,6 +713,22 @@ def test_float_constant_rejects(tmp_path: Any) -> None:
         assert result.returncode == 2, src
         want = f"t{i}.c:{error}"
         assert result.stderr.strip().endswith(want), f"{src}: {result.stderr}"
+
+
+def test_unary_plus(tmp_path: Any) -> None:
+    """unary + on an int and on a double, each a unop of its operand
+    (6.5.3.3p1, p2)."""
+    path = tmp_path / "t.c"
+    path.write_text("int f(int x) { return +x; }\ndouble g(double y) { return +y; }\n")
+    result = subprocess.run(
+        ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    fns = json.loads(result.stdout)["functions"]
+    assert [fn["body"][0]["value"] for fn in fns] == [
+        {"e": {"kind": "var", "name": "x"}, "kind": "unop", "op": "+"},
+        {"e": {"kind": "var", "name": "y"}, "kind": "unop", "op": "+"},
+    ]
 
 
 def test_volatile_rejected() -> None:
@@ -2084,8 +2100,8 @@ def test_preprocess_rejects(tmp_path: Any) -> None:
     header's quote include not found from its own directory, as the
     native builds find none."""
     (tmp_path / "std.h").write_text("int a;\n#include <setjmp.h>\n")
-    (tmp_path / "plus.h").write_text("int h(void) { return +1; }\n")
-    (tmp_path / "tab.h").write_text("int h(void) {\treturn  +1; }\n")
+    (tmp_path / "plus.h").write_text('int h(void) { return L"a"[0]; }\n')
+    (tmp_path / "tab.h").write_text('int h(void) {\treturn  L"a"[0]; }\n')
     (tmp_path / "sub").mkdir()
     (tmp_path / "sub" / "a.h").write_text('#include "t.h"\n')
     (tmp_path / "t.h").write_text("int t;\n")
@@ -2098,9 +2114,13 @@ def test_preprocess_rejects(tmp_path: Any) -> None:
         ),
         ("#error stop here\n", "t2.c:1:2", "preprocessor: #error stop here"),
         ('#include "std.h"\n', "std.h:2:10", "include <setjmp.h>"),
-        ('#include "plus.h"\n', "plus.h:1:23", "UnaryOp.op=+"),
-        ('#include "tab.h"\n', "tab.h:1:24", "UnaryOp.op=+"),
-        ("int g(void) {\n\t\treturn  1  +  +2;\n}\n", "t6.c:2:18", "UnaryOp.op=+"),
+        ('#include "plus.h"\n', "plus.h:1:22", "wide or UTF string literal"),
+        ('#include "tab.h"\n', "tab.h:1:23", "wide or UTF string literal"),
+        (
+            'int g(void) {\n\t\treturn  1  +  L"a"[0];\n}\n',
+            "t6.c:2:17",
+            "wide or UTF string literal",
+        ),
         (
             '#include "sub/a.h"\n',
             "sub/a.h:1:10",

@@ -2812,6 +2812,8 @@ class Exporter:
         op = node.op
         if op == "-":
             return {"e": self._expr(node.expr), "kind": "unop", "op": "-"}
+        if op == "+":
+            return {"e": self._expr(node.expr), "kind": "unop", "op": "+"}
         if op == "!":
             return {"e": self._expr(node.expr), "kind": "unop", "op": "!"}
         if op == "~":

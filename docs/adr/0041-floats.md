@@ -31,9 +31,27 @@ returns them.
   distinct, so in detection mode a `float` object read through an
   `unsigned int` or a `double` lvalue traps `aliasViolation`; a character
   type still reads every byte.
-- Until operators land, arithmetic, conditions and `switch` on a
-  floating value are type errors. A floating value is zero when its bits
-  but the sign are 0 (6.3.1.2).
+- A floating value is zero when its bits but the sign are 0 (6.3.1.2),
+  so either zero is false as a condition and a NaN true.
+- Operators: the usual arithmetic conversions with a floating operand
+  give `double` when either operand is, else `float` (`usualFltType`,
+  shared by the type checker and the run as `usualArithType` is). `+ - *
+  /` compute through Lean's `Float32` or `Float`, correctly rounded,
+  then apply x86-64 SSE's NaN rules on the bits, since Lean canonicalizes
+  NaNs: a NaN operand propagates, quieted, of two NaNs the left
+  operand's, SSE's first source; an invalid operation on no NaN gives the
+  default NaN, `0xffc00000` or `0xfff8000000000000`. Division by zero
+  gives an infinity or a NaN, never `divByZero`, in either mode. Unary
+  `-` flips the sign bit only, a NaN's payload kept unquieted; unary `+`
+  is the promoted operand, and the front end now emits it. Comparisons
+  are on values: -0 equals +0, and with a NaN each is false but `!=`.
+  `!`, `&&`, `||`, `?:` and every condition compare with 0. `++`, `--`
+  and compound assignment keep their lowering through the usual
+  conversions and a conversion back.
+- `%`, the bitwise operators, the shifts and `~` with a floating
+  operand, their compound assignments, a floating `switch` and a
+  floating integer side of pointer arithmetic or a subscript are
+  `BadOperands`.
 - Conversions between every integer type and both floating types, and
   between `float` and `double`, implicit (assignment, initialization, a
   prototyped argument, a return) and by cast; the elaborator makes each
@@ -93,14 +111,22 @@ gcc and clang give each constant of `tests/locations/fltconsts.c` the
 bits the front end gives it. C11 6.3.1.2, 6.3.1.4, 6.3.1.5, 6.5.4p4,
 6.5.16.1p1, F.4 and F.6; gcc and clang at `-O0` give every conversion of
 `tests/locations/fltconv.c` the result the semantics gives it, but for
-clang's listed rows.
+clang's listed rows. C11 6.3.1.8, 6.5.3.3, 6.5.5 to 6.5.16, F.3 and
+F.9; clang at `-O0` gives every case of `tests/locations/fltops.c`, the
+operators on every pair of 14 special values of each type, two NaNs in
+both orders among them, the result the semantics gives it, and gcc at
+`-O0` too but for three rows: of two NaNs under `+` or `*`, gcc keeps
+the one its operand order puts first, and that order depends on the
+operands' form, a variable, a call or a conversion, not on which is
+left; with two variables it is the left one's.
 
 ## Consequences
 
 Schema 27 and semantics version 24. Every corpus program runs in the same
-steps. A program that only declares, copies, passes or converts floating
-values runs; one with floating arithmetic is a type error until the
-later steps. Detection mode has one more trap, `floatRange`.
+steps. A program that declares, copies, passes, converts, computes with
+or compares floating values runs. Detection mode has one more trap,
+`floatRange`. A NaN result's sign and payload are SSE's, a row of the
+deviation table, since C leaves them unspecified.
 
 ## Alternatives considered
 
@@ -117,4 +143,8 @@ to `float` through `double`: two roundings, so `0x8000008000000001` gives
 `0x5f000000`, not `0x5f000001`. Converting a NaN through Lean's own
 conversions: its payload would be lost. Clang's value in defined mode
 for an out-of-range conversion: the oracle's plain gcc build is the one
-defined mode follows elsewhere.
+defined mode follows elsewhere. Lean's own NaN results: they are
+canonical, positive, where SSE's default NaN is negative, and they lose
+a NaN operand's payload. Following gcc's choice of two NaNs under `+`
+and `*`: it is not a function of the operands' values and order, so no
+rule on values reproduces it.
