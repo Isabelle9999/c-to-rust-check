@@ -533,6 +533,11 @@ private def checkConvExpr (ctx : TyCtx) (enumConsts : List String) (enumTypes : 
       if wp == gp then .ok () else .error ⟨curLoc, .ConversionMismatch fn site want got⟩
     | .ptr _ _, _ | _, .ptr _ _ =>
       .error ⟨curLoc, .ConversionMismatch fn site want got⟩
+    -- a floating value unconverted only into its own floating type
+    | .float w _, .float g _ =>
+      if w == g then .ok () else .error ⟨curLoc, .ConversionMismatch fn site want got⟩
+    | .float _ _, _ | _, .float _ _ =>
+      .error ⟨curLoc, .ConversionMismatch fn site want got⟩
     | _, _ =>
       match resolveIntType enumTypes want, resolveIntType enumTypes got with
       | .ok w, .ok g => if w == g then .ok () else .error ⟨curLoc, .ConversionMismatch fn site want got⟩

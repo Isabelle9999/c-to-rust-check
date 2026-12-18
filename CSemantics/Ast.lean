@@ -37,6 +37,9 @@ inductive CType where
   -- C11 6.2.5p19: no values; a function's result, a pointer's pointee or a
   -- cast's type, never an object's
   | void   (isConst : Bool)
+  -- C11 6.2.5p10: float (dbl false), binary32, or double (dbl true),
+  -- binary64 (Annex F)
+  | float  (dbl isConst : Bool)
   -- C11 6.2.5p20: a function type names its result and its parameters'
   -- types; it carries no qualifier (6.7.3p9) and is never an object's type.
   -- no variadic case: the front end rejects an ellipsis parameter

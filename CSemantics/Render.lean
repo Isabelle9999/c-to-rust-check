@@ -34,6 +34,8 @@ private def renderDecl : CType → String → String
   | .struct n _ _ c, d => (if c then "const " else "") ++ (libTag n).getD ("__s_" ++ n) ++
       (if d.isEmpty then "" else " " ++ d)
   | .void c, d      => (if c then "const " else "") ++ "void" ++ (if d.isEmpty then "" else " " ++ d)
+  | .float b c, d   => (if c then "const " else "") ++ (if b then "double" else "float") ++
+      (if d.isEmpty then "" else " " ++ d)
   | .array e len, d => renderDecl e (d ++ "[" ++ toString len ++ "]")
   -- a function type's parameters follow the declarator (6.7.6.3); none is
   -- (void), a prototype (p10), as () declares none (p14)

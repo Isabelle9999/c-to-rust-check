@@ -130,23 +130,27 @@ inductive Indet where
 -- bytes of storage o; it is copied and computed with until a use traps
 -- agg: a struct or union value of type ty, its object's bytes, padding and
 -- never-written bytes included (6.2.6.1p6: never a trap representation)
+-- flt: bits is always below 2^32 for float (dbl false), 2^64 for double;
+-- the value's bit pattern, a NaN's payload included
 inductive Value where
   | int (ty : IntType) (v : Int)
   | ptr (pointee : CType) (p : Ptr)
   | indet (ty : CType) (o : Indet)
   | agg (ty : CType) (cells : List Memval)
+  | flt (dbl : Bool) (bits : Nat)
   deriving Repr, BEq
 
 instance : Inhabited Value := ⟨.int ⟨true, .int_⟩ 0⟩
 
 -- extract the stored integer; a pointer gives its address, so converting
--- one to _Bool compares it with null (6.3.1.2); an indeterminate value has
--- none, and every caller handles it first
+-- one to _Bool compares it with null (6.3.1.2); an indeterminate value or a
+-- floating one has none, and every caller handles it first
 def Value.toIntVal : Value → Int
   | .int _ v => v
   | .ptr _ p => p.addr
   | .indet _ _ => 0
   | .agg _ _ => 0
+  | .flt _ _ => 0
 
 -- wrap v into ty's range using x86_64 widths.
 -- Int.% is Euclidean: r ∈ [0, m).  Nested if lets proofs split on ty.signed first,

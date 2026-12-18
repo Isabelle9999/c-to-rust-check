@@ -233,6 +233,7 @@ def resolveIntType (enumTypes : List CEnumDef) (ty : CType) :
   | .ptr _ _      => .error (.NotScalar ty)
   | .struct _ _ _ _ => .error (.NotScalar ty)
   | .void _       => .error (.NotScalar ty)
+  | .float _ _    => .error (.NotScalar ty)
   | .fn _ _       => .error (.NotScalar ty)
   | .enum n _     =>
     match enumTypes.find? (fun e => e.name == n) with
@@ -345,6 +346,7 @@ def topConst : CType → Bool
   | .array e _        => topConst e
   | .struct _ _ _ c   => c
   | .void c           => c
+  | .float _ c        => c
   | .fn _ _           => false
 
 -- drop only a type's own top-level const; nested consts (a pointer's pointee)
@@ -356,6 +358,7 @@ def stripTopConst : CType → CType
   | .ptr p _     => .ptr p false
   | .struct t s a _ => .struct t s a false
   | .void _      => .void false
+  | .float d _   => .float d false
   | other        => other
 
 -- no const of the type's own, an array's elements' included: for an object
@@ -373,6 +376,7 @@ def addConst : CType → CType
   | .array e n       => .array (addConst e) n
   | .struct t s a _  => .struct t s a true
   | .void _          => .void true
+  | .float d _       => .float d true
   | .fn r ps         => .fn r ps
 
 -- C11 6.3.2.1p3: an array used as a value is a pointer to its first element;
@@ -445,6 +449,9 @@ def checkAssignable (enumTypes : List CEnumDef) (d : CType) (sExpr : CExpr) (sTy
   | .struct _ _ _ _, _ =>
     if stripTopConst d == stripTopConst sTy then .ok () else .error (.NotAssignable d sTy)
   | _, .struct _ _ _ _ => .error (.NotAssignable d sTy)
+  -- a floating source only into its own floating type, until conversions
+  | .float dd _, .float sd _ => if dd == sd then .ok () else .error (.NotAssignable d sTy)
+  | .float _ _, _ | _, .float _ _ => .error (.NotAssignable d sTy)
   | .ptr dPointee _, _ =>
     if isNullPtrConst enumTypes sExpr then .ok ()
     else match decay sTy with
@@ -862,7 +869,7 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
           | .fn _ _ => .error (.BadCast ty)
           | _       => resolveIntType enumTypes srcTy *> .ok ty
         | _ => .error (.BadCast ty)
-    | .array _ _ | .struct _ _ _ _ | .fn _ _ => .error (.BadCast ty)
+    | .array _ _ | .struct _ _ _ _ | .fn _ _ | .float _ _ => .error (.BadCast ty)
     | .scalar _ _ | .enum _ _ =>
       match srcTy with
       -- C11 6.3.2.3p6: a pointer to any integer type; to _Bool it is

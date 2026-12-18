@@ -8,13 +8,17 @@ def toInt : Value → Int
   | .ptr _ p => p.addr
   | .indet _ _ => 0
   | .agg _ _ => 0
+  | .flt _ _ => 0
 
--- zero test used for logical ops and short-circuit; a pointer is zero when null
+-- zero test used for logical ops and short-circuit; a pointer is zero when
+-- null; a floating value when it is either zero, its bits but the sign 0
+-- (6.3.1.2)
 def isZero : Value → Bool
   | .int _ v => v == 0
   | .ptr _ p => p.addr == 0
   | .indet _ _ => false
   | .agg _ _ => false
+  | .flt dbl b => b % 2 ^ (if dbl then 63 else 31) == 0
 
 -- C11 6.3.1.1 integer promotions: ranks below int → promote to signed int
 def promote : Value → Value
@@ -170,9 +174,12 @@ private def ctypeToIntType : CType → Option IntType
 -- void is never loaded or stored (the type checker rejects it), and sizes
 -- as one byte, so its size and alignment are positive; a function type is
 -- never loaded or stored either, and its one byte is what gives a
--- function's block a byte
+-- function's block a byte; a floating object moves as the unsigned integer
+-- of its size, its bits (loadVal, storeVal)
 def chunkOfType : CType → Chunk
   | .scalar it _     => .int it
+  | .float false _   => .int ⟨false, .int_⟩
+  | .float true _    => .int ⟨false, .long_⟩
   | .ptr _ _         => .ptr
   | .enum _ _        => .int ⟨true, .int_⟩
   | .array e _       => chunkOfType e
@@ -258,11 +265,13 @@ private def aliasRank : CType → Option Rank
 -- reverse refused (docs §5.14, deviation table); two pointers whose pointees are
 -- equal (6.7.6.1 gives no counterpart inside, so an int * read through
 -- void ** is refused); two arrays of one length and element; two structs or
--- unions of one tag
+-- unions of one tag; two floating types only of one size, each its own
+-- effective type and no integer's
 def aliasBase : CType → CType → Bool
   | .array e1 n1, .array e2 n2         => n1 == n2 && aliasBase e1 e2
   | .ptr p1 _, .ptr p2 _               => p1 == p2
   | .struct t1 _ _ _, .struct t2 _ _ _ => t1 == t2
+  | .float d1 _, .float d2 _           => d1 == d2
   | a, b => match aliasRank a, aliasRank b with
             | some r1, some r2 => r1 == r2 || (r1 == .char_ && r2 == .plainChar_)
             | _, _             => false
@@ -482,6 +491,7 @@ def loadVal (det : Bool) (mem : Mem) (ty : CType) (p : Ptr) (viaU := false) :
   if let .struct _ size _ _ := ty then
     return .agg ty (← (loadBytes mem p size).mapError memTrap)
   match ← (load mem (chunkOfType ty) p).mapError memTrap, ty with
+  | .int _ v, .float dbl _ => return .flt dbl v.toNat
   | .int it v, _      => return .int it v
   | .ptr q, .ptr pt _ =>
       match (loadBytes mem p (chunkOfType ty).size).toOption.bind wholePtr? with
@@ -526,6 +536,7 @@ def valCells : Value → List Memval
   | .ptr _ q   => encode (.ptr q)
   | .indet ty _ => encode (.indet (chunkOfType ty))
   | .agg _ bs  => bs
+  | .flt dbl b => encode (.int ⟨false, if dbl then .long_ else .int_⟩ b)
 
 -- cells with bs written from off, in place
 def setCells (cs : Array Memval) (off : Nat) (bs : List Memval) : Array Memval :=
@@ -961,10 +972,11 @@ decreasing_by all_goals first
      simp only [Prod.mk.sizeOf_spec, CExpr.index.sizeOf_spec, CExpr.deref.sizeOf_spec] at *
      simp_wf; omega)
 where
-  -- the blocks of the pointer bytes a load at an integer type ty reads at p
+  -- the blocks of the pointer bytes a load at an integer or floating type
+  -- ty reads at p
   fragsAt (mem : Mem) (ty : CType) (p : Ptr) : List BlockId :=
     match ty, loadBytes mem p (typeSize ty) with
-    | .scalar _ _, .ok cells | .enum _ _, .ok cells =>
+    | .scalar _ _, .ok cells | .enum _ _, .ok cells | .float _ _, .ok cells =>
         cells.filterMap fun | .frag q _ => q.prov | _ => none
     | _, _ => []
 

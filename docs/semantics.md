@@ -3638,7 +3638,7 @@ there.
   complete object type (6.5.2.2p4); gcc and clang reject it too.
 - **Rejected in a printf format**, each `BadFormat <callee>
   "<specification>: <reason>"`: a floating conversion, `f F e E g G a A`
-  or the `L` length (`a floating conversion`: no floating types yet); `n`
+  or the `L` length (`a floating conversion`: not modeled yet); `n`
   (`the n conversion`); any other conversion byte (`no conversion <c>`);
   a format ending inside a specification (`the format ends inside a
   conversion specification`); `l` with `c` or `s` (`wide characters`);
@@ -4405,6 +4405,60 @@ DEFINED vector gives `atoi` a value out of `int`, a ctype function a value
 out of range or `abs` a minimum, since a DEFINED vector runs without a
 trap in detection mode; those stay `runStrto`'s and `runCtype`'s.
 
+## 5.23 Floating point
+
+ADR `0041-floats.md`.  `float` and `double` are the real floating types
+(C11 6.2.5p10), binary32 and binary64 (Annex F, F.2).
+
+- **Types.**  The front end gives `float` and `double` as `"float"` and
+  `"double"`, a const one as `{"const": true, "type": "float"}`, through a
+  typedef as any type; they are `CType.float false` and `CType.float
+  true`.  `long double` is rejected as `RejectLongDouble`, there being no
+  80-bit floating type to translate it to, and any `_Complex` type as
+  `RejectComplex`; a typedef of either, or of a struct with such a member,
+  carries that reason after its name.  A floating constant is still
+  `RejectFloat`.
+- **Values.**  A floating value is its bit pattern (`Value.flt`), below
+  2^32 or 2^64, so copying, passing and returning one keeps every bit, a
+  signaling NaN's payload included, as gcc and clang do at `-O0`.  It is
+  zero when its bits but the sign bit are 0, either zero (6.3.1.2).
+- **Sizes and bytes.**  `float` has size 4 and alignment 4, `double` size 8
+  and alignment 8 (ABI 3.1.2), so `struct { char c; double d; float f; }`
+  has size 24, alignment 8, and its members at 0, 8 and 16.  A floating
+  object is stored as the unsigned integer of its size holding its bits,
+  little-endian, so a character type, a union member and `memcpy` see
+  the bytes gcc and clang give (6.2.6.1p4, 6.5.2.3p3).  A floating object
+  never written reads as an indeterminate value (§5.2), and a floating read
+  of a stored pointer's bytes exposes its object as an integer read does
+  (§5.12).
+- **Effective types.**  `float`, `double` and every integer type are
+  distinct for 6.5p7 (§5.14): in detection mode a `float` object read
+  through an `unsigned int` or a `double` lvalue traps `aliasViolation`; a
+  character type reads any of its bytes.
+- **Expressions.**  A floating object is declared, initialized and
+  assigned from a value of its own type, passed to a parameter and
+  returned from a function of its own type, and its address taken, its
+  members and elements reached as any object's.  Arithmetic, comparisons,
+  conditions, casts, `switch` and every conversion between a floating type
+  and another type are type errors for now (`NotScalar`, `NotAssignable`,
+  `BadCast`), a `float` value into a `double` object among them; a
+  floating bit-field is rejected (6.7.2.1p5).
+- **Output.**  A run's floating result prints as `FLOAT 0x` and its bits
+  in 8 or 16 lowercase hexadecimal digits, alone or as a member of a
+  struct or union result.
+- **Rendered C.**  `float` and `double` render as themselves.
+
+Tests: `tests/locations/floats.c` (`runFloats`): float and double objects
+copied, passed and returned with their bits, a signaling NaN's payload
+included, an array of `double`, the struct's layout, each byte through
+`unsigned char *`, a union of `float` and `unsigned int` and one of
+`double` and `unsigned long long`, every case checked against gcc and
+clang at `-O0` through a driver; in detection mode, the `unsigned int` and
+`double` reads of a `float` trapping on their lines and the `unsigned
+char` read not; a floating result printed alone and as a member; the
+rejections.  `tests/test_frontend.py`: `test_float_types` and
+`test_float_type_rejects`.
+
 ---
 
 ## 6. Running the differential gate
@@ -4534,17 +4588,15 @@ corpus, so it has no vectors.
 
 **Rejection reasons.**
 
-- `RejectFloat`: the program names a floating type or writes a floating
-  constant, and the semantics has no floating types.
+- `RejectFloat`: the program writes a floating constant (6.4.4.2), which
+  the front end does not read yet; `float` and `double` themselves are
+  read (§5.23), so a struct or typedef with a `double` member is no
+  longer a reason.  A program naming `long double` is rejected as
+  `RejectLongDouble` and one naming a `_Complex` type as `RejectComplex`;
+  no test case at the pinned commit names either.
 - `RejectUnsupported(include <math.h>)`: the program includes `math.h`,
   whose functions are all on floating types, so the repo has no such
   header.
-- `RejectUnsupported(typedef to non-scalar: house_t: RejectFloat)` and
-  `RejectUnsupported(typedef to non-scalar: raw_double_t: RejectFloat)`: a
-  typedef of a struct or union with a `double` member; the front end
-  rejects the member's floating type, and the typedef's reason carries
-  that cause after its name.  A typedef of a struct or union without one
-  is supported.
 - `RejectVLA`: `031_disjoint_arrays`'s `int out[len]`, whose length `len`
   is a parameter, is a variable length array (6.7.6.2p4), and the
   semantics has none.
@@ -4719,9 +4771,9 @@ gcc changed the line (a comment, a macro, a spliced line).  A failure of
 the preprocessor is a rejection, `RejectUnsupported(include <name>)` for
 a standard header the repo has none of and `RejectUnsupported(preprocessor:
 <gcc's message>)` otherwise, at gcc's location.  The current schema version
-is **26** (field `schema_version: 26` in the top-level object); the Lean
-importer accepts only 26 and rejects anything else with an error naming the found and expected
-versions.  Schema v26 gives a `sizeof e` in an integer constant expression
+is **27** (field `schema_version: 27` in the top-level object); the Lean
+importer accepts only 27 and rejects anything else with an error naming the found and expected
+versions.  Schema v27 adds the type names `float` and `double` (§5.23).  Schema v26 gives a `sizeof e` in an integer constant expression
 `vars`, the types of the objects and functions it depends on, each once,
 by which the importer folds it (§5).  Schema v25 adds the optional top-level `names` object, each
 name the front end emitted in place of a source name mapped to that

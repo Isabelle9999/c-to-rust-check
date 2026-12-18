@@ -1,10 +1,14 @@
 # VERSIONS
-JSON AST schema: 26
-Semantics version: 23
+JSON AST schema: 27
+Semantics version: 24
 
-The Lean importer accepts only schema_version 26.  Documents with a missing or
+The Lean importer accepts only schema_version 27.  Documents with a missing or
 different schema_version are rejected before any other field is read, with an error
 naming the found and expected versions.
+
+Schema v26 → v27: the type names `float` and `double` (C11 6.2.5p10),
+as a string or as `{"type": "float", "const": true}`, wherever a type
+goes.  No other field or kind changes.
 
 Schema v25 → v26: a `sizeof` of an expression in an integer constant
 expression (an array length, an enumerator's value, a bit-field's width,
@@ -41,6 +45,14 @@ Schema v22 → v23: `libs` may name 7.21.6's seven functions (`printf`,
 `fprintf`, `sprintf`, `snprintf`, `scanf`, `fscanf`, `sscanf`), whose
 prototypes end in `...`, the front end reading a library prototype's
 ellipsis; no field or kind changes.
+
+Semantics version 23 → 24: floating types (ADR 0041).  `float` and
+`double` objects, binary32 and binary64, size and alignment 4 and 8,
+stored as the unsigned integer of their size holding their bits; a
+floating value is its bit pattern, kept whole by a copy, a call and a
+return; `float`, `double` and each integer type are distinct effective
+types (6.5p7).  `long double` is `RejectLongDouble` and `_Complex`
+`RejectComplex`.
 
 Semantics version 22 → 23: `fread` (C11 7.21.8.1, ADR 0040) on the
 standard streams, a step of `ioCall` as `fgets` is: the stream, then the

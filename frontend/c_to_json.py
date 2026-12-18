@@ -116,7 +116,8 @@ def _cpp(path: str, incs: list[str] | None = None) -> str:
 
 # ── integer type specifier table ─────────────────────────────────────────────
 # Maps sorted tuple of specifier keywords to canonical JSON type name.
-# Covers all 12 integer types and their C spelling variants, and void.
+# Covers all 12 integer types and their C spelling variants, void, float
+# and double.
 
 _ITYPE_MAP: dict[tuple[str, ...], str] = {
     # void (C11 6.2.5p19): the Lean side decides where it may appear
@@ -160,6 +161,9 @@ _ITYPE_MAP: dict[tuple[str, ...], str] = {
     # unsigned long long
     ("long", "long", "unsigned"): "ullong",
     ("int", "long", "long", "unsigned"): "ullong",
+    # the floating types (C11 6.2.5p10), binary32 and binary64
+    ("float",): "float",
+    ("double",): "double",
 }
 
 # the library functions a program may declare at file scope, the repo's
@@ -1438,7 +1442,7 @@ class Exporter:
         result: dict = {
             "file": os.path.basename(paths[0]),
             "functions": funcs,
-            "schema_version": 26,
+            "schema_version": 27,
         }
         # one called before its declaration is left out, so validate rejects
         # the call as undeclared (UnknownFunction); one in C is a function
@@ -1669,8 +1673,10 @@ class Exporter:
                 if typedef_name is not None:
                     return {"type": type_str, "typedef": typedef_name}
                 return type_str
-            if any(x in names for x in ("float", "double")):
-                self._reject(coord, "RejectFloat")
+            if "_Complex" in names:
+                self._reject(coord, "RejectComplex")
+            if ns == ("double", "long"):
+                self._reject(coord, "RejectLongDouble")
             if isinstance(node.coord, object):
                 coord = node.coord
             self._reject(coord, f"RejectUnsupported(IdentifierType({names}))")

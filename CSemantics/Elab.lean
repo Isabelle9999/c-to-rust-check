@@ -195,11 +195,14 @@ private def addVar (ctx : TyCtx) (n : String) (ty : CType) : TyCtx :=
   { ctx with vars := (n, ty) :: ctx.vars }
 
 -- a value of type b goes into type a with no conversion (checkConversions'
--- test: pointers by pointee, integers by integer type)
+-- test: pointers by pointee, integers by integer type, floating types by
+-- size)
 private def sameType (a b : CType) : Bool :=
   match decay a, decay b with
   | .ptr p _, .ptr q _ => p == q
   | .struct _ _ _ _, _ | _, .struct _ _ _ _ => stripTopConst a == stripTopConst b
+  | .float d _, .float e _ => d == e
+  | .float _ _, _ | _, .float _ _ => false
   | _, _               => destIntType a == destIntType b
 
 -- wrap e in a cast to destTy when e's static type differs from destTy (C11
@@ -220,6 +223,8 @@ private def castIfNeeded (ctx : TyCtx) (destTy : CType) (e : CExpr) : CExpr :=
       | _ => e
   -- C11 6.3.1.2: a pointer source is compared with null, not truncated
   | .scalar ⟨_, .bool_⟩ _, some (.ptr _ _) => .cast destTy e
+  -- a floating type is the same only at its own size
+  | .float d _, some (.float s _) => if d == s then e else .cast destTy e
   | _, _ =>
     match destIntType destTy, exprIntType ctx e with
     | some want, some got => if got == want then e else .cast destTy e

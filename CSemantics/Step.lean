@@ -141,6 +141,7 @@ def storeVal (mem : Mem) (p : Ptr) (v : Value) : Except Trap Mem :=
   | .ptr _ q   => (store mem p (.ptr q)).mapError memTrap
   | .indet ty _ => (store mem p (.indet (chunkOfType ty))).mapError memTrap
   | .agg _ bs  => (storeBytes mem p bs).mapError memTrap
+  | .flt dbl b => (store mem p (.int ⟨false, if dbl then .long_ else .int_⟩ b)).mapError memTrap
 
 -- allocated storage takes its effective type from a store (C11 6.5p6), byte
 -- by byte: the bytes it writes lose theirs, then each scalar of the stored

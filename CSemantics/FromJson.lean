@@ -57,6 +57,7 @@ private def enumsDefined (enums : List CEnumDef) : CType → Bool
   | .scalar _ _     => true
   | .struct _ _ _ _ => true
   | .void _         => true
+  | .float _ _      => true
   | .fn r ps        => enumsDefined enums r && ps.attach.all (fun ⟨p, _⟩ => enumsDefined enums p)
 
 -- a string literal before it has an object: a name no C identifier has
@@ -160,7 +161,8 @@ private def foldAmong (enums : List CEnumDef) (ss : List CStructDef)
 -- CType: string (non-const scalar), {"ptr": CType, "const"?: bool},
 -- {"array": CType, "len": expr}, {"enum": string, "const"?: bool}, or
 -- {"struct": string, "const"?: bool}, or {"fn": CType, "params": [CType]},
--- or {"type": string, "const"?: bool}, "void" among the strings;
+-- or {"type": string, "const"?: bool}, "void", "float" and "double" among
+-- the strings;
 -- an array's length is an integer constant expression over the program's
 -- enumerators and its sizeof e's (a sizeof's "vars"), above 0 (C11
 -- 6.7.6.2p1); a struct or union is laid out by
@@ -170,6 +172,8 @@ private partial def parseCType? (enums : List CEnumDef) (ss : List CStructDef)
     (sc : Option (List (String × CType × Option CExpr))) (j : Json) : Except String CType := do
   match j with
   | .str "void" => return .void false
+  | .str "float" => return .float false false
+  | .str "double" => return .float true false
   | .str s   =>
     let it ← parseIntTypeStr? s
     return .scalar it false
@@ -229,6 +233,8 @@ private partial def parseCType? (enums : List CEnumDef) (ss : List CStructDef)
         | .ok b    => b
         | .error _ => false
       if tyStr == "void" then return .void isConst
+      if tyStr == "float" then return .float false isConst
+      if tyStr == "double" then return .float true isConst
       let it      ← parseIntTypeStr? tyStr
       return .scalar it isConst
   | _ => .error "CType: expected string or object"
@@ -750,15 +756,15 @@ private def parseLibs? (j : Json) : Except String (List String) := do
     else .ok ()
   return names
 
--- CProgram: schema_version must be exactly 26; checked before any other
+-- CProgram: schema_version must be exactly 27; checked before any other
 -- field; the enumerators come first, for the array lengths and assertions,
 -- then the structs and unions
 instance : Lean.FromJson CProgram where
   fromJson? j := do
     let sv ← match j.getObjVal? "schema_version" with
-      | .error _ => .error "schema_version: missing, expected 26"
+      | .error _ => .error "schema_version: missing, expected 27"
       | .ok v    => v.getInt?
-    if sv ≠ 26 then .error s!"schema_version: expected 26, got {sv}"
+    if sv ≠ 27 then .error s!"schema_version: expected 27, got {sv}"
     else do
     let file      ← j.getObjValAs? String       "file"
     let enums     ← match j.getObjVal? "enums" with
@@ -844,6 +850,8 @@ private def toJsonCType : CType → Json
   | .struct n _ _ true  => Json.mkObj [("const", .bool true), ("struct", .str n)]
   | .void false      => .str "void"
   | .void true       => Json.mkObj [("const", .bool true), ("type", .str "void")]
+  | .float b false   => .str (if b then "double" else "float")
+  | .float b true    => Json.mkObj [("const", .bool true), ("type", .str (if b then "double" else "float"))]
   | .fn r ps         => Json.mkObj [("fn", toJsonCType r),
       ("params", .arr (ps.attach.map (fun ⟨p, _⟩ => toJsonCType p)).toArray)]
 
@@ -1019,7 +1027,7 @@ instance : Lean.ToJson CProgram where
   toJson p :=
     let base := [("file",           .str p.file),
                  ("functions",      .arr (p.functions.map toJsonCFunc).toArray),
-                 ("schema_version", .num 26)]
+                 ("schema_version", .num 27)]
     let withEnums := if p.enums.isEmpty then base
       else base ++ [("enums", .arr (p.enums.map toJsonCEnumDef).toArray)]
     let withEnums := if p.structs.isEmpty then withEnums

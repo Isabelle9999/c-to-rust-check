@@ -32,12 +32,15 @@ _PROGRAMS = sorted(
 _REJECTIONS = [
     ("goto", "RejectUnsupported(ParseError)"),
     ("preprocessor", "RejectUnsupported(include <setjmp.h>)"),
-    ("float", "RejectFloat"),
+    ("float", "RejectLongDouble"),
     ("flexible", "RejectUnsupported(flexible array member not last)"),
     ("struct", "RejectUnsupported(struct or union defined in a block)"),
     ("vla", "RejectVLA"),
     ("vla_sizeof", "RejectVLA"),
-    ("typedef_float", "RejectUnsupported(typedef to non-scalar: house_t: RejectFloat)"),
+    (
+        "typedef_float",
+        "RejectUnsupported(typedef to non-scalar: house_t: RejectLongDouble)",
+    ),
     ("bitfield", "RejectBitfield"),
     ("label_decl", "RejectUnsupported(label on a declaration)"),
     ("unsupported", "RejectUnsupported(UnaryOp.op=+)"),
@@ -116,14 +119,14 @@ def test_reject(name: str, error: str) -> None:
 
 
 def test_golden_schema_version() -> None:
-    """Every golden JSON must carry schema_version: 26."""
+    """Every golden JSON must carry schema_version: 27."""
     for name in _PROGRAMS:
         golden = os.path.join(_GOLDENS, f"{name}.json")
         with open(golden) as f:
             data = json.load(f)
         assert (
-            data.get("schema_version") == 26
-        ), f"{name}.json missing schema_version: 26"
+            data.get("schema_version") == 27
+        ), f"{name}.json missing schema_version: 27"
 
 
 def test_reject_label_decl_full_message() -> None:
@@ -585,6 +588,76 @@ def test_void_types() -> None:
     assert funcs["g_cvptr"]["body"][0]["expr"]["type"] == "void"
 
 
+_FLOAT_SRC = (
+    "typedef double real;\n"
+    "struct pt { float x; double y[2]; };\n"
+    "static double sd;\n"
+    "real g(float a, const double *p, real r, float *q) {\n"
+    "  float b[4];\n"
+    "  const double k = *p;\n"
+    "  const float c = a;\n"
+    "  return r;\n"
+    "}\n"
+)
+
+
+def test_float_types(tmp_path: Any) -> None:
+    """float and double objects, const ones, pointers to them, arrays and
+    struct members of them, a typedef of one, parameters and a result."""
+    path = tmp_path / "t.c"
+    path.write_text(_FLOAT_SRC)
+    result = subprocess.run(
+        ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)
+    assert data["structs"][0]["fields"] == [
+        {"name": "x", "type": "float"},
+        {"name": "y", "type": {"array": "double", "len": _lit(2)}},
+    ]
+    assert data["statics"][0]["type"] == "double"
+    g = data["functions"][0]
+    real = {"type": "double", "typedef": "real"}
+    assert g["ret"] == real
+    assert [p["type"] for p in g["params"]] == [
+        "float",
+        {"ptr": {"const": True, "type": "double"}},
+        real,
+        {"ptr": "float"},
+    ]
+    assert [s["type"] for s in g["body"][:3]] == [
+        {"array": "float", "len": _lit(4)},
+        {"const": True, "type": "double"},
+        {"const": True, "type": "float"},
+    ]
+
+
+_FLOAT_REJECTS = [
+    ("long double f(void);", "1:13: RejectLongDouble"),
+    (
+        "typedef long double ld;",
+        "1:21: RejectUnsupported(typedef to non-scalar: ld: RejectLongDouble)",
+    ),
+    ("int f(void) { double _Complex z; return 0; }", "1:31: RejectComplex"),
+    ("float _Complex z;", "1:16: RejectComplex"),
+    ("int f(_Complex double z);", "1:23: RejectComplex"),
+]
+
+
+def test_float_type_rejects(tmp_path: Any) -> None:
+    """long double, a typedef of it, and each _Complex spelling, each with
+    its own reason at its declaration."""
+    for i, (src, error) in enumerate(_FLOAT_REJECTS):
+        path = tmp_path / f"t{i}.c"
+        path.write_text(src + "\n")
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+        )
+        assert result.returncode == 2, src
+        want = f"t{i}.c:{error}"
+        assert result.stderr.strip().endswith(want), f"{src}: {result.stderr}"
+
+
 def test_volatile_rejected() -> None:
     """volatile qualifier is always rejected with RejectVolatile."""
     result = subprocess.run(
@@ -860,7 +933,7 @@ def test_heap_decls(tmp_path: Any) -> None:
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
     assert data["libs"] == ["malloc", "calloc", "realloc", "free"]
-    assert data["schema_version"] == 26
+    assert data["schema_version"] == 27
     calls = [
         e
         for e in _collect_exprs(data["functions"][0])
@@ -1488,7 +1561,7 @@ def test_fn_pointer_types(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 26
+    assert data["schema_version"] == 27
     funcs = {fn["name"]: fn for fn in data["functions"]}
     assert funcs["apply"]["params"][0]["type"] == {"ptr": _FN2}
     assert funcs["pick"]["ret"] == {"ptr": _FN2}
@@ -1774,7 +1847,7 @@ def test_pragma_pack(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 26
+    assert data["schema_version"] == 27
     assert [(s["name"], s.get("pack")) for s in data["structs"]] == [
         ("a", None),
         ("b", 1),
@@ -2219,7 +2292,7 @@ def test_flexible_member(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 26
+    assert data["schema_version"] == 27
     s, t = data["structs"]
     assert [(m["name"], m.get("flex")) for m in s["fields"]] == [
         ("n", None),

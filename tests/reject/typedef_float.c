@@ -1,6 +1,6 @@
 typedef struct {
     int rooms;
-    double area;
+    long double area;
 } house_t;
 
 int foo(void) { return 0; }
