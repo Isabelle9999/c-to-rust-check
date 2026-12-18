@@ -449,9 +449,11 @@ def checkAssignable (enumTypes : List CEnumDef) (d : CType) (sExpr : CExpr) (sTy
   | .struct _ _ _ _, _ =>
     if stripTopConst d == stripTopConst sTy then .ok () else .error (.NotAssignable d sTy)
   | _, .struct _ _ _ _ => .error (.NotAssignable d sTy)
-  -- a floating source only into its own floating type, until conversions
-  | .float dd _, .float sd _ => if dd == sd then .ok () else .error (.NotAssignable d sTy)
-  | .float _ _, _ | _, .float _ _ => .error (.NotAssignable d sTy)
+  -- C11 6.5.16.1p1 first bullet: any arithmetic source into any arithmetic
+  -- destination, a floating one either side
+  | .float _ _, .float _ _ => .ok ()
+  | .float _ _, .ptr _ _ => .error (.NotAssignable d sTy)
+  | .float _ _, _ => resolveIntType enumTypes sTy *> .ok ()
   | .ptr dPointee _, _ =>
     if isNullPtrConst enumTypes sExpr then .ok ()
     else match decay sTy with
@@ -467,6 +469,7 @@ def checkAssignable (enumTypes : List CEnumDef) (d : CType) (sExpr : CExpr) (sTy
   -- pointer source (compared with null, not reduced bit-for-bit)
   | .scalar ⟨_, .bool_⟩ _, .ptr _ _ => .ok ()
   | _, .ptr _ _ => .error (.NotAssignable d sTy)
+  | _, .float _ _ => resolveIntType enumTypes d *> .ok ()
   | _, _ => resolveIntType enumTypes d *> resolveIntType enumTypes sTy *> .ok ()
 
 -- C11 6.5.16p2, 6.5.2.4p1, 6.5.3.1p1: modifiable lvalue; ty is the lvalue's
@@ -870,9 +873,17 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
           | .fn _ _ => .error (.BadCast ty)
           | _       => resolveIntType enumTypes srcTy *> .ok ty
         | _ => .error (.BadCast ty)
-    | .array _ _ | .struct _ _ _ _ | .fn _ _ | .float _ _ => .error (.BadCast ty)
+    | .array _ _ | .struct _ _ _ _ | .fn _ _ => .error (.BadCast ty)
+    -- C11 6.5.4p2, p4: an arithmetic operand to a floating type, never a
+    -- pointer
+    | .float _ _ =>
+      match srcTy with
+      | .float _ _ => .ok ty
+      | .scalar _ _ | .enum _ _ => resolveIntType enumTypes srcTy *> .ok ty
+      | _ => .error (.BadCast ty)
     | .scalar _ _ | .enum _ _ =>
       match srcTy with
+      | .float _ _ => resolveIntType enumTypes ty *> .ok ty
       -- C11 6.3.2.3p6: a pointer to any integer type; to _Bool it is
       -- compared with null instead (6.3.1.2, nothing exposed), a pointer to
       -- a function's too. 6.3.2.3p8 leaves it no conversion to an integer

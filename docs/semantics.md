@@ -595,6 +595,7 @@ this semantics does.
 | `sscanf` whose string overlaps a `%s`, `%[` or `%c` destination (7.21.6.7p2) | Undefined behavior | Not detected: the string is read to its null before any store, so the stores are of the bytes as they were (§5.21) |
 | `abs`, `labs` or `llabs` of its type's minimum (7.22.6.1p2), and `div`, `ldiv` or `lldiv` of the minimum by -1 (7.22.6.2p2) | Undefined behavior | `abs` wraps to the minimum in defined mode, as glibc gives, and is `.trapped .signedOverflow`, J.2 36, in detection mode, from the library's own negation; `div` is `.trapped .divOverflow` in both modes, from its `/`; each at the program's call. J.2's own 7.22.6 entry is not the one reported (§5.22) |
 | A ctype.h function's argument neither `EOF` nor representable as `unsigned char` (`isalpha(-2)`, `toupper(-50)`, `isalpha(256)`; 7.4p1) | Undefined behavior | Detection mode traps `.trapped .ctypeArg`, J.2 113, at the program's call. Defined mode gives glibc's table result on -128 to -2, 0 for a class and `c + 256` for `tolower` and `toupper`, and outside -128 to 255 the comparisons' result, 0 and `c` itself, where glibc reads past its table (§5.22) |
+| A floating value converted to an integer type that cannot represent its integer part, or an infinity or NaN converted to one (`(int)2147483648.0`, `(unsigned)-1.0`, `(short)1e10`; 6.3.1.4p1) | Undefined behavior | Defined mode gives plain gcc's `-O0` value, measured natively: the truncating SSE conversion's least value of 32 bits for `int` and narrower, then reduced, of 64 bits for `unsigned int` and wider, an `unsigned long` from 2^63 up converted less 2^63; clang's differs only for `unsigned long` and `unsigned long long` from 2^64 up and +inf (2^63, gcc's 0). Detection mode traps `.trapped .floatRange`, J.2 17, at the conversion (§5.23). Converting to `_Bool` is never this case (6.3.1.2) |
 | `atoi` of a value `int` cannot represent (`atoi("99999999999")`, `atoi("-2147483649")`; 7.22.1p1) | Undefined behavior | Defined mode gives glibc's `(int)strtol`, the value reduced modulo 2^32; detection mode traps `.trapped .convRange`, J.2 119, at the program's call (§5.22) |
 | `atol` or `atoll` of a value `long` cannot represent (`atol("99999999999999999999")`, `atoll("-99999999999999999999")`; 7.22.1p1) | Undefined behavior | `strtol`'s `LONG_MAX` or `LONG_MIN`, with `errno` `ERANGE`, in both modes, as glibc; not trapped: a gap in detection mode (§5.22) |
 | `strtol`, `strtoll`, `strtoul` or `strtoull` with a base other than 0 or 2 to 36 | Not a base 7.22.1.4p3 gives | 0, with `errno` 22, glibc's `EINVAL`, and no end stored, as in glibc (§5.22) |
@@ -1012,7 +1013,9 @@ library function points into, in detection mode, by `runStrCopy` and
 `ctypeArg`, a character handling function's argument neither `EOF` nor
 an `unsigned char` value in detection mode, by `runCtype`, and
 `convRange`, an `atoi` value `int` cannot represent in detection mode, by
-`runStrto` (§5.22). `indetUse`, `mallocIndet` and `reallocIndet` are
+`runStrto` (§5.22), and `floatRange`, a floating value converted to an
+integer type that cannot represent it in detection mode, by `runFltConv`
+(§5.23). `indetUse`, `mallocIndet` and `reallocIndet` are
 one use of an indeterminate value, named by the storage its never-written
 bytes were read from: a declared object's (entry 11), a block `malloc` gave
 (180), or the bytes `realloc` added past the old block (181) (§5.15).
@@ -1057,6 +1060,7 @@ bytes were read from: a declared object's (entry 11), a block `malloc` gave
 | `overlap` | 100 | 7 | trap in both modes (§5.22) | `runStrCopy` |
 | `ctypeArg` | 113 | 7.4 | trap in detection mode; glibc's table result in defined mode (§5.22) | `runCtype` |
 | `convRange` | 119 | 7.8.2.1, 7.8.2.2, 7.8.2.3, 7.8.2.4, 7.22.6.1, 7.22.6.2, 7.22.1 | trap in detection mode; glibc's value in defined mode (§5.22) | `runStrto` |
+| `floatRange` | 17 | 6.3.1.4 | trap in detection mode; plain gcc's `-O0` value in defined mode (§5.23) | `runFltConv` |
 
 The other `Trap` constructors (`unboundVar`, `unknownFunction`,
 `unknownLabel`, `notCore`, `unrepresentableLiteral`) are constraint
@@ -4449,16 +4453,56 @@ ADR `0041-floats.md`.  `float` and `double` are the real floating types
   through an `unsigned int` or a `double` lvalue traps `aliasViolation`; a
   character type reads any of its bytes.
 - **Expressions.**  A floating object is declared, initialized and
-  assigned from a value of its own type, passed to a parameter and
-  returned from a function of its own type, and its address taken, its
-  members and elements reached as any object's; a `double` constant is
-  such a value of `double`, a `float` one of `float`.  A static's
+  assigned from an arithmetic value, passed to a parameter and returned
+  from a function of its type, converted as below, and its address taken,
+  its members and elements reached as any object's; a `double` constant
+  is a value of `double`, a `float` one of `float`.  A static's
   floating initializer is not yet a constant expression
   (`NotConstantInit`).  Arithmetic, comparisons,
-  conditions, casts, `switch` and every conversion between a floating type
-  and another type are type errors for now (`NotScalar`, `NotAssignable`,
-  `BadCast`), a `float` value into a `double` object among them; a
-  floating bit-field is rejected (6.7.2.1p5).
+  conditions and `switch` on a floating operand are type errors for now
+  (`NotScalar`); a floating bit-field is rejected (6.7.2.1p5).
+- **Conversions.**  Every integer type converts to both floating types,
+  both to every integer type, and each to the other, implicitly at an
+  assignment, an initialization, a prototyped argument and a return
+  (6.5.16.1p1: any arithmetic source into any arithmetic destination),
+  and by a cast (6.5.4); the elaborator makes each implicit one a cast
+  wherever the two types differ.  A cast between a pointer and a floating
+  type is `BadCast` (6.5.4p4), and a pointer is not assignable to a
+  floating object nor a floating value to a pointer (`NotAssignable`).
+  An indeterminate value converted stays one.
+  - An integer to a floating type is rounded once, to nearest even,
+    straight to that type (6.3.1.4p2, F.4), never a `float` through
+    `double`: `(float)16777217` is `0x4b800000`, and `(float)` of the
+    `unsigned long long` `0x8000008000000001` is `0x5f000001`, where
+    rounding through `double` gives `0x5f000000`.  `intToFlt` converts
+    through Lean's `Int64` or `UInt64` conversion to `Float32` or
+    `Float`, each one correctly rounded conversion.
+  - `float` to `double` is exact; `double` to `float` rounds to nearest
+    even, a value past `float`'s greatest an infinity (6.3.1.5, F.6),
+    never a trap.  A NaN is converted on its bits, since Lean's floating
+    operations canonicalize NaNs, as SSE's `cvtss2sd` and `cvtsd2ss`
+    give it: quieted, its sign kept, its payload shifted left 29 bits to
+    `double`, or its top 22 payload bits kept to `float` (`fltToFlt`).
+  - To `_Bool` (6.3.1.2) a floating value gives 0 when it compares equal
+    to 0, either zero, and 1 otherwise, a NaN and an infinity included;
+    never a trap.
+  - A floating value to another integer type gives its integer part,
+    toward zero, computed exactly from the bits (`fltTrunc`), when the
+    type can represent it (6.3.1.4p1).  When it cannot, or the value is
+    an infinity or a NaN, the behavior is undefined (J.2 17): detection
+    mode traps `floatRange` at the conversion, as clang's
+    `-fsanitize=float-cast-overflow` reports it, and defined mode gives
+    plain gcc's `-O0` value (`fltToInt`), measured natively: gcc's
+    `cvttss2si` or `cvttsd2si` gives the least value of its width out of
+    range, at 32 bits for `int` and the narrower types, then reduced
+    modulo the type's width, and at 64 bits for `unsigned int`, `long`
+    and `long long`, then reduced; an `unsigned long` or `unsigned long
+    long` from 2^63 up, +inf included, converts the value less 2^63 and
+    adds 2^63 back.  So `(int)` of a NaN is -2147483648, `(short)1e10`
+    0, `(unsigned)-1.0` 4294967295, `(unsigned long)` of 2^64 0.
+    Plain clang's `-O0` gives 2^63 for `unsigned long` and `unsigned long
+    long` from 2^64 up and of +inf, and gcc's value everywhere else; the
+    test lists those rows.
 - **Output.**  A run's floating result prints as `FLOAT 0x` and its bits
   in 8 or 16 lowercase hexadecimal digits, alone or as a member of a
   struct or union result.
@@ -4481,6 +4525,19 @@ and 12 `float` constants, decimal and hexadecimal, subnormal, greatest
 finite, ties and the `float` constant double rounding would change, each
 one's bits as gcc and clang give them at `-O0`; the elaborated render
 compiling with gcc, and its re-parse giving the same bits.
+`tests/locations/fltconv.c` (`runFltConv`): each of the 12 integer
+types' least and greatest values, 0, 1 and -1 to `float` as an argument
+and to `double` by a cast; the rounding cases above and ties; `float` to
+`double` and back with subnormals, infinities, -0 and NaN payloads built
+by `memcpy`; `double` to `float` with `DBL_MAX`, subnormals, ties and NaN
+payloads; ±0, a NaN, a subnormal and an infinity to `_Bool`; 22 `double`
+and 14 `float` values, in range, at the edges and out of range, an
+infinity and a NaN, to each of the 11 other integer types by return,
+initialization, assignment, argument and cast.  Every case's defined-mode
+result is gcc's and clang's at `-O0` through a driver, clang's ten
+differing rows listed by name in `clangVals`; in detection mode each
+out-of-range case traps `floatRange` on its conversion's line and every
+other gives its defined-mode result.
 `tests/test_frontend.py`: `test_float_types`, `test_float_type_rejects`,
 `test_float_constants` and `test_float_constant_rejects`.
 

@@ -31,10 +31,32 @@ returns them.
   distinct, so in detection mode a `float` object read through an
   `unsigned int` or a `double` lvalue traps `aliasViolation`; a character
   type still reads every byte.
-- Until conversions land, a floating value is assignable, passed and
-  returned only at its own floating type; arithmetic, conditions, casts
-  and `switch` on one are type errors. A floating value is zero when its
-  bits but the sign are 0 (6.3.1.2).
+- Until operators land, arithmetic, conditions and `switch` on a
+  floating value are type errors. A floating value is zero when its bits
+  but the sign are 0 (6.3.1.2).
+- Conversions between every integer type and both floating types, and
+  between `float` and `double`, implicit (assignment, initialization, a
+  prototyped argument, a return) and by cast; the elaborator makes each
+  implicit one a cast. A cast between a pointer and a floating type is
+  `BadCast` (6.5.4p4). An integer is rounded once, to nearest even,
+  straight to its floating type (`Int64` or `UInt64` to `Float32` or
+  `Float`); `float` to `double` is exact; `double` to `float` rounds, an
+  infinity out of range (Annex F). A NaN is converted on its bits, as
+  `cvtss2sd` and `cvtsd2ss` give it: quieted, the sign kept, the payload
+  shifted 29 bits. To `_Bool` a floating value is 0 only when it is a
+  zero, a NaN 1.
+- A floating value converted to an integer type gives its integer part,
+  toward zero, read exactly from the bits. One the type cannot represent,
+  an infinity or a NaN is undefined (6.3.1.4p1, J.2 17): detection mode
+  traps with the new `Trap.floatRange` at the conversion; defined mode
+  gives plain gcc's `-O0` value, measured natively for every integer
+  type: the least value of 32 bits for `int` and narrower, reduced to
+  the type, of 64 bits for `unsigned int`, `long` and `long long`,
+  reduced, and for `unsigned long` and `unsigned long long` a value from
+  2^63 up, +inf included, converted less 2^63 with 2^63 added back.
+  Plain clang's `-O0` agrees except for `unsigned long` and `unsigned long
+  long` from 2^64 up and +inf, 2^63 where gcc gives 0; the test lists
+  those rows by name.
 - `long double` is rejected as `RejectLongDouble` and any `_Complex` type
   as `RejectComplex`, each in place of `RejectFloat`, which now names only
   a floating constant. A translation has no 80-bit floating type to map
@@ -68,14 +90,17 @@ signaling NaN's included, and give its bytes in the same order through a
 character type, a union member and `memcpy`. C11 6.4.4.2p3 and p5 and
 F.5 (a constant converted as at translation time, correctly rounded);
 gcc and clang give each constant of `tests/locations/fltconsts.c` the
-bits the front end gives it.
+bits the front end gives it. C11 6.3.1.2, 6.3.1.4, 6.3.1.5, 6.5.4p4,
+6.5.16.1p1, F.4 and F.6; gcc and clang at `-O0` give every conversion of
+`tests/locations/fltconv.c` the result the semantics gives it, but for
+clang's listed rows.
 
 ## Consequences
 
 Schema 27 and semantics version 24. Every corpus program runs in the same
-steps. A program that only declares, copies or passes floating objects,
-or sets one from a constant of its own type, runs; one with floating
-arithmetic is a type error until the later steps.
+steps. A program that only declares, copies, passes or converts floating
+values runs; one with floating arithmetic is a type error until the
+later steps. Detection mode has one more trap, `floatRange`.
 
 ## Alternatives considered
 
@@ -87,4 +112,9 @@ since the host's arithmetic canonicalizes NaNs. Mapping `long double` to
 use the 80-bit format. Rounding a `float` constant through `double`:
 two roundings differ from one on some constants (`1.00000005960464477550f`
 gives `0x3f800000`, not `0x3f800001`). A constant in the JSON as decimal
-text: every reader would have to round it again, exactly.
+text: every reader would have to round it again, exactly. An integer
+to `float` through `double`: two roundings, so `0x8000008000000001` gives
+`0x5f000000`, not `0x5f000001`. Converting a NaN through Lean's own
+conversions: its payload would be lost. Clang's value in defined mode
+for an out-of-range conversion: the oracle's plain gcc build is the one
+defined mode follows elsewhere.

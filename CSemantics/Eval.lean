@@ -688,6 +688,13 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
               -- an incomplete struct has alignment 0
               if env.detect && typeAlign pt != 0 && p.addr % typeAlign pt != 0 then throw .misaligned
               return .ptr pt p
+      -- an integer or floating value to a floating type (6.3.1.4p2, 6.3.1.5)
+      | .float d _ => do
+          match ← evalExpr mem env e with
+          | .indet _ o => return .indet ty o
+          | .flt s b   => return .flt d (fltToFlt s d b)
+          | .int _ n   => return .flt d (intToFlt d n)
+          | _          => throw (.notCore "cast-float")
       | _ =>
         match ctypeToIntType ty with
         | .none    => throw (.notCore "cast-array")
@@ -704,6 +711,11 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
               if env.detect && it.rank != .bool_ && it.width x86_64 < 64 &&
                   (p.addr : Int) > it.maxVal x86_64 then
                 throw .addrTruncated
+            -- 6.3.1.4p1: out of range in detection mode, an infinity or NaN
+            -- too, traps; defined mode gives gcc's value
+            if let .flt d b := v then
+              if env.detect && !fltFits it d b then throw .floatRange
+              return fltToInt it d b
             return convert x86_64 it v
   | .call _ _      => throw (.notCore "call")
   | .callPtr _ _   => throw (.notCore "callptr")

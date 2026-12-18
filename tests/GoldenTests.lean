@@ -2407,6 +2407,8 @@ private def trapInput : Trap → Option Int
   | .ctypeArg => none
   -- reached by runStrto instead
   | .convRange => none
+  -- reached by runFltConv instead
+  | .floatRange => none
 
 private def runTrapClasses : IO Unit := do
   let src ← IO.FS.readFile "tests/locations/trap_classes.c"
@@ -2452,6 +2454,7 @@ private def runUbTable : IO Unit := do
     .signedOverflow, .badLeftShift, .unsequenced, .literalWrite, .misaligned, .invalidBool,
     .addrTruncated, .aliasViolation, .doubleFree, .invalidFree, .mallocIndet, .reallocIndet,
     .badFnCall, .argCount "g", .argType "g", .badStream, .fmtArg, .scanRange, .nullArg, .arrayArg, .overlap, .ctypeArg, .convRange, .unboundVar "x",
+    .floatRange,
     .notCore "c", .unknownFunction "g", .unknownLabel "L", .unrepresentableLiteral 0 .dec ""]
   let name (t : Trap) := ((toString (repr t)).splitOn " ").head!.replace "Trap." ""
   let doc ← IO.FS.readFile "docs/semantics.md"
@@ -3496,6 +3499,137 @@ private def runFltConsts : IO Unit := do
   let again ← bits (← load rpath)
   if again != got then throw (IO.userError s!"fltconsts: the render's re-parse gives {again}, not {got}")
   IO.println "float constants: decimal and hexadecimal constants rounded once to nearest even to their own type, as gcc and clang give their bits; the render prints each as a hexadecimal constant of the same bits"
+
+-- conversions between integer and floating types (tests/locations/fltconv.c):
+-- each case's defined-mode result as gcc gives it at -O0 through a driver
+-- printing every case, and as clang does but for the rows clangVals lists;
+-- in detection mode a floating value out of its integer type's range, an
+-- infinity or a NaN traps floatRange on its conversion's line, and every
+-- other case gives its defined-mode result
+private def runFltConv : IO Unit := do
+  let src ← IO.FS.readFile "tests/locations/fltconv.c"
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/fltconv.c"] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"fltconv: {repr e}"))
+  let ks (n : Nat) : List Int := (List.range n).map Int.ofNat
+  let cases : List (String × List Int) := [("ints", ks 120), ("rounds", ks 9), ("f2d", ks 9),
+    ("fdf", ks 9), ("d2f", ks 16), ("tobool", ks 10), ("d2i", ks 242), ("f2i", ks 154)]
+  -- the integer part of each value of dsrc and fsrc; none for an infinity or NaN
+  let dvals : List (Option Int) := [some (-2), some 2, some 2147483647, some (-2147483648),
+    some 4294967295, some (2 ^ 31), some (-2 ^ 31 - 1), some (2 ^ 64), some (-1), some 10000000000,
+    some (2 ^ 63), some (-2 ^ 63), some 255, some (-128), some 65535, some 32768, none, none, none,
+    some 0, some (2 ^ 64 - 2048), some (10 ^ 30)]
+  let fvals : List (Option Int) := [some (-2), some (2 ^ 31), some (-2147483904), some (2 ^ 32),
+    some 10000000000, some (-1), some (2 ^ 63), some (2 ^ 64), none, none, some 65536, some (-32769),
+    some 0, some (3 * 2 ^ 62)]
+  -- k % 11's integer type, and the text of its conversion's line in d2i's
+  -- callees and in f2i
+  let dsts : List (IntType × String × String) := [
+    (⟨true, .char_⟩, "signed char to_sc(", "(signed char)f;"),
+    (⟨false, .char_⟩, "unsigned char to_uc(", "(unsigned char)f;"),
+    (⟨true, .plainChar_⟩, "char to_c(", "return (char)f;"),
+    (⟨true, .short_⟩, "short to_s(", "return (short)f;"),
+    (⟨false, .short_⟩, "unsigned short to_us(", "(unsigned short)f;"),
+    (⟨true, .int_⟩, "int to_i(", "return (int)f;"),
+    (⟨false, .int_⟩, "unsigned to_u(", "(unsigned)f;"),
+    (⟨true, .long_⟩, "return id_l(d);", "return (long)f;"),
+    (⟨false, .long_⟩, "unsigned long to_ul(", "(unsigned long)f;"),
+    (⟨true, .longLong_⟩, "long long to_ll(", "return (long long)f;"),
+    (⟨false, .longLong_⟩, "unsigned long long to_ull(", "(unsigned long long)f;")]
+  let lines := src.splitOn "\n"
+  let lineOf (s : String) : Nat := ((lines.findIdx? (fun l => (l.splitOn s).length > 1)).getD 0) + 1
+  let run (fn : String) (k : Int) (d : Bool) := runProgram vp fn [.scalar (vi32 k)] 100000 d
+  let mut got : List String := []
+  let mut traps := 0
+  for (fn, xs) in cases do
+    for k in xs do
+      let v ← match run fn k false with
+        | .ok (.done (some (.int _ v))) => pure v
+        | r => throw (IO.userError s!"fltconv: {fn}({k}): {repr r}")
+      got := got ++ [toString v]
+      -- the line of an out-of-range row's conversion
+      let out : Option Nat :=
+        if fn != "d2i" && fn != "f2i" then none else
+        let (it, dm, fm) := dsts.getD (k % 11).toNat (⟨true, .int_⟩, "", "")
+        let t := ((if fn == "d2i" then dvals else fvals).getD (k / 11).toNat none)
+        let fits := match t with
+          | some t => decide (it.minVal x86_64 ≤ t ∧ t ≤ it.maxVal x86_64)
+          | none   => false
+        if fits then none else some (lineOf (if fn == "d2i" then dm else fm))
+      match out, run fn k true with
+      | none, r =>
+        if r.toOption != (run fn k false).toOption then
+          throw (IO.userError s!"fltconv: {fn}({k}): detection mode gives {repr r}")
+      | some line, .ok (.trapped .floatRange (some l)) =>
+        traps := traps + 1
+        if l.line != line then
+          throw (IO.userError s!"fltconv: {fn}({k}): trapped on line {l.line}, not {line}")
+      | some _, r => throw (IO.userError s!"fltconv: {fn}({k}): expected floatRange, got {repr r}")
+  -- the bits the task's rounding cases name: 2^24 + 1 to float, 2^53 + 1 to
+  -- double, and 0x8000008000000001 to float, which through double is 0x5f000000
+  let r3 := (got.drop 120).take 3
+  if r3 != ["1266679808", "4845873199050653696", "1593835521"] then
+    throw (IO.userError s!"fltconv: rounds: {r3}")
+  -- crun's report of the trap
+  if Trap.floatRange.j2 != [17] || Trap.floatRange.j2.map j2Clause != ["6.3.1.4"] then
+    throw (IO.userError s!"fltconv: floatRange is J.2 {Trap.floatRange.j2}")
+  -- where clang's -O0 differs from gcc's: unsigned long and unsigned long
+  -- long of 2^64 and up, +inf included, are 2^63, gcc's 0
+  let clangVals : List ((String × Int) × String) :=
+    [(("d2i", 85), "9223372036854775808"), (("d2i", 87), "9223372036854775808"),
+     (("d2i", 184), "9223372036854775808"), (("d2i", 186), "9223372036854775808"),
+     (("d2i", 239), "9223372036854775808"), (("d2i", 241), "9223372036854775808"),
+     (("f2i", 85), "9223372036854775808"), (("f2i", 87), "9223372036854775808"),
+     (("f2i", 96), "9223372036854775808"), (("f2i", 98), "9223372036854775808")]
+  let rows := cases.flatMap fun (fn, xs) => xs.map (fn, ·)
+  let calls := rows.map fun (fn, k) => s!"    printf(\"%llu\\n\", (unsigned long long){fn}({k}));\n"
+  let tmpDir := "/tmp/lean_fltconv_diff"
+  IO.FS.createDirAll tmpDir
+  IO.FS.writeFile s!"{tmpDir}/t.c" ("#include <stdio.h>\n" ++ src ++ "\nint main(void) {\n" ++
+    String.join calls ++ "    return 0;\n}\n")
+  for (cc, name) in [("/usr/bin/gcc", "gcc"), ("/usr/bin/clang", "clang")] do
+    let bin := s!"{tmpDir}/t_{name}"
+    let c ← IO.Process.output { cmd := cc, args := #["-std=c11", "-Wall", "-Wextra", "-Werror", "-O0",
+      "-o", bin, s!"{tmpDir}/t.c"] }
+    if c.exitCode != 0 then throw (IO.userError s!"fltconv: {name} compile failed:\n{c.stderr}")
+    let r ← IO.Process.output { cmd := bin, args := #[] }
+    let out := r.stdout.splitOn "\n" |>.filter (!·.isEmpty)
+    let want := if name == "gcc" then got else
+      (rows.zip got).map fun (row, g) => (clangVals.lookup row).getD g
+    if r.exitCode != 0 || out != want then
+      let diff := ((rows.zip (out.zip want)).filter fun (_, o, w) => o != w).take 20
+      throw (IO.userError s!"fltconv: {name} differs at {diff}")
+  for (row, v) in clangVals do
+    if (rows.zip got).lookup row == some v then
+      throw (IO.userError s!"fltconv: clangVals {row} is gcc's value too")
+  if traps != 251 then throw (IO.userError s!"fltconv: {traps} traps, not 251")
+  -- an indeterminate value converted stays one, its use trapping; a
+  -- pointer and a floating type do not convert (6.5.4p4, 6.5.16.1p1)
+  let path := "/tmp/lean_fltconv.c"
+  let pipe (src : String) : IO (Except String ValidatedProgram) := do
+    IO.FS.writeFile path (src ++ "\n")
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+    if fe.exitCode != 0 then return .error fe.stderr
+    match (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram)) with
+    | .error e => return .error e
+    | .ok prog => return fullPipeline prog |>.mapError (toString ∘ repr)
+  let ivp ← IO.ofExcept (← pipe ("int f(int k) { float x; float *p = &x; double a[1]; " ++
+    "if (k) { int i = x; return i + (p != 0); } int j = (int)(float)a[0]; return j; }"))
+  for k in [0, 1] do
+    for d in [false, true] do
+      match runProgram ivp "f" [.scalar (vi32 k)] 10000 d with
+      | .ok (.trapped .indetUse _) => pure ()
+      | r => throw (IO.userError s!"fltconv: indeterminate f({k}) detect={d}: {repr r}")
+  for (src, want) in [
+      ("int f(int *p) { float x = (float)p; (void)x; return 0; }", "BadCast"),
+      ("int f(double d) { int *p = (int *)d; return p != 0; }", "BadCast"),
+      ("int f(int *p) { double d = p; (void)d; return 0; }", "NotAssignable"),
+      ("int f(double d) { int *p = d; return p != 0; }", "NotAssignable")] do
+    let v ← match ← pipe src with
+      | .error e => pure e
+      | .ok _ => pure "accepted"
+    if (v.splitOn want).length < 2 then throw (IO.userError s!"fltconv: {src}: expected {want}, got {v}")
+  IO.println "float conversions: between every integer type, float, double and _Bool, implicit and by cast, as gcc and clang give them; a value out of an integer type's range, an infinity or a NaN traps floatRange in detection mode with J.2 17 and gives gcc's value in defined mode"
 
 -- a statement sees its own exposures (TS 6010): an object a statement's
 -- expressions expose is exposed for all of them, so a round trip through an
@@ -9311,6 +9445,7 @@ def main : IO Unit := do
   runVoids
   runFloats
   runFltConsts
+  runFltConv
   runExposure
   runPtrInts
   runObjAlign

@@ -58,7 +58,13 @@ types (6.5p7).  `long double` is `RejectLongDouble` and `_Complex`
 `RejectComplex`.  A floating constant is its text's value rounded once,
 to nearest even, to its own type; one that rounds to an infinity, or a
 nonzero one that rounds to 0, is `RejectFloatRange`, and one with `l` or
-`L` `RejectLongDouble`.
+`L` `RejectLongDouble`.  Conversions between every integer type and both
+floating types, between `float` and `double`, and to `_Bool`, implicit
+and by cast (6.3.1.2, 6.3.1.4, 6.3.1.5): an integer rounded once to
+nearest even, a `double` out of `float`'s range an infinity, a NaN
+converted on its bits; a floating value out of an integer type's range,
+an infinity or a NaN, is the new trap `floatRange` (J.2 17) in detection
+mode and plain gcc's `-O0` value in defined mode.
 
 Semantics version 22 → 23: `fread` (C11 7.21.8.1, ADR 0040) on the
 standard streams, a step of `ioCall` as `fgets` is: the stream, then the

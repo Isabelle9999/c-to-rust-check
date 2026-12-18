@@ -223,8 +223,11 @@ private def castIfNeeded (ctx : TyCtx) (destTy : CType) (e : CExpr) : CExpr :=
       | _ => e
   -- C11 6.3.1.2: a pointer source is compared with null, not truncated
   | .scalar ⟨_, .bool_⟩ _, some (.ptr _ _) => .cast destTy e
-  -- a floating type is the same only at its own size
+  -- a floating type is the same only at its own size; between it and an
+  -- integer type always a conversion (6.3.1.4, 6.3.1.5)
   | .float d _, some (.float s _) => if d == s then e else .cast destTy e
+  | .float _ _, _ => if (exprIntType ctx e).isSome then .cast destTy e else e
+  | _, some (.float _ _) => if (destIntType destTy).isSome then .cast destTy e else e
   | _, _ =>
     match destIntType destTy, exprIntType ctx e with
     | some want, some got => if got == want then e else .cast destTy e

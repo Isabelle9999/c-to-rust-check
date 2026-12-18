@@ -174,6 +174,72 @@ private def convertSrc (dst : IntType) (v : Value) : Int :=
 def convert (t : Target) (dst : IntType) (v : Value) : Value :=
   mkValFor t dst (convertSrc dst v)
 
+-- a floating value's integer part, toward zero, exactly from its bits
+-- (binary64 when dbl, else binary32); none for an infinity or a NaN
+def fltTrunc (dbl : Bool) (b : Nat) : Option Int :=
+  let (mw, ew, bias) : Nat × Nat × Int := if dbl then (52, 11, 1023) else (23, 8, 127)
+  let m := b % 2 ^ mw
+  let ex := b / 2 ^ mw % 2 ^ ew
+  if ex == 2 ^ ew - 1 then none else
+  -- a subnormal: the least normal exponent, no hidden bit
+  let sig := if ex == 0 then m else m + 2 ^ mw
+  let e : Int := (if ex == 0 then 1 else ex) - bias - mw
+  let mag : Nat := if e ≥ 0 then sig * 2 ^ e.toNat else sig / 2 ^ (-e).toNat
+  some (if b / 2 ^ (mw + ew) % 2 == 1 then -(mag : Int) else mag)
+
+-- C11 6.3.1.4p1: dst holds the value's integer part; _Bool holds every
+-- value, compared with 0 (6.3.1.2)
+def fltFits (dst : IntType) (dbl : Bool) (b : Nat) : Bool :=
+  dst.rank == .bool_ ||
+    match fltTrunc dbl b with
+    | some t => dst.minVal x86_64 ≤ t && t ≤ dst.maxVal x86_64
+    | none   => false
+
+-- a floating value to integer type dst: its integer part when dst holds it,
+-- else plain gcc -O0's value: cvttss2si or cvttsd2si, whose result out of
+-- its 32 or 64 bits is their least value, at 32 bits for int and narrower,
+-- at 64 for unsigned int and wider, reduced to dst; an unsigned long from
+-- 2^63 up converted less 2^63, then 2^63 added; to _Bool 0 for either
+-- zero, else 1, a NaN included (6.3.1.2)
+def fltToInt (dst : IntType) (dbl : Bool) (b : Nat) : Value :=
+  let t := fltTrunc dbl b
+  let cvt (w : Nat) : Option Int → Int
+    | some x => if -2 ^ (w - 1) ≤ x && x < 2 ^ (w - 1) then x else -2 ^ (w - 1)
+    | none   => -2 ^ (w - 1)
+  match dst.rank, dst.signed with
+  | .bool_, _ => mkVal dst (if b % 2 ^ (if dbl then 63 else 31) == 0 then 0 else 1)
+  | .long_, false | .longLong_, false =>
+    -- +inf is above 2^63 too, a NaN not
+    let big : Bool := match t with
+      | some x => decide (x ≥ 2 ^ 63)
+      | none   => b == (if dbl then 0x7ff0000000000000 else 0x7f800000)
+    if big then mkVal dst (cvt 64 (t.map (· - 2 ^ 63)) + 2 ^ 63) else mkVal dst (cvt 64 t)
+  | .int_, false | .long_, true | .longLong_, true => mkVal dst (cvt 64 t)
+  | _, _ => mkVal dst (cvt 32 t)
+
+-- C11 6.3.1.4p2: an integer to a floating type, rounded once to nearest
+-- even, straight to it, never a float through double
+def intToFlt (dbl : Bool) (v : Int) : Nat :=
+  if dbl then
+    (if v < 0 then (Int64.ofInt v).toFloat else (UInt64.ofNat v.toNat).toFloat).toBits.toNat
+  else
+    (if v < 0 then (Int64.ofInt v).toFloat32 else (UInt64.ofNat v.toNat).toFloat32).toBits.toNat
+
+-- C11 6.3.1.5, Annex F: float to double exact, double to float rounded to
+-- nearest even, an infinity out of range; a NaN on its bits, as cvtss2sd
+-- and cvtsd2ss give it, since Lean canonicalizes NaNs: quieted, its sign
+-- kept, its payload shifted left 29 bits to double, its top 22 kept to float
+def fltToFlt (src dst : Bool) (b : Nat) : Nat :=
+  if src == dst then b
+  else if src then
+    if b / 2 ^ 52 % 2 ^ 11 == 2047 && b % 2 ^ 52 != 0 then
+      b / 2 ^ 63 * 2 ^ 31 + 0x7fc00000 + b % 2 ^ 51 / 2 ^ 29
+    else (Float.ofBits (UInt64.ofNat b)).toFloat32.toBits.toNat
+  else
+    if b / 2 ^ 23 % 2 ^ 8 == 255 && b % 2 ^ 23 != 0 then
+      b / 2 ^ 31 * 2 ^ 63 + 0x7ff8000000000000 + b % 2 ^ 22 * 2 ^ 29
+    else (Float32.ofBits (UInt32.ofNat b)).toFloat.toBits.toNat
+
 -- Reduce the five concrete powers to numerals so omega can handle modular arithmetic.
 -- rfl suffices because Lean's kernel evaluates these definitionally.
 @[simp] private theorem two_pow_1  : (2 : Int) ^ (1  : Nat) = 2                    := rfl
@@ -398,6 +464,7 @@ inductive Trap where
   | overlap                                   -- a copy between overlapping objects, other than memmove's (7.24.2.1p2, 7.24.2.3p2, 7.24.2.4p2, 7.24.3.1p2, 7.24.3.2p2)
   | ctypeArg                                  -- detection mode: a character handling function's argument neither EOF nor representable as unsigned char (7.4p1)
   | convRange                                 -- detection mode: a conversion function's result that its type cannot represent (7.22.1p1)
+  | floatRange                                -- detection mode: a floating value converted to an integer type that cannot represent its integer part, or an infinity or NaN (6.3.1.4p1)
   deriving Repr, BEq
 
 -- the trap a use of an indeterminate value read from o is
@@ -426,6 +493,7 @@ def Trap.j2 : Trap → List Nat
   | .noReturnValue _ => [88]
   | .badLeftShift => [52]
   | .unsequenced => [35]
+  | .floatRange => [17]
   | .addrTruncated => [24]
   | .misaligned => [25]
   | .badFnCall => [26]
@@ -447,7 +515,7 @@ def Trap.j2 : Trap → List Nat
 
 -- the clauses J.2 cites for its entry n
 def j2Clause : Nat → String
-  | 9 | 10 => "6.2.4" | 11 => "6.2.4, 6.7.9, 6.8" | 12 => "6.2.6.1" | 24 | 25 | 26 => "6.3.2.3"
+  | 9 | 10 => "6.2.4" | 11 => "6.2.4, 6.7.9, 6.8" | 12 => "6.2.6.1" | 17 => "6.3.1.4" | 24 | 25 | 26 => "6.3.2.3"
   | 35 | 36 | 37 => "6.5" | 38 | 39 => "6.5.2.2" | 43 => "6.5.3.2" | 45 => "6.5.5" | 46 | 47 | 48 | 49 => "6.5.6"
   | 33 => "6.4.5" | 51 | 52 => "6.5.7" | 53 => "6.5.8" | 64 => "6.7.3" | 88 => "6.9.1"
   | 100 => "7" | 108 | 109 => "7.1.4" | 113 => "7.4"
