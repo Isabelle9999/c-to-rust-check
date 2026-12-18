@@ -202,3 +202,67 @@ unsigned long long mixed(int k) {
     }
     return 0;
 }
+
+struct fd { float f; double d; };
+
+double gd;
+
+/* x += y and x *= y on two NaNs, x a local, a member, through a pointer,
+   an array element and a static; y a call, a variable, an element and a
+   conversion; the value used; - and /; x converted */
+unsigned long long comp(int k) {
+    int i = k % 2;
+    struct fd m;
+    struct fd *p = &m;
+    double x[2];
+    double y[2];
+    double s = dv(9);
+    double b = dv(10);
+    double r;
+    float t = fv(9);
+    float g = fv(10);
+    m.f = t;
+    m.d = s;
+    x[i] = s;
+    y[i] = b;
+    gd = s;
+    switch (k) {
+    case 0: s += dv(10); return dbits(s);
+    case 1: s *= dv(10); return dbits(s);
+    case 2: t += fv(10); return fbits(t);
+    case 3: t *= fv(10); return fbits(t);
+    case 4: s += g; return dbits(s);
+    case 5: s *= g; return dbits(s);
+    case 6: s += fv(10); return dbits(s);
+    case 7: s *= fv(10); return dbits(s);
+    case 8: x[i] += y[i]; return dbits(x[i]);
+    case 9: x[i] *= y[i]; return dbits(x[i]);
+    case 10: m.d += dv(10); return dbits(m.d);
+    case 11: p->f *= fv(10); return fbits(m.f);
+    case 12: gd += dv(10); return dbits(gd);
+    case 13: gd *= y[i]; return dbits(gd);
+    case 14: r = (s += dv(10)); return dbits(r);
+    case 15: r = (x[i] *= dv(10)); return dbits(r);
+    case 16: s += b * b; return dbits(s);
+    case 17: s *= dv(11); return dbits(s);
+    case 18: b += dv(9); return dbits(b);
+    case 19: s -= dv(10); return dbits(s);
+    case 20: s /= dv(10); return dbits(s);
+    case 21: t -= fv(10); return fbits(t);
+    case 22: t /= fv(10); return fbits(t);
+    case 23: t += b; return fbits(t);
+    case 24: t *= b; return fbits(t);
+    case 25: t += dv(10); return fbits(t);
+    case 26: t *= dv(10); return fbits(t);
+    case 27: s += b; return dbits(s);
+    case 28: s *= b; return dbits(s);
+    case 29: t += g; return fbits(t);
+    case 30: t *= g; return fbits(t);
+    case 31: m.d += b; return dbits(m.d);
+    case 32: p->f *= g; return fbits(m.f);
+    case 33: x[i] += b; return dbits(x[i]);
+    case 34: gd *= b; return dbits(gd);
+    case 35: r = (s += b); return dbits(r);
+    }
+    return 0;
+}

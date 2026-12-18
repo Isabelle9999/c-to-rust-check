@@ -3642,7 +3642,8 @@ private def runFltOps : IO Unit := do
   let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"fltops: {repr e}"))
   let ks (n : Nat) : List Int := (List.range n).map Int.ofNat
   let cases : List (String × List Int) := [("fops", ks 784), ("fcmp", ks 196), ("dops", ks 784),
-    ("dcmp", ks 196), ("fcond", ks 14), ("dcond", ks 14), ("mixed", ks 56)]
+    ("dcmp", ks 196), ("fcond", ks 14), ("dcond", ks 14), ("mixed", ks 56),
+    ("comp", ks 36)]
   let run (fn : String) (k : Int) (d : Bool) := runProgram vp fn [.scalar (vi32 k)] 100000 d
   let mut got : List String := []
   for (fn, xs) in cases do
@@ -3659,12 +3660,17 @@ private def runFltOps : IO Unit := do
   -- the task's named results: 2^24 + 1 in float stays 2^24, 0 * -1 is -0,
   -- inf - inf and 0 / 0 the default NaN, 1 / 0 an infinity, - of a
   -- signaling NaN only its sign flipped, and of two NaNs the left one's,
-  -- quieted, under each of + - * /, either order
+  -- quieted, under each of + - * /, either order; x += y and x *= y keep
+  -- y's when x is not converted, x -= y, x /= y and a converted x x's
   let fk (i j op : Nat) : Int := ((i * 14 + j) * 4 + op : Nat)
   let named : List ((String × Int) × Nat) := [(("mixed", 0), 0x4b800000), (("mixed", 3), 0x8000000000000000),
     (("mixed", 4), 0x80000000), (("mixed", 5), 0xfff8000000000000), (("mixed", 6), 0xfff8000000000000),
     (("mixed", 7), 0x7ff0000000000000), (("mixed", 18), 0xffa00002), (("mixed", 37), 3),
-    (("mixed", 44), 1), (("fops", fk 7 7 1), 0xffc00000), (("fops", fk 0 0 3), 0xffc00000)] ++
+    (("mixed", 44), 1), (("fops", fk 7 7 1), 0xffc00000), (("fops", fk 0 0 3), 0xffc00000),
+    (("comp", 0), 0xfff8000000000123), (("comp", 1), 0xfff8000000000123), (("comp", 2), 0xffc00123),
+    (("comp", 3), 0xffc00123), (("comp", 4), 0xfff8002460000000), (("comp", 14), 0xfff8000000000123),
+    (("comp", 17), 0x7ffc000000000002), (("comp", 18), 0x7ff8000000000001), (("comp", 19), 0x7ff8000000000001),
+    (("comp", 20), 0x7ff8000000000001), (("comp", 25), 0x7fc00001)] ++
     (List.range 4).flatMap fun op => [(("fops", fk 9 10 op), 0x7fc00001), (("fops", fk 10 9 op), 0xffc00123),
       (("fops", fk 11 9 op), 0x7fe00002), (("dops", fk 9 10 op), 0x7ff8000000000001),
       (("dops", fk 10 9 op), 0xfff8000000000123), (("dops", fk 11 9 op), 0x7ffc000000000002)]
@@ -3672,10 +3678,15 @@ private def runFltOps : IO Unit := do
     if at_ fn k != toString v then throw (IO.userError s!"fltops: {fn}({k}): {at_ fn k}, not {v}")
   -- where gcc's -O0 differs: of two NaNs under + or *, the one gcc keeps
   -- depends on the operands' form, a call or a conversion, not their
-  -- order; here it keeps the right one's, clang and the semantics the left
+  -- order; in mixed, and where x is converted, it keeps the right one's,
+  -- clang and the semantics the left; in x += y and x *= y of a variable
+  -- y, or a static x and an element y, it keeps x's, clang and the
+  -- semantics y's
   let gccVals : List ((String × Int) × String) :=
     [(("mixed", 10), "9221120237041090561"), (("mixed", 11), "9222246138021675008"),
-     (("mixed", 55), "4290773283")]
+     (("mixed", 55), "4290773283"), (("comp", 25), "4290772992"), (("comp", 26), "4290772992")] ++
+    [13, 27, 28, 31, 33, 34, 35].map (fun k => (("comp", k), "9221120237041090561")) ++
+    [29, 30, 32].map (fun k => (("comp", k), "2143289345"))
   let calls := rows.map fun (fn, k) => s!"    printf(\"%llu\\n\", (unsigned long long){fn}({k}));\n"
   let tmpDir := "/tmp/lean_fltops_diff"
   IO.FS.createDirAll tmpDir

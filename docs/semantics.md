@@ -611,7 +611,7 @@ this semantics does.
 | Read of a never-written struct or union whose address is never taken, copied whole (6.3.2.1p2) | Undefined behavior | Copied, bytes and all; no trap: every struct and union is a memory object, and a struct value is never a trap representation (6.2.6.1p6); a member read from the copy is still an indeterminate value (§5.3) |
 | A bit-field store sharing a byte no store has written, or storing an indeterminate value | The other bits of that byte stay indeterminate; an indeterminate value stored stays one | The byte's other bits are taken as 0, and an indeterminate value is stored as 0 bits, in both modes: a gap in detection mode, which reports no `.indetUse` where clang's memory sanitizer reports the use (§5.17) |
 | Expression evaluation order | Unspecified | Fixed left-to-right (elaborator makes all side-effecting subexpressions explicit before evaluation) |
-| The sign and payload of a NaN a floating operation gives (`0.0 / 0.0`, a NaN plus a NaN, `-` of a NaN) | Unspecified: Annex F and IEC 60559 do not say which NaN an operation gives, nor its sign | x86-64 SSE's, on the bits: a NaN operand propagates, quieted, of two the left operand's; an invalid operation on no NaN gives the default NaN, negative and quiet (`0xffc00000`, `0xfff8000000000000`); unary `-` flips the sign bit only. Clang's `-O0` agrees; gcc's `-O0` keeps the right operand's NaN of two under `+` or `*` in some operand forms (§5.23). In a static's initializer, which gcc and clang fold at translation time, an invalid operation gives the positive default NaN, as both give it (`0x7fc00000`, `0x7ff8000000000000`; §5.23) |
+| The sign and payload of a NaN a floating operation gives (`0.0 / 0.0`, a NaN plus a NaN, `-` of a NaN) | Unspecified: Annex F and IEC 60559 do not say which NaN an operation gives, nor its sign | x86-64 SSE's, on the bits: a NaN operand propagates, quieted, of two the left operand's, but the right one's under `x += y` and `x *= y` when `x` already has the operation's type; an invalid operation on no NaN gives the default NaN, negative and quiet (`0xffc00000`, `0xfff8000000000000`); unary `-` flips the sign bit only. Clang's `-O0` agrees but where the right operand of `+` or `-` is a product, as in `a + b * b`; gcc's `-O0` keeps the other operand's NaN of two under `+` or `*` in some operand forms (§5.23). In a static's initializer, which gcc and clang fold at translation time, an invalid operation gives the positive default NaN, as both give it (`0x7fc00000`, `0x7ff8000000000000`; §5.23) |
 | `malloc(0)`, a `calloc` with a zero factor, and `realloc(p, 0)` | Implementation-defined (7.22.3) | A request of size zero is a unique non-null block of no bytes, out of bounds to dereference and fine to free; `realloc(p, 0)` frees `p` and gives null — as glibc and the address sanitizer settle them (§5.15) |
 | A `malloc`, `calloc` or `realloc` request over 16 MiB, or one that takes the live allocated blocks' total over 16 MiB | Defined: any allocation may give a null pointer (7.22.3), and gcc, clang and the address sanitizer give a block | A null pointer (`heapNew`, `maxObj`, `Mem.heapLive`), so the result differs from every native build: a program that checks it takes its own null path, one that does not traps where it uses the null pointer (§5.15) |
 | Right-shift of negative signed integer | Implementation-defined | Arithmetic (sign-extending) shift on every signed type, since `x86_64.arithRShift = true` |
@@ -4500,8 +4500,19 @@ ADR `0041-floats.md`.  `float` and `double` are the real floating types
   its operand order puts first, which depends on the operands' form (a
   variable, a call, a conversion) and not on their order: `a + b` of two
   variables keeps `a`'s, `f() * g()` of two calls `g()`'s; clang keeps
-  the left operand's throughout, as the semantics does (§5 deviation
-  table).  On operands read from volatile objects (`runFltMatrix`), both
+  the left operand's of a binary operator, as the semantics does (§5
+  deviation table), but where the right operand of `+` or `-` is a
+  product.  In `x += y` and `x *= y` clang keeps `y`'s when `x` already
+  has the operation's type, and the semantics does too: the elaborator
+  lowers them to `y + x` and `y * x` (`compBin`).  There gcc keeps `y`'s
+  when `y` is a call or a conversion, `x`'s when it is a variable, and
+  when it is an array element `y`'s if `x` is one too and `x`'s if `x`
+  is a static.  When `x` is converted, `float x; x += d`, and under `-=`
+  and `/=`, the semantics and clang keep `x`'s.  One form measured
+  agrees with neither compiler: in `a + b * b` of variables both keep
+  the product's NaN and the semantics `a`'s; in `a - b * b` and
+  `a -= b * b` clang keeps the product's and gcc, as the semantics,
+  `a`'s.  On operands read from volatile objects (`runFltMatrix`), both
   compilers keep the left NaN of two of one type under each of `+ - *
   /`, and of a `float` plus a `double`; of a `double` plus a `float`,
   gcc keeps the `float`'s, widened, and clang the left.
@@ -4648,12 +4659,16 @@ the condition of `if`, `!`, `&&`, `||`, `?:`, `while`, `for` and `do`;
 and operands of different types, `16777216.0f + 1`, `0.0 * -1`, `inf -
 inf`, `0 / 0`, `1 / 0`, unary `-` and `+` of NaNs, `?:` with `int` and
 `double` arms, `++` and `--` on `float` and `double`, `int i; i += 0.5`,
-`float f; f *= 3` and mixed comparisons.  Every result is returned as
-its bits or as an integer and is clang's at `-O0` through a driver, and
-gcc's but for the three rows `gccVals` lists, two NaNs under `+` or `*`
-in a form gcc orders the other way; the named rows are checked against
-their bits too, and detection mode gives the same results.  The
-rejections above, each for its reason.
+`float f; f *= 3` and mixed comparisons; and compound assignment on two
+NaNs (`comp`, 36 rows): `+=` and `*=` to a local, a member, through a
+pointer, to an array element and to a static, from a call, a variable,
+an element, a conversion and a product, the value used, `x` converted,
+`-=` and `/=`.  Every result is returned as its bits or as an integer
+and is clang's at `-O0` through a driver, and gcc's but for the rows
+`gccVals` lists, two NaNs under `+` or `*` in a form gcc orders the
+other way; the named rows are checked against their bits too, and
+detection mode gives the same results.  The rejections above, each for
+its reason.
 `tests/locations/fltcalls.c` (`runFltCalls`): `float` and `double`
 parameters and results, an `int` argument to either, a `float` through a
 declaration without a prototype to a `double` parameter; 17 statics with

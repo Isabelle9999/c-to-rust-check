@@ -48,7 +48,9 @@ returns them.
   are on values: -0 equals +0, and with a NaN each is false but `!=`.
   `!`, `&&`, `||`, `?:` and every condition compare with 0. `++`, `--`
   and compound assignment keep their lowering through the usual
-  conversions and a conversion back.
+  conversions and a conversion back, but that `x += y` and `x *= y`, `x`
+  already of the operation's floating type, are lowered to `y + x` and
+  `y * x` (`compBin`), so of two NaNs `y`'s is kept, as clang keeps it.
 - `%`, the bitwise operators, the shifts and `~` with a floating
   operand, their compound assignments, a floating `switch` and a
   floating integer side of pointer arithmetic or a subscript are
@@ -151,11 +153,15 @@ bits the front end gives it. C11 6.3.1.2, 6.3.1.4, 6.3.1.5, 6.5.4p4,
 clang's listed rows. C11 6.3.1.8, 6.5.3.3, 6.5.5 to 6.5.16, F.3 and
 F.9; clang at `-O0` gives every case of `tests/locations/fltops.c`, the
 operators on every pair of 14 special values of each type, two NaNs in
-both orders among them, the result the semantics gives it, and gcc at
-`-O0` too but for three rows: of two NaNs under `+` or `*`, gcc keeps
-the one its operand order puts first, and that order depends on the
-operands' form, a variable, a call or a conversion, not on which is
-left; with two variables it is the left one's. C11 6.5.2.2p6 and p7, 6.6p6 and p8,
+both orders among them, and compound assignment on two NaNs, the result
+the semantics gives it, and gcc at `-O0` too but for the rows `gccVals`
+lists: of two NaNs under `+` or `*`, gcc keeps the one its operand order
+puts first, and that order depends on the operands' form, a variable, a
+call or a conversion, not on which is left; with two variables it is the
+left one's, in `x += y` too. `a + b * b` of variables agrees with
+neither compiler: both keep the product's NaN, the semantics `a`'s; in
+`a - b * b` and `a -= b * b` clang alone keeps the product's. C11
+6.5.2.2p6 and p7, 6.6p6 and p8,
 6.7.6.3p15, F.8.5; gcc and clang at `-O0` give every case of
 `tests/locations/fltcalls.c` the result the semantics gives it, each
 with its own `float.h`, an invalid operation in a static's initializer
@@ -206,7 +212,9 @@ defined mode follows elsewhere. Lean's own NaN results: they are
 canonical, positive, where SSE's default NaN is negative, and they lose
 a NaN operand's payload. Following gcc's choice of two NaNs under `+`
 and `*`: it is not a function of the operands' values and order, so no
-rule on values reproduces it. Folding a static's initializer apart
+rule on values reproduces it. Keeping `x`'s NaN in `x += y` and
+`x *= y`: where `y` is a call or a conversion neither compiler gives
+it. Folding a static's initializer apart
 from the run, as a translation-time evaluator: a second evaluator whose
 agreement with `evalExpr` would need its own proof, for one NaN sign;
 `Env.fold` changes only that sign in the one evaluator. Evaluating a

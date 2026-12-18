@@ -243,6 +243,15 @@ private def castToExprType (ctx : TyCtx) (lhs e : CExpr) : CExpr :=
   | _, .error _   => e
   | _, .ok destTy => castIfNeeded ctx destTy e
 
+-- x op= y's value (6.5.16.2p3); + and * of one floating type take y first,
+-- so of two NaNs y's is kept, as clang does when x needs no conversion
+private def compBin (ctx : TyCtx) (op : String) (l r : CExpr) : CExpr :=
+  let e := CExpr.binop op l r
+  match exprCType ctx l, exprCType ctx e with
+  | some (.float a _), some (.float b _) =>
+    if a == b && (op == "+" || op == "*") then .binop op r l else e
+  | _, _ => e
+
 private def mkAssign (ctx : TyCtx) (lhs rhs : CExpr) : CStmt :=
   .assign "=" lhs (castToExprType ctx lhs rhs)
 
@@ -666,7 +675,7 @@ private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × N
       let (lPre, l', n1, ctx1, al) := elabExprA ctx lhs n
       let (rPre, r', n2, ctx2, ar0) := elabExprA ctx1 rhs n1
       let (stmts, v, n3, ctx2') := storeVal ctx2 l' (match compoundToBinop op with
-        | .some bop => .binop bop l' r'
+        | .some bop => compBin ctx2 bop l' r'
         | .none     => r') n2
       -- C11 6.5.16p3: the store follows both operands' value computations,
       -- but not the late side effects inside them
@@ -1241,7 +1250,7 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
       let (cr, ar) := readOf ctx1 rhs' ar0
       let chk := cr ++ unseqCheck ctx1 al ar ++ storeCheck ctx1 ⟨one, true, lhs', true⟩ (al ++ ar)
       match compoundToBinop op with
-      | .some bop => (lhsPre ++ rhsPre ++ chk ++ [mkAssign ctx1 lhs' (.binop bop lhs' rhs')], n1, ctx1)
+      | .some bop => (lhsPre ++ rhsPre ++ chk ++ [mkAssign ctx1 lhs' (compBin ctx1 bop lhs' rhs')], n1, ctx1)
       | .none     => (lhsPre ++ rhsPre ++ chk ++ [mkAssign ctx1 lhs' rhs'], n1, ctx1)
   -- a block's statements each carry their own location; one holding a
   -- label a goto names stays, so a jump into it enters it
