@@ -266,6 +266,14 @@ private partial def fromJsonCExpr? (enums : List CEnumDef) (ss : List CStructDef
     let radix  ← j.getObjVal? "radix" >>= parseLitRadix?
     let suffix ← j.getObjValAs? String "suffix"
     return .intlit value radix suffix
+  | "fltlit"  =>
+    let dbl ← match ← j.getObjValAs? String "type" with
+      | "double" => pure true
+      | "float"  => pure false
+      | t        => .error s!"fltlit: type {t}"
+    let bits ← j.getObjValAs? Nat "bits"
+    if bits < 2 ^ (if dbl then 64 else 32) then return .fltlit dbl bits
+    else .error s!"fltlit: bits {bits} out of range"
   | "var"     => return .var    (← j.getObjValAs? String "name")
   | "binop"   =>
     return .binop (← j.getObjValAs? String "op")
@@ -874,6 +882,9 @@ private def toJsonCExpr : CExpr → Json
   | .intlit v r s    =>
     Json.mkObj [("kind", .str "intlit"), ("radix", toJsonLitRadix r),
                 ("suffix", .str s), ("value", Lean.toJson v)]
+  | .fltlit d b      =>
+    Json.mkObj [("bits", Lean.toJson b), ("kind", .str "fltlit"),
+                ("type", .str (if d then "double" else "float"))]
   | .var n           => Json.mkObj [("kind", .str "var"), ("name", .str n)]
   | .binop op l r    =>
     Json.mkObj [("kind", .str "binop"), ("l", toJsonCExpr l), ("op", .str op), ("r", toJsonCExpr r)]

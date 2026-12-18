@@ -8,6 +8,7 @@ import os
 import re
 import subprocess
 import sys
+from fractions import Fraction
 from typing import Any
 
 from pycparser import CParser, c_ast  # type: ignore[import-untyped]
@@ -553,6 +554,34 @@ def _parse_int_literal(node_type: str, value: str) -> dict:  # type: ignore[type
 
     ival = int(digits, radix)
     return {"value": ival, "radix": radix, "suffix": norm}
+
+
+def _parse_float_literal(text: str) -> tuple[bool, int]:
+    """A floating constant (C11 6.4.4.2), decimal or hexadecimal, read
+    exactly and rounded once, to nearest even, to its own type (F.5): f or F
+    float, none double; whether double, and the bits."""
+    s = text.lower()
+    if s[-1] == "l":
+        raise Reject("RejectLongDouble")
+    dbl = s[-1] != "f"
+    s = s if dbl else s[:-1]
+    base, sep = (16, "p") if s.startswith("0x") else (10, "e")
+    mant, _, exp = s[2 if base == 16 else 0 :].partition(sep)
+    whole, _, frac = mant.partition(".")
+    v = Fraction(int(whole + frac, base), base ** len(frac))
+    v *= Fraction(2 if base == 16 else 10) ** int(exp or "0")
+    if v == 0:
+        return dbl, 0
+    mb, emax = (52, 1023) if dbl else (23, 127)
+    # v in [2^e, 2^(e+1)), e no lower than the least normal's
+    e = v.numerator.bit_length() - v.denominator.bit_length()
+    e = max(e - (v < Fraction(2) ** e), 1 - emax)
+    r = round(v / Fraction(2) ** (e - mb))
+    if r >> (mb + 1):
+        r, e = r >> 1, e + 1
+    if e > emax or r == 0:
+        raise Reject("RejectFloatRange")
+    return dbl, r if r < 1 << mb else (e + emax) << mb | (r - (1 << mb))
 
 
 # ── exporter ──────────────────────────────────────────────────────────────────
@@ -2405,8 +2434,17 @@ class Exporter:
     def _expr(self, node: object) -> dict:  # type: ignore[type-arg]
         if isinstance(node, c_ast.Constant):
             ntype = node.type
-            if any(x in ntype for x in ("float", "double")):
-                raise Reject("RejectFloat")
+            if ntype in ("float", "double", "long double"):
+                try:
+                    dbl, bits = _parse_float_literal(node.value)
+                except Reject as e:
+                    self._reject(node.coord, e.args[-1])
+                    raise
+                return {
+                    "bits": bits,
+                    "kind": "fltlit",
+                    "type": "double" if dbl else "float",
+                }
             if ntype == "string":
                 return {"bytes": self._string(node), "kind": "strlit"}
             try:

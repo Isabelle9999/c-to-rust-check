@@ -988,7 +988,7 @@ def step? (c : Config) : Option Next :=
                       cont := .seq (.decl name ty (.some (.call f args)) :: rest) k
                       mem  := seen c.mem c.env [fe] })
             -- noncall = true for all; unreachable since noncall e = false iff e is a call
-            | .intlit _ _ _ | .var _ | .binop _ _ _ | .unop _ _ | .index _ _ | .callNp _ _
+            | .intlit _ _ _ | .fltlit _ _ | .var _ | .binop _ _ _ | .unop _ _ | .index _ _ | .callNp _ _
             | .assign _ _ _ | .incdec _ _ _ | .ternary _ _ _ | .comma _ _ | .cast _ _ | .enumConst _
             | .addrOf _ | .deref _ | .sizeofExpr _ | .member _ _ _ | .field _ _ _ _ | .bitfield _ _ _ _ _ _ | .unseq _ _ | .quiet _
             | .initList _ | .compound _ _ | .agg _ _ => none
@@ -1058,7 +1058,7 @@ def step? (c : Config) : Option Next :=
                         cont := .seq (.assign "=" (.var x) (.call f args) :: rest) k
                         mem  := seen c.mem c.env [fe] })
               -- noncall = true for all; unreachable since noncall e = false iff e is a call
-              | .intlit _ _ _ | .var _ | .binop _ _ _ | .unop _ _ | .index _ _ | .callNp _ _
+              | .intlit _ _ _ | .fltlit _ _ | .var _ | .binop _ _ _ | .unop _ _ | .index _ _ | .callNp _ _
               | .assign _ _ _ | .incdec _ _ _ | .ternary _ _ _ | .comma _ _ | .cast _ _ | .enumConst _
               | .addrOf _ | .deref _ | .sizeofExpr _ | .member _ _ _ | .field _ _ _ _ | .bitfield _ _ _ _ _ _ | .unseq _ _ | .quiet _
               | .initList _ | .compound _ _ | .agg _ _ => none
@@ -1127,7 +1127,7 @@ def step? (c : Config) : Option Next :=
                       cont := .seq (.exprstmt (.call f args) :: rest) k
                       mem  := seen c.mem c.env [fe] })
             -- noncall = true for all; unreachable since noncall e = false iff e is a call
-            | .intlit _ _ _ | .var _ | .binop _ _ _ | .unop _ _ | .index _ _ | .callNp _ _
+            | .intlit _ _ _ | .fltlit _ _ | .var _ | .binop _ _ _ | .unop _ _ | .index _ _ | .callNp _ _
             | .assign _ _ _ | .incdec _ _ _ | .ternary _ _ _ | .comma _ _ | .cast _ _ | .enumConst _
             | .addrOf _ | .deref _ | .sizeofExpr _ | .member _ _ _ | .field _ _ _ _ | .bitfield _ _ _ _ _ _ | .unseq _ _ | .quiet _
             | .initList _ | .compound _ _ | .agg _ _ => none
@@ -1774,7 +1774,7 @@ theorem step?_sound : ∀ c n, step? c = some n → Step c n := by
                 exact Step.ptrDeclTrap hcont hf
               · rename_i f hf; cases Option.some.inj h
                 exact Step.ptrDecl hcont hf
-          | intlit _ _ _ | var _ | binop _ _ _ | unop _ _ | index _ _ | assign _ _ _ | incdec _ _ _ | ternary _ _ _ | comma _ _ | cast _ _ | enumConst _ | addrOf _ | deref _ | sizeofExpr _ | member _ _ _ | field _ _ _ _ | bitfield _ _ _ _ _ _ | unseq _ _ | quiet _ | initList _ | compound _ _ | agg _ _ | callNp _ _ =>
+          | intlit _ _ _ | fltlit _ _ | var _ | binop _ _ _ | unop _ _ | index _ _ | assign _ _ _ | incdec _ _ _ | ternary _ _ _ | comma _ _ | cast _ _ | enumConst _ | addrOf _ | deref _ | sizeofExpr _ | member _ _ _ | field _ _ _ _ | bitfield _ _ _ _ _ _ | unseq _ _ | quiet _ | initList _ | compound _ _ | agg _ _ | callNp _ _ =>
               simp [step?, hcont, noncall] at h
               split at h
               · rename_i t heval; cases Option.some.inj h
@@ -1838,7 +1838,7 @@ theorem step?_sound : ∀ c n, step? c = some n → Step c n := by
                     · rename_i f hf; cases Option.some.inj h
                       exact Step.ptrAssign hcont hx hf
               · simp [step?, hcont, noncall, hop] at h
-          | intlit _ _ _ | var _ | binop _ _ _ | unop _ _ | index _ _ | assign _ _ _ | incdec _ _ _ | ternary _ _ _ | comma _ _ | cast _ _ | enumConst _ | addrOf _ | deref _ | sizeofExpr _ | member _ _ _ | field _ _ _ _ | bitfield _ _ _ _ _ _ | unseq _ _ | quiet _ | initList _ | compound _ _ | agg _ _ | callNp _ _ =>
+          | intlit _ _ _ | fltlit _ _ | var _ | binop _ _ _ | unop _ _ | index _ _ | assign _ _ _ | incdec _ _ _ | ternary _ _ _ | comma _ _ | cast _ _ | enumConst _ | addrOf _ | deref _ | sizeofExpr _ | member _ _ _ | field _ _ _ _ | bitfield _ _ _ _ _ _ | unseq _ _ | quiet _ | initList _ | compound _ _ | agg _ _ | callNp _ _ =>
               by_cases hop : op = "="
               · subst hop
                 cases hx : c.env.scalars.contains x with
@@ -1890,7 +1890,7 @@ theorem step?_sound : ∀ c n, step? c = some n → Step c n := by
             · rename_i m hs; cases Option.some.inj h
               exact Step.assignBits hcont hs
           · simp at h
-      | .assign _ (.intlit _ _ _) _ | .assign _ (.binop _ _ _) _ | .assign _ (.unop _ _) _
+      | .assign _ (.intlit _ _ _) _ | .assign _ (.fltlit _ _) _ | .assign _ (.binop _ _ _) _ | .assign _ (.unop _ _) _
       | .assign _ (.call _ _) _ | .assign _ (.callPtr _ _) _ | .assign _ (.callNp _ _) _ | .assign _ (.assign _ _ _) _ | .assign _ (.incdec _ _ _) _
       | .assign _ (.ternary _ _ _) _ | .assign _ (.comma _ _) _ | .assign _ (.cast _ _) _
       | .assign _ (.enumConst _) _ | .assign _ (.addrOf _) _ | .assign _ (.sizeofExpr _) _
@@ -1932,7 +1932,7 @@ theorem step?_sound : ∀ c n, step? c = some n → Step c n := by
                 exact Step.ptrExprstmtTrap hcont hf
               · rename_i f hf; cases Option.some.inj h
                 exact Step.ptrExprstmt hcont hf
-          | intlit _ _ _ | var _ | binop _ _ _ | unop _ _ | index _ _ | assign _ _ _ | incdec _ _ _ | ternary _ _ _ | comma _ _ | cast _ _ | enumConst _ | addrOf _ | deref _ | sizeofExpr _ | member _ _ _ | field _ _ _ _ | bitfield _ _ _ _ _ _ | unseq _ _ | quiet _ | initList _ | compound _ _ | agg _ _ | callNp _ _ =>
+          | intlit _ _ _ | fltlit _ _ | var _ | binop _ _ _ | unop _ _ | index _ _ | assign _ _ _ | incdec _ _ _ | ternary _ _ _ | comma _ _ | cast _ _ | enumConst _ | addrOf _ | deref _ | sizeofExpr _ | member _ _ _ | field _ _ _ _ | bitfield _ _ _ _ _ _ | unseq _ _ | quiet _ | initList _ | compound _ _ | agg _ _ | callNp _ _ =>
               simp [step?, hcont, noncall] at h
               split at h
               · rename_i t heval; cases Option.some.inj h

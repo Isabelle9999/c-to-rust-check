@@ -456,7 +456,7 @@ private def inTurn (ctx : TyCtx) (its : List (List CStmt × CExpr × CType)) (n 
       | .decl x _ _ | .obj x _ _ => x == v
       | _ => false
     let fixed := match e with
-      | .intlit _ _ _ | .agg _ [] => true
+      | .intlit _ _ _ | .fltlit _ _ | .agg _ [] => true
       | .var v | .deref (.addrOf (.var v)) => mine v
       | _ => false
     let later' := later || !pre.isEmpty
@@ -506,7 +506,7 @@ private def storeVal (ctx : TyCtx) (lhs rhs : CExpr) (n : Nat) : List CStmt × C
 -- can neither trap nor change anything, is dropped
 private def discard : CExpr → List CStmt
   | .var v => if v.startsWith "__c" then [] else [.exprstmt (.var v)]
-  | .intlit _ _ _ => []
+  | .intlit _ _ _ | .fltlit _ _ => []
   | e => [.exprstmt e]
 
 -- elabExprA: recurse through expression tree; elaborate incdec into plain assigns.
@@ -521,6 +521,7 @@ private def discard : CExpr → List CStmt
 -- Call args elaborated via List.attach so membership proof enables termination.
 private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × Nat × TyCtx × List Access
   | .intlit i r s, n  => ([], .intlit i r s, n, ctx, [])
+  | .fltlit d b, n    => ([], .fltlit d b, n, ctx, [])
   -- a memory object is read and written as *&v (C11 6.5.3.2p3's own
   -- equivalence); an array stays itself, its first element's address
   -- C11 6.3.2.1p4: a function designator is its object's address, unless
@@ -766,11 +767,11 @@ private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × N
         | .ok (leaves, _) => settle leaves
         | .error _ => []
       -- each kept leaf elaborated by its item, looked for from the last
-      -- one found on, so a list that goes forward is linear; a zero or a
-      -- string's byte is its own value
+      -- one found on, so a list that goes forward is linear; a zero, a
+      -- floating constant or a string's byte is its own value
       let (its, n1, ctx1, accs, _) := ls.foldl (fun (its, n, c, accs, rest) (_, lty, _, _, e) =>
           let found := match e with
-            | .intlit _ _ _ | .agg _ [] => none
+            | .intlit _ _ _ | .fltlit _ _ | .agg _ [] => none
             | _ => after e rest <|> after e occ
           match found with
           | some (⟨x, _⟩, rest') =>

@@ -86,6 +86,16 @@ private def renderExpr : CExpr → String
   | .intlit i .hex s => "0x" ++ String.ofList (Nat.toDigits 16 i.toNat) ++ s
   | .intlit i .oct s => "0" ++ String.ofList (Nat.toDigits 8 i.toNat) ++ s
   | .intlit i _ s    => toString i ++ s
+  -- a hexadecimal constant of the same bits (6.4.4.2), 0x1.8p+0, f for a
+  -- float; a subnormal 0x0. at the least exponent; never negative
+  | .fltlit d b      =>
+      let (m, bias) : Nat × Int := if d then (52, 1023) else (23, 127)
+      let e : Nat := b / 2 ^ m
+      let f := b % 2 ^ m * 2 ^ ((4 - m % 4) % 4)
+      let ds := (((Nat.toDigits 16 (f + 16 ^ ((m + 3) / 4))).drop 1).reverse.dropWhile (· == '0')).reverse
+      let x : Int := if e == 0 then 1 - bias else e - bias
+      "0x" ++ (if e == 0 then "0" else "1") ++ (if ds.isEmpty then "" else "." ++ String.ofList ds) ++
+        "p" ++ (if x ≥ 0 then "+" else "") ++ toString x ++ (if d then "" else "f")
   -- a string literal's object as the literal
   | .var n           => match lits.get? n with
     | some bs => cString bs

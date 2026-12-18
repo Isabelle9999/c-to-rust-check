@@ -41,6 +41,21 @@ returns them.
   `long double` to, and complex types are optional (6.10.8.3).
 - A run's floating result prints as `FLOAT 0x` and its bits in 8 or 16
   lowercase hexadecimal digits, alone or as a member.
+- A floating constant (6.4.4.2), decimal or hexadecimal, is read exactly
+  by the front end, as a rational, and rounded once, to nearest, ties to
+  even, straight to its own type: `double` with no suffix, `float` with
+  `f` or `F`, never through `double`, subnormals kept. The schema's
+  `fltlit` carries the bit pattern as an integer, `CExpr.fltlit dbl
+  bits`, so no floating value is read or printed as decimal text between
+  the front end and the semantics.
+- A constant that rounds to an infinity, or a nonzero one that rounds to
+  0, is `RejectFloatRange` at its location: no constant overflows or
+  underflows silently, and gcc's `-Woverflow` under the oracle's
+  `-Werror` rejects the same constants. One with `l` or `L` is
+  `RejectLongDouble`, so `RejectFloat` is gone.
+- Render prints a constant as a hexadecimal constant of the same bits
+  (`0x1.8p+0`, `f` for a `float`, a subnormal `0x0.` and its digits at
+  `p-1022` or `p-126`), which reads back exactly.
 
 ## Grounds
 
@@ -50,14 +65,17 @@ C11 6.2.5p10, 6.2.6.1p4, 6.3.1.2, 6.5p6 and p7, 6.7.2p2, Annex F (F.2:
 of 24 bytes, alignment 8, its members at 8 and 16). gcc and clang at
 `-O0` copy a floating object, pass it and return it with its bits kept, a
 signaling NaN's included, and give its bytes in the same order through a
-character type, a union member and `memcpy`.
+character type, a union member and `memcpy`. C11 6.4.4.2p3 and p5 and
+F.5 (a constant converted as at translation time, correctly rounded);
+gcc and clang give each constant of `tests/locations/fltconsts.c` the
+bits the front end gives it.
 
 ## Consequences
 
 Schema 27 and semantics version 24. Every corpus program runs in the same
-steps. A program that only declares, copies or passes floating objects
-runs; one with a floating constant is still rejected for it, and one with
-floating arithmetic is a type error until the later steps.
+steps. A program that only declares, copies or passes floating objects,
+or sets one from a constant of its own type, runs; one with floating
+arithmetic is a type error until the later steps.
 
 ## Alternatives considered
 
@@ -66,4 +84,7 @@ gain a case for what the unsigned chunks of the same size already do.
 Holding a host floating value: a NaN's payload would be lost on a copy,
 since the host's arithmetic canonicalizes NaNs. Mapping `long double` to
 `double`: a program's results would differ from the native builds', which
-use the 80-bit format.
+use the 80-bit format. Rounding a `float` constant through `double`:
+two roundings differ from one on some constants (`1.00000005960464477550f`
+gives `0x3f800000`, not `0x3f800001`). A constant in the JSON as decimal
+text: every reader would have to round it again, exactly.

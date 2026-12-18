@@ -833,6 +833,7 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
     match literalType x86_64 r s v with
     | .some ty => .ok (.scalar ty false)
     | .none    => .error (.Unrepresentable v r s)
+  | .fltlit d _ => .ok (.float d false)
   | .var n =>
     match ctx.vars.find? (fun p => p.1 == n) with
     | .some (_, ty) => .ok ty

@@ -10,9 +10,9 @@ fuel: 10000000
 - vectors: 221
 - UB vectors: 13
 - unmarked UB: 1
-- pass: 145
+- pass: 149
 - fail: 0
-- rejected: 64
+- rejected: 60
 - unsupported (env): 0
 - trapped: 0
 - out of fuel: 0
@@ -20,21 +20,24 @@ fuel: 10000000
 - has_ub: 12
 - no vectors: 1
 
-pass fraction, non-UB vectors: 145/208 (69.7%)
+pass fraction, non-UB vectors: 149/208 (71.6%)
 
-pass fraction, non-UB vectors of test cases neither rejected nor unsupported: 145/145 (100.0%)
+pass fraction, non-UB vectors of test cases neither rejected nor unsupported: 149/149 (100.0%)
 
-test cases passing every non-UB vector: 29/29 (100.0%)
+test cases passing every non-UB vector: 31/31 (100.0%)
 
 ## Rejections
 
 | reason | test cases | vectors |
 |---|---|---|
-| RejectFloat | 8 | 35 |
 | RejectUnsupported(ParseError) | 1 | 8 |
 | RejectUnsupported(include <alloca.h>) | 1 | 1 |
 | RejectUnsupported(include <math.h>) | 2 | 16 |
 | RejectVLA | 1 | 4 |
+| TypeError TypeError.BadFormat "printf" "%.1f: a floating conversion" | 1 | 6 |
+| TypeError TypeError.BadFormat "printf" "%a: a floating conversion" | 1 | 5 |
+| TypeError TypeError.BadFormat "scanf" "%f: a floating conversion" | 2 | 12 |
+| ValidationError ValidationError.NotConstantInit "the_house" | 2 | 8 |
 
 ## Vectors
 
@@ -157,20 +160,20 @@ test cases passing every non-UB vector: 29/29 (100.0%)
 | 022_stdlib_div | test04.json | pass |  | 23 |  |
 | 022_stdlib_div | test05.json | pass |  | 23 |  |
 | 022_stdlib_div | test06.json | has_ub | divByZero | 13 |  |
-| 023_struct_and_errno | test01.json | rejected | RejectFloat |  |  |
-| 023_struct_and_errno | test03.json | rejected | RejectFloat |  |  |
-| 023_struct_and_errno | test04.json | rejected | RejectFloat |  |  |
-| 023_struct_and_errno | test05.json | rejected | RejectFloat |  |  |
-| 023_struct_and_errno | test06.json | rejected | RejectFloat |  |  |
-| 023_struct_and_errno | test07.json | rejected | RejectFloat |  |  |
-| 024_struct_and_static | test1.json | rejected | RejectFloat |  |  |
-| 024_struct_and_static | test2.json | rejected | RejectFloat |  |  |
-| 025_struct_and_errno_and_static | test01.json | rejected | RejectFloat |  |  |
-| 025_struct_and_errno_and_static | test03.json | rejected | RejectFloat |  |  |
-| 025_struct_and_errno_and_static | test04.json | rejected | RejectFloat |  |  |
-| 025_struct_and_errno_and_static | test05.json | rejected | RejectFloat |  |  |
-| 025_struct_and_errno_and_static | test06.json | rejected | RejectFloat |  |  |
-| 025_struct_and_errno_and_static | test07.json | rejected | RejectFloat |  |  |
+| 023_struct_and_errno | test01.json | rejected | TypeError TypeError.BadFormat "printf" "%.1f: a floating conversion" |  |  |
+| 023_struct_and_errno | test03.json | rejected | TypeError TypeError.BadFormat "printf" "%.1f: a floating conversion" |  |  |
+| 023_struct_and_errno | test04.json | rejected | TypeError TypeError.BadFormat "printf" "%.1f: a floating conversion" |  |  |
+| 023_struct_and_errno | test05.json | rejected | TypeError TypeError.BadFormat "printf" "%.1f: a floating conversion" |  |  |
+| 023_struct_and_errno | test06.json | rejected | TypeError TypeError.BadFormat "printf" "%.1f: a floating conversion" |  |  |
+| 023_struct_and_errno | test07.json | rejected | TypeError TypeError.BadFormat "printf" "%.1f: a floating conversion" |  |  |
+| 024_struct_and_static | test1.json | rejected | ValidationError ValidationError.NotConstantInit "the_house" |  |  |
+| 024_struct_and_static | test2.json | rejected | ValidationError ValidationError.NotConstantInit "the_house" |  |  |
+| 025_struct_and_errno_and_static | test01.json | rejected | ValidationError ValidationError.NotConstantInit "the_house" |  |  |
+| 025_struct_and_errno_and_static | test03.json | rejected | ValidationError ValidationError.NotConstantInit "the_house" |  |  |
+| 025_struct_and_errno_and_static | test04.json | rejected | ValidationError ValidationError.NotConstantInit "the_house" |  |  |
+| 025_struct_and_errno_and_static | test05.json | rejected | ValidationError ValidationError.NotConstantInit "the_house" |  |  |
+| 025_struct_and_errno_and_static | test06.json | rejected | ValidationError ValidationError.NotConstantInit "the_house" |  |  |
+| 025_struct_and_errno_and_static | test07.json | rejected | ValidationError ValidationError.NotConstantInit "the_house" |  |  |
 | 026_goto_and_static | test01.json | pass |  | 27 |  |
 | 026_goto_and_static | test02.json | pass |  | 28 |  |
 | 026_goto_and_static | test03.json | pass |  | 28 |  |
@@ -225,35 +228,35 @@ test cases passing every non-UB vector: 29/29 (100.0%)
 | 034_cast_to_char_ptr_int | test02.json | pass |  | 45 |  |
 | 034_cast_to_char_ptr_int | test03.json | pass |  | 45 |  |
 | 034_cast_to_char_ptr_int | test04.json | pass |  | 45 |  |
-| 035_cast_to_char_ptr_float | test01.json | rejected | RejectFloat |  |  |
-| 035_cast_to_char_ptr_float | test02.json | rejected | RejectFloat |  |  |
-| 035_cast_to_char_ptr_float | test03.json | rejected | RejectFloat |  |  |
-| 035_cast_to_char_ptr_float | test04.json | rejected | RejectFloat |  |  |
-| 035_cast_to_char_ptr_float | test05.json | rejected | RejectFloat |  |  |
-| 035_cast_to_char_ptr_float | test06.json | rejected | RejectFloat |  |  |
-| 036_cast_to_char_ptr_struct | test01.json | rejected | RejectFloat |  |  |
-| 036_cast_to_char_ptr_struct | test02.json | rejected | RejectFloat |  |  |
+| 035_cast_to_char_ptr_float | test01.json | rejected | TypeError TypeError.BadFormat "scanf" "%f: a floating conversion" |  |  |
+| 035_cast_to_char_ptr_float | test02.json | rejected | TypeError TypeError.BadFormat "scanf" "%f: a floating conversion" |  |  |
+| 035_cast_to_char_ptr_float | test03.json | rejected | TypeError TypeError.BadFormat "scanf" "%f: a floating conversion" |  |  |
+| 035_cast_to_char_ptr_float | test04.json | rejected | TypeError TypeError.BadFormat "scanf" "%f: a floating conversion" |  |  |
+| 035_cast_to_char_ptr_float | test05.json | rejected | TypeError TypeError.BadFormat "scanf" "%f: a floating conversion" |  |  |
+| 035_cast_to_char_ptr_float | test06.json | rejected | TypeError TypeError.BadFormat "scanf" "%f: a floating conversion" |  |  |
+| 036_cast_to_char_ptr_struct | test01.json | pass |  | 111 |  |
+| 036_cast_to_char_ptr_struct | test02.json | pass |  | 111 |  |
 | 037_cast_to_char_ptr_int_no_strict_aliasing | test01.json | pass |  | 49 |  |
 | 037_cast_to_char_ptr_int_no_strict_aliasing | test02.json | pass |  | 49 |  |
 | 037_cast_to_char_ptr_int_no_strict_aliasing | test03.json | pass |  | 49 |  |
 | 037_cast_to_char_ptr_int_no_strict_aliasing | test04.json | pass |  | 49 |  |
-| 038_cast_to_char_ptr_float_no_strict_aliasing | test01.json | rejected | RejectFloat |  |  |
-| 038_cast_to_char_ptr_float_no_strict_aliasing | test02.json | rejected | RejectFloat |  |  |
-| 038_cast_to_char_ptr_float_no_strict_aliasing | test03.json | rejected | RejectFloat |  |  |
-| 038_cast_to_char_ptr_float_no_strict_aliasing | test04.json | rejected | RejectFloat |  |  |
-| 038_cast_to_char_ptr_float_no_strict_aliasing | test05.json | rejected | RejectFloat |  |  |
-| 038_cast_to_char_ptr_float_no_strict_aliasing | test06.json | rejected | RejectFloat |  |  |
-| 039_cast_to_char_ptr_struct_no_strict_aliasing | test01.json | rejected | RejectFloat |  |  |
-| 039_cast_to_char_ptr_struct_no_strict_aliasing | test02.json | rejected | RejectFloat |  |  |
+| 038_cast_to_char_ptr_float_no_strict_aliasing | test01.json | rejected | TypeError TypeError.BadFormat "scanf" "%f: a floating conversion" |  |  |
+| 038_cast_to_char_ptr_float_no_strict_aliasing | test02.json | rejected | TypeError TypeError.BadFormat "scanf" "%f: a floating conversion" |  |  |
+| 038_cast_to_char_ptr_float_no_strict_aliasing | test03.json | rejected | TypeError TypeError.BadFormat "scanf" "%f: a floating conversion" |  |  |
+| 038_cast_to_char_ptr_float_no_strict_aliasing | test04.json | rejected | TypeError TypeError.BadFormat "scanf" "%f: a floating conversion" |  |  |
+| 038_cast_to_char_ptr_float_no_strict_aliasing | test05.json | rejected | TypeError TypeError.BadFormat "scanf" "%f: a floating conversion" |  |  |
+| 038_cast_to_char_ptr_float_no_strict_aliasing | test06.json | rejected | TypeError TypeError.BadFormat "scanf" "%f: a floating conversion" |  |  |
+| 039_cast_to_char_ptr_struct_no_strict_aliasing | test01.json | pass |  | 115 |  |
+| 039_cast_to_char_ptr_struct_no_strict_aliasing | test02.json | pass |  | 115 |  |
 | 040_storage_class_auto | test01.json | pass |  | 16 |  |
 | 040_storage_class_auto | test02.json | pass |  | 16 |  |
 | 041_storage_class_register | test01.json | pass |  | 16 |  |
 | 041_storage_class_register | test02.json | pass |  | 16 |  |
-| 042_float_union | test01.json | rejected | RejectFloat |  |  |
-| 042_float_union | test02.json | rejected | RejectFloat |  |  |
-| 042_float_union | test03.json | rejected | RejectFloat |  |  |
-| 042_float_union | test04.json | rejected | RejectFloat |  |  |
-| 042_float_union | test05.json | rejected | RejectFloat |  |  |
+| 042_float_union | test01.json | rejected | TypeError TypeError.BadFormat "printf" "%a: a floating conversion" |  |  |
+| 042_float_union | test02.json | rejected | TypeError TypeError.BadFormat "printf" "%a: a floating conversion" |  |  |
+| 042_float_union | test03.json | rejected | TypeError TypeError.BadFormat "printf" "%a: a floating conversion" |  |  |
+| 042_float_union | test04.json | rejected | TypeError TypeError.BadFormat "printf" "%a: a floating conversion" |  |  |
+| 042_float_union | test05.json | rejected | TypeError TypeError.BadFormat "printf" "%a: a floating conversion" |  |  |
 | 043_iso646_and_digraphs | test01.json | rejected | RejectUnsupported(ParseError) |  |  |
 | 043_iso646_and_digraphs | test02.json | rejected | RejectUnsupported(ParseError) |  |  |
 | 043_iso646_and_digraphs | test03.json | rejected | RejectUnsupported(ParseError) |  |  |

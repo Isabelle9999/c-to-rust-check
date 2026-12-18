@@ -8,7 +8,10 @@ naming the found and expected versions.
 
 Schema v26 → v27: the type names `float` and `double` (C11 6.2.5p10),
 as a string or as `{"type": "float", "const": true}`, wherever a type
-goes.  No other field or kind changes.
+goes; and the expression kind `fltlit`, a floating constant (6.4.4.2),
+`{"kind": "fltlit", "type": "float" or "double", "bits": N}`, N its bit
+pattern as an integer, below 2^32 or 2^64.  No other field or kind
+changes.
 
 Schema v25 → v26: a `sizeof` of an expression in an integer constant
 expression (an array length, an enumerator's value, a bit-field's width,
@@ -52,7 +55,10 @@ stored as the unsigned integer of their size holding their bits; a
 floating value is its bit pattern, kept whole by a copy, a call and a
 return; `float`, `double` and each integer type are distinct effective
 types (6.5p7).  `long double` is `RejectLongDouble` and `_Complex`
-`RejectComplex`.
+`RejectComplex`.  A floating constant is its text's value rounded once,
+to nearest even, to its own type; one that rounds to an infinity, or a
+nonzero one that rounds to 0, is `RejectFloatRange`, and one with `l` or
+`L` `RejectLongDouble`.
 
 Semantics version 22 → 23: `fread` (C11 7.21.8.1, ADR 0040) on the
 standard streams, a step of `ioCall` as `fgets` is: the stream, then the

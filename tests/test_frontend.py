@@ -658,6 +658,63 @@ def test_float_type_rejects(tmp_path: Any) -> None:
         assert result.stderr.strip().endswith(want), f"{src}: {result.stderr}"
 
 
+# (text, double, bits): gcc's and clang's bits for each constant
+_FLOAT_CONSTANTS = [
+    ("1.5", True, 0x3FF8000000000000),
+    ("0x1.8p1", True, 0x4008000000000000),
+    (".5e-3", True, 0x3F40624DD2F1A9FC),
+    ("0.1", True, 0x3FB999999999999A),
+    ("0.1f", False, 0x3DCCCCCD),
+    ("1e23", True, 0x44B52D02C7E14AF6),
+    ("4.9406564584124654e-324", True, 1),
+    ("0x1p-1074", True, 1),
+    ("2.2250738585072014e-308", True, 0x0010000000000000),
+    ("1.17549435e-38f", False, 0x00800000),
+    ("0x1p-149f", False, 1),
+    ("3.40282347e38f", False, 0x7F7FFFFF),
+    # through double it would round to 1.0f, 0x3f800000
+    ("1.00000005960464477550f", False, 0x3F800001),
+]
+
+
+def test_float_constants() -> None:
+    """_parse_float_literal: decimal and hexadecimal constants read exactly
+    and rounded once, to nearest even, to their own type, subnormals
+    included."""
+    from c_to_json import _parse_float_literal
+
+    for text, dbl, bits in _FLOAT_CONSTANTS:
+        got = _parse_float_literal(text)
+        assert got == (dbl, bits), f"{text}: {got[0]}, {got[1]:#x}"
+
+
+_FLOAT_CONST_REJECTS = [
+    ("double f(void) { return 1e309; }", "1:25: RejectFloatRange"),
+    ("double f(void) { return 1e-400; }", "1:25: RejectFloatRange"),
+    ("float f(void) { return 3.5e38f; }", "1:24: RejectFloatRange"),
+    ("float f(void) { return 1e-50f; }", "1:24: RejectFloatRange"),
+    ("int f(void) { double x = 1.0L; return 0; }", "1:26: RejectLongDouble"),
+    (
+        "int f(void) {\n  double x;\n  x = 1.0l;\n  return 0;\n}",
+        "3:7: RejectLongDouble",
+    ),
+]
+
+
+def test_float_constant_rejects(tmp_path: Any) -> None:
+    """a constant that rounds to an infinity, a nonzero one that rounds to
+    0, and a long double one, each with its reason at the constant."""
+    for i, (src, error) in enumerate(_FLOAT_CONST_REJECTS):
+        path = tmp_path / f"t{i}.c"
+        path.write_text(src + "\n")
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+        )
+        assert result.returncode == 2, src
+        want = f"t{i}.c:{error}"
+        assert result.stderr.strip().endswith(want), f"{src}: {result.stderr}"
+
+
 def test_volatile_rejected() -> None:
     """volatile qualifier is always rejected with RejectVolatile."""
     result = subprocess.run(

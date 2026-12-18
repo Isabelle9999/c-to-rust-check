@@ -578,6 +578,7 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
   | .intlit v r s => match literalType x86_64 r s v with
       | .some ty => return mkVal ty v
       | .none    => throw (.unrepresentableLiteral v r s)
+  | .fltlit d b => return .flt d b
   | .var n =>
       match env.scalars.get? n with
       | .none            =>

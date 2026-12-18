@@ -4416,8 +4416,21 @@ ADR `0041-floats.md`.  `float` and `double` are the real floating types
   true`.  `long double` is rejected as `RejectLongDouble`, there being no
   80-bit floating type to translate it to, and any `_Complex` type as
   `RejectComplex`; a typedef of either, or of a struct with such a member,
-  carries that reason after its name.  A floating constant is still
-  `RejectFloat`.
+  carries that reason after its name.
+- **Constants.**  A floating constant (6.4.4.2), decimal or hexadecimal,
+  is read exactly from its text and rounded once, to nearest, ties to
+  even (F.5), to its own type: `double` with no suffix, `float` with `f`
+  or `F`, straight from the text, never through `double`, so
+  `1.00000005960464477550f` is `0x3f800001`, where rounding through
+  `double` gives `0x3f800000`.  A subnormal result is kept.  The front
+  end emits `{"kind": "fltlit", "type": "double", "bits": N}`, N the bit
+  pattern, so no floating value passes through JSON text; it is
+  `CExpr.fltlit dbl bits`, of type `CType.float dbl false`, and
+  evaluates to `Value.flt dbl bits`.  A constant that rounds to an
+  infinity, or a nonzero one that rounds to 0, is `RejectFloatRange` at
+  the constant, as gcc's `-Woverflow` under `-Werror` rejects it; one
+  with `l` or `L` is `RejectLongDouble`.  A constant is never negative:
+  `-1.5` is unary `-` on `1.5`.
 - **Values.**  A floating value is its bit pattern (`Value.flt`), below
   2^32 or 2^64, so copying, passing and returning one keeps every bit, a
   signaling NaN's payload included, as gcc and clang do at `-O0`.  It is
@@ -4438,7 +4451,10 @@ ADR `0041-floats.md`.  `float` and `double` are the real floating types
 - **Expressions.**  A floating object is declared, initialized and
   assigned from a value of its own type, passed to a parameter and
   returned from a function of its own type, and its address taken, its
-  members and elements reached as any object's.  Arithmetic, comparisons,
+  members and elements reached as any object's; a `double` constant is
+  such a value of `double`, a `float` one of `float`.  A static's
+  floating initializer is not yet a constant expression
+  (`NotConstantInit`).  Arithmetic, comparisons,
   conditions, casts, `switch` and every conversion between a floating type
   and another type are type errors for now (`NotScalar`, `NotAssignable`,
   `BadCast`), a `float` value into a `double` object among them; a
@@ -4446,7 +4462,11 @@ ADR `0041-floats.md`.  `float` and `double` are the real floating types
 - **Output.**  A run's floating result prints as `FLOAT 0x` and its bits
   in 8 or 16 lowercase hexadecimal digits, alone or as a member of a
   struct or union result.
-- **Rendered C.**  `float` and `double` render as themselves.
+- **Rendered C.**  `float` and `double` render as themselves.  A floating
+  constant renders as a hexadecimal one of the same bits, `0x1.8p+0`,
+  with `f` for a `float`; a subnormal as `0x0.` and its digits at
+  `p-1022` or `p-126`, zero as `0x0p-1022` or `0x0p-126f`; so the render's re-parse
+  gives the same bits.
 
 Tests: `tests/locations/floats.c` (`runFloats`): float and double objects
 copied, passed and returned with their bits, a signaling NaN's payload
@@ -4456,8 +4476,13 @@ included, an array of `double`, the struct's layout, each byte through
 clang at `-O0` through a driver; in detection mode, the `unsigned int` and
 `double` reads of a `float` trapping on their lines and the `unsigned
 char` read not; a floating result printed alone and as a member; the
-rejections.  `tests/test_frontend.py`: `test_float_types` and
-`test_float_type_rejects`.
+rejections.  `tests/locations/fltconsts.c` (`runFltConsts`): 20 `double`
+and 12 `float` constants, decimal and hexadecimal, subnormal, greatest
+finite, ties and the `float` constant double rounding would change, each
+one's bits as gcc and clang give them at `-O0`; the elaborated render
+compiling with gcc, and its re-parse giving the same bits.
+`tests/test_frontend.py`: `test_float_types`, `test_float_type_rejects`,
+`test_float_constants` and `test_float_constant_rejects`.
 
 ---
 
@@ -4577,23 +4602,28 @@ results give two pass fractions, over every vector not marked `has_ub`,
 and the passes among the vectors not marked `has_ub` of the test cases
 neither rejected nor unsupported over those vectors, then the test cases
 neither rejected nor unsupported whose every vector not marked `has_ub`
-passes, over those with such a vector.  At the pinned commit 145
-vectors pass, 64 are rejected (one of them marked `has_ub`), 12 more are
-marked `has_ub`, and none fails, traps or runs out of fuel: 145/208
-(69.7%) of the vectors not marked `has_ub` pass, 145/145 (100.0%) of
-those of accepted test cases, and 29/29 (100.0%) accepted test cases
+passes, over those with such a vector.  At the pinned commit 149
+vectors pass, 60 are rejected (one of them marked `has_ub`), 12 more are
+marked `has_ub`, and none fails, traps or runs out of fuel: 149/208
+(71.6%) of the vectors not marked `has_ub` pass, 149/149 (100.0%) of
+those of accepted test cases, and 31/31 (100.0%) accepted test cases
 pass every such vector, one passing vector being the undefined `atoi`
 above.  `008_long_run`'s only vector is `76.json.bak`, set aside in the
 corpus, so it has no vectors.
 
 **Rejection reasons.**
 
-- `RejectFloat`: the program writes a floating constant (6.4.4.2), which
-  the front end does not read yet; `float` and `double` themselves are
-  read (§5.23), so a struct or typedef with a `double` member is no
-  longer a reason.  A program naming `long double` is rejected as
-  `RejectLongDouble` and one naming a `_Complex` type as `RejectComplex`;
-  no test case at the pinned commit names either.
+- `TypeError.BadFormat`, a floating conversion: the program prints a
+  floating value with `%f` or `%a` or reads one with `scanf`'s `%f`,
+  which formatted input and output do not convert yet (§5.21).  Floating
+  types and constants themselves are read (§5.23), so a floating
+  constant is no longer a reason.  A program naming `long double` is
+  rejected as `RejectLongDouble` and one naming a `_Complex` type as
+  `RejectComplex`; no test case at the pinned commit names either.
+- `ValidationError.NotConstantInit`: `024_struct_and_static` and
+  `025_struct_and_errno_and_static` initialize the static `the_house`
+  with a list that sets its floating member, and a static's floating
+  initializer is not yet a constant expression (§5.23).
 - `RejectUnsupported(include <math.h>)`: the program includes `math.h`,
   whose functions are all on floating types, so the repo has no such
   header.
@@ -4773,7 +4803,8 @@ a standard header the repo has none of and `RejectUnsupported(preprocessor:
 <gcc's message>)` otherwise, at gcc's location.  The current schema version
 is **27** (field `schema_version: 27` in the top-level object); the Lean
 importer accepts only 27 and rejects anything else with an error naming the found and expected
-versions.  Schema v27 adds the type names `float` and `double` (§5.23).  Schema v26 gives a `sizeof e` in an integer constant expression
+versions.  Schema v27 adds the type names `float` and `double` and the
+floating constant `fltlit` with its bits (§5.23).  Schema v26 gives a `sizeof e` in an integer constant expression
 `vars`, the types of the objects and functions it depends on, each once,
 by which the importer folds it (§5).  Schema v25 adds the optional top-level `names` object, each
 name the front end emitted in place of a source name mapped to that

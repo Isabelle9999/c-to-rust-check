@@ -71,6 +71,9 @@ structure Param where
 -- lvalues reuse CExpr (.var / .index); the frontend's _lv emits the same JSON shape
 inductive CExpr where
   | intlit  (value : Int) (radix : LitRadix) (suffix : String)
+  -- C11 6.4.4.2: a floating constant, double (dbl true) or float, as its
+  -- bits, the front end's rounding of its text
+  | fltlit  (dbl : Bool) (bits : Nat)
   | var     (name : String)
   | binop   (op : String) (l r : CExpr)
   | unop    (op : String) (e : CExpr)

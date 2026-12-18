@@ -104,6 +104,7 @@ def callEntry : CExpr → Bool
 -- into e)
 def coreNFExpr : CExpr → Bool
   | .intlit _ _ _ => true
+  | .fltlit _ _   => true
   | .var _        => true
   | .binop _ l r  => coreNFExpr l && coreNFExpr r
   | .unop _ e     => coreNFExpr e
@@ -280,7 +281,7 @@ private def checkExpr (funs : Std.HashMap String CFunc) (libs : List String)
     (scope : List String) (constVars : List String) (fn : String) (curLoc : Option Loc)
     (enumConsts : List String) (enumTypes : List CEnumDef) :
     CExpr → Except (Located ValidationError) Unit
-  | .intlit _ _ _ => .ok ()
+  | .intlit _ _ _ | .fltlit _ _ => .ok ()
   | .var n =>
     if scope.contains n then .ok () else .error ⟨curLoc, .UnboundVar n fn⟩
   | .binop _ l r =>
@@ -838,7 +839,7 @@ def validate (prog : CProgram) : Except (Located ValidationError) ValidatedProgr
 
 -- direct callees, as checkExpr walks; an unseq call entry skipped
 def callsE : CExpr → List String
-  | .intlit _ _ _ | .var _ | .enumConst _ => []
+  | .intlit _ _ _ | .fltlit _ _ | .var _ | .enumConst _ => []
   | .call f args | .callNp f args => f :: args.attach.flatMap fun ⟨a, _⟩ => callsE a
   | .binop _ l r | .comma l r | .index l r | .assign _ l r => callsE l ++ callsE r
   | .ternary c t f => callsE c ++ callsE t ++ callsE f
@@ -858,7 +859,7 @@ decreasing_by all_goals first
 -- variables read, as checkExpr walks
 def varsE : CExpr → List String
   | .var n => [n]
-  | .intlit _ _ _ | .enumConst _ => []
+  | .intlit _ _ _ | .fltlit _ _ | .enumConst _ => []
   | .call _ args | .callNp _ args => args.attach.flatMap fun ⟨a, _⟩ => varsE a
   | .binop _ l r | .comma l r | .index l r | .assign _ l r => varsE l ++ varsE r
   | .ternary c t f => varsE c ++ varsE t ++ varsE f
@@ -1152,7 +1153,7 @@ private theorem checkExpr_ok {funs : Std.HashMap String CFunc} {libs scope cv : 
     (∀ g ∈ callsE e, funs.contains g ∨ (libs.contains g ∧ (libSig? g).isSome)) ∧
     ∀ x ∈ varsE e, x ∈ scope := by
   match e, h with
-  | .intlit _ _ _, _ | .enumConst _, _ => simp [callsE, varsE]
+  | .intlit _ _ _, _ | .fltlit _ _, _ | .enumConst _, _ => simp [callsE, varsE]
   | .var n, h =>
     simp only [checkExpr] at h
     split at h

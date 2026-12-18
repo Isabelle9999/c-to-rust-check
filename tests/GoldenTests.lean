@@ -3443,6 +3443,60 @@ private def runFloats : IO Unit := do
     if (v.splitOn want).length < 2 then throw (IO.userError s!"floats: {src}: expected {want}, got {v}")
   IO.println "floats: float and double objects of 4 and 8 bytes at their ABI alignment, copied, passed, returned, and held in arrays, structs and unions, their bytes as gcc and clang give them through a character type, a union member and memcpy; each floating type its own effective type in detection mode"
 
+-- floating constants (tests/locations/fltconsts.c): each constant's bits,
+-- read by memcpy, as gcc and clang give them at -O0 through a driver
+-- printing every case; the elaborated program renders as C gcc compiles,
+-- each constant a hexadecimal one, and the render's re-parse gives the
+-- same bits
+private def runFltConsts : IO Unit := do
+  let src ← IO.FS.readFile "tests/locations/fltconsts.c"
+  let load (path : String) : IO ValidatedProgram := do
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+    if fe.exitCode != 0 then throw (IO.userError s!"fltconsts: {path}: {fe.stderr}")
+    let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+    ofExcept (fullPipeline prog |>.mapError (fun e => s!"fltconsts: {path}: {repr e}"))
+  let vp ← load "tests/locations/fltconsts.c"
+  let cases : List (String × String × List Int) :=
+    [("dbl", "%llu", (List.range 20).map Int.ofNat), ("flt", "%u", (List.range 12).map Int.ofNat)]
+  let bits (vp : ValidatedProgram) : IO (List String) := do
+    let mut got : List String := []
+    for (fn, _, xs) in cases do
+      for k in xs do
+        match runProgram vp fn [.scalar (vi32 k)] 10000 with
+        | .ok (.done (some (.int _ v))) => got := got ++ [toString v]
+        | r => throw (IO.userError s!"fltconsts: {fn}({k}): {repr r}")
+    return got
+  let got ← bits vp
+  -- every case printed by a driver gcc and clang compile
+  let calls := cases.flatMap fun (fn, fmt, xs) => xs.map fun k => s!"    printf(\"{fmt}\\n\", {fn}({k}));\n"
+  let tmpDir := "/tmp/lean_fltconsts_diff"
+  IO.FS.createDirAll tmpDir
+  IO.FS.writeFile s!"{tmpDir}/t.c" ("#include <stdio.h>\n" ++ src ++ "\nint main(void) {\n" ++
+    String.join calls ++ "    return 0;\n}\n")
+  for (cc, name) in [("/usr/bin/gcc", "gcc"), ("/usr/bin/clang", "clang")] do
+    let bin := s!"{tmpDir}/t_{name}"
+    let c ← IO.Process.output { cmd := cc, args := #["-std=c11", "-Wall", "-Wextra", "-Werror", "-O0",
+      "-o", bin, s!"{tmpDir}/t.c"] }
+    if c.exitCode != 0 then throw (IO.userError s!"fltconsts: {name} compile failed:\n{c.stderr}")
+    let r ← IO.Process.output { cmd := bin, args := #[] }
+    let out := r.stdout.splitOn "\n" |>.filter (!·.isEmpty)
+    if r.exitCode != 0 || out != got then
+      throw (IO.userError s!"fltconsts: {name} gives {out}, the run {got}")
+  -- the elaborated program renders as C gcc compiles, with
+  -- translation_validate.sh's flags
+  let rpath := "/tmp/lean_fltconsts_render.c"
+  IO.FS.writeFile rpath (render vp.prog)
+  let cc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra", "-Werror",
+    "-Wno-unused-variable", "-c", rpath, "-o", "/tmp/lean_fltconsts_render.o"] }
+  if cc.exitCode != 0 then throw (IO.userError s!"fltconsts: rendered program does not compile: {cc.stderr}")
+  -- 1.5, the least double subnormal, the least float subnormal, 0.1f
+  for s in ["0x1.8p+0;", "0x0.0000000000001p-1022;", "0x0.000002p-126f;", "0x1.99999ap-4f;"] do
+    if ((render vp.prog).splitOn s).length < 2 then
+      throw (IO.userError s!"fltconsts: the render has no {s}")
+  let again ← bits (← load rpath)
+  if again != got then throw (IO.userError s!"fltconsts: the render's re-parse gives {again}, not {got}")
+  IO.println "float constants: decimal and hexadecimal constants rounded once to nearest even to their own type, as gcc and clang give their bits; the render prints each as a hexadecimal constant of the same bits"
+
 -- a statement sees its own exposures (TS 6010): an object a statement's
 -- expressions expose is exposed for all of them, so a round trip through an
 -- integer, a pointer copied byte by byte and a struct holding one keep
@@ -6999,6 +7053,7 @@ where
         findIntlitExpr e
     | .initList its | .compound _ its => its.findSome? (findIntlitExpr ·.2)
     | .agg _ its    => its.findSome? (findIntlitExpr ·.2.2.2.2)
+    | .fltlit _ _   => none
     | .incdec _ _ _ | .var _ | .enumConst _ | .unseq _ _ | .quiet _ => none
   findIntlitStmt : CStmt → Option (Int × LitRadix × String)
     | .decl _ _ (.some e)   => findIntlitExpr e
@@ -9255,6 +9310,7 @@ def main : IO Unit := do
   runInits
   runVoids
   runFloats
+  runFltConsts
   runExposure
   runPtrInts
   runObjAlign
