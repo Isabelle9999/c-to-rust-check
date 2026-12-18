@@ -8028,6 +8028,8 @@ private def labelTraps : String → List Trap
   | "memcpy-param-overlap" | "strcpy-param-overlap" | "strncpy-param-overlap"
   | "strcat-param-overlap" | "strncat-param-overlap" => [.overlap]
   | "invalid-null-argument" => [.nullArg]
+  -- a floating value out of an integer type's range (§5.23)
+  | "float-cast-overflow" => [.floatRange]
   | _ => []
 
 -- detection mode (ADR 0017) against the sanitizer builds: on every corpus

@@ -4695,6 +4695,24 @@ ones' bits by `memcpy`, compared with gcc's and clang's builds.
 `test_float_constants`, `test_float_constant_rejects` and
 `test_unary_plus`.
 
+The corpus has three floating programs, each run by `scripts/lean_diff.sh`
+against the five builds.  `float_sums` sums `1/k` for `k` up to `|x| % 200
++ 1` in `float` and in `double`, forward and backward, by `+=` with
+`1.0f / (float)k` and `1.0 / k`, so each order's rounding is the
+operators' above, and hashes the four sums' bits read by `memcpy` into
+`unsigned` and `unsigned long long` objects.  `float_convert` carries `x`
+through `double`, `float` and `unsigned long long` and back, the `float`
+rounding past 2^24, compares the results and converts `x % 4` scaled by
+`1e9` back to `int`: when `x % 4` is 3 or -3 that value is outside `int`'s
+range, and those inputs, `bench/baseline/float_convert.ub.txt`, are
+`float-cast-overflow` under clang's sanitizer build; `runDetectOracle`
+requires each to trap `floatRange`, the trap that label allows.
+`float_bytes` builds a `double` and a `float` from `x`'s bytes through a
+union's `unsigned char` array, widens the `float` to `double`, and takes
+the three apart through `unsigned char *`: exponent fields, `d != d` and
+the sign bit; `x` = -1 gives a NaN of each type, 2147483647 a `float`
+NaN and -2147483648 a `float` -0.
+
 ---
 
 ## 6. Running the differential gate

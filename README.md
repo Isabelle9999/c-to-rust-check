@@ -58,7 +58,7 @@ translations follow.
 
 **Trusting the checker.** The step function that runs the C is proved
 equivalent to a relational small-step semantics, and deterministic, with no
-`sorry`. It matches gcc and clang on every defined input of 109 programs,
+`sorry`. It matches gcc and clang on every defined input of 112 programs,
 stops on every input their sanitizers flag, and also catches undefined
 behavior sanitizers miss, such as `i = i++`. It will also be compared with
 other executable C semantics on shared test suites. *(Comparison planned.)*
@@ -91,7 +91,7 @@ proved.
 
 ## Results
 
-- 109 corpus programs, each built five ways by gcc and clang with and without
+- 112 corpus programs, each built five ways by gcc and clang with and without
   sanitizers: every defined input matches, every flagged input is stopped
   with the sanitizer's label.
 - Public C-to-Rust test vectors: 149 of 208 not marked undefined pass and
@@ -100,8 +100,10 @@ proved.
 ## Coverage
 
 Covered: the integer types of x86-64 LP64 and their conversions, enums,
-typedefs, casts and constant expressions; every statement including `goto`;
-recursion, function pointers and programs of several files; byte-level
+typedefs, casts and constant expressions; `float` and `double`, their
+arithmetic, comparisons and conversions, `float.h` and floating constant
+expressions; every statement including `goto`; recursion, function
+pointers and programs of several files; byte-level
 memory with object lifetimes, pointers, arrays, the heap, pointer-integer
 casts under C's provenance rules (ISO/IEC TS 6010) and effective types;
 structs, unions, bit-fields, packed layout and flexible array members as the
@@ -110,10 +112,10 @@ compound literals; whole programs with arguments, exit status, the standard
 streams, the printf and scanf families, string.h, stdlib.h's conversions,
 ctype.h and `errno`.
 
-Next: floating point. Variable-length arrays and threads are not covered.
-Anything outside the covered C is rejected before the run with a reason.
-Deviations from ISO C, such as signed overflow wrapping by default, are
-listed in `docs/semantics.md`.
+Next: floating input and output and math.h. Variable-length arrays and
+threads are not covered. Anything outside the covered C is rejected before
+the run with a reason. Deviations from ISO C, such as signed overflow
+wrapping by default, are listed in `docs/semantics.md`.
 
 ## Build and run
 

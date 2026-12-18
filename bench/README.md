@@ -39,7 +39,7 @@ oracle checks that and the semantics traps it, so
 
 `goto` and labels may appear in either tier, since they are core statements. So may function declarations, several units and the program's own headers.
 
-No program uses floating-point types or variable-length arrays. No function-level program uses `#include <...>` or `main`. A program's preprocessor lines are `#include "x.h"` of its own headers, `#define`, conditionals, include guards and `#pragma pack`; a program-level one may also `#include <...>` the repo's standard headers (`frontend/include`: `stdio.h`, `stdlib.h`, `stddef.h`, `limits.h`, `float.h`, `stdbool.h`, `stdint.h`, `string.h`, `ctype.h`, `locale.h`, `errno.h`), and its native builds compile against glibc's.
+Three programs use floating-point types: `float_sums`, `float_convert` and `float_bytes`; `float_convert`'s inputs with `x % 4` of 3 or -3 convert a `double` out of `int`'s range, which clang's sanitizer build reports as `float-cast-overflow`. No program uses variable-length arrays. No function-level program uses `#include <...>` or `main`. A program's preprocessor lines are `#include "x.h"` of its own headers, `#define`, conditionals, include guards and `#pragma pack`; a program-level one may also `#include <...>` the repo's standard headers (`frontend/include`: `stdio.h`, `stdlib.h`, `stddef.h`, `limits.h`, `float.h`, `stdbool.h`, `stdint.h`, `string.h`, `ctype.h`, `locale.h`, `errno.h`), and its native builds compile against glibc's.
 
 A bit-field's declared type in the corpus is `_Bool`, `int`, `signed int` or `unsigned int`; the others are implementation-defined, covered by `tests/locations/bitfields.c`.
 

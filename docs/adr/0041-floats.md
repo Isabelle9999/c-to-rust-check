@@ -175,7 +175,12 @@ or compares floating values runs. Detection mode has one more trap,
 deviation table, since C leaves them unspecified. A static's floating
 initializer is evaluated as the run evaluates it, so an invalid operation
 there gives SSE's negative default NaN, where gcc and clang fold the
-positive one; the same row says so.
+positive one; the same row says so. The corpus gains three floating
+programs, `float_sums`, `float_convert` and `float_bytes`, each at zero
+divergence from the five builds on every defined input; `float_convert`'s
+inputs that convert a `double` out of `int`'s range are
+`float-cast-overflow` under clang's sanitizer build, and the detect
+oracle requires each to trap `floatRange`.
 
 ## Alternatives considered
 
