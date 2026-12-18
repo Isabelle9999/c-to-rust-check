@@ -1029,7 +1029,7 @@ def initStatics (ss : List CStatic) (fs : List CFunc) (libs : List String) :
   let some (m, os, ids) := allocObjs Mem.empty ∅
       (ss.map (fun s => (s.name, s.ty)) ++ fs.map (fun f => (fnObj f.name, fnType f)) ++ ls)
     | throw .OutOfMemory
-  let env : Env := { scalars := ∅, objs := os }
+  let env : Env := { scalars := ∅, objs := os, fold := true }
   let m ← (ss.zip ids).foldlM (fun m (s, b) => do
     let at_ (r : Except Trap Mem) := r.mapError (.StaticTrap s)
     let m ← at_ ((storeBytes m (objPtr m b) (List.replicate (typeSize s.ty) (.byte 0))).mapError memTrap)

@@ -1587,7 +1587,8 @@ termination_by sizeOf e
 
 -- a static's initializer, a constant (validate): an integer one is its
 -- value, a pointer one an address, an arithmetic one (6.6p8) its
--- elaborated expression, which initStatics evaluates as the run does
+-- elaborated expression, which initStatics evaluates as the run does,
+-- an invalid operation's NaN positive (Env.fold)
 private def elabConst (ctx : TyCtx) (ty : CType) (e : CExpr) : CExpr :=
   match ty with
   | .ptr _ _ => castIfNeeded ctx ty (elabExpr ctx (foldConsts e) 0).2.1

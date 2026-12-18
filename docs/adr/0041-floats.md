@@ -40,7 +40,8 @@ returns them.
   then apply x86-64 SSE's NaN rules on the bits, since Lean canonicalizes
   NaNs: a NaN operand propagates, quieted, of two NaNs the left
   operand's, SSE's first source; an invalid operation on no NaN gives the
-  default NaN, `0xffc00000` or `0xfff8000000000000`. Division by zero
+  default NaN, `0xffc00000` or `0xfff8000000000000`, but in a static's
+  initializer (below). Division by zero
   gives an infinity or a NaN, never `divByZero`, in either mode. Unary
   `-` flips the sign bit only, a NaN's payload kept unquieted; unary `+`
   is the promoted operand, and the front end now emits it. Comparisons
@@ -112,7 +113,10 @@ returns them.
   constants under the operators a floating operand takes, but `?:`, and
   casts between arithmetic types. The elaborator keeps it as its
   elaborated expression, cast to the static's type, and `initStatics`
-  evaluates it with `evalExpr`, so its value is the run's. One that
+  evaluates it with `evalExpr`, so its value is the run's, but that an
+  invalid operation there gives the positive default NaN, `0x7fc00000`
+  or `0x7ff8000000000000` (`Env.fold`, which `initStatics` sets), as gcc
+  and clang fold it at translation time. One that
   traps, overflows in integer arithmetic or converts a floating value
   out of an integer type's range is `NotConstantInit` (6.6p4).
 - In an integer constant expression a floating constant may be only a
@@ -154,8 +158,10 @@ operands' form, a variable, a call or a conversion, not on which is
 left; with two variables it is the left one's. C11 6.5.2.2p6 and p7, 6.6p6 and p8,
 6.7.6.3p15, F.8.5; gcc and clang at `-O0` give every case of
 `tests/locations/fltcalls.c` the result the semantics gives it, each
-with its own `float.h`, but for `0.0 / 0.0` in a static's initializer,
-which both fold at translation time to the positive default NaN. The
+with its own `float.h`, an invalid operation in a static's initializer
+among them, which both fold at translation time to the positive default
+NaN, under negation, a NaN operand, a conversion to `float` and at block
+scope too. The
 matrix: gcc and clang at `-O0` give each of its 13546 cases the result
 the semantics gives it, but clang for the eight conversions to `unsigned
 long` and `unsigned long long` of +inf and the greatest finite value
@@ -172,10 +178,9 @@ Schema 27 and semantics version 24. Every corpus program runs in the same
 steps. A program that declares, copies, passes, converts, computes with
 or compares floating values runs. Detection mode has one more trap,
 `floatRange`. A NaN result's sign and payload are SSE's, a row of the
-deviation table, since C leaves them unspecified. A static's floating
-initializer is evaluated as the run evaluates it, so an invalid operation
-there gives SSE's negative default NaN, where gcc and clang fold the
-positive one; the same row says so. The corpus gains three floating
+deviation table, since C leaves them unspecified; in a static's
+initializer an invalid operation gives the positive default NaN, as gcc
+and clang fold it, and the same row says so. The corpus gains three floating
 programs, `float_sums`, `float_convert` and `float_bytes`, each at zero
 divergence from the five builds on every defined input; `float_convert`'s
 inputs that convert a `double` out of `int`'s range are
@@ -203,7 +208,12 @@ a NaN operand's payload. Following gcc's choice of two NaNs under `+`
 and `*`: it is not a function of the operands' values and order, so no
 rule on values reproduces it. Folding a static's initializer apart
 from the run, as a translation-time evaluator: a second evaluator whose
-agreement with `evalExpr` would need its own proof, for one NaN sign.
+agreement with `evalExpr` would need its own proof, for one NaN sign;
+`Env.fold` changes only that sign in the one evaluator. Evaluating a
+static's initializer exactly as the run does: `static double d = 0.0 /
+0.0;` would be the negative default NaN, where both compilers give the
+positive one. Rejecting a static whose value is a NaN: it rejects valid
+code.
 Accepting a floating operand anywhere in an integer constant expression,
 as gcc and clang do with a warning in some positions: 6.6p6 allows it only
 under a cast.

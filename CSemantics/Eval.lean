@@ -118,8 +118,10 @@ def applyBinopSame (det : Bool) (op : String) (ty : IntType) (a b : Int) :
 -- since Lean canonicalizes NaNs: a NaN operand, the left one first,
 -- propagates quieted, and an invalid operation on none gives the default
 -- NaN, negative and quiet; never a trap (F.9). 6.5.8p6, 6.5.9p3: a
--- comparison is false with a NaN but for !=, and -0 equals +0
-def applyFlt (op : String) (dbl : Bool) (a b : Nat) : Except Trap Value := do
+-- comparison is false with a NaN but for !=, and -0 equals +0. folding a
+-- static's initializer, the default NaN is positive, as gcc and clang
+-- fold it at translation time
+def applyFlt (fold : Bool) (op : String) (dbl : Bool) (a b : Nat) : Except Trap Value := do
   let q := 2 ^ (if dbl then 51 else 22)
   let quiet (x : Nat) := if x / q % 2 == 1 then x else x + q
   -- a float widens exactly, so it compares as a double
@@ -141,15 +143,16 @@ def applyFlt (op : String) (dbl : Bool) (a b : Nat) : Except Trap Value := do
       else
         let (x, y) := (Float32.ofBits (.ofNat a), Float32.ofBits (.ofNat b))
         (match op with | "+" => x + y | "-" => x - y | "*" => x * y | _ => x / y).toBits.toNat
-    return .flt dbl (if fltNaN dbl r then (if dbl then 0xfff8000000000000 else 0xffc00000) else r)
+    let n := if dbl then 0x7ff8000000000000 else 0x7fc00000
+    return .flt dbl (if fltNaN dbl r then (if fold then n else n + 2 ^ (if dbl then 63 else 31)) else r)
   | _ => throw (.notCore op)
 
-def applyBinop (det : Bool) (op : String) : Value → Value → Except Trap Value
+def applyBinop (det fold : Bool) (op : String) : Value → Value → Except Trap Value
   | .int ta a, .int tb b =>
     if ta == tb then applyBinopSame det op ta a b
     else throw (.notCore "type-mismatch")
   | .flt da a, .flt db b =>
-    if da == db then applyFlt op da a b
+    if da == db then applyFlt fold op da a b
     else throw (.notCore "type-mismatch")
   -- D5: an indeterminate divisor traps; any other indeterminate operand
   -- makes the result indeterminate
@@ -727,7 +730,7 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
                 (indetOf [lv, rv])
           | none, none =>
               let (lc, rc) := conv lv rv
-              applyBinop env.detect op lc rc
+              applyBinop env.detect env.fold op lc rc
   | .cast ty e =>
       match ty with
       -- a pointer cast keeps address and provenance; an integer gives the

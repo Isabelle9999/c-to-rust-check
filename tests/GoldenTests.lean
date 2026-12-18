@@ -3731,9 +3731,8 @@ private def runFltOps : IO Unit := do
 -- floating calls, float.h and constant expressions
 -- (tests/locations/fltcalls.c): each case's bits or value as gcc and clang
 -- give them at -O0, each with its own float.h, through a driver printing
--- every case, but for the rows foldVals lists, in both
--- modes; a mismatched call through a declaration without a prototype
--- traps argType on its line; a float past printf's format is cast to
+-- every case, in both modes; a mismatched call through a declaration
+-- without a prototype traps argType on its line; a float past printf's format is cast to
 -- double; the rejections, each for its reason
 private def runFltCalls : IO Unit := do
   let src ← IO.FS.readFile "tests/locations/fltcalls.c"
@@ -3741,7 +3740,7 @@ private def runFltCalls : IO Unit := do
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
   let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"fltcalls: {repr e}"))
   let ks (n : Nat) : List Int := (List.range n).map Int.ofNat
-  let cases : List (String × List Int) := [("calls", ks 10), ("statics", ks 17), ("consts", ks 7),
+  let cases : List (String × List Int) := [("calls", ks 10), ("statics", ks 23), ("consts", ks 7),
     ("limits", ks 29)]
   let run (fn : String) (k : Int) (d : Bool) := runProgram vp fn [.scalar (vi32 k)] 100000 d
   let mut got : List String := []
@@ -3756,15 +3755,13 @@ private def runFltCalls : IO Unit := do
       got := got ++ [toString v]
   let rows := cases.flatMap fun (fn, xs) => xs.map (fn, ·)
   -- the task's named values: 1.0 / 3, 2 as a float, 2.5 * 2 as an int,
-  -- (int)2.5 as an array length and case (int)3.9
+  -- (int)2.5 as an array length and case (int)3.9; and 0.0 / 0.0 in a
+  -- static's initializer, the positive default NaN
   for (row, v) in [(("statics", (0 : Int)), "4599676419421066581"), (("statics", 1), "1073741824"),
-      (("statics", 2), "5"), (("consts", 0), "8"), (("consts", 3), "39")] do
+      (("statics", 2), "5"), (("statics", 16), "9221120237041090560"), (("consts", 0), "8"),
+      (("consts", 3), "39")] do
     if (rows.zip got).lookup row != some v then
       throw (IO.userError s!"fltcalls: {row}: {(rows.zip got).lookup row}, not {v}")
-  -- where gcc and clang differ from the run: 0.0 / 0.0 in a static's
-  -- initializer, which both fold at translation time to the positive
-  -- default NaN, the run's SSE division giving the negative one
-  let foldVals : List ((String × Int) × String) := [(("statics", 16), "9221120237041090560")]
   let calls := rows.map fun (fn, k) => s!"    printf(\"%llu\\n\", (unsigned long long){fn}({k}));\n"
   let tmpDir := "/tmp/lean_fltcalls_diff"
   IO.FS.createDirAll tmpDir
@@ -3780,13 +3777,9 @@ private def runFltCalls : IO Unit := do
     if c.exitCode != 0 then throw (IO.userError s!"fltcalls: {name} compile failed:\n{c.stderr}")
     let r ← IO.Process.output { cmd := bin, args := #[] }
     let out := r.stdout.splitOn "\n" |>.filter (!·.isEmpty)
-    let want := (rows.zip got).map fun (row, g) => (foldVals.lookup row).getD g
-    if r.exitCode != 0 || out != want then
-      let diff := ((rows.zip (out.zip want)).filter fun (_, o, w) => o != w).take 20
+    if r.exitCode != 0 || out != got then
+      let diff := ((rows.zip (out.zip got)).filter fun (_, o, w) => o != w).take 20
       throw (IO.userError s!"fltcalls: {name} differs at {diff}")
-  for (row, v) in foldVals do
-    if (rows.zip got).lookup row == some v then
-      throw (IO.userError s!"fltcalls: foldVals {row} is the run's value too")
   -- C11 6.5.2.2p6: a float to an int parameter and an int to a double one
   -- through a declaration without a prototype, on their lines
   let lines := src.splitOn "\n"

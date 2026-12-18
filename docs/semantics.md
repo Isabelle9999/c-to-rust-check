@@ -611,7 +611,7 @@ this semantics does.
 | Read of a never-written struct or union whose address is never taken, copied whole (6.3.2.1p2) | Undefined behavior | Copied, bytes and all; no trap: every struct and union is a memory object, and a struct value is never a trap representation (6.2.6.1p6); a member read from the copy is still an indeterminate value (§5.3) |
 | A bit-field store sharing a byte no store has written, or storing an indeterminate value | The other bits of that byte stay indeterminate; an indeterminate value stored stays one | The byte's other bits are taken as 0, and an indeterminate value is stored as 0 bits, in both modes: a gap in detection mode, which reports no `.indetUse` where clang's memory sanitizer reports the use (§5.17) |
 | Expression evaluation order | Unspecified | Fixed left-to-right (elaborator makes all side-effecting subexpressions explicit before evaluation) |
-| The sign and payload of a NaN a floating operation gives (`0.0 / 0.0`, a NaN plus a NaN, `-` of a NaN) | Unspecified: Annex F and IEC 60559 do not say which NaN an operation gives, nor its sign | x86-64 SSE's, on the bits: a NaN operand propagates, quieted, of two the left operand's; an invalid operation on no NaN gives the default NaN, negative and quiet (`0xffc00000`, `0xfff8000000000000`); unary `-` flips the sign bit only. Clang's `-O0` agrees; gcc's `-O0` keeps the right operand's NaN of two under `+` or `*` in some operand forms (§5.23). A static's initializer is evaluated as the run evaluates it, so `static double d = 0.0 / 0.0;` is the negative default NaN, where gcc and clang fold it at translation time to the positive one, `0x7ff8000000000000` (§5.23) |
+| The sign and payload of a NaN a floating operation gives (`0.0 / 0.0`, a NaN plus a NaN, `-` of a NaN) | Unspecified: Annex F and IEC 60559 do not say which NaN an operation gives, nor its sign | x86-64 SSE's, on the bits: a NaN operand propagates, quieted, of two the left operand's; an invalid operation on no NaN gives the default NaN, negative and quiet (`0xffc00000`, `0xfff8000000000000`); unary `-` flips the sign bit only. Clang's `-O0` agrees; gcc's `-O0` keeps the right operand's NaN of two under `+` or `*` in some operand forms (§5.23). In a static's initializer, which gcc and clang fold at translation time, an invalid operation gives the positive default NaN, as both give it (`0x7fc00000`, `0x7ff8000000000000`; §5.23) |
 | `malloc(0)`, a `calloc` with a zero factor, and `realloc(p, 0)` | Implementation-defined (7.22.3) | A request of size zero is a unique non-null block of no bytes, out of bounds to dereference and fine to free; `realloc(p, 0)` frees `p` and gives null — as glibc and the address sanitizer settle them (§5.15) |
 | A `malloc`, `calloc` or `realloc` request over 16 MiB, or one that takes the live allocated blocks' total over 16 MiB | Defined: any allocation may give a null pointer (7.22.3), and gcc, clang and the address sanitizer give a block | A null pointer (`heapNew`, `maxObj`, `Mem.heapLive`), so the result differs from every native build: a program that checks it takes its own null path, one that does not traps where it uses the null pointer (§5.15) |
 | Right-shift of negative signed integer | Implementation-defined | Arithmetic (sign-extending) shift on every signed type, since `x86_64.arithRShift = true` |
@@ -4476,7 +4476,10 @@ ADR `0041-floats.md`.  `float` and `double` are the real floating types
   propagates, quieted, and of two NaNs the left operand's; an invalid
   operation with no NaN operand (`inf - inf`, `0 * inf`, `0 / 0`, `inf /
   inf`) gives the default NaN, negative and quiet, `0xffc00000` or
-  `0xfff8000000000000`.  Division by zero gives an infinity, or the
+  `0xfff8000000000000`, but in a static's initializer (`Env.fold`, set
+  by `initStatics`), where it is the positive one, `0x7fc00000` or
+  `0x7ff8000000000000`, as gcc and clang fold it at translation time.
+  Division by zero gives an infinity, or the
   default NaN for `0 / 0`, never `divByZero`, in either mode; overflow
   gives an infinity; no floating operation traps (F.9).  Unary `-` flips
   the sign bit only, so a NaN keeps its payload, quiet or signaling;
@@ -4582,8 +4585,9 @@ ADR `0041-floats.md`.  `float` and `double` are the real floating types
   = 1.0 / 3;`, `static float f = 2;` and `static int i = 2.5 * 2;`.  The
   elaborator keeps it as its elaborated expression, cast to the static's
   type, and `initStatics` evaluates it with `evalExpr` before the run,
-  so its value is the run's by construction (F.8.5's translation-time
-  evaluation gives the same in round to nearest).  One whose evaluation
+  so its value is the run's by construction, but for an invalid
+  operation's NaN below (F.8.5's translation-time evaluation gives the
+  same in round to nearest).  One whose evaluation
   traps, whose integer arithmetic overflows (6.6p4), or whose value is
   outside the integer type it converts to (`fltFits`), as `static int i
   = 1e10;`, is `NotConstantInit`.  A `?:` with a floating operand is not
@@ -4594,11 +4598,12 @@ ADR `0041-floats.md`.  `float` and `double` are the real floating types
   2, and `case (int)3.9:` is 3; a value outside the cast's integer type
   (`(int)1e10`) is not constant, nor is `(int)(2.5 * 2)` or `(int)-2.5`,
   each rejected as any non-constant there is (`NotConstant`, or the
-  front end's reason for a length, an enumerator or a width).  gcc and
-  clang fold an invalid operation in a static's initializer, `0.0 /
-  0.0`, at translation time to the positive default NaN
-  `0x7ff8000000000000`, where the run's SSE division gives the negative
-  one (§5 deviation table).
+  front end's reason for a length, an enumerator or a width).  An
+  invalid operation in a static's initializer, `0.0 / 0.0`, gives the
+  positive default NaN `0x7ff8000000000000` (`Env.fold`), as gcc and
+  clang fold it at translation time; a static's initializer has no other
+  source of NaNs, so `-(0.0 / 0.0)`, `0.0 / 0.0 + 1` and `(float)(0.0 /
+  0.0)` come out as both fold them too.
 - **Output.**  A run's floating result prints as `FLOAT 0x` and its bits
   in 8 or 16 lowercase hexadecimal digits, alone or as a member of a
   struct or union result.

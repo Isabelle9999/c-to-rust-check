@@ -432,10 +432,12 @@ theorem convert_bool (dst : IntType) (v : Value)
 -- objs: memory objects (arrays and address-taken variables) and their blocks
 -- detect: the run traps on signed overflow instead of wrapping (detection
 -- mode, ADR 0017); a call's environment inherits it
+-- fold: a static's initializer, folded before the run (initStatics)
 structure Env where
   scalars : Std.HashMap String (Option Value)
   objs    : Std.HashMap String (CType × BlockId) := ∅
   detect  : Bool := false
+  fold    : Bool := false
   deriving Repr, BEq
 
 -- structured trap reasons; never strings

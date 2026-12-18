@@ -92,6 +92,11 @@ static struct {
 } st = {(int)7.5, 1e-3};
 static float smax = 0x1.fffffefp+127;
 static double snan = 0.0 / 0.0;
+static double snneg = -(0.0 / 0.0);
+static double snadd = 0.0 / 0.0 + 1;
+static float snf = 0.0f / 0.0f;
+static float snw = (float)(0.0 / 0.0);
+static double sninf = 1e308 * 10 - 1e308 * 10;
 
 unsigned long long statics(int k) {
     switch (k) {
@@ -112,6 +117,15 @@ unsigned long long statics(int k) {
     case 14: return fbits(st.f);
     case 15: return fbits(smax);
     case 16: return dbits(snan);
+    case 17: return dbits(snneg);
+    case 18: return dbits(snadd);
+    case 19: return fbits(snf);
+    case 20: return fbits(snw);
+    case 21: return dbits(sninf);
+    case 22: {
+        static double sb = 0.0 * (1e308 * 10);
+        return dbits(sb);
+    }
     }
     return 0;
 }
