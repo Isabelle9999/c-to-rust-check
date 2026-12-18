@@ -4498,7 +4498,10 @@ ADR `0041-floats.md`.  `float` and `double` are the real floating types
   variable, a call, a conversion) and not on their order: `a + b` of two
   variables keeps `a`'s, `f() * g()` of two calls `g()`'s; clang keeps
   the left operand's throughout, as the semantics does (§5 deviation
-  table).
+  table).  On operands read from volatile objects (`runFltMatrix`), both
+  compilers keep the left NaN of two of one type under each of `+ - *
+  /`, and of a `float` plus a `double`; of a `double` plus a `float`,
+  gcc keeps the `float`'s, widened, and clang the left.
 - **Rejections.**  `%`, `&`, `|`, `^`, `<<`, `>>` and `~` with a floating
   operand, and their compound assignments, a `switch` whose controlling
   expression is floating (6.8.4.2p1), and pointer arithmetic, `+=`, `-=`
@@ -4660,7 +4663,32 @@ macro, the floating ones' bits.  Every result is gcc's and clang's at
 gives the same results.  A `float` to an `int` parameter and an `int` to
 a `double` one without a prototype trap `argType` on their lines; a
 `float` past `printf`'s format is cast to `double`; the rejections above,
-each for its reason.  `tests/oracle/std_headers.c`
+each for its reason.  `runFltMatrix`, the operator and conversion
+matrix: 23 values of each floating type (each zero and infinity, quiet
+NaNs of either sign with payloads 1 and the greatest, the least and
+greatest subnormal and normal, 1 and its neighbours, ±2^31, ±2^63, 2^53 ±
+1 and 2^24 ± 1 as the type rounds them); every ordered pair of one type
+under `+ - * / < <= > >= == !=`, each value under unary `-`, `+` and `!`,
+to each of the 12 integer types and to the other floating type, a `float`
+with a `double` under `+` and `<` in either order, and each integer
+type's boundary values to `float` and to `double`: 13546 cases, each
+evaluated by `evalExpr` in defined mode and printed by one C driver that
+reads each operand from a volatile object set from its bits by `memcpy`,
+so no compiler folds it, and prints a floating result's bits (`%08x`,
+`%016llx`) or an integer one (`%lld`, `%llu`).  gcc and clang at `-O0`
+give every result but the rows of two named tables: `clangVals`, the
+eight conversions to `unsigned long` and `unsigned long long` of +inf and
+of the greatest finite value, 2^63 on clang, where the semantics follows
+gcc; and `gccVals`, the 16 rows of a `double` NaN plus a `float` NaN,
+where gcc keeps the `float`'s and the semantics, as clang, the left.
+Detection mode gives the same results but on the 266 conversions out of
+an integer type's range, an infinity or a NaN included, which trap
+`floatRange`; a third build, clang with `-fsanitize=float-cast-overflow`
+recovering, reports exactly those rows, each by its own source line, and
+no conversion to `_Bool` or between `float` and `double`.  For each
+ordered pair of `float`, `double` and the 12 integer types with a
+floating one, under `+ - * / < ==` and `?:` (364 cases), `typeOf` gives
+the type `_Generic` gives on both compilers.  `tests/oracle/std_headers.c`
 (`test_std_headers_agree`) prints each `float.h` macro, the floating
 ones' bits by `memcpy`, compared with gcc's and clang's builds.
 `tests/test_frontend.py`: `test_float_types`, `test_float_type_rejects`,
@@ -4693,6 +4721,16 @@ lake test
 `lake test` compiles and runs `tests/GoldenTests.lean`, which calls
 `scripts/lean_diff.sh` as the final step.  A non-zero exit from the script
 propagates as a test failure.
+
+**The floating matrix:**
+
+`lake test` also runs `runFltMatrix` (§5.23) on every run, not behind
+`LEAN_FULL_MATRIX`: every floating operator and conversion on the special
+values of `float` and `double`, 13546 cases evaluated by `evalExpr`,
+against plain gcc and clang at `-O0` and against clang's
+`-fsanitize=float-cast-overflow` reports, at zero divergence, with the
+rows where gcc and clang differ from each other in two named tables.  It
+collects every divergence before it fails, and takes about 25 seconds.
 
 **In CI** (`lean-differential` job in `.github/workflows/ci.yml`):
 

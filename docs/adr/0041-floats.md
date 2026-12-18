@@ -118,6 +118,17 @@ returns them.
 - In an integer constant expression a floating constant may be only a
   cast's immediate operand (6.6p6, `iceType`), its value out of the
   cast's integer type not constant (`fltFits`, in `overflows`).
+- The operator and conversion matrix (`runFltMatrix`, in every `lake
+  test`): every operator and conversion above on 23 special values of
+  each floating type and on each integer type's boundary values, 13546
+  cases evaluated by `evalExpr`, compared as bits with gcc's and clang's
+  `-O0` builds, each operand read from a volatile object set by `memcpy`;
+  the rows where the two compilers differ from each other are named
+  tables, never a tolerance. A third build, clang's
+  `-fsanitize=float-cast-overflow`, must report exactly the rows
+  detection mode traps `floatRange` on. Result types are checked against
+  `_Generic` as the integer ones are. It found no divergence from both
+  compilers, so the semantics is unchanged.
 
 ## Grounds
 
@@ -144,7 +155,16 @@ left; with two variables it is the left one's. C11 6.5.2.2p6 and p7, 6.6p6 and p
 6.7.6.3p15, F.8.5; gcc and clang at `-O0` give every case of
 `tests/locations/fltcalls.c` the result the semantics gives it, each
 with its own `float.h`, but for `0.0 / 0.0` in a static's initializer,
-which both fold at translation time to the positive default NaN.
+which both fold at translation time to the positive default NaN. The
+matrix: gcc and clang at `-O0` give each of its 13546 cases the result
+the semantics gives it, but clang for the eight conversions to `unsigned
+long` and `unsigned long long` of +inf and the greatest finite value
+(2^63, gcc's 0), and gcc for the 16 sums of a `double` NaN and a `float`
+NaN, where it keeps the `float`'s, widened; both keep the left NaN of two
+volatile operands of one type under each of `+ - * /`, and of a `float`
+plus a `double`. clang's float-cast-overflow check reports the 266
+out-of-range conversions detection mode traps, and no other row; it does
+not check a conversion to `_Bool` or between `float` and `double`.
 
 ## Consequences
 

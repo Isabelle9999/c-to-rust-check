@@ -8119,6 +8119,8 @@ private def genericTypePrint (expr : String) : String :=
   "printf(\"%s\\n\", _Generic((" ++ expr ++ "), " ++
   "int: \"int\", unsigned int: \"unsigned int\", long: \"long\", " ++
   "unsigned long: \"unsigned long\", long long: \"long long\", " ++
+  -- float and double for runFltMatrix
+  "float: \"float\", double: \"double\", " ++
   "unsigned long long: \"unsigned long long\"));"
 
 private def runOperatorTypeOracleTest : IO Unit := do
@@ -8221,6 +8223,171 @@ private def runOperatorTypeOracleTest : IO Unit := do
   IO.println
     s!"operator type oracle: {cLines.length} cases ({gccLines.length} gcc/clang agree), \
        typeOf {typeOfChecked} checked 0 mismatches, evalExpr {evalChecked} checked 0 mismatches"
+
+-- the floating operator and conversion matrix: every operator and
+-- conversion on each type's special values, evaluated by evalExpr in
+-- defined mode, as gcc and clang give the result's bits or value at -O0,
+-- each operand read from a volatile object set from its bits by memcpy,
+-- but for the rows clangVals and gccVals list; detection mode gives the same but
+-- floatRange, on exactly the rows clang's float-cast-overflow check
+-- reports; each result type as _Generic gives it
+private def runFltMatrix : IO Unit := do
+  let t0 ← IO.monoMsNow
+  let hex (d : Bool) (b : Nat) : String :=
+    String.ofList ((Nat.toDigits 16 (b + 2 ^ (if d then 64 else 32))).drop 1)
+  -- each zero and infinity, quiet NaNs with payloads 1 and the largest,
+  -- the least and greatest subnormal and normal, 1 and its neighbours,
+  -- then integers as the type rounds them
+  let vals (d : Bool) : List Nat :=
+    let (mw, ew) : Nat × Nat := if d then (52, 11) else (23, 8)
+    let (s, inf, q, one) := (2 ^ (mw + ew), (2 ^ ew - 1) * 2 ^ mw, 2 ^ (mw - 1), (2 ^ (ew - 1) - 1) * 2 ^ mw)
+    [0, s, inf, s + inf, inf + q + 1, inf + 2 ^ mw - 1, s + inf + q + 1, s + inf + 2 ^ mw - 1,
+      1, 2 ^ mw - 1, 2 ^ mw, inf - 1, one - 1, one, one + 1] ++
+    ([2 ^ 31, -2 ^ 31, 2 ^ 63, -2 ^ 63, 2 ^ 53 + 1, 2 ^ 53 - 1, 2 ^ 24 + 1, 2 ^ 24 - 1] : List Int).map (intToFlt d)
+  let ints : List IntType :=
+    [ ⟨false, .bool_⟩,  ⟨true,  .plainChar_⟩,
+      ⟨true,  .char_⟩,  ⟨false, .char_⟩,
+      ⟨true,  .short_⟩, ⟨false, .short_⟩,
+      ⟨true,  .int_⟩,   ⟨false, .int_⟩,
+      ⟨true,  .long_⟩,  ⟨false, .long_⟩,
+      ⟨true,  .longLong_⟩, ⟨false, .longLong_⟩ ]
+  -- buildPairTest's boundary lists
+  let bounds (it : IntType) : List Int :=
+    let mx := it.maxVal x86_64
+    if it.rank == .bool_ then [0, 1]
+    else if it.signed then [it.minVal x86_64, -1, 0, 1, mx] else [0, 1, mx / 2, mx / 2 + 1, mx]
+  let ty (d : Bool) : String := if d then "double" else "float"
+  let obj (d : Bool) (x : String) : String := (if d then "d" else "f") ++ x
+  let set (d : Bool) (x : String) (b : Nat) : String :=
+    s!"s{obj d ""}(&{obj d x}, 0x{hex d b}{if d then "ull" else "u"}); "
+  -- key, operands, expression, the C setting the operands, the C expression
+  let mut cases : Array (String × List (String × Value) × CExpr × String × String) := #[]
+  let a : CExpr := .var "a"
+  let b : CExpr := .var "b"
+  for d in [false, true] do
+    for x in vals d do
+      for y in vals d do
+        for op in ["+", "-", "*", "/", "<", "<=", ">", ">=", "==", "!="] do
+          cases := cases.push (s!"{hex d x} {op} {hex d y}", [("a", .flt d x), ("b", .flt d y)],
+            .binop op a b, set d "a" x ++ set d "b" y, s!"{obj d "a"} {op} {obj d "b"}")
+      for op in ["-", "+", "!"] do
+        cases := cases.push (s!"{op}{hex d x}", [("a", .flt d x)], .unop op a, set d "a" x, s!"{op}{obj d "a"}")
+      for it in ints do
+        cases := cases.push (s!"({cTypeName it}){hex d x}", [("a", .flt d x)], .cast (.scalar it false) a,
+          set d "a" x, s!"({cTypeName it}){obj d "a"}")
+      cases := cases.push (s!"({ty !d}){hex d x}", [("a", .flt d x)], .cast (.float (!d) false) a,
+        set d "a" x, s!"({ty !d}){obj d "a"}")
+  for x in vals false do
+    for y in vals true do
+      for op in ["+", "<"] do
+        cases := cases.push (s!"{hex false x} {op} {hex true y}", [("a", .flt false x), ("b", .flt true y)],
+          .binop op a b, set false "a" x ++ set true "b" y, s!"fa {op} db")
+        cases := cases.push (s!"{hex true y} {op} {hex false x}", [("a", .flt true y), ("b", .flt false x)],
+          .binop op a b, set true "a" y ++ set false "b" x, s!"da {op} fb")
+  for it in ints do
+    for n in bounds it do
+      for d in [false, true] do
+        cases := cases.push (s!"({ty d})({cTypeName it}){n}", [("a", mkVal it n)], .cast (.float d false) a,
+          s!"volatile {cTypeName it} a = {cLiteralFor it n}; ", s!"({ty d})a")
+  -- each case in both modes: the defined one's result, printed as the C
+  -- prints it, and the cases detection mode traps floatRange on
+  let mut got : Array String := #[]
+  let mut lines : Array String := #[]
+  let mut traps : List Nat := []
+  for ((key, vs, e, pre, ce), i) in cases.toList.zipIdx do
+    let env (det : Bool) : Env := { scalars := Std.HashMap.ofList (vs.map fun (n, v) => (n, some v)), detect := det }
+    let v ← match evalExpr Mem.empty (env false) e with
+      | .ok v => pure v
+      | .error t => throw (IO.userError s!"float matrix: {key}: {repr t}")
+    match evalExpr Mem.empty (env true) e with
+    | .error .floatRange => traps := traps ++ [i]
+    | r => if r.toOption != some v then throw (IO.userError s!"float matrix: {key}: detection mode gives {repr r}")
+    let (p, s) ← match v with
+      | .flt d x => pure (s!"p{obj d ""}", hex d x)
+      | .int it n => pure (if it.signed then "pi" else "pu", toString n)
+      | _ => throw (IO.userError s!"float matrix: {key}: {repr v}")
+    got := got.push s
+    lines := lines.push s!"  \{ {pre}{p}({ce}); }"
+  -- where clang's -O0 differs from gcc's, the semantics following gcc:
+  -- unsigned long and unsigned long long of +inf and of the greatest
+  -- finite value are 2^63, gcc's 0
+  let clangVals : List (String × String) := ["7f800000", "7f7fffff", "7ff0000000000000",
+    "7fefffffffffffff"].flatMap fun x =>
+      ["unsigned long", "unsigned long long"].map fun t => (s!"({t}){x}", "9223372036854775808")
+  -- where gcc's -O0 differs, the semantics following clang: of a double
+  -- NaN plus a float NaN, gcc keeps the float's, widened, clang the left
+  let nans (d : Bool) := (vals d).filter (fltNaN d)
+  let gccVals : List (String × String) := (nans true).flatMap fun y =>
+    (nans false).map fun x => (s!"{hex true y} + {hex false x}", hex true (fltToFlt false true x))
+  let hdr := ["#include <stdio.h>", "#include <stdint.h>", "#include <string.h>",
+    "static volatile float fa, fb;", "static volatile double da, db;",
+    "static void sf(volatile float *p, unsigned u) { float t; memcpy(&t, &u, 4); *p = t; }",
+    "static void sd(volatile double *p, unsigned long long u) { double t; memcpy(&t, &u, 8); *p = t; }",
+    "static void pf(float r) { unsigned u; memcpy(&u, &r, 4); printf(\"%08x\\n\", u); }",
+    "static void pd(double r) { unsigned long long u; memcpy(&u, &r, 8); printf(\"%016llx\\n\", u); }",
+    "static void pi(long long r) { printf(\"%lld\\n\", r); }",
+    "static void pu(unsigned long long r) { printf(\"%llu\\n\", r); }",
+    "int main(void) {"]
+  let tmpDir := "/tmp/lean_fltmatrix_diff"
+  IO.FS.createDirAll tmpDir
+  IO.FS.writeFile s!"{tmpDir}/t.c" (String.join ((hdr ++ lines.toList ++ ["  return 0;", "}"]).map (· ++ "\n")))
+  let keys := cases.toList.map (·.1)
+  let mut divs : List String := []
+  -- the sanitizer build: float-cast-overflow, recovering, so every row runs
+  for (cc, name, san) in [("/usr/bin/gcc", "gcc", false), ("/usr/bin/clang", "clang", false),
+      ("/usr/bin/clang", "clang-fco", true)] do
+    let bin := s!"{tmpDir}/t_{name}"
+    let fl := if san then #["-fsanitize=float-cast-overflow", "-fsanitize-recover=float-cast-overflow"] else #[]
+    let c ← IO.Process.output { cmd := cc, args := #["-std=c11", "-Wall", "-Wextra", "-Werror", "-O0"] ++ fl ++
+      #["-o", bin, s!"{tmpDir}/t.c"] }
+    if c.exitCode != 0 then throw (IO.userError s!"float matrix: {name} compile failed:\n{c.stderr}")
+    let r ← IO.Process.output { cmd := bin, args := #[] }
+    let out := r.stdout.splitOn "\n" |>.filter (!·.isEmpty)
+    if r.exitCode != 0 || out.length != got.size then
+      throw (IO.userError s!"float matrix: {name}: exit {r.exitCode}, {out.length} lines, not {got.size}")
+    if san then
+      -- each report's source line, against the rows detection mode traps
+      let rep := (r.stderr.splitOn "\n").filterMap fun l =>
+        if (l.splitOn "runtime error:").length < 2 then none else ((l.splitOn ":").getD 1 "").toNat?
+      let want := traps.map (· + hdr.length + 1)
+      for l in rep do
+        if !want.contains l then divs := divs ++ [s!"{name}: reports line {l}, row {keys.getD (l - hdr.length - 1) "?"}"]
+      for l in want do
+        if !rep.contains l then divs := divs ++ [s!"{name}: no report for row {keys.getD (l - hdr.length - 1) "?"}"]
+      if rep.length != want.length then
+        divs := divs ++ [s!"{name}: {rep.length} reports, {want.length} out-of-range rows"]
+    else
+      for (k, o, g) in keys.zip (out.zip got.toList) do
+        let w := ((if name == "clang" then clangVals else gccVals).lookup k).getD g
+        if o != w then divs := divs ++ [s!"{name}: {k}: expected {w} got {o}"]
+  for (k, v) in clangVals ++ gccVals do
+    if (keys.zip got.toList).lookup k == some v then
+      divs := divs ++ [s!"{k}: the listed value is the semantics' too"]
+  for x in divs do IO.eprintln s!"float matrix: {x}"
+  if !divs.isEmpty then throw (IO.userError s!"float matrix: {divs.length} divergences")
+  -- result types: every ordered pair with a floating type under + - * / <
+  -- == and ?:, as _Generic gives them and typeOf
+  let tys : List CType := ints.map (.scalar · false) ++ [.float false false, .float true false]
+  let tn : CType → String
+    | .scalar it _ => cTypeName it
+    | .float d _   => ty d
+    | _            => "?"
+  let mut tl : List String := []
+  let mut te : List String := []
+  for ta in tys do
+    for tb in tys do
+      if !(ta matches .float ..) && !(tb matches .float ..) then continue
+      let ctx : TyCtx := { vars := [("a", ta), ("b", tb)], funcs := [] }
+      for op in ["+", "-", "*", "/", "<", "==", "?:"] do
+        let (e, ce) := if op == "?:" then (CExpr.ternary (.intlit 1 .dec "") a b, "1 ? a : b")
+          else (.binop op a b, s!"a {op} b")
+        match typeOf ctx [] [] e with
+        | .ok t => te := te ++ [tn t]
+        | .error err => throw (IO.userError s!"float matrix: typeOf {tn ta} {op} {tn tb}: {repr err}")
+        tl := tl ++ [s!"  \{ {tn ta} a = 1; {tn tb} b = 1; {genericTypePrint ce} }"]
+  runCompilerPair "float matrix types" "fltmatrix_types" tl te 0
+  IO.println s!"float matrix: {cases.size} cases, {traps.length} out of range, {tl.length} result types, {(← IO.monoMsNow) - t0} ms"
+  IO.println "float matrix: every operator and conversion on float and double special values as gcc and clang give their bits and result types, at zero divergence; each out-of-range conversion floatRange in detection mode and reported by clang's float-cast-overflow check"
 
 -- compile rendered C with gcc or clang; write src to a temp .c file first
 private def compileRendered (src : String) (name compiler : String) : IO (Nat × String) := do
@@ -9661,6 +9828,7 @@ def main : IO Unit := do
   runFltConv
   runFltOps
   runFltCalls
+  runFltMatrix
   runExposure
   runPtrInts
   runObjAlign
