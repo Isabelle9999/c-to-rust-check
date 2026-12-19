@@ -58,7 +58,7 @@ translations follow.
 
 **Trusting the checker.** The step function that runs the C is proved
 equivalent to a relational small-step semantics, and deterministic, with no
-`sorry`. It matches gcc and clang on every defined input of 112 programs,
+`sorry`. It matches gcc and clang on every defined input of 115 programs,
 stops on every input their sanitizers flag, and also catches undefined
 behavior sanitizers miss, such as `i = i++`. It will also be compared with
 other executable C semantics on shared test suites. *(Comparison planned.)*
@@ -91,7 +91,7 @@ proved.
 
 ## Results
 
-- 112 corpus programs, each built five ways by gcc and clang with and without
+- 115 corpus programs, each built five ways by gcc and clang with and without
   sanitizers: every defined input matches, every flagged input is stopped
   with the sanitizer's label.
 - Public C-to-Rust test vectors: 175 of 208 not marked undefined pass and
@@ -109,13 +109,14 @@ casts under C's provenance rules (ISO/IEC TS 6010) and effective types;
 structs, unions, bit-fields, packed layout and flexible array members as the
 x86-64 System V ABI lays them out; statics, initializers, and string and
 compound literals; whole programs with arguments, exit status, the standard
-streams, the printf and scanf families, string.h, stdlib.h's conversions,
+streams, the printf and scanf families with their floating conversions,
+string.h, stdlib.h's conversions, `strtod`, `strtof` and `atof` among them,
 ctype.h and `errno`.
 
-Next: floating input and output and math.h. Variable-length arrays and
-threads are not covered. Anything outside the covered C is rejected before
-the run with a reason. Deviations from ISO C, such as signed overflow
-wrapping by default, are listed in `docs/semantics.md`.
+Next: math.h. Variable-length arrays and threads are not covered. Anything
+outside the covered C is rejected before the run with a reason. Deviations
+from ISO C, such as signed overflow wrapping by default, are listed in
+`docs/semantics.md`.
 
 ## Build and run
 

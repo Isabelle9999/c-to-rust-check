@@ -3532,7 +3532,10 @@ stdin, eight; and `buf_shift`, a line editor on the copying functions,
 six DEFINED and two UB.  With `fread`: `byte_rows`, a dump of stdin in
 rows of 8 bytes and, with `-w`, a sum of 4-byte words with a partial last
 word, ten.  With `iso646.h`: `iso646_ops`, a permission-mask tool over
-`argv` on all eleven of its macros, ten.
+`argv` on all eleven of its macros, ten.  With floating input and output
+(§5.21, §5.22): `float_table`, a column printer on printf's floating
+conversions, `float_stats`, a summary of the numbers scanf reads, and
+`float_calc`, a calculator over `strtod` and `strtof`, ten each.
 
 **Not yet supported**: environment variables (`getenv` is not declared;
 a vector with `env` is reported as not supported); `max_align_t`, which
@@ -4093,6 +4096,25 @@ value outside its type or a counterpart not representable in both, since
 a DEFINED vector runs without a trap in detection mode; those stay
 `runPrintf`'s and `runScanf`'s.
 
+Two more are on the floating conversions.  `float_table`, `driver STYLE
+WIDTH PRECISION`, prints a built-in table of doubles by `%f`, `%e`, `%g`
+or `%a`, its width and precision taken by `*`, plain and under each of
+`-`, `+`, space, `0` and `#`: both zeros, ties, 1/3, 999999.5, whose `%#g`
+is glibc's `1.e+06`, the least subnormal and an infinity among the values,
+and no precision (-1), 0, 1, 2, 4 and 17 among the vectors; a table of
+floats, passed promoted, by `%.9g` and `%a`; and on each row a cell
+`snprintf` cuts to 11 characters, its full length beside it.  `float_stats`
+reads stdin with `%lf`, or `%f` with `-f`, to `EOF`, and prints the count,
+sum, mean, least and greatest by `%.*g`: hexadecimal items, `inf` and
+`INFINITY`, `nan(12)`, items out of range, whose `ERANGE` it reads and
+whose infinity, subnormal or zero it counts, and empty input are in its
+vectors, and so are `1e+x`, `3e`, `0xg` and a `6e-` that ends the input,
+each a bad item reported on stderr with the byte after it, or the end,
+and status 1.
+Neither prints a NaN, whose sign the compilers may choose differently:
+`float_stats` counts one read apart, and says so when infinities of both
+signs leave no sum.
+
 **Not supported**: `long double` and its `L` length, `%n`, scanf's `*`, wide
 characters, a format that is not a string literal, a program's own
 variadic functions, and the positional `%n$` forms, which C does not
@@ -4621,6 +4643,14 @@ Every function of this section is called by a DEFINED vector.  No
 DEFINED vector gives `atoi` a value out of `int`, a ctype function a value
 out of range or `abs` a minimum, since a DEFINED vector runs without a
 trap in detection mode; those stay `runStrto`'s and `runCtype`'s.
+`float_calc`, `driver [-f] [-s SCALE] EXPR...`, evaluates `+ - * /` and
+parentheses over the numbers `strtod` reads, or `strtof` with `-f`, by
+recursive descent: `endptr` moves it past each number, and gives no number
+in `1+` and the bytes left in `1e` and `0x`; `errno`, 0 before each call,
+gives `ERANGE` for `1e309`, `1e-400` and `4.9e-324` and not for the exact
+`0x1p-1074`; the scale is `atof`'s, `abc`'s 0 rejected with status 2.  It
+prints each result by `%.17g` and `%a`, and an error or a result that is
+not a number is a line on stderr and status 1.
 
 ## 5.23 Floating point
 
@@ -4925,8 +4955,12 @@ ones' bits by `memcpy`, compared with gcc's and clang's builds.
 `test_float_constants`, `test_float_constant_rejects` and
 `test_unary_plus`.
 
-The corpus has three floating programs, each run by `scripts/lean_diff.sh`
-against the five builds.  `float_sums` sums `1/k` for `k` up to `|x| % 200
+The corpus has six floating programs, each run by `scripts/lean_diff.sh`
+against the five builds.  Three read or print floating values,
+`float_table` and `float_stats` (§5.21) and `float_calc` (§5.22), whose
+operators give infinities by overflow and by division by zero and, with
+`-f`, results narrowed to `float` after each operation.  The other three
+are function-level.  `float_sums` sums `1/k` for `k` up to `|x| % 200
 + 1` in `float` and in `double`, forward and backward, by `+=` with
 `1.0f / (float)k` and `1.0 / k`, so each order's rounding is the
 operators' above, and hashes the four sums' bits read by `memcpy` into

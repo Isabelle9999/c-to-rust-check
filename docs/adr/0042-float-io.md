@@ -142,6 +142,25 @@ a value out of `double`'s
 range, undefined in C (7.22.1p1), is not trapped, a row of the deviation
 table beside `atol`'s.
 
+Three program-level corpus programs, ten vectors each, run the
+conversions end to end at zero divergence against the five builds and in
+both modes: `float_table` prints by each of `%f`, `%e`, `%g` and `%a`,
+`float_stats` reads by `%lf` and `%f`, and `float_calc` reads by `strtod`,
+`strtof` and `atof`. None prints a NaN, whose sign after an operation the
+compilers may choose differently.
+
+`fltRound` leaves `fma` little: `x * y + z` of finite values is exactly an
+integer over a power of two, so its magnitude is an `n / d` that
+`fltRound` rounds once, as 7.12.13.1 asks. What remains is to form that
+ratio and its sign from the three values' bits, and the cases with no
+ratio to round: the sign of an exact zero, infinities and NaNs.
+
+`math.h` is still rejected, `RejectUnsupported(include <math.h>)`, and so
+its functions and its macros, `HUGE_VAL`, `INFINITY`, `NAN` and `isnan`
+among them. A program without it gets an infinity or a NaN from `strtod`,
+scanf or a constant expression such as `1.0 / 0.0`, and tests for a NaN by
+`x != x`, as `float_stats` and `float_calc` do.
+
 ## Alternatives considered
 
 For printf, Lean's own `Float.toString`: it gives neither a chosen

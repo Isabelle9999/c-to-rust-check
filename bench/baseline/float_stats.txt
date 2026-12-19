@@ -1,0 +1,11 @@
+# seed=20260101 count=10
+bench/corpus/float_stats/vectors/01-default.json	rc=0;out=count 5\x0asum 1044.75\x0amean 208.94999999999999\x0aleast -1\x0agreatest 1000\x0a;err=
+bench/corpus/float_stats/vectors/02-single.json	rc=0;out=count 4\x0asum 3.40282347e+38\x0amean 8.50705867e+37\x0aleast 0.100000001\x0agreatest 3.40282347e+38\x0a;err=
+bench/corpus/float_stats/vectors/03-hex.json	rc=0;out=count 4\x0asum 10.25\x0amean 2.5625\x0aleast -0.5\x0agreatest 8\x0a;err=
+bench/corpus/float_stats/vectors/04-infinity.json	rc=0;out=count 4\x0asum inf\x0amean inf\x0aleast 1\x0agreatest inf\x0a;err=
+bench/corpus/float_stats/vectors/05-both-infinities.json	rc=0;out=count 3\x0ano sum: infinities of both signs\x0aleast -inf\x0agreatest inf\x0a;err=
+bench/corpus/float_stats/vectors/06-partial-exponent.json	rc=1;out=count 4\x0asum 8.5\x0amean 2.125\x0aleast 0.5\x0agreatest 4.5\x0a;err=./driver: item 1: bad number before 'x'\x0a./driver: item 3: bad number before byte 32\x0a./driver: item 7: bad number before 'g'\x0a./driver: item 8: bad number at the end\x0a
+bench/corpus/float_stats/vectors/07-overflow.json	rc=0;out=count 4\x0asum inf\x0amean inf\x0aleast 0\x0agreatest inf\x0a;err=./driver: item 1: out of range, taken as inf\x0a./driver: item 3: out of range, taken as 0\x0a./driver: item 4: out of range, taken as 4.94066e-324\x0a
+bench/corpus/float_stats/vectors/08-single-overflow.json	rc=0;out=count 4\x0asum -inf\x0amean -inf\x0aleast -inf\x0agreatest 1\x0a;err=./driver: item 1: out of range, taken as -inf\x0a./driver: item 3: out of range, taken as 0\x0a
+bench/corpus/float_stats/vectors/09-empty.json	rc=0;out=count 0\x0a;err=
+bench/corpus/float_stats/vectors/10-nan.json	rc=1;out=count 3\x0anot numbers 2\x0asum 4\x0amean 1.33333333\x0aleast -2\x0agreatest 5\x0a;err=./driver: item 5: bad number before 'x'\x0a
