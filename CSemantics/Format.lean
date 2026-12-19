@@ -498,36 +498,53 @@ private def scanFlt (dbl : Bool) (w : Nat) (r : List UInt8) : Nat × Option Asg 
 -- byte left, one byte of push-back (p9). a byte that does not match is a
 -- matching failure, the end an input failure, and an input failure before
 -- the first conversion gives EOF (p16), else the number of assignments;
--- c's bytes before the end are stored, as glibc stores them
-def scan (ds : List Dir) (inp : List UInt8) : Nat × List Asg × Int :=
-  let (r, as, n) := go ds inp 0 []
-  (inp.length - r.length, as, n)
+-- c's bytes before the end are stored, as glibc stores them. last, what
+-- errno is set to, none when left as found: ERANGE (34) for a floating
+-- item out of range, until a directive reads again at the end, which, as
+-- glibc's, sets back what errno held when the end was first read, 0 when a
+-- conversion's white space reached it
+def scan (ds : List Dir) (inp : List UInt8) : Nat × List Asg × Int × Option Int :=
+  let (r, as, n, e) := go ds inp 0 [] false none none
+  (inp.length - r.length, as, n, e)
 where
   eof (k : Nat) : Int := if k == 0 then -1 else k
-  go : List Dir → List UInt8 → Nat → List Asg → List UInt8 × List Asg × Int
-    | [], r, k, as => (r, as, k)
-    | .ws :: ds, r, k, as => go ds (r.dropWhile sp) k as
-    | .lit b :: ds, r, k, as => match r with
-      | [] => (r, as, eof k)
-      | c :: r' => if c == b then go ds r' k as else (r, as, k)
-    | .pct :: ds, r, k, as => match r.dropWhile sp with
-      | [] => ([], as, eof k)
-      | c :: r' => if c == byte '%' then go ds r' k as else (c :: r', as, k)
-    | .conv w len c set neg :: ds, r, k, as =>
-      let r := if c == 'c' || c == '[' then r else r.dropWhile sp
-      if r.isEmpty then (r, as, eof k)
+  -- s: after white space; e: errno's; v: what the end sets it back to,
+  -- once read
+  go : List Dir → List UInt8 → Nat → List Asg → Bool → Option Int → Option (Option Int) →
+      List UInt8 × List Asg × Int × Option Int
+    | [], r, k, as, s, e, v => (r, as, k, if s && r.isEmpty then v.getD e else e)
+    | .ws :: ds, r, k, as, _, e, v => go ds (r.dropWhile sp) k as true e v
+    | .lit b :: ds, r, k, as, _, e, v => match r with
+      | [] => (r, as, eof k, v.getD e)
+      | c :: r' => if c == b then go ds r' k as false e v else (r, as, k, e)
+    | .pct :: ds, r, k, as, _, e, v => match r.dropWhile sp with
+      | [] => ([], as, eof k, v.getD (some 0))
+      | c :: r' => if c == byte '%' then go ds r' k as false e v else (c :: r', as, k, e)
+    | .conv w len c set neg :: ds, r, k, as, s, e, v =>
+      let cb := c == 'c' || c == '['
+      let r := if cb then r else r.dropWhile sp
+      -- after an item of n bytes; more: the byte after it is read
+      let seen (n : Nat) (more : Bool) := if n == r.length && more then some e else v
+      if r.isEmpty then (r, as, eof k, v.getD (if cb && !s then e else some 0))
       else if c == 'c' then
         let bs := r.take (w.getD 1)
-        if bs.length < w.getD 1 then ([], as ++ [.chars bs], eof k)
-        else go ds (r.drop bs.length) (k + 1) (as ++ [.chars bs])
+        if bs.length < w.getD 1 then ([], as ++ [.chars bs], eof k, e)
+        else go ds (r.drop bs.length) (k + 1) (as ++ [.chars bs]) false e v
       else if c == 's' || c == '[' then
         let ok := fun b => if c == 's' then !sp b else set.contains b != neg
         let bs := (r.takeWhile ok).take (w.getD r.length)
-        if bs.isEmpty then (r, as, k)
-        else go ds (r.drop bs.length) (k + 1) (as ++ [.chars (bs ++ [0])])
+        if bs.isEmpty then (r, as, k, e)
+        else go ds (r.drop bs.length) (k + 1) (as ++ [.chars (bs ++ [0])]) false e
+          (seen bs.length (w.all (bs.length < ·)))
       else
-        let w := w.getD r.length
-        match if floating c then scanFlt (len == some .l) w r
-          else intItem c ⟨"di".contains c, objRank len⟩ w r with
-        | (n, some a) => go ds (r.drop n) (k + 1) (as ++ [a])
-        | (n, none) => (r.drop n, as, k)
+        let w' := w.getD r.length
+        match if floating c then scanFlt (len == some .l) w' r
+          else intItem c ⟨"di".contains c, objRank len⟩ w' r with
+        | (n, some a) =>
+          -- an integer's next byte is read whatever the width; none is
+          -- after infinity or nan(chars)
+          let whole := ((r.take n).getLast?.map fun b => "yY)".contains (Char.ofNat b.toNat)).getD false
+          let v := seen n (!floating c || (w.all (n < ·) && !whole))
+          let e := match a with | .flt _ _ true => some 34 | _ => e
+          go ds (r.drop n) (k + 1) (as ++ [a]) false e v
+        | (n, none) => (r.drop n, as, k, e)

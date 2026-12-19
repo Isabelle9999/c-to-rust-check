@@ -20,6 +20,11 @@
     if (op == 100 + w) n = scanf("%" #w "f", &x);    \
     if (op == 110 + w) n = scanf("%" #w "lf", &y)
 
+/* directives after an item, errno 5 before them, by sscanf and by scanf */
+#define AFTER(k, ...)                                \
+    if (op == 200 + 2 * k) n = sscanf(s, __VA_ARGS__); \
+    if (op == 201 + 2 * k) n = scanf(__VA_ARGS__)
+
 /* the result, both objects' bits, errno, the bytes left */
 int c(int op, const char *s) {
     FILE *in = stdin;
@@ -28,6 +33,8 @@ int c(int op, const char *s) {
     unsigned a;
     unsigned long long b;
     int n = -2, k;
+    int d[2];
+    char w[64];
     errno = 0;
     EACH(0, "f");
     EACH(6, "F");
@@ -45,6 +52,24 @@ int c(int op, const char *s) {
     WIDE(6);
     WIDE(7);
     WIDE(8);
+    if (op >= 200)
+        errno = 5;
+    AFTER(0, "%lf%c", &y, w);
+    AFTER(1, "%lf ", &y);
+    AFTER(2, "%5lf%c", &y, w);
+    AFTER(3, "%lf%s", &y, w);
+    AFTER(4, "%lf%5s%c", &y, w, w + 8);
+    AFTER(5, "%lf%[e1 ]%c", &y, w, w + 63);
+    AFTER(6, "%lf%%", &y);
+    AFTER(7, "%lfx", &y);
+    AFTER(8, "%lf x", &y);
+    AFTER(9, "%lf %c", &y, w);
+    AFTER(10, "%lf%f%c", &y, &x, w);
+    AFTER(11, "%2c%c", w, w + 2);
+    AFTER(12, "%lf%d", &y, d);
+    AFTER(13, "%5lf%d", &y, d);
+    AFTER(14, "%d%d", d, d + 1);
+    AFTER(15, "%1d%c", d, w);
     k = errno;
     memcpy(&a, &x, sizeof a);
     memcpy(&b, &y, sizeof b);

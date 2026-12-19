@@ -676,9 +676,10 @@ where
         pure (o ++ o', r ++ r')
 
 -- C11 7.21.6.2: the format at fv, by strAt and parseScanf, over the input
--- bytes inp (scan): the bytes consumed, the stores and the result
+-- bytes inp (scan): the bytes consumed, the stores, the result and what
+-- errno is set to, if it is
 def scanIn (det : Bool) (mem : Mem) (fv : Value) (inp : List UInt8) :
-    Except Trap (Nat × List Asg × Int) := do
+    Except Trap (Nat × List Asg × Int × Option Int) := do
   let .ptr _ fp := fv | throw (.notCore "io-arg")
   match parseScanf (← strAt det mem fp (bytesLeft mem fp)) with
   | .ok ds => pure (scan ds inp)
@@ -697,13 +698,14 @@ def setErrno (mem : Mem) (statics : Std.HashMap String (CType × BlockId)) (v : 
 -- conversion's other signedness (p12), scanRange in detection mode, else
 -- as glibc stores it, reduced to the object's width; a type the
 -- object's effective type refuses aliasViolation there, by effTypeOk as
--- storeAt; a floating value by storeVal, checked so too, ERANGE (34) in
--- errno when out of range, as strtod's and no trap; c's, s's
--- and ['s bytes by storeChars. the memory, the bytes consumed, the result
+-- storeAt; a floating value by storeVal, checked so too, no trap when out
+-- of range; c's, s's and ['s bytes by storeChars. then errno, when scanIn
+-- sets it. the memory, the bytes consumed, the result
 def scanCall (det : Bool) (mem : Mem) (statics : Std.HashMap String (CType × BlockId)) (fv : Value)
     (inp : List UInt8) (vs : List Value) : Except Trap (Mem × Nat × Int) := do
-  let (n, st, r) ← scanIn det mem fv inp
-  return (← go mem st vs, n, r)
+  let (n, st, r, e) ← scanIn det mem fv inp
+  let m ← go mem st vs
+  return (← e.elim (pure m) (setErrno m statics), n, r)
 where
   go (mem : Mem) : List Asg → List Value → Except Trap Mem
     | [], _ => pure mem
@@ -714,10 +716,9 @@ where
         effTypeOk det mem t p
         let m ← (store mem p (.int it (mkVal it v).toIntVal)).mapError memTrap
         go (if det then recordEffTy m t p else m) as vs
-    | .flt dbl b range :: as, .ptr t p :: vs => do
+    | .flt dbl b _ :: as, .ptr t p :: vs => do
         effTypeOk det mem t p
         let m ← storeVal mem p (.flt dbl b)
-        let m ← if range then setErrno m statics 34 else pure m
         go (if det then recordEffTy m t p else m) as vs
     | .chars bs :: as, .ptr _ p :: vs => do go (← storeChars det mem p bs) as vs
     | _, _ => throw (.notCore "io-args")

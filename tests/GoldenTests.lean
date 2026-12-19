@@ -7053,7 +7053,7 @@ private def runScanf : IO Unit := do
 -- scanf's floating conversions (tests/locations/fltscanf.c): c's every
 -- letter, by the three functions into a float and a double, on a few
 -- inputs, and %f and %lf under no width and 1 to 8 on each named one, with
--- one width on each generated one, give gcc's and clang's result, stored
+-- one width on each generated one, and a directive after an item, give gcc's and clang's result, stored
 -- bits, errno and bytes left at -O0 and -O2 in both modes, and so do f's
 -- defined cases; f's undefined cases trap on their lines; order notes in
 -- Lean only
@@ -7100,7 +7100,12 @@ private def runFltScanf : IO Unit := do
   let rows : List (Nat × String) :=
     (List.range 48).flatMap (fun op => ["-1.5e1x", "0x1.8p1", "1ex", "nan(7)", "-infinity", "1e999", "1e-60", ""].map (op, ·)) ++
     (0 :: 1 :: (List.range 8).flatMap fun w => [101 + w, 111 + w]).flatMap (fun op => named.map (op, ·)) ++
-    gen.flatMap fun t => [(0, t), (1, t), (112 + t.length % 7, t)]
+    gen.flatMap (fun t => [(0, t), (1, t), (112 + t.length % 7, t)]) ++
+    -- a directive after an item, errno 5 before: each on each of these, and
+    -- those with no %d on the generated ones
+    (List.range 32).flatMap (fun k => ["1e999", "1e999 ", "1e999x", "1e999 x", "1e999%", "1e999 1", "1e999 1e999", "1e-999",
+      "1.5", "1.5 ", "", "  ", "x", "7", "7 ", "7 8", "12345", "inf", "infinity", "nan(1)", "nan"].map (200 + k, ·)) ++
+    gen.flatMap fun t => [(200 + (t.hash % 24).toNat, t), (200 + (t.hash / 24 % 24).toNat, t)]
   let key : Nat × String → String := fun (op, t) => s!"op {op} {repr t}"
   -- a string's bytes, each character below 256 one
   let bytes (t : String) : List UInt8 := t.toList.map (·.toNat.toUInt8)
@@ -7137,7 +7142,13 @@ private def runFltScanf : IO Unit := do
     (117, "infinity", 0, m1, 0, "y"), (118, "infinity", 1, "7ff0000000000000", 0, ""),
     (113, "nan(12)", 1, "7ff8000000000000", 0, "(12)"), (114, "nan(12)", 0, m1, 0, "12)"),
     (115, "nan(12)", 0, m1, 0, "2)"), (117, "nan(12)", 1, "7ff800000000000c", 0, ""), (113, "-inf", 0, m1, 0, "f"),
-    (114, "123.456", 1, "405ec00000000000", 0, "456"), (112, "nax5", 0, m1, 0, "x5")]
+    (114, "123.456", 1, "405ec00000000000", 0, "456"), (112, "nax5", 0, m1, 0, "x5"),
+    -- errno 5 before: 34 kept, the 5 set back, or 0 after white space
+    (201, "1e999", 1, "7ff0000000000000", 5, ""), (201, "1e999 ", 2, "7ff0000000000000", 34, ""), (201, "", -1, m1, 0, ""),
+    (203, "1e999", 1, "7ff0000000000000", 5, ""), (203, "1e999 ", 1, "7ff0000000000000", 34, ""),
+    (205, "1e999", 1, "7ff0000000000000", 34, ""), (225, "1e999", 1, "7ff0000000000000", 5, ""),
+    (225, "1e999 ", 1, "7ff0000000000000", 0, ""), (227, "1e999", 1, "7ff0000000000000", 0, ""),
+    (229, "7", 1, m1, 5, ""), (229, "7 ", 1, m1, 0, "")]
   for (op, t, want) in (0, one, s!"1 3f800001 {m1} 0 []\n") ::
       hand.map (fun (op, t, n, b, e, l) => (op, t, s!"{n} bf800000 {b} {e} [{l}]\n")) do
     if all[(op, t)]? != some want then
@@ -7175,7 +7186,9 @@ private def runFltScanf : IO Unit := do
   for (name, a, b, want) in [
       ("object", "sscanf(\"1\", \"%lf\", &x)", "sscanf(\"2\", \"%lf\", &x)", [(4, ["sscanf", "sscanf"])]),
       ("errno", "sscanf(\"1e999\", \"%lf\", &x)", "sscanf(\"1e-99\", \"%f\", &z)", [(4, ["sscanf", "sscanf"])]),
-      ("in range", "sscanf(\"1\", \"%lf\", &x)", "sscanf(\"2\", \"%f\", &z)", [])] do
+      ("in range", "sscanf(\"1\", \"%lf\", &x)", "sscanf(\"2\", \"%f\", &z)", []),
+      ("set back", "sscanf(\"1e999\", \"%lf%lf\", &x, &x)", "sscanf(\"1e-99\", \"%f\", &z)", []),
+      ("the end", "sscanf(\" \", \"%lf\", &x)", "sscanf(\"1e-99\", \"%f\", &z)", [(4, ["sscanf", "sscanf"])])] do
     for (pre, post) in [("int r = ", ""), ("int r = 0; switch (r) { case 0: r = ", " }")] do
       for d in [false, true] do
         let (_, o) ← runMainSrc ("#include <errno.h>\n#include <stdio.h>\n" ++

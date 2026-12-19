@@ -593,6 +593,7 @@ this semantics does.
 | A converted value that the object a scanf conversion stores to cannot represent (`sscanf("99999999999", "%d", &i)`, `%u` of `-1`, `%hhd` of 300; 7.21.6.2p10) | Undefined behavior | Defined mode stores glibc's value, strtol's or strtoul's over 64 bits, saturated, reduced modulo 2^N to the object's width; detection mode traps `.trapped .scanRange`, J.2 165, on the call (§5.21) |
 | A scanf integer conversion into an object of its rank and the other signedness (`%d` into an `unsigned int *`, `%u` into an `int *`, `%hhd` into an `unsigned char *`; 7.21.6.2p12), accepted by the type check as gcc and clang accept it without `-Wformat-signedness` | Undefined behavior | Defined mode stores glibc's value reduced modulo 2^N to the object's width; detection mode traps `.trapped .scanRange`, J.2 165, on the call, whatever the value (§5.21) |
 | A scanf floating conversion's input item begun with `n` or `i`, after any sign, and broken before it is whole (`%f` of `nx5`, `infix5` or `nan(a-b)5`; 7.21.6.2p9) | The item is the longest prefix of a matching sequence and the byte after it stays unread: `x5`, `x5` and `-b)5` are left | The byte that breaks it, within the width, is consumed too, in both modes, as glibc 2.43 reads it: `5`, `5` and `b)5` are left. The matching failure is C's, and after a whole `inf`, `infinity`, `nan` or `nan(chars)` the next byte is left (§5.21) |
+| A scanf call whose conversion skips white space to the end of the input, or finds the end there (`sscanf("", "%d", &i)`, `sscanf("7 ", "%d%d", &i, &j)`; 7.5p3) | No library function sets `errno` to 0 | `errno` is 0 after it, in both modes, where the program links it, as glibc 2.43 leaves it; a call that had read the end before sets back the value `errno` held then, so `%lf%c` of `1e999` does not leave `ERANGE` (§5.21) |
 | `sprintf` or `snprintf` whose destination overlaps a `%s` argument (7.21.6.6p2, 7.21.6.5p2) | Undefined behavior | Not detected: the output is formed from the arguments before any byte is stored, so the call stores that output and does not trap (§5.21) |
 | `sscanf` whose string overlaps a `%s`, `%[` or `%c` destination (7.21.6.7p2) | Undefined behavior | Not detected: the string is read to its null before any store, so the stores are of the bytes as they were (§5.21) |
 | `abs`, `labs` or `llabs` of its type's minimum (7.22.6.1p2), and `div`, `ldiv` or `lldiv` of the minimum by -1 (7.22.6.2p2) | Undefined behavior | `abs` wraps to the minimum in defined mode, as glibc gives, and is `.trapped .signedOverflow`, J.2 36, in detection mode, from the library's own negation; `div` is `.trapped .divOverflow` in both modes, from its `/`; each at the program's call. J.2's own 7.22.6 entry is not the one reported (§5.22) |
@@ -1210,13 +1211,12 @@ reports those, and still gives its result (ADR 0021):
   stdin the bytes it stores, the request's or all stdin has, the lesser, and for `puts`, `fputs`
   and printf's family each string they read, a `%s` string with its null
   or its precision's bytes, as `printfOut` reads them (§5.21); for scanf's
-  family each object it stores, `errno`'s bytes when a floating value is
-  out of range, and for `sscanf` its string with its
-  null, as `scanIn` scans them (§5.21); for `strtod`, `strtof` and `atof`
-  the bytes of the string they read, as `strtodIn` reads them, the 8 bytes
-  of a non-null end they store, and `errno`'s when the value is out of
-  range (§5.22); `exit` has none.  The step adds it to its frame's, and
-  a call in a declaration, or assigned to a variable, as the `switch`
+  family each object it stores, `errno`'s bytes when the call sets it, and
+  for `sscanf` its string with its null, as `scanIn` scans them (§5.21);
+  for `strtod`, `strtof` and `atof` the bytes of the string they read, as
+  `strtodIn` reads them, the 8 bytes of a non-null end they store, and
+  `errno`'s when the value is out of range (§5.22); `exit` has none.  The
+  step adds it to its frame's, and a call in a declaration, or assigned to a variable, as the `switch`
   lowering leaves a case's declaration (§1), records it under that
   variable, as a returning call's.  So two calls that write one stream or both read
   stdin (`f() + g()`, each printing; `two(putchar('a'), putchar('b'))`,
@@ -3884,9 +3884,26 @@ stores.
   - The value is `fltItem`'s, rounded once to the object's type: `%f` of
     `1.00000005960464477550` stores `0x3f800001`.  Out of range it is an
     infinity, a subnormal or a zero, which the object holds, so nothing is
-    undefined (p10) and nothing traps in either mode; `errno` is `ERANGE`
-    (34), as `strtod` sets it, where the program links `errno`
-    (`setErrno`), and the assignment counts.
+    undefined (p10) and nothing traps in either mode; the item sets
+    `errno` to `ERANGE` (34), as `strtod` does, and the assignment counts.
+- **errno** is what glibc 2.43 leaves, the last of `scan`'s results,
+  stored after the objects where the program links `errno` (`setErrno`).
+  glibc keeps what `errno` held when the call first read the end of the
+  input, and a directive that reads there again sets `errno` back to it.
+  It skips a conversion's white space with `errno` 0, so when that skip is
+  what reached the end, the value kept is 0.  With `errno` 5 before:
+  - `%lf%c` of `1e999` reads the end while `errno` is still 5, sets 34,
+    and `%c` sets it back to 5; `%lf%d` and `%lf ` do the same.
+  - `%lf%c` of `1e999 ` leaves 34, the space being read, and so do `%lf`
+    alone and `%5lf%c` of `1e999`: the width stops the item, so `%c` is
+    the first to read the end.
+  - `%5lf%d` of `1e999`, `%lf%d` of `1e999 ` and `%d%d` of `7 ` leave 0,
+    and so does any conversion but `c` and `[`, which skip no white space,
+    of an empty input.  Setting `errno` to 0 is not C's (7.5p3; §5's
+    deviation table).
+  - One case is not followed: an integer item past 64 bits, undefined
+    (p10), sets no `errno` in defined mode, where glibc sets `ERANGE`
+    (probed: `%ld` of `99999999999999999999 ` leaves 34).
 - **Characters** (p12).  `c` reads exactly its width, default 1, white
   space included, and stores no null; the end before the width stores the
   bytes read and is an input failure (`%5c` of `ab` stores `ab` and gives
@@ -3938,10 +3955,10 @@ stores.
   table).
 - **Footprints** (§5.7): `scanf` and `fscanf` write stdin's position and
   each object they store, `sscanf` reads its string with its null and
-  writes each object it stores, and all three write `errno` for a floating
-  value out of range; so two `scanf` calls in one expression, two `sscanf`
-  calls that store one object, and
-  an `sscanf`'s store beside a read of its object are order notes.
+  writes each object it stores, and all three write `errno` when they set
+  it, to 34 or to 0, and not when it ends as it was; so two `scanf` calls
+  in one expression, two `sscanf` calls that store one object, and an
+  `sscanf`'s store beside a read of its object are order notes.
 
 The input arms change only stdin's position, so `ioCall_extends` covers
 them unchanged; no `Step` constructor and no `step_iff` case is new.
@@ -4025,12 +4042,15 @@ report the unterminated `sscanf` string, which glibc reads with its own
 `runFltScanf` (over `tests/locations/fltscanf.c`) makes one conversion of
 an input in both modes and compares the result, the bits of a `float` and
 a `double`, `errno` and the bytes left on stdin with gcc and clang at
-`-O0` and `-O2`, 4080 rows: each of the eight letters, with and without
+`-O0` and `-O2`, 5752 rows: each of the eight letters, with and without
 `l`, through `scanf`, `fscanf` and `sscanf`, on eight inputs; `%f` and
 `%lf` with no width and under each width from 1 to 8 on 122 named inputs,
 empty and white-space ones, each item above, values at `float`'s and
-`double`'s limits, halfway between two neighbours and out of range; and,
-from a fixed seed, 500 joined from pieces of constants.  Its single cases,
+`double`'s limits, halfway between two neighbours and out of range; from a
+fixed seed, 500 joined from pieces of constants; and, with `errno` 5
+before, sixteen formats that go on after an item, `%lf%c`, `%lf `,
+`%5lf%d` and `%d%d` among them, through `sscanf` and `scanf` on 21 inputs,
+the twelve with no `%d` on the 500 too.  Its single cases,
 compared too: a loop that reads numbers to the end of stdin, a failure
 after one assignment, floating conversions beside others, stores into
 members, elements and allocated storage, `errno` kept by an exact
@@ -4203,7 +4223,8 @@ linked into the program by name; the rest is modeled in Lean as steps, as
 - **errno** is an `int` object the library defines, declared by `errno.h`
   as `extern int errno;`, with `EDOM` 33, `ERANGE` 34 and `EILSEQ` 84,
   glibc's values.  It has static storage, so it is 0 at the start
-  (7.5p3), and no library function sets it to 0; the strto family sets
+  (7.5p3), and no library function but scanf's family sets it to 0 (§5.21);
+  the strto family sets
   it to `ERANGE` or to 22, glibc's `EINVAL`, and `strtod`, `strtof` and
   `atof` to `ERANGE`.  glibc's `errno.h` makes
   it a macro, `(*__errno_location ())`; the render includes that header

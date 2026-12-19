@@ -231,8 +231,8 @@ end
 -- stores (7.21.7.2p2), fread from stdin (7.21.8.1p2), and sprintf and
 -- snprintf (7.21.6.5p2, 7.21.6.6p2);
 -- the string puts and fputs read, and each %s string printf's family
--- reads (printfOut); each object scanf's family stores, errno when a
--- floating one is out of range, and the string
+-- reads (printfOut); each object scanf's family stores, errno when
+-- the call sets it, and the string
 -- sscanf reads (scanIn); the bytes strtod, strtof and atof read
 -- (strtodIn), the end stored and errno when out of range; the bytes 7.24's copying functions read and
 -- store, by strAt and strUpTo as heapCall reads them, and strcat's and
@@ -247,8 +247,8 @@ def ioFoot (c : Config) : CExpr → List (Bool × Nat × Nat)
         | .ok bs => [(false, 8 * p.addr, 8 * (bs.length + 1))]
         | .error _ => []
       -- the %s strings' bytes, and the output's length
-      -- errno, which a length past INT_MAX (printfRes) or a value out of
-      -- range (strtodCall, scanCall) sets
+      -- errno, which a length past INT_MAX (printfRes), a value out of
+      -- range (strtodCall) or a scan (scanCall) sets
       let en : List (Bool × Nat × Nat) := match c.statics["errno"]? with
         | some (_, b) => [(true, 8 * (objPtr m b).addr, 32)]
         | none => []
@@ -258,12 +258,12 @@ def ioFoot (c : Config) : CExpr → List (Bool × Nat × Nat)
             (if bs.length > 2147483647 then en else []), bs.length)
       -- n bytes stored at q
       let st (q : Ptr) (n : Nat) : List (Bool × Nat × Nat) := [(true, 8 * q.addr, 8 * n)]
-      -- each object a scan of inp stores
+      -- each object a scan of inp stores, and errno when it sets it
       let sc (fv : Value) (inp : List UInt8) (as : List Value) : List (Bool × Nat × Nat) :=
         match scanIn false m fv inp with
-        | .ok (_, ss, _) => (ss.zip as).flatMap fun
+        | .ok (_, ss, _, e) => (if e.isSome then en else []) ++ (ss.zip as).flatMap fun
             | (.int _ _ _, .ptr t q) => st q (typeSize t)
-            | (.flt _ _ r, .ptr t q) => st q (typeSize t) ++ (if r then en else [])
+            | (.flt _ _ _, .ptr t q) => st q (typeSize t)
             | (.chars bs, .ptr _ q) => st q bs.length
             | _ => []
         | .error _ => []

@@ -101,9 +101,18 @@ scanf's.
   both do, and a program sees it in its next read, so the semantics
   follows glibc and the choice is a row of the deviation table, as
   `%#g`'s is.
-- A value out of range is stored, an infinity, a subnormal or a zero, with
-  `ERANGE` in `errno`, and does not trap `scanRange`: the object can hold
-  it (7.21.6.2p10).
+- A value out of range is stored, an infinity, a subnormal or a zero, and
+  sets `errno` to `ERANGE`, and does not trap `scanRange`: the object can
+  hold it (7.21.6.2p10).
+- What a call leaves in `errno` is one result of `scan`, stored once after
+  the objects, not a store per item, because glibc can take an item's
+  `ERANGE` back: a directive that reads again at the end sets `errno` to
+  what it held when the end was first read, 0 when a conversion's white
+  space reached it. So `sscanf(s, "%lf%c", &v, &c)`, the usual check for
+  trailing bytes, leaves no `ERANGE` for `1e999`, and an empty input
+  leaves 0 for an integer conversion too. C has no function set `errno`
+  to 0 (7.5p3), so this is a row of the deviation table; keeping
+  `ERANGE` would print a different result from every native build.
 - The store is a store by the program, as an integer conversion's:
   `aliasViolation` in detection mode where the object's declared type
   refuses it, and allocated storage takes the floating type. It is an arm
@@ -113,7 +122,7 @@ scanf's.
 
 C11 7.21.6.2p9-p12 for scanf: gcc's and clang's builds against glibc 2.43,
 at `-O0` and `-O2`, give the result, the stored bits, `errno` and the
-bytes left that the semantics gives on each of `runFltScanf`'s 4080 rows.
+bytes left that the semantics gives on each of `runFltScanf`'s 5752 rows.
 
 C11 7.21.6.1p4-p8 and F.5 for printf: gcc's and clang's builds against
 glibc 2.43, at `-O0` and `-O2`, print every byte `runFltPrintf` compares,
