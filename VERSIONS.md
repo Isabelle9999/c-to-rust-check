@@ -61,7 +61,12 @@ bits (`fltRound`); an infinity on overflow; `errno` `ERANGE` on overflow,
 and when an inexact result is tiny after rounding, as glibc 2.43 on
 x86-64; a NaN's payload as glibc reads it; the end stored as bytes.  A
 null string is `nullArg` in detection mode, `nullDeref` in defined mode.
-No other baseline or result changes.
+And printf's floating conversions (7.21.6.1p8): `%f %F %e %E %g %G %a %A`,
+alone or with `l`, take a `double` and print its exact value rounded once
+to the precision, ties to even, as glibc 2.43 does, where each was
+`BadFormat`; the `L` length is rejected as `long double`.  Battery 01's
+results change: 14 more vectors pass, and 5 are rejected for `%llx` of a
+`uint64_t`, not for `%a`.  No baseline changes.
 
 Semantics version 23 → 24: floating types (ADR 0041).  `float` and
 `double` objects, binary32 and binary64, size and alignment 4 and 8,

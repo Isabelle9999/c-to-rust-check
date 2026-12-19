@@ -3823,8 +3823,8 @@ private def runFltCalls : IO Unit := do
       ("double k(); double k(float x) { return x; }", "ConflictingTypes \"k\""),
       ("#include <stdio.h>\nint f(void) { float x = 1; return printf(\"%d\\n\", x); }",
         "%d: argument 2 does not have the type it takes"),
-      ("#include <stdio.h>\nint f(void) { double x = 1; return printf(\"%f\\n\", x); }",
-        "a floating conversion"),
+      ("#include <stdio.h>\nint f(void) { double x = 1; return printf(\"%Lf\\n\", x); }",
+        "%L: long double"),
       -- 6.6p4: out of the static's type, or an integer overflow
       ("static int i = 1e10; int f(void) { return i; }", "NotConstantInit \"i\""),
       ("static int i = (int)1e10; int f(void) { return i; }", "NotConstantInit \"i\""),
@@ -6423,11 +6423,12 @@ private def runFormats : IO Unit := do
   let rejects : List (String × String × String) := [
     ("const char *s = \"%d\"; return printf(s, k);", "printf", "the format is not a string literal"),
     ("char s[] = \"%d\"; return printf(s, k);", "printf", "the format is not a string literal"),
-    ("return printf(\"%f\", k);", "printf", "%f: a floating conversion"),
-    ("return printf(\"%e\", k);", "printf", "%e: a floating conversion"),
-    ("return printf(\"%g\", k);", "printf", "%g: a floating conversion"),
-    ("return printf(\"%a\", k);", "printf", "%a: a floating conversion"),
-    ("return printf(\"%Lf\", k);", "printf", "%L: a floating conversion"),
+    ("return printf(\"%f\", k);", "printf", "%f: argument 2 does not have the type it takes"),
+    ("return printf(\"%e\", k);", "printf", "%e: argument 2 does not have the type it takes"),
+    ("return printf(\"%g\", k);", "printf", "%g: argument 2 does not have the type it takes"),
+    ("return printf(\"%a\", k);", "printf", "%a: argument 2 does not have the type it takes"),
+    ("return printf(\"%Lf\", k);", "printf", "%L: long double"),
+    ("return printf(\"%hf\", 1.0);", "printf", "%hf: a length modifier with f"),
     ("return printf(\"%n\", ip);", "printf", "%n: the n conversion"),
     ("return printf(\"%k\", k);", "printf", "%k: no conversion k"),
     ("return printf(\"a%\");", "printf", "%: the format ends inside a conversion specification"),
@@ -6499,7 +6500,7 @@ private def runFormats : IO Unit := do
   | .ok (.error (.typeError _ (.IncompleteType (.void _)))) => pure ()
   | r => throw (IO.userError s!"formats: void argument: expected IncompleteType, got {repr (r.map (·.map (·.prog.file)))}")
   IO.println ("formats: printf's and scanf's literal formats checked against their arguments' promoted types; " ++
-    "each conversion, flag and length C leaves undefined, and each floating, %n or non-literal format, " ++
+    "each conversion, flag and length C leaves undefined, and each long double, %n or non-literal format, " ++
     "rejected with its reason; the arguments past the format promoted (6.5.2.2p7), a void one rejected " ++
     "as IncompleteType; sizeof of a call in a static's initializer folded")
 
@@ -6758,6 +6759,154 @@ private def runPrintf : IO Unit := do
     "short string or destination traps nullArg or arrayArg in detection mode and its access's trap in " ++
     "defined mode, the output before it kept; a width or precision past 16 MiB, or a call's output past it, ends at the " ++
     "memory limit, nothing written; a result past INT_MAX is -1 with errno EOVERFLOW")
+
+-- printf's floating conversions (tests/locations/fltprintf.c): m's every
+-- conversion under every flag set on the named values at each width and
+-- precision, g's on generated bit patterns, and f's cases give gcc's and
+-- clang's output and result at -O0 and -O2 in both modes; f's cases past
+-- the 16 MiB limit end there on their lines, nothing written
+private def runFltPrintf : IO Unit := do
+  let t0 ← IO.monoMsNow
+  let path := "tests/locations/fltprintf.c"
+  let src ← IO.FS.readFile path
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  if fe.exitCode != 0 then throw (IO.userError s!"float printf: {fe.stderr}")
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"float printf: {repr e}"))
+  let str (bs : List UInt8) : String := String.ofList (bs.map (Char.ofNat ·.toNat))
+  -- one call in both modes, the same in each: its result, stdout, stderr
+  let run (fn : String) (args : List Arg) (key : String) : IO (Int × String × String) := do
+    let mut outs : List (Int × String × String) := []
+    for d in [false, true] do
+      let c ← ofExcept (initConfig vp fn args d |>.mapError (fun e => s!"float printf: {key}: {repr e}"))
+      match runObs c {} 10000 with
+      | (_, .done (some (.int _ v)), o) => outs := outs ++ [(v, str o.io.out, str o.io.err)]
+      | (_, r, _) => throw (IO.userError s!"float printf: {key} detect={d}: got {repr r}")
+    match outs with
+    | [a, b] =>
+      if a != b then throw (IO.userError s!"float printf: {key}: {repr a}, in detection mode {repr b}")
+      return a
+    | _ => throw (IO.userError s!"float printf: {key}: no result")
+  let named : List Nat := [
+    -- both zeros, the least and greatest subnormals, the least normal and
+    -- the largest finite, the infinities, NaNs of both signs
+    0, 0x8000000000000000, 1, 0xfffffffffffff, 0x10000000000000, 0x7fefffffffffffff,
+    0x7ff0000000000000, 0xfff0000000000000, 0x7ff8000000000000, 0xfff8000000000001,
+    -- 0.5, 1.5, 2.5, 0.1, 9.995, 999999.5, 1e100
+    0x3fe0000000000000, 0x3ff8000000000000, 0x4004000000000000, 0x3fb999999999999a, 0x4023fd70a3d70a3d,
+    0x412e847f00000000, 0x54b249ad2594c37d,
+    -- a carry at g's bounds: 999.5 to 1e+03, 9.9999996 to 10, 0.000099999996
+    -- to 0.0001
+    0x408f3c0000000000, 0x4023fffff29406b3, 0x3f1a36e2d984a9ab,
+    -- 0x1.fffffffffffffp+0, 0x1.08p+0, 0x1.18p+0
+    0x3fffffffffffffff, 0x3ff0800000000000, 0x3ff1800000000000]
+  -- from a fixed seed, in turn any bits, an exponent near 0, and few
+  -- fraction bits, so ties
+  let mut s : UInt64 := 0x7072696e7466
+  let mut gen : List Nat := []
+  for i in List.range 300 do
+    let a := lcgStep s
+    s := lcgStep a
+    let b := (a >>> 32).toNat * 2 ^ 32 + (s >>> 32).toNat
+    let ex := 1023 - 20 + b / 2 ^ 52 % 45
+    let sg := b / 2 ^ 63 * 2 ^ 63
+    gen := (match i % 3 with
+      | 0 => b
+      | 1 => sg + ex * 2 ^ 52 + b % 2 ^ 52
+      | _ => sg + ex * 2 ^ 52 + b % 2 ^ 12 * 2 ^ 40) :: gen
+  let precs : List Int := [-1, 0, 1, 3, 13, 17, 40]
+  -- the function, its bits, width and precision
+  let rows : List (String × Nat × Int × Int) :=
+    (named.flatMap fun b => [0, 1, 20].flatMap fun w => precs.map fun p => ("m", b, w, p)) ++
+    gen.flatMap fun b => precs.map fun p => ("g", b, 20, p)
+  let key : String × Nat × Int × Int → String := fun (fn, b, w, p) =>
+    s!"{fn}(0x{String.ofList (Nat.toDigits 16 b)}, {w}, {p})"
+  let mut got : Array String := #[]
+  for r in rows do
+    let (fn, b, w, p) := r
+    let (v, o, _) ← run fn [.scalar (vullong b), .scalar (vi32 w), .scalar (vi32 p)] (key r)
+    got := got.push s!"{o}{v}\n"
+  -- f's cases; those whose output the standard or glibc's form gives by
+  -- hand: result, stdout, stderr
+  let hand : List (Int × Int × String × String) := [
+    (5, 75, "[-9.995000           |-9.995      |-9.995000e+00|-0x1.40p+3              ]\n", ""),
+    (6, 49, "0.100000 0.100000001 0x1.99999ap-4 -1.000000e-01\n", ""),
+    (7, 118, "[      -9.995|-9.995e+00  |-0000009.995|-10|-10.|-9.995| 1.000000e-01|+0.1        |" ++
+      "-0x1.3fd70a3d70a3dp+3|-0X1.3FDP+3]\n", ""),
+    (8, 50, "[       inf|INF       |+inf|-NAN|-nan|      -NAN]\n", ""),
+    (9, 21, "7 -10.0 ab 0.5% c ff\n", ""), (10, 10, "-9.995e+00\n", ""), (11, 31813, "1797693\n\n", ""),
+    (12, 1303, "0.5", "-9.99 0X1P+0\n")]
+  let mut singles : List (Int × Int × String × String) := []
+  for k in (List.range 13).map Int.ofNat do
+    let r ← run "f" [.scalar (vi32 k)] s!"f({k})"
+    if let some w := hand.lookup k then
+      if r != w then throw (IO.userError s!"float printf: f({k}): expected {repr w}, got {repr r}")
+    singles := singles ++ [(k, r)]
+  -- past the limit, on the line
+  for (k, line) in [(20, 87), (21, 88), (22, 89), (23, 90), (24, 92)] do
+    for d in [false, true] do
+      let c ← ofExcept (initConfig vp "f" [.scalar (vi32 k)] d |>.mapError (fun e => s!"float printf: f({k}): {repr e}"))
+      match runObs c {} 10000 with
+      | (_, .outOfMemory (some l), o) =>
+        if l.line != line || !o.io.out.isEmpty || !o.io.err.isEmpty then
+          throw (IO.userError s!"float printf: f({k}) detect={d}: expected outOfMemory on line {line}, got line {l.line} after {repr (str o.io.out)}")
+      | (_, r, _) => throw (IO.userError s!"float printf: f({k}) detect={d}: expected outOfMemory, got {repr r}")
+  let t1 ← IO.monoMsNow
+  -- against gcc and clang: every row without an argument, f's case with one
+  let tmpDir := "/tmp/lean_fltprintf"
+  IO.FS.createDirAll tmpDir
+  IO.FS.writeFile s!"{tmpDir}/t.c" ("#include <stdlib.h>\n" ++ src ++
+    "static const struct { int all; unsigned long long u; int w, p; } rows[] = {\n" ++
+    String.join (rows.map fun (fn, b, w, p) =>
+      s!"    \{{if fn == "m" then 1 else 0}, 0x{String.ofList (Nat.toDigits 16 b)}ull, {w}, {p}},\n") ++ "};\n" ++
+    "int main(int argc, char **argv) {\n" ++
+    "    if (argc > 1) {\n        printf(\"%d\\n\", f(atoi(argv[1])));\n        return 0;\n    }\n" ++
+    "    for (unsigned i = 0; i < sizeof rows / sizeof *rows; i++)\n" ++
+    "        printf(\"%d\\n\", (rows[i].all ? m : g)(rows[i].u, rows[i].w, rows[i].p));\n" ++
+    "    return 0;\n}\n")
+  let mut divs := 0
+  for (cc, name) in [("/usr/bin/gcc", "gcc"), ("/usr/bin/clang", "clang")] do
+    if !(← System.FilePath.pathExists cc) then
+      throw (IO.userError s!"float printf: compiler not found: {cc}")
+    for opt in ["-O0", "-O2"] do
+      let bin := s!"{tmpDir}/t_{name}{opt}"
+      -- the 0 flag with - and space with +, an extra argument, a cut output
+      let r ← IO.Process.output { cmd := cc, args := #["-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-format",
+        "-Wno-format-extra-args", "-Wno-format-truncation", opt, "-o", bin, s!"{tmpDir}/t.c"] }
+      if r.exitCode != 0 then
+        throw (IO.userError s!"float printf: {name} {opt} compile failed:\n{r.stderr}")
+      let out ← IO.Process.output { cmd := bin, args := #[] }
+      if out.exitCode != 0 then throw (IO.userError s!"float printf: {name} {opt}: exit {out.exitCode}")
+      if out.stdout != String.join got.toList then
+        -- the first differing row, its lines 33 for m, 3 for g
+        let mut ls := out.stdout.splitOn "\n"
+        for (r, g) in rows.zip got.toList do
+          let n := if r.1 == "m" then 33 else 3
+          for (a, b) in (g.splitOn "\n").zip (ls.take n) do
+            if a != b then
+              divs := divs + 1
+              if divs ≤ 20 then IO.eprintln s!"float printf: {key r}: lean={repr a} {name} {opt}={repr b}"
+          ls := ls.drop n
+        if divs == 0 then throw (IO.userError s!"float printf: {name} {opt}: {ls.length} lines past the rows")
+      for (k, v, so, se) in singles do
+        let out ← IO.Process.output { cmd := bin, args := #[toString k] }
+        if out.exitCode != 0 || out.stdout != s!"{so}{v}\n" || out.stderr != se then
+          divs := divs + 1
+          IO.eprintln s!"float printf: f({k}): lean={repr so} {repr se} {v} {name} {opt}={repr out.stdout} {repr out.stderr}"
+  if divs != 0 then throw (IO.userError s!"float printf: {divs} divergences")
+  -- the elaborated program's render, with the driver's flags
+  IO.FS.writeFile s!"{tmpDir}/render.c" (render vp.prog)
+  let rc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra", "-Werror",
+    "-Wno-unused-variable", "-Wno-format", "-Wno-format-extra-args", "-Wno-format-truncation", "-c",
+    s!"{tmpDir}/render.c", "-o", s!"{tmpDir}/render.o"] }
+  if rc.exitCode != 0 then throw (IO.userError s!"float printf: rendered program does not compile: {rc.stderr}")
+  -- an indeterminate double, an array's element
+  match ← runSrc "#include <stdio.h>\nint f(void) { double a[1]; return printf(\"%f\", a[0]); }" [] with
+  | .trapped .indetUse _ => pure ()
+  | r => throw (IO.userError s!"float printf: indeterminate: expected indetUse, got {repr r}")
+  let n := (rows.map fun r => if r.1 == "m" then 256 else 16).foldl (· + ·) 0
+  IO.println s!"float printf: {n} conversions over {named.length + gen.length} values, each in both modes and four builds, {t1 - t0} ms in lean, {(← IO.monoMsNow) - t1} ms natively"
+  IO.println "float printf: %f, %e, %g, %a and their capitals print the exact value rounded once to the precision, ties to even, under every flag, width and precision as gcc's and clang's builds print it, infinities and NaNs with their signs among them; a precision past 16 MiB ends at the memory limit"
 
 -- formatted input (C11 7.21.6.2): each defined case of
 -- tests/locations/scanf.c, fed its stdin, gives gcc's and clang's result
@@ -9166,6 +9315,14 @@ private def oracleCases : List (Bool × String) := [
           "signed char sb[4] = \"a\"; unsigned char ub[4] = \"b\"; char b[4] = \"c\"; " ++
           "int r = printf(\"%hhd %u %d %s %hd %zd %jd %td %x %c\\n\", k, k, u, ub, c, l, l, l, k, u); " ++
           "return r + scanf(\"%c %s %3[a-z]\", &uc, sb, b); }"),
+  -- the floating conversions: a double and a promoted float, every flag,
+  -- and l; an argument or a length they do not take
+  (true,  "#include <stdio.h>\nint f(double d, float x, int k){ return printf(\"%f %f %+.3e %#g %-12a %0*.*lf\\n\", " ++
+          "d, x, d, d, d, k, k, d); }"),
+  (false, "#include <stdio.h>\nint f(int k){ return printf(\"%f\", k); }"),
+  (false, "#include <stdio.h>\nint f(double d){ return printf(\"%d\", d); }"),
+  (false, "#include <stdio.h>\nint f(double d){ return printf(\"%hf\", d); }"),
+  (false, "#include <stdio.h>\nint f(double d){ return printf(\"%Lf\", d); }"),
   (false, "#include <stdio.h>\nint f(unsigned u){ return printf(\"%+u\", u); }"),
   (false, "#include <stdio.h>\nint f(int k){ return printf(\"% x\", k); }"),
   (false, "#include <stdio.h>\nint f(void){ return printf(\"%+s\", \"a\"); }"),
@@ -10035,6 +10192,7 @@ def main : IO Unit := do
   runNoProto
   runIo
   runPrintf
+  runFltPrintf
   runScanf
   runFormats
   runEntry

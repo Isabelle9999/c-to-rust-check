@@ -8,8 +8,9 @@ Floating values are declared, computed and converted (ADR 0041), but a
 program could neither read one from text nor print one: `stdlib.h` did not
 declare `strtod`, `strtof` or `atof`, and the printf and scanf families
 reject their floating conversions. Each of these rounds an exact value
-once to a format, and a later `fma` does too. This step adds the string
-conversions, and the rounding and the parser the others will share.
+once to a format, and a later `fma` does too. The first step adds the
+string conversions, and the rounding and the parser that scanf's
+conversions and `fma` will share; the second adds printf's.
 
 ## Decision
 
@@ -47,7 +48,43 @@ conversions, and the rounding and the parser the others will share.
 - A NaN's payload, which C leaves to the implementation (p4), is glibc's:
   the characters read as `strtoull` with base 0 reads them.
 
+### printf
+
+- `%f %F %e %E %g %G %a %A`, alone or with `l`, take a `double`
+  (`Want.dbl`), and a float argument reaches them promoted. `%L` is
+  rejected as `long double`, the type the front end rejects, and any other
+  length as undefined (7.21.6.1p7). scanf's keep their rejection.
+- The argument is its bits (`PArg.flt`), and its digits are computed from
+  the exact value `m * 2^e` on natural numbers, as `n / 10^k`, or for `a`
+  as 13 hexadecimal digits. One function, `places`, cuts either to the
+  precision with one rounding, to nearest, ties to even. `fltRound` does
+  not serve: it rounds a ratio to a format's bits, not to digits.
+- `e` counts `n`'s digits to place the point, so no logarithm is
+  estimated, and a carry to 10 raises the exponent. `g` takes its exponent
+  from `e`'s rounded digits, then rounds the exact value, not those
+  digits, in the style it picks.
+- Digits past the value's own, at most about 1100, are appended zeros, so
+  a precision of a million builds a list and no power of ten. A precision
+  past 16 MiB ends at the memory limit, as an integer conversion's does,
+  whatever the value.
+- `%a` writes glibc's form, one of those C allows: a leading 1 for a
+  normal value, 0 for a subnormal with `p-1022`, and `0x0p+0`. A precision
+  rounds the hexadecimal digits, and a carry stays in the leading digit:
+  `%.0a` of 1.5 is `0x2p+0`, not `0x1p+1`.
+- `%#g` follows glibc where it departs from p6: a value below 10^P that
+  rounds to 10^P, and so leaves `f`'s style for `e`'s, loses its zeros,
+  `1.e+06` for 999999.5. gcc's and clang's builds both print that, and the
+  semantics is compared with them byte for byte, so it is a row of the
+  deviation table, not a divergence.
+- An infinity or a NaN takes the sign flags and the width; the precision
+  and `#` do nothing, and the `0` flag pads it with spaces (p6). A NaN's
+  sign bit prints as `-`, as glibc's `-nan`.
+
 ## Grounds
+
+C11 7.21.6.1p4-p8 and F.5 for printf: gcc's and clang's builds against
+glibc 2.43, at `-O0` and `-O2`, print every byte `runFltPrintf` compares,
+157248 conversions over 323 values, as the semantics does.
 
 C11 7.22.1.1, 7.22.1.3, 7.1.4p1, 7.5p3, 6.4.4.2 and F.5: a decimal or
 hexadecimal item is correctly rounded, as glibc documents and Annex F
@@ -63,13 +100,19 @@ having no binary prefix there.
 ## Consequences
 
 Schema 28 and semantics version 25. `stdlib.h` declares the three, and a
-program that reads numbers with them runs. No corpus baseline and no
-battery result changes: the battery's floating rejections are printf's and
-scanf's conversions and `math.h`. `atof` of a value out of `double`'s
+program that reads numbers with them runs. No corpus baseline changes.
+printf's conversions, within version 25, let 14 more battery vectors run,
+and each passes; `042_float_union`, past its `%a`, is rejected for `%llx`
+of a `uint64_t`, and the battery's other floating rejections are scanf's
+conversions and `math.h`. `atof` of a value out of `double`'s
 range, undefined in C (7.22.1p1), is not trapped, a row of the deviation
 table beside `atol`'s.
 
 ## Alternatives considered
+
+For printf, Lean's own `Float.toString`: it gives neither a chosen
+precision nor every digit. Rounding the 17 digits that identify a
+`double`: two roundings, wrong near ties and at any longer precision.
 
 C library units, as `strtol` is: correct rounding needs integers of over a
 thousand bits, so the unit would hold its own big arithmetic, run step by

@@ -616,10 +616,10 @@ def streamOf (mem : Mem) (files : Std.HashMap BlockId Nat) : Value → Except Tr
 -- in its type traps fmtArg in detection mode, else is reduced to it, as
 -- va_arg reads it. %s of a null pointer is nullDeref, nullArg through
 -- argTrap at the call; with a precision it reads at most that many bytes
--- (p8). a width, or an integer conversion's precision, past the 16 MiB
--- object limit (maxObj) ends the call at the memory limit before its
--- bytes are built, and so does the call's output, counted as it is
--- built, past that limit (D2)
+-- (p8). a width, or an integer or floating conversion's precision, past
+-- the 16 MiB object limit (maxObj) ends the call at the memory limit
+-- before its bytes are built, and so does the call's output, counted as
+-- it is built, past that limit (D2)
 def printfOut (det : Bool) (mem : Mem) (fv : Value) (vs : List Value) :
     Except Outcome (List UInt8 × List (Nat × Nat)) := do
   let .ptr _ fp := fv | throw (.trapped (.notCore "io-arg"))
@@ -656,9 +656,10 @@ where
             let n := if prec == some bs.length then bs.length else bs.length + 1
             pure (PArg.str bs, [(p.addr, n)])
       | 'p', [.ptr _ p] => pure (.ptr p.addr, [])
+      | _, [.flt true b] => pure (.flt b, [])
       | _, [a] => do pure (.int (← num s.argType a), [])
       | _, _ => throw (.trapped (.notCore "io-args"))
-    if w > maxObj || ("diuoxX".contains s.conv && prec.getD 0 > maxObj) then throw .outOfMemory
+    if w > maxObj || ("diuoxXfFeEgGaA".contains s.conv && prec.getD 0 > maxObj) then throw .outOfMemory
     pure (s.fmt w left prec a, rs)
   -- n: the call's bytes so far
   go (n : Nat) : List Piece → List Value → Except Outcome (List UInt8 × List (Nat × Nat))

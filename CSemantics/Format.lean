@@ -69,7 +69,7 @@ private def num : List Char → Num × Nat
 -- the C locale's isspace (7.4.1.10)
 def isWs (c : Char) : Bool := " \t\n\x0b\x0c\r".contains c
 
-private def floating (c : Char) : Bool := "fFeEgGaAL".contains c
+private def floating (c : Char) : Bool := "fFeEgGaA".contains c
 
 private def intMax : Nat := 2 ^ (x86_64.intWidth - 1) - 1
 
@@ -96,11 +96,13 @@ private def spec (r : List Char) : Except String (Spec × Nat) :=
                       hash := fl.contains '#', zero := fl.contains '0', width, prec, len, conv := c }
     let big := fun (n : Num) => match n with | .lit v => decide (v > intMax) | _ => false
     let bad := fun (m : String) => Except.error s!"{txt}: {m}"
-    if floating c then bad "a floating conversion"
+    if c == 'L' then bad "long double"
     else if c == 'n' then bad "the n conversion"
-    else if !"diuoxXcsp%".contains c then bad s!"no conversion {c}"
+    else if !("diuoxXcsp%".contains c || floating c) then bad s!"no conversion {c}"
     else if len == some .l && "cs".contains c then bad "wide characters"
-    else if len.isSome && "csp%".contains c then bad s!"a length modifier with {c}"
+    -- p7: l has no effect on a floating conversion
+    else if len.isSome && ("csp%".contains c || (floating c && len != some .l)) then
+      bad s!"a length modifier with {c}"
     else if s.hash && "diucsp".contains c then bad s!"the # flag with {c}"
     else if s.zero && "csp".contains c then bad s!"the 0 flag with {c}"
     else if s.plus && "uoxXcsp".contains c then bad s!"the + flag with {c}"
@@ -146,6 +148,7 @@ private def dir (r : List Char) : Except String (Dir × Nat) :=
   | [] => .error s!"{txt}: the format ends inside a conversion specification"
   | c :: r2 =>
     if c == '*' then bad "assignment suppression"
+    else if c == 'L' then bad "long double"
     else if floating c then bad "a floating conversion"
     else if c == 'n' then bad "the n conversion"
     else if !"diuoxXcs[%".contains c then bad s!"no conversion {c}"
@@ -180,10 +183,10 @@ where
   decreasing_by all_goals simp only [List.length_drop, List.length_cons]; omega
 
 -- what a conversion takes (7.21.6.1p8, 7.21.6.2p12): an argument of an
--- integer type, a string, a pointer, a pointer to an integer object, or a
--- character array
+-- integer type, a double, a string, a pointer, a pointer to an integer
+-- object, or a character array
 inductive Want where
-  | int (it : IntType) | str | ptr | intPtr (it : IntType) | chars
+  | int (it : IntType) | dbl | str | ptr | intPtr (it : IntType) | chars
   deriving Repr, BEq
 
 -- printf's promoted argument by its length: z, t and j size_t's,
@@ -210,7 +213,7 @@ def Spec.wants (s : Spec) : List Want :=
   | 'c' => [int]
   | 's' => [.str]
   | 'p' => [.ptr]
-  | _ => []
+  | c => if floating c then [.dbl] else []
 
 def Dir.wants : Dir → List Want
   | .conv _ len c _ _ => match c with
@@ -240,11 +243,64 @@ def Spec.argType (s : Spec) : IntType :=
 -- the type an integer conversion prints: hh and h narrow (7.21.6.1p7)
 private def Spec.convType (s : Spec) : IntType := ⟨"di".contains s.conv, objRank s.len⟩
 
--- a conversion's argument as printf has read it (Want's int, str, ptr):
--- the value, the string's bytes, or the address
+-- a conversion's argument as printf has read it (Want's int, dbl, str,
+-- ptr): the value, a double's bits, the string's bytes, or the address
 inductive PArg where
-  | int (v : Int) | str (bs : List UInt8) | ptr (a : Nat)
+  | int (v : Int) | flt (b : Nat) | str (bs : List UInt8) | ptr (a : Nat)
   deriving Repr, BEq
+
+-- n / b^k to p places in base b, rounded once to nearest, ties to even: the
+-- digits before the point, those after it, at most k, and how many zeros
+-- follow them
+private def places (b n k p : Nat) : List Char × List Char × Nat :=
+  let d := b ^ (k - p)
+  let m := n / d
+  let r := n % d
+  let m := if 2 * r > d || (2 * r == d && m % 2 == 1) then m + 1 else m
+  let f := min k p
+  let ds := Nat.toDigits b m
+  let ds := List.replicate (f + 1 - ds.length) '0' ++ ds
+  let (i, f) := ds.splitAt (ds.length - f)
+  (i, f, p - k)
+
+-- n / 10^k as places gives it, one digit before the point, and its
+-- exponent; a carry to 10 is the next exponent's 1
+private def sci (n k p : Nat) : (List Char × List Char × Nat) × Int :=
+  let l := (Nat.toDigits 10 n).length - 1
+  let (i, f, z) := places 10 n l p
+  ((i.take 1, f, z), (l : Int) - k + (i.length - 1 : Nat))
+
+-- C11 7.21.6.1p8: a finite double's magnitude by a floating conversion,
+-- lowercase, without a's 0x, ex and fr its exponent and fraction bits: its
+-- exact value m * 2^e rounded once to the precision
+private def Spec.fltDigits (s : Spec) (prec : Option Nat) (ex fr : Nat) : List Char :=
+  let m := if ex == 0 then fr else 2 ^ 52 + fr
+  let e : Int := (max ex 1 : Nat) - 1075
+  -- the value is n / 10^k
+  let k := if m == 0 then 0 else (-e).toNat
+  let n := m * 2 ^ e.toNat * 5 ^ k
+  let expo (c : Char) (w : Nat) (x : Int) : List Char :=
+    let ds := Nat.toDigits 10 x.natAbs
+    c :: (if x < 0 then '-' else '+') :: List.replicate (w - ds.length) '0' ++ ds
+  let strip : List Char × List Char × Nat → List Char × List Char × Nat
+    | (i, f, _) => (i, (f.reverse.dropWhile (· == '0')).reverse, 0)
+  let p := prec.getD 6
+  let ((i, f, z), x) := match s.conv.toLower with
+    | 'f' => (places 10 n k p, [])
+    | 'e' => let (d, x) := sci n k p; (d, expo 'e' 2 x)
+    | 'g' =>
+      -- p one below C's P, whose 0 is 1
+      let p := p - 1
+      let (d, y) := sci n k p
+      let (d, x) := if -4 ≤ y && y ≤ p then (places 10 n k (p - y).toNat, []) else (d, expo 'e' 2 y)
+      -- as glibc, not p6: no zeros kept under # either when a value below
+      -- 10^P rounds to it, which takes e's style
+      (if s.hash && !(y == p + 1 && n < 10 ^ (k + p + 1)) then d else strip d, x)
+    | _ =>
+      let d := places 16 m 13 (prec.getD 13)
+      (if prec.isNone then strip d else d, expo 'p' 1 (if m == 0 then 0 else e + 52))
+  -- p6: # keeps the point
+  i ++ (if f.isEmpty && z == 0 && !s.hash then [] else '.' :: f ++ List.replicate z '0') ++ x
 
 -- the bytes glibc writes for a conversion other than %, with its field
 -- width w, left adjusted or not, and precision (7.21.6.1p4-p8)
@@ -253,6 +309,7 @@ def Spec.fmt (s : Spec) (w : Nat) (left : Bool) (prec : Option Nat) (a : PArg) :
     let sp := List.replicate (w - cs.length) ' '
     (if left then cs ++ sp else sp ++ cs).map byte
   let hex (n : Nat) := Nat.toDigits 16 n
+  let sign (neg : Bool) := (if neg then "-" else if s.plus then "+" else if s.space then " " else "").toList
   match a with
   | .str bs =>
       let bs := match prec with | some p => bs.take p | none => bs
@@ -270,11 +327,20 @@ def Spec.fmt (s : Spec) (w : Nat) (left : Bool) (prec : Option Nat) (a : PArg) :
       -- p6: # makes o's first digit 0, gives x and X a nonzero value's 0x
       let ds := if s.hash && s.conv == 'o' && ds.head? != some '0' then '0' :: ds else ds
       let ds := if s.conv == 'X' then ds.map Char.toUpper else ds
-      let sign := if v < 0 then "-" else if s.plus then "+" else if s.space then " " else ""
-      let pre := sign.toList ++ (if s.hash && n != 0 && s.conv == 'x' then ['0', 'x']
+      let pre := sign (v < 0) ++ (if s.hash && n != 0 && s.conv == 'x' then ['0', 'x']
         else if s.hash && n != 0 && s.conv == 'X' then ['0', 'X'] else [])
       -- p6: 0 pads after the sign and prefix, not with - or a precision
       let z := if s.zero && !left && prec.isNone then w - pre.length - ds.length else 0
+      pad (pre ++ List.replicate z '0' ++ ds)
+  | .flt b =>
+    let (sg, ex, fr) := (sign (b / 2 ^ 63 % 2 == 1), b / 2 ^ 52 % 2 ^ 11, b % 2 ^ 52)
+    let up := fun (cs : List Char) => if s.conv.isUpper then cs.map Char.toUpper else cs
+    -- p8, p6: an infinity or a NaN, its sign bit's -, the 0 flag no zeros
+    if ex == 2047 then pad (sg ++ up (if fr == 0 then "inf" else "nan").toList)
+    else
+      let pre := sg ++ (if s.conv.toLower == 'a' then up ['0', 'x'] else [])
+      let ds := up (s.fltDigits prec ex fr)
+      let z := if s.zero && !left then w - pre.length - ds.length else 0
       pad (pre ++ List.replicate z '0' ++ ds)
 
 -- a store a scan makes (7.21.6.2p10, p12): an integer conversion's value
