@@ -205,6 +205,9 @@ _LIB_PROTOS: dict[str, tuple[object, list[object], str]] = {
     "putchar": ("int", ["int"], "7.21.7.8"),
     "puts": ("int", [_CSTR], "7.21.7.9"),
     "exit": ("void", ["int"], "7.22.4.4"),
+    "atof": ("double", [_CSTR], "7.22.1.1"),
+    "strtod": ("double", [_CSTR, {"ptr": {"ptr": "char"}}], "7.22.1.3"),
+    "strtof": ("float", [_CSTR, {"ptr": {"ptr": "char"}}], "7.22.1.3"),
     "atoi": ("int", [_CSTR], "7.22.1.2"),
     "atol": ("long", [_CSTR], "7.22.1.2"),
     "atoll": ("llong", [_CSTR], "7.22.1.2"),
@@ -1471,7 +1474,7 @@ class Exporter:
         result: dict = {
             "file": os.path.basename(paths[0]),
             "functions": funcs,
-            "schema_version": 27,
+            "schema_version": 28,
         }
         # one called before its declaration is left out, so validate rejects
         # the call as undeclared (UnknownFunction); one in C is a function

@@ -1518,9 +1518,12 @@
     "calloc",
     "realloc",
     "free",
-    "exit"
+    "exit",
+    "atof",
+    "strtod",
+    "strtof"
   ],
-  "schema_version": 27,
+  "schema_version": 28,
   "statics": [
     {
       "loc": {

@@ -119,14 +119,14 @@ def test_reject(name: str, error: str) -> None:
 
 
 def test_golden_schema_version() -> None:
-    """Every golden JSON must carry schema_version: 27."""
+    """Every golden JSON must carry schema_version: 28."""
     for name in _PROGRAMS:
         golden = os.path.join(_GOLDENS, f"{name}.json")
         with open(golden) as f:
             data = json.load(f)
         assert (
-            data.get("schema_version") == 27
-        ), f"{name}.json missing schema_version: 27"
+            data.get("schema_version") == 28
+        ), f"{name}.json missing schema_version: 28"
 
 
 def test_reject_label_decl_full_message() -> None:
@@ -1006,7 +1006,7 @@ def test_heap_decls(tmp_path: Any) -> None:
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
     assert data["libs"] == ["malloc", "calloc", "realloc", "free"]
-    assert data["schema_version"] == 27
+    assert data["schema_version"] == 28
     calls = [
         e
         for e in _collect_exprs(data["functions"][0])
@@ -1139,6 +1139,9 @@ def test_std_headers(tmp_path: Any) -> None:
         "realloc",
         "free",
         "exit",
+        "atof",
+        "strtod",
+        "strtof",
     ]
     statics = {s["name"]: s for s in data["statics"]}
     assert [(n, s.get("stream")) for n, s in statics.items()] == [
@@ -1634,7 +1637,7 @@ def test_fn_pointer_types(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 27
+    assert data["schema_version"] == 28
     funcs = {fn["name"]: fn for fn in data["functions"]}
     assert funcs["apply"]["params"][0]["type"] == {"ptr": _FN2}
     assert funcs["pick"]["ret"] == {"ptr": _FN2}
@@ -1920,7 +1923,7 @@ def test_pragma_pack(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 27
+    assert data["schema_version"] == 28
     assert [(s["name"], s.get("pack")) for s in data["structs"]] == [
         ("a", None),
         ("b", 1),
@@ -2369,7 +2372,7 @@ def test_flexible_member(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 27
+    assert data["schema_version"] == 28
     s, t = data["structs"]
     assert [(m["name"], m.get("flex")) for m in s["fields"]] == [
         ("n", None),
@@ -2731,6 +2734,68 @@ def test_lib_units(tmp_path: Any) -> None:
         std_defs = {n for n in defs if not n.startswith("__lib_")}
         assert std_defs == {n for n in defined if n in _LIB_PROTOS}, unit
     for i, (src, error) in enumerate(_LIB_REJECTS):
+        path = tmp_path / f"r{i}.c"
+        path.write_text(src + "\nint f(void){ return 0; }\n")
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+        )
+        assert result.returncode == 2, src
+        assert result.stderr.strip().endswith(
+            f"RejectUnsupported({error})"
+        ), f"{src}: {result.stderr.strip()}"
+
+
+_FLOAT_LIB = (
+    "#include <stdlib.h>\n"
+    "double f(const char *s) {\n"
+    "  char *e;\n"
+    "  double a = strtod(s, &e);\n"
+    "  float b = strtof(s, 0);\n"
+    "  return a + b + atof(s);\n"
+    "}\n"
+)
+
+_FLOAT_LIB_REJECTS = [
+    ("double atof(char *);", "atof not its 7.22.1.1 prototype"),
+    ("float strtod(const char *, char **);", "strtod not its 7.22.1.3 prototype"),
+    ("double strtof(const char *, char **);", "strtof not its 7.22.1.3 prototype"),
+    ("double strtod(const char *);", "strtod not its 7.22.1.3 prototype"),
+    ("double atof(const char *s) { return *s; }", "definition of atof"),
+    (
+        "float strtof(const char *s, char **e) { return *s + !e; }",
+        "definition of strtof",
+    ),
+]
+
+
+def test_float_lib_decls(tmp_path: Any) -> None:
+    """strtod, strtof and atof (7.22.1.3, 7.22.1.1), which the semantics
+    models: each in libs, no unit linked for them, its calls with their
+    arguments; another prototype or a definition rejected, the header's
+    repeated allowed (6.7p3)."""
+    from c_to_json import _LIB_C
+
+    again = "double strtod(const char *restrict s, char **restrict e);\n"
+    for i, src in enumerate([_FLOAT_LIB, _FLOAT_LIB + again]):
+        path = tmp_path / f"t{i}.c"
+        path.write_text(src)
+        data = _export(path)
+        assert {"strtod", "strtof", "atof"} <= set(data["libs"])
+        assert not {"strtod", "strtof", "atof"} & set(_LIB_C)
+        assert [fn["name"] for fn in data["functions"]] == ["f"]
+        calls: dict[str, list[Any]] = {}
+        stack: list[Any] = [data["functions"][0]["body"]]
+        while stack:
+            n = stack.pop()
+            if isinstance(n, dict) and n.get("kind") == "call":
+                calls[n["name"]] = n["args"]
+            stack.extend(n.values() if isinstance(n, dict) else [])
+            stack.extend(n if isinstance(n, list) else [])
+        var = {"kind": "var", "name": "s"}
+        end = {"kind": "addrof", "e": {"kind": "var", "name": "e"}}
+        zero = {"kind": "intlit", "radix": 10, "suffix": "", "value": 0}
+        assert calls == {"strtod": [var, end], "strtof": [var, zero], "atof": [var]}
+    for i, (src, error) in enumerate(_FLOAT_LIB_REJECTS):
         path = tmp_path / f"r{i}.c"
         path.write_text(src + "\nint f(void){ return 0; }\n")
         result = subprocess.run(

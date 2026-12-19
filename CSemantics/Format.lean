@@ -326,6 +326,68 @@ private def intItem (c : Char) (t : IntType) (w : Nat) (r : List UInt8) : Nat ×
       else (if neg then (um + 1 - m) % (um + 1) else m, false)
     (n, some (.int v t (!over &&t.minVal x86_64 ≤ v && v ≤ t.maxVal x86_64)))
 
+-- a byte a floating item can hold
+def fltChar (c : Char) : Bool := c.isAlphanum || "+-.()_".contains c
+
+-- an optional sign: whether a minus, and the bytes it takes
+private def sign : List Char → Bool × Nat
+  | '-' :: _ => (true, 1)
+  | '+' :: _ => (false, 1)
+  | _        => (false, 0)
+
+-- digits in base k with an optional point: the digits, how many follow the
+-- point, and the bytes they take
+private def mant (k : Nat) (r : List Char) : List Char × Nat × Nat :=
+  let dig := fun c => (digit k (byte c)).isSome
+  let ds := r.takeWhile dig
+  match r.drop ds.length with
+  | '.' :: r' =>
+    let fs := r'.takeWhile dig
+    (ds ++ fs, fs.length, ds.length + fs.length + 1)
+  | _ => (ds, 0, ds.length)
+
+-- an exponent after c, e or p, and the bytes it takes; none without digits
+private def expo (c : Char) : List Char → Int × Nat
+  | x :: r =>
+    let (neg, s) := sign r
+    let ds := (r.drop s).takeWhile Char.isDigit
+    if x != c || ds.isEmpty then (0, 0)
+    else (if neg then -(value ds : Int) else value ds, 1 + s + ds.length)
+  | [] => (0, 0)
+
+-- C11 7.22.1.3p3-p5: the longest prefix of bs strtod (strtof when not dbl)
+-- converts, white space before it skipped by the caller: its length, its
+-- value's bits, rounded once, and whether out of range (fltRound). a sign,
+-- then a decimal or hexadecimal constant, inf or infinity, nan or
+-- nan(chars), case ignored. a nan is quiet, its payload chars as strtoull
+-- in base 0 reads them when it reads all, else 0, as glibc's; a minus sets
+-- any value's sign bit
+def fltItem (dbl : Bool) (bs : List UInt8) : Option (Nat × Nat × Bool) :=
+  let cs := bs.map fun b => (Char.ofNat b.toNat).toLower
+  let (neg, s) := sign cs
+  let r := cs.drop s
+  let out (n : Nat) (v : Nat × Bool) : Option (Nat × Nat × Bool) :=
+    some (s + n, (if neg then 2 ^ (if dbl then 63 else 31) else 0) + v.1, v.2)
+  if "inf".toList.isPrefixOf r then
+    out (if "infinity".toList.isPrefixOf r then 8 else 3) (fltInf dbl, false)
+  else if "nan".toList.isPrefixOf r then
+    let ds := (r.drop 4).takeWhile fun c => c.isAlphanum || c == '_'
+    let par := r[3]? == some '(' && r[4 + ds.length]? == some ')'
+    let q := 2 ^ (if dbl then 51 else 22)
+    let pay := match intItem 'i' ⟨false, .long_⟩ ds.length (ds.map byte) with
+      | (n, some (.int v _ _)) => if par && n == ds.length then v.toNat else 0
+      | _ => 0
+    out (if par then ds.length + 5 else 3) (fltInf dbl + q + pay % q, false)
+  else
+    -- 0x with no hex digit after it is the 0 alone
+    let hex := "0x".toList.isPrefixOf r && !(mant 16 (r.drop 2)).1.isEmpty
+    let (k, pre) := if hex then (16, 2) else (10, 0)
+    let (ds, f, n) := mant k (r.drop pre)
+    if ds.isEmpty then none else
+    let m := ds.foldl (fun m c => k * m + (digit k (byte c)).getD 0) 0
+    let (e, en) := expo (if hex then 'p' else 'e') (r.drop (pre + n))
+    out (pre + n + en) (if hex then fltScale dbl m 2 (e - 4 * f) else fltScale dbl m 10 (e - f))
+
 -- C11 7.21.6.2p5-p16: the directives ds over the input bytes inp: the
 -- bytes consumed, the stores in order and the result. white space skips
 -- any white space (p5); an ordinary byte must be the next (p6); every

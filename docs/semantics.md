@@ -598,6 +598,7 @@ this semantics does.
 | A floating value converted to an integer type that cannot represent its integer part, or an infinity or NaN converted to one (`(int)2147483648.0`, `(unsigned)-1.0`, `(short)1e10`; 6.3.1.4p1) | Undefined behavior | Defined mode gives plain gcc's `-O0` value, measured natively: the truncating SSE conversion's least value of 32 bits for `int` and narrower, then reduced, of 64 bits for `unsigned int` and wider, an `unsigned long` from 2^63 up converted less 2^63; clang's differs only for `unsigned long` and `unsigned long long` from 2^64 up and +inf (2^63, gcc's 0). Detection mode traps `.trapped .floatRange`, J.2 17, at the conversion (§5.23). Converting to `_Bool` is never this case (6.3.1.2) |
 | `atoi` of a value `int` cannot represent (`atoi("99999999999")`, `atoi("-2147483649")`; 7.22.1p1) | Undefined behavior | Defined mode gives glibc's `(int)strtol`, the value reduced modulo 2^32; detection mode traps `.trapped .convRange`, J.2 119, at the program's call (§5.22) |
 | `atol` or `atoll` of a value `long` cannot represent (`atol("99999999999999999999")`, `atoll("-99999999999999999999")`; 7.22.1p1) | Undefined behavior | `strtol`'s `LONG_MAX` or `LONG_MIN`, with `errno` `ERANGE`, in both modes, as glibc; not trapped: a gap in detection mode (§5.22) |
+| `atof` of a value outside `double`'s range (`atof("1e999")`, `atof("1e-999")`; 7.22.1p1) | Undefined behavior | `strtod`'s infinity, subnormal or zero, with `errno` `ERANGE`, in both modes, as glibc; not trapped: a gap in detection mode (§5.22) |
 | `strtol`, `strtoll`, `strtoul` or `strtoull` with a base other than 0 or 2 to 36 | Not a base 7.22.1.4p3 gives | 0, with `errno` 22, glibc's `EINVAL`, and no end stored, as in glibc (§5.22) |
 | A value copied into allocated storage as an array of character type, by a loop or by `strcpy`, `strncpy`, `strcat` or `strncat`, whose stores are character stores | The destination takes the source's effective type (6.5p6) | Each character store leaves the byte it writes with none, the type it had removed, so a later access to those bytes at any type is allowed until a non-character store types them again: a gap in detection mode, which reports no 6.5p7 violation there (§5.15). `memcpy` and `memmove` carry the effective types with the bytes, so they are not in this row (§5.22) |
 | A member access on allocated storage through a struct type the bytes were not stored as (`((struct B *)p)->y` over bytes stored as a `struct A`) | Undefined behavior when the struct's type is not one 6.5p7 allows for the object (6.5.2.3p3, 6.5p7) | Only the member's own scalar is checked against the bytes' records; the struct the access goes through is not, since allocated storage has no declared aggregate to check it against: a gap in detection mode (§5.15). A bit-field's own bits are not checked either: its read passes no load to `effTypeOk`, and `Mem.layouts` holds no bit-field for `heapReadOk` to walk, so `((struct bf *)m)->lo` over a stored `long` reads the bits in detection mode too (§5.17) |
@@ -1071,8 +1072,8 @@ initializer would happen in every run before it starts, and is rejected
 too (§5.8). The remaining J.2
 entries concern constructs the supported fragment does not accept
 (floating point, the library other than 7.22.3's allocation functions,
-7.21.7's character input and output, 7.21.6's formatted output and
-`exit`, the preprocessor,
+7.21.7's character input and output, 7.21.6's formatted output,
+7.22.1's `strtod`, `strtof` and `atof` and `exit`, the preprocessor,
 threads, variable length arrays, among others) and are out of
 scope until it does.
 
@@ -1208,7 +1209,10 @@ reports those, and still gives its result (ADR 0021):
   and printf's family each string they read, a `%s` string with its null
   or its precision's bytes, as `printfOut` reads them (§5.21); for scanf's
   family each object it stores, and for `sscanf` its string with its
-  null, as `scanIn` scans them (§5.21); `exit` has none.  The step adds it to its frame's, and
+  null, as `scanIn` scans them (§5.21); for `strtod`, `strtof` and `atof`
+  the bytes of the string they read, as `strtodIn` reads them, the 8 bytes
+  of a non-null end they store, and `errno`'s when the value is out of
+  range (§5.22); `exit` has none.  The step adds it to its frame's, and
   a call in a declaration records it under the declared variable, as a
   returning call's.  So two calls that write one stream or both read
   stdin (`f() + g()`, each printing; `two(putchar('a'), putchar('b'))`,
@@ -3264,8 +3268,8 @@ any call depth (C11 5.1.2.2).
   `NULL`, `size_t`, `EXIT_SUCCESS`, `EXIT_FAILURE`,
   7.22.3's four allocation functions and `exit`, so a program that
   declares the four itself with their prototypes stays valid (6.7p3),
-  7.22.1's `atoi`, `atol`, `atoll`, `strtol`, `strtoll`, `strtoul` and
-  `strtoull`, and 7.22.6's `abs`, `labs`, `llabs`, `div`, `ldiv` and `lldiv` with
+  7.22.1's `atof`, `strtod`, `strtof`, `atoi`, `atol`, `atoll`, `strtol`,
+  `strtoll`, `strtoul` and `strtoull`, and 7.22.6's `abs`, `labs`, `llabs`, `div`, `ldiv` and `lldiv` with
   `div_t`, `ldiv_t` and `lldiv_t` (§5.22); `string.h` `NULL`, `size_t`
   and 7.24's `memchr`, `memcmp`, `strchr`, `strcmp`, `strcspn`, `strlen`,
   `strncmp`, `strrchr`, `strspn` and `strstr` (§5.22); `errno.h` `errno`, `EDOM` 33,
@@ -3983,11 +3987,13 @@ linked into the program by name; the rest is modeled in Lean as steps, as
   functions (`memcpy`, `memmove`, `memset`, `strcpy`, `strncpy`, `strcat`,
   `strncat`) are Lean models, since they must detect overlap without
   comparing pointers into different objects, which C code cannot do
-  (`crossObjectPtrOp`), and carry effective types.  Built: `abs`,
+  (`crossObjectPtrOp`), and carry effective types.  So are `strtod`,
+  `strtof` and `atof` (ADR `0042-float-io.md`), since rounding once needs
+  integers of any size.  Built: `abs`,
   `labs`, `llabs`, `div`, `ldiv`, `lldiv`, the seven strto and ato
   functions, `errno`, string.h's ten search and compare functions,
   ctype.h's fourteen functions and `setlocale`, all in C, and the seven
-  copying functions in Lean.
+  copying functions, `strtod`, `strtof` and `atof` in Lean.
 - **The library's units.**  `frontend/lib` holds the library's C source,
   written for this repo (MIT), nothing copied from a C library:
   `stdlib.c` defines the six functions, the seven conversions and their
@@ -4048,7 +4054,8 @@ linked into the program by name; the rest is modeled in Lean as steps, as
   as `extern int errno;`, with `EDOM` 33, `ERANGE` 34 and `EILSEQ` 84,
   glibc's values.  It has static storage, so it is 0 at the start
   (7.5p3), and no library function sets it to 0; the strto family sets
-  it to `ERANGE` or to 22, glibc's `EINVAL`.  glibc's `errno.h` makes
+  it to `ERANGE` or to 22, glibc's `EINVAL`, and `strtod`, `strtof` and
+  `atof` to `ERANGE`.  glibc's `errno.h` makes
   it a macro, `(*__errno_location ())`; the render includes that header
   and names `errno`, which the macro takes over.  `errno` has thread
   storage duration (7.5p2), so `&errno` is no address constant (6.6p9):
@@ -4104,6 +4111,60 @@ linked into the program by name; the rest is modeled in Lean as steps, as
   `nullArg` in detection mode and `nullDeref` in defined mode, and a read
   past an unterminated array `arrayArg` in detection mode and `oobDeref`
   in defined mode (`libTrap`).
+- **strtod, strtof and atof** (7.22.1.3, 7.22.1.1).  Steps of `ioCall`,
+  as §5.20's functions are, declared by `stdlib.h` with their 7.22.1
+  prototypes, `restrict` left out (`strtodCall`):
+  - The string is read through `argTrap`, each byte a load of an
+    `unsigned char`, as §5.20's strings are: white space (`isspace`'s six
+    bytes), then each byte an item can hold, a letter, a digit, `+`, `-`,
+    `.`, `(`, `)` or `_`, to the first other byte, that one read too
+    (`fltAt`).  So a loop over a long string of numbers reads each byte a
+    bounded number of times, and a null string is `nullArg` in detection
+    mode and `nullDeref` in defined mode, an array that ends before such a
+    byte `arrayArg` and `oobDeref`.  An array with no null after that byte
+    is no string (7.1.1p1), and is not trapped, as glibc does not read
+    there.
+  - The item (p3, p4) is the longest prefix after the white space that is
+    an optional sign, then, case ignored: decimal digits with an optional
+    point and an optional `e` exponent; `0x`, hexadecimal digits with an
+    optional point and an optional `p` exponent; `inf` or `infinity`; or
+    `nan` or `nan(chars)`, chars letters, digits and `_`, perhaps none
+    (`fltItem`).  An exponent without digits is not part of it, `1e+x`
+    ending after the `1`; `0x` with no hexadecimal digit after it is the
+    `0` alone; `nan(` without its `)`, or with another character before
+    it, ends after `nan`.  There is no binary prefix and no suffix:
+    `0b1` ends after the `0`, `1.0L` before the `L`.
+  - The value is the item's, read exactly and rounded once, to nearest,
+    ties to even, to `double`, or for `strtof` straight to `float`
+    (`fltRound`, over the item's digits and exponent as a ratio of two
+    integers; `fltScale` decides an exponent far out of range alone).  A
+    value past the greatest finite one, rounded, is an infinity of its
+    sign, `HUGE_VAL` or `HUGE_VALF` (p10).  A minus sets the sign bit of
+    every result, of a zero, an infinity and a NaN too.
+  - A NaN is quiet.  Its payload is chars read as `strtoull` with base 0
+    reads them, when it reads all of them, saturated at 2^64 - 1, and
+    otherwise 0, cut to its low 51 bits for `double` and 22 for `float`,
+    as glibc's: `nan(0x123)` is `0x7ff8000000000123`, `nan(12x)` and
+    `nan` `0x7ff8000000000000`.
+  - `errno` is `ERANGE` (34) on overflow, and on underflow as glibc sets
+    it on x86-64: when the result is inexact and the value, rounded to 53
+    or 24 bits with no least exponent, is below the least normal.  So
+    `0x1p-1074`, an exact subnormal, leaves `errno` as it was, as
+    does `0x1.fffffffffffff8p-1023`, which rounds to the least normal,
+    and `0x1.fffffffffffff7p-1023`, which gives the same bits, sets it,
+    as does any nonzero value that rounds to 0.  Nothing else sets it,
+    and as any library function's it is stored where the program links
+    `errno` (`setErrno`).
+  - The end (p5) is the string's pointer past the item, with its
+    provenance; with nothing converted the value is 0, the end the
+    string's start (p7), and `errno` unchanged.  It is stored at a
+    non-null `endptr` as `strtol`'s is, as 8 bytes and not through a
+    `char **` lvalue, so a `const char *e` given as `(char **)&e` traps
+    nothing; in detection mode allocated storage takes `char *` as its
+    type.
+  - `atof(s)` is `strtod(s, 0)`.  Out of `double`'s range its behavior
+    is undefined (7.22.1p1); it gives `strtod`'s value and `ERANGE` in
+    both modes, and no `convRange` (§5's deviation table).
 - **convRange** (7.22.1p1).  An `atoi` value `int` cannot represent is
   undefined.  `__lib_int` is a `HeapFn` arm (`libInt`, `int (long)`),
   reached through the heap call's `Step` constructors as `__lib_ctype`
@@ -4365,8 +4426,29 @@ detection mode and `nullDeref` in defined mode, and `strtol` of an
 unterminated `char[2]` `arrayArg` in detection mode and `oobDeref` in
 defined mode; `strtol` and `strtoul` storing into a
 `const char *` end through a `(char **)` cast give gcc's and clang's end
-offsets in both modes, with no trap.  pytest:
+offsets in both modes, with no trap.
+`runStrtod` (over `tests/locations/strtod.c`): `strtod` and `strtof` on
+each string and `atof` on the named ones, 1573 rows, give the result's
+bits, the end's offset and `errno` as gcc's and clang's builds give them
+at `-O0` and `-O2`, in both modes.  The 151 named strings are overflow and
+the greatest finite values, subnormals and values that round to 0, both
+sides of the least normal, exponents of twenty digits, values double
+rounding would change, every place an item ends, white space of each
+kind, infinities and NaN payloads; 560 strings from a fixed seed are
+decimal and hexadecimal digits with a point and an exponent, and points
+halfway between two neighbouring values, a third at the least exponent,
+written in hexadecimal and in all their decimal digits, with the
+decimals just below and above each.  In both modes too: `errno` kept by an
+exact subnormal and by an empty string, the three called through function
+pointers, a `const char *` end, an end in allocated storage, a write
+through the end and a parsing loop.  A null string and an unterminated
+`char[2]` trap on their lines, as does in detection mode the read as a
+`long` of an end stored in allocated storage (`aliasViolation`).  Two calls
+that both set `errno`, or store one end, are an order note (§5.7), and two
+that do neither none; the elaborated program's render compiles with gcc.
+pytest:
 `tests/test_frontend.py::test_lib_units`,
+`tests/test_frontend.py::test_float_lib_decls`,
 `tests/test_frontend.py::test_string_decls`,
 `tests/test_oracle.py::test_std_headers_agree` with `EDOM`, `ERANGE`,
 `EILSEQ`, the `LC_` macros and the three structs' sizes, and
@@ -5059,9 +5141,10 @@ gcc changed the line (a comment, a macro, a spliced line).  A failure of
 the preprocessor is a rejection, `RejectUnsupported(include <name>)` for
 a standard header the repo has none of and `RejectUnsupported(preprocessor:
 <gcc's message>)` otherwise, at gcc's location.  The current schema version
-is **27** (field `schema_version: 27` in the top-level object); the Lean
-importer accepts only 27 and rejects anything else with an error naming the found and expected
-versions.  Schema v27 adds the type names `float` and `double` and the
+is **28** (field `schema_version: 28` in the top-level object); the Lean
+importer accepts only 28 and rejects anything else with an error naming the found and expected
+versions.  Schema v28 lets `libs` name `strtod`, `strtof` and `atof`
+(§5.22).  Schema v27 adds the type names `float` and `double` and the
 floating constant `fltlit` with its bits (§5.23).  Schema v26 gives a `sizeof e` in an integer constant expression
 `vars`, the types of the objects and functions it depends on, each once,
 by which the importer folds it (§5).  Schema v25 adds the optional top-level `names` object, each

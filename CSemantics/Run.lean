@@ -232,7 +232,8 @@ end
 -- snprintf (7.21.6.5p2, 7.21.6.6p2);
 -- the string puts and fputs read, and each %s string printf's family
 -- reads (printfOut); each object scanf's family stores and the string
--- sscanf reads (scanIn); the bytes 7.24's copying functions read and
+-- sscanf reads (scanIn); the bytes strtod, strtof and atof read
+-- (strtodIn), the end stored and errno when out of range; the bytes 7.24's copying functions read and
 -- store, by strAt and strUpTo as heapCall reads them, and strcat's and
 -- strncat's destination string. none for exit, nor a call that traps
 def ioFoot (c : Config) : CExpr → List (Bool × Nat × Nat)
@@ -245,7 +246,8 @@ def ioFoot (c : Config) : CExpr → List (Bool × Nat × Nat)
         | .ok bs => [(false, 8 * p.addr, 8 * (bs.length + 1))]
         | .error _ => []
       -- the %s strings' bytes, and the output's length
-      -- errno, which a length past INT_MAX sets (printfRes)
+      -- errno, which a length past INT_MAX (printfRes) or a value out of
+      -- range (strtodCall) sets
       let en : List (Bool × Nat × Nat) := match c.statics["errno"]? with
         | some (_, b) => [(true, 8 * (objPtr m b).addr, 32)]
         | none => []
@@ -262,6 +264,12 @@ def ioFoot (c : Config) : CExpr → List (Bool × Nat × Nat)
             | (.int _ _ _, .ptr t q) => st q (typeSize t)
             | (.chars bs, .ptr _ q) => st q bs.length
             | _ => []
+        | .error _ => []
+      -- strtod's bytes, its end and errno
+      let sd (dbl : Bool) (p q : Ptr) : List (Bool × Nat × Nat) :=
+        match strtodIn false m dbl p with
+        | .ok (n, _, _, r) => (false, 8 * p.addr, 8 * n) :: (if r then en else []) ++
+            (if q.addr == 0 then [] else st q 8)
         | .error _ => []
       let inp := c.io.stdin
       -- n bytes read at p
@@ -316,6 +324,9 @@ def ioFoot (c : Config) : CExpr → List (Bool × Nat × Nat)
           match strAt false m p (bytesLeft m p) with
           | .ok bs => (false, 8 * p.addr, 8 * (bs.length + 1)) :: sc fv bs as
           | .error _ => []
+      | some .strtod, .ok [.ptr _ p, .ptr _ q] => sd true p q
+      | some .strtof, .ok [.ptr _ p, .ptr _ q] => sd false p q
+      | some .atof, .ok [.ptr _ p] => sd true p ⟨0, none⟩
       | some .printf, _ | some .fprintf, _ | some .sprintf, _ | some .snprintf, _
       | some .scanf, _ | some .fscanf, _ | some .sscanf, _ => []
       | some .exit_, _ | none, _ | some _, .error _ => []

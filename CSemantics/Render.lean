@@ -347,7 +347,8 @@ private partial def armSet (ss : List CStmt) : List CStmt := ss.flatMap fun s =>
 end
 
 -- the real header declaring a library name: a function, a stream or errno;
--- exit is stdlib.h's (7.22.4.4); the library's checks none; the
+-- exit is stdlib.h's (7.22.4.4), as strtod, strtof and atof are, though
+-- ioFn? names them; the library's checks none; the
 -- copying functions string.h's, though heapFn? names them
 private def libHeader (n : String) : Option String :=
   if n == "__lib_nonnull" || n == "__lib_ctype" || n == "__lib_int" then none
@@ -359,14 +360,14 @@ private def libHeader (n : String) : Option String :=
       "strstr"].contains n then some "string.h"
   else if n == "exit" || (heapFn? n).isSome ||
       ["abs", "labs", "llabs", "div", "ldiv", "lldiv", "atoi", "atol", "atoll", "strtol", "strtoll",
-        "strtoul", "strtoull"].contains n then some "stdlib.h"
+        "strtoul", "strtoull", "strtod", "strtof", "atof"].contains n then some "stdlib.h"
   else if (ioFn? n).isSome || ["stdin", "stdout", "stderr"].contains n then some "stdio.h"
   else if n == "errno" then some "errno.h"
   else none
 
 -- Render a CProgram to compilable C.
 -- The real standard headers for the library names it uses come first,
--- stdlib.h for an allocation function or exit, so
+-- stdlib.h for an allocation function, exit or strtod, so
 -- it compiles against the C library the native builds link; then enum
 -- definitions, then structs and unions, then each object with static
 -- storage declared and each function's prototype, all at file scope; then

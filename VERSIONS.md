@@ -1,10 +1,13 @@
 # VERSIONS
-JSON AST schema: 27
-Semantics version: 24
+JSON AST schema: 28
+Semantics version: 25
 
-The Lean importer accepts only schema_version 27.  Documents with a missing or
+The Lean importer accepts only schema_version 28.  Documents with a missing or
 different schema_version are rejected before any other field is read, with an error
 naming the found and expected versions.
+
+Schema v27 → v28: `libs` may name `strtod`, `strtof` (7.22.1.3) and
+`atof` (7.22.1.1), which `stdlib.h` declares.  No field or kind changes.
 
 Schema v26 → v27: the type names `float` and `double` (C11 6.2.5p10),
 as a string or as `{"type": "float", "const": true}`, wherever a type
@@ -48,6 +51,17 @@ Schema v22 → v23: `libs` may name 7.21.6's seven functions (`printf`,
 `fprintf`, `sprintf`, `snprintf`, `scanf`, `fscanf`, `sscanf`), whose
 prototypes end in `...`, the front end reading a library prototype's
 ellipsis; no field or kind changes.
+
+Semantics version 24 → 25: `strtod`, `strtof` and `atof` (C11 7.22.1.3,
+7.22.1.1, ADR 0042), steps of `ioCall`.  The longest decimal or
+hexadecimal constant, infinity or NaN after white space is read exactly
+and rounded once, to nearest even, to `double`, or for `strtof` to
+`float`, by one function from a ratio of integers to a floating type's
+bits (`fltRound`); an infinity on overflow; `errno` `ERANGE` on overflow,
+and when an inexact result is tiny after rounding, as glibc 2.43 on
+x86-64; a NaN's payload as glibc reads it; the end stored as bytes.  A
+null string is `nullArg` in detection mode, `nullDeref` in defined mode.
+No other baseline or result changes.
 
 Semantics version 23 → 24: floating types (ADR 0041).  `float` and
 `double` objects, binary32 and binary64, size and alignment 4 and 8,
