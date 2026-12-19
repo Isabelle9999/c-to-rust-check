@@ -1,10 +1,12 @@
 """Battery 01 of the public test corpus: each executable vector run under
-the semantics, its outcome written to bench/battery01/results.md.
+the semantics, its outcome written to bench/battery01/results.md, then each
+library vector by bench/battery_lib.py, to bench/battery01/lib-results.md.
 
     python3 bench/battery.py [--root DIR] [--fuel N] [--check]
 
 Without --root the corpus is fetched by scripts/fetch_battery.sh at its
-pinned commit. A vector runs as crun's main with argv[0] ./driver, then its
+pinned commit. With --root the library vectors are not run. --fuel is the
+executable vectors'. A vector runs as crun's main with argv[0] ./driver, then its
 argv and stdin; a vector not marked has_ub in defined mode, one marked
 has_ub in detection mode, for the UB report. One not marked that exits
 also runs in detection mode, and a trap there puts it in the UB report as
@@ -13,11 +15,11 @@ runs out of fuel also runs under plain gcc and clang builds, and is
 explained by its bench/battery01/causes.json entry: compilers when the
 semantics exited and both builds give its rc, stdout and stderr, otherwise
 a divergence that docs/semantics.md's battery subsection names. Exits 1
-when a vector is unexplained.
+when a vector of either part is unexplained.
 
 --check regenerates the results in memory, without writing, and exits 1,
-printing a unified diff, when they differ from the committed
-bench/battery01/results.md, or when a vector is unexplained. The battery
+printing a unified diff, when either part's differ from the committed
+file, or when a vector is unexplained. The battery
 job of scripts/ci_local.sh and .github/workflows/ci.yml runs it after
 scripts/fetch_battery.sh, so a change that moves any vector's outcome, or
 leaves one unexplained, fails CI.
@@ -34,6 +36,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from typing import NoReturn
 
 from gen_baselines import _BASE_FLAGS, _compile_one, _run_program
@@ -283,6 +286,56 @@ def _trap(rep: dict) -> tuple[str, str, str]:
     return rep["trap"], ", ".join(str(j) for j in rep["j2"]), rep["loc"] or ""
 
 
+def run_vector(
+    row: dict,
+    src: str,
+    v: dict,
+    fuel: int,
+    rej: str | None,
+    diffs: Callable[[dict], list[str]],
+) -> str | None:
+    """Fills a vector's row from its run, diffs giving what keeps an exit
+    from passing; rej is the test case's rejection, if known, and is
+    returned."""
+    name = f"{row['case']}/{row['vec']}"
+    rep = {"rejected": rej} if rej else _run(src, v, fuel, name)
+    if "rejected" in rep:
+        row["outcome"] = "rejected"
+        row["detail"] = rep["rejected"]
+        row["ubres"] = f"rejected: {rep['rejected']}"
+        return rep["rejected"]
+    row["steps"] = str(rep["steps"])
+    kind = rep["outcome"]
+    if kind == "undefined":
+        trap, j2, loc = _trap(rep)
+        row["detail"] = f"{trap}, J.2 {j2}, at {loc}"
+        row["ubres"], row["j2"], row["loc"] = trap, j2, loc
+        row["outcome"] = "trapped"
+    elif kind == "resource":
+        lim = "out of fuel" if rep["limit"] == "fuel" else "resource (memory)"
+        row["outcome"] = row["ubres"] = lim
+        row["detail"] = f"at {rep['loc']}" if rep["loc"] else ""
+    elif kind == "exit":
+        row["ubres"] = "no trap"
+        row["got"] = (rep["rc"], rep["stdout"], rep["stderr"])
+        diff = diffs(rep)
+        row["outcome"] = "fail" if diff else "pass"
+        row["detail"] = ", ".join(diff)
+        if not v["ub"]:
+            # detection mode too, for the UB report
+            d = _run(src, {**v, "ub": True}, fuel, name)
+            if d.get("outcome") == "undefined":
+                row["ubres"], row["j2"], row["loc"] = _trap(d)
+                row["unmarked"] = True
+    else:
+        _stop(f"{name}: outcome {kind}")
+    if v["ub"]:
+        row["outcome"], row["detail"] = "has_ub", row["ubres"]
+    elif row["outcome"] in _EXPLAIN:
+        row["expl"] = "unexplained"
+    return None
+
+
 def run_battery(root: str, fuel: int, expect: tuple[int, int]) -> list[dict]:
     """Every vector's row; stops unless the test case and has_ub vector
     counts are expect."""
@@ -315,60 +368,30 @@ def run_battery(root: str, fuel: int, expect: tuple[int, int]) -> list[dict]:
                 row["outcome"] = "unsupported (env)"
                 row["ubres"] = "unsupported (env)"
                 continue
-            rep = {"rejected": rej} if rej else _run(src, v, fuel, f"{n}/{vec}")
-            if "rejected" in rep:
-                rej = rep["rejected"]
-                row["outcome"] = "rejected"
-                row["detail"] = rej
-                row["ubres"] = f"rejected: {rej}"
-                continue
-            row["steps"] = str(rep["steps"])
-            kind = rep["outcome"]
-            if kind == "undefined":
-                trap, j2, loc = _trap(rep)
-                row["detail"] = f"{trap}, J.2 {j2}, at {loc}"
-                row["ubres"], row["j2"], row["loc"] = trap, j2, loc
-                row["outcome"] = "trapped"
-            elif kind == "resource":
-                lim = "out of fuel" if rep["limit"] == "fuel" else "resource (memory)"
-                row["outcome"] = row["ubres"] = lim
-                row["detail"] = f"at {rep['loc']}" if rep["loc"] else ""
-            elif kind == "exit":
-                row["ubres"] = "no trap"
-                row["got"] = (rep["rc"], rep["stdout"], rep["stderr"])
-                diff = []
+
+            def diffs(rep: dict, v: dict = v) -> list[str]:
+                out = []
                 # status & 255 against rc, rc unmasked
                 rc = rep["status"] & 255
                 if rc != v["rc"]:
-                    diff.append(f"rc {rc} not {v['rc']}")
+                    out.append(f"rc {rc} not {v['rc']}")
                 if not _matches(v["stdout"], rep["stdout"]):
-                    diff.append("stdout")
+                    out.append("stdout")
                 if not _matches(v["stderr"], rep["stderr"]):
-                    diff.append("stderr")
-                row["outcome"] = "fail" if diff else "pass"
-                row["detail"] = ", ".join(diff)
-                if not v["ub"]:
-                    # detection mode too, for the UB report
-                    d = _run(src, {**v, "ub": True}, fuel, f"{n}/{vec}")
-                    if d.get("outcome") == "undefined":
-                        row["ubres"], row["j2"], row["loc"] = _trap(d)
-                        row["unmarked"] = True
-            else:
-                _stop(f"{n}/{vec}: outcome {kind}")
-            if v["ub"]:
-                row["outcome"], row["detail"] = "has_ub", row["ubres"]
-            elif row["outcome"] in _EXPLAIN:
-                row["expl"] = "unexplained"
+                    out.append("stderr")
+                return out
+
+            rej = run_vector(row, src, v, fuel, rej, diffs)
     return rows
 
 
-def _subsection(docs: str) -> str:
-    """docs/semantics.md's battery subsection, up to the next heading or
-    rule; empty when absent."""
-    i = docs.find(_HEAD + "\n")
+def _subsection(docs: str, head: str = _HEAD) -> str:
+    """docs/semantics.md's subsection head, the battery's by default, up to
+    the next heading or rule; empty when absent."""
+    i = docs.find(head + "\n")
     if i < 0:
         return ""
-    rest = docs[i + len(_HEAD) :]
+    rest = docs[i + len(head) :]
     m = re.search(r"^(?:#{1,3} |---$)", rest, re.M)
     return rest[: m.start()] if m else rest
 
@@ -424,6 +447,21 @@ def _entry(k: str, e: object, path: str) -> dict:
     return e
 
 
+def unneeded(rows: list[dict], keys: set[str]) -> list[list[str]]:
+    """The entries keys, of vectors that need none, as explain's
+    unexplained, their rows marked so."""
+    by = {f"{r['case']}/{r['vec']}": r for r in rows if r["vec"]}
+    unx = []
+    for k in keys:
+        r = by.get(k)
+        case, _, vec = k.partition("/")
+        if r:
+            r["expl"] = "unexplained"
+        out = r["outcome"] if r else "no such vector"
+        unx.append([case, vec, out, f"entry, outcome {out}" if r else "entry"])
+    return unx
+
+
 def explain(rows: list[dict], root: str, causes: str, docs: str) -> list[list[str]]:
     """Each failing, trapping or out-of-fuel vector's explanation column
     from the causes file, its kind computed from the gcc and clang builds,
@@ -469,15 +507,7 @@ def explain(rows: list[dict], root: str, causes: str, docs: str) -> list[list[st
                 continue
             r["expl"] = "unexplained"
             unx.append([r["case"], r["vec"], r["outcome"], why])
-    by = {f"{r['case']}/{r['vec']}": r for r in rows if r["vec"]}
-    for k in sorted(set(cs) - done):
-        r = by.get(k)
-        case, _, vec = k.partition("/")
-        if r:
-            r["expl"] = "unexplained"
-        out = r["outcome"] if r else "no such vector"
-        unx.append([case, vec, out, f"entry, outcome {out}" if r else "entry"])
-    return sorted(unx)
+    return sorted(unx + unneeded(rows, set(cs) - done))
 
 
 def _cell(s: str) -> str:
@@ -493,17 +523,8 @@ def _table(head: list[str], rows: list[list[str]]) -> list[str]:
     return out + ["| " + " | ".join(_cell(c) for c in r) + " |" for r in rows]
 
 
-def render(
-    rows: list[dict], commit: str, fuel: int, unx: list[list[str]] | None = None
-) -> str:
-    """The results as Markdown; unx as explain gives it, or each row marked
-    unexplained with no entry."""
-    if unx is None:
-        unx = [
-            [r["case"], r["vec"], r["outcome"], "no entry"]
-            for r in rows
-            if r["expl"] == "unexplained"
-        ]
+def sections(rows: list[dict], unx: list[list[str]], outcomes: list[str]) -> list[str]:
+    """The results' lines from the count of each of outcomes on."""
     vecs = [r for r in rows if r["vec"]]
     defd = [r for r in vecs if not r["ub"]]
     out_cases = {
@@ -515,26 +536,15 @@ def render(
     # accepted test cases with a non-UB vector, and those all passing
     tcs = {r["case"] for r in acc}
     tpass = tcs - {r["case"] for r in acc if r["outcome"] != "pass"}
-    lines = [
-        "# Battery 01 of the public test corpus: executable vectors",
-        "",
-        f"commit: {commit}",
-        "",
-        f"fuel: {fuel}",
-        "",
-        "## Summary",
-        "",
-        f"- test cases: {len({r['case'] for r in rows})}",
-        f"- vectors: {len(vecs)}",
-        f"- UB vectors: {sum(r['ub'] for r in vecs)}",
-        f"- unmarked UB: {sum(r['unmarked'] for r in vecs)}",
-    ]
-    lines += [f"- {o}: {sum(r['outcome'] == o for r in rows)}" for o in _OUTCOMES]
+    lines = [f"- {o}: {sum(r['outcome'] == o for r in rows)}" for o in outcomes]
+    out = "neither rejected nor unsupported"
+    if "unsupported (env)" not in outcomes:
+        out = "not rejected"
     lines += [
         "",
         f"pass fraction, non-UB vectors: {_frac(npass, len(defd))}",
         "",
-        f"pass fraction, non-UB vectors of test cases neither rejected nor unsupported: {_frac(nacc, len(acc))}",
+        f"pass fraction, non-UB vectors of test cases {out}: {_frac(nacc, len(acc))}",
         "",
         f"test cases passing every non-UB vector: {_frac(len(tpass), len(tcs))}",
         "",
@@ -580,7 +590,36 @@ def render(
         lines += ["", "## Unexplained", ""]
         lines += _table(["test case", "vector", "outcome", "reason"], unx)
     lines += ["", f"unexplained: {len(unx)}", ""]
-    return "\n".join(lines)
+    return lines
+
+
+def render(
+    rows: list[dict], commit: str, fuel: int, unx: list[list[str]] | None = None
+) -> str:
+    """The results as Markdown; unx as explain gives it, or each row marked
+    unexplained with no entry."""
+    if unx is None:
+        unx = [
+            [r["case"], r["vec"], r["outcome"], "no entry"]
+            for r in rows
+            if r["expl"] == "unexplained"
+        ]
+    vecs = [r for r in rows if r["vec"]]
+    lines = [
+        "# Battery 01 of the public test corpus: executable vectors",
+        "",
+        f"commit: {commit}",
+        "",
+        f"fuel: {fuel}",
+        "",
+        "## Summary",
+        "",
+        f"- test cases: {len({r['case'] for r in rows})}",
+        f"- vectors: {len(vecs)}",
+        f"- UB vectors: {sum(r['ub'] for r in vecs)}",
+        f"- unmarked UB: {sum(r['unmarked'] for r in vecs)}",
+    ]
+    return "\n".join(lines + sections(rows, unx, _OUTCOMES))
 
 
 def main() -> None:
@@ -612,6 +651,7 @@ def main() -> None:
         docs = f.read()
     unx = explain(rows, root, _CAUSES, docs)
     text = render(rows, commit, a.fuel, unx)
+    bad = False
     if a.check:
         old = ""
         if os.path.exists(_OUT):
@@ -623,13 +663,21 @@ def main() -> None:
                 old.splitlines(True), text.splitlines(True), rel, rel + " (regenerated)"
             )
             sys.stdout.writelines(d)
-            sys.exit(1)
+            bad = True
     else:
         os.makedirs(os.path.dirname(_OUT), exist_ok=True)
         with open(_OUT, "w", encoding="utf-8") as f:
             f.write(text)
-    if unx:
+    if unx and not bad:
         print(f"battery: {len(unx)} unexplained", file=sys.stderr)
+        bad = True
+    if not a.root:
+        # it imports this module
+        import battery_lib
+
+        fuel = battery_lib._FUEL
+        bad = not battery_lib.run_libs(root, commit, [], a.check, fuel) or bad
+    if bad:
         sys.exit(1)
 
 

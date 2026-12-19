@@ -5354,8 +5354,7 @@ refused, not used, and a clean one from before the last two were fetched
 is widened in place.  `bench/battery.py` runs its 43 executable test cases, the ones
 with `test_case/src/*.c` and `test_vectors/` and no `runner/src/main.rs`;
 the 80 library test cases, whose vectors drive a harness in another language,
-are not run; `bench/battery_lib.py` reads their runners' states and turns
-them into text for a C driver and back (ADR `0044-library-vectors.md`).
+run through a C driver each, as the next subsection says.
 A test case's `.c` files are its translation units, given to
 `crun` as a directory with `-I` that directory, as a native build of the
 test case is given it (§5.19), and each vector, `test_vectors/*.json`, runs as
@@ -5459,8 +5458,108 @@ change to the semantics or the front end that moves any vector's outcome,
 detail, steps or UB report line, or leaves a vector unexplained, fails CI
 until the results are regenerated and committed.  The corpus is fetched
 once and then read from the fetch script's cache, keyed by the pinned
-commit; the workflow keeps that directory with `actions/cache` under the
-same key.
+commit; the workflow keeps that directory with `actions/cache` under a key
+of the same commit, `battery01-lib-<commit>`, so that a cache from before
+the library test cases were fetched is not reused.
+
+### Battery 01's library vectors
+
+**What runs.** The 80 library test cases of the same checkout, 42 under
+`Public-Tests/B01_synthetic` and 38 under `Public-Tests/B01_organic`, hold
+1,003 vectors, 46 of them marked `has_ub`.  A vector is the state a function
+reads and the state it leaves, with the stdout, stderr and exit code
+expected.  `bench/battery_lib.py` gives each test case a C driver, `main.c`
+in one flat directory with the test case's own files, which reads the
+state's text on stdin, calls the function as the test case's runner does,
+and prints the line `== state` and the state's text after what the function
+printed (ADR `0044-library-vectors.md`).  The text is a line a field, an
+integer in decimal and a floating value as its bits in hexadecimal.  gcc
+and the semantics are given that same directory and text: `crun` runs it as
+a program (§5.20), with no `argv` but `argv[0]`, a vector not marked
+`has_ub` in defined mode, and again in detection mode when it exits, one
+marked in detection mode, as the executable vectors.
+
+**Native check.** The gcc build of each driver runs every vector not marked
+`has_ub` first: the exit code is the vector's, stdout and stderr match its
+patterns, and the state it leaves is the vector's, a field that is itself
+floating within the corpus's tolerance, an absolute 1e-6 or a relative
+machine epsilon of the type.  All 957 match, every one with the vector's
+exact bits, so the tolerance decides none.
+
+**Outcomes.** As the executable vectors', without unsupported (env), a
+library vector having no `env`.  A pass asks for more: the run matches the
+vector as the native check has it, and its exit code, stdout, the state's
+text in it, and stderr are the gcc build's byte for byte.  A last bit that
+the tolerance would hide is a fail whose detail gives both values' bits,
+`returns: 3fc00000 not gcc's 3fc00001`.  A rejection of a test case's first
+vector is the rest's too, the C being the same.  At the pinned commit 735
+vectors pass, none fails or traps, one runs out of fuel, 223 are rejected
+(2 of them marked `has_ub`), 44 are marked `has_ub` and run, and one test
+case, `008_long_run_lib`, has no vectors: 735/957 (76.8%) of the vectors
+not marked `has_ub` pass, 735/736 (99.9%) of those of the test cases not
+rejected, and 63/64 (98.4%) such test cases pass every one.
+
+**Rejection reasons.** Each is in a test case's own C; none is a driver's.
+
+- `RejectUnsupported(ParseError)`, 8 vectors, `RejectUnsupported(include
+  <alloca.h>)`, 1, and `TypeError.BadFormat` on `%llx`, 5:
+  `043_iso646_and_digraphs_lib`, `018_stack_buffer_overflow_loop1_lib` and
+  `042_float_union_lib`, for the reasons their executable twins are, above.
+- `RejectVLA`, 9: `031_disjoint_arrays_lib` and
+  `030_mutable_buffer_overlap_extrahard_lib`, whose `int out[len]` has a
+  parameter for its length (6.7.6.2p4).
+- `RejectUnsupported` of `math.h`'s `fabsf` (7.12.7.2), 66, `floorf`
+  (7.12.9.2), 80, `sqrtf` (7.12.7.5), 10, and `expf` (7.12.6.1), 5:
+  `hsl_to_rgb_lib`, which also calls `fmodf` (7.12.10.1), `hsv_to_rgb_lib`,
+  `normalize_lib` and `tfm_lib`, and `gaussian_kernel_lib`.
+- `RejectUnsupported(struct or union defined in a block)`, 34:
+  `float2half_lib`, `half2float_lib` and `ima_parse_lib` declare a local of
+  an untagged union type.  C allows it (6.2.1p4, 6.7.2.1).
+- `RejectUnsupported(abort undeclared)`, 5: `bin2hex_lib` calls `abort`
+  (7.22.4.1), which the repo's `stdlib.h` does not declare.
+
+**UB labels.** Each of the 44 vectors marked `has_ub` that run traps, with
+its J.2 entry and its location in the test case's C, not in the driver:
+`indexOOB` (49) 24 times, `shiftOverflow` (51) 8, `ptrArithOOB` (46),
+`uninitRead` (11), `floatRange` (17) and `fmtArg` (153) twice each, and
+`oobDeref` (47), `deadPtrUse` (10), `divByZero` (45) and `nullArg` (108)
+once.  The 2 others are the rejected ones, `test04.json` of
+`030_mutable_buffer_overlap_extrahard_lib` and `3.json` of
+`gaussian_kernel_lib`, and have no label.  The two `fmtArg` are
+`010_integer_overflow_lib` and `019_integer_overflow_char_max_multiply_lib`,
+described in the corpus as an integer overflow: the `char` result out of
+range is implementation-defined (6.3.1.3p3), and what is undefined is
+printing the negative `char` with `%02x` (7.21.6.1p9).
+Every one of `next_double_lib`'s 75 vectors, none marked, passes in defined
+mode and traps in detection mode, `aliasViolation`, J.2 37: the function
+reads a `uint64_t` object through a `double *` (6.5p7).  They are in the
+results' UB report as `(not marked)`.
+
+**Explanations.** A vector not marked `has_ub` that fails, traps or runs
+out of fuel or memory, and one marked that runs and does not trap, needs an
+entry in `bench/battery01/lib-causes.json`, of the shape of `causes.json`'s,
+always a `divergence`, since a pass is already defined by the gcc build.  A
+vector with no entry, an entry for a vector that needs none, and an id that
+leads no paragraph of this subsection are unexplained, each listed.
+
+**D1.** `ldexp_q2_lib`'s `53.json` runs out of fuel.  Its loop takes at
+most 120 from `exp_q2` a pass, and `exp_q2` is `INT_MAX`, so it ends after
+17,895,698 passes, each 18 steps: 322,122,677 steps, by the count of its
+other vectors, against a fuel of 1,000,000.  The C is defined, a loop may
+run any finite number of passes (6.8.5p4), and gcc's build ends with the
+vector's state.  More fuel alone does not settle it: `crun`'s observed run,
+`runObs`, returns through a native stack frame a step, and `crun` aborts
+with a stack overflow between 14 and 20 million steps.  A fix would carry
+the step count in an argument, so that the run is a loop, and prove
+`runObs_run` again; the run would then take about eight minutes a mode.
+The same loop passes on the vectors with fewer passes, 834 in `55.json`.
+
+**Running it.** `python3 bench/battery.py` runs both parts and writes
+`bench/battery01/lib-results.md` after `results.md`; with `--check` it
+writes neither, and it exits 1 when either part has an unexplained vector
+or differs from its file, or when a vector fails natively.
+`python3 bench/battery_lib.py` runs this part alone.  `--root DIR`, in
+either, does not run the library vectors under the semantics.
 
 ---
 

@@ -1,6 +1,6 @@
 """Battery 01's library programs: a runner's harness read, a vector's state
 turned from JSON into text and back, two states compared, and a C driver a
-program, checked natively on its vectors.
+program, checked natively on its vectors, then run under the semantics.
 
     python3 bench/battery_lib.py [--root DIR] [--check | <test case>...]
 
@@ -16,6 +16,16 @@ commit's numbers of test cases and has_ub vectors. --check regenerates the
 results in memory, without writing, and also exits 1, printing a unified
 diff, when they differ from the committed file. With test cases named, a
 line each is printed instead.
+
+With neither --root nor a test case named, each vector also runs under the
+semantics, as bench/battery.py's do, from the same directory: one not marked
+has_ub in defined mode, and again in detection mode when it exits, one
+marked in detection mode. It passes when it matches the vector as the gcc
+build must and its exit code, stdout and stderr are that build's byte for
+byte, so a last bit the tolerance hides is a fail. A vector that fails,
+traps or runs out, or is marked has_ub and does not trap, needs an entry in
+bench/battery01/lib-causes.json, a divergence that docs/semantics.md's
+library subsection names; the command exits 1 when one is unexplained.
 
 A library program's runner, runner/src/main.rs, declares the state its
 vectors hold and the C function it calls, on the corpus's tool cando2.
@@ -60,12 +70,34 @@ from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from typing import Any, NamedTuple, NoReturn
 
-from battery import _KEYS, _ROOT, _frac, _matches, _stop, _table, load_vector
+from battery import (
+    _DOCS,
+    _EXPLAIN,
+    _KEYS,
+    _OUTCOMES,
+    _ROOT,
+    _build,
+    _entry,
+    _frac,
+    _matches,
+    _row,
+    _stop,
+    _subsection,
+    _table,
+    load_vector,
+    run_vector,
+    sections,
+    unneeded,
+)
 from gen_baselines import _BASE_FLAGS, _compile_one, _run_program
 
 _DRIVERS = os.path.join(_ROOT, "bench", "battery01", "drivers")
 _FRONT = os.path.join(_ROOT, "frontend", "c_to_json.py")
 _OUT = os.path.join(_ROOT, "bench", "battery01", "lib-results.md")
+_CAUSES = os.path.join(_ROOT, "bench", "battery01", "lib-causes.json")
+_HEAD = "### Battery 01's library vectors"
+# six times the longest finishing run; crun's stack ends past 14 million
+_FUEL = 1_000_000
 
 _SETS = ("B01_synthetic", "B01_organic")
 
@@ -716,6 +748,9 @@ def compare(
 # tolerance as its path, the run's bits and the vector's
 Row = tuple[str, str, list[str], list[list[str]]]
 
+# a run's exit code, stdout, stderr and whether it timed out
+Run = tuple[int, bytes, bytes, bool]
+
 # a vector's outcomes, as printed
 _KINDS = {
     "exact": "exact",
@@ -1067,13 +1102,12 @@ def split_state(out: bytes) -> tuple[bytes, str | None]:
     return (own, state.decode("ascii", "replace")) if sep else (out, None)
 
 
-def check_vector(exe: str, r: Runner, v: dict, name: str) -> Row:
-    """One vector's run of exe: exact, tolerance or fails, with what
+def check_vector(r: Runner, v: dict, name: str, run: Run) -> Row:
+    """One vector's run of the driver: exact, tolerance or fails, with what
     differs, the run's value before the vector's."""
     vec = name.rpartition("/")[2]
-    text = write_text(r, read_json(r, v["lib_state_in"], name))
     want = read_json(r, v["lib_state_out"], name)
-    rc, out, err, to = _run_program(exe, [], text)
+    rc, out, err, to = run
     if to:
         return vec, "fails", ["the run times out"], []
     own, state = split_state(out)
@@ -1097,33 +1131,108 @@ def check_vector(exe: str, r: Runner, v: dict, name: str) -> Row:
     return vec, kind, diff, [[at, b, a] for at, a, b in ds]
 
 
-def run_lib(root: str, name: str, main: str, vs: list[str]) -> list[Row]:
-    """Each vector of a test case, a has_ub one not run."""
+def sem_diffs(r: Runner, v: dict, name: str, sem: Run, gcc: Run) -> list[str]:
+    """What keeps the semantics' run of a vector from passing: what fails
+    the native check, then what is not the gcc build's, byte for byte."""
+    _, kind, diff, _ = check_vector(r, v, name, sem)
+    out = diff if kind == "fails" else []
+    if gcc[3]:
+        return [*out, "gcc's run times out"]
+    if sem[0] != gcc[0]:
+        out.append(f"rc {sem[0]} not gcc's {gcc[0]}")
+    (own, state), (gown, gstate) = split_state(sem[1]), split_state(gcc[1])
+    if own != gown:
+        out.append("stdout not gcc's")
+    if sem[2] != gcc[2]:
+        out.append("stderr not gcc's")
+    if state != gstate:
+        try:
+            a, b = (read_text(r, x or "", name) for x in (gstate, state))
+            out += [f"{at}: {y} not gcc's {x}" for at, x, y in compare(r, a, b)[1]]
+        except SystemExit:
+            out.append("state not gcc's")
+    return out
+
+
+def run_lib(
+    root: str, name: str, main: str, vs: list[str], fuel: int | None
+) -> tuple[list[Row], list[dict]]:
+    """Each vector of a test case natively, a has_ub one not run, then, when
+    fuel is given, each one's row under the semantics, as run_battery's."""
     r = read_runner(main, name)
     rows: list[Row] = []
+    sem = [] if vs or fuel is None else [_row(name, "", None)]
+    rej = None
     with tempfile.TemporaryDirectory() as td:
         exe = build_lib(root, name, main, td)
         for p in vs:
             f = os.path.basename(p)
-            v = load_lib_vector(p, f"{name}/{f}")
-            if v["ub"]:
-                rows.append((f, "has_ub", [], []))
-            else:
-                rows.append(check_vector(exe, r, v, f"{name}/{f}"))
-    return rows
+            at = f"{name}/{f}"
+            v = load_lib_vector(p, at)
+            v["stdin"] = write_text(r, read_json(r, v["lib_state_in"], at))
+            gcc = None if v["ub"] else _run_program(exe, [], v["stdin"])
+            rows.append(check_vector(r, v, at, gcc) if gcc else (f, "has_ub", [], []))
+            if fuel is None:
+                continue
+
+            def diffs(
+                rep: dict, v: dict = v, at: str = at, gcc: Run | None = gcc
+            ) -> list[str]:
+                run = rep["status"] & 255, rep["stdout"], rep["stderr"], False
+                return sem_diffs(r, v, at, run, gcc) if gcc else []
+
+            sem.append(_row(name, f, v))
+            rej = run_vector(sem[-1], os.path.join(td, "src"), v, fuel, rej, diffs)
+    return rows, sem
+
+
+def explain(rows: list[dict], causes: str, docs: str) -> list[list[str]]:
+    """battery.py's explain, for the rows of library vectors: needed by one
+    not marked has_ub that fails, traps or runs out, and by one marked that
+    does not trap; always a divergence, its paragraph in the library
+    vectors' subsection."""
+    with open(causes, encoding="utf-8") as f:
+        cs = {k: _entry(k, e, causes) for k, e in json.load(f).items()}
+    sub = _subsection(docs, _HEAD)
+    unx = []
+    done = set()
+    for r in rows:
+        if r["outcome"] not in _EXPLAIN and (r["outcome"] != "has_ub" or r["j2"]):
+            continue
+        k = f"{r['case']}/{r['vec']}"
+        done.add(k)
+        e = cs.get(k)
+        if e is None:
+            why = "no entry"
+        elif e["kind"] != "divergence":
+            why = f"entry {e['kind']}, not divergence"
+        elif not re.search(rf"^\*\*{e['id']}\.\*\*", sub, re.M):
+            why = f"no {e['id']} paragraph in docs/semantics.md"
+        else:
+            r["expl"] = f"divergence {e['id']}: {e['cause']}"
+            continue
+        r["expl"] = "unexplained"
+        unx.append([r["case"], r["vec"], r["outcome"], why])
+    return sorted(unx + unneeded(rows, set(cs) - done))
 
 
 def _count(rows: list[Row]) -> dict[str, int]:
     return {k: sum(r[1] == k for r in rows) for k in _KINDS}
 
 
-def render(cases: list[tuple[str, str, list[Row]]], commit: str) -> str:
-    """The results as Markdown, from each test case's name, set and rows."""
+def render(
+    cases: list[tuple[str, str, list[Row]]],
+    commit: str,
+    sem: tuple[int, list[dict], list[list[str]]] | None = None,
+) -> str:
+    """The results as Markdown, from each test case's name, set and rows,
+    and the semantics' fuel, rows and unexplained when it ran."""
     rows = [(n, *r) for n, _, rs in cases for r in rs]
     num = _count([r for _, _, rs in cases for r in rs])
     ran = len(rows) - num["has_ub"]
     lines = [
-        "# Battery 01 of the public test corpus: library vectors, natively",
+        "# Battery 01 of the public test corpus: library vectors"
+        + ("" if sem else ", natively"),
         "",
         f"commit: {commit}",
         "",
@@ -1155,11 +1264,86 @@ def render(cases: list[tuple[str, str, list[Row]]], commit: str) -> str:
             ["test case", "vector", "what differs"],
             [[n, f, "; ".join(why)] for n, f, k, why, _ in rows if k == "fails"],
         )
-    return "\n".join([*lines, ""])
+    if not sem:
+        return "\n".join([*lines, ""])
+    fuel, srows, unx = sem
+    marked = sum(r["unmarked"] for r in srows)
+    lines += ["", "## Under the semantics", "", f"fuel: {fuel}", ""]
+    lines += [f"- unmarked UB: {marked}"]
+    outs = [o for o in _OUTCOMES if o != "unsupported (env)"]
+    return "\n".join(lines + sections(srows, unx, outs))
+
+
+def run_libs(
+    root: str, commit: str, names: list[str], check: bool, fuel: int | None
+) -> bool:
+    """The test cases named, or all of them, their results then written or,
+    with check, compared with the committed file; natively, and under the
+    semantics too when fuel is given. False when a vector fails natively or
+    is unexplained, or the file differs."""
+    libs = {n: (main, vs) for n, main, vs in find_libs(root)}
+    for n in names:
+        if n not in libs:
+            _stop(f"{n}: no such library test case")
+    check_drivers(root)
+    every = not names
+    names = names or sorted(libs)
+    if fuel is not None:
+        # once, before the threads
+        _build()
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        res = list(pool.map(lambda n: run_lib(root, n, *libs[n], fuel), names))
+    for n, (rows, _) in zip(names, res):
+        if not every:
+            num = _count(rows)
+            print(f"{n}: " + ", ".join(f"{num[k]} {s}" for k, s in _KINDS.items()))
+        for f, kind, diff, _ in rows:
+            if diff:
+                print(f"{n}/{f}: {_KINDS[kind]}: {'; '.join(diff)}", file=sys.stderr)
+    drift, unx = False, []
+    if every:
+        cases = [
+            (n, os.path.relpath(libs[n][0], root).split(os.sep)[1], rows)
+            for n, (rows, _) in zip(names, res)
+        ]
+        got = (
+            tuple(sum(b == s for _, b, _ in cases) for s in _SETS),
+            sum(r[1] == "has_ub" for rows, _ in res for r in rows),
+        )
+        if got != _EXPECT:
+            _stop(f"test cases by set and has_ub vectors {got}, not {_EXPECT}")
+        sem = None
+        if fuel is not None:
+            srows = [r for _, rs in res for r in rs]
+            with open(_DOCS, encoding="utf-8") as fh:
+                unx = explain(srows, _CAUSES, fh.read())
+            sem = fuel, srows, unx
+        text = render(cases, commit, sem)
+        if check:
+            old = ""
+            if os.path.exists(_OUT):
+                with open(_OUT, encoding="utf-8") as fh:
+                    old = fh.read()
+            drift = old != text
+            rel = os.path.relpath(_OUT, _ROOT)
+            sys.stdout.writelines(
+                difflib.unified_diff(
+                    old.splitlines(True),
+                    text.splitlines(True),
+                    rel,
+                    rel + " (regenerated)",
+                )
+            )
+        else:
+            with open(_OUT, "w", encoding="utf-8") as fh:
+                fh.write(text)
+    if unx:
+        print(f"battery: {len(unx)} library vectors unexplained", file=sys.stderr)
+    return not (drift or unx or any(r[1] == "fails" for rows, _ in res for r in rows))
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Battery 01's library vectors, natively")
+    ap = argparse.ArgumentParser(description="Battery 01's library vectors")
     ap.add_argument("--root")
     ap.add_argument("--check", action="store_true")
     ap.add_argument("case", nargs="*")
@@ -1184,53 +1368,9 @@ def main() -> None:
             text=True,
             check=True,
         ).stdout.strip()
-    libs = {n: (main, vs) for n, main, vs in find_libs(root)}
-    for n in a.case:
-        if n not in libs:
-            _stop(f"{n}: no such library test case")
-    check_drivers(root)
-    names = a.case or sorted(libs)
-    with ThreadPoolExecutor(os.cpu_count()) as pool:
-        res = list(pool.map(lambda n: run_lib(root, n, *libs[n]), names))
-    for n, rows in zip(names, res):
-        if a.case:
-            num = _count(rows)
-            print(f"{n}: " + ", ".join(f"{num[k]} {s}" for k, s in _KINDS.items()))
-        for f, kind, diff, _ in rows:
-            if diff:
-                print(f"{n}/{f}: {_KINDS[kind]}: {'; '.join(diff)}", file=sys.stderr)
-    drift = False
-    if not a.case:
-        cases = [
-            (n, os.path.relpath(libs[n][0], root).split(os.sep)[1], rows)
-            for n, rows in zip(names, res)
-        ]
-        got = (
-            tuple(sum(b == s for _, b, _ in cases) for s in _SETS),
-            sum(r[1] == "has_ub" for rows in res for r in rows),
-        )
-        if got != _EXPECT:
-            _stop(f"test cases by set and has_ub vectors {got}, not {_EXPECT}")
-        text = render(cases, commit)
-        if a.check:
-            old = ""
-            if os.path.exists(_OUT):
-                with open(_OUT, encoding="utf-8") as fh:
-                    old = fh.read()
-            drift = old != text
-            rel = os.path.relpath(_OUT, _ROOT)
-            sys.stdout.writelines(
-                difflib.unified_diff(
-                    old.splitlines(True),
-                    text.splitlines(True),
-                    rel,
-                    rel + " (regenerated)",
-                )
-            )
-        else:
-            with open(_OUT, "w", encoding="utf-8") as fh:
-                fh.write(text)
-    if drift or any(r[1] == "fails" for rows in res for r in rows):
+    # a checkout given, or test cases named: natively only
+    fuel = None if a.root or a.case else _FUEL
+    if not run_libs(root, commit, a.case, a.check, fuel):
         sys.exit(1)
 
 

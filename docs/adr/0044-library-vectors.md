@@ -183,6 +183,36 @@ a state.
   regenerates the text in memory and exits 1 with a unified diff when the
   file differs, as `bench/battery.py` does. Test cases run in a pool of
   threads, and rows are in the order of their names.
+- **Under the semantics.** Each vector then runs on `crun`, given the same
+  flat directory and text as the gcc build, by `bench/battery.py`'s own
+  `run_vector`: in defined mode, and again in detection mode when it exits,
+  or in detection mode alone when marked `has_ub`. `crun` is built once
+  before the threads start, and a rejection of a test case's first vector
+  is given to the rest.
+- **Byte for byte.** A pass needs the run to match the vector by the native
+  check's rules, and its exit code, stdout, the state's text in it, and
+  stderr to be the gcc build's. The tolerance is the corpus's allowance for
+  a translation; between the semantics and the compiled C it would hide a
+  wrong rounding, so a last bit is a fail, with both values' bits.
+- **Explained or exit 1.** `bench/battery01/lib-causes.json` has an entry of
+  ADR 0038's shape, always a `divergence`, for each vector not marked
+  `has_ub` that fails, traps or runs out of fuel or memory, and for each
+  marked one that runs without a trap. A missing entry, one nothing needs,
+  and an id that leads no paragraph of docs/semantics.md's library
+  subsection are unexplained, listed, and make the command exit 1.
+- **Fuel.** 1,000,000, six times the longest run that finishes, 167,194
+  steps. It is the library vectors' own, since `crun` aborts with a stack
+  overflow between 14 and 20 million steps, not far past the executable
+  vectors' 10,000,000.
+- **One command, one file.** `bench/battery.py` without `--root` runs the
+  executable vectors, then these, and exits 1 if either part does, so the
+  `battery` job runs both with the command it had. `lib-results.md` gains,
+  after the native tables, the fuel, the outcomes' counts, the fractions,
+  the rejection reasons, a row a vector and the UB report, as `results.md`
+  has them, by the same function. With `--root` or a test case named,
+  `bench/battery_lib.py` still runs natively only.
+- **Cache key.** The workflow's is `battery01-lib-<commit>`, since a cache
+  saved under the old one has only `Public-Tests/B01_synthetic`.
 
 ## Grounds
 
@@ -216,7 +246,16 @@ and has the file's whole text, the same from a second run, `--check` on it
 unchanged, with one byte changed and absent, four wrong expected counts, a
 test case with no driver and a vector that fails; `test_lib_results` has the
 committed file's counts equal to its rows' sums, its commit the fetch
-script's, no failing vector, and its hand-written rows the committed drivers.
+script's, no failing vector, and its hand-written rows the committed drivers;
+`test_lib_outcomes` has every outcome on functions written for the test, a
+test case rejected after one run of `crun`, traps marked and not marked with
+their locations, and outputs altered in the state's last bit, stdout, stderr
+and exit code each failing; `test_lib_explain` has `bench/battery.py` run both
+parts over a fake checkout, with an entry needed, missing, of the other kind,
+for nothing and with no paragraph, and `--check` on the file and on one byte
+changed; `test_lib_labels` has the committed file's outcomes, counts, labels
+and explanations agree with each other, `lib-causes.json`, the docs and
+README.md.
 
 At the pinned commit the 80 runners are read, and the 1,003 vectors, 46 of
 them marked `has_ub`, 7 of those with no `lib_state_out`, load; each state
@@ -258,6 +297,17 @@ generated driver and 8 with a hand-written one, and 1,003 vectors, 46 marked
 `has_ub`. The other 957 are all exact: none is only within the tolerance and
 none fails, so no result relies on cando2's tolerance.
 
+Under the semantics, in the same file: of the 957 vectors not marked
+`has_ub`, 735 pass, 221 are rejected and one, `ldexp_q2_lib`'s `53.json`,
+runs out of fuel, recorded as D1; none fails or traps. Of the 80 programs
+65 are accepted, 14 are rejected, and `008_long_run_lib` has no vector to
+run. Of the 46 marked `has_ub`, 44 trap, each with its J.2 entry, at a
+location in the program and not in the driver, and 2 are rejected. No
+rejection comes from a driver: the 10 reasons were each found in the test
+cases' own C. The 75 vectors of `next_double_lib`, not marked, trap in
+detection mode, the function reading a `uint64_t` through a `double *`
+(6.5p7, J.2 37). `bench/battery01/results.md` is unchanged.
+
 The macro, the vector format and the comparison's call were read in the
 checkout. The two libraries they call, for JSON and for the relative
 comparison, are not in it: that the first rounds a decimal once to an
@@ -268,10 +318,21 @@ checked here against their source or by a run of cando2.
 
 ## Consequences
 
-No committed result has the semantics run a library vector yet. No organic
-runner has an `Option`, so the generator has no form for one. No CI job runs
-`--check` on `bench/battery01/lib-results.md` yet. `bench/battery01/results.md`
-does not change.
+A change to the semantics, the front end or a driver that moves any library
+vector's outcome, steps or label fails the `battery` job. No organic runner
+has an `Option`, so the generator has no form for one.
+
+Running the translations takes from here the checkout, with the runners and
+their tool, and the native results: a translation is compared with a C build
+that reproduces every public vector to the bit. The harness over inputs
+beyond the tests takes the drivers and the state's text, which run any state
+of a program on the semantics, the byte comparison with the gcc build, which
+tells a defect of the semantics from one of a translation, and the labels.
+Two things bound it. For the 14 rejected programs the semantics gives no
+verdict until their C is covered. And every public input of `next_double_lib`
+is undefined by the standard, though the compiled C agrees with the vectors,
+so by the rule that any result is allowed there, no difference on it counts
+against a translation; whether that is wanted is for that milestone.
 No step changes and the semantics version stays 26.
 
 ## Alternatives considered
@@ -283,4 +344,5 @@ needs a JSON parser in each driver and has no form for a NaN. Committing
 the generated drivers, 40 files that could drift from the generator.
 Printing floating values in decimal, where 9 or 17 digits keep a value but
 not a NaN's payload and put the text's rounding between the two results
-compared.
+compared. Fuel for the one long vector: about 16 minutes more a job, and a
+change to the runner first.

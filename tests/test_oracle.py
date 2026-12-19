@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -2958,6 +2959,398 @@ def test_lib_results() -> None:
     own = {f"{r[0]}.c" for r in rows if r[2] == "hand-written"}
     assert own == set(os.listdir(os.path.join(d, "drivers")))
     assert {r[2] for r in rows} == {"hand-written", "generated"}
+
+
+_SUM_RS = _lib_rs(
+    "n: c_int, x: f32, returns: f32",
+    "(c_int, f32) -> f32",
+    "self.returns = unsafe { (*SYMBOL)(self.n, self.x) };",
+)
+
+
+def _sum_case(base: Path, name: str, body: str, vecs: dict[str, object]) -> None:
+    # a library test case whose go(n, x) has the body
+    src = f'#include "go.h"\n{body}'
+    _battery_case(base, name, {"go.c": src}, vecs)
+    _lib_case(base / name, _SUM_RS, "float go(int n, float x);\n")
+
+
+def _sum_vec(n: int, ret: float, **over: object) -> dict[str, object]:
+    st = {"n": n, "x": 0.5, "returns": 0}
+    return {"lib_state_in": st, "lib_state_out": {**st, "returns": ret}, **over}
+
+
+_SUM = "float go(int n, float x) {\n  return (float)n + x;\n}\n"
+# the sum leaves int's range, its value not used
+_SUM_OVER = (
+    "float go(int n, float x) {\n"
+    "  int y = n + 1;\n"
+    "  return x + (float)(y & 0);\n"
+    "}\n"
+)
+
+
+def test_lib_outcomes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # every outcome on a fake corpus, and outputs altered from gcc's
+    import battery
+    import battery_lib
+    from battery_lib import compare, find_libs, read_runner, read_text, sem_diffs
+
+    tests = tmp_path / "Public-Tests"
+    base = tests / "B01_synthetic"
+    (tests / "B01_organic").mkdir(parents=True)
+    top, ub = 2147483647, {"has_ub": "Overflow", "note": "top"}
+    # 1.5 and the next float
+    near = 1.50000011920928955078125
+    both = {"1.json": _sum_vec(1, 1.5), "2.json": _sum_vec(1, near)}
+    _sum_case(base, "a_lib", _SUM, {**both, "3.json": _sum_vec(1, 2, rc=1)})
+    fenv = f"#include <fenv.h>\n{_SUM}"
+    _sum_case(
+        base,
+        "b_lib",
+        fenv,
+        {"1.json": _sum_vec(1, 1.5), "2.json": _sum_vec(1, 1, **ub)},
+    )
+    oob = "static float a[2];\nfloat go(int n, float x) {\n  return a[n] + x;\n}\n"
+    _sum_case(base, "c_lib", oob, {"1.json": _sum_vec(2, 0.5)})
+    loop = (
+        "float go(int n, float x) {\n"
+        "  for (int i = 0; i < n; i++) x += 1;\n"
+        "  return x;\n"
+        "}\n"
+    )
+    _sum_case(base, "d_lib", loop, {"1.json": _sum_vec(5000, 5000.5)})
+    over = {"1.json": _sum_vec(top, 0.5, **ub), "2.json": _sum_vec(1, 0.5, has_ub=True)}
+    _sum_case(base, "e_lib", _SUM_OVER, {**over, "3.json": _sum_vec(top, 0.5)})
+    _sum_case(base, "f_lib", _SUM, {})
+    # an object past the 16 MiB limit
+    big = f"char big[17000000];\n{_SUM}"
+    _sum_case(base, "g_lib", big, {"1.json": _sum_vec(1, 1.5)})
+
+    runs = []
+    crun = battery._run
+
+    def counted(src: str, v: dict, fuel: int, name: str) -> dict:
+        runs.append((name, v["ub"]))
+        return crun(src, v, fuel, name)
+
+    monkeypatch.setattr(battery, "_run", counted)
+    rows = {}
+    for n, rs, vs in find_libs(str(tmp_path)):
+        for r in battery_lib.run_lib(str(tmp_path), n, rs, vs, 2000)[1]:
+            rows[f"{r['case']}/{r['vec']}"] = r
+    rej = "RejectUnsupported(include <fenv.h>)"
+    lost = "rc 0 not 1, returns: 3fc00000 not 40000000"
+    # the outcome, its detail, the explanation, then the ub report's columns
+    want = {
+        "a_lib/1.json": ("pass", "", "", "no trap", "", ""),
+        "a_lib/2.json": ("pass", "", "", "no trap", "", ""),
+        "a_lib/3.json": ("fail", lost, "unexplained", "no trap", "", ""),
+        "b_lib/1.json": ("rejected", rej, "", f"rejected: {rej}", "", ""),
+        "b_lib/2.json": ("rejected", rej, "", f"rejected: {rej}", "", ""),
+        "c_lib/1.json": (
+            "trapped",
+            "indexOOB, J.2 49, at go.c:4:3",
+            "unexplained",
+            "indexOOB",
+            "49",
+            "go.c:4:3",
+        ),
+        "d_lib/1.json": ("out of fuel", None, "unexplained", "out of fuel", "", ""),
+        "e_lib/1.json": (
+            "has_ub",
+            "signedOverflow",
+            "",
+            "signedOverflow",
+            "36",
+            "go.c:3:7",
+        ),
+        "e_lib/2.json": ("has_ub", "no trap", "", "no trap", "", ""),
+        "e_lib/3.json": ("pass", "", "", "signedOverflow", "36", "go.c:3:7"),
+        "f_lib/": ("no vectors", "", "", "", "", ""),
+        "g_lib/1.json": (
+            "resource (memory)",
+            "",
+            "unexplained",
+            "resource (memory)",
+            "",
+            "",
+        ),
+    }
+    assert rows.keys() == want.keys()
+    for k, w in want.items():
+        r = rows[k]
+        got = [r[c] for c in ("outcome", "detail", "expl", "ubres", "j2", "loc")]
+        if w[1] is None:
+            assert got.pop(1).startswith("at go.c:3:"), k
+            w = w[:1] + w[2:]
+        assert got == list(w), k
+    assert [k for k, r in rows.items() if r["unmarked"]] == ["e_lib/3.json"]
+    assert (rows["e_lib/1.json"]["why"], rows["e_lib/1.json"]["note"]) == (
+        "Overflow",
+        "top",
+    )
+    assert rows["d_lib/1.json"]["steps"] == "2000"
+    # a rejection is the test case's, and a mode each
+    assert [x for x in runs if x[0][0] in "be"] == [
+        ("b_lib/1.json", False),
+        ("e_lib/1.json", True),
+        ("e_lib/2.json", True),
+        ("e_lib/3.json", False),
+        ("e_lib/3.json", True),
+    ]
+
+    # the vector's own value, inside the tolerance, where gcc gives another
+    r = read_runner(str(base / "a_lib" / "runner" / "src" / "main.rs"), "a_lib")
+    v1, v2 = (
+        battery_lib.load_lib_vector(
+            str(base / "a_lib" / "test_vectors" / f"{i}.json"), "a_lib"
+        )
+        for i in (1, 2)
+    )
+    gcc = 0, b"== state\n1\n3f000000\n3fc00000\n", b"", False
+    one = gcc[1].replace(b"3fc00000", b"3fc00001")
+    texts = [x.decode().partition("\n")[2] for x in (gcc[1], one)]
+    vals = [read_text(r, x, "a_lib") for x in texts]
+    assert compare(r, *vals)[0] == "tolerance"
+    bits = "returns: 3fc00001 not gcc's 3fc00000"
+    none = "battery: a_lib: returns: '3fc0' is not 8 hexadecimal digits"
+    assert sem_diffs(r, v2, "a_lib", (0, one, b"", False), gcc) == [bits]
+    for sem, diff in (
+        (gcc, []),
+        ((1, gcc[1], b"", False), ["rc 1 not 0", "rc 1 not gcc's 0"]),
+        ((0, b"x" + gcc[1], b"", False), ["stdout", "stdout not gcc's"]),
+        ((0, gcc[1], b"x", False), ["stderr", "stderr not gcc's"]),
+        ((0, b"", b"", False), ["no == state line", "state not gcc's"]),
+        (
+            (0, gcc[1].replace(b"3fc00000", b"3fc0"), b"", False),
+            [none, "state not gcc's"],
+        ),
+    ):
+        assert sem_diffs(r, v1, "a_lib", sem, gcc) == diff, sem
+    late = sem_diffs(r, v1, "a_lib", gcc, (*gcc[:3], True))
+    assert late == ["gcc's run times out"]
+
+
+def test_lib_explain(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # battery.py's command over both parts of a fake checkout: each vector's
+    # explanation, and --check
+    import battery
+    import battery_lib
+
+    root = tmp_path / "corpus"
+    base = root / "Public-Tests" / "B01_synthetic"
+    (root / "Public-Tests" / "B01_organic").mkdir(parents=True)
+    ok = "int main(void) { return 0; }\n"
+    _battery_case(base, "a_exe", {"main.c": ok}, {"1.json": {}})
+    bad: dict[str, object] = {f"{i}.json": _sum_vec(1, 2) for i in "1234"}
+    _sum_case(base, "b_lib", _SUM, {**bad, "5.json": _sum_vec(1, 1.5)})
+    marked = {f"{i}.json": _sum_vec(1, 0.5, has_ub=True) for i in "12"}
+    trap = {"3.json": _sum_vec(2147483647, 0.5, has_ub=True)}
+    _sum_case(base, "c_lib", _SUM_OVER, {**marked, **trap})
+
+    def d(i: str) -> dict[str, str]:
+        return {"kind": "divergence", "cause": "c" + i, "id": i}
+
+    causes = {
+        "b_lib/1.json": d("D1"),
+        # 2 has none
+        "b_lib/3.json": d("D9"),
+        "b_lib/4.json": {"kind": "compilers", "cause": "x"},
+        "b_lib/5.json": d("D1"),
+        "c_lib/1.json": d("D2"),
+        "c_lib/3.json": d("D2"),
+        "c_lib/9.json": d("D1"),
+    }
+    cf, lf, df = tmp_path / "c.json", tmp_path / "lib-c.json", tmp_path / "semantics.md"
+    out, lout = tmp_path / "results.md", tmp_path / "lib-results.md"
+    cf.write_text("{}")
+    lf.write_text(json.dumps(causes))
+    # D9 under the other heading only
+    df.write_text(
+        "### Battery 01's executable vectors\n\n**D9.** is here.\n\n"
+        "### Battery 01's library vectors\n\n**D1.** is one.\n\n**D2.** is two.\n"
+        "\n---\n"
+    )
+    (tmp_path / "drivers").mkdir()
+    for k, v in (("_OUT", out), ("_CAUSES", cf), ("_DOCS", df)):
+        monkeypatch.setattr(battery, k, str(v))
+    monkeypatch.setattr(battery, "_EXPECT", (1, 0))
+    lib = {"_OUT": lout, "_CAUSES": lf, "_DOCS": df, "_DRIVERS": tmp_path / "drivers"}
+    for k, v in lib.items():
+        monkeypatch.setattr(battery_lib, k, str(v))
+    monkeypatch.setattr(battery_lib, "_EXPECT", ((2, 0), 3))
+    # the fetch and the commit, offline
+    real = subprocess.run
+
+    def fake(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        if cmd[:2] == ["bash", "scripts/fetch_battery.sh"]:
+            return subprocess.CompletedProcess(cmd, 0, f"{root}\n", "")
+        if cmd[0] == "git":
+            return subprocess.CompletedProcess(cmd, 0, "c0\n", "")
+        return real(cmd, **kw)
+
+    monkeypatch.setattr(subprocess, "run", fake)
+
+    def run(*args: str) -> tuple[int, str]:
+        monkeypatch.setattr(sys, "argv", ["battery.py", *args])
+        code = 0
+        try:
+            battery.main()
+        except SystemExit as e:
+            assert not isinstance(e.code, str), e.code
+            code = int(e.code or 0)
+        return code, capsys.readouterr().out
+
+    # a vector wrong natively fails the command whatever explains it
+    assert run()[0] == 1
+    lines = lout.read_text().splitlines()
+    i = lines.index("## Unexplained")
+    assert lines[i + 2 :] == [
+        "| test case | vector | outcome | reason |",
+        "|---|---|---|---|",
+        "| b_lib | 2.json | fail | no entry |",
+        "| b_lib | 3.json | fail | no D9 paragraph in docs/semantics.md |",
+        "| b_lib | 4.json | fail | entry compilers, not divergence |",
+        "| b_lib | 5.json | pass | entry, outcome pass |",
+        "| c_lib | 2.json | has_ub | no entry |",
+        "| c_lib | 3.json | has_ub | entry, outcome has_ub |",
+        "| c_lib | 9.json | no such vector | entry |",
+        "",
+        "unexplained: 7",
+    ]
+    rows = [ln for ln in lines if "| divergence D" in ln]
+    assert [(ln[:17], ln[-22:]) for ln in rows] == [
+        ("| b_lib | 1.json ", "| divergence D1: cD1 |"),
+        ("| c_lib | 1.json ", "| divergence D2: cD2 |"),
+    ]
+    assert out.read_text().splitlines()[-1] == "unexplained: 0"
+
+    # every one explained, and right natively
+    for i in "1234":
+        f = base / "b_lib" / "test_vectors" / f"{i}.json"
+        f.write_text(json.dumps(_sum_vec(1, 1.5)))
+    lf.write_text(json.dumps({"c_lib/1.json": d("D1"), "c_lib/2.json": d("D2")}))
+    assert run() == (0, "")
+    text, exe = lout.read_text(), out.read_text()
+    lines = text.splitlines()
+    assert lines[0] == "# Battery 01 of the public test corpus: library vectors"
+    for s in (
+        "commit: c0",
+        f"fuel: {battery_lib._FUEL}",
+        "- pass: 5",
+        "- has_ub: 3",
+        "pass fraction, non-UB vectors: 5/5 (100.0%)",
+        "pass fraction, non-UB vectors of test cases not rejected: 5/5 (100.0%)",
+        "| c_lib | 3.json |  |  | signedOverflow | 36 | go.c:3:7 |",
+    ):
+        assert s in lines, s
+    assert not any("unsupported" in ln for ln in lines)
+    assert lines[-1] == "unexplained: 0"
+    assert run("--check") == (0, "")
+    # one byte changed in either file; neither written
+    for f, t in ((lout, text), (out, exe)):
+        f.write_text(t.replace("# B", "! B", 1))
+        code, diff = run("--check")
+        assert code == 1 and "+# Battery 01" in diff, f
+        assert f.read_text() == t.replace("# B", "! B", 1)
+        f.write_text(t)
+    # an unexplained vector in an unchanged file
+    lf.write_text(json.dumps({"c_lib/1.json": d("D1")}))
+    assert run()[0] == 1
+    assert run("--check") == (1, "")
+    # --root: the executable vectors only
+    lout.unlink()
+    assert run("--root", str(root)) == (0, "") and not lout.exists()
+
+
+def test_lib_labels() -> None:
+    # the committed file under the semantics: its outcomes, counts, labels and
+    # explanations agree with each other, the causes, the docs and README.md
+    import re
+
+    from battery import _EXPLAIN, _OUTCOMES, _frac, _subsection
+    from battery_lib import _FUEL, _HEAD
+
+    d = os.path.join(_ROOT, "bench", "battery01")
+    with open(os.path.join(d, "lib-results.md")) as f:
+        lines = f.read().splitlines()
+    with open(os.path.join(d, "lib-causes.json")) as f:
+        causes = json.load(f)
+    with open(os.path.join(_ROOT, "docs", "semantics.md")) as f:
+        sub = _subsection(f.read(), _HEAD)
+    assert lines[-1] == "unexplained: 0" and "## Unexplained" not in lines
+    assert f"fuel: {_FUEL}" in lines
+
+    def table(head: str) -> list[list[str]]:
+        rows = []
+        for ln in lines[lines.index(head) + 4 :]:
+            if not ln.startswith("|"):
+                break
+            rows.append([c.strip() for c in re.split(r"(?<!\\)\|", ln)[1:-1]])
+        return rows
+
+    rows = table("## Vectors")
+    # every vector once, those of the native table
+    vecs = [r for r in rows if r[1]]
+    assert len({(r[0], r[1]) for r in vecs}) == len(vecs)
+    for r in table("## Test cases"):
+        assert int(r[3]) == sum(v[0] == r[0] for v in vecs), r[0]
+    num = {o: sum(r[2] == o for r in rows) for o in _OUTCOMES}
+    assert sum(num.values()) == len(rows)
+    assert num.pop("unsupported (env)") == 0
+    for o, n in num.items():
+        assert f"- {o}: {n}" in lines, o
+    for why, cases, n in table("## Rejections"):
+        rej = [r[0] for r in rows if r[2] == "rejected" and r[3] == why]
+        assert (len(set(rej)), len(rej)) == (int(cases), int(n)), why
+
+    # every marked vector: a trap with its entry, rejected, or explained
+    ub = {(r[0], r[1]): r for r in table("## UB report") if r[2] != "(not marked)"}
+    marked = sum(int(r[4]) for r in table("## Test cases"))
+    by = {(r[0], r[1]): r for r in rows}
+    assert len(ub) == marked
+    for k, r in ub.items():
+        if by[k][2] != "rejected":
+            assert by[k][2] == "has_ub", k
+            assert r[5] and r[6] or by[k][5].startswith("divergence D"), k
+    for r in rows:
+        if r[2] in _EXPLAIN:
+            assert r[5].startswith("divergence D"), r
+    expl = {f"{r[0]}/{r[1]}": r[5] for r in rows if r[5]}
+    assert expl == {k: f"divergence {e['id']}: {e['cause']}" for k, e in causes.items()}
+    for e in causes.values():
+        assert re.search(rf"^\*\*{e['id']}\.\*\*", sub, re.M), e
+    for p in re.findall(r"^\*\*(D\d+)\.\*\*", sub, re.M):
+        assert p in {e["id"] for e in causes.values()}, p
+
+    # the counts as the docs and README.md give them
+    lost = sum(r[2] == "rejected" for r in rows if (r[0], r[1]) not in ub)
+    n, fuel = len(vecs) - marked, num["out of fuel"]
+    out = {r[0] for r in rows if r[2] == "rejected"}
+    acc = [r for r in vecs if r[0] not in out and (r[0], r[1]) not in ub]
+    doc = " ".join(sub.split())
+    for s in (
+        f"{_frac(num['pass'], n)} of the vectors not marked",
+        f"{_frac(num['pass'], len(acc))} of those of the test cases not rejected",
+        f"At the pinned commit {num['pass']} vectors pass, none fails or traps, one "
+        f"runs out of fuel, {num['rejected']} are rejected ({marked - num['has_ub']} of "
+        f"them marked `has_ub`), {num['has_ub']} are marked `has_ub` and run",
+    ):
+        assert s in doc, s
+    for s in table("## Rejections"):
+        assert s[0].split()[-1].rstrip(")").split("'s ")[-1].strip('"') in doc, s
+    assert (num["fail"], num["trapped"], fuel) == (0, 0, 1)
+    with open(os.path.join(_ROOT, "README.md")) as f:
+        readme = " ".join(f.read().split())
+    for s in (
+        f"{num['pass']} of {n} not marked undefined pass and none fail",
+        f"{lost} use C not yet covered and one runs out of fuel",
+        f"Of the {marked} marked undefined, {num['has_ub']} stop with",
+    ):
+        assert s in readme, s
 
 
 _GLIBC = "ldd (Ubuntu GLIBC 2.43-2ubuntu2.7) 2.43"

@@ -287,7 +287,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: /opt/cache/lean-c-semantics/battery01-${{ steps.pin.outputs.commit }}
-          key: battery01-${{ steps.pin.outputs.commit }}
+          key: battery01-lib-${{ steps.pin.outputs.commit }}
       - name: run battery 01 and check for drift
         run: bash scripts/fetch_battery.sh && python3 bench/battery.py --check
   proofs:
