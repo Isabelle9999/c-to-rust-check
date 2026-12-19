@@ -43,6 +43,33 @@ a state.
   `util::vec_as_ptr(&self.f)` or `util::vec_as_mut_ptr(&mut self.f)`, a
   `Vec`. Any other body is no error: it gives no call, and the program then
   needs a hand-written driver.
+- **Shared shapes.** The organic runners use more, and a form is read when
+  two or more of them share it, each a fixed pattern matched whole:
+  `self.f.as_ptr()` and `self.f.as_mut_ptr()`, an array, cast to a pointer
+  to its innermost type when it has more than one dimension;
+  `&raw mut self.f as *mut T`, the same with `&mut`, and
+  `&raw const self.f as *const T`, the address of a struct or an array, `T`
+  being the struct, the array's innermost type or `c_void`; and `self.f`, a
+  struct by value, which `returns` may be too. A cast to any other type is
+  refused. Before the call there may be one of two statements.
+  `self.v = vec![0; self.n as usize]`, `0.0` for a floating `Vec`, drops
+  what the `Vec` held for zeros, the length a field's value, times a
+  constant, plus a constant. `let mut s = T { .. }` builds a `repr(C)`
+  struct, each member in order one of the forms, to be passed as
+  `&raw mut s as *mut T` or with `&mut`, and after the call statements
+  `self.f = s.m` may copy its scalar members back.
+- **Structs are the header's.** A driver declares a struct by the C type of
+  the test case's header and names its members as the header does, `R` where
+  the runner has `r`. The header is read by `frontend/c_to_json.py`, which
+  resolves its typedefs, and not by a second reader of C. A runner's struct
+  is the header's whose tag, or whose typedef name when it has no tag, is
+  the same but for case and underscores, `ImaInfo` and `ima_info`. Its
+  members must have the same names, by the same rule, in the same order,
+  each of the same type; a pointer's `const` is not compared, and an array's
+  dimensions are taken together, since `[[u8; 24]; 3]` and
+  `unsigned char[64 + 8]` are the same bytes. A runner with a struct that
+  differs, or that the header lacks, has no generated driver, and the
+  command stops, naming the test case and the struct.
 - **State text.** One line a field, in the harness's order, tokens
   separated by single spaces: an integer in decimal, a `c_char` as its
   number, a bool 0 or 1, an enumeration its variant's number from 0, a
@@ -95,7 +122,8 @@ a state.
 - **Drivers.** Each program is run by a C program that reads the input
   state's text on stdin, calls the function as the runner's `run` does, and
   prints the state it left. `gen_driver` writes it when `run` is a direct
-  call and every field is a scalar, a `CString` or a `Vec` of scalars. It
+  call and every field is a scalar, a `CString`, a `Vec` of scalars, or a
+  struct or an array of scalars or structs that the call uses. It
   opens by naming the runner it mirrors, includes the standard headers and
   the test case's own, and holds only the helpers it uses. They read a
   `long long`, an `unsigned long long` or hexadecimal digits and convert,
@@ -106,7 +134,11 @@ a state.
   `Vec` is a null pointer, as cando2 gives it. A `CString` is printed with
   the byte count it was read with, zero bytes the function wrote included;
   `read_text` refuses those, so such a vector fails. The runner panics on
-  the first byte of an empty string; the driver exits 2.
+  the first byte of an empty string; the driver exits 2, as it does for a
+  zeroed `Vec` whose length cannot be allocated, a negative one among them.
+  An array of several dimensions is declared with one, its elements in the
+  same order, so that a function may walk it through the pointer to its first
+  element that it is given.
 - **The `== state` line.** The driver prints the line `== state` between the
   function's output and the state. Stdout is split at the last one: the
   state's text cannot hold it, so a function may print it itself, and text
@@ -151,7 +183,14 @@ flags, on functions written for the test, and has nineteen bodies and three
 field types with no generated driver; `test_lib_native` runs the command
 over a fake corpus with a vector wrong in each of its state, stdout, stderr
 and exit code, one within the tolerance, one marked `has_ub` and each stop;
-`test_lib_drivers_named` reads the first line of each committed driver.
+`test_lib_drivers_named` reads the first line of each committed driver;
+`test_lib_driver_shapes` builds a driver for each shared shape with the same
+three builds, on functions that write through every pointer they may, with an
+empty `Vec` and a length of zero and of minus one; `test_lib_driver_refused`
+has a driver for none of the bodies a token or so away from each, nor for an
+`Option`, an enumeration, a `Vec` of structs or a struct the call does not
+take, and refuses fifteen changes to a header's structs by the test case's
+name.
 
 At the pinned commit the 80 runners are read, and the 1,003 vectors, 46 of
 them marked `has_ub`, 7 of those with no `lib_state_out`, load; each state
@@ -163,6 +202,26 @@ other 185 vectors match natively, 185 exact and none only within the
 tolerance. The 42 drivers compile with gcc and clang under the oracle's
 flags, `-Werror` included.
 
+The 38 organic programs are in three groups. The direct calls cover 11:
+`bin2hex`, `crc16`, `div_euclid`, `encode_quant`, `float2half`, `half2float`,
+`ldexp_q2`, `max_size_frame`, `pow43`, `rev16` and `wcscat`. The shared
+shapes cover 21 more: `contrast_ratio`, `dequantize_granule`,
+`flac_validate`, `flip_horizontal`, `gaussian_kernel`, `hdr_bitrate`,
+`hdr_compare`, `hsl_to_rgb`, `hsv_to_rgb`, `ima_parse`, `md5_digest`,
+`next_double`, `normalize`, `premultiply`, `rgb_to_hsv`, `synth_pair`, `tfm`,
+`to_barycentric`, `tritanopia`, `update_frame_header` and `update_md5`. The
+other 6 each do something of their own: `bitwriter_add` builds a struct with
+constants and the address of a local, `collided` has a struct its header
+lacks, `colourblind` passes an enumeration and pointers to scalars,
+`hex2bin` turns an integer into a pointer, `merge_sort` fills a `Vec` of
+structs, and `read_side_info` builds an array of structs in a loop.
+
+The 32 organic programs with a generated driver hold 775 vectors, 32 of them
+marked `has_ub`, the one vector of `update_md5_lib` among those. All 32
+build, and the other 743 vectors match natively, every one exact: 310 in the
+first group and 433 in the second. The 32 drivers compile with gcc and clang
+under the oracle's flags, `-Werror` included.
+
 The macro, the vector format and the comparison's call were read in the
 checkout. The two libraries they call, for JSON and for the relative
 comparison, are not in it: that the first rounds a decimal once to an
@@ -173,15 +232,19 @@ checked here against their source or by a run of cando2.
 
 ## Consequences
 
-The semantics does not run a library vector yet, and the organic programs
-are not checked natively yet. `bench/battery01/results.md` does not change.
+The semantics does not run a library vector yet, and the 6 organic programs
+of the third group, with 33 vectors, are not checked natively yet: each needs
+a hand-written driver. No organic runner has an `Option`, so the generator has
+no form for one. `bench/battery01/results.md` does not change.
 No step changes and the semantics version stays 26.
 
 ## Alternatives considered
 
-Committing each vector's text, 1,003 files that could drift from the
-vectors. Reading the state as JSON in C, which needs a JSON parser in
-each driver and has no form for a NaN. Committing the generated drivers, 40
-files that could drift from the generator. Printing floating values in
-decimal, where 9 or 17 digits keep a value but not a NaN's payload and put
-the text's rounding between the two results compared.
+A form for every runner, where one used once saves no hand-written driver
+and is another pattern to check. Committing each vector's text, 1,003 files
+that could drift from the vectors. Reading the state as JSON in C, which
+needs a JSON parser in each driver and has no form for a NaN. Committing
+the generated drivers, 40 files that could drift from the generator.
+Printing floating values in decimal, where 9 or 17 digits keep a value but
+not a NaN's payload and put the text's rounding between the two results
+compared.

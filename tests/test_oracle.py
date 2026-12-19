@@ -2403,6 +2403,359 @@ def test_lib_native(
         (drivers / n).unlink()
 
 
+# each shape the organic runners share: the items before the harness, the
+# header, then as _LIB_FORMS
+_LIB_PT = "state_member! { struct OutPt { x: f32, tag: [[u8; 2]; 3], n: InPt } }\n"
+_LIB_SHAPES = {
+    "array": (
+        "type half = i16;\n",
+        "int go(float *, const unsigned char *, short *, const short *);\n",
+        "d: [c_float; 2], h: [u8; 3], z: [[half; 2]; 2], y: [[i16; 1]; 2], "
+        "returns: c_int",
+        "(*mut c_float, *const u8, *mut i16, *const half) -> c_int",
+        "self.returns = unsafe { (*SYMBOL)(self.d.as_mut_ptr(), self.h.as_ptr(), "
+        "self.z.as_mut_ptr() as *mut i16, self.y.as_ptr() as *const half) }",
+        "int go(float *d, const unsigned char *h, short *z, const short *y) {\n"
+        "    d[1] = -d[0];\n"
+        "    z[3] = y[1];\n"
+        "    return h[2];\n"
+        "}\n",
+        [
+            (
+                "3f800000 7fc00123\n1 2 255\n1 -2 3 4\n5 -32768\n0\n",
+                "",
+                "3f800000 bf800000\n1 2 255\n1 -2 3 -32768\n5 -32768\n255\n",
+            )
+        ],
+    ),
+    "addr": (
+        "state_member! { struct InPt { a_b: u64, c: c_ulonglong } }\n" + _LIB_PT,
+        "#include <stdint.h>\n"
+        "struct in_pt { uint64_t ab; unsigned long long C; };\n"
+        "typedef struct out_pt { float X; uint8_t tag[2 * (2 + 1)]; struct in_pt n; }\n"
+        "    out_pt;\n"
+        "void go(out_pt *, const out_pt *, struct out_pt *, uint8_t *, const void *);\n",
+        "p: OutPt, q: OutPt, r: [[OutPt; 1]; 2], o: [u8; 2], v: [c_int; 2]",
+        "(*mut OutPt, *const OutPt, *mut OutPt, *mut u8, *const c_void)",
+        "unsafe { (*SYMBOL)(&raw mut self.p as *mut OutPt, "
+        "&raw const self.q as *const OutPt, &mut self.r as *mut OutPt, "
+        "&raw mut self.o as *mut u8, &raw const self.v as *const c_void,) };",
+        "void go(out_pt *p, const out_pt *q, struct out_pt *r, uint8_t *o,\n"
+        "        const void *v) {\n"
+        "    p->X = q->X;\n"
+        "    p->tag[5] = q->tag[0];\n"
+        "    r[1].n.C = q->n.ab;\n"
+        "    o[1] = 9;\n"
+        '    printf("%d\\n", ((const int *)v)[1]);\n'
+        "}\n",
+        [
+            (
+                "00000000 1 2 3 4 5 6 7 8\n40000000 9 0 0 0 0 0 18446744073709551615 1\n"
+                "00000000 0 0 0 0 0 0 0 0 00000000 0 0 0 0 0 0 0 0\n1 2\n-3 -4\n",
+                "-4\n",
+                "40000000 1 2 3 4 5 9 7 8\n40000000 9 0 0 0 0 0 18446744073709551615 1\n"
+                "00000000 0 0 0 0 0 0 0 0 "
+                "00000000 0 0 0 0 0 0 0 18446744073709551615\n1 9\n-3 -4\n",
+            )
+        ],
+    ),
+    "by value": (
+        "state_member! { #[derive(Copy)] struct Vec2 { x: c_double, y: c_char } }\n",
+        "typedef struct { double X; char Y; } vec_2;\nvec_2 go(vec_2, int, vec_2);\n",
+        "a: Vec2, n: c_int, b: Vec2, returns: Vec2",
+        "(Vec2, c_int, Vec2) -> Vec2",
+        "self.returns = unsafe { (*SYMBOL)(self.a, self.n, self.b) };",
+        "vec_2 go(vec_2 a, int n, vec_2 b) {\n"
+        "    b.Y = (char)(a.Y - n);\n"
+        "    a.Y = 0;\n"
+        "    return b;\n"
+        "}\n",
+        [
+            (
+                "3ff0000000000000 1\n2\n8000000000000000 7\n0000000000000000 0\n",
+                "",
+                "3ff0000000000000 1\n2\n8000000000000000 7\n8000000000000000 -1\n",
+            )
+        ],
+    ),
+    "built": (
+        "state_member! { struct Px { r: u8, g: u8 } }\n"
+        "#[repr(C)] struct ImgT { w: c_int, px: *const Px, buf: *mut u8, k: f64 }\n",
+        "typedef struct { unsigned char r, g; } px;\n"
+        "typedef struct { int w; px *px; unsigned char *buf; double k; } img_t;\n"
+        "int go(img_t *, int);\n",
+        "w: c_int, p: [Px; 2], b: Vec<u8>, k: f64, returns: c_int",
+        "(*mut ImgT, c_int) -> c_int",
+        "let mut s = ImgT { w: self.w, px: &raw const self.p as *const Px, "
+        "buf: util::vec_as_mut_ptr(&mut self.b), k: self.k, }; "
+        "self.returns = unsafe { (*SYMBOL)(&raw mut s as *mut ImgT, self.w) }; "
+        "self.w = s.w; self.k = s.k;",
+        "int go(img_t *s, int n) {\n"
+        "    s->px[1].g = s->px[0].r;\n"
+        "    if (s->buf) s->buf[1] = 8;\n"
+        "    s->w = n + 1;\n"
+        "    s->k = -s->k;\n"
+        "    return s->buf == NULL;\n"
+        "}\n",
+        [
+            (
+                "3\n1 2 3 4\n2 5 6\n3ff0000000000000\n7\n",
+                "",
+                "4\n1 2 3 1\n2 5 8\nbff0000000000000\n0\n",
+            ),
+            # an empty vec, a null member
+            (
+                "-1\n1 2 3 4\n0\n0000000000000000\n7\n",
+                "",
+                "0\n1 2 3 1\n0\n8000000000000000\n1\n",
+            ),
+        ],
+    ),
+    "zeroed": (
+        "",
+        "void go(float *, const float *, int);\n",
+        "d: Vec<c_float>, s: Vec<f32>, n: c_int",
+        "(*mut c_float, *const f32, c_int)",
+        "self.d = vec![0.0; self.n as usize]; unsafe { (*SYMBOL)("
+        "util::vec_as_mut_ptr(&mut self.d), util::vec_as_ptr(&self.s), self.n) }",
+        "void go(float *d, const float *s, int n) {\n"
+        '    printf("%d %d", d == NULL, s == NULL);\n'
+        "    if (n > 1) d[1] = s[0];\n"
+        "}\n",
+        [
+            # what the vec held is gone
+            (
+                "1 3f800000\n1 40000000\n3\n",
+                "0 0",
+                "3 00000000 40000000 00000000\n1 40000000\n3\n",
+            ),
+            ("2 3f800000 3f800000\n0\n0\n", "1 1", "0\n0\n0\n"),
+            # no such length
+            ("0\n0\n-1\n", None, ""),
+        ],
+    ),
+    "zeroed, scaled": (
+        "",
+        "void go(short *, int);\n",
+        "d: Vec<i16>, n: c_int",
+        "(*mut i16, c_int)",
+        "self.d = vec![0; (self.n as usize) * 2 + 1]; "
+        "unsafe { (*SYMBOL)(util::vec_as_mut_ptr(&mut self.d), self.n) }",
+        "void go(short *d, int n) { d[2 * n] = -5; }\n",
+        [("0\n1\n", "", "3 0 0 -5\n1\n"), ("0\n0\n", "", "1 -5\n0\n")],
+    ),
+}
+
+
+def _lib_case(d: Path, rs: str, header: str) -> Path:
+    # a test case's runner and header, and no c
+    main = d / "runner" / "src" / "main.rs"
+    main.parent.mkdir(parents=True, exist_ok=True)
+    main.write_text(rs)
+    inc = d / "test_case" / "include"
+    inc.mkdir(parents=True, exist_ok=True)
+    (inc / "go.h").write_text(header)
+    return main
+
+
+def _lib_gen(d: Path, rs: str, header: str) -> str | None:
+    from battery_lib import gen_driver, read_runner, read_structs
+
+    main = str(_lib_case(d, rs, header))
+    r = read_runner(main, "t_lib")
+    return gen_driver(r, "a/main.rs", ["go.h"], read_structs(r, main, "t_lib"))
+
+
+def test_lib_driver_shapes(tmp_path: Path) -> None:
+    # each shared shape's driver built by gcc and clang, and by gcc's
+    # sanitizers, and what the function writes through each pointer seen
+    from battery_lib import split_state
+
+    for i, (shape, v) in enumerate(_LIB_SHAPES.items()):
+        items, header, state, sig, body, src, runs = v
+        text = _lib_gen(tmp_path / f"c{i}", items + _lib_rs(state, sig, body), header)
+        assert text, shape
+        for b in range(3):
+            exe = _lib_exe(tmp_path / f"{i}_{b}", text, "go.h", src, b, header)
+            for inp, own, out in runs:
+                # the sanitizer stops on the length itself
+                if own is None and b == 2:
+                    continue
+                rc, so, err, _ = _run_program(exe, [], inp)
+                if own is None:
+                    assert (rc, so) == (2, b""), (shape, inp)
+                    continue
+                assert (rc, err) == (0, b""), (shape, inp, err)
+                assert split_state(so) == (own.encode(), out), (shape, inp)
+            assert _run_program(exe, [], "x")[:2] == (2, b""), shape
+    # one past the end of a fixed array
+    items, header, state, sig, body, _, runs = _LIB_SHAPES["array"]
+    text = _lib_gen(tmp_path / "c", items + _lib_rs(state, sig, body), header)
+    assert text
+    src = (
+        "int go(float *d, const unsigned char *h, short *z, const short *y) {\n"
+        "    return z[4] + y[0] + h[0] + (int)d[0];\n"
+        "}\n"
+    )
+    exe = _lib_exe(tmp_path / "over", text, "go.h", src, 2, header)
+    rc, _, err, _ = _run_program(exe, [], runs[0][0])
+    assert rc != 0 and b"stack-buffer-overflow" in err
+
+
+def test_lib_driver_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # one token from each shape, no generated driver; a struct that is not the
+    # header's, refused by the test case's name
+    import battery_lib
+
+    bodies = {
+        "array": [
+            ("self.d.as_mut_ptr()", "self.d.as_mut_slice()"),
+            ("self.d.as_mut_ptr()", "self.d.as_mut_ptr() as *const c_float"),
+            ("self.d.as_mut_ptr()", "self.d.as_mut_ptr().add(1)"),
+            ("self.d.as_mut_ptr()", "self.d"),
+            ("self.h.as_ptr()", "self.h.as_ptr() as *const c_char"),
+            ("self.h.as_ptr()", "&self.h"),
+            ("self.h.as_ptr()", "self.returns.as_ptr()"),
+            ("as *mut i16", "as *mut u16"),
+            ("as *mut i16", "as *const i16"),
+            # a pointer to a row
+            ("self.z.as_mut_ptr() as *mut i16", "self.z.as_mut_ptr()"),
+        ],
+        "addr": [
+            ("&raw mut self.p as *mut OutPt", "&raw mut self.p"),
+            ("&raw mut self.p", "&raw const self.p"),
+            ("&raw mut self.p", "&self.p"),
+            ("&raw mut self.p", "&raw mut self.p.n"),
+            ("self.p as *mut OutPt", "self.p as *mut InPt"),
+            ("self.q as *const OutPt", "self.q as *mut OutPt"),
+            ("self.o as *mut u8", "self.o as *mut c_char"),
+            ("self.o as *mut u8", "self.zz as *mut u8"),
+        ],
+        "by value": [
+            ("self.a,", "self.a.x,"),
+            ("self.n", "&raw mut self.n as *mut c_int"),
+            ("self.returns =", "self.b ="),
+        ],
+        "built": [
+            ("let mut s", "let s"),
+            ("let mut s", "let mut t"),
+            ("= ImgT {", "= Px {"),
+            ("w: self.w, ", ""),
+            ("w: self.w,", "w: 0,"),
+            ("w: self.w,", "v: self.w,"),
+            ("k: self.k,", "k: self.k, k: self.k,"),
+            ("&raw mut s as *mut ImgT", "&raw const s as *const ImgT"),
+            ("&raw mut s as *mut ImgT", "&raw mut s as *mut Px"),
+            ("&raw mut s as *mut ImgT", "self.w"),
+            ("self.w = s.w;", "self.w = s.k;"),
+            ("self.w = s.w;", "self.w = t.w;"),
+            ("self.w = s.w;", "self.w += s.w;"),
+            ("self.w = s.w;", "self.w = s.w + 1;"),
+            ("self.w = s.w;", "self.b = s.buf;"),
+        ],
+        "zeroed": [
+            ("self.d = vec!", "self.s[0] = vec!"),
+            ("0.0;", "1.0;"),
+            ("0.0;", "0;"),
+            ("self.n as usize", "self.n"),
+            ("self.n as usize", "self.n as u32"),
+            ("self.n as usize", "self.s as usize"),
+            ("self.n as usize", "4"),
+            ("self.d = vec!", "self.n = vec!"),
+            ("unsafe {", "self.s = vec![0.0; self.n as usize]; unsafe {"),
+        ],
+        "zeroed, scaled": [
+            ("vec![0;", "vec![0.0;"),
+            ("(self.n as usize) * 2", "(self.n as usize * 2"),
+            ("* 2 + 1", "+ 1 * 2"),
+            ("* 2 + 1", "* 2 - 1"),
+            ("* 2 + 1", "* 02 + 1"),
+            ("* 2 + 1", "* self.n as usize"),
+        ],
+    }
+    assert bodies.keys() == _LIB_SHAPES.keys()
+    d = tmp_path / "one"
+    for shape, subs in bodies.items():
+        items, header, state, sig, body, _, _ = _LIB_SHAPES[shape]
+        for a, b in subs:
+            assert a in body, (shape, a)
+            rs = items + _lib_rs(state, sig, body.replace(a, b, 1))
+            assert _lib_gen(d, rs, header) is None, (shape, a, b)
+    # a shape only one runner has, or none: an option, an enumeration, a vec
+    # of structs; a struct the call does not take
+    items, header, _, _, _, _, _ = _LIB_SHAPES["by value"]
+    items += "state_member! { #[derive(Copy)] enum E { One } }\n"
+    call = "unsafe { (*SYMBOL)(self.a, self.n, self.a) };"
+    for f, arg in (
+        ("o: c_int", "self.o"),
+        ("o: Option<c_int>", "self.o"),
+        ("o: Option<c_int>", "self.n"),
+        ("o: E", "self.o"),
+        ("o: E", "self.n"),
+        ("o: Vec<Vec2>", "util::vec_as_ptr(&self.o)"),
+        ("o: Vec2", "self.n"),
+    ):
+        st = f"a: Vec2, n: c_int, {f}"
+        rs = items + _lib_rs(st, "(Vec2, c_int, Vec2)", call.replace("self.n", arg))
+        assert (_lib_gen(d, rs, header) is None) == (f != "o: c_int"), (f, arg)
+
+    # the header's struct changed
+    root = tmp_path / "corpus"
+    base = root / "Public-Tests" / "B01_synthetic"
+    (root / "Public-Tests" / "B01_organic").mkdir(parents=True)
+    main = str(base / "h_lib" / "runner" / "src" / "main.rs")
+
+    def build(shape: str, header: str) -> str:
+        items, _, state, sig, body, _, _ = _LIB_SHAPES[shape]
+        _lib_case(base / "h_lib", items + _lib_rs(state, sig, body), header)
+        with pytest.raises(SystemExit) as e, tempfile.TemporaryDirectory() as td:
+            battery_lib.build_lib(str(root), "h_lib", main, td)
+        return str(e.value)
+
+    for shape, a, b, s in (
+        ("addr", "uint64_t ab; unsigned long long C;", "uint64_t ab;", "InPt"),
+        ("addr", "long long C;", "long long C; int z;", "InPt"),
+        (
+            "addr",
+            "uint64_t ab; unsigned long long C;",
+            "unsigned long long C; uint64_t ab;",
+            "InPt",
+        ),
+        ("addr", "uint64_t ab;", "int64_t ab;", "InPt"),
+        ("addr", "uint64_t ab;", "uint64_t ba;", "InPt"),
+        ("addr", "unsigned long long C;", "unsigned long C;", "InPt"),
+        ("addr", "unsigned long long C;", "unsigned long long C : 9;", "InPt"),
+        ("addr", "struct in_pt {", "union in_pt {", "InPt"),
+        ("addr", "2 * (2 + 1)", "2 * (2 + 2)", "OutPt"),
+        ("addr", "2 * (2 + 1)", "12 / 2", "OutPt"),
+        ("addr", "tag[2 * (2 + 1)]", "tag[2][3]", "OutPt"),
+        ("addr", "struct in_pt n;", "struct in_pt *n;", "OutPt"),
+        ("by value", "} vec_2;", "} vec_3;\ntypedef int vec_2;", "Vec2"),
+        ("built", "px *px;", "int *px;", "ImgT"),
+        ("built", "px *px;", "px px;", "ImgT"),
+    ):
+        header = _LIB_SHAPES[shape][1]
+        assert a in header, a
+        why = f"no driver, and struct {s} is not the header's"
+        got = build(shape, header.replace(a, b, 1))
+        assert got == f"battery: h_lib: {why}", (a, b)
+    assert build("addr", "int x = ;\n").startswith("battery: h_lib: go.h: ")
+
+    # a hand-written driver, needed then and not with the header's struct
+    drivers = tmp_path / "drivers"
+    drivers.mkdir()
+    (drivers / "h_lib.c").write_text("")
+    monkeypatch.setattr(battery_lib, "_DRIVERS", str(drivers))
+    items, header, state, sig, body, _, _ = _LIB_SHAPES["by value"]
+    rs = items + _lib_rs(state, sig, body)
+    _lib_case(base / "h_lib", rs, header.replace("char Y", "int Y"))
+    battery_lib.check_drivers(str(root))
+    _lib_case(base / "h_lib", rs, header)
+    with pytest.raises(SystemExit) as e:
+        battery_lib.check_drivers(str(root))
+    assert str(e.value) == "battery: h_lib.c: a driver for a run that is a direct call"
+
+
 def test_lib_drivers_named() -> None:
     # each committed driver names its own test case's runner, and has no
     # line of the corpus's notices
