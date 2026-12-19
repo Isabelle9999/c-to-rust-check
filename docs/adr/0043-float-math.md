@@ -54,14 +54,21 @@ the third adds `pow`, whose result C leaves to the library.
   front end. A call or a designator of one that is neither modeled, so in
   the table of library prototypes, nor defined by the program is
   `RejectUnsupported(math.h's <name>)`, declared or not: a declaration
-  without a definition can only mean the library's. A program that defines
-  one itself keeps its own, as before.
-- A modeled name is reserved with external linkage always, and at file
-  scope only where `math.h` is included (7.1.3p1). So a `static` `round`,
-  `floor` or `pow` that a program without the header defines is its own
-  function, and a definition is rejected, as `strtod`'s is, only with
-  external linkage or with the header anywhere in the unit. The rule is
-  every library function's, not the nine's alone. Since a call of `round`
+  without a definition can only mean the library's.
+- A name of 7.12, modeled or not, is reserved with external linkage
+  always, and at file scope only where `math.h` is included (7.1.3p1), and
+  a program that defines a reserved name is undefined (7.1.3p2). So a
+  `static` `round`, `pow` or `cbrt` that a program without the header
+  defines is its own function, and a definition is rejected, as
+  `strtod`'s is, only with external linkage or with the header anywhere in
+  the unit. For a name not modeled the reason is
+  `RejectUnsupported(definition of <name>)`, for a file-scope object's
+  definition too. Running it as an ordinary function gave values the
+  compilers do not: gcc and clang, at `-O0` too, compute `fmax(2, 5)` of
+  a program's own external `fmax` as the library's. The eight macros' names
+  are rejected alike, though C reserves them only with the header: one rule
+  for the table, and no program needs one. For the modeled names the rule
+  is every library function's, not the nine's alone. Since a call of `round`
   is the library's step, the program's function is emitted as `round_1`,
   the renaming ADR 0034 has for an internal function whose name another
   unit uses, and `names` gives messages the source's name.
@@ -154,11 +161,13 @@ C11 7.12.7.4, 7.12.1 and F.10.4.4. `runPow` compares `pow`'s bits and
 and special: no divergence in either. Both take their operands at run
 time, since gcc, at `-O0` too, computes `pow` of two constants, or with a
 constant exponent -1, 0 or 1 or a constant base 1, at translation time: other
-last bits on some inputs, no `ERANGE`, and another result for a signaling
-NaN. There the semantics keeps the library's value and `errno`, as clang's
+last bits on some inputs, no `ERANGE`, another result for a signaling
+NaN and another sign for a negative one. There the semantics keeps the library's value and `errno`, as clang's
 `-O0` does, a row of the deviation table that `test_pow_constant_operands`
 pins. `-fno-builtin-pow` would hide the difference, not settle it, and
-change the base flags every baseline was made with.
+change the base flags every baseline was made with. clang computes `fma` of
+three constants so, with another NaN in some cases, where the semantics
+keeps gcc's `-O0`'s: a row too, which `test_fma_constant_operands` pins.
 
 ## Consequences
 
@@ -193,7 +202,10 @@ declare (`sin`, `exp`, `log`, `hypot` and the rest of 7.12, and the
 `isnormal` and the comparison macros: each is
 `RejectUnsupported(math.h's <name>)`, so the next program that needs one
 names it. The header leaves out `HUGE_VALF`, `math_errhandling` and the
-`FP_` macros too.
+`FP_` macros too. Nor can a unit that includes the header give a parameter
+or a local object one of the nine names it declares, `round` or `floor`:
+`RejectUnsupported(round hides the library function)`, the rule of every
+library function declared, though C allows it and the compilers run it.
 
 A call of `pow` takes some 190 steps, fewer in most special cases, and
 creates about eight memory objects, and a step that stores copies the table of every object the run

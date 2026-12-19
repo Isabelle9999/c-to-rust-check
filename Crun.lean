@@ -182,9 +182,12 @@ def main (args : List String) : IO Unit := do
     | .error (.typeError loc e) => reject out 2 (srcNames prog.names (withLoc prog.file loc s!"TypeError {repr e}"))
     | .ok vp => pure vp
 
+  -- by its emitted name, else by the source's when one function has it
   let entry ← match vp.prog.functions.find? (·.name == fn) with
     | .some f => pure f
-    | .none   => reject out 4 s!"crun: no function named '{fn}'"
+    | .none   => match vp.prog.functions.filter (prog.names.lookup ·.name == some fn) with
+      | [f] => pure f
+      | _   => reject out 4 s!"crun: no function named '{fn}'"
   let argList ← if isMain then pure (mainArgs entry argToks) else match parseArgs entry.params argToks with
     | .some a => pure a
     | .none   => exitWith 4 "crun: bad arguments for entry function"
@@ -200,7 +203,7 @@ def main (args : List String) : IO Unit := do
     | .outOfMemory _ => 8
 
   -- 5. run
-  match initConfig vp fn argList detect stdin with
+  match initConfig vp entry.name argList detect stdin with
   -- a block that cannot be placed before the run: the memory limit
   | .error .OutOfMemory =>
     let r : RunResult := .outOfMemory none

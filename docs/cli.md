@@ -21,7 +21,9 @@ The second form, the entry function `main`, is the program mode below.
   a directory: its `main.c`, else its `prog.c`, then its other `.c` files
   in name order, linked as one program; with neither, its `.c` files in
   name order. A directory with no `.c` file exits 1 naming it.
-- `<fn>` — the name of the function to call.
+- `<fn>` — the name of the function to call: the name the front end
+  emits, else the source's name when exactly one function has it, as a
+  program's own `static int abs(int)`, emitted as `abs_1`, does.
 - `<arg>...` — one decimal integer token per scalar parameter, in
   declaration order. A pointer-to-integer parameter followed by a scalar
   one takes an array, given as `<len> <elem0> <elem1> ...`: the length
