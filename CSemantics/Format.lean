@@ -149,12 +149,13 @@ private def dir (r : List Char) : Except String (Dir × Nat) :=
   | c :: r2 =>
     if c == '*' then bad "assignment suppression"
     else if c == 'L' then bad "long double"
-    else if floating c then bad "a floating conversion"
     else if c == 'n' then bad "the n conversion"
-    else if !"diuoxXcs[%".contains c then bad s!"no conversion {c}"
+    else if !("diuoxXcs[%".contains c || floating c) then bad s!"no conversion {c}"
     else if width == some 0 then bad "a width of 0"
     else if len == some .l && "cs[".contains c then bad "wide characters"
-    else if len.isSome && "cs[%".contains c then bad s!"a length modifier with {c}"
+    -- p11: l for a double
+    else if len.isSome && ("cs[%".contains c || (floating c && len != some .l)) then
+      bad s!"a length modifier with {c}"
     else if c == '%' && k > 1 then bad "anything between % and %"
     else if c == '%' then .ok (.pct, k)
     else if c != '[' then .ok (.conv width len c [] false, k)
@@ -184,9 +185,9 @@ where
 
 -- what a conversion takes (7.21.6.1p8, 7.21.6.2p12): an argument of an
 -- integer type, a double, a string, a pointer, a pointer to an integer
--- object, or a character array
+-- object or to a double (dbl) or float one, or a character array
 inductive Want where
-  | int (it : IntType) | dbl | str | ptr | intPtr (it : IntType) | chars
+  | int (it : IntType) | dbl | str | ptr | intPtr (it : IntType) | fltPtr (dbl : Bool) | chars
   deriving Repr, BEq
 
 -- printf's promoted argument by its length: z, t and j size_t's,
@@ -220,7 +221,7 @@ def Dir.wants : Dir → List Want
     | 'd' | 'i' => [.intPtr ⟨true, objRank len⟩]
     | 'u' | 'o' | 'x' | 'X' => [.intPtr ⟨false, objRank len⟩]
     | 'c' | 's' | '[' => [.chars]
-    | _ => []
+    | c => if floating c then [.fltPtr (len == some .l)] else []
   | _ => []
 
 -- a conversion in messages
@@ -345,9 +346,11 @@ def Spec.fmt (s : Spec) (w : Nat) (left : Bool) (prec : Option Nat) (a : PArg) :
 
 -- a store a scan makes (7.21.6.2p10, p12): an integer conversion's value
 -- before narrowing, the conversion's type, and whether 64 bits and that
--- type hold it; or the bytes c, s and [ store
+-- type hold it; a floating conversion's bits, as a double or a float, and
+-- whether out of range (fltRound); or the bytes c, s and [ store
 inductive Asg where
   | int (v : Int) (t : IntType) (ok : Bool)
+  | flt (dbl : Bool) (b : Nat) (range : Bool)
   | chars (bs : List UInt8)
   deriving Repr, BEq
 
@@ -454,6 +457,38 @@ def fltItem (dbl : Bool) (bs : List UInt8) : Option (Nat × Nat × Bool) :=
     let (e, en) := expo (if hex then 'p' else 'e') (r.drop (pre + n))
     out (pre + n + en) (if hex then fltScale dbl m 2 (e - 4 * f) else fltScale dbl m 10 (e - f))
 
+-- the floating item at r, at most w bytes (p9, p12), as intItem: the bytes
+-- it takes, the longest prefix of a sequence fltItem takes whole, and its
+-- value when fltItem takes them all. glibc takes the byte that breaks an
+-- item begun with n or i too, but none after a whole nan or inf
+private def scanFlt (dbl : Bool) (w : Nat) (r : List UInt8) : Nat × Option Asg :=
+  let cs := (r.take w).map fun b => (Char.ofNat b.toNat).toLower
+  let s := (sign cs).2
+  let cs := cs.drop s
+  -- the bytes cs shares with a word
+  let pre (t : String) := ((cs.zip t.toList).takeWhile fun (a, b) => a == b).length
+  let n := match cs.head? with
+    | some 'i' =>
+      let k := pre "infinity"
+      if k == 3 || k == 8 then k else min (k + 1) cs.length
+    | some 'n' =>
+      let k := pre "nan("
+      let k' := if k == 4 then 4 + ((cs.drop 4).takeWhile fun c => c.isAlphanum || c == '_').length else k
+      if k == 3 then k else min (k' + 1) cs.length
+    | _ =>
+      let (k, p, x) := if "0x".toList.isPrefixOf cs then (16, 2, 'p') else (10, 0, 'e')
+      let (ds, _, n) := mant k (cs.drop p)
+      -- an exponent's digits may be missing
+      let e := match cs.drop (p + n) with
+        | c :: r =>
+          let sg := (sign r).2
+          if ds.isEmpty || c != x then 0 else 1 + sg + ((r.drop sg).takeWhile Char.isDigit).length
+        | [] => 0
+      p + n + e
+  match fltItem dbl (r.take (s + n)) with
+  | some (k, b, range) => (s + n, if k == s + n then some (.flt dbl b range) else none)
+  | none => (s + n, none)
+
 -- C11 7.21.6.2p5-p16: the directives ds over the input bytes inp: the
 -- bytes consumed, the stores in order and the result. white space skips
 -- any white space (p5); an ordinary byte must be the next (p6); every
@@ -491,6 +526,8 @@ where
         if bs.isEmpty then (r, as, k)
         else go ds (r.drop bs.length) (k + 1) (as ++ [.chars (bs ++ [0])])
       else
-        match intItem c ⟨"di".contains c, objRank len⟩ (w.getD r.length) r with
+        let w := w.getD r.length
+        match if floating c then scanFlt (len == some .l) w r
+          else intItem c ⟨"di".contains c, objRank len⟩ w r with
         | (n, some a) => go ds (r.drop n) (k + 1) (as ++ [a])
         | (n, none) => (r.drop n, as, k)

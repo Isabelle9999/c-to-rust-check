@@ -840,7 +840,7 @@ private def charRank : Rank → Bool
 -- a promoted argument's type t takes a conversion's want: an integer of its
 -- rank either signed or unsigned (7.16.1.1p2), a double, a pointer to a
 -- character type, to void or one, or to a modifiable object of the want's
--- rank or a character array
+-- rank, of its floating type, or a character array
 private def wantOk (enumTypes : List CEnumDef) : Want → CType → Bool
   | .int it, t => match resolveIntType enumTypes t with
     | .ok g => (promoteType g).rank == it.rank
@@ -850,6 +850,7 @@ private def wantOk (enumTypes : List CEnumDef) : Want → CType → Bool
   | .ptr, .ptr (.void _) _ => true
   | .ptr, .ptr (.scalar g _) _ => charRank g.rank
   | .intPtr it, .ptr (.scalar g false) _ => g.rank == it.rank
+  | .fltPtr d, .ptr (.float g false) _ => g == d
   | .chars, .ptr (.scalar g false) _ => charRank g.rank
   | _, _ => false
 

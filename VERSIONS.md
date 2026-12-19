@@ -66,7 +66,13 @@ alone or with `l`, take a `double` and print its exact value rounded once
 to the precision, ties to even, as glibc 2.43 does, where each was
 `BadFormat`; the `L` length is rejected as `long double`.  Battery 01's
 results change: 14 more vectors pass, and 5 are rejected for `%llx` of a
-`uint64_t`, not for `%a`.  No baseline changes.
+`uint64_t`, not for `%a`.  And scanf's (7.21.6.2p12): the same letters
+read a `float`, or with `l` a `double`, by `strtod`'s conversion, where
+each was `BadFormat`; an item that is only a prefix of a constant, an
+infinity or a NaN is a matching failure, its bytes consumed, and the byte
+that breaks one begun with `n` or `i` too, as glibc 2.43; a value out of
+range is stored with `errno` `ERANGE` and no trap.  12 more battery
+vectors pass.  No baseline changes.
 
 Semantics version 23 → 24: floating types (ADR 0041).  `float` and
 `double` objects, binary32 and binary64, size and alignment 4 and 8,

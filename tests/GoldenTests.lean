@@ -6471,7 +6471,12 @@ private def runFormats : IO Unit := do
     ("return scanf(\"%hhd\", cs);", "scanf", "%hhd: argument 2 does not have the type it takes"),
     ("return scanf(\"%c\", ip);", "scanf", "%c: argument 2 does not have the type it takes"),
     ("return scanf(\"%5[\", cs);", "scanf", "%5[: an unterminated ["),
-    ("return scanf(\"%lf\", ip);", "scanf", "%lf: a floating conversion"),
+    ("return scanf(\"%lf\", ip);", "scanf", "%lf: argument 2 does not have the type it takes"),
+    ("double d; return scanf(\"%f\", &d);", "scanf", "%f: argument 2 does not have the type it takes"),
+    ("float x; return scanf(\"%lf\", &x);", "scanf", "%lf: argument 2 does not have the type it takes"),
+    ("const float x = 0; return scanf(\"%f\", &x);", "scanf", "%f: argument 2 does not have the type it takes"),
+    ("double d; return scanf(\"%Lf\", &d);", "scanf", "%L: long double"),
+    ("float x; return scanf(\"%hf\", &x);", "scanf", "%hf: a length modifier with f"),
     ("return scanf(\"%n\", ip);", "scanf", "%n: the n conversion"),
     ("return scanf(\"%ls\", cs);", "scanf", "%ls: wide characters"),
     ("return scanf(\"%hs\", cs);", "scanf", "%hs: a length modifier with s"),
@@ -7038,6 +7043,193 @@ private def runScanf : IO Unit := do
     "glibc's value in defined mode, an int store into a long " ++
     "aliasViolation in detection mode; a null or past-the-array store traps nullArg or arrayArg in " ++
     "detection mode and its access's trap in defined mode")
+
+-- scanf's floating conversions (tests/locations/fltscanf.c): c's every
+-- letter, by the three functions into a float and a double, on a few
+-- inputs, and %f and %lf under no width and 1 to 8 on each named one, with
+-- one width on each generated one, give gcc's and clang's result, stored
+-- bits, errno and bytes left at -O0 and -O2 in both modes, and so do f's
+-- defined cases; f's undefined cases trap on their lines; order notes in
+-- Lean only
+private def runFltScanf : IO Unit := do
+  let t0 ← IO.monoMsNow
+  let path := "tests/locations/fltscanf.c"
+  let src ← IO.FS.readFile path
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  if fe.exitCode != 0 then throw (IO.userError s!"float scanf: {fe.stderr}")
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"float scanf: {repr e}"))
+  let one := "1.00000005960464477550"
+  let named : List String := [
+    -- the end, and white space
+    "", "  ", " \t\n\x0b\x0c\r7.5 8", "\n-1\n",
+    -- an item that is no whole constant
+    "1ex", "1e+x", "1e", "1e-", "1e--", "100ergs", "0xg", "0x", "0xx", "-0x", "0x.", "0x.p1", "0x1px", "0x1p+", "0x1.8p-x",
+    "0ex", "+-1", ".x", "-x", "-", "+", ".", "-.", "..1", ".e5", "x", "e5", "--1", ",1",
+    -- where a whole one ends
+    "1.5.2", "1..2", "1e5.2", "1e5e5", "1E+5x", "0x1p3p", "0x1e+1", "0X1P3", "0x.8", "0x1.", "0x1g", "0b1", "0e5", "1.x",
+    "5.", ".5", "-.5e1", "1p3", "1.0L", "1.5f", "1,5", "1_0", "00012", "-0", "1\x802",
+    -- inf and infinity
+    "inf", "-inf", "+INF", "infx", "infinity", "iNfInItYx", "infi", "infin", "infix5", "infinitx5", "i", "ix5", "in", "in5",
+    "in f", "-i", "-ix5",
+    -- nan and nan(chars)
+    "nan", "-nan", "NaNx", "nana", "nan)", "nan (", "nx5", "nax5", "n", "na", "-nx5", "nan(", "nan(12", "nan(12)", "nan(12)x",
+    "-nan(0x12)", "nan()", "nan(_)1", "nan(a-b)5", "nan( 1)", "nan(1.5)", "nan((1)", "nan(1\x80)",
+    -- values, rounded once, and errno
+    "123.456", "0x1p3", "1e999", "-1e999", "1e-999", "-1e-999", "1e39", "3.4028235e38", "3.4028236e38", "1e-45", "7e-46",
+    "0x1p-149", "0x1p-150", "0x1p-1074", "0x1p-1075", "4.9406564584124654e-324", one, "1.000000059604644775390625",
+    "9007199254740993", "0.1", "0x1.fffffffffffff7p-1023", "0x1.fffffffffffff8p-1023", "1e99999999999999999999",
+    "0e99999999999999999999"]
+  -- pieces of constants joined, from a fixed seed
+  let ps : Array String := #["0x", "0X", "0", "1", "9", "12", ".", ".", "e", "E", "p", "P", "+", "-", "a", "F", "x", "i", "n",
+    "in", "na", "inf", "INF", "inity", "infinity", "nan", "nan(", "nan(1", "(", ")", "_", " ", ","]
+  let mut s : UInt64 := 0x7363616e66
+  let mut gen : List String := []
+  for i in List.range 500 do
+    let mut t := ""
+    for _ in List.range (2 + i % 5) do
+      s := lcgStep s
+      t := t ++ ps[(s >>> 33).toNat % ps.size]!
+    gen := t :: gen
+  let rows : List (Nat × String) :=
+    (List.range 48).flatMap (fun op => ["-1.5e1x", "0x1.8p1", "1ex", "nan(7)", "-infinity", "1e999", "1e-60", ""].map (op, ·)) ++
+    (0 :: 1 :: (List.range 8).flatMap fun w => [101 + w, 111 + w]).flatMap (fun op => named.map (op, ·)) ++
+    gen.flatMap fun t => [(0, t), (1, t), (112 + t.length % 7, t)]
+  let key : Nat × String → String := fun (op, t) => s!"op {op} {repr t}"
+  -- a string's bytes, each character below 256 one
+  let bytes (t : String) : List UInt8 := t.toList.map (·.toNat.toUInt8)
+  let str (bs : List UInt8) : String := String.ofList (bs.map (Char.ofNat ·.toNat))
+  let mut got : Array String := #[]
+  for (op, t) in rows do
+    let args : List Arg := [.scalar (vi32 op),
+      .array ((bytes t ++ [0]).map fun x : UInt8 => mkVal mkCharType x.toNat).toArray]
+    let mut outs : List String := []
+    for d in [false, true] do
+      let c ← ofExcept (initConfig vp "c" args d (bytes t) |>.mapError (fun e => s!"float scanf: {key (op, t)}: {repr e}"))
+      match runObs c {} 10000 with
+      | (_, .done (some _), o) => outs := outs ++ [str o.io.out]
+      | (_, r, _) => throw (IO.userError s!"float scanf: {key (op, t)} detect={d}: got {repr r}")
+    match outs with
+    | [a, b] =>
+      if a != b then throw (IO.userError s!"float scanf: {key (op, t)}: {a}, in detection mode {b}")
+      got := got.push a
+    | _ => pure ()
+  -- rows the standard, or glibc's rule, gives by hand: the result, the
+  -- double's bits, errno, the bytes left
+  let m1 := "bff0000000000000"
+  let all := Std.HashMap.ofList (rows.zip got.toList)
+  let hand : List (Nat × String × Int × String × Nat × String) := [
+    (1, "", -1, m1, 0, ""), (1, "  ", -1, m1, 0, ""), (1, "1ex", 0, m1, 0, "x"), (1, "1e+x", 0, m1, 0, "x"),
+    (1, "100ergs", 0, m1, 0, "rgs"), (1, "0xg", 0, m1, 0, "g"), (1, "0x1px", 0, m1, 0, "x"), (1, "0x", 0, m1, 0, ""),
+    (1, "1.5.2", 1, "3ff8000000000000", 0, ".2"), (1, "nan(12)", 1, "7ff800000000000c", 0, ""),
+    (1, "nx5", 0, m1, 0, "5"), (1, "infix5", 0, m1, 0, "5"), (1, "nan(a-b)5", 0, m1, 0, "b)5"), (1, "+-1", 0, m1, 0, "-1"),
+    (1, "0b1", 1, "0000000000000000", 0, "b1"), (1, "infx", 1, "7ff0000000000000", 0, "x"),
+    (1, "1e999", 1, "7ff0000000000000", 34, ""), (1, "-1e-999", 1, "8000000000000000", 34, ""),
+    (111, "0x1p3", 1, "0000000000000000", 0, "x1p3"), (112, "0x1p3", 0, m1, 0, "1p3"),
+    (113, "0x1p3", 1, "3ff0000000000000", 0, "p3"), (114, "0x1p3", 0, m1, 0, "3"),
+    (113, "infinity", 1, "7ff0000000000000", 0, "inity"), (114, "infinity", 0, m1, 0, "nity"),
+    (117, "infinity", 0, m1, 0, "y"), (118, "infinity", 1, "7ff0000000000000", 0, ""),
+    (113, "nan(12)", 1, "7ff8000000000000", 0, "(12)"), (114, "nan(12)", 0, m1, 0, "12)"),
+    (115, "nan(12)", 0, m1, 0, "2)"), (117, "nan(12)", 1, "7ff800000000000c", 0, ""), (113, "-inf", 0, m1, 0, "f"),
+    (114, "123.456", 1, "405ec00000000000", 0, "456"), (112, "nax5", 0, m1, 0, "x5")]
+  for (op, t, want) in (0, one, s!"1 3f800001 {m1} 0 []\n") ::
+      hand.map (fun (op, t, n, b, e, l) => (op, t, s!"{n} bf800000 {b} {e} [{l}]\n")) do
+    if all[(op, t)]? != some want then
+      throw (IO.userError s!"float scanf: {key (op, t)}: expected {repr want}, got {repr all[(op, t)]?}")
+  -- f's cases: stdin and result, those from 14 in defined mode only
+  let cases : List (Int × String × Int) := [(0, "1 2.5\n0x10 -3e1 .5\n", -9949), (0, "1 x", 1010), (0, "", 1),
+    (1, "1.5 x", 111), (2, "", 57078), (3, "", 41234), (4, "", 2536), (5, "", 240), (14, "", 11), (15, "", 11), (16, "", 11),
+    (17, "", 11)]
+  let lineOf (p : String) : Nat := ((src.splitOn "\n").findIdx fun l => (l.splitOn p).length > 1) + 1
+  let run (k : Int) (i : String) (d : Bool) : IO RunResult := do
+    let c ← ofExcept (initConfig vp "f" [.scalar (vi32 k)] d (bytes i) |>.mapError (fun e => s!"float scanf: f({k}): {repr e}"))
+    return (runObs c {} 10000).2.1
+  for (k, i, v) in cases do
+    for d in [false, true] do
+      match ← run k i d, d && k ≥ 14 with
+      | .done (some (.int _ v')), false =>
+        if v' != v then throw (IO.userError s!"float scanf: f({k}) {repr i} detect={d}: expected {v}, got {v'}")
+      | .trapped .aliasViolation (some l), true =>
+        -- the read of allocated storage, not the store
+        let line := lineOf (if k == 17 then "(*p == 0x" else s!"k == {k})")
+        if l.line != line then throw (IO.userError s!"float scanf: f({k}): expected line {line}, got {l.line}")
+      | r, _ => throw (IO.userError s!"float scanf: f({k}) {repr i} detect={d}: expected {v}, got {repr r}")
+  for (k, dt, dm) in ([(10, .nullArg, .nullDeref), (11, .nullArg, .nullDeref), (12, .arrayArg, .oobDeref),
+      (13, .arrayArg, .oobDeref)] : List (Int × Trap × Trap)) do
+    for d in [false, true] do
+      let t := if d then dt else dm
+      match ← run k "1" d with
+      | .trapped t' (some l) =>
+        if t' != t || l.line != lineOf s!"k == {k})" || l.file.isSome then
+          throw (IO.userError s!"float scanf: f({k}) detect={d}: expected {repr t}, got {repr t'} at {repr l}")
+      | r => throw (IO.userError s!"float scanf: f({k}) detect={d}: expected {repr t}, got {repr r}")
+  -- order notes (6.5.2.2p10): two calls that store one object, or both set
+  -- errno; none when neither does
+  for (name, a, b, want) in [
+      ("object", "sscanf(\"1\", \"%lf\", &x)", "sscanf(\"2\", \"%lf\", &x)", [(4, ["sscanf", "sscanf"])]),
+      ("errno", "sscanf(\"1e999\", \"%lf\", &x)", "sscanf(\"1e-99\", \"%f\", &z)", [(4, ["sscanf", "sscanf"])]),
+      ("in range", "sscanf(\"1\", \"%lf\", &x)", "sscanf(\"2\", \"%f\", &z)", [])] do
+    for d in [false, true] do
+      let (_, o) ← runMainSrc ("#include <errno.h>\n#include <stdio.h>\n" ++
+        "static int two(int a, int b) { return a - b; }\n" ++
+        s!"int main(void) \{ double x = 0; float z = 0; int r = two({a}, {b}); return r + (x < z) + (errno < 0); }") [] [] d
+      let notes := o.notes.map fun (l, cs) => ((l.map (·.line)).getD 0, cs)
+      if notes != want then throw (IO.userError s!"float scanf: {name} detect={d}: expected notes {want}, got {notes}")
+  let t1 ← IO.monoMsNow
+  -- against gcc and clang, one driver over every row and f's defined cases,
+  -- its stdin each one's bytes
+  let tmpDir := "/tmp/lean_fltscanf"
+  IO.FS.createDirAll tmpDir
+  let oct (n : Nat) := String.ofList ((Nat.toDigits 8 (n + 512)).drop 1)
+  let lit (t : String) := "\"" ++ String.join ((bytes t).map fun x =>
+    if 32 ≤ x && x < 127 then String.singleton (Char.ofNat x.toNat) else "\\" ++ oct x.toNat) ++ "\""
+  IO.FS.writeFile s!"{tmpDir}/t.c" ("#define _POSIX_C_SOURCE 200809L\n" ++ src ++
+    "static struct { int op; char s[64]; } rows[] = {\n" ++
+    String.join (rows.map fun (op, t) => s!"    \{{op}, {lit t}},\n") ++ "}, cases[] = {\n" ++
+    String.join (cases.map fun (k, i, _) => s!"    \{{k}, {lit i}},\n") ++ "};\n" ++
+    "static FILE *in(char *s) {\n    FILE *p = fmemopen(s, strlen(s), \"r\");\n    if (!p) exit(3);\n    return p;\n}\n" ++
+    "int main(void) {\n    for (unsigned i = 0; i < sizeof rows / sizeof *rows; i++) {\n" ++
+    "        stdin = in(rows[i].s);\n        c(rows[i].op, rows[i].s);\n        fclose(stdin);\n    }\n" ++
+    "    for (unsigned i = 0; i < sizeof cases / sizeof *cases; i++) {\n" ++
+    "        stdin = in(cases[i].s);\n        printf(\"%d\\n\", f(cases[i].op));\n        fclose(stdin);\n    }\n" ++
+    "    return 0;\n}\n")
+  let want := String.join got.toList ++ String.join (cases.map fun (_, _, v) => s!"{v}\n")
+  let mut divs := 0
+  for (cc, name, off) in [("/usr/bin/gcc", "gcc", #["-Wno-nonnull", "-Wno-maybe-uninitialized", "-Wno-stringop-overflow"]),
+      ("/usr/bin/clang", "clang", #["-Wno-nonnull"])] do
+    if !(← System.FilePath.pathExists cc) then
+      throw (IO.userError s!"float scanf: compiler not found: {cc}")
+    for opt in ["-O0", "-O2"] do
+      let bin := s!"{tmpDir}/t_{name}{opt}"
+      let r ← IO.Process.output { cmd := cc, args :=
+        #["-std=c11", "-Wall", "-Wextra", "-Werror"] ++ off ++ #[opt, "-o", bin, s!"{tmpDir}/t.c"] }
+      if r.exitCode != 0 then
+        throw (IO.userError s!"float scanf: {name} {opt} compile failed:\n{r.stderr}")
+      -- bytes, not all of them utf-8
+      let child ← IO.Process.spawn { cmd := bin, stdout := .piped }
+      let out := str (← child.stdout.readBinToEnd).toList
+      let rc ← child.wait
+      if rc != 0 then throw (IO.userError s!"float scanf: {name} {opt}: exit {rc}")
+      if out != want then
+        -- a row ends in ], which no input holds
+        let ls := out.splitOn "]\n"
+        for (r, w, l) in rows.zip (got.toList.zip ls) do
+          if w != l ++ "]\n" then
+            divs := divs + 1
+            if divs ≤ 20 then IO.eprintln s!"float scanf: {key r}: lean={repr w} {name} {opt}={repr l}"
+        if divs == 0 then throw (IO.userError s!"float scanf: {name} {opt}: f's cases: {repr (ls.getLastD "")}")
+  if divs != 0 then throw (IO.userError s!"float scanf: {divs} divergences")
+  -- the elaborated program's render, with translation_validate.sh's flags
+  IO.FS.writeFile s!"{tmpDir}/render.c" (render vp.prog)
+  let rc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra", "-Werror",
+    "-Wno-unused-variable", "-Wno-nonnull", "-c", s!"{tmpDir}/render.c", "-o", s!"{tmpDir}/render.o"] }
+  if rc.exitCode != 0 then throw (IO.userError s!"float scanf: rendered program does not compile: {rc.stderr}")
+  -- out of range in a program that does not link errno
+  match ← runSrc "#include <stdio.h>\nint f(void) { float x = 0; return sscanf(\"1e999\", \"%f\", &x) + (x > 1e38f); }" [] with
+  | .done (some (.int _ 2)) => pure ()
+  | r => throw (IO.userError s!"float scanf: no errno: expected 2, got {repr r}")
+  IO.println s!"float scanf: {rows.length} rows, {named.length} inputs named and {gen.length} generated, each in both modes and four builds, {t1 - t0} ms in lean, {(← IO.monoMsNow) - t1} ms natively"
+  IO.println "float scanf: %f, %e, %g, %a and their capitals read the longest item into a float, or with l a double, rounded once as strtod rounds it, with glibc's result, errno and bytes left for every width, partial item, infinity and NaN, as gcc's and clang's builds read it; a store to an object of another effective type traps in detection mode"
 
 -- program entry (C11 5.1.2.2.1, 5.1.2.2.3, 7.22.4.4): each defined program,
 -- run as main with its argv and stdin, gives its stdout, stderr and status
@@ -9339,7 +9531,10 @@ private def oracleCases : List (Bool × String) := [
   (false, "#include <stdio.h>\nint f(unsigned u){ return printf(\"%zu\", u); }"),
   (false, "#include <stdio.h>\nint f(int k){ return printf(\"%d %d\", k); }"),
   (false, "#include <stdio.h>\nint f(int *p){ return scanf(\"%d %d\", p); }"),
-  (false, "#include <stdio.h>\nint f(int *p){ return scanf(\"%ld\", p); }")]
+  (false, "#include <stdio.h>\nint f(int *p){ return scanf(\"%ld\", p); }"),
+  (true,  "#include <stdio.h>\nint f(float *x, double *d){ return scanf(\"%f %le %5lg\", x, d, d); }"),
+  (false, "#include <stdio.h>\nint f(double *d){ return scanf(\"%f\", d); }"),
+  (false, "#include <stdio.h>\nint f(float *x){ return scanf(\"%lf\", x); }")]
 
 -- our own verdict: frontend-reject or any pipeline error means reject
 private def pipelineAccepts (src : String) (path : String) : IO Bool := do
@@ -10194,6 +10389,7 @@ def main : IO Unit := do
   runPrintf
   runFltPrintf
   runScanf
+  runFltScanf
   runFormats
   runEntry
   runLink

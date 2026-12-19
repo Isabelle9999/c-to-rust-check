@@ -10,9 +10,9 @@ fuel: 10000000
 - vectors: 221
 - UB vectors: 13
 - unmarked UB: 1
-- pass: 163
+- pass: 175
 - fail: 0
-- rejected: 46
+- rejected: 34
 - unsupported (env): 0
 - trapped: 0
 - out of fuel: 0
@@ -20,11 +20,11 @@ fuel: 10000000
 - has_ub: 12
 - no vectors: 1
 
-pass fraction, non-UB vectors: 163/208 (78.4%)
+pass fraction, non-UB vectors: 175/208 (84.1%)
 
-pass fraction, non-UB vectors of test cases neither rejected nor unsupported: 163/163 (100.0%)
+pass fraction, non-UB vectors of test cases neither rejected nor unsupported: 175/175 (100.0%)
 
-test cases passing every non-UB vector: 34/34 (100.0%)
+test cases passing every non-UB vector: 36/36 (100.0%)
 
 ## Rejections
 
@@ -35,7 +35,6 @@ test cases passing every non-UB vector: 34/34 (100.0%)
 | RejectUnsupported(include <math.h>) | 2 | 16 |
 | RejectVLA | 1 | 4 |
 | TypeError TypeError.BadFormat "printf" "%llx: argument 2 does not have the type it takes" | 1 | 5 |
-| TypeError TypeError.BadFormat "scanf" "%f: a floating conversion" | 2 | 12 |
 
 ## Vectors
 
@@ -226,24 +225,24 @@ test cases passing every non-UB vector: 34/34 (100.0%)
 | 034_cast_to_char_ptr_int | test02.json | pass |  | 45 |  |
 | 034_cast_to_char_ptr_int | test03.json | pass |  | 45 |  |
 | 034_cast_to_char_ptr_int | test04.json | pass |  | 45 |  |
-| 035_cast_to_char_ptr_float | test01.json | rejected | TypeError TypeError.BadFormat "scanf" "%f: a floating conversion" |  |  |
-| 035_cast_to_char_ptr_float | test02.json | rejected | TypeError TypeError.BadFormat "scanf" "%f: a floating conversion" |  |  |
-| 035_cast_to_char_ptr_float | test03.json | rejected | TypeError TypeError.BadFormat "scanf" "%f: a floating conversion" |  |  |
-| 035_cast_to_char_ptr_float | test04.json | rejected | TypeError TypeError.BadFormat "scanf" "%f: a floating conversion" |  |  |
-| 035_cast_to_char_ptr_float | test05.json | rejected | TypeError TypeError.BadFormat "scanf" "%f: a floating conversion" |  |  |
-| 035_cast_to_char_ptr_float | test06.json | rejected | TypeError TypeError.BadFormat "scanf" "%f: a floating conversion" |  |  |
+| 035_cast_to_char_ptr_float | test01.json | pass |  | 45 |  |
+| 035_cast_to_char_ptr_float | test02.json | pass |  | 45 |  |
+| 035_cast_to_char_ptr_float | test03.json | pass |  | 45 |  |
+| 035_cast_to_char_ptr_float | test04.json | pass |  | 45 |  |
+| 035_cast_to_char_ptr_float | test05.json | pass |  | 45 |  |
+| 035_cast_to_char_ptr_float | test06.json | pass |  | 45 |  |
 | 036_cast_to_char_ptr_struct | test01.json | pass |  | 111 |  |
 | 036_cast_to_char_ptr_struct | test02.json | pass |  | 111 |  |
 | 037_cast_to_char_ptr_int_no_strict_aliasing | test01.json | pass |  | 49 |  |
 | 037_cast_to_char_ptr_int_no_strict_aliasing | test02.json | pass |  | 49 |  |
 | 037_cast_to_char_ptr_int_no_strict_aliasing | test03.json | pass |  | 49 |  |
 | 037_cast_to_char_ptr_int_no_strict_aliasing | test04.json | pass |  | 49 |  |
-| 038_cast_to_char_ptr_float_no_strict_aliasing | test01.json | rejected | TypeError TypeError.BadFormat "scanf" "%f: a floating conversion" |  |  |
-| 038_cast_to_char_ptr_float_no_strict_aliasing | test02.json | rejected | TypeError TypeError.BadFormat "scanf" "%f: a floating conversion" |  |  |
-| 038_cast_to_char_ptr_float_no_strict_aliasing | test03.json | rejected | TypeError TypeError.BadFormat "scanf" "%f: a floating conversion" |  |  |
-| 038_cast_to_char_ptr_float_no_strict_aliasing | test04.json | rejected | TypeError TypeError.BadFormat "scanf" "%f: a floating conversion" |  |  |
-| 038_cast_to_char_ptr_float_no_strict_aliasing | test05.json | rejected | TypeError TypeError.BadFormat "scanf" "%f: a floating conversion" |  |  |
-| 038_cast_to_char_ptr_float_no_strict_aliasing | test06.json | rejected | TypeError TypeError.BadFormat "scanf" "%f: a floating conversion" |  |  |
+| 038_cast_to_char_ptr_float_no_strict_aliasing | test01.json | pass |  | 49 |  |
+| 038_cast_to_char_ptr_float_no_strict_aliasing | test02.json | pass |  | 49 |  |
+| 038_cast_to_char_ptr_float_no_strict_aliasing | test03.json | pass |  | 49 |  |
+| 038_cast_to_char_ptr_float_no_strict_aliasing | test04.json | pass |  | 49 |  |
+| 038_cast_to_char_ptr_float_no_strict_aliasing | test05.json | pass |  | 49 |  |
+| 038_cast_to_char_ptr_float_no_strict_aliasing | test06.json | pass |  | 49 |  |
 | 039_cast_to_char_ptr_struct_no_strict_aliasing | test01.json | pass |  | 115 |  |
 | 039_cast_to_char_ptr_struct_no_strict_aliasing | test02.json | pass |  | 115 |  |
 | 040_storage_class_auto | test01.json | pass |  | 16 |  |

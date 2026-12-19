@@ -10,7 +10,8 @@ declare `strtod`, `strtof` or `atof`, and the printf and scanf families
 reject their floating conversions. Each of these rounds an exact value
 once to a format, and a later `fma` does too. The first step adds the
 string conversions, and the rounding and the parser that scanf's
-conversions and `fma` will share; the second adds printf's.
+conversions and `fma` will share; the second adds printf's, the third
+scanf's.
 
 ## Decision
 
@@ -53,7 +54,7 @@ conversions and `fma` will share; the second adds printf's.
 - `%f %F %e %E %g %G %a %A`, alone or with `l`, take a `double`
   (`Want.dbl`), and a float argument reaches them promoted. `%L` is
   rejected as `long double`, the type the front end rejects, and any other
-  length as undefined (7.21.6.1p7). scanf's keep their rejection.
+  length as undefined (7.21.6.1p7).
 - The argument is its bits (`PArg.flt`), and its digits are computed from
   the exact value `m * 2^e` on natural numbers, as `n / 10^k`, or for `a`
   as 13 hexadecimal digits. One function, `places`, cuts either to the
@@ -80,7 +81,39 @@ conversions and `fma` will share; the second adds printf's.
   and `#` do nothing, and the `0` flag pads it with spaces (p6). A NaN's
   sign bit prints as `-`, as glibc's `-nan`.
 
+### scanf
+
+- The same eight letters take a pointer to `float`, or with `l` to
+  `double`, its pointee not `const` (`Want.fltPtr`). The other type's
+  pointer is rejected, as gcc and clang reject it: a pointer is not
+  promoted, and the store would be of the wrong size. `%L` is rejected as
+  `long double`.
+- The item is found in two steps (`scanFlt`). The bytes consumed are the
+  longest prefix of some floating item within the width (7.21.6.2p9),
+  which can end where no item does, at `1e+` or `0x`. Then `fltItem` reads
+  those bytes, and they match only when it takes them all. `strtod` gives
+  the shorter item there; scanf cannot, having one byte of push-back, so
+  `1ex` is a failure that leaves `x`.
+- The value, its one rounding and its range flag are `fltItem`'s, so scanf
+  and `strtod` cannot differ on an item both take.
+- In an item begun with `n` or `i`, glibc also consumes the byte that
+  breaks it, where p9 leaves that byte unread. gcc's and clang's builds
+  both do, and a program sees it in its next read, so the semantics
+  follows glibc and the choice is a row of the deviation table, as
+  `%#g`'s is.
+- A value out of range is stored, an infinity, a subnormal or a zero, with
+  `ERANGE` in `errno`, and does not trap `scanRange`: the object can hold
+  it (7.21.6.2p10).
+- The store is a store by the program, as an integer conversion's:
+  `aliasViolation` in detection mode where the object's declared type
+  refuses it, and allocated storage takes the floating type. It is an arm
+  of `ioCall`, so `Step`, `step?` and `step_iff` gain no case.
+
 ## Grounds
+
+C11 7.21.6.2p9-p12 for scanf: gcc's and clang's builds against glibc 2.43,
+at `-O0` and `-O2`, give the result, the stored bits, `errno` and the
+bytes left that the semantics gives on each of `runFltScanf`'s 4080 rows.
 
 C11 7.21.6.1p4-p8 and F.5 for printf: gcc's and clang's builds against
 glibc 2.43, at `-O0` and `-O2`, print every byte `runFltPrintf` compares,
@@ -103,8 +136,9 @@ Schema 28 and semantics version 25. `stdlib.h` declares the three, and a
 program that reads numbers with them runs. No corpus baseline changes.
 printf's conversions, within version 25, let 14 more battery vectors run,
 and each passes; `042_float_union`, past its `%a`, is rejected for `%llx`
-of a `uint64_t`, and the battery's other floating rejections are scanf's
-conversions and `math.h`. `atof` of a value out of `double`'s
+of a `uint64_t`. scanf's, within version 25 too, let 12 more run, and each
+passes; the battery's other floating rejections are `math.h`'s. `atof` of
+a value out of `double`'s
 range, undefined in C (7.22.1p1), is not trapped, a row of the deviation
 table beside `atol`'s.
 
@@ -113,6 +147,11 @@ table beside `atol`'s.
 For printf, Lean's own `Float.toString`: it gives neither a chosen
 precision nor every digit. Rounding the 17 digits that identify a
 `double`: two roundings, wrong near ties and at any longer precision.
+
+For scanf, giving `fltItem`'s shorter item and leaving the rest: `1ex`
+would store 1 and leave `ex`, which neither p9 nor glibc 2.43 does.
+Leaving the byte that breaks `nx` unread, as p9 has it: every native build
+would differ on the next read.
 
 C library units, as `strtol` is: correct rounding needs integers of over a
 thousand bits, so the unit would hold its own big arithmetic, run step by

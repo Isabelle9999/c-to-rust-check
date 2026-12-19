@@ -231,7 +231,8 @@ end
 -- stores (7.21.7.2p2), fread from stdin (7.21.8.1p2), and sprintf and
 -- snprintf (7.21.6.5p2, 7.21.6.6p2);
 -- the string puts and fputs read, and each %s string printf's family
--- reads (printfOut); each object scanf's family stores and the string
+-- reads (printfOut); each object scanf's family stores, errno when a
+-- floating one is out of range, and the string
 -- sscanf reads (scanIn); the bytes strtod, strtof and atof read
 -- (strtodIn), the end stored and errno when out of range; the bytes 7.24's copying functions read and
 -- store, by strAt and strUpTo as heapCall reads them, and strcat's and
@@ -247,7 +248,7 @@ def ioFoot (c : Config) : CExpr → List (Bool × Nat × Nat)
         | .error _ => []
       -- the %s strings' bytes, and the output's length
       -- errno, which a length past INT_MAX (printfRes) or a value out of
-      -- range (strtodCall) sets
+      -- range (strtodCall, scanCall) sets
       let en : List (Bool × Nat × Nat) := match c.statics["errno"]? with
         | some (_, b) => [(true, 8 * (objPtr m b).addr, 32)]
         | none => []
@@ -262,6 +263,7 @@ def ioFoot (c : Config) : CExpr → List (Bool × Nat × Nat)
         match scanIn false m fv inp with
         | .ok (_, ss, _) => (ss.zip as).flatMap fun
             | (.int _ _ _, .ptr t q) => st q (typeSize t)
+            | (.flt _ _ r, .ptr t q) => st q (typeSize t) ++ (if r then en else [])
             | (.chars bs, .ptr _ q) => st q bs.length
             | _ => []
         | .error _ => []

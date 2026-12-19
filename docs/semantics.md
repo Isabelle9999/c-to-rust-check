@@ -592,6 +592,7 @@ this semantics does.
 | `%#g` or `%#G` of a value below 10^P, P the precision, that rounds to 10^P (`printf("%#g", 999999.5)`; 7.21.6.1p6, p8) | The zeros are kept: `1.00000e+06` | They are removed and the point kept, `1.e+06`, in both modes, as glibc 2.43 prints it; every other `#` result keeps its zeros (§5.21) |
 | A converted value that the object a scanf conversion stores to cannot represent (`sscanf("99999999999", "%d", &i)`, `%u` of `-1`, `%hhd` of 300; 7.21.6.2p10) | Undefined behavior | Defined mode stores glibc's value, strtol's or strtoul's over 64 bits, saturated, reduced modulo 2^N to the object's width; detection mode traps `.trapped .scanRange`, J.2 165, on the call (§5.21) |
 | A scanf integer conversion into an object of its rank and the other signedness (`%d` into an `unsigned int *`, `%u` into an `int *`, `%hhd` into an `unsigned char *`; 7.21.6.2p12), accepted by the type check as gcc and clang accept it without `-Wformat-signedness` | Undefined behavior | Defined mode stores glibc's value reduced modulo 2^N to the object's width; detection mode traps `.trapped .scanRange`, J.2 165, on the call, whatever the value (§5.21) |
+| A scanf floating conversion's input item begun with `n` or `i`, after any sign, and broken before it is whole (`%f` of `nx5`, `infix5` or `nan(a-b)5`; 7.21.6.2p9) | The item is the longest prefix of a matching sequence and the byte after it stays unread: `x5`, `x5` and `-b)5` are left | The byte that breaks it, within the width, is consumed too, in both modes, as glibc 2.43 reads it: `5`, `5` and `b)5` are left. The matching failure is C's, and after a whole `inf`, `infinity`, `nan` or `nan(chars)` the next byte is left (§5.21) |
 | `sprintf` or `snprintf` whose destination overlaps a `%s` argument (7.21.6.6p2, 7.21.6.5p2) | Undefined behavior | Not detected: the output is formed from the arguments before any byte is stored, so the call stores that output and does not trap (§5.21) |
 | `sscanf` whose string overlaps a `%s`, `%[` or `%c` destination (7.21.6.7p2) | Undefined behavior | Not detected: the string is read to its null before any store, so the stores are of the bytes as they were (§5.21) |
 | `abs`, `labs` or `llabs` of its type's minimum (7.22.6.1p2), and `div`, `ldiv` or `lldiv` of the minimum by -1 (7.22.6.2p2) | Undefined behavior | `abs` wraps to the minimum in defined mode, as glibc gives, and is `.trapped .signedOverflow`, J.2 36, in detection mode, from the library's own negation; `div` is `.trapped .divOverflow` in both modes, from its `/`; each at the program's call. J.2's own 7.22.6 entry is not the one reported (§5.22) |
@@ -1209,7 +1210,8 @@ reports those, and still gives its result (ADR 0021):
   stdin the bytes it stores, the request's or all stdin has, the lesser, and for `puts`, `fputs`
   and printf's family each string they read, a `%s` string with its null
   or its precision's bytes, as `printfOut` reads them (§5.21); for scanf's
-  family each object it stores, and for `sscanf` its string with its
+  family each object it stores, `errno`'s bytes when a floating value is
+  out of range, and for `sscanf` its string with its
   null, as `scanIn` scans them (§5.21); for `strtod`, `strtof` and `atof`
   the bytes of the string they read, as `strtodIn` reads them, the 8 bytes
   of a non-null end they store, and `errno`'s when the value is out of
@@ -3626,7 +3628,9 @@ there.
   no effect (7.21.6.1p7).  scanf: `d` and `i` a
   pointer to `signed char`, `short`, `int`, `long` or `long long` by the
   length (`z`, `t` and `j` `long`), `u`, `o`, `x` and `X` to the unsigned
-  ones; `c`, `s` and `[` a character array.
+  ones; `f`, `F`, `e`, `E`, `g`, `G`, `a` and `A` a pointer to `float`
+  with no length and to `double` with `l` (7.21.6.2p11); `c`, `s` and `[`
+  a character array.
 - **Argument types.**  Each argument's promoted type must take its
   conversion: for an integer, the type or the one of the same rank with
   the other signedness (7.16.1.1p2), so `%u` of an `int`, `%d` of an
@@ -3639,7 +3643,9 @@ there.
   `unsigned int *` is accepted here and traps `scanRange` at its store in
   detection mode (7.16.1.1p2's counterparts are `va_arg`'s values, not a
   pointer's pointee, and 7.21.6.2p12 gives `d` a pointer to a signed
-  integer: the store is undefined, J.2 165); for `c`, `s`
+  integer: the store is undefined, J.2 165); for scanf's floating
+  conversions, a pointer to the type itself, the pointee not `const`; for
+  `c`, `s`
   and `[`, a pointer to a non-`const` character type.  Anything else is
   `BadFormat <callee> "<conversion>: argument <n> does not have the type
   it takes"`, `n` the argument's place in the call from 1: `%f` of an
@@ -3647,7 +3653,8 @@ there.
   of an `int` or a `long` the other way, `%s` or `%p` of an `int *`,
   `%zu` of an `unsigned int`, scanf's `%ld` into an `int *`, `%d` into a
   `const int *` or of an `int`, `%hhd` into a `char *` (plain `char` is
-  not `signed char`), `%c` into an `int *` (J.2: the argument is not of
+  not `signed char`), `%c` into an `int *`, `%f` into a `double *` or a
+  `const float *`, `%lf` into a `float *` (J.2: the argument is not of
   the type the conversion takes, 7.21.6.1p9, 7.21.6.2p13).  Fewer
   arguments after the format than it takes is `"too few arguments"`
   (7.21.6.1p2); more are evaluated and ignored, as p2 and 7.21.6.2p2 say.
@@ -3679,14 +3686,14 @@ there.
 - **Rejected in a scanf format**, the same way: `*`, assignment
   suppression (`assignment suppression`: no argument to check its
   conversion's type against is the one case it leaves, and the corpus
-  does not use it); a floating conversion (`a floating conversion`: not
-  modeled yet); the `L` length (`long double`); `n`; any other
+  does not use it); the `L` length (`long double`); `n`; any other
   conversion byte, `p` among them; a width of 0 (`a width of 0`,
   7.21.6.2p3); `l` with `c`, `s` or `[` (`wide characters`); another
-  length with `c`, `s`, `[` or `%`; a width or length between `%` and `%`;
+  length with `c`, `s`, `[` or `%`, or any but `l` with a floating
+  conversion; a width or length between `%` and `%`;
   a `[` with no closing `]` (`an unterminated [`).  gcc and clang reject
   a width of 0, an unterminated `[` and the pointer mismatches but `%hhd`
-  into a `char *` (clang accepts it), and accept `*` and `%lf`; gcc's
+  into a `char *` (clang accepts it), and accept `*`; gcc's
   `-pedantic-errors` rejects `%d` into an `unsigned int *`, which is
   accepted here, as gcc and clang accept it without
   `-Wformat-signedness`, and traps at its store in detection mode.
@@ -3852,6 +3859,30 @@ stores.
   `o`, `x` and `X` (a negated magnitude reduced modulo 2^64, so `%u` of
   `-1` is `ULONG_MAX`), over 64 bits, saturated at the 64-bit limits when
   the magnitude passes them.
+- **Floating conversions** (p12; `scanFlt`).  All eight letters read the
+  same items, those `strtod` reads (§5.22), case ignored: an optional
+  sign, then a decimal constant, a hexadecimal one after `0x`, `inf` or
+  `infinity`, or `nan` or `nan(chars)`, all within the width.
+  - The bytes consumed are the longest prefix of some such item, and they
+    match only when they are one whole, that is, when `fltItem` takes all
+    of them.  So `1.5.2` gives 1.5 and leaves `.2`, `0b1` 0 and leaves
+    `b1`, and `nan(12)` is taken whole, but `1ex`, `1e+x` and `0x1px`
+    fail leaving `x`, `100ergs` leaving `rgs`, `0xg` leaving `g`, and a
+    lone `0x`, `infi`, `nan(` and `nan(12` fail with nothing left, where
+    `strtod` would give the shorter item.  A width cuts an item as the end
+    does: `0x1p3` gives 0 under a width of 1, fails under 2 and 4, and
+    gives 1 under 3.
+  - In an item begun with `n` or `i` glibc also consumes the byte that
+    breaks it, if the width has room: `nx5` and `infix5` leave `5`,
+    `nan(a-b)5` `b)5`.  After a whole `nan`, `nan(chars)`, `inf` or
+    `infinity` the next byte is left, `x` of `infx`.  C leaves that byte
+    unread in both (p9; §5's deviation table).
+  - The value is `fltItem`'s, rounded once to the object's type: `%f` of
+    `1.00000005960464477550` stores `0x3f800001`.  Out of range it is an
+    infinity, a subnormal or a zero, which the object holds, so nothing is
+    undefined (p10) and nothing traps in either mode; `errno` is `ERANGE`
+    (34), as `strtod` sets it, where the program links `errno`
+    (`setErrno`), and the assignment counts.
 - **Characters** (p12).  `c` reads exactly its width, default 1, white
   space included, and stores no null; the end before the width stores the
   bytes read and is an input failure (`%5c` of `ab` stores `ab` and gives
@@ -3871,11 +3902,12 @@ stores.
   as every access through a pointer argument; §5.22), and in detection
   mode a type the object's
   effective type refuses `aliasViolation` (`effTypeOk`, as `storeAt`;
-  6.5p7, 7.21.6.2p10); `c`'s, `s`'s and `[`'s bytes by
+  6.5p7, 7.21.6.2p10); a floating value by `storeVal`, under the same
+  checks and with the same record; `c`'s, `s`'s and `[`'s bytes by
   `storeChars`, so a string longer than its array is `oobDeref` at the
   first byte past it, `arrayArg` in detection mode.  The stores before a
   trap are made.
-- **Out of range** (p10).  A value outside 64 bits, the conversion's
+- **Out of range** (p10).  An integer outside 64 bits, the conversion's
   type, or the object's type (`%u` into an `int *` of `3000000000`) is
   undefined: detection mode traps `scanRange` (J.2 165) on the call, and
   defined mode stores glibc's value, the saturated one reduced modulo 2^N
@@ -3902,7 +3934,9 @@ stores.
   table).
 - **Footprints** (§5.7): `scanf` and `fscanf` write stdin's position and
   each object they store, `sscanf` reads its string with its null and
-  writes each object it stores; so two `scanf` calls in one expression and
+  writes each object it stores, and all three write `errno` for a floating
+  value out of range; so two `scanf` calls in one expression, two `sscanf`
+  calls that store one object, and
   an `sscanf`'s store beside a read of its object are order notes.
 
 The input arms change only stdin's position, so `ioCall_extends` covers
@@ -3984,6 +4018,26 @@ scanf interceptor, and none for any in-range defined case; it does not
 report the unterminated `sscanf` string, which glibc reads with its own
 `strlen`, out of ASan's reach.  In Lean only: the order notes above.
 
+`runFltScanf` (over `tests/locations/fltscanf.c`) makes one conversion of
+an input in both modes and compares the result, the bits of a `float` and
+a `double`, `errno` and the bytes left on stdin with gcc and clang at
+`-O0` and `-O2`, 4080 rows: each of the eight letters, with and without
+`l`, through `scanf`, `fscanf` and `sscanf`, on eight inputs; `%f` and
+`%lf` with no width and under each width from 1 to 8 on 122 named inputs,
+empty and white-space ones, each item above, values at `float`'s and
+`double`'s limits, halfway between two neighbours and out of range; and,
+from a fixed seed, 500 joined from pieces of constants.  Its single cases,
+compared too: a loop that reads numbers to the end of stdin, a failure
+after one assignment, floating conversions beside others, stores into
+members, elements and allocated storage, `errno` kept by an exact
+subnormal and set by an overflow, and stores into an object of another
+type, `%lf` into a `long`, `%f` into an `int` and into a `double`, which
+trap `aliasViolation` on their lines in detection mode, as does reading as
+a `long` the allocated storage a `%lf` stored.  A null destination and one
+past its array trap `nullArg` and `arrayArg` in detection mode,
+`nullDeref` and `oobDeref` in defined mode.  In Lean only: those traps,
+the order notes, and an overflow in a program that does not link `errno`.
+
 `runFormats` accepts a function using each printf conversion with
 each flag C gives it a meaning for, widths, precisions, `*` for both and
 each length, each scanf conversion with widths and lengths, white space,
@@ -3993,7 +4047,7 @@ and the counterparts, and compiles its render with gcc under
 `char *` and `%s` of a `const unsigned char *`; finds the elaborated call's
 `char`, `short`, `unsigned char` and `_Bool` arguments cast to `int`, an
 array and a `long` as they are, and the format under its `const char *`
-cast; and rejects fifty-six calls each with its `BadFormat` callee and
+cast; and rejects sixty-one calls each with its `BadFormat` callee and
 message, `printf()` and `snprintf(b, 4)` with `ArityMismatch`,
 `fprintf("x", "y")` with a type error, and a `void` call's value after
 the format with `IncompleteType`; and runs a static initialized to
@@ -4003,8 +4057,10 @@ accepted function with `%hhd` of an `int`, `%u` of an `int`, `%d` of an
 `%jd` and `%td` of a `long`, `%x` of an `int`, `%c` of an `unsigned int`,
 and scanf's `%c` into an `unsigned char *`, `%s` into a `signed char *` and
 `%3[a-z]`, one with `%f` of a `double` and of a `float`, `%+.3e`, `%#g`,
-`%-12a` and `%0*.*lf`, and twenty-one rejected ones, `%f` of an `int` and
-`%d`, `%hf` and `%Lf` of a `double` among them, gcc and clang agreeing.
+`%-12a` and `%0*.*lf`, one with scanf's `%f`, `%le` and `%5lg`, and
+twenty-three rejected ones, `%f` of an `int`, `%d`, `%hf` and `%Lf` of a
+`double`, and scanf's `%f` into a `double *` and `%lf` into a `float *`
+among them, gcc and clang agreeing.
 pytest:
 `tests/test_frontend.py::test_format_decls`.
 
@@ -4037,8 +4093,7 @@ value outside its type or a counterpart not representable in both, since
 a DEFINED vector runs without a trap in detection mode; those stay
 `runPrintf`'s and `runScanf`'s.
 
-**Not supported**: scanf's floating conversions, `long double`'s `L`
-length, `%n`, scanf's `*`, wide
+**Not supported**: `long double` and its `L` length, `%n`, scanf's `*`, wide
 characters, a format that is not a string literal, a program's own
 variadic functions, and the positional `%n$` forms, which C does not
 define.
@@ -4724,7 +4779,9 @@ ADR `0041-floats.md`.  `float` and `double` are the real floating types
   (`argPromote`): an argument past a prototype's parameters, as in
   `printf`'s `...`, is cast to `double` (`castArgsAt`), so `printf("%d",
   f)` with a `float` `f` is `BadFormat` as for a `double`, and `%f`
-  prints either (§5.21).  A call
+  prints either (§5.21).  A pointer is not promoted, so scanf's `%f` takes
+  a `float *` and its `%lf` a `double *`, neither the other's (§5.21).  A
+  call
   through a declaration without a prototype passes each argument
   promoted: it is a call through the definition's prototype when every
   promoted argument's type is its parameter's (`matchNp`), so a `float`
@@ -5014,24 +5071,20 @@ results give two pass fractions, over every vector not marked `has_ub`,
 and the passes among the vectors not marked `has_ub` of the test cases
 neither rejected nor unsupported over those vectors, then the test cases
 neither rejected nor unsupported whose every vector not marked `has_ub`
-passes, over those with such a vector.  At the pinned commit 163
-vectors pass, 46 are rejected (one of them marked `has_ub`), 12 more are
-marked `has_ub`, and none fails, traps or runs out of fuel: 163/208
-(78.4%) of the vectors not marked `has_ub` pass, 163/163 (100.0%) of
-those of accepted test cases, and 34/34 (100.0%) accepted test cases
+passes, over those with such a vector.  At the pinned commit 175
+vectors pass, 34 are rejected (one of them marked `has_ub`), 12 more are
+marked `has_ub`, and none fails, traps or runs out of fuel: 175/208
+(84.1%) of the vectors not marked `has_ub` pass, 175/175 (100.0%) of
+those of accepted test cases, and 36/36 (100.0%) accepted test cases
 pass every such vector, one passing vector being the undefined `atoi`
 above.  `008_long_run`'s only vector is `76.json.bak`, set aside in the
 corpus, so it has no vectors.
 
-**Rejection reasons.**
+**Rejection reasons.**  Floating types, constants and conversions are
+read (§5.21, §5.23), so none of them is a reason.  A program naming `long
+double` is rejected as `RejectLongDouble` and one naming a `_Complex` type
+as `RejectComplex`; no test case at the pinned commit names either.
 
-- `TypeError.BadFormat`, a floating conversion: the program reads a
-  floating value with `scanf`'s `%f`, which formatted input does not
-  convert yet (§5.21).  Floating
-  types and constants themselves are read (§5.23), so a floating
-  constant is no longer a reason.  A program naming `long double` is
-  rejected as `RejectLongDouble` and one naming a `_Complex` type as
-  `RejectComplex`; no test case at the pinned commit names either.
 - `TypeError.BadFormat`, `%llx: argument 2 does not have the type it
   takes`: `042_float_union` prints a `uint64_t`, `unsigned long` on
   x86-64, with `%llx`, which takes an `unsigned long long`

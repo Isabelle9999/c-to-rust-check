@@ -685,16 +685,23 @@ def scanIn (det : Bool) (mem : Mem) (fv : Value) (inp : List UInt8) :
   -- checkFormat parsed it first
   | .error _ => throw (.notCore "format")
 
+-- v in errno where the program links it (7.5p3)
+def setErrno (mem : Mem) (statics : Std.HashMap String (CType × BlockId)) (v : Int) : Except Trap Mem :=
+  match statics["errno"]? with
+  | some (_, b) => (store mem (objPtr mem b) (.int ⟨true, .int_⟩ v)).mapError memTrap
+  | none => pure mem
+
 -- scanIn, then each store through its pointer in vs, in order (p10): an
 -- integer at the pointee's type by store, a value 64 bits, the
 -- conversion's type or the object's cannot hold, or an object of the
 -- conversion's other signedness (p12), scanRange in detection mode, else
 -- as glibc stores it, reduced to the object's width; a type the
 -- object's effective type refuses aliasViolation there, by effTypeOk as
--- storeAt; c's, s's
+-- storeAt; a floating value by storeVal, checked so too, ERANGE (34) in
+-- errno when out of range, as strtod's and no trap; c's, s's
 -- and ['s bytes by storeChars. the memory, the bytes consumed, the result
-def scanCall (det : Bool) (mem : Mem) (fv : Value) (inp : List UInt8) (vs : List Value) :
-    Except Trap (Mem × Nat × Int) := do
+def scanCall (det : Bool) (mem : Mem) (statics : Std.HashMap String (CType × BlockId)) (fv : Value)
+    (inp : List UInt8) (vs : List Value) : Except Trap (Mem × Nat × Int) := do
   let (n, st, r) ← scanIn det mem fv inp
   return (← go mem st vs, n, r)
 where
@@ -707,6 +714,11 @@ where
         effTypeOk det mem t p
         let m ← (store mem p (.int it (mkVal it v).toIntVal)).mapError memTrap
         go (if det then recordEffTy m t p else m) as vs
+    | .flt dbl b range :: as, .ptr t p :: vs => do
+        effTypeOk det mem t p
+        let m ← storeVal mem p (.flt dbl b)
+        let m ← if range then setErrno m statics 34 else pure m
+        go (if det then recordEffTy m t p else m) as vs
     | .chars bs :: as, .ptr _ p :: vs => do go (← storeChars det mem p bs) as vs
     | _, _ => throw (.notCore "io-args")
 
@@ -715,12 +727,6 @@ def IOState.put (io : IOState) (n : Nat) (bs : List UInt8) : IOState :=
   if n == 1 then { io with outRev := bs.reverse ++ io.outRev }
   else if n == 2 then { io with errRev := bs.reverse ++ io.errRev }
   else io
-
--- v in errno where the program links it (7.5p3)
-def setErrno (mem : Mem) (statics : Std.HashMap String (CType × BlockId)) (v : Int) : Except Trap Mem :=
-  match statics["errno"]? with
-  | some (_, b) => (store mem (objPtr mem b) (.int ⟨true, .int_⟩ v)).mapError memTrap
-  | none => pure mem
 
 -- 7.21.6.1p14: the value printf's family gives for n bytes; past INT_MAX
 -- -1, and EOVERFLOW (75) in errno where the program links it, as glibc's
@@ -911,16 +917,16 @@ def ioCall (mem : Mem) (env : Env) (files : Std.HashMap BlockId Nat)
       let (m, v) ← res (← (storeChars env.detect mem q (bs.take (n - 1).toNat ++ [0])).mapError arg) bs
       return (m, io, some v)
   | .scanf, fv :: as =>
-      let (m, n, r) ← (scanCall env.detect mem fv io.stdin as).mapError arg
+      let (m, n, r) ← (scanCall env.detect mem statics fv io.stdin as).mapError arg
       return (m, { io with stdin := io.stdin.drop n }, some (int r))
   | .fscanf, f :: fv :: as =>
       let k ← file f
       if k != 0 then return (mem, io, some (int (-1)))
-      let (m, n, r) ← (scanCall env.detect mem fv io.stdin as).mapError arg
+      let (m, n, r) ← (scanCall env.detect mem statics fv io.stdin as).mapError arg
       return (m, { io with stdin := io.stdin.drop n }, some (int r))
   | .sscanf, sv :: fv :: as =>
       let bs ← str sv
-      let (m, _, r) ← (scanCall env.detect mem fv bs as).mapError arg
+      let (m, _, r) ← (scanCall env.detect mem statics fv bs as).mapError arg
       return (m, io, some (int r))
   | .strtod, [.ptr _ p, .ptr _ q] | .strtof, [.ptr _ p, .ptr _ q] =>
       let (m, v) ← (strtodCall env.detect mem statics (g == .strtod) p q).mapError arg
