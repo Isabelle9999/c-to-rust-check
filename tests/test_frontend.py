@@ -2877,6 +2877,112 @@ def test_math_lib_decls(tmp_path: Any) -> None:
         ), f"{src}: {result.stderr.strip()}"
 
 
+_OWN_ROUND = "static double round(double x) { return x + 1; }\n"
+_OWN_POW = "static double pow(double x, double y) { return x * y; }\n"
+
+# each with the names its functions are emitted by
+_OWN_FNS = [
+    (
+        _OWN_ROUND + _OWN_POW + "double f(void) { return pow(round(1), 2); }\n",
+        ["round_1", "pow_1", "f"],
+    ),
+    # an earlier declaration's linkage (6.2.2p4, p5)
+    (
+        "static double round(double);\ndouble f(void) { return round(1); }\n"
+        "double round(double x) { return x + 1; }\n",
+        ["f", "round_1"],
+    ),
+    # a designator, and a declaration in a block
+    (
+        _OWN_ROUND + "double f(void) {\n  double round(double);\n"
+        "  double (*p)(double) = round;\n  return p(1) + round(2);\n}\n",
+        ["round_1", "f"],
+    ),
+    # a header that does not declare it
+    (
+        "#include <stdio.h>\nstatic int strlen(const char *s) { return *s; }\n"
+        'int f(void) { return strlen("a"); }\n',
+        ["strlen_1", "f"],
+    ),
+]
+
+_OWN_REJECTS = [
+    # 7.1.3p1: reserved once the header is included, anywhere in the unit
+    ("#include <math.h>\n" + _OWN_ROUND, "2:15", "definition of round"),
+    (_OWN_ROUND + "#include <math.h>\n", "1:15", "definition of round"),
+    # external linkage, its own or an earlier declaration's
+    (_OWN_ROUND[len("static ") :], "1:8", "definition of round"),
+    ("double round(double);\n" + _OWN_ROUND, "2:15", "definition of round"),
+    ("static double round(double);\n", "1:15", "storage static on round"),
+    (
+        "static void __lib_nonnull(const void *p) { (void)p; }\n",
+        "1:13",
+        "definition of __lib_nonnull",
+    ),
+    # 6.5.1p2
+    (
+        "double g(void) { return round(1); }\n" + _OWN_ROUND,
+        "1:25",
+        "round undeclared",
+    ),
+    ("double g(void) { return pow(1, 2); }\n" + _OWN_POW, "1:25", "pow undeclared"),
+    (
+        "double (*g(void))(double) { return round; }\n" + _OWN_ROUND,
+        "1:36",
+        "round undeclared",
+    ),
+    # 6.7p3
+    ("static int round;\n" + _OWN_ROUND, "2:15", "definition of round"),
+    (_OWN_ROUND + "static int round;\n", "2:12", "round declared as an object"),
+    (
+        _OWN_ROUND + "enum { round = 2 };\n",
+        "2:8",
+        "round declared as an enumeration constant",
+    ),
+]
+
+
+def test_own_lib_names(tmp_path: Any) -> None:
+    """A static function a program defines under a library function's name,
+    no header declaring it included (7.1.3p1), is the program's own: renamed,
+    each use naming it, nothing linked or put in libs for it, another unit's
+    use of the name the library's; any other definition of one rejected, and
+    each use or redeclaration C rejects."""
+    path = tmp_path / "t.c"
+    for src, fns in _OWN_FNS:
+        path.write_text(src)
+        data = _export(path)
+        assert [fn["name"] for fn in data["functions"]] == fns, src
+        own = {n: n[:-2] for n in fns if n != "f"}
+        assert data["names"] == own, src
+        assert not set(own.values()) & set(data.get("libs", [])), src
+        used = {
+            e["name"]
+            for fn in data["functions"]
+            for e in _collect_exprs(fn["body"])
+            if e.get("kind") in ("call", "var")
+        }
+        assert used - {"p", "s", "x", "y"} == set(own), src
+    # another unit's round is the library's
+    path.write_text(_OWN_FNS[0][0])
+    (tmp_path / "b.c").write_text(
+        "#include <math.h>\ndouble g(double x) { return round(x); }\n"
+    )
+    data = _export(path, tmp_path / "b.c")
+    g = next(fn for fn in data["functions"] if fn["name"] == "g")
+    calls = [e["name"] for e in _collect_exprs(g["body"]) if e.get("kind") == "call"]
+    assert calls == ["round"]
+    assert data["libs"] == _MATH_LIB
+    for src, loc, error in _OWN_REJECTS:
+        path.write_text(src + "int h(void) { return 0; }\n")
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+        )
+        assert result.returncode == 2, src
+        want = f"{path}:{loc}: RejectUnsupported({error})"
+        assert result.stderr.strip() == want, src
+
+
 _MATH_REJECTS = [
     ("#include <math.h>\ndouble f(double x) { return sin(x); }", "math.h's sin"),
     ("#include <math.h>\nfloat f(float x) { return cosf(x); }", "math.h's cosf"),

@@ -788,6 +788,40 @@ def test_crun_source_names(tmp_path: Path) -> None:
             assert json.loads(o.read_text())["message"].endswith(want), units
 
 
+_OWN_LIB = (
+    "#include <stdio.h>\n"
+    "static double round(double x) { return x + 1; }\n"
+    "static double pow(double x, double y);\n"
+    "static double twice(double x, double (*g)(double)) {\n"
+    "  double pow(double, double);\n"
+    "  return g(pow(x, 2));\n"
+    "}\n"
+    "static double pow(double x, double y) { return x * y; }\n"
+    "int main(void) {\n"
+    '  printf("%a %a %a\\n", round(1.5), pow(4, 3), twice(1.25, round));\n'
+    "  return 0;\n"
+    "}\n"
+)
+
+
+def test_own_lib_names_agree(tmp_path: Path) -> None:
+    # a program's own static round and pow, math.h not included (7.1.3p1):
+    # gcc, clang and the semantics in both modes call the program's
+    src = tmp_path / "main.c"
+    src.write_text(_OWN_LIB)
+    want = "0x1.4p+1 0x1.8p+3 0x1.cp+1\n"
+    for cc in ("gcc", "clang"):
+        os.makedirs(tmp_path / cc)
+        exe = str(tmp_path / cc / "driver")
+        _compile_one(cc, _BASE_FLAGS, str(src), exe)
+        rc, out, err, _ = _run_program(exe, [], "")
+        assert (rc, out, err) == (0, want.encode(), b""), cc
+    o = tmp_path / "o.json"
+    for mode in ("--defined", "--detect"):
+        r = _crun([str(src), "main", "--outcome", str(o), mode])
+        assert (r.returncode, r.stdout, r.stderr) == (0, want, ""), (mode, r)
+
+
 def test_crun_order_source_names(tmp_path: Path) -> None:
     # an order note names the source's names: on stderr, in --report and in
     # main's outcome file

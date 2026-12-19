@@ -55,8 +55,16 @@ the third adds `pow`, whose result C leaves to the library.
   the table of library prototypes, nor defined by the program is
   `RejectUnsupported(math.h's <name>)`, declared or not: a declaration
   without a definition can only mean the library's. A program that defines
-  one itself keeps its own, as before; a modeled one is reserved (7.1.3),
-  and a definition of it is rejected as `strtod`'s is.
+  one itself keeps its own, as before.
+- A modeled name is reserved with external linkage always, and at file
+  scope only where `math.h` is included (7.1.3p1). So a `static` `round`,
+  `floor` or `pow` that a program without the header defines is its own
+  function, and a definition is rejected, as `strtod`'s is, only with
+  external linkage or with the header anywhere in the unit. The rule is
+  every library function's, not the nine's alone. Since a call of `round`
+  is the library's step, the program's function is emitted as `round_1`,
+  the renaming ADR 0034 has for an internal function whose name another
+  unit uses, and `names` gives messages the source's name.
 - The eight functions are arms of `ioCall`, as `strtod` is, so a call of
   one is the step an I/O call is: `Step`, `step?` and `step_iff` gain no
   case, and it may be called through a pointer. One function, `mathVal`,

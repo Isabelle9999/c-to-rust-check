@@ -83,14 +83,17 @@ def _loc_str(path: str, coord: object | None, col: int | None) -> str:
     return f"{file_}:{line}{col_part}"
 
 
+# the repo's standard headers
+_INC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "include")
+
+
 def _cpp(path: str, incs: list[str] | None = None) -> str:
     """The unit as the oracle's gcc preprocesses it, line markers kept, each
     of incs an -I directory; a failure is rejected at gcc's first error."""
-    inc = os.path.join(os.path.dirname(os.path.abspath(__file__)), "include")
     res = subprocess.run(
         ["gcc", "-E", "-std=c11", "-nostdinc"]
         + [a for d in incs or [] for a in ("-I", d)]
-        + ["-isystem", inc, path],
+        + ["-isystem", _INC, path],
         capture_output=True,
         env={**os.environ, "LC_ALL": "C"},
     )
@@ -805,6 +808,7 @@ class Exporter:
         self._ufn: set[str] = set()  # functions this unit declares
         self._undef: set[str] = set()  # internal functions it does not define
         self._defs: set[str] = set()  # functions defined, as this unit sees them
+        self._own: set[str] = set()  # its own functions with a library one's name
         self._xobj: dict[str, str] = {}  # external object → its name, program
         self._xdefs: dict[str, str] = {}  # external function → its defining unit
         self._snames: set[str] = set()  # every static's name, program
@@ -919,7 +923,8 @@ class Exporter:
         members: list = []
         for e in node.values.enumerators if node.values else []:
             if e.name in self._libs or (
-                e.name in self._ufn and e.name not in _LIB_PROTOS
+                e.name in self._ufn
+                and (e.name in self._own or e.name not in _LIB_PROTOS)
             ):
                 # 6.7p3, or hiding a function (6.2.1p4)
                 self._reject(
@@ -1267,6 +1272,26 @@ class Exporter:
             raise Reject("RejectUnsupported(ParseError)") from exc
         return path, lines, at, tree
 
+    def _own_fns(self, tree: Any) -> set[str]:
+        """The static functions the unit defines under a library function's
+        name, which is reserved only where a header declaring it is included
+        (C11 7.1.3p1); a __lib_ name is always reserved."""
+        static: dict[str, bool] = {}
+        defs: set[str] = set()
+        for node in tree.ext:
+            d = node.decl if isinstance(node, c_ast.FuncDef) else node
+            if not isinstance(d, c_ast.Decl) or d.name not in _LIB_PROTOS:
+                continue
+            # the first declaration's linkage (6.2.2p4, p5), a function's
+            fn = isinstance(d.type, c_ast.FuncDecl)
+            static.setdefault(d.name, fn and "static" in (d.storage or []))
+            hdr = os.path.dirname(getattr(d.coord, "file", "")) == _INC
+            if hdr or d.name.startswith("__"):
+                static[d.name] = False
+            if node is not d:
+                defs.add(d.name)
+        return {n for n in defs if static[n]}
+
     def export(self, paths: list[str], incs: list[str] | None = None) -> dict[str, Any]:
         """The program its units make (C11 5.1.1.1), linked by name
         (6.2.2): each internal name its own, each external name one
@@ -1277,10 +1302,11 @@ class Exporter:
         # the library's units each unit linked so far names, in the order
         # first named, each once
         for unit in units:
+            own = self._own_fns(unit[3])
             stack = [unit[3]]
             while stack:
                 n = stack.pop()
-                if isinstance(n, c_ast.ID) and n.name in _LIB_C:
+                if isinstance(n, c_ast.ID) and n.name in _LIB_C and n.name not in own:
                     p = os.path.join(_LIB, _LIB_C[n.name])
                     if all(u[0] != p for u in units):
                         units.append(self._parse(p))
@@ -1348,7 +1374,7 @@ class Exporter:
                     )
                 ext[name] = fn
         # an internal name an earlier unit has, or any unit's external one,
-        # is renamed
+        # is renamed, and so is its own function named as a library one is
         self._fnames = set(_LIB_PROTOS)
         self._hoist, self._xobj, self._xdefs = {}, {}, {}
         prior: set[str] = set()
@@ -1375,10 +1401,11 @@ class Exporter:
                         gname[n] = self._xobj.setdefault(
                             n, fresh(n) if n in inner else n
                         )
+            own = self._own_fns(tree)
             ren = {
                 n: fresh(n)
                 for n, (fn, internal, _) in link.items()
-                if fn and internal and (n in prior or n in ext)
+                if fn and internal and (n in prior or n in ext or n in own)
             }
             self._fnames |= {ren.get(n, n) for n in fns}
             for n in blocks:
@@ -1387,7 +1414,7 @@ class Exporter:
             # internal functions the unit does not define (6.9p3)
             defs = {n.decl.name for n in tree.ext if isinstance(n, c_ast.FuncDef)}
             undef = {n for n, v in link.items() if v[0] and v[1] and n not in defs}
-            maps.append((gname, ren, fns, undef, defs | xdefs))
+            maps.append((gname, ren, fns, undef, defs | xdefs, own))
         self._snames = set(self._hoist.values()).union(*(m[0].values() for m in maps))
         self._anon0 = self._enum0 = 0
         parts = [self._unit(u, m) for u, m in zip(units, maps)]
@@ -1573,7 +1600,7 @@ class Exporter:
         program's names for it."""
         self._path, self._lines, self._at, tree = unit
         self._lib = os.path.dirname(os.path.abspath(self._path)) == _LIB
-        self._gname, self._ren, self._ufn, self._undef, self._defs = maps
+        self._gname, self._ren, self._ufn, self._undef, self._defs, self._own = maps
         self._typedefs = {}
         self._restrict_count = 0
         self._enums = {}
@@ -1597,7 +1624,7 @@ class Exporter:
             elif isinstance(node, c_ast.FuncDef):
                 funcs.append(self._func(node))
             elif isinstance(node, c_ast.Decl) and isinstance(node.type, c_ast.FuncDecl):
-                if node.name in _LIB_PROTOS:
+                if node.name in _LIB_PROTOS and node.name not in self._own:
                     self._lib_decl(node)
                 else:
                     self._fn_decl(node, False)
@@ -2151,7 +2178,7 @@ class Exporter:
         if decl.name in _LIB_PROTOS and self._lib:
             # the library's own, with its prototype
             self._lib_decl(decl)
-        elif decl.name in _LIB_PROTOS:
+        elif decl.name in _LIB_PROTOS and decl.name not in self._own:
             # C11 7.1.3: the name is reserved
             self._reject(
                 getattr(decl, "coord", None),
@@ -2234,7 +2261,7 @@ class Exporter:
                 )
             if isinstance(item, c_ast.StaticAssert):
                 self._static_assert(item)
-            elif fn and item.name not in _LIB_PROTOS:
+            elif fn and (item.name in self._own or item.name not in _LIB_PROTOS):
                 self._fn_decl(item, True)
             elif _is_object(item) and set(item.storage or []) & {"static", "extern"}:
                 self._block_static(item)
@@ -2531,7 +2558,11 @@ class Exporter:
                 self._no_math(node)
             # a designator with no declaration visible (6.5.1p2); a
             # variadic one's type, which no pointer here has
-            if local is None and node.name in _LIB_PROTOS:
+            if (
+                local is None
+                and node.name in _LIB_PROTOS
+                and node.name not in self._own
+            ):
                 if node.name not in self._libs:
                     self._reject(
                         node.coord, f"RejectUnsupported({node.name} undeclared)"
@@ -2543,7 +2574,7 @@ class Exporter:
             elif (
                 local is None
                 and node.name in self._fnames
-                and node.name not in _LIB_PROTOS
+                and (node.name in self._own or node.name not in _LIB_PROTOS)
             ):
                 e = self._fdecls.get(node.name)
                 inner = [sc for sc in self._scopes if sc.get(node.name) == ""]
@@ -2646,14 +2677,17 @@ class Exporter:
             name = node.name.name
             self._no_math(node.name)
             # called before its declaration: undeclared (6.5.1p2)
-            if name in _LIB_C and name not in self._libs:
+            own = name in self._own
+            if name in _LIB_C and name not in self._libs and not own:
                 self._reject(node.coord, f"RejectUnsupported({name} undeclared)")
-            if name in _LIB_PROTOS and name not in self._libs:
+            if name in _LIB_PROTOS and name not in self._libs and not own:
                 self._unseen.add(name)
             call = {"args": args, "kind": "call", "name": self._ren.get(name, name)}
             e = self._fdecls.get(name)
             inner = [sc for sc in self._scopes if sc.get(name) == ""]
-            if name not in _LIB_PROTOS and (e is None or not (e["file"] or inner)):
+            if (own or name not in _LIB_PROTOS) and (
+                e is None or not (e["file"] or inner)
+            ):
                 # no declaration visible (6.5.1p2)
                 self._reject(node.coord, f"RejectUnsupported({name} undeclared)")
             if name in self._undef:
@@ -2740,9 +2774,7 @@ class Exporter:
         stddef.h's macro: the type and the designator's steps, written as
         an initializer's designators are, which the importer folds to the
         offset; without stddef.h, undeclared."""
-        hdr = os.path.join(
-            os.path.dirname(os.path.abspath(__file__)), "include", "stddef.h"
-        )
+        hdr = os.path.join(_INC, "stddef.h")
         if not any((m := _MARKER.match(t)) and m[2] == hdr for t in self._lines):
             self._reject(node.coord, "RejectUnsupported(offsetof undeclared)")
         ty, d = node.args.exprs

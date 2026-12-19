@@ -1929,7 +1929,9 @@ kind of object §5.2's rules reach through a pointer only.
   rejects the call as it rejects any undeclared callee (`UnknownFunction`).
 - **The name is reserved.**  A program that defines one of the four is
   rejected: by the front end, and, for a document that names one anyway, by
-  `validate` with `ReservedFunction` (7.1.3).  So is an object or parameter
+  `validate` with `ReservedFunction` (7.1.3).  A `static` definition with no
+  header declaring the name is the program's own function instead (§5.20).
+  Rejected too is an object or parameter
   named after one, by the front end: one with external linkage (a
   file-scope object not `static`, or a block-scope `extern`) as a reserved
   name (7.1.3).  With internal linkage (a file-scope `static`, and a later
@@ -3083,7 +3085,9 @@ translation units, which the front end links by name into one program
   later unit's internal name is renamed `name_k` when an earlier unit has
   it, and any unit's when another unit gives the name external linkage; an
   external object named like a declaration inside any unit's function gets
-  one program-wide fresh name.  A program of one file exports as before.
+  one program-wide fresh name.  A program of one file exports as before,
+  but for its own `static` function with a library function's name, renamed
+  in any unit (§5.20).
   A name emitted in place of a source name (a renamed internal function or
   object, a hoisted block static, a renamed tag or enumeration constant, or
   a local renamed apart from another in its function) is `name_k`, no
@@ -3322,7 +3326,15 @@ any call depth (C11 5.1.2.2).
   declaration.  A library function is reserved (7.1.3): one
   declared with another type is `RejectUnsupported(<name> not its <clause>
   prototype)`, a definition of one `RejectUnsupported(definition of
-  <name>)`.  One of no parameters declared with `()` and its prototype's
+  <name>)`.  Without external linkage the name is reserved only where a
+  header declaring it is included (7.1.3p1), so a `static` function of that
+  name that a program defines, its first declaration in the unit `static`
+  and no such header included before or after it, is the program's own, of
+  any type: the front end emits it as `name_k` (§5.19), each use in the
+  unit is of it, and another unit's use is the library's.  A `static`
+  declaration with no definition is `RejectUnsupported(storage static on
+  <name>)`, and a name beginning `__lib_` is always reserved.  A library
+  function of no parameters declared with `()` and its prototype's
   result type is compatible with the prototype (6.7.6.3p15) and accepted
   (`int getchar();`), with `stdio.h` or without it, and its calls are
   checked and converted by the prototype; `()` for one with parameters is
@@ -3581,7 +3593,8 @@ The front end reads a library prototype's ellipsis as a last `"..."` in
 its parameter list (`_LIB_PROTOS`), so these seven may be declared, by the
 header or by the program with the same prototype; any other declaration
 of one is `RejectUnsupported(<name> not its <clause> prototype)`, a
-definition `RejectUnsupported(definition of <name>)`.  A variadic function
+definition `RejectUnsupported(definition of <name>)`, unless it is the
+program's own `static` one (§5.20).  A variadic function
 type and a variadic function a program defines stay rejected
 (`RejectUnsupported(variadic function type)`, `EllipsisParam`): `va_list`
 is not supported.  A call of any of the seven is a step: `printf`,
@@ -4200,7 +4213,9 @@ linked into the program by name; the rest is modeled in Lean as steps, as
   program that includes the headers and names nothing links nothing.
 - **Rules.**  In a library unit, and only there, a library function may be
   defined, its type checked against its prototype as a declaration's is,
-  and `errno` may be defined.  In a program, a file-scope definition of
+  and `errno` may be defined.  A program's own `static` function of such a
+  name (§5.20) is not the library's, and its uses link no unit.  In a
+  program, a file-scope definition of
   `errno` is `RejectUnsupported(definition of errno)` (7.5p2), and a call
   or a designator of a function in C with no declaration visible
   `RejectUnsupported(<name> undeclared)`; a Lean-modeled function called
@@ -4907,8 +4922,12 @@ ADR `0041-floats.md`, and `0043-float-math.md` for `math.h`.  `float` and
     `islessgreater` or `isunordered`, that the program does not define is
     `RejectUnsupported(math.h's <name>)`, with or without the header or a
     declaration.  A program's own definition of such a name is an ordinary
-    function; of one of the nine it is rejected, as any library
-    function's is (§5.20).
+    function.  One of the nine is the program's own when it is `static` and
+    the unit does not include `math.h` (7.1.3p1), and is otherwise
+    rejected, as any library function's definition is (§5.20):
+    `tests/test_frontend.py::test_own_lib_names` has the forms of both, and
+    `tests/test_oracle.py::test_own_lib_names_agree` runs a program's own
+    `round` and `pow` against gcc and clang, in both modes.
 - **`math.h`'s exact functions.**  `fabs`, `sqrt`, `ceil`, `floor`,
   `round`, `trunc`, `fmod` and `fma` (7.12.7.2, 7.12.7.5, 7.12.9.1,
   7.12.9.2, 7.12.9.6, 7.12.9.8, 7.12.10.1, 7.12.13.1) are steps of
