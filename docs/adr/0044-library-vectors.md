@@ -146,8 +146,17 @@ a state.
 - **Hand-written drivers**, `bench/battery01/drivers/<test case>.c`, in the
   same layout and text, for the programs whose `run` does more than call:
   `003_string_slicing_lib` passes a null pointer for an absent `Option` and
-  a pointer to the value otherwise, and `020_stack_linked_list_lib` builds
-  a linked list in one array. Each was written for this repository. One for
+  a pointer to the value otherwise; `020_stack_linked_list_lib` builds
+  a linked list in one array; `bitwriter_add_lib` points a struct's buffer
+  at a local `int` and sets two members to 0; `collided_lib` passes each
+  shape, four floats, by address, the header having no type for it, and the
+  function reads it as a circle or a box; `colourblind_lib` passes the
+  addresses of three scalars; `hex2bin_lib` converts the integer
+  `hex_end_p` itself to the pointer argument, null for the 0 every vector
+  has; `merge_sort_lib` gives its second `Vec` of structs `size` zeroed
+  ones; `read_side_info_lib` builds four granules, each with a pointer to
+  its own table of 23 bytes, and prints the 23 bytes each points to
+  afterwards. Each was written for this repository. One for
   no library test case, or for a program the generator covers, stops the
   runner, so no program has two drivers.
 - **Build.** The files of `test_case/src` and `test_case/include` and the
@@ -155,13 +164,25 @@ a state.
   semantics is given; two files of one name, or a directory among them,
   stop the runner. gcc builds its `.c` files with the oracle's flags, less
   `-Werror`, and `-I` that directory.
-- **Native check.** `python3 bench/battery_lib.py <test case>...` runs each
-  vector not marked `has_ub`. The exit code is the vector's `rc`, 0 when
-  absent; the function's stdout and stderr match the vector's patterns; the
-  state compares `exact` or `tolerance`. Anything else fails, named with the
-  test case, the vector and what differs, and the command exits 1; nothing
-  excuses it. A value within the tolerance is reported with both values'
-  bits.
+- **Native check.** `python3 bench/battery_lib.py` runs each vector not
+  marked `has_ub`, of every test case or of those named. The exit code is
+  the vector's `rc`, 0 when absent; the function's stdout and stderr match
+  the vector's patterns; the state compares `exact` or `tolerance`. Anything
+  else fails, named with the test case, the vector and what differs, and the
+  command exits 1; nothing excuses it. A value within the tolerance is
+  reported with both values' bits.
+- **Results.** With no test case named, the command writes
+  `bench/battery01/lib-results.md`: the commit; the numbers of test cases,
+  vectors, `has_ub` vectors, and vectors exact, within the tolerance and
+  failing; a row a test case, with its set and whether its driver is
+  generated or hand-written; and a row for each floating field within the
+  tolerance but not exact, with both values' bits. A failing vector is still
+  written, with what differs, and the command exits 1. A test case with no
+  driver stops it, as does a corpus without 42 synthetic and 38 organic test
+  cases and 46 `has_ub` vectors, and then nothing is written. `--check`
+  regenerates the text in memory and exits 1 with a unified diff when the
+  file differs, as `bench/battery.py` does. Test cases run in a pool of
+  threads, and rows are in the order of their names.
 
 ## Grounds
 
@@ -190,7 +211,12 @@ empty `Vec` and a length of zero and of minus one; `test_lib_driver_refused`
 has a driver for none of the bodies a token or so away from each, nor for an
 `Option`, an enumeration, a `Vec` of structs or a struct the call does not
 take, and refuses fifteen changes to a header's structs by the test case's
-name.
+name; `test_lib_run_all` runs every test case of a fake corpus with both sets,
+and has the file's whole text, the same from a second run, `--check` on it
+unchanged, with one byte changed and absent, four wrong expected counts, a
+test case with no driver and a vector that fails; `test_lib_results` has the
+committed file's counts equal to its rows' sums, its commit the fetch
+script's, no failing vector, and its hand-written rows the committed drivers.
 
 At the pinned commit the 80 runners are read, and the 1,003 vectors, 46 of
 them marked `has_ub`, 7 of those with no `lib_state_out`, load; each state
@@ -222,6 +248,16 @@ build, and the other 743 vectors match natively, every one exact: 310 in the
 first group and 433 in the second. The 32 drivers compile with gcc and clang
 under the oracle's flags, `-Werror` included.
 
+The 6 of the third group, with hand-written drivers, hold 33 vectors, 4 of
+them marked `has_ub`, and the other 29 match natively, every one exact, under
+each of the oracle's five builds. The drivers compile under each with
+`-Werror`.
+
+Together, in `bench/battery01/lib-results.md`: 80 programs, 72 with a
+generated driver and 8 with a hand-written one, and 1,003 vectors, 46 marked
+`has_ub`. The other 957 are all exact: none is only within the tolerance and
+none fails, so no result relies on cando2's tolerance.
+
 The macro, the vector format and the comparison's call were read in the
 checkout. The two libraries they call, for JSON and for the relative
 comparison, are not in it: that the first rounds a decimal once to an
@@ -232,10 +268,10 @@ checked here against their source or by a run of cando2.
 
 ## Consequences
 
-The semantics does not run a library vector yet, and the 6 organic programs
-of the third group, with 33 vectors, are not checked natively yet: each needs
-a hand-written driver. No organic runner has an `Option`, so the generator has
-no form for one. `bench/battery01/results.md` does not change.
+No committed result has the semantics run a library vector yet. No organic
+runner has an `Option`, so the generator has no form for one. No CI job runs
+`--check` on `bench/battery01/lib-results.md` yet. `bench/battery01/results.md`
+does not change.
 No step changes and the semantics version stays 26.
 
 ## Alternatives considered

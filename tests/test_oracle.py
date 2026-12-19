@@ -2774,6 +2774,192 @@ def test_lib_drivers_named() -> None:
             assert w not in text.lower(), (f, w)
 
 
+def test_lib_run_all(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # every test case of both sets run, and the results file: its text, a
+    # second run, --check, and what is refused
+    import battery_lib
+
+    root, drivers, out = tmp_path / "corpus", tmp_path / "drivers", tmp_path / "r.md"
+    tests = root / "Public-Tests"
+    drivers.mkdir()
+    monkeypatch.setattr(battery_lib, "_DRIVERS", str(drivers))
+    monkeypatch.setattr(battery_lib, "_OUT", str(out))
+
+    def run(*args: str) -> tuple[int, str, list[str]]:
+        argv = ["battery_lib.py", "--root", str(root), *args]
+        monkeypatch.setattr(sys, "argv", argv)
+        code = 0
+        try:
+            battery_lib.main()
+        except SystemExit as e:
+            if isinstance(e.code, str):
+                raise
+            code = int(e.code or 0)
+        o = capsys.readouterr()
+        return code, o.out, o.err.splitlines()
+
+    def stops(*args: str) -> str:
+        with pytest.raises(SystemExit) as e:
+            run(*args)
+        capsys.readouterr()
+        return str(e.value)
+
+    rs = _lib_rs(
+        "n: c_int, x: f32, returns: f32",
+        "(c_int, f32) -> f32",
+        "self.returns = unsafe { (*SYMBOL)(self.n, self.x) };",
+    )
+
+    def vec(ret: float, **over: object) -> dict[str, object]:
+        st = {"n": 1, "x": 0.5, "returns": 0}
+        return {"lib_state_in": st, "lib_state_out": {**st, "returns": ret}, **over}
+
+    def case(b: str, name: str, text: str, vecs: dict[str, object]) -> None:
+        src = '#include "go.h"\nfloat go(int n, float x) { return n + x; }\n'
+        _battery_case(tests / b, name, {"go.c": src}, vecs)
+        _lib_case(tests / b / name, text, "float go(int n, float x);\n")
+
+    # 1.5 and the next float
+    near = vec(1.50000011920928955078125)
+    vecs: dict[str, object] = {"1.json": vec(1.5), "2.json": near, "3.json": near}
+    case("B01_organic", "a_lib", rs, {**vecs, "4.json": vec(9, has_ub="why")})
+    case("B01_synthetic", "b_lib", rs, {"1.json": vec(1.5)})
+    own = rs.replace("self.returns = unsafe", "let x = 1; self.returns = unsafe")
+    case("B01_organic", "c_lib", own, {"1.json": vec(1.5)})
+    case("B01_organic", "d_lib", rs, {})
+    # a test case with no driver, and no file written
+    monkeypatch.setattr(battery_lib, "_EXPECT", ((1, 3), 1))
+    why = "battery: c_lib: no driver, and run is not a direct call"
+    assert stops() == why and not out.exists()
+    (drivers / "c_lib.c").write_text(
+        '#include <stdio.h>\n#include "go.h"\n'
+        "int main(void) { if (go(1, 0.5f) != 1.5f) return 1;\n"
+        '  printf("== state\\n1\\n3f000000\\n3fc00000\\n"); }\n'
+    )
+    # another number of test cases in either set, or of has_ub vectors
+    for exp in (((2, 3), 1), ((1, 2), 1), ((3, 1), 1), ((1, 3), 2)):
+        monkeypatch.setattr(battery_lib, "_EXPECT", exp)
+        why = f"test cases by set and has_ub vectors ((1, 3), 1), not {exp}"
+        assert stops() == stops("--check") == f"battery: {why}"
+    assert not out.exists()
+    monkeypatch.setattr(battery_lib, "_EXPECT", ((1, 3), 1))
+
+    err = [
+        f"a_lib/{n}.json: within tolerance: returns: 3fc00000 not 3fc00001"
+        for n in (2, 3)
+    ]
+    assert run() == (0, "", err)
+    text = out.read_text()
+    assert text.splitlines() == [
+        "# Battery 01 of the public test corpus: library vectors, natively",
+        "",
+        "commit: none (--root)",
+        "",
+        "## Summary",
+        "",
+        "- test cases: 4",
+        "- vectors: 6",
+        "- has_ub vectors, not run: 1",
+        "- exact: 3/5 (60.0%)",
+        "- within tolerance: 2/5 (40.0%)",
+        "- failing: 0/5 (0.0%)",
+        "",
+        "## Test cases",
+        "",
+        "| test case | set | driver | vectors | has_ub | exact | within tolerance "
+        "| failing |",
+        "|---|---|---|---|---|---|---|---|",
+        "| a_lib | B01_organic | generated | 4 | 1 | 1 | 2 | 0 |",
+        "| b_lib | B01_synthetic | generated | 1 | 0 | 1 | 0 | 0 |",
+        "| c_lib | B01_organic | hand-written | 1 | 0 | 1 | 0 | 0 |",
+        "| d_lib | B01_organic | generated | 0 | 0 | 0 | 0 | 0 |",
+        "",
+        "## Within tolerance, not exact",
+        "",
+        "| test case | vector | field | gcc build's bits | vector's bits |",
+        "|---|---|---|---|---|",
+        "| a_lib | 2.json | returns | 3fc00000 | 3fc00001 |",
+        "| a_lib | 3.json | returns | 3fc00000 | 3fc00001 |",
+    ]
+    assert run()[0] == 0 and out.read_text() == text
+    assert run("--check") == (0, "", err)
+    # one byte changed, then no file; neither written
+    bad = text.replace("exact: 3", "exact: 4")
+    out.write_text(bad)
+    code, diff, _ = run("--check")
+    assert code == 1 and out.read_text() == bad
+    assert "-- exact: 4/5 (60.0%)\n+- exact: 3/5 (60.0%)\n" in diff
+    out.unlink()
+    assert run("--check")[0] == 1 and not out.exists()
+    # test cases named write nothing, and are not all of them
+    line = "b_lib: 1 exact, 0 within tolerance, 0 failing, 0 has_ub not run\n"
+    assert run("b_lib") == (0, line, []) and not out.exists()
+    assert run("--check", "b_lib")[0] == 2
+
+    # a vector that fails is in the file, and --check on that file still fails
+    f = tests / "B01_synthetic" / "b_lib" / "test_vectors" / "1.json"
+    f.write_text(json.dumps(vec(2, rc=1)))
+    why = "rc 0 not 1; returns: 3fc00000 not 40000000"
+    code, _, got = run()
+    assert code == 1 and got[-1] == f"b_lib/1.json: failing: {why}"
+    lines = out.read_text().splitlines()
+    assert "- failing: 1/5 (20.0%)" in lines
+    assert "| b_lib | B01_synthetic | generated | 1 | 0 | 0 | 0 | 1 |" in lines
+    assert lines[-5] == "## Failing"
+    assert lines[-1] == f"| b_lib | 1.json | {why} |"
+    assert run("--check")[:2] == (1, "")
+
+
+def test_lib_results() -> None:
+    # the committed library results agree with themselves, the pinned commit
+    # and the committed drivers
+    import re
+
+    from battery import _frac
+
+    d = os.path.join(_ROOT, "bench", "battery01")
+    with open(os.path.join(d, "lib-results.md")) as f:
+        lines = f.read().splitlines()
+    with open(os.path.join(_ROOT, "scripts", "fetch_battery.sh")) as f:
+        pin = re.search(r"^commit=(\w+)$", f.read(), re.M)
+    assert pin and f"commit: {pin.group(1)}" in lines
+
+    def table(head: str) -> list[list[str]]:
+        rows = []
+        for ln in lines[lines.index(head) + 4 :]:
+            if not ln.startswith("|"):
+                break
+            rows.append([c.strip() for c in ln.split("|")[1:-1]])
+        return rows
+
+    rows = table("## Test cases")
+    assert [r[0] for r in rows] == sorted({r[0] for r in rows})
+    sets = [r[1] for r in rows]
+    assert (sets.count("B01_synthetic"), sets.count("B01_organic")) == (42, 38)
+    assert len(rows) == 80
+    vecs, ub, exact, near, fails = (sum(int(r[i]) for r in rows) for i in range(3, 8))
+    for r in rows:
+        assert int(r[3]) == sum(int(c) for c in r[4:]), r[0]
+    assert fails == 0 and "## Failing" not in lines
+    i = lines.index("## Summary")
+    assert lines[i + 2 : i + 8] == [
+        "- test cases: 80",
+        f"- vectors: {vecs}",
+        f"- has_ub vectors, not run: {ub}",
+        f"- exact: {_frac(exact, vecs - ub)}",
+        f"- within tolerance: {_frac(near, vecs - ub)}",
+        f"- failing: {_frac(0, vecs - ub)}",
+    ]
+    # a row at least for each vector within the tolerance
+    tol = {(r[0], r[1]) for r in table("## Within tolerance, not exact")}
+    assert len(tol) == near
+    own = {f"{r[0]}.c" for r in rows if r[2] == "hand-written"}
+    assert own == set(os.listdir(os.path.join(d, "drivers")))
+    assert {r[2] for r in rows} == {"hand-written", "generated"}
+
+
 _GLIBC = "ldd (Ubuntu GLIBC 2.43-2ubuntu2.7) 2.43"
 _GLIBC_OLD = "ldd (Ubuntu GLIBC 2.39-0ubuntu8.4) 2.39"
 
