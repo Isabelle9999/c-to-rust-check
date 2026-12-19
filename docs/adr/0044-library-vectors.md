@@ -32,10 +32,17 @@ a state.
   types they use. Anything else stops it, naming the test case. The symbol
   of a harness that names none is the test case's name without `_lib`, as
   cando2 has it. ADR 0038 refused to interpret the runners because their
-  `run` bodies are arbitrary code; that stands. The body is skipped here,
-  not read, and what is read is a declaration in one macro's syntax, so it
-  needs no front end for that language, and a form never seen is an error
-  and not a guess.
+  `run` bodies are arbitrary code; that stands. What is read is a
+  declaration in one macro's syntax, so it needs no front end for that
+  language, and a form never seen is an error and not a guess.
+- **Direct calls.** A `run` body is read only when the whole of it is one
+  call of the symbol, its result assigned to `self.returns` or dropped, each
+  argument one of four forms over one field `f`: `self.f`, a scalar;
+  `self.f.as_ptr()`, a `CString`, with or without a cast to `*mut c_char`;
+  `self.f.as_bytes()[0] as c_char`, a `CString`'s first byte; and
+  `util::vec_as_ptr(&self.f)` or `util::vec_as_mut_ptr(&mut self.f)`, a
+  `Vec`. Any other body is no error: it gives no call, and the program then
+  needs a hand-written driver.
 - **State text.** One line a field, in the harness's order, tokens
   separated by single spaces: an integer in decimal, a `c_char` as its
   number, a bool 0 or 1, an enumeration its variant's number from 0, a
@@ -77,13 +84,52 @@ a state.
   `lib_state_out` too and returns their JSON. `lib_state_in` is required,
   and `lib_state_out` unless the vector is marked `has_ub`, which cando2
   does not run. A non-empty `stdin` or `argv` stops it, a driver's stdin
-  being the state. An absent stdout or stderr pattern is the empty output,
-  as cando2 compares it. Only a file ending in `.json` is a vector.
+  being the state, and so does an `env`, which no driver is given. An absent
+  stdout or stderr pattern is the empty output, as cando2 compares it. Only
+  a file ending in `.json` is a vector.
 - **Stricter than cando2.** It takes a field that is absent or `null` in
   `lib_state_out` as not compared, an absent `Option` in `lib_state_in` as
   none, and an unknown field inside a struct as nothing. Here the first
   two stop, a `null` is an absent `Option` and is compared, and an unknown
   field stops. No vector at the pinned commit omits a field.
+- **Drivers.** Each program is run by a C program that reads the input
+  state's text on stdin, calls the function as the runner's `run` does, and
+  prints the state it left. `gen_driver` writes it when `run` is a direct
+  call and every field is a scalar, a `CString` or a `Vec` of scalars. It
+  opens by naming the runner it mirrors, includes the standard headers and
+  the test case's own, and holds only the helpers it uses. They read a
+  `long long`, an `unsigned long long` or hexadecimal digits and convert,
+  since `scanf`'s `%hhd` takes no `char *`; input they cannot read exits 2.
+  A floating value is set from its bits, and printed as them, by `memcpy`.
+  A `CString` is a `malloc` of its byte count plus one and a `Vec` one of
+  exactly its size, so an access past the end is past the object; an empty
+  `Vec` is a null pointer, as cando2 gives it. A `CString` is printed with
+  the byte count it was read with, zero bytes the function wrote included;
+  `read_text` refuses those, so such a vector fails. The runner panics on
+  the first byte of an empty string; the driver exits 2.
+- **The `== state` line.** The driver prints the line `== state` between the
+  function's output and the state. Stdout is split at the last one: the
+  state's text cannot hold it, so a function may print it itself, and text
+  with no final newline before it stays as it was.
+- **Hand-written drivers**, `bench/battery01/drivers/<test case>.c`, in the
+  same layout and text, for the programs whose `run` does more than call:
+  `003_string_slicing_lib` passes a null pointer for an absent `Option` and
+  a pointer to the value otherwise, and `020_stack_linked_list_lib` builds
+  a linked list in one array. Each was written for this repository. One for
+  no library test case, or for a program the generator covers, stops the
+  runner, so no program has two drivers.
+- **Build.** The files of `test_case/src` and `test_case/include` and the
+  driver, as `main.c`, are put in one flat directory, which is what the
+  semantics is given; two files of one name, or a directory among them,
+  stop the runner. gcc builds its `.c` files with the oracle's flags, less
+  `-Werror`, and `-I` that directory.
+- **Native check.** `python3 bench/battery_lib.py <test case>...` runs each
+  vector not marked `has_ub`. The exit code is the vector's `rc`, 0 when
+  absent; the function's stdout and stderr match the vector's patterns; the
+  state compares `exact` or `tolerance`. Anything else fails, named with the
+  test case, the vector and what differs, and the command exits 1; nothing
+  excuses it. A value within the tolerance is reported with both values'
+  bits.
 
 ## Grounds
 
@@ -98,11 +144,24 @@ zero, the least subnormal, the largest `f32` and a decimal that two
 roundings would get wrong, and checks every refusal's path;
 `test_lib_state_compare` has values just inside and just outside the
 tolerance for both types, at 1 and where a relative 1e-6 would differ,
-zeros, infinities and NaNs, and a difference inside a `Vec` of structs.
+zeros, infinities and NaNs, and a difference inside a `Vec` of structs;
+`test_lib_driver` builds a driver for each argument form, and the two
+hand-written ones, with gcc, clang and gcc's sanitizers under the oracle's
+flags, on functions written for the test, and has nineteen bodies and three
+field types with no generated driver; `test_lib_native` runs the command
+over a fake corpus with a vector wrong in each of its state, stdout, stderr
+and exit code, one within the tolerance, one marked `has_ub` and each stop;
+`test_lib_drivers_named` reads the first line of each committed driver.
 
 At the pinned commit the 80 runners are read, and the 1,003 vectors, 46 of
 them marked `has_ub`, 7 of those with no `lib_state_out`, load; each state
 is the same after going to text and back, and to JSON and back.
+
+The 42 synthetic programs, 40 with a generated driver, hold 195 vectors, 10
+of them marked `has_ub`; `008_long_run_lib` has none. All 42 build, and the
+other 185 vectors match natively, 185 exact and none only within the
+tolerance. The 42 drivers compile with gcc and clang under the oracle's
+flags, `-Werror` included.
 
 The macro, the vector format and the comparison's call were read in the
 checkout. The two libraries they call, for JSON and for the relative
@@ -114,14 +173,15 @@ checked here against their source or by a run of cando2.
 
 ## Consequences
 
-Nothing runs a library vector yet; the C drivers that read this text come
-next. `bench/battery01/results.md` does not change. No step changes and
-the semantics version stays 26.
+The semantics does not run a library vector yet, and the organic programs
+are not checked natively yet. `bench/battery01/results.md` does not change.
+No step changes and the semantics version stays 26.
 
 ## Alternatives considered
 
 Committing each vector's text, 1,003 files that could drift from the
 vectors. Reading the state as JSON in C, which needs a JSON parser in
-each driver and has no form for a NaN. Printing floating values in
+each driver and has no form for a NaN. Committing the generated drivers, 40
+files that could drift from the generator. Printing floating values in
 decimal, where 9 or 17 digits keep a value but not a NaN's payload and put
 the text's rounding between the two results compared.

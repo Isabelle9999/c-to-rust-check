@@ -2027,6 +2027,400 @@ def test_lib_state_compare(tmp_path: Path) -> None:
     assert cmp({}, {**got, "returns": "1"}) == ("differs", [("returns", "0", "1")])
 
 
+def _lib_rs(state: str, sig: str, body: str) -> str:
+    return (
+        f'harness! {{ state: {{ {state} }}, library: "l", symbol: "go", '
+        f'signature: unsafe extern "C" fn{sig}, fn run(&mut self) {{ {body} }} }}'
+    )
+
+
+# each argument form: the state, the signature, the run body, the c function,
+# and runs as the state in, what the function prints, the state out
+_LIB_FORMS = [
+    (
+        "c: c_char, h: u8, i: c_ushort, j: i16, n: c_int, u: c_uint, q: u64, "
+        "r: c_ulonglong, z: usize, b: bool, f: f32, returns: c_double",
+        "(c_char, u8, c_ushort, i16, c_int, c_uint, u64, c_ulonglong, usize, "
+        "bool, f32, c_double) -> c_double",
+        "self.returns = unsafe { (*SYMBOL)(self.c, self.h, self.i, self.j, self.n, "
+        "self.u, self.q, self.r, self.z, self.b, self.f, self.returns,) };",
+        "double go(char c, unsigned char h, unsigned short i, short j, int n, "
+        "unsigned int u, unsigned long q, unsigned long long r, size_t z, _Bool b, "
+        "float f, double d) {\n"
+        '    printf("%d %d %d %d %d %u %lu ", c, h, i, j, n, u, q);\n'
+        '    printf("%llu %zu %d %g\\n", r, z, b, f);\n'
+        "    return d == 1 ? -0.0 : d;\n"
+        "}\n",
+        [
+            (
+                "-128\n255\n65535\n-32768\n-2147483648\n4294967295\n"
+                "18446744073709551615\n18446744073709551614\n3\n1\n3fc00000\n"
+                "3ff0000000000000\n",
+                "-128 255 65535 -32768 -2147483648 4294967295 18446744073709551615 "
+                "18446744073709551614 3 1 1.5\n",
+                "-128\n255\n65535\n-32768\n-2147483648\n4294967295\n"
+                "18446744073709551615\n18446744073709551614\n3\n1\n3fc00000\n"
+                "8000000000000000\n",
+            ),
+            # a nan's payload
+            (
+                "0\n0\n0\n0\n0\n0\n0\n0\n0\n0\n7fc00123\n7ff8000000000123\n",
+                "0 0 0 0 0 0 0 0 0 0 nan\n",
+                "0\n0\n0\n0\n0\n0\n0\n0\n0\n0\n7fc00123\n7ff8000000000123\n",
+            ),
+        ],
+    ),
+    (
+        "s: CString, t: CString",
+        "(*const c_char, *mut c_char) -> c_int",
+        "unsafe { (*SYMBOL)(self.s.as_ptr(), self.t.as_ptr() as *mut c_char) };",
+        "int go(const char *s, char *t) {\n"
+        '    printf("%s", s);\n'
+        "    if (t[0]) t[0] = 0;\n"
+        "    return 1;\n"
+        "}\n",
+        [
+            ("2 61 e9\n3 62 63 64\n", "a\udce9", "2 61 e9\n3 00 63 64\n"),
+            ("0\n0\n", "", "0\n0\n"),
+            # the function's own line, and text with no final newline
+            (
+                "9 3d 3d 20 73 74 61 74 65 0a\n0\n",
+                "== state\n",
+                "9 3d 3d 20 73 74 61 74 65 0a\n0\n",
+            ),
+        ],
+    ),
+    (
+        "s: CString",
+        "(c_char)",
+        "unsafe { (*SYMBOL)(self.s.as_bytes()[0] as c_char) }",
+        'void go(char c) { printf("%d", c); }\n',
+        [("2 e9 61\n", "-23", "2 e9 61\n"), ("0\n", None, "")],
+    ),
+    (
+        "a: Vec<c_int>, d: Vec<f64>",
+        "(*const c_int, *mut f64)",
+        "unsafe { (*SYMBOL)(util::vec_as_ptr(&self.a), "
+        "util::vec_as_mut_ptr(&mut self.d)) };",
+        "void go(const int *a, double *d) {\n"
+        '    printf("%d %d\\n", a ? a[0] : 0, d == NULL);\n'
+        "    if (d) d[1] = a[1];\n"
+        "}\n",
+        [
+            (
+                "2 -7 2\n2 3ff0000000000000 0000000000000000\n",
+                "-7 0\n",
+                "2 -7 2\n2 3ff0000000000000 4000000000000000\n",
+            ),
+            ("0\n0\n", "0 1\n", "0\n0\n"),
+        ],
+    ),
+    (
+        "",
+        "()",
+        "unsafe { (*SYMBOL)() };",
+        'void go(void) { puts("hi"); }\n',
+        [("", "hi\n", "")],
+    ),
+]
+
+
+def _lib_exe(
+    d: Path, driver: str, header: str, src: str, build: int, decl: str = ""
+) -> str:
+    # driver with src, its function declared in header, by one of _BUILDS
+    bname, cc, extra = _BUILDS[build]
+    (d / bname).mkdir(parents=True)
+    decl = decl or src.partition(" {")[0] + ";\n"
+    (d / header).write_text(f"#include <stddef.h>\n{decl}")
+    (d / "main.c").write_text(driver)
+    (d / "go.c").write_text(f'#include <stdio.h>\n#include "{header}"\n{src}')
+    exe = str(d / bname / "driver")
+    _compile_one(cc[0], _BASE_FLAGS + extra, [str(d / "main.c"), str(d / "go.c")], exe)
+    return exe
+
+
+def test_lib_driver(tmp_path: Path) -> None:
+    # each argument form's driver built by gcc and clang, and by gcc's
+    # sanitizers, which see a leak and an access past a buffer's end
+    from battery_lib import gen_driver, read_runner, split_state
+
+    rs = tmp_path / "main.rs"
+
+    def gen(state: str, sig: str, body: str) -> str | None:
+        rs.write_text(_lib_rs(state, sig, body))
+        return gen_driver(read_runner(str(rs), "t_lib"), "a/main.rs", ["go.h"])
+
+    for i, (state, sig, body, src, runs) in enumerate(_LIB_FORMS):
+        text = gen(state, sig, body)
+        assert text and text.startswith("/* mirrors a/main.rs */\n"), state
+        for b in range(3):
+            exe = _lib_exe(tmp_path / f"{i}_{b}", text, "go.h", src, b)
+            for inp, own, out in runs:
+                rc, so, err, _ = _run_program(exe, [], inp)
+                if own is None:
+                    assert (rc, so) == (2, b""), (state, inp)
+                    continue
+                assert (rc, err) == (0, b""), (state, inp, err)
+                want = own.encode("utf-8", "surrogateescape")
+                assert split_state(so) == (want, out), (state, inp)
+            # an input that ends early
+            if state:
+                assert _run_program(exe, [], "x")[:2] == (2, b""), state
+    assert split_state(b"== state") == (b"== state", None)
+    # one past the end of a string's zero byte and of a vec
+    over = [
+        (1, 'int go(const char *s, char *t) { printf("%d", s[3]); return *t; }\n'),
+        (3, 'void go(const int *a, double *d) { printf("%d", a[2] + !d); }\n'),
+    ]
+    for i, src in over:
+        state, sig, body, _, runs = _LIB_FORMS[i]
+        text = gen(state, sig, body)
+        assert text
+        exe = _lib_exe(tmp_path / f"over{i}", text, "go.h", src, 2)
+        rc, _, err, _ = _run_program(exe, [], runs[0][0])
+        assert rc != 0 and b"heap-buffer-overflow" in err, state
+
+    # no generated driver: another body, a form over another type, a field
+    # the generator has no text for
+    vec = "n: c_int, s: CString, v: Vec<c_int>, returns: c_int"
+    call = "unsafe { (*SYMBOL)(self.n) };"
+    assert gen(vec, "(c_int) -> c_int", call)
+    assert gen(vec, "(c_int) -> c_int", f"self.returns = {call}")
+    for body in (
+        "",
+        call * 2,
+        f"if self.n > 0 {{ {call} }}",
+        f"self.n = {call}",
+        f"let x = {call}",
+        f"self.n += 1; {call}",
+        "unsafe { (*SYMBOL)(self.n + 1) };",
+        "unsafe { (*SYMBOL)(self.n), (*SYMBOL)(self.n) };",
+        "unsafe { (*SYMBOL)(self.n); (*SYMBOL)(self.n) };",
+        "unsafe { (*SYMBOL)(&mut self.n) };",
+        "unsafe { (*SYMBOL)(self.zz) };",
+        "unsafe { (*SYMBOL)(self.s) };",
+        "unsafe { (*SYMBOL)(self.v.as_ptr()) };",
+        "unsafe { (*SYMBOL)(self.s.as_ptr() as *const c_char) };",
+        "unsafe { (*SYMBOL)(self.s.as_bytes()[1] as c_char) };",
+        "unsafe { (*SYMBOL)(self.s.as_bytes()[0]) };",
+        "unsafe { (*SYMBOL)(util::vec_as_ptr(&self.s)) };",
+        "unsafe { (*SYMBOL)(util::vec_as_ptr(&mut self.v)) };",
+        "unsafe { (*SYMBOL)(util::vec_as_mut_ptr(&self.v)) };",
+    ):
+        assert gen(vec, "(c_int) -> c_int", body) is None, body
+    assert gen("n: c_int", "(c_int) -> c_int", f"self.returns = {call}") is None
+    for t in ("Option<c_int>", "[c_int; 2]", "Vec<CString>"):
+        assert gen(f"n: c_int, o: {t}", "(c_int)", call) is None, t
+
+    # the hand-written ones, on functions with the same declarations
+    drivers = Path(_ROOT) / "bench" / "battery01" / "drivers"
+    node = "struct ListNode { int value; struct ListNode *next; };\n"
+    hand = [
+        (
+            "003_string_slicing_lib.c",
+            "slicing.h",
+            "int slice(char *, int *, int *);\n",
+            "int slice(char *s, int *a, int *b) {\n"
+            '    printf("%s %d %d\\n", s, a ? *a : -1, b ? *b : -1);\n'
+            "    if (b) *b = 9;\n"
+            "    return 5;\n"
+            "}\n",
+            [
+                ("2 61 62\n0\n0\n7\n", "ab -1 -1\n", "2 61 62\n0\n0\n5\n"),
+                ("0\n1 -3\n1 4\n7\n", " -3 4\n", "0\n1 -3\n1 9\n5\n"),
+                ("1 61\n0\n1 0\n7\n", "a -1 0\n", "1 61\n0\n1 9\n5\n"),
+            ],
+        ),
+        (
+            "020_stack_linked_list_lib.c",
+            "simplestruct.h",
+            f"{node}int smallestValue(struct ListNode *);\n",
+            "int smallestValue(struct ListNode *p) {\n"
+            "    int n = 0;\n"
+            '    for (; p; p = p->next, n++) printf("%d ", p->value);\n'
+            "    return n;\n"
+            "}\n",
+            [
+                ("3 5 -6 7\n0\n", "5 -6 7 ", "3 5 -6 7\n3\n"),
+                ("0\n4\n", "", "0\n0\n"),
+            ],
+        ),
+    ]
+    for name, header, decl, src, runs in hand:
+        text = (drivers / name).read_text()
+        for b in range(3):
+            exe = _lib_exe(tmp_path / f"{name}{b}", text, header, src, b, decl)
+            for inp, own, out in runs:
+                rc, so, err, _ = _run_program(exe, [], inp)
+                assert (rc, err) == (0, b""), (name, inp, err)
+                assert split_state(so) == (own.encode(), out), (name, inp)
+
+
+def test_lib_native(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # the command over a fake corpus: each way a vector fails named, and
+    # what stops it
+    import battery_lib
+
+    root, drivers = tmp_path / "corpus", tmp_path / "drivers"
+    base = root / "Public-Tests" / "B01_synthetic"
+    (root / "Public-Tests" / "B01_organic").mkdir(parents=True)
+    drivers.mkdir()
+    monkeypatch.setattr(battery_lib, "_DRIVERS", str(drivers))
+
+    def run(*names: str) -> tuple[int, list[str], list[str]]:
+        argv = ["battery_lib.py", "--root", str(root), *names]
+        monkeypatch.setattr(sys, "argv", argv)
+        code = 0
+        try:
+            battery_lib.main()
+        except SystemExit as e:
+            if isinstance(e.code, str):
+                raise
+            code = int(e.code or 0)
+        o = capsys.readouterr()
+        return code, o.out.splitlines(), o.err.splitlines()
+
+    def stops(*names: str) -> str:
+        with pytest.raises(SystemExit) as e:
+            run(*names)
+        return str(e.value)
+
+    def case(name: str, rs: str, src: dict[str, str], vecs: dict[str, object]) -> Path:
+        _battery_case(base, name, src, vecs)
+        d = base / name
+        (d / "runner" / "src").mkdir(parents=True)
+        (d / "runner" / "src" / "main.rs").write_text(rs)
+        (d / "test_case" / "include").mkdir()
+        (d / "test_case" / "include" / "go.h").write_text(
+            "float go(int n, char *s, float f);\n"
+        )
+        return d
+
+    ran = tmp_path / "ran"
+    src = (
+        "#include <stdio.h>\n"
+        "#include <stdlib.h>\n"
+        '#include "go.h"\n'
+        "float go(int n, char *s, float f) {\n"
+        f'  if (n == 9) fclose(fopen("{ran}", "w"));\n'
+        "  if (n == 8) abort();\n"
+        "  if (n == 7) exit(3);\n"
+        "  if (n == 6) s[0] = 0;\n"
+        '  printf("n %d", n);\n'
+        '  fprintf(stderr, "e %s\\n", s);\n'
+        "  return f;\n"
+        "}\n"
+    )
+    rs = _lib_rs(
+        "n: c_int, s: CString, returns: f32",
+        "(c_int, *mut c_char, f32) -> f32",
+        "self.returns = unsafe { (*SYMBOL)(self.n, self.s.as_ptr() as *mut c_char, "
+        "self.returns) };",
+    )
+
+    def vec(n: int, ret: float = 1, **over: object) -> dict[str, object]:
+        st = {"n": n, "s": "a", "returns": 1.0}
+        return {
+            "lib_state_in": st,
+            "lib_state_out": {**st, "returns": ret},
+            "stdout": {"pattern": f"n {n}"},
+            "stderr": {"pattern": "^e .\\n$", "is_regex": True},
+            **over,
+        }
+
+    vecs: dict[str, object] = {
+        "1.json": vec(1),
+        "2.json": vec(2, ret=2),
+        "3.json": vec(3, stdout={"pattern": "n 3\n"}),
+        "4.json": vec(4, stderr={"pattern": "e b\n"}),
+        "5.json": vec(5, rc=1),
+        "6.json": vec(6, stderr={"pattern": "e \n"}),
+        "7.json": vec(7, rc=3, stdout={"pattern": ""}, stderr={"pattern": ""}),
+        "8.json": vec(8, stdout={"pattern": ""}, stderr={"pattern": ""}),
+        "9.json": vec(9, has_ub="why"),
+        # 1 and the next float
+        "near.json": vec(0, ret=1.00000011920928955078125),
+    }
+    case("a_lib", rs, {"go.c": src}, vecs)
+    case("b_lib", rs, {"go.c": src}, {"1.json": vec(1)})
+    assert run("a_lib", "b_lib") == (
+        1,
+        [
+            "a_lib: 1 exact, 1 within tolerance, 7 failing, 1 has_ub not run",
+            "b_lib: 1 exact, 0 within tolerance, 0 failing, 0 has_ub not run",
+        ],
+        [
+            "a_lib/2.json: failing: returns: 3f800000 not 40000000",
+            "a_lib/3.json: failing: stdout",
+            "a_lib/4.json: failing: stderr",
+            "a_lib/5.json: failing: rc 0 not 1",
+            "a_lib/6.json: failing: battery: a_lib/6.json: s: '00' is not a nonzero "
+            "byte",
+            "a_lib/7.json: failing: no == state line",
+            "a_lib/8.json: failing: rc -6 not 0; no == state line",
+            "a_lib/near.json: within tolerance: returns: 3f800000 not 3f800001",
+        ],
+    )
+    assert not ran.exists()
+    assert run("b_lib")[0] == 0
+
+    # two files of one name, a driver's among them
+    d = case("c_lib", rs, {"go.c": src}, {})
+    (d / "test_case" / "include" / "go.c").write_text("")
+    assert stops("c_lib") == "battery: c_lib: two files named go.c, in src and include"
+    case("d_lib", rs, {"main.c": src}, {})
+    why = "two files named main.c, in the driver and src"
+    assert stops("d_lib") == f"battery: d_lib: {why}"
+    # no build, an env, an unknown test case
+    case("e_lib", rs, {"go.c": "int x = ;\n"}, {})
+    assert stops("e_lib").startswith("battery: e_lib: compile failed (gcc")
+    case("f_lib", rs, {"go.c": src}, {"1.json": vec(1, env={"A": "1"})})
+    assert stops("f_lib") == "battery: f_lib/1.json: env in a library vector"
+    assert stops("b_lib", "z_lib") == "battery: z_lib: no such library test case"
+    # a run that is not a direct call, with no driver, then with one
+    let = rs.replace("self.returns = unsafe", "let x = 1; self.returns = unsafe")
+    case("g_lib", let, {"go.c": src}, {"1.json": vec(1)})
+    why = "no driver, and run is not a direct call"
+    assert stops("g_lib") == f"battery: g_lib: {why}"
+    (drivers / "g_lib.c").write_text(
+        '#include <stdio.h>\n#include "go.h"\n'
+        'int main(void) { char s[] = "a"; go(1, s, 1);\n'
+        '  printf("== state\\n1\\n1 61\\n3f800000\\n"); }\n'
+    )
+    line = "1 exact, 0 within tolerance, 0 failing, 0 has_ub not run"
+    assert run("g_lib") == (0, [f"g_lib: {line}"], [])
+    # a driver no test case needs
+    for n, why in (
+        ("b_lib.c", "a driver for a run that is a direct call"),
+        ("z_lib.c", "a driver for no library test case"),
+        ("g_lib.h", "a driver for no library test case"),
+    ):
+        (drivers / n).write_text("")
+        assert stops("g_lib") == f"battery: {n}: {why}"
+        (drivers / n).unlink()
+
+
+def test_lib_drivers_named() -> None:
+    # each committed driver names its own test case's runner, and has no
+    # line of the corpus's notices
+    d = Path(_ROOT) / "bench" / "battery01" / "drivers"
+    files = sorted(os.listdir(d))
+    assert files
+    for f in files:
+        assert f.endswith("_lib.c"), f
+        text = (d / f).read_text()
+        want = [
+            f"/* mirrors Public-Tests/{b}/{f.removesuffix('.c')}/runner/src/main.rs */"
+            for b in ("B01_synthetic", "B01_organic")
+        ]
+        assert text.splitlines()[0] in want, f
+        for w in ("\u00a9", "copyright", "license"):
+            assert w not in text.lower(), (f, w)
+
+
 _GLIBC = "ldd (Ubuntu GLIBC 2.43-2ubuntu2.7) 2.43"
 _GLIBC_OLD = "ldd (Ubuntu GLIBC 2.39-0ubuntu8.4) 2.39"
 
