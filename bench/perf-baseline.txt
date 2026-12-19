@@ -41,6 +41,9 @@ flex_buffer                36      205.8
 float_bytes                94      221.1
 float_calc               1426      248.2
 float_convert              59      214.3
+float_powers             2405      718.1
+float_roots               606      596.6
+float_round               809      646.8
 float_stats               315      242.7
 float_sums                756      214.7
 float_table              1144      282.6
@@ -120,4 +123,4 @@ ub_arith                   11      200.9
 utf8_check                152      211.0
 vec_ops                   715      209.1
 weekday                    18      201.5
-TOTAL                       -    24321.8
+TOTAL                       -    26283.3

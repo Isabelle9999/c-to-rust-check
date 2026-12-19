@@ -58,7 +58,7 @@ translations follow.
 
 **Trusting the checker.** The step function that runs the C is proved
 equivalent to a relational small-step semantics, and deterministic, with no
-`sorry`. It matches gcc and clang on every defined input of 115 programs,
+`sorry`. It matches gcc and clang on every defined input of 118 programs,
 stops on every input their sanitizers flag, and also catches undefined
 behavior sanitizers miss, such as `i = i++`. It will also be compared with
 other executable C semantics on shared test suites. *(Comparison planned.)*
@@ -91,7 +91,7 @@ proved.
 
 ## Results
 
-- 115 corpus programs, each built five ways by gcc and clang with and without
+- 118 corpus programs, each built five ways by gcc and clang with and without
   sanitizers: every defined input matches, every flagged input is stopped
   with the sanitizer's label.
 - Public C-to-Rust test vectors: 190 of 208 not marked undefined pass and
@@ -111,13 +111,13 @@ x86-64 System V ABI lays them out; statics, initializers, and string and
 compound literals; whole programs with arguments, exit status, the standard
 streams, the printf and scanf families with their floating conversions,
 string.h, stdlib.h's conversions, `strtod`, `strtof` and `atof` among them,
-ctype.h, `errno`, and math.h's classification macros, exact functions and
-`pow`.
+ctype.h, `errno`, and math.h's constants, classification macros, exact
+functions and `pow`.
 
-The rest of math.h, variable-length arrays and threads are not covered. Anything
-outside the covered C is rejected before the run with a reason. Deviations
-from ISO C, such as signed overflow wrapping by default, are listed in
-`docs/semantics.md`.
+math.h's other functions, variable-length arrays and threads are not covered.
+Anything outside the covered C is rejected before the run with a reason.
+Deviations from ISO C, such as signed overflow wrapping by default, are listed
+in `docs/semantics.md`.
 
 ## Build and run
 

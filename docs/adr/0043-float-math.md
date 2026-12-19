@@ -154,6 +154,32 @@ Battery 01's two programs that include `math.h`,
 one marked `has_ub` trapping `floatRange`, and `007_errno_pow`'s 12
 vectors pass.
 
+Three program-level corpus programs, ten vectors each, run the header end
+to end at zero divergence against the five builds and in both modes:
+`float_roots` on `fma`, `sqrt` and `fabs`, `float_round` on `floor`,
+`ceil`, `trunc`, `round`, `fmod` and the four macros, and `float_powers`
+on `pow` and `HUGE_VAL`, with `errno`'s `EDOM` and `ERANGE` read in each
+case that sets it. None prints a NaN an operation gave, whose sign the
+compilers may choose differently, nor a classification's value, which C
+leaves open when true.
+
+Battery 01 passes 190 of its 208 vectors not marked `has_ub`, and none
+fails. Ten of its programs, 51 vectors, use floating types: 45 pass, one
+is the `floatRange` above, and 5 are rejected, all of them
+`042_float_union`'s, for a reason that is not floating: `%llx` is given a
+`uint64_t`, an `unsigned long` on x86-64 (`BadFormat`, 7.21.6.1p9). No
+other floating rejection is left. The other 13 rejected vectors are of
+three programs without floating types: a variable length array, `alloca.h`
+and digraphs.
+
+Of `math.h`, a program still cannot use the functions the header does not
+declare (`sin`, `exp`, `log`, `hypot` and the rest of 7.12, and the
+`float` and `long double` forms, `sqrtf` among them), nor `fpclassify`,
+`isnormal` and the comparison macros: each is
+`RejectUnsupported(math.h's <name>)`, so the next program that needs one
+names it. The header leaves out `HUGE_VALF`, `math_errhandling` and the
+`FP_` macros too.
+
 A call of `pow` takes some 190 steps, fewer in most special cases, and
 creates about eight memory objects, and a step that stores copies the table of every object the run
 has created, so a program's time grows with the square of its calls: 1600

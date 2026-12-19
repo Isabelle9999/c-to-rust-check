@@ -3544,7 +3544,10 @@ word, ten.  With `iso646.h`: `iso646_ops`, a permission-mask tool over
 `argv` on all eleven of its macros, ten.  With floating input and output
 (§5.21, §5.22): `float_table`, a column printer on printf's floating
 conversions, `float_stats`, a summary of the numbers scanf reads, and
-`float_calc`, a calculator over `strtod` and `strtof`, ten each.
+`float_calc`, a calculator over `strtod` and `strtof`, ten each.  With
+`math.h` (§5.23): `float_roots`, a solver of quadratics read from stdin,
+`float_round`, the ways to make a number whole and `fmod` side by side,
+and `float_powers`, a table of `pow`, ten each.
 
 **Not yet supported**: environment variables (`getenv` is not declared;
 a vector with `env` is reported as not supported); `max_align_t`, which
@@ -5184,13 +5187,40 @@ header, and the names of 7.12 rejected, or a program's own, and
 `test_math_lib_decls`, the eight functions' calls, their names and
 prototypes, and the declarations rejected.
 
-The corpus has six floating programs, each run by `scripts/lean_diff.sh`
+The corpus has nine floating programs, each run by `scripts/lean_diff.sh`
 against the five builds.  Three read or print floating values,
 `float_table` and `float_stats` (§5.21) and `float_calc` (§5.22), whose
 operators give infinities by overflow and by division by zero and, with
-`-f`, results narrowed to `float` after each operation.  The other three
-are function-level.  `float_sums` sums `1/k` for `k` up to `|x| % 200
-+ 1` in `float` and in `double`, forward and backward, by `+=` with
+`-f`, results narrowed to `float` after each operation.
+
+Three are on `math.h`, program-level with ten vectors each, every result
+printed by `%.17g` and `%a`.  `float_roots` solves the quadratic whose
+coefficients each line of stdin gives.  It forms the discriminant with
+each product's rounding error added back by `fma`: 7.5625 and 2^-102
+where plain products give 0, and so two roots and not one.  `sqrt`'s
+`EDOM` tells that there is no real root, `signbit` which sum does not
+cancel, `isfinite` a discriminant or a root that overflows, and `fabs`
+the size of a Newton step from each root, by `%a` alone; a zero leading
+coefficient, a malformed line and a coefficient that is not finite are in
+its vectors.
+`float_round`, `driver [-m MODULUS] NUMBER...`, names each number's class
+by `isnan`, `isinf` and `signbit` and prints its `floor`, `ceil`, `trunc`
+and `round`, the fraction left when `isfinite` allows one, and its `fmod`
+by the modulus: halves of both signs, 0.49999999999999994 and its
+negative, which `round` takes to zeros, zeros of both signs, values
+above 2^52 and the last half below it, infinities, an infinite modulus,
+and a zero one and an infinite operand, whose `EDOM` it reports.
+`float_powers`, `driver BASE FROM TO [STEP]`, prints `pow` of the base to
+each exponent of a range: whole and fractional ones, a negative base,
+`EDOM` for its fractions, zeros of both signs to negative powers and
+overflows of both signs, each `ERANGE` with `HUGE_VAL` or `-HUGE_VAL`,
+powers that round to 0, `ERANGE` too, subnormal results, which leave
+`errno` at 0, and a base one last place above 1 to exponents up to 1e16.
+None prints a NaN an operation gave, whose sign the compilers may choose
+differently, nor a classification's value, which C leaves open when true.
+
+The other three are function-level.  `float_sums` sums `1/k` for `k` up
+to `|x| % 200 + 1` in `float` and in `double`, forward and backward, by `+=` with
 `1.0f / (float)k` and `1.0 / k`, so each order's rounding is the
 operators' above, and hashes the four sums' bits read by `memcpy` into
 `unsigned` and `unsigned long long` objects.  `float_convert` carries `x`
