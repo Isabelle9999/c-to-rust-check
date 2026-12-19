@@ -11,8 +11,9 @@ Schema v28 → v29: a `unop`'s `op` may be `__builtin_isnan`,
 `math.h`'s classification macros (C11 7.12.3); and a `fltlit`'s bits may
 be an infinity's or a NaN's, `HUGE_VAL`, `INFINITY` and `NAN` (7.12p3 to
 p5).  `libs` may name `fabs`, `sqrt`, `ceil`, `floor`, `round`, `trunc`,
-`fmod` and `fma` (7.12.7 to 7.12.13), which `math.h` declares.  No field
-or kind changes.
+`fmod` and `fma` (7.12.7 to 7.12.13), which `math.h` declares; `pow`
+(7.12.7.4), which it declares too, is a C unit of `frontend/lib`, so a
+function marked `lib` and never in `libs`.  No field or kind changes.
 
 Schema v27 → v28: `libs` may name `strtod`, `strtof` (7.22.1.3) and
 `atof` (7.22.1.1), which `stdlib.h` declares.  No field or kind changes.
@@ -70,11 +71,13 @@ static's initializer may use one, an integer constant expression may not.
 `fabs`, `sqrt`, `ceil`, `floor`, `round`, `trunc`, `fmod` and `fma` are
 steps of `ioCall`, computed on integers from the operands' bits, exact or
 rounded once to nearest even; an invalid `sqrt` or `fmod` sets `errno` to
-`EDOM`.  Any other function of 7.12 the program does not define is
-`RejectUnsupported(math.h's <name>)`, declared or not.  Of Battery 01's 16
-vectors rejected for including `math.h`, `016_divide_by_zero_float`'s four
-run and `007_errno_pow`'s 12 are rejected for `pow`.  The oracle's builds
-link with `-lm`.  No baseline changes.
+`EDOM`.  `pow` is a C unit of the library, `frontend/lib/math.c`, with the
+native library's bits and `errno` on each of 101,024 inputs.  Any other
+function of 7.12 the program does not define is
+`RejectUnsupported(math.h's <name>)`, declared or not.  Battery 01's 16
+vectors rejected for including `math.h` run,
+`016_divide_by_zero_float`'s four and `007_errno_pow`'s 12, which pass.
+The oracle's builds link with `-lm`.  No baseline changes.
 
 Semantics version 24 → 25: `strtod`, `strtof` and `atof` (C11 7.22.1.3,
 7.22.1.1, ADR 0042), steps of `ioCall`.  The longest decimal or

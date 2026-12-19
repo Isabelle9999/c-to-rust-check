@@ -293,7 +293,8 @@ private def renderEnumDef (e : CEnumDef) : String :=
 -- then the definitions in order, a packed one between its pragmas; a
 -- flexible array member as T a[]; a header's own left to the real header
 private def renderStructDefs (ds : List CStructDef) : String :=
-  let ds := ds.filter (fun d => (libTag d.name).isNone)
+  -- a library unit's own tags are __lib_ (7.1.3p1), left out with it
+  let ds := ds.filter (fun d => (libTag d.name).isNone && !d.name.startsWith "__lib_")
   let kw (d : CStructDef) := if d.isUnion then "union " else "struct "
   let def_ (d : CStructDef) := kw d ++ d.name ++ " {\n" ++
     String.join (d.fields.zipIdx.map (fun ((n, t), i) => "  " ++
@@ -366,7 +367,7 @@ private def libHeader (n : String) : Option String :=
   else if n == "exit" || (heapFn? n).isSome ||
       ["abs", "labs", "llabs", "div", "ldiv", "lldiv", "atoi", "atol", "atoll", "strtol", "strtoll",
         "strtoul", "strtoull", "strtod", "strtof", "atof"].contains n then some "stdlib.h"
-  else if ["fabs", "fma", "sqrt", "floor", "ceil", "trunc", "round", "fmod"].contains n then some "math.h"
+  else if ["fabs", "fma", "sqrt", "floor", "ceil", "trunc", "round", "fmod", "pow"].contains n then some "math.h"
   else if (ioFn? n).isSome || ["stdin", "stdout", "stderr"].contains n then some "stdio.h"
   else if n == "errno" then some "errno.h"
   else none

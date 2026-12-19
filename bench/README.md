@@ -104,7 +104,9 @@ The transcripts are the reference set the Lean runner is differentially tested a
 
 Programs whose header says `adapted` contain code derived from third-party
 sources; their notices are in `THIRD_PARTY_NOTICES`. All other programs were
-written for this repository.
+written for this repository. `frontend/lib` holds adapted code too: a library
+unit whose opening comment says `adapted` lists its changes there and has its
+own entry in `THIRD_PARTY_NOTICES`, pinned by `tests/test_corpus.py` as well.
 
 Only permissively licensed code is adapted. An adapted program stays one file
 with no headers: it declares its own typedefs and allocation functions,

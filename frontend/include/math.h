@@ -15,6 +15,7 @@
 
 /* 7.12.7, 7.12.9, 7.12.10, 7.12.13 */
 double fabs(double);
+double pow(double, double);
 double sqrt(double);
 double ceil(double);
 double floor(double);

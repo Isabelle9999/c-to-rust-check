@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import re
+import struct
 import sys
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -273,3 +274,63 @@ def test_notices_pinned() -> None:
             bad.append(f"{key}: text differs from the pinned sha256")
     bad += [f"{key}: pinned, no entry" for key in sorted(set(_PINS) - seen)]
     assert not bad, f"THIRD_PARTY_NOTICES entries differ from their pins: {bad}"
+
+
+# per entry: commit, sha256 of its text
+_LIB_PINS = {
+    "frontend/lib/math.c": (
+        "9b2d8a1646391d5217f9a358555aebcaab5b8aaf",
+        "6de673541252b9ec9876e6fa40ee9a266e5257110deded3bebf48e74dd997b22",
+    ),
+}
+
+# sha256 of the bits of math.c's constants in order, big-endian, computed
+# from the upstream data files
+_MATH_CONSTS = "1782e1e3d29a6ce204cad249c6802bd5a5a8512962a090b693caa7758372e1a4"
+
+
+def test_lib_notices() -> None:
+    lib = os.path.join(_ROOT, "frontend", "lib")
+    adapted: set[str] = set()
+    for name in os.listdir(lib):
+        with open(os.path.join(lib, name)) as f:
+            if "adapted" in f.read().split("*/")[0]:
+                adapted.add(f"frontend/lib/{name}")
+    with open(_NOTICES) as f:
+        text = f.read()
+    bad: list[str] = []
+    seen: set[str] = set()
+    for block in re.split(r"^=+$", text, flags=re.M):
+        body = block.strip()
+        lines = body.splitlines()
+        for key in [ln for ln in lines if re.fullmatch(r"frontend/lib/\S+", ln)]:
+            seen.add(key)
+            commit, digest = _LIB_PINS.get(key, ("", ""))
+            if f"Commit: {commit}" not in lines:
+                bad.append(f"{key}: commit is not {commit}")
+            if f"License: {_license(body)}" not in lines:
+                bad.append(f"{key}: the text is {_license(body)}")
+            if hashlib.sha256(body.encode()).hexdigest() != digest:
+                bad.append(f"{key}: text differs from the pinned sha256")
+    assert not bad, f"THIRD_PARTY_NOTICES entries differ from their pins: {bad}"
+    assert adapted == seen == set(_LIB_PINS), (adapted, seen)
+
+    # math.c's tables and polynomials, each constant's bits
+    with open(os.path.join(lib, "math.c")) as f:
+        src = f.read()
+    data = b""
+    for ty, init in re.findall(
+        r"^static const (\w+) \w+(?:\[\d+\])* = (.*?);$", src, flags=re.M | re.S
+    ):
+        for item in re.findall(r"[^{},]+", init):
+            if not item.strip():
+                continue
+            if ty == "uint64_t":
+                data += struct.pack(">Q", int(item, 16))
+                continue
+            x = 1.0
+            for p in item.split("*"):
+                x *= float.fromhex(p) if "0x" in p else float(p)
+            data += struct.pack(">d", x)
+    assert len(data) == 8 * 657
+    assert hashlib.sha256(data).hexdigest() == _MATH_CONSTS

@@ -94,7 +94,7 @@ proved.
 - 115 corpus programs, each built five ways by gcc and clang with and without
   sanitizers: every defined input matches, every flagged input is stopped
   with the sanitizer's label.
-- Public C-to-Rust test vectors: 178 of 208 not marked undefined pass and
+- Public C-to-Rust test vectors: 190 of 208 not marked undefined pass and
   none fail; the rest use C not yet covered (`bench/battery01/results.md`).
 
 ## Coverage
@@ -111,9 +111,10 @@ x86-64 System V ABI lays them out; statics, initializers, and string and
 compound literals; whole programs with arguments, exit status, the standard
 streams, the printf and scanf families with their floating conversions,
 string.h, stdlib.h's conversions, `strtod`, `strtof` and `atof` among them,
-ctype.h and `errno`.
+ctype.h, `errno`, and math.h's classification macros, exact functions and
+`pow`.
 
-Next: math.h. Variable-length arrays and threads are not covered. Anything
+The rest of math.h, variable-length arrays and threads are not covered. Anything
 outside the covered C is rejected before the run with a reason. Deviations
 from ISO C, such as signed overflow wrapping by default, are listed in
 `docs/semantics.md`.
@@ -129,5 +130,5 @@ pycparser, and gcc; exact versions are in `VERSIONS.md`.
 
 ## License
 
-MIT; see LICENSE. Code adapted into the corpus keeps its own license; see
-THIRD_PARTY_NOTICES.
+MIT; see LICENSE. Code adapted into the corpus and into the C library units
+(`frontend/lib`) keeps its own license; see THIRD_PARTY_NOTICES.

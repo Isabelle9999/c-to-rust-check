@@ -628,6 +628,56 @@ def test_ctype_agrees(tmp_path: Path) -> None:
         assert v == got["gcc"], f"{k} differs from gcc: {v!r} vs {got['gcc']!r}"
 
 
+# the inputs on which the semantics' pow is not the native library's, the
+# bits of x and y; docs/semantics.md section 5.23 has a paragraph on each
+_POW_DIFFS: set[str] = set()
+
+
+def test_pow_agrees(tmp_path: Path) -> None:
+    # math.h's pow on 101024 inputs, 40 shards side by side: gcc and clang
+    # built against glibc's, the semantics run on the library's C, the
+    # result's bits and errno one, but for the named inputs
+    from concurrent.futures import ThreadPoolExecutor
+
+    src = os.path.join(_ORACLE, "pow_diff.c")
+    exes = {cc: str(tmp_path / f"driver_{cc}") for cc in ("gcc", "clang")}
+    for cc, exe in exes.items():
+        _compile_one(cc, _BASE_FLAGS, src, exe)
+
+    def shard(i: int) -> dict[str, list[str]]:
+        got: dict[str, list[str]] = {}
+        for cc, exe in exes.items():
+            r = subprocess.run([exe, str(i)], capture_output=True, text=True)
+            assert r.returncode == 0 and not r.stderr, f"{cc}: {i}: {r}"
+            got[cc] = r.stdout.splitlines()
+        out = tmp_path / f"o{i}.json"
+        args = ["tests/oracle/pow_diff.c", "main", "--outcome", str(out)]
+        r = _crun(args + ["--fuel", "10000000", str(i)])
+        assert r.returncode == 0 and not r.stderr, f"{i}: {r.stderr}"
+        rep = json.loads(out.read_text())
+        assert rep["outcome"] == "exit" and "order" not in rep, f"{i}: {rep}"
+        got["semantics"] = r.stdout.splitlines()
+        return got
+
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        shards = list(pool.map(shard, range(40)))
+    inputs: set[str] = set()
+    diffs: dict[str, str] = {}
+    for got in shards:
+        assert len({len(ls) for ls in got.values()}) == 1
+        for rows in zip(*got.values()):
+            keys = {" ".join(ln.split()[:2]) for ln in rows}
+            assert len(keys) == 1, f"the inputs differ: {rows}"
+            inputs |= keys
+            if len(set(rows)) != 1:
+                diffs[keys.pop()] = str(dict(zip(got, rows)))
+    assert len(inputs) >= 100000, f"{len(inputs)} distinct inputs"
+    assert set(diffs) == _POW_DIFFS, "\n".join(
+        [f"{len(diffs)} inputs differ, {len(_POW_DIFFS)} listed:"]
+        + sorted(diffs.values())
+    )
+
+
 _DEFINED_MAIN = (
     "#include <stdio.h>\n"
     "#include <stdlib.h>\n"

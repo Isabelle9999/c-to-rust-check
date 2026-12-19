@@ -3299,7 +3299,7 @@ any call depth (C11 5.1.2.2).
   5.2.4.2.1's macros; `float.h` 5.2.4.2.2's macros but `LDBL_`'s, with
   gcc's x86-64 values (§5.23); `math.h` 7.12's `HUGE_VAL`, `INFINITY`,
   `NAN`, `isnan`, `isinf`, `isfinite` and `signbit`, and its `fabs`,
-  `sqrt`, `ceil`, `floor`, `round`, `trunc`, `fmod` and `fma`
+  `pow`, `sqrt`, `ceil`, `floor`, `round`, `trunc`, `fmod` and `fma`
   (§5.23); `stdbool.h` `bool`, `true`, `false` and
   `__bool_true_false_are_defined`; `stdint.h` 7.20's exact-width,
   least-width, fast, pointer and greatest-width types with their limits,
@@ -4161,7 +4161,8 @@ linked into the program by name; the rest is modeled in Lean as steps, as
 
 - **C or Lean.**  A function is written in C where C code gives it the
   traps the standard gives it: the read-only string functions, the strto
-  and ato families, `abs` and `div`, and ctype.h's functions.  The copying
+  and ato families, `abs` and `div`, and ctype.h's functions; and so is
+  `math.h`'s `pow`, whose value is an algorithm's (§5.23).  The copying
   functions (`memcpy`, `memmove`, `memset`, `strcpy`, `strncpy`, `strcat`,
   `strncat`) are Lean models, since they must detect overlap without
   comparing pointers into different objects, which C code cannot do
@@ -4172,15 +4173,16 @@ linked into the program by name; the rest is modeled in Lean as steps, as
   integers of any size.  Built: `abs`,
   `labs`, `llabs`, `div`, `ldiv`, `lldiv`, the seven strto and ato
   functions, `errno`, string.h's ten search and compare functions,
-  ctype.h's fourteen functions and `setlocale`, all in C, and the seven
-  copying functions, `strtod`, `strtof`, `atof` and `math.h`'s eight in
-  Lean.
+  ctype.h's fourteen functions, `setlocale` and `pow`, all in C, and the seven
+  copying functions, `strtod`, `strtof`, `atof` and `math.h`'s eight exact
+  functions in Lean.
 - **The library's units.**  `frontend/lib` holds the library's C source,
-  written for this repo (MIT), nothing copied from a C library:
+  written for this repo (MIT) but for `math.c`, which is adapted under
+  its own MIT license (`THIRD_PARTY_NOTICES`):
   `stdlib.c` defines the six functions, the seven conversions and their
   scan, `__lib_strto`, `string.c` the ten string
-  functions, `ctype.c` ctype.h's fourteen, `locale.c` `setlocale` and
-  `errno.c` `int errno;`; `lib.h` declares the library's own checks,
+  functions, `ctype.c` ctype.h's fourteen, `locale.c` `setlocale`,
+  `math.c` `pow` (§5.23) and `errno.c` `int errno;`; `lib.h` declares the library's own checks,
   `__lib_nonnull`, `__lib_ctype` and `__lib_int`.  The
   front end's `_LIB_C` maps each name a unit defines to its file.  After
   parsing the program's units, `export` appends each library unit that a
@@ -4231,6 +4233,10 @@ linked into the program by name; the rest is modeled in Lean as steps, as
   its unit and marked `lib` as the standard ones are.  `stdlib.c` calls
   `isspace`, so a program naming any of its functions links `ctype.c`
   and `errno.c` too, and `memcpy`, so its render includes `string.h`.
+  `math.c` sets `errno`, so a program naming `pow` links `errno.c` too,
+  and its types, like its functions, have names that begin with
+  `__lib_`; the render leaves out a structure or union so named
+  (`renderStructDefs`).
 - **errno** is an `int` object the library defines, declared by `errno.h`
   as `extern int errno;`, with `EDOM` 33, `ERANGE` 34 and `EILSEQ` 84,
   glibc's values.  It has static storage, so it is 0 at the start
@@ -4867,8 +4873,8 @@ ADR `0041-floats.md`, and `0043-float-math.md` for `math.h`.  `float` and
   `long double` is rejected.
 - **`math.h`.**  The repo's own header (`frontend/include/math.h`) defines
   7.12p3 to p5's constants and four of 7.12.3's macros, each as the
-  builtin gcc and clang have for it, and declares the eight functions
-  below.
+  builtin gcc and clang have for it, and declares the eight exact
+  functions and `pow`, below.
   - `HUGE_VAL` is `__builtin_huge_val()`, the `double` infinity
     `0x7ff0000000000000`, `INFINITY` `__builtin_inff()`, the `float`
     infinity `0x7f800000`, and `NAN` `__builtin_nanf("")`, the positive
@@ -4891,14 +4897,14 @@ ADR `0041-floats.md`, and `0043-float-math.md` for `math.h`.  `float` and
     the compilers do, unless an object of the program has the name, and
     any other argument list is `RejectUnsupported(arguments of
     <builtin>)`.
-  - Eight functions are modeled, as below.  A call or a designator of any
+  - Nine functions are modeled, as below.  A call or a designator of any
     other of 7.12, in its `double`, `float` or `long double` form (`sin`,
     `sinf`, `sinl`; `sqrtf` and `sqrtl` too), or of `fpclassify`,
     `isnormal`, `isgreater`, `isgreaterequal`, `isless`, `islessequal`,
     `islessgreater` or `isunordered`, that the program does not define is
     `RejectUnsupported(math.h's <name>)`, with or without the header or a
     declaration.  A program's own definition of such a name is an ordinary
-    function; of one of the eight it is rejected, as any library
+    function; of one of the nine it is rejected, as any library
     function's is (§5.20).
 - **`math.h`'s exact functions.**  `fabs`, `sqrt`, `ceil`, `floor`,
   `round`, `trunc`, `fmod` and `fma` (7.12.7.2, 7.12.7.5, 7.12.9.1,
@@ -4945,6 +4951,33 @@ ADR `0041-floats.md`, and `0043-float-math.md` for `math.h`.  `float` and
     quieted, the one of greater significand, and of equal ones the
     positive; and `fma` with both `x` and `y` a NaN keeps `x`'s.  C
     specifies none of these choices (6.2.6.1, F.2.1).
+- **`pow`** (7.12.7.4) is a C unit of the library, `frontend/lib/math.c`
+  (§5.22), linked when a program names it, so it may be called through a
+  pointer, and a call runs some 190 steps.  C does not fix its last
+  bit; the unit computes the algorithm the native library has, `exp(y *
+  log(x))` with the logarithm in two parts, from two tables of 128
+  entries, off by at most some 0.54 units in the last place and so not
+  always the correctly rounded value.
+  - The native library runs a build for processors with a fused
+    multiply-add, on which the bits depend.  The unit follows it: each
+    `fma` of the source, and each product that is only a term of a sum, is
+    a call of `fma`, the exact step above.
+  - Special cases (F.10.4.4): `pow(x, 0)` and `pow(1, y)` are 1 for any
+    `x` and `y`, a quiet NaN included; `pow(-1, y)` is 1 for an infinite
+    `y`; a zero or an infinite `x` gives a zero or an infinity, negative
+    when `x` is and `y` is an odd integer; a negative `x` to an integer
+    `y` is negative for an odd one.
+  - Any other NaN operand comes back quieted, `x`'s of two; and a
+    signaling one does in `pow(x, 0)` and `pow(1, y)` too, where a quiet
+    one gives 1.
+  - A negative finite `x` to a finite `y` that is no integer gives the
+    default NaN and sets `errno` to `EDOM`.
+  - `errno` is `ERANGE` for a finite `x` and `y` whose result overflows or
+    rounds to 0, and for a zero `x` to a finite negative `y`, whose result
+    is an infinity.  It is left as it was otherwise: by a nonzero
+    subnormal result, by a NaN operand and by an infinite one.
+  - None of it traps in either mode.  Two calls that both set `errno` in
+    one expression are an order note (§5.7).
 - **Constant expressions.**  A static of arithmetic type takes an
   integer constant expression, folded to its value as before, or an
   arithmetic constant expression (6.6p8, `arithConst`): integer constant
@@ -5116,6 +5149,34 @@ are checked by hand; `float` and `int` arguments, calls through pointers
 and `errno` left as found; order notes for two calls that both set `errno`
 and none for two that do not; and the elaborated render includes `math.h`
 and compiles.
+`tests/locations/pow.c` (`runPow`): `pow` on 2009 rows, each the result's
+bits and `errno` in both modes, no row trapping, and gcc's and clang's at
+`-O0` and `-O2`, linked with `-lm`, their operands from a volatile table:
+every ordered pair of 40 values, each zero, the least and greatest
+subnormal and normal, 0.5, 1 and its neighbours, 2, 3, 10, 2.5, 2^53 - 1,
+2^53, 2^53 + 2, infinity, two quiet NaNs and a signaling one, and their
+negatives; bases of both signs within four last places of the root of
+2^1024, of the least normal, of one and a half times the least subnormal
+and of half of it, and exponents as near for bases 2 and 10, each bound
+with results on both sides of it; whole powers of 2 and -2 about them;
+and powers of a subnormal.  Thirteen
+results are checked by hand, the calls of Battery 01 among them; `int`
+and `float` arguments, calls through pointers, `errno` as found and then
+set, and a call as another's operand; order notes for two calls that both
+set `errno` and none for two that do not; and the elaborated render
+includes `math.h`, has nothing of the unit and compiles.
+`tests/oracle/pow_diff.c` (`tests/test_oracle.py::test_pow_agrees`): `pow`
+on 101,024 distinct inputs, each run by the semantics and by gcc's and
+clang's builds against glibc, the result's bits and `errno` compared: from
+fixed seeds, 40,000 pairs of random bit patterns, 40,000 of a positive `x`
+and a `y` whose result is finite, 10,000 within some last places of the
+overflow and underflow bounds and 10,000 of an `x` beside 1 or a negative
+`x` with an integer `y`, and every pair of 32 special values.  No input
+differs; one that did would be named in the test's list `_POW_DIFFS` and
+have its paragraph here.  The inputs run in 40 shards, since a run's time
+grows with the square of the memory objects it has created.
+`tests/test_corpus.py::test_lib_notices` pins the bits of the unit's 657
+constants, computed from the upstream files, and its notice.
 `tests/test_frontend.py`: `test_float_types`, `test_float_type_rejects`,
 `test_float_constants`, `test_float_constant_rejects`, `test_unary_plus`,
 `test_math_header`, the seven names' nodes with and without the
@@ -5273,11 +5334,11 @@ results give two pass fractions, over every vector not marked `has_ub`,
 and the passes among the vectors not marked `has_ub` of the test cases
 neither rejected nor unsupported over those vectors, then the test cases
 neither rejected nor unsupported whose every vector not marked `has_ub`
-passes, over those with such a vector.  At the pinned commit 178
-vectors pass, 30 are rejected (none of them marked `has_ub`), 13 are
-marked `has_ub`, and none fails, traps or runs out of fuel: 178/208
-(85.6%) of the vectors not marked `has_ub` pass, 178/178 (100.0%) of
-those of accepted test cases, and 37/37 (100.0%) accepted test cases
+passes, over those with such a vector.  At the pinned commit 190
+vectors pass, 18 are rejected (none of them marked `has_ub`), 13 are
+marked `has_ub`, and none fails, traps or runs out of fuel: 190/208
+(91.3%) of the vectors not marked `has_ub` pass, 190/190 (100.0%) of
+those of accepted test cases, and 38/38 (100.0%) accepted test cases
 pass every such vector, one passing vector being the undefined `atoi`
 above.  `008_long_run`'s only vector is `76.json.bak`, set aside in the
 corpus, so it has no vectors.
@@ -5291,8 +5352,6 @@ as `RejectComplex`; no test case at the pinned commit names either.
   takes`: `042_float_union` prints a `uint64_t`, `unsigned long` on
   x86-64, with `%llx`, which takes an `unsigned long long`
   (7.21.6.1p9, §5.21); gcc's and clang's `-Wformat` report it too.
-- `RejectUnsupported(math.h's pow)`: `007_errno_pow` calls `pow`, a
-  function of 7.12 the semantics does not model (§5.23).
 - `RejectVLA`: `031_disjoint_arrays`'s `int out[len]`, whose length `len`
   is a parameter, is a variable length array (6.7.6.2p4), and the
   semantics has none.
@@ -5470,7 +5529,7 @@ a standard header the repo has none of and `RejectUnsupported(preprocessor:
 is **29** (field `schema_version: 29` in the top-level object); the Lean
 importer accepts only 29 and rejects anything else with an error naming the found and expected
 versions.  Schema v29 lets a `unop`'s `op` be one of `math.h`'s four
-classification builtins, and `libs` name its eight functions (§5.23).  Schema v28 lets `libs` name `strtod`, `strtof` and `atof`
+classification builtins, and `libs` name its eight exact functions (§5.23).  Schema v28 lets `libs` name `strtod`, `strtof` and `atof`
 (§5.22).  Schema v27 adds the type names `float` and `double` and the
 floating constant `fltlit` with its bits (§5.23).  Schema v26 gives a `sizeof e` in an integer constant expression
 `vars`, the types of the objects and functions it depends on, each once,

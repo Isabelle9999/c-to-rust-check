@@ -10,13 +10,14 @@ a program including `math.h` was rejected whole,
 tested a result with `isnan`. The rejection named the header, not what the
 program needs from it. The first step adds the header with its constants
 and classification macros, and gives each function not modeled a reason of
-its own; the second adds the functions whose results C fixes exactly.
+its own; the second adds the functions whose results C fixes exactly;
+the third adds `pow`, whose result C leaves to the library.
 
 ## Decision
 
 - `frontend/include/math.h` is the repo's own header, as `float.h` is. It
   defines `HUGE_VAL`, `INFINITY` and `NAN` (7.12p3 to p5) and `isnan`,
-  `isinf`, `isfinite` and `signbit` (7.12.3), and declares `fabs`,
+  `isinf`, `isfinite` and `signbit` (7.12.3), and declares `fabs`, `pow`,
   `sqrt`, `ceil`, `floor`, `round`, `trunc`, `fmod` and `fma` alone, since
   a header declares only what the semantics provides.
 - Each macro expands to the builtin gcc and clang have for it:
@@ -76,11 +77,42 @@ its own; the second adds the functions whose results C fixes exactly.
 - The oracle's builds link with `-lm`, after the sources, since glibc
   keeps these functions in a library of their own. It is not one of the
   base flags, so `oracle-env.json` and every baseline are unchanged.
+- `pow` is a port, not a step. Its value is the native library's
+  algorithm's, within some 0.54 units in the last place and not always the
+  correctly rounded one, so a step computing it exactly would differ from
+  the builds on some inputs. The same algorithm exists under the MIT
+  license; `frontend/lib/math.c` is adapted from that source, its tables
+  and polynomials bit for bit, and runs as `strtol` does: `Step`, `step?`
+  and `step_iff` gain no case, and `pow` is not in `libs`.
+- The port takes the source's branches for a fast fused multiply-add, each
+  a call of `fma`, the exact step, as the native library selects its build
+  for processors that have one. Those two branches are not enough: that
+  build's compiler also fuses each product that is only a term of a sum.
+  The port writes these as calls of `fma` too, so its bits depend on no
+  compiler. With the two branches alone about 6 results in 10,000 of
+  ordinary operands differ in the last bit; with all of them none of five
+  million did, the port built natively with contraction off.
+- Left out of the port: the branches for a processor without a fused
+  multiply-add, and those that round to an integer by an instruction of
+  its own rather than by adding and subtracting the shift constant; the
+  barriers and forced evaluations, which exist for the exception flags the
+  semantics does not have; the branch hints; `double_t`,
+  `FLT_EVAL_METHOD` being 0; and the table fields `pow` does not read. The
+  bit casts are two functions over one named union.
+- `errno` is the port's own addition, read from the builds: `ERANGE` for
+  an overflow, for a result that rounds to 0 and for a zero to a finite
+  negative power, `EDOM` for a negative finite base to a finite power that
+  is no integer. A nonzero subnormal result leaves it. The test for a
+  signaling NaN is added too: `pow(x, 0)` and `pow(1, y)` give it back
+  quieted, where a quiet one gives 1.
+- The unit has a type of its own, the union, so the render leaves out the
+  structures and unions whose names begin with `__lib_`, as it leaves out
+  the library's functions and objects.
 
 ## What is not modeled
 
-`pow` is a later step. The other functions have no exact result C or the native library
-promises: their last bits are the library's choice, so a value computed
+The other functions have no exact result C or the native library promises:
+their last bits are the library's choice, so a value computed
 any other way would be a divergence on some input. A `long double` form
 has no type here (`RejectLongDouble`). `fpclassify` and `isnormal`, and
 the comparison macros `isless` and its like, are exact and left out only
@@ -108,14 +140,27 @@ with both `x` and `y` a NaN keeps `x`'s. The suite lists those rows with
 their bits, for that build alone. C leaves which NaN an operation gives
 open, and no row differs in a value that is not a NaN, or in `errno`.
 
+C11 7.12.7.4, 7.12.1 and F.10.4.4. `runPow` compares `pow`'s bits and
+`errno` with the four builds on 2009 rows in both modes, and
+`test_pow_agrees` with gcc's and clang's builds on 101,024 inputs, random
+and special: no divergence in either.
+
 ## Consequences
 
 Schema 29, since a `unop` may carry the four names, and semantics version
 26; `libs` may name the eight functions. No corpus baseline changes. Of
 Battery 01's two programs that include `math.h`,
 `016_divide_by_zero_float` runs, its three defined vectors passing and the
-one marked `has_ub` trapping `floatRange`, and `007_errno_pow` is still
-rejected, for `pow` (12 vectors).
+one marked `has_ub` trapping `floatRange`, and `007_errno_pow`'s 12
+vectors pass.
+
+A call of `pow` takes some 190 steps, fewer in most special cases, and
+creates about eight memory objects, and a step that stores copies the table of every object the run
+has created, so a program's time grows with the square of its calls: 1600
+took 2 seconds and 12,800 took 64. The differential runs in 40 shards for
+that reason. The native library selects its build by the processor, so on
+one with no fused multiply-add the builds would differ from the semantics
+on some inputs, and the tests would say so.
 
 ## Alternatives considered
 
@@ -136,5 +181,7 @@ need more bits than any C integer here has. Lean's `Float.sqrt`,
 they are the C library's own functions, so the differential test would
 compare that library with itself; the last three have no definition a
 proof can unfold, NaNs are canonicalized, and there is no `trunc` or
-`fmod`. A choice of NaN by build: the semantics gives one value, the one
-three of the four builds give, and the test names the rest.
+`fmod`. `pow` correctly rounded, as a step: one rounding rule for every
+function, but not the native library's value on every input, which the
+oracle would report as divergences. A choice of NaN by build: the
+semantics gives one value, the one three of the four builds give, and the test names the rest.

@@ -10,9 +10,9 @@ fuel: 10000000
 - vectors: 221
 - UB vectors: 13
 - unmarked UB: 1
-- pass: 178
+- pass: 190
 - fail: 0
-- rejected: 30
+- rejected: 18
 - unsupported (env): 0
 - trapped: 0
 - out of fuel: 0
@@ -20,11 +20,11 @@ fuel: 10000000
 - has_ub: 13
 - no vectors: 1
 
-pass fraction, non-UB vectors: 178/208 (85.6%)
+pass fraction, non-UB vectors: 190/208 (91.3%)
 
-pass fraction, non-UB vectors of test cases neither rejected nor unsupported: 178/178 (100.0%)
+pass fraction, non-UB vectors of test cases neither rejected nor unsupported: 190/190 (100.0%)
 
-test cases passing every non-UB vector: 37/37 (100.0%)
+test cases passing every non-UB vector: 38/38 (100.0%)
 
 ## Rejections
 
@@ -32,7 +32,6 @@ test cases passing every non-UB vector: 37/37 (100.0%)
 |---|---|---|
 | RejectUnsupported(ParseError) | 1 | 8 |
 | RejectUnsupported(include <alloca.h>) | 1 | 1 |
-| RejectUnsupported(math.h's pow) | 1 | 12 |
 | RejectVLA | 1 | 4 |
 | TypeError TypeError.BadFormat "printf" "%llx: argument 2 does not have the type it takes" | 1 | 5 |
 
@@ -72,18 +71,18 @@ test cases passing every non-UB vector: 37/37 (100.0%)
 | 006_static_alias | test1.json | pass |  | 413 |  |
 | 006_static_alias | test2.json | pass |  | 373 |  |
 | 006_static_alias | test3.json | pass |  | 444 |  |
-| 007_errno_pow | test1.json | rejected | RejectUnsupported(math.h's pow) |  |  |
-| 007_errno_pow | test10.json | rejected | RejectUnsupported(math.h's pow) |  |  |
-| 007_errno_pow | test11.json | rejected | RejectUnsupported(math.h's pow) |  |  |
-| 007_errno_pow | test12.json | rejected | RejectUnsupported(math.h's pow) |  |  |
-| 007_errno_pow | test2.json | rejected | RejectUnsupported(math.h's pow) |  |  |
-| 007_errno_pow | test3.json | rejected | RejectUnsupported(math.h's pow) |  |  |
-| 007_errno_pow | test4.json | rejected | RejectUnsupported(math.h's pow) |  |  |
-| 007_errno_pow | test5.json | rejected | RejectUnsupported(math.h's pow) |  |  |
-| 007_errno_pow | test6.json | rejected | RejectUnsupported(math.h's pow) |  |  |
-| 007_errno_pow | test7.json | rejected | RejectUnsupported(math.h's pow) |  |  |
-| 007_errno_pow | test8.json | rejected | RejectUnsupported(math.h's pow) |  |  |
-| 007_errno_pow | test9.json | rejected | RejectUnsupported(math.h's pow) |  |  |
+| 007_errno_pow | test1.json | pass |  | 224 |  |
+| 007_errno_pow | test10.json | pass |  | 6 |  |
+| 007_errno_pow | test11.json | pass |  | 98 |  |
+| 007_errno_pow | test12.json | pass |  | 106 |  |
+| 007_errno_pow | test2.json | pass |  | 88 |  |
+| 007_errno_pow | test3.json | pass |  | 224 |  |
+| 007_errno_pow | test4.json | pass |  | 224 |  |
+| 007_errno_pow | test5.json | pass |  | 224 |  |
+| 007_errno_pow | test6.json | pass |  | 19 |  |
+| 007_errno_pow | test7.json | pass |  | 17 |  |
+| 007_errno_pow | test8.json | pass |  | 29 |  |
+| 007_errno_pow | test9.json | pass |  | 27 |  |
 | 008_long_run |  | no vectors |  |  |  |
 | 009_stack_buffer_overflow | test01_ok1.json | pass |  | 660 |  |
 | 009_stack_buffer_overflow | test02_fgets_fail1.json | pass |  | 455 |  |

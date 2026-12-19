@@ -261,6 +261,7 @@ _LIB_PROTOS: dict[str, tuple[object, list[object], str]] = {
     "trunc": ("double", ["double"], "7.12.9.8"),
     "fmod": ("double", ["double", "double"], "7.12.10.1"),
     "fma": ("double", ["double", "double", "double"], "7.12.13.1"),
+    "pow": ("double", ["double", "double"], "7.12.7.4"),
     # the library's own checks, declared only by a library unit
     "__lib_nonnull": ("void", [_CVOIDP], "7.1.4"),
     "__lib_ctype": ("void", ["int"], "7.4"),
@@ -311,6 +312,7 @@ _LIB_C = {
     "tolower": "ctype.c",
     "toupper": "ctype.c",
     "setlocale": "locale.c",
+    "pow": "math.c",
 }
 
 # 7.12's functions, each also with f and l, and its function-like macros
