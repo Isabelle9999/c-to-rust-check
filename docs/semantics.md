@@ -616,6 +616,7 @@ this semantics does.
 | A bit-field store sharing a byte no store has written, or storing an indeterminate value | The other bits of that byte stay indeterminate; an indeterminate value stored stays one | The byte's other bits are taken as 0, and an indeterminate value is stored as 0 bits, in both modes: a gap in detection mode, which reports no `.indetUse` where clang's memory sanitizer reports the use (§5.17) |
 | Expression evaluation order | Unspecified | Fixed left-to-right (elaborator makes all side-effecting subexpressions explicit before evaluation) |
 | The sign and payload of a NaN a floating operation gives (`0.0 / 0.0`, a NaN plus a NaN, `-` of a NaN) | Unspecified: Annex F and IEC 60559 do not say which NaN an operation gives, nor its sign | x86-64 SSE's, on the bits: a NaN operand propagates, quieted, of two the left operand's, but the right one's under `x += y` and `x *= y` when `x` already has the operation's type; an invalid operation on no NaN gives the default NaN, negative and quiet (`0xffc00000`, `0xfff8000000000000`); unary `-` flips the sign bit only. Clang's `-O0` agrees but where the right operand of `+` or `-` is a product, as in `a + b * b`; gcc's `-O0` keeps the other operand's NaN of two under `+` or `*` in some operand forms (§5.23). In a static's initializer, which gcc and clang fold at translation time, an invalid operation gives the positive default NaN, as both give it (`0x7fc00000`, `0x7ff8000000000000`; §5.23) |
+| The value of a true `isnan`, `isfinite` or `signbit`, and of `isinf` of an infinity (7.12.3) | Nonzero, unspecified which value | 1, and for `isinf` 1 or -1 by the infinity's sign, in both modes, as clang gives them; gcc gives the same but for `signbit` of a negative `float`, -2147483648 (§5.23) |
 | `malloc(0)`, a `calloc` with a zero factor, and `realloc(p, 0)` | Implementation-defined (7.22.3) | A request of size zero is a unique non-null block of no bytes, out of bounds to dereference and fine to free; `realloc(p, 0)` frees `p` and gives null — as glibc and the address sanitizer settle them (§5.15) |
 | A `malloc`, `calloc` or `realloc` request over 16 MiB, or one that takes the live allocated blocks' total over 16 MiB | Defined: any allocation may give a null pointer (7.22.3), and gcc, clang and the address sanitizer give a block | A null pointer (`heapNew`, `maxObj`, `Mem.heapLive`), so the result differs from every native build: a program that checks it takes its own null path, one that does not traps where it uses the null pointer (§5.15) |
 | Right-shift of negative signed integer | Implementation-defined | Arithmetic (sign-extending) shift on every signed type, since `x86_64.arithRShift = true` |
@@ -3255,7 +3256,7 @@ any call depth (C11 5.1.2.2).
   rejection.
 - **Standard headers.**  `frontend/include` holds `stdio.h`, `stdlib.h`,
   `string.h`, `stddef.h`, `limits.h`, `float.h`, `stdbool.h`, `stdint.h`, `errno.h`,
-  `ctype.h`, `locale.h` and `iso646.h`, written for this repo
+  `ctype.h`, `locale.h`, `iso646.h` and `math.h`, written for this repo
   (MIT), nothing copied from a C library, and the front end's preprocessor
   searches it with `-isystem frontend/include` (§5.19, §8).  Their types
   and macro values are glibc's on x86-64 (`size_t` `unsigned long`,
@@ -3293,7 +3294,9 @@ any call depth (C11 5.1.2.2).
   rejected, and `offsetof` in a unit that does not include `stddef.h` is
   `RejectUnsupported(offsetof undeclared)`; `limits.h`
   5.2.4.2.1's macros; `float.h` 5.2.4.2.2's macros but `LDBL_`'s, with
-  gcc's x86-64 values (§5.23); `stdbool.h` `bool`, `true`, `false` and
+  gcc's x86-64 values (§5.23); `math.h` 7.12's `HUGE_VAL`, `INFINITY`,
+  `NAN`, `isnan`, `isinf`, `isfinite` and `signbit`, and no function
+  (§5.23); `stdbool.h` `bool`, `true`, `false` and
   `__bool_true_false_are_defined`; `stdint.h` 7.20's exact-width,
   least-width, fast, pointer and greatest-width types with their limits,
   `PTRDIFF_MIN` to `WCHAR_MAX`, `SIG_ATOMIC_MIN`, `SIG_ATOMIC_MAX`,
@@ -3305,7 +3308,8 @@ any call depth (C11 5.1.2.2).
   expands to.
   `tests/oracle/std_headers.c` checks every value and type, that the
   streams, `offsetof` and the eleven are macros, and each of the eleven's
-  expansion, spelled by `#`, and each `float.h` floating macro's bits,
+  expansion, spelled by `#`, and each `float.h` floating macro's and
+  `math.h` constant's bits,
   read by `memcpy`, against glibc and gcc's and clang's own `iso646.h`
   and `float.h`.  Each declares
   only what the semantics provides, so a call of anything else is the
@@ -4679,7 +4683,8 @@ not a number is a line on stderr and status 1.
 
 ## 5.23 Floating point
 
-ADR `0041-floats.md`.  `float` and `double` are the real floating types
+ADR `0041-floats.md`, and `0043-float-math.md` for `math.h`.  `float` and
+`double` are the real floating types
 (C11 6.2.5p10), binary32 and binary64 (Annex F, F.2).
 
 - **Types.**  The front end gives `float` and `double` as `"float"` and
@@ -4853,12 +4858,46 @@ ADR `0041-floats.md`.  `float` and `double` are the real floating types
   `EPSILON`, `MIN`, `TRUE_MIN` as hexadecimal floating constants of
   their own type, `FLT_MAX` `0x1.fffffep+127F`.  No `LDBL_` macro, as
   `long double` is rejected.
+- **`math.h`.**  The repo's own header (`frontend/include/math.h`) defines
+  7.12p3 to p5's constants and four of 7.12.3's macros, each as the
+  builtin gcc and clang have for it, and declares no function.
+  - `HUGE_VAL` is `__builtin_huge_val()`, the `double` infinity
+    `0x7ff0000000000000`, `INFINITY` `__builtin_inff()`, the `float`
+    infinity `0x7f800000`, and `NAN` `__builtin_nanf("")`, the positive
+    quiet `float` NaN `0x7fc00000`.  Each is a `fltlit` node with those
+    bits, so it may stand in a static's initializer.
+  - `isnan(x)`, `isinf(x)`, `isfinite(x)` and `signbit(x)` are
+    `__builtin_isnan(x)`, `__builtin_isinf_sign(x)`,
+    `__builtin_isfinite(x)` and `__builtin_signbit(x)`, each a unary
+    operator, `{"kind": "unop", "op": "__builtin_isnan", "e": E}`
+    (`fltClass`).  The operand is a `float` or a `double`, not promoted,
+    and is evaluated once; any other is `BadOperands` with the builtin's
+    name.  The result is an `int`, computed from the bits (`evalClass`):
+    `isnan` and `isfinite` 0 or 1, `isinf` 1 for +inf, -1 for -inf and 0
+    otherwise, `signbit` 0 or 1, 1 for -0 and a NaN whose sign bit is set
+    too.  C says only nonzero for a true one; gcc's `signbit` of a
+    negative `float` is -2147483648 (§5 deviation table).  None traps, a
+    signaling NaN's included; an indeterminate operand gives an
+    indeterminate result.
+  - The front end reads the seven builtins with or without the header, as
+    the compilers do, unless an object of the program has the name, and
+    any other argument list is `RejectUnsupported(arguments of
+    <builtin>)`.
+  - No function of 7.12 is modeled.  A call or a designator of one, in
+    its `double`, `float` or `long double` form (`sin`, `sinf`, `sinl`),
+    or of `fpclassify`, `isnormal`, `isgreater`, `isgreaterequal`,
+    `isless`, `islessequal`, `islessgreater` or `isunordered`, that the
+    program does not define is `RejectUnsupported(math.h's <name>)`, with
+    or without the header or a declaration.  A program's own definition of
+    such a name is an ordinary function.
 - **Constant expressions.**  A static of arithmetic type takes an
   integer constant expression, folded to its value as before, or an
   arithmetic constant expression (6.6p8, `arithConst`): integer constant
   expressions and floating constants under the operators a floating
-  operand takes, and casts between arithmetic types, so `static double d
-  = 1.0 / 3;`, `static float f = 2;` and `static int i = 2.5 * 2;`.  The
+  operand takes, `math.h`'s classifications among them, and casts between
+  arithmetic types, so `static double d
+  = 1.0 / 3;`, `static float f = 2;`, `static int i = 2.5 * 2;` and
+  `static int n = isnan(NAN);`.  The
   elaborator keeps it as its elaborated expression, cast to the static's
   type, and `initStatics` evaluates it with `evalExpr` before the run,
   so its value is the run's by construction, but for an invalid
@@ -4874,19 +4913,26 @@ ADR `0041-floats.md`.  `float` and `double` are the real floating types
   2, and `case (int)3.9:` is 3; a value outside the cast's integer type
   (`(int)1e10`) is not constant, nor is `(int)(2.5 * 2)` or `(int)-2.5`,
   each rejected as any non-constant there is (`NotConstant`, or the
-  front end's reason for a length, an enumerator or a width).  An
+  front end's reason for a length, an enumerator or a width), as is a
+  classification, `case isnan(1.0):`, which gcc and clang fold; an array
+  length with one, `int a[isfinite(1.0)]`, is `RejectVLA`, its length
+  being no integer constant expression (6.7.6.2p4).  An
   invalid operation in a static's initializer, `0.0 / 0.0`, gives the
   positive default NaN `0x7ff8000000000000` (`Env.fold`), as gcc and
-  clang fold it at translation time; a static's initializer has no other
-  source of NaNs, so `-(0.0 / 0.0)`, `0.0 / 0.0 + 1` and `(float)(0.0 /
-  0.0)` come out as both fold them too.
+  clang fold it at translation time; a static's initializer has one other
+  source of NaNs, `NAN`, positive too, so `-(0.0 / 0.0)`, `0.0 / 0.0 +
+  1`, `(float)(0.0 / 0.0)`, `INFINITY - INFINITY` and `1 - NAN` come out
+  as both fold them too.
 - **Output.**  A run's floating result prints as `FLOAT 0x` and its bits
   in 8 or 16 lowercase hexadecimal digits, alone or as a member of a
   struct or union result.
 - **Rendered C.**  `float` and `double` render as themselves.  A floating
   constant renders as a hexadecimal one of the same bits, `0x1.8p+0`,
   with `f` for a `float`; a subnormal as `0x0.` and its digits at
-  `p-1022` or `p-126`, zero as `0x0p-1022` or `0x0p-126f`; so the render's re-parse
+  `p-1022` or `p-126`, zero as `0x0p-1022` or `0x0p-126f`; `math.h`'s
+  three constants render as their builtins, and a classification as its
+  builtin applied to the operand, `__builtin_isnan(x)`, so a render needs
+  no `math.h`; so the render's re-parse
   gives the same bits.
 
 Tests: `tests/locations/floats.c` (`runFloats`): float and double objects
@@ -4975,10 +5021,31 @@ ordered pair of `float`, `double` and the 12 integer types with a
 floating one, under `+ - * / < ==` and `?:` (364 cases), `typeOf` gives
 the type `_Generic` gives on both compilers.  `tests/oracle/std_headers.c`
 (`test_std_headers_agree`) prints each `float.h` macro, the floating
-ones' bits by `memcpy`, compared with gcc's and clang's builds.
+ones' bits by `memcpy`, and `math.h`'s three constants' bits, compared
+with gcc's and clang's builds.
+`tests/locations/fltclass.c` (`runFltClass`): `isnan`, `isinf`,
+`isfinite` and `signbit` on 16 values of each type set from their bits by
+`memcpy`, each zero, 1 and -1, the least and greatest subnormal and
+normal, the least subnormal and greatest normal negated, each infinity,
+and quiet and signaling NaNs of either sign; the bits of `HUGE_VAL`,
+`INFINITY`, `NAN`, `-INFINITY`, `(double)NAN` and `-NAN` at run time and
+in statics, and of `INFINITY - INFINITY` and `1 - NAN` in statics; each
+macro in a static `int`'s initializer; and operands with side effects,
+`isnan(x++)`, `isnan(g())` and `signbit(*p++)`, run once.  The 164
+results are gcc's and clang's at `-O0` and `-O2`, each with the native
+`math.h`, `isnan`, `isfinite` and `signbit` of the 32 values compared as
+truth values and the rest, `isinf`'s sign included, as they are;
+detection mode gives the same; the elaborated render compiles with gcc
+and its re-parse gives the same results; `isnan(g())` elaborates to the
+call in a temporary and the operator over it, in core form; an
+indeterminate operand gives an indeterminate result; and an integer, a
+character and a pointer operand, and a `case` label, an array length and
+a `_Static_assert` with a classification, are each rejected for its
+reason.
 `tests/test_frontend.py`: `test_float_types`, `test_float_type_rejects`,
-`test_float_constants`, `test_float_constant_rejects` and
-`test_unary_plus`.
+`test_float_constants`, `test_float_constant_rejects`, `test_unary_plus`
+and `test_math_header`, the seven names' nodes with and without the
+header, and the names of 7.12 rejected, or a program's own.
 
 The corpus has six floating programs, each run by `scripts/lean_diff.sh`
 against the five builds.  Three read or print floating values,
@@ -5148,9 +5215,9 @@ as `RejectComplex`; no test case at the pinned commit names either.
   takes`: `042_float_union` prints a `uint64_t`, `unsigned long` on
   x86-64, with `%llx`, which takes an `unsigned long long`
   (7.21.6.1p9, §5.21); gcc's and clang's `-Wformat` report it too.
-- `RejectUnsupported(include <math.h>)`: the program includes `math.h`,
-  whose functions are all on floating types, so the repo has no such
-  header.
+- `RejectUnsupported(math.h's pow)` and `RejectUnsupported(math.h's
+  fabs)`: `007_errno_pow` calls `pow` and `016_divide_by_zero_float`
+  `fabs`, functions of 7.12 the semantics does not model (§5.23).
 - `RejectVLA`: `031_disjoint_arrays`'s `int out[len]`, whose length `len`
   is a parameter, is a variable length array (6.7.6.2p4), and the
   semantics has none.
@@ -5325,9 +5392,10 @@ gcc changed the line (a comment, a macro, a spliced line).  A failure of
 the preprocessor is a rejection, `RejectUnsupported(include <name>)` for
 a standard header the repo has none of and `RejectUnsupported(preprocessor:
 <gcc's message>)` otherwise, at gcc's location.  The current schema version
-is **28** (field `schema_version: 28` in the top-level object); the Lean
-importer accepts only 28 and rejects anything else with an error naming the found and expected
-versions.  Schema v28 lets `libs` name `strtod`, `strtof` and `atof`
+is **29** (field `schema_version: 29` in the top-level object); the Lean
+importer accepts only 29 and rejects anything else with an error naming the found and expected
+versions.  Schema v29 lets a `unop`'s `op` be one of `math.h`'s four
+classification builtins (§5.23).  Schema v28 lets `libs` name `strtod`, `strtof` and `atof`
 (§5.22).  Schema v27 adds the type names `float` and `double` and the
 floating constant `fltlit` with its bits (§5.23).  Schema v26 gives a `sizeof e` in an integer constant expression
 `vars`, the types of the objects and functions it depends on, each once,

@@ -271,7 +271,8 @@ private def iceType (enums : List CEnumDef) : CExpr → Option IntType
   | .intlit v r s  => literalType x86_64 r s v
   | .enumConst n   =>
       if enums.any (fun d => d.members.any (·.1 == n)) then some ⟨true, .int_⟩ else none
-  | .unop op e     => do
+  -- a classification's operand is floating
+  | .unop op e     => if fltClass op then none else do
       let it ← iceType enums e
       return if op == "!" then ⟨true, .int_⟩ else promoteType it
   | .binop op l r  => do
@@ -360,11 +361,12 @@ def constValue (enums : List CEnumDef) (e : CExpr) : Option Int := do
 
 -- C11 6.6p8: an arithmetic constant expression's operands are integer
 -- constant expressions and floating constants, under the operators a
--- floating operand takes but ?:, and casts to arithmetic types
+-- floating operand takes but ?:, math.h's classifications among them, and
+-- casts to arithmetic types
 private def arithExpr (enums : List CEnumDef) (e : CExpr) : Bool :=
   (iceType enums e).isSome || match e with
   | .fltlit _ _   => true
-  | .unop op x    => ["+", "-", "!"].contains op && arithExpr enums x
+  | .unop op x    => (fltClass op || ["+", "-", "!"].contains op) && arithExpr enums x
   | .binop op l r => !intOnly op && arithExpr enums l && arithExpr enums r
   | .cast ty x    => (ty matches .scalar _ _ | .enum _ _ | .float _ _) && arithExpr enums x
   | _             => false
@@ -1022,6 +1024,9 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
     if op == "!" then
       -- C11 6.5.3.3p1, p5: a pointer operand is accepted; result is plain int
       checkTruthy enumTypes ty *> .ok (.scalar ⟨true, .int_⟩ false)
+    else if fltClass op then
+      -- C11 7.12.3: a floating operand; result is plain int
+      if (fltOf ty).isSome then .ok (.scalar ⟨true, .int_⟩ false) else .error (.BadOperands op ty ty)
     else match fltOf ty with
       -- C11 6.5.3.3p1: ~ takes an integer, - and + any arithmetic operand
       | some d => if op == "~" then .error (.BadOperands op ty ty) else .ok (.float d false)

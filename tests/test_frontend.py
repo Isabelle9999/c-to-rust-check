@@ -119,14 +119,14 @@ def test_reject(name: str, error: str) -> None:
 
 
 def test_golden_schema_version() -> None:
-    """Every golden JSON must carry schema_version: 28."""
+    """Every golden JSON must carry schema_version: 29."""
     for name in _PROGRAMS:
         golden = os.path.join(_GOLDENS, f"{name}.json")
         with open(golden) as f:
             data = json.load(f)
         assert (
-            data.get("schema_version") == 28
-        ), f"{name}.json missing schema_version: 28"
+            data.get("schema_version") == 29
+        ), f"{name}.json missing schema_version: 29"
 
 
 def test_reject_label_decl_full_message() -> None:
@@ -1006,7 +1006,7 @@ def test_heap_decls(tmp_path: Any) -> None:
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
     assert data["libs"] == ["malloc", "calloc", "realloc", "free"]
-    assert data["schema_version"] == 28
+    assert data["schema_version"] == 29
     calls = [
         e
         for e in _collect_exprs(data["functions"][0])
@@ -1637,7 +1637,7 @@ def test_fn_pointer_types(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 28
+    assert data["schema_version"] == 29
     funcs = {fn["name"]: fn for fn in data["functions"]}
     assert funcs["apply"]["params"][0]["type"] == {"ptr": _FN2}
     assert funcs["pick"]["ret"] == {"ptr": _FN2}
@@ -1923,7 +1923,7 @@ def test_pragma_pack(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 28
+    assert data["schema_version"] == 29
     assert [(s["name"], s.get("pack")) for s in data["structs"]] == [
         ("a", None),
         ("b", 1),
@@ -2372,7 +2372,7 @@ def test_flexible_member(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 28
+    assert data["schema_version"] == 29
     s, t = data["structs"]
     assert [(m["name"], m.get("flex")) for m in s["fields"]] == [
         ("n", None),
@@ -2805,6 +2805,123 @@ def test_float_lib_decls(tmp_path: Any) -> None:
         assert result.stderr.strip().endswith(
             f"RejectUnsupported({error})"
         ), f"{src}: {result.stderr.strip()}"
+
+
+_MATH_REJECTS = [
+    ("#include <math.h>\ndouble f(double x) { return sin(x); }", "math.h's sin"),
+    ("#include <math.h>\nfloat f(float x) { return cosf(x); }", "math.h's cosf"),
+    ("#include <math.h>\ndouble f(double x) { return logl(x); }", "math.h's logl"),
+    ("#include <math.h>\nfloat f(float x) { return sqrtf(x); }", "math.h's sqrtf"),
+    (
+        "#include <math.h>\nint f(double x) { return isless(x, 1.0); }",
+        "math.h's isless",
+    ),
+    (
+        "double sin(double);\ndouble f(double x) { return sin(x); }",
+        "math.h's sin",
+    ),
+    (
+        "double sin(double);\ndouble (*f(void))(double) { return &sin; }",
+        "math.h's sin",
+    ),
+    (
+        "static double cbrt(double);\ndouble f(double x) { return cbrt(x); }",
+        "math.h's cbrt",
+    ),
+    ("int f(double x) { return isnan(x); }", "isnan undeclared"),
+    ("double f(void) { return HUGE_VAL(); }", "HUGE_VAL undeclared"),
+    (
+        'float f(void) { return __builtin_nanf("1"); }',
+        "arguments of __builtin_nanf",
+    ),
+    ("float f(void) { return __builtin_inff(1); }", "arguments of __builtin_inff"),
+    (
+        "double f(void) { return __builtin_huge_val(0); }",
+        "arguments of __builtin_huge_val",
+    ),
+    (
+        "int f(double x) { return __builtin_isnan(x, x); }",
+        "arguments of __builtin_isnan",
+    ),
+    (
+        "int f(void) { return __builtin_signbit(); }",
+        "arguments of __builtin_signbit",
+    ),
+    ("#include <fenv.h>", "include <fenv.h>"),
+]
+
+
+def test_math_header(tmp_path: Any) -> None:
+    """math.h (7.12): its constants are fltlit nodes and its classification
+    macros unop nodes, as their builtins are without the header; a function
+    of 7.12 the program does not define is rejected by its name, declared or
+    not; one it defines, in any unit, and an object of such a name are its
+    own."""
+    from c_to_json import _MATH
+
+    x = {"kind": "var", "name": "x"}
+    consts = {
+        "HUGE_VAL": ("__builtin_huge_val()", "double", 0x7FF0000000000000),
+        "INFINITY": ("__builtin_inff()", "float", 0x7F800000),
+        "NAN": ('__builtin_nanf("")', "float", 0x7FC00000),
+    }
+    cases = [
+        (name, text, {"bits": bits, "kind": "fltlit", "type": ty})
+        for name, (text, ty, bits) in consts.items()
+    ]
+    for name, op in (
+        ("isnan", "__builtin_isnan"),
+        ("isinf", "__builtin_isinf_sign"),
+        ("isfinite", "__builtin_isfinite"),
+        ("signbit", "__builtin_signbit"),
+    ):
+        node = {"e": x, "kind": "unop", "op": op}
+        cases.append((f"{name}(x)", f"{op}(x)", node))
+    path = tmp_path / "t.c"
+    for macro, text, node in cases:
+        for src in (f"#include <math.h>\n%s{macro}; }}", f"%s{text}; }}"):
+            path.write_text(src % "double f(double x) { return " + "\n")
+            data = _export(path)
+            assert data["functions"][0]["body"][0]["value"] == node, macro
+            assert "libs" not in data
+    for i, (src, error) in enumerate(_MATH_REJECTS):
+        path = tmp_path / f"r{i}.c"
+        path.write_text(src + "\nint g(void) { return 0; }\n")
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+        )
+        assert result.returncode == 2, src
+        assert result.stderr.strip().endswith(
+            f"RejectUnsupported({error})"
+        ), f"{src}: {result.stderr.strip()}"
+    # 57 functions in three types, 8 macros
+    assert len(_MATH) == 179
+    for src in (
+        "static double cbrt(double x) { return x; }\n"
+        "double f(double x) { return cbrt(x); }\n",
+        "int f(int log) { int exp = log; return exp + log; }\n",
+        "static int round = 1;\nint f(void) { return round; }\n",
+        "int f(int (*__builtin_isnan)(int)) { return __builtin_isnan(1); }\n",
+    ):
+        path.write_text(src)
+        data = _export(path)
+        assert "unop" not in json.dumps(data), src
+    # an external definition is every unit's, an internal one its own's
+    (tmp_path / "a.c").write_text(
+        "double fdim(double, double);\ndouble f(double x) { return fdim(x, 1); }\n"
+    )
+    for st, code in (("", 0), ("static ", 2)):
+        (tmp_path / "b.c").write_text(
+            st + "double fdim(double x, double y) { return x - y; }\n"
+            "double g(void) { return fdim(2, 1); }\n"
+        )
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(tmp_path / "a.c"), str(tmp_path / "b.c")],
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == code, result.stderr
+        assert code == 0 or "math.h's fdim" in result.stderr
 
 
 _STRING_TEN = [

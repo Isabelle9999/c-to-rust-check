@@ -87,7 +87,11 @@ private def renderExpr : CExpr → String
   | .intlit i .oct s => "0" ++ String.ofList (Nat.toDigits 8 i.toNat) ++ s
   | .intlit i _ s    => toString i ++ s
   -- a hexadecimal constant of the same bits (6.4.4.2), 0x1.8p+0, f for a
-  -- float; a subnormal 0x0. at the least exponent; never negative
+  -- float; a subnormal 0x0. at the least exponent; never negative; an
+  -- infinity or NaN the builtin math.h's macro is
+  | .fltlit true 0x7ff0000000000000 => "__builtin_huge_val()"
+  | .fltlit false 0x7f800000 => "__builtin_inff()"
+  | .fltlit false 0x7fc00000 => "__builtin_nanf(\"\")"
   | .fltlit d b      =>
       let (m, bias) : Nat × Int := if d then (52, 1023) else (23, 127)
       let e : Nat := b / 2 ^ m
@@ -102,7 +106,8 @@ private def renderExpr : CExpr → String
     -- a function's object (fnObj) as the function, so &f stays &f
     | none    => if n.startsWith "__fn_" then (n.drop 5).toString else n
   | .binop op l r    => "(" ++ renderExpr l ++ " " ++ op ++ " " ++ renderExpr r ++ ")"
-  | .unop op e       => "(" ++ op ++ renderExpr e ++ ")"
+  | .unop op e       =>
+      if fltClass op then op ++ "(" ++ renderExpr e ++ ")" else "(" ++ op ++ renderExpr e ++ ")"
   | .incdec op pos t =>
       if pos == "pre" then "(" ++ op ++ renderExpr t ++ ")"
       else                  "(" ++ renderExpr t ++ op ++ ")"

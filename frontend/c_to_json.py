@@ -305,6 +305,44 @@ _LIB_C = {
     "setlocale": "locale.c",
 }
 
+# 7.12's functions, each also with f and l, and its function-like macros
+# math.h does not define: none is modeled
+_MATH = {
+    n + x
+    for n in (
+        "acos asin atan atan2 cos sin tan acosh asinh atanh cosh sinh tanh "
+        "exp exp2 expm1 frexp ilogb ldexp log log10 log1p log2 logb modf scalbn "
+        "scalbln cbrt fabs hypot pow sqrt erf erfc lgamma tgamma ceil floor "
+        "nearbyint rint lrint llrint round lround llround trunc fmod remainder "
+        "remquo copysign nan nextafter nexttoward fdim fmax fmin fma"
+    ).split()
+    for x in ("", "f", "l")
+} | {
+    "fpclassify",
+    "isnormal",
+    "isgreater",
+    "isgreaterequal",
+    "isless",
+    "islessequal",
+    "islessgreater",
+    "isunordered",
+}
+
+# the compilers' builtins math.h's macros expand to, read as they read them,
+# with no declaration: a constant's arguments, type and bits, and the
+# classifications, each a unary operator
+_FLT_CONSTS: dict[str, tuple[list[str], str, int]] = {
+    "__builtin_huge_val": ([], "double", 0x7FF0000000000000),
+    "__builtin_inff": ([], "float", 0x7F800000),
+    "__builtin_nanf": (['""'], "float", 0x7FC00000),
+}
+_FLT_CLASS = {
+    "__builtin_isnan",
+    "__builtin_isinf_sign",
+    "__builtin_isfinite",
+    "__builtin_signbit",
+}
+
 # 7.21.1p3: the standard streams, objects the library defines
 _STREAMS = {"stdin": 0, "stdout": 1, "stderr": 2}
 
@@ -756,6 +794,7 @@ class Exporter:
         self._ren: dict[str, str] = {}  # internal function → its name, this unit
         self._ufn: set[str] = set()  # functions this unit declares
         self._undef: set[str] = set()  # internal functions it does not define
+        self._defs: set[str] = set()  # functions defined, as this unit sees them
         self._xobj: dict[str, str] = {}  # external object → its name, program
         self._xdefs: dict[str, str] = {}  # external function → its defining unit
         self._snames: set[str] = set()  # every static's name, program
@@ -1304,6 +1343,13 @@ class Exporter:
         self._hoist, self._xobj, self._xdefs = {}, {}, {}
         prior: set[str] = set()
         maps = []
+        # every unit's external functions
+        xdefs = {
+            n.decl.name
+            for (_, _, _, tree), (link, _, _) in zip(units, info)
+            for n in tree.ext
+            if isinstance(n, c_ast.FuncDef) and not link[n.decl.name][1]
+        }
         for (_, _, _, tree), (link, fns, blocks) in zip(units, info):
             gname: dict[str, str] = {}
             for node in tree.ext:
@@ -1331,7 +1377,7 @@ class Exporter:
             # internal functions the unit does not define (6.9p3)
             defs = {n.decl.name for n in tree.ext if isinstance(n, c_ast.FuncDef)}
             undef = {n for n, v in link.items() if v[0] and v[1] and n not in defs}
-            maps.append((gname, ren, fns, undef))
+            maps.append((gname, ren, fns, undef, defs | xdefs))
         self._snames = set(self._hoist.values()).union(*(m[0].values() for m in maps))
         self._anon0 = self._enum0 = 0
         parts = [self._unit(u, m) for u, m in zip(units, maps)]
@@ -1474,7 +1520,7 @@ class Exporter:
         result: dict = {
             "file": os.path.basename(paths[0]),
             "functions": funcs,
-            "schema_version": 28,
+            "schema_version": 29,
         }
         # one called before its declaration is left out, so validate rejects
         # the call as undeclared (UnknownFunction); one in C is a function
@@ -1517,7 +1563,7 @@ class Exporter:
         program's names for it."""
         self._path, self._lines, self._at, tree = unit
         self._lib = os.path.dirname(os.path.abspath(self._path)) == _LIB
-        self._gname, self._ren, self._ufn, self._undef = maps
+        self._gname, self._ren, self._ufn, self._undef, self._defs = maps
         self._typedefs = {}
         self._restrict_count = 0
         self._enums = {}
@@ -2471,6 +2517,8 @@ class Exporter:
                     getattr(node, "coord", None),
                     f"RejectUnsupported({node.name} used before its declaration)",
                 )
+            if local is None:
+                self._no_math(node)
             # a designator with no declaration visible (6.5.1p2); a
             # variadic one's type, which no pointer here has
             if local is None and node.name in _LIB_PROTOS:
@@ -2577,11 +2625,16 @@ class Exporter:
                 isinstance(node.name, c_ast.ID)
                 and self._lookup(node.name.name)[0] is None
             )
+            if direct and (
+                node.name.name in _FLT_CLASS or node.name.name in _FLT_CONSTS
+            ):
+                return self._flt_builtin(node)
             fn = None if direct else self._expr(node.name)
             args = [self._expr(a) for a in (node.args.exprs if node.args else [])]
             if fn is not None:
                 return {"args": args, "fn": fn, "kind": "callptr"}
             name = node.name.name
+            self._no_math(node.name)
             # called before its declaration: undeclared (6.5.1p2)
             if name in _LIB_C and name not in self._libs:
                 self._reject(node.coord, f"RejectUnsupported({name} undeclared)")
@@ -2696,6 +2749,25 @@ class Exporter:
             "path": path[::-1],
             "type": self._local_type(ty.type),
         }
+
+    def _no_math(self, node: c_ast.ID) -> None:
+        """A function of 7.12 the program does not define, declared or not."""
+        if node.name in _MATH and node.name not in self._defs:
+            self._reject(node.coord, f"RejectUnsupported(math.h's {node.name})")
+
+    def _flt_builtin(self, node: c_ast.FuncCall) -> dict[str, Any]:
+        """A builtin of math.h's macros: a constant, with its one argument
+        list, or a classification of one operand."""
+        name = node.name.name
+        args = node.args.exprs if node.args else []
+        if name in _FLT_CLASS and len(args) == 1:
+            return {"e": self._expr(args[0]), "kind": "unop", "op": name}
+        if name in _FLT_CONSTS:
+            want, ty, bits = _FLT_CONSTS[name]
+            if [getattr(a, "value", None) for a in args] == want:
+                return {"bits": bits, "kind": "fltlit", "type": ty}
+        self._reject(node.coord, f"RejectUnsupported(arguments of {name})")
+        raise Reject("unreachable")
 
     def _string(self, node: c_ast.Constant) -> list[int]:
         """A string literal's bytes, without the null (C11 6.4.5). pycparser

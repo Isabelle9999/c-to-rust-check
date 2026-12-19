@@ -1042,9 +1042,9 @@ def test_battery_outcomes(tmp_path: Path) -> None:
     )
     _battery_case(
         base,
-        "c_math",
-        {"main.c": "#include <math.h>\nint main(void) { return 0; }\n"},
-        {"1.json": {}, "2.json": {"has_ub": True, "note": "math"}},
+        "c_fenv",
+        {"main.c": "#include <fenv.h>\nint main(void) { return 0; }\n"},
+        {"1.json": {}, "2.json": {"has_ub": True, "note": "fenv"}},
     )
     _battery_case(base, "d_oob", {"main.c": _OOB}, {"1.json": {}})
     loop = "int main(void) {\n  for (;;) {\n  }\n}\n"
@@ -1071,14 +1071,14 @@ def test_battery_outcomes(tmp_path: Path) -> None:
     )
 
     rows = run_battery(str(tmp_path), 1000, (8, 3))
-    rej = "RejectUnsupported(include <math.h>)"
+    rej = "RejectUnsupported(include <fenv.h>)"
     want = [
         ("a_pass", "1.json", "pass", "", ""),
         ("a_pass", "2.json", "pass", "", ""),
         ("b_fail", "1.json", "fail", "stdout", "unexplained"),
         ("b_fail", "2.json", "fail", "rc 1 not 0", "unexplained"),
-        ("c_math", "1.json", "rejected", rej, ""),
-        ("c_math", "2.json", "rejected", rej, ""),
+        ("c_fenv", "1.json", "rejected", rej, ""),
+        ("c_fenv", "2.json", "rejected", rej, ""),
         ("d_oob", "1.json", "trapped", "oobDeref, J.2 ", "unexplained"),
         ("e_loop", "1.json", "out of fuel", "at main.c:", "unexplained"),
         ("f_ub", "1.json", "has_ub", "signedOverflow", ""),
@@ -1096,7 +1096,7 @@ def test_battery_outcomes(tmp_path: Path) -> None:
     assert by[("e_loop", "1.json")]["steps"] == "1000"
     ub = by[("f_ub", "1.json")]
     assert (ub["ubres"], ub["j2"], ub["loc"]) == ("signedOverflow", "36", "main.c:4:3")
-    assert by[("c_math", "2.json")]["ubres"] == f"rejected: {rej}"
+    assert by[("c_fenv", "2.json")]["ubres"] == f"rejected: {rej}"
     assert [r["case"] for r in rows if r["unmarked"]] == ["i_atoi"]
     text = render(rows, "c0", 1000)
     assert text == render(run_battery(str(tmp_path), 1000, (8, 3)), "c0", 1000)
@@ -1123,7 +1123,7 @@ def test_battery_outcomes(tmp_path: Path) -> None:
         f"| {rej} | 1 | 2 |",
         "| f_ub | 1.json | Integer overflow | overflow | signedOverflow | 36 | main.c:4:3 |",
         "| f_ub | 2.json |  |  | no trap |  |  |",
-        f"| c_math | 2.json |  | math | rejected: {rej} |  |  |",
+        f"| c_fenv | 2.json |  | fenv | rejected: {rej} |  |  |",
         "| i_atoi | 1.json | (not marked) |  | convRange | 119 | main.c:4:3 |",
     ):
         assert s in lines, s
@@ -1236,8 +1236,8 @@ def test_battery_explain(
         'int main(void) { puts("x"); return 0; }\n',
     }
     _battery_case(base, "c_nobuild", nb, {"1.json": {"stdout": pat("y\n")}})
-    mth = "#include <math.h>\nint main(void) { return 0; }\n"
-    _battery_case(base, "d_rej", {"main.c": mth}, {"1.json": {}})
+    fenv = "#include <fenv.h>\nint main(void) { return 0; }\n"
+    _battery_case(base, "d_rej", {"main.c": fenv}, {"1.json": {}})
 
     def c(cause: str) -> dict[str, str]:
         return {"kind": "compilers", "cause": cause}

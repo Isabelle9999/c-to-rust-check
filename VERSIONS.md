@@ -1,10 +1,16 @@
 # VERSIONS
-JSON AST schema: 28
-Semantics version: 25
+JSON AST schema: 29
+Semantics version: 26
 
-The Lean importer accepts only schema_version 28.  Documents with a missing or
+The Lean importer accepts only schema_version 29.  Documents with a missing or
 different schema_version are rejected before any other field is read, with an error
 naming the found and expected versions.
+
+Schema v28 → v29: a `unop`'s `op` may be `__builtin_isnan`,
+`__builtin_isinf_sign`, `__builtin_isfinite` or `__builtin_signbit`,
+`math.h`'s classification macros (C11 7.12.3); and a `fltlit`'s bits may
+be an infinity's or a NaN's, `HUGE_VAL`, `INFINITY` and `NAN` (7.12p3 to
+p5).  No field or kind changes.
 
 Schema v27 → v28: `libs` may name `strtod`, `strtof` (7.22.1.3) and
 `atof` (7.22.1.1), which `stdlib.h` declares.  No field or kind changes.
@@ -51,6 +57,17 @@ Schema v22 → v23: `libs` may name 7.21.6's seven functions (`printf`,
 `fprintf`, `sprintf`, `snprintf`, `scanf`, `fscanf`, `sscanf`), whose
 prototypes end in `...`, the front end reading a library prototype's
 ellipsis; no field or kind changes.
+
+Semantics version 25 → 26: `math.h`'s constants and classification
+macros (C11 7.12p3 to p5, 7.12.3, ADR 0043).  `HUGE_VAL`, `INFINITY` and
+`NAN` are constants of their bits; `isnan`, `isinf`, `isfinite` and
+`signbit` are unary operators on a `float` or a `double`, not promoted,
+computed on the bits: 0 or 1, and `isinf` -1 for a negative infinity.  A
+static's initializer may use one, an integer constant expression may not.
+A function of 7.12 the program does not define is
+`RejectUnsupported(math.h's <name>)`, declared or not.  Battery 01's 16
+vectors rejected for including `math.h` are rejected for `pow` and `fabs`.
+No baseline changes.
 
 Semantics version 24 → 25: `strtod`, `strtof` and `atof` (C11 7.22.1.3,
 7.22.1.1, ADR 0042), steps of `ioCall`.  The longest decimal or

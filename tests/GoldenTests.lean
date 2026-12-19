@@ -3247,7 +3247,7 @@ private def runInits : IO Unit := do
   if ((render vp.prog).splitOn "{.c = ((char)(0))}").length != 3 then
     throw (IO.userError ("inits: rendered union lists not {.c = ((char)(0))}: " ++ render vp.prog))
   -- an array of unknown size reaches the checker only through a document
-  let doc := "{\"schema_version\": 28, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", \"ret\": \"int\", " ++
+  let doc := "{\"schema_version\": 29, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", \"ret\": \"int\", " ++
     "\"params\": [], \"body\": [{\"kind\": \"decl\", \"name\": \"a\", \"type\": {\"array\": \"int\", \"open\": true}}, " ++
     "{\"kind\": \"return\", \"value\": {\"kind\": \"intlit\", \"radix\": 10, \"suffix\": \"\", \"value\": 0}}]}]}"
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse doc) : Except String CProgram))
@@ -4656,7 +4656,7 @@ private def runHeapDecls : IO Unit := do
       throw (IO.userError s!"heap: {src}: expected {want}, got {got}")
   -- a document the front end would never emit: a definition of one of the
   -- four reaches validate, which rejects the reserved name
-  let doc := "{\"schema_version\": 28, \"file\": \"t.c\", \"libs\": [\"malloc\"], \"functions\": " ++
+  let doc := "{\"schema_version\": 29, \"file\": \"t.c\", \"libs\": [\"malloc\"], \"functions\": " ++
     "[{\"name\": \"malloc\", \"ret\": {\"ptr\": \"void\"}, \"params\": [{\"name\": \"n\", " ++
     "\"type\": \"ulong\"}], \"body\": [{\"kind\": \"return\", \"value\": {\"kind\": \"cast\", " ++
     "\"type\": {\"ptr\": \"void\"}, \"e\": {\"kind\": \"var\", \"name\": \"n\"}}}]}]}"
@@ -4668,7 +4668,7 @@ private def runHeapDecls : IO Unit := do
   | .ok _ => throw (IO.userError "heap: a definition of malloc accepted")
   -- and a name no header of the repo's declares
   match (Lean.fromJson? (← ofExcept (Lean.Json.parse
-      "{\"schema_version\": 28, \"file\": \"t.c\", \"libs\": [\"abort\"], \"functions\": []}"))
+      "{\"schema_version\": 29, \"file\": \"t.c\", \"libs\": [\"abort\"], \"functions\": []}"))
       : Except String CProgram) with
   | .error e =>
     if (e.splitOn "unknown library function abort").length < 2 then
@@ -5480,7 +5480,7 @@ private def runFnTypes : IO Unit := do
     if (got.splitOn want).length < 2 then
       throw (IO.userError s!"fnTypes: {src}: expected {want}, got {got}")
   -- a document whose function type carries a qualifier (6.7.3p9)
-  let doc := "{\"schema_version\": 28, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", " ++
+  let doc := "{\"schema_version\": 29, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", " ++
     "\"ret\": \"int\", \"params\": [{\"name\": \"p\", \"type\": {\"ptr\": {\"const\": true, " ++
     "\"fn\": \"int\", \"params\": [\"int\"]}}}], \"body\": [{\"kind\": \"return\", \"value\": " ++
     "{\"kind\": \"intlit\", \"radix\": 10, \"suffix\": \"\", \"value\": 0}}]}]}"
@@ -7997,21 +7997,21 @@ where
 -- schema_version gate: v20 and missing-version docs must be rejected with a
 -- clear error naming found and expected versions, before any field is read
 private def runSchemaVersionTest : IO Unit := do
-  -- schema_version 27: error must name both versions, not mention "radix"
-  let sv27doc := "{\"schema_version\": 27, \"file\": \"t.c\", \"functions\": []}"
-  let j ← ofExcept (Lean.Json.parse sv27doc)
+  -- schema_version 28: error must name both versions, not mention "radix"
+  let sv28doc := "{\"schema_version\": 28, \"file\": \"t.c\", \"functions\": []}"
+  let j ← ofExcept (Lean.Json.parse sv28doc)
   match (Lean.fromJson? j : Except String CProgram) with
-  | .ok _  => throw (IO.userError "schema_version gate: v27 doc unexpectedly accepted")
+  | .ok _  => throw (IO.userError "schema_version gate: v28 doc unexpectedly accepted")
   | .error msg =>
     if !msg.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: error has wrong prefix: {msg}")
-    if (msg.splitOn "27").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name found version 27: {msg}")
     if (msg.splitOn "28").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name expected version 28: {msg}")
+      throw (IO.userError s!"schema_version gate: error does not name found version 28: {msg}")
+    if (msg.splitOn "29").length < 2 then
+      throw (IO.userError s!"schema_version gate: error does not name expected version 29: {msg}")
     if (msg.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: error mentions 'radix' (too late): {msg}")
-    IO.println s!"schema_version gate (v27 rejected): {msg}"
+    IO.println s!"schema_version gate (v28 rejected): {msg}"
   -- missing schema_version: also rejected before field parsing
   let nodoc := "{\"file\": \"t.c\", \"functions\": []}"
   let j2 ← ofExcept (Lean.Json.parse nodoc)
@@ -8020,8 +8020,8 @@ private def runSchemaVersionTest : IO Unit := do
   | .error msg2 =>
     if !msg2.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: missing-version error has wrong prefix: {msg2}")
-    if (msg2.splitOn "28").length < 2 then
-      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 28: {msg2}")
+    if (msg2.splitOn "29").length < 2 then
+      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 29: {msg2}")
     if (msg2.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: missing-version error mentions 'radix': {msg2}")
     IO.println s!"schema_version gate (missing rejected): {msg2}"
@@ -8938,6 +8938,111 @@ private def runFltMatrix : IO Unit := do
   runCompilerPair "float matrix types" "fltmatrix_types" tl te 0
   IO.println s!"float matrix: {cases.size} cases, {traps.length} out of range, {tl.length} result types, {(← IO.monoMsNow) - t0} ms"
   IO.println "float matrix: every operator and conversion on float and double special values as gcc and clang give their bits and result types, at zero divergence; each out-of-range conversion floatRange in detection mode and reported by clang's float-cast-overflow check"
+
+-- math.h's constants and classification macros (tests/locations/fltclass.c):
+-- every case in both modes as gcc and clang give it at -O0 and -O2, each
+-- with its own math.h, through a driver printing every case, a
+-- classification as a truth value, isinf's sign and the rest as they are;
+-- the elaborated render compiles and its re-parse gives the same results;
+-- the rejections, each for its reason
+private def runFltClass : IO Unit := do
+  let src ← IO.FS.readFile "tests/locations/fltclass.c"
+  let load (path : String) : IO ValidatedProgram := do
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+    if fe.exitCode != 0 then throw (IO.userError s!"fltclass: {path}: {fe.stderr}")
+    let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+    ofExcept (fullPipeline prog |>.mapError (fun e => s!"fltclass: {path}: {repr e}"))
+  let vp ← load "tests/locations/fltclass.c"
+  -- fcls and dcls: macro k % 4 of value k / 4, isinf's at 1
+  let rows : List (String × Int) := [("fcls", 64), ("dcls", 64), ("consts", 15), ("statics", 15), ("once", 6)].flatMap
+    fun (fn, n) => (List.range n).map fun k => (fn, Int.ofNat k)
+  let truth : String × Int → Bool := fun (fn, k) => (fn == "fcls" || fn == "dcls") && k % 4 != 1
+  let vals (vp : ValidatedProgram) : IO (List Int) := rows.mapM fun (fn, k) => do
+    let r := runProgram vp fn [.scalar (vi32 k)] 100000
+    if (runProgram vp fn [.scalar (vi32 k)] 100000 true).toOption != r.toOption then
+      throw (IO.userError s!"fltclass: {fn}({k}): the two modes differ")
+    match r with
+    | .ok (.done (some (.int _ v))) => return v
+    | r => throw (IO.userError s!"fltclass: {fn}({k}): {repr r}")
+  let got ← vals vp
+  -- by hand: HUGE_VAL, INFINITY, NAN, -INFINITY and (double)NAN, the same
+  -- in statics, and a true classification 1, isinf of -inf -1
+  let bits : List Int := [0x7ff0000000000000, 0x7f800000, 0x7fc00000, 0xff800000, 0x7ff8000000000000]
+  for (row, v) in (bits.zipIdx.flatMap fun (b, i) =>
+      [(("consts", Int.ofNat i), b), (("consts", Int.ofNat i + 6), b)]) ++
+      ["fcls", "dcls"].flatMap fun fn =>
+        -- the infinities, then a quiet and a signaling NaN, the second negative
+        ([0, 1, 0, 0, 0, -1, 0, 1, 1, 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 0, 1, 0, 0, 1] : List Int).zipIdx.map
+          fun (v, i) => ((fn, Int.ofNat i + 40), v) do
+    if (rows.zip got).lookup row != some v then
+      throw (IO.userError s!"fltclass: {row}: {(rows.zip got).lookup row}, not {v}")
+  let want := (rows.zip got).map fun (row, v) => toString (if truth row && v != 0 then 1 else v)
+  let calls := rows.map fun (fn, k) =>
+    s!"    printf(\"{if fn == "consts" then "%llu" else "%d"}\\n\", {fn}({k}){if truth (fn, k) then " != 0" else ""});\n"
+  let tmpDir := "/tmp/lean_fltclass_diff"
+  IO.FS.createDirAll tmpDir
+  IO.FS.writeFile s!"{tmpDir}/t.c" ("#include <stdio.h>\n" ++ src ++ "\nint main(void) {\n" ++
+    String.join calls ++ "    return 0;\n}\n")
+  for cc in ["gcc", "clang"] do
+    for opt in ["-O0", "-O2"] do
+      let bin := s!"{tmpDir}/t_{cc}{opt}"
+      let c ← IO.Process.output { cmd := s!"/usr/bin/{cc}", args := #["-std=c11", "-Wall", "-Wextra", "-Werror", opt,
+        "-o", bin, s!"{tmpDir}/t.c"] }
+      if c.exitCode != 0 then throw (IO.userError s!"fltclass: {cc} {opt} compile failed:\n{c.stderr}")
+      let r ← IO.Process.output { cmd := bin, args := #[] }
+      let out := r.stdout.splitOn "\n" |>.filter (!·.isEmpty)
+      if r.exitCode != 0 || out != want then
+        let diff := ((rows.zip (out.zip want)).filter fun (_, o, w) => o != w).take 20
+        throw (IO.userError s!"fltclass: {cc} {opt} differs at {diff}")
+  -- with translation_validate.sh's flags
+  let rpath := "/tmp/lean_fltclass_render.c"
+  IO.FS.writeFile rpath (render vp.prog)
+  let cc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra", "-Werror",
+    "-Wno-unused-variable", "-c", rpath, "-o", "/tmp/lean_fltclass_render.o"] }
+  if cc.exitCode != 0 then throw (IO.userError s!"fltclass: rendered program does not compile: {cc.stderr}")
+  let again ← vals (← load rpath)
+  if again != got then throw (IO.userError s!"fltclass: the render's re-parse gives {again}, not {got}")
+  -- an indeterminate operand gives an indeterminate result
+  for op in ["__builtin_isnan", "__builtin_isinf_sign", "__builtin_isfinite", "__builtin_signbit"] do
+    for d in [false, true] do
+      let env : Env := { scalars := Std.HashMap.ofList [("a", some (.indet (.float d false) .auto))] }
+      match evalExpr Mem.empty env (.unop op (.var "a")) with
+      | .ok (.indet (.scalar ⟨true, .int_⟩ false) _) => pure ()
+      | r => throw (IO.userError s!"fltclass: {op} of an indeterminate value: {repr r}")
+  let path := "/tmp/lean_fltclass.c"
+  let pipe (src : String) : IO (Except String ValidatedProgram) := do
+    IO.FS.writeFile path ("#include <math.h>\n" ++ src ++ "\n")
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+    if fe.exitCode != 0 then return .error fe.stderr
+    match (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram)) with
+    | .error e => return .error e
+    | .ok prog => return fullPipeline prog |>.mapError fun
+        | .typeError _ (.BadOperands o _ _) => s!"BadOperands \"{o}\""
+        | e => toString (repr e)
+  -- the call lifted to a temporary, the operator over it
+  let pvp ← IO.ofExcept (← pipe "double g(void) { return 1; }\nint f(void) { return isnan(g()); }")
+  let body := ((pvp.prog.functions.find? (·.name == "f")).map (·.body.map stripLocs)).getD []
+  let lifted := match body with
+    | [.decl t (.float true false) (some (.call "g" [])), .ret (some (.unop "__builtin_isnan" (.var t')))] => t == t'
+    | _ => false
+  if !lifted || !coreNF pvp.prog then throw (IO.userError s!"fltclass: isnan(g()) elaborates to {repr body}")
+  for (src, want) in [
+      ("int f(void) { return isnan(1); }", "BadOperands \"__builtin_isnan\""),
+      ("int f(double *p) { return isnan(p); }", "BadOperands \"__builtin_isnan\""),
+      ("int f(double *p) { return isinf(p); }", "BadOperands \"__builtin_isinf_sign\""),
+      ("int f(char c) { return isfinite(c); }", "BadOperands \"__builtin_isfinite\""),
+      ("int f(int i) { return signbit(i); }", "BadOperands \"__builtin_signbit\""),
+      -- 6.6p6: not an integer constant expression
+      ("int f(int k) { switch (k) { case isnan(1.0): return 1; } return 0; }", "NotConstant"),
+      -- 6.7.6.2p4: so this length's array is a variable length one
+      ("int a[isfinite(1.0)]; int f(void) { return sizeof a; }", "RejectVLA"),
+      ("_Static_assert(signbit(-1.0), \"x\"); int f(void) { return 0; }", "NotConstant"),
+      ("static int i = INFINITY; int f(void) { return i; }", "NotConstantInit \"i\"")] do
+    let v ← match ← pipe src with
+      | .error e => pure e
+      | .ok _ => pure "accepted"
+    if (v.splitOn want).length < 2 then throw (IO.userError s!"fltclass: {src}: expected {want}, got {v}")
+  IO.println "float classes: isnan, isinf, isfinite and signbit on every class of float and double value, and the bits of HUGE_VAL, INFINITY and NAN, as gcc and clang give them, at run time and in static initializers; an operand evaluated once; an integer or pointer operand and a use in an integer constant expression rejected, each for its reason"
 
 -- compile rendered C with gcc or clang; write src to a temp .c file first
 private def compileRendered (src : String) (name compiler : String) : IO (Nat × String) := do
@@ -10390,6 +10495,7 @@ def main : IO Unit := do
   runFltOps
   runFltCalls
   runFltMatrix
+  runFltClass
   runExposure
   runPtrInts
   runObjAlign
