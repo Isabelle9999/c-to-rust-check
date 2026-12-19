@@ -3326,6 +3326,63 @@ def test_lib_driver_trap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
         ["b_lib", "2.json", "trapped", "trap in the driver"],
     ]
 
+    # a driver the semantics rejects, the second vector's from the first's
+    def vla(*args: Any) -> str:
+        text = broken(*args)
+        null = "  int *q = 0;\n  *q = 1;\n"
+        assert text.count(null) == 1, text
+        return text.replace(null, "  int m = 2;\n  int q[m];\n  q[0] = 1;\n")
+
+    monkeypatch.setattr(battery_lib, "gen_driver", vla)
+    rows = battery_lib.run_lib(str(tmp_path), n, rs, vs, 2000)[1]
+    for r in rows:
+        assert (r["outcome"], r["detail"]) == ("rejected", "RejectVLA"), r
+        assert r["at"].startswith("main.c:") and not r["loc"], r
+    for cs in ({}, {f"b_lib/{i}.json": e for i in (1, 2)}):
+        causes.write_text(json.dumps(cs))
+        assert explain(rows, str(causes), docs) == [
+            ["b_lib", "1.json", "rejected", "rejected in the driver"],
+            ["b_lib", "2.json", "rejected", "rejected in the driver"],
+        ]
+        assert [r["expl"] for r in rows] == ["unexplained"] * 2
+    # one in the test case's c is its own
+    body = _SUM.replace("{\n", "{\n  int q[n];\n  q[0] = 1;\n", 1)
+    _sum_case(base, "c_lib", body, {"1.json": _sum_vec(1, 1.5)})
+    monkeypatch.setattr(battery_lib, "gen_driver", gen)
+    _, (n, rs, vs) = battery_lib.find_libs(str(tmp_path))
+    rows = battery_lib.run_lib(str(tmp_path), n, rs, vs, 2000)[1]
+    assert [(r["detail"], r["at"][:5]) for r in rows] == [("RejectVLA", "go.c:")]
+    causes.write_text("{}")
+    assert explain(rows, str(causes), docs) == []
+
+
+def test_lib_float_vec(tmp_path: Path) -> None:
+    # a vec's storage has no type but its driver's stores', so a function
+    # that reads the vec as floats is defined in detection mode too
+    from battery_lib import find_libs, run_lib
+
+    rs = _lib_rs(
+        "a: Vec<f32>, d: Vec<f64>, returns: f64",
+        "(*const f32, *const f64) -> f64",
+        "self.returns = unsafe { (*SYMBOL)(util::vec_as_ptr(&self.a), "
+        "util::vec_as_ptr(&self.d)) };",
+    )
+    src = (
+        '#include "go.h"\n'
+        "double go(const float *a, const double *d) {\n"
+        "  return a[0] + a[1] + d[0] + d[1];\n"
+        "}\n"
+    )
+    st = {"a": [1.5, 2], "d": [0.25, 4], "returns": 0}
+    vec = {"lib_state_in": st, "lib_state_out": {**st, "returns": 7.75}}
+    base = tmp_path / "Public-Tests" / "B01_synthetic"
+    (tmp_path / "Public-Tests" / "B01_organic").mkdir(parents=True)
+    _battery_case(base, "a_lib", {"go.c": src}, {"1.json": vec})
+    _lib_case(base / "a_lib", rs, "double go(const float *a, const double *d);\n")
+    [(n, main, vs)] = find_libs(str(tmp_path))
+    [(_, kind, _, _)], [row] = run_lib(str(tmp_path), n, main, vs, 2000)
+    assert (kind, row["outcome"], row["ubres"]) == ("exact", "pass", "no trap"), row
+
 
 def test_lib_labels() -> None:
     # the committed file under the semantics: its outcomes, counts, labels and

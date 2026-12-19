@@ -787,13 +787,17 @@ static unsigned long long rd_hex(void) {
     "rd_f32": """\
 static void rd_f32(float *p) {
     unsigned int b = (unsigned int)rd_hex();
-    memcpy(p, &b, sizeof b);
+    float x;
+    memcpy(&x, &b, sizeof x);
+    *p = x;
 }
 """,
     "rd_f64": """\
 static void rd_f64(double *p) {
     unsigned long long b = rd_hex();
-    memcpy(p, &b, sizeof b);
+    double x;
+    memcpy(&x, &b, sizeof x);
+    *p = x;
 }
 """,
     "wr_f32": """\
@@ -1192,7 +1196,8 @@ def explain(rows: list[dict], causes: str, docs: str) -> list[list[str]]:
     """battery.py's explain, for the rows of library vectors: needed by one
     not marked has_ub that fails, traps or runs out, and by one marked that
     does not trap; always a divergence, its paragraph in the library
-    vectors' subsection. No entry explains a trap in the driver, main.c."""
+    vectors' subsection. No entry explains a trap or a rejection in the
+    driver, main.c."""
     with open(causes, encoding="utf-8") as f:
         cs = {k: _entry(k, e, causes) for k, e in json.load(f).items()}
     sub = _subsection(docs, _HEAD)
@@ -1200,7 +1205,9 @@ def explain(rows: list[dict], causes: str, docs: str) -> list[list[str]]:
     done = set()
     for r in rows:
         # build_lib refuses a test case's own main.c
-        drv = r["loc"].startswith("main.c:")
+        drv = "trap" if r["loc"].startswith("main.c:") else ""
+        if r["at"].startswith("main.c:"):
+            drv = "rejected"
         need = r["outcome"] in _EXPLAIN or r["outcome"] == "has_ub" and not r["j2"]
         if not (drv or need):
             continue
@@ -1208,7 +1215,7 @@ def explain(rows: list[dict], causes: str, docs: str) -> list[list[str]]:
         done.add(k)
         e = cs.get(k)
         if drv:
-            why = "trap in the driver"
+            why = f"{drv} in the driver"
         elif e is None:
             why = "no entry"
         elif e["kind"] != "divergence":

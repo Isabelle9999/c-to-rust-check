@@ -5499,7 +5499,9 @@ case, `008_long_run_lib`, has no vectors: 735/957 (76.8%) of the vectors
 not marked `has_ub` pass, 735/736 (99.9%) of those of the test cases not
 rejected, and 63/64 (98.4%) such test cases pass every one.
 
-**Rejection reasons.** Each is in a test case's own C; none is a driver's.
+**Rejection reasons.** Each is in a test case's own C; none is a driver's,
+and one located in `main.c` is unexplained, below.  A `ParseError` has no
+location, so which file it is in is not checked.
 
 - `RejectUnsupported(ParseError)`, 8 vectors, `RejectUnsupported(include
   <alloca.h>)`, 1, and `TypeError.BadFormat` on `%llx`, 5:
@@ -5541,13 +5543,14 @@ entry in `bench/battery01/lib-causes.json`, of the shape of `causes.json`'s,
 always a `divergence`, since a pass is already defined by the gcc build.  A
 vector with no entry, an entry for a vector that needs none, and an id that
 leads no paragraph of this subsection are unexplained, each listed.  So is
-any vector, marked or not, whose trap in either mode is in the driver,
-`main.c`: that is a defect of the driver and not a label, and no entry
-excuses it.  A test case with a `main.c` of its own stops the runner.
+any vector, marked or not, whose trap in either mode, or whose rejection,
+is in the driver, `main.c`: that is a defect of the driver, not a label or
+C the semantics does not cover, and no entry excuses it.  A test case with
+a `main.c` of its own stops the runner.
 
 **D1.** `ldexp_q2_lib`'s `53.json` runs out of fuel.  Its loop takes at
 most 120 from `exp_q2` a pass, and `exp_q2` is `INT_MAX`, so it ends after
-17,895,698 passes, each 18 steps: 322,122,677 steps, by the count of its
+17,895,698 passes, each 18 steps: 322,122,685 steps, by the count of its
 other vectors, against a fuel of 1,000,000.  The C is defined, a loop may
 run any finite number of passes (6.8.5p4), and gcc's build ends with the
 vector's state.  More fuel alone does not settle it: `crun`'s observed run,

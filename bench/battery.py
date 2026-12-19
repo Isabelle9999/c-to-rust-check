@@ -226,7 +226,8 @@ def _rel(s: str, src: str) -> str:
 
 def _run(src: str, v: dict, fuel: int, name: str) -> dict:
     """One crun run of a vector: its outcome file with the program's stdout
-    and stderr, or {"rejected": reason}."""
+    and stderr, or {"rejected": reason, "at": prefix}, the location the
+    message opens with, empty when it has none."""
     _build()
     with tempfile.NamedTemporaryFile() as f, tempfile.NamedTemporaryFile() as o:
         f.write(v["stdin"].encode())
@@ -240,11 +241,12 @@ def _run(src: str, v: dict, fuel: int, name: str) -> dict:
             _stop(f"{name}: crun exit {r.returncode}, no outcome: {r.stderr!r}")
     if rep["outcome"] == "rejected":
         err = rep["message"].strip().splitlines()
-        why = _LOC.sub("", _rel(err[-1] if err else "", src))
+        msg = _rel(err[-1] if err else "", src)
+        why = _LOC.sub("", msg)
         # a crash or crun's own error is no rejection
         if not re.match(r"(Reject|TypeError|ValidationError)", why):
             _stop(f"{name}: not a rejection: {why}")
-        return {"rejected": why}
+        return {"rejected": why, "at": msg.removesuffix(why)}
     if rep["outcome"] == "stuck":
         _stop(f"{name}: stuck")
     rep["stdout"], rep["stderr"] = r.stdout, r.stderr
@@ -276,6 +278,8 @@ def _row(case: str, vec: str, v: dict | None) -> dict:
         "ubres": "",
         "j2": "",
         "loc": "",
+        # a rejection's location, not printed
+        "at": "",
         "expl": "",
         # the semantics' exit: rc, stdout, stderr
         "got": None,
@@ -291,19 +295,20 @@ def run_vector(
     src: str,
     v: dict,
     fuel: int,
-    rej: str | None,
+    rej: dict | None,
     diffs: Callable[[dict], list[str]],
-) -> str | None:
+) -> dict | None:
     """Fills a vector's row from its run, diffs giving what keeps an exit
     from passing; rej is the test case's rejection, if known, and is
     returned."""
     name = f"{row['case']}/{row['vec']}"
-    rep = {"rejected": rej} if rej else _run(src, v, fuel, name)
+    rep = rej or _run(src, v, fuel, name)
     if "rejected" in rep:
         row["outcome"] = "rejected"
         row["detail"] = rep["rejected"]
         row["ubres"] = f"rejected: {rep['rejected']}"
-        return rep["rejected"]
+        row["at"] = rep["at"]
+        return rep
     row["steps"] = str(rep["steps"])
     kind = rep["outcome"]
     if kind == "undefined":

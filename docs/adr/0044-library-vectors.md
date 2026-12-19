@@ -128,7 +128,11 @@ a state.
   the test case's own, and holds only the helpers it uses. They read a
   `long long`, an `unsigned long long` or hexadecimal digits and convert,
   since `scanf`'s `%hhd` takes no `char *`; input they cannot read exits 2.
-  A floating value is set from its bits, and printed as them, by `memcpy`.
+  A floating value is set from its bits, and printed as them, by `memcpy`
+  into a declared object. A read one is then stored at its own type: a
+  `memcpy` of the integer into a `Vec`'s `malloc`ed elements would make
+  their effective type the integer's (6.5p6), and the function's own read
+  of them undefined (6.5p7).
   A `CString` is a `malloc` of its byte count plus one and a `Vec` one of
   exactly its size, so an access past the end is past the object; an empty
   `Vec` is a null pointer, as cando2 gives it. A `CString` is printed with
@@ -202,7 +206,9 @@ a state.
   subsection are unexplained, listed, and make the command exit 1. So is a
   trap located in the driver, `main.c`, in either mode, marked or not and
   whatever its entry: a marked vector is not run natively, so a driver's own
-  defect would otherwise pass as its label.
+  defect would otherwise pass as its label. So is a rejection located there,
+  which would otherwise read as the program using C not covered. A
+  `ParseError` has no location and is not caught.
 - **Fuel.** 1,000,000, six times the longest run that finishes, 167,194
   steps. It is the library vectors' own, since `crun` aborts with a stack
   overflow between 14 and 20 million steps, not far past the executable
