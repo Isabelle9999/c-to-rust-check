@@ -678,6 +678,82 @@ def test_pow_agrees(tmp_path: Path) -> None:
     )
 
 
+# each row's pow twice, written with its constants and through a function's
+# parameters: the result's bits and errno
+_POW_CONST = (
+    "#include <errno.h>\n"
+    "#include <math.h>\n"
+    "#include <stdio.h>\n"
+    "#include <string.h>\n"
+    "static double lib(double x, double y) { return pow(x, y); }\n"
+    "static void show(double r, int n) {\n"
+    "  unsigned long long u;\n"
+    "  memcpy(&u, &r, sizeof u);\n"
+    '  printf("%016llx %d\\n", u, n);\n'
+    "}\n"
+    "#define ROW(x, y) \\\n"
+    "  errno = 0; r = pow(x, y); show(r, errno); \\\n"
+    "  errno = 0; r = lib(x, y); show(r, errno)\n"
+    "int main(void) {\n"
+    "  double r, zero = 0.0, sub = 0x1p-1074, x = 961.5, snan;\n"
+    "  unsigned long long u = 0x7ff0000000000001;\n"
+    "  memcpy(&snan, &u, sizeof u);\n"
+    "  ROW(19.6, -8.0);\n"
+    "  ROW(0.0, -1.0);\n"
+    "  ROW(2.0, 2000.0);\n"
+    "  ROW(2.0, -2000.0);\n"
+    "  ROW(x, -1.0);\n"
+    "  ROW(zero, -1.0);\n"
+    "  ROW(sub, -1.0);\n"
+    "  ROW(snan, 0.0);\n"
+    "  ROW(snan, 1.0);\n"
+    "  ROW(1.0, snan);\n"
+    "  ROW(0.0, -2.0);\n"
+    "  ROW(-8.0, 0.5);\n"
+    "  ROW(sub, 2.0);\n"
+    "  return 0;\n"
+    "}\n"
+)
+
+# the library's line of each row, and gcc's for the constants
+_POW_CONST_ROWS = [
+    ("3dc93dea2e2c5c76 0", "3dc93dea2e2c5c77 0"),
+    ("7ff0000000000000 34", "7ff0000000000000 0"),
+    ("7ff0000000000000 34", "7ff0000000000000 0"),
+    ("0000000000000000 34", "0000000000000000 0"),
+    ("3f510a402a99a06a 0", "3f510a402a99a06b 0"),
+    ("7ff0000000000000 34", "7ff0000000000000 0"),
+    ("7ff0000000000000 34", "7ff0000000000000 0"),
+    ("7ff8000000000001 0", "3ff0000000000000 0"),
+    ("7ff8000000000001 0", "7ff0000000000001 0"),
+    ("7ff8000000000001 0", "3ff0000000000000 0"),
+    # not folded
+    ("7ff0000000000000 34", "7ff0000000000000 34"),
+    ("fff8000000000000 33", "fff8000000000000 33"),
+    ("0000000000000000 34", "0000000000000000 34"),
+]
+
+
+def test_pow_constant_operands(tmp_path: Path) -> None:
+    # gcc computes some calls of pow with a constant operand at translation
+    # time, at -O0 too (docs/semantics.md, the deviation table); clang and the
+    # semantics in both modes give the library's value and errno
+    src = tmp_path / "main.c"
+    src.write_text(_POW_CONST)
+    lib = "".join(f"{a}\n{a}\n" for a, _ in _POW_CONST_ROWS)
+    folded = "".join(f"{b}\n{a}\n" for a, b in _POW_CONST_ROWS)
+    for cc, want in (("gcc", folded), ("clang", lib)):
+        os.makedirs(tmp_path / cc)
+        exe = str(tmp_path / cc / "driver")
+        _compile_one(cc, _BASE_FLAGS, str(src), exe)
+        rc, out, err, _ = _run_program(exe, [], "")
+        assert (rc, out.decode(), err) == (0, want, b""), cc
+    o = tmp_path / "o.json"
+    for mode in ("--defined", "--detect"):
+        r = _crun([str(src), "main", "--outcome", str(o), mode])
+        assert (r.returncode, r.stdout, r.stderr) == (0, lib, ""), (mode, r)
+
+
 _DEFINED_MAIN = (
     "#include <stdio.h>\n"
     "#include <stdlib.h>\n"

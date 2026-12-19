@@ -617,6 +617,7 @@ this semantics does.
 | Expression evaluation order | Unspecified | Fixed left-to-right (elaborator makes all side-effecting subexpressions explicit before evaluation) |
 | The sign and payload of a NaN a floating operation gives (`0.0 / 0.0`, a NaN plus a NaN, `-` of a NaN) | Unspecified: Annex F and IEC 60559 do not say which NaN an operation gives, nor its sign | x86-64 SSE's, on the bits: a NaN operand propagates, quieted, of two the left operand's, but the right one's under `x += y` and `x *= y` when `x` already has the operation's type; an invalid operation on no NaN gives the default NaN, negative and quiet (`0xffc00000`, `0xfff8000000000000`); unary `-` flips the sign bit only. Clang's `-O0` agrees but where the right operand of `+` or `-` is a product, as in `a + b * b`; gcc's `-O0` keeps the other operand's NaN of two under `+` or `*` in some operand forms (§5.23). In a static's initializer, which gcc and clang fold at translation time, an invalid operation gives the positive default NaN, as both give it (`0x7fc00000`, `0x7ff8000000000000`; §5.23) |
 | The value of a true `isnan`, `isfinite` or `signbit`, and of `isinf` of an infinity (7.12.3) | Nonzero, unspecified which value | 1, and for `isinf` 1 or -1 by the infinity's sign, in both modes, as clang gives them; gcc gives the same but for `signbit` of a negative `float`, -2147483648 (§5.23) |
+| `pow` with two constant operands, or with a constant exponent -1, 0 or 1 or a constant base 1 (`pow(19.6, -8.0)`, `pow(x, -1.0)`; 7.12.7.4) | The result's last bit is the implementation's (5.2.4.2.2p6); a pole error or an overflow sets `errno` to `ERANGE` where `math_errhandling` has `MATH_ERRNO` (7.12.1p3, p5), and a result that rounds to 0 may (7.12.1p6) | The library's value and `errno`, constant operands or not, in both modes, as clang's `-O0` gives them. gcc computes these calls at translation time, at `-O0` too: of two constants the correctly rounded value, which may differ in the last bit, and no `ERANGE` for an overflow or a result that rounds to 0; `pow(x, -1.0)` as `1/x`, which may differ in the last bit, and no `ERANGE` for a zero `x` or an overflow; and of a signaling NaN 1 for `pow(x, 0.0)` and `pow(1.0, y)` and the NaN unquieted for `pow(x, 1.0)`. So the oracle may class such an input DISAGREE, plain gcc against clang (§5.23) |
 | `malloc(0)`, a `calloc` with a zero factor, and `realloc(p, 0)` | Implementation-defined (7.22.3) | A request of size zero is a unique non-null block of no bytes, out of bounds to dereference and fine to free; `realloc(p, 0)` frees `p` and gives null — as glibc and the address sanitizer settle them (§5.15) |
 | A `malloc`, `calloc` or `realloc` request over 16 MiB, or one that takes the live allocated blocks' total over 16 MiB | Defined: any allocation may give a null pointer (7.22.3), and gcc, clang and the address sanitizer give a block | A null pointer (`heapNew`, `maxObj`, `Mem.heapLive`), so the result differs from every native build: a program that checks it takes its own null path, one that does not traps where it uses the null pointer (§5.15) |
 | Right-shift of negative signed integer | Implementation-defined | Arithmetic (sign-extending) shift on every signed type, since `x86_64.arithRShift = true` |
@@ -4998,6 +4999,10 @@ ADR `0041-floats.md`, and `0043-float-math.md` for `math.h`.  `float` and
     rounds to 0, and for a zero `x` to a finite negative `y`, whose result
     is an infinity.  It is left as it was otherwise: by a nonzero
     subnormal result, by a NaN operand and by an infinite one.
+  - A call with constant operands gives the same, as clang's `-O0` does.
+    gcc computes some at translation time, at `-O0` too, with other last
+    bits and no `ERANGE` (§5 deviation table), so the differentials below
+    take their operands at run time.
   - None of it traps in either mode.  Two calls that both set `errno` in
     one expression are an order note (§5.7).
 - **Constant expressions.**  A static of arithmetic type takes an
@@ -5197,6 +5202,12 @@ overflow and underflow bounds and 10,000 of an `x` beside 1 or a negative
 differs; one that did would be named in the test's list `_POW_DIFFS` and
 have its paragraph here.  The inputs run in 40 shards, since a run's time
 grows with the square of the memory objects it has created.
+`tests/test_oracle.py::test_pow_constant_operands`: 13 calls of `pow` with
+a constant operand, each beside the same call on run-time operands, the
+result's bits and `errno`: the semantics, in both modes, and clang at `-O0`
+give the two alike, and gcc at `-O0` gives the ten it computes at
+translation time the value the deviation table says, and the other three,
+`pow(0.0, -2.0)`, `pow(-8.0, 0.5)` and a subnormal's square, the library's.
 `tests/test_corpus.py::test_lib_notices` pins the bits of the unit's 657
 constants, computed from the upstream files, and its notice.
 `tests/test_frontend.py`: `test_float_types`, `test_float_type_rejects`,

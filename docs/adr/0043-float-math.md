@@ -151,7 +151,14 @@ open, and no row differs in a value that is not a NaN, or in `errno`.
 C11 7.12.7.4, 7.12.1 and F.10.4.4. `runPow` compares `pow`'s bits and
 `errno` with the four builds on 2009 rows in both modes, and
 `test_pow_agrees` with gcc's and clang's builds on 101,024 inputs, random
-and special: no divergence in either.
+and special: no divergence in either. Both take their operands at run
+time, since gcc, at `-O0` too, computes `pow` of two constants, or with a
+constant exponent -1, 0 or 1 or a constant base 1, at translation time: other
+last bits on some inputs, no `ERANGE`, and another result for a signaling
+NaN. There the semantics keeps the library's value and `errno`, as clang's
+`-O0` does, a row of the deviation table that `test_pow_constant_operands`
+pins. `-fno-builtin-pow` would hide the difference, not settle it, and
+change the base flags every baseline was made with.
 
 ## Consequences
 
