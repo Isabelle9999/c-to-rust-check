@@ -416,9 +416,10 @@ def observe (c c' : Config) (o : Obs) : Obs :=
   | (fp, done) :: up =>
     -- the outermost frame's own footprint is never compared
     let fp := if up.isEmpty then fp else (stepFoot c).foldl (·.insert ·) fp
-    -- an I/O call's footprint, by its result variable as a call's
+    -- an I/O call's footprint, by its result variable as a call's; a
+    -- switch case's declaration is an assignment (hoistTop)
     let done := match c.cont with
-      | .seq (.decl t _ (some e) :: _) _ => match ioFoot c e with
+      | .seq (.decl t _ (some e) :: _) _ | .seq (.assign _ (.var t) e :: _) _ => match ioFoot c e with
         | [] => done
         | io => done.insert t (io.foldl (·.insert ·) ∅)
       | _ => done

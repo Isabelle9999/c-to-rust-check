@@ -99,5 +99,7 @@ int f(int k) {
         strtod("1", (char **)p);
         return *p != 0;
     }
+    /* a byte never written */
+    if (k == 16) { char a[4]; a[0] = '1'; return (int)strtod(a, 0); }
     return -2;
 }

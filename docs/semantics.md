@@ -1216,8 +1216,9 @@ reports those, and still gives its result (ADR 0021):
   the bytes of the string they read, as `strtodIn` reads them, the 8 bytes
   of a non-null end they store, and `errno`'s when the value is out of
   range (§5.22); `exit` has none.  The step adds it to its frame's, and
-  a call in a declaration records it under the declared variable, as a
-  returning call's.  So two calls that write one stream or both read
+  a call in a declaration, or assigned to a variable, as the `switch`
+  lowering leaves a case's declaration (§1), records it under that
+  variable, as a returning call's.  So two calls that write one stream or both read
   stdin (`f() + g()`, each printing; `two(putchar('a'), putchar('b'))`,
   gcc `ba` and clang `ab`) are noted, and so is a call whose `fgets` or
   `fread` stores what the expression reads beside it.  Calls on two streams are
@@ -4039,7 +4040,8 @@ trap `aliasViolation` on their lines in detection mode, as does reading as
 a `long` the allocated storage a `%lf` stored.  A null destination and one
 past its array trap `nullArg` and `arrayArg` in detection mode,
 `nullDeref` and `oobDeref` in defined mode.  In Lean only: those traps,
-the order notes, and an overflow in a program that does not link `errno`.
+the order notes, in a `switch` case too, and an overflow in a program that
+does not link `errno`.
 
 `runFormats` accepts a function using each printf conversion with
 each flag C gives it a meaning for, widths, precisions, `*` for both and
@@ -4590,10 +4592,12 @@ decimals just below and above each.  In both modes too: `errno` kept by an
 exact subnormal and by an empty string, the three called through function
 pointers, a `const char *` end, an end in allocated storage, a write
 through the end and a parsing loop.  A null string and an unterminated
-`char[2]` trap on their lines, as does in detection mode the read as a
+`char[2]` trap on their lines, as do a byte never written (`indetUse`)
+and in detection mode the read as a
 `long` of an end stored in allocated storage (`aliasViolation`).  Two calls
-that both set `errno`, or store one end, are an order note (§5.7), and two
-that do neither none; the elaborated program's render compiles with gcc.
+that both set `errno`, or store one end, are an order note (§5.7), as is
+one beside a store to its string, and two that do neither none, in a
+`switch` case too; the elaborated program's render compiles with gcc.
 pytest:
 `tests/test_frontend.py::test_lib_units`,
 `tests/test_frontend.py::test_float_lib_decls`,

@@ -5328,25 +5328,31 @@ private def runStrtod : IO Unit := do
   for (k, line, d, t) in ([(10, 89, true, .nullArg), (10, 89, false, .nullDeref), (11, 90, true, .nullArg),
       (11, 90, false, .nullDeref), (12, 91, true, .nullArg), (12, 91, false, .nullDeref), (13, 92, true, .arrayArg),
       (13, 92, false, .oobDeref), (14, 93, true, .arrayArg), (14, 93, false, .oobDeref),
-      (15, 100, true, .aliasViolation)] : List (Int × Nat × Bool × Trap)) do
+      (15, 100, true, .aliasViolation), (16, 103, true, .indetUse), (16, 103, false, .indetUse)] :
+      List (Int × Nat × Bool × Trap)) do
     match ← run k d with
     | .trapped t' (some l) =>
       if t' != t || l.line != line || l.file.isSome then
         throw (IO.userError s!"strtod: f({k}) detect={d}: expected {repr t} on line {line}, got {repr t'} at {repr l}")
     | r => throw (IO.userError s!"strtod: f({k}) detect={d}: expected {repr t} on line {line}, got {repr r}")
   -- order notes (6.5.2.2p10): two calls that both set errno, or both store
-  -- one end; none when neither does
+  -- one end, or one whose string is stored beside it; none when neither
+  -- does. each as a declaration and in a switch case
   for (name, a, b, want) in [("overflow", "strtod(\"1e999\", 0)", "atof(\"1e-999\")", [(4, ["strtod", "atof"])]),
       ("float overflow", "strtod(\"1e99\", 0)", "strtof(\"1e99\", 0)", []),
       ("end", "strtod(\"1\", &e)", "strtof(\"2\", &e)", [(4, ["strtod", "strtof"])]),
       ("in range", "strtod(\"1\", 0)", "atof(\"2\")", []),
-      ("errno read", "strtof(\"1e99\", 0)", "errno", [(4, ["strtof"])])] do
-    for d in [false, true] do
-      let (_, o) ← runMainSrc ("#include <errno.h>\n#include <stdlib.h>\n" ++
-        "static int two(double a, double b) { return a < b; }\n" ++
-        s!"int main(void) \{ char *e = 0; int r = two({a}, {b}); return r + (e != 0) + (errno != 0); }") [] [] d
-      let notes := o.notes.map fun (l, cs) => ((l.map (·.line)).getD 0, cs)
-      if notes != want then throw (IO.userError s!"strtod: {name} detect={d}: expected notes {want}, got {notes}")
+      ("errno read", "strtof(\"1e99\", 0)", "errno", [(4, ["strtof"])]),
+      ("string", "strtod(s, 0)", "s[0] = '2'", [(4, ["strtod"])])] do
+    for (pre, post) in [("int r = ", ""), ("int r = 0; switch (r) { case 0: r = ", " }")] do
+      for d in [false, true] do
+        let (_, o) ← runMainSrc ("#include <errno.h>\n#include <stdlib.h>\n" ++
+          "static int two(double a, double b) { return a < b; }\n" ++
+          s!"int main(void) \{ char *e = 0, s[4] = \"1\"; {pre}two({a}, {b});{post} " ++
+          "return r + (e != 0) + (errno != 0); }") [] [] d
+        let notes := o.notes.map fun (l, cs) => ((l.map (·.line)).getD 0, cs)
+        if notes != want then
+          throw (IO.userError s!"strtod: {name}: {pre}: detect={d}: expected notes {want}, got {notes}")
   -- against gcc and clang, one driver over every row and f's defined cases
   let tmpDir := "/tmp/lean_strtod"
   IO.FS.createDirAll tmpDir
@@ -7164,17 +7170,21 @@ private def runFltScanf : IO Unit := do
           throw (IO.userError s!"float scanf: f({k}) detect={d}: expected {repr t}, got {repr t'} at {repr l}")
       | r => throw (IO.userError s!"float scanf: f({k}) detect={d}: expected {repr t}, got {repr r}")
   -- order notes (6.5.2.2p10): two calls that store one object, or both set
-  -- errno; none when neither does
+  -- errno; none when neither does. each as a declaration and in a switch
+  -- case
   for (name, a, b, want) in [
       ("object", "sscanf(\"1\", \"%lf\", &x)", "sscanf(\"2\", \"%lf\", &x)", [(4, ["sscanf", "sscanf"])]),
       ("errno", "sscanf(\"1e999\", \"%lf\", &x)", "sscanf(\"1e-99\", \"%f\", &z)", [(4, ["sscanf", "sscanf"])]),
       ("in range", "sscanf(\"1\", \"%lf\", &x)", "sscanf(\"2\", \"%f\", &z)", [])] do
-    for d in [false, true] do
-      let (_, o) ← runMainSrc ("#include <errno.h>\n#include <stdio.h>\n" ++
-        "static int two(int a, int b) { return a - b; }\n" ++
-        s!"int main(void) \{ double x = 0; float z = 0; int r = two({a}, {b}); return r + (x < z) + (errno < 0); }") [] [] d
-      let notes := o.notes.map fun (l, cs) => ((l.map (·.line)).getD 0, cs)
-      if notes != want then throw (IO.userError s!"float scanf: {name} detect={d}: expected notes {want}, got {notes}")
+    for (pre, post) in [("int r = ", ""), ("int r = 0; switch (r) { case 0: r = ", " }")] do
+      for d in [false, true] do
+        let (_, o) ← runMainSrc ("#include <errno.h>\n#include <stdio.h>\n" ++
+          "static int two(int a, int b) { return a - b; }\n" ++
+          s!"int main(void) \{ double x = 0; float z = 0; {pre}two({a}, {b});{post} " ++
+          "return r + (x < z) + (errno < 0); }") [] [] d
+        let notes := o.notes.map fun (l, cs) => ((l.map (·.line)).getD 0, cs)
+        if notes != want then
+          throw (IO.userError s!"float scanf: {name}: {pre}: detect={d}: expected notes {want}, got {notes}")
   let t1 ← IO.monoMsNow
   -- against gcc and clang, one driver over every row and f's defined cases,
   -- its stdin each one's bytes
