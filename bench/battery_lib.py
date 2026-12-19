@@ -25,7 +25,9 @@ build must and its exit code, stdout and stderr are that build's byte for
 byte, so a last bit the tolerance hides is a fail. A vector that fails,
 traps or runs out, or is marked has_ub and does not trap, needs an entry in
 bench/battery01/lib-causes.json, a divergence that docs/semantics.md's
-library subsection names; the command exits 1 when one is unexplained.
+library subsection names; the command exits 1 when one is unexplained. A
+trap located in the driver, in either mode, is unexplained whatever its
+entry.
 
 A library program's runner, runner/src/main.rs, declares the state its
 vectors hold and the C function it calls, on the corpus's tool cando2.
@@ -1190,19 +1192,24 @@ def explain(rows: list[dict], causes: str, docs: str) -> list[list[str]]:
     """battery.py's explain, for the rows of library vectors: needed by one
     not marked has_ub that fails, traps or runs out, and by one marked that
     does not trap; always a divergence, its paragraph in the library
-    vectors' subsection."""
+    vectors' subsection. No entry explains a trap in the driver, main.c."""
     with open(causes, encoding="utf-8") as f:
         cs = {k: _entry(k, e, causes) for k, e in json.load(f).items()}
     sub = _subsection(docs, _HEAD)
     unx = []
     done = set()
     for r in rows:
-        if r["outcome"] not in _EXPLAIN and (r["outcome"] != "has_ub" or r["j2"]):
+        # build_lib refuses a test case's own main.c
+        drv = r["loc"].startswith("main.c:")
+        need = r["outcome"] in _EXPLAIN or r["outcome"] == "has_ub" and not r["j2"]
+        if not (drv or need):
             continue
         k = f"{r['case']}/{r['vec']}"
         done.add(k)
         e = cs.get(k)
-        if e is None:
+        if drv:
+            why = "trap in the driver"
+        elif e is None:
             why = "no entry"
         elif e["kind"] != "divergence":
             why = f"entry {e['kind']}, not divergence"

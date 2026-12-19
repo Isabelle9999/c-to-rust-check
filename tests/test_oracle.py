@@ -3266,6 +3266,67 @@ def test_lib_explain(
     assert run("--root", str(root)) == (0, "") and not lout.exists()
 
 
+def test_lib_driver_trap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # a trap in the driver is unexplained, marked or not, with an entry or
+    # without; one in the test case's c is a label
+    import battery_lib
+    from battery import _row
+    from battery_lib import explain
+
+    def row(i: int, ub: bool, outcome: str, loc: str) -> dict:
+        r = _row("a_lib", f"{i}.json", {"why": "", "note": "", "ub": ub})
+        r["outcome"] = outcome
+        if loc:
+            r.update(ubres="nullDeref", j2="43", loc=loc, unmarked=not ub)
+        return r
+
+    rows = [
+        row(1, True, "has_ub", "main.c:1:1"),
+        row(2, False, "pass", "main.c:1:1"),
+        row(3, False, "trapped", "main.c:1:1"),
+        row(4, True, "has_ub", "lib.c:1:1"),
+        row(5, False, "pass", "lib.c:1:1"),
+        row(6, True, "has_ub", "domain.c:1:1"),
+        row(7, False, "pass", ""),
+    ]
+    want = [
+        ["a_lib", "1.json", "has_ub", "trap in the driver"],
+        ["a_lib", "2.json", "pass", "trap in the driver"],
+        ["a_lib", "3.json", "trapped", "trap in the driver"],
+    ]
+    docs = f"{battery_lib._HEAD}\n\n**D1.** is one.\n"
+    causes = tmp_path / "causes.json"
+    e = {"kind": "divergence", "cause": "c", "id": "D1"}
+    for cs in ({}, {f"a_lib/{i}.json": e for i in (1, 2, 3)}):
+        causes.write_text(json.dumps(cs))
+        assert explain(rows, str(causes), docs) == want
+        assert [r["expl"] for r in rows] == ["unexplained"] * 3 + [""] * 4
+
+    # a driver's own null dereference, run under the semantics
+    tests = tmp_path / "Public-Tests"
+    (tests / "B01_organic").mkdir(parents=True)
+    mark = _sum_vec(1, 0.5, has_ub=True)
+    base = tests / "B01_synthetic"
+    _sum_case(base, "b_lib", _SUM, {"1.json": mark, "2.json": _sum_vec(1, 1.5)})
+    gen = battery_lib.gen_driver
+
+    def broken(*args: Any) -> str:
+        text = gen(*args)
+        head = "int main(void) {\n"
+        assert text and text.count(head) == 1, text
+        return text.replace(head, head + "  int *q = 0;\n  *q = 1;\n")
+
+    monkeypatch.setattr(battery_lib, "gen_driver", broken)
+    [(n, rs, vs)] = battery_lib.find_libs(str(tmp_path))
+    rows = battery_lib.run_lib(str(tmp_path), n, rs, vs, 2000)[1]
+    assert all(r["j2"] and r["loc"].startswith("main.c:") for r in rows), rows
+    causes.write_text("{}")
+    assert explain(rows, str(causes), docs) == [
+        ["b_lib", "1.json", "has_ub", "trap in the driver"],
+        ["b_lib", "2.json", "trapped", "trap in the driver"],
+    ]
+
+
 def test_lib_labels() -> None:
     # the committed file under the semantics: its outcomes, counts, labels and
     # explanations agree with each other, the causes, the docs and README.md
@@ -3316,6 +3377,9 @@ def test_lib_labels() -> None:
         if by[k][2] != "rejected":
             assert by[k][2] == "has_ub", k
             assert r[5] and r[6] or by[k][5].startswith("divergence D"), k
+    # no label in a driver
+    for r in table("## UB report"):
+        assert not r[6].startswith("main.c:"), r
     for r in rows:
         if r[2] in _EXPLAIN:
             assert r[5].startswith("divergence D"), r

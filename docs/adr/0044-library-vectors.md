@@ -199,7 +199,10 @@ a state.
   `has_ub` that fails, traps or runs out of fuel or memory, and for each
   marked one that runs without a trap. A missing entry, one nothing needs,
   and an id that leads no paragraph of docs/semantics.md's library
-  subsection are unexplained, listed, and make the command exit 1.
+  subsection are unexplained, listed, and make the command exit 1. So is a
+  trap located in the driver, `main.c`, in either mode, marked or not and
+  whatever its entry: a marked vector is not run natively, so a driver's own
+  defect would otherwise pass as its label.
 - **Fuel.** 1,000,000, six times the longest run that finishes, 167,194
   steps. It is the library vectors' own, since `crun` aborts with a stack
   overflow between 14 and 20 million steps, not far past the executable
@@ -253,9 +256,11 @@ their locations, and outputs altered in the state's last bit, stdout, stderr
 and exit code each failing; `test_lib_explain` has `bench/battery.py` run both
 parts over a fake checkout, with an entry needed, missing, of the other kind,
 for nothing and with no paragraph, and `--check` on the file and on one byte
-changed; `test_lib_labels` has the committed file's outcomes, counts, labels
-and explanations agree with each other, `lib-causes.json`, the docs and
-README.md.
+changed; `test_lib_driver_trap` has a trap in the driver unexplained, marked
+and not, with an entry and without, and from a driver with a null
+dereference run under the semantics; `test_lib_labels` has the committed
+file's outcomes, counts, labels and explanations agree with each other,
+`lib-causes.json`, the docs and README.md, and no label in a driver.
 
 At the pinned commit the 80 runners are read, and the 1,003 vectors, 46 of
 them marked `has_ub`, 7 of those with no `lib_state_out`, load; each state

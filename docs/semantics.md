@@ -5540,7 +5540,10 @@ out of fuel or memory, and one marked that runs and does not trap, needs an
 entry in `bench/battery01/lib-causes.json`, of the shape of `causes.json`'s,
 always a `divergence`, since a pass is already defined by the gcc build.  A
 vector with no entry, an entry for a vector that needs none, and an id that
-leads no paragraph of this subsection are unexplained, each listed.
+leads no paragraph of this subsection are unexplained, each listed.  So is
+any vector, marked or not, whose trap in either mode is in the driver,
+`main.c`: that is a defect of the driver and not a label, and no entry
+excuses it.  A test case with a `main.c` of its own stops the runner.
 
 **D1.** `ldexp_q2_lib`'s `53.json` runs out of fuel.  Its loop takes at
 most 120 from `exp_q2` a pass, and `exp_q2` is `INT_MAX`, so it ends after
