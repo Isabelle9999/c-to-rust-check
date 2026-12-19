@@ -5346,12 +5346,17 @@ clang.
 **What runs.** `scripts/fetch_battery.sh` fetches Battery 01 of the public
 test corpus at its pinned commit, fetching that commit itself rather than
 a tag, a sparse checkout of
-`Public-Tests/B01_synthetic` in the user's cache, and nothing of it enters
+`Public-Tests/B01_synthetic`, `Public-Tests/B01_organic` and
+`tools/cando2`, the tool the library test cases' runners are written on,
+in the user's cache, and nothing of it enters
 the repo; a cached checkout with an edited, added or ignored file is
-refused, not used.  `bench/battery.py` runs its 43 executable test cases, the ones
+refused, not used, and a clean one from before the last two were fetched
+is widened in place.  `bench/battery.py` runs its 43 executable test cases, the ones
 with `test_case/src/*.c` and `test_vectors/` and no `runner/src/main.rs`;
-the library test cases, whose vectors drive a harness in another language,
-are not run.  A test case's `.c` files are its translation units, given to
+the 80 library test cases, whose vectors drive a harness in another language,
+are not run; `bench/battery_lib.py` reads their runners' states and turns
+them into text for a C driver and back (ADR `0044-library-vectors.md`).
+A test case's `.c` files are its translation units, given to
 `crun` as a directory with `-I` that directory, as a native build of the
 test case is given it (§5.19), and each vector, `test_vectors/*.json`, runs as
 `main` with `argv[0]` `./driver`, then its `argv`, and its `stdin`

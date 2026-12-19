@@ -1047,6 +1047,59 @@ def test_fetch_battery_by_commit(tmp_path: Path) -> None:
     assert not any("clone" in c or "v2" in c for c in calls), calls
 
 
+def test_fetch_battery_widens(tmp_path: Path) -> None:
+    # a clean checkout lacking a directory is widened by one sparse-checkout
+    # set, with no fetch or checkout; one with all three is left alone
+    dirs = ["Public-Tests/B01_synthetic", "Public-Tests/B01_organic", "tools/cando2"]
+    made = " ".join(f'"$2/{d}"' for d in dirs)
+    cases = [
+        # directories held, the git's set, exit, stderr
+        ("old", dirs[:1], f"mkdir -p {made}", 0, ""),
+        ("all", dirs, "exit 1", 0, ""),
+        ("fails", dirs[:1], "exit 1", 1, dirs[1]),
+        ("missing", dirs[:1], f'mkdir -p "$2/{dirs[1]}"', 1, dirs[2]),
+    ]
+    for case, held, act, code, err in cases:
+        base = tmp_path / case
+        log = base / "git.log"
+        target = base / "lean-c-semantics" / f"battery01-{_COMMIT}"
+        for d in [".git", *held]:
+            (target / d).mkdir(parents=True)
+        bin_ = base / "bin"
+        bin_.mkdir()
+        git = bin_ / "git"
+        git.write_text(
+            "#!/bin/sh\n"
+            f'printf "%s\\n" "$*" >> "{log}"\n'
+            'case "$*" in\n'
+            f'  *"rev-parse HEAD") echo {_COMMIT} ;;\n'
+            f"  *sparse-checkout*) {act} ;;\n"
+            "esac\n"
+        )
+        git.chmod(0o755)
+        r = subprocess.run(
+            ["bash", "scripts/fetch_battery.sh"],
+            cwd=_ROOT,
+            capture_output=True,
+            text=True,
+            env={
+                **os.environ,
+                "XDG_CACHE_HOME": str(base),
+                "PATH": f"{bin_}:{os.environ['PATH']}",
+            },
+        )
+        want = "" if code else f"{target}\n"
+        assert (r.returncode, r.stdout) == (code, want), (case, r.stderr)
+        assert err in r.stderr and bool(r.stderr) == bool(err), (case, r.stderr)
+        calls = [
+            f"-C {target} status --porcelain --untracked-files=all --ignored",
+            f"-C {target} rev-parse HEAD",
+        ]
+        if case != "all":
+            calls.append(f"-C {target} sparse-checkout set {' '.join(dirs)}")
+        assert log.read_text().splitlines() == calls, case
+
+
 def test_battery_vectors(tmp_path: Path) -> None:
     # the vector schema: defaults, unknown keys, has_ub, env
     import json
@@ -1546,6 +1599,432 @@ def test_battery_results() -> None:
     p, n = fr[0].split()[0].split("/")
     assert f"{p} of {n} not marked undefined pass and none fail" in readme
     assert "- fail: 0" in lines
+
+
+_LIB_RS = """// a comment
+#![cfg_attr(fuzzing, no_main)]
+
+use cando2::{utils::util, *};
+
+type small = u8; /* a block
+comment */
+
+state_member! {
+    #[derive(Copy)]
+    enum Kind { One, Two }
+}
+
+state_member! {
+    struct Point {
+        x: c_float, // y: c_int
+        tag: [small; 2],
+    }
+}
+
+#[repr(C)]
+#[derive(Clone)]
+pub struct Node {
+    pub value: c_int,
+    pub next: *mut Node,
+}
+
+harness! {
+    state: {
+        c: c_char,
+        n: c_int,
+        u: usize,
+        b: bool,
+        f: f32,
+        d: c_double,
+        s: CString,
+        o: Option<c_int>,
+        k: Kind,
+        points: Vec<Point>,
+        grid: [[i16; 2]; 2],
+        returns: c_int
+    },
+    library: "lib",
+    symbol: "go",
+    signature: unsafe extern "C" fn(*mut Node, *const c_void, Kind, f32) -> c_int,
+
+    fn run(&mut self) {
+        if self.b { self.returns = unsafe { (*SYMBOL)() } }
+    }
+}
+"""
+
+_LIB_EMPTY = (
+    "harness! { state: {}, signature: "
+    'unsafe extern "C" fn(), fn run(&mut self) { {} } }'
+)
+
+# a state of _LIB_RS, each field's json and line
+_LIB_STATE = {
+    "c": ("-1", "-1"),
+    "n": ("7", "7"),
+    "u": ("0", "0"),
+    "b": ("true", "1"),
+    "f": ("1.0", "3f800000"),
+    "d": ("1.0", "3ff0000000000000"),
+    "s": ('"a"', "1 61"),
+    "o": ("3", "1 3"),
+    "k": ('"One"', "0"),
+    "points": (
+        '[{"x": 0.5, "tag": [1, 2]}, {"x": 0, "tag": [3, 4]}]',
+        "2 3f000000 1 2 00000000 3 4",
+    ),
+    "grid": ("[[1, -2], [3, 4]]", "1 -2 3 4"),
+    "returns": ("0", "0"),
+}
+
+
+def _lib_json(**fields: str) -> str:
+    st = {f: j for f, (j, _) in _LIB_STATE.items()} | fields
+    return "{" + ", ".join(f'"{f}": {j}' for f, j in st.items()) + "}"
+
+
+def _lib_text(**fields: str) -> str:
+    st = {f: ln for f, (_, ln) in _LIB_STATE.items()} | fields
+    return "".join(f"{ln}\n" for ln in st.values())
+
+
+def test_lib_runner_read(tmp_path: Path) -> None:
+    # a runner's state, symbol, signature and structs, and the forms refused
+    from battery_lib import read_runner
+
+    p = tmp_path / "main.rs"
+    p.write_text(_LIB_RS)
+    r = read_runner(str(p), "t_lib")
+    assert r.fields == [
+        ("c", ("c_char",)),
+        ("n", ("c_int",)),
+        ("u", ("usize",)),
+        ("b", ("bool",)),
+        ("f", ("f32",)),
+        ("d", ("c_double",)),
+        ("s", ("CString",)),
+        ("o", ("Option", ("c_int",))),
+        ("k", ("enum", "Kind")),
+        ("points", ("Vec", ("struct", "Point"))),
+        ("grid", ("[]", ("[]", ("i16",), 2), 2)),
+        ("returns", ("c_int",)),
+    ]
+    node = ("*", ("struct", "Node"), True)
+    assert r.symbol == "go"
+    assert r.params == [node, ("*", ("c_void",), False), ("enum", "Kind"), ("f32",)]
+    assert r.ret == ("c_int",)
+    assert r.structs == {
+        "Point": [("x", ("c_float",)), ("tag", ("[]", ("u8",), 2))],
+        "Node": [("value", ("c_int",)), ("next", node)],
+    }
+    assert r.enums == {"Kind": ["One", "Two"]}
+    # no symbol named, the test case's; no field, no return
+    p.write_text(_LIB_EMPTY)
+    r = read_runner(str(p), "a_b_lib")
+    assert (r.fields, r.symbol, r.params, r.ret) == ([], "a_b", [], None)
+    refused = [
+        ("n: c_int,", "n: c_long,", "unknown type c_long"),
+        ("n: c_int,", "n: HashMap<u8, u8>,", "unknown type HashMap"),
+        ("n: c_int,", "n: *mut c_int,", "* where a name is due"),
+        ("n: c_int,", "n: Node,", "unknown type Node"),
+        ("n: c_int,", "n = c_int,", "= where : is due"),
+        ("n: c_int,", "pub n: c_int,", "n where : is due"),
+        ("[small; 2]", "[small; N]", "N where a length is due"),
+        ("[small; 2]", "[small; 0]", "0 where a length is due"),
+        ("Two }", "Two = 4 }", "= where } is due"),
+        ("unsafe extern", "extern", "extern where unsafe is due"),
+        ("pub struct Node", "pub union Node", "union where struct is due"),
+        ("use cando2", "mod cando2", "unknown item mod"),
+        ("= unsafe {", "= {{", "end of file where } is due"),
+        ("harness!", "state_member!", "state where struct is due"),
+    ]
+    for a, b, why in refused:
+        assert a in _LIB_RS, a
+        p.write_text(_LIB_RS.replace(a, b, 1))
+        with pytest.raises(SystemExit) as e:
+            read_runner(str(p), "t_lib")
+        assert str(e.value) == f"battery: t_lib: runner: {why}", (a, b)
+    for text, name, why in (
+        ("", "t_lib", "no harness"),
+        (_LIB_EMPTY, "t", "no symbol"),
+        (_LIB_EMPTY * 2, "t_lib", "unknown item harness"),
+    ):
+        p.write_text(text)
+        with pytest.raises(SystemExit) as e:
+            read_runner(str(p), name)
+        assert str(e.value) == f"battery: {name}: runner: {why}"
+
+
+def test_lib_state_text(tmp_path: Path) -> None:
+    # each type from a vector's json to text and back, and what is refused,
+    # naming the test case, the vector and the field
+    from battery_lib import (
+        find_libs,
+        load_lib_vector,
+        read_json,
+        read_runner,
+        read_text,
+        write_json,
+        write_text,
+    )
+
+    vec = "t_lib/1.json"
+    p = tmp_path / "main.rs"
+    p.write_text(_LIB_RS)
+    r = read_runner(str(p), "t_lib")
+    q = tmp_path / "1.json"
+
+    def load(state: str, rest: str = ', "has_ub": ""') -> dict:
+        q.write_text(f'{{"lib_state_in": {state}{rest}}}')
+        return load_lib_vector(str(q), vec)
+
+    cases = [
+        ("c", "-128", "-128"),
+        ("c", "127", "127"),
+        ("n", "-2147483648", "-2147483648"),
+        ("u", "18446744073709551615", "18446744073709551615"),
+        ("b", "false", "0"),
+        ("f", "-2", "c0000000"),
+        ("f", "-0", "80000000"),
+        ("f", "-0.0", "80000000"),
+        ("f", "1e-45", "00000001"),
+        ("f", "-1e-60", "80000000"),
+        ("f", "3.4028235e38", "7f7fffff"),
+        ("f", "16777217", "4b800000"),
+        # past the midpoint by less than a double's precision
+        ("f", "1.00000005960464477540", "3f800001"),
+        ("d", "-2", "c000000000000000"),
+        ("d", "-0", "8000000000000000"),
+        ("d", "5e-324", "0000000000000001"),
+        ("d", "0.1", "3fb999999999999a"),
+        ("s", '""', "0"),
+        ("s", '"\\u0001 "', "2 01 20"),
+        ("s", "[1, 32, 255]", "3 01 20 ff"),
+        ("s", '"é"', "2 c3 a9"),
+        ("o", "null", "0"),
+        ("o", "-2", "1 -2"),
+        ("k", '"Two"', "1"),
+        ("points", "[]", "0"),
+        ("points", '[{"tag": [255, 0], "x": -1}]', "1 bf800000 255 0"),
+        ("grid", "[[-32768, 32767], [0, 1]]", "-32768 32767 0 1"),
+    ]
+    for f, j, ln in cases + [("c", *_LIB_STATE["c"])]:
+        vals = read_json(r, load(_lib_json(**{f: j}))["lib_state_in"], vec)
+        text = write_text(r, vals)
+        assert text == _lib_text(**{f: ln}), (f, j)
+        assert read_text(r, text, vec) == vals, (f, j)
+        out = json.dumps(write_json(r, vals, vec))
+        assert read_json(r, load(out)["lib_state_in"], vec) == vals, (f, j, out)
+    # no field, no line
+    p.write_text(_LIB_EMPTY)
+    none = read_runner(str(p), "t_lib")
+    assert read_json(none, {}, vec) == read_text(none, "", vec) == {}
+    assert write_text(none, {}) == "" and write_json(none, {}, vec) == {}
+
+    bad_json = [
+        ("c", "128", "c: 128 is not in c_char's range"),
+        ("c", "-129", "c: "),
+        ("n", "2147483648", "n: "),
+        ("n", "1.0", "n: "),
+        ("n", "true", "n: "),
+        ("n", "-0", "n: "),
+        ("u", "-1", "u: "),
+        ("b", "1", "b: 1 is not a bool"),
+        ("f", '"1"', "f: "),
+        ("f", "true", "f: "),
+        ("f", "null", "f: None is not in f32's range"),
+        ("f", "NaN", "f: "),
+        ("f", "1e39", "f: "),
+        ("d", "-1e400", "d: "),
+        ("s", "5", "s: "),
+        ("s", "{}", "s: {} is not a string's bytes"),
+        ("s", "[256]", "s: "),
+        ("s", "[true]", "s: "),
+        ("s", "[1.0]", "s: "),
+        ("s", '"\\ud800"', "s: "),
+        ("s", '"a\\u0000"', "s: 'a\\x00' is not without a zero byte"),
+        ("o", "[]", "o: "),
+        ("k", '"Three"', "k: 'Three' is not a variant of Kind"),
+        ("points", "{}", "points: {} is not an array"),
+        ("points", "[3]", "points[0]: 3 is not an object"),
+        ("points", '[{"x": 0}]', "points[0].tag: missing"),
+        ("points", '[{"x": 0, "tag": [1]}]', "points[0].tag: [1] is not 2 elements"),
+        (
+            "points",
+            '[{"x": 0, "tag": [1, 2], "y": 0}]',
+            "points[0].y: unknown field",
+        ),
+        ("grid", "[[1, 2], [3, 40000]]", "grid[1][1]: 40000 is not in i16's range"),
+        ("zz", "0", "zz: unknown field"),
+    ]
+    for f, j, why in bad_json:
+        st = load(_lib_json(**{f: j}))["lib_state_in"]
+        with pytest.raises(SystemExit) as e:
+            read_json(r, st, vec)
+        assert str(e.value).startswith(f"battery: {vec}: {why}"), (f, j, e.value)
+    st = load(_lib_json())["lib_state_in"]
+    del st["u"]
+    with pytest.raises(SystemExit) as e:
+        read_json(r, st, vec)
+    assert str(e.value) == f"battery: {vec}: u: missing"
+
+    bad_text = [
+        ("c", "128", "c: 128 is not in c_char's range"),
+        ("n", "", "n: '' is not a c_int"),
+        ("n", "+1", "n: "),
+        ("n", "01", "n: "),
+        ("n", "-0", "n: "),
+        ("n", "1 2", "n: extra token '2'"),
+        ("n", "1 ", "n: extra token ''"),
+        ("b", "2", "b: "),
+        ("f", "3F800000", "f: '3F800000' is not 8 hexadecimal digits"),
+        ("f", "3f80000", "f: "),
+        ("d", "3f800000", "d: "),
+        ("s", "-1", "s: '-1' is not a count"),
+        ("s", "2 01", "s: no token where a nonzero byte is due"),
+        ("s", "1 00", "s: "),
+        ("s", "0 61", "s: extra token '61'"),
+        ("o", "2", "o: "),
+        ("o", "1", "o: no token where a c_int is due"),
+        ("k", "2", "k: 2 is not a variant of Kind"),
+        ("k", "-1", "k: "),
+        ("points", "-1", "points: "),
+        ("points", "1 3f000000 1", "points[0].tag[1]: no token"),
+        ("grid", "1 -2  3 4", "grid[1][0]: '' is not a i16"),
+    ]
+    for f, ln, why in bad_text:
+        with pytest.raises(SystemExit) as e:
+            read_text(r, _lib_text(**{f: ln}), vec)
+        assert str(e.value).startswith(f"battery: {vec}: {why}"), (f, ln, e.value)
+    whole = _lib_text()
+    for text, why in (
+        (whole[:-1], "state: no final newline"),
+        (whole + "0\n", "state: 13 lines, not 12"),
+        (whole[: -len("0\n")], "returns: missing"),
+    ):
+        with pytest.raises(SystemExit) as e:
+            read_text(r, text, vec)
+        assert str(e.value) == f"battery: {vec}: {why}"
+    # no json number
+    for f, ln, why in (("f", "7fc00000", "nan"), ("d", "fff0000000000000", "-inf")):
+        with pytest.raises(SystemExit) as e:
+            write_json(r, read_text(r, _lib_text(**{f: ln}), vec), vec)
+        assert str(e.value) == f"battery: {vec}: {f}: {why} has no JSON number"
+
+    # the vector's own keys
+    v = load("{}", ', "lib_state_out": {}, "argv": [], "stdin": ""')
+    assert (v["lib_state_in"], v["lib_state_out"]) == ({}, {})
+    assert (v["stdout"], v["stderr"], v["ub"]) == ((False, ""), (False, ""), False)
+    v = load("{}", ', "stdout": {"pattern": "a"}, "has_ub": "u"')
+    assert (v["lib_state_out"], v["stdout"], v["why"]) == (None, (False, "a"), "u")
+    for state, rest, why in (
+        ("{}", ', "lib_state_out": {}, "stdin": "1"', "stdin in a library vector"),
+        ("{}", ', "lib_state_out": {}, "argv": ["1"]', "argv in a library vector"),
+        ("{}", "", "no lib_state_out"),
+        ("null", ', "has_ub": ""', "no lib_state_in"),
+        ("{}", ', "has_ub": "", "state": 1', "unknown key state"),
+    ):
+        with pytest.raises(SystemExit) as e:
+            load(state, rest)
+        assert str(e.value) == f"battery: {vec}: {why}"
+
+    # a runner makes a library one, .json a vector
+    for b, n, f in (
+        ("B01_synthetic", "b_lib", "1.json"),
+        ("B01_synthetic", "b_lib", "76.json.bak"),
+        ("B01_synthetic", "b", "1.json"),
+        ("B01_organic", "a_lib", "2.json"),
+    ):
+        d = tmp_path / "Public-Tests" / b / n
+        (d / "test_vectors").mkdir(parents=True, exist_ok=True)
+        (d / "test_vectors" / f).write_text("{}")
+        if n != "b":
+            (d / "runner" / "src").mkdir(parents=True, exist_ok=True)
+            (d / "runner" / "src" / "main.rs").write_text(_LIB_EMPTY)
+    got = [
+        (n, os.path.basename(m), [os.path.basename(v) for v in vs])
+        for n, m, vs in find_libs(str(tmp_path))
+    ]
+    assert got == [("b_lib", "main.rs", ["1.json"]), ("a_lib", "main.rs", ["2.json"])]
+
+
+def test_lib_state_compare(tmp_path: Path) -> None:
+    # bits, then cando2's rule, then the first other difference by its path
+    from battery_lib import compare, read_runner, read_text
+
+    p = tmp_path / "main.rs"
+    p.write_text(_LIB_RS)
+    r = read_runner(str(p), "t_lib")
+
+    def cmp(want: dict[str, str], got: dict[str, str]) -> tuple[str, list]:
+        a = read_text(r, _lib_text(**want), "t_lib/1.json")
+        return compare(r, a, read_text(r, _lib_text(**got), "t_lib/1.json"))
+
+    assert cmp({}, {}) == ("exact", [])
+    floats = [
+        # 1 and 8, 9 units in the last place above, 1e-6 between
+        ("f", "3f800000", "3f800008", True),
+        ("f", "3f800000", "3f800009", False),
+        # 1e8 and 1, 2 units above, both within a relative 1e-6
+        ("f", "4cbebc20", "4cbebc21", True),
+        ("f", "4cbebc20", "4cbebc22", False),
+        # 1 and 1.0000009, 1.0000011
+        ("d", "3ff0000000000000", "3ff00000f1978771", True),
+        ("d", "3ff0000000000000", "3ff0000127476ca6", False),
+        # 1e6 and the next double, 1000000.5
+        ("d", "412e848000000000", "412e848000000001", True),
+        ("d", "412e848000000000", "412e848100000000", False),
+        # 0 and 1e-7, 2e-6, -0
+        ("d", "0000000000000000", "3e7ad7f29abcaf48", True),
+        ("d", "0000000000000000", "3ec0c6f7a0b5ed8d", False),
+        ("f", "00000000", "80000000", True),
+        # infinity and the largest, two nans
+        ("f", "7f800000", "7f7fffff", False),
+        ("f", "7f800000", "ff800000", False),
+        ("f", "7fc00000", "7fc00001", False),
+        ("f", "7fc00000", "3f800000", False),
+    ]
+    for f, a, b, near in floats:
+        for x, y in ((a, b), (b, a)):
+            kind = "tolerance" if near else "differs"
+            assert cmp({f: x}, {f: y}) == (kind, [(f, x, y)]), (f, x, y)
+        assert cmp({f: a}, {f: a}) == ("exact", []), (f, a)
+    others = [
+        ("n", "7", "8", "n", "7", "8"),
+        ("b", "1", "0", "b", "1", "0"),
+        ("s", "1 61", "2 61 62", "s", "1 61", "2 61 62"),
+        ("o", "0", "1 0", "o", "0", "1 0"),
+        ("o", "1 3", "1 4", "o", "3", "4"),
+        ("k", "0", "1", "k", "0", "1"),
+        ("points", "0", "1 3f000000 1 2", "points", "0", "1 3f000000 1 2"),
+        (
+            "points",
+            "2 3f000000 1 2 00000000 3 4",
+            "2 3f000000 1 2 00000000 3 5",
+            "points[1].tag[1]",
+            "4",
+            "5",
+        ),
+        # a float inside another value, no tolerance
+        (
+            "points",
+            "2 3f000000 1 2 3f800000 3 4",
+            "2 3f000000 1 2 3f800001 3 5",
+            "points[1].x",
+            "3f800000",
+            "3f800001",
+        ),
+        ("grid", "1 -2 3 4", "1 -2 5 6", "grid[1][0]", "3", "5"),
+    ]
+    for f, a, b, at, x, y in others:
+        assert cmp({f: a}, {f: b}) == ("differs", [(at, x, y)]), (f, a, b)
+    # equal by ==, not by bits
+    zero = "2 3f000000 1 2 80000000 3 4"
+    near = [("f", "3f800000", "3f800001"), ("points[1].x", "00000000", "80000000")]
+    got = {"f": "3f800001", "points": zero}
+    assert cmp({}, got) == ("tolerance", near)
+    # past a tolerated one
+    assert cmp({}, {**got, "returns": "1"}) == ("differs", [("returns", "0", "1")])
 
 
 _GLIBC = "ldd (Ubuntu GLIBC 2.43-2ubuntu2.7) 2.43"

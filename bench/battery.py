@@ -164,13 +164,13 @@ def _pattern(v: object, name: str) -> tuple[bool, str] | None:
     return False, v["pattern"]
 
 
-def load_vector(path: str, name: str) -> dict:
+def load_vector(path: str, name: str, *, keys: set[str] = _KEYS) -> dict:
     """A vector file's fields, defaults filled in; stops on a key outside
-    the eight."""
+    keys, the eight by default."""
     with open(path, encoding="utf-8") as f:
         v = json.load(f)
     for k in sorted(v):
-        if k not in _KEYS:
+        if k not in keys:
             _stop(f"{name}: unknown key {k}")
     return {
         "argv": v.get("argv", []),
