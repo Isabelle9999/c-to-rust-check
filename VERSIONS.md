@@ -10,7 +10,9 @@ Schema v28 → v29: a `unop`'s `op` may be `__builtin_isnan`,
 `__builtin_isinf_sign`, `__builtin_isfinite` or `__builtin_signbit`,
 `math.h`'s classification macros (C11 7.12.3); and a `fltlit`'s bits may
 be an infinity's or a NaN's, `HUGE_VAL`, `INFINITY` and `NAN` (7.12p3 to
-p5).  No field or kind changes.
+p5).  `libs` may name `fabs`, `sqrt`, `ceil`, `floor`, `round`, `trunc`,
+`fmod` and `fma` (7.12.7 to 7.12.13), which `math.h` declares.  No field
+or kind changes.
 
 Schema v27 → v28: `libs` may name `strtod`, `strtof` (7.22.1.3) and
 `atof` (7.22.1.1), which `stdlib.h` declares.  No field or kind changes.
@@ -58,16 +60,21 @@ Schema v22 → v23: `libs` may name 7.21.6's seven functions (`printf`,
 prototypes end in `...`, the front end reading a library prototype's
 ellipsis; no field or kind changes.
 
-Semantics version 25 → 26: `math.h`'s constants and classification
-macros (C11 7.12p3 to p5, 7.12.3, ADR 0043).  `HUGE_VAL`, `INFINITY` and
+Semantics version 25 → 26: `math.h`'s constants, classification macros
+and exact functions (C11 7.12p3 to p5, 7.12.3, 7.12.7 to 7.12.13, ADR
+0043).  `HUGE_VAL`, `INFINITY` and
 `NAN` are constants of their bits; `isnan`, `isinf`, `isfinite` and
 `signbit` are unary operators on a `float` or a `double`, not promoted,
 computed on the bits: 0 or 1, and `isinf` -1 for a negative infinity.  A
 static's initializer may use one, an integer constant expression may not.
-A function of 7.12 the program does not define is
-`RejectUnsupported(math.h's <name>)`, declared or not.  Battery 01's 16
-vectors rejected for including `math.h` are rejected for `pow` and `fabs`.
-No baseline changes.
+`fabs`, `sqrt`, `ceil`, `floor`, `round`, `trunc`, `fmod` and `fma` are
+steps of `ioCall`, computed on integers from the operands' bits, exact or
+rounded once to nearest even; an invalid `sqrt` or `fmod` sets `errno` to
+`EDOM`.  Any other function of 7.12 the program does not define is
+`RejectUnsupported(math.h's <name>)`, declared or not.  Of Battery 01's 16
+vectors rejected for including `math.h`, `016_divide_by_zero_float`'s four
+run and `007_errno_pow`'s 12 are rejected for `pow`.  The oracle's builds
+link with `-lm`.  No baseline changes.
 
 Semantics version 24 → 25: `strtod`, `strtof` and `atof` (C11 7.22.1.3,
 7.22.1.1, ADR 0042), steps of `ioCall`.  The longest decimal or
@@ -532,11 +539,11 @@ pycparser: 3.00
 pytest: 8.3.5
 pyright: 1.1.391
 ruff: 0.8.6
-oracle gcc invocation: gcc -std=c11 -Wall -Wextra -Werror -O0
-oracle clang invocation: clang -std=c11 -Wall -Wextra -Werror -O0
-oracle gcc+ubsan+asan: gcc -std=c11 -Wall -Wextra -Werror -O0 -fsanitize=undefined,address,pointer-compare,pointer-subtract -fno-sanitize-recover=all -g
-oracle clang+ubsan+asan: clang -std=c11 -Wall -Wextra -Werror -O0 -fsanitize=undefined,address,pointer-compare,pointer-subtract -fno-sanitize-recover=all -g
-oracle clang+msan: clang -std=c11 -Wall -Wextra -Werror -O0 -fsanitize=memory -fno-sanitize-recover=all -g
+oracle gcc invocation: gcc -std=c11 -Wall -Wextra -Werror -O0 <sources> -lm
+oracle clang invocation: clang -std=c11 -Wall -Wextra -Werror -O0 <sources> -lm
+oracle gcc+ubsan+asan: gcc -std=c11 -Wall -Wextra -Werror -O0 -fsanitize=undefined,address,pointer-compare,pointer-subtract -fno-sanitize-recover=all -g <sources> -lm
+oracle clang+ubsan+asan: clang -std=c11 -Wall -Wextra -Werror -O0 -fsanitize=undefined,address,pointer-compare,pointer-subtract -fno-sanitize-recover=all -g <sources> -lm
+oracle clang+msan: clang -std=c11 -Wall -Wextra -Werror -O0 -fsanitize=memory -fno-sanitize-recover=all -g <sources> -lm
 oracle sanitizer runs: UBSAN_OPTIONS=report_error_type=1:print_summary=1 ASAN_OPTIONS=detect_invalid_pointer_pairs=2
 Battery 01 of the public test corpus: commit 37960ee08a7c644ee66e29855eca33903f702e67 (tag v2 when pinned), the commit itself fetched by scripts/fetch_battery.sh
 front end preprocessor: gcc -E -std=c11 -nostdinc [-I <dir>]... -isystem frontend/include <the unit>

@@ -2807,6 +2807,76 @@ def test_float_lib_decls(tmp_path: Any) -> None:
         ), f"{src}: {result.stderr.strip()}"
 
 
+# the functions math.h declares, in its order
+_MATH_LIB = ["fabs", "sqrt", "ceil", "floor", "round", "trunc", "fmod", "fma"]
+
+_MATH_LIB_USE = (
+    "#include <math.h>\n"
+    "double f(double x, double y, double z) {\n"
+    "  double r = fabs(x) + sqrt(x) + ceil(x) + floor(x) + round(x) + trunc(x);\n"
+    "  return r + fmod(x, y) + fma(x, y, z);\n"
+    "}\n"
+)
+
+_MATH_LIB_REJECTS = [
+    ("float fabs(double);", "fabs not its 7.12.7.2 prototype"),
+    ("double fma(double, double);", "fma not its 7.12.13.1 prototype"),
+    ("double fmod(double, float);", "fmod not its 7.12.10.1 prototype"),
+    ("double floor(double x) { return x; }", "definition of floor"),
+    ("#include <math.h>\nint round;", "round declared as an object"),
+    ("double (*g(void))(double) { return ceil; }", "ceil undeclared"),
+    (
+        "#include <math.h>\nfloat g(float x) { return sqrtf(x); }",
+        "math.h's sqrtf",
+    ),
+    (
+        "#include <math.h>\ndouble g(double x) { return floorl(x); }",
+        "math.h's floorl",
+    ),
+]
+
+
+def test_math_lib_decls(tmp_path: Any) -> None:
+    """7.12's functions the semantics models: each in libs, no unit linked
+    for them, its calls with their arguments, its name a designator; another
+    prototype or a definition rejected, the header's repeated allowed
+    (6.7p3); the float and long double forms keep math.h's reason."""
+    from c_to_json import _LIB_C
+
+    again = "double floor(double x);\ndouble fma(double x, double y, double z);\n"
+    ptr = "double (*g(void))(double) { return &ceil; }\n"
+    for i, src in enumerate(
+        [_MATH_LIB_USE, _MATH_LIB_USE + again, _MATH_LIB_USE + ptr]
+    ):
+        path = tmp_path / f"t{i}.c"
+        path.write_text(src)
+        data = _export(path)
+        assert data["libs"] == _MATH_LIB
+        assert not set(_MATH_LIB) & set(_LIB_C)
+        assert [fn["name"] for fn in data["functions"]] == ["f", "g"][: i // 2 + 1]
+        calls: dict[str, list[Any]] = {}
+        stack: list[Any] = [data["functions"][0]["body"]]
+        while stack:
+            n = stack.pop()
+            if isinstance(n, dict) and n.get("kind") == "call":
+                calls[n["name"]] = n["args"]
+            stack.extend(n.values() if isinstance(n, dict) else [])
+            stack.extend(n if isinstance(n, list) else [])
+        var = [{"kind": "var", "name": v} for v in "xyz"]
+        count = {"fmod": 2, "fma": 3}
+        assert calls == {name: var[: count.get(name, 1)] for name in _MATH_LIB}
+    for i, (src, error) in enumerate(_MATH_LIB_REJECTS):
+        path = tmp_path / f"r{i}.c"
+        path.write_text(src + "\nint h(void) { return 0; }\n")
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+        )
+        assert result.returncode == 2, src
+        assert result.stderr.strip().endswith(
+            f"RejectUnsupported({error})"
+        ), f"{src}: {result.stderr.strip()}"
+
+
 _MATH_REJECTS = [
     ("#include <math.h>\ndouble f(double x) { return sin(x); }", "math.h's sin"),
     ("#include <math.h>\nfloat f(float x) { return cosf(x); }", "math.h's cosf"),
@@ -2854,9 +2924,9 @@ _MATH_REJECTS = [
 def test_math_header(tmp_path: Any) -> None:
     """math.h (7.12): its constants are fltlit nodes and its classification
     macros unop nodes, as their builtins are without the header; a function
-    of 7.12 the program does not define is rejected by its name, declared or
-    not; one it defines, in any unit, and an object of such a name are its
-    own."""
+    of 7.12 neither modeled nor defined by the program is rejected by its
+    name, declared or not; one it defines, in any unit, and an object of such
+    a name are its own."""
     from c_to_json import _MATH
 
     x = {"kind": "var", "name": "x"}
@@ -2883,7 +2953,7 @@ def test_math_header(tmp_path: Any) -> None:
             path.write_text(src % "double f(double x) { return " + "\n")
             data = _export(path)
             assert data["functions"][0]["body"][0]["value"] == node, macro
-            assert "libs" not in data
+            assert data.get("libs") == (_MATH_LIB if "#include" in src else None)
     for i, (src, error) in enumerate(_MATH_REJECTS):
         path = tmp_path / f"r{i}.c"
         path.write_text(src + "\nint g(void) { return 0; }\n")

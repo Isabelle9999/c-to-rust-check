@@ -10,14 +10,15 @@ a program including `math.h` was rejected whole,
 tested a result with `isnan`. The rejection named the header, not what the
 program needs from it. The first step adds the header with its constants
 and classification macros, and gives each function not modeled a reason of
-its own.
+its own; the second adds the functions whose results C fixes exactly.
 
 ## Decision
 
 - `frontend/include/math.h` is the repo's own header, as `float.h` is. It
   defines `HUGE_VAL`, `INFINITY` and `NAN` (7.12p3 to p5) and `isnan`,
-  `isinf`, `isfinite` and `signbit` (7.12.3), and declares no function,
-  since a header declares only what the semantics provides.
+  `isinf`, `isfinite` and `signbit` (7.12.3), and declares `fabs`,
+  `sqrt`, `ceil`, `floor`, `round`, `trunc`, `fmod` and `fma` alone, since
+  a header declares only what the semantics provides.
 - Each macro expands to the builtin gcc and clang have for it:
   `__builtin_huge_val()`, `__builtin_inff()`, `__builtin_nanf("")`,
   `__builtin_isnan`, `__builtin_isinf_sign`, `__builtin_isfinite` and
@@ -47,18 +48,38 @@ its own.
   `case` label, an array length or a `_Static_assert` with one is
   rejected, though gcc and clang fold it; the array is a variable length
   one by 6.7.6.2p4, so its reason is `RejectVLA`.
-- Every other name of 7.12, 57 functions in their `double`, `float` and
-  `long double` forms and 8 function-like macros, is in one table of the
-  front end. A call or a designator of one the program does not define is
+- The other names of 7.12, 57 functions in their `double`, `float` and
+  `long double` forms and 8 function-like macros, are in one table of the
+  front end. A call or a designator of one that is neither modeled, so in
+  the table of library prototypes, nor defined by the program is
   `RejectUnsupported(math.h's <name>)`, declared or not: a declaration
   without a definition can only mean the library's. A program that defines
-  one itself keeps its own, as before.
+  one itself keeps its own, as before; a modeled one is reserved (7.1.3),
+  and a definition of it is rejected as `strtod`'s is.
+- The eight functions are arms of `ioCall`, as `strtod` is, so a call of
+  one is the step an I/O call is: `Step`, `step?` and `step_iff` gain no
+  case, and it may be called through a pointer. One function, `mathVal`,
+  gives the result and whether `errno` is set, and the step and the
+  order notes' footprint (`ioFoot`) both read it.
+- Each is computed from the operands' bits on integers, not by the
+  runtime's floating operations: an exact function is then its definition
+  (`fmod` a remainder, `floor` a quotient), `fma` and `sqrt` are rounded
+  by `fltRound`, the one rounding the string conversions use, and a NaN's
+  sign and payload, which the runtime's operations lose, are kept.
+  `sqrt`'s root has 55 or more bits and one more that tells an inexact
+  one, so the rounding sees every case right.
+- NaNs and `errno` are read from the builds. gcc's `-O0` and clang's
+  `-O0` and `-O2` agree on every row: a NaN operand is quieted, but by
+  `fabs`; `fmod` keeps `x`'s of two, and `fma` `y`'s before `x`'s before
+  `z`'s; an invalid operation gives `0xfff8000000000000`, and `errno`
+  `EDOM` from `sqrt` and `fmod`, never from `fma`.
+- The oracle's builds link with `-lm`, after the sources, since glibc
+  keeps these functions in a library of their own. It is not one of the
+  base flags, so `oracle-env.json` and every baseline are unchanged.
 
 ## What is not modeled
 
-The exact functions (`fabs`, `fma`, `sqrt`, `floor`, `ceil`, `trunc`,
-`round`, `fmod`) and `pow` are later steps, and leave the table as they
-land. The other functions have no exact result C or the native library
+`pow` is a later step. The other functions have no exact result C or the native library
 promises: their last bits are the library's choice, so a value computed
 any other way would be a divergence on some input. A `long double` form
 has no type here (`RejectLongDouble`). `fpclassify` and `isnormal`, and
@@ -76,11 +97,25 @@ each macro in a static `int`'s initializer, and operands with side
 effects. One value differs where C leaves it free: gcc's `signbit` of a
 negative `float` is the sign bit itself, -2147483648, and clang's is 1.
 
+C11 7.12.1p2, 7.12.7.2, 7.12.7.5, 7.12.9, 7.12.10.1, 7.12.13.1 and
+F.10. `runFltMath` compares the eight functions' bits and `errno` with the
+same four builds on 22056 rows. Three builds give every row; gcc's `-O2`
+gives every row but 48, where it returns another NaN, in three cases:
+`floor`, `ceil` and `trunc`, expanded in line, give a signaling NaN back
+unquieted; `fmod` of two NaNs keeps the one of greater significand, the
+positive one of equals, as the x87 remainder instruction does; and `fma`
+with both `x` and `y` a NaN keeps `x`'s. The suite lists those rows with
+their bits, for that build alone. C leaves which NaN an operation gives
+open, and no row differs in a value that is not a NaN, or in `errno`.
+
 ## Consequences
 
 Schema 29, since a `unop` may carry the four names, and semantics version
-26. No corpus baseline changes. Battery 01's two programs that include
-`math.h` are still rejected, now for `pow` (12 vectors) and `fabs` (4).
+26; `libs` may name the eight functions. No corpus baseline changes. Of
+Battery 01's two programs that include `math.h`,
+`016_divide_by_zero_float` runs, its three defined vectors passing and the
+one marked `has_ub` trapping `floatRange`, and `007_errno_pow` is still
+rejected, for `pow` (12 vectors).
 
 ## Alternatives considered
 
@@ -94,3 +129,12 @@ rejects a constant out of range, as gcc's warnings do. `0.0 / 0.0` for
 where the macro's is positive. Declaring every function in the header and rejecting the call
 later: the reason would still need the table, and the header would promise
 what the semantics lacks.
+
+The eight functions as C library units, as `strtol` is: `fma` and `sqrt`
+need more bits than any C integer here has. Lean's `Float.sqrt`,
+`Float.fma`, `Float.floor`, `Float.ceil` and `Float.round`: at run time
+they are the C library's own functions, so the differential test would
+compare that library with itself; the last three have no definition a
+proof can unfold, NaNs are canonicalized, and there is no `trunc` or
+`fmod`. A choice of NaN by build: the semantics gives one value, the one
+three of the four builds give, and the test names the rest.

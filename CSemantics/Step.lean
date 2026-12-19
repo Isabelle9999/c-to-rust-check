@@ -758,6 +758,22 @@ def strtodCall (det : Bool) (mem : Mem) (statics : Std.HashMap String (CType × 
   let m ← (storeBytes m q (encode (.ptr ⟨p.addr + n, p.prov⟩))).mapError memTrap
   return (if det then recordEffTy m (.ptr (.scalar mkCharType false) false) q else m, .flt dbl b)
 
+-- what 7.12's g makes of its arguments: its value's bits, and whether it is
+-- a domain error (7.12.1p2), which glibc reports in errno for sqrt and fmod,
+-- a NaN of none, and never for fma; none for any other function
+def mathVal (g : IoFn) (vs : List Value) : Option (Nat × Bool) :=
+  let dom (r : Nat) (nan : Bool) : Option (Nat × Bool) := some (r, fltNaN true r && !nan)
+  match g, vs with
+  | .fabs,  [.flt true x] => some (dblAbs x, false)
+  | .floor, [.flt true x] => some (dblFloor x, false)
+  | .ceil,  [.flt true x] => some (dblCeil x, false)
+  | .trunc, [.flt true x] => some (dblTrunc x, false)
+  | .round, [.flt true x] => some (dblRound x, false)
+  | .fma,   [.flt true x, .flt true y, .flt true z] => some (dblFma x y z, false)
+  | .sqrt,  [.flt true x] => dom (dblSqrt x) (fltNaN true x)
+  | .fmod,  [.flt true x, .flt true y] => dom (dblMod x y) (fltNaN true x || fltNaN true y)
+  | _, _ => none
+
 -- the next byte of stdin as unsigned char converted to int, or EOF at the
 -- end (7.21.7.1p2-3)
 def IOState.next (io : IOState) : Int × IOState :=
@@ -813,7 +829,8 @@ def IOState.line (io : IOState) (n : Nat) : List UInt8 :=
 -- from there; fscanf of stdout or stderr gives -1, nothing read or stored, as
 -- glibc's; sscanf reads its string to the null (7.21.6.7p2).
 -- strtod and strtof (7.22.1.3) by strtodCall, and atof (7.22.1.1), strtod
--- with a null end
+-- with a null end. 7.12's exact functions by mathVal, a domain error EDOM
+-- (33) in errno
 def ioCall (mem : Mem) (env : Env) (files : Std.HashMap BlockId Nat)
     (statics : Std.HashMap String (CType × BlockId)) (io : IOState) (g : IoFn)
     (args : List CExpr) : Except Outcome (Mem × IOState × Option Value) :=
@@ -935,8 +952,11 @@ def ioCall (mem : Mem) (env : Env) (files : Std.HashMap BlockId Nat)
   | .atof, [.ptr _ p] =>
       let (m, v) ← (strtodCall env.detect mem statics true p ⟨0, none⟩).mapError arg
       return (m, io, some v)
-  -- an arity validate rejects (ArityMismatch)
-  | _, _ => throw (.trapped (.notCore "io-args"))
+  | _, _ =>
+      -- an arity validate rejects (ArityMismatch)
+      let some (b, e) := mathVal g vs | throw (.trapped (.notCore "io-args"))
+      let m ← if e then (setErrno mem statics 33).mapError Outcome.trapped else pure mem
+      return (m, io, some (.flt true b))
 
 -- step result: next config or terminal outcome
 inductive Next where

@@ -253,6 +253,14 @@ _LIB_PROTOS: dict[str, tuple[object, list[object], str]] = {
     "tolower": ("int", ["int"], "7.4.2.1"),
     "toupper": ("int", ["int"], "7.4.2.2"),
     "setlocale": ({"ptr": "char"}, ["int", _CSTR], "7.11.1.1"),
+    "fabs": ("double", ["double"], "7.12.7.2"),
+    "sqrt": ("double", ["double"], "7.12.7.5"),
+    "ceil": ("double", ["double"], "7.12.9.1"),
+    "floor": ("double", ["double"], "7.12.9.2"),
+    "round": ("double", ["double"], "7.12.9.6"),
+    "trunc": ("double", ["double"], "7.12.9.8"),
+    "fmod": ("double", ["double", "double"], "7.12.10.1"),
+    "fma": ("double", ["double", "double", "double"], "7.12.13.1"),
     # the library's own checks, declared only by a library unit
     "__lib_nonnull": ("void", [_CVOIDP], "7.1.4"),
     "__lib_ctype": ("void", ["int"], "7.4"),
@@ -306,7 +314,7 @@ _LIB_C = {
 }
 
 # 7.12's functions, each also with f and l, and its function-like macros
-# math.h does not define: none is modeled
+# math.h does not define: those in _LIB_PROTOS are modeled, no other is
 _MATH = {
     n + x
     for n in (
@@ -2751,8 +2759,13 @@ class Exporter:
         }
 
     def _no_math(self, node: c_ast.ID) -> None:
-        """A function of 7.12 the program does not define, declared or not."""
-        if node.name in _MATH and node.name not in self._defs:
+        """A function of 7.12 neither modeled nor defined by the program,
+        declared or not."""
+        if (
+            node.name in _MATH
+            and node.name not in _LIB_PROTOS
+            and node.name not in self._defs
+        ):
             self._reject(node.coord, f"RejectUnsupported(math.h's {node.name})")
 
     def _flt_builtin(self, node: c_ast.FuncCall) -> dict[str, Any]:

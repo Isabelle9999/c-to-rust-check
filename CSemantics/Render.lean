@@ -352,8 +352,8 @@ private partial def armSet (ss : List CStmt) : List CStmt := ss.flatMap fun s =>
 end
 
 -- the real header declaring a library name: a function, a stream or errno;
--- exit is stdlib.h's (7.22.4.4), as strtod, strtof and atof are, though
--- ioFn? names them; the library's checks none; the
+-- exit is stdlib.h's (7.22.4.4), as strtod, strtof and atof are, and 7.12's
+-- functions math.h's, though ioFn? names them; the library's checks none; the
 -- copying functions string.h's, though heapFn? names them
 private def libHeader (n : String) : Option String :=
   if n == "__lib_nonnull" || n == "__lib_ctype" || n == "__lib_int" then none
@@ -366,6 +366,7 @@ private def libHeader (n : String) : Option String :=
   else if n == "exit" || (heapFn? n).isSome ||
       ["abs", "labs", "llabs", "div", "ldiv", "lldiv", "atoi", "atol", "atoll", "strtol", "strtoll",
         "strtoul", "strtoull", "strtod", "strtof", "atof"].contains n then some "stdlib.h"
+  else if ["fabs", "fma", "sqrt", "floor", "ceil", "trunc", "round", "fmod"].contains n then some "math.h"
   else if (ioFn? n).isSome || ["stdin", "stdout", "stderr"].contains n then some "stdio.h"
   else if n == "errno" then some "errno.h"
   else none
@@ -387,7 +388,7 @@ def render (prog : CProgram) : String :=
   let fns := prog.functions.filter (!·.lib)
   let hs := (prog.libs ++ ((prog.functions.filter (·.lib)).map (·.name)) ++
     ((prog.statics.filter (fun s => s.lib || s.stream.isSome)).map (·.name))).filterMap libHeader
-  let libPart := String.join ((["stdio.h", "stdlib.h", "string.h", "errno.h", "ctype.h", "locale.h"].filter hs.contains).map
+  let libPart := String.join ((["stdio.h", "stdlib.h", "string.h", "errno.h", "ctype.h", "locale.h", "math.h"].filter hs.contains).map
     (s!"#include <{·}>\n"))
   let enumPart := String.join (prog.enums.map renderEnumDef) ++ renderStructDefs prog.structs ++
     String.join (statics.map (fun s => "extern " ++ renderDecl s.ty s.name ++ ";\n")) ++

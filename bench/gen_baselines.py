@@ -9,7 +9,8 @@ Both first check the running glibc against the one oracle-env.json records
 and fail on another upstream version, the first line of ldd --version
 compared without the distribution's revision.
 
-Each program is compiled with five builds:
+Each program is compiled with five builds, each linked with -lm after its
+sources, as the native library keeps math.h's functions apart:
   gcc         plain gcc
   clang       plain clang
   gcc_san     gcc -fsanitize=undefined,address,pointer-compare,pointer-subtract
@@ -169,11 +170,11 @@ def _random_rows(params: list, rng: random.Random) -> list[list]:
 def _compile_one(
     compiler: str, flags: list[str], src: str | list[str], exe: str
 ) -> None:
-    """Compile src, one source or several, to exe; raises RuntimeError on
-    failure."""
+    """Compile src, one source or several, to exe, with math.h's library
+    after them (-lm); raises RuntimeError on failure."""
     srcs = [src] if isinstance(src, str) else src
     r = subprocess.run(
-        [compiler] + flags + ["-o", exe] + srcs,
+        [compiler] + flags + ["-o", exe] + srcs + ["-lm"],
         capture_output=True,
     )
     if r.returncode != 0:

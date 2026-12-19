@@ -94,7 +94,7 @@ proved.
 - 115 corpus programs, each built five ways by gcc and clang with and without
   sanitizers: every defined input matches, every flagged input is stopped
   with the sanitizer's label.
-- Public C-to-Rust test vectors: 175 of 208 not marked undefined pass and
+- Public C-to-Rust test vectors: 178 of 208 not marked undefined pass and
   none fail; the rest use C not yet covered (`bench/battery01/results.md`).
 
 ## Coverage

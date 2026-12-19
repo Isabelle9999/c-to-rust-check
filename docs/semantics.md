@@ -1077,7 +1077,8 @@ too (§5.8). The remaining J.2
 entries concern constructs the supported fragment does not accept
 (floating point, the library other than 7.22.3's allocation functions,
 7.21.7's character input and output, 7.21.6's formatted output,
-7.22.1's `strtod`, `strtof` and `atof` and `exit`, the preprocessor,
+7.22.1's `strtod`, `strtof` and `atof`, 7.12's exact functions (§5.23)
+and `exit`, the preprocessor,
 threads, variable length arrays, among others) and are out of
 scope until it does.
 
@@ -1216,7 +1217,9 @@ reports those, and still gives its result (ADR 0021):
   for `sscanf` its string with its null, as `scanIn` scans them (§5.21);
   for `strtod`, `strtof` and `atof` the bytes of the string they read, as
   `strtodIn` reads them, the 8 bytes of a non-null end they store, and
-  `errno`'s when the value is out of range (§5.22); `exit` has none.  The
+  `errno`'s when the value is out of range (§5.22); for `sqrt` and `fmod`
+  `errno`'s on a domain error, and nothing otherwise, as for `math.h`'s
+  other functions (§5.23); `exit` has none.  The
   step adds it to its frame's, and a call in a declaration, or assigned to a variable, as the `switch`
   lowering leaves a case's declaration (§1), records it under that
   variable, as a returning call's.  So two calls that write one stream or both read
@@ -3295,7 +3298,8 @@ any call depth (C11 5.1.2.2).
   `RejectUnsupported(offsetof undeclared)`; `limits.h`
   5.2.4.2.1's macros; `float.h` 5.2.4.2.2's macros but `LDBL_`'s, with
   gcc's x86-64 values (§5.23); `math.h` 7.12's `HUGE_VAL`, `INFINITY`,
-  `NAN`, `isnan`, `isinf`, `isfinite` and `signbit`, and no function
+  `NAN`, `isnan`, `isinf`, `isfinite` and `signbit`, and its `fabs`,
+  `sqrt`, `ceil`, `floor`, `round`, `trunc`, `fmod` and `fma`
   (§5.23); `stdbool.h` `bool`, `true`, `false` and
   `__bool_true_false_are_defined`; `stdint.h` 7.20's exact-width,
   least-width, fast, pointer and greatest-width types with their limits,
@@ -4162,12 +4166,15 @@ linked into the program by name; the rest is modeled in Lean as steps, as
   `strncat`) are Lean models, since they must detect overlap without
   comparing pointers into different objects, which C code cannot do
   (`crossObjectPtrOp`), and carry effective types.  So are `strtod`,
-  `strtof` and `atof` (ADR `0042-float-io.md`), since rounding once needs
+  `strtof` and `atof` (ADR `0042-float-io.md`) and `math.h`'s `fabs`,
+  `sqrt`, `ceil`, `floor`, `round`, `trunc`, `fmod` and `fma` (ADR
+  `0043-float-math.md`, §5.23), since rounding once needs
   integers of any size.  Built: `abs`,
   `labs`, `llabs`, `div`, `ldiv`, `lldiv`, the seven strto and ato
   functions, `errno`, string.h's ten search and compare functions,
   ctype.h's fourteen functions and `setlocale`, all in C, and the seven
-  copying functions, `strtod`, `strtof` and `atof` in Lean.
+  copying functions, `strtod`, `strtof`, `atof` and `math.h`'s eight in
+  Lean.
 - **The library's units.**  `frontend/lib` holds the library's C source,
   written for this repo (MIT), nothing copied from a C library:
   `stdlib.c` defines the six functions, the seven conversions and their
@@ -4860,7 +4867,8 @@ ADR `0041-floats.md`, and `0043-float-math.md` for `math.h`.  `float` and
   `long double` is rejected.
 - **`math.h`.**  The repo's own header (`frontend/include/math.h`) defines
   7.12p3 to p5's constants and four of 7.12.3's macros, each as the
-  builtin gcc and clang have for it, and declares no function.
+  builtin gcc and clang have for it, and declares the eight functions
+  below.
   - `HUGE_VAL` is `__builtin_huge_val()`, the `double` infinity
     `0x7ff0000000000000`, `INFINITY` `__builtin_inff()`, the `float`
     infinity `0x7f800000`, and `NAN` `__builtin_nanf("")`, the positive
@@ -4883,13 +4891,60 @@ ADR `0041-floats.md`, and `0043-float-math.md` for `math.h`.  `float` and
     the compilers do, unless an object of the program has the name, and
     any other argument list is `RejectUnsupported(arguments of
     <builtin>)`.
-  - No function of 7.12 is modeled.  A call or a designator of one, in
-    its `double`, `float` or `long double` form (`sin`, `sinf`, `sinl`),
-    or of `fpclassify`, `isnormal`, `isgreater`, `isgreaterequal`,
-    `isless`, `islessequal`, `islessgreater` or `isunordered`, that the
-    program does not define is `RejectUnsupported(math.h's <name>)`, with
-    or without the header or a declaration.  A program's own definition of
-    such a name is an ordinary function.
+  - Eight functions are modeled, as below.  A call or a designator of any
+    other of 7.12, in its `double`, `float` or `long double` form (`sin`,
+    `sinf`, `sinl`; `sqrtf` and `sqrtl` too), or of `fpclassify`,
+    `isnormal`, `isgreater`, `isgreaterequal`, `isless`, `islessequal`,
+    `islessgreater` or `isunordered`, that the program does not define is
+    `RejectUnsupported(math.h's <name>)`, with or without the header or a
+    declaration.  A program's own definition of such a name is an ordinary
+    function; of one of the eight it is rejected, as any library
+    function's is (§5.20).
+- **`math.h`'s exact functions.**  `fabs`, `sqrt`, `ceil`, `floor`,
+  `round`, `trunc`, `fmod` and `fma` (7.12.7.2, 7.12.7.5, 7.12.9.1,
+  7.12.9.2, 7.12.9.6, 7.12.9.8, 7.12.10.1, 7.12.13.1) are steps of
+  `ioCall`, as `strtod` is (§5.22), on `double` operands converted by the
+  prototype, so each may be called through a pointer.  Each result is
+  computed from the operands' bits on integers alone (`mathVal`), exact or
+  rounded once, to nearest even, by the function the string conversions
+  use (`fltRound`), never through the runtime's own operations.  None
+  traps in either mode.
+  - `fabs` clears the sign bit and changes nothing else, a NaN's
+    included, a signaling one's too (F.10.4.2).
+  - `floor`, `ceil`, `trunc` and `round`, whose halves go away from zero,
+    give the integer exactly, with the operand's sign on a zero, so
+    `ceil(-0.5)` is -0 and `round(0.49999999999999994)` 0; an integer, a
+    zero or an infinity is itself (F.10.6).
+  - `sqrt` takes the integer root of the significand scaled to 110 bits
+    or more, so of 55 or more bits, appends a bit that is 1 when the root
+    is inexact, and rounds that once; a zero of either sign and +inf are
+    themselves (F.10.4.5).
+  - `fmod(x, y)` is the remainder of the two significands at their lesser
+    exponent, exact, with `x`'s sign, on a zero too, so `fmod(-6.0, 3.0)`
+    is -0; a finite `x` with an infinite `y` is `x` (F.10.7.1).
+  - `fma(x, y, z)` forms `x * y + z` as one integer times a power of two
+    and rounds it once, so `fma(0x1.0000000000001p0,
+    0x1.0000000000001p0, -0x1.0000000000002p0)` is `0x1p-104`, where the
+    product rounded first gives 0.  An exact zero sum is -0 only when the
+    product and `z` are both negative; an infinite product or `z` gives
+    its infinity (F.10.10.1).
+  - An invalid operation with no NaN operand gives the default NaN,
+    `0xfff8000000000000`: `sqrt` of a value below zero, -inf included,
+    `fmod` of an infinite `x` or a zero `y`, `fma` of an infinity times
+    zero or of infinities that cancel.  `sqrt` and `fmod` then set `errno`
+    to `EDOM` (33) where the program links it, as glibc does (7.12.1p2).
+    Nothing else sets it: not `fma`, invalid or overflowing, and no
+    function given a NaN.
+  - A NaN operand comes back quieted, its sign and payload kept, but from
+    `fabs`.  Of two, `fmod` gives `x`'s; of several, `fma` gives `y`'s
+    first, then `x`'s, then `z`'s, and `z`'s for an infinity times zero
+    plus a NaN.  These are the values of gcc's `-O0` and clang's `-O0` and
+    `-O2` builds.  gcc's `-O2`, which expands some calls in line, gives
+    another NaN in three cases: `floor`, `ceil` and `trunc` give a
+    signaling NaN back as it is; `fmod` of two NaNs keeps, once they are
+    quieted, the one of greater significand, and of equal ones the
+    positive; and `fma` with both `x` and `y` a NaN keeps `x`'s.  C
+    specifies none of these choices (6.2.6.1, F.2.1).
 - **Constant expressions.**  A static of arithmetic type takes an
   integer constant expression, folded to its value as before, or an
   arithmetic constant expression (6.6p8, `arithConst`): integer constant
@@ -4931,9 +4986,9 @@ ADR `0041-floats.md`, and `0043-float-math.md` for `math.h`.  `float` and
   with `f` for a `float`; a subnormal as `0x0.` and its digits at
   `p-1022` or `p-126`, zero as `0x0p-1022` or `0x0p-126f`; `math.h`'s
   three constants render as their builtins, and a classification as its
-  builtin applied to the operand, `__builtin_isnan(x)`, so a render needs
-  no `math.h`; so the render's re-parse
-  gives the same bits.
+  builtin applied to the operand, `__builtin_isnan(x)`, so a render
+  includes `math.h` only for its functions (`libHeader`); so the render's
+  re-parse gives the same bits.
 
 Tests: `tests/locations/floats.c` (`runFloats`): float and double objects
 copied, passed and returned with their bits, a signaling NaN's payload
@@ -5042,10 +5097,31 @@ indeterminate operand gives an indeterminate result; and an integer, a
 character and a pointer operand, and a `case` label, an array length and
 a `_Static_assert` with a classification, are each rejected for its
 reason.
+`tests/locations/fltmath.c` (`runFltMath`): `math.h`'s eight functions,
+22056 rows, each the result's bits and `errno` in both modes, through one
+driver linked with `-lm` whose operands are read from a volatile table, so
+no call is folded at translation time.  The one-operand functions run on
+46 values, each zero, the least and greatest subnormal and normal, 0.5,
+2^51, 2^52 and 2^53 with their neighbours, 1.5, 2.5, each infinity and
+quiet and signaling NaNs with payloads, of both signs, and on 2000 bit
+patterns from a fixed seed; `fmod` on every ordered pair of 32 such values
+and 2000 generated pairs, half of them some 2000 binades apart; `fma` on
+every triple of 14 values and 4000 generated triples: random bits, sums
+that cancel, products halfway between two doubles that a far smaller `z`
+decides, and subnormal and overflowing results.  gcc and clang at `-O0`
+and `-O2` give every row, but for the 48 that `gccVals` lists for gcc's
+`-O2` alone, the three cases above, each with its NaN's bits and each
+checked to be a NaN the semantics gives other bits for.  Twelve results
+are checked by hand; `float` and `int` arguments, calls through pointers
+and `errno` left as found; order notes for two calls that both set `errno`
+and none for two that do not; and the elaborated render includes `math.h`
+and compiles.
 `tests/test_frontend.py`: `test_float_types`, `test_float_type_rejects`,
-`test_float_constants`, `test_float_constant_rejects`, `test_unary_plus`
-and `test_math_header`, the seven names' nodes with and without the
-header, and the names of 7.12 rejected, or a program's own.
+`test_float_constants`, `test_float_constant_rejects`, `test_unary_plus`,
+`test_math_header`, the seven names' nodes with and without the
+header, and the names of 7.12 rejected, or a program's own, and
+`test_math_lib_decls`, the eight functions' calls, their names and
+prototypes, and the declarations rejected.
 
 The corpus has six floating programs, each run by `scripts/lean_diff.sh`
 against the five builds.  Three read or print floating values,
@@ -5197,11 +5273,11 @@ results give two pass fractions, over every vector not marked `has_ub`,
 and the passes among the vectors not marked `has_ub` of the test cases
 neither rejected nor unsupported over those vectors, then the test cases
 neither rejected nor unsupported whose every vector not marked `has_ub`
-passes, over those with such a vector.  At the pinned commit 175
-vectors pass, 34 are rejected (one of them marked `has_ub`), 12 more are
-marked `has_ub`, and none fails, traps or runs out of fuel: 175/208
-(84.1%) of the vectors not marked `has_ub` pass, 175/175 (100.0%) of
-those of accepted test cases, and 36/36 (100.0%) accepted test cases
+passes, over those with such a vector.  At the pinned commit 178
+vectors pass, 30 are rejected (none of them marked `has_ub`), 13 are
+marked `has_ub`, and none fails, traps or runs out of fuel: 178/208
+(85.6%) of the vectors not marked `has_ub` pass, 178/178 (100.0%) of
+those of accepted test cases, and 37/37 (100.0%) accepted test cases
 pass every such vector, one passing vector being the undefined `atoi`
 above.  `008_long_run`'s only vector is `76.json.bak`, set aside in the
 corpus, so it has no vectors.
@@ -5215,9 +5291,8 @@ as `RejectComplex`; no test case at the pinned commit names either.
   takes`: `042_float_union` prints a `uint64_t`, `unsigned long` on
   x86-64, with `%llx`, which takes an `unsigned long long`
   (7.21.6.1p9, §5.21); gcc's and clang's `-Wformat` report it too.
-- `RejectUnsupported(math.h's pow)` and `RejectUnsupported(math.h's
-  fabs)`: `007_errno_pow` calls `pow` and `016_divide_by_zero_float`
-  `fabs`, functions of 7.12 the semantics does not model (§5.23).
+- `RejectUnsupported(math.h's pow)`: `007_errno_pow` calls `pow`, a
+  function of 7.12 the semantics does not model (§5.23).
 - `RejectVLA`: `031_disjoint_arrays`'s `int out[len]`, whose length `len`
   is a parameter, is a variable length array (6.7.6.2p4), and the
   semantics has none.
@@ -5230,8 +5305,8 @@ as `RejectComplex`; no test case at the pinned commit names either.
 **Explanations.** Every vector not marked `has_ub` that fails, traps or
 runs out of fuel also runs under plain gcc and clang builds of its test
 case: the `.c` files in name order, the oracle's flags without `-Werror`
-and with `-I` the source directory, each built as `driver` in its own
-directory and run from it.  `-Werror` is the repo's own rule, and a
+and with `-I` the source directory, linked with `-lm`, each built as
+`driver` in its own directory and run from it.  `-Werror` is the repo's own rule, and a
 warning changes no generated code.  `bench/battery01/causes.json` maps
 `<test case>/<vector file>` to its `kind` and `cause`.  The kind
 `compilers` holds when the semantics exited and both builds give its exit
@@ -5395,7 +5470,7 @@ a standard header the repo has none of and `RejectUnsupported(preprocessor:
 is **29** (field `schema_version: 29` in the top-level object); the Lean
 importer accepts only 29 and rejects anything else with an error naming the found and expected
 versions.  Schema v29 lets a `unop`'s `op` be one of `math.h`'s four
-classification builtins (§5.23).  Schema v28 lets `libs` name `strtod`, `strtof` and `atof`
+classification builtins, and `libs` name its eight functions (§5.23).  Schema v28 lets `libs` name `strtod`, `strtof` and `atof`
 (§5.22).  Schema v27 adds the type names `float` and `double` and the
 floating constant `fltlit` with its bits (§5.23).  Schema v26 gives a `sizeof e` in an integer constant expression
 `vars`, the types of the objects and functions it depends on, each once,

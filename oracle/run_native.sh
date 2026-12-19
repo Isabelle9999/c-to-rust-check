@@ -2,12 +2,12 @@
 # oracle/run_native.sh <compiler> <san-flags> <bench-dir> [<input-file>]
 #
 # Generates a C harness for bench-dir/prog.c, compiles it and the directory's
-# other .c files with the pinned base flags plus any sanitizer flags, and runs
-# it printing one decimal line.
+# other .c files with the pinned base flags plus any sanitizer flags, linked
+# with -lm, and runs it printing one decimal line.
 #
 # A bench-dir holding main.c and no prog.c is a program: its fourth argument
 # is a vector file, {"argv": [...], "stdin": "..."}. Every .c file in it,
-# main.c first, is compiled to driver, run as ./driver from its directory
+# main.c first, is compiled to driver, with -lm, run as ./driver from its directory
 # with the vector's argv and stdin, and the result printed as its baseline
 # line gives it: rc=<status & 255>;out=<stdout>;err=<stderr>, escaped as
 # bench/gen_baselines.py's _encode_result, whose runner it uses.
@@ -51,7 +51,7 @@ if [ ! -f "$PROG_C" ] && [ -f "$BENCH_DIR/main.c" ]; then
     # main.c, then the other units, in name order
     mapfile -t units < <(find "$BENCH_DIR" -mindepth 1 -maxdepth 1 -type f -name '*.c' ! -name main.c | LC_ALL=C sort)
     if ! "$COMPILER" -std=c11 -Wall -Wextra -Werror -O0 "${san_arr[@]}" \
-            -o "$WORKDIR/driver" "$BENCH_DIR/main.c" "${units[@]}"; then
+            -o "$WORKDIR/driver" "$BENCH_DIR/main.c" "${units[@]}" -lm; then
         echo "CompileError: failed to compile $BENCH_DIR" >&2
         exit 1
     fi
@@ -102,7 +102,7 @@ read -ra san_arr <<< "$SAN_FLAGS"
 mapfile -t units < <(find "$BENCH_DIR" -mindepth 1 -maxdepth 1 -type f -name '*.c' ! -name prog.c | LC_ALL=C sort)
 
 if ! "$COMPILER" -std=c11 -Wall -Wextra -Werror -O0 "${san_arr[@]}" \
-        -o "$BINARY" "$HARNESS" "${units[@]}"; then
+        -o "$BINARY" "$HARNESS" "${units[@]}" -lm; then
     echo "CompileError: failed to compile harness for $PROG_C" >&2
     exit 1
 fi
