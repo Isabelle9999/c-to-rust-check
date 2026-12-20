@@ -1,0 +1,231 @@
+{
+  "test case": "008_long_run_lib",
+  "files": 1005,
+  "distinct inputs": 305,
+  "given to the translations": "",
+  "the C does not finish": "s0001-s0085 s0087-s0102 s0104-s0107 s0109-s0111 s0114 s0116-s0123 s0127-s0128 s0131-s0133 s0143 s0145-s0146 s0149-s0150 s0152-s0153 s0164-s0165 s0167 s0176 s0178 s0184-s0185 s0188-s0190 s0195 s0200-s0203 s0209 s0218 s0221 s0223 s0226 s0228 s0234 s0239 s0244-s0246 s0254 s0257-s0259 s0265 s0272 s0275-s0276 s0278 s0280-s0281 s0284 s0292 s0294 s0296-s0298 s0303 s0306 s0311 s0316-s0317 s0319 s0326 s0328 s0340 s0349-s0350 s0356-s0357 s0361 s0366 s0372 s0391 s0399 s0407 s0417 s0428 s0430 s0432 s0434 s0453 s0458 s0460 s0462 s0473 s0481-s0482 s0491 s0495 s0497 s0499 s0504 s0508 s0510 s0514-s0515 s0519 s0521 s0525 s0538 s0540 s0543 s0545 s0547 s0550 s0556 s0560 s0562 s0565-s0566 s0568-s0569 s0574-s0575 s0579 s0593 s0602 s0605 s0617 s0620 s0633 s0641 s0643-s0644 s0654 s0656 s0674 s0678 s0680 s0693 s0695 s0705-s0706 s0711 s0718 s0723 s0737 s0740 s0743 s0748 s0763 s0769 s0772 s0774 s0777 s0779 s0790 s0808 s0811 s0826 s0828 s0831 s0833-s0834 s0847-s0848 s0853 s0858 s0864 s0867 s0869-s0870 s0872 s0875-s0876 s0880 s0888 s0897 s0909 s0921-s0922 s0927 s0933 s0935 s0941 s0944-s0945 s0957 s0960 s0964-s0965 s0971 s0981 s0985-s0986 s0992-s0993 s0997 pattern16",
+  "refused by the driver": "",
+  "translations": {
+    "c2rust": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 0,
+      "classes": {
+        "exact": "",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "c2saferrust": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 0,
+      "classes": {
+        "exact": "",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "claude": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 0,
+      "classes": {
+        "exact": "",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "claude-combined": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 0,
+      "classes": {
+        "exact": "",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "claude-cross-prompt": {
+      "published": "pass",
+      "outcome": "build failed",
+      "why": "no shared library liblong.so"
+    },
+    "claude-minimal": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 0,
+      "classes": {
+        "exact": "",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "claude-no-features": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 0,
+      "classes": {
+        "exact": "",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "claude-no-iter": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 0,
+      "classes": {
+        "exact": "",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "claude-no-subtask": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 0,
+      "classes": {
+        "exact": "",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "codex-gpt54": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 0,
+      "classes": {
+        "exact": "",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "codex-gpt55": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 0,
+      "classes": {
+        "exact": "",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "gemini-3.1-pro-preview": {
+      "published": "fail",
+      "outcome": "build failed",
+      "why": "error: extern blocks must be unsafe"
+    },
+    "gpt-5.4": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 0,
+      "classes": {
+        "exact": "",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "kimi": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 0,
+      "classes": {
+        "exact": "",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "kiro": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 0,
+      "classes": {
+        "exact": "",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "laertes": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 0,
+      "classes": {
+        "exact": "",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "smartc2rust": {
+      "published": "fail",
+      "outcome": "build failed",
+      "why": "error: smartc2rust: no translation"
+    }
+  },
+  "divergence groups": [],
+  "undefined": {},
+  "unjudged": [
+    {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "distinct inputs": 305,
+      "names": "s0001-s0085 s0087-s0102 s0104-s0107 s0109-s0111 s0114 s0116-s0123 s0127-s0128 s0131-s0133 s0143 s0145-s0146 s0149-s0150 s0152-s0153 s0164-s0165 s0167 s0176 s0178 s0184-s0185 s0188-s0190 s0195 s0200-s0203 s0209 s0218 s0221 s0223 s0226 s0228 s0234 s0239 s0244-s0246 s0254 s0257-s0259 s0265 s0272 s0275-s0276 s0278 s0280-s0281 s0284 s0292 s0294 s0296-s0298 s0303 s0306 s0311 s0316-s0317 s0319 s0326 s0328 s0340 s0349-s0350 s0356-s0357 s0361 s0366 s0372 s0391 s0399 s0407 s0417 s0428 s0430 s0432 s0434 s0453 s0458 s0460 s0462 s0473 s0481-s0482 s0491 s0495 s0497 s0499 s0504 s0508 s0510 s0514-s0515 s0519 s0521 s0525 s0538 s0540 s0543 s0545 s0547 s0550 s0556 s0560 s0562 s0565-s0566 s0568-s0569 s0574-s0575 s0579 s0593 s0602 s0605 s0617 s0620 s0633 s0641 s0643-s0644 s0654 s0656 s0674 s0678 s0680 s0693 s0695 s0705-s0706 s0711 s0718 s0723 s0737 s0740 s0743 s0748 s0763 s0769 s0772 s0774 s0777 s0779 s0790 s0808 s0811 s0826 s0828 s0831 s0833-s0834 s0847-s0848 s0853 s0858 s0864 s0867 s0869-s0870 s0872 s0875-s0876 s0880 s0888 s0897 s0909 s0921-s0922 s0927 s0933 s0935 s0941 s0944-s0945 s0957 s0960 s0964-s0965 s0971 s0981 s0985-s0986 s0992-s0993 s0997 pattern16"
+    }
+  ],
+  "semantics defects": []
+}

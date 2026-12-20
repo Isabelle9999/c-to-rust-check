@@ -232,6 +232,41 @@ The reproducers, with `--reduce`, which writes nothing either:
   pass does not drop the reproducer, since the runner looks at less; nor does a
   failure of another kind than the driver's, which is stated.
 
+The report, written when nothing is named and neither checkout is given:
+
+- **The files.** `bench/battery01/migration.md` has the commits, the toolchain,
+  the generator's version and seed, a summary, a table by translator and one by
+  test case, the divergence groups, the published passes with a divergence, the
+  undefined inputs by test case, trap, J.2 entry and place, the unjudged test
+  cases, the semantics' defects and the translations not run, each with its
+  reason. `bench/battery01/migration/<test case>.json` has every input of each
+  translation in its class, each group, each undefined input with its label,
+  what the compiled C did and the sanitizer's check, and the unjudged inputs
+  and defects by their reason. The reproducers are
+  `bench/battery01/reproducers/<translator>/<test case>[-<n>]`, a `.json` and,
+  in the bytes form, a `.bin`. A file no longer made is removed.
+- **The run.** Every divergence is reduced, as `--reduce` does.
+- **What a count counts.** Each is labelled inputs, distinct inputs, groups or
+  translations. An input is counted once for each translation run on it. The
+  accepted inputs have a column of their own by entry, beside the exact ones, so
+  a reader who refuses the tolerance counts them as divergences. A translation
+  with no divergence is said to have none on these inputs, and no more.
+- **Ranges.** An input's name in a JSON file is in a range of files in a row,
+  `s0001-s0003`. A file whose state an earlier one has is no input, so a range
+  holds only inputs.
+- **The same bytes.** Keys and rows come in one order: the translators' and the
+  test cases' names, the inputs' and the classes'. No time, path or address is
+  written; in a result shown, an address, a path or a process number becomes
+  `_`, as in what the compiled C did. A file of 1 MB or more stops the command.
+- **`--check`** writes nothing, and exits 1 with a unified diff where a file
+  differs, is missing or is one too many, a `.bin` as lines of hexadecimal. With
+  test cases named it looks at their files alone; the markdown is of all.
+- **The pinned sets alone.** With `--battery` or `--root` nothing is written,
+  as `translations.md` is written only of the fetched checkouts.
+- **The exit status** is 1 for an unexplained defect of the semantics, a
+  reproducer whose C the runner does not pass, and with `--check` a file that
+  differs. A divergence is a result, and changes nothing.
+
 ## Grounds
 
 Random bytes alone test little. An integer read from them is nearly always
@@ -419,6 +454,27 @@ of the translation, and none led to another class or policy entry. The kinds:
 - a slip: a shift assigned to a shadowing variable and lost, 88200 for
   the C's 882000, a `goto` not followed.
 
+The report of the whole, 2026-12-20, written once and then checked by a second
+run, some 30 minutes each, which gave the same bytes:
+
+| | |
+|---|---|
+| files written | the markdown, 80 test cases' JSON, 88 reproducer files |
+| largest | 160 kB, `dequantize_granule_lib.json` |
+| translations run | 1,110 |
+| inputs exact | 648,255 |
+| accepted by the tolerance | 1,717 |
+| divergence | 8,351, 74 groups, 58 translations |
+| published passes with a divergence | 33 |
+| test cases with every translation that builds run and judged | 50 |
+
+Its numbers are those above, run for run. Every translation that fails a public
+vector diverges here, lacks the function, or is of a program the semantics
+rejects, but one: `kimi`'s `017_signed_length_confusion_lib` fails the vector
+with `data` = 99, and no seeded input has a `data` between 17 and 99 that
+reaches the defect, since the generator draws an integer near an end of a type,
+small, zero or of any magnitude.
+
 `tests/test_oracle.py`, offline: `test_fuzz_decode` has the bytes by hand for
 every type, the end of the data, and states encoded and decoded back;
 `test_fuzz_inputs` the same files from two calls, others from another seed or
@@ -440,7 +496,13 @@ not. `test_reduce` has each rule of the reduction on states whose smallest form
 is known, the linked lengths, the bound, and one verdict a state;
 `test_reduce_groups` the groups and the input each starts from;
 `test_reproducers` both forms, and every answer of the runner, the C's failure
-among them.
+among them. `test_migration_report` has both forms of the report from a small
+set, the ranges, the order, a published pass listed and a published fail not, a
+translation not built with its reason, the same bytes from two runs, `--check`
+on each way a file differs and with a name, and the exit status;
+`test_migration_results` holds the committed files against each other,
+`translations.md`, the policy and the reproducers; `test_migration_counts` the
+numbers in README.md and `docs/semantics.md` against the report's.
 
 ## Consequences
 
@@ -503,6 +565,13 @@ caller, so it may end one way under the driver and another under the runner. The
 divergence is real, as no C program may link with such a library, but the state
 says little of why.
 
+The report is of one machine's run: the fixed layout and the limits make it the
+same from run to run there, and `--check` runs it all again, some 30 minutes; no
+CI job does. A result shown in it has no address, so a hexadecimal number a
+program prints with `0x` reads `_` there, and the reproducer has the bytes. A
+defect the inputs do not reach is not in it, as `kimi`'s above, and a new
+generator is a new version with other inputs.
+
 ## Alternatives considered
 
 Building the state with the crate itself, in a small Rust program: exact by
@@ -534,3 +603,11 @@ Reducing by the runner's answer: it costs more a run, passes what it cannot see,
 and does not know an undefined C, toward which a reduction goes readily. Keeping
 any divergence, not the group's: the reduction slides from a rare defect to a
 common one, and the rare one is lost.
+
+For the report, one JSON file for all: some 3.6 MB, past the size every file
+keeps. Every input by name: a range of files in a row is a tenth of the size and
+reads back to the same names. Every input of every translation in the markdown:
+some 800,000 rows, which no reader reads; it has the counts and the groups, and
+points to the JSON. The report from the printed lines: they give the first of
+each kind alone. Written by any run, of a checkout given too: the committed
+report would then say nothing of which commits it is of.

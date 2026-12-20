@@ -1,0 +1,216 @@
+{
+  "test case": "encode_quant_lib",
+  "files": 1005,
+  "distinct inputs": 995,
+  "given to the translations": "s0001-s0819 s0821-s0830 s0832-s0855 s0857-s0867 s0869-s0946 s0948-s0949 s0952-s0959 s0961-s1000 zero pattern16 pattern64",
+  "the C does not finish": "",
+  "refused by the driver": "",
+  "translations": {
+    "c2rust": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 995,
+      "classes": {
+        "exact": "s0001-s0819 s0821-s0830 s0832-s0855 s0857-s0867 s0869-s0946 s0948-s0949 s0952-s0959 s0961-s1000 zero pattern16 pattern64",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "c2saferrust": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 995,
+      "classes": {
+        "exact": "s0001-s0819 s0821-s0830 s0832-s0855 s0857-s0867 s0869-s0946 s0948-s0949 s0952-s0959 s0961-s1000 zero pattern16 pattern64",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "claude": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 995,
+      "classes": {
+        "exact": "s0001-s0819 s0821-s0830 s0832-s0855 s0857-s0867 s0869-s0946 s0948-s0949 s0952-s0959 s0961-s1000 zero pattern16 pattern64",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "claude-combined": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 995,
+      "classes": {
+        "exact": "s0001-s0819 s0821-s0830 s0832-s0855 s0857-s0867 s0869-s0946 s0948-s0949 s0952-s0959 s0961-s1000 zero pattern16 pattern64",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "claude-cross-prompt": {
+      "published": "fail",
+      "outcome": "build failed",
+      "why": "no shared library libencode_quant_lib.so"
+    },
+    "claude-minimal": {
+      "published": "fail",
+      "outcome": "no symbol",
+      "why": "encode_quant"
+    },
+    "claude-no-features": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 995,
+      "classes": {
+        "exact": "s0001-s0819 s0821-s0830 s0832-s0855 s0857-s0867 s0869-s0946 s0948-s0949 s0952-s0959 s0961-s1000 zero pattern16 pattern64",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "claude-no-iter": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 995,
+      "classes": {
+        "exact": "s0001-s0819 s0821-s0830 s0832-s0855 s0857-s0867 s0869-s0946 s0948-s0949 s0952-s0959 s0961-s1000 zero pattern16 pattern64",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "claude-no-subtask": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 995,
+      "classes": {
+        "exact": "s0001-s0819 s0821-s0830 s0832-s0855 s0857-s0867 s0869-s0946 s0948-s0949 s0952-s0959 s0961-s1000 zero pattern16 pattern64",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "codex-gpt54": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 995,
+      "classes": {
+        "exact": "s0001-s0819 s0821-s0830 s0832-s0855 s0857-s0867 s0869-s0946 s0948-s0949 s0952-s0959 s0961-s1000 zero pattern16 pattern64",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "codex-gpt55": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 995,
+      "classes": {
+        "exact": "s0001-s0819 s0821-s0830 s0832-s0855 s0857-s0867 s0869-s0946 s0948-s0949 s0952-s0959 s0961-s1000 zero pattern16 pattern64",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "gemini-3.1-pro-preview": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 995,
+      "classes": {
+        "exact": "s0001-s0819 s0821-s0830 s0832-s0855 s0857-s0867 s0869-s0946 s0948-s0949 s0952-s0959 s0961-s1000 zero pattern16 pattern64",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "gpt-5.4": {
+      "published": "fail",
+      "outcome": "build failed",
+      "why": "error[E0282]: type annotations needed"
+    },
+    "kimi": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 995,
+      "classes": {
+        "exact": "s0001-s0819 s0821-s0830 s0832-s0855 s0857-s0867 s0869-s0946 s0948-s0949 s0952-s0959 s0961-s1000 zero pattern16 pattern64",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "kiro": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 995,
+      "classes": {
+        "exact": "s0001-s0819 s0821-s0830 s0832-s0855 s0857-s0867 s0869-s0946 s0948-s0949 s0952-s0959 s0961-s1000 zero pattern16 pattern64",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "laertes": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 995,
+      "classes": {
+        "exact": "s0001-s0819 s0821-s0830 s0832-s0855 s0857-s0867 s0869-s0946 s0948-s0949 s0952-s0959 s0961-s1000 zero pattern16 pattern64",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "smartc2rust": {
+      "published": "fail",
+      "outcome": "build failed",
+      "why": "error: smartc2rust: no translation"
+    }
+  },
+  "divergence groups": [],
+  "undefined": {},
+  "unjudged": [],
+  "semantics defects": []
+}

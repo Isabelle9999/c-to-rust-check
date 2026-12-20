@@ -1,0 +1,16 @@
+{
+  "lib_state_in": {
+    "values": [
+      -1,
+      0
+    ],
+    "returns": 0
+  },
+  "lib_state_out": {
+    "values": [
+      -1,
+      0
+    ],
+    "returns": -1
+  }
+}

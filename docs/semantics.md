@@ -5668,7 +5668,8 @@ function failing every vector.  A test case with no vector to run,
 `008_long_run_lib` and `update_md5_lib`, whose one is marked `has_ub`, is
 passed by building.  A failing vector here is the runner's verdict on a public
 vector and nothing more: telling a translation's bug from undefined behavior
-of the C, on other inputs, is not done here.
+of the C, on other inputs, is done in the next subsection, Battery 01's library
+programs beyond the vectors.
 
 **Results.** `bench/battery01/translations.md`, at the pinned commits: of the
 1,360, 1,079 pass, 44 fail, 237 do not build and none varies.  The published
@@ -5753,6 +5754,17 @@ not finish, passes the output limit or varies between its two runs.  It runs the
 same driver on the same text, in detection mode, once for an input and all its
 translations.
 
+**The inputs.** Each test case has 1,000 byte files from a seeded generator,
+`_VERSION` 1 and `_SEED` 20261220, which the corpus's runner turns into a state
+as its `--fuzzed` does: a tenth random bytes, the rest states drawn by their
+types, integers near the ends of their types, small, zero or the length of an
+array of the state, floats special or plain, or a public vector's state with a
+field or two drawn again.  The runner's zero state and four patterns follow.
+Files that give one state are one input, named after the first: 80,400 files
+give 59,126 distinct inputs.  Each runs natively twice on each side, in two
+environments, under fixed limits and a fixed address layout, so that two runs
+give one result.
+
 **Classes.** Each comparison on such an input is the first of these that holds:
 
 - undefined: the semantics traps.  C allows any result, so whatever the
@@ -5806,21 +5818,53 @@ check that the oracle's gcc sanitizer build names, or that it reports none.
 Addresses, paths and process numbers are taken out, and an input on which the C
 varies has no values, so that two runs give the same text.
 
-**Results.** Of the 59,126 inputs the semantics runs 17,431: it gives a result on
-6,731, 32 of them not the compiled C's, finds 5,561 undefined, rejects 4,627 and
-stops at a limit on 512.  The 811,070 comparisons, of 1,110 translations:
+**Reproducers.** A translation's diverging inputs are grouped by what differs
+first, the outcome, a stream or a field, and the smallest input of each group is
+reduced by delta debugging over the state's fields, each step kept only where it
+still diverges in the same way by the native runs and the semantics.  The result
+is a vector of the corpus's, or where none can hold it, a NaN, a zero byte in a
+string or output that is not UTF-8, the runner's bytes with a JSON of the bits.
+The corpus's own runner then runs it, and must pass the C on it.
 
-| class | comparisons |
+**The report.** `bench/battery01/migration.md` has the counts by translator and
+by test case, each class beside the exact count, every group with its
+reproducer, the published passes that have a divergence, the undefined inputs
+by trap and place with what the compiled C did, the unjudged test cases, the
+defects and the translations not run.  `bench/battery01/migration/<test
+case>.json` has every input of every translation in its class, names as ranges
+of files in a row, and each undefined input with its trap, J.2 entry, place,
+what the compiled C did and the sanitizer's check.  The reproducers are in
+`bench/battery01/reproducers/<translator>/`.  A count is of inputs, an input
+once for each translation run on it, of distinct inputs, of groups or of
+translations, and says which.  A translation with no divergence has none on
+these inputs, which does not show it correct.
+
+**Results.** All 80 library programs: 59,126 distinct inputs, 58,088 of them
+given to the translations, the C not finishing 306 and the driver refusing 732.
+Of the 1,360 translations 1,110 translations run, 237 do not build and 13 lack
+the function, 811,070 inputs in all.  The semantics runs on 17,431 distinct
+inputs: it gives a result on 6,731, 32 of them not the compiled C's, finds 5,561
+undefined, rejects 4,627 and stops at a limit on 512.  The inputs by class:
+
+| class | inputs |
 |---|---|
-| agrees | 648,255 |
+| exact | 648,255 |
+| accepted by P1, the tolerance | 1,717 |
+| unspecified | 3,650 |
 | undefined | 79,889 |
 | unjudged | 68,740 |
 | semantics defect | 468 |
-| unspecified | 3,650 |
-| accepted, by the tolerance | 1,717 |
 | divergence | 8,351 |
 
-58 translations of 27 programs, from 7 of the 17 translators, have a divergence.
+8,351 diverge, in 74 groups: 58 translations have a divergence, of 27 programs and
+7 of the 17 translators, and 33 published passes are among them.  The runner
+passes the C of 68 reproducers and fails the translation on 64, passes it on 4,
+whose function no longer has the C's signature, and has no result for the C of
+6, which print a byte that is not UTF-8.  50 test cases have every translation
+that builds run and judged on every input.  Translations that fail public
+vectors and have no divergence here lack the function, or are of a program the
+semantics rejects, but for one: `kimi`'s `017_signed_length_confusion_lib` fails
+`data` = 99, and no seeded input has a value of `data` that near 100.
 The rejected inputs are those of twelve programs, each for one construct: a
 `math.h` function (`sqrtf`, `fabsf`, `floorf`, `expf`), a variable-length array,
 `abort`, `srand`, `alloca.h`, a structure defined in a block, or an argument of
@@ -5856,6 +5900,17 @@ float dot(struct v a, struct v b) { return a.x * b.x + a.y * b.y; }
 With `a.x` the NaN `0x7fc00000`, `a.y` the NaN `0xffc00123` and `b` two ones, gcc
 gives `0xffc00123`, and clang and the semantics `0x7fc00000`.  On 5 inputs both
 products are NaNs and the result's bits are not gcc's.  Every other field is.
+
+**Running it.** `python3 bench/migration.py` fetches both checkouts, runs every
+input, reduces every divergence and writes the report, removing a reproducer no
+longer made; about 30 minutes on 24 processors.  With `--check` it writes
+nothing and exits 1, printing a unified diff, when a file is not what the run
+gives, is missing or is one too many; with test cases named, for their files
+alone.  It also exits 1 when a defect of the semantics is unexplained or the
+runner does not pass a reproducer's C; a divergence changes no exit status.
+With names and no `--check` it prints its lines and writes nothing, and so it
+does with `--battery` or `--root`.  It needs what the translations need, and
+`setarch` and `prlimit` (`VERSIONS.md`).
 
 ---
 

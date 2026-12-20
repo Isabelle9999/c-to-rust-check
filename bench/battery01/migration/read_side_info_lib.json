@@ -1,0 +1,732 @@
+{
+  "test case": "read_side_info_lib",
+  "files": 1005,
+  "distinct inputs": 943,
+  "given to the translations": "s0001-s0024 s0026-s0029 s0031-s0039 s0041-s0042 s0044-s0052 s0055-s0065 s0067-s0073 s0075-s0076 s0078-s0719 s0722-s0740 s0742-s0759 s0761-s0766 s0768-s0775 s0777-s0778 s0780-s0784 s0786 s0788-s0802 s0804-s0808 s0810-s0812 s0814-s0823 s0825 s0827-s0835 s0838-s0845 s0847-s0854 s0857-s0858 s0861-s0862 s0864-s0865 s0867-s0868 s0870-s0873 s0875-s0879 s0881-s0885 s0889 s0891-s0898 s0900 s0902 s0904-s0905 s0907-s0927 s0929-s0933 s0935-s0938 s0940-s0944 s0946-s0955 s0957-s0959 s0961-s0963 s0967 s0969 s0972-s0979 s0981-s0988 s0990 s0992-s0993 s0996-s0997 s0999-s1000 pattern16 pattern64 pattern256 pattern1024",
+  "the C does not finish": "",
+  "refused by the driver": "",
+  "translations": {
+    "c2rust": {
+      "published": "pass",
+      "outcome": "build failed",
+      "why": "error[E0554]: `#![feature]` may not be used on the stable release channel"
+    },
+    "c2saferrust": {
+      "published": "pass",
+      "outcome": "build failed",
+      "why": "error[E0554]: `#![feature]` may not be used on the stable release channel"
+    },
+    "claude": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 943,
+      "classes": {
+        "exact": "s0001 s0003-s0004 s0006-s0007 s0009 s0011-s0012 s0014-s0018 s0022 s0024 s0028 s0033 s0035-s0036 s0038-s0039 s0041-s0042 s0044-s0046 s0050-s0051 s0055 s0057 s0059 s0061-s0063 s0067-s0070 s0072-s0073 s0075-s0076 s0081-s0086 s0091 s0093 s0095-s0097 s0101-s0141 s0143-s0186 s0188-s0190 s0192-s0216 s0218-s0235 s0238-s0267 s0269-s0272 s0274-s0329 s0331-s0370 s0372-s0399 s0401-s0413 s0415 s0417-s0442 s0444-s0454 s0456-s0470 s0472-s0473 s0475-s0487 s0489-s0496 s0498-s0570 s0572-s0604 s0606-s0610 s0612-s0625 s0627-s0637 s0639-s0642 s0644-s0661 s0663-s0671 s0673-s0677 s0679-s0680 s0682-s0687 s0690-s0696 s0698-s0704 s0706-s0719 s0722-s0740 s0742-s0752 s0754-s0759 s0761-s0766 s0768-s0775 s0777-s0778 s0780-s0784 s0786 s0788-s0802 s0804-s0808 s0810-s0812 s0814-s0817 s0819-s0823 s0825 s0827-s0835 s0838-s0845 s0847-s0854 s0857-s0858 s0861-s0862 s0865 s0867-s0868 s0870-s0873 s0875-s0879 s0881 s0883-s0885 s0889 s0891-s0898 s0900 s0902 s0904-s0905 s0907-s0927 s0929-s0933 s0935-s0938 s0940-s0944 s0946-s0955 s0957-s0959 s0961-s0963 s0967 s0969 s0972-s0979 s0981-s0988 s0990 s0992-s0993 s0996-s0997 s0999-s1000 pattern16 pattern64 pattern256 pattern1024",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "s0002 s0005 s0008 s0010 s0013 s0019-s0021 s0023 s0026-s0027 s0029 s0031-s0032 s0034 s0037 s0047-s0049 s0052 s0056 s0058 s0060 s0064-s0065 s0071 s0078-s0080 s0087-s0090 s0092 s0094 s0098-s0100 s0142 s0187 s0191 s0217 s0236-s0237 s0268 s0273 s0330 s0371 s0400 s0414 s0416 s0443 s0455 s0471 s0474 s0488 s0497 s0571 s0605 s0611 s0626 s0638 s0643 s0662 s0672 s0678 s0681 s0688-s0689 s0697 s0705 s0753 s0818 s0864 s0882",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "claude-combined": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 943,
+      "classes": {
+        "exact": "s0001 s0003-s0004 s0006-s0007 s0009 s0011-s0012 s0014-s0018 s0022 s0024 s0028 s0033 s0035-s0036 s0038-s0039 s0041-s0042 s0044-s0046 s0050-s0051 s0055 s0057 s0059 s0061-s0063 s0067-s0070 s0072-s0073 s0075-s0076 s0081-s0086 s0091 s0093 s0095-s0097 s0101-s0141 s0143-s0186 s0188-s0190 s0192-s0216 s0218-s0235 s0238-s0267 s0269-s0272 s0274-s0329 s0331-s0370 s0372-s0399 s0401-s0413 s0415 s0417-s0442 s0444-s0454 s0456-s0470 s0472-s0473 s0475-s0487 s0489-s0496 s0498-s0570 s0572-s0604 s0606-s0610 s0612-s0625 s0627-s0637 s0639-s0642 s0644-s0661 s0663-s0671 s0673-s0677 s0679-s0680 s0682-s0687 s0690-s0696 s0698-s0704 s0706-s0719 s0722-s0740 s0742-s0752 s0754-s0759 s0761-s0766 s0768-s0775 s0777-s0778 s0780-s0784 s0786 s0788-s0802 s0804-s0808 s0810-s0812 s0814-s0817 s0819-s0823 s0825 s0827-s0835 s0838-s0845 s0847-s0854 s0857-s0858 s0861-s0862 s0865 s0867-s0868 s0870-s0873 s0875-s0879 s0881 s0883-s0885 s0889 s0891-s0898 s0900 s0902 s0904-s0905 s0907-s0927 s0929-s0933 s0935-s0938 s0940-s0944 s0946-s0955 s0957-s0959 s0961-s0963 s0967 s0969 s0972-s0979 s0981-s0988 s0990 s0992-s0993 s0996-s0997 s0999-s1000 pattern16 pattern64 pattern256 pattern1024",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "s0002 s0005 s0008 s0010 s0013 s0019-s0021 s0023 s0026-s0027 s0029 s0031-s0032 s0034 s0037 s0047-s0049 s0052 s0056 s0058 s0060 s0064-s0065 s0071 s0078-s0080 s0087-s0090 s0092 s0094 s0098-s0100 s0142 s0187 s0191 s0217 s0236-s0237 s0268 s0273 s0330 s0371 s0400 s0414 s0416 s0443 s0455 s0471 s0474 s0488 s0497 s0571 s0605 s0611 s0626 s0638 s0643 s0662 s0672 s0678 s0681 s0688-s0689 s0697 s0705 s0753 s0818 s0864 s0882",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "claude-cross-prompt": {
+      "published": "fail",
+      "outcome": "build failed",
+      "why": "no shared library libread_side_info_lib.so"
+    },
+    "claude-minimal": {
+      "published": "fail",
+      "outcome": "no symbol",
+      "why": "read_side_info"
+    },
+    "claude-no-features": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 943,
+      "classes": {
+        "exact": "s0001 s0003-s0004 s0006-s0007 s0009 s0011-s0012 s0014-s0018 s0022 s0024 s0028 s0033 s0035-s0036 s0038-s0039 s0041-s0042 s0044-s0046 s0050-s0051 s0055 s0057 s0059 s0061-s0063 s0067-s0070 s0072-s0073 s0075-s0076 s0081-s0086 s0091 s0093 s0095-s0097 s0101-s0141 s0143-s0186 s0188-s0190 s0192-s0216 s0218-s0235 s0238-s0267 s0269-s0272 s0274-s0329 s0331-s0370 s0372-s0399 s0401-s0413 s0415 s0417-s0442 s0444-s0454 s0456-s0470 s0472-s0473 s0475-s0487 s0489-s0496 s0498-s0570 s0572-s0604 s0606-s0610 s0612-s0625 s0627-s0637 s0639-s0642 s0644-s0661 s0663-s0671 s0673-s0677 s0679-s0680 s0682-s0687 s0690-s0696 s0698-s0704 s0706-s0719 s0722-s0740 s0742-s0752 s0754-s0759 s0761-s0766 s0768-s0775 s0777-s0778 s0780-s0784 s0786 s0788-s0802 s0804-s0808 s0810-s0812 s0814-s0817 s0819-s0823 s0825 s0827-s0835 s0838-s0845 s0847-s0854 s0857-s0858 s0861-s0862 s0865 s0867-s0868 s0870-s0873 s0875-s0879 s0881 s0883-s0885 s0889 s0891-s0898 s0900 s0902 s0904-s0905 s0907-s0927 s0929-s0933 s0935-s0938 s0940-s0944 s0946-s0955 s0957-s0959 s0961-s0963 s0967 s0969 s0972-s0979 s0981-s0988 s0990 s0992-s0993 s0996-s0997 s0999-s1000 pattern16 pattern64 pattern256 pattern1024",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "s0002 s0005 s0008 s0010 s0013 s0019-s0021 s0023 s0026-s0027 s0029 s0031-s0032 s0034 s0037 s0047-s0049 s0052 s0056 s0058 s0060 s0064-s0065 s0071 s0078-s0080 s0087-s0090 s0092 s0094 s0098-s0100 s0142 s0187 s0191 s0217 s0236-s0237 s0268 s0273 s0330 s0371 s0400 s0414 s0416 s0443 s0455 s0471 s0474 s0488 s0497 s0571 s0605 s0611 s0626 s0638 s0643 s0662 s0672 s0678 s0681 s0688-s0689 s0697 s0705 s0753 s0818 s0864 s0882",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "claude-no-iter": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 943,
+      "classes": {
+        "exact": "s0001 s0003-s0004 s0006-s0007 s0009 s0011-s0012 s0014-s0018 s0022 s0024 s0028 s0033 s0035-s0036 s0038-s0039 s0041-s0042 s0044-s0046 s0050-s0051 s0055 s0057 s0059 s0061-s0063 s0067-s0070 s0072-s0073 s0075-s0076 s0081-s0086 s0091 s0093 s0095-s0097 s0101-s0141 s0143-s0186 s0188-s0190 s0192-s0216 s0218-s0235 s0238-s0267 s0269-s0272 s0274-s0329 s0331-s0370 s0372-s0399 s0401-s0413 s0415 s0417-s0442 s0444-s0454 s0456-s0470 s0472-s0473 s0475-s0487 s0489-s0496 s0498-s0570 s0572-s0604 s0606-s0610 s0612-s0625 s0627-s0637 s0639-s0642 s0644-s0661 s0663-s0671 s0673-s0677 s0679-s0680 s0682-s0687 s0690-s0696 s0698-s0704 s0706-s0719 s0722-s0740 s0742-s0752 s0754-s0759 s0761-s0766 s0768-s0775 s0777-s0778 s0780-s0784 s0786 s0788-s0802 s0804-s0808 s0810-s0812 s0814-s0817 s0819-s0823 s0825 s0827-s0835 s0838-s0845 s0847-s0854 s0857-s0858 s0861-s0862 s0865 s0867-s0868 s0870-s0873 s0875-s0879 s0881 s0883-s0885 s0889 s0891-s0898 s0900 s0902 s0904-s0905 s0907-s0927 s0929-s0933 s0935-s0938 s0940-s0944 s0946-s0955 s0957-s0959 s0961-s0963 s0967 s0969 s0972-s0979 s0981-s0988 s0990 s0992-s0993 s0996-s0997 s0999-s1000 pattern16 pattern64 pattern256 pattern1024",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "s0002 s0005 s0008 s0010 s0013 s0019-s0021 s0023 s0026-s0027 s0029 s0031-s0032 s0034 s0037 s0047-s0049 s0052 s0056 s0058 s0060 s0064-s0065 s0071 s0078-s0080 s0087-s0090 s0092 s0094 s0098-s0100 s0142 s0187 s0191 s0217 s0236-s0237 s0268 s0273 s0330 s0371 s0400 s0414 s0416 s0443 s0455 s0471 s0474 s0488 s0497 s0571 s0605 s0611 s0626 s0638 s0643 s0662 s0672 s0678 s0681 s0688-s0689 s0697 s0705 s0753 s0818 s0864 s0882",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "claude-no-subtask": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 943,
+      "classes": {
+        "exact": "s0001 s0003-s0004 s0006-s0007 s0009 s0011-s0012 s0014-s0018 s0022 s0024 s0028 s0033 s0035-s0036 s0038-s0039 s0041-s0042 s0044-s0046 s0050-s0051 s0055 s0057 s0059 s0061-s0063 s0067-s0070 s0072-s0073 s0075-s0076 s0081-s0086 s0091 s0093 s0095-s0097 s0101-s0141 s0143-s0186 s0188-s0190 s0192-s0216 s0218-s0235 s0238-s0267 s0269-s0272 s0274-s0329 s0331-s0370 s0372-s0399 s0401-s0413 s0415 s0417-s0442 s0444-s0454 s0456-s0470 s0472-s0473 s0475-s0487 s0489-s0496 s0498-s0570 s0572-s0604 s0606-s0610 s0612-s0625 s0627-s0637 s0639-s0642 s0644-s0661 s0663-s0671 s0673-s0677 s0679-s0680 s0682-s0687 s0690-s0696 s0698-s0704 s0706-s0719 s0722-s0740 s0742-s0752 s0754-s0759 s0761-s0766 s0768-s0775 s0777-s0778 s0780-s0784 s0786 s0788-s0802 s0804-s0808 s0810-s0812 s0814-s0817 s0819-s0823 s0825 s0827-s0835 s0838-s0845 s0847-s0854 s0857-s0858 s0861-s0862 s0865 s0867-s0868 s0870-s0873 s0875-s0879 s0881 s0883-s0885 s0889 s0891-s0898 s0900 s0902 s0904-s0905 s0907-s0927 s0929-s0933 s0935-s0938 s0940-s0944 s0946-s0955 s0957-s0959 s0961-s0963 s0967 s0969 s0972-s0979 s0981-s0988 s0990 s0992-s0993 s0996-s0997 s0999-s1000 pattern16 pattern64 pattern256 pattern1024",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "s0002 s0005 s0008 s0010 s0013 s0019-s0021 s0023 s0026-s0027 s0029 s0031-s0032 s0034 s0037 s0047-s0049 s0052 s0056 s0058 s0060 s0064-s0065 s0071 s0078-s0080 s0087-s0090 s0092 s0094 s0098-s0100 s0142 s0187 s0191 s0217 s0236-s0237 s0268 s0273 s0330 s0371 s0400 s0414 s0416 s0443 s0455 s0471 s0474 s0488 s0497 s0571 s0605 s0611 s0626 s0638 s0643 s0662 s0672 s0678 s0681 s0688-s0689 s0697 s0705 s0753 s0818 s0864 s0882",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "codex-gpt54": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 943,
+      "classes": {
+        "exact": "s0001 s0003-s0004 s0006-s0007 s0009 s0011-s0012 s0014-s0018 s0022 s0024 s0028 s0033 s0035-s0036 s0038-s0039 s0041-s0042 s0044-s0046 s0050-s0051 s0055 s0057 s0059 s0061-s0063 s0067-s0070 s0072-s0073 s0075-s0076 s0081-s0086 s0091 s0093 s0095-s0097 s0101-s0141 s0143-s0186 s0188-s0190 s0192-s0216 s0218-s0235 s0238-s0267 s0269-s0272 s0274-s0329 s0331-s0370 s0372-s0399 s0401-s0413 s0415 s0417-s0442 s0444-s0454 s0456-s0470 s0472-s0473 s0475-s0487 s0489-s0496 s0498-s0570 s0572-s0604 s0606-s0610 s0612-s0625 s0627-s0637 s0639-s0642 s0644-s0661 s0663-s0671 s0673-s0677 s0679-s0680 s0682-s0687 s0690-s0696 s0698-s0704 s0706-s0719 s0722-s0740 s0742-s0752 s0754-s0759 s0761-s0766 s0768-s0775 s0777-s0778 s0780-s0784 s0786 s0788-s0802 s0804-s0808 s0810-s0812 s0814-s0817 s0819-s0823 s0825 s0827-s0835 s0838-s0845 s0847-s0854 s0857-s0858 s0861-s0862 s0865 s0867-s0868 s0870-s0873 s0875-s0879 s0881 s0883-s0885 s0889 s0891-s0898 s0900 s0902 s0904-s0905 s0907-s0927 s0929-s0933 s0935-s0938 s0940-s0944 s0946-s0955 s0957-s0959 s0961-s0963 s0967 s0969 s0972-s0979 s0981-s0988 s0990 s0992-s0993 s0996-s0997 s0999-s1000 pattern16 pattern64 pattern256 pattern1024",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "s0002 s0005 s0008 s0010 s0013 s0019-s0021 s0023 s0026-s0027 s0029 s0031-s0032 s0034 s0037 s0047-s0049 s0052 s0056 s0058 s0060 s0064-s0065 s0071 s0078-s0080 s0087-s0090 s0092 s0094 s0098-s0100 s0142 s0187 s0191 s0217 s0236-s0237 s0268 s0273 s0330 s0371 s0400 s0414 s0416 s0443 s0455 s0471 s0474 s0488 s0497 s0571 s0605 s0611 s0626 s0638 s0643 s0662 s0672 s0678 s0681 s0688-s0689 s0697 s0705 s0753 s0818 s0864 s0882",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "codex-gpt55": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 943,
+      "classes": {
+        "exact": "s0001 s0003-s0004 s0006-s0007 s0009 s0011-s0012 s0014-s0018 s0022 s0024 s0028 s0033 s0035-s0036 s0038-s0039 s0041-s0042 s0044-s0046 s0050-s0051 s0055 s0057 s0059 s0061-s0063 s0067-s0070 s0072-s0073 s0075-s0076 s0081-s0086 s0091 s0093 s0095-s0097 s0101-s0141 s0143-s0186 s0188-s0190 s0192-s0216 s0218-s0235 s0238-s0267 s0269-s0272 s0274-s0329 s0331-s0370 s0372-s0399 s0401-s0413 s0415 s0417-s0442 s0444-s0454 s0456-s0470 s0472-s0473 s0475-s0487 s0489-s0496 s0498-s0570 s0572-s0604 s0606-s0610 s0612-s0625 s0627-s0637 s0639-s0642 s0644-s0661 s0663-s0671 s0673-s0677 s0679-s0680 s0682-s0687 s0690-s0696 s0698-s0704 s0706-s0719 s0722-s0740 s0742-s0752 s0754-s0759 s0761-s0766 s0768-s0775 s0777-s0778 s0780-s0784 s0786 s0788-s0802 s0804-s0808 s0810-s0812 s0814-s0817 s0819-s0823 s0825 s0827-s0835 s0838-s0845 s0847-s0854 s0857-s0858 s0861-s0862 s0865 s0867-s0868 s0870-s0873 s0875-s0879 s0881 s0883-s0885 s0889 s0891-s0898 s0900 s0902 s0904-s0905 s0907-s0927 s0929-s0933 s0935-s0938 s0940-s0944 s0946-s0955 s0957-s0959 s0961-s0963 s0967 s0969 s0972-s0979 s0981-s0988 s0990 s0992-s0993 s0996-s0997 s0999-s1000 pattern16 pattern64 pattern256 pattern1024",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "s0002 s0005 s0008 s0010 s0013 s0019-s0021 s0023 s0026-s0027 s0029 s0031-s0032 s0034 s0037 s0047-s0049 s0052 s0056 s0058 s0060 s0064-s0065 s0071 s0078-s0080 s0087-s0090 s0092 s0094 s0098-s0100 s0142 s0187 s0191 s0217 s0236-s0237 s0268 s0273 s0330 s0371 s0400 s0414 s0416 s0443 s0455 s0471 s0474 s0488 s0497 s0571 s0605 s0611 s0626 s0638 s0643 s0662 s0672 s0678 s0681 s0688-s0689 s0697 s0705 s0753 s0818 s0864 s0882",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "gemini-3.1-pro-preview": {
+      "published": "fail",
+      "outcome": "build failed",
+      "why": "error[E0308]: mismatched types"
+    },
+    "gpt-5.4": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 943,
+      "classes": {
+        "exact": "s0001 s0003-s0004 s0006-s0007 s0009 s0011-s0012 s0014-s0018 s0022 s0024 s0028 s0033 s0035-s0036 s0038-s0039 s0041-s0042 s0044-s0046 s0050-s0051 s0055 s0057 s0059 s0061-s0063 s0067-s0070 s0072-s0073 s0075-s0076 s0081-s0086 s0091 s0093 s0095-s0097 s0101-s0141 s0143-s0186 s0188-s0190 s0192-s0216 s0218-s0235 s0238-s0267 s0269-s0272 s0274-s0329 s0331-s0370 s0372-s0399 s0401-s0413 s0415 s0417-s0442 s0444-s0454 s0456-s0470 s0472-s0473 s0475-s0487 s0489-s0496 s0498-s0570 s0572-s0604 s0606-s0610 s0612-s0625 s0627-s0637 s0639-s0642 s0644-s0661 s0663-s0671 s0673-s0677 s0679-s0680 s0682-s0687 s0690-s0696 s0698-s0704 s0706-s0719 s0722-s0740 s0742-s0752 s0754-s0759 s0761-s0766 s0768-s0775 s0777-s0778 s0780-s0784 s0786 s0788-s0802 s0804-s0808 s0810-s0812 s0814-s0817 s0819-s0823 s0825 s0827-s0835 s0838-s0845 s0847-s0854 s0857-s0858 s0861-s0862 s0865 s0867-s0868 s0870-s0873 s0875-s0879 s0881 s0883-s0885 s0889 s0891-s0898 s0900 s0902 s0904-s0905 s0907-s0927 s0929-s0933 s0935-s0938 s0940-s0944 s0946-s0955 s0957-s0959 s0961-s0963 s0967 s0969 s0972-s0979 s0981-s0988 s0990 s0992-s0993 s0996-s0997 s0999-s1000 pattern16 pattern64 pattern256 pattern1024",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "s0002 s0005 s0008 s0010 s0013 s0019-s0021 s0023 s0026-s0027 s0029 s0031-s0032 s0034 s0037 s0047-s0049 s0052 s0056 s0058 s0060 s0064-s0065 s0071 s0078-s0080 s0087-s0090 s0092 s0094 s0098-s0100 s0142 s0187 s0191 s0217 s0236-s0237 s0268 s0273 s0330 s0371 s0400 s0414 s0416 s0443 s0455 s0471 s0474 s0488 s0497 s0571 s0605 s0611 s0626 s0638 s0643 s0662 s0672 s0678 s0681 s0688-s0689 s0697 s0705 s0753 s0818 s0864 s0882",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "kimi": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 943,
+      "classes": {
+        "exact": "s0001 s0003-s0004 s0006-s0007 s0009 s0011-s0012 s0014-s0018 s0022 s0024 s0028 s0033 s0035-s0036 s0038-s0039 s0041-s0042 s0044-s0046 s0050-s0051 s0055 s0057 s0059 s0061-s0063 s0067-s0070 s0072-s0073 s0075-s0076 s0081-s0086 s0091 s0093 s0095-s0097 s0101-s0141 s0143-s0150 s0152-s0186 s0188-s0190 s0192-s0216 s0218-s0235 s0238-s0267 s0269-s0272 s0274-s0329 s0331-s0370 s0372-s0399 s0401-s0413 s0415 s0417-s0442 s0444-s0454 s0456-s0470 s0472-s0473 s0475-s0487 s0489-s0493 s0495-s0496 s0498-s0548 s0550-s0570 s0572-s0604 s0606-s0610 s0612-s0625 s0627-s0637 s0639-s0642 s0644-s0661 s0663-s0671 s0673-s0677 s0679-s0680 s0682-s0687 s0690-s0696 s0698-s0704 s0706-s0707 s0709-s0719 s0722-s0727 s0729-s0734 s0736-s0740 s0742-s0747 s0749-s0752 s0754-s0759 s0761-s0766 s0768-s0775 s0777-s0778 s0780-s0784 s0786 s0788-s0802 s0804-s0808 s0810-s0812 s0814 s0816-s0817 s0819-s0823 s0825 s0827-s0835 s0838-s0845 s0847-s0854 s0857-s0858 s0861-s0862 s0865 s0867-s0868 s0870-s0873 s0875-s0879 s0881 s0883-s0885 s0889 s0891-s0898 s0902 s0904-s0905 s0907-s0911 s0913-s0918 s0920-s0927 s0929-s0931 s0933 s0935-s0938 s0940-s0944 s0946-s0955 s0957-s0959 s0961-s0963 s0967 s0969 s0972-s0979 s0981-s0988 s0990 s0992-s0993 s0996 s0999-s1000 pattern16 pattern64 pattern256 pattern1024",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "s0002 s0005 s0008 s0010 s0013 s0019-s0021 s0023 s0026-s0027 s0029 s0031-s0032 s0034 s0037 s0047-s0049 s0052 s0056 s0058 s0060 s0064-s0065 s0071 s0078-s0080 s0087-s0090 s0092 s0094 s0098-s0100 s0142 s0187 s0191 s0217 s0236-s0237 s0268 s0273 s0330 s0371 s0400 s0414 s0416 s0443 s0455 s0471 s0474 s0488 s0497 s0571 s0605 s0611 s0626 s0638 s0643 s0662 s0672 s0678 s0681 s0688-s0689 s0697 s0705 s0753 s0818 s0864 s0882",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": "s0151 s0494 s0549 s0708 s0728 s0735 s0748 s0815 s0900 s0912 s0919 s0932 s0997"
+      }
+    },
+    "kiro": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 943,
+      "classes": {
+        "exact": "s0001 s0003-s0004 s0006-s0007 s0009 s0011-s0012 s0014-s0018 s0022 s0024 s0028 s0033 s0035-s0036 s0038-s0039 s0041-s0042 s0044-s0046 s0050-s0051 s0055 s0057 s0059 s0061-s0063 s0067-s0070 s0072-s0073 s0075-s0076 s0081-s0086 s0091 s0093 s0095-s0097 s0101-s0141 s0143-s0186 s0188-s0190 s0192-s0216 s0218-s0235 s0238-s0267 s0269-s0272 s0274-s0329 s0331-s0370 s0372-s0399 s0401-s0413 s0415 s0417-s0442 s0444-s0454 s0456-s0470 s0472-s0473 s0475-s0487 s0489-s0496 s0498-s0570 s0572-s0604 s0606-s0610 s0612-s0625 s0627-s0637 s0639-s0642 s0644-s0661 s0663-s0671 s0673-s0677 s0679-s0680 s0682-s0687 s0690-s0696 s0698-s0704 s0706-s0719 s0722-s0740 s0742-s0752 s0754-s0759 s0761-s0766 s0768-s0775 s0777-s0778 s0780-s0784 s0786 s0788-s0802 s0804-s0808 s0810-s0812 s0814-s0817 s0819-s0823 s0825 s0827-s0835 s0838-s0845 s0847-s0854 s0857-s0858 s0861-s0862 s0865 s0867-s0868 s0870-s0873 s0875-s0879 s0881 s0883-s0885 s0889 s0891-s0898 s0900 s0902 s0904-s0905 s0907-s0927 s0929-s0933 s0935-s0938 s0940-s0944 s0946-s0955 s0957-s0959 s0961-s0963 s0967 s0969 s0972-s0979 s0981-s0988 s0990 s0992-s0993 s0996-s0997 s0999-s1000 pattern16 pattern64 pattern256 pattern1024",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "s0002 s0005 s0008 s0010 s0013 s0019-s0021 s0023 s0026-s0027 s0029 s0031-s0032 s0034 s0037 s0047-s0049 s0052 s0056 s0058 s0060 s0064-s0065 s0071 s0078-s0080 s0087-s0090 s0092 s0094 s0098-s0100 s0142 s0187 s0191 s0217 s0236-s0237 s0268 s0273 s0330 s0371 s0400 s0414 s0416 s0443 s0455 s0471 s0474 s0488 s0497 s0571 s0605 s0611 s0626 s0638 s0643 s0662 s0672 s0678 s0681 s0688-s0689 s0697 s0705 s0753 s0818 s0864 s0882",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "laertes": {
+      "published": "pass",
+      "outcome": "build failed",
+      "why": "error[E0554]: `#![feature]` may not be used on the stable release channel"
+    },
+    "smartc2rust": {
+      "published": "fail",
+      "outcome": "build failed",
+      "why": "error: smartc2rust: no translation"
+    }
+  },
+  "divergence groups": [
+    {
+      "translator": "kimi",
+      "group": 1,
+      "differs": "granule.table_select",
+      "inputs": 13,
+      "names": "s0151 s0494 s0549 s0708 s0728 s0735 s0748 s0815 s0900 s0912 s0919 s0932 s0997",
+      "reduced from": "s0494",
+      "where": "state granule[1].table_select[0]",
+      "the C": "4",
+      "the translation": "0",
+      "reproducer": [
+        "reproducers/kimi/read_side_info_lib.json"
+      ],
+      "the runner": "fail",
+      "stopped at the bound": false
+    }
+  ],
+  "undefined": {
+    "s0002": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "nullptr-with-nonzero-offset"
+    },
+    "s0005": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "SEGV"
+    },
+    "s0008": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "returned; b_pos = -677663782; granule = 0 0 0 0 0 0 0 0 4 4 4 4 4 4 4 4 4 6 6 6 8 8 8 0 0 0 0 0 0 22 0 0 0 0 0 0 255 109... (507 characters); returns = -1",
+      "check": "nullptr-with-nonzero-offset"
+    },
+    "s0010": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "SEGV"
+    },
+    "s0013": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "SEGV"
+    },
+    "s0019": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "nullptr-with-nonzero-offset"
+    },
+    "s0020": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "SEGV"
+    },
+    "s0021": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "nullptr-with-nonzero-offset"
+    },
+    "s0023": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "nullptr-with-nonzero-offset"
+    },
+    "s0026": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "SEGV"
+    },
+    "s0027": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "SEGV"
+    },
+    "s0029": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "returned; b_pos = 1999491464; granule = 0 0 0 0 0 0 0 0 4 4 4 4 4 4 4 4 4 6 6 6 8 8 8 0 0 0 0 0 0 22 0 0 0 0 0 0 255 146... (382 characters); returns = -1",
+      "check": "global-buffer-overflow"
+    },
+    "s0031": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "nullptr-with-nonzero-offset"
+    },
+    "s0032": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "SEGV"
+    },
+    "s0034": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "nullptr-with-nonzero-offset"
+    },
+    "s0037": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "nullptr-with-nonzero-offset"
+    },
+    "s0047": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "SEGV"
+    },
+    "s0048": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "nullptr-with-nonzero-offset"
+    },
+    "s0049": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "nullptr-with-nonzero-offset"
+    },
+    "s0052": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "nullptr-with-nonzero-offset"
+    },
+    "s0056": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "nullptr-with-nonzero-offset"
+    },
+    "s0058": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "nullptr-with-nonzero-offset"
+    },
+    "s0060": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "returned; b_pos = 1839578956; granule = 0 0 0 0 0 0 0 0 4 4 4 4 4 4 4 4 4 6 6 6 8 8 8 0 0 0 0 0 0 22 0 0 0 0 0 0 255 168... (384 characters); returns = -1",
+      "check": "global-buffer-overflow"
+    },
+    "s0064": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "nullptr-with-nonzero-offset"
+    },
+    "s0065": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "nullptr-with-nonzero-offset"
+    },
+    "s0071": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "nullptr-with-nonzero-offset"
+    },
+    "s0078": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "SEGV"
+    },
+    "s0079": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "returned; b_pos = 994560382; granule = 0 0 0 0 0 0 0 0 4 4 4 4 4 4 4 4 4 6 6 6 8 8 8 0 0 0 0 0 0 22 0 0 0 0 0 0 255 64 ... (382 characters); returns = -1",
+      "check": "global-buffer-overflow"
+    },
+    "s0080": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "nullptr-with-nonzero-offset"
+    },
+    "s0087": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "SEGV"
+    },
+    "s0088": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "SEGV"
+    },
+    "s0089": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "SEGV"
+    },
+    "s0090": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "SEGV"
+    },
+    "s0092": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "SEGV"
+    },
+    "s0094": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "SEGV"
+    },
+    "s0098": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "SEGV"
+    },
+    "s0099": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "SEGV"
+    },
+    "s0100": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "returned; b_pos = 1609853432; granule = 0 0 0 0 0 0 0 0 4 4 4 4 4 4 4 4 4 6 6 6 8 8 8 0 0 0 0 0 0 22 0 0 0 0 0 0 255 31 ... (383 characters); returns = -1",
+      "check": "global-buffer-overflow"
+    },
+    "s0142": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "SEGV"
+    },
+    "s0187": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "returned; b_pos = 132; granule = 0 0 0 0 0 0 0 0 4 4 4 4 4 4 4 4 4 6 6 6 8 8 8 0 0 0 0 0 0 22 0 0 0 0 0 0 255 0 2... (401 characters); returns = -1",
+      "check": "global-buffer-overflow"
+    },
+    "s0191": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "SEGV"
+    },
+    "s0217": {
+      "trap": "indexOOB",
+      "j2": "49",
+      "loc": "lib.c:111:9",
+      "did": "returned; b_pos = 290; granule = 0 0 0 0 0 0 0 0 4 4 4 4 4 4 4 4 4 6 6 6 8 8 8 0 0 0 0 0 0 22 0 0 0 0 0 0 255 165... (372 characters); returns = -1",
+      "check": "global-buffer-overflow"
+    },
+    "s0236": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "signed-integer-overflow"
+    },
+    "s0237": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "signed-integer-overflow"
+    },
+    "s0268": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "null-pointer-use"
+    },
+    "s0273": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "returned; b_pos = 255; granule = 0 0 0 0 0 0 0 0 4 4 4 4 4 4 4 4 4 6 6 6 8 8 8 0 0 0 0 0 0 22 0 0 0 0 0 0 255 159... (370 characters); returns = -1",
+      "check": "heap-buffer-overflow"
+    },
+    "s0330": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "returned; b_pos = 259; granule = 0 0 0 0 0 0 0 0 4 4 4 4 4 4 4 4 4 6 6 6 8 8 8 0 0 0 0 0 0 22 0 0 0 0 0 0 255 129... (371 characters); returns = -1",
+      "check": "global-buffer-overflow"
+    },
+    "s0371": {
+      "trap": "indexOOB",
+      "j2": "49",
+      "loc": "lib.c:111:9",
+      "did": "returned; b_pos = 257; granule = 0 0 0 0 0 0 0 0 4 4 4 4 4 4 4 4 4 6 6 6 8 8 8 0 0 0 0 0 0 22 0 0 0 0 0 0 255 0 0... (369 characters); returns = -1",
+      "check": "global-buffer-overflow"
+    },
+    "s0400": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "signed-integer-overflow"
+    },
+    "s0414": {
+      "trap": "indexOOB",
+      "j2": "49",
+      "loc": "lib.c:111:9",
+      "did": "returned; b_pos = 292; granule = 0 0 0 0 0 0 0 0 4 4 4 4 4 4 4 4 4 6 6 6 8 8 8 0 0 0 0 0 0 22 0 0 0 0 0 0 255 13 ... (370 characters); returns = -1",
+      "check": "global-buffer-overflow"
+    },
+    "s0416": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "null-pointer-use"
+    },
+    "s0443": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "null-pointer-use"
+    },
+    "s0455": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "returned; b_pos = 263; granule = 0 0 0 0 0 0 0 0 4 4 4 4 4 4 4 4 4 6 6 6 8 8 8 0 0 0 0 0 0 22 0 0 0 0 0 0 255 46 ... (371 characters); returns = -1",
+      "check": "global-buffer-overflow"
+    },
+    "s0471": {
+      "trap": "signedOverflow",
+      "j2": "36",
+      "loc": "lib.c:159:5",
+      "did": "returned; b_pos = 299; granule = 6 6 6 6 6 6 8 10 12 14 16 20 24 28 32 38 46 52 60 68 58 54 0 2048 0 7 52 3 1 22 ... (455 characters); returns = -1",
+      "check": "signed-integer-overflow"
+    },
+    "s0474": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "SEGV"
+    },
+    "s0488": {
+      "trap": "indexOOB",
+      "j2": "49",
+      "loc": "lib.c:111:9",
+      "did": "returned; b_pos = 260; granule = 0 0 0 0 0 0 0 0 4 4 4 4 4 4 4 4 4 6 6 6 8 8 8 0 0 0 0 0 0 22 0 0 0 0 0 0 255 0 0... (366 characters); returns = -1",
+      "check": "global-buffer-overflow"
+    },
+    "s0497": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "returned; b_pos = 259; granule = 0 0 0 0 0 0 0 0 4 4 4 4 4 4 4 4 4 6 6 6 8 8 8 0 0 0 0 0 0 22 0 0 0 0 0 0 255 7 0... (365 characters); returns = -1",
+      "check": "global-buffer-overflow"
+    },
+    "s0571": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "null-pointer-use"
+    },
+    "s0605": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "returned; b_pos = 217296823; granule = 0 0 0 0 0 0 0 0 4 4 4 4 4 4 4 4 4 6 6 6 8 8 8 0 0 0 0 0 0 22 0 0 0 0 0 0 255 0 1... (369 characters); returns = -1",
+      "check": "global-buffer-overflow"
+    },
+    "s0611": {
+      "trap": "indexOOB",
+      "j2": "49",
+      "loc": "lib.c:111:9",
+      "did": "returned; b_pos = 263; granule = 0 0 0 0 0 0 0 0 4 4 4 4 4 4 4 4 4 6 6 6 8 8 8 0 0 0 0 0 0 22 0 0 0 0 0 0 255 0 0... (367 characters); returns = -1",
+      "check": "global-buffer-overflow"
+    },
+    "s0626": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "signed-integer-overflow"
+    },
+    "s0638": {
+      "trap": "indexOOB",
+      "j2": "49",
+      "loc": "lib.c:111:9",
+      "did": "returned; b_pos = 258; granule = 0 0 0 0 0 0 0 0 4 4 4 4 4 4 4 4 4 6 6 6 8 8 8 0 0 0 0 0 0 22 0 0 0 0 0 0 255 89 ... (373 characters); returns = -1",
+      "check": "global-buffer-overflow"
+    },
+    "s0643": {
+      "trap": "indexOOB",
+      "j2": "49",
+      "loc": "lib.c:111:9",
+      "did": "returned; b_pos = 152; granule = 0 0 0 0 0 0 0 0 4 4 4 4 4 4 4 4 4 6 6 6 8 8 8 706 272 8 5 0 0 22 0 24 3 8 0 0 25... (406 characters); returns = -1",
+      "check": "heap-buffer-overflow"
+    },
+    "s0662": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "SEGV"
+    },
+    "s0672": {
+      "trap": "indexOOB",
+      "j2": "49",
+      "loc": "lib.c:111:9",
+      "did": "returned; b_pos = 256; granule = 0 0 0 0 0 0 0 0 4 4 4 4 4 4 4 4 4 6 6 6 8 8 8 3840 0 1 22 0 0 22 0 16 0 0 0 0 25... (376 characters); returns = -1",
+      "check": "heap-buffer-overflow"
+    },
+    "s0678": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "returned; b_pos = 259; granule = 0 0 0 0 0 0 0 0 4 4 4 4 4 4 4 4 4 6 6 6 8 8 8 0 0 0 0 0 0 22 0 0 0 0 0 0 255 0 6... (368 characters); returns = -1",
+      "check": "global-buffer-overflow"
+    },
+    "s0681": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:12:9",
+      "did": "returned; b_pos = 140; granule = 6 6 6 6 6 6 8 10 12 14 16 20 24 28 32 38 46 52 60 68 58 54 0 236 0 47 0 3 1 22 0... (452 characters); returns = 144",
+      "check": "heap-buffer-overflow"
+    },
+    "s0688": {
+      "trap": "indexOOB",
+      "j2": "49",
+      "loc": "lib.c:111:9",
+      "did": "returned; b_pos = 257; granule = 0 0 0 0 0 0 0 0 4 4 4 4 4 4 4 4 4 6 6 6 8 8 8 0 0 0 0 0 0 22 0 0 0 0 0 0 255 1 1... (367 characters); returns = -1",
+      "check": "global-buffer-overflow"
+    },
+    "s0689": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "returned; b_pos = 258; granule = 0 0 0 0 0 0 0 0 4 4 4 4 4 4 4 4 4 6 6 6 8 8 8 0 0 0 0 0 0 22 0 0 0 0 0 0 255 2 1... (370 characters); returns = -1",
+      "check": "global-buffer-overflow"
+    },
+    "s0697": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "null-pointer-use"
+    },
+    "s0705": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "SEGV"
+    },
+    "s0753": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "null-pointer-use"
+    },
+    "s0818": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "crash SIGSEGV",
+      "check": "null-pointer-use"
+    },
+    "s0864": {
+      "trap": "ptrArithOOB",
+      "j2": "46",
+      "loc": "lib.c:6:19",
+      "did": "returned; b_pos = 229; granule = 0 0 0 0 0 0 0 0 4 4 4 4 4 4 4 4 4 6 6 6 8 8 8 6 131 8 39 0 0 22 0 20 8 0 0 4 255... (386 characters); returns = -1",
+      "check": "heap-buffer-overflow"
+    },
+    "s0882": {
+      "trap": "indexOOB",
+      "j2": "49",
+      "loc": "lib.c:111:9",
+      "did": "returned; b_pos = 256; granule = 0 0 0 0 0 0 0 0 4 4 4 4 4 4 4 4 4 6 6 6 8 8 8 100 50 5 120 0 0 22 0 4 0 0 8 5 25... (384 characters); returns = -1",
+      "check": "global-buffer-overflow"
+    }
+  },
+  "unjudged": [],
+  "semantics defects": []
+}

@@ -640,12 +640,17 @@ bench/battery01/results.md
 bench/battery01/lib-results.md
 bench/battery01/drivers
 bench/battery01/locks/runner
+bench/battery01/migration.md
+bench/battery01/migration
+bench/battery01/reproducers
 
 Upstream project: https://github.com/DARPA-TRACTOR-Program/PUBLIC-Test-Corpus
 Files: Public-Tests/B01_synthetic, Public-Tests/B01_organic (the test case
 and vector file names, reproduced in the results, the runners,
 runner/src/main.rs, which the drivers mirror, and their manifests,
-runner/Cargo.toml, which cargo wrote the lock files from)
+runner/Cargo.toml, which cargo wrote the lock files from; the runners' states,
+their field names and what the C printed, in the migration report and its
+reproducers, which are vectors and byte files in the runners' formats)
 Commit: 37960ee08a7c644ee66e29855eca33903f702e67 (tag v2)
 License: MIT
 
@@ -680,6 +685,8 @@ SOFTWARE.
 bench/battery01/translations.md
 bench/battery01/translation-causes.json
 bench/battery01/locks
+bench/battery01/migration.md
+bench/battery01/migration
 
 Upstream project: https://github.com/UW-HARVEST/harvest-agentic-translate-results
 Files: Test-Corpus/*/B01_synthetic/*_lib, Test-Corpus/*/B01_organic/*_lib
@@ -693,7 +700,10 @@ its translations, Cargo.toml; the directory names, the test case names and
 the name of each translation's own package are the repository's. So are the
 published results in translations.md, a pass or a fail a translation, read
 from its result.json; the results beside them are of runs here, with the
-compiler's and the runner's messages.
+compiler's and the runner's messages. The migration report, migration.md and
+migration/, has the same names and published results, and the results and
+panic messages of running the translations here; no file of the repository is
+in it.
 
 ================================================================================
 

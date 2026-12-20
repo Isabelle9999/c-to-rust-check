@@ -4,11 +4,21 @@ public translation does on each, compared with the C, both run natively by one
 driver.
 
     python3 bench/migration.py [--battery DIR] [--root DIR] [--reduce] [<name>...]
+    python3 bench/migration.py [--check] [<test case>...]
 
 A name is <test case>, with all its translations, or <translator>/<test case>.
 Without --battery the battery is fetched by scripts/fetch_battery.sh, without
 --root the translations by scripts/fetch_translations.sh; with --battery alone
 only the battery's runners run, on the C.
+
+With nothing named and neither checkout given, every divergence is reduced and
+the report written: bench/battery01/migration.md, by translator and by test
+case; bench/battery01/migration/<test case>.json, every input of each; and the
+reproducers, bench/battery01/reproducers/<translator>/<test case>[-<n>], one
+no longer made removed. A file would be 1 MB or more stops the command. --check
+writes nothing and also exits 1, printing a unified diff, when a file is not
+what the run gives, is missing or is one too many; with test cases named, only
+their files are looked at.
 
 Each test case gets the same inputs on every run: _SHARES
 seeded byte files for its runner's --fuzzed, named s0001 and on, then the
@@ -82,7 +92,8 @@ that built and one for the first difference of each kind and class, then a line
 for the semantics' verdicts and one for the first of each, and with nothing
 named a total a translator and a test case. With --reduce a group's number of
 inputs, its reduced state, both results and what the runner says of the
-translation follow. Exits 1 when the runner does not pass a reproducer's C, when
+translation follow. A divergence changes no exit status. Exits 1 when the runner
+does not pass a reproducer's C, when
 a defect of the semantics has no entry in migration-causes.json, or, with
 nothing named, an entry no defect, or an id no paragraph in docs/semantics.md, or
 a paragraph no entry.
@@ -93,6 +104,7 @@ from __future__ import annotations
 import argparse
 import collections
 import ctypes
+import difflib
 import functools
 import glob
 import hashlib
@@ -110,12 +122,12 @@ import subprocess
 import sys
 import tempfile
 import threading
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from concurrent.futures import Future, ProcessPoolExecutor, ThreadPoolExecutor
 from decimal import Decimal
 from typing import Any, NamedTuple, TypeVar
 
-from battery import _DOCS, _ROOT, _rel, _stop, _subsection, _trap
+from battery import _DOCS, _ROOT, _rel, _stop, _subsection, _table, _trap
 from battery import _run as _run_sem
 from battery_lib import (
     _EPS,
@@ -156,6 +168,7 @@ from translations import (
     _RUST,
     Lib,
     Trans,
+    _commit,
     _fetch,
     _run,
     build_all,
@@ -289,6 +302,10 @@ _SAME = {
 _POLICY = os.path.join(_ROOT, "bench", "battery01", "policy.json")
 _CAUSES = os.path.join(_ROOT, "bench", "battery01", "migration-causes.json")
 _HEAD = "### Battery 01's library programs beyond the vectors"
+# the report and its files, each less than _MB bytes
+_OUT = os.path.join(_ROOT, "bench", "battery01")
+_MD, _EACH, _REPROS = "migration.md", "migration", "reproducers"
+_MB = 1 << 20
 
 # the kinds of accepted differences whose condition is observed here, and
 # whether each has a value
@@ -442,6 +459,25 @@ class Repro(NamedTuple):
     def name(self) -> str:
         """Its file's, with no ending."""
         return self.at + (f"-{self.num}" if self.num > 1 else "")
+
+
+class Case(NamedTuple):
+    # a test case's run: its number of files and its distinct inputs
+    files: int
+    names: list[str]
+    # those the translations are given, those the c does not finish and those
+    # the driver refuses; none where no translation builds
+    given: list[str]
+    late: list[str]
+    refused: list[str]
+    # each translation's outcome, run or why not, the reason, and its
+    # comparisons with their classes
+    trans: dict[str, tuple[str, str, list[Cmp]]]
+    found: dict[str, Found]
+    # each group's reproducer, whether the runner has its c, what it says, and
+    # its files by their names under _REPROS
+    repros: list[tuple[Repro, bool, str]]
+    made: dict[str, bytes]
 
 
 # a group's check of a state: both sides' outcomes and their comparison where it
@@ -1827,15 +1863,16 @@ def run_cases(
     trs: dict[str, Trans],
     every: bool,
     reduce: bool = False,
-) -> list[list[str]]:
+) -> tuple[list[list[str]], dict[str, Case]]:
     """Runs every input of the test cases and their translations trs, and
     prints each one's lines, with every the totals too and with reduce each
     group's reproducer; returns explain's, and the reproducers whose C the runner
-    does not pass."""
+    does not pass, then each test case's run."""
     pol, causes = read_policy(_POLICY), read_causes(_CAUSES)
     tol = pol.get("float-tolerance")
     got: dict[str, set[str]] = {}
     unx: list[list[str]] = []
+    report: dict[str, Case] = {}
     install(_RUST)
     with (
         tempfile.TemporaryDirectory() as tmp,
@@ -1865,10 +1902,15 @@ def run_cases(
             line = f"{n}: {files} files, {len(xs)} inputs, " + ", ".join(says)
             print(line, flush=True)
             dirs = {}
-            for at, (k, _) in built.items():
+            trans: dict[str, tuple[str, str, list[Cmp]]] = {}
+            for at, (k, why) in built.items():
+                if at.split("/")[1] == n:
+                    trans[at] = k, why, []
                 if k == "built" and at.split("/")[1] == n:
                     to = "translated_rust", "target", "release"
                     dirs[at] = os.path.join(out, at, *to)
+            names = [x.name for x in xs]
+            report[n] = Case(files, names, [], [], [], trans, {}, [], {})
             if not dirs:
                 continue
             td = os.path.join(work, "c", n)
@@ -1888,10 +1930,15 @@ def run_cases(
                 fs = [found.get(s.x.name) for s in sides]
                 ds = [classify(d, f, pol) for d, f in zip(ds, fs)]
                 show_trans(at, lacks, sides, ds)
+                trans[at] = ("no symbol", lacks, []) if lacks else ("run", "", ds)
                 if not lacks:
                     done[at] = ds
                     groups[at] = find_groups(r, sides, ds)
             show_sem(n, found, causes)
+            given = [s.x.name for s in sides]
+            gone = {*given, *(s.x.name for s in late)}
+            refused = [k for k in names if k not in gone]
+            repros, made = [], {}
             if reduce:
                 src, c = os.path.join(td, "src"), os.path.dirname(exe)
                 ps = reduce_all(r, n, src, c, dirs, groups, pol, causes, procs)
@@ -1899,8 +1946,15 @@ def run_cases(
                     crate = os.path.join(out, p.at)
                     ok, says = confirm(r, exes[n], cases[n], crate, p)
                     show_repro(r, p, ok, says)
+                    repros.append((p, ok, says))
+                    for end, b in make_repro(r, p).items():
+                        made[p.name() + end] = b
                     if not ok:
                         unx.append([p.name(), f"not confirmed by the runner, {says}"])
+            late_ = [s.x.name for s in late]
+            report[n] = Case(
+                files, names, given, late_, refused, trans, found, repros, made
+            )
             got[n] = {f.wrong for f in found.values() if f.wrong}
         for i, what in enumerate(("translator", "test case") if every else ()):
             for k in dict.fromkeys(at.split("/")[i] for at in trs):
@@ -1908,22 +1962,428 @@ def run_cases(
                 num = f"{len(own)} translations run"
                 print(f"{what} {k}: {num}, {_tally([d for ds in own for d in ds])}")
     with open(_DOCS, encoding="utf-8") as f:
-        return explain(got, causes, f.read(), every) + unx
+        return explain(got, causes, f.read(), every) + unx, report
+
+
+def _seq(k: str) -> int | None:
+    return int(k[1:]) if re.fullmatch(r"s\d+", k) else None
+
+
+def _ranges(names: Sequence[str]) -> str:
+    """Input names in their order, files in a row as a range, s0001-s0003."""
+    runs: list[list[str]] = []
+    for k in names:
+        i = _seq(k)
+        if runs and i is not None and _seq(runs[-1][-1]) == i - 1:
+            runs[-1].append(k)
+        else:
+            runs.append([k])
+    return " ".join(r[0] if len(r) == 1 else f"{r[0]}-{r[-1]}" for r in runs)
+
+
+def _key(d: Cmp) -> str:
+    """A comparison's column: its class, exact for one that agrees, and an
+    accepted one by its entry."""
+    if d.cls == "agrees":
+        return "exact"
+    return f"accepted by {d.entry}" if d.cls == "accepted" else d.cls
+
+
+def _cols(pol: dict[str, Entry]) -> list[str]:
+    """The classes' columns, what is accepted beside the exact count."""
+    own = [f"accepted by {e.id}" for e in pol.values()]
+    return ["exact", *own, "unspecified", *_CLASSES[:3], "divergence"]
+
+
+def _scrub(s: str) -> str:
+    """A run's text without its addresses, paths and process numbers."""
+    return _OURS.sub("_", s)
+
+
+def _diverges(ds: list[Cmp]) -> bool:
+    return any(d.cls == "divergence" for d in ds)
+
+
+def _files(case: Case, p: Repro) -> list[str]:
+    return [f"{_REPROS}/{k}" for k in case.made if os.path.splitext(k)[0] == p.name()]
+
+
+def render_case(
+    n: str, case: Case, trs: dict[str, Trans], cols: list[str], causes: dict[str, str]
+) -> bytes:
+    """Test case n's file: every input of each translation in its class, as
+    ranges, each group with its reproducer, each undefined input with its label,
+    what the compiled C did and the sanitizer's check, and the inputs that are
+    unjudged or a defect of the semantics."""
+    own: dict[str, Any] = {}
+    for at, (k, why, ds) in case.trans.items():
+        row: dict[str, Any] = {"published": "pass" if trs[at].passed else "fail"}
+        row["outcome"] = k
+        if k == "run":
+            split: dict[str, list[str]] = {c: [] for c in cols}
+            for x, d in zip(case.given, ds):
+                split[_key(d)].append(x)
+            row["inputs run"] = len(ds)
+            row["classes"] = {c: _ranges(xs) for c, xs in split.items()}
+        else:
+            row["why"] = why
+        own[at.split("/")[0]] = row
+    order = {k: i for i, k in enumerate(case.names)}
+    groups = []
+    for p, ok, says in case.repros:
+        where, c, t = p.d.ds[0]
+        groups.append(
+            {
+                "translator": p.at.split("/")[0],
+                "group": p.num,
+                "differs": p.what,
+                "inputs": len(p.names),
+                "names": _ranges(sorted(p.names, key=order.__getitem__)),
+                "reduced from": p.names[0],
+                "where": f"{p.d.kind} {where}".rstrip(),
+                "the C": _scrub(c),
+                "the translation": _scrub(t),
+                "reproducer": _files(case, p),
+                "the runner": says if ok else f"not confirmed, {says}",
+                "stopped at the bound": p.full,
+            }
+        )
+    undef: dict[str, Any] = {}
+    unj: dict[str, list[str]] = {}
+    bad: dict[str, list[str]] = {}
+    for k in case.names:
+        f = case.found.get(k)
+        if f is None:
+            continue
+        if f.wrong:
+            bad.setdefault(f.wrong, []).append(k)
+        elif f.sem.kind == "undefined":
+            did, check = f.did.rsplit("; ", 1)
+            undef[k] = {"trap": f.sem.why, "j2": f.sem.j2, "loc": f.sem.loc}
+            undef[k] |= {"did": did, "check": check}
+        elif f.sem.out is None:
+            unj.setdefault(f.sem.says(), []).append(k)
+    v = {
+        "test case": n,
+        "files": case.files,
+        "distinct inputs": len(case.names),
+        "given to the translations": _ranges(case.given),
+        "the C does not finish": _ranges(case.late),
+        "refused by the driver": _ranges(case.refused),
+        "translations": own,
+        "divergence groups": groups,
+        "undefined": undef,
+        "unjudged": [
+            {"verdict": w, "distinct inputs": len(xs), "names": _ranges(xs)}
+            for w, xs in unj.items()
+        ],
+        "semantics defects": [
+            {
+                "differs": w,
+                "cause": causes.get(f"{n}: {w}", "unexplained"),
+                "distinct inputs": len(xs),
+                "names": _ranges(xs),
+            }
+            for w, xs in bad.items()
+        ],
+    }
+    return _dump(v)
+
+
+def _num(x: int) -> str:
+    return f"{x:,}"
+
+
+def render(
+    commits: tuple[str, str],
+    trs: dict[str, Trans],
+    report: dict[str, Case],
+    pol: dict[str, Entry],
+    causes: dict[str, str],
+) -> str:
+    """The report as Markdown: the commits and the inputs, a table by translator
+    and one by test case, then the divergences, the published passes with one,
+    the undefined inputs, the unjudged test cases, the semantics' defects and the
+    translations not run."""
+    cols = _cols(pol)
+    every = {at: v for c in report.values() for at, v in c.trans.items()}
+    ran = {at: ds for at, (k, _, ds) in every.items() if k == "run"}
+
+    def nums(ats: list[str]) -> list[int]:
+        run = [at for at in ats if at in ran]
+        ks = collections.Counter(_key(d) for at in run for d in ran[at])
+        div = [at for at in run if _diverges(ran[at])]
+        own = [len(run), len(ats) - len(run), sum(len(ran[at]) for at in run)]
+        return (
+            own + [ks[c] for c in cols] + [len(div), sum(trs[at].passed for at in div)]
+        )
+
+    tot = nums(list(every))
+    names = [k for c in report.values() for k in c.names]
+    repros = [x for c in report.values() for x in c.repros]
+    ok = [says for _, k, says in repros if k]
+    none = sum(s.startswith("no result") for s in ok)
+    # every translation that builds run on inputs, and each of them judged
+    judged = []
+    for n, c in report.items():
+        built = [v for v in c.trans.values() if v[0] in ("run", "no symbol")]
+        ds = [d for _, _, xs in built for d in xs]
+        no = any(d.cls in ("unjudged", "semantics defect") for d in ds)
+        if built and all(k == "run" and xs for k, _, xs in built) and not no:
+            judged.append(n)
+    div = [at for at in ran if _diverges(ran[at])]
+    lines = [
+        "# Battery 01 of the public test corpus: the library programs' translations"
+        " on seeded inputs",
+        "",
+        f"battery commit: {commits[0]}",
+        f"translations commit: {commits[1]}",
+        "",
+        "## Summary",
+        "",
+        f"- Rust: {_RUST}",
+        f"- generator: version {_VERSION}, seed {_SEED}",
+    ]
+    says = {
+        "test cases": len(report),
+        "files": sum(c.files for c in report.values()),
+        "distinct inputs": len(names),
+        "distinct inputs given to the translations": sum(
+            len(c.given) for c in report.values()
+        ),
+        "distinct inputs the C does not finish": sum(
+            len(c.late) for c in report.values()
+        ),
+        "distinct inputs the driver refuses": sum(
+            len(c.refused) for c in report.values()
+        ),
+        "translations": len(every),
+        "translations run": tot[0],
+        "translations not run": tot[1],
+        "inputs run, each once for each translation": tot[2],
+        **{f"inputs {c}": x for c, x in zip(cols, tot[3:])},
+        "translations with a divergence": len(div),
+        "test cases with a divergence": len({at.split("/")[1] for at in div}),
+        "translators with a divergence": len({at.split("/")[0] for at in div}),
+        "divergence groups, a reproducer each": len(repros),
+        "groups whose C the runner passes": len(ok) - none,
+        "groups whose C the runner has no result for": none,
+        "groups the runner does not confirm": len(repros) - len(ok),
+        "groups whose translation the runner passes": ok.count("pass"),
+        "published passes with a divergence, translations": tot[-1],
+        "test cases whose every translation that builds ran, and was judged on"
+        " every input": len(judged),
+    }
+    lines += [f"- {k}: {_num(x)}" for k, x in says.items()]
+    lines += [
+        "",
+        "A translation with no divergence has none on these inputs; that does not"
+        " show it correct. An input is counted",
+        "once for each translation run on it: the columns from exact to divergence"
+        " count inputs, the others",
+        "translations. Accepted inputs are not exact, and a reader who refuses an"
+        " entry counts them as divergences.",
+        "",
+        "## Translators",
+        "",
+    ]
+    head = ["translations run", "translations not run", "inputs run", *cols]
+    head += ["translations with a divergence", "published passes with a divergence"]
+    lines += _table(
+        ["translator", *head],
+        [
+            [t, *map(_num, nums([at for at in every if at.split("/")[0] == t]))]
+            for t in dict.fromkeys(at.split("/")[0] for at in trs if at in every)
+        ],
+    )
+    lines += ["", "## Test cases", ""]
+    body = []
+    for n, c in report.items():
+        own = nums(list(c.trans))[:-1]
+        body.append(
+            [n, *map(_num, (c.files, len(c.names), len(c.given), *own))],
+        )
+    head = ["files", "distinct inputs", "given to the translations", *head[:-1]]
+    lines += _table(["test case", *head], body)
+    lines += ["", "## Divergences", ""]
+    body = []
+    for n, c in report.items():
+        for p, k, says in c.repros:
+            where, x, y = p.d.ds[0]
+            row = [*p.at.split("/"), str(p.num), _num(len(p.names))]
+            row += [f"{p.d.kind} {where}".rstrip(), _cut(_scrub(x)), _cut(_scrub(y))]
+            row += [" ".join(_files(c, p)), says if k else f"not confirmed, {says}"]
+            body.append(row)
+    head = ["translator", "test case", "group", "inputs", "differs", "the C"]
+    lines += _table([*head, "the translation", "reproducer", "the runner"], body)
+    lines += [
+        "",
+        "A row a group of a translation's diverging inputs, by what differs first;"
+        " both results on its reproducer, cut at",
+        f"{_CUT} characters, and what the corpus's runner says of the translation"
+        " there.",
+    ]
+    lines += ["", "## Published passes with a divergence", ""]
+    body = []
+    for at in trs:
+        if at in div and trs[at].passed:
+            k = sum(d.cls == "divergence" for d in ran[at])
+            g = sum(p.at == at for p, _, _ in repros)
+            body.append([*at.split("/"), _num(k), str(g)])
+    lines += _table(["translator", "test case", "inputs diverging", "groups"], body)
+    lines += ["", "## Undefined inputs", ""]
+    body = []
+    unj: dict[tuple[str, str], int] = {}
+    bad: dict[tuple[str, str], int] = {}
+    for n, c in report.items():
+        traps: dict[tuple[str, ...], list[str]] = {}
+        for k in c.names:
+            f = c.found.get(k)
+            if f is None:
+                continue
+            if f.wrong:
+                bad[n, f.wrong] = bad.get((n, f.wrong), 0) + 1
+            elif f.sem.kind == "undefined":
+                traps.setdefault(f.sem[1:4], []).append(k)
+            elif f.sem.out is None:
+                unj[n, f.sem.says()] = unj.get((n, f.sem.says()), 0) + 1
+        for t, xs in traps.items():
+            did, check = c.found[xs[0]].did.rsplit("; ", 1)
+            body.append([n, *t, _num(len(xs)), xs[0], did, check])
+    head = ["test case", "trap", "J.2", "location", "distinct inputs", "first"]
+    lines += _table([*head, "what the compiled C did", "sanitizer"], body)
+    lines += [
+        "",
+        "By test case, trap, Annex J.2 entry and location: the distinct inputs, the"
+        " first of them and what the",
+        "compiled C did there, with the check the gcc sanitizer build names. Each"
+        f" input is in {_EACH}/<test case>.json.",
+    ]
+    lines += ["", "## Unjudged test cases", ""]
+    body = [[n, w, _num(x)] for (n, w), x in unj.items()]
+    lines += _table(["test case", "verdict", "distinct inputs"], body)
+    lines += ["", "## Defects of the semantics", ""]
+    why = {e["id"]: e["cause"] for e in _entries(_CAUSES)}
+    body = []
+    for (n, w), x in bad.items():
+        i = causes.get(f"{n}: {w}", "unexplained")
+        body.append([n, w, i, why.get(i, ""), _num(x)])
+    lines += _table(["test case", "differs", "id", "cause", "distinct inputs"], body)
+    lines += ["", "## Translations not run", ""]
+    body = [[*at.split("/"), *every[at][:2]] for at in trs if at in every]
+    body = [r for r in body if r[2] != "run"]
+    lines += _table(["translator", "test case", "outcome", "reason"], body)
+    return "\n".join([*lines, ""])
+
+
+def make_report(
+    commits: tuple[str, str],
+    trs: dict[str, Trans],
+    report: dict[str, Case],
+    every: bool,
+) -> dict[str, bytes]:
+    """The report's files by their paths under bench/battery01: with every the
+    markdown, then each test case's and its reproducers. Stops on one of _MB
+    bytes or more."""
+    pol, causes = read_policy(_POLICY), read_causes(_CAUSES)
+    out = {_MD: render(commits, trs, report, pol, causes).encode()} if every else {}
+    for n, c in report.items():
+        out[f"{_EACH}/{n}.json"] = render_case(n, c, trs, _cols(pol), causes)
+        out |= {f"{_REPROS}/{k}": b for k, b in c.made.items()}
+    for k, b in out.items():
+        if len(b) >= _MB:
+            _stop(f"{k}: {len(b)} bytes, not less than {_MB}")
+    return out
+
+
+def _case(k: str) -> str:
+    """The test case of a file of the report's."""
+    return re.sub(r"-\d+$", "", os.path.splitext(os.path.basename(k))[0])
+
+
+def _lines(k: str, b: bytes | None) -> list[str]:
+    if b is None:
+        return []
+    if k.endswith(".bin"):
+        return [b[i : i + 16].hex() + "\n" for i in range(0, len(b), 16)]
+    return b.decode("utf-8").splitlines(True)
+
+
+def report_files(
+    files: dict[str, bytes], check: bool, cases: Collection[str] = ()
+) -> bool:
+    """Writes the report's files, and removes each under its directories that is
+    no longer made, or with check prints how the committed ones differ; whether
+    they were the same. With cases, the files of those test cases alone."""
+    have = {_MD} if os.path.exists(os.path.join(_OUT, _MD)) else set()
+    for d in (_EACH, _REPROS):
+        for k in glob.glob("**", root_dir=os.path.join(_OUT, d), recursive=True):
+            if os.path.isfile(os.path.join(_OUT, d, k)):
+                have.add(f"{d}/{k}")
+    if cases:
+        have = {k for k in have if _case(k) in cases}
+    same = True
+    for k in sorted(have | files.keys()):
+        p = os.path.join(_OUT, k)
+        old = None
+        if k in have:
+            with open(p, "rb") as f:
+                old = f.read()
+        new = files.get(k)
+        if old == new:
+            continue
+        same = False
+        if check:
+            rel = os.path.relpath(p, _ROOT)
+            a = rel if old is not None else "/dev/null"
+            b = rel + " (regenerated)" if new is not None else "/dev/null"
+            diff = difflib.unified_diff(_lines(k, old), _lines(k, new), a, b)
+            sys.stdout.writelines(list(diff) or [f"--- {a}\n", f"+++ {b}\n"])
+        elif new is None:
+            os.remove(p)
+        else:
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "wb") as f:
+                f.write(new)
+    if not check:
+        for d, _, _ in os.walk(os.path.join(_OUT, _REPROS), topdown=False):
+            if not os.listdir(d):
+                os.rmdir(d)
+    return same
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="Inputs beyond Battery 01's vectors")
-    ap.add_argument("--battery")
-    ap.add_argument("--root")
-    ap.add_argument("--reduce", action="store_true")
-    ap.add_argument("name", nargs="*")
+    ap.add_argument("--battery", help="the battery's checkout, not fetched; no report")
+    ap.add_argument("--root", help="the translations' checkout, not fetched; no report")
+    ap.add_argument(
+        "--reduce", action="store_true", help="a reproducer for each divergence group"
+    )
+    ap.add_argument(
+        "--check",
+        action="store_true",
+        help="write nothing; exit 1, printing a unified diff, where a file of the"
+        " report is not what the run gives, is missing or is one too many",
+    )
+    ap.add_argument(
+        "name",
+        nargs="*",
+        help="<test case> or <translator>/<test case>; with --check test cases",
+    )
     a = ap.parse_args()
+    given = bool(a.battery or a.root)
+    if a.check and (given or any("/" in n for n in a.name)):
+        ap.error("--check runs on the fetched checkouts, with test cases named alone")
+    # the report, of all or of the test cases named
+    out = not given and (a.check or not a.name)
     battery = os.path.abspath(a.battery or _fetch("fetch_battery.sh"))
     libs = find_libs(battery)
     trs: dict[str, Trans] = {}
+    root = ""
     # a battery given alone: the c under its runners
     if a.root or not a.battery:
-        read = read_all(a.root or _fetch("fetch_translations.sh"), battery)
+        root = a.root or _fetch("fetch_translations.sh")
+        read = read_all(root, battery)
         trs = {f"{t}/{n}": r for t, rs in read.items() for n, r in rs.items()}
     for at in a.name:
         if "/" in at and at not in trs:
@@ -1934,10 +2394,14 @@ def main() -> None:
         cases = {at.split("/")[-1] for at in a.name}
         libs = [x for x in libs if x[0] in cases]
         trs = {at: r for at, r in trs.items() if {at, at.split("/")[1]} & {*a.name}}
-    unx = run_cases(battery, libs, trs, not a.name, a.reduce)
+    unx, report = run_cases(battery, libs, trs, not a.name, a.reduce or out)
+    same = True
+    if out:
+        files = make_report((_commit(battery), _commit(root)), trs, report, not a.name)
+        same = report_files(files, a.check, a.name) or not a.check
     for k, why in unx:
         print(f"unexplained: {k}: {why}", file=sys.stderr)
-    if unx:
+    if unx or not same:
         sys.exit(1)
 
 

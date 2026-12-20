@@ -7565,3 +7565,491 @@ def test_reproducers(
     assert says_ in capsys.readouterr().err
     runner.write_text(good)
     assert _tree(root) == old
+
+
+def test_migration_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # the report's two forms from a small set, its ranges and order, --check on
+    # each way a file can differ, and the exit status
+    import battery
+    import migration
+    from migration import Case, Cmp, Found, Out, Repro, Sem, _ranges
+    from translations import Trans
+
+    names = ["s0001", "s0002", "s0003", "s0005", "s0006", "zero", "pattern16"]
+    assert _ranges(names) == "s0001-s0003 s0005-s0006 zero pattern16"
+    assert _ranges(["s0009", "s0010", "s0012"]) == "s0009-s0010 s0012"
+    assert _ranges([]) == ""
+
+    out = tmp_path / "out"
+    monkeypatch.setattr(migration, "_OUT", str(out))
+    monkeypatch.setattr(migration, "_commit", lambda d: f"of {Path(d).name}")
+
+    def main_(*args: str) -> tuple[object, str, str]:
+        monkeypatch.setattr(sys, "argv", ["migration.py", *args])
+        code: object = 0
+        try:
+            migration.main()
+        except SystemExit as e:
+            code = e.code
+        got = capsys.readouterr()
+        return code, got.out, got.err
+
+    # a run of two test cases by two translators, as run_cases gives it
+    (tmp_path / "f").mkdir()
+    fake = _cando_fake(tmp_path / "f", monkeypatch, {"a_lib": "", "b_lib": ""})
+    roots = {"fetch_battery.sh": str(fake), "fetch_translations.sh": "none"}
+    monkeypatch.setattr(migration, "_fetch", lambda s: roots[s])
+    tr = Trans("", True, None, False, False, "")
+    read = {"aa": {"a_lib": tr, "b_lib": tr}, "bb": {"a_lib": tr, "b_lib": tr}}
+    read["bb"]["a_lib"] = tr._replace(passed=False)
+    monkeypatch.setattr(migration, "read_all", lambda *_: read)
+    ex = Cmp("exact", [], cls="agrees")
+    near = Cmp("tolerance", [("x", "1", "2")], cls="accepted", entry="P1")
+    off = Cmp("state", [("n", "6", "7")], cls="divergence")
+    said = Cmp("stdout", [("line 1", "'a'", "'0x7ffd1234'")], cls="divergence")
+    und = Cmp("state", [("n", "6", "0")], cls="undefined")
+    c = Out("returned", "", b"", b"", "6\n")
+    ps = [
+        Repro(
+            "aa/a_lib", 1, "n", ["s0003", "s0001"], {}, [c] * 2, [c] * 2, off, 3, False
+        ),
+        Repro("bb/a_lib", 1, "stdout", ["s0002"], {}, [c] * 2, [c] * 2, said, 1, False),
+    ]
+    trap = Sem("undefined", "indexOOB", "49", "go.c:3:1")
+    report = {
+        "a_lib": Case(
+            1005,
+            ["s0001", "s0002", "s0003", "s0005", "zero", "pattern16"],
+            ["s0001", "s0002", "s0003", "s0005", "pattern16"],
+            ["zero"],
+            [],
+            {
+                "aa/a_lib": ("run", "", [off, ex, off, und, ex]),
+                "bb/a_lib": ("run", "", [ex, said, near, und, ex]),
+            },
+            {"s0005": Found(trap, "", "crash SIGSEGV; stdout 'a'; stack-overflow")},
+            [(ps[0], True, "fail"), (ps[1], True, "fail")],
+            {"aa/a_lib.json": b"{}\n", "bb/a_lib.json": b"[]\n", "bb/a_lib.bin": b"1"},
+        ),
+        "b_lib": Case(
+            1,
+            ["s0001"],
+            [],
+            [],
+            ["s0001"],
+            {
+                "aa/b_lib": ("build failed", "error: no", []),
+                "bb/b_lib": ("no symbol", "go", []),
+            },
+            {},
+            [],
+            {},
+        ),
+    }
+    unx: list[list[str]] = []
+    real = migration.run_cases
+
+    def runs(*a: Any) -> tuple[list[list[str]], dict[str, Case]]:
+        # the report reduces
+        assert a[4]
+        return list(unx), {n: report[n] for n, *_ in a[1]}
+
+    monkeypatch.setattr(migration, "run_cases", runs)
+    assert main_() == (0, "", "")
+    md = (out / "migration.md").read_text()
+    lines = md.splitlines()
+    assert lines[2:4] == ["battery commit: of battery", "translations commit: of none"]
+    for ln in (
+        "- distinct inputs: 7",
+        "- distinct inputs given to the translations: 5",
+        "- translations run: 2",
+        "- translations not run: 2",
+        "- inputs run, each once for each translation: 10",
+        "- inputs exact: 4",
+        "- inputs accepted by P1: 1",
+        "- inputs divergence: 3",
+        "- divergence groups, a reproducer each: 2",
+        "- published passes with a divergence, translations: 1",
+        "- test cases whose every translation that builds ran, and was judged on"
+        " every input: 1",
+    ):
+        assert ln in lines, ln
+    assert _md_rows(md, "Translators") == [
+        ["aa", "1", "1", "5", "2", "0", "0", "1", "0", "0", "2", "1", "1"],
+        ["bb", "1", "1", "5", "2", "1", "0", "1", "0", "0", "1", "1", "0"],
+    ]
+    assert _md_rows(md, "Test cases") == [
+        ["a_lib", "1,005", "6", "5", "2", "0", "10", "4", "1", "0", "2", "0", "0", "3"]
+        + ["2"],
+        ["b_lib", "1", "1", "0", "0", "2", "0", *["0"] * 8],
+    ]
+    # each group, its result without the address, and its files
+    assert _md_rows(md, "Divergences") == [
+        ["aa", "a_lib", "1", "2", "state n", "6", "7", "reproducers/aa/a_lib.json"]
+        + ["fail"],
+        ["bb", "a_lib", "1", "1", "stdout line 1", "'a'", "'_'"]
+        + ["reproducers/bb/a_lib.json reproducers/bb/a_lib.bin", "fail"],
+    ]
+    # a published pass with a divergence, and not a published fail
+    assert _md_rows(md, "Published passes with a divergence") == [
+        ["aa", "a_lib", "2", "1"]
+    ]
+    assert _md_rows(md, "Undefined inputs") == [
+        ["a_lib", "indexOOB", "49", "go.c:3:1", "1", "s0005"]
+        + ["crash SIGSEGV; stdout 'a'", "stack-overflow"]
+    ]
+    # one not built, with its reason
+    assert _md_rows(md, "Translations not run") == [
+        ["aa", "b_lib", "build failed", "error: no"],
+        ["bb", "b_lib", "no symbol", "go"],
+    ]
+    one = json.loads((out / "migration" / "a_lib.json").read_text())
+    assert list(one) == [
+        "test case",
+        "files",
+        "distinct inputs",
+        "given to the translations",
+        "the C does not finish",
+        "refused by the driver",
+        "translations",
+        "divergence groups",
+        "undefined",
+        "unjudged",
+        "semantics defects",
+    ]
+    assert one["given to the translations"] == "s0001-s0003 s0005 pattern16"
+    assert one["the C does not finish"] == "zero"
+    classes = {t: v["classes"] for t, v in one["translations"].items()}
+    cols = migration._cols(migration.read_policy(migration._POLICY))
+    assert [list(v) for v in classes.values()] == [cols] * 2
+    none = dict.fromkeys(["unspecified", "unjudged", "semantics defect"], "")
+    assert classes == {
+        "aa": {
+            "exact": "s0002 pattern16",
+            "accepted by P1": "",
+            **none,
+            "undefined": "s0005",
+            "divergence": "s0001 s0003",
+        },
+        "bb": {
+            "exact": "s0001 pattern16",
+            "accepted by P1": "s0003",
+            **none,
+            "undefined": "s0005",
+            "divergence": "s0002",
+        },
+    }
+    assert one["undefined"] == {
+        "s0005": {
+            "trap": "indexOOB",
+            "j2": "49",
+            "loc": "go.c:3:1",
+            "did": "crash SIGSEGV; stdout 'a'",
+            "check": "stack-overflow",
+        }
+    }
+    groups = one["divergence groups"]
+    assert [(g["translator"], g["names"], g["reduced from"]) for g in groups] == [
+        ("aa", "s0001 s0003", "s0003"),
+        ("bb", "s0002", "s0002"),
+    ]
+    two = json.loads((out / "migration" / "b_lib.json").read_text())
+    assert two["translations"] == {
+        "aa": {"published": "pass", "outcome": "build failed", "why": "error: no"},
+        "bb": {"published": "pass", "outcome": "no symbol", "why": "go"},
+    }
+    assert (out / "reproducers" / "bb" / "a_lib.bin").read_bytes() == b"1"
+
+    # the same bytes again, and --check passes them
+    old = _tree(out)
+    assert main_() == (0, "", "")
+    assert _tree(out) == old
+    assert main_("--check") == (0, "", "")
+    # a file changed, missing or one too many: a diff, exit 1, nothing written
+    path = out / "migration.md"
+    path.write_text(md.replace("of battery", "of x"))
+    code, said_, _ = main_("--check")
+    assert code == 1
+    assert "\n-battery commit: of x\n+battery commit: of battery\n" in said_
+    assert said_.startswith("--- ") and "migration.md (regenerated)\n" in said_
+    assert "of x" in path.read_text()
+    # with a name, that test case's files alone
+    assert main_("--check", "a_lib") == (0, "", "")
+    (out / "migration" / "b_lib.json").unlink()
+    code, said_, _ = main_("--check", "b_lib")
+    assert code == 1 and said_.startswith("--- /dev/null\n+++ ")
+    assert "b_lib.json (regenerated)\n" in said_ and "migration.md" not in said_
+    extra = out / "reproducers" / "zz" / "a_lib-2.json"
+    extra.parent.mkdir()
+    extra.write_text("{}\n")
+    code, said_, _ = main_("--check", "a_lib")
+    assert code == 1 and "a_lib-2.json\n+++ /dev/null\n@@ -1 +0,0 @@\n-{}\n" in said_
+    assert main_("--check", "a_lib", "--battery", "x")[0] == 2
+    assert main_("--check", "aa/a_lib")[0] == 2
+    # a binary file by its bytes
+    (out / "reproducers" / "bb" / "a_lib.bin").write_bytes(b"2")
+    code, said_, _ = main_("--check")
+    assert code == 1 and "\n-32\n+31\n" in said_
+    # the run writes them all again, and one no longer made goes
+    assert main_() == (0, "", "")
+    assert _tree(out) == old
+    # an unexplained defect and an unconfirmed reproducer fail it; a divergence
+    # does not
+    for why in (
+        ["b_lib: returns", "no entry"],
+        ["aa/a_lib", "not confirmed by the runner, the C: fail"],
+    ):
+        unx[:] = [why]
+        for args in [(), ("--check",)]:
+            code, _, err = main_(*args)
+            assert code == 1 and err == f"unexplained: {': '.join(why)}\n", args
+    assert _tree(out) == old
+    unx.clear()
+    # a file of a megabyte or more stops it
+    n = len((out / "migration.md").read_bytes())
+    monkeypatch.setattr(migration, "_MB", n)
+    assert main_()[0] == f"battery: migration.md: {n} bytes, not less than {n}"
+    monkeypatch.setattr(migration, "_MB", 1 << 20)
+    code, said_, _ = main_("--help")
+    assert code == 0
+    for opt in ("--battery", "--root", "--reduce", "--check", "name"):
+        assert f"  {opt}" in said_, opt
+
+    # the whole, twice, by a runner and libraries gcc builds: one translation
+    # with a bug and a published pass, one with a bug and a published fail, one
+    # not built; the semantics is built before HOME is another
+    battery._build()
+    monkeypatch.setattr(migration, "run_cases", real)
+    shutil.rmtree(out)
+    (tmp_path / "e").mkdir()
+    (tmp_path / "a").mkdir()
+    text = _says(tmp_path / "a" / "c", _child(11), _NOT_MADE, 5)
+    say = 'printf \'{"%s":{%s}}\' "$v" '
+    fails = '"result":"VectorComparisonFailed","diff":"Stdout diff: a"'
+    text = (
+        'for a; do [ "$b" = -v ] && v=$a; b=$a; done\n'
+        f"case \"$*\" in *--rust*) {say}'{fails}'; exit 1;;"
+        f' *-v*) {say}\'"result":"Pass"\'; exit 0;; esac\n{text}'
+    )
+    roots["fetch_battery.sh"] = str(
+        _cando_fake(tmp_path / "e", monkeypatch, {"a_lib": text})
+    )
+    read.clear()
+    read |= {t: {"a_lib": tr._replace(passed=t == "aa")} for t in ("aa", "bb", "cc")}
+    less = _SUM.replace("return ", "return n > 20 ? x : ")
+
+    def build(trs: dict[str, Trans], _: object, d: str) -> dict[str, tuple[str, str]]:
+        for at in trs:
+            to = Path(d, at, "translated_rust", "target", "release")
+            if at[0] != "c":
+                _native_lib(to, less, "/dev/null")
+        return {
+            at: ("build failed", "error: no") if at[0] == "c" else ("built", "")
+            for at in trs
+        }
+
+    monkeypatch.setattr(migration, "build_all", build)
+    monkeypatch.setattr(migration, "_SHARES", {"raw": 1, "shaped": 12, "vector": 1})
+    assert main_()[0] == 0
+    first = _tree(out)
+    assert main_("--check")[0] == 0
+    assert _tree(out) == first
+    md = (out / "migration.md").read_text()
+    assert [r[:2] for r in _md_rows(md, "Divergences")] == [
+        ["aa", "a_lib"],
+        ["bb", "a_lib"],
+    ]
+    assert [r[:2] for r in _md_rows(md, "Published passes with a divergence")] == [
+        ["aa", "a_lib"]
+    ]
+    assert _md_rows(md, "Translations not run") == [
+        ["cc", "a_lib", "build failed", "error: no"]
+    ]
+    assert sorted(k for k, v in first.items() if v is not None) == [
+        "migration.md",
+        "migration/a_lib.json",
+        "reproducers/aa/a_lib.json",
+        "reproducers/bb/a_lib.json",
+    ]
+
+
+def _expand(s: str) -> list[str]:
+    # input names from the report's ranges
+    out = []
+    for w in s.split():
+        a, _, b = w.partition("-")
+        out += [f"s{i:04}" for i in range(int(a[1:]), int(b[1:]) + 1)] if b else [w]
+    return out
+
+
+def _summary(md: str) -> dict[str, str]:
+    # the report's summary, each line's number by its label
+    lines = md.partition("\n## Summary\n\n")[2].split("\n\n")[0].splitlines()
+    return dict(ln[2:].rsplit(": ", 1) for ln in lines)
+
+
+def test_migration_results() -> None:
+    # the committed report agrees with itself, the translations' results, the
+    # policy and its reproducers
+    import migration
+    from battery_lib import load_lib_vector
+
+    d = Path(_ROOT, "bench", "battery01")
+    md = (d / "migration.md").read_text()
+    cases = [r[0] for r in _md_rows((d / "lib-results.md").read_text(), "Test cases")]
+    each = {p.stem: json.loads(p.read_text()) for p in (d / "migration").glob("*.json")}
+    # a file a test case, and none of a megabyte
+    assert sorted(each) == sorted(cases) and len(cases) == 80
+    for p in [d / "migration.md", *(d / "migration").rglob("*")]:
+        assert p.stat().st_size < 1 << 20, p
+    for p in (d / "reproducers").rglob("*"):
+        assert p.stat().st_size < 1 << 20, p
+    pol = migration.read_policy(migration._POLICY)
+    cols = migration._cols(pol)
+    assert [c.removeprefix("accepted by ") for c in cols[1 : 1 + len(pol)]] == [
+        e.id for e in pol.values()
+    ]
+    trans: dict[str, dict[str, Any]] = {}
+    for n, v in each.items():
+        assert v["test case"] == n
+        given = _expand(v["given to the translations"])
+        own = [*given, *_expand(v["the C does not finish"])]
+        own += _expand(v["refused by the driver"])
+        assert len(set(own)) == len(own) == v["distinct inputs"], n
+        for t, row in v["translations"].items():
+            trans[f"{t}/{n}"] = row
+            if row["outcome"] != "run":
+                assert row["outcome"] in ("build failed", "excluded", "no symbol")
+                assert row["why"], (t, n)
+                continue
+            # each input in one class, the classes in their order
+            assert list(row["classes"]) == cols, (t, n)
+            got = [x for k in cols for x in _expand(row["classes"][k])]
+            assert sorted(got) == sorted(given) and row["inputs run"] == len(got)
+        for x, u in v["undefined"].items():
+            assert list(u) == ["trap", "j2", "loc", "did", "check"], (n, x)
+            assert all(u.values()), (n, x)
+        for w in v["unjudged"] + v["semantics defects"]:
+            assert w["distinct inputs"] == len(_expand(w["names"])), (n, w)
+        for w in v["semantics defects"]:
+            assert w["cause"] != "unexplained", (n, w)
+
+    # every translation of the translations' results, run or not
+    tm = _md_rows((d / "translations.md").read_text(), "Translations")
+    assert sorted(f"{r[0]}/{r[1]}" for r in tm) == sorted(trans)
+    for r in tm:
+        row = trans[f"{r[0]}/{r[1]}"]
+        assert row["published"] == r[5], r
+        if r[3] in ("build failed", "excluded"):
+            assert row["outcome"] == r[3], r
+        else:
+            assert row["outcome"] in ("run", "no symbol"), r
+
+    # the markdown's tables are the sums of the files'
+    def nums(rows: list[dict[str, Any]]) -> list[int]:
+        run = [r for r in rows if r["outcome"] == "run"]
+        div = [r for r in run if r["classes"]["divergence"]]
+        own = [len(run), len(rows) - len(run), sum(r["inputs run"] for r in run)]
+        own += [sum(len(_expand(r["classes"][k])) for r in run) for k in cols]
+        return own + [len(div), sum(r["published"] == "pass" for r in div)]
+
+    def f(xs: list[int]) -> list[str]:
+        return [f"{x:,}" for x in xs]
+
+    ts = sorted({at.split("/")[0] for at in trans})
+    assert _md_rows(md, "Translators") == [
+        [t, *f(nums([v for at, v in trans.items() if at.startswith(f"{t}/")]))]
+        for t in ts
+    ]
+    by = {r[0]: r[1:] for r in _md_rows(md, "Test cases")}
+    assert sorted(by) == sorted(each)
+    for n, v in each.items():
+        top = [v["files"], v["distinct inputs"]]
+        top.append(len(_expand(v["given to the translations"])))
+        assert by[n] == f([*top, *nums(list(v["translations"].values()))[:-1]]), n
+    says = _summary(md)
+    tot = nums(list(trans.values()))
+    for k, x in [
+        ("test cases", 80),
+        ("files", sum(v["files"] for v in each.values())),
+        ("distinct inputs", sum(v["distinct inputs"] for v in each.values())),
+        ("translations", len(trans)),
+        ("translations run", tot[0]),
+        ("translations not run", tot[1]),
+        ("inputs run, each once for each translation", tot[2]),
+        *((f"inputs {c}", x) for c, x in zip(cols, tot[3:])),
+        ("translations with a divergence", tot[-2]),
+        ("published passes with a divergence, translations", tot[-1]),
+    ]:
+        assert says[k] == f"{x:,}", k
+
+    # each group's reproducer is there and reads, and each file is a group's
+    groups = [(n, g) for n, v in each.items() for g in v["divergence groups"]]
+    assert says["divergence groups, a reproducer each"] == f"{len(groups):,}"
+    assert len(_md_rows(md, "Divergences")) == len(groups)
+    named = {f"{g['translator']}/{n}" for n, g in groups}
+    assert named == {
+        at for at, v in trans.items() if v.get("classes", {}).get("divergence")
+    }
+    files = set()
+    for n, g in groups:
+        assert g["reproducer"] and "not confirmed" not in g["the runner"], (n, g)
+        for k in g["reproducer"]:
+            files.add(k)
+            p = d / k
+            if p.suffix == ".json":
+                own = json.loads(p.read_text())
+                if "lib_state_in" in own:
+                    load_lib_vector(str(p), k)
+                else:
+                    assert own["why"] and p.with_suffix(".bin").exists(), k
+    have = {
+        str(p.relative_to(d)) for p in (d / "reproducers").rglob("*") if p.is_file()
+    }
+    assert have == files
+    # each published pass listed is one, with a divergence
+    rows = _md_rows(md, "Published passes with a divergence")
+    tm_ = {f"{r[0]}/{r[1]}": r for r in tm}
+    assert [f"{r[0]}/{r[1]}" for r in rows] == [
+        at
+        for at in sorted(trans, key=lambda a: a.split("/"))
+        if tm_[at][5] == "pass" and at in named
+    ]
+    assert len(rows) == tot[-1]
+    # the translations not run, with their reasons
+    assert _md_rows(md, "Translations not run") == [
+        [*at.split("/"), v["outcome"], v["why"]]
+        for at, v in sorted(trans.items(), key=lambda a: a[0].split("/"))
+        if v["outcome"] != "run"
+    ]
+
+
+def test_migration_counts() -> None:
+    # the numbers in README.md and docs/semantics.md are the report's
+    import migration
+    from battery import _subsection
+
+    def text(*p: str) -> str:
+        return Path(_ROOT, *p).read_text()
+
+    says = _summary(text("bench", "battery01", "migration.md"))
+    readme = " ".join(text("README.md").split())
+    doc = " ".join(_subsection(text("docs", "semantics.md"), migration._HEAD).split())
+    assert doc
+    for k, form in [
+        ("test cases", "{} library programs"),
+        ("distinct inputs", "{} distinct inputs"),
+        ("translations run", "{} translations"),
+        ("inputs run, each once for each translation", "{} inputs in all"),
+        ("inputs divergence", "{} diverge"),
+        ("divergence groups, a reproducer each", "{} groups"),
+        ("translations with a divergence", "{} translations have a divergence"),
+        ("published passes with a divergence, translations", "{} published passes"),
+    ]:
+        assert form.format(says[k]) in readme, k
+        assert form.format(says[k]) in doc, k
+    assert "(`bench/battery01/migration.md`)" in readme
+    for gone in ("*(List planned.)*", "*(Compiled-C result planned.)*"):
+        assert gone not in readme

@@ -1,0 +1,13 @@
+{
+  "lib_state_in": {
+    "x": 0,
+    "y": 2
+  },
+  "lib_state_out": {
+    "x": 0,
+    "y": 2
+  },
+  "stdout": {
+    "pattern": "loop\ny\ny\n"
+  }
+}

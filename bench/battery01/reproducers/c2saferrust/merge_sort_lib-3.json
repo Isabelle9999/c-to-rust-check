@@ -1,0 +1,39 @@
+{
+  "lib_state_in": {
+    "a": [
+      {
+        "texture_id": 0,
+        "sort_bits": 1
+      },
+      {
+        "texture_id": 0,
+        "sort_bits": 0
+      }
+    ],
+    "b": [],
+    "size": 2
+  },
+  "lib_state_out": {
+    "a": [
+      {
+        "texture_id": 0,
+        "sort_bits": 0
+      },
+      {
+        "texture_id": 0,
+        "sort_bits": 1
+      }
+    ],
+    "b": [
+      {
+        "texture_id": 0,
+        "sort_bits": 1
+      },
+      {
+        "texture_id": 0,
+        "sort_bits": 0
+      }
+    ],
+    "size": 2
+  }
+}

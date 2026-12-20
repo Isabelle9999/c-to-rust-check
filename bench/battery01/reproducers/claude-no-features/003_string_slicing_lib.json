@@ -1,0 +1,17 @@
+{
+  "lib_state_in": {
+    "mystr": [],
+    "start_ptr": -24609,
+    "stop_ptr": null,
+    "returns": 0
+  },
+  "lib_state_out": {
+    "mystr": [],
+    "start_ptr": -24609,
+    "stop_ptr": null,
+    "returns": 1
+  },
+  "stdout": {
+    "pattern": "Error: start is off the end of the string!\n"
+  }
+}

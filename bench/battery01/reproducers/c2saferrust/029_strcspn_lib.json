@@ -1,0 +1,17 @@
+{
+  "lib_state_in": {
+    "s1": [
+      1
+    ],
+    "s2": []
+  },
+  "lib_state_out": {
+    "s1": [
+      1
+    ],
+    "s2": []
+  },
+  "stdout": {
+    "pattern": "1\n"
+  }
+}

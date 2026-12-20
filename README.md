@@ -33,7 +33,6 @@ same output and exit status as the C on every input where C's behavior is
 defined, except for differences declared in a list, such as aborting where C
 would wrap around. Every report cites the entry that excused a difference, so
 intended changes stay visible instead of being counted as bugs or hidden.
-*(List planned.)*
 
 **Undefined behavior, labeled from the source.** Every run of the C ends in
 one of three ways: defined, with its result; undefined, with the C11 Annex J.2
@@ -41,14 +40,13 @@ entry and source line; or stopped by a resource limit. For an undefined
 input, the report gives the label and what the compiled C did, so a project
 can require the Rust to match it or accept any result. Undefined inputs are
 never silently skipped and never counted as translation bugs.
-*(Compiled-C result planned.)*
 
 **Inputs beyond the tests.** The C and the Rust both run natively on generated
 boundary and random inputs, which is fast and covers all of C. The semantics
 runs where a verdict is needed: on every input where they disagree and every
 input a sanitizer cannot settle. It decides each case as a translation bug or
 undefined behavior, and each bug is reduced to a small reproducer.
-*(Harness planned.)*
+*(Semantics on agreeing inputs a sanitizer cannot settle planned.)*
 
 **Proof across the two languages.** Rust has no formal semantics, but safe
 Rust has a model in Lean. With the C also in Lean, the two can be related by a
@@ -104,6 +102,13 @@ proved.
   were built under one pinned toolchain, and the 1,123 that build were run on
   those vectors. 1,295 reproduce their published result and 65 differ, each
   with its cause recorded (`bench/battery01/translations.md`).
+- Seeded inputs beyond those vectors, for the same 80 library programs:
+  59,126 distinct inputs, each run natively on the C and on the 1,110
+  translations that build and have the function, 811,070 inputs in all.
+  8,351 diverge from the C where it is defined, in 74 groups, each reduced to
+  a reproducer; 58 translations have a divergence, 33 published passes among
+  them. Each undefined input has its Annex J.2 entry and what the compiled C
+  did there (`bench/battery01/migration.md`).
 
 ## Coverage
 

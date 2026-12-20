@@ -1,0 +1,17 @@
+{
+  "why": "the C's output is not UTF-8",
+  "bits_in": {
+    "mystr": "1 80",
+    "start_ptr": "0",
+    "stop_ptr": "0",
+    "returns": "0"
+  },
+  "outcome": "returned",
+  "bits_out": {
+    "mystr": "1 80",
+    "start_ptr": "0",
+    "stop_ptr": "0",
+    "returns": "0"
+  },
+  "stdout": "\u0080\n"
+}

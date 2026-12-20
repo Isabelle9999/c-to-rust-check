@@ -1,0 +1,207 @@
+{
+  "test case": "next_double_lib",
+  "files": 1005,
+  "distinct inputs": 982,
+  "given to the translations": "s0001-s0077 s0079-s0534 s0536-s0635 s0637-s0739 s0741-s0778 s0780-s0782 s0784-s0786 s0788-s0847 s0849-s0864 s0866-s0883 s0885-s0918 s0920-s0929 s0932-s0946 s0949-s0956 s0958-s0963 s0965-s0974 s0977-s0979 s0981-s1000 pattern16 pattern64",
+  "the C does not finish": "",
+  "refused by the driver": "",
+  "translations": {
+    "c2rust": {
+      "published": "pass",
+      "outcome": "build failed",
+      "why": "error[E0554]: `#![feature]` may not be used on the stable release channel"
+    },
+    "c2saferrust": {
+      "published": "pass",
+      "outcome": "build failed",
+      "why": "error[E0554]: `#![feature]` may not be used on the stable release channel"
+    },
+    "claude": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 982,
+      "classes": {
+        "exact": "s0001-s0077 s0079-s0534 s0536-s0635 s0637-s0739 s0741-s0778 s0780-s0782 s0784-s0786 s0788-s0847 s0849-s0864 s0866-s0883 s0885-s0918 s0920-s0929 s0932-s0946 s0949-s0956 s0958-s0963 s0965-s0974 s0977-s0979 s0981-s1000 pattern16 pattern64",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "claude-combined": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 982,
+      "classes": {
+        "exact": "s0001-s0077 s0079-s0534 s0536-s0635 s0637-s0739 s0741-s0778 s0780-s0782 s0784-s0786 s0788-s0847 s0849-s0864 s0866-s0883 s0885-s0918 s0920-s0929 s0932-s0946 s0949-s0956 s0958-s0963 s0965-s0974 s0977-s0979 s0981-s1000 pattern16 pattern64",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "claude-cross-prompt": {
+      "published": "fail",
+      "outcome": "build failed",
+      "why": "no shared library libnext_double_lib.so"
+    },
+    "claude-minimal": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 982,
+      "classes": {
+        "exact": "s0001-s0077 s0079-s0534 s0536-s0635 s0637-s0739 s0741-s0778 s0780-s0782 s0784-s0786 s0788-s0847 s0849-s0864 s0866-s0883 s0885-s0918 s0920-s0929 s0932-s0946 s0949-s0956 s0958-s0963 s0965-s0974 s0977-s0979 s0981-s1000 pattern16 pattern64",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "claude-no-features": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 982,
+      "classes": {
+        "exact": "s0001-s0077 s0079-s0534 s0536-s0635 s0637-s0739 s0741-s0778 s0780-s0782 s0784-s0786 s0788-s0847 s0849-s0864 s0866-s0883 s0885-s0918 s0920-s0929 s0932-s0946 s0949-s0956 s0958-s0963 s0965-s0974 s0977-s0979 s0981-s1000 pattern16 pattern64",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "claude-no-iter": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 982,
+      "classes": {
+        "exact": "s0001-s0077 s0079-s0534 s0536-s0635 s0637-s0739 s0741-s0778 s0780-s0782 s0784-s0786 s0788-s0847 s0849-s0864 s0866-s0883 s0885-s0918 s0920-s0929 s0932-s0946 s0949-s0956 s0958-s0963 s0965-s0974 s0977-s0979 s0981-s1000 pattern16 pattern64",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "claude-no-subtask": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 982,
+      "classes": {
+        "exact": "s0001-s0077 s0079-s0534 s0536-s0635 s0637-s0739 s0741-s0778 s0780-s0782 s0784-s0786 s0788-s0847 s0849-s0864 s0866-s0883 s0885-s0918 s0920-s0929 s0932-s0946 s0949-s0956 s0958-s0963 s0965-s0974 s0977-s0979 s0981-s1000 pattern16 pattern64",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "codex-gpt54": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 982,
+      "classes": {
+        "exact": "s0001-s0077 s0079-s0534 s0536-s0635 s0637-s0739 s0741-s0778 s0780-s0782 s0784-s0786 s0788-s0847 s0849-s0864 s0866-s0883 s0885-s0918 s0920-s0929 s0932-s0946 s0949-s0956 s0958-s0963 s0965-s0974 s0977-s0979 s0981-s1000 pattern16 pattern64",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "codex-gpt55": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 982,
+      "classes": {
+        "exact": "s0001-s0077 s0079-s0534 s0536-s0635 s0637-s0739 s0741-s0778 s0780-s0782 s0784-s0786 s0788-s0847 s0849-s0864 s0866-s0883 s0885-s0918 s0920-s0929 s0932-s0946 s0949-s0956 s0958-s0963 s0965-s0974 s0977-s0979 s0981-s1000 pattern16 pattern64",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "gemini-3.1-pro-preview": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 982,
+      "classes": {
+        "exact": "s0001-s0077 s0079-s0534 s0536-s0635 s0637-s0739 s0741-s0778 s0780-s0782 s0784-s0786 s0788-s0847 s0849-s0864 s0866-s0883 s0885-s0918 s0920-s0929 s0932-s0946 s0949-s0956 s0958-s0963 s0965-s0974 s0977-s0979 s0981-s1000 pattern16 pattern64",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "gpt-5.4": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 982,
+      "classes": {
+        "exact": "s0001-s0077 s0079-s0534 s0536-s0635 s0637-s0739 s0741-s0778 s0780-s0782 s0784-s0786 s0788-s0847 s0849-s0864 s0866-s0883 s0885-s0918 s0920-s0929 s0932-s0946 s0949-s0956 s0958-s0963 s0965-s0974 s0977-s0979 s0981-s1000 pattern16 pattern64",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "kimi": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 982,
+      "classes": {
+        "exact": "s0001-s0077 s0079-s0534 s0536-s0635 s0637-s0739 s0741-s0778 s0780-s0782 s0784-s0786 s0788-s0847 s0849-s0864 s0866-s0883 s0885-s0918 s0920-s0929 s0932-s0946 s0949-s0956 s0958-s0963 s0965-s0974 s0977-s0979 s0981-s1000 pattern16 pattern64",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "kiro": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 982,
+      "classes": {
+        "exact": "s0001-s0077 s0079-s0534 s0536-s0635 s0637-s0739 s0741-s0778 s0780-s0782 s0784-s0786 s0788-s0847 s0849-s0864 s0866-s0883 s0885-s0918 s0920-s0929 s0932-s0946 s0949-s0956 s0958-s0963 s0965-s0974 s0977-s0979 s0981-s1000 pattern16 pattern64",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "laertes": {
+      "published": "pass",
+      "outcome": "build failed",
+      "why": "error[E0554]: `#![feature]` may not be used on the stable release channel"
+    },
+    "smartc2rust": {
+      "published": "fail",
+      "outcome": "build failed",
+      "why": "error: smartc2rust: no translation"
+    }
+  },
+  "divergence groups": [],
+  "undefined": {},
+  "unjudged": [],
+  "semantics defects": []
+}

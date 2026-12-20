@@ -1,0 +1,13 @@
+{
+  "lib_state_in": {
+    "good_data": 0.0,
+    "bad_data": 6.000000212225132e-07
+  },
+  "lib_state_out": {
+    "good_data": 0.0,
+    "bad_data": 6.000000212225132e-07
+  },
+  "stdout": {
+    "pattern": "Calling good()...\n50\nThis would result in a divide by zero\nFinished good()\nCalling bad()...\n166666660\nFinished bad()\n"
+  }
+}

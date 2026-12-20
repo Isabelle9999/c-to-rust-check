@@ -1,0 +1,14 @@
+{
+  "why": "in: exponent: inf has no JSON number",
+  "bits_in": {
+    "base": "4014000000000000",
+    "exponent": "7ff0000000000000",
+    "returns": "0000000000000000"
+  },
+  "outcome": "returned",
+  "bits_out": {
+    "base": "4014000000000000",
+    "exponent": "7ff0000000000000",
+    "returns": "7ff0000000000000"
+  }
+}

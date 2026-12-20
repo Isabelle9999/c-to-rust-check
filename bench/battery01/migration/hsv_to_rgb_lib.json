@@ -1,0 +1,240 @@
+{
+  "test case": "hsv_to_rgb_lib",
+  "files": 1005,
+  "distinct inputs": 1003,
+  "given to the translations": "s0001-s1000 zero pattern16 pattern64",
+  "the C does not finish": "",
+  "refused by the driver": "",
+  "translations": {
+    "c2rust": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1003,
+      "classes": {
+        "exact": "s0001-s0045 s0047-s0073 s0075-s0118 s0120-s0167 s0169-s0203 s0205-s0219 s0221-s0247 s0249-s0295 s0297-s0304 s0307-s0318 s0320-s0346 s0348-s0354 s0356-s0381 s0383-s0424 s0426-s0457 s0459-s0474 s0476-s0480 s0482-s0484 s0486-s0492 s0494-s0518 s0520-s0546 s0548 s0550-s0571 s0573-s0614 s0616-s0703 s0705-s0724 s0726-s0738 s0740-s0864 s0866-s0902 s0904-s0985 s0987-s1000 zero pattern16",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "s0046 s0074 s0119 s0168 s0204 s0220 s0248 s0296 s0305-s0306 s0319 s0347 s0355 s0382 s0425 s0458 s0475 s0481 s0485 s0493 s0519 s0547 s0549 s0572 s0615 s0704 s0725 s0739 s0865 s0903 s0986 pattern64",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "c2saferrust": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1003,
+      "classes": {
+        "exact": "s0001-s0045 s0047-s0073 s0075-s0118 s0120-s0167 s0169-s0203 s0205-s0219 s0221-s0247 s0249-s0295 s0297-s0304 s0307-s0318 s0320-s0346 s0348-s0354 s0356-s0381 s0383-s0424 s0426-s0457 s0459-s0474 s0476-s0480 s0482-s0484 s0486-s0492 s0494-s0518 s0520-s0546 s0548 s0550-s0571 s0573-s0614 s0616-s0703 s0705-s0724 s0726-s0738 s0740-s0864 s0866-s0902 s0904-s0985 s0987-s1000 zero pattern16",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "s0046 s0074 s0119 s0168 s0204 s0220 s0248 s0296 s0305-s0306 s0319 s0347 s0355 s0382 s0425 s0458 s0475 s0481 s0485 s0493 s0519 s0547 s0549 s0572 s0615 s0704 s0725 s0739 s0865 s0903 s0986 pattern64",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "claude": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1003,
+      "classes": {
+        "exact": "s0001-s0045 s0047-s0073 s0075-s0118 s0120-s0167 s0169-s0203 s0205-s0219 s0221-s0247 s0249-s0295 s0297-s0304 s0307-s0318 s0320-s0346 s0348-s0354 s0356-s0381 s0383-s0424 s0426-s0457 s0459-s0474 s0476-s0480 s0482-s0484 s0486-s0492 s0494-s0518 s0520-s0546 s0548 s0550-s0571 s0573-s0614 s0616-s0703 s0705-s0724 s0726-s0738 s0740-s0864 s0866-s0902 s0904-s0985 s0987-s1000 zero pattern16",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "s0046 s0074 s0119 s0168 s0204 s0220 s0248 s0296 s0305-s0306 s0319 s0347 s0355 s0382 s0425 s0458 s0475 s0481 s0485 s0493 s0519 s0547 s0549 s0572 s0615 s0704 s0725 s0739 s0865 s0903 s0986 pattern64",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "claude-combined": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1003,
+      "classes": {
+        "exact": "s0001-s0045 s0047-s0073 s0075-s0118 s0120-s0167 s0169-s0203 s0205-s0219 s0221-s0247 s0249-s0295 s0297-s0304 s0307-s0318 s0320-s0346 s0348-s0354 s0356-s0381 s0383-s0424 s0426-s0457 s0459-s0474 s0476-s0480 s0482-s0484 s0486-s0492 s0494-s0518 s0520-s0546 s0548 s0550-s0571 s0573-s0614 s0616-s0703 s0705-s0724 s0726-s0738 s0740-s0864 s0866-s0902 s0904-s0985 s0987-s1000 zero pattern16",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "s0046 s0074 s0119 s0168 s0204 s0220 s0248 s0296 s0305-s0306 s0319 s0347 s0355 s0382 s0425 s0458 s0475 s0481 s0485 s0493 s0519 s0547 s0549 s0572 s0615 s0704 s0725 s0739 s0865 s0903 s0986 pattern64",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "claude-cross-prompt": {
+      "published": "fail",
+      "outcome": "build failed",
+      "why": "no shared library libhsv_to_rgb_lib.so"
+    },
+    "claude-minimal": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1003,
+      "classes": {
+        "exact": "s0001-s0045 s0047-s0073 s0075-s0118 s0120-s0167 s0169-s0203 s0205-s0219 s0221-s0247 s0249-s0295 s0297-s0304 s0307-s0318 s0320-s0346 s0348-s0354 s0356-s0381 s0383-s0424 s0426-s0457 s0459-s0474 s0476-s0480 s0482-s0484 s0486-s0492 s0494-s0518 s0520-s0546 s0548 s0550-s0571 s0573-s0614 s0616-s0703 s0705-s0724 s0726-s0738 s0740-s0864 s0866-s0902 s0904-s0985 s0987-s1000 zero pattern16",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "s0046 s0074 s0119 s0168 s0204 s0220 s0248 s0296 s0305-s0306 s0319 s0347 s0355 s0382 s0425 s0458 s0475 s0481 s0485 s0493 s0519 s0547 s0549 s0572 s0615 s0704 s0725 s0739 s0865 s0903 s0986 pattern64",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "claude-no-features": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1003,
+      "classes": {
+        "exact": "s0001-s0045 s0047-s0073 s0075-s0118 s0120-s0167 s0169-s0203 s0205-s0219 s0221-s0247 s0249-s0295 s0297-s0304 s0307-s0318 s0320-s0346 s0348-s0354 s0356-s0381 s0383-s0424 s0426-s0457 s0459-s0474 s0476-s0480 s0482-s0484 s0486-s0492 s0494-s0518 s0520-s0546 s0548 s0550-s0571 s0573-s0614 s0616-s0703 s0705-s0724 s0726-s0738 s0740-s0864 s0866-s0902 s0904-s0985 s0987-s1000 zero pattern16",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "s0046 s0074 s0119 s0168 s0204 s0220 s0248 s0296 s0305-s0306 s0319 s0347 s0355 s0382 s0425 s0458 s0475 s0481 s0485 s0493 s0519 s0547 s0549 s0572 s0615 s0704 s0725 s0739 s0865 s0903 s0986 pattern64",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "claude-no-iter": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1003,
+      "classes": {
+        "exact": "s0001-s0045 s0047-s0073 s0075-s0118 s0120-s0167 s0169-s0203 s0205-s0219 s0221-s0247 s0249-s0295 s0297-s0304 s0307-s0318 s0320-s0346 s0348-s0354 s0356-s0381 s0383-s0424 s0426-s0457 s0459-s0474 s0476-s0480 s0482-s0484 s0486-s0492 s0494-s0518 s0520-s0546 s0548 s0550-s0571 s0573-s0614 s0616-s0703 s0705-s0724 s0726-s0738 s0740-s0864 s0866-s0902 s0904-s0985 s0987-s1000 zero pattern16",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "s0046 s0074 s0119 s0168 s0204 s0220 s0248 s0296 s0305-s0306 s0319 s0347 s0355 s0382 s0425 s0458 s0475 s0481 s0485 s0493 s0519 s0547 s0549 s0572 s0615 s0704 s0725 s0739 s0865 s0903 s0986 pattern64",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "claude-no-subtask": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1003,
+      "classes": {
+        "exact": "s0001-s0045 s0047-s0073 s0075-s0118 s0120-s0167 s0169-s0203 s0205-s0219 s0221-s0247 s0249-s0295 s0297-s0304 s0307-s0318 s0320-s0346 s0348-s0354 s0356-s0381 s0383-s0424 s0426-s0457 s0459-s0474 s0476-s0480 s0482-s0484 s0486-s0492 s0494-s0518 s0520-s0546 s0548 s0550-s0571 s0573-s0614 s0616-s0703 s0705-s0724 s0726-s0738 s0740-s0864 s0866-s0902 s0904-s0985 s0987-s1000 zero pattern16",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "s0046 s0074 s0119 s0168 s0204 s0220 s0248 s0296 s0305-s0306 s0319 s0347 s0355 s0382 s0425 s0458 s0475 s0481 s0485 s0493 s0519 s0547 s0549 s0572 s0615 s0704 s0725 s0739 s0865 s0903 s0986 pattern64",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "codex-gpt54": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1003,
+      "classes": {
+        "exact": "s0001-s0045 s0047-s0073 s0075-s0118 s0120-s0167 s0169-s0203 s0205-s0219 s0221-s0247 s0249-s0295 s0297-s0304 s0307-s0318 s0320-s0346 s0348-s0354 s0356-s0381 s0383-s0424 s0426-s0457 s0459-s0474 s0476-s0480 s0482-s0484 s0486-s0492 s0494-s0518 s0520-s0546 s0548 s0550-s0571 s0573-s0614 s0616-s0703 s0705-s0724 s0726-s0738 s0740-s0864 s0866-s0902 s0904-s0985 s0987-s1000 zero pattern16",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "s0046 s0074 s0119 s0168 s0204 s0220 s0248 s0296 s0305-s0306 s0319 s0347 s0355 s0382 s0425 s0458 s0475 s0481 s0485 s0493 s0519 s0547 s0549 s0572 s0615 s0704 s0725 s0739 s0865 s0903 s0986 pattern64",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "codex-gpt55": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1003,
+      "classes": {
+        "exact": "s0001-s0045 s0047-s0073 s0075-s0118 s0120-s0167 s0169-s0203 s0205-s0219 s0221-s0247 s0249-s0295 s0297-s0304 s0307-s0318 s0320-s0346 s0348-s0354 s0356-s0381 s0383-s0424 s0426-s0457 s0459-s0474 s0476-s0480 s0482-s0484 s0486-s0492 s0494-s0518 s0520-s0546 s0548 s0550-s0571 s0573-s0614 s0616-s0703 s0705-s0724 s0726-s0738 s0740-s0864 s0866-s0902 s0904-s0985 s0987-s1000 zero pattern16",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "s0046 s0074 s0119 s0168 s0204 s0220 s0248 s0296 s0305-s0306 s0319 s0347 s0355 s0382 s0425 s0458 s0475 s0481 s0485 s0493 s0519 s0547 s0549 s0572 s0615 s0704 s0725 s0739 s0865 s0903 s0986 pattern64",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "gemini-3.1-pro-preview": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1003,
+      "classes": {
+        "exact": "s0001-s0045 s0047-s0073 s0075-s0118 s0120-s0167 s0169-s0203 s0205-s0219 s0221-s0247 s0249-s0295 s0297-s0304 s0307-s0318 s0320-s0346 s0348-s0354 s0356-s0381 s0383-s0424 s0426-s0457 s0459-s0474 s0476-s0480 s0482-s0484 s0486-s0492 s0494-s0518 s0520-s0546 s0548 s0550-s0571 s0573-s0614 s0616-s0703 s0705-s0724 s0726-s0738 s0740-s0864 s0866-s0902 s0904-s0985 s0987-s1000 zero pattern16",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "s0046 s0074 s0119 s0168 s0204 s0220 s0248 s0296 s0305-s0306 s0319 s0347 s0355 s0382 s0425 s0458 s0475 s0481 s0485 s0493 s0519 s0547 s0549 s0572 s0615 s0704 s0725 s0739 s0865 s0903 s0986 pattern64",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "gpt-5.4": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1003,
+      "classes": {
+        "exact": "s0001-s0045 s0047-s0073 s0075-s0118 s0120-s0167 s0169-s0203 s0205-s0219 s0221-s0247 s0249-s0295 s0297-s0304 s0307-s0318 s0320-s0346 s0348-s0354 s0356-s0381 s0383-s0424 s0426-s0457 s0459-s0474 s0476-s0480 s0482-s0484 s0486-s0492 s0494-s0518 s0520-s0546 s0548 s0550-s0571 s0573-s0614 s0616-s0703 s0705-s0724 s0726-s0738 s0740-s0864 s0866-s0902 s0904-s0985 s0987-s1000 zero pattern16",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "s0046 s0074 s0119 s0168 s0204 s0220 s0248 s0296 s0305-s0306 s0319 s0347 s0355 s0382 s0425 s0458 s0475 s0481 s0485 s0493 s0519 s0547 s0549 s0572 s0615 s0704 s0725 s0739 s0865 s0903 s0986 pattern64",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "kimi": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1003,
+      "classes": {
+        "exact": "s0001-s0045 s0047-s0073 s0075-s0118 s0120-s0167 s0169-s0203 s0205-s0219 s0221-s0247 s0249-s0295 s0297-s0304 s0307-s0318 s0320-s0346 s0348-s0354 s0356-s0381 s0383-s0424 s0426-s0457 s0459-s0474 s0476-s0480 s0482-s0484 s0486-s0492 s0494-s0518 s0520-s0546 s0548 s0550-s0571 s0573-s0614 s0616-s0703 s0705-s0724 s0726-s0738 s0740-s0864 s0866-s0902 s0904-s0985 s0987-s1000 zero pattern16",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "s0046 s0074 s0119 s0168 s0204 s0220 s0248 s0296 s0305-s0306 s0319 s0347 s0355 s0382 s0425 s0458 s0475 s0481 s0485 s0493 s0519 s0547 s0549 s0572 s0615 s0704 s0725 s0739 s0865 s0903 s0986 pattern64",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "kiro": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1003,
+      "classes": {
+        "exact": "s0001-s0045 s0047-s0073 s0075-s0118 s0120-s0167 s0169-s0203 s0205-s0219 s0221-s0247 s0249-s0295 s0297-s0304 s0307-s0318 s0320-s0346 s0348-s0354 s0356-s0381 s0383-s0424 s0426-s0457 s0459-s0474 s0476-s0480 s0482-s0484 s0486-s0492 s0494-s0518 s0520-s0546 s0548 s0550-s0571 s0573-s0614 s0616-s0703 s0705-s0724 s0726-s0738 s0740-s0864 s0866-s0902 s0904-s0985 s0987-s1000 zero pattern16",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "s0046 s0074 s0119 s0168 s0204 s0220 s0248 s0296 s0305-s0306 s0319 s0347 s0355 s0382 s0425 s0458 s0475 s0481 s0485 s0493 s0519 s0547 s0549 s0572 s0615 s0704 s0725 s0739 s0865 s0903 s0986 pattern64",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "laertes": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1003,
+      "classes": {
+        "exact": "s0001-s0045 s0047-s0073 s0075-s0118 s0120-s0167 s0169-s0203 s0205-s0219 s0221-s0247 s0249-s0295 s0297-s0304 s0307-s0318 s0320-s0346 s0348-s0354 s0356-s0381 s0383-s0424 s0426-s0457 s0459-s0474 s0476-s0480 s0482-s0484 s0486-s0492 s0494-s0518 s0520-s0546 s0548 s0550-s0571 s0573-s0614 s0616-s0703 s0705-s0724 s0726-s0738 s0740-s0864 s0866-s0902 s0904-s0985 s0987-s1000 zero pattern16",
+        "accepted by P1": "",
+        "unspecified": "",
+        "undefined": "",
+        "unjudged": "s0046 s0074 s0119 s0168 s0204 s0220 s0248 s0296 s0305-s0306 s0319 s0347 s0355 s0382 s0425 s0458 s0475 s0481 s0485 s0493 s0519 s0547 s0549 s0572 s0615 s0704 s0725 s0739 s0865 s0903 s0986 pattern64",
+        "semantics defect": "",
+        "divergence": ""
+      }
+    },
+    "smartc2rust": {
+      "published": "fail",
+      "outcome": "build failed",
+      "why": "error: smartc2rust: no translation"
+    }
+  },
+  "divergence groups": [],
+  "undefined": {},
+  "unjudged": [
+    {
+      "verdict": "rejected, RejectUnsupported(math.h's floorf), lib.c:19:14",
+      "distinct inputs": 32,
+      "names": "s0046 s0074 s0119 s0168 s0204 s0220 s0248 s0296 s0305-s0306 s0319 s0347 s0355 s0382 s0425 s0458 s0475 s0481 s0485 s0493 s0519 s0547 s0549 s0572 s0615 s0704 s0725 s0739 s0865 s0903 s0986 pattern64"
+    }
+  ],
+  "semantics defects": []
+}
