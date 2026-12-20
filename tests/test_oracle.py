@@ -5487,3 +5487,445 @@ def test_translation_counts() -> None:
         f"{same:,} results are the published ones and {differ} differ",
     ):
         assert s in doc, s
+
+
+def _runner(fields: list[Any], structs: Any = None, enums: Any = None) -> Any:
+    from battery_lib import Runner
+
+    return Runner(fields, "go", [], None, structs or {}, enums or {}, None)
+
+
+def test_fuzz_decode(tmp_path: Path) -> None:
+    # bytes by hand for every type, as the arbitrary crate reads them, and
+    # encode's bytes decoded back
+    import random
+    import tomllib
+
+    from battery_lib import _FLOATS, _INTS, read_runner, write_text
+    from migration import _SPECIAL, _Draw, decode, encode
+
+    # the version decode was written from, in every runner
+    locks = list(Path(_ROOT, "bench", "battery01", "locks", "runner").glob("*.lock"))
+    assert len(locks) == 80
+    for p in locks:
+        pkgs = tomllib.loads(p.read_text())["package"]
+        vers = {k["name"]: k["version"] for k in pkgs if "arbitrary" in k["name"]}
+        assert vers == {"arbitrary": "1.5.0", "derive_arbitrary": "1.5.0"}, p.name
+
+    structs = {"P": [("x", ("f32",)), ("t", ("[]", ("u8",), 2))]}
+    enums = {"K": ["A", "B", "C"], "One": ["A"]}
+    vec, opt, kind = ("Vec", ("u8",)), ("Option", ("c_int",)), ("enum", "K")
+    grid = ("[]", ("[]", ("struct", "P"), 2), 1)
+    cases: list[tuple[Any, bytes, Any]] = [
+        (("c_char",), b"\xff", -1),
+        (("c_uchar",), b"\xff", 255),
+        (("c_ushort",), b"\1\2", 0x201),
+        (("c_int",), b"\xfe\xff\xff\xff", -2),
+        (("c_uint",), b"\xfe\xff\xff\xff", 4294967294),
+        (("c_ulonglong",), b"\1\0\0\0\0\0\0\x80", (1 << 63) + 1),
+        (("i16",), b"\0\x80", -32768),
+        (("i32",), b"\1\2\3\4", 0x4030201),
+        (("u8",), b"\x80", 128),
+        (("u16",), b"\0\x80", 32768),
+        (("u32",), b"\1\2\3\x84", 0x84030201),
+        (("u64",), b"\1\2\3\4\5\6\7\x88", 0x8807060504030201),
+        (("usize",), b"\1\2\3\4\5\6\7\x88", 0x8807060504030201),
+        (("bool",), b"\2", 0),
+        (("bool",), b"\xff", 1),
+        (("f32",), b"\0\0\x80\x3f", 0x3F800000),
+        (("f64",), b"\0\0\0\0\0\0\xf0\x3f", 0x3FF << 52),
+        # a nan's payload and sign
+        (("c_float",), b"\x23\1\xc0\xff", 0xFFC00123),
+        (("c_double",), b"\x23\1\0\0\0\0\xf8\x7f", 0x7FF8000000000123),
+        # zeros past the end, a sign not among them
+        (("c_int",), b"", 0),
+        (("c_int",), b"\xff\xff", 0xFFFF),
+        (("usize",), b"\1\2", 0x201),
+        (("c_double",), b"\1", 1),
+        # an element after each odd byte, until an even one or the end
+        (vec, b"", []),
+        (vec, b"\1\5\xff\6\2\7", [5, 6]),
+        (vec, b"\1\5\1", [5, 0]),
+        (("Vec", ("i16",)), b"\1\1\0\1\2", [1, 2]),
+        (("CString",), b"\1a\1\0\1b\0c", b"ab"),
+        (("CString",), b"\1\0\1", b""),
+        (opt, b"", None),
+        (opt, b"\2\7", None),
+        (opt, b"\1\7", 7),
+        (opt, b"\1", 0),
+        # a variant of three for each third of the u32
+        (kind, b"", 0),
+        (kind, b"\x55\x55\x55\x55", 0),
+        (kind, b"\x56\x55\x55\x55", 1),
+        (kind, b"\xaa\xaa\xaa\xaa", 1),
+        (kind, b"\xab\xaa\xaa\xaa", 2),
+        (kind, b"\xff\xff\xff\xff", 2),
+        (("enum", "One"), b"\xff\xff\xff\xff", 0),
+        (
+            grid,
+            b"\0\0\x80\x3f\1\2\0\0\0\x40\3",
+            [[{"x": 0x3F800000, "t": [1, 2]}, {"x": 0x40000000, "t": [3, 0]}]],
+        ),
+    ]
+    for t, data, want in cases:
+        r = _runner([("a", t)], structs, enums)
+        assert decode(r, data, "t_lib") == {"a": want}, (t, data)
+        # the value after it starts where it ends
+        assert decode(r, encode(r, {"a": want}, "t_lib"), "t_lib") == {"a": want}
+    heads = {t[0] for t, _, _ in cases} | {"struct"}
+    scalars = {*_INTS, *_FLOATS, "bool"}
+    assert heads == scalars | {"Vec", "CString", "Option", "enum", "struct", "[]"}
+    two = _runner([("a", vec), ("b", ("c_ushort",)), ("c", ("bool",))])
+    got = decode(two, b"\1\5\0\1\2\1\xff\xff", "t_lib")
+    assert got == {"a": [5], "b": 0x201, "c": 1}
+    assert decode(_runner([]), b"\1", "t_lib") == {}
+
+    # back again, for each shape and for all of them in a state
+    rs = tmp_path / "main.rs"
+    rs.write_text(_LIB_RS)
+    every = read_runner(str(rs), "t_lib")
+    tail = ("z", ("c_int",))
+    shapes = [_runner([("a", t), tail], structs, enums) for t, _, _ in cases]
+    for r, n in [*((r, 60) for r in shapes), (every, 600)]:
+        d = _Draw(r, "t_lib", 1)
+        for _ in range(n):
+            st = d.shaped()
+            back = decode(r, encode(r, st, "t_lib"), "t_lib")
+            assert back == st
+            # a state battery_lib.py takes
+            assert write_text(r, back) == write_text(r, st)
+    for fmt, bits in _SPECIAL.items():
+        r = _runner([("a", (next(k for k, f in _FLOATS.items() if f == fmt),))])
+        for b in bits:
+            assert decode(r, encode(r, {"a": b}, "t"), "t") == {"a": b}
+    # any bytes are a state, and its encoding the same one
+    raw = random.Random(3)
+    for n in range(200):
+        st = decode(every, raw.randbytes(n), "t_lib")
+        assert decode(every, encode(every, st, "t_lib"), "t_lib") == st
+
+    for t in [("*", ("c_int",), True), ("Vec", ("i8",))]:
+        r = _runner([("a", t)])
+        for act in (
+            lambda r=r: decode(r, b"\1", "t_lib"),
+            lambda r=r: encode(r, {"a": [1]}, "t_lib"),
+            lambda r=r: _Draw(r, "t_lib", 1).value(r.fields[0][1], 1),
+        ):
+            with pytest.raises(SystemExit) as e:
+                act()
+            assert "t_lib: no " in str(e.value) and "for type" in str(e.value)
+
+
+def test_fuzz_inputs(tmp_path: Path) -> None:
+    # the same files every time, what they hold, and the distinct inputs
+    import hashlib
+
+    from battery_lib import _FLOATS, _float, read_json, read_runner
+    from migration import (
+        _PATTERNS,
+        _SEED,
+        _SHARES,
+        _SPECIAL,
+        decode,
+        make_files,
+        make_inputs,
+    )
+
+    rs = tmp_path / "main.rs"
+    rs.write_text(_LIB_RS)
+    r = read_runner(str(rs), "t_lib")
+    js = json.loads(
+        "{" + ", ".join(f'"{f}": {x}' for f, (x, _) in _LIB_STATE.items()) + "}"
+    )
+    own = read_json(r, js, "t_lib/1.json")
+    files = make_files(r, "t_lib", [own])
+    assert files == make_files(r, "t_lib", [own], _SEED)
+    assert list(files) == [f"s{i:04}" for i in range(1, 1001)]
+    digest = hashlib.sha256(b"".join(f"{n} {b!r}\n".encode() for n, b in files.items()))
+    # another one is another generator, and needs another _VERSION
+    assert digest.hexdigest() == (
+        "dd2dd6ef4e47e24830fb4dd7cfaa0de11f8fb559eb3889aaf31760febb633453"
+    )
+    for other in (make_files(r, "t_lib", [own], _SEED + 1), make_files(r, "u", [own])):
+        assert list(other) == list(files)
+        assert sum(other[n] == b for n, b in files.items()) < 50
+
+    states = [decode(r, b, "t_lib") for b in files.values()]
+    raw, shaped = _SHARES["raw"], _SHARES["shaped"]
+    assert raw + shaped + _SHARES["vector"] == 1000
+    assert len({len(b) for b in list(files.values())[:raw]}) > 3
+    mine = states[raw : raw + shaped]
+    top, most = (1 << 31) - 1, (1 << 64) - 1
+    for k, want in [
+        ("c_int", {-top - 1, -top, -2, -1, 0, 1, 2, top - 1, top, 127, 128, 255, 256}),
+        ("usize", {0, 1, 2, top, top + 1, 2 * top + 1, 1 << 63, most - 1, most}),
+        ("u8", {0, 1, 127, 128, 254, 255}),
+    ]:
+        q = _runner([("a", (k,))])
+        ints = {decode(q, b, "t")["a"] for b in make_files(q, "t", []).values()}
+        assert ints >= want and len(ints) > 100, k
+    assert {s["c"] for s in mine} >= {-128, -1, 0, 1, 127}
+    for f, t in (("f", "f32"), ("d", "c_double")):
+        assert {s[f] for s in mine} >= set(_SPECIAL[_FLOATS[t]]), f
+        vals = [_float(_FLOATS[t], s[f]) for s in mine]
+        assert sum(0 < abs(x) <= 1000 for x in vals) > shaped / 2, f
+    for f in ("s", "points"):
+        sizes = {len(s[f]) for s in mine}
+        assert 0 in sizes and 1 in sizes and max(sizes) > 100, f
+        for n in ("n", "u"):
+            off = {s[n] - len(s[f]) for s in mine if len(s[f]) > 20}
+            assert off >= {-1, 0, 1}, (n, f)
+    assert sum(s["s"].isascii() and s["s"].isalnum() for s in mine) > 20
+    assert {s["k"] for s in mine} == {0, 1} and {s["b"] for s in mine} == {0, 1}
+    assert any(s["o"] is None for s in mine) and any(s["o"] for s in mine)
+    # the vector's state but for one field or two
+    near = [sum(s[f] != own[f] for f in own) for s in states[raw + shaped :]]
+    assert set(near) == {0, 1, 2}
+    # with no vector, shaped ones for them
+    none = list(make_files(r, "t_lib", []).values())
+    assert none[: raw + shaped] == list(files.values())[: raw + shaped]
+    assert len(none) == 1000
+
+    num, xs = make_inputs(r, "t_lib", [own])
+    assert num == 1001 + len(_PATTERNS)
+    first: dict[str, str] = {}
+    for n, s in zip(files, states):
+        first.setdefault(repr(s), n)
+    assert [x.name for x in xs if not x.opt] == list(first.values())
+    assert all(x.data == files[x.name] for x in xs if not x.opt)
+    by = {x.name: x for x in xs}
+    assert by["pattern16"].opt == ["--pattern", "16"]
+    assert by["pattern16"].state["c"] == 85 and by["pattern16"].state["b"] == 1
+    assert len({repr(x.state) for x in xs}) == len(xs) < num
+
+    # two states, and one
+    num, xs = make_inputs(_runner([("b", ("bool",))]), "t_lib", [])
+    assert (num, len(xs), xs[0].name) == (1005, 2, "s0001")
+    num, xs = make_inputs(_runner([]), "t_lib", [{}])
+    assert (num, [(x.name, x.state) for x in xs]) == (1005, [("s0001", {})])
+
+
+# what the real runner prints with -l verbose of a child that leaves no state
+def _child(status: int, err: str = "") -> str:
+    return (
+        "Running with no timeout\nLibRunOutput {\n    state: None,\n"
+        "    timed_out: false,\n    exit_status: Some(\n        ExitStatus(\n"
+        f"            unix_wait_status(\n                {status},\n            ),\n"
+        "        ),\n    ),\n    common_out: CommonOutput {\n"
+        f'        stdout: "a\\n}}\\n",\n        stderr: "{err}",\n    }},\n'
+        "    _phantom: PhantomData<r::ExpectedState>,\n}\n"
+    )
+
+
+_BACK = ". To enable backtrace set `RUST_BACKTRACE=1`\n"
+_NOT_MADE = (
+    f"Internal failure: A run with no test vector should return `NoCompare`{_BACK}"
+)
+_MADE = (
+    "Running with no timeout\nLibRunOutput {\n    state: Some(\n        State {\n"
+    "            n: 1,\n        },\n    ),\n    timed_out: false,\n"
+    "    exit_status: None,\n    common_out: CommonOutput {\n"
+    '        stdout: "unix_wait_status(\\n6,\\n",\n        stderr: "",\n    },\n'
+    "    _phantom: PhantomData<r::ExpectedState>,\n}\n"
+    '{\n  "null": {\n    "result": "NoCompare",\n    "output": {}\n  }\n}\n'
+)
+
+
+def test_fuzz_c_outcomes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # each text of the runner's read as itself, the input state it writes held
+    # to the decoded one, what it is given, and nothing written in a checkout
+    import migration
+    from battery_lib import read_runner
+    from migration import Input, make_inputs, run_input
+
+    nan = 0x7FC00123
+    rs = tmp_path / "main.rs"
+    rs.write_text(_SUM_RS)
+    r = read_runner(str(rs), "t_lib")
+    log, vec, seen = (tmp_path / f for f in ("log", "vec.json", "seen"))
+    case = tmp_path / "case"
+    case.mkdir()
+    num = iter(range(1000))
+
+    def run(text: str, opt: list[str] | None = None, x: int = nan) -> tuple[str, str]:
+        d = tmp_path / f"r{next(num)}"
+        d.mkdir()
+        exe = d / "runner"
+        exe.write_text(f'#!/bin/sh\necho "$PWD $*" >> "{log}"\n{text}')
+        exe.chmod(0o755)
+        data = b"\1\0\0\0" + x.to_bytes(4, "little")
+        state = {"n": 1, "x": x, "returns": 0}
+        inp = Input("s0007", opt or [], data, state)
+        got = run_input(str(exe), str(case), r, inp, "t_lib/s0007")
+        # its directory removed
+        assert os.listdir(d) == ["runner"]
+        assert (got.vec is not None) == (got.outcome == "returned")
+        if got.vec is not None:
+            assert got.vec["lib_state_out"] == {"returns": None}
+        return got.outcome, got.why
+
+    def says(out: str, err: str, code: int) -> str:
+        return _says(tmp_path / f"t{next(num)}", out, err, code)
+
+    def wrote(state: object) -> str:
+        vec.write_text(
+            json.dumps({"lib_state_in": state, "lib_state_out": {"returns": None}})
+        )
+        return f'cp "{vec}" "$6"\n{says(_MADE, "", 0)}'
+
+    good = {"n": 1, "x": None, "returns": 0.0}
+    internal = "Internal failure: "
+    start = "Running with no timeout\n"
+    panic = (
+        f"{internal}Panic occurred in `state.run()` NOT because of a test vector"
+        f" failure. Message: capacity overflow{_BACK}"
+    )
+    utf8 = f"{internal}stream did not contain valid UTF-8{_BACK}"
+    room = "memory allocation of 34359738368 bytes failed\\n"
+    lost = "Couldn't find symbol/function with given name: \n"
+    for text, want in [
+        (wrote(good), ("returned", "")),
+        (says(_child(11), _NOT_MADE, 5), ("crash", "SIGSEGV")),
+        (says(_child(6), _NOT_MADE, 5), ("crash", "SIGABRT")),
+        # a core dumped
+        (says(_child(139), _NOT_MADE, 5), ("crash", "SIGSEGV")),
+        (says(_child(0), _NOT_MADE, 5), ("exit", "0")),
+        (says(_child(7 << 8), _NOT_MADE, 5), ("exit", "7")),
+        (says(_child(101 << 8), _NOT_MADE, 5), ("exit", "101")),
+        # the status the runner itself has for no symbol
+        (says(_child(3 << 8), lost, 3), ("exit", "3")),
+        # the processor's time, then the size of a file
+        (says(_child(24), _NOT_MADE, 5), ("timeout", "")),
+        (says(_child(25), _NOT_MADE, 5), ("unread", "more than 4 MB written")),
+        ("kill -XFSZ $$\n", ("unread", "more than 4 MB written")),
+        (
+            says(_child(6, room), _NOT_MADE, 5),
+            ("unread", "the runner is out of memory"),
+        ),
+        (says(start, panic, 5), ("unread", "the runner panics")),
+        (says(start, utf8, 5), ("unread", "output not in UTF-8")),
+    ]:
+        assert run(text) == want, text
+    monkeypatch.setattr(migration, "_TIMEOUT", 1)
+    assert run("sleep 30\n") == ("unread", "the runner hangs")
+    monkeypatch.undo()
+
+    def stops(text: str, why: str, x: int = nan) -> None:
+        with pytest.raises(SystemExit) as e:
+            run(text, x=x)
+        assert "t_lib/s0007" in str(e.value) and why in str(e.value), (text, e.value)
+
+    for text in [
+        says("", "", 0),
+        # a report and no vector
+        says(_MADE, "", 0),
+        says(_child(11), _NOT_MADE, 0),
+        says(_child(11), "other", 5),
+        says(_child(11), lost, 3),
+        says(_child(11) + "x", _NOT_MADE, 5),
+        says(start, _NOT_MADE, 5),
+        says(start, f"{internal}other{_BACK}", 5),
+        says("", lost, 3),
+        says("", "Couldn't find artifact with given name: l\n", 2),
+        says("", "error: unexpected argument\n", 4),
+        "kill -SEGV $$\n",
+    ]:
+        stops(text, "unknown output")
+
+    # an ordinary float is never null, and a nan never a number
+    one = 0x3F800000
+    assert run(wrote({**good, "x": 1.0}), x=one) == ("returned", "")
+    assert run(wrote(good), x=0xFF800000) == ("returned", "")
+    stops(wrote(good), "x: None", x=one)
+    stops(wrote({**good, "n": None}), "n: None")
+    stops(wrote({"n": 1, "x": None}), "returns: missing")
+    stops(wrote(None), "not an object")
+    for bad, x in [
+        ({**good, "n": 2}, nan),
+        ({**good, "x": 0.0}, nan),
+        ({**good, "x": 1.5}, one),
+        ({**good, "x": 1.00000011920928955078125}, one),
+        # a zero's sign
+        ({**good, "returns": -0.0}, nan),
+    ]:
+        stops(wrote(bad), "lib_state_in is not the decoded state", x)
+    # inside a vec, an option, an array and a struct
+    fs = [("x", ("f32",))]
+    deep = _runner([("v", ("Vec", ("[]", ("struct", "P"), 1)))], {"P": fs})
+    maybe = _runner([("v", ("Option", ("f32",)))])
+    for q, st, ok, no in [
+        (deep, [[{"x": nan}], [{"x": one}]], [[{"x": None}], [{"x": 1.0}]], []),
+        (deep, [[{"x": nan}]], [[{"x": None}]], [[{"x": 1.0}]]),
+        (deep, [[{"x": one}]], [[{"x": 1.0}]], [[{"x": None}]]),
+        (maybe, nan, None, 1.0),
+        (maybe, one, 1.0, None),
+        (maybe, None, None, 1.0),
+    ]:
+        migration.check_state(q, {"v": st}, {"v": ok}, "t_lib/s1")
+        with pytest.raises(SystemExit, match="t_lib/s1"):
+            migration.check_state(q, {"v": st}, {"v": no}, "t_lib/s1")
+
+    # the limits, the hard one of the processor's time after the soft
+    run(
+        f'ulimit -St >> "{log}"\nulimit -Ht >> "{log}"\nulimit -v >> "{log}"\n'
+        + wrote(good)
+    )
+    assert log.read_text().splitlines()[-3:] == ["10", "11", "524288"]
+    # the options, and the file
+    keep = f'test -f "$9" && cp "$9" "{seen}"\n'
+    for opt, tail in [
+        (["--zero"], "--zero"),
+        (["--pattern", "64"], "--pattern 64"),
+        ([], "--fuzzed DIR/s0007"),
+    ]:
+        log.write_text("")
+        assert not seen.exists()
+        run(keep + wrote(good), opt)
+        cwd, _, args = log.read_text().strip().partition(" ")
+        want = f"-l verbose -t {case} --write-json DIR/out.json lib {tail}"
+        assert args.replace(cwd, "DIR") == want
+        assert cwd.startswith(str(tmp_path / "r"))
+    assert seen.read_bytes() == b"\1\0\0\0\x23\1\xc0\x7f"
+
+    # the command: a line a test case, and the checkout as it was
+    vec.write_text(json.dumps({"lib_state_in": {}, "lib_state_out": {"returns": None}}))
+    root = _cando_fake(
+        tmp_path,
+        monkeypatch,
+        {
+            "a_lib": f'cp "{vec}" "$6"\n{says(_MADE, "", 0)}',
+            "b_lib": says(_child(11), _NOT_MADE, 5),
+        },
+    )
+    a = root / "Public-Tests" / "B01_synthetic" / "a_lib"
+    (a / "runner" / "src" / "main.rs").write_text(_LIB_EMPTY)
+    for f in ("1.json", "2.json"):
+        p = a / "test_vectors" / f
+        p.write_text(json.dumps({**json.loads(p.read_text()), "lib_state_in": {}}))
+    monkeypatch.setattr(migration, "_SHARES", {"raw": 4, "shaped": 10, "vector": 6})
+    old = _tree(root)
+
+    def main_(*names: str) -> str:
+        argv = ["migration.py", "--battery", str(root), *names]
+        monkeypatch.setattr(sys, "argv", argv)
+        migration.main()
+        return capsys.readouterr().out
+
+    ours = {"n": 1, "x": 0x3F000000, "returns": 0}
+    files, xs = make_inputs(r, "b_lib", [ours, ours])
+    assert files == 25 and len(xs) > 15
+    la = (
+        "a_lib: 25 files, 1 inputs, 1 returned, 0 crashed, 0 exited, 0 timed out,"
+        " 0 with no result from the runner\n"
+    )
+    lb = (
+        f"b_lib: 25 files, {len(xs)} inputs, 0 returned, {len(xs)} crashed, 0 exited,"
+        " 0 timed out, 0 with no result from the runner\n"
+    )
+    assert main_() == la + lb
+    assert main_("b_lib") == lb
+    with pytest.raises(SystemExit, match="c_lib: no such library test case"):
+        main_("a_lib", "c_lib")
+    assert _tree(root) == old
