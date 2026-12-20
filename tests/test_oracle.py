@@ -6477,3 +6477,511 @@ def test_native_compare(
         with pytest.raises(SystemExit, match=f"{name}: no such {why}"):
             main_("a_lib", name)
     assert _tree(root) == old
+
+
+def test_policy_file(tmp_path: Path) -> None:
+    # the committed file, each shape that is refused, and what the two kinds
+    # accept
+    from migration import _POLICY, Cmp, Entry, Found, Out, Sem, classify, read_policy
+
+    why = (
+        "the benchmark's runner compares a floating field within its crate's tolerance"
+    )
+    assert read_policy(_POLICY) == {"float-tolerance": Entry("P1", why, 1e-6)}
+
+    f = tmp_path / "policy.json"
+    tol = {"id": "P1", "kind": "float-tolerance", "why": "near", "value": 0.5}
+    wrap = {"id": "P2", "kind": "wrap-panic", "why": "it stops"}
+    f.write_text(json.dumps([tol, wrap]))
+    pol = read_policy(str(f))
+    assert pol == {
+        "float-tolerance": Entry("P1", "near", 0.5),
+        "wrap-panic": Entry("P2", "it stops", None),
+    }
+    f.write_text("[]")
+    assert read_policy(str(f)) == {}
+
+    unseen = "it is not observed here that"
+    for es, says in [
+        (tol, "not a list"),
+        (["P1"], "no known kind"),
+        ([{**tol, "kind": "anything"}], "no known kind"),
+        ([{**tol, "kind": ["wrap-panic"]}], "no known kind"),
+        ([{"id": "P1", "why": "near", "value": 1}], "no known kind"),
+        ([{**wrap, "kind": "sentinel-err"}], f"sentinel-err: {unseen} the C's value"),
+        ([{**wrap, "kind": "null-panic"}], f"null-panic: {unseen} an allocation"),
+        ([{**wrap, "kind": "bytes-text"}], f"bytes-text: {unseen} the C's bytes"),
+        # its other keys are not looked at first
+        ([{"kind": "null-panic", "x": 1}], f"null-panic: {unseen}"),
+        ([{**tol, "where": "here"}], r"is not \{id, kind, value, why\}"),
+        ([{**wrap, "value": 1}], r"is not \{id, kind, why\}"),
+        ([{k: v for k, v in tol.items() if k != "value"}], r"is not \{id, kind, value"),
+        ([{k: v for k, v in wrap.items() if k != "why"}], r"is not \{id, kind, why\}"),
+        ([tol, {**wrap, "id": "P1"}], "P1: its id or its kind is there twice"),
+        ([tol, {**tol, "id": "P2"}], "P2: its id or its kind is there twice"),
+        ([{**tol, "id": "T1"}], "'T1' is not an id"),
+        ([{**tol, "id": 1}], "1 is not an id"),
+        ([{**tol, "why": ""}], "P1: no sentence"),
+        *(
+            ([{**tol, "value": v}], "P1: .* is not a tolerance")
+            for v in (0, -1e-6, True, None, "1e-6", float("nan"), float("inf"))
+        ),
+    ]:
+        f.write_text(json.dumps(es))
+        with pytest.raises(SystemExit, match=says):
+            read_policy(str(f))
+
+    # a kind accepts its own difference alone
+    run = Found(Sem("defined", out=Out("returned"), wraps=("go.c:3:3",)), "")
+    near, panic = (
+        Cmp("tolerance", [("x", "3f800000", "3f800001")]),
+        Cmp("outcome", [("", "returned", "panic attempt to subtract with overflow")]),
+    )
+    for d, entry, kind in [
+        (near, "P1", "float-tolerance"),
+        (panic, "P2", "wrap-panic"),
+    ]:
+        for own in (pol, {kind: pol[kind]}):
+            got = classify(d, run, own)
+            assert got == d._replace(cls="accepted", entry=entry)
+        less = {k: e for k, e in pol.items() if k != kind}
+        assert classify(d, run, less) == d._replace(cls="divergence")
+
+
+# go's n says what it does, a translation's where T is 1
+_PICKS = r"""static int a[2];
+float go(int n, float x) {
+  int y = 2147483647;
+  unsigned u = 1;
+  switch (n) {
+    case 1: y += n; return T ? 7 : x;
+    case 2: return x + (float)(T ? 7 : a[n]);
+    case 3: u -= 2; STOP return u ? x : 0;
+    case 4: return T ? x + 0.0000005f : x;
+    case 5: return T ? -x : x;
+    case 6: return T ? x + 1 : x;
+    case 7: STOP return x;
+    case 8: return T ? x + 0.25f : x;
+  }
+  return x;
+}
+"""
+
+
+def _pick(t: int) -> str:
+    stop = f"fputs({json.dumps(_SAYS_PANIC)}, stderr); abort();" if t else ""
+    libs = "#include <stdio.h>\n#include <stdlib.h>\n" if t else ""
+    return f"{libs}#define T {t}\n#define STOP {stop}\n{_PICKS}"
+
+
+def _sem_rep(n: int, ret: str = "3f000000", **over: object) -> dict[str, Any]:
+    # a defined run of the semantics that leaves go's state
+    state = f"== state\n{n}\n3f000000\n{ret}\n".encode()
+    rep = {"outcome": "exit", "status": 0, "stdout": state, "stderr": b""}
+    return {**rep, **over}
+
+
+def test_migration_classes(tmp_path: Path) -> None:
+    # each class, from a c program and a changed one, the semantics' run once
+    # an input whatever the translations
+    import battery
+    import migration
+    from battery_lib import read_runner
+    from migration import (
+        _OPEN,
+        Cmp,
+        Entry,
+        Found,
+        Input,
+        Out,
+        Side,
+        classify,
+        compare_out,
+        find_all,
+        judge,
+        native_pool,
+        needs,
+        run_native,
+        run_trans,
+    )
+
+    c, td = _native_case(tmp_path, _SUM_RS, "float go(int n, float x);\n", _pick(0))
+    r = read_runner(str(next((tmp_path / "battery").rglob("main.rs"))), "t_lib")
+    exe = os.path.join(c, "driver")
+    dirs = {f"{t}/t_lib": _native_lib(tmp_path / t, _pick(1), exe) for t in ("a", "b")}
+    tol, wrap = Entry("P1", "", 1e-6), Entry("P2", "", None)
+    half, nan = 0x3F000000, 0x7FC00000
+    runs = []
+
+    def counted(src: str, v: dict, fuel: int, at: str) -> dict:
+        assert v["ub"] and fuel == migration._FUEL
+        runs.append(at)
+        return battery._run(src, v, fuel, at)
+
+    num = range(1, 10)
+    with native_pool() as procs:
+        sides = []
+        for n in num:
+            st = {"n": n, "x": nan if n == 5 else half, "returns": 0}
+            text = f"{n}\n{st['x']:08x}\n00000000\n"
+            outs = procs.submit(run_native, c, text, 1).result()
+            sides.append(Side(Input(f"s{n}", [], b"", st), outs))
+        both = {
+            eps: [ds for _, _, ds in run_trans(r, dirs, sides, procs, eps)]
+            for eps in (1e-6, None)
+        }
+    ask = [s for s, ds in zip(sides, zip(*both[1e-6])) if needs(s, ds)]
+    found = find_all(r, "t_lib", td, ask, {}, counted)
+    # all but the last, where both are exact, and each once
+    assert sorted(runs) == [f"t_lib/s{n}" for n in num[:-1]]
+
+    def classes(pol: dict[str, Entry]) -> dict[int, tuple[str, str, str]]:
+        eps = 1e-6 if "float-tolerance" in pol else None
+        one, two = (
+            [classify(d, found.get(s.x.name), pol) for s, d in zip(sides, ds)]
+            for ds in both[eps]
+        )
+        assert one == two
+        return {n: (d.kind, d.cls, d.entry) for n, d in zip(num, one)}
+
+    off = "divergence", ""
+    want = {
+        1: ("state", "undefined", ""),
+        2: ("state", "undefined", ""),
+        3: ("outcome", *off),
+        4: ("tolerance", "accepted", "P1"),
+        5: ("nan", "accepted", "P1"),
+        6: ("state", *off),
+        7: ("outcome", *off),
+        8: ("state", *off),
+        9: ("exact", "agrees", ""),
+    }
+    assert classes({"float-tolerance": tol}) == want
+    # a panic where go's arithmetic wrapped, not where it did not
+    stops = {3: ("outcome", "accepted", "P2")}
+    assert classes({"float-tolerance": tol, "wrap-panic": wrap}) == want | stops
+    # with no tolerance what is near differs
+    far = {4: ("state", *off), 5: ("nan", *off)}
+    assert classes({}) == want | far
+    assert classes({"wrap-panic": wrap}) == want | far | stops
+    one, two = found["s1"].sem, found["s2"].sem
+    assert (one.kind, one.why, one.j2) == ("undefined", "signedOverflow", "36")
+    assert (two.kind, two.why, two.j2) == ("undefined", "indexOOB", "49")
+    assert [w[:5] for w in found["s3"].sem.wraps] == ["go.c:"]
+    assert not any(found[f"s{n}"].wrong or found[f"s{n}"].did for n in num[2:-1])
+
+    # a semantics of the test's own, on an input or more
+    pol = {"float-tolerance": tol, "wrap-panic": wrap}
+    home = os.path.join(td, "src")
+    same = sides[-1].outs
+
+    def verdict(
+        rep: dict[str, Any],
+        outs: list[Out] = same,
+        causes: dict[str, str] | None = None,
+    ) -> Found:
+        x = sides[-1].x
+        given = find_all(r, "t_lib", td, [Side(x, outs)], causes or {}, lambda *_: rep)
+        return given[x.name]
+
+    exact, near, panic, far_ = (
+        Cmp("exact", []),
+        Cmp("tolerance", [("returns", "3f000000", "3f000001")]),
+        Cmp("outcome", [("", "returned", "panic no")]),
+        Cmp("state", [("returns", "3f000000", "40000000")]),
+    )
+
+    def each(f: Found) -> list[str]:
+        return [classify(d, f, pol).cls for d in (exact, near, panic, far_)]
+
+    assert each(verdict(_sem_rep(9))) == ["agrees", "accepted", *["divergence"] * 2]
+    # a wrap in the driver is none of the function's
+    for where, cls in [
+        (["main.c:5:3"], "divergence"),
+        (["main.c:5:3", "go.c:4:1"], "accepted"),
+        (["domain.c:4:1"], "accepted"),
+    ]:
+        rep = _sem_rep(9, wraps=[f"{home}/{w}" for w in where])
+        assert each(verdict(rep))[2] == cls, where
+
+    # the c is not what the semantics says it must be
+    crash, late = [Out("crash", "SIGSEGV")] * 2, [Out("timeout")] * 2
+    other = same[0]._replace(own=b"a")
+    for rep, outs, wrong in [
+        (_sem_rep(9), crash, "crash SIGSEGV not returned"),
+        (_sem_rep(9), late, "timeout not returned"),
+        (_sem_rep(9), [same[0], other], "varying"),
+        (_sem_rep(9, "3f000001"), same, "returns"),
+        (_sem_rep(9, stderr=b"e"), same, "stderr"),
+        (_sem_rep(9), [other] * 2, "stdout"),
+        ({**_sem_rep(9), "status": 2, "stdout": b""}, same, "returned not exit 2"),
+    ]:
+        f = verdict(rep, outs)
+        assert (f.wrong, f.sem.kind) == (wrong, "defined")
+        # before anything a translation does, exact or not
+        assert each(f) == ["semantics defect"] * 4, wrong
+
+    # no result: the trap comes before every entry, and a limit too
+    trap = {"outcome": "undefined", "trap": "oobDeref", "j2": [47], "loc": "go.c:3:1"}
+    fuel = {"outcome": "resource", "limit": "fuel", "loc": f"{home}/go.c:3:1"}
+    rej = {"rejected": "RejectVLA", "at": "go.c:3:1: "}
+    long = _sem_rep(9, stdout=b"x" * (1 << 20) + b"y")
+    for rep, cls, says in [
+        (trap, "undefined", "undefined, oobDeref, J.2 47, go.c:3:1"),
+        (fuel, "unjudged", "limit, fuel, go.c:3:1"),
+        (long, "unjudged", "limit, output"),
+        (rej, "unjudged", "rejected, RejectVLA, go.c:3:1"),
+    ]:
+        for outs in (same, crash):
+            f = verdict(rep, outs)
+            assert (f.sem.says(), f.wrong) == (says, ""), says
+            assert (
+                f.did
+                == f"{outs[0].says()}"
+                + ("; returns = 3f000000; " if outs is same else "; ")
+                + "no sanitizer report"
+            )
+            assert each(f) == [cls] * 4
+    # a trap that is known to be wrong, there alone
+    at = "oobDeref at go.c:3:1"
+    f = verdict(trap, causes={f"t_lib: {at}": "S1"})
+    assert f.wrong == at and each(f) == ["semantics defect"] * 4
+    assert not verdict(trap, causes={f"u_lib: {at}": "S1"}).wrong
+    # a rejection is the program's, for all its inputs
+    runs.clear()
+
+    def no(src: str, v: dict, fuel: int, at: str) -> dict:
+        runs.append(at)
+        return rej
+
+    got = find_all(r, "t_lib", td, sides, {}, no)
+    assert runs == ["t_lib/s1"] and len(got) == len(sides)
+    assert {f.sem.kind for f in got.values()} == {"rejected"}
+
+    # what c leaves open, in the one program that prints it
+    free = _OPEN["027_ctype_ascii_lib"]
+    own = Out("returned", "", b"alphabetic: 0\ndigit: 2048\nto lower: 7\n", b"", "0\n")
+    for text, kind, is_open in [
+        (b"alphabetic: 0\ndigit: 2048\nto lower: 7\n", "exact", False),
+        (b"alphabetic: 0\ndigit: 1\nto lower: 7\n", "stdout", True),
+        (b"alphabetic: 0\ndigit: -1\nto lower: 7\n", "stdout", True),
+        (b"alphabetic: 1\ndigit: 2048\nto lower: 7\n", "stdout", False),
+        (b"alphabetic: 0\ndigit: 0\nto lower: 7\n", "stdout", False),
+        (b"alphabetic: 0\ndigit: 1\nto lower: 8\n", "stdout", False),
+        (b"alphabetic: 0\ndigit: 1\n", "stdout", False),
+    ]:
+        t = own._replace(own=text)
+        d = compare_out(r, own, t, "t", free=free)
+        assert (d.kind, d.open) == (kind, is_open), text
+        assert not compare_out(r, own, t, "t").open
+    one = own._replace(own=own.own.replace(b"2048", b"1"))
+    assert not compare_out(r, own, one._replace(err=b"e"), "t", free=free).open
+    # the worse of two environments
+    bad = own._replace(own=b"digit: 0\n")
+    for ts, is_open in [([one, one], True), ([one, bad], False), ([bad, one], False)]:
+        d = judge(r, [own, own], ts, "t", free=free)
+        assert d.open == is_open
+        cls = "unspecified" if is_open else "divergence"
+        assert classify(d, verdict(_sem_rep(9)), pol).cls == cls
+        assert classify(d, verdict(trap), pol).cls == "undefined"
+    assert not needs(Side(sides[-1].x, same), [exact])
+    for outs, ds in [(crash, [exact]), ([same[0], other], []), (same, [exact, near])]:
+        assert needs(Side(sides[-1].x, outs), ds)
+
+
+# go's n says how it ends, what it prints not the same in every process
+_DOES = r"""#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+float go(int n, float x) {
+  int y = 2147483647;
+  volatile int z = 0;
+  switch (n) {
+    case 1:
+      printf("%p /tmp/12/a ==12== %d\n", (void *)malloc(1), 7);
+      fputs("e", stderr);
+      y += n;
+      return 1;
+    case 2: *(volatile int *)0 = 1; break;
+    case 3: for (;;) z = 1; break;
+    case 4: for (int i = 0; i < 90; i++) putchar('a'); return x;
+    case 5: return (float)((uintptr_t)&y >> 4 & 0xffff);
+    case 6: for (;;) puts("more"); break;
+    case 7: printf("a"); exit(3);
+    case 8: malloc(8); return x;
+  }
+  return z;
+}
+"""
+
+
+def test_migration_undefined(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # what the compiled c did on an input the semantics gives no result for, in
+    # the same words from two runs
+    import migration
+    from battery_lib import read_runner
+    from migration import (
+        Found,
+        Input,
+        Side,
+        find_all,
+        native_pool,
+        run_native,
+        show_sem,
+    )
+
+    c, td = _native_case(tmp_path, _SUM_RS, "float go(int n, float x);\n", _DOES)
+    r = read_runner(str(next((tmp_path / "battery").rglob("main.rs"))), "t_lib")
+    # a second for what does not end
+    assert "--cpu=10:11" in migration._LIMITS
+    less = [a.replace("--cpu=10:11", "--cpu=1:2") for a in migration._LIMITS]
+    monkeypatch.setattr(migration, "_LIMITS", less)
+    trap = {"outcome": "undefined", "trap": "nullDeref", "j2": [43], "loc": "go.c:9:3"}
+
+    def sem(src: str, v: dict, fuel: int, at: str) -> dict:
+        # two traps
+        return trap if at.endswith("/s1") else {**trap, "loc": "go.c:4:1"}
+
+    def once() -> dict[str, Found]:
+        with native_pool() as procs:
+            fs = {}
+            for n in range(1, 9):
+                text = f"{n}\n3f000000\n00000000\n"
+                fs[n] = procs.submit(run_native, c, text, 1)
+            sides = []
+            for n, f in fs.items():
+                st = {"n": n, "x": 0x3F000000, "returns": 0}
+                sides.append(Side(Input(f"s{n}", [], b"", st), f.result()))
+        return find_all(r, "t_lib", td, sides, {}, sem)
+
+    one = once()
+    none = "no sanitizer report"
+    long = "'" + "a" * 79 + "... (92 characters)"
+    assert {k: f.did for k, f in one.items()} == {
+        "s1": "returned; stdout '_ _ _ 7\\n'; stderr 'e'; returns = 3f800000;"
+        " signed-integer-overflow",
+        "s2": "crash SIGSEGV; null-pointer-use",
+        "s3": f"timeout; {none}",
+        "s4": f"returned; stdout {long}; returns = 3f000000; {none}",
+        "s5": f"returned; varying; {none}",
+        "s6": f"past the output limit; {none}",
+        "s7": f"exit 3; stdout 'a'; {none}",
+        # a leak is none
+        "s8": f"returned; returns = 3f000000; {none}",
+    }
+    assert once() == one
+    # the first input of each trap
+    show_sem("t_lib", one, {})
+    assert capsys.readouterr().out == (
+        "t_lib, semantics: 8 inputs, 0 defined, 8 undefined, 0 rejected, 0 past a"
+        " limit, 0 defects\n"
+        "  s1: undefined, nullDeref, J.2 43, go.c:9:3: the C, returned; stdout"
+        " '_ _ _ 7\\n'; stderr 'e'; returns = 3f800000; signed-integer-overflow\n"
+        "  s2: undefined, nullDeref, J.2 43, go.c:4:1: the C, crash SIGSEGV;"
+        " null-pointer-use\n"
+    )
+    show_sem("t_lib", {}, {})
+    assert capsys.readouterr().out == ""
+
+
+def test_migration_causes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # every defect of the semantics has its cause, and the committed causes
+    # their paragraphs
+    from battery import _DOCS
+    from migration import (
+        _CAUSES,
+        _HEAD,
+        Found,
+        Out,
+        Sem,
+        explain,
+        read_causes,
+        show_sem,
+    )
+
+    f = tmp_path / "causes.json"
+    e = {"id": "S1", "cause": "c", "defects": ["a_lib: returns", "a_lib: t at b.c:1:2"]}
+    f.write_text(json.dumps([e, {**e, "id": "S2", "defects": ["b_lib: stdout"]}]))
+    cs = read_causes(str(f))
+    assert cs == {
+        "a_lib: returns": "S1",
+        "a_lib: t at b.c:1:2": "S1",
+        "b_lib: stdout": "S2",
+    }
+    shape = r"is not \{id, cause, defects\}"
+    for es, says in [
+        (e, "not a list"),
+        ([{**e, "x": 1}], shape),
+        ([{k: v for k, v in e.items() if k != "cause"}], shape),
+        ([{**e, "id": "D1"}], shape),
+        ([{**e, "cause": ""}], shape),
+        ([{**e, "defects": []}], shape),
+        ([{**e, "defects": ["a_lib"]}], shape),
+        ([{**e, "defects": [1]}], shape),
+        ([e, {**e, "defects": ["b_lib: x"]}], "S1 is there twice"),
+        ([e, {**e, "id": "S2"}], "a_lib: returns is there twice"),
+    ]:
+        f.write_text(json.dumps(es))
+        with pytest.raises(SystemExit, match=says):
+            read_causes(str(f))
+
+    docs = f"{_HEAD}\n\n**S1.** One.\n\n**S2.** Two.\n\n### Next\n\n**S3.** Not here.\n"
+    all_ = {"a_lib": {"returns", "t at b.c:1:2"}, "b_lib": {"stdout"}}
+    for got, text, every, want in [
+        (all_, docs, True, []),
+        # one with no entry
+        (
+            {**all_, "c_lib": {"crash SIGSEGV not returned"}},
+            docs,
+            False,
+            [["c_lib: crash SIGSEGV not returned", "no entry"]],
+        ),
+        ({**all_, "b_lib": {"stdout", "y"}}, docs, True, [["b_lib: y", "no entry"]]),
+        # an entry with no defect, when every input ran
+        (
+            {**all_, "a_lib": {"returns"}},
+            docs,
+            True,
+            [["a_lib: t at b.c:1:2", "entry S1, no such defect"]],
+        ),
+        ({**all_, "a_lib": {"returns"}}, docs, False, []),
+        # and its test case is among them
+        ({"b_lib": {"stdout"}}, docs, True, []),
+        (
+            all_,
+            docs.replace("**S2.**", "S2."),
+            True,
+            [["S2", "no paragraph in docs/semantics.md"]],
+        ),
+        (
+            all_,
+            docs.replace("### Next\n", ""),
+            True,
+            [["S3", "paragraph, no entry"]],
+        ),
+    ]:
+        assert explain(got, cs, text, every) == want
+
+    ran = Sem("defined", out=Out("returned"))
+    bad = {
+        "s1": Found(ran, "returns"),
+        "s2": Found(ran, "returns"),
+        "s3": Found(ran, "x"),
+    }
+    show_sem("a_lib", bad, cs)
+    assert capsys.readouterr().out == (
+        "a_lib, semantics: 3 inputs, 3 defined, 0 undefined, 0 rejected, 0 past a"
+        " limit, 3 defects\n"
+        "  s1: defined: defect S1: returns\n"
+        "  s3: defined: defect unexplained: x\n"
+    )
+
+    own = read_causes(_CAUSES)
+    with open(_DOCS) as fh:
+        text = fh.read()
+    assert explain({}, own, text, False) == []
+    results = Path(_ROOT, "bench", "battery01", "lib-results.md").read_text()
+    for k in own:
+        assert f"\n| {k.split(': ')[0]} | B01_" in results, k

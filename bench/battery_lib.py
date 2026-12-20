@@ -692,13 +692,20 @@ def read_text(r: Runner, text: str, name: str) -> dict[str, Any]:
     return out
 
 
-def _close(fmt: str, a: int, b: int, top: bool) -> bool:
+# what cando2 allows two floats to differ by
+_EPS = 1e-6
+
+
+def _close(fmt: str, a: int, b: int, top: bool, eps: float | None = _EPS) -> bool:
     """Whether cando2 takes two floats as equal. tools/cando2/src/approx_eq.rs
     compares with Relative::default().epsilon(1e-6), and src/lib.rs's eq
     calls it only on a field whose own type is a float: equal, or neither
     infinite and the difference, rounded to the type, at most 1e-6 itself or
     the type's machine epsilon times the larger. A float inside a Vec, an
-    Option, an array or a struct is compared by ==. No nan is equal."""
+    Option, an array or a struct is compared by ==. No nan is equal. eps is
+    that 1e-6; without one no two different bit patterns are equal."""
+    if eps is None:
+        return False
     x, y = _float(fmt, a), _float(fmt, b)
     if x == y:
         return True
@@ -710,14 +717,14 @@ def _close(fmt: str, a: int, b: int, top: bool) -> bool:
 
     d = rnd(abs(x - y))
     ulp = 2.0 ** (-23 if fmt == "f" else -52)
-    return d <= rnd(1e-6) or d <= rnd(max(abs(x), abs(y)) * ulp)
+    return d <= rnd(eps) or d <= rnd(max(abs(x), abs(y)) * ulp)
 
 
 def compare(
-    r: Runner, want: dict[str, Any], got: dict[str, Any]
+    r: Runner, want: dict[str, Any], got: dict[str, Any], *, eps: float | None = _EPS
 ) -> tuple[str, list[tuple[str, str, str]]]:
-    """exact, every bit equal; tolerance, only floats differ, each as cando2
-    takes it, with each one's path and both values' bits; differs, with the
+    """exact, every bit equal; tolerance, only floats differ, each as _close
+    takes it with eps, with each one's path and both values' bits; differs, with the
     first other difference's path and both values' text."""
 
     def diffs(t: Ty, a: Any, b: Any, at: str) -> Iterator[tuple[str, Ty, Any, Any]]:
@@ -740,7 +747,7 @@ def compare(
         for at, t, a, b in diffs(top, want[f], got[f], f):
             d = at, _text(r, t, a), _text(r, t, b)
             fmt = _FLOATS.get(t[0])
-            if not fmt or not _close(fmt, a, b, top[0] in _FLOATS):
+            if not fmt or not _close(fmt, a, b, top[0] in _FLOATS, eps):
                 return "differs", [d]
             near.append(d)
     return ("tolerance" if near else "exact"), near

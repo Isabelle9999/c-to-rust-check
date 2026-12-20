@@ -44,13 +44,34 @@ driver alone refuses, stops the command.
 
 A run is compared with the C's under the same environment: exact, every bit the
 same; nan, only a nan's bits differ; tolerance, as battery_lib.py's compare has
-it; or what differs first, the outcome, stdout, stderr or the state. An input
-counts as the worse of its two, or apart when the C's own two runs differ: its
-values may not be the same the next time, as those it reads from a stack canary
-are not. One that varies in the translation alone is counted and also marked.
+it with the policy's value; or what differs first, the outcome, stdout, stderr or
+the state. An input counts as the worse of its two, or apart when the C's own two
+runs differ: its values may not be the same the next time, as those it reads from
+a stack canary are not. One that varies in the translation alone is counted and
+also marked.
+
+An input on which a translation is not exact, or the C does anything but return
+the same twice, then runs once on the semantics in detection mode, one verdict
+for all its translations, and is for each of them the first of these that holds:
+- undefined, a trap: the translation may do anything;
+- unjudged, the program rejected or a limit reached;
+- semantics defect, a defined result that is not the compiled C's, or a trap
+  that bench/battery01/migration-causes.json says is wrong;
+- agrees, exact;
+- unspecified, only a value differs that C leaves open, which _OPEN has by hand;
+- accepted, a difference that an entry of bench/battery01/policy.json names,
+  its condition seen: floats within its tolerance, a nan's bits with them, or a
+  panic where the function's unsigned arithmetic wrapped;
+- divergence.
+Where the semantics gives no result, what the compiled C did is told, and the
+check that the oracle's gcc sanitizer build names.
+
 Prints a line a test case for the C, then a line a translation
-that built and one for the first difference of each kind, and with nothing
-named a total a translator and a test case.
+that built and one for the first difference of each kind and class, then a line
+for the semantics' verdicts and one for the first of each, and with nothing
+named a total a translator and a test case. Exits 1 when a defect of the
+semantics has no entry in migration-causes.json, or, with nothing named, an entry
+no defect, or an id no paragraph in docs/semantics.md, or a paragraph no entry.
 """
 
 from __future__ import annotations
@@ -72,15 +93,19 @@ import shutil
 import signal
 import struct
 import subprocess
+import sys
 import tempfile
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from decimal import Decimal
 from typing import Any, NamedTuple, TypeVar
 
-from battery import _stop
+from battery import _DOCS, _ROOT, _rel, _stop, _subsection, _trap
+from battery import _run as _run_sem
 from battery_lib import (
+    _EPS,
     _FLOATS,
+    _FUEL,
     _INTS,
     Fields,
     Runner,
@@ -104,6 +129,7 @@ from gen_baselines import (
     _BASE_FLAGS,
     _BUILDS,
     _LEAK_RE,
+    _SAN_ENV,
     _SANS,
     _SUMMARY_RE,
     _TIMEOUT,
@@ -243,6 +269,46 @@ _SAME = {
     "tolerance": "within the tolerance",
 }
 
+_POLICY = os.path.join(_ROOT, "bench", "battery01", "policy.json")
+_CAUSES = os.path.join(_ROOT, "bench", "battery01", "migration-causes.json")
+_HEAD = "### Battery 01's library programs beyond the vectors"
+
+# the kinds of accepted differences whose condition is observed here, and
+# whether each has a value
+_APPLIED = {"float-tolerance": True, "wrap-panic": False}
+# the others, and the condition
+_UNSEEN = {
+    "sentinel-err": "that the C's value is a sentinel",
+    "null-panic": "that an allocation gives the C a null pointer",
+    "bytes-text": "that the C's bytes are text",
+}
+
+# the classes of an input that does not simply agree, in the order decided
+_CLASSES = (
+    *("undefined", "unjudged", "semantics defect"),
+    *("unspecified", "accepted", "divergence"),
+)
+
+# what a test case prints that C leaves unspecified, the rest of the line in the
+# group: a difference there alone is no translation's bug, the C's own value
+# being one of several. found by reading the programs that diverge
+_OPEN = {
+    # a class function's result, where it is true, is nonzero and no more is
+    # said (7.4.1p1); the two converted characters' lines stay
+    "027_ctype_ascii_lib": re.compile(rb"^(\w+: )-?[1-9]\d*$", re.M),
+}
+
+# the semantics' verdicts
+_SEM = ("defined", "undefined", "rejected", "limit")
+
+# what an undefined input's line cuts a text at
+_CUT = 80
+# an address, a process number and a path in what a program prints
+_OURS = re.compile(r"0x[0-9a-f]+|==\d+==|(?:/[\w.+-]+){2,}")
+
+# battery.py's _run, or a test's
+SemRun = Callable[[str, dict[str, Any], int, str], dict[str, Any]]
+
 T = TypeVar("T")
 
 
@@ -293,6 +359,45 @@ class Cmp(NamedTuple):
     ds: list[tuple[str, str, str]]
     # the side whose two outcomes are not one, c or else translation
     varies: str = ""
+    # whether only what _OPEN has differs
+    open: bool = False
+    # one of _CLASSES, agrees, or none before classify
+    cls: str = ""
+    # the policy entry that accepts it
+    entry: str = ""
+
+
+class Entry(NamedTuple):
+    # of a policy file, by its kind
+    id: str
+    why: str
+    value: float | None
+
+
+class Sem(NamedTuple):
+    # what the semantics says of an input: defined, undefined, rejected, limit
+    kind: str
+    # the trap, the construct or which limit
+    why: str = ""
+    j2: str = ""
+    loc: str = ""
+    # a defined run's outcome, and where its unsigned arithmetic wrapped
+    out: Out | None = None
+    wraps: tuple[str, ...] = ()
+
+    def says(self) -> str:
+        """Every part but a defined run's."""
+        j2 = f"J.2 {self.j2}" if self.j2 else ""
+        return ", ".join(w for w in (self.kind, self.why, j2, self.loc) if w)
+
+
+class Found(NamedTuple):
+    # an input's verdict, one for all its translations
+    sem: Sem
+    # what a defect of the semantics is in: a trap, an outcome, a field
+    wrong: str
+    # what the compiled C did where the semantics gives no result
+    did: str = ""
 
 
 def decode(r: Runner, data: bytes, at: str) -> dict[str, Any]:
@@ -765,14 +870,14 @@ def check_c(r: Runner, got: Got, outs: list[Out], at: str) -> tuple[str, bool]:
     return why, bool(fails) or outs[0] != outs[1]
 
 
-def build_sans(td: str) -> list[str]:
+def build_sans(td: str, sans: Sequence[str] = _SANS) -> list[str]:
     """The oracle's sanitizer builds of the C and its driver, in td/src."""
     src, exes = os.path.join(td, "src"), []
     flags = [f for f in _BASE_FLAGS if f != "-Werror"] + ["-I", src]
     for b, cc, extra in _BUILDS:
-        if b in _SANS:
+        if b in sans:
             exes.append(os.path.join(td, b, "driver"))
-            os.makedirs(os.path.dirname(exes[-1]))
+            os.makedirs(os.path.dirname(exes[-1]), exist_ok=True)
             files = sorted(glob.glob(os.path.join(src, "*.c")))
             _compile_one(cc[0], flags + extra, files, exes[-1])
     return exes
@@ -788,6 +893,251 @@ def ask_sans(exes: list[str], text: str) -> str:
         if rc and m and not _LEAK_RE.search(says):
             return m[1]
     return ""
+
+
+def _entries(path: str) -> list[Any]:
+    with open(path, encoding="utf-8") as f:
+        es = json.load(f)
+    if not isinstance(es, list):
+        _stop(f"{path}: not a list")
+    return es
+
+
+def read_policy(path: str) -> dict[str, Entry]:
+    """The policy file's entries by their kinds, each {id, kind, why}, and value
+    where the kind has one; stops on any other shape, and on a kind whose
+    condition is not observed here, which would accept what it should not."""
+    out: dict[str, Entry] = {}
+    for e in _entries(path):
+        kind = e.get("kind") if isinstance(e, dict) else None
+        if not isinstance(kind, str) or kind not in _APPLIED | _UNSEEN:
+            _stop(f"{path}: entry {e!r} has no known kind")
+        if kind in _UNSEEN:
+            _stop(f"{path}: {kind}: it is not observed here {_UNSEEN[kind]}")
+        keys = {"id", "kind", "why"} | ({"value"} if _APPLIED[kind] else set())
+        if set(e) != keys:
+            _stop(f"{path}: entry {e!r} is not {{{', '.join(sorted(keys))}}}")
+        i, why, v = e["id"], e["why"], e.get("value")
+        if not (isinstance(i, str) and re.fullmatch(r"P[1-9]\d*", i)):
+            _stop(f"{path}: {i!r} is not an id")
+        if not (isinstance(why, str) and why):
+            _stop(f"{path}: {i}: no sentence")
+        ok = (
+            isinstance(v, (int, float)) and not isinstance(v, bool) and 0 < v < math.inf
+        )
+        if _APPLIED[kind] and not ok:
+            _stop(f"{path}: {i}: {v!r} is not a tolerance")
+        if kind in out or i in [x.id for x in out.values()]:
+            _stop(f"{path}: {i}: its id or its kind is there twice")
+        out[kind] = Entry(i, why, v)
+    return out
+
+
+def read_causes(path: str) -> dict[str, str]:
+    """The cause's id of each defect of the semantics, from entries {id, cause,
+    defects}, a defect a test case and a trap or what differs; an id and a
+    defect in one entry only. Stops on any other shape."""
+    out: dict[str, str] = {}
+    for e in _entries(path):
+        if (
+            not isinstance(e, dict)
+            or set(e) != {"id", "cause", "defects"}
+            or not (isinstance(e["id"], str) and re.fullmatch(r"S[1-9]\d*", e["id"]))
+            or not (isinstance(e["cause"], str) and e["cause"])
+            or not (isinstance(e["defects"], list) and e["defects"])
+            or not all(isinstance(k, str) and ": " in k for k in e["defects"])
+        ):
+            _stop(f"{path}: entry {e!r} is not {{id, cause, defects}}")
+        if e["id"] in out.values():
+            _stop(f"{path}: {e['id']} is there twice")
+        for k in e["defects"]:
+            if k in out:
+                _stop(f"{path}: {k} is there twice")
+            out[k] = e["id"]
+    return out
+
+
+def explain(
+    got: dict[str, set[str]], causes: dict[str, str], docs: str, every: bool
+) -> list[list[str]]:
+    """What is unexplained, with the reason: a defect in got, by its test case,
+    with no entry; an id that leads no paragraph of the subsection _HEAD; a
+    paragraph with no entry; and, when got has every input, an entry of one of
+    its test cases with no defect."""
+    paras = set(re.findall(r"^\*\*(S\d+)\.\*\*", _subsection(docs, _HEAD), re.M))
+    ids = set(causes.values())
+    have = {f"{n}: {w}" for n, ws in got.items() for w in ws}
+    unx = [[i, "paragraph, no entry"] for i in paras - ids]
+    unx += [[i, "no paragraph in docs/semantics.md"] for i in ids - paras]
+    unx += [[k, "no entry"] for k in have - causes.keys()]
+    for k, i in causes.items():
+        if every and k.split(": ")[0] in got and k not in have:
+            unx.append([k, f"entry {i}, no such defect"])
+    return sorted(unx)
+
+
+def ask_sem(src: str, text: str, at: str, run: SemRun = _run_sem) -> Sem:
+    """What the semantics in detection mode says of the driver in src on a
+    state's text."""
+    rep = run(src, {"argv": [], "stdin": text, "ub": True}, _FUEL, at)
+    if "rejected" in rep:
+        return Sem("rejected", rep["rejected"], "", rep["at"].removesuffix(": "))
+    if rep["outcome"] == "undefined":
+        return Sem("undefined", *_trap(rep))
+    if rep["outcome"] == "resource":
+        return Sem("limit", rep["limit"], "", _rel(rep["loc"] or "", src))
+    if max(len(rep["stdout"]), len(rep["stderr"])) > _BOUNDS[resource.RLIMIT_FSIZE]:
+        # a native run has no more
+        return Sem("limit", "output")
+    out = read_native(rep["status"] & 255, False, rep["stdout"], rep["stderr"])
+    wraps = tuple(_rel(w, src) for w in rep.get("wraps", []))
+    return Sem("defined", out=out, wraps=wraps)
+
+
+def ask_sems(
+    src: str, texts: dict[str, str], n: str, run: SemRun = _run_sem
+) -> dict[str, Sem]:
+    """ask_sem for each of test case n's inputs, its text by its name; in
+    threads here, where _BOUNDS are not set."""
+    if not texts:
+        return {}
+    (k, text), *rest = texts.items()
+    # the first alone: it builds crun, and a rejection is the program's
+    one = ask_sem(src, text, f"{n}/{k}", run)
+    if one.kind == "rejected":
+        return dict.fromkeys(texts, one)
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        own = pool.map(lambda kt: ask_sem(src, kt[1], f"{n}/{kt[0]}", run), rest)
+        return dict(zip(texts, [one, *own]))
+
+
+def ask_check(exe: str, text: str) -> str:
+    """The check that the sanitizer build exe names on a state's text, or that
+    it reports none, a leak aside."""
+    cmd = [*(a for a in _LIMITS if not a.startswith("--as=")), "./driver"]
+    with tempfile.TemporaryFile() as i, tempfile.TemporaryFile() as e:
+        i.write(text.encode())
+        i.seek(0)
+        try:
+            # its output may have no end
+            subprocess.run(
+                cmd,
+                cwd=os.path.dirname(exe),
+                env=os.environ | _SAN_ENV,
+                stdin=i,
+                stdout=subprocess.DEVNULL,
+                stderr=e,
+                timeout=2 * _TIMEOUT,
+            )
+        except subprocess.TimeoutExpired:
+            pass
+        e.seek(0)
+        says = e.read().decode("utf-8", "replace")
+    m = _SUMMARY_RE.search(says)
+    return m[1] if m and not _LEAK_RE.search(says) else "no sanitizer report"
+
+
+def _cut(s: str) -> str:
+    return s if len(s) <= _CUT else f"{s[:_CUT]}... ({len(s)} characters)"
+
+
+def show_did(r: Runner, side: Side, check: str) -> str:
+    """What the compiled C did on an input: how it ended, what it printed, each
+    field of the state it changed, then the sanitizer's check. Of one whose two
+    runs differ no values, which the next run may not give."""
+    out = side.outs[0]
+    says = ["past the output limit" if out.kind == "output" else out.says()]
+    if side.outs[0] != side.outs[1]:
+        says.append("varying")
+    else:
+        # past the limit it has digests alone
+        own = [("stdout", out.own), ("stderr", out.err)] * (out.kind != "output")
+        for k, b in own:
+            if b:
+                says.append(f"{k} {_cut(ascii(_OURS.sub('_', b.decode('latin-1'))))}")
+        old, new = (s.split("\n") for s in (write_text(r, side.x.state), out.state))
+        if out.state and len(old) != len(new):
+            says.append(f"state {_cut(ascii(out.state))}")
+        elif out.state:
+            fs = zip(r.fields, old, new)
+            says += [f"{f} = {_cut(ascii(b)[1:-1])}" for (f, _), a, b in fs if a != b]
+    return "; ".join([*says, check])
+
+
+def find_wrong(
+    r: Runner, outs: list[Out], sem: Sem, n: str, causes: dict[str, str]
+) -> str:
+    """What is wrong in the semantics' verdict on an input of test case n: what
+    the compiled C has that a defined result has not, its outcome, its output
+    or a field, or a trap that causes has; empty when nothing is."""
+    if sem.out is None:
+        trap = f"{sem.why} at {sem.loc}"
+        return trap if f"{n}: {trap}" in causes else ""
+    if outs[0] != outs[1]:
+        return "varying"
+    d = compare_out(r, outs[0], sem.out, n, None)
+    if d.kind == "exact":
+        return ""
+    if d.kind == "outcome":
+        return f"{outs[0].says()} not {sem.out.says()}"
+    return re.split(r"[.[]", d.ds[0][0])[0] if d.kind in ("state", "nan") else d.kind
+
+
+def find_all(
+    r: Runner,
+    n: str,
+    td: str,
+    sides: list[Side],
+    causes: dict[str, str],
+    run: SemRun = _run_sem,
+) -> dict[str, Found]:
+    """The verdict on each of test case n's inputs sides, by its name."""
+    texts = {s.x.name: write_text(r, s.x.state) for s in sides}
+    sems = ask_sems(os.path.join(td, "src"), texts, n, run)
+    none = [k for k, sem in sems.items() if sem.out is None]
+    checks = {}
+    if none:
+        own = functools.partial(ask_check, *build_sans(td, ["gcc_san"]))
+        with ThreadPoolExecutor(os.cpu_count()) as pool:
+            checks = dict(zip(none, pool.map(own, [texts[k] for k in none])))
+    out = {}
+    for s in sides:
+        k = s.x.name
+        did = show_did(r, s, checks[k]) if k in checks else ""
+        wrong = find_wrong(r, s.outs, sems[k], n, causes)
+        out[k] = Found(sems[k], wrong, did)
+    return out
+
+
+def needs(side: Side, ds: Sequence[Cmp]) -> bool:
+    """Whether an input needs a verdict, ds its comparisons: the C fails, exits
+    or varies, or a translation does not give its every bit."""
+    a, b = side.outs
+    return a.kind != "returned" or a != b or any(d.kind != "exact" for d in ds)
+
+
+def classify(d: Cmp, f: Found | None, pol: dict[str, Entry]) -> Cmp:
+    """A comparison with its class, by its input's verdict f, if it has one."""
+    if f is None:
+        return d._replace(cls="agrees")
+    if f.wrong:
+        # a trap known to be wrong too
+        return d._replace(cls="semantics defect")
+    if f.sem.out is None:
+        kind = "undefined" if f.sem.kind == "undefined" else "unjudged"
+        return d._replace(cls=kind)
+    if d.kind == "exact":
+        return d._replace(cls="agrees")
+    if d.open:
+        return d._replace(cls="unspecified")
+    tol, wrap = pol.get("float-tolerance"), pol.get("wrap-panic")
+    if tol and d.kind in ("tolerance", "nan"):
+        return d._replace(cls="accepted", entry=tol.id)
+    # the driver's own arithmetic is not the function's
+    own = [w for w in f.sem.wraps if not w.startswith("main.c:")]
+    if wrap and own and d.kind == "outcome" and d.ds[0][2].startswith("panic"):
+        return d._replace(cls="accepted", entry=wrap.id)
+    return d._replace(cls="divergence")
 
 
 def refused(got: Got, outs: list[Out], at: str) -> bool:
@@ -827,8 +1177,16 @@ def _nans(
     return {f: value(t, a[f], b[f], f) for f, t in r.fields}, ds
 
 
-def compare_out(r: Runner, c: Out, t: Out, at: str) -> Cmp:
-    """A translation's outcome against the C's under one environment."""
+def compare_out(
+    r: Runner,
+    c: Out,
+    t: Out,
+    at: str,
+    eps: float | None = _EPS,
+    free: re.Pattern[bytes] | None = None,
+) -> Cmp:
+    """A translation's outcome against the C's under one environment, its floats
+    as _close has them with eps, free the test case's of _OPEN."""
     if c == t:
         return Cmp("exact", [])
     if c[:2] != t[:2]:
@@ -838,24 +1196,36 @@ def compare_out(r: Runner, c: Out, t: Out, at: str) -> Cmp:
             xs, ys = x.split(b"\n"), y.split(b"\n")
             j = len(os.path.commonprefix([xs, ys]))
             a, b = (ascii(b"\n".join(z[j : j + 1]))[1:] for z in (xs, ys))
-            return Cmp(k, [(f"line {j + 1}", a, b)])
+            d = Cmp(k, [(f"line {j + 1}", a, b)])
+            if free:
+                c, t = (z._replace(own=free.sub(rb"\1", z.own)) for z in (c, t))
+            return d._replace(open=c == t)
     a, b = read_state(r, c.state, at), read_state(r, t.state, at)
     if a is None or b is None:
         return Cmp("state", [("", ascii(c.state), ascii(t.state))])
     q = _plain(r)
     b, nans = _nans(q, a, b)
-    kind, ds = compare(q, a, b)
+    kind, ds = compare(q, a, b, eps=eps)
     if kind == "differs":
         return Cmp("state", ds)
     return Cmp("tolerance" if ds else "nan", ds + nans)
 
 
-def judge(r: Runner, cs: list[Out], ts: list[Out], at: str) -> Cmp:
+def judge(
+    r: Runner,
+    cs: list[Out],
+    ts: list[Out],
+    at: str,
+    eps: float | None = _EPS,
+    free: re.Pattern[bytes] | None = None,
+) -> Cmp:
     """An input's comparison, the worse of the two environments', the first
     where they are alike."""
-    both = [compare_out(r, c, t, at) for c, t in zip(cs, ts)]
+    both = [compare_out(r, c, t, at, eps, free) for c, t in zip(cs, ts)]
     rank = list(_SAME)
-    worst = max(both, key=lambda d: rank.index(d.kind) if d.kind in rank else 9)
+    worst = max(
+        both, key=lambda d: rank.index(d.kind) if d.kind in rank else 9 - d.open
+    )
     side = "c" if cs[0] != cs[1] else "translation" if ts[0] != ts[1] else ""
     return worst._replace(varies=side)
 
@@ -868,11 +1238,13 @@ def run_c(
     xs: list[Input],
     gots: list[Got],
     procs: ProcessPoolExecutor,
+    late: list[Side] | None = None,
 ) -> list[Side]:
     """The C's outcomes on test case n's inputs by the driver in d, checked
     against the runner's, gots; prints its line, and returns the inputs the
-    translations get. Stops where the two are not the same and neither the C
-    nor a sanitizer build of the files in td/src says why."""
+    translations get, those the C does not finish going to late. Stops where the
+    two are not the same and neither the C nor a sanitizer build of the files in
+    td/src says why."""
     texts = [write_text(r, x.state) for x in xs]
     own = functools.partial(run_native, d)
     secs = [1 if g.outcome == "timeout" else _TIMEOUT for g in gots]
@@ -895,6 +1267,8 @@ def run_c(
                 ask[x.name] = write_text(r, x.state)
         if "timeout" not in (outs[0].kind, outs[1].kind):
             sides.append(Side(x, outs))
+        elif late is not None:
+            late.append(Side(x, outs))
     if ask:
         own = functools.partial(ask_sans, build_sans(td))
         with ThreadPoolExecutor(os.cpu_count()) as pool:
@@ -913,7 +1287,11 @@ def run_c(
 
 
 def run_trans(
-    r: Runner, dirs: dict[str, str], sides: list[Side], procs: ProcessPoolExecutor
+    r: Runner,
+    dirs: dict[str, str],
+    sides: list[Side],
+    procs: ProcessPoolExecutor,
+    eps: float | None = _EPS,
 ) -> Iterator[tuple[str, str, list[Cmp]]]:
     """Each translation of a test case, by the directory of its library and
     driver: the symbol it lacks, if any, and its comparisons with the C."""
@@ -931,8 +1309,9 @@ def run_trans(
     for at in dirs:
         ds = []
         if at in res:
+            free = _OPEN.get(at.split("/")[1])
             for s, ts in zip(sides, res.pop(at)):
-                ds.append(judge(r, s.outs, ts, f"{at}/{s.x.name}"))
+                ds.append(judge(r, s.outs, ts, f"{at}/{s.x.name}", eps, free))
         yield at, lacks.get(at, ""), ds
 
 
@@ -941,12 +1320,16 @@ def _tally(ds: list[Cmp]) -> str:
     says = [f"{len(ds)} inputs", *(f"{num[k]} {s}" for k, s in _SAME.items())]
     says.append(f"{sum(n for k, n in num.items() if k not in _SAME)} different")
     c, t = (sum(d.varies == k for d in ds) for k in ("c", "translation"))
-    return ", ".join([*says, f"{c} varying in the C"]) + f"; {t} in the translation"
+    says = ", ".join([*says, f"{c} varying in the C"]) + f"; {t} in the translation"
+    num = collections.Counter(d.cls for d in ds)
+    if any(num[k] for k in _CLASSES):
+        says += "; " + ", ".join(f"{num[k]} {k}" for k in ("agrees", *_CLASSES))
+    return says
 
 
 def show_trans(at: str, lacks: str, sides: list[Side], ds: list[Cmp]) -> None:
-    """A translation's line, then the first difference of each kind, its value
-    before the C's."""
+    """A translation's line, then the first difference of each kind and class,
+    its value before the C's."""
     if lacks:
         print(f"{at}: no symbol {lacks}")
         return
@@ -957,19 +1340,47 @@ def show_trans(at: str, lacks: str, sides: list[Side], ds: list[Cmp]) -> None:
             continue
         where, c, t = d.ds[0]
         # a panic and a crash apart, and not two messages
-        key = d.kind, *(v.split(" ")[0] for v in (c, t) if d.kind == "outcome")
+        key = d.cls, d.kind, *(v.split(" ")[0] for v in (c, t) if d.kind == "outcome")
         if key not in seen:
             seen.add(key)
             c, t = (v if len(v) <= 100 else f"{v[:100]}..." for v in (c, t))
             says = [s.x.name, f"{d.kind} {where}".rstrip(), f"{t} not {c}"]
-            print("  " + ": ".join(says))
+            print("  " + ": ".join([*says, f"{d.cls} {d.entry}".rstrip()]))
+
+
+def show_sem(n: str, found: dict[str, Found], causes: dict[str, str]) -> None:
+    """The line for the semantics' verdicts on test case n's inputs, when there
+    are any, then the first of each trap, limit, rejection and defect."""
+    if not found:
+        return
+    num = collections.Counter(f.sem.kind for f in found.values())
+    words = {"limit": "past a limit"}
+    says = [f"{num[k]} {words.get(k, k)}" for k in _SEM]
+    says.append(f"{sum(f.wrong != '' for f in found.values())} defects")
+    print(f"{n}, semantics: {len(found)} inputs, " + ", ".join(says))
+    seen = set()
+    for k, f in found.items():
+        what = f.wrong or f.sem[:4]
+        if what in seen or not (f.wrong or f.did):
+            continue
+        seen.add(what)
+        says = [k, f.sem.says()]
+        if f.did:
+            says.append(f"the C, {f.did}")
+        if f.wrong:
+            says.append(f"defect {causes.get(f'{n}: {f.wrong}', 'unexplained')}")
+            says.append(f.wrong)
+        print("  " + ": ".join(says))
 
 
 def run_cases(
     battery: str, libs: list[Lib], trs: dict[str, Trans], every: bool
-) -> None:
+) -> list[list[str]]:
     """Runs every input of the test cases and their translations trs, and
-    prints each one's lines, with every the totals too."""
+    prints each one's lines, with every the totals too; returns explain's."""
+    pol, causes = read_policy(_POLICY), read_causes(_CAUSES)
+    tol = pol.get("float-tolerance")
+    got: dict[str, set[str]] = {}
     install(_RUST)
     with (
         tempfile.TemporaryDirectory() as tmp,
@@ -1007,18 +1418,31 @@ def run_cases(
                 continue
             td = os.path.join(work, "c", n)
             exe = build_driver(battery, n, main_rs, lib, td)
-            sides = run_c(r, n, os.path.dirname(exe), td, xs, res, procs)
+            late: list[Side] = []
+            sides = run_c(r, n, os.path.dirname(exe), td, xs, res, procs, late)
             for d in dirs.values():
                 shutil.copy(exe, d)
-            for at, lacks, ds in run_trans(r, dirs, sides, procs):
+            ran = list(run_trans(r, dirs, sides, procs, tol.value if tol else None))
+            cmps = list(zip(*(ds for _, lacks, ds in ran if not lacks)))
+            # with no translation the c's own failures alone
+            cmps = cmps or [()] * len(sides)
+            ask = [s for s, ds in zip(sides, cmps) if needs(s, ds)] + late
+            found = find_all(r, n, td, ask, causes)
+            for at, lacks, ds in ran:
+                fs = [found.get(s.x.name) for s in sides]
+                ds = [classify(d, f, pol) for d, f in zip(ds, fs)]
                 show_trans(at, lacks, sides, ds)
                 if not lacks:
                     done[at] = ds
+            show_sem(n, found, causes)
+            got[n] = {f.wrong for f in found.values() if f.wrong}
         for i, what in enumerate(("translator", "test case") if every else ()):
             for k in dict.fromkeys(at.split("/")[i] for at in trs):
                 own = [ds for at, ds in done.items() if at.split("/")[i] == k]
                 num = f"{len(own)} translations run"
                 print(f"{what} {k}: {num}, {_tally([d for ds in own for d in ds])}")
+    with open(_DOCS, encoding="utf-8") as f:
+        return explain(got, causes, f.read(), every)
 
 
 def main() -> None:
@@ -1043,7 +1467,11 @@ def main() -> None:
         cases = {at.split("/")[-1] for at in a.name}
         libs = [x for x in libs if x[0] in cases]
         trs = {at: r for at, r in trs.items() if {at, at.split("/")[1]} & {*a.name}}
-    run_cases(battery, libs, trs, not a.name)
+    unx = run_cases(battery, libs, trs, not a.name)
+    for k, why in unx:
+        print(f"unexplained: {k}: {why}", file=sys.stderr)
+    if unx:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

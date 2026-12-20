@@ -1,4 +1,4 @@
-# 0047 The migration oracle's inputs and native runs
+# 0047 The migration oracle's inputs, native runs and classes
 
 Status: accepted, 2026-12-20
 
@@ -11,6 +11,10 @@ roles: `lib --fuzzed <file>` builds a state from bytes and `--write-json`
 writes the run as a vector. But it writes none when the C does not return, and
 then nothing says which state the bytes were; and it writes a NaN as `null`,
 which it cannot read back.
+
+A difference between the two sides is not yet a defect of the translation. Where
+the C is undefined any result is right, and no native run shows that surely. The
+semantics does, so it is asked.
 
 ## Decision
 
@@ -122,6 +126,61 @@ The native runs:
   values not printed. One on which the translation alone varies is counted by
   its kind, and marked.
 
+The classes:
+
+- **The verdict.** The semantics runs the same driver on the same text, in
+  detection mode, through the function the battery runs it by. It runs where a
+  translation is not exact, and where the C crashes, exits, varies, passes the
+  output limit or does not finish; once for an input, for all translations and
+  both environments. Its output has the native runs' limit of 1 MB. A rejection
+  is the program's, so the first input's stands for the others.
+- **The classes**, of each comparison on such an input, the first that holds:
+  1. undefined: the semantics traps;
+  2. unjudged: it rejects the program or stops at a limit;
+  3. semantics defect: it gives a result and the compiled C another, or the trap
+     is listed as wrong;
+  4. agrees: exact;
+  5. unspecified: only a value that C leaves unspecified differs;
+  6. accepted: an entry of the policy, named with it;
+  7. divergence.
+- **Why this order.** Undefined comes first since it makes every later question
+  empty: no policy and no equality says anything of a C that has no meaning
+  there. A defect of the semantics comes before the translation is looked at, as
+  its verdict is then worth nothing. A policy entry is only for what would be a
+  divergence, so it hides nothing of the classes before it.
+- **Why unjudged is a class of its own.** The semantics said nothing of the C
+  there. A divergence would blame the translation for what may be undefined, and
+  undefined would excuse it for what may be a defect. The report gives the
+  reason and what the gcc sanitizer build says, which is a hint and no verdict:
+  a build that reports nothing has not shown that the C is defined.
+- **What C leaves unspecified.** A translation that gives another of the allowed
+  results has no defect, and neither the semantics nor one compiler's C can say
+  that a result is one of several. So the diverging programs were read for it,
+  and `_OPEN` in the script has a pattern for each program that prints such a
+  value, one now: what a class function of `ctype.h` returns when true (7.4.1p1).
+  Two lines that the pattern matches may have other nonzero numbers; all else
+  must be the same. What C leaves to the implementation is not in it: the oracle
+  is the C as this platform has it.
+- **The policy**, `bench/battery01/policy.json`, is the list of differences a
+  reader has agreed to, each with an id, a kind and a sentence. An entry is
+  applied where its condition is observed, and nowhere else. `float-tolerance`
+  needs every difference within its value by the runner's rule; `wrap-panic`
+  needs a panic, and a wrap that the semantics notes outside the driver. A NaN of
+  other bits is taken with the tolerance, as the runner's `null` takes it, and
+  counted apart. With no tolerance entry both are divergences.
+- **The kinds refused.** A sentinel for an error, a panic on a null allocation,
+  and bytes taken as text are differences a translation may be allowed, but
+  nothing here sees whether one happened. An entry that cannot be checked would
+  excuse any difference, so the file is refused, with the reason.
+- **What the compiled C did** on an input with no result: its outcome, what it
+  printed and the fields it changed, cut at 80 characters, and the check the gcc
+  sanitizer build names, run once on it. Without addresses, paths and process
+  numbers, and with no values where the C varies, two runs give one text.
+- **The semantics' defects** are explained as the translations' differences are:
+  `bench/battery01/migration-causes.json` has each cause with its programs and
+  what differs, `docs/semantics.md` a paragraph for its id, and what is in one
+  and not the other is printed and fails the command.
+
 ## Grounds
 
 Random bytes alone test little. An integer read from them is nearly always
@@ -224,6 +283,48 @@ both, as nothing flushes a library's; `printf`'s is there under both; a mix of
 the two has Rust's first under both; and `exit(0)` is an exit with status 0,
 its `printf` output kept. The runner, given a vector, calls that last a pass.
 
+The classes of the same comparisons, 2026-12-20:
+
+| | |
+|---|---|
+| inputs the semantics ran | 17,431 |
+| defined | 6,731 |
+| undefined | 5,561 |
+| rejected | 4,627 |
+| past a limit | 512 |
+| comparisons | 811,070 |
+| agrees | 648,255 |
+| undefined | 79,889 |
+| unjudged | 68,740 |
+| semantics defect | 468 |
+| unspecified | 3,650 |
+| accepted, all by the tolerance | 1,717 |
+| divergence | 8,351 |
+
+58 translations of 27 programs have a divergence. Two complete runs, the second
+of 20 minutes, gave the same number of each, the first from before the class for
+unspecified values, with 12,001 divergences.
+
+The defects are 32 inputs of 4 programs, with two causes, both stated
+deviations. On 27 the driver's buffer is over the 16 MiB the semantics
+allocates, and it ends before the call; on 5 an addition of two NaNs gives the
+other one. No trap was found to be wrong. This was looked for in three ways:
+
+- at least one input of each kind of trap, and of every program whose inputs are
+  nearly all undefined, was read against the C's source: 14 kinds, 26 programs;
+- the sanitizer builds name a check for the kinds they know. For conversions of a
+  float out of range, which gcc's does not check here, a clang build that does
+  reports every one of the 692 inputs;
+- the notes on the order of calls were printed for some 750 diverging inputs of
+  27 programs. There was none, so no divergence there hangs on that order.
+
+23 divergences of 8 translators were read against the C and the translation. All
+but those of one program are defects: a pointer's signature become a `&str` or a
+slice, a quotient or a constant that is another, a step in half the precision, a
+comparison or a tie the other way round, a text that is not UTF-8 refused. The
+one was `027_ctype_ascii_lib`, whose 3,685 divergences led to the class for
+unspecified values: most are a class function that gives 1.
+
 `tests/test_oracle.py`, offline: `test_fuzz_decode` has the bytes by hand for
 every type, the end of the data, and states encoded and decoded back;
 `test_fuzz_inputs` the same files from two calls, others from another seed or
@@ -236,6 +337,12 @@ with each library beside it, a missing function, and what a driver sees of its
 arguments, environment and limits; `test_native_outcomes` each outcome, what
 varies, and what the translations are not given; `test_native_compare` the
 comparison, the C against the recorded outcome and the stop, and the lines.
+`test_policy_file` has the committed file and every refusal;
+`test_migration_classes` each class from a C program and a changed one, their
+order, and one verdict for two translations; `test_migration_undefined` what is
+said of the compiled C, twice; `test_migration_causes` each way the file, the
+paragraphs and the defects found can disagree, and that the committed ones do
+not.
 
 ## Consequences
 
@@ -264,8 +371,20 @@ end otherwise, and the inputs aim at such places. Nothing may be concluded from
 a crash or a returned value before the semantics has said whether the C is
 defined there.
 
-A difference is not yet a translation's defect, for the same reason, and a
-translation that agrees is only known to agree on these inputs. Uninitialized
+A divergence is a translation's defect as far as the semantics and the reading
+above go, and a translation that agrees is only known to agree on these inputs.
+The semantics is not run where every translation is exact and the C returns the
+same twice, so agreement there may be on an undefined input: all 43 of the exact
+inputs of `update_md5_lib` that were tried are. The classes that differ do not
+depend on it.
+
+A program that the semantics rejects is judged on none of its inputs, whatever
+its translations do; each construct it learns moves inputs out of that class.
+Where the driver ends early, by the first cause above, the same holds of the
+input. A wrap entry would accept any panic of a run in which the function
+wrapped somewhere, not only at the place of the panic: the two have no common
+name for a place. A new program that prints an unspecified value is a divergence
+until it is read. Uninitialized
 stack memory is not filled by either environment, so a value read from it may
 look stable. The fixed layout needs the `personality` call, which a container's
 default profile refuses; the test job runs without that profile.
@@ -284,6 +403,14 @@ infinity from JSON. The runner's own `--random`: its bytes come from the
 system and are gone after the run. A coverage-guided fuzzer: it would reach
 further, and its inputs depend on the compiler, the machine and the time it is
 given, where these are the same on any machine from two numbers.
+
+For the verdict, the sanitizer builds alone: they have no check for a pointer
+moved out of bounds and not used, an argument of the wrong type to `printf`, or
+one out of range to a class function. For unspecified values, a second
+compiler's C: it uses the same library, so most such values are the same in it,
+and one that is would be no proof. Every input through
+the semantics, whether the sides differ or not: it says more of the C and
+nothing more of a difference, at many times the runs.
 
 For the native runs, loading each library with `dlopen` in one process: faster,
 but a crash ends them all and one input's statics reach the next. Random

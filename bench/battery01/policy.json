@@ -1,0 +1,8 @@
+[
+  {
+    "id": "P1",
+    "kind": "float-tolerance",
+    "why": "the benchmark's runner compares a floating field within its crate's tolerance",
+    "value": 1e-06
+  }
+]

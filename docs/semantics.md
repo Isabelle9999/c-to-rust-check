@@ -5742,6 +5742,121 @@ rows, and either way writes nothing.  The fifteen hold passes, reproduced
 fails, two build failures and three explained differences (ADR
 `0045-translations.md`).
 
+### Battery 01's library programs beyond the vectors
+
+**What runs.** `python3 bench/migration.py` gives each of the 80 library test
+cases about 1,000 seeded inputs, and runs the C and every translation that
+builds on each, natively, by one driver (ADR `0047-migration-oracle.md`).  The
+semantics runs only where that leaves a question: an input on which a
+translation is not the C's bit for bit, or on which the C crashes, exits, does
+not finish, passes the output limit or varies between its two runs.  It runs the
+same driver on the same text, in detection mode, once for an input and all its
+translations.
+
+**Classes.** Each comparison on such an input is the first of these that holds:
+
+- undefined: the semantics traps.  C allows any result, so whatever the
+  translation does is allowed.
+- unjudged: the semantics rejects the program or stops at a limit, its fuel,
+  its memory or the native runs' megabyte of output.  It is never counted as a
+  divergence.
+- semantics defect: the semantics gives a defined result and the compiled C
+  another, or the compiled C crashes, varies or does not finish; or the trap is
+  one known to be wrong.  It is never counted against a translation.
+- agrees: every bit is the C's, as on the inputs the semantics does not run.
+- unspecified: the two differ only in a value that C leaves unspecified.
+- accepted: an entry of the policy file names the difference, and its condition
+  is seen.
+- divergence: all else, a defect of the translation.
+
+**Unspecified values.** Where C allows several results, a translation that gives
+another of them is right.  No run can tell that, so the programs that diverge
+were read for it, and the script has a rule for the one that prints such a value.
+`027_ctype_ascii_lib` prints what `isalnum` and the other class functions
+return, of which C says only that it is nonzero when true (7.4.1p1): glibc gives
+8 and a translation 1.  A translation whose output is the C's but for another
+nonzero number there is unspecified; one that differs in a zero, or in the
+characters `tolower` and `toupper` give, is not.  What the implementation defines,
+the width of `int` or whether `pow` sets `errno` when a result rounds to zero
+(7.12.1p6), is not unspecified here: the oracle is the C on this platform.
+
+**The policy.** `bench/battery01/policy.json` is a list of entries, each with an
+`id`, a `kind`, a sentence, `why`, and for a tolerance its `value`.  An entry
+applies only where its condition is observed.  Two kinds are:
+
+- `float-tolerance`: every difference of the state is in a field whose own type
+  is a float, and is at most `value`, or the type's machine epsilon times the
+  larger of the two, the benchmark runner's rule.  The value bounds the
+  difference itself and not its ratio to the result.  A NaN where the C has a NaN
+  of other bits is accepted with these, and is counted apart.
+- `wrap-panic`: the translation panics, and the function's unsigned arithmetic
+  wrapped in the C's run (§5.4).  A wrap in the driver's `main.c` does not count.
+
+A file that names one of the other three kinds is refused, because nothing here
+observes its condition: a sentinel value that becomes an `Err`, a null pointer
+from an allocation that becomes a panic, and bytes that become text.  So is an
+unknown kind or key, a repeated id or kind, and a value that is not a positive
+number.  The committed file has one entry, the benchmark's tolerance, 1e-6.  The
+exact comparison is printed beside an accepted one.
+
+**What the compiled C did.** For an input on which the semantics gives no result,
+the report says how the compiled C ended, what it printed and each field of the
+state it changed, cut at 80 characters with the full length given, and then the
+check that the oracle's gcc sanitizer build names, or that it reports none.
+Addresses, paths and process numbers are taken out, and an input on which the C
+varies has no values, so that two runs give the same text.
+
+**Results.** Of the 59,126 inputs the semantics runs 17,431: it gives a result on
+6,731, 32 of them not the compiled C's, finds 5,561 undefined, rejects 4,627 and
+stops at a limit on 512.  The 811,070 comparisons, of 1,110 translations:
+
+| class | comparisons |
+|---|---|
+| agrees | 648,255 |
+| undefined | 79,889 |
+| unjudged | 68,740 |
+| semantics defect | 468 |
+| unspecified | 3,650 |
+| accepted, by the tolerance | 1,717 |
+| divergence | 8,351 |
+
+58 translations of 27 programs, from 7 of the 17 translators, have a divergence.
+The rejected inputs are those of twelve programs, each for one construct: a
+`math.h` function (`sqrtf`, `fabsf`, `floorf`, `expf`), a variable-length array,
+`abort`, `srand`, `alloca.h`, a structure defined in a block, or an argument of
+another type than `%llx` takes.  494 of the 512 are of four programs that print in
+a loop as often as the input says.
+
+**Traps in the driver.** On 414 inputs of `hex2bin_lib` the trap is `misaligned`
+(J.2 25) in `main.c`.  The test case's runner passes an integer of the state as a
+pointer, and the driver does as it does, so an input where that integer is
+neither zero nor aligned gives the function a pointer to nothing.  The function
+writes through it, so the call is undefined whichever side of it traps.
+
+**Defects.** `bench/battery01/migration-causes.json` has an entry for each cause,
+with an `id`, the `cause` and its `defects`, each a test case and what differs, or
+a trap and its place.  The id leads a paragraph here.  A defect in no entry, an
+entry's defect that is not found, an id with no paragraph and a paragraph with no
+entry are unexplained: each is printed, and the command exits 1.
+
+**S1.** An allocation over 16 MiB gives a null pointer, a deviation in the
+table of §5.  The drivers of `hex2bin_lib`, `merge_sort_lib` and `synth_pair_lib`
+allocate buffers whose length is a field of the state, so on 27 inputs the
+semantics' run ends in the driver, with exit status 2, before the call, where the
+compiled C goes on.  Nothing is known of the C there.
+
+**S2.** Which NaN an operation on two gives is a deviation too, in the
+same table.  `to_barycentric_lib` computes a dot product, as here:
+
+```c
+struct v { float x, y; };
+float dot(struct v a, struct v b) { return a.x * b.x + a.y * b.y; }
+```
+
+With `a.x` the NaN `0x7fc00000`, `a.y` the NaN `0xffc00123` and `b` two ones, gcc
+gives `0xffc00123`, and clang and the semantics `0x7fc00000`.  On 5 inputs both
+products are NaNs and the result's bits are not gcc's.  Every other field is.
+
 ---
 
 ## 7. Theorem inventory
