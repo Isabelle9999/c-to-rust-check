@@ -5929,3 +5929,551 @@ def test_fuzz_c_outcomes(
     with pytest.raises(SystemExit, match="c_lib: no such library test case"):
         main_("a_lib", "c_lib")
     assert _tree(root) == old
+
+
+def _native_case(tmp_path: Path, rs: str, header: str, src: str) -> tuple[str, str]:
+    # a fake battery's test case t_lib, its c built and its driver beside it;
+    # returns the directory of both and that of the driver's source
+    from migration import build_driver
+    from translations import build_c
+
+    base = tmp_path / "battery" / "Public-Tests" / "B01_synthetic"
+    _battery_case(base, "t_lib", {"go.c": f'#include "go.h"\n{src}'}, {})
+    main = _lib_case(base / "t_lib", rs, header)
+    lib = build_c(str(base / "t_lib"), "t_lib")
+    td = str(tmp_path / "td")
+    exe = build_driver(str(tmp_path / "battery"), "t_lib", str(main), lib, td)
+    return os.path.dirname(exe), td
+
+
+def _native_lib(d: Path, src: str, driver: str) -> str:
+    # a shared library that stands for a translation, and the driver beside it
+    d.mkdir(parents=True)
+    (d / "go.c").write_text(src)
+    flags = ["-std=c11", "-w", "-O0", "-shared", "-fPIC"]
+    _compile_one("gcc", flags, str(d / "go.c"), str(d / "libl.so"))
+    shutil.copy(driver, d)
+    return str(d)
+
+
+# prints what the process has from the harness, then an address of the stack
+# and one of the heap
+_SEES = r"""#define _GNU_SOURCE
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/personality.h>
+#include <sys/resource.h>
+static void show(const char *path) {
+  FILE *f = fopen(path, "r");
+  for (int c; (c = fgetc(f)) != EOF;) putchar(c ? c : '|');
+  puts("");
+  fclose(f);
+}
+float go(int n, float x) {
+  int rs[] = {RLIMIT_AS, RLIMIT_FSIZE, RLIMIT_CORE, RLIMIT_STACK};
+  struct rlimit l;
+  show("/proc/self/cmdline");
+  show("/proc/self/environ");
+  for (int i = 0; i < 4; i++) {
+    getrlimit(rs[i], &l);
+    printf("%lu ", (unsigned long)l.rlim_cur);
+  }
+  printf("%x\n", personality(0xffffffff));
+  printf("%p %p\n", (void *)&l, malloc(1));
+  return n + x;
+}
+"""
+
+
+def test_native_driver(tmp_path: Path) -> None:
+    # one executable gives the result of the library beside it, a library
+    # without the function one result, and both sides have the same from it
+    from battery_lib import read_runner
+    from migration import Input, Out, Side, native_pool, run_native, run_trans
+
+    head = "float go(int n, float x);\n"
+    c, td = _native_case(tmp_path, _SUM_RS, head, _SUM)
+    r = read_runner(str(next((tmp_path / "battery").rglob("main.rs"))), "t_lib")
+    exe = os.path.join(c, "driver")
+    assert sorted(os.listdir(c)) == ["driver", "libl.so"]
+    # the main.c run_lib compiles
+    main = (Path(td) / "src" / "main.c").read_text()
+    assert main.startswith("/* mirrors Public-Tests/B01_synthetic/t_lib/runner/src/")
+    less = _SUM.replace("n + x", "n - x")
+    dirs = {
+        "aa/t_lib": _native_lib(tmp_path / "aa", less, exe),
+        "bb/t_lib": _native_lib(tmp_path / "bb", _SUM.replace(" go(", " og("), exe),
+        "cc/t_lib": _native_lib(tmp_path / "cc", _SUM, exe),
+        # a symbol of its own that nothing has
+        "dd/t_lib": _native_lib(
+            tmp_path / "dd",
+            "float lost(void);\nfloat go(int n, float x) { return lost(); }\n",
+            exe,
+        ),
+        "long name/t_lib": _native_lib(tmp_path / "long name", _SEES, exe),
+    }
+    sees = _native_lib(tmp_path / "sees", _SEES, exe)
+    assert {Path(d, "driver").read_bytes() for d in (c, *dirs.values())} == {
+        Path(exe).read_bytes()
+    }
+    texts = [f"{n}\n3f000000\n00000000\n" for n in (1, 2, 3)]
+    ours = [Out("returned", "", b"", b"", f"{i}\n3f000000\n") for i in (1, 2, 3)]
+    sums = ["3fc00000", "40200000", "40600000"]
+    subs = ["3f000000", "3fc00000", "40200000"]
+    with native_pool() as procs:
+
+        def run(d: str, text: str = texts[0]) -> list[Out]:
+            return procs.submit(run_native, d, text, 1).result()
+
+        def each(d: str) -> list[list[Out]]:
+            return [run(d, t) for t in texts]
+
+        outs = each(c)
+        for d, vals in [(c, sums), (dirs["cc/t_lib"], sums), (dirs["aa/t_lib"], subs)]:
+            want = [o._replace(state=f"{o.state}{v}\n") for o, v in zip(ours, vals)]
+            assert each(d) == [[w, w] for w in want]
+
+        xs = [
+            Input(f"s{i}", [], b"", {"n": i, "x": 0x3F000000, "returns": 0})
+            for i in (1, 2, 3)
+        ]
+        sides = [Side(x, o) for x, o in zip(xs, outs)]
+        got = {at: (lacks, ds) for at, lacks, ds in run_trans(r, dirs, sides, procs)}
+        assert list(got) == list(dirs)
+        assert got["bb/t_lib"] == ("go", []) and got["dd/t_lib"] == ("lost", [])
+        assert [d.kind for d in got["cc/t_lib"][1]] == ["exact"] * 3
+        assert [d.ds for d in got["aa/t_lib"][1]] == [
+            [("returns", a, b)] for a, b in zip(sums, subs)
+        ]
+        # no input to give
+        assert [x[1:] for x in run_trans(r, dirs, [], procs)] == [("", [])] * 5
+
+        # both sides under the same, apart from where the library is
+        one, two = (run(d) for d in (sees, dirs["long name/t_lib"]))
+        assert one == two
+        args, env, bounds, _, _ = one[0].own.decode().split("\n")
+        heap = "GLIBC_TUNABLES=glibc.malloc.tcache_count=0|"
+        assert (args, env) == ("./driver|", heap)
+        assert bounds == f"{512 << 20} {1 << 20} 0 {8 << 20} 40000"
+        args, env, again, _, _ = one[1].own.decode().split("\n")
+        assert (args, again) == ("./driver|", bounds)
+        assert env == f"{heap}MALLOC_PERTURB_=165|PAD={'x' * 3000}|"
+        # the same addresses every time, the stack's others under the second
+        assert run(sees) == one
+        assert one[0].own.split()[-2] != one[1].own.split()[-2]
+
+        # no library at all
+        os.remove(os.path.join(sees, "libl.so"))
+        with pytest.raises(SystemExit, match="error while loading shared libraries"):
+            run(sees)
+
+
+# what rust prints of a panic in a function that c calls
+_SAYS_PANIC = (
+    "\nthread '<unnamed>' (2666660) panicked at src/lib.rs:10:49:\n"
+    "index out of bounds: the len is 2 but the index is 2\n"
+    "note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n"
+    "\nthread '<unnamed>' (2666660) panicked at /rustc/e408947/library/core/src/"
+    "panicking.rs:225:5:\npanic in a function that cannot unwind\nstack backtrace:\n"
+    "   0:     0x7dc961ddc0e2 - main\nthread caused non-unwinding panic. aborting.\n"
+)
+
+# go's n says how it ends
+_ENDS = r"""#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+float go(int n, float x) {
+  unsigned char *p;
+  int y;
+  switch (n) {
+    case 1: printf("a\nb"); fputs("e", stderr); return x;
+    case 2: printf("a"); exit(0);
+    case 3: exit(7);
+    case 4: fputs("thread of ours\n", stderr); abort();
+    case 5: printf("lost"); fputs(PANIC, stderr); abort();
+    case 6: *(volatile int *)0 = 1; break;
+    case 7: for (;;) y++; break;
+    case 8: for (;;) puts("more"); break;
+    case 9:
+      p = malloc(1u << 30);
+      if (p) return 1;
+      fputs("memory allocation of 1073741824 bytes failed\n", stderr);
+      abort();
+    case 10: p = malloc(64); y = p[40]; free(p); return (float)y;
+    case 11: return (float)((uintptr_t)&y >> 4 & 0xffff);
+    case 12: exit(2);
+    case 13: fputs(PANIC, stderr); return x;
+  }
+  return 0;
+}
+"""
+
+
+def test_native_outcomes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # each way to end as itself, what depends on the heap or on an address
+    # seen, and what the translations are not given
+    from battery_lib import read_runner
+    from migration import (
+        Got,
+        Input,
+        Out,
+        judge,
+        native_pool,
+        read_native,
+        refused,
+        run_c,
+        run_native,
+    )
+
+    src = f"#define PANIC {json.dumps(_SAYS_PANIC)}\n{_ENDS}"
+    c, td = _native_case(tmp_path, _SUM_RS, "float go(int n, float x);\n", src)
+    r = read_runner(str(next((tmp_path / "battery").rglob("main.rs"))), "t_lib")
+    num = range(1, 14)
+    texts = [f"{n}\n3f000000\n00000000\n" for n in num]
+    at = {n: f"{n}\n3f000000\n" for n in num}
+    with native_pool() as procs:
+        fs = [[procs.submit(run_native, c, t, 1) for t in texts] for _ in range(2)]
+        one, two = ([f.result() for f in x] for x in fs)
+        # the same from two calls
+        assert one == two
+        outs = dict(zip(num, one))
+        panic = "index out of bounds: the len is 2 but the index is 2"
+        err = _SAYS_PANIC.replace(" (2666660)", "").encode()
+        for n, want in {
+            1: Out("returned", "", b"a\nb", b"e", at[1] + "3f000000\n"),
+            2: Out("exit", "0", b"a"),
+            3: Out("exit", "7"),
+            4: Out("crash", "SIGABRT"),
+            5: Out("panic", panic),
+            6: Out("crash", "SIGSEGV"),
+            7: Out("timeout"),
+            9: Out("crash", "SIGABRT"),
+            12: Out("exit", "2"),
+            13: Out("returned", "", b"", err, at[13] + "3f000000\n"),
+        }.items():
+            assert outs[n] == [want, want], n
+        a, b = outs[8]
+        assert a == b and a.kind == "output" and a.own.startswith(b"sha256 ")
+        # what is the caller's and not the function's
+        for n in (10, 11):
+            a, b = outs[n]
+            assert a.kind == b.kind == "returned" and a.state != b.state, n
+            d = judge(r, outs[n], outs[n], "t")
+            assert (d.kind, d.varies) == ("exact", "c"), n
+            d = judge(r, outs[1], outs[n], "t")
+            assert (d.kind, d.varies) == ("stdout", "translation"), n
+        assert not judge(r, outs[1], outs[1], "t").varies
+
+        # the c on them, as the runner has it
+        vec = {"lib_state_out": {"n": 1, "x": 0.5, "returns": 0.5}}
+        got = {
+            1: Got("returned", "", vec),
+            2: Got("exit", "0"),
+            6: Got("crash", "SIGSEGV"),
+            7: Got("timeout", ""),
+            8: Got("unread", "more than 4 MB written"),
+            12: Got("exit", "2"),
+        }
+        xs = [
+            Input(f"s{n}", [], b"", {"n": n, "x": 0x3F000000, "returns": 0})
+            for n in got
+        ]
+        sides = run_c(r, "t_lib", c, td, xs, list(got.values()), procs)
+        assert [s.x.name for s in sides] == ["s1", "s2", "s6", "s8", "s12"]
+        assert [s.outs for s in sides] == [outs[n] for n in (1, 2, 6, 8, 12)]
+        assert capsys.readouterr().out == (
+            "t_lib, driver: 1 returned, 1 crashed, 2 exited, 1 timed out, 1 past the"
+            " output limit, 0 refused, 0 varying, 0 not as the runner's\n"
+        )
+
+    # a driver that refuses, the runner having failed before the call or not
+    no = [Out("exit", "2")] * 2
+    for why in ("the runner panics", "the runner is out of memory"):
+        assert refused(Got("unread", why), no, "t_lib/s1")
+    assert not refused(Got("exit", "2"), no, "t_lib/s1")
+    assert not refused(Got("unread", "the runner panics"), outs[1], "t_lib/s1")
+    for got_ in (Got("returned", "", {}), Got("unread", "the runner hangs")):
+        with pytest.raises(SystemExit, match="t_lib/s1: the driver refuses"):
+            refused(got_, no, "t_lib/s1")
+
+    # one killed by the clock, a signal, and messages of other shapes
+    assert read_native(-9, True, b"a", b"") == Out("timeout")
+    assert read_native(-9, False, b"a", b"") == Out("crash", "SIGKILL")
+    head = "thread 'main' panicked at library/core/src/a.rs:1:2:\n"
+    for text, why in [
+        (f"{head}assertion failed\n  left: 1\n right: 2\n", None),
+        (f"{head}assertion failed\n  left: 1\n right: 2\nnote: run with\n", None),
+        (f"{head}\nnote: run with\n", ""),
+        (f"{head}x\n\n{head}y\n", "x"),
+        (f"own text\n{head}x", "x"),
+    ]:
+        why = "assertion failed left: 1 right: 2" if why is None else why
+        assert read_native(-6, False, b"", text.encode()) == Out("panic", why), text
+        # a message and another signal
+        assert read_native(-11, False, b"", text.encode()).kind == "crash"
+    # a status of the loader's, and none of its words
+    assert read_native(127, False, b"", b"e") == Out("exit", "127", b"", b"e")
+
+
+_NEAR_RS = _lib_rs(
+    "x: f32, v: Vec<f32>, s: CString, n: c_int",
+    "(f32, *mut f32, *mut c_char, c_int)",
+    "unsafe { (*SYMBOL)(self.x, util::vec_as_mut_ptr(&mut self.v), "
+    "self.s.as_ptr() as *mut c_char, self.n) };",
+)
+
+
+def test_native_compare(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # two outcomes compared, the c's against the recorded one, and the lines
+    import migration
+    from battery_lib import build_lib, read_runner
+    from migration import (
+        Got,
+        Input,
+        Out,
+        check_c,
+        compare_out,
+        judge,
+        make_inputs,
+        native_pool,
+        run_c,
+    )
+    from translations import Trans
+
+    rs = tmp_path / "main.rs"
+    rs.write_text(_NEAR_RS)
+    r = read_runner(str(rs), "t_lib")
+
+    def out(
+        x: str = "3f800000",
+        v: str = "3f800000 7fc00000",
+        s: str = "2 61 62",
+        n: int = 4,
+    ) -> Out:
+        return Out("returned", "", b"a\nb\n", b"", f"{x}\n2 {v}\n{s}\n{n}\n")
+
+    own = out()
+    nan, two = "7fc00000", "3f800000 "
+    for ours, theirs, want in [
+        (own, own, ("exact", [])),
+        # one bit, in a field of its own and in an array
+        (own, out(x="3f800001"), ("tolerance", [("x", "3f800000", "3f800001")])),
+        (
+            own,
+            out(v=f"3f800001 {nan}"),
+            ("state", [("v[0]", "3f800000", "3f800001")]),
+        ),
+        (own, out(x="3f810000"), ("state", [("x", "3f800000", "3f810000")])),
+        # a nan's bits, there and with a value near
+        (own, out(v=f"{two}ffc00001"), ("nan", [("v[1]", nan, "ffc00001")])),
+        (out(x=nan), out(x="7fc00001"), ("nan", [("x", nan, "7fc00001")])),
+        (
+            own,
+            out(x="3f800001", v=f"{two}ffc00001"),
+            (
+                "tolerance",
+                [("x", "3f800000", "3f800001"), ("v[1]", nan, "ffc00001")],
+            ),
+        ),
+        # a nan for a number
+        (own, out(x=nan), ("state", [("x", "3f800000", nan)])),
+        (own, out(v=f"{two}00000000"), ("state", [("v[1]", nan, "00000000")])),
+        # a zero's sign
+        (
+            out(x="00000000"),
+            out(x="80000000"),
+            ("tolerance", [("x", "00000000", "80000000")]),
+        ),
+        # the first of two, and one after a value that is near
+        (own, out(s="2 61 63", n=5), ("state", [("s[1]", "98", "99")])),
+        (own, out(x="3f800001", n=5), ("state", [("n", "4", "5")])),
+        # a zero byte the function wrote
+        (out(s="2 00 62"), out(s="2 00 62", x="3f800001"), ("tolerance", None)),
+        (own, out(s="2 00 62"), ("state", [("s[0]", "97", "0")])),
+        # no state, as a stray write leaves it
+        (own, own._replace(state="x\n"), ("state", None)),
+        (own, out(s="2 6"), ("state", None)),
+        # output before the state
+        (own, out(n=5)._replace(own=b"a\nc\n"), ("stdout", [("line 2", "'b'", "'c'")])),
+        (own, own._replace(own=b"a\nb"), ("stdout", [("line 3", "''", "''")])),
+        (own, own._replace(err=b"\xff"), ("stderr", [("line 1", "''", r"'\xff'")])),
+        (own, Out("exit", "0", b"a\nb\n"), ("outcome", [("", "returned", "exit 0")])),
+        (Out("exit", "0"), Out("exit", "3"), ("outcome", [("", "exit 0", "exit 3")])),
+        (Out("exit", "0", b"a"), Out("exit", "0"), ("stdout", None)),
+        (
+            Out("crash", "SIGSEGV"),
+            Out("panic", "no"),
+            ("outcome", [("", "crash SIGSEGV", "panic no")]),
+        ),
+    ]:
+        got = compare_out(r, ours, theirs, "t")
+        assert got.kind == want[0], (ours, theirs)
+        assert want[1] is None or got.ds == want[1], (ours, theirs)
+
+    # the worse of the two, the first when alike
+    both = [own, own]
+    near, far, last = out(x="3f800001"), out(n=5), out(n=6)
+    for ts, kind, d in [
+        ([own, own], "exact", None),
+        ([own, near], "tolerance", "3f800001"),
+        ([near, far], "state", "5"),
+        ([far, last], "state", "5"),
+        ([last, far], "state", "6"),
+    ]:
+        got = judge(r, [own, own], ts, "t")
+        assert (got.kind, got.varies) == (kind, "translation" if ts[0] != ts[1] else "")
+        assert got.ds == [] if d is None else got.ds[0][2] == d
+
+    far_, apart = (judge(r, c, [far, far], "t") for c in (both, [own, near]))
+    assert (far_.varies, apart.varies) == ("", "c")
+    assert migration._tally([far_, apart, apart]) == (
+        "3 inputs, 0 exact, 0 with other nan bits, 0 within the tolerance,"
+        " 1 different, 2 varying in the C; 0 in the translation"
+    )
+
+    # the recorded state, its numbers exact and a nan null
+    st = {"x": 1.0, "v": [1.0, None], "s": [97, 98], "n": 4}
+    for new, why in [
+        ({}, ""),
+        ({"v": [1.0, 1.0]}, "another state"),
+        ({"x": None}, "another state"),
+        ({"x": 1.00000011920928955078125}, "another state"),
+        ({"s": [97, 0]}, "another state"),
+    ]:
+        rec = Got("returned", "", {"lib_state_out": {**st, **new}})
+        assert check_c(r, rec, both, "t") == (why, False), new
+        # its own two outcomes differ
+        assert check_c(r, rec, [own, near], "t") == (why, True), new
+    zero = Got("returned", "", {"lib_state_out": {**st, "s": [0, 98]}})
+    assert check_c(r, zero, [out(s="2 00 62")] * 2, "t") == ("", False)
+    ok = Got("returned", "", {"lib_state_out": st})
+    for rec, o, want in [
+        (Got("unread", "the runner hangs"), own, ("", False)),
+        (ok, own._replace(state="x"), ("no state", False)),
+        (Got("crash", "SIGABRT"), Out("crash", "SIGSEGV"), ("", True)),
+        (ok, Out("crash", "SIGABRT"), ("crash SIGABRT, not returned", True)),
+        (Got("crash", "SIGSEGV"), own, ("returned, not crash SIGSEGV", True)),
+        (Got("timeout", ""), own, ("returned, not timeout", True)),
+        (ok, Out("exit", "0"), ("exit 0, not returned", False)),
+        (Got("exit", "3"), Out("exit", "0"), ("exit 0, not exit 3", False)),
+        (Got("exit", "3"), Out("exit", "3"), ("", False)),
+    ]:
+        assert check_c(r, rec, [o, o], "t") == want, (rec, o)
+
+    # a difference that a sanitizer explains is a note; another stops, with
+    # the program and the input
+    past = (
+        "#include <stdlib.h>\nfloat go(int n, float x) {\n"
+        "  int *p = malloc(8);\n  p[0] = p[1] = 0;\n"
+        "  x += 0 * p[n];\n  free(p);\n  return x;\n}\n"
+    )
+    c, td = _native_case(tmp_path, _SUM_RS, "float go(int n, float x);\n", past)
+    main = str(next((tmp_path / "battery").rglob("main.rs")))
+    q = read_runner(main, "t_lib")
+    with native_pool() as procs:
+        for n, stops in [(4, False), (1, True)]:
+            x = Input(f"s000{n}", [], b"", {"n": n, "x": 0x3F000000, "returns": 0})
+            rec = {"lib_state_out": {"n": n, "x": 0.5, "returns": 7}}
+            shutil.rmtree(td)
+            build_lib(str(tmp_path / "battery"), "t_lib", main, td)
+            gots = [Got("returned", "", rec)]
+            if stops:
+                with pytest.raises(SystemExit) as e:
+                    run_c(q, "t_lib", c, td, [x], gots, procs)
+                assert str(e.value) == (
+                    "battery: t_lib/s0001: the driver's outcome is not the runner's:"
+                    " another state"
+                )
+                continue
+            assert len(run_c(q, "t_lib", c, td, [x], gots, procs)) == 1
+            assert capsys.readouterr().out == (
+                "t_lib, driver: 1 returned, 0 crashed, 0 exited, 0 timed out, 0 past the"
+                " output limit, 0 refused, 0 varying, 1 not as the runner's\n"
+                "  s0004: another state, heap-buffer-overflow\n"
+            )
+
+    # the command, each translation's library gcc's
+    (tmp_path / "fake").mkdir()
+    root = _cando_fake(
+        tmp_path / "fake",
+        monkeypatch,
+        {f"{n}_lib": _says(tmp_path / n, _child(11), _NOT_MADE, 5) for n in "ab"},
+    )
+    less = "#include <math.h>\n" + _SUM.replace(
+        "(float)n + x", "n == 1 ? nextafterf(n + x, 9) : n > 1 ? x : n + x"
+    )
+    own_libs = {
+        "aa/a_lib": _SUM,
+        "aa/b_lib": None,
+        "bb/a_lib": less,
+        "bb/b_lib": _SUM.replace(" go(", " og("),
+    }
+    tr = Trans("", True, None, False, False, "")
+    read = {t: {f"{n}_lib": tr for n in "ab"} for t in ("aa", "bb")}
+    monkeypatch.setattr(migration, "read_all", lambda *_: read)
+
+    def build(trs: dict[str, Trans], _: object, d: str) -> dict[str, tuple[str, str]]:
+        res = {}
+        for at in trs:
+            src = own_libs[at]
+            res[at] = ("built", "") if src else ("build failed", "error: no")
+            if src:
+                to = Path(d, at, "translated_rust", "target", "release")
+                _native_lib(to, src, "/dev/null")
+        return res
+
+    monkeypatch.setattr(migration, "build_all", build)
+    monkeypatch.setattr(migration, "_SHARES", {"raw": 4, "shaped": 40, "vector": 6})
+    old = _tree(root)
+
+    def main_(*names: str) -> list[str]:
+        argv = ["migration.py", "--battery", str(root), "--root", "none", *names]
+        monkeypatch.setattr(sys, "argv", argv)
+        migration.main()
+        return capsys.readouterr().out.splitlines()
+
+    ours = {"n": 1, "x": 0x3F000000, "returns": 0}
+    num = {n: len(make_inputs(q, n, [ours, ours])[1]) for n in ("a_lib", "b_lib")}
+    lines = main_()
+    assert lines[:3] == [
+        "aa: 1 built, 0 excluded, 1 build failed",
+        "bb: 2 built, 0 excluded, 0 build failed",
+        "aa/b_lib: build failed, error: no",
+    ]
+    same = (
+        "{0} inputs, {0} exact, 0 with other nan bits, 0 within the tolerance,"
+        " 0 different, 0 varying in the C; 0 in the translation"
+    )
+    k = num["a_lib"]
+    assert lines[3].startswith(f"a_lib: 55 files, {k} inputs, 0 returned, {k} crashed")
+    assert lines[4].startswith(f"a_lib, driver: {k} returned, 0 crashed")
+    assert lines[4].endswith(f", {k} not as the runner's")
+    assert lines[5].endswith(": returned, not crash SIGSEGV")
+    assert lines[6] == f"aa/a_lib: {same.format(k)}"
+    i = lines.index("bb/b_lib: no symbol go")
+    body = lines[7:i]
+    assert body[0].startswith(f"bb/a_lib: {k} inputs, ")
+    shown = [ln for ln in body if ln.startswith("  ")]
+    kinds = [ln.split(": ")[1].split(" ")[0] for ln in shown]
+    assert "state" in kinds and len(set(kinds)) == len(kinds), shown
+    tally = body[0].removeprefix("bb/a_lib: ")
+    assert lines[i + 1 :] == [
+        f"translator aa: 1 translations run, {same.format(k)}",
+        f"translator bb: 1 translations run, {tally}",
+        f"test case a_lib: 2 translations run, {2 * k} inputs,"
+        + lines[-2].partition("inputs,")[2],
+        f"test case b_lib: 0 translations run, {same.format(0)}",
+    ]
+    # the named alone, and no totals
+    assert main_("aa/a_lib") == [
+        "aa: 1 built, 0 excluded, 0 build failed",
+        *lines[3:7],
+    ]
+    assert len([ln for ln in main_("b_lib") if "/b_lib" in ln]) == 2
+    for name, why in [("cc/a_lib", "translation"), ("c_lib", "library test case")]:
+        with pytest.raises(SystemExit, match=f"{name}: no such {why}"):
+            main_("a_lib", name)
+    assert _tree(root) == old

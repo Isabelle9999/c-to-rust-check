@@ -1,10 +1,16 @@
-"""Inputs beyond the public vectors for Battery 01's library programs, and what
-the battery's own C does on each under the battery's own runners.
+"""Inputs beyond the public vectors for Battery 01's library programs, what
+the battery's own C does on each under the battery's own runners, and what each
+public translation does on each, compared with the C, both run natively by one
+driver.
 
-    python3 bench/migration.py [--battery DIR] [<test case>...]
+    python3 bench/migration.py [--battery DIR] [--root DIR] [<name>...]
 
-Without --battery the battery is fetched by scripts/fetch_battery.sh. Each
-test case named, or each of all, gets the same inputs on every run: _SHARES
+A name is <test case>, with all its translations, or <translator>/<test case>.
+Without --battery the battery is fetched by scripts/fetch_battery.sh, without
+--root the translations by scripts/fetch_translations.sh; with --battery alone
+only the battery's runners run, on the C.
+
+Each test case gets the same inputs on every run: _SHARES
 seeded byte files for its runner's --fuzzed, named s0001 and on, then the
 runner's --zero and a --pattern of each size in _PATTERNS. A file is raw random
 bytes, or the bytes of a state drawn by its types, or those of a public
@@ -23,23 +29,52 @@ limit, of the processor's time, and how many the runner itself gives no result
 for. Where it writes a
 vector, the vector's input state must be the decoded one; one that is not, and
 any output unknown here, stops the command.
+
+Then each translation not excluded is built, as translations.py does. The
+driver is battery_lib.py's main.c, compiled once a test case and linked with
+the shared library by its file name, and copied beside the C's library and each
+translation's, so that one caller calls both. Every input runs twice on each
+side, under _ENVS's two environments, with one address layout and one set of
+bounds, in _TIMEOUT seconds of the processor's time, or one where the runner's C
+did not finish; an input the C does not finish, or that the driver refuses as
+the runner does, is not given to the translations. The C's outcome must be the
+runner's, unless it fails, there or in one of the oracle's sanitizer builds, or
+its two runs differ, which is noted; any other difference, and an input the
+driver alone refuses, stops the command.
+
+A run is compared with the C's under the same environment: exact, every bit the
+same; nan, only a nan's bits differ; tolerance, as battery_lib.py's compare has
+it; or what differs first, the outcome, stdout, stderr or the state. An input
+counts as the worse of its two, or apart when the C's own two runs differ: its
+values may not be the same the next time, as those it reads from a stack canary
+are not. One that varies in the translation alone is counted and also marked.
+Prints a line a test case for the C, then a line a translation
+that built and one for the first difference of each kind, and with nothing
+named a total a translator and a test case.
 """
 
 from __future__ import annotations
 
 import argparse
+import collections
+import ctypes
 import functools
+import glob
 import hashlib
 import json
 import math
+import multiprocessing
 import os
 import random
 import re
+import resource
+import shutil
 import signal
 import struct
+import subprocess
 import tempfile
-from collections.abc import Sequence
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Iterator, Sequence
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from decimal import Decimal
 from typing import Any, NamedTuple, TypeVar
 
@@ -54,22 +89,40 @@ from battery_lib import (
     _float,
     _int,
     _ranged,
+    _text,
+    build_lib,
+    compare,
     find_libs,
     load_lib_vector,
     read_json,
     read_runner,
+    read_text,
+    split_state,
     write_text,
 )
-from gen_baselines import _TIMEOUT
+from gen_baselines import (
+    _BASE_FLAGS,
+    _BUILDS,
+    _LEAK_RE,
+    _SANS,
+    _SUMMARY_RE,
+    _TIMEOUT,
+    _compile_one,
+    _run_program,
+)
 from translations import (
     _RUST,
     Lib,
+    Trans,
     _fetch,
     _run,
+    build_all,
     build_c,
     build_runners,
     copy_cases,
     install,
+    read_all,
+    show_builds,
 )
 
 # the generator's; a change of what it makes is a new version
@@ -118,8 +171,10 @@ _SPECIAL = {
 # a runner's address space and the files it and the c write, in bytes; its
 # temporary files may be in memory
 _MEM, _SIZE = 512 << 20, 4 << 20
-# a c that does not end uses its seconds, as a runner that hangs does not
+# a c that does not end uses its seconds, as a runner that hangs does not; one
+# layout, so that what a stray write hits is the same in every run
 _LIMITS = [
+    *("setarch", "--addr-no-randomize"),
     *("prlimit", f"--cpu={_TIMEOUT}:{_TIMEOUT + 1}", f"--as={_MEM}"),
     *(f"--fsize={_SIZE}", "--core=0"),
 ]
@@ -137,9 +192,10 @@ _NO_ROOM = re.compile(r'^        stderr: "memory allocation of \d+ bytes failed'
 _NO_STATE = "A run with no test vector should return `NoCompare`"
 _STARTED = "Running with no timeout\n"
 _BIG = f"more than {_SIZE >> 20} MB written"
+_PANICS, _NO_MEM = "the runner panics", "the runner is out of memory"
 # its failures before it can report on the child
 _UNREAD = {
-    "Panic occurred in `state.run()`": "the runner panics",
+    "Panic occurred in `state.run()`": _PANICS,
     "stream did not contain valid UTF-8": "output not in UTF-8",
 }
 
@@ -150,6 +206,41 @@ _KINDS = {
     "exit": "exited",
     "timeout": "timed out",
     "unread": "with no result from the runner",
+}
+
+# the heap without its cache, which puts a random key in what is freed
+_HEAP = {"GLIBC_TUNABLES": "glibc.malloc.tcache_count=0"}
+# a native run's two environments: no more, then one that moves the stack and
+# fills the heap
+_ENVS = (_HEAP, {**_HEAP, "MALLOC_PERTURB_": "165", "PAD": "x" * 3000})
+# its bounds; a library that prints a line a call takes a second for a few MB,
+# and where the memory maps start depends on the stack's
+_BOUNDS = {
+    resource.RLIMIT_AS: _MEM,
+    resource.RLIMIT_FSIZE: 1 << 20,
+    resource.RLIMIT_CORE: 0,
+    resource.RLIMIT_STACK: 8 << 20,
+}
+# personality's ADDR_NO_RANDOMIZE, and its argument that only reads
+_FIXED, _READ = 0x0040000, 0xFFFFFFFF
+
+# a panic's message, after the line with its thread and place
+_PANIC = re.compile(
+    r"^thread '[^'\n]*'(?: \(\d+\))? panicked at [^\n]*:\n"
+    r"(.*?)(?=\nnote: |\n+thread |\nstack backtrace:|\n*\Z)",
+    re.S | re.M,
+)
+_TID = re.compile(rb"(^thread '[^'\n]*') \(\d+\)", re.M)
+_LOADER = re.compile(
+    rb"\./driver: (?:symbol lookup error: .*undefined symbol: (\S+)"
+    rb"|error while loading shared libraries: )"
+)
+
+# a comparison's kinds that agree, the better first, and the lines' words
+_SAME = {
+    "exact": "exact",
+    "nan": "with other nan bits",
+    "tolerance": "within the tolerance",
 }
 
 T = TypeVar("T")
@@ -170,6 +261,38 @@ class Got(NamedTuple):
     why: str
     # the vector the runner wrote, its numbers exact
     vec: dict[str, Any] | None = None
+
+
+class Out(NamedTuple):
+    # returned, exit, panic, crash, timeout, output or no symbol
+    kind: str
+    # an exit's status, a panic's message, a crash's signal, the symbol
+    why: str = ""
+    # the function's own output; of one past the limit the digests, and none
+    # of a run that ends otherwise
+    own: bytes = b""
+    err: bytes = b""
+    # its text
+    state: str = ""
+
+    def says(self) -> str:
+        return f"{self.kind} {self.why}".rstrip()
+
+
+class Side(NamedTuple):
+    # an input and the c's two outcomes
+    x: Input
+    outs: list[Out]
+
+
+class Cmp(NamedTuple):
+    # one of _SAME's, or what differs first: outcome, stdout, stderr, state
+    kind: str
+    # where, the c's value and the translation's: each one that is near, or
+    # the first that differs
+    ds: list[tuple[str, str, str]]
+    # the side whose two outcomes are not one, c or else translation
+    varies: str = ""
 
 
 def decode(r: Runner, data: bytes, at: str) -> dict[str, Any]:
@@ -477,7 +600,7 @@ def read_run(run: tuple[int, str, str, bool], out: str, at: str) -> Got:
             if os.WTERMSIG(w) == signal.SIGXFSZ:
                 return Got("unread", _BIG)
             if _NO_ROOM.search(dump[1]):
-                return Got("unread", "the runner is out of memory")
+                return Got("unread", _NO_MEM)
             return Got("crash", signal.Signals(os.WTERMSIG(w)).name)
     elif rc == 5 and so == _STARTED:
         for says, why in _UNREAD.items():
@@ -505,42 +628,422 @@ def run_input(exe: str, case: str, r: Runner, x: Input, at: str) -> Got:
     return got
 
 
-def run_cases(battery: str, libs: list[Lib]) -> None:
-    """Runs every input of the test cases, and prints each one's line."""
+def build_driver(battery: str, n: str, main_rs: str, lib: str, td: str) -> str:
+    """Test case n's driver, main.c as battery_lib.py builds it in td, linked
+    with the shared library lib by its name and put beside it."""
+    build_lib(battery, n, main_rs, td)
+    src, (d, so) = os.path.join(td, "src"), os.path.split(lib)
+    flags = [f for f in _BASE_FLAGS if f != "-Werror"]
+    flags += ["-I", src, "-Wl,-rpath,$ORIGIN", "-Wl,-z,now"]
+    exe = os.path.join(d, "driver")
+    main = os.path.join(src, "main.c")
+    _compile_one("gcc", flags, [main, "-L", d, f"-l:{so}"], exe)
+    return exe
+
+
+def _late(*_: object) -> None:
+    raise TimeoutError
+
+
+def _settle() -> None:
+    """What every run of a worker process has from it, and its own alarm."""
+    signal.signal(signal.SIGALRM, _late)
+    for k, n in _BOUNDS.items():
+        resource.setrlimit(k, (n, n))
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.personality(libc.personality(_READ) | _FIXED) == -1:
+        raise OSError(ctypes.get_errno(), "no fixed address layout")
+
+
+def native_pool() -> ProcessPoolExecutor:
+    """The processes that start the drivers. Spawned, as one forked would have
+    this process's memory in its bound."""
+    ctx = multiprocessing.get_context("spawn")
+    return ProcessPoolExecutor(os.cpu_count(), ctx, _settle)
+
+
+def read_native(rc: int, late: bool, out: bytes, err: bytes) -> Out:
+    """A driver's outcome, from its returncode, whether it was killed by the
+    clock, and its output."""
+    if late or rc == -signal.SIGXCPU:
+        return Out("timeout")
+    if rc == -signal.SIGXFSZ:
+        own, e = (hashlib.sha256(b).hexdigest()[:16].encode() for b in (out, err))
+        return Out("output", "", b"sha256 " + own, b"sha256 " + e)
+    if rc < 0:
+        m = _PANIC.search(err.decode("utf-8", "replace"))
+        if rc == -signal.SIGABRT and m:
+            return Out("panic", " ".join(m[1].split()))
+        return Out("crash", signal.Signals(-rc).name)
+    m = _LOADER.match(err)
+    if rc == 127 and m:
+        if not m[1]:
+            _stop(err.decode("utf-8", "replace").strip())
+        return Out("no symbol", m[1].decode("utf-8", "replace"))
+    err = _TID.sub(rb"\1", err)
+    own, state = split_state(out)
+    if rc or state is None:
+        return Out("exit", str(rc), out, err)
+    return Out("returned", "", own, err, state)
+
+
+def run_native(d: str, text: str, secs: int = _TIMEOUT) -> list[Out]:
+    """The outcomes of the driver in the directory d on a state's text, one
+    under each of _ENVS, in secs seconds of the processor's time."""
+    outs = []
+    for env in _ENVS:
+        # files in memory, as a disk is slow for lines
+        with (
+            open(os.memfd_create("in"), "r+b", 0) as i,
+            open(os.memfd_create("out"), "r+b") as o,
+            open(os.memfd_create("err"), "r+b") as e,
+        ):
+            i.write(text.encode())
+            i.seek(0)
+            p = subprocess.Popen(
+                ["./driver"], cwd=d, env=env, stdin=i, stdout=o, stderr=e
+            )
+            # not the worker's own, which its runs would share
+            resource.prlimit(p.pid, resource.RLIMIT_CPU, (secs, secs + 1))
+            # for one that sleeps
+            late = False
+            signal.alarm(2 * _TIMEOUT)
+            try:
+                rc = p.wait()
+            except TimeoutError:
+                late = True
+                p.kill()
+                rc = p.wait()
+            signal.alarm(0)
+            o.seek(0)
+            e.seek(0)
+            outs.append(read_native(rc, late, o.read(), e.read()))
+    return outs
+
+
+def _plain(r: Runner) -> Runner:
+    """A runner whose strings are bytes, any of them zero."""
+    byte = "Vec", ("u8",)
+    fs = [(f, byte if t == ("CString",) else t) for f, t in r.fields]
+    return r._replace(fields=fs)
+
+
+def read_state(r: Runner, text: str, at: str) -> dict[str, Any] | None:
+    """A state a driver printed, _plain's; none for one that is no state, as
+    the C may leave where it is undefined."""
+    rows = text.split("\n")
+    try:
+        for i, (_, t) in enumerate(r.fields):
+            if t == ("CString",):
+                n, *bs = rows[i].split(" ")
+                rows[i] = " ".join([n, *(str(int(b, 16)) for b in bs)])
+        return read_text(_plain(r), "\n".join(rows), at)
+    except (SystemExit, ValueError, IndexError):
+        return None
+
+
+def check_c(r: Runner, got: Got, outs: list[Out], at: str) -> tuple[str, bool]:
+    """How the C's outcome under the driver is not the runner's, got, empty
+    when it is or the runner has none, and whether the C fails or differs
+    between its two runs."""
+    out = outs[0]
+    why = ""
+    if got.outcome == "unread":
+        return "", False
+    if got.outcome != out.kind or out.kind == "exit" and got.why != out.why:
+        why = f"{out.says()}, not {got.outcome} {got.why}".rstrip()
+    elif got.vec is not None:
+        st = read_state(r, out.state, at)
+        try:
+            if st is None:
+                why = "no state"
+            else:
+                check_state(_plain(r), st, got.vec.get("lib_state_out"), at)
+        except SystemExit:
+            why = "another state"
+    fails = {got.outcome, out.kind} - {"returned", "exit"}
+    return why, bool(fails) or outs[0] != outs[1]
+
+
+def build_sans(td: str) -> list[str]:
+    """The oracle's sanitizer builds of the C and its driver, in td/src."""
+    src, exes = os.path.join(td, "src"), []
+    flags = [f for f in _BASE_FLAGS if f != "-Werror"] + ["-I", src]
+    for b, cc, extra in _BUILDS:
+        if b in _SANS:
+            exes.append(os.path.join(td, b, "driver"))
+            os.makedirs(os.path.dirname(exes[-1]))
+            files = sorted(glob.glob(os.path.join(src, "*.c")))
+            _compile_one(cc[0], flags + extra, files, exes[-1])
+    return exes
+
+
+def ask_sans(exes: list[str], text: str) -> str:
+    """The first report of the sanitizer builds on a state's text, its check's
+    name, a leak's aside; empty when there is none."""
+    for exe in exes:
+        rc, _, err, _ = _run_program(exe, [], text)
+        says = err.decode("utf-8", "replace")
+        m = _SUMMARY_RE.search(says)
+        if rc and m and not _LEAK_RE.search(says):
+            return m[1]
+    return ""
+
+
+def refused(got: Got, outs: list[Out], at: str) -> bool:
+    """Whether the driver refused its input, as the runner failed before the
+    call; stops when the runner did not."""
+    if outs[0][:2] != ("exit", "2") or got[:2] == ("exit", "2"):
+        return False
+    if got.outcome != "unread" or got.why not in (_PANICS, _NO_MEM):
+        _stop(f"{at}: the driver refuses the input, the runner: {got.outcome}")
+    return True
+
+
+def _nans(
+    r: Runner, a: dict[str, Any], b: dict[str, Any]
+) -> tuple[dict[str, Any], list[tuple[str, str, str]]]:
+    """b with each nan that is a nan in a given that one's bits, and where
+    they were others, as compare's."""
+    ds = []
+
+    def value(t: Ty, x: Any, y: Any, at: str) -> Any:
+        k = t[0]
+        if x == y:
+            return y
+        if k in _FLOATS:
+            if all(math.isnan(_float(_FLOATS[k], v)) for v in (x, y)):
+                ds.append((at, _text(r, t, x), _text(r, t, y)))
+                return x
+        elif k == "struct":
+            return {f: value(u, x[f], y[f], f"{at}.{f}") for f, u in r.structs[t[1]]}
+        elif k in ("Vec", "[]") and len(x) == len(y):
+            es = enumerate(zip(x, y))
+            return [value(t[1], v, w, f"{at}[{j}]") for j, (v, w) in es]
+        elif k == "Option" and x is not None and y is not None:
+            return value(t[1], x, y, at)
+        return y
+
+    return {f: value(t, a[f], b[f], f) for f, t in r.fields}, ds
+
+
+def compare_out(r: Runner, c: Out, t: Out, at: str) -> Cmp:
+    """A translation's outcome against the C's under one environment."""
+    if c == t:
+        return Cmp("exact", [])
+    if c[:2] != t[:2]:
+        return Cmp("outcome", [("", c.says(), t.says())])
+    for k, x, y in (("stdout", c.own, t.own), ("stderr", c.err, t.err)):
+        if x != y:
+            xs, ys = x.split(b"\n"), y.split(b"\n")
+            j = len(os.path.commonprefix([xs, ys]))
+            a, b = (ascii(b"\n".join(z[j : j + 1]))[1:] for z in (xs, ys))
+            return Cmp(k, [(f"line {j + 1}", a, b)])
+    a, b = read_state(r, c.state, at), read_state(r, t.state, at)
+    if a is None or b is None:
+        return Cmp("state", [("", ascii(c.state), ascii(t.state))])
+    q = _plain(r)
+    b, nans = _nans(q, a, b)
+    kind, ds = compare(q, a, b)
+    if kind == "differs":
+        return Cmp("state", ds)
+    return Cmp("tolerance" if ds else "nan", ds + nans)
+
+
+def judge(r: Runner, cs: list[Out], ts: list[Out], at: str) -> Cmp:
+    """An input's comparison, the worse of the two environments', the first
+    where they are alike."""
+    both = [compare_out(r, c, t, at) for c, t in zip(cs, ts)]
+    rank = list(_SAME)
+    worst = max(both, key=lambda d: rank.index(d.kind) if d.kind in rank else 9)
+    side = "c" if cs[0] != cs[1] else "translation" if ts[0] != ts[1] else ""
+    return worst._replace(varies=side)
+
+
+def run_c(
+    r: Runner,
+    n: str,
+    d: str,
+    td: str,
+    xs: list[Input],
+    gots: list[Got],
+    procs: ProcessPoolExecutor,
+) -> list[Side]:
+    """The C's outcomes on test case n's inputs by the driver in d, checked
+    against the runner's, gots; prints its line, and returns the inputs the
+    translations get. Stops where the two are not the same and neither the C
+    nor a sanitizer build of the files in td/src says why."""
+    texts = [write_text(r, x.state) for x in xs]
+    own = functools.partial(run_native, d)
+    secs = [1 if g.outcome == "timeout" else _TIMEOUT for g in gots]
+    sides, notes = [], {}
+    ask = {}
+    num = collections.Counter()
+    for x, got, outs in zip(xs, gots, procs.map(own, texts, secs, chunksize=4)):
+        at = f"{n}/{x.name}"
+        if outs[0].kind == "no symbol":
+            _stop(f"{n}: the C has no {outs[0].why}")
+        if refused(got, outs, at):
+            num["refused"] += 1
+            continue
+        num[outs[0].kind] += 1
+        num["varying"] += outs[0] != outs[1]
+        why, known = check_c(r, got, outs, at)
+        if why:
+            notes[x.name] = why
+            if not known:
+                ask[x.name] = write_text(r, x.state)
+        if "timeout" not in (outs[0].kind, outs[1].kind):
+            sides.append(Side(x, outs))
+    if ask:
+        own = functools.partial(ask_sans, build_sans(td))
+        with ThreadPoolExecutor(os.cpu_count()) as pool:
+            for k, san in zip(ask, pool.map(own, ask.values())):
+                if not san:
+                    why = f"the driver's outcome is not the runner's: {notes[k]}"
+                    _stop(f"{n}/{k}: {why}")
+                notes[k] += f", {san}"
+    words = {k: s for k, s in _KINDS.items() if k != "unread"}
+    words |= {"output": "past the output limit", "refused": "refused"}
+    says = [f"{num[k]} {s}" for k, s in {**words, "varying": "varying"}.items()]
+    print(f"{n}, driver: " + ", ".join(says) + f", {len(notes)} not as the runner's")
+    for k, why in list(notes.items())[:1]:
+        print(f"  {k}: {why}")
+    return sides
+
+
+def run_trans(
+    r: Runner, dirs: dict[str, str], sides: list[Side], procs: ProcessPoolExecutor
+) -> Iterator[tuple[str, str, list[Cmp]]]:
+    """Each translation of a test case, by the directory of its library and
+    driver: the symbol it lacks, if any, and its comparisons with the C."""
+    texts = [write_text(r, s.x.state) for s in sides]
+    own = {at: functools.partial(run_native, d) for at, d in dirs.items()}
+    # the symbols are bound at the start, whatever the input
+    first = {at: procs.submit(f, texts[0]) for at, f in own.items() if texts}
+    lacks = {}
+    for at, f in first.items():
+        out = f.result()[0]
+        if out.kind == "no symbol":
+            lacks[at] = out.why
+    left = {at: f for at, f in own.items() if at not in lacks}
+    res = {at: procs.map(f, texts, chunksize=4) for at, f in left.items()}
+    for at in dirs:
+        ds = []
+        if at in res:
+            for s, ts in zip(sides, res.pop(at)):
+                ds.append(judge(r, s.outs, ts, f"{at}/{s.x.name}"))
+        yield at, lacks.get(at, ""), ds
+
+
+def _tally(ds: list[Cmp]) -> str:
+    num = collections.Counter(d.kind for d in ds if d.varies != "c")
+    says = [f"{len(ds)} inputs", *(f"{num[k]} {s}" for k, s in _SAME.items())]
+    says.append(f"{sum(n for k, n in num.items() if k not in _SAME)} different")
+    c, t = (sum(d.varies == k for d in ds) for k in ("c", "translation"))
+    return ", ".join([*says, f"{c} varying in the C"]) + f"; {t} in the translation"
+
+
+def show_trans(at: str, lacks: str, sides: list[Side], ds: list[Cmp]) -> None:
+    """A translation's line, then the first difference of each kind, its value
+    before the C's."""
+    if lacks:
+        print(f"{at}: no symbol {lacks}")
+        return
+    print(f"{at}: {_tally(ds)}")
+    seen = set()
+    for s, d in zip(sides, ds):
+        if d.kind == "exact" or d.varies == "c":
+            continue
+        where, c, t = d.ds[0]
+        # a panic and a crash apart, and not two messages
+        key = d.kind, *(v.split(" ")[0] for v in (c, t) if d.kind == "outcome")
+        if key not in seen:
+            seen.add(key)
+            c, t = (v if len(v) <= 100 else f"{v[:100]}..." for v in (c, t))
+            says = [s.x.name, f"{d.kind} {where}".rstrip(), f"{t} not {c}"]
+            print("  " + ": ".join(says))
+
+
+def run_cases(
+    battery: str, libs: list[Lib], trs: dict[str, Trans], every: bool
+) -> None:
+    """Runs every input of the test cases and their translations trs, and
+    prints each one's lines, with every the totals too."""
     install(_RUST)
-    with tempfile.TemporaryDirectory() as work:
+    with (
+        tempfile.TemporaryDirectory() as tmp,
+        ThreadPoolExecutor(os.cpu_count()) as pool,
+        native_pool() as procs,
+    ):
+        work = os.path.realpath(tmp)
         cases = copy_cases(battery, libs, work)
         exes = build_runners(cases, work)
-        with ThreadPoolExecutor(os.cpu_count()) as pool:
-            for n, main_rs, vs in libs:
-                r = read_runner(main_rs, n)
-                vecs = []
-                for p in vs:
-                    at = f"{n}/{os.path.basename(p)}"
-                    vecs.append(
-                        read_json(r, load_lib_vector(p, at)["lib_state_in"], at)
-                    )
-                files, xs = make_inputs(r, n, vecs)
-                build_c(cases[n], n)
-                own = functools.partial(run_input, exes[n], cases[n], r)
-                res = list(pool.map(own, xs, [f"{n}/{x.name}" for x in xs]))
-                kinds = [g.outcome for g in res]
-                says = [f"{kinds.count(k)} {s}" for k, s in _KINDS.items()]
-                line = f"{n}: {files} files, {len(xs)} inputs, " + ", ".join(says)
-                print(line, flush=True)
+        out = os.path.join(work, "trans")
+        os.mkdir(out)
+        built = build_all(trs, libs, out) if trs else {}
+        show_builds(built, False)
+        done: dict[str, list[Cmp]] = {}
+        for n, main_rs, vs in libs:
+            r = read_runner(main_rs, n)
+            vecs = []
+            for p in vs:
+                at = f"{n}/{os.path.basename(p)}"
+                vecs.append(read_json(r, load_lib_vector(p, at)["lib_state_in"], at))
+            files, xs = make_inputs(r, n, vecs)
+            lib = build_c(cases[n], n)
+            own = functools.partial(run_input, exes[n], cases[n], r)
+            res = list(pool.map(own, xs, [f"{n}/{x.name}" for x in xs]))
+            kinds = [g.outcome for g in res]
+            says = [f"{kinds.count(k)} {s}" for k, s in _KINDS.items()]
+            line = f"{n}: {files} files, {len(xs)} inputs, " + ", ".join(says)
+            print(line, flush=True)
+            dirs = {}
+            for at, (k, _) in built.items():
+                if k == "built" and at.split("/")[1] == n:
+                    to = "translated_rust", "target", "release"
+                    dirs[at] = os.path.join(out, at, *to)
+            if not dirs:
+                continue
+            td = os.path.join(work, "c", n)
+            exe = build_driver(battery, n, main_rs, lib, td)
+            sides = run_c(r, n, os.path.dirname(exe), td, xs, res, procs)
+            for d in dirs.values():
+                shutil.copy(exe, d)
+            for at, lacks, ds in run_trans(r, dirs, sides, procs):
+                show_trans(at, lacks, sides, ds)
+                if not lacks:
+                    done[at] = ds
+        for i, what in enumerate(("translator", "test case") if every else ()):
+            for k in dict.fromkeys(at.split("/")[i] for at in trs):
+                own = [ds for at, ds in done.items() if at.split("/")[i] == k]
+                num = f"{len(own)} translations run"
+                print(f"{what} {k}: {num}, {_tally([d for ds in own for d in ds])}")
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="Inputs beyond Battery 01's vectors")
     ap.add_argument("--battery")
-    ap.add_argument("case", nargs="*")
+    ap.add_argument("--root")
+    ap.add_argument("name", nargs="*")
     a = ap.parse_args()
     battery = os.path.abspath(a.battery or _fetch("fetch_battery.sh"))
     libs = find_libs(battery)
-    for n in a.case:
-        if n not in [x[0] for x in libs]:
-            _stop(f"{n}: no such library test case")
-    run_cases(battery, [x for x in libs if not a.case or x[0] in a.case])
+    trs: dict[str, Trans] = {}
+    # a battery given alone: the c under its runners
+    if a.root or not a.battery:
+        read = read_all(a.root or _fetch("fetch_translations.sh"), battery)
+        trs = {f"{t}/{n}": r for t, rs in read.items() for n, r in rs.items()}
+    for at in a.name:
+        if "/" in at and at not in trs:
+            _stop(f"{at}: no such translation")
+        if "/" not in at and at not in [x[0] for x in libs]:
+            _stop(f"{at}: no such library test case")
+    if a.name:
+        cases = {at.split("/")[-1] for at in a.name}
+        libs = [x for x in libs if x[0] in cases]
+        trs = {at: r for at, r in trs.items() if {at, at.split("/")[1]} & {*a.name}}
+    run_cases(battery, libs, trs, not a.name)
 
 
 if __name__ == "__main__":
