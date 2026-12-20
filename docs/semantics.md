@@ -617,7 +617,8 @@ this semantics does.
 | Expression evaluation order | Unspecified | Fixed left-to-right (elaborator makes all side-effecting subexpressions explicit before evaluation) |
 | The sign and payload of a NaN a floating operation gives (`0.0 / 0.0`, a NaN plus a NaN, `-` of a NaN) | Unspecified: Annex F and IEC 60559 do not say which NaN an operation gives, nor its sign | x86-64 SSE's, on the bits: a NaN operand propagates, quieted, of two the left operand's, but the right one's under `x += y` and `x *= y` when `x` already has the operation's type; an invalid operation on no NaN gives the default NaN, negative and quiet (`0xffc00000`, `0xfff8000000000000`); unary `-` flips the sign bit only. Clang's `-O0` agrees but where the right operand of `+` or `-` is a product, as in `a + b * b`; gcc's `-O0` keeps the other operand's NaN of two under `+` or `*` in some operand forms (§5.23). In a static's initializer, which gcc and clang fold at translation time, an invalid operation gives the positive default NaN, as both give it (`0x7fc00000`, `0x7ff8000000000000`; §5.23) |
 | The value of a true `isnan`, `isfinite` or `signbit`, and of `isinf` of an infinity (7.12.3) | Nonzero, unspecified which value | 1, and for `isinf` 1 or -1 by the infinity's sign, in both modes, as clang gives them; gcc gives the same but for `signbit` of a negative `float`, -2147483648 (§5.23) |
-| `pow` with two constant operands, or with a constant exponent -1, 0 or 1 or a constant base 1 (`pow(19.6, -8.0)`, `pow(x, -1.0)`; 7.12.7.4) | The result's last bit is the implementation's (5.2.4.2.2p6); a pole error or an overflow sets `errno` to `ERANGE` where `math_errhandling` has `MATH_ERRNO` (7.12.1p3, p5), and a result that rounds to 0 may (7.12.1p6) | The library's value and `errno`, constant operands or not, in both modes, as clang's `-O0` gives them. gcc computes these calls at translation time, at `-O0` too: of two constants the correctly rounded value, which may differ in the last bit, and no `ERANGE` for an overflow or a result that rounds to 0; `pow(x, -1.0)` as `1/x`, which may differ in the last bit, and no `ERANGE` for a zero `x` or an overflow; and of a signaling NaN 1 for `pow(x, 0.0)` and `pow(1.0, y)` and the NaN unquieted for `pow(x, 1.0)`. So the oracle may class such an input DISAGREE, plain gcc against clang (§5.23) |
+| `pow` with two constant operands, or with a constant exponent -1, 0 or 1 or a constant base 1 (`pow(19.6, -8.0)`, `pow(x, -1.0)`; 7.12.7.4) | The result's last bit is the implementation's (5.2.4.2.2p6); a pole error or an overflow sets `errno` to `ERANGE` where `math_errhandling` has `MATH_ERRNO` (7.12.1p3, p5), and a result that rounds to 0 may (7.12.1p6) | The library's value and `errno`, constant operands or not, in both modes, as clang's `-O0` gives them. gcc computes these calls at translation time, at `-O0` too: of two constants the correctly rounded value, which may differ in the last bit, and no `ERANGE` for an overflow or a result that rounds to 0; `pow(x, -1.0)` as `1/x`, which may differ in the last bit, and no `ERANGE` for a zero `x` or an overflow; of a signaling NaN 1 for `pow(x, 0.0)` and `pow(1.0, y)` and the NaN unquieted for `pow(x, 1.0)`; and of a negative quiet NaN the NaN of the other sign, for `pow(x, 1.0)` and `pow(x, -1.0)` the negative one, where the library's is positive, and for a constant one to another constant integer power, `pow(-NAN, 3.0)` negative and `pow(-NAN, 2.0)` positive, where the library's are positive and negative. So the oracle may class such an input DISAGREE, plain gcc against clang (§5.23) |
+| `fma` with three constant operands whose result is a NaN (`fma(INFINITY, 0.0, 1.0)`; 7.12.13.1) | Unspecified: neither 7.12.13.1 nor Annex F says which NaN, nor its sign | The library's NaN, constant operands or not, in both modes, as gcc's `-O0` gives it: the default one, negative, for an invalid operation, and `y`'s before `x`'s before `z`'s of several. clang computes these calls at translation time, at `-O0` too: the positive default NaN (`0x7ff8000000000000`) for an invalid operation, an infinity times zero plus a NaN among them, and `x`'s NaN before `y`'s. So the oracle may class an input that shows such a NaN's sign DISAGREE (§5.23) |
 | `malloc(0)`, a `calloc` with a zero factor, and `realloc(p, 0)` | Implementation-defined (7.22.3) | A request of size zero is a unique non-null block of no bytes, out of bounds to dereference and fine to free; `realloc(p, 0)` frees `p` and gives null — as glibc and the address sanitizer settle them (§5.15) |
 | A `malloc`, `calloc` or `realloc` request over 16 MiB, or one that takes the live allocated blocks' total over 16 MiB | Defined: any allocation may give a null pointer (7.22.3), and gcc, clang and the address sanitizer give a block | A null pointer (`heapNew`, `maxObj`, `Mem.heapLive`), so the result differs from every native build: a program that checks it takes its own null path, one that does not traps where it uses the null pointer (§5.15) |
 | Right-shift of negative signed integer | Implementation-defined | Arithmetic (sign-extending) shift on every signed type, since `x86_64.arithRShift = true` |
@@ -1076,10 +1077,10 @@ before a run; no validated program reaches them (`unknownLabel`: §5.18). A trap
 initializer would happen in every run before it starts, and is rejected
 too (§5.8). The remaining J.2
 entries concern constructs the supported fragment does not accept
-(floating point, the library other than 7.22.3's allocation functions,
+(the library other than 7.22.3's allocation functions,
 7.21.7's character input and output, 7.21.6's formatted output,
-7.22.1's `strtod`, `strtof` and `atof`, 7.12's exact functions (§5.23)
-and `exit`, the preprocessor,
+7.22.1's `strtod`, `strtof` and `atof`, 7.12's exact functions and `pow`
+(§5.23) and `exit`, the preprocessor,
 threads, variable length arrays, among others) and are out of
 scope until it does.
 
@@ -3062,9 +3063,14 @@ translation units, which the front end links by name into one program
   literal's pieces, §5.10, and a designator's `.`), it reads the
   preprocessed text pycparser parsed.  A line gcc splits, around a macro
   of a header under `-isystem` or after the last `#include`, is one line
-  in pieces, each padded near its column; the front end reads, and maps
-  the columns of, the last piece starting at or before the coordinate's
-  column.  A line gcc's
+  in pieces.  gcc pads each near its column, but the pieces after a
+  header's macro that is another macro's argument (`ROW("top", INFINITY,
+  "kg")`) near the outer macro's, before the end of the piece before.  So
+  the front end pads such a piece on to that end before it parses, and no
+  two pieces share a column: it reads the last piece starting at or before
+  the coordinate's column, and maps its columns, less that padding.  A
+  token of such a later piece it cannot match has the column of the
+  piece's start as gcc gave it, beside the outer macro's name.  A line gcc's
   output holds twice otherwise, a header included twice without a guard,
   is rejected there (`RejectUnsupported(source line read twice)`).
 - **Several units.**  The front end takes the program's files in order:
@@ -3524,11 +3530,15 @@ outcome file, an order note and a rejection in the outcome file, and
 `::test_exit_decl`, `::test_lib_noproto_decl`, `int getchar();` accepted
 and `long getchar();` and `int putchar();` rejected, `::test_headers_name_no_parameters`, no
 header naming a parameter and a `status` macro before `stdlib.h`, `::test_split_lines`, the lines gcc splits under
-`-isystem` read and a header included twice without a guard rejected, and
+`-isystem` read, around a header's macro in another macro's arguments too,
+and a header included twice without a guard rejected, and
 `::test_iso646`, a unit on all eleven of `iso646.h`'s macros exported as
 the unit on their operators, and digraphs `RejectUnsupported(ParseError)`; `tests/test_oracle.py::test_program_classes`,
 `::test_program_run` and `::test_run_native_program`, the classes and
-the native runner on a program; `::test_std_headers_agree`, which
+the native runner on a program; `::test_header_macro_args_agree`, the
+strings beside `INFINITY`, `NAN`, `INT_MAX`, `EDOM` and `isnan(1.0)` in a
+macro's arguments, printed alike by gcc, clang and the semantics;
+`::test_std_headers_agree`, which
 compiles `tests/oracle/std_headers.c`, each macro's value, size and
 signedness and each type's size and signedness in the six headers,
 `iso646.h`'s eleven spelled and the values of its eight that are not
@@ -4922,13 +4932,26 @@ ADR `0041-floats.md`, and `0043-float-math.md` for `math.h`.  `float` and
     `isnormal`, `isgreater`, `isgreaterequal`, `isless`, `islessequal`,
     `islessgreater` or `isunordered`, that the program does not define is
     `RejectUnsupported(math.h's <name>)`, with or without the header or a
-    declaration.  A program's own definition of such a name is an ordinary
-    function.  One of the nine is the program's own when it is `static` and
-    the unit does not include `math.h` (7.1.3p1), and is otherwise
-    rejected, as any library function's definition is (§5.20):
-    `tests/test_frontend.py::test_own_lib_names` has the forms of both, and
+    declaration.
+  - A function or an object a program defines at file scope under a name of
+    7.12, one of the nine or any other, is its own when it is `static` and
+    the unit does not include `math.h`.  7.1.3p1 reserves the name
+    otherwise, with external linkage always and at file scope once the
+    header is included, and defining it is undefined (7.1.3p2): gcc and
+    clang may still call the library's, 5 for a call `fmax(2, 5)` of a
+    program's `fmax` that multiplies.  So it is
+    `RejectUnsupported(definition of <name>)`, the eight macros' names
+    included though C reserves those only with the header, and an external
+    object with one of the nine's names, or any after the header, is
+    `RejectUnsupported(<name> declared as an object)`.  `tests/test_frontend.py::test_math_header` has the rejected
+    forms of the other names, `::test_own_lib_names` the nine's, and
     `tests/test_oracle.py::test_own_lib_names_agree` runs a program's own
     `round` and `pow` against gcc and clang, in both modes.
+  - With the header included, a parameter or a block-scope object named as
+    one of the nine, `round` or `floor`, is `RejectUnsupported(round hides
+    the library function)`, as with any library function a header declares,
+    though C allows it (6.2.1p4) and gcc and clang run it.  One named as
+    another of 7.12, `log` or `exp`, is an ordinary object.
 - **`math.h`'s exact functions.**  `fabs`, `sqrt`, `ceil`, `floor`,
   `round`, `trunc`, `fmod` and `fma` (7.12.7.2, 7.12.7.5, 7.12.9.1,
   7.12.9.2, 7.12.9.6, 7.12.9.8, 7.12.10.1, 7.12.13.1) are steps of
@@ -4968,7 +4991,9 @@ ADR `0041-floats.md`, and `0043-float-math.md` for `math.h`.  `float` and
     `fabs`.  Of two, `fmod` gives `x`'s; of several, `fma` gives `y`'s
     first, then `x`'s, then `z`'s, and `z`'s for an infinity times zero
     plus a NaN.  These are the values of gcc's `-O0` and clang's `-O0` and
-    `-O2` builds.  gcc's `-O2`, which expands some calls in line, gives
+    `-O2` builds on run-time operands; of three constants, clang's `-O0`
+    too computes `fma` at translation time, and gives another NaN in some
+    cases (§5 deviation table).  gcc's `-O2`, which expands some calls in line, gives
     another NaN in three cases: `floor`, `ceil` and `trunc` give a
     signaling NaN back as it is; `fmod` of two NaNs keeps, once they are
     quieted, the one of greater significand, and of equal ones the
@@ -4990,7 +5015,9 @@ ADR `0041-floats.md`, and `0043-float-math.md` for `math.h`.  `float` and
     `y`; a zero or an infinite `x` gives a zero or an infinity, negative
     when `x` is and `y` is an odd integer; a negative `x` to an integer
     `y` is negative for an odd one.
-  - Any other NaN operand comes back quieted, `x`'s of two; and a
+  - Any other NaN operand comes back quieted, `x`'s of two, its payload
+    kept and its sign too, but that a negative NaN `x` to an odd integer
+    `y` comes back positive, as `pow(-NAN, 1.0)` does; and a
     signaling one does in `pow(x, 0)` and `pow(1, y)` too, where a quiet
     one gives 1.
   - A negative finite `x` to a finite `y` that is no integer gives the
@@ -5001,7 +5028,8 @@ ADR `0041-floats.md`, and `0043-float-math.md` for `math.h`.  `float` and
     subnormal result, by a NaN operand and by an infinite one.
   - A call with constant operands gives the same, as clang's `-O0` does.
     gcc computes some at translation time, at `-O0` too, with other last
-    bits and no `ERANGE` (§5 deviation table), so the differentials below
+    bits, no `ERANGE` and another sign of a negative NaN (§5 deviation
+    table), so the differentials below
     take their operands at run time.
   - None of it traps in either mode.  Two calls that both set `errno` in
     one expression are an order note (§5.7).
@@ -5202,18 +5230,22 @@ overflow and underflow bounds and 10,000 of an `x` beside 1 or a negative
 differs; one that did would be named in the test's list `_POW_DIFFS` and
 have its paragraph here.  The inputs run in 40 shards, since a run's time
 grows with the square of the memory objects it has created.
-`tests/test_oracle.py::test_pow_constant_operands`: 13 calls of `pow` with
+`tests/test_oracle.py::test_pow_constant_operands`: 19 calls of `pow` with
 a constant operand, each beside the same call on run-time operands, the
 result's bits and `errno`: the semantics, in both modes, and clang at `-O0`
-give the two alike, and gcc at `-O0` gives the ten it computes at
+give the two alike, and gcc at `-O0` gives the sixteen it computes at
 translation time the value the deviation table says, and the other three,
 `pow(0.0, -2.0)`, `pow(-8.0, 0.5)` and a subnormal's square, the library's.
+`::test_fma_constant_operands` does so for six calls of `fma`, where gcc and
+the semantics give the two alike and clang four of the constant ones the NaN
+the deviation table says.
 `tests/test_corpus.py::test_lib_notices` pins the bits of the unit's 657
 constants, computed from the upstream files, and its notice.
 `tests/test_frontend.py`: `test_float_types`, `test_float_type_rejects`,
 `test_float_constants`, `test_float_constant_rejects`, `test_unary_plus`,
 `test_math_header`, the seven names' nodes with and without the
-header, and the names of 7.12 rejected, or a program's own, and
+header, the names of 7.12 and their definitions rejected, and the forms
+that are a program's own, and
 `test_math_lib_decls`, the eight functions' calls, their names and
 prototypes, and the declarations rejected.
 

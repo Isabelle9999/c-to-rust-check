@@ -696,7 +696,7 @@ _POW_CONST = (
     "  errno = 0; r = pow(x, y); show(r, errno); \\\n"
     "  errno = 0; r = lib(x, y); show(r, errno)\n"
     "int main(void) {\n"
-    "  double r, zero = 0.0, sub = 0x1p-1074, x = 961.5, snan;\n"
+    "  double r, zero = 0.0, sub = 0x1p-1074, x = 961.5, snan, nnan = -NAN;\n"
     "  unsigned long long u = 0x7ff0000000000001;\n"
     "  memcpy(&snan, &u, sizeof u);\n"
     "  ROW(19.6, -8.0);\n"
@@ -709,6 +709,12 @@ _POW_CONST = (
     "  ROW(snan, 0.0);\n"
     "  ROW(snan, 1.0);\n"
     "  ROW(1.0, snan);\n"
+    "  ROW(-NAN, 1.0);\n"
+    "  ROW(-NAN, -1.0);\n"
+    "  ROW(-NAN, 3.0);\n"
+    "  ROW(-NAN, 2.0);\n"
+    "  ROW(nnan, 1.0);\n"
+    "  ROW(nnan, -1.0);\n"
     "  ROW(0.0, -2.0);\n"
     "  ROW(-8.0, 0.5);\n"
     "  ROW(sub, 2.0);\n"
@@ -728,6 +734,12 @@ _POW_CONST_ROWS = [
     ("7ff8000000000001 0", "3ff0000000000000 0"),
     ("7ff8000000000001 0", "7ff0000000000001 0"),
     ("7ff8000000000001 0", "3ff0000000000000 0"),
+    ("7ff8000000000000 0", "fff8000000000000 0"),
+    ("7ff8000000000000 0", "fff8000000000000 0"),
+    ("7ff8000000000000 0", "fff8000000000000 0"),
+    ("fff8000000000000 0", "7ff8000000000000 0"),
+    ("7ff8000000000000 0", "fff8000000000000 0"),
+    ("7ff8000000000000 0", "fff8000000000000 0"),
     # not folded
     ("7ff0000000000000 34", "7ff0000000000000 34"),
     ("fff8000000000000 33", "fff8000000000000 33"),
@@ -753,6 +765,106 @@ def test_pow_constant_operands(tmp_path: Path) -> None:
     for mode in ("--defined", "--detect"):
         r = _crun([str(src), "main", "--outcome", str(o), mode])
         assert (r.returncode, r.stdout, r.stderr) == (0, lib, ""), (mode, r)
+
+
+# each row's fma twice, as _POW_CONST's: the result's bits
+_FMA_CONST = (
+    "#include <math.h>\n"
+    "#include <stdio.h>\n"
+    "#include <string.h>\n"
+    "static double lib(double x, double y, double z) { return fma(x, y, z); }\n"
+    "static void show(double r) {\n"
+    "  unsigned long long u;\n"
+    "  memcpy(&u, &r, sizeof u);\n"
+    '  printf("%016llx\\n", u);\n'
+    "}\n"
+    "#define ROW(x, y, z) show(fma(x, y, z)); show(lib(x, y, z))\n"
+    "int main(void) {\n"
+    "  ROW(INFINITY, 0.0, 1.0);\n"
+    "  ROW(INFINITY, 1.0, -INFINITY);\n"
+    "  ROW(NAN, -NAN, 1.0);\n"
+    "  ROW(INFINITY, 0.0, -NAN);\n"
+    "  ROW(-NAN, 1.0, 1.0);\n"
+    "  ROW(0.1, 0.2, 0.3);\n"
+    "  return 0;\n"
+    "}\n"
+)
+
+# the library's line of each row, and clang's for the constants
+_FMA_CONST_ROWS = [
+    ("fff8000000000000", "7ff8000000000000"),
+    ("fff8000000000000", "7ff8000000000000"),
+    ("fff8000000000000", "7ff8000000000000"),
+    ("fff8000000000000", "7ff8000000000000"),
+    # alike
+    ("fff8000000000000", "fff8000000000000"),
+    ("3fd47ae147ae147b", "3fd47ae147ae147b"),
+]
+
+
+def test_fma_constant_operands(tmp_path: Path) -> None:
+    # clang computes fma of constants at translation time, at -O0 too, with
+    # another NaN in some cases (docs/semantics.md, the deviation table); gcc
+    # and the semantics in both modes give the library's
+    src = tmp_path / "main.c"
+    src.write_text(_FMA_CONST)
+    lib = "".join(f"{a}\n{a}\n" for a, _ in _FMA_CONST_ROWS)
+    folded = "".join(f"{b}\n{a}\n" for a, b in _FMA_CONST_ROWS)
+    for cc, want in (("gcc", lib), ("clang", folded)):
+        os.makedirs(tmp_path / cc)
+        exe = str(tmp_path / cc / "driver")
+        _compile_one(cc, _BASE_FLAGS, str(src), exe)
+        rc, out, err, _ = _run_program(exe, [], "")
+        assert (rc, out.decode(), err) == (0, want, b""), cc
+    o = tmp_path / "o.json"
+    for mode in ("--defined", "--detect"):
+        r = _crun([str(src), "main", "--outcome", str(o), mode])
+        assert (r.returncode, r.stdout, r.stderr) == (0, lib, ""), (mode, r)
+
+
+# a header's macro an argument of the program's: the strings after it
+_HEADER_ARGS = (
+    "#include <errno.h>\n"
+    "#include <limits.h>\n"
+    "#include <math.h>\n"
+    "#include <stdio.h>\n"
+    "#define ROW(n, v, u) {n, v, u}\n"
+    '#define P(x) printf("%a\\n", x)\n'
+    '#define Q(x) printf("%d\\n", x)\n'
+    "static const struct { const char *n; double v; const char *u; } rows[] = {\n"
+    '    ROW("low", 1.0, "m"),\n'
+    '    ROW("top", INFINITY, "kg"),\n'
+    '    ROW("none", NAN, "s"),\n'
+    '    ROW("int", INT_MAX, "g"),\n'
+    "};\n"
+    "int main(void) {\n"
+    "  for (int i = 0; i < 4; i++)\n"
+    '    printf("%s %a %s\\n", rows[i].n, rows[i].v, rows[i].u);\n'
+    "  P(NAN);\n"
+    "  Q(isnan(1.0)); Q(EDOM); P(HUGE_VAL);\n"
+    "  return 0;\n"
+    "}\n"
+)
+
+
+def test_header_macro_args_agree(tmp_path: Path) -> None:
+    # gcc, clang and the semantics in both modes print the same strings
+    src = tmp_path / "main.c"
+    src.write_text(_HEADER_ARGS)
+    want = (
+        "low 0x1p+0 m\ntop inf kg\nnone nan s\nint 0x1.fffffffcp+30 g\n"
+        "nan\n0\n33\ninf\n"
+    )
+    for cc in ("gcc", "clang"):
+        os.makedirs(tmp_path / cc)
+        exe = str(tmp_path / cc / "driver")
+        _compile_one(cc, _BASE_FLAGS, str(src), exe)
+        rc, out, err, _ = _run_program(exe, [], "")
+        assert (rc, out.decode(), err) == (0, want, b""), cc
+    o = tmp_path / "o.json"
+    for mode in ("--defined", "--detect"):
+        r = _crun([str(src), "main", "--outcome", str(o), mode])
+        assert (r.returncode, r.stdout, r.stderr) == (0, want, ""), (mode, r)
 
 
 _DEFINED_MAIN = (
@@ -897,6 +1009,24 @@ def test_own_lib_names_agree(tmp_path: Path) -> None:
     for mode in ("--defined", "--detect"):
         r = _crun([str(src), "main", "--outcome", str(o), mode])
         assert (r.returncode, r.stdout, r.stderr) == (0, want, ""), (mode, r)
+
+
+def test_crun_entry_source_name(tmp_path: Path) -> None:
+    # a program's own static function with a library name, run by the source's
+    # name or the emitted one; by neither when two units have one
+    (tmp_path / "prog.c").write_text(
+        "static int abs(int x) { return x < 0 ? -x : x; }\n"
+        "int f(int x) { return abs(x); }\n"
+    )
+    for fn in ("abs", "abs_1", "f"):
+        r = _crun([str(tmp_path), fn, "-5"])
+        assert (r.returncode, r.stdout, r.stderr) == (0, "5\n", ""), (fn, r)
+    (tmp_path / "b.c").write_text(
+        "static int abs(int x) { return x; }\nint g(int x) { return abs(x); }\n"
+    )
+    r = _crun([str(tmp_path), "abs", "-5"])
+    want = (4, "", "crun: no function named 'abs'\n")
+    assert (r.returncode, r.stdout, r.stderr) == want, r
 
 
 def test_crun_order_source_names(tmp_path: Path) -> None:

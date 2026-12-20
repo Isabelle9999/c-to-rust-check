@@ -2319,12 +2319,46 @@ _SPLIT_SRC = (
     "}\n"
 )
 
+# a header's macro an argument of another macro, whose later pieces gcc pads
+# to the outer macro's column, before the end of the piece before
+_SPLIT_ROWS = (
+    "#include <limits.h>\n"
+    "#include <math.h>\n"
+    "#define ROW(n, v, u) {n, v, u}\n"
+    "struct row { const char *n; double v; const char *u; };\n"
+    "static const struct row rows[] = {\n"
+    '    ROW("low", 1.0, "m"),\n'
+    '    ROW("top", INFINITY, "kg"),\n'
+    '    ROW("none", NAN, "s"),\n'
+    '    ROW("top", INT_MAX, "kg"), ROW("two", INT_MIN, "g"),\n'
+    "};\n"
+    "double f(int i) { return rows[i].v; }\n"
+)
+
+_SPLIT_ARGS = (
+    "#include <errno.h>\n"
+    "#include <math.h>\n"
+    "#include <stdio.h>\n"
+    '#define P(x) printf("%a\\n", x)\n'
+    '#define Q(x) printf("%d\\n", x)\n'
+    "struct s { int x; int y; };\n"
+    "#define S(a, b) {a, b}\n"
+    "int main(void) {\n"
+    "    P(NAN);\n"
+    "    Q(isnan(1.0));\n"
+    "    Q(EDOM); Q(INFINITY > 1); P(HUGE_VAL);\n"
+    "    struct s v = S(.x = EDOM, .y = ERANGE);\n"
+    "    Q(v.x);\n"
+    "    return 0;\n"
+    "}\n"
+)
+
 
 def test_split_lines(tmp_path: Any) -> None:
     """A line gcc splits under -isystem, after the last #include and
-    around a header's macro: its literals and designators read, each
-    statement at its source column; a header with a literal
-    included twice without a guard is still rejected."""
+    around a header's macro, another macro's argument too: its literals and
+    designators read, each statement at its source column; a header with a
+    literal included twice without a guard is still rejected."""
     path = tmp_path / "t.c"
     path.write_text(_SPLIT_SRC)
     result = subprocess.run(
@@ -2342,6 +2376,29 @@ def test_split_lines(tmp_path: Any) -> None:
     assert body[5]["expr"]["args"][0]["bytes"] == [121]
     # v and fputs in later pieces, at the source's columns
     assert [s["loc"]["col"] for s in body[3:6]] == [10, 30, 51]
+    path.write_text(_SPLIT_ROWS)
+    rows = _export(path)["statics"][-1]["init"]["items"]
+    got = [[it["init"].get("bytes") for it in r["init"]["items"]] for r in rows]
+    assert got == [
+        [list(b"low"), None, list(b"m")],
+        [list(b"top"), None, list(b"kg")],
+        [list(b"none"), None, list(b"s")],
+        [list(b"top"), None, list(b"kg")],
+        [list(b"two"), None, list(b"g")],
+    ]
+    path.write_text(_SPLIT_ARGS)
+    body = _export(path)["functions"][0]["body"]
+    calls = [s["expr"]["args"] for s in body if s["kind"] == "exprstmt"]
+    want = [b"%a\n", b"%d\n", b"%d\n", b"%d\n", b"%a\n", b"%d\n"]
+    assert [a[0]["bytes"] for a in calls] == [list(w) for w in want]
+    assert [s["loc"]["line"] for s in body] == [9, 10, 11, 11, 11, 12, 13, 14]
+    # at the outer macro's name
+    assert [s["loc"]["col"] for s in body[:3]] == [5, 5, 5]
+    v = next(s for s in body if s["kind"] == "decl")
+    assert [it.get("desig") for it in v["init"]["items"]] == [
+        [{"field": "x"}],
+        [{"field": "y"}],
+    ]
     (tmp_path / "h.h").write_text('"twice"\n')
     path.write_text(
         'const char *f(void) { return\n#include "h.h"\n; }\n'
@@ -3004,6 +3061,32 @@ _MATH_REJECTS = [
         "static double cbrt(double);\ndouble f(double x) { return cbrt(x); }",
         "math.h's cbrt",
     ),
+    # 7.1.3p1: an external one reserved always, with the header or without
+    (
+        "double fmax(double x, double y) { return x * y; }\n"
+        "double f(void) { return fmax(2, 5); }",
+        "definition of fmax",
+    ),
+    (
+        "#include <math.h>\n"
+        "double copysign(double x, double y) { return x + y; }\n"
+        "double f(void) { return copysign(2, 3); }",
+        "definition of copysign",
+    ),
+    ("double cbrt(double x) { return x / 3; }", "definition of cbrt"),
+    ("float sinf(float x) { return x; }", "definition of sinf"),
+    ("int log;", "definition of log"),
+    ("extern int log;\nint log = 1;", "definition of log"),
+    # any at file scope once the header is included, anywhere in the unit
+    (
+        "#include <math.h>\nstatic double cbrt(double x) { return x / 3; }",
+        "definition of cbrt",
+    ),
+    (
+        "static double cbrt(double x) { return x / 3; }\n#include <math.h>",
+        "definition of cbrt",
+    ),
+    ("#include <math.h>\nstatic int log = 1;", "definition of log"),
     ("int f(double x) { return isnan(x); }", "isnan undeclared"),
     ("double f(void) { return HUGE_VAL(); }", "HUGE_VAL undeclared"),
     (
@@ -3031,8 +3114,9 @@ def test_math_header(tmp_path: Any) -> None:
     """math.h (7.12): its constants are fltlit nodes and its classification
     macros unop nodes, as their builtins are without the header; a function
     of 7.12 neither modeled nor defined by the program is rejected by its
-    name, declared or not; one it defines, in any unit, and an object of such
-    a name are its own."""
+    name, declared or not; one it defines, or an object of such a name at file
+    scope, is its own when static and math.h is not included, and is rejected
+    otherwise (7.1.3p1); a local object is its own."""
     from c_to_json import _MATH
 
     x = {"kind": "var", "name": "x"}
@@ -3076,17 +3160,19 @@ def test_math_header(tmp_path: Any) -> None:
         "static double cbrt(double x) { return x; }\n"
         "double f(double x) { return cbrt(x); }\n",
         "int f(int log) { int exp = log; return exp + log; }\n",
+        "#include <math.h>\nint f(int log) { int exp = log; return exp + log; }\n",
+        "static int log = 1;\nint f(void) { return log; }\n",
         "static int round = 1;\nint f(void) { return round; }\n",
         "int f(int (*__builtin_isnan)(int)) { return __builtin_isnan(1); }\n",
     ):
         path.write_text(src)
         data = _export(path)
         assert "unop" not in json.dumps(data), src
-    # an external definition is every unit's, an internal one its own's
+    # an external definition is rejected in any unit, an internal one its own's
     (tmp_path / "a.c").write_text(
         "double fdim(double, double);\ndouble f(double x) { return fdim(x, 1); }\n"
     )
-    for st, code in (("", 0), ("static ", 2)):
+    for st, error in (("", "definition of fdim"), ("static ", "math.h's fdim")):
         (tmp_path / "b.c").write_text(
             st + "double fdim(double x, double y) { return x - y; }\n"
             "double g(void) { return fdim(2, 1); }\n"
@@ -3096,8 +3182,8 @@ def test_math_header(tmp_path: Any) -> None:
             capture_output=True,
             text=True,
         )
-        assert result.returncode == code, result.stderr
-        assert code == 0 or "math.h's fdim" in result.stderr
+        assert result.returncode == 2, st
+        assert result.stderr.strip().endswith(f"RejectUnsupported({error})"), st
 
 
 _STRING_TEN = [

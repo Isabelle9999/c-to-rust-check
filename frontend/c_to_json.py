@@ -447,7 +447,7 @@ def _col_map(pp: str, src: str) -> dict[int, int] | None:
 
 def _piece(lines: list[str], at: list[int], col: int) -> int:
     """Of a line gcc split, the last piece starting at or before a column,
-    from 0, gcc padding each piece to its source column."""
+    from 0, _parse having given each columns of its own."""
     starts = [
         i
         for i in at
@@ -1095,6 +1095,10 @@ class Exporter:
             # reserved with external linkage (7.1.3), and one name for an
             # object and a declared function (6.7p3)
             self._reject(coord, f"RejectUnsupported({node.name} declared as an object)")
+        if st != "extern" or node.init is not None:
+            self._math_def(
+                coord, node.name, prev["internal"] if prev else st == "static"
+            )
         # 6.2.2p7: internal and external linkage for one name; an extern in
         # a block before any file-scope declaration gives external linkage
         if (
@@ -1251,6 +1255,18 @@ class Exporter:
                 else:
                     at[key] = []
             n += 1
+        # a piece after an outer macro's, which gcc pads to that macro's
+        # column, moved past the piece before
+        pads: dict[int, int] = {}
+        for pieces in at.values():
+            end = 0
+            for i in pieces if len(pieces) > 1 else []:
+                text = lines[i]
+                if not text.strip():
+                    continue
+                pads[i] = max(end - (len(text) - len(text.lstrip())), 0)
+                lines[i] = " " * pads[i] + text
+                end = len(lines[i])
         # each rewritten piece's columns, to the source's
         srcs: dict[str, list[str]] = {}
         cols: dict[int, dict[int, int]] = {}
@@ -1262,12 +1278,18 @@ class Exporter:
                         srcs[file_] = f.read().split("\n")
                 except OSError:
                     srcs[file_] = []
-            for i in pieces if n <= len(srcs[file_]) else []:
-                m = _col_map(lines[i], srcs[file_][n - 1])
+            for i in pieces:
+                pad = pads.get(i, 0)
+                text = lines[i][pad:]
+                m = None
+                if n <= len(srcs[file_]):
+                    m = _col_map(text, srcs[file_][n - 1])
+                if m is None and pad:
+                    m = {c: c for c, _ in _tokens(text, 0)}
                 if m is not None:
-                    cols[i] = m
+                    cols[i] = {c + pad: k for c, k in m.items()}
         try:
-            tree = _Parser().parse(src, filename=path)
+            tree = _Parser().parse("\n".join(lines), filename=path)
         except Exception as exc:
             raise Reject("RejectUnsupported(ParseError)") from exc
         return path, lines, at, tree
@@ -2185,6 +2207,8 @@ class Exporter:
                 f"RejectUnsupported(definition of {decl.name})",
             )
         entry = self._link(decl, False)
+        if not self._lib:
+            self._math_def(getattr(decl, "coord", None), decl.name, entry["internal"])
         if not entry["internal"] and (
             self._xdefs.setdefault(decl.name, self._path) != self._path
         ):
@@ -2774,8 +2798,7 @@ class Exporter:
         stddef.h's macro: the type and the designator's steps, written as
         an initializer's designators are, which the importer folds to the
         offset; without stddef.h, undeclared."""
-        hdr = os.path.join(_INC, "stddef.h")
-        if not any((m := _MARKER.match(t)) and m[2] == hdr for t in self._lines):
+        if not self._included("stddef.h"):
             self._reject(node.coord, "RejectUnsupported(offsetof undeclared)")
         ty, d = node.args.exprs
         path: list[dict[str, Any]] = []
@@ -2791,6 +2814,17 @@ class Exporter:
             "path": path[::-1],
             "type": self._local_type(ty.type),
         }
+
+    def _included(self, name: str) -> bool:
+        """The repo's header of that name, anywhere in the unit."""
+        hdr = os.path.join(_INC, name)
+        return any((m := _MARKER.match(t)) and m[2] == hdr for t in self._lines)
+
+    def _math_def(self, coord: Any, name: str, internal: bool) -> None:
+        """A file-scope definition of a 7.12 name: reserved with external
+        linkage, and with any where math.h is included (C11 7.1.3p1)."""
+        if name in _MATH and (not internal or self._included("math.h")):
+            self._reject(coord, f"RejectUnsupported(definition of {name})")
 
     def _no_math(self, node: c_ast.ID) -> None:
         """A function of 7.12 neither modeled nor defined by the program,
@@ -2920,8 +2954,7 @@ class Exporter:
 
     def _index(self, coord: Any) -> int:
         """The preprocessed line coord names: of a line gcc split, the last
-        piece starting at or before its column, gcc padding each piece to
-        its source column."""
+        piece starting at or before its column."""
         at = self._at.get((coord.file, coord.line))
         if not at:
             # []: a header included twice, without a guard
