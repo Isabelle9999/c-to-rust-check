@@ -4446,3 +4446,328 @@ def test_runner_locks() -> None:
         adr = f.read()
     assert f"made {translations._LOCKED}" in adr
     assert f"Rust {translations._RUST}" in adr
+
+
+# logs a line a call, and where; then the crate's own fake.sh, or a lock file
+# and a library of its name, called l or after its test case
+_CARGO_TRANS = r"""#!/bin/sh
+at=$(sed -n 's/^name = "\(.*\)"$/\1/p' Cargo.toml 2>/dev/null)
+lock=$(cat Cargo.lock 2>/dev/null || echo none)
+echo "$at: $*; $RUSTUP_TOOLCHAIN; $CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS; $lock" >> "$HOME/log"
+echo "$PWD" >> "$HOME/dirs"
+test "$CARGO_TARGET_DIR" = "$(dirname "$PWD")/target" || exit 9
+if [ -f fake.sh ]; then . ./fake.sh; fi
+if [ "$1" = generate-lockfile ]; then
+  echo "for $at" > Cargo.lock
+  exit
+fi
+test "$TMPDIR" = "$(dirname "$PWD")" || exit 9
+mkdir -p "$CARGO_TARGET_DIR/release/deps"
+for l in l a_lib b_lib 007_errno_pow_lib; do
+  echo "of $at" > "$CARGO_TARGET_DIR/release/lib$l.so"
+done
+"""
+
+# what the real cargo prints, the version asked for aside
+_NO_VERSION = """    Updating crates.io index
+error: failed to select a version for the requirement `libc = "^9"`
+candidate versions found which didn't match: 0.2.192, 0.2.191, 0.2.190, ...
+location searched: crates.io index
+required by package `f v0.1.0 ($PWD)`
+"""
+
+
+def _crates_fake(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Path, Path, dict[str, Path]]:
+    """_trans_fake's checkouts, what the two fetches give, with each crate,
+    returned by its translation's name, named so; the runners' locks; and a
+    cargo and a rustup first on PATH."""
+    import translations
+
+    root, battery = _trans_fake(tmp_path)
+    crates = {
+        "aa/007_errno_pow_lib": "aa/B01_synthetic/007_errno-pow_lib/translated",
+        "aa/a_lib": "aa/B01_synthetic/a_lib/translated",
+        "aa/b_lib": "aa/B01_organic/b_lib/verified",
+        "bb/a_lib": "bb/B01_synthetic/a_lib/translated",
+    }
+    out = {at: root / "Test-Corpus" / d for at, d in crates.items()}
+    for at, d in out.items():
+        (d / "Cargo.toml").write_text(f'[package]\nname = "{at}"\n')
+    (battery / "tools" / "cando2").mkdir(parents=True)
+    (battery / "rust-toolchain.toml").write_text("")
+    home, bin_, locks = tmp_path / "home", tmp_path / "bin", tmp_path / "locks"
+    home.mkdir()
+    bin_.mkdir()
+    for f, text in [("rustup", _RUSTUP), ("cargo", _CARGO_TRANS)]:
+        (bin_ / f).write_text(text)
+        (bin_ / f).chmod(0o755)
+    (locks / "runner").mkdir(parents=True)
+    for n in ("007_errno_pow_lib", "a_lib", "b_lib", "cc_lib"):
+        (locks / "runner" / f"{n}.lock").write_text(f"of {n}\n")
+        for d in ("test_case", "test_vectors"):
+            for s in (battery / "Public-Tests").glob(f"*/{n}"):
+                (s / d).mkdir(exist_ok=True)
+    monkeypatch.setenv("PATH", f"{bin_}:{os.environ['PATH']}")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(translations, "_LOCKS", str(locks))
+    monkeypatch.setattr(translations, "_EXPECT", (2, 4))
+    roots = {"fetch_battery.sh": battery, "fetch_translations.sh": root}
+    monkeypatch.setattr(translations, "_fetch", lambda s: str(roots[s]))
+    return root, battery, out
+
+
+def _calls(tmp_path: Path, f: str = "log") -> list[str]:
+    # what the fakes logged since the last call, in order of text
+    p = tmp_path / "home" / f
+    lines = p.read_text().splitlines() if p.exists() else []
+    p.unlink(missing_ok=True)
+    return sorted(lines)
+
+
+def test_translation_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # a lock file where there are dependencies, made once; why there is none
+    root, battery, crates = _crates_fake(tmp_path, monkeypatch)
+    pow_, b, bb = (crates[k] for k in ("aa/007_errno_pow_lib", "aa/b_lib", "bb/a_lib"))
+    for d, kind in [(pow_, ""), (b, "dev-"), (bb, "")]:
+        with open(d / "Cargo.toml", "a") as f:
+            f.write(f"[{kind}dependencies]\nlibc = '0.2'\n")
+    (b / "rust-toolchain.toml").write_text('[toolchain]\nchannel = "1.85.0"\n')
+    (bb / "c_src" / "src" / "f.c").write_text("int f;\n")
+    trees, locks = (_tree(root), _tree(battery)), tmp_path / "locks"
+    first = _tree(locks)
+
+    def run(*args: str) -> tuple[int | str, str]:
+        code = _trans_main(monkeypatch, *args)
+        assert (_tree(root), _tree(battery)) == trees, args
+        return code, capsys.readouterr().out
+
+    ins = "rustup toolchain install {} --profile minimal --no-self-update"
+    own = ins.format("1.94.1")
+    gen = "{}: generate-lockfile; {}; fallback; none"
+
+    # a checkout given and none named: the runners', here all there
+    assert run("--root", str(root), "--battery", str(battery), "--lock") == (0, "")
+    assert _tree(locks) == first and _calls(tmp_path) == [own]
+
+    # one named, then the rest, then nothing to do
+    assert run("--lock", "aa/b_lib", "aa/a_lib") == (0, "aa/b_lib: locked\n")
+    assert _calls(tmp_path) == [gen.format("aa/b_lib", "1.85.0"), ins.format("1.85.0")]
+    (locks / "aa" / "b_lib.lock").write_text("kept\n")
+    assert run("--lock") == (0, "aa/007_errno_pow_lib: locked\n")
+    lines = [gen.format("aa/007_errno_pow_lib", "1.94.1"), own, own]
+    assert _calls(tmp_path) == lines
+    made = _tree(locks)
+    assert made == {
+        **first,
+        "aa": None,
+        "aa/007_errno_pow_lib.lock": b"for aa/007_errno_pow_lib\n",
+        "aa/b_lib.lock": b"kept\n",
+    }
+    assert run("--lock") == (0, "")
+    assert _tree(locks) == made and _calls(tmp_path) == [own]
+
+    # a missing one stops the build of any, named
+    (locks / "aa" / "007_errno_pow_lib.lock").unlink()
+    code, out = run("aa/a_lib", "aa/007_errno_pow_lib", "bb/a_lib")
+    assert str(code).startswith("battery: aa/007_errno_pow_lib: no ") and not out
+    assert str(code).endswith("/aa/007_errno_pow_lib.lock, which --lock writes")
+    assert not [ln for ln in _calls(tmp_path) if "build" in ln]
+    assert not (locks / "aa" / "007_errno_pow_lib.lock").exists()
+
+    # unless its dependencies do not resolve: a failure, with cargo's message
+    says = _NO_VERSION.replace("`", "\\`")
+    (pow_ / "fake.sh").write_text(f"cat >&2 <<E\n{says}E\nexit 101\n")
+    trees = _tree(root), _tree(battery)
+    why = 'error: failed to select a version for the requirement `libc = "^9"`'
+    assert run("--lock") == (0, f"aa/007_errno_pow_lib: no lock, {why}\n")
+    assert not (locks / "aa" / "007_errno_pow_lib.lock").exists()
+    _calls(tmp_path)
+    assert run("aa/007_errno_pow_lib", "aa/a_lib") == (
+        0,
+        f"aa/007_errno_pow_lib: build failed, {why}\naa/a_lib: built\n",
+    )
+    assert [ln.split(";")[0] for ln in _calls(tmp_path) if ":" in ln] == [
+        "aa/007_errno_pow_lib: generate-lockfile",
+        "aa/a_lib: build --release --jobs 1 --offline",
+    ]
+
+
+def test_translation_build(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # each translation's toolchain and cargo's call, the library where a
+    # runner looks, and each outcome, the same from two runs
+    import translations
+
+    root, battery, crates = _crates_fake(tmp_path, monkeypatch)
+    pow_, a, b, bb = crates.values()
+    trees = _tree(root), _tree(battery)
+
+    def run(*args: str) -> tuple[int | str, str]:
+        code = _trans_main(monkeypatch, *args)
+        assert (_tree(root), _tree(battery)) == trees, args
+        # nothing is left where cargo ran
+        assert not [d for d in _calls(tmp_path, "dirs") if os.path.exists(d)]
+        return code, capsys.readouterr().out
+
+    # toolchains: none named, a version, a date, one that moves
+    with open(b / "Cargo.toml", "a") as f:
+        f.write("[dependencies]\nlibc = '0.2'\n")
+    (tmp_path / "locks" / "aa").mkdir()
+    (tmp_path / "locks" / "aa" / "b_lib.lock").write_text("mine\n")
+    main = battery / "Public-Tests" / "B01_synthetic" / "a_lib" / "runner" / "src"
+    (main / "main.rs").write_text('Cfg { library: "l", symbol: "go" }\n')
+    for d, c in [(a, "1.85.0"), (b, "nightly-2025-01-01"), (bb, "nightly")]:
+        (d / "rust-toolchain.toml").write_text(f'[toolchain]\nchannel = "{c}"\n')
+    monkeypatch.setattr(translations, "_MOVING", {"nightly": "nightly-2026-08-05"})
+    trees = _tree(root), _tree(battery)
+    out = tmp_path / "out"
+    out.mkdir()
+    read = translations.read_all(str(root), str(battery))
+    trs = {f"{t}/{n}": r for t, rs in read.items() for n, r in rs.items()}
+    libs = translations.find_libs(str(battery))
+    res = translations.build_all(trs, libs, str(out))
+    assert list(res.items()) == [(at, ("built", "")) for at in crates]
+    call = "{}: build --release --jobs 1 --{}; {}; ; {}"
+    assert _calls(tmp_path) == sorted(
+        [
+            call.format("aa/007_errno_pow_lib", "offline", "1.94.1", "none"),
+            call.format("aa/a_lib", "offline", "1.85.0", "none"),
+            call.format("aa/b_lib", "locked", "nightly-2025-01-01", "mine"),
+            call.format("bb/a_lib", "offline", "nightly-2026-08-05", "none"),
+            *(
+                f"rustup toolchain install {c} --profile minimal --no-self-update"
+                for c in (
+                    "1.85.0",
+                    "1.94.1",
+                    "nightly-2025-01-01",
+                    "nightly-2026-08-05",
+                )
+            ),
+        ]
+    )
+    # the libraries alone are left
+    so = {
+        "aa/007_errno_pow_lib": "lib007_errno_pow_lib.so",
+        "aa/a_lib": "libl.so",
+        "aa/b_lib": "libb_lib.so",
+        "bb/a_lib": "libl.so",
+    }
+    assert {k: v for k, v in _tree(out).items() if v is not None} == {
+        f"{at}/translated_rust/target/release/{lib}": f"of {at}\n".encode()
+        for at, lib in so.items()
+    }
+    assert sorted(os.listdir(out)) == ["aa", "bb"]
+
+    # a channel that moves and is not in the table
+    for c in ("stable", "beta", "stable-x86_64-unknown-linux-gnu"):
+        (bb / "rust-toolchain.toml").write_text(f'[toolchain]\nchannel = "{c}"\n')
+        trees = _tree(root), _tree(battery)
+        code, text = run("bb/a_lib")
+        assert str(code).startswith(f"battery: bb/a_lib: channel {c} moves"), c
+        assert not text and not _calls(tmp_path), c
+
+    # outcomes: the first error line, paths relative; the last line with no
+    # error; no library; and one excluded, whose channel is not looked at
+    (pow_ / "fake.sh").write_text(
+        "echo 'warning: unused' >&2\n"
+        'echo "error: in $PWD/src/f.rs, ($PWD), $CARGO_TARGET_DIR/x" >&2\n'
+        "echo 'error: aborting' >&2\nexit 101\n"
+    )
+    (a / "fake.sh").write_text("echo 'Compiling f' >&2\necho Killed >&2\nexit 101\n")
+    (b / "fake.sh").write_text("exit 0\n")
+    (bb / "c_src" / "include" / "f.h").unlink()
+    trees = _tree(root), _tree(battery)
+    lines = (
+        "aa/007_errno_pow_lib: build failed, error: in src/f.rs, (.), target/x\n"
+        "aa/a_lib: build failed, Killed\n"
+        "aa/b_lib: build failed, no shared library libb_lib.so\n"
+    )
+    real = tmp_path / "t1"
+    real.mkdir()
+    (tmp_path / "t2").symlink_to(real)
+    _calls(tmp_path)
+    for d in ("t1", "t2"):
+        monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / d))
+        assert run(*reversed(crates)) == (
+            0,
+            lines + "bb/a_lib: excluded, include/f.h is missing\n",
+        )
+        assert not list(real.iterdir())
+        assert not [ln for ln in _calls(tmp_path) if ln.startswith("bb/")]
+
+    # with nothing named: after the control, and not when it fails
+    control: list[int] = []
+
+    def run_c(battery: str, libs: list[object]) -> bool:
+        control.append(len(libs))
+        return len(control) == 1
+
+    monkeypatch.setattr(translations, "run_c", run_c)
+    code, text = run()
+    assert code == 0 and text.endswith(
+        "bb/a_lib: excluded, include/f.h is missing\n"
+        "aa: 0 built, 0 excluded, 3 build failed\n"
+        "bb: 0 built, 1 excluded, 0 build failed\n" + lines
+    )
+    _calls(tmp_path)
+    code, text = run()
+    assert (code, control) == (1, [4, 4])
+    assert "build failed" not in text and not _calls(tmp_path)
+    assert run("aa/a_lib", "aa/z_lib")[0] == "battery: aa/z_lib: no such translation"
+
+    # one past the limit
+    (a / "fake.sh").write_text("echo 'error: no' >&2\nsleep 60 &\nwait\n")
+    trees = _tree(root), _tree(battery)
+    monkeypatch.setattr(translations, "_LIMIT", 2)
+    late = "aa/a_lib: build failed, still running after 2 s\n"
+    assert run("aa/a_lib") == (0, late)
+
+
+def test_translation_locks() -> None:
+    # the committed lock files: as many a translator as the adr gives
+    # dependencies, each of one test case, with nothing unpinned
+    import datetime
+    import re
+    import tomllib
+
+    import translations
+
+    def text(*p: str) -> str:
+        return Path(_ROOT, *p).read_text()
+
+    results = text("bench", "battery01", "lib-results.md")
+    names = set(re.findall(r"^\| (\w+_lib) \| B01_", results, re.M))
+    adr = text("docs", "adr", "0045-translations.md")
+    table = adr[adr.index("| translator | no copied C |") :].split("\n\n")[0]
+    want = {}
+    for row in table.splitlines()[2:]:
+        t, _, deps = row.strip("| ").split(" | ")[:3]
+        want[t] = int(deps)
+    assert want.pop("all") == sum(want.values()) and len(want) == 17
+    d = Path(_ROOT) / "bench" / "battery01" / "locks"
+    got = {p.name: sorted(p.iterdir()) for p in d.iterdir() if p.name != "runner"}
+    assert {t: len(fs) for t, fs in got.items()} == {t: n for t, n in want.items() if n}
+    for fs in got.values():
+        for f in fs:
+            assert f.suffix == ".lock" and f.stem in names, f
+            own = 0
+            for p in tomllib.loads(f.read_text())["package"]:
+                if "source" not in p:
+                    own += 1
+                    continue
+                pin = p.get("checksum", "") + "#" + p["source"].partition("#")[2]
+                assert re.fullmatch(r"[0-9a-f]{64}#|#[0-9a-f]{40}", pin), (f, p)
+            # the crate itself
+            assert own == 1, f
+    datetime.date.fromisoformat(translations._LOCKED)
+    # the runners' and the translations'
+    assert adr.count(f"made {translations._LOCKED}") == 2
+    commit = re.search(r"\b[0-9a-f]{40}\b", text("scripts", "fetch_translations.sh"))
+    assert commit
+    entry = text("THIRD_PARTY_NOTICES").partition("\nbench/battery01/locks\n")[2]
+    assert f"\nCommit: {commit[0]}\n" in entry.split("\n====")[0]

@@ -639,11 +639,13 @@ SOFTWARE.
 bench/battery01/results.md
 bench/battery01/lib-results.md
 bench/battery01/drivers
+bench/battery01/locks/runner
 
 Upstream project: https://github.com/DARPA-TRACTOR-Program/PUBLIC-Test-Corpus
 Files: Public-Tests/B01_synthetic, Public-Tests/B01_organic (the test case
-and vector file names, reproduced in the results, and the runners,
-runner/src/main.rs, which the drivers mirror)
+and vector file names, reproduced in the results, the runners,
+runner/src/main.rs, which the drivers mirror, and their manifests,
+runner/Cargo.toml, which cargo wrote the lock files from)
 Commit: 37960ee08a7c644ee66e29855eca33903f702e67 (tag v2)
 License: MIT
 
@@ -672,6 +674,21 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ----------------------------------------------------------------------
+
+================================================================================
+
+bench/battery01/locks
+
+Upstream project: https://github.com/UW-HARVEST/harvest-agentic-translate-results
+Files: Test-Corpus/*/B01_synthetic/*_lib, Test-Corpus/*/B01_organic/*_lib
+Commit: 38352c21068c8ebcf58457ee246cd97feefeea86
+License: none stated
+
+This entry is for every directory there but runner, which the entry above
+has. The repository has no license file at that commit, and no file of it is
+reproduced here. The lock files are written by cargo from the manifests of
+its translations, Cargo.toml; the directory names, the test case names and
+the name of each translation's own package are the repository's.
 
 ================================================================================
 

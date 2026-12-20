@@ -549,7 +549,7 @@ oracle clang+ubsan+asan: clang -std=c11 -Wall -Wextra -Werror -O0 -fsanitize=und
 oracle clang+msan: clang -std=c11 -Wall -Wextra -Werror -O0 -fsanitize=memory -fno-sanitize-recover=all -g <sources> -lm
 oracle sanitizer runs: UBSAN_OPTIONS=report_error_type=1:print_summary=1 ASAN_OPTIONS=detect_invalid_pointer_pairs=2
 Battery 01 of the public test corpus: commit 37960ee08a7c644ee66e29855eca33903f702e67 (tag v2 when pinned), the commit itself fetched by scripts/fetch_battery.sh, a sparse checkout of Public-Tests/B01_synthetic, Public-Tests/B01_organic and tools/cando2
-public translations of Battery 01: commit 38352c21068c8ebcf58457ee246cd97feefeea86 (2026-08-05), the commit itself fetched by scripts/fetch_translations.sh, a sparse checkout of Test-Corpus/*/B01_synthetic/*_lib and Test-Corpus/*/B01_organic/*_lib without logs
+public translations of Battery 01: commit 38352c21068c8ebcf58457ee246cd97feefeea86 (2026-08-05), the commit itself fetched by scripts/fetch_translations.sh, a sparse checkout of Test-Corpus/*/B01_synthetic/*_lib and Test-Corpus/*/B01_organic/*_lib without logs; toolchains in use: 1.94.1 for all, as none has a toolchain file (_RUST and _MOVING in bench/translations.py)
 front end preprocessor: gcc -E -std=c11 -nostdinc [-I <dir>]... -isystem frontend/include <the unit>
 gcc's fortify default: Ubuntu's gcc defines _FORTIFY_SOURCE=3 at -O1 and above (`gcc -O2 -dM -E`), none at the oracle's -O0; clang defines none
 

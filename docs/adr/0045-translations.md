@@ -61,8 +61,10 @@ the commit used. Nothing here fetched or read it.
 - **The command.** `python3 bench/translations.py` fetches both checkouts,
   or takes them from `--root` and `--battery`, and prints a line of counts a
   translator, then a line for each excluded translation. With both fetched it
-  goes on to the C build of all 80 test cases, below; with test cases named
-  it runs the C build of those alone.
+  goes on to the C build of all 80 test cases and then, if that passes, to
+  the build of every translation, below. A name given is a test case, whose C
+  build alone is run, or `<translator>/<test case>`, which alone is built,
+  from a checkout given too; an unknown one stops the command.
 - **The runners.** A test case is judged by the corpus's own runner, a
   program on the corpus's tool `cando2`, and not by the drivers of ADR 0044,
   so that a translation answers to what its published result answered to. The
@@ -100,6 +102,44 @@ the commit used. Nothing here fetched or read it.
   case's directory, the name the runner gives or else the test case's. For a
   translation the runner looks in `translated_rust/target/release`, cargo's
   release profile.
+- **A translation's toolchain.** The channel of its own
+  `rust-toolchain.toml`, or Rust 1.94.1, installed once a run before any
+  build. A channel with a version or a date is used as it is. One that moves,
+  `stable`, `beta` or `nightly`, would build something else another day, so a
+  table in the script, `_MOVING`, gives the fixed toolchain to use for it, and
+  a channel not in the table stops the command, naming the translation. The
+  table holds only channels in use, and at the pinned commit no translation
+  has a toolchain file, so it is empty and 1.94.1 builds them all. Nothing is
+  guessed from the code: the 60 crates with `#![feature(raw_ref_op)]` name no
+  toolchain, so they too get 1.94.1, whose compiler refuses them, and that is
+  their recorded result.
+- **A translation's lock.** The 553 with dependencies each have a lock file,
+  `bench/battery01/locks/<translator>/<test case>.lock`, made 2026-12-20 by
+  `--lock` as the runners' are, under the translation's own toolchain. One
+  excluded gets none. Dependencies that do not resolve leave no lock file:
+  `--lock` prints cargo's message and goes on, and a build asks cargo again and
+  records the message as the failure. If they do resolve then, the lock file
+  is only missing, and the command stops before any build, naming the
+  translation and `--lock`. So no list of such failures is kept by hand; here
+  every one resolved. With a checkout given and nothing named `--lock` writes
+  the runners' locks alone, as the command then only reads translations.
+- **A translation's build.** The crate is copied into a temporary directory
+  of its own and built there by `cargo build --release --jobs 1`, `--locked`
+  with its lock file and `--offline` with no dependency, in the environment
+  above and with `TMPDIR` the same directory. As many build at once as the
+  machine has processors, and the lines come in order of translator and test
+  case. Nothing in a crate is edited. `lib<library>.so`, the name the test
+  case's runner loads, is moved to
+  `<translator>/<test case>/translated_rust/target/release/`, where the runner
+  looks for it, and the directory with the crate and cargo's target is removed
+  at once: 1,360 of them would fill a disk.
+- **A build's outcome.** Built; excluded, with the reason, and then never
+  given to cargo; or build failed. The reason of a failure is the first line
+  of cargo's output that starts with `error`, or its last line when none does,
+  with the paths of the temporary directory made relative, so that two runs
+  give the same text; or that it is still running after the 20 minutes; or
+  that the crate built and gave no library of that name. A failure is a result
+  and not an error of the command, whose exit status stays 0.
 - **A vector.** The runner is started for each one, `<runner> -l quiet -t
   <test case> -v <vector> lib`, and itself calls the function in a child
   process, so no crash and no static reaches another vector. It has no time
@@ -127,7 +167,15 @@ and environment, two packages of one name, both checkouts unchanged, the
 locks made and kept, and each failure by its name; `test_cando_c_library` a
 library of two units, loaded; `test_cando_outcomes` the texts the real runner
 printed for each outcome, eleven it must not read as one, and a runner killed
-with its child; `test_runner_locks` the committed locks.
+with its child; `test_runner_locks` the committed locks. Of the translations'
+builds: `test_translation_lock` has the locks made once, under the right
+toolchain, none for an excluded translation or one with no dependency, a
+missing one, and dependencies that do not resolve;
+`test_translation_build` the four kinds of channel, cargo's calls, the library
+where the runner looks, each outcome from two temporary directories, one
+reached by a symbolic link, and nothing left behind; `test_translation_locks`
+the committed locks, as many a translator as the table below has with
+dependencies.
 
 The C build passes all 957 vectors not marked `has_ub` under the runners, at
 the pinned commit, 2026-12-20; the 46 marked are not run, and
@@ -162,6 +210,47 @@ None is excluded: the 1,200 copies differ from the battery only in comments,
 the 42 synthetic ones of each translator by an older license notice. None
 has a toolchain file. The published passes agree with each set's
 `summary.json`, test case by test case.
+
+The builds, the same lines from two runs of the whole, 2026-12-20:
+
+| translator | built | excluded | build failed |
+|---|---|---|---|
+| c2rust | 60 | 0 | 20 |
+| c2saferrust | 60 | 0 | 20 |
+| claude | 80 | 0 | 0 |
+| claude-combined | 80 | 0 | 0 |
+| claude-cross-prompt | 0 | 0 | 80 |
+| claude-minimal | 80 | 0 | 0 |
+| claude-no-features | 80 | 0 | 0 |
+| claude-no-iter | 80 | 0 | 0 |
+| claude-no-subtask | 80 | 0 | 0 |
+| codex-gpt54 | 80 | 0 | 0 |
+| codex-gpt55 | 80 | 0 | 0 |
+| gemini-3.1-pro-preview | 76 | 0 | 4 |
+| gpt-5.4 | 77 | 0 | 3 |
+| kimi | 70 | 0 | 10 |
+| kiro | 80 | 0 | 0 |
+| laertes | 60 | 0 | 20 |
+| smartc2rust | 0 | 0 | 80 |
+| all | 1,123 | 0 | 237 |
+
+The 237 failures by cause:
+
+- 60, the toolchain: `#![feature]` on a stable compiler (E0554), 20 of each of
+  c2rust, c2saferrust and laertes. 54 of them are published passes, so a
+  plain stable compiler did not build those.
+- 80, no library: each crate of claude-cross-prompt builds, as a program or an
+  `rlib`. Two are published passes.
+- 80, the translator's own statement: smartc2rust's crates hold a
+  `compile_error!` that says there is no translation.
+- 15, the code: errors of type, borrowing, names and formats, 9 of them
+  in kimi's crates, 3 each in gemini-3.1-pro-preview's and gpt-5.4's.
+- 2, no `Cargo.toml`.
+
+None is of a dependency, a missing tool or library, the network or a limit.
+The 98 builds published as failed all fail here, and the other 139 failures
+here are 57 of the toolchain's, the 80 with no library and the two with no
+`Cargo.toml`.
 
 How the results were made, from the checkout's `result.json` files and, at
 the same commit, the README and each set's `test.log`; the scripts that
@@ -199,12 +288,14 @@ output alone (run here, with a wrong state). No C library does so, as the
 drivers see each one's state, but a translation could, and a pass of one
 would hide it.
 
-Building and running the translations takes the records from here. A crate
-with `#![feature]` and no toolchain file needs a compiler the battery's own
-pin does not give, which that change has to choose and record. 553
-translations need pinned dependency versions, the repository ignoring
-`Cargo.lock`. A published result can be compared vector by vector only for
-the 51 that name them; for the rest it is a pass or a fail of the program. No step changes and the semantics version stays 26.
+Running the translations takes the libraries from here. The 54 published
+passes that a stable compiler refuses cannot be reproduced under the rule
+above, and are differences to explain by the toolchain. `--locked` still
+needs the network for a package cargo has not cached, and a failed download
+would be recorded as that build's failure, with cargo's message: none was, and
+a later run that differs shows it. A published result can be compared vector
+by vector only for the 51 that name them; for the rest it is a pass or a fail
+of the program. No step changes and the semantics version stays 26.
 
 ## Alternatives considered
 
