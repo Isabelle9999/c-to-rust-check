@@ -60,7 +60,55 @@ the commit used. Nothing here fetched or read it.
   `c_src/` is marked and not excluded, there being nothing against it.
 - **The command.** `python3 bench/translations.py` fetches both checkouts,
   or takes them from `--root` and `--battery`, and prints a line of counts a
-  translator, then a line for each excluded translation.
+  translator, then a line for each excluded translation. With both fetched it
+  goes on to the C build of all 80 test cases, below; with test cases named
+  it runs the C build of those alone.
+- **The runners.** A test case is judged by the corpus's own runner, a
+  program on the corpus's tool `cando2`, and not by the drivers of ADR 0044,
+  so that a translation answers to what its published result answered to. The
+  C build under the runners is the control: until it passes every vector, no
+  translation's result means anything.
+- **The toolchain.** Rust 1.94.1, the channel of the corpus's
+  `rust-toolchain.toml`, installed once a run by `rustup toolchain install
+  --profile minimal --no-self-update`, which leaves the machine's `rustup` as
+  it is. `cargo` is told the channel by `RUSTUP_TOOLCHAIN`, which wins over a
+  toolchain file. A missing `rustup`, or one that fails, stops the command.
+- **The environment.** `rustup`, `cargo` and a runner see `PATH`, `HOME`,
+  `CARGO_HOME`, `RUSTUP_HOME` and `XDG_CACHE_HOME` of the machine's, and
+  nothing else: a `RUSTFLAGS` must not change a build. `cargo` also gets its
+  target directory, `CC=gcc` and gcc as the linker, the CI container having
+  no `cc`. A call has 20 minutes; past a limit the whole process group is
+  killed, here and for a runner.
+- **The locks.** The corpus has a workspace over the runners and no
+  `Cargo.lock`, which it ignores. Each runner has one here,
+  `bench/battery01/locks/runner/<test case>.lock`, made 2026-12-20 by
+  `python3 bench/translations.py --lock`, that is `cargo generate-lockfile`
+  under Rust 1.94.1 with no version that needs a newer one, and built with
+  `--locked`. `--lock` writes the missing ones and never one that is there.
+  The 80 hold the same 154 packages beside the runner itself. One lock for
+  the workspace would be of all 80 members, and the command may build one.
+- **The work directory.** A test case's `test_case`, `runner` and
+  `test_vectors`, and the corpus's `tools/cando2` and toolchain file, are
+  copied to the same paths in a temporary directory, without the workspace's
+  `Cargo.toml`, so each runner is a package by itself. Nothing is written in a
+  checkout, as a fetch refuses one with a file added. The runners are built
+  one after another in one target directory, which compiles what they share
+  once, and each binary is moved out under its test case's name.
+- **The C library.** The `.c` files of `test_case/src`, by the oracle's gcc
+  and flags without `-Werror`, as ADR 0044's builds, with `-I` of `include`
+  and `src` and `-shared -fPIC`, to `build-ninja/lib<library>.so` in the test
+  case's directory, the name the runner gives or else the test case's. For a
+  translation the runner looks in `translated_rust/target/release`, cargo's
+  release profile.
+- **A vector.** The runner is started for each one, `<runner> -l quiet -t
+  <test case> -v <vector> lib`, and itself calls the function in a child
+  process, so no crash and no static reaches another vector. It has no time
+  limit unless told one; the limit is the oracle's 10 s, from outside. Its
+  one line of JSON and exit status are read as pass (0), or with 1 as fail,
+  with its message, or crash, with the signal's name. Anything else stops the
+  command, naming the vector: 2 for no library, 3 no symbol, 4 its arguments,
+  5 its own failure, and an empty report. It skips a vector marked `has_ub`
+  and exits 0; none is given to it.
 
 ## Grounds
 
@@ -73,7 +121,18 @@ ignored file; `test_translations_read` has every field of a record over a
 fake checkout of two translators and both sets, the printed lines, three
 wrong counts and each stop by its name; `test_translations_copied_c` has
 sixteen changes to a C file that leave it the same and nineteen that do not,
-files missing and added, and no `c_src/`.
+files missing and added, and no `c_src/`. Of the runners, with a `cargo` and
+a `rustup` of the test's own: `test_cando_build` has their calls, directories
+and environment, two packages of one name, both checkouts unchanged, the
+locks made and kept, and each failure by its name; `test_cando_c_library` a
+library of two units, loaded; `test_cando_outcomes` the texts the real runner
+printed for each outcome, eleven it must not read as one, and a runner killed
+with its child; `test_runner_locks` the committed locks.
+
+The C build passes all 957 vectors not marked `has_ub` under the runners, at
+the pinned commit, 2026-12-20; the 46 marked are not run, and
+`008_long_run_lib` has none. Test case by test case these are the counts of
+`bench/battery01/lib-results.md`, whose drivers compare exactly.
 
 At the pinned commit, 17 translators with all 80 library test cases each,
 1,360 translations:
@@ -133,6 +192,12 @@ built and judged the translations are not in the repository:
   failed to build.
 
 ## Consequences
+
+The runner passes a function that ends the process with exit status 0,
+whatever state it leaves: it has no state to compare then, and compares the
+output alone (run here, with a wrong state). No C library does so, as the
+drivers see each one's state, but a translation could, and a pass of one
+would hide it.
 
 Building and running the translations takes the records from here. A crate
 with `#![feature]` and no toolchain file needs a compiler the battery's own

@@ -1,13 +1,25 @@
 """The public translations of Battery 01's library programs: each one read
-from the pinned checkout, and its copied C compared with the battery's.
+from the pinned checkout, and its copied C compared with the battery's; and
+the battery's own C run by the battery's own runners, the control.
 
     python3 bench/translations.py [--root DIR] [--battery DIR]
+    python3 bench/translations.py [--battery DIR] [--lock] <test case>...
 
 Without --root the translations are fetched by scripts/fetch_translations.sh,
 without --battery the battery by scripts/fetch_battery.sh. Prints a line a
 translator, its counts, then a line for each translation excluded, one whose
 copied C is not the battery's, with the reason. Stops unless the checkout has
 the pinned commit's numbers of translators and translations.
+
+Then, unless a checkout was given, every test case's C build runs on its
+vectors; with test cases named, only theirs does, and no translation is read.
+A runner, a program on the corpus's tool cando2, is built in a temporary copy
+by the corpus's Rust with its lock file, bench/battery01/locks/runner/<test
+case>.lock; the C is built by gcc as the shared library the runner loads. A
+vector runs in a process of its own, one marked has_ub not at all. Prints a
+line a test case, and on stderr a line a vector that does not pass; exits 1
+when there is one. --lock writes the lock files that are missing, for the
+test cases named or all, and runs nothing.
 
 A translation is Test-Corpus/<translator>/<set>/<test case>/, the crate
 verified/ where there is one, which the translator made from translated/ and
@@ -22,13 +34,18 @@ import glob
 import json
 import os
 import re
+import shutil
+import signal
 import subprocess
 import sys
+import tempfile
 import tomllib
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, NamedTuple
 
 from battery import _ROOT, _stop
-from battery_lib import _SETS, find_libs
+from battery_lib import _SETS, find_libs, load_lib_vector
+from gen_baselines import _BASE_FLAGS, _TIMEOUT, _compile_one
 
 # translators and translations at the pinned commit
 _EXPECT = (17, 1360)
@@ -46,6 +63,25 @@ _C = re.compile(
     r"(\"(?:[^\"\\\n]|\\.)*\"|'(?:[^'\\\n]|\\.)*')" + rf"|(?:{_NOTE.pattern}|\s)+",
     re.S | re.A,
 )
+
+# the corpus's rust-toolchain.toml's
+_RUST = "1.94.1"
+
+_LOCKS = os.path.join(_ROOT, "bench", "battery01", "locks")
+# the day --lock made them
+_LOCKED = "2026-12-20"
+
+# all that rustup, cargo and a runner see of the machine's environment
+_ENV = ("PATH", "HOME", "CARGO_HOME", "RUSTUP_HOME", "XDG_CACHE_HOME")
+
+# seconds for one call of rustup or cargo
+_LIMIT = 1200
+
+# a terminal color
+_COLOR = re.compile(r"\x1b\[[\d;]*m")
+
+# a test case's name, main.rs and vector files
+Lib = tuple[str, str, list[str]]
 
 
 class Trans(NamedTuple):
@@ -178,14 +214,214 @@ def _fetch(script: str) -> str:
     return p.stdout.strip()
 
 
-def main() -> None:
-    ap = argparse.ArgumentParser(description="Battery 01's public translations")
-    ap.add_argument("--root")
-    ap.add_argument("--battery")
-    a = ap.parse_args()
-    root = a.root or _fetch("fetch_translations.sh")
-    battery = a.battery or _fetch("fetch_battery.sh")
-    trs = read_all(os.path.abspath(root), os.path.abspath(battery))
+def _run(
+    cmd: list[str], cwd: str, limit: int, **env: str
+) -> tuple[int, str, str, bool]:
+    """cmd's returncode, stdout, stderr and whether it ran past limit
+    seconds, its whole process group then killed."""
+    own = {k: os.environ[k] for k in _ENV if k in os.environ}
+    try:
+        p = subprocess.Popen(
+            cmd,
+            cwd=cwd,
+            env=own | env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            errors="replace",
+            start_new_session=True,
+        )
+    except FileNotFoundError:
+        _stop(f"{cmd[0]} is not installed")
+    late = False
+    try:
+        out, err = p.communicate(timeout=limit)
+    except subprocess.TimeoutExpired:
+        late = True
+        os.killpg(p.pid, signal.SIGKILL)
+        out, err = p.communicate()
+    return p.returncode, out, err, late
+
+
+def _why(run: tuple[int, str, str, bool]) -> str:
+    """Why a run of rustup or cargo failed, empty when it did not."""
+    rc, _, err, late = run
+    if late:
+        return f"still running after {_LIMIT} s"
+    return (err.strip() or f"exit status {rc}") if rc else ""
+
+
+def install(channel: str) -> None:
+    """A channel's toolchain, by rustup; once, before any thread."""
+    cmd = ["rustup", "toolchain", "install", channel, "--profile", "minimal"]
+    # rustup itself is the machine's
+    why = _why(_run([*cmd, "--no-self-update"], _ROOT, _LIMIT))
+    if why:
+        _stop(f"rustup toolchain install {channel}: {why}")
+
+
+def cargo(crate: str, channel: str, target: str, *args: str, **env: str) -> str:
+    """Runs cargo in the directory crate under a channel's toolchain, gcc its
+    linker; returns why it failed, empty when it did not."""
+    env |= {
+        "RUSTUP_TOOLCHAIN": channel,
+        "CARGO_TARGET_DIR": target,
+        "CC": "gcc",
+        "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER": "gcc",
+    }
+    return _why(_run(["cargo", *args], crate, _LIMIT, **env))
+
+
+def _lock(n: str) -> str:
+    return os.path.join(_LOCKS, "runner", f"{n}.lock")
+
+
+def copy_cases(battery: str, libs: list[Lib], work: str) -> dict[str, str]:
+    """What the test cases' runners need, copied into work at the same paths;
+    returns each one's directory there. Nothing is written in a checkout."""
+    tool = os.path.join("tools", "cando2")
+    shutil.copytree(os.path.join(battery, tool), os.path.join(work, tool))
+    shutil.copy(os.path.join(battery, "rust-toolchain.toml"), work)
+    out = {}
+    for n, main, _ in libs:
+        case = os.path.dirname(os.path.dirname(os.path.dirname(main)))
+        out[n] = os.path.join(work, os.path.relpath(case, battery))
+        for d in ("test_case", "runner", "test_vectors"):
+            shutil.copytree(os.path.join(case, d), os.path.join(out[n], d))
+    return out
+
+
+def make_locks(battery: str, libs: list[Lib]) -> None:
+    """The runners' missing lock files, with no version too new for _RUST."""
+    libs = [x for x in libs if not os.path.exists(_lock(x[0]))]
+    install(_RUST)
+    os.makedirs(os.path.join(_LOCKS, "runner"), exist_ok=True)
+    with tempfile.TemporaryDirectory() as work:
+        for n, case in copy_cases(battery, libs, work).items():
+            crate = os.path.join(case, "runner")
+            why = cargo(
+                crate,
+                _RUST,
+                os.path.join(work, "target"),
+                "generate-lockfile",
+                CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS="fallback",
+            )
+            if why:
+                _stop(f"{n}: runner: {why}")
+            shutil.copyfile(os.path.join(crate, "Cargo.lock"), _lock(n))
+            print(f"{n}: locked")
+
+
+def build_runners(cases: dict[str, str], work: str) -> dict[str, str]:
+    """Each test case's runner, built one after another in one target
+    directory, so that what they share is compiled once."""
+    target, bins = os.path.join(work, "target"), os.path.join(work, "bin")
+    os.mkdir(bins)
+    out = {}
+    for n, case in cases.items():
+        crate = os.path.join(case, "runner")
+        if not os.path.exists(_lock(n)):
+            _stop(f"{n}: no {os.path.relpath(_lock(n), _ROOT)}, which --lock writes")
+        shutil.copyfile(_lock(n), os.path.join(crate, "Cargo.lock"))
+        why = cargo(crate, _RUST, target, "build", "--release", "--locked")
+        if why:
+            _stop(f"{n}: runner: {why}")
+        pkg = (_toml(os.path.join(crate, "Cargo.toml"), n) or {})["package"]["name"]
+        # moved, as the next package may have the same name
+        out[n] = os.path.join(bins, n)
+        os.replace(os.path.join(target, "release", pkg), out[n])
+    return out
+
+
+def build_c(case: str, n: str) -> str:
+    """Test case n's C, built by gcc where its runner looks for it."""
+    with open(os.path.join(case, "runner", "src", "main.rs"), encoding="utf-8") as f:
+        m = re.search(r'\blibrary\s*:\s*"([^"]+)"', f.read())
+    lib = os.path.join(case, "build-ninja", f"lib{m[1] if m else n}.so")
+    os.mkdir(os.path.dirname(lib))
+    src, inc = (os.path.join(case, "test_case", d) for d in ("src", "include"))
+    # no -Werror, as battery_lib.py's builds
+    flags = [f for f in _BASE_FLAGS if f != "-Werror"]
+    flags += ["-I", inc, "-I", src, "-shared", "-fPIC"]
+    try:
+        _compile_one("gcc", flags, sorted(glob.glob(os.path.join(src, "*.c"))), lib)
+    except RuntimeError as e:
+        _stop(f"{n}: {e}")
+    return lib
+
+
+def run_cando(exe: str, case: str, vec: str, at: str) -> tuple[str, str]:
+    """A runner's outcome on one vector of its test case, pass, fail, crash
+    or timeout, with cando2's message or the signal's name; stops on anything
+    else it prints."""
+
+    def line(s: str) -> str:
+        return " ".join(_COLOR.sub("", s).splitlines())
+
+    cmd = [exe, "-l", "quiet", "-t", case, "-v", vec, "lib"]
+    # a killed runner leaves temporary files
+    rc, out, err, late = _run(cmd, case, _TIMEOUT, TMPDIR=os.path.dirname(exe))
+    if late:
+        return "timeout", ""
+    if rc < 0:
+        return "crash", signal.Signals(-rc).name
+    try:
+        res = json.loads(out)[vec]
+    except (ValueError, KeyError, TypeError):
+        res = None
+    match rc, res:
+        case 0, {"result": "Pass"}:
+            return "pass", ""
+        case 1, {"result": "VectorComparisonFailed", "diff": str(s)}:
+            return "fail", line(s)
+        case 1, {"result": "Panic", "output": {"stderr": str(s)}}:
+            return "fail", line(f"Panic: {s}")
+        case 1, {"result": "SegmentationFault"}:
+            return "crash", "SIGSEGV"
+        case 1, {"result": "UnknownFailure", "wait_status": int(w)}:
+            if os.WIFSIGNALED(w):
+                return "crash", signal.Signals(os.WTERMSIG(w)).name
+            return "fail", f"exit status {os.WEXITSTATUS(w)}"
+    _stop(f"{at}: unknown output, exit status {rc}: {line(out + err)}")
+
+
+def run_c(battery: str, libs: list[Lib]) -> bool:
+    """Whether the C build of each test case passes its vectors."""
+    install(_RUST)
+    with tempfile.TemporaryDirectory() as work:
+        cases = copy_cases(battery, libs, work)
+        exes = build_runners(cases, work)
+
+        def one(lib: Lib) -> list[tuple[str, str, str]]:
+            n, _, vs = lib
+            build_c(cases[n], n)
+            rows = []
+            for p in vs:
+                f = os.path.basename(p)
+                if load_lib_vector(p, f"{n}/{f}")["ub"]:
+                    rows.append((f, "not run", ""))
+                else:
+                    rows.append((f, *run_cando(exes[n], cases[n], f, f"{n}/{f}")))
+            return rows
+
+        with ThreadPoolExecutor(os.cpu_count()) as pool:
+            res = list(pool.map(one, libs))
+    good = True
+    for (n, _, _), rows in zip(libs, res):
+        kinds = [k for _, k, _ in rows]
+        ok, no = kinds.count("pass"), kinds.count("not run")
+        print(f"{n}: {ok} passed, {len(rows) - ok - no} failed, {no} not run")
+        for f, k, why in rows:
+            if k not in ("pass", "not run"):
+                good = False
+                print(f"{n}/{f}: {k}" + (f": {why}" if why else ""), file=sys.stderr)
+    return good
+
+
+def show(root: str, battery: str) -> None:
+    """The translations' lines."""
+    trs = read_all(root, battery)
     cases = len(find_libs(battery))
     for t, rs in trs.items():
         v = rs.values()
@@ -204,6 +440,30 @@ def main() -> None:
         for n, r in rs.items():
             if r.why:
                 print(f"{t}/{n}: excluded, {r.why}")
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="Battery 01's public translations")
+    ap.add_argument("--root")
+    ap.add_argument("--battery")
+    ap.add_argument("--lock", action="store_true")
+    ap.add_argument("case", nargs="*")
+    a = ap.parse_args()
+    battery = os.path.abspath(a.battery or _fetch("fetch_battery.sh"))
+    if not (a.case or a.lock):
+        show(os.path.abspath(a.root or _fetch("fetch_translations.sh")), battery)
+        # a checkout given: only read, as in battery_lib.py
+        if a.root or a.battery:
+            return
+    libs = find_libs(battery)
+    for n in a.case:
+        if n not in [x[0] for x in libs]:
+            _stop(f"{n}: no such library test case")
+    libs = [x for x in libs if not a.case or x[0] in a.case]
+    if a.lock:
+        make_locks(battery, libs)
+    elif not run_c(battery, libs):
+        sys.exit(1)
 
 
 if __name__ == "__main__":

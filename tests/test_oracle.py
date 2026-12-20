@@ -4057,3 +4057,392 @@ def test_translations_copied_c(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
         r = translations.read_all(str(root), str(battery))
         assert (r["aa"]["a_lib"].copied, r["aa"]["a_lib"].why) == want, act
         assert r["aa"]["b_lib"].why == "", act
+
+
+# each logs its call in the home directory; cargo builds, as the runner of a
+# crate, its fake.sh
+_RUSTUP = '#!/bin/sh\necho "rustup $*" >> "$HOME/log"\n'
+_CARGO = r"""#!/bin/sh
+{
+  echo "cargo $*"
+  echo "in $PWD"
+  env | sed 's/^/env /'
+} >> "$HOME/log"
+test -f ../../../../tools/cando2/Cargo.toml -a -f ../../../../rust-toolchain.toml || exit 9
+if [ "$1" = generate-lockfile ]; then
+  echo made > Cargo.lock
+  exit
+fi
+echo "lock $(cat Cargo.lock)" >> "$HOME/log"
+name=$(sed -n 's/^name = "\(.*\)"$/\1/p' Cargo.toml)
+mkdir -p "$CARGO_TARGET_DIR/release"
+cp fake.sh "$CARGO_TARGET_DIR/release/$name"
+chmod +x "$CARGO_TARGET_DIR/release/$name"
+"""
+
+# what the real runner prints, taken from runs of it on C that does each
+_FAILED = "At least one of the test vectors run failed\n"
+_SAYS_PASS = '{"1.json":{"result":"Pass","output":{"stdout":"","stderr":""}}}\n'
+_SAYS_STATE = (
+    '{"1.json":{"result":"VectorComparisonFailed","diff":"Library State Mismatch.'
+    r" Expected:\n{\"a\":580244499,\"returns\":18474}\nGot:\n{\"a\":580244498,"
+    r'\"returns\":18475}","output":{"stdout":"","stderr":""}}}'
+    "\n"
+)
+_STATE = (
+    'Library State Mismatch. Expected: {"a":580244499,"returns":18474}'
+    ' Got: {"a":580244498,"returns":18475}'
+)
+_SAYS_STDOUT = (
+    r'{"1.json":{"result":"VectorComparisonFailed","diff":"Stdout diff: \u001b[1m---'
+    r" expected\n+++ got\n\u001b[0m\u001b[36m@@ -1,8 +1,2 @@\u001b[0m\n Calling"
+    r" good()...\n 0\n\u001b[31m-2\n\u001b[0m\u001b[31m-Finished good()\n\u001b[0m"
+    r"\u001b[31m-Calling bad()...\n\u001b[0m\u001b[31m-0\n\u001b[0m\u001b[31m-0\n"
+    r'\u001b[0m\u001b[31m-Finished bad()\n\u001b[0m","output":{"stdout":"Calling'
+    r' good()...\n0\n","stderr":""}}}'
+    "\n"
+)
+_STDOUT = (
+    "Stdout diff: --- expected +++ got @@ -1,8 +1,2 @@  Calling good()...  0 -2"
+    " -Finished good() -Calling bad()... -0 -0 -Finished bad()"
+)
+_NO_OUT = '"output":{"stdout":"","stderr":""}}}\n'
+
+
+def _tree(d: Path) -> dict[str, bytes | None]:
+    # every path under d, a file's with its contents
+    return {
+        str(p.relative_to(d)): p.read_bytes() if p.is_file() else None
+        for p in d.rglob("*")
+    }
+
+
+def _cando_fake(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cases: dict[str, str]
+) -> Path:
+    """A fake battery of library test cases, each with its runner's shell
+    text, their lock files, and a cargo and a rustup first on PATH."""
+    import translations
+
+    home, bin_, root = tmp_path / "home", tmp_path / "bin", tmp_path / "battery"
+    home.mkdir()
+    bin_.mkdir()
+    for f, text in [("rustup", _RUSTUP), ("cargo", _CARGO)]:
+        (bin_ / f).write_text(text)
+        (bin_ / f).chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_}:{os.environ['PATH']}")
+    monkeypatch.setenv("HOME", str(home))
+    locks = tmp_path / "locks" / "runner"
+    locks.mkdir(parents=True)
+    monkeypatch.setattr(translations, "_LOCKS", str(tmp_path / "locks"))
+    (root / "tools" / "cando2").mkdir(parents=True)
+    (root / "tools" / "cando2" / "Cargo.toml").write_text("")
+    (root / "rust-toolchain.toml").write_text("")
+    for s in ("B01_synthetic", "B01_organic"):
+        (root / "Public-Tests" / s).mkdir(parents=True)
+    for i, (n, text) in enumerate(cases.items()):
+        base = root / "Public-Tests" / ("B01_organic" if i else "B01_synthetic")
+        ub = _sum_vec(1, 1.5, has_ub="why")
+        _sum_case(base, n, _SUM, {"1.json": _sum_vec(1, 1.5), "2.json": ub})
+        # the one package name of them all
+        (base / n / "runner" / "Cargo.toml").write_text('[package]\nname = "r"\n')
+        (base / n / "runner" / "fake.sh").write_text(f"#!/bin/sh\n{text}")
+        (locks / f"{n}.lock").write_text(f"of {n}\n")
+    return root
+
+
+def _says(d: Path, out: str, err: str, code: int) -> str:
+    # a runner's shell text that prints out and err, from files
+    d.mkdir()
+    (d / "out").write_text(out)
+    (d / "err").write_text(err)
+    return f'cat "{d}/out"\ncat "{d}/err" >&2\nexit {code}\n'
+
+
+def _trans_main(monkeypatch: pytest.MonkeyPatch, *args: str) -> int | str:
+    import translations
+
+    monkeypatch.setattr(sys, "argv", ["translations.py", *args])
+    try:
+        translations.main()
+    except SystemExit as e:
+        assert isinstance(e.code, int | str)
+        return e.code
+    return 0
+
+
+def test_cando_build(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # the toolchain, cargo's calls, a binary a runner though both packages
+    # have one name, nothing written in a checkout, and each stop by its name
+    import translations
+
+    good = _says(tmp_path / "good", _SAYS_PASS, "", 0)
+    bad = _says(tmp_path / "bad", _SAYS_STATE, _FAILED, 1)
+    root = _cando_fake(tmp_path, monkeypatch, {"a_lib": good, "b_lib": bad})
+    trans = tmp_path / "trans"
+    (trans / "Test-Corpus").mkdir(parents=True)
+    log, locks = tmp_path / "home" / "log", tmp_path / "locks" / "runner"
+    for k in ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_BUILD_RUSTFLAGS"):
+        monkeypatch.setenv(k, "-C target-cpu=native")
+    monkeypatch.setenv("RUSTUP_TOOLCHAIN", "nightly")
+    monkeypatch.setenv("CC", "clang")
+    monkeypatch.setenv("CARGO_TARGET_DIR", str(tmp_path / "theirs"))
+    monkeypatch.setenv("CARGO_HOME", str(tmp_path / "ch"))
+    monkeypatch.setenv("RUSTUP_HOME", str(tmp_path / "rh"))
+    monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
+    before = _tree(root), _tree(trans), _tree(locks)
+
+    def run(*args: str) -> tuple[int | str, str, str, list[str]]:
+        log.unlink(missing_ok=True)
+        code = _trans_main(
+            monkeypatch, "--root", str(trans), "--battery", str(root), *args
+        )
+        o = capsys.readouterr()
+        assert (_tree(root), _tree(trans)) == before[:2], args
+        lines = log.read_text().splitlines() if log.exists() else []
+        return code, o.out, o.err, lines
+
+    install = "rustup toolchain install 1.94.1 --profile minimal --no-self-update"
+    code, out, err, lines = run("a_lib", "b_lib")
+    assert out == (
+        "a_lib: 1 passed, 0 failed, 1 not run\nb_lib: 0 passed, 1 failed, 1 not run\n"
+    )
+    assert (code, err) == (1, f"b_lib/1.json: fail: {_STATE}\n")
+    assert [ln for ln in lines if ln.startswith(("rustup", "cargo"))] == [
+        install,
+        "cargo build --release --locked",
+        "cargo build --release --locked",
+    ]
+    assert lines[0] == install
+    assert [ln for ln in lines if ln.startswith("lock")] == [
+        "lock of a_lib",
+        "lock of b_lib",
+    ]
+    dirs = [Path(ln[3:]) for ln in lines if ln.startswith("in ")]
+    work = dirs[0].parents[3]
+    assert dirs == [
+        work / "Public-Tests" / "B01_synthetic" / "a_lib" / "runner",
+        work / "Public-Tests" / "B01_organic" / "b_lib" / "runner",
+    ]
+    assert root not in dirs[0].parents and not work.exists()
+    env = {
+        "PATH": os.environ["PATH"],
+        "HOME": str(tmp_path / "home"),
+        "CARGO_HOME": str(tmp_path / "ch"),
+        "RUSTUP_HOME": str(tmp_path / "rh"),
+        "RUSTUP_TOOLCHAIN": "1.94.1",
+        "CARGO_TARGET_DIR": str(work / "target"),
+        "CC": "gcc",
+        "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER": "gcc",
+    }
+    sees = [ln[4:].split("=", 1) for ln in lines if ln.startswith("env ")]
+    # the shell's own
+    sees = [(k, v) for k, v in sees if k not in ("PWD", "OLDPWD", "SHLVL", "_")]
+    assert sorted(sees) == sorted([*env.items(), *env.items()])
+
+    assert run("a_lib")[:3] == (0, "a_lib: 1 passed, 0 failed, 1 not run\n", "")
+    assert run("a_lib", "z_lib")[0] == "battery: z_lib: no such library test case"
+
+    # the lock files: a missing one made, one there left as it is
+    (locks / "b_lib.lock").unlink()
+    code, out, _, lines = run("b_lib")
+    assert str(code).startswith("battery: b_lib: no ")
+    assert str(code).endswith("runner/b_lib.lock, which --lock writes") and not out
+    code, out, _, lines = run("--lock")
+    assert (code, out) == (0, "b_lib: locked\n")
+    assert [ln for ln in lines if ln.startswith(("rustup", "cargo"))] == [
+        install,
+        "cargo generate-lockfile",
+    ]
+    assert "env CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback" in lines
+    assert "env RUSTUP_TOOLCHAIN=1.94.1" in lines
+    assert _tree(locks) == {**before[2], "b_lib.lock": b"made\n"}
+
+    # cargo, then rustup, failing with and without a word, hanging, absent
+    monkeypatch.setattr(translations, "_LIMIT", 1)
+    ins = "rustup toolchain install 1.94.1"
+    for tool, at in [("cargo", "b_lib: runner"), ("rustup", ins)]:
+        for text, why in [
+            ("echo 'error: no such thing' >&2\nexit 101\n", "error: no such thing"),
+            ("exit 101\n", "exit status 101"),
+            ("sleep 60 &\nwait\n", "still running after 1 s"),
+        ]:
+            (tmp_path / "bin" / tool).write_text(f"#!/bin/sh\n{text}")
+            code, out, _, _ = run("b_lib")
+            assert (code, out) == (f"battery: {at}: {why}", ""), (tool, text)
+        (tmp_path / "bin" / tool).write_text("#!/bin/sh\n")
+    monkeypatch.setenv("PATH", str(tmp_path / "none"))
+    assert run("b_lib")[0] == "battery: rustup is not installed"
+
+
+def test_cando_c_library(tmp_path: Path) -> None:
+    # the library where the runner looks, under the name it gives or the test
+    # case's, of every unit, with a header and a warning
+    import ctypes
+
+    import translations
+
+    own = _SUM_RS.replace('library: "l", symbol: "go", ', "")
+    assert own != _SUM_RS
+    for n, rs, lib in [("a_lib", _SUM_RS, "libl.so"), ("b_lib", own, "libb_lib.so")]:
+        case = tmp_path / n
+        _lib_case(case, rs, "int go(int n);\nint twice(int n);\n")
+        src = case / "test_case" / "src"
+        src.mkdir()
+        (src / "own.h").write_text("#define STEP 3\n")
+        (src / "go.c").write_text(
+            '#include "go.h"\n#include "own.h"\n'
+            "int go(int n) { int unused; return twice(n) + STEP; }\n"
+        )
+        (src / "twice.c").write_text(
+            "#include <go.h>\n#include <math.h>\n"
+            "int twice(int n) { return (int)floor(2.0 * n); }\n"
+        )
+        got = translations.build_c(str(case), n)
+        assert got == str(case / "build-ninja" / lib)
+        assert os.listdir(case / "build-ninja") == [lib]
+        assert ctypes.CDLL(got).go(20) == 43, n
+
+    shutil.rmtree(tmp_path / "a_lib" / "build-ninja")
+    (tmp_path / "a_lib" / "test_case" / "src" / "twice.c").write_text("int twice(\n")
+    with pytest.raises(SystemExit) as e:
+        translations.build_c(str(tmp_path / "a_lib"), "a_lib")
+    assert str(e.value).startswith("battery: a_lib: compile failed (gcc -std=c11")
+    assert "twice.c" in str(e.value)
+
+
+def test_cando_outcomes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # what the runner says read as an outcome, and nothing else as one
+    import time
+
+    import translations
+
+    exe = tmp_path / "runner"
+
+    def run(text: str) -> tuple[str, str]:
+        exe.write_text(f"#!/bin/sh\n{text}")
+        exe.chmod(0o755)
+        return translations.run_cando(str(exe), str(tmp_path), "1.json", "a_lib/1.json")
+
+    says = [
+        (_SAYS_PASS, "", 0, ("pass", "")),
+        (_SAYS_STATE, _FAILED, 1, ("fail", _STATE)),
+        (_SAYS_STDOUT, _FAILED, 1, ("fail", _STDOUT)),
+        (
+            '{"1.json":{"result":"Panic","output":{"stdout":"","stderr":'
+            '"panic in a function that cannot unwind\\n"}}}\n',
+            _FAILED,
+            1,
+            ("fail", "Panic: panic in a function that cannot unwind"),
+        ),
+        (
+            '{"1.json":{"result":"SegmentationFault",' + _NO_OUT,
+            _FAILED,
+            1,
+            ("crash", "SIGSEGV"),
+        ),
+        (
+            '{"1.json":{"result":"UnknownFailure","wait_status":6,' + _NO_OUT,
+            _FAILED,
+            1,
+            ("crash", "SIGABRT"),
+        ),
+        (
+            '{"1.json":{"result":"UnknownFailure","wait_status":512,' + _NO_OUT,
+            _FAILED,
+            1,
+            ("fail", "exit status 2"),
+        ),
+    ]
+    for i, (out, err, code, want) in enumerate(says):
+        assert run(_says(tmp_path / f"s{i}", out, err, code)) == want, out
+
+    unknown = [
+        # no vector read, one skipped, no library, no symbol, its own failure
+        ("{}\n", "", 0),
+        ('{"1.json":{"result":"Skip"}}\n', "", 0),
+        ("", "Couldn't find artifact with given name: /w/build-ninja/libl.so\n", 2),
+        ("", "Couldn't find symbol/function with given name: go\n", 3),
+        ("", "Internal failure: No such file or directory (os error 2).\n", 5),
+        # a result its exit status does not go with, another vector's, no text
+        (_SAYS_PASS, _FAILED, 1),
+        (_SAYS_STATE, "", 0),
+        (_SAYS_PASS.replace("1.json", "2.json"), "", 0),
+        ("[]\n", "", 0),
+        ("", "", 0),
+        ("ok\n", "", 0),
+    ]
+    for i, (out, err, code) in enumerate(unknown):
+        with pytest.raises(SystemExit) as e:
+            run(_says(tmp_path / f"u{i}", out, err, code))
+        why = f"battery: a_lib/1.json: unknown output, exit status {code}: "
+        assert str(e.value) == why + " ".join((out + err).splitlines()), (out, err)
+
+    # killed itself, and past the limit with a child, which goes too
+    assert run("kill -BUS $$\n") == ("crash", "SIGBUS")
+    monkeypatch.setattr(translations, "_TIMEOUT", 1)
+    pid = tmp_path / "pid"
+    start = time.monotonic()
+    assert run(f'sleep 60 &\necho $! > "{pid}"\nwait\n') == ("timeout", "")
+    assert time.monotonic() - start < 30
+
+    def gone() -> bool:
+        try:
+            stat = Path(f"/proc/{pid.read_text().strip()}/stat").read_text()
+        except (FileNotFoundError, ProcessLookupError):
+            return True
+        return stat.rpartition(")")[2].split()[0] == "Z"
+
+    for _ in range(100):
+        if gone():
+            break
+        time.sleep(0.05)
+    assert gone()
+
+    # through the command: each vector to a runner of its own but a has_ub one
+    args = tmp_path / "args"
+    note = f'echo "$*" >> "{args}"\n'
+    bad = note + _says(tmp_path / "bad", _SAYS_STATE, _FAILED, 1)
+    root = _cando_fake(tmp_path, monkeypatch, {"a_lib": bad})
+    assert _trans_main(monkeypatch, "--battery", str(root), "a_lib") == 1
+    o = capsys.readouterr()
+    assert o.out == "a_lib: 0 passed, 1 failed, 1 not run\n"
+    assert o.err == f"a_lib/1.json: fail: {_STATE}\n"
+    words = args.read_text().split()
+    assert args.read_text().count("\n") == 1 and "2.json" not in words
+    assert words[:3] == ["-l", "quiet", "-t"] and words[4:] == ["-v", "1.json", "lib"]
+    assert words[3].endswith("/Public-Tests/B01_synthetic/a_lib")
+
+
+def test_runner_locks() -> None:
+    # a lock file a library test case, each package from the registry with its
+    # checksum, and the adr's date the script's
+    import re
+    import tomllib
+
+    import translations
+
+    with open(os.path.join(_ROOT, "bench", "battery01", "lib-results.md")) as f:
+        names = re.findall(r"^\| (\w+_lib) \| B01_", f.read(), re.M)
+    d = Path(_ROOT) / "bench" / "battery01" / "locks" / "runner"
+    assert len(names) == 80
+    assert sorted(os.listdir(d)) == sorted(f"{n}.lock" for n in names)
+    for n in names:
+        lock = tomllib.loads((d / f"{n}.lock").read_text())
+        own = set()
+        for p in lock["package"]:
+            if "source" not in p:
+                own.add(p["name"])
+                continue
+            assert p["source"].startswith("registry+https://github.com/rust-lang/"), n
+            assert re.fullmatch(r"[0-9a-f]{64}", p["checksum"]), (n, p["name"])
+        # the runner itself, and what the corpus has the source of
+        assert {"cando2", "procspawn"} < own and len(own) == 3, (n, own)
+    with open(os.path.join(_ROOT, "docs", "adr", "0045-translations.md")) as f:
+        adr = f.read()
+    assert f"made {translations._LOCKED}" in adr
+    assert f"Rust {translations._RUST}" in adr

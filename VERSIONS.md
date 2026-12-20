@@ -537,7 +537,7 @@ clang: Ubuntu clang version 21.1.8 (6ubuntu1)
 glibc: ldd (Ubuntu GLIBC 2.43-2ubuntu2.7) 2.43
 os: Ubuntu 26.04 LTS
 python: Python 3.13.13
-rust: 1.100.1, installed by rustup in the proofs job (RUST_VERSION in the ci workflow)
+rust: 1.100.1, installed by rustup in the proofs job (RUST_VERSION in the ci workflow); 1.94.1, Battery 01's own, installed by rustup for its runners and the translations (_RUST in bench/translations.py)
 pycparser: 3.00
 pytest: 8.3.5
 pyright: 1.1.391
