@@ -1,9 +1,11 @@
 """The public translations of Battery 01's library programs: each one read
 from the pinned checkout, and its copied C compared with the battery's; and
 the battery's own C run by the battery's own runners, the control; and each
-translation built.
+translation built, run on the public vectors by the same runners, and its
+result compared with the published one.
 
-    python3 bench/translations.py [--root DIR] [--battery DIR] [--lock] [<name>...]
+    python3 bench/translations.py [--root DIR] [--battery DIR]
+                                  [--check | --lock] [<name>...]
 
 A name is <test case>, the battery's C, or <translator>/<test case>.
 
@@ -22,11 +24,23 @@ vector runs in a process of its own, one marked has_ub not at all. Prints a
 line a test case, and on stderr a line a vector that does not pass; exits 1
 when there is one.
 
-Last, every translation not excluded is built, the ones named alone or all,
+Then every translation not excluded is built, the ones named alone or all,
 each in a temporary directory of its own: by its toolchain file's Rust or else
 the corpus's, with its lock file, bench/battery01/locks/<translator>/<test
-case>.lock, where it has dependencies. Prints a line a translation named, or a
-line a translator and one a build failure, which is a result and no error.
+case>.lock, where it has dependencies. One that builds runs twice on every
+vector of its test case not marked has_ub. It passes when every vector passes
+in both runs, varies when one passes in one run alone, and fails otherwise; a
+test case with no vector to run is passed by building. Prints a line a
+translation named, a build failure or a failing vector being a result and no
+error.
+
+With nothing named the results are written to bench/battery01/translations.md,
+and the builds' lines printed, one a translator and one a failure. Each result
+that differs from the published one needs an entry in
+bench/battery01/translation-causes.json, whose id leads a paragraph of
+docs/semantics.md's subsection on the translations; the command exits 1 when
+one is unexplained. --check writes nothing, and also exits 1, printing a
+unified diff, when the results differ from the committed file.
 
 --lock writes the lock files that are missing, of the runners and translations
 named or of all, and runs nothing. With a checkout given and nothing named it
@@ -41,6 +55,7 @@ has that result, its c_src/ the C it was made from.
 from __future__ import annotations
 
 import argparse
+import difflib
 import glob
 import json
 import os
@@ -54,12 +69,16 @@ import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, NamedTuple
 
-from battery import _ROOT, _stop
+from battery import _DOCS, _ROOT, _frac, _stop, _subsection, _table
 from battery_lib import _SETS, find_libs, load_lib_vector
 from gen_baselines import _BASE_FLAGS, _TIMEOUT, _compile_one
 
 # translators and translations at the pinned commit
 _EXPECT = (17, 1360)
+
+_OUT = os.path.join(_ROOT, "bench", "battery01", "translations.md")
+_CAUSES = os.path.join(_ROOT, "bench", "battery01", "translation-causes.json")
+_HEAD = "### Translations of Battery 01's library programs"
 
 # a test case the checkout has under another name than the battery
 _NAMES = {"007_errno-pow_lib": "007_errno_pow_lib"}
@@ -95,6 +114,12 @@ _ENV = ("PATH", "HOME", "CARGO_HOME", "RUSTUP_HOME", "XDG_CACHE_HOME")
 # seconds for one call of rustup or cargo
 _LIMIT = 1200
 
+# what a runner says, with exit status 3, of a library without the function
+_NO_SYMBOL = "Couldn't find symbol/function with given name: "
+
+# runs more of a vector, for its message alone
+_AGAIN = 10
+
 # a terminal color
 _COLOR = re.compile(r"\x1b\[[\d;]*m")
 
@@ -115,6 +140,24 @@ class Trans(NamedTuple):
     copied: bool
     # why that c is not the battery's, empty when it is
     why: str
+    # the vectors the published result names as failing, none when it names none
+    names: frozenset[str] | None = None
+
+
+class Ran(NamedTuple):
+    # pass, fail or varies
+    outcome: str
+    # how many vectors ran
+    total: int
+    # those that fail in both runs, and in one alone
+    bad: list[str]
+    varies: list[str]
+    # the first of either, and its message
+    first: str
+    why: str
+
+    def frac(self) -> str:
+        return _frac(self.total - len(self.bad) - len(self.varies), self.total)
 
 
 def _squash(m: re.Match[str]) -> str:
@@ -158,8 +201,9 @@ def _toml(path: str, at: str) -> dict[str, Any] | None:
         _stop(f"{at}: {os.path.basename(path)}: {e}")
 
 
-def _passed(path: str, at: str) -> bool:
-    """A result.json's published result."""
+def _passed(path: str, at: str) -> tuple[bool, frozenset[str] | None]:
+    """A result.json's published result, and the vectors it names as failing,
+    none when it has no failures or the one entry unknown."""
     try:
         with open(path, encoding="utf-8") as f:
             v = json.load(f)
@@ -169,7 +213,20 @@ def _passed(path: str, at: str) -> bool:
         _stop(f"{at}: result.json has no passed")
     if not isinstance(v["passed"], bool):
         _stop(f"{at}: result.json's passed is {v['passed']!r}")
-    return v["passed"]
+    if "failures" not in v:
+        return v["passed"], None
+    fs = v["failures"] if isinstance(v["failures"], list) else []
+    names = [x.get("vector") if isinstance(x, dict) else None for x in fs]
+    if names == ["unknown"] and not v["passed"]:
+        return False, None
+    if (
+        v["passed"]
+        or not names
+        or not all(isinstance(n, str) and n and n != "unknown" for n in names)
+        or not len(set(names)) == len(names) == v.get("vectors_failed")
+    ):
+        _stop(f"{at}: result.json's failures is malformed")
+    return False, frozenset(f"{n}.json" for n in names)
 
 
 def read_trans(d: str, own: str, at: str) -> Trans:
@@ -178,7 +235,7 @@ def read_trans(d: str, own: str, at: str) -> Trans:
     crate = os.path.join(d, "verified")
     if not os.path.isdir(crate):
         crate = os.path.join(d, "translated")
-    passed = _passed(os.path.join(crate, "result.json"), at)
+    passed, names = _passed(os.path.join(crate, "result.json"), at)
     cargo = _toml(os.path.join(crate, "Cargo.toml"), at)
     deps = None
     if cargo is not None:
@@ -193,7 +250,7 @@ def read_trans(d: str, own: str, at: str) -> Trans:
     copy = os.path.join(crate, "c_src")
     copied = os.path.isdir(copy)
     why = diff_c(copy, own) if copied else ""
-    return Trans(crate, passed, channel, deps, copied, why)
+    return Trans(crate, passed, channel, deps, copied, why, names)
 
 
 def read_all(root: str, battery: str) -> dict[str, dict[str, Trans]]:
@@ -229,6 +286,17 @@ def _fetch(script: str) -> str:
     )
     if p.returncode != 0:
         sys.exit(1)
+    return p.stdout.strip()
+
+
+def _commit(d: str) -> str:
+    """The commit of the checkout d."""
+    p = subprocess.run(
+        ["git", "-C", d, "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
     return p.stdout.strip()
 
 
@@ -383,15 +451,19 @@ def build_c(case: str, n: str) -> str:
     return lib
 
 
-def run_cando(exe: str, case: str, vec: str, at: str) -> tuple[str, str]:
+def run_cando(
+    exe: str, case: str, vec: str, at: str, rust: bool = False
+) -> tuple[str, str]:
     """A runner's outcome on one vector of its test case, pass, fail, crash
     or timeout, with cando2's message or the signal's name; stops on anything
-    else it prints."""
+    else it prints. With rust it loads the translation in case and not the C,
+    and one without the function fails."""
 
     def line(s: str) -> str:
         return " ".join(_COLOR.sub("", s).splitlines())
 
-    cmd = [exe, "-l", "quiet", "-t", case, "-v", vec, "lib"]
+    cmd = [exe, "-l", "quiet", "-t", case, "-v", vec]
+    cmd += ["--rust", "lib"] if rust else ["lib"]
     # a killed runner leaves temporary files
     rc, out, err, late = _run(cmd, case, _TIMEOUT, TMPDIR=os.path.dirname(exe))
     if late:
@@ -415,11 +487,14 @@ def run_cando(exe: str, case: str, vec: str, at: str) -> tuple[str, str]:
             if os.WIFSIGNALED(w):
                 return "crash", signal.Signals(os.WTERMSIG(w)).name
             return "fail", f"exit status {os.WEXITSTATUS(w)}"
+        case 3, None if rust and (out + err).startswith(_NO_SYMBOL):
+            return "fail", line(err)
     _stop(f"{at}: unknown output, exit status {rc}: {line(out + err)}")
 
 
-def run_c(battery: str, libs: list[Lib]) -> bool:
-    """Whether the C build of each test case passes its vectors."""
+def run_c(battery: str, libs: list[Lib]) -> tuple[int, int, int]:
+    """How many vectors the C builds of the test cases pass, how many they
+    fail, and how many are not run."""
     install(_RUST)
     with tempfile.TemporaryDirectory() as work:
         cases = copy_cases(battery, libs, work)
@@ -439,42 +514,50 @@ def run_c(battery: str, libs: list[Lib]) -> bool:
 
         with ThreadPoolExecutor(os.cpu_count()) as pool:
             res = list(pool.map(one, libs))
-    good = True
     for (n, _, _), rows in zip(libs, res):
         kinds = [k for _, k, _ in rows]
         ok, no = kinds.count("pass"), kinds.count("not run")
         print(f"{n}: {ok} passed, {len(rows) - ok - no} failed, {no} not run")
         for f, k, why in rows:
             if k not in ("pass", "not run"):
-                good = False
                 print(f"{n}/{f}: {k}" + (f": {why}" if why else ""), file=sys.stderr)
-    return good
+    every = [k for rows in res for _, k, _ in rows]
+    ok, no = every.count("pass"), every.count("not run")
+    return ok, len(every) - ok - no, no
+
+
+def _channel(at: str, r: Trans) -> str:
+    """A translation's fixed toolchain."""
+    c = r.channel or _RUST
+    if not _FIXED.match(c):
+        if c not in _MOVING:
+            _stop(f"{at}: channel {c} moves and has no fixed toolchain here")
+        c = _MOVING[c]
+    return c
 
 
 def toolchains(trs: dict[str, Trans]) -> dict[str, str]:
     """Each translation's fixed toolchain, all of them then installed."""
-    out = {}
-    for at, r in trs.items():
-        c = r.channel or _RUST
-        if not _FIXED.match(c):
-            if c not in _MOVING:
-                _stop(f"{at}: channel {c} moves and has no fixed toolchain here")
-            c = _MOVING[c]
-        out[at] = c
+    out = {at: _channel(at, r) for at, r in trs.items()}
     for c in sorted(set(out.values())):
         install(c)
     return out
 
 
+def _rel(s: str, *dirs: str) -> str:
+    """s with paths in each of dirs made relative to it, so that two runs
+    give one text."""
+    for d in dirs:
+        s = s.replace(f"{d}/", "").replace(d, ".")
+    return s
+
+
 def _brief(why: str, work: str) -> str:
     """cargo's first error line, or the last line with none, the paths in work
-    made relative, so that two runs give one text."""
+    made relative."""
     lines = why.splitlines()
     line = next((x for x in lines if x.startswith("error")), lines[-1])
-    crate = os.path.join(work, "crate")
-    for a, b in [(f"{crate}/", ""), (crate, "."), (f"{work}/", "")]:
-        line = line.replace(a, b)
-    return line
+    return _rel(line, os.path.join(work, "crate"), work)
 
 
 def _unlocked(trs: dict[str, Trans]) -> dict[str, Trans]:
@@ -565,9 +648,233 @@ def build_all(
         return dict(zip(trs, pool.map(one, trs)))
 
 
+def _message(runs: list[tuple[str, str]]) -> str:
+    """What a vector's runs that do not pass all say, each number N when they
+    differ in numbers alone."""
+    said = {k if k == "timeout" else why for k, why in runs if k != "pass"}
+    if len(said) > 1:
+        said = {re.sub(r"\d+", "N", s) for s in said}
+    return said.pop() if len(said) == 1 else "the message is not the same in every run"
+
+
+def run_trans(at: str, exe: str, case: str, vs: list[str], *dirs: str) -> Ran:
+    """A built translation, in the directory case, run twice on the vectors
+    vs; paths in dirs made relative in its message."""
+
+    def one(f: str) -> tuple[str, str]:
+        k, why = run_cando(exe, case, f, f"{at}/{f}", rust=True)
+        return k, _rel(why, case, *dirs)
+
+    # each run over all the vectors
+    runs = dict(zip(vs, zip(*([one(f) for f in vs] for _ in range(2)))))
+    num = {f: sum(k == "pass" for k, _ in rs) for f, rs in runs.items()}
+    bad, varies = ([f for f in vs if num[f] == i] for i in (0, 1))
+    first = next((f for f in vs if num[f] < 2), "")
+    if not first:
+        return Ran("pass", len(vs), [], [], "", "")
+    says = list(runs[first])
+    if {k for k, _ in says} != {"timeout"}:
+        says += [one(first) for _ in range(_AGAIN)]
+    kind = "varies" if varies else "fail"
+    return Ran(kind, len(vs), bad, varies, first, _message(says))
+
+
+def run_all(
+    built: list[str],
+    libs: list[Lib],
+    vecs: dict[str, list[str]],
+    battery: str,
+    out: str,
+) -> dict[str, Ran]:
+    """The translations built in out, each run on its test case's vectors
+    vecs; one whose test case has none passes, and gets no runner."""
+    names = {at.split("/")[1] for at in built}
+    libs = [x for x in libs if x[0] in names and vecs[x[0]]]
+    with tempfile.TemporaryDirectory() as tmp:
+        work = os.path.realpath(tmp)
+        cases, exes = {}, {}
+        if libs:
+            install(_RUST)
+            cases = copy_cases(battery, libs, work)
+            exes = build_runners(cases, work)
+
+        def one(at: str) -> Ran:
+            n = at.split("/")[1]
+            if n not in exes:
+                return Ran("pass", 0, [], [], "", "")
+            case = os.path.join(out, at)
+            src = os.path.join(cases[n], "test_vectors")
+            os.symlink(src, os.path.join(case, "test_vectors"))
+            return run_trans(at, exes[n], case, vecs[n], out, work)
+
+        with ThreadPoolExecutor(os.cpu_count()) as pool:
+            return dict(zip(built, pool.map(one, built)))
+
+
+def compare(r: Trans, ran: Ran | None, vs: list[str]) -> str:
+    """Whether a translation's result is the published one, same or differs:
+    pass or fail, and the failing vectors where those are named. One not
+    built, ran none, fails every vector."""
+    if ran and ran.outcome == "varies":
+        return "differs"
+    if r.passed != (ran is not None and ran.outcome == "pass"):
+        return "differs"
+    bad = ran.bad if ran else vs
+    return "same" if r.names is None or r.names == set(bad) else "differs"
+
+
+def read_causes(path: str) -> list[dict[str, Any]]:
+    """The entries {id, cause, translations}, an id and a translation in one
+    entry only; stops on any other shape."""
+    with open(path, encoding="utf-8") as f:
+        es = json.load(f)
+    if not isinstance(es, list):
+        _stop(f"{path}: not a list")
+    seen = set()
+    for e in es:
+        if (
+            not isinstance(e, dict)
+            or set(e) != {"id", "cause", "translations"}
+            or not (isinstance(e["id"], str) and re.fullmatch(r"T[1-9]\d*", e["id"]))
+            or not (isinstance(e["cause"], str) and e["cause"])
+            or not (isinstance(e["translations"], list) and e["translations"])
+            or not all(isinstance(at, str) for at in e["translations"])
+        ):
+            _stop(f"{path}: entry {e!r} is not {{id, cause, translations}}")
+        for k in [e["id"], *e["translations"]]:
+            if k in seen:
+                _stop(f"{path}: {k} is there twice")
+            seen.add(k)
+    return es
+
+
+def explain(
+    cmp: dict[str, str], es: list[dict[str, Any]], docs: str
+) -> tuple[dict[str, str], list[list[str]]]:
+    """The cause's id of each translation that differs, by cmp, and what is
+    unexplained, with the reason: a difference with no entry or whose id leads
+    no paragraph of the translations' subsection, an entry's translation that
+    does not differ, and a paragraph with no entry."""
+    paras = set(re.findall(r"^\*\*(T\d+)\.\*\*", _subsection(docs, _HEAD), re.M))
+    ids = {at: e["id"] for e in es for at in e["translations"]}
+    unx = [[p, "paragraph, no entry"] for p in paras - {e["id"] for e in es}]
+    for at, i in ids.items():
+        if at not in cmp:
+            unx.append([at, f"entry {i}, no such translation"])
+        elif cmp[at] != "differs":
+            unx.append([at, f"entry {i}, {cmp[at]}"])
+        elif i not in paras:
+            unx.append([at, f"no {i} paragraph in docs/semantics.md"])
+    unx += [
+        [at, "no entry"] for at, k in cmp.items() if k == "differs" and at not in ids
+    ]
+    no = {at for at, _ in unx}
+    return {at: i for at, i in ids.items() if at not in no}, sorted(unx)
+
+
+def render(
+    commits: tuple[str, str],
+    c: tuple[int, int, int],
+    trs: dict[str, Trans],
+    res: dict[str, tuple[str, str]],
+    ran: dict[str, Ran],
+    cmp: dict[str, str],
+    es: list[dict[str, Any]],
+    ids: dict[str, str],
+    unx: list[list[str]],
+) -> str:
+    """The results as Markdown: the checkouts' commits, the C build's counts,
+    then each translation's record, build, run, comparison and cause."""
+    tools = {at: _channel(at, r) for at, r in trs.items() if not r.why}
+    kinds = {at: ran[at].outcome if at in ran else k for at, (k, _) in res.items()}
+    lines = [
+        "# Battery 01 of the public test corpus: public translations of the library"
+        " programs",
+        "",
+        f"battery commit: {commits[0]}",
+        f"translations commit: {commits[1]}",
+        "",
+        "## Summary",
+        "",
+        f"- Rust, where a translation names none: {_RUST}",
+        f"- toolchains in use: {', '.join(sorted(set(tools.values())))}",
+        f"- lock files made: {_LOCKED}",
+        f"- limit a vector: {_TIMEOUT} s",
+        f"- vectors, C build: {c[0]} passed, {c[1]} failed, {c[2]} not run",
+        "",
+        "## Translators",
+        "",
+    ]
+    body = []
+    for t in dict.fromkeys(at.split("/")[0] for at in trs):
+        own = [at for at in trs if at.split("/")[0] == t]
+        ks, cs = [kinds[at] for at in own], [cmp[at] for at in own]
+        nums = [len(own), ks.count("excluded"), ks.count("build failed")]
+        nums += [ks.count("pass"), sum(trs[at].passed for at in own)]
+        nums += [cs.count("same"), cs.count("differs")]
+        body.append([t, *map(str, nums)])
+    head = ["translator", "translations", "excluded", "build failed", "pass"]
+    lines += _table([*head, "published passes", "same", "differs"], body)
+    lines += ["", "## Causes of the differences", ""]
+    nums = list(ids.values())
+    lines += _table(
+        ["id", "translations", "cause"],
+        [[e["id"], str(nums.count(e["id"])), e["cause"]] for e in es],
+    )
+    lines += ["", "## Translations", ""]
+    body = []
+    for at, r in trs.items():
+        row = [*at.split("/"), tools.get(at, ""), kinds[at]]
+        row += [ran[at].frac() if at in ran else "", "pass" if r.passed else "fail"]
+        body.append([*row, cmp[at], ids.get(at, "")])
+    head = ["translator", "test case", "toolchain", "outcome", "vectors passed"]
+    lines += _table([*head, "published", "compared", "cause"], body)
+    for k, title, what in [
+        ("excluded", "Excluded", "reason"),
+        ("build failed", "Build failures", "message"),
+    ]:
+        rows = [[*at.split("/"), why] for at, (x, why) in res.items() if x == k]
+        lines += ["", f"## {title}", ""]
+        lines += _table(["translator", "test case", what], rows)
+    lines += ["", "## Failing and varying", ""]
+    head = ["translator", "test case", "outcome", "vectors failing", "vectors varying"]
+    lines += _table(
+        [*head, "first", "message"],
+        [
+            [*at.split("/"), x.outcome, " ".join(x.bad), " ".join(x.varies)]
+            + [x.first, x.why]
+            for at, x in ran.items()
+            if x.first
+        ],
+    )
+    if unx:
+        lines += ["", "## Unexplained", "", *_table(["what", "reason"], unx)]
+    return "\n".join([*lines, "", f"unexplained: {len(unx)}", ""])
+
+
+def report(text: str, check: bool) -> bool:
+    """Writes the results, or with check prints how the committed file
+    differs; whether it is then the same."""
+    if not check:
+        with open(_OUT, "w", encoding="utf-8") as f:
+            f.write(text)
+        return True
+    old = ""
+    if os.path.exists(_OUT):
+        with open(_OUT, encoding="utf-8") as f:
+            old = f.read()
+    rel = os.path.relpath(_OUT, _ROOT)
+    sys.stdout.writelines(
+        difflib.unified_diff(
+            old.splitlines(True), text.splitlines(True), rel, rel + " (regenerated)"
+        )
+    )
+    return old == text
+
+
 def show_builds(res: dict[str, tuple[str, str]], each: bool) -> None:
-    """The builds' lines: with each one a translation, otherwise one a
-    translator and one a failure."""
+    """The builds' lines: with each one a translation, its run's outcome with
+    it, otherwise one a translator and one a failure."""
     if not each:
         for t in dict.fromkeys(at.split("/")[0] for at in res):
             ks = [k for at, (k, _) in res.items() if at.split("/")[0] == t]
@@ -603,10 +910,13 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Battery 01's public translations")
     ap.add_argument("--root")
     ap.add_argument("--battery")
+    ap.add_argument("--check", action="store_true")
     ap.add_argument("--lock", action="store_true")
     ap.add_argument("name", nargs="*")
     a = ap.parse_args()
     given = bool(a.root or a.battery)
+    if a.check and (a.name or a.lock or given):
+        ap.error("--check runs every translation of the fetched checkouts")
     battery = os.path.abspath(a.battery or _fetch("fetch_battery.sh"))
     libs = find_libs(battery)
     named = [n for n in a.name if "/" in n]
@@ -615,6 +925,7 @@ def main() -> None:
         if n not in [x[0] for x in libs]:
             _stop(f"{n}: no such library test case")
     trs: dict[str, Trans] = {}
+    root = ""
     if named or not (a.name or (a.lock and given)):
         root = os.path.abspath(a.root or _fetch("fetch_translations.sh"))
         read = read_all(root, battery)
@@ -635,12 +946,41 @@ def main() -> None:
             make_locks(battery, own)
         make_trans_locks(trs)
         return
+    es = read_causes(_CAUSES) if trs and not named else []
     # the control first
-    if own and not run_c(battery, own):
+    c = run_c(battery, own) if own else (0, 0, 0)
+    if c[1]:
         sys.exit(1)
-    if trs:
-        with tempfile.TemporaryDirectory() as out:
-            show_builds(build_all(trs, libs, out), bool(named))
+    if not trs:
+        return
+    vecs = {}
+    for n, _, vs in libs:
+        fs = {os.path.basename(p): p for p in vs}
+        vecs[n] = [f for f, p in fs.items() if not load_lib_vector(p, f"{n}/{f}")["ub"]]
+    with tempfile.TemporaryDirectory() as tmp:
+        out = os.path.realpath(tmp)
+        res = build_all(trs, libs, out)
+        built = [at for at, (k, _) in res.items() if k == "built"]
+        ran = run_all(built, libs, vecs, battery, out)
+    if named:
+        says = {
+            at: (x.outcome, x.frac() + (f", {x.first}: {x.why}" if x.first else ""))
+            for at, x in ran.items()
+        }
+        show_builds(res | says, True)
+        return
+    cmp = {
+        at: "excluded" if r.why else compare(r, ran.get(at), vecs[at.split("/")[1]])
+        for at, r in trs.items()
+    }
+    with open(_DOCS, encoding="utf-8") as f:
+        ids, unx = explain(cmp, es, f.read())
+    commits = _commit(battery), _commit(root)
+    same = report(render(commits, c, trs, res, ran, cmp, es, ids, unx), a.check)
+    show_builds(res, False)
+    print(f"translations: {len(unx)} unexplained", file=sys.stderr)
+    if unx or not same:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

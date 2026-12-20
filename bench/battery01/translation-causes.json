@@ -1,0 +1,91 @@
+[
+  {
+    "id": "T1",
+    "cause": "a feature gate, #![feature(raw_ref_op)], that Rust 1.94.1 refuses",
+    "translations": [
+      "c2rust/006_static_alias_lib",
+      "c2rust/012_uninit_int_ptr_lib",
+      "c2rust/015_return_stack_buffer_lib",
+      "c2rust/017_signed_length_confusion_lib",
+      "c2rust/023_struct_and_errno_lib",
+      "c2rust/024_struct_and_static_lib",
+      "c2rust/025_struct_and_errno_and_static_lib",
+      "c2rust/031_disjoint_arrays_lib",
+      "c2rust/033_bitfield_lib",
+      "c2rust/034_cast_to_char_ptr_int_lib",
+      "c2rust/035_cast_to_char_ptr_float_lib",
+      "c2rust/036_cast_to_char_ptr_struct_lib",
+      "c2rust/037_cast_to_char_ptr_int_no_strict_aliasing_lib",
+      "c2rust/038_cast_to_char_ptr_float_no_strict_aliasing_lib",
+      "c2rust/039_cast_to_char_ptr_struct_no_strict_aliasing_lib",
+      "c2rust/ima_parse_lib",
+      "c2rust/next_double_lib",
+      "c2rust/read_side_info_lib",
+      "c2rust/tritanopia_lib",
+      "c2rust/update_md5_lib",
+      "c2saferrust/006_static_alias_lib",
+      "c2saferrust/012_uninit_int_ptr_lib",
+      "c2saferrust/015_return_stack_buffer_lib",
+      "c2saferrust/017_signed_length_confusion_lib",
+      "c2saferrust/023_struct_and_errno_lib",
+      "c2saferrust/024_struct_and_static_lib",
+      "c2saferrust/025_struct_and_errno_and_static_lib",
+      "c2saferrust/031_disjoint_arrays_lib",
+      "c2saferrust/033_bitfield_lib",
+      "c2saferrust/034_cast_to_char_ptr_int_lib",
+      "c2saferrust/035_cast_to_char_ptr_float_lib",
+      "c2saferrust/036_cast_to_char_ptr_struct_lib",
+      "c2saferrust/037_cast_to_char_ptr_int_no_strict_aliasing_lib",
+      "c2saferrust/038_cast_to_char_ptr_float_no_strict_aliasing_lib",
+      "c2saferrust/039_cast_to_char_ptr_struct_no_strict_aliasing_lib",
+      "c2saferrust/ima_parse_lib",
+      "c2saferrust/next_double_lib",
+      "c2saferrust/read_side_info_lib",
+      "c2saferrust/tritanopia_lib",
+      "c2saferrust/update_md5_lib",
+      "laertes/015_return_stack_buffer_lib",
+      "laertes/017_signed_length_confusion_lib",
+      "laertes/023_struct_and_errno_lib",
+      "laertes/024_struct_and_static_lib",
+      "laertes/025_struct_and_errno_and_static_lib",
+      "laertes/031_disjoint_arrays_lib",
+      "laertes/033_bitfield_lib",
+      "laertes/034_cast_to_char_ptr_int_lib",
+      "laertes/035_cast_to_char_ptr_float_lib",
+      "laertes/036_cast_to_char_ptr_struct_lib",
+      "laertes/037_cast_to_char_ptr_int_no_strict_aliasing_lib",
+      "laertes/038_cast_to_char_ptr_float_no_strict_aliasing_lib",
+      "laertes/039_cast_to_char_ptr_struct_no_strict_aliasing_lib",
+      "laertes/ima_parse_lib",
+      "laertes/next_double_lib",
+      "laertes/read_side_info_lib",
+      "laertes/tritanopia_lib"
+    ]
+  },
+  {
+    "id": "T2",
+    "cause": "no library from the crate, published as passed with no vector to run",
+    "translations": [
+      "claude-cross-prompt/008_long_run_lib",
+      "claude-cross-prompt/update_md5_lib"
+    ]
+  },
+  {
+    "id": "T3",
+    "cause": "floating results off in their last bits, inside the runner's tolerance",
+    "translations": [
+      "c2saferrust/contrast_ratio_lib",
+      "gemini-3.1-pro-preview/contrast_ratio_lib",
+      "gpt-5.4/contrast_ratio_lib",
+      "gpt-5.4/pow43_lib",
+      "kimi/contrast_ratio_lib"
+    ]
+  },
+  {
+    "id": "T4",
+    "cause": "a seventh argument read from the stack, which the C call does not pass",
+    "translations": [
+      "c2saferrust/hex2bin_lib"
+    ]
+  }
+]

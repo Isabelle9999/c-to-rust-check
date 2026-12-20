@@ -62,9 +62,11 @@ the commit used. Nothing here fetched or read it.
   or takes them from `--root` and `--battery`, and prints a line of counts a
   translator, then a line for each excluded translation. With both fetched it
   goes on to the C build of all 80 test cases and then, if that passes, to
-  the build of every translation, below. A name given is a test case, whose C
-  build alone is run, or `<translator>/<test case>`, which alone is built,
-  from a checkout given too; an unknown one stops the command.
+  the build and the run of every translation, below, and writes the results. A
+  name given is a test case, whose C build alone is run, or
+  `<translator>/<test case>`, which alone is built and run, from a checkout
+  given too, a line printed and nothing written; an unknown one stops the
+  command.
 - **The runners.** A test case is judged by the corpus's own runner, a
   program on the corpus's tool `cando2`, and not by the drivers of ADR 0044,
   so that a translation answers to what its published result answered to. The
@@ -139,7 +141,9 @@ the commit used. Nothing here fetched or read it.
   with the paths of the temporary directory made relative, so that two runs
   give the same text; or that it is still running after the 20 minutes; or
   that the crate built and gave no library of that name. A failure is a result
-  and not an error of the command, whose exit status stays 0.
+  and not an error of the command: alone it leaves the exit status 0, and with
+  nothing named the status is 1 only for a result that differs from the
+  published one and is unexplained, or, with `--check`, for a changed file.
 - **A vector.** The runner is started for each one, `<runner> -l quiet -t
   <test case> -v <vector> lib`, and itself calls the function in a child
   process, so no crash and no static reaches another vector. It has no time
@@ -149,6 +153,52 @@ the commit used. Nothing here fetched or read it.
   command, naming the vector: 2 for no library, 3 no symbol, 4 its arguments,
   5 its own failure, and an empty report. It skips a vector marked `has_ub`
   and exits 0; none is given to it.
+- **No symbol.** A translation's library without the function ends the runner
+  with exit status 3 and `Couldn't find symbol/function with given name`. That
+  is a fact about the translation, so each vector fails with that message and
+  the command goes on; 12 of claude-minimal's are such. For the C build it is a
+  defect here and stops the command, as does status 3 without the message for
+  either.
+- **A translation's run.** The same runner with `--rust`, its own option, so
+  before the word `lib`. `-t` is the translation's directory in the build's
+  output, where the run puts a link `test_vectors` to the test case's. Every
+  vector not marked `has_ub` runs twice, all of them and then all again, as
+  the oracle runs gcc twice: a result that depends on the run must not be
+  recorded as either. A translation passes when every vector passes in both
+  runs. A vector that passes in one alone makes it `varies`, never a pass. One
+  that fails in both in two ways, a mismatch and then a crash, fails. A test
+  case with no vector to run is passed by building, as the published results
+  have it, and gets no runner.
+- **The messages.** The file must be the same from two runs of the command, so
+  it names the failing vectors and not how each failed. For the first failing or
+  varying one, in the battery's order, it gives the runner's message or the
+  signal's name: the vector runs ten more times, for that alone and never for
+  the outcome, and what the failing runs all say is written, the temporary
+  directories made relative. If they differ only in digits, an address or a
+  size, each run of digits is N. Otherwise the text says that the message is
+  not the same in every run. A timeout in both runs is `timeout`, not repeated.
+- **The comparison.** With `passed`, and where `failures` names the failing
+  vectors, with that set too: another set is a difference though both fail. A
+  translation that did not build fails every vector. One that varies differs
+  from either result, and one excluded is not compared. A `failures` that is
+  neither the one entry `unknown` nor names, each once, as many as
+  `vectors_failed`, stops the command.
+- **The causes.** `bench/battery01/translation-causes.json` is a list of
+  entries, an id T1, T2 and so on, a cause and the translations it explains,
+  each in one entry. An id leads a paragraph in `docs/semantics.md`'s
+  subsection on the translations. One cause holds for many translations, so it
+  is not `lib-causes.json`'s entry a vector. A difference in no entry, an
+  entry's translation that does not differ or exist, an id without a paragraph
+  and a paragraph without an entry are unexplained, and a malformed entry
+  stops the command before anything runs. Nothing about the build, the limit,
+  the vectors or the comparison is changed to make a result match.
+- **The results.** `bench/battery01/translations.md`, written with nothing
+  named and no checkout given: the commits, the toolchains and the limit, the C
+  build's counts, a row a translator and a row a translation, the build
+  failures' messages and the failing vectors. `--check` regenerates it without
+  writing, and is refused where it would compare nothing: with a name, with
+  `--lock` or with a checkout given. When the C build fails a vector nothing
+  is written.
 
 ## Grounds
 
@@ -175,7 +225,15 @@ missing one, and dependencies that do not resolve;
 where the runner looks, each outcome from two temporary directories, one
 reached by a symbolic link, and nothing left behind; `test_translation_locks`
 the committed locks, as many a translator as the table below has with
-dependencies.
+dependencies. Of the runs, with libraries that are the test's own text:
+`test_translation_run` has a translation that passes, fails, crashes, times
+out, varies, fails in two ways, lacks the function, does not build, is
+excluded and has no vector, with each one's row, message and number of runs;
+`test_translation_explain` the comparison for each shape of published result,
+each thing unexplained, `--check`, what is refused, and the malformed entries
+and `failures`; `test_translation_results` the committed results against
+themselves, the causes, the docs, the two pinned commits and
+`lib-results.md`.
 
 The C build passes all 957 vectors not marked `has_ub` under the runners, at
 the pinned commit, 2026-12-20; the 46 marked are not run, and
@@ -280,6 +338,25 @@ built and judged the translations are not in the repository:
   only the two test cases with no vector that is run, and the second's 80 all
   failed to build.
 
+The runs, 2026-12-20: 1,079 translations pass, 44 fail, none varies and none
+is excluded, beside the 237 not built. 1,295 results are the published ones
+and 65 differ, by the causes in `docs/semantics.md`: 57 the toolchain (T1), 2
+no library (T2), 5 an exact comparison in the published runs (T3) and 1 an
+argument read from the stack (T4). How each was established:
+
+- T1: the 60 crates with `#![feature(raw_ref_op)]` built and run once under
+  `nightly-2026-08-05` by a script outside the repository. All 60 then give the
+  published result, the 54 published passes among them, and the named vectors
+  of the 3 fails that name any. Their recorded result stays the failure under
+  1.94.1, and `_MOVING` stays empty.
+- T3: each function called on every vector and its `float` compared bit for
+  bit; the vectors that differ are the ones each set's `test.log` fails. Then
+  the 23 test cases with a fraction in a vector run by a copy of the runner
+  that compares exactly: all 327 of their translations that build give the
+  published result, the 5 among them.
+- T4: the function called with each kind of value in the place it reads its
+  seventh argument from, and the runner and the crate built by the nightly.
+
 ## Consequences
 
 The runner passes a function that ends the process with exit status 0,
@@ -288,14 +365,23 @@ output alone (run here, with a wrong state). No C library does so, as the
 drivers see each one's state, but a translation could, and a pass of one
 would hide it.
 
-Running the translations takes the libraries from here. The 54 published
-passes that a stable compiler refuses cannot be reproduced under the rule
-above, and are differences to explain by the toolchain. `--locked` still
-needs the network for a package cargo has not cached, and a failed download
-would be recorded as that build's failure, with cargo's message: none was, and
-a later run that differs shows it. A published result can be compared vector
-by vector only for the 51 that name them; for the rest it is a pass or a fail
-of the program. No step changes and the semantics version stays 26.
+The 54 published passes that a stable compiler refuses cannot be reproduced
+under the rule above. `--locked` still needs the network for a package cargo
+has not cached, and a failed download would be recorded as that build's
+failure, with cargo's message: none was, and a later run that differs shows
+it. A published result can be compared vector by vector only for the 51 that
+name them; for the rest it is a pass or a fail of the program.
+
+The harness that gives the translations other inputs than the public vectors
+starts from here. It must not take one run's outcome as the translation's: a
+crate that reads memory it should not gives one failure one time and another
+the next, and an ABI mismatch such as T4's may pass by chance. It must compare
+floating results exactly beside the tolerance, which here hides the last bits
+of 5 translations. It has no library for the 237 that do not build, 60 of
+which a nightly toolchain would mostly build, a choice it has to make. And a
+failing vector is only the runner's verdict: whether the C is defined on that
+input is for the semantics to say. No step changes and the semantics version
+stays 26.
 
 ## Alternatives considered
 

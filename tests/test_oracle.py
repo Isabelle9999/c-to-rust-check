@@ -4515,7 +4515,28 @@ def _crates_fake(
     monkeypatch.setattr(translations, "_EXPECT", (2, 4))
     roots = {"fetch_battery.sh": battery, "fetch_translations.sh": root}
     monkeypatch.setattr(translations, "_fetch", lambda s: str(roots[s]))
+    # the results, no difference explained, and the commits, there being none
+    for k, f, text in [
+        ("_OUT", "translations.md", None),
+        ("_CAUSES", "causes.json", "[]"),
+        ("_DOCS", "semantics.md", ""),
+    ]:
+        monkeypatch.setattr(translations, k, str(tmp_path / f))
+        if text is not None:
+            (tmp_path / f).write_text(text)
+    monkeypatch.setattr(translations, "_commit", lambda d: f"of {Path(d).name}")
     return root, battery, out
+
+
+def _explained(tmp_path: Path, ids: dict[str, list[str]]) -> None:
+    # the causes file and the docs, an id a paragraph
+    es = [{"id": i, "cause": f"c{i}", "translations": t} for i, t in ids.items()]
+    (tmp_path / "causes.json").write_text(json.dumps(es))
+    (tmp_path / "semantics.md").write_text(
+        "### Translations of Battery 01's library programs\n\n"
+        + "".join(f"**{i}.** is why.\n\n" for i in ids)
+        + "---\n"
+    )
 
 
 def _calls(tmp_path: Path, f: str = "log") -> list[str]:
@@ -4588,7 +4609,7 @@ def test_translation_lock(
     _calls(tmp_path)
     assert run("aa/007_errno_pow_lib", "aa/a_lib") == (
         0,
-        f"aa/007_errno_pow_lib: build failed, {why}\naa/a_lib: built\n",
+        f"aa/007_errno_pow_lib: build failed, {why}\naa/a_lib: pass, 0/0 (n/a)\n",
     )
     assert [ln.split(";")[0] for ln in _calls(tmp_path) if ":" in ln] == [
         "aa/007_errno_pow_lib: generate-lockfile",
@@ -4703,11 +4724,12 @@ def test_translation_build(
     # with nothing named: after the control, and not when it fails
     control: list[int] = []
 
-    def run_c(battery: str, libs: list[object]) -> bool:
+    def run_c(battery: str, libs: list[object]) -> tuple[int, int, int]:
         control.append(len(libs))
-        return len(control) == 1
+        return 1, len(control) - 1, 0
 
     monkeypatch.setattr(translations, "run_c", run_c)
+    _explained(tmp_path, {"T1": [at for at in crates if at != "bb/a_lib"]})
     code, text = run()
     assert code == 0 and text.endswith(
         "bb/a_lib: excluded, include/f.h is missing\n"
@@ -4715,7 +4737,9 @@ def test_translation_build(
         "bb: 0 built, 1 excluded, 0 build failed\n" + lines
     )
     _calls(tmp_path)
+    results = (tmp_path / "translations.md").read_text()
     code, text = run()
+    assert (tmp_path / "translations.md").read_text() == results
     assert (code, control) == (1, [4, 4])
     assert "build failed" not in text and not _calls(tmp_path)
     assert run("aa/a_lib", "aa/z_lib")[0] == "battery: aa/z_lib: no such translation"
@@ -4726,6 +4750,448 @@ def test_translation_build(
     monkeypatch.setattr(translations, "_LIMIT", 2)
     late = "aa/a_lib: build failed, still running after 2 s\n"
     assert run("aa/a_lib") == (0, late)
+
+
+# a runner's crate has its program, run.sh, and a translation's its library,
+# lib.sh, or does not build
+_CARGO_RUN = r"""#!/bin/sh
+echo "$PWD" >> "$HOME/dirs"
+d=$CARGO_TARGET_DIR/release
+mkdir -p "$d"
+if [ -f run.sh ]; then cp run.sh "$d/r"; exit; fi
+if [ ! -f lib.sh ]; then echo "error: in $PWD/src/f.rs" >&2; exit 101; fi
+for l in a_lib cc_lib; do cp lib.sh "$d/lib$l.so"; done
+"""
+
+# a translation's library says how its vector $v ends, $n the times it ran;
+# the c passes, or is without the symbol
+_RUNNER = r"""#!/bin/sh
+echo "$*" >> "$HOME/args"
+v=$6
+say() { printf '{"%s":{"result":%s}}\n' "$v" "$1"; exit "$2"; }
+fail() { say "\"VectorComparisonFailed\",\"diff\":\"$1\"" 1; }
+crash() { say '"SegmentationFault"' 1; }
+nosym() { echo "Couldn't find symbol/function with given name: go" >&2; exit 3; }
+test -f "$4/test_vectors/$v" || exit 5
+if [ "$7" = --rust ]; then
+  n=$(($(cat "$4/$v.n" 2>/dev/null || echo 0) + 1))
+  echo $n > "$4/$v.n"
+  . "$4/translated_rust/target/release/lib$(basename "$4").so"
+elif [ -f "$HOME/nosym" ]; then nosym
+fi
+say '"Pass"' 0
+"""
+
+
+def _run_fake(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    trans: dict[str, tuple[str | None, dict[str, object]]],
+) -> Path:
+    """_crates_fake with other translations, each its library's text, none
+    when it does not build, and its result.json; a_lib then has vectors 1 to
+    3 and a has_ub one, the other test cases none. Returns the checkout."""
+    import translations
+
+    root, battery, _ = _crates_fake(tmp_path, monkeypatch)
+    (tmp_path / "bin" / "cargo").write_text(_CARGO_RUN)
+    for d in (battery / "Public-Tests").glob("*/*_lib"):
+        (d / "runner" / "Cargo.toml").write_text('[package]\nname = "r"\n')
+        (d / "runner" / "run.sh").write_text(_RUNNER)
+        (d / "runner" / "run.sh").chmod(0o755)
+    syn = battery / "Public-Tests" / "B01_synthetic"
+    for i in "1234":
+        v = _sum_vec(1, 1.5, has_ub="why") if i == "4" else _sum_vec(1, 1.5)
+        (syn / "a_lib" / "test_vectors" / f"{i}.json").write_text(json.dumps(v))
+    shutil.rmtree(root / "Test-Corpus")
+    for at, (lib, res) in trans.items():
+        t, n = at.split("/")
+        s = "B01_organic" if n == "cc_lib" else "B01_synthetic"
+        d = root / "Test-Corpus" / t / s / n / "translated"
+        d.mkdir(parents=True)
+        (d / "Cargo.toml").write_text('[package]\nname = "f"\n')
+        (d / "result.json").write_text(json.dumps(res))
+        if lib is not None:
+            (d / "lib.sh").write_text(lib)
+    num = len({at.split("/")[0] for at in trans}), len(trans)
+    monkeypatch.setattr(translations, "_EXPECT", num)
+    return root
+
+
+def _md_rows(text: str, head: str) -> list[list[str]]:
+    # a section's table, empty when there is none
+    rows = text.partition(f"\n## {head}\n\n")[2].split("\n\n")[0].splitlines()[2:]
+    return [ln[2:-2].split(" | ") for ln in rows]
+
+
+def _published(*names: str) -> dict[str, object]:
+    # a result.json that names the vectors failing
+    fs = [{"vector": n, "reason": "r"} for n in names]
+    return {"passed": False, "failures": fs, "vectors_failed": len(fs)}
+
+
+_PASSED: dict[str, object] = {"passed": True, "vectors_failed": 0}
+
+
+def test_translation_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # each way a translation's runs end, its row and its message
+    import translations
+
+    def at2(text: str) -> str:
+        return f"if [ $v = 2.json ]; then {text}; fi\n"
+
+    libs: dict[str, str | None] = {
+        "bad/a_lib": at2('fail "1 in $4/x, $4 and $TMPDIR"'),
+        "both/a_lib": at2("[ $n = 1 ] || crash; fail no"),
+        "crash/a_lib": at2("crash"),
+        "excl/a_lib": "crash\n",
+        "flip/a_lib": at2('[ $n != 2 ] || fail "only then"')
+        + "[ $v != 3.json ] || crash",
+        "late/a_lib": at2("sleep 60"),
+        "nobuild/a_lib": None,
+        "nosym/a_lib": "nosym\n",
+        "nums/a_lib": at2('fail "size 1$n, id $n.5"'),
+        "ok/a_lib": "",
+        "ok/cc_lib": "exit 9\n",
+    }
+    root = _run_fake(
+        tmp_path, monkeypatch, {at: (t, _PASSED) for at, t in libs.items()}
+    )
+    c = root / "Test-Corpus" / "excl" / "B01_synthetic" / "a_lib" / "translated"
+    (c / "c_src").mkdir()
+    (c / "c_src" / "g.c").write_text("")
+    monkeypatch.setattr(translations, "_TIMEOUT", 2)
+    file = tmp_path / "translations.md"
+
+    assert _trans_main(monkeypatch) == 1
+    o = capsys.readouterr()
+    assert o.out.endswith(
+        "nosym: 1 built, 0 excluded, 0 build failed\n"
+        "nums: 1 built, 0 excluded, 0 build failed\n"
+        "ok: 2 built, 0 excluded, 0 build failed\n"
+        "nobuild/a_lib: build failed, error: in src/f.rs\n"
+    )
+    assert o.err == "translations: 8 unexplained\n"
+    text = file.read_text()
+    assert text.startswith(
+        "# Battery 01 of the public test corpus: public translations of the library"
+        " programs\n\nbattery commit: of battery\ntranslations commit: of trans\n"
+    )
+    for ln in [
+        "- Rust, where a translation names none: 1.94.1",
+        "- toolchains in use: 1.94.1",
+        f"- lock files made: {translations._LOCKED}",
+        "- limit a vector: 2 s",
+        "- vectors, C build: 3 passed, 0 failed, 1 not run",
+    ]:
+        assert f"\n{ln}\n" in text, ln
+    two = "2/3 (66.7%)"
+    want = [
+        ("bad", "a_lib", "fail", two),
+        ("both", "a_lib", "fail", two),
+        ("crash", "a_lib", "fail", two),
+        ("excl", "a_lib", "excluded", ""),
+        ("flip", "a_lib", "varies", "1/3 (33.3%)"),
+        ("late", "a_lib", "fail", two),
+        ("nobuild", "a_lib", "build failed", ""),
+        ("nosym", "a_lib", "fail", "0/3 (0.0%)"),
+        ("nums", "a_lib", "fail", two),
+        ("ok", "a_lib", "pass", "3/3 (100.0%)"),
+        ("ok", "cc_lib", "pass", "0/0 (n/a)"),
+    ]
+    same = {"excluded": "excluded", "pass": "same"}
+    assert _md_rows(text, "Translations") == [
+        [
+            t,
+            n,
+            "" if k == "excluded" else "1.94.1",
+            k,
+            p,
+            "pass",
+            same.get(k, "differs"),
+            "",
+        ]
+        for t, n, k, p in want
+    ]
+    assert "\n| excl | a_lib | g.c is not the battery's |\n" in text
+    assert "\n| nobuild | a_lib | error: in src/f.rs |\n" in text
+    # cando's message: relative, the failing run's, with numbers as N, or none
+    i = text.index("\n## Failing and varying\n")
+    assert [
+        ln for ln in text[i:].splitlines() if "a_lib | fail" in ln or "flip |" in ln
+    ] == [
+        "| bad | a_lib | fail | 2.json |  | 2.json | 1 in x, . and bin |",
+        "| both | a_lib | fail | 2.json |  | 2.json | the message is not the same in"
+        " every run |",
+        "| crash | a_lib | fail | 2.json |  | 2.json | SIGSEGV |",
+        "| flip | a_lib | varies | 3.json | 2.json | 2.json | only then |",
+        "| late | a_lib | fail | 2.json |  | 2.json | timeout |",
+        "| nosym | a_lib | fail | 1.json 2.json 3.json |  | 1.json | Couldn't find"
+        " symbol/function with given name: go |",
+        "| nums | a_lib | fail | 2.json |  | 2.json | size N, id N.N |",
+    ]
+
+    # a process a vector: twice, ten more for a message and none for a timeout;
+    # the option before the word; no has_ub vector; no runner where none runs
+    args = [ln.split() for ln in (tmp_path / "home" / "args").read_text().splitlines()]
+    rust = [a for a in args if a[6:] == ["--rust", "lib"]]
+    assert len(args) - len(rust) == 3 and {tuple(a[6:]) for a in args} == {
+        ("lib",),
+        ("--rust", "lib"),
+    }
+    assert "4.json" not in {a[5] for a in args}
+    num = {t: sum(f"/{t}/a_lib" in a[3] for a in rust) for t, *_ in want}
+    more = dict.fromkeys(["bad", "both", "crash", "flip", "nosym", "nums"], 16)
+    assert num == {**more, "excl": 0, "late": 6, "nobuild": 0, "ok": 6}
+    assert not [a for a in rust if a[3].endswith("/cc_lib")]
+    dirs = _calls(tmp_path, "dirs")
+    assert sum(d.endswith("/cc_lib/runner") for d in dirs) == 1
+    assert sum(d.endswith("/a_lib/runner") for d in dirs) == 2
+
+    # named: a line each, nothing written, no error
+    file.unlink()
+    names = ["excl/a_lib", "flip/a_lib", "nobuild/a_lib", "nosym/a_lib", "ok/a_lib"]
+    assert _trans_main(monkeypatch, *names, "ok/cc_lib") == 0
+    assert capsys.readouterr().out == (
+        "excl/a_lib: excluded, g.c is not the battery's\n"
+        "flip/a_lib: varies, 1/3 (33.3%), 2.json: only then\n"
+        "nobuild/a_lib: build failed, error: in src/f.rs\n"
+        "nosym/a_lib: fail, 0/3 (0.0%), 1.json: Couldn't find symbol/function with"
+        " given name: go\n"
+        "ok/a_lib: pass, 3/3 (100.0%)\n"
+        "ok/cc_lib: pass, 0/0 (n/a)\n"
+    )
+    _calls(tmp_path, "dirs")
+    assert _trans_main(monkeypatch, "excl/a_lib", "nobuild/a_lib", "ok/cc_lib") == 0
+    assert not [d for d in _calls(tmp_path, "dirs") if d.endswith("/runner")]
+    assert not file.exists()
+
+    # the same status without that message, and the c without the symbol, stop
+    ok = root / "Test-Corpus" / "ok" / "B01_synthetic" / "a_lib" / "translated"
+    (ok / "lib.sh").write_text("echo 'no go' >&2\nexit 3\n")
+    why = "battery: {}/1.json: unknown output, exit status 3: {}"
+    assert _trans_main(monkeypatch, "ok/a_lib") == why.format("ok/a_lib", "no go")
+    (tmp_path / "home" / "nosym").write_text("")
+    msg = "Couldn't find symbol/function with given name: go"
+    assert _trans_main(monkeypatch) == why.format("a_lib", msg)
+    assert not file.exists()
+
+
+def test_translation_explain(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # each result against the published one, and what explains a difference
+    two = "if [ $v = 2.json ]; then fail no; fi\n"
+    unknown = {"passed": False, **_published("unknown"), "vectors_failed": 1}
+    trans: dict[str, tuple[str | None, dict[str, object]]] = {
+        # reproduced: a pass, a fail, one by name, and two that do not build
+        "a/a_lib": ("", _PASSED),
+        "b/a_lib": (two, unknown),
+        "c/a_lib": (two, _published("2")),
+        "d/a_lib": (None, {"passed": False, "error": "build failed"}),
+        "e/a_lib": (None, _published("3", "1", "2")),
+        # not: a fail of other vectors, of fewer, a pass, a fail
+        "f/a_lib": (two, _published("1")),
+        "g/a_lib": (None, _published("2")),
+        "h/a_lib": ("", unknown),
+        "i/a_lib": (two, _PASSED),
+        # whatever is published
+        "j/a_lib": ("if [ $v$n = 2.json1 ]; then crash; fi\n", unknown),
+    }
+    root = _run_fake(tmp_path, monkeypatch, trans)
+    file, docs = tmp_path / "translations.md", tmp_path / "semantics.md"
+
+    def run(*args: str) -> tuple[int | str, str, str]:
+        code = _trans_main(monkeypatch, *args)
+        o = capsys.readouterr()
+        return code, o.out, o.err
+
+    # one explained, one with no paragraph, one that does not differ, one that
+    # does not exist, and a paragraph with no entry
+    ids = {"T1": ["f/a_lib"], "T2": ["g/a_lib"], "T3": ["c/a_lib", "z/a_lib"]}
+    _explained(tmp_path, {**ids, "T9": ["h/a_lib"]})
+    es = json.loads((tmp_path / "causes.json").read_text())
+    (tmp_path / "causes.json").write_text(json.dumps(es[:3]))
+    text = docs.read_text().replace("**T2.** is why.\n", "")
+    docs.write_text(f"### Another\n\n**T2.** is why.\n\n{text}")
+    code, _, err = run()
+    assert (code, err) == (1, "translations: 7 unexplained\n")
+    text = file.read_text()
+    assert text.endswith(
+        "\n## Unexplained\n\n| what | reason |\n|---|---|\n"
+        "| T9 | paragraph, no entry |\n"
+        "| c/a_lib | entry T3, same |\n"
+        "| g/a_lib | no T2 paragraph in docs/semantics.md |\n"
+        "| h/a_lib | no entry |\n"
+        "| i/a_lib | no entry |\n"
+        "| j/a_lib | no entry |\n"
+        "| z/a_lib | entry T3, no such translation |\n"
+        "\nunexplained: 7\n"
+    )
+    assert [(r[0], *r[-2:]) for r in _md_rows(text, "Translations")] == [
+        *((t, "same", "") for t in "abcde"),
+        ("f", "differs", "T1"),
+        *((t, "differs", "") for t in "ghij"),
+    ]
+
+    # all explained, and --check
+    _explained(
+        tmp_path, {"T1": ["f/a_lib", "g/a_lib"], "T2": [f"{t}/a_lib" for t in "hij"]}
+    )
+    assert run()[::2] == (0, "translations: 0 unexplained\n")
+    text = file.read_text()
+    assert text.endswith("\n\nunexplained: 0\n") and "## Unexplained" not in text
+    assert "\n| T1 | 2 | cT1 |\n| T2 | 3 | cT2 |\n" in text
+    assert "\n| a | 1 | 0 | 0 | 1 | 1 | 1 | 0 |\n" in text
+    assert "\n| g | 1 | 0 | 1 | 0 | 0 | 0 | 1 |\n" in text
+    code, out, _ = run("--check")
+    assert code == 0 and "@@" not in out and file.read_text() == text
+    bad = text.replace("| T1 | 2 |", "| T1 | 3 |")
+    file.write_text(bad)
+    code, out, _ = run("--check")
+    assert code == 1 and "-| T1 | 3 | cT1 |\n+| T1 | 2 | cT1 |\n" in out
+    assert out.endswith("g/a_lib: build failed, error: in src/f.rs\n")
+    assert file.read_text() == bad
+    file.unlink()
+
+    # what would compare nothing, and names
+    battery = str(tmp_path / "battery")
+    for args in (["c/a_lib"], ["a_lib"], ["--lock"], ["--root", str(root)]):
+        assert run("--check", *args)[0] == 2, args
+    assert run("--check", "--battery", battery)[0] == 2
+    assert run("f/a_lib") == (0, "f/a_lib: fail, 2/3 (66.7%), 2.json: no\n", "")
+    assert run("--root", str(root), "--battery", battery)[0] == 0
+    assert not file.exists()
+
+    # malformed entries, before anything runs
+    (tmp_path / "home" / "args").unlink()
+    e = {"id": "T1", "cause": "c", "translations": ["f/a_lib"]}
+    for es, says in [
+        (e, "not a list"),
+        (["T1"], "entry 'T1' is not"),
+        ([{**e, "more": 1}], "is not {id, cause, translations}"),
+        ([{"id": "T1", "cause": "c"}], "is not"),
+        ([{**e, "id": "D1"}], "is not"),
+        ([{**e, "id": "T01"}], "is not"),
+        ([{**e, "cause": ""}], "is not"),
+        ([{**e, "translations": []}], "is not"),
+        ([{**e, "translations": "f/a_lib"}], "is not"),
+        ([{**e, "translations": [1]}], "is not"),
+        ([e, {**e, "id": "T2"}], "f/a_lib is there twice"),
+        ([e, {**e, "translations": ["g/a_lib"]}], "T1 is there twice"),
+    ]:
+        (tmp_path / "causes.json").write_text(json.dumps(es))
+        code, _, _ = run()
+        assert str(code).startswith("battery: ") and says in str(code), es
+
+    # malformed failures, naming the translation
+    res = root / "Test-Corpus/c/B01_synthetic/a_lib/translated/result.json"
+    good = _published("2")
+    for v in [
+        {**good, "failures": None},
+        {**good, "failures": []},
+        {**good, "failures": ["2"]},
+        {**good, "failures": [{"reason": "r"}]},
+        {**good, "failures": [{"vector": 2}]},
+        {**good, "vectors_failed": 2},
+        {**good, "passed": True},
+        {**unknown, "passed": True},
+        _published("2", "2"),
+        _published("2", "unknown"),
+        _published(""),
+    ]:
+        res.write_text(json.dumps(v))
+        assert run("a/a_lib")[0] == (
+            "battery: c/a_lib: result.json's failures is malformed"
+        ), v
+    assert not (tmp_path / "home" / "args").exists() and not file.exists()
+
+
+def test_translation_results() -> None:
+    # the committed results agree with themselves, the causes, the docs, the
+    # pinned commits and the library vectors' results
+    import re
+
+    import translations
+    from battery import _frac, _subsection
+
+    def text(*p: str) -> str:
+        return Path(_ROOT, *p).read_text()
+
+    md = text("bench", "battery01", "translations.md")
+    lines = md.splitlines()
+    for what in ("battery", "translations"):
+        pin = re.search(r"^commit=(\w+)$", text("scripts", f"fetch_{what}.sh"), re.M)
+        assert pin and f"{what} commit: {pin[1]}" in lines
+    lib = _md_rows(text("bench", "battery01", "lib-results.md"), "Test cases")
+    vecs, ub = (sum(int(r[i]) for r in lib) for i in (3, 4))
+    assert f"- vectors, C build: {vecs - ub} passed, 0 failed, {ub} not run" in lines
+    to_run = {r[0]: int(r[3]) - int(r[4]) for r in lib}
+
+    def rows(head: str) -> list[list[str]]:
+        return _md_rows(md, head)
+
+    trs = rows("Translations")
+    assert len(trs) == 17 * 80 == translations._EXPECT[1]
+    ats = [f"{r[0]}/{r[1]}" for r in trs]
+    assert ats == sorted(set(ats), key=lambda a: a.split("/"))
+    kinds = {"pass", "fail", "varies", "build failed", "excluded"}
+    for r in trs:
+        assert r[3] in kinds and r[5] in ("pass", "fail"), r
+        # a difference has a cause, and nothing else one
+        assert (r[6] == "differs") == bool(r[7]), r
+        assert (r[6] == "excluded") == (r[3] == "excluded"), r
+        if r[3] == "pass":
+            assert r[4] == _frac(to_run[r[1]], to_run[r[1]]), r
+
+    # the translators' rows are the sums
+    own = {t: [r for r in trs if r[0] == t] for t in dict.fromkeys(r[0] for r in trs)}
+    assert rows("Translators") == [
+        [
+            t,
+            *(
+                str(n)
+                for n in (
+                    len(rs),
+                    sum(r[3] == "excluded" for r in rs),
+                    sum(r[3] == "build failed" for r in rs),
+                    sum(r[3] == "pass" for r in rs),
+                    sum(r[5] == "pass" for r in rs),
+                    sum(r[6] == "same" for r in rs),
+                    sum(r[6] == "differs" for r in rs),
+                )
+            ),
+        ]
+        for t, rs in own.items()
+    ]
+
+    # the causes: the file's, each with a paragraph and its translations' rows
+    es = json.loads(text("bench", "battery01", "translation-causes.json"))
+    for e in es:
+        assert e["translations"] == [a for a, r in zip(ats, trs) if r[7] == e["id"]]
+    assert rows("Causes of the differences") == [
+        [e["id"], str(len(e["translations"])), e["cause"]] for e in es
+    ]
+    sub = _subsection(text("docs", "semantics.md"), translations._HEAD)
+    assert re.findall(r"^\*\*(T\d+)\.\*\*", sub, re.M) == [e["id"] for e in es]
+
+    # a row for each that does not pass, its vectors those not passed
+    for head, ks in [
+        ("Excluded", {"excluded"}),
+        ("Build failures", {"build failed"}),
+        ("Failing and varying", {"fail", "varies"}),
+    ]:
+        got = [f"{r[0]}/{r[1]}" for r in rows(head)]
+        assert got == [a for a, r in zip(ats, trs) if r[3] in ks], head
+    ran = {a: r for a, r in zip(ats, trs)}
+    for r in rows("Failing and varying"):
+        n, bad = to_run[r[1]], len(r[3].split()) + len(r[4].split())
+        row = ran[f"{r[0]}/{r[1]}"]
+        assert bad and row[3:5] == [r[2], _frac(n - bad, n)], r
+        assert r[5] in (r[3] + " " + r[4]).split() and r[6], r
+    assert "## Unexplained" not in lines and lines[-1] == "unexplained: 0"
 
 
 def test_translation_locks() -> None:
