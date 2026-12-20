@@ -3650,3 +3650,410 @@ def test_glibc_recorded() -> None:
     with open(os.path.join(_ROOT, "bench", "baseline", "oracle-env.json")) as fh:
         rec = json.load(fh)["glibc_version"]
     assert rec.endswith(") 2.43"), rec
+
+
+_TCOMMIT = "38352c21068c8ebcf58457ee246cd97feefeea86"
+
+
+def test_fetch_translations_by_commit(tmp_path: Path) -> None:
+    # through a git that logs its arguments and makes the checkout on
+    # checkout: the commit itself fetched, the patterns as they are, a clean
+    # checkout taken again with no fetch, and nothing left by a failed step
+    # or another head
+    with open(os.path.join(_ROOT, "scripts", "fetch_translations.sh")) as f:
+        assert f"commit={_TCOMMIT}\n" in f.read()
+    cases = [
+        # the step that fails, the head, exit, stderr
+        ("ok", "none", _TCOMMIT, 0, ""),
+        ("fetch", "fetch", _TCOMMIT, 1, "fetch of https://"),
+        ("sparse", "sparse-checkout", _TCOMMIT, 1, "fetch of https://"),
+        ("checkout", "checkout", _TCOMMIT, 1, "fetch of https://"),
+        ("head", "none", "0" * 40, 1, f"head is {'0' * 40}, not {_TCOMMIT}"),
+    ]
+    for case, fails, head, code, err in cases:
+        base = tmp_path / case
+        log = base / "git.log"
+        target = base / "lean-c-semantics" / f"translations-{_TCOMMIT}"
+        bin_ = base / "bin"
+        bin_.mkdir(parents=True)
+        git = bin_ / "git"
+        git.write_text(
+            "#!/bin/sh\n"
+            f'printf "%s\\n" "$*" >> "{log}"\n'
+            'if [ "$1" = -C ]; then d=$2; shift 2; else d=$3; fi\n'
+            f'[ "$1" = {fails} ] && exit 1\n'
+            'case "$1" in\n'
+            '  init) mkdir -p "$d/.git" ;;\n'
+            '  checkout) mkdir -p "$d/Test-Corpus" ;;\n'
+            f"  rev-parse) echo {head} ;;\n"
+            "esac\n"
+        )
+        git.chmod(0o755)
+
+        def run() -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                ["bash", "scripts/fetch_translations.sh"],
+                cwd=_ROOT,
+                capture_output=True,
+                text=True,
+                env={
+                    **os.environ,
+                    "XDG_CACHE_HOME": str(base),
+                    "PATH": f"{bin_}:{os.environ['PATH']}",
+                },
+            )
+
+        r = run()
+        want = "" if code else f"{target}\n"
+        assert (r.returncode, r.stdout) == (code, want), (case, r.stderr)
+        assert err in r.stderr and bool(r.stderr) == bool(err), (case, r.stderr)
+        assert target.exists() == (code == 0), case
+        if code:
+            continue
+        calls = log.read_text().splitlines()
+        at = f"-C {target}"
+        assert calls[1].startswith(f"{at} remote add origin https://"), calls
+        assert calls[:1] + calls[2:] == [
+            f"init -q {target}",
+            f"{at} fetch --depth 1 --filter=blob:none origin {_TCOMMIT}",
+            f"{at} sparse-checkout set --no-cone /Test-Corpus/*/B01_synthetic/*_lib/"
+            " /Test-Corpus/*/B01_organic/*_lib/ !logs/",
+            f"{at} checkout -q FETCH_HEAD",
+            f"{at} rev-parse HEAD",
+        ]
+        log.unlink()
+        r = run()
+        assert (r.returncode, r.stdout, r.stderr) == (0, want, ""), case
+        assert log.read_text().splitlines() == [
+            f"{at} status --porcelain --untracked-files=all --ignored",
+            f"{at} rev-parse HEAD",
+        ]
+
+
+def test_fetch_translations_refuses(tmp_path: Path) -> None:
+    # a target that is not the clean checkout is left as it is, with no fetch
+    rel = "Test-Corpus/t/B01_synthetic/a_lib/translated"
+    for case in ("stray", "empty_repo", "clean", "edited", "added", "ignored"):
+        cache = tmp_path / case
+        target = cache / "lean-c-semantics" / f"translations-{_TCOMMIT}"
+        target.mkdir(parents=True)
+        if case == "stray":
+            (target / "x.txt").write_text("keep\n")
+        else:
+            subprocess.run(["git", "init", "-q", str(target)], check=True)
+        dirty = case in ("edited", "added", "ignored")
+        if dirty or case == "clean":
+            # a repository at another commit
+            (target / rel).mkdir(parents=True)
+            (target / rel / "result.json").write_text("{}\n")
+            (target / ".gitignore").write_text("target/\n")
+            git = ["git", "-C", str(target), "-c", "user.name=t", "-c", "user.email=t"]
+            subprocess.run(git + ["add", "-A"], check=True)
+            subprocess.run(git + ["commit", "-qm", "c"], check=True)
+        if case == "edited":
+            (target / rel / "result.json").write_text("{} ")
+        elif case == "added":
+            (target / rel / "Cargo.lock").write_text("")
+        elif case == "ignored":
+            (target / rel / "target").mkdir()
+            (target / rel / "target" / "x.so").write_text("")
+
+        def files() -> dict[str, bytes]:
+            return {
+                str(p.relative_to(target)): p.read_bytes()
+                for p in target.rglob("*")
+                if p.is_file() and p != target / ".git" / "index"
+            }
+
+        before = files()
+        r = subprocess.run(
+            ["bash", "scripts/fetch_translations.sh"],
+            cwd=_ROOT,
+            capture_output=True,
+            text=True,
+            env={**os.environ, "XDG_CACHE_HOME": str(cache)},
+        )
+        assert (r.returncode, r.stdout) == (1, ""), (case, r.stdout, r.stderr)
+        why = "has local changes" if dirty else "exists and is not the checkout"
+        assert f"{target} {why}" in r.stderr, (case, r.stderr)
+        assert files() == before, case
+
+
+_TC = '#include "f.h"\n\nint f(int a) {\n  return a + 1; // one\n}\n'
+_TH = "int f(int a);\n"
+
+
+def _trans_fake(tmp_path: Path) -> tuple[Path, Path]:
+    """A fake translations' checkout and a fake battery: translator aa with
+    a test case of each set and the renamed one, bb with one, cc_lib lacked
+    by both."""
+    root, battery = tmp_path / "trans", tmp_path / "battery"
+    syn, org = "B01_synthetic", "B01_organic"
+    for s, n in [
+        (syn, "007_errno_pow_lib"),
+        (syn, "a_lib"),
+        (org, "b_lib"),
+        (org, "cc_lib"),
+    ]:
+        case = battery / "Public-Tests" / s / n
+        for f, text in [
+            ("runner/src/main.rs", ""),
+            ("test_case/src/f.c", _TC),
+            ("test_case/include/f.h", _TH),
+        ]:
+            (case / f).parent.mkdir(parents=True)
+            (case / f).write_text(text)
+    for t, s, n, crate in [
+        ("aa", syn, "007_errno-pow_lib", "translated"),
+        ("aa", syn, "a_lib", "translated"),
+        ("aa", org, "b_lib", "verified"),
+        ("bb", syn, "a_lib", "translated"),
+    ]:
+        d = root / "Test-Corpus" / t / s / n / crate
+        for f, text in [("src/f.c", _TC), ("include/f.h", _TH)]:
+            (d / "c_src" / f).parent.mkdir(parents=True)
+            (d / "c_src" / f).write_text(text)
+        (d / "result.json").write_text('{"passed": true, "vectors_failed": 0}\n')
+        (d / "Cargo.toml").write_text('[package]\nname = "f"\n')
+    return root, battery
+
+
+def test_translations_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # a translation's record, the counts, and each stop by its name
+    import translations
+
+    root, battery = _trans_fake(tmp_path)
+    syn = root / "Test-Corpus" / "aa" / "B01_synthetic"
+    a, b = syn / "a_lib", root / "Test-Corpus" / "aa" / "B01_organic" / "b_lib"
+    # the crate the translator began with, no result of it read
+    (b / "translated").mkdir()
+    (b / "translated" / "result.json").write_text("{}")
+    (b / "verified" / "result.json").write_text('{"passed": false}')
+    (b / "verified" / "rust-toolchain.toml").write_text(
+        '[toolchain]\nchannel = "nightly-2025-01-01"\n'
+    )
+    (syn / "007_errno-pow_lib" / "translated" / "Cargo.toml").unlink()
+    bb = root / "Test-Corpus" / "bb" / "B01_synthetic" / "a_lib" / "translated"
+    shutil.rmtree(bb / "c_src")
+
+    def read() -> dict[str, dict[str, translations.Trans]]:
+        return translations.read_all(str(root), str(battery))
+
+    monkeypatch.setattr(translations, "_EXPECT", (2, 4))
+    T = translations.Trans
+    pre = str(syn / "007_errno-pow_lib" / "translated")
+    a_ = str(a / "translated")
+    want = {
+        "aa": {
+            "007_errno_pow_lib": T(pre, True, None, None, True, ""),
+            "a_lib": T(a_, True, None, False, True, ""),
+            "b_lib": T(
+                str(b / "verified"), False, "nightly-2025-01-01", False, True, ""
+            ),
+        },
+        "bb": {"a_lib": T(str(bb), True, None, False, False, "")},
+    }
+    assert read() == want
+    assert list(read()["aa"]) == ["007_errno_pow_lib", "a_lib", "b_lib"]
+
+    # every table a dependency may be in, and empty ones
+    cargo = a / "translated" / "Cargo.toml"
+    good = cargo.read_text()
+    for text, deps in [
+        ("[dependencies]\n", False),
+        ("[lib]\npath = 'x.rs'\n", False),
+        ("[target.'cfg(unix)'.dependencies]\n", False),
+        ("[dependencies]\nlibc = '0.2'\n", True),
+        ("[dependencies.libc]\nversion = '0.2'\n", True),
+        ("[build-dependencies]\ncc = '1'\n", True),
+        ("[dev-dependencies]\nlibloading = '0.8'\n", True),
+        ("[target.'cfg(unix)'.dependencies]\nlibc = '0.2'\n", True),
+        ("[target.x86_64-unknown-linux-gnu.build-dependencies]\ncc = '1'\n", True),
+    ]:
+        cargo.write_text(good + text)
+        assert read()["aa"]["a_lib"].deps is deps, text
+    cargo.write_text(good)
+
+    # the lines, an excluded one last
+    (a / "translated" / "c_src" / "src" / "f.c").write_text("int f;\n")
+    argv = ["translations.py", "--root", str(root), "--battery", str(battery)]
+    monkeypatch.setattr(sys, "argv", argv)
+    translations.main()
+    assert capsys.readouterr().out == (
+        "aa: 3 translations, 1 test cases lacking, 1 excluded, 0 with no copied C,"
+        " 1 with a toolchain file, 0 with dependencies, 1 with no Cargo.toml,"
+        " 2 published passes\n"
+        "bb: 1 translations, 3 test cases lacking, 0 excluded, 1 with no copied C,"
+        " 0 with a toolchain file, 0 with dependencies, 0 with no Cargo.toml,"
+        " 1 published passes\n"
+        "aa/a_lib: excluded, src/f.c differs\n"
+    )
+
+    def stops(*says: str) -> None:
+        with pytest.raises(SystemExit) as e:
+            read()
+        assert all(s in str(e.value) for s in says), (says, e.value)
+
+    for exp in [(1, 4), (2, 3), (2, 5)]:
+        monkeypatch.setattr(translations, "_EXPECT", exp)
+        stops("(2, 4)", str(exp))
+    monkeypatch.setattr(translations, "_EXPECT", (2, 4))
+
+    # a file made bad, or removed, then put back
+    for f, text, says in [
+        ("result.json", None, "result.json"),
+        ("result.json", "{", "result.json"),
+        ("result.json", "[]", "no passed"),
+        ("result.json", '{"success": true}', "no passed"),
+        ("result.json", '{"passed": "yes"}', "'yes'"),
+        ("result.json", '{"passed": 1}', "passed is 1"),
+        ("result.json", '{"passed": null}', "None"),
+        ("Cargo.toml", "[package\n", "Cargo.toml"),
+        ("Cargo.toml", "a = 1\na = 2\n", "Cargo.toml"),
+        ("rust-toolchain.toml", "1.94.1\n", "rust-toolchain.toml"),
+        ("rust-toolchain.toml", "[toolchain]\npath = '/x'\n", "no channel"),
+    ]:
+        p = a / "translated" / f
+        old = p.read_text() if p.exists() else None
+        if text is None:
+            p.unlink()
+        else:
+            p.write_text(text)
+        stops("aa/a_lib: ", says)
+        if old is None:
+            p.unlink()
+        else:
+            p.write_text(old)
+    # verified/ is the crate, whatever translated/ has
+    (b / "verified" / "result.json").unlink()
+    stops("aa/b_lib: ", "result.json")
+    (b / "verified" / "result.json").write_text('{"passed": false}')
+    # unknown, and known but in the other set
+    for n in ("z_lib", "b_lib"):
+        shutil.copytree(a, syn / n)
+        stops(f"aa/{n}: ", "no such library test case in B01_synthetic")
+        shutil.rmtree(syn / n)
+    assert read()["bb"] == want["bb"]
+
+
+def test_translations_copied_c(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # what keeps a copy the battery's, and what excludes it
+    import translations
+
+    c = (
+        "/* f\n   over lines */\n"
+        "#define Q '\"'\n"
+        "int f(int a) {\n"
+        "  // why\n"
+        "\n"
+        '  puts("a  b // c /* d */ \\" e");\n'
+        "  return a + '/'  *  2; /* no */ // end\n"
+        "}\n"
+    )
+    own = tmp_path / "own"
+    copy = tmp_path / "copy"
+    for d in (own, copy):
+        for s in ("src", "include"):
+            (d / s).mkdir(parents=True)
+        (d / "include" / "f.h").write_text(_TH)
+    (own / "src" / "f.c").write_text(c)
+
+    def why(text: str) -> str:
+        (copy / "src" / "f.c").write_bytes(text.encode())
+        return translations.diff_c(str(copy), str(own))
+
+    def sub(old: str, new: str) -> str:
+        assert c.count(old) == 1, old
+        return c.replace(old, new)
+
+    same = [
+        c,
+        # a comment added, removed, changed
+        "// licence\n// more\n" + c,
+        sub("int f(int a) {", "int f(int a) { // here"),
+        sub("return a", "return /* x */ a"),
+        sub("return a", "return /* x\n y */ a"),
+        sub("  // why\n", ""),
+        sub("/* f\n   over lines */\n", ""),
+        sub(" /* no */ // end", ""),
+        sub("// why", "// a \"quote, isn't it"),
+        sub("// why", "// goes on \\\n  return 0;"),
+        # spaces and lines
+        sub("  *  ", " * "),
+        sub("  *  ", "\t* "),
+        sub("  return", "        return"),
+        sub("int f(int a) {", "int f(int a) {  "),
+        sub("int f(int a) {\n", "int f(int a) {\n\n\n"),
+        c.replace("\n", "\r\n"),
+        c.rstrip("\n"),
+    ]
+    for text in same:
+        assert why(text) == "", text
+    other = [
+        sub("2", "3"),
+        sub("return a", "returna"),
+        sub("  *  ", "*"),
+        sub("int f", "long f"),
+        sub("a  b", "a b"),
+        sub("a  b", "a   b"),
+        sub("// c", "//  c"),
+        sub("// c", ""),
+        sub("/* d */", " "),
+        sub("/* d */", "/* e */"),
+        sub("'\"'", "'\\''"),
+        sub("'/'", "'//'"),
+        sub("'/'", "'/*'"),
+        sub("  return", "  // return"),
+        # a line joined to the next, and one split
+        sub("'\"'\n", "'\"' "),
+        sub("#define Q ", "#define Q\n"),
+        sub('\\" e', '\\"  e'),
+        c + "int g;\n",
+        "",
+    ]
+    for text in other:
+        assert why(text) == "src/f.c differs", text
+    # a mark in a character literal opens no comment
+    (own / "src" / "f.c").write_text("int a = '/*', b = 1; /* x */\n")
+    assert why("int a = '/*', b = 1;\n") == ""
+    assert why("int a = '/*', b = 2; /* x */\n") == "src/f.c differs"
+    (own / "src" / "f.c").write_text(c)
+
+    # files: the first in name order, others than .c and .h not looked at
+    assert why(c) == ""
+    (copy / "CMakeLists.txt").write_text("x\n")
+    (copy / "src" / "f.o").write_text("x\n")
+    assert why(c) == ""
+    (copy / "src" / "g.c").write_text("")
+    assert why(c) == "src/g.c is not the battery's"
+    assert why("int g;\n") == "src/f.c differs"
+    (copy / "a.h").write_text("")
+    assert why("int g;\n") == "a.h is not the battery's"
+    (copy / "a.h").unlink()
+    (copy / "src" / "g.c").unlink()
+    (copy / "include" / "f.h").rename(copy / "f.h")
+    assert why(c) == "f.h is not the battery's"
+    (copy / "f.h").unlink()
+    assert why(c) == "include/f.h is missing"
+
+    # through a checkout: a copy that differs is excluded, none is marked
+    root, battery = _trans_fake(tmp_path)
+    monkeypatch.setattr(translations, "_EXPECT", (2, 4))
+    crate = root / "Test-Corpus" / "aa" / "B01_synthetic" / "a_lib" / "translated"
+    for act, want in [
+        (None, (True, "")),
+        ("edit", (True, "include/f.h differs")),
+        ("empty", (True, "include/f.h is missing")),
+        ("none", (False, "")),
+    ]:
+        if act == "edit":
+            (crate / "c_src" / "include" / "f.h").write_text("int f(long a);\n")
+        elif act:
+            shutil.rmtree(crate / "c_src")
+            if act == "empty":
+                (crate / "c_src").mkdir()
+        r = translations.read_all(str(root), str(battery))
+        assert (r["aa"]["a_lib"].copied, r["aa"]["a_lib"].why) == want, act
+        assert r["aa"]["b_lib"].why == "", act
