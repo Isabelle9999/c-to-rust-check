@@ -3,7 +3,7 @@ the battery's own C does on each under the battery's own runners, and what each
 public translation does on each, compared with the C, both run natively by one
 driver.
 
-    python3 bench/migration.py [--battery DIR] [--root DIR] [<name>...]
+    python3 bench/migration.py [--battery DIR] [--root DIR] [--reduce] [<name>...]
 
 A name is <test case>, with all its translations, or <translator>/<test case>.
 Without --battery the battery is fetched by scripts/fetch_battery.sh, without
@@ -66,12 +66,26 @@ for all its translations, and is for each of them the first of these that holds:
 Where the semantics gives no result, what the compiled C did is told, and the
 check that the oracle's gcc sanitizer build names.
 
+With --reduce a translation's divergences are grouped by what differs first: both
+outcomes' kinds, the stream, or the field. Each group's smallest input, by _size,
+is made smaller: the elements of each Vec and string by ddmin, with the integer
+fields that are their number where the C needs that, then every scalar toward
+zero, again until nothing changes or _TRIES states ran. A state is kept where it
+is smaller and is still a divergence of the group by the native runs and the
+semantics. The result is a vector of the battery's, or, where none can hold it,
+the runner's bytes and a json with the bits. The runner must pass the C on it,
+and then says what the translation does: it fails, or passes where the runner
+looks at less. Nothing is written.
+
 Prints a line a test case for the C, then a line a translation
 that built and one for the first difference of each kind and class, then a line
 for the semantics' verdicts and one for the first of each, and with nothing
-named a total a translator and a test case. Exits 1 when a defect of the
-semantics has no entry in migration-causes.json, or, with nothing named, an entry
-no defect, or an id no paragraph in docs/semantics.md, or a paragraph no entry.
+named a total a translator and a test case. With --reduce a group's number of
+inputs, its reduced state, both results and what the runner says of the
+translation follow. Exits 1 when the runner does not pass a reproducer's C, when
+a defect of the semantics has no entry in migration-causes.json, or, with
+nothing named, an entry no defect, or an id no paragraph in docs/semantics.md, or
+a paragraph no entry.
 """
 
 from __future__ import annotations
@@ -95,8 +109,9 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 from collections.abc import Callable, Iterator, Sequence
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from concurrent.futures import Future, ProcessPoolExecutor, ThreadPoolExecutor
 from decimal import Decimal
 from typing import Any, NamedTuple, TypeVar
 
@@ -123,6 +138,7 @@ from battery_lib import (
     read_runner,
     read_text,
     split_state,
+    write_json,
     write_text,
 )
 from gen_baselines import (
@@ -148,6 +164,7 @@ from translations import (
     copy_cases,
     install,
     read_all,
+    run_cando,
     show_builds,
 )
 
@@ -306,6 +323,12 @@ _CUT = 80
 # an address, a process number and a path in what a program prints
 _OURS = re.compile(r"0x[0-9a-f]+|==\d+==|(?:/[\w.+-]+){2,}")
 
+# the states one reduction runs at the most
+_TRIES = 5_000
+
+# a string's byte, with its least value
+_BYTE = "u8", 1
+
 # battery.py's _run, or a test's
 SemRun = Callable[[str, dict[str, Any], int, str], dict[str, Any]]
 
@@ -398,6 +421,32 @@ class Found(NamedTuple):
     wrong: str
     # what the compiled C did where the semantics gives no result
     did: str = ""
+
+
+class Repro(NamedTuple):
+    # a group of a translation's diverging inputs: the translation, its number
+    # there, what differs, and the inputs' names, the one reduced first
+    at: str
+    num: int
+    what: str
+    names: list[str]
+    # the reduced state, both sides' outcomes on it and their comparison
+    state: dict[str, Any]
+    cs: list[Out]
+    ts: list[Out]
+    d: Cmp
+    # how many states ran, and whether _TRIES ended it
+    tries: int
+    full: bool
+
+    def name(self) -> str:
+        """Its file's, with no ending."""
+        return self.at + (f"-{self.num}" if self.num > 1 else "")
+
+
+# a group's check of a state: both sides' outcomes and their comparison where it
+# diverges as the group does, else none
+Check = Callable[[dict[str, Any]], tuple[list[Out], list[Out], Cmp] | None]
 
 
 def decode(r: Runner, data: bytes, at: str) -> dict[str, Any]:
@@ -714,9 +763,11 @@ def read_run(run: tuple[int, str, str, bool], out: str, at: str) -> Got:
     _stop(f"{at}: unknown output, exit status {rc}: {(so + err)[:2000]}")
 
 
-def run_input(exe: str, case: str, r: Runner, x: Input, at: str) -> Got:
-    """The C's result on one input, by the runner exe of the test case in the
-    directory case, in a directory of its own."""
+def run_input(
+    exe: str, case: str, r: Runner, x: Input, at: str, rust: bool = False
+) -> Got:
+    """The C's result on one input, or with rust the translation's, by the runner
+    exe of the test case in the directory case, in a directory of its own."""
     with tempfile.TemporaryDirectory(dir=os.path.dirname(exe)) as d:
         out = os.path.join(d, "out.json")
         opt = x.opt
@@ -726,7 +777,7 @@ def run_input(exe: str, case: str, r: Runner, x: Input, at: str) -> Got:
                 f.write(x.data)
         cmd = [*_LIMITS, exe, "-l", "verbose", "-t", case, "--write-json", out]
         # a killed runner leaves temporary files
-        run = _run([*cmd, "lib", *opt], d, 2 * _TIMEOUT, TMPDIR=d)
+        run = _run([*cmd, *["--rust"] * rust, "lib", *opt], d, 2 * _TIMEOUT, TMPDIR=d)
         got = read_run(run, out, at)
     if got.vec is not None:
         check_state(r, x.state, got.vec.get("lib_state_in"), at)
@@ -1191,15 +1242,17 @@ def compare_out(
         return Cmp("exact", [])
     if c[:2] != t[:2]:
         return Cmp("outcome", [("", c.says(), t.says())])
+    # without what is open
+    u, v = (z._replace(own=free.sub(rb"\1", z.own)) if free else z for z in (c, t))
     for k, x, y in (("stdout", c.own, t.own), ("stderr", c.err, t.err)):
         if x != y:
             xs, ys = x.split(b"\n"), y.split(b"\n")
-            j = len(os.path.commonprefix([xs, ys]))
+            # the first line of more than an open value, where there is one
+            cut = k == "stdout" and u.own != v.own
+            both = [z.own.split(b"\n") for z in (u, v)] if cut else [xs, ys]
+            j = len(os.path.commonprefix(both))
             a, b = (ascii(b"\n".join(z[j : j + 1]))[1:] for z in (xs, ys))
-            d = Cmp(k, [(f"line {j + 1}", a, b)])
-            if free:
-                c, t = (z._replace(own=free.sub(rb"\1", z.own)) for z in (c, t))
-            return d._replace(open=c == t)
+            return Cmp(k, [(f"line {j + 1}", a, b)], open=u == v)
     a, b = read_state(r, c.state, at), read_state(r, t.state, at)
     if a is None or b is None:
         return Cmp("state", [("", ascii(c.state), ascii(t.state))])
@@ -1315,6 +1368,401 @@ def run_trans(
         yield at, lacks.get(at, ""), ds
 
 
+def _what(d: Cmp) -> str:
+    """What differs in a comparison: the kinds of both outcomes, the stream, or
+    the field, its path without an element's index."""
+    where, c, t = d.ds[0]
+    if d.kind == "outcome":
+        return " not ".join(v.split(" ")[0] for v in (t, c))
+    if d.kind in ("stdout", "stderr"):
+        return d.kind
+    return re.sub(r"\[\d+\]", "", where) or "state"
+
+
+def _digits(fmt: str, v: int) -> Iterator[tuple[int, int, int]]:
+    """A finite float to one decimal digit, then to one more each, the last its
+    own bits: the bits, the digits and the exponent of ten."""
+    x = _float(fmt, v)
+    for n in range(1, 18):
+        s = f"{x:.{n - 1}e}"
+        b = _bits(fmt, Decimal(s))
+        if b is not None:
+            yield b, n, int(s.split("e")[1])
+        if b == v:
+            return
+
+
+@functools.lru_cache(1 << 16)
+def _far(k: str, v: int) -> int:
+    """How far a scalar of type k is from zero: an integer by its size, then its
+    sign; a float zero, one, then by its digits, its exponent and its sign, an
+    infinity after every finite one and a nan last."""
+    if k not in _FLOATS:
+        return 2 * abs(v) + (v < 0)
+    fmt = _FLOATS[k]
+    sp = _SPECIAL[fmt]
+    if v in (sp[0], sp[2]):
+        return int(v != 0)
+    x = _float(fmt, v)
+    if not math.isfinite(x):
+        # the plain ones first
+        return 100_000 * (1 + math.isnan(x)) + (v not in (sp[9], sp[11]))
+    *_, (_, n, e) = _digits(fmt, v)
+    return 1000 * n + 2 * abs(e) + (x < 0)
+
+
+def _size(r: Runner, vals: dict[str, Any]) -> tuple[int, int]:
+    """A state's place in the order of size: the elements of its Vecs and
+    strings, an Option's value one, then how far its scalars are from zero."""
+    num = far = 0
+
+    def value(t: Ty, v: Any) -> None:
+        nonlocal num, far
+        k = t[0]
+        if k == "struct":
+            for f, u in r.structs[t[1]]:
+                value(u, v[f])
+        elif k == "Option":
+            if v is not None:
+                num += 1
+                value(t[1], v)
+        elif k in ("Vec", "CString", "[]"):
+            num += len(v) * (k != "[]")
+            for x in v:
+                value(_BYTE if k == "CString" else t[1], x)
+        else:
+            far += _far(k, v)
+
+    for f, t in r.fields:
+        value(t, vals[f])
+    return num, far
+
+
+def _near(low: int, v: int) -> Iterator[int]:
+    """An integer brought to low, then half of the way there, a quarter and so on
+    to one less."""
+    d = abs(v - low)
+    while d:
+        yield v - d if v > low else v + d
+        d //= 2
+
+
+def _less(t: Ty, v: int) -> Iterator[int]:
+    """What to try for a scalar: an integer nearer to its least value; a float's
+    zero, one with either sign, itself to a few digits, and those with an exponent
+    of ten nearer to zero, or of one that is not finite the largest, then the plain
+    infinity and nan."""
+    if t[0] not in _FLOATS:
+        yield from _near(t[1] if t == _BYTE else 0, v)
+        return
+    fmt = _FLOATS[t[0]]
+    sp = _SPECIAL[fmt]
+    yield from (sp[0], sp[2], sp[3])
+    if not math.isfinite(_float(fmt, v)):
+        yield from (*sp[7:10], sp[11])
+        return
+    n = e = 0
+    for b, n, e in _digits(fmt, v):
+        yield b
+    m = f"{_float(fmt, v):.{n - 1}e}".split("e")[0]
+    for q in _near(0, e):
+        b = _bits(fmt, Decimal(f"{m}e{q}"))
+        assert b is not None
+        yield b
+
+
+def _put(v: Any, path: Sequence[Any], new: Any) -> Any:
+    """A state, or a value in one, with new at the path."""
+    if not path:
+        return new
+    i, x = path[0], _put(v[path[0]], path[1:], new)
+    if isinstance(v, dict):
+        return {**v, i: x}
+    return type(v)([*v[:i], x, *v[i + 1 :]])
+
+
+def _ddmin(xs: list[int], test: Callable[[list[int]], bool]) -> None:
+    """Delta debugging: tries each of two parts of xs, then each of more and
+    what is left without it, and goes on from one that will do, until no one of
+    xs can go. test says whether a part will do, and has then taken it."""
+    if not xs or test([]):
+        return
+    n = 2
+    while len(xs) > 1:
+        cuts = [len(xs) * i // n for i in range(n + 1)]
+        for i in range(n if n == 2 else 2 * n):
+            a, b = cuts[i % n], cuts[i % n + 1]
+            part = xs[a:b] if i < n else xs[:a] + xs[b:]
+            if test(part):
+                xs, n = part, 2 if i < n else n - 1
+                break
+        else:
+            if n == len(xs):
+                return
+            n = min(2 * n, len(xs))
+
+
+class _Reduce:
+    """One state made smaller, in passes over its fields until one changes
+    nothing. Each state taken is smaller than the one before, and check gives
+    its outcomes."""
+
+    def __init__(self, r: Runner, vals: dict[str, Any], check: Check, at: str) -> None:
+        self.r, self.vals, self.check = r, vals, check
+        got = check(vals)
+        if got is None:
+            _stop(f"{at}: does not diverge again as its group does")
+        self.got = got
+        self.tries, self.full = 0, False
+        # the states that will not do, by their digests
+        self.no: set[bytes] = set()
+        old = None
+        while self.vals != old and not self.full:
+            old = self.vals
+            for f, t in r.fields:
+                self.walk(t, f)
+
+    def at(self, path: Sequence[Any]) -> Any:
+        return functools.reduce(lambda v, k: v[k], path, self.vals)
+
+    def take(self, vals: dict[str, Any]) -> bool:
+        """Makes vals the state, where it is smaller and will do."""
+        if self.full or _size(self.r, vals) >= _size(self.r, self.vals):
+            return False
+        key = hashlib.sha256(write_text(self.r, vals).encode()).digest()
+        if key in self.no:
+            return False
+        if self.tries == _TRIES:
+            self.full = True
+            return False
+        self.tries += 1
+        got = self.check(vals)
+        if got is None:
+            self.no.add(key)
+            return False
+        self.vals, self.got = vals, got
+        return True
+
+    def keep(self, path: Sequence[Any], xs: list[Any]) -> bool:
+        """Takes the state with the elements xs alone at the path; where it will
+        not do, with the integer fields that are their number now made the new
+        one, all and then each, as a C that goes by the length is undefined with
+        fewer."""
+        old = self.at(path)
+        new = _put(self.vals, path, type(old)(xs))
+        if self.take(new):
+            return True
+        fs = [f for f, t in self.r.fields if t[0] in _INTS and new[f] == len(old)]
+        own = [fs, *([f] for f in fs)] if len(fs) > 1 else [fs] * len(fs)
+        return any(self.take({**new, **dict.fromkeys(g, len(xs))}) for g in own)
+
+    def walk(self, t: Ty, *path: Any) -> None:
+        """Makes the value at the path smaller."""
+        v, k = self.at(path), t[0]
+        if k == "struct":
+            for f, u in self.r.structs[t[1]]:
+                self.walk(u, *path, f)
+        elif k == "Option":
+            if v is not None and not self.take(_put(self.vals, path, None)):
+                self.walk(t[1], *path)
+        elif k in ("Vec", "CString", "[]"):
+            if k != "[]":
+                js = list(range(len(v)))
+                _ddmin(js, lambda own: self.keep(path, [v[j] for j in own]))
+            if k != "CString":
+                self.clear(t[1], path)
+            for i in range(len(self.at(path))):
+                self.walk(_BYTE if k == "CString" else t[1], *path, i)
+        else:
+            while any(self.take(_put(self.vals, path, x)) for x in _less(t, v)):
+                v = self.at(path)
+
+    def clear(self, t: Ty, path: Sequence[Any]) -> None:
+        """Makes what it can of the elements at the path zero, many at once."""
+        v = self.at(path)
+        zero = decode(self.r._replace(fields=[("", t)]), b"", "")[""]
+
+        def test(js: list[int]) -> bool:
+            own = {*js}
+            xs = [x if j in own else zero for j, x in enumerate(v)]
+            return self.take(_put(self.vals, path, xs))
+
+        _ddmin([j for j, x in enumerate(v) if x != zero], test)
+
+
+def find_groups(r: Runner, sides: list[Side], ds: list[Cmp]) -> dict[str, list[Input]]:
+    """A translation's diverging inputs by what differs, in the order of each
+    one's first input; in each the smallest, then the others."""
+    out: dict[str, list[Input]] = {}
+    for s, d in zip(sides, ds):
+        if d.cls == "divergence":
+            out.setdefault(_what(d), []).append(s.x)
+    for xs in out.values():
+        low = min(xs, key=lambda x: (_size(r, x.state), x.name))
+        xs.remove(low)
+        xs.insert(0, low)
+    return out
+
+
+def reduce_all(
+    r: Runner,
+    n: str,
+    src: str,
+    c: str,
+    dirs: dict[str, str],
+    groups: dict[str, dict[str, list[Input]]],
+    pol: dict[str, Entry],
+    causes: dict[str, str],
+    procs: ProcessPoolExecutor,
+    run: SemRun = _run_sem,
+) -> list[Repro]:
+    """A reproducer for each group of each translation of test case n. src has
+    the driver's source, c the C's library and driver, dirs the translations'.
+    The native sides run first, and the semantics runs a state once, whichever
+    group asks."""
+    tol = pol.get("float-tolerance")
+    eps = tol.value if tol else None
+    # a run that wrapped nowhere: what diverges under it alone is worth asking
+    plain = Found(Sem("defined", out=Out("returned")), "")
+    sems: dict[str, Future[Sem]] = {}
+    lock = threading.Lock()
+
+    def one(at: str, num: int, what: str, xs: list[Input]) -> Repro:
+        def check(vals: dict[str, Any]) -> tuple[list[Out], list[Out], Cmp] | None:
+            text = write_text(r, vals)
+            runs = [procs.submit(run_native, d, text) for d in (c, dirs[at])]
+            cs, ts = (f.result() for f in runs)
+            d = judge(r, cs, ts, at, eps, _OPEN.get(n))
+            if classify(d, plain, pol).cls != "divergence" or _what(d) != what:
+                return None
+            with lock:
+                if text not in sems:
+                    sems[text] = asks.submit(ask_sem, src, text, at, run)
+            sem = sems[text].result()
+            f = Found(sem, find_wrong(r, cs, sem, n, causes))
+            d = classify(d, f, pol)
+            return (cs, ts, d) if d.cls == "divergence" else None
+
+        got = _Reduce(r, xs[0].state, check, f"{at}/{xs[0].name}")
+        names = [x.name for x in xs]
+        return Repro(at, num, what, names, got.vals, *got.got, got.tries, got.full)
+
+    num = os.cpu_count()
+    todo = [
+        (at, i, *g) for at, gs in groups.items() for i, g in enumerate(gs.items(), 1)
+    ]
+    with ThreadPoolExecutor(num) as asks, ThreadPoolExecutor(num) as pool:
+        return list(pool.map(lambda a: one(*a), todo))
+
+
+def _dump(v: dict[str, Any]) -> bytes:
+    return (json.dumps(v, indent=2) + "\n").encode()
+
+
+def make_repro(r: Runner, p: Repro) -> dict[str, bytes]:
+    """A reproducer's files by their endings: a vector of the battery's, or where
+    none can hold it the runner's bytes, and a json with the reason and the bits."""
+    c = p.cs[0]
+    vec: dict[str, Any] = {}
+    out = read_state(r, c.state, p.at) if c.kind == "returned" else None
+    try:
+        if out is None:
+            _stop(f"the C leaves no state: {c.says()}")
+        vec["lib_state_in"] = write_json(r, p.state, "in")
+        vec["lib_state_out"] = write_json(_plain(r), out, "out")
+        # refuses a string's zero byte
+        read_json(r, vec["lib_state_out"], "out")
+        for k, b in (("stdout", c.own), ("stderr", c.err)):
+            if b:
+                vec[k] = {"pattern": b.decode()}
+        return {".json": _dump(vec)}
+    except UnicodeDecodeError:
+        why = "the C's output is not UTF-8"
+    except SystemExit as e:
+        why = str(e).removeprefix("battery: ")
+
+    def bits(text: str) -> dict[str, str]:
+        return dict(zip([f for f, _ in r.fields], text.split("\n")))
+
+    own = {"why": why, "bits_in": bits(write_text(r, p.state)), "outcome": c.says()}
+    own |= {"bits_out": bits(c.state)} if c.state else {}
+    for k, b in (("stdout", c.own), ("stderr", c.err)):
+        if b:
+            own[k] = b.decode("latin-1")
+    return {".json": _dump(own), ".bin": encode(r, p.state, p.at)}
+
+
+def _like(t: Out, kind: str, why: str) -> bool:
+    """Whether run_cando's outcome of a translation that does not pass is the
+    driver's, t."""
+    match t.kind:
+        case "returned":
+            return kind == "fail" and not why.startswith(("Panic: ", "exit status"))
+        case "panic":
+            # one that is not at the border of the two languages is an abort
+            return why.startswith("Panic: ") or (kind, why) == ("crash", "SIGABRT")
+        case "crash":
+            return (kind, why) == ("crash", t.why)
+        case "exit" if t.why == "0":
+            # what it printed
+            return kind == "fail" and why.startswith("Std")
+        case "exit":
+            return why == f"exit status {t.why}"
+        case "timeout":
+            return kind == "timeout"
+    return kind in ("fail", "timeout")
+
+
+def confirm(r: Runner, exe: str, case: str, crate: str, p: Repro) -> tuple[bool, str]:
+    """Whether the runner exe has a reproducer's C as the driver does, and what it
+    says of the translation: the C first, in the test case's directory case,
+    which it must pass, then the translation in the directory crate, which fails,
+    or passes where the runner looks at less. One that ends otherwise than under
+    the driver reads what its caller leaves, and that is said too."""
+    files = make_repro(r, p)
+    if ".bin" in files:
+        x = Input("repro", [], files[".bin"], p.state)
+        c = run_input(exe, case, r, x, p.name())
+        why = check_c(r, c, p.cs, p.at)[0]
+        if why:
+            return False, f"the C: {why}"
+        if c.outcome == "unread":
+            return True, f"no result for the C, {c.why}"
+        t = run_input(exe, crate, r, x, p.name(), True)
+        keys = "lib_state_out", "stdout", "stderr"
+        own, other = ([(g.vec or {}).get(k) for k in keys] for g in (c, t))
+        if c[:2] == t[:2] and own == other:
+            return True, "pass"
+        says = "fail" if t.outcome == "returned" else f"{t.outcome} {t.why}".rstrip()
+        like = not check_c(r, t, p.ts, p.at)[0]
+    else:
+        with tempfile.TemporaryDirectory(dir=os.path.dirname(exe)) as d:
+            path = os.path.join(d, "repro.json")
+            with open(path, "wb") as f:
+                f.write(files[".json"])
+            kind, why = run_cando(exe, case, path, p.name())
+            if kind != "pass":
+                return False, f"the C: {kind} {why}".rstrip()
+            kind, why = run_cando(exe, crate, path, p.name(), rust=True)
+        # a message has a process number
+        says = f"{kind} {why}" if kind == "crash" else kind
+        like = kind == "pass" or _like(p.ts[0], kind, why)
+    return True, says + ("" if like else ", not as under the driver")
+
+
+def show_repro(r: Runner, p: Repro, ok: bool, says: str) -> None:
+    """A group's lines: its inputs, the reduced state, both sides' results and
+    what the runner says."""
+    full = ", stopped at the bound" if p.full else ""
+    print(f"{p.name()}: {p.what}: {len(p.names)} inputs, from {p.names[0]}{full}")
+    own = json.loads(make_repro(r, p)[".json"])
+    for f, v in own.get("lib_state_in", own.get("bits_in")).items():
+        print(f"  {f} = {v if isinstance(v, str) else json.dumps(v)}")
+    where, c, t = p.d.ds[0]
+    print(f"  {p.d.kind} {where}".rstrip() + f": {_cut(t)} not {_cut(c)}")
+    print(f"  the runner{'' if ok else ', not confirmed'}: {_cut(says)}")
+
+
 def _tally(ds: list[Cmp]) -> str:
     num = collections.Counter(d.kind for d in ds if d.varies != "c")
     says = [f"{len(ds)} inputs", *(f"{num[k]} {s}" for k, s in _SAME.items())]
@@ -1374,13 +1822,20 @@ def show_sem(n: str, found: dict[str, Found], causes: dict[str, str]) -> None:
 
 
 def run_cases(
-    battery: str, libs: list[Lib], trs: dict[str, Trans], every: bool
+    battery: str,
+    libs: list[Lib],
+    trs: dict[str, Trans],
+    every: bool,
+    reduce: bool = False,
 ) -> list[list[str]]:
     """Runs every input of the test cases and their translations trs, and
-    prints each one's lines, with every the totals too; returns explain's."""
+    prints each one's lines, with every the totals too and with reduce each
+    group's reproducer; returns explain's, and the reproducers whose C the runner
+    does not pass."""
     pol, causes = read_policy(_POLICY), read_causes(_CAUSES)
     tol = pol.get("float-tolerance")
     got: dict[str, set[str]] = {}
+    unx: list[list[str]] = []
     install(_RUST)
     with (
         tempfile.TemporaryDirectory() as tmp,
@@ -1428,13 +1883,24 @@ def run_cases(
             cmps = cmps or [()] * len(sides)
             ask = [s for s, ds in zip(sides, cmps) if needs(s, ds)] + late
             found = find_all(r, n, td, ask, causes)
+            groups = {}
             for at, lacks, ds in ran:
                 fs = [found.get(s.x.name) for s in sides]
                 ds = [classify(d, f, pol) for d, f in zip(ds, fs)]
                 show_trans(at, lacks, sides, ds)
                 if not lacks:
                     done[at] = ds
+                    groups[at] = find_groups(r, sides, ds)
             show_sem(n, found, causes)
+            if reduce:
+                src, c = os.path.join(td, "src"), os.path.dirname(exe)
+                ps = reduce_all(r, n, src, c, dirs, groups, pol, causes, procs)
+                for p in ps:
+                    crate = os.path.join(out, p.at)
+                    ok, says = confirm(r, exes[n], cases[n], crate, p)
+                    show_repro(r, p, ok, says)
+                    if not ok:
+                        unx.append([p.name(), f"not confirmed by the runner, {says}"])
             got[n] = {f.wrong for f in found.values() if f.wrong}
         for i, what in enumerate(("translator", "test case") if every else ()):
             for k in dict.fromkeys(at.split("/")[i] for at in trs):
@@ -1442,13 +1908,14 @@ def run_cases(
                 num = f"{len(own)} translations run"
                 print(f"{what} {k}: {num}, {_tally([d for ds in own for d in ds])}")
     with open(_DOCS, encoding="utf-8") as f:
-        return explain(got, causes, f.read(), every)
+        return explain(got, causes, f.read(), every) + unx
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="Inputs beyond Battery 01's vectors")
     ap.add_argument("--battery")
     ap.add_argument("--root")
+    ap.add_argument("--reduce", action="store_true")
     ap.add_argument("name", nargs="*")
     a = ap.parse_args()
     battery = os.path.abspath(a.battery or _fetch("fetch_battery.sh"))
@@ -1467,7 +1934,7 @@ def main() -> None:
         cases = {at.split("/")[-1] for at in a.name}
         libs = [x for x in libs if x[0] in cases]
         trs = {at: r for at, r in trs.items() if {at, at.split("/")[1]} & {*a.name}}
-    unx = run_cases(battery, libs, trs, not a.name)
+    unx = run_cases(battery, libs, trs, not a.name, a.reduce)
     for k, why in unx:
         print(f"unexplained: {k}: {why}", file=sys.stderr)
     if unx:

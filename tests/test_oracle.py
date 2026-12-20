@@ -6985,3 +6985,583 @@ def test_migration_causes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) ->
     results = Path(_ROOT, "bench", "battery01", "lib-results.md").read_text()
     for k in own:
         assert f"\n| {k.split(': ')[0]} | B01_" in results, k
+
+
+_CUT_RS = "state_member! { struct Px { r: u8, tag: [i16; 2] } }\n" + _lib_rs(
+    "v: Vec<c_int>, n: usize, k: c_int, x: f32, g: [[Px; 2]; 2], s: CString, "
+    "returns: c_int",
+    "(*const c_int, usize, c_int, f32, *const Px, *const c_char) -> c_int",
+    "self.returns = unsafe { (*SYMBOL)(util::vec_as_ptr(&self.v), self.n, self.k, "
+    "self.x, &raw const self.g as *const Px, self.s.as_ptr()) };",
+)
+_CUT_H = (
+    "#include <stddef.h>\n"
+    "typedef struct { unsigned char r; short tag[2]; } px;\n"
+    "int go(const int *v, size_t n, int k, float x, const px *g, const char *s);\n"
+)
+# the c's T is 0, each other one a bug of its own
+_CUT = r"""#include <stdio.h>
+int go(const int *v, size_t n, int k, float x, const px *g, const char *s) {
+  int high = 0, low = 0, text = 0, y = 2147483647;
+  for (size_t i = 0; i < n; i++) {
+    high += v[i] > 700;
+    low += v[i] < -50;
+  }
+  while (*s) text += *s++ == 'q';
+  if (k > 0 && k < 100) y += k;
+  switch (T) {
+    case 1: return high > 0;
+    case 2: return high && low;
+    case 3: return k >= 1000;
+    case 4: return x > 0.3f && x < 0.9f;
+    case 5: return g[3].tag[1] >= 9;
+    case 6: return text > 0;
+    case 7: return k >= 10;
+    case 8: if (k >= 200 && k < 50000) puts("small"); return k >= 10;
+    case 9: return n && v[n - 1] > 700;
+  }
+  return 0;
+}
+"""
+
+
+def _cut_lib(t: int) -> str:
+    return f'#include "go.h"\n#define T {t}\n{_CUT}'
+
+
+def test_reduce(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # each kind of field made small, by the native runs of libraries gcc builds
+    # and the semantics, and then the order and the steps alone
+    from concurrent.futures import ThreadPoolExecutor
+
+    import battery
+    import migration
+    from battery_lib import read_runner
+    from migration import (
+        _SPECIAL,
+        Cmp,
+        Entry,
+        Input,
+        Repro,
+        _Reduce,
+        _size,
+        native_pool,
+        reduce_all,
+    )
+
+    c, td = _native_case(tmp_path, _CUT_RS, _CUT_H, f"#define T 0\n{_CUT}")
+    r = read_runner(str(next((tmp_path / "battery").rglob("main.rs"))), "t_lib")
+    exe, src = os.path.join(c, "driver"), os.path.join(td, "src")
+    zero = {"r": 0, "tag": [0, 0]}
+    dirs = {}
+    for t in range(1, 10):
+        # the header's text in the library, which is built outside the case
+        text = _cut_lib(t).replace('#include "go.h"\n', _CUT_H)
+        dirs[f"{t}/t_lib"] = _native_lib(tmp_path / str(t), text, exe)
+    vs = [(i * 7919) % 1500 - 100 for i in range(60)]
+    start = {
+        "v": [*vs, 800],
+        "n": 61,
+        "k": 123456,
+        "x": 0x3F39FEC2,
+        "g": [[{"r": 7, "tag": [i, j + 20]} for j in (1, 2)] for i in (3, 4)],
+        "s": b"no quiet text",
+        "returns": -5,
+    }
+    least = {"v": [], "n": 0, "k": 0, "x": 0, "s": b"", "returns": 0}
+    least["g"] = [[zero, zero], [zero, zero]]
+    want = {
+        # one of sixty, its number with it; two; a last one
+        1: {"v": [701], "n": 1},
+        2: {"v": [-51, 701], "n": 2},
+        9: {"v": [701], "n": 1},
+        3: {"k": 1000},
+        4: {"x": 0x3F333333},
+        5: {"g": [[zero, zero], [zero, {"r": 0, "tag": [0, 9]}]]},
+        6: {"s": b"q"},
+        # under 100 the c is undefined, and under 50000 another thing differs
+        7: {"k": 100},
+        8: {"k": 50000},
+    }
+    pol = {"float-tolerance": Entry("P1", "", 1e-6)}
+    asked: list[str] = []
+
+    def sem(src: str, v: dict, fuel: int, at: str) -> dict:
+        asked.append(v["stdin"])
+        return battery._run(src, v, fuel, at)
+
+    def run(
+        starts: dict[int, dict[str, Any]], procs: Any, ask: Any = sem
+    ) -> dict[int, Repro]:
+        gs = {
+            f"{t}/t_lib": {"returns": [Input("s1", [], b"", st)]}
+            for t, st in starts.items()
+        }
+        ps = reduce_all(r, "t_lib", src, c, dirs, gs, pol, {}, procs, ask)
+        return {int(p.at.split("/")[0]): p for p in ps}
+
+    with native_pool() as procs:
+        one = run(dict.fromkeys(want, start), procs)
+        for t, diff in want.items():
+            p = one[t]
+            st = {**p.state, "v": sorted(p.state["v"])}
+            assert st == least | diff, t
+            assert (p.what, p.names, p.full) == ("returns", ["s1"], False)
+            assert 0 < p.tries < 2000, t
+            assert (p.d.cls, p.d.ds) == ("divergence", [("returns", "0", "1")])
+            assert p.cs[0].state != p.ts[0].state
+        # no state asked of the semantics twice, and the same from a second call
+        assert len(asked) == len(set(asked))
+        assert run(dict.fromkeys(want, start), procs) == one
+
+        # no step more: an element, with its number or not, or a scalar nearer
+        # to zero, is no divergence of the group
+        steps = []
+        for t, p in one.items():
+            st = p.state
+            near = [{**st, "v": [], "n": n} for n in (0, st["n"]) if st["v"]]
+            for i, x in enumerate(st["v"]):
+                rest = [*st["v"][:i], *st["v"][i + 1 :]]
+                near += [{**st, "v": rest, "n": n} for n in (len(rest), st["n"])]
+                for y in {0, int(x / 2), x - (1 if x > 0 else -1)}:
+                    near.append({**st, "v": [*st["v"][:i], y, *st["v"][i + 1 :]]})
+            for f in ("n", "k"):
+                near += [{**st, f: y} for y in {0, st[f] // 2, st[f] - 1} if st[f]]
+            near += [{**st, "x": y} for y in (0, 0x3F800000) if st["x"]]
+            for y in (0, 4, 8):
+                if t == 5:
+                    last = [zero, {"r": 0, "tag": [0, y]}]
+                    near.append({**st, "g": [[zero, zero], last]})
+            near += [{**st, "s": y} for y in (b"", b"\1", b"p") if st["s"]]
+            assert near, t
+            assert all(_size(r, new) < _size(r, st) for new in near), t
+            steps += [(t, new) for new in near]
+
+        def stops(at: tuple[int, dict[str, Any]]) -> None:
+            with pytest.raises(SystemExit, match=f"{at[0]}/t_lib/s1: does not div"):
+                run(dict([at]), procs)
+
+        with ThreadPoolExecutor(8) as pool:
+            assert len(list(pool.map(stops, steps))) > 40
+
+        # a semantics for which the c is undefined from some length on
+        def short(src: str, v: dict, fuel: int, at: str) -> dict:
+            if v["stdin"].startswith(("0", "1 ", "2 ")):
+                trap = {"outcome": "undefined", "trap": "t", "j2": [1], "loc": "a"}
+                return trap
+            return battery._run(src, v, fuel, at)
+
+        assert run({3: start}, procs, short)[3].state["v"] == [0, 0, 0]
+
+    # the steps alone, will saying which states will do
+    none = Cmp("state", [("a", "0", "1")], cls="divergence")
+
+    def cut(q: Any, vals: dict[str, Any], will: Any) -> _Reduce:
+        return _Reduce(q, vals, lambda v: ([], [], none) if will(v) else None, "t")
+
+    i32, f32 = ("i32",), ("f32",)
+    kinds = {"Kind": ["One", "Two", "Three", "Four"]}
+    sp, dp = _SPECIAL["f"], _SPECIAL["d"]
+    for ty, v, will, low in [
+        (("Option", i32), 5, lambda a: True, None),
+        (("Option", i32), 5, lambda a: a is not None, 0),
+        (("Option", i32), -50, lambda a: a is not None and a <= -3, -3),
+        (("enum", "Kind"), 3, lambda a: True, 0),
+        (("enum", "Kind"), 3, lambda a: a > 0, 1),
+        (("bool",), 1, lambda a: True, 0),
+        (("bool",), 1, lambda a: a, 1),
+        (("u64",), 2**64 - 1, lambda a: a > 2**53, 2**53 + 1),
+        (f32, 0x3F39FEC2, lambda a: True, 0),
+        (f32, 0x3F39FEC2, lambda a: a != 0, sp[2]),
+        # below a half, so to one digit; of a great one the exponent too
+        (f32, 0x3EA3D70A, lambda a: 0x3E800000 <= a < 0x3F000000, 0x3E99999A),
+        (f32, sp[7], lambda a: sp[2] < a < 1 << 31, 0x40400000),
+        # nothing finite will do, then nothing but a nan, the plain one first
+        (f32, sp[10], lambda a: a & sp[9] == sp[9], sp[9]),
+        (f32, sp[9], lambda a: sp[2] < a < 1 << 31, 0x40400000),
+        (f32, sp[12], lambda a: a & 0x7FFFFFFF > sp[9], sp[11]),
+        (("f64",), dp[12], lambda a: a & (1 << 63) - 1 > dp[9], dp[11]),
+        (("f64",), dp[12], lambda a: a == dp[12], dp[12]),
+        (("Vec", ("Option", i32)), [3, None, 4], lambda a: None in a, [None]),
+        (("Vec", ("Option", i32)), [3, None, 4], lambda a: any(a), [1]),
+        (("Vec", ("Vec", i32)), [[3], [4, 5]], lambda a: [*map(len, a)] == [1, 2], 0),
+        (("CString",), b"abc", lambda a: len(a) > 1, b"\1\1"),
+        (("[]", ("[]", i32, 2), 2), [[1, 2], [3, 4]], lambda a: a[1][0], 0),
+    ]:
+        got = cut(_runner([("a", ty)], None, kinds), {"a": v}, lambda s: will(s["a"]))
+        if ty[0] == "Vec" and ty[1][0] == "Vec":
+            low = [[0], [0, 0]]
+        elif ty[0] == "[]":
+            low = [[0, 0], [1, 0]]
+        assert got.vals == {"a": low}, (ty, v)
+
+    # two fields that are the old length, one of them the length
+    q = _runner([("v", ("Vec", i32)), ("a", i32), ("b", i32)])
+    vals = {"v": [1, 2, 3, 4], "a": 4, "b": 4}
+    got = cut(q, vals, lambda s: s["b"] == 4 and len(s["v"]) == s["a"] > 0)
+    assert got.vals == {"v": [0], "a": 1, "b": 4}
+
+    # the order: elements first, an option's value one, then the scalars
+    q = _runner([("v", ("Vec", i32)), ("o", ("Option", i32)), ("x", f32)])
+    sts = [([], None, 0), ([], None, sp[2]), ([], None, 0x40400000), ([], None, sp[3])]
+    sts += [([], None, 0x3FC00000), ([], None, sp[7]), ([], None, sp[9])]
+    sts += [([], None, sp[11]), ([0], None, 0), ([1], None, 0), ([-1], None, 0)]
+    sts += [([9], None, 0), ([0], 0, 0)]
+    order = [_size(q, dict(zip("vox", st))) for st in sts]
+    assert order == sorted(set(order))
+
+    # the bound: the state so far, and said; one that ends in as many is not cut
+    q = _runner([("v", ("Vec", i32))])
+    vals = {"v": [*range(1, 100)]}
+    whole = cut(q, vals, lambda s: 50 in s["v"])
+    assert whole.vals == {"v": [50]} and not whole.full
+    monkeypatch.setattr(migration, "_TRIES", whole.tries)
+    assert not cut(q, vals, lambda s: 50 in s["v"]).full
+    monkeypatch.setattr(migration, "_TRIES", 3)
+    part = cut(q, vals, lambda s: 50 in s["v"])
+    assert (part.full, part.tries) == (True, 3)
+    assert 50 in part.vals["v"] and 1 < len(part.vals["v"]) < 99
+    with pytest.raises(SystemExit, match="t: does not diverge again"):
+        cut(q, vals, lambda s: False)
+
+
+# go's two bugs, T 1 the translation's
+_TWO = r"""#include <stdio.h>
+float go(int n, float x) {
+  if (T && n > 100) return x + 1;
+  if (T && n < -4) puts("less");
+  return x;
+}
+"""
+
+
+def test_reduce_groups(tmp_path: Path) -> None:
+    # a translation's inputs by what differs first, the elements of one array
+    # alike, each group from its smallest input
+    from battery_lib import read_runner
+    from migration import (
+        _OPEN,
+        Cmp,
+        Entry,
+        Found,
+        Input,
+        Out,
+        Sem,
+        Side,
+        _what,
+        classify,
+        compare_out,
+        find_groups,
+        native_pool,
+        reduce_all,
+        run_native,
+        run_trans,
+    )
+
+    head = "float go(int n, float x);\n"
+    c, td = _native_case(tmp_path, _SUM_RS, head, f"#define T 0\n{_TWO}")
+    r = read_runner(str(next((tmp_path / "battery").rglob("main.rs"))), "t_lib")
+    exe = os.path.join(c, "driver")
+    dirs = {"a/t_lib": _native_lib(tmp_path / "a", f"#define T 1\n{_TWO}", exe)}
+    tol = Entry("P1", "", 1e-6)
+    pol = {"float-tolerance": tol}
+    ok = Found(Sem("defined", out=Out("returned")), "")
+    with native_pool() as procs:
+        sides = []
+        for i, n in enumerate((3, 900, -90, 101, 500, -7, -5, 101, 0)):
+            st = {"n": n, "x": 0x3F000000, "returns": 0}
+            outs = procs.submit(run_native, c, f"{n}\n3f000000\n00000000\n").result()
+            sides.append(Side(Input(f"s{i}", [], b"", st), outs))
+        ((_, _, ds),) = run_trans(r, dirs, sides, procs)
+        ds = [classify(d, ok, pol) for d in ds]
+        gs = find_groups(r, sides, ds)
+        # in the order of the first input; of two of one size the first name
+        assert {k: [x.name for x in xs] for k, xs in gs.items()} == {
+            "returns": ["s3", "s1", "s4", "s7"],
+            "stdout": ["s6", "s2", "s5"],
+        }
+        assert list(gs) == ["returns", "stdout"]
+        src = os.path.join(td, "src")
+        ps = reduce_all(r, "t_lib", src, c, dirs, {"a/t_lib": gs}, pol, {}, procs)
+    assert [(p.name(), p.what, p.state["n"]) for p in ps] == [
+        ("a/t_lib", "returns", 101),
+        ("a/t_lib-2", "stdout", -5),
+    ]
+    assert [len(p.names) for p in ps] == [4, 3]
+    # only the divergences are in a group
+    assert find_groups(r, sides, [d._replace(cls="undefined") for d in ds]) == {}
+
+    for d, what in [
+        (Cmp("state", [("v[3]", "1", "2")]), "v"),
+        (Cmp("state", [("v[4]", "1", "2")]), "v"),
+        (Cmp("state", [("g[1][0].tag[2]", "1", "2")]), "g.tag"),
+        (Cmp("state", [("g[1][0].r", "1", "2")]), "g.r"),
+        (Cmp("state", [("", "'x'", "'y'")]), "state"),
+        (Cmp("tolerance", [("x", "3f800000", "3f800001")]), "x"),
+        (Cmp("stdout", [("line 3", "'a'", "'b'")]), "stdout"),
+        (Cmp("stderr", [("line 1", "'a'", "'b'")]), "stderr"),
+        (Cmp("outcome", [("", "returned", "panic no")]), "panic not returned"),
+        (Cmp("outcome", [("", "returned", "panic yes")]), "panic not returned"),
+        (Cmp("outcome", [("", "returned", "crash SIGSEGV")]), "crash not returned"),
+        (Cmp("outcome", [("", "exit 3", "exit 4")]), "exit not exit"),
+    ]:
+        assert _what(d) == what
+
+    # the line shown is the first that differs in more than a value c leaves open
+    free = _OPEN["027_ctype_ascii_lib"]
+    own = Out("returned", "", b"control: 2\nprinting: 0\n", b"", "")
+    for text, line, is_open in [
+        (b"control: 1\nprinting: 1\n", ("line 2", "'printing: 0'", "'printing: 1'"), 0),
+        (b"control: 1\nprinting: 0\n", ("line 1", "'control: 2'", "'control: 1'"), 1),
+        (b"control: 0\nprinting: 1\n", ("line 1", "'control: 2'", "'control: 0'"), 0),
+    ]:
+        d = compare_out(r, own, own._replace(own=text), "t", free=free)
+        assert (d.ds, d.open) == ([line], is_open)
+
+
+def test_reproducers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # a reproducer's files read back, what a runner says of it, and the command
+    import battery
+    import migration
+    from battery_lib import load_lib_vector, read_json
+    from migration import Cmp, Out, Repro, confirm, decode, make_repro, show_repro
+    from translations import Trans
+
+    r = _runner([("n", ("c_int",)), ("x", ("f64",)), ("s", ("CString",))])
+    one = 0x3FB999999999999A
+    st = {"n": 5, "x": one, "s": b"a\xe9"}
+    text = "6\n3fb999999999999b\n2 61 e9\n"
+    c = Out("returned", "", b"so\n", b"e", text)
+    t = c._replace(state=text.replace("6", "7", 1))
+
+    def repro(c: Out = c, t: Out = t, st: dict[str, Any] = st, num: int = 1) -> Repro:
+        d = Cmp("state", [("n", "6", "7")], cls="divergence")
+        return Repro(
+            "a/t_lib", num, "n", ["s7", "s1"], st, [c] * 2, [t] * 2, d, 9, False
+        )
+
+    files = make_repro(r, repro())
+    assert list(files) == [".json"]
+    f = tmp_path / "v.json"
+    f.write_bytes(files[".json"])
+    v = load_lib_vector(str(f), "v")
+    assert read_json(r, v["lib_state_in"], "v") == st
+    out = {"n": 6, "x": one + 1, "s": b"a\xe9"}
+    assert read_json(r, v["lib_state_out"], "v") == out
+    assert (v["stdout"], v["stderr"], v["ub"]) == ((False, "so\n"), (False, "e"), False)
+    # nothing of what the function does not print, and no field refused
+    v = json.loads(make_repro(r, repro(c._replace(own=b"", err=b"")))[".json"])
+    assert list(v) == ["lib_state_in", "lib_state_out"]
+
+    # what no vector holds
+    nan, inf = 0x7FF8000000000123, 0x7FF << 52
+    for c_, st_, why in [
+        (c, {**st, "x": nan}, "in: x: nan has no JSON number"),
+        (c, {**st, "x": inf}, "in: x: inf has no JSON number"),
+        (
+            c._replace(state=text.replace("3fb999999999999b", f"{inf:016x}")),
+            st,
+            "out: x: inf has no JSON number",
+        ),
+        (c._replace(state=text.replace("61", "00")), st, "without a zero byte"),
+        (c._replace(own=b"\xe9"), st, "the C's output is not UTF-8"),
+        (Out("exit", "3", b"a"), st, "the C leaves no state: exit 3"),
+    ]:
+        files = make_repro(r, repro(c_, st=st_))
+        assert list(files) == [".json", ".bin"], why
+        assert decode(r, files[".bin"], "t") == st_
+        v = json.loads(files[".json"])
+        assert why in v["why"] and "lib_state_in" not in v
+        assert v["bits_in"] == {"n": "5", "x": f"{st_['x']:016x}", "s": "2 61 e9"}
+        assert v["outcome"] == c_.says()
+        assert ("bits_out" in v) == bool(c_.state)
+        assert v["stdout"] == c_.own.decode("latin-1")
+
+    # names for one group and for two
+    assert [repro(num=n).name() for n in (1, 2, 3)] == [
+        "a/t_lib",
+        "a/t_lib-2",
+        "a/t_lib-3",
+    ]
+
+    # a runner that keeps its arguments and says as it is told, the vector's
+    # name the argument after -v
+    d = tmp_path / "run"
+    d.mkdir()
+    exe, case, crate = str(d / "runner"), str(d / "case"), str(d / "crate")
+    for p in (case, crate):
+        os.mkdir(p)
+    fails = '"result":"VectorComparisonFailed","diff":"Stdout diff: a"'
+    panics = '"result":"Panic","output":{"stderr":"thread 12"}'
+    signal_ = '"result":"UnknownFailure","wait_status":%d'
+    log = d / "log"
+
+    def says(own: tuple[str, int], other: tuple[str, int]) -> None:
+        Path(exe).write_text(
+            f'#!/bin/sh\necho "$*" >> {log}\nfor a; do [ "$b" = -v ] && v=$a; b=$a; done\n'
+            f'case "$*" in *--rust*) printf \'{{"%s":{{%s}}}}\' "$v" \'{other[0]}\';'
+            f" exit {other[1]};; esac\n"
+            f"printf '{{\"%s\":{{%s}}}}' \"$v\" '{own[0]}'\nexit {own[1]}\n"
+        )
+        os.chmod(exe, 0o755)
+
+    ok = '"result":"Pass"', 0
+    panic, crash = Out("panic", "no"), Out("crash", "SIGABRT")
+    for own, other, t_, want in [
+        (ok, (fails, 1), t, (True, "fail")),
+        (ok, (panics, 1), panic, (True, "fail")),
+        (ok, (signal_ % 6, 1), panic, (True, "crash SIGABRT")),
+        (ok, (signal_ % 6, 1), crash, (True, "crash SIGABRT")),
+        (ok, (signal_ % (3 << 8), 1), Out("exit", "3"), (True, "fail")),
+        # it takes an exit for a pass, and looks at what is printed alone
+        (ok, ok, Out("exit", "0"), (True, "pass")),
+        (ok, (fails, 1), Out("exit", "0"), (True, "fail")),
+        # another end than the driver's
+        (ok, (panics, 1), t, (True, "fail, not as under the driver")),
+        (ok, (fails, 1), crash, (True, "fail, not as under the driver")),
+        (
+            ok,
+            (signal_ % 11, 1),
+            crash,
+            (True, "crash SIGSEGV, not as under the driver"),
+        ),
+        (ok, ok, t, (True, "pass")),
+        ((fails, 1), (fails, 1), t, (False, "the C: fail Stdout diff: a")),
+    ]:
+        says(own, other)
+        log.unlink(missing_ok=True)
+        assert confirm(r, exe, case, crate, repro(t=t_)) == want, (other, t_)
+        ran = log.read_text().splitlines()
+        # the c first, and alone when it does not pass
+        assert [("--rust" in ln) for ln in ran] == [False, True][: 1 + (own == ok)]
+        assert f"-t {case} " in ran[0] and f"-t {crate} " in ran[-1] or own != ok
+    assert sorted(os.listdir(d)) == ["case", "crate", "log", "runner"]
+
+    # the bytes, through the verbose report of both
+    p = repro(c._replace(state=text.replace("3fb999999999999b", f"{nan:016x}")))
+    st_in = {"n": 5, "x": 0.1, "s": [97, 233]}
+    vec = {"lib_state_in": st_in, "lib_state_out": {**st_in, "n": 6, "x": None}}
+    got = {}
+    for k, n in (("c", 6), ("t", 7)):
+        (d / f"{k}.json").write_text(
+            json.dumps({**vec, "lib_state_out": {**vec["lib_state_out"], "n": n}})
+        )
+        got[k] = d / f"{k}.json"
+    made = _says(d / "made", _MADE, "", 0)
+    body = (
+        f'#!/bin/sh\necho "$*" >> {log}\nfor a; do [ "$b" = --write-json ] && o=$a;'
+        ' b=$a; done\ncase "$*" in *--rust*) cp %s "$o";; *) cp %s "$o";; esac\n'
+    )
+    t_ = t._replace(state=t.state.replace("3fb999999999999b", f"{nan:016x}"))
+    for k, t1, want in [
+        ("t", t_, "fail"),
+        ("c", t_, "pass"),
+        (
+            "t",
+            t_._replace(state=t_.state.replace("7", "8", 1)),
+            "fail, not as under the driver",
+        ),
+    ]:
+        log.unlink(missing_ok=True)
+        Path(exe).write_text(body % (got[k], got["c"]) + made)
+        assert confirm(r, exe, case, crate, p._replace(ts=[t1] * 2)) == (True, want)
+        ran = log.read_text().splitlines()
+        assert ["--rust lib --fuzzed" in ln for ln in ran] == [False, True]
+    # its c is another, then a status of the translation's own
+    Path(exe).write_text(body % (got["t"], got["t"]) + made)
+    assert confirm(r, exe, case, crate, p) == (False, "the C: another state")
+    dies = _says(d / "dies", _child(11), _NOT_MADE, 5)
+    text_ = (
+        body % (got["t"], got["c"]) + f'case "$*" in *--rust*) {dies};; esac\n{made}'
+    )
+    Path(exe).write_text(text_)
+    for out_, want in [
+        (Out("crash", "SIGSEGV"), ""),
+        (t_, ", not as under the driver"),
+    ]:
+        says_ = confirm(r, exe, case, crate, p._replace(ts=[out_] * 2))
+        assert says_ == (True, f"crash SIGSEGV{want}")
+    # output that it cannot read
+    bad = _says(
+        d / "bad",
+        "Running with no timeout\n",
+        "x: stream did not contain valid UTF-8",
+        5,
+    )
+    Path(exe).write_text("#!/bin/sh\n" + bad)
+    assert confirm(r, exe, case, crate, repro(c._replace(own=b"\xe9"))) == (
+        True,
+        "no result for the C, output not in UTF-8",
+    )
+
+    # a group's lines, one that the bound ended and one that the runner has not
+    show_repro(r, repro()._replace(full=True, num=2), True, "pass")
+    show_repro(r, p, False, "the C: fail")
+    assert capsys.readouterr().out == (
+        "a/t_lib-2: n: 2 inputs, from s7, stopped at the bound\n"
+        "  n = 5\n  x = 0.1\n  s = [97, 233]\n  state n: 7 not 6\n"
+        "  the runner: pass\n"
+        "a/t_lib: n: 2 inputs, from s7\n"
+        "  n = 5\n  x = 3fb999999999999a\n  s = 2 61 e9\n  state n: 7 not 6\n"
+        "  the runner, not confirmed: the C: fail\n"
+    )
+
+    # the command: one translation with a bug, nothing written; the semantics
+    # is built before HOME is another
+    battery._build()
+    (tmp_path / "fake").mkdir()
+    (tmp_path / "a").mkdir()
+    text = _says(tmp_path / "a" / "c", _child(11), _NOT_MADE, 5)
+    say = 'printf \'{"%s":{%s}}\' "$v" '
+    text = (
+        'for a; do [ "$b" = -v ] && v=$a; b=$a; done\n'
+        f"case \"$*\" in *--rust*) {say}'{fails}'; exit 1;;"
+        f' *-v*) {say}\'"result":"Pass"\'; exit 0;; esac\n{text}'
+    )
+    root = _cando_fake(tmp_path / "fake", monkeypatch, {"a_lib": text})
+    tr = Trans("", True, None, False, False, "")
+    read = {t: {"a_lib": tr} for t in ("aa", "bb")}
+    monkeypatch.setattr(migration, "read_all", lambda *_: read)
+    less = _SUM.replace("return ", "return n > 20 ? x : ")
+
+    def build(trs: dict[str, Trans], _: object, d: str) -> dict[str, tuple[str, str]]:
+        for at in trs:
+            to = Path(d, at, "translated_rust", "target", "release")
+            _native_lib(to, less if at[0] == "a" else _SUM, "/dev/null")
+        return dict.fromkeys(trs, ("built", ""))
+
+    monkeypatch.setattr(migration, "build_all", build)
+    monkeypatch.setattr(migration, "_SHARES", {"raw": 1, "shaped": 12, "vector": 1})
+    old = _tree(root)
+
+    def main_(*names: str) -> list[str]:
+        argv = ["migration.py", "--battery", str(root), "--root", "none", *names]
+        monkeypatch.setattr(sys, "argv", argv)
+        migration.main()
+        return capsys.readouterr().out.splitlines()
+
+    lines = main_("--reduce", "a_lib")
+    i = next(j for j, ln in enumerate(lines) if ln.startswith("aa/a_lib: returns: "))
+    assert lines[i + 1 :] == [
+        "  n = 21",
+        "  x = 0.0",
+        "  returns = 0.0",
+        "  state returns: 00000000 not 41a80000",
+        "  the runner: fail",
+    ]
+    assert lines == main_("--reduce", "a_lib")
+    # the rest as without it
+    assert lines[:i] == main_("a_lib")
+    # a runner that has it otherwise fails the command
+    runner = next(root.rglob("fake.sh"))
+    good = runner.read_text()
+    runner.write_text(good.replace('"result":"Pass"\'; exit 0', f"{fails}'; exit 1"))
+    with pytest.raises(SystemExit) as e:
+        main_("--reduce", "aa/a_lib")
+    assert e.value.code == 1
+    says_ = "unexplained: aa/a_lib: not confirmed by the runner, the C: fail Stdout"
+    assert says_ in capsys.readouterr().err
+    runner.write_text(good)
+    assert _tree(root) == old

@@ -1,4 +1,4 @@
-# 0047 The migration oracle's inputs, native runs and classes
+# 0047 The migration oracle's inputs, native runs, classes and reproducers
 
 Status: accepted, 2026-12-20
 
@@ -159,8 +159,9 @@ The classes:
   and `_OPEN` in the script has a pattern for each program that prints such a
   value, one now: what a class function of `ctype.h` returns when true (7.4.1p1).
   Two lines that the pattern matches may have other nonzero numbers; all else
-  must be the same. What C leaves to the implementation is not in it: the oracle
-  is the C as this platform has it.
+  must be the same. Where they are not, the line shown is the first that differs
+  in more than such a value. What C leaves to the implementation is not in it:
+  the oracle is the C as this platform has it.
 - **The policy**, `bench/battery01/policy.json`, is the list of differences a
   reader has agreed to, each with an id, a kind and a sentence. An entry is
   applied where its condition is observed, and nowhere else. `float-tolerance`
@@ -180,6 +181,56 @@ The classes:
   `bench/battery01/migration-causes.json` has each cause with its programs and
   what differs, `docs/semantics.md` a paragraph for its id, and what is in one
   and not the other is printed and fails the command.
+
+The reproducers, with `--reduce`, which writes nothing either:
+
+- **The groups.** A translation's divergences are grouped by what differs first:
+  the kinds of both outcomes, the stream, or the field, an element's index left
+  out. A group has one reproducer.
+- **Why not one an input.** A single defect diverges on hundreds of inputs, and
+  each of them reduces to much the same state. One a translation would be too
+  few: a second defect that shows in another field would not be seen. The group
+  is what can be observed without knowing the defect, so two defects in one field
+  share a reproducer, and one defect that shows in two fields has two.
+- **The order of size.** First the number of elements in the state's `Vec`s and
+  strings, an `Option`'s value counted as one; then the sum of how far its
+  scalars are from zero. An integer's distance is its size, then its sign; a
+  float's is least for zero, then one, then goes by its decimal digits, its
+  exponent and its sign, with an infinity after every finite value and a NaN
+  last. A `bool` is nearest at false and an `enum` at its first variant. The
+  order is fixed, and the group's smallest input by it, then by name, is the one
+  reduced.
+- **The reduction.** Delta debugging over the elements of each `Vec` and string:
+  halves, then smaller parts and what is left without each, until no one element
+  can go. Then the elements that can be zero are made so, many at once by the
+  same method, and each scalar goes toward zero: zero itself, half of the way,
+  a quarter, to one less; a float through zero, one, and itself to a few digits.
+  An `Option` is tried absent, an array goes element by element and a struct
+  field by field; a string's bytes stop at 1, as it cannot hold a zero. The
+  passes repeat until one changes nothing.
+- **What is kept.** A state that is smaller by the order and is still a
+  divergence of the same group, by the same classes and policy as above: so a
+  reproducer is never undefined, unjudged, unspecified or accepted. The native
+  sides run first, as they cost little, and the semantics only where they differ
+  as the group does. Its verdict is kept by the state's text, for every group of
+  every translation of the program, so no state is asked twice.
+- **The lengths.** An integer field that holds the number of elements of a `Vec`
+  or string is made the new number with it, where the removal alone will not do:
+  a C that goes by the length reads out of bounds without that.
+- **The bound.** One reduction runs at most 5,000 states, `_TRIES`. What it has
+  by then is the result, and the report says that it stopped there.
+- **The form.** A vector of the battery's, as its runner reads them: the state
+  in, the C's state out, and what it printed. JSON has no NaN and no infinity,
+  and a pattern no byte that is not UTF-8. Where the state or the C's result has
+  one, or a string with a zero byte, or the C does not return, the reproducer is
+  the bytes of `--fuzzed`, with a small JSON of the bits of both states and the
+  reason, and the report says so.
+- **The confirmation.** The corpus's runner, which is not ours, runs each one,
+  the C first. It must pass the C: otherwise the driver and the runner disagree,
+  which is a defect here, and the command fails. Then it runs the translation,
+  and the report has what it says: that it fails, and how, or that it passes. A
+  pass does not drop the reproducer, since the runner looks at less; nor does a
+  failure of another kind than the driver's, which is stated.
 
 ## Grounds
 
@@ -325,6 +376,49 @@ comparison or a tie the other way round, a text that is not UTF-8 refused. The
 one was `027_ctype_ascii_lib`, whose 3,685 divergences led to the class for
 unspecified values: most are a class function that gives 1.
 
+The reproducers of the same divergences, 2026-12-20:
+
+| | |
+|---|---|
+| diverging inputs | 8,351 |
+| translations | 58 |
+| groups, each with a reproducer | 74 |
+| the runner passes the C | 68 |
+| and fails the translation | 64 |
+| of these, ending otherwise than under the driver | 7 |
+| and passes the translation | 4 |
+| the runner has no result for the C | 6 |
+
+The command, named those 58 translations, was run twice, some 11 minutes each,
+and gave the same output to the line. No reduction came near the bound: of 71
+whose states were counted, half ran under 20 and the longest 272.
+
+The 4 that pass are translations whose function no longer has the C's signature
+or calling convention, so what they read is the caller's: 1 takes a `&str` and an
+`Option`, 1 a slice, and 2 are of one function that takes and returns structs by
+Rust's convention. The 7 that end otherwise are of the same kind. The 6 without
+a result print a byte that is not UTF-8, where the runner stops before it can
+say how the child ended; the driver and the semantics have the C's output.
+
+All 74 reduced states were read with the C and the translation. Each is a defect
+of the translation, and none led to another class or policy entry. The kinds:
+
+- a pointer and a length become a slice, a `&str` or an `Option`, or a function
+  without `extern "C"`: the arguments are read from the wrong registers;
+- text taken as UTF-8: a byte over 127 printed as another character, or an input
+  with one refused or taken as empty;
+- a signed value compared or used as an unsigned one, so that a negative size or
+  start panics, crashes or is skipped;
+- arithmetic in `float` where the C has `double`, or a quotient rounded another
+  way, or a size past the end of `int` not wrapped as the C's conversion does;
+- a number with text after it refused, where the C reads the number;
+- an error missing, added or printed on the other stream;
+- a value outside an `enum` taken as one in it, a sentinel that is also a valid
+  value, a tie in a sort put in another order, a NaN's comparison the other way
+  round;
+- a slip: a shift assigned to a shadowing variable and lost, 88200 for
+  the C's 882000, a `goto` not followed.
+
 `tests/test_oracle.py`, offline: `test_fuzz_decode` has the bytes by hand for
 every type, the end of the data, and states encoded and decoded back;
 `test_fuzz_inputs` the same files from two calls, others from another seed or
@@ -342,7 +436,11 @@ comparison, the C against the recorded outcome and the stop, and the lines.
 order, and one verdict for two translations; `test_migration_undefined` what is
 said of the compiled C, twice; `test_migration_causes` each way the file, the
 paragraphs and the defects found can disagree, and that the committed ones do
-not.
+not. `test_reduce` has each rule of the reduction on states whose smallest form
+is known, the linked lengths, the bound, and one verdict a state;
+`test_reduce_groups` the groups and the input each starts from;
+`test_reproducers` both forms, and every answer of the runner, the C's failure
+among them.
 
 ## Consequences
 
@@ -393,6 +491,18 @@ A type new to the corpus stops the command, and so does another version of the
 crate in a lock file, by the test. No step changes and the semantics version
 stays 26.
 
+A reproducer is the least state the steps above find, not the least there is. It
+shows one way its group diverges, and the group's other inputs may have another
+defect behind them: the number of inputs is printed, and they stay in the
+report. The runner confirms less than the driver finds, for the reasons listed
+above: no output that is not UTF-8, and a NaN and an infinity are one to it.
+
+A translation that changed the function's signature or its calling convention
+reads registers and stack the C's caller never set. Its result then hangs on the
+caller, so it may end one way under the driver and another under the runner. The
+divergence is real, as no C program may link with such a library, but the state
+says little of why.
+
 ## Alternatives considered
 
 Building the state with the crate itself, in a small Rust program: exact by
@@ -417,3 +527,10 @@ but a crash ends them all and one input's statics reach the next. Random
 layouts, as the system has: each run would give the undefined inputs another
 answer, and the report could not be reproduced. A wall clock for the limit: it
 depends on what else the machine does.
+
+For the reproducers, making the bytes smaller and not the state: a byte removed
+moves every later field, so most candidates are another state altogether.
+Reducing by the runner's answer: it costs more a run, passes what it cannot see,
+and does not know an undefined C, toward which a reduction goes readily. Keeping
+any divergence, not the group's: the reduction slides from a rare defect to a
+common one, and the rare one is lost.
