@@ -6,6 +6,7 @@ result compared with the published one.
 
     python3 bench/translations.py [--root DIR] [--battery DIR]
                                   [--check | --lock] [<name>...]
+    python3 bench/translations.py --subset [--check]
 
 A name is <test case>, the battery's C, or <translator>/<test case>.
 
@@ -42,6 +43,16 @@ docs/semantics.md's subsection on the translations; the command exits 1 when
 one is unexplained. --check writes nothing, and also exits 1, printing a
 unified diff, when the results differ from the committed file.
 
+--subset takes the test cases and translators of _SUBSET as if each were
+named, the test cases' C first, and judges them as the whole is judged: it
+prints their rows of the results and writes nothing, and exits 1 when one of
+them is unexplained. With --check it prints a unified diff of the committed
+file's rows and those instead, and also exits 1 when any differs or is not
+there. The other translations, and what explains them, are not looked at.
+
+--check and --subset fetch both checkouts and take no name, no --lock and no
+checkout given.
+
 --lock writes the lock files that are missing, of the runners and translations
 named or of all, and runs nothing. With a checkout given and nothing named it
 writes the runners' alone.
@@ -66,6 +77,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+from collections.abc import Collection
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, NamedTuple
 
@@ -122,6 +134,18 @@ _AGAIN = 10
 
 # a terminal color
 _COLOR = re.compile(r"\x1b\[[\d;]*m")
+
+# the test cases and the translators of --subset
+_SUBSET = (
+    (
+        "003_string_slicing_lib",
+        "023_struct_and_errno_lib",
+        "contrast_ratio_lib",
+        "hsl_to_rgb_lib",
+        "merge_sort_lib",
+    ),
+    ("c2rust", "gpt-5.4", "kimi"),
+)
 
 # a test case's name, main.rs and vector files
 Lib = tuple[str, str, list[str]]
@@ -852,10 +876,22 @@ def render(
     return "\n".join([*lines, "", f"unexplained: {len(unx)}", ""])
 
 
-def report(text: str, check: bool) -> bool:
+def pick(text: str, ats: Collection[str]) -> str:
+    """The rows of the translations ats in the results' text."""
+    rows = re.finditer(r"^\| (\S+) \| (\S+) \|.*", text, re.M)
+    return "".join(f"{m[0]}\n" for m in rows if f"{m[1]}/{m[2]}" in ats)
+
+
+def report(text: str, check: bool, only: Collection[str] = ()) -> bool:
     """Writes the results, or with check prints how the committed file
-    differs; whether it is then the same."""
+    differs; whether it is then the same. With only, the rows of those
+    translations alone, printed and never written."""
+    if only:
+        text = pick(text, only)
     if not check:
+        if only:
+            sys.stdout.write(text)
+            return True
         with open(_OUT, "w", encoding="utf-8") as f:
             f.write(text)
         return True
@@ -863,6 +899,8 @@ def report(text: str, check: bool) -> bool:
     if os.path.exists(_OUT):
         with open(_OUT, encoding="utf-8") as f:
             old = f.read()
+    if only:
+        old = pick(old, only)
     rel = os.path.relpath(_OUT, _ROOT)
     sys.stdout.writelines(
         difflib.unified_diff(
@@ -912,11 +950,14 @@ def main() -> None:
     ap.add_argument("--battery")
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--lock", action="store_true")
+    ap.add_argument("--subset", action="store_true")
     ap.add_argument("name", nargs="*")
     a = ap.parse_args()
     given = bool(a.root or a.battery)
-    if a.check and (a.name or a.lock or given):
-        ap.error("--check runs every translation of the fetched checkouts")
+    if (a.check or a.subset) and (a.name or a.lock or given):
+        ap.error("--check and --subset run on the fetched checkouts, with no name")
+    if a.subset:
+        a.name = [*_SUBSET[0], *(f"{t}/{n}" for t in _SUBSET[1] for n in _SUBSET[0])]
     battery = os.path.abspath(a.battery or _fetch("fetch_battery.sh"))
     libs = find_libs(battery)
     named = [n for n in a.name if "/" in n]
@@ -946,7 +987,7 @@ def main() -> None:
             make_locks(battery, own)
         make_trans_locks(trs)
         return
-    es = read_causes(_CAUSES) if trs and not named else []
+    es = read_causes(_CAUSES) if trs and (a.subset or not named) else []
     # the control first
     c = run_c(battery, own) if own else (0, 0, 0)
     if c[1]:
@@ -962,7 +1003,7 @@ def main() -> None:
         res = build_all(trs, libs, out)
         built = [at for at, (k, _) in res.items() if k == "built"]
         ran = run_all(built, libs, vecs, battery, out)
-    if named:
+    if named and not a.subset:
         says = {
             at: (x.outcome, x.frac() + (f", {x.first}: {x.why}" if x.first else ""))
             for at, x in ran.items()
@@ -975,8 +1016,14 @@ def main() -> None:
     }
     with open(_DOCS, encoding="utf-8") as f:
         ids, unx = explain(cmp, es, f.read())
+    if a.subset:
+        # not the others' causes
+        unx = [u for u in unx if u[0] in trs]
+        for at, why in unx:
+            print(f"{at}: unexplained, {why}", file=sys.stderr)
     commits = _commit(battery), _commit(root)
-    same = report(render(commits, c, trs, res, ran, cmp, es, ids, unx), a.check)
+    text = render(commits, c, trs, res, ran, cmp, es, ids, unx)
+    same = report(text, a.check, trs if a.subset else ())
     show_builds(res, False)
     print(f"translations: {len(unx)} unexplained", file=sys.stderr)
     if unx or not same:

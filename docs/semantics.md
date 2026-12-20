@@ -5679,11 +5679,27 @@ all 5, and with another value it crashes on all 5: the result is the
 caller's leftover, and the published runner's, whose build is not known, was
 a harmless one.  A nightly for the crate, the runner or both changes nothing.
 
-**Running it.** `python3 bench/translations.py` runs all of it and writes the
-results; with `--check` it writes nothing and exits 1 when they differ from
-the file.  It also exits 1 when a difference is unexplained.  With
-translations named, as `<translator>/<test case>`, it prints a line each and
-writes nothing.
+**Running it.** `python3 bench/translations.py` fetches both checkouts, runs
+all of it and writes the results; with `--check` it writes nothing and exits 1,
+printing a unified diff, when they differ from the file.  It also exits 1 when
+a difference is unexplained or the C build fails a vector.  With names it
+prints a line each and writes nothing: a test case's is its C build's, and
+`<translator>/<test case>` a translation's.  `--lock` writes the lock files
+that are missing and runs nothing.  It needs `rustup`, which installs the
+toolchains, and the network for the packages cargo has not cached.
+
+**In CI.** The full run is local, with its results committed.  The
+`translations` job of `.github/workflows/ci.yml` runs
+`python3 bench/translations.py --subset --check`: five test cases by three
+translators, a rule-based tool and two language models, each the C build,
+then the build and the two runs as above.  It exits 1, printing a unified
+diff, when a row of one of the fifteen in the results file, its outcome,
+vectors, comparison, cause or message, is not what it gets or is missing, when
+one is unexplained, or when the C build fails a vector; the other 1,345 and
+their causes it does not judge.  Without `--check` it prints the fifteen's
+rows, and either way writes nothing.  The fifteen hold passes, reproduced
+fails, two build failures and three explained differences (ADR
+`0045-translations.md`).
 
 ---
 

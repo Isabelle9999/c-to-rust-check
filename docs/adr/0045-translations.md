@@ -199,6 +199,36 @@ the commit used. Nothing here fetched or read it.
   writing, and is refused where it would compare nothing: with a name, with
   `--lock` or with a checkout given. When the C build fails a vector nothing
   is written.
+- **The subset.** `--subset` builds and runs fifteen translations, five test
+  cases by three translators, a constant in the script, `_SUBSET`. It is the
+  full run with those names: the same functions fetch, build, run twice,
+  compare and explain, and the C build of the five goes first. Its results are
+  the rows the full run would write for the fifteen, taken from the same text,
+  and `--check` compares them with the same rows of the committed file. It
+  exits 1 with a unified diff when one differs or is missing, and exits 1 when
+  one of the fifteen is unexplained or the C build fails a vector. Without
+  `--check` the rows are printed; nothing is written in either mode, as a file
+  of fifteen would replace the one of 1,360. An entry or a paragraph about
+  another translation is not judged. Like `--check` it takes no name, no
+  `--lock` and no checkout.
+- **Its choice**, from the committed results. The translators are c2rust, the
+  rule-based one, and gpt-5.4 and kimi, language models by different makers
+  whose crates fail some vectors, which a translator that passes everything
+  cannot show. The test cases are `003_string_slicing_lib`, which prints, and
+  `023_struct_and_errno_lib`, which prints a struct's fields, of the synthetic
+  set, and `contrast_ratio_lib` and `hsl_to_rgb_lib`, floating states, the
+  second an array, and `merge_sort_lib`, an array of structs, of the organic
+  one. The fifteen hold 7 passes, 6 fails and 2 build failures; 12 reproduce
+  the published result, 7 of them published fails, and 3 differ, one by T1 and
+  two by T3. The five of c2rust have lock files.
+- **The job.** `translations` in `.github/workflows/ci.yml` runs both fetch
+  scripts and `python3 bench/translations.py --subset --check`, in the battery
+  job's image with gcc alone and no Lean. Its own `RUST_VERSION`, 1.94.1,
+  stands over the workflow's, which is the proofs job's. Each checkout is
+  cached under its pinned commit, the battery's under the key its own job
+  uses. The packages are downloaded each time. `scripts/ci_local.sh` has no
+  such job: this one is run by the workflow and, on this machine, by its own
+  command.
 
 ## Grounds
 
@@ -233,7 +263,18 @@ excluded and has no vector, with each one's row, message and number of runs;
 each thing unexplained, `--check`, what is refused, and the malformed entries
 and `failures`; `test_translation_results` the committed results against
 themselves, the causes, the docs, the two pinned commits and
-`lib-results.md`.
+`lib-results.md`. Of the subset: `test_translation_subset` runs a fake one of
+four in a checkout of six, with the crates given to cargo, the toolchains
+installed and the rows printed; `--check` on the committed rows, on seven
+changes to them, each row missing and no file, on a row gone outside the
+subset, on an unexplained difference inside it and one outside, and on a C
+build that fails; nothing written; and what is refused;
+`test_translation_job` the workflow's job: its place, its Rust the script's,
+the workflow's own still the one of `VERSIONS.md`, the install step the proofs
+job's, the command, each cache's path the directory its fetch script makes,
+and the fifteen's rows with what the choice asks for;
+`test_translation_counts` the counts of README.md and `docs/semantics.md`
+against the results file's.
 
 The C build passes all 957 vectors not marked `has_ub` under the runners, at
 the pinned commit, 2026-12-20; the 46 marked are not run, and
@@ -391,3 +432,13 @@ copied C byte for byte, which would exclude every synthetic translation for
 its license notice, or by the front end's JSON, which it does not give
 for every program. Comparing tokens, which would also take two lines
 joined as the same where a directive ends at its line.
+
+Every translation in CI, which would build 1,360 crates on each push to
+repeat what changes only with the script, the locks or the pinned commits;
+the full run is made here when one of those does, and its results committed,
+as the baselines are. Fixing a translation that does not build, by an edit, a
+feature gate removed or a nightly toolchain chosen for it: the result would be
+of another program than the published one, and of 237 such choices. One lock
+file for all, as a workspace's: cargo then picks one set of versions for 553
+crates that no one built together, each would change with any other, and a
+crate whose requirements conflict would keep the rest from resolving.

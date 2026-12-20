@@ -100,6 +100,10 @@ proved.
   fail, each with gcc's bits; 221 use C not yet covered and one runs out of
   fuel. Of the 46 marked undefined, 44 stop with their Annex J.2 entry and
   2 use C not yet covered (`bench/battery01/lib-results.md`).
+- Public translations of the 80 library programs: 1,360, by 17 translators,
+  were built under one pinned toolchain, and the 1,123 that build were run on
+  those vectors. 1,295 reproduce their published result and 65 differ, each
+  with its cause recorded (`bench/battery01/translations.md`).
 
 ## Coverage
 

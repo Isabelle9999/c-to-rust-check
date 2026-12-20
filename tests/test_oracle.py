@@ -5237,3 +5237,253 @@ def test_translation_locks() -> None:
     assert commit
     entry = text("THIRD_PARTY_NOTICES").partition("\nbench/battery01/locks\n")[2]
     assert f"\nCommit: {commit[0]}\n" in entry.split("\n====")[0]
+
+
+def test_translation_subset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # the named ones alone, built, run and held against their rows
+    import translations
+
+    two = "if [ $v = 2.json ]; then fail no; fi\n"
+    trans: dict[str, tuple[str | None, dict[str, object]]] = {
+        "aa/007_errno_pow_lib": (None, {"passed": False}),
+        "aa/a_lib": ("", _PASSED),
+        "aa/cc_lib": ("", _PASSED),
+        "bb/a_lib": (two, _published("2")),
+        "bb/cc_lib": (None, _PASSED),
+        "zz/a_lib": (two, _PASSED),
+    }
+    root = _run_fake(tmp_path, monkeypatch, trans)
+    battery, home = tmp_path / "battery", tmp_path / "home"
+    subset = [f"{t}/{n}" for t in ("aa", "bb") for n in ("a_lib", "cc_lib")]
+    monkeypatch.setattr(translations, "_SUBSET", (("a_lib", "cc_lib"), ("aa", "bb")))
+    # a cargo that logs the crate, and a toolchain for one in and one out
+    log = "sed -n 's/^name = //p' Cargo.toml >> \"$HOME/built\""
+    (tmp_path / "bin" / "cargo").write_text(_CARGO_RUN.replace("\n", f"\n{log}\n", 1))
+    for at in trans:
+        t, n = at.split("/")
+        [d] = (root / "Test-Corpus" / t).glob(f"*/{n}/translated")
+        (d / "Cargo.toml").write_text(f'[package]\nname = "{at}"\n')
+        c = {"bb/a_lib": "1.90.0", "zz/a_lib": "1.85.0"}.get(at)
+        if c:
+            (d / "rust-toolchain.toml").write_text(f'[toolchain]\nchannel = "{c}"\n')
+    # the c fails its vectors when the file is there
+    run_sh = battery / "Public-Tests" / "B01_synthetic" / "a_lib" / "runner" / "run.sh"
+    run_sh.write_text(_RUNNER.replace("then nosym\n", "then fail c\n"))
+
+    file = tmp_path / "translations.md"
+    trees = _tree(root), _tree(battery), _tree(tmp_path / "locks")
+
+    def run(*args: str) -> tuple[int | str, str, str]:
+        old = file.read_bytes() if file.exists() else None
+        code = _trans_main(monkeypatch, *args)
+        assert (_tree(root), _tree(battery), _tree(tmp_path / "locks")) == trees
+        if args:
+            assert (file.read_bytes() if file.exists() else None) == old, args
+        o = capsys.readouterr()
+        return code, o.out, o.err
+
+    # the whole, an unexplained difference and a stray entry outside the subset
+    _explained(tmp_path, {"T1": ["bb/cc_lib"], "T2": ["yy/a_lib"]})
+    assert run()[::2] == (1, "translations: 2 unexplained\n")
+    good = file.read_text()
+    for f in ("log", "built", "args"):
+        (home / f).unlink()
+
+    # its rows, in the file's order; a runner for the c and one for the rest
+    rows = [
+        "| aa | a_lib | 1.94.1 | pass | 3/3 (100.0%) | pass | same |  |\n",
+        "| aa | cc_lib | 1.94.1 | pass | 0/0 (n/a) | pass | same |  |\n",
+        "| bb | a_lib | 1.90.0 | fail | 2/3 (66.7%) | fail | same |  |\n",
+        "| bb | cc_lib | 1.94.1 | build failed |  | pass | differs | T1 |\n",
+        "| bb | cc_lib | error: in src/f.rs |\n",
+        "| bb | a_lib | fail | 2.json |  | 2.json | no |\n",
+    ]
+    assert all(good.count(r) == 1 for r in rows)
+    control = (
+        "a_lib: 3 passed, 0 failed, 1 not run\ncc_lib: 0 passed, 0 failed, 0 not run\n"
+    )
+    code, out, err = run("--subset")
+    assert (code, err) == (0, "translations: 0 unexplained\n")
+    assert out.startswith(control + "".join(rows) + "aa: 2 built, ")
+    assert _calls(tmp_path, "built") == sorted(
+        [f'"{at}"' for at in subset] + ['"r"'] * 3
+    )
+    assert {ln.split()[3] for ln in _calls(tmp_path)} == {"1.90.0", "1.94.1"}
+    ran = [a.split() for a in _calls(tmp_path, "args")]
+    num = {at: sum(a[3].endswith(f"/{at}") for a in ran) for at in trans}
+    assert num == {**dict.fromkeys(trans, 0), "aa/a_lib": 6, "bb/a_lib": 16}
+
+    # the committed rows, whatever the others are
+    code, out, err = run("--subset", "--check")
+    assert (code, err) == (0, "translations: 0 unexplained\n")
+    assert out.startswith(control + "aa: 2 built, ")
+    other = "| zz | a_lib | 1.85.0 | fail | 2/3 (66.7%) | pass | differs |  |\n"
+    assert good.count(other) == 1
+    file.write_text(good.replace(other, ""))
+    assert run("--subset", "--check")[0] == 0
+
+    # an outcome, a count, the published result, a cause, a failing vector, a
+    # message of each kind
+    for i, old, new in [
+        (0, "| pass | 3", "| varies | 3"),
+        (2, "2/3 (66.7%)", "1/3 (33.3%)"),
+        (0, "| pass | same", "| fail | same"),
+        (3, "T1", "T2"),
+        (5, "| 2.json |  |", "| 1.json 2.json |  |"),
+        (5, "| no |", "| yes |"),
+        (4, "src/f.rs", "src/g.rs"),
+    ]:
+        bad = rows[i].replace(old, new)
+        assert bad != rows[i]
+        file.write_text(good.replace(rows[i], bad))
+        code, out, err = run("--subset", "--check")
+        assert (code, err) == (1, "translations: 0 unexplained\n"), bad
+        assert f"-{bad}+{rows[i]}" in out, bad
+    # a row missing, and the file
+    for r in rows:
+        file.write_text(good.replace(r, ""))
+        code, out, _ = run("--subset", "--check")
+        assert code == 1 and f"\n+{r}" in out and "\n-|" not in out, r
+    file.unlink()
+    code, out, _ = run("--subset", "--check")
+    assert code == 1 and "".join(f"+{r}" for r in rows) in out
+
+    # unexplained, though the rows are the committed ones
+    _explained(tmp_path, {"T2": ["zz/a_lib"]})
+    run()
+    for args in (["--subset"], ["--subset", "--check"]):
+        code, out, err = run(*args)
+        assert code == 1 and "@@" not in out, args
+        assert err == (
+            "bb/cc_lib: unexplained, no entry\ntranslations: 1 unexplained\n"
+        ), args
+    _explained(tmp_path, {"T1": ["bb/cc_lib"]})
+    file.write_text(good)
+
+    # a vector the c fails, before any translation is built
+    (home / "nosym").write_text("")
+    _calls(tmp_path, "built")
+    code, out, err = run("--subset", "--check")
+    assert code == 1 and out.startswith("a_lib: 0 passed, 3 failed, 1 not run\n")
+    assert err.startswith("a_lib/1.json: fail: c\n")
+    assert set(_calls(tmp_path, "built")) == {'"r"'}
+
+    for args in (["aa/a_lib"], ["a_lib"], ["--lock"], ["--root", str(root)]):
+        assert run("--subset", *args)[0] == 2, args
+
+
+def test_translation_job() -> None:
+    # the workflow's job against the script, the fetch scripts and the proofs
+    # job, and the subset's rows
+    import re
+
+    import translations
+
+    def text(*p: str) -> str:
+        return Path(_ROOT, *p).read_text()
+
+    head, _, body = text(".github", "workflows", "ci.yml").partition("\njobs:\n")
+    parts = re.split(r"^  ([\w-]+):\n", body, flags=re.M)
+    jobs = dict(zip(parts[1::2], parts[2::2]))
+    names = list(jobs)
+    i = names.index("translations")
+    assert names[i - 1 : i + 2] == ["battery", "translations", "proofs"]
+    job = jobs["translations"]
+
+    def steps(j: str) -> list[str]:
+        return re.split(r"^      - ", j.partition("\n    steps:\n")[2], flags=re.M)[1:]
+
+    # its own rust, and the proofs job's the workflow's
+    own = re.findall(r"^ +RUST_VERSION: (\S+)$", job, re.M)
+    assert own == [translations._RUST]
+    everyone = re.findall(r"^  RUST_VERSION: (\S+)$", head, re.M)
+    pin = re.search(
+        r"^rust: (\S+), installed by rustup in the proofs", text("VERSIONS.md"), re.M
+    )
+    assert pin and everyone == [pin[1]] and "RUST_VERSION:" not in jobs["proofs"]
+    install = [s for s in steps(jobs["proofs"]) if s.startswith("name: install rust\n")]
+    assert len(install) == 1 and install[0] in steps(job)
+
+    assert steps(job)[-1].splitlines()[-1].strip() == (
+        "run: bash scripts/fetch_battery.sh && bash scripts/fetch_translations.sh"
+        " && python3 bench/translations.py --subset --check"
+    )
+
+    # each checkout's cache: the directory its script makes, by its commit
+    xdg = re.search(r"^      XDG_CACHE_HOME: (\S+)$", job, re.M)
+    assert xdg
+    cached = []
+    for what, key in [("battery", "battery01-lib"), ("translations", "translations")]:
+        sh = text("scripts", f"fetch_{what}.sh")
+        d = re.search(
+            r'^dir="\$\{XDG_CACHE_HOME:-\$HOME/\.cache\}/(\S+-)\$commit"$', sh, re.M
+        )
+        assert d and len(re.findall(r"^commit=\w{40}$", sh, re.M)) == 1
+        get = f"$(sed -n 's/^commit=//p' scripts/fetch_{what}.sh)"
+        assert f'echo "{what}={get}" >> "$GITHUB_OUTPUT"\n' in job
+        out = "${{ steps.pin.outputs." + what + " }}"
+        cached.append(
+            "uses: actions/cache@v4\n        with:\n"
+            f"          path: {xdg[1]}/{d[1]}{out}\n          key: {key}-{out}\n"
+        )
+    assert [s for s in steps(job) if "actions/cache" in s] == cached
+    # the battery's is the one its own job has
+    assert cached[0].replace("outputs.battery", "outputs.commit") in steps(
+        jobs["battery"]
+    )
+
+    # the subset: rows of the results, and what they show
+    md = text("bench", "battery01", "translations.md")
+    cases, trs = translations._SUBSET
+    assert (len(set(cases)), len(set(trs))) == (5, 3) and "c2rust" in trs
+    ats = {f"{t}/{n}" for t in trs for n in cases}
+    rows = {f"{r[0]}/{r[1]}": r for r in _md_rows(md, "Translations")}
+    assert ats <= set(rows)
+    kinds = {rows[at][3] for at in ats}
+    assert kinds == {"pass", "fail", "build failed"}
+    again = {at for at in ats if rows[at][3:7:2] == ["fail", "fail"]}
+    assert any(rows[at][6] == "same" for at in again)
+    assert any(os.path.exists(translations._lock(at)) for at in ats)
+    lib = _md_rows(text("bench", "battery01", "lib-results.md"), "Test cases")
+    assert {r[1] for r in lib if r[0] in cases} == {"B01_synthetic", "B01_organic"}
+    # output, a floating array and an array of structs, in the messages
+    says = "\n".join(
+        r[6] for r in _md_rows(md, "Failing and varying") if f"{r[0]}/{r[1]}" in ats
+    )
+    for pat in (r"^Stdout diff: ", r'"\w+":\[-?\d+\.\d', r'"\w+":\[\{'):
+        assert re.search(pat, says, re.M), pat
+
+
+def test_translation_counts() -> None:
+    # the counts as the docs and README.md give them
+    import translations
+    from battery import _subsection
+
+    def text(*p: str) -> str:
+        return Path(_ROOT, *p).read_text()
+
+    own = _md_rows(text("bench", "battery01", "translations.md"), "Translators")
+    num, excl, nobuild, ok, _, same, differ = (
+        sum(int(r[i]) for r in own) for i in range(1, 8)
+    )
+    assert excl == 0 and same + differ == num
+    ran = num - nobuild
+    readme = " ".join(text("README.md").split())
+    for s in (
+        f"{num:,}, by {len(own)} translators",
+        f"the {ran:,} that build",
+        f"{same:,} reproduce their published result and {differ} differ",
+        "(`bench/battery01/translations.md`)",
+    ):
+        assert s in readme, s
+    doc = " ".join(
+        _subsection(text("docs", "semantics.md"), translations._HEAD).split()
+    )
+    for s in (
+        f"each of {len(own)} translators, {num:,} crates",
+        f"of the {num:,}, {ok:,} pass, {ran - ok} fail, {nobuild} do not build",
+        f"{same:,} results are the published ones and {differ} differ",
+    ):
+        assert s in doc, s
