@@ -986,7 +986,48 @@ compatible with the function's, is `.badFnCall`, and through a null one
   so that is a note and not a trap, and it changes neither the outcome nor
   the exit status (§5.15).
 
-The test that pins this is `runDetectOracle`: on every input of every
+Detection mode also notes where the program's unsigned arithmetic wrapped
+(ADR 0046).  It is defined (6.2.5p9), so it is a note too, one a comparison
+with a translation needs: a translation that stops there instead differs
+from C on purpose only if C did wrap.
+
+- **What is noted.**  A `+`, `-` or `*` whose operands, after the usual
+  arithmetic conversions, have an unsigned type, or a unary `-` of one,
+  whose mathematical result is outside that type (`wrapsE`,
+  `CSemantics/Run.lean`).  `++`, `--` and compound assignment are these
+  operators after elaboration.
+- **What is not.**  A shift that loses bits, a conversion or a cast: none
+  is arithmetic out of range, and each has its own rule (6.5.7p4,
+  6.3.1.3p2).  So `unsigned char` or `unsigned short` arithmetic, which is
+  `int` arithmetic, is none though the store that follows reduces it.  A
+  pointer's arithmetic, which traps out of its object instead.  An operand
+  that is indeterminate or traps.  What C does not evaluate: the right
+  operand `&&` or `||` skips, and the elaborator's own checks, whose copies
+  of the program's expressions are no evaluation of it (§5.6).  The
+  library's own functions (§5.22), whose arithmetic is not the program's;
+  an argument the program passes one is.  An initializer of static storage,
+  which is set up before the first step (§5.8).
+- **Where.**  The location is the one a signed overflow there would trap at:
+  the statement's, or the loop's for a test after its body (§8).  Each is
+  noted once, however often it wraps, in the order first met (`noteWraps`,
+  `Obs.wraps`).  The expressions looked at are those the step evaluates
+  (`stepExprs`, which the call-order footprints use too), in the memory it
+  evaluates them in; a `return` or an `exit` that ends the run is such a
+  step.
+- **Who reports it.**  `crun --report` and the `--outcome` file, as `wraps`,
+  for a defined run or an exit.  `crun --detect` prints no line: a hash or a
+  checksum wraps at every turn and is right to (`docs/cli.md`).
+
+`step?`, `Step` and their theorems know nothing of it: it is the observer's,
+as the order and leak notes are, and `runObs_run` holds whatever the observer
+keeps.  Tests: `tests/locations/wraps.c` (`runWraps`), a case per operator at
+and past its last value, per place an expression can stand, and per kind not
+noted, with the lines noted in detection mode, none in defined mode, the same
+result in both and gcc's and clang's value at `-O0` and `-O2`;
+`tests/crun_test.sh`, the `wraps` key, nothing more under `--detect`, and a
+run of `main`.
+
+The test that pins the traps is `runDetectOracle`: on every input of every
 corpus program the baselines record as defined, both modes agree; on every
 input a sanitizer build flags (`bench/baseline/<name>.ub.txt`), detection
 mode traps.
@@ -3435,7 +3476,7 @@ any call depth (C11 5.1.2.2).
   stderr, nothing else, and exits with `status & 255` only when the
   program exited.  The outcome file, which the program cannot write,
   gets one JSON object: `"outcome": "exit"` with `status`, `rc` (`status
-  & 255`), `steps` and any `order` and `leaks` notes; a trap's or a
+  & 255`), `steps` and any `order`, `leaks` and `wraps` notes; a trap's or a
   limit's object, as `--report` writes it, for a run that ends otherwise,
   which exits 5 for a trap, 6 for fuel, 7 for `stuck` and 8 for the
   memory limit; or `"outcome": "rejected"` with the message, for a

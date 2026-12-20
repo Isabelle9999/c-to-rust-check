@@ -62,7 +62,8 @@ where
       some (.scalar v :: rest)
 
 private def usage := "usage: crun <file.c|dir> <fn> [--fuel N] [--steps] [--detect] [--report] [--defined] [--stdin <file>] [-I <dir>]... [--] <arg>...\n" ++
-  "       crun <file.c|dir> main --outcome <file> [--fuel N] [--detect] [--stdin <file>] [-I <dir>]... [--] <argv>..."
+  "       crun <file.c|dir> main --outcome <file> [--fuel N] [--detect] [--stdin <file>] [-I <dir>]... [--] <argv>...\n" ++
+  "unsigned arithmetic that wraps is in the report and the outcome file (wraps), with no line under --detect"
 
 -- a rejection before the run: main's in its outcome file, which the
 -- program cannot write, else on stderr
@@ -75,18 +76,20 @@ private def reject {α : Type} (out : Option String) (code : UInt8) (msg : Strin
 
 -- --report: the run as one JSON object (ADR 0018); a defined run whose
 -- result may depend on call order lists where (ADR 0021), and the blocks it
--- left allocated (7.22.3), which are a note and not a trap. a run of main
+-- left allocated (7.22.3), which are a note and not a trap, and where its
+-- unsigned arithmetic wrapped (6.2.5p9), a note too. a run of main
 -- (isMain) ends by exit with its status, rc the one a process exits with
 private def report (file : String) (n : Nat) (r : RunResult) (structs : List CStructDef)
     (notes : List (Option Loc × List String)) (leaks : List (Option Loc × Nat))
-    (isMain : Bool := false) : Lean.Json :=
+    (wraps : List (Option Loc)) (isMain : Bool := false) : Lean.Json :=
   let loc : Option Loc → Lean.Json
     | .some l => .str (locToString file l)
     | .none   => .null
   let ends := (if notes.isEmpty then [] else
         [("order", Lean.toJson (notes.map fun (l, cs) => Lean.Json.mkObj [("loc", loc l), ("calls", Lean.toJson cs)]))]) ++
-      if leaks.isEmpty then [] else
-        [("leaks", Lean.toJson (leaks.map fun (l, b) => Lean.Json.mkObj [("loc", loc l), ("bytes", Lean.toJson b)]))]
+      (if leaks.isEmpty then [] else
+        [("leaks", Lean.toJson (leaks.map fun (l, b) => Lean.Json.mkObj [("loc", loc l), ("bytes", Lean.toJson b)]))]) ++
+      if wraps.isEmpty then [] else [("wraps", Lean.toJson (wraps.map loc))]
   let exit (s : Int) : List (String × Lean.Json) :=
     [("outcome", ("exit" : Lean.Json)), ("status", Lean.toJson s), ("rc", Lean.toJson (s % 256)), ("steps", n)] ++ ends
   .mkObj (match r with
@@ -208,10 +211,10 @@ def main (args : List String) : IO Unit := do
   | .error .OutOfMemory =>
     let r : RunResult := .outOfMemory none
     if let .some f := out then
-      IO.FS.writeFile f ((report prog.file 0 r vp.prog.structs [] [] true).compress ++ "\n")
+      IO.FS.writeFile f ((report prog.file 0 r vp.prog.structs [] [] [] true).compress ++ "\n")
     else
       if steps then IO.eprintln "STEPS 0"
-      if rep then IO.println (report prog.file 0 r vp.prog.structs [] []).compress
+      if rep then IO.println (report prog.file 0 r vp.prog.structs [] [] []).compress
       else IO.println (srcNames prog.names (renderResult prog.file r vp.prog.structs))
     IO.Process.exit 8
   | .error e  => reject out 4 s!"crun: {repr e}"
@@ -229,19 +232,20 @@ def main (args : List String) : IO Unit := do
     -- main: its outcome apart, and its status & 255 the exit code only when
     -- it exited (5.1.2.2.3, 7.22.4.4p5)
     if let .some f := out then
-      IO.FS.writeFile f ((report prog.file n r vp.prog.structs notes o.leaks true).compress ++ "\n")
+      IO.FS.writeFile f ((report prog.file n r vp.prog.structs notes o.leaks o.wraps true).compress ++ "\n")
       match exitStatus r with
       | .some s => IO.Process.exit (s % 256).toNat.toUInt8
       | .none   => IO.Process.exit (code r)
     if steps then IO.eprintln s!"STEPS {n}"
     let ended := match r with | .done _ | .exited _ => true | _ => false
     -- a result another call order may change (C11 6.5.2.2p10), and the
-    -- blocks the run left allocated (7.22.3)
+    -- blocks the run left allocated (7.22.3); no line for a wrap, which is
+    -- defined and common
     if !rep && ended then
       for (l, cs) in notes do
         IO.eprintln (withLoc prog.file l s!"order-dependent: {", ".intercalate cs}")
       for (l, b) in o.leaks do
         IO.eprintln (withLoc prog.file l s!"leak: {b} bytes")
-    if rep then IO.println (report prog.file n r vp.prog.structs notes o.leaks).compress
+    if rep then IO.println (report prog.file n r vp.prog.structs notes o.leaks o.wraps).compress
     else IO.println (srcNames prog.names (renderResult prog.file r vp.prog.structs))
     IO.Process.exit (code r)

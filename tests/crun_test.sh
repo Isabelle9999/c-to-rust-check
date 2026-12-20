@@ -86,6 +86,12 @@ check "a second free traps" "heap.c:101:59: TRAP Trap.doubleFree" "5" \
 # upstream's trie_del leaks here
 check "--detect: char_trie's fixed trie_del leaves no block allocated" "893202832" "0" \
   bench/corpus/char_trie/prog.c char_trie --detect -1 2147483647
+check "--report: where unsigned arithmetic wrapped, in the order it ran" \
+  '{"outcome":"defined","result":"1","steps":125,"wraps":["wraps.c:150:9","wraps.c:10:5"]}' "0" \
+  tests/locations/wraps.c f --report 35
+check "--detect: no line for a wrap" "1" "0" tests/locations/wraps.c f --detect 35
+check "--report --defined: no wraps" '{"outcome":"defined","result":"1","steps":125}' "0" \
+  tests/locations/wraps.c f --report --defined 35
 # main: its stdout, stderr and exit code the program's alone, byte for
 # byte; the run's outcome in the --outcome file, the exit code its status
 # & 255 only when it says exit
@@ -125,6 +131,9 @@ check_main "main: a trap exits 5 too, its outcome undefined and its stderr the p
 check_main "main: an order note in the outcome, not on stderr" "0" \
   '{"order":[{"calls":["putchar","puts"],"loc":"main_mode.c:6:17"}],"outcome":"exit","rc":0,"status":0,"steps":9}' \
   'ab\n' '' tests/locations/main_mode.c x
+check_main "main: a wrap in the outcome, not on stderr" "3" \
+  '{"outcome":"exit","rc":3,"status":3,"steps":5,"wraps":["wraps.c:174:9"]}' \
+  '' '' tests/locations/wraps.c --detect
 check_main "main: its options end at its first argument" "2" \
   '{"outcome":"exit","rc":2,"status":258,"steps":37}' './driver\nx\n--fuel\n9\n' 'done\n' \
   tests/locations/entry.c x --fuel 9

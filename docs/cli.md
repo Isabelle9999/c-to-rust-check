@@ -61,7 +61,9 @@ The second form, the entry function `main`, is the program mode below.
   `[file:line:col: ]leak: <n> bytes` line on stderr per block still
   allocated when the run ends, naming the call that made it, printed
   before the result. A leak is not undefined behavior, so this is a note
-  and not a trap: stdout and the exit code are unchanged.
+  and not a trap: stdout and the exit code are unchanged. Unsigned
+  arithmetic that wraps is defined (C11 6.2.5p9) and common, so it gets no
+  line here; `--report` lists where, as `wraps`.
 - `--report` — print the run as one JSON object instead (ADR 0018), in
   detection mode. `outcome` is `defined` (with `result`, the line the run
   prints without the flag), `undefined` (with `trap`, its C11 Annex J.2
@@ -70,7 +72,11 @@ The second form, the entry function `main`, is the program mode below.
   has `steps`. A `defined` run whose result can depend on call order
   (below) also has `order`, a list of `{loc, calls}`, and one that leaves
   a block allocated also has `leaks`, a list of `{loc, bytes}`, one per
-  block, in block order. Exit codes are as without the flag. A program
+  block, in block order. One whose unsigned `+`, `-`, `*` or unary `-`
+  wrapped also has `wraps`, a list of `file:line:col` strings, each
+  statement once, in the order they first wrapped (`docs/semantics.md`
+  §5.4); a shift, a conversion and the library's own code are not listed,
+  and `--defined` lists none. Exit codes are as without the flag. A program
   rejected before the run is reported as in the table below, not as JSON.
 - `--defined` — with `--report`, the run is in defined mode, as without
   `--detect`; the report's JSON is otherwise unchanged. Without
@@ -133,7 +139,7 @@ The program and the run are kept apart:
 
 | `outcome` | Fields | Exit code |
 |---|---|---|
-| `exit` | `status` as given, `rc` (`status & 255`), `steps`, and `order` and `leaks` as under `--report` | `status & 255` |
+| `exit` | `status` as given, `rc` (`status & 255`), `steps`, and `order`, `leaks` and `wraps` as under `--report` | `status & 255` |
 | `undefined` | `trap`, `j2`, `clauses`, `loc`, `steps`, as under `--report` | **5** |
 | `resource` | `limit` (`fuel` or `memory`), `loc`, `steps` | **6** or **8** |
 | `stuck` | `steps` | **7** |
@@ -145,7 +151,7 @@ the exit code says what the program did only when the outcome file says
 stderr), and `--steps` and `--report`, which would write to the program's
 streams, are refused the same way; `--outcome` with any other entry
 function is refused too. Detection mode is `--detect`, as for a function
-run; its leak notes go to the outcome file.
+run; its leak notes and its `wraps` go to the outcome file.
 
 ```
 $ lake exe crun tests/locations/entry.c main --outcome out.json a bc

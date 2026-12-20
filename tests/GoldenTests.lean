@@ -5894,6 +5894,68 @@ private def runHeap : IO Unit := do
   if !o.leaks.isEmpty then throw (IO.userError s!"heap: f(0): expected no leaks, got {o.leaks.length}")
   IO.println "heap fixture: each allocation C defines gives the value gcc and clang give in both modes; each one it leaves undefined traps in detection mode on its line; a run's leaked blocks are reported there, with their allocation's location"
 
+-- where unsigned arithmetic wraps (C11 6.2.5p9), tests/locations/wraps.c: in
+-- detection mode the observer notes the line of each statement whose +, -, *
+-- or unary - wraps, once, in the order first met, and nothing for the cases
+-- marked none there (the last value that fits, a narrower store, a shift, a
+-- conversion, an operand && or || skips, a pointer's arithmetic, the
+-- library's own code); in defined mode it notes none. The result is the
+-- same in both modes, and the one gcc and clang give at -O0 and -O2.
+-- case 16's loop wraps at its last test, noted at the loop and not at the
+-- body's last statement; case 25's return, and main's exit, end the run
+private def runWraps : IO Unit := do
+  let src := "tests/locations/wraps.c"
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", src] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"wraps: {repr e}"))
+  -- each case's value and its lines, from case 0 on
+  let cases : List (Int × List Nat) := [(1, [18]), (1, []), (1, [20]), (1, []), (1, [22]), (1, []),
+    (1, [24]), (1, []), (1, [29]), (1, []), (3, [39]), (1, []), (0, []), (1, []), (1, []), (113, [67]),
+    (6, [74]), (6, [82]), (3, [87]), (5, [93]), (3, [99]), (4, [104]), (12, [109]), (7, [113]), (1, [118]),
+    (6, [123]), (0, [10]), (2, [127]), (0, [131]), (2, [135]), (1, []), (0, [140]), (1, [141]), (33, []),
+    (1, [145, 146]), (1, [150, 10]), (1, [157]), (14, []), (1, []), (12, [168])]
+  let obs (fn : String) (args : List Arg) (d : Bool) : IO (RunResult × List Nat) := do
+    let c ← ofExcept (initConfig vp fn args d |>.mapError (fun e => s!"wraps: {repr e}"))
+    let (_, r, o) := runObs c {} 10000
+    return (r, o.wraps.map fun l => (l.map (·.line)).getD 0)
+  for ((v, lines), k) in cases.zipIdx do
+    for (d, want) in [(false, []), (true, lines)] do
+      match ← obs "f" [.scalar (vi32 k)] d with
+      | (.done (some (.int _ v')), got) =>
+        if v' != v then throw (IO.userError s!"wraps: f({k}) detect={d}: expected {v}, got {v'}")
+        if got != want then throw (IO.userError s!"wraps: f({k}) detect={d}: expected lines {want}, got {got}")
+      | (r, _) => throw (IO.userError s!"wraps: f({k}) detect={d}: expected {v}, got {repr r}")
+  -- main with no arguments exits, its argument wrapping
+  let some m := vp.prog.functions.find? (·.name == "main") | throw (IO.userError "wraps: no main")
+  for (d, want) in [(false, []), (true, [174])] do
+    match ← obs "main" (mainArgs m []) d with
+    | (.exited 3, got) =>
+      if got != want then throw (IO.userError s!"wraps: main detect={d}: expected lines {want}, got {got}")
+    | (r, _) => throw (IO.userError s!"wraps: main detect={d}: expected exit 3, got {repr r}")
+  -- the fixture's own main prints each case it is given
+  let tmpDir := "/tmp/lean_wraps"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
+  let ks := (List.range cases.length).map toString
+  for (compilerPath, compilerName) in [("/usr/bin/gcc", "gcc"), ("/usr/bin/clang", "clang")] do
+    if !(← System.FilePath.pathExists compilerPath) then
+      throw (IO.userError s!"wraps: compiler not found: {compilerPath}")
+    for opt in ["-O0", "-O2"] do
+      let binFile := s!"{tmpDir}/t_{compilerName}{opt}"
+      let cc ← IO.Process.output { cmd := compilerPath, args :=
+        #["-std=c11", "-Wall", "-Wextra", "-Werror", opt, "-o", binFile, src] }
+      if cc.exitCode != 0 then
+        throw (IO.userError s!"wraps: {compilerName} {opt} compile failed:\n{cc.stderr}")
+      let r ← IO.Process.output { cmd := binFile, args := ks.toArray }
+      if r.exitCode != 0 then throw (IO.userError s!"wraps: {compilerName} {opt} run failed")
+      let got := r.stdout.splitOn "\n" |>.filter (!·.isEmpty)
+      let want := cases.map fun (v, _) => toString v
+      if got != want then
+        throw (IO.userError s!"wraps: {compilerName} {opt}: expected {want}, got {got}")
+      let e ← IO.Process.output { cmd := binFile, args := #[] }
+      if e.exitCode != 3 then
+        throw (IO.userError s!"wraps: {compilerName} {opt}: main exits {e.exitCode}, expected 3")
+  IO.println "wraps fixture: detection mode notes each unsigned +, -, * and unary minus that wraps, once, on its line, and nothing else"
+
 -- a function designator as a pointer value (C11 6.3.2.1p4), and a call
 -- through one (6.5.2.2p1): every case of the fixture C defines, none
 -- showing an address, gives what gcc and clang give at -O0 and -O2, and the
@@ -10818,6 +10880,7 @@ def main : IO Unit := do
   runStrtod
   runHeapOps
   runHeap
+  runWraps
   runFnPtrs
   runFnDecls
   runNoProto

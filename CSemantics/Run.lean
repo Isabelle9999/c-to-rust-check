@@ -174,12 +174,15 @@ def leaksOf (m : Mem) : List (Option Loc × Nat) :=
 -- per active frame, innermost first: its footprint so far and its finished
 -- calls' footprints by result variable; the notes, each a check's location
 -- and the calls whose order matters there; and the blocks the run left
--- allocated, in detection mode; and the run's trace
+-- allocated, in detection mode; and the run's trace; and where the program's
+-- unsigned arithmetic wrapped (6.2.5p9), in detection mode, each location
+-- once, in the order first met
 structure Obs where
   frames : List (Foot × Std.HashMap String Foot) := [(∅, ∅)]
   notes  : List (Option Loc × List String) := []
   leaks  : List (Option Loc × Nat) := []
   io     : IOState := {}
+  wraps  : List (Option Loc) := []
 
 mutual
 
@@ -224,6 +227,44 @@ def addrReads (mem : Mem) (env : Env) : CExpr → List CExpr
 termination_by e => sizeOf e
 
 end
+
+-- evaluating e wraps: some +, - or * whose converted operands have an
+-- unsigned type, or a unary - of one, has a mathematical result outside it
+-- (C11 6.2.5p9). not a pointer's arithmetic, a shift, a conversion or a
+-- cast, nor with an operand that is indeterminate or traps; not in a check
+-- (unseq, quiet), whose copies the program evaluates itself
+def wrapsE (mem : Mem) (env : Env) : CExpr → Bool
+  | .binop op l r =>
+      -- && and || evaluate r only when l does not decide
+      let skip := (op == "&&" || op == "||") &&
+        match evalExpr mem env l with
+        | .ok v => (op == "&&") == isZero v
+        | .error _ => true
+      wrapsE mem env l || (!skip && wrapsE mem env r) ||
+        (op == "+" || op == "-" || op == "*") &&
+          match evalExpr mem env l, evalExpr mem env r with
+          | .ok lv, .ok rv => match conv lv rv with
+            | (.int ty a, .int _ b) =>
+                let v := if op == "+" then a + b else if op == "-" then a - b else a * b
+                !ty.signed && (v < 0 || v > ty.maxVal x86_64)
+            | _ => false
+          | _, _ => false
+  | .unop op e =>
+      wrapsE mem env e || op == "-" &&
+        match (evalExpr mem env e).map promote with
+        | .ok (.int ty a) => !ty.signed && a != 0
+        | _ => false
+  | .index b i => wrapsE mem env b || wrapsE mem env i
+  | .deref e | .addrOf e | .cast _ e | .field e _ _ _ | .bitfield e _ _ _ _ _ => wrapsE mem env e
+  | .call _ args | .callNp _ args => args.attach.any fun ⟨a, _⟩ => wrapsE mem env a
+  | .callPtr fe args => wrapsE mem env fe || args.attach.any fun ⟨a, _⟩ => wrapsE mem env a
+  | .agg _ items => items.attach.any fun ⟨(_, _, _, _, e), _⟩ => wrapsE mem env e
+  | _ => false
+termination_by e => sizeOf e
+decreasing_by all_goals first
+  | decreasing_tactic
+  | (have := List.sizeOf_lt_of_mem ‹_ ∈ _›; simp_wf; omega)
+  | (have := List.sizeOf_lt_of_mem ‹_ ∈ _›; simp only [Prod.mk.sizeOf_spec] at *; simp_wf; omega)
 
 -- the bits an I/O call e touches as c's next step makes it (ioCall): its
 -- stream, a byte below every block (Mem.empty) at 1 for stdin, whose
@@ -354,13 +395,11 @@ def ioFoot (c : Config) : CExpr → List (Bool × Nat × Nat)
           | _, _, _ => []
   | _ => []
 
--- the bits c's next step reads and writes, in the memory the step
--- evaluates in: with the exposures of what it evaluates (step?'s seen)
-def stepFoot (c : Config) : List (Bool × Nat × Nat) :=
+-- what c's next step evaluates, what it reads, what it stores to
+def stepExprs (c : Config) : List CExpr × Option CExpr × Option CExpr :=
   -- a call evaluates its arguments
   let ev (e : CExpr) := match e with | .call _ args => args | e => [e]
-  -- what the step evaluates, what it reads, what it stores to
-  let (es, e, w) : List CExpr × Option CExpr × Option CExpr := match c.cont with
+  match c.cont with
     | .seq [] (.loop cond _ _ _) => ([cond], some cond, none)
     | .seq (s :: _) _ => match s with
       | .decl _ _ (some e) | .exprstmt e => (ev e, some e, none)
@@ -372,6 +411,11 @@ def stepFoot (c : Config) : List (Bool × Nat × Nat) :=
       | .assign _ lhs e => ([], some e, some lhs)
       | _ => ([], none, none)
     | _ => ([], none, none)
+
+-- the bits c's next step reads and writes, in the memory the step
+-- evaluates in: with the exposures of what it evaluates (step?'s seen)
+def stepFoot (c : Config) : List (Bool × Nat × Nat) :=
+  let (es, e, w) := stepExprs c
   let m := seen c.mem c.env es
   let ls := ((w.map (addrReads m c.env)).getD []) ++ ((e.map (readsE m c.env)).getD [])
   let loc (w : Bool) (lv : CExpr) := match accLoc m c.env (.intlit 1 .dec "", w, lv) with
@@ -411,6 +455,16 @@ def voidKey : Kont → Option String
     | _ => none
   | _ => none
 
+-- o's wraps with c's next step's: its location where it wraps, the one a
+-- signed overflow there would trap at; in detection mode, and not in the
+-- library's own functions, whose arithmetic is not the program's
+def noteWraps (c : Config) (o : Obs) : List (Option Loc) :=
+  if !c.env.detect || (libLoc c).isSome then o.wraps else
+  let l := trapLoc c .signedOverflow
+  if o.wraps.contains l then o.wraps else
+  let es := (stepExprs c).1
+  if es.any (wrapsE (seen c.mem c.env es) c.env) then o.wraps ++ [l] else o.wraps
+
 -- the observer across one step from c to c'
 def observe (c c' : Config) (o : Obs) : Obs :=
   match o.frames with
@@ -442,7 +496,7 @@ def observe (c c' : Config) (o : Obs) : Obs :=
              | none, none => pd) :: rest
         | _, _ => (fp, done) :: up
       else (fp, done) :: up
-    { frames, notes }
+    { frames, notes, wraps := noteWraps c o }
 
 -- the observer at the step that ends the run: the blocks left allocated,
 -- in detection mode, and in both modes the trace of the configuration the
@@ -453,15 +507,15 @@ def ending (c : Config) (o : Obs) : Obs :=
   if c.env.detect then { o with leaks := leaksOf c.mem } else o
 
 -- run with the observer: run's result (runObs_run), the steps taken, and
--- the observer
+-- the observer; a last return and exit evaluate too, so their wraps count
 def runObs (c : Config) (o : Obs) : Nat → Nat × RunResult × Obs
   | 0     => (0, .outOfFuel (outLoc c), ending c o)
   | n + 1 => match step? c with
              | none                      => (0, .stuck c, ending c o)
-             | some (.halt (.done v))    => (0, .done v, ending c o)
+             | some (.halt (.done v))    => (0, .done v, ending c { o with wraps := noteWraps c o })
              | some (.halt (.trapped t)) => (0, .trapped (libTrap c t) (trapLoc c t), ending c o)
              | some (.halt .outOfMemory) => (0, .outOfMemory (outLoc c), ending c o)
-             | some (.halt (.exit s))    => (0, .exited s, ending c o)
+             | some (.halt (.exit s))    => (0, .exited s, ending c { o with wraps := noteWraps c o })
              | some (.cont c')           =>
                  let (k, r, o') := runObs c' (observe c c' o) n
                  (k + 1, r, o')
