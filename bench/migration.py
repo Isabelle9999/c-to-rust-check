@@ -851,6 +851,16 @@ def _settle() -> None:
         raise OSError(ctypes.get_errno(), "no fixed address layout")
 
 
+def _memfd(name: str) -> int:
+    """A file in memory, from libc, as a python built on an older libc has no
+    os.memfd_create."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    fd = libc.memfd_create(name.encode(), 0)
+    if fd == -1:
+        raise OSError(ctypes.get_errno(), "no file in memory")
+    return fd
+
+
 def native_pool() -> ProcessPoolExecutor:
     """The processes that start the drivers. Spawned, as one forked would have
     this process's memory in its bound."""
@@ -890,9 +900,9 @@ def run_native(d: str, text: str, secs: int = _TIMEOUT) -> list[Out]:
     for env in _ENVS:
         # files in memory, as a disk is slow for lines
         with (
-            open(os.memfd_create("in"), "r+b", 0) as i,
-            open(os.memfd_create("out"), "r+b") as o,
-            open(os.memfd_create("err"), "r+b") as e,
+            open(_memfd("in"), "r+b", 0) as i,
+            open(_memfd("out"), "r+b") as o,
+            open(_memfd("err"), "r+b") as e,
         ):
             i.write(text.encode())
             i.seek(0)
