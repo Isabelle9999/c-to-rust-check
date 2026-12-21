@@ -12,11 +12,11 @@
       "inputs run": 1001,
       "classes": {
         "exact": "s0001-s0025 s0027-s0098 s0100-s0185 s0187-s0192 s0194-s0279 s0281-s0285 s0287-s0332 s0334-s0384 s0386-s0477 s0479-s0487 s0489-s0552 s0554-s1000 zero pattern16 pattern64",
-        "accepted by P1": "s0193 s0286 s0478 s0553",
+        "accepted by P1": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "s0186 s0280 s0333 s0385 s0488",
-        "divergence": ""
+        "divergence": "s0193 s0286 s0478 s0553"
       }
     },
     "c2saferrust": {
@@ -25,11 +25,11 @@
       "inputs run": 1001,
       "classes": {
         "exact": "s0028 s0102 s0116 s0163 s0176 s0229 s0234 s0251 s0265 s0279 s0281 s0283 s0305 s0312 s0315 s0329 s0350 s0365 s0389 s0397 s0404 s0415 s0462 s0469 s0478 s0485 s0511 s0519 s0521 s0537-s0538 s0578 s0590-s0591 s0600-s0601 s0633 s0642 s0645 s0659 s0667 s0696 s0731 s0794 s0927 s0992",
-        "accepted by P1": "s0193",
+        "accepted by P1": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "s0186 s0280 s0333 s0385 s0488",
-        "divergence": "s0001-s0025 s0027 s0029-s0098 s0100-s0101 s0103-s0115 s0117-s0162 s0164-s0175 s0177-s0185 s0187-s0192 s0194-s0228 s0230-s0233 s0235-s0250 s0252-s0264 s0266-s0278 s0282 s0284-s0304 s0306-s0311 s0313-s0314 s0316-s0328 s0330-s0332 s0334-s0349 s0351-s0364 s0366-s0384 s0386-s0388 s0390-s0396 s0398-s0403 s0405-s0414 s0416-s0461 s0463-s0468 s0470-s0477 s0479-s0484 s0486-s0487 s0489-s0510 s0512-s0518 s0520 s0522-s0536 s0539-s0577 s0579-s0589 s0592-s0599 s0602-s0632 s0634-s0641 s0643-s0644 s0646-s0658 s0660-s0666 s0668-s0695 s0697-s0730 s0732-s0793 s0795-s0926 s0928-s0991 s0993-s1000 zero pattern16 pattern64"
+        "divergence": "s0001-s0025 s0027 s0029-s0098 s0100-s0101 s0103-s0115 s0117-s0162 s0164-s0175 s0177-s0185 s0187-s0228 s0230-s0233 s0235-s0250 s0252-s0264 s0266-s0278 s0282 s0284-s0304 s0306-s0311 s0313-s0314 s0316-s0328 s0330-s0332 s0334-s0349 s0351-s0364 s0366-s0384 s0386-s0388 s0390-s0396 s0398-s0403 s0405-s0414 s0416-s0461 s0463-s0468 s0470-s0477 s0479-s0484 s0486-s0487 s0489-s0510 s0512-s0518 s0520 s0522-s0536 s0539-s0577 s0579-s0589 s0592-s0599 s0602-s0632 s0634-s0641 s0643-s0644 s0646-s0658 s0660-s0666 s0668-s0695 s0697-s0730 s0732-s0793 s0795-s0926 s0928-s0991 s0993-s1000 zero pattern16 pattern64"
       }
     },
     "claude": {
@@ -38,11 +38,11 @@
       "inputs run": 1001,
       "classes": {
         "exact": "s0001-s0025 s0027-s0098 s0100-s0185 s0187-s0192 s0194-s0279 s0281-s0285 s0287-s0332 s0334-s0384 s0386-s0477 s0479-s0487 s0489-s0552 s0554-s1000 zero pattern16 pattern64",
-        "accepted by P1": "s0193 s0286 s0478 s0553",
+        "accepted by P1": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "s0186 s0280 s0333 s0385 s0488",
-        "divergence": ""
+        "divergence": "s0193 s0286 s0478 s0553"
       }
     },
     "claude-combined": {
@@ -51,11 +51,11 @@
       "inputs run": 1001,
       "classes": {
         "exact": "s0001-s0025 s0027-s0098 s0100-s0185 s0187-s0192 s0194-s0279 s0281-s0285 s0287-s0332 s0334-s0384 s0386-s0477 s0479-s0487 s0489-s0552 s0554-s1000 zero pattern16 pattern64",
-        "accepted by P1": "s0193 s0286 s0478 s0553",
+        "accepted by P1": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "s0186 s0280 s0333 s0385 s0488",
-        "divergence": ""
+        "divergence": "s0193 s0286 s0478 s0553"
       }
     },
     "claude-cross-prompt": {
@@ -69,11 +69,11 @@
       "inputs run": 1001,
       "classes": {
         "exact": "s0001-s0025 s0027-s0098 s0100-s0185 s0187-s0192 s0194-s0279 s0281-s0285 s0287-s0332 s0334-s0384 s0386-s0477 s0479-s0487 s0489-s0552 s0554-s1000 zero pattern16 pattern64",
-        "accepted by P1": "s0193 s0286 s0478 s0553",
+        "accepted by P1": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "s0186 s0280 s0333 s0385 s0488",
-        "divergence": ""
+        "divergence": "s0193 s0286 s0478 s0553"
       }
     },
     "claude-no-features": {
@@ -82,11 +82,11 @@
       "inputs run": 1001,
       "classes": {
         "exact": "s0001-s0025 s0027-s0098 s0100-s0185 s0187-s0192 s0194-s0279 s0281-s0285 s0287-s0332 s0334-s0384 s0386-s0477 s0479-s0487 s0489-s0552 s0554-s1000 zero pattern16 pattern64",
-        "accepted by P1": "s0193 s0286 s0478 s0553",
+        "accepted by P1": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "s0186 s0280 s0333 s0385 s0488",
-        "divergence": ""
+        "divergence": "s0193 s0286 s0478 s0553"
       }
     },
     "claude-no-iter": {
@@ -95,11 +95,11 @@
       "inputs run": 1001,
       "classes": {
         "exact": "s0001-s0025 s0027-s0098 s0100-s0185 s0187-s0192 s0194-s0279 s0281-s0285 s0287-s0332 s0334-s0384 s0386-s0477 s0479-s0487 s0489-s0552 s0554-s1000 zero pattern16 pattern64",
-        "accepted by P1": "s0193 s0286 s0478 s0553",
+        "accepted by P1": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "s0186 s0280 s0333 s0385 s0488",
-        "divergence": ""
+        "divergence": "s0193 s0286 s0478 s0553"
       }
     },
     "claude-no-subtask": {
@@ -108,11 +108,11 @@
       "inputs run": 1001,
       "classes": {
         "exact": "s0001-s0025 s0027-s0098 s0100-s0185 s0187-s0192 s0194-s0279 s0281-s0285 s0287-s0332 s0334-s0384 s0386-s0477 s0479-s0487 s0489-s0552 s0554-s1000 zero pattern16 pattern64",
-        "accepted by P1": "s0193 s0286 s0478 s0553",
+        "accepted by P1": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "s0186 s0280 s0333 s0385 s0488",
-        "divergence": ""
+        "divergence": "s0193 s0286 s0478 s0553"
       }
     },
     "codex-gpt54": {
@@ -121,11 +121,11 @@
       "inputs run": 1001,
       "classes": {
         "exact": "s0001-s0025 s0027-s0098 s0100-s0185 s0187-s0192 s0194-s0279 s0281-s0285 s0287-s0332 s0334-s0384 s0386-s0477 s0479-s0487 s0489-s0552 s0554-s1000 zero pattern16 pattern64",
-        "accepted by P1": "s0193 s0286 s0478 s0553",
+        "accepted by P1": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "s0186 s0280 s0333 s0385 s0488",
-        "divergence": ""
+        "divergence": "s0193 s0286 s0478 s0553"
       }
     },
     "codex-gpt55": {
@@ -134,11 +134,11 @@
       "inputs run": 1001,
       "classes": {
         "exact": "s0001-s0025 s0027-s0098 s0100-s0185 s0187-s0192 s0194-s0279 s0281-s0285 s0287-s0332 s0334-s0384 s0386-s0477 s0479-s0487 s0489-s0552 s0554-s1000 zero pattern16 pattern64",
-        "accepted by P1": "s0193 s0286 s0478 s0553",
+        "accepted by P1": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "s0186 s0280 s0333 s0385 s0488",
-        "divergence": ""
+        "divergence": "s0193 s0286 s0478 s0553"
       }
     },
     "gemini-3.1-pro-preview": {
@@ -147,11 +147,11 @@
       "inputs run": 1001,
       "classes": {
         "exact": "s0001-s0025 s0027-s0098 s0100-s0185 s0187-s0192 s0194-s0279 s0281-s0285 s0287-s0332 s0334-s0384 s0386-s0477 s0479-s0487 s0489-s0552 s0554-s1000 zero pattern16 pattern64",
-        "accepted by P1": "s0193 s0286 s0478 s0553",
+        "accepted by P1": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "s0186 s0280 s0333 s0385 s0488",
-        "divergence": ""
+        "divergence": "s0193 s0286 s0478 s0553"
       }
     },
     "gpt-5.4": {
@@ -160,11 +160,11 @@
       "inputs run": 1001,
       "classes": {
         "exact": "s0001-s0025 s0027-s0098 s0100-s0185 s0187-s0192 s0194-s0279 s0281-s0285 s0287-s0332 s0334-s0384 s0386-s0477 s0479-s0487 s0489-s0552 s0554-s1000 zero pattern16 pattern64",
-        "accepted by P1": "s0193 s0286 s0478 s0553",
+        "accepted by P1": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "s0186 s0280 s0333 s0385 s0488",
-        "divergence": ""
+        "divergence": "s0193 s0286 s0478 s0553"
       }
     },
     "kimi": {
@@ -178,11 +178,11 @@
       "inputs run": 1001,
       "classes": {
         "exact": "s0001-s0025 s0027-s0098 s0100-s0185 s0187-s0192 s0194-s0279 s0281-s0285 s0287-s0332 s0334-s0384 s0386-s0477 s0479-s0487 s0489-s0552 s0554-s1000 zero pattern16 pattern64",
-        "accepted by P1": "s0193 s0286 s0478 s0553",
+        "accepted by P1": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "s0186 s0280 s0333 s0385 s0488",
-        "divergence": ""
+        "divergence": "s0193 s0286 s0478 s0553"
       }
     },
     "laertes": {
@@ -191,11 +191,11 @@
       "inputs run": 1001,
       "classes": {
         "exact": "s0001-s0025 s0027-s0098 s0100-s0185 s0187-s0192 s0194-s0279 s0281-s0285 s0287-s0332 s0334-s0384 s0386-s0477 s0479-s0487 s0489-s0552 s0554-s1000 zero pattern16 pattern64",
-        "accepted by P1": "s0193 s0286 s0478 s0553",
+        "accepted by P1": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "s0186 s0280 s0333 s0385 s0488",
-        "divergence": ""
+        "divergence": "s0193 s0286 s0478 s0553"
       }
     },
     "smartc2rust": {
@@ -205,6 +205,24 @@
     }
   },
   "divergence groups": [
+    {
+      "translator": "c2rust",
+      "group": 1,
+      "differs": "returns.y, nan bits",
+      "note": "differs in a NaN's bits, which C leaves unspecified (Annex F)",
+      "inputs": 4,
+      "names": "s0193 s0286 s0478 s0553",
+      "reduced from": "s0286",
+      "where": "nan returns.y",
+      "the C": "7fc00000",
+      "the translation": "7febd31c",
+      "reproducer": [
+        "reproducers/c2rust/to_barycentric_lib.json",
+        "reproducers/c2rust/to_barycentric_lib.bin"
+      ],
+      "the runner": "pass",
+      "stopped at the bound": false
+    },
     {
       "translator": "c2saferrust",
       "group": 1,
@@ -237,6 +255,240 @@
       "reproducer": [
         "reproducers/c2saferrust/to_barycentric_lib-2.json",
         "reproducers/c2saferrust/to_barycentric_lib-2.bin"
+      ],
+      "the runner": "pass",
+      "stopped at the bound": false
+    },
+    {
+      "translator": "c2saferrust",
+      "group": 3,
+      "differs": "returns.y, nan bits",
+      "note": "differs in a NaN's bits, which C leaves unspecified (Annex F)",
+      "inputs": 1,
+      "names": "s0193",
+      "reduced from": "s0193",
+      "where": "nan returns.y",
+      "the C": "ffc00123",
+      "the translation": "7fc00000",
+      "reproducer": [
+        "reproducers/c2saferrust/to_barycentric_lib-3.json",
+        "reproducers/c2saferrust/to_barycentric_lib-3.bin"
+      ],
+      "the runner": "pass",
+      "stopped at the bound": false
+    },
+    {
+      "translator": "claude",
+      "group": 1,
+      "differs": "returns.y, nan bits",
+      "note": "differs in a NaN's bits, which C leaves unspecified (Annex F)",
+      "inputs": 4,
+      "names": "s0193 s0286 s0478 s0553",
+      "reduced from": "s0286",
+      "where": "nan returns.y",
+      "the C": "7fc00000",
+      "the translation": "7febd31c",
+      "reproducer": [
+        "reproducers/claude/to_barycentric_lib.json",
+        "reproducers/claude/to_barycentric_lib.bin"
+      ],
+      "the runner": "pass",
+      "stopped at the bound": false
+    },
+    {
+      "translator": "claude-combined",
+      "group": 1,
+      "differs": "returns.y, nan bits",
+      "note": "differs in a NaN's bits, which C leaves unspecified (Annex F)",
+      "inputs": 4,
+      "names": "s0193 s0286 s0478 s0553",
+      "reduced from": "s0286",
+      "where": "nan returns.y",
+      "the C": "7fc00000",
+      "the translation": "7febd31c",
+      "reproducer": [
+        "reproducers/claude-combined/to_barycentric_lib.json",
+        "reproducers/claude-combined/to_barycentric_lib.bin"
+      ],
+      "the runner": "pass",
+      "stopped at the bound": false
+    },
+    {
+      "translator": "claude-minimal",
+      "group": 1,
+      "differs": "returns.y, nan bits",
+      "note": "differs in a NaN's bits, which C leaves unspecified (Annex F)",
+      "inputs": 4,
+      "names": "s0193 s0286 s0478 s0553",
+      "reduced from": "s0286",
+      "where": "nan returns.y",
+      "the C": "7fc00000",
+      "the translation": "7febd31c",
+      "reproducer": [
+        "reproducers/claude-minimal/to_barycentric_lib.json",
+        "reproducers/claude-minimal/to_barycentric_lib.bin"
+      ],
+      "the runner": "pass",
+      "stopped at the bound": false
+    },
+    {
+      "translator": "claude-no-features",
+      "group": 1,
+      "differs": "returns.y, nan bits",
+      "note": "differs in a NaN's bits, which C leaves unspecified (Annex F)",
+      "inputs": 4,
+      "names": "s0193 s0286 s0478 s0553",
+      "reduced from": "s0286",
+      "where": "nan returns.y",
+      "the C": "7fc00000",
+      "the translation": "7febd31c",
+      "reproducer": [
+        "reproducers/claude-no-features/to_barycentric_lib.json",
+        "reproducers/claude-no-features/to_barycentric_lib.bin"
+      ],
+      "the runner": "pass",
+      "stopped at the bound": false
+    },
+    {
+      "translator": "claude-no-iter",
+      "group": 1,
+      "differs": "returns.y, nan bits",
+      "note": "differs in a NaN's bits, which C leaves unspecified (Annex F)",
+      "inputs": 4,
+      "names": "s0193 s0286 s0478 s0553",
+      "reduced from": "s0286",
+      "where": "nan returns.y",
+      "the C": "7fc00000",
+      "the translation": "7febd31c",
+      "reproducer": [
+        "reproducers/claude-no-iter/to_barycentric_lib.json",
+        "reproducers/claude-no-iter/to_barycentric_lib.bin"
+      ],
+      "the runner": "pass",
+      "stopped at the bound": false
+    },
+    {
+      "translator": "claude-no-subtask",
+      "group": 1,
+      "differs": "returns.y, nan bits",
+      "note": "differs in a NaN's bits, which C leaves unspecified (Annex F)",
+      "inputs": 4,
+      "names": "s0193 s0286 s0478 s0553",
+      "reduced from": "s0286",
+      "where": "nan returns.y",
+      "the C": "7fc00000",
+      "the translation": "7febd31c",
+      "reproducer": [
+        "reproducers/claude-no-subtask/to_barycentric_lib.json",
+        "reproducers/claude-no-subtask/to_barycentric_lib.bin"
+      ],
+      "the runner": "pass",
+      "stopped at the bound": false
+    },
+    {
+      "translator": "codex-gpt54",
+      "group": 1,
+      "differs": "returns.y, nan bits",
+      "note": "differs in a NaN's bits, which C leaves unspecified (Annex F)",
+      "inputs": 4,
+      "names": "s0193 s0286 s0478 s0553",
+      "reduced from": "s0286",
+      "where": "nan returns.y",
+      "the C": "7fc00000",
+      "the translation": "7febd31c",
+      "reproducer": [
+        "reproducers/codex-gpt54/to_barycentric_lib.json",
+        "reproducers/codex-gpt54/to_barycentric_lib.bin"
+      ],
+      "the runner": "pass",
+      "stopped at the bound": false
+    },
+    {
+      "translator": "codex-gpt55",
+      "group": 1,
+      "differs": "returns.y, nan bits",
+      "note": "differs in a NaN's bits, which C leaves unspecified (Annex F)",
+      "inputs": 4,
+      "names": "s0193 s0286 s0478 s0553",
+      "reduced from": "s0286",
+      "where": "nan returns.y",
+      "the C": "7fc00000",
+      "the translation": "7febd31c",
+      "reproducer": [
+        "reproducers/codex-gpt55/to_barycentric_lib.json",
+        "reproducers/codex-gpt55/to_barycentric_lib.bin"
+      ],
+      "the runner": "pass",
+      "stopped at the bound": false
+    },
+    {
+      "translator": "gemini-3.1-pro-preview",
+      "group": 1,
+      "differs": "returns.y, nan bits",
+      "note": "differs in a NaN's bits, which C leaves unspecified (Annex F)",
+      "inputs": 4,
+      "names": "s0193 s0286 s0478 s0553",
+      "reduced from": "s0286",
+      "where": "nan returns.y",
+      "the C": "7fc00000",
+      "the translation": "7febd31c",
+      "reproducer": [
+        "reproducers/gemini-3.1-pro-preview/to_barycentric_lib.json",
+        "reproducers/gemini-3.1-pro-preview/to_barycentric_lib.bin"
+      ],
+      "the runner": "pass",
+      "stopped at the bound": false
+    },
+    {
+      "translator": "gpt-5.4",
+      "group": 1,
+      "differs": "returns.y, nan bits",
+      "note": "differs in a NaN's bits, which C leaves unspecified (Annex F)",
+      "inputs": 4,
+      "names": "s0193 s0286 s0478 s0553",
+      "reduced from": "s0286",
+      "where": "nan returns.y",
+      "the C": "7fc00000",
+      "the translation": "7febd31c",
+      "reproducer": [
+        "reproducers/gpt-5.4/to_barycentric_lib.json",
+        "reproducers/gpt-5.4/to_barycentric_lib.bin"
+      ],
+      "the runner": "pass",
+      "stopped at the bound": false
+    },
+    {
+      "translator": "kiro",
+      "group": 1,
+      "differs": "returns.y, nan bits",
+      "note": "differs in a NaN's bits, which C leaves unspecified (Annex F)",
+      "inputs": 4,
+      "names": "s0193 s0286 s0478 s0553",
+      "reduced from": "s0286",
+      "where": "nan returns.y",
+      "the C": "7fc00000",
+      "the translation": "7febd31c",
+      "reproducer": [
+        "reproducers/kiro/to_barycentric_lib.json",
+        "reproducers/kiro/to_barycentric_lib.bin"
+      ],
+      "the runner": "pass",
+      "stopped at the bound": false
+    },
+    {
+      "translator": "laertes",
+      "group": 1,
+      "differs": "returns.y, nan bits",
+      "note": "differs in a NaN's bits, which C leaves unspecified (Annex F)",
+      "inputs": 4,
+      "names": "s0193 s0286 s0478 s0553",
+      "reduced from": "s0286",
+      "where": "nan returns.y",
+      "the C": "7fc00000",
+      "the translation": "7febd31c",
+      "reproducer": [
+        "reproducers/laertes/to_barycentric_lib.json",
+        "reproducers/laertes/to_barycentric_lib.bin"
       ],
       "the runner": "pass",
       "stopped at the bound": false

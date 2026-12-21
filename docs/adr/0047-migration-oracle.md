@@ -173,8 +173,11 @@ The classes:
   needs a panic whose whole message is Rust's overflow check of an addition,
   subtraction, multiplication or negation, and a wrap that the semantics notes
   outside the driver. A NaN of
-  other bits is taken with the tolerance, as the runner's `null` takes it, and
-  counted apart. With no tolerance entry both are divergences.
+  other bits is not taken with the tolerance: the runner's rule takes no NaN as
+  equal, though it writes a NaN as `null`,
+  and no kind names it, so it is a divergence, grouped apart with a note that C
+  leaves a NaN's bits unspecified (Annex F), as an unspecified value is. With no
+  tolerance entry a near value is a divergence too.
 - **The kinds refused.** A sentinel for an error, a panic on a null allocation,
   and bytes taken as text are differences a translation may be allowed, but
   nothing here sees whether one happened. An entry that cannot be checked would
@@ -499,6 +502,21 @@ alone. The report written again:
 The runner passes the C of 76 reproducers, the 8 new ones among them, and fails
 each of those 8 translations; it has no result for the C of the same 6. The
 committed policy has no `wrap-panic` entry, so that change moves no input.
+
+After a second review, the same day, a NaN of other bits is a divergence with a
+note, no longer accepted with the tolerance. 53 inputs of `to_barycentric_lib`
+move, 4 of each of 13 translations and 1 of `c2saferrust`'s, all in `returns.y`;
+no other test case's file changes. The report written again:
+
+| | |
+|---|---|
+| accepted by the tolerance | 1,664 |
+| divergence | 12,054, 96 groups, 74 translations |
+| of these, a NaN's bits | 53, 14 groups |
+| published passes with a divergence | 49 |
+
+The runner passes the C of the 14 new reproducers and the translation too, as
+it writes a NaN as `null`.
 
 `tests/test_oracle.py`, offline: `test_fuzz_decode` has the bytes by hand for
 every type, the end of the data, and states encoded and decoded back;

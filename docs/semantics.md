@@ -5803,7 +5803,10 @@ applies only where its condition is observed.  Two kinds are:
   is a float, and is at most `value`, or the type's machine epsilon times the
   larger of the two, the benchmark runner's rule.  The value bounds the
   difference itself and not its ratio to the result.  A NaN where the C has a NaN
-  of other bits is accepted with these, and is counted apart.
+  of other bits is not: the runner's rule takes no NaN as equal (though it writes
+  every NaN of a state it does not compare as `null`), and C leaves a NaN's
+  sign and payload unspecified (Annex F), so such an input is a divergence,
+  grouped apart with a note, as an unspecified value is.
 - `wrap-panic`: the translation panics on Rust's own overflow check, its whole
   message `attempt to add with overflow`, or to subtract, multiply or negate, and
   the function's unsigned arithmetic wrapped in the C's run (§5.4).  Any other
@@ -5857,18 +5860,20 @@ undefined, rejects 4,627 and stops at a limit on 512.  The inputs by class:
 | class | inputs |
 |---|---|
 | exact | 708,301 |
-| accepted by P1, the tolerance | 1,717 |
+| accepted by P1, the tolerance | 1,664 |
 | undefined | 79,889 |
 | unjudged | 8,694 |
 | semantics defect | 468 |
-| divergence | 12,001 |
+| divergence | 12,054 |
 
-12,001 diverge, in 82 groups: 61 translations have a divergence, of 27 programs
-and 8 of the 17 translators, and 36 published passes are among them.  3,650 of
+12,054 diverge, in 96 groups: 74 translations have a divergence, of 27 programs
+and 15 of the 17 translators, and 49 published passes are among them.  3,650 of
 them, in 8 groups of `027_ctype_ascii_lib`, differ only in a value 7.4.1p1 leaves
-open.  The runner passes the C of 76 reproducers and fails the translation on 72,
-passes it on 4, whose function no longer has the C's signature, and has no result
-for the C of 6, which print a byte that is not UTF-8.  8,694 inputs differ where
+open, and 53, in 14 groups of `to_barycentric_lib`, in a NaN's bits.  The runner
+passes the C of 90 reproducers and fails the translation on 72, passes it on 18:
+4 whose function no longer has the C's signature, and the 14 of a NaN's bits,
+since it writes a NaN as `null`.  It has no result for the C of 6, which print a
+byte that is not UTF-8.  8,694 inputs differ where
 the semantics has no verdict, the program rejected or a run past a limit, in 70
 translations, 59 of them published passes; the report lists each, and each input
 with what the compiled C did.  An exact translation agrees on such an input.  53

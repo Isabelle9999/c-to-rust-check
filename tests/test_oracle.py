@@ -6274,8 +6274,8 @@ def test_native_compare(
             own,
             out(x="3f800001", v=f"{two}ffc00001"),
             (
-                "tolerance",
-                [("x", "3f800000", "3f800001"), ("v[1]", nan, "ffc00001")],
+                "nan",
+                [("v[1]", nan, "ffc00001"), ("x", "3f800000", "3f800001")],
             ),
         ),
         # a nan for a number
@@ -6664,7 +6664,7 @@ def test_migration_classes(tmp_path: Path) -> None:
         2: ("state", "undefined", ""),
         3: ("outcome", *off),
         4: ("tolerance", "accepted", "P1"),
-        5: ("nan", "accepted", "P1"),
+        5: ("nan", *off),
         6: ("state", *off),
         7: ("outcome", *off),
         8: ("state", *off),
@@ -6809,6 +6809,23 @@ def test_migration_classes(tmp_path: Path) -> None:
     assert not needs(Side(sides[-1].x, same), [exact])
     for outs, ds in [(crash, [exact]), ([same[0], other], []), (same, [exact, near])]:
         assert needs(Side(sides[-1].x, outs), ds)
+
+    # a nan's bits, no entry's, worse than a value near and grouped apart
+    def mk(x: str, ret: str) -> Out:
+        return same[0]._replace(state=f"9\n{x}\n{ret}\n")
+
+    cn = mk("3f000000", "7fc00000")
+    bits, close = mk("3f000000", "ffc00000"), mk("3f000001", "7fc00000")
+    both_ = mk("3f000001", "ffc00000")
+    for ts in ([bits, close], [close, bits], [both_, both_]):
+        d = judge(r, [cn, cn], ts, "t")
+        assert (d.kind, d.ds[0]) == ("nan", ("returns", "7fc00000", "ffc00000"))
+        assert classify(d, verdict(_sem_rep(9)), pol).cls == "divergence"
+        assert migration._what(d) == "returns, nan bits"
+        assert migration._note("t_lib", d).startswith("differs in a NaN's bits")
+    d = judge(r, [cn, cn], [close, close], "t")
+    assert classify(d, verdict(_sem_rep(9)), pol).entry == "P1"
+    assert (migration._what(d), migration._note("t_lib", d)) == ("x", "")
 
 
 # go's n says how it ends, what it prints not the same in every process
@@ -7990,9 +8007,10 @@ def test_migration_results() -> None:
         for w in v["semantics defects"]:
             assert w["distinct inputs"] == len(_expand(w["names"])), (n, w)
             assert w["cause"] != "unexplained", (n, w)
-        # a group of open values alone says so
+        # a group of open values alone or of nan bits says so
         for g in v["divergence groups"]:
-            assert bool(g["note"]) == g["differs"].endswith(", open value"), (n, g)
+            noted = g["differs"].endswith((", open value", ", nan bits"))
+            assert bool(g["note"]) == noted, (n, g)
 
     # every translation of the translations' results, run or not
     tm = _md_rows((d / "translations.md").read_text(), "Translations")

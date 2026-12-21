@@ -53,9 +53,10 @@ its two runs differ, which is noted; any other difference, and an input the
 driver alone refuses, stops the command.
 
 A run is compared with the C's under the same environment: exact, every bit the
-same; nan, only a nan's bits differ; tolerance, as battery_lib.py's compare has
-it with the policy's value; or what differs first, the outcome, stdout, stderr or
-the state. An input counts as the worse of its two, or apart when the C's own two
+same; tolerance, as battery_lib.py's compare has it with the policy's value; nan,
+a nan's bits differ, the rest the same or as tolerance; or what differs first,
+the outcome, stdout, stderr or the state. An input counts as the worse of its
+two, in that order, or apart when the C's own two
 runs differ: its values may not be the same the next time, as those it reads from
 a stack canary are not. One that varies in the translation alone is counted and
 also marked.
@@ -69,10 +70,10 @@ for all its translations, and is for each of them the first of these that holds:
 - agrees, exact;
 - unjudged, the program rejected or a limit reached;
 - accepted, a difference that an entry of bench/battery01/policy.json names,
-  its condition seen: floats within its tolerance, a nan's bits with them, or an
-  overflow panic where the function's unsigned arithmetic wrapped;
+  its condition seen: floats within its tolerance, or an overflow panic where
+  the function's unsigned arithmetic wrapped;
 - divergence, a difference only in a value C leaves open, which _OPEN has by
-  hand, among them and noted in its group.
+  hand, or in a nan's bits, among them and noted in its group.
 Where the semantics gives no result, what the compiled C did is told, and the
 check that the oracle's gcc sanitizer build names, for each unjudged input too.
 
@@ -292,7 +293,7 @@ _LOADER = re.compile(
     rb"|error while loading shared libraries: )"
 )
 
-# a comparison's kinds that agree, the better first, and the lines' words
+# a comparison's kinds where only floats differ, and the lines' words
 _SAME = {
     "exact": "exact",
     "nan": "with other nan bits",
@@ -1220,7 +1221,7 @@ def classify(d: Cmp, f: Found | None, pol: dict[str, Entry]) -> Cmp:
     if f.sem.out is None:
         return d._replace(cls="unjudged")
     tol, wrap = pol.get("float-tolerance"), pol.get("wrap-panic")
-    if tol and d.kind in ("tolerance", "nan"):
+    if tol and d.kind == "tolerance":
         return d._replace(cls="accepted", entry=tol.id)
     # the driver's own arithmetic is not the function's
     own = [w for w in f.sem.wraps if not w.startswith("main.c:")]
@@ -1300,7 +1301,7 @@ def compare_out(
     kind, ds = compare(q, a, b, eps=eps)
     if kind == "differs":
         return Cmp("state", ds)
-    return Cmp("tolerance" if ds else "nan", ds + nans)
+    return Cmp("tolerance" if ds and not nans else "nan", nans + ds)
 
 
 def judge(
@@ -1314,7 +1315,8 @@ def judge(
     """An input's comparison, the worse of the two environments', the first
     where they are alike."""
     both = [compare_out(r, c, t, at, eps, free) for c, t in zip(cs, ts)]
-    rank = list(_SAME)
+    # a nan's bits are accepted by no entry
+    rank = ["exact", "tolerance", "nan"]
     worst = max(
         both, key=lambda d: rank.index(d.kind) if d.kind in rank else 9 - d.open
     )
@@ -1410,13 +1412,14 @@ def run_trans(
 def _what(d: Cmp) -> str:
     """What differs in a comparison: the kinds of both outcomes, the stream, and
     whether only what C leaves open, or the field, its path without an element's
-    index."""
+    index, and whether a nan's bits."""
     where, c, t = d.ds[0]
     if d.kind == "outcome":
         return " not ".join(v.split(" ")[0] for v in (t, c))
     if d.kind in ("stdout", "stderr"):
         return f"{d.kind}, open value" if d.open else d.kind
-    return re.sub(r"\[\d+\]", "", where) or "state"
+    w = re.sub(r"\[\d+\]", "", where) or "state"
+    return f"{w}, nan bits" if d.kind == "nan" else w
 
 
 def _digits(fmt: str, v: int) -> Iterator[tuple[int, int, int]]:
@@ -2010,7 +2013,10 @@ def _diverges(ds: list[Cmp]) -> bool:
 
 
 def _note(n: str, d: Cmp) -> str:
-    """A group's note: where only a value C leaves open differs, the clause."""
+    """A group's note: where only a value C leaves open differs, the clause, and
+    where a nan's bits do."""
+    if d.kind == "nan":
+        return "differs in a NaN's bits, which C leaves unspecified (Annex F)"
     return f"differs only in a value {_OPEN[n][1]} leaves open" if d.open else ""
 
 

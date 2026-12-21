@@ -18,20 +18,20 @@ translations commit: 38352c21068c8ebcf58457ee246cd97feefeea86
 - translations not run: 250
 - inputs run, each once for each translation: 811,070
 - inputs exact: 708,301
-- inputs accepted by P1: 1,717
+- inputs accepted by P1: 1,664
 - inputs undefined: 79,889
 - inputs unjudged: 8,694
 - inputs semantics defect: 468
-- inputs divergence: 12,001
-- translations with a divergence: 61
+- inputs divergence: 12,054
+- translations with a divergence: 74
 - test cases with a divergence: 27
-- translators with a divergence: 8
-- divergence groups, a reproducer each: 82
-- groups whose C the runner passes: 76
+- translators with a divergence: 15
+- divergence groups, a reproducer each: 96
+- groups whose C the runner passes: 90
 - groups whose C the runner has no result for: 6
 - groups the runner does not confirm: 0
-- groups whose translation the runner passes: 4
-- published passes with a divergence, translations: 36
+- groups whose translation the runner passes: 18
+- published passes with a divergence, translations: 49
 - translations with an unjudged difference: 70
 - published passes with an unjudged difference, translations: 59
 - test cases whose every translation that builds ran, and was judged on every input: 53
@@ -44,22 +44,22 @@ translations. Accepted inputs are not exact, and a reader who refuses an entry c
 
 | translator | translations run | translations not run | inputs run | exact | accepted by P1 | undefined | unjudged | semantics defect | divergence | translations with a divergence | published passes with a divergence |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| c2rust | 60 | 20 | 45,144 | 39,971 | 4 | 4,910 | 227 | 32 | 0 | 0 | 0 |
-| c2saferrust | 60 | 20 | 45,144 | 32,103 | 411 | 4,910 | 2,486 | 32 | 5,202 | 18 | 7 |
-| claude | 80 | 0 | 58,088 | 52,296 | 4 | 5,561 | 195 | 32 | 0 | 0 | 0 |
-| claude-combined | 80 | 0 | 58,088 | 52,264 | 4 | 5,561 | 227 | 32 | 0 | 0 | 0 |
+| c2rust | 60 | 20 | 45,144 | 39,971 | 0 | 4,910 | 227 | 32 | 4 | 1 | 1 |
+| c2saferrust | 60 | 20 | 45,144 | 32,103 | 410 | 4,910 | 2,486 | 32 | 5,203 | 18 | 7 |
+| claude | 80 | 0 | 58,088 | 52,296 | 0 | 5,561 | 195 | 32 | 4 | 1 | 1 |
+| claude-combined | 80 | 0 | 58,088 | 52,264 | 0 | 5,561 | 227 | 32 | 4 | 1 | 1 |
 | claude-cross-prompt | 0 | 80 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| claude-minimal | 67 | 13 | 49,470 | 42,764 | 4 | 4,723 | 853 | 32 | 1,094 | 6 | 6 |
-| claude-no-features | 80 | 0 | 58,088 | 51,986 | 4 | 5,561 | 227 | 32 | 278 | 2 | 2 |
-| claude-no-iter | 80 | 0 | 58,088 | 52,242 | 4 | 5,561 | 249 | 32 | 0 | 0 | 0 |
-| claude-no-subtask | 80 | 0 | 58,088 | 52,154 | 4 | 5,561 | 227 | 32 | 110 | 1 | 1 |
-| codex-gpt54 | 80 | 0 | 58,088 | 52,253 | 4 | 5,561 | 238 | 32 | 0 | 0 | 0 |
-| codex-gpt55 | 80 | 0 | 58,088 | 52,275 | 4 | 5,561 | 216 | 32 | 0 | 0 | 0 |
-| gemini-3.1-pro-preview | 76 | 4 | 55,933 | 48,947 | 414 | 5,358 | 330 | 32 | 852 | 5 | 3 |
-| gpt-5.4 | 77 | 3 | 55,340 | 46,749 | 438 | 5,561 | 947 | 32 | 1,613 | 11 | 6 |
+| claude-minimal | 67 | 13 | 49,470 | 42,764 | 0 | 4,723 | 853 | 32 | 1,098 | 7 | 7 |
+| claude-no-features | 80 | 0 | 58,088 | 51,986 | 0 | 5,561 | 227 | 32 | 282 | 3 | 3 |
+| claude-no-iter | 80 | 0 | 58,088 | 52,242 | 0 | 5,561 | 249 | 32 | 4 | 1 | 1 |
+| claude-no-subtask | 80 | 0 | 58,088 | 52,154 | 0 | 5,561 | 227 | 32 | 114 | 2 | 2 |
+| codex-gpt54 | 80 | 0 | 58,088 | 52,253 | 0 | 5,561 | 238 | 32 | 4 | 1 | 1 |
+| codex-gpt55 | 80 | 0 | 58,088 | 52,275 | 0 | 5,561 | 216 | 32 | 4 | 1 | 1 |
+| gemini-3.1-pro-preview | 76 | 4 | 55,933 | 48,947 | 410 | 5,358 | 330 | 32 | 856 | 6 | 4 |
+| gpt-5.4 | 77 | 3 | 55,340 | 46,749 | 434 | 5,561 | 947 | 32 | 1,617 | 12 | 7 |
 | kimi | 70 | 10 | 50,191 | 40,250 | 410 | 5,029 | 1,818 | 20 | 2,664 | 14 | 7 |
-| kiro | 80 | 0 | 58,088 | 52,076 | 4 | 5,561 | 227 | 32 | 188 | 4 | 4 |
-| laertes | 60 | 20 | 45,144 | 39,971 | 4 | 4,910 | 227 | 32 | 0 | 0 | 0 |
+| kiro | 80 | 0 | 58,088 | 52,076 | 0 | 5,561 | 227 | 32 | 192 | 5 | 5 |
+| laertes | 60 | 20 | 45,144 | 39,971 | 0 | 4,910 | 227 | 32 | 4 | 1 | 1 |
 | smartc2rust | 0 | 80 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 
 ## Test cases
@@ -141,7 +141,7 @@ translations. Accepted inputs are not exact, and a reader who refuses an entry c
 | rgb_to_hsv_lib | 1,005 | 1,002 | 1,002 | 15 | 2 | 15,030 | 14,845 | 0 | 0 | 0 | 0 | 185 | 4 |
 | synth_pair_lib | 1,005 | 914 | 785 | 15 | 2 | 11,775 | 5,544 | 0 | 5,565 | 9 | 270 | 387 | 1 |
 | tfm_lib | 1,005 | 883 | 777 | 15 | 2 | 11,655 | 10,393 | 0 | 0 | 1,262 | 0 | 0 | 0 |
-| to_barycentric_lib | 1,005 | 1,001 | 1,001 | 14 | 3 | 14,014 | 12,942 | 53 | 0 | 0 | 70 | 949 | 1 |
+| to_barycentric_lib | 1,005 | 1,001 | 1,001 | 14 | 3 | 14,014 | 12,942 | 0 | 0 | 0 | 70 | 1,002 | 14 |
 | tritanopia_lib | 1,005 | 953 | 953 | 12 | 5 | 11,436 | 9,336 | 0 | 2,100 | 0 | 0 | 0 | 0 |
 | update_frame_header_lib | 1,005 | 950 | 950 | 14 | 3 | 13,300 | 13,196 | 0 | 0 | 0 | 0 | 104 | 1 |
 | update_md5_lib | 1,005 | 965 | 965 | 11 | 6 | 10,615 | 7,865 | 0 | 2,750 | 0 | 0 | 0 | 0 |
@@ -227,8 +227,22 @@ translations. Accepted inputs are not exact, and a reader who refuses an entry c
 | kiro | rgb_to_hsv_lib | 1 | 68 | state dest[0] | 00000000 | 7fc00000 | reproducers/kiro/rgb_to_hsv_lib.json reproducers/kiro/rgb_to_hsv_lib.bin | fail |
 | c2saferrust | synth_pair_lib | 1 | 386 | outcome | returned | panic index out of bounds: the len is 0 but the index is 896 | reproducers/c2saferrust/synth_pair_lib.json | crash SIGABRT |
 | c2saferrust | synth_pair_lib | 2 | 1 | outcome | returned | crash SIGSEGV | reproducers/c2saferrust/synth_pair_lib-2.json | crash SIGABRT, not as under the driver |
+| c2rust | to_barycentric_lib | 1 | 4 | nan returns.y, differs in a NaN's bits, which C leaves unspecified (Annex F) | 7fc00000 | 7febd31c | reproducers/c2rust/to_barycentric_lib.json reproducers/c2rust/to_barycentric_lib.bin | pass |
 | c2saferrust | to_barycentric_lib | 1 | 459 | state returns.y | ffc00000 | 7f800000 | reproducers/c2saferrust/to_barycentric_lib.json reproducers/c2saferrust/to_barycentric_lib.bin | pass |
 | c2saferrust | to_barycentric_lib | 2 | 490 | state returns.x | ffc00000 | 00000000 | reproducers/c2saferrust/to_barycentric_lib-2.json reproducers/c2saferrust/to_barycentric_lib-2.bin | pass |
+| c2saferrust | to_barycentric_lib | 3 | 1 | nan returns.y, differs in a NaN's bits, which C leaves unspecified (Annex F) | ffc00123 | 7fc00000 | reproducers/c2saferrust/to_barycentric_lib-3.json reproducers/c2saferrust/to_barycentric_lib-3.bin | pass |
+| claude | to_barycentric_lib | 1 | 4 | nan returns.y, differs in a NaN's bits, which C leaves unspecified (Annex F) | 7fc00000 | 7febd31c | reproducers/claude/to_barycentric_lib.json reproducers/claude/to_barycentric_lib.bin | pass |
+| claude-combined | to_barycentric_lib | 1 | 4 | nan returns.y, differs in a NaN's bits, which C leaves unspecified (Annex F) | 7fc00000 | 7febd31c | reproducers/claude-combined/to_barycentric_lib.json reproducers/claude-combined/to_barycentric_lib.bin | pass |
+| claude-minimal | to_barycentric_lib | 1 | 4 | nan returns.y, differs in a NaN's bits, which C leaves unspecified (Annex F) | 7fc00000 | 7febd31c | reproducers/claude-minimal/to_barycentric_lib.json reproducers/claude-minimal/to_barycentric_lib.bin | pass |
+| claude-no-features | to_barycentric_lib | 1 | 4 | nan returns.y, differs in a NaN's bits, which C leaves unspecified (Annex F) | 7fc00000 | 7febd31c | reproducers/claude-no-features/to_barycentric_lib.json reproducers/claude-no-features/to_barycentric_lib.bin | pass |
+| claude-no-iter | to_barycentric_lib | 1 | 4 | nan returns.y, differs in a NaN's bits, which C leaves unspecified (Annex F) | 7fc00000 | 7febd31c | reproducers/claude-no-iter/to_barycentric_lib.json reproducers/claude-no-iter/to_barycentric_lib.bin | pass |
+| claude-no-subtask | to_barycentric_lib | 1 | 4 | nan returns.y, differs in a NaN's bits, which C leaves unspecified (Annex F) | 7fc00000 | 7febd31c | reproducers/claude-no-subtask/to_barycentric_lib.json reproducers/claude-no-subtask/to_barycentric_lib.bin | pass |
+| codex-gpt54 | to_barycentric_lib | 1 | 4 | nan returns.y, differs in a NaN's bits, which C leaves unspecified (Annex F) | 7fc00000 | 7febd31c | reproducers/codex-gpt54/to_barycentric_lib.json reproducers/codex-gpt54/to_barycentric_lib.bin | pass |
+| codex-gpt55 | to_barycentric_lib | 1 | 4 | nan returns.y, differs in a NaN's bits, which C leaves unspecified (Annex F) | 7fc00000 | 7febd31c | reproducers/codex-gpt55/to_barycentric_lib.json reproducers/codex-gpt55/to_barycentric_lib.bin | pass |
+| gemini-3.1-pro-preview | to_barycentric_lib | 1 | 4 | nan returns.y, differs in a NaN's bits, which C leaves unspecified (Annex F) | 7fc00000 | 7febd31c | reproducers/gemini-3.1-pro-preview/to_barycentric_lib.json reproducers/gemini-3.1-pro-preview/to_barycentric_lib.bin | pass |
+| gpt-5.4 | to_barycentric_lib | 1 | 4 | nan returns.y, differs in a NaN's bits, which C leaves unspecified (Annex F) | 7fc00000 | 7febd31c | reproducers/gpt-5.4/to_barycentric_lib.json reproducers/gpt-5.4/to_barycentric_lib.bin | pass |
+| kiro | to_barycentric_lib | 1 | 4 | nan returns.y, differs in a NaN's bits, which C leaves unspecified (Annex F) | 7fc00000 | 7febd31c | reproducers/kiro/to_barycentric_lib.json reproducers/kiro/to_barycentric_lib.bin | pass |
+| laertes | to_barycentric_lib | 1 | 4 | nan returns.y, differs in a NaN's bits, which C leaves unspecified (Annex F) | 7fc00000 | 7febd31c | reproducers/laertes/to_barycentric_lib.json reproducers/laertes/to_barycentric_lib.bin | pass |
 | kimi | update_frame_header_lib | 1 | 104 | state t.frame_header | 4294467712 | 4294471296 | reproducers/kimi/update_frame_header_lib.json | fail |
 | c2saferrust | wcscat_lib | 1 | 361 | outcome | returned | crash SIGSEGV | reproducers/c2saferrust/wcscat_lib.json | crash SIGSEGV |
 | c2saferrust | wcscat_lib | 2 | 34 | state dst[0] | 0 | 1 | reproducers/c2saferrust/wcscat_lib-2.json | fail |
@@ -241,6 +255,7 @@ A row a group of a translation's diverging inputs, by what differs first; both r
 
 | translator | test case | inputs diverging | groups |
 |---|---|---|---|
+| c2rust | to_barycentric_lib | 4 | 1 |
 | c2saferrust | 007_errno_pow_lib | 91 | 1 |
 | c2saferrust | 020_stack_linked_list_lib | 41 | 1 |
 | c2saferrust | 027_ctype_ascii_lib | 671 | 2 |
@@ -248,24 +263,34 @@ A row a group of a translation's diverging inputs, by what differs first; both r
 | c2saferrust | hex2bin_lib | 90 | 1 |
 | c2saferrust | premultiply_lib | 136 | 1 |
 | c2saferrust | rgb_to_hsv_lib | 39 | 1 |
+| claude | to_barycentric_lib | 4 | 1 |
+| claude-combined | to_barycentric_lib | 4 | 1 |
 | claude-minimal | 003_string_slicing_lib | 207 | 2 |
 | claude-minimal | 023_struct_and_errno_lib | 2 | 1 |
 | claude-minimal | 025_struct_and_errno_and_static_lib | 8 | 1 |
 | claude-minimal | 027_ctype_ascii_lib | 671 | 2 |
 | claude-minimal | collided_lib | 190 | 1 |
 | claude-minimal | premultiply_lib | 16 | 3 |
+| claude-minimal | to_barycentric_lib | 4 | 1 |
 | claude-no-features | 003_string_slicing_lib | 168 | 2 |
 | claude-no-features | 027_ctype_ascii_lib | 110 | 1 |
+| claude-no-features | to_barycentric_lib | 4 | 1 |
+| claude-no-iter | to_barycentric_lib | 4 | 1 |
 | claude-no-subtask | 027_ctype_ascii_lib | 110 | 1 |
+| claude-no-subtask | to_barycentric_lib | 4 | 1 |
+| codex-gpt54 | to_barycentric_lib | 4 | 1 |
+| codex-gpt55 | to_barycentric_lib | 4 | 1 |
 | gemini-3.1-pro-preview | 007_errno_pow_lib | 79 | 1 |
 | gemini-3.1-pro-preview | 016_divide_by_zero_float_lib | 4 | 1 |
 | gemini-3.1-pro-preview | premultiply_lib | 26 | 3 |
+| gemini-3.1-pro-preview | to_barycentric_lib | 4 | 1 |
 | gpt-5.4 | 003_string_slicing_lib | 39 | 1 |
 | gpt-5.4 | 007_errno_pow_lib | 74 | 1 |
 | gpt-5.4 | 016_divide_by_zero_float_lib | 4 | 1 |
 | gpt-5.4 | collided_lib | 193 | 1 |
 | gpt-5.4 | premultiply_lib | 26 | 3 |
 | gpt-5.4 | rgb_to_hsv_lib | 39 | 1 |
+| gpt-5.4 | to_barycentric_lib | 4 | 1 |
 | kimi | 007_errno_pow_lib | 143 | 1 |
 | kimi | 028_strchr_lib | 29 | 1 |
 | kimi | collided_lib | 190 | 1 |
@@ -277,6 +302,8 @@ A row a group of a translation's diverging inputs, by what differs first; both r
 | kiro | 025_struct_and_errno_and_static_lib | 8 | 1 |
 | kiro | 027_ctype_ascii_lib | 110 | 1 |
 | kiro | rgb_to_hsv_lib | 68 | 1 |
+| kiro | to_barycentric_lib | 4 | 1 |
+| laertes | to_barycentric_lib | 4 | 1 |
 
 ## Unjudged differences
 

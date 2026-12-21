@@ -107,9 +107,9 @@ proved.
 - Seeded inputs beyond those vectors, for the same 80 library programs:
   59,126 distinct inputs, each run natively on the C and on the 1,110
   translations that build and have the function, 811,070 inputs in all.
-  12,001 diverge from the C where it is defined, in 82 groups, each reduced to
-  a reproducer; 61 translations have a divergence,
-  36 published passes among them. 8,694 inputs differ where the semantics has
+  12,054 diverge from the C where it is defined, in 96 groups, each reduced to
+  a reproducer; 74 translations have a divergence,
+  49 published passes among them. 8,694 inputs differ where the semantics has
   no verdict, in 70 translations, 59 of them published passes. Each undefined
   input has its Annex J.2 entry and what the compiled C did there
   (`bench/battery01/migration.md`).
