@@ -17,7 +17,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "c2saferrust": {
       "published": "fail",
@@ -30,7 +31,8 @@
         "unjudged": "s0001 s0004 s0007-s0008 s0013 s0015-s0016 s0019 s0021 s0028 s0030 s0032-s0035 s0037-s0042 s0046 s0049-s0051 s0053-s0054 s0059-s0060 s0062 s0068-s0069 s0071 s0074 s0076 s0079-s0081 s0084 s0087-s0089 s0093 s0095 s0098-s0099 s0104 s0108 s0110 s0113 s0116 s0118 s0126 s0130 s0136-s0138 s0141 s0143-s0144 s0149 s0151-s0153 s0155 s0157-s0158 s0161-s0162 s0165 s0167 s0170-s0172 s0175 s0180 s0188 s0190-s0191 s0193-s0195 s0199 s0208 s0215-s0216 s0221-s0222 s0224-s0225 s0227-s0230 s0234-s0235 s0237 s0239-s0240 s0243-s0244 s0249-s0250 s0252-s0255 s0261-s0262 s0264 s0268 s0271-s0272 s0276 s0278 s0280 s0285 s0288 s0291 s0294-s0295 s0304 s0306-s0307 s0309-s0310 s0314 s0317 s0319-s0320 s0322 s0325 s0329 s0334 s0337 s0341 s0344 s0347 s0357 s0360-s0361 s0366 s0368-s0371 s0374-s0376 s0378 s0380 s0384-s0385 s0388-s0390 s0392-s0393 s0397 s0399 s0413-s0414 s0418-s0422 s0430 s0433 s0436 s0438-s0439 s0444 s0447-s0449 s0451 s0458 s0461 s0465 s0468 s0471 s0474 s0480 s0484 s0490 s0494 s0498 s0500 s0505 s0519 s0522-s0523 s0525 s0528-s0529 s0532-s0533 s0537 s0540 s0542 s0544 s0546 s0548 s0550-s0552 s0556-s0558 s0569 s0571 s0574 s0578 s0580-s0583 s0586 s0592-s0593 s0597 s0600 s0603-s0605 s0607 s0618 s0626 s0631 s0635 s0637-s0638 s0640 s0644 s0648 s0651 s0654 s0657 s0659-s0660 s0662 s0667-s0669 s0676 s0680 s0685 s0695 s0701-s0705 s0711 s0714-s0719 s0721-s0723 s0725 s0727 s0731-s0733 s0735 s0740 s0742 s0744-s0746 s0748-s0749 s0751-s0753 s0755-s0756 s0758 s0762-s0763 s0765-s0769 s0771-s0772 s0775-s0776 s0779-s0780 s0785 s0789-s0790 s0792-s0793 s0795-s0796 s0798 s0802 s0806-s0807 s0811-s0815 s0819-s0823 s0825-s0830 s0832-s0834 s0837-s0838 s0840 s0842 s0845-s0847 s0849-s0850 s0852 s0854 s0856 s0858-s0863 s0868-s0871 s0873 s0875 s0878 s0880 s0883 s0885 s0887 s0892 s0896-s0897 s0899-s0900 s0908-s0909 s0911 s0913-s0915 s0917 s0919-s0922 s0924 s0929-s0931 s0934 s0936-s0939 s0941-s0944 s0948 s0950 s0952 s0955 s0957-s0962 s0964 s0969 s0974-s0976 s0979-s0981 s0985-s0987 s0989 s0993-s0995 s0998 s1000 pattern16 pattern64 pattern256 pattern1024",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "claude": {
       "published": "pass",
@@ -43,7 +45,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "claude-combined": {
       "published": "pass",
@@ -56,7 +59,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "claude-cross-prompt": {
       "published": "fail",
@@ -74,7 +78,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "claude-no-features": {
       "published": "pass",
@@ -87,7 +92,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "claude-no-iter": {
       "published": "pass",
@@ -100,7 +106,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "claude-no-subtask": {
       "published": "pass",
@@ -113,7 +120,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "codex-gpt54": {
       "published": "pass",
@@ -126,7 +134,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "codex-gpt55": {
       "published": "pass",
@@ -139,7 +148,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "gemini-3.1-pro-preview": {
       "published": "pass",
@@ -152,7 +162,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "gpt-5.4": {
       "published": "pass",
@@ -165,7 +176,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "kimi": {
       "published": "fail",
@@ -183,7 +195,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "laertes": {
       "published": "pass",
@@ -196,7 +209,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "smartc2rust": {
       "published": "fail",

@@ -2038,9 +2038,10 @@ def render_case(
     n: str, case: Case, trs: dict[str, Trans], cols: list[str], causes: dict[str, str]
 ) -> bytes:
     """Test case n's file: every input of each translation in its class, as
-    ranges, each group with its reproducer, each undefined input with its label
-    and each unjudged one with its verdict, what the compiled C did and the
-    sanitizer's check, and the inputs that are a defect of the semantics."""
+    ranges, each accepted one with its entry and both sides' values, each group
+    with its reproducer, each undefined input with its label and each unjudged
+    one with its verdict, what the compiled C did and the sanitizer's check, and
+    the inputs that are a defect of the semantics."""
     own: dict[str, Any] = {}
     for at, (k, why, ds) in case.trans.items():
         row: dict[str, Any] = {"published": "pass" if trs[at].passed else "fail"}
@@ -2051,6 +2052,11 @@ def render_case(
                 split[_key(d)].append(x)
             row["inputs run"] = len(ds)
             row["classes"] = {c: _ranges(xs) for c, xs in split.items()}
+            row["accepted"] = {
+                x: {"entry": d.entry, "values": [list(v) for v in d.ds]}
+                for x, d in zip(case.given, ds)
+                if d.cls == "accepted"
+            }
         else:
             row["why"] = why
         own[at.split("/")[0]] = row
@@ -2128,7 +2134,8 @@ def render(
 ) -> str:
     """The report as Markdown: the commits and the inputs, a table by translator
     and one by test case, then the divergences, the published passes with one,
-    the translations with unjudged differences, the undefined inputs, the
+    the accepted differences with their exact values, the translations with
+    unjudged differences, the undefined inputs, the
     unjudged test cases, the semantics' defects and the translations not run."""
     cols = _cols(pol)
     every = {at: v for c in report.values() for at, v in c.trans.items()}
@@ -2157,6 +2164,12 @@ def render(
         if built and all(k == "run" and xs for k, _, xs in built) and not no:
             judged.append(n)
     div = [at for at in ran if _diverges(ran[at])]
+    # those whose every group has a note
+    notes = {
+        at: [_note(at.split("/")[1], p.d) for p, _, _ in repros if p.at == at]
+        for at in div
+    }
+    noted = [at for at in div if notes[at] and all(notes[at])]
     unjd = [at for at in ran if any(d.cls == "unjudged" for d in ran[at])]
     lines = [
         "# Battery 01 of the public test corpus: the library programs' translations"
@@ -2197,6 +2210,11 @@ def render(
         "groups the runner does not confirm": len(repros) - len(ok),
         "groups whose translation the runner passes": ok.count("pass"),
         "published passes with a divergence, translations": tot[-1],
+        "translations whose every divergence is in a value C leaves unspecified": len(
+            noted
+        ),
+        "published passes whose every divergence is in a value C leaves unspecified,"
+        " translations": sum(trs[at].passed for at in noted),
         "translations with an unjudged difference": len(unjd),
         "published passes with an unjudged difference, translations": sum(
             trs[at].passed for at in unjd
@@ -2260,8 +2278,49 @@ def render(
         if at in div and trs[at].passed:
             k = sum(d.cls == "divergence" for d in ran[at])
             g = sum(p.at == at for p, _, _ in repros)
-            body.append([*at.split("/"), _num(k), str(g)])
-    lines += _table(["translator", "test case", "inputs diverging", "groups"], body)
+            only = "yes" if at in noted else "no"
+            body.append([*at.split("/"), _num(k), str(g), only])
+    head = ["translator", "test case", "inputs diverging", "groups"]
+    lines += _table([*head, "only unspecified values"], body)
+    lines += [
+        "",
+        "Only unspecified values: every group of the translation differs only in a"
+        " value C leaves unspecified, a",
+        "NaN's bits or one a clause leaves open, as its note says.",
+    ]
+    lines += ["", "## Accepted differences", ""]
+    body = []
+    for at in trs:
+        if at not in ran:
+            continue
+        given = report[at.split("/")[1]].given
+        by: dict[str, list[tuple[str, Cmp]]] = {}
+        for x, d in zip(given, ran[at]):
+            if d.cls == "accepted":
+                by.setdefault(d.entry, []).append((x, d))
+        for e, xs in by.items():
+            x, d = xs[0]
+            where, c, t = d.ds[0]
+            # of the floats, by their bits
+            far = []
+            for _, y in xs:
+                if y.kind == "tolerance":
+                    for _, v, w in y.ds:
+                        f = "f" if len(v) == 8 else "d"
+                        far.append(abs(_float(f, int(v, 16)) - _float(f, int(w, 16))))
+            most = f"{max(far):.3g}" if far else ""
+            row = [*at.split("/"), e, _num(len(xs)), x, where]
+            body.append([*row, _cut(_scrub(c)), _cut(_scrub(t)), most])
+    head = ["translator", "test case", "entry", "inputs", "first", "where", "the C"]
+    lines += _table([*head, "the translation", "largest difference"], body)
+    lines += [
+        "",
+        "A row a translation and an entry: its accepted inputs, the first of them, its"
+        " first value within the",
+        "tolerance or its outcome, both sides' exact bits or text, and the largest"
+        " absolute difference of a float.",
+        f"Each input is in {_EACH}/<test case>.json with every value that differs.",
+    ]
     lines += ["", "## Unjudged differences", ""]
     body = []
     for at in trs:

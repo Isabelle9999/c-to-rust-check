@@ -17,7 +17,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "c2saferrust": {
       "published": "pass",
@@ -30,7 +31,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "claude": {
       "published": "pass",
@@ -43,7 +45,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "claude-combined": {
       "published": "pass",
@@ -56,7 +59,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "claude-cross-prompt": {
       "published": "fail",
@@ -74,7 +78,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "claude-no-features": {
       "published": "pass",
@@ -87,7 +92,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "claude-no-iter": {
       "published": "pass",
@@ -100,7 +106,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "claude-no-subtask": {
       "published": "pass",
@@ -113,7 +120,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "codex-gpt54": {
       "published": "pass",
@@ -126,7 +134,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "codex-gpt55": {
       "published": "pass",
@@ -139,7 +148,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "gemini-3.1-pro-preview": {
       "published": "pass",
@@ -152,7 +162,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "gpt-5.4": {
       "published": "pass",
@@ -165,7 +176,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "kimi": {
       "published": "fail",
@@ -183,7 +195,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "laertes": {
       "published": "pass",
@@ -196,7 +209,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "smartc2rust": {
       "published": "fail",

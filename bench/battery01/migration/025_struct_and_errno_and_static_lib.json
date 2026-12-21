@@ -27,7 +27,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "claude-combined": {
       "published": "pass",
@@ -40,7 +41,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "claude-cross-prompt": {
       "published": "fail",
@@ -58,7 +60,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": "s0021 s0072 s0186 s0195 s0264 s0325 s0956 s0981"
-      }
+      },
+      "accepted": {}
     },
     "claude-no-features": {
       "published": "pass",
@@ -71,7 +74,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "claude-no-iter": {
       "published": "pass",
@@ -84,7 +88,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "claude-no-subtask": {
       "published": "pass",
@@ -97,7 +102,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "codex-gpt54": {
       "published": "pass",
@@ -110,7 +116,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "codex-gpt55": {
       "published": "pass",
@@ -123,7 +130,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "gemini-3.1-pro-preview": {
       "published": "pass",
@@ -136,7 +144,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "gpt-5.4": {
       "published": "fail",
@@ -149,7 +158,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": "s0021 s0072 s0104 s0107 s0110 s0123 s0125 s0151 s0154 s0158 s0163 s0169 s0171-s0172 s0182 s0186 s0191 s0195 s0199 s0202 s0211 s0215 s0221 s0235 s0237 s0239 s0242 s0252-s0253 s0255 s0257 s0264 s0266-s0267 s0269-s0270 s0275-s0276 s0281 s0286 s0290 s0299 s0303 s0308-s0310 s0314 s0319 s0325 s0327 s0332 s0335-s0336 s0345 s0362 s0364 s0368 s0370 s0372 s0379 s0392 s0399 s0403 s0413 s0430 s0433 s0451 s0453 s0460 s0464 s0469 s0474 s0479-s0480 s0486 s0494 s0496 s0509 s0517 s0523 s0525 s0531 s0536-s0539 s0544 s0546 s0553 s0565 s0573 s0581 s0590 s0593 s0595-s0596 s0602-s0603 s0623 s0625 s0637-s0638 s0644 s0649-s0650 s0652 s0670 s0681 s0684 s0695-s0697 s0713 s0718-s0719 s0732 s0739 s0743-s0744 s0749 s0759 s0764 s0768 s0770 s0795-s0796 s0808 s0811 s0815-s0816 s0825 s0827 s0829 s0831 s0841 s0846 s0852 s0872 s0881 s0887 s0895 s0899 s0904 s0910 s0919-s0921 s0923 s0927 s0937 s0939-s0941 s0949 s0956 s0981 s0987"
-      }
+      },
+      "accepted": {}
     },
     "kimi": {
       "published": "fail",
@@ -162,7 +172,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": "s0021 s0072 s0104 s0107 s0110 s0123 s0125 s0151 s0154 s0158 s0163 s0169 s0171-s0172 s0182 s0186 s0191 s0195 s0199 s0202 s0211 s0215 s0221 s0235 s0237 s0239 s0242 s0252-s0253 s0255 s0257 s0264 s0266-s0267 s0269-s0270 s0275-s0276 s0281 s0286 s0290 s0299 s0303 s0308-s0310 s0314 s0319 s0325 s0327 s0332 s0335-s0336 s0345 s0362 s0364 s0368 s0370 s0372 s0379 s0392 s0399 s0403 s0413 s0428 s0430 s0433 s0435 s0451 s0453 s0460 s0464 s0469 s0474 s0479-s0480 s0486 s0494 s0496 s0509 s0517 s0523 s0525 s0531 s0536-s0539 s0544 s0546 s0553 s0565 s0573 s0581 s0590 s0593 s0595-s0596 s0602-s0603 s0608 s0623 s0625 s0637-s0638 s0644 s0649-s0650 s0652 s0670 s0681 s0684 s0695-s0697 s0713 s0718-s0719 s0732 s0739 s0743-s0744 s0749 s0759 s0764 s0768 s0770 s0778 s0795-s0796 s0808 s0811 s0815-s0816 s0825 s0827 s0829 s0831 s0841 s0846 s0852 s0872 s0881 s0887 s0895 s0899 s0904 s0910 s0919-s0921 s0923 s0927 s0937 s0939-s0941 s0949 s0956 s0981 s0987"
-      }
+      },
+      "accepted": {}
     },
     "kiro": {
       "published": "pass",
@@ -175,7 +186,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": "s0021 s0072 s0186 s0195 s0264 s0325 s0956 s0981"
-      }
+      },
+      "accepted": {}
     },
     "laertes": {
       "published": "pass",

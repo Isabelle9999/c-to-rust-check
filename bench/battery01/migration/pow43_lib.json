@@ -17,7 +17,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "c2saferrust": {
       "published": "pass",
@@ -30,7 +31,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "claude": {
       "published": "pass",
@@ -43,7 +45,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "claude-combined": {
       "published": "pass",
@@ -56,7 +59,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "claude-cross-prompt": {
       "published": "fail",
@@ -79,7 +83,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "claude-no-iter": {
       "published": "pass",
@@ -92,7 +97,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "claude-no-subtask": {
       "published": "pass",
@@ -105,7 +111,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "codex-gpt54": {
       "published": "pass",
@@ -118,7 +125,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "codex-gpt55": {
       "published": "pass",
@@ -131,7 +139,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "gemini-3.1-pro-preview": {
       "published": "pass",
@@ -144,7 +153,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "gpt-5.4": {
       "published": "fail",
@@ -157,6 +167,248 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
+      },
+      "accepted": {
+        "s0112": {
+          "entry": "P1",
+          "values": [
+            [
+              "returns",
+              "44cd4e7f",
+              "44cd4e80"
+            ]
+          ]
+        },
+        "s0187": {
+          "entry": "P1",
+          "values": [
+            [
+              "returns",
+              "42edbd20",
+              "42edbd1f"
+            ]
+          ]
+        },
+        "s0227": {
+          "entry": "P1",
+          "values": [
+            [
+              "returns",
+              "44cb2ff5",
+              "44cb2ff6"
+            ]
+          ]
+        },
+        "s0259": {
+          "entry": "P1",
+          "values": [
+            [
+              "returns",
+              "46cee654",
+              "46cee655"
+            ]
+          ]
+        },
+        "s0410": {
+          "entry": "P1",
+          "values": [
+            [
+              "returns",
+              "44cd4e7f",
+              "44cd4e80"
+            ]
+          ]
+        },
+        "s0438": {
+          "entry": "P1",
+          "values": [
+            [
+              "returns",
+              "45017056",
+              "45017057"
+            ]
+          ]
+        },
+        "s0555": {
+          "entry": "P1",
+          "values": [
+            [
+              "returns",
+              "44cd4e7f",
+              "44cd4e80"
+            ]
+          ]
+        },
+        "s0662": {
+          "entry": "P1",
+          "values": [
+            [
+              "returns",
+              "4613f904",
+              "4613f905"
+            ]
+          ]
+        },
+        "s0761": {
+          "entry": "P1",
+          "values": [
+            [
+              "returns",
+              "44cb2ff5",
+              "44cb2ff6"
+            ]
+          ]
+        },
+        "s0763": {
+          "entry": "P1",
+          "values": [
+            [
+              "returns",
+              "46cb2ff5",
+              "46cb2ff6"
+            ]
+          ]
+        },
+        "s0791": {
+          "entry": "P1",
+          "values": [
+            [
+              "returns",
+              "46cb2ff5",
+              "46cb2ff6"
+            ]
+          ]
+        },
+        "s0804": {
+          "entry": "P1",
+          "values": [
+            [
+              "returns",
+              "46cb2ff5",
+              "46cb2ff6"
+            ]
+          ]
+        },
+        "s0813": {
+          "entry": "P1",
+          "values": [
+            [
+              "returns",
+              "44c912d4",
+              "44c912d5"
+            ]
+          ]
+        },
+        "s0819": {
+          "entry": "P1",
+          "values": [
+            [
+              "returns",
+              "44fb098e",
+              "44fb098f"
+            ]
+          ]
+        },
+        "s0825": {
+          "entry": "P1",
+          "values": [
+            [
+              "returns",
+              "42cb2ff5",
+              "42cb2ff6"
+            ]
+          ]
+        },
+        "s0833": {
+          "entry": "P1",
+          "values": [
+            [
+              "returns",
+              "46cb2ff5",
+              "46cb2ff6"
+            ]
+          ]
+        },
+        "s0838": {
+          "entry": "P1",
+          "values": [
+            [
+              "returns",
+              "46cb2ff5",
+              "46cb2ff6"
+            ]
+          ]
+        },
+        "s0847": {
+          "entry": "P1",
+          "values": [
+            [
+              "returns",
+              "44fb098e",
+              "44fb098f"
+            ]
+          ]
+        },
+        "s0854": {
+          "entry": "P1",
+          "values": [
+            [
+              "returns",
+              "44fb098e",
+              "44fb098f"
+            ]
+          ]
+        },
+        "s0856": {
+          "entry": "P1",
+          "values": [
+            [
+              "returns",
+              "42cb2ff5",
+              "42cb2ff6"
+            ]
+          ]
+        },
+        "s0864": {
+          "entry": "P1",
+          "values": [
+            [
+              "returns",
+              "44cd4e7f",
+              "44cd4e80"
+            ]
+          ]
+        },
+        "s0913": {
+          "entry": "P1",
+          "values": [
+            [
+              "returns",
+              "44fb098e",
+              "44fb098f"
+            ]
+          ]
+        },
+        "s0921": {
+          "entry": "P1",
+          "values": [
+            [
+              "returns",
+              "44fb098e",
+              "44fb098f"
+            ]
+          ]
+        },
+        "s0996": {
+          "entry": "P1",
+          "values": [
+            [
+              "returns",
+              "4413f904",
+              "4413f905"
+            ]
+          ]
+        }
       }
     },
     "kimi": {
@@ -170,7 +422,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "kiro": {
       "published": "pass",
@@ -183,7 +436,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "laertes": {
       "published": "pass",
@@ -196,7 +450,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "smartc2rust": {
       "published": "fail",

@@ -17,7 +17,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "c2saferrust": {
       "published": "pass",
@@ -30,7 +31,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": "s0083 s0105 s0146 s0170 s0217 s0232 s0264 s0298 s0311 s0355 s0431 s0468 s0480 s0485 s0487 s0495 s0499 s0509 s0517 s0556 s0558 s0571 s0585-s0586 s0593 s0626 s0631 s0658 s0682 s0686 s0695 s0700 s0766 s0858 s0872-s0873 s0922 s0995 s1000"
-      }
+      },
+      "accepted": {}
     },
     "claude": {
       "published": "pass",
@@ -43,7 +45,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "claude-combined": {
       "published": "pass",
@@ -56,7 +59,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "claude-cross-prompt": {
       "published": "fail",
@@ -74,7 +78,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "claude-no-features": {
       "published": "pass",
@@ -87,7 +92,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "claude-no-iter": {
       "published": "pass",
@@ -100,7 +106,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "claude-no-subtask": {
       "published": "pass",
@@ -113,7 +120,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "codex-gpt54": {
       "published": "pass",
@@ -126,7 +134,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "codex-gpt55": {
       "published": "pass",
@@ -139,7 +148,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "gemini-3.1-pro-preview": {
       "published": "pass",
@@ -152,7 +162,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "gpt-5.4": {
       "published": "pass",
@@ -165,7 +176,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": "s0083 s0105 s0146 s0170 s0217 s0232 s0264 s0298 s0311 s0355 s0431 s0468 s0480 s0485 s0487 s0495 s0499 s0509 s0517 s0556 s0558 s0571 s0585-s0586 s0593 s0626 s0631 s0658 s0682 s0686 s0695 s0700 s0766 s0858 s0872-s0873 s0922 s0995 s1000"
-      }
+      },
+      "accepted": {}
     },
     "kimi": {
       "published": "pass",
@@ -178,7 +190,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": "s0083 s0105 s0146 s0170 s0217 s0232 s0264 s0298 s0311 s0355 s0431 s0468 s0480 s0485 s0487 s0495 s0499 s0509 s0517 s0556 s0558 s0571 s0585-s0586 s0593 s0626 s0631 s0658 s0682 s0686 s0695 s0700 s0766 s0858 s0872-s0873 s0922 s0995 s1000"
-      }
+      },
+      "accepted": {}
     },
     "kiro": {
       "published": "pass",
@@ -191,7 +204,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": "s0083 s0105 s0146 s0170 s0176 s0205 s0217-s0218 s0232 s0253 s0257 s0264 s0286 s0294 s0298 s0311 s0323 s0355 s0410 s0428 s0431 s0433 s0445 s0462 s0466 s0468 s0480 s0482 s0485 s0487 s0495 s0499 s0509 s0517 s0519 s0536 s0556 s0558 s0571 s0585-s0586 s0593 s0610 s0614-s0616 s0620 s0626 s0631 s0658 s0682 s0686 s0689 s0695 s0700 s0748 s0766 s0794 s0831 s0846 s0858 s0872-s0873 s0886 s0922 s0938 s0995 s1000"
-      }
+      },
+      "accepted": {}
     },
     "laertes": {
       "published": "pass",
@@ -204,7 +218,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "smartc2rust": {
       "published": "fail",

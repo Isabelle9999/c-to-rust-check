@@ -32,6 +32,8 @@ translations commit: 38352c21068c8ebcf58457ee246cd97feefeea86
 - groups the runner does not confirm: 0
 - groups whose translation the runner passes: 18
 - published passes with a divergence, translations: 49
+- translations whose every divergence is in a value C leaves unspecified: 16
+- published passes whose every divergence is in a value C leaves unspecified, translations: 16
 - translations with an unjudged difference: 70
 - published passes with an unjudged difference, translations: 59
 - test cases whose every translation that builds ran, and was judged on every input: 53
@@ -253,57 +255,74 @@ A row a group of a translation's diverging inputs, by what differs first; both r
 
 ## Published passes with a divergence
 
-| translator | test case | inputs diverging | groups |
-|---|---|---|---|
-| c2rust | to_barycentric_lib | 4 | 1 |
-| c2saferrust | 007_errno_pow_lib | 91 | 1 |
-| c2saferrust | 020_stack_linked_list_lib | 41 | 1 |
-| c2saferrust | 027_ctype_ascii_lib | 671 | 2 |
-| c2saferrust | hdr_bitrate_lib | 217 | 1 |
-| c2saferrust | hex2bin_lib | 90 | 1 |
-| c2saferrust | premultiply_lib | 136 | 1 |
-| c2saferrust | rgb_to_hsv_lib | 39 | 1 |
-| claude | to_barycentric_lib | 4 | 1 |
-| claude-combined | to_barycentric_lib | 4 | 1 |
-| claude-minimal | 003_string_slicing_lib | 207 | 2 |
-| claude-minimal | 023_struct_and_errno_lib | 2 | 1 |
-| claude-minimal | 025_struct_and_errno_and_static_lib | 8 | 1 |
-| claude-minimal | 027_ctype_ascii_lib | 671 | 2 |
-| claude-minimal | collided_lib | 190 | 1 |
-| claude-minimal | premultiply_lib | 16 | 3 |
-| claude-minimal | to_barycentric_lib | 4 | 1 |
-| claude-no-features | 003_string_slicing_lib | 168 | 2 |
-| claude-no-features | 027_ctype_ascii_lib | 110 | 1 |
-| claude-no-features | to_barycentric_lib | 4 | 1 |
-| claude-no-iter | to_barycentric_lib | 4 | 1 |
-| claude-no-subtask | 027_ctype_ascii_lib | 110 | 1 |
-| claude-no-subtask | to_barycentric_lib | 4 | 1 |
-| codex-gpt54 | to_barycentric_lib | 4 | 1 |
-| codex-gpt55 | to_barycentric_lib | 4 | 1 |
-| gemini-3.1-pro-preview | 007_errno_pow_lib | 79 | 1 |
-| gemini-3.1-pro-preview | 016_divide_by_zero_float_lib | 4 | 1 |
-| gemini-3.1-pro-preview | premultiply_lib | 26 | 3 |
-| gemini-3.1-pro-preview | to_barycentric_lib | 4 | 1 |
-| gpt-5.4 | 003_string_slicing_lib | 39 | 1 |
-| gpt-5.4 | 007_errno_pow_lib | 74 | 1 |
-| gpt-5.4 | 016_divide_by_zero_float_lib | 4 | 1 |
-| gpt-5.4 | collided_lib | 193 | 1 |
-| gpt-5.4 | premultiply_lib | 26 | 3 |
-| gpt-5.4 | rgb_to_hsv_lib | 39 | 1 |
-| gpt-5.4 | to_barycentric_lib | 4 | 1 |
-| kimi | 007_errno_pow_lib | 143 | 1 |
-| kimi | 028_strchr_lib | 29 | 1 |
-| kimi | collided_lib | 190 | 1 |
-| kimi | flip_horizontal_lib | 106 | 1 |
-| kimi | premultiply_lib | 125 | 1 |
-| kimi | read_side_info_lib | 13 | 1 |
-| kimi | rgb_to_hsv_lib | 39 | 1 |
-| kiro | 023_struct_and_errno_lib | 2 | 1 |
-| kiro | 025_struct_and_errno_and_static_lib | 8 | 1 |
-| kiro | 027_ctype_ascii_lib | 110 | 1 |
-| kiro | rgb_to_hsv_lib | 68 | 1 |
-| kiro | to_barycentric_lib | 4 | 1 |
-| laertes | to_barycentric_lib | 4 | 1 |
+| translator | test case | inputs diverging | groups | only unspecified values |
+|---|---|---|---|---|
+| c2rust | to_barycentric_lib | 4 | 1 | yes |
+| c2saferrust | 007_errno_pow_lib | 91 | 1 | no |
+| c2saferrust | 020_stack_linked_list_lib | 41 | 1 | no |
+| c2saferrust | 027_ctype_ascii_lib | 671 | 2 | no |
+| c2saferrust | hdr_bitrate_lib | 217 | 1 | no |
+| c2saferrust | hex2bin_lib | 90 | 1 | no |
+| c2saferrust | premultiply_lib | 136 | 1 | no |
+| c2saferrust | rgb_to_hsv_lib | 39 | 1 | no |
+| claude | to_barycentric_lib | 4 | 1 | yes |
+| claude-combined | to_barycentric_lib | 4 | 1 | yes |
+| claude-minimal | 003_string_slicing_lib | 207 | 2 | no |
+| claude-minimal | 023_struct_and_errno_lib | 2 | 1 | no |
+| claude-minimal | 025_struct_and_errno_and_static_lib | 8 | 1 | no |
+| claude-minimal | 027_ctype_ascii_lib | 671 | 2 | no |
+| claude-minimal | collided_lib | 190 | 1 | no |
+| claude-minimal | premultiply_lib | 16 | 3 | no |
+| claude-minimal | to_barycentric_lib | 4 | 1 | yes |
+| claude-no-features | 003_string_slicing_lib | 168 | 2 | no |
+| claude-no-features | 027_ctype_ascii_lib | 110 | 1 | yes |
+| claude-no-features | to_barycentric_lib | 4 | 1 | yes |
+| claude-no-iter | to_barycentric_lib | 4 | 1 | yes |
+| claude-no-subtask | 027_ctype_ascii_lib | 110 | 1 | yes |
+| claude-no-subtask | to_barycentric_lib | 4 | 1 | yes |
+| codex-gpt54 | to_barycentric_lib | 4 | 1 | yes |
+| codex-gpt55 | to_barycentric_lib | 4 | 1 | yes |
+| gemini-3.1-pro-preview | 007_errno_pow_lib | 79 | 1 | no |
+| gemini-3.1-pro-preview | 016_divide_by_zero_float_lib | 4 | 1 | no |
+| gemini-3.1-pro-preview | premultiply_lib | 26 | 3 | no |
+| gemini-3.1-pro-preview | to_barycentric_lib | 4 | 1 | yes |
+| gpt-5.4 | 003_string_slicing_lib | 39 | 1 | no |
+| gpt-5.4 | 007_errno_pow_lib | 74 | 1 | no |
+| gpt-5.4 | 016_divide_by_zero_float_lib | 4 | 1 | no |
+| gpt-5.4 | collided_lib | 193 | 1 | no |
+| gpt-5.4 | premultiply_lib | 26 | 3 | no |
+| gpt-5.4 | rgb_to_hsv_lib | 39 | 1 | no |
+| gpt-5.4 | to_barycentric_lib | 4 | 1 | yes |
+| kimi | 007_errno_pow_lib | 143 | 1 | no |
+| kimi | 028_strchr_lib | 29 | 1 | no |
+| kimi | collided_lib | 190 | 1 | no |
+| kimi | flip_horizontal_lib | 106 | 1 | no |
+| kimi | premultiply_lib | 125 | 1 | no |
+| kimi | read_side_info_lib | 13 | 1 | no |
+| kimi | rgb_to_hsv_lib | 39 | 1 | no |
+| kiro | 023_struct_and_errno_lib | 2 | 1 | no |
+| kiro | 025_struct_and_errno_and_static_lib | 8 | 1 | no |
+| kiro | 027_ctype_ascii_lib | 110 | 1 | yes |
+| kiro | rgb_to_hsv_lib | 68 | 1 | no |
+| kiro | to_barycentric_lib | 4 | 1 | yes |
+| laertes | to_barycentric_lib | 4 | 1 | yes |
+
+Only unspecified values: every group of the translation differs only in a value C leaves unspecified, a
+NaN's bits or one a clause leaves open, as its note says.
+
+## Accepted differences
+
+| translator | test case | entry | inputs | first | where | the C | the translation | largest difference |
+|---|---|---|---|---|---|---|---|---|
+| c2saferrust | contrast_ratio_lib | P1 | 410 | s0001 | returns | 3f9f36ab | 3f9f36ad | 0.00195 |
+| gemini-3.1-pro-preview | contrast_ratio_lib | P1 | 410 | s0001 | returns | 3f9f36ab | 3f9f36ad | 0.00195 |
+| gpt-5.4 | contrast_ratio_lib | P1 | 410 | s0001 | returns | 3f9f36ab | 3f9f36ad | 0.00195 |
+| gpt-5.4 | pow43_lib | P1 | 24 | s0112 | returns | 44cd4e7f | 44cd4e80 | 0.00195 |
+| kimi | contrast_ratio_lib | P1 | 410 | s0001 | returns | 3f9f36ab | 3f9f36ad | 0.00195 |
+
+A row a translation and an entry: its accepted inputs, the first of them, its first value within the
+tolerance or its outcome, both sides' exact bits or text, and the largest absolute difference of a float.
+Each input is in migration/<test case>.json with every value that differs.
 
 ## Unjudged differences
 

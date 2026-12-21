@@ -17,7 +17,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "c2saferrust": {
       "published": "pass",
@@ -30,7 +31,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": "s0101 s0106-s0107 s0116 s0125 s0139 s0143 s0147 s0152-s0153 s0158 s0161-s0163 s0169-s0170 s0176 s0183 s0190 s0192 s0196 s0198 s0200 s0202 s0215 s0217 s0221 s0223 s0236 s0242-s0245 s0250 s0258 s0274 s0292 s0295 s0297 s0305 s0326 s0346 s0358 s0367 s0373 s0381 s0388-s0389 s0392 s0397 s0403 s0408 s0416 s0438 s0443-s0444 s0453 s0457 s0464 s0467 s0473 s0480 s0484 s0497 s0507-s0508 s0526 s0529 s0537 s0546 s0548 s0552-s0554 s0556-s0558 s0564 s0574 s0577 s0590-s0591 s0594 s0608 s0611 s0621 s0636 s0639 s0650 s0659 s0682-s0683 s0685 s0689-s0691 s0695 s0697-s0698 s0703 s0706-s0707 s0709-s0710 s0716-s0717 s0719 s0721 s0725 s0730-s0732 s0737 s0740-s0745 s0748-s0749 s0752-s0755 s0757-s0760 s0764 s0767 s0771 s0774 s0777-s0778 s0781 s0783 s0786 s0790-s0791 s0793 s0798 s0802-s0803 s0806 s0809 s0811 s0813-s0814 s0816 s0819 s0821 s0825-s0826 s0828 s0830 s0833 s0835-s0836 s0838 s0842 s0846 s0848-s0849 s0851-s0853 s0856-s0857 s0859-s0860 s0864 s0866 s0868-s0869 s0875-s0877 s0879 s0881 s0890 s0892 s0895 s0897-s0898 s0901 s0906 s0908 s0910 s0913 s0917-s0918 s0920-s0921 s0924 s0928 s0932 s0936-s0937 s0939 s0946 s0955 s0959-s0960 s0963-s0964 s0967-s0968 s0972 s0974 s0977 s0991-s0994 s0997 s1000"
-      }
+      },
+      "accepted": {}
     },
     "claude": {
       "published": "pass",
@@ -43,7 +45,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "claude-combined": {
       "published": "pass",
@@ -56,7 +59,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "claude-cross-prompt": {
       "published": "fail",
@@ -74,7 +78,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "claude-no-features": {
       "published": "pass",
@@ -87,7 +92,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "claude-no-iter": {
       "published": "pass",
@@ -100,7 +106,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "claude-no-subtask": {
       "published": "pass",
@@ -113,7 +120,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "codex-gpt54": {
       "published": "pass",
@@ -126,7 +134,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "codex-gpt55": {
       "published": "pass",
@@ -139,7 +148,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "gemini-3.1-pro-preview": {
       "published": "pass",
@@ -152,7 +162,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "gpt-5.4": {
       "published": "pass",
@@ -165,7 +176,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "kimi": {
       "published": "pass",
@@ -178,7 +190,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "kiro": {
       "published": "pass",
@@ -191,7 +204,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "laertes": {
       "published": "pass",
@@ -204,7 +218,8 @@
         "unjudged": "",
         "semantics defect": "",
         "divergence": ""
-      }
+      },
+      "accepted": {}
     },
     "smartc2rust": {
       "published": "fail",

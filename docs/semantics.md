@@ -5818,7 +5818,10 @@ observes its condition: a sentinel value that becomes an `Err`, a null pointer
 from an allocation that becomes a panic, and bytes that become text.  So is an
 unknown kind or key, a repeated id or kind, and a value that is not a positive
 number.  The committed file has one entry, the benchmark's tolerance, 1e-6.  The
-exact comparison is printed beside an accepted one.
+exact results are reported beside an accepted one: the report's file of the test
+case has each accepted input with its entry and each value that differs, its path
+and both sides' bits, and `migration.md` a row a translation and entry, with the
+first such input's bits and the largest absolute difference.
 
 **What the compiled C did.** For an input on which the semantics gives no result,
 the report says how the compiled C ended, what it printed and each field of the
@@ -5837,11 +5840,13 @@ The corpus's own runner then runs it, and must pass the C on it.
 
 **The report.** `bench/battery01/migration.md` has the counts by translator and
 by test case, each class beside the exact count, every group with its
-reproducer, the published passes that have a divergence, the undefined inputs
-by trap and place with what the compiled C did, the translations with unjudged
-differences, the unjudged test cases, the defects and the translations not run.
-`bench/battery01/migration/<test case>.json` has every input of every
-translation in its class, names as ranges of files in a row, each undefined
+reproducer, the published passes that have a divergence and whether each differs
+only in values C leaves unspecified, the accepted differences with their exact
+values, the undefined inputs by trap and place with what the compiled C did, the
+translations with unjudged differences, the unjudged test cases, the defects and
+the translations not run.  `bench/battery01/migration/<test case>.json` has every
+input of every translation in its class, names as ranges of files in a row, each
+accepted input with its entry and both sides' values, each undefined
 input with its trap, J.2 entry, place, what the compiled C did and the
 sanitizer's check, and each unjudged input with its verdict, what the compiled
 C did and the check.  The reproducers are in
@@ -5869,7 +5874,9 @@ undefined, rejects 4,627 and stops at a limit on 512.  The inputs by class:
 12,054 diverge, in 96 groups: 74 translations have a divergence, of 27 programs
 and 15 of the 17 translators, and 49 published passes are among them.  3,650 of
 them, in 8 groups of `027_ctype_ascii_lib`, differ only in a value 7.4.1p1 leaves
-open, and 53, in 14 groups of `to_barycentric_lib`, in a NaN's bits.  The runner
+open, and 53, in 14 groups of `to_barycentric_lib`, in a NaN's bits: 16
+translations differ only in a value C leaves unspecified, 16 published passes
+among those, and are not shown to have a translation bug.  The runner
 passes the C of 90 reproducers and fails the translation on 72, passes it on 18:
 4 whose function no longer has the C's signature, and the 14 of a NaN's bits,
 since it writes a NaN as `null`.  It has no result for the C of 6, which print a

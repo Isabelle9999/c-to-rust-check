@@ -7649,7 +7649,7 @@ def test_migration_report(
     read["bb"]["a_lib"] = tr._replace(passed=False)
     monkeypatch.setattr(migration, "read_all", lambda *_: read)
     ex = Cmp("exact", [], cls="agrees")
-    near = Cmp("tolerance", [("x", "1", "2")], cls="accepted", entry="P1")
+    near = Cmp("tolerance", [("x", "3f800000", "3f800001")], cls="accepted", entry="P1")
     off = Cmp("state", [("n", "6", "7")], cls="divergence")
     said = Cmp("stdout", [("line 1", "'a'", "'0x7ffd1234'")], cls="divergence")
     und = Cmp("state", [("n", "6", "0")], cls="undefined")
@@ -7724,6 +7724,9 @@ def test_migration_report(
         "- inputs divergence: 3",
         "- divergence groups, a reproducer each: 2",
         "- published passes with a divergence, translations: 1",
+        "- translations whose every divergence is in a value C leaves unspecified: 0",
+        "- published passes whose every divergence is in a value C leaves"
+        " unspecified, translations: 0",
         "- translations with an unjudged difference: 1",
         "- published passes with an unjudged difference, translations: 0",
         "- test cases whose every translation that builds ran, and was judged on"
@@ -7750,7 +7753,11 @@ def test_migration_report(
     ]
     # a published pass with a divergence, and not a published fail
     assert _md_rows(md, "Published passes with a divergence") == [
-        ["aa", "a_lib", "2", "1"]
+        ["aa", "a_lib", "2", "1", "no"]
+    ]
+    # an accepted input with both sides' bits
+    assert _md_rows(md, "Accepted differences") == [
+        ["bb", "a_lib", "P1", "1", "s0003", "x", "3f800000", "3f800001", "1.19e-07"]
     ]
     assert _md_rows(md, "Undefined inputs") == [
         ["a_lib", "indexOOB", "49", "go.c:3:1", "1", "s0005"]
@@ -7797,6 +7804,11 @@ def test_migration_report(
             "undefined": "s0005",
             "divergence": "s0002",
         },
+    }
+    accepted = {t: v["accepted"] for t, v in one["translations"].items()}
+    assert accepted == {
+        "aa": {},
+        "bb": {"s0003": {"entry": "P1", "values": [["x", "3f800000", "3f800001"]]}},
     }
     assert one["unjudged"] == {
         "pattern16": {
@@ -7993,6 +8005,15 @@ def test_migration_results() -> None:
             assert list(row["classes"]) == cols, (t, n)
             got = [x for k in cols for x in _expand(row["classes"][k])]
             assert sorted(got) == sorted(given) and row["inputs run"] == len(got)
+            # each accepted input with its entry and both sides' values
+            ok = {
+                x: k.removeprefix("accepted by ")
+                for k in cols[1 : 1 + len(pol)]
+                for x in _expand(row["classes"][k])
+            }
+            assert {x: a["entry"] for x, a in row["accepted"].items()} == ok, (t, n)
+            for x, a in row["accepted"].items():
+                assert a["values"] and all(len(v) == 3 for v in a["values"]), (n, x)
         for x, u in v["undefined"].items():
             assert list(u) == ["trap", "j2", "loc", "did", "check"], (n, x)
             assert all(u.values()), (n, x)
@@ -8094,6 +8115,30 @@ def test_migration_results() -> None:
         if tm_[at][5] == "pass" and at in named
     ]
     assert len(rows) == tot[-1]
+    # those whose every group differs only in a value c leaves unspecified
+    notes: dict[str, list[str]] = {}
+    for n, g in groups:
+        notes.setdefault(f"{g['translator']}/{n}", []).append(g["note"])
+    noted = [at for at, xs in notes.items() if all(xs)]
+    assert [r[4] for r in rows] == [
+        "yes" if f"{r[0]}/{r[1]}" in noted else "no" for r in rows
+    ]
+    k = "translations whose every divergence is in a value C leaves unspecified"
+    assert says[k] == f"{len(noted):,}"
+    k = "published passes whose every divergence is in a value C leaves unspecified,"
+    up = sum(trans[at]["published"] == "pass" for at in noted)
+    assert says[k + " translations"] == f"{up:,}"
+    # the accepted inputs' table, a row a translation and entry
+    acc = _md_rows(md, "Accepted differences")
+    want = []
+    for at, v in sorted(trans.items(), key=lambda a: a[0].split("/")):
+        by: dict[str, list[str]] = {}
+        for x, a in v.get("accepted", {}).items():
+            by.setdefault(a["entry"], []).append(x)
+        for e, xs in by.items():
+            first = v["accepted"][xs[0]]["values"][0]
+            want.append([*at.split("/"), e, f"{len(xs):,}", xs[0], *first])
+    assert [r[:-1] for r in acc] == want
     # each translation not exact where the semantics has no verdict
     unj = {
         at: len(_expand(v["classes"]["unjudged"]))
@@ -8137,6 +8182,15 @@ def test_migration_counts() -> None:
         ("divergence groups, a reproducer each", "{} groups"),
         ("translations with a divergence", "{} translations have a divergence"),
         ("published passes with a divergence, translations", "{} published passes"),
+        (
+            "translations whose every divergence is in a value C leaves unspecified",
+            "{} translations differ only in a value C leaves unspecified",
+        ),
+        (
+            "published passes whose every divergence is in a value C leaves"
+            " unspecified, translations",
+            "{} published passes among those",
+        ),
         ("inputs unjudged", "{} inputs differ where the semantics has no verdict"),
         ("translations with an unjudged difference", "{} translations,"),
         (
