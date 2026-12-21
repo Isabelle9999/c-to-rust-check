@@ -5769,28 +5769,31 @@ give one result.
 
 - undefined: the semantics traps.  C allows any result, so whatever the
   translation does is allowed.
-- unjudged: the semantics rejects the program or stops at a limit, its fuel,
-  its memory or the native runs' megabyte of output.  It is never counted as a
-  divergence.
 - semantics defect: the semantics gives a defined result and the compiled C
   another, or the compiled C crashes, varies or does not finish; or the trap is
   one known to be wrong.  It is never counted against a translation.
-- agrees: every bit is the C's, as on the inputs the semantics does not run.
-- unspecified: the two differ only in a value that C leaves unspecified.
+- agrees: every bit is the C's, as on the inputs the semantics does not run,
+  whatever the semantics says of the input but a trap or a defect.
+- unjudged: the translation is not the C's bit for bit, and the semantics
+  rejects the program or stops at a limit, its fuel, its memory or the native
+  runs' megabyte of output.  It is not counted as a divergence, for want of a
+  verdict, and nothing excuses it: the report lists each such translation, and
+  each input with what the compiled C did and the sanitizer's check.
 - accepted: an entry of the policy file names the difference, and its condition
   is seen.
 - divergence: all else, a defect of the translation.
 
 **Unspecified values.** Where C allows several results, a translation that gives
-another of them is right.  No run can tell that, so the programs that diverge
-were read for it, and the script has a rule for the one that prints such a value.
-`027_ctype_ascii_lib` prints what `isalnum` and the other class functions
-return, of which C says only that it is nonzero when true (7.4.1p1): glibc gives
-8 and a translation 1.  A translation whose output is the C's but for another
-nonzero number there is unspecified; one that differs in a zero, or in the
-characters `tolower` and `toupper` give, is not.  What the implementation defines,
-the width of `int` or whether `pow` sets `errno` when a result rounds to zero
-(7.12.1p6), is not unspecified here: the oracle is the C on this platform.
+another of them may be right, but no policy entry names such a difference, so it
+is a divergence.  The script still marks it: `027_ctype_ascii_lib` prints what
+`isalnum` and the other class functions return, of which C says only that it is
+nonzero when true (7.4.1p1), and glibc gives 8 where a translation gives 1.  A
+difference in such a number alone is grouped apart, and its group's note says
+that it differs only in a value 7.4.1p1 leaves open; one that differs in a zero,
+or in the characters `tolower` and `toupper` give, is in the stream's own group.
+What the implementation defines, the width of `int` or whether `pow` sets `errno`
+when a result rounds to zero (7.12.1p6), is a divergence too: the oracle is the C
+on this platform.
 
 **The policy.** `bench/battery01/policy.json` is a list of entries, each with an
 `id`, a `kind`, a sentence, `why`, and for a tolerance its `value`.  An entry
@@ -5801,8 +5804,11 @@ applies only where its condition is observed.  Two kinds are:
   larger of the two, the benchmark runner's rule.  The value bounds the
   difference itself and not its ratio to the result.  A NaN where the C has a NaN
   of other bits is accepted with these, and is counted apart.
-- `wrap-panic`: the translation panics, and the function's unsigned arithmetic
-  wrapped in the C's run (§5.4).  A wrap in the driver's `main.c` does not count.
+- `wrap-panic`: the translation panics on Rust's own overflow check, its whole
+  message `attempt to add with overflow`, or to subtract, multiply or negate, and
+  the function's unsigned arithmetic wrapped in the C's run (§5.4).  Any other
+  panic, an index out of bounds among them, is not accepted.  A wrap in the
+  driver's `main.c` does not count.
 
 A file that names one of the other three kinds is refused, because nothing here
 observes its condition: a sentinel value that becomes an `Err`, a null pointer
@@ -5829,11 +5835,13 @@ The corpus's own runner then runs it, and must pass the C on it.
 **The report.** `bench/battery01/migration.md` has the counts by translator and
 by test case, each class beside the exact count, every group with its
 reproducer, the published passes that have a divergence, the undefined inputs
-by trap and place with what the compiled C did, the unjudged test cases, the
-defects and the translations not run.  `bench/battery01/migration/<test
-case>.json` has every input of every translation in its class, names as ranges
-of files in a row, and each undefined input with its trap, J.2 entry, place,
-what the compiled C did and the sanitizer's check.  The reproducers are in
+by trap and place with what the compiled C did, the translations with unjudged
+differences, the unjudged test cases, the defects and the translations not run.
+`bench/battery01/migration/<test case>.json` has every input of every
+translation in its class, names as ranges of files in a row, each undefined
+input with its trap, J.2 entry, place, what the compiled C did and the
+sanitizer's check, and each unjudged input with its verdict, what the compiled
+C did and the check.  The reproducers are in
 `bench/battery01/reproducers/<translator>/`.  A count is of inputs, an input
 once for each translation run on it, of distinct inputs, of groups or of
 translations, and says which.  A translation with no divergence has none on
@@ -5848,20 +5856,24 @@ undefined, rejects 4,627 and stops at a limit on 512.  The inputs by class:
 
 | class | inputs |
 |---|---|
-| exact | 648,255 |
+| exact | 708,301 |
 | accepted by P1, the tolerance | 1,717 |
-| unspecified | 3,650 |
 | undefined | 79,889 |
-| unjudged | 68,740 |
+| unjudged | 8,694 |
 | semantics defect | 468 |
-| divergence | 8,351 |
+| divergence | 12,001 |
 
-8,351 diverge, in 74 groups: 58 translations have a divergence, of 27 programs and
-7 of the 17 translators, and 33 published passes are among them.  The runner
-passes the C of 68 reproducers and fails the translation on 64, passes it on 4,
-whose function no longer has the C's signature, and has no result for the C of
-6, which print a byte that is not UTF-8.  50 test cases have every translation
-that builds run and judged on every input.  Translations that fail public
+12,001 diverge, in 82 groups: 61 translations have a divergence, of 27 programs
+and 8 of the 17 translators, and 36 published passes are among them.  3,650 of
+them, in 8 groups of `027_ctype_ascii_lib`, differ only in a value 7.4.1p1 leaves
+open.  The runner passes the C of 76 reproducers and fails the translation on 72,
+passes it on 4, whose function no longer has the C's signature, and has no result
+for the C of 6, which print a byte that is not UTF-8.  8,694 inputs differ where
+the semantics has no verdict, the program rejected or a run past a limit, in 70
+translations, 59 of them published passes; the report lists each, and each input
+with what the compiled C did.  An exact translation agrees on such an input.  53
+test cases have every translation that builds run and judged on every input.
+Translations that fail public
 vectors and have no divergence here lack the function, or are of a program the
 semantics rejects, but for one: `kimi`'s `017_signed_length_confusion_lib` fails
 `data` = 99, and no seeded input has a value of `data` that near 100.

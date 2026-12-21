@@ -1,15 +1,15 @@
 {
   "lib_state_in": {
     "c": [
-      1
+      32
     ]
   },
   "lib_state_out": {
     "c": [
-      1
+      32
     ]
   },
   "stdout": {
-    "pattern": "alphanumeric: 0\nalphabetic: 0\nlowercase: 0\nuppercase: 0\ndigit: 0\nhexadecimal: 0\ncontrol: 2\ngraphical: 0\nspace: 0\nblank: 0\nprinting: 0\npunctuation: 0\nto lower: \u0001\nto upper: \u0001\n"
+    "pattern": "alphanumeric: 0\nalphabetic: 0\nlowercase: 0\nuppercase: 0\ndigit: 0\nhexadecimal: 0\ncontrol: 0\ngraphical: 0\nspace: 8192\nblank: 1\nprinting: 16384\npunctuation: 0\nto lower:  \nto upper:  \n"
   }
 }

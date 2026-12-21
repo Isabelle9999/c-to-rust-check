@@ -13,7 +13,6 @@
       "classes": {
         "exact": "",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -27,7 +26,6 @@
       "classes": {
         "exact": "",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -41,7 +39,6 @@
       "classes": {
         "exact": "",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -55,7 +52,6 @@
       "classes": {
         "exact": "",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -74,7 +70,6 @@
       "classes": {
         "exact": "",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -88,7 +83,6 @@
       "classes": {
         "exact": "",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -102,7 +96,6 @@
       "classes": {
         "exact": "",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -116,7 +109,6 @@
       "classes": {
         "exact": "",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -130,7 +122,6 @@
       "classes": {
         "exact": "",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -144,7 +135,6 @@
       "classes": {
         "exact": "",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -163,7 +153,6 @@
       "classes": {
         "exact": "",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -177,7 +166,6 @@
       "classes": {
         "exact": "",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -191,7 +179,6 @@
       "classes": {
         "exact": "",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -205,7 +192,6 @@
       "classes": {
         "exact": "",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -220,12 +206,1532 @@
   },
   "divergence groups": [],
   "undefined": {},
-  "unjudged": [
-    {
+  "unjudged": {
+    "s0001": {
       "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
-      "distinct inputs": 305,
-      "names": "s0001-s0085 s0087-s0102 s0104-s0107 s0109-s0111 s0114 s0116-s0123 s0127-s0128 s0131-s0133 s0143 s0145-s0146 s0149-s0150 s0152-s0153 s0164-s0165 s0167 s0176 s0178 s0184-s0185 s0188-s0190 s0195 s0200-s0203 s0209 s0218 s0221 s0223 s0226 s0228 s0234 s0239 s0244-s0246 s0254 s0257-s0259 s0265 s0272 s0275-s0276 s0278 s0280-s0281 s0284 s0292 s0294 s0296-s0298 s0303 s0306 s0311 s0316-s0317 s0319 s0326 s0328 s0340 s0349-s0350 s0356-s0357 s0361 s0366 s0372 s0391 s0399 s0407 s0417 s0428 s0430 s0432 s0434 s0453 s0458 s0460 s0462 s0473 s0481-s0482 s0491 s0495 s0497 s0499 s0504 s0508 s0510 s0514-s0515 s0519 s0521 s0525 s0538 s0540 s0543 s0545 s0547 s0550 s0556 s0560 s0562 s0565-s0566 s0568-s0569 s0574-s0575 s0579 s0593 s0602 s0605 s0617 s0620 s0633 s0641 s0643-s0644 s0654 s0656 s0674 s0678 s0680 s0693 s0695 s0705-s0706 s0711 s0718 s0723 s0737 s0740 s0743 s0748 s0763 s0769 s0772 s0774 s0777 s0779 s0790 s0808 s0811 s0826 s0828 s0831 s0833-s0834 s0847-s0848 s0853 s0858 s0864 s0867 s0869-s0870 s0872 s0875-s0876 s0880 s0888 s0897 s0909 s0921-s0922 s0927 s0933 s0935 s0941 s0944-s0945 s0957 s0960 s0964-s0965 s0971 s0981 s0985-s0986 s0992-s0993 s0997 pattern16"
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0002": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0003": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0004": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0005": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0006": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0007": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0008": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0009": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0010": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0011": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0012": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0013": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0014": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0015": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0016": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0017": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0018": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0019": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0020": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0021": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0022": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0023": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0024": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0025": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0026": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0027": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0028": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0029": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0030": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0031": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0032": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0033": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0034": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0035": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0036": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0037": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0038": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0039": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0040": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0041": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0042": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0043": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0044": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0045": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0046": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0047": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0048": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0049": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0050": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0051": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0052": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0053": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0054": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0055": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0056": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0057": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0058": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0059": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0060": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0061": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0062": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0063": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0064": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0065": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0066": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0067": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0068": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0069": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0070": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0071": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0072": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0073": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0074": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0075": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0076": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0077": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0078": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0079": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0080": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0081": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0082": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0083": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0084": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0085": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0087": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0088": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0089": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0090": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0091": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0092": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0093": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0094": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0095": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0096": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0097": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0098": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0099": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0100": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0101": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0102": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0104": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0105": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0106": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0107": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0109": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0110": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0111": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0114": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0116": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0117": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0118": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0119": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0120": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0121": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0122": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0123": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0127": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0128": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0131": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0132": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0133": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0143": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0145": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0146": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0149": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0150": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0152": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0153": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0164": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0165": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0167": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0176": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0178": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0184": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0185": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0188": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0189": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0190": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0195": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0200": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0201": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0202": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0203": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0209": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0218": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0221": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0223": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0226": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0228": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0234": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0239": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0244": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0245": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0246": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0254": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0257": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0258": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0259": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0265": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0272": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0275": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0276": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0278": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0280": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0281": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0284": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0292": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0294": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0296": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0297": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0298": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0303": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0306": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0311": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0316": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0317": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0319": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0326": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0328": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0340": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0349": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0350": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0356": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0357": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0361": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0366": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0372": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0391": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0399": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0407": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0417": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0428": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0430": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0432": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0434": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0453": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0458": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0460": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0462": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0473": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0481": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0482": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0491": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0495": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0497": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0499": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0504": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0508": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0510": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0514": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0515": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0519": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0521": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0525": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0538": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0540": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0543": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0545": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0547": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0550": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0556": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0560": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0562": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0565": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0566": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0568": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0569": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0574": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0575": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0579": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0593": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0602": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0605": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0617": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0620": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0633": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0641": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0643": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0644": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0654": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0656": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0674": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0678": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0680": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0693": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0695": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0705": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0706": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0711": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0718": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0723": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0737": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0740": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0743": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0748": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0763": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0769": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0772": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0774": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0777": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0779": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0790": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0808": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0811": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0826": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0828": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0831": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0833": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0834": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0847": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0848": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0853": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0858": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0864": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0867": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0869": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0870": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0872": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0875": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0876": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0880": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0888": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0897": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0909": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0921": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0922": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0927": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0933": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0935": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0941": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0944": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0945": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0957": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0960": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0964": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0965": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0971": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0981": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0985": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0986": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0992": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "signed-integer-overflow"
+    },
+    "s0993": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "s0997": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
+    },
+    "pattern16": {
+      "verdict": "rejected, RejectUnsupported(srand undeclared), long.c:30:5",
+      "did": "timeout",
+      "check": "invalid-shift-base"
     }
-  ],
+  },
   "semantics defects": []
 }

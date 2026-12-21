@@ -1,0 +1,15 @@
+{
+  "lib_state_in": {
+    "c": [
+      48
+    ]
+  },
+  "lib_state_out": {
+    "c": [
+      48
+    ]
+  },
+  "stdout": {
+    "pattern": "alphanumeric: 8\nalphabetic: 0\nlowercase: 0\nuppercase: 0\ndigit: 2048\nhexadecimal: 4096\ncontrol: 0\ngraphical: 32768\nspace: 0\nblank: 0\nprinting: 16384\npunctuation: 0\nto lower: 0\nto upper: 0\n"
+  }
+}

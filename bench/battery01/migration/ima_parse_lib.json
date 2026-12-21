@@ -23,7 +23,6 @@
       "classes": {
         "exact": "s0001-s0072 s0074-s0732 s0734-s0786 s0788-s0823 s0825-s0869 s0871-s0877 s0879-s0902 s0905-s0906 s0909-s0920 s0922-s0924 s0926-s0939 s0941-s0971 s0973-s0974 s0976-s0988 s0990-s0993 s0995-s1000 zero pattern16 pattern64 pattern256 pattern1024",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -37,7 +36,6 @@
       "classes": {
         "exact": "s0001-s0072 s0074-s0732 s0734-s0786 s0788-s0823 s0825-s0869 s0871-s0877 s0879-s0902 s0905-s0906 s0909-s0920 s0922-s0924 s0926-s0939 s0941-s0971 s0973-s0974 s0976-s0988 s0990-s0993 s0995-s1000 zero pattern16 pattern64 pattern256 pattern1024",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -56,7 +54,6 @@
       "classes": {
         "exact": "s0001-s0072 s0074-s0732 s0734-s0786 s0788-s0823 s0825-s0869 s0871-s0877 s0879-s0902 s0905-s0906 s0909-s0920 s0922-s0924 s0926-s0939 s0941-s0971 s0973-s0974 s0976-s0988 s0990-s0993 s0995-s1000 zero pattern16 pattern64 pattern256 pattern1024",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -70,7 +67,6 @@
       "classes": {
         "exact": "s0001-s0072 s0074-s0732 s0734-s0786 s0788-s0823 s0825-s0869 s0871-s0877 s0879-s0902 s0905-s0906 s0909-s0920 s0922-s0924 s0926-s0939 s0941-s0971 s0973-s0974 s0976-s0988 s0990-s0993 s0995-s1000 zero pattern16 pattern64 pattern256 pattern1024",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -84,7 +80,6 @@
       "classes": {
         "exact": "s0001-s0072 s0074-s0732 s0734-s0786 s0788-s0823 s0825-s0869 s0871-s0877 s0879-s0902 s0905-s0906 s0909-s0920 s0922-s0924 s0926-s0939 s0941-s0971 s0973-s0974 s0976-s0988 s0990-s0993 s0995-s1000 zero pattern16 pattern64 pattern256 pattern1024",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -98,7 +93,6 @@
       "classes": {
         "exact": "s0001-s0072 s0074-s0732 s0734-s0786 s0788-s0823 s0825-s0869 s0871-s0877 s0879-s0902 s0905-s0906 s0909-s0920 s0922-s0924 s0926-s0939 s0941-s0971 s0973-s0974 s0976-s0988 s0990-s0993 s0995-s1000 zero pattern16 pattern64 pattern256 pattern1024",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -112,7 +106,6 @@
       "classes": {
         "exact": "s0001-s0072 s0074-s0732 s0734-s0786 s0788-s0823 s0825-s0869 s0871-s0877 s0879-s0902 s0905-s0906 s0909-s0920 s0922-s0924 s0926-s0939 s0941-s0971 s0973-s0974 s0976-s0988 s0990-s0993 s0995-s1000 zero pattern16 pattern64 pattern256 pattern1024",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -126,7 +119,6 @@
       "classes": {
         "exact": "s0001-s0072 s0074-s0732 s0734-s0786 s0788-s0823 s0825-s0869 s0871-s0877 s0879-s0902 s0905-s0906 s0909-s0920 s0922-s0924 s0926-s0939 s0941-s0971 s0973-s0974 s0976-s0988 s0990-s0993 s0995-s1000 zero pattern16 pattern64 pattern256 pattern1024",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -140,7 +132,6 @@
       "classes": {
         "exact": "s0001-s0072 s0074-s0732 s0734-s0786 s0788-s0823 s0825-s0869 s0871-s0877 s0879-s0902 s0905-s0906 s0909-s0920 s0922-s0924 s0926-s0939 s0941-s0971 s0973-s0974 s0976-s0988 s0990-s0993 s0995-s1000 zero pattern16 pattern64 pattern256 pattern1024",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -154,7 +145,6 @@
       "classes": {
         "exact": "s0001-s0072 s0074-s0732 s0734-s0786 s0788-s0823 s0825-s0869 s0871-s0877 s0879-s0902 s0905-s0906 s0909-s0920 s0922-s0924 s0926-s0939 s0941-s0971 s0973-s0974 s0976-s0988 s0990-s0993 s0995-s1000 zero pattern16 pattern64 pattern256 pattern1024",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -173,7 +163,6 @@
       "classes": {
         "exact": "s0001-s0072 s0074-s0732 s0734-s0786 s0788-s0823 s0825-s0869 s0871-s0877 s0879-s0902 s0905-s0906 s0909-s0920 s0922-s0924 s0926-s0939 s0941-s0971 s0973-s0974 s0976-s0988 s0990-s0993 s0995-s1000 zero pattern16 pattern64 pattern256 pattern1024",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -193,6 +182,6 @@
   },
   "divergence groups": [],
   "undefined": {},
-  "unjudged": [],
+  "unjudged": {},
   "semantics defects": []
 }

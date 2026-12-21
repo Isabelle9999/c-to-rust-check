@@ -64,17 +64,17 @@ An input on which a translation is not exact, or the C does anything but return
 the same twice, then runs once on the semantics in detection mode, one verdict
 for all its translations, and is for each of them the first of these that holds:
 - undefined, a trap: the translation may do anything;
-- unjudged, the program rejected or a limit reached;
 - semantics defect, a defined result that is not the compiled C's, or a trap
   that bench/battery01/migration-causes.json says is wrong;
 - agrees, exact;
-- unspecified, only a value differs that C leaves open, which _OPEN has by hand;
+- unjudged, the program rejected or a limit reached;
 - accepted, a difference that an entry of bench/battery01/policy.json names,
-  its condition seen: floats within its tolerance, a nan's bits with them, or a
-  panic where the function's unsigned arithmetic wrapped;
-- divergence.
+  its condition seen: floats within its tolerance, a nan's bits with them, or an
+  overflow panic where the function's unsigned arithmetic wrapped;
+- divergence, a difference only in a value C leaves open, which _OPEN has by
+  hand, among them and noted in its group.
 Where the semantics gives no result, what the compiled C did is told, and the
-check that the oracle's gcc sanitizer build names.
+check that the oracle's gcc sanitizer build names, for each unjudged input too.
 
 With --reduce a translation's divergences are grouped by what differs first: both
 outcomes' kinds, the stream, or the field. Each group's smallest input, by _size,
@@ -320,16 +320,19 @@ _UNSEEN = {
 # the classes of an input that does not simply agree, in the order decided
 _CLASSES = (
     *("undefined", "unjudged", "semantics defect"),
-    *("unspecified", "accepted", "divergence"),
+    *("accepted", "divergence"),
 )
 
+# a panic of rust's own checks of arithmetic, the wraps of unsigned c
+_OVERFLOW = re.compile(r"panic attempt to (add|subtract|multiply|negate) with overflow")
+
 # what a test case prints that C leaves unspecified, the rest of the line in the
-# group: a difference there alone is no translation's bug, the C's own value
-# being one of several. found by reading the programs that diverge
+# group, and the clause: a difference there alone is still a divergence, noted
+# in its group, as no entry names it. found by reading the programs that diverge
 _OPEN = {
     # a class function's result, where it is true, is nonzero and no more is
-    # said (7.4.1p1); the two converted characters' lines stay
-    "027_ctype_ascii_lib": re.compile(rb"^(\w+: )-?[1-9]\d*$", re.M),
+    # said; the two converted characters' lines stay
+    "027_ctype_ascii_lib": (re.compile(rb"^(\w+: )-?[1-9]\d*$", re.M), "7.4.1p1"),
 }
 
 # the semantics' verdicts
@@ -1210,19 +1213,19 @@ def classify(d: Cmp, f: Found | None, pol: dict[str, Entry]) -> Cmp:
     if f.wrong:
         # a trap known to be wrong too
         return d._replace(cls="semantics defect")
-    if f.sem.out is None:
-        kind = "undefined" if f.sem.kind == "undefined" else "unjudged"
-        return d._replace(cls=kind)
+    if f.sem.kind == "undefined":
+        return d._replace(cls="undefined")
     if d.kind == "exact":
         return d._replace(cls="agrees")
-    if d.open:
-        return d._replace(cls="unspecified")
+    if f.sem.out is None:
+        return d._replace(cls="unjudged")
     tol, wrap = pol.get("float-tolerance"), pol.get("wrap-panic")
     if tol and d.kind in ("tolerance", "nan"):
         return d._replace(cls="accepted", entry=tol.id)
     # the driver's own arithmetic is not the function's
     own = [w for w in f.sem.wraps if not w.startswith("main.c:")]
-    if wrap and own and d.kind == "outcome" and d.ds[0][2].startswith("panic"):
+    ovf = d.kind == "outcome" and _OVERFLOW.fullmatch(d.ds[0][2])
+    if wrap and own and ovf:
         return d._replace(cls="accepted", entry=wrap.id)
     return d._replace(cls="divergence")
 
@@ -1398,20 +1401,21 @@ def run_trans(
     for at in dirs:
         ds = []
         if at in res:
-            free = _OPEN.get(at.split("/")[1])
+            free, _ = _OPEN.get(at.split("/")[1], (None, ""))
             for s, ts in zip(sides, res.pop(at)):
                 ds.append(judge(r, s.outs, ts, f"{at}/{s.x.name}", eps, free))
         yield at, lacks.get(at, ""), ds
 
 
 def _what(d: Cmp) -> str:
-    """What differs in a comparison: the kinds of both outcomes, the stream, or
-    the field, its path without an element's index."""
+    """What differs in a comparison: the kinds of both outcomes, the stream, and
+    whether only what C leaves open, or the field, its path without an element's
+    index."""
     where, c, t = d.ds[0]
     if d.kind == "outcome":
         return " not ".join(v.split(" ")[0] for v in (t, c))
     if d.kind in ("stdout", "stderr"):
-        return d.kind
+        return f"{d.kind}, open value" if d.open else d.kind
     return re.sub(r"\[\d+\]", "", where) or "state"
 
 
@@ -1660,6 +1664,7 @@ def reduce_all(
     eps = tol.value if tol else None
     # a run that wrapped nowhere: what diverges under it alone is worth asking
     plain = Found(Sem("defined", out=Out("returned")), "")
+    free, _ = _OPEN.get(n, (None, ""))
     sems: dict[str, Future[Sem]] = {}
     lock = threading.Lock()
 
@@ -1668,7 +1673,7 @@ def reduce_all(
             text = write_text(r, vals)
             runs = [procs.submit(run_native, d, text) for d in (c, dirs[at])]
             cs, ts = (f.result() for f in runs)
-            d = judge(r, cs, ts, at, eps, _OPEN.get(n))
+            d = judge(r, cs, ts, at, eps, free)
             if classify(d, plain, pol).cls != "divergence" or _what(d) != what:
                 return None
             with lock:
@@ -1992,7 +1997,7 @@ def _key(d: Cmp) -> str:
 def _cols(pol: dict[str, Entry]) -> list[str]:
     """The classes' columns, what is accepted beside the exact count."""
     own = [f"accepted by {e.id}" for e in pol.values()]
-    return ["exact", *own, "unspecified", *_CLASSES[:3], "divergence"]
+    return ["exact", *own, *_CLASSES[:3], "divergence"]
 
 
 def _scrub(s: str) -> str:
@@ -2004,6 +2009,11 @@ def _diverges(ds: list[Cmp]) -> bool:
     return any(d.cls == "divergence" for d in ds)
 
 
+def _note(n: str, d: Cmp) -> str:
+    """A group's note: where only a value C leaves open differs, the clause."""
+    return f"differs only in a value {_OPEN[n][1]} leaves open" if d.open else ""
+
+
 def _files(case: Case, p: Repro) -> list[str]:
     return [f"{_REPROS}/{k}" for k in case.made if os.path.splitext(k)[0] == p.name()]
 
@@ -2012,9 +2022,9 @@ def render_case(
     n: str, case: Case, trs: dict[str, Trans], cols: list[str], causes: dict[str, str]
 ) -> bytes:
     """Test case n's file: every input of each translation in its class, as
-    ranges, each group with its reproducer, each undefined input with its label,
-    what the compiled C did and the sanitizer's check, and the inputs that are
-    unjudged or a defect of the semantics."""
+    ranges, each group with its reproducer, each undefined input with its label
+    and each unjudged one with its verdict, what the compiled C did and the
+    sanitizer's check, and the inputs that are a defect of the semantics."""
     own: dict[str, Any] = {}
     for at, (k, why, ds) in case.trans.items():
         row: dict[str, Any] = {"published": "pass" if trs[at].passed else "fail"}
@@ -2037,6 +2047,7 @@ def render_case(
                 "translator": p.at.split("/")[0],
                 "group": p.num,
                 "differs": p.what,
+                "note": _note(n, p.d),
                 "inputs": len(p.names),
                 "names": _ranges(sorted(p.names, key=order.__getitem__)),
                 "reduced from": p.names[0],
@@ -2049,7 +2060,7 @@ def render_case(
             }
         )
     undef: dict[str, Any] = {}
-    unj: dict[str, list[str]] = {}
+    unj: dict[str, Any] = {}
     bad: dict[str, list[str]] = {}
     for k in case.names:
         f = case.found.get(k)
@@ -2057,12 +2068,13 @@ def render_case(
             continue
         if f.wrong:
             bad.setdefault(f.wrong, []).append(k)
-        elif f.sem.kind == "undefined":
-            did, check = f.did.rsplit("; ", 1)
-            undef[k] = {"trap": f.sem.why, "j2": f.sem.j2, "loc": f.sem.loc}
-            undef[k] |= {"did": did, "check": check}
         elif f.sem.out is None:
-            unj.setdefault(f.sem.says(), []).append(k)
+            did, check = f.did.rsplit("; ", 1)
+            if f.sem.kind == "undefined":
+                undef[k] = {"trap": f.sem.why, "j2": f.sem.j2, "loc": f.sem.loc}
+                undef[k] |= {"did": did, "check": check}
+            else:
+                unj[k] = {"verdict": f.sem.says(), "did": did, "check": check}
     v = {
         "test case": n,
         "files": case.files,
@@ -2073,10 +2085,7 @@ def render_case(
         "translations": own,
         "divergence groups": groups,
         "undefined": undef,
-        "unjudged": [
-            {"verdict": w, "distinct inputs": len(xs), "names": _ranges(xs)}
-            for w, xs in unj.items()
-        ],
+        "unjudged": unj,
         "semantics defects": [
             {
                 "differs": w,
@@ -2103,8 +2112,8 @@ def render(
 ) -> str:
     """The report as Markdown: the commits and the inputs, a table by translator
     and one by test case, then the divergences, the published passes with one,
-    the undefined inputs, the unjudged test cases, the semantics' defects and the
-    translations not run."""
+    the translations with unjudged differences, the undefined inputs, the
+    unjudged test cases, the semantics' defects and the translations not run."""
     cols = _cols(pol)
     every = {at: v for c in report.values() for at, v in c.trans.items()}
     ran = {at: ds for at, (k, _, ds) in every.items() if k == "run"}
@@ -2132,6 +2141,7 @@ def render(
         if built and all(k == "run" and xs for k, _, xs in built) and not no:
             judged.append(n)
     div = [at for at in ran if _diverges(ran[at])]
+    unjd = [at for at in ran if any(d.cls == "unjudged" for d in ran[at])]
     lines = [
         "# Battery 01 of the public test corpus: the library programs' translations"
         " on seeded inputs",
@@ -2171,6 +2181,10 @@ def render(
         "groups the runner does not confirm": len(repros) - len(ok),
         "groups whose translation the runner passes": ok.count("pass"),
         "published passes with a divergence, translations": tot[-1],
+        "translations with an unjudged difference": len(unjd),
+        "published passes with an unjudged difference, translations": sum(
+            trs[at].passed for at in unjd
+        ),
         "test cases whose every translation that builds ran, and was judged on"
         " every input": len(judged),
     }
@@ -2211,7 +2225,8 @@ def render(
         for p, k, says in c.repros:
             where, x, y = p.d.ds[0]
             row = [*p.at.split("/"), str(p.num), _num(len(p.names))]
-            row += [f"{p.d.kind} {where}".rstrip(), _cut(_scrub(x)), _cut(_scrub(y))]
+            dif = [f"{p.d.kind} {where}".rstrip(), _note(n, p.d)]
+            row += [", ".join(filter(None, dif)), _cut(_scrub(x)), _cut(_scrub(y))]
             row += [" ".join(_files(c, p)), says if k else f"not confirmed, {says}"]
             body.append(row)
     head = ["translator", "test case", "group", "inputs", "differs", "the C"]
@@ -2231,6 +2246,21 @@ def render(
             g = sum(p.at == at for p, _, _ in repros)
             body.append([*at.split("/"), _num(k), str(g)])
     lines += _table(["translator", "test case", "inputs diverging", "groups"], body)
+    lines += ["", "## Unjudged differences", ""]
+    body = []
+    for at in trs:
+        if at in unjd:
+            k = sum(d.cls == "unjudged" for d in ran[at])
+            body.append([*at.split("/"), _num(k), "pass" if trs[at].passed else "fail"])
+    lines += _table(["translator", "test case", "inputs not exact", "published"], body)
+    lines += [
+        "",
+        "A row a translation not exact on inputs the semantics gives no verdict on,"
+        " rejecting the program or",
+        "stopping at a limit: no divergence is counted there, and none is excused."
+        f" Each input is in {_EACH}/<test case>.json",
+        "with what the compiled C did and the check the gcc sanitizer build names.",
+    ]
     lines += ["", "## Undefined inputs", ""]
     body = []
     unj: dict[tuple[str, str], int] = {}

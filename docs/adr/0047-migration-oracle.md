@@ -136,13 +136,12 @@ The classes:
   is the program's, so the first input's stands for the others.
 - **The classes**, of each comparison on such an input, the first that holds:
   1. undefined: the semantics traps;
-  2. unjudged: it rejects the program or stops at a limit;
-  3. semantics defect: it gives a result and the compiled C another, or the trap
+  2. semantics defect: it gives a result and the compiled C another, or the trap
      is listed as wrong;
-  4. agrees: exact;
-  5. unspecified: only a value that C leaves unspecified differs;
-  6. accepted: an entry of the policy, named with it;
-  7. divergence.
+  3. agrees: exact;
+  4. unjudged: it rejects the program or stops at a limit;
+  5. accepted: an entry of the policy, named with it;
+  6. divergence.
 - **Why this order.** Undefined comes first since it makes every later question
   empty: no policy and no equality says anything of a C that has no meaning
   there. A defect of the semantics comes before the translation is looked at, as
@@ -150,23 +149,30 @@ The classes:
   divergence, so it hides nothing of the classes before it.
 - **Why unjudged is a class of its own.** The semantics said nothing of the C
   there. A divergence would blame the translation for what may be undefined, and
-  undefined would excuse it for what may be a defect. The report gives the
-  reason and what the gcc sanitizer build says, which is a hint and no verdict:
-  a build that reports nothing has not shown that the C is defined.
+  undefined would excuse it for what may be a defect. It comes after agrees, as
+  a translation exact there differs in nothing, whatever the C is. The report
+  lists each translation with such a difference, published passes among them,
+  and gives each input's reason and what the gcc sanitizer build says, which is
+  a hint and no verdict: a build that reports nothing has not shown that the C
+  is defined.
 - **What C leaves unspecified.** A translation that gives another of the allowed
-  results has no defect, and neither the semantics nor one compiler's C can say
-  that a result is one of several. So the diverging programs were read for it,
-  and `_OPEN` in the script has a pattern for each program that prints such a
-  value, one now: what a class function of `ctype.h` returns when true (7.4.1p1).
-  Two lines that the pattern matches may have other nonzero numbers; all else
-  must be the same. Where they are not, the line shown is the first that differs
-  in more than such a value. What C leaves to the implementation is not in it:
-  the oracle is the C as this platform has it.
+  results may have no defect, but no kind of the policy names it, and a
+  difference no entry names is never accepted. So it is a divergence. The
+  diverging programs were read for such values, and `_OPEN` in the script has a
+  pattern and a clause for each program that prints one, one now: what a class
+  function of `ctype.h` returns when true (7.4.1p1). Two lines that the pattern
+  matches may have other nonzero numbers; a difference in such numbers alone is
+  grouped apart, and the group carries a note naming the clause. Where more
+  differs, the line shown is the first that differs in more than such a value.
+  What C leaves to the implementation is a divergence too: the oracle is the C
+  as this platform has it.
 - **The policy**, `bench/battery01/policy.json`, is the list of differences a
   reader has agreed to, each with an id, a kind and a sentence. An entry is
   applied where its condition is observed, and nowhere else. `float-tolerance`
   needs every difference within its value by the runner's rule; `wrap-panic`
-  needs a panic, and a wrap that the semantics notes outside the driver. A NaN of
+  needs a panic whose whole message is Rust's overflow check of an addition,
+  subtraction, multiplication or negation, and a wrap that the semantics notes
+  outside the driver. A NaN of
   other bits is taken with the tolerance, as the runner's `null` takes it, and
   counted apart. With no tolerance entry both are divergences.
 - **The kinds refused.** A sentinel for an error, a panic on a null allocation,
@@ -210,7 +216,7 @@ The reproducers, with `--reduce`, which writes nothing either:
   passes repeat until one changes nothing.
 - **What is kept.** A state that is smaller by the order and is still a
   divergence of the same group, by the same classes and policy as above: so a
-  reproducer is never undefined, unjudged, unspecified or accepted. The native
+  reproducer is never undefined, unjudged or accepted. The native
   sides run first, as they cost little, and the semantics only where they differ
   as the group does. Its verdict is kept by the state's text, for every group of
   every translation of the program, so no state is asked twice.
@@ -237,12 +243,13 @@ The report, written when nothing is named and neither checkout is given:
 - **The files.** `bench/battery01/migration.md` has the commits, the toolchain,
   the generator's version and seed, a summary, a table by translator and one by
   test case, the divergence groups, the published passes with a divergence, the
-  undefined inputs by test case, trap, J.2 entry and place, the unjudged test
-  cases, the semantics' defects and the translations not run, each with its
-  reason. `bench/battery01/migration/<test case>.json` has every input of each
-  translation in its class, each group, each undefined input with its label,
-  what the compiled C did and the sanitizer's check, and the unjudged inputs
-  and defects by their reason. The reproducers are
+  translations with unjudged differences, the undefined inputs by test case,
+  trap, J.2 entry and place, the unjudged test cases, the semantics' defects and
+  the translations not run, each with its reason. `bench/battery01/migration/<test
+  case>.json` has every input of each translation in its class, each group with
+  its note, each undefined input with its label and each unjudged one with its
+  verdict, what the compiled C did and the sanitizer's check, and the defects by
+  their reason. The reproducers are
   `bench/battery01/reproducers/<translator>/<test case>[-<n>]`, a `.json` and,
   in the bytes form, a `.bin`. A file no longer made is removed.
 - **The run.** Every divergence is reduced, as `--reduce` does.
@@ -475,6 +482,24 @@ with `data` = 99, and no seeded input has a `data` between 17 and 99 that
 reaches the defect, since the generator draws an integer near an end of a type,
 small, zero or of any magnitude.
 
+After review, the same day, the classes changed as above: an exact translation
+agrees where the semantics has no result, a difference only in a value C leaves
+open is a divergence with a note, and `wrap-panic` takes an overflow panic
+alone. The report written again:
+
+| | |
+|---|---|
+| inputs exact | 708,301, of them 60,046 that were unjudged |
+| unjudged | 8,694, in 70 translations, 59 of them published passes |
+| divergence | 12,001, 82 groups, 61 translations |
+| of these, only a value 7.4.1p1 leaves open | 3,650, 8 groups |
+| published passes with a divergence | 36 |
+| test cases with every translation that builds run and judged | 53 |
+
+The runner passes the C of 76 reproducers, the 8 new ones among them, and fails
+each of those 8 translations; it has no result for the C of the same 6. The
+committed policy has no `wrap-panic` entry, so that change moves no input.
+
 `tests/test_oracle.py`, offline: `test_fuzz_decode` has the bytes by hand for
 every type, the end of the data, and states encoded and decoded back;
 `test_fuzz_inputs` the same files from two calls, others from another seed or
@@ -541,10 +566,10 @@ depend on it.
 A program that the semantics rejects is judged on none of its inputs, whatever
 its translations do; each construct it learns moves inputs out of that class.
 Where the driver ends early, by the first cause above, the same holds of the
-input. A wrap entry would accept any panic of a run in which the function
+input. A wrap entry accepts an overflow panic of a run in which the function
 wrapped somewhere, not only at the place of the panic: the two have no common
-name for a place. A new program that prints an unspecified value is a divergence
-until it is read. Uninitialized
+name for a place. A program that prints an unspecified value is a divergence,
+and one new to the corpus has no note until it is read. Uninitialized
 stack memory is not filled by either environment, so a value read from it may
 look stable. The fixed layout needs the `personality` call, which a container's
 default profile refuses; the test job runs without that profile.

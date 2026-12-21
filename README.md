@@ -44,8 +44,10 @@ never silently skipped and never counted as translation bugs.
 **Inputs beyond the tests.** The C and the Rust both run natively on generated
 boundary and random inputs, which is fast and covers all of C. The semantics
 runs where a verdict is needed: on every input where they disagree and every
-input a sanitizer cannot settle. It decides each case as a translation bug or
-undefined behavior, and each bug is reduced to a small reproducer.
+input a sanitizer cannot settle. It decides each case it can judge as a
+translation bug or undefined behavior, and each bug is reduced to a small
+reproducer; a case in C not yet covered, or past a limit, is listed as
+unjudged, with what the compiled C did there.
 *(Semantics on agreeing inputs a sanitizer cannot settle planned.)*
 
 **Proof across the two languages.** Rust has no formal semantics, but safe
@@ -105,10 +107,12 @@ proved.
 - Seeded inputs beyond those vectors, for the same 80 library programs:
   59,126 distinct inputs, each run natively on the C and on the 1,110
   translations that build and have the function, 811,070 inputs in all.
-  8,351 diverge from the C where it is defined, in 74 groups, each reduced to
-  a reproducer; 58 translations have a divergence, 33 published passes among
-  them. Each undefined input has its Annex J.2 entry and what the compiled C
-  did there (`bench/battery01/migration.md`).
+  12,001 diverge from the C where it is defined, in 82 groups, each reduced to
+  a reproducer; 61 translations have a divergence,
+  36 published passes among them. 8,694 inputs differ where the semantics has
+  no verdict, in 70 translations, 59 of them published passes. Each undefined
+  input has its Annex J.2 entry and what the compiled C did there
+  (`bench/battery01/migration.md`).
 
 ## Coverage
 

@@ -13,7 +13,6 @@
       "classes": {
         "exact": "s0001-s0045 s0047-s0073 s0075-s0118 s0120-s0167 s0169-s0203 s0205-s0219 s0221-s0247 s0249-s0295 s0297-s0304 s0307-s0318 s0320-s0346 s0348-s0354 s0356-s0381 s0383-s0424 s0426-s0457 s0459-s0474 s0476-s0480 s0482-s0484 s0486-s0492 s0494-s0518 s0520-s0546 s0548 s0550-s0571 s0573-s0614 s0616-s0703 s0705-s0724 s0726-s0738 s0740-s0864 s0866-s0902 s0904-s0985 s0987-s1000 zero pattern16",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "s0046 s0074 s0119 s0168 s0204 s0220 s0248 s0296 s0305-s0306 s0319 s0347 s0355 s0382 s0425 s0458 s0475 s0481 s0485 s0493 s0519 s0547 s0549 s0572 s0615 s0704 s0725 s0739 s0865 s0903 s0986 pattern64",
         "semantics defect": "",
@@ -27,7 +26,6 @@
       "classes": {
         "exact": "s0001-s0045 s0047-s0073 s0075-s0118 s0120-s0167 s0169-s0203 s0205-s0219 s0221-s0247 s0249-s0295 s0297-s0304 s0307-s0318 s0320-s0346 s0348-s0354 s0356-s0381 s0383-s0424 s0426-s0457 s0459-s0474 s0476-s0480 s0482-s0484 s0486-s0492 s0494-s0518 s0520-s0546 s0548 s0550-s0571 s0573-s0614 s0616-s0703 s0705-s0724 s0726-s0738 s0740-s0864 s0866-s0902 s0904-s0985 s0987-s1000 zero pattern16",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "s0046 s0074 s0119 s0168 s0204 s0220 s0248 s0296 s0305-s0306 s0319 s0347 s0355 s0382 s0425 s0458 s0475 s0481 s0485 s0493 s0519 s0547 s0549 s0572 s0615 s0704 s0725 s0739 s0865 s0903 s0986 pattern64",
         "semantics defect": "",
@@ -39,11 +37,10 @@
       "outcome": "run",
       "inputs run": 1003,
       "classes": {
-        "exact": "s0001-s0045 s0047-s0073 s0075-s0118 s0120-s0167 s0169-s0203 s0205-s0219 s0221-s0247 s0249-s0295 s0297-s0304 s0307-s0318 s0320-s0346 s0348-s0354 s0356-s0381 s0383-s0424 s0426-s0457 s0459-s0474 s0476-s0480 s0482-s0484 s0486-s0492 s0494-s0518 s0520-s0546 s0548 s0550-s0571 s0573-s0614 s0616-s0703 s0705-s0724 s0726-s0738 s0740-s0864 s0866-s0902 s0904-s0985 s0987-s1000 zero pattern16",
+        "exact": "s0001-s1000 zero pattern16 pattern64",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
-        "unjudged": "s0046 s0074 s0119 s0168 s0204 s0220 s0248 s0296 s0305-s0306 s0319 s0347 s0355 s0382 s0425 s0458 s0475 s0481 s0485 s0493 s0519 s0547 s0549 s0572 s0615 s0704 s0725 s0739 s0865 s0903 s0986 pattern64",
+        "unjudged": "",
         "semantics defect": "",
         "divergence": ""
       }
@@ -55,7 +52,6 @@
       "classes": {
         "exact": "s0001-s0045 s0047-s0073 s0075-s0118 s0120-s0167 s0169-s0203 s0205-s0219 s0221-s0247 s0249-s0295 s0297-s0304 s0307-s0318 s0320-s0346 s0348-s0354 s0356-s0381 s0383-s0424 s0426-s0457 s0459-s0474 s0476-s0480 s0482-s0484 s0486-s0492 s0494-s0518 s0520-s0546 s0548 s0550-s0571 s0573-s0614 s0616-s0703 s0705-s0724 s0726-s0738 s0740-s0864 s0866-s0902 s0904-s0985 s0987-s1000 zero pattern16",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "s0046 s0074 s0119 s0168 s0204 s0220 s0248 s0296 s0305-s0306 s0319 s0347 s0355 s0382 s0425 s0458 s0475 s0481 s0485 s0493 s0519 s0547 s0549 s0572 s0615 s0704 s0725 s0739 s0865 s0903 s0986 pattern64",
         "semantics defect": "",
@@ -74,7 +70,6 @@
       "classes": {
         "exact": "s0001-s0045 s0047-s0073 s0075-s0118 s0120-s0167 s0169-s0203 s0205-s0219 s0221-s0247 s0249-s0295 s0297-s0304 s0307-s0318 s0320-s0346 s0348-s0354 s0356-s0381 s0383-s0424 s0426-s0457 s0459-s0474 s0476-s0480 s0482-s0484 s0486-s0492 s0494-s0518 s0520-s0546 s0548 s0550-s0571 s0573-s0614 s0616-s0703 s0705-s0724 s0726-s0738 s0740-s0864 s0866-s0902 s0904-s0985 s0987-s1000 zero pattern16",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "s0046 s0074 s0119 s0168 s0204 s0220 s0248 s0296 s0305-s0306 s0319 s0347 s0355 s0382 s0425 s0458 s0475 s0481 s0485 s0493 s0519 s0547 s0549 s0572 s0615 s0704 s0725 s0739 s0865 s0903 s0986 pattern64",
         "semantics defect": "",
@@ -88,7 +83,6 @@
       "classes": {
         "exact": "s0001-s0045 s0047-s0073 s0075-s0118 s0120-s0167 s0169-s0203 s0205-s0219 s0221-s0247 s0249-s0295 s0297-s0304 s0307-s0318 s0320-s0346 s0348-s0354 s0356-s0381 s0383-s0424 s0426-s0457 s0459-s0474 s0476-s0480 s0482-s0484 s0486-s0492 s0494-s0518 s0520-s0546 s0548 s0550-s0571 s0573-s0614 s0616-s0703 s0705-s0724 s0726-s0738 s0740-s0864 s0866-s0902 s0904-s0985 s0987-s1000 zero pattern16",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "s0046 s0074 s0119 s0168 s0204 s0220 s0248 s0296 s0305-s0306 s0319 s0347 s0355 s0382 s0425 s0458 s0475 s0481 s0485 s0493 s0519 s0547 s0549 s0572 s0615 s0704 s0725 s0739 s0865 s0903 s0986 pattern64",
         "semantics defect": "",
@@ -102,7 +96,6 @@
       "classes": {
         "exact": "s0001-s0045 s0047-s0073 s0075-s0118 s0120-s0167 s0169-s0203 s0205-s0219 s0221-s0247 s0249-s0295 s0297-s0304 s0307-s0318 s0320-s0346 s0348-s0354 s0356-s0381 s0383-s0424 s0426-s0457 s0459-s0474 s0476-s0480 s0482-s0484 s0486-s0492 s0494-s0518 s0520-s0546 s0548 s0550-s0571 s0573-s0614 s0616-s0703 s0705-s0724 s0726-s0738 s0740-s0864 s0866-s0902 s0904-s0985 s0987-s1000 zero pattern16",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "s0046 s0074 s0119 s0168 s0204 s0220 s0248 s0296 s0305-s0306 s0319 s0347 s0355 s0382 s0425 s0458 s0475 s0481 s0485 s0493 s0519 s0547 s0549 s0572 s0615 s0704 s0725 s0739 s0865 s0903 s0986 pattern64",
         "semantics defect": "",
@@ -116,7 +109,6 @@
       "classes": {
         "exact": "s0001-s0045 s0047-s0073 s0075-s0118 s0120-s0167 s0169-s0203 s0205-s0219 s0221-s0247 s0249-s0295 s0297-s0304 s0307-s0318 s0320-s0346 s0348-s0354 s0356-s0381 s0383-s0424 s0426-s0457 s0459-s0474 s0476-s0480 s0482-s0484 s0486-s0492 s0494-s0518 s0520-s0546 s0548 s0550-s0571 s0573-s0614 s0616-s0703 s0705-s0724 s0726-s0738 s0740-s0864 s0866-s0902 s0904-s0985 s0987-s1000 zero pattern16",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "s0046 s0074 s0119 s0168 s0204 s0220 s0248 s0296 s0305-s0306 s0319 s0347 s0355 s0382 s0425 s0458 s0475 s0481 s0485 s0493 s0519 s0547 s0549 s0572 s0615 s0704 s0725 s0739 s0865 s0903 s0986 pattern64",
         "semantics defect": "",
@@ -130,7 +122,6 @@
       "classes": {
         "exact": "s0001-s0045 s0047-s0073 s0075-s0118 s0120-s0167 s0169-s0203 s0205-s0219 s0221-s0247 s0249-s0295 s0297-s0304 s0307-s0318 s0320-s0346 s0348-s0354 s0356-s0381 s0383-s0424 s0426-s0457 s0459-s0474 s0476-s0480 s0482-s0484 s0486-s0492 s0494-s0518 s0520-s0546 s0548 s0550-s0571 s0573-s0614 s0616-s0703 s0705-s0724 s0726-s0738 s0740-s0864 s0866-s0902 s0904-s0985 s0987-s1000 zero pattern16",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "s0046 s0074 s0119 s0168 s0204 s0220 s0248 s0296 s0305-s0306 s0319 s0347 s0355 s0382 s0425 s0458 s0475 s0481 s0485 s0493 s0519 s0547 s0549 s0572 s0615 s0704 s0725 s0739 s0865 s0903 s0986 pattern64",
         "semantics defect": "",
@@ -144,7 +135,6 @@
       "classes": {
         "exact": "s0001-s0045 s0047-s0073 s0075-s0118 s0120-s0167 s0169-s0203 s0205-s0219 s0221-s0247 s0249-s0295 s0297-s0304 s0307-s0318 s0320-s0346 s0348-s0354 s0356-s0381 s0383-s0424 s0426-s0457 s0459-s0474 s0476-s0480 s0482-s0484 s0486-s0492 s0494-s0518 s0520-s0546 s0548 s0550-s0571 s0573-s0614 s0616-s0703 s0705-s0724 s0726-s0738 s0740-s0864 s0866-s0902 s0904-s0985 s0987-s1000 zero pattern16",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "s0046 s0074 s0119 s0168 s0204 s0220 s0248 s0296 s0305-s0306 s0319 s0347 s0355 s0382 s0425 s0458 s0475 s0481 s0485 s0493 s0519 s0547 s0549 s0572 s0615 s0704 s0725 s0739 s0865 s0903 s0986 pattern64",
         "semantics defect": "",
@@ -158,7 +148,6 @@
       "classes": {
         "exact": "s0001-s0045 s0047-s0073 s0075-s0118 s0120-s0167 s0169-s0203 s0205-s0219 s0221-s0247 s0249-s0295 s0297-s0304 s0307-s0318 s0320-s0346 s0348-s0354 s0356-s0381 s0383-s0424 s0426-s0457 s0459-s0474 s0476-s0480 s0482-s0484 s0486-s0492 s0494-s0518 s0520-s0546 s0548 s0550-s0571 s0573-s0614 s0616-s0703 s0705-s0724 s0726-s0738 s0740-s0864 s0866-s0902 s0904-s0985 s0987-s1000 zero pattern16",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "s0046 s0074 s0119 s0168 s0204 s0220 s0248 s0296 s0305-s0306 s0319 s0347 s0355 s0382 s0425 s0458 s0475 s0481 s0485 s0493 s0519 s0547 s0549 s0572 s0615 s0704 s0725 s0739 s0865 s0903 s0986 pattern64",
         "semantics defect": "",
@@ -172,7 +161,6 @@
       "classes": {
         "exact": "s0001-s0045 s0047-s0073 s0075-s0118 s0120-s0167 s0169-s0203 s0205-s0219 s0221-s0247 s0249-s0295 s0297-s0304 s0307-s0318 s0320-s0346 s0348-s0354 s0356-s0381 s0383-s0424 s0426-s0457 s0459-s0474 s0476-s0480 s0482-s0484 s0486-s0492 s0494-s0518 s0520-s0546 s0548 s0550-s0571 s0573-s0614 s0616-s0703 s0705-s0724 s0726-s0738 s0740-s0864 s0866-s0902 s0904-s0985 s0987-s1000 zero pattern16",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "s0046 s0074 s0119 s0168 s0204 s0220 s0248 s0296 s0305-s0306 s0319 s0347 s0355 s0382 s0425 s0458 s0475 s0481 s0485 s0493 s0519 s0547 s0549 s0572 s0615 s0704 s0725 s0739 s0865 s0903 s0986 pattern64",
         "semantics defect": "",
@@ -186,7 +174,6 @@
       "classes": {
         "exact": "s0001-s0045 s0047-s0073 s0075-s0118 s0120-s0167 s0169-s0203 s0205-s0219 s0221-s0247 s0249-s0295 s0297-s0304 s0307-s0318 s0320-s0346 s0348-s0354 s0356-s0381 s0383-s0424 s0426-s0457 s0459-s0474 s0476-s0480 s0482-s0484 s0486-s0492 s0494-s0518 s0520-s0546 s0548 s0550-s0571 s0573-s0614 s0616-s0703 s0705-s0724 s0726-s0738 s0740-s0864 s0866-s0902 s0904-s0985 s0987-s1000 zero pattern16",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "s0046 s0074 s0119 s0168 s0204 s0220 s0248 s0296 s0305-s0306 s0319 s0347 s0355 s0382 s0425 s0458 s0475 s0481 s0485 s0493 s0519 s0547 s0549 s0572 s0615 s0704 s0725 s0739 s0865 s0903 s0986 pattern64",
         "semantics defect": "",
@@ -200,7 +187,6 @@
       "classes": {
         "exact": "s0001-s0045 s0047-s0073 s0075-s0118 s0120-s0167 s0169-s0203 s0205-s0219 s0221-s0247 s0249-s0295 s0297-s0304 s0307-s0318 s0320-s0346 s0348-s0354 s0356-s0381 s0383-s0424 s0426-s0457 s0459-s0474 s0476-s0480 s0482-s0484 s0486-s0492 s0494-s0518 s0520-s0546 s0548 s0550-s0571 s0573-s0614 s0616-s0703 s0705-s0724 s0726-s0738 s0740-s0864 s0866-s0902 s0904-s0985 s0987-s1000 zero pattern16",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "s0046 s0074 s0119 s0168 s0204 s0220 s0248 s0296 s0305-s0306 s0319 s0347 s0355 s0382 s0425 s0458 s0475 s0481 s0485 s0493 s0519 s0547 s0549 s0572 s0615 s0704 s0725 s0739 s0865 s0903 s0986 pattern64",
         "semantics defect": "",
@@ -214,7 +200,6 @@
       "classes": {
         "exact": "s0001-s0045 s0047-s0073 s0075-s0118 s0120-s0167 s0169-s0203 s0205-s0219 s0221-s0247 s0249-s0295 s0297-s0304 s0307-s0318 s0320-s0346 s0348-s0354 s0356-s0381 s0383-s0424 s0426-s0457 s0459-s0474 s0476-s0480 s0482-s0484 s0486-s0492 s0494-s0518 s0520-s0546 s0548 s0550-s0571 s0573-s0614 s0616-s0703 s0705-s0724 s0726-s0738 s0740-s0864 s0866-s0902 s0904-s0985 s0987-s1000 zero pattern16",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "s0046 s0074 s0119 s0168 s0204 s0220 s0248 s0296 s0305-s0306 s0319 s0347 s0355 s0382 s0425 s0458 s0475 s0481 s0485 s0493 s0519 s0547 s0549 s0572 s0615 s0704 s0725 s0739 s0865 s0903 s0986 pattern64",
         "semantics defect": "",
@@ -229,12 +214,167 @@
   },
   "divergence groups": [],
   "undefined": {},
-  "unjudged": [
-    {
+  "unjudged": {
+    "s0046": {
       "verdict": "rejected, RejectUnsupported(math.h's floorf), lib.c:19:14",
-      "distinct inputs": 32,
-      "names": "s0046 s0074 s0119 s0168 s0204 s0220 s0248 s0296 s0305-s0306 s0319 s0347 s0355 s0382 s0425 s0458 s0475 s0481 s0485 s0493 s0519 s0547 s0549 s0572 s0615 s0704 s0725 s0739 s0865 s0903 s0986 pattern64"
+      "did": "returned; dest = 6ca4cc18 6ca4cc18 7a18bf65",
+      "check": "no sanitizer report"
+    },
+    "s0074": {
+      "verdict": "rejected, RejectUnsupported(math.h's floorf), lib.c:19:14",
+      "did": "returned; dest = 1271f346 a43dfe33 b9856436",
+      "check": "no sanitizer report"
+    },
+    "s0119": {
+      "verdict": "rejected, RejectUnsupported(math.h's floorf), lib.c:19:14",
+      "did": "returned; dest = ff7fffff ff7fffff 7fc00000",
+      "check": "no sanitizer report"
+    },
+    "s0168": {
+      "verdict": "rejected, RejectUnsupported(math.h's floorf), lib.c:19:14",
+      "did": "returned; dest = 43f95000 42f3ab41 d5f2f37d",
+      "check": "no sanitizer report"
+    },
+    "s0204": {
+      "verdict": "rejected, RejectUnsupported(math.h's floorf), lib.c:19:14",
+      "did": "returned; dest = 3f800000 3f618630 ffc00123",
+      "check": "no sanitizer report"
+    },
+    "s0220": {
+      "verdict": "rejected, RejectUnsupported(math.h's floorf), lib.c:19:14",
+      "did": "returned; dest = 80000000 80000000 ffc00123",
+      "check": "no sanitizer report"
+    },
+    "s0248": {
+      "verdict": "rejected, RejectUnsupported(math.h's floorf), lib.c:19:14",
+      "did": "returned; dest = c3d67000 c3cff82f 7fc00000",
+      "check": "no sanitizer report"
+    },
+    "s0296": {
+      "verdict": "rejected, RejectUnsupported(math.h's floorf), lib.c:19:14",
+      "did": "returned; dest = 3f5ccb20 4424f9a6 7fc00000",
+      "check": "no sanitizer report"
+    },
+    "s0305": {
+      "verdict": "rejected, RejectUnsupported(math.h's floorf), lib.c:19:14",
+      "did": "returned; dest = 3e886aa0 3c99d17a 7fc00000",
+      "check": "no sanitizer report"
+    },
+    "s0306": {
+      "verdict": "rejected, RejectUnsupported(math.h's floorf), lib.c:19:14",
+      "did": "returned; dest = 43ae1000 416e3045 ffc00123",
+      "check": "no sanitizer report"
+    },
+    "s0319": {
+      "verdict": "rejected, RejectUnsupported(math.h's floorf), lib.c:19:14",
+      "did": "returned; dest = 43da2000 47a34634 7fc00000",
+      "check": "no sanitizer report"
+    },
+    "s0347": {
+      "verdict": "rejected, RejectUnsupported(math.h's floorf), lib.c:19:14",
+      "did": "returned; dest = 3e070300 52413401 7fc00000",
+      "check": "no sanitizer report"
+    },
+    "s0355": {
+      "verdict": "rejected, RejectUnsupported(math.h's floorf), lib.c:19:14",
+      "did": "returned; dest = 3e1fef40 3e0fcd93 ffc00123",
+      "check": "no sanitizer report"
+    },
+    "s0382": {
+      "verdict": "rejected, RejectUnsupported(math.h's floorf), lib.c:19:14",
+      "did": "returned; dest = c471b000 489d30f8 ffc00123",
+      "check": "no sanitizer report"
+    },
+    "s0425": {
+      "verdict": "rejected, RejectUnsupported(math.h's floorf), lib.c:19:14",
+      "did": "returned; dest = 3f5c81b0 3f387eac ffc00123",
+      "check": "no sanitizer report"
+    },
+    "s0458": {
+      "verdict": "rejected, RejectUnsupported(math.h's floorf), lib.c:19:14",
+      "did": "returned; dest = ff800000 7f800000 7fc00000",
+      "check": "no sanitizer report"
+    },
+    "s0475": {
+      "verdict": "rejected, RejectUnsupported(math.h's floorf), lib.c:19:14",
+      "did": "returned; dest = 786b88c7 763c7991 ffc00123",
+      "check": "no sanitizer report"
+    },
+    "s0481": {
+      "verdict": "rejected, RejectUnsupported(math.h's floorf), lib.c:19:14",
+      "did": "returned; dest = 3f6e2270 c38bd298 7fc00000",
+      "check": "no sanitizer report"
+    },
+    "s0485": {
+      "verdict": "rejected, RejectUnsupported(math.h's floorf), lib.c:19:14",
+      "did": "returned; dest = 3f4e4cc0 3cd1fd37 d22a9d1c",
+      "check": "no sanitizer report"
+    },
+    "s0493": {
+      "verdict": "rejected, RejectUnsupported(math.h's floorf), lib.c:19:14",
+      "did": "returned; dest = 3e9a8a60 3e9a90ae ffc00123",
+      "check": "no sanitizer report"
+    },
+    "s0519": {
+      "verdict": "rejected, RejectUnsupported(math.h's floorf), lib.c:19:14",
+      "did": "returned; dest = 3f2128b0 3eb51f30 7fc00000",
+      "check": "no sanitizer report"
+    },
+    "s0547": {
+      "verdict": "rejected, RejectUnsupported(math.h's floorf), lib.c:19:14",
+      "did": "returned; dest = 7f800000 7f800000 7fc00000",
+      "check": "no sanitizer report"
+    },
+    "s0549": {
+      "verdict": "rejected, RejectUnsupported(math.h's floorf), lib.c:19:14",
+      "did": "returned; dest = 3ed7b8e0 3eb9d9da 7fdfef99",
+      "check": "no sanitizer report"
+    },
+    "s0572": {
+      "verdict": "rejected, RejectUnsupported(math.h's floorf), lib.c:19:14",
+      "did": "returned; dest = 54184f02 56c0c3ff ffc00123",
+      "check": "no sanitizer report"
+    },
+    "s0615": {
+      "verdict": "rejected, RejectUnsupported(math.h's floorf), lib.c:19:14",
+      "did": "returned; dest = 3f51f600 e1e14d7d ffc00123",
+      "check": "no sanitizer report"
+    },
+    "s0704": {
+      "verdict": "rejected, RejectUnsupported(math.h's floorf), lib.c:19:14",
+      "did": "returned; dest = 3f800000 3c2dbc00 ffc00123",
+      "check": "no sanitizer report"
+    },
+    "s0725": {
+      "verdict": "rejected, RejectUnsupported(math.h's floorf), lib.c:19:14",
+      "did": "returned; dest = c430f800 c42bab02 ffc00123",
+      "check": "no sanitizer report"
+    },
+    "s0739": {
+      "verdict": "rejected, RejectUnsupported(math.h's floorf), lib.c:19:14",
+      "did": "returned; dest = 44691800 445f8f58 ffc00123",
+      "check": "no sanitizer report"
+    },
+    "s0865": {
+      "verdict": "rejected, RejectUnsupported(math.h's floorf), lib.c:19:14",
+      "did": "returned; dest = 3ef4a1a0 3eb719a9 7fc00000",
+      "check": "no sanitizer report"
+    },
+    "s0903": {
+      "verdict": "rejected, RejectUnsupported(math.h's floorf), lib.c:19:14",
+      "did": "returned; dest = c34e6000 c1de321c 7fc00000",
+      "check": "no sanitizer report"
+    },
+    "s0986": {
+      "verdict": "rejected, RejectUnsupported(math.h's floorf), lib.c:19:14",
+      "did": "returned; dest = 3f19999a 3df5c28f 7fc00000",
+      "check": "no sanitizer report"
+    },
+    "pattern64": {
+      "verdict": "rejected, RejectUnsupported(math.h's floorf), lib.c:19:14",
+      "did": "returned; dest = 55555555 eb31c71c fe1f69e0",
+      "check": "no sanitizer report"
     }
-  ],
+  },
   "semantics defects": []
 }

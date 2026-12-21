@@ -6546,6 +6546,20 @@ def test_policy_file(tmp_path: Path) -> None:
             assert got == d._replace(cls="accepted", entry=entry)
         less = {k: e for k, e in pol.items() if k != kind}
         assert classify(d, run, less) == d._replace(cls="divergence")
+    # an overflow panic alone, whole, where the c wrapped
+    for says, cls in [
+        ("panic attempt to add with overflow", "accepted"),
+        ("panic attempt to multiply with overflow", "accepted"),
+        ("panic attempt to negate with overflow", "accepted"),
+        ("panic index out of bounds: the len is 2 but the index is 7", "divergence"),
+        ("panic attempt to shift left with overflow", "divergence"),
+        ("panic attempt to divide by zero", "divergence"),
+        ("panic attempt to add with overflow at x", "divergence"),
+        ("panic no", "divergence"),
+        ("crash SIGABRT", "divergence"),
+    ]:
+        d = Cmp("outcome", [("", "returned", says)])
+        assert classify(d, run, pol).cls == cls, says
 
 
 # go's n says what it does, a translation's where T is 1
@@ -6657,13 +6671,13 @@ def test_migration_classes(tmp_path: Path) -> None:
         9: ("exact", "agrees", ""),
     }
     assert classes({"float-tolerance": tol}) == want
-    # a panic where go's arithmetic wrapped, not where it did not
-    stops = {3: ("outcome", "accepted", "P2")}
-    assert classes({"float-tolerance": tol, "wrap-panic": wrap}) == want | stops
+    # an index out of bounds panic where go's arithmetic wrapped is no overflow's
+    assert "index out of bounds" in _SAYS_PANIC
+    assert classes({"float-tolerance": tol, "wrap-panic": wrap}) == want
     # with no tolerance what is near differs
     far = {4: ("state", *off), 5: ("nan", *off)}
     assert classes({}) == want | far
-    assert classes({"wrap-panic": wrap}) == want | far | stops
+    assert classes({"wrap-panic": wrap}) == want | far
     one, two = found["s1"].sem, found["s2"].sem
     assert (one.kind, one.why, one.j2) == ("undefined", "signedOverflow", "36")
     assert (two.kind, two.why, two.j2) == ("undefined", "indexOOB", "49")
@@ -6687,7 +6701,7 @@ def test_migration_classes(tmp_path: Path) -> None:
     exact, near, panic, far_ = (
         Cmp("exact", []),
         Cmp("tolerance", [("returns", "3f000000", "3f000001")]),
-        Cmp("outcome", [("", "returned", "panic no")]),
+        Cmp("outcome", [("", "returned", "panic attempt to add with overflow")]),
         Cmp("state", [("returns", "3f000000", "40000000")]),
     )
 
@@ -6703,6 +6717,12 @@ def test_migration_classes(tmp_path: Path) -> None:
     ]:
         rep = _sem_rep(9, wraps=[f"{home}/{w}" for w in where])
         assert each(verdict(rep))[2] == cls, where
+    # a wrap in the function, and a panic of another check
+    oob = "panic index out of bounds: the len is 2 but the index is 7"
+    wrapped = verdict(_sem_rep(9, wraps=[f"{home}/go.c:4:1"]))
+    assert classify(Cmp("outcome", [("", "returned", oob)]), wrapped, pol) == Cmp(
+        "outcome", [("", "returned", oob)], cls="divergence"
+    )
 
     # the c is not what the semantics says it must be
     crash, late = [Out("crash", "SIGSEGV")] * 2, [Out("timeout")] * 2
@@ -6741,7 +6761,8 @@ def test_migration_classes(tmp_path: Path) -> None:
                 + ("; returns = 3f000000; " if outs is same else "; ")
                 + "no sanitizer report"
             )
-            assert each(f) == [cls] * 4
+            # an exact one agrees where the semantics gives no result
+            assert each(f) == [cls if cls == "undefined" else "agrees"] + [cls] * 3
     # a trap that is known to be wrong, there alone
     at = "oobDeref at go.c:3:1"
     f = verdict(trap, causes={f"t_lib: {at}": "S1"})
@@ -6759,7 +6780,8 @@ def test_migration_classes(tmp_path: Path) -> None:
     assert {f.sem.kind for f in got.values()} == {"rejected"}
 
     # what c leaves open, in the one program that prints it
-    free = _OPEN["027_ctype_ascii_lib"]
+    free, clause = _OPEN["027_ctype_ascii_lib"]
+    assert clause == "7.4.1p1"
     own = Out("returned", "", b"alphabetic: 0\ndigit: 2048\nto lower: 7\n", b"", "0\n")
     for text, kind, is_open in [
         (b"alphabetic: 0\ndigit: 2048\nto lower: 7\n", "exact", False),
@@ -6781,8 +6803,8 @@ def test_migration_classes(tmp_path: Path) -> None:
     for ts, is_open in [([one, one], True), ([one, bad], False), ([bad, one], False)]:
         d = judge(r, [own, own], ts, "t", free=free)
         assert d.open == is_open
-        cls = "unspecified" if is_open else "divergence"
-        assert classify(d, verdict(_sem_rep(9)), pol).cls == cls
+        # no entry names it, so it is no less a divergence
+        assert classify(d, verdict(_sem_rep(9)), pol).cls == "divergence"
         assert classify(d, verdict(trap), pol).cls == "undefined"
     assert not needs(Side(sides[-1].x, same), [exact])
     for outs, ds in [(crash, [exact]), ([same[0], other], []), (same, [exact, near])]:
@@ -7299,6 +7321,10 @@ def test_reduce_groups(tmp_path: Path) -> None:
         (Cmp("state", [("", "'x'", "'y'")]), "state"),
         (Cmp("tolerance", [("x", "3f800000", "3f800001")]), "x"),
         (Cmp("stdout", [("line 3", "'a'", "'b'")]), "stdout"),
+        (
+            Cmp("stdout", [("line 3", "'a: 8'", "'a: 1'")], open=True),
+            "stdout, open value",
+        ),
         (Cmp("stderr", [("line 1", "'a'", "'b'")]), "stderr"),
         (Cmp("outcome", [("", "returned", "panic no")]), "panic not returned"),
         (Cmp("outcome", [("", "returned", "panic yes")]), "panic not returned"),
@@ -7308,7 +7334,7 @@ def test_reduce_groups(tmp_path: Path) -> None:
         assert _what(d) == what
 
     # the line shown is the first that differs in more than a value c leaves open
-    free = _OPEN["027_ctype_ascii_lib"]
+    free, _ = _OPEN["027_ctype_ascii_lib"]
     own = Out("returned", "", b"control: 2\nprinting: 0\n", b"", "")
     for text, line, is_open in [
         (b"control: 1\nprinting: 1\n", ("line 2", "'printing: 0'", "'printing: 1'"), 0),
@@ -7610,6 +7636,7 @@ def test_migration_report(
     off = Cmp("state", [("n", "6", "7")], cls="divergence")
     said = Cmp("stdout", [("line 1", "'a'", "'0x7ffd1234'")], cls="divergence")
     und = Cmp("state", [("n", "6", "0")], cls="undefined")
+    unj = Cmp("state", [("n", "6", "5")], cls="unjudged")
     c = Out("returned", "", b"", b"", "6\n")
     ps = [
         Repro(
@@ -7627,9 +7654,16 @@ def test_migration_report(
             [],
             {
                 "aa/a_lib": ("run", "", [off, ex, off, und, ex]),
-                "bb/a_lib": ("run", "", [ex, said, near, und, ex]),
+                "bb/a_lib": ("run", "", [ex, said, near, und, unj]),
             },
-            {"s0005": Found(trap, "", "crash SIGSEGV; stdout 'a'; stack-overflow")},
+            {
+                "s0005": Found(trap, "", "crash SIGSEGV; stdout 'a'; stack-overflow"),
+                "pattern16": Found(
+                    Sem("rejected", "RejectVLA", "", "go.c:2:1"),
+                    "",
+                    "returned; n = 6; no sanitizer report",
+                ),
+            },
             [(ps[0], True, "fail"), (ps[1], True, "fail")],
             {"aa/a_lib.json": b"{}\n", "bb/a_lib.json": b"[]\n", "bb/a_lib.bin": b"1"},
         ),
@@ -7667,24 +7701,29 @@ def test_migration_report(
         "- translations run: 2",
         "- translations not run: 2",
         "- inputs run, each once for each translation: 10",
-        "- inputs exact: 4",
+        "- inputs exact: 3",
         "- inputs accepted by P1: 1",
+        "- inputs unjudged: 1",
         "- inputs divergence: 3",
         "- divergence groups, a reproducer each: 2",
         "- published passes with a divergence, translations: 1",
+        "- translations with an unjudged difference: 1",
+        "- published passes with an unjudged difference, translations: 0",
         "- test cases whose every translation that builds ran, and was judged on"
-        " every input: 1",
+        " every input: 0",
     ):
         assert ln in lines, ln
     assert _md_rows(md, "Translators") == [
-        ["aa", "1", "1", "5", "2", "0", "0", "1", "0", "0", "2", "1", "1"],
-        ["bb", "1", "1", "5", "2", "1", "0", "1", "0", "0", "1", "1", "0"],
+        ["aa", "1", "1", "5", "2", "0", "1", "0", "0", "2", "1", "1"],
+        ["bb", "1", "1", "5", "1", "1", "1", "1", "0", "1", "1", "0"],
     ]
     assert _md_rows(md, "Test cases") == [
-        ["a_lib", "1,005", "6", "5", "2", "0", "10", "4", "1", "0", "2", "0", "0", "3"]
+        ["a_lib", "1,005", "6", "5", "2", "0", "10", "3", "1", "2", "1", "0", "3"]
         + ["2"],
-        ["b_lib", "1", "1", "0", "0", "2", "0", *["0"] * 8],
+        ["b_lib", "1", "1", "0", "0", "2", "0", *["0"] * 7],
     ]
+    # a translation not exact where the semantics has no verdict
+    assert _md_rows(md, "Unjudged differences") == [["bb", "a_lib", "1", "fail"]]
     # each group, its result without the address, and its files
     assert _md_rows(md, "Divergences") == [
         ["aa", "a_lib", "1", "2", "state n", "6", "7", "reproducers/aa/a_lib.json"]
@@ -7724,22 +7763,30 @@ def test_migration_report(
     classes = {t: v["classes"] for t, v in one["translations"].items()}
     cols = migration._cols(migration.read_policy(migration._POLICY))
     assert [list(v) for v in classes.values()] == [cols] * 2
-    none = dict.fromkeys(["unspecified", "unjudged", "semantics defect"], "")
     assert classes == {
         "aa": {
             "exact": "s0002 pattern16",
             "accepted by P1": "",
-            **none,
+            "unjudged": "",
+            "semantics defect": "",
             "undefined": "s0005",
             "divergence": "s0001 s0003",
         },
         "bb": {
-            "exact": "s0001 pattern16",
+            "exact": "s0001",
             "accepted by P1": "s0003",
-            **none,
+            "unjudged": "pattern16",
+            "semantics defect": "",
             "undefined": "s0005",
             "divergence": "s0002",
         },
+    }
+    assert one["unjudged"] == {
+        "pattern16": {
+            "verdict": "rejected, RejectVLA, go.c:2:1",
+            "did": "returned; n = 6",
+            "check": "no sanitizer report",
+        }
     }
     assert one["undefined"] == {
         "s0005": {
@@ -7755,6 +7802,7 @@ def test_migration_report(
         ("aa", "s0001 s0003", "s0003"),
         ("bb", "s0002", "s0002"),
     ]
+    assert [g["note"] for g in groups] == ["", ""]
     two = json.loads((out / "migration" / "b_lib.json").read_text())
     assert two["translations"] == {
         "aa": {"published": "pass", "outcome": "build failed", "why": "error: no"},
@@ -7931,10 +7979,20 @@ def test_migration_results() -> None:
         for x, u in v["undefined"].items():
             assert list(u) == ["trap", "j2", "loc", "did", "check"], (n, x)
             assert all(u.values()), (n, x)
-        for w in v["unjudged"] + v["semantics defects"]:
-            assert w["distinct inputs"] == len(_expand(w["names"])), (n, w)
+        # each unjudged input with its verdict and what the compiled c did
+        for x, u in v["unjudged"].items():
+            assert list(u) == ["verdict", "did", "check"], (n, x)
+            assert all(u.values()) and x not in v["undefined"], (n, x)
+            assert u["verdict"].startswith(("rejected", "limit")), (n, x)
+        for row in v["translations"].values():
+            for x in _expand(row.get("classes", {}).get("unjudged", "")):
+                assert x in v["unjudged"], (n, x)
         for w in v["semantics defects"]:
+            assert w["distinct inputs"] == len(_expand(w["names"])), (n, w)
             assert w["cause"] != "unexplained", (n, w)
+        # a group of open values alone says so
+        for g in v["divergence groups"]:
+            assert bool(g["note"]) == g["differs"].endswith(", open value"), (n, g)
 
     # every translation of the translations' results, run or not
     tm = _md_rows((d / "translations.md").read_text(), "Translations")
@@ -8018,6 +8076,20 @@ def test_migration_results() -> None:
         if tm_[at][5] == "pass" and at in named
     ]
     assert len(rows) == tot[-1]
+    # each translation not exact where the semantics has no verdict
+    unj = {
+        at: len(_expand(v["classes"]["unjudged"]))
+        for at, v in sorted(trans.items(), key=lambda a: a[0].split("/"))
+        if v.get("classes", {}).get("unjudged")
+    }
+    assert _md_rows(md, "Unjudged differences") == [
+        [*at.split("/"), f"{x:,}", trans[at]["published"]] for at, x in unj.items()
+    ]
+    assert says["translations with an unjudged difference"] == f"{len(unj):,}"
+    up = sum(trans[at]["published"] == "pass" for at in unj)
+    assert says["published passes with an unjudged difference, translations"] == (
+        f"{up:,}"
+    )
     # the translations not run, with their reasons
     assert _md_rows(md, "Translations not run") == [
         [*at.split("/"), v["outcome"], v["why"]]
@@ -8047,6 +8119,12 @@ def test_migration_counts() -> None:
         ("divergence groups, a reproducer each", "{} groups"),
         ("translations with a divergence", "{} translations have a divergence"),
         ("published passes with a divergence, translations", "{} published passes"),
+        ("inputs unjudged", "{} inputs differ where the semantics has no verdict"),
+        ("translations with an unjudged difference", "{} translations,"),
+        (
+            "published passes with an unjudged difference, translations",
+            "{} of them published passes",
+        ),
     ]:
         assert form.format(says[k]) in readme, k
         assert form.format(says[k]) in doc, k

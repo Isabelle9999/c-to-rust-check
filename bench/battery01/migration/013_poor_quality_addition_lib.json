@@ -13,7 +13,6 @@
       "classes": {
         "exact": "s0001",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -27,7 +26,6 @@
       "classes": {
         "exact": "",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -41,7 +39,6 @@
       "classes": {
         "exact": "s0001",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -55,7 +52,6 @@
       "classes": {
         "exact": "s0001",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -79,7 +75,6 @@
       "classes": {
         "exact": "s0001",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -93,7 +88,6 @@
       "classes": {
         "exact": "s0001",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -107,7 +101,6 @@
       "classes": {
         "exact": "s0001",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -121,7 +114,6 @@
       "classes": {
         "exact": "s0001",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -135,7 +127,6 @@
       "classes": {
         "exact": "s0001",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -149,7 +140,6 @@
       "classes": {
         "exact": "s0001",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -163,7 +153,6 @@
       "classes": {
         "exact": "s0001",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -182,7 +171,6 @@
       "classes": {
         "exact": "s0001",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -196,7 +184,6 @@
       "classes": {
         "exact": "s0001",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -214,6 +201,7 @@
       "translator": "c2saferrust",
       "group": 1,
       "differs": "stdout",
+      "note": "",
       "inputs": 1,
       "names": "s0001",
       "reduced from": "s0001",
@@ -228,6 +216,6 @@
     }
   ],
   "undefined": {},
-  "unjudged": [],
+  "unjudged": {},
   "semantics defects": []
 }

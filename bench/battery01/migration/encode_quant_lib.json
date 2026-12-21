@@ -13,7 +13,6 @@
       "classes": {
         "exact": "s0001-s0819 s0821-s0830 s0832-s0855 s0857-s0867 s0869-s0946 s0948-s0949 s0952-s0959 s0961-s1000 zero pattern16 pattern64",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -27,7 +26,6 @@
       "classes": {
         "exact": "s0001-s0819 s0821-s0830 s0832-s0855 s0857-s0867 s0869-s0946 s0948-s0949 s0952-s0959 s0961-s1000 zero pattern16 pattern64",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -41,7 +39,6 @@
       "classes": {
         "exact": "s0001-s0819 s0821-s0830 s0832-s0855 s0857-s0867 s0869-s0946 s0948-s0949 s0952-s0959 s0961-s1000 zero pattern16 pattern64",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -55,7 +52,6 @@
       "classes": {
         "exact": "s0001-s0819 s0821-s0830 s0832-s0855 s0857-s0867 s0869-s0946 s0948-s0949 s0952-s0959 s0961-s1000 zero pattern16 pattern64",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -79,7 +75,6 @@
       "classes": {
         "exact": "s0001-s0819 s0821-s0830 s0832-s0855 s0857-s0867 s0869-s0946 s0948-s0949 s0952-s0959 s0961-s1000 zero pattern16 pattern64",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -93,7 +88,6 @@
       "classes": {
         "exact": "s0001-s0819 s0821-s0830 s0832-s0855 s0857-s0867 s0869-s0946 s0948-s0949 s0952-s0959 s0961-s1000 zero pattern16 pattern64",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -107,7 +101,6 @@
       "classes": {
         "exact": "s0001-s0819 s0821-s0830 s0832-s0855 s0857-s0867 s0869-s0946 s0948-s0949 s0952-s0959 s0961-s1000 zero pattern16 pattern64",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -121,7 +114,6 @@
       "classes": {
         "exact": "s0001-s0819 s0821-s0830 s0832-s0855 s0857-s0867 s0869-s0946 s0948-s0949 s0952-s0959 s0961-s1000 zero pattern16 pattern64",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -135,7 +127,6 @@
       "classes": {
         "exact": "s0001-s0819 s0821-s0830 s0832-s0855 s0857-s0867 s0869-s0946 s0948-s0949 s0952-s0959 s0961-s1000 zero pattern16 pattern64",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -149,7 +140,6 @@
       "classes": {
         "exact": "s0001-s0819 s0821-s0830 s0832-s0855 s0857-s0867 s0869-s0946 s0948-s0949 s0952-s0959 s0961-s1000 zero pattern16 pattern64",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -168,7 +158,6 @@
       "classes": {
         "exact": "s0001-s0819 s0821-s0830 s0832-s0855 s0857-s0867 s0869-s0946 s0948-s0949 s0952-s0959 s0961-s1000 zero pattern16 pattern64",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -182,7 +171,6 @@
       "classes": {
         "exact": "s0001-s0819 s0821-s0830 s0832-s0855 s0857-s0867 s0869-s0946 s0948-s0949 s0952-s0959 s0961-s1000 zero pattern16 pattern64",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -196,7 +184,6 @@
       "classes": {
         "exact": "s0001-s0819 s0821-s0830 s0832-s0855 s0857-s0867 s0869-s0946 s0948-s0949 s0952-s0959 s0961-s1000 zero pattern16 pattern64",
         "accepted by P1": "",
-        "unspecified": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
@@ -211,6 +198,6 @@
   },
   "divergence groups": [],
   "undefined": {},
-  "unjudged": [],
+  "unjudged": {},
   "semantics defects": []
 }
