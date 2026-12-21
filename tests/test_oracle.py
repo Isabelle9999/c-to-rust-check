@@ -6485,7 +6485,9 @@ def test_policy_file(tmp_path: Path) -> None:
     from migration import _POLICY, Cmp, Entry, Found, Out, Sem, classify, read_policy
 
     why = (
-        "the benchmark's runner compares a floating field within its crate's tolerance"
+        "the benchmark's runner compares a floating field within its crate's tolerance:"
+        " an absolute 1e-6 on the difference, or one machine epsilon of the larger,"
+        " as the runner's code has it, not a ratio"
     )
     assert read_policy(_POLICY) == {"float-tolerance": Entry("P1", why, 1e-6)}
 

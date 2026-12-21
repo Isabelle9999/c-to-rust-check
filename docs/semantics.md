@@ -5872,7 +5872,15 @@ undefined, rejects 4,627 and stops at a limit on 512.  The inputs by class:
 | divergence | 12,054 |
 
 12,054 diverge, in 96 groups: 74 translations have a divergence, of 27 programs
-and 15 of the 17 translators, and 49 published passes are among them.  3,650 of
+and 15 of the 17 translators, and 49 published passes are among them.  P1's rule
+decides 4 groups: `contrast_ratio_lib`'s 72 inputs in each of `c2saferrust`,
+`gemini-3.1-pro-preview`, `gpt-5.4` and `kimi`, a `float` 2 ulps from the C's,
+12.112619 for 12.112621 in the reproducer, a relative 1.6e-7.  Under a relative
+tolerance of 1e-6, as the decision record words it, all 288 would be accepted,
+1,952 by P1, and those 4 translations, each a published fail, would have no
+divergence: 11,766 inputs, in 92 groups, of 70 translations, 26 programs and the
+same 15 translators.  Under it no other input of `contrast_ratio_lib`,
+`rgb_to_hsv_lib` or `to_barycentric_lib` changes class.  3,650 of
 them, in 8 groups of `027_ctype_ascii_lib`, differ only in a value 7.4.1p1 leaves
 open, and 53, in 14 groups of `to_barycentric_lib`, in a NaN's bits: 16
 translations differ only in a value C leaves unspecified, 16 published passes

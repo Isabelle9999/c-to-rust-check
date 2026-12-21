@@ -2,7 +2,7 @@
   {
     "id": "P1",
     "kind": "float-tolerance",
-    "why": "the benchmark's runner compares a floating field within its crate's tolerance",
+    "why": "the benchmark's runner compares a floating field within its crate's tolerance: an absolute 1e-6 on the difference, or one machine epsilon of the larger, as the runner's code has it, not a ratio",
     "value": 1e-06
   }
 ]
