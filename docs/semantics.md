@@ -595,7 +595,7 @@ this semantics does.
 | `sscanf` whose string overlaps a `%s`, `%[` or `%c` destination (7.21.6.7p2) | Undefined behavior | Not detected: the string is read to its null before any store, so the stores are of the bytes as they were (§5.21) |
 | `abs`, `labs` or `llabs` of its type's minimum (7.22.6.1p2), and `div`, `ldiv` or `lldiv` of the minimum by -1 (7.22.6.2p2) | Undefined behavior | `abs` wraps to the minimum in defined mode, as glibc gives, and is `.trapped .signedOverflow`, J.2 36, in detection mode, from the library's own negation; `div` is `.trapped .divOverflow` in both modes, from its `/`; each at the program's call. J.2's own 7.22.6 entry is not the one reported (§5.22) |
 | A ctype.h function's argument neither `EOF` nor representable as `unsigned char` (`isalpha(-2)`, `toupper(-50)`, `isalpha(256)`; 7.4p1) | Undefined behavior | Detection mode traps `.trapped .ctypeArg`, J.2 113, at the program's call. Defined mode gives glibc's table result on -128 to -2, 0 for a class and `c + 256` for `tolower` and `toupper`, and outside -128 to 255 the comparisons' result, 0 and `c` itself, where glibc reads past its table (§5.22) |
-| A floating value converted to an integer type that cannot represent its integer part, or an infinity or NaN converted to one (`(int)2147483648.0`, `(unsigned)-1.0`, `(short)1e10`; 6.3.1.4p1) | Undefined behavior | Defined mode gives plain gcc's `-O0` value, measured natively: the truncating SSE conversion's least value of 32 bits for `int` and narrower, then reduced, of 64 bits for `unsigned int` and wider, an `unsigned long` from 2^63 up converted less 2^63; clang's differs only for `unsigned long` and `unsigned long long` from 2^64 up and +inf (2^63, gcc's 0). Detection mode traps `.trapped .floatRange`, J.2 17, at the conversion (§5.23). Converting to `_Bool` is never this case (6.3.1.2) |
+| A floating value converted to an integer type that cannot represent its integer part, or an infinity or NaN converted to one (`(int)d` of a `double d` holding 2147483648.0, `(unsigned)d` holding -1.0, `(short)d` holding 1e10; 6.3.1.4p1) | Undefined behavior | Defined mode gives plain gcc's `-O0` value with operands known only at run time, measured natively: the truncating SSE conversion's least value of 32 bits for `int` and narrower, then reduced, of 64 bits for `unsigned int` and wider, an `unsigned long` from 2^63 up converted less 2^63; clang's differs only for `unsigned long` and `unsigned long long` from 2^64 up and +inf (2^63, gcc's 0). Constant operands are folded at translation time: `(int)2147483648.0`, `(unsigned)-1.0` and `(short)1e10` in a function give gcc the same values and clang others, and in a static's initializer, which is `NotConstantInit` here (6.6p4), gcc saturates (`2147483647`). Detection mode traps `.trapped .floatRange`, J.2 17, at the conversion (§5.23). Converting to `_Bool` is never this case (6.3.1.2) |
 | `atoi` of a value `int` cannot represent (`atoi("99999999999")`, `atoi("-2147483649")`; 7.22.1p1) | Undefined behavior | Defined mode gives glibc's `(int)strtol`, the value reduced modulo 2^32; detection mode traps `.trapped .convRange`, J.2 119, at the program's call (§5.22) |
 | `atol` or `atoll` of a value `long` cannot represent (`atol("99999999999999999999")`, `atoll("-99999999999999999999")`; 7.22.1p1) | Undefined behavior | `strtol`'s `LONG_MAX` or `LONG_MIN`, with `errno` `ERANGE`, in both modes, as glibc; not trapped: a gap in detection mode (§5.22) |
 | `strtol`, `strtoll`, `strtoul` or `strtoull` with a base other than 0 or 2 to 36 | Not a base 7.22.1.4p3 gives | 0, with `errno` 22, glibc's `EINVAL`, and no end stored, as in glibc (§5.22) |
@@ -611,7 +611,7 @@ this semantics does.
 | Read of a never-written struct or union whose address is never taken, copied whole (6.3.2.1p2) | Undefined behavior | Copied, bytes and all; no trap: every struct and union is a memory object, and a struct value is never a trap representation (6.2.6.1p6); a member read from the copy is still an indeterminate value (§5.3) |
 | A bit-field store sharing a byte no store has written, or storing an indeterminate value | The other bits of that byte stay indeterminate; an indeterminate value stored stays one | The byte's other bits are taken as 0, and an indeterminate value is stored as 0 bits, in both modes: a gap in detection mode, which reports no `.indetUse` where clang's memory sanitizer reports the use (§5.17) |
 | Expression evaluation order | Unspecified | Fixed left-to-right (elaborator makes all side-effecting subexpressions explicit before evaluation) |
-| The sign and payload of a NaN a floating operation gives (`0.0 / 0.0`, a NaN plus a NaN, `-` of a NaN) | Unspecified: Annex F and IEC 60559 do not say which NaN an operation gives, nor its sign | x86-64 SSE's, on the bits: a NaN operand propagates, quieted, of two the left operand's, but the right one's under `x += y` and `x *= y` when `x` already has the operation's type; an invalid operation on no NaN gives the default NaN, negative and quiet (`0xffc00000`, `0xfff8000000000000`); unary `-` flips the sign bit only. Clang's `-O0` agrees but where the right operand of `+` or `-` is a product, as in `a + b * b`; gcc's `-O0` keeps the other operand's NaN of two under `+` or `*` in some operand forms (§5.23). In a static's initializer, which gcc and clang fold at translation time, an invalid operation gives the positive default NaN, as both give it (`0x7fc00000`, `0x7ff8000000000000`; §5.23) |
+| The sign and payload of a NaN a floating operation gives (`0.0 / 0.0`, a NaN plus a NaN, `-` of a NaN) | Unspecified: Annex F does not say which NaN an operation gives, nor its sign | x86-64 SSE's, on the bits: a NaN operand propagates, quieted, of two the left operand's, but the right one's under `x += y` and `x *= y` when `x` already has the operation's type; an invalid operation on no NaN gives the default NaN, negative and quiet (`0xffc00000`, `0xfff8000000000000`); unary `-` flips the sign bit only. Clang's `-O0` agrees but where the right operand of `+` or `-` is a product, as in `a + b * b`; gcc's `-O0` keeps the other operand's NaN of two under `+` or `*` in some operand forms (§5.23). In a static's initializer, which gcc and clang fold at translation time, an invalid operation gives the positive default NaN, as both give it (`0x7fc00000`, `0x7ff8000000000000`; §5.23) |
 | `malloc(0)`, a `calloc` with a zero factor, and `realloc(p, 0)` | Implementation-defined (7.22.3) | A request of size zero is a unique non-null block of no bytes, out of bounds to dereference and fine to free; `realloc(p, 0)` frees `p` and gives null — as glibc and the address sanitizer settle them (§5.15) |
 | A `malloc`, `calloc` or `realloc` request over 16 MiB, or one that takes the live allocated blocks' total over 16 MiB | Defined: any allocation may give a null pointer (7.22.3), and gcc, clang and the address sanitizer give a block | A null pointer (`heapNew`, `maxObj`, `Mem.heapLive`), so the result differs from every native build: a program that checks it takes its own null path, one that does not traps where it uses the null pointer (§5.15) |
 | Right-shift of negative signed integer | Implementation-defined | Arithmetic (sign-extending) shift on every signed type, since `x86_64.arithRShift = true` |
@@ -4592,8 +4592,9 @@ ADR `0041-floats.md`.  `float` and `double` are the real floating types
   integer constant expression, folded to its value as before, or an
   arithmetic constant expression (6.6p8, `arithConst`): integer constant
   expressions and floating constants under the operators a floating
-  operand takes, and casts between arithmetic types, so `static double d
-  = 1.0 / 3;`, `static float f = 2;` and `static int i = 2.5 * 2;`.  The
+  operand takes, `?:` among them, and casts between arithmetic types, so
+  `static double d = 1.0 / 3;`, `static float f = 2;`, `static int i =
+  2.5 * 2;` and `static double t = 1 ? 0.5 : 2.0;`.  The
   elaborator keeps it as its elaborated expression, cast to the static's
   type, and `initStatics` evaluates it with `evalExpr` before the run,
   so its value is the run's by construction, but for an invalid
@@ -4601,8 +4602,10 @@ ADR `0041-floats.md`.  `float` and `double` are the real floating types
   same in round to nearest).  One whose evaluation
   traps, whose integer arithmetic overflows (6.6p4), or whose value is
   outside the integer type it converts to (`fltFits`), as `static int i
-  = 1e10;`, is `NotConstantInit`.  A `?:` with a floating operand is not
-  folded there, and is `NotConstantInit`.  In an integer constant
+  = 1e10;`, is `NotConstantInit`.  A `?:` there, each operand an
+  arithmetic constant expression (6.6p3, p8), is replaced by its chosen
+  arm cast to the arms' common type (6.5.15p5, `foldICE`), the arm not
+  chosen not evaluated, as the run chooses it.  In an integer constant
   expression (6.6p6), an array length, a `case` label, an enumerator, a
   bit-field width or a `_Static_assert`, a floating constant may only be
   a cast's immediate operand (`iceType`): `int a[(int)2.5]` has length
@@ -4674,7 +4677,10 @@ parameters and results, an `int` argument to either, a `float` through a
 declaration without a prototype to a `double` parameter; 17 statics with
 arithmetic constant initializers (`1.0 / 3`, `2` to `float`, `2.5 * 2`
 to `int`, `0.1` to `float`, an overflow to an infinity, a tie to -0,
-comparisons and `!`, an array and a struct); `(int)2.5` as an array
+comparisons and `!`, an array and a struct) and eight with `?:` (a
+floating condition, arms of two types, an arm out of `int`'s range not
+chosen, at block scope), two of them checked elaborated to their chosen
+arm; `(int)2.5` as an array
 length, `case (int)3.9:`, `(unsigned char)1.5` and `(_Bool)0.5` in labels,
 enumerators, a bit-field width and a `_Static_assert`; each `float.h`
 macro, the floating ones' bits.  Every result is gcc's and clang's at

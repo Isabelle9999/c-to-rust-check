@@ -3751,7 +3751,7 @@ private def runFltCalls : IO Unit := do
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
   let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"fltcalls: {repr e}"))
   let ks (n : Nat) : List Int := (List.range n).map Int.ofNat
-  let cases : List (String × List Int) := [("calls", ks 10), ("statics", ks 23), ("consts", ks 7),
+  let cases : List (String × List Int) := [("calls", ks 10), ("statics", ks 31), ("consts", ks 7),
     ("limits", ks 29)]
   let run (fn : String) (k : Int) (d : Bool) := runProgram vp fn [.scalar (vi32 k)] 100000 d
   let mut got : List String := []
@@ -3767,10 +3767,12 @@ private def runFltCalls : IO Unit := do
   let rows := cases.flatMap fun (fn, xs) => xs.map (fn, ·)
   -- the task's named values: 1.0 / 3, 2 as a float, 2.5 * 2 as an int,
   -- (int)2.5 as an array length and case (int)3.9; and 0.0 / 0.0 in a
-  -- static's initializer, the positive default NaN
+  -- static's initializer, the positive default NaN; 1 ? 0.5 : 2.0 and
+  -- 0.5 + 0.0 ? 7.9 * 1 : 1 to an int there
   for (row, v) in [(("statics", (0 : Int)), "4599676419421066581"), (("statics", 1), "1073741824"),
       (("statics", 2), "5"), (("statics", 16), "9221120237041090560"), (("consts", 0), "8"),
-      (("consts", 3), "39")] do
+      (("consts", 3), "39"), (("statics", 23), "4602678819172646912"), (("statics", 25), "7"),
+      (("statics", 29), "9221120237041090560")] do
     if (rows.zip got).lookup row != some v then
       throw (IO.userError s!"fltcalls: {row}: {(rows.zip got).lookup row}, not {v}")
   let calls := rows.map fun (fn, k) => s!"    printf(\"%llu\\n\", (unsigned long long){fn}({k}));\n"
@@ -3818,6 +3820,13 @@ private def runFltCalls : IO Unit := do
     | .decl _ _ (some (.call "printf" [_, .cast (.float true false) (.var "x")])) => true
     | _ => false
   if !cast then throw (IO.userError s!"fltcalls: printf's float argument elaborates to {repr body}")
+  -- 6.6p8: a ?: in a static's initializer is its chosen arm, cast to the
+  -- ?:'s type
+  let initOf (n : String) := (vp.prog.statics.find? (·.name == n)).bind (·.init)
+  match initOf "sq", initOf "sqf" with
+  | some (.cast (.float true false) (.fltlit true 4602678819172646912)),
+    some (.cast (.float false false) (.fltlit false 1075838976)) => pure ()
+  | a, b => throw (IO.userError s!"fltcalls: sq and sqf elaborate to {repr a} and {repr b}")
   for (src, want) in [
       -- 6.7.6.3p15: a float parameter the promotions change
       ("double k(); double k(float x) { return x; }", "ConflictingTypes \"k\""),
@@ -3830,6 +3839,9 @@ private def runFltCalls : IO Unit := do
       ("static int i = (int)1e10; int f(void) { return i; }", "NotConstantInit \"i\""),
       ("static unsigned u = -1.0; int f(void) { return (int)u; }", "NotConstantInit \"u\""),
       ("static double d = 2147483647 + 1 + 0.5; int f(void) { return d > 0; }", "NotConstantInit \"d\""),
+      ("static int i = 1 ? 1e10 : 0; int f(void) { return i; }", "NotConstantInit \"i\""),
+      -- 6.6p8: a ?: arm not a constant
+      ("double x; static double d = 1 ? 0.5 : x; int f(void) { return d > 0; }", "NotConstantInit \"d\""),
       -- 6.6p6: a floating constant only as a cast's immediate operand
       ("int a[(int)(2.5 * 2)]; int f(void) { return sizeof a; }",
         "array length is not an integer constant expression"),

@@ -288,6 +288,33 @@ private def iceType (enums : List CEnumDef) : CExpr → Option IntType
       (resolveIntType enums ty).toOption
   | _              => none
 
+-- C11 6.6p8: an arithmetic constant expression's type, its operands
+-- integer constant expressions and floating constants, under the
+-- operators a floating operand takes and ?:, and casts to arithmetic
+-- types; none if e is not one
+private def aceType (enums : List CEnumDef) (e : CExpr) : Option CType :=
+  match iceType enums e with
+  | some it => some (.scalar it false)
+  | none => match e with
+    | .fltlit d _   => some (.float d false)
+    | .unop op x    => do
+        let t ← aceType enums x
+        if op == "!" then some (.scalar ⟨true, .int_⟩ false)
+        else if op == "+" || op == "-" then (arithType enums t t).toOption
+        else none
+    | .binop op l r => do
+        let (a, b) := (← aceType enums l, ← aceType enums r)
+        if intOnly op then none
+        else if ["<", "<=", ">", ">=", "==", "!=", "&&", "||"].contains op then
+          some (.scalar ⟨true, .int_⟩ false)
+        else (arithType enums a b).toOption
+    | .ternary c t f => do
+        let _ ← aceType enums c
+        (arithType enums (← aceType enums t) (← aceType enums f)).toOption
+    | .cast ty x    =>
+        if ty matches .scalar _ _ | .enum _ _ | .float _ _ then aceType enums x *> some ty else none
+    | _             => none
+
 private def ev (e : CExpr) : Except Trap Value :=
   evalExpr Mem.empty { scalars := ∅ } e
 
@@ -328,19 +355,19 @@ private def overflows : CExpr → Bool
 -- 6.7.2.2p3) and each ?: by its chosen arm cast to the ?:'s type (6.5.15p5),
 -- which evalExpr leaves to the elaborator; a condition that traps or
 -- overflows is kept, so the ?: fails only if it is evaluated
-private def foldICE (enums : List CEnumDef) : CExpr → Option CExpr
+def foldICE (enums : List CEnumDef) : CExpr → Option CExpr
   | .enumConst n => do
       let v ← (enums.flatMap (·.members)).lookup n
       return .intlit v .dec ""
   | .unop op e => return .unop op (← foldICE enums e)
   | .binop op l r => return .binop op (← foldICE enums l) (← foldICE enums r)
   | .ternary c t f => do
-      let ty ← iceType enums (.ternary c t f)
+      let ty ← aceType enums (.ternary c t f)
       let (c, t, f) := (← foldICE enums c, ← foldICE enums t, ← foldICE enums f)
       let arm := match ev c with
         | .ok cv   => if overflows c then c else if isZero cv then f else t
         | .error _ => c
-      return .cast (.scalar ty false) arm
+      return .cast ty arm
   | .cast (.enum n c) e => do
       let it ← (resolveIntType enums (.enum n c)).toOption
       return .cast (.scalar it c) (← foldICE enums e)
@@ -358,22 +385,11 @@ def constValue (enums : List CEnumDef) (e : CExpr) : Option Int := do
   | .ok (.int _ v) => some v
   | _              => none
 
--- C11 6.6p8: an arithmetic constant expression's operands are integer
--- constant expressions and floating constants, under the operators a
--- floating operand takes but ?:, and casts to arithmetic types
-private def arithExpr (enums : List CEnumDef) (e : CExpr) : Bool :=
-  (iceType enums e).isSome || match e with
-  | .fltlit _ _   => true
-  | .unop op x    => ["+", "-", "!"].contains op && arithExpr enums x
-  | .binop op l r => !intOnly op && arithExpr enums l && arithExpr enums r
-  | .cast ty x    => (ty matches .scalar _ _ | .enum _ _ | .float _ _) && arithExpr enums x
-  | _             => false
-
 -- C11 6.7.9p4, 6.6p7: e is an arithmetic constant expression whose value
 -- converts to ty, evaluated by evalExpr as the run evaluates it, with no
 -- trap or overflow (6.6p4)
 def arithConst (enums : List CEnumDef) (ty : CType) (e : CExpr) : Bool :=
-  arithExpr enums e && match foldICE enums (.cast ty e) with
+  (aceType enums e).isSome && match foldICE enums (.cast ty e) with
   | some e => !overflows e && (ev e).toBool
   | none   => false
 
