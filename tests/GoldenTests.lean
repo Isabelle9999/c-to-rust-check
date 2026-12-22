@@ -5381,6 +5381,15 @@ private def runStrtod : IO Unit := do
       if t' != t || l.line != line || l.file.isSome then
         throw (IO.userError s!"strtod: f({k}) detect={d}: expected {repr t} on line {line}, got {repr t'} at {repr l}")
     | r => throw (IO.userError s!"strtod: f({k}) detect={d}: expected {repr t} on line {line}, got {repr r}")
+  -- an unterminated string, whatever byte follows the item (7.1.4p1)
+  for k in [17, 18, 19] do
+    for d in [false, true] do
+      let t : Trap := if d then .arrayArg else .oobDeref
+      match ← run k d with
+      | .trapped t' (some l) =>
+        if t' != t || l.line != (88 + k).toNat then
+          throw (IO.userError s!"strtod: f({k}) detect={d}: expected {repr t} on line {88 + k}, got {repr t'} at {repr l}")
+      | r => throw (IO.userError s!"strtod: f({k}) detect={d}: expected {repr t}, got {repr r}")
   -- order notes (6.5.2.2p10): two calls that both set errno, or both store
   -- one end, or one whose string is stored beside it; none when neither
   -- does. each as a declaration and in a switch case
@@ -7089,6 +7098,43 @@ private def runScanf : IO Unit := do
     let (_, _, err) ← run asan k i env
     if (err.splitOn "SUMMARY: AddressSanitizer").length < 2 then
       throw (IO.userError s!"scanf: f({k}) asan: expected a report for {repr t}, got {repr err}")
+  -- g's cases, errno 5 before: gcc's and clang's output and result in
+  -- defined mode, glibc's erange past 64 bits; scanRange on its line in
+  -- detection mode to 11, the same output from 12
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/scanf.c"] }
+  if fe.exitCode != 0 then throw (IO.userError s!"scanf: g: {fe.stderr}")
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"scanf: g: {repr e}"))
+  let ls := src.splitOn "\n"
+  let g0 := ls.findIdx (· == "int g(int k) {")
+  let gl (k : Int) : Nat := g0 + 1 + ((ls.drop g0).findIdx fun l => (l.splitOn s!"(k == {k}) ").length > 1)
+  let mut gs : List String := []
+  for k in List.range 15 do
+    for d in [false, true] do
+      let c ← ofExcept (initConfig vp "g" [.scalar (vi32 k)] d [] |>.mapError (fun e => s!"scanf: g({k}): {repr e}"))
+      match runObs c {} 10000, d && k < 12 with
+      | (_, .done (some (.int _ v)), o), false =>
+        let s := String.ofList (o.io.out.map (Char.ofNat ·.toNat)) ++ s!"{v}\n"
+        if d && gs.head? != some s then throw (IO.userError s!"scanf: g({k}): {repr gs.head?}, in detection mode {repr s}")
+        if !d then gs := s :: gs
+      | (_, .trapped .scanRange (some l), _), true =>
+        if l.line != gl k then throw (IO.userError s!"scanf: g({k}): expected line {gl k}, got {l.line}")
+      | (_, r, _), _ => throw (IO.userError s!"scanf: g({k}) detect={d}: got {repr r}")
+  gs := gs.reverse
+  if gs.head? != some "9223372036854775807 0 0 0 134\n" then
+    throw (IO.userError s!"scanf: g(0): expected LONG_MAX and errno 34, got {repr gs.head?}")
+  IO.FS.writeFile s!"{tmpDir}/g.c" ("#include <stdlib.h>\n" ++ src ++
+    "int main(int argc, char **argv) {\n    (void)argc;\n    printf(\"%d\\n\", g(atoi(argv[1])));\n    return 0;\n}\n")
+  for (cc, name, off) in [("/usr/bin/gcc", "gcc", off), ("/usr/bin/clang", "clang", #["-Wno-nonnull", "-Wno-fortify-source"])] do
+    for opt in ["-O0", "-O2"] do
+      let bin := s!"{tmpDir}/g_{name}{opt}"
+      let r ← IO.Process.output { cmd := cc, args :=
+        #["-std=c11", "-Wall", "-Wextra", "-Werror"] ++ off ++ #[opt, "-o", bin, s!"{tmpDir}/g.c"] }
+      if r.exitCode != 0 then throw (IO.userError s!"scanf: g: {name} {opt} compile failed:\n{r.stderr}")
+      for (k, w) in (List.range 15).zip gs do
+        let (rc, out, err) ← run bin k ""
+        if rc != 0 || out != w || err != "" then
+          throw (IO.userError s!"scanf: g({k}): lean={repr w} {name} {opt}={repr out} {repr err} rc {rc}")
   IO.println ("scanf: scanf, fscanf and sscanf give glibc's assignments, results and stdin positions for " ++
     "every conversion, width and length, as gcc and clang read them; a value the object cannot represent " ++
     "or an object of the conversion's other signedness traps scanRange in detection mode and stores " ++
