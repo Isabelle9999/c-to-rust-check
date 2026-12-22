@@ -345,11 +345,12 @@ def Spec.fmt (s : Spec) (w : Nat) (left : Bool) (prec : Option Nat) (a : PArg) :
       pad (pre ++ List.replicate z '0' ++ ds)
 
 -- a store a scan makes (7.21.6.2p10, p12): an integer conversion's value
--- before narrowing, the conversion's type, and whether 64 bits and that
--- type hold it; a floating conversion's bits, as a double or a float, and
--- whether out of range (fltRound); or the bytes c, s and [ store
+-- before narrowing, the conversion's type, whether 64 bits and that type
+-- hold it, and whether 64 bits do not, strtol's erange; a floating
+-- conversion's bits, as a double or a float, and whether out of range
+-- (fltRound); or the bytes c, s and [ store
 inductive Asg where
-  | int (v : Int) (t : IntType) (ok : Bool)
+  | int (v : Int) (t : IntType) (ok range : Bool)
   | flt (dbl : Bool) (b : Nat) (range : Bool)
   | chars (bs : List UInt8)
   deriving Repr, BEq
@@ -367,7 +368,8 @@ private def digit (k : Nat) (b : UInt8) : Option Nat :=
 -- longest prefix of a matching sequence, a sign, 0x or 0X for x and X, i's
 -- base by its prefix, then digits; the bytes it takes, and its value as
 -- strtol (d, i) or strtoul (the others) gives it over 64 bits, saturated,
--- if it is a matching sequence. the value is ok when 64 bits and t hold it
+-- if it is a matching sequence. the value is ok when 64 bits and t hold it,
+-- out of range when 64 bits do not
 private def intItem (c : Char) (t : IntType) (w : Nat) (r : List UInt8) : Nat × Option Asg :=
   let sg := if w > 0 && (r.head? == some (byte '-') || r.head? == some (byte '+')) then 1 else 0
   let neg := sg == 1 && r.head? == some (byte '-')
@@ -393,10 +395,7 @@ private def intItem (c : Char) (t : IntType) (w : Nat) (r : List UInt8) : Nat ×
         (max lo (min hi v), v < lo || v > hi)
       else if m > um then (um, true)
       else (if neg then (um + 1 - m) % (um + 1) else m, false)
-    (n, some (.int v t (!over &&t.minVal x86_64 ≤ v && v ≤ t.maxVal x86_64)))
-
--- a byte a floating item can hold
-def fltChar (c : Char) : Bool := c.isAlphanum || "+-.()_".contains c
+    (n, some (.int v t (!over &&t.minVal x86_64 ≤ v && v ≤ t.maxVal x86_64) over))
 
 -- an optional sign: whether a minus, and the bytes it takes
 private def sign : List Char → Bool × Nat
@@ -444,7 +443,7 @@ def fltItem (dbl : Bool) (bs : List UInt8) : Option (Nat × Nat × Bool) :=
     let par := r[3]? == some '(' && r[4 + ds.length]? == some ')'
     let q := 2 ^ (if dbl then 51 else 22)
     let pay := match intItem 'i' ⟨false, .long_⟩ ds.length (ds.map byte) with
-      | (n, some (.int v _ _)) => if par && n == ds.length then v.toNat else 0
+      | (n, some (.int v _ _ _)) => if par && n == ds.length then v.toNat else 0
       | _ => 0
     out (if par then ds.length + 5 else 3) (fltInf dbl + q + pay % q, false)
   else
@@ -500,9 +499,10 @@ private def scanFlt (dbl : Bool) (w : Nat) (r : List UInt8) : Nat × Option Asg 
 -- the first conversion gives EOF (p16), else the number of assignments;
 -- c's bytes before the end are stored, as glibc stores them. last, what
 -- errno is set to, none when left as found: ERANGE (34) for a floating
--- item out of range, until a directive reads again at the end, which, as
--- glibc's, sets back what errno held when the end was first read, 0 when a
--- conversion's white space reached it
+-- item out of range or an integer one past 64 bits, until a directive
+-- reads again at the end, which, as glibc's, sets back what errno held
+-- when the end was first read, 0 when a conversion's white space reached
+-- it
 def scan (ds : List Dir) (inp : List UInt8) : Nat × List Asg × Int × Option Int :=
   let (r, as, n, e) := go ds inp 0 [] false none none
   (inp.length - r.length, as, n, e)
@@ -545,6 +545,6 @@ where
           -- after infinity or nan(chars)
           let whole := ((r.take n).getLast?.map fun b => "yY)".contains (Char.ofNat b.toNat)).getD false
           let v := seen n (!floating c || (w.all (n < ·) && !whole))
-          let e := match a with | .flt _ _ true => some 34 | _ => e
+          let e := match a with | .flt _ _ true | .int _ _ _ true => some 34 | _ => e
           go ds (r.drop n) (k + 1) (as ++ [a]) false e v
         | (n, none) => (r.drop n, as, k, e)

@@ -389,24 +389,6 @@ def strUpTo (det : Bool) (mem : Mem) (p : Ptr) : Nat → Nat → Except Trap (Li
       | .indet _ o => throw o.trap
       | _          => throw (.notCore "string")
 
--- the bytes of the string at p that strtod reads, as strAt: white space
--- while ws, then the bytes an item can hold (fltChar), to the first other,
--- read too
-def fltAt (det : Bool) (mem : Mem) (p : Ptr) (ws : Bool) : Nat → Except Trap (List UInt8)
-  | 0 => do
-      let _ ← loadVal det mem (.scalar ⟨false, .char_⟩ false) p
-      throw .oobDeref
-  | n + 1 => do
-      match ← loadVal det mem (.scalar ⟨false, .char_⟩ false) p with
-      | .int _ v   =>
-          let c := Char.ofNat v.toNat
-          let sp := ws && isWs c
-          if sp || fltChar c then
-            return UInt8.ofNat v.toNat :: (← fltAt det mem ⟨p.addr + 1, p.prov⟩ sp n)
-          return []
-      | .indet _ o => throw o.trap
-      | _          => throw (.notCore "string")
-
 -- the bytes stored at p and on, each as an unsigned char, as a store by
 -- the program (storeAt): one past the array is oobDeref
 def storeChars (det : Bool) (mem : Mem) (p : Ptr) : List UInt8 → Except Trap Mem
@@ -709,7 +691,7 @@ def scanCall (det : Bool) (mem : Mem) (statics : Std.HashMap String (CType × Bl
 where
   go (mem : Mem) : List Asg → List Value → Except Trap Mem
     | [], _ => pure mem
-    | .int v ct ok :: as, .ptr t p :: vs => do
+    | .int v ct ok _ :: as, .ptr t p :: vs => do
         let .scalar it _ := t | throw (.notCore "io-arg")
         if det && !(ok && it.signed == ct.signed && it.minVal x86_64 ≤ v && v ≤ it.maxVal x86_64) then
           throw .scanRange
@@ -738,10 +720,11 @@ def printfRes (mem : Mem) (statics : Std.HashMap String (CType × BlockId)) (n :
   return (← setErrno mem statics 75, .int int (-1))
 
 -- C11 7.22.1.3p2: what strtod (strtof when not dbl) makes of the string at
--- p: the bytes read, the end's offset, the value's bits and whether out of
--- range; nothing converted is 0, the end at the start (p7, p10)
+-- p, read by strAt to its null (7.1.4p1): the bytes read, the end's
+-- offset, the value's bits and whether out of range; nothing converted is
+-- 0, the end at the start (p7, p10)
 def strtodIn (det : Bool) (mem : Mem) (dbl : Bool) (p : Ptr) : Except Trap (Nat × Nat × Nat × Bool) := do
-  let bs ← fltAt det mem p true (bytesLeft mem p)
+  let bs ← strAt det mem p (bytesLeft mem p)
   let w := (bs.takeWhile fun b => isWs (Char.ofNat b.toNat)).length
   match fltItem dbl (bs.drop w) with
   | some (n, b, r) => return (bs.length + 1, w + n, b, r)
