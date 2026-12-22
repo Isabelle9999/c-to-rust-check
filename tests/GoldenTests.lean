@@ -3351,8 +3351,10 @@ private def runVoids : IO Unit := do
 -- and clang give it at -O0 through a driver printing every case, the
 -- copies' bits the bits they started from; detection mode traps the two
 -- reads 6.5p7 does not allow on their lines and changes no other result;
--- a floating result printed as its bits; the types C or this front end
--- rejects rejected, each for its reason
+-- a floating result printed as its bits; an indeterminate floating
+-- operand, a pointer read through a double, the conversion check and a
+-- fltlit's bit range; the types C or this front end rejects, and writes
+-- to const floating objects, rejected, each for its reason
 private def runFloats : IO Unit := do
   let src ← IO.FS.readFile "tests/locations/floats.c"
   let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/floats.c"] }
@@ -3416,7 +3418,11 @@ private def runFloats : IO Unit := do
     "struct cdf f(int k) { struct cdf s; s.c = (char)k; unsigned long long u = 0x400921fb54442d18ull; " ++
     "unsigned w = 0x3fc00001u; memcpy(&s.d, &u, 8); memcpy(&s.f, &w, 4); return s; }\n" ++
     "float g(int k) { float x; unsigned u = 0x7fa00001u + (unsigned)k; memcpy(&x, &u, 4); return x; }\n" ++
-    "double h(int k) { double x; unsigned long long u = (unsigned long long)k; memcpy(&x, &u, 8); return x; }"
+    "double h(int k) { double x; unsigned long long u = (unsigned long long)k; memcpy(&x, &u, 8); return x; }\n" ++
+    "int u(int k) { double a[2]; a[0] = 1; double b = 1.0 / a[1] + a[0]; (void)b; return k; }\n" ++
+    "int v(int k) { double a[2]; a[0] = 1; return a[1] < 2 + k; }\n" ++
+    "union up { int *p; double d; }; int w(int k) { int x = 5 + k; union up u; u.p = &x; double d = u.d; " ++
+    "unsigned long long b; memcpy(&b, &d, 8); return *(int *)b; }"
   let rvp ← IO.ofExcept (← pipe res)
   for (fn, want) in [("f", "{c = 1, d = FLOAT 0x400921fb54442d18, f = FLOAT 0x3fc00001}"),
       ("g", "FLOAT 0x7fa00002"), ("h", "FLOAT 0x0000000000000001")] do
@@ -3425,6 +3431,32 @@ private def runFloats : IO Unit := do
       let s := renderResult "t.c" r rvp.prog.structs
       if s != want then throw (IO.userError s!"floats: {fn}: expected {want}, got {s}")
     | .error e => throw (IO.userError s!"floats: {fn}: {repr e}")
+  -- an indeterminate divisor no trap, an indeterminate comparison a trap,
+  -- a pointer read through a double still exposed; in both modes
+  for (fn, want) in [("u", some (1 : Int)), ("v", none), ("w", some 6)] do
+    for d in [false, true] do
+      match runProgram rvp fn [.scalar (vi32 1)] 10000 d, want with
+      | .ok (.done (some (.int _ x))), some y =>
+        if x != y then throw (IO.userError s!"floats: {fn} (detect {d}): expected {y}, got {x}")
+      | .ok (.trapped .indetUse _), none => pure ()
+      | r, _ => throw (IO.userError s!"floats: {fn} (detect {d}): expected {want}, got {repr r}")
+  -- the conversion check rejects a double the elaborator left unconverted
+  IO.FS.writeFile path "int f(void) { double d = 1; return 0; }\n"
+  let cfe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  let cp : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse cfe.stdout) : Except String CProgram))
+  let cvp ← ofExcept (validate cp |>.mapError (fun e => s!"floats: conversion check: {repr e.err}"))
+  match checkConversions cvp.funs [] [] cp with
+  | .error le => match le.err with
+    | .ConversionMismatch _ _ (.float true _) (.scalar _ _) => pure ()
+    | e => throw (IO.userError s!"floats: conversion check: expected ConversionMismatch, got {repr e}")
+  | .ok _ => throw (IO.userError "floats: conversion check: an unconverted int into a double accepted")
+  -- a fltlit's bits within its type's width
+  for (j, t) in [("{\"kind\":\"fltlit\",\"type\":\"float\",\"bits\":4294967296}", "float"),
+      ("{\"kind\":\"fltlit\",\"type\":\"double\",\"bits\":18446744073709551616}", "double")] do
+    match (Lean.Json.parse j >>= Lean.fromJson? : Except String CExpr) with
+    | .error e =>
+      if (e.splitOn "out of range").length < 2 then throw (IO.userError s!"floats: fltlit {t}: {e}")
+    | .ok _ => throw (IO.userError s!"floats: fltlit {t}: bits past its width accepted")
   -- the elaborated program renders as C gcc compiles
   IO.FS.writeFile "/tmp/lean_floats_render.c" (render vp.prog)
   let cc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra", "-Werror",
@@ -3441,7 +3473,9 @@ private def runFloats : IO Unit := do
       ("int f(void) { float x; double *p = &x; return 0; }", "NotAssignable"),
       ("int f(void) { double x; float *p = &x; return 0; }", "NotAssignable"),
       ("int f(void) { float x; unsigned *p = &x; return 0; }", "NotAssignable"),
-      ("struct S { float x : 3; }; int f(void) { return 0; }", "bit-field x of a type not an integer type")] do
+      ("struct S { float x : 3; }; int f(void) { return 0; }", "bit-field x of a type not an integer type"),
+      ("int f(void) { const double d = 1; d = 2; return 0; }", "AssignToConst"),
+      ("int f(void) { const float a[2] = {1, 2}; a[1] = 3; return 0; }", "AssignToConst")] do
     let v ← verdict src
     if (v.splitOn want).length < 2 then throw (IO.userError s!"floats: {src}: expected {want}, got {v}")
   IO.println "floats: float and double objects of 4 and 8 bytes at their ABI alignment, copied, passed, returned, and held in arrays, structs and unions, their bytes as gcc and clang give them through a character type, a union member and memcpy; each floating type its own effective type in detection mode"
@@ -3751,7 +3785,7 @@ private def runFltCalls : IO Unit := do
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
   let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"fltcalls: {repr e}"))
   let ks (n : Nat) : List Int := (List.range n).map Int.ofNat
-  let cases : List (String × List Int) := [("calls", ks 10), ("statics", ks 23), ("consts", ks 7),
+  let cases : List (String × List Int) := [("calls", ks 10), ("statics", ks 31), ("consts", ks 7),
     ("limits", ks 29)]
   let run (fn : String) (k : Int) (d : Bool) := runProgram vp fn [.scalar (vi32 k)] 100000 d
   let mut got : List String := []
@@ -3767,10 +3801,12 @@ private def runFltCalls : IO Unit := do
   let rows := cases.flatMap fun (fn, xs) => xs.map (fn, ·)
   -- the task's named values: 1.0 / 3, 2 as a float, 2.5 * 2 as an int,
   -- (int)2.5 as an array length and case (int)3.9; and 0.0 / 0.0 in a
-  -- static's initializer, the positive default NaN
+  -- static's initializer, the positive default NaN; 1 ? 0.5 : 2.0 and
+  -- 0.5 + 0.0 ? 7.9 * 1 : 1 to an int there
   for (row, v) in [(("statics", (0 : Int)), "4599676419421066581"), (("statics", 1), "1073741824"),
       (("statics", 2), "5"), (("statics", 16), "9221120237041090560"), (("consts", 0), "8"),
-      (("consts", 3), "39")] do
+      (("consts", 3), "39"), (("statics", 23), "4602678819172646912"), (("statics", 25), "7"),
+      (("statics", 29), "9221120237041090560")] do
     if (rows.zip got).lookup row != some v then
       throw (IO.userError s!"fltcalls: {row}: {(rows.zip got).lookup row}, not {v}")
   let calls := rows.map fun (fn, k) => s!"    printf(\"%llu\\n\", (unsigned long long){fn}({k}));\n"
@@ -3818,6 +3854,13 @@ private def runFltCalls : IO Unit := do
     | .decl _ _ (some (.call "printf" [_, .cast (.float true false) (.var "x")])) => true
     | _ => false
   if !cast then throw (IO.userError s!"fltcalls: printf's float argument elaborates to {repr body}")
+  -- 6.6p8: a ?: in a static's initializer is its chosen arm, cast to the
+  -- ?:'s type
+  let initOf (n : String) := (vp.prog.statics.find? (·.name == n)).bind (·.init)
+  match initOf "sq", initOf "sqf" with
+  | some (.cast (.float true false) (.fltlit true 4602678819172646912)),
+    some (.cast (.float false false) (.fltlit false 1075838976)) => pure ()
+  | a, b => throw (IO.userError s!"fltcalls: sq and sqf elaborate to {repr a} and {repr b}")
   for (src, want) in [
       -- 6.7.6.3p15: a float parameter the promotions change
       ("double k(); double k(float x) { return x; }", "ConflictingTypes \"k\""),
@@ -3830,6 +3873,9 @@ private def runFltCalls : IO Unit := do
       ("static int i = (int)1e10; int f(void) { return i; }", "NotConstantInit \"i\""),
       ("static unsigned u = -1.0; int f(void) { return (int)u; }", "NotConstantInit \"u\""),
       ("static double d = 2147483647 + 1 + 0.5; int f(void) { return d > 0; }", "NotConstantInit \"d\""),
+      ("static int i = 1 ? 1e10 : 0; int f(void) { return i; }", "NotConstantInit \"i\""),
+      -- 6.6p8: a ?: arm not a constant
+      ("double x; static double d = 1 ? 0.5 : x; int f(void) { return d > 0; }", "NotConstantInit \"d\""),
       -- 6.6p6: a floating constant only as a cast's immediate operand
       ("int a[(int)(2.5 * 2)]; int f(void) { return sizeof a; }",
         "array length is not an integer constant expression"),

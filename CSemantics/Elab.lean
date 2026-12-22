@@ -1596,15 +1596,18 @@ termination_by sizeOf e
 
 -- a static's initializer, a constant (validate): an integer one is its
 -- value, a pointer one an address, an arithmetic one (6.6p8) its
--- elaborated expression, which initStatics evaluates as the run does,
--- an invalid operation's NaN positive (Env.fold)
+-- elaborated expression, each ?: its chosen arm (foldICE), which
+-- initStatics evaluates as the run does, an invalid operation's NaN
+-- positive (Env.fold)
 private def elabConst (ctx : TyCtx) (ty : CType) (e : CExpr) : CExpr :=
   match ty with
   | .ptr _ _ => castIfNeeded ctx ty (elabExpr ctx (foldConsts e) 0).2.1
   | _ => match constValue [] e with
     | some v => castIfNeeded ctx ty (litOf v)
     | none   =>
-      if ty matches .scalar _ _ | .float _ _ then castIfNeeded ctx ty (elabExpr ctx e 0).2.1 else e
+      if ty matches .scalar _ _ | .float _ _ then
+        castIfNeeded ctx ty (elabExpr ctx ((foldICE [] e).getD e) 0).2.1
+      else e
 
 -- an initializer list's: each subobject's (C11 6.7.9p4)
 private def elabStatic (ctx : TyCtx) (s : CStatic) : CStatic :=
