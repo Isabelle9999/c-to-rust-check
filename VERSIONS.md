@@ -575,3 +575,11 @@ distribution's revision (`2ubuntu2.7`) is not compared.  glibc 2.39
 (2.43 stores the bytes read and gives `EOF`, `%5c` of `ab`; `runScanf`
 case 13).  A run on another glibc that differs there is that difference,
 not a divergence of the semantics.
+
+The processor has fused multiply-add, the `fma` flag in `/proc/cpuinfo`
+on every processor listed.  glibc 2.43 selects its `pow` and `fma` builds
+by it, and `frontend/lib/math.c`'s `pow` and `fma`'s NaNs are those of the
+builds for such a processor (ADR 0043); on one without, glibc's `pow` may
+give other last bits and its `fma` other NaNs.  `test_pow_agrees`,
+`test_pow_constant_operands` and `test_fma_constant_operands` read the
+flag first and fail naming this requirement on a host without it.

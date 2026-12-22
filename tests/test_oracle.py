@@ -628,6 +628,46 @@ def test_ctype_agrees(tmp_path: Path) -> None:
         assert v == got["gcc"], f"{k} differs from gcc: {v!r} vs {got['gcc']!r}"
 
 
+def _fma_missing(cpuinfo: str) -> str | None:
+    # each processor's flags
+    flags = [
+        ln.split(":", 1)[1].split()
+        for ln in cpuinfo.splitlines()
+        if ln.startswith("flags")
+    ]
+    if flags and all("fma" in f for f in flags):
+        return None
+    return (
+        "this test needs a processor with fused multiply-add, the fma flag "
+        "in /proc/cpuinfo, which this host lacks: glibc then runs its pow "
+        "and fma for a processor without one, other bits and nans than "
+        "the ones pinned here (VERSIONS.md)"
+    )
+
+
+def _need_fma() -> None:
+    try:
+        text = Path("/proc/cpuinfo").read_text()
+    except OSError:
+        text = ""
+    err = _fma_missing(text)
+    assert err is None, err
+
+
+def test_fma_check() -> None:
+    # every processor has the flag, else the message
+    ok = "processor\t: 0\nflags\t\t: sse2 fma avx2\n"
+    assert _fma_missing(ok + ok.replace("0", "1")) is None
+    for text in [
+        "",
+        "processor\t: 0\nvmx flags\t: fma\n",
+        "flags\t\t: sse2 fma4 avx2\n",
+        ok + "processor\t: 1\nflags\t\t: sse2 avx2\n",
+    ]:
+        err = _fma_missing(text)
+        assert err and "fma flag in /proc/cpuinfo" in err, text
+
+
 # the inputs on which the semantics' pow is not the native library's, the
 # bits of x and y; docs/semantics.md section 5.23 has a paragraph on each
 _POW_DIFFS: set[str] = set()
@@ -639,6 +679,7 @@ def test_pow_agrees(tmp_path: Path) -> None:
     # result's bits and errno one, but for the named inputs
     from concurrent.futures import ThreadPoolExecutor
 
+    _need_fma()
     src = os.path.join(_ORACLE, "pow_diff.c")
     exes = {cc: str(tmp_path / f"driver_{cc}") for cc in ("gcc", "clang")}
     for cc, exe in exes.items():
@@ -750,6 +791,7 @@ def test_pow_constant_operands(tmp_path: Path) -> None:
     # gcc computes some calls of pow with a constant operand at translation
     # time, at -O0 too (docs/semantics.md, the deviation table); clang and the
     # semantics in both modes give the library's value and errno
+    _need_fma()
     src = tmp_path / "main.c"
     src.write_text(_POW_CONST)
     lib = "".join(f"{a}\n{a}\n" for a, _ in _POW_CONST_ROWS)
@@ -805,6 +847,7 @@ def test_fma_constant_operands(tmp_path: Path) -> None:
     # clang computes fma of constants at translation time, at -O0 too, with
     # another NaN in some cases (docs/semantics.md, the deviation table); gcc
     # and the semantics in both modes give the library's
+    _need_fma()
     src = tmp_path / "main.c"
     src.write_text(_FMA_CONST)
     lib = "".join(f"{a}\n{a}\n" for a, _ in _FMA_CONST_ROWS)
