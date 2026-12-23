@@ -151,3 +151,33 @@ int f(int k) {
     if (k == 32) { n = sscanf("  %7", "%%%d", &v[0]); return n * 100 + v[0]; }
     return 0;
 }
+
+#include <errno.h>
+
+/* errno 5 before: an integer item past 64 bits sets ERANGE, as glibc, and
+   a directive that reads the end again sets it back; undefined from 0 to
+   11, the last only for int, in range from 12 */
+int g(int k) {
+    long l = 0;
+    unsigned long u = 0;
+    int d = 0, n = 0;
+    char c = 0;
+    errno = 5;
+    if (k == 0) n = sscanf("99999999999999999999", "%ld", &l);
+    if (k == 1) n = sscanf("-99999999999999999999", "%ld", &l);
+    if (k == 2) n = sscanf("9223372036854775808", "%ld", &l);
+    if (k == 3) n = sscanf("99999999999999999999", "%lu", &u);
+    if (k == 4) n = sscanf("-99999999999999999999", "%lu", &u);
+    if (k == 5) n = sscanf("fffffffffffffffff", "%lx", &u);
+    if (k == 6) n = sscanf("0x1ffffffffffffffff", "%li", &l);
+    if (k == 7) n = sscanf("99999999999999999999 7", "%ld%d", &l, &d);
+    if (k == 8) n = sscanf("99999999999999999999", "%ld%d", &l, &d);
+    if (k == 9) n = sscanf("99999999999999999999 ", "%ld%d", &l, &d);
+    if (k == 10) n = sscanf("99999999999999999999x", "%ld%c", &l, &c);
+    if (k == 11) n = sscanf("99999999999999999999", "%5ld%d", &l, &d);
+    if (k == 12) n = sscanf("-9223372036854775808", "%ld", &l);
+    if (k == 13) n = sscanf("18446744073709551615", "%lu", &u);
+    if (k == 14) n = sscanf("99999999999999999999", "%5ld", &l);
+    printf("%ld %lu %d %d ", l, u, d, c);
+    return n * 100 + errno;
+}

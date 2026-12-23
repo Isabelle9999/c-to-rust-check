@@ -263,7 +263,7 @@ def ioFoot (c : Config) : CExpr → List (Bool × Nat × Nat)
       let sc (fv : Value) (inp : List UInt8) (as : List Value) : List (Bool × Nat × Nat) :=
         match scanIn false m fv inp with
         | .ok (_, ss, _, e) => (if e.isSome then en else []) ++ (ss.zip as).flatMap fun
-            | (.int _ _ _, .ptr t q) => st q (typeSize t)
+            | (.int _ _ _ _, .ptr t q) => st q (typeSize t)
             | (.flt _ _ _, .ptr t q) => st q (typeSize t)
             | (.chars bs, .ptr _ q) => st q bs.length
             | _ => []
