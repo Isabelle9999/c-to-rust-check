@@ -542,6 +542,7 @@ pycparser: 3.00
 pytest: 8.3.5
 pyright: 1.1.391
 ruff: 0.8.6
+act: 0.2.99, which scripts/ci_local.sh runs every job of the ci workflow with, in docker; a job without a container runs in catthehacker/ubuntu:act-latest
 oracle gcc invocation: gcc -std=c11 -Wall -Wextra -Werror -O0 <sources> -lm
 oracle clang invocation: clang -std=c11 -Wall -Wextra -Werror -O0 <sources> -lm
 oracle gcc+ubsan+asan: gcc -std=c11 -Wall -Wextra -Werror -O0 -fsanitize=undefined,address,pointer-compare,pointer-subtract -fno-sanitize-recover=all -g <sources> -lm

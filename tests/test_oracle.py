@@ -5640,3 +5640,75 @@ def test_translation_counts() -> None:
         f"{same:,} results are the published ones and {differ} differ",
     ):
         assert s in doc, s
+
+
+def test_ci_local_act(tmp_path: Path) -> None:
+    # every workflow job by act, one at a time, in its order, on fake act and
+    # docker; a failing job, named jobs, an unknown one, missing tools
+    import re
+
+    wf = Path(_ROOT, ".github", "workflows", "ci.yml").read_text()
+    body = wf.split("\njobs:\n", 1)[1]
+    names = re.findall(r"^  ([A-Za-z0-9_-]+):\s*$", body, re.M)
+    assert "translations" in names and "proofs" in names, names
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    for t in ("bash", "awk", "mktemp", "dirname", "grep", "tail", "sed", "timeout"):
+        (tools / t).symlink_to(shutil.which(t) or t)
+
+    def run(
+        case: str, *args: str, act: str | None = "", docker: str = "exit 0"
+    ) -> tuple[int, list[str], list[str]]:
+        bin_ = tmp_path / case
+        bin_.mkdir()
+        log = bin_ / "act.log"
+        fakes = {"docker": docker, "gh": "exit 1"}
+        if act is not None:
+            fakes["act"] = f'printf "%s\\n" "$*" >> "{log}"\n{act}'
+        for n, s in fakes.items():
+            (bin_ / n).write_text(f"#!/bin/sh\n{s}\n")
+            (bin_ / n).chmod(0o755)
+        r = subprocess.run(
+            ["bash", "scripts/ci_local.sh", *args],
+            cwd=_ROOT,
+            capture_output=True,
+            text=True,
+            env={
+                **os.environ,
+                "PATH": f"{bin_}:{tools}",
+                "DOCKER_HOST": "unix:///fake.sock",
+            },
+        )
+        calls = log.read_text().splitlines() if log.exists() else []
+        return r.returncode, r.stdout.splitlines(), calls
+
+    def call(j: str) -> str:
+        img = "catthehacker/ubuntu:act-latest"
+        return f"push --pull=false -W .github/workflows/ci.yml -j {j} -P ubuntu-latest={img}"
+
+    code, out, calls = run("all")
+    assert code == 0 and out[-1] == "CI LOCAL PASS", out
+    jobs = [ln.split()[1] for ln in out if ln.startswith(("PASS ", "FAIL "))]
+    assert jobs == names and all(ln.startswith("PASS ") for ln in out[:-2]), out
+    assert calls == [call(j) for j in names], calls
+    # a failing job is reported with its log's tail, and the rest still run
+    fails = 'case "$*" in *"-j battery "*) echo boom; exit 1 ;; esac'
+    code, out, calls = run("fail", act=fails)
+    assert code == 1 and out[-1] == "CI LOCAL FAIL", out
+    marks = [ln.split()[0] for ln in out if ln.split()[1:2] == ["battery"]]
+    assert marks == ["FAIL"] and "  boom" in out and len(calls) == len(names), out
+    code, out, calls = run("named", "proofs", "python-lint")
+    assert (code, out[-1]) == (0, "CI LOCAL PASS"), out
+    assert calls == [call("proofs"), call("python-lint")], calls
+    code, out, calls = run("unknown", "python-lint", "nope")
+    assert code == 1 and out[-1] == "CI LOCAL FAIL", out
+    assert "FAIL nope: no such job in .github/workflows/ci.yml" in out
+    assert calls == [call("python-lint")], calls
+    # act or docker missing, or docker not answering
+    for case, act, docker, want in [
+        ("noact", None, "exit 0", "act not found on PATH"),
+        ("nodocker", "", "exit 1", "docker is not running or not answering"),
+    ]:
+        code, out, calls = run(case, act=act, docker=docker)
+        assert (code, calls, out[-1]) == (1, [], "CI LOCAL FAIL"), out
+        assert out[0].startswith(want), out
