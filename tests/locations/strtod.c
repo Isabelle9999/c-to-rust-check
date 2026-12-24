@@ -101,5 +101,9 @@ int f(int k) {
     }
     /* a byte never written */
     if (k == 16) { char a[4]; a[0] = '1'; return (int)strtod(a, 0); }
+    /* unterminated, read to the null whatever follows the item */
+    if (k == 17) { char a[2] = {'1', ' '}; return (int)strtod(a, 0); }
+    if (k == 18) { char a[4] = {'1', 'x', 'y', 'z'}; return (int)strtof(a, 0); }
+    if (k == 19) { char a[3] = {' ', '1', ','}; return (int)atof(a); }
     return -2;
 }
