@@ -91,13 +91,17 @@ the commit used. Nothing here fetched or read it.
   `--locked`. `--lock` writes the missing ones and never one that is there.
   The 80 hold the same 154 packages beside the runner itself. One lock for
   the workspace would be of all 80 members, and the command may build one.
+  Amended 2026-12-24 (ADR 0046): the runners are built as that workspace,
+  with one lock, `bench/battery01/locks/runner.lock`, of the same versions.
 - **The work directory.** A test case's `test_case`, `runner` and
   `test_vectors`, and the corpus's `tools/cando2` and toolchain file, are
   copied to the same paths in a temporary directory, without the workspace's
   `Cargo.toml`, so each runner is a package by itself. Nothing is written in a
   checkout, as a fetch refuses one with a file added. The runners are built
   one after another in one target directory, which compiles what they share
-  once, and each binary is moved out under its test case's name.
+  once, and each binary is moved out under its test case's name. Amended
+  2026-12-24 (ADR 0046): the workspace's `Cargo.toml` and all its members
+  are copied, and the runners asked for are built by one call of cargo.
 - **The C library.** The `.c` files of `test_case/src`, by the oracle's gcc
   and flags without `-Werror`, as ADR 0044's builds, with `-I` of `include`
   and `src` and `-shared -fPIC`, to `build-ninja/lib<library>.so` in the test
@@ -114,7 +118,10 @@ the commit used. Nothing here fetched or read it.
   has a toolchain file, so it is empty and 1.94.1 builds them all. Nothing is
   guessed from the code: the 60 crates with `#![feature(raw_ref_op)]` name no
   toolchain, so they too get 1.94.1, whose compiler refuses them, and that is
-  their recorded result.
+  their recorded result. Amended 2026-12-24 (ADR 0046): a crate with no
+  toolchain file whose root's feature gates are all of syntax 1.94.1 has,
+  `raw_ref_op` alone, is built by `nightly-2026-01-18`, the compiler 1.94.1
+  came from.
 - **A translation's lock.** The 553 with dependencies each have a lock file,
   `bench/battery01/locks/<translator>/<test case>.lock`, made 2026-12-20 by
   `--lock` as the runners' are, under the translation's own toolchain. One
@@ -125,6 +132,9 @@ the commit used. Nothing here fetched or read it.
   translation and `--lock`. So no list of such failures is kept by hand; here
   every one resolved. With a checkout given and nothing named `--lock` writes
   the runners' locks alone, as the command then only reads translations.
+  Amended 2026-12-24 (ADR 0046): `bench/battery01/locks/translations.json`
+  names each translation's lock file, and each text is one file, named by
+  its sha256: the 553 are 37 files.
 - **A translation's build.** The crate is copied into a temporary directory
   of its own and built there by `cargo build --release --jobs 1`, `--locked`
   with its lock file and `--offline` with no dependency, in the environment
@@ -220,7 +230,9 @@ the commit used. Nothing here fetched or read it.
   second an array, and `merge_sort_lib`, an array of structs, of the organic
   one. The fifteen hold 7 passes, 6 fails and 2 build failures; 12 reproduce
   the published result, 7 of them published fails, and 3 differ, one by T1 and
-  two by T3. The five of c2rust have lock files.
+  two by T3. The five of c2rust have lock files. Amended 2026-12-24 (ADR
+  0046): c2rust's `023_struct_and_errno_lib` is built by the nightly and
+  passes, so 8 pass, 1 does not build, and 13 reproduce the published result.
 - **The job.** `translations` in `.github/workflows/ci.yml` runs both fetch
   scripts and `python3 bench/translations.py --subset --check`, in the battery
   job's image with gcc alone and no Lean. Its own `RUST_VERSION`, 1.94.1,
@@ -389,7 +401,9 @@ argument read from the stack (T4). How each was established:
   `nightly-2026-08-05` by a script outside the repository. All 60 then give the
   published result, the 54 published passes among them, and the named vectors
   of the 3 fails that name any. Their recorded result stays the failure under
-  1.94.1, and `_MOVING` stays empty.
+  1.94.1, and `_MOVING` stays empty. Amended 2026-12-24 (ADR 0046): they are
+  built by `nightly-2026-01-18` now, the builds and runs of that day are in
+  ADR 0046, and T1 explains nothing and is gone.
 - T3: each function called on every vector and its `float` compared bit for
   bit; the vectors that differ are the ones each set's `test.log` fails. Then
   the 23 test cases with a fraction in a vector run by a copy of the runner
@@ -438,7 +452,9 @@ repeat what changes only with the script, the locks or the pinned commits;
 the full run is made here when one of those does, and its results committed,
 as the baselines are. Fixing a translation that does not build, by an edit, a
 feature gate removed or a nightly toolchain chosen for it: the result would be
-of another program than the published one, and of 237 such choices. One lock
+of another program than the published one, and of 237 such choices (amended
+2026-12-24, ADR 0046: the one rule there, a nightly for gates of stable
+syntax, is no choice a crate). One lock
 file for all, as a workspace's: cargo then picks one set of versions for 553
 crates that no one built together, each would change with any other, and a
 crate whose requirements conflict would keep the rest from resolving.

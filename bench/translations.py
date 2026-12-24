@@ -19,21 +19,23 @@ the pinned commit's numbers of translators and translations.
 Then, unless a checkout was given, every test case's C build runs on its
 vectors; with test cases named, only theirs does, and no translation is read.
 A runner, a program on the corpus's tool cando2, is built in a temporary copy
-by the corpus's Rust with its lock file, bench/battery01/locks/runner/<test
-case>.lock; the C is built by gcc as the shared library the runner loads. A
-vector runs in a process of its own, one marked has_ub not at all. Prints a
-line a test case, and on stderr a line a vector that does not pass; exits 1
-when there is one.
+of the corpus's workspace, by the corpus's Rust with the workspace's one lock
+file, bench/battery01/locks/runner.lock; the C is built by gcc as the shared
+library the runner loads. A vector runs in a process of its own, one marked
+has_ub not at all. Prints a line a test case, and on stderr a line a vector
+that does not pass; exits 1 when there is one.
 
 Then every translation not excluded is built, the ones named alone or all,
-each in a temporary directory of its own: by its toolchain file's Rust or else
-the corpus's, with its lock file, bench/battery01/locks/<translator>/<test
-case>.lock, where it has dependencies. One that builds runs twice on every
-vector of its test case not marked has_ub. It passes when every vector passes
-in both runs, varies when one passes in one run alone, and fails otherwise; a
-test case with no vector to run is passed by building. Prints a line a
-translation named, a build failure or a failing vector being a result and no
-error.
+each in a temporary directory of its own: by its toolchain file's Rust, else
+_NIGHTLY where every feature its library's root asks for is one _RUST has,
+else the corpus's; with its lock file where it has dependencies, the one
+bench/battery01/locks/translations.json names, each text kept once in
+bench/battery01/locks/<its sha256's first 16 digits>.lock. One that builds
+runs twice on every vector of its test case not marked has_ub. It passes when
+every vector passes in both runs, varies when one passes in one run alone,
+and fails otherwise; a test case with no vector to run is passed by building.
+Prints a line a translation named, a build failure or a failing vector being
+a result and no error.
 
 With nothing named the results are written to bench/battery01/translations.md,
 and the builds' lines printed, one a translator and one a failure. Each result
@@ -53,9 +55,10 @@ there. The other translations, and what explains them, are not looked at.
 --check and --subset fetch both checkouts and take no name, no --lock and no
 checkout given.
 
---lock writes the lock files that are missing, of the runners and translations
-named or of all, and runs nothing. With a checkout given and nothing named it
-writes the runners' alone.
+--lock writes the lock files that are missing, of the runners' workspace when
+a test case is named or none is, and of the translations named or of all, and
+runs nothing. With a checkout given and nothing named it writes the runners'
+alone.
 
 A translation is Test-Corpus/<translator>/<set>/<test case>/, the crate
 verified/ where there is one, which the translator made from translated/ and
@@ -68,6 +71,7 @@ from __future__ import annotations
 import argparse
 import difflib
 import glob
+import hashlib
 import json
 import os
 import re
@@ -109,6 +113,16 @@ _C = re.compile(
 # the corpus's rust-toolchain.toml's
 _RUST = "1.94.1"
 
+# the nightly of the day 1.94 branched to beta, 1.94.0-nightly, for a crate
+# whose feature gates are all of _STABLE
+_NIGHTLY = "nightly-2026-01-18"
+
+# gates of what _RUST has, stable since 1.82
+_STABLE = frozenset({"raw_ref_op"})
+
+# a crate-level feature attribute
+_GATE = re.compile(r"^[ \t]*#!\[\s*feature\s*\(([^)]*)\)\s*\]", re.M)
+
 # a channel that does not move: a version, or a date
 _FIXED = re.compile(r"\d+\.\d+|(stable|beta|nightly)-\d{4}-\d\d-\d\d")
 
@@ -117,6 +131,8 @@ _FIXED = re.compile(r"\d+\.\d+|(stable|beta|nightly)-\d{4}-\d\d-\d\d")
 _MOVING: dict[str, str] = {}
 
 _LOCKS = os.path.join(_ROOT, "bench", "battery01", "locks")
+# each translation's lock file by name, in _LOCKS
+_INDEX = "translations.json"
 # the day --lock made them
 _LOCKED = "2026-12-20"
 
@@ -166,6 +182,8 @@ class Trans(NamedTuple):
     why: str
     # the vectors the published result names as failing, none when it names none
     names: frozenset[str] | None = None
+    # the features its library's root asks for
+    gates: frozenset[str] = frozenset()
 
 
 class Ran(NamedTuple):
@@ -262,9 +280,19 @@ def read_trans(d: str, own: str, at: str) -> Trans:
     passed, names = _passed(os.path.join(crate, "result.json"), at)
     cargo = _toml(os.path.join(crate, "Cargo.toml"), at)
     deps = None
+    gates: frozenset[str] = frozenset()
     if cargo is not None:
         tabs = [cargo, *cargo.get("target", {}).values()]
         deps = any(t.get(k) for t in tabs for k in _DEPS)
+        lib = cargo.get("lib", {}).get("path", os.path.join("src", "lib.rs"))
+        if not isinstance(lib, str):
+            _stop(f"{at}: Cargo.toml's lib path is {lib!r}")
+        if os.path.isfile(os.path.join(crate, lib)):
+            with open(
+                os.path.join(crate, lib), encoding="utf-8", errors="replace"
+            ) as f:
+                gs = _GATE.findall(f.read())
+            gates = frozenset(g.strip() for x in gs for g in x.split(",") if g.strip())
     channel = None
     tool = _toml(os.path.join(crate, "rust-toolchain.toml"), at)
     if tool is not None:
@@ -274,7 +302,7 @@ def read_trans(d: str, own: str, at: str) -> Trans:
     copy = os.path.join(crate, "c_src")
     copied = os.path.isdir(copy)
     why = diff_c(copy, own) if copied else ""
-    return Trans(crate, passed, channel, deps, copied, why, names)
+    return Trans(crate, passed, channel, deps, copied, why, names, gates)
 
 
 def read_all(root: str, battery: str) -> dict[str, dict[str, Trans]]:
@@ -383,9 +411,36 @@ def cargo(crate: str, channel: str, target: str, *args: str, **env: str) -> str:
     return _why(_run(["cargo", *args], crate, _LIMIT, **env))
 
 
+def _index() -> dict[str, str]:
+    """Each translation's lock file's name."""
+    p = os.path.join(_LOCKS, _INDEX)
+    if not os.path.exists(p):
+        return {}
+    with open(p, encoding="utf-8") as f:
+        return json.load(f)
+
+
 def _lock(at: str) -> str:
-    """The lock file of runner/<test case> or <translator>/<test case>."""
-    return os.path.join(_LOCKS, f"{at}.lock")
+    """The lock file of the runners' workspace, runner, or of
+    <translator>/<test case>; empty when the index names none."""
+    name = "runner" if at == "runner" else _index().get(at)
+    return os.path.join(_LOCKS, f"{name}.lock") if name else ""
+
+
+def keep_locks(made: dict[str, str]) -> None:
+    """Translations' lock files' texts, each kept once under its sha256's
+    first 16 digits, and named in the index."""
+    idx = _index()
+    os.makedirs(_LOCKS, exist_ok=True)
+    for at, text in made.items():
+        idx[at] = hashlib.sha256(text.encode()).hexdigest()[:16]
+        p = os.path.join(_LOCKS, f"{idx[at]}.lock")
+        if not os.path.exists(p):
+            with open(p, "w", encoding="utf-8") as f:
+                f.write(text)
+    with open(os.path.join(_LOCKS, _INDEX), "w", encoding="utf-8") as f:
+        json.dump(dict(sorted(idx.items())), f, indent=2)
+        f.write("\n")
 
 
 def resolve(crate: str, channel: str, target: str) -> str:
@@ -408,52 +463,61 @@ def lib_name(main: str, n: str) -> str:
 
 
 def copy_cases(battery: str, libs: list[Lib], work: str) -> dict[str, str]:
-    """What the test cases' runners need, copied into work at the same paths;
-    returns each one's directory there. Nothing is written in a checkout."""
-    tool = os.path.join("tools", "cando2")
-    shutil.copytree(os.path.join(battery, tool), os.path.join(work, tool))
-    shutil.copy(os.path.join(battery, "rust-toolchain.toml"), work)
+    """The corpus's workspace, its manifest, toolchain file and members, and
+    the test cases' own directories, copied into work at the same paths;
+    returns each test case's directory there. Nothing is written in a
+    checkout."""
+    for f in ("Cargo.toml", "rust-toolchain.toml"):
+        shutil.copy(os.path.join(battery, f), work)
+    ws = _toml(os.path.join(battery, "Cargo.toml"), "battery") or {}
+    for m in ws.get("workspace", {}).get("members", []):
+        for d in sorted(glob.glob(m, root_dir=battery)):
+            shutil.copytree(os.path.join(battery, d), os.path.join(work, d))
     out = {}
     for n, main, _ in libs:
         case = os.path.dirname(os.path.dirname(os.path.dirname(main)))
         out[n] = os.path.join(work, os.path.relpath(case, battery))
-        for d in ("test_case", "runner", "test_vectors"):
+        for d in ("test_case", "test_vectors"):
             shutil.copytree(os.path.join(case, d), os.path.join(out[n], d))
     return out
 
 
-def make_locks(battery: str, libs: list[Lib]) -> None:
-    """The runners' missing lock files, with no version too new for _RUST."""
-    libs = [x for x in libs if not os.path.exists(_lock(f"runner/{x[0]}"))]
+def make_locks(battery: str) -> None:
+    """The runners' workspace's lock file when it is missing, with no version
+    too new for _RUST."""
     install(_RUST)
-    os.makedirs(os.path.join(_LOCKS, "runner"), exist_ok=True)
+    if os.path.exists(_lock("runner")):
+        return
     with tempfile.TemporaryDirectory() as work:
-        for n, case in copy_cases(battery, libs, work).items():
-            crate = os.path.join(case, "runner")
-            why = resolve(crate, _RUST, os.path.join(work, "target"))
-            if why:
-                _stop(f"{n}: runner: {why}")
-            shutil.copyfile(os.path.join(crate, "Cargo.lock"), _lock(f"runner/{n}"))
-            print(f"{n}: locked")
+        copy_cases(battery, [], work)
+        why = resolve(work, _RUST, os.path.join(work, "target"))
+        if why:
+            _stop(f"runner: {why}")
+        os.makedirs(_LOCKS, exist_ok=True)
+        shutil.copyfile(os.path.join(work, "Cargo.lock"), _lock("runner"))
+        print("runner: locked")
 
 
 def build_runners(cases: dict[str, str], work: str) -> dict[str, str]:
-    """Each test case's runner, built one after another in one target
-    directory, so that what they share is compiled once."""
+    """Each test case's runner, built in the workspace work by one call of
+    cargo with the workspace's lock file."""
+    lock = _lock("runner")
+    if not os.path.exists(lock):
+        _stop(f"runner: no {os.path.relpath(lock, _ROOT)}, which --lock writes")
+    shutil.copyfile(lock, os.path.join(work, "Cargo.lock"))
+    pkgs: dict[str, str] = {}
+    for n, case in cases.items():
+        man = _toml(os.path.join(case, "runner", "Cargo.toml"), n) or {}
+        pkgs[n] = man["package"]["name"]
     target, bins = os.path.join(work, "target"), os.path.join(work, "bin")
+    args = [x for p in pkgs.values() for x in ("-p", p)]
+    why = cargo(work, _RUST, target, "build", "--release", "--locked", *args)
+    if why:
+        _stop(f"runner: {why}")
     os.mkdir(bins)
     out = {}
-    for n, case in cases.items():
-        crate = os.path.join(case, "runner")
-        lock = _lock(f"runner/{n}")
-        if not os.path.exists(lock):
-            _stop(f"{n}: no {os.path.relpath(lock, _ROOT)}, which --lock writes")
-        shutil.copyfile(lock, os.path.join(crate, "Cargo.lock"))
-        why = cargo(crate, _RUST, target, "build", "--release", "--locked")
-        if why:
-            _stop(f"{n}: runner: {why}")
-        pkg = (_toml(os.path.join(crate, "Cargo.toml"), n) or {})["package"]["name"]
-        # moved, as the next package may have the same name
+    for n, pkg in pkgs.items():
+        # its own directory, where a killed one leaves temporary files
         out[n] = os.path.join(bins, n)
         os.replace(os.path.join(target, "release", pkg), out[n])
     return out
@@ -552,7 +616,7 @@ def run_c(battery: str, libs: list[Lib]) -> tuple[int, int, int]:
 
 def _channel(at: str, r: Trans) -> str:
     """A translation's fixed toolchain."""
-    c = r.channel or _RUST
+    c = r.channel or (_NIGHTLY if r.gates and r.gates <= _STABLE else _RUST)
     if not _FIXED.match(c):
         if c not in _MOVING:
             _stop(f"{at}: channel {c} moves and has no fixed toolchain here")
@@ -593,20 +657,18 @@ def _unlocked(trs: dict[str, Trans]) -> dict[str, Trans]:
     }
 
 
-def lock_trans(at: str, r: Trans, channel: str, keep: bool) -> str:
+def lock_trans(r: Trans, channel: str) -> tuple[str, str]:
     """Why a translation's dependencies do not resolve, empty when they do,
-    its lock file then written with keep."""
+    and then its lock file's text."""
     with tempfile.TemporaryDirectory() as tmp:
         work = os.path.realpath(tmp)
         crate = os.path.join(work, "crate")
         shutil.copytree(r.crate, crate)
         why = resolve(crate, channel, os.path.join(work, "target"))
         if why:
-            return _brief(why, work)
-        if keep:
-            os.makedirs(os.path.dirname(_lock(at)), exist_ok=True)
-            shutil.copyfile(os.path.join(crate, "Cargo.lock"), _lock(at))
-    return ""
+            return _brief(why, work), ""
+        with open(os.path.join(crate, "Cargo.lock"), encoding="utf-8") as f:
+            return "", f.read()
 
 
 def make_trans_locks(trs: dict[str, Trans]) -> None:
@@ -615,9 +677,12 @@ def make_trans_locks(trs: dict[str, Trans]) -> None:
     trs = _unlocked(trs)
     tools = toolchains(trs)
     with ThreadPoolExecutor(os.cpu_count()) as pool:
-        res = pool.map(lambda at: lock_trans(at, trs[at], tools[at], True), trs)
-        for at, why in zip(trs, res):
-            print(f"{at}: " + (f"no lock, {why}" if why else "locked"))
+        res = dict(zip(trs, pool.map(lambda at: lock_trans(trs[at], tools[at]), trs)))
+    for at, (why, _) in res.items():
+        print(f"{at}: " + (f"no lock, {why}" if why else "locked"))
+    made = {at: text for at, (why, text) in res.items() if not why}
+    if made:
+        keep_locks(made)
 
 
 def build_trans(at: str, r: Trans, channel: str, lib: str, out: str) -> str:
@@ -656,9 +721,9 @@ def build_all(
     # before the threads, as one that resolves stops the command
     bad = {}
     for at, r in _unlocked(todo).items():
-        bad[at] = lock_trans(at, r, tools[at], False)
+        bad[at] = lock_trans(r, tools[at])[0]
         if not bad[at]:
-            _stop(f"{at}: no {os.path.relpath(_lock(at), _ROOT)}, which --lock writes")
+            _stop(f"{at}: no lock file, which --lock writes")
 
     def one(at: str) -> tuple[str, str]:
         r = trs[at]
@@ -821,6 +886,7 @@ def render(
         "## Summary",
         "",
         f"- Rust, where a translation names none: {_RUST}",
+        f"- where its feature gates are all {', '.join(sorted(_STABLE))}: {_NIGHTLY}",
         f"- toolchains in use: {', '.join(sorted(set(tools.values())))}",
         f"- lock files made: {_LOCKED}",
         f"- limit a vector: {_TIMEOUT} s",
@@ -984,7 +1050,7 @@ def main() -> None:
     own = [x for x in libs if not a.name or x[0] in cases]
     if a.lock:
         if own:
-            make_locks(battery, own)
+            make_locks(battery)
         make_trans_locks(trs)
         return
     es = read_causes(_CAUSES) if trs and (a.subset or not named) else []

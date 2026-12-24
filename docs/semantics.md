@@ -5633,10 +5633,12 @@ runner of a test case loads a shared library, calls the function on a
 vector's state and compares the state, output and exit code it leaves.  It
 first runs the C, built by the oracle's gcc, on every vector not marked
 `has_ub`: all 957 pass, and were one to fail no translation would be built.
-Each translation is then built by `cargo build --release` under Rust 1.94.1,
-none naming a toolchain, with the dependency versions of its committed lock
-file, and its library runs under the same runner, one process a vector, 10
-seconds each, every vector twice.
+Each translation is then built by `cargo build --release`, none naming a
+toolchain, under Rust 1.94.1, or under `nightly-2026-01-18` where every
+feature gate of the crate's root is one of syntax 1.94.1 has (below), with
+the dependency versions of its committed lock file, and its library runs
+under the same runner, one process a vector, 10 seconds each, every vector
+twice.
 
 **What a pass is.** A translation passes when it builds and every vector
 passes in both runs, as the runner compares: a floating field within the
@@ -5649,12 +5651,11 @@ vector and nothing more: telling a translation's bug from undefined behavior
 of the C, on other inputs, is not done here.
 
 **Results.** `bench/battery01/translations.md`, at the pinned commits: of the
-1,360, 1,079 pass, 44 fail, 237 do not build and none varies.  The published
+1,360, 1,133 pass, 47 fail, 180 do not build and none varies.  The published
 result is a pass or a fail, and for 51 of the fails the failing vectors by
 name, which are then compared too, a translation that does not build failing
-them all.  1,295 results are the published ones and 65 differ: 57 published
-passes fail or do not build, 3 published fails fail other vectors, and 5
-published fails pass.
+them all.  1,352 results are the published ones and 8 differ: 3 published
+passes fail or do not build, and 5 published fails pass.
 
 **Explanations.** A result that differs needs a cause in
 `bench/battery01/translation-causes.json`, whose id leads a paragraph here.  A
@@ -5662,16 +5663,20 @@ difference in no entry, an entry's translation that does not differ or does
 not exist, an id with no paragraph and a paragraph with no entry are
 unexplained, each listed.
 
-**T1.** 57 translations, 20 each of `c2rust` and `c2saferrust` and 17 of
-`laertes`, have `#![feature(raw_ref_op)]`, which a stable compiler refuses
-(E0554), so under Rust 1.94.1 they do not build; none has a file naming
-another toolchain.  54 are published passes.  The other 3, of `c2saferrust`,
-are published fails of one to three named vectors, and here fail them all.
-The cause is the toolchain alone: built under `nightly-2026-08-05`, the date
-of the repository's commit, and run once, the 54 pass and the 3 fail exactly
-the vectors published.  3 more of `laertes` have the line and are no
-difference: they are published build failures, and that nightly does not
-build them either.
+**The feature gate.** 60 crates, 20 each of `c2rust`, `c2saferrust` and
+`laertes`, have `#![feature(raw_ref_op)]` at their root and no file naming a
+toolchain.  Every stable compiler refuses the attribute (E0554), though the
+syntax it names, `&raw const` and `&raw mut`, is stable since Rust 1.82.
+They are built under `nightly-2026-01-18`, the last nightly before 1.94
+branched to beta, whose `rustc` is `1.94.0-nightly` from an ancestor of
+1.94.1's commit, so the compiler is the one the stable 1.94.1 came from; a
+crate with any other gate stays on 1.94.1.  The crates are not edited and
+no stable compiler is told to accept the attribute.  Built so, all 60 give
+the published result: 54 published passes pass, the 3 published fails of
+`c2saferrust` fail exactly the vectors named, and the 3 published build
+failures of `laertes` fail to build (E0308).  Under 1.94.1 the 57 that are
+not published build failures were differences, which this explained until
+2026-12-24 as T1 (ADR `0046-translations-review.md`).
 
 **T2.** `claude-cross-prompt`'s crates are programs or an `rlib` and give no
 library to load.  Its `008_long_run_lib` and `update_md5_lib`, the two test
@@ -5704,8 +5709,12 @@ printing a unified diff, when they differ from the file.  It also exits 1 when
 a difference is unexplained or the C build fails a vector.  With names it
 prints a line each and writes nothing: a test case's is its C build's, and
 `<translator>/<test case>` a translation's.  `--lock` writes the lock files
-that are missing and runs nothing.  It needs `rustup`, which installs the
-toolchains, and the network for the packages cargo has not cached.
+that are missing and runs nothing: the runners are built as the corpus's
+own workspace, with its one lock file, `bench/battery01/locks/runner.lock`,
+and a translation with the file `bench/battery01/locks/translations.json`
+names, each text kept once, under the first 16 digits of its sha256.  It
+needs `rustup`, which installs the toolchains, and the network for the
+packages cargo has not cached.
 
 **In CI.** The full run is local, with its results committed.  The
 `translations` job of `.github/workflows/ci.yml` runs
@@ -5716,9 +5725,9 @@ diff, when a row of one of the fifteen in the results file, its outcome,
 vectors, comparison, cause or message, is not what it gets or is missing, when
 one is unexplained, or when the C build fails a vector; the other 1,345 and
 their causes it does not judge.  Without `--check` it prints the fifteen's
-rows, and either way writes nothing.  The fifteen hold passes, reproduced
-fails, two build failures and three explained differences (ADR
-`0045-translations.md`).
+rows, and either way writes nothing.  The fifteen hold passes, one of them
+built by the nightly, reproduced fails, a build failure and two explained
+differences (ADRs `0045-translations.md` and `0046-translations-review.md`).
 
 ---
 

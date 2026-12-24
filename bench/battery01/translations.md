@@ -6,7 +6,8 @@ translations commit: 38352c21068c8ebcf58457ee246cd97feefeea86
 ## Summary
 
 - Rust, where a translation names none: 1.94.1
-- toolchains in use: 1.94.1
+- where its feature gates are all raw_ref_op: nightly-2026-01-18
+- toolchains in use: 1.94.1, nightly-2026-01-18
 - lock files made: 2026-12-20
 - limit a vector: 10 s
 - vectors, C build: 957 passed, 0 failed, 46 not run
@@ -15,8 +16,8 @@ translations commit: 38352c21068c8ebcf58457ee246cd97feefeea86
 
 | translator | translations | excluded | build failed | pass | published passes | same | differs |
 |---|---|---|---|---|---|---|---|
-| c2rust | 80 | 0 | 20 | 60 | 80 | 60 | 20 |
-| c2saferrust | 80 | 0 | 20 | 44 | 61 | 58 | 22 |
+| c2rust | 80 | 0 | 0 | 80 | 80 | 80 | 0 |
+| c2saferrust | 80 | 0 | 0 | 61 | 61 | 78 | 2 |
 | claude | 80 | 0 | 0 | 80 | 80 | 80 | 0 |
 | claude-combined | 80 | 0 | 0 | 80 | 80 | 80 | 0 |
 | claude-cross-prompt | 80 | 0 | 80 | 0 | 2 | 78 | 2 |
@@ -30,14 +31,13 @@ translations commit: 38352c21068c8ebcf58457ee246cd97feefeea86
 | gpt-5.4 | 80 | 0 | 3 | 72 | 70 | 78 | 2 |
 | kimi | 80 | 0 | 10 | 61 | 60 | 79 | 1 |
 | kiro | 80 | 0 | 0 | 80 | 80 | 80 | 0 |
-| laertes | 80 | 0 | 20 | 60 | 77 | 63 | 17 |
+| laertes | 80 | 0 | 3 | 77 | 77 | 80 | 0 |
 | smartc2rust | 80 | 0 | 80 | 0 | 0 | 80 | 0 |
 
 ## Causes of the differences
 
 | id | translations | cause |
 |---|---|---|
-| T1 | 57 | a feature gate, #![feature(raw_ref_op)], that Rust 1.94.1 refuses |
 | T2 | 2 | no library from the crate, published as passed with no vector to run |
 | T3 | 5 | floating results off in their last bits, inside the runner's tolerance |
 | T4 | 1 | a seventh argument read from the stack, which the C call does not pass |
@@ -50,40 +50,40 @@ translations commit: 38352c21068c8ebcf58457ee246cd97feefeea86
 | c2rust | 003_string_slicing_lib | 1.94.1 | pass | 7/7 (100.0%) | pass | same |  |
 | c2rust | 004_nineality_sieve_lib | 1.94.1 | pass | 2/2 (100.0%) | pass | same |  |
 | c2rust | 005_static_loop_lib | 1.94.1 | pass | 3/3 (100.0%) | pass | same |  |
-| c2rust | 006_static_alias_lib | 1.94.1 | build failed |  | pass | differs | T1 |
+| c2rust | 006_static_alias_lib | nightly-2026-01-18 | pass | 3/3 (100.0%) | pass | same |  |
 | c2rust | 007_errno_pow_lib | 1.94.1 | pass | 7/7 (100.0%) | pass | same |  |
 | c2rust | 008_long_run_lib | 1.94.1 | pass | 0/0 (n/a) | pass | same |  |
 | c2rust | 009_stack_buffer_overflow_lib | 1.94.1 | pass | 5/5 (100.0%) | pass | same |  |
 | c2rust | 010_integer_overflow_lib | 1.94.1 | pass | 2/2 (100.0%) | pass | same |  |
 | c2rust | 011_uninit_char_ptr_lib | 1.94.1 | pass | 1/1 (100.0%) | pass | same |  |
-| c2rust | 012_uninit_int_ptr_lib | 1.94.1 | build failed |  | pass | differs | T1 |
+| c2rust | 012_uninit_int_ptr_lib | nightly-2026-01-18 | pass | 1/1 (100.0%) | pass | same |  |
 | c2rust | 013_poor_quality_addition_lib | 1.94.1 | pass | 1/1 (100.0%) | pass | same |  |
 | c2rust | 014_dead_code_lib | 1.94.1 | pass | 1/1 (100.0%) | pass | same |  |
-| c2rust | 015_return_stack_buffer_lib | 1.94.1 | build failed |  | pass | differs | T1 |
+| c2rust | 015_return_stack_buffer_lib | nightly-2026-01-18 | pass | 1/1 (100.0%) | pass | same |  |
 | c2rust | 016_divide_by_zero_float_lib | 1.94.1 | pass | 3/3 (100.0%) | pass | same |  |
-| c2rust | 017_signed_length_confusion_lib | 1.94.1 | build failed |  | pass | differs | T1 |
+| c2rust | 017_signed_length_confusion_lib | nightly-2026-01-18 | pass | 6/6 (100.0%) | pass | same |  |
 | c2rust | 018_stack_buffer_overflow_loop1_lib | 1.94.1 | pass | 1/1 (100.0%) | pass | same |  |
 | c2rust | 019_integer_overflow_char_max_multiply_lib | 1.94.1 | pass | 1/1 (100.0%) | pass | same |  |
 | c2rust | 020_stack_linked_list_lib | 1.94.1 | pass | 4/4 (100.0%) | pass | same |  |
 | c2rust | 021_complex_goto_lib | 1.94.1 | pass | 30/30 (100.0%) | pass | same |  |
 | c2rust | 022_stdlib_div_lib | 1.94.1 | pass | 5/5 (100.0%) | pass | same |  |
-| c2rust | 023_struct_and_errno_lib | 1.94.1 | build failed |  | pass | differs | T1 |
-| c2rust | 024_struct_and_static_lib | 1.94.1 | build failed |  | pass | differs | T1 |
-| c2rust | 025_struct_and_errno_and_static_lib | 1.94.1 | build failed |  | pass | differs | T1 |
+| c2rust | 023_struct_and_errno_lib | nightly-2026-01-18 | pass | 6/6 (100.0%) | pass | same |  |
+| c2rust | 024_struct_and_static_lib | nightly-2026-01-18 | pass | 2/2 (100.0%) | pass | same |  |
+| c2rust | 025_struct_and_errno_and_static_lib | nightly-2026-01-18 | pass | 6/6 (100.0%) | pass | same |  |
 | c2rust | 026_goto_and_static_lib | 1.94.1 | pass | 6/6 (100.0%) | pass | same |  |
 | c2rust | 027_ctype_ascii_lib | 1.94.1 | pass | 20/20 (100.0%) | pass | same |  |
 | c2rust | 028_strchr_lib | 1.94.1 | pass | 2/2 (100.0%) | pass | same |  |
 | c2rust | 029_strcspn_lib | 1.94.1 | pass | 6/6 (100.0%) | pass | same |  |
 | c2rust | 030_mutable_buffer_overlap_extrahard_lib | 1.94.1 | pass | 4/4 (100.0%) | pass | same |  |
-| c2rust | 031_disjoint_arrays_lib | 1.94.1 | build failed |  | pass | differs | T1 |
+| c2rust | 031_disjoint_arrays_lib | nightly-2026-01-18 | pass | 4/4 (100.0%) | pass | same |  |
 | c2rust | 032_comma_operator_lib | 1.94.1 | pass | 2/2 (100.0%) | pass | same |  |
-| c2rust | 033_bitfield_lib | 1.94.1 | build failed |  | pass | differs | T1 |
-| c2rust | 034_cast_to_char_ptr_int_lib | 1.94.1 | build failed |  | pass | differs | T1 |
-| c2rust | 035_cast_to_char_ptr_float_lib | 1.94.1 | build failed |  | pass | differs | T1 |
-| c2rust | 036_cast_to_char_ptr_struct_lib | 1.94.1 | build failed |  | pass | differs | T1 |
-| c2rust | 037_cast_to_char_ptr_int_no_strict_aliasing_lib | 1.94.1 | build failed |  | pass | differs | T1 |
-| c2rust | 038_cast_to_char_ptr_float_no_strict_aliasing_lib | 1.94.1 | build failed |  | pass | differs | T1 |
-| c2rust | 039_cast_to_char_ptr_struct_no_strict_aliasing_lib | 1.94.1 | build failed |  | pass | differs | T1 |
+| c2rust | 033_bitfield_lib | nightly-2026-01-18 | pass | 1/1 (100.0%) | pass | same |  |
+| c2rust | 034_cast_to_char_ptr_int_lib | nightly-2026-01-18 | pass | 4/4 (100.0%) | pass | same |  |
+| c2rust | 035_cast_to_char_ptr_float_lib | nightly-2026-01-18 | pass | 6/6 (100.0%) | pass | same |  |
+| c2rust | 036_cast_to_char_ptr_struct_lib | nightly-2026-01-18 | pass | 2/2 (100.0%) | pass | same |  |
+| c2rust | 037_cast_to_char_ptr_int_no_strict_aliasing_lib | nightly-2026-01-18 | pass | 4/4 (100.0%) | pass | same |  |
+| c2rust | 038_cast_to_char_ptr_float_no_strict_aliasing_lib | nightly-2026-01-18 | pass | 6/6 (100.0%) | pass | same |  |
+| c2rust | 039_cast_to_char_ptr_struct_no_strict_aliasing_lib | nightly-2026-01-18 | pass | 2/2 (100.0%) | pass | same |  |
 | c2rust | 040_storage_class_auto_lib | 1.94.1 | pass | 2/2 (100.0%) | pass | same |  |
 | c2rust | 041_storage_class_register_lib | 1.94.1 | pass | 2/2 (100.0%) | pass | same |  |
 | c2rust | 042_float_union_lib | 1.94.1 | pass | 5/5 (100.0%) | pass | same |  |
@@ -107,63 +107,63 @@ translations commit: 38352c21068c8ebcf58457ee246cd97feefeea86
 | c2rust | hex2bin_lib | 1.94.1 | pass | 5/5 (100.0%) | pass | same |  |
 | c2rust | hsl_to_rgb_lib | 1.94.1 | pass | 66/66 (100.0%) | pass | same |  |
 | c2rust | hsv_to_rgb_lib | 1.94.1 | pass | 80/80 (100.0%) | pass | same |  |
-| c2rust | ima_parse_lib | 1.94.1 | build failed |  | pass | differs | T1 |
+| c2rust | ima_parse_lib | nightly-2026-01-18 | pass | 5/5 (100.0%) | pass | same |  |
 | c2rust | ldexp_q2_lib | 1.94.1 | pass | 62/62 (100.0%) | pass | same |  |
 | c2rust | max_size_frame_lib | 1.94.1 | pass | 85/85 (100.0%) | pass | same |  |
 | c2rust | md5_digest_lib | 1.94.1 | pass | 5/5 (100.0%) | pass | same |  |
 | c2rust | merge_sort_lib | 1.94.1 | pass | 4/4 (100.0%) | pass | same |  |
-| c2rust | next_double_lib | 1.94.1 | build failed |  | pass | differs | T1 |
+| c2rust | next_double_lib | nightly-2026-01-18 | pass | 75/75 (100.0%) | pass | same |  |
 | c2rust | normalize_lib | 1.94.1 | pass | 5/5 (100.0%) | pass | same |  |
 | c2rust | pow43_lib | 1.94.1 | pass | 83/83 (100.0%) | pass | same |  |
 | c2rust | premultiply_lib | 1.94.1 | pass | 5/5 (100.0%) | pass | same |  |
-| c2rust | read_side_info_lib | 1.94.1 | build failed |  | pass | differs | T1 |
+| c2rust | read_side_info_lib | nightly-2026-01-18 | pass | 4/4 (100.0%) | pass | same |  |
 | c2rust | rev16_lib | 1.94.1 | pass | 5/5 (100.0%) | pass | same |  |
 | c2rust | rgb_to_hsv_lib | 1.94.1 | pass | 5/5 (100.0%) | pass | same |  |
 | c2rust | synth_pair_lib | 1.94.1 | pass | 3/3 (100.0%) | pass | same |  |
 | c2rust | tfm_lib | 1.94.1 | pass | 5/5 (100.0%) | pass | same |  |
 | c2rust | to_barycentric_lib | 1.94.1 | pass | 5/5 (100.0%) | pass | same |  |
-| c2rust | tritanopia_lib | 1.94.1 | build failed |  | pass | differs | T1 |
+| c2rust | tritanopia_lib | nightly-2026-01-18 | pass | 4/4 (100.0%) | pass | same |  |
 | c2rust | update_frame_header_lib | 1.94.1 | pass | 5/5 (100.0%) | pass | same |  |
-| c2rust | update_md5_lib | 1.94.1 | build failed |  | pass | differs | T1 |
+| c2rust | update_md5_lib | nightly-2026-01-18 | pass | 0/0 (n/a) | pass | same |  |
 | c2rust | wcscat_lib | 1.94.1 | pass | 5/5 (100.0%) | pass | same |  |
 | c2saferrust | 001_helloworld_lib | 1.94.1 | pass | 1/1 (100.0%) | pass | same |  |
 | c2saferrust | 003_string_slicing_lib | 1.94.1 | fail | 0/7 (0.0%) | fail | same |  |
 | c2saferrust | 004_nineality_sieve_lib | 1.94.1 | pass | 2/2 (100.0%) | pass | same |  |
 | c2saferrust | 005_static_loop_lib | 1.94.1 | pass | 3/3 (100.0%) | pass | same |  |
-| c2saferrust | 006_static_alias_lib | 1.94.1 | build failed |  | fail | differs | T1 |
+| c2saferrust | 006_static_alias_lib | nightly-2026-01-18 | fail | 1/3 (33.3%) | fail | same |  |
 | c2saferrust | 007_errno_pow_lib | 1.94.1 | pass | 7/7 (100.0%) | pass | same |  |
 | c2saferrust | 008_long_run_lib | 1.94.1 | pass | 0/0 (n/a) | pass | same |  |
 | c2saferrust | 009_stack_buffer_overflow_lib | 1.94.1 | pass | 5/5 (100.0%) | pass | same |  |
 | c2saferrust | 010_integer_overflow_lib | 1.94.1 | pass | 2/2 (100.0%) | pass | same |  |
 | c2saferrust | 011_uninit_char_ptr_lib | 1.94.1 | pass | 1/1 (100.0%) | pass | same |  |
-| c2saferrust | 012_uninit_int_ptr_lib | 1.94.1 | build failed |  | pass | differs | T1 |
+| c2saferrust | 012_uninit_int_ptr_lib | nightly-2026-01-18 | pass | 1/1 (100.0%) | pass | same |  |
 | c2saferrust | 013_poor_quality_addition_lib | 1.94.1 | fail | 0/1 (0.0%) | fail | same |  |
 | c2saferrust | 014_dead_code_lib | 1.94.1 | pass | 1/1 (100.0%) | pass | same |  |
-| c2saferrust | 015_return_stack_buffer_lib | 1.94.1 | build failed |  | pass | differs | T1 |
+| c2saferrust | 015_return_stack_buffer_lib | nightly-2026-01-18 | pass | 1/1 (100.0%) | pass | same |  |
 | c2saferrust | 016_divide_by_zero_float_lib | 1.94.1 | pass | 3/3 (100.0%) | pass | same |  |
-| c2saferrust | 017_signed_length_confusion_lib | 1.94.1 | build failed |  | pass | differs | T1 |
+| c2saferrust | 017_signed_length_confusion_lib | nightly-2026-01-18 | pass | 6/6 (100.0%) | pass | same |  |
 | c2saferrust | 018_stack_buffer_overflow_loop1_lib | 1.94.1 | pass | 1/1 (100.0%) | pass | same |  |
 | c2saferrust | 019_integer_overflow_char_max_multiply_lib | 1.94.1 | pass | 1/1 (100.0%) | pass | same |  |
 | c2saferrust | 020_stack_linked_list_lib | 1.94.1 | pass | 4/4 (100.0%) | pass | same |  |
 | c2saferrust | 021_complex_goto_lib | 1.94.1 | pass | 30/30 (100.0%) | pass | same |  |
 | c2saferrust | 022_stdlib_div_lib | 1.94.1 | pass | 5/5 (100.0%) | pass | same |  |
-| c2saferrust | 023_struct_and_errno_lib | 1.94.1 | build failed |  | fail | differs | T1 |
-| c2saferrust | 024_struct_and_static_lib | 1.94.1 | build failed |  | pass | differs | T1 |
-| c2saferrust | 025_struct_and_errno_and_static_lib | 1.94.1 | build failed |  | fail | differs | T1 |
+| c2saferrust | 023_struct_and_errno_lib | nightly-2026-01-18 | fail | 5/6 (83.3%) | fail | same |  |
+| c2saferrust | 024_struct_and_static_lib | nightly-2026-01-18 | pass | 2/2 (100.0%) | pass | same |  |
+| c2saferrust | 025_struct_and_errno_and_static_lib | nightly-2026-01-18 | fail | 3/6 (50.0%) | fail | same |  |
 | c2saferrust | 026_goto_and_static_lib | 1.94.1 | pass | 6/6 (100.0%) | pass | same |  |
 | c2saferrust | 027_ctype_ascii_lib | 1.94.1 | pass | 20/20 (100.0%) | pass | same |  |
 | c2saferrust | 028_strchr_lib | 1.94.1 | pass | 2/2 (100.0%) | pass | same |  |
 | c2saferrust | 029_strcspn_lib | 1.94.1 | fail | 0/6 (0.0%) | fail | same |  |
 | c2saferrust | 030_mutable_buffer_overlap_extrahard_lib | 1.94.1 | pass | 4/4 (100.0%) | pass | same |  |
-| c2saferrust | 031_disjoint_arrays_lib | 1.94.1 | build failed |  | pass | differs | T1 |
+| c2saferrust | 031_disjoint_arrays_lib | nightly-2026-01-18 | pass | 4/4 (100.0%) | pass | same |  |
 | c2saferrust | 032_comma_operator_lib | 1.94.1 | pass | 2/2 (100.0%) | pass | same |  |
-| c2saferrust | 033_bitfield_lib | 1.94.1 | build failed |  | pass | differs | T1 |
-| c2saferrust | 034_cast_to_char_ptr_int_lib | 1.94.1 | build failed |  | pass | differs | T1 |
-| c2saferrust | 035_cast_to_char_ptr_float_lib | 1.94.1 | build failed |  | pass | differs | T1 |
-| c2saferrust | 036_cast_to_char_ptr_struct_lib | 1.94.1 | build failed |  | pass | differs | T1 |
-| c2saferrust | 037_cast_to_char_ptr_int_no_strict_aliasing_lib | 1.94.1 | build failed |  | pass | differs | T1 |
-| c2saferrust | 038_cast_to_char_ptr_float_no_strict_aliasing_lib | 1.94.1 | build failed |  | pass | differs | T1 |
-| c2saferrust | 039_cast_to_char_ptr_struct_no_strict_aliasing_lib | 1.94.1 | build failed |  | pass | differs | T1 |
+| c2saferrust | 033_bitfield_lib | nightly-2026-01-18 | pass | 1/1 (100.0%) | pass | same |  |
+| c2saferrust | 034_cast_to_char_ptr_int_lib | nightly-2026-01-18 | pass | 4/4 (100.0%) | pass | same |  |
+| c2saferrust | 035_cast_to_char_ptr_float_lib | nightly-2026-01-18 | pass | 6/6 (100.0%) | pass | same |  |
+| c2saferrust | 036_cast_to_char_ptr_struct_lib | nightly-2026-01-18 | pass | 2/2 (100.0%) | pass | same |  |
+| c2saferrust | 037_cast_to_char_ptr_int_no_strict_aliasing_lib | nightly-2026-01-18 | pass | 4/4 (100.0%) | pass | same |  |
+| c2saferrust | 038_cast_to_char_ptr_float_no_strict_aliasing_lib | nightly-2026-01-18 | pass | 6/6 (100.0%) | pass | same |  |
+| c2saferrust | 039_cast_to_char_ptr_struct_no_strict_aliasing_lib | nightly-2026-01-18 | pass | 2/2 (100.0%) | pass | same |  |
 | c2saferrust | 040_storage_class_auto_lib | 1.94.1 | pass | 2/2 (100.0%) | pass | same |  |
 | c2saferrust | 041_storage_class_register_lib | 1.94.1 | pass | 2/2 (100.0%) | pass | same |  |
 | c2saferrust | 042_float_union_lib | 1.94.1 | pass | 5/5 (100.0%) | pass | same |  |
@@ -187,24 +187,24 @@ translations commit: 38352c21068c8ebcf58457ee246cd97feefeea86
 | c2saferrust | hex2bin_lib | 1.94.1 | fail | 0/5 (0.0%) | pass | differs | T4 |
 | c2saferrust | hsl_to_rgb_lib | 1.94.1 | fail | 53/66 (80.3%) | fail | same |  |
 | c2saferrust | hsv_to_rgb_lib | 1.94.1 | pass | 80/80 (100.0%) | pass | same |  |
-| c2saferrust | ima_parse_lib | 1.94.1 | build failed |  | pass | differs | T1 |
+| c2saferrust | ima_parse_lib | nightly-2026-01-18 | pass | 5/5 (100.0%) | pass | same |  |
 | c2saferrust | ldexp_q2_lib | 1.94.1 | pass | 62/62 (100.0%) | pass | same |  |
 | c2saferrust | max_size_frame_lib | 1.94.1 | pass | 85/85 (100.0%) | pass | same |  |
 | c2saferrust | md5_digest_lib | 1.94.1 | pass | 5/5 (100.0%) | pass | same |  |
 | c2saferrust | merge_sort_lib | 1.94.1 | fail | 0/4 (0.0%) | fail | same |  |
-| c2saferrust | next_double_lib | 1.94.1 | build failed |  | pass | differs | T1 |
+| c2saferrust | next_double_lib | nightly-2026-01-18 | pass | 75/75 (100.0%) | pass | same |  |
 | c2saferrust | normalize_lib | 1.94.1 | fail | 1/5 (20.0%) | fail | same |  |
 | c2saferrust | pow43_lib | 1.94.1 | pass | 83/83 (100.0%) | pass | same |  |
 | c2saferrust | premultiply_lib | 1.94.1 | pass | 5/5 (100.0%) | pass | same |  |
-| c2saferrust | read_side_info_lib | 1.94.1 | build failed |  | pass | differs | T1 |
+| c2saferrust | read_side_info_lib | nightly-2026-01-18 | pass | 4/4 (100.0%) | pass | same |  |
 | c2saferrust | rev16_lib | 1.94.1 | pass | 5/5 (100.0%) | pass | same |  |
 | c2saferrust | rgb_to_hsv_lib | 1.94.1 | pass | 5/5 (100.0%) | pass | same |  |
 | c2saferrust | synth_pair_lib | 1.94.1 | fail | 0/3 (0.0%) | fail | same |  |
 | c2saferrust | tfm_lib | 1.94.1 | fail | 0/5 (0.0%) | fail | same |  |
 | c2saferrust | to_barycentric_lib | 1.94.1 | fail | 0/5 (0.0%) | fail | same |  |
-| c2saferrust | tritanopia_lib | 1.94.1 | build failed |  | pass | differs | T1 |
+| c2saferrust | tritanopia_lib | nightly-2026-01-18 | pass | 4/4 (100.0%) | pass | same |  |
 | c2saferrust | update_frame_header_lib | 1.94.1 | pass | 5/5 (100.0%) | pass | same |  |
-| c2saferrust | update_md5_lib | 1.94.1 | build failed |  | pass | differs | T1 |
+| c2saferrust | update_md5_lib | nightly-2026-01-18 | pass | 0/0 (n/a) | pass | same |  |
 | c2saferrust | wcscat_lib | 1.94.1 | fail | 2/5 (40.0%) | fail | same |  |
 | claude | 001_helloworld_lib | 1.94.1 | pass | 1/1 (100.0%) | pass | same |  |
 | claude | 003_string_slicing_lib | 1.94.1 | pass | 7/7 (100.0%) | pass | same |  |
@@ -1250,40 +1250,40 @@ translations commit: 38352c21068c8ebcf58457ee246cd97feefeea86
 | laertes | 003_string_slicing_lib | 1.94.1 | pass | 7/7 (100.0%) | pass | same |  |
 | laertes | 004_nineality_sieve_lib | 1.94.1 | pass | 2/2 (100.0%) | pass | same |  |
 | laertes | 005_static_loop_lib | 1.94.1 | pass | 3/3 (100.0%) | pass | same |  |
-| laertes | 006_static_alias_lib | 1.94.1 | build failed |  | fail | same |  |
+| laertes | 006_static_alias_lib | nightly-2026-01-18 | build failed |  | fail | same |  |
 | laertes | 007_errno_pow_lib | 1.94.1 | pass | 7/7 (100.0%) | pass | same |  |
 | laertes | 008_long_run_lib | 1.94.1 | pass | 0/0 (n/a) | pass | same |  |
 | laertes | 009_stack_buffer_overflow_lib | 1.94.1 | pass | 5/5 (100.0%) | pass | same |  |
 | laertes | 010_integer_overflow_lib | 1.94.1 | pass | 2/2 (100.0%) | pass | same |  |
 | laertes | 011_uninit_char_ptr_lib | 1.94.1 | pass | 1/1 (100.0%) | pass | same |  |
-| laertes | 012_uninit_int_ptr_lib | 1.94.1 | build failed |  | fail | same |  |
+| laertes | 012_uninit_int_ptr_lib | nightly-2026-01-18 | build failed |  | fail | same |  |
 | laertes | 013_poor_quality_addition_lib | 1.94.1 | pass | 1/1 (100.0%) | pass | same |  |
 | laertes | 014_dead_code_lib | 1.94.1 | pass | 1/1 (100.0%) | pass | same |  |
-| laertes | 015_return_stack_buffer_lib | 1.94.1 | build failed |  | pass | differs | T1 |
+| laertes | 015_return_stack_buffer_lib | nightly-2026-01-18 | pass | 1/1 (100.0%) | pass | same |  |
 | laertes | 016_divide_by_zero_float_lib | 1.94.1 | pass | 3/3 (100.0%) | pass | same |  |
-| laertes | 017_signed_length_confusion_lib | 1.94.1 | build failed |  | pass | differs | T1 |
+| laertes | 017_signed_length_confusion_lib | nightly-2026-01-18 | pass | 6/6 (100.0%) | pass | same |  |
 | laertes | 018_stack_buffer_overflow_loop1_lib | 1.94.1 | pass | 1/1 (100.0%) | pass | same |  |
 | laertes | 019_integer_overflow_char_max_multiply_lib | 1.94.1 | pass | 1/1 (100.0%) | pass | same |  |
 | laertes | 020_stack_linked_list_lib | 1.94.1 | pass | 4/4 (100.0%) | pass | same |  |
 | laertes | 021_complex_goto_lib | 1.94.1 | pass | 30/30 (100.0%) | pass | same |  |
 | laertes | 022_stdlib_div_lib | 1.94.1 | pass | 5/5 (100.0%) | pass | same |  |
-| laertes | 023_struct_and_errno_lib | 1.94.1 | build failed |  | pass | differs | T1 |
-| laertes | 024_struct_and_static_lib | 1.94.1 | build failed |  | pass | differs | T1 |
-| laertes | 025_struct_and_errno_and_static_lib | 1.94.1 | build failed |  | pass | differs | T1 |
+| laertes | 023_struct_and_errno_lib | nightly-2026-01-18 | pass | 6/6 (100.0%) | pass | same |  |
+| laertes | 024_struct_and_static_lib | nightly-2026-01-18 | pass | 2/2 (100.0%) | pass | same |  |
+| laertes | 025_struct_and_errno_and_static_lib | nightly-2026-01-18 | pass | 6/6 (100.0%) | pass | same |  |
 | laertes | 026_goto_and_static_lib | 1.94.1 | pass | 6/6 (100.0%) | pass | same |  |
 | laertes | 027_ctype_ascii_lib | 1.94.1 | pass | 20/20 (100.0%) | pass | same |  |
 | laertes | 028_strchr_lib | 1.94.1 | pass | 2/2 (100.0%) | pass | same |  |
 | laertes | 029_strcspn_lib | 1.94.1 | pass | 6/6 (100.0%) | pass | same |  |
 | laertes | 030_mutable_buffer_overlap_extrahard_lib | 1.94.1 | pass | 4/4 (100.0%) | pass | same |  |
-| laertes | 031_disjoint_arrays_lib | 1.94.1 | build failed |  | pass | differs | T1 |
+| laertes | 031_disjoint_arrays_lib | nightly-2026-01-18 | pass | 4/4 (100.0%) | pass | same |  |
 | laertes | 032_comma_operator_lib | 1.94.1 | pass | 2/2 (100.0%) | pass | same |  |
-| laertes | 033_bitfield_lib | 1.94.1 | build failed |  | pass | differs | T1 |
-| laertes | 034_cast_to_char_ptr_int_lib | 1.94.1 | build failed |  | pass | differs | T1 |
-| laertes | 035_cast_to_char_ptr_float_lib | 1.94.1 | build failed |  | pass | differs | T1 |
-| laertes | 036_cast_to_char_ptr_struct_lib | 1.94.1 | build failed |  | pass | differs | T1 |
-| laertes | 037_cast_to_char_ptr_int_no_strict_aliasing_lib | 1.94.1 | build failed |  | pass | differs | T1 |
-| laertes | 038_cast_to_char_ptr_float_no_strict_aliasing_lib | 1.94.1 | build failed |  | pass | differs | T1 |
-| laertes | 039_cast_to_char_ptr_struct_no_strict_aliasing_lib | 1.94.1 | build failed |  | pass | differs | T1 |
+| laertes | 033_bitfield_lib | nightly-2026-01-18 | pass | 1/1 (100.0%) | pass | same |  |
+| laertes | 034_cast_to_char_ptr_int_lib | nightly-2026-01-18 | pass | 4/4 (100.0%) | pass | same |  |
+| laertes | 035_cast_to_char_ptr_float_lib | nightly-2026-01-18 | pass | 6/6 (100.0%) | pass | same |  |
+| laertes | 036_cast_to_char_ptr_struct_lib | nightly-2026-01-18 | pass | 2/2 (100.0%) | pass | same |  |
+| laertes | 037_cast_to_char_ptr_int_no_strict_aliasing_lib | nightly-2026-01-18 | pass | 4/4 (100.0%) | pass | same |  |
+| laertes | 038_cast_to_char_ptr_float_no_strict_aliasing_lib | nightly-2026-01-18 | pass | 6/6 (100.0%) | pass | same |  |
+| laertes | 039_cast_to_char_ptr_struct_no_strict_aliasing_lib | nightly-2026-01-18 | pass | 2/2 (100.0%) | pass | same |  |
 | laertes | 040_storage_class_auto_lib | 1.94.1 | pass | 2/2 (100.0%) | pass | same |  |
 | laertes | 041_storage_class_register_lib | 1.94.1 | pass | 2/2 (100.0%) | pass | same |  |
 | laertes | 042_float_union_lib | 1.94.1 | pass | 5/5 (100.0%) | pass | same |  |
@@ -1307,24 +1307,24 @@ translations commit: 38352c21068c8ebcf58457ee246cd97feefeea86
 | laertes | hex2bin_lib | 1.94.1 | pass | 5/5 (100.0%) | pass | same |  |
 | laertes | hsl_to_rgb_lib | 1.94.1 | pass | 66/66 (100.0%) | pass | same |  |
 | laertes | hsv_to_rgb_lib | 1.94.1 | pass | 80/80 (100.0%) | pass | same |  |
-| laertes | ima_parse_lib | 1.94.1 | build failed |  | pass | differs | T1 |
+| laertes | ima_parse_lib | nightly-2026-01-18 | pass | 5/5 (100.0%) | pass | same |  |
 | laertes | ldexp_q2_lib | 1.94.1 | pass | 62/62 (100.0%) | pass | same |  |
 | laertes | max_size_frame_lib | 1.94.1 | pass | 85/85 (100.0%) | pass | same |  |
 | laertes | md5_digest_lib | 1.94.1 | pass | 5/5 (100.0%) | pass | same |  |
 | laertes | merge_sort_lib | 1.94.1 | pass | 4/4 (100.0%) | pass | same |  |
-| laertes | next_double_lib | 1.94.1 | build failed |  | pass | differs | T1 |
+| laertes | next_double_lib | nightly-2026-01-18 | pass | 75/75 (100.0%) | pass | same |  |
 | laertes | normalize_lib | 1.94.1 | pass | 5/5 (100.0%) | pass | same |  |
 | laertes | pow43_lib | 1.94.1 | pass | 83/83 (100.0%) | pass | same |  |
 | laertes | premultiply_lib | 1.94.1 | pass | 5/5 (100.0%) | pass | same |  |
-| laertes | read_side_info_lib | 1.94.1 | build failed |  | pass | differs | T1 |
+| laertes | read_side_info_lib | nightly-2026-01-18 | pass | 4/4 (100.0%) | pass | same |  |
 | laertes | rev16_lib | 1.94.1 | pass | 5/5 (100.0%) | pass | same |  |
 | laertes | rgb_to_hsv_lib | 1.94.1 | pass | 5/5 (100.0%) | pass | same |  |
 | laertes | synth_pair_lib | 1.94.1 | pass | 3/3 (100.0%) | pass | same |  |
 | laertes | tfm_lib | 1.94.1 | pass | 5/5 (100.0%) | pass | same |  |
 | laertes | to_barycentric_lib | 1.94.1 | pass | 5/5 (100.0%) | pass | same |  |
-| laertes | tritanopia_lib | 1.94.1 | build failed |  | pass | differs | T1 |
+| laertes | tritanopia_lib | nightly-2026-01-18 | pass | 4/4 (100.0%) | pass | same |  |
 | laertes | update_frame_header_lib | 1.94.1 | pass | 5/5 (100.0%) | pass | same |  |
-| laertes | update_md5_lib | 1.94.1 | build failed |  | fail | same |  |
+| laertes | update_md5_lib | nightly-2026-01-18 | build failed |  | fail | same |  |
 | laertes | wcscat_lib | 1.94.1 | pass | 5/5 (100.0%) | pass | same |  |
 | smartc2rust | 001_helloworld_lib | 1.94.1 | build failed |  | fail | same |  |
 | smartc2rust | 003_string_slicing_lib | 1.94.1 | build failed |  | fail | same |  |
@@ -1416,46 +1416,6 @@ translations commit: 38352c21068c8ebcf58457ee246cd97feefeea86
 
 | translator | test case | message |
 |---|---|---|
-| c2rust | 006_static_alias_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2rust | 012_uninit_int_ptr_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2rust | 015_return_stack_buffer_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2rust | 017_signed_length_confusion_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2rust | 023_struct_and_errno_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2rust | 024_struct_and_static_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2rust | 025_struct_and_errno_and_static_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2rust | 031_disjoint_arrays_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2rust | 033_bitfield_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2rust | 034_cast_to_char_ptr_int_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2rust | 035_cast_to_char_ptr_float_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2rust | 036_cast_to_char_ptr_struct_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2rust | 037_cast_to_char_ptr_int_no_strict_aliasing_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2rust | 038_cast_to_char_ptr_float_no_strict_aliasing_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2rust | 039_cast_to_char_ptr_struct_no_strict_aliasing_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2rust | ima_parse_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2rust | next_double_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2rust | read_side_info_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2rust | tritanopia_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2rust | update_md5_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2saferrust | 006_static_alias_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2saferrust | 012_uninit_int_ptr_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2saferrust | 015_return_stack_buffer_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2saferrust | 017_signed_length_confusion_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2saferrust | 023_struct_and_errno_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2saferrust | 024_struct_and_static_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2saferrust | 025_struct_and_errno_and_static_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2saferrust | 031_disjoint_arrays_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2saferrust | 033_bitfield_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2saferrust | 034_cast_to_char_ptr_int_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2saferrust | 035_cast_to_char_ptr_float_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2saferrust | 036_cast_to_char_ptr_struct_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2saferrust | 037_cast_to_char_ptr_int_no_strict_aliasing_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2saferrust | 038_cast_to_char_ptr_float_no_strict_aliasing_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2saferrust | 039_cast_to_char_ptr_struct_no_strict_aliasing_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2saferrust | ima_parse_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2saferrust | next_double_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2saferrust | read_side_info_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2saferrust | tritanopia_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2saferrust | update_md5_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
 | claude-cross-prompt | 001_helloworld_lib | no shared library libhello.so |
 | claude-cross-prompt | 003_string_slicing_lib | no shared library libString_Slice.so |
 | claude-cross-prompt | 004_nineality_sieve_lib | no shared library libSieve.so |
@@ -1553,26 +1513,9 @@ translations commit: 38352c21068c8ebcf58457ee246cd97feefeea86
 | kimi | ima_parse_lib | error[E0425]: cannot find type `CAFChunk` in this scope |
 | kimi | merge_sort_lib | error[E0277]: the trait bound `spritebatch_sprite_t: Copy` is not satisfied |
 | kimi | to_barycentric_lib | error[E0382]: use of moved value: `p1` |
-| laertes | 006_static_alias_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| laertes | 012_uninit_int_ptr_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| laertes | 015_return_stack_buffer_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| laertes | 017_signed_length_confusion_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| laertes | 023_struct_and_errno_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| laertes | 024_struct_and_static_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| laertes | 025_struct_and_errno_and_static_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| laertes | 031_disjoint_arrays_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| laertes | 033_bitfield_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| laertes | 034_cast_to_char_ptr_int_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| laertes | 035_cast_to_char_ptr_float_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| laertes | 036_cast_to_char_ptr_struct_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| laertes | 037_cast_to_char_ptr_int_no_strict_aliasing_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| laertes | 038_cast_to_char_ptr_float_no_strict_aliasing_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| laertes | 039_cast_to_char_ptr_struct_no_strict_aliasing_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| laertes | ima_parse_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| laertes | next_double_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| laertes | read_side_info_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| laertes | tritanopia_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| laertes | update_md5_lib | error[E0554]: `#![feature]` may not be used on the stable release channel |
+| laertes | 006_static_alias_lib | error[E0308]: mismatched types |
+| laertes | 012_uninit_int_ptr_lib | error[E0308]: mismatched types |
+| laertes | update_md5_lib | error[E0308]: mismatched types |
 | smartc2rust | 001_helloworld_lib | error: smartc2rust: no translation |
 | smartc2rust | 003_string_slicing_lib | error: smartc2rust: no translation |
 | smartc2rust | 004_nineality_sieve_lib | error: smartc2rust: no translation |
@@ -1659,7 +1602,10 @@ translations commit: 38352c21068c8ebcf58457ee246cd97feefeea86
 | translator | test case | outcome | vectors failing | vectors varying | first | message |
 |---|---|---|---|---|---|---|
 | c2saferrust | 003_string_slicing_lib | fail | helloworld.json helloworld_2.json helloworld_3.json long.json off_end.json start_too_large.json stop_before_start.json |  | helloworld.json | Stdout diff: --- expected +++ got @@ -1 +1 @@ -Hello World! + |
+| c2saferrust | 006_static_alias_lib | fail | test1.json test2.json |  | test1.json | Stdout diff: --- expected +++ got @@ -1,10 +1,10 @@ -2 -4 -8 -16 -32 -64 -128 -256 -512 -1024 +1 +1 +1 +1 +1 +1 +1 +1 +1 +1 |
 | c2saferrust | 013_poor_quality_addition_lib | fail | test.json |  | test.json | Stdout diff: --- expected +++ got @@ -3,6 +3,6 @@  2  Finished good()  Calling bad()... -0 -0 +2 +2  Finished bad() |
+| c2saferrust | 023_struct_and_errno_lib | fail | test07.json |  | test07.json | Stdout diff: --- expected +++ got @@ -1,8 +1 @@ -The house has 2 floors, 5 bedrooms, and 2.5 bathrooms -The house has 3 floors, 5 bedrooms, and 2.5 bathrooms -The house has 3 floors, 5 bedrooms, and 3.5 bathrooms -The house has 3 floors, 17 bedrooms, and 3.5 bathrooms -The house has 3 floors, 17 bedrooms, and 3.5 bathrooms -The house has 4 floors, 17 bedrooms, and 3.5 bathrooms -The house has 4 floors, 17 bedrooms, and 4.5 bathrooms -The house has 4 floors, 29 bedrooms, and 4.5 bathrooms +An error occurred |
+| c2saferrust | 025_struct_and_errno_and_static_lib | fail | test01.json test06.json test07.json |  | test01.json | Stdout diff: --- expected +++ got @@ -1 +0,0 @@ -An error occurred  Stderr diff: --- expected +++ got @@ -0,0 +1 @@ +An error occurred |
 | c2saferrust | 029_strcspn_lib | fail | test01.json test02.json test03.json test04.json test05.json test06.json |  | test01.json | SIGSEGV |
 | c2saferrust | bin2hex_lib | fail | 1.json 2.json 3.json 4.json 5.json |  | 1.json | SIGABRT |
 | c2saferrust | dequantize_granule_lib | fail | 2.json |  | 2.json | SIGSEGV |
