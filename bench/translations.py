@@ -139,8 +139,11 @@ _LOCKED = "2026-12-20"
 # all that rustup, cargo and a runner see of the machine's environment
 _ENV = ("PATH", "HOME", "CARGO_HOME", "RUSTUP_HOME", "XDG_CACHE_HOME")
 
-# seconds for one call of rustup or cargo
+# seconds for one call of cargo
 _LIMIT = 1200
+
+# seconds for one toolchain download
+_INSTALL = 3600
 
 # what a runner says, with exit status 3, of a library without the function
 _NO_SYMBOL = "Couldn't find symbol/function with given name: "
@@ -382,11 +385,12 @@ def _run(
     return p.returncode, out, err, late
 
 
-def _why(run: tuple[int, str, str, bool]) -> str:
-    """Why a run of rustup or cargo failed, empty when it did not."""
+def _why(run: tuple[int, str, str, bool], limit: int) -> str:
+    """Why a run of rustup or cargo with limit seconds failed, empty when it
+    did not."""
     rc, _, err, late = run
     if late:
-        return f"still running after {_LIMIT} s"
+        return f"still running after {limit} s"
     return (err.strip() or f"exit status {rc}") if rc else ""
 
 
@@ -394,7 +398,7 @@ def install(channel: str) -> None:
     """A channel's toolchain, by rustup; once, before any thread."""
     cmd = ["rustup", "toolchain", "install", channel, "--profile", "minimal"]
     # rustup itself is the machine's
-    why = _why(_run([*cmd, "--no-self-update"], _ROOT, _LIMIT))
+    why = _why(_run([*cmd, "--no-self-update"], _ROOT, _INSTALL), _INSTALL)
     if why:
         _stop(f"rustup toolchain install {channel}: {why}")
 
@@ -408,7 +412,7 @@ def cargo(crate: str, channel: str, target: str, *args: str, **env: str) -> str:
         "CC": "gcc",
         "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER": "gcc",
     }
-    return _why(_run(["cargo", *args], crate, _LIMIT, **env))
+    return _why(_run(["cargo", *args], crate, _LIMIT, **env), _LIMIT)
 
 
 def _index() -> dict[str, str]:

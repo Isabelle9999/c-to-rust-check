@@ -98,10 +98,15 @@ summary and `VERSIONS.md`.
 
 The workflow's `translations` job builds c2rust's `023_struct_and_errno_lib`
 by the nightly, which the script installs through `rustup` as it installs
-any toolchain; it was not run in its container here. The harness that runs
-the translations on other inputs has 57 more libraries to load. A crate
-that names a gate of unstable syntax, or another gate beside `raw_ref_op`,
-is still a build failure, recorded with its message.
+any toolchain. A download is limited by `_INSTALL`, 3,600 s, and a cargo
+call by `_LIMIT`, 1,200 s, since a download's time is the network's: the
+nightly's took over 1,200 s on a slow link. `bash scripts/ci_local.sh
+translations`, 2026-12-24, printed `PASS translations (5919 s)` and `CI
+LOCAL PASS`; its subset step took 26 min, the nightly's download in it, and
+printed `c2rust: 5 built` and `translations: 0 unexplained`. The harness
+that runs the translations on other inputs has 57 more libraries to load. A
+crate that names a gate of unstable syntax, or another gate beside
+`raw_ref_op`, is still a build failure, recorded with its message.
 
 ## Alternatives considered
 

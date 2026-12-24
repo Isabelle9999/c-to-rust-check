@@ -4330,19 +4330,24 @@ def test_cando_build(
     assert (code, out) == (0, "") and _tree(locks) == {"runner.lock": b"made\n"}
     assert [ln for ln in lines if ln.startswith(("rustup", "cargo"))] == [install]
 
-    # cargo, then rustup, failing with and without a word, hanging, absent
+    # cargo, then rustup, failing with and without a word, hanging, absent;
+    # rustup under its own limit
     monkeypatch.setattr(translations, "_LIMIT", 1)
+    monkeypatch.setattr(translations, "_INSTALL", 3)
     ins = "rustup toolchain install 1.94.1"
-    for tool, at in [("cargo", "runner"), ("rustup", ins)]:
+    for tool, at, s in [("cargo", "runner", 1), ("rustup", ins, 3)]:
         for text, why in [
             ("echo 'error: no such thing' >&2\nexit 101\n", "error: no such thing"),
             ("exit 101\n", "exit status 101"),
-            ("sleep 60 &\nwait\n", "still running after 1 s"),
+            ("sleep 60 &\nwait\n", f"still running after {s} s"),
         ]:
             (tmp_path / "bin" / tool).write_text(f"#!/bin/sh\n{text}")
             code, out, _, _ = run("b_lib")
             assert (code, out) == (f"battery: {at}: {why}", ""), (tool, text)
         (tmp_path / "bin" / tool).write_text("#!/bin/sh\n")
+    (tmp_path / "bin" / "rustup").write_text("#!/bin/sh\nsleep 2\n")
+    (tmp_path / "bin" / "cargo").write_text("#!/bin/sh\nexit 101\n")
+    assert run("b_lib")[:2] == ("battery: runner: exit status 101", "")
     monkeypatch.setenv("PATH", str(tmp_path / "none"))
     assert run("b_lib")[0] == "battery: rustup is not installed"
 
