@@ -112,9 +112,10 @@ returns them.
   macro; `tests/oracle/std_headers.c` checks it against gcc's and clang's.
 - A static of arithmetic type takes an arithmetic constant expression
   (6.6p8, `arithConst`): integer constant expressions and floating
-  constants under the operators a floating operand takes, but `?:`, and
-  casts between arithmetic types. The elaborator keeps it as its
-  elaborated expression, cast to the static's type, and `initStatics`
+  constants under the operators a floating operand takes, `?:` among
+  them, and casts between arithmetic types. The elaborator keeps it as its
+  elaborated expression, each `?:` its chosen arm cast to the arms'
+  common type (`foldICE`), cast to the static's type, and `initStatics`
   evaluates it with `evalExpr`, so its value is the run's, but that an
   invalid operation there gives the positive default NaN, `0x7fc00000`
   or `0x7ff8000000000000` (`Env.fold`, which `initStatics` sets), as gcc

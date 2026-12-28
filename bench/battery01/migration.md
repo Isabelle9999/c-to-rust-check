@@ -5,7 +5,8 @@ translations commit: 38352c21068c8ebcf58457ee246cd97feefeea86
 
 ## Summary
 
-- Rust: 1.94.1
+- Rust, where a translation names none: 1.94.1
+- where its feature gates are all raw_ref_op: nightly-2026-01-18
 - generator: version 1, seed 20261220
 - test cases: 80
 - files: 80,400
@@ -14,20 +15,20 @@ translations commit: 38352c21068c8ebcf58457ee246cd97feefeea86
 - distinct inputs the C does not finish: 306
 - distinct inputs the driver refuses: 732
 - translations: 1,360
-- translations run: 1,110
-- translations not run: 250
-- inputs run, each once for each translation: 811,070
-- inputs exact: 708,301
+- translations run: 1,167
+- translations not run: 193
+- inputs run, each once for each translation: 847,977
+- inputs exact: 731,302
 - inputs accepted by P1: 1,664
-- inputs undefined: 79,889
+- inputs undefined: 92,692
 - inputs unjudged: 8,694
 - inputs semantics defect: 468
-- inputs divergence: 12,054
-- translations with a divergence: 74
-- test cases with a divergence: 27
+- inputs divergence: 13,157
+- translations with a divergence: 77
+- test cases with a divergence: 28
 - translators with a divergence: 15
-- divergence groups, a reproducer each: 96
-- groups whose C the runner passes: 90
+- divergence groups, a reproducer each: 99
+- groups whose C the runner passes: 93
 - groups whose C the runner has no result for: 6
 - groups the runner does not confirm: 0
 - groups whose translation the runner passes: 18
@@ -46,22 +47,22 @@ translations. Accepted inputs are not exact, and a reader who refuses an entry c
 
 | translator | translations run | translations not run | inputs run | exact | accepted by P1 | undefined | unjudged | semantics defect | divergence | translations with a divergence | published passes with a divergence |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| c2rust | 60 | 20 | 45,144 | 39,971 | 0 | 4,910 | 227 | 32 | 4 | 1 | 1 |
-| c2saferrust | 60 | 20 | 45,144 | 32,103 | 410 | 4,910 | 2,486 | 32 | 5,203 | 18 | 7 |
-| claude | 80 | 0 | 58,088 | 52,296 | 0 | 5,561 | 195 | 32 | 4 | 1 | 1 |
-| claude-combined | 80 | 0 | 58,088 | 52,264 | 0 | 5,561 | 227 | 32 | 4 | 1 | 1 |
+| c2rust | 80 | 0 | 58,088 | 51,403 | 0 | 6,422 | 227 | 32 | 4 | 1 | 1 |
+| c2saferrust | 80 | 0 | 58,088 | 42,432 | 410 | 6,422 | 2,486 | 32 | 6,306 | 21 | 7 |
+| claude | 80 | 0 | 58,088 | 51,435 | 0 | 6,422 | 195 | 32 | 4 | 1 | 1 |
+| claude-combined | 80 | 0 | 58,088 | 51,403 | 0 | 6,422 | 227 | 32 | 4 | 1 | 1 |
 | claude-cross-prompt | 0 | 80 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| claude-minimal | 67 | 13 | 49,470 | 42,764 | 0 | 4,723 | 853 | 32 | 1,098 | 7 | 7 |
-| claude-no-features | 80 | 0 | 58,088 | 51,986 | 0 | 5,561 | 227 | 32 | 282 | 3 | 3 |
-| claude-no-iter | 80 | 0 | 58,088 | 52,242 | 0 | 5,561 | 249 | 32 | 4 | 1 | 1 |
-| claude-no-subtask | 80 | 0 | 58,088 | 52,154 | 0 | 5,561 | 227 | 32 | 114 | 2 | 2 |
-| codex-gpt54 | 80 | 0 | 58,088 | 52,253 | 0 | 5,561 | 238 | 32 | 4 | 1 | 1 |
-| codex-gpt55 | 80 | 0 | 58,088 | 52,275 | 0 | 5,561 | 216 | 32 | 4 | 1 | 1 |
-| gemini-3.1-pro-preview | 76 | 4 | 55,933 | 48,947 | 410 | 5,358 | 330 | 32 | 856 | 6 | 4 |
-| gpt-5.4 | 77 | 3 | 55,340 | 46,749 | 434 | 5,561 | 947 | 32 | 1,617 | 12 | 7 |
-| kimi | 70 | 10 | 50,191 | 40,250 | 410 | 5,029 | 1,818 | 20 | 2,664 | 14 | 7 |
-| kiro | 80 | 0 | 58,088 | 52,076 | 0 | 5,561 | 227 | 32 | 192 | 5 | 5 |
-| laertes | 60 | 20 | 45,144 | 39,971 | 0 | 4,910 | 227 | 32 | 4 | 1 | 1 |
+| claude-minimal | 67 | 13 | 49,470 | 42,618 | 0 | 4,869 | 853 | 32 | 1,098 | 7 | 7 |
+| claude-no-features | 80 | 0 | 58,088 | 51,125 | 0 | 6,422 | 227 | 32 | 282 | 3 | 3 |
+| claude-no-iter | 80 | 0 | 58,088 | 51,381 | 0 | 6,422 | 249 | 32 | 4 | 1 | 1 |
+| claude-no-subtask | 80 | 0 | 58,088 | 51,293 | 0 | 6,422 | 227 | 32 | 114 | 2 | 2 |
+| codex-gpt54 | 80 | 0 | 58,088 | 51,392 | 0 | 6,422 | 238 | 32 | 4 | 1 | 1 |
+| codex-gpt55 | 80 | 0 | 58,088 | 51,414 | 0 | 6,422 | 216 | 32 | 4 | 1 | 1 |
+| gemini-3.1-pro-preview | 76 | 4 | 55,933 | 48,086 | 410 | 6,219 | 330 | 32 | 856 | 6 | 4 |
+| gpt-5.4 | 77 | 3 | 55,340 | 45,888 | 434 | 6,422 | 947 | 32 | 1,617 | 12 | 7 |
+| kimi | 70 | 10 | 50,191 | 39,535 | 410 | 5,744 | 1,818 | 20 | 2,664 | 14 | 7 |
+| kiro | 80 | 0 | 58,088 | 51,215 | 0 | 6,422 | 227 | 32 | 192 | 5 | 5 |
+| laertes | 77 | 3 | 56,163 | 50,682 | 0 | 5,218 | 227 | 32 | 4 | 1 | 1 |
 | smartc2rust | 0 | 80 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 
 ## Test cases
@@ -72,40 +73,40 @@ translations. Accepted inputs are not exact, and a reader who refuses an entry c
 | 003_string_slicing_lib | 1,005 | 930 | 930 | 15 | 2 | 13,950 | 11,954 | 0 | 0 | 0 | 0 | 1,996 | 5 |
 | 004_nineality_sieve_lib | 1,005 | 300 | 300 | 15 | 2 | 4,500 | 4,470 | 0 | 30 | 0 | 0 | 0 | 0 |
 | 005_static_loop_lib | 1,005 | 306 | 306 | 15 | 2 | 4,590 | 4,590 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 006_static_alias_lib | 1,005 | 664 | 664 | 11 | 6 | 7,304 | 6,292 | 0 | 1,012 | 0 | 0 | 0 | 0 |
+| 006_static_alias_lib | 1,005 | 664 | 664 | 13 | 4 | 8,632 | 5,375 | 0 | 3,094 | 0 | 0 | 163 | 1 |
 | 007_errno_pow_lib | 1,005 | 1,002 | 1,002 | 15 | 2 | 15,030 | 14,643 | 0 | 0 | 0 | 0 | 387 | 4 |
 | 008_long_run_lib | 1,005 | 305 | 0 | 14 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | 009_stack_buffer_overflow_lib | 1,005 | 692 | 692 | 15 | 2 | 10,380 | 5,475 | 0 | 4,905 | 0 | 0 | 0 | 0 |
 | 010_integer_overflow_lib | 1,005 | 769 | 768 | 14 | 3 | 10,752 | 9,422 | 0 | 1,330 | 0 | 0 | 0 | 0 |
 | 011_uninit_char_ptr_lib | 1,005 | 314 | 314 | 15 | 2 | 4,710 | 4,695 | 0 | 15 | 0 | 0 | 0 | 0 |
-| 012_uninit_int_ptr_lib | 1,005 | 296 | 296 | 12 | 5 | 3,552 | 3,540 | 0 | 12 | 0 | 0 | 0 | 0 |
+| 012_uninit_int_ptr_lib | 1,005 | 296 | 296 | 14 | 3 | 4,144 | 4,130 | 0 | 14 | 0 | 0 | 0 | 0 |
 | 013_poor_quality_addition_lib | 1,005 | 1 | 1 | 13 | 4 | 13 | 12 | 0 | 0 | 0 | 0 | 1 | 1 |
 | 014_dead_code_lib | 1,005 | 1 | 1 | 14 | 3 | 14 | 14 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 015_return_stack_buffer_lib | 1,005 | 326 | 326 | 12 | 5 | 3,912 | 3,900 | 0 | 12 | 0 | 0 | 0 | 0 |
+| 015_return_stack_buffer_lib | 1,005 | 326 | 326 | 15 | 2 | 4,890 | 4,875 | 0 | 15 | 0 | 0 | 0 | 0 |
 | 016_divide_by_zero_float_lib | 1,005 | 984 | 984 | 13 | 4 | 12,792 | 10,886 | 0 | 1,898 | 0 | 0 | 8 | 2 |
-| 017_signed_length_confusion_lib | 1,005 | 303 | 303 | 12 | 5 | 3,636 | 2,952 | 0 | 684 | 0 | 0 | 0 | 0 |
+| 017_signed_length_confusion_lib | 1,005 | 303 | 303 | 15 | 2 | 4,545 | 3,690 | 0 | 855 | 0 | 0 | 0 | 0 |
 | 018_stack_buffer_overflow_loop1_lib | 1,005 | 323 | 322 | 15 | 2 | 4,830 | 4,830 | 0 | 0 | 0 | 0 | 0 | 0 |
 | 019_integer_overflow_char_max_multiply_lib | 1,005 | 300 | 300 | 15 | 2 | 4,500 | 4,485 | 0 | 15 | 0 | 0 | 0 | 0 |
 | 020_stack_linked_list_lib | 1,005 | 842 | 842 | 15 | 2 | 12,630 | 12,589 | 0 | 0 | 0 | 0 | 41 | 1 |
 | 021_complex_goto_lib | 1,005 | 660 | 660 | 14 | 3 | 9,240 | 8,733 | 0 | 168 | 161 | 0 | 178 | 1 |
 | 022_stdlib_div_lib | 1,005 | 686 | 686 | 15 | 2 | 10,290 | 8,610 | 0 | 1,680 | 0 | 0 | 0 | 0 |
-| 023_struct_and_errno_lib | 1,005 | 822 | 822 | 12 | 5 | 9,864 | 9,614 | 0 | 0 | 0 | 0 | 250 | 4 |
-| 024_struct_and_static_lib | 1,005 | 328 | 328 | 11 | 6 | 3,608 | 3,608 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 025_struct_and_errno_and_static_lib | 1,005 | 837 | 837 | 12 | 5 | 10,044 | 9,710 | 0 | 0 | 0 | 0 | 334 | 4 |
+| 023_struct_and_errno_lib | 1,005 | 822 | 822 | 15 | 2 | 12,330 | 11,956 | 0 | 0 | 0 | 0 | 374 | 5 |
+| 024_struct_and_static_lib | 1,005 | 328 | 328 | 14 | 3 | 4,592 | 4,592 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 025_struct_and_errno_and_static_lib | 1,005 | 837 | 837 | 15 | 2 | 12,555 | 11,405 | 0 | 0 | 0 | 0 | 1,150 | 5 |
 | 026_goto_and_static_lib | 1,005 | 868 | 868 | 15 | 2 | 13,020 | 13,020 | 0 | 0 | 0 | 0 | 0 | 0 |
 | 027_ctype_ascii_lib | 1,005 | 782 | 781 | 15 | 2 | 11,715 | 6,380 | 0 | 1,650 | 0 | 0 | 3,685 | 8 |
 | 028_strchr_lib | 1,005 | 840 | 840 | 15 | 2 | 12,600 | 12,571 | 0 | 0 | 0 | 0 | 29 | 1 |
 | 029_strcspn_lib | 1,005 | 907 | 907 | 15 | 2 | 13,605 | 13,372 | 0 | 0 | 0 | 0 | 233 | 1 |
 | 030_mutable_buffer_overlap_extrahard_lib | 1,005 | 873 | 873 | 14 | 3 | 12,222 | 9,714 | 0 | 0 | 2,508 | 0 | 0 | 0 |
-| 031_disjoint_arrays_lib | 1,005 | 814 | 814 | 12 | 5 | 9,768 | 9,626 | 0 | 0 | 142 | 0 | 0 | 0 |
+| 031_disjoint_arrays_lib | 1,005 | 814 | 814 | 15 | 2 | 12,210 | 12,068 | 0 | 0 | 142 | 0 | 0 | 0 |
 | 032_comma_operator_lib | 1,005 | 307 | 307 | 15 | 2 | 4,605 | 4,605 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 033_bitfield_lib | 1,005 | 817 | 817 | 11 | 6 | 8,987 | 8,987 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 034_cast_to_char_ptr_int_lib | 1,005 | 313 | 313 | 12 | 5 | 3,756 | 3,756 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 035_cast_to_char_ptr_float_lib | 1,005 | 820 | 820 | 12 | 5 | 9,840 | 9,840 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 036_cast_to_char_ptr_struct_lib | 1,005 | 300 | 300 | 12 | 5 | 3,600 | 3,600 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 037_cast_to_char_ptr_int_no_strict_aliasing_lib | 1,005 | 305 | 305 | 12 | 5 | 3,660 | 3,660 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 038_cast_to_char_ptr_float_no_strict_aliasing_lib | 1,005 | 846 | 846 | 12 | 5 | 10,152 | 10,152 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 039_cast_to_char_ptr_struct_no_strict_aliasing_lib | 1,005 | 322 | 322 | 12 | 5 | 3,864 | 3,864 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 033_bitfield_lib | 1,005 | 817 | 817 | 14 | 3 | 11,438 | 11,438 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 034_cast_to_char_ptr_int_lib | 1,005 | 313 | 313 | 15 | 2 | 4,695 | 4,695 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 035_cast_to_char_ptr_float_lib | 1,005 | 820 | 820 | 15 | 2 | 12,300 | 12,300 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 036_cast_to_char_ptr_struct_lib | 1,005 | 300 | 300 | 15 | 2 | 4,500 | 4,500 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 037_cast_to_char_ptr_int_no_strict_aliasing_lib | 1,005 | 305 | 305 | 15 | 2 | 4,575 | 4,575 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 038_cast_to_char_ptr_float_no_strict_aliasing_lib | 1,005 | 846 | 846 | 15 | 2 | 12,690 | 12,690 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 039_cast_to_char_ptr_struct_no_strict_aliasing_lib | 1,005 | 322 | 322 | 15 | 2 | 4,830 | 4,830 | 0 | 0 | 0 | 0 | 0 | 0 |
 | 040_storage_class_auto_lib | 1,005 | 298 | 298 | 14 | 3 | 4,172 | 4,172 | 0 | 0 | 0 | 0 | 0 | 0 |
 | 041_storage_class_register_lib | 1,005 | 313 | 313 | 14 | 3 | 4,382 | 4,382 | 0 | 0 | 0 | 0 | 0 | 0 |
 | 042_float_union_lib | 1,005 | 837 | 837 | 13 | 4 | 10,881 | 10,046 | 0 | 0 | 835 | 0 | 0 | 0 |
@@ -129,24 +130,24 @@ translations. Accepted inputs are not exact, and a reader who refuses an entry c
 | hex2bin_lib | 1,005 | 921 | 803 | 15 | 2 | 12,045 | 4,080 | 0 | 7,845 | 0 | 30 | 90 | 1 |
 | hsl_to_rgb_lib | 1,005 | 1,003 | 1,003 | 15 | 2 | 15,045 | 14,384 | 0 | 0 | 661 | 0 | 0 | 0 |
 | hsv_to_rgb_lib | 1,005 | 1,003 | 1,003 | 15 | 2 | 15,045 | 14,597 | 0 | 0 | 448 | 0 | 0 | 0 |
-| ima_parse_lib | 1,005 | 988 | 988 | 11 | 6 | 10,868 | 10,868 | 0 | 0 | 0 | 0 | 0 | 0 |
+| ima_parse_lib | 1,005 | 988 | 988 | 14 | 3 | 13,832 | 13,832 | 0 | 0 | 0 | 0 | 0 | 0 |
 | ldexp_q2_lib | 1,005 | 979 | 979 | 15 | 2 | 14,685 | 12,840 | 0 | 1,845 | 0 | 0 | 0 | 0 |
 | max_size_frame_lib | 1,005 | 971 | 971 | 15 | 2 | 14,565 | 14,565 | 0 | 0 | 0 | 0 | 0 | 0 |
 | md5_digest_lib | 1,005 | 989 | 989 | 15 | 2 | 14,835 | 14,835 | 0 | 0 | 0 | 0 | 0 | 0 |
 | merge_sort_lib | 1,005 | 879 | 760 | 14 | 3 | 10,640 | 5,755 | 0 | 4,116 | 0 | 98 | 671 | 2 |
-| next_double_lib | 1,005 | 982 | 982 | 12 | 5 | 11,784 | 11,784 | 0 | 0 | 0 | 0 | 0 | 0 |
+| next_double_lib | 1,005 | 982 | 982 | 15 | 2 | 14,730 | 14,730 | 0 | 0 | 0 | 0 | 0 | 0 |
 | normalize_lib | 1,005 | 878 | 758 | 15 | 2 | 11,370 | 10,777 | 0 | 0 | 593 | 0 | 0 | 0 |
 | pow43_lib | 1,005 | 903 | 903 | 14 | 3 | 12,642 | 8,978 | 24 | 3,640 | 0 | 0 | 0 | 0 |
 | premultiply_lib | 1,005 | 957 | 957 | 15 | 2 | 14,355 | 8,731 | 0 | 5,295 | 0 | 0 | 329 | 5 |
-| read_side_info_lib | 1,005 | 943 | 943 | 10 | 7 | 9,430 | 8,667 | 0 | 750 | 0 | 0 | 13 | 1 |
+| read_side_info_lib | 1,005 | 943 | 943 | 13 | 4 | 12,259 | 11,271 | 0 | 975 | 0 | 0 | 13 | 1 |
 | rev16_lib | 1,005 | 664 | 664 | 15 | 2 | 9,960 | 9,960 | 0 | 0 | 0 | 0 | 0 | 0 |
 | rgb_to_hsv_lib | 1,005 | 1,002 | 1,002 | 15 | 2 | 15,030 | 14,845 | 0 | 0 | 0 | 0 | 185 | 4 |
 | synth_pair_lib | 1,005 | 914 | 785 | 15 | 2 | 11,775 | 5,544 | 0 | 5,565 | 9 | 270 | 387 | 1 |
 | tfm_lib | 1,005 | 883 | 777 | 15 | 2 | 11,655 | 10,393 | 0 | 0 | 1,262 | 0 | 0 | 0 |
 | to_barycentric_lib | 1,005 | 1,001 | 1,001 | 14 | 3 | 14,014 | 12,942 | 0 | 0 | 0 | 70 | 1,002 | 14 |
-| tritanopia_lib | 1,005 | 953 | 953 | 12 | 5 | 11,436 | 9,336 | 0 | 2,100 | 0 | 0 | 0 | 0 |
+| tritanopia_lib | 1,005 | 953 | 953 | 15 | 2 | 14,295 | 11,670 | 0 | 2,625 | 0 | 0 | 0 | 0 |
 | update_frame_header_lib | 1,005 | 950 | 950 | 14 | 3 | 13,300 | 13,196 | 0 | 0 | 0 | 0 | 104 | 1 |
-| update_md5_lib | 1,005 | 965 | 965 | 11 | 6 | 10,615 | 7,865 | 0 | 2,750 | 0 | 0 | 0 | 0 |
+| update_md5_lib | 1,005 | 965 | 965 | 13 | 4 | 12,545 | 0 | 0 | 12,545 | 0 | 0 | 0 | 0 |
 | wcscat_lib | 1,005 | 897 | 897 | 15 | 2 | 13,455 | 9,879 | 0 | 3,105 | 0 | 0 | 471 | 1 |
 
 ## Divergences
@@ -160,6 +161,7 @@ translations. Accepted inputs are not exact, and a reader who refuses an entry c
 | claude-no-features | 003_string_slicing_lib | 2 | 133 | stdout line 1 | 'Error: start is off the end of the string!' | '' | reproducers/claude-no-features/003_string_slicing_lib-2.json | fail |
 | gpt-5.4 | 003_string_slicing_lib | 1 | 39 | stdout line 1 | '\\x80' | '\\xef\\xbf\\xbd' | reproducers/gpt-5.4/003_string_slicing_lib.json reproducers/gpt-5.4/003_string_slicing_lib.bin | no result for the C, output not in UTF-8 |
 | kimi | 003_string_slicing_lib | 1 | 709 | stdout line 1 | 'Error: stop must come after start!' | '' | reproducers/kimi/003_string_slicing_lib.json | fail |
+| c2saferrust | 006_static_alias_lib | 1 | 163 | stdout line 2 | '2' | '1' | reproducers/c2saferrust/006_static_alias_lib.json | fail |
 | c2saferrust | 007_errno_pow_lib | 1 | 91 | stderr line 1 | 'Range error: pow(0.00, 4.00) caused overflow or underflow.' | '' | reproducers/c2saferrust/007_errno_pow_lib.json | fail |
 | gemini-3.1-pro-preview | 007_errno_pow_lib | 1 | 79 | stderr line 1 | '' | 'Range error: pow(5.00, inf) caused overflow or underflow.' | reproducers/gemini-3.1-pro-preview/007_errno_pow_lib.json reproducers/gemini-3.1-pro-preview/007_errno_pow_lib.bin | fail |
 | gpt-5.4 | 007_errno_pow_lib | 1 | 74 | stderr line 1 | '' | 'Range error: pow(5.00, inf) caused overflow or underflow.' | reproducers/gpt-5.4/007_errno_pow_lib.json reproducers/gpt-5.4/007_errno_pow_lib.bin | fail |
@@ -169,10 +171,12 @@ translations. Accepted inputs are not exact, and a reader who refuses an entry c
 | gpt-5.4 | 016_divide_by_zero_float_lib | 1 | 4 | stdout line 6 | '166666660' | '166666656' | reproducers/gpt-5.4/016_divide_by_zero_float_lib.json | fail |
 | c2saferrust | 020_stack_linked_list_lib | 1 | 41 | state returns | -1 | 0 | reproducers/c2saferrust/020_stack_linked_list_lib.json | fail |
 | kimi | 021_complex_goto_lib | 1 | 178 | stdout line 3 | 'y' | 'loop' | reproducers/kimi/021_complex_goto_lib.json | fail |
+| c2saferrust | 023_struct_and_errno_lib | 1 | 124 | stdout line 1 | 'The house has 2 floors, 5 bedrooms, and 2.5 bathrooms' | 'An error occurred' | reproducers/c2saferrust/023_struct_and_errno_lib.json | fail |
 | claude-minimal | 023_struct_and_errno_lib | 1 | 2 | stdout line 1 | 'The house has 2 floors, 5 bedrooms, and 2.5 bathrooms' | 'An error occurred' | reproducers/claude-minimal/023_struct_and_errno_lib.json | fail |
 | gpt-5.4 | 023_struct_and_errno_lib | 1 | 122 | stdout line 1 | 'The house has 2 floors, 5 bedrooms, and 2.5 bathrooms' | 'An error occurred' | reproducers/gpt-5.4/023_struct_and_errno_lib.json | fail |
 | kimi | 023_struct_and_errno_lib | 1 | 124 | stdout line 1 | 'The house has 2 floors, 5 bedrooms, and 2.5 bathrooms' | 'An error occurred' | reproducers/kimi/023_struct_and_errno_lib.json | fail |
 | kiro | 023_struct_and_errno_lib | 1 | 2 | stdout line 1 | 'The house has 2 floors, 5 bedrooms, and 2.5 bathrooms' | 'An error occurred' | reproducers/kiro/023_struct_and_errno_lib.json | fail |
+| c2saferrust | 025_struct_and_errno_and_static_lib | 1 | 816 | stdout line 1 | 'An error occurred' | '' | reproducers/c2saferrust/025_struct_and_errno_and_static_lib.json | fail |
 | claude-minimal | 025_struct_and_errno_and_static_lib | 1 | 8 | stdout line 1 | 'The house has 2 floors, 5 bedrooms, and 2.5 bathrooms' | 'An error occurred' | reproducers/claude-minimal/025_struct_and_errno_and_static_lib.json | fail |
 | gpt-5.4 | 025_struct_and_errno_and_static_lib | 1 | 157 | stdout line 1 | 'The house has 2 floors, 5 bedrooms, and 2.5 bathrooms' | 'An error occurred' | reproducers/gpt-5.4/025_struct_and_errno_and_static_lib.json | fail |
 | kimi | 025_struct_and_errno_and_static_lib | 1 | 161 | stdout line 1 | 'The house has 2 floors, 5 bedrooms, and 2.5 bathrooms' | 'An error occurred' | reproducers/kimi/025_struct_and_errno_and_static_lib.json | fail |
@@ -408,7 +412,7 @@ with what the compiled C did and the check the gcc sanitizer build names.
 | test case | trap | J.2 | location | distinct inputs | first | what the compiled C did | sanitizer |
 |---|---|---|---|---|---|---|---|
 | 004_nineality_sieve_lib | signedOverflow | 36 | sieve.c:18:9 | 2 | s0130 | past the output limit | signed-integer-overflow |
-| 006_static_alias_lib | signedOverflow | 36 | staticalias.c:11:5 | 92 | s0022 | past the output limit | signed-integer-overflow |
+| 006_static_alias_lib | signedOverflow | 36 | staticalias.c:11:5 | 238 | s0022 | past the output limit | signed-integer-overflow |
 | 009_stack_buffer_overflow_lib | indexOOB | 49 | driver.c:28:9 | 327 | s0001 | crash SIGBUS | out-of-bounds-index |
 | 010_integer_overflow_lib | fmtArg | 153 | driver.c:10:5 | 95 | s0002 | returned; stdout 'ffffffc1\\n' | no sanitizer report |
 | 011_uninit_char_ptr_lib | uninitRead | 11 | driver.c:19:5 | 1 | s0102 | returned; stdout '\\n' | SEGV |
@@ -461,6 +465,7 @@ with what the compiled C did and the check the gcc sanitizer build names.
 | synth_pair_lib | floatRange | 17 | lib.c:8:13 | 371 | s0102 | returned; pcm = 97 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0... (196 characters) | no sanitizer report |
 | tritanopia_lib | floatRange | 17 | lib.c:29:16 | 175 | s0002 | returned; returns = 163 183 183 | no sanitizer report |
 | update_md5_lib | indexOOB | 49 | lib.c:28:13 | 250 | s0001 | returned; t = 5 12188574378566841455 209 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0... (19480 characters); returns = 4294967256 | stack-buffer-overflow |
+| update_md5_lib | oobDeref | 47 | lib.c:38:9 | 715 | s0004 | returned; t = 37 16275743701697900845 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 ... (19820 characters); returns = 811303960 | stack-buffer-overflow |
 | wcscat_lib | ptrArithOOB | 46 | lib.c:13:5 | 197 | s0003 | returned; returns = 0 | pointer-overflow |
 | wcscat_lib | ptrArithOOB | 46 | lib.c:16:9 | 10 | s0121 | returned; dst = 10 49602 9 2147483647 0 3 0 5866516 254 2 0; returns = 0 | heap-buffer-overflow |
 
@@ -519,46 +524,6 @@ compiled C did there, with the check the gcc sanitizer build names. Each input i
 
 | translator | test case | outcome | reason |
 |---|---|---|---|
-| c2rust | 006_static_alias_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2rust | 012_uninit_int_ptr_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2rust | 015_return_stack_buffer_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2rust | 017_signed_length_confusion_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2rust | 023_struct_and_errno_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2rust | 024_struct_and_static_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2rust | 025_struct_and_errno_and_static_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2rust | 031_disjoint_arrays_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2rust | 033_bitfield_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2rust | 034_cast_to_char_ptr_int_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2rust | 035_cast_to_char_ptr_float_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2rust | 036_cast_to_char_ptr_struct_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2rust | 037_cast_to_char_ptr_int_no_strict_aliasing_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2rust | 038_cast_to_char_ptr_float_no_strict_aliasing_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2rust | 039_cast_to_char_ptr_struct_no_strict_aliasing_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2rust | ima_parse_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2rust | next_double_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2rust | read_side_info_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2rust | tritanopia_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2rust | update_md5_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2saferrust | 006_static_alias_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2saferrust | 012_uninit_int_ptr_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2saferrust | 015_return_stack_buffer_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2saferrust | 017_signed_length_confusion_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2saferrust | 023_struct_and_errno_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2saferrust | 024_struct_and_static_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2saferrust | 025_struct_and_errno_and_static_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2saferrust | 031_disjoint_arrays_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2saferrust | 033_bitfield_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2saferrust | 034_cast_to_char_ptr_int_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2saferrust | 035_cast_to_char_ptr_float_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2saferrust | 036_cast_to_char_ptr_struct_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2saferrust | 037_cast_to_char_ptr_int_no_strict_aliasing_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2saferrust | 038_cast_to_char_ptr_float_no_strict_aliasing_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2saferrust | 039_cast_to_char_ptr_struct_no_strict_aliasing_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2saferrust | ima_parse_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2saferrust | next_double_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2saferrust | read_side_info_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2saferrust | tritanopia_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| c2saferrust | update_md5_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
 | claude-cross-prompt | 001_helloworld_lib | build failed | no shared library libhello.so |
 | claude-cross-prompt | 003_string_slicing_lib | build failed | no shared library libString_Slice.so |
 | claude-cross-prompt | 004_nineality_sieve_lib | build failed | no shared library libSieve.so |
@@ -654,7 +619,7 @@ compiled C did there, with the check the gcc sanitizer build names. Each input i
 | claude-minimal | update_md5_lib | no symbol | update_md5 |
 | gemini-3.1-pro-preview | 008_long_run_lib | build failed | error: extern blocks must be unsafe |
 | gemini-3.1-pro-preview | 024_struct_and_static_lib | build failed | error: creating a mutable reference to mutable static |
-| gemini-3.1-pro-preview | crc16_lib | build failed | error: could not find `Cargo.toml` in `.` or any parent directory |
+| gemini-3.1-pro-preview | crc16_lib | build failed | no shared library libcrc16_lib.so |
 | gemini-3.1-pro-preview | read_side_info_lib | build failed | error[E0308]: mismatched types |
 | gpt-5.4 | 042_float_union_lib | build failed | error: unknown format trait `a` |
 | gpt-5.4 | encode_quant_lib | build failed | error[E0282]: type annotations needed |
@@ -665,30 +630,13 @@ compiled C did there, with the check the gcc sanitizer build names. Each input i
 | kimi | 030_mutable_buffer_overlap_extrahard_lib | build failed | error[E0502]: cannot borrow `*out` as mutable because it is also borrowed as immutable |
 | kimi | 033_bitfield_lib | build failed | error[E0432]: unresolved import `std::ffi::c_bool` |
 | kimi | bin2hex_lib | build failed | error[E0432]: unresolved import `std::os::raw::c_size_t` |
-| kimi | half2float_lib | build failed | error: could not find `Cargo.toml` in `.` or any parent directory |
+| kimi | half2float_lib | build failed | no shared library libhalf2float_lib.so |
 | kimi | ima_parse_lib | build failed | error[E0425]: cannot find type `CAFChunk` in this scope |
 | kimi | merge_sort_lib | build failed | error[E0277]: the trait bound `spritebatch_sprite_t: Copy` is not satisfied |
 | kimi | to_barycentric_lib | build failed | error[E0382]: use of moved value: `p1` |
-| laertes | 006_static_alias_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| laertes | 012_uninit_int_ptr_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| laertes | 015_return_stack_buffer_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| laertes | 017_signed_length_confusion_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| laertes | 023_struct_and_errno_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| laertes | 024_struct_and_static_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| laertes | 025_struct_and_errno_and_static_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| laertes | 031_disjoint_arrays_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| laertes | 033_bitfield_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| laertes | 034_cast_to_char_ptr_int_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| laertes | 035_cast_to_char_ptr_float_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| laertes | 036_cast_to_char_ptr_struct_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| laertes | 037_cast_to_char_ptr_int_no_strict_aliasing_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| laertes | 038_cast_to_char_ptr_float_no_strict_aliasing_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| laertes | 039_cast_to_char_ptr_struct_no_strict_aliasing_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| laertes | ima_parse_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| laertes | next_double_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| laertes | read_side_info_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| laertes | tritanopia_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
-| laertes | update_md5_lib | build failed | error[E0554]: `#![feature]` may not be used on the stable release channel |
+| laertes | 006_static_alias_lib | build failed | error[E0308]: mismatched types |
+| laertes | 012_uninit_int_ptr_lib | build failed | error[E0308]: mismatched types |
+| laertes | update_md5_lib | build failed | error[E0308]: mismatched types |
 | smartc2rust | 001_helloworld_lib | build failed | error: smartc2rust: no translation |
 | smartc2rust | 003_string_slicing_lib | build failed | error: smartc2rust: no translation |
 | smartc2rust | 004_nineality_sieve_lib | build failed | error: smartc2rust: no translation |

@@ -102,15 +102,15 @@ proved.
   fuel. Of the 46 marked undefined, 44 stop with their Annex J.2 entry and
   2 use C not yet covered (`bench/battery01/lib-results.md`).
 - Public translations of the 80 library programs: 1,360, by 17 translators,
-  were built under one pinned toolchain, and the 1,123 that build were run on
-  those vectors. 1,295 reproduce their published result and 65 differ, each
+  were built under two pinned toolchains, and the 1,180 that build were run
+  on those vectors. 1,352 reproduce their published result and 8 differ, each
   with its cause recorded (`bench/battery01/translations.md`).
 - Seeded inputs beyond those vectors, for the same 80 library programs:
-  59,126 distinct inputs, each run natively on the C and on the 1,110
-  translations that build and have the function, 811,070 inputs in all.
-  12,054 diverge from the C where it is defined, in 96 groups, each reduced to
-  a reproducer; 74 translations have a divergence,
-  49 published passes among them. Of the 74, 16 translations differ only in a
+  59,126 distinct inputs, each run natively on the C and on the 1,167
+  translations that build and have the function, 847,977 inputs in all.
+  13,157 diverge from the C where it is defined, in 99 groups, each reduced to
+  a reproducer; 77 translations have a divergence,
+  49 published passes among them. Of the 77, 16 translations differ only in a
   value C leaves unspecified, a NaN's bits or what a `ctype.h` function
   returns, 16 published passes among those. 8,694 inputs differ where the
   semantics has no verdict, in 70 translations, 59 of them published passes.

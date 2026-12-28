@@ -40,8 +40,11 @@ scanf's.
 - `strtod`, `strtof` and `atof` are steps, arms of `ioCall`, not C library
   units. `Step`, `step?` and `step_iff` gain no case, and
   `ioCall_extends` proves as it did. `atof` is `strtod` with a null end.
-- The string is read to the first byte no item can hold, not to its null,
-  so a loop over a string of numbers is linear in its length.
+- The string is read to its null by `strAt`, as 7.1.4p1 makes the
+  argument a string, so every unterminated array traps the same way,
+  whatever byte follows the item. Reading only to the first byte no item
+  can hold, as first decided, trapped `{'1', 'x', 'y', 'z'}` and not
+  `{'1', ' '}`, though neither is a string.
 - The end is stored as its 8 bytes, as `strtol`'s `memcpy` stores it:
   7.22.1.3p5 gives the store to the library and names no lvalue type.
 - `errno` is stored through the program's statics, as printf's family
@@ -113,6 +116,10 @@ scanf's.
   leaves 0 for an integer conversion too. C has no function set `errno`
   to 0 (7.5p3), so this is a row of the deviation table; keeping
   `ERANGE` would print a different result from every native build.
+- An integer item past 64 bits sets `ERANGE` there too, as glibc's
+  `strtol` and `strtoul` under its conversions do (`Asg.int`'s range
+  flag, beside `Asg.flt`'s); it is undefined (p10), so this is defined
+  mode's value, detection mode trapping `scanRange` first.
 - The store is a store by the program, as an integer conversion's:
   `aliasViolation` in detection mode where the object's declared type
   refuses it, and allocated storage takes the floating type. It is an arm
@@ -191,7 +198,8 @@ again, and take neither a power of two nor a ratio, which hexadecimal
 items and `fma` need. Rounding `strtof` through
 `double`: two roundings, so `1.00000005960464477550` gives `0x3f800000`,
 not `0x3f800001`. Setting `ERANGE` on every subnormal or every inexact
-one: glibc does neither. Reading the string to its null: each call of a
-parsing loop would read the rest of the string. A store of the end through
+one: glibc does neither. Reading `strtod`'s string only to the first
+byte no item can hold, so that a parsing loop is linear: an unterminated
+array would trap or not by the byte after its item. A store of the end through
 a `char **` lvalue: it would trap a `const char *` end, which the
 sanitizers accept.

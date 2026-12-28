@@ -3219,7 +3219,7 @@
       "trap": "ptrArithOOB",
       "j2": "46",
       "loc": "lib.c:38:13",
-      "did": "crash SIGSEGV; varying",
+      "did": "crash SIGSEGV",
       "check": "heap-buffer-overflow"
     },
     "s0501": {

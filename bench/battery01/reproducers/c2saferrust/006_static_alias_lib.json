@@ -1,0 +1,13 @@
+{
+  "lib_state_in": {
+    "initial_value": 0,
+    "iterations": 2
+  },
+  "lib_state_out": {
+    "initial_value": 0,
+    "iterations": 2
+  },
+  "stdout": {
+    "pattern": "1\n2\n"
+  }
+}

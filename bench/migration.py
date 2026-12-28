@@ -28,7 +28,7 @@ vector's input state with one or two fields drawn again. Files that decode to
 one state are one input, under the first one's name.
 
 The runner builds its state from the bytes by the arbitrary crate, at the
-version bench/battery01/locks/runner pins; decode does the same here, so the
+version bench/battery01/locks/runner.lock pins; decode does the same here, so the
 state is known where the runner writes none, and with a nan's bits, which the
 runner writes as null. A state is battery_lib.py's, in memory.
 
@@ -166,7 +166,9 @@ from gen_baselines import (
     _run_program,
 )
 from translations import (
+    _NIGHTLY,
     _RUST,
+    _STABLE,
     Lib,
     Trans,
     _commit,
@@ -2180,7 +2182,8 @@ def render(
         "",
         "## Summary",
         "",
-        f"- Rust: {_RUST}",
+        f"- Rust, where a translation names none: {_RUST}",
+        f"- where its feature gates are all {', '.join(sorted(_STABLE))}: {_NIGHTLY}",
         f"- generator: version {_VERSION}, seed {_SEED}",
     ]
     says = {

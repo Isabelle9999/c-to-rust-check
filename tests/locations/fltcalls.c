@@ -97,6 +97,15 @@ static double snadd = 0.0 / 0.0 + 1;
 static float snf = 0.0f / 0.0f;
 static float snw = (float)(0.0 / 0.0);
 static double sninf = 1e308 * 10 - 1e308 * 10;
+/* ?: in them (6.6p3, p8): the arms' common type, the arm not chosen not
+   evaluated */
+static double sq = 1 ? 0.5 : 2.0;
+static float sqf = 0 ? 1 : 2.5f;
+static int sqi = 0.5 + 0.0 ? 7.9 * 1 : 1;
+static double sqm = -0.0 - 0.0 ? 1.0f : 2;
+static long sqx = (1 < 2.5 ? 3.5 : 1) * 2;
+static int sqo = 1 ? 2 : 1e10 * 1;
+static double sqn = 0.0 ? 1 : 0.0 / 0.0;
 
 unsigned long long statics(int k) {
     switch (k) {
@@ -125,6 +134,17 @@ unsigned long long statics(int k) {
     case 22: {
         static double sb = 0.0 * (1e308 * 10);
         return dbits(sb);
+    }
+    case 23: return dbits(sq);
+    case 24: return fbits(sqf);
+    case 25: return (unsigned long long)sqi;
+    case 26: return dbits(sqm);
+    case 27: return (unsigned long long)sqx;
+    case 28: return (unsigned long long)sqo;
+    case 29: return dbits(sqn);
+    case 30: {
+        static float sbq = 1e308 * 10 > 0 ? 1.5f : 0;
+        return fbits(sbq);
     }
     }
     return 0;

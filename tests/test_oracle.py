@@ -629,6 +629,46 @@ def test_ctype_agrees(tmp_path: Path) -> None:
         assert v == got["gcc"], f"{k} differs from gcc: {v!r} vs {got['gcc']!r}"
 
 
+def _fma_missing(cpuinfo: str) -> str | None:
+    # each processor's flags
+    flags = [
+        ln.split(":", 1)[1].split()
+        for ln in cpuinfo.splitlines()
+        if ln.startswith("flags")
+    ]
+    if flags and all("fma" in f for f in flags):
+        return None
+    return (
+        "this test needs a processor with fused multiply-add, the fma flag "
+        "in /proc/cpuinfo, which this host lacks: glibc then runs its pow "
+        "and fma for a processor without one, other bits and nans than "
+        "the ones pinned here (VERSIONS.md)"
+    )
+
+
+def _need_fma() -> None:
+    try:
+        text = Path("/proc/cpuinfo").read_text()
+    except OSError:
+        text = ""
+    err = _fma_missing(text)
+    assert err is None, err
+
+
+def test_fma_check() -> None:
+    # every processor has the flag, else the message
+    ok = "processor\t: 0\nflags\t\t: sse2 fma avx2\n"
+    assert _fma_missing(ok + ok.replace("0", "1")) is None
+    for text in [
+        "",
+        "processor\t: 0\nvmx flags\t: fma\n",
+        "flags\t\t: sse2 fma4 avx2\n",
+        ok + "processor\t: 1\nflags\t\t: sse2 avx2\n",
+    ]:
+        err = _fma_missing(text)
+        assert err and "fma flag in /proc/cpuinfo" in err, text
+
+
 # the inputs on which the semantics' pow is not the native library's, the
 # bits of x and y; docs/semantics.md section 5.23 has a paragraph on each
 _POW_DIFFS: set[str] = set()
@@ -640,6 +680,7 @@ def test_pow_agrees(tmp_path: Path) -> None:
     # result's bits and errno one, but for the named inputs
     from concurrent.futures import ThreadPoolExecutor
 
+    _need_fma()
     src = os.path.join(_ORACLE, "pow_diff.c")
     exes = {cc: str(tmp_path / f"driver_{cc}") for cc in ("gcc", "clang")}
     for cc, exe in exes.items():
@@ -751,6 +792,7 @@ def test_pow_constant_operands(tmp_path: Path) -> None:
     # gcc computes some calls of pow with a constant operand at translation
     # time, at -O0 too (docs/semantics.md, the deviation table); clang and the
     # semantics in both modes give the library's value and errno
+    _need_fma()
     src = tmp_path / "main.c"
     src.write_text(_POW_CONST)
     lib = "".join(f"{a}\n{a}\n" for a, _ in _POW_CONST_ROWS)
@@ -806,6 +848,7 @@ def test_fma_constant_operands(tmp_path: Path) -> None:
     # clang computes fma of constants at translation time, at -O0 too, with
     # another NaN in some cases (docs/semantics.md, the deviation table); gcc
     # and the semantics in both modes give the library's
+    _need_fma()
     src = tmp_path / "main.c"
     src.write_text(_FMA_CONST)
     lib = "".join(f"{a}\n{a}\n" for a, _ in _FMA_CONST_ROWS)
@@ -3876,6 +3919,26 @@ def test_translations_read(
         assert read()["aa"]["a_lib"].deps is deps, text
     cargo.write_text(good)
 
+    # the features of the library's root, at cargo's path or the manifest's;
+    # none in a comment, another file or a crate with no manifest
+    src = a / "translated" / "src"
+    src.mkdir()
+    (src / "lib.rs").write_text(
+        "#![allow(x)]\n#![feature(raw_ref_op)]\n// #![feature(no)]\n"
+        "  #![ feature( a , b ) ]\nfn f() {}\n"
+    )
+    (src / "m.rs").write_text("#![feature(m)]\n")
+    assert read()["aa"]["a_lib"].gates == {"raw_ref_op", "a", "b"}
+    cargo.write_text(good + "[lib]\npath = 'lib.rs'\n")
+    assert read()["aa"]["a_lib"].gates == frozenset()
+    (a / "translated" / "lib.rs").write_text("#![feature(raw_ref_op)]\n")
+    assert read()["aa"]["a_lib"].gates == {"raw_ref_op"}
+    cargo.unlink()
+    assert read()["aa"]["a_lib"].gates == frozenset()
+    cargo.write_text(good)
+    (a / "translated" / "lib.rs").unlink()
+    shutil.rmtree(src)
+
     # the lines, an excluded one last
     (a / "translated" / "c_src" / "src" / "f.c").write_text("int f;\n")
     argv = ["translations.py", "--root", str(root), "--battery", str(battery)]
@@ -3912,6 +3975,7 @@ def test_translations_read(
         ("result.json", '{"passed": null}', "None"),
         ("Cargo.toml", "[package\n", "Cargo.toml"),
         ("Cargo.toml", "a = 1\na = 2\n", "Cargo.toml"),
+        ("Cargo.toml", "[lib]\npath = 1\n", "Cargo.toml's lib path is 1"),
         ("rust-toolchain.toml", "1.94.1\n", "rust-toolchain.toml"),
         ("rust-toolchain.toml", "[toolchain]\npath = '/x'\n", "no channel"),
     ]:
@@ -4059,8 +4123,8 @@ def test_translations_copied_c(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
         assert r["aa"]["b_lib"].why == "", act
 
 
-# each logs its call in the home directory; cargo builds, as the runner of a
-# crate, its fake.sh
+# each logs its call in the home directory; cargo builds, in the workspace,
+# as the runner of each package asked for, its fake.sh
 _RUSTUP = '#!/bin/sh\necho "rustup $*" >> "$HOME/log"\n'
 _CARGO = r"""#!/bin/sh
 {
@@ -4068,17 +4132,24 @@ _CARGO = r"""#!/bin/sh
   echo "in $PWD"
   env | sed 's/^/env /'
 } >> "$HOME/log"
-test -f ../../../../tools/cando2/Cargo.toml -a -f ../../../../rust-toolchain.toml || exit 9
+test -f tools/cando2/Cargo.toml -a -f rust-toolchain.toml -a -f Cargo.toml || exit 9
 if [ "$1" = generate-lockfile ]; then
   echo made > Cargo.lock
   exit
 fi
 echo "lock $(cat Cargo.lock)" >> "$HOME/log"
-name=$(sed -n 's/^name = "\(.*\)"$/\1/p' Cargo.toml)
 mkdir -p "$CARGO_TARGET_DIR/release"
-cp fake.sh "$CARGO_TARGET_DIR/release/$name"
-chmod +x "$CARGO_TARGET_DIR/release/$name"
+for m in Public-Tests/*/*/runner; do
+  name=$(sed -n 's/^name = "\(.*\)"$/\1/p' "$m/Cargo.toml")
+  case " $* " in *" -p $name "*)
+    cp "$m/fake.sh" "$CARGO_TARGET_DIR/release/$name"
+    chmod +x "$CARGO_TARGET_DIR/release/$name";;
+  esac
+done
 """
+
+# the corpus's root manifest's workspace
+_WORKSPACE = '[workspace]\nmembers = ["*-Tests/*/*_lib/runner", "tools/cando*/"]\n'
 
 # what the real runner prints, taken from runs of it on C that does each
 _FAILED = "At least one of the test vectors run failed\n"
@@ -4121,7 +4192,7 @@ def _cando_fake(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cases: dict[str, str]
 ) -> Path:
     """A fake battery of library test cases, each with its runner's shell
-    text, their lock files, and a cargo and a rustup first on PATH."""
+    text, the workspace's lock file, and a cargo and a rustup first on PATH."""
     import translations
 
     home, bin_, root = tmp_path / "home", tmp_path / "bin", tmp_path / "battery"
@@ -4132,22 +4203,22 @@ def _cando_fake(
         (bin_ / f).chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_}:{os.environ['PATH']}")
     monkeypatch.setenv("HOME", str(home))
-    locks = tmp_path / "locks" / "runner"
-    locks.mkdir(parents=True)
-    monkeypatch.setattr(translations, "_LOCKS", str(tmp_path / "locks"))
+    locks = tmp_path / "locks"
+    locks.mkdir()
+    monkeypatch.setattr(translations, "_LOCKS", str(locks))
     (root / "tools" / "cando2").mkdir(parents=True)
     (root / "tools" / "cando2" / "Cargo.toml").write_text("")
     (root / "rust-toolchain.toml").write_text("")
+    (root / "Cargo.toml").write_text(_WORKSPACE)
     for s in ("B01_synthetic", "B01_organic"):
         (root / "Public-Tests" / s).mkdir(parents=True)
     for i, (n, text) in enumerate(cases.items()):
         base = root / "Public-Tests" / ("B01_organic" if i else "B01_synthetic")
         ub = _sum_vec(1, 1.5, has_ub="why")
         _sum_case(base, n, _SUM, {"1.json": _sum_vec(1, 1.5), "2.json": ub})
-        # the one package name of them all
-        (base / n / "runner" / "Cargo.toml").write_text('[package]\nname = "r"\n')
+        (base / n / "runner" / "Cargo.toml").write_text(f'[package]\nname = "r{n}"\n')
         (base / n / "runner" / "fake.sh").write_text(f"#!/bin/sh\n{text}")
-        (locks / f"{n}.lock").write_text(f"of {n}\n")
+    (locks / "runner.lock").write_text("of the runners\n")
     return root
 
 
@@ -4174,8 +4245,8 @@ def _trans_main(monkeypatch: pytest.MonkeyPatch, *args: str) -> int | str:
 def test_cando_build(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # the toolchain, cargo's calls, a binary a runner though both packages
-    # have one name, nothing written in a checkout, and each stop by its name
+    # the toolchain, one call of cargo in the workspace with its one lock, a
+    # binary a runner, nothing written in a checkout, and each stop by its name
     import translations
 
     good = _says(tmp_path / "good", _SAYS_PASS, "", 0)
@@ -4183,7 +4254,7 @@ def test_cando_build(
     root = _cando_fake(tmp_path, monkeypatch, {"a_lib": good, "b_lib": bad})
     trans = tmp_path / "trans"
     (trans / "Test-Corpus").mkdir(parents=True)
-    log, locks = tmp_path / "home" / "log", tmp_path / "locks" / "runner"
+    log, locks = tmp_path / "home" / "log", tmp_path / "locks"
     for k in ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_BUILD_RUSTFLAGS"):
         monkeypatch.setenv(k, "-C target-cpu=native")
     monkeypatch.setenv("RUSTUP_TOOLCHAIN", "nightly")
@@ -4212,21 +4283,14 @@ def test_cando_build(
     assert (code, err) == (1, f"b_lib/1.json: fail: {_STATE}\n")
     assert [ln for ln in lines if ln.startswith(("rustup", "cargo"))] == [
         install,
-        "cargo build --release --locked",
-        "cargo build --release --locked",
+        "cargo build --release --locked -p ra_lib -p rb_lib",
     ]
     assert lines[0] == install
-    assert [ln for ln in lines if ln.startswith("lock")] == [
-        "lock of a_lib",
-        "lock of b_lib",
-    ]
+    # the committed lock, the one in use
+    assert [ln for ln in lines if ln.startswith("lock")] == ["lock of the runners"]
     dirs = [Path(ln[3:]) for ln in lines if ln.startswith("in ")]
-    work = dirs[0].parents[3]
-    assert dirs == [
-        work / "Public-Tests" / "B01_synthetic" / "a_lib" / "runner",
-        work / "Public-Tests" / "B01_organic" / "b_lib" / "runner",
-    ]
-    assert root not in dirs[0].parents and not work.exists()
+    work = dirs[0]
+    assert len(dirs) == 1 and root not in work.parents and not work.exists()
     env = {
         "PATH": os.environ["PATH"],
         "HOME": str(tmp_path / "home"),
@@ -4240,39 +4304,50 @@ def test_cando_build(
     sees = [ln[4:].split("=", 1) for ln in lines if ln.startswith("env ")]
     # the shell's own
     sees = [(k, v) for k, v in sees if k not in ("PWD", "OLDPWD", "SHLVL", "_")]
-    assert sorted(sees) == sorted([*env.items(), *env.items()])
+    assert sorted(sees) == sorted(env.items())
 
     assert run("a_lib")[:3] == (0, "a_lib: 1 passed, 0 failed, 1 not run\n", "")
+    assert [ln for ln in run("a_lib")[3] if ln.startswith("cargo")] == [
+        "cargo build --release --locked -p ra_lib"
+    ]
     assert run("a_lib", "z_lib")[0] == "battery: z_lib: no such library test case"
 
-    # the lock files: a missing one made, one there left as it is
-    (locks / "b_lib.lock").unlink()
+    # the lock file: missing, then made, then left as it is
+    (locks / "runner.lock").unlink()
     code, out, _, lines = run("b_lib")
-    assert str(code).startswith("battery: b_lib: no ")
-    assert str(code).endswith("runner/b_lib.lock, which --lock writes") and not out
+    assert str(code).startswith("battery: runner: no ")
+    assert str(code).endswith("/runner.lock, which --lock writes") and not out
     code, out, _, lines = run("--lock")
-    assert (code, out) == (0, "b_lib: locked\n")
+    assert (code, out) == (0, "runner: locked\n")
     assert [ln for ln in lines if ln.startswith(("rustup", "cargo"))] == [
         install,
         "cargo generate-lockfile",
     ]
     assert "env CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback" in lines
     assert "env RUSTUP_TOOLCHAIN=1.94.1" in lines
-    assert _tree(locks) == {**before[2], "b_lib.lock": b"made\n"}
+    assert _tree(locks) == {"runner.lock": b"made\n"}
+    code, out, _, lines = run("--lock", "a_lib")
+    assert (code, out) == (0, "") and _tree(locks) == {"runner.lock": b"made\n"}
+    assert [ln for ln in lines if ln.startswith(("rustup", "cargo"))] == [install]
 
-    # cargo, then rustup, failing with and without a word, hanging, absent
+    # cargo, then rustup, failing with and without a word, hanging, absent;
+    # rustup under its own limit
     monkeypatch.setattr(translations, "_LIMIT", 1)
+    monkeypatch.setattr(translations, "_INSTALL", 3)
     ins = "rustup toolchain install 1.94.1"
-    for tool, at in [("cargo", "b_lib: runner"), ("rustup", ins)]:
+    for tool, at, s in [("cargo", "runner", 1), ("rustup", ins, 3)]:
         for text, why in [
             ("echo 'error: no such thing' >&2\nexit 101\n", "error: no such thing"),
             ("exit 101\n", "exit status 101"),
-            ("sleep 60 &\nwait\n", "still running after 1 s"),
+            ("sleep 60 &\nwait\n", f"still running after {s} s"),
         ]:
             (tmp_path / "bin" / tool).write_text(f"#!/bin/sh\n{text}")
             code, out, _, _ = run("b_lib")
             assert (code, out) == (f"battery: {at}: {why}", ""), (tool, text)
         (tmp_path / "bin" / tool).write_text("#!/bin/sh\n")
+    (tmp_path / "bin" / "rustup").write_text("#!/bin/sh\nsleep 2\n")
+    (tmp_path / "bin" / "cargo").write_text("#!/bin/sh\nexit 101\n")
+    assert run("b_lib")[:2] == ("battery: runner: exit status 101", "")
     monkeypatch.setenv("PATH", str(tmp_path / "none"))
     assert run("b_lib")[0] == "battery: rustup is not installed"
 
@@ -4419,8 +4494,9 @@ def test_cando_outcomes(
 
 
 def test_runner_locks() -> None:
-    # a lock file a library test case, each package from the registry with its
-    # checksum, and the adr's date the script's
+    # one lock file, the workspace's: a runner a library test case, each
+    # package from the registry with its checksum, and the adr's date the
+    # script's
     import re
     import tomllib
 
@@ -4428,20 +4504,22 @@ def test_runner_locks() -> None:
 
     with open(os.path.join(_ROOT, "bench", "battery01", "lib-results.md")) as f:
         names = re.findall(r"^\| (\w+_lib) \| B01_", f.read(), re.M)
-    d = Path(_ROOT) / "bench" / "battery01" / "locks" / "runner"
     assert len(names) == 80
-    assert sorted(os.listdir(d)) == sorted(f"{n}.lock" for n in names)
-    for n in names:
-        lock = tomllib.loads((d / f"{n}.lock").read_text())
-        own = set()
-        for p in lock["package"]:
-            if "source" not in p:
-                own.add(p["name"])
-                continue
-            assert p["source"].startswith("registry+https://github.com/rust-lang/"), n
-            assert re.fullmatch(r"[0-9a-f]{64}", p["checksum"]), (n, p["name"])
-        # the runner itself, and what the corpus has the source of
-        assert {"cando2", "procspawn"} < own and len(own) == 3, (n, own)
+    d = Path(_ROOT) / "bench" / "battery01" / "locks"
+    assert translations._lock("runner") == str(d / "runner.lock")
+    assert not (d / "runner").exists()
+    lock = tomllib.loads((d / "runner.lock").read_text())
+    own = set()
+    for p in lock["package"]:
+        if "source" not in p:
+            own.add(p["name"])
+            continue
+        assert p["source"].startswith("registry+https://github.com/rust-lang/"), p
+        assert re.fullmatch(r"[0-9a-f]{64}", p["checksum"]), p["name"]
+    # the runners, and what the corpus has the source of
+    runners = {f"_{n.removesuffix('_lib')}_cando_librunner" for n in names}
+    assert own == {"cando2", "procspawn", *runners}
+    assert len(lock["package"]) == 80 + 154
     with open(os.path.join(_ROOT, "docs", "adr", "0045-translations.md")) as f:
         adr = f.read()
     assert f"made {translations._LOCKED}" in adr
@@ -4497,15 +4575,16 @@ def _crates_fake(
         (d / "Cargo.toml").write_text(f'[package]\nname = "{at}"\n')
     (battery / "tools" / "cando2").mkdir(parents=True)
     (battery / "rust-toolchain.toml").write_text("")
+    (battery / "Cargo.toml").write_text(_WORKSPACE)
     home, bin_, locks = tmp_path / "home", tmp_path / "bin", tmp_path / "locks"
     home.mkdir()
     bin_.mkdir()
     for f, text in [("rustup", _RUSTUP), ("cargo", _CARGO_TRANS)]:
         (bin_ / f).write_text(text)
         (bin_ / f).chmod(0o755)
-    (locks / "runner").mkdir(parents=True)
+    locks.mkdir()
+    (locks / "runner.lock").write_text("of the runners\n")
     for n in ("007_errno_pow_lib", "a_lib", "b_lib", "cc_lib"):
-        (locks / "runner" / f"{n}.lock").write_text(f"of {n}\n")
         for d in ("test_case", "test_vectors"):
             for s in (battery / "Public-Tests").glob(f"*/{n}"):
                 (s / d).mkdir(exist_ok=True)
@@ -4550,7 +4629,10 @@ def _calls(tmp_path: Path, f: str = "log") -> list[str]:
 def test_translation_lock(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # a lock file where there are dependencies, made once; why there is none
+    # a lock file where there are dependencies, made once, each text kept once
+    # and named in the index; why there is none
+    import hashlib
+
     root, battery, crates = _crates_fake(tmp_path, monkeypatch)
     pow_, b, bb = (crates[k] for k in ("aa/007_errno_pow_lib", "aa/b_lib", "bb/a_lib"))
     for d, kind in [(pow_, ""), (b, "dev-"), (bb, "")]:
@@ -4574,38 +4656,54 @@ def test_translation_lock(
     assert run("--root", str(root), "--battery", str(battery), "--lock") == (0, "")
     assert _tree(locks) == first and _calls(tmp_path) == [own]
 
+    def index() -> dict[str, str]:
+        return json.loads((locks / "translations.json").read_text())
+
     # one named, then the rest, then nothing to do
     assert run("--lock", "aa/b_lib", "aa/a_lib") == (0, "aa/b_lib: locked\n")
     assert _calls(tmp_path) == [gen.format("aa/b_lib", "1.85.0"), ins.format("1.85.0")]
-    (locks / "aa" / "b_lib.lock").write_text("kept\n")
+    text = "for aa/b_lib\n"
+    name = hashlib.sha256(text.encode()).hexdigest()[:16]
+    assert index() == {"aa/b_lib": name}
+    assert set(_tree(locks)) == {*first, f"{name}.lock", "translations.json"}
+    assert (locks / f"{name}.lock").read_text() == text
+    # a file there is left as it is, and a second translation with its text
+    # named to it, no second file made
+    (locks / f"{name}.lock").write_text("kept\n")
+    (pow_ / "fake.sh").write_text(
+        f'[ "$1" != generate-lockfile ] || {{ echo "{text[:-1]}" > Cargo.lock; exit; }}\n'
+    )
+    trees = _tree(root), _tree(battery)
     assert run("--lock") == (0, "aa/007_errno_pow_lib: locked\n")
     lines = [gen.format("aa/007_errno_pow_lib", "1.94.1"), own, own]
     assert _calls(tmp_path) == lines
+    assert index() == {"aa/007_errno_pow_lib": name, "aa/b_lib": name}
     made = _tree(locks)
-    assert made == {
-        **first,
-        "aa": None,
-        "aa/007_errno_pow_lib.lock": b"for aa/007_errno_pow_lib\n",
-        "aa/b_lib.lock": b"kept\n",
-    }
+    assert set(made) == {*first, f"{name}.lock", "translations.json"}
+    assert made[f"{name}.lock"] == b"kept\n"
     assert run("--lock") == (0, "")
     assert _tree(locks) == made and _calls(tmp_path) == [own]
 
-    # a missing one stops the build of any, named
-    (locks / "aa" / "007_errno_pow_lib.lock").unlink()
-    code, out = run("aa/a_lib", "aa/007_errno_pow_lib", "bb/a_lib")
-    assert str(code).startswith("battery: aa/007_errno_pow_lib: no ") and not out
-    assert str(code).endswith("/aa/007_errno_pow_lib.lock, which --lock writes")
-    assert not [ln for ln in _calls(tmp_path) if "build" in ln]
-    assert not (locks / "aa" / "007_errno_pow_lib.lock").exists()
+    # a missing one stops the build of any, named: not in the index, or its
+    # file gone
+    (pow_ / "fake.sh").unlink()
+    trees = _tree(root), _tree(battery)
+    (locks / "translations.json").write_text(json.dumps({"aa/b_lib": name}))
+    for at in ("aa/007_errno_pow_lib", "aa/b_lib"):
+        code, out = run("aa/a_lib", at, "bb/a_lib")
+        assert code == f"battery: {at}: no lock file, which --lock writes", at
+        assert not out and not [ln for ln in _calls(tmp_path) if "build" in ln]
+        (locks / f"{name}.lock").unlink(missing_ok=True)
+    (locks / f"{name}.lock").write_text("kept\n")
 
     # unless its dependencies do not resolve: a failure, with cargo's message
     says = _NO_VERSION.replace("`", "\\`")
     (pow_ / "fake.sh").write_text(f"cat >&2 <<E\n{says}E\nexit 101\n")
     trees = _tree(root), _tree(battery)
     why = 'error: failed to select a version for the requirement `libc = "^9"`'
+    before = _tree(locks)
     assert run("--lock") == (0, f"aa/007_errno_pow_lib: no lock, {why}\n")
-    assert not (locks / "aa" / "007_errno_pow_lib.lock").exists()
+    assert _tree(locks) == before
     _calls(tmp_path)
     assert run("aa/007_errno_pow_lib", "aa/a_lib") == (
         0,
@@ -4635,15 +4733,22 @@ def test_translation_build(
         assert not [d for d in _calls(tmp_path, "dirs") if os.path.exists(d)]
         return code, capsys.readouterr().out
 
-    # toolchains: none named, a version, a date, one that moves
+    # toolchains: none named and a feature gate stable in 1.94.1, a version
+    # beside such a gate, a date, one that moves
     with open(b / "Cargo.toml", "a") as f:
         f.write("[dependencies]\nlibc = '0.2'\n")
-    (tmp_path / "locks" / "aa").mkdir()
-    (tmp_path / "locks" / "aa" / "b_lib.lock").write_text("mine\n")
+    # the lock the index names, the one in use
+    (tmp_path / "locks" / "m.lock").write_text("mine\n")
+    (tmp_path / "locks" / "translations.json").write_text('{"aa/b_lib": "m"}')
     main = battery / "Public-Tests" / "B01_synthetic" / "a_lib" / "runner" / "src"
     (main / "main.rs").write_text('Cfg { library: "l", symbol: "go" }\n')
     for d, c in [(a, "1.85.0"), (b, "nightly-2025-01-01"), (bb, "nightly")]:
         (d / "rust-toolchain.toml").write_text(f'[toolchain]\nchannel = "{c}"\n')
+    for d in (pow_, a):
+        (d / "src").mkdir()
+        (d / "src" / "lib.rs").write_text(
+            "#![allow(dead_code)]\n#![feature(raw_ref_op)]\n"
+        )
     monkeypatch.setattr(translations, "_MOVING", {"nightly": "nightly-2026-08-05"})
     trees = _tree(root), _tree(battery)
     out = tmp_path / "out"
@@ -4656,7 +4761,9 @@ def test_translation_build(
     call = "{}: build --release --jobs 1 --{}; {}; ; {}"
     assert _calls(tmp_path) == sorted(
         [
-            call.format("aa/007_errno_pow_lib", "offline", "1.94.1", "none"),
+            call.format(
+                "aa/007_errno_pow_lib", "offline", "nightly-2026-01-18", "none"
+            ),
             call.format("aa/a_lib", "offline", "1.85.0", "none"),
             call.format("aa/b_lib", "locked", "nightly-2025-01-01", "mine"),
             call.format("bb/a_lib", "offline", "nightly-2026-08-05", "none"),
@@ -4664,13 +4771,24 @@ def test_translation_build(
                 f"rustup toolchain install {c} --profile minimal --no-self-update"
                 for c in (
                     "1.85.0",
-                    "1.94.1",
                     "nightly-2025-01-01",
+                    "nightly-2026-01-18",
                     "nightly-2026-08-05",
                 )
             ),
         ]
     )
+    # the nightly where every gate is one 1.94.1 has, and only there
+    T = translations.Trans
+    for gates, c in [
+        ((), "1.94.1"),
+        (("raw_ref_op",), "nightly-2026-01-18"),
+        (("raw_ref_op", "c_variadic"), "1.94.1"),
+        (("c_variadic",), "1.94.1"),
+    ]:
+        r = T("", True, None, False, True, "", None, frozenset(gates))
+        assert translations._channel("x", r) == c, gates
+        assert translations._channel("x", r._replace(channel="1.85.0")) == "1.85.0"
     # the libraries alone are left
     so = {
         "aa/007_errno_pow_lib": "lib007_errno_pow_lib.so",
@@ -4752,13 +4870,20 @@ def test_translation_build(
     assert run("aa/a_lib") == (0, late)
 
 
-# a runner's crate has its program, run.sh, and a translation's its library,
-# lib.sh, or does not build
+# a runner's crate in the workspace has its program, run.sh, and a
+# translation's its library, lib.sh, or does not build
 _CARGO_RUN = r"""#!/bin/sh
 echo "$PWD" >> "$HOME/dirs"
 d=$CARGO_TARGET_DIR/release
 mkdir -p "$d"
-if [ -f run.sh ]; then cp run.sh "$d/r"; exit; fi
+if [ -d Public-Tests ]; then
+  echo "$*" >> "$HOME/runners"
+  for m in Public-Tests/*/*/runner; do
+    n=$(sed -n 's/^name = "\(.*\)"$/\1/p' "$m/Cargo.toml")
+    case " $* " in *" -p $n "*) cp "$m/run.sh" "$d/$n";; esac
+  done
+  exit
+fi
 if [ ! -f lib.sh ]; then echo "error: in $PWD/src/f.rs" >&2; exit 101; fi
 for l in a_lib cc_lib; do cp lib.sh "$d/lib$l.so"; done
 """
@@ -4796,7 +4921,7 @@ def _run_fake(
     root, battery, _ = _crates_fake(tmp_path, monkeypatch)
     (tmp_path / "bin" / "cargo").write_text(_CARGO_RUN)
     for d in (battery / "Public-Tests").glob("*/*_lib"):
-        (d / "runner" / "Cargo.toml").write_text('[package]\nname = "r"\n')
+        (d / "runner" / "Cargo.toml").write_text(f'[package]\nname = "r{d.name}"\n')
         (d / "runner" / "run.sh").write_text(_RUNNER)
         (d / "runner" / "run.sh").chmod(0o755)
     syn = battery / "Public-Tests" / "B01_synthetic"
@@ -4881,6 +5006,7 @@ def test_translation_run(
     )
     for ln in [
         "- Rust, where a translation names none: 1.94.1",
+        "- where its feature gates are all raw_ref_op: nightly-2026-01-18",
         "- toolchains in use: 1.94.1",
         f"- lock files made: {translations._LOCKED}",
         "- limit a vector: 2 s",
@@ -4946,9 +5072,11 @@ def test_translation_run(
     more = dict.fromkeys(["bad", "both", "crash", "flip", "nosym", "nums"], 16)
     assert num == {**more, "excl": 0, "late": 6, "nobuild": 0, "ok": 6}
     assert not [a for a in rust if a[3].endswith("/cc_lib")]
-    dirs = _calls(tmp_path, "dirs")
-    assert sum(d.endswith("/cc_lib/runner") for d in dirs) == 1
-    assert sum(d.endswith("/a_lib/runner") for d in dirs) == 2
+    # the c's runners in one call, the translations', of a_lib alone, in one
+    assert _calls(tmp_path, "runners") == [
+        "build --release --locked -p r007_errno_pow_lib -p ra_lib -p rb_lib -p rcc_lib",
+        "build --release --locked -p ra_lib",
+    ]
 
     # named: a line each, nothing written, no error
     file.unlink()
@@ -4963,9 +5091,9 @@ def test_translation_run(
         "ok/a_lib: pass, 3/3 (100.0%)\n"
         "ok/cc_lib: pass, 0/0 (n/a)\n"
     )
-    _calls(tmp_path, "dirs")
+    assert _calls(tmp_path, "runners") == ["build --release --locked -p ra_lib"]
     assert _trans_main(monkeypatch, "excl/a_lib", "nobuild/a_lib", "ok/cc_lib") == 0
-    assert not [d for d in _calls(tmp_path, "dirs") if d.endswith("/runner")]
+    assert not _calls(tmp_path, "runners")
     assert not file.exists()
 
     # the same status without that message, and the c without the symbol, stop
@@ -5128,6 +5256,11 @@ def test_translation_results() -> None:
     lib = _md_rows(text("bench", "battery01", "lib-results.md"), "Test cases")
     vecs, ub = (sum(int(r[i]) for r in lib) for i in (3, 4))
     assert f"- vectors, C build: {vecs - ub} passed, 0 failed, {ub} not run" in lines
+    # the nightly, where the results and the pins say
+    night = translations._NIGHTLY
+    assert f"- where its feature gates are all raw_ref_op: {night}" in lines
+    assert f"- toolchains in use: {translations._RUST}, {night}" in lines
+    assert f"; {night}, `rustc 1.94.0-nightly (" in text("VERSIONS.md")
     to_run = {r[0]: int(r[3]) - int(r[4]) for r in lib}
 
     def rows(head: str) -> list[list[str]]:
@@ -5135,6 +5268,11 @@ def test_translation_results() -> None:
 
     trs = rows("Translations")
     assert len(trs) == 17 * 80 == translations._EXPECT[1]
+    # the 60 crates with #![feature(raw_ref_op)], 20 of each of three
+    gated = [r[0] for r in trs if r[2] == night]
+    assert {t: gated.count(t) for t in gated} == dict.fromkeys(
+        ["c2rust", "c2saferrust", "laertes"], 20
+    )
     ats = [f"{r[0]}/{r[1]}" for r in trs]
     assert ats == sorted(set(ats), key=lambda a: a.split("/"))
     kinds = {"pass", "fail", "varies", "build failed", "excluded"}
@@ -5195,9 +5333,11 @@ def test_translation_results() -> None:
 
 
 def test_translation_locks() -> None:
-    # the committed lock files: as many a translator as the adr gives
-    # dependencies, each of one test case, with nothing unpinned
+    # the committed lock files: the index naming one for each translation with
+    # dependencies, as many a translator as the adr gives, each text kept once
+    # under its sha256, with nothing unpinned
     import datetime
+    import hashlib
     import re
     import tomllib
 
@@ -5216,20 +5356,32 @@ def test_translation_locks() -> None:
         want[t] = int(deps)
     assert want.pop("all") == sum(want.values()) and len(want) == 17
     d = Path(_ROOT) / "bench" / "battery01" / "locks"
-    got = {p.name: sorted(p.iterdir()) for p in d.iterdir() if p.name != "runner"}
-    assert {t: len(fs) for t, fs in got.items()} == {t: n for t, n in want.items() if n}
-    for fs in got.values():
-        for f in fs:
-            assert f.suffix == ".lock" and f.stem in names, f
-            own = 0
-            for p in tomllib.loads(f.read_text())["package"]:
-                if "source" not in p:
-                    own += 1
-                    continue
-                pin = p.get("checksum", "") + "#" + p["source"].partition("#")[2]
-                assert re.fullmatch(r"[0-9a-f]{64}#|#[0-9a-f]{40}", pin), (f, p)
-            # the crate itself
-            assert own == 1, f
+    idx_name = translations._INDEX
+    idx = json.loads((d / idx_name).read_text())
+    assert list(idx) == sorted(idx)
+    got: dict[str, int] = {}
+    for at in idx:
+        t, n = at.split("/")
+        assert n in names, at
+        got[t] = got.get(t, 0) + 1
+    assert got == {t: n for t, n in want.items() if n}
+    # every file named, the one in use, and none of another's text
+    files = sorted(p for p in d.iterdir() if p.name not in ("runner.lock", idx_name))
+    assert {f.name for f in files} == {f"{n}.lock" for n in idx.values()}
+    for at, n in idx.items():
+        assert translations._lock(at) == str(d / f"{n}.lock"), at
+    assert len({f.read_bytes() for f in files}) == len(files) < len(idx)
+    for f in files:
+        assert hashlib.sha256(f.read_bytes()).hexdigest()[:16] == f.stem, f
+        own = 0
+        for p in tomllib.loads(f.read_text())["package"]:
+            if "source" not in p:
+                own += 1
+                continue
+            pin = p.get("checksum", "") + "#" + p["source"].partition("#")[2]
+            assert re.fullmatch(r"[0-9a-f]{64}#|#[0-9a-f]{40}", pin), (f, p)
+        # the crate itself
+        assert own == 1, f
     datetime.date.fromisoformat(translations._LOCKED)
     # the runners' and the translations'
     assert adr.count(f"made {translations._LOCKED}") == 2
@@ -5288,7 +5440,7 @@ def test_translation_subset(
     _explained(tmp_path, {"T1": ["bb/cc_lib"], "T2": ["yy/a_lib"]})
     assert run()[::2] == (1, "translations: 2 unexplained\n")
     good = file.read_text()
-    for f in ("log", "built", "args"):
+    for f in ("log", "built", "args", "runners"):
         (home / f).unlink()
 
     # its rows, in the file's order; a runner for the c and one for the rest
@@ -5307,9 +5459,11 @@ def test_translation_subset(
     code, out, err = run("--subset")
     assert (code, err) == (0, "translations: 0 unexplained\n")
     assert out.startswith(control + "".join(rows) + "aa: 2 built, ")
-    assert _calls(tmp_path, "built") == sorted(
-        [f'"{at}"' for at in subset] + ['"r"'] * 3
-    )
+    assert _calls(tmp_path, "built") == sorted(f'"{at}"' for at in subset)
+    assert _calls(tmp_path, "runners") == [
+        "build --release --locked -p ra_lib",
+        "build --release --locked -p ra_lib -p rcc_lib",
+    ]
     assert {ln.split()[3] for ln in _calls(tmp_path)} == {"1.90.0", "1.94.1"}
     ran = [a.split() for a in _calls(tmp_path, "args")]
     num = {at: sum(a[3].endswith(f"/{at}") for a in ran) for at in trans}
@@ -5365,10 +5519,14 @@ def test_translation_subset(
     # a vector the c fails, before any translation is built
     (home / "nosym").write_text("")
     _calls(tmp_path, "built")
+    _calls(tmp_path, "runners")
     code, out, err = run("--subset", "--check")
     assert code == 1 and out.startswith("a_lib: 0 passed, 3 failed, 1 not run\n")
     assert err.startswith("a_lib/1.json: fail: c\n")
-    assert set(_calls(tmp_path, "built")) == {'"r"'}
+    assert not _calls(tmp_path, "built")
+    assert _calls(tmp_path, "runners") == [
+        "build --release --locked -p ra_lib -p rcc_lib"
+    ]
 
     for args in (["aa/a_lib"], ["a_lib"], ["--lock"], ["--root", str(root)]):
         assert run("--subset", *args)[0] == 2, args
@@ -5504,13 +5662,11 @@ def test_fuzz_decode(tmp_path: Path) -> None:
     from battery_lib import _FLOATS, _INTS, read_runner, write_text
     from migration import _SPECIAL, _Draw, decode, encode
 
-    # the version decode was written from, in every runner
-    locks = list(Path(_ROOT, "bench", "battery01", "locks", "runner").glob("*.lock"))
-    assert len(locks) == 80
-    for p in locks:
-        pkgs = tomllib.loads(p.read_text())["package"]
-        vers = {k["name"]: k["version"] for k in pkgs if "arbitrary" in k["name"]}
-        assert vers == {"arbitrary": "1.5.0", "derive_arbitrary": "1.5.0"}, p.name
+    # the version decode was written from, the only one in the runners' lock
+    p = Path(_ROOT, "bench", "battery01", "locks", "runner.lock")
+    pkgs = tomllib.loads(p.read_text())["package"]
+    vers = [(k["name"], k["version"]) for k in pkgs if "arbitrary" in k["name"]]
+    assert vers == [("arbitrary", "1.5.0"), ("derive_arbitrary", "1.5.0")], vers
 
     structs = {"P": [("x", ("f32",)), ("t", ("[]", ("u8",), 2))]}
     enums = {"K": ["A", "B", "C"], "One": ["A"]}
@@ -8205,3 +8361,75 @@ def test_migration_counts() -> None:
     assert "(`bench/battery01/migration.md`)" in readme
     for gone in ("*(List planned.)*", "*(Compiled-C result planned.)*"):
         assert gone not in readme
+
+
+def test_ci_local_act(tmp_path: Path) -> None:
+    # every workflow job by act, one at a time, in its order, on fake act and
+    # docker; a failing job, named jobs, an unknown one, missing tools
+    import re
+
+    wf = Path(_ROOT, ".github", "workflows", "ci.yml").read_text()
+    body = wf.split("\njobs:\n", 1)[1]
+    names = re.findall(r"^  ([A-Za-z0-9_-]+):\s*$", body, re.M)
+    assert "translations" in names and "proofs" in names, names
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    for t in ("bash", "awk", "mktemp", "dirname", "grep", "tail", "sed", "timeout"):
+        (tools / t).symlink_to(shutil.which(t) or t)
+
+    def run(
+        case: str, *args: str, act: str | None = "", docker: str = "exit 0"
+    ) -> tuple[int, list[str], list[str]]:
+        bin_ = tmp_path / case
+        bin_.mkdir()
+        log = bin_ / "act.log"
+        fakes = {"docker": docker, "gh": "exit 1"}
+        if act is not None:
+            fakes["act"] = f'printf "%s\\n" "$*" >> "{log}"\n{act}'
+        for n, s in fakes.items():
+            (bin_ / n).write_text(f"#!/bin/sh\n{s}\n")
+            (bin_ / n).chmod(0o755)
+        r = subprocess.run(
+            ["bash", "scripts/ci_local.sh", *args],
+            cwd=_ROOT,
+            capture_output=True,
+            text=True,
+            env={
+                **os.environ,
+                "PATH": f"{bin_}:{tools}",
+                "DOCKER_HOST": "unix:///fake.sock",
+            },
+        )
+        calls = log.read_text().splitlines() if log.exists() else []
+        return r.returncode, r.stdout.splitlines(), calls
+
+    def call(j: str) -> str:
+        img = "catthehacker/ubuntu:act-latest"
+        return f"push --pull=false -W .github/workflows/ci.yml -j {j} -P ubuntu-latest={img}"
+
+    code, out, calls = run("all")
+    assert code == 0 and out[-1] == "CI LOCAL PASS", out
+    jobs = [ln.split()[1] for ln in out if ln.startswith(("PASS ", "FAIL "))]
+    assert jobs == names and all(ln.startswith("PASS ") for ln in out[:-2]), out
+    assert calls == [call(j) for j in names], calls
+    # a failing job is reported with its log's tail, and the rest still run
+    fails = 'case "$*" in *"-j battery "*) echo boom; exit 1 ;; esac'
+    code, out, calls = run("fail", act=fails)
+    assert code == 1 and out[-1] == "CI LOCAL FAIL", out
+    marks = [ln.split()[0] for ln in out if ln.split()[1:2] == ["battery"]]
+    assert marks == ["FAIL"] and "  boom" in out and len(calls) == len(names), out
+    code, out, calls = run("named", "proofs", "python-lint")
+    assert (code, out[-1]) == (0, "CI LOCAL PASS"), out
+    assert calls == [call("proofs"), call("python-lint")], calls
+    code, out, calls = run("unknown", "python-lint", "nope")
+    assert code == 1 and out[-1] == "CI LOCAL FAIL", out
+    assert "FAIL nope: no such job in .github/workflows/ci.yml" in out
+    assert calls == [call("python-lint")], calls
+    # act or docker missing, or docker not answering
+    for case, act, docker, want in [
+        ("noact", None, "exit 0", "act not found on PATH"),
+        ("nodocker", "", "exit 1", "docker is not running or not answering"),
+    ]:
+        code, out, calls = run(case, act=act, docker=docker)
+        assert (code, calls, out[-1]) == (1, [], "CI LOCAL FAIL"), out
+        assert out[0].startswith(want), out

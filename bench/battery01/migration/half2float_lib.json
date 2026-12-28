@@ -182,7 +182,7 @@
     "kimi": {
       "published": "fail",
       "outcome": "build failed",
-      "why": "error: could not find `Cargo.toml` in `.` or any parent directory"
+      "why": "no shared library libhalf2float_lib.so"
     },
     "kiro": {
       "published": "pass",

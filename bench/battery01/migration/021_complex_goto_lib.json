@@ -507,7 +507,7 @@
     "s0055": {
       "verdict": "limit, fuel, driver.c:23:1",
       "did": "past the output limit",
-      "check": "signed-integer-overflow"
+      "check": "no sanitizer report"
     },
     "s0057": {
       "verdict": "limit, fuel, driver.c:23:1",

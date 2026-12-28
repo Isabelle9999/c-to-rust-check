@@ -49,7 +49,7 @@ semantics does, so it is asked.
     inside a struct or one element of an array too. A test case with no vector
     has 300 more of the second kind.
 - **The decoder.** `decode` builds the state the `arbitrary` crate builds from
-  the same bytes, at version 1.5.0, which every lock file of a runner has:
+  the same bytes, at version 1.5.0, which the runners' lock file has:
   integers little-endian, a `usize` as 64 bits, a float from its bits, a `bool`
   a byte's low bit, an `Option` a `bool` and then its value, a `Vec` an element
   after each `bool` that is true, a `CString` a `Vec` of bytes without its

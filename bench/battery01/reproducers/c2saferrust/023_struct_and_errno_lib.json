@@ -1,0 +1,17 @@
+{
+  "lib_state_in": {
+    "input": [
+      48,
+      1
+    ]
+  },
+  "lib_state_out": {
+    "input": [
+      48,
+      1
+    ]
+  },
+  "stdout": {
+    "pattern": "The house has 2 floors, 5 bedrooms, and 2.5 bathrooms\nThe house has 3 floors, 5 bedrooms, and 2.5 bathrooms\nThe house has 3 floors, 5 bedrooms, and 3.5 bathrooms\nThe house has 3 floors, 5 bedrooms, and 3.5 bathrooms\nThe house has 3 floors, 5 bedrooms, and 3.5 bathrooms\nThe house has 4 floors, 5 bedrooms, and 3.5 bathrooms\nThe house has 4 floors, 5 bedrooms, and 4.5 bathrooms\nThe house has 4 floors, 5 bedrooms, and 4.5 bathrooms\n"
+  }
+}

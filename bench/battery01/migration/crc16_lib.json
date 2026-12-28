@@ -154,7 +154,7 @@
     "gemini-3.1-pro-preview": {
       "published": "fail",
       "outcome": "build failed",
-      "why": "error: could not find `Cargo.toml` in `.` or any parent directory"
+      "why": "no shared library libcrc16_lib.so"
     },
     "gpt-5.4": {
       "published": "pass",
