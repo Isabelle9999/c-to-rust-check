@@ -986,47 +986,6 @@ compatible with the function's, is `.badFnCall`, and through a null one
   so that is a note and not a trap, and it changes neither the outcome nor
   the exit status (§5.15).
 
-Detection mode also notes where the program's unsigned arithmetic wrapped
-(ADR 0046).  It is defined (6.2.5p9), so it is a note too, one a comparison
-with a translation needs: a translation that stops there instead differs
-from C on purpose only if C did wrap.
-
-- **What is noted.**  A `+`, `-` or `*` whose operands, after the usual
-  arithmetic conversions, have an unsigned type, or a unary `-` of one,
-  whose mathematical result is outside that type (`wrapsE`,
-  `CSemantics/Run.lean`).  `++`, `--` and compound assignment are these
-  operators after elaboration.
-- **What is not.**  A shift that loses bits, a conversion or a cast: none
-  is arithmetic out of range, and each has its own rule (6.5.7p4,
-  6.3.1.3p2).  So `unsigned char` or `unsigned short` arithmetic, which is
-  `int` arithmetic, is none though the store that follows reduces it.  A
-  pointer's arithmetic, which traps out of its object instead.  An operand
-  that is indeterminate or traps.  What C does not evaluate: the right
-  operand `&&` or `||` skips, and the elaborator's own checks, whose copies
-  of the program's expressions are no evaluation of it (§5.6).  The
-  library's own functions (§5.22), whose arithmetic is not the program's;
-  an argument the program passes one is.  An initializer of static storage,
-  which is set up before the first step (§5.8).
-- **Where.**  The location is the one a signed overflow there would trap at:
-  the statement's, or the loop's for a test after its body (§8).  Each is
-  noted once, however often it wraps, in the order first met (`noteWraps`,
-  `Obs.wraps`).  The expressions looked at are those the step evaluates
-  (`stepExprs`, which the call-order footprints use too), in the memory it
-  evaluates them in; a `return` or an `exit` that ends the run is such a
-  step.
-- **Who reports it.**  `crun --report` and the `--outcome` file, as `wraps`,
-  for a defined run or an exit.  `crun --detect` prints no line: a hash or a
-  checksum wraps at every turn and is right to (`docs/cli.md`).
-
-`step?`, `Step` and their theorems know nothing of it: it is the observer's,
-as the order and leak notes are, and `runObs_run` holds whatever the observer
-keeps.  Tests: `tests/locations/wraps.c` (`runWraps`), a case per operator at
-and past its last value, per place an expression can stand, and per kind not
-noted, with the lines noted in detection mode, none in defined mode, the same
-result in both and gcc's and clang's value at `-O0` and `-O2`;
-`tests/crun_test.sh`, the `wraps` key, nothing more under `--detect`, and a
-run of `main`.
-
 The test that pins the traps is `runDetectOracle`: on every input of every
 corpus program the baselines record as defined, both modes agree; on every
 input a sanitizer build flags (`bench/baseline/<name>.ub.txt`), detection
@@ -5782,16 +5741,23 @@ not finish, passes the output limit or varies between its two runs.  It runs the
 same driver on the same text, in detection mode, once for an input and all its
 translations.
 
-**The inputs.** Each test case has 1,000 byte files from a seeded generator,
-`_VERSION` 1 and `_SEED` 20261220, which the corpus's runner turns into a state
-as its `--fuzzed` does: a tenth random bytes, the rest states drawn by their
-types, integers near the ends of their types, small, zero or the length of an
-array of the state, floats special or plain, or a public vector's state with a
-field or two drawn again.  The runner's zero state and four patterns follow.
-Files that give one state are one input, named after the first: 80,400 files
-give 59,126 distinct inputs.  Each runs natively twice on each side, in two
-environments, under fixed limits and a fixed address layout, so that two runs
-give one result.
+**The inputs.** Each test case's inputs are first the input state of each of
+its public vectors, named `vec_` and the vector's file name, then the runner's
+zero state and four patterns, then byte files from a seeded generator, `_VERSION`
+1 and `_SEED` 20261220, until it has 1,000 distinct inputs (`_COUNT`).  The
+corpus's runner turns a file into a state as its `--fuzzed` does; of each
+thousand files a tenth are random bytes, the rest states drawn by their types,
+integers near the ends of their types, small, zero or the length of an array of
+the state, floats special or plain, or a public vector's state with a field or
+two drawn again.  Where a test case has no more than 1,000 states, the files are
+every state in turn instead: `013_poor_quality_addition_lib` and
+`014_dead_code_lib` have one.  A generator that gives fewer in 50,000 files stops
+the command.  Files that give one state are one input, named after the first.
+The committed results below are of the inputs before that rule, 1,005 files a
+test case, the generator's first thousand and the runner's five: 80,400 files
+gave 59,126 distinct inputs; they are written again from these inputs.  Each
+runs natively twice on each side, in two environments, under fixed limits and a
+fixed address layout, so that two runs give one result.
 
 **Classes.** Each comparison on such an input is the first of these that holds:
 
@@ -5828,24 +5794,28 @@ on this platform.
 applies only where its condition is observed.  Two kinds are:
 
 - `float-tolerance`: every difference of the state is in a field whose own type
-  is a float, and is at most `value`, or the type's machine epsilon times the
-  larger of the two, the benchmark runner's rule.  The value bounds the
-  difference itself and not its ratio to the result.  A NaN where the C has a NaN
+  is a float, and |a - b|, rounded to the type, is at most `value`, or at most
+  the type's machine epsilon (f32's for a `float`, f64's for a `double`) times
+  the larger magnitude.  That is the benchmark runner's
+  `approx::Relative::default().epsilon(1e-6)` with `value` 1e-6, and not a ratio
+  of 1e-6 to the result.  A NaN where the C has a NaN
   of other bits is not: the runner's rule takes no NaN as equal (though it writes
   every NaN of a state it does not compare as `null`), and C leaves a NaN's
   sign and payload unspecified (Annex F), so such an input is a divergence,
   grouped apart with a note, as an unspecified value is.
-- `wrap-panic`: the translation panics on Rust's own overflow check, its whole
-  message `attempt to add with overflow`, or to subtract, multiply or negate, and
-  the function's unsigned arithmetic wrapped in the C's run (§5.4).  Any other
-  panic, an index out of bounds among them, is not accepted.  A wrap in the
-  driver's `main.c` does not count.
+- `bytes-text`: each stream of the translation is the C's bytes read as UTF-8,
+  each invalid sequence replaced by one U+FFFD as Rust's
+  `String::from_utf8_lossy` has it (a sequence cut short is one, any other byte
+  that starts none is one), and the outcome and the state are the C's.  Where
+  the C prints only UTF-8, that is the C's own output.
 
-A file that names one of the other three kinds is refused, because nothing here
-observes its condition: a sentinel value that becomes an `Err`, a null pointer
-from an allocation that becomes a panic, and bytes that become text.  So is an
-unknown kind or key, a repeated id or kind, and a value that is not a positive
-number.  The committed file has one entry, the benchmark's tolerance, 1e-6.  The
+A file that names any other kind is refused, a sentinel value that becomes an
+`Err` or a null pointer from an allocation that becomes a panic among them: a
+kind is implemented when a project first needs one, with a condition tied to
+where the difference is (ADR 0048).  So is an unknown key, a repeated id or kind,
+and a value that is not a positive number.  The committed file has one entry,
+P1, the benchmark's tolerance, 1e-6; bytes-text's entry, P2, is added when the
+results are written again, as the report's columns are the file's entries.  The
 exact results are reported beside an accepted one: the report's file of the test
 case has each accepted input with its entry and each value that differs, its path
 and both sides' bits, and `migration.md` a row a translation and entry, with the
@@ -5872,13 +5842,16 @@ reproducer, the published passes that have a divergence and whether each differs
 only in values C leaves unspecified, the accepted differences with their exact
 values, the undefined inputs by trap and place with what the compiled C did, the
 translations with unjudged differences, the unjudged test cases, the defects and
-the translations not run.  `bench/battery01/migration/<test case>.json` has every
-input of every translation in its class, names as ranges of files in a row, each
-accepted input with its entry and both sides' values, each undefined
-input with its trap, J.2 entry, place, what the compiled C did and the
-sanitizer's check, and each unjudged input with its verdict, what the compiled
-C did and the check.  The reproducers are in
-`bench/battery01/reproducers/<translator>/`.  A count is of inputs, an input
+the translations not run.  `bench/battery01/migration/<test case>.json` has the
+test case's state space and every input of every translation in its class but
+exact, which is the rest of the inputs given, names as ranges of files in a row:
+the classes most of its translations have once, and a translation's own only
+where they differ.  Each accepted input is a line with its entry and both
+sides' values, each undefined input a line with its trap, J.2 entry, place, what
+the compiled C did and the sanitizer's check, and each unjudged input a line
+with its verdict, what the compiled C did and the check.  The reproducers are in
+`bench/battery01/reproducers/<translator>/`, each array on one line.  A count is
+of inputs, an input
 once for each translation run on it, of distinct inputs, of groups or of
 translations, and says which.  A translation with no divergence has none on
 these inputs, which does not show it correct.
@@ -5938,8 +5911,12 @@ neither zero nor aligned gives the function a pointer to nothing.  The function
 writes through it, so the call is undefined whichever side of it traps.
 
 **Defects.** `bench/battery01/migration-causes.json` has an entry for each cause,
-with an `id`, the `cause` and its `defects`, each a test case and what differs, or
-a trap and its place.  The id leads a paragraph here.  A defect in no entry, an
+with an `id`, the `cause` and its `defects`, each a test case and what differs,
+or a trap and its place.  What differs is the outcomes, a stream, the first
+field that differs, or every field whose NaN's bits alone differ followed by
+`nan bits`, each as a path without an element's index; so an entry for a NaN's
+bits in a field explains no other difference there.  The id leads a paragraph
+here.  A defect in no entry, an
 entry's defect that is not found, an id with no paragraph and a paragraph with no
 entry are unexplained: each is printed, and the command exits 1.
 

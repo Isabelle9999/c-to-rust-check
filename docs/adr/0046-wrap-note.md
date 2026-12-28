@@ -1,6 +1,6 @@
 # 0046 Where unsigned arithmetic wrapped
 
-Status: accepted, 2026-12-20
+Status: accepted, 2026-12-20; withdrawn by 0048, which removed the note
 
 ## Context
 

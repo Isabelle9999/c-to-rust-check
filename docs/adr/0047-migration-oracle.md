@@ -1,6 +1,7 @@
 # 0047 The migration oracle's inputs, native runs, classes and reproducers
 
-Status: accepted, 2026-12-20
+Status: accepted, 2026-12-20; its inputs, the policy's kinds, the defects'
+keys and the files changed by 0048
 
 ## Context
 
@@ -169,8 +170,11 @@ The classes:
 - **The policy**, `bench/battery01/policy.json`, is the list of differences a
   reader has agreed to, each with an id, a kind and a sentence. An entry is
   applied where its condition is observed, and nowhere else. `float-tolerance`
-  needs every difference within its value by the runner's rule; `wrap-panic`
-  needs a panic whose whole message is Rust's overflow check of an addition,
+  needs every difference within its value by the runner's rule: |a - b| at most
+  1e-6, or at most the field type's machine epsilon (f32's for a float, f64's
+  for a double) times the larger magnitude, the difference rounded to the type,
+  which is the runner's `approx::Relative::default().epsilon(1e-6)` and not a
+  ratio of 1e-6; `wrap-panic` needs a panic whose whole message is Rust's overflow check of an addition,
   subtraction, multiplication or negation, and a wrap that the semantics notes
   outside the driver. A NaN of
   other bits is not taken with the tolerance: the runner's rule takes no NaN as

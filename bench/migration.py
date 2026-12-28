@@ -20,12 +20,15 @@ writes nothing and also exits 1, printing a unified diff, when a file is not
 what the run gives, is missing or is one too many; with test cases named, only
 their files are looked at.
 
-Each test case gets the same inputs on every run: _SHARES
-seeded byte files for its runner's --fuzzed, named s0001 and on, then the
-runner's --zero and a --pattern of each size in _PATTERNS. A file is raw random
-bytes, or the bytes of a state drawn by its types, or those of a public
-vector's input state with one or two fields drawn again. Files that decode to
-one state are one input, under the first one's name.
+Each test case gets the same inputs on every run: the input state of each
+public vector, named vec_<its file's name>, the runner's --zero and a --pattern
+of each size in _PATTERNS, then seeded byte files for its runner's --fuzzed,
+named s0001 and on, until it has _COUNT distinct inputs, or every state where it
+has no more. A file is raw random bytes, or the bytes of a state drawn by its
+types, or those of a public vector's input state with one or two fields drawn
+again, in _SHARES's parts of each thousand; where the states are no more than
+_COUNT, the files are every state in turn. Files that decode to one state are
+one input, under the first one's name.
 
 The runner builds its state from the bytes by the arbitrary crate, at the
 version bench/battery01/locks/runner.lock pins; decode does the same here, so the
@@ -70,8 +73,8 @@ for all its translations, and is for each of them the first of these that holds:
 - agrees, exact;
 - unjudged, the program rejected or a limit reached;
 - accepted, a difference that an entry of bench/battery01/policy.json names,
-  its condition seen: floats within its tolerance, or an overflow panic where
-  the function's unsigned arithmetic wrapped;
+  its condition seen: floats within its tolerance, or streams that are the C's
+  bytes as UTF-8 text, each invalid sequence U+FFFD, the rest the same;
 - divergence, a difference only in a value C leaves open, which _OPEN has by
   hand, or in a nan's bits, among them and noted in its group.
 Where the semantics gives no result, what the compiled C did is told, and the
@@ -109,6 +112,7 @@ import difflib
 import functools
 import glob
 import hashlib
+import itertools
 import json
 import math
 import multiprocessing
@@ -188,8 +192,12 @@ from translations import (
 _VERSION = 1
 _SEED = 20261220
 
-# of a program's files; a program with no vector has shaped ones for them
+# distinct inputs a test case gets, where it has as many states
+_COUNT = 1000
+# the files it draws in each thousand; with no vector shaped ones for them
 _SHARES = {"raw": 100, "shaped": 600, "vector": 300}
+# files drawn for each distinct input wanted, at most
+_DRAWS = 50
 
 # bytes of a raw file
 _RAW = (1, 4, 16, 64, 256, 1024, 4096)
@@ -310,24 +318,15 @@ _OUT = os.path.join(_ROOT, "bench", "battery01")
 _MD, _EACH, _REPROS = "migration.md", "migration", "reproducers"
 _MB = 1 << 20
 
-# the kinds of accepted differences whose condition is observed here, and
-# whether each has a value
-_APPLIED = {"float-tolerance": True, "wrap-panic": False}
-# the others, and the condition
-_UNSEEN = {
-    "sentinel-err": "that the C's value is a sentinel",
-    "null-panic": "that an allocation gives the C a null pointer",
-    "bytes-text": "that the C's bytes are text",
-}
+# the kinds of accepted differences, each with its condition observed here,
+# and whether each has a value
+_APPLIED = {"float-tolerance": True, "bytes-text": False}
 
 # the classes of an input that does not simply agree, in the order decided
 _CLASSES = (
     *("undefined", "unjudged", "semantics defect"),
     *("accepted", "divergence"),
 )
-
-# a panic of rust's own checks of arithmetic, the wraps of unsigned c
-_OVERFLOW = re.compile(r"panic attempt to (add|subtract|multiply|negate) with overflow")
 
 # what a test case prints that C leaves unspecified, the rest of the line in the
 # group, and the clause: a difference there alone is still a divergence, noted
@@ -407,6 +406,9 @@ class Cmp(NamedTuple):
     varies: str = ""
     # whether only what _OPEN has differs
     open: bool = False
+    # whether the translation's streams are the c's as utf-8 text, each
+    # invalid sequence U+FFFD, and the rest the same
+    text: bool = False
     # one of _CLASSES, agrees, or none before classify
     cls: str = ""
     # the policy entry that accepts it
@@ -427,9 +429,8 @@ class Sem(NamedTuple):
     why: str = ""
     j2: str = ""
     loc: str = ""
-    # a defined run's outcome, and where its unsigned arithmetic wrapped
+    # a defined run's outcome
     out: Out | None = None
-    wraps: tuple[str, ...] = ()
 
     def says(self) -> str:
         """Every part but a defined run's."""
@@ -484,6 +485,8 @@ class Case(NamedTuple):
     # its files by their names under _REPROS
     repros: list[tuple[Repro, bool, str]]
     made: dict[str, bytes]
+    # how many states it has
+    space: float = math.inf
 
 
 # a group's check of a state: both sides' outcomes and their comparison where it
@@ -696,30 +699,105 @@ class _Draw:
         return vals
 
 
-def make_files(
+def draw_files(
     r: Runner, name: str, vecs: list[dict[str, Any]], seed: int = _SEED
-) -> dict[str, bytes]:
-    """Test case name's byte files by their names, vecs the input states of
-    its vectors."""
+) -> Iterator[bytes]:
+    """Test case name's byte files, without end, vecs the input states of its
+    vectors: in each thousand, _SHARES's parts in turn."""
     d = _Draw(r, name, seed)
-    out: list[bytes] = []
-    for k, n in _SHARES.items():
-        for _ in range(n):
-            if k == "raw":
-                out.append(d.raw())
-            else:
-                again = k == "vector" and vecs and r.fields
-                vals = d.again(d.pick(vecs)) if again else d.shaped()
-                out.append(encode(r, vals, name))
-    return {f"s{i:04}": b for i, b in enumerate(out, 1)}
+    while True:
+        for k, n in _SHARES.items():
+            for _ in range(n):
+                if k == "raw":
+                    yield d.raw()
+                else:
+                    again = k == "vector" and vecs and r.fields
+                    vals = d.again(d.pick(vecs)) if again else d.shaped()
+                    yield encode(r, vals, name)
+
+
+def make_files(
+    r: Runner, name: str, vecs: list[dict[str, Any]], seed: int = _SEED, n: int = 1000
+) -> dict[str, bytes]:
+    """draw_files's first n by their names."""
+    fs = itertools.islice(draw_files(r, name, vecs, seed), n)
+    return {f"s{i:04}": b for i, b in enumerate(fs, 1)}
+
+
+def space(r: Runner, fs: Fields | None = None) -> float:
+    """How many states of a runner there are, or of the fields fs; inf where
+    a Vec or a string has no bound."""
+
+    def one(t: Ty) -> float:
+        k = t[0]
+        if k in _INTS:
+            return 1 << _INTS[k][0]
+        if k in _FLOATS:
+            return 1 << 8 * struct.calcsize(_FLOATS[k])
+        if k == "bool":
+            return 2
+        if k in ("Vec", "CString"):
+            return math.inf
+        if k == "Option":
+            return 1 + one(t[1])
+        if k == "enum":
+            return len(r.enums[t[1]])
+        if k == "struct":
+            return space(r, r.structs[t[1]])
+        if k == "[]":
+            return one(t[1]) ** t[2]
+        _stop(f"no size for type {k}")
+
+    out = 1
+    for _, t in r.fields if fs is None else fs:
+        # an integer, which no float holds
+        x = one(t)
+        if x == math.inf:
+            return x
+        out *= x
+    return out
+
+
+def every(r: Runner, fs: Fields | None = None) -> Iterator[dict[str, Any]]:
+    """Each state of a runner, or of the fields fs, where it has few."""
+
+    def one(t: Ty) -> list[Any]:
+        k = t[0]
+        if k in _INTS:
+            bits, signed = _INTS[k]
+            low = -(1 << bits - 1) if signed else 0
+            return list(range(low, low + (1 << bits)))
+        if k == "bool":
+            return [0, 1]
+        if k == "Option":
+            return [None, *one(t[1])]
+        if k == "enum":
+            return list(range(len(r.enums[t[1]])))
+        if k == "struct":
+            return list(every(r, r.structs[t[1]]))
+        if k == "[]":
+            # of none, the empty one, whatever the element
+            es = one(t[1]) if t[2] else []
+            return [list(v) for v in itertools.product(es, repeat=t[2])]
+        _stop(f"no states of type {k}")
+
+    fs = r.fields if fs is None else fs
+    for vs in itertools.product(*(one(t) for _, t in fs)):
+        yield dict(zip([f for f, _ in fs], vs))
 
 
 def make_inputs(
-    r: Runner, name: str, vecs: list[dict[str, Any]], seed: int = _SEED
+    r: Runner, name: str, vecs: dict[str, dict[str, Any]], seed: int = _SEED
 ) -> tuple[int, list[Input]]:
-    """How many files a test case has, the runner's own options counted, and
-    its distinct inputs, each the first file of its state."""
-    files = [(n, [], b) for n, b in make_files(r, name, vecs, seed).items()]
+    """How many files a test case has, the runner's own options and its
+    vectors, by their names, counted, and its distinct inputs, each the first
+    file of its state: _COUNT, or every state where it has fewer."""
+    files: list[tuple[str, list[str], bytes]] = []
+    for k, v in vecs.items():
+        b = encode(r, v, name)
+        if not re.fullmatch(r"\w+", k) or decode(r, b, name) != v:
+            _stop(f"{name}/{k}: not a name, or its state not its bytes' state")
+        files.append((f"vec_{k}", [], b))
     files.append(("zero", ["--zero"], b""))
     for n in _PATTERNS:
         files.append((f"pattern{n}", ["--pattern", str(n)], b"U" * n))
@@ -727,6 +805,20 @@ def make_inputs(
     for n, opt, b in files:
         x = Input(n, opt, b, decode(r, b, name))
         got.setdefault(write_text(r, x.state), x)
+    want = min(_COUNT, space(r))
+    if want < _COUNT:
+        more = (encode(r, v, name) for v in every(r))
+    else:
+        more = draw_files(r, name, list(vecs.values()), seed)
+    i = 0
+    while len(got) < want:
+        b = next(more, None)
+        i += 1
+        if b is None or i > _DRAWS * _COUNT:
+            _stop(f"{name}: {len(got)} distinct inputs after {i - 1} files")
+        x = Input(f"s{i:04}", [], b, decode(r, b, name))
+        got.setdefault(write_text(r, x.state), x)
+        files.append((x.name, [], b))
     return len(files), list(got.values())
 
 
@@ -1008,15 +1100,13 @@ def _entries(path: str) -> list[Any]:
 
 def read_policy(path: str) -> dict[str, Entry]:
     """The policy file's entries by their kinds, each {id, kind, why}, and value
-    where the kind has one; stops on any other shape, and on a kind whose
-    condition is not observed here, which would accept what it should not."""
+    where the kind has one; stops on any other shape, and on a kind with no
+    condition observed here, which would accept what it should not."""
     out: dict[str, Entry] = {}
     for e in _entries(path):
         kind = e.get("kind") if isinstance(e, dict) else None
-        if not isinstance(kind, str) or kind not in _APPLIED | _UNSEEN:
+        if not isinstance(kind, str) or kind not in _APPLIED:
             _stop(f"{path}: entry {e!r} has no known kind")
-        if kind in _UNSEEN:
-            _stop(f"{path}: {kind}: it is not observed here {_UNSEEN[kind]}")
         keys = {"id", "kind", "why"} | ({"value"} if _APPLIED[kind] else set())
         if set(e) != keys:
             _stop(f"{path}: entry {e!r} is not {{{', '.join(sorted(keys))}}}")
@@ -1093,8 +1183,7 @@ def ask_sem(src: str, text: str, at: str, run: SemRun = _run_sem) -> Sem:
         # a native run has no more
         return Sem("limit", "output")
     out = read_native(rep["status"] & 255, False, rep["stdout"], rep["stderr"])
-    wraps = tuple(_rel(w, src) for w in rep.get("wraps", []))
-    return Sem("defined", out=out, wraps=wraps)
+    return Sem("defined", out=out)
 
 
 def ask_sems(
@@ -1171,8 +1260,9 @@ def find_wrong(
     r: Runner, outs: list[Out], sem: Sem, n: str, causes: dict[str, str]
 ) -> str:
     """What is wrong in the semantics' verdict on an input of test case n: what
-    the compiled C has that a defined result has not, its outcome, its output
-    or a field, or a trap that causes has; empty when nothing is."""
+    the compiled C has that a defined result has not, its outcome, its output,
+    the first field that differs or every one whose nan's bits alone do, as
+    _what has them, or a trap that causes has; empty when nothing is."""
     if sem.out is None:
         trap = f"{sem.why} at {sem.loc}"
         return trap if f"{n}: {trap}" in causes else ""
@@ -1183,7 +1273,9 @@ def find_wrong(
         return ""
     if d.kind == "outcome":
         return f"{outs[0].says()} not {sem.out.says()}"
-    return re.split(r"[.[]", d.ds[0][0])[0] if d.kind in ("state", "nan") else d.kind
+    if d.kind == "nan":
+        return ", ".join([*dict.fromkeys(_field(w) for w, _, _ in d.ds), "nan bits"])
+    return _what(d) if d.kind == "state" else d.kind
 
 
 def find_all(
@@ -1232,14 +1324,11 @@ def classify(d: Cmp, f: Found | None, pol: dict[str, Entry]) -> Cmp:
         return d._replace(cls="agrees")
     if f.sem.out is None:
         return d._replace(cls="unjudged")
-    tol, wrap = pol.get("float-tolerance"), pol.get("wrap-panic")
+    tol, text = pol.get("float-tolerance"), pol.get("bytes-text")
     if tol and d.kind == "tolerance":
         return d._replace(cls="accepted", entry=tol.id)
-    # the driver's own arithmetic is not the function's
-    own = [w for w in f.sem.wraps if not w.startswith("main.c:")]
-    ovf = d.kind == "outcome" and _OVERFLOW.fullmatch(d.ds[0][2])
-    if wrap and own and ovf:
-        return d._replace(cls="accepted", entry=wrap.id)
+    if text and d.text:
+        return d._replace(cls="accepted", entry=text.id)
     return d._replace(cls="divergence")
 
 
@@ -1280,6 +1369,11 @@ def _nans(
     return {f: value(t, a[f], b[f], f) for f, t in r.fields}, ds
 
 
+def _lossy(b: bytes) -> bytes:
+    """Bytes as UTF-8 text, each invalid sequence U+FFFD."""
+    return b.decode("utf-8", "replace").encode()
+
+
 def compare_out(
     r: Runner,
     c: Out,
@@ -1296,6 +1390,8 @@ def compare_out(
         return Cmp("outcome", [("", c.says(), t.says())])
     # without what is open
     u, v = (z._replace(own=free.sub(rb"\1", z.own)) if free else z for z in (c, t))
+    # the c's bytes as rust's String::from_utf8_lossy has them
+    lossy = (_lossy(c.own), _lossy(c.err), c.state) == (t.own, t.err, t.state)
     for k, x, y in (("stdout", c.own, t.own), ("stderr", c.err, t.err)):
         if x != y:
             xs, ys = x.split(b"\n"), y.split(b"\n")
@@ -1304,7 +1400,7 @@ def compare_out(
             both = [z.own.split(b"\n") for z in (u, v)] if cut else [xs, ys]
             j = len(os.path.commonprefix(both))
             a, b = (ascii(b"\n".join(z[j : j + 1]))[1:] for z in (xs, ys))
-            return Cmp(k, [(f"line {j + 1}", a, b)], open=u == v)
+            return Cmp(k, [(f"line {j + 1}", a, b)], open=u == v, text=lossy)
     a, b = read_state(r, c.state, at), read_state(r, t.state, at)
     if a is None or b is None:
         return Cmp("state", [("", ascii(c.state), ascii(t.state))])
@@ -1330,7 +1426,8 @@ def judge(
     # a nan's bits are accepted by no entry
     rank = ["exact", "tolerance", "nan"]
     worst = max(
-        both, key=lambda d: rank.index(d.kind) if d.kind in rank else 9 - d.open
+        both,
+        key=lambda d: rank.index(d.kind) if d.kind in rank else 9 - d.open - d.text,
     )
     side = "c" if cs[0] != cs[1] else "translation" if ts[0] != ts[1] else ""
     return worst._replace(varies=side)
@@ -1430,8 +1527,13 @@ def _what(d: Cmp) -> str:
         return " not ".join(v.split(" ")[0] for v in (t, c))
     if d.kind in ("stdout", "stderr"):
         return f"{d.kind}, open value" if d.open else d.kind
-    w = re.sub(r"\[\d+\]", "", where) or "state"
+    w = _field(where)
     return f"{w}, nan bits" if d.kind == "nan" else w
+
+
+def _field(where: str) -> str:
+    """A field's path without an element's index."""
+    return re.sub(r"\[\d+\]", "", where) or "state"
 
 
 def _digits(fmt: str, v: int) -> Iterator[tuple[int, int, int]]:
@@ -1677,7 +1779,7 @@ def reduce_all(
     group asks."""
     tol = pol.get("float-tolerance")
     eps = tol.value if tol else None
-    # a run that wrapped nowhere: what diverges under it alone is worth asking
+    # a defined run: what diverges under it alone is worth asking
     plain = Found(Sem("defined", out=Out("returned")), "")
     free, _ = _OPEN.get(n, (None, ""))
     sems: dict[str, Future[Sem]] = {}
@@ -1711,8 +1813,28 @@ def reduce_all(
         return list(pool.map(lambda a: one(*a), todo))
 
 
+class _Line(dict[str, Any]):
+    """An object _dump writes on one line."""
+
+
 def _dump(v: dict[str, Any]) -> bytes:
-    return (json.dumps(v, indent=2) + "\n").encode()
+    """JSON with a key a line, an array on one line, or of objects an object a
+    line, and a _Line on one."""
+
+    def one(x: Any, pad: str) -> str:
+        if isinstance(x, _Line) or not isinstance(x, (dict, list)) or not x:
+            return json.dumps(x)
+        if isinstance(x, list):
+            if not any(isinstance(e, dict) for e in x):
+                return json.dumps(x)
+            es = ",\n".join(f"{pad}  {json.dumps(e)}" for e in x)
+            return f"[\n{es}\n{pad}]"
+        ks = ",\n".join(
+            f"{pad}  {json.dumps(k)}: {one(y, pad + '  ')}" for k, y in x.items()
+        )
+        return f"{{\n{ks}\n{pad}}}"
+
+    return (one(v, "") + "\n").encode()
 
 
 def make_repro(r: Runner, p: Repro) -> dict[str, bytes]:
@@ -1909,10 +2031,11 @@ def run_cases(
         done: dict[str, list[Cmp]] = {}
         for n, main_rs, vs in libs:
             r = read_runner(main_rs, n)
-            vecs = []
+            vecs = {}
             for p in vs:
                 at = f"{n}/{os.path.basename(p)}"
-                vecs.append(read_json(r, load_lib_vector(p, at)["lib_state_in"], at))
+                k = os.path.splitext(os.path.basename(p))[0]
+                vecs[k] = read_json(r, load_lib_vector(p, at)["lib_state_in"], at)
             files, xs = make_inputs(r, n, vecs)
             lib = build_c(cases[n], n)
             own = functools.partial(run_input, exes[n], cases[n], r)
@@ -1930,7 +2053,7 @@ def run_cases(
                     to = "translated_rust", "target", "release"
                     dirs[at] = os.path.join(out, at, *to)
             names = [x.name for x in xs]
-            report[n] = Case(files, names, [], [], [], trans, {}, [], {})
+            report[n] = Case(files, names, [], [], [], trans, {}, [], {}, space(r))
             if not dirs:
                 continue
             td = os.path.join(work, "c", n)
@@ -1973,7 +2096,16 @@ def run_cases(
                         unx.append([p.name(), f"not confirmed by the runner, {says}"])
             late_ = [s.x.name for s in late]
             report[n] = Case(
-                files, names, given, late_, refused, trans, found, repros, made
+                files,
+                names,
+                given,
+                late_,
+                refused,
+                trans,
+                found,
+                repros,
+                made,
+                space(r),
             )
             got[n] = {f.wrong for f in found.values() if f.wrong}
         for i, what in enumerate(("translator", "test case") if every else ()):
@@ -2039,26 +2171,38 @@ def _files(case: Case, p: Repro) -> list[str]:
 def render_case(
     n: str, case: Case, trs: dict[str, Trans], cols: list[str], causes: dict[str, str]
 ) -> bytes:
-    """Test case n's file: every input of each translation in its class, as
-    ranges, each accepted one with its entry and both sides' values, each group
-    with its reproducer, each undefined input with its label and each unjudged
-    one with its verdict, what the compiled C did and the sanitizer's check, and
-    the inputs that are a defect of the semantics."""
+    """Test case n's file: every input of each translation in its class but
+    exact, as ranges, the classes most translations have once and a
+    translation's own where they differ, each accepted input with its entry
+    and both sides' values, each group with its reproducer, each undefined
+    input with its label and each unjudged one with its verdict, what the
+    compiled C did and the sanitizer's check, and the inputs that are a defect
+    of the semantics; an input a line."""
+    maps: dict[str, str] = {}
+    for at, (k, _, ds) in case.trans.items():
+        if k == "run":
+            split: dict[str, list[str]] = {c: [] for c in cols[1:]}
+            for x, d in zip(case.given, ds):
+                if d.cls != "agrees":
+                    split[_key(d)].append(x)
+            maps[at] = json.dumps({c: _ranges(xs) for c, xs in split.items()})
+    # the first of those most have
+    most = collections.Counter(maps.values()).most_common(1)
     own: dict[str, Any] = {}
     for at, (k, why, ds) in case.trans.items():
         row: dict[str, Any] = {"published": "pass" if trs[at].passed else "fail"}
         row["outcome"] = k
         if k == "run":
-            split: dict[str, list[str]] = {c: [] for c in cols}
-            for x, d in zip(case.given, ds):
-                split[_key(d)].append(x)
             row["inputs run"] = len(ds)
-            row["classes"] = {c: _ranges(xs) for c, xs in split.items()}
-            row["accepted"] = {
-                x: {"entry": d.entry, "values": [list(v) for v in d.ds]}
+            if maps[at] != most[0][0]:
+                row["classes"] = json.loads(maps[at])
+            acc = {
+                x: _Line(entry=d.entry, values=[list(v) for v in d.ds])
                 for x, d in zip(case.given, ds)
                 if d.cls == "accepted"
             }
+            if acc:
+                row["accepted"] = acc
         else:
             row["why"] = why
         own[at.split("/")[0]] = row
@@ -2095,17 +2239,19 @@ def render_case(
         elif f.sem.out is None:
             did, check = f.did.rsplit("; ", 1)
             if f.sem.kind == "undefined":
-                undef[k] = {"trap": f.sem.why, "j2": f.sem.j2, "loc": f.sem.loc}
+                undef[k] = _Line(trap=f.sem.why, j2=f.sem.j2, loc=f.sem.loc)
                 undef[k] |= {"did": did, "check": check}
             else:
-                unj[k] = {"verdict": f.sem.says(), "did": did, "check": check}
+                unj[k] = _Line(verdict=f.sem.says(), did=did, check=check)
     v = {
         "test case": n,
         "files": case.files,
+        "state space": case.space if case.space < 1 << 64 else "more than 2^64",
         "distinct inputs": len(case.names),
         "given to the translations": _ranges(case.given),
         "the C does not finish": _ranges(case.late),
         "refused by the driver": _ranges(case.refused),
+        **({"classes": json.loads(most[0][0])} if most else {}),
         "translations": own,
         "divergence groups": groups,
         "undefined": undef,
@@ -2184,7 +2330,9 @@ def render(
         "",
         f"- Rust, where a translation names none: {_RUST}",
         f"- where its feature gates are all {', '.join(sorted(_STABLE))}: {_NIGHTLY}",
-        f"- generator: version {_VERSION}, seed {_SEED}",
+        f"- generator: version {_VERSION}, seed {_SEED}, {_num(_COUNT)} distinct inputs"
+        " a test case, or every state where it has fewer, each public vector's among"
+        " them",
     ]
     says = {
         "test cases": len(report),
@@ -2320,8 +2468,9 @@ def render(
         "",
         "A row a translation and an entry: its accepted inputs, the first of them, its"
         " first value within the",
-        "tolerance or its outcome, both sides' exact bits or text, and the largest"
-        " absolute difference of a float.",
+        "tolerance or its stream's first line that differs, both sides' exact bits or"
+        " text, and the largest absolute",
+        "difference of a float.",
         f"Each input is in {_EACH}/<test case>.json with every value that differs.",
     ]
     lines += ["", "## Unjudged differences", ""]
