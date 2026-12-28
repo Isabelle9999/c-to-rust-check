@@ -1,66 +1,47 @@
 {
   "test case": "013_poor_quality_addition_lib",
-  "files": 1005,
+  "files": 6,
+  "state space": 1,
   "distinct inputs": 1,
-  "given to the translations": "s0001",
+  "given to the translations": "vec_test",
   "the C does not finish": "",
   "refused by the driver": "",
+  "classes": {
+    "accepted by P1": "",
+    "accepted by P2": "",
+    "undefined": "",
+    "unjudged": "",
+    "semantics defect": "",
+    "divergence": ""
+  },
   "translations": {
     "c2rust": {
       "published": "pass",
       "outcome": "run",
-      "inputs run": 1,
-      "classes": {
-        "exact": "s0001",
-        "accepted by P1": "",
-        "undefined": "",
-        "unjudged": "",
-        "semantics defect": "",
-        "divergence": ""
-      },
-      "accepted": {}
+      "inputs run": 1
     },
     "c2saferrust": {
       "published": "fail",
       "outcome": "run",
       "inputs run": 1,
       "classes": {
-        "exact": "",
         "accepted by P1": "",
+        "accepted by P2": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
-        "divergence": "s0001"
-      },
-      "accepted": {}
+        "divergence": "vec_test"
+      }
     },
     "claude": {
       "published": "pass",
       "outcome": "run",
-      "inputs run": 1,
-      "classes": {
-        "exact": "s0001",
-        "accepted by P1": "",
-        "undefined": "",
-        "unjudged": "",
-        "semantics defect": "",
-        "divergence": ""
-      },
-      "accepted": {}
+      "inputs run": 1
     },
     "claude-combined": {
       "published": "pass",
       "outcome": "run",
-      "inputs run": 1,
-      "classes": {
-        "exact": "s0001",
-        "accepted by P1": "",
-        "undefined": "",
-        "unjudged": "",
-        "semantics defect": "",
-        "divergence": ""
-      },
-      "accepted": {}
+      "inputs run": 1
     },
     "claude-cross-prompt": {
       "published": "fail",
@@ -75,100 +56,37 @@
     "claude-no-features": {
       "published": "pass",
       "outcome": "run",
-      "inputs run": 1,
-      "classes": {
-        "exact": "s0001",
-        "accepted by P1": "",
-        "undefined": "",
-        "unjudged": "",
-        "semantics defect": "",
-        "divergence": ""
-      },
-      "accepted": {}
+      "inputs run": 1
     },
     "claude-no-iter": {
       "published": "pass",
       "outcome": "run",
-      "inputs run": 1,
-      "classes": {
-        "exact": "s0001",
-        "accepted by P1": "",
-        "undefined": "",
-        "unjudged": "",
-        "semantics defect": "",
-        "divergence": ""
-      },
-      "accepted": {}
+      "inputs run": 1
     },
     "claude-no-subtask": {
       "published": "pass",
       "outcome": "run",
-      "inputs run": 1,
-      "classes": {
-        "exact": "s0001",
-        "accepted by P1": "",
-        "undefined": "",
-        "unjudged": "",
-        "semantics defect": "",
-        "divergence": ""
-      },
-      "accepted": {}
+      "inputs run": 1
     },
     "codex-gpt54": {
       "published": "pass",
       "outcome": "run",
-      "inputs run": 1,
-      "classes": {
-        "exact": "s0001",
-        "accepted by P1": "",
-        "undefined": "",
-        "unjudged": "",
-        "semantics defect": "",
-        "divergence": ""
-      },
-      "accepted": {}
+      "inputs run": 1
     },
     "codex-gpt55": {
       "published": "pass",
       "outcome": "run",
-      "inputs run": 1,
-      "classes": {
-        "exact": "s0001",
-        "accepted by P1": "",
-        "undefined": "",
-        "unjudged": "",
-        "semantics defect": "",
-        "divergence": ""
-      },
-      "accepted": {}
+      "inputs run": 1
     },
     "gemini-3.1-pro-preview": {
       "published": "pass",
       "outcome": "run",
-      "inputs run": 1,
-      "classes": {
-        "exact": "s0001",
-        "accepted by P1": "",
-        "undefined": "",
-        "unjudged": "",
-        "semantics defect": "",
-        "divergence": ""
-      },
-      "accepted": {}
+      "inputs run": 1
     },
     "gpt-5.4": {
       "published": "pass",
       "outcome": "run",
-      "inputs run": 1,
-      "classes": {
-        "exact": "s0001",
-        "accepted by P1": "",
-        "undefined": "",
-        "unjudged": "",
-        "semantics defect": "",
-        "divergence": ""
-      },
-      "accepted": {}
+      "inputs run": 1
     },
     "kimi": {
       "published": "fail",
@@ -178,30 +96,12 @@
     "kiro": {
       "published": "pass",
       "outcome": "run",
-      "inputs run": 1,
-      "classes": {
-        "exact": "s0001",
-        "accepted by P1": "",
-        "undefined": "",
-        "unjudged": "",
-        "semantics defect": "",
-        "divergence": ""
-      },
-      "accepted": {}
+      "inputs run": 1
     },
     "laertes": {
       "published": "pass",
       "outcome": "run",
-      "inputs run": 1,
-      "classes": {
-        "exact": "s0001",
-        "accepted by P1": "",
-        "undefined": "",
-        "unjudged": "",
-        "semantics defect": "",
-        "divergence": ""
-      },
-      "accepted": {}
+      "inputs run": 1
     },
     "smartc2rust": {
       "published": "fail",
@@ -210,23 +110,7 @@
     }
   },
   "divergence groups": [
-    {
-      "translator": "c2saferrust",
-      "group": 1,
-      "differs": "stdout",
-      "note": "",
-      "inputs": 1,
-      "names": "s0001",
-      "reduced from": "s0001",
-      "where": "stdout line 6",
-      "the C": "'0'",
-      "the translation": "'2'",
-      "reproducer": [
-        "reproducers/c2saferrust/013_poor_quality_addition_lib.json"
-      ],
-      "the runner": "fail",
-      "stopped at the bound": false
-    }
+    {"translator": "c2saferrust", "group": 1, "differs": "stdout", "note": "", "inputs": 1, "names": "vec_test", "reduced from": "vec_test", "where": "stdout line 6", "the C": "'0'", "the translation": "'2'", "reproducer": ["reproducers/c2saferrust/013_poor_quality_addition_lib.json"], "the runner": "fail", "stopped at the bound": false}
   ],
   "undefined": {},
   "unjudged": {},

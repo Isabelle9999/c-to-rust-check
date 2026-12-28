@@ -106,6 +106,7 @@ commit: 37960ee08a7c644ee66e29855eca33903f702e67
 fuel: 1000000
 
 - unmarked UB: 75
+- pass, unmarked UB in detection mode: 75
 - pass: 735
 - fail: 0
 - rejected: 223

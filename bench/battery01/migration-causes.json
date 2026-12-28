@@ -13,7 +13,8 @@
     "id": "S2",
     "cause": "an addition of two NaNs, the second a product, gives the first where gcc gives the second",
     "defects": [
-      "to_barycentric_lib: returns"
+      "to_barycentric_lib: returns.x, nan bits",
+      "to_barycentric_lib: returns.y, nan bits"
     ]
   }
 ]

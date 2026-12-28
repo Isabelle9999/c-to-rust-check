@@ -1,66 +1,39 @@
 {
   "test case": "ima_parse_lib",
-  "files": 1005,
-  "distinct inputs": 988,
-  "given to the translations": "s0001-s0072 s0074-s0732 s0734-s0786 s0788-s0823 s0825-s0869 s0871-s0877 s0879-s0902 s0905-s0906 s0909-s0920 s0922-s0924 s0926-s0939 s0941-s0971 s0973-s0974 s0976-s0988 s0990-s0993 s0995-s1000 zero pattern16 pattern64 pattern256 pattern1024",
+  "files": 1017,
+  "state space": "more than 2^64",
+  "distinct inputs": 1000,
+  "given to the translations": "vec_r1 vec_r2 vec_r3 vec_r4 vec_r5 zero pattern16 pattern64 pattern256 pattern1024 s0001-s0072 s0074-s0732 s0734-s0786 s0788-s0823 s0825-s0869 s0871-s0877 s0879-s0902 s0905-s0906 s0909-s0920 s0922-s0924 s0926-s0939 s0941-s0971 s0973-s0974 s0976-s0988 s0990-s0993 s0995-s1007",
   "the C does not finish": "",
   "refused by the driver": "",
+  "classes": {
+    "accepted by P1": "",
+    "accepted by P2": "",
+    "undefined": "",
+    "unjudged": "",
+    "semantics defect": "",
+    "divergence": ""
+  },
   "translations": {
     "c2rust": {
       "published": "pass",
       "outcome": "run",
-      "inputs run": 988,
-      "classes": {
-        "exact": "s0001-s0072 s0074-s0732 s0734-s0786 s0788-s0823 s0825-s0869 s0871-s0877 s0879-s0902 s0905-s0906 s0909-s0920 s0922-s0924 s0926-s0939 s0941-s0971 s0973-s0974 s0976-s0988 s0990-s0993 s0995-s1000 zero pattern16 pattern64 pattern256 pattern1024",
-        "accepted by P1": "",
-        "undefined": "",
-        "unjudged": "",
-        "semantics defect": "",
-        "divergence": ""
-      },
-      "accepted": {}
+      "inputs run": 1000
     },
     "c2saferrust": {
       "published": "pass",
       "outcome": "run",
-      "inputs run": 988,
-      "classes": {
-        "exact": "s0001-s0072 s0074-s0732 s0734-s0786 s0788-s0823 s0825-s0869 s0871-s0877 s0879-s0902 s0905-s0906 s0909-s0920 s0922-s0924 s0926-s0939 s0941-s0971 s0973-s0974 s0976-s0988 s0990-s0993 s0995-s1000 zero pattern16 pattern64 pattern256 pattern1024",
-        "accepted by P1": "",
-        "undefined": "",
-        "unjudged": "",
-        "semantics defect": "",
-        "divergence": ""
-      },
-      "accepted": {}
+      "inputs run": 1000
     },
     "claude": {
       "published": "pass",
       "outcome": "run",
-      "inputs run": 988,
-      "classes": {
-        "exact": "s0001-s0072 s0074-s0732 s0734-s0786 s0788-s0823 s0825-s0869 s0871-s0877 s0879-s0902 s0905-s0906 s0909-s0920 s0922-s0924 s0926-s0939 s0941-s0971 s0973-s0974 s0976-s0988 s0990-s0993 s0995-s1000 zero pattern16 pattern64 pattern256 pattern1024",
-        "accepted by P1": "",
-        "undefined": "",
-        "unjudged": "",
-        "semantics defect": "",
-        "divergence": ""
-      },
-      "accepted": {}
+      "inputs run": 1000
     },
     "claude-combined": {
       "published": "pass",
       "outcome": "run",
-      "inputs run": 988,
-      "classes": {
-        "exact": "s0001-s0072 s0074-s0732 s0734-s0786 s0788-s0823 s0825-s0869 s0871-s0877 s0879-s0902 s0905-s0906 s0909-s0920 s0922-s0924 s0926-s0939 s0941-s0971 s0973-s0974 s0976-s0988 s0990-s0993 s0995-s1000 zero pattern16 pattern64 pattern256 pattern1024",
-        "accepted by P1": "",
-        "undefined": "",
-        "unjudged": "",
-        "semantics defect": "",
-        "divergence": ""
-      },
-      "accepted": {}
+      "inputs run": 1000
     },
     "claude-cross-prompt": {
       "published": "fail",
@@ -70,114 +43,42 @@
     "claude-minimal": {
       "published": "pass",
       "outcome": "run",
-      "inputs run": 988,
-      "classes": {
-        "exact": "s0001-s0072 s0074-s0732 s0734-s0786 s0788-s0823 s0825-s0869 s0871-s0877 s0879-s0902 s0905-s0906 s0909-s0920 s0922-s0924 s0926-s0939 s0941-s0971 s0973-s0974 s0976-s0988 s0990-s0993 s0995-s1000 zero pattern16 pattern64 pattern256 pattern1024",
-        "accepted by P1": "",
-        "undefined": "",
-        "unjudged": "",
-        "semantics defect": "",
-        "divergence": ""
-      },
-      "accepted": {}
+      "inputs run": 1000
     },
     "claude-no-features": {
       "published": "pass",
       "outcome": "run",
-      "inputs run": 988,
-      "classes": {
-        "exact": "s0001-s0072 s0074-s0732 s0734-s0786 s0788-s0823 s0825-s0869 s0871-s0877 s0879-s0902 s0905-s0906 s0909-s0920 s0922-s0924 s0926-s0939 s0941-s0971 s0973-s0974 s0976-s0988 s0990-s0993 s0995-s1000 zero pattern16 pattern64 pattern256 pattern1024",
-        "accepted by P1": "",
-        "undefined": "",
-        "unjudged": "",
-        "semantics defect": "",
-        "divergence": ""
-      },
-      "accepted": {}
+      "inputs run": 1000
     },
     "claude-no-iter": {
       "published": "pass",
       "outcome": "run",
-      "inputs run": 988,
-      "classes": {
-        "exact": "s0001-s0072 s0074-s0732 s0734-s0786 s0788-s0823 s0825-s0869 s0871-s0877 s0879-s0902 s0905-s0906 s0909-s0920 s0922-s0924 s0926-s0939 s0941-s0971 s0973-s0974 s0976-s0988 s0990-s0993 s0995-s1000 zero pattern16 pattern64 pattern256 pattern1024",
-        "accepted by P1": "",
-        "undefined": "",
-        "unjudged": "",
-        "semantics defect": "",
-        "divergence": ""
-      },
-      "accepted": {}
+      "inputs run": 1000
     },
     "claude-no-subtask": {
       "published": "pass",
       "outcome": "run",
-      "inputs run": 988,
-      "classes": {
-        "exact": "s0001-s0072 s0074-s0732 s0734-s0786 s0788-s0823 s0825-s0869 s0871-s0877 s0879-s0902 s0905-s0906 s0909-s0920 s0922-s0924 s0926-s0939 s0941-s0971 s0973-s0974 s0976-s0988 s0990-s0993 s0995-s1000 zero pattern16 pattern64 pattern256 pattern1024",
-        "accepted by P1": "",
-        "undefined": "",
-        "unjudged": "",
-        "semantics defect": "",
-        "divergence": ""
-      },
-      "accepted": {}
+      "inputs run": 1000
     },
     "codex-gpt54": {
       "published": "pass",
       "outcome": "run",
-      "inputs run": 988,
-      "classes": {
-        "exact": "s0001-s0072 s0074-s0732 s0734-s0786 s0788-s0823 s0825-s0869 s0871-s0877 s0879-s0902 s0905-s0906 s0909-s0920 s0922-s0924 s0926-s0939 s0941-s0971 s0973-s0974 s0976-s0988 s0990-s0993 s0995-s1000 zero pattern16 pattern64 pattern256 pattern1024",
-        "accepted by P1": "",
-        "undefined": "",
-        "unjudged": "",
-        "semantics defect": "",
-        "divergence": ""
-      },
-      "accepted": {}
+      "inputs run": 1000
     },
     "codex-gpt55": {
       "published": "pass",
       "outcome": "run",
-      "inputs run": 988,
-      "classes": {
-        "exact": "s0001-s0072 s0074-s0732 s0734-s0786 s0788-s0823 s0825-s0869 s0871-s0877 s0879-s0902 s0905-s0906 s0909-s0920 s0922-s0924 s0926-s0939 s0941-s0971 s0973-s0974 s0976-s0988 s0990-s0993 s0995-s1000 zero pattern16 pattern64 pattern256 pattern1024",
-        "accepted by P1": "",
-        "undefined": "",
-        "unjudged": "",
-        "semantics defect": "",
-        "divergence": ""
-      },
-      "accepted": {}
+      "inputs run": 1000
     },
     "gemini-3.1-pro-preview": {
       "published": "pass",
       "outcome": "run",
-      "inputs run": 988,
-      "classes": {
-        "exact": "s0001-s0072 s0074-s0732 s0734-s0786 s0788-s0823 s0825-s0869 s0871-s0877 s0879-s0902 s0905-s0906 s0909-s0920 s0922-s0924 s0926-s0939 s0941-s0971 s0973-s0974 s0976-s0988 s0990-s0993 s0995-s1000 zero pattern16 pattern64 pattern256 pattern1024",
-        "accepted by P1": "",
-        "undefined": "",
-        "unjudged": "",
-        "semantics defect": "",
-        "divergence": ""
-      },
-      "accepted": {}
+      "inputs run": 1000
     },
     "gpt-5.4": {
       "published": "pass",
       "outcome": "run",
-      "inputs run": 988,
-      "classes": {
-        "exact": "s0001-s0072 s0074-s0732 s0734-s0786 s0788-s0823 s0825-s0869 s0871-s0877 s0879-s0902 s0905-s0906 s0909-s0920 s0922-s0924 s0926-s0939 s0941-s0971 s0973-s0974 s0976-s0988 s0990-s0993 s0995-s1000 zero pattern16 pattern64 pattern256 pattern1024",
-        "accepted by P1": "",
-        "undefined": "",
-        "unjudged": "",
-        "semantics defect": "",
-        "divergence": ""
-      },
-      "accepted": {}
+      "inputs run": 1000
     },
     "kimi": {
       "published": "fail",
@@ -187,30 +88,12 @@
     "kiro": {
       "published": "pass",
       "outcome": "run",
-      "inputs run": 988,
-      "classes": {
-        "exact": "s0001-s0072 s0074-s0732 s0734-s0786 s0788-s0823 s0825-s0869 s0871-s0877 s0879-s0902 s0905-s0906 s0909-s0920 s0922-s0924 s0926-s0939 s0941-s0971 s0973-s0974 s0976-s0988 s0990-s0993 s0995-s1000 zero pattern16 pattern64 pattern256 pattern1024",
-        "accepted by P1": "",
-        "undefined": "",
-        "unjudged": "",
-        "semantics defect": "",
-        "divergence": ""
-      },
-      "accepted": {}
+      "inputs run": 1000
     },
     "laertes": {
       "published": "pass",
       "outcome": "run",
-      "inputs run": 988,
-      "classes": {
-        "exact": "s0001-s0072 s0074-s0732 s0734-s0786 s0788-s0823 s0825-s0869 s0871-s0877 s0879-s0902 s0905-s0906 s0909-s0920 s0922-s0924 s0926-s0939 s0941-s0971 s0973-s0974 s0976-s0988 s0990-s0993 s0995-s1000 zero pattern16 pattern64 pattern256 pattern1024",
-        "accepted by P1": "",
-        "undefined": "",
-        "unjudged": "",
-        "semantics defect": "",
-        "divergence": ""
-      },
-      "accepted": {}
+      "inputs run": 1000
     },
     "smartc2rust": {
       "published": "fail",

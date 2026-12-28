@@ -5753,9 +5753,8 @@ two drawn again.  Where a test case has no more than 1,000 states, the files are
 every state in turn instead: `013_poor_quality_addition_lib` and
 `014_dead_code_lib` have one.  A generator that gives fewer in 50,000 files stops
 the command.  Files that give one state are one input, named after the first.
-The committed results below are of the inputs before that rule, 1,005 files a
-test case, the generator's first thousand and the runner's five: 80,400 files
-gave 59,126 distinct inputs; they are written again from these inputs.  Each
+The 80 test cases have 1,000 distinct inputs each but for those two, 78,002,
+from 133,412 files.  Each
 runs natively twice on each side, in two environments, under fixed limits and a
 fixed address layout, so that two runs give one result.
 
@@ -5813,9 +5812,8 @@ A file that names any other kind is refused, a sentinel value that becomes an
 `Err` or a null pointer from an allocation that becomes a panic among them: a
 kind is implemented when a project first needs one, with a condition tied to
 where the difference is (ADR 0048).  So is an unknown key, a repeated id or kind,
-and a value that is not a positive number.  The committed file has one entry,
-P1, the benchmark's tolerance, 1e-6; bytes-text's entry, P2, is added when the
-results are written again, as the report's columns are the file's entries.  The
+and a value that is not a positive number.  The committed file has two entries,
+P1, the benchmark's tolerance, 1e-6, and P2, bytes as text.  The
 exact results are reported beside an accepted one: the report's file of the test
 case has each accepted input with its entry and each value that differs, its path
 and both sides' bits, and `migration.md` a row a translation and entry, with the
@@ -5856,53 +5854,56 @@ once for each translation run on it, of distinct inputs, of groups or of
 translations, and says which.  A translation with no divergence has none on
 these inputs, which does not show it correct.
 
-**Results.** All 80 library programs: 59,126 distinct inputs, 58,088 of them
-given to the translations, the C not finishing 306 and the driver refusing 732.
-Of the 1,360 translations 1,167 translations run, 180 do not build and 13 lack
-the function, 847,977 inputs in all.  The semantics runs on 19,114 distinct
-inputs: it gives a result on 7,553, 32 of them not the compiled C's, finds 6,422
-undefined, rejects 4,627 and stops at a limit on 512.  The inputs by class:
+**Results.** All 80 library programs: 78,002 distinct inputs, 75,866 of them
+given to the translations, the C not finishing 1,001 and the driver refusing
+1,135.  Of the 1,360 translations 1,167 translations run, 180 do not build and
+13 lack the function, 1,109,168 inputs in all.  The semantics runs on 22,780
+distinct inputs: it gives a result on 8,382, 39 of them not the compiled C's,
+finds 7,404 undefined, rejects 5,801 and stops at a limit on 1,193.  The inputs
+by class:
 
 | class | inputs |
 |---|---|
-| exact | 731,302 |
-| accepted by P1, the tolerance | 1,664 |
-| undefined | 92,692 |
-| unjudged | 8,694 |
-| semantics defect | 468 |
-| divergence | 13,157 |
+| exact | 974,854 |
+| accepted by P1, the tolerance | 1,669 |
+| accepted by P2, bytes as text | 90 |
+| undefined | 106,795 |
+| unjudged | 10,236 |
+| semantics defect | 573 |
+| divergence | 14,951 |
 
-13,157 diverge, in 99 groups: 77 translations have a divergence, of 28 programs
-and 15 of the 17 translators, and 49 published passes are among them.  P1's rule
+14,951 diverge, in 99 groups: 77 translations have a divergence, of 29 programs
+and 15 of the 17 translators, and 48 published passes are among them.  P1's rule
 decides 4 groups: `contrast_ratio_lib`'s 72 inputs in each of `c2saferrust`,
 `gemini-3.1-pro-preview`, `gpt-5.4` and `kimi`, a `float` 2 ulps from the C's,
-12.112619 for 12.112621 in the reproducer, a relative 1.6e-7.  Under a relative
-tolerance of 1e-6, as the decision record words it, all 288 would be accepted,
-1,952 by P1, and those 4 translations, each a published fail, would have no
-divergence: 12,869 inputs, in 95 groups, of 73 translations, 27 programs and the
-same 15 translators.  Under it no other input of `contrast_ratio_lib`,
-`rgb_to_hsv_lib` or `to_barycentric_lib` changes class.  3,650 of
-them, in 8 groups of `027_ctype_ascii_lib`, differ only in a value 7.4.1p1 leaves
-open, and 53, in 14 groups of `to_barycentric_lib`, in a NaN's bits: 16
-translations differ only in a value C leaves unspecified, 16 published passes
-among those, and are not shown to have a translation bug.  The runner
-passes the C of 93 reproducers and fails the translation on 75, passes it on 18:
-4 whose function no longer has the C's signature, and the 14 of a NaN's bits,
-since it writes a NaN as `null`.  It has no result for the C of 6, which print a
-byte that is not UTF-8.  8,694 inputs differ where
-the semantics has no verdict, the program rejected or a run past a limit, in 70
+12.112619 for 12.112621 in the reproducer, a relative 1.6e-7, which is more than
+an absolute 1e-6 and more than f32's machine epsilon times the larger.  P2
+accepts 45 inputs in each of `claude-minimal` and `gpt-5.4` of
+`003_string_slicing_lib`, which print U+FFFD for each byte of the C's that is
+not UTF-8.  4,619 of the diverging inputs, in 8 groups of
+`027_ctype_ascii_lib`, differ only in a value 7.4.1p1 leaves open, and 53, in 14
+groups of `to_barycentric_lib`, in a NaN's bits: 16 translations differ only in
+a value C leaves unspecified, 16 published passes among those, and are not shown
+to have a translation bug.  The runner passes the C of 97 reproducers and fails
+the translation on 79, passes it on 18: 4 whose function no longer has the C's
+signature, and the 14 of a NaN's bits, since it writes a NaN as `null`.  It has
+no result for the C of 2, both of `027_ctype_ascii_lib`, whose C prints
+`tolower`'s byte 0xff, which is not UTF-8; `claude-minimal` prints it as U+00FF,
+not U+FFFD, so P2 does not accept it.  10,236 inputs differ where the
+semantics has no verdict, the program rejected or a run past a limit, in 70
 translations, 59 of them published passes; the report lists each, and each input
 with what the compiled C did.  An exact translation agrees on such an input.  53
 test cases have every translation that builds run and judged on every input.
-Translations that fail public
-vectors and have no divergence here lack the function, or are of a program the
-semantics rejects, but for one: `kimi`'s `017_signed_length_confusion_lib` fails
-`data` = 99, and no seeded input has a value of `data` that near 100.
+Translations that fail public vectors and have no divergence here lack the
+function, or are of a program the semantics rejects, but for `gpt-5.4`'s
+`pow43_lib`, whose differences P1 accepts (T3).  `kimi`'s
+`017_signed_length_confusion_lib`, which fails `data` = 99, diverges on that
+vector's input, `vec_test05`.
 The rejected inputs are those of twelve programs, each for one construct: a
 `math.h` function (`sqrtf`, `fabsf`, `floorf`, `expf`), a variable-length array,
 `abort`, `srand`, `alloca.h`, a structure defined in a block, or an argument of
-another type than `%llx` takes.  494 of the 512 are of four programs that print in
-a loop as often as the input says.
+another type than `%llx` takes.  1,171 of the 1,193 past a limit are of four
+programs that print in a loop as often as the input says.
 
 **Traps in the driver.** On 414 inputs of `hex2bin_lib` the trap is `misaligned`
 (J.2 25) in `main.c`.  The test case's runner passes an integer of the state as a
@@ -5922,7 +5923,7 @@ entry are unexplained: each is printed, and the command exits 1.
 
 **S1.** An allocation over 16 MiB gives a null pointer, a deviation in the
 table of §5.  The drivers of `hex2bin_lib`, `merge_sort_lib` and `synth_pair_lib`
-allocate buffers whose length is a field of the state, so on 27 inputs the
+allocate buffers whose length is a field of the state, so on 34 inputs the
 semantics' run ends in the driver, with exit status 2, before the call, where the
 compiled C goes on.  Nothing is known of the C there.
 
@@ -5936,7 +5937,8 @@ float dot(struct v a, struct v b) { return a.x * b.x + a.y * b.y; }
 
 With `a.x` the NaN `0x7fc00000`, `a.y` the NaN `0xffc00123` and `b` two ones, gcc
 gives `0xffc00123`, and clang and the semantics `0x7fc00000`.  On 5 inputs both
-products are NaNs and the result's bits are not gcc's.  Every other field is.
+products are NaNs and the result's bits are not gcc's, in `returns.x` on 3 and
+`returns.y` on 2, the entry's two defects.  Every other field is.
 
 **Running it.** `python3 bench/migration.py` fetches both checkouts, runs every
 input, reduces every divergence and writes the report, removing a reproducer no

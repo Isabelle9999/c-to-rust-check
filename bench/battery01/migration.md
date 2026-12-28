@@ -7,32 +7,33 @@ translations commit: 38352c21068c8ebcf58457ee246cd97feefeea86
 
 - Rust, where a translation names none: 1.94.1
 - where its feature gates are all raw_ref_op: nightly-2026-01-18
-- generator: version 1, seed 20261220
+- generator: version 1, seed 20261220, 1,000 distinct inputs a test case, or every state where it has fewer, each public vector's among them
 - test cases: 80
-- files: 80,400
-- distinct inputs: 59,126
-- distinct inputs given to the translations: 58,088
-- distinct inputs the C does not finish: 306
-- distinct inputs the driver refuses: 732
+- files: 133,412
+- distinct inputs: 78,002
+- distinct inputs given to the translations: 75,866
+- distinct inputs the C does not finish: 1,001
+- distinct inputs the driver refuses: 1,135
 - translations: 1,360
 - translations run: 1,167
 - translations not run: 193
-- inputs run, each once for each translation: 847,977
-- inputs exact: 731,302
-- inputs accepted by P1: 1,664
-- inputs undefined: 92,692
-- inputs unjudged: 8,694
-- inputs semantics defect: 468
-- inputs divergence: 13,157
+- inputs run, each once for each translation: 1,109,168
+- inputs exact: 974,854
+- inputs accepted by P1: 1,669
+- inputs accepted by P2: 90
+- inputs undefined: 106,795
+- inputs unjudged: 10,236
+- inputs semantics defect: 573
+- inputs divergence: 14,951
 - translations with a divergence: 77
-- test cases with a divergence: 28
+- test cases with a divergence: 29
 - translators with a divergence: 15
 - divergence groups, a reproducer each: 99
-- groups whose C the runner passes: 93
-- groups whose C the runner has no result for: 6
+- groups whose C the runner passes: 97
+- groups whose C the runner has no result for: 2
 - groups the runner does not confirm: 0
 - groups whose translation the runner passes: 18
-- published passes with a divergence, translations: 49
+- published passes with a divergence, translations: 48
 - translations whose every divergence is in a value C leaves unspecified: 16
 - published passes whose every divergence is in a value C leaves unspecified, translations: 16
 - translations with an unjudged difference: 70
@@ -45,123 +46,122 @@ translations. Accepted inputs are not exact, and a reader who refuses an entry c
 
 ## Translators
 
-| translator | translations run | translations not run | inputs run | exact | accepted by P1 | undefined | unjudged | semantics defect | divergence | translations with a divergence | published passes with a divergence |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| c2rust | 80 | 0 | 58,088 | 51,403 | 0 | 6,422 | 227 | 32 | 4 | 1 | 1 |
-| c2saferrust | 80 | 0 | 58,088 | 42,432 | 410 | 6,422 | 2,486 | 32 | 6,306 | 21 | 7 |
-| claude | 80 | 0 | 58,088 | 51,435 | 0 | 6,422 | 195 | 32 | 4 | 1 | 1 |
-| claude-combined | 80 | 0 | 58,088 | 51,403 | 0 | 6,422 | 227 | 32 | 4 | 1 | 1 |
-| claude-cross-prompt | 0 | 80 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| claude-minimal | 67 | 13 | 49,470 | 42,618 | 0 | 4,869 | 853 | 32 | 1,098 | 7 | 7 |
-| claude-no-features | 80 | 0 | 58,088 | 51,125 | 0 | 6,422 | 227 | 32 | 282 | 3 | 3 |
-| claude-no-iter | 80 | 0 | 58,088 | 51,381 | 0 | 6,422 | 249 | 32 | 4 | 1 | 1 |
-| claude-no-subtask | 80 | 0 | 58,088 | 51,293 | 0 | 6,422 | 227 | 32 | 114 | 2 | 2 |
-| codex-gpt54 | 80 | 0 | 58,088 | 51,392 | 0 | 6,422 | 238 | 32 | 4 | 1 | 1 |
-| codex-gpt55 | 80 | 0 | 58,088 | 51,414 | 0 | 6,422 | 216 | 32 | 4 | 1 | 1 |
-| gemini-3.1-pro-preview | 76 | 4 | 55,933 | 48,086 | 410 | 6,219 | 330 | 32 | 856 | 6 | 4 |
-| gpt-5.4 | 77 | 3 | 55,340 | 45,888 | 434 | 6,422 | 947 | 32 | 1,617 | 12 | 7 |
-| kimi | 70 | 10 | 50,191 | 39,535 | 410 | 5,744 | 1,818 | 20 | 2,664 | 14 | 7 |
-| kiro | 80 | 0 | 58,088 | 51,215 | 0 | 6,422 | 227 | 32 | 192 | 5 | 5 |
-| laertes | 77 | 3 | 56,163 | 50,682 | 0 | 5,218 | 227 | 32 | 4 | 1 | 1 |
-| smartc2rust | 0 | 80 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| translator | translations run | translations not run | inputs run | exact | accepted by P1 | accepted by P2 | undefined | unjudged | semantics defect | divergence | translations with a divergence | published passes with a divergence |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| c2rust | 80 | 0 | 75,866 | 68,121 | 0 | 0 | 7,404 | 298 | 39 | 4 | 1 | 1 |
+| c2saferrust | 80 | 0 | 75,866 | 58,293 | 410 | 0 | 7,404 | 2,698 | 39 | 7,022 | 21 | 7 |
+| claude | 80 | 0 | 75,866 | 68,152 | 0 | 0 | 7,404 | 267 | 39 | 4 | 1 | 1 |
+| claude-combined | 80 | 0 | 75,866 | 68,121 | 0 | 0 | 7,404 | 298 | 39 | 4 | 1 | 1 |
+| claude-cross-prompt | 0 | 80 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| claude-minimal | 67 | 13 | 64,865 | 56,845 | 0 | 45 | 5,697 | 970 | 39 | 1,269 | 7 | 7 |
+| claude-no-features | 80 | 0 | 75,866 | 67,783 | 0 | 0 | 7,404 | 298 | 39 | 342 | 3 | 3 |
+| claude-no-iter | 80 | 0 | 75,866 | 68,091 | 0 | 0 | 7,404 | 328 | 39 | 4 | 1 | 1 |
+| claude-no-subtask | 80 | 0 | 75,866 | 67,975 | 0 | 0 | 7,404 | 298 | 39 | 150 | 2 | 2 |
+| codex-gpt54 | 80 | 0 | 75,866 | 68,110 | 0 | 0 | 7,404 | 309 | 39 | 4 | 1 | 1 |
+| codex-gpt55 | 80 | 0 | 75,866 | 68,132 | 0 | 0 | 7,404 | 287 | 39 | 4 | 1 | 1 |
+| gemini-3.1-pro-preview | 76 | 4 | 72,866 | 63,885 | 410 | 0 | 7,089 | 411 | 39 | 1,032 | 6 | 4 |
+| gpt-5.4 | 77 | 3 | 72,866 | 62,035 | 439 | 45 | 7,404 | 1,077 | 39 | 1,827 | 11 | 6 |
+| kimi | 70 | 10 | 67,045 | 54,917 | 410 | 0 | 6,540 | 2,101 | 27 | 3,050 | 15 | 7 |
+| kiro | 80 | 0 | 75,866 | 67,894 | 0 | 0 | 7,404 | 298 | 39 | 231 | 5 | 5 |
+| laertes | 77 | 3 | 72,866 | 66,500 | 0 | 0 | 6,025 | 298 | 39 | 4 | 1 | 1 |
+| smartc2rust | 0 | 80 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 
 ## Test cases
 
-| test case | files | distinct inputs | given to the translations | translations run | translations not run | inputs run | exact | accepted by P1 | undefined | unjudged | semantics defect | divergence | translations with a divergence |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 001_helloworld_lib | 1,005 | 309 | 309 | 15 | 2 | 4,635 | 4,635 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 003_string_slicing_lib | 1,005 | 930 | 930 | 15 | 2 | 13,950 | 11,954 | 0 | 0 | 0 | 0 | 1,996 | 5 |
-| 004_nineality_sieve_lib | 1,005 | 300 | 300 | 15 | 2 | 4,500 | 4,470 | 0 | 30 | 0 | 0 | 0 | 0 |
-| 005_static_loop_lib | 1,005 | 306 | 306 | 15 | 2 | 4,590 | 4,590 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 006_static_alias_lib | 1,005 | 664 | 664 | 13 | 4 | 8,632 | 5,375 | 0 | 3,094 | 0 | 0 | 163 | 1 |
-| 007_errno_pow_lib | 1,005 | 1,002 | 1,002 | 15 | 2 | 15,030 | 14,643 | 0 | 0 | 0 | 0 | 387 | 4 |
-| 008_long_run_lib | 1,005 | 305 | 0 | 14 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 009_stack_buffer_overflow_lib | 1,005 | 692 | 692 | 15 | 2 | 10,380 | 5,475 | 0 | 4,905 | 0 | 0 | 0 | 0 |
-| 010_integer_overflow_lib | 1,005 | 769 | 768 | 14 | 3 | 10,752 | 9,422 | 0 | 1,330 | 0 | 0 | 0 | 0 |
-| 011_uninit_char_ptr_lib | 1,005 | 314 | 314 | 15 | 2 | 4,710 | 4,695 | 0 | 15 | 0 | 0 | 0 | 0 |
-| 012_uninit_int_ptr_lib | 1,005 | 296 | 296 | 14 | 3 | 4,144 | 4,130 | 0 | 14 | 0 | 0 | 0 | 0 |
-| 013_poor_quality_addition_lib | 1,005 | 1 | 1 | 13 | 4 | 13 | 12 | 0 | 0 | 0 | 0 | 1 | 1 |
-| 014_dead_code_lib | 1,005 | 1 | 1 | 14 | 3 | 14 | 14 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 015_return_stack_buffer_lib | 1,005 | 326 | 326 | 15 | 2 | 4,890 | 4,875 | 0 | 15 | 0 | 0 | 0 | 0 |
-| 016_divide_by_zero_float_lib | 1,005 | 984 | 984 | 13 | 4 | 12,792 | 10,886 | 0 | 1,898 | 0 | 0 | 8 | 2 |
-| 017_signed_length_confusion_lib | 1,005 | 303 | 303 | 15 | 2 | 4,545 | 3,690 | 0 | 855 | 0 | 0 | 0 | 0 |
-| 018_stack_buffer_overflow_loop1_lib | 1,005 | 323 | 322 | 15 | 2 | 4,830 | 4,830 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 019_integer_overflow_char_max_multiply_lib | 1,005 | 300 | 300 | 15 | 2 | 4,500 | 4,485 | 0 | 15 | 0 | 0 | 0 | 0 |
-| 020_stack_linked_list_lib | 1,005 | 842 | 842 | 15 | 2 | 12,630 | 12,589 | 0 | 0 | 0 | 0 | 41 | 1 |
-| 021_complex_goto_lib | 1,005 | 660 | 660 | 14 | 3 | 9,240 | 8,733 | 0 | 168 | 161 | 0 | 178 | 1 |
-| 022_stdlib_div_lib | 1,005 | 686 | 686 | 15 | 2 | 10,290 | 8,610 | 0 | 1,680 | 0 | 0 | 0 | 0 |
-| 023_struct_and_errno_lib | 1,005 | 822 | 822 | 15 | 2 | 12,330 | 11,956 | 0 | 0 | 0 | 0 | 374 | 5 |
-| 024_struct_and_static_lib | 1,005 | 328 | 328 | 14 | 3 | 4,592 | 4,592 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 025_struct_and_errno_and_static_lib | 1,005 | 837 | 837 | 15 | 2 | 12,555 | 11,405 | 0 | 0 | 0 | 0 | 1,150 | 5 |
-| 026_goto_and_static_lib | 1,005 | 868 | 868 | 15 | 2 | 13,020 | 13,020 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 027_ctype_ascii_lib | 1,005 | 782 | 781 | 15 | 2 | 11,715 | 6,380 | 0 | 1,650 | 0 | 0 | 3,685 | 8 |
-| 028_strchr_lib | 1,005 | 840 | 840 | 15 | 2 | 12,600 | 12,571 | 0 | 0 | 0 | 0 | 29 | 1 |
-| 029_strcspn_lib | 1,005 | 907 | 907 | 15 | 2 | 13,605 | 13,372 | 0 | 0 | 0 | 0 | 233 | 1 |
-| 030_mutable_buffer_overlap_extrahard_lib | 1,005 | 873 | 873 | 14 | 3 | 12,222 | 9,714 | 0 | 0 | 2,508 | 0 | 0 | 0 |
-| 031_disjoint_arrays_lib | 1,005 | 814 | 814 | 15 | 2 | 12,210 | 12,068 | 0 | 0 | 142 | 0 | 0 | 0 |
-| 032_comma_operator_lib | 1,005 | 307 | 307 | 15 | 2 | 4,605 | 4,605 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 033_bitfield_lib | 1,005 | 817 | 817 | 14 | 3 | 11,438 | 11,438 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 034_cast_to_char_ptr_int_lib | 1,005 | 313 | 313 | 15 | 2 | 4,695 | 4,695 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 035_cast_to_char_ptr_float_lib | 1,005 | 820 | 820 | 15 | 2 | 12,300 | 12,300 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 036_cast_to_char_ptr_struct_lib | 1,005 | 300 | 300 | 15 | 2 | 4,500 | 4,500 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 037_cast_to_char_ptr_int_no_strict_aliasing_lib | 1,005 | 305 | 305 | 15 | 2 | 4,575 | 4,575 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 038_cast_to_char_ptr_float_no_strict_aliasing_lib | 1,005 | 846 | 846 | 15 | 2 | 12,690 | 12,690 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 039_cast_to_char_ptr_struct_no_strict_aliasing_lib | 1,005 | 322 | 322 | 15 | 2 | 4,830 | 4,830 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 040_storage_class_auto_lib | 1,005 | 298 | 298 | 14 | 3 | 4,172 | 4,172 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 041_storage_class_register_lib | 1,005 | 313 | 313 | 14 | 3 | 4,382 | 4,382 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 042_float_union_lib | 1,005 | 837 | 837 | 13 | 4 | 10,881 | 10,046 | 0 | 0 | 835 | 0 | 0 | 0 |
-| 043_iso646_and_digraphs_lib | 1,005 | 685 | 685 | 15 | 2 | 10,275 | 10,275 | 0 | 0 | 0 | 0 | 0 | 0 |
-| bin2hex_lib | 1,005 | 924 | 924 | 14 | 3 | 12,936 | 12,521 | 0 | 0 | 415 | 0 | 0 | 0 |
-| bitwriter_add_lib | 1,005 | 963 | 963 | 15 | 2 | 14,445 | 8,865 | 0 | 5,580 | 0 | 0 | 0 | 0 |
-| collided_lib | 1,005 | 957 | 957 | 15 | 2 | 14,355 | 13,782 | 0 | 0 | 0 | 0 | 573 | 3 |
-| colourblind_lib | 1,005 | 942 | 942 | 15 | 2 | 14,130 | 14,130 | 0 | 0 | 0 | 0 | 0 | 0 |
-| contrast_ratio_lib | 1,005 | 995 | 995 | 15 | 2 | 14,925 | 12,997 | 1,640 | 0 | 0 | 0 | 288 | 4 |
-| crc16_lib | 1,005 | 884 | 884 | 14 | 3 | 12,376 | 10,584 | 0 | 1,792 | 0 | 0 | 0 | 0 |
-| dequantize_granule_lib | 1,005 | 872 | 872 | 15 | 2 | 13,080 | 2,772 | 0 | 10,110 | 0 | 0 | 198 | 1 |
-| div_euclid_lib | 1,005 | 878 | 878 | 15 | 2 | 13,170 | 13,030 | 0 | 0 | 0 | 0 | 140 | 1 |
-| encode_quant_lib | 1,005 | 995 | 995 | 13 | 4 | 12,935 | 12,935 | 0 | 0 | 0 | 0 | 0 | 0 |
-| flac_validate_lib | 1,005 | 926 | 926 | 15 | 2 | 13,890 | 13,890 | 0 | 0 | 0 | 0 | 0 | 0 |
-| flip_horizontal_lib | 1,005 | 965 | 965 | 15 | 2 | 14,475 | 8,699 | 0 | 5,670 | 0 | 0 | 106 | 1 |
-| float2half_lib | 1,005 | 916 | 916 | 14 | 3 | 12,824 | 12,629 | 0 | 0 | 195 | 0 | 0 | 0 |
-| gaussian_kernel_lib | 1,005 | 896 | 758 | 15 | 2 | 11,370 | 9,905 | 0 | 0 | 1,465 | 0 | 0 | 0 |
-| half2float_lib | 1,005 | 885 | 885 | 14 | 3 | 12,390 | 12,390 | 0 | 0 | 0 | 0 | 0 | 0 |
-| hdr_bitrate_lib | 1,005 | 966 | 966 | 15 | 2 | 14,490 | 7,958 | 0 | 6,315 | 0 | 0 | 217 | 1 |
-| hdr_compare_lib | 1,005 | 990 | 990 | 15 | 2 | 14,850 | 14,712 | 0 | 0 | 0 | 0 | 138 | 1 |
-| hex2bin_lib | 1,005 | 921 | 803 | 15 | 2 | 12,045 | 4,080 | 0 | 7,845 | 0 | 30 | 90 | 1 |
-| hsl_to_rgb_lib | 1,005 | 1,003 | 1,003 | 15 | 2 | 15,045 | 14,384 | 0 | 0 | 661 | 0 | 0 | 0 |
-| hsv_to_rgb_lib | 1,005 | 1,003 | 1,003 | 15 | 2 | 15,045 | 14,597 | 0 | 0 | 448 | 0 | 0 | 0 |
-| ima_parse_lib | 1,005 | 988 | 988 | 14 | 3 | 13,832 | 13,832 | 0 | 0 | 0 | 0 | 0 | 0 |
-| ldexp_q2_lib | 1,005 | 979 | 979 | 15 | 2 | 14,685 | 12,840 | 0 | 1,845 | 0 | 0 | 0 | 0 |
-| max_size_frame_lib | 1,005 | 971 | 971 | 15 | 2 | 14,565 | 14,565 | 0 | 0 | 0 | 0 | 0 | 0 |
-| md5_digest_lib | 1,005 | 989 | 989 | 15 | 2 | 14,835 | 14,835 | 0 | 0 | 0 | 0 | 0 | 0 |
-| merge_sort_lib | 1,005 | 879 | 760 | 14 | 3 | 10,640 | 5,755 | 0 | 4,116 | 0 | 98 | 671 | 2 |
-| next_double_lib | 1,005 | 982 | 982 | 15 | 2 | 14,730 | 14,730 | 0 | 0 | 0 | 0 | 0 | 0 |
-| normalize_lib | 1,005 | 878 | 758 | 15 | 2 | 11,370 | 10,777 | 0 | 0 | 593 | 0 | 0 | 0 |
-| pow43_lib | 1,005 | 903 | 903 | 14 | 3 | 12,642 | 8,978 | 24 | 3,640 | 0 | 0 | 0 | 0 |
-| premultiply_lib | 1,005 | 957 | 957 | 15 | 2 | 14,355 | 8,731 | 0 | 5,295 | 0 | 0 | 329 | 5 |
-| read_side_info_lib | 1,005 | 943 | 943 | 13 | 4 | 12,259 | 11,271 | 0 | 975 | 0 | 0 | 13 | 1 |
-| rev16_lib | 1,005 | 664 | 664 | 15 | 2 | 9,960 | 9,960 | 0 | 0 | 0 | 0 | 0 | 0 |
-| rgb_to_hsv_lib | 1,005 | 1,002 | 1,002 | 15 | 2 | 15,030 | 14,845 | 0 | 0 | 0 | 0 | 185 | 4 |
-| synth_pair_lib | 1,005 | 914 | 785 | 15 | 2 | 11,775 | 5,544 | 0 | 5,565 | 9 | 270 | 387 | 1 |
-| tfm_lib | 1,005 | 883 | 777 | 15 | 2 | 11,655 | 10,393 | 0 | 0 | 1,262 | 0 | 0 | 0 |
-| to_barycentric_lib | 1,005 | 1,001 | 1,001 | 14 | 3 | 14,014 | 12,942 | 0 | 0 | 0 | 70 | 1,002 | 14 |
-| tritanopia_lib | 1,005 | 953 | 953 | 15 | 2 | 14,295 | 11,670 | 0 | 2,625 | 0 | 0 | 0 | 0 |
-| update_frame_header_lib | 1,005 | 950 | 950 | 14 | 3 | 13,300 | 13,196 | 0 | 0 | 0 | 0 | 104 | 1 |
-| update_md5_lib | 1,005 | 965 | 965 | 13 | 4 | 12,545 | 0 | 0 | 12,545 | 0 | 0 | 0 | 0 |
-| wcscat_lib | 1,005 | 897 | 897 | 15 | 2 | 13,455 | 9,879 | 0 | 3,105 | 0 | 0 | 471 | 1 |
+| test case | files | distinct inputs | given to the translations | translations run | translations not run | inputs run | exact | accepted by P1 | accepted by P2 | undefined | unjudged | semantics defect | divergence | translations with a divergence |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 001_helloworld_lib | 3,370 | 1,000 | 1,000 | 15 | 2 | 15,000 | 15,000 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 003_string_slicing_lib | 1,090 | 1,000 | 1,000 | 15 | 2 | 15,000 | 12,827 | 0 | 90 | 0 | 0 | 0 | 2,083 | 4 |
+| 004_nineality_sieve_lib | 3,607 | 1,000 | 1,000 | 15 | 2 | 15,000 | 14,970 | 0 | 0 | 30 | 0 | 0 | 0 | 0 |
+| 005_static_loop_lib | 3,607 | 1,000 | 1,000 | 15 | 2 | 15,000 | 15,000 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 006_static_alias_lib | 1,558 | 1,000 | 1,000 | 13 | 4 | 13,000 | 7,866 | 0 | 0 | 4,914 | 0 | 0 | 220 | 1 |
+| 007_errno_pow_lib | 1,006 | 1,000 | 1,000 | 15 | 2 | 15,000 | 14,613 | 0 | 0 | 0 | 0 | 0 | 387 | 4 |
+| 008_long_run_lib | 3,472 | 1,000 | 0 | 14 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 009_stack_buffer_overflow_lib | 1,503 | 1,000 | 1,000 | 15 | 2 | 15,000 | 8,040 | 0 | 0 | 6,960 | 0 | 0 | 0 | 0 |
+| 010_integer_overflow_lib | 1,350 | 1,000 | 999 | 14 | 3 | 13,986 | 12,180 | 0 | 0 | 1,806 | 0 | 0 | 0 | 0 |
+| 011_uninit_char_ptr_lib | 3,691 | 1,000 | 1,000 | 15 | 2 | 15,000 | 14,985 | 0 | 0 | 15 | 0 | 0 | 0 | 0 |
+| 012_uninit_int_ptr_lib | 3,701 | 1,000 | 1,000 | 14 | 3 | 14,000 | 13,986 | 0 | 0 | 14 | 0 | 0 | 0 | 0 |
+| 013_poor_quality_addition_lib | 6 | 1 | 1 | 13 | 4 | 13 | 12 | 0 | 0 | 0 | 0 | 0 | 1 | 1 |
+| 014_dead_code_lib | 6 | 1 | 1 | 14 | 3 | 14 | 14 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 015_return_stack_buffer_lib | 3,613 | 1,000 | 1,000 | 15 | 2 | 15,000 | 14,985 | 0 | 0 | 15 | 0 | 0 | 0 | 0 |
+| 016_divide_by_zero_float_lib | 1,024 | 1,000 | 1,000 | 13 | 4 | 13,000 | 11,029 | 0 | 0 | 1,963 | 0 | 0 | 8 | 2 |
+| 017_signed_length_confusion_lib | 3,547 | 1,000 | 1,000 | 15 | 2 | 15,000 | 12,119 | 0 | 0 | 2,880 | 0 | 0 | 1 | 1 |
+| 018_stack_buffer_overflow_loop1_lib | 3,508 | 1,000 | 999 | 15 | 2 | 14,985 | 14,985 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 019_integer_overflow_char_max_multiply_lib | 3,515 | 1,000 | 1,000 | 15 | 2 | 15,000 | 14,985 | 0 | 0 | 15 | 0 | 0 | 0 | 0 |
+| 020_stack_linked_list_lib | 1,185 | 1,000 | 1,000 | 15 | 2 | 15,000 | 14,955 | 0 | 0 | 0 | 0 | 0 | 45 | 1 |
+| 021_complex_goto_lib | 1,546 | 1,000 | 1,000 | 14 | 3 | 14,000 | 13,202 | 0 | 0 | 308 | 248 | 0 | 242 | 1 |
+| 022_stdlib_div_lib | 1,495 | 1,000 | 1,000 | 15 | 2 | 15,000 | 12,525 | 0 | 0 | 2,475 | 0 | 0 | 0 | 0 |
+| 023_struct_and_errno_lib | 1,286 | 1,000 | 1,000 | 15 | 2 | 15,000 | 14,516 | 0 | 0 | 0 | 0 | 0 | 484 | 5 |
+| 024_struct_and_static_lib | 3,600 | 1,000 | 1,000 | 14 | 3 | 14,000 | 14,000 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 025_struct_and_errno_and_static_lib | 1,269 | 1,000 | 1,000 | 15 | 2 | 15,000 | 13,634 | 0 | 0 | 0 | 0 | 0 | 1,366 | 5 |
+| 026_goto_and_static_lib | 1,144 | 1,000 | 1,000 | 15 | 2 | 15,000 | 15,000 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 027_ctype_ascii_lib | 1,324 | 1,000 | 999 | 15 | 2 | 14,985 | 8,032 | 0 | 0 | 2,280 | 0 | 0 | 4,673 | 8 |
+| 028_strchr_lib | 1,247 | 1,000 | 1,000 | 15 | 2 | 15,000 | 14,965 | 0 | 0 | 0 | 0 | 0 | 35 | 1 |
+| 029_strcspn_lib | 1,142 | 1,000 | 1,000 | 15 | 2 | 15,000 | 14,736 | 0 | 0 | 0 | 0 | 0 | 264 | 1 |
+| 030_mutable_buffer_overlap_extrahard_lib | 1,153 | 1,000 | 1,000 | 14 | 3 | 14,000 | 10,468 | 0 | 0 | 0 | 3,532 | 0 | 0 | 0 |
+| 031_disjoint_arrays_lib | 1,273 | 1,000 | 1,000 | 15 | 2 | 15,000 | 14,827 | 0 | 0 | 0 | 173 | 0 | 0 | 0 |
+| 032_comma_operator_lib | 3,670 | 1,000 | 1,000 | 15 | 2 | 15,000 | 15,000 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 033_bitfield_lib | 1,197 | 1,000 | 1,000 | 14 | 3 | 14,000 | 14,000 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 034_cast_to_char_ptr_int_lib | 3,603 | 1,000 | 1,000 | 15 | 2 | 15,000 | 15,000 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 035_cast_to_char_ptr_float_lib | 1,205 | 1,000 | 1,000 | 15 | 2 | 15,000 | 15,000 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 036_cast_to_char_ptr_struct_lib | 3,658 | 1,000 | 1,000 | 15 | 2 | 15,000 | 15,000 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 037_cast_to_char_ptr_int_no_strict_aliasing_lib | 3,473 | 1,000 | 1,000 | 15 | 2 | 15,000 | 15,000 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 038_cast_to_char_ptr_float_no_strict_aliasing_lib | 1,172 | 1,000 | 1,000 | 15 | 2 | 15,000 | 15,000 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 039_cast_to_char_ptr_struct_no_strict_aliasing_lib | 3,422 | 1,000 | 1,000 | 15 | 2 | 15,000 | 15,000 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 040_storage_class_auto_lib | 3,568 | 1,000 | 1,000 | 14 | 3 | 14,000 | 14,000 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 041_storage_class_register_lib | 3,653 | 1,000 | 1,000 | 14 | 3 | 14,000 | 14,000 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 042_float_union_lib | 1,189 | 1,000 | 1,000 | 13 | 4 | 13,000 | 12,002 | 0 | 0 | 0 | 998 | 0 | 0 | 0 |
+| 043_iso646_and_digraphs_lib | 1,485 | 1,000 | 1,000 | 15 | 2 | 15,000 | 15,000 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| bin2hex_lib | 1,098 | 1,000 | 1,000 | 14 | 3 | 14,000 | 13,548 | 0 | 0 | 0 | 452 | 0 | 0 | 0 |
+| bitwriter_add_lib | 1,045 | 1,000 | 1,000 | 15 | 2 | 15,000 | 9,045 | 0 | 0 | 5,955 | 0 | 0 | 0 | 0 |
+| collided_lib | 1,056 | 1,000 | 1,000 | 15 | 2 | 15,000 | 14,412 | 0 | 0 | 0 | 0 | 0 | 588 | 3 |
+| colourblind_lib | 1,084 | 1,000 | 1,000 | 15 | 2 | 15,000 | 15,000 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| contrast_ratio_lib | 1,012 | 1,000 | 1,000 | 15 | 2 | 15,000 | 13,072 | 1,640 | 0 | 0 | 0 | 0 | 288 | 4 |
+| crc16_lib | 1,135 | 1,000 | 1,000 | 14 | 3 | 14,000 | 10,920 | 0 | 0 | 3,080 | 0 | 0 | 0 | 0 |
+| dequantize_granule_lib | 1,155 | 1,000 | 1,000 | 15 | 2 | 15,000 | 3,206 | 0 | 0 | 11,565 | 0 | 0 | 229 | 1 |
+| div_euclid_lib | 1,143 | 1,000 | 1,000 | 15 | 2 | 15,000 | 14,829 | 0 | 0 | 0 | 0 | 0 | 171 | 1 |
+| encode_quant_lib | 1,016 | 1,000 | 1,000 | 13 | 4 | 13,000 | 13,000 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| flac_validate_lib | 1,087 | 1,000 | 1,000 | 15 | 2 | 15,000 | 15,000 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| flip_horizontal_lib | 1,043 | 1,000 | 1,000 | 15 | 2 | 15,000 | 9,015 | 0 | 0 | 5,865 | 0 | 0 | 120 | 1 |
+| float2half_lib | 1,112 | 1,000 | 1,000 | 14 | 3 | 14,000 | 13,792 | 0 | 0 | 0 | 208 | 0 | 0 | 0 |
+| gaussian_kernel_lib | 1,132 | 1,000 | 797 | 15 | 2 | 11,955 | 10,399 | 0 | 0 | 0 | 1,556 | 0 | 0 | 0 |
+| half2float_lib | 1,121 | 1,000 | 1,000 | 14 | 3 | 14,000 | 14,000 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| hdr_bitrate_lib | 1,073 | 1,000 | 1,000 | 15 | 2 | 15,000 | 8,417 | 0 | 0 | 6,315 | 0 | 0 | 268 | 1 |
+| hdr_compare_lib | 1,035 | 1,000 | 1,000 | 15 | 2 | 15,000 | 14,855 | 0 | 0 | 0 | 0 | 0 | 145 | 1 |
+| hex2bin_lib | 1,095 | 1,000 | 812 | 15 | 2 | 12,180 | 4,215 | 0 | 0 | 7,845 | 0 | 30 | 90 | 1 |
+| hsl_to_rgb_lib | 1,005 | 1,000 | 1,000 | 15 | 2 | 15,000 | 14,353 | 0 | 0 | 0 | 647 | 0 | 0 | 0 |
+| hsv_to_rgb_lib | 1,009 | 1,000 | 1,000 | 15 | 2 | 15,000 | 14,566 | 0 | 0 | 0 | 434 | 0 | 0 | 0 |
+| ima_parse_lib | 1,017 | 1,000 | 1,000 | 14 | 3 | 14,000 | 14,000 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| ldexp_q2_lib | 1,034 | 1,000 | 1,000 | 15 | 2 | 15,000 | 13,110 | 0 | 0 | 1,890 | 0 | 0 | 0 | 0 |
+| max_size_frame_lib | 1,057 | 1,000 | 1,000 | 15 | 2 | 15,000 | 15,000 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| md5_digest_lib | 1,016 | 1,000 | 1,000 | 15 | 2 | 15,000 | 15,000 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| merge_sort_lib | 1,140 | 1,000 | 820 | 14 | 3 | 11,480 | 5,993 | 0 | 0 | 4,690 | 0 | 98 | 699 | 2 |
+| next_double_lib | 1,034 | 1,000 | 1,000 | 15 | 2 | 15,000 | 15,000 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| normalize_lib | 1,149 | 1,000 | 808 | 15 | 2 | 12,120 | 11,488 | 0 | 0 | 0 | 632 | 0 | 0 | 0 |
+| pow43_lib | 1,145 | 1,000 | 1,000 | 14 | 3 | 14,000 | 9,631 | 29 | 0 | 4,340 | 0 | 0 | 0 | 0 |
+| premultiply_lib | 1,050 | 1,000 | 1,000 | 15 | 2 | 15,000 | 8,971 | 0 | 0 | 5,700 | 0 | 0 | 329 | 5 |
+| read_side_info_lib | 1,072 | 1,000 | 1,000 | 13 | 4 | 13,000 | 11,752 | 0 | 0 | 1,235 | 0 | 0 | 13 | 1 |
+| rev16_lib | 1,562 | 1,000 | 1,000 | 15 | 2 | 15,000 | 15,000 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| rgb_to_hsv_lib | 1,004 | 1,000 | 1,000 | 15 | 2 | 15,000 | 14,823 | 0 | 0 | 0 | 0 | 0 | 177 | 4 |
+| synth_pair_lib | 1,106 | 1,000 | 800 | 15 | 2 | 12,000 | 5,656 | 0 | 0 | 5,565 | 10 | 375 | 394 | 1 |
+| tfm_lib | 1,149 | 1,000 | 830 | 15 | 2 | 12,450 | 11,104 | 0 | 0 | 0 | 1,346 | 0 | 0 | 0 |
+| to_barycentric_lib | 1,004 | 1,000 | 1,000 | 14 | 3 | 14,000 | 12,929 | 0 | 0 | 0 | 0 | 70 | 1,001 | 14 |
+| tritanopia_lib | 1,054 | 1,000 | 1,000 | 15 | 2 | 15,000 | 12,270 | 0 | 0 | 2,730 | 0 | 0 | 0 | 0 |
+| update_frame_header_lib | 1,060 | 1,000 | 1,000 | 14 | 3 | 14,000 | 13,896 | 0 | 0 | 0 | 0 | 0 | 104 | 1 |
+| update_md5_lib | 1,041 | 1,000 | 1,000 | 13 | 4 | 13,000 | 0 | 0 | 0 | 13,000 | 0 | 0 | 0 | 0 |
+| wcscat_lib | 1,129 | 1,000 | 1,000 | 15 | 2 | 15,000 | 11,129 | 0 | 0 | 3,345 | 0 | 0 | 526 | 1 |
 
 ## Divergences
 
 | translator | test case | group | inputs | differs | the C | the translation | reproducer | the runner |
 |---|---|---|---|---|---|---|---|---|
-| c2saferrust | 003_string_slicing_lib | 1 | 873 | stdout line 1 | '' | 'Error: stop is off the end of the string!' | reproducers/c2saferrust/003_string_slicing_lib.json | pass |
-| claude-minimal | 003_string_slicing_lib | 1 | 80 | outcome | returned | panic range start index 18446744073709551615 out of range for slice of length 0 | reproducers/claude-minimal/003_string_slicing_lib.json | fail |
-| claude-minimal | 003_string_slicing_lib | 2 | 127 | stdout line 1 | '\\x80' | '\\xef\\xbf\\xbd' | reproducers/claude-minimal/003_string_slicing_lib-2.json reproducers/claude-minimal/003_string_slicing_lib-2.bin | no result for the C, output not in UTF-8 |
-| claude-no-features | 003_string_slicing_lib | 1 | 35 | outcome | returned | crash SIGSEGV | reproducers/claude-no-features/003_string_slicing_lib.json | crash SIGSEGV |
-| claude-no-features | 003_string_slicing_lib | 2 | 133 | stdout line 1 | 'Error: start is off the end of the string!' | '' | reproducers/claude-no-features/003_string_slicing_lib-2.json | fail |
-| gpt-5.4 | 003_string_slicing_lib | 1 | 39 | stdout line 1 | '\\x80' | '\\xef\\xbf\\xbd' | reproducers/gpt-5.4/003_string_slicing_lib.json reproducers/gpt-5.4/003_string_slicing_lib.bin | no result for the C, output not in UTF-8 |
-| kimi | 003_string_slicing_lib | 1 | 709 | stdout line 1 | 'Error: stop must come after start!' | '' | reproducers/kimi/003_string_slicing_lib.json | fail |
-| c2saferrust | 006_static_alias_lib | 1 | 163 | stdout line 2 | '2' | '1' | reproducers/c2saferrust/006_static_alias_lib.json | fail |
+| c2saferrust | 003_string_slicing_lib | 1 | 930 | stdout line 1 | '' | 'Error: stop is off the end of the string!' | reproducers/c2saferrust/003_string_slicing_lib.json | pass |
+| claude-minimal | 003_string_slicing_lib | 1 | 91 | outcome | returned | panic range start index 18446744073709551615 out of range for slice of length 0 | reproducers/claude-minimal/003_string_slicing_lib.json | fail |
+| claude-minimal | 003_string_slicing_lib | 2 | 101 | stdout line 1 | 'Error: stop is off the end of the string!' | 'Error: stop must come after start!' | reproducers/claude-minimal/003_string_slicing_lib-2.json | fail |
+| claude-no-features | 003_string_slicing_lib | 1 | 46 | outcome | returned | crash SIGSEGV | reproducers/claude-no-features/003_string_slicing_lib.json | crash SIGSEGV |
+| claude-no-features | 003_string_slicing_lib | 2 | 146 | stdout line 1 | 'Error: start is off the end of the string!' | '' | reproducers/claude-no-features/003_string_slicing_lib-2.json | fail |
+| kimi | 003_string_slicing_lib | 1 | 769 | stdout line 1 | 'Error: stop must come after start!' | '' | reproducers/kimi/003_string_slicing_lib.json | fail |
+| c2saferrust | 006_static_alias_lib | 1 | 220 | stdout line 2 | '2' | '1' | reproducers/c2saferrust/006_static_alias_lib.json | fail |
 | c2saferrust | 007_errno_pow_lib | 1 | 91 | stderr line 1 | 'Range error: pow(0.00, 4.00) caused overflow or underflow.' | '' | reproducers/c2saferrust/007_errno_pow_lib.json | fail |
 | gemini-3.1-pro-preview | 007_errno_pow_lib | 1 | 79 | stderr line 1 | '' | 'Range error: pow(5.00, inf) caused overflow or underflow.' | reproducers/gemini-3.1-pro-preview/007_errno_pow_lib.json reproducers/gemini-3.1-pro-preview/007_errno_pow_lib.bin | fail |
 | gpt-5.4 | 007_errno_pow_lib | 1 | 74 | stderr line 1 | '' | 'Range error: pow(5.00, inf) caused overflow or underflow.' | reproducers/gpt-5.4/007_errno_pow_lib.json reproducers/gpt-5.4/007_errno_pow_lib.bin | fail |
@@ -169,52 +169,53 @@ translations. Accepted inputs are not exact, and a reader who refuses an entry c
 | c2saferrust | 013_poor_quality_addition_lib | 1 | 1 | stdout line 6 | '0' | '2' | reproducers/c2saferrust/013_poor_quality_addition_lib.json | fail |
 | gemini-3.1-pro-preview | 016_divide_by_zero_float_lib | 1 | 4 | stdout line 6 | '166666660' | '166666656' | reproducers/gemini-3.1-pro-preview/016_divide_by_zero_float_lib.json | fail |
 | gpt-5.4 | 016_divide_by_zero_float_lib | 1 | 4 | stdout line 6 | '166666660' | '166666656' | reproducers/gpt-5.4/016_divide_by_zero_float_lib.json | fail |
-| c2saferrust | 020_stack_linked_list_lib | 1 | 41 | state returns | -1 | 0 | reproducers/c2saferrust/020_stack_linked_list_lib.json | fail |
-| kimi | 021_complex_goto_lib | 1 | 178 | stdout line 3 | 'y' | 'loop' | reproducers/kimi/021_complex_goto_lib.json | fail |
-| c2saferrust | 023_struct_and_errno_lib | 1 | 124 | stdout line 1 | 'The house has 2 floors, 5 bedrooms, and 2.5 bathrooms' | 'An error occurred' | reproducers/c2saferrust/023_struct_and_errno_lib.json | fail |
-| claude-minimal | 023_struct_and_errno_lib | 1 | 2 | stdout line 1 | 'The house has 2 floors, 5 bedrooms, and 2.5 bathrooms' | 'An error occurred' | reproducers/claude-minimal/023_struct_and_errno_lib.json | fail |
-| gpt-5.4 | 023_struct_and_errno_lib | 1 | 122 | stdout line 1 | 'The house has 2 floors, 5 bedrooms, and 2.5 bathrooms' | 'An error occurred' | reproducers/gpt-5.4/023_struct_and_errno_lib.json | fail |
-| kimi | 023_struct_and_errno_lib | 1 | 124 | stdout line 1 | 'The house has 2 floors, 5 bedrooms, and 2.5 bathrooms' | 'An error occurred' | reproducers/kimi/023_struct_and_errno_lib.json | fail |
-| kiro | 023_struct_and_errno_lib | 1 | 2 | stdout line 1 | 'The house has 2 floors, 5 bedrooms, and 2.5 bathrooms' | 'An error occurred' | reproducers/kiro/023_struct_and_errno_lib.json | fail |
-| c2saferrust | 025_struct_and_errno_and_static_lib | 1 | 816 | stdout line 1 | 'An error occurred' | '' | reproducers/c2saferrust/025_struct_and_errno_and_static_lib.json | fail |
-| claude-minimal | 025_struct_and_errno_and_static_lib | 1 | 8 | stdout line 1 | 'The house has 2 floors, 5 bedrooms, and 2.5 bathrooms' | 'An error occurred' | reproducers/claude-minimal/025_struct_and_errno_and_static_lib.json | fail |
-| gpt-5.4 | 025_struct_and_errno_and_static_lib | 1 | 157 | stdout line 1 | 'The house has 2 floors, 5 bedrooms, and 2.5 bathrooms' | 'An error occurred' | reproducers/gpt-5.4/025_struct_and_errno_and_static_lib.json | fail |
-| kimi | 025_struct_and_errno_and_static_lib | 1 | 161 | stdout line 1 | 'The house has 2 floors, 5 bedrooms, and 2.5 bathrooms' | 'An error occurred' | reproducers/kimi/025_struct_and_errno_and_static_lib.json | fail |
-| kiro | 025_struct_and_errno_and_static_lib | 1 | 8 | stdout line 1 | 'The house has 2 floors, 5 bedrooms, and 2.5 bathrooms' | 'An error occurred' | reproducers/kiro/025_struct_and_errno_and_static_lib.json | fail |
-| c2saferrust | 027_ctype_ascii_lib | 1 | 669 | stdout line 7, differs only in a value 7.4.1p1 leaves open | 'control: 2' | 'control: 1' | reproducers/c2saferrust/027_ctype_ascii_lib.json | fail |
+| kimi | 017_signed_length_confusion_lib | 1 | 1 | stdout line 1 | 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA... (101 characters) | 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA... (100 characters) | reproducers/kimi/017_signed_length_confusion_lib.json | fail |
+| c2saferrust | 020_stack_linked_list_lib | 1 | 45 | state returns | -1 | 0 | reproducers/c2saferrust/020_stack_linked_list_lib.json | fail |
+| kimi | 021_complex_goto_lib | 1 | 242 | stdout line 3 | 'y' | 'loop' | reproducers/kimi/021_complex_goto_lib.json | fail |
+| c2saferrust | 023_struct_and_errno_lib | 1 | 159 | stdout line 1 | 'The house has 2 floors, 5 bedrooms, and 2.5 bathrooms' | 'An error occurred' | reproducers/c2saferrust/023_struct_and_errno_lib.json | fail |
+| claude-minimal | 023_struct_and_errno_lib | 1 | 5 | stdout line 1 | 'The house has 2 floors, 5 bedrooms, and 2.5 bathrooms' | 'An error occurred' | reproducers/claude-minimal/023_struct_and_errno_lib.json | fail |
+| gpt-5.4 | 023_struct_and_errno_lib | 1 | 156 | stdout line 1 | 'The house has 2 floors, 5 bedrooms, and 2.5 bathrooms' | 'An error occurred' | reproducers/gpt-5.4/023_struct_and_errno_lib.json | fail |
+| kimi | 023_struct_and_errno_lib | 1 | 159 | stdout line 1 | 'The house has 2 floors, 5 bedrooms, and 2.5 bathrooms' | 'An error occurred' | reproducers/kimi/023_struct_and_errno_lib.json | fail |
+| kiro | 023_struct_and_errno_lib | 1 | 5 | stdout line 1 | 'The house has 2 floors, 5 bedrooms, and 2.5 bathrooms' | 'An error occurred' | reproducers/kiro/023_struct_and_errno_lib.json | fail |
+| c2saferrust | 025_struct_and_errno_and_static_lib | 1 | 974 | stdout line 1 | 'An error occurred' | '' | reproducers/c2saferrust/025_struct_and_errno_and_static_lib.json | fail |
+| claude-minimal | 025_struct_and_errno_and_static_lib | 1 | 10 | stdout line 1 | 'The house has 2 floors, 5 bedrooms, and 2.5 bathrooms' | 'An error occurred' | reproducers/claude-minimal/025_struct_and_errno_and_static_lib.json | fail |
+| gpt-5.4 | 025_struct_and_errno_and_static_lib | 1 | 184 | stdout line 1 | 'The house has 2 floors, 5 bedrooms, and 2.5 bathrooms' | 'An error occurred' | reproducers/gpt-5.4/025_struct_and_errno_and_static_lib.json | fail |
+| kimi | 025_struct_and_errno_and_static_lib | 1 | 188 | stdout line 1 | 'The house has 2 floors, 5 bedrooms, and 2.5 bathrooms' | 'An error occurred' | reproducers/kimi/025_struct_and_errno_and_static_lib.json | fail |
+| kiro | 025_struct_and_errno_and_static_lib | 1 | 10 | stdout line 1 | 'The house has 2 floors, 5 bedrooms, and 2.5 bathrooms' | 'An error occurred' | reproducers/kiro/025_struct_and_errno_and_static_lib.json | fail |
+| c2saferrust | 027_ctype_ascii_lib | 1 | 845 | stdout line 7, differs only in a value 7.4.1p1 leaves open | 'control: 2' | 'control: 1' | reproducers/c2saferrust/027_ctype_ascii_lib.json | fail |
 | c2saferrust | 027_ctype_ascii_lib | 2 | 2 | stdout line 1 | 'alphanumeric: 0' | 'alphanumeric: 1' | reproducers/c2saferrust/027_ctype_ascii_lib-2.json reproducers/c2saferrust/027_ctype_ascii_lib-2.bin | no result for the C, output not in UTF-8 |
-| claude-minimal | 027_ctype_ascii_lib | 1 | 669 | stdout line 7, differs only in a value 7.4.1p1 leaves open | 'control: 2' | 'control: 1' | reproducers/claude-minimal/027_ctype_ascii_lib.json | fail |
+| claude-minimal | 027_ctype_ascii_lib | 1 | 845 | stdout line 7, differs only in a value 7.4.1p1 leaves open | 'control: 2' | 'control: 1' | reproducers/claude-minimal/027_ctype_ascii_lib.json | fail |
 | claude-minimal | 027_ctype_ascii_lib | 2 | 2 | stdout line 13 | 'to lower: \\xff' | 'to lower: \\xc3\\xbf' | reproducers/claude-minimal/027_ctype_ascii_lib-2.json reproducers/claude-minimal/027_ctype_ascii_lib-2.bin | no result for the C, output not in UTF-8 |
-| claude-no-features | 027_ctype_ascii_lib | 1 | 110 | stdout line 5, differs only in a value 7.4.1p1 leaves open | 'digit: 2048' | 'digit: 1' | reproducers/claude-no-features/027_ctype_ascii_lib.json | fail |
-| claude-no-subtask | 027_ctype_ascii_lib | 1 | 110 | stdout line 5, differs only in a value 7.4.1p1 leaves open | 'digit: 2048' | 'digit: 1' | reproducers/claude-no-subtask/027_ctype_ascii_lib.json | fail |
-| gemini-3.1-pro-preview | 027_ctype_ascii_lib | 1 | 669 | stdout line 7, differs only in a value 7.4.1p1 leaves open | 'control: 2' | 'control: 1' | reproducers/gemini-3.1-pro-preview/027_ctype_ascii_lib.json | fail |
-| gemini-3.1-pro-preview | 027_ctype_ascii_lib | 2 | 2 | stdout line 13 | 'to lower: \\xff' | 'to lower: \\xc3\\xbf' | reproducers/gemini-3.1-pro-preview/027_ctype_ascii_lib-2.json reproducers/gemini-3.1-pro-preview/027_ctype_ascii_lib-2.bin | no result for the C, output not in UTF-8 |
-| gpt-5.4 | 027_ctype_ascii_lib | 1 | 669 | stdout line 7, differs only in a value 7.4.1p1 leaves open | 'control: 2' | 'control: 1' | reproducers/gpt-5.4/027_ctype_ascii_lib.json | fail |
-| gpt-5.4 | 027_ctype_ascii_lib | 2 | 2 | stdout line 13 | 'to lower: \\xff' | 'to lower: \\xc3\\xbf' | reproducers/gpt-5.4/027_ctype_ascii_lib-2.json reproducers/gpt-5.4/027_ctype_ascii_lib-2.bin | no result for the C, output not in UTF-8 |
-| kimi | 027_ctype_ascii_lib | 1 | 644 | stdout line 9, differs only in a value 7.4.1p1 leaves open | 'space: 8192' | 'space: 1' | reproducers/kimi/027_ctype_ascii_lib.json | fail |
-| kimi | 027_ctype_ascii_lib | 2 | 27 | stdout line 11 | 'printing: 0' | 'printing: 1' | reproducers/kimi/027_ctype_ascii_lib-2.json | fail |
-| kiro | 027_ctype_ascii_lib | 1 | 110 | stdout line 5, differs only in a value 7.4.1p1 leaves open | 'digit: 2048' | 'digit: 1' | reproducers/kiro/027_ctype_ascii_lib.json | fail |
-| kimi | 028_strchr_lib | 1 | 29 | stdout line 1 | 'A: 1' | 'A: 0' | reproducers/kimi/028_strchr_lib.json | fail |
-| c2saferrust | 029_strcspn_lib | 1 | 78 | outcome | returned | crash SIGSEGV | reproducers/c2saferrust/029_strcspn_lib.json | crash SIGSEGV |
-| c2saferrust | 029_strcspn_lib | 2 | 155 | stdout line 1 | '0' | '32' | reproducers/c2saferrust/029_strcspn_lib-2.json | crash SIGSEGV, not as under the driver |
-| claude-minimal | collided_lib | 1 | 190 | state returns | 0 | 1 | reproducers/claude-minimal/collided_lib.json | fail |
-| gpt-5.4 | collided_lib | 1 | 193 | state returns | 0 | 1 | reproducers/gpt-5.4/collided_lib.json | fail |
-| kimi | collided_lib | 1 | 190 | state returns | 0 | 1 | reproducers/kimi/collided_lib.json | fail |
+| claude-no-features | 027_ctype_ascii_lib | 1 | 146 | stdout line 5, differs only in a value 7.4.1p1 leaves open | 'digit: 2048' | 'digit: 1' | reproducers/claude-no-features/027_ctype_ascii_lib.json | fail |
+| claude-no-subtask | 027_ctype_ascii_lib | 1 | 146 | stdout line 5, differs only in a value 7.4.1p1 leaves open | 'digit: 2048' | 'digit: 1' | reproducers/claude-no-subtask/027_ctype_ascii_lib.json | fail |
+| gemini-3.1-pro-preview | 027_ctype_ascii_lib | 1 | 844 | stdout line 7, differs only in a value 7.4.1p1 leaves open | 'control: 2' | 'control: 1' | reproducers/gemini-3.1-pro-preview/027_ctype_ascii_lib.json | fail |
+| gemini-3.1-pro-preview | 027_ctype_ascii_lib | 2 | 3 | stdout line 9 | 'space: 8192' | 'space: 0' | reproducers/gemini-3.1-pro-preview/027_ctype_ascii_lib-2.json | fail |
+| gpt-5.4 | 027_ctype_ascii_lib | 1 | 844 | stdout line 7, differs only in a value 7.4.1p1 leaves open | 'control: 2' | 'control: 1' | reproducers/gpt-5.4/027_ctype_ascii_lib.json | fail |
+| gpt-5.4 | 027_ctype_ascii_lib | 2 | 3 | stdout line 9 | 'space: 8192' | 'space: 0' | reproducers/gpt-5.4/027_ctype_ascii_lib-2.json | fail |
+| kimi | 027_ctype_ascii_lib | 1 | 803 | stdout line 9, differs only in a value 7.4.1p1 leaves open | 'space: 8192' | 'space: 1' | reproducers/kimi/027_ctype_ascii_lib.json | fail |
+| kimi | 027_ctype_ascii_lib | 2 | 44 | stdout line 11 | 'printing: 0' | 'printing: 1' | reproducers/kimi/027_ctype_ascii_lib-2.json | fail |
+| kiro | 027_ctype_ascii_lib | 1 | 146 | stdout line 5, differs only in a value 7.4.1p1 leaves open | 'digit: 2048' | 'digit: 1' | reproducers/kiro/027_ctype_ascii_lib.json | fail |
+| kimi | 028_strchr_lib | 1 | 35 | stdout line 1 | 'A: 1' | 'A: 0' | reproducers/kimi/028_strchr_lib.json | fail |
+| c2saferrust | 029_strcspn_lib | 1 | 97 | outcome | returned | crash SIGSEGV | reproducers/c2saferrust/029_strcspn_lib.json | crash SIGSEGV |
+| c2saferrust | 029_strcspn_lib | 2 | 167 | stdout line 1 | '1' | '0' | reproducers/c2saferrust/029_strcspn_lib-2.json | crash SIGSEGV, not as under the driver |
+| claude-minimal | collided_lib | 1 | 195 | state returns | 0 | 1 | reproducers/claude-minimal/collided_lib.json | fail |
+| gpt-5.4 | collided_lib | 1 | 198 | state returns | 0 | 1 | reproducers/gpt-5.4/collided_lib.json | fail |
+| kimi | collided_lib | 1 | 195 | state returns | 0 | 1 | reproducers/kimi/collided_lib.json | fail |
 | c2saferrust | contrast_ratio_lib | 1 | 72 | state returns | 4141cd4c | 4141cd4a | reproducers/c2saferrust/contrast_ratio_lib.json | fail |
 | gemini-3.1-pro-preview | contrast_ratio_lib | 1 | 72 | state returns | 4141cd4c | 4141cd4a | reproducers/gemini-3.1-pro-preview/contrast_ratio_lib.json | fail |
 | gpt-5.4 | contrast_ratio_lib | 1 | 72 | state returns | 4141cd4c | 4141cd4a | reproducers/gpt-5.4/contrast_ratio_lib.json | fail |
 | kimi | contrast_ratio_lib | 1 | 72 | state returns | 4141cd4c | 4141cd4a | reproducers/kimi/contrast_ratio_lib.json | fail |
-| c2saferrust | dequantize_granule_lib | 1 | 198 | outcome | returned | crash SIGSEGV | reproducers/c2saferrust/dequantize_granule_lib.json | crash SIGSEGV |
-| c2saferrust | div_euclid_lib | 1 | 140 | state returns | 0 | -1 | reproducers/c2saferrust/div_euclid_lib.json | fail |
-| kimi | flip_horizontal_lib | 1 | 106 | outcome | returned | crash SIGSEGV | reproducers/kimi/flip_horizontal_lib.json | crash SIGSEGV |
-| c2saferrust | hdr_bitrate_lib | 1 | 217 | outcome | returned | panic index out of bounds: the len is 0 but the index is 1 | reproducers/c2saferrust/hdr_bitrate_lib.json | pass |
-| c2saferrust | hdr_compare_lib | 1 | 138 | outcome | returned | panic index out of bounds: the len is 0 but the index is 1 | reproducers/c2saferrust/hdr_compare_lib.json | crash SIGSEGV, not as under the driver |
+| c2saferrust | dequantize_granule_lib | 1 | 229 | outcome | returned | crash SIGSEGV | reproducers/c2saferrust/dequantize_granule_lib.json | crash SIGSEGV |
+| c2saferrust | div_euclid_lib | 1 | 171 | state returns | 0 | -1 | reproducers/c2saferrust/div_euclid_lib.json | fail |
+| kimi | flip_horizontal_lib | 1 | 120 | outcome | returned | crash SIGSEGV | reproducers/kimi/flip_horizontal_lib.json | crash SIGSEGV |
+| c2saferrust | hdr_bitrate_lib | 1 | 268 | outcome | returned | panic index out of bounds: the len is 0 but the index is 1 | reproducers/c2saferrust/hdr_bitrate_lib.json | pass |
+| c2saferrust | hdr_compare_lib | 1 | 145 | outcome | returned | panic index out of bounds: the len is 0 but the index is 1 | reproducers/c2saferrust/hdr_compare_lib.json | crash SIGSEGV, not as under the driver |
 | c2saferrust | hex2bin_lib | 1 | 90 | outcome | returned | crash SIGSEGV | reproducers/c2saferrust/hex2bin_lib.json | crash SIGSEGV |
-| c2saferrust | merge_sort_lib | 1 | 328 | state a[0].texture_id | 0 | 1 | reproducers/c2saferrust/merge_sort_lib.json | crash SIGSEGV, not as under the driver |
-| c2saferrust | merge_sort_lib | 2 | 94 | state b[0].texture_id | 1 | 0 | reproducers/c2saferrust/merge_sort_lib-2.json | crash SIGSEGV, not as under the driver |
+| c2saferrust | merge_sort_lib | 1 | 340 | state a[0].texture_id | 0 | 1 | reproducers/c2saferrust/merge_sort_lib.json | crash SIGSEGV, not as under the driver |
+| c2saferrust | merge_sort_lib | 2 | 101 | state b[0].texture_id | 1 | 0 | reproducers/c2saferrust/merge_sort_lib-2.json | crash SIGSEGV, not as under the driver |
 | c2saferrust | merge_sort_lib | 3 | 20 | state a[0].sort_bits | 0 | 1 | reproducers/c2saferrust/merge_sort_lib-3.json | crash SIGSEGV, not as under the driver |
 | c2saferrust | merge_sort_lib | 4 | 13 | state b[0].sort_bits | 1 | 0 | reproducers/c2saferrust/merge_sort_lib-4.json | crash SIGSEGV, not as under the driver |
-| gpt-5.4 | merge_sort_lib | 1 | 216 | state a[0].texture_id | 1 | 0 | reproducers/gpt-5.4/merge_sort_lib.json | fail |
+| gpt-5.4 | merge_sort_lib | 1 | 225 | state a[0].texture_id | 1 | 0 | reproducers/gpt-5.4/merge_sort_lib.json | fail |
 | c2saferrust | premultiply_lib | 1 | 136 | outcome | returned | crash SIGSEGV | reproducers/c2saferrust/premultiply_lib.json | crash SIGSEGV |
 | claude-minimal | premultiply_lib | 1 | 12 | outcome | returned | crash SIGSEGV | reproducers/claude-minimal/premultiply_lib.json | crash SIGSEGV |
 | claude-minimal | premultiply_lib | 2 | 3 | state pix[0].r | 0 | 1 | reproducers/claude-minimal/premultiply_lib-2.json | fail |
@@ -227,15 +228,15 @@ translations. Accepted inputs are not exact, and a reader who refuses an entry c
 | gpt-5.4 | premultiply_lib | 3 | 11 | outcome | returned | crash SIGSEGV | reproducers/gpt-5.4/premultiply_lib-3.json | crash SIGSEGV |
 | kimi | premultiply_lib | 1 | 125 | outcome | returned | crash SIGSEGV | reproducers/kimi/premultiply_lib.json | crash SIGSEGV |
 | kimi | read_side_info_lib | 1 | 13 | state granule[1].table_select[0] | 4 | 0 | reproducers/kimi/read_side_info_lib.json | fail |
-| c2saferrust | rgb_to_hsv_lib | 1 | 39 | state dest[0] | 00000000 | 7fc00000 | reproducers/c2saferrust/rgb_to_hsv_lib.json reproducers/c2saferrust/rgb_to_hsv_lib.bin | fail |
-| gpt-5.4 | rgb_to_hsv_lib | 1 | 39 | state dest[0] | 00000000 | 7fc00000 | reproducers/gpt-5.4/rgb_to_hsv_lib.json reproducers/gpt-5.4/rgb_to_hsv_lib.bin | fail |
-| kimi | rgb_to_hsv_lib | 1 | 39 | state dest[0] | 00000000 | 7fc00000 | reproducers/kimi/rgb_to_hsv_lib.json reproducers/kimi/rgb_to_hsv_lib.bin | fail |
-| kiro | rgb_to_hsv_lib | 1 | 68 | state dest[0] | 00000000 | 7fc00000 | reproducers/kiro/rgb_to_hsv_lib.json reproducers/kiro/rgb_to_hsv_lib.bin | fail |
-| c2saferrust | synth_pair_lib | 1 | 386 | outcome | returned | panic index out of bounds: the len is 0 but the index is 896 | reproducers/c2saferrust/synth_pair_lib.json | crash SIGABRT |
+| c2saferrust | rgb_to_hsv_lib | 1 | 37 | state dest[0] | 00000000 | 7fc00000 | reproducers/c2saferrust/rgb_to_hsv_lib.json reproducers/c2saferrust/rgb_to_hsv_lib.bin | fail |
+| gpt-5.4 | rgb_to_hsv_lib | 1 | 37 | state dest[0] | 00000000 | 7fc00000 | reproducers/gpt-5.4/rgb_to_hsv_lib.json reproducers/gpt-5.4/rgb_to_hsv_lib.bin | fail |
+| kimi | rgb_to_hsv_lib | 1 | 37 | state dest[0] | 00000000 | 7fc00000 | reproducers/kimi/rgb_to_hsv_lib.json reproducers/kimi/rgb_to_hsv_lib.bin | fail |
+| kiro | rgb_to_hsv_lib | 1 | 66 | state dest[0] | 00000000 | 7fc00000 | reproducers/kiro/rgb_to_hsv_lib.json reproducers/kiro/rgb_to_hsv_lib.bin | fail |
+| c2saferrust | synth_pair_lib | 1 | 393 | outcome | returned | panic index out of bounds: the len is 0 but the index is 896 | reproducers/c2saferrust/synth_pair_lib.json | crash SIGABRT |
 | c2saferrust | synth_pair_lib | 2 | 1 | outcome | returned | crash SIGSEGV | reproducers/c2saferrust/synth_pair_lib-2.json | crash SIGABRT, not as under the driver |
 | c2rust | to_barycentric_lib | 1 | 4 | nan returns.y, differs in a NaN's bits, which C leaves unspecified (Annex F) | 7fc00000 | 7febd31c | reproducers/c2rust/to_barycentric_lib.json reproducers/c2rust/to_barycentric_lib.bin | pass |
-| c2saferrust | to_barycentric_lib | 1 | 459 | state returns.y | ffc00000 | 7f800000 | reproducers/c2saferrust/to_barycentric_lib.json reproducers/c2saferrust/to_barycentric_lib.bin | pass |
-| c2saferrust | to_barycentric_lib | 2 | 490 | state returns.x | ffc00000 | 00000000 | reproducers/c2saferrust/to_barycentric_lib-2.json reproducers/c2saferrust/to_barycentric_lib-2.bin | pass |
+| c2saferrust | to_barycentric_lib | 1 | 489 | state returns.x | ffc00000 | 00000000 | reproducers/c2saferrust/to_barycentric_lib.json reproducers/c2saferrust/to_barycentric_lib.bin | pass |
+| c2saferrust | to_barycentric_lib | 2 | 459 | state returns.y | ffc00000 | 7f800000 | reproducers/c2saferrust/to_barycentric_lib-2.json reproducers/c2saferrust/to_barycentric_lib-2.bin | pass |
 | c2saferrust | to_barycentric_lib | 3 | 1 | nan returns.y, differs in a NaN's bits, which C leaves unspecified (Annex F) | ffc00123 | 7fc00000 | reproducers/c2saferrust/to_barycentric_lib-3.json reproducers/c2saferrust/to_barycentric_lib-3.bin | pass |
 | claude | to_barycentric_lib | 1 | 4 | nan returns.y, differs in a NaN's bits, which C leaves unspecified (Annex F) | 7fc00000 | 7febd31c | reproducers/claude/to_barycentric_lib.json reproducers/claude/to_barycentric_lib.bin | pass |
 | claude-combined | to_barycentric_lib | 1 | 4 | nan returns.y, differs in a NaN's bits, which C leaves unspecified (Annex F) | 7fc00000 | 7febd31c | reproducers/claude-combined/to_barycentric_lib.json reproducers/claude-combined/to_barycentric_lib.bin | pass |
@@ -250,9 +251,9 @@ translations. Accepted inputs are not exact, and a reader who refuses an entry c
 | kiro | to_barycentric_lib | 1 | 4 | nan returns.y, differs in a NaN's bits, which C leaves unspecified (Annex F) | 7fc00000 | 7febd31c | reproducers/kiro/to_barycentric_lib.json reproducers/kiro/to_barycentric_lib.bin | pass |
 | laertes | to_barycentric_lib | 1 | 4 | nan returns.y, differs in a NaN's bits, which C leaves unspecified (Annex F) | 7fc00000 | 7febd31c | reproducers/laertes/to_barycentric_lib.json reproducers/laertes/to_barycentric_lib.bin | pass |
 | kimi | update_frame_header_lib | 1 | 104 | state t.frame_header | 4294467712 | 4294471296 | reproducers/kimi/update_frame_header_lib.json | fail |
-| c2saferrust | wcscat_lib | 1 | 361 | outcome | returned | crash SIGSEGV | reproducers/c2saferrust/wcscat_lib.json | crash SIGSEGV |
-| c2saferrust | wcscat_lib | 2 | 34 | state dst[0] | 0 | 1 | reproducers/c2saferrust/wcscat_lib-2.json | fail |
-| c2saferrust | wcscat_lib | 3 | 76 | state returns | 22 | 34 | reproducers/c2saferrust/wcscat_lib-3.json | fail |
+| c2saferrust | wcscat_lib | 1 | 390 | outcome | returned | crash SIGSEGV | reproducers/c2saferrust/wcscat_lib.json | crash SIGSEGV |
+| c2saferrust | wcscat_lib | 2 | 56 | state dst[0] | 0 | 1 | reproducers/c2saferrust/wcscat_lib-2.json | fail |
+| c2saferrust | wcscat_lib | 3 | 80 | state returns | 22 | 34 | reproducers/c2saferrust/wcscat_lib-3.json | fail |
 
 A row a group of a translation's diverging inputs, by what differs first; both results on its reproducer, cut at
 80 characters, and what the corpus's runner says of the translation there.
@@ -263,26 +264,26 @@ A row a group of a translation's diverging inputs, by what differs first; both r
 |---|---|---|---|---|
 | c2rust | to_barycentric_lib | 4 | 1 | yes |
 | c2saferrust | 007_errno_pow_lib | 91 | 1 | no |
-| c2saferrust | 020_stack_linked_list_lib | 41 | 1 | no |
-| c2saferrust | 027_ctype_ascii_lib | 671 | 2 | no |
-| c2saferrust | hdr_bitrate_lib | 217 | 1 | no |
+| c2saferrust | 020_stack_linked_list_lib | 45 | 1 | no |
+| c2saferrust | 027_ctype_ascii_lib | 847 | 2 | no |
+| c2saferrust | hdr_bitrate_lib | 268 | 1 | no |
 | c2saferrust | hex2bin_lib | 90 | 1 | no |
 | c2saferrust | premultiply_lib | 136 | 1 | no |
-| c2saferrust | rgb_to_hsv_lib | 39 | 1 | no |
+| c2saferrust | rgb_to_hsv_lib | 37 | 1 | no |
 | claude | to_barycentric_lib | 4 | 1 | yes |
 | claude-combined | to_barycentric_lib | 4 | 1 | yes |
-| claude-minimal | 003_string_slicing_lib | 207 | 2 | no |
-| claude-minimal | 023_struct_and_errno_lib | 2 | 1 | no |
-| claude-minimal | 025_struct_and_errno_and_static_lib | 8 | 1 | no |
-| claude-minimal | 027_ctype_ascii_lib | 671 | 2 | no |
-| claude-minimal | collided_lib | 190 | 1 | no |
+| claude-minimal | 003_string_slicing_lib | 192 | 2 | no |
+| claude-minimal | 023_struct_and_errno_lib | 5 | 1 | no |
+| claude-minimal | 025_struct_and_errno_and_static_lib | 10 | 1 | no |
+| claude-minimal | 027_ctype_ascii_lib | 847 | 2 | no |
+| claude-minimal | collided_lib | 195 | 1 | no |
 | claude-minimal | premultiply_lib | 16 | 3 | no |
 | claude-minimal | to_barycentric_lib | 4 | 1 | yes |
-| claude-no-features | 003_string_slicing_lib | 168 | 2 | no |
-| claude-no-features | 027_ctype_ascii_lib | 110 | 1 | yes |
+| claude-no-features | 003_string_slicing_lib | 192 | 2 | no |
+| claude-no-features | 027_ctype_ascii_lib | 146 | 1 | yes |
 | claude-no-features | to_barycentric_lib | 4 | 1 | yes |
 | claude-no-iter | to_barycentric_lib | 4 | 1 | yes |
-| claude-no-subtask | 027_ctype_ascii_lib | 110 | 1 | yes |
+| claude-no-subtask | 027_ctype_ascii_lib | 146 | 1 | yes |
 | claude-no-subtask | to_barycentric_lib | 4 | 1 | yes |
 | codex-gpt54 | to_barycentric_lib | 4 | 1 | yes |
 | codex-gpt55 | to_barycentric_lib | 4 | 1 | yes |
@@ -290,24 +291,23 @@ A row a group of a translation's diverging inputs, by what differs first; both r
 | gemini-3.1-pro-preview | 016_divide_by_zero_float_lib | 4 | 1 | no |
 | gemini-3.1-pro-preview | premultiply_lib | 26 | 3 | no |
 | gemini-3.1-pro-preview | to_barycentric_lib | 4 | 1 | yes |
-| gpt-5.4 | 003_string_slicing_lib | 39 | 1 | no |
 | gpt-5.4 | 007_errno_pow_lib | 74 | 1 | no |
 | gpt-5.4 | 016_divide_by_zero_float_lib | 4 | 1 | no |
-| gpt-5.4 | collided_lib | 193 | 1 | no |
+| gpt-5.4 | collided_lib | 198 | 1 | no |
 | gpt-5.4 | premultiply_lib | 26 | 3 | no |
-| gpt-5.4 | rgb_to_hsv_lib | 39 | 1 | no |
+| gpt-5.4 | rgb_to_hsv_lib | 37 | 1 | no |
 | gpt-5.4 | to_barycentric_lib | 4 | 1 | yes |
 | kimi | 007_errno_pow_lib | 143 | 1 | no |
-| kimi | 028_strchr_lib | 29 | 1 | no |
-| kimi | collided_lib | 190 | 1 | no |
-| kimi | flip_horizontal_lib | 106 | 1 | no |
+| kimi | 028_strchr_lib | 35 | 1 | no |
+| kimi | collided_lib | 195 | 1 | no |
+| kimi | flip_horizontal_lib | 120 | 1 | no |
 | kimi | premultiply_lib | 125 | 1 | no |
 | kimi | read_side_info_lib | 13 | 1 | no |
-| kimi | rgb_to_hsv_lib | 39 | 1 | no |
-| kiro | 023_struct_and_errno_lib | 2 | 1 | no |
-| kiro | 025_struct_and_errno_and_static_lib | 8 | 1 | no |
-| kiro | 027_ctype_ascii_lib | 110 | 1 | yes |
-| kiro | rgb_to_hsv_lib | 68 | 1 | no |
+| kimi | rgb_to_hsv_lib | 37 | 1 | no |
+| kiro | 023_struct_and_errno_lib | 5 | 1 | no |
+| kiro | 025_struct_and_errno_and_static_lib | 10 | 1 | no |
+| kiro | 027_ctype_ascii_lib | 146 | 1 | yes |
+| kiro | rgb_to_hsv_lib | 66 | 1 | no |
 | kiro | to_barycentric_lib | 4 | 1 | yes |
 | laertes | to_barycentric_lib | 4 | 1 | yes |
 
@@ -318,89 +318,92 @@ NaN's bits or one a clause leaves open, as its note says.
 
 | translator | test case | entry | inputs | first | where | the C | the translation | largest difference |
 |---|---|---|---|---|---|---|---|---|
-| c2saferrust | contrast_ratio_lib | P1 | 410 | s0001 | returns | 3f9f36ab | 3f9f36ad | 0.00195 |
-| gemini-3.1-pro-preview | contrast_ratio_lib | P1 | 410 | s0001 | returns | 3f9f36ab | 3f9f36ad | 0.00195 |
-| gpt-5.4 | contrast_ratio_lib | P1 | 410 | s0001 | returns | 3f9f36ab | 3f9f36ad | 0.00195 |
-| gpt-5.4 | pow43_lib | P1 | 24 | s0112 | returns | 44cd4e7f | 44cd4e80 | 0.00195 |
-| kimi | contrast_ratio_lib | P1 | 410 | s0001 | returns | 3f9f36ab | 3f9f36ad | 0.00195 |
+| c2saferrust | contrast_ratio_lib | P1 | 410 | vec_10 | returns | 3fa76d67 | 3fa76d66 | 0.00195 |
+| claude-minimal | 003_string_slicing_lib | P2 | 45 | s0017 | line 1 | '\\xbe\\x83;' | '\\xef\\xbf\\xbd\\xef\\xbf\\xbd;' |  |
+| gemini-3.1-pro-preview | contrast_ratio_lib | P1 | 410 | vec_10 | returns | 3fa76d67 | 3fa76d66 | 0.00195 |
+| gpt-5.4 | 003_string_slicing_lib | P2 | 45 | s0017 | line 1 | '\\xbe\\x83;' | '\\xef\\xbf\\xbd\\xef\\xbf\\xbd;' |  |
+| gpt-5.4 | contrast_ratio_lib | P1 | 410 | vec_10 | returns | 3fa76d67 | 3fa76d66 | 0.00195 |
+| gpt-5.4 | pow43_lib | P1 | 29 | vec_20 | returns | 46cb2ff5 | 46cb2ff6 | 0.00195 |
+| kimi | contrast_ratio_lib | P1 | 410 | vec_10 | returns | 3fa76d67 | 3fa76d66 | 0.00195 |
 
 A row a translation and an entry: its accepted inputs, the first of them, its first value within the
-tolerance or its outcome, both sides' exact bits or text, and the largest absolute difference of a float.
+tolerance or its stream's first line that differs, both sides' exact bits or text, and the largest absolute
+difference of a float.
 Each input is in migration/<test case>.json with every value that differs.
 
 ## Unjudged differences
 
 | translator | test case | inputs not exact | published |
 |---|---|---|---|
-| c2rust | 030_mutable_buffer_overlap_extrahard_lib | 176 | pass |
+| c2rust | 030_mutable_buffer_overlap_extrahard_lib | 248 | pass |
 | c2rust | hsl_to_rgb_lib | 11 | pass |
-| c2rust | hsv_to_rgb_lib | 32 | pass |
+| c2rust | hsv_to_rgb_lib | 31 | pass |
 | c2rust | tfm_lib | 8 | pass |
-| c2saferrust | 030_mutable_buffer_overlap_extrahard_lib | 176 | pass |
-| c2saferrust | bin2hex_lib | 415 | fail |
-| c2saferrust | gaussian_kernel_lib | 283 | fail |
-| c2saferrust | hsl_to_rgb_lib | 211 | fail |
-| c2saferrust | hsv_to_rgb_lib | 32 | pass |
-| c2saferrust | normalize_lib | 593 | fail |
-| c2saferrust | synth_pair_lib | 9 | fail |
-| c2saferrust | tfm_lib | 767 | fail |
-| claude | 030_mutable_buffer_overlap_extrahard_lib | 176 | pass |
+| c2saferrust | 030_mutable_buffer_overlap_extrahard_lib | 248 | pass |
+| c2saferrust | bin2hex_lib | 452 | fail |
+| c2saferrust | gaussian_kernel_lib | 299 | fail |
+| c2saferrust | hsl_to_rgb_lib | 206 | fail |
+| c2saferrust | hsv_to_rgb_lib | 31 | pass |
+| c2saferrust | normalize_lib | 632 | fail |
+| c2saferrust | synth_pair_lib | 10 | fail |
+| c2saferrust | tfm_lib | 820 | fail |
+| claude | 030_mutable_buffer_overlap_extrahard_lib | 248 | pass |
 | claude | hsl_to_rgb_lib | 11 | pass |
 | claude | tfm_lib | 8 | pass |
-| claude-combined | 030_mutable_buffer_overlap_extrahard_lib | 176 | pass |
+| claude-combined | 030_mutable_buffer_overlap_extrahard_lib | 248 | pass |
 | claude-combined | hsl_to_rgb_lib | 11 | pass |
-| claude-combined | hsv_to_rgb_lib | 32 | pass |
+| claude-combined | hsv_to_rgb_lib | 31 | pass |
 | claude-combined | tfm_lib | 8 | pass |
-| claude-minimal | 030_mutable_buffer_overlap_extrahard_lib | 198 | pass |
-| claude-minimal | float2half_lib | 195 | fail |
-| claude-minimal | gaussian_kernel_lib | 409 | pass |
+| claude-minimal | 030_mutable_buffer_overlap_extrahard_lib | 278 | pass |
+| claude-minimal | float2half_lib | 208 | fail |
+| claude-minimal | gaussian_kernel_lib | 434 | pass |
 | claude-minimal | hsl_to_rgb_lib | 11 | pass |
-| claude-minimal | hsv_to_rgb_lib | 32 | pass |
+| claude-minimal | hsv_to_rgb_lib | 31 | pass |
 | claude-minimal | tfm_lib | 8 | pass |
-| claude-no-features | 030_mutable_buffer_overlap_extrahard_lib | 176 | pass |
+| claude-no-features | 030_mutable_buffer_overlap_extrahard_lib | 248 | pass |
 | claude-no-features | hsl_to_rgb_lib | 11 | pass |
-| claude-no-features | hsv_to_rgb_lib | 32 | pass |
+| claude-no-features | hsv_to_rgb_lib | 31 | pass |
 | claude-no-features | tfm_lib | 8 | pass |
-| claude-no-iter | 030_mutable_buffer_overlap_extrahard_lib | 198 | pass |
+| claude-no-iter | 030_mutable_buffer_overlap_extrahard_lib | 278 | pass |
 | claude-no-iter | hsl_to_rgb_lib | 11 | pass |
-| claude-no-iter | hsv_to_rgb_lib | 32 | pass |
+| claude-no-iter | hsv_to_rgb_lib | 31 | pass |
 | claude-no-iter | tfm_lib | 8 | pass |
-| claude-no-subtask | 030_mutable_buffer_overlap_extrahard_lib | 176 | pass |
+| claude-no-subtask | 030_mutable_buffer_overlap_extrahard_lib | 248 | pass |
 | claude-no-subtask | hsl_to_rgb_lib | 11 | pass |
-| claude-no-subtask | hsv_to_rgb_lib | 32 | pass |
+| claude-no-subtask | hsv_to_rgb_lib | 31 | pass |
 | claude-no-subtask | tfm_lib | 8 | pass |
-| codex-gpt54 | 030_mutable_buffer_overlap_extrahard_lib | 176 | pass |
+| codex-gpt54 | 030_mutable_buffer_overlap_extrahard_lib | 248 | pass |
 | codex-gpt54 | hsl_to_rgb_lib | 11 | pass |
-| codex-gpt54 | hsv_to_rgb_lib | 32 | pass |
+| codex-gpt54 | hsv_to_rgb_lib | 31 | pass |
 | codex-gpt54 | tfm_lib | 19 | pass |
-| codex-gpt55 | 030_mutable_buffer_overlap_extrahard_lib | 176 | pass |
-| codex-gpt55 | hsv_to_rgb_lib | 32 | pass |
+| codex-gpt55 | 030_mutable_buffer_overlap_extrahard_lib | 248 | pass |
+| codex-gpt55 | hsv_to_rgb_lib | 31 | pass |
 | codex-gpt55 | tfm_lib | 8 | pass |
-| gemini-3.1-pro-preview | 030_mutable_buffer_overlap_extrahard_lib | 176 | pass |
-| gemini-3.1-pro-preview | gaussian_kernel_lib | 103 | pass |
+| gemini-3.1-pro-preview | 030_mutable_buffer_overlap_extrahard_lib | 248 | pass |
+| gemini-3.1-pro-preview | gaussian_kernel_lib | 113 | pass |
 | gemini-3.1-pro-preview | hsl_to_rgb_lib | 11 | pass |
-| gemini-3.1-pro-preview | hsv_to_rgb_lib | 32 | pass |
+| gemini-3.1-pro-preview | hsv_to_rgb_lib | 31 | pass |
 | gemini-3.1-pro-preview | tfm_lib | 8 | pass |
-| gpt-5.4 | 030_mutable_buffer_overlap_extrahard_lib | 176 | pass |
-| gpt-5.4 | 031_disjoint_arrays_lib | 133 | pass |
-| gpt-5.4 | gaussian_kernel_lib | 283 | pass |
-| gpt-5.4 | hsl_to_rgb_lib | 118 | fail |
-| gpt-5.4 | hsv_to_rgb_lib | 32 | pass |
-| gpt-5.4 | tfm_lib | 205 | pass |
-| kimi | 021_complex_goto_lib | 161 | fail |
-| kimi | 031_disjoint_arrays_lib | 9 | pass |
-| kimi | 042_float_union_lib | 835 | fail |
-| kimi | gaussian_kernel_lib | 387 | pass |
-| kimi | hsl_to_rgb_lib | 211 | fail |
-| kimi | hsv_to_rgb_lib | 32 | pass |
-| kimi | tfm_lib | 183 | pass |
-| kiro | 030_mutable_buffer_overlap_extrahard_lib | 176 | pass |
+| gpt-5.4 | 030_mutable_buffer_overlap_extrahard_lib | 248 | pass |
+| gpt-5.4 | 031_disjoint_arrays_lib | 162 | pass |
+| gpt-5.4 | gaussian_kernel_lib | 299 | pass |
+| gpt-5.4 | hsl_to_rgb_lib | 114 | fail |
+| gpt-5.4 | hsv_to_rgb_lib | 31 | pass |
+| gpt-5.4 | tfm_lib | 223 | pass |
+| kimi | 021_complex_goto_lib | 248 | fail |
+| kimi | 031_disjoint_arrays_lib | 11 | pass |
+| kimi | 042_float_union_lib | 998 | fail |
+| kimi | gaussian_kernel_lib | 411 | pass |
+| kimi | hsl_to_rgb_lib | 206 | fail |
+| kimi | hsv_to_rgb_lib | 31 | pass |
+| kimi | tfm_lib | 196 | pass |
+| kiro | 030_mutable_buffer_overlap_extrahard_lib | 248 | pass |
 | kiro | hsl_to_rgb_lib | 11 | pass |
-| kiro | hsv_to_rgb_lib | 32 | pass |
+| kiro | hsv_to_rgb_lib | 31 | pass |
 | kiro | tfm_lib | 8 | pass |
-| laertes | 030_mutable_buffer_overlap_extrahard_lib | 176 | pass |
+| laertes | 030_mutable_buffer_overlap_extrahard_lib | 248 | pass |
 | laertes | hsl_to_rgb_lib | 11 | pass |
-| laertes | hsv_to_rgb_lib | 32 | pass |
+| laertes | hsv_to_rgb_lib | 31 | pass |
 | laertes | tfm_lib | 8 | pass |
 
 A row a translation not exact on inputs the semantics gives no verdict on, rejecting the program or
@@ -412,61 +415,62 @@ with what the compiled C did and the check the gcc sanitizer build names.
 | test case | trap | J.2 | location | distinct inputs | first | what the compiled C did | sanitizer |
 |---|---|---|---|---|---|---|---|
 | 004_nineality_sieve_lib | signedOverflow | 36 | sieve.c:18:9 | 2 | s0130 | past the output limit | signed-integer-overflow |
-| 006_static_alias_lib | signedOverflow | 36 | staticalias.c:11:5 | 238 | s0022 | past the output limit | signed-integer-overflow |
-| 009_stack_buffer_overflow_lib | indexOOB | 49 | driver.c:28:9 | 327 | s0001 | crash SIGBUS | out-of-bounds-index |
-| 010_integer_overflow_lib | fmtArg | 153 | driver.c:10:5 | 95 | s0002 | returned; stdout 'ffffffc1\\n' | no sanitizer report |
-| 011_uninit_char_ptr_lib | uninitRead | 11 | driver.c:19:5 | 1 | s0102 | returned; stdout '\\n' | SEGV |
-| 012_uninit_int_ptr_lib | uninitRead | 11 | driver.c:16:5 | 1 | s0102 | returned; stdout '-134533120\\n' | SEGV |
-| 015_return_stack_buffer_lib | deadPtrUse | 10 | driver.c:10:5 | 1 | s0056 | returned | no sanitizer report |
-| 016_divide_by_zero_float_lib | floatRange | 17 | driver.c:25:9 | 146 | s0002 | returned; stdout 'Calling good()...\\n50\\n70\\nFinished good()\\nCalling bad()...\\n-2147483648\\nFini... (93 characters) | no sanitizer report |
-| 017_signed_length_confusion_lib | arrayArg | 109 | driver.c:26:9 | 57 | s0002 | crash SIGSEGV | negative-size-param |
-| 019_integer_overflow_char_max_multiply_lib | fmtArg | 153 | driver.c:20:5 | 1 | s0105 | returned; stdout 'fffffffe\\n' | no sanitizer report |
-| 021_complex_goto_lib | signedOverflow | 36 | driver.c:28:9 | 12 | s0118 | past the output limit | signed-integer-overflow |
-| 022_stdlib_div_lib | divByZero | 45 | driver.c:10:11 | 112 | s0002 | crash SIGFPE | FPE |
-| 027_ctype_ascii_lib | ctypeArg | 113 | driver.c:14:5 | 110 | s0001 | returned; stdout 'alphanumeric: 0\\nalphabetic: 0\\nlowercase: 0\\nuppercase: 0\\ndigit: 0\\nhexadecim... (195 characters) | no sanitizer report |
-| bitwriter_add_lib | shiftOverflow | 51 | lib.c:8:5 | 285 | s0001 | returned; s_val = 9923173664883070228; s_bits = 1279221040; s_tot = 316791543; returns = 0 | invalid-shift-exponent |
+| 006_static_alias_lib | signedOverflow | 36 | staticalias.c:11:5 | 378 | pattern16 | past the output limit | signed-integer-overflow |
+| 009_stack_buffer_overflow_lib | indexOOB | 49 | driver.c:28:9 | 464 | vec_test07_overflow_buf2 | returned; stdout 'Calling good()...\\n0\\n0\\n0\\n0\\n0\\n0\\n0\\n1\\n0\\n0\\nERROR: Array index is out-of-b... (169 characters) | out-of-bounds-index |
+| 010_integer_overflow_lib | fmtArg | 153 | driver.c:10:5 | 129 | vec_overflow | returned; stdout 'ffffff80\\n' | no sanitizer report |
+| 011_uninit_char_ptr_lib | uninitRead | 11 | driver.c:19:5 | 1 | vec_bad | returned; stdout '\\n' | SEGV |
+| 012_uninit_int_ptr_lib | uninitRead | 11 | driver.c:16:5 | 1 | vec_bad | returned; stdout '-134533120\\n' | SEGV |
+| 015_return_stack_buffer_lib | deadPtrUse | 10 | driver.c:10:5 | 1 | vec_bad | returned | no sanitizer report |
+| 016_divide_by_zero_float_lib | floatRange | 17 | driver.c:25:9 | 151 | vec_test04 | returned; stdout 'Calling good()...\\n50\\n33\\nFinished good()\\nCalling bad()...\\n-2147483648\\nFini... (93 characters) | no sanitizer report |
+| 017_signed_length_confusion_lib | arrayArg | 109 | driver.c:26:9 | 192 | s0002 | crash SIGSEGV | negative-size-param |
+| 019_integer_overflow_char_max_multiply_lib | fmtArg | 153 | driver.c:20:5 | 1 | vec_bad | returned; stdout 'fffffffe\\n' | no sanitizer report |
+| 021_complex_goto_lib | signedOverflow | 36 | driver.c:28:9 | 22 | s0118 | past the output limit | signed-integer-overflow |
+| 022_stdlib_div_lib | divByZero | 45 | driver.c:10:11 | 164 | vec_test06 | crash SIGFPE | FPE |
+| 022_stdlib_div_lib | divOverflow | 36 | driver.c:10:11 | 1 | s1288 | crash SIGFPE | FPE |
+| 027_ctype_ascii_lib | ctypeArg | 113 | driver.c:14:5 | 152 | s0001 | returned; stdout 'alphanumeric: 0\\nalphabetic: 0\\nlowercase: 0\\nuppercase: 0\\ndigit: 0\\nhexadecim... (195 characters) | no sanitizer report |
+| bitwriter_add_lib | shiftOverflow | 51 | lib.c:14:9 | 79 | vec_2 | returned; s_val = 83886080; s_bits = 104; s_tot = 7; returns = 0 | invalid-shift-exponent |
+| bitwriter_add_lib | shiftOverflow | 51 | lib.c:8:5 | 309 | vec_4 | returned; s_val = 335544320; s_bits = 102; s_tot = 103; returns = 0 | invalid-shift-exponent |
 | bitwriter_add_lib | shiftOverflow | 51 | lib.c:21:5 | 9 | s0105 | returned; s_bits = 4; s_tot = 319276819; returns = 0 | invalid-shift-exponent |
-| bitwriter_add_lib | shiftOverflow | 51 | lib.c:14:9 | 78 | s0127 | returned; s_val = 39195082; s_bits = 32768; s_tot = 304424643; returns = 0 | invalid-shift-exponent |
-| crc16_lib | oobDeref | 47 | lib.c:7:9 | 18 | s0001 | crash SIGSEGV | heap-buffer-overflow |
-| crc16_lib | oobDeref | 47 | lib.c:8:9 | 46 | s0002 | crash SIGSEGV | heap-buffer-overflow |
-| crc16_lib | ptrArithOOB | 46 | lib.c:7:9 | 55 | s0004 | crash SIGSEGV | null-pointer-use |
+| crc16_lib | oobDeref | 47 | lib.c:7:9 | 37 | s0001 | crash SIGSEGV | heap-buffer-overflow |
+| crc16_lib | oobDeref | 47 | lib.c:8:9 | 66 | s0002 | crash SIGSEGV | heap-buffer-overflow |
+| crc16_lib | ptrArithOOB | 46 | lib.c:7:9 | 108 | s0004 | crash SIGSEGV | null-pointer-use |
 | crc16_lib | ptrArithOOB | 46 | lib.c:17:9 | 9 | s0139 | crash SIGSEGV | null-pointer-use |
-| dequantize_granule_lib | ptrArithOOB | 46 | lib.c:21:15 | 284 | s0001 | returned | no sanitizer report |
-| dequantize_granule_lib | ptrArithOOB | 46 | lib.c:6:19 | 46 | s0014 | crash SIGSEGV | heap-buffer-overflow |
-| dequantize_granule_lib | shiftOverflow | 51 | lib.c:31:30 | 83 | s0042 | crash SIGSEGV | invalid-shift-exponent |
-| dequantize_granule_lib | ptrArithOOB | 46 | lib.c:38:13 | 225 | s0102 | returned; b_pos = 237176; returns = 12 | heap-buffer-overflow |
-| dequantize_granule_lib | oobDeref | 47 | lib.c:28:25 | 26 | s0123 | crash SIGABRT | heap-buffer-overflow |
-| dequantize_granule_lib | ptrArithOOB | 46 | lib.c:12:9 | 4 | s0196 | crash SIGABRT | heap-buffer-overflow |
-| dequantize_granule_lib | oobDeref | 47 | lib.c:34:25 | 3 | s0274 | crash SIGSEGV | heap-buffer-overflow |
+| dequantize_granule_lib | ptrArithOOB | 46 | lib.c:21:15 | 333 | vec_1 | returned | no sanitizer report |
+| dequantize_granule_lib | ptrArithOOB | 46 | lib.c:6:19 | 52 | s0014 | crash SIGSEGV | heap-buffer-overflow |
+| dequantize_granule_lib | shiftOverflow | 51 | lib.c:31:30 | 98 | s0042 | crash SIGSEGV | invalid-shift-exponent |
+| dequantize_granule_lib | ptrArithOOB | 46 | lib.c:38:13 | 248 | s0102 | returned; b_pos = 237176; returns = 12 | heap-buffer-overflow |
+| dequantize_granule_lib | oobDeref | 47 | lib.c:28:25 | 28 | s0123 | crash SIGABRT | heap-buffer-overflow |
+| dequantize_granule_lib | ptrArithOOB | 46 | lib.c:12:9 | 5 | s0196 | crash SIGABRT | heap-buffer-overflow |
+| dequantize_granule_lib | oobDeref | 47 | lib.c:34:25 | 4 | s0274 | crash SIGSEGV | heap-buffer-overflow |
 | dequantize_granule_lib | shiftOverflow | 51 | lib.c:11:9 | 1 | s0404 | returned; b_pos = 573478; returns = 0 | invalid-shift-exponent |
 | dequantize_granule_lib | ptrArithOOB | 46 | lib.c:9:5 | 1 | s0506 | crash SIGABRT | heap-buffer-overflow |
 | dequantize_granule_lib | indexOOB | 49 | lib.c:23:17 | 1 | s0894 | crash SIGSEGV | out-of-bounds-index |
-| flip_horizontal_lib | signedOverflow | 36 | lib.c:10:20 | 101 | s0001 | returned | signed-integer-overflow |
+| flip_horizontal_lib | signedOverflow | 36 | lib.c:10:20 | 114 | pattern16 | crash SIGSEGV | signed-integer-overflow |
 | flip_horizontal_lib | oobDeref | 47 | lib.c:13:14 | 7 | s0102 | crash SIGABRT | stack-buffer-overflow |
 | flip_horizontal_lib | ptrArithOOB | 46 | lib.c:10:20 | 270 | s0103 | crash SIGSEGV | stack-buffer-overflow |
-| hdr_bitrate_lib | indexOOB | 49 | lib.c:12:5 | 421 | s0001 | returned; returns = 192 | out-of-bounds-index |
+| hdr_bitrate_lib | indexOOB | 49 | lib.c:12:5 | 421 | vec_101 | returned | out-of-bounds-index |
 | hex2bin_lib | misaligned | 25 | main.c:49:17 | 414 | s0101 | crash SIGSEGV | misaligned-pointer-use |
 | hex2bin_lib | arrayArg | 109 | lib.c:23:13 | 88 | s0107 | returned; bin = 130 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 ... (263 characters); returns = -1 | heap-buffer-overflow |
 | hex2bin_lib | oobDeref | 47 | lib.c:17:9 | 9 | s0151 | returned; bin = 208 221 210 239 236 161 177 190 250 234 186 182 22 69 22 64 54 125 178 246 237 1... (598 characters); returns = -1 | heap-buffer-overflow |
 | hex2bin_lib | oobDeref | 47 | lib.c:51:10 | 6 | s0274 | crash SIGSEGV | SEGV |
 | hex2bin_lib | ptrArithOOB | 46 | lib.c:17:9 | 6 | s0298 | crash SIGSEGV | null-pointer-use |
-| ldexp_q2_lib | shiftOverflow | 51 | lib.c:9:9 | 123 | s0001 | returned; returns = 69079b5c | invalid-shift-exponent |
-| merge_sort_lib | nullArg | 108 | lib.c:43:5 | 155 | s0001 | returned | invalid-null-argument |
-| merge_sort_lib | arrayArg | 109 | lib.c:43:5 | 139 | s0105 | crash SIGABRT | heap-buffer-overflow |
-| pow43_lib | indexOOB | 49 | lib.c:46:5 | 144 | s0001 | crash SIGSEGV | out-of-bounds-index |
-| pow43_lib | signedOverflow | 36 | lib.c:44:5 | 48 | s0002 | crash SIGSEGV | signed-integer-overflow |
-| pow43_lib | indexOOB | 49 | lib.c:38:9 | 68 | s0008 | crash SIGSEGV | out-of-bounds-index |
-| premultiply_lib | signedOverflow | 36 | lib.c:8:5 | 135 | s0001 | crash SIGSEGV | signed-integer-overflow |
+| ldexp_q2_lib | shiftOverflow | 51 | lib.c:9:9 | 126 | vec_2 | returned | invalid-shift-exponent |
+| merge_sort_lib | nullArg | 108 | lib.c:43:5 | 189 | vec_2 | returned | invalid-null-argument |
+| merge_sort_lib | arrayArg | 109 | lib.c:43:5 | 146 | s0105 | crash SIGABRT | heap-buffer-overflow |
+| pow43_lib | indexOOB | 49 | lib.c:38:9 | 94 | vec_14 | returned | out-of-bounds-index |
+| pow43_lib | indexOOB | 49 | lib.c:46:5 | 159 | vec_29 | returned | out-of-bounds-index |
+| pow43_lib | signedOverflow | 36 | lib.c:44:5 | 57 | pattern16 | crash SIGSEGV | signed-integer-overflow |
+| premultiply_lib | signedOverflow | 36 | lib.c:8:5 | 162 | pattern16 | returned | signed-integer-overflow |
 | premultiply_lib | ptrArithOOB | 46 | lib.c:9:15 | 218 | s0101 | crash SIGABRT | stack-buffer-overflow |
-| read_side_info_lib | ptrArithOOB | 46 | lib.c:6:19 | 63 | s0002 | crash SIGSEGV | nullptr-with-nonzero-offset |
+| read_side_info_lib | ptrArithOOB | 46 | lib.c:6:19 | 83 | s0002 | crash SIGSEGV | nullptr-with-nonzero-offset |
 | read_side_info_lib | indexOOB | 49 | lib.c:111:9 | 10 | s0217 | returned; b_pos = 290; granule = 0 0 0 0 0 0 0 0 4 4 4 4 4 4 4 4 4 6 6 6 8 8 8 0 0 0 0 0 0 22 0 0 0 0 0 0 255 165... (372 characters); returns = -1 | global-buffer-overflow |
 | read_side_info_lib | signedOverflow | 36 | lib.c:159:5 | 1 | s0471 | returned; b_pos = 299; granule = 6 6 6 6 6 6 8 10 12 14 16 20 24 28 32 38 46 52 60 68 58 54 0 2048 0 7 52 3 1 22 ... (455 characters); returns = -1 | signed-integer-overflow |
 | read_side_info_lib | ptrArithOOB | 46 | lib.c:12:9 | 1 | s0681 | returned; b_pos = 140; granule = 6 6 6 6 6 6 8 10 12 14 16 20 24 28 32 38 46 52 60 68 58 54 0 236 0 47 0 3 1 22 0... (452 characters); returns = 144 | heap-buffer-overflow |
 | synth_pair_lib | floatRange | 17 | lib.c:8:13 | 371 | s0102 | returned; pcm = 97 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0... (196 characters) | no sanitizer report |
-| tritanopia_lib | floatRange | 17 | lib.c:29:16 | 175 | s0002 | returned; returns = 163 183 183 | no sanitizer report |
-| update_md5_lib | indexOOB | 49 | lib.c:28:13 | 250 | s0001 | returned; t = 5 12188574378566841455 209 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0... (19480 characters); returns = 4294967256 | stack-buffer-overflow |
-| update_md5_lib | oobDeref | 47 | lib.c:38:9 | 715 | s0004 | returned; t = 37 16275743701697900845 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 ... (19820 characters); returns = 811303960 | stack-buffer-overflow |
-| wcscat_lib | ptrArithOOB | 46 | lib.c:13:5 | 197 | s0003 | returned; returns = 0 | pointer-overflow |
+| tritanopia_lib | floatRange | 17 | lib.c:29:16 | 182 | vec_3 | returned; returns = 201 101 101 | no sanitizer report |
+| update_md5_lib | oobDeref | 47 | lib.c:38:9 | 719 | vec_1 | returned; t = 40 320 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 32 0 0 0 ... (19459 characters); returns = 4294967256 | stack-buffer-overflow |
+| update_md5_lib | indexOOB | 49 | lib.c:28:13 | 281 | pattern16 | returned; t = 61 6148914691236517525 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0... (19477 characters); returns = 4294967256 | stack-buffer-overflow |
+| wcscat_lib | ptrArithOOB | 46 | lib.c:13:5 | 213 | s0003 | returned; returns = 0 | pointer-overflow |
 | wcscat_lib | ptrArithOOB | 46 | lib.c:16:9 | 10 | s0121 | returned; dst = 10 49602 9 2147483647 0 3 0 5866516 254 2 0; returns = 0 | heap-buffer-overflow |
 
 By test case, trap, Annex J.2 entry and location: the distinct inputs, the first of them and what the
@@ -476,39 +480,39 @@ compiled C did there, with the check the gcc sanitizer build names. Each input i
 
 | test case | verdict | distinct inputs |
 |---|---|---|
-| 004_nineality_sieve_lib | limit, fuel, sieve.c:15:9 | 60 |
-| 006_static_alias_lib | limit, fuel, staticalias.c:27:5 | 18 |
-| 008_long_run_lib | rejected, RejectUnsupported(srand undeclared), long.c:30:5 | 305 |
+| 004_nineality_sieve_lib | limit, fuel, sieve.c:15:9 | 199 |
+| 006_static_alias_lib | limit, fuel, staticalias.c:27:5 | 35 |
+| 008_long_run_lib | rejected, RejectUnsupported(srand undeclared), long.c:30:5 | 1,000 |
 | 018_stack_buffer_overflow_loop1_lib | rejected, RejectUnsupported(include <alloca.h>), driver.c:6:10 | 1 |
-| 021_complex_goto_lib | limit, fuel, driver.c:18:9 | 74 |
-| 021_complex_goto_lib | limit, fuel, driver.c:23:1 | 104 |
-| 021_complex_goto_lib | limit, fuel, driver.c:28:9 | 7 |
-| 021_complex_goto_lib | limit, fuel, driver.c:27:9 | 13 |
-| 021_complex_goto_lib | limit, fuel, driver.c:30:13 | 18 |
-| 021_complex_goto_lib | limit, fuel, driver.c:20:13 | 5 |
-| 021_complex_goto_lib | limit, fuel, driver.c:24:9 | 5 |
-| 021_complex_goto_lib | limit, fuel, driver.c:10:5 | 8 |
-| 021_complex_goto_lib | limit, fuel, driver.c:19:13 | 7 |
-| 021_complex_goto_lib | limit, fuel, driver.c:17:1 | 20 |
-| 021_complex_goto_lib | limit, fuel, driver.c:13:9 | 5 |
-| 021_complex_goto_lib | limit, fuel, driver.c:29:9 | 17 |
-| 021_complex_goto_lib | limit, fuel, driver.c:25:13 | 1 |
-| 030_mutable_buffer_overlap_extrahard_lib | rejected, RejectVLA, driver.c:23:9 | 215 |
-| 031_disjoint_arrays_lib | rejected, RejectVLA, driver.c:16:9 | 133 |
-| 032_comma_operator_lib | limit, fuel, driver.c:9:35 | 132 |
-| 042_float_union_lib | rejected, TypeError TypeError.BadFormat "printf" "%llx: argument 2 does not have the type it takes", driver.c:16:5 | 835 |
-| bin2hex_lib | rejected, RejectUnsupported(abort undeclared), lib.c:13:9 | 920 |
-| float2half_lib | rejected, RejectUnsupported(struct or union defined in a block), lib.c:112:7 | 195 |
-| gaussian_kernel_lib | rejected, RejectUnsupported(math.h's expf), lib.c:11:17 | 420 |
+| 021_complex_goto_lib | limit, fuel, driver.c:23:1 | 188 |
+| 021_complex_goto_lib | limit, fuel, driver.c:18:9 | 126 |
+| 021_complex_goto_lib | limit, fuel, driver.c:28:9 | 15 |
+| 021_complex_goto_lib | limit, fuel, driver.c:27:9 | 16 |
+| 021_complex_goto_lib | limit, fuel, driver.c:30:13 | 24 |
+| 021_complex_goto_lib | limit, fuel, driver.c:20:13 | 8 |
+| 021_complex_goto_lib | limit, fuel, driver.c:24:9 | 7 |
+| 021_complex_goto_lib | limit, fuel, driver.c:10:5 | 11 |
+| 021_complex_goto_lib | limit, fuel, driver.c:19:13 | 10 |
+| 021_complex_goto_lib | limit, fuel, driver.c:17:1 | 23 |
+| 021_complex_goto_lib | limit, fuel, driver.c:13:9 | 7 |
+| 021_complex_goto_lib | limit, fuel, driver.c:29:9 | 22 |
+| 021_complex_goto_lib | limit, fuel, driver.c:25:13 | 3 |
+| 030_mutable_buffer_overlap_extrahard_lib | rejected, RejectVLA, driver.c:23:9 | 296 |
+| 031_disjoint_arrays_lib | rejected, RejectVLA, driver.c:16:9 | 162 |
+| 032_comma_operator_lib | limit, fuel, driver.c:9:35 | 477 |
+| 042_float_union_lib | rejected, TypeError TypeError.BadFormat "printf" "%llx: argument 2 does not have the type it takes", driver.c:16:5 | 998 |
+| bin2hex_lib | rejected, RejectUnsupported(abort undeclared), lib.c:13:9 | 995 |
+| float2half_lib | rejected, RejectUnsupported(struct or union defined in a block), lib.c:112:7 | 208 |
+| gaussian_kernel_lib | rejected, RejectUnsupported(math.h's expf), lib.c:11:17 | 452 |
 | hex2bin_lib | limit, fuel, main.c:54:9 | 2 |
-| hex2bin_lib | limit, fuel, main.c:53:35 | 7 |
-| hsl_to_rgb_lib | rejected, RejectUnsupported(math.h's fabsf), lib.c:16:17 | 211 |
-| hsv_to_rgb_lib | rejected, RejectUnsupported(math.h's floorf), lib.c:19:14 | 32 |
-| normalize_lib | rejected, RejectUnsupported(math.h's sqrtf), lib.c:12:22 | 593 |
-| synth_pair_lib | limit, fuel, main.c:63:9 | 3 |
+| hex2bin_lib | limit, fuel, main.c:53:35 | 10 |
+| hsl_to_rgb_lib | rejected, RejectUnsupported(math.h's fabsf), lib.c:16:17 | 206 |
+| hsv_to_rgb_lib | rejected, RejectUnsupported(math.h's floorf), lib.c:19:14 | 31 |
+| normalize_lib | rejected, RejectUnsupported(math.h's sqrtf), lib.c:12:22 | 632 |
+| synth_pair_lib | limit, fuel, main.c:63:9 | 4 |
 | synth_pair_lib | limit, fuel, main.c:62:35 | 4 |
 | synth_pair_lib | limit, fuel, main.c:64:9 | 2 |
-| tfm_lib | rejected, RejectUnsupported(math.h's sqrtf), lib.c:15:37 | 767 |
+| tfm_lib | rejected, RejectUnsupported(math.h's sqrtf), lib.c:15:37 | 820 |
 
 ## Defects of the semantics
 
@@ -517,8 +521,9 @@ compiled C did there, with the check the gcc sanitizer build names. Each input i
 | hex2bin_lib | output not exit 2 | S1 | an allocation over 16 MiB gives a null pointer, so the driver ends before the call | 1 |
 | hex2bin_lib | crash SIGSEGV not exit 2 | S1 | an allocation over 16 MiB gives a null pointer, so the driver ends before the call | 1 |
 | merge_sort_lib | crash SIGSEGV not exit 2 | S1 | an allocation over 16 MiB gives a null pointer, so the driver ends before the call | 7 |
-| synth_pair_lib | output not exit 2 | S1 | an allocation over 16 MiB gives a null pointer, so the driver ends before the call | 18 |
-| to_barycentric_lib | returns | S2 | an addition of two NaNs, the second a product, gives the first where gcc gives the second | 5 |
+| synth_pair_lib | output not exit 2 | S1 | an allocation over 16 MiB gives a null pointer, so the driver ends before the call | 25 |
+| to_barycentric_lib | returns.y, nan bits | S2 | an addition of two NaNs, the second a product, gives the first where gcc gives the second | 2 |
+| to_barycentric_lib | returns.x, nan bits | S2 | an addition of two NaNs, the second a product, gives the first where gcc gives the second | 3 |
 
 ## Translations not run
 

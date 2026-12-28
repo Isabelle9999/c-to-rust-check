@@ -1291,6 +1291,9 @@ def render(
     marked = sum(r["unmarked"] for r in srows)
     lines += ["", "## Under the semantics", "", f"fuel: {fuel}", ""]
     lines += [f"- unmarked UB: {marked}"]
+    # passes that trap in detection mode
+    both = sum(r["unmarked"] and r["outcome"] == "pass" for r in srows)
+    lines += [f"- pass, unmarked UB in detection mode: {both}"]
     outs = [o for o in _OUTCOMES if o != "unsupported (env)"]
     return "\n".join(lines + sections(srows, unx, outs))
 

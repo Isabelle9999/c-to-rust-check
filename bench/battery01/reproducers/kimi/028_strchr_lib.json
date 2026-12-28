@@ -1,15 +1,9 @@
 {
   "lib_state_in": {
-    "input": [
-      128,
-      65
-    ]
+    "input": [128, 65]
   },
   "lib_state_out": {
-    "input": [
-      128,
-      65
-    ]
+    "input": [128, 65]
   },
   "stdout": {
     "pattern": "A: 1\nx: 0\n"

@@ -87,6 +87,10 @@ and a run here with the entry accepted them by P2. The three of
 `027_ctype_ascii_lib` are not: the C prints `tolower`'s byte 0xff, and the
 translation prints U+00FF, the byte read as Latin-1, whose UTF-8 is c3 bf,
 not U+FFFD. They stay divergences; another kind would need the owner.
+Written again, 2026-12-28: 133,412 files gave 78,002 distinct inputs; P2
+accepts the 90 inputs of `003_string_slicing_lib`'s two groups; S2's defects
+are `returns.x, nan bits` and `returns.y, nan bits`; and `kimi`'s
+`017_signed_length_confusion_lib` diverges on `vec_test05`.
 `crun --report` and the outcome file no longer have `wraps`, and a run in
 detection mode no longer looks at each step's expressions a second time.
 

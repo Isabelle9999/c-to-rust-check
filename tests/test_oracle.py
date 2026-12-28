@@ -3645,6 +3645,14 @@ def test_lib_labels() -> None:
         f"Of the {marked} marked undefined, {num['has_ub']} stop with",
     ):
         assert s in readme, s
+    # passes that trap in detection mode, in the summary and the same sentence
+    unm = [r for r in table("## UB report") if r[2] == "(not marked)"]
+    both = [r for r in unm if by[(r[0], r[1])][2] == "pass"]
+    assert f"- pass, unmarked UB in detection mode: {len(both)}" in lines
+    [(case, trap, j2, loc)] = {(r[0], r[4], r[5], r[6]) for r in both}
+    s = f"{num['pass']} of {n} not marked undefined pass and none fail, each with"
+    s += f" gcc's bits, though the {len(both)} of `{case}` among them trap in"
+    assert f"{s} detection mode (`{trap}`, J.2 {j2}, `{loc}`);" in readme
 
 
 _GLIBC = "ldd (Ubuntu GLIBC 2.43-2ubuntu2.7) 2.43"
@@ -6727,7 +6735,16 @@ def test_policy_file(tmp_path: Path) -> None:
         " larger magnitude: its approx::Relative::default().epsilon(1e-6), not a ratio"
         " of 1e-6"
     )
-    assert read_policy(_POLICY) == {"float-tolerance": Entry("P1", tol_why, 1e-6)}
+    text_why = (
+        "a translation that keeps text as a Rust String prints the C's bytes decoded"
+        " as UTF-8, each invalid sequence replaced by U+FFFD, as"
+        " String::from_utf8_lossy does: each stream is exactly that, and the outcome"
+        " and the state are the C's"
+    )
+    assert read_policy(_POLICY) == {
+        "float-tolerance": Entry("P1", tol_why, 1e-6),
+        "bytes-text": Entry("P2", text_why, None),
+    }
 
     f = tmp_path / "policy.json"
     tol = {"id": "P1", "kind": "float-tolerance", "why": "near", "value": 0.5}
@@ -8005,6 +8022,7 @@ def test_migration_report(
         "- inputs run, each once for each translation: 10",
         "- inputs exact: 3",
         "- inputs accepted by P1: 1",
+        "- inputs accepted by P2: 0",
         "- inputs unjudged: 1",
         "- inputs divergence: 3",
         "- divergence groups, a reproducer each: 2",
@@ -8019,13 +8037,13 @@ def test_migration_report(
     ):
         assert ln in lines, ln
     assert _md_rows(md, "Translators") == [
-        ["aa", "1", "1", "5", "2", "0", "1", "0", "0", "2", "1", "1"],
-        ["bb", "1", "1", "5", "1", "1", "1", "1", "0", "1", "1", "0"],
+        ["aa", "1", "1", "5", "2", "0", "0", "1", "0", "0", "2", "1", "1"],
+        ["bb", "1", "1", "5", "1", "1", "0", "1", "1", "0", "1", "1", "0"],
     ]
     assert _md_rows(md, "Test cases") == [
-        ["a_lib", "1,005", "6", "5", "2", "0", "10", "3", "1", "2", "1", "0", "3"]
-        + ["2"],
-        ["b_lib", "1", "1", "0", "0", "2", "0", *["0"] * 7],
+        ["a_lib", "1,005", "6", "5", "2", "0", "10", "3", "1", "0", "2", "1", "0"]
+        + ["3", "2"],
+        ["b_lib", "1", "1", "0", "0", "2", "0", *["0"] * 8],
     ]
     # a translation not exact where the semantics has no verdict
     assert _md_rows(md, "Unjudged differences") == [["bb", "a_lib", "1", "fail"]]
@@ -8078,6 +8096,7 @@ def test_migration_report(
     assert list(one["classes"]) == cols[1:] and "exact" not in cols[1:]
     assert one["classes"] == {
         "accepted by P1": "",
+        "accepted by P2": "",
         "undefined": "s0005",
         "unjudged": "",
         "semantics defect": "",
@@ -8086,6 +8105,7 @@ def test_migration_report(
     assert "classes" not in one["translations"]["aa"]
     assert one["translations"]["bb"]["classes"] == {
         "accepted by P1": "s0003",
+        "accepted by P2": "",
         "undefined": "s0005",
         "unjudged": "pattern16",
         "semantics defect": "",
@@ -8304,31 +8324,61 @@ def test_migration_results() -> None:
     assert [c.removeprefix("accepted by ") for c in cols[1 : 1 + len(pol)]] == [
         e.id for e in pol.values()
     ]
+    vecs = {
+        r[0]: int(r[3])
+        for r in _md_rows((d / "lib-results.md").read_text(), "Test cases")
+    }
     trans: dict[str, dict[str, Any]] = {}
+    # each translation run's inputs by class, exact among them
+    split: dict[str, dict[str, list[str]]] = {}
     for n, v in each.items():
         assert v["test case"] == n
+        # _COUNT distinct inputs, or every state, each vector's among them
+        sp = v["state space"]
+        assert sp == "more than 2^64" or isinstance(sp, int) and 0 < sp < 1 << 64, n
+        want = migration._COUNT if isinstance(sp, str) else min(migration._COUNT, sp)
+        assert v["distinct inputs"] >= want, n
         given = _expand(v["given to the translations"])
         own = [*given, *_expand(v["the C does not finish"])]
         own += _expand(v["refused by the driver"])
         assert len(set(own)) == len(own) == v["distinct inputs"], n
+        named = [x for x in own if x.startswith("vec_")]
+        assert (0 < len(named) <= vecs[n]) if vecs[n] else not named, n
+        # the classes most translations run have, once, and a translation's
+        # own where they differ
+        runs = [row for row in v["translations"].values() if row["outcome"] == "run"]
+        maps = [row.get("classes", v.get("classes")) for row in runs]
+        assert ("classes" in v) == bool(runs), n
+        if runs:
+            assert max(maps.count(m) for m in maps) == maps.count(v["classes"]), n
+            assert maps.index(v["classes"]) == min(
+                maps.index(m) for m in maps if maps.count(m) == maps.count(v["classes"])
+            ), n
         for t, row in v["translations"].items():
             trans[f"{t}/{n}"] = row
             if row["outcome"] != "run":
                 assert row["outcome"] in ("build failed", "excluded", "no symbol")
                 assert row["why"], (t, n)
                 continue
-            # each input in one class, the classes in their order
-            assert list(row["classes"]) == cols, (t, n)
-            got = [x for k in cols for x in _expand(row["classes"][k])]
-            assert sorted(got) == sorted(given) and row["inputs run"] == len(got)
+            assert row.get("classes") != v["classes"], (t, n)
+            cls = row.get("classes", v["classes"])
+            # each input in one class, the classes in their order, exact the rest
+            assert list(cls) == cols[1:], (t, n)
+            got = [x for k in cols[1:] for x in _expand(cls[k])]
+            assert len(set(got)) == len(got) and set(got) <= set(given), (t, n)
+            assert row["inputs run"] == len(given)
+            rest = [x for x in given if x not in set(got)]
+            split[f"{t}/{n}"] = {"exact": rest} | {k: _expand(cls[k]) for k in cols[1:]}
             # each accepted input with its entry and both sides' values
             ok = {
                 x: k.removeprefix("accepted by ")
                 for k in cols[1 : 1 + len(pol)]
-                for x in _expand(row["classes"][k])
+                for x in _expand(cls[k])
             }
-            assert {x: a["entry"] for x, a in row["accepted"].items()} == ok, (t, n)
-            for x, a in row["accepted"].items():
+            acc = row.get("accepted", {})
+            assert ("accepted" in row) == bool(ok), (t, n)
+            assert {x: a["entry"] for x, a in acc.items()} == ok, (t, n)
+            for x, a in acc.items():
                 assert a["values"] and all(len(v) == 3 for v in a["values"]), (n, x)
         for x, u in v["undefined"].items():
             assert list(u) == ["trap", "j2", "loc", "did", "check"], (n, x)
@@ -8338,8 +8388,8 @@ def test_migration_results() -> None:
             assert list(u) == ["verdict", "did", "check"], (n, x)
             assert all(u.values()) and x not in v["undefined"], (n, x)
             assert u["verdict"].startswith(("rejected", "limit")), (n, x)
-        for row in v["translations"].values():
-            for x in _expand(row.get("classes", {}).get("unjudged", "")):
+        for t in v["translations"]:
+            for x in split.get(f"{t}/{n}", {}).get("unjudged", []):
                 assert x in v["unjudged"], (n, x)
         for w in v["semantics defects"]:
             assert w["distinct inputs"] == len(_expand(w["names"])), (n, w)
@@ -8348,6 +8398,17 @@ def test_migration_results() -> None:
         for g in v["divergence groups"]:
             noted = g["differs"].endswith((", open value", ", nan bits"))
             assert bool(g["note"]) == noted, (n, g)
+        # an input a line: its file is what the report writes
+        line = migration._Line
+        flat = {**v, "undefined": {x: line(u) for x, u in v["undefined"].items()}}
+        flat["unjudged"] = {x: line(u) for x, u in v["unjudged"].items()}
+        flat["translations"] = {
+            t: {**row, "accepted": {x: line(a) for x, a in row["accepted"].items()}}
+            if "accepted" in row
+            else row
+            for t, row in v["translations"].items()
+        }
+        assert migration._dump(flat) == (d / "migration" / f"{n}.json").read_bytes(), n
 
     # every translation of the translations' results, run or not
     tm = _md_rows((d / "translations.md").read_text(), "Translations")
@@ -8361,29 +8422,35 @@ def test_migration_results() -> None:
             assert row["outcome"] in ("run", "no symbol"), r
 
     # the markdown's tables are the sums of the files'
-    def nums(rows: list[dict[str, Any]]) -> list[int]:
-        run = [r for r in rows if r["outcome"] == "run"]
-        div = [r for r in run if r["classes"]["divergence"]]
-        own = [len(run), len(rows) - len(run), sum(r["inputs run"] for r in run)]
-        own += [sum(len(_expand(r["classes"][k])) for r in run) for k in cols]
-        return own + [len(div), sum(r["published"] == "pass" for r in div)]
+    def nums(ats: list[str]) -> list[int]:
+        run = [at for at in ats if at in split]
+        div = [at for at in run if split[at]["divergence"]]
+        own = [
+            len(run),
+            len(ats) - len(run),
+            sum(trans[at]["inputs run"] for at in run),
+        ]
+        own += [sum(len(split[at][k]) for at in run) for k in cols]
+        return own + [len(div), sum(trans[at]["published"] == "pass" for at in div)]
 
     def f(xs: list[int]) -> list[str]:
         return [f"{x:,}" for x in xs]
 
     ts = sorted({at.split("/")[0] for at in trans})
     assert _md_rows(md, "Translators") == [
-        [t, *f(nums([v for at, v in trans.items() if at.startswith(f"{t}/")]))]
-        for t in ts
+        [t, *f(nums([at for at in trans if at.startswith(f"{t}/")]))] for t in ts
     ]
     by = {r[0]: r[1:] for r in _md_rows(md, "Test cases")}
     assert sorted(by) == sorted(each)
     for n, v in each.items():
         top = [v["files"], v["distinct inputs"]]
         top.append(len(_expand(v["given to the translations"])))
-        assert by[n] == f([*top, *nums(list(v["translations"].values()))[:-1]]), n
+        ats = [f"{t}/{n}" for t in v["translations"]]
+        assert by[n] == f([*top, *nums(ats)[:-1]]), n
     says = _summary(md)
-    tot = nums(list(trans.values()))
+    tot = nums(list(trans))
+    gen = f"version {migration._VERSION}, seed {migration._SEED}, {migration._COUNT:,}"
+    assert says["generator"].startswith(gen)
     for k, x in [
         ("test cases", 80),
         ("files", sum(v["files"] for v in each.values())),
@@ -8403,9 +8470,11 @@ def test_migration_results() -> None:
     assert says["divergence groups, a reproducer each"] == f"{len(groups):,}"
     assert len(_md_rows(md, "Divergences")) == len(groups)
     named = {f"{g['translator']}/{n}" for n, g in groups}
-    assert named == {
-        at for at, v in trans.items() if v.get("classes", {}).get("divergence")
-    }
+    assert named == {at for at, v in split.items() if v["divergence"]}
+    # a translation failing a public vector diverges on that vector's input
+    k = "017_signed_length_confusion_lib"
+    got = split[f"kimi/{k}"]["divergence"]
+    assert "vec_test05" in got and trans[f"kimi/{k}"]["published"] == "fail"
     files = set()
     for n, g in groups:
         assert g["reproducer"] and "not confirmed" not in g["the runner"], (n, g)
@@ -8454,12 +8523,15 @@ def test_migration_results() -> None:
         for e, xs in by.items():
             first = v["accepted"][xs[0]]["values"][0]
             want.append([*at.split("/"), e, f"{len(xs):,}", xs[0], *first])
-    assert [r[:-1] for r in acc] == want
+    # a cell as the table escapes it
+    from battery import _cell
+
+    assert [r[:-1] for r in acc] == [[_cell(c) for c in w] for w in want]
     # each translation not exact where the semantics has no verdict
     unj = {
-        at: len(_expand(v["classes"]["unjudged"]))
-        for at, v in sorted(trans.items(), key=lambda a: a[0].split("/"))
-        if v.get("classes", {}).get("unjudged")
+        at: len(v["unjudged"])
+        for at, v in sorted(split.items(), key=lambda a: a[0].split("/"))
+        if v["unjudged"]
     }
     assert _md_rows(md, "Unjudged differences") == [
         [*at.split("/"), f"{x:,}", trans[at]["published"]] for at, x in unj.items()

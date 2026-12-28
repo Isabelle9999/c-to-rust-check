@@ -1,66 +1,47 @@
 {
   "test case": "003_string_slicing_lib",
-  "files": 1005,
-  "distinct inputs": 930,
-  "given to the translations": "s0001-s0002 s0004-s0022 s0024-s0035 s0037 s0039-s0045 s0047-s0059 s0061-s0065 s0067-s0071 s0073-s0075 s0077-s0078 s0080-s0081 s0083 s0085 s0088-s0090 s0092-s0096 s0098-s0309 s0311-s0644 s0646-s0648 s0651-s0677 s0679-s0683 s0685-s0729 s0731-s0733 s0735-s0742 s0744-s0745 s0747-s0749 s0751-s0759 s0761-s0771 s0774-s0780 s0782-s0788 s0790-s0795 s0797-s0814 s0816 s0818-s0819 s0822 s0824-s0833 s0836-s0856 s0859-s0860 s0862-s0867 s0869 s0871-s0876 s0878-s0882 s0884-s0891 s0894-s0896 s0898 s0901-s0903 s0905-s0908 s0910-s0911 s0913-s0915 s0917-s0921 s0923-s0924 s0926-s0928 s0930-s0931 s0933 s0935 s0937-s0938 s0940-s0942 s0944-s0950 s0953-s0956 s0958 s0960-s0961 s0963-s0977 s0979 s0982-s0986 s0988-s0999 pattern16 pattern64 pattern256 pattern1024",
+  "files": 1090,
+  "state space": "more than 2^64",
+  "distinct inputs": 1000,
+  "given to the translations": "vec_helloworld vec_helloworld_2 vec_helloworld_3 vec_long vec_off_end vec_start_too_large vec_stop_before_start zero pattern16 pattern64 pattern256 pattern1024 s0002 s0004-s0022 s0024-s0035 s0037 s0039-s0045 s0047-s0059 s0061-s0065 s0067-s0071 s0073-s0075 s0077-s0078 s0080-s0081 s0083 s0085 s0088-s0090 s0092-s0096 s0098-s0309 s0311-s0644 s0646-s0648 s0651-s0677 s0679-s0683 s0685-s0713 s0715-s0729 s0731-s0733 s0735-s0742 s0744-s0745 s0748-s0749 s0752-s0759 s0761-s0771 s0774-s0780 s0782-s0788 s0790-s0795 s0797-s0814 s0816 s0818-s0819 s0822 s0824-s0833 s0836-s0856 s0859-s0860 s0862-s0867 s0869 s0871-s0876 s0878-s0882 s0884-s0891 s0894-s0896 s0898 s0901-s0903 s0905-s0908 s0910-s0911 s0913-s0915 s0917-s0921 s0923-s0924 s0926-s0928 s0930-s0931 s0933 s0935 s0937-s0938 s0940-s0942 s0944-s0950 s0953-s0956 s0960-s0961 s0963-s0977 s0979 s0982-s0986 s0988-s0999 s1001-s1008 s1010-s1020 s1023-s1025 s1027-s1033 s1036-s1043 s1045-s1052 s1054 s1056-s1069 s1071-s1075 s1077-s1078",
   "the C does not finish": "",
   "refused by the driver": "",
+  "classes": {
+    "accepted by P1": "",
+    "accepted by P2": "",
+    "undefined": "",
+    "unjudged": "",
+    "semantics defect": "",
+    "divergence": ""
+  },
   "translations": {
     "c2rust": {
       "published": "pass",
       "outcome": "run",
-      "inputs run": 930,
-      "classes": {
-        "exact": "s0001-s0002 s0004-s0022 s0024-s0035 s0037 s0039-s0045 s0047-s0059 s0061-s0065 s0067-s0071 s0073-s0075 s0077-s0078 s0080-s0081 s0083 s0085 s0088-s0090 s0092-s0096 s0098-s0309 s0311-s0644 s0646-s0648 s0651-s0677 s0679-s0683 s0685-s0729 s0731-s0733 s0735-s0742 s0744-s0745 s0747-s0749 s0751-s0759 s0761-s0771 s0774-s0780 s0782-s0788 s0790-s0795 s0797-s0814 s0816 s0818-s0819 s0822 s0824-s0833 s0836-s0856 s0859-s0860 s0862-s0867 s0869 s0871-s0876 s0878-s0882 s0884-s0891 s0894-s0896 s0898 s0901-s0903 s0905-s0908 s0910-s0911 s0913-s0915 s0917-s0921 s0923-s0924 s0926-s0928 s0930-s0931 s0933 s0935 s0937-s0938 s0940-s0942 s0944-s0950 s0953-s0956 s0958 s0960-s0961 s0963-s0977 s0979 s0982-s0986 s0988-s0999 pattern16 pattern64 pattern256 pattern1024",
-        "accepted by P1": "",
-        "undefined": "",
-        "unjudged": "",
-        "semantics defect": "",
-        "divergence": ""
-      },
-      "accepted": {}
+      "inputs run": 1000
     },
     "c2saferrust": {
       "published": "fail",
       "outcome": "run",
-      "inputs run": 930,
+      "inputs run": 1000,
       "classes": {
-        "exact": "s0001 s0005 s0008 s0012 s0034 s0049-s0050 s0053 s0055 s0058 s0061-s0063 s0068 s0070 s0122 s0196 s0235-s0236 s0263 s0272 s0278 s0290 s0294-s0295 s0315 s0322 s0327 s0334 s0351 s0373 s0382-s0383 s0400 s0407 s0453 s0480 s0491 s0502 s0504 s0542 s0558 s0568 s0575 s0608-s0609 s0620 s0638 s0644 s0651 s0728-s0729 s0766 s0795 s0918 s0942 s0944",
         "accepted by P1": "",
+        "accepted by P2": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
-        "divergence": "s0002 s0004 s0006-s0007 s0009-s0011 s0013-s0022 s0024-s0033 s0035 s0037 s0039-s0045 s0047-s0048 s0051-s0052 s0054 s0056-s0057 s0059 s0064-s0065 s0067 s0069 s0071 s0073-s0075 s0077-s0078 s0080-s0081 s0083 s0085 s0088-s0090 s0092-s0096 s0098-s0121 s0123-s0195 s0197-s0234 s0237-s0262 s0264-s0271 s0273-s0277 s0279-s0289 s0291-s0293 s0296-s0309 s0311-s0314 s0316-s0321 s0323-s0326 s0328-s0333 s0335-s0350 s0352-s0372 s0374-s0381 s0384-s0399 s0401-s0406 s0408-s0452 s0454-s0479 s0481-s0490 s0492-s0501 s0503 s0505-s0541 s0543-s0557 s0559-s0567 s0569-s0574 s0576-s0607 s0610-s0619 s0621-s0637 s0639-s0643 s0646-s0648 s0652-s0677 s0679-s0683 s0685-s0727 s0731-s0733 s0735-s0742 s0744-s0745 s0747-s0749 s0751-s0759 s0761-s0765 s0767-s0771 s0774-s0780 s0782-s0788 s0790-s0794 s0797-s0814 s0816 s0818-s0819 s0822 s0824-s0833 s0836-s0856 s0859-s0860 s0862-s0867 s0869 s0871-s0876 s0878-s0882 s0884-s0891 s0894-s0896 s0898 s0901-s0903 s0905-s0908 s0910-s0911 s0913-s0915 s0917 s0919-s0921 s0923-s0924 s0926-s0928 s0930-s0931 s0933 s0935 s0937-s0938 s0940-s0941 s0945-s0950 s0953-s0956 s0958 s0960-s0961 s0963-s0977 s0979 s0982-s0986 s0988-s0999 pattern16 pattern64 pattern256 pattern1024"
-      },
-      "accepted": {}
+        "divergence": "vec_helloworld vec_helloworld_2 vec_helloworld_3 vec_long vec_off_end vec_start_too_large vec_stop_before_start pattern16 pattern64 pattern256 pattern1024 s0002 s0004 s0006-s0007 s0009-s0011 s0013-s0022 s0024-s0033 s0035 s0037 s0039-s0045 s0047-s0048 s0051-s0052 s0054 s0056-s0057 s0059 s0064-s0065 s0067 s0069 s0071 s0073-s0075 s0077-s0078 s0080-s0081 s0083 s0085 s0088-s0090 s0092-s0096 s0098-s0121 s0123-s0195 s0197-s0234 s0237-s0262 s0264-s0271 s0273-s0277 s0279-s0289 s0291-s0293 s0296-s0309 s0311-s0314 s0316-s0321 s0323-s0326 s0328-s0333 s0335-s0350 s0352-s0372 s0374-s0381 s0384-s0399 s0401-s0406 s0408-s0452 s0454-s0479 s0481-s0490 s0492-s0501 s0503 s0505-s0541 s0543-s0557 s0559-s0567 s0569-s0574 s0576-s0607 s0610-s0619 s0621-s0637 s0639-s0643 s0646-s0648 s0652-s0677 s0679-s0683 s0685-s0713 s0715-s0727 s0731-s0733 s0735-s0742 s0744-s0745 s0748-s0749 s0752-s0759 s0761-s0765 s0767-s0771 s0774-s0780 s0782-s0788 s0790-s0794 s0797-s0814 s0816 s0818-s0819 s0822 s0824-s0833 s0836-s0856 s0859-s0860 s0862-s0867 s0869 s0871-s0876 s0878-s0882 s0884-s0891 s0894-s0896 s0898 s0901-s0903 s0905-s0908 s0910-s0911 s0913-s0915 s0917 s0919-s0921 s0923-s0924 s0926-s0928 s0930-s0931 s0933 s0935 s0937-s0938 s0940-s0941 s0945-s0950 s0953-s0956 s0960-s0961 s0963-s0977 s0979 s0982-s0986 s0988-s0999 s1002-s1008 s1011 s1014-s1016 s1018-s1020 s1023-s1025 s1027-s1029 s1033 s1036 s1038-s1043 s1045-s1052 s1054 s1056-s1061 s1063-s1067 s1069 s1072-s1074 s1077-s1078"
+      }
     },
     "claude": {
       "published": "pass",
       "outcome": "run",
-      "inputs run": 930,
-      "classes": {
-        "exact": "s0001-s0002 s0004-s0022 s0024-s0035 s0037 s0039-s0045 s0047-s0059 s0061-s0065 s0067-s0071 s0073-s0075 s0077-s0078 s0080-s0081 s0083 s0085 s0088-s0090 s0092-s0096 s0098-s0309 s0311-s0644 s0646-s0648 s0651-s0677 s0679-s0683 s0685-s0729 s0731-s0733 s0735-s0742 s0744-s0745 s0747-s0749 s0751-s0759 s0761-s0771 s0774-s0780 s0782-s0788 s0790-s0795 s0797-s0814 s0816 s0818-s0819 s0822 s0824-s0833 s0836-s0856 s0859-s0860 s0862-s0867 s0869 s0871-s0876 s0878-s0882 s0884-s0891 s0894-s0896 s0898 s0901-s0903 s0905-s0908 s0910-s0911 s0913-s0915 s0917-s0921 s0923-s0924 s0926-s0928 s0930-s0931 s0933 s0935 s0937-s0938 s0940-s0942 s0944-s0950 s0953-s0956 s0958 s0960-s0961 s0963-s0977 s0979 s0982-s0986 s0988-s0999 pattern16 pattern64 pattern256 pattern1024",
-        "accepted by P1": "",
-        "undefined": "",
-        "unjudged": "",
-        "semantics defect": "",
-        "divergence": ""
-      },
-      "accepted": {}
+      "inputs run": 1000
     },
     "claude-combined": {
       "published": "pass",
       "outcome": "run",
-      "inputs run": 930,
-      "classes": {
-        "exact": "s0001-s0002 s0004-s0022 s0024-s0035 s0037 s0039-s0045 s0047-s0059 s0061-s0065 s0067-s0071 s0073-s0075 s0077-s0078 s0080-s0081 s0083 s0085 s0088-s0090 s0092-s0096 s0098-s0309 s0311-s0644 s0646-s0648 s0651-s0677 s0679-s0683 s0685-s0729 s0731-s0733 s0735-s0742 s0744-s0745 s0747-s0749 s0751-s0759 s0761-s0771 s0774-s0780 s0782-s0788 s0790-s0795 s0797-s0814 s0816 s0818-s0819 s0822 s0824-s0833 s0836-s0856 s0859-s0860 s0862-s0867 s0869 s0871-s0876 s0878-s0882 s0884-s0891 s0894-s0896 s0898 s0901-s0903 s0905-s0908 s0910-s0911 s0913-s0915 s0917-s0921 s0923-s0924 s0926-s0928 s0930-s0931 s0933 s0935 s0937-s0938 s0940-s0942 s0944-s0950 s0953-s0956 s0958 s0960-s0961 s0963-s0977 s0979 s0982-s0986 s0988-s0999 pattern16 pattern64 pattern256 pattern1024",
-        "accepted by P1": "",
-        "undefined": "",
-        "unjudged": "",
-        "semantics defect": "",
-        "divergence": ""
-      },
-      "accepted": {}
+      "inputs run": 1000
     },
     "claude-cross-prompt": {
       "published": "fail",
@@ -70,156 +51,183 @@
     "claude-minimal": {
       "published": "pass",
       "outcome": "run",
-      "inputs run": 930,
+      "inputs run": 1000,
       "classes": {
-        "exact": "s0001 s0004 s0006 s0008 s0011-s0013 s0015-s0016 s0018 s0020 s0022 s0025-s0026 s0028-s0029 s0033-s0035 s0039 s0041-s0042 s0044-s0045 s0048 s0050-s0054 s0062-s0063 s0065 s0068-s0070 s0073-s0075 s0077-s0078 s0083 s0088 s0090 s0092-s0093 s0095-s0096 s0098 s0100-s0109 s0111 s0117-s0127 s0129-s0130 s0132-s0135 s0137-s0141 s0144-s0157 s0159-s0161 s0163-s0165 s0168 s0170 s0172 s0174-s0176 s0178 s0180-s0183 s0187-s0188 s0190-s0194 s0196-s0202 s0204-s0205 s0208-s0211 s0213-s0226 s0228-s0236 s0238-s0240 s0242-s0249 s0251 s0253 s0255-s0266 s0268-s0271 s0273-s0274 s0276-s0280 s0282-s0284 s0286-s0289 s0291 s0293 s0295-s0298 s0300-s0304 s0308-s0309 s0311-s0316 s0318-s0324 s0326 s0328-s0331 s0333 s0335-s0336 s0339-s0343 s0345-s0352 s0354-s0355 s0357 s0359 s0361-s0363 s0365-s0366 s0369-s0373 s0375 s0377 s0379-s0381 s0383-s0387 s0389-s0394 s0396-s0406 s0409 s0411-s0416 s0418-s0421 s0423-s0426 s0428-s0431 s0433 s0435-s0441 s0444-s0445 s0447-s0451 s0453-s0454 s0456-s0459 s0461 s0463-s0464 s0466-s0473 s0475 s0477-s0478 s0480-s0487 s0489-s0492 s0494-s0496 s0498-s0499 s0501-s0502 s0505 s0508-s0514 s0516 s0518-s0528 s0530 s0532 s0534-s0539 s0541-s0542 s0545-s0552 s0554 s0556-s0557 s0559-s0560 s0563-s0568 s0570 s0575-s0583 s0585-s0586 s0590 s0593-s0594 s0596-s0597 s0601-s0605 s0607-s0608 s0610-s0613 s0615-s0616 s0619 s0621-s0628 s0630-s0642 s0644 s0646-s0647 s0651 s0653-s0655 s0657-s0659 s0662-s0677 s0679-s0680 s0683 s0685-s0686 s0688-s0690 s0692 s0695 s0697-s0703 s0705-s0710 s0712-s0714 s0716-s0718 s0720-s0729 s0731-s0733 s0735-s0741 s0744 s0747-s0749 s0751-s0756 s0758-s0759 s0762-s0771 s0774 s0776 s0778-s0780 s0782-s0785 s0787-s0788 s0791-s0795 s0800-s0801 s0803-s0814 s0816 s0818-s0819 s0822 s0824-s0828 s0830-s0831 s0833 s0836-s0856 s0859-s0860 s0862-s0864 s0866-s0867 s0869 s0872-s0876 s0878-s0882 s0884-s0890 s0895-s0896 s0898 s0901-s0903 s0905 s0907-s0908 s0910-s0911 s0913-s0915 s0917-s0918 s0920-s0921 s0923 s0926-s0928 s0930-s0931 s0933 s0935 s0937 s0940-s0942 s0944-s0949 s0953-s0956 s0958 s0960-s0961 s0963-s0977 s0982-s0983 s0985-s0986 s0988-s0998 pattern16 pattern64 pattern256 pattern1024",
         "accepted by P1": "",
+        "accepted by P2": "s0017 s0037 s0040 s0047 s0056 s0064 s0067 s0099 s0113 s0128 s0143 s0169 s0179 s0299 s0338 s0358 s0360 s0374 s0388 s0422 s0432 s0446 s0531 s0571-s0572 s0574 s0584 s0588-s0589 s0591 s0606 s0643 s0715 s0745 s0798 s0829 s0865 s0894 s0906 s1019 s1038 s1059 s1066-s1067 s1069",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
-        "divergence": "s0002 s0005 s0007 s0009-s0010 s0014 s0017 s0019 s0021 s0024 s0027 s0030-s0032 s0037 s0040 s0043 s0047 s0049 s0055-s0059 s0061 s0064 s0067 s0071 s0080-s0081 s0085 s0089 s0094 s0099 s0110 s0112-s0116 s0128 s0131 s0136 s0142-s0143 s0158 s0162 s0166-s0167 s0169 s0171 s0173 s0177 s0179 s0184-s0186 s0189 s0195 s0203 s0206-s0207 s0212 s0227 s0237 s0241 s0250 s0252 s0254 s0267 s0272 s0275 s0281 s0285 s0290 s0292 s0294 s0299 s0305-s0307 s0317 s0325 s0327 s0332 s0334 s0337-s0338 s0344 s0353 s0356 s0358 s0360 s0364 s0367-s0368 s0374 s0376 s0378 s0382 s0388 s0395 s0407-s0408 s0410 s0417 s0422 s0427 s0432 s0434 s0442-s0443 s0446 s0452 s0455 s0460 s0462 s0465 s0474 s0476 s0479 s0488 s0493 s0497 s0500 s0503-s0504 s0506-s0507 s0515 s0517 s0529 s0531 s0533 s0540 s0543-s0544 s0553 s0555 s0558 s0561-s0562 s0569 s0571-s0574 s0584 s0587-s0589 s0591-s0592 s0595 s0598-s0600 s0606 s0609 s0614 s0617-s0618 s0620 s0629 s0643 s0648 s0652 s0656 s0660-s0661 s0681-s0682 s0687 s0691 s0693-s0694 s0696 s0704 s0711 s0715 s0719 s0742 s0745 s0757 s0761 s0775 s0777 s0786 s0790 s0797-s0799 s0802 s0829 s0832 s0865 s0871 s0891 s0894 s0906 s0919 s0924 s0938 s0950 s0979 s0984 s0999"
+        "divergence": "s0002 s0005 s0007 s0009-s0010 s0014 s0019 s0021 s0024 s0027 s0030-s0032 s0043 s0049 s0055 s0057-s0059 s0061 s0071 s0080-s0081 s0085 s0089 s0094 s0110 s0112 s0114-s0116 s0131 s0136 s0142 s0158 s0162 s0166-s0167 s0171 s0173 s0177 s0184-s0186 s0189 s0195 s0203 s0206-s0207 s0212 s0227 s0237 s0241 s0250 s0252 s0254 s0267 s0272 s0275 s0281 s0285 s0290 s0292 s0294 s0305-s0307 s0317 s0325 s0327 s0332 s0334 s0337 s0344 s0353 s0356 s0364 s0367-s0368 s0376 s0378 s0382 s0395 s0407-s0408 s0410 s0417 s0427 s0434 s0442-s0443 s0452 s0455 s0460 s0462 s0465 s0474 s0476 s0479 s0488 s0493 s0497 s0500 s0503-s0504 s0506-s0507 s0515 s0517 s0529 s0533 s0540 s0543-s0544 s0553 s0555 s0558 s0561-s0562 s0569 s0573 s0587 s0592 s0595 s0598-s0600 s0609 s0614 s0617-s0618 s0620 s0629 s0648 s0652 s0656 s0660-s0661 s0681-s0682 s0687 s0691 s0693-s0694 s0696 s0704 s0711 s0719 s0742 s0757 s0761 s0775 s0777 s0786 s0790 s0797 s0799 s0802 s0832 s0871 s0891 s0919 s0924 s0938 s0950 s0979 s0984 s0999 s1004 s1006 s1010 s1012 s1014 s1018 s1030 s1037 s1039 s1041 s1043 s1047 s1051-s1052 s1054 s1057-s1058 s1060 s1064-s1065 s1072-s1075"
       },
-      "accepted": {}
+      "accepted": {
+        "s0017": {"entry": "P2", "values": [["line 1", "'\\xbe\\x83;'", "'\\xef\\xbf\\xbd\\xef\\xbf\\xbd;'"]]},
+        "s0037": {"entry": "P2", "values": [["line 1", "'<\\xc2'", "'<\\xef\\xbf\\xbd'"]]},
+        "s0040": {"entry": "P2", "values": [["line 1", "'\\xdd'", "'\\xef\\xbf\\xbd'"]]},
+        "s0047": {"entry": "P2", "values": [["line 1", "'\\xdc'", "'\\xef\\xbf\\xbd'"]]},
+        "s0056": {"entry": "P2", "values": [["line 1", "'|\\xca'", "'|\\xef\\xbf\\xbd'"]]},
+        "s0064": {"entry": "P2", "values": [["line 1", "'\\xa4'", "'\\xef\\xbf\\xbd'"]]},
+        "s0067": {"entry": "P2", "values": [["line 1", "'\\xf1\\xb1\\x9e'", "'\\xef\\xbf\\xbd'"]]},
+        "s0099": {"entry": "P2", "values": [["line 1", "'J\\xd0'", "'J\\xef\\xbf\\xbd'"]]},
+        "s0113": {"entry": "P2", "values": [["line 1", "'\\x8c<\\x8e\\xa0T'", "'\\xef\\xbf\\xbd<\\xef\\xbf\\xbd\\xef\\xbf\\xbdT'"]]},
+        "s0128": {"entry": "P2", "values": [["line 1", "'\\x84\\xfa\\xdcNh\\xa8\\xb2?\\x89'", "'\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbdNh\\xef\\xbf\\xbd\\xef\\xbf\\xbd?\\xef\\xbf\\xbd'"]]},
+        "s0143": {"entry": "P2", "values": [["line 1", "'\\xa6'", "'\\xef\\xbf\\xbd'"]]},
+        "s0169": {"entry": "P2", "values": [["line 1", "\"\\x9f7\\xd4\\x10V\\xc0;l\\x8b>\\xfc\\xfa\\xfcI\\xf35\\xf4\\x10\\xc4\\xe15\\x11\\xe4\\x9a\\xc7$\\xd8\\xdfL\\xee\\xc4\\xea\\xa3\\xc87\\x9cB\\x92\\x0c\\xae\\xfd\\xd9\\xe8\\x1e\\xf8\\x07\\x1b\\x12\\xc2/\\xb7B\\x8c,\\xbf\\xad\\r\\xe6'\\xdcvB\\x81\\x13\\x82\\xf4\\x80v:h\\xd12~.94\\xe2+\\xa3V\\xd1<\\x16\\xfc.#\\x06\\xc8\\xd4\\xf2\\x1c\\x04\\x90\\xe6,\\xd6\\x8b,\\xe8\\x92Ew\\x03\\xb3\\x02\\x150\\xdd\\x97NX\\xb9\\xba\\xad\\xa0p\\xc7\\x90\\x94p1\\x15\\x01+*4\\x841\\xa8\\\\\\x997\\x0bG\\xac\\xba\\x88\\xdf\\x86\\xed;R\\x13\\x04>\\xd6\\x91f\\x05\\x08D\\xb5\\xb5\\xec\\xbe\\xd2\\x89\\xc3%\\xf8\\xa3\\xdfv\\x81\\xa5\\xd6\\x80a}\\\\\\xc7\\xeb\\x82\\xaa[S\\x18\\x0e\\xc2\\xf5?e\\xf1>\\x06\\x91I\\xa3a,7a+\\xe7Ga\\x1aU\\xf3D\\xbd\\t\\xf0\\x99[\\xc8\\x8e\\x9a\\xf1\\x9d\\x11Yd\\xdb\\xe2\\x08\\xd9\\xc8\\x05\\x0b\\xf7\\xc2\\xf6\\xcc\\xc0\\x08\\x17\\xf8\\xa6t\\xccR\\xd0\\xaa0\\xd1A8c\\x086\"", "\"\\xef\\xbf\\xbd7\\xef\\xbf\\xbd\\x10V\\xef\\xbf\\xbd;l\\xef\\xbf\\xbd>\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbdI\\xef\\xbf\\xbd5\\xef\\xbf\\xbd\\x10\\xef\\xbf\\xbd\\xef\\xbf\\xbd5\\x11\\xef\\xbf\\xbd\\xef\\xbf\\xbd$\\xef\\xbf\\xbd\\xef\\xbf\\xbdL\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbd7\\xef\\xbf\\xbdB\\xef\\xbf\\xbd\\x0c\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\x1e\\xef\\xbf\\xbd\\x07\\x1b\\x12\\xef\\xbf\\xbd/\\xef\\xbf\\xbdB\\xef\\xbf\\xbd,\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\r\\xef\\xbf\\xbd'\\xef\\xbf\\xbdvB\\xef\\xbf\\xbd\\x13\\xef\\xbf\\xbd\\xef\\xbf\\xbdv:h\\xef\\xbf\\xbd2~.94\\xef\\xbf\\xbd+\\xef\\xbf\\xbdV\\xef\\xbf\\xbd<\\x16\\xef\\xbf\\xbd.#\\x06\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\x1c\\x04\\xef\\xbf\\xbd\\xef\\xbf\\xbd,\\xd6\\x8b,\\xef\\xbf\\xbdEw\\x03\\xef\\xbf\\xbd\\x02\\x150\\xdd\\x97NX\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbdp\\xc7\\x90\\xef\\xbf\\xbdp1\\x15\\x01+*4\\xef\\xbf\\xbd1\\xef\\xbf\\xbd\\\\\\xef\\xbf\\xbd7\\x0bG\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xdf\\x86\\xef\\xbf\\xbd;R\\x13\\x04>\\xd6\\x91f\\x05\\x08D\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xd2\\x89\\xef\\xbf\\xbd%\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbdv\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xd6\\x80a}\\\\\\xef\\xbf\\xbd\\xeb\\x82\\xaa[S\\x18\\x0e\\xef\\xbf\\xbd\\xef\\xbf\\xbd?e\\xef\\xbf\\xbd>\\x06\\xef\\xbf\\xbdI\\xef\\xbf\\xbda,7a+\\xef\\xbf\\xbdGa\\x1aU\\xef\\xbf\\xbdD\\xef\\xbf\\xbd\\t\\xef\\xbf\\xbd[\\xc8\\x8e\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\x11Yd\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\x08\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\x05\\x0b\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\x08\\x17\\xef\\xbf\\xbd\\xef\\xbf\\xbdt\\xef\\xbf\\xbdR\\xd0\\xaa0\\xef\\xbf\\xbdA8c\\x086\""]]},
+        "s0179": {"entry": "P2", "values": [["line 1", "'\\xdc\\x02\\xa6\\x02\\x17\\x1d\\x07W\\x9f'", "'\\xef\\xbf\\xbd\\x02\\xef\\xbf\\xbd\\x02\\x17\\x1d\\x07W\\xef\\xbf\\xbd'"]]},
+        "s0299": {"entry": "P2", "values": [["line 1", "'\\xdc\\xe3\\xbb\\xeb\\x13\\x86g\\xbfET\\xeaZk\\xc6.M'", "'\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\x13\\xef\\xbf\\xbdg\\xef\\xbf\\xbdET\\xef\\xbf\\xbdZk\\xef\\xbf\\xbd.M'"]]},
+        "s0338": {"entry": "P2", "values": [["line 1", "'&\\xd6xl\\xf8Ge\\x81<\\xd4\\x19\\xa2\\xe1\\xbb\\xf99\\x8f\\xa8\\xb4O\\xa2l\\xa12y'", "'&\\xef\\xbf\\xbdxl\\xef\\xbf\\xbdGe\\xef\\xbf\\xbd<\\xef\\xbf\\xbd\\x19\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbd9\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbdO\\xef\\xbf\\xbdl\\xef\\xbf\\xbd2y'"]]},
+        "s0358": {"entry": "P2", "values": [["line 1", "'\\xd4\\xe9\\x89\\x89\\xcb\\x94\\x88'", "'\\xef\\xbf\\xbd\\xe9\\x89\\x89\\xcb\\x94\\xef\\xbf\\xbd'"]]},
+        "s0360": {"entry": "P2", "values": [["line 1", "'\\xd3\\xc2\\xa4\\x12\\x83+'", "'\\xef\\xbf\\xbd\\xc2\\xa4\\x12\\xef\\xbf\\xbd+'"]]},
+        "s0374": {"entry": "P2", "values": [["line 1", "'t\\x98\\xe2'", "'t\\xef\\xbf\\xbd\\xef\\xbf\\xbd'"]]},
+        "s0388": {"entry": "P2", "values": [["line 1", "'5\\xbd'", "'5\\xef\\xbf\\xbd'"]]},
+        "s0422": {"entry": "P2", "values": [["line 1", "'\\xc6'", "'\\xef\\xbf\\xbd'"]]},
+        "s0432": {"entry": "P2", "values": [["line 1", "'*\\x18\\x90\\xb2\\xef!'", "'*\\x18\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbd!'"]]},
+        "s0446": {"entry": "P2", "values": [["line 1", "'\\x8fh/\\x03\\xbb\\xc0\\xfe\\r\\x19\\xf4Jg\\xdcv{J\\x06f#g\\\\'", "'\\xef\\xbf\\xbdh/\\x03\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\r\\x19\\xef\\xbf\\xbdJg\\xef\\xbf\\xbdv{J\\x06f#g\\\\'"]]},
+        "s0531": {"entry": "P2", "values": [["line 1", "'\\xdc'", "'\\xef\\xbf\\xbd'"]]},
+        "s0571": {"entry": "P2", "values": [["line 1", "'\\xe8\\xf9z\\x8d4\\xe0\\xc5\\xc6'", "'\\xef\\xbf\\xbd\\xef\\xbf\\xbdz\\xef\\xbf\\xbd4\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbd'"]]},
+        "s0572": {"entry": "P2", "values": [["line 1", "'\\x82'", "'\\xef\\xbf\\xbd'"]]},
+        "s0574": {"entry": "P2", "values": [["line 1", "'dj]\\xd4bP:2\\xf6\\xb7\\x82n0O\\xf4s\\xc0'", "'dj]\\xef\\xbf\\xbdbP:2\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbdn0O\\xef\\xbf\\xbds\\xef\\xbf\\xbd'"]]},
+        "s0584": {"entry": "P2", "values": [["line 1", "'\\r\\xa1\\xa7\\x8e2D9\\xe8+tu\\x17\\x99\\x07\\x1a\\x84\\xbe\\xe6E\\x12\\x89\\x13\\x06\\x0f|\\xef\\x18V'", "'\\r\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbd2D9\\xef\\xbf\\xbd+tu\\x17\\xef\\xbf\\xbd\\x07\\x1a\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbdE\\x12\\xef\\xbf\\xbd\\x13\\x06\\x0f|\\xef\\xbf\\xbd\\x18V'"]]},
+        "s0588": {"entry": "P2", "values": [["line 1", "'^\\xefT'", "'^\\xef\\xbf\\xbdT'"]]},
+        "s0589": {"entry": "P2", "values": [["line 1", "'\\xc3\\xde'", "'\\xef\\xbf\\xbd\\xef\\xbf\\xbd'"]]},
+        "s0591": {"entry": "P2", "values": [["line 1", "'6Z\\xe9\\x97L\\x05y{;\\xa6'", "'6Z\\xef\\xbf\\xbdL\\x05y{;\\xef\\xbf\\xbd'"]]},
+        "s0606": {"entry": "P2", "values": [["line 1", "'\\xa2'", "'\\xef\\xbf\\xbd'"]]},
+        "s0643": {"entry": "P2", "values": [["line 1", "'\\xf9'", "'\\xef\\xbf\\xbd'"]]},
+        "s0715": {"entry": "P2", "values": [["line 1", "'\\xba\\xcd;\\xa8\\xbfY\\x94\\x11M\\x7f/\\x18\\x10\\x04\\xceS'", "'\\xef\\xbf\\xbd\\xef\\xbf\\xbd;\\xef\\xbf\\xbd\\xef\\xbf\\xbdY\\xef\\xbf\\xbd\\x11M\\x7f/\\x18\\x10\\x04\\xef\\xbf\\xbdS'"]]},
+        "s0745": {"entry": "P2", "values": [["line 1", "'\\xbbg\\xf9>\\xc6'", "'\\xef\\xbf\\xbdg\\xef\\xbf\\xbd>\\xef\\xbf\\xbd'"]]},
+        "s0798": {"entry": "P2", "values": [["line 1", "'yK\\xbc\\x85\\r'", "'yK\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\r'"]]},
+        "s0829": {"entry": "P2", "values": [["line 2", "'\\xd9nc'", "'\\xef\\xbf\\xbdnc'"]]},
+        "s0865": {"entry": "P2", "values": [["line 1", "'\\x87\\xf2I\\xaby\\xec'", "'\\xef\\xbf\\xbd\\xef\\xbf\\xbdI\\xef\\xbf\\xbdy\\xef\\xbf\\xbd'"]]},
+        "s0894": {"entry": "P2", "values": [["line 1", "'\\xb8\\xfe\\xeeV^\\xc7\\x15\\x9b\\xcd'", "'\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbdV^\\xef\\xbf\\xbd\\x15\\xef\\xbf\\xbd\\xef\\xbf\\xbd'"]]},
+        "s0906": {"entry": "P2", "values": [["line 1", "'\\xc1b\\xb0\\xf5\\x8e\\xd4\\x99>\\x18\\x8a\\t\\x97s\\t\\xdc\\x07\\xb1 4E1\\x88\\xac9Dd\\xc2\\xa9\\x15\\xc52\\xda\\x18l\\xd68\\xc6\\x05\\xe9'", "'\\xef\\xbf\\xbdb\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xd4\\x99>\\x18\\xef\\xbf\\xbd\\t\\xef\\xbf\\xbds\\t\\xef\\xbf\\xbd\\x07\\xef\\xbf\\xbd 4E1\\xef\\xbf\\xbd\\xef\\xbf\\xbd9Dd\\xc2\\xa9\\x15\\xef\\xbf\\xbd2\\xef\\xbf\\xbd\\x18l\\xef\\xbf\\xbd8\\xef\\xbf\\xbd\\x05\\xef\\xbf\\xbd'"]]},
+        "s1019": {"entry": "P2", "values": [["line 1", "':\\xb6'", "':\\xef\\xbf\\xbd'"]]},
+        "s1038": {"entry": "P2", "values": [["line 1", "'\\x9c'", "'\\xef\\xbf\\xbd'"]]},
+        "s1059": {"entry": "P2", "values": [["line 1", "'\\x93T'", "'\\xef\\xbf\\xbdT'"]]},
+        "s1066": {"entry": "P2", "values": [["line 1", "'\\x8a'", "'\\xef\\xbf\\xbd'"]]},
+        "s1067": {"entry": "P2", "values": [["line 1", "'\\x89'", "'\\xef\\xbf\\xbd'"]]},
+        "s1069": {"entry": "P2", "values": [["line 1", "'/\\x98'", "'/\\xef\\xbf\\xbd'"]]}
+      }
     },
     "claude-no-features": {
       "published": "pass",
       "outcome": "run",
-      "inputs run": 930,
+      "inputs run": 1000,
       "classes": {
-        "exact": "s0001 s0004 s0006 s0008 s0011-s0013 s0015-s0018 s0020 s0022 s0025-s0026 s0028-s0029 s0033-s0035 s0037 s0039-s0042 s0044-s0045 s0047-s0048 s0050-s0054 s0056 s0062-s0065 s0067-s0070 s0073-s0075 s0077-s0078 s0083 s0088 s0090 s0092-s0093 s0095-s0096 s0098-s0109 s0111 s0113 s0117-s0130 s0132-s0135 s0137-s0141 s0143-s0157 s0159-s0161 s0163-s0165 s0168-s0170 s0172 s0174-s0176 s0178-s0183 s0187-s0188 s0190-s0194 s0196-s0202 s0204-s0205 s0208-s0211 s0213-s0226 s0228-s0236 s0238-s0240 s0242-s0249 s0251 s0253 s0255-s0266 s0268-s0271 s0273-s0274 s0276-s0280 s0282-s0284 s0286-s0289 s0291 s0293 s0295-s0304 s0308-s0309 s0311-s0316 s0318-s0324 s0326 s0328-s0331 s0333 s0335-s0336 s0338-s0343 s0345-s0352 s0354-s0355 s0357-s0363 s0365-s0366 s0369-s0375 s0377 s0379-s0381 s0383-s0394 s0396-s0406 s0409 s0411-s0416 s0418-s0426 s0428-s0433 s0435-s0441 s0444-s0451 s0453-s0454 s0456-s0459 s0461 s0463-s0464 s0466-s0473 s0475 s0477-s0478 s0480-s0487 s0489-s0492 s0494-s0496 s0498-s0499 s0501-s0502 s0505 s0508-s0514 s0516 s0518-s0528 s0530-s0532 s0534-s0539 s0541-s0542 s0545-s0552 s0554 s0556-s0557 s0559-s0560 s0563-s0568 s0570-s0572 s0574-s0586 s0588-s0591 s0593-s0594 s0596-s0597 s0601-s0608 s0610-s0613 s0615-s0616 s0619 s0621-s0628 s0630-s0644 s0646-s0647 s0651 s0653-s0655 s0657-s0659 s0662-s0677 s0679-s0680 s0683 s0685-s0686 s0688-s0690 s0692 s0695 s0697-s0703 s0705-s0710 s0712-s0718 s0720-s0729 s0731-s0733 s0735-s0741 s0744-s0745 s0747-s0749 s0751-s0756 s0758-s0759 s0762-s0771 s0774 s0776 s0778-s0780 s0782-s0785 s0787-s0788 s0791-s0795 s0798 s0800-s0801 s0803-s0814 s0816 s0818-s0819 s0822 s0824-s0831 s0833 s0836-s0856 s0859-s0860 s0862-s0867 s0869 s0872-s0876 s0878-s0882 s0884-s0890 s0894-s0896 s0898 s0901-s0903 s0905-s0908 s0910-s0911 s0913-s0915 s0917-s0918 s0920-s0921 s0923 s0926-s0928 s0930-s0931 s0933 s0935 s0937 s0940-s0942 s0944-s0949 s0953-s0956 s0958 s0960-s0961 s0963-s0977 s0982-s0983 s0985-s0986 s0988-s0998 pattern16 pattern64 pattern256 pattern1024",
         "accepted by P1": "",
+        "accepted by P2": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
-        "divergence": "s0002 s0005 s0007 s0009-s0010 s0014 s0019 s0021 s0024 s0027 s0030-s0032 s0043 s0049 s0055 s0057-s0059 s0061 s0071 s0080-s0081 s0085 s0089 s0094 s0110 s0112 s0114-s0116 s0131 s0136 s0142 s0158 s0162 s0166-s0167 s0171 s0173 s0177 s0184-s0186 s0189 s0195 s0203 s0206-s0207 s0212 s0227 s0237 s0241 s0250 s0252 s0254 s0267 s0272 s0275 s0281 s0285 s0290 s0292 s0294 s0305-s0307 s0317 s0325 s0327 s0332 s0334 s0337 s0344 s0353 s0356 s0364 s0367-s0368 s0376 s0378 s0382 s0395 s0407-s0408 s0410 s0417 s0427 s0434 s0442-s0443 s0452 s0455 s0460 s0462 s0465 s0474 s0476 s0479 s0488 s0493 s0497 s0500 s0503-s0504 s0506-s0507 s0515 s0517 s0529 s0533 s0540 s0543-s0544 s0553 s0555 s0558 s0561-s0562 s0569 s0573 s0587 s0592 s0595 s0598-s0600 s0609 s0614 s0617-s0618 s0620 s0629 s0648 s0652 s0656 s0660-s0661 s0681-s0682 s0687 s0691 s0693-s0694 s0696 s0704 s0711 s0719 s0742 s0757 s0761 s0775 s0777 s0786 s0790 s0797 s0799 s0802 s0832 s0871 s0891 s0919 s0924 s0938 s0950 s0979 s0984 s0999"
-      },
-      "accepted": {}
+        "divergence": "s0002 s0005 s0007 s0009-s0010 s0014 s0019 s0021 s0024 s0027 s0030-s0032 s0043 s0049 s0055 s0057-s0059 s0061 s0071 s0080-s0081 s0085 s0089 s0094 s0110 s0112 s0114-s0116 s0131 s0136 s0142 s0158 s0162 s0166-s0167 s0171 s0173 s0177 s0184-s0186 s0189 s0195 s0203 s0206-s0207 s0212 s0227 s0237 s0241 s0250 s0252 s0254 s0267 s0272 s0275 s0281 s0285 s0290 s0292 s0294 s0305-s0307 s0317 s0325 s0327 s0332 s0334 s0337 s0344 s0353 s0356 s0364 s0367-s0368 s0376 s0378 s0382 s0395 s0407-s0408 s0410 s0417 s0427 s0434 s0442-s0443 s0452 s0455 s0460 s0462 s0465 s0474 s0476 s0479 s0488 s0493 s0497 s0500 s0503-s0504 s0506-s0507 s0515 s0517 s0529 s0533 s0540 s0543-s0544 s0553 s0555 s0558 s0561-s0562 s0569 s0573 s0587 s0592 s0595 s0598-s0600 s0609 s0614 s0617-s0618 s0620 s0629 s0648 s0652 s0656 s0660-s0661 s0681-s0682 s0687 s0691 s0693-s0694 s0696 s0704 s0711 s0719 s0742 s0757 s0761 s0775 s0777 s0786 s0790 s0797 s0799 s0802 s0832 s0871 s0891 s0919 s0924 s0938 s0950 s0979 s0984 s0999 s1004 s1006 s1010 s1012 s1014 s1018 s1030 s1037 s1039 s1041 s1043 s1047 s1051-s1052 s1054 s1057-s1058 s1060 s1064-s1065 s1072-s1075"
+      }
     },
     "claude-no-iter": {
       "published": "pass",
       "outcome": "run",
-      "inputs run": 930,
-      "classes": {
-        "exact": "s0001-s0002 s0004-s0022 s0024-s0035 s0037 s0039-s0045 s0047-s0059 s0061-s0065 s0067-s0071 s0073-s0075 s0077-s0078 s0080-s0081 s0083 s0085 s0088-s0090 s0092-s0096 s0098-s0309 s0311-s0644 s0646-s0648 s0651-s0677 s0679-s0683 s0685-s0729 s0731-s0733 s0735-s0742 s0744-s0745 s0747-s0749 s0751-s0759 s0761-s0771 s0774-s0780 s0782-s0788 s0790-s0795 s0797-s0814 s0816 s0818-s0819 s0822 s0824-s0833 s0836-s0856 s0859-s0860 s0862-s0867 s0869 s0871-s0876 s0878-s0882 s0884-s0891 s0894-s0896 s0898 s0901-s0903 s0905-s0908 s0910-s0911 s0913-s0915 s0917-s0921 s0923-s0924 s0926-s0928 s0930-s0931 s0933 s0935 s0937-s0938 s0940-s0942 s0944-s0950 s0953-s0956 s0958 s0960-s0961 s0963-s0977 s0979 s0982-s0986 s0988-s0999 pattern16 pattern64 pattern256 pattern1024",
-        "accepted by P1": "",
-        "undefined": "",
-        "unjudged": "",
-        "semantics defect": "",
-        "divergence": ""
-      },
-      "accepted": {}
+      "inputs run": 1000
     },
     "claude-no-subtask": {
       "published": "pass",
       "outcome": "run",
-      "inputs run": 930,
-      "classes": {
-        "exact": "s0001-s0002 s0004-s0022 s0024-s0035 s0037 s0039-s0045 s0047-s0059 s0061-s0065 s0067-s0071 s0073-s0075 s0077-s0078 s0080-s0081 s0083 s0085 s0088-s0090 s0092-s0096 s0098-s0309 s0311-s0644 s0646-s0648 s0651-s0677 s0679-s0683 s0685-s0729 s0731-s0733 s0735-s0742 s0744-s0745 s0747-s0749 s0751-s0759 s0761-s0771 s0774-s0780 s0782-s0788 s0790-s0795 s0797-s0814 s0816 s0818-s0819 s0822 s0824-s0833 s0836-s0856 s0859-s0860 s0862-s0867 s0869 s0871-s0876 s0878-s0882 s0884-s0891 s0894-s0896 s0898 s0901-s0903 s0905-s0908 s0910-s0911 s0913-s0915 s0917-s0921 s0923-s0924 s0926-s0928 s0930-s0931 s0933 s0935 s0937-s0938 s0940-s0942 s0944-s0950 s0953-s0956 s0958 s0960-s0961 s0963-s0977 s0979 s0982-s0986 s0988-s0999 pattern16 pattern64 pattern256 pattern1024",
-        "accepted by P1": "",
-        "undefined": "",
-        "unjudged": "",
-        "semantics defect": "",
-        "divergence": ""
-      },
-      "accepted": {}
+      "inputs run": 1000
     },
     "codex-gpt54": {
       "published": "pass",
       "outcome": "run",
-      "inputs run": 930,
-      "classes": {
-        "exact": "s0001-s0002 s0004-s0022 s0024-s0035 s0037 s0039-s0045 s0047-s0059 s0061-s0065 s0067-s0071 s0073-s0075 s0077-s0078 s0080-s0081 s0083 s0085 s0088-s0090 s0092-s0096 s0098-s0309 s0311-s0644 s0646-s0648 s0651-s0677 s0679-s0683 s0685-s0729 s0731-s0733 s0735-s0742 s0744-s0745 s0747-s0749 s0751-s0759 s0761-s0771 s0774-s0780 s0782-s0788 s0790-s0795 s0797-s0814 s0816 s0818-s0819 s0822 s0824-s0833 s0836-s0856 s0859-s0860 s0862-s0867 s0869 s0871-s0876 s0878-s0882 s0884-s0891 s0894-s0896 s0898 s0901-s0903 s0905-s0908 s0910-s0911 s0913-s0915 s0917-s0921 s0923-s0924 s0926-s0928 s0930-s0931 s0933 s0935 s0937-s0938 s0940-s0942 s0944-s0950 s0953-s0956 s0958 s0960-s0961 s0963-s0977 s0979 s0982-s0986 s0988-s0999 pattern16 pattern64 pattern256 pattern1024",
-        "accepted by P1": "",
-        "undefined": "",
-        "unjudged": "",
-        "semantics defect": "",
-        "divergence": ""
-      },
-      "accepted": {}
+      "inputs run": 1000
     },
     "codex-gpt55": {
       "published": "pass",
       "outcome": "run",
-      "inputs run": 930,
-      "classes": {
-        "exact": "s0001-s0002 s0004-s0022 s0024-s0035 s0037 s0039-s0045 s0047-s0059 s0061-s0065 s0067-s0071 s0073-s0075 s0077-s0078 s0080-s0081 s0083 s0085 s0088-s0090 s0092-s0096 s0098-s0309 s0311-s0644 s0646-s0648 s0651-s0677 s0679-s0683 s0685-s0729 s0731-s0733 s0735-s0742 s0744-s0745 s0747-s0749 s0751-s0759 s0761-s0771 s0774-s0780 s0782-s0788 s0790-s0795 s0797-s0814 s0816 s0818-s0819 s0822 s0824-s0833 s0836-s0856 s0859-s0860 s0862-s0867 s0869 s0871-s0876 s0878-s0882 s0884-s0891 s0894-s0896 s0898 s0901-s0903 s0905-s0908 s0910-s0911 s0913-s0915 s0917-s0921 s0923-s0924 s0926-s0928 s0930-s0931 s0933 s0935 s0937-s0938 s0940-s0942 s0944-s0950 s0953-s0956 s0958 s0960-s0961 s0963-s0977 s0979 s0982-s0986 s0988-s0999 pattern16 pattern64 pattern256 pattern1024",
-        "accepted by P1": "",
-        "undefined": "",
-        "unjudged": "",
-        "semantics defect": "",
-        "divergence": ""
-      },
-      "accepted": {}
+      "inputs run": 1000
     },
     "gemini-3.1-pro-preview": {
       "published": "pass",
       "outcome": "run",
-      "inputs run": 930,
-      "classes": {
-        "exact": "s0001-s0002 s0004-s0022 s0024-s0035 s0037 s0039-s0045 s0047-s0059 s0061-s0065 s0067-s0071 s0073-s0075 s0077-s0078 s0080-s0081 s0083 s0085 s0088-s0090 s0092-s0096 s0098-s0309 s0311-s0644 s0646-s0648 s0651-s0677 s0679-s0683 s0685-s0729 s0731-s0733 s0735-s0742 s0744-s0745 s0747-s0749 s0751-s0759 s0761-s0771 s0774-s0780 s0782-s0788 s0790-s0795 s0797-s0814 s0816 s0818-s0819 s0822 s0824-s0833 s0836-s0856 s0859-s0860 s0862-s0867 s0869 s0871-s0876 s0878-s0882 s0884-s0891 s0894-s0896 s0898 s0901-s0903 s0905-s0908 s0910-s0911 s0913-s0915 s0917-s0921 s0923-s0924 s0926-s0928 s0930-s0931 s0933 s0935 s0937-s0938 s0940-s0942 s0944-s0950 s0953-s0956 s0958 s0960-s0961 s0963-s0977 s0979 s0982-s0986 s0988-s0999 pattern16 pattern64 pattern256 pattern1024",
-        "accepted by P1": "",
-        "undefined": "",
-        "unjudged": "",
-        "semantics defect": "",
-        "divergence": ""
-      },
-      "accepted": {}
+      "inputs run": 1000
     },
     "gpt-5.4": {
       "published": "pass",
       "outcome": "run",
-      "inputs run": 930,
+      "inputs run": 1000,
       "classes": {
-        "exact": "s0001-s0002 s0004-s0016 s0018-s0022 s0024-s0035 s0039 s0041-s0045 s0048-s0055 s0057-s0059 s0061-s0063 s0065 s0068-s0071 s0073-s0075 s0077-s0078 s0080-s0081 s0083 s0085 s0088-s0090 s0092-s0096 s0098 s0100-s0112 s0114-s0127 s0129-s0142 s0144-s0168 s0170-s0178 s0180-s0298 s0300-s0309 s0311-s0337 s0339-s0357 s0359 s0361-s0373 s0375-s0387 s0389-s0421 s0423-s0431 s0433-s0445 s0447-s0530 s0532-s0570 s0573 s0575-s0583 s0585-s0587 s0590 s0592-s0605 s0607-s0642 s0644 s0646-s0648 s0651-s0677 s0679-s0683 s0685-s0714 s0716-s0729 s0731-s0733 s0735-s0742 s0744 s0747-s0749 s0751-s0759 s0761-s0771 s0774-s0780 s0782-s0788 s0790-s0795 s0797 s0799-s0814 s0816 s0818-s0819 s0822 s0824-s0828 s0830-s0833 s0836-s0856 s0859-s0860 s0862-s0864 s0866-s0867 s0869 s0871-s0876 s0878-s0882 s0884-s0891 s0895-s0896 s0898 s0901-s0903 s0905 s0907-s0908 s0910-s0911 s0913-s0915 s0917-s0921 s0923-s0924 s0926-s0928 s0930-s0931 s0933 s0935 s0937-s0938 s0940-s0942 s0944-s0950 s0953-s0956 s0958 s0960-s0961 s0963-s0977 s0979 s0982-s0986 s0988-s0999 pattern16 pattern64 pattern256 pattern1024",
         "accepted by P1": "",
+        "accepted by P2": "s0017 s0037 s0040 s0047 s0056 s0064 s0067 s0099 s0113 s0128 s0143 s0169 s0179 s0299 s0338 s0358 s0360 s0374 s0388 s0422 s0432 s0446 s0531 s0571-s0572 s0574 s0584 s0588-s0589 s0591 s0606 s0643 s0715 s0745 s0798 s0829 s0865 s0894 s0906 s1019 s1038 s1059 s1066-s1067 s1069",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
-        "divergence": "s0017 s0037 s0040 s0047 s0056 s0064 s0067 s0099 s0113 s0128 s0143 s0169 s0179 s0299 s0338 s0358 s0360 s0374 s0388 s0422 s0432 s0446 s0531 s0571-s0572 s0574 s0584 s0588-s0589 s0591 s0606 s0643 s0715 s0745 s0798 s0829 s0865 s0894 s0906"
+        "divergence": ""
       },
-      "accepted": {}
+      "accepted": {
+        "s0017": {"entry": "P2", "values": [["line 1", "'\\xbe\\x83;'", "'\\xef\\xbf\\xbd\\xef\\xbf\\xbd;'"]]},
+        "s0037": {"entry": "P2", "values": [["line 1", "'<\\xc2'", "'<\\xef\\xbf\\xbd'"]]},
+        "s0040": {"entry": "P2", "values": [["line 1", "'\\xdd'", "'\\xef\\xbf\\xbd'"]]},
+        "s0047": {"entry": "P2", "values": [["line 1", "'\\xdc'", "'\\xef\\xbf\\xbd'"]]},
+        "s0056": {"entry": "P2", "values": [["line 1", "'|\\xca'", "'|\\xef\\xbf\\xbd'"]]},
+        "s0064": {"entry": "P2", "values": [["line 1", "'\\xa4'", "'\\xef\\xbf\\xbd'"]]},
+        "s0067": {"entry": "P2", "values": [["line 1", "'\\xf1\\xb1\\x9e'", "'\\xef\\xbf\\xbd'"]]},
+        "s0099": {"entry": "P2", "values": [["line 1", "'J\\xd0'", "'J\\xef\\xbf\\xbd'"]]},
+        "s0113": {"entry": "P2", "values": [["line 1", "'\\x8c<\\x8e\\xa0T'", "'\\xef\\xbf\\xbd<\\xef\\xbf\\xbd\\xef\\xbf\\xbdT'"]]},
+        "s0128": {"entry": "P2", "values": [["line 1", "'\\x84\\xfa\\xdcNh\\xa8\\xb2?\\x89'", "'\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbdNh\\xef\\xbf\\xbd\\xef\\xbf\\xbd?\\xef\\xbf\\xbd'"]]},
+        "s0143": {"entry": "P2", "values": [["line 1", "'\\xa6'", "'\\xef\\xbf\\xbd'"]]},
+        "s0169": {"entry": "P2", "values": [["line 1", "\"\\x9f7\\xd4\\x10V\\xc0;l\\x8b>\\xfc\\xfa\\xfcI\\xf35\\xf4\\x10\\xc4\\xe15\\x11\\xe4\\x9a\\xc7$\\xd8\\xdfL\\xee\\xc4\\xea\\xa3\\xc87\\x9cB\\x92\\x0c\\xae\\xfd\\xd9\\xe8\\x1e\\xf8\\x07\\x1b\\x12\\xc2/\\xb7B\\x8c,\\xbf\\xad\\r\\xe6'\\xdcvB\\x81\\x13\\x82\\xf4\\x80v:h\\xd12~.94\\xe2+\\xa3V\\xd1<\\x16\\xfc.#\\x06\\xc8\\xd4\\xf2\\x1c\\x04\\x90\\xe6,\\xd6\\x8b,\\xe8\\x92Ew\\x03\\xb3\\x02\\x150\\xdd\\x97NX\\xb9\\xba\\xad\\xa0p\\xc7\\x90\\x94p1\\x15\\x01+*4\\x841\\xa8\\\\\\x997\\x0bG\\xac\\xba\\x88\\xdf\\x86\\xed;R\\x13\\x04>\\xd6\\x91f\\x05\\x08D\\xb5\\xb5\\xec\\xbe\\xd2\\x89\\xc3%\\xf8\\xa3\\xdfv\\x81\\xa5\\xd6\\x80a}\\\\\\xc7\\xeb\\x82\\xaa[S\\x18\\x0e\\xc2\\xf5?e\\xf1>\\x06\\x91I\\xa3a,7a+\\xe7Ga\\x1aU\\xf3D\\xbd\\t\\xf0\\x99[\\xc8\\x8e\\x9a\\xf1\\x9d\\x11Yd\\xdb\\xe2\\x08\\xd9\\xc8\\x05\\x0b\\xf7\\xc2\\xf6\\xcc\\xc0\\x08\\x17\\xf8\\xa6t\\xccR\\xd0\\xaa0\\xd1A8c\\x086\"", "\"\\xef\\xbf\\xbd7\\xef\\xbf\\xbd\\x10V\\xef\\xbf\\xbd;l\\xef\\xbf\\xbd>\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbdI\\xef\\xbf\\xbd5\\xef\\xbf\\xbd\\x10\\xef\\xbf\\xbd\\xef\\xbf\\xbd5\\x11\\xef\\xbf\\xbd\\xef\\xbf\\xbd$\\xef\\xbf\\xbd\\xef\\xbf\\xbdL\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbd7\\xef\\xbf\\xbdB\\xef\\xbf\\xbd\\x0c\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\x1e\\xef\\xbf\\xbd\\x07\\x1b\\x12\\xef\\xbf\\xbd/\\xef\\xbf\\xbdB\\xef\\xbf\\xbd,\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\r\\xef\\xbf\\xbd'\\xef\\xbf\\xbdvB\\xef\\xbf\\xbd\\x13\\xef\\xbf\\xbd\\xef\\xbf\\xbdv:h\\xef\\xbf\\xbd2~.94\\xef\\xbf\\xbd+\\xef\\xbf\\xbdV\\xef\\xbf\\xbd<\\x16\\xef\\xbf\\xbd.#\\x06\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\x1c\\x04\\xef\\xbf\\xbd\\xef\\xbf\\xbd,\\xd6\\x8b,\\xef\\xbf\\xbdEw\\x03\\xef\\xbf\\xbd\\x02\\x150\\xdd\\x97NX\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbdp\\xc7\\x90\\xef\\xbf\\xbdp1\\x15\\x01+*4\\xef\\xbf\\xbd1\\xef\\xbf\\xbd\\\\\\xef\\xbf\\xbd7\\x0bG\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xdf\\x86\\xef\\xbf\\xbd;R\\x13\\x04>\\xd6\\x91f\\x05\\x08D\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xd2\\x89\\xef\\xbf\\xbd%\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbdv\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xd6\\x80a}\\\\\\xef\\xbf\\xbd\\xeb\\x82\\xaa[S\\x18\\x0e\\xef\\xbf\\xbd\\xef\\xbf\\xbd?e\\xef\\xbf\\xbd>\\x06\\xef\\xbf\\xbdI\\xef\\xbf\\xbda,7a+\\xef\\xbf\\xbdGa\\x1aU\\xef\\xbf\\xbdD\\xef\\xbf\\xbd\\t\\xef\\xbf\\xbd[\\xc8\\x8e\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\x11Yd\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\x08\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\x05\\x0b\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\x08\\x17\\xef\\xbf\\xbd\\xef\\xbf\\xbdt\\xef\\xbf\\xbdR\\xd0\\xaa0\\xef\\xbf\\xbdA8c\\x086\""]]},
+        "s0179": {"entry": "P2", "values": [["line 1", "'\\xdc\\x02\\xa6\\x02\\x17\\x1d\\x07W\\x9f'", "'\\xef\\xbf\\xbd\\x02\\xef\\xbf\\xbd\\x02\\x17\\x1d\\x07W\\xef\\xbf\\xbd'"]]},
+        "s0299": {"entry": "P2", "values": [["line 1", "'\\xdc\\xe3\\xbb\\xeb\\x13\\x86g\\xbfET\\xeaZk\\xc6.M'", "'\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\x13\\xef\\xbf\\xbdg\\xef\\xbf\\xbdET\\xef\\xbf\\xbdZk\\xef\\xbf\\xbd.M'"]]},
+        "s0338": {"entry": "P2", "values": [["line 1", "'&\\xd6xl\\xf8Ge\\x81<\\xd4\\x19\\xa2\\xe1\\xbb\\xf99\\x8f\\xa8\\xb4O\\xa2l\\xa12y'", "'&\\xef\\xbf\\xbdxl\\xef\\xbf\\xbdGe\\xef\\xbf\\xbd<\\xef\\xbf\\xbd\\x19\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbd9\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbdO\\xef\\xbf\\xbdl\\xef\\xbf\\xbd2y'"]]},
+        "s0358": {"entry": "P2", "values": [["line 1", "'\\xd4\\xe9\\x89\\x89\\xcb\\x94\\x88'", "'\\xef\\xbf\\xbd\\xe9\\x89\\x89\\xcb\\x94\\xef\\xbf\\xbd'"]]},
+        "s0360": {"entry": "P2", "values": [["line 1", "'\\xd3\\xc2\\xa4\\x12\\x83+'", "'\\xef\\xbf\\xbd\\xc2\\xa4\\x12\\xef\\xbf\\xbd+'"]]},
+        "s0374": {"entry": "P2", "values": [["line 1", "'t\\x98\\xe2'", "'t\\xef\\xbf\\xbd\\xef\\xbf\\xbd'"]]},
+        "s0388": {"entry": "P2", "values": [["line 1", "'5\\xbd'", "'5\\xef\\xbf\\xbd'"]]},
+        "s0422": {"entry": "P2", "values": [["line 1", "'\\xc6'", "'\\xef\\xbf\\xbd'"]]},
+        "s0432": {"entry": "P2", "values": [["line 1", "'*\\x18\\x90\\xb2\\xef!'", "'*\\x18\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbd!'"]]},
+        "s0446": {"entry": "P2", "values": [["line 1", "'\\x8fh/\\x03\\xbb\\xc0\\xfe\\r\\x19\\xf4Jg\\xdcv{J\\x06f#g\\\\'", "'\\xef\\xbf\\xbdh/\\x03\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\r\\x19\\xef\\xbf\\xbdJg\\xef\\xbf\\xbdv{J\\x06f#g\\\\'"]]},
+        "s0531": {"entry": "P2", "values": [["line 1", "'\\xdc'", "'\\xef\\xbf\\xbd'"]]},
+        "s0571": {"entry": "P2", "values": [["line 1", "'\\xe8\\xf9z\\x8d4\\xe0\\xc5\\xc6'", "'\\xef\\xbf\\xbd\\xef\\xbf\\xbdz\\xef\\xbf\\xbd4\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbd'"]]},
+        "s0572": {"entry": "P2", "values": [["line 1", "'\\x82'", "'\\xef\\xbf\\xbd'"]]},
+        "s0574": {"entry": "P2", "values": [["line 1", "'dj]\\xd4bP:2\\xf6\\xb7\\x82n0O\\xf4s\\xc0'", "'dj]\\xef\\xbf\\xbdbP:2\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbdn0O\\xef\\xbf\\xbds\\xef\\xbf\\xbd'"]]},
+        "s0584": {"entry": "P2", "values": [["line 1", "'\\r\\xa1\\xa7\\x8e2D9\\xe8+tu\\x17\\x99\\x07\\x1a\\x84\\xbe\\xe6E\\x12\\x89\\x13\\x06\\x0f|\\xef\\x18V'", "'\\r\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbd2D9\\xef\\xbf\\xbd+tu\\x17\\xef\\xbf\\xbd\\x07\\x1a\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbdE\\x12\\xef\\xbf\\xbd\\x13\\x06\\x0f|\\xef\\xbf\\xbd\\x18V'"]]},
+        "s0588": {"entry": "P2", "values": [["line 1", "'^\\xefT'", "'^\\xef\\xbf\\xbdT'"]]},
+        "s0589": {"entry": "P2", "values": [["line 1", "'\\xc3\\xde'", "'\\xef\\xbf\\xbd\\xef\\xbf\\xbd'"]]},
+        "s0591": {"entry": "P2", "values": [["line 1", "'6Z\\xe9\\x97L\\x05y{;\\xa6'", "'6Z\\xef\\xbf\\xbdL\\x05y{;\\xef\\xbf\\xbd'"]]},
+        "s0606": {"entry": "P2", "values": [["line 1", "'\\xa2'", "'\\xef\\xbf\\xbd'"]]},
+        "s0643": {"entry": "P2", "values": [["line 1", "'\\xf9'", "'\\xef\\xbf\\xbd'"]]},
+        "s0715": {"entry": "P2", "values": [["line 1", "'\\xba\\xcd;\\xa8\\xbfY\\x94\\x11M\\x7f/\\x18\\x10\\x04\\xceS'", "'\\xef\\xbf\\xbd\\xef\\xbf\\xbd;\\xef\\xbf\\xbd\\xef\\xbf\\xbdY\\xef\\xbf\\xbd\\x11M\\x7f/\\x18\\x10\\x04\\xef\\xbf\\xbdS'"]]},
+        "s0745": {"entry": "P2", "values": [["line 1", "'\\xbbg\\xf9>\\xc6'", "'\\xef\\xbf\\xbdg\\xef\\xbf\\xbd>\\xef\\xbf\\xbd'"]]},
+        "s0798": {"entry": "P2", "values": [["line 1", "'yK\\xbc\\x85\\r'", "'yK\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\r'"]]},
+        "s0829": {"entry": "P2", "values": [["line 2", "'\\xd9nc'", "'\\xef\\xbf\\xbdnc'"]]},
+        "s0865": {"entry": "P2", "values": [["line 1", "'\\x87\\xf2I\\xaby\\xec'", "'\\xef\\xbf\\xbd\\xef\\xbf\\xbdI\\xef\\xbf\\xbdy\\xef\\xbf\\xbd'"]]},
+        "s0894": {"entry": "P2", "values": [["line 1", "'\\xb8\\xfe\\xeeV^\\xc7\\x15\\x9b\\xcd'", "'\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbdV^\\xef\\xbf\\xbd\\x15\\xef\\xbf\\xbd\\xef\\xbf\\xbd'"]]},
+        "s0906": {"entry": "P2", "values": [["line 1", "'\\xc1b\\xb0\\xf5\\x8e\\xd4\\x99>\\x18\\x8a\\t\\x97s\\t\\xdc\\x07\\xb1 4E1\\x88\\xac9Dd\\xc2\\xa9\\x15\\xc52\\xda\\x18l\\xd68\\xc6\\x05\\xe9'", "'\\xef\\xbf\\xbdb\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\xd4\\x99>\\x18\\xef\\xbf\\xbd\\t\\xef\\xbf\\xbds\\t\\xef\\xbf\\xbd\\x07\\xef\\xbf\\xbd 4E1\\xef\\xbf\\xbd\\xef\\xbf\\xbd9Dd\\xc2\\xa9\\x15\\xef\\xbf\\xbd2\\xef\\xbf\\xbd\\x18l\\xef\\xbf\\xbd8\\xef\\xbf\\xbd\\x05\\xef\\xbf\\xbd'"]]},
+        "s1019": {"entry": "P2", "values": [["line 1", "':\\xb6'", "':\\xef\\xbf\\xbd'"]]},
+        "s1038": {"entry": "P2", "values": [["line 1", "'\\x9c'", "'\\xef\\xbf\\xbd'"]]},
+        "s1059": {"entry": "P2", "values": [["line 1", "'\\x93T'", "'\\xef\\xbf\\xbdT'"]]},
+        "s1066": {"entry": "P2", "values": [["line 1", "'\\x8a'", "'\\xef\\xbf\\xbd'"]]},
+        "s1067": {"entry": "P2", "values": [["line 1", "'\\x89'", "'\\xef\\xbf\\xbd'"]]},
+        "s1069": {"entry": "P2", "values": [["line 1", "'/\\x98'", "'/\\xef\\xbf\\xbd'"]]}
+      }
     },
     "kimi": {
       "published": "fail",
       "outcome": "run",
-      "inputs run": 930,
+      "inputs run": 1000,
       "classes": {
-        "exact": "s0001 s0008 s0012 s0015-s0016 s0018 s0033-s0034 s0039 s0044-s0045 s0048 s0052-s0054 s0062-s0063 s0068 s0070 s0073 s0104 s0111 s0117 s0123 s0135 s0137-s0138 s0155 s0157 s0172 s0180 s0183 s0187 s0191 s0193 s0217 s0221 s0223 s0233 s0246 s0253 s0259 s0261-s0262 s0264 s0270 s0277 s0287 s0291 s0293 s0300-s0301 s0309 s0313 s0318-s0319 s0328 s0333 s0339 s0345 s0347 s0350 s0352 s0354 s0359 s0361 s0369 s0371 s0375 s0384 s0392-s0393 s0405 s0409 s0412 s0416 s0421 s0426 s0431 s0437 s0445 s0451 s0464 s0468-s0470 s0478 s0481 s0483 s0486-s0487 s0490 s0495 s0518 s0520 s0527 s0535 s0537-s0539 s0545-s0546 s0548 s0552 s0563 s0566 s0577-s0578 s0582 s0586 s0593 s0602 s0605 s0607 s0611 s0627-s0628 s0633 s0641 s0657-s0658 s0669 s0672 s0675 s0683 s0689-s0690 s0692 s0701-s0702 s0706-s0709 s0712 s0714 s0716 s0718 s0720 s0722-s0724 s0726 s0733 s0735-s0736 s0738 s0740 s0747-s0749 s0751 s0754 s0759 s0764 s0776 s0783 s0785 s0788 s0793 s0803-s0805 s0812-s0813 s0816 s0819 s0824 s0833 s0839 s0844-s0845 s0848-s0849 s0854 s0859-s0860 s0862-s0864 s0867 s0869 s0872-s0873 s0878-s0879 s0884-s0886 s0888 s0902-s0903 s0905 s0914 s0917 s0923 s0926 s0946-s0947 s0949 s0953 s0955 s0961 s0963-s0964 s0966-s0967 s0971 s0974-s0975 s0977 s0983 s0985 s0988 s0992 s0994-s0995 pattern16 pattern64 pattern256 pattern1024",
         "accepted by P1": "",
+        "accepted by P2": "",
         "undefined": "",
         "unjudged": "",
         "semantics defect": "",
-        "divergence": "s0002 s0004-s0007 s0009-s0011 s0013-s0014 s0017 s0019-s0022 s0024-s0032 s0035 s0037 s0040-s0043 s0047 s0049-s0051 s0055-s0059 s0061 s0064-s0065 s0067 s0069 s0071 s0074-s0075 s0077-s0078 s0080-s0081 s0083 s0085 s0088-s0090 s0092-s0096 s0098-s0103 s0105-s0110 s0112-s0116 s0118-s0122 s0124-s0134 s0136 s0139-s0154 s0156 s0158-s0171 s0173-s0179 s0181-s0182 s0184-s0186 s0188-s0190 s0192 s0194-s0216 s0218-s0220 s0222 s0224-s0232 s0234-s0245 s0247-s0252 s0254-s0258 s0260 s0263 s0265-s0269 s0271-s0276 s0278-s0286 s0288-s0290 s0292 s0294-s0299 s0302-s0308 s0311-s0312 s0314-s0317 s0320-s0327 s0329-s0332 s0334-s0338 s0340-s0344 s0346 s0348-s0349 s0351 s0353 s0355-s0358 s0360 s0362-s0368 s0370 s0372-s0374 s0376-s0383 s0385-s0391 s0394-s0404 s0406-s0408 s0410-s0411 s0413-s0415 s0417-s0420 s0422-s0425 s0427-s0430 s0432-s0436 s0438-s0444 s0446-s0450 s0452-s0463 s0465-s0467 s0471-s0477 s0479-s0480 s0482 s0484-s0485 s0488-s0489 s0491-s0494 s0496-s0517 s0519 s0521-s0526 s0528-s0534 s0536 s0540-s0544 s0547 s0549-s0551 s0553-s0562 s0564-s0565 s0567-s0576 s0579-s0581 s0583-s0585 s0587-s0592 s0594-s0601 s0603-s0604 s0606 s0608-s0610 s0612-s0626 s0629-s0632 s0634-s0640 s0642-s0644 s0646-s0648 s0651-s0656 s0659-s0668 s0670-s0671 s0673-s0674 s0676-s0677 s0679-s0682 s0685-s0688 s0691 s0693-s0700 s0703-s0705 s0710-s0711 s0713 s0715 s0717 s0719 s0721 s0725 s0727-s0729 s0731-s0732 s0737 s0739 s0741-s0742 s0744-s0745 s0752-s0753 s0755-s0758 s0761-s0763 s0765-s0771 s0774-s0775 s0777-s0780 s0782 s0784 s0786-s0787 s0790-s0792 s0794-s0795 s0797-s0802 s0806-s0811 s0814 s0818 s0822 s0825-s0832 s0836-s0838 s0840-s0843 s0846-s0847 s0850-s0853 s0855-s0856 s0865-s0866 s0871 s0874-s0876 s0880-s0882 s0887 s0889-s0891 s0894-s0896 s0898 s0901 s0906-s0908 s0910-s0911 s0913 s0915 s0918-s0921 s0924 s0927-s0928 s0930-s0931 s0933 s0935 s0937-s0938 s0940-s0942 s0944-s0945 s0948 s0950 s0954 s0956 s0958 s0960 s0965 s0968-s0970 s0972-s0973 s0976 s0979 s0982 s0984 s0986 s0989-s0991 s0993 s0996-s0999"
-      },
-      "accepted": {}
+        "divergence": "vec_off_end vec_start_too_large vec_stop_before_start s0002 s0004-s0007 s0009-s0011 s0013-s0014 s0017 s0019-s0022 s0024-s0032 s0035 s0037 s0040-s0043 s0047 s0049-s0051 s0055-s0059 s0061 s0064-s0065 s0067 s0069 s0071 s0074-s0075 s0077-s0078 s0080-s0081 s0083 s0085 s0088-s0090 s0092-s0096 s0098-s0103 s0105-s0110 s0112-s0116 s0118-s0122 s0124-s0134 s0136 s0139-s0154 s0156 s0158-s0171 s0173-s0179 s0181-s0182 s0184-s0186 s0188-s0190 s0192 s0194-s0216 s0218-s0220 s0222 s0224-s0232 s0234-s0245 s0247-s0252 s0254-s0258 s0260 s0263 s0265-s0269 s0271-s0276 s0278-s0286 s0288-s0290 s0292 s0294-s0299 s0302-s0308 s0311-s0312 s0314-s0317 s0320-s0327 s0329-s0332 s0334-s0338 s0340-s0344 s0346 s0348-s0349 s0351 s0353 s0355-s0358 s0360 s0362-s0368 s0370 s0372-s0374 s0376-s0383 s0385-s0391 s0394-s0404 s0406-s0408 s0410-s0411 s0413-s0415 s0417-s0420 s0422-s0425 s0427-s0430 s0432-s0436 s0438-s0444 s0446-s0450 s0452-s0463 s0465-s0467 s0471-s0477 s0479-s0480 s0482 s0484-s0485 s0488-s0489 s0491-s0494 s0496-s0517 s0519 s0521-s0526 s0528-s0534 s0536 s0540-s0544 s0547 s0549-s0551 s0553-s0562 s0564-s0565 s0567-s0576 s0579-s0581 s0583-s0585 s0587-s0592 s0594-s0601 s0603-s0604 s0606 s0608-s0610 s0612-s0626 s0629-s0632 s0634-s0640 s0642-s0644 s0646-s0648 s0651-s0656 s0659-s0668 s0670-s0671 s0673-s0674 s0676-s0677 s0679-s0682 s0685-s0688 s0691 s0693-s0700 s0703-s0705 s0710-s0711 s0713 s0715 s0717 s0719 s0721 s0725 s0727-s0729 s0731-s0732 s0737 s0739 s0741-s0742 s0744-s0745 s0752-s0753 s0755-s0758 s0761-s0763 s0765-s0771 s0774-s0775 s0777-s0780 s0782 s0784 s0786-s0787 s0790-s0792 s0794-s0795 s0797-s0802 s0806-s0811 s0814 s0818 s0822 s0825-s0832 s0836-s0838 s0840-s0843 s0846-s0847 s0850-s0853 s0855-s0856 s0865-s0866 s0871 s0874-s0876 s0880-s0882 s0887 s0889-s0891 s0894-s0896 s0898 s0901 s0906-s0908 s0910-s0911 s0913 s0915 s0918-s0921 s0924 s0927-s0928 s0930-s0931 s0933 s0935 s0937-s0938 s0940-s0942 s0944-s0945 s0948 s0950 s0954 s0956 s0960 s0965 s0968-s0970 s0972-s0973 s0976 s0979 s0982 s0984 s0986 s0989-s0991 s0993 s0996-s0999 s1001 s1004 s1006-s1008 s1010-s1014 s1016 s1018-s1020 s1023-s1025 s1027-s1031 s1033 s1036-s1043 s1045-s1048 s1051-s1052 s1054 s1057-s1069 s1071-s1075 s1077-s1078"
+      }
     },
     "kiro": {
       "published": "pass",
       "outcome": "run",
-      "inputs run": 930,
-      "classes": {
-        "exact": "s0001-s0002 s0004-s0022 s0024-s0035 s0037 s0039-s0045 s0047-s0059 s0061-s0065 s0067-s0071 s0073-s0075 s0077-s0078 s0080-s0081 s0083 s0085 s0088-s0090 s0092-s0096 s0098-s0309 s0311-s0644 s0646-s0648 s0651-s0677 s0679-s0683 s0685-s0729 s0731-s0733 s0735-s0742 s0744-s0745 s0747-s0749 s0751-s0759 s0761-s0771 s0774-s0780 s0782-s0788 s0790-s0795 s0797-s0814 s0816 s0818-s0819 s0822 s0824-s0833 s0836-s0856 s0859-s0860 s0862-s0867 s0869 s0871-s0876 s0878-s0882 s0884-s0891 s0894-s0896 s0898 s0901-s0903 s0905-s0908 s0910-s0911 s0913-s0915 s0917-s0921 s0923-s0924 s0926-s0928 s0930-s0931 s0933 s0935 s0937-s0938 s0940-s0942 s0944-s0950 s0953-s0956 s0958 s0960-s0961 s0963-s0977 s0979 s0982-s0986 s0988-s0999 pattern16 pattern64 pattern256 pattern1024",
-        "accepted by P1": "",
-        "undefined": "",
-        "unjudged": "",
-        "semantics defect": "",
-        "divergence": ""
-      },
-      "accepted": {}
+      "inputs run": 1000
     },
     "laertes": {
       "published": "pass",
       "outcome": "run",
-      "inputs run": 930,
-      "classes": {
-        "exact": "s0001-s0002 s0004-s0022 s0024-s0035 s0037 s0039-s0045 s0047-s0059 s0061-s0065 s0067-s0071 s0073-s0075 s0077-s0078 s0080-s0081 s0083 s0085 s0088-s0090 s0092-s0096 s0098-s0309 s0311-s0644 s0646-s0648 s0651-s0677 s0679-s0683 s0685-s0729 s0731-s0733 s0735-s0742 s0744-s0745 s0747-s0749 s0751-s0759 s0761-s0771 s0774-s0780 s0782-s0788 s0790-s0795 s0797-s0814 s0816 s0818-s0819 s0822 s0824-s0833 s0836-s0856 s0859-s0860 s0862-s0867 s0869 s0871-s0876 s0878-s0882 s0884-s0891 s0894-s0896 s0898 s0901-s0903 s0905-s0908 s0910-s0911 s0913-s0915 s0917-s0921 s0923-s0924 s0926-s0928 s0930-s0931 s0933 s0935 s0937-s0938 s0940-s0942 s0944-s0950 s0953-s0956 s0958 s0960-s0961 s0963-s0977 s0979 s0982-s0986 s0988-s0999 pattern16 pattern64 pattern256 pattern1024",
-        "accepted by P1": "",
-        "undefined": "",
-        "unjudged": "",
-        "semantics defect": "",
-        "divergence": ""
-      },
-      "accepted": {}
+      "inputs run": 1000
     },
     "smartc2rust": {
       "published": "fail",
@@ -228,127 +236,12 @@
     }
   },
   "divergence groups": [
-    {
-      "translator": "c2saferrust",
-      "group": 1,
-      "differs": "stdout",
-      "note": "",
-      "inputs": 873,
-      "names": "s0002 s0004 s0006-s0007 s0009-s0011 s0013-s0022 s0024-s0033 s0035 s0037 s0039-s0045 s0047-s0048 s0051-s0052 s0054 s0056-s0057 s0059 s0064-s0065 s0067 s0069 s0071 s0073-s0075 s0077-s0078 s0080-s0081 s0083 s0085 s0088-s0090 s0092-s0096 s0098-s0121 s0123-s0195 s0197-s0234 s0237-s0262 s0264-s0271 s0273-s0277 s0279-s0289 s0291-s0293 s0296-s0309 s0311-s0314 s0316-s0321 s0323-s0326 s0328-s0333 s0335-s0350 s0352-s0372 s0374-s0381 s0384-s0399 s0401-s0406 s0408-s0452 s0454-s0479 s0481-s0490 s0492-s0501 s0503 s0505-s0541 s0543-s0557 s0559-s0567 s0569-s0574 s0576-s0607 s0610-s0619 s0621-s0637 s0639-s0643 s0646-s0648 s0652-s0677 s0679-s0683 s0685-s0727 s0731-s0733 s0735-s0742 s0744-s0745 s0747-s0749 s0751-s0759 s0761-s0765 s0767-s0771 s0774-s0780 s0782-s0788 s0790-s0794 s0797-s0814 s0816 s0818-s0819 s0822 s0824-s0833 s0836-s0856 s0859-s0860 s0862-s0867 s0869 s0871-s0876 s0878-s0882 s0884-s0891 s0894-s0896 s0898 s0901-s0903 s0905-s0908 s0910-s0911 s0913-s0915 s0917 s0919-s0921 s0923-s0924 s0926-s0928 s0930-s0931 s0933 s0935 s0937-s0938 s0940-s0941 s0945-s0950 s0953-s0956 s0958 s0960-s0961 s0963-s0977 s0979 s0982-s0986 s0988-s0999 pattern16 pattern64 pattern256 pattern1024",
-      "reduced from": "s0157",
-      "where": "stdout line 1",
-      "the C": "''",
-      "the translation": "'Error: stop is off the end of the string!'",
-      "reproducer": [
-        "reproducers/c2saferrust/003_string_slicing_lib.json"
-      ],
-      "the runner": "pass",
-      "stopped at the bound": false
-    },
-    {
-      "translator": "claude-minimal",
-      "group": 1,
-      "differs": "panic not returned",
-      "note": "",
-      "inputs": 80,
-      "names": "s0002 s0007 s0019 s0024 s0027 s0031 s0043 s0057 s0059 s0081 s0085 s0089 s0094 s0110 s0112 s0136 s0142 s0158 s0166 s0171 s0173 s0177 s0227 s0237 s0241 s0252 s0275 s0285 s0305-s0307 s0332 s0353 s0356 s0364 s0376 s0395 s0408 s0410 s0434 s0443 s0455 s0474 s0476 s0479 s0488 s0493 s0497 s0500 s0506 s0515 s0540 s0553 s0561 s0587 s0592 s0595 s0599 s0617-s0618 s0629 s0652 s0656 s0660-s0661 s0681-s0682 s0696 s0704 s0711 s0775 s0786 s0799 s0802 s0832 s0919 s0924 s0938 s0950 s0999",
-      "reduced from": "s0173",
-      "where": "outcome",
-      "the C": "returned",
-      "the translation": "panic range start index 18446744073709551615 out of range for slice of length 0",
-      "reproducer": [
-        "reproducers/claude-minimal/003_string_slicing_lib.json"
-      ],
-      "the runner": "fail",
-      "stopped at the bound": false
-    },
-    {
-      "translator": "claude-minimal",
-      "group": 2,
-      "differs": "stdout",
-      "note": "",
-      "inputs": 127,
-      "names": "s0005 s0009-s0010 s0014 s0017 s0021 s0030 s0032 s0037 s0040 s0047 s0049 s0055-s0056 s0058 s0061 s0064 s0067 s0071 s0080 s0099 s0113-s0116 s0128 s0131 s0143 s0162 s0167 s0169 s0179 s0184-s0186 s0189 s0195 s0203 s0206-s0207 s0212 s0250 s0254 s0267 s0272 s0281 s0290 s0292 s0294 s0299 s0317 s0325 s0327 s0334 s0337-s0338 s0344 s0358 s0360 s0367-s0368 s0374 s0378 s0382 s0388 s0407 s0417 s0422 s0427 s0432 s0442 s0446 s0452 s0460 s0462 s0465 s0503-s0504 s0507 s0517 s0529 s0531 s0533 s0543-s0544 s0555 s0558 s0562 s0569 s0571-s0574 s0584 s0588-s0589 s0591 s0598 s0600 s0606 s0609 s0614 s0620 s0643 s0648 s0687 s0691 s0693-s0694 s0715 s0719 s0742 s0745 s0757 s0761 s0777 s0790 s0797-s0798 s0829 s0865 s0871 s0891 s0894 s0906 s0979 s0984",
-      "reduced from": "s0064",
-      "where": "stdout line 1",
-      "the C": "'\\x80'",
-      "the translation": "'\\xef\\xbf\\xbd'",
-      "reproducer": [
-        "reproducers/claude-minimal/003_string_slicing_lib-2.json",
-        "reproducers/claude-minimal/003_string_slicing_lib-2.bin"
-      ],
-      "the runner": "no result for the C, output not in UTF-8",
-      "stopped at the bound": false
-    },
-    {
-      "translator": "claude-no-features",
-      "group": 1,
-      "differs": "crash not returned",
-      "note": "",
-      "inputs": 35,
-      "names": "s0002 s0007 s0019 s0024 s0027 s0031 s0043 s0057 s0059 s0081 s0085 s0089 s0094 s0112 s0158 s0177 s0305 s0307 s0356 s0364 s0408 s0506 s0540 s0561 s0587 s0599 s0618 s0629 s0661 s0696 s0711 s0802 s0924 s0950 s0999",
-      "reduced from": "s0057",
-      "where": "outcome",
-      "the C": "returned",
-      "the translation": "crash SIGSEGV",
-      "reproducer": [
-        "reproducers/claude-no-features/003_string_slicing_lib.json"
-      ],
-      "the runner": "crash SIGSEGV",
-      "stopped at the bound": false
-    },
-    {
-      "translator": "claude-no-features",
-      "group": 2,
-      "differs": "stdout",
-      "note": "",
-      "inputs": 133,
-      "names": "s0005 s0009-s0010 s0014 s0021 s0030 s0032 s0049 s0055 s0058 s0061 s0071 s0080 s0110 s0114-s0116 s0131 s0136 s0142 s0162 s0166-s0167 s0171 s0173 s0184-s0186 s0189 s0195 s0203 s0206-s0207 s0212 s0227 s0237 s0241 s0250 s0252 s0254 s0267 s0272 s0275 s0281 s0285 s0290 s0292 s0294 s0306 s0317 s0325 s0327 s0332 s0334 s0337 s0344 s0353 s0367-s0368 s0376 s0378 s0382 s0395 s0407 s0410 s0417 s0427 s0434 s0442-s0443 s0452 s0455 s0460 s0462 s0465 s0474 s0476 s0479 s0488 s0493 s0497 s0500 s0503-s0504 s0507 s0515 s0517 s0529 s0533 s0543-s0544 s0553 s0555 s0558 s0562 s0569 s0573 s0592 s0595 s0598 s0600 s0609 s0614 s0617 s0620 s0648 s0652 s0656 s0660 s0681-s0682 s0687 s0691 s0693-s0694 s0704 s0719 s0742 s0757 s0761 s0775 s0777 s0786 s0790 s0797 s0799 s0832 s0871 s0891 s0919 s0938 s0979 s0984",
-      "reduced from": "s0173",
-      "where": "stdout line 1",
-      "the C": "'Error: start is off the end of the string!'",
-      "the translation": "''",
-      "reproducer": [
-        "reproducers/claude-no-features/003_string_slicing_lib-2.json"
-      ],
-      "the runner": "fail",
-      "stopped at the bound": false
-    },
-    {
-      "translator": "gpt-5.4",
-      "group": 1,
-      "differs": "stdout",
-      "note": "",
-      "inputs": 39,
-      "names": "s0017 s0037 s0040 s0047 s0056 s0064 s0067 s0099 s0113 s0128 s0143 s0169 s0179 s0299 s0338 s0358 s0360 s0374 s0388 s0422 s0432 s0446 s0531 s0571-s0572 s0574 s0584 s0588-s0589 s0591 s0606 s0643 s0715 s0745 s0798 s0829 s0865 s0894 s0906",
-      "reduced from": "s0064",
-      "where": "stdout line 1",
-      "the C": "'\\x80'",
-      "the translation": "'\\xef\\xbf\\xbd'",
-      "reproducer": [
-        "reproducers/gpt-5.4/003_string_slicing_lib.json",
-        "reproducers/gpt-5.4/003_string_slicing_lib.bin"
-      ],
-      "the runner": "no result for the C, output not in UTF-8",
-      "stopped at the bound": false
-    },
-    {
-      "translator": "kimi",
-      "group": 1,
-      "differs": "stdout",
-      "note": "",
-      "inputs": 709,
-      "names": "s0002 s0004-s0007 s0009-s0011 s0013-s0014 s0017 s0019-s0022 s0024-s0032 s0035 s0037 s0040-s0043 s0047 s0049-s0051 s0055-s0059 s0061 s0064-s0065 s0067 s0069 s0071 s0074-s0075 s0077-s0078 s0080-s0081 s0083 s0085 s0088-s0090 s0092-s0096 s0098-s0103 s0105-s0110 s0112-s0116 s0118-s0122 s0124-s0134 s0136 s0139-s0154 s0156 s0158-s0171 s0173-s0179 s0181-s0182 s0184-s0186 s0188-s0190 s0192 s0194-s0216 s0218-s0220 s0222 s0224-s0232 s0234-s0245 s0247-s0252 s0254-s0258 s0260 s0263 s0265-s0269 s0271-s0276 s0278-s0286 s0288-s0290 s0292 s0294-s0299 s0302-s0308 s0311-s0312 s0314-s0317 s0320-s0327 s0329-s0332 s0334-s0338 s0340-s0344 s0346 s0348-s0349 s0351 s0353 s0355-s0358 s0360 s0362-s0368 s0370 s0372-s0374 s0376-s0383 s0385-s0391 s0394-s0404 s0406-s0408 s0410-s0411 s0413-s0415 s0417-s0420 s0422-s0425 s0427-s0430 s0432-s0436 s0438-s0444 s0446-s0450 s0452-s0463 s0465-s0467 s0471-s0477 s0479-s0480 s0482 s0484-s0485 s0488-s0489 s0491-s0494 s0496-s0517 s0519 s0521-s0526 s0528-s0534 s0536 s0540-s0544 s0547 s0549-s0551 s0553-s0562 s0564-s0565 s0567-s0576 s0579-s0581 s0583-s0585 s0587-s0592 s0594-s0601 s0603-s0604 s0606 s0608-s0610 s0612-s0626 s0629-s0632 s0634-s0640 s0642-s0644 s0646-s0648 s0651-s0656 s0659-s0668 s0670-s0671 s0673-s0674 s0676-s0677 s0679-s0682 s0685-s0688 s0691 s0693-s0700 s0703-s0705 s0710-s0711 s0713 s0715 s0717 s0719 s0721 s0725 s0727-s0729 s0731-s0732 s0737 s0739 s0741-s0742 s0744-s0745 s0752-s0753 s0755-s0758 s0761-s0763 s0765-s0771 s0774-s0775 s0777-s0780 s0782 s0784 s0786-s0787 s0790-s0792 s0794-s0795 s0797-s0802 s0806-s0811 s0814 s0818 s0822 s0825-s0832 s0836-s0838 s0840-s0843 s0846-s0847 s0850-s0853 s0855-s0856 s0865-s0866 s0871 s0874-s0876 s0880-s0882 s0887 s0889-s0891 s0894-s0896 s0898 s0901 s0906-s0908 s0910-s0911 s0913 s0915 s0918-s0921 s0924 s0927-s0928 s0930-s0931 s0933 s0935 s0937-s0938 s0940-s0942 s0944-s0945 s0948 s0950 s0954 s0956 s0958 s0960 s0965 s0968-s0970 s0972-s0973 s0976 s0979 s0982 s0984 s0986 s0989-s0991 s0993 s0996-s0999",
-      "reduced from": "s0190",
-      "where": "stdout line 1",
-      "the C": "'Error: stop must come after start!'",
-      "the translation": "''",
-      "reproducer": [
-        "reproducers/kimi/003_string_slicing_lib.json"
-      ],
-      "the runner": "fail",
-      "stopped at the bound": false
-    }
+    {"translator": "c2saferrust", "group": 1, "differs": "stdout", "note": "", "inputs": 930, "names": "vec_helloworld vec_helloworld_2 vec_helloworld_3 vec_long vec_off_end vec_start_too_large vec_stop_before_start pattern16 pattern64 pattern256 pattern1024 s0002 s0004 s0006-s0007 s0009-s0011 s0013-s0022 s0024-s0033 s0035 s0037 s0039-s0045 s0047-s0048 s0051-s0052 s0054 s0056-s0057 s0059 s0064-s0065 s0067 s0069 s0071 s0073-s0075 s0077-s0078 s0080-s0081 s0083 s0085 s0088-s0090 s0092-s0096 s0098-s0121 s0123-s0195 s0197-s0234 s0237-s0262 s0264-s0271 s0273-s0277 s0279-s0289 s0291-s0293 s0296-s0309 s0311-s0314 s0316-s0321 s0323-s0326 s0328-s0333 s0335-s0350 s0352-s0372 s0374-s0381 s0384-s0399 s0401-s0406 s0408-s0452 s0454-s0479 s0481-s0490 s0492-s0501 s0503 s0505-s0541 s0543-s0557 s0559-s0567 s0569-s0574 s0576-s0607 s0610-s0619 s0621-s0637 s0639-s0643 s0646-s0648 s0652-s0677 s0679-s0683 s0685-s0713 s0715-s0727 s0731-s0733 s0735-s0742 s0744-s0745 s0748-s0749 s0752-s0759 s0761-s0765 s0767-s0771 s0774-s0780 s0782-s0788 s0790-s0794 s0797-s0814 s0816 s0818-s0819 s0822 s0824-s0833 s0836-s0856 s0859-s0860 s0862-s0867 s0869 s0871-s0876 s0878-s0882 s0884-s0891 s0894-s0896 s0898 s0901-s0903 s0905-s0908 s0910-s0911 s0913-s0915 s0917 s0919-s0921 s0923-s0924 s0926-s0928 s0930-s0931 s0933 s0935 s0937-s0938 s0940-s0941 s0945-s0950 s0953-s0956 s0960-s0961 s0963-s0977 s0979 s0982-s0986 s0988-s0999 s1002-s1008 s1011 s1014-s1016 s1018-s1020 s1023-s1025 s1027-s1029 s1033 s1036 s1038-s1043 s1045-s1052 s1054 s1056-s1061 s1063-s1067 s1069 s1072-s1074 s1077-s1078", "reduced from": "s0157", "where": "stdout line 1", "the C": "''", "the translation": "'Error: stop is off the end of the string!'", "reproducer": ["reproducers/c2saferrust/003_string_slicing_lib.json"], "the runner": "pass", "stopped at the bound": false},
+    {"translator": "claude-minimal", "group": 1, "differs": "panic not returned", "note": "", "inputs": 91, "names": "s0002 s0007 s0019 s0024 s0027 s0031 s0043 s0057 s0059 s0081 s0085 s0089 s0094 s0110 s0112 s0136 s0142 s0158 s0166 s0171 s0173 s0177 s0227 s0237 s0241 s0252 s0275 s0285 s0305-s0307 s0332 s0353 s0356 s0364 s0376 s0395 s0408 s0410 s0434 s0443 s0455 s0474 s0476 s0479 s0488 s0493 s0497 s0500 s0506 s0515 s0540 s0553 s0561 s0587 s0592 s0595 s0599 s0617-s0618 s0629 s0652 s0656 s0660-s0661 s0681-s0682 s0696 s0704 s0711 s0775 s0786 s0799 s0802 s0832 s0919 s0924 s0938 s0950 s0999 s1014 s1041 s1051 s1054 s1057-s1058 s1060 s1064-s1065 s1072 s1074", "reduced from": "s0173", "where": "outcome", "the C": "returned", "the translation": "panic range start index 18446744073709551615 out of range for slice of length 0", "reproducer": ["reproducers/claude-minimal/003_string_slicing_lib.json"], "the runner": "fail", "stopped at the bound": false},
+    {"translator": "claude-minimal", "group": 2, "differs": "stdout", "note": "", "inputs": 101, "names": "s0005 s0009-s0010 s0014 s0021 s0030 s0032 s0049 s0055 s0058 s0061 s0071 s0080 s0114-s0116 s0131 s0162 s0167 s0184-s0186 s0189 s0195 s0203 s0206-s0207 s0212 s0250 s0254 s0267 s0272 s0281 s0290 s0292 s0294 s0317 s0325 s0327 s0334 s0337 s0344 s0367-s0368 s0378 s0382 s0407 s0417 s0427 s0442 s0452 s0460 s0462 s0465 s0503-s0504 s0507 s0517 s0529 s0533 s0543-s0544 s0555 s0558 s0562 s0569 s0573 s0598 s0600 s0609 s0614 s0620 s0648 s0687 s0691 s0693-s0694 s0719 s0742 s0757 s0761 s0777 s0790 s0797 s0871 s0891 s0979 s0984 s1004 s1006 s1010 s1012 s1018 s1030 s1037 s1039 s1043 s1047 s1052 s1073 s1075", "reduced from": "s0055", "where": "stdout line 1", "the C": "'Error: stop is off the end of the string!'", "the translation": "'Error: stop must come after start!'", "reproducer": ["reproducers/claude-minimal/003_string_slicing_lib-2.json"], "the runner": "fail", "stopped at the bound": false},
+    {"translator": "claude-no-features", "group": 1, "differs": "crash not returned", "note": "", "inputs": 46, "names": "s0002 s0007 s0019 s0024 s0027 s0031 s0043 s0057 s0059 s0081 s0085 s0089 s0094 s0112 s0158 s0177 s0305 s0307 s0356 s0364 s0408 s0506 s0540 s0561 s0587 s0599 s0618 s0629 s0661 s0696 s0711 s0802 s0924 s0950 s0999 s1014 s1041 s1051 s1054 s1057-s1058 s1060 s1064-s1065 s1072 s1074", "reduced from": "s1054", "where": "outcome", "the C": "returned", "the translation": "crash SIGSEGV", "reproducer": ["reproducers/claude-no-features/003_string_slicing_lib.json"], "the runner": "crash SIGSEGV", "stopped at the bound": false},
+    {"translator": "claude-no-features", "group": 2, "differs": "stdout", "note": "", "inputs": 146, "names": "s0005 s0009-s0010 s0014 s0021 s0030 s0032 s0049 s0055 s0058 s0061 s0071 s0080 s0110 s0114-s0116 s0131 s0136 s0142 s0162 s0166-s0167 s0171 s0173 s0184-s0186 s0189 s0195 s0203 s0206-s0207 s0212 s0227 s0237 s0241 s0250 s0252 s0254 s0267 s0272 s0275 s0281 s0285 s0290 s0292 s0294 s0306 s0317 s0325 s0327 s0332 s0334 s0337 s0344 s0353 s0367-s0368 s0376 s0378 s0382 s0395 s0407 s0410 s0417 s0427 s0434 s0442-s0443 s0452 s0455 s0460 s0462 s0465 s0474 s0476 s0479 s0488 s0493 s0497 s0500 s0503-s0504 s0507 s0515 s0517 s0529 s0533 s0543-s0544 s0553 s0555 s0558 s0562 s0569 s0573 s0592 s0595 s0598 s0600 s0609 s0614 s0617 s0620 s0648 s0652 s0656 s0660 s0681-s0682 s0687 s0691 s0693-s0694 s0704 s0719 s0742 s0757 s0761 s0775 s0777 s0786 s0790 s0797 s0799 s0832 s0871 s0891 s0919 s0938 s0979 s0984 s1004 s1006 s1010 s1012 s1018 s1030 s1037 s1039 s1043 s1047 s1052 s1073 s1075", "reduced from": "s0173", "where": "stdout line 1", "the C": "'Error: start is off the end of the string!'", "the translation": "''", "reproducer": ["reproducers/claude-no-features/003_string_slicing_lib-2.json"], "the runner": "fail", "stopped at the bound": false},
+    {"translator": "kimi", "group": 1, "differs": "stdout", "note": "", "inputs": 769, "names": "vec_off_end vec_start_too_large vec_stop_before_start s0002 s0004-s0007 s0009-s0011 s0013-s0014 s0017 s0019-s0022 s0024-s0032 s0035 s0037 s0040-s0043 s0047 s0049-s0051 s0055-s0059 s0061 s0064-s0065 s0067 s0069 s0071 s0074-s0075 s0077-s0078 s0080-s0081 s0083 s0085 s0088-s0090 s0092-s0096 s0098-s0103 s0105-s0110 s0112-s0116 s0118-s0122 s0124-s0134 s0136 s0139-s0154 s0156 s0158-s0171 s0173-s0179 s0181-s0182 s0184-s0186 s0188-s0190 s0192 s0194-s0216 s0218-s0220 s0222 s0224-s0232 s0234-s0245 s0247-s0252 s0254-s0258 s0260 s0263 s0265-s0269 s0271-s0276 s0278-s0286 s0288-s0290 s0292 s0294-s0299 s0302-s0308 s0311-s0312 s0314-s0317 s0320-s0327 s0329-s0332 s0334-s0338 s0340-s0344 s0346 s0348-s0349 s0351 s0353 s0355-s0358 s0360 s0362-s0368 s0370 s0372-s0374 s0376-s0383 s0385-s0391 s0394-s0404 s0406-s0408 s0410-s0411 s0413-s0415 s0417-s0420 s0422-s0425 s0427-s0430 s0432-s0436 s0438-s0444 s0446-s0450 s0452-s0463 s0465-s0467 s0471-s0477 s0479-s0480 s0482 s0484-s0485 s0488-s0489 s0491-s0494 s0496-s0517 s0519 s0521-s0526 s0528-s0534 s0536 s0540-s0544 s0547 s0549-s0551 s0553-s0562 s0564-s0565 s0567-s0576 s0579-s0581 s0583-s0585 s0587-s0592 s0594-s0601 s0603-s0604 s0606 s0608-s0610 s0612-s0626 s0629-s0632 s0634-s0640 s0642-s0644 s0646-s0648 s0651-s0656 s0659-s0668 s0670-s0671 s0673-s0674 s0676-s0677 s0679-s0682 s0685-s0688 s0691 s0693-s0700 s0703-s0705 s0710-s0711 s0713 s0715 s0717 s0719 s0721 s0725 s0727-s0729 s0731-s0732 s0737 s0739 s0741-s0742 s0744-s0745 s0752-s0753 s0755-s0758 s0761-s0763 s0765-s0771 s0774-s0775 s0777-s0780 s0782 s0784 s0786-s0787 s0790-s0792 s0794-s0795 s0797-s0802 s0806-s0811 s0814 s0818 s0822 s0825-s0832 s0836-s0838 s0840-s0843 s0846-s0847 s0850-s0853 s0855-s0856 s0865-s0866 s0871 s0874-s0876 s0880-s0882 s0887 s0889-s0891 s0894-s0896 s0898 s0901 s0906-s0908 s0910-s0911 s0913 s0915 s0918-s0921 s0924 s0927-s0928 s0930-s0931 s0933 s0935 s0937-s0938 s0940-s0942 s0944-s0945 s0948 s0950 s0954 s0956 s0960 s0965 s0968-s0970 s0972-s0973 s0976 s0979 s0982 s0984 s0986 s0989-s0991 s0993 s0996-s0999 s1001 s1004 s1006-s1008 s1010-s1014 s1016 s1018-s1020 s1023-s1025 s1027-s1031 s1033 s1036-s1043 s1045-s1048 s1051-s1052 s1054 s1057-s1069 s1071-s1075 s1077-s1078", "reduced from": "s0190", "where": "stdout line 1", "the C": "'Error: stop must come after start!'", "the translation": "''", "reproducer": ["reproducers/kimi/003_string_slicing_lib.json"], "the runner": "fail", "stopped at the bound": false}
   ],
   "undefined": {},
   "unjudged": {},
