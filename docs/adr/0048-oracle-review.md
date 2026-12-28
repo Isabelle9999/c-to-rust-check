@@ -1,7 +1,7 @@
 # 0048 The migration oracle's review: inputs, defect keys, bytes as text, a smaller report
 
 Status: accepted, 2026-12-27; changes 0047's inputs, policy kinds, defects'
-keys and files, and withdraws 0046
+keys and files, and withdraws 0049
 
 ## Context
 

@@ -1,4 +1,4 @@
-# 0046 Where unsigned arithmetic wrapped
+# 0049 Where unsigned arithmetic wrapped
 
 Status: accepted, 2026-12-20; withdrawn by 0048, which removed the note
 

@@ -31,8 +31,9 @@ undefined behavior in the original C?
 **A precise notion of correct.** A translation is correct when it gives the
 same output and exit status as the C on every input where C's behavior is
 defined, except for differences declared in a list, such as printing U+FFFD
-where C prints a byte that is not UTF-8. Every report cites the entry that excused a difference, so
-intended changes stay visible instead of being counted as bugs or hidden.
+where C prints a byte that is not UTF-8. Every report cites the entry that
+excused a difference, so intended changes stay visible instead of being
+counted as bugs or hidden.
 
 **Undefined behavior, labeled from the source.** Every run of the C ends in
 one of three ways: defined, with its result; undefined, with the C11 Annex J.2
@@ -100,8 +101,9 @@ proved.
   Of the library vectors, 735 of 957 not marked undefined pass and none
   fail, each with gcc's bits, though the 75 of `next_double_lib` among them
   trap in detection mode (`aliasViolation`, J.2 37, `lib.c:19:5`); 221 use C
-  not yet covered and one runs out of fuel. Of the 46 marked undefined, 44 stop with their Annex J.2 entry and
-  2 use C not yet covered (`bench/battery01/lib-results.md`).
+  not yet covered and one runs out of fuel. Of the 46 marked undefined, 44
+  stop with their Annex J.2 entry and 2 use C not yet covered
+  (`bench/battery01/lib-results.md`).
 - Public translations of the 80 library programs: 1,360, by 17 translators,
   were built under two pinned toolchains, and the 1,180 that build were run
   on those vectors. 1,352 reproduce their published result and 8 differ, each
@@ -109,14 +111,13 @@ proved.
 - Seeded inputs beyond those vectors, for the same 80 library programs:
   78,002 distinct inputs, each run natively on the C and on the 1,167
   translations that build and have the function, 1,109,168 inputs in all.
-  14,951 diverge from the C where it is defined, in 99 groups, each reduced to
-  a reproducer; 77 translations have a divergence,
-  48 published passes among them. Of the 77, 16 translations differ only in a
-  value C leaves unspecified, a NaN's bits or what a `ctype.h` function
-  returns, 16 published passes among those. 10,236 inputs differ where the
-  semantics has no verdict, in 70 translations, 59 of them published passes.
-  Each undefined
-  input has its Annex J.2 entry and what the compiled C did there
+  14,951 diverge from the C where it is defined, in 99 groups, each reduced
+  to a reproducer; 77 translations have a divergence, 48 published passes
+  among them. Of the 77, 16 translations differ only in a value C leaves
+  unspecified, a NaN's bits or what a `ctype.h` function returns, 16
+  published passes among those. 10,236 inputs differ where the semantics has
+  no verdict, in 70 translations, 59 of them published passes. Each
+  undefined input has its Annex J.2 entry and what the compiled C did there
   (`bench/battery01/migration.md`).
 
 ## Coverage

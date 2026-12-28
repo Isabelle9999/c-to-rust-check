@@ -8663,3 +8663,13 @@ def test_ci_local_act(tmp_path: Path) -> None:
         code, out, calls = run(case, act=act, docker=docker)
         assert (code, calls, out[-1]) == (1, [], "CI LOCAL FAIL"), out
         assert out[0].startswith(want), out
+
+
+def test_adr_numbers() -> None:
+    import re
+
+    names = sorted(os.listdir(os.path.join(_ROOT, "docs", "adr")))
+    for n in names:
+        assert re.fullmatch(r"\d{4}-[a-z0-9]+(-[a-z0-9]+)*\.md", n), n
+    nums = [n[:4] for n in names]
+    assert sorted({x for x in nums if nums.count(x) > 1}) == [], names
