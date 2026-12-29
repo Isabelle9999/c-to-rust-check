@@ -3693,3 +3693,2027 @@ def test_glibc_recorded() -> None:
     with open(os.path.join(_ROOT, "bench", "baseline", "oracle-env.json")) as fh:
         rec = json.load(fh)["glibc_version"]
     assert rec.endswith(") 2.43"), rec
+
+
+_TCOMMIT = "38352c21068c8ebcf58457ee246cd97feefeea86"
+
+
+def test_fetch_translations_by_commit(tmp_path: Path) -> None:
+    # through a git that logs its arguments and makes the checkout on
+    # checkout: the commit itself fetched, the patterns as they are, a clean
+    # checkout taken again with no fetch, and nothing left by a failed step
+    # or another head
+    with open(os.path.join(_ROOT, "scripts", "fetch_translations.sh")) as f:
+        assert f"commit={_TCOMMIT}\n" in f.read()
+    cases = [
+        # the step that fails, the head, exit, stderr
+        ("ok", "none", _TCOMMIT, 0, ""),
+        ("fetch", "fetch", _TCOMMIT, 1, "fetch of https://"),
+        ("sparse", "sparse-checkout", _TCOMMIT, 1, "fetch of https://"),
+        ("checkout", "checkout", _TCOMMIT, 1, "fetch of https://"),
+        ("head", "none", "0" * 40, 1, f"head is {'0' * 40}, not {_TCOMMIT}"),
+    ]
+    for case, fails, head, code, err in cases:
+        base = tmp_path / case
+        log = base / "git.log"
+        target = base / "lean-c-semantics" / f"translations-{_TCOMMIT}"
+        bin_ = base / "bin"
+        bin_.mkdir(parents=True)
+        git = bin_ / "git"
+        git.write_text(
+            "#!/bin/sh\n"
+            f'printf "%s\\n" "$*" >> "{log}"\n'
+            'if [ "$1" = -C ]; then d=$2; shift 2; else d=$3; fi\n'
+            f'[ "$1" = {fails} ] && exit 1\n'
+            'case "$1" in\n'
+            '  init) mkdir -p "$d/.git" ;;\n'
+            '  checkout) mkdir -p "$d/Test-Corpus" ;;\n'
+            f"  rev-parse) echo {head} ;;\n"
+            "esac\n"
+        )
+        git.chmod(0o755)
+
+        def run() -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                ["bash", "scripts/fetch_translations.sh"],
+                cwd=_ROOT,
+                capture_output=True,
+                text=True,
+                env={
+                    **os.environ,
+                    "XDG_CACHE_HOME": str(base),
+                    "PATH": f"{bin_}:{os.environ['PATH']}",
+                },
+            )
+
+        r = run()
+        want = "" if code else f"{target}\n"
+        assert (r.returncode, r.stdout) == (code, want), (case, r.stderr)
+        assert err in r.stderr and bool(r.stderr) == bool(err), (case, r.stderr)
+        assert target.exists() == (code == 0), case
+        if code:
+            continue
+        calls = log.read_text().splitlines()
+        at = f"-C {target}"
+        assert calls[1].startswith(f"{at} remote add origin https://"), calls
+        assert calls[:1] + calls[2:] == [
+            f"init -q {target}",
+            f"{at} fetch --depth 1 --filter=blob:none origin {_TCOMMIT}",
+            f"{at} sparse-checkout set --no-cone /Test-Corpus/*/B01_synthetic/*_lib/"
+            " /Test-Corpus/*/B01_organic/*_lib/ !logs/",
+            f"{at} checkout -q FETCH_HEAD",
+            f"{at} rev-parse HEAD",
+        ]
+        log.unlink()
+        r = run()
+        assert (r.returncode, r.stdout, r.stderr) == (0, want, ""), case
+        assert log.read_text().splitlines() == [
+            f"{at} status --porcelain --untracked-files=all --ignored",
+            f"{at} rev-parse HEAD",
+        ]
+
+
+def test_fetch_translations_refuses(tmp_path: Path) -> None:
+    # a target that is not the clean checkout is left as it is, with no fetch
+    rel = "Test-Corpus/t/B01_synthetic/a_lib/translated"
+    for case in ("stray", "empty_repo", "clean", "edited", "added", "ignored"):
+        cache = tmp_path / case
+        target = cache / "lean-c-semantics" / f"translations-{_TCOMMIT}"
+        target.mkdir(parents=True)
+        if case == "stray":
+            (target / "x.txt").write_text("keep\n")
+        else:
+            subprocess.run(["git", "init", "-q", str(target)], check=True)
+        dirty = case in ("edited", "added", "ignored")
+        if dirty or case == "clean":
+            # a repository at another commit
+            (target / rel).mkdir(parents=True)
+            (target / rel / "result.json").write_text("{}\n")
+            (target / ".gitignore").write_text("target/\n")
+            git = ["git", "-C", str(target), "-c", "user.name=t", "-c", "user.email=t"]
+            subprocess.run(git + ["add", "-A"], check=True)
+            subprocess.run(git + ["commit", "-qm", "c"], check=True)
+        if case == "edited":
+            (target / rel / "result.json").write_text("{} ")
+        elif case == "added":
+            (target / rel / "Cargo.lock").write_text("")
+        elif case == "ignored":
+            (target / rel / "target").mkdir()
+            (target / rel / "target" / "x.so").write_text("")
+
+        def files() -> dict[str, bytes]:
+            return {
+                str(p.relative_to(target)): p.read_bytes()
+                for p in target.rglob("*")
+                if p.is_file() and p != target / ".git" / "index"
+            }
+
+        before = files()
+        r = subprocess.run(
+            ["bash", "scripts/fetch_translations.sh"],
+            cwd=_ROOT,
+            capture_output=True,
+            text=True,
+            env={**os.environ, "XDG_CACHE_HOME": str(cache)},
+        )
+        assert (r.returncode, r.stdout) == (1, ""), (case, r.stdout, r.stderr)
+        why = "has local changes" if dirty else "exists and is not the checkout"
+        assert f"{target} {why}" in r.stderr, (case, r.stderr)
+        assert files() == before, case
+
+
+_TC = '#include "f.h"\n\nint f(int a) {\n  return a + 1; // one\n}\n'
+_TH = "int f(int a);\n"
+
+
+def _trans_fake(tmp_path: Path) -> tuple[Path, Path]:
+    """A fake translations' checkout and a fake battery: translator aa with
+    a test case of each set and the renamed one, bb with one, cc_lib lacked
+    by both."""
+    root, battery = tmp_path / "trans", tmp_path / "battery"
+    syn, org = "B01_synthetic", "B01_organic"
+    for s, n in [
+        (syn, "007_errno_pow_lib"),
+        (syn, "a_lib"),
+        (org, "b_lib"),
+        (org, "cc_lib"),
+    ]:
+        case = battery / "Public-Tests" / s / n
+        for f, text in [
+            ("runner/src/main.rs", ""),
+            ("test_case/src/f.c", _TC),
+            ("test_case/include/f.h", _TH),
+        ]:
+            (case / f).parent.mkdir(parents=True)
+            (case / f).write_text(text)
+    for t, s, n, crate in [
+        ("aa", syn, "007_errno-pow_lib", "translated"),
+        ("aa", syn, "a_lib", "translated"),
+        ("aa", org, "b_lib", "verified"),
+        ("bb", syn, "a_lib", "translated"),
+    ]:
+        d = root / "Test-Corpus" / t / s / n / crate
+        for f, text in [("src/f.c", _TC), ("include/f.h", _TH)]:
+            (d / "c_src" / f).parent.mkdir(parents=True)
+            (d / "c_src" / f).write_text(text)
+        (d / "result.json").write_text('{"passed": true, "vectors_failed": 0}\n')
+        (d / "Cargo.toml").write_text('[package]\nname = "f"\n')
+    return root, battery
+
+
+def test_translations_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # a translation's record, the counts, and each stop by its name
+    import translations
+
+    root, battery = _trans_fake(tmp_path)
+    syn = root / "Test-Corpus" / "aa" / "B01_synthetic"
+    a, b = syn / "a_lib", root / "Test-Corpus" / "aa" / "B01_organic" / "b_lib"
+    # the crate the translator began with, no result of it read
+    (b / "translated").mkdir()
+    (b / "translated" / "result.json").write_text("{}")
+    (b / "verified" / "result.json").write_text('{"passed": false}')
+    (b / "verified" / "rust-toolchain.toml").write_text(
+        '[toolchain]\nchannel = "nightly-2025-01-01"\n'
+    )
+    (syn / "007_errno-pow_lib" / "translated" / "Cargo.toml").unlink()
+    bb = root / "Test-Corpus" / "bb" / "B01_synthetic" / "a_lib" / "translated"
+    shutil.rmtree(bb / "c_src")
+
+    def read() -> dict[str, dict[str, translations.Trans]]:
+        return translations.read_all(str(root), str(battery))
+
+    monkeypatch.setattr(translations, "_EXPECT", (2, 4))
+    T = translations.Trans
+    pre = str(syn / "007_errno-pow_lib" / "translated")
+    a_ = str(a / "translated")
+    want = {
+        "aa": {
+            "007_errno_pow_lib": T(pre, True, None, None, True, ""),
+            "a_lib": T(a_, True, None, False, True, ""),
+            "b_lib": T(
+                str(b / "verified"), False, "nightly-2025-01-01", False, True, ""
+            ),
+        },
+        "bb": {"a_lib": T(str(bb), True, None, False, False, "")},
+    }
+    assert read() == want
+    assert list(read()["aa"]) == ["007_errno_pow_lib", "a_lib", "b_lib"]
+
+    # every table a dependency may be in, and empty ones
+    cargo = a / "translated" / "Cargo.toml"
+    good = cargo.read_text()
+    for text, deps in [
+        ("[dependencies]\n", False),
+        ("[lib]\npath = 'x.rs'\n", False),
+        ("[target.'cfg(unix)'.dependencies]\n", False),
+        ("[dependencies]\nlibc = '0.2'\n", True),
+        ("[dependencies.libc]\nversion = '0.2'\n", True),
+        ("[build-dependencies]\ncc = '1'\n", True),
+        ("[dev-dependencies]\nlibloading = '0.8'\n", True),
+        ("[target.'cfg(unix)'.dependencies]\nlibc = '0.2'\n", True),
+        ("[target.x86_64-unknown-linux-gnu.build-dependencies]\ncc = '1'\n", True),
+    ]:
+        cargo.write_text(good + text)
+        assert read()["aa"]["a_lib"].deps is deps, text
+    cargo.write_text(good)
+
+    # the features of the library's root, at cargo's path or the manifest's;
+    # none in a comment, another file or a crate with no manifest
+    src = a / "translated" / "src"
+    src.mkdir()
+    (src / "lib.rs").write_text(
+        "#![allow(x)]\n#![feature(raw_ref_op)]\n// #![feature(no)]\n"
+        "  #![ feature( a , b ) ]\nfn f() {}\n"
+    )
+    (src / "m.rs").write_text("#![feature(m)]\n")
+    assert read()["aa"]["a_lib"].gates == {"raw_ref_op", "a", "b"}
+    cargo.write_text(good + "[lib]\npath = 'lib.rs'\n")
+    assert read()["aa"]["a_lib"].gates == frozenset()
+    (a / "translated" / "lib.rs").write_text("#![feature(raw_ref_op)]\n")
+    assert read()["aa"]["a_lib"].gates == {"raw_ref_op"}
+    cargo.unlink()
+    assert read()["aa"]["a_lib"].gates == frozenset()
+    cargo.write_text(good)
+    (a / "translated" / "lib.rs").unlink()
+    shutil.rmtree(src)
+
+    # the lines, an excluded one last
+    (a / "translated" / "c_src" / "src" / "f.c").write_text("int f;\n")
+    argv = ["translations.py", "--root", str(root), "--battery", str(battery)]
+    monkeypatch.setattr(sys, "argv", argv)
+    translations.main()
+    assert capsys.readouterr().out == (
+        "aa: 3 translations, 1 test cases lacking, 1 excluded, 0 with no copied C,"
+        " 1 with a toolchain file, 0 with dependencies, 1 with no Cargo.toml,"
+        " 2 published passes\n"
+        "bb: 1 translations, 3 test cases lacking, 0 excluded, 1 with no copied C,"
+        " 0 with a toolchain file, 0 with dependencies, 0 with no Cargo.toml,"
+        " 1 published passes\n"
+        "aa/a_lib: excluded, src/f.c differs\n"
+    )
+
+    def stops(*says: str) -> None:
+        with pytest.raises(SystemExit) as e:
+            read()
+        assert all(s in str(e.value) for s in says), (says, e.value)
+
+    for exp in [(1, 4), (2, 3), (2, 5)]:
+        monkeypatch.setattr(translations, "_EXPECT", exp)
+        stops("(2, 4)", str(exp))
+    monkeypatch.setattr(translations, "_EXPECT", (2, 4))
+
+    # a file made bad, or removed, then put back
+    for f, text, says in [
+        ("result.json", None, "result.json"),
+        ("result.json", "{", "result.json"),
+        ("result.json", "[]", "no passed"),
+        ("result.json", '{"success": true}', "no passed"),
+        ("result.json", '{"passed": "yes"}', "'yes'"),
+        ("result.json", '{"passed": 1}', "passed is 1"),
+        ("result.json", '{"passed": null}', "None"),
+        ("Cargo.toml", "[package\n", "Cargo.toml"),
+        ("Cargo.toml", "a = 1\na = 2\n", "Cargo.toml"),
+        ("Cargo.toml", "[lib]\npath = 1\n", "Cargo.toml's lib path is 1"),
+        ("rust-toolchain.toml", "1.94.1\n", "rust-toolchain.toml"),
+        ("rust-toolchain.toml", "[toolchain]\npath = '/x'\n", "no channel"),
+    ]:
+        p = a / "translated" / f
+        old = p.read_text() if p.exists() else None
+        if text is None:
+            p.unlink()
+        else:
+            p.write_text(text)
+        stops("aa/a_lib: ", says)
+        if old is None:
+            p.unlink()
+        else:
+            p.write_text(old)
+    # verified/ is the crate, whatever translated/ has
+    (b / "verified" / "result.json").unlink()
+    stops("aa/b_lib: ", "result.json")
+    (b / "verified" / "result.json").write_text('{"passed": false}')
+    # unknown, and known but in the other set
+    for n in ("z_lib", "b_lib"):
+        shutil.copytree(a, syn / n)
+        stops(f"aa/{n}: ", "no such library test case in B01_synthetic")
+        shutil.rmtree(syn / n)
+    assert read()["bb"] == want["bb"]
+
+
+def test_translations_copied_c(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # what keeps a copy the battery's, and what excludes it
+    import translations
+
+    c = (
+        "/* f\n   over lines */\n"
+        "#define Q '\"'\n"
+        "int f(int a) {\n"
+        "  // why\n"
+        "\n"
+        '  puts("a  b // c /* d */ \\" e");\n'
+        "  return a + '/'  *  2; /* no */ // end\n"
+        "}\n"
+    )
+    own = tmp_path / "own"
+    copy = tmp_path / "copy"
+    for d in (own, copy):
+        for s in ("src", "include"):
+            (d / s).mkdir(parents=True)
+        (d / "include" / "f.h").write_text(_TH)
+    (own / "src" / "f.c").write_text(c)
+
+    def why(text: str) -> str:
+        (copy / "src" / "f.c").write_bytes(text.encode())
+        return translations.diff_c(str(copy), str(own))
+
+    def sub(old: str, new: str) -> str:
+        assert c.count(old) == 1, old
+        return c.replace(old, new)
+
+    same = [
+        c,
+        # a comment added, removed, changed
+        "// licence\n// more\n" + c,
+        sub("int f(int a) {", "int f(int a) { // here"),
+        sub("return a", "return /* x */ a"),
+        sub("return a", "return /* x\n y */ a"),
+        sub("  // why\n", ""),
+        sub("/* f\n   over lines */\n", ""),
+        sub(" /* no */ // end", ""),
+        sub("// why", "// a \"quote, isn't it"),
+        sub("// why", "// goes on \\\n  return 0;"),
+        # spaces and lines
+        sub("  *  ", " * "),
+        sub("  *  ", "\t* "),
+        sub("  return", "        return"),
+        sub("int f(int a) {", "int f(int a) {  "),
+        sub("int f(int a) {\n", "int f(int a) {\n\n\n"),
+        c.replace("\n", "\r\n"),
+        c.rstrip("\n"),
+    ]
+    for text in same:
+        assert why(text) == "", text
+    other = [
+        sub("2", "3"),
+        sub("return a", "returna"),
+        sub("  *  ", "*"),
+        sub("int f", "long f"),
+        sub("a  b", "a b"),
+        sub("a  b", "a   b"),
+        sub("// c", "//  c"),
+        sub("// c", ""),
+        sub("/* d */", " "),
+        sub("/* d */", "/* e */"),
+        sub("'\"'", "'\\''"),
+        sub("'/'", "'//'"),
+        sub("'/'", "'/*'"),
+        sub("  return", "  // return"),
+        # a line joined to the next, and one split
+        sub("'\"'\n", "'\"' "),
+        sub("#define Q ", "#define Q\n"),
+        sub('\\" e', '\\"  e'),
+        c + "int g;\n",
+        "",
+    ]
+    for text in other:
+        assert why(text) == "src/f.c differs", text
+    # a mark in a character literal opens no comment
+    (own / "src" / "f.c").write_text("int a = '/*', b = 1; /* x */\n")
+    assert why("int a = '/*', b = 1;\n") == ""
+    assert why("int a = '/*', b = 2; /* x */\n") == "src/f.c differs"
+    (own / "src" / "f.c").write_text(c)
+
+    # files: the first in name order, others than .c and .h not looked at
+    assert why(c) == ""
+    (copy / "CMakeLists.txt").write_text("x\n")
+    (copy / "src" / "f.o").write_text("x\n")
+    assert why(c) == ""
+    (copy / "src" / "g.c").write_text("")
+    assert why(c) == "src/g.c is not the battery's"
+    assert why("int g;\n") == "src/f.c differs"
+    (copy / "a.h").write_text("")
+    assert why("int g;\n") == "a.h is not the battery's"
+    (copy / "a.h").unlink()
+    (copy / "src" / "g.c").unlink()
+    (copy / "include" / "f.h").rename(copy / "f.h")
+    assert why(c) == "f.h is not the battery's"
+    (copy / "f.h").unlink()
+    assert why(c) == "include/f.h is missing"
+
+    # through a checkout: a copy that differs is excluded, none is marked
+    root, battery = _trans_fake(tmp_path)
+    monkeypatch.setattr(translations, "_EXPECT", (2, 4))
+    crate = root / "Test-Corpus" / "aa" / "B01_synthetic" / "a_lib" / "translated"
+    for act, want in [
+        (None, (True, "")),
+        ("edit", (True, "include/f.h differs")),
+        ("empty", (True, "include/f.h is missing")),
+        ("none", (False, "")),
+    ]:
+        if act == "edit":
+            (crate / "c_src" / "include" / "f.h").write_text("int f(long a);\n")
+        elif act:
+            shutil.rmtree(crate / "c_src")
+            if act == "empty":
+                (crate / "c_src").mkdir()
+        r = translations.read_all(str(root), str(battery))
+        assert (r["aa"]["a_lib"].copied, r["aa"]["a_lib"].why) == want, act
+        assert r["aa"]["b_lib"].why == "", act
+
+
+# each logs its call in the home directory; cargo builds, in the workspace,
+# as the runner of each package asked for, its fake.sh
+_RUSTUP = '#!/bin/sh\necho "rustup $*" >> "$HOME/log"\n'
+_CARGO = r"""#!/bin/sh
+{
+  echo "cargo $*"
+  echo "in $PWD"
+  env | sed 's/^/env /'
+} >> "$HOME/log"
+test -f tools/cando2/Cargo.toml -a -f rust-toolchain.toml -a -f Cargo.toml || exit 9
+if [ "$1" = generate-lockfile ]; then
+  echo made > Cargo.lock
+  exit
+fi
+echo "lock $(cat Cargo.lock)" >> "$HOME/log"
+mkdir -p "$CARGO_TARGET_DIR/release"
+for m in Public-Tests/*/*/runner; do
+  name=$(sed -n 's/^name = "\(.*\)"$/\1/p' "$m/Cargo.toml")
+  case " $* " in *" -p $name "*)
+    cp "$m/fake.sh" "$CARGO_TARGET_DIR/release/$name"
+    chmod +x "$CARGO_TARGET_DIR/release/$name";;
+  esac
+done
+"""
+
+# the corpus's root manifest's workspace
+_WORKSPACE = '[workspace]\nmembers = ["*-Tests/*/*_lib/runner", "tools/cando*/"]\n'
+
+# what the real runner prints, taken from runs of it on C that does each
+_FAILED = "At least one of the test vectors run failed\n"
+_SAYS_PASS = '{"1.json":{"result":"Pass","output":{"stdout":"","stderr":""}}}\n'
+_SAYS_STATE = (
+    '{"1.json":{"result":"VectorComparisonFailed","diff":"Library State Mismatch.'
+    r" Expected:\n{\"a\":580244499,\"returns\":18474}\nGot:\n{\"a\":580244498,"
+    r'\"returns\":18475}","output":{"stdout":"","stderr":""}}}'
+    "\n"
+)
+_STATE = (
+    'Library State Mismatch. Expected: {"a":580244499,"returns":18474}'
+    ' Got: {"a":580244498,"returns":18475}'
+)
+_SAYS_STDOUT = (
+    r'{"1.json":{"result":"VectorComparisonFailed","diff":"Stdout diff: \u001b[1m---'
+    r" expected\n+++ got\n\u001b[0m\u001b[36m@@ -1,8 +1,2 @@\u001b[0m\n Calling"
+    r" good()...\n 0\n\u001b[31m-2\n\u001b[0m\u001b[31m-Finished good()\n\u001b[0m"
+    r"\u001b[31m-Calling bad()...\n\u001b[0m\u001b[31m-0\n\u001b[0m\u001b[31m-0\n"
+    r'\u001b[0m\u001b[31m-Finished bad()\n\u001b[0m","output":{"stdout":"Calling'
+    r' good()...\n0\n","stderr":""}}}'
+    "\n"
+)
+_STDOUT = (
+    "Stdout diff: --- expected +++ got @@ -1,8 +1,2 @@  Calling good()...  0 -2"
+    " -Finished good() -Calling bad()... -0 -0 -Finished bad()"
+)
+_NO_OUT = '"output":{"stdout":"","stderr":""}}}\n'
+
+
+def _tree(d: Path) -> dict[str, bytes | None]:
+    # every path under d, a file's with its contents
+    return {
+        str(p.relative_to(d)): p.read_bytes() if p.is_file() else None
+        for p in d.rglob("*")
+    }
+
+
+def _cando_fake(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cases: dict[str, str]
+) -> Path:
+    """A fake battery of library test cases, each with its runner's shell
+    text, the workspace's lock file, and a cargo and a rustup first on PATH."""
+    import translations
+
+    home, bin_, root = tmp_path / "home", tmp_path / "bin", tmp_path / "battery"
+    home.mkdir()
+    bin_.mkdir()
+    for f, text in [("rustup", _RUSTUP), ("cargo", _CARGO)]:
+        (bin_ / f).write_text(text)
+        (bin_ / f).chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_}:{os.environ['PATH']}")
+    monkeypatch.setenv("HOME", str(home))
+    locks = tmp_path / "locks"
+    locks.mkdir()
+    monkeypatch.setattr(translations, "_LOCKS", str(locks))
+    (root / "tools" / "cando2").mkdir(parents=True)
+    (root / "tools" / "cando2" / "Cargo.toml").write_text("")
+    (root / "rust-toolchain.toml").write_text("")
+    (root / "Cargo.toml").write_text(_WORKSPACE)
+    for s in ("B01_synthetic", "B01_organic"):
+        (root / "Public-Tests" / s).mkdir(parents=True)
+    for i, (n, text) in enumerate(cases.items()):
+        base = root / "Public-Tests" / ("B01_organic" if i else "B01_synthetic")
+        ub = _sum_vec(1, 1.5, has_ub="why")
+        _sum_case(base, n, _SUM, {"1.json": _sum_vec(1, 1.5), "2.json": ub})
+        (base / n / "runner" / "Cargo.toml").write_text(f'[package]\nname = "r{n}"\n')
+        (base / n / "runner" / "fake.sh").write_text(f"#!/bin/sh\n{text}")
+    (locks / "runner.lock").write_text("of the runners\n")
+    return root
+
+
+def _says(d: Path, out: str, err: str, code: int) -> str:
+    # a runner's shell text that prints out and err, from files
+    d.mkdir()
+    (d / "out").write_text(out)
+    (d / "err").write_text(err)
+    return f'cat "{d}/out"\ncat "{d}/err" >&2\nexit {code}\n'
+
+
+def _trans_main(monkeypatch: pytest.MonkeyPatch, *args: str) -> int | str:
+    import translations
+
+    monkeypatch.setattr(sys, "argv", ["translations.py", *args])
+    try:
+        translations.main()
+    except SystemExit as e:
+        assert isinstance(e.code, int | str)
+        return e.code
+    return 0
+
+
+def test_cando_build(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # the toolchain, one call of cargo in the workspace with its one lock, a
+    # binary a runner, nothing written in a checkout, and each stop by its name
+    import translations
+
+    good = _says(tmp_path / "good", _SAYS_PASS, "", 0)
+    bad = _says(tmp_path / "bad", _SAYS_STATE, _FAILED, 1)
+    root = _cando_fake(tmp_path, monkeypatch, {"a_lib": good, "b_lib": bad})
+    trans = tmp_path / "trans"
+    (trans / "Test-Corpus").mkdir(parents=True)
+    log, locks = tmp_path / "home" / "log", tmp_path / "locks"
+    for k in ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_BUILD_RUSTFLAGS"):
+        monkeypatch.setenv(k, "-C target-cpu=native")
+    monkeypatch.setenv("RUSTUP_TOOLCHAIN", "nightly")
+    monkeypatch.setenv("CC", "clang")
+    monkeypatch.setenv("CARGO_TARGET_DIR", str(tmp_path / "theirs"))
+    monkeypatch.setenv("CARGO_HOME", str(tmp_path / "ch"))
+    monkeypatch.setenv("RUSTUP_HOME", str(tmp_path / "rh"))
+    monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
+    before = _tree(root), _tree(trans), _tree(locks)
+
+    def run(*args: str) -> tuple[int | str, str, str, list[str]]:
+        log.unlink(missing_ok=True)
+        code = _trans_main(
+            monkeypatch, "--root", str(trans), "--battery", str(root), *args
+        )
+        o = capsys.readouterr()
+        assert (_tree(root), _tree(trans)) == before[:2], args
+        lines = log.read_text().splitlines() if log.exists() else []
+        return code, o.out, o.err, lines
+
+    install = "rustup toolchain install 1.94.1 --profile minimal --no-self-update"
+    code, out, err, lines = run("a_lib", "b_lib")
+    assert out == (
+        "a_lib: 1 passed, 0 failed, 1 not run\nb_lib: 0 passed, 1 failed, 1 not run\n"
+    )
+    assert (code, err) == (1, f"b_lib/1.json: fail: {_STATE}\n")
+    assert [ln for ln in lines if ln.startswith(("rustup", "cargo"))] == [
+        install,
+        "cargo build --release --locked -p ra_lib -p rb_lib",
+    ]
+    assert lines[0] == install
+    # the committed lock, the one in use
+    assert [ln for ln in lines if ln.startswith("lock")] == ["lock of the runners"]
+    dirs = [Path(ln[3:]) for ln in lines if ln.startswith("in ")]
+    work = dirs[0]
+    assert len(dirs) == 1 and root not in work.parents and not work.exists()
+    env = {
+        "PATH": os.environ["PATH"],
+        "HOME": str(tmp_path / "home"),
+        "CARGO_HOME": str(tmp_path / "ch"),
+        "RUSTUP_HOME": str(tmp_path / "rh"),
+        "RUSTUP_TOOLCHAIN": "1.94.1",
+        "CARGO_TARGET_DIR": str(work / "target"),
+        "CC": "gcc",
+        "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER": "gcc",
+    }
+    sees = [ln[4:].split("=", 1) for ln in lines if ln.startswith("env ")]
+    # the shell's own
+    sees = [(k, v) for k, v in sees if k not in ("PWD", "OLDPWD", "SHLVL", "_")]
+    assert sorted(sees) == sorted(env.items())
+
+    assert run("a_lib")[:3] == (0, "a_lib: 1 passed, 0 failed, 1 not run\n", "")
+    assert [ln for ln in run("a_lib")[3] if ln.startswith("cargo")] == [
+        "cargo build --release --locked -p ra_lib"
+    ]
+    assert run("a_lib", "z_lib")[0] == "battery: z_lib: no such library test case"
+
+    # the lock file: missing, then made, then left as it is
+    (locks / "runner.lock").unlink()
+    code, out, _, lines = run("b_lib")
+    assert str(code).startswith("battery: runner: no ")
+    assert str(code).endswith("/runner.lock, which --lock writes") and not out
+    code, out, _, lines = run("--lock")
+    assert (code, out) == (0, "runner: locked\n")
+    assert [ln for ln in lines if ln.startswith(("rustup", "cargo"))] == [
+        install,
+        "cargo generate-lockfile",
+    ]
+    assert "env CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback" in lines
+    assert "env RUSTUP_TOOLCHAIN=1.94.1" in lines
+    assert _tree(locks) == {"runner.lock": b"made\n"}
+    code, out, _, lines = run("--lock", "a_lib")
+    assert (code, out) == (0, "") and _tree(locks) == {"runner.lock": b"made\n"}
+    assert [ln for ln in lines if ln.startswith(("rustup", "cargo"))] == [install]
+
+    # cargo, then rustup, failing with and without a word, hanging, absent;
+    # rustup under its own limit
+    monkeypatch.setattr(translations, "_LIMIT", 1)
+    monkeypatch.setattr(translations, "_INSTALL", 3)
+    ins = "rustup toolchain install 1.94.1"
+    for tool, at, s in [("cargo", "runner", 1), ("rustup", ins, 3)]:
+        for text, why in [
+            ("echo 'error: no such thing' >&2\nexit 101\n", "error: no such thing"),
+            ("exit 101\n", "exit status 101"),
+            ("sleep 60 &\nwait\n", f"still running after {s} s"),
+        ]:
+            (tmp_path / "bin" / tool).write_text(f"#!/bin/sh\n{text}")
+            code, out, _, _ = run("b_lib")
+            assert (code, out) == (f"battery: {at}: {why}", ""), (tool, text)
+        (tmp_path / "bin" / tool).write_text("#!/bin/sh\n")
+    (tmp_path / "bin" / "rustup").write_text("#!/bin/sh\nsleep 2\n")
+    (tmp_path / "bin" / "cargo").write_text("#!/bin/sh\nexit 101\n")
+    assert run("b_lib")[:2] == ("battery: runner: exit status 101", "")
+    monkeypatch.setenv("PATH", str(tmp_path / "none"))
+    assert run("b_lib")[0] == "battery: rustup is not installed"
+
+
+def test_cando_c_library(tmp_path: Path) -> None:
+    # the library where the runner looks, under the name it gives or the test
+    # case's, of every unit, with a header and a warning
+    import ctypes
+
+    import translations
+
+    own = _SUM_RS.replace('library: "l", symbol: "go", ', "")
+    assert own != _SUM_RS
+    for n, rs, lib in [("a_lib", _SUM_RS, "libl.so"), ("b_lib", own, "libb_lib.so")]:
+        case = tmp_path / n
+        _lib_case(case, rs, "int go(int n);\nint twice(int n);\n")
+        src = case / "test_case" / "src"
+        src.mkdir()
+        (src / "own.h").write_text("#define STEP 3\n")
+        (src / "go.c").write_text(
+            '#include "go.h"\n#include "own.h"\n'
+            "int go(int n) { int unused; return twice(n) + STEP; }\n"
+        )
+        (src / "twice.c").write_text(
+            "#include <go.h>\n#include <math.h>\n"
+            "int twice(int n) { return (int)floor(2.0 * n); }\n"
+        )
+        got = translations.build_c(str(case), n)
+        assert got == str(case / "build-ninja" / lib)
+        assert os.listdir(case / "build-ninja") == [lib]
+        assert ctypes.CDLL(got).go(20) == 43, n
+
+    shutil.rmtree(tmp_path / "a_lib" / "build-ninja")
+    (tmp_path / "a_lib" / "test_case" / "src" / "twice.c").write_text("int twice(\n")
+    with pytest.raises(SystemExit) as e:
+        translations.build_c(str(tmp_path / "a_lib"), "a_lib")
+    assert str(e.value).startswith("battery: a_lib: compile failed (gcc -std=c11")
+    assert "twice.c" in str(e.value)
+
+
+def test_cando_outcomes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # what the runner says read as an outcome, and nothing else as one
+    import time
+
+    import translations
+
+    exe = tmp_path / "runner"
+
+    def run(text: str) -> tuple[str, str]:
+        exe.write_text(f"#!/bin/sh\n{text}")
+        exe.chmod(0o755)
+        return translations.run_cando(str(exe), str(tmp_path), "1.json", "a_lib/1.json")
+
+    says = [
+        (_SAYS_PASS, "", 0, ("pass", "")),
+        (_SAYS_STATE, _FAILED, 1, ("fail", _STATE)),
+        (_SAYS_STDOUT, _FAILED, 1, ("fail", _STDOUT)),
+        (
+            '{"1.json":{"result":"Panic","output":{"stdout":"","stderr":'
+            '"panic in a function that cannot unwind\\n"}}}\n',
+            _FAILED,
+            1,
+            ("fail", "Panic: panic in a function that cannot unwind"),
+        ),
+        (
+            '{"1.json":{"result":"SegmentationFault",' + _NO_OUT,
+            _FAILED,
+            1,
+            ("crash", "SIGSEGV"),
+        ),
+        (
+            '{"1.json":{"result":"UnknownFailure","wait_status":6,' + _NO_OUT,
+            _FAILED,
+            1,
+            ("crash", "SIGABRT"),
+        ),
+        (
+            '{"1.json":{"result":"UnknownFailure","wait_status":512,' + _NO_OUT,
+            _FAILED,
+            1,
+            ("fail", "exit status 2"),
+        ),
+    ]
+    for i, (out, err, code, want) in enumerate(says):
+        assert run(_says(tmp_path / f"s{i}", out, err, code)) == want, out
+
+    unknown = [
+        # no vector read, one skipped, no library, no symbol, its own failure
+        ("{}\n", "", 0),
+        ('{"1.json":{"result":"Skip"}}\n', "", 0),
+        ("", "Couldn't find artifact with given name: /w/build-ninja/libl.so\n", 2),
+        ("", "Couldn't find symbol/function with given name: go\n", 3),
+        ("", "Internal failure: No such file or directory (os error 2).\n", 5),
+        # a result its exit status does not go with, another vector's, no text
+        (_SAYS_PASS, _FAILED, 1),
+        (_SAYS_STATE, "", 0),
+        (_SAYS_PASS.replace("1.json", "2.json"), "", 0),
+        ("[]\n", "", 0),
+        ("", "", 0),
+        ("ok\n", "", 0),
+    ]
+    for i, (out, err, code) in enumerate(unknown):
+        with pytest.raises(SystemExit) as e:
+            run(_says(tmp_path / f"u{i}", out, err, code))
+        why = f"battery: a_lib/1.json: unknown output, exit status {code}: "
+        assert str(e.value) == why + " ".join((out + err).splitlines()), (out, err)
+
+    # killed itself, and past the limit with a child, which goes too
+    assert run("kill -BUS $$\n") == ("crash", "SIGBUS")
+    monkeypatch.setattr(translations, "_TIMEOUT", 1)
+    pid = tmp_path / "pid"
+    start = time.monotonic()
+    assert run(f'sleep 60 &\necho $! > "{pid}"\nwait\n') == ("timeout", "")
+    assert time.monotonic() - start < 30
+
+    def gone() -> bool:
+        try:
+            stat = Path(f"/proc/{pid.read_text().strip()}/stat").read_text()
+        except (FileNotFoundError, ProcessLookupError):
+            return True
+        return stat.rpartition(")")[2].split()[0] == "Z"
+
+    for _ in range(100):
+        if gone():
+            break
+        time.sleep(0.05)
+    assert gone()
+
+    # through the command: each vector to a runner of its own but a has_ub one
+    args = tmp_path / "args"
+    note = f'echo "$*" >> "{args}"\n'
+    bad = note + _says(tmp_path / "bad", _SAYS_STATE, _FAILED, 1)
+    root = _cando_fake(tmp_path, monkeypatch, {"a_lib": bad})
+    assert _trans_main(monkeypatch, "--battery", str(root), "a_lib") == 1
+    o = capsys.readouterr()
+    assert o.out == "a_lib: 0 passed, 1 failed, 1 not run\n"
+    assert o.err == f"a_lib/1.json: fail: {_STATE}\n"
+    words = args.read_text().split()
+    assert args.read_text().count("\n") == 1 and "2.json" not in words
+    assert words[:3] == ["-l", "quiet", "-t"] and words[4:] == ["-v", "1.json", "lib"]
+    assert words[3].endswith("/Public-Tests/B01_synthetic/a_lib")
+
+
+def test_runner_locks() -> None:
+    # one lock file, the workspace's: a runner a library test case, each
+    # package from the registry with its checksum, and the adr's date the
+    # script's
+    import re
+    import tomllib
+
+    import translations
+
+    with open(os.path.join(_ROOT, "bench", "battery01", "lib-results.md")) as f:
+        names = re.findall(r"^\| (\w+_lib) \| B01_", f.read(), re.M)
+    assert len(names) == 80
+    d = Path(_ROOT) / "bench" / "battery01" / "locks"
+    assert translations._lock("runner") == str(d / "runner.lock")
+    assert not (d / "runner").exists()
+    lock = tomllib.loads((d / "runner.lock").read_text())
+    own = set()
+    for p in lock["package"]:
+        if "source" not in p:
+            own.add(p["name"])
+            continue
+        assert p["source"].startswith("registry+https://github.com/rust-lang/"), p
+        assert re.fullmatch(r"[0-9a-f]{64}", p["checksum"]), p["name"]
+    # the runners, and what the corpus has the source of
+    runners = {f"_{n.removesuffix('_lib')}_cando_librunner" for n in names}
+    assert own == {"cando2", "procspawn", *runners}
+    assert len(lock["package"]) == 80 + 154
+    with open(os.path.join(_ROOT, "docs", "adr", "0045-translations.md")) as f:
+        adr = f.read()
+    assert f"made {translations._LOCKED}" in adr
+    assert f"Rust {translations._RUST}" in adr
+
+
+# logs a line a call, and where; then the crate's own fake.sh, or a lock file
+# and a library of its name, called l or after its test case
+_CARGO_TRANS = r"""#!/bin/sh
+at=$(sed -n 's/^name = "\(.*\)"$/\1/p' Cargo.toml 2>/dev/null)
+lock=$(cat Cargo.lock 2>/dev/null || echo none)
+echo "$at: $*; $RUSTUP_TOOLCHAIN; $CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS; $lock" >> "$HOME/log"
+echo "$PWD" >> "$HOME/dirs"
+test "$CARGO_TARGET_DIR" = "$(dirname "$PWD")/target" || exit 9
+if [ -f fake.sh ]; then . ./fake.sh; fi
+if [ "$1" = generate-lockfile ]; then
+  echo "for $at" > Cargo.lock
+  exit
+fi
+test "$TMPDIR" = "$(dirname "$PWD")" || exit 9
+mkdir -p "$CARGO_TARGET_DIR/release/deps"
+for l in l a_lib b_lib 007_errno_pow_lib; do
+  echo "of $at" > "$CARGO_TARGET_DIR/release/lib$l.so"
+done
+"""
+
+# what the real cargo prints, the version asked for aside
+_NO_VERSION = """    Updating crates.io index
+error: failed to select a version for the requirement `libc = "^9"`
+candidate versions found which didn't match: 0.2.192, 0.2.191, 0.2.190, ...
+location searched: crates.io index
+required by package `f v0.1.0 ($PWD)`
+"""
+
+
+def _crates_fake(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Path, Path, dict[str, Path]]:
+    """_trans_fake's checkouts, what the two fetches give, with each crate,
+    returned by its translation's name, named so; the runners' locks; and a
+    cargo and a rustup first on PATH."""
+    import translations
+
+    root, battery = _trans_fake(tmp_path)
+    crates = {
+        "aa/007_errno_pow_lib": "aa/B01_synthetic/007_errno-pow_lib/translated",
+        "aa/a_lib": "aa/B01_synthetic/a_lib/translated",
+        "aa/b_lib": "aa/B01_organic/b_lib/verified",
+        "bb/a_lib": "bb/B01_synthetic/a_lib/translated",
+    }
+    out = {at: root / "Test-Corpus" / d for at, d in crates.items()}
+    for at, d in out.items():
+        (d / "Cargo.toml").write_text(f'[package]\nname = "{at}"\n')
+    (battery / "tools" / "cando2").mkdir(parents=True)
+    (battery / "rust-toolchain.toml").write_text("")
+    (battery / "Cargo.toml").write_text(_WORKSPACE)
+    home, bin_, locks = tmp_path / "home", tmp_path / "bin", tmp_path / "locks"
+    home.mkdir()
+    bin_.mkdir()
+    for f, text in [("rustup", _RUSTUP), ("cargo", _CARGO_TRANS)]:
+        (bin_ / f).write_text(text)
+        (bin_ / f).chmod(0o755)
+    locks.mkdir()
+    (locks / "runner.lock").write_text("of the runners\n")
+    for n in ("007_errno_pow_lib", "a_lib", "b_lib", "cc_lib"):
+        for d in ("test_case", "test_vectors"):
+            for s in (battery / "Public-Tests").glob(f"*/{n}"):
+                (s / d).mkdir(exist_ok=True)
+    monkeypatch.setenv("PATH", f"{bin_}:{os.environ['PATH']}")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(translations, "_LOCKS", str(locks))
+    monkeypatch.setattr(translations, "_EXPECT", (2, 4))
+    roots = {"fetch_battery.sh": battery, "fetch_translations.sh": root}
+    monkeypatch.setattr(translations, "_fetch", lambda s: str(roots[s]))
+    # the results, no difference explained, and the commits, there being none
+    for k, f, text in [
+        ("_OUT", "translations.md", None),
+        ("_CAUSES", "causes.json", "[]"),
+        ("_DOCS", "semantics.md", ""),
+    ]:
+        monkeypatch.setattr(translations, k, str(tmp_path / f))
+        if text is not None:
+            (tmp_path / f).write_text(text)
+    monkeypatch.setattr(translations, "_commit", lambda d: f"of {Path(d).name}")
+    return root, battery, out
+
+
+def _explained(tmp_path: Path, ids: dict[str, list[str]]) -> None:
+    # the causes file and the docs, an id a paragraph
+    es = [{"id": i, "cause": f"c{i}", "translations": t} for i, t in ids.items()]
+    (tmp_path / "causes.json").write_text(json.dumps(es))
+    (tmp_path / "semantics.md").write_text(
+        "### Translations of Battery 01's library programs\n\n"
+        + "".join(f"**{i}.** is why.\n\n" for i in ids)
+        + "---\n"
+    )
+
+
+def _calls(tmp_path: Path, f: str = "log") -> list[str]:
+    # what the fakes logged since the last call, in order of text
+    p = tmp_path / "home" / f
+    lines = p.read_text().splitlines() if p.exists() else []
+    p.unlink(missing_ok=True)
+    return sorted(lines)
+
+
+def test_translation_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # a lock file where there are dependencies, made once, each text kept once
+    # and named in the index; why there is none
+    import hashlib
+
+    root, battery, crates = _crates_fake(tmp_path, monkeypatch)
+    pow_, b, bb = (crates[k] for k in ("aa/007_errno_pow_lib", "aa/b_lib", "bb/a_lib"))
+    for d, kind in [(pow_, ""), (b, "dev-"), (bb, "")]:
+        with open(d / "Cargo.toml", "a") as f:
+            f.write(f"[{kind}dependencies]\nlibc = '0.2'\n")
+    (b / "rust-toolchain.toml").write_text('[toolchain]\nchannel = "1.85.0"\n')
+    (bb / "c_src" / "src" / "f.c").write_text("int f;\n")
+    trees, locks = (_tree(root), _tree(battery)), tmp_path / "locks"
+    first = _tree(locks)
+
+    def run(*args: str) -> tuple[int | str, str]:
+        code = _trans_main(monkeypatch, *args)
+        assert (_tree(root), _tree(battery)) == trees, args
+        return code, capsys.readouterr().out
+
+    ins = "rustup toolchain install {} --profile minimal --no-self-update"
+    own = ins.format("1.94.1")
+    gen = "{}: generate-lockfile; {}; fallback; none"
+
+    # a checkout given and none named: the runners', here all there
+    assert run("--root", str(root), "--battery", str(battery), "--lock") == (0, "")
+    assert _tree(locks) == first and _calls(tmp_path) == [own]
+
+    def index() -> dict[str, str]:
+        return json.loads((locks / "translations.json").read_text())
+
+    # one named, then the rest, then nothing to do
+    assert run("--lock", "aa/b_lib", "aa/a_lib") == (0, "aa/b_lib: locked\n")
+    assert _calls(tmp_path) == [gen.format("aa/b_lib", "1.85.0"), ins.format("1.85.0")]
+    text = "for aa/b_lib\n"
+    name = hashlib.sha256(text.encode()).hexdigest()[:16]
+    assert index() == {"aa/b_lib": name}
+    assert set(_tree(locks)) == {*first, f"{name}.lock", "translations.json"}
+    assert (locks / f"{name}.lock").read_text() == text
+    # a file there is left as it is, and a second translation with its text
+    # named to it, no second file made
+    (locks / f"{name}.lock").write_text("kept\n")
+    (pow_ / "fake.sh").write_text(
+        f'[ "$1" != generate-lockfile ] || {{ echo "{text[:-1]}" > Cargo.lock; exit; }}\n'
+    )
+    trees = _tree(root), _tree(battery)
+    assert run("--lock") == (0, "aa/007_errno_pow_lib: locked\n")
+    lines = [gen.format("aa/007_errno_pow_lib", "1.94.1"), own, own]
+    assert _calls(tmp_path) == lines
+    assert index() == {"aa/007_errno_pow_lib": name, "aa/b_lib": name}
+    made = _tree(locks)
+    assert set(made) == {*first, f"{name}.lock", "translations.json"}
+    assert made[f"{name}.lock"] == b"kept\n"
+    assert run("--lock") == (0, "")
+    assert _tree(locks) == made and _calls(tmp_path) == [own]
+
+    # a missing one stops the build of any, named: not in the index, or its
+    # file gone
+    (pow_ / "fake.sh").unlink()
+    trees = _tree(root), _tree(battery)
+    (locks / "translations.json").write_text(json.dumps({"aa/b_lib": name}))
+    for at in ("aa/007_errno_pow_lib", "aa/b_lib"):
+        code, out = run("aa/a_lib", at, "bb/a_lib")
+        assert code == f"battery: {at}: no lock file, which --lock writes", at
+        assert not out and not [ln for ln in _calls(tmp_path) if "build" in ln]
+        (locks / f"{name}.lock").unlink(missing_ok=True)
+    (locks / f"{name}.lock").write_text("kept\n")
+
+    # unless its dependencies do not resolve: a failure, with cargo's message
+    says = _NO_VERSION.replace("`", "\\`")
+    (pow_ / "fake.sh").write_text(f"cat >&2 <<E\n{says}E\nexit 101\n")
+    trees = _tree(root), _tree(battery)
+    why = 'error: failed to select a version for the requirement `libc = "^9"`'
+    before = _tree(locks)
+    assert run("--lock") == (0, f"aa/007_errno_pow_lib: no lock, {why}\n")
+    assert _tree(locks) == before
+    _calls(tmp_path)
+    assert run("aa/007_errno_pow_lib", "aa/a_lib") == (
+        0,
+        f"aa/007_errno_pow_lib: build failed, {why}\naa/a_lib: pass, 0/0 (n/a)\n",
+    )
+    assert [ln.split(";")[0] for ln in _calls(tmp_path) if ":" in ln] == [
+        "aa/007_errno_pow_lib: generate-lockfile",
+        "aa/a_lib: build --release --jobs 1 --offline",
+    ]
+
+
+def test_translation_build(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # each translation's toolchain and cargo's call, the library where a
+    # runner looks, and each outcome, the same from two runs
+    import translations
+
+    root, battery, crates = _crates_fake(tmp_path, monkeypatch)
+    pow_, a, b, bb = crates.values()
+    trees = _tree(root), _tree(battery)
+
+    def run(*args: str) -> tuple[int | str, str]:
+        code = _trans_main(monkeypatch, *args)
+        assert (_tree(root), _tree(battery)) == trees, args
+        # nothing is left where cargo ran
+        assert not [d for d in _calls(tmp_path, "dirs") if os.path.exists(d)]
+        return code, capsys.readouterr().out
+
+    # toolchains: none named and a feature gate stable in 1.94.1, a version
+    # beside such a gate, a date, one that moves
+    with open(b / "Cargo.toml", "a") as f:
+        f.write("[dependencies]\nlibc = '0.2'\n")
+    # the lock the index names, the one in use
+    (tmp_path / "locks" / "m.lock").write_text("mine\n")
+    (tmp_path / "locks" / "translations.json").write_text('{"aa/b_lib": "m"}')
+    main = battery / "Public-Tests" / "B01_synthetic" / "a_lib" / "runner" / "src"
+    (main / "main.rs").write_text('Cfg { library: "l", symbol: "go" }\n')
+    for d, c in [(a, "1.85.0"), (b, "nightly-2025-01-01"), (bb, "nightly")]:
+        (d / "rust-toolchain.toml").write_text(f'[toolchain]\nchannel = "{c}"\n')
+    for d in (pow_, a):
+        (d / "src").mkdir()
+        (d / "src" / "lib.rs").write_text(
+            "#![allow(dead_code)]\n#![feature(raw_ref_op)]\n"
+        )
+    monkeypatch.setattr(translations, "_MOVING", {"nightly": "nightly-2026-08-05"})
+    trees = _tree(root), _tree(battery)
+    out = tmp_path / "out"
+    out.mkdir()
+    read = translations.read_all(str(root), str(battery))
+    trs = {f"{t}/{n}": r for t, rs in read.items() for n, r in rs.items()}
+    libs = translations.find_libs(str(battery))
+    res = translations.build_all(trs, libs, str(out))
+    assert list(res.items()) == [(at, ("built", "")) for at in crates]
+    call = "{}: build --release --jobs 1 --{}; {}; ; {}"
+    assert _calls(tmp_path) == sorted(
+        [
+            call.format(
+                "aa/007_errno_pow_lib", "offline", "nightly-2026-01-18", "none"
+            ),
+            call.format("aa/a_lib", "offline", "1.85.0", "none"),
+            call.format("aa/b_lib", "locked", "nightly-2025-01-01", "mine"),
+            call.format("bb/a_lib", "offline", "nightly-2026-08-05", "none"),
+            *(
+                f"rustup toolchain install {c} --profile minimal --no-self-update"
+                for c in (
+                    "1.85.0",
+                    "nightly-2025-01-01",
+                    "nightly-2026-01-18",
+                    "nightly-2026-08-05",
+                )
+            ),
+        ]
+    )
+    # the nightly where every gate is one 1.94.1 has, and only there
+    T = translations.Trans
+    for gates, c in [
+        ((), "1.94.1"),
+        (("raw_ref_op",), "nightly-2026-01-18"),
+        (("raw_ref_op", "c_variadic"), "1.94.1"),
+        (("c_variadic",), "1.94.1"),
+    ]:
+        r = T("", True, None, False, True, "", None, frozenset(gates))
+        assert translations._channel("x", r) == c, gates
+        assert translations._channel("x", r._replace(channel="1.85.0")) == "1.85.0"
+    # the libraries alone are left
+    so = {
+        "aa/007_errno_pow_lib": "lib007_errno_pow_lib.so",
+        "aa/a_lib": "libl.so",
+        "aa/b_lib": "libb_lib.so",
+        "bb/a_lib": "libl.so",
+    }
+    assert {k: v for k, v in _tree(out).items() if v is not None} == {
+        f"{at}/translated_rust/target/release/{lib}": f"of {at}\n".encode()
+        for at, lib in so.items()
+    }
+    assert sorted(os.listdir(out)) == ["aa", "bb"]
+
+    # a channel that moves and is not in the table
+    for c in ("stable", "beta", "stable-x86_64-unknown-linux-gnu"):
+        (bb / "rust-toolchain.toml").write_text(f'[toolchain]\nchannel = "{c}"\n')
+        trees = _tree(root), _tree(battery)
+        code, text = run("bb/a_lib")
+        assert str(code).startswith(f"battery: bb/a_lib: channel {c} moves"), c
+        assert not text and not _calls(tmp_path), c
+
+    # outcomes: the first error line, paths relative; the last line with no
+    # error; no library; and one excluded, whose channel is not looked at
+    (pow_ / "fake.sh").write_text(
+        "echo 'warning: unused' >&2\n"
+        'echo "error: in $PWD/src/f.rs, ($PWD), $CARGO_TARGET_DIR/x" >&2\n'
+        "echo 'error: aborting' >&2\nexit 101\n"
+    )
+    (a / "fake.sh").write_text("echo 'Compiling f' >&2\necho Killed >&2\nexit 101\n")
+    (b / "fake.sh").write_text("exit 0\n")
+    (bb / "c_src" / "include" / "f.h").unlink()
+    trees = _tree(root), _tree(battery)
+    lines = (
+        "aa/007_errno_pow_lib: build failed, error: in src/f.rs, (.), target/x\n"
+        "aa/a_lib: build failed, Killed\n"
+        "aa/b_lib: build failed, no shared library libb_lib.so\n"
+    )
+    real = tmp_path / "t1"
+    real.mkdir()
+    (tmp_path / "t2").symlink_to(real)
+    _calls(tmp_path)
+    for d in ("t1", "t2"):
+        monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / d))
+        assert run(*reversed(crates)) == (
+            0,
+            lines + "bb/a_lib: excluded, include/f.h is missing\n",
+        )
+        assert not list(real.iterdir())
+        assert not [ln for ln in _calls(tmp_path) if ln.startswith("bb/")]
+
+    # with nothing named: after the control, and not when it fails
+    control: list[int] = []
+
+    def run_c(battery: str, libs: list[object]) -> tuple[int, int, int]:
+        control.append(len(libs))
+        return 1, len(control) - 1, 0
+
+    monkeypatch.setattr(translations, "run_c", run_c)
+    _explained(tmp_path, {"T1": [at for at in crates if at != "bb/a_lib"]})
+    code, text = run()
+    assert code == 0 and text.endswith(
+        "bb/a_lib: excluded, include/f.h is missing\n"
+        "aa: 0 built, 0 excluded, 3 build failed\n"
+        "bb: 0 built, 1 excluded, 0 build failed\n" + lines
+    )
+    _calls(tmp_path)
+    results = (tmp_path / "translations.md").read_text()
+    code, text = run()
+    assert (tmp_path / "translations.md").read_text() == results
+    assert (code, control) == (1, [4, 4])
+    assert "build failed" not in text and not _calls(tmp_path)
+    assert run("aa/a_lib", "aa/z_lib")[0] == "battery: aa/z_lib: no such translation"
+
+    # one past the limit
+    (a / "fake.sh").write_text("echo 'error: no' >&2\nsleep 60 &\nwait\n")
+    trees = _tree(root), _tree(battery)
+    monkeypatch.setattr(translations, "_LIMIT", 2)
+    late = "aa/a_lib: build failed, still running after 2 s\n"
+    assert run("aa/a_lib") == (0, late)
+
+
+# a runner's crate in the workspace has its program, run.sh, and a
+# translation's its library, lib.sh, or does not build
+_CARGO_RUN = r"""#!/bin/sh
+echo "$PWD" >> "$HOME/dirs"
+d=$CARGO_TARGET_DIR/release
+mkdir -p "$d"
+if [ -d Public-Tests ]; then
+  echo "$*" >> "$HOME/runners"
+  for m in Public-Tests/*/*/runner; do
+    n=$(sed -n 's/^name = "\(.*\)"$/\1/p' "$m/Cargo.toml")
+    case " $* " in *" -p $n "*) cp "$m/run.sh" "$d/$n";; esac
+  done
+  exit
+fi
+if [ ! -f lib.sh ]; then echo "error: in $PWD/src/f.rs" >&2; exit 101; fi
+for l in a_lib cc_lib; do cp lib.sh "$d/lib$l.so"; done
+"""
+
+# a translation's library says how its vector $v ends, $n the times it ran;
+# the c passes, or is without the symbol
+_RUNNER = r"""#!/bin/sh
+echo "$*" >> "$HOME/args"
+v=$6
+say() { printf '{"%s":{"result":%s}}\n' "$v" "$1"; exit "$2"; }
+fail() { say "\"VectorComparisonFailed\",\"diff\":\"$1\"" 1; }
+crash() { say '"SegmentationFault"' 1; }
+nosym() { echo "Couldn't find symbol/function with given name: go" >&2; exit 3; }
+test -f "$4/test_vectors/$v" || exit 5
+if [ "$7" = --rust ]; then
+  n=$(($(cat "$4/$v.n" 2>/dev/null || echo 0) + 1))
+  echo $n > "$4/$v.n"
+  . "$4/translated_rust/target/release/lib$(basename "$4").so"
+elif [ -f "$HOME/nosym" ]; then nosym
+fi
+say '"Pass"' 0
+"""
+
+
+def _run_fake(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    trans: dict[str, tuple[str | None, dict[str, object]]],
+) -> Path:
+    """_crates_fake with other translations, each its library's text, none
+    when it does not build, and its result.json; a_lib then has vectors 1 to
+    3 and a has_ub one, the other test cases none. Returns the checkout."""
+    import translations
+
+    root, battery, _ = _crates_fake(tmp_path, monkeypatch)
+    (tmp_path / "bin" / "cargo").write_text(_CARGO_RUN)
+    for d in (battery / "Public-Tests").glob("*/*_lib"):
+        (d / "runner" / "Cargo.toml").write_text(f'[package]\nname = "r{d.name}"\n')
+        (d / "runner" / "run.sh").write_text(_RUNNER)
+        (d / "runner" / "run.sh").chmod(0o755)
+    syn = battery / "Public-Tests" / "B01_synthetic"
+    for i in "1234":
+        v = _sum_vec(1, 1.5, has_ub="why") if i == "4" else _sum_vec(1, 1.5)
+        (syn / "a_lib" / "test_vectors" / f"{i}.json").write_text(json.dumps(v))
+    shutil.rmtree(root / "Test-Corpus")
+    for at, (lib, res) in trans.items():
+        t, n = at.split("/")
+        s = "B01_organic" if n == "cc_lib" else "B01_synthetic"
+        d = root / "Test-Corpus" / t / s / n / "translated"
+        d.mkdir(parents=True)
+        (d / "Cargo.toml").write_text('[package]\nname = "f"\n')
+        (d / "result.json").write_text(json.dumps(res))
+        if lib is not None:
+            (d / "lib.sh").write_text(lib)
+    num = len({at.split("/")[0] for at in trans}), len(trans)
+    monkeypatch.setattr(translations, "_EXPECT", num)
+    return root
+
+
+def _md_rows(text: str, head: str) -> list[list[str]]:
+    # a section's table, empty when there is none
+    rows = text.partition(f"\n## {head}\n\n")[2].split("\n\n")[0].splitlines()[2:]
+    return [ln[2:-2].split(" | ") for ln in rows]
+
+
+def _published(*names: str) -> dict[str, object]:
+    # a result.json that names the vectors failing
+    fs = [{"vector": n, "reason": "r"} for n in names]
+    return {"passed": False, "failures": fs, "vectors_failed": len(fs)}
+
+
+_PASSED: dict[str, object] = {"passed": True, "vectors_failed": 0}
+
+
+def test_translation_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # each way a translation's runs end, its row and its message
+    import translations
+
+    def at2(text: str) -> str:
+        return f"if [ $v = 2.json ]; then {text}; fi\n"
+
+    libs: dict[str, str | None] = {
+        "bad/a_lib": at2('fail "1 in $4/x, $4 and $TMPDIR"'),
+        "both/a_lib": at2("[ $n = 1 ] || crash; fail no"),
+        "crash/a_lib": at2("crash"),
+        "excl/a_lib": "crash\n",
+        "flip/a_lib": at2('[ $n != 2 ] || fail "only then"')
+        + "[ $v != 3.json ] || crash",
+        "late/a_lib": at2("sleep 60"),
+        "nobuild/a_lib": None,
+        "nosym/a_lib": "nosym\n",
+        "nums/a_lib": at2('fail "size 1$n, id $n.5"'),
+        "ok/a_lib": "",
+        "ok/cc_lib": "exit 9\n",
+    }
+    root = _run_fake(
+        tmp_path, monkeypatch, {at: (t, _PASSED) for at, t in libs.items()}
+    )
+    c = root / "Test-Corpus" / "excl" / "B01_synthetic" / "a_lib" / "translated"
+    (c / "c_src").mkdir()
+    (c / "c_src" / "g.c").write_text("")
+    monkeypatch.setattr(translations, "_TIMEOUT", 2)
+    file = tmp_path / "translations.md"
+
+    assert _trans_main(monkeypatch) == 1
+    o = capsys.readouterr()
+    assert o.out.endswith(
+        "nosym: 1 built, 0 excluded, 0 build failed\n"
+        "nums: 1 built, 0 excluded, 0 build failed\n"
+        "ok: 2 built, 0 excluded, 0 build failed\n"
+        "nobuild/a_lib: build failed, error: in src/f.rs\n"
+    )
+    assert o.err == "translations: 8 unexplained\n"
+    text = file.read_text()
+    assert text.startswith(
+        "# Battery 01 of the public test corpus: public translations of the library"
+        " programs\n\nbattery commit: of battery\ntranslations commit: of trans\n"
+    )
+    for ln in [
+        "- Rust, where a translation names none: 1.94.1",
+        "- where its feature gates are all raw_ref_op: nightly-2026-01-18",
+        "- toolchains in use: 1.94.1",
+        f"- lock files made: {translations._LOCKED}",
+        "- limit a vector: 2 s",
+        "- vectors, C build: 3 passed, 0 failed, 1 not run",
+    ]:
+        assert f"\n{ln}\n" in text, ln
+    two = "2/3 (66.7%)"
+    want = [
+        ("bad", "a_lib", "fail", two),
+        ("both", "a_lib", "fail", two),
+        ("crash", "a_lib", "fail", two),
+        ("excl", "a_lib", "excluded", ""),
+        ("flip", "a_lib", "varies", "1/3 (33.3%)"),
+        ("late", "a_lib", "fail", two),
+        ("nobuild", "a_lib", "build failed", ""),
+        ("nosym", "a_lib", "fail", "0/3 (0.0%)"),
+        ("nums", "a_lib", "fail", two),
+        ("ok", "a_lib", "pass", "3/3 (100.0%)"),
+        ("ok", "cc_lib", "pass", "0/0 (n/a)"),
+    ]
+    same = {"excluded": "excluded", "pass": "same"}
+    assert _md_rows(text, "Translations") == [
+        [
+            t,
+            n,
+            "" if k == "excluded" else "1.94.1",
+            k,
+            p,
+            "pass",
+            same.get(k, "differs"),
+            "",
+        ]
+        for t, n, k, p in want
+    ]
+    assert "\n| excl | a_lib | g.c is not the battery's |\n" in text
+    assert "\n| nobuild | a_lib | error: in src/f.rs |\n" in text
+    # cando's message: relative, the failing run's, with numbers as N, or none
+    i = text.index("\n## Failing and varying\n")
+    assert [
+        ln for ln in text[i:].splitlines() if "a_lib | fail" in ln or "flip |" in ln
+    ] == [
+        "| bad | a_lib | fail | 2.json |  | 2.json | 1 in x, . and bin |",
+        "| both | a_lib | fail | 2.json |  | 2.json | the message is not the same in"
+        " every run |",
+        "| crash | a_lib | fail | 2.json |  | 2.json | SIGSEGV |",
+        "| flip | a_lib | varies | 3.json | 2.json | 2.json | only then |",
+        "| late | a_lib | fail | 2.json |  | 2.json | timeout |",
+        "| nosym | a_lib | fail | 1.json 2.json 3.json |  | 1.json | Couldn't find"
+        " symbol/function with given name: go |",
+        "| nums | a_lib | fail | 2.json |  | 2.json | size N, id N.N |",
+    ]
+
+    # a process a vector: twice, ten more for a message and none for a timeout;
+    # the option before the word; no has_ub vector; no runner where none runs
+    args = [ln.split() for ln in (tmp_path / "home" / "args").read_text().splitlines()]
+    rust = [a for a in args if a[6:] == ["--rust", "lib"]]
+    assert len(args) - len(rust) == 3 and {tuple(a[6:]) for a in args} == {
+        ("lib",),
+        ("--rust", "lib"),
+    }
+    assert "4.json" not in {a[5] for a in args}
+    num = {t: sum(f"/{t}/a_lib" in a[3] for a in rust) for t, *_ in want}
+    more = dict.fromkeys(["bad", "both", "crash", "flip", "nosym", "nums"], 16)
+    assert num == {**more, "excl": 0, "late": 6, "nobuild": 0, "ok": 6}
+    assert not [a for a in rust if a[3].endswith("/cc_lib")]
+    # the c's runners in one call, the translations', of a_lib alone, in one
+    assert _calls(tmp_path, "runners") == [
+        "build --release --locked -p r007_errno_pow_lib -p ra_lib -p rb_lib -p rcc_lib",
+        "build --release --locked -p ra_lib",
+    ]
+
+    # named: a line each, nothing written, no error
+    file.unlink()
+    names = ["excl/a_lib", "flip/a_lib", "nobuild/a_lib", "nosym/a_lib", "ok/a_lib"]
+    assert _trans_main(monkeypatch, *names, "ok/cc_lib") == 0
+    assert capsys.readouterr().out == (
+        "excl/a_lib: excluded, g.c is not the battery's\n"
+        "flip/a_lib: varies, 1/3 (33.3%), 2.json: only then\n"
+        "nobuild/a_lib: build failed, error: in src/f.rs\n"
+        "nosym/a_lib: fail, 0/3 (0.0%), 1.json: Couldn't find symbol/function with"
+        " given name: go\n"
+        "ok/a_lib: pass, 3/3 (100.0%)\n"
+        "ok/cc_lib: pass, 0/0 (n/a)\n"
+    )
+    assert _calls(tmp_path, "runners") == ["build --release --locked -p ra_lib"]
+    assert _trans_main(monkeypatch, "excl/a_lib", "nobuild/a_lib", "ok/cc_lib") == 0
+    assert not _calls(tmp_path, "runners")
+    assert not file.exists()
+
+    # the same status without that message, and the c without the symbol, stop
+    ok = root / "Test-Corpus" / "ok" / "B01_synthetic" / "a_lib" / "translated"
+    (ok / "lib.sh").write_text("echo 'no go' >&2\nexit 3\n")
+    why = "battery: {}/1.json: unknown output, exit status 3: {}"
+    assert _trans_main(monkeypatch, "ok/a_lib") == why.format("ok/a_lib", "no go")
+    (tmp_path / "home" / "nosym").write_text("")
+    msg = "Couldn't find symbol/function with given name: go"
+    assert _trans_main(monkeypatch) == why.format("a_lib", msg)
+    assert not file.exists()
+
+
+def test_translation_explain(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # each result against the published one, and what explains a difference
+    two = "if [ $v = 2.json ]; then fail no; fi\n"
+    unknown = {"passed": False, **_published("unknown"), "vectors_failed": 1}
+    trans: dict[str, tuple[str | None, dict[str, object]]] = {
+        # reproduced: a pass, a fail, one by name, and two that do not build
+        "a/a_lib": ("", _PASSED),
+        "b/a_lib": (two, unknown),
+        "c/a_lib": (two, _published("2")),
+        "d/a_lib": (None, {"passed": False, "error": "build failed"}),
+        "e/a_lib": (None, _published("3", "1", "2")),
+        # not: a fail of other vectors, of fewer, a pass, a fail
+        "f/a_lib": (two, _published("1")),
+        "g/a_lib": (None, _published("2")),
+        "h/a_lib": ("", unknown),
+        "i/a_lib": (two, _PASSED),
+        # whatever is published
+        "j/a_lib": ("if [ $v$n = 2.json1 ]; then crash; fi\n", unknown),
+    }
+    root = _run_fake(tmp_path, monkeypatch, trans)
+    file, docs = tmp_path / "translations.md", tmp_path / "semantics.md"
+
+    def run(*args: str) -> tuple[int | str, str, str]:
+        code = _trans_main(monkeypatch, *args)
+        o = capsys.readouterr()
+        return code, o.out, o.err
+
+    # one explained, one with no paragraph, one that does not differ, one that
+    # does not exist, and a paragraph with no entry
+    ids = {"T1": ["f/a_lib"], "T2": ["g/a_lib"], "T3": ["c/a_lib", "z/a_lib"]}
+    _explained(tmp_path, {**ids, "T9": ["h/a_lib"]})
+    es = json.loads((tmp_path / "causes.json").read_text())
+    (tmp_path / "causes.json").write_text(json.dumps(es[:3]))
+    text = docs.read_text().replace("**T2.** is why.\n", "")
+    docs.write_text(f"### Another\n\n**T2.** is why.\n\n{text}")
+    code, _, err = run()
+    assert (code, err) == (1, "translations: 7 unexplained\n")
+    text = file.read_text()
+    assert text.endswith(
+        "\n## Unexplained\n\n| what | reason |\n|---|---|\n"
+        "| T9 | paragraph, no entry |\n"
+        "| c/a_lib | entry T3, same |\n"
+        "| g/a_lib | no T2 paragraph in docs/semantics.md |\n"
+        "| h/a_lib | no entry |\n"
+        "| i/a_lib | no entry |\n"
+        "| j/a_lib | no entry |\n"
+        "| z/a_lib | entry T3, no such translation |\n"
+        "\nunexplained: 7\n"
+    )
+    assert [(r[0], *r[-2:]) for r in _md_rows(text, "Translations")] == [
+        *((t, "same", "") for t in "abcde"),
+        ("f", "differs", "T1"),
+        *((t, "differs", "") for t in "ghij"),
+    ]
+
+    # all explained, and --check
+    _explained(
+        tmp_path, {"T1": ["f/a_lib", "g/a_lib"], "T2": [f"{t}/a_lib" for t in "hij"]}
+    )
+    assert run()[::2] == (0, "translations: 0 unexplained\n")
+    text = file.read_text()
+    assert text.endswith("\n\nunexplained: 0\n") and "## Unexplained" not in text
+    assert "\n| T1 | 2 | cT1 |\n| T2 | 3 | cT2 |\n" in text
+    assert "\n| a | 1 | 0 | 0 | 1 | 1 | 1 | 0 |\n" in text
+    assert "\n| g | 1 | 0 | 1 | 0 | 0 | 0 | 1 |\n" in text
+    code, out, _ = run("--check")
+    assert code == 0 and "@@" not in out and file.read_text() == text
+    bad = text.replace("| T1 | 2 |", "| T1 | 3 |")
+    file.write_text(bad)
+    code, out, _ = run("--check")
+    assert code == 1 and "-| T1 | 3 | cT1 |\n+| T1 | 2 | cT1 |\n" in out
+    assert out.endswith("g/a_lib: build failed, error: in src/f.rs\n")
+    assert file.read_text() == bad
+    file.unlink()
+
+    # what would compare nothing, and names
+    battery = str(tmp_path / "battery")
+    for args in (["c/a_lib"], ["a_lib"], ["--lock"], ["--root", str(root)]):
+        assert run("--check", *args)[0] == 2, args
+    assert run("--check", "--battery", battery)[0] == 2
+    assert run("f/a_lib") == (0, "f/a_lib: fail, 2/3 (66.7%), 2.json: no\n", "")
+    assert run("--root", str(root), "--battery", battery)[0] == 0
+    assert not file.exists()
+
+    # malformed entries, before anything runs
+    (tmp_path / "home" / "args").unlink()
+    e = {"id": "T1", "cause": "c", "translations": ["f/a_lib"]}
+    for es, says in [
+        (e, "not a list"),
+        (["T1"], "entry 'T1' is not"),
+        ([{**e, "more": 1}], "is not {id, cause, translations}"),
+        ([{"id": "T1", "cause": "c"}], "is not"),
+        ([{**e, "id": "D1"}], "is not"),
+        ([{**e, "id": "T01"}], "is not"),
+        ([{**e, "cause": ""}], "is not"),
+        ([{**e, "translations": []}], "is not"),
+        ([{**e, "translations": "f/a_lib"}], "is not"),
+        ([{**e, "translations": [1]}], "is not"),
+        ([e, {**e, "id": "T2"}], "f/a_lib is there twice"),
+        ([e, {**e, "translations": ["g/a_lib"]}], "T1 is there twice"),
+    ]:
+        (tmp_path / "causes.json").write_text(json.dumps(es))
+        code, _, _ = run()
+        assert str(code).startswith("battery: ") and says in str(code), es
+
+    # malformed failures, naming the translation
+    res = root / "Test-Corpus/c/B01_synthetic/a_lib/translated/result.json"
+    good = _published("2")
+    for v in [
+        {**good, "failures": None},
+        {**good, "failures": []},
+        {**good, "failures": ["2"]},
+        {**good, "failures": [{"reason": "r"}]},
+        {**good, "failures": [{"vector": 2}]},
+        {**good, "vectors_failed": 2},
+        {**good, "passed": True},
+        {**unknown, "passed": True},
+        _published("2", "2"),
+        _published("2", "unknown"),
+        _published(""),
+    ]:
+        res.write_text(json.dumps(v))
+        assert run("a/a_lib")[0] == (
+            "battery: c/a_lib: result.json's failures is malformed"
+        ), v
+    assert not (tmp_path / "home" / "args").exists() and not file.exists()
+
+
+def test_translation_results() -> None:
+    # the committed results agree with themselves, the causes, the docs, the
+    # pinned commits and the library vectors' results
+    import re
+
+    import translations
+    from battery import _frac, _subsection
+
+    def text(*p: str) -> str:
+        return Path(_ROOT, *p).read_text()
+
+    md = text("bench", "battery01", "translations.md")
+    lines = md.splitlines()
+    for what in ("battery", "translations"):
+        pin = re.search(r"^commit=(\w+)$", text("scripts", f"fetch_{what}.sh"), re.M)
+        assert pin and f"{what} commit: {pin[1]}" in lines
+    lib = _md_rows(text("bench", "battery01", "lib-results.md"), "Test cases")
+    vecs, ub = (sum(int(r[i]) for r in lib) for i in (3, 4))
+    assert f"- vectors, C build: {vecs - ub} passed, 0 failed, {ub} not run" in lines
+    # the nightly, where the results and the pins say
+    night = translations._NIGHTLY
+    assert f"- where its feature gates are all raw_ref_op: {night}" in lines
+    assert f"- toolchains in use: {translations._RUST}, {night}" in lines
+    assert f"; {night}, `rustc 1.94.0-nightly (" in text("VERSIONS.md")
+    to_run = {r[0]: int(r[3]) - int(r[4]) for r in lib}
+
+    def rows(head: str) -> list[list[str]]:
+        return _md_rows(md, head)
+
+    trs = rows("Translations")
+    assert len(trs) == 17 * 80 == translations._EXPECT[1]
+    # the 60 crates with #![feature(raw_ref_op)], 20 of each of three
+    gated = [r[0] for r in trs if r[2] == night]
+    assert {t: gated.count(t) for t in gated} == dict.fromkeys(
+        ["c2rust", "c2saferrust", "laertes"], 20
+    )
+    ats = [f"{r[0]}/{r[1]}" for r in trs]
+    assert ats == sorted(set(ats), key=lambda a: a.split("/"))
+    kinds = {"pass", "fail", "varies", "build failed", "excluded"}
+    for r in trs:
+        assert r[3] in kinds and r[5] in ("pass", "fail"), r
+        # a difference has a cause, and nothing else one
+        assert (r[6] == "differs") == bool(r[7]), r
+        assert (r[6] == "excluded") == (r[3] == "excluded"), r
+        if r[3] == "pass":
+            assert r[4] == _frac(to_run[r[1]], to_run[r[1]]), r
+
+    # the translators' rows are the sums
+    own = {t: [r for r in trs if r[0] == t] for t in dict.fromkeys(r[0] for r in trs)}
+    assert rows("Translators") == [
+        [
+            t,
+            *(
+                str(n)
+                for n in (
+                    len(rs),
+                    sum(r[3] == "excluded" for r in rs),
+                    sum(r[3] == "build failed" for r in rs),
+                    sum(r[3] == "pass" for r in rs),
+                    sum(r[5] == "pass" for r in rs),
+                    sum(r[6] == "same" for r in rs),
+                    sum(r[6] == "differs" for r in rs),
+                )
+            ),
+        ]
+        for t, rs in own.items()
+    ]
+
+    # the causes: the file's, each with a paragraph and its translations' rows
+    es = json.loads(text("bench", "battery01", "translation-causes.json"))
+    for e in es:
+        assert e["translations"] == [a for a, r in zip(ats, trs) if r[7] == e["id"]]
+    assert rows("Causes of the differences") == [
+        [e["id"], str(len(e["translations"])), e["cause"]] for e in es
+    ]
+    sub = _subsection(text("docs", "semantics.md"), translations._HEAD)
+    assert re.findall(r"^\*\*(T\d+)\.\*\*", sub, re.M) == [e["id"] for e in es]
+
+    # a row for each that does not pass, its vectors those not passed
+    for head, ks in [
+        ("Excluded", {"excluded"}),
+        ("Build failures", {"build failed"}),
+        ("Failing and varying", {"fail", "varies"}),
+    ]:
+        got = [f"{r[0]}/{r[1]}" for r in rows(head)]
+        assert got == [a for a, r in zip(ats, trs) if r[3] in ks], head
+    ran = {a: r for a, r in zip(ats, trs)}
+    for r in rows("Failing and varying"):
+        n, bad = to_run[r[1]], len(r[3].split()) + len(r[4].split())
+        row = ran[f"{r[0]}/{r[1]}"]
+        assert bad and row[3:5] == [r[2], _frac(n - bad, n)], r
+        assert r[5] in (r[3] + " " + r[4]).split() and r[6], r
+    assert "## Unexplained" not in lines and lines[-1] == "unexplained: 0"
+
+
+def test_translation_locks() -> None:
+    # the committed lock files: the index naming one for each translation with
+    # dependencies, as many a translator as the adr gives, each text kept once
+    # under its sha256, with nothing unpinned
+    import datetime
+    import hashlib
+    import re
+    import tomllib
+
+    import translations
+
+    def text(*p: str) -> str:
+        return Path(_ROOT, *p).read_text()
+
+    results = text("bench", "battery01", "lib-results.md")
+    names = set(re.findall(r"^\| (\w+_lib) \| B01_", results, re.M))
+    adr = text("docs", "adr", "0045-translations.md")
+    table = adr[adr.index("| translator | no copied C |") :].split("\n\n")[0]
+    want = {}
+    for row in table.splitlines()[2:]:
+        t, _, deps = row.strip("| ").split(" | ")[:3]
+        want[t] = int(deps)
+    assert want.pop("all") == sum(want.values()) and len(want) == 17
+    d = Path(_ROOT) / "bench" / "battery01" / "locks"
+    idx_name = translations._INDEX
+    idx = json.loads((d / idx_name).read_text())
+    assert list(idx) == sorted(idx)
+    got: dict[str, int] = {}
+    for at in idx:
+        t, n = at.split("/")
+        assert n in names, at
+        got[t] = got.get(t, 0) + 1
+    assert got == {t: n for t, n in want.items() if n}
+    # every file named, the one in use, and none of another's text
+    files = sorted(p for p in d.iterdir() if p.name not in ("runner.lock", idx_name))
+    assert {f.name for f in files} == {f"{n}.lock" for n in idx.values()}
+    for at, n in idx.items():
+        assert translations._lock(at) == str(d / f"{n}.lock"), at
+    assert len({f.read_bytes() for f in files}) == len(files) < len(idx)
+    for f in files:
+        assert hashlib.sha256(f.read_bytes()).hexdigest()[:16] == f.stem, f
+        own = 0
+        for p in tomllib.loads(f.read_text())["package"]:
+            if "source" not in p:
+                own += 1
+                continue
+            pin = p.get("checksum", "") + "#" + p["source"].partition("#")[2]
+            assert re.fullmatch(r"[0-9a-f]{64}#|#[0-9a-f]{40}", pin), (f, p)
+        # the crate itself
+        assert own == 1, f
+    datetime.date.fromisoformat(translations._LOCKED)
+    # the runners' and the translations'
+    assert adr.count(f"made {translations._LOCKED}") == 2
+    commit = re.search(r"\b[0-9a-f]{40}\b", text("scripts", "fetch_translations.sh"))
+    assert commit
+    entry = text("THIRD_PARTY_NOTICES").partition("\nbench/battery01/locks\n")[2]
+    assert f"\nCommit: {commit[0]}\n" in entry.split("\n====")[0]
+
+
+def test_translation_subset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # the named ones alone, built, run and held against their rows
+    import translations
+
+    two = "if [ $v = 2.json ]; then fail no; fi\n"
+    trans: dict[str, tuple[str | None, dict[str, object]]] = {
+        "aa/007_errno_pow_lib": (None, {"passed": False}),
+        "aa/a_lib": ("", _PASSED),
+        "aa/cc_lib": ("", _PASSED),
+        "bb/a_lib": (two, _published("2")),
+        "bb/cc_lib": (None, _PASSED),
+        "zz/a_lib": (two, _PASSED),
+    }
+    root = _run_fake(tmp_path, monkeypatch, trans)
+    battery, home = tmp_path / "battery", tmp_path / "home"
+    subset = [f"{t}/{n}" for t in ("aa", "bb") for n in ("a_lib", "cc_lib")]
+    monkeypatch.setattr(translations, "_SUBSET", (("a_lib", "cc_lib"), ("aa", "bb")))
+    # a cargo that logs the crate, and a toolchain for one in and one out
+    log = "sed -n 's/^name = //p' Cargo.toml >> \"$HOME/built\""
+    (tmp_path / "bin" / "cargo").write_text(_CARGO_RUN.replace("\n", f"\n{log}\n", 1))
+    for at in trans:
+        t, n = at.split("/")
+        [d] = (root / "Test-Corpus" / t).glob(f"*/{n}/translated")
+        (d / "Cargo.toml").write_text(f'[package]\nname = "{at}"\n')
+        c = {"bb/a_lib": "1.90.0", "zz/a_lib": "1.85.0"}.get(at)
+        if c:
+            (d / "rust-toolchain.toml").write_text(f'[toolchain]\nchannel = "{c}"\n')
+    # the c fails its vectors when the file is there
+    run_sh = battery / "Public-Tests" / "B01_synthetic" / "a_lib" / "runner" / "run.sh"
+    run_sh.write_text(_RUNNER.replace("then nosym\n", "then fail c\n"))
+
+    file = tmp_path / "translations.md"
+    trees = _tree(root), _tree(battery), _tree(tmp_path / "locks")
+
+    def run(*args: str) -> tuple[int | str, str, str]:
+        old = file.read_bytes() if file.exists() else None
+        code = _trans_main(monkeypatch, *args)
+        assert (_tree(root), _tree(battery), _tree(tmp_path / "locks")) == trees
+        if args:
+            assert (file.read_bytes() if file.exists() else None) == old, args
+        o = capsys.readouterr()
+        return code, o.out, o.err
+
+    # the whole, an unexplained difference and a stray entry outside the subset
+    _explained(tmp_path, {"T1": ["bb/cc_lib"], "T2": ["yy/a_lib"]})
+    assert run()[::2] == (1, "translations: 2 unexplained\n")
+    good = file.read_text()
+    for f in ("log", "built", "args", "runners"):
+        (home / f).unlink()
+
+    # its rows, in the file's order; a runner for the c and one for the rest
+    rows = [
+        "| aa | a_lib | 1.94.1 | pass | 3/3 (100.0%) | pass | same |  |\n",
+        "| aa | cc_lib | 1.94.1 | pass | 0/0 (n/a) | pass | same |  |\n",
+        "| bb | a_lib | 1.90.0 | fail | 2/3 (66.7%) | fail | same |  |\n",
+        "| bb | cc_lib | 1.94.1 | build failed |  | pass | differs | T1 |\n",
+        "| bb | cc_lib | error: in src/f.rs |\n",
+        "| bb | a_lib | fail | 2.json |  | 2.json | no |\n",
+    ]
+    assert all(good.count(r) == 1 for r in rows)
+    control = (
+        "a_lib: 3 passed, 0 failed, 1 not run\ncc_lib: 0 passed, 0 failed, 0 not run\n"
+    )
+    code, out, err = run("--subset")
+    assert (code, err) == (0, "translations: 0 unexplained\n")
+    assert out.startswith(control + "".join(rows) + "aa: 2 built, ")
+    assert _calls(tmp_path, "built") == sorted(f'"{at}"' for at in subset)
+    assert _calls(tmp_path, "runners") == [
+        "build --release --locked -p ra_lib",
+        "build --release --locked -p ra_lib -p rcc_lib",
+    ]
+    assert {ln.split()[3] for ln in _calls(tmp_path)} == {"1.90.0", "1.94.1"}
+    ran = [a.split() for a in _calls(tmp_path, "args")]
+    num = {at: sum(a[3].endswith(f"/{at}") for a in ran) for at in trans}
+    assert num == {**dict.fromkeys(trans, 0), "aa/a_lib": 6, "bb/a_lib": 16}
+
+    # the committed rows, whatever the others are
+    code, out, err = run("--subset", "--check")
+    assert (code, err) == (0, "translations: 0 unexplained\n")
+    assert out.startswith(control + "aa: 2 built, ")
+    other = "| zz | a_lib | 1.85.0 | fail | 2/3 (66.7%) | pass | differs |  |\n"
+    assert good.count(other) == 1
+    file.write_text(good.replace(other, ""))
+    assert run("--subset", "--check")[0] == 0
+
+    # an outcome, a count, the published result, a cause, a failing vector, a
+    # message of each kind
+    for i, old, new in [
+        (0, "| pass | 3", "| varies | 3"),
+        (2, "2/3 (66.7%)", "1/3 (33.3%)"),
+        (0, "| pass | same", "| fail | same"),
+        (3, "T1", "T2"),
+        (5, "| 2.json |  |", "| 1.json 2.json |  |"),
+        (5, "| no |", "| yes |"),
+        (4, "src/f.rs", "src/g.rs"),
+    ]:
+        bad = rows[i].replace(old, new)
+        assert bad != rows[i]
+        file.write_text(good.replace(rows[i], bad))
+        code, out, err = run("--subset", "--check")
+        assert (code, err) == (1, "translations: 0 unexplained\n"), bad
+        assert f"-{bad}+{rows[i]}" in out, bad
+    # a row missing, and the file
+    for r in rows:
+        file.write_text(good.replace(r, ""))
+        code, out, _ = run("--subset", "--check")
+        assert code == 1 and f"\n+{r}" in out and "\n-|" not in out, r
+    file.unlink()
+    code, out, _ = run("--subset", "--check")
+    assert code == 1 and "".join(f"+{r}" for r in rows) in out
+
+    # unexplained, though the rows are the committed ones
+    _explained(tmp_path, {"T2": ["zz/a_lib"]})
+    run()
+    for args in (["--subset"], ["--subset", "--check"]):
+        code, out, err = run(*args)
+        assert code == 1 and "@@" not in out, args
+        assert err == (
+            "bb/cc_lib: unexplained, no entry\ntranslations: 1 unexplained\n"
+        ), args
+    _explained(tmp_path, {"T1": ["bb/cc_lib"]})
+    file.write_text(good)
+
+    # a vector the c fails, before any translation is built
+    (home / "nosym").write_text("")
+    _calls(tmp_path, "built")
+    _calls(tmp_path, "runners")
+    code, out, err = run("--subset", "--check")
+    assert code == 1 and out.startswith("a_lib: 0 passed, 3 failed, 1 not run\n")
+    assert err.startswith("a_lib/1.json: fail: c\n")
+    assert not _calls(tmp_path, "built")
+    assert _calls(tmp_path, "runners") == [
+        "build --release --locked -p ra_lib -p rcc_lib"
+    ]
+
+    for args in (["aa/a_lib"], ["a_lib"], ["--lock"], ["--root", str(root)]):
+        assert run("--subset", *args)[0] == 2, args
+
+
+def test_translation_job() -> None:
+    # the workflow's job against the script, the fetch scripts and the proofs
+    # job, and the subset's rows
+    import re
+
+    import translations
+
+    def text(*p: str) -> str:
+        return Path(_ROOT, *p).read_text()
+
+    head, _, body = text(".github", "workflows", "ci.yml").partition("\njobs:\n")
+    parts = re.split(r"^  ([\w-]+):\n", body, flags=re.M)
+    jobs = dict(zip(parts[1::2], parts[2::2]))
+    names = list(jobs)
+    i = names.index("translations")
+    assert names[i - 1 : i + 2] == ["battery", "translations", "proofs"]
+    job = jobs["translations"]
+
+    def steps(j: str) -> list[str]:
+        return re.split(r"^      - ", j.partition("\n    steps:\n")[2], flags=re.M)[1:]
+
+    # its own rust, and the proofs job's the workflow's
+    own = re.findall(r"^ +RUST_VERSION: (\S+)$", job, re.M)
+    assert own == [translations._RUST]
+    everyone = re.findall(r"^  RUST_VERSION: (\S+)$", head, re.M)
+    pin = re.search(
+        r"^rust: (\S+), installed by rustup in the proofs", text("VERSIONS.md"), re.M
+    )
+    assert pin and everyone == [pin[1]] and "RUST_VERSION:" not in jobs["proofs"]
+    install = [s for s in steps(jobs["proofs"]) if s.startswith("name: install rust\n")]
+    assert len(install) == 1 and install[0] in steps(job)
+
+    assert steps(job)[-1].splitlines()[-1].strip() == (
+        "run: bash scripts/fetch_battery.sh && bash scripts/fetch_translations.sh"
+        " && python3 bench/translations.py --subset --check"
+    )
+
+    # each checkout's cache: the directory its script makes, by its commit
+    xdg = re.search(r"^      XDG_CACHE_HOME: (\S+)$", job, re.M)
+    assert xdg
+    cached = []
+    for what, key in [("battery", "battery01-lib"), ("translations", "translations")]:
+        sh = text("scripts", f"fetch_{what}.sh")
+        d = re.search(
+            r'^dir="\$\{XDG_CACHE_HOME:-\$HOME/\.cache\}/(\S+-)\$commit"$', sh, re.M
+        )
+        assert d and len(re.findall(r"^commit=\w{40}$", sh, re.M)) == 1
+        get = f"$(sed -n 's/^commit=//p' scripts/fetch_{what}.sh)"
+        assert f'echo "{what}={get}" >> "$GITHUB_OUTPUT"\n' in job
+        out = "${{ steps.pin.outputs." + what + " }}"
+        cached.append(
+            "uses: actions/cache@v4\n        with:\n"
+            f"          path: {xdg[1]}/{d[1]}{out}\n          key: {key}-{out}\n"
+        )
+    assert [s for s in steps(job) if "actions/cache" in s] == cached
+    # the battery's is the one its own job has
+    assert cached[0].replace("outputs.battery", "outputs.commit") in steps(
+        jobs["battery"]
+    )
+
+    # the subset: rows of the results, and what they show
+    md = text("bench", "battery01", "translations.md")
+    cases, trs = translations._SUBSET
+    assert (len(set(cases)), len(set(trs))) == (5, 3) and "c2rust" in trs
+    ats = {f"{t}/{n}" for t in trs for n in cases}
+    rows = {f"{r[0]}/{r[1]}": r for r in _md_rows(md, "Translations")}
+    assert ats <= set(rows)
+    kinds = {rows[at][3] for at in ats}
+    assert kinds == {"pass", "fail", "build failed"}
+    again = {at for at in ats if rows[at][3:7:2] == ["fail", "fail"]}
+    assert any(rows[at][6] == "same" for at in again)
+    assert any(os.path.exists(translations._lock(at)) for at in ats)
+    lib = _md_rows(text("bench", "battery01", "lib-results.md"), "Test cases")
+    assert {r[1] for r in lib if r[0] in cases} == {"B01_synthetic", "B01_organic"}
+    # output, a floating array and an array of structs, in the messages
+    says = "\n".join(
+        r[6] for r in _md_rows(md, "Failing and varying") if f"{r[0]}/{r[1]}" in ats
+    )
+    for pat in (r"^Stdout diff: ", r'"\w+":\[-?\d+\.\d', r'"\w+":\[\{'):
+        assert re.search(pat, says, re.M), pat
+
+
+def test_translation_counts() -> None:
+    # the counts as the docs and README.md give them
+    import translations
+    from battery import _subsection
+
+    def text(*p: str) -> str:
+        return Path(_ROOT, *p).read_text()
+
+    own = _md_rows(text("bench", "battery01", "translations.md"), "Translators")
+    num, excl, nobuild, ok, _, same, differ = (
+        sum(int(r[i]) for r in own) for i in range(1, 8)
+    )
+    assert excl == 0 and same + differ == num
+    ran = num - nobuild
+    readme = " ".join(text("README.md").split())
+    for s in (
+        f"{num:,}, by {len(own)} translators",
+        f"the {ran:,} that build",
+        f"{same:,} reproduce their published result and {differ} differ",
+        "(`bench/battery01/translations.md`)",
+    ):
+        assert s in readme, s
+    doc = " ".join(
+        _subsection(text("docs", "semantics.md"), translations._HEAD).split()
+    )
+    for s in (
+        f"each of {len(own)} translators, {num:,} crates",
+        f"of the {num:,}, {ok:,} pass, {ran - ok} fail, {nobuild} do not build",
+        f"{same:,} results are the published ones and {differ} differ",
+    ):
+        assert s in doc, s
+
+
+def test_ci_local_act(tmp_path: Path) -> None:
+    # every workflow job by act, one at a time, in its order, on fake act and
+    # docker; a failing job, named jobs, an unknown one, missing tools
+    import re
+
+    wf = Path(_ROOT, ".github", "workflows", "ci.yml").read_text()
+    body = wf.split("\njobs:\n", 1)[1]
+    names = re.findall(r"^  ([A-Za-z0-9_-]+):\s*$", body, re.M)
+    assert "translations" in names and "proofs" in names, names
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    for t in ("bash", "awk", "mktemp", "dirname", "grep", "tail", "sed", "timeout"):
+        (tools / t).symlink_to(shutil.which(t) or t)
+
+    def run(
+        case: str, *args: str, act: str | None = "", docker: str = "exit 0"
+    ) -> tuple[int, list[str], list[str]]:
+        bin_ = tmp_path / case
+        bin_.mkdir()
+        log = bin_ / "act.log"
+        fakes = {"docker": docker, "gh": "exit 1"}
+        if act is not None:
+            fakes["act"] = f'printf "%s\\n" "$*" >> "{log}"\n{act}'
+        for n, s in fakes.items():
+            (bin_ / n).write_text(f"#!/bin/sh\n{s}\n")
+            (bin_ / n).chmod(0o755)
+        r = subprocess.run(
+            ["bash", "scripts/ci_local.sh", *args],
+            cwd=_ROOT,
+            capture_output=True,
+            text=True,
+            env={
+                **os.environ,
+                "PATH": f"{bin_}:{tools}",
+                "DOCKER_HOST": "unix:///fake.sock",
+            },
+        )
+        calls = log.read_text().splitlines() if log.exists() else []
+        return r.returncode, r.stdout.splitlines(), calls
+
+    def call(j: str) -> str:
+        img = "catthehacker/ubuntu:act-latest"
+        return f"push --pull=false -W .github/workflows/ci.yml -j {j} -P ubuntu-latest={img}"
+
+    code, out, calls = run("all")
+    assert code == 0 and out[-1] == "CI LOCAL PASS", out
+    jobs = [ln.split()[1] for ln in out if ln.startswith(("PASS ", "FAIL "))]
+    assert jobs == names and all(ln.startswith("PASS ") for ln in out[:-2]), out
+    assert calls == [call(j) for j in names], calls
+    # a failing job is reported with its log's tail, and the rest still run
+    fails = 'case "$*" in *"-j battery "*) echo boom; exit 1 ;; esac'
+    code, out, calls = run("fail", act=fails)
+    assert code == 1 and out[-1] == "CI LOCAL FAIL", out
+    marks = [ln.split()[0] for ln in out if ln.split()[1:2] == ["battery"]]
+    assert marks == ["FAIL"] and "  boom" in out and len(calls) == len(names), out
+    code, out, calls = run("named", "proofs", "python-lint")
+    assert (code, out[-1]) == (0, "CI LOCAL PASS"), out
+    assert calls == [call("proofs"), call("python-lint")], calls
+    code, out, calls = run("unknown", "python-lint", "nope")
+    assert code == 1 and out[-1] == "CI LOCAL FAIL", out
+    assert "FAIL nope: no such job in .github/workflows/ci.yml" in out
+    assert calls == [call("python-lint")], calls
+    # act or docker missing, or docker not answering
+    for case, act, docker, want in [
+        ("noact", None, "exit 0", "act not found on PATH"),
+        ("nodocker", "", "exit 1", "docker is not running or not answering"),
+    ]:
+        code, out, calls = run(case, act=act, docker=docker)
+        assert (code, calls, out[-1]) == (1, [], "CI LOCAL FAIL"), out
+        assert out[0].startswith(want), out

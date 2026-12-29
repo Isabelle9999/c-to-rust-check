@@ -1,0 +1,28 @@
+[
+  {
+    "id": "T2",
+    "cause": "no library from the crate, published as passed with no vector to run",
+    "translations": [
+      "claude-cross-prompt/008_long_run_lib",
+      "claude-cross-prompt/update_md5_lib"
+    ]
+  },
+  {
+    "id": "T3",
+    "cause": "floating results off in their last bits, inside the runner's tolerance",
+    "translations": [
+      "c2saferrust/contrast_ratio_lib",
+      "gemini-3.1-pro-preview/contrast_ratio_lib",
+      "gpt-5.4/contrast_ratio_lib",
+      "gpt-5.4/pow43_lib",
+      "kimi/contrast_ratio_lib"
+    ]
+  },
+  {
+    "id": "T4",
+    "cause": "a seventh argument read from the stack, which the C call does not pass",
+    "translations": [
+      "c2saferrust/hex2bin_lib"
+    ]
+  }
+]

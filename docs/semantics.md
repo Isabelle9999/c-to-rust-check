@@ -5618,6 +5618,117 @@ or differs from its file, or when a vector fails natively.
 `python3 bench/battery_lib.py` runs this part alone.  `--root DIR`, in
 either, does not run the library vectors under the semantics.
 
+### Translations of Battery 01's library programs
+
+**What is fetched.** A public repository holds a translation of each of the
+80 library test cases by each of 17 translators, 1,360 crates, with the
+result its authors published for each.  `scripts/fetch_translations.sh`
+fetches them at a pinned commit into the cache, and none is copied here (ADR
+`0045-translations.md`).  A translation whose copy of the C differs from the
+battery's in more than comments and white space is excluded; at the pinned
+commit none does.
+
+**How they run.** Natively; the semantics runs none of it.  The corpus's own
+runner of a test case loads a shared library, calls the function on a
+vector's state and compares the state, output and exit code it leaves.  It
+first runs the C, built by the oracle's gcc, on every vector not marked
+`has_ub`: all 957 pass, and were one to fail no translation would be built.
+Each translation is then built by `cargo build --release`, none naming a
+toolchain, under Rust 1.94.1, or under `nightly-2026-01-18` where every
+feature gate of the crate's root is one of syntax 1.94.1 has (below), with
+the dependency versions of its committed lock file, and its library runs
+under the same runner, one process a vector, 10 seconds each, every vector
+twice.
+
+**What a pass is.** A translation passes when it builds and every vector
+passes in both runs, as the runner compares: a floating field within the
+corpus's tolerance, as for the library vectors above.  It varies when a
+vector passes in one run alone, and fails otherwise, a library without the
+function failing every vector.  A test case with no vector to run,
+`008_long_run_lib` and `update_md5_lib`, whose one is marked `has_ub`, is
+passed by building.  A failing vector here is the runner's verdict on a public
+vector and nothing more: telling a translation's bug from undefined behavior
+of the C, on other inputs, is not done here.
+
+**Results.** `bench/battery01/translations.md`, at the pinned commits: of the
+1,360, 1,133 pass, 47 fail, 180 do not build and none varies.  The published
+result is a pass or a fail, and for 51 of the fails the failing vectors by
+name, which are then compared too, a translation that does not build failing
+them all.  1,352 results are the published ones and 8 differ: 3 published
+passes fail or do not build, and 5 published fails pass.
+
+**Explanations.** A result that differs needs a cause in
+`bench/battery01/translation-causes.json`, whose id leads a paragraph here.  A
+difference in no entry, an entry's translation that does not differ or does
+not exist, an id with no paragraph and a paragraph with no entry are
+unexplained, each listed.
+
+**The feature gate.** 60 crates, 20 each of `c2rust`, `c2saferrust` and
+`laertes`, have `#![feature(raw_ref_op)]` at their root and no file naming a
+toolchain.  Every stable compiler refuses the attribute (E0554), though the
+syntax it names, `&raw const` and `&raw mut`, is stable since Rust 1.82.
+They are built under `nightly-2026-01-18`, the last nightly before 1.94
+branched to beta, whose `rustc` is `1.94.0-nightly` from an ancestor of
+1.94.1's commit, so the compiler is the one the stable 1.94.1 came from; a
+crate with any other gate stays on 1.94.1.  The crates are not edited and
+no stable compiler is told to accept the attribute.  Built so, all 60 give
+the published result: 54 published passes pass, the 3 published fails of
+`c2saferrust` fail exactly the vectors named, and the 3 published build
+failures of `laertes` fail to build (E0308).  Under 1.94.1 the 57 that are
+not published build failures were differences, which this explained until
+2026-12-24 as T1 (ADR `0046-translations-review.md`).
+
+**T2.** `claude-cross-prompt`'s crates are programs or an `rlib` and give no
+library to load.  Its `008_long_run_lib` and `update_md5_lib`, the two test
+cases with no vector to run, are published passes, as nothing was loaded;
+here a crate that gives no library is a build failure.
+
+**T3.** 5 published fails pass here: `contrast_ratio_lib` of `c2saferrust`,
+`gemini-3.1-pro-preview`, `gpt-5.4` and `kimi`, and `gpt-5.4`'s `pow43_lib`.
+The published logs fail 6 vectors of the first, the same in all four, and 10
+of the second.  Those are exactly the vectors on which the translation's
+`float` is not the vector's bit for bit, off by 1 to 4 in the last place; it
+is the vector's on every other.  The published comparison was exact, and the
+runner at the battery's pinned commit accepts them within its tolerance: with
+that runner's comparison made exact, outside the repository, these 5 fail the
+published vectors, and all 327 translations that build of the 23 test cases
+with a fraction in a vector give their published result, 308 of them passes.
+
+**T4.** `c2saferrust`'s `hex2bin_lib`, a published pass, crashes here on all 5
+vectors.  Its exported function is a Rust function over slices, with no
+`extern "C"`, so it takes seven machine words where the C call passes six, and
+reads the last, a pointer it writes through, from a place on the stack that
+the caller never set.  Called with a null or a valid pointer there it passes
+all 5, and with another value it crashes on all 5: the result is the
+caller's leftover, and the published runner's, whose build is not known, was
+a harmless one.  A nightly for the crate, the runner or both changes nothing.
+
+**Running it.** `python3 bench/translations.py` fetches both checkouts, runs
+all of it and writes the results; with `--check` it writes nothing and exits 1,
+printing a unified diff, when they differ from the file.  It also exits 1 when
+a difference is unexplained or the C build fails a vector.  With names it
+prints a line each and writes nothing: a test case's is its C build's, and
+`<translator>/<test case>` a translation's.  `--lock` writes the lock files
+that are missing and runs nothing: the runners are built as the corpus's
+own workspace, with its one lock file, `bench/battery01/locks/runner.lock`,
+and a translation with the file `bench/battery01/locks/translations.json`
+names, each text kept once, under the first 16 digits of its sha256.  It
+needs `rustup`, which installs the toolchains, and the network for the
+packages cargo has not cached.
+
+**In CI.** The full run is local, with its results committed.  The
+`translations` job of `.github/workflows/ci.yml` runs
+`python3 bench/translations.py --subset --check`: five test cases by three
+translators, a rule-based tool and two language models, each the C build,
+then the build and the two runs as above.  It exits 1, printing a unified
+diff, when a row of one of the fifteen in the results file, its outcome,
+vectors, comparison, cause or message, is not what it gets or is missing, when
+one is unexplained, or when the C build fails a vector; the other 1,345 and
+their causes it does not judge.  Without `--check` it prints the fifteen's
+rows, and either way writes nothing.  The fifteen hold passes, one of them
+built by the nightly, reproduced fails, a build failure and two explained
+differences (ADRs `0045-translations.md` and `0046-translations-review.md`).
+
 ---
 
 ## 7. Theorem inventory

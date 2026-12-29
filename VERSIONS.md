@@ -537,11 +537,12 @@ clang: Ubuntu clang version 21.1.8 (6ubuntu1)
 glibc: ldd (Ubuntu GLIBC 2.43-2ubuntu2.7) 2.43
 os: Ubuntu 26.04 LTS
 python: Python 3.13.13
-rust: 1.100.1, installed by rustup in the proofs job (RUST_VERSION in the ci workflow)
+rust: 1.100.1, installed by rustup in the proofs job (RUST_VERSION in the ci workflow); 1.94.1, Battery 01's own, installed by rustup for its runners and the translations (_RUST in bench/translations.py); nightly-2026-01-18, `rustc 1.94.0-nightly (fe98ddcfc 2026-01-17)`, the last nightly before 1.94 branched to beta, its commit an ancestor of 1.94.1's (e408947bf), installed by rustup for the translations whose feature gates are all of syntax 1.94.1 has (_NIGHTLY and _STABLE in bench/translations.py)
 pycparser: 3.00
 pytest: 8.3.5
 pyright: 1.1.391
 ruff: 0.8.6
+act: 0.2.99, which scripts/ci_local.sh runs every job of the ci workflow with, in docker; a job without a container runs in catthehacker/ubuntu:act-latest
 oracle gcc invocation: gcc -std=c11 -Wall -Wextra -Werror -O0 <sources> -lm
 oracle clang invocation: clang -std=c11 -Wall -Wextra -Werror -O0 <sources> -lm
 oracle gcc+ubsan+asan: gcc -std=c11 -Wall -Wextra -Werror -O0 -fsanitize=undefined,address,pointer-compare,pointer-subtract -fno-sanitize-recover=all -g <sources> -lm
@@ -549,6 +550,7 @@ oracle clang+ubsan+asan: clang -std=c11 -Wall -Wextra -Werror -O0 -fsanitize=und
 oracle clang+msan: clang -std=c11 -Wall -Wextra -Werror -O0 -fsanitize=memory -fno-sanitize-recover=all -g <sources> -lm
 oracle sanitizer runs: UBSAN_OPTIONS=report_error_type=1:print_summary=1 ASAN_OPTIONS=detect_invalid_pointer_pairs=2
 Battery 01 of the public test corpus: commit 37960ee08a7c644ee66e29855eca33903f702e67 (tag v2 when pinned), the commit itself fetched by scripts/fetch_battery.sh, a sparse checkout of Public-Tests/B01_synthetic, Public-Tests/B01_organic and tools/cando2
+public translations of Battery 01: commit 38352c21068c8ebcf58457ee246cd97feefeea86 (2026-08-05), the commit itself fetched by scripts/fetch_translations.sh, a sparse checkout of Test-Corpus/*/B01_synthetic/*_lib and Test-Corpus/*/B01_organic/*_lib without logs; toolchains in use: nightly-2026-01-18 for the 60 with `#![feature(raw_ref_op)]` and 1.94.1 for the rest, as none has a toolchain file (_RUST, _NIGHTLY and _MOVING in bench/translations.py)
 front end preprocessor: gcc -E -std=c11 -nostdinc [-I <dir>]... -isystem frontend/include <the unit>
 gcc's fortify default: Ubuntu's gcc defines _FORTIFY_SOURCE=3 at -O1 and above (`gcc -O2 -dM -E`), none at the oracle's -O0; clang defines none
 
