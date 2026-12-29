@@ -1,10 +1,17 @@
 # VERSIONS
-JSON AST schema: 26
-Semantics version: 23
+JSON AST schema: 27
+Semantics version: 24
 
-The Lean importer accepts only schema_version 26.  Documents with a missing or
+The Lean importer accepts only schema_version 27.  Documents with a missing or
 different schema_version are rejected before any other field is read, with an error
 naming the found and expected versions.
+
+Schema v26 → v27: the type names `float` and `double` (C11 6.2.5p10),
+as a string or as `{"type": "float", "const": true}`, wherever a type
+goes; and the expression kind `fltlit`, a floating constant (6.4.4.2),
+`{"kind": "fltlit", "type": "float" or "double", "bits": N}`, N its bit
+pattern as an integer, below 2^32 or 2^64.  No other field or kind
+changes.
 
 Schema v25 → v26: a `sizeof` of an expression in an integer constant
 expression (an array length, an enumerator's value, a bit-field's width,
@@ -41,6 +48,35 @@ Schema v22 → v23: `libs` may name 7.21.6's seven functions (`printf`,
 `fprintf`, `sprintf`, `snprintf`, `scanf`, `fscanf`, `sscanf`), whose
 prototypes end in `...`, the front end reading a library prototype's
 ellipsis; no field or kind changes.
+
+Semantics version 23 → 24: floating types (ADR 0041).  `float` and
+`double` objects, binary32 and binary64, size and alignment 4 and 8,
+stored as the unsigned integer of their size holding their bits; a
+floating value is its bit pattern, kept whole by a copy, a call and a
+return; `float`, `double` and each integer type are distinct effective
+types (6.5p7).  `long double` is `RejectLongDouble` and `_Complex`
+`RejectComplex`.  A floating constant is its text's value rounded once,
+to nearest even, to its own type; one that rounds to an infinity, or a
+nonzero one that rounds to 0, is `RejectFloatRange`, and one with `l` or
+`L` `RejectLongDouble`.  Conversions between every integer type and both
+floating types, between `float` and `double`, and to `_Bool`, implicit
+and by cast (6.3.1.2, 6.3.1.4, 6.3.1.5): an integer rounded once to
+nearest even, a `double` out of `float`'s range an infinity, a NaN
+converted on its bits; a floating value out of an integer type's range,
+an infinity or a NaN, is the new trap `floatRange` (J.2 17) in detection
+mode and plain gcc's `-O0` value in defined mode.  Floating operators
+(6.3.1.8, 6.5.3.3, 6.5.5 to 6.5.16): `+ - * /` through `Float32` and
+`Float` with SSE's NaN rules on the bits, unary `+` and `-`, the
+comparisons, `! && ||`, `?:`, conditions, `++ --` and compound
+assignment; `%`, the bitwise operators, shifts and `~` on a floating
+operand, a floating `switch` and a floating side of pointer arithmetic
+are `BadOperands`.  The front end emits unary `+`, which it rejected.  A
+`float` argument's default promotion is `double` (6.5.2.2p6), past a
+prototype's parameters and through a declaration without a prototype;
+`float.h` with gcc's x86-64 values; a static's arithmetic constant
+expression initializer (6.6p8) evaluated by `evalExpr`, one that traps
+or converts out of range `NotConstantInit`; in an integer constant
+expression a floating constant as a cast's immediate operand (6.6p6).
 
 Semantics version 22 → 23: `fread` (C11 7.21.8.1, ADR 0040) on the
 standard streams, a step of `ioCall` as `fgets` is: the stream, then the

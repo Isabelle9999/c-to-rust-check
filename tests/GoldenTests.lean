@@ -343,7 +343,7 @@ private def buildPairTest
       if op == "<<" && a < 0 then continue
       let env : Env := { scalars := Std.HashMap.ofList [("a", .some (mkVal tyA a)), ("b", .some (mkVal tyB b))] }
       match evalExpr Mem.empty env (.binop op (.var "a") (.var "b")) with
-      | .error _ | .ok (.ptr _ _) | .ok (.indet _ _) | .ok (.agg _ _) => trapCnt := trapCnt + 1
+      | .error _ | .ok (.ptr _ _) | .ok (.indet _ _) | .ok (.agg _ _) | .ok (.flt _ _) => trapCnt := trapCnt + 1
       | .ok (.int ty n) =>
           let fmt  := fmtFor ty
           let rty  := if op == "<<" || op == ">>" then sct else ct
@@ -688,7 +688,7 @@ private def runArithDiffTest : IO Unit := do
       | .ok v =>
           let vs := match v with
             | .int _ n => toString n
-            | .ptr _ _ | .indet _ _ | .agg _ _ => "ptr"
+            | .ptr _ _ | .indet _ _ | .agg _ _ | .flt _ _ => "ptr"
           expList := expList ++ [vs]
           let al := i32ToLit a
           let bl := i32ToLit b
@@ -748,7 +748,7 @@ private def runDiffI32I64 : IO Unit := do
               if ty == (⟨true, .long_⟩ : IntType) then ("%lld", toString n)
               else if ty == (⟨false, .int_⟩ : IntType) then ("%u", toString n)
               else ("%d", toString n)
-            | .ptr _ _ | .indet _ _ | .agg _ _ => ("%d", "ptr")
+            | .ptr _ _ | .indet _ _ | .agg _ _ | .flt _ _ => ("%d", "ptr")
           expList := expList ++ [vs]
           -- shifts (C11 6.5.7p3): a is int32 already (rank ≥ int), so
           -- promotion is a no-op and the result stays int32, regardless of
@@ -807,7 +807,7 @@ private def runDiffI32U32 : IO Unit := do
               if ty == (⟨false, .int_⟩ : IntType) then ("%u", toString n)
               else if ty == (⟨true, .long_⟩ : IntType) then ("%lld", toString n)
               else ("%d", toString n)
-            | .ptr _ _ | .indet _ _ | .agg _ _ => ("%d", "ptr")
+            | .ptr _ _ | .indet _ _ | .agg _ _ | .flt _ _ => ("%d", "ptr")
           expList := expList ++ [vs]
           -- shifts (C11 6.5.7p3): a is int32 already (rank ≥ int); the
           -- result stays signed int32, unlike every op above, which converts
@@ -861,7 +861,7 @@ private def runDiffI8 : IO Unit := do
       | .ok v =>
           let vs := match v with
             | .int _ n => toString n
-            | .ptr _ _ | .indet _ _ | .agg _ _ => "ptr"
+            | .ptr _ _ | .indet _ _ | .agg _ _ | .flt _ _ => "ptr"
           expList8 := expList8 ++ [vs]
           let expr := match op with
             | "+"  => "(a + b)"
@@ -903,7 +903,7 @@ private def runDiffI8 : IO Unit := do
       | .ok v =>
           let vs := match v with
             | .int _ n => toString n
-            | .ptr _ _ | .indet _ _ | .agg _ _ => "ptr"
+            | .ptr _ _ | .indet _ _ | .agg _ _ | .flt _ _ => "ptr"
           expListB := expListB ++ [vs]
           let expr := match op with
             | "+"  => "(int32_t)((uint32_t)(int32_t)(int8_t)a + (uint32_t)b)"
@@ -947,7 +947,7 @@ private def runDiffIntChar : IO Unit := do
       match evalExpr Mem.empty env (.binop op (.var "a") (.var "b")) with
       | .error _ => trapCnt := trapCnt + 1
       | .ok v =>
-          let vs := match v with | .int _ n => toString n | .ptr _ _ | .indet _ _ | .agg _ _ => "ptr"
+          let vs := match v with | .int _ n => toString n | .ptr _ _ | .indet _ _ | .agg _ _ | .flt _ _ => "ptr"
           expList := expList ++ [vs]
           let expr := match op with
             | "+"  => "(int32_t)((uint32_t)a + (uint32_t)(int32_t)(int8_t)b)"
@@ -993,7 +993,7 @@ private def runDiffUintUint : IO Unit := do
             | .int ty n =>
               if ty == (⟨false, .int_⟩ : IntType) then ("%u", toString n)
               else ("%d", toString n)
-            | .ptr _ _ | .indet _ _ | .agg _ _ => ("%d", "ptr")
+            | .ptr _ _ | .indet _ _ | .agg _ _ | .flt _ _ => ("%d", "ptr")
           expList := expList ++ [vs]
           let expr := match op with
             | "+"  => "(a + b)"
@@ -1043,7 +1043,7 @@ private def runDiffUintInt : IO Unit := do
             | .int ty n =>
               if ty == (⟨false, .int_⟩ : IntType) then ("%u", toString n)
               else ("%d", toString n)
-            | .ptr _ _ | .indet _ _ | .agg _ _ => ("%d", "ptr")
+            | .ptr _ _ | .indet _ _ | .agg _ _ | .flt _ _ => ("%d", "ptr")
           expList := expList ++ [vs]
           let expr := match op with
             | "+"  => "(a + (uint32_t)b)"
@@ -2407,6 +2407,8 @@ private def trapInput : Trap → Option Int
   | .ctypeArg => none
   -- reached by runStrto instead
   | .convRange => none
+  -- reached by runFltConv instead
+  | .floatRange => none
 
 private def runTrapClasses : IO Unit := do
   let src ← IO.FS.readFile "tests/locations/trap_classes.c"
@@ -2452,6 +2454,7 @@ private def runUbTable : IO Unit := do
     .signedOverflow, .badLeftShift, .unsequenced, .literalWrite, .misaligned, .invalidBool,
     .addrTruncated, .aliasViolation, .doubleFree, .invalidFree, .mallocIndet, .reallocIndet,
     .badFnCall, .argCount "g", .argType "g", .badStream, .fmtArg, .scanRange, .nullArg, .arrayArg, .overlap, .ctypeArg, .convRange, .unboundVar "x",
+    .floatRange,
     .notCore "c", .unknownFunction "g", .unknownLabel "L", .unrepresentableLiteral 0 .dec ""]
   let name (t : Trap) := ((toString (repr t)).splitOn " ").head!.replace "Trap." ""
   let doc ← IO.FS.readFile "docs/semantics.md"
@@ -3244,7 +3247,7 @@ private def runInits : IO Unit := do
   if ((render vp.prog).splitOn "{.c = ((char)(0))}").length != 3 then
     throw (IO.userError ("inits: rendered union lists not {.c = ((char)(0))}: " ++ render vp.prog))
   -- an array of unknown size reaches the checker only through a document
-  let doc := "{\"schema_version\": 26, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", \"ret\": \"int\", " ++
+  let doc := "{\"schema_version\": 27, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", \"ret\": \"int\", " ++
     "\"params\": [], \"body\": [{\"kind\": \"decl\", \"name\": \"a\", \"type\": {\"array\": \"int\", \"open\": true}}, " ++
     "{\"kind\": \"return\", \"value\": {\"kind\": \"intlit\", \"radix\": 10, \"suffix\": \"\", \"value\": 0}}]}]}"
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse doc) : Except String CProgram))
@@ -3343,6 +3346,553 @@ private def runVoids : IO Unit := do
     let got ← verdict src
     if (got.splitOn want).length < 2 then throw (IO.userError s!"voids: {src}: expected {want}, got {got}")
   IO.println "voids: void functions, expressions and pointers as gcc and clang run them; pointers copied byte by byte keep their objects once exposed; misaligned casts trap in detection mode; void programs C rejects rejected, each for its reason"
+
+-- float and double (tests/locations/floats.c): each case's value as gcc
+-- and clang give it at -O0 through a driver printing every case, the
+-- copies' bits the bits they started from; detection mode traps the two
+-- reads 6.5p7 does not allow on their lines and changes no other result;
+-- a floating result printed as its bits; an indeterminate floating
+-- operand, a pointer read through a double, the conversion check and a
+-- fltlit's bit range; the types C or this front end rejects, and writes
+-- to const floating objects, rejected, each for its reason
+private def runFloats : IO Unit := do
+  let src ← IO.FS.readFile "tests/locations/floats.c"
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/floats.c"] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"floats: {repr e}"))
+  let fb : List Int := [0x3f800000, 0x7fa00001, 0x80000000, 0xff800000]
+  let db : List Int := [0x3ff0000000000000, 0x7ff4000000000123, 0x8000000000000000, 0x000fffffffffffff]
+  let ks (n : Nat) : List Int := (List.range n).map Int.ofNat
+  let cases : List (String × String × List Int) := [("copy_f", "%u", ks 4), ("copy_d", "%llu", ks 4),
+    ("call_f", "%u", ks 4), ("call_d", "%llu", ks 4), ("array_d", "%llu", ks 4), ("layout", "%d", ks 8),
+    ("member", "%llu", ks 4), ("bytes_f", "%d", ks 4), ("bytes_d", "%d", ks 8), ("union_f", "%u", ks 4),
+    ("union_d", "%llu", ks 4), ("alias", "%d", ks 3)]
+  let run (fn : String) (k : Int) (d : Bool) := runProgram vp fn [.scalar (vi32 k)] 100000 d
+  let mut got : List String := []
+  for (fn, _, xs) in cases do
+    for k in xs do
+      match run fn k false with
+      | .ok (.done (some (.int _ v))) => got := got ++ [toString v]
+      | r => throw (IO.userError s!"floats: {fn}({k}): {repr r}")
+      if !(fn == "alias" && k < 2) && (run fn k true).toOption != (run fn k false).toOption then
+        throw (IO.userError s!"floats: {fn}({k}): detection mode gives {repr (run fn k true)}")
+  -- the bits each copy started from, the ABI's sizes and offsets, the
+  -- bytes little-endian
+  let want := (fb ++ db ++ fb ++ db ++ db.reverse).map toString ++
+    ["24", "8", "8", "16", "4", "4", "8", "8"]
+  if got.take want.length != want then
+    throw (IO.userError s!"floats: copies and layout: expected {want}, got {got.take want.length}")
+  let bytes := ["1", "0", "192", "63", "24", "45", "68", "84", "251", "33", "9", "64"]
+  if (got.drop (want.length + 4)).take 12 != bytes then
+    throw (IO.userError s!"floats: bytes: expected {bytes}, got {(got.drop (want.length + 4)).take 12}")
+  for (k, line) in [(0, 170), (1, 172)] do
+    match run "alias" k true with
+    | .ok (.trapped .aliasViolation (some l)) =>
+      if l.line != line then throw (IO.userError s!"floats: alias({k}): trapped on line {l.line}, not {line}")
+    | r => throw (IO.userError s!"floats: alias({k}): expected aliasViolation, got {repr r}")
+  -- every case printed by a driver gcc and clang compile
+  let calls := cases.flatMap fun (fn, fmt, xs) => xs.map fun k => s!"    printf(\"{fmt}\\n\", {fn}({k}));\n"
+  let tmpDir := "/tmp/lean_floats_diff"
+  IO.FS.createDirAll tmpDir
+  IO.FS.writeFile s!"{tmpDir}/t.c" ("#include <stdio.h>\n" ++ src ++ "\nint main(void) {\n" ++
+    String.join calls ++ "    return 0;\n}\n")
+  for (cc, name) in [("/usr/bin/gcc", "gcc"), ("/usr/bin/clang", "clang")] do
+    let bin := s!"{tmpDir}/t_{name}"
+    let c ← IO.Process.output { cmd := cc, args := #["-std=c11", "-Wall", "-Wextra", "-Werror", "-O0",
+      "-o", bin, s!"{tmpDir}/t.c"] }
+    if c.exitCode != 0 then throw (IO.userError s!"floats: {name} compile failed:\n{c.stderr}")
+    let r ← IO.Process.output { cmd := bin, args := #[] }
+    let out := r.stdout.splitOn "\n" |>.filter (!·.isEmpty)
+    if r.exitCode != 0 || out != got then
+      throw (IO.userError s!"floats: {name} gives {out}, the run {got}")
+  -- a floating result, alone and as a member
+  let path := "/tmp/lean_floats.c"
+  let pipe (src : String) : IO (Except String ValidatedProgram) := do
+    IO.FS.writeFile path (src ++ "\n")
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+    if fe.exitCode != 0 then return .error fe.stderr
+    match (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram)) with
+    | .error e => return .error e
+    | .ok prog => return fullPipeline prog |>.mapError (toString ∘ repr)
+  let res := "#include <string.h>\nstruct cdf { char c; double d; float f; };\n" ++
+    "struct cdf f(int k) { struct cdf s; s.c = (char)k; unsigned long long u = 0x400921fb54442d18ull; " ++
+    "unsigned w = 0x3fc00001u; memcpy(&s.d, &u, 8); memcpy(&s.f, &w, 4); return s; }\n" ++
+    "float g(int k) { float x; unsigned u = 0x7fa00001u + (unsigned)k; memcpy(&x, &u, 4); return x; }\n" ++
+    "double h(int k) { double x; unsigned long long u = (unsigned long long)k; memcpy(&x, &u, 8); return x; }\n" ++
+    "int u(int k) { double a[2]; a[0] = 1; double b = 1.0 / a[1] + a[0]; (void)b; return k; }\n" ++
+    "int v(int k) { double a[2]; a[0] = 1; return a[1] < 2 + k; }\n" ++
+    "union up { int *p; double d; }; int w(int k) { int x = 5 + k; union up u; u.p = &x; double d = u.d; " ++
+    "unsigned long long b; memcpy(&b, &d, 8); return *(int *)b; }"
+  let rvp ← IO.ofExcept (← pipe res)
+  for (fn, want) in [("f", "{c = 1, d = FLOAT 0x400921fb54442d18, f = FLOAT 0x3fc00001}"),
+      ("g", "FLOAT 0x7fa00002"), ("h", "FLOAT 0x0000000000000001")] do
+    match runProgram rvp fn [.scalar (vi32 1)] 10000 with
+    | .ok r =>
+      let s := renderResult "t.c" r rvp.prog.structs
+      if s != want then throw (IO.userError s!"floats: {fn}: expected {want}, got {s}")
+    | .error e => throw (IO.userError s!"floats: {fn}: {repr e}")
+  -- an indeterminate divisor no trap, an indeterminate comparison a trap,
+  -- a pointer read through a double still exposed; in both modes
+  for (fn, want) in [("u", some (1 : Int)), ("v", none), ("w", some 6)] do
+    for d in [false, true] do
+      match runProgram rvp fn [.scalar (vi32 1)] 10000 d, want with
+      | .ok (.done (some (.int _ x))), some y =>
+        if x != y then throw (IO.userError s!"floats: {fn} (detect {d}): expected {y}, got {x}")
+      | .ok (.trapped .indetUse _), none => pure ()
+      | r, _ => throw (IO.userError s!"floats: {fn} (detect {d}): expected {want}, got {repr r}")
+  -- the conversion check rejects a double the elaborator left unconverted
+  IO.FS.writeFile path "int f(void) { double d = 1; return 0; }\n"
+  let cfe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  let cp : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse cfe.stdout) : Except String CProgram))
+  let cvp ← ofExcept (validate cp |>.mapError (fun e => s!"floats: conversion check: {repr e.err}"))
+  match checkConversions cvp.funs [] [] cp with
+  | .error le => match le.err with
+    | .ConversionMismatch _ _ (.float true _) (.scalar _ _) => pure ()
+    | e => throw (IO.userError s!"floats: conversion check: expected ConversionMismatch, got {repr e}")
+  | .ok _ => throw (IO.userError "floats: conversion check: an unconverted int into a double accepted")
+  -- a fltlit's bits within its type's width
+  for (j, t) in [("{\"kind\":\"fltlit\",\"type\":\"float\",\"bits\":4294967296}", "float"),
+      ("{\"kind\":\"fltlit\",\"type\":\"double\",\"bits\":18446744073709551616}", "double")] do
+    match (Lean.Json.parse j >>= Lean.fromJson? : Except String CExpr) with
+    | .error e =>
+      if (e.splitOn "out of range").length < 2 then throw (IO.userError s!"floats: fltlit {t}: {e}")
+    | .ok _ => throw (IO.userError s!"floats: fltlit {t}: bits past its width accepted")
+  -- the elaborated program renders as C gcc compiles
+  IO.FS.writeFile "/tmp/lean_floats_render.c" (render vp.prog)
+  let cc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra", "-Werror",
+    "-Wno-unused-variable", "-c", "/tmp/lean_floats_render.c", "-o", "/tmp/lean_floats_render.o"] }
+  if cc.exitCode != 0 then throw (IO.userError s!"floats: rendered program does not compile: {cc.stderr}")
+  let verdict (src : String) : IO String := do
+    match ← pipe src with
+    | .error e => pure e
+    | .ok _ => pure "accepted"
+  for (src, want) in [
+      ("long double g(long double x) { return x; } int f(void) { return 0; }", "1:13: RejectLongDouble"),
+      ("typedef long double ld; int f(void) { return 0; }", "1:21: RejectUnsupported(typedef to non-scalar: ld: RejectLongDouble)"),
+      ("int f(void) { double _Complex z; return 0; }", "1:31: RejectComplex"),
+      ("int f(void) { float x; double *p = &x; return 0; }", "NotAssignable"),
+      ("int f(void) { double x; float *p = &x; return 0; }", "NotAssignable"),
+      ("int f(void) { float x; unsigned *p = &x; return 0; }", "NotAssignable"),
+      ("struct S { float x : 3; }; int f(void) { return 0; }", "bit-field x of a type not an integer type"),
+      ("int f(void) { const double d = 1; d = 2; return 0; }", "AssignToConst"),
+      ("int f(void) { const float a[2] = {1, 2}; a[1] = 3; return 0; }", "AssignToConst")] do
+    let v ← verdict src
+    if (v.splitOn want).length < 2 then throw (IO.userError s!"floats: {src}: expected {want}, got {v}")
+  IO.println "floats: float and double objects of 4 and 8 bytes at their ABI alignment, copied, passed, returned, and held in arrays, structs and unions, their bytes as gcc and clang give them through a character type, a union member and memcpy; each floating type its own effective type in detection mode"
+
+-- floating constants (tests/locations/fltconsts.c): each constant's bits,
+-- read by memcpy, as gcc and clang give them at -O0 through a driver
+-- printing every case; the elaborated program renders as C gcc compiles,
+-- each constant a hexadecimal one, and the render's re-parse gives the
+-- same bits
+private def runFltConsts : IO Unit := do
+  let src ← IO.FS.readFile "tests/locations/fltconsts.c"
+  let load (path : String) : IO ValidatedProgram := do
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+    if fe.exitCode != 0 then throw (IO.userError s!"fltconsts: {path}: {fe.stderr}")
+    let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+    ofExcept (fullPipeline prog |>.mapError (fun e => s!"fltconsts: {path}: {repr e}"))
+  let vp ← load "tests/locations/fltconsts.c"
+  let cases : List (String × String × List Int) :=
+    [("dbl", "%llu", (List.range 20).map Int.ofNat), ("flt", "%u", (List.range 12).map Int.ofNat)]
+  let bits (vp : ValidatedProgram) : IO (List String) := do
+    let mut got : List String := []
+    for (fn, _, xs) in cases do
+      for k in xs do
+        match runProgram vp fn [.scalar (vi32 k)] 10000 with
+        | .ok (.done (some (.int _ v))) => got := got ++ [toString v]
+        | r => throw (IO.userError s!"fltconsts: {fn}({k}): {repr r}")
+    return got
+  let got ← bits vp
+  -- every case printed by a driver gcc and clang compile
+  let calls := cases.flatMap fun (fn, fmt, xs) => xs.map fun k => s!"    printf(\"{fmt}\\n\", {fn}({k}));\n"
+  let tmpDir := "/tmp/lean_fltconsts_diff"
+  IO.FS.createDirAll tmpDir
+  IO.FS.writeFile s!"{tmpDir}/t.c" ("#include <stdio.h>\n" ++ src ++ "\nint main(void) {\n" ++
+    String.join calls ++ "    return 0;\n}\n")
+  for (cc, name) in [("/usr/bin/gcc", "gcc"), ("/usr/bin/clang", "clang")] do
+    let bin := s!"{tmpDir}/t_{name}"
+    let c ← IO.Process.output { cmd := cc, args := #["-std=c11", "-Wall", "-Wextra", "-Werror", "-O0",
+      "-o", bin, s!"{tmpDir}/t.c"] }
+    if c.exitCode != 0 then throw (IO.userError s!"fltconsts: {name} compile failed:\n{c.stderr}")
+    let r ← IO.Process.output { cmd := bin, args := #[] }
+    let out := r.stdout.splitOn "\n" |>.filter (!·.isEmpty)
+    if r.exitCode != 0 || out != got then
+      throw (IO.userError s!"fltconsts: {name} gives {out}, the run {got}")
+  -- the elaborated program renders as C gcc compiles, with
+  -- translation_validate.sh's flags
+  let rpath := "/tmp/lean_fltconsts_render.c"
+  IO.FS.writeFile rpath (render vp.prog)
+  let cc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra", "-Werror",
+    "-Wno-unused-variable", "-c", rpath, "-o", "/tmp/lean_fltconsts_render.o"] }
+  if cc.exitCode != 0 then throw (IO.userError s!"fltconsts: rendered program does not compile: {cc.stderr}")
+  -- 1.5, the least double subnormal, the least float subnormal, 0.1f
+  for s in ["0x1.8p+0;", "0x0.0000000000001p-1022;", "0x0.000002p-126f;", "0x1.99999ap-4f;"] do
+    if ((render vp.prog).splitOn s).length < 2 then
+      throw (IO.userError s!"fltconsts: the render has no {s}")
+  let again ← bits (← load rpath)
+  if again != got then throw (IO.userError s!"fltconsts: the render's re-parse gives {again}, not {got}")
+  IO.println "float constants: decimal and hexadecimal constants rounded once to nearest even to their own type, as gcc and clang give their bits; the render prints each as a hexadecimal constant of the same bits"
+
+-- conversions between integer and floating types (tests/locations/fltconv.c):
+-- each case's defined-mode result as gcc gives it at -O0 through a driver
+-- printing every case, and as clang does but for the rows clangVals lists;
+-- in detection mode a floating value out of its integer type's range, an
+-- infinity or a NaN traps floatRange on its conversion's line, and every
+-- other case gives its defined-mode result
+private def runFltConv : IO Unit := do
+  let src ← IO.FS.readFile "tests/locations/fltconv.c"
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/fltconv.c"] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"fltconv: {repr e}"))
+  let ks (n : Nat) : List Int := (List.range n).map Int.ofNat
+  let cases : List (String × List Int) := [("ints", ks 120), ("rounds", ks 9), ("f2d", ks 9),
+    ("fdf", ks 9), ("d2f", ks 16), ("tobool", ks 10), ("d2i", ks 242), ("f2i", ks 154)]
+  -- the integer part of each value of dsrc and fsrc; none for an infinity or NaN
+  let dvals : List (Option Int) := [some (-2), some 2, some 2147483647, some (-2147483648),
+    some 4294967295, some (2 ^ 31), some (-2 ^ 31 - 1), some (2 ^ 64), some (-1), some 10000000000,
+    some (2 ^ 63), some (-2 ^ 63), some 255, some (-128), some 65535, some 32768, none, none, none,
+    some 0, some (2 ^ 64 - 2048), some (10 ^ 30)]
+  let fvals : List (Option Int) := [some (-2), some (2 ^ 31), some (-2147483904), some (2 ^ 32),
+    some 10000000000, some (-1), some (2 ^ 63), some (2 ^ 64), none, none, some 65536, some (-32769),
+    some 0, some (3 * 2 ^ 62)]
+  -- k % 11's integer type, and the text of its conversion's line in d2i's
+  -- callees and in f2i
+  let dsts : List (IntType × String × String) := [
+    (⟨true, .char_⟩, "signed char to_sc(", "(signed char)f;"),
+    (⟨false, .char_⟩, "unsigned char to_uc(", "(unsigned char)f;"),
+    (⟨true, .plainChar_⟩, "char to_c(", "return (char)f;"),
+    (⟨true, .short_⟩, "short to_s(", "return (short)f;"),
+    (⟨false, .short_⟩, "unsigned short to_us(", "(unsigned short)f;"),
+    (⟨true, .int_⟩, "int to_i(", "return (int)f;"),
+    (⟨false, .int_⟩, "unsigned to_u(", "(unsigned)f;"),
+    (⟨true, .long_⟩, "return id_l(d);", "return (long)f;"),
+    (⟨false, .long_⟩, "unsigned long to_ul(", "(unsigned long)f;"),
+    (⟨true, .longLong_⟩, "long long to_ll(", "return (long long)f;"),
+    (⟨false, .longLong_⟩, "unsigned long long to_ull(", "(unsigned long long)f;")]
+  let lines := src.splitOn "\n"
+  let lineOf (s : String) : Nat := ((lines.findIdx? (fun l => (l.splitOn s).length > 1)).getD 0) + 1
+  let run (fn : String) (k : Int) (d : Bool) := runProgram vp fn [.scalar (vi32 k)] 100000 d
+  let mut got : List String := []
+  let mut traps := 0
+  for (fn, xs) in cases do
+    for k in xs do
+      let v ← match run fn k false with
+        | .ok (.done (some (.int _ v))) => pure v
+        | r => throw (IO.userError s!"fltconv: {fn}({k}): {repr r}")
+      got := got ++ [toString v]
+      -- the line of an out-of-range row's conversion
+      let out : Option Nat :=
+        if fn != "d2i" && fn != "f2i" then none else
+        let (it, dm, fm) := dsts.getD (k % 11).toNat (⟨true, .int_⟩, "", "")
+        let t := ((if fn == "d2i" then dvals else fvals).getD (k / 11).toNat none)
+        let fits := match t with
+          | some t => decide (it.minVal x86_64 ≤ t ∧ t ≤ it.maxVal x86_64)
+          | none   => false
+        if fits then none else some (lineOf (if fn == "d2i" then dm else fm))
+      match out, run fn k true with
+      | none, r =>
+        if r.toOption != (run fn k false).toOption then
+          throw (IO.userError s!"fltconv: {fn}({k}): detection mode gives {repr r}")
+      | some line, .ok (.trapped .floatRange (some l)) =>
+        traps := traps + 1
+        if l.line != line then
+          throw (IO.userError s!"fltconv: {fn}({k}): trapped on line {l.line}, not {line}")
+      | some _, r => throw (IO.userError s!"fltconv: {fn}({k}): expected floatRange, got {repr r}")
+  -- the bits the task's rounding cases name: 2^24 + 1 to float, 2^53 + 1 to
+  -- double, and 0x8000008000000001 to float, which through double is 0x5f000000
+  let r3 := (got.drop 120).take 3
+  if r3 != ["1266679808", "4845873199050653696", "1593835521"] then
+    throw (IO.userError s!"fltconv: rounds: {r3}")
+  -- crun's report of the trap
+  if Trap.floatRange.j2 != [17] || Trap.floatRange.j2.map j2Clause != ["6.3.1.4"] then
+    throw (IO.userError s!"fltconv: floatRange is J.2 {Trap.floatRange.j2}")
+  -- where clang's -O0 differs from gcc's: unsigned long and unsigned long
+  -- long of 2^64 and up, +inf included, are 2^63, gcc's 0
+  let clangVals : List ((String × Int) × String) :=
+    [(("d2i", 85), "9223372036854775808"), (("d2i", 87), "9223372036854775808"),
+     (("d2i", 184), "9223372036854775808"), (("d2i", 186), "9223372036854775808"),
+     (("d2i", 239), "9223372036854775808"), (("d2i", 241), "9223372036854775808"),
+     (("f2i", 85), "9223372036854775808"), (("f2i", 87), "9223372036854775808"),
+     (("f2i", 96), "9223372036854775808"), (("f2i", 98), "9223372036854775808")]
+  let rows := cases.flatMap fun (fn, xs) => xs.map (fn, ·)
+  let calls := rows.map fun (fn, k) => s!"    printf(\"%llu\\n\", (unsigned long long){fn}({k}));\n"
+  let tmpDir := "/tmp/lean_fltconv_diff"
+  IO.FS.createDirAll tmpDir
+  IO.FS.writeFile s!"{tmpDir}/t.c" ("#include <stdio.h>\n" ++ src ++ "\nint main(void) {\n" ++
+    String.join calls ++ "    return 0;\n}\n")
+  for (cc, name) in [("/usr/bin/gcc", "gcc"), ("/usr/bin/clang", "clang")] do
+    let bin := s!"{tmpDir}/t_{name}"
+    let c ← IO.Process.output { cmd := cc, args := #["-std=c11", "-Wall", "-Wextra", "-Werror", "-O0",
+      "-o", bin, s!"{tmpDir}/t.c"] }
+    if c.exitCode != 0 then throw (IO.userError s!"fltconv: {name} compile failed:\n{c.stderr}")
+    let r ← IO.Process.output { cmd := bin, args := #[] }
+    let out := r.stdout.splitOn "\n" |>.filter (!·.isEmpty)
+    let want := if name == "gcc" then got else
+      (rows.zip got).map fun (row, g) => (clangVals.lookup row).getD g
+    if r.exitCode != 0 || out != want then
+      let diff := ((rows.zip (out.zip want)).filter fun (_, o, w) => o != w).take 20
+      throw (IO.userError s!"fltconv: {name} differs at {diff}")
+  for (row, v) in clangVals do
+    if (rows.zip got).lookup row == some v then
+      throw (IO.userError s!"fltconv: clangVals {row} is gcc's value too")
+  if traps != 251 then throw (IO.userError s!"fltconv: {traps} traps, not 251")
+  -- an indeterminate value converted stays one, its use trapping; a
+  -- pointer and a floating type do not convert (6.5.4p4, 6.5.16.1p1)
+  let path := "/tmp/lean_fltconv.c"
+  let pipe (src : String) : IO (Except String ValidatedProgram) := do
+    IO.FS.writeFile path (src ++ "\n")
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+    if fe.exitCode != 0 then return .error fe.stderr
+    match (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram)) with
+    | .error e => return .error e
+    | .ok prog => return fullPipeline prog |>.mapError (toString ∘ repr)
+  let ivp ← IO.ofExcept (← pipe ("int f(int k) { float x; float *p = &x; double a[1]; " ++
+    "if (k) { int i = x; return i + (p != 0); } int j = (int)(float)a[0]; return j; }"))
+  for k in [0, 1] do
+    for d in [false, true] do
+      match runProgram ivp "f" [.scalar (vi32 k)] 10000 d with
+      | .ok (.trapped .indetUse _) => pure ()
+      | r => throw (IO.userError s!"fltconv: indeterminate f({k}) detect={d}: {repr r}")
+  for (src, want) in [
+      ("int f(int *p) { float x = (float)p; (void)x; return 0; }", "BadCast"),
+      ("int f(double d) { int *p = (int *)d; return p != 0; }", "BadCast"),
+      ("int f(int *p) { double d = p; (void)d; return 0; }", "NotAssignable"),
+      ("int f(double d) { int *p = d; return p != 0; }", "NotAssignable")] do
+    let v ← match ← pipe src with
+      | .error e => pure e
+      | .ok _ => pure "accepted"
+    if (v.splitOn want).length < 2 then throw (IO.userError s!"fltconv: {src}: expected {want}, got {v}")
+  IO.println "float conversions: between every integer type, float, double and _Bool, implicit and by cast, as gcc and clang give them; a value out of an integer type's range, an infinity or a NaN traps floatRange in detection mode with J.2 17 and gives gcc's value in defined mode"
+
+-- floating operators (tests/locations/fltops.c): each case's bits or value
+-- as clang gives it at -O0 through a driver printing every case, and as gcc
+-- does but for the rows gccVals lists; detection mode gives the same, since
+-- no floating operation traps; the rejections, each for its reason
+private def runFltOps : IO Unit := do
+  let src ← IO.FS.readFile "tests/locations/fltops.c"
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/fltops.c"] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"fltops: {repr e}"))
+  let ks (n : Nat) : List Int := (List.range n).map Int.ofNat
+  let cases : List (String × List Int) := [("fops", ks 784), ("fcmp", ks 196), ("dops", ks 784),
+    ("dcmp", ks 196), ("fcond", ks 14), ("dcond", ks 14), ("mixed", ks 56),
+    ("comp", ks 36)]
+  let run (fn : String) (k : Int) (d : Bool) := runProgram vp fn [.scalar (vi32 k)] 100000 d
+  let mut got : List String := []
+  for (fn, xs) in cases do
+    for k in xs do
+      let r := run fn k false
+      let v ← match r with
+        | .ok (.done (some (.int _ v))) => pure v
+        | r => throw (IO.userError s!"fltops: {fn}({k}): {repr r}")
+      if (run fn k true).toOption != r.toOption then
+        throw (IO.userError s!"fltops: {fn}({k}): detection mode gives {repr (run fn k true)}")
+      got := got ++ [toString v]
+  let rows := cases.flatMap fun (fn, xs) => xs.map (fn, ·)
+  let at_ (fn : String) (k : Int) : String := ((rows.zip got).lookup (fn, k)).getD ""
+  -- the task's named results: 2^24 + 1 in float stays 2^24, 0 * -1 is -0,
+  -- inf - inf and 0 / 0 the default NaN, 1 / 0 an infinity, - of a
+  -- signaling NaN only its sign flipped, and of two NaNs the left one's,
+  -- quieted, under each of + - * /, either order; x += y and x *= y keep
+  -- y's when x is not converted, x -= y, x /= y and a converted x x's
+  let fk (i j op : Nat) : Int := ((i * 14 + j) * 4 + op : Nat)
+  let named : List ((String × Int) × Nat) := [(("mixed", 0), 0x4b800000), (("mixed", 3), 0x8000000000000000),
+    (("mixed", 4), 0x80000000), (("mixed", 5), 0xfff8000000000000), (("mixed", 6), 0xfff8000000000000),
+    (("mixed", 7), 0x7ff0000000000000), (("mixed", 18), 0xffa00002), (("mixed", 37), 3),
+    (("mixed", 44), 1), (("fops", fk 7 7 1), 0xffc00000), (("fops", fk 0 0 3), 0xffc00000),
+    (("comp", 0), 0xfff8000000000123), (("comp", 1), 0xfff8000000000123), (("comp", 2), 0xffc00123),
+    (("comp", 3), 0xffc00123), (("comp", 4), 0xfff8002460000000), (("comp", 14), 0xfff8000000000123),
+    (("comp", 17), 0x7ffc000000000002), (("comp", 18), 0x7ff8000000000001), (("comp", 19), 0x7ff8000000000001),
+    (("comp", 20), 0x7ff8000000000001), (("comp", 25), 0x7fc00001)] ++
+    (List.range 4).flatMap fun op => [(("fops", fk 9 10 op), 0x7fc00001), (("fops", fk 10 9 op), 0xffc00123),
+      (("fops", fk 11 9 op), 0x7fe00002), (("dops", fk 9 10 op), 0x7ff8000000000001),
+      (("dops", fk 10 9 op), 0xfff8000000000123), (("dops", fk 11 9 op), 0x7ffc000000000002)]
+  for ((fn, k), v) in named do
+    if at_ fn k != toString v then throw (IO.userError s!"fltops: {fn}({k}): {at_ fn k}, not {v}")
+  -- where gcc's -O0 differs: of two NaNs under + or *, the one gcc keeps
+  -- depends on the operands' form, a call or a conversion, not their
+  -- order; in mixed, and where x is converted, it keeps the right one's,
+  -- clang and the semantics the left; in x += y and x *= y of a variable
+  -- y, or a static x and an element y, it keeps x's, clang and the
+  -- semantics y's
+  let gccVals : List ((String × Int) × String) :=
+    [(("mixed", 10), "9221120237041090561"), (("mixed", 11), "9222246138021675008"),
+     (("mixed", 55), "4290773283"), (("comp", 25), "4290772992"), (("comp", 26), "4290772992")] ++
+    [13, 27, 28, 31, 33, 34, 35].map (fun k => (("comp", k), "9221120237041090561")) ++
+    [29, 30, 32].map (fun k => (("comp", k), "2143289345"))
+  let calls := rows.map fun (fn, k) => s!"    printf(\"%llu\\n\", (unsigned long long){fn}({k}));\n"
+  let tmpDir := "/tmp/lean_fltops_diff"
+  IO.FS.createDirAll tmpDir
+  IO.FS.writeFile s!"{tmpDir}/t.c" ("#include <stdio.h>\n" ++ src ++ "\nint main(void) {\n" ++
+    String.join calls ++ "    return 0;\n}\n")
+  for (cc, name) in [("/usr/bin/gcc", "gcc"), ("/usr/bin/clang", "clang")] do
+    let bin := s!"{tmpDir}/t_{name}"
+    let c ← IO.Process.output { cmd := cc, args := #["-std=c11", "-Wall", "-Wextra", "-Werror", "-O0",
+      "-o", bin, s!"{tmpDir}/t.c"] }
+    if c.exitCode != 0 then throw (IO.userError s!"fltops: {name} compile failed:\n{c.stderr}")
+    let r ← IO.Process.output { cmd := bin, args := #[] }
+    let out := r.stdout.splitOn "\n" |>.filter (!·.isEmpty)
+    let want := if name == "clang" then got else
+      (rows.zip got).map fun (row, g) => (gccVals.lookup row).getD g
+    if r.exitCode != 0 || out != want then
+      let diff := ((rows.zip (out.zip want)).filter fun (_, o, w) => o != w).take 20
+      throw (IO.userError s!"fltops: {name} differs at {diff}")
+  for (row, v) in gccVals do
+    if (rows.zip got).lookup row == some v then
+      throw (IO.userError s!"fltops: gccVals {row} is the semantics' value too")
+  -- C11 6.5.5p2, 6.5.7p2, 6.5.10p2 to 6.5.12p2, 6.5.3.3p1, 6.8.4.2p1,
+  -- 6.5.6p2, 6.5.2.1p1, 6.5.16.2p2: integer operands only
+  let path := "/tmp/lean_fltops.c"
+  let verdict (src : String) : IO String := do
+    IO.FS.writeFile path (src ++ "\n")
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+    if fe.exitCode != 0 then pure fe.stderr
+    else match (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram)) with
+      | .error e => pure e
+      | .ok prog => match fullPipeline prog with
+        | .error (.typeError _ (.BadOperands o _ _)) => pure s!"BadOperands \"{o}\""
+        | .error e => pure (toString (repr e))
+        | .ok _ => pure "accepted"
+  for (src, op) in [
+      ("double f(double a, double b) { return a % b; }", "%"),
+      ("int f(double a, int b) { return a & b; }", "&"),
+      ("int f(int a, float b) { return a | b; }", "|"),
+      ("int f(double a) { return a ^ 1; }", "^"),
+      ("int f(double a) { return a << 1; }", "<<"),
+      ("int f(int a, double b) { return a >> b; }", ">>"),
+      ("int f(float a) { return ~a; }", "~"),
+      ("int f(double d) { switch (d) { case 1: return 1; } return 0; }", "switch"),
+      ("int f(int *p) { return *(p + 1.0); }", "+"),
+      ("int f(int *p) { return p[1.5f]; }", "[]"),
+      ("int f(int *p) { p -= 1.0; return *p; }", "-="),
+      ("int f(float x) { x %= 2; return 0; }", "%="),
+      ("int f(int i) { i <<= 1.0; return i; }", "<<=")] do
+    let v ← verdict src
+    let want := s!"BadOperands \"{op}\""
+    if (v.splitOn want).length < 2 then throw (IO.userError s!"fltops: {src}: expected {want}, got {v}")
+  IO.println "float operators: arithmetic, unary plus and minus, comparisons, logical operators, conditions, ?:, ++, -- and compound assignment on float and double as gcc and clang give their bits, NaNs propagated as SSE does; %, the bitwise operators, shifts and a floating switch rejected, each for its reason"
+
+-- floating calls, float.h and constant expressions
+-- (tests/locations/fltcalls.c): each case's bits or value as gcc and clang
+-- give them at -O0, each with its own float.h, through a driver printing
+-- every case, in both modes; a mismatched call through a declaration
+-- without a prototype traps argType on its line; a float past printf's format is cast to
+-- double; the rejections, each for its reason
+private def runFltCalls : IO Unit := do
+  let src ← IO.FS.readFile "tests/locations/fltcalls.c"
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/fltcalls.c"] }
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"fltcalls: {repr e}"))
+  let ks (n : Nat) : List Int := (List.range n).map Int.ofNat
+  let cases : List (String × List Int) := [("calls", ks 10), ("statics", ks 31), ("consts", ks 7),
+    ("limits", ks 29)]
+  let run (fn : String) (k : Int) (d : Bool) := runProgram vp fn [.scalar (vi32 k)] 100000 d
+  let mut got : List String := []
+  for (fn, xs) in cases do
+    for k in xs do
+      let r := run fn k false
+      let v ← match r with
+        | .ok (.done (some (.int _ v))) => pure v
+        | r => throw (IO.userError s!"fltcalls: {fn}({k}): {repr r}")
+      if (run fn k true).toOption != r.toOption then
+        throw (IO.userError s!"fltcalls: {fn}({k}): detection mode gives {repr (run fn k true)}")
+      got := got ++ [toString v]
+  let rows := cases.flatMap fun (fn, xs) => xs.map (fn, ·)
+  -- the task's named values: 1.0 / 3, 2 as a float, 2.5 * 2 as an int,
+  -- (int)2.5 as an array length and case (int)3.9; and 0.0 / 0.0 in a
+  -- static's initializer, the positive default NaN; 1 ? 0.5 : 2.0 and
+  -- 0.5 + 0.0 ? 7.9 * 1 : 1 to an int there
+  for (row, v) in [(("statics", (0 : Int)), "4599676419421066581"), (("statics", 1), "1073741824"),
+      (("statics", 2), "5"), (("statics", 16), "9221120237041090560"), (("consts", 0), "8"),
+      (("consts", 3), "39"), (("statics", 23), "4602678819172646912"), (("statics", 25), "7"),
+      (("statics", 29), "9221120237041090560")] do
+    if (rows.zip got).lookup row != some v then
+      throw (IO.userError s!"fltcalls: {row}: {(rows.zip got).lookup row}, not {v}")
+  let calls := rows.map fun (fn, k) => s!"    printf(\"%llu\\n\", (unsigned long long){fn}({k}));\n"
+  let tmpDir := "/tmp/lean_fltcalls_diff"
+  IO.FS.createDirAll tmpDir
+  IO.FS.writeFile s!"{tmpDir}/t.c" ("#include <stdio.h>\n" ++ src ++ "\nint main(void) {\n" ++
+    String.join calls ++ "    return 0;\n}\n")
+  -- clang warns by default of every call through a declaration without a
+  -- prototype, as runNoProto's build
+  for (cc, name, off) in [("/usr/bin/gcc", "gcc", "-Wall"),
+      ("/usr/bin/clang", "clang", "-Wno-deprecated-non-prototype")] do
+    let bin := s!"{tmpDir}/t_{name}"
+    let c ← IO.Process.output { cmd := cc, args := #["-std=c11", "-Wall", "-Wextra", "-Werror", off, "-O0",
+      "-o", bin, s!"{tmpDir}/t.c"] }
+    if c.exitCode != 0 then throw (IO.userError s!"fltcalls: {name} compile failed:\n{c.stderr}")
+    let r ← IO.Process.output { cmd := bin, args := #[] }
+    let out := r.stdout.splitOn "\n" |>.filter (!·.isEmpty)
+    if r.exitCode != 0 || out != got then
+      let diff := ((rows.zip (out.zip got)).filter fun (_, o, w) => o != w).take 20
+      throw (IO.userError s!"fltcalls: {name} differs at {diff}")
+  -- C11 6.5.2.2p6: a float to an int parameter and an int to a double one
+  -- through a declaration without a prototype, on their lines
+  let lines := src.splitOn "\n"
+  let lineOf (s : String) : Nat := ((lines.findIdx? (fun l => (l.splitOn s).length > 1)).getD 0) + 1
+  for (k, t, s) in [((0 : Int), Trap.argType "ival", "return ival(y);"),
+      (1, .argType "twice", "return (int)twice(3);")] do
+    for d in [false, true] do
+      match run "bad" k d with
+      | .ok (.trapped t' (some l)) =>
+        if t' != t || l.line != lineOf s then
+          throw (IO.userError s!"fltcalls: bad({k}) detect={d}: {repr t'} on line {l.line}")
+      | r => throw (IO.userError s!"fltcalls: bad({k}) detect={d}: expected {repr t}, got {repr r}")
+  let path := "/tmp/lean_fltcalls.c"
+  let pipe (src : String) : IO (Except String ValidatedProgram) := do
+    IO.FS.writeFile path (src ++ "\n")
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+    if fe.exitCode != 0 then return .error fe.stderr
+    match (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram)) with
+    | .error e => return .error e
+    | .ok prog => return fullPipeline prog |>.mapError (toString ∘ repr)
+  -- 6.5.2.2p7: a float past printf's format is cast to double
+  let pvp ← IO.ofExcept (← pipe "#include <stdio.h>\nint f(void) { float x = 1; return printf(\"\\n\", x); }")
+  let body := ((pvp.prog.functions.find? (·.name == "f")).map (·.body.map stripLocs)).getD []
+  let cast := body.any fun s => match s with
+    | .decl _ _ (some (.call "printf" [_, .cast (.float true false) (.var "x")])) => true
+    | _ => false
+  if !cast then throw (IO.userError s!"fltcalls: printf's float argument elaborates to {repr body}")
+  -- 6.6p8: a ?: in a static's initializer is its chosen arm, cast to the
+  -- ?:'s type
+  let initOf (n : String) := (vp.prog.statics.find? (·.name == n)).bind (·.init)
+  match initOf "sq", initOf "sqf" with
+  | some (.cast (.float true false) (.fltlit true 4602678819172646912)),
+    some (.cast (.float false false) (.fltlit false 1075838976)) => pure ()
+  | a, b => throw (IO.userError s!"fltcalls: sq and sqf elaborate to {repr a} and {repr b}")
+  for (src, want) in [
+      -- 6.7.6.3p15: a float parameter the promotions change
+      ("double k(); double k(float x) { return x; }", "ConflictingTypes \"k\""),
+      ("#include <stdio.h>\nint f(void) { float x = 1; return printf(\"%d\\n\", x); }",
+        "%d: argument 2 does not have the type it takes"),
+      ("#include <stdio.h>\nint f(void) { double x = 1; return printf(\"%f\\n\", x); }",
+        "a floating conversion"),
+      -- 6.6p4: out of the static's type, or an integer overflow
+      ("static int i = 1e10; int f(void) { return i; }", "NotConstantInit \"i\""),
+      ("static int i = (int)1e10; int f(void) { return i; }", "NotConstantInit \"i\""),
+      ("static unsigned u = -1.0; int f(void) { return (int)u; }", "NotConstantInit \"u\""),
+      ("static double d = 2147483647 + 1 + 0.5; int f(void) { return d > 0; }", "NotConstantInit \"d\""),
+      ("static int i = 1 ? 1e10 : 0; int f(void) { return i; }", "NotConstantInit \"i\""),
+      -- 6.6p8: a ?: arm not a constant
+      ("double x; static double d = 1 ? 0.5 : x; int f(void) { return d > 0; }", "NotConstantInit \"d\""),
+      -- 6.6p6: a floating constant only as a cast's immediate operand
+      ("int a[(int)(2.5 * 2)]; int f(void) { return sizeof a; }",
+        "array length is not an integer constant expression"),
+      ("int f(int k) { switch (k) { case (int)(2.5 * 2): return 1; } return 0; }", "NotConstant"),
+      ("int f(int k) { switch (k) { case (int)-2.5: return 1; } return 0; }", "NotConstant"),
+      ("int f(int k) { switch (k) { case 2.5: return 1; } return 0; }", "NotConstant"),
+      ("int f(int k) { switch (k) { case (int)1e10: return 1; } return 0; }", "NotConstant"),
+      ("enum { E = (int)(2.5 * 2) }; int f(void) { return E; }",
+        "E's value is not an integer constant expression"),
+      ("struct s { unsigned x : (int)(2.5 * 2); }; int f(void) { struct s v = {1}; return (int)v.x; }",
+        "bit-field x's width is not an integer constant expression"),
+      ("_Static_assert((int)(2.5 * 2) == 5, \"x\"); int f(void) { return 0; }", "NotConstant")] do
+    let v ← match ← pipe src with
+      | .error e => pure e
+      | .ok _ => pure "accepted"
+    if (v.splitOn want).length < 2 then throw (IO.userError s!"fltcalls: {src}: expected {want}, got {v}")
+  IO.println "float calls: floating parameters and results, a float argument promoted to double without a prototype and past a format, float.h's values, and floating constant expressions in static initializers and integer constant expressions as gcc and clang give them"
 
 -- a statement sees its own exposures (TS 6010): an object a statement's
 -- expressions expose is exposed for all of them, so a round trip through an
@@ -4152,7 +4702,7 @@ private def runHeapDecls : IO Unit := do
       throw (IO.userError s!"heap: {src}: expected {want}, got {got}")
   -- a document the front end would never emit: a definition of one of the
   -- four reaches validate, which rejects the reserved name
-  let doc := "{\"schema_version\": 26, \"file\": \"t.c\", \"libs\": [\"malloc\"], \"functions\": " ++
+  let doc := "{\"schema_version\": 27, \"file\": \"t.c\", \"libs\": [\"malloc\"], \"functions\": " ++
     "[{\"name\": \"malloc\", \"ret\": {\"ptr\": \"void\"}, \"params\": [{\"name\": \"n\", " ++
     "\"type\": \"ulong\"}], \"body\": [{\"kind\": \"return\", \"value\": {\"kind\": \"cast\", " ++
     "\"type\": {\"ptr\": \"void\"}, \"e\": {\"kind\": \"var\", \"name\": \"n\"}}}]}]}"
@@ -4164,7 +4714,7 @@ private def runHeapDecls : IO Unit := do
   | .ok _ => throw (IO.userError "heap: a definition of malloc accepted")
   -- and a name no header of the repo's declares
   match (Lean.fromJson? (← ofExcept (Lean.Json.parse
-      "{\"schema_version\": 26, \"file\": \"t.c\", \"libs\": [\"abort\"], \"functions\": []}"))
+      "{\"schema_version\": 27, \"file\": \"t.c\", \"libs\": [\"abort\"], \"functions\": []}"))
       : Except String CProgram) with
   | .error e =>
     if (e.splitOn "unknown library function abort").length < 2 then
@@ -4790,7 +5340,7 @@ private def runFnTypes : IO Unit := do
     if (got.splitOn want).length < 2 then
       throw (IO.userError s!"fnTypes: {src}: expected {want}, got {got}")
   -- a document whose function type carries a qualifier (6.7.3p9)
-  let doc := "{\"schema_version\": 26, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", " ++
+  let doc := "{\"schema_version\": 27, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", " ++
     "\"ret\": \"int\", \"params\": [{\"name\": \"p\", \"type\": {\"ptr\": {\"const\": true, " ++
     "\"fn\": \"int\", \"params\": [\"int\"]}}}], \"body\": [{\"kind\": \"return\", \"value\": " ++
     "{\"kind\": \"intlit\", \"radix\": 10, \"suffix\": \"\", \"value\": 0}}]}]}"
@@ -6900,6 +7450,7 @@ where
         findIntlitExpr e
     | .initList its | .compound _ its => its.findSome? (findIntlitExpr ·.2)
     | .agg _ its    => its.findSome? (findIntlitExpr ·.2.2.2.2)
+    | .fltlit _ _   => none
     | .incdec _ _ _ | .var _ | .enumConst _ | .unseq _ _ | .quiet _ => none
   findIntlitStmt : CStmt → Option (Int × LitRadix × String)
     | .decl _ _ (.some e)   => findIntlitExpr e
@@ -6948,21 +7499,21 @@ where
 -- schema_version gate: v20 and missing-version docs must be rejected with a
 -- clear error naming found and expected versions, before any field is read
 private def runSchemaVersionTest : IO Unit := do
-  -- schema_version 25: error must name both versions, not mention "radix"
-  let sv25doc := "{\"schema_version\": 25, \"file\": \"t.c\", \"functions\": []}"
-  let j ← ofExcept (Lean.Json.parse sv25doc)
+  -- schema_version 26: error must name both versions, not mention "radix"
+  let sv26doc := "{\"schema_version\": 26, \"file\": \"t.c\", \"functions\": []}"
+  let j ← ofExcept (Lean.Json.parse sv26doc)
   match (Lean.fromJson? j : Except String CProgram) with
-  | .ok _  => throw (IO.userError "schema_version gate: v25 doc unexpectedly accepted")
+  | .ok _  => throw (IO.userError "schema_version gate: v26 doc unexpectedly accepted")
   | .error msg =>
     if !msg.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: error has wrong prefix: {msg}")
-    if (msg.splitOn "25").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name found version 25: {msg}")
     if (msg.splitOn "26").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name expected version 26: {msg}")
+      throw (IO.userError s!"schema_version gate: error does not name found version 26: {msg}")
+    if (msg.splitOn "27").length < 2 then
+      throw (IO.userError s!"schema_version gate: error does not name expected version 27: {msg}")
     if (msg.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: error mentions 'radix' (too late): {msg}")
-    IO.println s!"schema_version gate (v25 rejected): {msg}"
+    IO.println s!"schema_version gate (v26 rejected): {msg}"
   -- missing schema_version: also rejected before field parsing
   let nodoc := "{\"file\": \"t.c\", \"functions\": []}"
   let j2 ← ofExcept (Lean.Json.parse nodoc)
@@ -6971,8 +7522,8 @@ private def runSchemaVersionTest : IO Unit := do
   | .error msg2 =>
     if !msg2.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: missing-version error has wrong prefix: {msg2}")
-    if (msg2.splitOn "26").length < 2 then
-      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 26: {msg2}")
+    if (msg2.splitOn "27").length < 2 then
+      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 27: {msg2}")
     if (msg2.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: missing-version error mentions 'radix': {msg2}")
     IO.println s!"schema_version gate (missing rejected): {msg2}"
@@ -7425,7 +7976,7 @@ private def runLitDiffTest : IO Unit := do
               .cast (.scalar ⟨true, .longLong_⟩ false)
                     (.binop ">>" (.intlit v r suf) (.intlit 33 .dec ""))
             match evalExpr Mem.empty emp shiftExpr with
-            | .error _ | .ok (.ptr _ _) | .ok (.indet _ _) | .ok (.agg _ _) => skipCnt := skipCnt + 1
+            | .error _ | .ok (.ptr _ _) | .ok (.indet _ _) | .ok (.agg _ _) | .ok (.flt _ _) => skipCnt := skipCnt + 1
             | .ok (.int _ n) =>
               let cLineII :=
                 "  { long long _sr = (long long)((" ++ cLit ++ ") >> 33); printf(\"%lld\\n\", _sr); }"
@@ -7435,7 +7986,7 @@ private def runLitDiffTest : IO Unit := do
           let castExpr : CExpr :=
             .cast (.scalar ⟨true, .longLong_⟩ false) (.intlit v r suf)
           match evalExpr Mem.empty emp castExpr with
-          | .error _ | .ok (.ptr _ _) | .ok (.indet _ _) | .ok (.agg _ _) => skipCnt := skipCnt + 1
+          | .error _ | .ok (.ptr _ _) | .ok (.indet _ _) | .ok (.agg _ _) | .ok (.flt _ _) => skipCnt := skipCnt + 1
           | .ok (.int _ n) =>
             let cLineIII := "  printf(\"%lld\\n\", (long long)(" ++ cLit ++ "));"
             cLines := cLines ++ [cLineIII]
@@ -7527,6 +8078,8 @@ private def labelTraps : String → List Trap
   | "memcpy-param-overlap" | "strcpy-param-overlap" | "strncpy-param-overlap"
   | "strcat-param-overlap" | "strncat-param-overlap" => [.overlap]
   | "invalid-null-argument" => [.nullArg]
+  -- a floating value out of an integer type's range (§5.23)
+  | "float-cast-overflow" => [.floatRange]
   | _ => []
 
 -- detection mode (ADR 0017) against the sanitizer builds: on every corpus
@@ -7618,6 +8171,8 @@ private def genericTypePrint (expr : String) : String :=
   "printf(\"%s\\n\", _Generic((" ++ expr ++ "), " ++
   "int: \"int\", unsigned int: \"unsigned int\", long: \"long\", " ++
   "unsigned long: \"unsigned long\", long long: \"long long\", " ++
+  -- float and double for runFltMatrix
+  "float: \"float\", double: \"double\", " ++
   "unsigned long long: \"unsigned long long\"));"
 
 private def runOperatorTypeOracleTest : IO Unit := do
@@ -7720,6 +8275,171 @@ private def runOperatorTypeOracleTest : IO Unit := do
   IO.println
     s!"operator type oracle: {cLines.length} cases ({gccLines.length} gcc/clang agree), \
        typeOf {typeOfChecked} checked 0 mismatches, evalExpr {evalChecked} checked 0 mismatches"
+
+-- the floating operator and conversion matrix: every operator and
+-- conversion on each type's special values, evaluated by evalExpr in
+-- defined mode, as gcc and clang give the result's bits or value at -O0,
+-- each operand read from a volatile object set from its bits by memcpy,
+-- but for the rows clangVals and gccVals list; detection mode gives the same but
+-- floatRange, on exactly the rows clang's float-cast-overflow check
+-- reports; each result type as _Generic gives it
+private def runFltMatrix : IO Unit := do
+  let t0 ← IO.monoMsNow
+  let hex (d : Bool) (b : Nat) : String :=
+    String.ofList ((Nat.toDigits 16 (b + 2 ^ (if d then 64 else 32))).drop 1)
+  -- each zero and infinity, quiet NaNs with payloads 1 and the largest,
+  -- the least and greatest subnormal and normal, 1 and its neighbours,
+  -- then integers as the type rounds them
+  let vals (d : Bool) : List Nat :=
+    let (mw, ew) : Nat × Nat := if d then (52, 11) else (23, 8)
+    let (s, inf, q, one) := (2 ^ (mw + ew), (2 ^ ew - 1) * 2 ^ mw, 2 ^ (mw - 1), (2 ^ (ew - 1) - 1) * 2 ^ mw)
+    [0, s, inf, s + inf, inf + q + 1, inf + 2 ^ mw - 1, s + inf + q + 1, s + inf + 2 ^ mw - 1,
+      1, 2 ^ mw - 1, 2 ^ mw, inf - 1, one - 1, one, one + 1] ++
+    ([2 ^ 31, -2 ^ 31, 2 ^ 63, -2 ^ 63, 2 ^ 53 + 1, 2 ^ 53 - 1, 2 ^ 24 + 1, 2 ^ 24 - 1] : List Int).map (intToFlt d)
+  let ints : List IntType :=
+    [ ⟨false, .bool_⟩,  ⟨true,  .plainChar_⟩,
+      ⟨true,  .char_⟩,  ⟨false, .char_⟩,
+      ⟨true,  .short_⟩, ⟨false, .short_⟩,
+      ⟨true,  .int_⟩,   ⟨false, .int_⟩,
+      ⟨true,  .long_⟩,  ⟨false, .long_⟩,
+      ⟨true,  .longLong_⟩, ⟨false, .longLong_⟩ ]
+  -- buildPairTest's boundary lists
+  let bounds (it : IntType) : List Int :=
+    let mx := it.maxVal x86_64
+    if it.rank == .bool_ then [0, 1]
+    else if it.signed then [it.minVal x86_64, -1, 0, 1, mx] else [0, 1, mx / 2, mx / 2 + 1, mx]
+  let ty (d : Bool) : String := if d then "double" else "float"
+  let obj (d : Bool) (x : String) : String := (if d then "d" else "f") ++ x
+  let set (d : Bool) (x : String) (b : Nat) : String :=
+    s!"s{obj d ""}(&{obj d x}, 0x{hex d b}{if d then "ull" else "u"}); "
+  -- key, operands, expression, the C setting the operands, the C expression
+  let mut cases : Array (String × List (String × Value) × CExpr × String × String) := #[]
+  let a : CExpr := .var "a"
+  let b : CExpr := .var "b"
+  for d in [false, true] do
+    for x in vals d do
+      for y in vals d do
+        for op in ["+", "-", "*", "/", "<", "<=", ">", ">=", "==", "!="] do
+          cases := cases.push (s!"{hex d x} {op} {hex d y}", [("a", .flt d x), ("b", .flt d y)],
+            .binop op a b, set d "a" x ++ set d "b" y, s!"{obj d "a"} {op} {obj d "b"}")
+      for op in ["-", "+", "!"] do
+        cases := cases.push (s!"{op}{hex d x}", [("a", .flt d x)], .unop op a, set d "a" x, s!"{op}{obj d "a"}")
+      for it in ints do
+        cases := cases.push (s!"({cTypeName it}){hex d x}", [("a", .flt d x)], .cast (.scalar it false) a,
+          set d "a" x, s!"({cTypeName it}){obj d "a"}")
+      cases := cases.push (s!"({ty !d}){hex d x}", [("a", .flt d x)], .cast (.float (!d) false) a,
+        set d "a" x, s!"({ty !d}){obj d "a"}")
+  for x in vals false do
+    for y in vals true do
+      for op in ["+", "<"] do
+        cases := cases.push (s!"{hex false x} {op} {hex true y}", [("a", .flt false x), ("b", .flt true y)],
+          .binop op a b, set false "a" x ++ set true "b" y, s!"fa {op} db")
+        cases := cases.push (s!"{hex true y} {op} {hex false x}", [("a", .flt true y), ("b", .flt false x)],
+          .binop op a b, set true "a" y ++ set false "b" x, s!"da {op} fb")
+  for it in ints do
+    for n in bounds it do
+      for d in [false, true] do
+        cases := cases.push (s!"({ty d})({cTypeName it}){n}", [("a", mkVal it n)], .cast (.float d false) a,
+          s!"volatile {cTypeName it} a = {cLiteralFor it n}; ", s!"({ty d})a")
+  -- each case in both modes: the defined one's result, printed as the C
+  -- prints it, and the cases detection mode traps floatRange on
+  let mut got : Array String := #[]
+  let mut lines : Array String := #[]
+  let mut traps : List Nat := []
+  for ((key, vs, e, pre, ce), i) in cases.toList.zipIdx do
+    let env (det : Bool) : Env := { scalars := Std.HashMap.ofList (vs.map fun (n, v) => (n, some v)), detect := det }
+    let v ← match evalExpr Mem.empty (env false) e with
+      | .ok v => pure v
+      | .error t => throw (IO.userError s!"float matrix: {key}: {repr t}")
+    match evalExpr Mem.empty (env true) e with
+    | .error .floatRange => traps := traps ++ [i]
+    | r => if r.toOption != some v then throw (IO.userError s!"float matrix: {key}: detection mode gives {repr r}")
+    let (p, s) ← match v with
+      | .flt d x => pure (s!"p{obj d ""}", hex d x)
+      | .int it n => pure (if it.signed then "pi" else "pu", toString n)
+      | _ => throw (IO.userError s!"float matrix: {key}: {repr v}")
+    got := got.push s
+    lines := lines.push s!"  \{ {pre}{p}({ce}); }"
+  -- where clang's -O0 differs from gcc's, the semantics following gcc:
+  -- unsigned long and unsigned long long of +inf and of the greatest
+  -- finite value are 2^63, gcc's 0
+  let clangVals : List (String × String) := ["7f800000", "7f7fffff", "7ff0000000000000",
+    "7fefffffffffffff"].flatMap fun x =>
+      ["unsigned long", "unsigned long long"].map fun t => (s!"({t}){x}", "9223372036854775808")
+  -- where gcc's -O0 differs, the semantics following clang: of a double
+  -- NaN plus a float NaN, gcc keeps the float's, widened, clang the left
+  let nans (d : Bool) := (vals d).filter (fltNaN d)
+  let gccVals : List (String × String) := (nans true).flatMap fun y =>
+    (nans false).map fun x => (s!"{hex true y} + {hex false x}", hex true (fltToFlt false true x))
+  let hdr := ["#include <stdio.h>", "#include <stdint.h>", "#include <string.h>",
+    "static volatile float fa, fb;", "static volatile double da, db;",
+    "static void sf(volatile float *p, unsigned u) { float t; memcpy(&t, &u, 4); *p = t; }",
+    "static void sd(volatile double *p, unsigned long long u) { double t; memcpy(&t, &u, 8); *p = t; }",
+    "static void pf(float r) { unsigned u; memcpy(&u, &r, 4); printf(\"%08x\\n\", u); }",
+    "static void pd(double r) { unsigned long long u; memcpy(&u, &r, 8); printf(\"%016llx\\n\", u); }",
+    "static void pi(long long r) { printf(\"%lld\\n\", r); }",
+    "static void pu(unsigned long long r) { printf(\"%llu\\n\", r); }",
+    "int main(void) {"]
+  let tmpDir := "/tmp/lean_fltmatrix_diff"
+  IO.FS.createDirAll tmpDir
+  IO.FS.writeFile s!"{tmpDir}/t.c" (String.join ((hdr ++ lines.toList ++ ["  return 0;", "}"]).map (· ++ "\n")))
+  let keys := cases.toList.map (·.1)
+  let mut divs : List String := []
+  -- the sanitizer build: float-cast-overflow, recovering, so every row runs
+  for (cc, name, san) in [("/usr/bin/gcc", "gcc", false), ("/usr/bin/clang", "clang", false),
+      ("/usr/bin/clang", "clang-fco", true)] do
+    let bin := s!"{tmpDir}/t_{name}"
+    let fl := if san then #["-fsanitize=float-cast-overflow", "-fsanitize-recover=float-cast-overflow"] else #[]
+    let c ← IO.Process.output { cmd := cc, args := #["-std=c11", "-Wall", "-Wextra", "-Werror", "-O0"] ++ fl ++
+      #["-o", bin, s!"{tmpDir}/t.c"] }
+    if c.exitCode != 0 then throw (IO.userError s!"float matrix: {name} compile failed:\n{c.stderr}")
+    let r ← IO.Process.output { cmd := bin, args := #[] }
+    let out := r.stdout.splitOn "\n" |>.filter (!·.isEmpty)
+    if r.exitCode != 0 || out.length != got.size then
+      throw (IO.userError s!"float matrix: {name}: exit {r.exitCode}, {out.length} lines, not {got.size}")
+    if san then
+      -- each report's source line, against the rows detection mode traps
+      let rep := (r.stderr.splitOn "\n").filterMap fun l =>
+        if (l.splitOn "runtime error:").length < 2 then none else ((l.splitOn ":").getD 1 "").toNat?
+      let want := traps.map (· + hdr.length + 1)
+      for l in rep do
+        if !want.contains l then divs := divs ++ [s!"{name}: reports line {l}, row {keys.getD (l - hdr.length - 1) "?"}"]
+      for l in want do
+        if !rep.contains l then divs := divs ++ [s!"{name}: no report for row {keys.getD (l - hdr.length - 1) "?"}"]
+      if rep.length != want.length then
+        divs := divs ++ [s!"{name}: {rep.length} reports, {want.length} out-of-range rows"]
+    else
+      for (k, o, g) in keys.zip (out.zip got.toList) do
+        let w := ((if name == "clang" then clangVals else gccVals).lookup k).getD g
+        if o != w then divs := divs ++ [s!"{name}: {k}: expected {w} got {o}"]
+  for (k, v) in clangVals ++ gccVals do
+    if (keys.zip got.toList).lookup k == some v then
+      divs := divs ++ [s!"{k}: the listed value is the semantics' too"]
+  for x in divs do IO.eprintln s!"float matrix: {x}"
+  if !divs.isEmpty then throw (IO.userError s!"float matrix: {divs.length} divergences")
+  -- result types: every ordered pair with a floating type under + - * / <
+  -- == and ?:, as _Generic gives them and typeOf
+  let tys : List CType := ints.map (.scalar · false) ++ [.float false false, .float true false]
+  let tn : CType → String
+    | .scalar it _ => cTypeName it
+    | .float d _   => ty d
+    | _            => "?"
+  let mut tl : List String := []
+  let mut te : List String := []
+  for ta in tys do
+    for tb in tys do
+      if !(ta matches .float ..) && !(tb matches .float ..) then continue
+      let ctx : TyCtx := { vars := [("a", ta), ("b", tb)], funcs := [] }
+      for op in ["+", "-", "*", "/", "<", "==", "?:"] do
+        let (e, ce) := if op == "?:" then (CExpr.ternary (.intlit 1 .dec "") a b, "1 ? a : b")
+          else (.binop op a b, s!"a {op} b")
+        match typeOf ctx [] [] e with
+        | .ok t => te := te ++ [tn t]
+        | .error err => throw (IO.userError s!"float matrix: typeOf {tn ta} {op} {tn tb}: {repr err}")
+        tl := tl ++ [s!"  \{ {tn ta} a = 1; {tn tb} b = 1; {genericTypePrint ce} }"]
+  runCompilerPair "float matrix types" "fltmatrix_types" tl te 0
+  IO.println s!"float matrix: {cases.size} cases, {traps.length} out of range, {tl.length} result types, {(← IO.monoMsNow) - t0} ms"
+  IO.println "float matrix: every operator and conversion on float and double special values as gcc and clang give their bits and result types, at zero divergence; each out-of-range conversion floatRange in detection mode and reported by clang's float-cast-overflow check"
 
 -- compile rendered C with gcc or clang; write src to a temp .c file first
 private def compileRendered (src : String) (name compiler : String) : IO (Nat × String) := do
@@ -9155,6 +9875,12 @@ def main : IO Unit := do
   runStatics
   runInits
   runVoids
+  runFloats
+  runFltConsts
+  runFltConv
+  runFltOps
+  runFltCalls
+  runFltMatrix
   runExposure
   runPtrInts
   runObjAlign

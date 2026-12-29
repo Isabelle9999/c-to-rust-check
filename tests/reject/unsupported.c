@@ -1,1 +1,1 @@
-int foo(int x) { return +x; }
+inline int foo(int x) { return x; }

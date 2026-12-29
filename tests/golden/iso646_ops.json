@@ -1541,7 +1541,7 @@
     "sprintf",
     "sscanf"
   ],
-  "schema_version": 26,
+  "schema_version": 27,
   "statics": [
     {
       "loc": {

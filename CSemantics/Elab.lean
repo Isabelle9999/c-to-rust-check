@@ -195,11 +195,14 @@ private def addVar (ctx : TyCtx) (n : String) (ty : CType) : TyCtx :=
   { ctx with vars := (n, ty) :: ctx.vars }
 
 -- a value of type b goes into type a with no conversion (checkConversions'
--- test: pointers by pointee, integers by integer type)
+-- test: pointers by pointee, integers by integer type, floating types by
+-- size)
 private def sameType (a b : CType) : Bool :=
   match decay a, decay b with
   | .ptr p _, .ptr q _ => p == q
   | .struct _ _ _ _, _ | _, .struct _ _ _ _ => stripTopConst a == stripTopConst b
+  | .float d _, .float e _ => d == e
+  | .float _ _, _ | _, .float _ _ => false
   | _, _               => destIntType a == destIntType b
 
 -- wrap e in a cast to destTy when e's static type differs from destTy (C11
@@ -220,6 +223,11 @@ private def castIfNeeded (ctx : TyCtx) (destTy : CType) (e : CExpr) : CExpr :=
       | _ => e
   -- C11 6.3.1.2: a pointer source is compared with null, not truncated
   | .scalar ⟨_, .bool_⟩ _, some (.ptr _ _) => .cast destTy e
+  -- a floating type is the same only at its own size; between it and an
+  -- integer type always a conversion (6.3.1.4, 6.3.1.5)
+  | .float d _, some (.float s _) => if d == s then e else .cast destTy e
+  | .float _ _, _ => if (exprIntType ctx e).isSome then .cast destTy e else e
+  | _, some (.float _ _) => if (destIntType destTy).isSome then .cast destTy e else e
   | _, _ =>
     match destIntType destTy, exprIntType ctx e with
     | some want, some got => if got == want then e else .cast destTy e
@@ -235,6 +243,15 @@ private def castToExprType (ctx : TyCtx) (lhs e : CExpr) : CExpr :=
   | _, .error _   => e
   | _, .ok destTy => castIfNeeded ctx destTy e
 
+-- x op= y's value (6.5.16.2p3); + and * of one floating type take y first,
+-- so of two NaNs y's is kept, as clang does when x needs no conversion
+private def compBin (ctx : TyCtx) (op : String) (l r : CExpr) : CExpr :=
+  let e := CExpr.binop op l r
+  match exprCType ctx l, exprCType ctx e with
+  | some (.float a _), some (.float b _) =>
+    if a == b && (op == "+" || op == "*") then .binop op r l else e
+  | _, _ => e
+
 private def mkAssign (ctx : TyCtx) (lhs rhs : CExpr) : CStmt :=
   .assign "=" lhs (castToExprType ctx lhs rhs)
 
@@ -245,8 +262,8 @@ private def mkDecl (ctx : TyCtx) (name : String) (ty : CType) (e : CExpr) : CStm
 
 -- cast args[i] to params[i]'s type, and each argument past the parameters,
 -- a variadic call's, to its own type's default argument promotions (C11
--- 6.5.2.2p7). Length-preserving even when an arity mismatch validate
--- rejects separately leaves fewer.
+-- 6.5.2.2p7), a float to double. Length-preserving even when an arity
+-- mismatch validate rejects separately leaves fewer.
 private def castArgsAt (ctx : TyCtx) : List Param → List CExpr → List CExpr
   | [], args => args.map fun a => match exprCType ctx a with
     | some t => castIfNeeded ctx (argPromote t) a
@@ -451,7 +468,7 @@ private def inTurn (ctx : TyCtx) (its : List (List CStmt × CExpr × CType)) (n 
       | .decl x _ _ | .obj x _ _ => x == v
       | _ => false
     let fixed := match e with
-      | .intlit _ _ _ | .agg _ [] => true
+      | .intlit _ _ _ | .fltlit _ _ | .agg _ [] => true
       | .var v | .deref (.addrOf (.var v)) => mine v
       | _ => false
     let later' := later || !pre.isEmpty
@@ -501,7 +518,7 @@ private def storeVal (ctx : TyCtx) (lhs rhs : CExpr) (n : Nat) : List CStmt × C
 -- can neither trap nor change anything, is dropped
 private def discard : CExpr → List CStmt
   | .var v => if v.startsWith "__c" then [] else [.exprstmt (.var v)]
-  | .intlit _ _ _ => []
+  | .intlit _ _ _ | .fltlit _ _ => []
   | e => [.exprstmt e]
 
 -- elabExprA: recurse through expression tree; elaborate incdec into plain assigns.
@@ -516,6 +533,7 @@ private def discard : CExpr → List CStmt
 -- Call args elaborated via List.attach so membership proof enables termination.
 private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × Nat × TyCtx × List Access
   | .intlit i r s, n  => ([], .intlit i r s, n, ctx, [])
+  | .fltlit d b, n    => ([], .fltlit d b, n, ctx, [])
   -- a memory object is read and written as *&v (C11 6.5.3.2p3's own
   -- equivalence); an array stays itself, its first element's address
   -- C11 6.3.2.1p4: a function designator is its object's address, unless
@@ -657,7 +675,7 @@ private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × N
       let (lPre, l', n1, ctx1, al) := elabExprA ctx lhs n
       let (rPre, r', n2, ctx2, ar0) := elabExprA ctx1 rhs n1
       let (stmts, v, n3, ctx2') := storeVal ctx2 l' (match compoundToBinop op with
-        | .some bop => .binop bop l' r'
+        | .some bop => compBin ctx2 bop l' r'
         | .none     => r') n2
       -- C11 6.5.16p3: the store follows both operands' value computations,
       -- but not the late side effects inside them
@@ -761,11 +779,11 @@ private def elabExprA (ctx : TyCtx) : CExpr → Nat → List CStmt × CExpr × N
         | .ok (leaves, _) => settle leaves
         | .error _ => []
       -- each kept leaf elaborated by its item, looked for from the last
-      -- one found on, so a list that goes forward is linear; a zero or a
-      -- string's byte is its own value
+      -- one found on, so a list that goes forward is linear; a zero, a
+      -- floating constant or a string's byte is its own value
       let (its, n1, ctx1, accs, _) := ls.foldl (fun (its, n, c, accs, rest) (_, lty, _, _, e) =>
           let found := match e with
-            | .intlit _ _ _ | .agg _ [] => none
+            | .intlit _ _ _ | .fltlit _ _ | .agg _ [] => none
             | _ => after e rest <|> after e occ
           match found with
           | some (⟨x, _⟩, rest') =>
@@ -1232,7 +1250,7 @@ private def elabStmt (retTy : CType) (ctx : TyCtx) : CStmt → Nat → List CStm
       let (cr, ar) := readOf ctx1 rhs' ar0
       let chk := cr ++ unseqCheck ctx1 al ar ++ storeCheck ctx1 ⟨one, true, lhs', true⟩ (al ++ ar)
       match compoundToBinop op with
-      | .some bop => (lhsPre ++ rhsPre ++ chk ++ [mkAssign ctx1 lhs' (.binop bop lhs' rhs')], n1, ctx1)
+      | .some bop => (lhsPre ++ rhsPre ++ chk ++ [mkAssign ctx1 lhs' (compBin ctx1 bop lhs' rhs')], n1, ctx1)
       | .none     => (lhsPre ++ rhsPre ++ chk ++ [mkAssign ctx1 lhs' rhs'], n1, ctx1)
   -- a block's statements each carry their own location; one holding a
   -- label a goto names stays, so a jump into it enters it
@@ -1577,13 +1595,19 @@ private def foldConsts (e : CExpr) : CExpr :=
 termination_by sizeOf e
 
 -- a static's initializer, a constant (validate): an integer one is its
--- value, a pointer one an address
+-- value, a pointer one an address, an arithmetic one (6.6p8) its
+-- elaborated expression, each ?: its chosen arm (foldICE), which
+-- initStatics evaluates as the run does, an invalid operation's NaN
+-- positive (Env.fold)
 private def elabConst (ctx : TyCtx) (ty : CType) (e : CExpr) : CExpr :=
   match ty with
   | .ptr _ _ => castIfNeeded ctx ty (elabExpr ctx (foldConsts e) 0).2.1
   | _ => match constValue [] e with
     | some v => castIfNeeded ctx ty (litOf v)
-    | none   => e
+    | none   =>
+      if ty matches .scalar _ _ | .float _ _ then
+        castIfNeeded ctx ty (elabExpr ctx ((foldICE [] e).getD e) 0).2.1
+      else e
 
 -- an initializer list's: each subobject's (C11 6.7.9p4)
 private def elabStatic (ctx : TyCtx) (s : CStatic) : CStatic :=

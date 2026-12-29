@@ -478,10 +478,15 @@ def locToString (file : String) (l : Loc) : String :=
   let colStr  := match l.col with | .none => "" | .some c => s!":{c}"
   s!"{fileStr}:{l.line}{colStr}"
 
+-- a floating value's bits, 8 or 16 hex digits
+def fltStr (dbl : Bool) (b : Nat) : String :=
+  "FLOAT 0x" ++ String.ofList ((Nat.toDigits 16 (b + 2 ^ (if dbl then 64 else 32))).drop 1)
+
 -- the structured view of a struct or union value: its members decoded
 -- from its bytes, in declaration order, as {x = 1, a = {2, 3}}; a union
 -- shows its first member, the one an initializer would set (C11 6.7.9p17);
--- a member never written is INDET, a pointer PTR and its address; a
+-- a member never written is INDET, a pointer PTR and its address, a
+-- floating one FLOAT and its bits; a
 -- bit-field its bits' value, sign-extended for a signed type; an unnamed
 -- member and a flexible array member not shown
 partial def viewValue (structs : List CStructDef) (ty : CType) (cells : List Memval) : String :=
@@ -507,10 +512,11 @@ partial def viewValue (structs : List CStructDef) (ty : CType) (cells : List Mem
       list ((List.range len).map (fun i =>
         viewValue structs e ((cells.drop (i * typeSize e)).take (typeSize e))))
   | _ =>
-      match decode (chunkOfType ty) cells with
-      | .ok (.int _ v) => toString v
-      | .ok (.ptr p)   => s!"PTR {p.addr}"
-      | _              => "INDET"
+      match decode (chunkOfType ty) cells, ty with
+      | .ok (.int _ v), .float dbl _ => fltStr dbl v.toNat
+      | .ok (.int _ v), _ => toString v
+      | .ok (.ptr p), _   => s!"PTR {p.addr}"
+      | _, _              => "INDET"
 
 -- canonical result renderer matching oracle printf("%d\n", _result)
 -- traps and out-of-fuel include location when available (GNU format: file:line:col: ...)
@@ -521,6 +527,7 @@ def renderResult (file : String) (r : RunResult) (structs : List CStructDef := [
   -- unreachable: returning an indeterminate value traps (D5)
   | .done (.some (.indet _ _)) => "INDET"
   | .done (.some (.agg ty cells)) => viewValue structs ty cells
+  | .done (.some (.flt dbl b)) => fltStr dbl b
   | .done .none               => "DONE_VOID"
   | .exited s                 => s!"EXIT {s}"
   | .trapped t loc            =>

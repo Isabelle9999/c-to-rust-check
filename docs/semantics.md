@@ -595,6 +595,7 @@ this semantics does.
 | `sscanf` whose string overlaps a `%s`, `%[` or `%c` destination (7.21.6.7p2) | Undefined behavior | Not detected: the string is read to its null before any store, so the stores are of the bytes as they were (§5.21) |
 | `abs`, `labs` or `llabs` of its type's minimum (7.22.6.1p2), and `div`, `ldiv` or `lldiv` of the minimum by -1 (7.22.6.2p2) | Undefined behavior | `abs` wraps to the minimum in defined mode, as glibc gives, and is `.trapped .signedOverflow`, J.2 36, in detection mode, from the library's own negation; `div` is `.trapped .divOverflow` in both modes, from its `/`; each at the program's call. J.2's own 7.22.6 entry is not the one reported (§5.22) |
 | A ctype.h function's argument neither `EOF` nor representable as `unsigned char` (`isalpha(-2)`, `toupper(-50)`, `isalpha(256)`; 7.4p1) | Undefined behavior | Detection mode traps `.trapped .ctypeArg`, J.2 113, at the program's call. Defined mode gives glibc's table result on -128 to -2, 0 for a class and `c + 256` for `tolower` and `toupper`, and outside -128 to 255 the comparisons' result, 0 and `c` itself, where glibc reads past its table (§5.22) |
+| A floating value converted to an integer type that cannot represent its integer part, or an infinity or NaN converted to one (`(int)d` of a `double d` holding 2147483648.0, `(unsigned)d` holding -1.0, `(short)d` holding 1e10; 6.3.1.4p1) | Undefined behavior | Defined mode gives plain gcc's `-O0` value with operands known only at run time, measured natively: the truncating SSE conversion's least value of 32 bits for `int` and narrower, then reduced, of 64 bits for `unsigned int` and wider, an `unsigned long` from 2^63 up converted less 2^63; clang's differs only for `unsigned long` and `unsigned long long` from 2^64 up and +inf (2^63, gcc's 0). Constant operands are folded at translation time: `(int)2147483648.0`, `(unsigned)-1.0` and `(short)1e10` in a function give gcc the same values and clang others, and in a static's initializer, which is `NotConstantInit` here (6.6p4), gcc saturates (`2147483647`). Detection mode traps `.trapped .floatRange`, J.2 17, at the conversion (§5.23). Converting to `_Bool` is never this case (6.3.1.2) |
 | `atoi` of a value `int` cannot represent (`atoi("99999999999")`, `atoi("-2147483649")`; 7.22.1p1) | Undefined behavior | Defined mode gives glibc's `(int)strtol`, the value reduced modulo 2^32; detection mode traps `.trapped .convRange`, J.2 119, at the program's call (§5.22) |
 | `atol` or `atoll` of a value `long` cannot represent (`atol("99999999999999999999")`, `atoll("-99999999999999999999")`; 7.22.1p1) | Undefined behavior | `strtol`'s `LONG_MAX` or `LONG_MIN`, with `errno` `ERANGE`, in both modes, as glibc; not trapped: a gap in detection mode (§5.22) |
 | `strtol`, `strtoll`, `strtoul` or `strtoull` with a base other than 0 or 2 to 36 | Not a base 7.22.1.4p3 gives | 0, with `errno` 22, glibc's `EINVAL`, and no end stored, as in glibc (§5.22) |
@@ -610,6 +611,7 @@ this semantics does.
 | Read of a never-written struct or union whose address is never taken, copied whole (6.3.2.1p2) | Undefined behavior | Copied, bytes and all; no trap: every struct and union is a memory object, and a struct value is never a trap representation (6.2.6.1p6); a member read from the copy is still an indeterminate value (§5.3) |
 | A bit-field store sharing a byte no store has written, or storing an indeterminate value | The other bits of that byte stay indeterminate; an indeterminate value stored stays one | The byte's other bits are taken as 0, and an indeterminate value is stored as 0 bits, in both modes: a gap in detection mode, which reports no `.indetUse` where clang's memory sanitizer reports the use (§5.17) |
 | Expression evaluation order | Unspecified | Fixed left-to-right (elaborator makes all side-effecting subexpressions explicit before evaluation) |
+| The sign and payload of a NaN a floating operation gives (`0.0 / 0.0`, a NaN plus a NaN, `-` of a NaN) | Unspecified: Annex F does not say which NaN an operation gives, nor its sign | x86-64 SSE's, on the bits: a NaN operand propagates, quieted, of two the left operand's, but the right one's under `x += y` and `x *= y` when `x` already has the operation's type; an invalid operation on no NaN gives the default NaN, negative and quiet (`0xffc00000`, `0xfff8000000000000`); unary `-` flips the sign bit only. Clang's `-O0` agrees but where the right operand of `+` or `-` is a product, as in `a + b * b`; gcc's `-O0` keeps the other operand's NaN of two under `+` or `*` in some operand forms (§5.23). In a static's initializer, which gcc and clang fold at translation time, an invalid operation gives the positive default NaN, as both give it (`0x7fc00000`, `0x7ff8000000000000`; §5.23) |
 | `malloc(0)`, a `calloc` with a zero factor, and `realloc(p, 0)` | Implementation-defined (7.22.3) | A request of size zero is a unique non-null block of no bytes, out of bounds to dereference and fine to free; `realloc(p, 0)` frees `p` and gives null — as glibc and the address sanitizer settle them (§5.15) |
 | A `malloc`, `calloc` or `realloc` request over 16 MiB, or one that takes the live allocated blocks' total over 16 MiB | Defined: any allocation may give a null pointer (7.22.3), and gcc, clang and the address sanitizer give a block | A null pointer (`heapNew`, `maxObj`, `Mem.heapLive`), so the result differs from every native build: a program that checks it takes its own null path, one that does not traps where it uses the null pointer (§5.15) |
 | Right-shift of negative signed integer | Implementation-defined | Arithmetic (sign-extending) shift on every signed type, since `x86_64.arithRShift = true` |
@@ -663,7 +665,7 @@ under):
 |---|---|
 | `UnboundVar name` | a `var` (or `call`) name not in `ctx.vars` / `ctx.funcs` |
 | `UnknownEnum name` | an `enumConst` not in `enumConsts`, or an `enum` `CType` whose tag is not in `enumTypes` |
-| `NotScalar ty` | a type that is not an integer where one is required: an arithmetic operand (a pointer only under `+` and `-`, or `<`, `<=`, `>` and `>=` against a pointer, §5.2), an index, an index base other than an array or a pointer, a switch controlling expression (6.8.4.2p1); or an array as an assignment destination (6.5.16p2); or a void expression's value used (6.3.2.2p1, §5.12; beside `==` or `!=` it is `BadOperands`) |
+| `NotScalar ty` | a type that is not an integer where one is required, nor floating where an arithmetic type is: an arithmetic operand (a pointer only under `+` and `-`, or `<`, `<=`, `>` and `>=` against a pointer, §5.2), an index, an index base other than an array or a pointer, a switch controlling expression that is not floating (6.8.4.2p1); or an array as an assignment destination (6.5.16p2); or a void expression's value used (6.3.2.2p1, §5.12; beside `==` or `!=` it is `BadOperands`) |
 | `NotArithmetic ty` | reserved; not currently produced by any `typeOf` case |
 | `NotLvalue e` | the left-hand side of an `assign` is not a `var`, `index`, or `deref`, or the operand of `&` is not a `var`, `index` or `deref` (§5.2) |
 | `ArityMismatch callee expected got` | a `call`'s argument count doesn't match the callee's parameter count |
@@ -674,7 +676,7 @@ under):
 | `AssignToConst target` | an `assign` or `incdec` whose target (a `var`, `index`, or `deref`) has `const`-qualified type — see §5.2 |
 | `NotPointer ty` | unop `*`'s operand is not a pointer (§5.2) |
 | `NotAssignable want got` | a non-array, non-arithmetic, non-pointer-compatible assignment/initialization/argument/return pairing (§5.2) |
-| `BadOperands op l r` | `==`/`!=`, or `?:`'s arms, between operand types that are neither both arithmetic nor pointer-compatible; or `-`, `<`, `<=`, `>` or `>=` between two pointers whose pointees are not compatible (§5.2) |
+| `BadOperands op l r` | `==`/`!=`, or `?:`'s arms, between operand types that are neither both arithmetic nor pointer-compatible; or `-`, `<`, `<=`, `>` or `>=` between two pointers whose pointees are not compatible (§5.2); or a floating operand of `%`, `&`, `|`, `^`, `<<`, `>>`, `~` or their compound assignments (6.5.5p2, 6.5.7p2, 6.5.10p2 to 6.5.12p2, 6.5.3.3p1), a floating `switch` controlling expression (6.8.4.2p1, `switch` with `l` = `r`), or a floating integer side of a pointer's `+`, `-`, `+=`, `-=` or subscript (6.5.6p2, 6.5.2.1p1, `[]`) (§5.23) |
 | `DuplicateCase v` | two switch case constants equal after conversion to the switch's own promoted controlling type (6.8.4.2p3) |
 | `DuplicateDefault` | a switch with more than one `default` label (6.8.4.2p3) |
 | `NotConstant e` | a case label or `_Static_assert` condition that is not an integer constant expression, or whose evaluation traps or overflows (6.6p4, p6; §5) |
@@ -1012,7 +1014,9 @@ library function points into, in detection mode, by `runStrCopy` and
 `ctypeArg`, a character handling function's argument neither `EOF` nor
 an `unsigned char` value in detection mode, by `runCtype`, and
 `convRange`, an `atoi` value `int` cannot represent in detection mode, by
-`runStrto` (§5.22). `indetUse`, `mallocIndet` and `reallocIndet` are
+`runStrto` (§5.22), and `floatRange`, a floating value converted to an
+integer type that cannot represent it in detection mode, by `runFltConv`
+(§5.23). `indetUse`, `mallocIndet` and `reallocIndet` are
 one use of an indeterminate value, named by the storage its never-written
 bytes were read from: a declared object's (entry 11), a block `malloc` gave
 (180), or the bytes `realloc` added past the old block (181) (§5.15).
@@ -1057,6 +1061,7 @@ bytes were read from: a declared object's (entry 11), a block `malloc` gave
 | `overlap` | 100 | 7 | trap in both modes (§5.22) | `runStrCopy` |
 | `ctypeArg` | 113 | 7.4 | trap in detection mode; glibc's table result in defined mode (§5.22) | `runCtype` |
 | `convRange` | 119 | 7.8.2.1, 7.8.2.2, 7.8.2.3, 7.8.2.4, 7.22.6.1, 7.22.6.2, 7.22.1 | trap in detection mode; glibc's value in defined mode (§5.22) | `runStrto` |
+| `floatRange` | 17 | 6.3.1.4 | trap in detection mode; plain gcc's `-O0` value in defined mode (§5.23) | `runFltConv` |
 
 The other `Trap` constructors (`unboundVar`, `unknownFunction`,
 `unknownLabel`, `notCore`, `unrepresentableLiteral`) are constraint
@@ -1239,7 +1244,8 @@ location.
   rejected; `auto` and `register` at file scope, more than one storage
   class, and `_Thread_local` are rejected.
 - **Initializers.**  A static's initializer is a constant expression
-  (6.7.9p4): an integer constant expression for an integer type, and a null
+  (6.7.9p4): an integer constant expression for an integer type, or an
+  arithmetic constant expression for an arithmetic one (§5.23), and a null
   pointer constant or an address constant for a pointer: the address of a
   static object or of a part of one, by `&` or an array's decay, plus or
   minus an integer constant expression, through pointer casts (6.6p9).
@@ -2974,8 +2980,8 @@ translation units, which the front end links by name into one program
   information on its parameters (6.7.6.3p14), and is accepted.  Its result
   type goes to the definition (`CFunc.npRets`, `np_rets`); `validate`
   rejects a definition whose result is not compatible with it, or one
-  with a parameter the default argument promotions change, a `char` or a
-  `short` (`ConflictingTypes`, 6.7.6.3p15).  A definition `T g() {...}` has
+  with a parameter the default argument promotions change, a `char`, a
+  `short` or a `float` (`ConflictingTypes`, 6.7.6.3p15).  A definition `T g() {...}` has
   no parameters, and is a declaration without a prototype (6.9.1p7).  The
   front end marks a direct call `"noproto": true` when the declaration of
   the callee visible at it has no prototype, its composite type with the
@@ -2992,7 +2998,8 @@ translation units, which the front end links by name into one program
   visible; the allocation functions keep §5.15's rule.
 - **The mismatch traps.**  A call through such a declaration passes its
   arguments with the default argument promotions (6.5.2.2p6): an integer
-  type's promotion, an array or function decayed (`argPromote`).  The
+  type's promotion, a `float` a `double`, an array or function decayed
+  (`argPromote`).  The
   elaborator compares them with the definition's parameters before the
   run (`matchNp`): a call that matches in number and in every type is a
   `call`, its arguments converted as through the prototype, which changes
@@ -3239,8 +3246,8 @@ any call depth (C11 5.1.2.2).
   `quick_exit` are not declared, so a call of one is the undeclared-name
   rejection.
 - **Standard headers.**  `frontend/include` holds `stdio.h`, `stdlib.h`,
-  `string.h`, `stddef.h`, `limits.h`, `stdbool.h`, `stdint.h`, `errno.h`, `ctype.h`,
-  `locale.h` and `iso646.h`, written for this repo
+  `string.h`, `stddef.h`, `limits.h`, `float.h`, `stdbool.h`, `stdint.h`, `errno.h`,
+  `ctype.h`, `locale.h` and `iso646.h`, written for this repo
   (MIT), nothing copied from a C library, and the front end's preprocessor
   searches it with `-isystem frontend/include` (§5.19, §8).  Their types
   and macro values are glibc's on x86-64 (`size_t` `unsigned long`,
@@ -3277,7 +3284,8 @@ any call depth (C11 5.1.2.2).
   end but as the last step (`&t.a[n]`, an address constant, 6.6p9) is
   rejected, and `offsetof` in a unit that does not include `stddef.h` is
   `RejectUnsupported(offsetof undeclared)`; `limits.h`
-  5.2.4.2.1's macros; `stdbool.h` `bool`, `true`, `false` and
+  5.2.4.2.1's macros; `float.h` 5.2.4.2.2's macros but `LDBL_`'s, with
+  gcc's x86-64 values (§5.23); `stdbool.h` `bool`, `true`, `false` and
   `__bool_true_false_are_defined`; `stdint.h` 7.20's exact-width,
   least-width, fast, pointer and greatest-width types with their limits,
   `PTRDIFF_MIN` to `WCHAR_MAX`, `SIG_ATOMIC_MIN`, `SIG_ATOMIC_MAX`,
@@ -3289,8 +3297,9 @@ any call depth (C11 5.1.2.2).
   expands to.
   `tests/oracle/std_headers.c` checks every value and type, that the
   streams, `offsetof` and the eleven are macros, and each of the eleven's
-  expansion, spelled by `#`, against glibc and gcc's and clang's own
-  `iso646.h`.  Each declares
+  expansion, spelled by `#`, and each `float.h` floating macro's bits,
+  read by `memcpy`, against glibc and gcc's and clang's own `iso646.h`
+  and `float.h`.  Each declares
   only what the semantics provides, so a call of anything else is the
   undeclared-name rejection.  No function a header declares names a
   parameter, so a program's macro (`#define status 3`) cannot change a
@@ -3638,7 +3647,7 @@ there.
   complete object type (6.5.2.2p4); gcc and clang reject it too.
 - **Rejected in a printf format**, each `BadFormat <callee>
   "<specification>: <reason>"`: a floating conversion, `f F e E g G a A`
-  or the `L` length (`a floating conversion`: no floating types yet); `n`
+  or the `L` length (`a floating conversion`: not modeled yet); `n`
   (`the n conversion`); any other conversion byte (`no conversion <c>`);
   a format ending inside a specification (`the format ends inside a
   conversion specification`); `l` with `c` or `s` (`wide characters`);
@@ -4405,6 +4414,331 @@ DEFINED vector gives `atoi` a value out of `int`, a ctype function a value
 out of range or `abs` a minimum, since a DEFINED vector runs without a
 trap in detection mode; those stay `runStrto`'s and `runCtype`'s.
 
+## 5.23 Floating point
+
+ADR `0041-floats.md`.  `float` and `double` are the real floating types
+(C11 6.2.5p10), binary32 and binary64 (Annex F, F.2).
+
+- **Types.**  The front end gives `float` and `double` as `"float"` and
+  `"double"`, a const one as `{"const": true, "type": "float"}`, through a
+  typedef as any type; they are `CType.float false` and `CType.float
+  true`.  `long double` is rejected as `RejectLongDouble`, there being no
+  80-bit floating type to translate it to, and any `_Complex` type as
+  `RejectComplex`; a typedef of either, or of a struct with such a member,
+  carries that reason after its name.
+- **Constants.**  A floating constant (6.4.4.2), decimal or hexadecimal,
+  is read exactly from its text and rounded once, to nearest, ties to
+  even (F.5), to its own type: `double` with no suffix, `float` with `f`
+  or `F`, straight from the text, never through `double`, so
+  `1.00000005960464477550f` is `0x3f800001`, where rounding through
+  `double` gives `0x3f800000`.  A subnormal result is kept.  The front
+  end emits `{"kind": "fltlit", "type": "double", "bits": N}`, N the bit
+  pattern, so no floating value passes through JSON text; it is
+  `CExpr.fltlit dbl bits`, of type `CType.float dbl false`, and
+  evaluates to `Value.flt dbl bits`.  A constant that rounds to an
+  infinity, or a nonzero one that rounds to 0, is `RejectFloatRange` at
+  the constant, as gcc's `-Woverflow` under `-Werror` rejects it; one
+  with `l` or `L` is `RejectLongDouble`.  A constant is never negative:
+  `-1.5` is unary `-` on `1.5`.
+- **Values.**  A floating value is its bit pattern (`Value.flt`), below
+  2^32 or 2^64, so copying, passing and returning one keeps every bit, a
+  signaling NaN's payload included, as gcc and clang do at `-O0`.  It is
+  zero when its bits but the sign bit are 0, either zero (6.3.1.2).
+- **Sizes and bytes.**  `float` has size 4 and alignment 4, `double` size 8
+  and alignment 8 (ABI 3.1.2), so `struct { char c; double d; float f; }`
+  has size 24, alignment 8, and its members at 0, 8 and 16.  A floating
+  object is stored as the unsigned integer of its size holding its bits,
+  little-endian, so a character type, a union member and `memcpy` see
+  the bytes gcc and clang give (6.2.6.1p4, 6.5.2.3p3).  A floating object
+  never written reads as an indeterminate value (§5.2), and a floating read
+  of a stored pointer's bytes exposes its object as an integer read does
+  (§5.12).
+- **Effective types.**  `float`, `double` and every integer type are
+  distinct for 6.5p7 (§5.14): in detection mode a `float` object read
+  through an `unsigned int` or a `double` lvalue traps `aliasViolation`; a
+  character type reads any of its bytes.
+- **Expressions.**  A floating object is declared, initialized and
+  assigned from an arithmetic value, passed to a parameter and returned
+  from a function of its type, converted as below, and its address taken,
+  its members and elements reached as any object's; a `double` constant
+  is a value of `double`, a `float` one of `float`.  A static's
+  initializer is an arithmetic constant expression, as below.  A
+  floating bit-field is rejected (6.7.2.1p5).
+- **Operators.**  The usual arithmetic conversions (6.3.1.8) with a
+  floating operand convert the other to `double` when either is
+  `double`, else to `float` (`usualFltType`, which `typeOf`'s
+  `arithType` and `conv` share as they share `usualArithType`), an
+  integer rounded once as below; `FLT_EVAL_METHOD` is 0, so a `float`
+  operation is computed in `float`.  `+ - * /` compute a `float` through
+  Lean's `Float32` and a `double` through `Float`, each rounded to
+  nearest even (F.3), and then x86-64 SSE's NaN rules are applied on the
+  bits (`applyFlt`), since Lean canonicalizes NaNs: a NaN operand
+  propagates, quieted, and of two NaNs the left operand's; an invalid
+  operation with no NaN operand (`inf - inf`, `0 * inf`, `0 / 0`, `inf /
+  inf`) gives the default NaN, negative and quiet, `0xffc00000` or
+  `0xfff8000000000000`, but in a static's initializer (`Env.fold`, set
+  by `initStatics`), where it is the positive one, `0x7fc00000` or
+  `0x7ff8000000000000`, as gcc and clang fold it at translation time.
+  Division by zero gives an infinity, or the
+  default NaN for `0 / 0`, never `divByZero`, in either mode; overflow
+  gives an infinity; no floating operation traps (F.9).  Unary `-` flips
+  the sign bit only, so a NaN keeps its payload, quiet or signaling;
+  unary `+` is its promoted operand (6.5.3.3p2), on an integer operand
+  too.  `< <= > >= == !=` compare values: -0 equals +0, and with a NaN
+  operand each is false but `!=`, which is true (6.5.8p6, 6.5.9p3,
+  F.9.3).  `!`, `&&`, `||`, `?:`'s condition and every statement's
+  condition compare with 0 (`isZero`), so either zero is false and a NaN
+  or a subnormal true.  `?:` with arithmetic arms has their common type
+  (6.5.15p5).  `++`, `--` and `x op= y` (6.5.16.2p3) keep their lowering:
+  `x + 1` with the `int` 1 converted by the usual conversions, `x op y`
+  likewise, and the result converted back to `x`'s type, so `int i = 3;
+  i += 0.5` leaves 3, `float f; f *= 3` multiplies in `float`, and a
+  result out of `x`'s integer type's range traps `floatRange` in
+  detection mode as any conversion does.  An indeterminate operand gives
+  an indeterminate result, a floating divisor too, no value of which is
+  undefined.  Of two NaNs under `+` or `*`, gcc's `-O0` keeps the one
+  its operand order puts first, which depends on the operands' form (a
+  variable, a call, a conversion) and not on their order: `a + b` of two
+  variables keeps `a`'s, `f() * g()` of two calls `g()`'s; clang keeps
+  the left operand's of a binary operator, as the semantics does (§5
+  deviation table), but where the right operand of `+` or `-` is a
+  product.  In `x += y` and `x *= y` clang keeps `y`'s when `x` already
+  has the operation's type, and the semantics does too: the elaborator
+  lowers them to `y + x` and `y * x` (`compBin`).  There gcc keeps `y`'s
+  when `y` is a call or a conversion, `x`'s when it is a variable, and
+  when it is an array element `y`'s if `x` is one too and `x`'s if `x`
+  is a static.  When `x` is converted, `float x; x += d`, and under `-=`
+  and `/=`, the semantics and clang keep `x`'s.  One form measured
+  agrees with neither compiler: in `a + b * b` of variables both keep
+  the product's NaN and the semantics `a`'s; in `a - b * b` and
+  `a -= b * b` clang keeps the product's and gcc, as the semantics,
+  `a`'s.  On operands read from volatile objects (`runFltMatrix`), both
+  compilers keep the left NaN of two of one type under each of `+ - *
+  /`, and of a `float` plus a `double`; of a `double` plus a `float`,
+  gcc keeps the `float`'s, widened, and clang the left.
+- **Rejections.**  `%`, `&`, `|`, `^`, `<<`, `>>` and `~` with a floating
+  operand, and their compound assignments, a `switch` whose controlling
+  expression is floating (6.8.4.2p1), and pointer arithmetic, `+=`, `-=`
+  or a subscript whose integer side is floating (6.5.6p2, 6.5.2.1p1) are
+  `BadOperands op l r` with the operand types (`l` = `r` for `~` and
+  `switch`, `op` `[]` for a subscript).
+- **Conversions.**  Every integer type converts to both floating types,
+  both to every integer type, and each to the other, implicitly at an
+  assignment, an initialization, a prototyped argument and a return
+  (6.5.16.1p1: any arithmetic source into any arithmetic destination),
+  and by a cast (6.5.4); the elaborator makes each implicit one a cast
+  wherever the two types differ.  A cast between a pointer and a floating
+  type is `BadCast` (6.5.4p4), and a pointer is not assignable to a
+  floating object nor a floating value to a pointer (`NotAssignable`).
+  An indeterminate value converted stays one.
+  - An integer to a floating type is rounded once, to nearest even,
+    straight to that type (6.3.1.4p2, F.4), never a `float` through
+    `double`: `(float)16777217` is `0x4b800000`, and `(float)` of the
+    `unsigned long long` `0x8000008000000001` is `0x5f000001`, where
+    rounding through `double` gives `0x5f000000`.  `intToFlt` converts
+    through Lean's `Int64` or `UInt64` conversion to `Float32` or
+    `Float`, each one correctly rounded conversion.
+  - `float` to `double` is exact; `double` to `float` rounds to nearest
+    even, a value past `float`'s greatest an infinity (6.3.1.5, F.6),
+    never a trap.  A NaN is converted on its bits, since Lean's floating
+    operations canonicalize NaNs, as SSE's `cvtss2sd` and `cvtsd2ss`
+    give it: quieted, its sign kept, its payload shifted left 29 bits to
+    `double`, or its top 22 payload bits kept to `float` (`fltToFlt`).
+  - To `_Bool` (6.3.1.2) a floating value gives 0 when it compares equal
+    to 0, either zero, and 1 otherwise, a NaN and an infinity included;
+    never a trap.
+  - A floating value to another integer type gives its integer part,
+    toward zero, computed exactly from the bits (`fltTrunc`), when the
+    type can represent it (6.3.1.4p1).  When it cannot, or the value is
+    an infinity or a NaN, the behavior is undefined (J.2 17): detection
+    mode traps `floatRange` at the conversion, as clang's
+    `-fsanitize=float-cast-overflow` reports it, and defined mode gives
+    plain gcc's `-O0` value (`fltToInt`), measured natively: gcc's
+    `cvttss2si` or `cvttsd2si` gives the least value of its width out of
+    range, at 32 bits for `int` and the narrower types, then reduced
+    modulo the type's width, and at 64 bits for `unsigned int`, `long`
+    and `long long`, then reduced; an `unsigned long` or `unsigned long
+    long` from 2^63 up, +inf included, converts the value less 2^63 and
+    adds 2^63 back.  So `(int)` of a NaN is -2147483648, `(short)1e10`
+    0, `(unsigned)-1.0` 4294967295, `(unsigned long)` of 2^64 0.
+    Plain clang's `-O0` gives 2^63 for `unsigned long` and `unsigned long
+    long` from 2^64 up and of +inf, and gcc's value everywhere else; the
+    test lists those rows.
+- **Calls.**  A floating parameter takes its argument converted to its
+  type, an integer one included, and a floating result is returned
+  converted to the function's type (6.5.2.2p7, 6.8.6.4p3).  The default
+  argument promotions (6.5.2.2p6) make a `float` a `double`
+  (`argPromote`): an argument past a prototype's parameters, as in
+  `printf`'s `...`, is cast to `double` (`castArgsAt`), so `printf("%d",
+  f)` with a `float` `f` is `BadFormat` as for a `double`, and printf's
+  floating conversions stay rejected (`a floating conversion`).  A call
+  through a declaration without a prototype passes each argument
+  promoted: it is a call through the definition's prototype when every
+  promoted argument's type is its parameter's (`matchNp`), so a `float`
+  to a `double` parameter is defined, and otherwise traps `argType` on
+  its line, as a `float` to an `int` parameter or an `int` to a `double`
+  one does (§5.19).  A definition with a `float` parameter and a
+  declaration of it without a prototype are `ConflictingTypes`
+  (6.7.6.3p15), the promotions changing that parameter.
+- **`float.h`.**  The repo's own header (`frontend/include/float.h`)
+  gives gcc's x86-64 values (5.2.4.2.2): `FLT_RADIX` 2, `FLT_ROUNDS` 1,
+  `FLT_EVAL_METHOD` 0, `DECIMAL_DIG` 21, and for `FLT_` and `DBL_` each
+  of `MANT_DIG`, `DIG`, `DECIMAL_DIG`, `MIN_EXP`, `MIN_10_EXP`,
+  `MAX_EXP`, `MAX_10_EXP`, `HAS_SUBNORM` as integer constants and `MAX`,
+  `EPSILON`, `MIN`, `TRUE_MIN` as hexadecimal floating constants of
+  their own type, `FLT_MAX` `0x1.fffffep+127F`.  No `LDBL_` macro, as
+  `long double` is rejected.
+- **Constant expressions.**  A static of arithmetic type takes an
+  integer constant expression, folded to its value as before, or an
+  arithmetic constant expression (6.6p8, `arithConst`): integer constant
+  expressions and floating constants under the operators a floating
+  operand takes, `?:` among them, and casts between arithmetic types, so
+  `static double d = 1.0 / 3;`, `static float f = 2;`, `static int i =
+  2.5 * 2;` and `static double t = 1 ? 0.5 : 2.0;`.  The
+  elaborator keeps it as its elaborated expression, cast to the static's
+  type, and `initStatics` evaluates it with `evalExpr` before the run,
+  so its value is the run's by construction, but for an invalid
+  operation's NaN below (F.8.5's translation-time evaluation gives the
+  same in round to nearest).  One whose evaluation
+  traps, whose integer arithmetic overflows (6.6p4), or whose value is
+  outside the integer type it converts to (`fltFits`), as `static int i
+  = 1e10;`, is `NotConstantInit`.  A `?:` there, each operand an
+  arithmetic constant expression (6.6p3, p8), is replaced by its chosen
+  arm cast to the arms' common type (6.5.15p5, `foldICE`), the arm not
+  chosen not evaluated, as the run chooses it.  In an integer constant
+  expression (6.6p6), an array length, a `case` label, an enumerator, a
+  bit-field width or a `_Static_assert`, a floating constant may only be
+  a cast's immediate operand (`iceType`): `int a[(int)2.5]` has length
+  2, and `case (int)3.9:` is 3; a value outside the cast's integer type
+  (`(int)1e10`) is not constant, nor is `(int)(2.5 * 2)` or `(int)-2.5`,
+  each rejected as any non-constant there is (`NotConstant`, or the
+  front end's reason for a length, an enumerator or a width).  An
+  invalid operation in a static's initializer, `0.0 / 0.0`, gives the
+  positive default NaN `0x7ff8000000000000` (`Env.fold`), as gcc and
+  clang fold it at translation time; a static's initializer has no other
+  source of NaNs, so `-(0.0 / 0.0)`, `0.0 / 0.0 + 1` and `(float)(0.0 /
+  0.0)` come out as both fold them too.
+- **Output.**  A run's floating result prints as `FLOAT 0x` and its bits
+  in 8 or 16 lowercase hexadecimal digits, alone or as a member of a
+  struct or union result.
+- **Rendered C.**  `float` and `double` render as themselves.  A floating
+  constant renders as a hexadecimal one of the same bits, `0x1.8p+0`,
+  with `f` for a `float`; a subnormal as `0x0.` and its digits at
+  `p-1022` or `p-126`, zero as `0x0p-1022` or `0x0p-126f`; so the render's re-parse
+  gives the same bits.
+
+Tests: `tests/locations/floats.c` (`runFloats`): float and double objects
+copied, passed and returned with their bits, a signaling NaN's payload
+included, an array of `double`, the struct's layout, each byte through
+`unsigned char *`, a union of `float` and `unsigned int` and one of
+`double` and `unsigned long long`, every case checked against gcc and
+clang at `-O0` through a driver; in detection mode, the `unsigned int` and
+`double` reads of a `float` trapping on their lines and the `unsigned
+char` read not; a floating result printed alone and as a member; the
+rejections.  `tests/locations/fltconsts.c` (`runFltConsts`): 20 `double`
+and 12 `float` constants, decimal and hexadecimal, subnormal, greatest
+finite, ties and the `float` constant double rounding would change, each
+one's bits as gcc and clang give them at `-O0`; the elaborated render
+compiling with gcc, and its re-parse giving the same bits.
+`tests/locations/fltconv.c` (`runFltConv`): each of the 12 integer
+types' least and greatest values, 0, 1 and -1 to `float` as an argument
+and to `double` by a cast; the rounding cases above and ties; `float` to
+`double` and back with subnormals, infinities, -0 and NaN payloads built
+by `memcpy`; `double` to `float` with `DBL_MAX`, subnormals, ties and NaN
+payloads; ±0, a NaN, a subnormal and an infinity to `_Bool`; 22 `double`
+and 14 `float` values, in range, at the edges and out of range, an
+infinity and a NaN, to each of the 11 other integer types by return,
+initialization, assignment, argument and cast.  Every case's defined-mode
+result is gcc's and clang's at `-O0` through a driver, clang's ten
+differing rows listed by name in `clangVals`; in detection mode each
+out-of-range case traps `floatRange` on its conversion's line and every
+other gives its defined-mode result.
+`tests/locations/fltops.c` (`runFltOps`): `+ - * /` and the six
+comparisons on every pair of 14 `float` and 14 `double` values (each
+zero, 1, -1.5, 2^24 or 2^53, 3, 0.1, each infinity, quiet and signaling
+NaNs of either sign with payloads, the least subnormal and the greatest
+finite), so two NaNs in both orders under each operator; each value as
+the condition of `if`, `!`, `&&`, `||`, `?:`, `while`, `for` and `do`;
+and operands of different types, `16777216.0f + 1`, `0.0 * -1`, `inf -
+inf`, `0 / 0`, `1 / 0`, unary `-` and `+` of NaNs, `?:` with `int` and
+`double` arms, `++` and `--` on `float` and `double`, `int i; i += 0.5`,
+`float f; f *= 3` and mixed comparisons; and compound assignment on two
+NaNs (`comp`, 36 rows): `+=` and `*=` to a local, a member, through a
+pointer, to an array element and to a static, from a call, a variable,
+an element, a conversion and a product, the value used, `x` converted,
+`-=` and `/=`.  Every result is returned as its bits or as an integer
+and is clang's at `-O0` through a driver, and gcc's but for the rows
+`gccVals` lists, two NaNs under `+` or `*` in a form gcc orders the
+other way; the named rows are checked against their bits too, and
+detection mode gives the same results.  The rejections above, each for
+its reason.
+`tests/locations/fltcalls.c` (`runFltCalls`): `float` and `double`
+parameters and results, an `int` argument to either, a `float` through a
+declaration without a prototype to a `double` parameter; 17 statics with
+arithmetic constant initializers (`1.0 / 3`, `2` to `float`, `2.5 * 2`
+to `int`, `0.1` to `float`, an overflow to an infinity, a tie to -0,
+comparisons and `!`, an array and a struct) and eight with `?:` (a
+floating condition, arms of two types, an arm out of `int`'s range not
+chosen, at block scope), two of them checked elaborated to their chosen
+arm; `(int)2.5` as an array
+length, `case (int)3.9:`, `(unsigned char)1.5` and `(_Bool)0.5` in labels,
+enumerators, a bit-field width and a `_Static_assert`; each `float.h`
+macro, the floating ones' bits.  Every result is gcc's and clang's at
+`-O0` through a driver, each compiler with its own `float.h`, but the row
+`foldVals` lists, `0.0 / 0.0` in a static's initializer; detection mode
+gives the same results.  A `float` to an `int` parameter and an `int` to
+a `double` one without a prototype trap `argType` on their lines; a
+`float` past `printf`'s format is cast to `double`; the rejections above,
+each for its reason.  `runFltMatrix`, the operator and conversion
+matrix: 23 values of each floating type (each zero and infinity, quiet
+NaNs of either sign with payloads 1 and the greatest, the least and
+greatest subnormal and normal, 1 and its neighbours, ±2^31, ±2^63, 2^53 ±
+1 and 2^24 ± 1 as the type rounds them); every ordered pair of one type
+under `+ - * / < <= > >= == !=`, each value under unary `-`, `+` and `!`,
+to each of the 12 integer types and to the other floating type, a `float`
+with a `double` under `+` and `<` in either order, and each integer
+type's boundary values to `float` and to `double`: 13546 cases, each
+evaluated by `evalExpr` in defined mode and printed by one C driver that
+reads each operand from a volatile object set from its bits by `memcpy`,
+so no compiler folds it, and prints a floating result's bits (`%08x`,
+`%016llx`) or an integer one (`%lld`, `%llu`).  gcc and clang at `-O0`
+give every result but the rows of two named tables: `clangVals`, the
+eight conversions to `unsigned long` and `unsigned long long` of +inf and
+of the greatest finite value, 2^63 on clang, where the semantics follows
+gcc; and `gccVals`, the 16 rows of a `double` NaN plus a `float` NaN,
+where gcc keeps the `float`'s and the semantics, as clang, the left.
+Detection mode gives the same results but on the 266 conversions out of
+an integer type's range, an infinity or a NaN included, which trap
+`floatRange`; a third build, clang with `-fsanitize=float-cast-overflow`
+recovering, reports exactly those rows, each by its own source line, and
+no conversion to `_Bool` or between `float` and `double`.  For each
+ordered pair of `float`, `double` and the 12 integer types with a
+floating one, under `+ - * / < ==` and `?:` (364 cases), `typeOf` gives
+the type `_Generic` gives on both compilers.  `tests/oracle/std_headers.c`
+(`test_std_headers_agree`) prints each `float.h` macro, the floating
+ones' bits by `memcpy`, compared with gcc's and clang's builds.
+`tests/test_frontend.py`: `test_float_types`, `test_float_type_rejects`,
+`test_float_constants`, `test_float_constant_rejects` and
+`test_unary_plus`.
+
+The corpus has three floating programs, each run by `scripts/lean_diff.sh`
+against the five builds.  `float_sums` sums `1/k` for `k` up to `|x| % 200
++ 1` in `float` and in `double`, forward and backward, by `+=` with
+`1.0f / (float)k` and `1.0 / k`, so each order's rounding is the
+operators' above, and hashes the four sums' bits read by `memcpy` into
+`unsigned` and `unsigned long long` objects.  `float_convert` carries `x`
+through `double`, `float` and `unsigned long long` and back, the `float`
+rounding past 2^24, compares the results and converts `x % 4` scaled by
+`1e9` back to `int`: when `x % 4` is 3 or -3 that value is outside `int`'s
+range, and those inputs, `bench/baseline/float_convert.ub.txt`, are
+`float-cast-overflow` under clang's sanitizer build; `runDetectOracle`
+requires each to trap `floatRange`, the trap that label allows.
+`float_bytes` builds a `double` and a `float` from `x`'s bytes through a
+union's `unsigned char` array, widens the `float` to `double`, and takes
+the three apart through `unsigned char *`: exponent fields, `d != d` and
+the sign bit; `x` = -1 gives a NaN of each type, 2147483647 a `float`
+NaN and -2147483648 a `float` -0.
+
 ---
 
 ## 6. Running the differential gate
@@ -4431,6 +4765,16 @@ lake test
 `lake test` compiles and runs `tests/GoldenTests.lean`, which calls
 `scripts/lean_diff.sh` as the final step.  A non-zero exit from the script
 propagates as a test failure.
+
+**The floating matrix:**
+
+`lake test` also runs `runFltMatrix` (§5.23) on every run, not behind
+`LEAN_FULL_MATRIX`: every floating operator and conversion on the special
+values of `float` and `double`, 13546 cases evaluated by `evalExpr`,
+against plain gcc and clang at `-O0` and against clang's
+`-fsanitize=float-cast-overflow` reports, at zero divergence, with the
+rows where gcc and clang differ from each other in two named tables.  It
+collects every divergence before it fails, and takes about 25 seconds.
 
 **In CI** (`lean-differential` job in `.github/workflows/ci.yml`):
 
@@ -4523,28 +4867,30 @@ results give two pass fractions, over every vector not marked `has_ub`,
 and the passes among the vectors not marked `has_ub` of the test cases
 neither rejected nor unsupported over those vectors, then the test cases
 neither rejected nor unsupported whose every vector not marked `has_ub`
-passes, over those with such a vector.  At the pinned commit 145
-vectors pass, 64 are rejected (one of them marked `has_ub`), 12 more are
-marked `has_ub`, and none fails, traps or runs out of fuel: 145/208
-(69.7%) of the vectors not marked `has_ub` pass, 145/145 (100.0%) of
-those of accepted test cases, and 29/29 (100.0%) accepted test cases
+passes, over those with such a vector.  At the pinned commit 149
+vectors pass, 60 are rejected (one of them marked `has_ub`), 12 more are
+marked `has_ub`, and none fails, traps or runs out of fuel: 149/208
+(71.6%) of the vectors not marked `has_ub` pass, 149/149 (100.0%) of
+those of accepted test cases, and 31/31 (100.0%) accepted test cases
 pass every such vector, one passing vector being the undefined `atoi`
 above.  `008_long_run`'s only vector is `76.json.bak`, set aside in the
 corpus, so it has no vectors.
 
 **Rejection reasons.**
 
-- `RejectFloat`: the program names a floating type or writes a floating
-  constant, and the semantics has no floating types.
+- `TypeError.BadFormat`, a floating conversion: the program prints a
+  floating value with `%f` or `%a` or reads one with `scanf`'s `%f`,
+  which formatted input and output do not convert yet (§5.21).  Among
+  them `024_struct_and_static` and `025_struct_and_errno_and_static`,
+  whose static `the_house` sets its floating member by an arithmetic
+  constant expression (§5.23).  Floating
+  types and constants themselves are read (§5.23), so a floating
+  constant is no longer a reason.  A program naming `long double` is
+  rejected as `RejectLongDouble` and one naming a `_Complex` type as
+  `RejectComplex`; no test case at the pinned commit names either.
 - `RejectUnsupported(include <math.h>)`: the program includes `math.h`,
   whose functions are all on floating types, so the repo has no such
   header.
-- `RejectUnsupported(typedef to non-scalar: house_t: RejectFloat)` and
-  `RejectUnsupported(typedef to non-scalar: raw_double_t: RejectFloat)`: a
-  typedef of a struct or union with a `double` member; the front end
-  rejects the member's floating type, and the typedef's reason carries
-  that cause after its name.  A typedef of a struct or union without one
-  is supported.
 - `RejectVLA`: `031_disjoint_arrays`'s `int out[len]`, whose length `len`
   is a parameter, is a variable length array (6.7.6.2p4), and the
   semantics has none.
@@ -4719,9 +5065,10 @@ gcc changed the line (a comment, a macro, a spliced line).  A failure of
 the preprocessor is a rejection, `RejectUnsupported(include <name>)` for
 a standard header the repo has none of and `RejectUnsupported(preprocessor:
 <gcc's message>)` otherwise, at gcc's location.  The current schema version
-is **26** (field `schema_version: 26` in the top-level object); the Lean
-importer accepts only 26 and rejects anything else with an error naming the found and expected
-versions.  Schema v26 gives a `sizeof e` in an integer constant expression
+is **27** (field `schema_version: 27` in the top-level object); the Lean
+importer accepts only 27 and rejects anything else with an error naming the found and expected
+versions.  Schema v27 adds the type names `float` and `double` and the
+floating constant `fltlit` with its bits (§5.23).  Schema v26 gives a `sizeof e` in an integer constant expression
 `vars`, the types of the objects and functions it depends on, each once,
 by which the importer folds it (§5).  Schema v25 adds the optional top-level `names` object, each
 name the front end emitted in place of a source name mapped to that

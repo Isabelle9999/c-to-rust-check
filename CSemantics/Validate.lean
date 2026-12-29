@@ -104,6 +104,7 @@ def callEntry : CExpr → Bool
 -- into e)
 def coreNFExpr : CExpr → Bool
   | .intlit _ _ _ => true
+  | .fltlit _ _   => true
   | .var _        => true
   | .binop _ l r  => coreNFExpr l && coreNFExpr r
   | .unop _ e     => coreNFExpr e
@@ -280,7 +281,7 @@ private def checkExpr (funs : Std.HashMap String CFunc) (libs : List String)
     (scope : List String) (constVars : List String) (fn : String) (curLoc : Option Loc)
     (enumConsts : List String) (enumTypes : List CEnumDef) :
     CExpr → Except (Located ValidationError) Unit
-  | .intlit _ _ _ => .ok ()
+  | .intlit _ _ _ | .fltlit _ _ => .ok ()
   | .var n =>
     if scope.contains n then .ok () else .error ⟨curLoc, .UnboundVar n fn⟩
   | .binop _ l r =>
@@ -533,6 +534,11 @@ private def checkConvExpr (ctx : TyCtx) (enumConsts : List String) (enumTypes : 
       if wp == gp then .ok () else .error ⟨curLoc, .ConversionMismatch fn site want got⟩
     | .ptr _ _, _ | _, .ptr _ _ =>
       .error ⟨curLoc, .ConversionMismatch fn site want got⟩
+    -- a floating value unconverted only into its own floating type
+    | .float w _, .float g _ =>
+      if w == g then .ok () else .error ⟨curLoc, .ConversionMismatch fn site want got⟩
+    | .float _ _, _ | _, .float _ _ =>
+      .error ⟨curLoc, .ConversionMismatch fn site want got⟩
     | _, _ =>
       match resolveIntType enumTypes want, resolveIntType enumTypes got with
       | .ok w, .ok g => if w == g then .ok () else .error ⟨curLoc, .ConversionMismatch fn site want got⟩
@@ -727,8 +733,9 @@ termination_by e => (sizeOf e, 0)
 end
 
 -- C11 6.7.9p4: a static's initializer is a constant expression: an
--- integer constant expression for an integer (6.6p6), a null pointer
--- constant or an address constant for a pointer (6.6p7, p9)
+-- integer constant expression (6.6p6) or an arithmetic constant
+-- expression (6.6p8) for an arithmetic type, a null pointer constant or an
+-- address constant for a pointer (6.6p7, p9)
 private def constOf (ctx : TyCtx) (sn : List String) (enums : List CEnumDef) (ty : CType) (e : CExpr) : Bool :=
   -- a sizeof the importer left unfolded has an operand in error
   let left := ((mapE (m := StateM Bool) (fun x => do
@@ -737,7 +744,8 @@ private def constOf (ctx : TyCtx) (sn : List String) (enums : List CEnumDef) (ty
   match ty with
   -- an address constant here is still a constant, and so is a sizeof left
   -- unfolded; the type checker says why it does not fit
-  | .scalar _ _ | .enum _ _ => (constValue enums e).isSome || addrConst ctx sn enums e || left
+  | .scalar _ _ | .enum _ _ | .float _ _ =>
+      (constValue enums e).isSome || arithConst enums ty e || addrConst ctx sn enums e || left
   | .ptr _ _ => isNullPtrConst enums e || addrConst ctx sn enums e
   -- a list's zeroing leaf
   | _ => match e with | .agg _ [] => true | _ => false
@@ -833,7 +841,7 @@ def validate (prog : CProgram) : Except (Located ValidationError) ValidatedProgr
 
 -- direct callees, as checkExpr walks; an unseq call entry skipped
 def callsE : CExpr → List String
-  | .intlit _ _ _ | .var _ | .enumConst _ => []
+  | .intlit _ _ _ | .fltlit _ _ | .var _ | .enumConst _ => []
   | .call f args | .callNp f args => f :: args.attach.flatMap fun ⟨a, _⟩ => callsE a
   | .binop _ l r | .comma l r | .index l r | .assign _ l r => callsE l ++ callsE r
   | .ternary c t f => callsE c ++ callsE t ++ callsE f
@@ -853,7 +861,7 @@ decreasing_by all_goals first
 -- variables read, as checkExpr walks
 def varsE : CExpr → List String
   | .var n => [n]
-  | .intlit _ _ _ | .enumConst _ => []
+  | .intlit _ _ _ | .fltlit _ _ | .enumConst _ => []
   | .call _ args | .callNp _ args => args.attach.flatMap fun ⟨a, _⟩ => varsE a
   | .binop _ l r | .comma l r | .index l r | .assign _ l r => varsE l ++ varsE r
   | .ternary c t f => varsE c ++ varsE t ++ varsE f
@@ -1021,7 +1029,7 @@ def initStatics (ss : List CStatic) (fs : List CFunc) (libs : List String) :
   let some (m, os, ids) := allocObjs Mem.empty ∅
       (ss.map (fun s => (s.name, s.ty)) ++ fs.map (fun f => (fnObj f.name, fnType f)) ++ ls)
     | throw .OutOfMemory
-  let env : Env := { scalars := ∅, objs := os }
+  let env : Env := { scalars := ∅, objs := os, fold := true }
   let m ← (ss.zip ids).foldlM (fun m (s, b) => do
     let at_ (r : Except Trap Mem) := r.mapError (.StaticTrap s)
     let m ← at_ ((storeBytes m (objPtr m b) (List.replicate (typeSize s.ty) (.byte 0))).mapError memTrap)
@@ -1147,7 +1155,7 @@ private theorem checkExpr_ok {funs : Std.HashMap String CFunc} {libs scope cv : 
     (∀ g ∈ callsE e, funs.contains g ∨ (libs.contains g ∧ (libSig? g).isSome)) ∧
     ∀ x ∈ varsE e, x ∈ scope := by
   match e, h with
-  | .intlit _ _ _, _ | .enumConst _, _ => simp [callsE, varsE]
+  | .intlit _ _ _, _ | .fltlit _ _, _ | .enumConst _, _ => simp [callsE, varsE]
   | .var n, h =>
     simp only [checkExpr] at h
     split at h

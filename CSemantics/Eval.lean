@@ -8,13 +8,17 @@ def toInt : Value → Int
   | .ptr _ p => p.addr
   | .indet _ _ => 0
   | .agg _ _ => 0
+  | .flt _ _ => 0
 
--- zero test used for logical ops and short-circuit; a pointer is zero when null
+-- zero test used for logical ops and short-circuit; a pointer is zero when
+-- null; a floating value when it is either zero, its bits but the sign 0
+-- (6.3.1.2)
 def isZero : Value → Bool
   | .int _ v => v == 0
   | .ptr _ p => p.addr == 0
   | .indet _ _ => false
   | .agg _ _ => false
+  | .flt dbl b => b % 2 ^ (if dbl then 63 else 31) == 0
 
 -- C11 6.3.1.1 integer promotions: ranks below int → promote to signed int
 def promote : Value → Value
@@ -41,9 +45,16 @@ private def ctdiv (a b : Int) : Int :=
 
 private def ctmod (a b : Int) : Int := a - b * ctdiv a b
 
+-- the floating type of a floating value, determinate or not
+def fltTy : Value → Option Bool
+  | .flt d _                => some d
+  | .indet (.float d _) _   => some d
+  | _                       => none
+
 -- C11 6.3.1.8 usual arithmetic conversions (after promotion, rank ≥ int).
 -- usualArithType (Runtime.lean) picks the common result type; shared with
--- Types.lean's convType so the static and dynamic results cannot drift.
+-- Types.lean's convType so the static and dynamic results cannot drift; a
+-- floating operand's by usualFltType, shared with Types.lean's arithType
 def conv (a b : Value) : Value × Value :=
   let a := promote a; let b := promote b
   match intTy a, intTy b with
@@ -53,7 +64,16 @@ def conv (a b : Value) : Value × Value :=
       | .indet _ o => .indet (.scalar ty false) o
       | v        => mkVal ty v.toIntVal
     (to a, to b)
-  | _, _ => (a, b)
+  | _, _ =>
+    match usualFltType (fltTy a) (fltTy b) with
+    | some d =>
+      let to : Value → Value
+        | .flt s x   => .flt d (fltToFlt s d x)
+        | .int _ n   => .flt d (intToFlt d n)
+        | .indet _ o => .indet (.float d false) o
+        | v          => v
+      (to a, to b)
+    | none => (a, b)
 
 -- unified arithmetic for all integer types; a b are already same type ty
 -- C11 6.5p5: in detection mode a signed result outside its type traps
@@ -93,9 +113,46 @@ def applyBinopSame (det : Bool) (op : String) (ty : IntType) (a b : Int) :
              return mkVal ty (Int.ofNat (ua ^^^ ub))
   | _    => throw (.notCore op)
 
-def applyBinop (det : Bool) (op : String) : Value → Value → Except Trap Value
+-- C11 6.5.5, 6.5.6, F.3 on a b of one floating type: + - * / rounded to
+-- nearest even through Float32 or Float, then SSE's NaN rules on the bits,
+-- since Lean canonicalizes NaNs: a NaN operand, the left one first,
+-- propagates quieted, and an invalid operation on none gives the default
+-- NaN, negative and quiet; never a trap (F.9). 6.5.8p6, 6.5.9p3: a
+-- comparison is false with a NaN but for !=, and -0 equals +0. folding a
+-- static's initializer, the default NaN is positive, as gcc and clang
+-- fold it at translation time
+def applyFlt (fold : Bool) (op : String) (dbl : Bool) (a b : Nat) : Except Trap Value := do
+  let q := 2 ^ (if dbl then 51 else 22)
+  let quiet (x : Nat) := if x / q % 2 == 1 then x else x + q
+  -- a float widens exactly, so it compares as a double
+  let (x, y) := (Float.ofBits (.ofNat (fltToFlt dbl true a)), Float.ofBits (.ofNat (fltToFlt dbl true b)))
+  let cmp (r : Bool) : Except Trap Value := return mkVal ⟨true, .int_⟩ (if r then 1 else 0)
+  match op with
+  | "<"  => cmp (decide (x < y))
+  | "<=" => cmp (decide (x ≤ y))
+  | ">"  => cmp (decide (x > y))
+  | ">=" => cmp (decide (x ≥ y))
+  | "==" => cmp (x == y)
+  | "!=" => cmp (x != y)
+  | "+" | "-" | "*" | "/" =>
+    if fltNaN dbl a then return .flt dbl (quiet a)
+    if fltNaN dbl b then return .flt dbl (quiet b)
+    let r := if dbl then
+        let (x, y) := (Float.ofBits (.ofNat a), Float.ofBits (.ofNat b))
+        (match op with | "+" => x + y | "-" => x - y | "*" => x * y | _ => x / y).toBits.toNat
+      else
+        let (x, y) := (Float32.ofBits (.ofNat a), Float32.ofBits (.ofNat b))
+        (match op with | "+" => x + y | "-" => x - y | "*" => x * y | _ => x / y).toBits.toNat
+    let n := if dbl then 0x7ff8000000000000 else 0x7fc00000
+    return .flt dbl (if fltNaN dbl r then (if fold then n else n + 2 ^ (if dbl then 63 else 31)) else r)
+  | _ => throw (.notCore op)
+
+def applyBinop (det fold : Bool) (op : String) : Value → Value → Except Trap Value
   | .int ta a, .int tb b =>
     if ta == tb then applyBinopSame det op ta a b
+    else throw (.notCore "type-mismatch")
+  | .flt da a, .flt db b =>
+    if da == db then applyFlt fold op da a b
     else throw (.notCore "type-mismatch")
   -- D5: an indeterminate divisor traps; any other indeterminate operand
   -- makes the result indeterminate
@@ -111,7 +168,14 @@ def applyBinop (det : Bool) (op : String) : Value → Value → Except Trap Valu
       else if ["<", "<=", ">", ">=", "==", "!="].contains op then
         return .indet (.scalar ⟨true, .int_⟩ false) o
       else return .indet (.scalar ty false) o
-    | _, _ => throw (.notCore "ptr-op")
+    | _, _ =>
+      -- a floating divisor never traps (F.9), so it is not checked
+      match fltTy a with
+      | some d =>
+        if ["<", "<=", ">", ">=", "==", "!="].contains op then
+          return .indet (.scalar ⟨true, .int_⟩ false) o
+        else return .indet (.float d false) o
+      | none => throw (.notCore "ptr-op")
 
 -- C11 6.5.7p3: each operand promoted separately (not conv's common type);
 -- the result has the promoted left operand's type; overflow is checked
@@ -142,10 +206,15 @@ private def evalShift (det shl : Bool) (lv rv : Value) : Except Trap Value := do
 private def evalUnop (det : Bool) (op : String) (v : Value) : Except Trap Value :=
   let v := promote v
   match op with
+  -- a floating value's sign bit flipped, a NaN's payload kept unquieted
   | "-" => match v with
              | .int ty a => checked det ty (-a)
+             | .flt d b  => let s := 2 ^ (if d then 63 else 31)
+                            return .flt d (if b ≥ s then b - s else b + s)
              | .indet ty o => return .indet ty o
              | _         => throw (.notCore "ptr-op")
+  -- 6.5.3.3p2: the promoted operand
+  | "+" => return v
   | "!" => match v with
              | .indet _ o => return .indet (.scalar ⟨true, .int_⟩ false) o
              | v        => return mkVal ⟨true, .int_⟩ (if isZero v then 1 else 0)
@@ -170,9 +239,12 @@ private def ctypeToIntType : CType → Option IntType
 -- void is never loaded or stored (the type checker rejects it), and sizes
 -- as one byte, so its size and alignment are positive; a function type is
 -- never loaded or stored either, and its one byte is what gives a
--- function's block a byte
+-- function's block a byte; a floating object moves as the unsigned integer
+-- of its size, its bits (loadVal, storeVal)
 def chunkOfType : CType → Chunk
   | .scalar it _     => .int it
+  | .float false _   => .int ⟨false, .int_⟩
+  | .float true _    => .int ⟨false, .long_⟩
   | .ptr _ _         => .ptr
   | .enum _ _        => .int ⟨true, .int_⟩
   | .array e _       => chunkOfType e
@@ -258,11 +330,13 @@ private def aliasRank : CType → Option Rank
 -- reverse refused (docs §5.14, deviation table); two pointers whose pointees are
 -- equal (6.7.6.1 gives no counterpart inside, so an int * read through
 -- void ** is refused); two arrays of one length and element; two structs or
--- unions of one tag
+-- unions of one tag; two floating types only of one size, each its own
+-- effective type and no integer's
 def aliasBase : CType → CType → Bool
   | .array e1 n1, .array e2 n2         => n1 == n2 && aliasBase e1 e2
   | .ptr p1 _, .ptr p2 _               => p1 == p2
   | .struct t1 _ _ _, .struct t2 _ _ _ => t1 == t2
+  | .float d1 _, .float d2 _           => d1 == d2
   | a, b => match aliasRank a, aliasRank b with
             | some r1, some r2 => r1 == r2 || (r1 == .char_ && r2 == .plainChar_)
             | _, _             => false
@@ -482,6 +556,7 @@ def loadVal (det : Bool) (mem : Mem) (ty : CType) (p : Ptr) (viaU := false) :
   if let .struct _ size _ _ := ty then
     return .agg ty (← (loadBytes mem p size).mapError memTrap)
   match ← (load mem (chunkOfType ty) p).mapError memTrap, ty with
+  | .int _ v, .float dbl _ => return .flt dbl v.toNat
   | .int it v, _      => return .int it v
   | .ptr q, .ptr pt _ =>
       match (loadBytes mem p (chunkOfType ty).size).toOption.bind wholePtr? with
@@ -526,6 +601,7 @@ def valCells : Value → List Memval
   | .ptr _ q   => encode (.ptr q)
   | .indet ty _ => encode (.indet (chunkOfType ty))
   | .agg _ bs  => bs
+  | .flt dbl b => encode (.int ⟨false, if dbl then .long_ else .int_⟩ b)
 
 -- cells with bs written from off, in place
 def setCells (cs : Array Memval) (off : Nat) (bs : List Memval) : Array Memval :=
@@ -567,6 +643,7 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
   | .intlit v r s => match literalType x86_64 r s v with
       | .some ty => return mkVal ty v
       | .none    => throw (.unrepresentableLiteral v r s)
+  | .fltlit d b => return .flt d b
   | .var n =>
       match env.scalars.get? n with
       | .none            =>
@@ -653,7 +730,7 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
                 (indetOf [lv, rv])
           | none, none =>
               let (lc, rc) := conv lv rv
-              applyBinop env.detect op lc rc
+              applyBinop env.detect env.fold op lc rc
   | .cast ty e =>
       match ty with
       -- a pointer cast keeps address and provenance; an integer gives the
@@ -676,6 +753,13 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
               -- an incomplete struct has alignment 0
               if env.detect && typeAlign pt != 0 && p.addr % typeAlign pt != 0 then throw .misaligned
               return .ptr pt p
+      -- an integer or floating value to a floating type (6.3.1.4p2, 6.3.1.5)
+      | .float d _ => do
+          match ← evalExpr mem env e with
+          | .indet _ o => return .indet ty o
+          | .flt s b   => return .flt d (fltToFlt s d b)
+          | .int _ n   => return .flt d (intToFlt d n)
+          | _          => throw (.notCore "cast-float")
       | _ =>
         match ctypeToIntType ty with
         | .none    => throw (.notCore "cast-array")
@@ -692,6 +776,11 @@ def evalExpr (mem : Mem) (env : Env) : CExpr → Except Trap Value
               if env.detect && it.rank != .bool_ && it.width x86_64 < 64 &&
                   (p.addr : Int) > it.maxVal x86_64 then
                 throw .addrTruncated
+            -- 6.3.1.4p1: out of range in detection mode, an infinity or NaN
+            -- too, traps; defined mode gives gcc's value
+            if let .flt d b := v then
+              if env.detect && !fltFits it d b then throw .floatRange
+              return fltToInt it d b
             return convert x86_64 it v
   | .call _ _      => throw (.notCore "call")
   | .callPtr _ _   => throw (.notCore "callptr")
@@ -961,10 +1050,11 @@ decreasing_by all_goals first
      simp only [Prod.mk.sizeOf_spec, CExpr.index.sizeOf_spec, CExpr.deref.sizeOf_spec] at *
      simp_wf; omega)
 where
-  -- the blocks of the pointer bytes a load at an integer type ty reads at p
+  -- the blocks of the pointer bytes a load at an integer or floating type
+  -- ty reads at p
   fragsAt (mem : Mem) (ty : CType) (p : Ptr) : List BlockId :=
     match ty, loadBytes mem p (typeSize ty) with
-    | .scalar _ _, .ok cells | .enum _ _, .ok cells =>
+    | .scalar _ _, .ok cells | .enum _ _, .ok cells | .float _ _, .ok cells =>
         cells.filterMap fun | .frag q _ => q.prov | _ => none
     | _, _ => []
 

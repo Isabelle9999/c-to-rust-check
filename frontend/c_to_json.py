@@ -8,6 +8,7 @@ import os
 import re
 import subprocess
 import sys
+from fractions import Fraction
 from typing import Any
 
 from pycparser import CParser, c_ast  # type: ignore[import-untyped]
@@ -116,7 +117,8 @@ def _cpp(path: str, incs: list[str] | None = None) -> str:
 
 # ── integer type specifier table ─────────────────────────────────────────────
 # Maps sorted tuple of specifier keywords to canonical JSON type name.
-# Covers all 12 integer types and their C spelling variants, and void.
+# Covers all 12 integer types and their C spelling variants, void, float
+# and double.
 
 _ITYPE_MAP: dict[tuple[str, ...], str] = {
     # void (C11 6.2.5p19): the Lean side decides where it may appear
@@ -160,6 +162,9 @@ _ITYPE_MAP: dict[tuple[str, ...], str] = {
     # unsigned long long
     ("long", "long", "unsigned"): "ullong",
     ("int", "long", "long", "unsigned"): "ullong",
+    # the floating types (C11 6.2.5p10), binary32 and binary64
+    ("float",): "float",
+    ("double",): "double",
 }
 
 # the library functions a program may declare at file scope, the repo's
@@ -549,6 +554,34 @@ def _parse_int_literal(node_type: str, value: str) -> dict:  # type: ignore[type
 
     ival = int(digits, radix)
     return {"value": ival, "radix": radix, "suffix": norm}
+
+
+def _parse_float_literal(text: str) -> tuple[bool, int]:
+    """A floating constant (C11 6.4.4.2), decimal or hexadecimal, read
+    exactly and rounded once, to nearest even, to its own type (F.5): f or F
+    float, none double; whether double, and the bits."""
+    s = text.lower()
+    if s[-1] == "l":
+        raise Reject("RejectLongDouble")
+    dbl = s[-1] != "f"
+    s = s if dbl else s[:-1]
+    base, sep = (16, "p") if s.startswith("0x") else (10, "e")
+    mant, _, exp = s[2 if base == 16 else 0 :].partition(sep)
+    whole, _, frac = mant.partition(".")
+    v = Fraction(int(whole + frac, base), base ** len(frac))
+    v *= Fraction(2 if base == 16 else 10) ** int(exp or "0")
+    if v == 0:
+        return dbl, 0
+    mb, emax = (52, 1023) if dbl else (23, 127)
+    # v in [2^e, 2^(e+1)), e no lower than the least normal's
+    e = v.numerator.bit_length() - v.denominator.bit_length()
+    e = max(e - (v < Fraction(2) ** e), 1 - emax)
+    r = round(v / Fraction(2) ** (e - mb))
+    if r >> (mb + 1):
+        r, e = r >> 1, e + 1
+    if e > emax or r == 0:
+        raise Reject("RejectFloatRange")
+    return dbl, r if r < 1 << mb else (e + emax) << mb | (r - (1 << mb))
 
 
 # ── exporter ──────────────────────────────────────────────────────────────────
@@ -1438,7 +1471,7 @@ class Exporter:
         result: dict = {
             "file": os.path.basename(paths[0]),
             "functions": funcs,
-            "schema_version": 26,
+            "schema_version": 27,
         }
         # one called before its declaration is left out, so validate rejects
         # the call as undeclared (UnknownFunction); one in C is a function
@@ -1669,8 +1702,10 @@ class Exporter:
                 if typedef_name is not None:
                     return {"type": type_str, "typedef": typedef_name}
                 return type_str
-            if any(x in names for x in ("float", "double")):
-                self._reject(coord, "RejectFloat")
+            if "_Complex" in names:
+                self._reject(coord, "RejectComplex")
+            if ns == ("double", "long"):
+                self._reject(coord, "RejectLongDouble")
             if isinstance(node.coord, object):
                 coord = node.coord
             self._reject(coord, f"RejectUnsupported(IdentifierType({names}))")
@@ -2399,8 +2434,17 @@ class Exporter:
     def _expr(self, node: object) -> dict:  # type: ignore[type-arg]
         if isinstance(node, c_ast.Constant):
             ntype = node.type
-            if any(x in ntype for x in ("float", "double")):
-                raise Reject("RejectFloat")
+            if ntype in ("float", "double", "long double"):
+                try:
+                    dbl, bits = _parse_float_literal(node.value)
+                except Reject as e:
+                    self._reject(node.coord, e.args[-1])
+                    raise
+                return {
+                    "bits": bits,
+                    "kind": "fltlit",
+                    "type": "double" if dbl else "float",
+                }
             if ntype == "string":
                 return {"bytes": self._string(node), "kind": "strlit"}
             try:
@@ -2768,6 +2812,8 @@ class Exporter:
         op = node.op
         if op == "-":
             return {"e": self._expr(node.expr), "kind": "unop", "op": "-"}
+        if op == "+":
+            return {"e": self._expr(node.expr), "kind": "unop", "op": "+"}
         if op == "!":
             return {"e": self._expr(node.expr), "kind": "unop", "op": "!"}
         if op == "~":

@@ -600,4 +600,19 @@ PROGRAMS = [
             {"kind": "scalar", "lo": -2147483648, "hi": 2147483647},
         ],
     ),
+    # |x| % 200 + 1 terms: 0 gives one, the full range up to 200
+    (
+        "float_sums",
+        [{"kind": "scalar", "lo": -2147483648, "hi": 2147483647}],
+    ),
+    # x % 4 of 3 or -3 leaves int's range; the top end is one
+    (
+        "float_convert",
+        [{"kind": "scalar", "lo": -2147483648, "hi": 2147483647}],
+    ),
+    # -1 and the top end give NaNs, the bottom a float -0
+    (
+        "float_bytes",
+        [{"kind": "scalar", "lo": -2147483648, "hi": 2147483647}],
+    ),
 ]

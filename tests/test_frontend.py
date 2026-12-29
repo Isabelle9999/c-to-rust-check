@@ -32,15 +32,18 @@ _PROGRAMS = sorted(
 _REJECTIONS = [
     ("goto", "RejectUnsupported(ParseError)"),
     ("preprocessor", "RejectUnsupported(include <setjmp.h>)"),
-    ("float", "RejectFloat"),
+    ("float", "RejectLongDouble"),
     ("flexible", "RejectUnsupported(flexible array member not last)"),
     ("struct", "RejectUnsupported(struct or union defined in a block)"),
     ("vla", "RejectVLA"),
     ("vla_sizeof", "RejectVLA"),
-    ("typedef_float", "RejectUnsupported(typedef to non-scalar: house_t: RejectFloat)"),
+    (
+        "typedef_float",
+        "RejectUnsupported(typedef to non-scalar: house_t: RejectLongDouble)",
+    ),
     ("bitfield", "RejectBitfield"),
     ("label_decl", "RejectUnsupported(label on a declaration)"),
-    ("unsupported", "RejectUnsupported(UnaryOp.op=+)"),
+    ("unsupported", "RejectUnsupported(inline function)"),
     ("volatile", "RejectVolatile"),
 ]
 
@@ -116,14 +119,14 @@ def test_reject(name: str, error: str) -> None:
 
 
 def test_golden_schema_version() -> None:
-    """Every golden JSON must carry schema_version: 26."""
+    """Every golden JSON must carry schema_version: 27."""
     for name in _PROGRAMS:
         golden = os.path.join(_GOLDENS, f"{name}.json")
         with open(golden) as f:
             data = json.load(f)
         assert (
-            data.get("schema_version") == 26
-        ), f"{name}.json missing schema_version: 26"
+            data.get("schema_version") == 27
+        ), f"{name}.json missing schema_version: 27"
 
 
 def test_reject_label_decl_full_message() -> None:
@@ -585,6 +588,149 @@ def test_void_types() -> None:
     assert funcs["g_cvptr"]["body"][0]["expr"]["type"] == "void"
 
 
+_FLOAT_SRC = (
+    "typedef double real;\n"
+    "struct pt { float x; double y[2]; };\n"
+    "static double sd;\n"
+    "real g(float a, const double *p, real r, float *q) {\n"
+    "  float b[4];\n"
+    "  const double k = *p;\n"
+    "  const float c = a;\n"
+    "  return r;\n"
+    "}\n"
+)
+
+
+def test_float_types(tmp_path: Any) -> None:
+    """float and double objects, const ones, pointers to them, arrays and
+    struct members of them, a typedef of one, parameters and a result."""
+    path = tmp_path / "t.c"
+    path.write_text(_FLOAT_SRC)
+    result = subprocess.run(
+        ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)
+    assert data["structs"][0]["fields"] == [
+        {"name": "x", "type": "float"},
+        {"name": "y", "type": {"array": "double", "len": _lit(2)}},
+    ]
+    assert data["statics"][0]["type"] == "double"
+    g = data["functions"][0]
+    real = {"type": "double", "typedef": "real"}
+    assert g["ret"] == real
+    assert [p["type"] for p in g["params"]] == [
+        "float",
+        {"ptr": {"const": True, "type": "double"}},
+        real,
+        {"ptr": "float"},
+    ]
+    assert [s["type"] for s in g["body"][:3]] == [
+        {"array": "float", "len": _lit(4)},
+        {"const": True, "type": "double"},
+        {"const": True, "type": "float"},
+    ]
+
+
+_FLOAT_REJECTS = [
+    ("long double f(void);", "1:13: RejectLongDouble"),
+    (
+        "typedef long double ld;",
+        "1:21: RejectUnsupported(typedef to non-scalar: ld: RejectLongDouble)",
+    ),
+    ("int f(void) { double _Complex z; return 0; }", "1:31: RejectComplex"),
+    ("float _Complex z;", "1:16: RejectComplex"),
+    ("int f(_Complex double z);", "1:23: RejectComplex"),
+]
+
+
+def test_float_type_rejects(tmp_path: Any) -> None:
+    """long double, a typedef of it, and each _Complex spelling, each with
+    its own reason at its declaration."""
+    for i, (src, error) in enumerate(_FLOAT_REJECTS):
+        path = tmp_path / f"t{i}.c"
+        path.write_text(src + "\n")
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+        )
+        assert result.returncode == 2, src
+        want = f"t{i}.c:{error}"
+        assert result.stderr.strip().endswith(want), f"{src}: {result.stderr}"
+
+
+# (text, double, bits): gcc's and clang's bits for each constant
+_FLOAT_CONSTANTS = [
+    ("1.5", True, 0x3FF8000000000000),
+    ("0x1.8p1", True, 0x4008000000000000),
+    (".5e-3", True, 0x3F40624DD2F1A9FC),
+    ("0.1", True, 0x3FB999999999999A),
+    ("0.1f", False, 0x3DCCCCCD),
+    ("1e23", True, 0x44B52D02C7E14AF6),
+    ("4.9406564584124654e-324", True, 1),
+    ("0x1p-1074", True, 1),
+    ("2.2250738585072014e-308", True, 0x0010000000000000),
+    ("1.17549435e-38f", False, 0x00800000),
+    ("0x1p-149f", False, 1),
+    ("3.40282347e38f", False, 0x7F7FFFFF),
+    # through double it would round to 1.0f, 0x3f800000
+    ("1.00000005960464477550f", False, 0x3F800001),
+]
+
+
+def test_float_constants() -> None:
+    """_parse_float_literal: decimal and hexadecimal constants read exactly
+    and rounded once, to nearest even, to their own type, subnormals
+    included."""
+    from c_to_json import _parse_float_literal
+
+    for text, dbl, bits in _FLOAT_CONSTANTS:
+        got = _parse_float_literal(text)
+        assert got == (dbl, bits), f"{text}: {got[0]}, {got[1]:#x}"
+
+
+_FLOAT_CONST_REJECTS = [
+    ("double f(void) { return 1e309; }", "1:25: RejectFloatRange"),
+    ("double f(void) { return 1e-400; }", "1:25: RejectFloatRange"),
+    ("float f(void) { return 3.5e38f; }", "1:24: RejectFloatRange"),
+    ("float f(void) { return 1e-50f; }", "1:24: RejectFloatRange"),
+    ("int f(void) { double x = 1.0L; return 0; }", "1:26: RejectLongDouble"),
+    (
+        "int f(void) {\n  double x;\n  x = 1.0l;\n  return 0;\n}",
+        "3:7: RejectLongDouble",
+    ),
+]
+
+
+def test_float_constant_rejects(tmp_path: Any) -> None:
+    """a constant that rounds to an infinity, a nonzero one that rounds to
+    0, and a long double one, each with its reason at the constant."""
+    for i, (src, error) in enumerate(_FLOAT_CONST_REJECTS):
+        path = tmp_path / f"t{i}.c"
+        path.write_text(src + "\n")
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+        )
+        assert result.returncode == 2, src
+        want = f"t{i}.c:{error}"
+        assert result.stderr.strip().endswith(want), f"{src}: {result.stderr}"
+
+
+def test_unary_plus(tmp_path: Any) -> None:
+    """unary + on an int and on a double, each a unop of its operand
+    (6.5.3.3p1, p2)."""
+    path = tmp_path / "t.c"
+    path.write_text("int f(int x) { return +x; }\ndouble g(double y) { return +y; }\n")
+    result = subprocess.run(
+        ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    fns = json.loads(result.stdout)["functions"]
+    assert [fn["body"][0]["value"] for fn in fns] == [
+        {"e": {"kind": "var", "name": "x"}, "kind": "unop", "op": "+"},
+        {"e": {"kind": "var", "name": "y"}, "kind": "unop", "op": "+"},
+    ]
+
+
 def test_volatile_rejected() -> None:
     """volatile qualifier is always rejected with RejectVolatile."""
     result = subprocess.run(
@@ -860,7 +1006,7 @@ def test_heap_decls(tmp_path: Any) -> None:
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
     assert data["libs"] == ["malloc", "calloc", "realloc", "free"]
-    assert data["schema_version"] == 26
+    assert data["schema_version"] == 27
     calls = [
         e
         for e in _collect_exprs(data["functions"][0])
@@ -1488,7 +1634,7 @@ def test_fn_pointer_types(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 26
+    assert data["schema_version"] == 27
     funcs = {fn["name"]: fn for fn in data["functions"]}
     assert funcs["apply"]["params"][0]["type"] == {"ptr": _FN2}
     assert funcs["pick"]["ret"] == {"ptr": _FN2}
@@ -1774,7 +1920,7 @@ def test_pragma_pack(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 26
+    assert data["schema_version"] == 27
     assert [(s["name"], s.get("pack")) for s in data["structs"]] == [
         ("a", None),
         ("b", 1),
@@ -1954,8 +2100,8 @@ def test_preprocess_rejects(tmp_path: Any) -> None:
     header's quote include not found from its own directory, as the
     native builds find none."""
     (tmp_path / "std.h").write_text("int a;\n#include <setjmp.h>\n")
-    (tmp_path / "plus.h").write_text("int h(void) { return +1; }\n")
-    (tmp_path / "tab.h").write_text("int h(void) {\treturn  +1; }\n")
+    (tmp_path / "plus.h").write_text('int h(void) { return L"a"[0]; }\n')
+    (tmp_path / "tab.h").write_text('int h(void) {\treturn  L"a"[0]; }\n')
     (tmp_path / "sub").mkdir()
     (tmp_path / "sub" / "a.h").write_text('#include "t.h"\n')
     (tmp_path / "t.h").write_text("int t;\n")
@@ -1968,9 +2114,13 @@ def test_preprocess_rejects(tmp_path: Any) -> None:
         ),
         ("#error stop here\n", "t2.c:1:2", "preprocessor: #error stop here"),
         ('#include "std.h"\n', "std.h:2:10", "include <setjmp.h>"),
-        ('#include "plus.h"\n', "plus.h:1:23", "UnaryOp.op=+"),
-        ('#include "tab.h"\n', "tab.h:1:24", "UnaryOp.op=+"),
-        ("int g(void) {\n\t\treturn  1  +  +2;\n}\n", "t6.c:2:18", "UnaryOp.op=+"),
+        ('#include "plus.h"\n', "plus.h:1:22", "wide or UTF string literal"),
+        ('#include "tab.h"\n', "tab.h:1:23", "wide or UTF string literal"),
+        (
+            'int g(void) {\n\t\treturn  1  +  L"a"[0];\n}\n',
+            "t6.c:2:17",
+            "wide or UTF string literal",
+        ),
         (
             '#include "sub/a.h"\n',
             "sub/a.h:1:10",
@@ -2219,7 +2369,7 @@ def test_flexible_member(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 26
+    assert data["schema_version"] == 27
     s, t = data["structs"]
     assert [(m["name"], m.get("flex")) for m in s["fields"]] == [
         ("n", None),

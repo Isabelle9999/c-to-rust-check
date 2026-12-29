@@ -38,6 +38,9 @@ fact_rec                    8      200.1
 ffs32                      47      200.9
 ffs_linear                169      201.9
 flex_buffer                36      205.8
+float_bytes                94      221.1
+float_convert              59      214.3
+float_sums                756      214.7
 fls32                      27      203.0
 fn_apply                  260      204.1
 fn_dispatch               196      205.9
@@ -114,4 +117,4 @@ ub_arith                   11      200.9
 utf8_check                152      211.0
 vec_ops                   715      209.1
 weekday                    18      201.5
-TOTAL                       -    22898.2
+TOTAL                       -    23548.3
