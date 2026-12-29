@@ -87,7 +87,11 @@ private def renderExpr : CExpr → String
   | .intlit i .oct s => "0" ++ String.ofList (Nat.toDigits 8 i.toNat) ++ s
   | .intlit i _ s    => toString i ++ s
   -- a hexadecimal constant of the same bits (6.4.4.2), 0x1.8p+0, f for a
-  -- float; a subnormal 0x0. at the least exponent; never negative
+  -- float; a subnormal 0x0. at the least exponent; never negative; an
+  -- infinity or NaN the builtin math.h's macro is
+  | .fltlit true 0x7ff0000000000000 => "__builtin_huge_val()"
+  | .fltlit false 0x7f800000 => "__builtin_inff()"
+  | .fltlit false 0x7fc00000 => "__builtin_nanf(\"\")"
   | .fltlit d b      =>
       let (m, bias) : Nat × Int := if d then (52, 1023) else (23, 127)
       let e : Nat := b / 2 ^ m
@@ -102,7 +106,8 @@ private def renderExpr : CExpr → String
     -- a function's object (fnObj) as the function, so &f stays &f
     | none    => if n.startsWith "__fn_" then (n.drop 5).toString else n
   | .binop op l r    => "(" ++ renderExpr l ++ " " ++ op ++ " " ++ renderExpr r ++ ")"
-  | .unop op e       => "(" ++ op ++ renderExpr e ++ ")"
+  | .unop op e       =>
+      if fltClass op then op ++ "(" ++ renderExpr e ++ ")" else "(" ++ op ++ renderExpr e ++ ")"
   | .incdec op pos t =>
       if pos == "pre" then "(" ++ op ++ renderExpr t ++ ")"
       else                  "(" ++ renderExpr t ++ op ++ ")"
@@ -288,7 +293,8 @@ private def renderEnumDef (e : CEnumDef) : String :=
 -- then the definitions in order, a packed one between its pragmas; a
 -- flexible array member as T a[]; a header's own left to the real header
 private def renderStructDefs (ds : List CStructDef) : String :=
-  let ds := ds.filter (fun d => (libTag d.name).isNone)
+  -- a library unit's own tags are __lib_ (7.1.3p1), left out with it
+  let ds := ds.filter (fun d => (libTag d.name).isNone && !d.name.startsWith "__lib_")
   let kw (d : CStructDef) := if d.isUnion then "union " else "struct "
   let def_ (d : CStructDef) := kw d ++ d.name ++ " {\n" ++
     String.join (d.fields.zipIdx.map (fun ((n, t), i) => "  " ++
@@ -347,8 +353,8 @@ private partial def armSet (ss : List CStmt) : List CStmt := ss.flatMap fun s =>
 end
 
 -- the real header declaring a library name: a function, a stream or errno;
--- exit is stdlib.h's (7.22.4.4), as strtod, strtof and atof are, though
--- ioFn? names them; the library's checks none; the
+-- exit is stdlib.h's (7.22.4.4), as strtod, strtof and atof are, and 7.12's
+-- functions math.h's, though ioFn? names them; the library's checks none; the
 -- copying functions string.h's, though heapFn? names them
 private def libHeader (n : String) : Option String :=
   if n == "__lib_nonnull" || n == "__lib_ctype" || n == "__lib_int" then none
@@ -361,6 +367,7 @@ private def libHeader (n : String) : Option String :=
   else if n == "exit" || (heapFn? n).isSome ||
       ["abs", "labs", "llabs", "div", "ldiv", "lldiv", "atoi", "atol", "atoll", "strtol", "strtoll",
         "strtoul", "strtoull", "strtod", "strtof", "atof"].contains n then some "stdlib.h"
+  else if ["fabs", "fma", "sqrt", "floor", "ceil", "trunc", "round", "fmod", "pow"].contains n then some "math.h"
   else if (ioFn? n).isSome || ["stdin", "stdout", "stderr"].contains n then some "stdio.h"
   else if n == "errno" then some "errno.h"
   else none
@@ -382,7 +389,7 @@ def render (prog : CProgram) : String :=
   let fns := prog.functions.filter (!·.lib)
   let hs := (prog.libs ++ ((prog.functions.filter (·.lib)).map (·.name)) ++
     ((prog.statics.filter (fun s => s.lib || s.stream.isSome)).map (·.name))).filterMap libHeader
-  let libPart := String.join ((["stdio.h", "stdlib.h", "string.h", "errno.h", "ctype.h", "locale.h"].filter hs.contains).map
+  let libPart := String.join ((["stdio.h", "stdlib.h", "string.h", "errno.h", "ctype.h", "locale.h", "math.h"].filter hs.contains).map
     (s!"#include <{·}>\n"))
   let enumPart := String.join (prog.enums.map renderEnumDef) ++ renderStructDefs prog.structs ++
     String.join (statics.map (fun s => "extern " ++ renderDecl s.ty s.name ++ ";\n")) ++

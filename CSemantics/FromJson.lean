@@ -764,15 +764,15 @@ private def parseLibs? (j : Json) : Except String (List String) := do
     else .ok ()
   return names
 
--- CProgram: schema_version must be exactly 28; checked before any other
+-- CProgram: schema_version must be exactly 29; checked before any other
 -- field; the enumerators come first, for the array lengths and assertions,
 -- then the structs and unions
 instance : Lean.FromJson CProgram where
   fromJson? j := do
     let sv ← match j.getObjVal? "schema_version" with
-      | .error _ => .error "schema_version: missing, expected 28"
+      | .error _ => .error "schema_version: missing, expected 29"
       | .ok v    => v.getInt?
-    if sv ≠ 28 then .error s!"schema_version: expected 28, got {sv}"
+    if sv ≠ 29 then .error s!"schema_version: expected 29, got {sv}"
     else do
     let file      ← j.getObjValAs? String       "file"
     let enums     ← match j.getObjVal? "enums" with
@@ -1038,7 +1038,7 @@ instance : Lean.ToJson CProgram where
   toJson p :=
     let base := [("file",           .str p.file),
                  ("functions",      .arr (p.functions.map toJsonCFunc).toArray),
-                 ("schema_version", .num 28)]
+                 ("schema_version", .num 29)]
     let withEnums := if p.enums.isEmpty then base
       else base ++ [("enums", .arr (p.enums.map toJsonCEnumDef).toArray)]
     let withEnums := if p.structs.isEmpty then withEnums

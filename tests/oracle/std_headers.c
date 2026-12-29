@@ -10,6 +10,7 @@
 #include <locale.h>
 #include <iso646.h>
 #include <float.h>
+#include <math.h>
 /* each macro's value, size and signedness, then each type's size and
    signedness, a line each after its source line's number */
 
@@ -277,6 +278,9 @@ int main(void) {
     B(double, unsigned long long, DBL_MIN);
     B(double, unsigned long long, DBL_TRUE_MIN);
     M(DBL_HAS_SUBNORM);
+    B(double, unsigned long long, HUGE_VAL);
+    B(float, unsigned, INFINITY);
+    B(float, unsigned, NAN);
     M(offsetof(struct off, c));
     M(offsetof(struct off, l));
     M(offsetof(struct off, s));

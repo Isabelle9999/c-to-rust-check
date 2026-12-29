@@ -39,7 +39,7 @@ oracle checks that and the semantics traps it, so
 
 `goto` and labels may appear in either tier, since they are core statements. So may function declarations, several units and the program's own headers.
 
-Six programs use floating-point types: `float_sums`, `float_convert`, `float_bytes`, and the program-level `float_table`, `float_stats` and `float_calc`; `float_convert`'s inputs with `x % 4` of 3 or -3 convert a `double` out of `int`'s range, which clang's sanitizer build reports as `float-cast-overflow`. No program uses variable-length arrays. No function-level program uses `#include <...>` or `main`. A program's preprocessor lines are `#include "x.h"` of its own headers, `#define`, conditionals, include guards and `#pragma pack`; a program-level one may also `#include <...>` the repo's standard headers (`frontend/include`: `stdio.h`, `stdlib.h`, `stddef.h`, `limits.h`, `float.h`, `stdbool.h`, `stdint.h`, `string.h`, `ctype.h`, `locale.h`, `errno.h`), and its native builds compile against glibc's.
+Nine programs use floating-point types: `float_sums`, `float_convert`, `float_bytes`, and the program-level `float_table`, `float_stats`, `float_calc`, `float_roots`, `float_round` and `float_powers`, the last three on `math.h`; `float_convert`'s inputs with `x % 4` of 3 or -3 convert a `double` out of `int`'s range, which clang's sanitizer build reports as `float-cast-overflow`. No program uses variable-length arrays. No function-level program uses `#include <...>` or `main`. A program's preprocessor lines are `#include "x.h"` of its own headers, `#define`, conditionals, include guards and `#pragma pack`; a program-level one may also `#include <...>` the repo's standard headers (`frontend/include`: `stdio.h`, `stdlib.h`, `stddef.h`, `limits.h`, `float.h`, `stdbool.h`, `stdint.h`, `string.h`, `ctype.h`, `locale.h`, `errno.h`, `math.h`), and its native builds compile against glibc's.
 
 A bit-field's declared type in the corpus is `_Bool`, `int`, `signed int` or `unsigned int`; the others are implementation-defined, covered by `tests/locations/bitfields.c`.
 
@@ -104,7 +104,9 @@ The transcripts are the reference set the Lean runner is differentially tested a
 
 Programs whose header says `adapted` contain code derived from third-party
 sources; their notices are in `THIRD_PARTY_NOTICES`. All other programs were
-written for this repository.
+written for this repository. `frontend/lib` holds adapted code too: a library
+unit whose opening comment says `adapted` lists its changes there and has its
+own entry in `THIRD_PARTY_NOTICES`, pinned by `tests/test_corpus.py` as well.
 
 Only permissively licensed code is adapted. An adapted program stays one file
 with no headers: it declares its own typedefs and allocation functions,

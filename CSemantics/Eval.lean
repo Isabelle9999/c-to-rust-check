@@ -203,6 +203,22 @@ private def evalShift (det shl : Bool) (lv rv : Value) : Except Trap Value := do
       else return mkVal lty (a / (2 : Int) ^ b.toNat)
     | _ => return .indet (.scalar lty false) (indetOf [lv])
 
+-- C11 7.12.3's classifications, math.h's macros, as the builtins they
+-- expand to; each a unary operator on a floating operand, not promoted
+def fltClass (op : String) : Bool :=
+  ["__builtin_isnan", "__builtin_isinf_sign", "__builtin_isfinite", "__builtin_signbit"].contains op
+
+-- a classification from the bits: below inf, the infinity's, the
+-- magnitude is finite, above it a NaN's; an infinity's 1 or -1 by its sign
+private def evalClass (op : String) (dbl : Bool) (b : Nat) : Int :=
+  let s := 2 ^ (if dbl then 63 else 31)
+  let inf := if dbl then 0x7ff0000000000000 else 0x7f800000
+  match op with
+  | "__builtin_isnan"      => if fltNaN dbl b then 1 else 0
+  | "__builtin_isinf_sign" => if b % s == inf then (if b ≥ s then -1 else 1) else 0
+  | "__builtin_isfinite"   => if b % s < inf then 1 else 0
+  | _                      => if b ≥ s then 1 else 0
+
 private def evalUnop (det : Bool) (op : String) (v : Value) : Except Trap Value :=
   let v := promote v
   match op with
@@ -225,7 +241,11 @@ private def evalUnop (det : Bool) (op : String) (v : Value) : Except Trap Value 
                return mkVal ty (Int.ofNat (m.toNat - 1 - ua))
              | .indet ty o => return .indet ty o
              | _         => throw (.notCore "ptr-op")
-  | _   => throw (.notCore op)
+  | _   => if !fltClass op then throw (.notCore op) else
+           match v with
+             | .flt d b   => return mkVal ⟨true, .int_⟩ (evalClass op d b)
+             | .indet _ o => return .indet (.scalar ⟨true, .int_⟩ false) o
+             | _          => throw (.notCore "ptr-op")
 
 -- extract IntType from a CType; none for array, enum, ptr, or struct (not
 -- directly scalar)

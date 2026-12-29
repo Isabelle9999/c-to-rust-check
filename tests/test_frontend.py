@@ -119,14 +119,14 @@ def test_reject(name: str, error: str) -> None:
 
 
 def test_golden_schema_version() -> None:
-    """Every golden JSON must carry schema_version: 28."""
+    """Every golden JSON must carry schema_version: 29."""
     for name in _PROGRAMS:
         golden = os.path.join(_GOLDENS, f"{name}.json")
         with open(golden) as f:
             data = json.load(f)
         assert (
-            data.get("schema_version") == 28
-        ), f"{name}.json missing schema_version: 28"
+            data.get("schema_version") == 29
+        ), f"{name}.json missing schema_version: 29"
 
 
 def test_reject_label_decl_full_message() -> None:
@@ -1006,7 +1006,7 @@ def test_heap_decls(tmp_path: Any) -> None:
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
     assert data["libs"] == ["malloc", "calloc", "realloc", "free"]
-    assert data["schema_version"] == 28
+    assert data["schema_version"] == 29
     calls = [
         e
         for e in _collect_exprs(data["functions"][0])
@@ -1637,7 +1637,7 @@ def test_fn_pointer_types(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 28
+    assert data["schema_version"] == 29
     funcs = {fn["name"]: fn for fn in data["functions"]}
     assert funcs["apply"]["params"][0]["type"] == {"ptr": _FN2}
     assert funcs["pick"]["ret"] == {"ptr": _FN2}
@@ -1923,7 +1923,7 @@ def test_pragma_pack(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 28
+    assert data["schema_version"] == 29
     assert [(s["name"], s.get("pack")) for s in data["structs"]] == [
         ("a", None),
         ("b", 1),
@@ -2319,12 +2319,46 @@ _SPLIT_SRC = (
     "}\n"
 )
 
+# a header's macro an argument of another macro, whose later pieces gcc pads
+# to the outer macro's column, before the end of the piece before
+_SPLIT_ROWS = (
+    "#include <limits.h>\n"
+    "#include <math.h>\n"
+    "#define ROW(n, v, u) {n, v, u}\n"
+    "struct row { const char *n; double v; const char *u; };\n"
+    "static const struct row rows[] = {\n"
+    '    ROW("low", 1.0, "m"),\n'
+    '    ROW("top", INFINITY, "kg"),\n'
+    '    ROW("none", NAN, "s"),\n'
+    '    ROW("top", INT_MAX, "kg"), ROW("two", INT_MIN, "g"),\n'
+    "};\n"
+    "double f(int i) { return rows[i].v; }\n"
+)
+
+_SPLIT_ARGS = (
+    "#include <errno.h>\n"
+    "#include <math.h>\n"
+    "#include <stdio.h>\n"
+    '#define P(x) printf("%a\\n", x)\n'
+    '#define Q(x) printf("%d\\n", x)\n'
+    "struct s { int x; int y; };\n"
+    "#define S(a, b) {a, b}\n"
+    "int main(void) {\n"
+    "    P(NAN);\n"
+    "    Q(isnan(1.0));\n"
+    "    Q(EDOM); Q(INFINITY > 1); P(HUGE_VAL);\n"
+    "    struct s v = S(.x = EDOM, .y = ERANGE);\n"
+    "    Q(v.x);\n"
+    "    return 0;\n"
+    "}\n"
+)
+
 
 def test_split_lines(tmp_path: Any) -> None:
     """A line gcc splits under -isystem, after the last #include and
-    around a header's macro: its literals and designators read, each
-    statement at its source column; a header with a literal
-    included twice without a guard is still rejected."""
+    around a header's macro, another macro's argument too: its literals and
+    designators read, each statement at its source column; a header with a
+    literal included twice without a guard is still rejected."""
     path = tmp_path / "t.c"
     path.write_text(_SPLIT_SRC)
     result = subprocess.run(
@@ -2342,6 +2376,29 @@ def test_split_lines(tmp_path: Any) -> None:
     assert body[5]["expr"]["args"][0]["bytes"] == [121]
     # v and fputs in later pieces, at the source's columns
     assert [s["loc"]["col"] for s in body[3:6]] == [10, 30, 51]
+    path.write_text(_SPLIT_ROWS)
+    rows = _export(path)["statics"][-1]["init"]["items"]
+    got = [[it["init"].get("bytes") for it in r["init"]["items"]] for r in rows]
+    assert got == [
+        [list(b"low"), None, list(b"m")],
+        [list(b"top"), None, list(b"kg")],
+        [list(b"none"), None, list(b"s")],
+        [list(b"top"), None, list(b"kg")],
+        [list(b"two"), None, list(b"g")],
+    ]
+    path.write_text(_SPLIT_ARGS)
+    body = _export(path)["functions"][0]["body"]
+    calls = [s["expr"]["args"] for s in body if s["kind"] == "exprstmt"]
+    want = [b"%a\n", b"%d\n", b"%d\n", b"%d\n", b"%a\n", b"%d\n"]
+    assert [a[0]["bytes"] for a in calls] == [list(w) for w in want]
+    assert [s["loc"]["line"] for s in body] == [9, 10, 11, 11, 11, 12, 13, 14]
+    # at the outer macro's name
+    assert [s["loc"]["col"] for s in body[:3]] == [5, 5, 5]
+    v = next(s for s in body if s["kind"] == "decl")
+    assert [it.get("desig") for it in v["init"]["items"]] == [
+        [{"field": "x"}],
+        [{"field": "y"}],
+    ]
     (tmp_path / "h.h").write_text('"twice"\n')
     path.write_text(
         'const char *f(void) { return\n#include "h.h"\n; }\n'
@@ -2372,7 +2429,7 @@ def test_flexible_member(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 28
+    assert data["schema_version"] == 29
     s, t = data["structs"]
     assert [(m["name"], m.get("flex")) for m in s["fields"]] == [
         ("n", None),
@@ -2805,6 +2862,328 @@ def test_float_lib_decls(tmp_path: Any) -> None:
         assert result.stderr.strip().endswith(
             f"RejectUnsupported({error})"
         ), f"{src}: {result.stderr.strip()}"
+
+
+# the functions math.h declares, in its order
+_MATH_LIB = ["fabs", "sqrt", "ceil", "floor", "round", "trunc", "fmod", "fma"]
+
+_MATH_LIB_USE = (
+    "#include <math.h>\n"
+    "double f(double x, double y, double z) {\n"
+    "  double r = fabs(x) + sqrt(x) + ceil(x) + floor(x) + round(x) + trunc(x);\n"
+    "  return r + fmod(x, y) + fma(x, y, z);\n"
+    "}\n"
+)
+
+_MATH_LIB_REJECTS = [
+    ("float fabs(double);", "fabs not its 7.12.7.2 prototype"),
+    ("double fma(double, double);", "fma not its 7.12.13.1 prototype"),
+    ("double fmod(double, float);", "fmod not its 7.12.10.1 prototype"),
+    ("double floor(double x) { return x; }", "definition of floor"),
+    ("#include <math.h>\nint round;", "round declared as an object"),
+    ("double (*g(void))(double) { return ceil; }", "ceil undeclared"),
+    (
+        "#include <math.h>\nfloat g(float x) { return sqrtf(x); }",
+        "math.h's sqrtf",
+    ),
+    (
+        "#include <math.h>\ndouble g(double x) { return floorl(x); }",
+        "math.h's floorl",
+    ),
+]
+
+
+def test_math_lib_decls(tmp_path: Any) -> None:
+    """7.12's functions the semantics models: each in libs, no unit linked
+    for them, its calls with their arguments, its name a designator; another
+    prototype or a definition rejected, the header's repeated allowed
+    (6.7p3); the float and long double forms keep math.h's reason."""
+    from c_to_json import _LIB_C
+
+    again = "double floor(double x);\ndouble fma(double x, double y, double z);\n"
+    ptr = "double (*g(void))(double) { return &ceil; }\n"
+    for i, src in enumerate(
+        [_MATH_LIB_USE, _MATH_LIB_USE + again, _MATH_LIB_USE + ptr]
+    ):
+        path = tmp_path / f"t{i}.c"
+        path.write_text(src)
+        data = _export(path)
+        assert data["libs"] == _MATH_LIB
+        assert not set(_MATH_LIB) & set(_LIB_C)
+        assert [fn["name"] for fn in data["functions"]] == ["f", "g"][: i // 2 + 1]
+        calls: dict[str, list[Any]] = {}
+        stack: list[Any] = [data["functions"][0]["body"]]
+        while stack:
+            n = stack.pop()
+            if isinstance(n, dict) and n.get("kind") == "call":
+                calls[n["name"]] = n["args"]
+            stack.extend(n.values() if isinstance(n, dict) else [])
+            stack.extend(n if isinstance(n, list) else [])
+        var = [{"kind": "var", "name": v} for v in "xyz"]
+        count = {"fmod": 2, "fma": 3}
+        assert calls == {name: var[: count.get(name, 1)] for name in _MATH_LIB}
+    for i, (src, error) in enumerate(_MATH_LIB_REJECTS):
+        path = tmp_path / f"r{i}.c"
+        path.write_text(src + "\nint h(void) { return 0; }\n")
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+        )
+        assert result.returncode == 2, src
+        assert result.stderr.strip().endswith(
+            f"RejectUnsupported({error})"
+        ), f"{src}: {result.stderr.strip()}"
+
+
+_OWN_ROUND = "static double round(double x) { return x + 1; }\n"
+_OWN_POW = "static double pow(double x, double y) { return x * y; }\n"
+
+# each with the names its functions are emitted by
+_OWN_FNS = [
+    (
+        _OWN_ROUND + _OWN_POW + "double f(void) { return pow(round(1), 2); }\n",
+        ["round_1", "pow_1", "f"],
+    ),
+    # an earlier declaration's linkage (6.2.2p4, p5)
+    (
+        "static double round(double);\ndouble f(void) { return round(1); }\n"
+        "double round(double x) { return x + 1; }\n",
+        ["f", "round_1"],
+    ),
+    # a designator, and a declaration in a block
+    (
+        _OWN_ROUND + "double f(void) {\n  double round(double);\n"
+        "  double (*p)(double) = round;\n  return p(1) + round(2);\n}\n",
+        ["round_1", "f"],
+    ),
+    # a header that does not declare it
+    (
+        "#include <stdio.h>\nstatic int strlen(const char *s) { return *s; }\n"
+        'int f(void) { return strlen("a"); }\n',
+        ["strlen_1", "f"],
+    ),
+]
+
+_OWN_REJECTS = [
+    # 7.1.3p1: reserved once the header is included, anywhere in the unit
+    ("#include <math.h>\n" + _OWN_ROUND, "2:15", "definition of round"),
+    (_OWN_ROUND + "#include <math.h>\n", "1:15", "definition of round"),
+    # external linkage, its own or an earlier declaration's
+    (_OWN_ROUND[len("static ") :], "1:8", "definition of round"),
+    ("double round(double);\n" + _OWN_ROUND, "2:15", "definition of round"),
+    ("static double round(double);\n", "1:15", "storage static on round"),
+    (
+        "static void __lib_nonnull(const void *p) { (void)p; }\n",
+        "1:13",
+        "definition of __lib_nonnull",
+    ),
+    # 6.5.1p2
+    (
+        "double g(void) { return round(1); }\n" + _OWN_ROUND,
+        "1:25",
+        "round undeclared",
+    ),
+    ("double g(void) { return pow(1, 2); }\n" + _OWN_POW, "1:25", "pow undeclared"),
+    (
+        "double (*g(void))(double) { return round; }\n" + _OWN_ROUND,
+        "1:36",
+        "round undeclared",
+    ),
+    # 6.7p3
+    ("static int round;\n" + _OWN_ROUND, "2:15", "definition of round"),
+    (_OWN_ROUND + "static int round;\n", "2:12", "round declared as an object"),
+    (
+        _OWN_ROUND + "enum { round = 2 };\n",
+        "2:8",
+        "round declared as an enumeration constant",
+    ),
+]
+
+
+def test_own_lib_names(tmp_path: Any) -> None:
+    """A static function a program defines under a library function's name,
+    no header declaring it included (7.1.3p1), is the program's own: renamed,
+    each use naming it, nothing linked or put in libs for it, another unit's
+    use of the name the library's; any other definition of one rejected, and
+    each use or redeclaration C rejects."""
+    path = tmp_path / "t.c"
+    for src, fns in _OWN_FNS:
+        path.write_text(src)
+        data = _export(path)
+        assert [fn["name"] for fn in data["functions"]] == fns, src
+        own = {n: n[:-2] for n in fns if n != "f"}
+        assert data["names"] == own, src
+        assert not set(own.values()) & set(data.get("libs", [])), src
+        used = {
+            e["name"]
+            for fn in data["functions"]
+            for e in _collect_exprs(fn["body"])
+            if e.get("kind") in ("call", "var")
+        }
+        assert used - {"p", "s", "x", "y"} == set(own), src
+    # another unit's round is the library's
+    path.write_text(_OWN_FNS[0][0])
+    (tmp_path / "b.c").write_text(
+        "#include <math.h>\ndouble g(double x) { return round(x); }\n"
+    )
+    data = _export(path, tmp_path / "b.c")
+    g = next(fn for fn in data["functions"] if fn["name"] == "g")
+    calls = [e["name"] for e in _collect_exprs(g["body"]) if e.get("kind") == "call"]
+    assert calls == ["round"]
+    assert data["libs"] == _MATH_LIB
+    for src, loc, error in _OWN_REJECTS:
+        path.write_text(src + "int h(void) { return 0; }\n")
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+        )
+        assert result.returncode == 2, src
+        want = f"{path}:{loc}: RejectUnsupported({error})"
+        assert result.stderr.strip() == want, src
+
+
+_MATH_REJECTS = [
+    ("#include <math.h>\ndouble f(double x) { return sin(x); }", "math.h's sin"),
+    ("#include <math.h>\nfloat f(float x) { return cosf(x); }", "math.h's cosf"),
+    ("#include <math.h>\ndouble f(double x) { return logl(x); }", "math.h's logl"),
+    ("#include <math.h>\nfloat f(float x) { return sqrtf(x); }", "math.h's sqrtf"),
+    (
+        "#include <math.h>\nint f(double x) { return isless(x, 1.0); }",
+        "math.h's isless",
+    ),
+    (
+        "double sin(double);\ndouble f(double x) { return sin(x); }",
+        "math.h's sin",
+    ),
+    (
+        "double sin(double);\ndouble (*f(void))(double) { return &sin; }",
+        "math.h's sin",
+    ),
+    (
+        "static double cbrt(double);\ndouble f(double x) { return cbrt(x); }",
+        "math.h's cbrt",
+    ),
+    # 7.1.3p1: an external one reserved always, with the header or without
+    (
+        "double fmax(double x, double y) { return x * y; }\n"
+        "double f(void) { return fmax(2, 5); }",
+        "definition of fmax",
+    ),
+    (
+        "#include <math.h>\n"
+        "double copysign(double x, double y) { return x + y; }\n"
+        "double f(void) { return copysign(2, 3); }",
+        "definition of copysign",
+    ),
+    ("double cbrt(double x) { return x / 3; }", "definition of cbrt"),
+    ("float sinf(float x) { return x; }", "definition of sinf"),
+    ("int log;", "definition of log"),
+    ("extern int log;\nint log = 1;", "definition of log"),
+    # any at file scope once the header is included, anywhere in the unit
+    (
+        "#include <math.h>\nstatic double cbrt(double x) { return x / 3; }",
+        "definition of cbrt",
+    ),
+    (
+        "static double cbrt(double x) { return x / 3; }\n#include <math.h>",
+        "definition of cbrt",
+    ),
+    ("#include <math.h>\nstatic int log = 1;", "definition of log"),
+    ("int f(double x) { return isnan(x); }", "isnan undeclared"),
+    ("double f(void) { return HUGE_VAL(); }", "HUGE_VAL undeclared"),
+    (
+        'float f(void) { return __builtin_nanf("1"); }',
+        "arguments of __builtin_nanf",
+    ),
+    ("float f(void) { return __builtin_inff(1); }", "arguments of __builtin_inff"),
+    (
+        "double f(void) { return __builtin_huge_val(0); }",
+        "arguments of __builtin_huge_val",
+    ),
+    (
+        "int f(double x) { return __builtin_isnan(x, x); }",
+        "arguments of __builtin_isnan",
+    ),
+    (
+        "int f(void) { return __builtin_signbit(); }",
+        "arguments of __builtin_signbit",
+    ),
+    ("#include <fenv.h>", "include <fenv.h>"),
+]
+
+
+def test_math_header(tmp_path: Any) -> None:
+    """math.h (7.12): its constants are fltlit nodes and its classification
+    macros unop nodes, as their builtins are without the header; a function
+    of 7.12 neither modeled nor defined by the program is rejected by its
+    name, declared or not; one it defines, or an object of such a name at file
+    scope, is its own when static and math.h is not included, and is rejected
+    otherwise (7.1.3p1); a local object is its own."""
+    from c_to_json import _MATH
+
+    x = {"kind": "var", "name": "x"}
+    consts = {
+        "HUGE_VAL": ("__builtin_huge_val()", "double", 0x7FF0000000000000),
+        "INFINITY": ("__builtin_inff()", "float", 0x7F800000),
+        "NAN": ('__builtin_nanf("")', "float", 0x7FC00000),
+    }
+    cases = [
+        (name, text, {"bits": bits, "kind": "fltlit", "type": ty})
+        for name, (text, ty, bits) in consts.items()
+    ]
+    for name, op in (
+        ("isnan", "__builtin_isnan"),
+        ("isinf", "__builtin_isinf_sign"),
+        ("isfinite", "__builtin_isfinite"),
+        ("signbit", "__builtin_signbit"),
+    ):
+        node = {"e": x, "kind": "unop", "op": op}
+        cases.append((f"{name}(x)", f"{op}(x)", node))
+    path = tmp_path / "t.c"
+    for macro, text, node in cases:
+        for src in (f"#include <math.h>\n%s{macro}; }}", f"%s{text}; }}"):
+            path.write_text(src % "double f(double x) { return " + "\n")
+            data = _export(path)
+            assert data["functions"][0]["body"][0]["value"] == node, macro
+            assert data.get("libs") == (_MATH_LIB if "#include" in src else None)
+    for i, (src, error) in enumerate(_MATH_REJECTS):
+        path = tmp_path / f"r{i}.c"
+        path.write_text(src + "\nint g(void) { return 0; }\n")
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+        )
+        assert result.returncode == 2, src
+        assert result.stderr.strip().endswith(
+            f"RejectUnsupported({error})"
+        ), f"{src}: {result.stderr.strip()}"
+    # 57 functions in three types, 8 macros
+    assert len(_MATH) == 179
+    for src in (
+        "static double cbrt(double x) { return x; }\n"
+        "double f(double x) { return cbrt(x); }\n",
+        "int f(int log) { int exp = log; return exp + log; }\n",
+        "#include <math.h>\nint f(int log) { int exp = log; return exp + log; }\n",
+        "static int log = 1;\nint f(void) { return log; }\n",
+        "static int round = 1;\nint f(void) { return round; }\n",
+        "int f(int (*__builtin_isnan)(int)) { return __builtin_isnan(1); }\n",
+    ):
+        path.write_text(src)
+        data = _export(path)
+        assert "unop" not in json.dumps(data), src
+    # an external definition is rejected in any unit, an internal one its own's
+    (tmp_path / "a.c").write_text(
+        "double fdim(double, double);\ndouble f(double x) { return fdim(x, 1); }\n"
+    )
+    for st, error in (("", "definition of fdim"), ("static ", "math.h's fdim")):
+        (tmp_path / "b.c").write_text(
+            st + "double fdim(double x, double y) { return x - y; }\n"
+            "double g(void) { return fdim(2, 1); }\n"
+        )
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(tmp_path / "a.c"), str(tmp_path / "b.c")],
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 2, st
+        assert result.stderr.strip().endswith(f"RejectUnsupported({error})"), st
 
 
 _STRING_TEN = [

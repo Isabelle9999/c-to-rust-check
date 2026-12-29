@@ -234,7 +234,8 @@ end
 -- reads (printfOut); each object scanf's family stores, errno when
 -- the call sets it, and the string
 -- sscanf reads (scanIn); the bytes strtod, strtof and atof read
--- (strtodIn), the end stored and errno when out of range; the bytes 7.24's copying functions read and
+-- (strtodIn), the end stored and errno when out of range; errno on a
+-- domain error of sqrt or fmod (mathVal); the bytes 7.24's copying functions read and
 -- store, by strAt and strUpTo as heapCall reads them, and strcat's and
 -- strncat's destination string. none for exit, nor a call that traps
 def ioFoot (c : Config) : CExpr → List (Bool × Nat × Nat)
@@ -248,7 +249,7 @@ def ioFoot (c : Config) : CExpr → List (Bool × Nat × Nat)
         | .error _ => []
       -- the %s strings' bytes, and the output's length
       -- errno, which a length past INT_MAX (printfRes), a value out of
-      -- range (strtodCall) or a scan (scanCall) sets
+      -- range (strtodCall), a scan (scanCall) or a domain error (mathVal) sets
       let en : List (Bool × Nat × Nat) := match c.statics["errno"]? with
         | some (_, b) => [(true, 8 * (objPtr m b).addr, 32)]
         | none => []
@@ -333,6 +334,7 @@ def ioFoot (c : Config) : CExpr → List (Bool × Nat × Nat)
       | some .scanf, _ | some .fscanf, _ | some .sscanf, _ => []
       | some .exit_, _ | none, _ | some _, .error _ => []
       | some g, .ok vs =>
+          if let some (_, e) := mathVal g vs then (if e then en else []) else
           match vs.getLast?.map (streamOf m c.files), g, vs with
           | some (.ok k), .fgets, [.ptr _ q, nv, _] =>
               let n := toInt nv

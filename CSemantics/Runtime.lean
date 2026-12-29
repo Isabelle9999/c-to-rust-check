@@ -287,6 +287,94 @@ def fltNaN (dbl : Bool) (b : Nat) : Bool :=
   let mw := if dbl then 52 else 23
   b / 2 ^ mw % 2 ^ (if dbl then 11 else 8) == (if dbl then 2047 else 255) && b % 2 ^ mw != 0
 
+-- 7.12's exact functions, from doubles' bits to a double's, on integers
+-- alone: each value exact, or rounded once by fltRound. a NaN operand comes
+-- back quieted, its sign and payload kept (F.10p11), but from fabs
+
+-- a double's sign bit
+def dblNeg (b : Nat) : Bool := b / 2 ^ 63 == 1
+
+-- |x| of a finite x as m * 2^e: a subnormal has the least normal's
+-- exponent and no hidden bit
+def dblMag (b : Nat) : Nat × Int :=
+  let m := b % 2 ^ 52
+  let ex : Nat := b / 2 ^ 52 % 2 ^ 11
+  if ex == 0 then (m, -1074) else (m + 2 ^ 52, ex - 1075)
+
+def dblQuiet (b : Nat) : Nat := if b / 2 ^ 51 % 2 == 1 then b else b + 2 ^ 51
+
+-- the NaN of an invalid operation on none, as x86-64 gives it
+def dblBad : Nat := 0xfff8000000000000
+
+-- mag's bits with a sign
+def dblSign (neg : Bool) (mag : Nat) : Nat := if neg then mag + 2 ^ 63 else mag
+
+-- 7.12.7.2, F.10.4.2: the sign bit cleared, a NaN's too, unquieted
+def dblAbs (b : Nat) : Nat := b % 2 ^ 63
+
+-- 7.12.9, F.10.6: x to an integer, its sign kept on a zero; up neg r d says
+-- whether the magnitude's fraction r / d, not 0, goes up to the next integer
+def dblInt (up : Bool → Nat → Nat → Bool) (b : Nat) : Nat :=
+  if fltNaN true b then dblQuiet b else
+  let (m, e) := dblMag b
+  -- an integer already, or an infinity
+  if e ≥ 0 then b else
+  let d := 2 ^ (-e).toNat
+  let r := m % d
+  dblSign (dblNeg b) (fltRound true (m / d + if r != 0 && up (dblNeg b) r d then 1 else 0) 1).1
+
+def dblFloor : Nat → Nat := dblInt fun neg _ _ => neg
+def dblCeil : Nat → Nat := dblInt fun neg _ _ => !neg
+def dblTrunc : Nat → Nat := dblInt fun _ _ _ => false
+-- halves away from zero (7.12.9.6p2)
+def dblRound : Nat → Nat := dblInt fun _ r d => 2 * r ≥ d
+
+-- 7.12.7.5, F.10.4.5: the root of m * 2^e, e made even and m at least 110
+-- bits, so its integer root has 55; one bit more, set when that is inexact,
+-- leaves fltRound the only rounding
+def dblSqrt (b : Nat) : Nat :=
+  if fltNaN true b then dblQuiet b
+  else if b % 2 ^ 63 == 0 || b == fltInf true then b
+  else if dblNeg b then dblBad else
+  let (m, e) := dblMag b
+  let k := 110 - m.log2
+  let k := if (e - k) % 2 == 0 then k else k + 1
+  let n := m * 2 ^ k
+  let s := n.sqrt
+  (fltScale true (2 * s + if s * s == n then 0 else 1) 2 ((e - k) / 2 - 1)).1
+
+-- 7.12.10.1, F.10.7.1: x - n * y, n the quotient toward zero, so the
+-- significands' remainder at the lesser exponent, exact, with x's sign. of
+-- two NaNs x's
+def dblMod (x y : Nat) : Nat :=
+  if fltNaN true x then dblQuiet x
+  else if fltNaN true y then dblQuiet y
+  else if dblAbs x == fltInf true || dblAbs y == 0 then dblBad
+  else if dblAbs y == fltInf true then x else
+  let ((mx, ex), (my, ey)) := (dblMag x, dblMag y)
+  let e := min ex ey
+  dblSign (dblNeg x) (fltScale true (mx * 2 ^ (ex - e).toNat % (my * 2 ^ (ey - e).toNat)) 2 e).1
+
+-- 7.12.13.1, F.10.10.1: x * y + z, one integer at the lesser exponent,
+-- rounded once. of several NaNs y's, then x's, then z's, as x86-64 gives
+def dblFma (x y z : Nat) : Nat :=
+  let inf := fltInf true
+  let neg := dblNeg x != dblNeg y
+  if fltNaN true y then dblQuiet y
+  else if fltNaN true x then dblQuiet x
+  else if fltNaN true z then dblQuiet z
+  else if dblAbs x == inf || dblAbs y == inf then
+    if dblAbs x == 0 || dblAbs y == 0 || (dblAbs z == inf && dblNeg z != neg) then dblBad
+    else dblSign neg inf
+  else if dblAbs z == inf then z else
+  let ((mx, ex), (my, ey), (mz, ez)) := (dblMag x, dblMag y, dblMag z)
+  let e := min (ex + ey) ez
+  let sg (neg : Bool) (m : Nat) : Int := if neg then -m else m
+  let s := sg neg (mx * my * 2 ^ (ex + ey - e).toNat) + sg (dblNeg z) (mz * 2 ^ (ez - e).toNat)
+  -- an exact zero sum is -0 only of two negative terms
+  if s == 0 then dblSign (neg && dblNeg z) 0
+  else dblSign (s < 0) (fltScale true s.natAbs 2 e).1
+
 -- Reduce the five concrete powers to numerals so omega can handle modular arithmetic.
 -- rfl suffices because Lean's kernel evaluates these definitionally.
 @[simp] private theorem two_pow_1  : (2 : Int) ^ (1  : Nat) = 2                    := rfl

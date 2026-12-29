@@ -271,7 +271,8 @@ private def iceType (enums : List CEnumDef) : CExpr → Option IntType
   | .intlit v r s  => literalType x86_64 r s v
   | .enumConst n   =>
       if enums.any (fun d => d.members.any (·.1 == n)) then some ⟨true, .int_⟩ else none
-  | .unop op e     => do
+  -- a classification's operand is floating
+  | .unop op e     => if fltClass op then none else do
       let it ← iceType enums e
       return if op == "!" then ⟨true, .int_⟩ else promoteType it
   | .binop op l r  => do
@@ -290,8 +291,8 @@ private def iceType (enums : List CEnumDef) : CExpr → Option IntType
 
 -- C11 6.6p8: an arithmetic constant expression's type, its operands
 -- integer constant expressions and floating constants, under the
--- operators a floating operand takes and ?:, and casts to arithmetic
--- types; none if e is not one
+-- operators a floating operand takes and ?:, math.h's classifications
+-- among them, and casts to arithmetic types; none if e is not one
 private def aceType (enums : List CEnumDef) (e : CExpr) : Option CType :=
   match iceType enums e with
   | some it => some (.scalar it false)
@@ -300,6 +301,8 @@ private def aceType (enums : List CEnumDef) (e : CExpr) : Option CType :=
     | .unop op x    => do
         let t ← aceType enums x
         if op == "!" then some (.scalar ⟨true, .int_⟩ false)
+        -- 7.12.3: a floating operand, an int result
+        else if fltClass op then (fltOf t).map fun _ => .scalar ⟨true, .int_⟩ false
         else if op == "+" || op == "-" then (arithType enums t t).toOption
         else none
     | .binop op l r => do
@@ -728,12 +731,13 @@ def heapSig : HeapFn → CType × List Param
        ⟨"n", .scalar x86_64.size false⟩])
 
 -- C11 7.21.7: the character input and output functions, by name, 7.21.8.1's
--- fread, 7.21.6's formatted ones, 7.22.4.4's exit, and 7.22.1.3's and
--- 7.22.1.1's string to floating conversions
+-- fread, 7.21.6's formatted ones, 7.22.4.4's exit, 7.22.1.3's and
+-- 7.22.1.1's string to floating conversions, and 7.12's exact functions
 inductive IoFn where
   | putchar | puts | fputs | fputc | putc | getchar | getc | fgetc | fgets | fread | exit_
   | printf | fprintf | sprintf | snprintf | scanf | fscanf | sscanf
   | strtod | strtof | atof
+  | fabs | fma | sqrt | floor | ceil | trunc | round | fmod
   deriving Repr, BEq
 
 def ioFn? : String → Option IoFn
@@ -758,6 +762,14 @@ def ioFn? : String → Option IoFn
   | "strtod"  => some .strtod
   | "strtof"  => some .strtof
   | "atof"    => some .atof
+  | "fabs"    => some .fabs
+  | "fma"     => some .fma
+  | "sqrt"    => some .sqrt
+  | "floor"   => some .floor
+  | "ceil"    => some .ceil
+  | "trunc"   => some .trunc
+  | "round"   => some .round
+  | "fmod"    => some .fmod
   | _         => none
 
 -- 7.21.6's: a prototype ending in an ellipsis
@@ -768,14 +780,17 @@ def IoFn.variadic : IoFn → Bool
 def libVariadic (n : String) : Bool := (ioFn? n).any (·.variadic)
 
 -- each one's own prototype (7.21.6.1p1 to 7.21.6.7p1, 7.21.7.1p1 to
--- 7.21.7.9p1, 7.21.8.1p1, 7.22.4.4p1, 7.22.1.3p1, 7.22.1.1p1), FILE * a pointer to the incomplete struct
--- __file, parameters named as the standard names them; 7.21.6's fixed
+-- 7.21.7.9p1, 7.21.8.1p1, 7.22.4.4p1, 7.22.1.3p1, 7.22.1.1p1; fabs
+-- 7.12.7.2p1, sqrt 7.12.7.5p1, ceil 7.12.9.1p1, floor 7.12.9.2p1, round
+-- 7.12.9.6p1, trunc 7.12.9.8p1, fmod 7.12.10.1p1, fma 7.12.13.1p1), FILE * a
+-- pointer to the incomplete struct __file, parameters named as the standard names them; 7.21.6's fixed
 -- ones, before the ellipsis
 def ioSig : IoFn → CType × List Param :=
   let int : CType := .scalar ⟨true, .int_⟩ false
   let file : CType := .ptr (.struct "__file" 0 0 false) false
   let cstr : CType := .ptr (.scalar mkCharType true) false
   let buf : CType := .ptr (.scalar mkCharType false) false
+  let dbl : CType := .float true false
   fun
   | .printf   => (int, [⟨"format", cstr⟩])
   | .fprintf  => (int, [⟨"stream", file⟩, ⟨"format", cstr⟩])
@@ -801,6 +816,9 @@ def ioSig : IoFn → CType × List Param :=
   | .strtod  => (.float true false, [⟨"nptr", cstr⟩, ⟨"endptr", .ptr buf false⟩])
   | .strtof  => (.float false false, [⟨"nptr", cstr⟩, ⟨"endptr", .ptr buf false⟩])
   | .atof    => (.float true false, [⟨"nptr", cstr⟩])
+  | .fabs | .sqrt | .floor | .ceil | .trunc | .round => (dbl, [⟨"x", dbl⟩])
+  | .fmod    => (dbl, [⟨"x", dbl⟩, ⟨"y", dbl⟩])
+  | .fma     => (dbl, [⟨"x", dbl⟩, ⟨"y", dbl⟩, ⟨"z", dbl⟩])
 
 -- a library function's prototype, by name
 def libSig? (n : String) : Option (CType × List Param) :=
@@ -1038,6 +1056,9 @@ def typeOf (ctx : TyCtx) (enumConsts : List String) (enumTypes : List CEnumDef) 
     if op == "!" then
       -- C11 6.5.3.3p1, p5: a pointer operand is accepted; result is plain int
       checkTruthy enumTypes ty *> .ok (.scalar ⟨true, .int_⟩ false)
+    else if fltClass op then
+      -- C11 7.12.3: a floating operand; result is plain int
+      if (fltOf ty).isSome then .ok (.scalar ⟨true, .int_⟩ false) else .error (.BadOperands op ty ty)
     else match fltOf ty with
       -- C11 6.5.3.3p1: ~ takes an integer, - and + any arithmetic operand
       | some d => if op == "~" then .error (.BadOperands op ty ty) else .ok (.float d false)

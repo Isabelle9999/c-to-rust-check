@@ -10,21 +10,21 @@ fuel: 10000000
 - vectors: 221
 - UB vectors: 13
 - unmarked UB: 1
-- pass: 175
+- pass: 190
 - fail: 0
-- rejected: 34
+- rejected: 18
 - unsupported (env): 0
 - trapped: 0
 - out of fuel: 0
 - resource (memory): 0
-- has_ub: 12
+- has_ub: 13
 - no vectors: 1
 
-pass fraction, non-UB vectors: 175/208 (84.1%)
+pass fraction, non-UB vectors: 190/208 (91.3%)
 
-pass fraction, non-UB vectors of test cases neither rejected nor unsupported: 175/175 (100.0%)
+pass fraction, non-UB vectors of test cases neither rejected nor unsupported: 190/190 (100.0%)
 
-test cases passing every non-UB vector: 36/36 (100.0%)
+test cases passing every non-UB vector: 38/38 (100.0%)
 
 ## Rejections
 
@@ -32,7 +32,6 @@ test cases passing every non-UB vector: 36/36 (100.0%)
 |---|---|---|
 | RejectUnsupported(ParseError) | 1 | 8 |
 | RejectUnsupported(include <alloca.h>) | 1 | 1 |
-| RejectUnsupported(include <math.h>) | 2 | 16 |
 | RejectVLA | 1 | 4 |
 | TypeError TypeError.BadFormat "printf" "%llx: argument 2 does not have the type it takes" | 1 | 5 |
 
@@ -72,18 +71,18 @@ test cases passing every non-UB vector: 36/36 (100.0%)
 | 006_static_alias | test1.json | pass |  | 413 |  |
 | 006_static_alias | test2.json | pass |  | 373 |  |
 | 006_static_alias | test3.json | pass |  | 444 |  |
-| 007_errno_pow | test1.json | rejected | RejectUnsupported(include <math.h>) |  |  |
-| 007_errno_pow | test10.json | rejected | RejectUnsupported(include <math.h>) |  |  |
-| 007_errno_pow | test11.json | rejected | RejectUnsupported(include <math.h>) |  |  |
-| 007_errno_pow | test12.json | rejected | RejectUnsupported(include <math.h>) |  |  |
-| 007_errno_pow | test2.json | rejected | RejectUnsupported(include <math.h>) |  |  |
-| 007_errno_pow | test3.json | rejected | RejectUnsupported(include <math.h>) |  |  |
-| 007_errno_pow | test4.json | rejected | RejectUnsupported(include <math.h>) |  |  |
-| 007_errno_pow | test5.json | rejected | RejectUnsupported(include <math.h>) |  |  |
-| 007_errno_pow | test6.json | rejected | RejectUnsupported(include <math.h>) |  |  |
-| 007_errno_pow | test7.json | rejected | RejectUnsupported(include <math.h>) |  |  |
-| 007_errno_pow | test8.json | rejected | RejectUnsupported(include <math.h>) |  |  |
-| 007_errno_pow | test9.json | rejected | RejectUnsupported(include <math.h>) |  |  |
+| 007_errno_pow | test1.json | pass |  | 224 |  |
+| 007_errno_pow | test10.json | pass |  | 6 |  |
+| 007_errno_pow | test11.json | pass |  | 98 |  |
+| 007_errno_pow | test12.json | pass |  | 106 |  |
+| 007_errno_pow | test2.json | pass |  | 88 |  |
+| 007_errno_pow | test3.json | pass |  | 224 |  |
+| 007_errno_pow | test4.json | pass |  | 224 |  |
+| 007_errno_pow | test5.json | pass |  | 224 |  |
+| 007_errno_pow | test6.json | pass |  | 19 |  |
+| 007_errno_pow | test7.json | pass |  | 17 |  |
+| 007_errno_pow | test8.json | pass |  | 29 |  |
+| 007_errno_pow | test9.json | pass |  | 27 |  |
 | 008_long_run |  | no vectors |  |  |  |
 | 009_stack_buffer_overflow | test01_ok1.json | pass |  | 660 |  |
 | 009_stack_buffer_overflow | test02_fgets_fail1.json | pass |  | 455 |  |
@@ -106,10 +105,10 @@ test cases passing every non-UB vector: 36/36 (100.0%)
 | 014_dead_code | test.json | pass |  | 76 |  |
 | 015_return_stack_buffer | bad.json | has_ub | deadPtrUse | 19 |  |
 | 015_return_stack_buffer | good.json | pass |  | 26 |  |
-| 016_divide_by_zero_float | test01.json | rejected | RejectUnsupported(include <math.h>) |  |  |
-| 016_divide_by_zero_float | test02.json | rejected | RejectUnsupported(include <math.h>) |  |  |
-| 016_divide_by_zero_float | test03.json | rejected | RejectUnsupported(include <math.h>) |  |  |
-| 016_divide_by_zero_float | test04.json | rejected | RejectUnsupported(include <math.h>) |  |  |
+| 016_divide_by_zero_float | test01.json | pass |  | 122 |  |
+| 016_divide_by_zero_float | test02.json | pass |  | 123 |  |
+| 016_divide_by_zero_float | test03.json | pass |  | 123 |  |
+| 016_divide_by_zero_float | test04.json | has_ub | floatRange | 103 |  |
 | 017_signed_length_confusion | test01.json | has_ub | arrayArg | 35 |  |
 | 017_signed_length_confusion | test02.json | pass |  | 168 |  |
 | 017_signed_length_confusion | test03.json | pass |  | 184 |  |
@@ -274,7 +273,7 @@ test cases passing every non-UB vector: 36/36 (100.0%)
 | 011_uninit_char_ptr | bad.json | Program is killed after segmentation fault |  | uninitRead | 11 | main.c:17:5 |
 | 012_uninit_int_ptr | bad.json | Uses an uninitialized pointer |  | uninitRead | 11 | main.c:14:5 |
 | 015_return_stack_buffer | bad.json | Returns buffer allocated on the stack |  | deadPtrUse | 10 | main.c:8:5 |
-| 016_divide_by_zero_float | test04.json | Divides by zero: floating point |  | rejected: RejectUnsupported(include <math.h>) |  |  |
+| 016_divide_by_zero_float | test04.json | Divides by zero: floating point |  | floatRange | 17 | main.c:39:13 |
 | 017_signed_length_confusion | test01.json | buffer overflow or fail in call to fgets |  | arrayArg | 109 | main.c:39:13 |
 | 017_signed_length_confusion | test08.json | Possible buffer overflow |  | arrayArg | 109 | main.c:39:13 |
 | 019_integer_overflow_char_max_multiply | bad.json | This test exhibits integer overflow in C |  | fmtArg | 153 | main.c:18:5 |

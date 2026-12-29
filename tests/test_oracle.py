@@ -628,6 +628,287 @@ def test_ctype_agrees(tmp_path: Path) -> None:
         assert v == got["gcc"], f"{k} differs from gcc: {v!r} vs {got['gcc']!r}"
 
 
+def _fma_missing(cpuinfo: str) -> str | None:
+    # each processor's flags
+    flags = [
+        ln.split(":", 1)[1].split()
+        for ln in cpuinfo.splitlines()
+        if ln.startswith("flags")
+    ]
+    if flags and all("fma" in f for f in flags):
+        return None
+    return (
+        "this test needs a processor with fused multiply-add, the fma flag "
+        "in /proc/cpuinfo, which this host lacks: glibc then runs its pow "
+        "and fma for a processor without one, other bits and nans than "
+        "the ones pinned here (VERSIONS.md)"
+    )
+
+
+def _need_fma() -> None:
+    try:
+        text = Path("/proc/cpuinfo").read_text()
+    except OSError:
+        text = ""
+    err = _fma_missing(text)
+    assert err is None, err
+
+
+def test_fma_check() -> None:
+    # every processor has the flag, else the message
+    ok = "processor\t: 0\nflags\t\t: sse2 fma avx2\n"
+    assert _fma_missing(ok + ok.replace("0", "1")) is None
+    for text in [
+        "",
+        "processor\t: 0\nvmx flags\t: fma\n",
+        "flags\t\t: sse2 fma4 avx2\n",
+        ok + "processor\t: 1\nflags\t\t: sse2 avx2\n",
+    ]:
+        err = _fma_missing(text)
+        assert err and "fma flag in /proc/cpuinfo" in err, text
+
+
+# the inputs on which the semantics' pow is not the native library's, the
+# bits of x and y; docs/semantics.md section 5.23 has a paragraph on each
+_POW_DIFFS: set[str] = set()
+
+
+def test_pow_agrees(tmp_path: Path) -> None:
+    # math.h's pow on 101024 inputs, 40 shards side by side: gcc and clang
+    # built against glibc's, the semantics run on the library's C, the
+    # result's bits and errno one, but for the named inputs
+    from concurrent.futures import ThreadPoolExecutor
+
+    _need_fma()
+    src = os.path.join(_ORACLE, "pow_diff.c")
+    exes = {cc: str(tmp_path / f"driver_{cc}") for cc in ("gcc", "clang")}
+    for cc, exe in exes.items():
+        _compile_one(cc, _BASE_FLAGS, src, exe)
+
+    def shard(i: int) -> dict[str, list[str]]:
+        got: dict[str, list[str]] = {}
+        for cc, exe in exes.items():
+            r = subprocess.run([exe, str(i)], capture_output=True, text=True)
+            assert r.returncode == 0 and not r.stderr, f"{cc}: {i}: {r}"
+            got[cc] = r.stdout.splitlines()
+        out = tmp_path / f"o{i}.json"
+        args = ["tests/oracle/pow_diff.c", "main", "--outcome", str(out)]
+        r = _crun(args + ["--fuel", "10000000", str(i)])
+        assert r.returncode == 0 and not r.stderr, f"{i}: {r.stderr}"
+        rep = json.loads(out.read_text())
+        assert rep["outcome"] == "exit" and "order" not in rep, f"{i}: {rep}"
+        got["semantics"] = r.stdout.splitlines()
+        return got
+
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        shards = list(pool.map(shard, range(40)))
+    inputs: set[str] = set()
+    diffs: dict[str, str] = {}
+    for got in shards:
+        assert len({len(ls) for ls in got.values()}) == 1
+        for rows in zip(*got.values()):
+            keys = {" ".join(ln.split()[:2]) for ln in rows}
+            assert len(keys) == 1, f"the inputs differ: {rows}"
+            inputs |= keys
+            if len(set(rows)) != 1:
+                diffs[keys.pop()] = str(dict(zip(got, rows)))
+    assert len(inputs) >= 100000, f"{len(inputs)} distinct inputs"
+    assert set(diffs) == _POW_DIFFS, "\n".join(
+        [f"{len(diffs)} inputs differ, {len(_POW_DIFFS)} listed:"]
+        + sorted(diffs.values())
+    )
+
+
+# each row's pow twice, written with its constants and through a function's
+# parameters: the result's bits and errno
+_POW_CONST = (
+    "#include <errno.h>\n"
+    "#include <math.h>\n"
+    "#include <stdio.h>\n"
+    "#include <string.h>\n"
+    "static double lib(double x, double y) { return pow(x, y); }\n"
+    "static void show(double r, int n) {\n"
+    "  unsigned long long u;\n"
+    "  memcpy(&u, &r, sizeof u);\n"
+    '  printf("%016llx %d\\n", u, n);\n'
+    "}\n"
+    "#define ROW(x, y) \\\n"
+    "  errno = 0; r = pow(x, y); show(r, errno); \\\n"
+    "  errno = 0; r = lib(x, y); show(r, errno)\n"
+    "int main(void) {\n"
+    "  double r, zero = 0.0, sub = 0x1p-1074, x = 961.5, snan, nnan = -NAN;\n"
+    "  unsigned long long u = 0x7ff0000000000001;\n"
+    "  memcpy(&snan, &u, sizeof u);\n"
+    "  ROW(19.6, -8.0);\n"
+    "  ROW(0.0, -1.0);\n"
+    "  ROW(2.0, 2000.0);\n"
+    "  ROW(2.0, -2000.0);\n"
+    "  ROW(x, -1.0);\n"
+    "  ROW(zero, -1.0);\n"
+    "  ROW(sub, -1.0);\n"
+    "  ROW(snan, 0.0);\n"
+    "  ROW(snan, 1.0);\n"
+    "  ROW(1.0, snan);\n"
+    "  ROW(-NAN, 1.0);\n"
+    "  ROW(-NAN, -1.0);\n"
+    "  ROW(-NAN, 3.0);\n"
+    "  ROW(-NAN, 2.0);\n"
+    "  ROW(nnan, 1.0);\n"
+    "  ROW(nnan, -1.0);\n"
+    "  ROW(0.0, -2.0);\n"
+    "  ROW(-8.0, 0.5);\n"
+    "  ROW(sub, 2.0);\n"
+    "  return 0;\n"
+    "}\n"
+)
+
+# the library's line of each row, and gcc's for the constants
+_POW_CONST_ROWS = [
+    ("3dc93dea2e2c5c76 0", "3dc93dea2e2c5c77 0"),
+    ("7ff0000000000000 34", "7ff0000000000000 0"),
+    ("7ff0000000000000 34", "7ff0000000000000 0"),
+    ("0000000000000000 34", "0000000000000000 0"),
+    ("3f510a402a99a06a 0", "3f510a402a99a06b 0"),
+    ("7ff0000000000000 34", "7ff0000000000000 0"),
+    ("7ff0000000000000 34", "7ff0000000000000 0"),
+    ("7ff8000000000001 0", "3ff0000000000000 0"),
+    ("7ff8000000000001 0", "7ff0000000000001 0"),
+    ("7ff8000000000001 0", "3ff0000000000000 0"),
+    ("7ff8000000000000 0", "fff8000000000000 0"),
+    ("7ff8000000000000 0", "fff8000000000000 0"),
+    ("7ff8000000000000 0", "fff8000000000000 0"),
+    ("fff8000000000000 0", "7ff8000000000000 0"),
+    ("7ff8000000000000 0", "fff8000000000000 0"),
+    ("7ff8000000000000 0", "fff8000000000000 0"),
+    # not folded
+    ("7ff0000000000000 34", "7ff0000000000000 34"),
+    ("fff8000000000000 33", "fff8000000000000 33"),
+    ("0000000000000000 34", "0000000000000000 34"),
+]
+
+
+def test_pow_constant_operands(tmp_path: Path) -> None:
+    # gcc computes some calls of pow with a constant operand at translation
+    # time, at -O0 too (docs/semantics.md, the deviation table); clang and the
+    # semantics in both modes give the library's value and errno
+    _need_fma()
+    src = tmp_path / "main.c"
+    src.write_text(_POW_CONST)
+    lib = "".join(f"{a}\n{a}\n" for a, _ in _POW_CONST_ROWS)
+    folded = "".join(f"{b}\n{a}\n" for a, b in _POW_CONST_ROWS)
+    for cc, want in (("gcc", folded), ("clang", lib)):
+        os.makedirs(tmp_path / cc)
+        exe = str(tmp_path / cc / "driver")
+        _compile_one(cc, _BASE_FLAGS, str(src), exe)
+        rc, out, err, _ = _run_program(exe, [], "")
+        assert (rc, out.decode(), err) == (0, want, b""), cc
+    o = tmp_path / "o.json"
+    for mode in ("--defined", "--detect"):
+        r = _crun([str(src), "main", "--outcome", str(o), mode])
+        assert (r.returncode, r.stdout, r.stderr) == (0, lib, ""), (mode, r)
+
+
+# each row's fma twice, as _POW_CONST's: the result's bits
+_FMA_CONST = (
+    "#include <math.h>\n"
+    "#include <stdio.h>\n"
+    "#include <string.h>\n"
+    "static double lib(double x, double y, double z) { return fma(x, y, z); }\n"
+    "static void show(double r) {\n"
+    "  unsigned long long u;\n"
+    "  memcpy(&u, &r, sizeof u);\n"
+    '  printf("%016llx\\n", u);\n'
+    "}\n"
+    "#define ROW(x, y, z) show(fma(x, y, z)); show(lib(x, y, z))\n"
+    "int main(void) {\n"
+    "  ROW(INFINITY, 0.0, 1.0);\n"
+    "  ROW(INFINITY, 1.0, -INFINITY);\n"
+    "  ROW(NAN, -NAN, 1.0);\n"
+    "  ROW(INFINITY, 0.0, -NAN);\n"
+    "  ROW(-NAN, 1.0, 1.0);\n"
+    "  ROW(0.1, 0.2, 0.3);\n"
+    "  return 0;\n"
+    "}\n"
+)
+
+# the library's line of each row, and clang's for the constants
+_FMA_CONST_ROWS = [
+    ("fff8000000000000", "7ff8000000000000"),
+    ("fff8000000000000", "7ff8000000000000"),
+    ("fff8000000000000", "7ff8000000000000"),
+    ("fff8000000000000", "7ff8000000000000"),
+    # alike
+    ("fff8000000000000", "fff8000000000000"),
+    ("3fd47ae147ae147b", "3fd47ae147ae147b"),
+]
+
+
+def test_fma_constant_operands(tmp_path: Path) -> None:
+    # clang computes fma of constants at translation time, at -O0 too, with
+    # another NaN in some cases (docs/semantics.md, the deviation table); gcc
+    # and the semantics in both modes give the library's
+    _need_fma()
+    src = tmp_path / "main.c"
+    src.write_text(_FMA_CONST)
+    lib = "".join(f"{a}\n{a}\n" for a, _ in _FMA_CONST_ROWS)
+    folded = "".join(f"{b}\n{a}\n" for a, b in _FMA_CONST_ROWS)
+    for cc, want in (("gcc", lib), ("clang", folded)):
+        os.makedirs(tmp_path / cc)
+        exe = str(tmp_path / cc / "driver")
+        _compile_one(cc, _BASE_FLAGS, str(src), exe)
+        rc, out, err, _ = _run_program(exe, [], "")
+        assert (rc, out.decode(), err) == (0, want, b""), cc
+    o = tmp_path / "o.json"
+    for mode in ("--defined", "--detect"):
+        r = _crun([str(src), "main", "--outcome", str(o), mode])
+        assert (r.returncode, r.stdout, r.stderr) == (0, lib, ""), (mode, r)
+
+
+# a header's macro an argument of the program's: the strings after it
+_HEADER_ARGS = (
+    "#include <errno.h>\n"
+    "#include <limits.h>\n"
+    "#include <math.h>\n"
+    "#include <stdio.h>\n"
+    "#define ROW(n, v, u) {n, v, u}\n"
+    '#define P(x) printf("%a\\n", x)\n'
+    '#define Q(x) printf("%d\\n", x)\n'
+    "static const struct { const char *n; double v; const char *u; } rows[] = {\n"
+    '    ROW("low", 1.0, "m"),\n'
+    '    ROW("top", INFINITY, "kg"),\n'
+    '    ROW("none", NAN, "s"),\n'
+    '    ROW("int", INT_MAX, "g"),\n'
+    "};\n"
+    "int main(void) {\n"
+    "  for (int i = 0; i < 4; i++)\n"
+    '    printf("%s %a %s\\n", rows[i].n, rows[i].v, rows[i].u);\n'
+    "  P(NAN);\n"
+    "  Q(isnan(1.0)); Q(EDOM); P(HUGE_VAL);\n"
+    "  return 0;\n"
+    "}\n"
+)
+
+
+def test_header_macro_args_agree(tmp_path: Path) -> None:
+    # gcc, clang and the semantics in both modes print the same strings
+    src = tmp_path / "main.c"
+    src.write_text(_HEADER_ARGS)
+    want = (
+        "low 0x1p+0 m\ntop inf kg\nnone nan s\nint 0x1.fffffffcp+30 g\n"
+        "nan\n0\n33\ninf\n"
+    )
+    for cc in ("gcc", "clang"):
+        os.makedirs(tmp_path / cc)
+        exe = str(tmp_path / cc / "driver")
+        _compile_one(cc, _BASE_FLAGS, str(src), exe)
+        rc, out, err, _ = _run_program(exe, [], "")
+        assert (rc, out.decode(), err) == (0, want, b""), cc
+    o = tmp_path / "o.json"
+    for mode in ("--defined", "--detect"):
+        r = _crun([str(src), "main", "--outcome", str(o), mode])
+        assert (r.returncode, r.stdout, r.stderr) == (0, want, ""), (mode, r)
+
+
 _DEFINED_MAIN = (
     "#include <stdio.h>\n"
     "#include <stdlib.h>\n"
@@ -736,6 +1017,58 @@ def test_crun_source_names(tmp_path: Path) -> None:
             r = _crun([str(d), "main", "--outcome", str(o)])
             assert r.returncode == code, (units, r)
             assert json.loads(o.read_text())["message"].endswith(want), units
+
+
+_OWN_LIB = (
+    "#include <stdio.h>\n"
+    "static double round(double x) { return x + 1; }\n"
+    "static double pow(double x, double y);\n"
+    "static double twice(double x, double (*g)(double)) {\n"
+    "  double pow(double, double);\n"
+    "  return g(pow(x, 2));\n"
+    "}\n"
+    "static double pow(double x, double y) { return x * y; }\n"
+    "int main(void) {\n"
+    '  printf("%a %a %a\\n", round(1.5), pow(4, 3), twice(1.25, round));\n'
+    "  return 0;\n"
+    "}\n"
+)
+
+
+def test_own_lib_names_agree(tmp_path: Path) -> None:
+    # a program's own static round and pow, math.h not included (7.1.3p1):
+    # gcc, clang and the semantics in both modes call the program's
+    src = tmp_path / "main.c"
+    src.write_text(_OWN_LIB)
+    want = "0x1.4p+1 0x1.8p+3 0x1.cp+1\n"
+    for cc in ("gcc", "clang"):
+        os.makedirs(tmp_path / cc)
+        exe = str(tmp_path / cc / "driver")
+        _compile_one(cc, _BASE_FLAGS, str(src), exe)
+        rc, out, err, _ = _run_program(exe, [], "")
+        assert (rc, out, err) == (0, want.encode(), b""), cc
+    o = tmp_path / "o.json"
+    for mode in ("--defined", "--detect"):
+        r = _crun([str(src), "main", "--outcome", str(o), mode])
+        assert (r.returncode, r.stdout, r.stderr) == (0, want, ""), (mode, r)
+
+
+def test_crun_entry_source_name(tmp_path: Path) -> None:
+    # a program's own static function with a library name, run by the source's
+    # name or the emitted one; by neither when two units have one
+    (tmp_path / "prog.c").write_text(
+        "static int abs(int x) { return x < 0 ? -x : x; }\n"
+        "int f(int x) { return abs(x); }\n"
+    )
+    for fn in ("abs", "abs_1", "f"):
+        r = _crun([str(tmp_path), fn, "-5"])
+        assert (r.returncode, r.stdout, r.stderr) == (0, "5\n", ""), (fn, r)
+    (tmp_path / "b.c").write_text(
+        "static int abs(int x) { return x; }\nint g(int x) { return abs(x); }\n"
+    )
+    r = _crun([str(tmp_path), "abs", "-5"])
+    want = (4, "", "crun: no function named 'abs'\n")
+    assert (r.returncode, r.stdout, r.stderr) == want, r
 
 
 def test_crun_order_source_names(tmp_path: Path) -> None:
@@ -1042,9 +1375,9 @@ def test_battery_outcomes(tmp_path: Path) -> None:
     )
     _battery_case(
         base,
-        "c_math",
-        {"main.c": "#include <math.h>\nint main(void) { return 0; }\n"},
-        {"1.json": {}, "2.json": {"has_ub": True, "note": "math"}},
+        "c_fenv",
+        {"main.c": "#include <fenv.h>\nint main(void) { return 0; }\n"},
+        {"1.json": {}, "2.json": {"has_ub": True, "note": "fenv"}},
     )
     _battery_case(base, "d_oob", {"main.c": _OOB}, {"1.json": {}})
     loop = "int main(void) {\n  for (;;) {\n  }\n}\n"
@@ -1071,14 +1404,14 @@ def test_battery_outcomes(tmp_path: Path) -> None:
     )
 
     rows = run_battery(str(tmp_path), 1000, (8, 3))
-    rej = "RejectUnsupported(include <math.h>)"
+    rej = "RejectUnsupported(include <fenv.h>)"
     want = [
         ("a_pass", "1.json", "pass", "", ""),
         ("a_pass", "2.json", "pass", "", ""),
         ("b_fail", "1.json", "fail", "stdout", "unexplained"),
         ("b_fail", "2.json", "fail", "rc 1 not 0", "unexplained"),
-        ("c_math", "1.json", "rejected", rej, ""),
-        ("c_math", "2.json", "rejected", rej, ""),
+        ("c_fenv", "1.json", "rejected", rej, ""),
+        ("c_fenv", "2.json", "rejected", rej, ""),
         ("d_oob", "1.json", "trapped", "oobDeref, J.2 ", "unexplained"),
         ("e_loop", "1.json", "out of fuel", "at main.c:", "unexplained"),
         ("f_ub", "1.json", "has_ub", "signedOverflow", ""),
@@ -1096,7 +1429,7 @@ def test_battery_outcomes(tmp_path: Path) -> None:
     assert by[("e_loop", "1.json")]["steps"] == "1000"
     ub = by[("f_ub", "1.json")]
     assert (ub["ubres"], ub["j2"], ub["loc"]) == ("signedOverflow", "36", "main.c:4:3")
-    assert by[("c_math", "2.json")]["ubres"] == f"rejected: {rej}"
+    assert by[("c_fenv", "2.json")]["ubres"] == f"rejected: {rej}"
     assert [r["case"] for r in rows if r["unmarked"]] == ["i_atoi"]
     text = render(rows, "c0", 1000)
     assert text == render(run_battery(str(tmp_path), 1000, (8, 3)), "c0", 1000)
@@ -1123,7 +1456,7 @@ def test_battery_outcomes(tmp_path: Path) -> None:
         f"| {rej} | 1 | 2 |",
         "| f_ub | 1.json | Integer overflow | overflow | signedOverflow | 36 | main.c:4:3 |",
         "| f_ub | 2.json |  |  | no trap |  |  |",
-        f"| c_math | 2.json |  | math | rejected: {rej} |  |  |",
+        f"| c_fenv | 2.json |  | fenv | rejected: {rej} |  |  |",
         "| i_atoi | 1.json | (not marked) |  | convRange | 119 | main.c:4:3 |",
     ):
         assert s in lines, s
@@ -1236,8 +1569,8 @@ def test_battery_explain(
         'int main(void) { puts("x"); return 0; }\n',
     }
     _battery_case(base, "c_nobuild", nb, {"1.json": {"stdout": pat("y\n")}})
-    mth = "#include <math.h>\nint main(void) { return 0; }\n"
-    _battery_case(base, "d_rej", {"main.c": mth}, {"1.json": {}})
+    fenv = "#include <fenv.h>\nint main(void) { return 0; }\n"
+    _battery_case(base, "d_rej", {"main.c": fenv}, {"1.json": {}})
 
     def c(cause: str) -> dict[str, str]:
         return {"kind": "compilers", "cause": cause}

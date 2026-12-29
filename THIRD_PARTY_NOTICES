@@ -1,5 +1,6 @@
 Third-party notices for code adapted into this repository's benchmark corpus
-(bench/corpus/), and for data reproduced from a corpus the repository fetches.
+(bench/corpus/) and into its C library units (frontend/lib/), and for data
+reproduced from a corpus the repository fetches.
 Each entry gives the repository path, the upstream project, file, and commit
 the code or data was taken from, and the copyright and license text that
 applies, fetched verbatim from the upstream source at that commit.
@@ -16,6 +17,52 @@ License: MIT
 
 Neither source file carries its own copyright header; both are covered by
 the project-wide license file (COPYRIGHT) at that commit, which states:
+
+musl as a whole is licensed under the following standard MIT license:
+
+----------------------------------------------------------------------
+Copyright © 2005-2020 Rich Felker, et al.
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+----------------------------------------------------------------------
+
+================================================================================
+
+frontend/lib/math.c
+
+Upstream project: musl libc (GitHub mirror)
+Files: src/math/pow.c, src/math/pow_data.c, src/math/pow_data.h,
+src/math/exp_data.c, src/math/exp_data.h, src/math/__math_divzero.c,
+src/math/__math_invalid.c, src/math/__math_oflow.c,
+src/math/__math_uflow.c, src/math/__math_xflow.c, src/internal/libm.h
+Commit: 9b2d8a1646391d5217f9a358555aebcaab5b8aaf
+License: MIT
+
+pow.c, pow_data.c, pow_data.h, exp_data.c and exp_data.h each carry these
+lines:
+
+ * Copyright (c) 2018, Arm Limited.
+ * SPDX-License-Identifier: MIT
+
+The other files carry no copyright header. All are covered by the
+project-wide license file (COPYRIGHT) at that commit, which states:
 
 musl as a whole is licensed under the following standard MIT license:
 

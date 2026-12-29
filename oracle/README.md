@@ -26,7 +26,7 @@ Exits nonzero and prints a diagnostic to stderr if the header is malformed, the 
 bash oracle/run_native.sh <compiler> <san-flags> <bench-dir> [<input-file>]
 ```
 
-Generates the harness for `<bench-dir>/prog.c`, compiles it and the directory's other `.c` files with the pinned base flags plus any sanitizer flags, and runs it.  Both `<compiler>` and `<san-flags>` are required; there is no default that silently picks `gcc`.  Pass `""` as `<san-flags>` for a plain (non-sanitized) build.
+Generates the harness for `<bench-dir>/prog.c`, compiles it and the directory's other `.c` files with the pinned base flags plus any sanitizer flags, linked with `-lm`, and runs it.  Both `<compiler>` and `<san-flags>` are required; there is no default that silently picks `gcc`.  Pass `""` as `<san-flags>` for a plain (non-sanitized) build.
 
 Input is read from stdin by default.  Pass a file path as an optional fourth argument to read from that file instead; pass `"-"` to force stdin explicitly.
 
@@ -60,7 +60,7 @@ Named error messages on stderr:
 | clang_san | clang | `-fsanitize=undefined,address,pointer-compare,pointer-subtract -fno-sanitize-recover=all -g` |
 | clang_msan | clang | `-fsanitize=memory -fno-sanitize-recover=all -g` |
 
-All builds use the pinned base flags: `-std=c11 -Wall -Wextra -Werror -O0`.
+All builds use the pinned base flags: `-std=c11 -Wall -Wextra -Werror -O0`, and link with `-lm` after the sources, since the native library keeps `math.h`'s functions apart.
 
 The five builds and their flags are fixed.  Changing any build requires regenerating every baseline (`bench/baseline/`) and updating `VERSIONS.md`.
 
@@ -100,11 +100,11 @@ For a program-level program each line's input is the vector's path from the repo
 ## Pinned base invocation
 
 ```
-gcc  -std=c11 -Wall -Wextra -Werror -O0
-clang -std=c11 -Wall -Wextra -Werror -O0
+gcc  -std=c11 -Wall -Wextra -Werror -O0 <sources> -lm
+clang -std=c11 -Wall -Wextra -Werror -O0 <sources> -lm
 ```
 
-`-O0` disables all optimisation.  `-Werror` turns every warning into an error.  If clang rejects a corpus program through `-Werror`, generation stops and reports the warning.
+`-O0` disables all optimisation.  `-lm` is a library, not one of the base flags `oracle-env.json` records.  `-Werror` turns every warning into an error.  If clang rejects a corpus program through `-Werror`, generation stops and reports the warning.
 
 ---
 
