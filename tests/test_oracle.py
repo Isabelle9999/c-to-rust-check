@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -1220,6 +1221,59 @@ def test_fetch_battery_by_commit(tmp_path: Path) -> None:
     assert not any("clone" in c or "v2" in c for c in calls), calls
 
 
+def test_fetch_battery_widens(tmp_path: Path) -> None:
+    # a clean checkout lacking a directory is widened by one sparse-checkout
+    # set, with no fetch or checkout; one with all three is left alone
+    dirs = ["Public-Tests/B01_synthetic", "Public-Tests/B01_organic", "tools/cando2"]
+    made = " ".join(f'"$2/{d}"' for d in dirs)
+    cases = [
+        # directories held, the git's set, exit, stderr
+        ("old", dirs[:1], f"mkdir -p {made}", 0, ""),
+        ("all", dirs, "exit 1", 0, ""),
+        ("fails", dirs[:1], "exit 1", 1, dirs[1]),
+        ("missing", dirs[:1], f'mkdir -p "$2/{dirs[1]}"', 1, dirs[2]),
+    ]
+    for case, held, act, code, err in cases:
+        base = tmp_path / case
+        log = base / "git.log"
+        target = base / "lean-c-semantics" / f"battery01-{_COMMIT}"
+        for d in [".git", *held]:
+            (target / d).mkdir(parents=True)
+        bin_ = base / "bin"
+        bin_.mkdir()
+        git = bin_ / "git"
+        git.write_text(
+            "#!/bin/sh\n"
+            f'printf "%s\\n" "$*" >> "{log}"\n'
+            'case "$*" in\n'
+            f'  *"rev-parse HEAD") echo {_COMMIT} ;;\n'
+            f"  *sparse-checkout*) {act} ;;\n"
+            "esac\n"
+        )
+        git.chmod(0o755)
+        r = subprocess.run(
+            ["bash", "scripts/fetch_battery.sh"],
+            cwd=_ROOT,
+            capture_output=True,
+            text=True,
+            env={
+                **os.environ,
+                "XDG_CACHE_HOME": str(base),
+                "PATH": f"{bin_}:{os.environ['PATH']}",
+            },
+        )
+        want = "" if code else f"{target}\n"
+        assert (r.returncode, r.stdout) == (code, want), (case, r.stderr)
+        assert err in r.stderr and bool(r.stderr) == bool(err), (case, r.stderr)
+        calls = [
+            f"-C {target} status --porcelain --untracked-files=all --ignored",
+            f"-C {target} rev-parse HEAD",
+        ]
+        if case != "all":
+            calls.append(f"-C {target} sparse-checkout set {' '.join(dirs)}")
+        assert log.read_text().splitlines() == calls, case
+
+
 def test_battery_vectors(tmp_path: Path) -> None:
     # the vector schema: defaults, unknown keys, has_ub, env
     import json
@@ -1719,6 +1773,1878 @@ def test_battery_results() -> None:
     p, n = fr[0].split()[0].split("/")
     assert f"{p} of {n} not marked undefined pass and none fail" in readme
     assert "- fail: 0" in lines
+
+
+_LIB_RS = """// a comment
+#![cfg_attr(fuzzing, no_main)]
+
+use cando2::{utils::util, *};
+
+type small = u8; /* a block
+comment */
+
+state_member! {
+    #[derive(Copy)]
+    enum Kind { One, Two }
+}
+
+state_member! {
+    struct Point {
+        x: c_float, // y: c_int
+        tag: [small; 2],
+    }
+}
+
+#[repr(C)]
+#[derive(Clone)]
+pub struct Node {
+    pub value: c_int,
+    pub next: *mut Node,
+}
+
+harness! {
+    state: {
+        c: c_char,
+        n: c_int,
+        u: usize,
+        b: bool,
+        f: f32,
+        d: c_double,
+        s: CString,
+        o: Option<c_int>,
+        k: Kind,
+        points: Vec<Point>,
+        grid: [[i16; 2]; 2],
+        returns: c_int
+    },
+    library: "lib",
+    symbol: "go",
+    signature: unsafe extern "C" fn(*mut Node, *const c_void, Kind, f32) -> c_int,
+
+    fn run(&mut self) {
+        if self.b { self.returns = unsafe { (*SYMBOL)() } }
+    }
+}
+"""
+
+_LIB_EMPTY = (
+    "harness! { state: {}, signature: "
+    'unsafe extern "C" fn(), fn run(&mut self) { {} } }'
+)
+
+# a state of _LIB_RS, each field's json and line
+_LIB_STATE = {
+    "c": ("-1", "-1"),
+    "n": ("7", "7"),
+    "u": ("0", "0"),
+    "b": ("true", "1"),
+    "f": ("1.0", "3f800000"),
+    "d": ("1.0", "3ff0000000000000"),
+    "s": ('"a"', "1 61"),
+    "o": ("3", "1 3"),
+    "k": ('"One"', "0"),
+    "points": (
+        '[{"x": 0.5, "tag": [1, 2]}, {"x": 0, "tag": [3, 4]}]',
+        "2 3f000000 1 2 00000000 3 4",
+    ),
+    "grid": ("[[1, -2], [3, 4]]", "1 -2 3 4"),
+    "returns": ("0", "0"),
+}
+
+
+def _lib_json(**fields: str) -> str:
+    st = {f: j for f, (j, _) in _LIB_STATE.items()} | fields
+    return "{" + ", ".join(f'"{f}": {j}' for f, j in st.items()) + "}"
+
+
+def _lib_text(**fields: str) -> str:
+    st = {f: ln for f, (_, ln) in _LIB_STATE.items()} | fields
+    return "".join(f"{ln}\n" for ln in st.values())
+
+
+def test_lib_runner_read(tmp_path: Path) -> None:
+    # a runner's state, symbol, signature and structs, and the forms refused
+    from battery_lib import read_runner
+
+    p = tmp_path / "main.rs"
+    p.write_text(_LIB_RS)
+    r = read_runner(str(p), "t_lib")
+    assert r.fields == [
+        ("c", ("c_char",)),
+        ("n", ("c_int",)),
+        ("u", ("usize",)),
+        ("b", ("bool",)),
+        ("f", ("f32",)),
+        ("d", ("c_double",)),
+        ("s", ("CString",)),
+        ("o", ("Option", ("c_int",))),
+        ("k", ("enum", "Kind")),
+        ("points", ("Vec", ("struct", "Point"))),
+        ("grid", ("[]", ("[]", ("i16",), 2), 2)),
+        ("returns", ("c_int",)),
+    ]
+    node = ("*", ("struct", "Node"), True)
+    assert r.symbol == "go"
+    assert r.params == [node, ("*", ("c_void",), False), ("enum", "Kind"), ("f32",)]
+    assert r.ret == ("c_int",)
+    assert r.structs == {
+        "Point": [("x", ("c_float",)), ("tag", ("[]", ("u8",), 2))],
+        "Node": [("value", ("c_int",)), ("next", node)],
+    }
+    assert r.enums == {"Kind": ["One", "Two"]}
+    # no symbol named, the test case's; no field, no return
+    p.write_text(_LIB_EMPTY)
+    r = read_runner(str(p), "a_b_lib")
+    assert (r.fields, r.symbol, r.params, r.ret) == ([], "a_b", [], None)
+    refused = [
+        ("n: c_int,", "n: c_long,", "unknown type c_long"),
+        ("n: c_int,", "n: HashMap<u8, u8>,", "unknown type HashMap"),
+        ("n: c_int,", "n: *mut c_int,", "* where a name is due"),
+        ("n: c_int,", "n: Node,", "unknown type Node"),
+        ("n: c_int,", "n = c_int,", "= where : is due"),
+        ("n: c_int,", "pub n: c_int,", "n where : is due"),
+        ("[small; 2]", "[small; N]", "N where a length is due"),
+        ("[small; 2]", "[small; 0]", "0 where a length is due"),
+        ("Two }", "Two = 4 }", "= where } is due"),
+        ("unsafe extern", "extern", "extern where unsafe is due"),
+        ("pub struct Node", "pub union Node", "union where struct is due"),
+        ("use cando2", "mod cando2", "unknown item mod"),
+        ("= unsafe {", "= {{", "end of file where } is due"),
+        ("harness!", "state_member!", "state where struct is due"),
+    ]
+    for a, b, why in refused:
+        assert a in _LIB_RS, a
+        p.write_text(_LIB_RS.replace(a, b, 1))
+        with pytest.raises(SystemExit) as e:
+            read_runner(str(p), "t_lib")
+        assert str(e.value) == f"battery: t_lib: runner: {why}", (a, b)
+    for text, name, why in (
+        ("", "t_lib", "no harness"),
+        (_LIB_EMPTY, "t", "no symbol"),
+        (_LIB_EMPTY * 2, "t_lib", "unknown item harness"),
+    ):
+        p.write_text(text)
+        with pytest.raises(SystemExit) as e:
+            read_runner(str(p), name)
+        assert str(e.value) == f"battery: {name}: runner: {why}"
+
+
+def test_lib_state_text(tmp_path: Path) -> None:
+    # each type from a vector's json to text and back, and what is refused,
+    # naming the test case, the vector and the field
+    from battery_lib import (
+        find_libs,
+        load_lib_vector,
+        read_json,
+        read_runner,
+        read_text,
+        write_json,
+        write_text,
+    )
+
+    vec = "t_lib/1.json"
+    p = tmp_path / "main.rs"
+    p.write_text(_LIB_RS)
+    r = read_runner(str(p), "t_lib")
+    q = tmp_path / "1.json"
+
+    def load(state: str, rest: str = ', "has_ub": ""') -> dict:
+        q.write_text(f'{{"lib_state_in": {state}{rest}}}')
+        return load_lib_vector(str(q), vec)
+
+    cases = [
+        ("c", "-128", "-128"),
+        ("c", "127", "127"),
+        ("n", "-2147483648", "-2147483648"),
+        ("u", "18446744073709551615", "18446744073709551615"),
+        ("b", "false", "0"),
+        ("f", "-2", "c0000000"),
+        ("f", "-0", "80000000"),
+        ("f", "-0.0", "80000000"),
+        ("f", "1e-45", "00000001"),
+        ("f", "-1e-60", "80000000"),
+        ("f", "3.4028235e38", "7f7fffff"),
+        ("f", "16777217", "4b800000"),
+        # past the midpoint by less than a double's precision
+        ("f", "1.00000005960464477540", "3f800001"),
+        ("d", "-2", "c000000000000000"),
+        ("d", "-0", "8000000000000000"),
+        ("d", "5e-324", "0000000000000001"),
+        ("d", "0.1", "3fb999999999999a"),
+        ("s", '""', "0"),
+        ("s", '"\\u0001 "', "2 01 20"),
+        ("s", "[1, 32, 255]", "3 01 20 ff"),
+        ("s", '"é"', "2 c3 a9"),
+        ("o", "null", "0"),
+        ("o", "-2", "1 -2"),
+        ("k", '"Two"', "1"),
+        ("points", "[]", "0"),
+        ("points", '[{"tag": [255, 0], "x": -1}]', "1 bf800000 255 0"),
+        ("grid", "[[-32768, 32767], [0, 1]]", "-32768 32767 0 1"),
+    ]
+    for f, j, ln in cases + [("c", *_LIB_STATE["c"])]:
+        vals = read_json(r, load(_lib_json(**{f: j}))["lib_state_in"], vec)
+        text = write_text(r, vals)
+        assert text == _lib_text(**{f: ln}), (f, j)
+        assert read_text(r, text, vec) == vals, (f, j)
+        out = json.dumps(write_json(r, vals, vec))
+        assert read_json(r, load(out)["lib_state_in"], vec) == vals, (f, j, out)
+    # no field, no line
+    p.write_text(_LIB_EMPTY)
+    none = read_runner(str(p), "t_lib")
+    assert read_json(none, {}, vec) == read_text(none, "", vec) == {}
+    assert write_text(none, {}) == "" and write_json(none, {}, vec) == {}
+
+    bad_json = [
+        ("c", "128", "c: 128 is not in c_char's range"),
+        ("c", "-129", "c: "),
+        ("n", "2147483648", "n: "),
+        ("n", "1.0", "n: "),
+        ("n", "true", "n: "),
+        ("n", "-0", "n: "),
+        ("u", "-1", "u: "),
+        ("b", "1", "b: 1 is not a bool"),
+        ("f", '"1"', "f: "),
+        ("f", "true", "f: "),
+        ("f", "null", "f: None is not in f32's range"),
+        ("f", "NaN", "f: "),
+        ("f", "1e39", "f: "),
+        ("d", "-1e400", "d: "),
+        ("s", "5", "s: "),
+        ("s", "{}", "s: {} is not a string's bytes"),
+        ("s", "[256]", "s: "),
+        ("s", "[true]", "s: "),
+        ("s", "[1.0]", "s: "),
+        ("s", '"\\ud800"', "s: "),
+        ("s", '"a\\u0000"', "s: 'a\\x00' is not without a zero byte"),
+        ("o", "[]", "o: "),
+        ("k", '"Three"', "k: 'Three' is not a variant of Kind"),
+        ("points", "{}", "points: {} is not an array"),
+        ("points", "[3]", "points[0]: 3 is not an object"),
+        ("points", '[{"x": 0}]', "points[0].tag: missing"),
+        ("points", '[{"x": 0, "tag": [1]}]', "points[0].tag: [1] is not 2 elements"),
+        (
+            "points",
+            '[{"x": 0, "tag": [1, 2], "y": 0}]',
+            "points[0].y: unknown field",
+        ),
+        ("grid", "[[1, 2], [3, 40000]]", "grid[1][1]: 40000 is not in i16's range"),
+        ("zz", "0", "zz: unknown field"),
+    ]
+    for f, j, why in bad_json:
+        st = load(_lib_json(**{f: j}))["lib_state_in"]
+        with pytest.raises(SystemExit) as e:
+            read_json(r, st, vec)
+        assert str(e.value).startswith(f"battery: {vec}: {why}"), (f, j, e.value)
+    st = load(_lib_json())["lib_state_in"]
+    del st["u"]
+    with pytest.raises(SystemExit) as e:
+        read_json(r, st, vec)
+    assert str(e.value) == f"battery: {vec}: u: missing"
+
+    bad_text = [
+        ("c", "128", "c: 128 is not in c_char's range"),
+        ("n", "", "n: '' is not a c_int"),
+        ("n", "+1", "n: "),
+        ("n", "01", "n: "),
+        ("n", "-0", "n: "),
+        ("n", "1 2", "n: extra token '2'"),
+        ("n", "1 ", "n: extra token ''"),
+        ("b", "2", "b: "),
+        ("f", "3F800000", "f: '3F800000' is not 8 hexadecimal digits"),
+        ("f", "3f80000", "f: "),
+        ("d", "3f800000", "d: "),
+        ("s", "-1", "s: '-1' is not a count"),
+        ("s", "2 01", "s: no token where a nonzero byte is due"),
+        ("s", "1 00", "s: "),
+        ("s", "0 61", "s: extra token '61'"),
+        ("o", "2", "o: "),
+        ("o", "1", "o: no token where a c_int is due"),
+        ("k", "2", "k: 2 is not a variant of Kind"),
+        ("k", "-1", "k: "),
+        ("points", "-1", "points: "),
+        ("points", "1 3f000000 1", "points[0].tag[1]: no token"),
+        ("grid", "1 -2  3 4", "grid[1][0]: '' is not a i16"),
+    ]
+    for f, ln, why in bad_text:
+        with pytest.raises(SystemExit) as e:
+            read_text(r, _lib_text(**{f: ln}), vec)
+        assert str(e.value).startswith(f"battery: {vec}: {why}"), (f, ln, e.value)
+    whole = _lib_text()
+    for text, why in (
+        (whole[:-1], "state: no final newline"),
+        (whole + "0\n", "state: 13 lines, not 12"),
+        (whole[: -len("0\n")], "returns: missing"),
+    ):
+        with pytest.raises(SystemExit) as e:
+            read_text(r, text, vec)
+        assert str(e.value) == f"battery: {vec}: {why}"
+    # no json number
+    for f, ln, why in (("f", "7fc00000", "nan"), ("d", "fff0000000000000", "-inf")):
+        with pytest.raises(SystemExit) as e:
+            write_json(r, read_text(r, _lib_text(**{f: ln}), vec), vec)
+        assert str(e.value) == f"battery: {vec}: {f}: {why} has no JSON number"
+
+    # the vector's own keys
+    v = load("{}", ', "lib_state_out": {}, "argv": [], "stdin": ""')
+    assert (v["lib_state_in"], v["lib_state_out"]) == ({}, {})
+    assert (v["stdout"], v["stderr"], v["ub"]) == ((False, ""), (False, ""), False)
+    v = load("{}", ', "stdout": {"pattern": "a"}, "has_ub": "u"')
+    assert (v["lib_state_out"], v["stdout"], v["why"]) == (None, (False, "a"), "u")
+    for state, rest, why in (
+        ("{}", ', "lib_state_out": {}, "stdin": "1"', "stdin in a library vector"),
+        ("{}", ', "lib_state_out": {}, "argv": ["1"]', "argv in a library vector"),
+        ("{}", "", "no lib_state_out"),
+        ("null", ', "has_ub": ""', "no lib_state_in"),
+        ("{}", ', "has_ub": "", "state": 1', "unknown key state"),
+    ):
+        with pytest.raises(SystemExit) as e:
+            load(state, rest)
+        assert str(e.value) == f"battery: {vec}: {why}"
+
+    # a runner makes a library one, .json a vector
+    for b, n, f in (
+        ("B01_synthetic", "b_lib", "1.json"),
+        ("B01_synthetic", "b_lib", "76.json.bak"),
+        ("B01_synthetic", "b", "1.json"),
+        ("B01_organic", "a_lib", "2.json"),
+    ):
+        d = tmp_path / "Public-Tests" / b / n
+        (d / "test_vectors").mkdir(parents=True, exist_ok=True)
+        (d / "test_vectors" / f).write_text("{}")
+        if n != "b":
+            (d / "runner" / "src").mkdir(parents=True, exist_ok=True)
+            (d / "runner" / "src" / "main.rs").write_text(_LIB_EMPTY)
+    got = [
+        (n, os.path.basename(m), [os.path.basename(v) for v in vs])
+        for n, m, vs in find_libs(str(tmp_path))
+    ]
+    assert got == [("b_lib", "main.rs", ["1.json"]), ("a_lib", "main.rs", ["2.json"])]
+
+
+def test_lib_state_compare(tmp_path: Path) -> None:
+    # bits, then cando2's rule, then the first other difference by its path
+    from battery_lib import compare, read_runner, read_text
+
+    p = tmp_path / "main.rs"
+    p.write_text(_LIB_RS)
+    r = read_runner(str(p), "t_lib")
+
+    def cmp(want: dict[str, str], got: dict[str, str]) -> tuple[str, list]:
+        a = read_text(r, _lib_text(**want), "t_lib/1.json")
+        return compare(r, a, read_text(r, _lib_text(**got), "t_lib/1.json"))
+
+    assert cmp({}, {}) == ("exact", [])
+    floats = [
+        # 1 and 8, 9 units in the last place above, 1e-6 between
+        ("f", "3f800000", "3f800008", True),
+        ("f", "3f800000", "3f800009", False),
+        # 1e8 and 1, 2 units above, both within a relative 1e-6
+        ("f", "4cbebc20", "4cbebc21", True),
+        ("f", "4cbebc20", "4cbebc22", False),
+        # 1 and 1.0000009, 1.0000011
+        ("d", "3ff0000000000000", "3ff00000f1978771", True),
+        ("d", "3ff0000000000000", "3ff0000127476ca6", False),
+        # 1e6 and the next double, 1000000.5
+        ("d", "412e848000000000", "412e848000000001", True),
+        ("d", "412e848000000000", "412e848100000000", False),
+        # 0 and 1e-7, 2e-6, -0
+        ("d", "0000000000000000", "3e7ad7f29abcaf48", True),
+        ("d", "0000000000000000", "3ec0c6f7a0b5ed8d", False),
+        ("f", "00000000", "80000000", True),
+        # infinity and the largest, two nans
+        ("f", "7f800000", "7f7fffff", False),
+        ("f", "7f800000", "ff800000", False),
+        ("f", "7fc00000", "7fc00001", False),
+        ("f", "7fc00000", "3f800000", False),
+    ]
+    for f, a, b, near in floats:
+        for x, y in ((a, b), (b, a)):
+            kind = "tolerance" if near else "differs"
+            assert cmp({f: x}, {f: y}) == (kind, [(f, x, y)]), (f, x, y)
+        assert cmp({f: a}, {f: a}) == ("exact", []), (f, a)
+    others = [
+        ("n", "7", "8", "n", "7", "8"),
+        ("b", "1", "0", "b", "1", "0"),
+        ("s", "1 61", "2 61 62", "s", "1 61", "2 61 62"),
+        ("o", "0", "1 0", "o", "0", "1 0"),
+        ("o", "1 3", "1 4", "o", "3", "4"),
+        ("k", "0", "1", "k", "0", "1"),
+        ("points", "0", "1 3f000000 1 2", "points", "0", "1 3f000000 1 2"),
+        (
+            "points",
+            "2 3f000000 1 2 00000000 3 4",
+            "2 3f000000 1 2 00000000 3 5",
+            "points[1].tag[1]",
+            "4",
+            "5",
+        ),
+        # a float inside another value, no tolerance
+        (
+            "points",
+            "2 3f000000 1 2 3f800000 3 4",
+            "2 3f000000 1 2 3f800001 3 5",
+            "points[1].x",
+            "3f800000",
+            "3f800001",
+        ),
+        ("grid", "1 -2 3 4", "1 -2 5 6", "grid[1][0]", "3", "5"),
+    ]
+    for f, a, b, at, x, y in others:
+        assert cmp({f: a}, {f: b}) == ("differs", [(at, x, y)]), (f, a, b)
+    # equal by ==, not by bits
+    zero = "2 3f000000 1 2 80000000 3 4"
+    near = [("f", "3f800000", "3f800001"), ("points[1].x", "00000000", "80000000")]
+    got = {"f": "3f800001", "points": zero}
+    assert cmp({}, got) == ("tolerance", near)
+    # past a tolerated one
+    assert cmp({}, {**got, "returns": "1"}) == ("differs", [("returns", "0", "1")])
+
+
+def _lib_rs(state: str, sig: str, body: str) -> str:
+    return (
+        f'harness! {{ state: {{ {state} }}, library: "l", symbol: "go", '
+        f'signature: unsafe extern "C" fn{sig}, fn run(&mut self) {{ {body} }} }}'
+    )
+
+
+# each argument form: the state, the signature, the run body, the c function,
+# and runs as the state in, what the function prints, the state out
+_LIB_FORMS = [
+    (
+        "c: c_char, h: u8, i: c_ushort, j: i16, n: c_int, u: c_uint, q: u64, "
+        "r: c_ulonglong, z: usize, b: bool, f: f32, returns: c_double",
+        "(c_char, u8, c_ushort, i16, c_int, c_uint, u64, c_ulonglong, usize, "
+        "bool, f32, c_double) -> c_double",
+        "self.returns = unsafe { (*SYMBOL)(self.c, self.h, self.i, self.j, self.n, "
+        "self.u, self.q, self.r, self.z, self.b, self.f, self.returns,) };",
+        "double go(char c, unsigned char h, unsigned short i, short j, int n, "
+        "unsigned int u, unsigned long q, unsigned long long r, size_t z, _Bool b, "
+        "float f, double d) {\n"
+        '    printf("%d %d %d %d %d %u %lu ", c, h, i, j, n, u, q);\n'
+        '    printf("%llu %zu %d %g\\n", r, z, b, f);\n'
+        "    return d == 1 ? -0.0 : d;\n"
+        "}\n",
+        [
+            (
+                "-128\n255\n65535\n-32768\n-2147483648\n4294967295\n"
+                "18446744073709551615\n18446744073709551614\n3\n1\n3fc00000\n"
+                "3ff0000000000000\n",
+                "-128 255 65535 -32768 -2147483648 4294967295 18446744073709551615 "
+                "18446744073709551614 3 1 1.5\n",
+                "-128\n255\n65535\n-32768\n-2147483648\n4294967295\n"
+                "18446744073709551615\n18446744073709551614\n3\n1\n3fc00000\n"
+                "8000000000000000\n",
+            ),
+            # a nan's payload
+            (
+                "0\n0\n0\n0\n0\n0\n0\n0\n0\n0\n7fc00123\n7ff8000000000123\n",
+                "0 0 0 0 0 0 0 0 0 0 nan\n",
+                "0\n0\n0\n0\n0\n0\n0\n0\n0\n0\n7fc00123\n7ff8000000000123\n",
+            ),
+        ],
+    ),
+    (
+        "s: CString, t: CString",
+        "(*const c_char, *mut c_char) -> c_int",
+        "unsafe { (*SYMBOL)(self.s.as_ptr(), self.t.as_ptr() as *mut c_char) };",
+        "int go(const char *s, char *t) {\n"
+        '    printf("%s", s);\n'
+        "    if (t[0]) t[0] = 0;\n"
+        "    return 1;\n"
+        "}\n",
+        [
+            ("2 61 e9\n3 62 63 64\n", "a\udce9", "2 61 e9\n3 00 63 64\n"),
+            ("0\n0\n", "", "0\n0\n"),
+            # the function's own line, and text with no final newline
+            (
+                "9 3d 3d 20 73 74 61 74 65 0a\n0\n",
+                "== state\n",
+                "9 3d 3d 20 73 74 61 74 65 0a\n0\n",
+            ),
+        ],
+    ),
+    (
+        "s: CString",
+        "(c_char)",
+        "unsafe { (*SYMBOL)(self.s.as_bytes()[0] as c_char) }",
+        'void go(char c) { printf("%d", c); }\n',
+        [("2 e9 61\n", "-23", "2 e9 61\n"), ("0\n", None, "")],
+    ),
+    (
+        "a: Vec<c_int>, d: Vec<f64>",
+        "(*const c_int, *mut f64)",
+        "unsafe { (*SYMBOL)(util::vec_as_ptr(&self.a), "
+        "util::vec_as_mut_ptr(&mut self.d)) };",
+        "void go(const int *a, double *d) {\n"
+        '    printf("%d %d\\n", a ? a[0] : 0, d == NULL);\n'
+        "    if (d) d[1] = a[1];\n"
+        "}\n",
+        [
+            (
+                "2 -7 2\n2 3ff0000000000000 0000000000000000\n",
+                "-7 0\n",
+                "2 -7 2\n2 3ff0000000000000 4000000000000000\n",
+            ),
+            ("0\n0\n", "0 1\n", "0\n0\n"),
+        ],
+    ),
+    (
+        "",
+        "()",
+        "unsafe { (*SYMBOL)() };",
+        'void go(void) { puts("hi"); }\n',
+        [("", "hi\n", "")],
+    ),
+]
+
+
+def _lib_exe(
+    d: Path, driver: str, header: str, src: str, build: int, decl: str = ""
+) -> str:
+    # driver with src, its function declared in header, by one of _BUILDS
+    bname, cc, extra = _BUILDS[build]
+    (d / bname).mkdir(parents=True)
+    decl = decl or src.partition(" {")[0] + ";\n"
+    (d / header).write_text(f"#include <stddef.h>\n{decl}")
+    (d / "main.c").write_text(driver)
+    (d / "go.c").write_text(f'#include <stdio.h>\n#include "{header}"\n{src}')
+    exe = str(d / bname / "driver")
+    _compile_one(cc[0], _BASE_FLAGS + extra, [str(d / "main.c"), str(d / "go.c")], exe)
+    return exe
+
+
+def test_lib_driver(tmp_path: Path) -> None:
+    # each argument form's driver built by gcc and clang, and by gcc's
+    # sanitizers, which see a leak and an access past a buffer's end
+    from battery_lib import gen_driver, read_runner, split_state
+
+    rs = tmp_path / "main.rs"
+
+    def gen(state: str, sig: str, body: str) -> str | None:
+        rs.write_text(_lib_rs(state, sig, body))
+        return gen_driver(read_runner(str(rs), "t_lib"), "a/main.rs", ["go.h"])
+
+    for i, (state, sig, body, src, runs) in enumerate(_LIB_FORMS):
+        text = gen(state, sig, body)
+        assert text and text.startswith("/* mirrors a/main.rs */\n"), state
+        for b in range(3):
+            exe = _lib_exe(tmp_path / f"{i}_{b}", text, "go.h", src, b)
+            for inp, own, out in runs:
+                rc, so, err, _ = _run_program(exe, [], inp)
+                if own is None:
+                    assert (rc, so) == (2, b""), (state, inp)
+                    continue
+                assert (rc, err) == (0, b""), (state, inp, err)
+                want = own.encode("utf-8", "surrogateescape")
+                assert split_state(so) == (want, out), (state, inp)
+            # an input that ends early
+            if state:
+                assert _run_program(exe, [], "x")[:2] == (2, b""), state
+    assert split_state(b"== state") == (b"== state", None)
+    # one past the end of a string's zero byte and of a vec
+    over = [
+        (1, 'int go(const char *s, char *t) { printf("%d", s[3]); return *t; }\n'),
+        (3, 'void go(const int *a, double *d) { printf("%d", a[2] + !d); }\n'),
+    ]
+    for i, src in over:
+        state, sig, body, _, runs = _LIB_FORMS[i]
+        text = gen(state, sig, body)
+        assert text
+        exe = _lib_exe(tmp_path / f"over{i}", text, "go.h", src, 2)
+        rc, _, err, _ = _run_program(exe, [], runs[0][0])
+        assert rc != 0 and b"heap-buffer-overflow" in err, state
+
+    # no generated driver: another body, a form over another type, a field
+    # the generator has no text for
+    vec = "n: c_int, s: CString, v: Vec<c_int>, returns: c_int"
+    call = "unsafe { (*SYMBOL)(self.n) };"
+    assert gen(vec, "(c_int) -> c_int", call)
+    assert gen(vec, "(c_int) -> c_int", f"self.returns = {call}")
+    for body in (
+        "",
+        call * 2,
+        f"if self.n > 0 {{ {call} }}",
+        f"self.n = {call}",
+        f"let x = {call}",
+        f"self.n += 1; {call}",
+        "unsafe { (*SYMBOL)(self.n + 1) };",
+        "unsafe { (*SYMBOL)(self.n), (*SYMBOL)(self.n) };",
+        "unsafe { (*SYMBOL)(self.n); (*SYMBOL)(self.n) };",
+        "unsafe { (*SYMBOL)(&mut self.n) };",
+        "unsafe { (*SYMBOL)(self.zz) };",
+        "unsafe { (*SYMBOL)(self.s) };",
+        "unsafe { (*SYMBOL)(self.v.as_ptr()) };",
+        "unsafe { (*SYMBOL)(self.s.as_ptr() as *const c_char) };",
+        "unsafe { (*SYMBOL)(self.s.as_bytes()[1] as c_char) };",
+        "unsafe { (*SYMBOL)(self.s.as_bytes()[0]) };",
+        "unsafe { (*SYMBOL)(util::vec_as_ptr(&self.s)) };",
+        "unsafe { (*SYMBOL)(util::vec_as_ptr(&mut self.v)) };",
+        "unsafe { (*SYMBOL)(util::vec_as_mut_ptr(&self.v)) };",
+    ):
+        assert gen(vec, "(c_int) -> c_int", body) is None, body
+    assert gen("n: c_int", "(c_int) -> c_int", f"self.returns = {call}") is None
+    for t in ("Option<c_int>", "[c_int; 2]", "Vec<CString>"):
+        assert gen(f"n: c_int, o: {t}", "(c_int)", call) is None, t
+
+    # the hand-written ones, on functions with the same declarations
+    drivers = Path(_ROOT) / "bench" / "battery01" / "drivers"
+    node = "struct ListNode { int value; struct ListNode *next; };\n"
+    hand = [
+        (
+            "003_string_slicing_lib.c",
+            "slicing.h",
+            "int slice(char *, int *, int *);\n",
+            "int slice(char *s, int *a, int *b) {\n"
+            '    printf("%s %d %d\\n", s, a ? *a : -1, b ? *b : -1);\n'
+            "    if (b) *b = 9;\n"
+            "    return 5;\n"
+            "}\n",
+            [
+                ("2 61 62\n0\n0\n7\n", "ab -1 -1\n", "2 61 62\n0\n0\n5\n"),
+                ("0\n1 -3\n1 4\n7\n", " -3 4\n", "0\n1 -3\n1 9\n5\n"),
+                ("1 61\n0\n1 0\n7\n", "a -1 0\n", "1 61\n0\n1 9\n5\n"),
+            ],
+        ),
+        (
+            "020_stack_linked_list_lib.c",
+            "simplestruct.h",
+            f"{node}int smallestValue(struct ListNode *);\n",
+            "int smallestValue(struct ListNode *p) {\n"
+            "    int n = 0;\n"
+            '    for (; p; p = p->next, n++) printf("%d ", p->value);\n'
+            "    return n;\n"
+            "}\n",
+            [
+                ("3 5 -6 7\n0\n", "5 -6 7 ", "3 5 -6 7\n3\n"),
+                ("0\n4\n", "", "0\n0\n"),
+            ],
+        ),
+    ]
+    for name, header, decl, src, runs in hand:
+        text = (drivers / name).read_text()
+        for b in range(3):
+            exe = _lib_exe(tmp_path / f"{name}{b}", text, header, src, b, decl)
+            for inp, own, out in runs:
+                rc, so, err, _ = _run_program(exe, [], inp)
+                assert (rc, err) == (0, b""), (name, inp, err)
+                assert split_state(so) == (own.encode(), out), (name, inp)
+
+
+def test_lib_native(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # the command over a fake corpus: each way a vector fails named, and
+    # what stops it
+    import battery_lib
+
+    root, drivers = tmp_path / "corpus", tmp_path / "drivers"
+    base = root / "Public-Tests" / "B01_synthetic"
+    (root / "Public-Tests" / "B01_organic").mkdir(parents=True)
+    drivers.mkdir()
+    monkeypatch.setattr(battery_lib, "_DRIVERS", str(drivers))
+
+    def run(*names: str) -> tuple[int, list[str], list[str]]:
+        argv = ["battery_lib.py", "--root", str(root), *names]
+        monkeypatch.setattr(sys, "argv", argv)
+        code = 0
+        try:
+            battery_lib.main()
+        except SystemExit as e:
+            if isinstance(e.code, str):
+                raise
+            code = int(e.code or 0)
+        o = capsys.readouterr()
+        return code, o.out.splitlines(), o.err.splitlines()
+
+    def stops(*names: str) -> str:
+        with pytest.raises(SystemExit) as e:
+            run(*names)
+        return str(e.value)
+
+    def case(name: str, rs: str, src: dict[str, str], vecs: dict[str, object]) -> Path:
+        _battery_case(base, name, src, vecs)
+        d = base / name
+        (d / "runner" / "src").mkdir(parents=True)
+        (d / "runner" / "src" / "main.rs").write_text(rs)
+        (d / "test_case" / "include").mkdir()
+        (d / "test_case" / "include" / "go.h").write_text(
+            "float go(int n, char *s, float f);\n"
+        )
+        return d
+
+    ran = tmp_path / "ran"
+    src = (
+        "#include <stdio.h>\n"
+        "#include <stdlib.h>\n"
+        '#include "go.h"\n'
+        "float go(int n, char *s, float f) {\n"
+        f'  if (n == 9) fclose(fopen("{ran}", "w"));\n'
+        "  if (n == 8) abort();\n"
+        "  if (n == 7) exit(3);\n"
+        "  if (n == 6) s[0] = 0;\n"
+        '  printf("n %d", n);\n'
+        '  fprintf(stderr, "e %s\\n", s);\n'
+        "  return f;\n"
+        "}\n"
+    )
+    rs = _lib_rs(
+        "n: c_int, s: CString, returns: f32",
+        "(c_int, *mut c_char, f32) -> f32",
+        "self.returns = unsafe { (*SYMBOL)(self.n, self.s.as_ptr() as *mut c_char, "
+        "self.returns) };",
+    )
+
+    def vec(n: int, ret: float = 1, **over: object) -> dict[str, object]:
+        st = {"n": n, "s": "a", "returns": 1.0}
+        return {
+            "lib_state_in": st,
+            "lib_state_out": {**st, "returns": ret},
+            "stdout": {"pattern": f"n {n}"},
+            "stderr": {"pattern": "^e .\\n$", "is_regex": True},
+            **over,
+        }
+
+    vecs: dict[str, object] = {
+        "1.json": vec(1),
+        "2.json": vec(2, ret=2),
+        "3.json": vec(3, stdout={"pattern": "n 3\n"}),
+        "4.json": vec(4, stderr={"pattern": "e b\n"}),
+        "5.json": vec(5, rc=1),
+        "6.json": vec(6, stderr={"pattern": "e \n"}),
+        "7.json": vec(7, rc=3, stdout={"pattern": ""}, stderr={"pattern": ""}),
+        "8.json": vec(8, stdout={"pattern": ""}, stderr={"pattern": ""}),
+        "9.json": vec(9, has_ub="why"),
+        # 1 and the next float
+        "near.json": vec(0, ret=1.00000011920928955078125),
+    }
+    case("a_lib", rs, {"go.c": src}, vecs)
+    case("b_lib", rs, {"go.c": src}, {"1.json": vec(1)})
+    assert run("a_lib", "b_lib") == (
+        1,
+        [
+            "a_lib: 1 exact, 1 within tolerance, 7 failing, 1 has_ub not run",
+            "b_lib: 1 exact, 0 within tolerance, 0 failing, 0 has_ub not run",
+        ],
+        [
+            "a_lib/2.json: failing: returns: 3f800000 not 40000000",
+            "a_lib/3.json: failing: stdout",
+            "a_lib/4.json: failing: stderr",
+            "a_lib/5.json: failing: rc 0 not 1",
+            "a_lib/6.json: failing: battery: a_lib/6.json: s: '00' is not a nonzero "
+            "byte",
+            "a_lib/7.json: failing: no == state line",
+            "a_lib/8.json: failing: rc -6 not 0; no == state line",
+            "a_lib/near.json: within tolerance: returns: 3f800000 not 3f800001",
+        ],
+    )
+    assert not ran.exists()
+    assert run("b_lib")[0] == 0
+
+    # two files of one name, a driver's among them
+    d = case("c_lib", rs, {"go.c": src}, {})
+    (d / "test_case" / "include" / "go.c").write_text("")
+    assert stops("c_lib") == "battery: c_lib: two files named go.c, in src and include"
+    case("d_lib", rs, {"main.c": src}, {})
+    why = "two files named main.c, in the driver and src"
+    assert stops("d_lib") == f"battery: d_lib: {why}"
+    # no build, an env, an unknown test case
+    case("e_lib", rs, {"go.c": "int x = ;\n"}, {})
+    assert stops("e_lib").startswith("battery: e_lib: compile failed (gcc")
+    case("f_lib", rs, {"go.c": src}, {"1.json": vec(1, env={"A": "1"})})
+    assert stops("f_lib") == "battery: f_lib/1.json: env in a library vector"
+    assert stops("b_lib", "z_lib") == "battery: z_lib: no such library test case"
+    # a run that is not a direct call, with no driver, then with one
+    let = rs.replace("self.returns = unsafe", "let x = 1; self.returns = unsafe")
+    case("g_lib", let, {"go.c": src}, {"1.json": vec(1)})
+    why = "no driver, and run is not a direct call"
+    assert stops("g_lib") == f"battery: g_lib: {why}"
+    (drivers / "g_lib.c").write_text(
+        '#include <stdio.h>\n#include "go.h"\n'
+        'int main(void) { char s[] = "a"; go(1, s, 1);\n'
+        '  printf("== state\\n1\\n1 61\\n3f800000\\n"); }\n'
+    )
+    line = "1 exact, 0 within tolerance, 0 failing, 0 has_ub not run"
+    assert run("g_lib") == (0, [f"g_lib: {line}"], [])
+    # a driver no test case needs
+    for n, why in (
+        ("b_lib.c", "a driver for a run that is a direct call"),
+        ("z_lib.c", "a driver for no library test case"),
+        ("g_lib.h", "a driver for no library test case"),
+    ):
+        (drivers / n).write_text("")
+        assert stops("g_lib") == f"battery: {n}: {why}"
+        (drivers / n).unlink()
+
+
+# each shape the organic runners share: the items before the harness, the
+# header, then as _LIB_FORMS
+_LIB_PT = "state_member! { struct OutPt { x: f32, tag: [[u8; 2]; 3], n: InPt } }\n"
+_LIB_SHAPES = {
+    "array": (
+        "type half = i16;\n",
+        "int go(float *, const unsigned char *, short *, const short *);\n",
+        "d: [c_float; 2], h: [u8; 3], z: [[half; 2]; 2], y: [[i16; 1]; 2], "
+        "returns: c_int",
+        "(*mut c_float, *const u8, *mut i16, *const half) -> c_int",
+        "self.returns = unsafe { (*SYMBOL)(self.d.as_mut_ptr(), self.h.as_ptr(), "
+        "self.z.as_mut_ptr() as *mut i16, self.y.as_ptr() as *const half) }",
+        "int go(float *d, const unsigned char *h, short *z, const short *y) {\n"
+        "    d[1] = -d[0];\n"
+        "    z[3] = y[1];\n"
+        "    return h[2];\n"
+        "}\n",
+        [
+            (
+                "3f800000 7fc00123\n1 2 255\n1 -2 3 4\n5 -32768\n0\n",
+                "",
+                "3f800000 bf800000\n1 2 255\n1 -2 3 -32768\n5 -32768\n255\n",
+            )
+        ],
+    ),
+    "addr": (
+        "state_member! { struct InPt { a_b: u64, c: c_ulonglong } }\n" + _LIB_PT,
+        "#include <stdint.h>\n"
+        "struct in_pt { uint64_t ab; unsigned long long C; };\n"
+        "typedef struct out_pt { float X; uint8_t tag[2 * (2 + 1)]; struct in_pt n; }\n"
+        "    out_pt;\n"
+        "void go(out_pt *, const out_pt *, struct out_pt *, uint8_t *, const void *);\n",
+        "p: OutPt, q: OutPt, r: [[OutPt; 1]; 2], o: [u8; 2], v: [c_int; 2]",
+        "(*mut OutPt, *const OutPt, *mut OutPt, *mut u8, *const c_void)",
+        "unsafe { (*SYMBOL)(&raw mut self.p as *mut OutPt, "
+        "&raw const self.q as *const OutPt, &mut self.r as *mut OutPt, "
+        "&raw mut self.o as *mut u8, &raw const self.v as *const c_void,) };",
+        "void go(out_pt *p, const out_pt *q, struct out_pt *r, uint8_t *o,\n"
+        "        const void *v) {\n"
+        "    p->X = q->X;\n"
+        "    p->tag[5] = q->tag[0];\n"
+        "    r[1].n.C = q->n.ab;\n"
+        "    o[1] = 9;\n"
+        '    printf("%d\\n", ((const int *)v)[1]);\n'
+        "}\n",
+        [
+            (
+                "00000000 1 2 3 4 5 6 7 8\n40000000 9 0 0 0 0 0 18446744073709551615 1\n"
+                "00000000 0 0 0 0 0 0 0 0 00000000 0 0 0 0 0 0 0 0\n1 2\n-3 -4\n",
+                "-4\n",
+                "40000000 1 2 3 4 5 9 7 8\n40000000 9 0 0 0 0 0 18446744073709551615 1\n"
+                "00000000 0 0 0 0 0 0 0 0 "
+                "00000000 0 0 0 0 0 0 0 18446744073709551615\n1 9\n-3 -4\n",
+            )
+        ],
+    ),
+    "by value": (
+        "state_member! { #[derive(Copy)] struct Vec2 { x: c_double, y: c_char } }\n",
+        "typedef struct { double X; char Y; } vec_2;\nvec_2 go(vec_2, int, vec_2);\n",
+        "a: Vec2, n: c_int, b: Vec2, returns: Vec2",
+        "(Vec2, c_int, Vec2) -> Vec2",
+        "self.returns = unsafe { (*SYMBOL)(self.a, self.n, self.b) };",
+        "vec_2 go(vec_2 a, int n, vec_2 b) {\n"
+        "    b.Y = (char)(a.Y - n);\n"
+        "    a.Y = 0;\n"
+        "    return b;\n"
+        "}\n",
+        [
+            (
+                "3ff0000000000000 1\n2\n8000000000000000 7\n0000000000000000 0\n",
+                "",
+                "3ff0000000000000 1\n2\n8000000000000000 7\n8000000000000000 -1\n",
+            )
+        ],
+    ),
+    "built": (
+        "state_member! { struct Px { r: u8, g: u8 } }\n"
+        "#[repr(C)] struct ImgT { w: c_int, px: *const Px, buf: *mut u8, k: f64 }\n",
+        "typedef struct { unsigned char r, g; } px;\n"
+        "typedef struct { int w; px *px; unsigned char *buf; double k; } img_t;\n"
+        "int go(img_t *, int);\n",
+        "w: c_int, p: [Px; 2], b: Vec<u8>, k: f64, returns: c_int",
+        "(*mut ImgT, c_int) -> c_int",
+        "let mut s = ImgT { w: self.w, px: &raw const self.p as *const Px, "
+        "buf: util::vec_as_mut_ptr(&mut self.b), k: self.k, }; "
+        "self.returns = unsafe { (*SYMBOL)(&raw mut s as *mut ImgT, self.w) }; "
+        "self.w = s.w; self.k = s.k;",
+        "int go(img_t *s, int n) {\n"
+        "    s->px[1].g = s->px[0].r;\n"
+        "    if (s->buf) s->buf[1] = 8;\n"
+        "    s->w = n + 1;\n"
+        "    s->k = -s->k;\n"
+        "    return s->buf == NULL;\n"
+        "}\n",
+        [
+            (
+                "3\n1 2 3 4\n2 5 6\n3ff0000000000000\n7\n",
+                "",
+                "4\n1 2 3 1\n2 5 8\nbff0000000000000\n0\n",
+            ),
+            # an empty vec, a null member
+            (
+                "-1\n1 2 3 4\n0\n0000000000000000\n7\n",
+                "",
+                "0\n1 2 3 1\n0\n8000000000000000\n1\n",
+            ),
+        ],
+    ),
+    "zeroed": (
+        "",
+        "void go(float *, const float *, int);\n",
+        "d: Vec<c_float>, s: Vec<f32>, n: c_int",
+        "(*mut c_float, *const f32, c_int)",
+        "self.d = vec![0.0; self.n as usize]; unsafe { (*SYMBOL)("
+        "util::vec_as_mut_ptr(&mut self.d), util::vec_as_ptr(&self.s), self.n) }",
+        "void go(float *d, const float *s, int n) {\n"
+        '    printf("%d %d", d == NULL, s == NULL);\n'
+        "    if (n > 1) d[1] = s[0];\n"
+        "}\n",
+        [
+            # what the vec held is gone
+            (
+                "1 3f800000\n1 40000000\n3\n",
+                "0 0",
+                "3 00000000 40000000 00000000\n1 40000000\n3\n",
+            ),
+            ("2 3f800000 3f800000\n0\n0\n", "1 1", "0\n0\n0\n"),
+            # no such length
+            ("0\n0\n-1\n", None, ""),
+        ],
+    ),
+    "zeroed, scaled": (
+        "",
+        "void go(short *, int);\n",
+        "d: Vec<i16>, n: c_int",
+        "(*mut i16, c_int)",
+        "self.d = vec![0; (self.n as usize) * 2 + 1]; "
+        "unsafe { (*SYMBOL)(util::vec_as_mut_ptr(&mut self.d), self.n) }",
+        "void go(short *d, int n) { d[2 * n] = -5; }\n",
+        [("0\n1\n", "", "3 0 0 -5\n1\n"), ("0\n0\n", "", "1 -5\n0\n")],
+    ),
+}
+
+
+def _lib_case(d: Path, rs: str, header: str) -> Path:
+    # a test case's runner and header, and no c
+    main = d / "runner" / "src" / "main.rs"
+    main.parent.mkdir(parents=True, exist_ok=True)
+    main.write_text(rs)
+    inc = d / "test_case" / "include"
+    inc.mkdir(parents=True, exist_ok=True)
+    (inc / "go.h").write_text(header)
+    return main
+
+
+def _lib_gen(d: Path, rs: str, header: str) -> str | None:
+    from battery_lib import gen_driver, read_runner, read_structs
+
+    main = str(_lib_case(d, rs, header))
+    r = read_runner(main, "t_lib")
+    return gen_driver(r, "a/main.rs", ["go.h"], read_structs(r, main, "t_lib"))
+
+
+def test_lib_driver_shapes(tmp_path: Path) -> None:
+    # each shared shape's driver built by gcc and clang, and by gcc's
+    # sanitizers, and what the function writes through each pointer seen
+    from battery_lib import split_state
+
+    for i, (shape, v) in enumerate(_LIB_SHAPES.items()):
+        items, header, state, sig, body, src, runs = v
+        text = _lib_gen(tmp_path / f"c{i}", items + _lib_rs(state, sig, body), header)
+        assert text, shape
+        for b in range(3):
+            exe = _lib_exe(tmp_path / f"{i}_{b}", text, "go.h", src, b, header)
+            for inp, own, out in runs:
+                # the sanitizer stops on the length itself
+                if own is None and b == 2:
+                    continue
+                rc, so, err, _ = _run_program(exe, [], inp)
+                if own is None:
+                    assert (rc, so) == (2, b""), (shape, inp)
+                    continue
+                assert (rc, err) == (0, b""), (shape, inp, err)
+                assert split_state(so) == (own.encode(), out), (shape, inp)
+            assert _run_program(exe, [], "x")[:2] == (2, b""), shape
+    # one past the end of a fixed array
+    items, header, state, sig, body, _, runs = _LIB_SHAPES["array"]
+    text = _lib_gen(tmp_path / "c", items + _lib_rs(state, sig, body), header)
+    assert text
+    src = (
+        "int go(float *d, const unsigned char *h, short *z, const short *y) {\n"
+        "    return z[4] + y[0] + h[0] + (int)d[0];\n"
+        "}\n"
+    )
+    exe = _lib_exe(tmp_path / "over", text, "go.h", src, 2, header)
+    rc, _, err, _ = _run_program(exe, [], runs[0][0])
+    assert rc != 0 and b"stack-buffer-overflow" in err
+
+
+def test_lib_driver_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # one token from each shape, no generated driver; a struct that is not the
+    # header's, refused by the test case's name
+    import battery_lib
+
+    bodies = {
+        "array": [
+            ("self.d.as_mut_ptr()", "self.d.as_mut_slice()"),
+            ("self.d.as_mut_ptr()", "self.d.as_mut_ptr() as *const c_float"),
+            ("self.d.as_mut_ptr()", "self.d.as_mut_ptr().add(1)"),
+            ("self.d.as_mut_ptr()", "self.d"),
+            ("self.h.as_ptr()", "self.h.as_ptr() as *const c_char"),
+            ("self.h.as_ptr()", "&self.h"),
+            ("self.h.as_ptr()", "self.returns.as_ptr()"),
+            ("as *mut i16", "as *mut u16"),
+            ("as *mut i16", "as *const i16"),
+            # a pointer to a row
+            ("self.z.as_mut_ptr() as *mut i16", "self.z.as_mut_ptr()"),
+        ],
+        "addr": [
+            ("&raw mut self.p as *mut OutPt", "&raw mut self.p"),
+            ("&raw mut self.p", "&raw const self.p"),
+            ("&raw mut self.p", "&self.p"),
+            ("&raw mut self.p", "&raw mut self.p.n"),
+            ("self.p as *mut OutPt", "self.p as *mut InPt"),
+            ("self.q as *const OutPt", "self.q as *mut OutPt"),
+            ("self.o as *mut u8", "self.o as *mut c_char"),
+            ("self.o as *mut u8", "self.zz as *mut u8"),
+        ],
+        "by value": [
+            ("self.a,", "self.a.x,"),
+            ("self.n", "&raw mut self.n as *mut c_int"),
+            ("self.returns =", "self.b ="),
+        ],
+        "built": [
+            ("let mut s", "let s"),
+            ("let mut s", "let mut t"),
+            ("= ImgT {", "= Px {"),
+            ("w: self.w, ", ""),
+            ("w: self.w,", "w: 0,"),
+            ("w: self.w,", "v: self.w,"),
+            ("k: self.k,", "k: self.k, k: self.k,"),
+            ("&raw mut s as *mut ImgT", "&raw const s as *const ImgT"),
+            ("&raw mut s as *mut ImgT", "&raw mut s as *mut Px"),
+            ("&raw mut s as *mut ImgT", "self.w"),
+            ("self.w = s.w;", "self.w = s.k;"),
+            ("self.w = s.w;", "self.w = t.w;"),
+            ("self.w = s.w;", "self.w += s.w;"),
+            ("self.w = s.w;", "self.w = s.w + 1;"),
+            ("self.w = s.w;", "self.b = s.buf;"),
+        ],
+        "zeroed": [
+            ("self.d = vec!", "self.s[0] = vec!"),
+            ("0.0;", "1.0;"),
+            ("0.0;", "0;"),
+            ("self.n as usize", "self.n"),
+            ("self.n as usize", "self.n as u32"),
+            ("self.n as usize", "self.s as usize"),
+            ("self.n as usize", "4"),
+            ("self.d = vec!", "self.n = vec!"),
+            ("unsafe {", "self.s = vec![0.0; self.n as usize]; unsafe {"),
+        ],
+        "zeroed, scaled": [
+            ("vec![0;", "vec![0.0;"),
+            ("(self.n as usize) * 2", "(self.n as usize * 2"),
+            ("* 2 + 1", "+ 1 * 2"),
+            ("* 2 + 1", "* 2 - 1"),
+            ("* 2 + 1", "* 02 + 1"),
+            ("* 2 + 1", "* self.n as usize"),
+        ],
+    }
+    assert bodies.keys() == _LIB_SHAPES.keys()
+    d = tmp_path / "one"
+    for shape, subs in bodies.items():
+        items, header, state, sig, body, _, _ = _LIB_SHAPES[shape]
+        for a, b in subs:
+            assert a in body, (shape, a)
+            rs = items + _lib_rs(state, sig, body.replace(a, b, 1))
+            assert _lib_gen(d, rs, header) is None, (shape, a, b)
+    # a shape only one runner has, or none: an option, an enumeration, a vec
+    # of structs; a struct the call does not take
+    items, header, _, _, _, _, _ = _LIB_SHAPES["by value"]
+    items += "state_member! { #[derive(Copy)] enum E { One } }\n"
+    call = "unsafe { (*SYMBOL)(self.a, self.n, self.a) };"
+    for f, arg in (
+        ("o: c_int", "self.o"),
+        ("o: Option<c_int>", "self.o"),
+        ("o: Option<c_int>", "self.n"),
+        ("o: E", "self.o"),
+        ("o: E", "self.n"),
+        ("o: Vec<Vec2>", "util::vec_as_ptr(&self.o)"),
+        ("o: Vec2", "self.n"),
+    ):
+        st = f"a: Vec2, n: c_int, {f}"
+        rs = items + _lib_rs(st, "(Vec2, c_int, Vec2)", call.replace("self.n", arg))
+        assert (_lib_gen(d, rs, header) is None) == (f != "o: c_int"), (f, arg)
+
+    # the header's struct changed
+    root = tmp_path / "corpus"
+    base = root / "Public-Tests" / "B01_synthetic"
+    (root / "Public-Tests" / "B01_organic").mkdir(parents=True)
+    main = str(base / "h_lib" / "runner" / "src" / "main.rs")
+
+    def build(shape: str, header: str) -> str:
+        items, _, state, sig, body, _, _ = _LIB_SHAPES[shape]
+        _lib_case(base / "h_lib", items + _lib_rs(state, sig, body), header)
+        with pytest.raises(SystemExit) as e, tempfile.TemporaryDirectory() as td:
+            battery_lib.build_lib(str(root), "h_lib", main, td)
+        return str(e.value)
+
+    for shape, a, b, s in (
+        ("addr", "uint64_t ab; unsigned long long C;", "uint64_t ab;", "InPt"),
+        ("addr", "long long C;", "long long C; int z;", "InPt"),
+        (
+            "addr",
+            "uint64_t ab; unsigned long long C;",
+            "unsigned long long C; uint64_t ab;",
+            "InPt",
+        ),
+        ("addr", "uint64_t ab;", "int64_t ab;", "InPt"),
+        ("addr", "uint64_t ab;", "uint64_t ba;", "InPt"),
+        ("addr", "unsigned long long C;", "unsigned long C;", "InPt"),
+        ("addr", "unsigned long long C;", "unsigned long long C : 9;", "InPt"),
+        ("addr", "struct in_pt {", "union in_pt {", "InPt"),
+        ("addr", "2 * (2 + 1)", "2 * (2 + 2)", "OutPt"),
+        ("addr", "2 * (2 + 1)", "12 / 2", "OutPt"),
+        ("addr", "tag[2 * (2 + 1)]", "tag[2][3]", "OutPt"),
+        ("addr", "struct in_pt n;", "struct in_pt *n;", "OutPt"),
+        ("by value", "} vec_2;", "} vec_3;\ntypedef int vec_2;", "Vec2"),
+        ("built", "px *px;", "int *px;", "ImgT"),
+        ("built", "px *px;", "px px;", "ImgT"),
+    ):
+        header = _LIB_SHAPES[shape][1]
+        assert a in header, a
+        why = f"no driver, and struct {s} is not the header's"
+        got = build(shape, header.replace(a, b, 1))
+        assert got == f"battery: h_lib: {why}", (a, b)
+    assert build("addr", "int x = ;\n").startswith("battery: h_lib: go.h: ")
+
+    # a hand-written driver, needed then and not with the header's struct
+    drivers = tmp_path / "drivers"
+    drivers.mkdir()
+    (drivers / "h_lib.c").write_text("")
+    monkeypatch.setattr(battery_lib, "_DRIVERS", str(drivers))
+    items, header, state, sig, body, _, _ = _LIB_SHAPES["by value"]
+    rs = items + _lib_rs(state, sig, body)
+    _lib_case(base / "h_lib", rs, header.replace("char Y", "int Y"))
+    battery_lib.check_drivers(str(root))
+    _lib_case(base / "h_lib", rs, header)
+    with pytest.raises(SystemExit) as e:
+        battery_lib.check_drivers(str(root))
+    assert str(e.value) == "battery: h_lib.c: a driver for a run that is a direct call"
+
+
+def test_lib_drivers_named() -> None:
+    # each committed driver names its own test case's runner, and has no
+    # line of the corpus's notices
+    d = Path(_ROOT) / "bench" / "battery01" / "drivers"
+    files = sorted(os.listdir(d))
+    assert files
+    for f in files:
+        assert f.endswith("_lib.c"), f
+        text = (d / f).read_text()
+        want = [
+            f"/* mirrors Public-Tests/{b}/{f.removesuffix('.c')}/runner/src/main.rs */"
+            for b in ("B01_synthetic", "B01_organic")
+        ]
+        assert text.splitlines()[0] in want, f
+        for w in ("\u00a9", "copyright", "license"):
+            assert w not in text.lower(), (f, w)
+
+
+def test_lib_run_all(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # every test case of both sets run, and the results file: its text, a
+    # second run, --check, and what is refused
+    import battery_lib
+
+    root, drivers, out = tmp_path / "corpus", tmp_path / "drivers", tmp_path / "r.md"
+    tests = root / "Public-Tests"
+    drivers.mkdir()
+    monkeypatch.setattr(battery_lib, "_DRIVERS", str(drivers))
+    monkeypatch.setattr(battery_lib, "_OUT", str(out))
+
+    def run(*args: str) -> tuple[int, str, list[str]]:
+        argv = ["battery_lib.py", "--root", str(root), *args]
+        monkeypatch.setattr(sys, "argv", argv)
+        code = 0
+        try:
+            battery_lib.main()
+        except SystemExit as e:
+            if isinstance(e.code, str):
+                raise
+            code = int(e.code or 0)
+        o = capsys.readouterr()
+        return code, o.out, o.err.splitlines()
+
+    def stops(*args: str) -> str:
+        with pytest.raises(SystemExit) as e:
+            run(*args)
+        capsys.readouterr()
+        return str(e.value)
+
+    rs = _lib_rs(
+        "n: c_int, x: f32, returns: f32",
+        "(c_int, f32) -> f32",
+        "self.returns = unsafe { (*SYMBOL)(self.n, self.x) };",
+    )
+
+    def vec(ret: float, **over: object) -> dict[str, object]:
+        st = {"n": 1, "x": 0.5, "returns": 0}
+        return {"lib_state_in": st, "lib_state_out": {**st, "returns": ret}, **over}
+
+    def case(b: str, name: str, text: str, vecs: dict[str, object]) -> None:
+        src = '#include "go.h"\nfloat go(int n, float x) { return n + x; }\n'
+        _battery_case(tests / b, name, {"go.c": src}, vecs)
+        _lib_case(tests / b / name, text, "float go(int n, float x);\n")
+
+    # 1.5 and the next float
+    near = vec(1.50000011920928955078125)
+    vecs: dict[str, object] = {"1.json": vec(1.5), "2.json": near, "3.json": near}
+    case("B01_organic", "a_lib", rs, {**vecs, "4.json": vec(9, has_ub="why")})
+    case("B01_synthetic", "b_lib", rs, {"1.json": vec(1.5)})
+    own = rs.replace("self.returns = unsafe", "let x = 1; self.returns = unsafe")
+    case("B01_organic", "c_lib", own, {"1.json": vec(1.5)})
+    case("B01_organic", "d_lib", rs, {})
+    # a test case with no driver, and no file written
+    monkeypatch.setattr(battery_lib, "_EXPECT", ((1, 3), 1))
+    why = "battery: c_lib: no driver, and run is not a direct call"
+    assert stops() == why and not out.exists()
+    (drivers / "c_lib.c").write_text(
+        '#include <stdio.h>\n#include "go.h"\n'
+        "int main(void) { if (go(1, 0.5f) != 1.5f) return 1;\n"
+        '  printf("== state\\n1\\n3f000000\\n3fc00000\\n"); }\n'
+    )
+    # another number of test cases in either set, or of has_ub vectors
+    for exp in (((2, 3), 1), ((1, 2), 1), ((3, 1), 1), ((1, 3), 2)):
+        monkeypatch.setattr(battery_lib, "_EXPECT", exp)
+        why = f"test cases by set and has_ub vectors ((1, 3), 1), not {exp}"
+        assert stops() == stops("--check") == f"battery: {why}"
+    assert not out.exists()
+    monkeypatch.setattr(battery_lib, "_EXPECT", ((1, 3), 1))
+
+    err = [
+        f"a_lib/{n}.json: within tolerance: returns: 3fc00000 not 3fc00001"
+        for n in (2, 3)
+    ]
+    assert run() == (0, "", err)
+    text = out.read_text()
+    assert text.splitlines() == [
+        "# Battery 01 of the public test corpus: library vectors, natively",
+        "",
+        "commit: none (--root)",
+        "",
+        "## Summary",
+        "",
+        "- test cases: 4",
+        "- vectors: 6",
+        "- has_ub vectors, not run: 1",
+        "- exact: 3/5 (60.0%)",
+        "- within tolerance: 2/5 (40.0%)",
+        "- failing: 0/5 (0.0%)",
+        "",
+        "## Test cases",
+        "",
+        "| test case | set | driver | vectors | has_ub | exact | within tolerance "
+        "| failing |",
+        "|---|---|---|---|---|---|---|---|",
+        "| a_lib | B01_organic | generated | 4 | 1 | 1 | 2 | 0 |",
+        "| b_lib | B01_synthetic | generated | 1 | 0 | 1 | 0 | 0 |",
+        "| c_lib | B01_organic | hand-written | 1 | 0 | 1 | 0 | 0 |",
+        "| d_lib | B01_organic | generated | 0 | 0 | 0 | 0 | 0 |",
+        "",
+        "## Within tolerance, not exact",
+        "",
+        "| test case | vector | field | gcc build's bits | vector's bits |",
+        "|---|---|---|---|---|",
+        "| a_lib | 2.json | returns | 3fc00000 | 3fc00001 |",
+        "| a_lib | 3.json | returns | 3fc00000 | 3fc00001 |",
+    ]
+    assert run()[0] == 0 and out.read_text() == text
+    assert run("--check") == (0, "", err)
+    # one byte changed, then no file; neither written
+    bad = text.replace("exact: 3", "exact: 4")
+    out.write_text(bad)
+    code, diff, _ = run("--check")
+    assert code == 1 and out.read_text() == bad
+    assert "-- exact: 4/5 (60.0%)\n+- exact: 3/5 (60.0%)\n" in diff
+    out.unlink()
+    assert run("--check")[0] == 1 and not out.exists()
+    # test cases named write nothing, and are not all of them
+    line = "b_lib: 1 exact, 0 within tolerance, 0 failing, 0 has_ub not run\n"
+    assert run("b_lib") == (0, line, []) and not out.exists()
+    assert run("--check", "b_lib")[0] == 2
+
+    # a vector that fails is in the file, and --check on that file still fails
+    f = tests / "B01_synthetic" / "b_lib" / "test_vectors" / "1.json"
+    f.write_text(json.dumps(vec(2, rc=1)))
+    why = "rc 0 not 1; returns: 3fc00000 not 40000000"
+    code, _, got = run()
+    assert code == 1 and got[-1] == f"b_lib/1.json: failing: {why}"
+    lines = out.read_text().splitlines()
+    assert "- failing: 1/5 (20.0%)" in lines
+    assert "| b_lib | B01_synthetic | generated | 1 | 0 | 0 | 0 | 1 |" in lines
+    assert lines[-5] == "## Failing"
+    assert lines[-1] == f"| b_lib | 1.json | {why} |"
+    assert run("--check")[:2] == (1, "")
+
+
+def test_lib_results() -> None:
+    # the committed library results agree with themselves, the pinned commit
+    # and the committed drivers
+    import re
+
+    from battery import _frac
+
+    d = os.path.join(_ROOT, "bench", "battery01")
+    with open(os.path.join(d, "lib-results.md")) as f:
+        lines = f.read().splitlines()
+    with open(os.path.join(_ROOT, "scripts", "fetch_battery.sh")) as f:
+        pin = re.search(r"^commit=(\w+)$", f.read(), re.M)
+    assert pin and f"commit: {pin.group(1)}" in lines
+
+    def table(head: str) -> list[list[str]]:
+        rows = []
+        for ln in lines[lines.index(head) + 4 :]:
+            if not ln.startswith("|"):
+                break
+            rows.append([c.strip() for c in ln.split("|")[1:-1]])
+        return rows
+
+    rows = table("## Test cases")
+    assert [r[0] for r in rows] == sorted({r[0] for r in rows})
+    sets = [r[1] for r in rows]
+    assert (sets.count("B01_synthetic"), sets.count("B01_organic")) == (42, 38)
+    assert len(rows) == 80
+    vecs, ub, exact, near, fails = (sum(int(r[i]) for r in rows) for i in range(3, 8))
+    for r in rows:
+        assert int(r[3]) == sum(int(c) for c in r[4:]), r[0]
+    assert fails == 0 and "## Failing" not in lines
+    i = lines.index("## Summary")
+    assert lines[i + 2 : i + 8] == [
+        "- test cases: 80",
+        f"- vectors: {vecs}",
+        f"- has_ub vectors, not run: {ub}",
+        f"- exact: {_frac(exact, vecs - ub)}",
+        f"- within tolerance: {_frac(near, vecs - ub)}",
+        f"- failing: {_frac(0, vecs - ub)}",
+    ]
+    # a row at least for each vector within the tolerance
+    tol = {(r[0], r[1]) for r in table("## Within tolerance, not exact")}
+    assert len(tol) == near
+    own = {f"{r[0]}.c" for r in rows if r[2] == "hand-written"}
+    assert own == set(os.listdir(os.path.join(d, "drivers")))
+    assert {r[2] for r in rows} == {"hand-written", "generated"}
+
+
+_SUM_RS = _lib_rs(
+    "n: c_int, x: f32, returns: f32",
+    "(c_int, f32) -> f32",
+    "self.returns = unsafe { (*SYMBOL)(self.n, self.x) };",
+)
+
+
+def _sum_case(base: Path, name: str, body: str, vecs: dict[str, object]) -> None:
+    # a library test case whose go(n, x) has the body
+    src = f'#include "go.h"\n{body}'
+    _battery_case(base, name, {"go.c": src}, vecs)
+    _lib_case(base / name, _SUM_RS, "float go(int n, float x);\n")
+
+
+def _sum_vec(n: int, ret: float, **over: object) -> dict[str, object]:
+    st = {"n": n, "x": 0.5, "returns": 0}
+    return {"lib_state_in": st, "lib_state_out": {**st, "returns": ret}, **over}
+
+
+_SUM = "float go(int n, float x) {\n  return (float)n + x;\n}\n"
+# the sum leaves int's range, its value not used
+_SUM_OVER = (
+    "float go(int n, float x) {\n"
+    "  int y = n + 1;\n"
+    "  return x + (float)(y & 0);\n"
+    "}\n"
+)
+
+
+def test_lib_outcomes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # every outcome on a fake corpus, and outputs altered from gcc's
+    import battery
+    import battery_lib
+    from battery_lib import compare, find_libs, read_runner, read_text, sem_diffs
+
+    tests = tmp_path / "Public-Tests"
+    base = tests / "B01_synthetic"
+    (tests / "B01_organic").mkdir(parents=True)
+    top, ub = 2147483647, {"has_ub": "Overflow", "note": "top"}
+    # 1.5 and the next float
+    near = 1.50000011920928955078125
+    both = {"1.json": _sum_vec(1, 1.5), "2.json": _sum_vec(1, near)}
+    _sum_case(base, "a_lib", _SUM, {**both, "3.json": _sum_vec(1, 2, rc=1)})
+    fenv = f"#include <fenv.h>\n{_SUM}"
+    _sum_case(
+        base,
+        "b_lib",
+        fenv,
+        {"1.json": _sum_vec(1, 1.5), "2.json": _sum_vec(1, 1, **ub)},
+    )
+    oob = "static float a[2];\nfloat go(int n, float x) {\n  return a[n] + x;\n}\n"
+    _sum_case(base, "c_lib", oob, {"1.json": _sum_vec(2, 0.5)})
+    loop = (
+        "float go(int n, float x) {\n"
+        "  for (int i = 0; i < n; i++) x += 1;\n"
+        "  return x;\n"
+        "}\n"
+    )
+    _sum_case(base, "d_lib", loop, {"1.json": _sum_vec(5000, 5000.5)})
+    over = {"1.json": _sum_vec(top, 0.5, **ub), "2.json": _sum_vec(1, 0.5, has_ub=True)}
+    _sum_case(base, "e_lib", _SUM_OVER, {**over, "3.json": _sum_vec(top, 0.5)})
+    _sum_case(base, "f_lib", _SUM, {})
+    # an object past the 16 MiB limit
+    big = f"char big[17000000];\n{_SUM}"
+    _sum_case(base, "g_lib", big, {"1.json": _sum_vec(1, 1.5)})
+
+    runs = []
+    crun = battery._run
+
+    def counted(src: str, v: dict, fuel: int, name: str) -> dict:
+        runs.append((name, v["ub"]))
+        return crun(src, v, fuel, name)
+
+    monkeypatch.setattr(battery, "_run", counted)
+    rows = {}
+    for n, rs, vs in find_libs(str(tmp_path)):
+        for r in battery_lib.run_lib(str(tmp_path), n, rs, vs, 2000)[1]:
+            rows[f"{r['case']}/{r['vec']}"] = r
+    rej = "RejectUnsupported(include <fenv.h>)"
+    lost = "rc 0 not 1, returns: 3fc00000 not 40000000"
+    # the outcome, its detail, the explanation, then the ub report's columns
+    want = {
+        "a_lib/1.json": ("pass", "", "", "no trap", "", ""),
+        "a_lib/2.json": ("pass", "", "", "no trap", "", ""),
+        "a_lib/3.json": ("fail", lost, "unexplained", "no trap", "", ""),
+        "b_lib/1.json": ("rejected", rej, "", f"rejected: {rej}", "", ""),
+        "b_lib/2.json": ("rejected", rej, "", f"rejected: {rej}", "", ""),
+        "c_lib/1.json": (
+            "trapped",
+            "indexOOB, J.2 49, at go.c:4:3",
+            "unexplained",
+            "indexOOB",
+            "49",
+            "go.c:4:3",
+        ),
+        "d_lib/1.json": ("out of fuel", None, "unexplained", "out of fuel", "", ""),
+        "e_lib/1.json": (
+            "has_ub",
+            "signedOverflow",
+            "",
+            "signedOverflow",
+            "36",
+            "go.c:3:7",
+        ),
+        "e_lib/2.json": ("has_ub", "no trap", "", "no trap", "", ""),
+        "e_lib/3.json": ("pass", "", "", "signedOverflow", "36", "go.c:3:7"),
+        "f_lib/": ("no vectors", "", "", "", "", ""),
+        "g_lib/1.json": (
+            "resource (memory)",
+            "",
+            "unexplained",
+            "resource (memory)",
+            "",
+            "",
+        ),
+    }
+    assert rows.keys() == want.keys()
+    for k, w in want.items():
+        r = rows[k]
+        got = [r[c] for c in ("outcome", "detail", "expl", "ubres", "j2", "loc")]
+        if w[1] is None:
+            assert got.pop(1).startswith("at go.c:3:"), k
+            w = w[:1] + w[2:]
+        assert got == list(w), k
+    assert [k for k, r in rows.items() if r["unmarked"]] == ["e_lib/3.json"]
+    assert (rows["e_lib/1.json"]["why"], rows["e_lib/1.json"]["note"]) == (
+        "Overflow",
+        "top",
+    )
+    assert rows["d_lib/1.json"]["steps"] == "2000"
+    # a rejection is the test case's, and a mode each
+    assert [x for x in runs if x[0][0] in "be"] == [
+        ("b_lib/1.json", False),
+        ("e_lib/1.json", True),
+        ("e_lib/2.json", True),
+        ("e_lib/3.json", False),
+        ("e_lib/3.json", True),
+    ]
+
+    # the vector's own value, inside the tolerance, where gcc gives another
+    r = read_runner(str(base / "a_lib" / "runner" / "src" / "main.rs"), "a_lib")
+    v1, v2 = (
+        battery_lib.load_lib_vector(
+            str(base / "a_lib" / "test_vectors" / f"{i}.json"), "a_lib"
+        )
+        for i in (1, 2)
+    )
+    gcc = 0, b"== state\n1\n3f000000\n3fc00000\n", b"", False
+    one = gcc[1].replace(b"3fc00000", b"3fc00001")
+    texts = [x.decode().partition("\n")[2] for x in (gcc[1], one)]
+    vals = [read_text(r, x, "a_lib") for x in texts]
+    assert compare(r, *vals)[0] == "tolerance"
+    bits = "returns: 3fc00001 not gcc's 3fc00000"
+    none = "battery: a_lib: returns: '3fc0' is not 8 hexadecimal digits"
+    assert sem_diffs(r, v2, "a_lib", (0, one, b"", False), gcc) == [bits]
+    for sem, diff in (
+        (gcc, []),
+        ((1, gcc[1], b"", False), ["rc 1 not 0", "rc 1 not gcc's 0"]),
+        ((0, b"x" + gcc[1], b"", False), ["stdout", "stdout not gcc's"]),
+        ((0, gcc[1], b"x", False), ["stderr", "stderr not gcc's"]),
+        ((0, b"", b"", False), ["no == state line", "state not gcc's"]),
+        (
+            (0, gcc[1].replace(b"3fc00000", b"3fc0"), b"", False),
+            [none, "state not gcc's"],
+        ),
+    ):
+        assert sem_diffs(r, v1, "a_lib", sem, gcc) == diff, sem
+    late = sem_diffs(r, v1, "a_lib", gcc, (*gcc[:3], True))
+    assert late == ["gcc's run times out"]
+
+
+def test_lib_explain(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # battery.py's command over both parts of a fake checkout: each vector's
+    # explanation, and --check
+    import battery
+    import battery_lib
+
+    root = tmp_path / "corpus"
+    base = root / "Public-Tests" / "B01_synthetic"
+    (root / "Public-Tests" / "B01_organic").mkdir(parents=True)
+    ok = "int main(void) { return 0; }\n"
+    _battery_case(base, "a_exe", {"main.c": ok}, {"1.json": {}})
+    bad: dict[str, object] = {f"{i}.json": _sum_vec(1, 2) for i in "1234"}
+    _sum_case(base, "b_lib", _SUM, {**bad, "5.json": _sum_vec(1, 1.5)})
+    marked = {f"{i}.json": _sum_vec(1, 0.5, has_ub=True) for i in "12"}
+    trap = {"3.json": _sum_vec(2147483647, 0.5, has_ub=True)}
+    _sum_case(base, "c_lib", _SUM_OVER, {**marked, **trap})
+
+    def d(i: str) -> dict[str, str]:
+        return {"kind": "divergence", "cause": "c" + i, "id": i}
+
+    causes = {
+        "b_lib/1.json": d("D1"),
+        # 2 has none
+        "b_lib/3.json": d("D9"),
+        "b_lib/4.json": {"kind": "compilers", "cause": "x"},
+        "b_lib/5.json": d("D1"),
+        "c_lib/1.json": d("D2"),
+        "c_lib/3.json": d("D2"),
+        "c_lib/9.json": d("D1"),
+    }
+    cf, lf, df = tmp_path / "c.json", tmp_path / "lib-c.json", tmp_path / "semantics.md"
+    out, lout = tmp_path / "results.md", tmp_path / "lib-results.md"
+    cf.write_text("{}")
+    lf.write_text(json.dumps(causes))
+    # D9 under the other heading only
+    df.write_text(
+        "### Battery 01's executable vectors\n\n**D9.** is here.\n\n"
+        "### Battery 01's library vectors\n\n**D1.** is one.\n\n**D2.** is two.\n"
+        "\n---\n"
+    )
+    (tmp_path / "drivers").mkdir()
+    for k, v in (("_OUT", out), ("_CAUSES", cf), ("_DOCS", df)):
+        monkeypatch.setattr(battery, k, str(v))
+    monkeypatch.setattr(battery, "_EXPECT", (1, 0))
+    lib = {"_OUT": lout, "_CAUSES": lf, "_DOCS": df, "_DRIVERS": tmp_path / "drivers"}
+    for k, v in lib.items():
+        monkeypatch.setattr(battery_lib, k, str(v))
+    monkeypatch.setattr(battery_lib, "_EXPECT", ((2, 0), 3))
+    # the fetch and the commit, offline
+    real = subprocess.run
+
+    def fake(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        if cmd[:2] == ["bash", "scripts/fetch_battery.sh"]:
+            return subprocess.CompletedProcess(cmd, 0, f"{root}\n", "")
+        if cmd[0] == "git":
+            return subprocess.CompletedProcess(cmd, 0, "c0\n", "")
+        return real(cmd, **kw)
+
+    monkeypatch.setattr(subprocess, "run", fake)
+
+    def run(*args: str) -> tuple[int, str]:
+        monkeypatch.setattr(sys, "argv", ["battery.py", *args])
+        code = 0
+        try:
+            battery.main()
+        except SystemExit as e:
+            assert not isinstance(e.code, str), e.code
+            code = int(e.code or 0)
+        return code, capsys.readouterr().out
+
+    # a vector wrong natively fails the command whatever explains it
+    assert run()[0] == 1
+    lines = lout.read_text().splitlines()
+    i = lines.index("## Unexplained")
+    assert lines[i + 2 :] == [
+        "| test case | vector | outcome | reason |",
+        "|---|---|---|---|",
+        "| b_lib | 2.json | fail | no entry |",
+        "| b_lib | 3.json | fail | no D9 paragraph in docs/semantics.md |",
+        "| b_lib | 4.json | fail | entry compilers, not divergence |",
+        "| b_lib | 5.json | pass | entry, outcome pass |",
+        "| c_lib | 2.json | has_ub | no entry |",
+        "| c_lib | 3.json | has_ub | entry, outcome has_ub |",
+        "| c_lib | 9.json | no such vector | entry |",
+        "",
+        "unexplained: 7",
+    ]
+    rows = [ln for ln in lines if "| divergence D" in ln]
+    assert [(ln[:17], ln[-22:]) for ln in rows] == [
+        ("| b_lib | 1.json ", "| divergence D1: cD1 |"),
+        ("| c_lib | 1.json ", "| divergence D2: cD2 |"),
+    ]
+    assert out.read_text().splitlines()[-1] == "unexplained: 0"
+
+    # every one explained, and right natively
+    for i in "1234":
+        f = base / "b_lib" / "test_vectors" / f"{i}.json"
+        f.write_text(json.dumps(_sum_vec(1, 1.5)))
+    lf.write_text(json.dumps({"c_lib/1.json": d("D1"), "c_lib/2.json": d("D2")}))
+    assert run() == (0, "")
+    text, exe = lout.read_text(), out.read_text()
+    lines = text.splitlines()
+    assert lines[0] == "# Battery 01 of the public test corpus: library vectors"
+    for s in (
+        "commit: c0",
+        f"fuel: {battery_lib._FUEL}",
+        "- pass: 5",
+        "- has_ub: 3",
+        "pass fraction, non-UB vectors: 5/5 (100.0%)",
+        "pass fraction, non-UB vectors of test cases not rejected: 5/5 (100.0%)",
+        "| c_lib | 3.json |  |  | signedOverflow | 36 | go.c:3:7 |",
+    ):
+        assert s in lines, s
+    assert not any("unsupported" in ln for ln in lines)
+    assert lines[-1] == "unexplained: 0"
+    assert run("--check") == (0, "")
+    # one byte changed in either file; neither written
+    for f, t in ((lout, text), (out, exe)):
+        f.write_text(t.replace("# B", "! B", 1))
+        code, diff = run("--check")
+        assert code == 1 and "+# Battery 01" in diff, f
+        assert f.read_text() == t.replace("# B", "! B", 1)
+        f.write_text(t)
+    # an unexplained vector in an unchanged file
+    lf.write_text(json.dumps({"c_lib/1.json": d("D1")}))
+    assert run()[0] == 1
+    assert run("--check") == (1, "")
+    # --root: the executable vectors only
+    lout.unlink()
+    assert run("--root", str(root)) == (0, "") and not lout.exists()
+
+
+def test_lib_driver_trap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # a trap in the driver is unexplained, marked or not, with an entry or
+    # without; one in the test case's c is a label
+    import battery_lib
+    from battery import _row
+    from battery_lib import explain
+
+    def row(i: int, ub: bool, outcome: str, loc: str) -> dict:
+        r = _row("a_lib", f"{i}.json", {"why": "", "note": "", "ub": ub})
+        r["outcome"] = outcome
+        if loc:
+            r.update(ubres="nullDeref", j2="43", loc=loc, unmarked=not ub)
+        return r
+
+    rows = [
+        row(1, True, "has_ub", "main.c:1:1"),
+        row(2, False, "pass", "main.c:1:1"),
+        row(3, False, "trapped", "main.c:1:1"),
+        row(4, True, "has_ub", "lib.c:1:1"),
+        row(5, False, "pass", "lib.c:1:1"),
+        row(6, True, "has_ub", "domain.c:1:1"),
+        row(7, False, "pass", ""),
+    ]
+    want = [
+        ["a_lib", "1.json", "has_ub", "trap in the driver"],
+        ["a_lib", "2.json", "pass", "trap in the driver"],
+        ["a_lib", "3.json", "trapped", "trap in the driver"],
+    ]
+    docs = f"{battery_lib._HEAD}\n\n**D1.** is one.\n"
+    causes = tmp_path / "causes.json"
+    e = {"kind": "divergence", "cause": "c", "id": "D1"}
+    for cs in ({}, {f"a_lib/{i}.json": e for i in (1, 2, 3)}):
+        causes.write_text(json.dumps(cs))
+        assert explain(rows, str(causes), docs) == want
+        assert [r["expl"] for r in rows] == ["unexplained"] * 3 + [""] * 4
+
+    # a driver's own null dereference, run under the semantics
+    tests = tmp_path / "Public-Tests"
+    (tests / "B01_organic").mkdir(parents=True)
+    mark = _sum_vec(1, 0.5, has_ub=True)
+    base = tests / "B01_synthetic"
+    _sum_case(base, "b_lib", _SUM, {"1.json": mark, "2.json": _sum_vec(1, 1.5)})
+    gen = battery_lib.gen_driver
+
+    def broken(*args: Any) -> str:
+        text = gen(*args)
+        head = "int main(void) {\n"
+        assert text and text.count(head) == 1, text
+        return text.replace(head, head + "  int *q = 0;\n  *q = 1;\n")
+
+    monkeypatch.setattr(battery_lib, "gen_driver", broken)
+    [(n, rs, vs)] = battery_lib.find_libs(str(tmp_path))
+    rows = battery_lib.run_lib(str(tmp_path), n, rs, vs, 2000)[1]
+    assert all(r["j2"] and r["loc"].startswith("main.c:") for r in rows), rows
+    causes.write_text("{}")
+    assert explain(rows, str(causes), docs) == [
+        ["b_lib", "1.json", "has_ub", "trap in the driver"],
+        ["b_lib", "2.json", "trapped", "trap in the driver"],
+    ]
+
+    # a driver the semantics rejects, the second vector's from the first's
+    def vla(*args: Any) -> str:
+        text = broken(*args)
+        null = "  int *q = 0;\n  *q = 1;\n"
+        assert text.count(null) == 1, text
+        return text.replace(null, "  int m = 2;\n  int q[m];\n  q[0] = 1;\n")
+
+    monkeypatch.setattr(battery_lib, "gen_driver", vla)
+    rows = battery_lib.run_lib(str(tmp_path), n, rs, vs, 2000)[1]
+    for r in rows:
+        assert (r["outcome"], r["detail"]) == ("rejected", "RejectVLA"), r
+        assert r["at"].startswith("main.c:") and not r["loc"], r
+    for cs in ({}, {f"b_lib/{i}.json": e for i in (1, 2)}):
+        causes.write_text(json.dumps(cs))
+        assert explain(rows, str(causes), docs) == [
+            ["b_lib", "1.json", "rejected", "rejected in the driver"],
+            ["b_lib", "2.json", "rejected", "rejected in the driver"],
+        ]
+        assert [r["expl"] for r in rows] == ["unexplained"] * 2
+    # one in the test case's c is its own
+    body = _SUM.replace("{\n", "{\n  int q[n];\n  q[0] = 1;\n", 1)
+    _sum_case(base, "c_lib", body, {"1.json": _sum_vec(1, 1.5)})
+    monkeypatch.setattr(battery_lib, "gen_driver", gen)
+    _, (n, rs, vs) = battery_lib.find_libs(str(tmp_path))
+    rows = battery_lib.run_lib(str(tmp_path), n, rs, vs, 2000)[1]
+    assert [(r["detail"], r["at"][:5]) for r in rows] == [("RejectVLA", "go.c:")]
+    causes.write_text("{}")
+    assert explain(rows, str(causes), docs) == []
+
+
+def test_lib_float_vec(tmp_path: Path) -> None:
+    # a vec's storage has no type but its driver's stores', so a function
+    # that reads the vec as floats is defined in detection mode too
+    from battery_lib import find_libs, run_lib
+
+    rs = _lib_rs(
+        "a: Vec<f32>, d: Vec<f64>, returns: f64",
+        "(*const f32, *const f64) -> f64",
+        "self.returns = unsafe { (*SYMBOL)(util::vec_as_ptr(&self.a), "
+        "util::vec_as_ptr(&self.d)) };",
+    )
+    src = (
+        '#include "go.h"\n'
+        "double go(const float *a, const double *d) {\n"
+        "  return a[0] + a[1] + d[0] + d[1];\n"
+        "}\n"
+    )
+    st = {"a": [1.5, 2], "d": [0.25, 4], "returns": 0}
+    vec = {"lib_state_in": st, "lib_state_out": {**st, "returns": 7.75}}
+    base = tmp_path / "Public-Tests" / "B01_synthetic"
+    (tmp_path / "Public-Tests" / "B01_organic").mkdir(parents=True)
+    _battery_case(base, "a_lib", {"go.c": src}, {"1.json": vec})
+    _lib_case(base / "a_lib", rs, "double go(const float *a, const double *d);\n")
+    [(n, main, vs)] = find_libs(str(tmp_path))
+    [(_, kind, _, _)], [row] = run_lib(str(tmp_path), n, main, vs, 2000)
+    assert (kind, row["outcome"], row["ubres"]) == ("exact", "pass", "no trap"), row
+
+
+def test_lib_labels() -> None:
+    # the committed file under the semantics: its outcomes, counts, labels and
+    # explanations agree with each other, the causes, the docs and README.md
+    import re
+
+    from battery import _EXPLAIN, _OUTCOMES, _frac, _subsection
+    from battery_lib import _FUEL, _HEAD
+
+    d = os.path.join(_ROOT, "bench", "battery01")
+    with open(os.path.join(d, "lib-results.md")) as f:
+        lines = f.read().splitlines()
+    with open(os.path.join(d, "lib-causes.json")) as f:
+        causes = json.load(f)
+    with open(os.path.join(_ROOT, "docs", "semantics.md")) as f:
+        sub = _subsection(f.read(), _HEAD)
+    assert lines[-1] == "unexplained: 0" and "## Unexplained" not in lines
+    assert f"fuel: {_FUEL}" in lines
+
+    def table(head: str) -> list[list[str]]:
+        rows = []
+        for ln in lines[lines.index(head) + 4 :]:
+            if not ln.startswith("|"):
+                break
+            rows.append([c.strip() for c in re.split(r"(?<!\\)\|", ln)[1:-1]])
+        return rows
+
+    rows = table("## Vectors")
+    # every vector once, those of the native table
+    vecs = [r for r in rows if r[1]]
+    assert len({(r[0], r[1]) for r in vecs}) == len(vecs)
+    for r in table("## Test cases"):
+        assert int(r[3]) == sum(v[0] == r[0] for v in vecs), r[0]
+    num = {o: sum(r[2] == o for r in rows) for o in _OUTCOMES}
+    assert sum(num.values()) == len(rows)
+    assert num.pop("unsupported (env)") == 0
+    for o, n in num.items():
+        assert f"- {o}: {n}" in lines, o
+    for why, cases, n in table("## Rejections"):
+        rej = [r[0] for r in rows if r[2] == "rejected" and r[3] == why]
+        assert (len(set(rej)), len(rej)) == (int(cases), int(n)), why
+
+    # every marked vector: a trap with its entry, rejected, or explained
+    ub = {(r[0], r[1]): r for r in table("## UB report") if r[2] != "(not marked)"}
+    marked = sum(int(r[4]) for r in table("## Test cases"))
+    by = {(r[0], r[1]): r for r in rows}
+    assert len(ub) == marked
+    for k, r in ub.items():
+        if by[k][2] != "rejected":
+            assert by[k][2] == "has_ub", k
+            assert r[5] and r[6] or by[k][5].startswith("divergence D"), k
+    # no label in a driver
+    for r in table("## UB report"):
+        assert not r[6].startswith("main.c:"), r
+    for r in rows:
+        if r[2] in _EXPLAIN:
+            assert r[5].startswith("divergence D"), r
+    expl = {f"{r[0]}/{r[1]}": r[5] for r in rows if r[5]}
+    assert expl == {k: f"divergence {e['id']}: {e['cause']}" for k, e in causes.items()}
+    for e in causes.values():
+        assert re.search(rf"^\*\*{e['id']}\.\*\*", sub, re.M), e
+    for p in re.findall(r"^\*\*(D\d+)\.\*\*", sub, re.M):
+        assert p in {e["id"] for e in causes.values()}, p
+
+    # the counts as the docs and README.md give them
+    lost = sum(r[2] == "rejected" for r in rows if (r[0], r[1]) not in ub)
+    n, fuel = len(vecs) - marked, num["out of fuel"]
+    out = {r[0] for r in rows if r[2] == "rejected"}
+    acc = [r for r in vecs if r[0] not in out and (r[0], r[1]) not in ub]
+    doc = " ".join(sub.split())
+    for s in (
+        f"{_frac(num['pass'], n)} of the vectors not marked",
+        f"{_frac(num['pass'], len(acc))} of those of the test cases not rejected",
+        f"At the pinned commit {num['pass']} vectors pass, none fails or traps, one "
+        f"runs out of fuel, {num['rejected']} are rejected ({marked - num['has_ub']} of "
+        f"them marked `has_ub`), {num['has_ub']} are marked `has_ub` and run",
+    ):
+        assert s in doc, s
+    for s in table("## Rejections"):
+        assert s[0].split()[-1].rstrip(")").split("'s ")[-1].strip('"') in doc, s
+    assert (num["fail"], num["trapped"], fuel) == (0, 0, 1)
+    with open(os.path.join(_ROOT, "README.md")) as f:
+        readme = " ".join(f.read().split())
+    for s in (
+        f"{num['pass']} of {n} not marked undefined pass and none fail",
+        f"{lost} use C not yet covered and one runs out of fuel",
+        f"Of the {marked} marked undefined, {num['has_ub']} stop with",
+    ):
+        assert s in readme, s
 
 
 _GLIBC = "ldd (Ubuntu GLIBC 2.43-2ubuntu2.7) 2.43"

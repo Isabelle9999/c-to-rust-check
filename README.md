@@ -96,6 +96,10 @@ proved.
   with the sanitizer's label.
 - Public C-to-Rust test vectors: 190 of 208 not marked undefined pass and
   none fail; the rest use C not yet covered (`bench/battery01/results.md`).
+  Of the library vectors, 735 of 957 not marked undefined pass and none
+  fail, each with gcc's bits; 221 use C not yet covered and one runs out of
+  fuel. Of the 46 marked undefined, 44 stop with their Annex J.2 entry and
+  2 use C not yet covered (`bench/battery01/lib-results.md`).
 
 ## Coverage
 

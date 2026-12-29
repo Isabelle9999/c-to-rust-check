@@ -637,10 +637,13 @@ SOFTWARE.
 ================================================================================
 
 bench/battery01/results.md
+bench/battery01/lib-results.md
+bench/battery01/drivers
 
 Upstream project: https://github.com/DARPA-TRACTOR-Program/PUBLIC-Test-Corpus
-Files: Public-Tests/B01_synthetic (the test case and vector file names,
-reproduced in the results)
+Files: Public-Tests/B01_synthetic, Public-Tests/B01_organic (the test case
+and vector file names, reproduced in the results, and the runners,
+runner/src/main.rs, which the drivers mirror)
 Commit: 37960ee08a7c644ee66e29855eca33903f702e67 (tag v2)
 License: MIT
 
