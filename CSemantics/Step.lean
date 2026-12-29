@@ -598,10 +598,10 @@ def streamOf (mem : Mem) (files : Std.HashMap BlockId Nat) : Value → Except Tr
 -- in its type traps fmtArg in detection mode, else is reduced to it, as
 -- va_arg reads it. %s of a null pointer is nullDeref, nullArg through
 -- argTrap at the call; with a precision it reads at most that many bytes
--- (p8). a width, or an integer conversion's precision, past the 16 MiB
--- object limit (maxObj) ends the call at the memory limit before its
--- bytes are built, and so does the call's output, counted as it is
--- built, past that limit (D2)
+-- (p8). a width, or an integer or floating conversion's precision, past
+-- the 16 MiB object limit (maxObj) ends the call at the memory limit
+-- before its bytes are built, and so does the call's output, counted as
+-- it is built, past that limit (D2)
 def printfOut (det : Bool) (mem : Mem) (fv : Value) (vs : List Value) :
     Except Outcome (List UInt8 × List (Nat × Nat)) := do
   let .ptr _ fp := fv | throw (.trapped (.notCore "io-arg"))
@@ -638,9 +638,10 @@ where
             let n := if prec == some bs.length then bs.length else bs.length + 1
             pure (PArg.str bs, [(p.addr, n)])
       | 'p', [.ptr _ p] => pure (.ptr p.addr, [])
+      | _, [.flt true b] => pure (.flt b, [])
       | _, [a] => do pure (.int (← num s.argType a), [])
       | _, _ => throw (.trapped (.notCore "io-args"))
-    if w > maxObj || ("diuoxX".contains s.conv && prec.getD 0 > maxObj) then throw .outOfMemory
+    if w > maxObj || ("diuoxXfFeEgGaA".contains s.conv && prec.getD 0 > maxObj) then throw .outOfMemory
     pure (s.fmt w left prec a, rs)
   -- n: the call's bytes so far
   go (n : Nat) : List Piece → List Value → Except Outcome (List UInt8 × List (Nat × Nat))
@@ -657,14 +658,21 @@ where
         pure (o ++ o', r ++ r')
 
 -- C11 7.21.6.2: the format at fv, by strAt and parseScanf, over the input
--- bytes inp (scan): the bytes consumed, the stores and the result
+-- bytes inp (scan): the bytes consumed, the stores, the result and what
+-- errno is set to, if it is
 def scanIn (det : Bool) (mem : Mem) (fv : Value) (inp : List UInt8) :
-    Except Trap (Nat × List Asg × Int) := do
+    Except Trap (Nat × List Asg × Int × Option Int) := do
   let .ptr _ fp := fv | throw (.notCore "io-arg")
   match parseScanf (← strAt det mem fp (bytesLeft mem fp)) with
   | .ok ds => pure (scan ds inp)
   -- checkFormat parsed it first
   | .error _ => throw (.notCore "format")
+
+-- v in errno where the program links it (7.5p3)
+def setErrno (mem : Mem) (statics : Std.HashMap String (CType × BlockId)) (v : Int) : Except Trap Mem :=
+  match statics["errno"]? with
+  | some (_, b) => (store mem (objPtr mem b) (.int ⟨true, .int_⟩ v)).mapError memTrap
+  | none => pure mem
 
 -- scanIn, then each store through its pointer in vs, in order (p10): an
 -- integer at the pointee's type by store, a value 64 bits, the
@@ -672,21 +680,27 @@ def scanIn (det : Bool) (mem : Mem) (fv : Value) (inp : List UInt8) :
 -- conversion's other signedness (p12), scanRange in detection mode, else
 -- as glibc stores it, reduced to the object's width; a type the
 -- object's effective type refuses aliasViolation there, by effTypeOk as
--- storeAt; c's, s's
--- and ['s bytes by storeChars. the memory, the bytes consumed, the result
-def scanCall (det : Bool) (mem : Mem) (fv : Value) (inp : List UInt8) (vs : List Value) :
-    Except Trap (Mem × Nat × Int) := do
-  let (n, st, r) ← scanIn det mem fv inp
-  return (← go mem st vs, n, r)
+-- storeAt; a floating value by storeVal, checked so too, no trap when out
+-- of range; c's, s's and ['s bytes by storeChars. then errno, when scanIn
+-- sets it. the memory, the bytes consumed, the result
+def scanCall (det : Bool) (mem : Mem) (statics : Std.HashMap String (CType × BlockId)) (fv : Value)
+    (inp : List UInt8) (vs : List Value) : Except Trap (Mem × Nat × Int) := do
+  let (n, st, r, e) ← scanIn det mem fv inp
+  let m ← go mem st vs
+  return (← e.elim (pure m) (setErrno m statics), n, r)
 where
   go (mem : Mem) : List Asg → List Value → Except Trap Mem
     | [], _ => pure mem
-    | .int v ct ok :: as, .ptr t p :: vs => do
+    | .int v ct ok _ :: as, .ptr t p :: vs => do
         let .scalar it _ := t | throw (.notCore "io-arg")
         if det && !(ok && it.signed == ct.signed && it.minVal x86_64 ≤ v && v ≤ it.maxVal x86_64) then
           throw .scanRange
         effTypeOk det mem t p
         let m ← (store mem p (.int it (mkVal it v).toIntVal)).mapError memTrap
+        go (if det then recordEffTy m t p else m) as vs
+    | .flt dbl b _ :: as, .ptr t p :: vs => do
+        effTypeOk det mem t p
+        let m ← storeVal mem p (.flt dbl b)
         go (if det then recordEffTy m t p else m) as vs
     | .chars bs :: as, .ptr _ p :: vs => do go (← storeChars det mem p bs) as vs
     | _, _ => throw (.notCore "io-args")
@@ -703,9 +717,29 @@ def printfRes (mem : Mem) (statics : Std.HashMap String (CType × BlockId)) (n :
     Except Trap (Mem × Value) := do
   let int : IntType := ⟨true, .int_⟩
   if n ≤ 2147483647 then return (mem, .int int n)
-  match statics["errno"]? with
-  | some (_, b) => return (← (store mem (objPtr mem b) (.int int 75)).mapError memTrap, .int int (-1))
-  | none => return (mem, .int int (-1))
+  return (← setErrno mem statics 75, .int int (-1))
+
+-- C11 7.22.1.3p2: what strtod (strtof when not dbl) makes of the string at
+-- p, read by strAt to its null (7.1.4p1): the bytes read, the end's
+-- offset, the value's bits and whether out of range; nothing converted is
+-- 0, the end at the start (p7, p10)
+def strtodIn (det : Bool) (mem : Mem) (dbl : Bool) (p : Ptr) : Except Trap (Nat × Nat × Nat × Bool) := do
+  let bs ← strAt det mem p (bytesLeft mem p)
+  let w := (bs.takeWhile fun b => isWs (Char.ofNat b.toNat)).length
+  match fltItem dbl (bs.drop w) with
+  | some (n, b, r) => return (bs.length + 1, w + n, b, r)
+  | none           => return (bs.length + 1, 0, 0, false)
+
+-- strtodIn, then ERANGE (34) in errno when out of range (p10), and the end,
+-- the string's provenance kept, at a non-null q (p5) as bytes, no lvalue's
+-- type, as strtol's; allocated storage takes char *
+def strtodCall (det : Bool) (mem : Mem) (statics : Std.HashMap String (CType × BlockId)) (dbl : Bool)
+    (p q : Ptr) : Except Trap (Mem × Value) := do
+  let (_, n, b, r) ← strtodIn det mem dbl p
+  let m ← if r then setErrno mem statics 34 else pure mem
+  if q.addr == 0 then return (m, .flt dbl b)
+  let m ← (storeBytes m q (encode (.ptr ⟨p.addr + n, p.prov⟩))).mapError memTrap
+  return (if det then recordEffTy m (.ptr (.scalar mkCharType false) false) q else m, .flt dbl b)
 
 -- the next byte of stdin as unsigned char converted to int, or EOF at the
 -- end (7.21.7.1p2-3)
@@ -760,7 +794,9 @@ def IOState.line (io : IOState) (n : Nat) : List UInt8 :=
 -- by scanCall: scanf (7.21.6.4p2) and fscanf (7.21.6.2p2) read stdin's
 -- unread bytes and drop the bytes consumed, so getchar and fgets read on
 -- from there; fscanf of stdout or stderr gives -1, nothing read or stored, as
--- glibc's; sscanf reads its string to the null (7.21.6.7p2)
+-- glibc's; sscanf reads its string to the null (7.21.6.7p2).
+-- strtod and strtof (7.22.1.3) by strtodCall, and atof (7.22.1.1), strtod
+-- with a null end
 def ioCall (mem : Mem) (env : Env) (files : Std.HashMap BlockId Nat)
     (statics : Std.HashMap String (CType × BlockId)) (io : IOState) (g : IoFn)
     (args : List CExpr) : Except Outcome (Mem × IOState × Option Value) :=
@@ -865,17 +901,23 @@ def ioCall (mem : Mem) (env : Env) (files : Std.HashMap BlockId Nat)
       let (m, v) ← res (← (storeChars env.detect mem q (bs.take (n - 1).toNat ++ [0])).mapError arg) bs
       return (m, io, some v)
   | .scanf, fv :: as =>
-      let (m, n, r) ← (scanCall env.detect mem fv io.stdin as).mapError arg
+      let (m, n, r) ← (scanCall env.detect mem statics fv io.stdin as).mapError arg
       return (m, { io with stdin := io.stdin.drop n }, some (int r))
   | .fscanf, f :: fv :: as =>
       let k ← file f
       if k != 0 then return (mem, io, some (int (-1)))
-      let (m, n, r) ← (scanCall env.detect mem fv io.stdin as).mapError arg
+      let (m, n, r) ← (scanCall env.detect mem statics fv io.stdin as).mapError arg
       return (m, { io with stdin := io.stdin.drop n }, some (int r))
   | .sscanf, sv :: fv :: as =>
       let bs ← str sv
-      let (m, _, r) ← (scanCall env.detect mem fv bs as).mapError arg
+      let (m, _, r) ← (scanCall env.detect mem statics fv bs as).mapError arg
       return (m, io, some (int r))
+  | .strtod, [.ptr _ p, .ptr _ q] | .strtof, [.ptr _ p, .ptr _ q] =>
+      let (m, v) ← (strtodCall env.detect mem statics (g == .strtod) p q).mapError arg
+      return (m, io, some v)
+  | .atof, [.ptr _ p] =>
+      let (m, v) ← (strtodCall env.detect mem statics true p ⟨0, none⟩).mapError arg
+      return (m, io, some v)
   -- an arity validate rejects (ArityMismatch)
   | _, _ => throw (.trapped (.notCore "io-args"))
 

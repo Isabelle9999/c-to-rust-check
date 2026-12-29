@@ -231,8 +231,10 @@ end
 -- stores (7.21.7.2p2), fread from stdin (7.21.8.1p2), and sprintf and
 -- snprintf (7.21.6.5p2, 7.21.6.6p2);
 -- the string puts and fputs read, and each %s string printf's family
--- reads (printfOut); each object scanf's family stores and the string
--- sscanf reads (scanIn); the bytes 7.24's copying functions read and
+-- reads (printfOut); each object scanf's family stores, errno when
+-- the call sets it, and the string
+-- sscanf reads (scanIn); the bytes strtod, strtof and atof read
+-- (strtodIn), the end stored and errno when out of range; the bytes 7.24's copying functions read and
 -- store, by strAt and strUpTo as heapCall reads them, and strcat's and
 -- strncat's destination string. none for exit, nor a call that traps
 def ioFoot (c : Config) : CExpr → List (Bool × Nat × Nat)
@@ -245,7 +247,8 @@ def ioFoot (c : Config) : CExpr → List (Bool × Nat × Nat)
         | .ok bs => [(false, 8 * p.addr, 8 * (bs.length + 1))]
         | .error _ => []
       -- the %s strings' bytes, and the output's length
-      -- errno, which a length past INT_MAX sets (printfRes)
+      -- errno, which a length past INT_MAX (printfRes), a value out of
+      -- range (strtodCall) or a scan (scanCall) sets
       let en : List (Bool × Nat × Nat) := match c.statics["errno"]? with
         | some (_, b) => [(true, 8 * (objPtr m b).addr, 32)]
         | none => []
@@ -255,13 +258,20 @@ def ioFoot (c : Config) : CExpr → List (Bool × Nat × Nat)
             (if bs.length > 2147483647 then en else []), bs.length)
       -- n bytes stored at q
       let st (q : Ptr) (n : Nat) : List (Bool × Nat × Nat) := [(true, 8 * q.addr, 8 * n)]
-      -- each object a scan of inp stores
+      -- each object a scan of inp stores, and errno when it sets it
       let sc (fv : Value) (inp : List UInt8) (as : List Value) : List (Bool × Nat × Nat) :=
         match scanIn false m fv inp with
-        | .ok (_, ss, _) => (ss.zip as).flatMap fun
-            | (.int _ _ _, .ptr t q) => st q (typeSize t)
+        | .ok (_, ss, _, e) => (if e.isSome then en else []) ++ (ss.zip as).flatMap fun
+            | (.int _ _ _ _, .ptr t q) => st q (typeSize t)
+            | (.flt _ _ _, .ptr t q) => st q (typeSize t)
             | (.chars bs, .ptr _ q) => st q bs.length
             | _ => []
+        | .error _ => []
+      -- strtod's bytes, its end and errno
+      let sd (dbl : Bool) (p q : Ptr) : List (Bool × Nat × Nat) :=
+        match strtodIn false m dbl p with
+        | .ok (n, _, _, r) => (false, 8 * p.addr, 8 * n) :: (if r then en else []) ++
+            (if q.addr == 0 then [] else st q 8)
         | .error _ => []
       let inp := c.io.stdin
       -- n bytes read at p
@@ -316,6 +326,9 @@ def ioFoot (c : Config) : CExpr → List (Bool × Nat × Nat)
           match strAt false m p (bytesLeft m p) with
           | .ok bs => (false, 8 * p.addr, 8 * (bs.length + 1)) :: sc fv bs as
           | .error _ => []
+      | some .strtod, .ok [.ptr _ p, .ptr _ q] => sd true p q
+      | some .strtof, .ok [.ptr _ p, .ptr _ q] => sd false p q
+      | some .atof, .ok [.ptr _ p] => sd true p ⟨0, none⟩
       | some .printf, _ | some .fprintf, _ | some .sprintf, _ | some .snprintf, _
       | some .scanf, _ | some .fscanf, _ | some .sscanf, _ => []
       | some .exit_, _ | none, _ | some _, .error _ => []
@@ -403,9 +416,10 @@ def observe (c c' : Config) (o : Obs) : Obs :=
   | (fp, done) :: up =>
     -- the outermost frame's own footprint is never compared
     let fp := if up.isEmpty then fp else (stepFoot c).foldl (·.insert ·) fp
-    -- an I/O call's footprint, by its result variable as a call's
+    -- an I/O call's footprint, by its result variable as a call's; a
+    -- switch case's declaration is an assignment (hoistTop)
     let done := match c.cont with
-      | .seq (.decl t _ (some e) :: _) _ => match ioFoot c e with
+      | .seq (.decl t _ (some e) :: _) _ | .seq (.assign _ (.var t) e :: _) _ => match ioFoot c e with
         | [] => done
         | io => done.insert t (io.foldl (·.insert ·) ∅)
       | _ => done

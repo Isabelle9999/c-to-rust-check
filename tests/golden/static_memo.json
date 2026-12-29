@@ -695,7 +695,7 @@
     "table_1": "table",
     "ticks_1": "ticks"
   },
-  "schema_version": 27,
+  "schema_version": 28,
   "statics": [
     {
       "loc": {

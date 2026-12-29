@@ -728,10 +728,12 @@ def heapSig : HeapFn → CType × List Param
        ⟨"n", .scalar x86_64.size false⟩])
 
 -- C11 7.21.7: the character input and output functions, by name, 7.21.8.1's
--- fread, 7.21.6's formatted ones and 7.22.4.4's exit
+-- fread, 7.21.6's formatted ones, 7.22.4.4's exit, and 7.22.1.3's and
+-- 7.22.1.1's string to floating conversions
 inductive IoFn where
   | putchar | puts | fputs | fputc | putc | getchar | getc | fgetc | fgets | fread | exit_
   | printf | fprintf | sprintf | snprintf | scanf | fscanf | sscanf
+  | strtod | strtof | atof
   deriving Repr, BEq
 
 def ioFn? : String → Option IoFn
@@ -753,6 +755,9 @@ def ioFn? : String → Option IoFn
   | "scanf"   => some .scanf
   | "fscanf"  => some .fscanf
   | "sscanf"  => some .sscanf
+  | "strtod"  => some .strtod
+  | "strtof"  => some .strtof
+  | "atof"    => some .atof
   | _         => none
 
 -- 7.21.6's: a prototype ending in an ellipsis
@@ -763,7 +768,7 @@ def IoFn.variadic : IoFn → Bool
 def libVariadic (n : String) : Bool := (ioFn? n).any (·.variadic)
 
 -- each one's own prototype (7.21.6.1p1 to 7.21.6.7p1, 7.21.7.1p1 to
--- 7.21.7.9p1, 7.21.8.1p1, 7.22.4.4p1), FILE * a pointer to the incomplete struct
+-- 7.21.7.9p1, 7.21.8.1p1, 7.22.4.4p1, 7.22.1.3p1, 7.22.1.1p1), FILE * a pointer to the incomplete struct
 -- __file, parameters named as the standard names them; 7.21.6's fixed
 -- ones, before the ellipsis
 def ioSig : IoFn → CType × List Param :=
@@ -793,6 +798,9 @@ def ioSig : IoFn → CType × List Param :=
       [⟨"ptr", .ptr (.void false) false⟩, ⟨"size", .scalar x86_64.size false⟩,
        ⟨"nmemb", .scalar x86_64.size false⟩, ⟨"stream", file⟩])
   | .exit_   => (.void false, [⟨"status", int⟩])
+  | .strtod  => (.float true false, [⟨"nptr", cstr⟩, ⟨"endptr", .ptr buf false⟩])
+  | .strtof  => (.float false false, [⟨"nptr", cstr⟩, ⟨"endptr", .ptr buf false⟩])
+  | .atof    => (.float true false, [⟨"nptr", cstr⟩])
 
 -- a library function's prototype, by name
 def libSig? (n : String) : Option (CType × List Param) :=
@@ -846,17 +854,19 @@ private def charRank : Rank → Bool
   | _ => false
 
 -- a promoted argument's type t takes a conversion's want: an integer of its
--- rank either signed or unsigned (7.16.1.1p2), a pointer to a character
--- type, to void or one, or to a modifiable object of the want's rank or a
--- character array
+-- rank either signed or unsigned (7.16.1.1p2), a double, a pointer to a
+-- character type, to void or one, or to a modifiable object of the want's
+-- rank, of its floating type, or a character array
 private def wantOk (enumTypes : List CEnumDef) : Want → CType → Bool
   | .int it, t => match resolveIntType enumTypes t with
     | .ok g => (promoteType g).rank == it.rank
     | .error _ => false
+  | .dbl, .float true _ => true
   | .str, .ptr (.scalar g _) _ => charRank g.rank
   | .ptr, .ptr (.void _) _ => true
   | .ptr, .ptr (.scalar g _) _ => charRank g.rank
   | .intPtr it, .ptr (.scalar g false) _ => g.rank == it.rank
+  | .fltPtr d, .ptr (.float g false) _ => g == d
   | .chars, .ptr (.scalar g false) _ => charRank g.rank
   | _, _ => false
 

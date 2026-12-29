@@ -234,6 +234,39 @@ def intToFlt (dbl : Bool) (v : Int) : Nat :=
   else
     (if v < 0 then (Int64.ofInt v).toFloat32 else (UInt64.ofNat v.toNat).toFloat32).toBits.toNat
 
+-- an infinity's bits, its sign 0
+def fltInf (dbl : Bool) : Nat := if dbl then 0x7ff0000000000000 else 0x7f800000
+
+-- n / d, d > 0, rounded once to nearest, ties to even (F.3): its bits, an
+-- infinity past the greatest finite value; and whether it is out of range,
+-- an overflow, or inexact and tiny after rounding: rounded to p bits with
+-- no least exponent, still below the least normal, as x86-64 detects it
+def fltRound (dbl : Bool) (n d : Nat) : Nat × Bool :=
+  if n == 0 then (0, false) else
+  let (p, lo) : Nat × Int := if dbl then (53, -1074) else (24, -149)
+  let frac (q : Int) : Nat × Nat := (n * 2 ^ (-q).toNat, d * 2 ^ q.toNat)
+  -- the least q from lo up with n / (d * 2^q) below 2^p
+  let q := max lo ((n.log2 : Int) - d.log2 - p)
+  let q := if (frac q).1 < (frac q).2 * 2 ^ p then q else q + 1
+  let (a, b) := frac q
+  let m := a / b
+  let r := a % b
+  let m := if 2 * r > b || (2 * r == b && m % 2 == 1) then m + 1 else m
+  -- a carry to 2^p is the next exponent's least
+  let bits := (q - lo).toNat * 2 ^ (p - 1) + m
+  if bits ≥ fltInf dbl then (fltInf dbl, true)
+  -- from a quarter of lo's unit below the least normal up, rounding to p
+  -- bits gives it
+  else (bits, r != 0 && n * 2 ^ (2 - lo).toNat < (2 ^ (p + 1) - 1) * d)
+
+-- m * b^x, b 10 or 2, as fltRound gives it; an exponent far out of range
+-- decides alone, so no power past it is built
+def fltScale (dbl : Bool) (m b : Nat) (x : Int) : Nat × Bool :=
+  if m == 0 then (0, false)
+  else if x > 1100 then (fltInf dbl, true)
+  else if -x > m.log2 + 1200 then (0, true)
+  else fltRound dbl (m * b ^ x.toNat) (b ^ (-x).toNat)
+
 -- C11 6.3.1.5, Annex F: float to double exact, double to float rounded to
 -- nearest even, an infinity out of range; a NaN on its bits, as cvtss2sd
 -- and cvtsd2ss give it, since Lean canonicalizes NaNs: quieted, its sign

@@ -1437,7 +1437,7 @@
     "fnv_offset_bias_1": "fnv_offset_bias",
     "fnv_prime_1": "fnv_prime"
   },
-  "schema_version": 27,
+  "schema_version": 28,
   "statics": [
     {
       "func": "hash_fnv1a",

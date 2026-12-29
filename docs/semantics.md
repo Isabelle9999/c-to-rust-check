@@ -589,8 +589,11 @@ this semantics does.
 | A copy between overlapping objects by `memcpy`, `strcpy`, `strncpy`, `strcat` or `strncat` (`memcpy(d + 1, d, 4)`, `strcat(t, t)`; 7.24.2.1p2, 7.24.2.3p2, 7.24.2.4p2, 7.24.3.1p2, 7.24.3.2p2) | Undefined behavior | `.trapped .overlap`, J.2 100, in both modes, at the program's call, before any byte is stored, where glibc gives no stable result; the address sanitizer reports it as `memcpy-param-overlap`, `strcpy-param-overlap` and the like. Also traps where the address sanitizer does not: an empty source at `d`'s own null for `strcat` or `strncat`, and `strncpy`'s nulls written over its source. Where no byte overlaps, `strncat` with its source at `d+|d|+k+1`, just past the null it stores, does not trap, though the address sanitizer's `strncat-param-overlap` reports it. `memmove` and `memset` have no overlap (§5.22) |
 | An integer argument of a printf conversion's signed or unsigned counterpart type whose value its own type cannot represent (`printf("%u", -1)`, `printf("%d", 3000000000u)`; 7.21.6.1p9, 7.16.1.1p2) | Undefined behavior | Defined mode prints what glibc prints, the value reduced to the conversion's type as `va_arg` reads it; detection mode traps `.trapped .fmtArg`, J.2 153, on the call (§5.21) |
 | Output of `printf` or `fprintf` past `INT_MAX` bytes (J.2 163, 7.21.6.1p14), or an `sprintf` or `snprintf` length past it, which C11 gives no `int` result for (7.21.6.5p3, 7.21.6.6p3) | Undefined behavior | Not trapped, in either mode: the bytes are written or stored, and the call gives -1 with `errno` `EOVERFLOW` (75) where the program links `errno`, as glibc 2.43 gives (`printfRes`). A width or precision past 16 MiB, or a call's output past 16 MiB, ends the run at the memory limit first (§5.21) |
-| A converted value that the object a scanf conversion stores to cannot represent (`sscanf("99999999999", "%d", &i)`, `%u` of `-1`, `%hhd` of 300; 7.21.6.2p10) | Undefined behavior | Defined mode stores glibc's value, strtol's or strtoul's over 64 bits, saturated, reduced modulo 2^N to the object's width; detection mode traps `.trapped .scanRange`, J.2 165, on the call (§5.21) |
+| `%#g` or `%#G` of a value below 10^P, P the precision, that rounds to 10^P (`printf("%#g", 999999.5)`; 7.21.6.1p6, p8) | The zeros are kept: `1.00000e+06` | They are removed and the point kept, `1.e+06`, in both modes, as glibc 2.43 prints it; every other `#` result keeps its zeros (§5.21) |
+| A converted value that the object a scanf conversion stores to cannot represent (`sscanf("99999999999", "%d", &i)`, `%u` of `-1`, `%hhd` of 300; 7.21.6.2p10) | Undefined behavior | Defined mode stores glibc's value, strtol's or strtoul's over 64 bits, saturated, reduced modulo 2^N to the object's width, and, past 64 bits, sets `errno` to `ERANGE` as glibc; detection mode traps `.trapped .scanRange`, J.2 165, on the call (§5.21) |
 | A scanf integer conversion into an object of its rank and the other signedness (`%d` into an `unsigned int *`, `%u` into an `int *`, `%hhd` into an `unsigned char *`; 7.21.6.2p12), accepted by the type check as gcc and clang accept it without `-Wformat-signedness` | Undefined behavior | Defined mode stores glibc's value reduced modulo 2^N to the object's width; detection mode traps `.trapped .scanRange`, J.2 165, on the call, whatever the value (§5.21) |
+| A scanf floating conversion's input item begun with `n` or `i`, after any sign, and broken before it is whole (`%f` of `nx5`, `infix5` or `nan(a-b)5`; 7.21.6.2p9) | The item is the longest prefix of a matching sequence and the byte after it stays unread: `x5`, `x5` and `-b)5` are left | The byte that breaks it, within the width, is consumed too, in both modes, as glibc 2.43 reads it: `5`, `5` and `b)5` are left. The matching failure is C's, and after a whole `inf`, `infinity`, `nan` or `nan(chars)` the next byte is left (§5.21) |
+| A scanf call whose conversion skips white space to the end of the input, or finds the end there (`sscanf("", "%d", &i)`, `sscanf("7 ", "%d%d", &i, &j)`; 7.5p3) | No library function sets `errno` to 0 | `errno` is 0 after it, in both modes, where the program links it, as glibc 2.43 leaves it; a call that had read the end before sets back the value `errno` held then, so `%lf%c` of `1e999` does not leave `ERANGE` (§5.21) |
 | `sprintf` or `snprintf` whose destination overlaps a `%s` argument (7.21.6.6p2, 7.21.6.5p2) | Undefined behavior | Not detected: the output is formed from the arguments before any byte is stored, so the call stores that output and does not trap (§5.21) |
 | `sscanf` whose string overlaps a `%s`, `%[` or `%c` destination (7.21.6.7p2) | Undefined behavior | Not detected: the string is read to its null before any store, so the stores are of the bytes as they were (§5.21) |
 | `abs`, `labs` or `llabs` of its type's minimum (7.22.6.1p2), and `div`, `ldiv` or `lldiv` of the minimum by -1 (7.22.6.2p2) | Undefined behavior | `abs` wraps to the minimum in defined mode, as glibc gives, and is `.trapped .signedOverflow`, J.2 36, in detection mode, from the library's own negation; `div` is `.trapped .divOverflow` in both modes, from its `/`; each at the program's call. J.2's own 7.22.6 entry is not the one reported (§5.22) |
@@ -598,6 +601,7 @@ this semantics does.
 | A floating value converted to an integer type that cannot represent its integer part, or an infinity or NaN converted to one (`(int)d` of a `double d` holding 2147483648.0, `(unsigned)d` holding -1.0, `(short)d` holding 1e10; 6.3.1.4p1) | Undefined behavior | Defined mode gives plain gcc's `-O0` value with operands known only at run time, measured natively: the truncating SSE conversion's least value of 32 bits for `int` and narrower, then reduced, of 64 bits for `unsigned int` and wider, an `unsigned long` from 2^63 up converted less 2^63; clang's differs only for `unsigned long` and `unsigned long long` from 2^64 up and +inf (2^63, gcc's 0). Constant operands are folded at translation time: `(int)2147483648.0`, `(unsigned)-1.0` and `(short)1e10` in a function give gcc the same values and clang others, and in a static's initializer, which is `NotConstantInit` here (6.6p4), gcc saturates (`2147483647`). Detection mode traps `.trapped .floatRange`, J.2 17, at the conversion (§5.23). Converting to `_Bool` is never this case (6.3.1.2) |
 | `atoi` of a value `int` cannot represent (`atoi("99999999999")`, `atoi("-2147483649")`; 7.22.1p1) | Undefined behavior | Defined mode gives glibc's `(int)strtol`, the value reduced modulo 2^32; detection mode traps `.trapped .convRange`, J.2 119, at the program's call (§5.22) |
 | `atol` or `atoll` of a value `long` cannot represent (`atol("99999999999999999999")`, `atoll("-99999999999999999999")`; 7.22.1p1) | Undefined behavior | `strtol`'s `LONG_MAX` or `LONG_MIN`, with `errno` `ERANGE`, in both modes, as glibc; not trapped: a gap in detection mode (§5.22) |
+| `atof` of a value outside `double`'s range (`atof("1e999")`, `atof("1e-999")`; 7.22.1p1) | Undefined behavior | `strtod`'s infinity, subnormal or zero, with `errno` `ERANGE`, in both modes, as glibc; not trapped: a gap in detection mode (§5.22) |
 | `strtol`, `strtoll`, `strtoul` or `strtoull` with a base other than 0 or 2 to 36 | Not a base 7.22.1.4p3 gives | 0, with `errno` 22, glibc's `EINVAL`, and no end stored, as in glibc (§5.22) |
 | A value copied into allocated storage as an array of character type, by a loop or by `strcpy`, `strncpy`, `strcat` or `strncat`, whose stores are character stores | The destination takes the source's effective type (6.5p6) | Each character store leaves the byte it writes with none, the type it had removed, so a later access to those bytes at any type is allowed until a non-character store types them again: a gap in detection mode, which reports no 6.5p7 violation there (§5.15). `memcpy` and `memmove` carry the effective types with the bytes, so they are not in this row (§5.22) |
 | A member access on allocated storage through a struct type the bytes were not stored as (`((struct B *)p)->y` over bytes stored as a `struct A`) | Undefined behavior when the struct's type is not one 6.5p7 allows for the object (6.5.2.3p3, 6.5p7) | Only the member's own scalar is checked against the bytes' records; the struct the access goes through is not, since allocated storage has no declared aggregate to check it against: a gap in detection mode (§5.15). A bit-field's own bits are not checked either: its read passes no load to `effTypeOk`, and `Mem.layouts` holds no bit-field for `heapReadOk` to walk, so `((struct bf *)m)->lo` over a stored `long` reads the bits in detection mode too (§5.17) |
@@ -1071,8 +1075,8 @@ initializer would happen in every run before it starts, and is rejected
 too (§5.8). The remaining J.2
 entries concern constructs the supported fragment does not accept
 (floating point, the library other than 7.22.3's allocation functions,
-7.21.7's character input and output, 7.21.6's formatted output and
-`exit`, the preprocessor,
+7.21.7's character input and output, 7.21.6's formatted output,
+7.22.1's `strtod`, `strtof` and `atof` and `exit`, the preprocessor,
 threads, variable length arrays, among others) and are out of
 scope until it does.
 
@@ -1207,10 +1211,14 @@ reports those, and still gives its result (ADR 0021):
   stdin the bytes it stores, the request's or all stdin has, the lesser, and for `puts`, `fputs`
   and printf's family each string they read, a `%s` string with its null
   or its precision's bytes, as `printfOut` reads them (§5.21); for scanf's
-  family each object it stores, and for `sscanf` its string with its
-  null, as `scanIn` scans them (§5.21); `exit` has none.  The step adds it to its frame's, and
-  a call in a declaration records it under the declared variable, as a
-  returning call's.  So two calls that write one stream or both read
+  family each object it stores, `errno`'s bytes when the call sets it, and
+  for `sscanf` its string with its null, as `scanIn` scans them (§5.21);
+  for `strtod`, `strtof` and `atof` their string with its null, as
+  `strtodIn` reads it, the 8 bytes of a non-null end they store, and
+  `errno`'s when the value is out of range (§5.22); `exit` has none.  The
+  step adds it to its frame's, and a call in a declaration, or assigned to a variable, as the `switch`
+  lowering leaves a case's declaration (§1), records it under that
+  variable, as a returning call's.  So two calls that write one stream or both read
   stdin (`f() + g()`, each printing; `two(putchar('a'), putchar('b'))`,
   gcc `ba` and clang `ab`) are noted, and so is a call whose `fgets` or
   `fread` stores what the expression reads beside it.  Calls on two streams are
@@ -3264,8 +3272,8 @@ any call depth (C11 5.1.2.2).
   `NULL`, `size_t`, `EXIT_SUCCESS`, `EXIT_FAILURE`,
   7.22.3's four allocation functions and `exit`, so a program that
   declares the four itself with their prototypes stays valid (6.7p3),
-  7.22.1's `atoi`, `atol`, `atoll`, `strtol`, `strtoll`, `strtoul` and
-  `strtoull`, and 7.22.6's `abs`, `labs`, `llabs`, `div`, `ldiv` and `lldiv` with
+  7.22.1's `atof`, `strtod`, `strtof`, `atoi`, `atol`, `atoll`, `strtol`,
+  `strtoll`, `strtoul` and `strtoull`, and 7.22.6's `abs`, `labs`, `llabs`, `div`, `ldiv` and `lldiv` with
   `div_t`, `ldiv_t` and `lldiv_t` (§5.22); `string.h` `NULL`, `size_t`
   and 7.24's `memchr`, `memcmp`, `strchr`, `strcmp`, `strcspn`, `strlen`,
   `strncmp`, `strrchr`, `strspn` and `strstr` (§5.22); `errno.h` `errno`, `EDOM` 33,
@@ -3525,7 +3533,10 @@ stdin, eight; and `buf_shift`, a line editor on the copying functions,
 six DEFINED and two UB.  With `fread`: `byte_rows`, a dump of stdin in
 rows of 8 bytes and, with `-w`, a sum of 4-byte words with a partial last
 word, ten.  With `iso646.h`: `iso646_ops`, a permission-mask tool over
-`argv` on all eleven of its macros, ten.
+`argv` on all eleven of its macros, ten.  With floating input and output
+(§5.21, §5.22): `float_table`, a column printer on printf's floating
+conversions, `float_stats`, a summary of the numbers scanf reads, and
+`float_calc`, a calculator over `strtod` and `strtof`, ten each.
 
 **Not yet supported**: environment variables (`getenv` is not declared;
 a vector with `env` is reported as not supported); `max_align_t`, which
@@ -3616,14 +3627,19 @@ there.
   promoted type), `long` for `l`, `z`, `t` and `j` (`size_t`'s and
   `ptrdiff_t`'s signed types and `intmax_t`, `long` here), `long long` for
   `ll`; `u`, `o`, `x` and `X` the unsigned types of the same widths; `c`
-  an `int`, `s` a string, `p` a pointer, `%` none.  scanf: `d` and `i` a
+  an `int`, `s` a string, `p` a pointer, `%` none; `f`, `F`, `e`, `E`,
+  `g`, `G`, `a` and `A` a `double`, with no length or with `l`, which has
+  no effect (7.21.6.1p7).  scanf: `d` and `i` a
   pointer to `signed char`, `short`, `int`, `long` or `long long` by the
   length (`z`, `t` and `j` `long`), `u`, `o`, `x` and `X` to the unsigned
-  ones; `c`, `s` and `[` a character array.
+  ones; `f`, `F`, `e`, `E`, `g`, `G`, `a` and `A` a pointer to `float`
+  with no length and to `double` with `l` (7.21.6.2p11); `c`, `s` and `[`
+  a character array.
 - **Argument types.**  Each argument's promoted type must take its
   conversion: for an integer, the type or the one of the same rank with
   the other signedness (7.16.1.1p2), so `%u` of an `int`, `%d` of an
   `unsigned int`, `%hhu` of a `char` and `%zd` of a `long` are accepted;
+  for a floating conversion, `double`, a `float` being promoted to it;
   for `s`, a pointer to `char`, `signed char` or `unsigned char`, any
   qualifier; for `p`, a pointer to `void` or to a character type; for
   scanf's integers, a pointer to the type or to the one of the same rank
@@ -3631,14 +3647,18 @@ there.
   `unsigned int *` is accepted here and traps `scanRange` at its store in
   detection mode (7.16.1.1p2's counterparts are `va_arg`'s values, not a
   pointer's pointee, and 7.21.6.2p12 gives `d` a pointer to a signed
-  integer: the store is undefined, J.2 165); for `c`, `s`
+  integer: the store is undefined, J.2 165); for scanf's floating
+  conversions, a pointer to the type itself, the pointee not `const`; for
+  `c`, `s`
   and `[`, a pointer to a non-`const` character type.  Anything else is
   `BadFormat <callee> "<conversion>: argument <n> does not have the type
-  it takes"`, `n` the argument's place in the call from 1: `%ld` or `%c`
+  it takes"`, `n` the argument's place in the call from 1: `%f` of an
+  `int`, `%d` of a `double`, `%ld` or `%c`
   of an `int` or a `long` the other way, `%s` or `%p` of an `int *`,
   `%zu` of an `unsigned int`, scanf's `%ld` into an `int *`, `%d` into a
   `const int *` or of an `int`, `%hhd` into a `char *` (plain `char` is
-  not `signed char`), `%c` into an `int *` (J.2: the argument is not of
+  not `signed char`), `%c` into an `int *`, `%f` into a `double *` or a
+  `const float *`, `%lf` into a `float *` (J.2: the argument is not of
   the type the conversion takes, 7.21.6.1p9, 7.21.6.2p13).  Fewer
   arguments after the format than it takes is `"too few arguments"`
   (7.21.6.1p2); more are evaluated and ignored, as p2 and 7.21.6.2p2 say.
@@ -3646,13 +3666,14 @@ there.
   value cannot be used (6.3.2.2p1), and an argument has a
   complete object type (6.5.2.2p4); gcc and clang reject it too.
 - **Rejected in a printf format**, each `BadFormat <callee>
-  "<specification>: <reason>"`: a floating conversion, `f F e E g G a A`
-  or the `L` length (`a floating conversion`: not modeled yet); `n`
+  "<specification>: <reason>"`: the `L` length (`long double`, as the
+  front end rejects the type, §5.23); `n`
   (`the n conversion`); any other conversion byte (`no conversion <c>`);
   a format ending inside a specification (`the format ends inside a
   conversion specification`); `l` with `c` or `s` (`wide characters`);
-  another length with `c`, `s`, `p` or `%` (`a length modifier with
-  <c>`, 7.21.6.1p7); `#` with `d i u c s p` (`the # flag with <c>`, p6);
+  another length with `c`, `s`, `p` or `%`, or any but `l` with a
+  floating conversion (`a length modifier with <c>`, 7.21.6.1p7); `#`
+  with `d i u c s p` (`the # flag with <c>`, p6);
   `0` with `c s p` (`the 0 flag with <c>`, p6); `+` or space with `u o x X
   c s p` (`the + flag with <c>`, `the space flag with <c>`); a precision
   with `c` or `p` (`a precision with <c>`, p4); a flag, width or
@@ -3669,13 +3690,14 @@ there.
 - **Rejected in a scanf format**, the same way: `*`, assignment
   suppression (`assignment suppression`: no argument to check its
   conversion's type against is the one case it leaves, and the corpus
-  does not use it); a floating conversion or `L`; `n`; any other
+  does not use it); the `L` length (`long double`); `n`; any other
   conversion byte, `p` among them; a width of 0 (`a width of 0`,
   7.21.6.2p3); `l` with `c`, `s` or `[` (`wide characters`); another
-  length with `c`, `s`, `[` or `%`; a width or length between `%` and `%`;
+  length with `c`, `s`, `[` or `%`, or any but `l` with a floating
+  conversion; a width or length between `%` and `%`;
   a `[` with no closing `]` (`an unterminated [`).  gcc and clang reject
   a width of 0, an unterminated `[` and the pointer mismatches but `%hhd`
-  into a `char *` (clang accepts it), and accept `*` and `%lf`; gcc's
+  into a `char *` (clang accepts it), and accept `*`; gcc's
   `-pedantic-errors` rejects `%d` into an `unsigned int *`, which is
   accepted here, as gcc and clang accept it without
   `-Wformat-signedness`, and traps at its store in detection mode.
@@ -3711,6 +3733,43 @@ before it and none of its own.
   pads with zeros after the sign and prefix to the width and is ignored
   with `-` or a precision; the width pads with spaces on the left, or on
   the right with `-`.
+- **Floating conversions** (7.21.6.1p4-p8; `Spec.fltDigits`), as glibc
+  writes them.  A finite `double` is exactly `m * 2^e`, with `m` and `e`
+  read from its bits; its digits are computed from that value on natural
+  numbers, as `n / 10^k` or, for `a`, 13 hexadecimal digits, and rounded
+  once to the precision, to nearest, ties to even (`places`; F.5 asks for
+  correct rounding).  So `%.0f` of 0.5 and of 2.5 are `0` and `2`, and
+  `%.2f` of 9.995, just below the decimal, `9.99`.  No more digits are
+  computed than the value has, at most about 1100, and zeros follow them
+  to the precision.
+  - The sign is `-` when the sign bit is set, -0 and a NaN included, else
+    `+` or a space under those flags.
+  - `f`: every integer digit and as many after the point as the precision,
+    6 by default.
+  - `e`: one digit before the point, the precision's after it, 6 by
+    default, and an exponent of a sign and at least two digits; a rounding
+    that carries to 10 gives 1 and the next exponent.
+  - `g`: with P the precision, 6 by default and 1 for 0, and X the
+    exponent `e` gives at P - 1 places, after its rounding, `f` at
+    P - 1 - X places when P > X and X >= -4, else `e` at P - 1; then
+    trailing zeros go, and a point with nothing after it, unless `#` is
+    given.  So 999999.5 is `1e+06`.  Under `#` glibc still drops the zeros
+    in one case, a value below 10^P that rounds to it and so takes `e`'s
+    style: `%#g` of 999999.5 is `1.e+06`, where p6 gives `1.00000e+06`,
+    and the semantics prints glibc's (§5's deviation table).
+  - `a`: `0x1.` and the fraction's digits with `p` and the exponent for a
+    normal value, `0x0.` and `p-1022` for a subnormal, `0x0p+0` for zero.
+    With no precision, all 13 digits less trailing zeros; with one,
+    rounded on the hexadecimal digits, ties to even, a carry into the
+    leading digit left as 2, or 1 for a subnormal, not renormalized:
+    `%.0a` of 1.5 is `0x2p+0`.  C leaves the leading digit to the
+    implementation (p8).
+  - `#` keeps the point with no digit after it; the `0` flag's zeros go
+    after the sign and `0x`, whatever the precision, and not with `-`.
+  - An infinity is `inf` and a NaN `nan`, with their sign as above; the
+    precision and `#` do nothing, and the `0` flag pads with spaces.
+  - `F`, `E`, `G` and `A` write every letter in upper case: `INF`,
+    `1E+06`, `0X1P+0`.
 - **`c`** writes `(unsigned char)` of its `int`; **`%`** writes `%`.
 - **`s`** reads its string by `strAt` to its null, each byte a load of an
   `unsigned char`: a null pointer is `nullDeref` in defined mode and
@@ -3738,7 +3797,8 @@ before it and none of its own.
   the call stays written.  A destination that
   overlaps a `%s` argument (7.21.6.6p2) is not detected: the output was
   formed first, so the call stores it (§5's deviation table).
-- **Limits.**  A width, or a precision of `d i u o x X`, past 16 MiB
+- **Limits.**  A width, or a precision of `d i u o x X` or of a floating
+  conversion, whatever its value, past 16 MiB
   (`maxObj`, the object limit) ends the run with `outOfMemory` (§4) at
   that conversion, before its bytes are formed, so nothing of the call
   is written or stored; a `*` width of 20000000 and a literal precision
@@ -3803,6 +3863,53 @@ stores.
   `o`, `x` and `X` (a negated magnitude reduced modulo 2^64, so `%u` of
   `-1` is `ULONG_MAX`), over 64 bits, saturated at the 64-bit limits when
   the magnitude passes them.
+- **Floating conversions** (p12; `scanFlt`).  All eight letters read the
+  same items, those `strtod` reads (§5.22), case ignored: an optional
+  sign, then a decimal constant, a hexadecimal one after `0x`, `inf` or
+  `infinity`, or `nan` or `nan(chars)`, all within the width.
+  - The bytes consumed are the longest prefix of some such item, and they
+    match only when they are one whole, that is, when `fltItem` takes all
+    of them.  So `1.5.2` gives 1.5 and leaves `.2`, `0b1` 0 and leaves
+    `b1`, and `nan(12)` is taken whole, but `1ex`, `1e+x` and `0x1px`
+    fail leaving `x`, `100ergs` leaving `rgs`, `0xg` leaving `g`, and a
+    lone `0x`, `infi`, `nan(` and `nan(12` fail with nothing left, where
+    `strtod` would give the shorter item.  A width cuts an item as the end
+    does: `0x1p3` gives 0 under a width of 1, fails under 2 and 4, and
+    gives 1 under 3.
+  - In an item begun with `n` or `i` glibc also consumes the byte that
+    breaks it, if the width has room: `nx5` and `infix5` leave `5`,
+    `nan(a-b)5` `b)5`.  After a whole `nan`, `nan(chars)`, `inf` or
+    `infinity` the next byte is left, `x` of `infx`.  C leaves that byte
+    unread in both (p9; §5's deviation table).
+  - The value is `fltItem`'s, rounded once to the object's type: `%f` of
+    `1.00000005960464477550` stores `0x3f800001`.  Out of range it is an
+    infinity, a subnormal or a zero, which the object holds, so nothing is
+    undefined (p10) and nothing traps in either mode; the item sets
+    `errno` to `ERANGE` (34), as `strtod` does, and the assignment counts.
+- **errno** is what glibc 2.43 leaves, the last of `scan`'s results,
+  stored after the objects where the program links `errno` (`setErrno`).
+  glibc keeps what `errno` held when the call first read the end of the
+  input, and a directive that reads there again sets `errno` back to it.
+  It skips a conversion's white space with `errno` 0, so when that skip is
+  what reached the end, the value kept is 0.  With `errno` 5 before:
+  - `%lf%c` of `1e999` reads the end while `errno` is still 5, sets 34,
+    and `%c` sets it back to 5; `%lf%d` and `%lf ` do the same.
+  - `%lf%c` of `1e999 ` leaves 34, the space being read, and so do `%lf`
+    alone and `%5lf%c` of `1e999`: the width stops the item, so `%c` is
+    the first to read the end.
+  - `%5lf%d` of `1e999`, `%lf%d` of `1e999 ` and `%d%d` of `7 ` leave 0,
+    and so does any conversion but `c` and `[`, which skip no white space,
+    of an empty input.  Setting `errno` to 0 is not C's (7.5p3; §5's
+    deviation table).
+  - An integer item past 64 bits, undefined (p10), sets `errno` to
+    `ERANGE` in defined mode, as glibc's `strtol` and `strtoul` do under
+    its conversions, and is taken back the same way: `%ld` of
+    `99999999999999999999` leaves 34 and stores `LONG_MAX`, `%ld%d` of it
+    leaves 5, and of it with a space after it 0.  A value 64 bits hold
+    sets nothing, though the object cannot hold it: `%5ld%d` of
+    `99999999999999999999`, its `%d` item 15 digits, leaves 5.  Detection
+    mode traps
+    `scanRange` first (below).
 - **Characters** (p12).  `c` reads exactly its width, default 1, white
   space included, and stores no null; the end before the width stores the
   bytes read and is an input failure (`%5c` of `ab` stores `ab` and gives
@@ -3822,11 +3929,12 @@ stores.
   as every access through a pointer argument; §5.22), and in detection
   mode a type the object's
   effective type refuses `aliasViolation` (`effTypeOk`, as `storeAt`;
-  6.5p7, 7.21.6.2p10); `c`'s, `s`'s and `[`'s bytes by
+  6.5p7, 7.21.6.2p10); a floating value by `storeVal`, under the same
+  checks and with the same record; `c`'s, `s`'s and `[`'s bytes by
   `storeChars`, so a string longer than its array is `oobDeref` at the
   first byte past it, `arrayArg` in detection mode.  The stores before a
   trap are made.
-- **Out of range** (p10).  A value outside 64 bits, the conversion's
+- **Out of range** (p10).  An integer outside 64 bits, the conversion's
   type, or the object's type (`%u` into an `int *` of `3000000000`) is
   undefined: detection mode traps `scanRange` (J.2 165) on the call, and
   defined mode stores glibc's value, the saturated one reduced modulo 2^N
@@ -3853,8 +3961,10 @@ stores.
   table).
 - **Footprints** (§5.7): `scanf` and `fscanf` write stdin's position and
   each object they store, `sscanf` reads its string with its null and
-  writes each object it stores; so two `scanf` calls in one expression and
-  an `sscanf`'s store beside a read of its object are order notes.
+  writes each object it stores, and all three write `errno` when they set
+  it, to 34 or to 0, and not when it ends as it was; so two `scanf` calls
+  in one expression, two `sscanf` calls that store one object, and an
+  `sscanf`'s store beside a read of its object are order notes.
 
 The input arms change only stdin's position, so `ioCall_extends` covers
 them unchanged; no `Step` constructor and no `step_iff` case is new.
@@ -3882,6 +3992,28 @@ width of 20000000 to `printf` and a precision of 20000000 on `%d` to
 written, in both modes; `printfRes`, on the memory of a program that
 names `errno`, gives 2147483647 with `errno` unchanged and, at
 2147483648, -1 with `errno`'s bytes 75; and the order notes above.
+
+`runFltPrintf` (over `tests/locations/fltprintf.c`) prints doubles set
+from their bits, so that no compiler folds a call, in both modes, and
+compares every byte of output and each result with gcc and clang at `-O0`
+and `-O2`: each of the eight conversions under each of the 32 sets of
+flags, at widths 0, 1 and 20 and at no precision and 0, 1, 3, 13, 17 and
+40, on both zeros, the least and greatest subnormals, the least normal,
+the greatest finite, both infinities, NaNs of both signs, 0.5, 1.5, 2.5,
+0.1, 9.995, 999999.5, 999.5, 9.9999996, 0.000099999996, 1e100,
+`0x1.fffffffffffffp+0`, `0x1.08p+0` and
+`0x1.18p+0`; and, under the `0` flag and under `+#` at width 20, on 300
+bit patterns from a fixed seed, a third any bits, a third with an
+exponent near 0 and a third with few fraction bits, for ties.  Its single
+cases are `%.1100f`, `%.1100e` and `%.1100a` of the least subnormal,
+`%.2000g` and `%#.2000g` of 0.1, `%f` and `%.400f` of the greatest finite,
+negative `*` widths and precisions, a `float` argument, literal widths and
+precisions, infinities and NaNs under `0`, `%f` beside other conversions,
+`sprintf`, `snprintf` cut short, and `fprintf` to stderr.  In Lean only: a
+precision of 16777217 of `f`, `g` and, for an infinity, `a`, a `*`
+precision of 20000000 of `E`, and a `*` width of 16777217 end with
+`outOfMemory` on their lines, nothing written, in both modes; and an
+array's `double` never written traps `indetUse`.
 
 `runScanf` runs each defined case of `tests/locations/scanf.c` in both
 modes, fed its stdin: `d i u o x X` with and without widths, `c`, `s`,
@@ -3911,7 +4043,37 @@ undefined cases trap on their lines in both modes: `%s`, `%3c` and
 reports a `SUMMARY` on stderr for each store past an array, from ASan's
 scanf interceptor, and none for any in-range defined case; it does not
 report the unterminated `sscanf` string, which glibc reads with its own
-`strlen`, out of ASan's reach.  In Lean only: the order notes above.
+`strlen`, out of ASan's reach.  `g`'s fifteen cases, `errno` 5 before
+each, compare the stored values, the result and `errno` with gcc and clang
+at `-O0` and `-O2` in defined mode: `%ld`, `%lu`, `%lx` and `%li` past 64
+bits of both signs, one past `LONG_MAX`, `%ld%d` with 7, nothing and a
+space after the item, `%ld%c`, `%5ld%d`, and three in range; the first
+twelve trap `scanRange` on their lines in detection mode, and the last
+three give the same output there.  In Lean only: the order notes above.
+
+`runFltScanf` (over `tests/locations/fltscanf.c`) makes one conversion of
+an input in both modes and compares the result, the bits of a `float` and
+a `double`, `errno` and the bytes left on stdin with gcc and clang at
+`-O0` and `-O2`, 5752 rows: each of the eight letters, with and without
+`l`, through `scanf`, `fscanf` and `sscanf`, on eight inputs; `%f` and
+`%lf` with no width and under each width from 1 to 8 on 122 named inputs,
+empty and white-space ones, each item above, values at `float`'s and
+`double`'s limits, halfway between two neighbours and out of range; from a
+fixed seed, 500 joined from pieces of constants; and, with `errno` 5
+before, sixteen formats that go on after an item, `%lf%c`, `%lf `,
+`%5lf%d` and `%d%d` among them, through `sscanf` and `scanf` on 21 inputs,
+the twelve with no `%d` on the 500 too.  Its single cases,
+compared too: a loop that reads numbers to the end of stdin, a failure
+after one assignment, floating conversions beside others, stores into
+members, elements and allocated storage, `errno` kept by an exact
+subnormal and set by an overflow, and stores into an object of another
+type, `%lf` into a `long`, `%f` into an `int` and into a `double`, which
+trap `aliasViolation` on their lines in detection mode, as does reading as
+a `long` the allocated storage a `%lf` stored.  A null destination and one
+past its array trap `nullArg` and `arrayArg` in detection mode,
+`nullDeref` and `oobDeref` in defined mode.  In Lean only: those traps,
+the order notes, in a `switch` case too, and an overflow in a program that
+does not link `errno`.
 
 `runFormats` accepts a function using each printf conversion with
 each flag C gives it a meaning for, widths, precisions, `*` for both and
@@ -3922,7 +4084,7 @@ and the counterparts, and compiles its render with gcc under
 `char *` and `%s` of a `const unsigned char *`; finds the elaborated call's
 `char`, `short`, `unsigned char` and `_Bool` arguments cast to `int`, an
 array and a `long` as they are, and the format under its `const char *`
-cast; and rejects fifty-five calls each with its `BadFormat` callee and
+cast; and rejects sixty-one calls each with its `BadFormat` callee and
 message, `printf()` and `snprintf(b, 4)` with `ArityMismatch`,
 `fprintf("x", "y")` with a type error, and a `void` call's value after
 the format with `IncompleteType`; and runs a static initialized to
@@ -3931,7 +4093,12 @@ accepted function with `%hhd` of an `int`, `%u` of an `int`, `%d` of an
 `unsigned int`, `%s` of an `unsigned char *`, `%hd` of a `char`, `%zd`,
 `%jd` and `%td` of a `long`, `%x` of an `int`, `%c` of an `unsigned int`,
 and scanf's `%c` into an `unsigned char *`, `%s` into a `signed char *` and
-`%3[a-z]`, and eighteen rejected ones, gcc and clang agreeing.  pytest:
+`%3[a-z]`, one with `%f` of a `double` and of a `float`, `%+.3e`, `%#g`,
+`%-12a` and `%0*.*lf`, one with scanf's `%f`, `%le` and `%5lg`, and
+twenty-three rejected ones, `%f` of an `int`, `%d`, `%hf` and `%Lf` of a
+`double`, and scanf's `%f` into a `double *` and `%lf` into a `float *`
+among them, gcc and clang agreeing.
+pytest:
 `tests/test_frontend.py::test_format_decls`.
 
 Corpus, program-level programs (§5.20) at zero divergence against the
@@ -3963,7 +4130,26 @@ value outside its type or a counterpart not representable in both, since
 a DEFINED vector runs without a trap in detection mode; those stay
 `runPrintf`'s and `runScanf`'s.
 
-**Not supported**: floating conversions, `%n`, scanf's `*`, wide
+Two more are on the floating conversions.  `float_table`, `driver STYLE
+WIDTH PRECISION`, prints a built-in table of doubles by `%f`, `%e`, `%g`
+or `%a`, its width and precision taken by `*`, plain and under each of
+`-`, `+`, space, `0` and `#`: both zeros, ties, 1/3, 999999.5, whose `%#g`
+is glibc's `1.e+06`, the least subnormal and an infinity among the values,
+and no precision (-1), 0, 1, 2, 4 and 17 among the vectors; a table of
+floats, passed promoted, by `%.9g` and `%a`; and on each row a cell
+`snprintf` cuts to 11 characters, its full length beside it.  `float_stats`
+reads stdin with `%lf`, or `%f` with `-f`, to `EOF`, and prints the count,
+sum, mean, least and greatest by `%.*g`: hexadecimal items, `inf` and
+`INFINITY`, `nan(12)`, items out of range, whose `ERANGE` it reads and
+whose infinity, subnormal or zero it counts, and empty input are in its
+vectors, and so are `1e+x`, `3e`, `0xg` and a `6e-` that ends the input,
+each a bad item reported on stderr with the byte after it, or the end,
+and status 1.
+Neither prints a NaN, whose sign the compilers may choose differently:
+`float_stats` counts one read apart, and says so when infinities of both
+signs leave no sum.
+
+**Not supported**: `long double` and its `L` length, `%n`, scanf's `*`, wide
 characters, a format that is not a string literal, a program's own
 variadic functions, and the positional `%n$` forms, which C does not
 define.
@@ -3983,11 +4169,13 @@ linked into the program by name; the rest is modeled in Lean as steps, as
   functions (`memcpy`, `memmove`, `memset`, `strcpy`, `strncpy`, `strcat`,
   `strncat`) are Lean models, since they must detect overlap without
   comparing pointers into different objects, which C code cannot do
-  (`crossObjectPtrOp`), and carry effective types.  Built: `abs`,
+  (`crossObjectPtrOp`), and carry effective types.  So are `strtod`,
+  `strtof` and `atof` (ADR `0042-float-io.md`), since rounding once needs
+  integers of any size.  Built: `abs`,
   `labs`, `llabs`, `div`, `ldiv`, `lldiv`, the seven strto and ato
   functions, `errno`, string.h's ten search and compare functions,
   ctype.h's fourteen functions and `setlocale`, all in C, and the seven
-  copying functions in Lean.
+  copying functions, `strtod`, `strtof` and `atof` in Lean.
 - **The library's units.**  `frontend/lib` holds the library's C source,
   written for this repo (MIT), nothing copied from a C library:
   `stdlib.c` defines the six functions, the seven conversions and their
@@ -4047,8 +4235,10 @@ linked into the program by name; the rest is modeled in Lean as steps, as
 - **errno** is an `int` object the library defines, declared by `errno.h`
   as `extern int errno;`, with `EDOM` 33, `ERANGE` 34 and `EILSEQ` 84,
   glibc's values.  It has static storage, so it is 0 at the start
-  (7.5p3), and no library function sets it to 0; the strto family sets
-  it to `ERANGE` or to 22, glibc's `EINVAL`.  glibc's `errno.h` makes
+  (7.5p3), and no library function but scanf's family sets it to 0 (§5.21);
+  the strto family sets
+  it to `ERANGE` or to 22, glibc's `EINVAL`, and `strtod`, `strtof` and
+  `atof` to `ERANGE`.  glibc's `errno.h` makes
   it a macro, `(*__errno_location ())`; the render includes that header
   and names `errno`, which the macro takes over.  `errno` has thread
   storage duration (7.5p2), so `&errno` is no address constant (6.6p9):
@@ -4104,6 +4294,59 @@ linked into the program by name; the rest is modeled in Lean as steps, as
   `nullArg` in detection mode and `nullDeref` in defined mode, and a read
   past an unterminated array `arrayArg` in detection mode and `oobDeref`
   in defined mode (`libTrap`).
+- **strtod, strtof and atof** (7.22.1.3, 7.22.1.1).  Steps of `ioCall`,
+  as §5.20's functions are, declared by `stdlib.h` with their 7.22.1
+  prototypes, `restrict` left out (`strtodCall`):
+  - The string is read to its null through `argTrap`, each byte a load of
+    an `unsigned char`, as §5.20's strings are (`strAt`), since 7.1.4p1
+    makes the argument a string, as `strtol`'s string and `strcspn`'s set
+    are read (below).  So
+    every unterminated array is detected the same way, whatever byte
+    follows the item: `{'1', ' '}` as `{'1', 'x', 'y', 'z'}`, each
+    `arrayArg` in detection mode and `oobDeref` in defined mode, and a null
+    string is `nullArg` and `nullDeref`.  A loop over a long string of
+    numbers reads the rest of the string at each call.
+  - The item (p3, p4) is the longest prefix after the white space that is
+    an optional sign, then, case ignored: decimal digits with an optional
+    point and an optional `e` exponent; `0x`, hexadecimal digits with an
+    optional point and an optional `p` exponent; `inf` or `infinity`; or
+    `nan` or `nan(chars)`, chars letters, digits and `_`, perhaps none
+    (`fltItem`).  An exponent without digits is not part of it, `1e+x`
+    ending after the `1`; `0x` with no hexadecimal digit after it is the
+    `0` alone; `nan(` without its `)`, or with another character before
+    it, ends after `nan`.  There is no binary prefix and no suffix:
+    `0b1` ends after the `0`, `1.0L` before the `L`.
+  - The value is the item's, read exactly and rounded once, to nearest,
+    ties to even, to `double`, or for `strtof` straight to `float`
+    (`fltRound`, over the item's digits and exponent as a ratio of two
+    integers; `fltScale` decides an exponent far out of range alone).  A
+    value past the greatest finite one, rounded, is an infinity of its
+    sign, `HUGE_VAL` or `HUGE_VALF` (p10).  A minus sets the sign bit of
+    every result, of a zero, an infinity and a NaN too.
+  - A NaN is quiet.  Its payload is chars read as `strtoull` with base 0
+    reads them, when it reads all of them, saturated at 2^64 - 1, and
+    otherwise 0, cut to its low 51 bits for `double` and 22 for `float`,
+    as glibc's: `nan(0x123)` is `0x7ff8000000000123`, `nan(12x)` and
+    `nan` `0x7ff8000000000000`.
+  - `errno` is `ERANGE` (34) on overflow, and on underflow as glibc sets
+    it on x86-64: when the result is inexact and the value, rounded to 53
+    or 24 bits with no least exponent, is below the least normal.  So
+    `0x1p-1074`, an exact subnormal, leaves `errno` as it was, as
+    does `0x1.fffffffffffff8p-1023`, which rounds to the least normal,
+    and `0x1.fffffffffffff7p-1023`, which gives the same bits, sets it,
+    as does any nonzero value that rounds to 0.  Nothing else sets it,
+    and as any library function's it is stored where the program links
+    `errno` (`setErrno`).
+  - The end (p5) is the string's pointer past the item, with its
+    provenance; with nothing converted the value is 0, the end the
+    string's start (p7), and `errno` unchanged.  It is stored at a
+    non-null `endptr` as `strtol`'s is, as 8 bytes and not through a
+    `char **` lvalue, so a `const char *e` given as `(char **)&e` traps
+    nothing; in detection mode allocated storage takes `char *` as its
+    type.
+  - `atof(s)` is `strtod(s, 0)`.  Out of `double`'s range its behavior
+    is undefined (7.22.1p1); it gives `strtod`'s value and `ERANGE` in
+    both modes, and no `convRange` (§5's deviation table).
 - **convRange** (7.22.1p1).  An `atoi` value `int` cannot represent is
   undefined.  `__lib_int` is a `HeapFn` arm (`libInt`, `int (long)`),
   reached through the heap call's `Step` constructors as `__lib_ctype`
@@ -4170,7 +4413,8 @@ linked into the program by name; the rest is modeled in Lean as steps, as
   `strncpy`, `strcat` and `strncat` store past the destination, and
   `strcpy`, `strncpy`, `strcat` and `strncat` read a string past its
   array, each `arrayArg`; a null one of each is `nullArg` before any
-  access (the check below); `puts`, `fputs` and `sscanf`'s string and
+  access (the check below); `puts`, `fputs`, `sscanf`, `strtod`,
+  `strtof` and `atof`'s string, each read to its null, and
   `fgets`' destination, `printf`'s `%s`, `sprintf`'s and `snprintf`'s
   destination and the `scanf` family's stores are `nullArg` when null and
   `arrayArg` past the array.  The functions written in C, `strlen`,
@@ -4365,8 +4609,33 @@ detection mode and `nullDeref` in defined mode, and `strtol` of an
 unterminated `char[2]` `arrayArg` in detection mode and `oobDeref` in
 defined mode; `strtol` and `strtoul` storing into a
 `const char *` end through a `(char **)` cast give gcc's and clang's end
-offsets in both modes, with no trap.  pytest:
+offsets in both modes, with no trap.
+`runStrtod` (over `tests/locations/strtod.c`): `strtod` and `strtof` on
+each string and `atof` on the named ones, 1573 rows, give the result's
+bits, the end's offset and `errno` as gcc's and clang's builds give them
+at `-O0` and `-O2`, in both modes.  The 151 named strings are overflow and
+the greatest finite values, subnormals and values that round to 0, both
+sides of the least normal, exponents of twenty digits, values double
+rounding would change, every place an item ends, white space of each
+kind, infinities and NaN payloads; 560 strings from a fixed seed are
+decimal and hexadecimal digits with a point and an exponent, and points
+halfway between two neighbouring values, a third at the least exponent,
+written in hexadecimal and in all their decimal digits, with the
+decimals just below and above each.  In both modes too: `errno` kept by an
+exact subnormal and by an empty string, the three called through function
+pointers, a `const char *` end, an end in allocated storage, a write
+through the end and a parsing loop.  A null string and an unterminated
+`char[2]` trap on their lines, and so do arrays with no null whatever
+follows the item, `{'1', ' '}`, `{'1', 'x', 'y', 'z'}` and `{' ', '1',
+','}`, as do a byte never written (`indetUse`)
+and in detection mode the read as a
+`long` of an end stored in allocated storage (`aliasViolation`).  Two calls
+that both set `errno`, or store one end, are an order note (§5.7), as is
+one beside a store to its string, and two that do neither none, in a
+`switch` case too; the elaborated program's render compiles with gcc.
+pytest:
 `tests/test_frontend.py::test_lib_units`,
+`tests/test_frontend.py::test_float_lib_decls`,
 `tests/test_frontend.py::test_string_decls`,
 `tests/test_oracle.py::test_std_headers_agree` with `EDOM`, `ERANGE`,
 `EILSEQ`, the `LC_` macros and the three structs' sizes, and
@@ -4413,6 +4682,14 @@ Every function of this section is called by a DEFINED vector.  No
 DEFINED vector gives `atoi` a value out of `int`, a ctype function a value
 out of range or `abs` a minimum, since a DEFINED vector runs without a
 trap in detection mode; those stay `runStrto`'s and `runCtype`'s.
+`float_calc`, `driver [-f] [-s SCALE] EXPR...`, evaluates `+ - * /` and
+parentheses over the numbers `strtod` reads, or `strtof` with `-f`, by
+recursive descent: `endptr` moves it past each number, and gives no number
+in `1+` and the bytes left in `1e` and `0x`; `errno`, 0 before each call,
+gives `ERANGE` for `1e309`, `1e-400` and `4.9e-324` and not for the exact
+`0x1p-1074`; the scale is `atof`'s, `abc`'s 0 rejected with status 2.  It
+prints each result by `%.17g` and `%a`, and an error or a result that is
+not a number is a line on stderr and status 1.
 
 ## 5.23 Floating point
 
@@ -4570,8 +4847,10 @@ ADR `0041-floats.md`.  `float` and `double` are the real floating types
   argument promotions (6.5.2.2p6) make a `float` a `double`
   (`argPromote`): an argument past a prototype's parameters, as in
   `printf`'s `...`, is cast to `double` (`castArgsAt`), so `printf("%d",
-  f)` with a `float` `f` is `BadFormat` as for a `double`, and printf's
-  floating conversions stay rejected (`a floating conversion`).  A call
+  f)` with a `float` `f` is `BadFormat` as for a `double`, and `%f`
+  prints either (§5.21).  A pointer is not promoted, so scanf's `%f` takes
+  a `float *` and its `%lf` a `double *`, neither the other's (§5.21).  A
+  call
   through a declaration without a prototype passes each argument
   promoted: it is a call through the definition's prototype when every
   promoted argument's type is its parameter's (`matchNp`), so a `float`
@@ -4721,8 +5000,12 @@ ones' bits by `memcpy`, compared with gcc's and clang's builds.
 `test_float_constants`, `test_float_constant_rejects` and
 `test_unary_plus`.
 
-The corpus has three floating programs, each run by `scripts/lean_diff.sh`
-against the five builds.  `float_sums` sums `1/k` for `k` up to `|x| % 200
+The corpus has six floating programs, each run by `scripts/lean_diff.sh`
+against the five builds.  Three read or print floating values,
+`float_table` and `float_stats` (§5.21) and `float_calc` (§5.22), whose
+operators give infinities by overflow and by division by zero and, with
+`-f`, results narrowed to `float` after each operation.  The other three
+are function-level.  `float_sums` sums `1/k` for `k` up to `|x| % 200
 + 1` in `float` and in `double`, forward and backward, by `+=` with
 `1.0f / (float)k` and `1.0 / k`, so each order's rounding is the
 operators' above, and hashes the four sums' bits read by `memcpy` into
@@ -4867,27 +5150,24 @@ results give two pass fractions, over every vector not marked `has_ub`,
 and the passes among the vectors not marked `has_ub` of the test cases
 neither rejected nor unsupported over those vectors, then the test cases
 neither rejected nor unsupported whose every vector not marked `has_ub`
-passes, over those with such a vector.  At the pinned commit 149
-vectors pass, 60 are rejected (one of them marked `has_ub`), 12 more are
-marked `has_ub`, and none fails, traps or runs out of fuel: 149/208
-(71.6%) of the vectors not marked `has_ub` pass, 149/149 (100.0%) of
-those of accepted test cases, and 31/31 (100.0%) accepted test cases
+passes, over those with such a vector.  At the pinned commit 175
+vectors pass, 34 are rejected (one of them marked `has_ub`), 12 more are
+marked `has_ub`, and none fails, traps or runs out of fuel: 175/208
+(84.1%) of the vectors not marked `has_ub` pass, 175/175 (100.0%) of
+those of accepted test cases, and 36/36 (100.0%) accepted test cases
 pass every such vector, one passing vector being the undefined `atoi`
 above.  `008_long_run`'s only vector is `76.json.bak`, set aside in the
 corpus, so it has no vectors.
 
-**Rejection reasons.**
+**Rejection reasons.**  Floating types, constants and conversions are
+read (§5.21, §5.23), so none of them is a reason.  A program naming `long
+double` is rejected as `RejectLongDouble` and one naming a `_Complex` type
+as `RejectComplex`; no test case at the pinned commit names either.
 
-- `TypeError.BadFormat`, a floating conversion: the program prints a
-  floating value with `%f` or `%a` or reads one with `scanf`'s `%f`,
-  which formatted input and output do not convert yet (§5.21).  Among
-  them `024_struct_and_static` and `025_struct_and_errno_and_static`,
-  whose static `the_house` sets its floating member by an arithmetic
-  constant expression (§5.23).  Floating
-  types and constants themselves are read (§5.23), so a floating
-  constant is no longer a reason.  A program naming `long double` is
-  rejected as `RejectLongDouble` and one naming a `_Complex` type as
-  `RejectComplex`; no test case at the pinned commit names either.
+- `TypeError.BadFormat`, `%llx: argument 2 does not have the type it
+  takes`: `042_float_union` prints a `uint64_t`, `unsigned long` on
+  x86-64, with `%llx`, which takes an `unsigned long long`
+  (7.21.6.1p9, §5.21); gcc's and clang's `-Wformat` report it too.
 - `RejectUnsupported(include <math.h>)`: the program includes `math.h`,
   whose functions are all on floating types, so the repo has no such
   header.
@@ -5065,9 +5345,10 @@ gcc changed the line (a comment, a macro, a spliced line).  A failure of
 the preprocessor is a rejection, `RejectUnsupported(include <name>)` for
 a standard header the repo has none of and `RejectUnsupported(preprocessor:
 <gcc's message>)` otherwise, at gcc's location.  The current schema version
-is **27** (field `schema_version: 27` in the top-level object); the Lean
-importer accepts only 27 and rejects anything else with an error naming the found and expected
-versions.  Schema v27 adds the type names `float` and `double` and the
+is **28** (field `schema_version: 28` in the top-level object); the Lean
+importer accepts only 28 and rejects anything else with an error naming the found and expected
+versions.  Schema v28 lets `libs` name `strtod`, `strtof` and `atof`
+(§5.22).  Schema v27 adds the type names `float` and `double` and the
 floating constant `fltlit` with its bits (§5.23).  Schema v26 gives a `sizeof e` in an integer constant expression
 `vars`, the types of the objects and functions it depends on, each once,
 by which the importer folds it (§5).  Schema v25 adds the optional top-level `names` object, each
