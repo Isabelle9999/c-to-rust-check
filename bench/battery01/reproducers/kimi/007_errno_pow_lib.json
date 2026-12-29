@@ -1,0 +1,15 @@
+{
+  "lib_state_in": {
+    "base": 5e-82,
+    "exponent": 4.0,
+    "returns": 0.0
+  },
+  "lib_state_out": {
+    "base": 5e-82,
+    "exponent": 4.0,
+    "returns": -1.0
+  },
+  "stderr": {
+    "pattern": "Range error: pow(0.00, 4.00) caused overflow or underflow.\n"
+  }
+}

@@ -30,10 +30,10 @@ undefined behavior in the original C?
 
 **A precise notion of correct:** A translation is correct when it gives the
 same output and exit status as the C on every input where C's behavior is
-defined, except for differences declared in a list, such as aborting where C
-would wrap around. Every report cites the entry that excused a difference, so
-intended changes stay visible instead of being counted as bugs or hidden.
-*(List planned.)*
+defined, except for differences declared in a list, such as printing U+FFFD
+where C prints a byte that is not UTF-8. Every report cites the entry that
+excused a difference, so intended changes stay visible instead of being
+counted as bugs or hidden.
 
 **Undefined behavior, labeled from the source:** Every run of the C ends in
 one of three ways: defined, with its result; undefined, with the C11 Annex J.2
@@ -41,14 +41,16 @@ entry and source line; or stopped by a resource limit. For an undefined
 input, the report gives the label and what the compiled C did, so a project
 can require the Rust to match it or accept any result. Undefined inputs are
 never silently skipped and never counted as translation bugs.
-*(Compiled-C result planned.)*
 
 **Inputs beyond the tests:** The C and the Rust both run natively on generated
 boundary and random inputs, which is fast and covers all of C. The semantics
 runs where a verdict is needed: on every input where they disagree and every
-input a sanitizer cannot settle. It decides each case as a translation bug or
-undefined behavior, and each bug is reduced to a small reproducer.
-*(Harness planned.)*
+input a sanitizer cannot settle. It decides each case it can judge as
+undefined behavior or a difference from the C, a translation bug or, where
+noted, a value C leaves unspecified, and each bug is reduced to a small
+reproducer; a case in C not yet covered, or past a limit, is listed as
+unjudged, with what the compiled C did there.
+*(Semantics on agreeing inputs a sanitizer cannot settle planned.)*
 
 **Proof across the two languages:** Rust has no formal semantics, but safe
 Rust has a model in Lean. With the C also in Lean, the two can be related by a
@@ -97,13 +99,26 @@ proved.
 - Public C-to-Rust test vectors: 190 of 208 not marked undefined pass and
   none fail; the rest use C not yet covered (`bench/battery01/results.md`).
   Of the library vectors, 735 of 957 not marked undefined pass and none
-  fail, each with gcc's bits; 221 use C not yet covered and one runs out of
-  fuel. Of the 46 marked undefined, 44 stop with their Annex J.2 entry and
-  2 use C not yet covered (`bench/battery01/lib-results.md`).
+  fail, each with gcc's bits, though the 75 of `next_double_lib` among them
+  trap in detection mode (`aliasViolation`, J.2 37, `lib.c:19:5`); 221 use C
+  not yet covered and one runs out of fuel. Of the 46 marked undefined, 44
+  stop with their Annex J.2 entry and 2 use C not yet covered
+  (`bench/battery01/lib-results.md`).
 - Public translations of the 80 library programs: 1,360, by 17 translators,
   were built under two pinned toolchains, and the 1,180 that build were run
   on those vectors. 1,352 reproduce their published result and 8 differ, each
   with its cause recorded (`bench/battery01/translations.md`).
+- Seeded inputs beyond those vectors, for the same 80 library programs:
+  78,002 distinct inputs, each run natively on the C and on the 1,167
+  translations that build and have the function, 1,109,168 inputs in all.
+  14,951 diverge from the C where it is defined, in 99 groups, each reduced
+  to a reproducer; 77 translations have a divergence, 48 published passes
+  among them. Of the 77, 16 translations differ only in a value C leaves
+  unspecified, a NaN's bits or what a `ctype.h` function returns, 16
+  published passes among those. 10,236 inputs differ where the semantics has
+  no verdict, in 70 translations, 59 of them published passes. Each
+  undefined input has its Annex J.2 entry and what the compiled C did there
+  (`bench/battery01/migration.md`).
 
 ## Coverage
 

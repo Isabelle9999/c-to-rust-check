@@ -1,0 +1,110 @@
+{
+  "test case": "018_stack_buffer_overflow_loop1_lib",
+  "files": 3508,
+  "state space": 4294967296,
+  "distinct inputs": 1000,
+  "given to the translations": "vec_good pattern16 s0001-s0104 s0107-s0109 s0113-s0116 s0119 s0121 s0127-s0128 s0130-s0135 s0137-s0138 s0145-s0146 s0150-s0151 s0153 s0155 s0158 s0164-s0165 s0170 s0172 s0182-s0183 s0187 s0190 s0192 s0195 s0197 s0200-s0201 s0206 s0211 s0213 s0219 s0221 s0226 s0230 s0234 s0239 s0243 s0246 s0249 s0258 s0262 s0273 s0278 s0281-s0282 s0284 s0287-s0289 s0291 s0294 s0297 s0301 s0303 s0306-s0307 s0310 s0316 s0321 s0328 s0333 s0336-s0337 s0342 s0352-s0353 s0355-s0356 s0358-s0359 s0363-s0364 s0366 s0372 s0378 s0380 s0393 s0397 s0402 s0404-s0406 s0412 s0417-s0418 s0420 s0422 s0427 s0436 s0439-s0440 s0442 s0447-s0448 s0450 s0452 s0459 s0470 s0472 s0474 s0478 s0489-s0490 s0500 s0503-s0504 s0516 s0532-s0533 s0540 s0544 s0547 s0552 s0560 s0562-s0563 s0566-s0567 s0575 s0578-s0579 s0581 s0585 s0591-s0594 s0597 s0601 s0603 s0617 s0624 s0627-s0628 s0631 s0641-s0642 s0653 s0656-s0657 s0668 s0671 s0678 s0683 s0699 s0706 s0710 s0717 s0722 s0728 s0732 s0746 s0749 s0754 s0756 s0776 s0778 s0784 s0787 s0789 s0791 s0800 s0811-s0812 s0818 s0821 s0829-s0830 s0832 s0838 s0850-s0852 s0854 s0856 s0858 s0873-s0874 s0878 s0886-s0887 s0889 s0903 s0911-s0912 s0918 s0922 s0930 s0940 s0944 s0946-s0947 s0956 s0964 s0971 s0975 s0981-s0982 s0992-s0996 s0999 s1001-s1013 s1015-s1031 s1033-s1051 s1053-s1073 s1075-s1100 s1116 s1135 s1137 s1143 s1156 s1159 s1168 s1178 s1184 s1198 s1202 s1206-s1207 s1209-s1211 s1217-s1218 s1226 s1228 s1233 s1238 s1244-s1245 s1253 s1257 s1262 s1265 s1271 s1281 s1291 s1294 s1303-s1304 s1312-s1313 s1315 s1323 s1327 s1331-s1332 s1336 s1347 s1361 s1367 s1371 s1385 s1388 s1391 s1395 s1412 s1420 s1431 s1437 s1441 s1445 s1455 s1458 s1464 s1468 s1496 s1500 s1503 s1513-s1515 s1521 s1525 s1529 s1536 s1542 s1550 s1564 s1571 s1575 s1580 s1584 s1595 s1607 s1612 s1614 s1622 s1630 s1633-s1634 s1647 s1652 s1654 s1661 s1663-s1664 s1671-s1672 s1675 s1681-s1682 s1686 s1690 s1694 s1700-s1701 s1719 s1722 s1737 s1746-s1747 s1752 s1758 s1762 s1778 s1783-s1784 s1797 s1799 s1803-s1804 s1811 s1823 s1827 s1842-s1843 s1846-s1847 s1853-s1854 s1868 s1874 s1891 s1895 s1899 s1902 s1911 s1922 s1924 s1926 s1929 s1936 s1938 s1948 s1950 s1954 s1972 s1974 s1980-s1981 s1983 s1993 s1996 s1999 s2001-s2019 s2021-s2041 s2043-s2073 s2075-s2086 s2089-s2100 s2105 s2108 s2113 s2115 s2123 s2130 s2133 s2140-s2141 s2144 s2151 s2155 s2163 s2168-s2170 s2172-s2173 s2175 s2177 s2180 s2189 s2202 s2209 s2213 s2227 s2238 s2242 s2252-s2253 s2262-s2263 s2265 s2271-s2272 s2279 s2282-s2283 s2286 s2290 s2302 s2305 s2314 s2329 s2331 s2338 s2341 s2347 s2355-s2358 s2361 s2365 s2378 s2383 s2387 s2389 s2411 s2415 s2421 s2442-s2445 s2455 s2471 s2478-s2479 s2486 s2496-s2497 s2502 s2505 s2521 s2523 s2526 s2528 s2542 s2548 s2551-s2553 s2556 s2559-s2561 s2571 s2574 s2580 s2584 s2598 s2605 s2610 s2613 s2617 s2627 s2636 s2642 s2646-s2648 s2654 s2656-s2657 s2659 s2671 s2685 s2697 s2699-s2701 s2707-s2708 s2714 s2722 s2726 s2731-s2732 s2734 s2739 s2745-s2746 s2748 s2750 s2754 s2762 s2768-s2769 s2774 s2783 s2786 s2796 s2798 s2802-s2803 s2808 s2811 s2813-s2815 s2825 s2830 s2832-s2834 s2840-s2841 s2850 s2855 s2885 s2887 s2923-s2924 s2927-s2928 s2938-s2940 s2966 s2968-s2969 s2975-s2976 s2980 s2982-s2984 s2992 s3001-s3007 s3009-s3023 s3025-s3027 s3029-s3058 s3060-s3061 s3063-s3070 s3072-s3077 s3079-s3083 s3085-s3093 s3095 s3097-s3100 s3114 s3122-s3123 s3130 s3138 s3142 s3151 s3162 s3165 s3167 s3174 s3199-s3201 s3206-s3207 s3209 s3211 s3216 s3218 s3220 s3222 s3232 s3239-s3240 s3243 s3245 s3248 s3254 s3270 s3272 s3275 s3279 s3283 s3288 s3295 s3297 s3304 s3306-s3309 s3311 s3315 s3323 s3334 s3339 s3343 s3352 s3354-s3356 s3359-s3361 s3365 s3384 s3388 s3397 s3407 s3409 s3414 s3416 s3418-s3420 s3422 s3427-s3429 s3445 s3470-s3471 s3474 s3476 s3489 s3497 s3502",
+  "the C does not finish": "zero",
+  "refused by the driver": "",
+  "classes": {
+    "accepted by P1": "",
+    "accepted by P2": "",
+    "undefined": "",
+    "unjudged": "",
+    "semantics defect": "",
+    "divergence": ""
+  },
+  "translations": {
+    "c2rust": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 999
+    },
+    "c2saferrust": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 999
+    },
+    "claude": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 999
+    },
+    "claude-combined": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 999
+    },
+    "claude-cross-prompt": {
+      "published": "fail",
+      "outcome": "build failed",
+      "why": "no shared library libdriver.so"
+    },
+    "claude-minimal": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 999
+    },
+    "claude-no-features": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 999
+    },
+    "claude-no-iter": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 999
+    },
+    "claude-no-subtask": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 999
+    },
+    "codex-gpt54": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 999
+    },
+    "codex-gpt55": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 999
+    },
+    "gemini-3.1-pro-preview": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 999
+    },
+    "gpt-5.4": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 999
+    },
+    "kimi": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 999
+    },
+    "kiro": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 999
+    },
+    "laertes": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 999
+    },
+    "smartc2rust": {
+      "published": "fail",
+      "outcome": "build failed",
+      "why": "error: smartc2rust: no translation"
+    }
+  },
+  "divergence groups": [],
+  "undefined": {},
+  "unjudged": {
+    "zero": {"verdict": "rejected, RejectUnsupported(include <alloca.h>), driver.c:6:10", "did": "timeout", "check": "dynamic-stack-buffer-overflow"}
+  },
+  "semantics defects": []
+}

@@ -1,0 +1,14 @@
+{
+  "lib_state_in": {
+    "dst": [],
+    "numElem": 1,
+    "src": [0],
+    "returns": 0
+  },
+  "lib_state_out": {
+    "dst": [],
+    "numElem": 1,
+    "src": [0],
+    "returns": 22
+  }
+}

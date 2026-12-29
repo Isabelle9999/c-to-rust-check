@@ -1,0 +1,20 @@
+{
+  "lib_state_in": {
+    "bin": [],
+    "bin_maxlen": 0,
+    "hex": [],
+    "hex_len": 0,
+    "ignore": [],
+    "hex_end_p": 0,
+    "returns": 1
+  },
+  "lib_state_out": {
+    "bin": [],
+    "bin_maxlen": 0,
+    "hex": [],
+    "hex_len": 0,
+    "ignore": [],
+    "hex_end_p": 0,
+    "returns": 0
+  }
+}

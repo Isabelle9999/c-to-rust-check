@@ -1,0 +1,108 @@
+{
+  "test case": "024_struct_and_static_lib",
+  "files": 3600,
+  "state space": 4294967296,
+  "distinct inputs": 1000,
+  "given to the translations": "vec_test1 vec_test2 zero pattern16 s0001-s0105 s0107-s0109 s0113 s0115-s0116 s0118-s0123 s0125-s0129 s0131-s0132 s0135 s0138-s0142 s0144-s0146 s0150 s0152 s0157 s0167 s0169 s0171-s0172 s0178 s0181 s0185 s0187-s0188 s0196-s0197 s0202 s0207 s0211 s0214 s0216-s0217 s0235 s0237 s0239 s0245-s0246 s0250 s0252 s0258 s0260 s0262-s0263 s0269 s0273-s0274 s0276-s0277 s0280-s0283 s0285 s0290-s0291 s0293 s0295-s0296 s0303-s0304 s0315 s0318 s0321 s0334 s0341 s0355 s0358 s0362 s0372 s0375 s0385 s0387 s0396 s0409 s0411 s0415 s0417 s0419-s0421 s0425-s0426 s0428 s0431 s0435-s0436 s0445 s0459 s0465 s0467 s0469 s0471 s0477 s0479 s0484 s0486 s0489-s0490 s0500 s0503 s0508 s0511 s0514 s0518 s0522-s0524 s0527 s0531 s0545 s0563 s0566 s0568-s0570 s0579 s0583-s0584 s0597 s0599 s0603 s0608 s0610 s0613 s0618 s0623 s0626 s0630 s0632 s0638 s0651 s0657-s0658 s0660-s0661 s0665 s0669 s0671 s0676-s0677 s0679 s0687 s0696 s0704-s0705 s0711 s0714-s0715 s0723-s0724 s0729 s0738 s0752 s0758 s0762 s0771 s0774 s0787 s0801 s0806-s0807 s0816 s0830 s0837 s0845 s0850-s0851 s0853 s0868 s0875 s0878 s0882-s0883 s0889 s0893 s0895 s0897 s0899 s0901 s0910 s0913-s0914 s0916 s0918 s0922 s0924 s0930-s0931 s0934 s0946-s0947 s0949 s0952 s0969-s0970 s0975 s0983-s0984 s0986 s0989 s0994-s0995 s0999 s1002-s1018 s1020-s1040 s1042-s1092 s1094-s1100 s1103 s1109 s1116-s1117 s1121-s1122 s1127 s1138 s1142 s1151 s1161 s1165 s1179 s1191 s1195 s1199 s1204-s1205 s1218 s1220 s1224 s1227-s1229 s1236-s1238 s1243 s1249 s1252 s1254 s1261 s1286 s1289 s1291 s1294 s1299 s1321-s1322 s1328 s1330 s1332 s1335 s1339-s1340 s1356-s1357 s1364-s1365 s1367 s1377 s1380 s1382 s1387 s1395 s1403 s1411 s1414 s1424 s1428 s1432 s1447 s1459 s1475 s1482 s1485-s1487 s1500 s1520 s1522 s1524 s1527-s1528 s1533-s1534 s1538 s1543 s1545 s1553 s1560 s1566 s1571 s1573 s1575 s1588-s1589 s1592 s1600 s1605 s1618 s1627 s1631 s1634-s1635 s1644 s1648 s1657 s1664-s1665 s1672 s1687 s1691-s1692 s1696 s1699-s1700 s1706 s1720-s1721 s1724-s1725 s1729 s1731-s1732 s1734 s1739 s1747 s1749 s1757 s1760 s1766 s1770 s1775 s1777 s1783-s1784 s1787 s1791 s1795 s1802 s1807 s1809 s1823 s1827 s1830-s1831 s1836 s1838-s1840 s1853 s1887-s1888 s1893 s1895 s1898 s1907 s1916-s1917 s1921 s1923 s1932 s1935 s1949 s1954 s1958 s1963 s1965-s1966 s1970 s1972 s1976-s1977 s1980 s1984 s1994 s1998 s2001-s2006 s2008 s2010-s2037 s2039-s2041 s2043-s2045 s2047-s2072 s2074 s2076-s2092 s2094-s2100 s2102 s2105 s2120-s2121 s2126-s2127 s2137 s2169 s2178 s2180 s2185 s2188 s2190 s2192 s2198-s2200 s2202 s2207 s2209 s2212 s2223 s2227 s2229 s2234 s2236 s2239 s2249 s2256-s2258 s2264 s2271 s2277-s2278 s2280-s2281 s2294 s2297 s2310 s2314 s2316-s2317 s2321 s2326 s2328 s2335 s2346 s2361-s2363 s2371 s2383 s2394 s2399 s2403 s2405-s2406 s2416 s2429 s2438 s2462 s2465-s2468 s2482-s2483 s2489 s2502 s2517-s2519 s2524 s2537 s2543 s2546 s2551 s2554 s2558-s2559 s2569 s2576 s2578 s2582 s2592 s2594 s2599 s2603 s2621 s2624 s2626-s2627 s2637 s2643 s2654-s2655 s2663 s2667 s2673-s2674 s2684 s2690 s2696 s2701 s2732 s2760 s2763 s2766 s2779 s2781 s2790 s2796 s2811 s2814 s2816 s2822 s2824 s2831 s2839 s2842 s2852 s2854-s2855 s2866-s2867 s2877 s2882 s2886 s2894 s2896 s2901 s2905 s2908 s2913 s2915 s2924 s2926 s2930 s2945 s2952 s2955 s2958 s2961 s2963 s2966 s2976 s2982 s2993 s2995 s3001-s3009 s3011-s3018 s3020-s3050 s3053-s3059 s3061-s3065 s3067-s3079 s3082-s3083 s3085-s3096 s3098-s3100 s3115-s3117 s3128 s3131 s3134 s3141 s3144 s3150 s3157 s3159 s3169 s3171-s3175 s3177 s3183 s3194 s3198 s3208 s3223 s3225 s3237 s3246-s3248 s3264 s3288 s3296 s3304 s3309 s3317 s3321 s3331 s3348 s3350 s3353 s3356 s3358 s3364 s3370 s3372 s3374 s3381 s3386 s3393 s3396-s3397 s3421 s3424 s3432 s3440-s3441 s3443 s3463-s3464 s3467 s3470 s3473-s3474 s3485 s3491 s3494 s3498 s3509 s3523 s3539 s3544 s3547 s3561 s3566 s3572 s3580 s3593",
+  "the C does not finish": "",
+  "refused by the driver": "",
+  "classes": {
+    "accepted by P1": "",
+    "accepted by P2": "",
+    "undefined": "",
+    "unjudged": "",
+    "semantics defect": "",
+    "divergence": ""
+  },
+  "translations": {
+    "c2rust": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1000
+    },
+    "c2saferrust": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1000
+    },
+    "claude": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1000
+    },
+    "claude-combined": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1000
+    },
+    "claude-cross-prompt": {
+      "published": "fail",
+      "outcome": "build failed",
+      "why": "no shared library libdriver.so"
+    },
+    "claude-minimal": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1000
+    },
+    "claude-no-features": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1000
+    },
+    "claude-no-iter": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1000
+    },
+    "claude-no-subtask": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1000
+    },
+    "codex-gpt54": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1000
+    },
+    "codex-gpt55": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1000
+    },
+    "gemini-3.1-pro-preview": {
+      "published": "fail",
+      "outcome": "build failed",
+      "why": "error: creating a mutable reference to mutable static"
+    },
+    "gpt-5.4": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1000
+    },
+    "kimi": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1000
+    },
+    "kiro": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1000
+    },
+    "laertes": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1000
+    },
+    "smartc2rust": {
+      "published": "fail",
+      "outcome": "build failed",
+      "why": "error: smartc2rust: no translation"
+    }
+  },
+  "divergence groups": [],
+  "undefined": {},
+  "unjudged": {},
+  "semantics defects": []
+}

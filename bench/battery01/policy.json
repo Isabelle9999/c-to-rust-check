@@ -1,0 +1,13 @@
+[
+  {
+    "id": "P1",
+    "kind": "float-tolerance",
+    "why": "the benchmark's runner takes two values of a floating field as equal where their difference, rounded to the field's type, is at most 1e-6, or at most the type's machine epsilon (f32's for a float, f64's for a double) times the larger magnitude: its approx::Relative::default().epsilon(1e-6), not a ratio of 1e-6",
+    "value": 1e-06
+  },
+  {
+    "id": "P2",
+    "kind": "bytes-text",
+    "why": "a translation that keeps text as a Rust String prints the C's bytes decoded as UTF-8, each invalid sequence replaced by U+FFFD, as String::from_utf8_lossy does: each stream is exactly that, and the outcome and the state are the C's"
+  }
+]

@@ -1,0 +1,11 @@
+{
+  "lib_state_in": {
+    "input": []
+  },
+  "lib_state_out": {
+    "input": []
+  },
+  "stdout": {
+    "pattern": "An error occurred\n"
+  }
+}

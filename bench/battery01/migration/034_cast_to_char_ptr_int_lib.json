@@ -1,0 +1,108 @@
+{
+  "test case": "034_cast_to_char_ptr_int_lib",
+  "files": 3603,
+  "state space": 4294967296,
+  "distinct inputs": 1000,
+  "given to the translations": "vec_test01 vec_test02 vec_test03 vec_test04 zero pattern16 s0001-s0101 s0103-s0105 s0107 s0110-s0112 s0114-s0115 s0117-s0118 s0120-s0121 s0125 s0129 s0133 s0135 s0137-s0138 s0143 s0147 s0149 s0153-s0154 s0164 s0171-s0172 s0175 s0181-s0182 s0184 s0189 s0192-s0195 s0199 s0201 s0211-s0213 s0222 s0234 s0237 s0239 s0245 s0249 s0254 s0257 s0273-s0274 s0276 s0304 s0306-s0308 s0312-s0313 s0315-s0316 s0320-s0321 s0325 s0331 s0336-s0338 s0345-s0346 s0352 s0371 s0377 s0387 s0389-s0390 s0393 s0395 s0399 s0405 s0417 s0419-s0421 s0424-s0425 s0429 s0435 s0438 s0442 s0444 s0449-s0450 s0454 s0456-s0458 s0463 s0466 s0487 s0493 s0495 s0500 s0502 s0504 s0510-s0511 s0513 s0521 s0526-s0528 s0530 s0536 s0539 s0545 s0548-s0549 s0553 s0556 s0560 s0563 s0570 s0575-s0577 s0581-s0582 s0596 s0600 s0621 s0633 s0636 s0638 s0642 s0646 s0654 s0658 s0662 s0666 s0669-s0670 s0675-s0676 s0682 s0689-s0690 s0694 s0700 s0710 s0714 s0722-s0724 s0733 s0742-s0743 s0752 s0759 s0761 s0764 s0768 s0772 s0780 s0783 s0786 s0788 s0794 s0797 s0799 s0802 s0805-s0806 s0809-s0810 s0815 s0817 s0831 s0834 s0837 s0841-s0842 s0854 s0864 s0867 s0872 s0874-s0875 s0881 s0893 s0898-s0900 s0907 s0921 s0930-s0931 s0938-s0939 s0950 s0953 s0956 s0960 s0964 s0972 s0977-s0978 s0981 s0988 s1001-s1031 s1033-s1034 s1037-s1073 s1075-s1096 s1098-s1100 s1106 s1119 s1146 s1148-s1149 s1152 s1157 s1167 s1181-s1182 s1190 s1195 s1198-s1199 s1209 s1216 s1218 s1259 s1266 s1273 s1275 s1289 s1307 s1309 s1321 s1327 s1339 s1342 s1345 s1353-s1356 s1361 s1369 s1373-s1374 s1378 s1392 s1396 s1399 s1402 s1408 s1412-s1413 s1415 s1417 s1425-s1426 s1434-s1440 s1445-s1446 s1448 s1450 s1459 s1462 s1465-s1468 s1473 s1480-s1481 s1500 s1508 s1513 s1532 s1543 s1548 s1550 s1552 s1554 s1563-s1564 s1566 s1573 s1579-s1580 s1590 s1596 s1608 s1610 s1612-s1615 s1617-s1618 s1621 s1623 s1628 s1632 s1634 s1637 s1641 s1643 s1650 s1656 s1658 s1660-s1662 s1665 s1683 s1689 s1691 s1695 s1697-s1698 s1705 s1707 s1713 s1715 s1717 s1720 s1726 s1732-s1733 s1740 s1747 s1756 s1759-s1760 s1792 s1794 s1797 s1799-s1802 s1810 s1813-s1814 s1820 s1825 s1847 s1849-s1850 s1853 s1863 s1878 s1885 s1899 s1901 s1903 s1912 s1922 s1924 s1926-s1927 s1934 s1940 s1950 s1964 s1976 s1980-s1981 s1994 s1996 s2001-s2040 s2042-s2049 s2051-s2094 s2096-s2101 s2104 s2110 s2115 s2121 s2125 s2128 s2135 s2140 s2145 s2148 s2153 s2156 s2172 s2175 s2177 s2182 s2192 s2194 s2197 s2214-s2215 s2217 s2233 s2237 s2248 s2253-s2255 s2263 s2271 s2275-s2276 s2283 s2292 s2299 s2306-s2307 s2309 s2315 s2319-s2320 s2330 s2352 s2366 s2373 s2376 s2383 s2395 s2410 s2429 s2442 s2452 s2456 s2465 s2469 s2475-s2476 s2483 s2492 s2503-s2504 s2510 s2512 s2518 s2527 s2543 s2551 s2554 s2562 s2566 s2570 s2580 s2582 s2595 s2599-s2601 s2603 s2607 s2611 s2619 s2629 s2632 s2635 s2646 s2650 s2660 s2665 s2670 s2681 s2690 s2697-s2698 s2701 s2707 s2710 s2712 s2714 s2723 s2726 s2728 s2730-s2731 s2742 s2756 s2758 s2773-s2774 s2780 s2786 s2788-s2789 s2792 s2799 s2808 s2810 s2837 s2841 s2845 s2861 s2863 s2867 s2871-s2873 s2877 s2880-s2881 s2884 s2886-s2887 s2889 s2891 s2903-s2904 s2909-s2911 s2938 s2942-s2943 s2945 s2951 s2957 s2959-s2961 s2975 s2990 s2992 s2994 s2997 s3001-s3038 s3040 s3043-s3054 s3056-s3077 s3079-s3082 s3084-s3092 s3095-s3096 s3098-s3100 s3102 s3105 s3114 s3123 s3130 s3132 s3134 s3139 s3147-s3148 s3158 s3167 s3172 s3180 s3182 s3185-s3186 s3193 s3202 s3206 s3209 s3217 s3225 s3227-s3228 s3236 s3250 s3254 s3265 s3268 s3271 s3287 s3291 s3297 s3306 s3308 s3310 s3317 s3320 s3328 s3337 s3340 s3345 s3352 s3354 s3360 s3363 s3366 s3377 s3380 s3383 s3391 s3394 s3401-s3402 s3411 s3422 s3428 s3430-s3432 s3445 s3449 s3453 s3460-s3461 s3465 s3475 s3494 s3497-s3499 s3518 s3550 s3565 s3573 s3578-s3579 s3586-s3587 s3591-s3594",
+  "the C does not finish": "",
+  "refused by the driver": "",
+  "classes": {
+    "accepted by P1": "",
+    "accepted by P2": "",
+    "undefined": "",
+    "unjudged": "",
+    "semantics defect": "",
+    "divergence": ""
+  },
+  "translations": {
+    "c2rust": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1000
+    },
+    "c2saferrust": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1000
+    },
+    "claude": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1000
+    },
+    "claude-combined": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1000
+    },
+    "claude-cross-prompt": {
+      "published": "fail",
+      "outcome": "build failed",
+      "why": "no shared library libdriver.so"
+    },
+    "claude-minimal": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1000
+    },
+    "claude-no-features": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1000
+    },
+    "claude-no-iter": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1000
+    },
+    "claude-no-subtask": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1000
+    },
+    "codex-gpt54": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1000
+    },
+    "codex-gpt55": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1000
+    },
+    "gemini-3.1-pro-preview": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1000
+    },
+    "gpt-5.4": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1000
+    },
+    "kimi": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1000
+    },
+    "kiro": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1000
+    },
+    "laertes": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1000
+    },
+    "smartc2rust": {
+      "published": "fail",
+      "outcome": "build failed",
+      "why": "error: smartc2rust: no translation"
+    }
+  },
+  "divergence groups": [],
+  "undefined": {},
+  "unjudged": {},
+  "semantics defects": []
+}

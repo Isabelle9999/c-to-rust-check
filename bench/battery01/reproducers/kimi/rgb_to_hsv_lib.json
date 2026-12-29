@@ -1,0 +1,12 @@
+{
+  "why": "in: src[1]: nan has no JSON number",
+  "bits_in": {
+    "dest": "00000000 00000000 00000000",
+    "src": "00000000 7fc00000 3f800000"
+  },
+  "outcome": "returned",
+  "bits_out": {
+    "dest": "00000000 00000000 3f800000",
+    "src": "00000000 7fc00000 3f800000"
+  }
+}

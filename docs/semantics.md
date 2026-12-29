@@ -986,7 +986,7 @@ compatible with the function's, is `.badFnCall`, and through a null one
   so that is a note and not a trap, and it changes neither the outcome nor
   the exit status (§5.15).
 
-The test that pins this is `runDetectOracle`: on every input of every
+The test that pins the traps is `runDetectOracle`: on every input of every
 corpus program the baselines record as defined, both modes agree; on every
 input a sanitizer build flags (`bench/baseline/<name>.ub.txt`), detection
 mode traps.
@@ -3435,7 +3435,7 @@ any call depth (C11 5.1.2.2).
   stderr, nothing else, and exits with `status & 255` only when the
   program exited.  The outcome file, which the program cannot write,
   gets one JSON object: `"outcome": "exit"` with `status`, `rc` (`status
-  & 255`), `steps` and any `order` and `leaks` notes; a trap's or a
+  & 255`), `steps` and any `order`, `leaks` and `wraps` notes; a trap's or a
   limit's object, as `--report` writes it, for a run that ends otherwise,
   which exits 5 for a trap, 6 for fuel, 7 for `stuck` and 8 for the
   memory limit; or `"outcome": "rejected"` with the message, for a
@@ -5648,7 +5648,8 @@ function failing every vector.  A test case with no vector to run,
 `008_long_run_lib` and `update_md5_lib`, whose one is marked `has_ub`, is
 passed by building.  A failing vector here is the runner's verdict on a public
 vector and nothing more: telling a translation's bug from undefined behavior
-of the C, on other inputs, is not done here.
+of the C, on other inputs, is done in the next subsection, Battery 01's library
+programs beyond the vectors.
 
 **Results.** `bench/battery01/translations.md`, at the pinned commits: of the
 1,360, 1,133 pass, 47 fail, 180 do not build and none varies.  The published
@@ -5728,6 +5729,227 @@ their causes it does not judge.  Without `--check` it prints the fifteen's
 rows, and either way writes nothing.  The fifteen hold passes, one of them
 built by the nightly, reproduced fails, a build failure and two explained
 differences (ADRs `0045-translations.md` and `0046-translations-review.md`).
+
+### Battery 01's library programs beyond the vectors
+
+**What runs.** `python3 bench/migration.py` gives each of the 80 library test
+cases about 1,000 seeded inputs, and runs the C and every translation that
+builds on each, natively, by one driver (ADR `0047-migration-oracle.md`).  The
+semantics runs only where that leaves a question: an input on which a
+translation is not the C's bit for bit, or on which the C crashes, exits, does
+not finish, passes the output limit or varies between its two runs.  It runs the
+same driver on the same text, in detection mode, once for an input and all its
+translations.
+
+**The inputs.** Each test case's inputs are first the input state of each of
+its public vectors, named `vec_` and the vector's file name, then the runner's
+zero state and four patterns, then byte files from a seeded generator, `_VERSION`
+1 and `_SEED` 20261220, until it has 1,000 distinct inputs (`_COUNT`).  The
+corpus's runner turns a file into a state as its `--fuzzed` does; of each
+thousand files a tenth are random bytes, the rest states drawn by their types,
+integers near the ends of their types, small, zero or the length of an array of
+the state, floats special or plain, or a public vector's state with a field or
+two drawn again.  Where a test case has no more than 1,000 states, the files are
+every state in turn instead: `013_poor_quality_addition_lib` and
+`014_dead_code_lib` have one.  A generator that gives fewer in 50,000 files stops
+the command.  Files that give one state are one input, named after the first.
+The 80 test cases have 1,000 distinct inputs each but for those two, 78,002,
+from 133,412 files.  Each
+runs natively twice on each side, in two environments, under fixed limits and a
+fixed address layout, so that two runs give one result.
+
+**Classes.** Each comparison on such an input is the first of these that holds:
+
+- undefined: the semantics traps.  C allows any result, so whatever the
+  translation does is allowed.
+- semantics defect: the semantics gives a defined result and the compiled C
+  another, or the compiled C crashes, varies or does not finish; or the trap is
+  one known to be wrong.  It is never counted against a translation.
+- agrees: every bit is the C's, as on the inputs the semantics does not run,
+  whatever the semantics says of the input but a trap or a defect.
+- unjudged: the translation is not the C's bit for bit, and the semantics
+  rejects the program or stops at a limit, its fuel, its memory or the native
+  runs' megabyte of output.  It is not counted as a divergence, for want of a
+  verdict, and nothing excuses it: the report lists each such translation, and
+  each input with what the compiled C did and the sanitizer's check.
+- accepted: an entry of the policy file names the difference, and its condition
+  is seen.
+- divergence: all else, a defect of the translation.
+
+**Unspecified values.** Where C allows several results, a translation that gives
+another of them may be right, but no policy entry names such a difference, so it
+is a divergence.  The script still marks it: `027_ctype_ascii_lib` prints what
+`isalnum` and the other class functions return, of which C says only that it is
+nonzero when true (7.4.1p1), and glibc gives 8 where a translation gives 1.  A
+difference in such a number alone is grouped apart, and its group's note says
+that it differs only in a value 7.4.1p1 leaves open; one that differs in a zero,
+or in the characters `tolower` and `toupper` give, is in the stream's own group.
+What the implementation defines, the width of `int` or whether `pow` sets `errno`
+when a result rounds to zero (7.12.1p6), is a divergence too: the oracle is the C
+on this platform.
+
+**The policy.** `bench/battery01/policy.json` is a list of entries, each with an
+`id`, a `kind`, a sentence, `why`, and for a tolerance its `value`.  An entry
+applies only where its condition is observed.  Two kinds are:
+
+- `float-tolerance`: every difference of the state is in a field whose own type
+  is a float, and |a - b|, rounded to the type, is at most `value`, or at most
+  the type's machine epsilon (f32's for a `float`, f64's for a `double`) times
+  the larger magnitude.  That is the benchmark runner's
+  `approx::Relative::default().epsilon(1e-6)` with `value` 1e-6, and not a ratio
+  of 1e-6 to the result.  A NaN where the C has a NaN
+  of other bits is not: the runner's rule takes no NaN as equal (though it writes
+  every NaN of a state it does not compare as `null`), and C leaves a NaN's
+  sign and payload unspecified (Annex F), so such an input is a divergence,
+  grouped apart with a note, as an unspecified value is.
+- `bytes-text`: each stream of the translation is the C's bytes read as UTF-8,
+  each invalid sequence replaced by one U+FFFD as Rust's
+  `String::from_utf8_lossy` has it (a sequence cut short is one, any other byte
+  that starts none is one), and the outcome and the state are the C's.  Where
+  the C prints only UTF-8, that is the C's own output.
+
+A file that names any other kind is refused, a sentinel value that becomes an
+`Err` or a null pointer from an allocation that becomes a panic among them: a
+kind is implemented when a project first needs one, with a condition tied to
+where the difference is (ADR 0048).  So is an unknown key, a repeated id or kind,
+and a value that is not a positive number.  The committed file has two entries,
+P1, the benchmark's tolerance, 1e-6, and P2, bytes as text.  The
+exact results are reported beside an accepted one: the report's file of the test
+case has each accepted input with its entry and each value that differs, its path
+and both sides' bits, and `migration.md` a row a translation and entry, with the
+first such input's bits and the largest absolute difference.
+
+**What the compiled C did.** For an input on which the semantics gives no result,
+the report says how the compiled C ended, what it printed and each field of the
+state it changed, cut at 80 characters with the full length given, and then the
+check that the oracle's gcc sanitizer build names, or that it reports none.
+Addresses, paths and process numbers are taken out, and an input on which the C
+varies has no values, so that two runs give the same text.
+
+**Reproducers.** A translation's diverging inputs are grouped by what differs
+first, the outcome, a stream or a field, and the smallest input of each group is
+reduced by delta debugging over the state's fields, each step kept only where it
+still diverges in the same way by the native runs and the semantics.  The result
+is a vector of the corpus's, or where none can hold it, a NaN, a zero byte in a
+string or output that is not UTF-8, the runner's bytes with a JSON of the bits.
+The corpus's own runner then runs it, and must pass the C on it.
+
+**The report.** `bench/battery01/migration.md` has the counts by translator and
+by test case, each class beside the exact count, every group with its
+reproducer, the published passes that have a divergence and whether each differs
+only in values C leaves unspecified, the accepted differences with their exact
+values, the undefined inputs by trap and place with what the compiled C did, the
+translations with unjudged differences, the unjudged test cases, the defects and
+the translations not run.  `bench/battery01/migration/<test case>.json` has the
+test case's state space and every input of every translation in its class but
+exact, which is the rest of the inputs given, names as ranges of files in a row:
+the classes most of its translations have once, and a translation's own only
+where they differ.  Each accepted input is a line with its entry and both
+sides' values, each undefined input a line with its trap, J.2 entry, place, what
+the compiled C did and the sanitizer's check, and each unjudged input a line
+with its verdict, what the compiled C did and the check.  The reproducers are in
+`bench/battery01/reproducers/<translator>/`, each array on one line.  A count is
+of inputs, an input
+once for each translation run on it, of distinct inputs, of groups or of
+translations, and says which.  A translation with no divergence has none on
+these inputs, which does not show it correct.
+
+**Results.** All 80 library programs: 78,002 distinct inputs, 75,866 of them
+given to the translations, the C not finishing 1,001 and the driver refusing
+1,135.  Of the 1,360 translations 1,167 translations run, 180 do not build and
+13 lack the function, 1,109,168 inputs in all.  The semantics runs on 22,780
+distinct inputs: it gives a result on 8,382, 39 of them not the compiled C's,
+finds 7,404 undefined, rejects 5,801 and stops at a limit on 1,193.  The inputs
+by class:
+
+| class | inputs |
+|---|---|
+| exact | 974,854 |
+| accepted by P1, the tolerance | 1,669 |
+| accepted by P2, bytes as text | 90 |
+| undefined | 106,795 |
+| unjudged | 10,236 |
+| semantics defect | 573 |
+| divergence | 14,951 |
+
+14,951 diverge, in 99 groups: 77 translations have a divergence, of 29 programs
+and 15 of the 17 translators, and 48 published passes are among them.  P1's rule
+decides 4 groups: `contrast_ratio_lib`'s 72 inputs in each of `c2saferrust`,
+`gemini-3.1-pro-preview`, `gpt-5.4` and `kimi`, a `float` 2 ulps from the C's,
+12.112619 for 12.112621 in the reproducer, a relative 1.6e-7, which is more than
+an absolute 1e-6 and more than f32's machine epsilon times the larger.  P2
+accepts 45 inputs in each of `claude-minimal` and `gpt-5.4` of
+`003_string_slicing_lib`, which print U+FFFD for each byte of the C's that is
+not UTF-8.  4,619 of the diverging inputs, in 8 groups of
+`027_ctype_ascii_lib`, differ only in a value 7.4.1p1 leaves open, and 53, in 14
+groups of `to_barycentric_lib`, in a NaN's bits: 16 translations differ only in
+a value C leaves unspecified, 16 published passes among those, and are not shown
+to have a translation bug.  The runner passes the C of 97 reproducers and fails
+the translation on 79, passes it on 18: 4 whose function no longer has the C's
+signature, and the 14 of a NaN's bits, since it writes a NaN as `null`.  It has
+no result for the C of 2, both of `027_ctype_ascii_lib`, whose C prints
+`tolower`'s byte 0xff, which is not UTF-8; `claude-minimal` prints it as U+00FF,
+not U+FFFD, so P2 does not accept it.  10,236 inputs differ where the
+semantics has no verdict, the program rejected or a run past a limit, in 70
+translations, 59 of them published passes; the report lists each, and each input
+with what the compiled C did.  An exact translation agrees on such an input.  53
+test cases have every translation that builds run and judged on every input.
+Translations that fail public vectors and have no divergence here lack the
+function, or are of a program the semantics rejects, but for `gpt-5.4`'s
+`pow43_lib`, whose differences P1 accepts (T3).  `kimi`'s
+`017_signed_length_confusion_lib`, which fails `data` = 99, diverges on that
+vector's input, `vec_test05`.
+The rejected inputs are those of twelve programs, each for one construct: a
+`math.h` function (`sqrtf`, `fabsf`, `floorf`, `expf`), a variable-length array,
+`abort`, `srand`, `alloca.h`, a structure defined in a block, or an argument of
+another type than `%llx` takes.  1,171 of the 1,193 past a limit are of four
+programs that print in a loop as often as the input says.
+
+**Traps in the driver.** On 414 inputs of `hex2bin_lib` the trap is `misaligned`
+(J.2 25) in `main.c`.  The test case's runner passes an integer of the state as a
+pointer, and the driver does as it does, so an input where that integer is
+neither zero nor aligned gives the function a pointer to nothing.  The function
+writes through it, so the call is undefined whichever side of it traps.
+
+**Defects.** `bench/battery01/migration-causes.json` has an entry for each cause,
+with an `id`, the `cause` and its `defects`, each a test case and what differs,
+or a trap and its place.  What differs is the outcomes, a stream, the first
+field that differs, or every field whose NaN's bits alone differ followed by
+`nan bits`, each as a path without an element's index; so an entry for a NaN's
+bits in a field explains no other difference there.  The id leads a paragraph
+here.  A defect in no entry, an
+entry's defect that is not found, an id with no paragraph and a paragraph with no
+entry are unexplained: each is printed, and the command exits 1.
+
+**S1.** An allocation over 16 MiB gives a null pointer, a deviation in the
+table of §5.  The drivers of `hex2bin_lib`, `merge_sort_lib` and `synth_pair_lib`
+allocate buffers whose length is a field of the state, so on 34 inputs the
+semantics' run ends in the driver, with exit status 2, before the call, where the
+compiled C goes on.  Nothing is known of the C there.
+
+**S2.** Which NaN an operation on two gives is a deviation too, in the
+same table.  `to_barycentric_lib` computes a dot product, as here:
+
+```c
+struct v { float x, y; };
+float dot(struct v a, struct v b) { return a.x * b.x + a.y * b.y; }
+```
+
+With `a.x` the NaN `0x7fc00000`, `a.y` the NaN `0xffc00123` and `b` two ones, gcc
+gives `0xffc00123`, and clang and the semantics `0x7fc00000`.  On 5 inputs both
+products are NaNs and the result's bits are not gcc's, in `returns.x` on 3 and
+`returns.y` on 2, the entry's two defects.  Every other field is.
+
+**Running it.** `python3 bench/migration.py` fetches both checkouts, runs every
+input, reduces every divergence and writes the report, removing a reproducer no
+longer made; about 30 minutes on 24 processors.  With `--check` it writes
+nothing and exits 1, printing a unified diff, when a file is not what the run
+gives, is missing or is one too many; with test cases named, for their files
+alone.  It also exits 1 when a defect of the semantics is unexplained or the
+runner does not pass a reproducer's C; a divergence changes no exit status.
+With names and no `--check` it prints its lines and writes nothing, and so it
+does with `--battery` or `--root`.  It needs what the translations need, and
+`setarch` and `prlimit` (`VERSIONS.md`).
 
 ---
 

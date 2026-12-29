@@ -1,0 +1,17 @@
+{
+  "lib_state_in": {
+    "mystr": [],
+    "start_ptr": null,
+    "stop_ptr": null,
+    "returns": -1
+  },
+  "lib_state_out": {
+    "mystr": [],
+    "start_ptr": null,
+    "stop_ptr": null,
+    "returns": 0
+  },
+  "stdout": {
+    "pattern": "\n"
+  }
+}

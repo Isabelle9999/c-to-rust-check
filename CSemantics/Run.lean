@@ -354,13 +354,11 @@ def ioFoot (c : Config) : CExpr → List (Bool × Nat × Nat)
           | _, _, _ => []
   | _ => []
 
--- the bits c's next step reads and writes, in the memory the step
--- evaluates in: with the exposures of what it evaluates (step?'s seen)
-def stepFoot (c : Config) : List (Bool × Nat × Nat) :=
+-- what c's next step evaluates, what it reads, what it stores to
+def stepExprs (c : Config) : List CExpr × Option CExpr × Option CExpr :=
   -- a call evaluates its arguments
   let ev (e : CExpr) := match e with | .call _ args => args | e => [e]
-  -- what the step evaluates, what it reads, what it stores to
-  let (es, e, w) : List CExpr × Option CExpr × Option CExpr := match c.cont with
+  match c.cont with
     | .seq [] (.loop cond _ _ _) => ([cond], some cond, none)
     | .seq (s :: _) _ => match s with
       | .decl _ _ (some e) | .exprstmt e => (ev e, some e, none)
@@ -372,6 +370,11 @@ def stepFoot (c : Config) : List (Bool × Nat × Nat) :=
       | .assign _ lhs e => ([], some e, some lhs)
       | _ => ([], none, none)
     | _ => ([], none, none)
+
+-- the bits c's next step reads and writes, in the memory the step
+-- evaluates in: with the exposures of what it evaluates (step?'s seen)
+def stepFoot (c : Config) : List (Bool × Nat × Nat) :=
+  let (es, e, w) := stepExprs c
   let m := seen c.mem c.env es
   let ls := ((w.map (addrReads m c.env)).getD []) ++ ((e.map (readsE m c.env)).getD [])
   let loc (w : Bool) (lv : CExpr) := match accLoc m c.env (.intlit 1 .dec "", w, lv) with

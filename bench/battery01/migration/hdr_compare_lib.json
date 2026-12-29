@@ -1,0 +1,118 @@
+{
+  "test case": "hdr_compare_lib",
+  "files": 1035,
+  "state space": "more than 2^64",
+  "distinct inputs": 1000,
+  "given to the translations": "vec_1 vec_10 vec_11 vec_12 vec_13 vec_14 vec_15 vec_16 vec_18 vec_19 vec_2 vec_20 vec_21 vec_22 vec_23 vec_24 vec_25 vec_26 vec_27 vec_28 vec_29 vec_3 vec_30 vec_4 vec_5 vec_7 vec_9 pattern16 s0001-s0704 s0706-s0737 s0740-s0744 s0746-s0767 s0769 s0771-s0798 s0800-s0814 s0816-s0819 s0821-s0843 s0845-s0856 s0858-s0871 s0873 s0875-s0880 s0882-s0889 s0891-s0892 s0894-s0900 s0902 s0904-s0915 s0917-s0927 s0929-s0934 s0936-s0954 s0956-s0957 s0959-s0962 s0964-s0982 s0984-s0987 s0989-s0990 s0992 s0994-s1000",
+  "the C does not finish": "",
+  "refused by the driver": "",
+  "classes": {
+    "accepted by P1": "",
+    "accepted by P2": "",
+    "undefined": "",
+    "unjudged": "",
+    "semantics defect": "",
+    "divergence": ""
+  },
+  "translations": {
+    "c2rust": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1000
+    },
+    "c2saferrust": {
+      "published": "fail",
+      "outcome": "run",
+      "inputs run": 1000,
+      "classes": {
+        "accepted by P1": "",
+        "accepted by P2": "",
+        "undefined": "",
+        "unjudged": "",
+        "semantics defect": "",
+        "divergence": "vec_10 vec_11 vec_12 vec_13 vec_14 vec_15 vec_16 vec_18 vec_19 vec_20 vec_22 vec_23 vec_24 vec_26 vec_27 vec_28 vec_29 vec_30 vec_7 vec_9 s0297 s0701 s0703-s0704 s0706 s0709 s0712-s0713 s0717 s0720 s0723 s0727 s0731 s0735 s0737 s0743 s0746-s0747 s0749 s0756-s0757 s0762-s0763 s0772 s0776 s0780-s0783 s0787 s0789 s0794 s0796 s0798 s0800 s0803 s0807-s0811 s0813 s0816 s0821-s0822 s0825 s0829 s0832-s0835 s0839-s0841 s0843 s0847 s0850-s0852 s0856 s0858-s0862 s0864-s0865 s0867 s0870 s0875 s0880 s0882-s0883 s0885-s0886 s0888-s0889 s0898 s0900 s0902 s0904 s0906 s0911-s0915 s0917 s0920-s0921 s0923-s0924 s0926-s0927 s0931-s0934 s0940-s0942 s0945-s0946 s0949 s0952 s0956-s0957 s0960-s0961 s0964-s0965 s0967-s0968 s0970 s0977 s0981 s0984-s0986 s0994 s0996-s1000"
+      }
+    },
+    "claude": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1000
+    },
+    "claude-combined": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1000
+    },
+    "claude-cross-prompt": {
+      "published": "fail",
+      "outcome": "build failed",
+      "why": "no shared library libhdr_compare_lib.so"
+    },
+    "claude-minimal": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1000
+    },
+    "claude-no-features": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1000
+    },
+    "claude-no-iter": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1000
+    },
+    "claude-no-subtask": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1000
+    },
+    "codex-gpt54": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1000
+    },
+    "codex-gpt55": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1000
+    },
+    "gemini-3.1-pro-preview": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1000
+    },
+    "gpt-5.4": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1000
+    },
+    "kimi": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1000
+    },
+    "kiro": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1000
+    },
+    "laertes": {
+      "published": "pass",
+      "outcome": "run",
+      "inputs run": 1000
+    },
+    "smartc2rust": {
+      "published": "fail",
+      "outcome": "build failed",
+      "why": "error: smartc2rust: no translation"
+    }
+  },
+  "divergence groups": [
+    {"translator": "c2saferrust", "group": 1, "differs": "panic not returned", "note": "", "inputs": 145, "names": "vec_10 vec_11 vec_12 vec_13 vec_14 vec_15 vec_16 vec_18 vec_19 vec_20 vec_22 vec_23 vec_24 vec_26 vec_27 vec_28 vec_29 vec_30 vec_7 vec_9 s0297 s0701 s0703-s0704 s0706 s0709 s0712-s0713 s0717 s0720 s0723 s0727 s0731 s0735 s0737 s0743 s0746-s0747 s0749 s0756-s0757 s0762-s0763 s0772 s0776 s0780-s0783 s0787 s0789 s0794 s0796 s0798 s0800 s0803 s0807-s0811 s0813 s0816 s0821-s0822 s0825 s0829 s0832-s0835 s0839-s0841 s0843 s0847 s0850-s0852 s0856 s0858-s0862 s0864-s0865 s0867 s0870 s0875 s0880 s0882-s0883 s0885-s0886 s0888-s0889 s0898 s0900 s0902 s0904 s0906 s0911-s0915 s0917 s0920-s0921 s0923-s0924 s0926-s0927 s0931-s0934 s0940-s0942 s0945-s0946 s0949 s0952 s0956-s0957 s0960-s0961 s0964-s0965 s0967-s0968 s0970 s0977 s0981 s0984-s0986 s0994 s0996-s1000", "reduced from": "s0933", "where": "outcome", "the C": "returned", "the translation": "panic index out of bounds: the len is 0 but the index is 1", "reproducer": ["reproducers/c2saferrust/hdr_compare_lib.json"], "the runner": "crash SIGSEGV, not as under the driver", "stopped at the bound": false}
+  ],
+  "undefined": {},
+  "unjudged": {},
+  "semantics defects": []
+}
