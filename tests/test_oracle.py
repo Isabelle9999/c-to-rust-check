@@ -640,9 +640,9 @@ def _fma_missing(cpuinfo: str) -> str | None:
         return None
     return (
         "this test needs a processor with fused multiply-add, the fma flag "
-        "in /proc/cpuinfo, which this host lacks: glibc then runs its pow "
-        "and fma for a processor without one, other bits and nans than "
-        "the ones pinned here (VERSIONS.md)"
+        "in /proc/cpuinfo, which this host lacks: glibc then runs its pow, "
+        "expf and fma for a processor without one, other bits and nans "
+        "than the ones pinned here (VERSIONS.md)"
     )
 
 
@@ -718,6 +718,81 @@ def test_pow_agrees(tmp_path: Path) -> None:
         [f"{len(diffs)} inputs differ, {len(_POW_DIFFS)} listed:"]
         + sorted(diffs.values())
     )
+
+
+# the inputs on which the semantics' expf is not the native library's, x's
+# bits; docs/semantics.md section 5.23 has a paragraph on each
+_EXPF_DIFFS: set[str] = set()
+
+
+def test_expf_agrees(tmp_path: Path) -> None:
+    # math.h's expf in 40 shards, as test_pow_agrees: gcc and clang built
+    # against glibc's, the semantics run on the library's C, the result's bits
+    # and errno one, but for the named inputs
+    from concurrent.futures import ThreadPoolExecutor
+
+    _need_fma()
+    src = os.path.join(_ORACLE, "expf_diff.c")
+    exes = {cc: str(tmp_path / f"driver_{cc}") for cc in ("gcc", "clang")}
+    for cc, exe in exes.items():
+        _compile_one(cc, _BASE_FLAGS, src, exe)
+
+    def shard(i: int) -> dict[str, list[str]]:
+        got: dict[str, list[str]] = {}
+        for cc, exe in exes.items():
+            r = subprocess.run([exe, str(i)], capture_output=True, text=True)
+            assert r.returncode == 0 and not r.stderr, f"{cc}: {i}: {r}"
+            got[cc] = r.stdout.splitlines()
+        out = tmp_path / f"o{i}.json"
+        args = ["tests/oracle/expf_diff.c", "main", "--outcome", str(out)]
+        r = _crun(args + ["--fuel", "10000000", str(i)])
+        assert r.returncode == 0 and not r.stderr, f"{i}: {r.stderr}"
+        rep = json.loads(out.read_text())
+        assert rep["outcome"] == "exit" and "order" not in rep, f"{i}: {rep}"
+        got["semantics"] = r.stdout.splitlines()
+        return got
+
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        shards = list(pool.map(shard, range(40)))
+    inputs: set[str] = set()
+    diffs: dict[str, str] = {}
+    for got in shards:
+        assert len({len(ls) for ls in got.values()}) == 1
+        for rows in zip(*got.values()):
+            keys = {ln.split()[0] for ln in rows}
+            assert len(keys) == 1, f"the inputs differ: {rows}"
+            inputs |= keys
+            if len(set(rows)) != 1:
+                diffs[keys.pop()] = str(dict(zip(got, rows)))
+    assert len(inputs) >= 100000, f"{len(inputs)} distinct inputs"
+    assert {"4202422f", "c27c65d9"} <= inputs
+    assert set(diffs) == _EXPF_DIFFS, "\n".join(
+        [f"{len(diffs)} inputs differ, {len(_EXPF_DIFFS)} listed:"]
+        + sorted(diffs.values())
+    )
+
+
+def test_expf_every_input(tmp_path: Path) -> None:
+    # the unit built natively, its products fused only as written, against
+    # glibc's expf on every bit pattern, bits and errno: 64 shards side by side
+    from concurrent.futures import ThreadPoolExecutor
+
+    _need_fma()
+    exe = str(tmp_path / "driver")
+    flags = _BASE_FLAGS[:-1] + ["-O2", "-ffp-contract=off", "-mfma"]
+    src = os.path.join(_ORACLE, "expf_all.c")
+    _compile_one("gcc", flags + ["-fno-builtin-expf"], src, exe)
+
+    def shard(i: int) -> list[str]:
+        r = subprocess.run([exe, str(i)], capture_output=True, text=True)
+        assert r.returncode == 0 and not r.stderr, f"{i}: {r}"
+        return r.stdout.splitlines()
+
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        shards = list(pool.map(shard, range(64)))
+    n, bad = (sum(int(ls[-1].split()[i]) for ls in shards) for i in (0, 1))
+    first = [ln for ls in shards for ln in ls[:-1]][:20]
+    assert (n, bad) == (2**32, 0), "\n".join([f"{bad} of {n} inputs differ:"] + first)
 
 
 # each row's pow twice, written with its constants and through a function's
@@ -797,6 +872,88 @@ def test_pow_constant_operands(tmp_path: Path) -> None:
     src.write_text(_POW_CONST)
     lib = "".join(f"{a}\n{a}\n" for a, _ in _POW_CONST_ROWS)
     folded = "".join(f"{b}\n{a}\n" for a, b in _POW_CONST_ROWS)
+    for cc, want in (("gcc", folded), ("clang", lib)):
+        os.makedirs(tmp_path / cc)
+        exe = str(tmp_path / cc / "driver")
+        _compile_one(cc, _BASE_FLAGS, str(src), exe)
+        rc, out, err, _ = _run_program(exe, [], "")
+        assert (rc, out.decode(), err) == (0, want, b""), cc
+    o = tmp_path / "o.json"
+    for mode in ("--defined", "--detect"):
+        r = _crun([str(src), "main", "--outcome", str(o), mode])
+        assert (r.returncode, r.stdout, r.stderr) == (0, lib, ""), (mode, r)
+
+
+# each row's expf twice, as _POW_CONST's: the result's bits and errno
+_EXPF_CONST = (
+    "#include <errno.h>\n"
+    "#include <math.h>\n"
+    "#include <stdio.h>\n"
+    "#include <string.h>\n"
+    "static float lib(float x) { return expf(x); }\n"
+    "static void show(float r, int n) {\n"
+    "  unsigned u;\n"
+    "  memcpy(&u, &r, sizeof u);\n"
+    '  printf("%08x %d\\n", u, n);\n'
+    "}\n"
+    "#define ROW(x) \\\n"
+    "  errno = 0; r = expf(x); show(r, errno); \\\n"
+    "  errno = 0; r = lib(x); show(r, errno)\n"
+    "int main(void) {\n"
+    "  float r, x = 6.2f, snan;\n"
+    "  unsigned u = 0x7f800001;\n"
+    "  memcpy(&snan, &u, sizeof u);\n"
+    "  ROW(6.2f);\n"
+    "  ROW(70.3f);\n"
+    "  ROW(x);\n"
+    "  ROW(0.0f);\n"
+    "  ROW(1.0f);\n"
+    "  ROW(-87.0f);\n"
+    "  ROW(100.0f);\n"
+    "  ROW(-100.0f);\n"
+    "  ROW(-103.5f);\n"
+    "  ROW(-200.0f);\n"
+    "  ROW(INFINITY);\n"
+    "  ROW(-INFINITY);\n"
+    "  ROW(NAN);\n"
+    "  ROW(-NAN);\n"
+    "  ROW(snan);\n"
+    "  return 0;\n"
+    "}\n"
+)
+
+# the library's line of each row, and gcc's for the constants
+_EXPF_CONST_ROWS = [
+    ("43f65fde 0", "43f65fdd 0"),
+    ("722b6dc6 0", "722b6dc7 0"),
+    # alike
+    ("43f65fde 0", "43f65fde 0"),
+    ("3f800000 0", "3f800000 0"),
+    ("402df854 0", "402df854 0"),
+    ("00b33687 0", "00b33687 0"),
+    # not folded
+    ("7f800000 34", "7f800000 34"),
+    ("0000001b 0", "0000001b 0"),
+    ("00000001 34", "00000001 34"),
+    ("00000000 34", "00000000 34"),
+    ("7f800000 0", "7f800000 0"),
+    ("00000000 0", "00000000 0"),
+    ("7fc00000 0", "7fc00000 0"),
+    ("ffc00000 0", "ffc00000 0"),
+    ("7fc00001 0", "7fc00001 0"),
+]
+
+
+def test_expf_constant_operands(tmp_path: Path) -> None:
+    # gcc computes expf of a constant at translation time where the result is
+    # a normal value, at -O0 too, correctly rounded (docs/semantics.md, the
+    # deviation table); clang and the semantics in both modes give the
+    # library's value and errno
+    _need_fma()
+    src = tmp_path / "main.c"
+    src.write_text(_EXPF_CONST)
+    lib = "".join(f"{a}\n{a}\n" for a, _ in _EXPF_CONST_ROWS)
+    folded = "".join(f"{b}\n{a}\n" for a, b in _EXPF_CONST_ROWS)
     for cc, want in (("gcc", folded), ("clang", lib)):
         os.makedirs(tmp_path / cc)
         exe = str(tmp_path / cc / "driver")
@@ -3711,6 +3868,23 @@ def test_lib_labels() -> None:
     s = f"{num['pass']} of {n} not marked undefined pass and none fail, each with"
     s += f" gcc's bits, though the {len(both)} of `{case}` among them trap in"
     assert f"{s} detection mode (`{trap}`, J.2 {j2}, `{loc}`);" in readme
+
+
+def test_lib_ub_labels_but_vla() -> None:
+    # every library vector marked has_ub has its trap, its J.2 entry and a
+    # location in the test case's own C, but one, whose C has a variable
+    # length array
+    text = Path(_ROOT, "bench", "battery01", "lib-results.md").read_text()
+    rows = [r for r in _md_rows(text, "UB report") if r[2] != "(not marked)"]
+    assert len(rows) == 46
+    bare: list[tuple[str, ...]] = []
+    for case, vec, _, _, trap, j2, loc in rows:
+        file = loc.split(":")[0]
+        own = file.endswith(".c") and file != "main.c"
+        if not (trap.isalpha() and j2.isdigit() and own):
+            bare.append((case, vec, trap, j2, loc))
+    vla = ("030_mutable_buffer_overlap_extrahard_lib", "test04.json")
+    assert bare == [(*vla, "rejected: RejectVLA", "", "")]
 
 
 _GLIBC = "ldd (Ubuntu GLIBC 2.43-2ubuntu2.7) 2.43"

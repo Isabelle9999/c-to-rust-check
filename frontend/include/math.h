@@ -13,7 +13,8 @@
 #define isnan(x) __builtin_isnan(x)
 #define signbit(x) __builtin_signbit(x)
 
-/* 7.12.7, 7.12.9, 7.12.10, 7.12.13 */
+/* 7.12.6, 7.12.7, 7.12.9, 7.12.10, 7.12.13 */
+float expf(float);
 double fabs(double);
 float fabsf(float);
 double pow(double, double);

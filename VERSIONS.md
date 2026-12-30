@@ -8,7 +8,8 @@ naming the found and expected versions.
 
 Schema v29 → v30: `libs` may name `fabsf`, `sqrtf`, `ceilf`, `floorf`,
 `roundf`, `truncf`, `fmodf` and `fmaf` (7.12.7 to 7.12.13), which `math.h`
-declares.  No field or kind changes.
+declares.  `expf` (7.12.6.1), which it declares too, is a C unit of
+`frontend/lib`, as `pow` is, so never in `libs`.  No field or kind changes.
 
 Schema v28 → v29: a `unop`'s `op` may be `__builtin_isnan`,
 `__builtin_isinf_sign`, `__builtin_isfinite` or `__builtin_signbit`,
@@ -65,15 +66,19 @@ Schema v22 → v23: `libs` may name 7.21.6's seven functions (`printf`,
 prototypes end in `...`, the front end reading a library prototype's
 ellipsis; no field or kind changes.
 
-Semantics version 26 → 27: `math.h`'s exact functions in `float` (C11
-7.12.7 to 7.12.13, ADR 0050).  `fabsf`, `sqrtf`, `ceilf`, `floorf`,
+Semantics version 26 → 27: `math.h`'s exact functions in `float` and
+`expf` (C11 7.12.6.1, 7.12.7 to 7.12.13, ADR 0050).  `fabsf`, `sqrtf`, `ceilf`, `floorf`,
 `roundf`, `truncf`, `fmodf` and `fmaf` are steps of `ioCall`, computed on
 integers from the `float` operands' bits by the definitions `double`'s have,
 exact or rounded once to nearest even, never through `double`; an invalid
 `sqrtf` or `fmodf` sets `errno` to `EDOM`.  Each was
 `RejectUnsupported(math.h's <name>)`.  156 more of Battery 01's library
 vectors pass, those of `hsl_to_rgb_lib`, `hsv_to_rgb_lib`, `normalize_lib`
-and `tfm_lib`.  No baseline changes.
+and `tfm_lib`.  `expf` is a C unit of the library, `frontend/lib/mathf.c`,
+with the native library's bits and `errno` on every input
+(`test_expf_every_input`); `gaussian_kernel_lib`'s five vectors run, four
+passing and the one marked `has_ub` trapping `oobDeref`.  No baseline
+changes.
 
 Semantics version 25 → 26: `math.h`'s constants, classification macros
 and exact functions (C11 7.12p3 to p5, 7.12.3, 7.12.7 to 7.12.13, ADR
@@ -594,13 +599,15 @@ case 13).  A run on another glibc that differs there is that difference,
 not a divergence of the semantics.
 
 The processor has fused multiply-add, the `fma` flag in `/proc/cpuinfo`
-on every processor listed.  glibc 2.43 selects its `pow` and `fma` builds
-by it, `fmaf`'s too, and `frontend/lib/math.c`'s `pow` and the NaNs of
-`fma` and `fmaf` are those of the
-builds for such a processor (ADR 0043, ADR 0050); on one without, glibc's
-`pow` may give other last bits and its `fma` and `fmaf` other NaNs.
+on every processor listed.  glibc 2.43 selects its `pow`, `expf` and `fma`
+builds by it, `fmaf`'s too, and `frontend/lib/math.c`'s `pow`,
+`frontend/lib/mathf.c`'s `expf` and the NaNs of `fma` and `fmaf` are those
+of the builds for such a processor (ADR 0043, ADR 0050); on one without,
+glibc's `pow` and `expf` may give other last bits and its `fma` and `fmaf`
+other NaNs.
 clang computes either of three constants at translation time, with another
 NaN in the same cases (`docs/semantics.md`'s deviation table).
-`test_pow_agrees`, `test_pow_constant_operands`,
+`test_pow_agrees`, `test_pow_constant_operands`, `test_expf_agrees`,
+`test_expf_every_input`, `test_expf_constant_operands`,
 `test_fma_constant_operands` and `test_fmaf_constant_operands` read the
 flag first and fail naming this requirement on a host without it.

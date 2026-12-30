@@ -107,20 +107,20 @@ fuel: 1000000
 
 - unmarked UB: 75
 - pass, unmarked UB in detection mode: 75
-- pass: 891
+- pass: 895
 - fail: 0
-- rejected: 67
+- rejected: 62
 - trapped: 0
 - out of fuel: 1
 - resource (memory): 0
-- has_ub: 44
+- has_ub: 45
 - no vectors: 1
 
-pass fraction, non-UB vectors: 891/957 (93.1%)
+pass fraction, non-UB vectors: 895/957 (93.5%)
 
-pass fraction, non-UB vectors of test cases not rejected: 891/892 (99.9%)
+pass fraction, non-UB vectors of test cases not rejected: 895/896 (99.9%)
 
-test cases passing every non-UB vector: 67/68 (98.5%)
+test cases passing every non-UB vector: 68/69 (98.6%)
 
 ## Rejections
 
@@ -129,7 +129,6 @@ test cases passing every non-UB vector: 67/68 (98.5%)
 | RejectUnsupported(ParseError) | 1 | 8 |
 | RejectUnsupported(abort undeclared) | 1 | 5 |
 | RejectUnsupported(include <alloca.h>) | 1 | 1 |
-| RejectUnsupported(math.h's expf) | 1 | 5 |
 | RejectUnsupported(struct or union defined in a block) | 3 | 34 |
 | RejectVLA | 2 | 9 |
 | TypeError TypeError.BadFormat "printf" "%llx: argument 2 does not have the type it takes" | 1 | 5 |
@@ -446,11 +445,11 @@ test cases passing every non-UB vector: 67/68 (98.5%)
 | float2half_lib | 7.json | rejected | RejectUnsupported(struct or union defined in a block) |  |  |
 | float2half_lib | 8.json | rejected | RejectUnsupported(struct or union defined in a block) |  |  |
 | float2half_lib | 9.json | rejected | RejectUnsupported(struct or union defined in a block) |  |  |
-| gaussian_kernel_lib | 1.json | rejected | RejectUnsupported(math.h's expf) |  |  |
-| gaussian_kernel_lib | 2.json | rejected | RejectUnsupported(math.h's expf) |  |  |
-| gaussian_kernel_lib | 3.json | rejected | RejectUnsupported(math.h's expf) |  |  |
-| gaussian_kernel_lib | 4.json | rejected | RejectUnsupported(math.h's expf) |  |  |
-| gaussian_kernel_lib | 5.json | rejected | RejectUnsupported(math.h's expf) |  |  |
+| gaussian_kernel_lib | 1.json | pass |  | 1059 |  |
+| gaussian_kernel_lib | 2.json | pass |  | 1059 |  |
+| gaussian_kernel_lib | 3.json | has_ub | oobDeref | 7332 |  |
+| gaussian_kernel_lib | 4.json | pass |  | 907 |  |
+| gaussian_kernel_lib | 5.json | pass |  | 307 |  |
 | half2float_lib | 1.json | rejected | RejectUnsupported(struct or union defined in a block) |  |  |
 | half2float_lib | 2.json | rejected | RejectUnsupported(struct or union defined in a block) |  |  |
 | half2float_lib | 3.json | rejected | RejectUnsupported(struct or union defined in a block) |  |  |
@@ -1160,7 +1159,7 @@ test cases passing every non-UB vector: 67/68 (98.5%)
 | bitwriter_add_lib | 2.json | shift exponent 100 is too large for 64-bit type 'tflac_uint' |  | shiftOverflow | 51 | lib.c:14:9 |
 | bitwriter_add_lib | 4.json | shift exponent 18446744073709551580 is too large for 64-bit type 'tflac_uint' |  | shiftOverflow | 51 | lib.c:8:5 |
 | dequantize_granule_lib | 1.json | Applying zero offset to NULL pointer |  | ptrArithOOB | 46 | lib.c:21:15 |
-| gaussian_kernel_lib | 3.json | heap-buffer-overflow |  | rejected: RejectUnsupported(math.h's expf) |  |  |
+| gaussian_kernel_lib | 3.json | heap-buffer-overflow |  | oobDeref | 47 | lib.c:19:10 |
 | hdr_bitrate_lib | 101.json | index 15 out of bounds |  | indexOOB | 49 | lib.c:12:5 |
 | hdr_bitrate_lib | 110.json | index -1 out of bounds |  | indexOOB | 49 | lib.c:12:5 |
 | hdr_bitrate_lib | 111.json | index -1 out of bounds |  | indexOOB | 49 | lib.c:12:5 |

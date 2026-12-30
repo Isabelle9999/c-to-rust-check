@@ -282,11 +282,18 @@ _LIB_PINS = {
         "9b2d8a1646391d5217f9a358555aebcaab5b8aaf",
         "6de673541252b9ec9876e6fa40ee9a266e5257110deded3bebf48e74dd997b22",
     ),
+    "frontend/lib/mathf.c": (
+        "9b2d8a1646391d5217f9a358555aebcaab5b8aaf",
+        "51472fdba083769ed0d6ba049d92c693c897f4249802c87d7ff1a0ff4c2e39f0",
+    ),
 }
 
-# sha256 of the bits of math.c's constants in order, big-endian, computed
-# from the upstream data files
-_MATH_CONSTS = "1782e1e3d29a6ce204cad249c6802bd5a5a8512962a090b693caa7758372e1a4"
+# per unit: the count of its constants, sha256 of their bits in order,
+# big-endian, computed from the upstream data files
+_LIB_CONSTS = {
+    "math.c": (657, "1782e1e3d29a6ce204cad249c6802bd5a5a8512962a090b693caa7758372e1a4"),
+    "mathf.c": (37, "17a58772ff923de09f1cf8389f9780c687472cdf3d279627081a570e5d11a93a"),
+}
 
 
 def test_lib_notices() -> None:
@@ -315,22 +322,23 @@ def test_lib_notices() -> None:
     assert not bad, f"THIRD_PARTY_NOTICES entries differ from their pins: {bad}"
     assert adapted == seen == set(_LIB_PINS), (adapted, seen)
 
-    # math.c's tables and polynomials, each constant's bits
-    with open(os.path.join(lib, "math.c")) as f:
-        src = f.read()
-    data = b""
-    for ty, init in re.findall(
-        r"^static const (\w+) \w+(?:\[\d+\])* = (.*?);$", src, flags=re.M | re.S
-    ):
-        for item in re.findall(r"[^{},]+", init):
-            if not item.strip():
-                continue
-            if ty == "uint64_t":
-                data += struct.pack(">Q", int(item, 16))
-                continue
-            x = 1.0
-            for p in item.split("*"):
-                x *= float.fromhex(p) if "0x" in p else float(p)
-            data += struct.pack(">d", x)
-    assert len(data) == 8 * 657
-    assert hashlib.sha256(data).hexdigest() == _MATH_CONSTS
+    # their tables and polynomials, each constant's bits
+    for unit, want in _LIB_CONSTS.items():
+        with open(os.path.join(lib, unit)) as f:
+            src = f.read()
+        data = b""
+        for ty, init in re.findall(
+            r"^static const (\w+) \w+(?:\[\d+\])* = (.*?);$", src, flags=re.M | re.S
+        ):
+            for item in re.findall(r"[^{},]+", init):
+                if not item.strip():
+                    continue
+                if ty == "uint64_t":
+                    data += struct.pack(">Q", int(item, 16))
+                    continue
+                x = 1.0
+                for p in item.split("*"):
+                    x *= float.fromhex(p) if "0x" in p else float(p)
+                data += struct.pack(">d", x)
+        got = (len(data) // 8, hashlib.sha256(data).hexdigest())
+        assert got == want, unit

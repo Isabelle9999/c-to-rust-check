@@ -273,6 +273,7 @@ _LIB_PROTOS: dict[str, tuple[object, list[object], str]] = {
     "fmodf": ("float", ["float", "float"], "7.12.10.1"),
     "fmaf": ("float", ["float", "float", "float"], "7.12.13.1"),
     "pow": ("double", ["double", "double"], "7.12.7.4"),
+    "expf": ("float", ["float"], "7.12.6.1"),
     # the library's own checks, declared only by a library unit
     "__lib_nonnull": ("void", [_CVOIDP], "7.1.4"),
     "__lib_ctype": ("void", ["int"], "7.4"),
@@ -324,6 +325,7 @@ _LIB_C = {
     "toupper": "ctype.c",
     "setlocale": "locale.c",
     "pow": "math.c",
+    "expf": "mathf.c",
 }
 
 # 7.12's functions, each also with f and l, and its function-like macros

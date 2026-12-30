@@ -618,6 +618,7 @@ this semantics does.
 | The sign and payload of a NaN a floating operation gives (`0.0 / 0.0`, a NaN plus a NaN, `-` of a NaN) | Unspecified: Annex F does not say which NaN an operation gives, nor its sign | x86-64 SSE's, on the bits: a NaN operand propagates, quieted, of two the left operand's, but the right one's under `x += y` and `x *= y` when `x` already has the operation's type; an invalid operation on no NaN gives the default NaN, negative and quiet (`0xffc00000`, `0xfff8000000000000`); unary `-` flips the sign bit only. Clang's `-O0` agrees but where the right operand of `+` or `-` is a product, as in `a + b * b`; gcc's `-O0` keeps the other operand's NaN of two under `+` or `*` in some operand forms (§5.23). In a static's initializer, which gcc and clang fold at translation time, an invalid operation gives the positive default NaN, as both give it (`0x7fc00000`, `0x7ff8000000000000`; §5.23) |
 | The value of a true `isnan`, `isfinite` or `signbit`, and of `isinf` of an infinity (7.12.3) | Nonzero, unspecified which value | 1, and for `isinf` 1 or -1 by the infinity's sign, in both modes, as clang gives them; gcc gives the same but for `signbit` of a negative `float`, -2147483648 (§5.23) |
 | `pow` with two constant operands, or with a constant exponent -1, 0 or 1 or a constant base 1 (`pow(19.6, -8.0)`, `pow(x, -1.0)`; 7.12.7.4) | The result's last bit is the implementation's (5.2.4.2.2p6); a pole error or an overflow sets `errno` to `ERANGE` where `math_errhandling` has `MATH_ERRNO` (7.12.1p3, p5), and a result that rounds to 0 may (7.12.1p6) | The library's value and `errno`, constant operands or not, in both modes, as clang's `-O0` gives them. gcc computes these calls at translation time, at `-O0` too: of two constants the correctly rounded value, which may differ in the last bit, and no `ERANGE` for an overflow or a result that rounds to 0; `pow(x, -1.0)` as `1/x`, which may differ in the last bit, and no `ERANGE` for a zero `x` or an overflow; of a signaling NaN 1 for `pow(x, 0.0)` and `pow(1.0, y)` and the NaN unquieted for `pow(x, 1.0)`; and of a negative quiet NaN the NaN of the other sign, for `pow(x, 1.0)` and `pow(x, -1.0)` the negative one, where the library's is positive, and for a constant one to another constant integer power, `pow(-NAN, 3.0)` negative and `pow(-NAN, 2.0)` positive, where the library's are positive and negative. So the oracle may class such an input DISAGREE, plain gcc against clang (§5.23) |
+| `expf` with a constant operand (`expf(6.2f)`; 7.12.6.1) | The result's last bit is the implementation's (5.2.4.2.2p6) | The library's value, a constant operand or not, in both modes, as clang's `-O0` gives it. gcc computes the call at translation time, at `-O0` too, where the result is a normal value: the correctly rounded one, which may differ in the last bit, `0x43f65fdd` for `expf(6.2f)` where the library gives `0x43f65fde`. Where the result is subnormal, 0, an infinity or a NaN gcc calls the library, so `errno` is the same. The oracle may class such an input DISAGREE, plain gcc against clang (§5.23) |
 | `fma` or `fmaf` with three constant operands whose result is a NaN (`fma(INFINITY, 0.0, 1.0)`; 7.12.13.1) | Unspecified: neither 7.12.13.1 nor Annex F says which NaN, nor its sign | The library's NaN, constant operands or not, in both modes, as gcc's `-O0` gives it: the default one, negative, for an invalid operation, and `y`'s before `x`'s before `z`'s of several. clang computes these calls at translation time, at `-O0` too: the positive default NaN (`0x7ff8000000000000`, `0x7fc00000` for `fmaf`) for an invalid operation, an infinity times zero plus a NaN among them, and `x`'s NaN before `y`'s. So the oracle may class an input that shows such a NaN's sign DISAGREE (§5.23) |
 | `malloc(0)`, a `calloc` with a zero factor, and `realloc(p, 0)` | Implementation-defined (7.22.3) | A request of size zero is a unique non-null block of no bytes, out of bounds to dereference and fine to free; `realloc(p, 0)` frees `p` and gives null — as glibc and the address sanitizer settle them (§5.15) |
 | A `malloc`, `calloc` or `realloc` request over 16 MiB, or one that takes the live allocated blocks' total over 16 MiB | Defined: any allocation may give a null pointer (7.22.3), and gcc, clang and the address sanitizer give a block | A null pointer (`heapNew`, `maxObj`, `Mem.heapLive`), so the result differs from every native build: a program that checks it takes its own null path, one that does not traps where it uses the null pointer (§5.15) |
@@ -1080,7 +1081,7 @@ entries concern constructs the supported fragment does not accept
 (the library other than 7.22.3's allocation functions,
 7.21.7's character input and output, 7.21.6's formatted output,
 7.22.1's `strtod`, `strtof` and `atof`, 7.12's exact functions, in
-`double` and in `float`, and `pow` (§5.23) and `exit`, the preprocessor,
+`double` and in `float`, `pow` and `expf` (§5.23) and `exit`, the preprocessor,
 threads, variable length arrays, among others) and are out of
 scope until it does.
 
@@ -3311,7 +3312,7 @@ any call depth (C11 5.1.2.2).
   gcc's x86-64 values (§5.23); `math.h` 7.12's `HUGE_VAL`, `INFINITY`,
   `NAN`, `isnan`, `isinf`, `isfinite` and `signbit`, and its `fabs`,
   `pow`, `sqrt`, `ceil`, `floor`, `round`, `trunc`, `fmod` and `fma`,
-  each but `pow` in its `float` form too (§5.23); `stdbool.h` `bool`, `true`, `false` and
+  each but `pow` in its `float` form too, and `expf` (§5.23); `stdbool.h` `bool`, `true`, `false` and
   `__bool_true_false_are_defined`; `stdint.h` 7.20's exact-width,
   least-width, fast, pointer and greatest-width types with their limits,
   `PTRDIFF_MIN` to `WCHAR_MAX`, `SIG_ATOMIC_MIN`, `SIG_ATOMIC_MAX`,
@@ -4201,7 +4202,7 @@ linked into the program by name; the rest is modeled in Lean as steps, as
 - **C or Lean.**  A function is written in C where C code gives it the
   traps the standard gives it: the read-only string functions, the strto
   and ato families, `abs` and `div`, and ctype.h's functions; and so is
-  `math.h`'s `pow`, whose value is an algorithm's (§5.23).  The copying
+  `math.h`'s `pow` and `expf`, whose values are an algorithm's (§5.23).  The copying
   functions (`memcpy`, `memmove`, `memset`, `strcpy`, `strncpy`, `strcat`,
   `strncat`) are Lean models, since they must detect overlap without
   comparing pointers into different objects, which C code cannot do
@@ -4213,16 +4214,16 @@ linked into the program by name; the rest is modeled in Lean as steps, as
   integers of any size.  Built: `abs`,
   `labs`, `llabs`, `div`, `ldiv`, `lldiv`, the seven strto and ato
   functions, `errno`, string.h's ten search and compare functions,
-  ctype.h's fourteen functions, `setlocale` and `pow`, all in C, and the seven
+  ctype.h's fourteen functions, `setlocale`, `pow` and `expf`, all in C, and the seven
   copying functions, `strtod`, `strtof`, `atof` and `math.h`'s eight exact
   functions, each in `double` and in `float`, in Lean.
 - **The library's units.**  `frontend/lib` holds the library's C source,
-  written for this repo (MIT) but for `math.c`, which is adapted under
-  its own MIT license (`THIRD_PARTY_NOTICES`):
+  written for this repo (MIT) but for `math.c` and `mathf.c`, which are
+  adapted under their own MIT license (`THIRD_PARTY_NOTICES`):
   `stdlib.c` defines the six functions, the seven conversions and their
   scan, `__lib_strto`, `string.c` the ten string
   functions, `ctype.c` ctype.h's fourteen, `locale.c` `setlocale`,
-  `math.c` `pow` (§5.23) and `errno.c` `int errno;`; `lib.h` declares the library's own checks,
+  `math.c` `pow`, `mathf.c` `expf` (§5.23) and `errno.c` `int errno;`; `lib.h` declares the library's own checks,
   `__lib_nonnull`, `__lib_ctype` and `__lib_int`.  The
   front end's `_LIB_C` maps each name a unit defines to its file.  After
   parsing the program's units, `export` appends each library unit that a
@@ -4275,8 +4276,10 @@ linked into the program by name; the rest is modeled in Lean as steps, as
   its unit and marked `lib` as the standard ones are.  `stdlib.c` calls
   `isspace`, so a program naming any of its functions links `ctype.c`
   and `errno.c` too, and `memcpy`, so its render includes `string.h`.
-  `math.c` sets `errno`, so a program naming `pow` links `errno.c` too,
-  and its types, like its functions, have names that begin with
+  `math.c` and `mathf.c` set `errno`, so a program naming `pow` or `expf`
+  links `errno.c` too, but neither links the other, so a program with
+  `expf` alone does not set up `pow`'s tables.  Their types, like their
+  functions, have names that begin with
   `__lib_`; the render leaves out a structure or union so named
   (`renderStructDefs`).
 - **errno** is an `int` object the library defines, declared by `errno.h`
@@ -4919,7 +4922,7 @@ ADR `0041-floats.md`, and `0043-float-math.md` and
 - **`math.h`.**  The repo's own header (`frontend/include/math.h`) defines
   7.12p3 to p5's constants and four of 7.12.3's macros, each as the
   builtin gcc and clang have for it, and declares the eight exact
-  functions, each in `double` and in `float`, and `pow`, below.
+  functions, each in `double` and in `float`, `pow` and `expf`, below.
   - `HUGE_VAL` is `__builtin_huge_val()`, the `double` infinity
     `0x7ff0000000000000`, `INFINITY` `__builtin_inff()`, the `float`
     infinity `0x7f800000`, and `NAN` `__builtin_nanf("")`, the positive
@@ -4942,16 +4945,16 @@ ADR `0041-floats.md`, and `0043-float-math.md` and
     the compilers do, unless an object of the program has the name, and
     any other argument list is `RejectUnsupported(arguments of
     <builtin>)`.
-  - Seventeen functions are modeled, as below: eight in two types, and
-    `pow`.  A call or a designator of any
+  - Eighteen functions are modeled, as below: eight in two types, `pow`
+    and `expf`.  A call or a designator of any
     other of 7.12, in its `double`, `float` or `long double` form (`sin`,
-    `sinf`, `sinl`; `powf` and `sqrtl` too), or of `fpclassify`,
+    `sinf`, `sinl`; `powf`, `exp` and `sqrtl` too), or of `fpclassify`,
     `isnormal`, `isgreater`, `isgreaterequal`, `isless`, `islessequal`,
     `islessgreater` or `isunordered`, that the program does not define is
     `RejectUnsupported(math.h's <name>)`, with or without the header or a
     declaration.
   - A function or an object a program defines at file scope under a name of
-    7.12, one of the seventeen or any other, is its own when it is `static` and
+    7.12, one of the eighteen or any other, is its own when it is `static` and
     the unit does not include `math.h`.  7.1.3p1 reserves the name
     otherwise, with external linkage always and at file scope once the
     header is included, and defining it is undefined (7.1.3p2): gcc and
@@ -4959,14 +4962,14 @@ ADR `0041-floats.md`, and `0043-float-math.md` and
     program's `fmax` that multiplies.  So it is
     `RejectUnsupported(definition of <name>)`, the eight macros' names
     included though C reserves those only with the header, and an external
-    object with one of the seventeen's names, or any after the header, is
+    object with one of the eighteen's names, or any after the header, is
     `RejectUnsupported(<name> declared as an object)`.  `tests/test_frontend.py::test_math_header` has the rejected
-    forms of the other names, `::test_own_lib_names` and
-    `::test_float_math_decls` the seventeen's, and
+    forms of the other names, `::test_own_lib_names`,
+    `::test_float_math_decls` and `::test_expf_unit` the eighteen's, and
     `tests/test_oracle.py::test_own_lib_names_agree` runs a program's own
     `round` and `pow` against gcc and clang, in both modes.
   - With the header included, a parameter or a block-scope object named as
-    one of the seventeen, `round` or `floorf`, is `RejectUnsupported(round hides
+    one of the eighteen, `round` or `floorf`, is `RejectUnsupported(round hides
     the library function)`, as with any library function a header declares,
     though C allows it (6.2.1p4) and gcc and clang run it.  One named as
     another of 7.12, `log` or `exp`, is an ordinary object.
@@ -5062,6 +5065,33 @@ ADR `0041-floats.md`, and `0043-float-math.md` and
     take their operands at run time.
   - None of it traps in either mode.  Two calls that both set `errno` in
     one expression are an order note (§5.7).
+- **`expf`** (7.12.6.1) is a C unit of the library too, in a file of its
+  own, `frontend/lib/mathf.c`, and a call runs some 50 steps.  C does not
+  fix its last bit; the unit computes the algorithm the native library
+  has, off by at most some 0.502 units in the last place.  In `double`,
+  `x` times 32/ln2 is an integer `k` and a rest `r` of at most a half; the
+  result is 2^(k/32), from a table of 32 entries, times a polynomial of
+  degree three for 2^(r/32), rounded once to `float`.
+  - `r` is `fma(32/ln2, x, -k)`, as the native library's build for
+    processors with a fused multiply-add has it: with the product rounded
+    first two of all inputs give another last bit, `0x4202422f` and
+    `0xc27c65d9`.  Each other product that is only a term of a sum is a
+    call of `fma` as well, as in `pow`; fused or not, the results are the
+    same.
+  - Special cases (F.10.3.1): 1 for a zero of either sign, +inf for +inf
+    and 0 for -inf, `errno` left as it was by each.  A NaN comes back
+    quieted, its sign and payload kept.
+  - `errno` is `ERANGE` for a finite `x` in three cases: above
+    `0x1.62e42ep6`, some 88.72, where the result is an infinity; below
+    `-0x1.9fe368p6`, some -103.97, where it is 0; and between that and
+    `-0x1.9d1d9ep6`, some -103.28, where e^x is less than the least
+    subnormal and the result is that subnormal.  Any other subnormal
+    result leaves it.
+  - A call with a constant operand gives the same, as clang's `-O0` does;
+    gcc computes one with a normal result at translation time, correctly
+    rounded (§5 deviation table).
+  - None of it traps in either mode, and two calls that both set `errno`
+    in one expression are an order note, as for `pow`.
 - **Constant expressions.**  A static of arithmetic type takes an
   integer constant expression, folded to its value as before, or an
   arithmetic constant expression (6.6p8, `arithConst`): integer constant
@@ -5274,26 +5304,51 @@ overflow and underflow bounds and 10,000 of an `x` beside 1 or a negative
 differs; one that did would be named in the test's list `_POW_DIFFS` and
 have its paragraph here.  The inputs run in 40 shards, since a run's time
 grows with the square of the memory objects it has created.
+`tests/locations/expf.c` (`runExpf`): `expf` on 515 rows by `runPow`'s
+checks, in both modes and against gcc and clang at `-O0` and `-O2`: 21
+values and their negatives, each zero, the least and greatest subnormal
+and normal, 2^-29, infinity and quiet and signaling NaNs among them; every
+input within eight last places of the overflow, of the first `ERANGE`
+below zero, of the first 0 and of the least normal result, each with
+results on both sides of it, of 88 and -88, and of the two inputs that
+need `r` fused; and five about each of 64 odd multiples of ln2/64, where
+the table index changes.  Seventeen results are checked by hand; `int` and
+`double` arguments, calls through pointers, `errno` as found and then set,
+order notes beside `sqrtf`'s, a program with `pow` and `expf`, and the
+render.
+`tests/oracle/expf_all.c` (`tests/test_oracle.py::test_expf_every_input`):
+the unit itself built by gcc, its products fused only where it calls
+`fma`, against glibc's `expf` on all 2^32 bit patterns, the result's bits
+and `errno`: none differs.  That run is native; `tests/oracle/expf_diff.c`
+(`::test_expf_agrees`) is the semantics', on 101,998 distinct inputs in 40
+shards, against gcc's and clang's builds: random bit patterns, values with
+finite results, and values some last places from each of those bounds and
+from the multiples of ln2/64.  No input differs; one that did would be
+named in `_EXPF_DIFFS`, as `pow`'s in `_POW_DIFFS`.
 `tests/test_oracle.py::test_pow_constant_operands`: 19 calls of `pow` with
 a constant operand, each beside the same call on run-time operands, the
 result's bits and `errno`: the semantics, in both modes, and clang at `-O0`
 give the two alike, and gcc at `-O0` gives the sixteen it computes at
 translation time the value the deviation table says, and the other three,
 `pow(0.0, -2.0)`, `pow(-8.0, 0.5)` and a subnormal's square, the library's.
+`::test_expf_constant_operands` does so for 15 calls of `expf`, of which
+gcc gives `expf(6.2f)` and `expf(70.3f)` another last bit.
 `::test_fma_constant_operands` does so for six calls of `fma`, where gcc and
 the semantics give the two alike and clang four of the constant ones the NaN
 the deviation table says; `::test_fmaf_constant_operands` for seven of
 `fmaf`, with the same four.
-`tests/test_corpus.py::test_lib_notices` pins the bits of the unit's 657
-constants, computed from the upstream files, and its notice.
+`tests/test_corpus.py::test_lib_notices` pins the bits of `math.c`'s 657
+constants and `mathf.c`'s 37, computed from the upstream files, and the
+units' notices.
 `tests/test_frontend.py`: `test_float_types`, `test_float_type_rejects`,
 `test_float_constants`, `test_float_constant_rejects`, `test_unary_plus`,
 `test_math_header`, the seven names' nodes with and without the
 header, the names of 7.12 and their definitions rejected, and the forms
 that are a program's own, and
 `test_math_lib_decls`, the eight functions' calls in both types, their names and
-prototypes, and the declarations rejected, and `test_float_math_decls`,
-those of each `float` form.
+prototypes, and the declarations rejected, `test_float_math_decls`,
+those of each `float` form, and `test_expf_unit`, `expf`'s, and what a use
+of it links.
 
 The corpus has nine floating programs, each run by `scripts/lean_diff.sh`
 against the five builds.  Three read or print floating values,
@@ -5570,12 +5625,12 @@ vector as the native check has it, and its exit code, stdout, the state's
 text in it, and stderr are the gcc build's byte for byte.  A last bit that
 the tolerance would hide is a fail whose detail gives both values' bits,
 `returns: 3fc00000 not gcc's 3fc00001`.  A rejection of a test case's first
-vector is the rest's too, the C being the same.  At the pinned commit 891
-vectors pass, none fails or traps, one runs out of fuel, 67 are rejected
-(2 of them marked `has_ub`), 44 are marked `has_ub` and run, and one test
-case, `008_long_run_lib`, has no vectors: 891/957 (93.1%) of the vectors
-not marked `has_ub` pass, 891/892 (99.9%) of those of the test cases not
-rejected, and 67/68 (98.5%) such test cases pass every one.
+vector is the rest's too, the C being the same.  At the pinned commit 895
+vectors pass, none fails or traps, one runs out of fuel, 62 are rejected
+(1 of them marked `has_ub`), 45 are marked `has_ub` and run, and one test
+case, `008_long_run_lib`, has no vectors: 895/957 (93.5%) of the vectors
+not marked `has_ub` pass, 895/896 (99.9%) of those of the test cases not
+rejected, and 68/69 (98.6%) such test cases pass every one.
 
 **Rejection reasons.** Each is in a test case's own C; none is a driver's,
 and one located in `main.c` is unexplained, below.  A `ParseError` has no
@@ -5588,21 +5643,23 @@ location, so which file it is in is not checked.
 - `RejectVLA`, 9: `031_disjoint_arrays_lib` and
   `030_mutable_buffer_overlap_extrahard_lib`, whose `int out[len]` has a
   parameter for its length (6.7.6.2p4).
-- `RejectUnsupported(math.h's expf)` (7.12.6.1), 5: `gaussian_kernel_lib`.
 - `RejectUnsupported(struct or union defined in a block)`, 34:
   `float2half_lib`, `half2float_lib` and `ima_parse_lib` declare a local of
   an untagged union type.  C allows it (6.2.1p4, 6.7.2.1).
 - `RejectUnsupported(abort undeclared)`, 5: `bin2hex_lib` calls `abort`
   (7.22.4.1), which the repo's `stdlib.h` does not declare.
 
-**UB labels.** Each of the 44 vectors marked `has_ub` that run traps, with
+**UB labels.** Each of the 45 vectors marked `has_ub` that run traps, with
 its J.2 entry and its location in the test case's C, not in the driver:
 `indexOOB` (49) 24 times, `shiftOverflow` (51) 8, `ptrArithOOB` (46),
-`uninitRead` (11), `floatRange` (17) and `fmtArg` (153) twice each, and
-`oobDeref` (47), `deadPtrUse` (10), `divByZero` (45) and `nullArg` (108)
-once.  The 2 others are the rejected ones, `test04.json` of
-`030_mutable_buffer_overlap_extrahard_lib` and `3.json` of
-`gaussian_kernel_lib`, and have no label.  The two `fmtArg` are
+`uninitRead` (11), `floatRange` (17), `fmtArg` (153) and `oobDeref` (47)
+twice each, and `deadPtrUse` (10), `divByZero` (45) and `nullArg` (108)
+once.  The other one, `test04.json` of
+`030_mutable_buffer_overlap_extrahard_lib`, is rejected for its variable
+length array and has no label
+(`tests/test_oracle.py::test_lib_ub_labels_but_vla`).  An `oobDeref` is
+`3.json` of `gaussian_kernel_lib`: its loop stores `2 * (size / 2) + 1`
+elements, one more than an even `size`.  The two `fmtArg` are
 `010_integer_overflow_lib` and `019_integer_overflow_char_max_multiply_lib`,
 described in the corpus as an integer overflow: the `char` result out of
 range is implementation-defined (6.3.1.3p3), and what is undefined is

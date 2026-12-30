@@ -3007,6 +3007,71 @@ def test_float_math_decls(tmp_path: Any) -> None:
         assert "libs" not in data, name
 
 
+_EXPF_REJECTS = [
+    ("float expf(double);", "expf not its 7.12.6.1 prototype"),
+    ("double expf(float);", "expf not its 7.12.6.1 prototype"),
+    ("float expf(float x) { return x; }", "definition of expf"),
+    (
+        "#include <math.h>\nstatic float expf(float x) { return x; }",
+        "definition of expf",
+    ),
+    ("float (*g(void))(float) { return expf; }", "expf undeclared"),
+    ("#include <math.h>\nfloat g(float expf) { return expf; }", "expf hides the"),
+    ("#include <math.h>\ndouble g(double x) { return exp(x); }", "math.h's exp"),
+    ("#include <math.h>\nfloat g(float x) { return exp2f(x); }", "math.h's exp2f"),
+    ("#include <math.h>\ndouble g(double x) { return expl(x); }", "math.h's expl"),
+]
+
+
+def test_expf_unit(tmp_path: Any) -> None:
+    """expf (7.12.6.1), a C unit of the library in a file of its own: a use
+    links it and errno.c, each function and object marked lib, and nothing of
+    pow's; one of pow links nothing of it; the header alone links neither;
+    another prototype, a definition and its neighbours in 7.12 rejected; a
+    static one without the header the program's own (7.1.3p1)."""
+    path = tmp_path / "t.c"
+
+    def linked(use: str) -> tuple[set[str], set[str], dict[str, Any]]:
+        path.write_text(f"#include <math.h>\ndouble f(double x) {{ return {use}; }}\n")
+        data = _export(path)
+        fns = [fn for fn in data["functions"] if fn.get("lib")]
+        objs = {s["name"] for s in data.get("statics", []) if s.get("lib")}
+        assert data["functions"][0]["name"] == "f"
+        assert len(fns) == len(data["functions"]) - 1
+        assert all(fn["name"].startswith("__lib_") for fn in fns[:-1])
+        return {fn["loc"]["file"] for fn in fns}, objs, data
+
+    files, tables, data = linked("expf(x)")
+    assert files == {"mathf.c"}
+    assert data["functions"][-1]["name"] == "expf"
+    assert "names" not in data and "expf" not in data["libs"]
+    # the table, three constants, errno
+    assert len(tables) == 5 and "errno" in tables
+    files, others, _ = linked("pow(x, 2)")
+    assert files == {"math.c"} and others & tables == {"errno"}
+    assert linked("x")[:2] == (set(), set())
+    # both, no name of one the other's
+    path.write_text(
+        "#include <math.h>\ndouble f(double x) { return pow(expf(x), 2); }\n"
+    )
+    data = _export(path)
+    assert "names" not in data
+    assert {s["name"] for s in data["statics"]} == tables | others
+    for src, error in _EXPF_REJECTS:
+        path.write_text(src + "\nint h(void) { return 0; }\n")
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+        )
+        assert result.returncode == 2, src
+        assert f"RejectUnsupported({error}" in result.stderr, src
+    path.write_text(
+        "static float expf(float x) { return x; }\nfloat f(void) { return expf(1); }\n"
+    )
+    data = _export(path)
+    assert [fn["name"] for fn in data["functions"]] == ["expf_1", "f"]
+    assert "libs" not in data
+
+
 _OWN_ROUND = "static double round(double x) { return x + 1; }\n"
 _OWN_POW = "static double pow(double x, double y) { return x * y; }\n"
 
