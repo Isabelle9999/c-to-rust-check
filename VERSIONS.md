@@ -1,10 +1,14 @@
 # VERSIONS
-JSON AST schema: 29
-Semantics version: 26
+JSON AST schema: 30
+Semantics version: 27
 
-The Lean importer accepts only schema_version 29.  Documents with a missing or
+The Lean importer accepts only schema_version 30.  Documents with a missing or
 different schema_version are rejected before any other field is read, with an error
 naming the found and expected versions.
+
+Schema v29 → v30: `libs` may name `fabsf`, `sqrtf`, `ceilf`, `floorf`,
+`roundf`, `truncf`, `fmodf` and `fmaf` (7.12.7 to 7.12.13), which `math.h`
+declares.  No field or kind changes.
 
 Schema v28 → v29: a `unop`'s `op` may be `__builtin_isnan`,
 `__builtin_isinf_sign`, `__builtin_isfinite` or `__builtin_signbit`,
@@ -60,6 +64,16 @@ Schema v22 → v23: `libs` may name 7.21.6's seven functions (`printf`,
 `fprintf`, `sprintf`, `snprintf`, `scanf`, `fscanf`, `sscanf`), whose
 prototypes end in `...`, the front end reading a library prototype's
 ellipsis; no field or kind changes.
+
+Semantics version 26 → 27: `math.h`'s exact functions in `float` (C11
+7.12.7 to 7.12.13, ADR 0050).  `fabsf`, `sqrtf`, `ceilf`, `floorf`,
+`roundf`, `truncf`, `fmodf` and `fmaf` are steps of `ioCall`, computed on
+integers from the `float` operands' bits by the definitions `double`'s have,
+exact or rounded once to nearest even, never through `double`; an invalid
+`sqrtf` or `fmodf` sets `errno` to `EDOM`.  Each was
+`RejectUnsupported(math.h's <name>)`.  156 more of Battery 01's library
+vectors pass, those of `hsl_to_rgb_lib`, `hsv_to_rgb_lib`, `normalize_lib`
+and `tfm_lib`.  No baseline changes.
 
 Semantics version 25 → 26: `math.h`'s constants, classification macros
 and exact functions (C11 7.12p3 to p5, 7.12.3, 7.12.7 to 7.12.13, ADR
@@ -581,8 +595,12 @@ not a divergence of the semantics.
 
 The processor has fused multiply-add, the `fma` flag in `/proc/cpuinfo`
 on every processor listed.  glibc 2.43 selects its `pow` and `fma` builds
-by it, and `frontend/lib/math.c`'s `pow` and `fma`'s NaNs are those of the
-builds for such a processor (ADR 0043); on one without, glibc's `pow` may
-give other last bits and its `fma` other NaNs.  `test_pow_agrees`,
-`test_pow_constant_operands` and `test_fma_constant_operands` read the
+by it, `fmaf`'s too, and `frontend/lib/math.c`'s `pow` and the NaNs of
+`fma` and `fmaf` are those of the
+builds for such a processor (ADR 0043, ADR 0050); on one without, glibc's
+`pow` may give other last bits and its `fma` and `fmaf` other NaNs.
+clang computes either of three constants at translation time, with another
+NaN in the same cases (`docs/semantics.md`'s deviation table).
+`test_pow_agrees`, `test_pow_constant_operands`,
+`test_fma_constant_operands` and `test_fmaf_constant_operands` read the
 flag first and fail naming this requirement on a host without it.

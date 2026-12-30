@@ -3247,7 +3247,7 @@ private def runInits : IO Unit := do
   if ((render vp.prog).splitOn "{.c = ((char)(0))}").length != 3 then
     throw (IO.userError ("inits: rendered union lists not {.c = ((char)(0))}: " ++ render vp.prog))
   -- an array of unknown size reaches the checker only through a document
-  let doc := "{\"schema_version\": 29, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", \"ret\": \"int\", " ++
+  let doc := "{\"schema_version\": 30, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", \"ret\": \"int\", " ++
     "\"params\": [], \"body\": [{\"kind\": \"decl\", \"name\": \"a\", \"type\": {\"array\": \"int\", \"open\": true}}, " ++
     "{\"kind\": \"return\", \"value\": {\"kind\": \"intlit\", \"radix\": 10, \"suffix\": \"\", \"value\": 0}}]}]}"
   let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse doc) : Except String CProgram))
@@ -4702,7 +4702,7 @@ private def runHeapDecls : IO Unit := do
       throw (IO.userError s!"heap: {src}: expected {want}, got {got}")
   -- a document the front end would never emit: a definition of one of the
   -- four reaches validate, which rejects the reserved name
-  let doc := "{\"schema_version\": 29, \"file\": \"t.c\", \"libs\": [\"malloc\"], \"functions\": " ++
+  let doc := "{\"schema_version\": 30, \"file\": \"t.c\", \"libs\": [\"malloc\"], \"functions\": " ++
     "[{\"name\": \"malloc\", \"ret\": {\"ptr\": \"void\"}, \"params\": [{\"name\": \"n\", " ++
     "\"type\": \"ulong\"}], \"body\": [{\"kind\": \"return\", \"value\": {\"kind\": \"cast\", " ++
     "\"type\": {\"ptr\": \"void\"}, \"e\": {\"kind\": \"var\", \"name\": \"n\"}}}]}]}"
@@ -4714,7 +4714,7 @@ private def runHeapDecls : IO Unit := do
   | .ok _ => throw (IO.userError "heap: a definition of malloc accepted")
   -- and a name no header of the repo's declares
   match (Lean.fromJson? (← ofExcept (Lean.Json.parse
-      "{\"schema_version\": 29, \"file\": \"t.c\", \"libs\": [\"abort\"], \"functions\": []}"))
+      "{\"schema_version\": 30, \"file\": \"t.c\", \"libs\": [\"abort\"], \"functions\": []}"))
       : Except String CProgram) with
   | .error e =>
     if (e.splitOn "unknown library function abort").length < 2 then
@@ -5535,7 +5535,7 @@ private def runFnTypes : IO Unit := do
     if (got.splitOn want).length < 2 then
       throw (IO.userError s!"fnTypes: {src}: expected {want}, got {got}")
   -- a document whose function type carries a qualifier (6.7.3p9)
-  let doc := "{\"schema_version\": 29, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", " ++
+  let doc := "{\"schema_version\": 30, \"file\": \"t.c\", \"functions\": [{\"name\": \"f\", " ++
     "\"ret\": \"int\", \"params\": [{\"name\": \"p\", \"type\": {\"ptr\": {\"const\": true, " ++
     "\"fn\": \"int\", \"params\": [\"int\"]}}}], \"body\": [{\"kind\": \"return\", \"value\": " ++
     "{\"kind\": \"intlit\", \"radix\": 10, \"suffix\": \"\", \"value\": 0}}]}]}"
@@ -8089,21 +8089,21 @@ where
 -- schema_version gate: v20 and missing-version docs must be rejected with a
 -- clear error naming found and expected versions, before any field is read
 private def runSchemaVersionTest : IO Unit := do
-  -- schema_version 28: error must name both versions, not mention "radix"
-  let sv28doc := "{\"schema_version\": 28, \"file\": \"t.c\", \"functions\": []}"
-  let j ← ofExcept (Lean.Json.parse sv28doc)
+  -- schema_version 29: error must name both versions, not mention "radix"
+  let sv29doc := "{\"schema_version\": 29, \"file\": \"t.c\", \"functions\": []}"
+  let j ← ofExcept (Lean.Json.parse sv29doc)
   match (Lean.fromJson? j : Except String CProgram) with
-  | .ok _  => throw (IO.userError "schema_version gate: v28 doc unexpectedly accepted")
+  | .ok _  => throw (IO.userError "schema_version gate: v29 doc unexpectedly accepted")
   | .error msg =>
     if !msg.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: error has wrong prefix: {msg}")
-    if (msg.splitOn "28").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name found version 28: {msg}")
     if (msg.splitOn "29").length < 2 then
-      throw (IO.userError s!"schema_version gate: error does not name expected version 29: {msg}")
+      throw (IO.userError s!"schema_version gate: error does not name found version 29: {msg}")
+    if (msg.splitOn "30").length < 2 then
+      throw (IO.userError s!"schema_version gate: error does not name expected version 30: {msg}")
     if (msg.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: error mentions 'radix' (too late): {msg}")
-    IO.println s!"schema_version gate (v28 rejected): {msg}"
+    IO.println s!"schema_version gate (v29 rejected): {msg}"
   -- missing schema_version: also rejected before field parsing
   let nodoc := "{\"file\": \"t.c\", \"functions\": []}"
   let j2 ← ofExcept (Lean.Json.parse nodoc)
@@ -8112,8 +8112,8 @@ private def runSchemaVersionTest : IO Unit := do
   | .error msg2 =>
     if !msg2.startsWith "schema_version:" then
       throw (IO.userError s!"schema_version gate: missing-version error has wrong prefix: {msg2}")
-    if (msg2.splitOn "29").length < 2 then
-      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 29: {msg2}")
+    if (msg2.splitOn "30").length < 2 then
+      throw (IO.userError s!"schema_version gate: missing-version error does not name expected 30: {msg2}")
     if (msg2.splitOn "radix").length > 1 then
       throw (IO.userError s!"schema_version gate: missing-version error mentions 'radix': {msg2}")
     IO.println s!"schema_version gate (missing rejected): {msg2}"
@@ -9136,16 +9136,13 @@ private def runFltClass : IO Unit := do
     if (v.splitOn want).length < 2 then throw (IO.userError s!"fltclass: {src}: expected {want}, got {v}")
   IO.println "float classes: isnan, isinf, isfinite and signbit on every class of float and double value, and the bits of HUGE_VAL, INFINITY and NAN, as gcc and clang give them, at run time and in static initializers; an operand evaluated once; an integer or pointer operand and a use in an integer constant expression rejected, each for its reason"
 
--- math.h's exact functions (tests/locations/fltmath.c): c's bits and errno
--- on every row, in both modes, as gcc and clang give them at -O0 and -O2,
--- gcc -O2's other NaNs listed by name; f's cases; order notes; the render
-private def runFltMath : IO Unit := do
-  let t0 ← IO.monoMsNow
-  let src ← IO.FS.readFile "tests/locations/fltmath.c"
-  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", "tests/locations/fltmath.c"] }
-  if fe.exitCode != 0 then throw (IO.userError s!"fltmath: {fe.stderr}")
-  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
-  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"fltmath: {repr e}"))
+-- a call of one of math.h's exact functions: its number in the fixture's c
+-- and its operands' bits, those it does not take 0
+private abbrev MathCall := Nat × Nat × Nat × Nat
+
+-- runFltMath's calls: those by hand, each with its result's bits and errno,
+-- and the rest
+private def dblMathRows : List (MathCall × Nat × Nat) × List MathCall := Id.run do
   let sgn : Nat := 2 ^ 63
   -- 2^e, e from -1022 to 1023
   let exp2 (e : Int) : Nat := (e + 1023).toNat * 2 ^ 52
@@ -9199,32 +9196,50 @@ private def runFltMath : IO Unit := do
         else (x', scaled y (min 1023 (1023 - ex - (k / 2 % 2 : Nat))), scaled z (1023 - (k / 256 % 60 : Nat)))
   -- by hand: op and operands, the result, errno
   let bad := sgn + inf + 2 ^ 51
-  let hand : List ((Nat × Nat × Nat × Nat) × Nat × Nat) := [
+  let hand : List (MathCall × Nat × Nat) := [
     ((7, exp2 0 + 1, exp2 0 + 1, sgn + exp2 0 + 2), exp2 (-104), 0),
     ((1, exp2 1, 0, 0), 0x3ff6a09e667f3bcd, 0), ((5, exp2 (-1) - 1, 0, 0), 0, 0),
     ((6, 0xc018000000000000, 0x4008000000000000, 0), sgn, 0), ((3, sgn + exp2 (-1), 0, 0), sgn, 0),
     ((1, sgn + exp2 0, 0, 0), bad, 33), ((1, sgn, 0, 0), sgn, 0), ((6, exp2 0, 0, 0), bad, 33),
     ((7, inf, 0, qnan), qnan, 0), ((7, inf, 0, 0), bad, 0), ((0, sgn + snan, 0, 0), snan, 0),
     ((2, sgn + snan, 0, 0), sgn + snan + 2 ^ 51, 0)]
-  let rows : List (Nat × Nat × Nat × Nat) := hand.map (·.1) ++
-    ((List.range 6).flatMap fun op => ones.map fun x => (op, x, 0, 0)) ++
-    mods.map (fun (x, y) => (6, x, y, 0)) ++ fmas.map (7, ·)
-  let hex (n : Nat) : String := String.ofList ((Nat.toDigits 16 (n + 2 ^ 64)).drop 1)
-  let names := ["fabs", "sqrt", "floor", "ceil", "trunc", "round", "fmod", "fma"]
-  let key : Nat × Nat × Nat × Nat → String := fun (op, x, y, z) =>
+  return (hand, ((List.range 6).flatMap fun op => ones.map fun x => (op, x, 0, 0)) ++
+    mods.map (fun (x, y) => (6, x, y, 0)) ++ fmas.map (7, ·))
+
+-- math.h's exact functions in one type, by its fixture: c's bits and errno
+-- on every row, in both modes, as gcc and clang give them at -O0 and -O2,
+-- gcc -O2's other NaNs listed by name; f's cases; order notes; the render
+private def checkFltMath (dbl : Bool) (hand : List (MathCall × Nat × Nat)) (others : List MathCall)
+    (cases : List (Int × Int)) : IO Unit := do
+  let t0 ← IO.monoMsNow
+  -- the float functions' names end in f, and so does their fixture's
+  let f := if dbl then "" else "f"
+  let fix := "fltmath" ++ f
+  let path := s!"tests/locations/{fix}.c"
+  let src ← IO.FS.readFile path
+  let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+  if fe.exitCode != 0 then throw (IO.userError s!"{fix}: {fe.stderr}")
+  let prog : CProgram ← ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"{fix}: {repr e}"))
+  let rows := hand.map (·.1) ++ others
+  let digits := if dbl then 16 else 8
+  let hex (n : Nat) : String := String.ofList ((Nat.toDigits 16 (n + 16 ^ digits)).drop 1)
+  let names := ["fabs", "sqrt", "floor", "ceil", "trunc", "round", "fmod", "fma"].map (· ++ f)
+  let key : MathCall → String := fun (op, x, y, z) =>
     " ".intercalate (names.getD op "" :: ([x, y, z].take (if op < 6 then 1 else op - 4)).map hex)
   -- c's line for a row, the same in both modes
-  let run (r : Nat × Nat × Nat × Nat) : Except String String := do
+  let run (r : MathCall) : Except String String := do
     let (op, x, y, z) := r
     let outs ← [false, true].mapM fun det => do
-      let c ← initConfig vp "c" ([vi32 op, vullong x, vullong y, vullong z].map .scalar) det
-        |>.mapError fun e => s!"fltmath: {key r}: {repr e}"
+      let int (u : Nat) : Value := if dbl then vullong u else vu32 u
+      let c ← initConfig vp "c" ([vi32 op, int x, int y, int z].map .scalar) det
+        |>.mapError fun e => s!"{fix}: {key r}: {repr e}"
       match runObs c {} 10000 with
       | (_, .done (some _), o) => return String.ofList (o.io.out.map (Char.ofNat ·.toNat))
-      | (_, v, _) => throw s!"fltmath: {key r} detect={det}: got {repr v}"
+      | (_, v, _) => throw s!"{fix}: {key r} detect={det}: got {repr v}"
     match outs with
-    | [a, b] => if a == b then return a else throw s!"fltmath: {key r}: {a}, in detection mode {b}"
-    | _ => throw "fltmath: modes"
+    | [a, b] => if a == b then return a else throw s!"{fix}: {key r}: {a}, in detection mode {b}"
+    | _ => throw s!"{fix}: modes"
   -- in sixteen parts, side by side
   let n := rows.length / 16 + 1
   let parts : List (Task (Except String (List String))) := (List.range 16).map fun i =>
@@ -9232,26 +9247,26 @@ private def runFltMath : IO Unit := do
   let lines : Except String (List (List String)) := parts.mapM (·.get)
   let got := (← ofExcept lines).flatten
   for ((r, v, e), g) in hand.zip got do
-    if g != s!"{hex v} {e}\n" then throw (IO.userError s!"fltmath: {key r}: expected {hex v} {e}, got {g}")
-  let cases : List (Int × Int) := [(0, 150), (1, -250), (2, -2112), (3, 1023), (4, 534), (5, 10)]
+    if g != s!"{hex v} {e}\n" then throw (IO.userError s!"{fix}: {key r}: expected {hex v} {e}, got {g}")
   for (k, v) in cases do
     for det in [false, true] do
       match runProgram vp "f" [.scalar (vi32 k)] 10000 det with
       | .ok (.done (some (.int _ v'))) =>
-        if v' != v then throw (IO.userError s!"fltmath: f({k}) detect={det}: expected {v}, got {v'}")
-      | r => throw (IO.userError s!"fltmath: f({k}) detect={det}: expected {v}, got {repr r}")
+        if v' != v then throw (IO.userError s!"{fix}: f({k}) detect={det}: expected {v}, got {v'}")
+      | r => throw (IO.userError s!"{fix}: f({k}) detect={det}: expected {v}, got {repr r}")
   -- where gcc's -O2 gives another NaN, the semantics following the other
   -- three builds: floor, ceil and trunc give a signaling NaN back as it is;
   -- fmod keeps, of two NaNs quieted, the one of greater significand, the
   -- positive one of equals; fma keeps x's before y's
-  let nan := fltNaN true
-  let frac (x : Nat) := dblQuiet x % 2 ^ 52
+  let nan := fltNaN dbl
+  let quiet := fltQuiet dbl
+  let frac (x : Nat) := quiet x % 2 ^ (if dbl then 52 else 23)
   let gccVals : List (String × Nat) := rows.filterMap fun r =>
     let (op, x, y, _) := r
-    let (was, now) := if [2, 3, 4].contains op && nan x then (dblQuiet x, x)
+    let (was, now) := if [2, 3, 4].contains op && nan x then (quiet x, x)
       else if op == 6 && nan x && nan y then
-        (dblQuiet x, dblQuiet (if frac y > frac x || (frac y == frac x && !dblNeg y) then y else x))
-      else if op == 7 && nan x && nan y then (dblQuiet y, dblQuiet x) else (0, 0)
+        (quiet x, quiet (if frac y > frac x || (frac y == frac x && !fltNeg dbl y) then y else x))
+      else if op == 7 && nan x && nan y then (quiet y, quiet x) else (0, 0)
     if was == now then none else some (key r, now)
   let keys := rows.map key
   let sem := Std.HashMap.ofList (keys.zip got)
@@ -9259,13 +9274,13 @@ private def runFltMath : IO Unit := do
   for (k, v) in gccVals do
     -- each a NaN where the semantics gives another, errno unset
     let g := sem.getD k ""
-    let b := (g.toList.take 16).foldl (fun n c => n * 16 + (if c.isDigit then c.toNat - 48 else c.toNat - 87)) 0
+    let b := (g.toList.take digits).foldl (fun n c => n * 16 + (if c.isDigit then c.toNat - 48 else c.toNat - 87)) 0
     if !nan v || !nan b || g != s!"{hex b} 0\n" || b == v then
       divs := divs ++ [s!"{k}: {hex v} is listed, the semantics gives {g}"]
   let other := Std.HashMap.ofList (gccVals.map fun (k, v) => (k, s!"{hex v} 0\n"))
   -- against gcc and clang, the operands read from a volatile table, so no
   -- call is folded at translation time
-  let tmpDir := "/tmp/lean_fltmath"
+  let tmpDir := s!"/tmp/lean_{fix}"
   IO.FS.createDirAll tmpDir
   IO.FS.writeFile s!"{tmpDir}/t.c" (src ++
     "static volatile const struct { int op; unsigned long long x, y, z; } rows[] = {\n" ++
@@ -9280,23 +9295,24 @@ private def runFltMath : IO Unit := do
       let bin := s!"{tmpDir}/t_{cc}{opt}"
       let r ← IO.Process.output { cmd := s!"/usr/bin/{cc}", args :=
         #["-std=c11", "-Wall", "-Wextra", "-Werror", opt, "-o", bin, s!"{tmpDir}/t.c", "-lm"] }
-      if r.exitCode != 0 then throw (IO.userError s!"fltmath: {cc} {opt} compile failed:\n{r.stderr}")
+      if r.exitCode != 0 then throw (IO.userError s!"{fix}: {cc} {opt} compile failed:\n{r.stderr}")
       let out ← IO.Process.output { cmd := bin, args := #[] }
       let ls := (out.stdout.splitOn "\n").dropLast.map (· ++ "\n")
       if out.exitCode != 0 || ls.length != want.length then
-        throw (IO.userError s!"fltmath: {cc} {opt}: exit {out.exitCode}, {ls.length} lines, not {want.length}")
+        throw (IO.userError s!"{fix}: {cc} {opt}: exit {out.exitCode}, {ls.length} lines, not {want.length}")
       for (k, w, l) in allKeys.zip (want.zip ls) do
         let w := if cc == "gcc" && opt == "-O2" then other.getD k w else w
         if l != w then divs := s!"{k}: expected {repr w} {cc} {opt}={repr l}" :: divs
-  for x in divs do IO.eprintln s!"fltmath: {x}"
-  if !divs.isEmpty then throw (IO.userError s!"fltmath: {divs.length} divergences")
+  for x in divs do IO.eprintln s!"{fix}: {x}"
+  if !divs.isEmpty then throw (IO.userError s!"{fix}: {divs.length} divergences")
   -- order notes (6.5.2.2p10): two calls that both set errno, or one beside a
   -- read of it; none when a call leaves it. each as a declaration and in a
   -- switch case
-  for (name, a, b, want) in [("both", "sqrt(-1)", "fmod(1, 0)", [(4, ["sqrt", "fmod"])]),
-      ("one", "sqrt(-1)", "fmod(1, 2)", []), ("neither", "sqrt(4)", "floor(1.5)", []),
-      ("fma", "fma(INFINITY, 0, 1)", "sqrt(-1)", []), ("errno read", "fmod(INFINITY, 1)", "errno", [(4, ["fmod"])]),
-      ("a NaN operand", "sqrt(NAN)", "errno", [])] do
+  for (name, a, b, want) in [("both", s!"sqrt{f}(-1)", s!"fmod{f}(1, 0)", [(4, [s!"sqrt{f}", s!"fmod{f}"])]),
+      ("one", s!"sqrt{f}(-1)", s!"fmod{f}(1, 2)", []), ("neither", s!"sqrt{f}(4)", s!"floor{f}(1.5)", []),
+      ("fma", s!"fma{f}(INFINITY, 0, 1)", s!"sqrt{f}(-1)", []),
+      ("errno read", s!"fmod{f}(INFINITY, 1)", "errno", [(4, [s!"fmod{f}"])]),
+      ("a NaN operand", s!"sqrt{f}(NAN)", "errno", [])] do
     for (pre, post) in [("int r = ", ""), ("int r = 0; switch (r) { case 0: r = ", " }")] do
       for det in [false, true] do
         let (_, o) ← runMainSrc ("#include <errno.h>\n#include <math.h>\n" ++
@@ -9304,17 +9320,102 @@ private def runFltMath : IO Unit := do
           s!"int main(void) \{ {pre}two({a}, {b});{post} return r + (errno != 0); }") [] [] det
         let notes := o.notes.map fun (l, cs) => ((l.map (·.line)).getD 0, cs)
         if notes != want then
-          throw (IO.userError s!"fltmath: {name}: {pre}: detect={det}: expected notes {want}, got {notes}")
+          throw (IO.userError s!"{fix}: {name}: {pre}: detect={det}: expected notes {want}, got {notes}")
   -- the elaborated program's render, with translation_validate.sh's flags
   let text := render vp.prog
   if (text.splitOn "#include <math.h>\n").length != 2 then
-    throw (IO.userError "fltmath: the render does not include math.h")
+    throw (IO.userError s!"{fix}: the render does not include math.h")
   IO.FS.writeFile s!"{tmpDir}/render.c" text
   let rc ← IO.Process.output { cmd := "gcc", args := #["-std=c11", "-Wall", "-Wextra", "-Werror",
     "-Wno-unused-variable", "-c", s!"{tmpDir}/render.c", "-o", s!"{tmpDir}/render.o"] }
-  if rc.exitCode != 0 then throw (IO.userError s!"fltmath: rendered program does not compile: {rc.stderr}")
-  IO.println s!"fltmath: {rows.length} rows, each in both modes and four builds, {gccVals.length} listed for gcc -O2, {(← IO.monoMsNow) - t0} ms"
+  if rc.exitCode != 0 then throw (IO.userError s!"{fix}: rendered program does not compile: {rc.stderr}")
+  IO.println s!"{fix}: {rows.length} rows, each in both modes and four builds, {gccVals.length} listed for gcc -O2, {(← IO.monoMsNow) - t0} ms"
+
+private def runFltMath : IO Unit := do
+  let (hand, others) := dblMathRows
+  checkFltMath true hand others [(0, 150), (1, -250), (2, -2112), (3, 1023), (4, 534), (5, 10)]
   IO.println "float math: fabs, fma, sqrt, floor, ceil, trunc, round and fmod computed exactly and rounded at most once, with the bits and errno gcc's and clang's builds give on zeros, subnormals, halfway cases, infinities, NaNs and generated values, in both modes; calls through function pointers and order notes for errno"
+
+-- runFltMathf's calls, as dblMathRows gives runFltMath's
+private def fltMathRows : List (MathCall × Nat × Nat) × List MathCall := Id.run do
+  let sgn : Nat := 2 ^ 31
+  -- 2^e, e from -126 to 127
+  let exp2 (e : Int) : Nat := (e + 127).toNat * 2 ^ 23
+  -- each zero, the least and greatest subnormal and normal, 0.5, 2^22, 2^23
+  -- and 2^24 with their neighbours, 1.5, 2.5, infinity, then quiet and
+  -- signaling NaNs with payloads; and all negated
+  let (inf, qnan, snan) : Nat × Nat × Nat := (0x7f800000, 0x7fc00123, 0x7f800456)
+  let pos : List Nat := [0, 1, 2 ^ 23 - 1, 2 ^ 23, inf - 1] ++
+    ([-1, 22, 23, 24].flatMap fun e => [exp2 e - 1, exp2 e, exp2 e + 1]) ++
+    [0x3fc00000, 0x40200000, inf, qnan, snan, 0x7fffffff]
+  -- bit patterns from a fixed seed, each the high half of a draw
+  let mut s : UInt64 := 0x666c746d61746866
+  let mut draws : Array Nat := #[]
+  for _ in List.range 24000 do
+    s := lcgStep s
+    draws := draws.push (s >>> 32).toNat
+  let drawn := draws
+  let d (i : Nat) : Nat := drawn.getD i 0
+  -- n with exponent e, its sign and fraction kept
+  let scaled (n : Nat) (e : Int) : Nat := n / sgn * sgn + exp2 e + n % 2 ^ 23
+  let ones := pos ++ pos.map (· + sgn) ++ (List.range 2000).map d
+  let two : List Nat := pos ++ [0, 1, exp2 (-1), 0x3fc00000, exp2 24 + 1, inf - 1, inf, qnan + 1, snan + 1].map (· + sgn)
+  -- fmodf: any bits, and x some 250 binades above y
+  let mods := (two.flatMap fun x => two.map fun y => (x, y)) ++ (List.range 2000).map fun i =>
+    let (x, y, n) := (d (2000 + 3 * i), d (2001 + 3 * i), d (2002 + 3 * i))
+    if i % 2 == 0 then (x, y) else (scaled x (127 - (n % 7 : Nat)), scaled y (-126 + (n / 64 % 7 : Nat)))
+  let three : List Nat := [0, sgn, inf, sgn + inf, qnan, sgn + snan, exp2 0, sgn + exp2 0, exp2 0 + 1, 1, sgn + 1,
+    2 ^ 23, inf - 1, sgn + inf - 1]
+  let fmas := (three.flatMap fun x => three.flatMap fun y => three.map fun z => (x, y, z)) ++
+    (List.range 4000).map fun i =>
+      let (x, y, z, n) := (d (8000 + 4 * i), d (8001 + 4 * i), d (8002 + 4 * i), d (8003 + 4 * i))
+      let (ex, ey) : Int × Int := ((n % 91 : Nat) - 45, (n / 128 % 91 : Nat) - 45)
+      let (x', y') := (scaled x ex, scaled y ey)
+      let k := n / 2 ^ 16
+      match i % 5 with
+      -- any bits, or z about the product
+      | 0 => if i % 2 == 0 then (x, y, z) else (x', y', scaled z (ex + ey + (k % 52 : Nat) - 26))
+      -- z the rounded product negated, or beside it: the sum cancels
+      | 1 => (x', y', (-(Float32.ofBits (.ofNat x') * Float32.ofBits (.ofNat y'))).toBits.toNat + k % 2)
+      -- an odd 12-bit factor and an odd 13-bit one: a product of 25 bits is
+      -- halfway between two floats and exact in double, and a z far below,
+      -- lost in a double sum, decides
+      | 2 => (exp2 0 + (x % 2 ^ 10 * 2 + 1) * 2 ^ 12, sgn * (n % 2) + exp2 0 + (y % 2 ^ 11 * 2 + 1) * 2 ^ 11,
+          scaled z (-60 - (k % 60 : Nat)))
+      -- a product within a bit of half of z's last place
+      | 3 => (exp2 (-24) + n % 3, exp2 0 - 1 + n / 8 % 3, scaled z 0)
+      -- subnormal and overflowing results
+      | _ =>
+        if k % 2 == 0 then (x', scaled y (max (-126) (-126 - ex - (k / 2 % 27 : Nat))), z / sgn * sgn + z % 2 ^ (k / 256 % 24))
+        else (x', scaled y (min 127 (127 - ex - (k / 2 % 2 : Nat))), scaled z (127 - (k / 256 % 30 : Nat)))
+  -- by hand: op and operands, the result, errno. the first fmaf is 2^-46;
+  -- the next two halfway but for z, which a double sum drops
+  let bad := sgn + inf + 2 ^ 22
+  let q : Nat := 2 ^ 22
+  let hand : List (MathCall × Nat × Nat) := [
+    ((7, exp2 0 + 1, exp2 0 + 1, sgn + exp2 0 + 2), exp2 (-46), 0),
+    ((7, 0x3f800800, 0x3f800800, exp2 (-80)), 0x3f801001, 0),
+    ((7, 0x3f800800, 0x3f800800, sgn + exp2 (-80)), 0x3f801000, 0),
+    ((1, exp2 1, 0, 0), 0x3fb504f3, 0), ((5, exp2 (-1) - 1, 0, 0), 0, 0),
+    ((6, 0xc0c00000, 0x40400000, 0), sgn, 0), ((3, sgn + exp2 (-1), 0, 0), sgn, 0),
+    ((1, sgn + exp2 0, 0, 0), bad, 33), ((1, sgn, 0, 0), sgn, 0),
+    ((6, exp2 0, 0, 0), bad, 33), ((6, inf, exp2 0, 0), bad, 33),
+    ((7, inf, 0, qnan), qnan, 0), ((7, inf, 0, 0), bad, 0), ((7, inf, exp2 0, sgn + inf), bad, 0),
+    -- fabsf leaves a signaling NaN signaling, the others quiet it
+    ((0, sgn + snan, 0, 0), snan, 0), ((1, snan, 0, 0), snan + q, 0),
+    ((2, sgn + snan, 0, 0), sgn + snan + q, 0), ((5, snan, 0, 0), snan + q, 0),
+    -- of several NaNs, x's; y's, then x's, then z's
+    ((6, snan, qnan, 0), snan + q, 0), ((7, qnan, snan, qnan + 1), snan + q, 0),
+    ((7, snan, exp2 0, qnan), snan + q, 0), ((7, exp2 0, exp2 0, snan), snan + q, 0)]
+  return (hand, ((List.range 6).flatMap fun op => ones.map fun x => (op, x, 0, 0)) ++
+    mods.map (fun (x, y) => (6, x, y, 0)) ++ fmas.map (7, ·))
+
+-- math.h's exact functions in float (tests/locations/fltmathf.c), as
+-- runFltMath runs double's
+private def runFltMathf : IO Unit := do
+  let (hand, others) := fltMathRows
+  checkFltMath false hand others [(0, 151), (1, -250), (2, -2112), (3, 1023), (4, 534), (5, 10)]
+  IO.println "float math in float: fabsf, fmaf, sqrtf, floorf, ceilf, truncf, roundf and fmodf computed exactly on float's bits and rounded at most once, with the bits and errno gcc's and clang's builds give, in both modes; a signaling NaN through fabsf stays signaling; calls through function pointers and order notes for errno"
 
 -- math.h's pow, the library's C unit frontend/lib/math.c (tests/locations/pow.c):
 -- c's bits and errno on every row, in both modes, as gcc and clang give them
@@ -10894,6 +10995,7 @@ def main : IO Unit := do
   runFltMatrix
   runFltClass
   runFltMath
+  runFltMathf
   runPow
   runExposure
   runPtrInts

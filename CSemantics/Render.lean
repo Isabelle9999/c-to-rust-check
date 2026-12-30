@@ -367,7 +367,8 @@ private def libHeader (n : String) : Option String :=
   else if n == "exit" || (heapFn? n).isSome ||
       ["abs", "labs", "llabs", "div", "ldiv", "lldiv", "atoi", "atol", "atoll", "strtol", "strtoll",
         "strtoul", "strtoull", "strtod", "strtof", "atof"].contains n then some "stdlib.h"
-  else if ["fabs", "fma", "sqrt", "floor", "ceil", "trunc", "round", "fmod", "pow"].contains n then some "math.h"
+  else if ["fabs", "fma", "sqrt", "floor", "ceil", "trunc", "round", "fmod", "pow",
+      "fabsf", "fmaf", "sqrtf", "floorf", "ceilf", "truncf", "roundf", "fmodf"].contains n then some "math.h"
   else if (ioFn? n).isSome || ["stdin", "stdout", "stderr"].contains n then some "stdio.h"
   else if n == "errno" then some "errno.h"
   else none

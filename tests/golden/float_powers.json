@@ -6579,15 +6579,23 @@
     "strtod",
     "strtof",
     "fabs",
+    "fabsf",
     "sqrt",
+    "sqrtf",
     "ceil",
+    "ceilf",
     "floor",
+    "floorf",
     "round",
+    "roundf",
     "trunc",
+    "truncf",
     "fmod",
-    "fma"
+    "fmodf",
+    "fma",
+    "fmaf"
   ],
-  "schema_version": 29,
+  "schema_version": 30,
   "statics": [
     {
       "loc": {

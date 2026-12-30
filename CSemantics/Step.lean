@@ -741,20 +741,32 @@ def strtodCall (det : Bool) (mem : Mem) (statics : Std.HashMap String (CType × 
   let m ← (storeBytes m q (encode (.ptr ⟨p.addr + n, p.prov⟩))).mapError memTrap
   return (if det then recordEffTy m (.ptr (.scalar mkCharType false) false) q else m, .flt dbl b)
 
--- what 7.12's g makes of its arguments: its value's bits, and whether it is
--- a domain error (7.12.1p2), which glibc reports in errno for sqrt and fmod,
--- a NaN of none, and never for fma; none for any other function
-def mathVal (g : IoFn) (vs : List Value) : Option (Nat × Bool) :=
-  let dom (r : Nat) (nan : Bool) : Option (Nat × Bool) := some (r, fltNaN true r && !nan)
+-- what 7.12's g makes of its arguments: its value, of g's type, and whether
+-- it is a domain error (7.12.1p2), which glibc reports in errno for sqrt,
+-- fmod, sqrtf and fmodf, a NaN of none, and never for fma or fmaf; none for
+-- any other function
+def mathVal (g : IoFn) (vs : List Value) : Option (Value × Bool) :=
+  let val (dbl : Bool) (r : Nat) (e : Bool) : Option (Value × Bool) := some (.flt dbl r, e)
+  let dom (dbl : Bool) (r : Nat) (nan : Bool) := val dbl r (fltNaN dbl r && !nan)
   match g, vs with
-  | .fabs,  [.flt true x] => some (dblAbs x, false)
-  | .floor, [.flt true x] => some (dblFloor x, false)
-  | .ceil,  [.flt true x] => some (dblCeil x, false)
-  | .trunc, [.flt true x] => some (dblTrunc x, false)
-  | .round, [.flt true x] => some (dblRound x, false)
-  | .fma,   [.flt true x, .flt true y, .flt true z] => some (dblFma x y z, false)
-  | .sqrt,  [.flt true x] => dom (dblSqrt x) (fltNaN true x)
-  | .fmod,  [.flt true x, .flt true y] => dom (dblMod x y) (fltNaN true x || fltNaN true y)
+  | .fabs,  [.flt true x] => val true (mathAbs true x) false
+  | .floor, [.flt true x] => val true (mathFloor true x) false
+  | .ceil,  [.flt true x] => val true (mathCeil true x) false
+  | .trunc, [.flt true x] => val true (mathTrunc true x) false
+  | .round, [.flt true x] => val true (mathRound true x) false
+  | .fma,   [.flt true x, .flt true y, .flt true z] => val true (mathFma true x y z) false
+  | .sqrt,  [.flt true x] => dom true (mathSqrt true x) (fltNaN true x)
+  | .fmod,  [.flt true x, .flt true y] =>
+      dom true (mathMod true x y) (fltNaN true x || fltNaN true y)
+  | .fabsf,  [.flt false x] => val false (mathAbs false x) false
+  | .floorf, [.flt false x] => val false (mathFloor false x) false
+  | .ceilf,  [.flt false x] => val false (mathCeil false x) false
+  | .truncf, [.flt false x] => val false (mathTrunc false x) false
+  | .roundf, [.flt false x] => val false (mathRound false x) false
+  | .fmaf,   [.flt false x, .flt false y, .flt false z] => val false (mathFma false x y z) false
+  | .sqrtf,  [.flt false x] => dom false (mathSqrt false x) (fltNaN false x)
+  | .fmodf,  [.flt false x, .flt false y] =>
+      dom false (mathMod false x y) (fltNaN false x || fltNaN false y)
   | _, _ => none
 
 -- the next byte of stdin as unsigned char converted to int, or EOF at the
@@ -937,9 +949,9 @@ def ioCall (mem : Mem) (env : Env) (files : Std.HashMap BlockId Nat)
       return (m, io, some v)
   | _, _ =>
       -- an arity validate rejects (ArityMismatch)
-      let some (b, e) := mathVal g vs | throw (.trapped (.notCore "io-args"))
+      let some (v, e) := mathVal g vs | throw (.trapped (.notCore "io-args"))
       let m ← if e then (setErrno mem statics 33).mapError Outcome.trapped else pure mem
-      return (m, io, some (.flt true b))
+      return (m, io, some v)
 
 -- step result: next config or terminal outcome
 inductive Next where

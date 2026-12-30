@@ -865,6 +865,64 @@ def test_fma_constant_operands(tmp_path: Path) -> None:
         assert (r.returncode, r.stdout, r.stderr) == (0, lib, ""), (mode, r)
 
 
+# each row's fmaf twice, as _FMA_CONST's: the result's bits
+_FMAF_CONST = (
+    "#include <math.h>\n"
+    "#include <stdio.h>\n"
+    "#include <string.h>\n"
+    "static float lib(float x, float y, float z) { return fmaf(x, y, z); }\n"
+    "static void show(float r) {\n"
+    "  unsigned u;\n"
+    "  memcpy(&u, &r, sizeof u);\n"
+    '  printf("%08x\\n", u);\n'
+    "}\n"
+    "#define ROW(x, y, z) show(fmaf(x, y, z)); show(lib(x, y, z))\n"
+    "int main(void) {\n"
+    "  ROW(INFINITY, 0.0f, 1.0f);\n"
+    "  ROW(INFINITY, 1.0f, -INFINITY);\n"
+    "  ROW(NAN, -NAN, 1.0f);\n"
+    "  ROW(INFINITY, 0.0f, -NAN);\n"
+    "  ROW(-NAN, 1.0f, 1.0f);\n"
+    "  ROW(0.1f, 0.2f, 0.3f);\n"
+    "  ROW(0x1.001p0f, 0x1.001p0f, 0x1p-80f);\n"
+    "  return 0;\n"
+    "}\n"
+)
+
+# the library's line of each row, and clang's for the constants
+_FMAF_CONST_ROWS = [
+    ("ffc00000", "7fc00000"),
+    ("ffc00000", "7fc00000"),
+    ("ffc00000", "7fc00000"),
+    ("ffc00000", "7fc00000"),
+    # alike
+    ("ffc00000", "ffc00000"),
+    ("3ea3d70b", "3ea3d70b"),
+    ("3f801001", "3f801001"),
+]
+
+
+def test_fmaf_constant_operands(tmp_path: Path) -> None:
+    # clang computes fmaf of constants at translation time, as it does fma,
+    # with another NaN in the same cases (docs/semantics.md, the deviation
+    # table); gcc and the semantics in both modes give the library's
+    _need_fma()
+    src = tmp_path / "main.c"
+    src.write_text(_FMAF_CONST)
+    lib = "".join(f"{a}\n{a}\n" for a, _ in _FMAF_CONST_ROWS)
+    folded = "".join(f"{b}\n{a}\n" for a, b in _FMAF_CONST_ROWS)
+    for cc, want in (("gcc", lib), ("clang", folded)):
+        os.makedirs(tmp_path / cc)
+        exe = str(tmp_path / cc / "driver")
+        _compile_one(cc, _BASE_FLAGS, str(src), exe)
+        rc, out, err, _ = _run_program(exe, [], "")
+        assert (rc, out.decode(), err) == (0, want, b""), cc
+    o = tmp_path / "o.json"
+    for mode in ("--defined", "--detect"):
+        r = _crun([str(src), "main", "--outcome", str(o), mode])
+        assert (r.returncode, r.stdout, r.stderr) == (0, lib, ""), (mode, r)
+
+
 # a header's macro an argument of the program's: the strings after it
 _HEADER_ARGS = (
     "#include <errno.h>\n"

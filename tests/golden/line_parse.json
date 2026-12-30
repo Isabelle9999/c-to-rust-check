@@ -769,7 +769,7 @@
     "sprintf",
     "sscanf"
   ],
-  "schema_version": 29,
+  "schema_version": 30,
   "statics": [
     {
       "loc": {

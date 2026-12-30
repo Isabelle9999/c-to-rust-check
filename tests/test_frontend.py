@@ -119,14 +119,14 @@ def test_reject(name: str, error: str) -> None:
 
 
 def test_golden_schema_version() -> None:
-    """Every golden JSON must carry schema_version: 29."""
+    """Every golden JSON must carry schema_version: 30."""
     for name in _PROGRAMS:
         golden = os.path.join(_GOLDENS, f"{name}.json")
         with open(golden) as f:
             data = json.load(f)
         assert (
-            data.get("schema_version") == 29
-        ), f"{name}.json missing schema_version: 29"
+            data.get("schema_version") == 30
+        ), f"{name}.json missing schema_version: 30"
 
 
 def test_reject_label_decl_full_message() -> None:
@@ -1006,7 +1006,7 @@ def test_heap_decls(tmp_path: Any) -> None:
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
     assert data["libs"] == ["malloc", "calloc", "realloc", "free"]
-    assert data["schema_version"] == 29
+    assert data["schema_version"] == 30
     calls = [
         e
         for e in _collect_exprs(data["functions"][0])
@@ -1637,7 +1637,7 @@ def test_fn_pointer_types(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 29
+    assert data["schema_version"] == 30
     funcs = {fn["name"]: fn for fn in data["functions"]}
     assert funcs["apply"]["params"][0]["type"] == {"ptr": _FN2}
     assert funcs["pick"]["ret"] == {"ptr": _FN2}
@@ -1923,7 +1923,7 @@ def test_pragma_pack(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 29
+    assert data["schema_version"] == 30
     assert [(s["name"], s.get("pack")) for s in data["structs"]] == [
         ("a", None),
         ("b", 1),
@@ -2429,7 +2429,7 @@ def test_flexible_member(tmp_path: Any) -> None:
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["schema_version"] == 29
+    assert data["schema_version"] == 30
     s, t = data["structs"]
     assert [(m["name"], m.get("flex")) for m in s["fields"]] == [
         ("n", None),
@@ -2865,13 +2865,21 @@ def test_float_lib_decls(tmp_path: Any) -> None:
 
 
 # the functions math.h declares, in its order
-_MATH_LIB = ["fabs", "sqrt", "ceil", "floor", "round", "trunc", "fmod", "fma"]
+_MATH_LIB = [
+    n + x
+    for n in ("fabs", "sqrt", "ceil", "floor", "round", "trunc", "fmod", "fma")
+    for x in ("", "f")
+]
 
 _MATH_LIB_USE = (
     "#include <math.h>\n"
     "double f(double x, double y, double z) {\n"
     "  double r = fabs(x) + sqrt(x) + ceil(x) + floor(x) + round(x) + trunc(x);\n"
     "  return r + fmod(x, y) + fma(x, y, z);\n"
+    "}\n"
+    "float ff(float x, float y, float z) {\n"
+    "  float r = fabsf(x) + sqrtf(x) + ceilf(x) + floorf(x) + roundf(x);\n"
+    "  return r + truncf(x) + fmodf(x, y) + fmaf(x, y, z);\n"
     "}\n"
 )
 
@@ -2882,10 +2890,7 @@ _MATH_LIB_REJECTS = [
     ("double floor(double x) { return x; }", "definition of floor"),
     ("#include <math.h>\nint round;", "round declared as an object"),
     ("double (*g(void))(double) { return ceil; }", "ceil undeclared"),
-    (
-        "#include <math.h>\nfloat g(float x) { return sqrtf(x); }",
-        "math.h's sqrtf",
-    ),
+    ("#include <math.h>\nfloat g(float x) { return sinf(x); }", "math.h's sinf"),
     (
         "#include <math.h>\ndouble g(double x) { return floorl(x); }",
         "math.h's floorl",
@@ -2897,7 +2902,8 @@ def test_math_lib_decls(tmp_path: Any) -> None:
     """7.12's functions the semantics models: each in libs, no unit linked
     for them, its calls with their arguments, its name a designator; another
     prototype or a definition rejected, the header's repeated allowed
-    (6.7p3); the float and long double forms keep math.h's reason."""
+    (6.7p3); the float forms are modeled too, on float arguments, and the
+    long double forms are not and keep math.h's reason."""
     from c_to_json import _LIB_C
 
     again = "double floor(double x);\ndouble fma(double x, double y, double z);\n"
@@ -2910,9 +2916,11 @@ def test_math_lib_decls(tmp_path: Any) -> None:
         data = _export(path)
         assert data["libs"] == _MATH_LIB
         assert not set(_MATH_LIB) & set(_LIB_C)
-        assert [fn["name"] for fn in data["functions"]] == ["f", "g"][: i // 2 + 1]
+        fns = data["functions"]
+        assert [fn["name"] for fn in fns] == ["f", "ff", "g"][: i // 2 + 2]
+        assert [p["type"] for p in fns[1]["params"]] == ["float"] * 3
         calls: dict[str, list[Any]] = {}
-        stack: list[Any] = [data["functions"][0]["body"]]
+        stack: list[Any] = [fn["body"] for fn in fns[:2]]
         while stack:
             n = stack.pop()
             if isinstance(n, dict) and n.get("kind") == "call":
@@ -2920,7 +2928,7 @@ def test_math_lib_decls(tmp_path: Any) -> None:
             stack.extend(n.values() if isinstance(n, dict) else [])
             stack.extend(n if isinstance(n, list) else [])
         var = [{"kind": "var", "name": v} for v in "xyz"]
-        count = {"fmod": 2, "fma": 3}
+        count = {"fmod": 2, "fmodf": 2, "fma": 3, "fmaf": 3}
         assert calls == {name: var[: count.get(name, 1)] for name in _MATH_LIB}
     for i, (src, error) in enumerate(_MATH_LIB_REJECTS):
         path = tmp_path / f"r{i}.c"
@@ -2932,6 +2940,71 @@ def test_math_lib_decls(tmp_path: Any) -> None:
         assert result.stderr.strip().endswith(
             f"RejectUnsupported({error})"
         ), f"{src}: {result.stderr.strip()}"
+
+
+# the float forms, each with its clause and the number of its parameters
+_FLOAT_MATH = {
+    "fabsf": ("7.12.7.2", 1),
+    "sqrtf": ("7.12.7.5", 1),
+    "ceilf": ("7.12.9.1", 1),
+    "floorf": ("7.12.9.2", 1),
+    "roundf": ("7.12.9.6", 1),
+    "truncf": ("7.12.9.8", 1),
+    "fmodf": ("7.12.10.1", 2),
+    "fmaf": ("7.12.13.1", 3),
+}
+
+
+def test_float_math_decls(tmp_path: Any) -> None:
+    """7.12's exact functions in float: each its own prototype, alone or beside
+    the header's; another one, the double function's among them, a definition
+    and an undeclared designator rejected, each for its reason; a static one
+    without the header the program's own (7.1.3p1)."""
+    path = tmp_path / "t.c"
+    for name, (clause, n) in _FLOAT_MATH.items():
+        params = ", ".join(["float"] * n)
+        named = ", ".join(f"float {v}" for v in "xyz"[:n])
+        call = f"{name}({', '.join('xyz'[:n])})"
+        use = f"float g({named}) {{ return {call}; }}\n"
+        decl = f"float {name}({params});\n"
+        for src, libs in (
+            (decl + use, [name]),
+            ("#include <math.h>\n" + decl + use, _MATH_LIB),
+        ):
+            path.write_text(src)
+            data = _export(path)
+            assert data["libs"] == libs, src
+            assert "names" not in data, src
+        proto = f"{name} not its {clause} prototype"
+        body = f"({named}) {{ return x; }}\n"
+        for src, error in (
+            (f"double {name}({params});\n", proto),
+            (decl.replace("(float", "(double"), proto),
+            (f"float {name}({params}, float);\n", proto),
+            (decl.replace("float", "double"), proto),
+            (f"float {name}{body}", f"definition of {name}"),
+            (f"#include <math.h>\nstatic float {name}{body}", f"definition of {name}"),
+            (
+                f"float (*g(void))({params}) {{ return {name}; }}\n",
+                f"{name} undeclared",
+            ),
+        ):
+            path.write_text(src + "int h(void) { return 0; }\n")
+            result = subprocess.run(
+                ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+            )
+            assert result.returncode == 2, src
+            assert result.stderr.strip().endswith(
+                f"RejectUnsupported({error})"
+            ), f"{src}: {result.stderr.strip()}"
+        # a call of an undeclared one is validate's to reject (UnknownFunction)
+        path.write_text(use)
+        assert "libs" not in _export(path), name
+        path.write_text(f"static float {name}{body}" + use)
+        data = _export(path)
+        assert [fn["name"] for fn in data["functions"]] == [f"{name}_1", "g"]
+        assert data["names"] == {f"{name}_1": name}
+        assert "libs" not in data, name
 
 
 _OWN_ROUND = "static double round(double x) { return x + 1; }\n"
@@ -3044,7 +3117,7 @@ _MATH_REJECTS = [
     ("#include <math.h>\ndouble f(double x) { return sin(x); }", "math.h's sin"),
     ("#include <math.h>\nfloat f(float x) { return cosf(x); }", "math.h's cosf"),
     ("#include <math.h>\ndouble f(double x) { return logl(x); }", "math.h's logl"),
-    ("#include <math.h>\nfloat f(float x) { return sqrtf(x); }", "math.h's sqrtf"),
+    ("#include <math.h>\nfloat f(float x) { return sinf(x); }", "math.h's sinf"),
     (
         "#include <math.h>\nint f(double x) { return isless(x, 1.0); }",
         "math.h's isless",

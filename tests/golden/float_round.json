@@ -4520,18 +4520,26 @@
     "strncat",
     "strncpy",
     "fabs",
+    "fabsf",
     "sqrt",
+    "sqrtf",
     "ceil",
+    "ceilf",
     "floor",
+    "floorf",
     "round",
+    "roundf",
     "trunc",
+    "truncf",
     "fmod",
+    "fmodf",
     "fma",
+    "fmaf",
     "__lib_nonnull",
     "__lib_ctype",
     "__lib_int"
   ],
-  "schema_version": 29,
+  "schema_version": 30,
   "statics": [
     {
       "loc": {

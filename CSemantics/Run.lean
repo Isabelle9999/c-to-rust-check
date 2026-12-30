@@ -235,7 +235,7 @@ end
 -- the call sets it, and the string
 -- sscanf reads (scanIn); the bytes strtod, strtof and atof read
 -- (strtodIn), the end stored and errno when out of range; errno on a
--- domain error of sqrt or fmod (mathVal); the bytes 7.24's copying functions read and
+-- domain error of sqrt, fmod, sqrtf or fmodf (mathVal); the bytes 7.24's copying functions read and
 -- store, by strAt and strUpTo as heapCall reads them, and strcat's and
 -- strncat's destination string. none for exit, nor a call that traps
 def ioFoot (c : Config) : CExpr → List (Bool × Nat × Nat)

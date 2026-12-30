@@ -98,9 +98,9 @@ proved.
   with the sanitizer's label.
 - Public C-to-Rust test vectors: 190 of 208 not marked undefined pass and
   none fail; the rest use C not yet covered (`bench/battery01/results.md`).
-  Of the library vectors, 735 of 957 not marked undefined pass and none
+  Of the library vectors, 891 of 957 not marked undefined pass and none
   fail, each with gcc's bits, though the 75 of `next_double_lib` among them
-  trap in detection mode (`aliasViolation`, J.2 37, `lib.c:19:5`); 221 use C
+  trap in detection mode (`aliasViolation`, J.2 37, `lib.c:19:5`); 65 use C
   not yet covered and one runs out of fuel. Of the 46 marked undefined, 44
   stop with their Annex J.2 entry and 2 use C not yet covered
   (`bench/battery01/lib-results.md`).
@@ -135,7 +135,7 @@ compound literals; whole programs with arguments, exit status, the standard
 streams, the printf and scanf families with their floating conversions,
 string.h, stdlib.h's conversions, `strtod`, `strtof` and `atof` among them,
 ctype.h, `errno`, and math.h's constants, classification macros, exact
-functions and `pow`.
+functions in `double` and `float`, and `pow`.
 
 math.h's other functions, variable-length arrays and threads are not covered.
 Anything outside the covered C is rejected before the run with a reason.

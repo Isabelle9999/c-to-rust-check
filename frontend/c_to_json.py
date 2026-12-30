@@ -264,6 +264,14 @@ _LIB_PROTOS: dict[str, tuple[object, list[object], str]] = {
     "trunc": ("double", ["double"], "7.12.9.8"),
     "fmod": ("double", ["double", "double"], "7.12.10.1"),
     "fma": ("double", ["double", "double", "double"], "7.12.13.1"),
+    "fabsf": ("float", ["float"], "7.12.7.2"),
+    "sqrtf": ("float", ["float"], "7.12.7.5"),
+    "ceilf": ("float", ["float"], "7.12.9.1"),
+    "floorf": ("float", ["float"], "7.12.9.2"),
+    "roundf": ("float", ["float"], "7.12.9.6"),
+    "truncf": ("float", ["float"], "7.12.9.8"),
+    "fmodf": ("float", ["float", "float"], "7.12.10.1"),
+    "fmaf": ("float", ["float", "float", "float"], "7.12.13.1"),
     "pow": ("double", ["double", "double"], "7.12.7.4"),
     # the library's own checks, declared only by a library unit
     "__lib_nonnull": ("void", [_CVOIDP], "7.1.4"),
@@ -1579,7 +1587,7 @@ class Exporter:
         result: dict = {
             "file": os.path.basename(paths[0]),
             "functions": funcs,
-            "schema_version": 29,
+            "schema_version": 30,
         }
         # one called before its declaration is left out, so validate rejects
         # the call as undeclared (UnknownFunction); one in C is a function

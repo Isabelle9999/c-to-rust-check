@@ -15,13 +15,21 @@
 
 /* 7.12.7, 7.12.9, 7.12.10, 7.12.13 */
 double fabs(double);
+float fabsf(float);
 double pow(double, double);
 double sqrt(double);
+float sqrtf(float);
 double ceil(double);
+float ceilf(float);
 double floor(double);
+float floorf(float);
 double round(double);
+float roundf(float);
 double trunc(double);
+float truncf(float);
 double fmod(double, double);
+float fmodf(float, float);
 double fma(double, double, double);
+float fmaf(float, float, float);
 
 #endif

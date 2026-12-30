@@ -107,20 +107,20 @@ fuel: 1000000
 
 - unmarked UB: 75
 - pass, unmarked UB in detection mode: 75
-- pass: 735
+- pass: 891
 - fail: 0
-- rejected: 223
+- rejected: 67
 - trapped: 0
 - out of fuel: 1
 - resource (memory): 0
 - has_ub: 44
 - no vectors: 1
 
-pass fraction, non-UB vectors: 735/957 (76.8%)
+pass fraction, non-UB vectors: 891/957 (93.1%)
 
-pass fraction, non-UB vectors of test cases not rejected: 735/736 (99.9%)
+pass fraction, non-UB vectors of test cases not rejected: 891/892 (99.9%)
 
-test cases passing every non-UB vector: 63/64 (98.4%)
+test cases passing every non-UB vector: 67/68 (98.5%)
 
 ## Rejections
 
@@ -130,9 +130,6 @@ test cases passing every non-UB vector: 63/64 (98.4%)
 | RejectUnsupported(abort undeclared) | 1 | 5 |
 | RejectUnsupported(include <alloca.h>) | 1 | 1 |
 | RejectUnsupported(math.h's expf) | 1 | 5 |
-| RejectUnsupported(math.h's fabsf) | 1 | 66 |
-| RejectUnsupported(math.h's floorf) | 1 | 80 |
-| RejectUnsupported(math.h's sqrtf) | 2 | 10 |
 | RejectUnsupported(struct or union defined in a block) | 3 | 34 |
 | RejectVLA | 2 | 9 |
 | TypeError TypeError.BadFormat "printf" "%llx: argument 2 does not have the type it takes" | 1 | 5 |
@@ -611,152 +608,152 @@ test cases passing every non-UB vector: 63/64 (98.4%)
 | hex2bin_lib | 3.json | pass |  | 788 |  |
 | hex2bin_lib | 4.json | pass |  | 1796 |  |
 | hex2bin_lib | 5.json | pass |  | 662 |  |
-| hsl_to_rgb_lib | 1.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 10.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 11.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 12.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 13.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 14.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 15.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 16.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 17.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 18.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 19.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 2.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 20.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 21.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 22.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 23.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 24.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 25.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 26.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 27.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 28.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 29.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 3.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 30.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 31.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 32.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 33.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 34.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 35.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 36.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 37.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 38.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 39.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 4.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 40.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 41.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 42.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 43.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 44.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 45.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 46.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 47.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 48.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 49.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 5.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 50.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 51.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 52.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 53.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 54.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 55.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 56.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 57.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 58.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 59.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 6.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 60.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 61.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 62.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 63.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 64.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 65.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 66.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 7.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 8.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsl_to_rgb_lib | 9.json | rejected | RejectUnsupported(math.h's fabsf) |  |  |
-| hsv_to_rgb_lib | 1.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 10.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 11.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 12.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 13.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 14.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 15.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 16.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 17.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 18.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 19.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 2.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 20.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 21.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 22.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 23.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 24.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 25.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 26.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 27.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 28.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 29.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 3.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 30.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 31.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 32.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 33.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 34.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 35.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 36.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 37.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 38.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 39.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 4.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 40.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 41.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 42.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 43.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 44.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 45.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 46.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 47.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 48.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 49.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 5.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 50.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 51.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 52.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 53.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 54.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 55.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 56.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 57.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 58.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 59.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 6.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 60.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 61.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 62.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 63.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 64.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 65.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 66.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 67.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 68.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 69.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 7.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 70.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 71.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 72.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 73.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 74.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 75.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 76.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 77.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 78.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 79.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 8.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 80.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
-| hsv_to_rgb_lib | 9.json | rejected | RejectUnsupported(math.h's floorf) |  |  |
+| hsl_to_rgb_lib | 1.json | pass |  | 354 |  |
+| hsl_to_rgb_lib | 10.json | pass |  | 373 |  |
+| hsl_to_rgb_lib | 11.json | pass |  | 373 |  |
+| hsl_to_rgb_lib | 12.json | pass |  | 385 |  |
+| hsl_to_rgb_lib | 13.json | pass |  | 385 |  |
+| hsl_to_rgb_lib | 14.json | pass |  | 385 |  |
+| hsl_to_rgb_lib | 15.json | pass |  | 379 |  |
+| hsl_to_rgb_lib | 16.json | pass |  | 379 |  |
+| hsl_to_rgb_lib | 17.json | pass |  | 379 |  |
+| hsl_to_rgb_lib | 18.json | pass |  | 382 |  |
+| hsl_to_rgb_lib | 19.json | pass |  | 382 |  |
+| hsl_to_rgb_lib | 2.json | pass |  | 354 |  |
+| hsl_to_rgb_lib | 20.json | pass |  | 382 |  |
+| hsl_to_rgb_lib | 21.json | pass |  | 385 |  |
+| hsl_to_rgb_lib | 22.json | pass |  | 385 |  |
+| hsl_to_rgb_lib | 23.json | pass |  | 385 |  |
+| hsl_to_rgb_lib | 24.json | pass |  | 373 |  |
+| hsl_to_rgb_lib | 25.json | pass |  | 385 |  |
+| hsl_to_rgb_lib | 26.json | pass |  | 379 |  |
+| hsl_to_rgb_lib | 27.json | pass |  | 382 |  |
+| hsl_to_rgb_lib | 28.json | pass |  | 385 |  |
+| hsl_to_rgb_lib | 29.json | pass |  | 385 |  |
+| hsl_to_rgb_lib | 3.json | pass |  | 354 |  |
+| hsl_to_rgb_lib | 30.json | pass |  | 354 |  |
+| hsl_to_rgb_lib | 31.json | pass |  | 370 |  |
+| hsl_to_rgb_lib | 32.json | pass |  | 370 |  |
+| hsl_to_rgb_lib | 33.json | pass |  | 370 |  |
+| hsl_to_rgb_lib | 34.json | pass |  | 370 |  |
+| hsl_to_rgb_lib | 35.json | pass |  | 370 |  |
+| hsl_to_rgb_lib | 36.json | pass |  | 370 |  |
+| hsl_to_rgb_lib | 37.json | pass |  | 370 |  |
+| hsl_to_rgb_lib | 38.json | pass |  | 370 |  |
+| hsl_to_rgb_lib | 39.json | pass |  | 370 |  |
+| hsl_to_rgb_lib | 4.json | pass |  | 354 |  |
+| hsl_to_rgb_lib | 40.json | pass |  | 385 |  |
+| hsl_to_rgb_lib | 41.json | pass |  | 385 |  |
+| hsl_to_rgb_lib | 42.json | pass |  | 385 |  |
+| hsl_to_rgb_lib | 43.json | pass |  | 376 |  |
+| hsl_to_rgb_lib | 44.json | pass |  | 385 |  |
+| hsl_to_rgb_lib | 45.json | pass |  | 385 |  |
+| hsl_to_rgb_lib | 46.json | pass |  | 379 |  |
+| hsl_to_rgb_lib | 47.json | pass |  | 379 |  |
+| hsl_to_rgb_lib | 48.json | pass |  | 379 |  |
+| hsl_to_rgb_lib | 49.json | pass |  | 379 |  |
+| hsl_to_rgb_lib | 5.json | pass |  | 354 |  |
+| hsl_to_rgb_lib | 50.json | pass |  | 354 |  |
+| hsl_to_rgb_lib | 51.json | pass |  | 370 |  |
+| hsl_to_rgb_lib | 52.json | pass |  | 370 |  |
+| hsl_to_rgb_lib | 53.json | pass |  | 370 |  |
+| hsl_to_rgb_lib | 54.json | pass |  | 370 |  |
+| hsl_to_rgb_lib | 55.json | pass |  | 379 |  |
+| hsl_to_rgb_lib | 56.json | pass |  | 373 |  |
+| hsl_to_rgb_lib | 57.json | pass |  | 370 |  |
+| hsl_to_rgb_lib | 58.json | pass |  | 373 |  |
+| hsl_to_rgb_lib | 59.json | pass |  | 385 |  |
+| hsl_to_rgb_lib | 6.json | pass |  | 370 |  |
+| hsl_to_rgb_lib | 60.json | pass |  | 385 |  |
+| hsl_to_rgb_lib | 61.json | pass |  | 376 |  |
+| hsl_to_rgb_lib | 62.json | pass |  | 385 |  |
+| hsl_to_rgb_lib | 63.json | pass |  | 373 |  |
+| hsl_to_rgb_lib | 64.json | pass |  | 373 |  |
+| hsl_to_rgb_lib | 65.json | pass |  | 385 |  |
+| hsl_to_rgb_lib | 66.json | pass |  | 385 |  |
+| hsl_to_rgb_lib | 7.json | pass |  | 370 |  |
+| hsl_to_rgb_lib | 8.json | pass |  | 370 |  |
+| hsl_to_rgb_lib | 9.json | pass |  | 373 |  |
+| hsv_to_rgb_lib | 1.json | pass |  | 364 |  |
+| hsv_to_rgb_lib | 10.json | pass |  | 402 |  |
+| hsv_to_rgb_lib | 11.json | pass |  | 402 |  |
+| hsv_to_rgb_lib | 12.json | pass |  | 406 |  |
+| hsv_to_rgb_lib | 13.json | pass |  | 406 |  |
+| hsv_to_rgb_lib | 14.json | pass |  | 406 |  |
+| hsv_to_rgb_lib | 15.json | pass |  | 410 |  |
+| hsv_to_rgb_lib | 16.json | pass |  | 410 |  |
+| hsv_to_rgb_lib | 17.json | pass |  | 410 |  |
+| hsv_to_rgb_lib | 18.json | pass |  | 414 |  |
+| hsv_to_rgb_lib | 19.json | pass |  | 414 |  |
+| hsv_to_rgb_lib | 2.json | pass |  | 364 |  |
+| hsv_to_rgb_lib | 20.json | pass |  | 414 |  |
+| hsv_to_rgb_lib | 21.json | pass |  | 415 |  |
+| hsv_to_rgb_lib | 22.json | pass |  | 415 |  |
+| hsv_to_rgb_lib | 23.json | pass |  | 415 |  |
+| hsv_to_rgb_lib | 24.json | pass |  | 402 |  |
+| hsv_to_rgb_lib | 25.json | pass |  | 406 |  |
+| hsv_to_rgb_lib | 26.json | pass |  | 410 |  |
+| hsv_to_rgb_lib | 27.json | pass |  | 414 |  |
+| hsv_to_rgb_lib | 28.json | pass |  | 415 |  |
+| hsv_to_rgb_lib | 29.json | pass |  | 415 |  |
+| hsv_to_rgb_lib | 3.json | pass |  | 364 |  |
+| hsv_to_rgb_lib | 30.json | pass |  | 364 |  |
+| hsv_to_rgb_lib | 31.json | pass |  | 398 |  |
+| hsv_to_rgb_lib | 32.json | pass |  | 398 |  |
+| hsv_to_rgb_lib | 33.json | pass |  | 398 |  |
+| hsv_to_rgb_lib | 34.json | pass |  | 398 |  |
+| hsv_to_rgb_lib | 35.json | pass |  | 398 |  |
+| hsv_to_rgb_lib | 36.json | pass |  | 398 |  |
+| hsv_to_rgb_lib | 37.json | pass |  | 398 |  |
+| hsv_to_rgb_lib | 38.json | pass |  | 398 |  |
+| hsv_to_rgb_lib | 39.json | pass |  | 398 |  |
+| hsv_to_rgb_lib | 4.json | pass |  | 364 |  |
+| hsv_to_rgb_lib | 40.json | pass |  | 398 |  |
+| hsv_to_rgb_lib | 41.json | pass |  | 406 |  |
+| hsv_to_rgb_lib | 42.json | pass |  | 414 |  |
+| hsv_to_rgb_lib | 43.json | pass |  | 398 |  |
+| hsv_to_rgb_lib | 44.json | pass |  | 398 |  |
+| hsv_to_rgb_lib | 45.json | pass |  | 402 |  |
+| hsv_to_rgb_lib | 46.json | pass |  | 415 |  |
+| hsv_to_rgb_lib | 47.json | pass |  | 415 |  |
+| hsv_to_rgb_lib | 48.json | pass |  | 415 |  |
+| hsv_to_rgb_lib | 49.json | pass |  | 410 |  |
+| hsv_to_rgb_lib | 5.json | pass |  | 364 |  |
+| hsv_to_rgb_lib | 50.json | pass |  | 410 |  |
+| hsv_to_rgb_lib | 51.json | pass |  | 410 |  |
+| hsv_to_rgb_lib | 52.json | pass |  | 410 |  |
+| hsv_to_rgb_lib | 53.json | pass |  | 364 |  |
+| hsv_to_rgb_lib | 54.json | pass |  | 398 |  |
+| hsv_to_rgb_lib | 55.json | pass |  | 398 |  |
+| hsv_to_rgb_lib | 56.json | pass |  | 415 |  |
+| hsv_to_rgb_lib | 57.json | pass |  | 415 |  |
+| hsv_to_rgb_lib | 58.json | pass |  | 415 |  |
+| hsv_to_rgb_lib | 59.json | pass |  | 415 |  |
+| hsv_to_rgb_lib | 6.json | pass |  | 398 |  |
+| hsv_to_rgb_lib | 60.json | pass |  | 415 |  |
+| hsv_to_rgb_lib | 61.json | pass |  | 415 |  |
+| hsv_to_rgb_lib | 62.json | pass |  | 415 |  |
+| hsv_to_rgb_lib | 63.json | pass |  | 415 |  |
+| hsv_to_rgb_lib | 64.json | pass |  | 415 |  |
+| hsv_to_rgb_lib | 65.json | pass |  | 415 |  |
+| hsv_to_rgb_lib | 66.json | pass |  | 402 |  |
+| hsv_to_rgb_lib | 67.json | pass |  | 402 |  |
+| hsv_to_rgb_lib | 68.json | pass |  | 406 |  |
+| hsv_to_rgb_lib | 69.json | pass |  | 406 |  |
+| hsv_to_rgb_lib | 7.json | pass |  | 398 |  |
+| hsv_to_rgb_lib | 70.json | pass |  | 415 |  |
+| hsv_to_rgb_lib | 71.json | pass |  | 398 |  |
+| hsv_to_rgb_lib | 72.json | pass |  | 398 |  |
+| hsv_to_rgb_lib | 73.json | pass |  | 402 |  |
+| hsv_to_rgb_lib | 74.json | pass |  | 406 |  |
+| hsv_to_rgb_lib | 75.json | pass |  | 410 |  |
+| hsv_to_rgb_lib | 76.json | pass |  | 398 |  |
+| hsv_to_rgb_lib | 77.json | pass |  | 402 |  |
+| hsv_to_rgb_lib | 78.json | pass |  | 410 |  |
+| hsv_to_rgb_lib | 79.json | pass |  | 414 |  |
+| hsv_to_rgb_lib | 8.json | pass |  | 398 |  |
+| hsv_to_rgb_lib | 80.json | pass |  | 415 |  |
+| hsv_to_rgb_lib | 9.json | pass |  | 402 |  |
 | ima_parse_lib | r1.json | rejected | RejectUnsupported(struct or union defined in a block) |  |  |
 | ima_parse_lib | r2.json | rejected | RejectUnsupported(struct or union defined in a block) |  |  |
 | ima_parse_lib | r3.json | rejected | RejectUnsupported(struct or union defined in a block) |  |  |
@@ -1000,11 +997,11 @@ test cases passing every non-UB vector: 63/64 (98.4%)
 | next_double_lib | 75.json | pass |  | 143 |  |
 | next_double_lib | 8.json | pass |  | 143 |  |
 | next_double_lib | 9.json | pass |  | 143 |  |
-| normalize_lib | 1.json | rejected | RejectUnsupported(math.h's sqrtf) |  |  |
-| normalize_lib | 2.json | rejected | RejectUnsupported(math.h's sqrtf) |  |  |
-| normalize_lib | 3.json | rejected | RejectUnsupported(math.h's sqrtf) |  |  |
-| normalize_lib | 4.json | rejected | RejectUnsupported(math.h's sqrtf) |  |  |
-| normalize_lib | 5.json | rejected | RejectUnsupported(math.h's sqrtf) |  |  |
+| normalize_lib | 1.json | pass |  | 296 |  |
+| normalize_lib | 2.json | pass |  | 129 |  |
+| normalize_lib | 3.json | pass |  | 524 |  |
+| normalize_lib | 4.json | pass |  | 1208 |  |
+| normalize_lib | 5.json | pass |  | 2044 |  |
 | pow43_lib | 1.json | pass |  | 82 |  |
 | pow43_lib | 10.json | pass |  | 82 |  |
 | pow43_lib | 11.json | pass |  | 82 |  |
@@ -1119,11 +1116,11 @@ test cases passing every non-UB vector: 63/64 (98.4%)
 | synth_pair_lib | 1.json | pass |  | 49224 |  |
 | synth_pair_lib | 2.json | pass |  | 49518 |  |
 | synth_pair_lib | 3.json | pass |  | 49125 |  |
-| tfm_lib | 1.json | rejected | RejectUnsupported(math.h's sqrtf) |  |  |
-| tfm_lib | 2.json | rejected | RejectUnsupported(math.h's sqrtf) |  |  |
-| tfm_lib | 3.json | rejected | RejectUnsupported(math.h's sqrtf) |  |  |
-| tfm_lib | 4.json | rejected | RejectUnsupported(math.h's sqrtf) |  |  |
-| tfm_lib | 5.json | rejected | RejectUnsupported(math.h's sqrtf) |  |  |
+| tfm_lib | 1.json | pass |  | 342 |  |
+| tfm_lib | 2.json | pass |  | 342 |  |
+| tfm_lib | 3.json | pass |  | 766 |  |
+| tfm_lib | 4.json | pass |  | 1614 |  |
+| tfm_lib | 5.json | pass |  | 554 |  |
 | to_barycentric_lib | 1.json | pass |  | 561 |  |
 | to_barycentric_lib | 2.json | pass |  | 561 |  |
 | to_barycentric_lib | 3.json | pass |  | 561 |  |

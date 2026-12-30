@@ -732,12 +732,14 @@ def heapSig : HeapFn → CType × List Param
 
 -- C11 7.21.7: the character input and output functions, by name, 7.21.8.1's
 -- fread, 7.21.6's formatted ones, 7.22.4.4's exit, 7.22.1.3's and
--- 7.22.1.1's string to floating conversions, and 7.12's exact functions
+-- 7.22.1.1's string to floating conversions, and 7.12's exact functions, in
+-- double and in float
 inductive IoFn where
   | putchar | puts | fputs | fputc | putc | getchar | getc | fgetc | fgets | fread | exit_
   | printf | fprintf | sprintf | snprintf | scanf | fscanf | sscanf
   | strtod | strtof | atof
   | fabs | fma | sqrt | floor | ceil | trunc | round | fmod
+  | fabsf | fmaf | sqrtf | floorf | ceilf | truncf | roundf | fmodf
   deriving Repr, BEq
 
 def ioFn? : String → Option IoFn
@@ -770,6 +772,14 @@ def ioFn? : String → Option IoFn
   | "trunc"   => some .trunc
   | "round"   => some .round
   | "fmod"    => some .fmod
+  | "fabsf"   => some .fabsf
+  | "fmaf"    => some .fmaf
+  | "sqrtf"   => some .sqrtf
+  | "floorf"  => some .floorf
+  | "ceilf"   => some .ceilf
+  | "truncf"  => some .truncf
+  | "roundf"  => some .roundf
+  | "fmodf"   => some .fmodf
   | _         => none
 
 -- 7.21.6's: a prototype ending in an ellipsis
@@ -782,7 +792,8 @@ def libVariadic (n : String) : Bool := (ioFn? n).any (·.variadic)
 -- each one's own prototype (7.21.6.1p1 to 7.21.6.7p1, 7.21.7.1p1 to
 -- 7.21.7.9p1, 7.21.8.1p1, 7.22.4.4p1, 7.22.1.3p1, 7.22.1.1p1; fabs
 -- 7.12.7.2p1, sqrt 7.12.7.5p1, ceil 7.12.9.1p1, floor 7.12.9.2p1, round
--- 7.12.9.6p1, trunc 7.12.9.8p1, fmod 7.12.10.1p1, fma 7.12.13.1p1), FILE * a
+-- 7.12.9.6p1, trunc 7.12.9.8p1, fmod 7.12.10.1p1, fma 7.12.13.1p1, each
+-- one's float form in the same clause), FILE * a
 -- pointer to the incomplete struct __file, parameters named as the standard names them; 7.21.6's fixed
 -- ones, before the ellipsis
 def ioSig : IoFn → CType × List Param :=
@@ -791,6 +802,7 @@ def ioSig : IoFn → CType × List Param :=
   let cstr : CType := .ptr (.scalar mkCharType true) false
   let buf : CType := .ptr (.scalar mkCharType false) false
   let dbl : CType := .float true false
+  let flt : CType := .float false false
   fun
   | .printf   => (int, [⟨"format", cstr⟩])
   | .fprintf  => (int, [⟨"stream", file⟩, ⟨"format", cstr⟩])
@@ -819,6 +831,9 @@ def ioSig : IoFn → CType × List Param :=
   | .fabs | .sqrt | .floor | .ceil | .trunc | .round => (dbl, [⟨"x", dbl⟩])
   | .fmod    => (dbl, [⟨"x", dbl⟩, ⟨"y", dbl⟩])
   | .fma     => (dbl, [⟨"x", dbl⟩, ⟨"y", dbl⟩, ⟨"z", dbl⟩])
+  | .fabsf | .sqrtf | .floorf | .ceilf | .truncf | .roundf => (flt, [⟨"x", flt⟩])
+  | .fmodf   => (flt, [⟨"x", flt⟩, ⟨"y", flt⟩])
+  | .fmaf    => (flt, [⟨"x", flt⟩, ⟨"y", flt⟩, ⟨"z", flt⟩])
 
 -- a library function's prototype, by name
 def libSig? (n : String) : Option (CType × List Param) :=
