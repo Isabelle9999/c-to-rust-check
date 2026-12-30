@@ -89,7 +89,12 @@ then `abort`, which cost the five of `bin2hex_lib`.
   units finds an earlier unit's type of the same source tag and the same
   members; without it detection mode reported `aliasViolation`, J.2 37, for an
   access C allows, and the oracle would excuse a wrong translation by it. Two
-  types of one unit stay two, as C has them (6.7.2.3p5).
+  types of one unit stay two, as C has them (6.7.2.3p5). Where those two are
+  alike, C has the other unit's type compatible with both, which one name
+  cannot be: it is one with only one of them, and a read of the other's object
+  is still a false `aliasViolation` in detection mode (`docs/semantics.md`
+  §5.19). Making the two one instead would hide a real violation inside their
+  unit.
 - **Enumerations have no scopes**, and what would need them is rejected: a tag
   defined twice in the file, or a constant that hides or repeats a name.
   Before, the first definition was silently kept, a wrong value.

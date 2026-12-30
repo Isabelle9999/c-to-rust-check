@@ -3193,7 +3193,9 @@ translation units, which the front end links by name into one program
   later unit defined as an earlier unit's of the same source tag, in a block
   or at file scope in either, is that type too, a pointer to itself read as
   one to it, so an access through the other's type is allowed (6.5p7).  Two
-  types of one unit are never one.
+  types of one unit are never one, so where a unit has two of one source tag
+  with the same members, the other unit's is one with only one of them,
+  though C has it compatible with both (below).
   `compatible` compares tags by name, so a header's types shared by two
   units are compatible and two units' different `struct s` are not: an
   external object declared through each is `ConflictingTypes`.
@@ -3243,7 +3245,9 @@ length's radix and suffix); and rejects declarations incompatible across
 units, through a function's type and a struct tag's, two definitions, a
 call only another unit declares, and `int b[1 + 2]` against `int b[3]`;
 and reads one unit's object through the other's block or file-scope `T`,
-alike and allowed in both modes, or of other members and `aliasViolation`.
+alike and allowed in both modes, or of other members and `aliasViolation`,
+and where one unit has two alike, in either unit, the value and the false
+`aliasViolation` of the list below.
 `oracleCases`
 gains 12 programs against gcc and clang, 6 accepted (a forward call,
 mutual recursion, a block-scope prototype, static and static inline
@@ -3283,8 +3287,10 @@ enumeration value that is a constant expression other than an integer
 literal is compared across units as spelled, so two compatible definitions
 spelled apart are two types.  So are two units' block tags whose members
 point to a type defined after them, as two structs that point to each other;
-one read before a file-scope tag of its name that is another type; and one
-whose source tag some unit leaves incomplete.  Detection mode then gives
+one read before a file-scope tag of its name that is another type; one
+whose source tag some unit leaves incomplete; and, where one unit has two
+block or file-scope types of one tag and the same members, all but one of
+them.  Detection mode then gives
 `aliasViolation` where one unit reads the other's object, which C allows
 (6.2.7p1).  A function of internal linkage its unit does
 not define, used in `sizeof`'s operand, which 6.9p3 allows, is rejected

@@ -7752,6 +7752,25 @@ private def runLink : IO Unit := do
       ("b.c", "int g(void *q) { struct T { int v; int x; }; struct T *p = q; struct T b = *p; return b.v; }")] [] true with
   | .trapped .aliasViolation _ => pure ()
   | r => throw (IO.userError s!"link: another struct T: expected aliasViolation, got {repr r}")
+  -- not supported: two alike in one unit, blocks' or the file's, in either
+  -- unit. the other unit's is one with only one of them, so a read C allows
+  -- (6.2.7p1), gcc and clang giving the value, traps in detection mode
+  let h := "static int h(void) { "
+  let f := "int f(void) { " ++ two ++ " a = {5, 3}; return 100 * g(&a) + h("
+  let g := "(void *q) { " ++ two ++ "; " ++ get
+  for (a, b, v) in [
+      (call ++ h ++ two ++ " a = {4, 2}; return g(&a); }\n" ++ f ++ "); }", "int g" ++ g, (5342 : Int)),
+      (call ++ two ++ ";\n" ++ h ++ "struct T a = {4, 2}; return g(&a); }\n" ++ f ++ "); }", "int g" ++ g, 5342),
+      (call ++ "int h(void *q);\n" ++ f ++ "&a); }", "int g" ++ g ++ "\nint h" ++ g, 5353)] do
+    match ← runSrcs [("a.c", a), ("b.c", b)] [] with
+    | .done (some (.int _ v')) =>
+      if v' != v then throw (IO.userError s!"link: {a} | {b}: expected {v}, got {v'}")
+    | r => throw (IO.userError s!"link: {a} | {b}: expected {v}, got {repr r}")
+    match ← runSrcs [("a.c", a), ("b.c", b)] [] true with
+    | .trapped .aliasViolation (some l) =>
+      if l.file != some "b.c" then
+        throw (IO.userError s!"link: {a} | {b}: expected aliasViolation in b.c, got {repr l}")
+    | r => throw (IO.userError s!"link: {a} | {b}: expected aliasViolation, got {repr r}")
   IO.println ("link: several translation units run as one program; internal names apart, external " ++
     "names one, a header's types one, incompatible declarations and two definitions rejected, " ++
     "locations name their file")
