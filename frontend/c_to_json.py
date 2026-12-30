@@ -810,6 +810,7 @@ class Exporter:
         self._plist = 0  # depth of parameter lists being read
         self._tscopes: list[dict[str, dict[str, Any]]] = []  # tags, file's first
         self._ntags: dict[int, str] = {}  # struct or union node → its emitted tag
+        self._nenums: dict[int, str] = {}  # enum node → its tag
         self._btags: dict[tuple, str] = {}  # block tag's place → its name, program
         self._nth: dict[tuple, int] = {}  # tags declared at a place, this unit
         self._func_name = ""  # the function being read
@@ -956,17 +957,28 @@ class Exporter:
     def _register_enum(self, node: c_ast.Enum, coord: object) -> str:
         """Process an enum definition; register members; return tag name.
         An explicit value is emitted as its expression, which the importer
-        evaluates as an integer constant expression."""
+        evaluates as an integer constant expression. A node is read once, as
+        a struct's. Tags and constants are the whole file's, so a second
+        definition, or a constant that hides a name, is rejected."""
+        if id(node) in self._nenums:
+            return self._nenums[id(node)]
         tag = node.name or f"__anon{self._enum0 + len(self._enums)}"
         if tag in self._enums:
-            return tag
+            self._reject(
+                node.coord or coord,
+                f"RejectUnsupported(enumeration {tag} defined twice)",
+            )
+        self._nenums[id(node)] = tag
         members: list = []
         for e in node.values.enumerators if node.values else []:
-            if e.name in self._libs or (
-                e.name in self._ufn
+            if (
+                e.name in self._libs
+                or e.name in self._enum_consts
+                or self._resolve(e.name) is not None
+                or e.name in self._ufn
                 and (e.name in self._own or e.name not in _LIB_PROTOS)
             ):
-                # 6.7p3, or hiding a function (6.2.1p4)
+                # 6.7p3, or hiding another's declaration (6.2.1p4)
                 self._reject(
                     getattr(e, "coord", coord),
                     f"RejectUnsupported({e.name} declared as an enumeration constant)",
@@ -1516,6 +1528,8 @@ class Exporter:
         ps, pe = dict(parts[0]["structs"]), dict(parts[0]["enums"])
         consts = {m["name"] for ms in pe.values() for m in ms}
         tags = taken.union(*(set(p["structs"]) | set(p["enums"]) for p in parts))
+        # a tag some unit has incomplete keeps its name, which links the two
+        half = set().union(*(p["tags"] - set(p["structs"]) for p in parts))
         for part in parts[1:]:
             s: dict[str, str] = {}
             e: dict[str, str] = {}
@@ -1542,10 +1556,35 @@ class Exporter:
                             s[tag] = hit
                             continue
                         s.pop(tag, None)
-                    elif tag in ps:
-                        if _body({**ps[tag], "name": ""}) == body:
+                    elif (
+                        tag in ps
+                        and tag not in s
+                        and _body({**ps[tag], "name": ""}) == body
+                    ):
+                        continue
+                    else:
+                        # an earlier one of its source tag that no other type
+                        # of this unit is, a pointer to itself read as to it
+                        src = self._names.get(tag, tag)
+                        own = {s.get(t, t) for t in part["tags"] - {tag}}
+                        hit = next(
+                            (
+                                t
+                                for t in ([s[tag]] if tag in s else ps)
+                                if (tag in ps or tag not in half)
+                                and self._names.get(t, t) == src
+                                and t not in own
+                                and _body({**ps[t], "name": ""})
+                                == _body(_retag({**d, "name": ""}, {**s, tag: t}, e, c))
+                            ),
+                            None,
+                        )
+                        if hit is not None:
+                            s[tag] = hit
                             continue
-                        s[tag] = fresh(tag, tags)
+                        s.pop(tag, None)
+                        if tag in ps:
+                            s[tag] = fresh(tag, tags)
                     apart.add(tag)
                 for tag, ms in part["enums"].items():
                     if tag in apart:
@@ -1699,6 +1738,7 @@ class Exporter:
         self._enum_consts = set()
         self._structs = {}
         self._tscopes, self._ntags, self._nth = [{}], {}, {}
+        self._nenums = {}
         self._anon_tags: set[str] = set()
         self._asserts = []
         # the pack value in effect, and those push saved
@@ -1794,6 +1834,7 @@ class Exporter:
             "fdecls": {self._ren.get(n, n): d for n, d in self._fdecls.items()},
             "enums": self._enums,
             "structs": self._structs,
+            "tags": set(self._ntags.values()),
             "asserts": self._asserts,
         }
 

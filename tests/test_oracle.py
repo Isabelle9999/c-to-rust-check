@@ -8109,9 +8109,12 @@ def test_abort_outcome(tmp_path: Path) -> None:
     vec = {"n": 101, "x": 0.0, "returns": 0.0}
     (d / "v.json").write_text(json.dumps({"lib_state_in": vec, "lib_state_out": vec}))
     dies = _says(d / "dies", _child(6), _NOT_MADE, 5)
+    segv = _says(d / "segv", _child(11), _NOT_MADE, 5)
     made = f'cp "{d}/v.json" "$o"\n' + _says(d / "made", _MADE, "", 0)
     for own, want in [
         (dies, (True, "fail")),
+        # another signal is not the abort
+        (segv, (False, "the C: crash SIGABRT, not crash SIGSEGV")),
         (made, (False, "the C: crash SIGABRT, not returned")),
     ]:
         Path(exe).write_text(

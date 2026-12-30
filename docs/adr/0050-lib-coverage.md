@@ -84,7 +84,15 @@ then `abort`, which cost the five of `bin2hex_lib`.
   included, which a pointer in an earlier block would silently point to. Two
   sibling blocks' `T`s would need the rename in any case. The name comes from
   the tag's place in its file, so a header's function gives two units one
-  name, and the merge of units needs no rule of its own.
+  name.
+- **Alike in two units is one type** (6.2.7p1), a block's tag too. The merge of
+  units finds an earlier unit's type of the same source tag and the same
+  members; without it detection mode reported `aliasViolation`, J.2 37, for an
+  access C allows, and the oracle would excuse a wrong translation by it. Two
+  types of one unit stay two, as C has them (6.7.2.3p5).
+- **Enumerations have no scopes**, and what would need them is rejected: a tag
+  defined twice in the file, or a constant that hides or repeats a name.
+  Before, the first definition was silently kept, a wrong value.
 - **Selection and iteration statements are scopes** of their own, beside
   their substatements (6.8.4p3, 6.8.5p5). For names this made no difference,
   since no declaration but a `for`'s stands outside a substatement; a tag can

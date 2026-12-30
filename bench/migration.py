@@ -1905,6 +1905,9 @@ def confirm(r: Runner, exe: str, case: str, crate: str, p: Repro) -> tuple[bool,
         x = Input("repro", [], files[".bin"], p.state)
         c = run_input(exe, case, r, x, p.name())
         why = check_c(r, c, p.cs, p.at)[0]
+        if c.outcome == p.cs[0].kind == "crash" and c.why != p.cs[0].why:
+            # an abort is defined, so another signal is not it
+            why = f"{p.cs[0].says()}, not crash {c.why}"
         if why:
             return False, f"the C: {why}"
         if c.outcome == "unread":

@@ -3566,7 +3566,170 @@ def test_block_tags(tmp_path: Any) -> None:
     assert used["o"] == {"t": {"struct": "T_3"}}
 
 
+# two units' types of one source tag, and the emitted name of each T
+_TWO_INTS = "struct T { int v; int w; }"
+_ALIKE_TAGS = [
+    # 6.2.7p1: alike at two places, in two blocks or one at file scope
+    (
+        f"void f(void) {{ {_TWO_INTS} a; }}",
+        f"void g(void) {{ {_TWO_INTS} b; }}",
+        {"a": "T_1", "b": "T_1"},
+    ),
+    (
+        f"{_TWO_INTS}; void f(void) {{ struct T a; }}",
+        f"void g(void) {{ {_TWO_INTS} b; }}",
+        {"a": "T", "b": "T"},
+    ),
+    (
+        f"void f(void) {{ {_TWO_INTS} a; }}",
+        f"{_TWO_INTS}; void g(void) {{ struct T b; }}",
+        {"a": "T_1", "b": "T_1"},
+    ),
+    # the first's file-scope T another type
+    (
+        f"struct T {{ char c; }}; void f(void) {{ struct T z; {{ {_TWO_INTS} a; }} }}",
+        f"{_TWO_INTS}; void g(void) {{ struct T b; }}",
+        {"z": "T", "a": "T_1", "b": "T_1"},
+    ),
+    # through its own pointer, and a member's type
+    (
+        "void f(void) { struct T { struct T *n; } a; }",
+        "void g(void) { struct T { struct T *n; } b; }",
+        {"a": "T_1", "b": "T_1"},
+    ),
+    (
+        "void f(void) { struct T { struct U { int v; } u; } a; }",
+        "void g(void) { struct T { struct U { int v; } u; } b; }",
+        {"a": "T_1", "b": "T_1"},
+    ),
+    # two types of one unit are two, and so are those that differ
+    (
+        f"void f(void) {{ {_TWO_INTS} a; }}",
+        f"void g(void) {{ {{ {_TWO_INTS} b; }} {{ {_TWO_INTS} c; }} }}",
+        {"a": "T_1", "b": "T_1", "c": "T_3"},
+    ),
+    (
+        f"{_TWO_INTS}; void f(void) {{ struct T a; }}",
+        f"struct T; void g(void) {{ struct T *o; {{ {_TWO_INTS} b; }} }}",
+        {"a": "T", "o": "T", "b": "T_1"},
+    ),
+    # an enumeration T in another block beside them
+    (
+        f"{_TWO_INTS}; void f(void) {{ struct T a; }}",
+        f"{_TWO_INTS}; void g(void) {{ struct T b; {{ {_TWO_INTS} c; }} }}\n"
+        "int h(void) { return sizeof(enum T { A }); }",
+        {"a": "T", "b": "T", "c": "T_1"},
+    ),
+    (
+        f"void f(void) {{ {_TWO_INTS} a; }}",
+        "void g(void) { struct T { int v; int x; } b; }",
+        {"a": "T_1", "b": "T_2"},
+    ),
+    (
+        "void f(void) { struct T { int v; } a; }",
+        "void g(void) { union T { int v; } b; }",
+        {"a": "T_1", "b": "T_2"},
+    ),
+    # a T the first has only incomplete is the second's
+    (
+        f"struct T; void f(void) {{ struct T *o; {{ {_TWO_INTS} a; }} }}",
+        f"{_TWO_INTS}; void g(void) {{ struct T b; }}",
+        {"o": "T", "a": "T_1", "b": "T"},
+    ),
+]
+
+
+def test_block_tags_alike(tmp_path: Any) -> None:
+    """Two units' types of one tag, defined alike, are one type (C11
+    6.2.7p1) wherever each is declared; two of one unit stay two."""
+    for a, b, want in _ALIKE_TAGS:
+        (tmp_path / "a.c").write_text(a + "\n")
+        (tmp_path / "b.c").write_text(b + "\n")
+        got = {}
+        stack = [_export(tmp_path / "a.c", tmp_path / "b.c")["functions"]]
+        while stack:
+            n = stack.pop()
+            if isinstance(n, dict):
+                if n.get("kind") == "decl":
+                    ty = n["type"]
+                    got[n["name"]] = ty.get("ptr", ty)["struct"]
+                stack.extend(n.values())
+            elif isinstance(n, list):
+                stack.extend(n)
+        assert got == want, (a, b)
+
+
+_BLOCK_ENUMS = (
+    "int g(void) { struct S { enum K { X = 3, Y } e, h; } s = {X, Y}; return s.e; }\n"
+    "int f(int k) { enum { A = 1, B } x = A, y = B; int X = k; return X + x + y; }\n"
+    "int Y;\n"
+    "int h(void) { return Y; }\n"
+)
+
+
+def test_block_enums(tmp_path: Any) -> None:
+    """An enumeration defined in a block is one type to all its declarators;
+    a later local or file-scope object hides its constants."""
+    (tmp_path / "t.c").write_text(_BLOCK_ENUMS)
+    data = _export(tmp_path / "t.c")
+    assert [e["name"] for e in data["enums"]] == ["K", "__anon1"]
+    types = [f["type"] for f in data["structs"][0]["fields"]]
+    assert types == [{"enum": "K"}] * 2
+    f, h = (next(x for x in data["functions"] if x["name"] == n) for n in "fh")
+    decls = [json.dumps(s["type"]) for s in f["body"] if s.get("kind") == "decl"]
+    assert decls == ['{"enum": "__anon1"}'] * 2 + ['"int"']
+    assert '"enumconst", "name": "X"' not in json.dumps(f)
+    assert h["body"][0]["value"] == {"kind": "var", "name": "Y"}
+
+
 _BLOCK_TAG_REJECTS = [
+    # an enumeration's tag and constants are the whole file's: another
+    # definition, or a constant that hides a name, C has as another
+    (
+        "int f(int r) { { struct S { enum K { X = 3 } e; } s = {X}; r = s.e; }\n"
+        "  { struct S { enum K { X = 9 } e; } s = {X}; r += 100 * s.e; } return r; }",
+        "2:16: RejectUnsupported(enumeration K defined twice)",
+    ),
+    (
+        "int f(int r) { { struct S { enum { X = 3 } e; } s = {X}; r = s.e; }\n"
+        "  { struct S { enum { X = 9 } e; } s = {X}; r += 100 * s.e; } return r; }",
+        "2:23: RejectUnsupported(X declared as an enumeration constant)",
+    ),
+    (
+        "int g(void) { struct S { enum K { X = 3 } e; } s = {X}; return s.e; }\n"
+        "int f(void) { struct S { enum K { X = 9 } e; } s = {X}; return s.e; }",
+        "2:26: RejectUnsupported(enumeration K defined twice)",
+    ),
+    (
+        "int f(int r) { { enum K { X = 3 } e = X; r = e; }\n"
+        "  { enum K { X = 9 } e = X; r += 100 * e; } return r; }",
+        "2:5: RejectUnsupported(enumeration K defined twice)",
+    ),
+    (
+        "int f(int r) { { struct S { enum { X = 3 } e; int a[X]; } s = {X, {0}}; r = s.e; }\n"
+        "  { struct S { enum { X = 9 } e; int a[X]; } s = {X, {0}}; s.a[8] = 1; r += s.a[8]; }\n"
+        "  return r; }",
+        "2:23: RejectUnsupported(X declared as an enumeration constant)",
+    ),
+    (
+        "int X = 7;\n"
+        "int f(void) { struct S { enum { X = 3 } e; } s = {X}; return X * 10 + s.e; }",
+        "2:33: RejectUnsupported(X declared as an enumeration constant)",
+    ),
+    (
+        "int f(int X) { { struct S { enum { X = 3 } e; } s = {X}; return s.e; } }",
+        "1:36: RejectUnsupported(X declared as an enumeration constant)",
+    ),
+    (
+        "enum E { X = 7 };\n"
+        "int f(void) { struct S { enum { X = 3 } e; } s = {X}; return s.e; }",
+        "2:33: RejectUnsupported(X declared as an enumeration constant)",
+    ),
+    (
+        "int g(void) { struct S { enum { X = 3 } e; } s = {X}; return s.e; }\n"
+        "enum E { X = 7 };",
+        "2:10: RejectUnsupported(X declared as an enumeration constant)",
+    ),
     # 6.7.2.3p1: defined once in a scope, a member's definition in it too
     (
         "int f(void) { struct T { int x; }; struct T { int x; }; return 0; }",

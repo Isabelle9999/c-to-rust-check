@@ -957,6 +957,8 @@ stored by its own rules, not as `*` of an address: §5.17.
   is not one to a `T` the file defines later.  A tag is in scope in its
   own members.  A type is read in the order of the text where an array
   length, an arm of `?:` or an `offsetof` declares a tag.
+  Enumerations have no scopes: a tag and constants a block defines are the
+  whole file's, so a second one is rejected (below), never read as the first.
 - **What is emitted.**  A named tag a block declares is always emitted
   under a fresh name, `T_1` and so on, no name or tag of any unit, and
   `names` maps it to the source's (§5.19), so `structs` holds every type of
@@ -975,12 +977,18 @@ stored by its own rules, not as `*` of an address: §5.17.
   as gcc and clang have it (p5), and an object of a tag its scope never
   completes, or used past its block, is of an incomplete type
   (`IncompleteType`, or the importer's error, which gives the emitted name).
+  A second definition of an enumeration's tag anywhere in the file is
+  `enumeration K defined twice`, and an enumeration constant named as
+  another, or as an object or a parameter visible there, is `X declared as
+  an enumeration constant`.
 
 Tests: `tests/locations/block_tags.c` (`runBlockTags`): 13 cases with gcc's
 and clang's values at `-O0` and `-O2`, in both modes, by the source and by
 the elaborated render read back, and 13 programs C rejects, each for its
 reason; `tests/test_frontend.py::test_block_tags`, the tags emitted, and
-`::test_block_tag_rejects`, each rejection at its place.  The corpus
+`::test_block_tag_rejects`, each rejection at its place, and
+`::test_block_enums`, a block's enumeration of several declarators and a
+later object that hides its constant.  The corpus
 program `block_tags`, on 105 inputs: a `struct pair` of other members in
 each of two sibling blocks, a `struct cell` that hides the file's, whose
 size and members are back after the block, an untagged union over an
@@ -992,7 +1000,9 @@ and a static of a block's type that counts calls.
 a tag alone in a `for`'s first clause (`RejectUnsupported(Struct)`,
 6.8.5p3), where one declared with an object is accepted, as gcc and clang
 do; a tag alone with a qualifier or a storage class in a block, on whose
-meaning gcc and clang differ (`const struct T;`).  Not checked: C rejects an
+meaning gcc and clang differ (`const struct T;`); in a block, a struct's
+member or not, an enumeration whose tag another in the file has, or with a
+constant that hides or repeats a name (6.2.1p4), which C allows.  Not checked: C rejects an
 object or a `sizeof` of a tag completed only later in the scope, which is
 read here as the finished type.  Also not yet supported: anonymous
 members (rejected by the front end),
@@ -3179,9 +3189,11 @@ translation units, which the front end links by name into one program
   merged, given by its place in its file, so a function in a header two
   units include has one name for its type in both, and the merge finds the
   definitions alike; where a macro makes them differ, the later one is
-  renamed as any other, `names` still giving the source's tag.  Two units'
-  block tags defined alike at two places are two types, though C has them
-  compatible (6.2.7p1).
+  renamed as any other, `names` still giving the source's tag.  A tag of a
+  later unit defined as an earlier unit's of the same source tag, in a block
+  or at file scope in either, is that type too, a pointer to itself read as
+  one to it, so an access through the other's type is allowed (6.5p7).  Two
+  types of one unit are never one.
   `compatible` compares tags by name, so a header's types shared by two
   units are compatible and two units' different `struct s` are not: an
   external object declared through each is `ConflictingTypes`.
@@ -3229,7 +3241,9 @@ the header; a tag spelled two compatible ways in two units as one type
 (an enumerator's value given or implicit, a member through a typedef, a
 length's radix and suffix); and rejects declarations incompatible across
 units, through a function's type and a struct tag's, two definitions, a
-call only another unit declares, and `int b[1 + 2]` against `int b[3]`.
+call only another unit declares, and `int b[1 + 2]` against `int b[3]`;
+and reads one unit's object through the other's block or file-scope `T`,
+alike and allowed in both modes, or of other members and `aliasViolation`.
 `oracleCases`
 gains 12 programs against gcc and clang, 6 accepted (a forward call,
 mutual recursion, a block-scope prototype, static and static inline
@@ -3241,7 +3255,8 @@ the two definitions 6.7.6.3p15 refuses).
 unit read as its hand-expanded text is, with a guarded header included
 twice, macros, `#if`, a literal and a designator from macros, both pragma
 forms and a trigraph directive), `::test_preprocess_rejects`,
-`::test_link_units`, `::test_link_rejects` and `::test_link_source_names`
+`::test_link_units`, `::test_block_tags_alike` (the tags two units' types
+are given), `::test_link_rejects` and `::test_link_source_names`
 (the `names` object), and
 `tests/test_oracle.py::test_harness_several_units`, the native harness
 building a program of two units, and `::test_crun_source_names`, a trap
@@ -3266,7 +3281,12 @@ declaration completes.  Two units with one file name in different
 directories read their locations as one file's.  A tag's length, width or
 enumeration value that is a constant expression other than an integer
 literal is compared across units as spelled, so two compatible definitions
-spelled apart are two types.  A function of internal linkage its unit does
+spelled apart are two types.  So are two units' block tags whose members
+point to a type defined after them, as two structs that point to each other;
+one read before a file-scope tag of its name that is another type; and one
+whose source tag some unit leaves incomplete.  Detection mode then gives
+`aliasViolation` where one unit reads the other's object, which C allows
+(6.2.7p1).  A function of internal linkage its unit does
 not define, used in `sizeof`'s operand, which 6.9p3 allows, is rejected
 (`h not defined here`).
 
