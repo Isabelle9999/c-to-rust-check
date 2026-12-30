@@ -813,6 +813,7 @@ class Exporter:
         self._nenums: dict[int, str] = {}  # enum node → its tag
         self._btags: dict[tuple, str] = {}  # block tag's place → its name, program
         self._nth: dict[tuple, int] = {}  # tags declared at a place, this unit
+        self._places: dict[str, set] = {}  # anonymous tag → its places, program
         self._func_name = ""  # the function being read
         self._register: set[str] = set()  # register objects, this function
         self._lines: list[str] = []  # the preprocessed text, for designators
@@ -1043,6 +1044,10 @@ class Exporter:
                     f"RejectUnsupported(struct or union {tag} first declared in a parameter list)",
                 )
             self._anon_tags.add(tag)
+            at: Any = coord
+            key = (None, os.path.realpath(at.file), at.line, at.column)
+            self._nth[key] = n = self._nth.get(key, 0) + 1
+            self._places[tag] = {(*key, n)}
             t = {"tag": tag, "defined": False}
         tag = t["tag"]
         self._ntags[id(node)] = tag
@@ -1542,15 +1547,32 @@ class Exporter:
                         continue
                     body = _body(_retag({**d, "name": ""}, s, e, c))
                     if tag.startswith("__anon_s"):
-                        # an identical earlier anonymous one
-                        hit = s.get(tag) or next(
+                        # an identical earlier anonymous one that no other
+                        # type of this unit is, the one at its place first,
+                        # never one at the place of another alike
+                        at = self._places
+                        rest = part["tags"] - {tag}
+                        own = {s.get(t, t) for t in rest}
+                        theirs = {
+                            p
+                            for t in rest & set(at)
+                            if body
+                            == _body(
+                                _retag({**part["structs"][t], "name": ""}, s, e, c)
+                            )
+                            for p in at[t]
+                        }
+                        hit = s.get(tag) or min(
                             (
                                 t
                                 for t, x in ps.items()
                                 if t.startswith("__anon_s")
+                                and t not in own
+                                and not at[t] & theirs
                                 and _body({**x, "name": ""}) == body
                             ),
-                            None,
+                            key=lambda t: not at[t] & at[tag],
+                            default=None,
                         )
                         if hit is not None and _body({**ps[hit], "name": ""}) == body:
                             s[tag] = hit
@@ -1613,6 +1635,8 @@ class Exporter:
                             c[m["name"]] = fresh(m["name"])
                 if (s, e, c, apart) == state:
                     break
+            for tag in set(s) & set(self._places):
+                self._places[s[tag]] |= self._places[tag]
             for k in ("funcs", "statics", "asserts", "fdecls"):
                 part[k] = _retag(part[k], s, e, c)
             for tag, d in part["structs"].items():

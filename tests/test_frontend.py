@@ -3568,6 +3568,9 @@ def test_block_tags(tmp_path: Any) -> None:
 
 # two units' types of one source tag, and the emitted name of each T
 _TWO_INTS = "struct T { int v; int w; }"
+_TWO_ANON = "struct { int v; int w; }"
+_ALIKE_HEADER = "typedef struct { W v; int w; } A;\ntypedef struct { W v; int w; } B;\n"
+_ALIKE_INC = '#include "h.h"\n'
 _ALIKE_TAGS = [
     # 6.2.7p1: alike at two places, in two blocks or one at file scope
     (
@@ -3636,12 +3639,42 @@ _ALIKE_TAGS = [
         f"{_TWO_INTS}; void g(void) {{ struct T b; }}",
         {"o": "T", "a": "T_1", "b": "T"},
     ),
+    # untagged: each of the header's two its own in both units, one more
+    # alike before the include in either
+    (
+        f"#define W int\n{_ALIKE_INC} void f(void) {{ A a; B b; }}",
+        f"#define W int\n{_ALIKE_INC} void g(void) {{ B c; A d; }}",
+        {"a": "__anon_s0", "b": "__anon_s1", "c": "__anon_s1", "d": "__anon_s0"},
+    ),
+    (
+        f"#define W int\ntypedef {_TWO_ANON} E;\n{_ALIKE_INC} void f(void) {{ E a; B b; }}",
+        f"#define W int\n{_ALIKE_INC} void g(void) {{ A c; B d; }}",
+        {"a": "__anon_s0", "b": "__anon_s2", "c": "__anon_s1", "d": "__anon_s2"},
+    ),
+    (
+        f"#define W int\n{_ALIKE_INC} void f(void) {{ A a; B b; }}",
+        f"#define W int\ntypedef {_TWO_ANON} E;\n{_ALIKE_INC} void g(void) {{ E c; A d; }}",
+        {"a": "__anon_s0", "b": "__anon_s1", "c": "__anon_s2", "d": "__anon_s0"},
+    ),
+    # the header's of other members in the second, whose own are the first's
+    (
+        f"#define W int\n{_ALIKE_INC} void f(void) {{ A a; }}",
+        f"#define W long\n{_ALIKE_INC} void g(void) {{ A b; {_TWO_ANON} c; {_TWO_ANON} d; }}",
+        {"a": "__anon_s0", "b": "__anon_s2", "c": "__anon_s0", "d": "__anon_s1"},
+    ),
+    # two of a block are two
+    (
+        f"void f(void) {{ {_TWO_ANON} a; }}",
+        f"void g(void) {{ {_TWO_ANON} b; {_TWO_ANON} c; }}",
+        {"a": "__anon_s0", "b": "__anon_s0", "c": "__anon_s2"},
+    ),
 ]
 
 
 def test_block_tags_alike(tmp_path: Any) -> None:
     """Two units' types of one tag, defined alike, are one type (C11
     6.2.7p1) wherever each is declared; two of one unit stay two."""
+    (tmp_path / "h.h").write_text(_ALIKE_HEADER)
     for a, b, want in _ALIKE_TAGS:
         (tmp_path / "a.c").write_text(a + "\n")
         (tmp_path / "b.c").write_text(b + "\n")

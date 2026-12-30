@@ -94,7 +94,11 @@ then `abort`, which cost the five of `bin2hex_lib`.
   cannot be: it is one with only one of them, and a read of the other's object
   is still a false `aliasViolation` in detection mode (`docs/semantics.md`
   §5.19). Making the two one instead would hide a real violation inside their
-  unit.
+  unit. Untagged types follow the same rule. They were matched by their members
+  alone, so a later unit's alike ones all became one type: a header's `A` and
+  `B` were rejected as `ConflictingTypes`, and a real violation in that unit was
+  missed. Each is now matched first by its place in its file, which pairs a
+  header's types whatever else a unit declares.
 - **Enumerations have no scopes**, and what would need them is rejected: a tag
   defined twice in the file, or a constant that hides or repeats a name.
   Before, the first definition was silently kept, a wrong value.

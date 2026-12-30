@@ -7771,6 +7771,59 @@ private def runLink : IO Unit := do
       if l.file != some "b.c" then
         throw (IO.userError s!"link: {a} | {b}: expected aliasViolation in b.c, got {repr l}")
     | r => throw (IO.userError s!"link: {a} | {b}: expected aliasViolation, got {repr r}")
+  -- a header's two untagged structs alike stay two, each the same type in
+  -- both units, with one more alike before the include in either, or where
+  -- a macro makes the header's differ; gcc and clang give the values
+  let un := "struct { int v; int w; }"
+  let hdr := "typedef struct { W v; int w; } A;\ntypedef struct { W v; int w; } B;\n" ++
+    "int ga(A *p);\nint gb(B *p);\nint gv(void *q);"
+  let inc := "#include \"h.h\"\n"
+  let int := "#define W int\n"
+  let ext := "typedef " ++ un ++ " E;\n"
+  let fs := "int f(void) { A a = {3, 1}; B b = {3, 2}; return 100 * ga(&a) + gb(&b); }"
+  let gs := "int ga(A *p) { return p->v * 10 + p->w; }\nint gb(B *p) { return p->v * 10 + p->w; }"
+  let fv := "int f(void) { B b = {3, 2}; return gv(&b); }"
+  let gv := "int gv(void *q) { B *p = q; B b = *p; return b.v * 10 + p->w; }"
+  for (a, b, v) in [
+      (int ++ inc ++ fs, int ++ inc ++ gs, (3132 : Int)),
+      (int ++ ext ++ inc ++ fs, int ++ inc ++ gs, 3132),
+      (int ++ inc ++ fs, int ++ ext ++ inc ++ gs, 3132),
+      (int ++ inc ++ fv, int ++ inc ++ gv, 32),
+      (int ++ ext ++ inc ++ fv, int ++ inc ++ gv, 32),
+      (int ++ inc ++ fv, int ++ ext ++ inc ++ gv, 32),
+      (int ++ inc ++ "int f(void) { A a = {3, 2}; return gv(&a); }",
+        "#define W long\n" ++ inc ++ ext ++ "int gv(void *q) { E *p = q; E b = *p; return b.v * 10 + p->w; }", 32)] do
+    for d in [false, true] do
+      match ← runSrcs [("h.h", hdr), ("a.c", a), ("b.c", b)] [] d with
+      | .done (some (.int _ v')) =>
+        if v' != v then throw (IO.userError s!"link: {a} | {b} detect={d}: expected {v}, got {v'}")
+      | r => throw (IO.userError s!"link: {a} | {b} detect={d}: expected {v}, got {repr r}")
+  -- the header's A, one with the first unit's E, is not the last's E
+  for d in [false, true] do
+    match ← runSrcs [("h.h", hdr), ("a.c", ext ++ "int h(void);\nint f(void) { E e = {1, 0}; return e.v * 100 + h(); }"),
+        ("b.c", int ++ inc ++ gs), ("c.c", int ++ ext ++ inc ++ "int h(void) { A a = {3, 2}; return ga(&a); }")] [] d with
+    | .done (some (.int _ 132)) => pure ()
+    | r => throw (IO.userError s!"link: untagged in three units detect={d}: expected 132, got {repr r}")
+  -- two of one unit alike are two (6.7.2.3p5), whatever an earlier unit has:
+  -- a read through the other is undefined (6.5p7), an assignment invalid
+  let o := "int o(void) { " ++ un ++ " s = {1, 2}; return s.v; }"
+  let rd := "int f(void) { " ++ un ++ " a = {3, 2}; " ++ un ++ " *p = (void *)&a, b = *p; return b.v; }"
+  for fs in [[("b.c", rd)], [("a.c", o), ("b.c", rd)]] do
+    match ← runSrcs fs [] true with
+    | .trapped .aliasViolation _ => pure ()
+    | r => throw (IO.userError s!"link: {fs}: expected aliasViolation, got {repr r}")
+  let refused (fs : List (String × String)) (want : String) : IO Unit := do
+    let got ← try (do let r ← runSrcs fs []; pure s!"ran {repr r}") catch e => pure (toString e)
+    if (got.splitOn want).length < 2 then
+      throw (IO.userError s!"link: {fs}: expected {want}, got {got}")
+  let asg := "int f(void) { " ++ un ++ " a = {3, 2}; " ++ un ++ " b; b = a; return b.v; }"
+  refused [("b.c", asg)] "NotAssignable"
+  refused [("a.c", o), ("b.c", asg)] "NotAssignable"
+  -- not supported: with no header, one unit's untagged type is one with only
+  -- one of the other's two alike, though C has it compatible with both
+  refused [("a.c", "typedef " ++ un ++ " A;\nint ga(A *p);\nint gb(A *p);\n" ++
+      "int f(void) { A a = {3, 2}; return ga(&a) + gb(&a); }"),
+    ("b.c", "typedef " ++ un ++ " A;\ntypedef " ++ un ++ " B;\n" ++ gs)] "ConflictingTypes \"gb\""
   IO.println ("link: several translation units run as one program; internal names apart, external " ++
     "names one, a header's types one, incompatible declarations and two definitions rejected, " ++
     "locations name their file")

@@ -3192,10 +3192,13 @@ translation units, which the front end links by name into one program
   renamed as any other, `names` still giving the source's tag.  A tag of a
   later unit defined as an earlier unit's of the same source tag, in a block
   or at file scope in either, is that type too, a pointer to itself read as
-  one to it, so an access through the other's type is allowed (6.5p7).  Two
-  types of one unit are never one, so where a unit has two of one source tag
-  with the same members, the other unit's is one with only one of them,
-  though C has it compatible with both (below).
+  one to it, so an access through the other's type is allowed (6.5p7).  An
+  untagged type is matched the same way, first with the one declared at its
+  place in its file, so a header's two alike are the same two in every unit.
+  Two types of one unit are never one (6.7.2.3p5), so where a unit has two
+  of one source tag, or two untagged, with the same members, the other
+  unit's is one with only one of them, though C has it compatible with both
+  (below).
   `compatible` compares tags by name, so a header's types shared by two
   units are compatible and two units' different `struct s` are not: an
   external object declared through each is `ConflictingTypes`.
@@ -3247,7 +3250,10 @@ call only another unit declares, and `int b[1 + 2]` against `int b[3]`;
 and reads one unit's object through the other's block or file-scope `T`,
 alike and allowed in both modes, or of other members and `aliasViolation`,
 and where one unit has two alike, in either unit, the value and the false
-`aliasViolation` of the list below.
+`aliasViolation` of the list below; and calls and reads through a header's
+two untagged structs alike, with one more alike in either unit or in a
+third, at gcc's and clang's values in both modes, two of one unit still
+`aliasViolation` and `NotAssignable` whatever an earlier unit has.
 `oracleCases`
 gains 12 programs against gcc and clang, 6 accepted (a forward call,
 mutual recursion, a block-scope prototype, static and static inline
@@ -3289,10 +3295,11 @@ spelled apart are two types.  So are two units' block tags whose members
 point to a type defined after them, as two structs that point to each other;
 one read before a file-scope tag of its name that is another type; one
 whose source tag some unit leaves incomplete; and, where one unit has two
-block or file-scope types of one tag and the same members, all but one of
-them.  Detection mode then gives
+block or file-scope types of one tag, or untagged, and the same members,
+all but one of them.  Detection mode then gives
 `aliasViolation` where one unit reads the other's object, which C allows
-(6.2.7p1).  A function of internal linkage its unit does
+(6.2.7p1), and a function or object the units declare through two such
+types is `ConflictingTypes`.  A function of internal linkage its unit does
 not define, used in `sizeof`'s operand, which 6.9p3 allows, is rejected
 (`h not defined here`).
 
