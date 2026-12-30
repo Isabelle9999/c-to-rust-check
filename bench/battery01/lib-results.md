@@ -105,22 +105,22 @@ commit: 37960ee08a7c644ee66e29855eca33903f702e67
 
 fuel: 1000000
 
-- unmarked UB: 75
-- pass, unmarked UB in detection mode: 75
-- pass: 895
+- unmarked UB: 80
+- pass, unmarked UB in detection mode: 80
+- pass: 929
 - fail: 0
-- rejected: 62
+- rejected: 28
 - trapped: 0
 - out of fuel: 1
 - resource (memory): 0
 - has_ub: 45
 - no vectors: 1
 
-pass fraction, non-UB vectors: 895/957 (93.5%)
+pass fraction, non-UB vectors: 929/957 (97.1%)
 
-pass fraction, non-UB vectors of test cases not rejected: 895/896 (99.9%)
+pass fraction, non-UB vectors of test cases not rejected: 929/930 (99.9%)
 
-test cases passing every non-UB vector: 68/69 (98.6%)
+test cases passing every non-UB vector: 71/72 (98.6%)
 
 ## Rejections
 
@@ -129,7 +129,6 @@ test cases passing every non-UB vector: 68/69 (98.6%)
 | RejectUnsupported(ParseError) | 1 | 8 |
 | RejectUnsupported(abort undeclared) | 1 | 5 |
 | RejectUnsupported(include <alloca.h>) | 1 | 1 |
-| RejectUnsupported(struct or union defined in a block) | 3 | 34 |
 | RejectVLA | 2 | 9 |
 | TypeError TypeError.BadFormat "printf" "%llx: argument 2 does not have the type it takes" | 1 | 5 |
 
@@ -421,40 +420,40 @@ test cases passing every non-UB vector: 68/69 (98.6%)
 | flip_horizontal_lib | 3.json | pass |  | 1590 |  |
 | flip_horizontal_lib | 4.json | pass |  | 1513 |  |
 | flip_horizontal_lib | 5.json | pass |  | 1374 |  |
-| float2half_lib | 1.json | rejected | RejectUnsupported(struct or union defined in a block) |  |  |
-| float2half_lib | 10.json | rejected | RejectUnsupported(struct or union defined in a block) |  |  |
-| float2half_lib | 11.json | rejected | RejectUnsupported(struct or union defined in a block) |  |  |
-| float2half_lib | 12.json | rejected | RejectUnsupported(struct or union defined in a block) |  |  |
-| float2half_lib | 13.json | rejected | RejectUnsupported(struct or union defined in a block) |  |  |
-| float2half_lib | 14.json | rejected | RejectUnsupported(struct or union defined in a block) |  |  |
-| float2half_lib | 15.json | rejected | RejectUnsupported(struct or union defined in a block) |  |  |
-| float2half_lib | 16.json | rejected | RejectUnsupported(struct or union defined in a block) |  |  |
-| float2half_lib | 17.json | rejected | RejectUnsupported(struct or union defined in a block) |  |  |
-| float2half_lib | 18.json | rejected | RejectUnsupported(struct or union defined in a block) |  |  |
-| float2half_lib | 2.json | rejected | RejectUnsupported(struct or union defined in a block) |  |  |
-| float2half_lib | 23.json | rejected | RejectUnsupported(struct or union defined in a block) |  |  |
-| float2half_lib | 24.json | rejected | RejectUnsupported(struct or union defined in a block) |  |  |
-| float2half_lib | 25.json | rejected | RejectUnsupported(struct or union defined in a block) |  |  |
-| float2half_lib | 26.json | rejected | RejectUnsupported(struct or union defined in a block) |  |  |
-| float2half_lib | 27.json | rejected | RejectUnsupported(struct or union defined in a block) |  |  |
-| float2half_lib | 28.json | rejected | RejectUnsupported(struct or union defined in a block) |  |  |
-| float2half_lib | 3.json | rejected | RejectUnsupported(struct or union defined in a block) |  |  |
-| float2half_lib | 4.json | rejected | RejectUnsupported(struct or union defined in a block) |  |  |
-| float2half_lib | 5.json | rejected | RejectUnsupported(struct or union defined in a block) |  |  |
-| float2half_lib | 6.json | rejected | RejectUnsupported(struct or union defined in a block) |  |  |
-| float2half_lib | 7.json | rejected | RejectUnsupported(struct or union defined in a block) |  |  |
-| float2half_lib | 8.json | rejected | RejectUnsupported(struct or union defined in a block) |  |  |
-| float2half_lib | 9.json | rejected | RejectUnsupported(struct or union defined in a block) |  |  |
+| float2half_lib | 1.json | pass |  | 85 |  |
+| float2half_lib | 10.json | pass |  | 85 |  |
+| float2half_lib | 11.json | pass |  | 85 |  |
+| float2half_lib | 12.json | pass |  | 85 |  |
+| float2half_lib | 13.json | pass |  | 85 |  |
+| float2half_lib | 14.json | pass |  | 85 |  |
+| float2half_lib | 15.json | pass |  | 85 |  |
+| float2half_lib | 16.json | pass |  | 85 |  |
+| float2half_lib | 17.json | pass |  | 85 |  |
+| float2half_lib | 18.json | pass |  | 85 |  |
+| float2half_lib | 2.json | pass |  | 85 |  |
+| float2half_lib | 23.json | pass |  | 85 |  |
+| float2half_lib | 24.json | pass |  | 85 |  |
+| float2half_lib | 25.json | pass |  | 85 |  |
+| float2half_lib | 26.json | pass |  | 85 |  |
+| float2half_lib | 27.json | pass |  | 85 |  |
+| float2half_lib | 28.json | pass |  | 85 |  |
+| float2half_lib | 3.json | pass |  | 85 |  |
+| float2half_lib | 4.json | pass |  | 85 |  |
+| float2half_lib | 5.json | pass |  | 85 |  |
+| float2half_lib | 6.json | pass |  | 85 |  |
+| float2half_lib | 7.json | pass |  | 85 |  |
+| float2half_lib | 8.json | pass |  | 85 |  |
+| float2half_lib | 9.json | pass |  | 85 |  |
 | gaussian_kernel_lib | 1.json | pass |  | 1059 |  |
 | gaussian_kernel_lib | 2.json | pass |  | 1059 |  |
 | gaussian_kernel_lib | 3.json | has_ub | oobDeref | 7332 |  |
 | gaussian_kernel_lib | 4.json | pass |  | 907 |  |
 | gaussian_kernel_lib | 5.json | pass |  | 307 |  |
-| half2float_lib | 1.json | rejected | RejectUnsupported(struct or union defined in a block) |  |  |
-| half2float_lib | 2.json | rejected | RejectUnsupported(struct or union defined in a block) |  |  |
-| half2float_lib | 3.json | rejected | RejectUnsupported(struct or union defined in a block) |  |  |
-| half2float_lib | 4.json | rejected | RejectUnsupported(struct or union defined in a block) |  |  |
-| half2float_lib | 5.json | rejected | RejectUnsupported(struct or union defined in a block) |  |  |
+| half2float_lib | 1.json | pass |  | 81 |  |
+| half2float_lib | 2.json | pass |  | 81 |  |
+| half2float_lib | 3.json | pass |  | 81 |  |
+| half2float_lib | 4.json | pass |  | 81 |  |
+| half2float_lib | 5.json | pass |  | 81 |  |
 | hdr_bitrate_lib | 1.json | pass |  | 119 |  |
 | hdr_bitrate_lib | 10.json | pass |  | 119 |  |
 | hdr_bitrate_lib | 100.json | pass |  | 119 |  |
@@ -753,11 +752,11 @@ test cases passing every non-UB vector: 68/69 (98.6%)
 | hsv_to_rgb_lib | 8.json | pass |  | 398 |  |
 | hsv_to_rgb_lib | 80.json | pass |  | 415 |  |
 | hsv_to_rgb_lib | 9.json | pass |  | 402 |  |
-| ima_parse_lib | r1.json | rejected | RejectUnsupported(struct or union defined in a block) |  |  |
-| ima_parse_lib | r2.json | rejected | RejectUnsupported(struct or union defined in a block) |  |  |
-| ima_parse_lib | r3.json | rejected | RejectUnsupported(struct or union defined in a block) |  |  |
-| ima_parse_lib | r4.json | rejected | RejectUnsupported(struct or union defined in a block) |  |  |
-| ima_parse_lib | r5.json | rejected | RejectUnsupported(struct or union defined in a block) |  |  |
+| ima_parse_lib | r1.json | pass |  | 29831 |  |
+| ima_parse_lib | r2.json | pass |  | 29831 |  |
+| ima_parse_lib | r3.json | pass |  | 29831 |  |
+| ima_parse_lib | r4.json | pass |  | 29831 |  |
+| ima_parse_lib | r5.json | pass |  | 29831 |  |
 | ldexp_q2_lib | 1.json | pass |  | 139 |  |
 | ldexp_q2_lib | 10.json | pass |  | 139 |  |
 | ldexp_q2_lib | 11.json | pass |  | 139 |  |
@@ -1174,6 +1173,11 @@ test cases passing every non-UB vector: 68/69 (98.6%)
 | hdr_bitrate_lib | 64.json | index 15 out of bounds |  | indexOOB | 49 | lib.c:12:5 |
 | hdr_bitrate_lib | 80.json | index 15 out of bounds |  | indexOOB | 49 | lib.c:12:5 |
 | hdr_bitrate_lib | 96.json | index 15 out of bounds |  | indexOOB | 49 | lib.c:12:5 |
+| ima_parse_lib | r1.json | (not marked) |  | aliasViolation | 37 | lib.c:87:5 |
+| ima_parse_lib | r2.json | (not marked) |  | aliasViolation | 37 | lib.c:87:5 |
+| ima_parse_lib | r3.json | (not marked) |  | aliasViolation | 37 | lib.c:87:5 |
+| ima_parse_lib | r4.json | (not marked) |  | aliasViolation | 37 | lib.c:87:5 |
+| ima_parse_lib | r5.json | (not marked) |  | aliasViolation | 37 | lib.c:87:5 |
 | ldexp_q2_lib | 2.json | shift exponent -1 is negative |  | shiftOverflow | 51 | lib.c:9:9 |
 | ldexp_q2_lib | 3.json | shift exponent -3 is negative |  | shiftOverflow | 51 | lib.c:9:9 |
 | ldexp_q2_lib | 4.json | shift exponent -25 is negative |  | shiftOverflow | 51 | lib.c:9:9 |

@@ -34,7 +34,10 @@ _REJECTIONS = [
     ("preprocessor", "RejectUnsupported(include <setjmp.h>)"),
     ("float", "RejectLongDouble"),
     ("flexible", "RejectUnsupported(flexible array member not last)"),
-    ("struct", "RejectUnsupported(struct or union defined in a block)"),
+    (
+        "struct",
+        "RejectUnsupported(struct or union point first declared in a parameter list)",
+    ),
     ("vla", "RejectVLA"),
     ("vla_sizeof", "RejectVLA"),
     (
@@ -3398,3 +3401,186 @@ def test_string_decls(tmp_path: Any) -> None:
         assert result.stderr.strip().endswith(
             f"RejectUnsupported({error})"
         ), f"{src}: {result.stderr.strip()}"
+
+
+_BLOCK_TAGS = (
+    "struct T { char c; };\n"
+    "int f(int k) {\n"
+    "    struct T *o = 0;\n"
+    "    struct T { struct T *next; int v; } a = {0, k}, b;\n"
+    "    union { int i; unsigned u; } w = {k};\n"
+    "    { struct T { long v; } a = {1}; b.v = (int)a.v; }\n"
+    "    { struct T *in = &a; b = *in; }\n"
+    "    return b.v + w.i + (o == 0);\n"
+    "}\n"
+    "struct T last;\n"
+)
+
+_BLOCK_TAG_HEADER = (
+    "static int hf(int k) { struct T { int v; } t = {k}; return t.v; }\n"
+    "static int hg(int k) { struct T { WIDE w; } t = {k}; return (int)t.w; }\n"
+)
+
+
+def test_block_tags(tmp_path: Any) -> None:
+    """A tag declared in a block is emitted under a fresh name (C11 6.2.1p4),
+    recorded in names; one of the file's, and an anonymous one, as before."""
+
+    def export(src: str) -> Any:
+        (tmp_path / "t.c").write_text(src)
+        return _export(tmp_path / "t.c")
+
+    def decls(x: Any) -> dict[str, object]:
+        # each local's type
+        out: dict[str, object] = {}
+        stack = [x]
+        while stack:
+            n = stack.pop()
+            if isinstance(n, dict):
+                if n.get("kind") == "decl":
+                    out[n["name"]] = n["type"]
+                stack.extend(n.values())
+            elif isinstance(n, list):
+                stack.extend(n)
+        return out
+
+    data = export(_BLOCK_TAGS)
+    tags = [d["name"] for d in data["structs"]]
+    assert tags == ["T", "T_1", "__anon_s0", "T_2"]
+    assert {k: v for k, v in data["names"].items() if k in tags} == {
+        "T_1": "T",
+        "T_2": "T",
+    }
+    # its own members see it
+    assert data["structs"][1]["fields"][0]["type"] == {"ptr": {"struct": "T_1"}}
+    assert decls(data["functions"]) == {
+        "o": {"ptr": {"struct": "T"}},
+        "a": {"struct": "T_1"},
+        "b": {"struct": "T_1"},
+        "w": {"struct": "__anon_s0"},
+        "a_1": {"struct": "T_2"},
+        "in": {"ptr": {"struct": "T_1"}},
+    }
+    assert data["statics"][0]["type"] == {"struct": "T"}
+
+    # no block tag: the source's tags, nothing renamed
+    data = export(
+        "struct T { int x; } a, b;\nint f(void) { struct T c = a; return c.x; }\n"
+    )
+    assert [d["name"] for d in data["structs"]] == ["T"] and "names" not in data
+    assert [e["type"] for e in data["statics"]] == [{"struct": "T"}] * 2
+
+    # a T_1 of the program's own, a tag or another name
+    for own in ("union T_1 { int i; };", "enum T_1 { A };", "int T_1;"):
+        data = export(
+            own + " int f(void) { struct T { int x; } a = {1}; return a.x; }\n"
+        )
+        assert data["names"] == {"T_2": "T"}, own
+
+    # a member named like a file-scope object renames nothing
+    data = export(
+        "int x; int f(void) { struct T { int x; } a = {1}; return a.x + x; }\n"
+    )
+    assert data["names"] == {"T_1": "T"}
+
+    # a T only a later file-scope definition completes is not that one (p8)
+    data = export(
+        "int f(void) { struct T *p = 0; return p == 0; }\nstruct T { int x; };\n"
+    )
+    assert decls(data["functions"]) == {"p": {"ptr": {"struct": "T_1"}}}
+    assert [d["name"] for d in data["structs"]] == ["T"]
+
+    # #pragma pack as at file scope
+    data = export(
+        "#pragma pack(1)\nint f(void) { struct T { char c; int x; } a = {1, 2}; return a.x; }\n"
+    )
+    assert data["structs"][0]["pack"] == 1
+
+    # a header's function in two units has one type, unless its members
+    # differ, renamed again and still the source's T; b.c's own block's apart
+    (tmp_path / "h.h").write_text(_BLOCK_TAG_HEADER)
+    (tmp_path / "a.c").write_text(
+        '#define WIDE int\n#include "h.h"\nint f(int k) { return hf(k) + hg(k); }\n'
+    )
+    (tmp_path / "b.c").write_text(
+        "int o(void) { struct T { char c; } t = {1}; return t.c; }\n"
+        '#define WIDE long\n#include "h.h"\nint g(int k) { return hf(k) + hg(k); }\n'
+    )
+    data = _export(tmp_path / "a.c", tmp_path / "b.c")
+    types = {d["name"]: d["fields"][0]["type"] for d in data["structs"]}
+    assert types == {"T_1": "int", "T_2": "int", "T_3": "char", "T_4": "long"}
+    assert {data["names"][t] for t in types} == {"T"}
+    used = {fn["name"]: decls(fn["body"]) for fn in data["functions"]}
+    assert used["hf"] == used["hf_1"] == {"t": {"struct": "T_1"}}
+    assert used["hg"] == {"t": {"struct": "T_2"}}
+    assert used["hg_1"] == {"t": {"struct": "T_4"}}
+    assert used["o"] == {"t": {"struct": "T_3"}}
+
+
+_BLOCK_TAG_REJECTS = [
+    # 6.7.2.3p1: defined once in a scope, a member's definition in it too
+    (
+        "int f(void) { struct T { int x; }; struct T { int x; }; return 0; }",
+        "1:43: RejectUnsupported(struct or union T defined twice)",
+    ),
+    (
+        "int f(void) { struct T { struct T { int x; } y; }; return 0; }",
+        "1:33: RejectUnsupported(struct or union T defined twice)",
+    ),
+    (
+        "struct T { int x; } a;\nstruct T { int x; } b;\nint f(void) { return 0; }",
+        "2:8: RejectUnsupported(struct or union T defined twice)",
+    ),
+    # p3: a struct or a union, not both
+    (
+        "int f(void) { struct T { int x; } a = {1}; union T; return a.x; }",
+        "1:50: RejectUnsupported(T both a struct and a union)",
+    ),
+    (
+        "int f(void) { struct T *p = 0; { union T *q = 0; return p || q; } }",
+        "1:40: RejectUnsupported(T both a struct and a union)",
+    ),
+    # 6.2.1p4: prototype scope, a visible T or none
+    (
+        "int f(void) { int (*p)(struct T *) = 0; return p == 0; }",
+        "1:31: RejectUnsupported(struct or union T first declared in a parameter list)",
+    ),
+    (
+        "struct T { int x; };\nint f(struct T { int x; } p) { return p.x; }",
+        "2:14: RejectUnsupported(struct or union T first declared in a parameter list)",
+    ),
+    # 6.8.5p3
+    (
+        "int f(void) { for (struct T { int x; }; ; ) return 0; }",
+        "1:27: RejectUnsupported(Struct)",
+    ),
+    # gcc and clang differ on what it declares
+    (
+        "struct T { int x; };\nint f(void) { const struct T; return 0; }",
+        "2:28: RejectUnsupported(Struct)",
+    ),
+    (
+        "int f(void) { static struct T { int x; }; return 0; }",
+        "1:29: RejectUnsupported(static declaration here)",
+    ),
+    (
+        "int f(void) { typedef struct { int x; } T; T a = {1}; return a.x; }",
+        "1:41: RejectUnsupported(Typedef)",
+    ),
+    (
+        "int f(void) {\n#pragma pack(1)\n  struct T { int x; } a = {1}; return a.x; }",
+        "2:9: RejectUnsupported(pragma here)",
+    ),
+]
+
+
+def test_block_tag_rejects(tmp_path: Any) -> None:
+    """Tags C does not allow, or that are not supported, each at its place."""
+    for i, (src, error) in enumerate(_BLOCK_TAG_REJECTS):
+        path = tmp_path / f"t{i}.c"
+        path.write_text(src + "\n")
+        result = subprocess.run(
+            ["python3", _FRONTEND, str(path)], capture_output=True, text=True
+        )
+        assert result.returncode == 2, src
+        assert result.stderr.strip() == f"{path}:{error}", src

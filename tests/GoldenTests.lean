@@ -3128,7 +3128,7 @@ private def runCompounds : IO Unit := do
       ("int f(int n){ return ((int[n]){0})[0]; }", "RejectVLA"),
       ("int f(void){ (const int){1} = 2; return 0; }", "AssignToConst"),
       ("struct P { int x; }; int f(void){ return (struct P){1}.z; }", "NoMember"),
-      ("int f(void){ return ((struct { int a; }){1}).a; }", "struct or union defined in a block")] do
+      ("int f(void){ return ((struct { int a; }){1}).b; }", "NoMember")] do
     let got ← verdict src
     if (got.splitOn want).length < 2 then throw (IO.userError s!"compounds: {src}: expected {want}, got {got}")
   -- read and elaborated, as elabcheck renders them, the literals render as
@@ -3166,6 +3166,90 @@ private def runCompounds : IO Unit := do
     if d.length > w.length then throw (IO.userError s!"compounds: a loop condition's object declared in the loop: {out}")
   | _, _ => throw (IO.userError s!"compounds: a loop condition's object not rendered: {out}")
   IO.println "compounds: objects of their block or static, set by their lists; literals C rejects rejected"
+
+-- structs and unions defined in a block (tests/locations/block_tags.c):
+-- f(0) to f(12) give gcc's and clang's values at -O0 and -O2, in both
+-- modes, and so does the elaborated render, compiled by gcc and read back: an
+-- untagged union read as bits, sibling blocks with one tag, an outer tag
+-- hidden and back, a lone declaration, a nested definition, a static, a
+-- compound literal, a sizeof and an offsetof, tags in the conditions of
+-- while, if and do and in a for, a switch body, several declarators,
+-- lengths and arms in the text's order, a pointer to a function, an
+-- assertion and a function declared in the block. Then uses C rejects, each for its reason
+private def runBlockTags : IO Unit := do
+  let read (path : String) : IO CProgram := do
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+    if fe.exitCode != 0 then throw (IO.userError s!"block tags: {fe.stderr}")
+    ofExcept (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram))
+  let vals : List Int := [1020, 3451, 303112, 42, 234, 13, 72047, 1883, 45, 21, 66925, 1638, 13]
+  let ks : List Int := (List.range vals.length).map Int.ofNat
+  let check (what : String) (prog : CProgram) : IO CProgram := do
+    let vp ← ofExcept (fullPipeline prog |>.mapError (fun e => s!"block tags: {what}: {repr e}"))
+    for (k, v) in ks.zip vals do
+      for d in [false, true] do
+        match runProgram vp "f" [.scalar (vi32 k)] 1000 d with
+        | .ok (.done (some (.int _ v'))) =>
+          if v' != v then
+            throw (IO.userError s!"block tags: {what}: f({k}) detect={d}: expected {v}, got {v'}")
+        | r => throw (IO.userError s!"block tags: {what}: f({k}) detect={d}: expected {v}, got {repr r}")
+    return vp.prog
+  let core ← check "source" (← read "tests/locations/block_tags.c")
+  let tmpDir := "/tmp/lean_block_tags"
+  let _ ← IO.Process.output { cmd := "mkdir", args := #["-p", tmpDir] }
+  IO.FS.writeFile s!"{tmpDir}/render.c" (render core)
+  let _ ← check "render" (← read s!"{tmpDir}/render.c")
+  -- the source against gcc and clang, the render against gcc, with
+  -- translation_validate.sh's flags for one
+  for (name, off, ccs) in [("tests/locations/block_tags.c", "-Wall", ["gcc", "clang"]),
+      (s!"{tmpDir}/render.c", "-Wno-unused-variable", ["gcc"])] do
+    IO.FS.writeFile s!"{tmpDir}/t.c" ("#include <stdio.h>\n" ++ (← IO.FS.readFile name) ++
+      s!"int main(void) \{ for (int i = 0; i < {ks.length}; i++) printf(\"%d\\n\", f(i)); return 0; }\n")
+    for cc in ccs do
+      for opt in ["-O0", "-O2"] do
+        let bin := s!"{tmpDir}/t_{cc}{opt}"
+        let c ← IO.Process.output { cmd := s!"/usr/bin/{cc}", args :=
+          #["-std=c11", "-Wall", "-Wextra", "-Werror", off, opt, "-o", bin, s!"{tmpDir}/t.c"] }
+        if c.exitCode != 0 then throw (IO.userError s!"block tags: {name}: {cc} {opt} compile failed:\n{c.stderr}")
+        let r ← IO.Process.output { cmd := bin }
+        let got := r.stdout.splitOn "\n" |>.filter (!·.isEmpty)
+        if r.exitCode != 0 || got != vals.map toString then
+          throw (IO.userError s!"block tags: {name}: {cc} {opt} gives {got}, not {vals}")
+  let path := s!"{tmpDir}/reject.c"
+  let verdict (src : String) : IO String := do
+    IO.FS.writeFile path (src ++ "\n")
+    let fe ← IO.Process.output { cmd := "python3", args := #["frontend/c_to_json.py", path] }
+    if fe.exitCode != 0 then return fe.stderr
+    match (do (Lean.fromJson? (← Lean.Json.parse fe.stdout) : Except String CProgram)) with
+    | .error e => pure e
+    | .ok prog => match fullPipeline prog with
+      | .error e => pure (toString (repr e))
+      | .ok _ => pure "accepted"
+  for (src, want) in [
+      -- one tag and the same members, two types (6.7.2.3p5)
+      ("int f(void){ struct T { int x; } a = {1}; { struct T { int x; } b = {2}; a = b; } return a.x; }",
+        "NotAssignable"),
+      ("struct T { int x; } g; int f(void){ struct T { int x; } a = {1}; g = a; return g.x; }", "NotAssignable"),
+      ("int f(void){ struct { int x; } a = {1}; struct { int x; } b; b = a; return b.x; }", "NotAssignable"),
+      -- the block's tag past its block
+      ("int f(void){ { struct T { int x; } a = {1}; if (a.x) a.x = 2; } struct T b; return sizeof b; }",
+        "IncompleteType"),
+      ("int f(void){ if (sizeof(struct T { int x; }) == 4) {} return sizeof(struct T); }", "of incomplete type"),
+      ("int f(void){ struct T { int x; }; struct T { int x; }; return 0; }", "struct or union T defined twice"),
+      ("int f(void){ struct T { struct T { int x; } y; }; return 0; }", "struct or union T defined twice"),
+      ("int f(void){ struct T; struct T a; return sizeof a; }", "IncompleteType"),
+      ("int f(void){ static struct T a; return sizeof a; }", "incomplete type"),
+      ("int f(void){ struct T { struct T x; }; return 0; }", "member of incomplete type"),
+      -- the file's T, hidden by the lone declaration
+      ("struct T { int x; }; int f(void){ struct T; struct T a; return sizeof a; }", "IncompleteType"),
+      ("int f(void){ struct T { int x; } a = {1}; union T; return a.x; }", "T both a struct and a union"),
+      -- a function declared with the block's type
+      ("struct T { int x; }; int g(struct T *p){ return p->x; }\n" ++
+        "int f(void){ struct T { int x; } a = {1}; int g(struct T *); return g(&a); }", "ConflictingTypes")] do
+    let got ← verdict src
+    if (got.splitOn want).length < 2 then throw (IO.userError s!"block tags: {src}: expected {want}, got {got}")
+  IO.println ("block tags: a struct or union defined in a block has its block's scope, hides an outer tag and is " ++
+    "a type of its own, with gcc's and clang's values in both modes; its render reads back the same; " ++
+    "uses C rejects rejected, each for its reason")
 
 -- initializer lists (tests/locations/inits.c): f(0) divides by zero in a
 -- list, f(1) uses an item that read the object it initializes, f(6) writes
@@ -11155,6 +11239,7 @@ def main : IO Unit := do
   runFnTypes
   runStrings
   runCompounds
+  runBlockTags
   runPairOrderLink
   runDetectOracle
 

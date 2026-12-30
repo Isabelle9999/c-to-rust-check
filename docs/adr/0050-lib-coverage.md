@@ -11,7 +11,8 @@ names: `fabsf`, `floorf` and `sqrtf` cost 156 vectors, in four programs. ADR
 have an exact result are as fixed by C in `float` as in `double`. This record
 is of the constructs added so that these programs run, a step at a time: first
 those eight, then `expf`, which rejected `gaussian_kernel_lib`'s five vectors,
-one of the two marked undefined among them.
+one of the two marked undefined among them, then structs and unions defined
+in a block, which cost 34 vectors, each of a local of an untagged union type.
 
 ## Decision
 
@@ -69,6 +70,30 @@ one of the two marked undefined among them.
   first overflow up, and downward from the first `x` whose e^x is below the
   least subnormal, though the result is still that subnormal for some
   91,000 floats more before it is 0.
+- **Block-scope tags are the front end's.** Lean identifies a struct type by
+  its tag, in the type, in `compatible` and in the effective types, so two
+  types with two names are already two types there. What C adds is which type
+  a tag names at a place in the text, and names of objects are resolved in
+  the front end in the same way. The scopes of tags are entered and left with
+  the scopes of names, by one pair of helpers. No definition, theorem or
+  field of the document changes.
+- **Always a fresh name**, not only where the tag hides another: the rule
+  then has no cases. A tag kept as written when nothing else has it would
+  depend on what the rest of the program says, a later file-scope `T`
+  included, which a pointer in an earlier block would silently point to. Two
+  sibling blocks' `T`s would need the rename in any case. The name comes from
+  the tag's place in its file, so a header's function gives two units one
+  name, and the merge of units needs no rule of its own.
+- **Selection and iteration statements are scopes** of their own, beside
+  their substatements (6.8.4p3, 6.8.5p5). For names this made no difference,
+  since no declaration but a `for`'s stands outside a substatement; a tag can
+  be declared in any expression with a type name, and `while (sizeof(struct T
+  { int x; }) > n)` declares one the body sees and the next statement does
+  not. A `while`'s condition is read before its body for this.
+- **One definition, one node.** The parser gives each declarator of
+  `struct S { int x; } a, b;` the same node, which was registered twice and
+  so rejected. A node is now resolved once, which is also what C says: one
+  specifier, one type.
 
 ## Grounds
 
@@ -105,6 +130,14 @@ same, where `pow`'s is not. The semantics keeps the library's value, as
 clang's `-O0` does: a row of the deviation table that
 `test_expf_constant_operands` pins.
 
+C11 6.2.1p4, 6.2.3, 6.7.2.3, 6.8.4p3 and 6.8.5p5. `runBlockTags` runs 13 cases
+in both modes, each with gcc's and clang's value at `-O0` and `-O2`, and again
+from the elaborated render; 13 programs C rejects are rejected for their
+reasons. Where gcc and clang agree that a program is valid and C may not have
+it so, a tag declared with an object in a `for`'s first clause (6.8.5p3), it
+is accepted as they do; where they differ, `const struct T;` in a block, it is
+rejected.
+
 ## Consequences
 
 Semantics version 27. The 156 vectors of `hsl_to_rgb_lib`, `hsv_to_rgb_lib`,
@@ -113,7 +146,12 @@ marked undefined, where 735 did, and 67 of all are still rejected. With `expf`
 four of `gaussian_kernel_lib` pass too, 895 in all with 62 rejected, and its
 fifth, marked undefined, has its label: `oobDeref`, J.2 47, at the store past
 the end of an array of even size (`lib.c:19:10`). One vector marked undefined
-is left without one, which needs a variable length array. No corpus
+is left without one, which needs a variable length array. With block-scope
+tags the 34 vectors of `float2half_lib`, `half2float_lib` and `ima_parse_lib`
+pass, 929 in all with 28 rejected. The 5 of `ima_parse_lib` trap
+`aliasViolation` in detection mode, since the function reads bytes through
+pointers to structs. A tag used as a struct and as a union at file scope,
+which C forbids (6.7.2.3p3), was accepted and is now rejected. No corpus
 baseline changes. A unit that includes `math.h` can no longer give a
 parameter or a local object one of the nine new names, as ADR 0043 has it
 for `round` and `floor`: `RejectUnsupported(floorf hides the library
@@ -135,3 +173,10 @@ wrong results again.
 input, which the oracle would report as divergences. `expf` as `pow(e, x)` or
 an `exp` rounded to `float`: the same, and another function's cost. The unit in
 `math.c`: one file, but each program with `expf` would set up `pow`'s tables.
+
+Scopes of tags in Lean, a struct type carrying where it was declared: every
+theorem on types would change to say what a name already says. Moving a block's
+definition to file scope under its own tag, renamed only on a clash: fewer
+names in the document, and the silent capture above. Numbering the tags of a
+unit from 1 in order: a header's function would have another number in each
+unit that has a block tag before it, and its one type would be two.

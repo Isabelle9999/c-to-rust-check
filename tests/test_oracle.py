@@ -3114,7 +3114,7 @@ def test_lib_driver_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
         ("addr", "uint64_t ab;", "uint64_t ba;", "InPt"),
         ("addr", "unsigned long long C;", "unsigned long C;", "InPt"),
         ("addr", "unsigned long long C;", "unsigned long long C : 9;", "InPt"),
-        ("addr", "struct in_pt {", "union in_pt {", "InPt"),
+        ("addr", "struct in_pt", "union in_pt", "InPt"),
         ("addr", "2 * (2 + 1)", "2 * (2 + 2)", "OutPt"),
         ("addr", "2 * (2 + 1)", "12 / 2", "OutPt"),
         ("addr", "tag[2 * (2 + 1)]", "tag[2][3]", "OutPt"),
@@ -3126,7 +3126,7 @@ def test_lib_driver_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
         header = _LIB_SHAPES[shape][1]
         assert a in header, a
         why = f"no driver, and struct {s} is not the header's"
-        got = build(shape, header.replace(a, b, 1))
+        got = build(shape, header.replace(a, b))
         assert got == f"battery: h_lib: {why}", (a, b)
     assert build("addr", "int x = ;\n").startswith("battery: h_lib: go.h: ")
 
@@ -3776,6 +3776,7 @@ def test_lib_labels() -> None:
     # the committed file under the semantics: its outcomes, counts, labels and
     # explanations agree with each other, the causes, the docs and README.md
     import re
+    from collections import Counter
 
     from battery import _EXPLAIN, _OUTCOMES, _frac, _subsection
     from battery_lib import _FUEL, _HEAD
@@ -3864,10 +3865,14 @@ def test_lib_labels() -> None:
     unm = [r for r in table("## UB report") if r[2] == "(not marked)"]
     both = [r for r in unm if by[(r[0], r[1])][2] == "pass"]
     assert f"- pass, unmarked UB in detection mode: {len(both)}" in lines
-    [(case, trap, j2, loc)] = {(r[0], r[4], r[5], r[6]) for r in both}
+    each = Counter((r[0], r[4], r[5], r[6]) for r in both)
+    assert [k[0] for k in each] == ["ima_parse_lib", "next_double_lib"]
     s = f"{num['pass']} of {n} not marked undefined pass and none fail, each with"
-    s += f" gcc's bits, though the {len(both)} of `{case}` among them trap in"
-    assert f"{s} detection mode (`{trap}`, J.2 {j2}, `{loc}`);" in readme
+    s += " gcc's bits, though " + " and ".join(
+        f"the {c} of `{case}` (`{trap}`, J.2 {j2}, `{loc}`)"
+        for (case, trap, j2, loc), c in each.items()
+    )
+    assert f"{s} among them trap in detection mode;" in readme
 
 
 def test_lib_ub_labels_but_vla() -> None:

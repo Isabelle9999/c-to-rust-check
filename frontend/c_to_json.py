@@ -728,7 +728,8 @@ def _names(node: Any, ice: bool = False, sz: set[str] | None = None) -> set[str]
     offsetof only its indexes', its type and members naming no object;
     with sz, the enumeration constants, none of a sizeof e's operand, an
     integer constant expression, unless its own type is a variable length
-    array type, whose sizeof is evaluated (6.5.3.4p2)."""
+    array type, whose sizeof is evaluated (6.5.3.4p2). Without ice, tags
+    too; with it, none, and no member of a struct or union defined there."""
     out: set[str] = set()
     stack = [node]
     while stack:
@@ -752,6 +753,10 @@ def _names(node: Any, ice: bool = False, sz: set[str] | None = None) -> set[str]
                     stack.append(d.subscript)
                 d = d.name
             continue
+        if ice and isinstance(n, (c_ast.Struct, c_ast.Union)):
+            continue
+        if not ice and isinstance(n, (c_ast.Struct, c_ast.Union, c_ast.Enum)):
+            out |= {n.name} - {None}
         if (
             isinstance(n, (c_ast.Decl, c_ast.ID, c_ast.Enumerator, c_ast.Typedef))
             and n.name
@@ -802,7 +807,10 @@ class Exporter:
         self._objs: dict[str, dict[str, object]] = {}  # emitted name → type, open init
         self._ftys: dict[str, dict[str, object]] = {}  # function → its type, program
         self._plist = 0  # depth of parameter lists being read
-        self._tags: set[str] = set()  # struct tags declared at file scope
+        self._tscopes: list[dict[str, dict[str, Any]]] = []  # tags, file's first
+        self._ntags: dict[int, str] = {}  # struct or union node → its emitted tag
+        self._btags: dict[tuple, str] = {}  # block tag's place → its name, program
+        self._nth: dict[tuple, int] = {}  # tags declared at a place, this unit
         self._func_name = ""  # the function being read
         self._register: set[str] = set()  # register objects, this function
         self._lines: list[str] = []  # the preprocessed text, for designators
@@ -865,6 +873,27 @@ class Exporter:
         col = self._col(coord) if getattr(coord, "column", None) else None
         loc = _loc_str(self._path, coord, col)
         raise Reject(f"{loc}: {msg}" if loc else msg, msg)
+
+    def _enter(self) -> None:
+        """A block begins (C11 6.2.1p4), its names and its tags."""
+        self._scopes.append({})
+        self._tscopes.append({})
+
+    def _leave(self) -> None:
+        self._scopes.pop()
+        self._tscopes.pop()
+
+    def _fresh(self, name: str, used: set[str] | None = None) -> str:
+        """A name nothing in used has, by default the program's names,
+        recorded in names under the source's."""
+        used = self._src if used is None else used
+        name = self._names.get(name, name)
+        k = 1
+        while f"{name}_{k}" in used:
+            k += 1
+        used.add(f"{name}_{k}")
+        self._names[f"{name}_{k}"] = name
+        return f"{name}_{k}"
 
     def _declare(self, name: str, param: bool = False) -> str:
         """Bind name in the innermost scope; a name another scope of this
@@ -949,25 +978,61 @@ class Exporter:
         self._enums[tag] = members
         return tag
 
-    def _register_struct(self, node: Any, coord: object) -> str:
-        """Process a struct or union; record its definition, if it has one,
-        after the definitions its members need; return its tag. Defined at
-        file scope only, each tag once."""
-        is_union = isinstance(node, c_ast.Union)
-        # an anonymous tag is fixed before the members are read, so a nested
-        # anonymous struct gets its own
-        tag = node.name or self._anon_tags.setdefault(
-            id(node), f"__anon_s{self._anon0 + len(self._anon_tags)}"
-        )
+    def _tag(self, node: Any, coord: object, lone: bool) -> dict[str, Any]:
+        """The tag a specifier names (6.7.2.3): a definition's, and a lone
+        struct T;'s, is the innermost scope's, new there or completed; any
+        other is the visible one, or new and incomplete without one (p8).
+        One a block declares has a fresh name, so that no other type has
+        it; the nth at one place of a file the same in every unit."""
+        name, is_union = node.name, isinstance(node, c_ast.Union)
+        own = lone or node.decls is not None
+        scopes = self._tscopes[-1:] if own else reversed(self._tscopes)
+        t = next((s[name] for s in scopes if name in s), None)
         # 6.2.1p4: a tag first declared in a parameter list has prototype or
         # block scope, its type no other type is compatible with
-        if self._plist and tag not in self._tags:
+        if self._plist and (own or t is None):
             self._reject(
-                node.coord or coord,
-                f"RejectUnsupported(struct or union {tag} first declared in a parameter list)",
+                coord,
+                f"RejectUnsupported(struct or union {name} first declared in a parameter list)",
             )
-        if not self._plist and not self._scopes:
-            self._tags.add(tag)
+        if t is None:
+            tag = name
+            if self._scopes:
+                at: Any = coord
+                key = (name, os.path.realpath(at.file), at.line, at.column)
+                self._nth[key] = n = self._nth.get(key, 0) + 1
+                tag = self._btags.get((*key, n)) or self._fresh(name)
+                self._btags[(*key, n)] = tag
+            t = {"tag": tag, "union": is_union, "defined": False}
+            self._tscopes[-1][name] = t
+        elif t["union"] != is_union:
+            # p3
+            self._reject(coord, f"RejectUnsupported({name} both a struct and a union)")
+        return t
+
+    def _register_struct(self, node: Any, coord: object, lone: bool = False) -> str:
+        """Process a struct or union; record its definition, if it has one,
+        after the definitions its members need; return its tag. A node is
+        read once: a declaration's declarators share it, and its type."""
+        if id(node) in self._ntags:
+            return self._ntags[id(node)]
+        coord = node.coord or coord
+        is_union = isinstance(node, c_ast.Union)
+        if node.name:
+            t = self._tag(node, coord, lone)
+        else:
+            # an anonymous tag is fixed before the members are read, so a
+            # nested anonymous struct gets its own
+            tag = f"__anon_s{self._anon0 + len(self._anon_tags)}"
+            if self._plist:
+                self._reject(
+                    coord,
+                    f"RejectUnsupported(struct or union {tag} first declared in a parameter list)",
+                )
+            self._anon_tags.add(tag)
+            t = {"tag": tag, "defined": False}
+        tag = t["tag"]
+        self._ntags[id(node)] = tag
         if node.decls is None:
             return tag
         named = [d for d in node.decls if not isinstance(d, c_ast.Pragma) and d.name]
@@ -993,12 +1058,11 @@ class Exporter:
                     )
             if not d.name and d.bitsize is None:
                 self._reject(dcoord, "RejectUnsupported(anonymous member)")
-        if self._scopes:
-            self._reject(coord, "RejectUnsupported(struct or union defined in a block)")
-        if tag in self._structs:
+        if t["defined"]:
             self._reject(
-                coord, f"RejectUnsupported(struct or union {tag} defined twice)"
+                coord, f"RejectUnsupported(struct or union {node.name} defined twice)"
             )
+        t["defined"] = True
         fields = []
         for d in node.decls:
             if _flex(d):
@@ -1348,15 +1412,7 @@ class Exporter:
         # block-scope static, get a name nothing else in the program has
         taken = set().union(*(_names(u[3]) for u in units))
         self._src = taken
-
-        def fresh(name: str, used: set[str] = taken) -> str:
-            k = 1
-            while f"{name}_{k}" in used:
-                k += 1
-            used.add(f"{name}_{k}")
-            self._names[f"{name}_{k}"] = name
-            return f"{name}_{k}"
-
+        fresh = self._fresh
         inner: set[str] = set()
         info = []
         for path, _, _, tree in units:
@@ -1383,6 +1439,9 @@ class Exporter:
                         n = stack.pop()
                         if isinstance(n, c_ast.Pragma):
                             self._reject(n.coord, "RejectUnsupported(pragma here)")
+                        if isinstance(n, (c_ast.Struct, c_ast.Union)):
+                            # its members are no declarations of the block
+                            continue
                         if isinstance(n, c_ast.Decl) and n.name:
                             inner.add(n.name)
                             fn = isinstance(n.type, c_ast.FuncDecl)
@@ -1638,8 +1697,8 @@ class Exporter:
         self._enums = {}
         self._enum_consts = set()
         self._structs = {}
-        self._tags = set()
-        self._anon_tags: dict[int, str] = {}
+        self._tscopes, self._ntags, self._nth = [{}], {}, {}
+        self._anon_tags: set[str] = set()
         self._asserts = []
         # the pack value in effect, and those push saved
         self._pack: int | None = None
@@ -1989,7 +2048,15 @@ class Exporter:
             if node.dim is None:
                 self._reject(coord, "RejectUnsupported(ArrayDecl without length)")
             self._check_dim(node.dim, coord)
-            return {"array": self._local_type(node.type), "len": self._const(node.dim)}
+            # in the text's order, since a length may declare a tag: the
+            # specifier, this length, the element's own
+            spec = node.type
+            while not isinstance(spec, c_ast.TypeDecl):
+                spec = spec.type
+            if isinstance(spec.type, (c_ast.Struct, c_ast.Union)):
+                self._register_struct(spec.type, coord)
+            n = self._const(node.dim)
+            return {"array": self._local_type(node.type), "len": n}
         if isinstance(node, c_ast.PtrDecl):
             return self._ptr_type(node)
         self._reject(coord, f"RejectUnsupported({type(node).__name__})")
@@ -2245,7 +2312,7 @@ class Exporter:
             if isinstance(ret_decl, c_ast.PtrDecl)
             else self._scalar_type(ret_decl)
         )
-        self._scopes = [{}]
+        self._enter()
         self._used = set()
         self._taken = (
             _names(node)
@@ -2262,7 +2329,7 @@ class Exporter:
         fname = self._ren.get(decl.name, decl.name)
         self._fty(fname, {"fn": ret, "params": [p["type"] for p in params]})
         body = self._block(node.body)
-        self._scopes = []
+        self._leave()
         result: dict = {  # type: ignore[type-arg]
             "kind": "func",
             "name": fname,
@@ -2299,6 +2366,14 @@ class Exporter:
                 self._fn_decl(item, True)
             elif _is_object(item) and set(item.storage or []) & {"static", "extern"}:
                 self._block_static(item)
+            elif (
+                isinstance(item, c_ast.Decl)
+                and isinstance(item.type, (c_ast.Struct, c_ast.Union))
+                and not (item.quals or item.storage)
+            ):
+                # a tag alone, no object (6.7.2.3p7); with a qualifier or a
+                # storage class gcc and clang differ on what it declares
+                self._register_struct(item.type, item.coord, lone=True)
             else:
                 nxt = items[i + 1] if i + 1 < len(items) else None
                 result.extend(self._stmts(item, nxt))
@@ -2306,12 +2381,12 @@ class Exporter:
 
     def _block_or_single(self, node: object) -> list:  # type: ignore[type-arg]
         # a loop or if substatement is a block (C11 6.8.4p3, 6.8.5p5)
-        self._scopes.append({})
+        self._enter()
         if isinstance(node, c_ast.Compound):
             body = self._block(node)
         else:
             body = self._stmts(node)
-        self._scopes.pop()
+        self._leave()
         return body
 
     def _stmts(self, node: object, nxt: object = None) -> list[dict[str, Any]]:
@@ -2354,9 +2429,9 @@ class Exporter:
         elif isinstance(node, c_ast.Switch):
             result = self._switch_stmt(node)
         elif isinstance(node, c_ast.Compound):
-            self._scopes.append({})
+            self._enter()
             result = {"body": self._block(node), "kind": "block"}
-            self._scopes.pop()
+            self._leave()
         elif isinstance(node, c_ast.Break):
             result = {"kind": "break"}
         elif isinstance(node, c_ast.Return):
@@ -2409,7 +2484,10 @@ class Exporter:
             "rhs": self._expr(node.rvalue),
         }
 
+    # a selection or iteration statement is a block of its own, and so is
+    # its substatement (C11 6.8.4p3, 6.8.5p5)
     def _if_stmt(self, node: c_ast.If) -> dict:  # type: ignore[type-arg]
+        self._enter()
         result: dict = {  # type: ignore[type-arg]
             "cond": self._expr(node.cond),
             "kind": "if",
@@ -2417,26 +2495,28 @@ class Exporter:
         }
         if node.iffalse is not None:
             result["else"] = self._block_or_single(node.iffalse)
+        self._leave()
         return result
 
     def _while_stmt(self, node: c_ast.While) -> dict:  # type: ignore[type-arg]
-        return {
-            "body": self._block_or_single(node.stmt),
-            "cond": self._expr(node.cond),
-            "kind": "while",
-        }
+        self._enter()
+        # first, since the body sees a tag it declares
+        cond = self._expr(node.cond)
+        body = self._block_or_single(node.stmt)
+        self._leave()
+        return {"body": body, "cond": cond, "kind": "while"}
 
     def _dowhile_stmt(self, node: c_ast.DoWhile) -> dict:  # type: ignore[type-arg]
-        return {
-            "body": self._block_or_single(node.stmt),
-            "cond": self._expr(node.cond),
-            "kind": "dowhile",
-        }
+        self._enter()
+        body = self._block_or_single(node.stmt)
+        cond = self._expr(node.cond)
+        self._leave()
+        return {"body": body, "cond": cond, "kind": "dowhile"}
 
     def _for_stmt(self, node: c_ast.For) -> dict:  # type: ignore[type-arg]
         # init declarations scope the loop (C11 6.8.5p5): a block holds them,
         # then the loop
-        self._scopes.append({})
+        self._enter()
         decls = []
         result: dict = {"kind": "for"}  # type: ignore[type-arg]
         if isinstance(node.init, c_ast.DeclList):
@@ -2448,7 +2528,7 @@ class Exporter:
         if node.next is not None:
             result["step"] = self._expr_as_stmt(node.next)
         result["body"] = self._block_or_single(node.stmt)
-        self._scopes.pop()
+        self._leave()
         if not decls:
             return result
         loc = self._loc_dict(getattr(node, "coord", None))
@@ -2472,10 +2552,12 @@ class Exporter:
     def _switch_stmt(self, node: c_ast.Switch) -> dict:  # type: ignore[type-arg]
         if not isinstance(node.stmt, c_ast.Compound):
             raise Reject(f"RejectUnsupported(Switch.stmt={type(node.stmt).__name__})")
+        self._enter()
         scrut = self._expr(node.cond)
-        self._scopes.append({})
+        self._enter()
         cases = self._switch_cases(node.stmt.block_items or [])
-        self._scopes.pop()
+        self._leave()
+        self._leave()
         return {"cases": cases, "kind": "switch", "scrut": scrut}
 
     def _switch_cases(self, items: list) -> list:  # type: ignore[type-arg]
@@ -2663,9 +2745,9 @@ class Exporter:
         if isinstance(node, c_ast.TernaryOp):
             return {
                 "cond": self._expr(node.cond),
+                "t": self._expr(node.iftrue),
                 "f": self._expr(node.iffalse),
                 "kind": "ternary",
-                "t": self._expr(node.iftrue),
             }
 
         if isinstance(node, c_ast.ExprList):
@@ -2811,6 +2893,8 @@ class Exporter:
         if not self._included("stddef.h"):
             self._reject(node.coord, "RejectUnsupported(offsetof undeclared)")
         ty, d = node.args.exprs
+        # before an index, which may name its tag
+        typ = self._local_type(ty.type)
         path: list[dict[str, Any]] = []
         while isinstance(d, (c_ast.StructRef, c_ast.ArrayRef)):
             if isinstance(d, c_ast.StructRef):
@@ -2822,7 +2906,7 @@ class Exporter:
         return {
             "kind": "offsetof",
             "path": path[::-1],
-            "type": self._local_type(ty.type),
+            "type": typ,
         }
 
     def _included(self, name: str) -> bool:

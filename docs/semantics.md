@@ -940,7 +940,54 @@ stored by its own rules, not as `*` of an address: §5.17.
   prints a struct result the same way, so the differential gate compares
   them.
 
-**Not yet supported**: definitions inside a function and anonymous
+- **Block scope** (ADR `0050-lib-coverage.md`).  A tag declared in a
+  block has that block's scope (6.2.1p4).  Lean knows a struct or union by
+  its tag alone, so the front end keeps the scopes: beside the scopes of
+  names it enters and leaves a scope of tags at the function's body, whose
+  scope the parameters share, a compound statement, a switch's body, an
+  `if`, `while`, `do`, `for` or `switch` statement and each one's
+  substatement (6.8.4p3, 6.8.5p5), so a tag a `while`'s condition declares
+  is seen in its body and gone after the loop.
+  A definition and a lone `struct T;` name the `T` of their own scope, new
+  there and hiding an outer one, or completed (6.7.2.3p4, p7); any other
+  mention, in an object, a static, a cast, `sizeof`, `offsetof`, a
+  compound literal, an assertion or a function's type, names the visible
+  `T`, or declares one, incomplete, where none is (p8), so a pointer to it
+  is not one to a `T` the file defines later.  A tag is in scope in its
+  own members.  A type is read in the order of the text where an array
+  length, an arm of `?:` or an `offsetof` declares a tag.
+- **What is emitted.**  A named tag a block declares is always emitted
+  under a fresh name, `T_1` and so on, no name or tag of any unit, and
+  `names` maps it to the source's (§5.19), so `structs` holds every type of
+  the program, two types never under one tag.  An untagged type is
+  `__anon_s<n>`, as at file scope, and `#pragma pack` applies as there
+  (§5.17), the pragma itself outside functions.  The schema is unchanged.
+- **One declaration, several declarators.**  `struct S { int x; } a, b;`
+  defines one type, tagged or not, at file scope, in a typedef and in a
+  block, so `a = b` is accepted.
+- **Rejected** by the front end, at the tag: two definitions of a tag in
+  one scope (`struct or union T defined twice`, 6.7.2.3p1); a tag that is a
+  struct and a union (`T both a struct and a union`, p3), at file scope
+  too; one first declared, or defined, in a parameter list (`first declared
+  in a parameter list`), whose scope ends there.  A value of one block's
+  type given to another's of the same tag and members is `NotAssignable`,
+  as gcc and clang have it (p5), and an object of a tag its scope never
+  completes, or used past its block, is of an incomplete type
+  (`IncompleteType`, or the importer's error, which gives the emitted name).
+
+Tests: `tests/locations/block_tags.c` (`runBlockTags`): 13 cases with gcc's
+and clang's values at `-O0` and `-O2`, in both modes, by the source and by
+the elaborated render read back, and 13 programs C rejects, each for its
+reason; `tests/test_frontend.py::test_block_tags`, the tags emitted, and
+`::test_block_tag_rejects`, each rejection at its place.
+
+**Not yet supported**: a typedef in a block (`RejectUnsupported(Typedef)`);
+a tag alone in a `for`'s first clause (`RejectUnsupported(Struct)`,
+6.8.5p3), where one declared with an object is accepted, as gcc and clang
+do; a tag alone with a qualifier or a storage class in a block, on whose
+meaning gcc and clang differ (`const struct T;`).  Not checked: C rejects an
+object or a `sizeof` of a tag completed only later in the scope, which is
+read here as the finished type.  Also not yet supported: anonymous
 members (rejected by the front end),
 `c ? s : t` on structs, a pointer to a tag never
 defined; in the oracle harness, a struct result holding a pointer or an
@@ -1419,8 +1466,8 @@ object of the enclosing block (p5).
   `sizeof (T){...}` as `sizeof (T)` and gives a compound literal no
   location, so the front end's parser takes the postfix operators after one
   (6.5.2p1), gives it to `sizeof` whole, and locates it at its `(`.
-  Rejected: a variable length array type (p1), a struct or union defined in
-  the type.
+  A struct or union defined in the type has the scope of the block the
+  literal is in (§5.3).  Rejected: a variable length array type (p1).
 - **Types.**  The importer gives an open array its list's length.  The
   type checker checks each compound literal's list, nested ones and those
   under `sizeof` included, as a declaration's of its type (p2, 6.7.9); the
@@ -3117,6 +3164,13 @@ translation units, which the front end links by name into one program
   given value is an integer literal; any other constant expression is
   compared as spelled, so `int b[1 + 2]` and `int b[3]` make two tags (not
   supported).  The renaming repeats until nothing changes.
+  A tag declared in a block (§5.3) has its `tag_k` before the units are
+  merged, given by its place in its file, so a function in a header two
+  units include has one name for its type in both, and the merge finds the
+  definitions alike; where a macro makes them differ, the later one is
+  renamed as any other, `names` still giving the source's tag.  Two units'
+  block tags defined alike at two places are two types, though C has them
+  compatible (6.2.7p1).
   `compatible` compares tags by name, so a header's types shared by two
   units are compatible and two units' different `struct s` are not: an
   external object declared through each is `ConflictingTypes`.
@@ -5625,12 +5679,12 @@ vector as the native check has it, and its exit code, stdout, the state's
 text in it, and stderr are the gcc build's byte for byte.  A last bit that
 the tolerance would hide is a fail whose detail gives both values' bits,
 `returns: 3fc00000 not gcc's 3fc00001`.  A rejection of a test case's first
-vector is the rest's too, the C being the same.  At the pinned commit 895
-vectors pass, none fails or traps, one runs out of fuel, 62 are rejected
+vector is the rest's too, the C being the same.  At the pinned commit 929
+vectors pass, none fails or traps, one runs out of fuel, 28 are rejected
 (1 of them marked `has_ub`), 45 are marked `has_ub` and run, and one test
-case, `008_long_run_lib`, has no vectors: 895/957 (93.5%) of the vectors
-not marked `has_ub` pass, 895/896 (99.9%) of those of the test cases not
-rejected, and 68/69 (98.6%) such test cases pass every one.
+case, `008_long_run_lib`, has no vectors: 929/957 (97.1%) of the vectors
+not marked `has_ub` pass, 929/930 (99.9%) of those of the test cases not
+rejected, and 71/72 (98.6%) such test cases pass every one.
 
 **Rejection reasons.** Each is in a test case's own C; none is a driver's,
 and one located in `main.c` is unexplained, below.  A `ParseError` has no
@@ -5643,9 +5697,6 @@ location, so which file it is in is not checked.
 - `RejectVLA`, 9: `031_disjoint_arrays_lib` and
   `030_mutable_buffer_overlap_extrahard_lib`, whose `int out[len]` has a
   parameter for its length (6.7.6.2p4).
-- `RejectUnsupported(struct or union defined in a block)`, 34:
-  `float2half_lib`, `half2float_lib` and `ima_parse_lib` declare a local of
-  an untagged union type.  C allows it (6.2.1p4, 6.7.2.1).
 - `RejectUnsupported(abort undeclared)`, 5: `bin2hex_lib` calls `abort`
   (7.22.4.1), which the repo's `stdlib.h` does not declare.
 
@@ -5666,8 +5717,10 @@ range is implementation-defined (6.3.1.3p3), and what is undefined is
 printing the negative `char` with `%02x` (7.21.6.1p9).
 Every one of `next_double_lib`'s 75 vectors, none marked, passes in defined
 mode and traps in detection mode, `aliasViolation`, J.2 37: the function
-reads a `uint64_t` object through a `double *` (6.5p7).  They are in the
-results' UB report as `(not marked)`.
+reads a `uint64_t` object through a `double *` (6.5p7).  So do the 5 of
+`ima_parse_lib`, at `lib.c:87:5`: the function reads the bytes it is given
+through pointers to the file format's structs.  They are in the results' UB
+report as `(not marked)`.
 
 **Explanations.** A vector not marked `has_ub` that fails, traps or runs
 out of fuel or memory, and one marked that runs and does not trap, needs an

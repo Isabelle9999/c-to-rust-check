@@ -77,8 +77,15 @@ vectors pass, those of `hsl_to_rgb_lib`, `hsv_to_rgb_lib`, `normalize_lib`
 and `tfm_lib`.  `expf` is a C unit of the library, `frontend/lib/mathf.c`,
 with the native library's bits and `errno` on every input
 (`test_expf_every_input`); `gaussian_kernel_lib`'s five vectors run, four
-passing and the one marked `has_ub` trapping `oobDeref`.  No baseline
-changes.
+passing and the one marked `has_ub` trapping `oobDeref`.  A struct or
+union may be defined in a block, its tag scoped to the block (6.2.1p4), the
+front end alone changed: it emits such a tag under a fresh name, which
+`names` maps to the source's, so the schema stays 30.  It was
+`RejectUnsupported(struct or union defined in a block)`.  A declaration
+defining a struct or union may have several declarators, and a tag used as a
+struct and as a union in one scope, accepted at file scope before, is
+rejected.  34 more library vectors pass, those of `float2half_lib`,
+`half2float_lib` and `ima_parse_lib`.  No baseline changes.
 
 Semantics version 25 → 26: `math.h`'s constants, classification macros
 and exact functions (C11 7.12p3 to p5, 7.12.3, 7.12.7 to 7.12.13, ADR

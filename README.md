@@ -98,12 +98,13 @@ proved.
   with the sanitizer's label.
 - Public C-to-Rust test vectors: 190 of 208 not marked undefined pass and
   none fail; the rest use C not yet covered (`bench/battery01/results.md`).
-  Of the library vectors, 895 of 957 not marked undefined pass and none
-  fail, each with gcc's bits, though the 75 of `next_double_lib` among them
-  trap in detection mode (`aliasViolation`, J.2 37, `lib.c:19:5`); 61 use C
-  not yet covered and one runs out of fuel. Of the 46 marked undefined, 45
-  stop with their Annex J.2 entry and one uses C not yet covered
-  (`bench/battery01/lib-results.md`).
+  Of the library vectors, 929 of 957 not marked undefined pass and none
+  fail, each with gcc's bits, though the 5 of `ima_parse_lib`
+  (`aliasViolation`, J.2 37, `lib.c:87:5`) and the 75 of `next_double_lib`
+  (`aliasViolation`, J.2 37, `lib.c:19:5`) among them trap in detection
+  mode; 27 use C not yet covered and one runs out of fuel. Of the 46 marked
+  undefined, 45 stop with their Annex J.2 entry and one uses C not yet
+  covered (`bench/battery01/lib-results.md`).
 - Public translations of the 80 library programs: 1,360, by 17 translators,
   were built under two pinned toolchains, and the 1,180 that build were run
   on those vectors. 1,352 reproduce their published result and 8 differ, each
