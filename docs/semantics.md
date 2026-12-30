@@ -6044,52 +6044,93 @@ these inputs, which does not show it correct.
 given to the translations, the C not finishing 1,001 and the driver refusing
 1,135.  Of the 1,360 translations 1,167 translations run, 180 do not build and
 13 lack the function, 1,109,168 inputs in all.  The semantics runs on 22,780
-distinct inputs: it gives a result on 8,382, 39 of them not the compiled C's,
-finds 7,404 undefined, rejects 5,801 and stops at a limit on 1,193.  The inputs
+distinct inputs: it gives a result on 10,399, 84 of them not the compiled C's,
+finds 8,713 undefined, rejects 2,457 and stops at a limit on 1,211.  The inputs
 by class:
 
 | class | inputs |
 |---|---|
-| exact | 974,854 |
-| accepted by P1, the tolerance | 1,669 |
+| exact | 957,956 |
+| accepted by P1, the tolerance | 1,694 |
 | accepted by P2, bytes as text | 90 |
-| undefined | 106,795 |
-| unjudged | 10,236 |
-| semantics defect | 573 |
-| divergence | 14,951 |
+| undefined | 126,269 |
+| unjudged | 4,989 |
+| semantics defect | 1,248 |
+| divergence | 16,922 |
 
-14,951 diverge, in 99 groups: 77 translations have a divergence, of 29 programs
-and 15 of the 17 translators, and 48 published passes are among them.  P1's rule
+16,922 diverge, in 131 groups: 98 translations have a divergence, of 35 programs
+and 15 of the 17 translators, and 62 published passes are among them.  P1's rule
 decides 4 groups: `contrast_ratio_lib`'s 72 inputs in each of `c2saferrust`,
 `gemini-3.1-pro-preview`, `gpt-5.4` and `kimi`, a `float` 2 ulps from the C's,
 12.112619 for 12.112621 in the reproducer, a relative 1.6e-7, which is more than
-an absolute 1e-6 and more than f32's machine epsilon times the larger.  P2
-accepts 45 inputs in each of `claude-minimal` and `gpt-5.4` of
-`003_string_slicing_lib`, which print U+FFFD for each byte of the C's that is
-not UTF-8.  4,619 of the diverging inputs, in 8 groups of
-`027_ctype_ascii_lib`, differ only in a value 7.4.1p1 leaves open, and 53, in 14
-groups of `to_barycentric_lib`, in a NaN's bits: 16 translations differ only in
-a value C leaves unspecified, 16 published passes among those, and are not shown
-to have a translation bug.  The runner passes the C of 97 reproducers and fails
-the translation on 79, passes it on 18: 4 whose function no longer has the C's
-signature, and the 14 of a NaN's bits, since it writes a NaN as `null`.  It has
+an absolute 1e-6 and more than f32's machine epsilon times the larger.  It
+accepts a zero of the other sign, all that differs on its 25 inputs of
+`hsl_to_rgb_lib` and `normalize_lib`.  P2 accepts 45 inputs in each of
+`claude-minimal` and `gpt-5.4` of `003_string_slicing_lib`, which print U+FFFD
+for each byte of the C's that is not UTF-8.  4,619 of the diverging inputs, in 8 groups of
+`027_ctype_ascii_lib`, differ only in a value 7.4.1p1 leaves open, and 209, in 30
+groups of `hsl_to_rgb_lib`, `tfm_lib` and `to_barycentric_lib`, in a NaN's bits:
+27 translations differ only in a value C leaves unspecified, 27 published passes
+among those, and are not shown to have a translation bug.  The runner passes the C of 129 reproducers and fails
+the translation on 95, passes it on 34: 4 whose function no longer has the C's
+signature, and the 30 of a NaN's bits, since it writes a NaN as `null`.  It has
 no result for the C of 2, both of `027_ctype_ascii_lib`, whose C prints
 `tolower`'s byte 0xff, which is not UTF-8; `claude-minimal` prints it as U+00FF,
-not U+FFFD, so P2 does not accept it.  10,236 inputs differ where the
-semantics has no verdict, the program rejected or a run past a limit, in 70
-translations, 59 of them published passes; the report lists each, and each input
-with what the compiled C did.  An exact translation agrees on such an input.  53
+not U+FFFD, so P2 does not accept it.  4,989 inputs differ where the semantics
+has no verdict, the program rejected or a run past a limit, in 23 translations, 19 of them published passes; the report lists each, and each input
+with what the compiled C did.  An exact translation agrees on such an input.  57
 test cases have every translation that builds run and judged on every input.
 Translations that fail public vectors and have no divergence here lack the
-function, or are of a program the semantics rejects, but for `gpt-5.4`'s
-`pow43_lib`, whose differences P1 accepts (T3).  `kimi`'s
+function, or are of a program the semantics rejects, but for two: `gpt-5.4`'s
+`pow43_lib`, whose differences P1 accepts (T3), and `c2saferrust`'s
+`gaussian_kernel_lib`, which takes a slice, so that it reads the size from a
+register the C's caller never set, and here differs only where the C is
+undefined or the semantics gives no result of the call.  `kimi`'s
 `017_signed_length_confusion_lib`, which fails `data` = 99, diverges on that
 vector's input, `vec_test05`.
-The rejected inputs are those of twelve programs, each for one construct: a
-`math.h` function (`sqrtf`, `fabsf`, `floorf`, `expf`), a variable-length array,
-`abort`, `srand`, `alloca.h`, a structure defined in a block, or an argument of
-another type than `%llx` takes.  1,171 of the 1,193 past a limit are of four
-programs that print in a loop as often as the input says.
+The rejected inputs are those of five programs, each for one construct: a
+variable-length array in `030_mutable_buffer_overlap_extrahard_lib` and
+`031_disjoint_arrays_lib`, `srand` in `008_long_run_lib`, `alloca.h` in
+`018_stack_buffer_overflow_loop1_lib`, and in `042_float_union_lib` an argument
+of another type than `%llx` takes.  But for `008_long_run_lib`, which has none,
+their public vectors are rejected for the same reasons.  Of the 1,211 past a limit 1,171
+are of four programs that print in a loop as often as the input says, and 18 of
+`gaussian_kernel_lib`, whose loops are as long as the size it is given.
+
+**The programs judged since.** With `math.h`'s `float`
+functions, structures defined in a block and `abort` (ADR `0050-lib-coverage.md`)
+nine programs once rejected are judged.  Every translation of `half2float_lib`
+and `ima_parse_lib` is exact, and those of `hsv_to_rgb_lib` differ only where the
+C is undefined.  The other six have 32 groups:
+
+- `hsl_to_rgb_lib`, a NaN's bits, 14 groups of 11 inputs.  In
+  `l - 0.5f * c` both operands are NaNs, `0xffc00123` and `0x7fc00123` in the
+  reproducer; the C gives the left one and these translations the product's.
+- `hsl_to_rgb_lib`, values, 3 groups.  The C's third range is written
+  `h < 120.0f && h < 180.0f`, so it holds for every negative hue and for none
+  from 120 to 180.  `c2saferrust` and `kimi` write `h >= 120.0`, and differ on
+  both, 194 inputs each.  `gpt-5.4` keeps the test and takes `rem_euclid`, never
+  negative, for `fmodf`, which keeps the hue's sign, and differs on 102 negative
+  hues.
+- `tfm_lib`, `gpt-5.4` and `kimi`, 36 inputs each.  The C's
+  `0 > sqd ? 0 : sqd` keeps a NaN, and `sqd.max(0.0)` gives zero for it, so a
+  number is returned for a NaN on 35.  On the other the zero leads to an infinity
+  less itself, so the result is a NaN there too, of other bits, a group of its
+  own.
+- `gaussian_kernel_lib`, `claude-minimal`, 22 inputs, the converse.  The C's
+  `v > 0 ? v : 0` gives zero for a NaN, and `if v <= 0.0 { v = 0.0; }` keeps it.
+  Each has a radius of zero, the least subnormal or a NaN, which makes an
+  exponent a NaN.
+- `float2half_lib`, `claude-minimal`, 208 inputs.  Its two tables of 512 numbers
+  are not the C's in 78 and 60 places.
+- `normalize_lib`, `tfm_lib` and `bin2hex_lib` of `c2saferrust`, 324, 356 and 345
+  inputs in 9 groups.  Each takes slices where the C takes pointers, and
+  `bin2hex_lib` returns a `String`, so it reads registers the C's caller never
+  set: it writes nothing, panics, or crashes.  `bin2hex_lib` has no check of the
+  lengths either, on which the C calls `abort`: on 78 inputs where the C aborts it
+  returns or dies by SIGSEGV.
+
+No group of these is a last bit alone, and none panics where the C aborts.
 
 **Traps in the driver.** On 414 inputs of `hex2bin_lib` the trap is `misaligned`
 (J.2 25) in `main.c`.  The test case's runner passes an integer of the state as a
@@ -6108,10 +6149,11 @@ entry's defect that is not found, an id with no paragraph and a paragraph with n
 entry are unexplained: each is printed, and the command exits 1.
 
 **S1.** An allocation over 16 MiB gives a null pointer, a deviation in the
-table of §5.  The drivers of `hex2bin_lib`, `merge_sort_lib` and `synth_pair_lib`
-allocate buffers whose length is a field of the state, so on 34 inputs the
-semantics' run ends in the driver, with exit status 2, before the call, where the
-compiled C goes on.  Nothing is known of the C there.
+table of §5.  The drivers of `gaussian_kernel_lib`, `hex2bin_lib`,
+`merge_sort_lib`, `normalize_lib`, `synth_pair_lib` and `tfm_lib` allocate
+buffers whose length is a field of the state, so on 79 inputs the semantics' run
+ends in the driver, with exit status 2, before the call, where the compiled C
+goes on.  Nothing is known of the C there.
 
 **S2.** Which NaN an operation on two gives is a deviation too, in the
 same table.  `to_barycentric_lib` computes a dot product, as here:

@@ -1,0 +1,14 @@
+{
+  "why": "in: src[0]: -inf has no JSON number",
+  "bits_in": {
+    "dest": "0",
+    "src": "3 ff800000 3f800000 7fc00000",
+    "count": "1"
+  },
+  "outcome": "returned",
+  "bits_out": {
+    "dest": "2 7fc00000 7fc00000",
+    "src": "3 ff800000 3f800000 7fc00000",
+    "count": "1"
+  }
+}

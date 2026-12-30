@@ -3,10 +3,13 @@
     "id": "S1",
     "cause": "an allocation over 16 MiB gives a null pointer, so the driver ends before the call",
     "defects": [
+      "gaussian_kernel_lib: output not exit 2",
       "hex2bin_lib: crash SIGSEGV not exit 2",
       "hex2bin_lib: output not exit 2",
       "merge_sort_lib: crash SIGSEGV not exit 2",
-      "synth_pair_lib: output not exit 2"
+      "normalize_lib: crash SIGSEGV not exit 2",
+      "synth_pair_lib: output not exit 2",
+      "tfm_lib: crash SIGSEGV not exit 2"
     ]
   },
   {

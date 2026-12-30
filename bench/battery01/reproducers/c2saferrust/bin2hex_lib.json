@@ -1,0 +1,14 @@
+{
+  "lib_state_in": {
+    "hex": [0],
+    "hex_maxlen": 1,
+    "bin": [0],
+    "bin_len": 0
+  },
+  "lib_state_out": {
+    "hex": [0],
+    "hex_maxlen": 1,
+    "bin": [0],
+    "bin_len": 0
+  }
+}

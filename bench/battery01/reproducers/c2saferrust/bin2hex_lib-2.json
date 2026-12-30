@@ -1,0 +1,10 @@
+{
+  "why": "the C leaves no state: crash SIGABRT",
+  "bits_in": {
+    "hex": "0",
+    "hex_maxlen": "0",
+    "bin": "0",
+    "bin_len": "0"
+  },
+  "outcome": "crash SIGABRT"
+}

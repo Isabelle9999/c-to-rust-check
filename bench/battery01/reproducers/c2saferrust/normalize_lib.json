@@ -1,0 +1,12 @@
+{
+  "lib_state_in": {
+    "dest": [],
+    "src": [1.0],
+    "size": 1
+  },
+  "lib_state_out": {
+    "dest": [1.0],
+    "src": [1.0],
+    "size": 1
+  }
+}

@@ -196,6 +196,37 @@ give a parameter or a local object one of the nine new names, as ADR 0043 has it
 for `round` and `floor`: `RejectUnsupported(floorf hides the library
 function)`.
 
+The migration report (ADR 0047) was made again with the same inputs, seed and
+policy. The nine programs are judged on all their inputs but 18 of
+`gaussian_kernel_lib`, which run out of fuel; the files of the other 71, and of
+`half2float_lib` and `ima_parse_lib`, whose translations were all exact, are the
+same byte for byte.
+
+| | before | after |
+|---|---|---|
+| distinct inputs the semantics rejects | 5,801, of twelve programs | 2,457, of five |
+| undefined, distinct inputs | 7,404 | 8,713 |
+| unjudged | 10,236, in 70 translations | 4,989, in 23 |
+| undefined | 106,795 | 126,269 |
+| semantics defect | 573 | 1,248 |
+| divergence | 14,951, in 99 groups | 16,922, in 131 |
+| translations with a divergence | 77 | 98 |
+| published passes with a divergence | 48 | 62 |
+| test cases judged on every input | 53 | 57 |
+
+An input counts once for each translation run on it but in the first two rows.
+More are undefined or a defect than were unjudged, since an exact translation's
+inputs are in those classes too once the semantics runs. Of the 32 new groups 16
+are of a NaN's bits alone, 9 of one translator's functions that no longer have
+the C's signature, and 7 are bugs in the translation's own arithmetic or tables.
+
+The 45 new defects are of one known cause, S1: the driver's allocation over 16
+MiB gives a null pointer. None is in a value, `errno` or a NaN, so S2 stays as it
+was and there is no S3. The programs still rejected need a variable length array,
+`srand`, `alloca.h`, or `%llx` for an argument of another type. The one vector
+marked undefined that stays without a label is `test04.json` of
+`030_mutable_buffer_overlap_extrahard_lib`, which needs the first of these.
+
 ## Alternatives considered
 
 The `double` function between two conversions, as a library without the

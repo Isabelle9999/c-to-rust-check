@@ -9052,6 +9052,51 @@ def test_migration_counts() -> None:
         assert gone not in readme
 
 
+def test_migration_covered() -> None:
+    # no input is unjudged for a construct the semantics has; each rejection
+    # left is the library vectors' own, and the docs name its construct
+    import migration
+    from battery import _subsection
+
+    d = Path(_ROOT, "bench", "battery01")
+    rows = _md_rows((d / "lib-results.md").read_text(), "Vectors")
+    vecs: dict[str, set[str]] = {}
+    for n, _, outcome, detail, *_ in rows:
+        vecs.setdefault(n, set()).add(detail if outcome == "rejected" else outcome)
+    left: dict[str, str] = {}
+    for p in sorted((d / "migration").glob("*.json")):
+        for x, u in json.loads(p.read_text())["unjudged"].items():
+            says = u["verdict"]
+            for gone in ("math.h's", "abort", "defined in a block"):
+                assert gone not in says, (p.stem, x)
+            if says.startswith("rejected, "):
+                # the reason without its place
+                why = says.removeprefix("rejected, ").rsplit(", ", 1)[0]
+                assert left.setdefault(p.stem, why) == why, (p.stem, x)
+    assert left
+    for n, why in left.items():
+        assert vecs[n] in ({why}, {"no vectors"}), (n, why)
+    # each construct left, as the docs name it
+    names = {
+        "RejectVLA": "a variable-length array",
+        "RejectUnsupported(srand undeclared)": "`srand`",
+        "RejectUnsupported(include <alloca.h>)": "`alloca.h`",
+        'TypeError TypeError.BadFormat "printf" "%llx: argument 2 does not have'
+        ' the type it takes"': "`%llx`",
+    }
+    assert set(left.values()) == set(names)
+    text = Path(_ROOT, "docs", "semantics.md").read_text()
+    doc = " ".join(_subsection(text, migration._HEAD).split())
+    says = doc.partition("The rejected inputs are those of ")[2].split(". ")[0]
+    assert says.startswith(
+        f"{['no', 'one', 'two', 'three', 'four', 'five'][len(left)]} "
+    )
+    for w in names.values():
+        assert w in says, w
+    for gone in ("sqrtf", "fabsf", "floorf", "expf", "abort", "in a block"):
+        assert gone not in says, gone
+
+
 def test_ci_local_act(tmp_path: Path) -> None:
     # every workflow job by act, one at a time, in its order, on fake act and
     # docker; a failing job, named jobs, an unknown one, missing tools
